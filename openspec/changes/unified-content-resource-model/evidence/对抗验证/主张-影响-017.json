@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-017",
+  "face": "影响面与静默降级（⑥ 缺游戏 dll 的行为）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D1）、tasks.md（1.2）",
+  "anchor": "design D1：「引擎 Boot 后 `Assembly.LoadFrom(GameScripts.dll)`」；tasks 1.2：「反射 `Assembly.LoadFrom(GameScripts.dll)` 找 IGameScript 实例」",
+  "problem": "`Assembly.LoadFrom(\"GameScripts.dll\")` 是相对路径，.NET 按**进程当前工作目录**解析；而现有引擎加载 `Scripting.Managed.dll` 用的是 `ExeDirectory()` 拼绝对路径，tester 定位工程根也特意不靠 CWD（注释写着「breaks at wrong CWD depths」）。按字面实现，从仓库根或任何非 bin 目录启动时都会找不到 GameScripts.dll，然后落进主张-影响-016 的未定义分支（报错或静默）。工件没有写解析基准，tasks 1.2 也没有「从非 bin 目录启动也能加载」的验收。",
+  "evidence": "CSharpHost.cpp 逐字：「static std::wstring AssemblyPath()」「{」「return Utf8ToWide(ExeDirectory() + \"\\\\Scripting.Managed.dll\");」「}」；Main.cpp 逐字：「// Decision 4: Derive project root from exe path via sentinel file traversal」「// This replaces the fragile CWD-dependent \"../../../../\" which breaks at wrong CWD depths.」；design/tasks 原文见上。",
+  "suggestion": "design D1 把加载路径写死成「`ExeDirectory()` + `GameScripts.dll` 绝对路径」（与引擎 dll 同目录），或明确用 `AppContext.BaseDirectory`；tasks 1.2 加一条验收：分别从 `out/build/x64-debug/bin` 与仓库根启动 tester，游戏钩子读数一致。"
+}

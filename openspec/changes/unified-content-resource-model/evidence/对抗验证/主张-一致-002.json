@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md 第 3–15 行（MODIFIED 需求及其保留场景）与 openspec/specs/editor-asset-browser/spec.md 第 9–16 行",
+  "claim": "MODIFIED 需求头（以及保留下来的场景标题）与改后正文语义相反：头仍是「资产浏览器必须是底部通栏独立 dock 浏览资源根下的 ② 阶段文件」，保留的场景仍叫「数据型列表与真实文件逐条一致」，但改后正文写成「浏览改为源文件文件夹树……编译/导入产物隐藏（shLib/dll/.tex/.mesh 不进树）」，场景正文也改成「源条目 MUST 与真实源文件逐条一致」。归档后该需求的标题与场景名会指向被本 change 明确隐藏的 ② 产物，读者按标题找不到对应内容。"
+}

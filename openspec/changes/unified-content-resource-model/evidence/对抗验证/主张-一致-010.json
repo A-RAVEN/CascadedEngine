@@ -1,0 +1,4 @@
+{
+  "where": "openspec/specs/editor-asset-browser/spec.md 第 85–97、99–102 行（「资产浏览器必须有视觉与读回验收且回归零差异」，本 change 未改）与 Test/GPUBackendTester/Main.cpp 第 6368–6372 行、变更 specs/editor-asset-browser/spec.md 第 5 行",
+  "claim": "未被修改的 editor-asset-browser「资产浏览器必须有视觉与读回验收且回归零差异」要求视觉夹具用探针 shLib（ShaderLibraries/Browser.shLib，落默认仍显）+ 数据型探针资产，并要求截图路径含 `ShaderLibraries/Browser.shLib`、`CSharpProbe/Contrast.res`、`CSharpProbe/Imported_A.res`、`CSharpProbe/Imported_B.res`；TestEditorAssetBrowser 现在也预置 `Assets/Registered.tex`、`ShaderLibraries/Browser.shLib`、`Docs/Notes.txt` 并逐条断言。本 change 把 shLib/.tex 列为隐藏产物，源文件叶子只列 .cs/.slang/.png/.obj（.res 不在内），这些未改的视觉与读回判据无法通过。"
+}

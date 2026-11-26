@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-002",
+  "face": "影响面与静默降级（① 引擎/游戏拆分破坏既有测试）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D2）、tasks.md（1.2）",
+  "anchor": "design D2：「`Scripting/` 的**用户**脚本（UserScript.cs 及未来用户 .cs）迁入 CAResources 功能文件夹」；tasks 1.2：「UserScript.cs 迁内容根功能文件夹改 IGameScript 实现」",
+  "problem": "UserScript.cs 一个文件里同时装着引擎测试夹具常量 `internal static class CallbackProbe`（WindowWidth=640、WindowHeight=480、ThrowingExceptionText 等 20 个常量），而宿主 Host.cs 的 `ProbeCallbacks` 直接引用这些常量做回调尺寸校验与异常原文校验。按工件「整文件迁走」执行，引擎工程立刻 CS0103（当前上下文中不存在名称 CallbackProbe），`TestCSharpWindowCallbacks` 的 10 类回调探针一起失去期望值来源。工件的迁移条目只讨论 IGameScript 实现，从未说 CallbackProbe 这类引擎测试夹具要不要留下、留给谁。",
+  "evidence": "UserScript.cs 逐字：「internal static class CallbackProbe」「internal const int WindowWidth = 640;」「internal const int WindowHeight = 480;」「internal const string ThrowingExceptionText = \"回调探针故意抛出的异常文本\";」；Host.cs 逐字：「if (width != CallbackProbe.WindowWidth || height != CallbackProbe.WindowHeight)」「s_lastError = $\"回调窗口尺寸读到 {width} x {height}，期望 {CallbackProbe.WindowWidth} x {CallbackProbe.WindowHeight}\";」「throw new InvalidOperationException(CallbackProbe.ThrowingExceptionText);」「else if (!ex.Message.Contains(CallbackProbe.ThrowingExceptionText))」；grep 实测 `rg -n \"CallbackProbe\\.\" Scripting/Managed/Host.cs` 共 4 行（530/532/641/657）。",
+  "suggestion": "在 tasks 1.2 之前加一条：把 `CallbackProbe`（以及其它被引擎引用的测试夹具常量）拆到引擎侧文件（例如 `Scripting/Managed/TestFixtures/CallbackProbe.cs`）再迁 UserScript.cs；验收写明 `dotnet build Scripting.Managed.csproj` 过 + `rg -n \"CallbackProbe\\.\" Scripting/Managed/Host.cs` 仍 4 处命中，TestCSharpWindowCallbacks 两后端过。"
+}

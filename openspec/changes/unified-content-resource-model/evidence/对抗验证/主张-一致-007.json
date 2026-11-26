@@ -1,0 +1,4 @@
+{
+  "where": "openspec/specs/csharp-host/spec.md 第 14–19 行（「缺运行时或程序集必须报错并列出找过的路径」，本 change 未改）与 openspec/changes/unified-content-resource-model/tasks.md 第 22 行、specs/csharp-host/spec.md 第 4 行",
+  "claim": "本 change 新增「引擎 Boot 后反射加载 GameScripts.dll」的 MUST，但没有为「GameScripts.dll 缺失/损坏」定义任何失败语义；而未被修改的 csharp-host「缺运行时或程序集必须报错并列出找过的路径」只枚举 hostfxr、托管程序集、runtimeconfig.json，其场景点名的是 `Scripting.Managed.dll`（引擎程序集），并未覆盖游戏程序集。tasks 5.1 却把「缺游戏 dll 报错」列为必须能红的红态，却没有给错误码、错误文本、退出码或「是否继续跑」的期望读数。"
+}

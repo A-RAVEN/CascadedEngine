@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md:7（逐字：「新建 `Cascaded.Game` csproj（AssemblyName GameScripts，ProjectReference 引擎，编 CAResources/**/*.cs）；build.py 编两工程」）与 Scripting/Managed/Scripting.Managed.csproj:9-10（逐字：`<TargetFramework>net8.0</TargetFramework>`、`<RollForward>LatestMinor</RollForward>`）",
+  "claim": "新游戏工程的目标框架（TFM）没有写死：引擎是 net8.0 + RollForward=LatestMinor，本机只装了 .NET SDK 11.0.100 与 9.0.310（无 8.x SDK）；新建工程若按 SDK 默认 TFM 会高于 net8.0，产出的 GameScripts.dll 装进 net8 运行时时会失败（LatestMinor 不跨主版本）。tasks 1.1 只写了工程名/AssemblyName/ProjectReference/编哪些 .cs，没有 TFM 规定，也没有 TFM 判据。"
+}

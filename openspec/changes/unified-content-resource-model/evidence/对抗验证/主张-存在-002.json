@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-存在-002",
+  "face": "③ UserScript 钩子现状（引擎侧直接引用）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md D1 / D2 / D8 与 tasks.md 1.2",
+  "anchor": "tasks.md 1.2 逐字：「UserScript.cs 迁内容根功能文件夹改 IGameScript 实现」；design.md D1 逐字：「用户 .cs 不再编进引擎 dll；引擎 dll 不含用户代码。」；design.md D2 逐字：「**引擎 .cs 留 Scripting/Managed**（引擎工程编译）」",
+  "problem": "迁移动作只被写成「UserScript.cs 迁走 + 钩子改 IGameScript 实现」，但引擎程序集里有 34 处代码直接引用 UserScript 的静态成员，分布在三个文件：Host.cs 25 处、SceneProbe.cs 7 处、SceneRuntime.cs 2 处。UserScript.cs 一旦进游戏工程（GameScripts.dll），这 34 处要么编译不过（引擎程序集引用游戏类型），要么把引用方向反过来（与 design D1「游戏 ProjectReference 引擎」相反）。工件没有任何一条任务点名这 34 处，1.2 的验收「构建过」会直接红；design D1 的「引擎 dll 不含用户代码」也无法达成。",
+  "evidence": "`Get-ChildItem -Recurse -File -Filter *.cs`（排除 obj/bin）→ `Select-String 'UserScript\\.'` 的**代码行**统计：Host.cs **25**（含 `Host.Shutdown` 里逐字三行 `UserScript.ReleaseShaderStructSurfaces();`、`UserScript.ReleaseTextureSurfaces();`、`UserScript.ReleaseRenderSurfaces();`，以及 `UserScript.OnEngineReady(s_system);`、四个探针 `UserScript.OnRenderProbe/OnConstantColorProbe/OnStructuredBufferProbe/OnTextureProbe(...)`）；SceneProbe.cs **7**（逐字 `int beforeRepeat = UserScript.StartCount;`、`s_RepeatOnStartDelta = UserScript.StartCount - beforeRepeat;`、读数行里 `UserScript.UpdateCount` / `UserScript.LastUpdateDeltaSeconds` / `UserScript.LastStartSceneName` / `UserScript.LastUpdateSceneName`）；SceneRuntime.cs **2**（逐字 `UserScript.OnStart(scene);`、`UserScript.OnUpdate(s_Active, deltaSeconds);`）。合计 **34 条**、3 个文件，全部属引擎程序集（`Scripting/Managed/**`）。逐条清单见 `证据-存在-002.md`。",
+  "suggestion": "在 tasks 1.1 / 1.2 点名这 34 处的处置，并给可失败判据：① `OnEngineReady` 与三个 `Release*`（在 `Host.Shutdown` 内）改成经 `IGameScript` 接口调用（引擎只持接口，不持 UserScript 类型），并把「释放顺序不变」写成验收；② 四个渲染探针与 SceneProbe 的 7 处读数要么迁进游戏侧的探针类、要么在引擎侧独立成类（不引用 UserScript）；③ 追加一条验收：「对 `Scripting/Managed/**/*.cs` 检索 `UserScript` = 0 命中」——只有这条能证明「引擎 dll 不含用户代码」，比「构建过」更能失败。"
+}

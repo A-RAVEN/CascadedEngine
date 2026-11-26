@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-018",
+  "face": "影响面与静默降级（⑥ 缺游戏 dll 的行为）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/tasks.md（1.1/1.2）、build.py 的 build_managed()",
+  "anchor": "tasks 1.1：「build.py 编两工程。验收：构建过；GameScripts.dll 产出；引擎 dll 不含用户类型」",
+  "problem": "build.py 的托管段只编 `Scripting.Managed.csproj`，并把固定 4 个文件（`Scripting.Managed.dll`、`.runtimeconfig.json`、`.deps.json`、`Microsoft.Web.WebView2.Core.dll`）拷到 `out/build/<preset>/bin/`；清单里没有 `GameScripts.dll`，tasks 1.1 也只要求「产出」，不要求在 bin 里。于是「缺游戏 dll」不是异常路径而是**默认结果**：构建绿、GameScripts.dll 在 `out/build/<preset>/managed/` 里、运行期按 exe 目录找不到——正好落进主张-影响-016 的未定义行为。",
+  "evidence": "build.py 逐字：「csproj = PROJECT_DIR / \"Scripting\" / \"Managed\" / \"Scripting.Managed.csproj\"」「out_dir = BUILD_DIR / \"managed\"」「for name in (\"Scripting.Managed.dll\", \"Scripting.Managed.runtimeconfig.json\", \"Scripting.Managed.deps.json\", \"Microsoft.Web.WebView2.Core.dll\"):」「shutil.copy2(source, bin_dir / name)」；注释逐字：「宿主只把 bin/ 当程序集目录（bin/ 同时是 exe 目录 = hostfxr 组件目录），它必须跟 Scripting.Managed.dll 一起拷；缺了就是运行期 FileNotFoundException，不是编译错误。」；`Select-String -Path build.py -Pattern \"GameScripts\"` 实测 0 行。",
+  "suggestion": "tasks 1.1 增加拷贝任务与验收：build.py 在编完游戏工程后把 `GameScripts.dll` 拷到 `out/build/<preset>/bin/`（与引擎 dll 同目录），验收写 `Test-Path out/build/x64-debug/bin/GameScripts.dll` 为真；再加红态：从 bin 删掉它，按 016 的显式失败口径必须报错。另把「两工程构建顺序」写死（先引擎、后游戏）。"
+}

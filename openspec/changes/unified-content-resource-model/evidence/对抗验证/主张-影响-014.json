@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-014",
+  "face": "影响面与静默降级（④ 浏览器隐藏 .tex/.mesh 产物）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/tasks.md（4.1/4.2）、design.md（D5/D6）、Scripting/Managed/Editor/EditorService.cs 的 EnumerateAssets",
+  "anchor": "tasks 4.1：「提供者 path 统一相对 CAResources（删双基准）；数据型源 .png/.obj 进树、② 产物 .tex/.mesh/shLib/dll 隐藏。验收：构建过；list-assets 源条目 path 相对内容根、无产物条目」",
+  "problem": "list-assets 现在的枚举根是**资源根**（运行时 = `CAAssets`），不是内容根 CAResources：`EnumerateAssets` 先 `string root = registry.GetResourceRootPath();`，再 `Directory.EnumerateFiles(root, \"*\", SearchOption.AllDirectories)`，源条目靠读 shLib 字节提路径 + 扫 `Scripting/*.cs` 追加。工件的 4.1/4.2 只说「提供者 path 相对 CAResources」和「前端派生树」，没有一条任务说把枚举根改成 CAResources，也没有说 CAAssets 这个产物根的去留（design/tasks 全文 grep `CAAssets` 为 0；只有 spec 场景一句「无 CAAssets/Scripting 前缀混基准」）。按字面实现，「数据型源 .png/.obj 进树」与「产物隐藏」会互相抵消：枚举根仍是 CAAssets 时只看得到产物（隐藏后为空），看不到 CAResources 里的源；改成 CAResources 又会让现有以资源根为夹具的 TestEditorAssetBrowser / TestSourceImporters 失去根。",
+  "evidence": "EditorService.cs 逐字：「string root = registry.GetResourceRootPath();」「foreach (string file in Directory.EnumerateFiles(root, \"*\", SearchOption.AllDirectories))」「// 读 shLib 字节提源路径、扫 Scripting 手写 `*.cs`、逐源路径查存在性，填 `AssetContext.SourceFiles`。」；Main.cpp 逐字：「ctx.resourcePath = (rootPath / \"CAResources\").string();」「ctx.assetPath = (rootPath / \"CAAssets\").string();」「ctx.pResourceManagingSystem->SetResourceRootPath(ctx.assetPath);」「ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath);」；工件全文 grep `CAAssets` 只命中 spec 一处：「path MUST 都相对 CAResources（无 CAAssets/Scripting 前缀混基准）」。",
+  "suggestion": "在 tasks 4.1 前加一条决策/任务：list-assets 的枚举根改为内容根 CAResources（工程根定位方式写死，复用 `TryResolveProjectRoot` 或新增 env），产物根 CAAssets 只作注册表/落盘、不再进浏览器；给写死读数「树里 N 条源条目、0 条产物条目、path 无 `CAAssets/` 前缀」；并点名 TestEditorAssetBrowser / TestSourceImporters 的夹具随枚举根改动重写（与主张-影响-011/012 联动）。"
+}

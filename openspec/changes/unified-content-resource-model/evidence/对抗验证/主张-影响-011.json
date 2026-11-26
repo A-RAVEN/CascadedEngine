@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-011",
+  "face": "影响面与静默降级（④ 浏览器隐藏 .tex/.mesh 产物）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md、tasks.md（5.3）、Test/GPUBackendTester/Main.cpp 的 TestEditorAssetBrowser",
+  "anchor": "spec：「MUST NOT 显示 shLib/dll/.tex/.mesh 产物条目」；tasks 5.3：「TestEditorAssetBrowser……改源条目后仍过」",
+  "problem": "TestEditorAssetBrowser 的夹具恰好就是 3 个 ② 产物：`Assets/Registered.tex`（kind=texture）、`ShaderLibraries/Browser.shLib`（kind=shader-library）、`Docs/Notes.txt`（kind=file），断言「条目只有 path+kind、三条逐条一致」。新 spec 要求隐藏 .tex/.shLib，`Notes.txt` 也不在源扩展名白名单（.cs/.slang/.png/.obj）里——按新规则这个夹具下 list-assets 只能是 0 条，① 断言必红。该用例的临时资源根里没有任何 .png/.obj/.cs/.slang 源，所以「改源条目后仍过」必须连夹具一起重写（放源文件 + 放产物做隐藏对照），tasks 5.3 没有这条任务，也没给新的写死期望。",
+  "evidence": "Main.cpp 逐字：「// 三个文件覆盖 .tex / .shLib / 未知扩展名（.txt → file）。」「const PresetFile presets[] = {」「{ \"Assets/Registered.tex\", \"texture\" },」「{ \"ShaderLibraries/Browser.shLib\", \"shader-library\" },」「{ \"Docs/Notes.txt\", \"file\" },」；`SetResourceRootPath(root.generic_string())`（root = `CascadedAssetBrowser_<backend>` 临时目录）；spec 逐字：「**编译/导入产物隐藏**（shLib/dll/.tex/.mesh 不进树，如 Unity Library/）」「MUST NOT 显示 shLib/dll/.tex/.mesh 产物条目」。",
+  "suggestion": "tasks 增加一条重写 TestEditorAssetBrowser：夹具放 `Assets/Foo.png`、`Models/Bar.obj`、`Shaders/Baz.slang`、`Scripts/Qux.cs` 四个源 + `Assets/Registered.tex`、`ShaderLibraries/Browser.shLib` 两个产物；断言源条目 4 条（path 相对内容根 + kind），产物条目 0 条；保留「刷新 +1」「空根空态」「线程边界 cmdCalls=1」三项原判据，并给红态（把产物也算进条目时断言红）。"
+}

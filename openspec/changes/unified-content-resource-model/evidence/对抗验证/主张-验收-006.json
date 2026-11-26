@@ -1,0 +1,9 @@
+{
+  "id": "验收-006",
+  "face": "④ 文件夹树派生与产物隐藏断言",
+  "severity": "blocking",
+  "claim": "「list-assets 无产物条目」与 spec「前端 MUST NOT 显示产物」职责冲突且可恒真：当前浏览器根是 registry.GetResourceRootPath()（CAAssets），产物就在该根下；若把浏览根换成 CAResources，产物（CAAssets 下的 shLib/.tex）根本不在枚举范围，「无产物条目」不再能失败；若保留旧根，就必须靠过滤满足，而前端隐藏又无可测。产物在新模型里的位置工件没有定。",
+  "location": "tasks.md 4.1 验收（逐字：验收：构建过；list-assets 源条目 path 相对内容根、无产物条目。）；specs/editor-asset-browser/spec.md 需求段（逐字：编译/导入产物隐藏（shLib/dll/.tex/.mesh 不进树））",
+  "evidence_ref": "Scripting/Managed/Editor/EditorService.cs 逐字：string root = registry.GetResourceRootPath(); 与 string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));；Scripting/Managed/Editor/AssetDisplay.cs 逐字：[\".shlib\"] = ShaderLibraryKind,；仓库现盘 CAAssets/VulkanShaderLibrary.shLib、CAAssets/D3D12ShaderLibrary.shLib 真实存在",
+  "suggested_fix": "在 design/spec 写死产物目录（例如 CAResources/.build/），在该目录预置 shLib/.tex/.mesh 各一个真实文件，并把 4.1 的验收写成精确条目集合：源目录预置 N 个源文件 → list-assets 恰好 N 条、path/kind 逐条写死、产物路径 0 条；红态：去掉扩展名过滤 → 产物条目出现、用例子红。"
+}

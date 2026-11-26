@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-003",
+  "face": "影响面与静默降级（① 引擎/游戏拆分破坏既有测试）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D1）、specs/csharp-host/spec.md、tasks.md（1.2）",
+  "anchor": "design D1：「IGameScript（OnEngineReady/Tick/OnShutdown）」；specs/csharp-host/spec.md：「引擎 MUST 反射加载游戏程序集并调 `IGameScript` 钩子（OnEngineReady/Tick）」；tasks 1.2：「TestScriptHost/TestCSharp* 仍过」",
+  "problem": "场景钩子不在 IGameScript 里：SceneRuntime.Register 直接调 `UserScript.OnStart(scene)`、SceneRuntime.Tick 直接调 `UserScript.OnUpdate(s_Active, deltaSeconds)`，SceneProbe 的读数行还直读 UserScript 的 5 个场景计数。IGameScript 只定义 OnEngineReady/Tick/OnShutdown，且 spec 的 csharp-host 场景也只写 OnEngineReady/Tick —— 迁移之后引擎无法把 OnStart/OnUpdate 交给游戏程序集，TestCSharpScene 断言的 `onStart=2`、`onUpdate=2`、`lastDtMicros=250000` 三处读数失去来源，用例必红；工件没有一条任务说这三处怎么办。",
+  "evidence": "SceneRuntime.cs 逐字：「UserScript.OnStart(scene);」「UserScript.OnUpdate(s_Active, deltaSeconds);」；SceneProbe.cs 逐字：「$\" onStart={UserScript.StartCount}\"」「$\" onUpdate={UserScript.UpdateCount}\"」「$\" lastDtMicros={(long)Math.Round(UserScript.LastUpdateDeltaSeconds * 1000000.0)}\"」「$\" startScene={UserScript.LastStartSceneName}\"」「$\" updateScene={UserScript.LastUpdateSceneName}\"」；Main.cpp 逐字：`requireInt(\"E_SCENE_RELOAD\", \"state2.onStart\", state2.I64(\"onStart\"), 2);`、`requireInt(\"E_SCENE_LIFECYCLE\", \"state2.onUpdate\", state2.I64(\"onUpdate\"), 2);`、`requireInt(\"E_SCENE_DT\", \"state2.lastDtMicros\", state2.I64(\"lastDtMicros\"), 250000);`。",
+  "suggestion": "design D1 与 csharp-host 增量 spec 明确把 OnStart(Scene)/OnUpdate(Scene, double) 纳入游戏钩子（或声明场景钩子由引擎侧适配层留在引擎、用户脚本不再直接收场景回调）；tasks 1.1/1.2 加验收：TestCSharpScene 两后端过且 `[托管 读数] probe=scene-state` 行里的 onStart/onUpdate/lastDtMicros 保持写死值；红态：钩子不迁移时该用例红。"
+}

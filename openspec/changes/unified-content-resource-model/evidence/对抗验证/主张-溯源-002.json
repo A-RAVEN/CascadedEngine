@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md:8（逐字：「引擎 Boot 后反射 `Assembly.LoadFrom(GameScripts.dll)` 找 IGameScript 实例调钩子；UserScript.cs 迁内容根功能文件夹改 IGameScript 实现。验收：构建过；TestScriptHost/TestCSharp* 仍过；游戏侧日志/回值可核」）",
+  "claim": "引擎侧有 34 处代码直接引用 UserScript.*（Host.cs 25 行、SceneProbe.cs 7 行、SceneRuntime.cs 2 行；另有 3 行注释命中），覆盖 4 个探针回调（OnRenderProbe/OnConstantColorProbe/OnStructuredBufferProbe/OnTextureProbe）与 CalledCount/LastRenderSummary/LastRenderReadings 等读数属性；只有 3 个钩子的 IGameScript 无法让引擎编译。tasks 1.2 没有列 Host.cs/SceneProbe.cs/SceneRuntime.cs 的改造与探针接口化，验收「TestScriptHost/TestCSharp* 仍过」不可达（那些用例读的正是探针读数）。"
+}

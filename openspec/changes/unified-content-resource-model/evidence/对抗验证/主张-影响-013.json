@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-013",
+  "face": "影响面与静默降级（④ 浏览器隐藏 .tex/.mesh 产物）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D2/D6）、specs/unified-content-resource-model/spec.md、tasks.md（4.1/5.3）、Test/GPUBackendTester/Main.cpp 的 TestCodeSourceDisplay",
+  "anchor": "design D6：「所有提供者 path **相对内容根 CAResources**（单一约定，删「数据型相对资源根/源型相对工程根」双基准）」；design D2：「**引擎 .cs 留 Scripting/Managed**（引擎工程编译）」；spec 场景：「path MUST 都相对 CAResources（无 CAAssets/Scripting 前缀混基准）」",
+  "problem": "TestCodeSourceDisplay 把 6 条源条目的 path 写死为相对工程根：4 条 `CAResources/Shaders/*.slang`、2 条 `Scripting/Managed/*.cs`，并有一条反向断言「path 以 `Shaders/` 开头即报错（应为相对工程根）」。新约定要求 path 相对内容根 CAResources：前 4 条要变成 `Shaders/*.slang`（正好触发那条反向断言），后 2 条引擎 .cs 位于 `Scripting/`——内容根之外，按「相对 CAResources」根本表达不出来（只能写 `../Scripting/...` 或另立基准）。工件没有规定引擎源怎么显示（隐藏？标 source-outside-root 并给取回目录？），tasks 5.3 只有「改源条目后仍过」。",
+  "evidence": "Main.cpp 逐字：「const ExpectedSource expectedSources[] = {」「{ \"CAResources/Shaders/Alpha.slang\", \"shader-source\" },」「{ \"Scripting/Managed/Host.cs\", \"csharp-source\" },」「{ \"Scripting/Managed/Tool.cs\", \"csharp-source\" },」；反向断言逐字：「if (path.rfind(\"Shaders/\", 0) == 0)」「fail(\"E_CODESRC_BASE\", \"源条目 path 是相对资源根的形式（应为相对工程根）：\" + object);」；③ 红态逐字：「// ---- ③ 红态：工程根没有 Scripting/ → 显式 E_ASSET_ROOT（不静默空列表），恢复后 ok ----」；EditorService 的 C# 源根逐字：「sourceRoot = Path.Combine(projectRoot, \"Scripting\");」「handwritten.Add(\"Scripting/\" + relativeFromRoot);」。",
+  "suggestion": "在 design D6 写死引擎源条目的表达（建议：浏览器只显 CAResources 内容根内的源；引擎 `Scripting/Managed` 的 .cs 不再作为 csharp-source 条目，改为一条 `source-omitted`/取回目录标记；用户 .cs 在 CAResources 内按相对路径显示），并据此重写 TestCodeSourceDisplay 的写死期望、反向断言与 ③ 红态（红态改成「内容根不存在」而不是「工程根没有 Scripting/」）。"
+}

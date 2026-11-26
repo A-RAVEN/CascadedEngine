@@ -1,0 +1,9 @@
+{
+  "id": "验收-001",
+  "face": "① 引擎加载游戏调钩子的读数可核性",
+  "severity": "blocking",
+  "claim": "验收只写「游戏侧日志/回值可核」，没有指定日志逐字文本、回值类型、读取的文件或断言的测试名。现有唯一稳定的托管日志通道是引擎侧 Host.LogLine，而 OnEngineReady 的调用计数行正是引擎打印的——断言这一行，在「引擎内偷偷留了一份 UserScript、游戏程序集是空壳」时同样变绿，读数无法归因到游戏程序集。",
+  "location": "tasks.md 1.2 验收（逐字：验收：构建过；TestScriptHost/TestCSharp* 仍过；游戏侧日志/回值可核。）；specs/csharp-host/spec.md 场景「引擎加载游戏程序集并调钩子」；specs/unified-content-resource-model/spec.md 场景「引擎加载游戏并调钩子」",
+  "evidence_ref": "Scripting/Managed/Host.cs 逐字：LogLine($\"[脚本] OnEngineReady 调用 #{UserScript.CalledCount}\"); 与 UserScript.OnEngineReady(s_system);；Scripting/Managed/UserScript.cs 逐字：托管侧自己的 `Console.Out` 在测试进程里会被改道到不同落点（实测同一条命令两次落点不同），只有走宿主那份日志才稳定可见。",
+  "suggested_fix": "在 spec 与 tasks 里写死游戏侧读数与断言位置：① IGameScript.OnEngineReady 返回 int（调用序号），由引擎以固定前缀打印 `[游戏] OnEngineReady #N`；② 游戏侧每次 Tick 通过引擎 log 函数表打印 `[游戏] tick k`；③ 用例在 test_output/<用例>.log 里逐字断言这两行与数值；④ 红态：把 GameScripts.dll 改名，两行必须消失、用例必须红，读数落 evidence/1.2-游戏读数.txt。"
+}

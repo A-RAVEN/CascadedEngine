@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md:5（逐字：「以统一内容根 CAResources 的源文件（.cs/.slang/.png/.obj）按目录派生**可展开文件夹树**，目录=节点、源文件=叶子；**编译/导入产物隐藏**」）",
+  "claim": "四扩展名白名单会静默丢弃内容根现有文件：CAResources 当前有 .slang 16、.png 2、.obj 0、.cs 0，另有 .hdr 1（Images/MonValley_A_LookoutPoint_2k.hdr）、.fbx 1（Models/VikingRoom.fbx）、.hlsl 4、.hslang 4；后四类不在白名单里。spec 没有写这些文件在树里如何标记、略去了什么、能否取回——AGENTS §9 对省略/丢弃要求的三件（标记、说明略去什么、可恢复）全缺；同文件场景 2 还要求「源条目 MUST 与真实源文件逐条一致」，与白名单直接冲突。"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "验收-005",
+  "face": "③ kind=script 注册怎么断言",
+  "severity": "blocking",
+  "claim": "kind=script 与「产物隐藏」「所有 path 相对内容根」互相排斥：GameScripts.dll 的落点工件没写；现有托管构建把引擎 dll 放到 out/build/<preset>/bin（内容根外），没有任何任务要求把游戏 dll 拷到引擎可加载的位置。放在 bin 则它在内容根外、被当产物隐藏后没有任何显示条目能读出 kind=script；显示它则 D6 的「所有提供者 path 相对 CAResources」给不出它的 path（现有 csharp-script 显示资源是相对工程根的 Scripting.Managed.dll）。3.1 与 4.1 无法同时成立。",
+  "location": "design.md D6（逐字：所有提供者 path 相对内容根 CAResources）；tasks.md 3.1 与 4.1；specs/unified-content-resource-model/spec.md 需求「路径约定必须统一相对内容根」",
+  "evidence_ref": "build.py 逐字：out_dir = BUILD_DIR / \"managed\" 与 bin_dir = BUILD_DIR / \"bin\"；Scripting/Managed/Editor/AssetDisplay.cs 逐字：源文件在资源根（CAAssets）之外，无法相对资源根 与 [\".shlib\"] = ShaderLibraryKind,；Scripting/Managed/Editor/EditorService.cs 逐字：sourceRoot = Path.Combine(projectRoot, \"Scripting\");；specs/unified-content-resource-model/spec.md 逐字：.cs/.slang/.png/.obj 源路径都相对 CAResources",
+  "suggested_fix": "先定脚本产物的落点与可见性：要么把 GameScripts.dll 复制到内容根内固定路径（如 CAResources/.build/GameScripts.dll）并写死它的显示 path/kind，要么在 spec 明确「产物 path 相对工程根」是 D6 的例外并写死例外清单。然后 3.1 断言写死 path 与 kind，4.1 的产物隐藏只覆盖 shLib/.tex/.mesh 并预置同样落点的产物文件。"
+}

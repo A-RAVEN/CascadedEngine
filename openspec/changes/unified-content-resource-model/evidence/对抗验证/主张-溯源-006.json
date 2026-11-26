@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md:5（逐字：「源导入器扫 env 目录」）、design.md:26（逐字：「源导入器 env 默认改 CAResources」）、tasks.md:11（逐字：「源导入器 env 默认源根改 CAResources」）",
+  "claim": "「源导入器 env 默认改 CAResources」描述的现状与代码相反：默认源根已经是 CAResources——SourceImporterSupport.cs:29 逐字 `internal const string DefaultSourceDirectory = \"CAResources\";`，环境变量 CASCADED_SOURCE_IMPORTERS_DIR 只做覆盖（:31-35 `return string.IsNullOrEmpty(declared) ? DefaultSourceDirectory : declared;`）。tasks 2.1 的这条「改默认」对代码没有变化，也构造不出红态。"
+}

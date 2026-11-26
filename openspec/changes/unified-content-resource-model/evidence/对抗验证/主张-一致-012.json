@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md 第 17、22–23 行（D1/D2）与 tasks.md 第 7、12 行、openspec/specs/editor-code-source-display/spec.md 第 44 行",
+  "claim": "D1/D2 只说游戏工程「编 CAResources/**/*.cs」、引擎 .cs「留 Scripting/Managed」，没有钉 `Cascaded.Game.csproj` 放在哪里，也没有排除 obj/bin 或生成源；tasks 2.2 的「排除引擎目录」在 CAResources 扫描里是空条件（引擎目录 Scripting/Managed 不在内容根下）。仓库现有 `Scripting/Managed/obj/Debug/net8.0/` 下已有生成的 .cs，若游戏工程按「编 CAResources/**/*.cs」自然落在内容根内，其 obj 生成文件会进入内容根；而未改的 editor-code-source-display 明确要求 C# 源扫描「排除 obj/ 与生成产物」，本 change 的新规范没有这条排除。"
+}

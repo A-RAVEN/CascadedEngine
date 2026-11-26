@@ -1,0 +1,4 @@
+{
+  "where": "Scripting/Managed/Host.cs 第 238、240、246、735、861、907、909–910、1263–1266、1291–1294、1319–1322、1348–1351 行（引擎程序集静态引用 UserScript）与 openspec/changes/unified-content-resource-model/design.md 第 18 行、tasks.md 第 8 行",
+  "claim": "拆分方案说把 UserScript.cs 迁到游戏程序集、引擎通过 IGameScript 调钩子，但引擎程序集 Host.cs 现在静态引用 UserScript 的 20 余个成员：`UserScript.ReleaseShaderStructSurfaces/ReleaseTextureSurfaces/ReleaseRenderSurfaces`、`UserScript.LastCreated`、`UserScript.OnEngineReady/CalledCount/LastCreatedSummary`、`UserScript.OnRenderProbe/LastRenderSummary/LastRenderReadings`、`OnConstantColorProbe/…`、`OnStructuredBufferProbe/…`、`OnTextureProbe/…`。design D1 定义的 IGameScript 只有 OnEngineReady/Tick/OnShutdown 三个钩子，没有渲染探针入口、表面释放入口与读数成员；迁移后引擎无法再静态调用这些成员，tasks 1.2 却要求 TestScriptHost/TestCSharp* 仍过。"
+}

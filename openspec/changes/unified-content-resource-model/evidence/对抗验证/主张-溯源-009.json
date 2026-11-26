@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md:7（逐字：「验收：构建过；GameScripts.dll 产出；引擎 dll 不含用户类型」）与 specs/csharp-host/spec.md:12（逐字：「引擎 dll MUST NOT 含用户脚本类型」）",
+  "claim": "「引擎 dll 不含用户类型」不可执行：没有命令、没有期望读数、没有红态；「用户类型」没有定义——UserScript.cs 里除 public `UserScript` 还有 5 个 internal 探针类（CSharpTriangleProbe、CSharpConstantColorProbe、CSharpStructuredBufferProbe、CSharpTextureProbe、CallbackProbe）。仓库里没有 ildasm/MetadataLoadContext/GetTypes() 之类的 dll 类型检查工具（全仓 0 命中），本 change 也没有新增该断言或工具的任务。"
+}

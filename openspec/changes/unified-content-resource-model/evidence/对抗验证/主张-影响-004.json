@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-004",
+  "face": "影响面与静默降级（① 引擎/游戏拆分破坏既有测试）",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/tasks.md（1.2）",
+  "anchor": "tasks.md 1.2：「验收：构建过；TestScriptHost/TestCSharp* 仍过；游戏侧日志/回值可核。」",
+  "problem": "这句验收不可执行：① `TestCSharp*` 是通配写法，`--list` 实测 26 条里以 TestCSharp 开头的有 7 条（Window / Triangle / WindowCallbacks / ConstantColor / StructuredBuffer / TextureSampling / Scene），全量 22 条里直接依赖用户脚本探针的有 5 条（Triangle/ConstantColor/StructuredBuffer/TextureSampling/Scene），加上 TestCSharpWindow 共 6 条；到底哪几条必须过没有点名。② 没有命令、没有期望读数（例如 TestCSharpTriangle 的判据是日志里出现 `probe=triangle` 读数行，不只是退出码 0）。③ 没有红态构造——「构建过」在 UserScript.cs 没被任何工程编进去时同样成立（SDK 空通配也能构建成功），是恒真判据。④「游戏侧日志/回值可核」没有点名日志文件名、行格式或回值，执行者可以随便打一行日志交差。",
+  "evidence": "tasks.md 原文见上；`GPUBackendTester.exe --list` 的写死清单（Main.cpp 12374-12429 共 26 条）含 TestScriptHost/TestCSharpWindow/TestCSharpTriangle/TestCSharpScene/TestCSharpWindowCallbacks/TestCSharpConstantColor/TestCSharpStructuredBuffer/TestCSharpTextureSampling 等；全量 22 条清单见 Main.cpp 12806-12845；TestCSharpTriangle 的判据逐字：「if (!ReadHostProbeReadings(\"test_output/TestCSharpTriangle.log\", \"triangle\", &readings))」。",
+  "suggestion": "把 1.2 的验收改成点名清单：`GPUBackendTester.exe --test TestScriptHost --backend vulkan`、`--test TestCSharpTriangle`、`--test TestCSharpScene`、`--test TestCSharpWindowCallbacks`（各两后端）全部通过；每条给一条读数（例如 `test_output/TestCSharpTriangle.log` 含 `probe=triangle`、`TestCSharpScene.log` 含 `onStart=2`）；红态：删掉 `[UnmanagedCallersOnly]` 的 Boot 或断开探针入口，对应用例必须红。"
+}

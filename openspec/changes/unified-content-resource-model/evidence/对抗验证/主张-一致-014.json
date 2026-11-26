@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md 第 18 行、tasks.md 第 7 行 与 specs/csharp-host/spec.md 第 4 行、specs/unified-content-resource-model/spec.md 第 14 行",
+  "claim": "IGameScript 的钩子集合在 change 内部有两种口径：design D1 与 tasks 1.1 写「OnEngineReady/Tick/OnShutdown」三个钩子，而 csharp-host 的 MODIFIED 要求与新增能力要求都只写「调 `IGameScript` 钩子（OnEngineReady/Tick）」两个，任何场景都没有要求 OnShutdown 在关闭时被调用。按规范归档后 OnShutdown 不是受验证的行为，按 design/tasks 实现又多一个规范不认的钩子。"
+}

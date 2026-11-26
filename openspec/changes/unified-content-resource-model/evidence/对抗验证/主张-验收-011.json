@@ -1,0 +1,9 @@
+{
+  "id": "验收-011",
+  "face": "⑥ 红态（缺游戏 dll/空根）可构造性",
+  "severity": "blocking",
+  "claim": "5.1 的红态不可构造：①「缺游戏 dll 报错」——spec 与 design 没有任何缺 dll 的行为要求（错误码/日志文本/退出码），无法写期望；②「空根空态」——spec 明写空根=合法空态 ok=true 空数组，把它当红态与规范矛盾；③ 同一个独立进程用例里同时要求编辑器服务、着色器扫描与游戏钩子，而编辑器服务是进程级一次性状态机、源导入器测试本来要用临时根避免覆盖真实 shLib，这三套夹具在一个用例里无法共存。",
+  "location": "tasks.md 5.1（逐字：tester 用例（独立进程）：功能文件夹混放→各扫描器认出+游戏钩子+kind=script+树源条目+产物隐藏；红态（缺游戏 dll 报错/空根空态）。验收：独立过；红态各能红（evidence/5.1-*.txt）。）；specs/editor-asset-browser/spec.md（逐字：空根=合法空态）",
+  "evidence_ref": "specs/csharp-host/spec.md 与 specs/unified-content-resource-model/spec.md 全文均无「缺少 GameScripts.dll」时的行为规定（可 grep GameScripts 核对）；docs/testing.md 逐字：**必须独立进程跑** —— 编辑器服务是进程级一次性状态机 与 防着色器导入器在无色源时产空库覆盖真实 shLib、新资产污染真实 CAAssets",
+  "suggested_fix": "拆分 5.1 并删除矛盾红态：① 缺 dll 先在 spec 定义行为（例如 Boot 返回错误码 E_GAME_ASSEMBLY_MISSING、日志固定文本、tester status=fail），红态=改名 dll；② 空根改为绿态用例（ok=true、assets 空数组），不是红态；③ 编辑器树/扫描器/游戏钩子各用一个独立进程用例、各用临时根（编辑器用例自带临时根，扫描器用例不碰真实 CAResources），并分别给读数文件。"
+}

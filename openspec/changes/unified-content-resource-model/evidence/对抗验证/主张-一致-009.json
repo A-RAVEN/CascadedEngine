@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md 第 5 行（编译/导入产物隐藏)与 openspec/specs/source-importers-png-obj/spec.md 第 16、30、68 行（本 change 未列 Modified、无增量）及 Test/GPUBackendTester/Main.cpp 第 10737、10751 行",
+  "claim": "本 change 要求资产浏览器「编译/导入产物隐藏（shLib/dll/.tex/.mesh 不进树）」，但生效 source-importers-png-obj 没有被本 change 修改，它明确要求「资产浏览器 list-assets MUST 含写死 path/kind=texture……条目」（OBJ 同理要求 mesh 条目），视觉验收也要求「底部 dock MUST 显示写死的 kind=texture/mesh registered 条目」；TestSourceImporters 现在逐条断言 6 个 texture 与 1 个 mesh 出现在 list-assets。隐藏 .tex/.mesh 后，这些未改要求与既有断言一条都过不了。"
+}

@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-存在-004",
+  "face": "⑦ ShaderImporter / 源导入器源根",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md D3 与 tasks.md 2.1",
+  "anchor": "design.md D3 逐字：「ShaderImporter/源导入器源根改 CAResources（现 shader 已是；源导入器 env 默认改 CAResources）」；tasks.md 2.1 逐字：「源导入器 env 默认源根改 CAResources」",
+  "problem": "源导入器的默认源根**已经**是 CAResources：环境变量未设时直接返回字面量 `\"CAResources\"`。这条「改」是空改动——执行者照字面会找不到可改之处，或者改完把验收算成进展，而真正剩下的工作只是「把用户 .cs 也放进这个根」。工件把已达成的状态写成待改项，会让 2.1 的进展读数与验收失真。",
+  "evidence": "`Scripting/Managed/Assets/Importers/SourceImporterSupport.cs` 逐字 `internal const string DefaultSourceDirectory = \"CAResources\";`（第 29 行）、逐字 `return string.IsNullOrEmpty(declared) ? DefaultSourceDirectory : declared;`（第 34 行）、逐字注释「默认源根：工程内 `CAResources/`（design D7：① 源与 ② 资产都进工程，源是重建原点）」与「测试传临时绝对路径，生产默认工程内 `CAResources/`」。另一条源根路线（shader）确已扫 CAResources：`VulkanRenderBackendNew/private/RenderBackend_Vulkan.cpp` 逐字 `m_ShaderImporter.SetSourceDirectory(p / \"CAResources\");`。读数见 `证据-存在-004.md`。",
+  "suggestion": "把 design D3 的括号改成实测现状：「源导入器默认源根已是 CAResources（`SourceImporterSupport.cs` 的 `DefaultSourceDirectory`），本 change 只需保证用户 .cs 与 png/obj 同根」；tasks 2.1 删掉「默认源根改 CAResources」，只保留「用户 .cs 迁入 CAResources 功能文件夹」与其验收，避免把空改动记成进展。"
+}

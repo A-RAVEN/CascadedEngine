@@ -1,0 +1,9 @@
+{
+  "id": "验收-014",
+  "face": "⑦ 既有 TestScriptHost/TestCSharp* 拆分后如何仍过",
+  "severity": "blocking",
+  "claim": "「TestEditorAssetBrowser/TestSourceImporters/TestCodeSourceDisplay 改源条目后仍过」没有写死新期望：现 TestCodeSourceDisplay 钉死 8 条、其中 2 条 csharp-source，且 C# 源根是工程根下 Scripting/；迁移后用户 .cs 在 CAResources，若仍扫 Scripting 就只显示引擎源，用例照样绿，而「源 .cs 可浏览」没被验证。TestSourceImporters 现钉死 list-assets 的产物条目 Images/A/Test.tex（kind=texture），改成源条目后应出现哪个 path/kind 也没写。",
+  "location": "tasks.md 5.3（逐字：既有 22 用例零差异 + TestEditorAssetBrowser/TestSourceImporters/TestCodeSourceDisplay 改源条目后仍过）；specs/editor-asset-browser/spec.md 场景「数据型列表与真实文件逐条一致」",
+  "evidence_ref": "docs/testing.md 逐字：8 条 = 3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 source-omitted + 1 探针 shLib 与 csharp-script 注册显示资源 `Scripting.Managed.dll` 绑 `CSharpSourceDisplayProvider`（扫 Scripting 手写 *.cs 排除 obj；Scripting/Managed/Editor/EditorService.cs 逐字：sourceRoot = Path.Combine(projectRoot, \"Scripting\");；docs/testing.md 转述（非逐字）：NextPath 把 Images/A/Test.png 映射成 Images/A/Test.tex",
+  "suggested_fix": "给这三个用例各写死改动后的完整期望条目（path+kind 逐条）与红态：TestCodeSourceDisplay 期望「CAResources/<功能文件夹>/Foo.cs → kind=csharp-source」且 Scripting 引擎源只出现在明确列出的条数里；TestSourceImporters 期望源条目 `Images/A/Test.png → kind=<spec 定义值>` 且产物 `Images/A/Test.tex` 不出现；TestEditorAssetBrowser 用真实源文件预置并逐条钉死。每条红态=删一个源文件 → 条目数 -1、用例子红。"
+}

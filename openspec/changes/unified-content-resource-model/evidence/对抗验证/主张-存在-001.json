@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-存在-001",
+  "face": "③ UserScript 钩子现状（OnEngineReady / Tick）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（Context 第 5 行、Open Questions 第 3 条）与 tasks.md 1.1 / 1.2",
+  "anchor": "design.md 逐字：「3. IGameScript 钩子形状——沿用 UserScript 现有 OnEngineReady/Tick。」；design.md D1 逐字：「反射找实现 `IGameScript`（OnEngineReady/Tick/OnShutdown，定义在引擎）的类型实例化调钩子（现 UserScript 的钩子迁成 IGameScript 实现）」；tasks.md 1.1 逐字：「引擎定义 `IGameScript`（OnEngineReady/Tick/OnShutdown）」",
+  "problem": "工件把「UserScript 现有的 Tick」当成可沿用的现状，但 UserScript 里没有 Tick：它的每帧钩子叫 OnUpdate(SceneModel scene, double deltaSeconds)，由 SceneRuntime.Tick 调。OnShutdown 在全仓 *.cs 里也 0 命中（UserScript 与引擎侧都没有）。另外 UserScript 是 `static class`，而 design D1 要求「反射找实现 IGameScript 的类型实例化调钩子」——照字面「沿用」会去找一个不存在的钩子，并试图实例化一个静态类。IGameScript 本身是新接口，名字可以自定；错的是「现有」二字把新形状写成既有形状，会让 1.2 的执行者去找 UserScript.Tick。",
+  "evidence": "`Scripting/Managed/UserScript.cs` 逐字 `public static class UserScript`（第 31 行）、`public static void OnEngineReady(IWindowSystem windows)`（第 68 行）、`public static void OnStart(SceneModel scene)`（第 94 行）、`public static void OnUpdate(SceneModel scene, double deltaSeconds)`（第 105 行）；对该文件检索 `void Tick` = **0 命中**。全仓 *.cs（排除 obj/bin）检索 `OnShutdown` = **0 命中**。`OnUpdate` / `OnStart` 的真实调用点逐字 `UserScript.OnStart(scene);`（`Scripting/Managed/Scene/SceneRuntime.cs` 第 169 行）、逐字 `UserScript.OnUpdate(s_Active, deltaSeconds);`（同文件第 221 行）；`OnEngineReady` 的真实调用点逐字 `UserScript.OnEngineReady(s_system);`（`Scripting/Managed/Host.cs` 第 907 行）。全文读数见 `证据-存在-001.md`。",
+  "suggestion": "二选一并写进工件：① 把 design 第 5 行的「现状」改成真实钩子名（OnEngineReady / OnStart / OnUpdate），Open Question 3 的答案写成「IGameScript 沿用 OnEngineReady 语义；每帧钩子名由新接口定为 Tick（新名）或沿用 OnUpdate，实施时二选一并写进 tasks」；② 明确「UserScript 现有的是 OnUpdate，不是 Tick」。同时给 design D1 的「实例化」补一句处置：UserScript 现为 static class，须改成实例类型或加一个实例包装类型，否则 1.2 的「反射找 IGameScript 实现并实例化」对现有 UserScript 无对象可实例化。"
+}

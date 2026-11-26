@@ -1,0 +1,9 @@
+{
+  "id": "验收-012",
+  "face": "⑦ 既有 TestScriptHost/TestCSharp* 拆分后如何仍过",
+  "severity": "blocking",
+  "claim": "钩子调用时机与既有测试互斥：D1 写「引擎 Boot 后 Assembly.LoadFrom(GameScripts.dll) ... 调钩子」，但 Boot 发生在模块初始化、测试还没登记 IWindowSystem 实例之前；TestCSharpWindow 依赖 OnEngineReady 在第一次 Tick 成功绑定后才被调用（脚本在那时建窗、窗口计数 +1）。按 D1 字面在 Boot 调 OnEngineReady，窗口系统为空，TestCSharp* 必红；工件没写调用时机，1.2 与 D1 无法同时满足。",
+  "location": "design.md D1（逐字：引擎 Boot 后 `Assembly.LoadFrom(GameScripts.dll)`，反射找实现 `IGameScript`（OnEngineReady/Tick/OnShutdown，定义在引擎）的类型实例化调钩子）；tasks.md 1.2；Test/GPUBackendTester/Main.cpp 的 TestCSharpWindow",
+  "evidence_ref": "Test/GPUBackendTester/Main.cpp 逐字：脚本建窗计数：建窗前 {} → Tick(回值 {}) 之后 {} / UpdateSystem 之后 {} 与 bool const firstTick = scriptTickValue == 1;；Scripting/Managed/Host.cs 逐字：if (!s_userScriptCalled && s_system != null) 与 s_userScriptCalled = true; 与 UserScript.OnEngineReady(s_system);；CSharpHost/private/CSharpHost.cpp 逐字：int32_t bootResult = m_boot(&api); 与 void SetInterfaceInstance(uint32_t interfaceId, char const* instanceName, void* instance) override",
+  "suggested_fix": "在 design/spec 写死时序：游戏程序集在 Boot 时只加载/实例化，`OnEngineReady` 在第一次成功绑定 IWindowSystem 之后调用（与现状一致）；并加一条读数断言顺序（例如引擎日志 `[游戏] 绑定后调用 OnEngineReady`，且 TestCSharpWindow 的窗口计数 +1 仍成立）。若确实要改成 Boot 时调用，则 Hook 签名必须允许 IWindowSystem 为空，并新增用例覆盖「Boot 时无窗口系统仍不崩、首次绑定时补调」的语义。"
+}

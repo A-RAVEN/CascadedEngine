@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/proposal.md:7（逐字：「Unity 只有一个 Assets/ 根、功能文件夹混放」）",
+  "claim": "「Unity 只有一个 Assets/ 根」不准确：Unity 6.6 的 Project window reference 工具栏逐字有「Hidden packages count – Select this property to toggle the visibility of the packages in the Project window」，说明 Project 窗口还显示 Packages；default-directories 页也列出 Assets/Library/Logs/Packages/ProjectSettings/Temp/UserSettings 多个项目目录。「单根」只在「用户创作资产」这一层成立。另：Library 不在 Project 窗口显示这一点成立（逐字「It also doesn't display in the Project window of the Unity Editor」）。"
+}

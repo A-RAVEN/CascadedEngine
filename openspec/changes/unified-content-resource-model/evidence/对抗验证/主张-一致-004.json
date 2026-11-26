@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/specs/unified-content-resource-model/spec.md 第 26–28 行（新增「路径约定必须统一相对内容根」）与 openspec/specs/editor-asset-browser/spec.md 第 30、37–40 行（「协议加法必须以 PROTOCOL.md 为唯一事实源且三处镜像一致」，本 change 未改）",
+  "claim": "change 的新增要求删掉「数据型相对资源根/源型相对工程根」双基准、要求所有显示提供者 path 相对 CAResources；但生效 editor-asset-browser 的第二条要求没有被本 change 修改，它仍写「AssetEntry 路径基准 MUST 按种类区分：数据型种类 path=相对资源根；源种类（shader-source/csharp-source）path=相对工程根」，其场景还要求 PROTOCOL.md 2.6「MUST 写明源种类 path=相对工程根」。归档后同一份 editor-asset-browser 规范里两条要求互相否定。"
+}

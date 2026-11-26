@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-015",
+  "face": "影响面与静默降级（⑤ 绑定产物逐字节不变声称）",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/tasks.md（5.3）、proposal.md（Impact「不动」）",
+  "anchor": "tasks 5.3：「绑定基线 0/0/0」；proposal：「**不动**：GPU 绑定面/CodeGen；资源注册表本体；协议 list-assets 形状（path+kind）」",
+  "problem": "「绑定基线 0/0/0」不是一个可复现的判据：tasks 5.3 没有给基线文件、产物目录与命令，而 `Tools/CodeGen/check_binding_baseline.py` 的 `--baseline` 与 `--product-dir` 都是 `required=True`，缺一个就是 argparse 退出 2；脚本 docstring 写的「当前基线」还是 `2026-11-11-csharp-bindings-namespace-alignment` 那份旧锚，而最近几批实际用的是 `2026-11-23-csharp-resource-asset-foundation/evidence/新锚.txt`。同一句「0/0/0」可以来自任意锚、任意一次运行；而「0/0/0」本身是结果不是判据。C# 工程拆分本身不动 CodeGen 输入（见「本面未发现blocking-⑤-CodeGen.md」），所以这条不是实质冲突，是验收不可核。",
+  "evidence": "tasks.md 原文见上；脚本逐字：「parser.add_argument(\"--baseline\", required=True, help=\"基线文件路径\")」「parser.add_argument(\"--product-dir\", required=True, help=\"产物目录（codegen/bindings）\")」「2 = 判据自身失效（基线文件不存在、产物目录不存在、基线「条目数」与实际行数不符）」「**当前基线**：`openspec/changes/archive/2026-11-11-csharp-bindings-namespace-alignment/evidence/基线产物哈希.txt`」；归档 `2026-11-25-editor-code-source-display/tasks.md` 4.1 的写法是点名命令 + `--baseline <新锚>` + `--product-dir out/build/x64-debug/codegen/bindings` + 期望「缺失0/不一致0/多余0」；同目录对抗验证 `证据-存在-004.md` 已经对同一句「0/0/0」判过 misleading。",
+  "suggestion": "把 5.3 的「绑定基线 0/0/0」改成可执行命令，照上一批写法：`python Tools/CodeGen/check_binding_baseline.py --baseline openspec/changes/archive/2026-11-23-csharp-resource-asset-foundation/evidence/新锚.txt --product-dir out/build/x64-debug/codegen/bindings`，期望输出「缺失 0 / 不一致 0 / 多余 0」且退出码 0；并写清本批是否换锚（C# 拆分不碰生成器，应不换锚、保持 0/0/0）；证据落 `evidence/5.3-基线.txt`。"
+}

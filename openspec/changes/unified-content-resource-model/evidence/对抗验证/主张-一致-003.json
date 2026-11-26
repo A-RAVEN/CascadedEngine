@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/proposal.md 第 25–28 行（Modified Capabilities）与 openspec/changes/unified-content-resource-model/specs/ 目录（仅 csharp-host、editor-asset-browser、unified-content-resource-model 三份增量）",
+  "claim": "proposal 的「### Modified Capabilities」逐条列出 `editor-asset-browser`、`resource-importer`、`csharp-host` 三项，但 `openspec show unified-content-resource-model --json` 的 deltas 只有 csharp-host 1 条 MODIFIED、editor-asset-browser 1 条 MODIFIED、unified-content-resource-model 3 条 ADDED，`specs/` 下没有 resource-importer 目录；归档时不会有任何 resource-importer 的要求被改写。声明的修改能力与实际增量对不上。"
+}

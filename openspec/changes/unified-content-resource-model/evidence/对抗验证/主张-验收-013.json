@@ -1,0 +1,9 @@
+{
+  "id": "验收-013",
+  "face": "⑦ 既有 TestScriptHost/TestCSharp* 拆分后如何仍过",
+  "severity": "blocking",
+  "claim": "UserScript 除 OnEngineReady/Tick 外还承担 4 个渲染探针、场景 OnStart/OnUpdate、3 个 Release 函数和约 20 个静态读数，引擎侧直接引用它们（Host.cs、SceneRuntime.cs、SceneProbe.cs）。IGameScript 只定义 OnEngineReady/Tick(/OnShutdown)，任务也没有迁移这些钩子。把 UserScript 移出引擎后这些引用编译不过；不移出就违反「引擎 dll 不含用户类型」。因此在工件给定的接口下，1.2「TestScriptHost/TestCSharp* 仍过」无法达成。",
+  "location": "tasks.md 1.2 验收（逐字：TestScriptHost/TestCSharp* 仍过）；design.md D1（逐字：现 UserScript 的钩子迁成 IGameScript 实现）；specs/unified-content-resource-model/spec.md 需求段（逐字：调 `IGameScript` 钩子（OnEngineReady/Tick））",
+  "evidence_ref": "Scripting/Managed/Host.cs 逐字：UserScript.ReleaseShaderStructSurfaces();、UserScript.ReleaseTextureSurfaces();、UserScript.ReleaseRenderSurfaces();、UserScript.OnRenderProbe(s_system, s_renderBackend);、UserScript.OnConstantColorProbe(s_system, s_renderBackend);、UserScript.OnStructuredBufferProbe(s_system, s_renderBackend);、UserScript.OnTextureProbe(s_system, s_renderBackend);、IWindow borrowed = UserScript.LastCreated;；Scripting/Managed/Scene/SceneRuntime.cs 逐字：UserScript.OnStart(scene); 与 UserScript.OnUpdate(s_Active, deltaSeconds);；Scripting/Managed/Scene/SceneProbe.cs 逐字：int beforeRepeat = UserScript.StartCount;",
+  "suggested_fix": "二选一并写进 spec/tasks：① 把 IGameScript 扩成完整钩子面（OnEngineReady/Tick/OnShutdown/OnStart/OnUpdate/OnRenderProbe/OnConstantColorProbe/OnStructuredBufferProbe/OnTextureProbe/ReleaseSurfaces），每个钩子给精确签名与返回值，逐条加任务与验收（TestCSharpTriangle/ConstantColor/StructuredBuffer/TextureSampling/Scene 各一条固定日志行）；② 保留渲染探针与场景钩子在引擎程序集，只迁移生命周期钩子，并把「用户类型」的定义缩小为「只有 IGameScript 实现类」。同时把 1.2 的验收从通配改成点名用例清单。"
+}

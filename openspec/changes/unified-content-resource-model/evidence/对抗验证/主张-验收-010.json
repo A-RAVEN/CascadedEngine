@@ -1,0 +1,9 @@
+{
+  "id": "验收-010",
+  "face": "⑤ 混放被各扫描器认出",
+  "severity": "blocking",
+  "claim": "spec 要求「MUST NOT 再各自写死 Scripting/CAResources 双根」，但 design D2 与 tasks 1.1/1.2 又要求引擎工程编 Scripting/Managed/*.cs、游戏工程编 CAResources/**/*.cs，build.py 必须写死这两个目录路径。按 spec 字面（写死双根 = 0 处）这条永远红，按设计实现又必然写死两处；「扫描器按扩展名认文件」没有一条能同时成立的验收读数。",
+  "location": "specs/unified-content-resource-model/spec.md 需求段（逐字：MUST NOT 再各自写死 Scripting/CAResources 双根。）；design.md D2（逐字：引擎工程编 Scripting/Managed/*.cs；游戏工程编 CAResources/**/*.cs）",
+  "evidence_ref": "tasks.md 1.1 逐字：新建 `Cascaded.Game` csproj（AssemblyName GameScripts，ProjectReference 引擎，编 CAResources/**/*.cs）；tasks.md 2.2 逐字：C# 游戏编译扫 `CAResources/**/*.cs`（排除引擎目录）；build.py 逐字：csproj = PROJECT_DIR / \"Scripting\" / \"Managed\" / \"Scripting.Managed.csproj\"；Scripting/Managed/Scripting.Managed.csproj 逐字：<Compile Include=\"@(CascadedBindingFile)\" />（引擎工程另有生成绑定目录）",
+  "suggested_fix": "把要求改成可核的形态：「扫描器入口只接受一个源根参数；扫描器源文件里不得再出现 CAResources/Scripting 字面量（构建脚本的工程路径属构建配置，不计入）」，并给出 `Select-String -Path <扫描器源文件> -Pattern 'CAResources|Scripting'` 期望 0 结果；同时把「两个工程各自的源目录」写进 build.py 的配置项而不是散落字面量。"
+}

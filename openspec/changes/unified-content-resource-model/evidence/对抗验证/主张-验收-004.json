@@ -1,0 +1,9 @@
+{
+  "id": "验收-004",
+  "face": "③ kind=script 注册怎么断言",
+  "severity": "blocking",
+  "claim": "「注册表有 kind=script 条目」不可观测：资源注册表 API 只有按 path 的 HasResource/GetResource，没有 kind 字段；kind 只存在于显示层的扩展名映射。3.1 没给查询命令、没给写死 path，也没有任何地方能读出「注册表里的 kind」，这条验收既写不出断言，也无法变红。",
+  "location": "tasks.md 3.1 验收（逐字：验收：构建过；注册表有 kind=script 条目；list-assets 含 .cs 源条目。）；specs/unified-content-resource-model/spec.md 场景「脚本产物注册为资源」（逐字：注册表 MUST 有 kind=script 的 GameScripts 资产条目）",
+  "evidence_ref": "GeneralResources/header/CAResource/ResourceManagingSystem.h 逐字：virtual bool HasResource(castl::string const& path) const = 0; 与 virtual castl::shared_ptr<IResource> GetResource(castl::string const& path) const = 0;；Scripting/Managed/Editor/AssetDisplay.cs 逐字：[\".shlib\"] = ShaderLibraryKind,（种类映射只在显示层）；EditorService.cs 逐字：string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));",
+  "suggested_fix": "把判据拆成两条可执行断言并写死取值：① 注册表：`HasResource(\"<写死 dll 相对路径>\") == true` 且 `GetResource(...)` 非空（C++ tester 直接调）；② 显示层：对写死 path 调显示提供者，断言 `kind == \"script\"` 且 path 逐字相等。在 spec 里增加 kind=script 的 path 约定与查询入口，否则「注册表有 kind」这句话应删掉。"
+}

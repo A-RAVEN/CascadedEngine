@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md:7 与 specs/csharp-host/spec.md:12（同 009）",
+  "claim": "该判据口径可被绕过：若只按类型名黑名单查 `UserScript`，5 个探针类（CSharpTriangleProbe 等）留在引擎 dll 仍然通过；若按「类型来自 CAResources 下的源文件」查，dll 元数据里没有源文件路径（PDB 才有文档名，且 PDB 不参与 dll 检查），仓库也没有对应工具。要可核必须先定义「哪些类型算用户类型」，再给一条反向红态：故意把一个用户类型编进引擎 dll，该判据必须变红；构造不出红态就说明判据是恒真的。"
+}

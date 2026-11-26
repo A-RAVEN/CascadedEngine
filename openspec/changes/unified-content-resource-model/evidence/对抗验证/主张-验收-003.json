@@ -1,0 +1,9 @@
+{
+  "id": "验收-003",
+  "face": "② 「引擎 dll 不含用户类型」怎么核",
+  "severity": "blocking",
+  "claim": "「引擎 dll 不含用户类型」没有任何可执行判据：未写 dll 路径、未点名用户类型名、未给检查工具与期望读数；仓库现有 Tools/check_*.py 全部对源码或生成产物，没有读程序集类型表的工具。后果是这条核心判据可被空壳游戏程序集绕过：把 UserScript.cs 留一份在引擎工程、游戏工程放个空程序集，1.1「GameScripts.dll 产出」、1.2「TestScriptHost/TestCSharp* 仍过」、5.3 回归全部变绿，而引擎/游戏拆分实际没发生。",
+  "location": "tasks.md 1.1 验收（逐字：验收：构建过；GameScripts.dll 产出；引擎 dll 不含用户类型。）；specs/unified-content-resource-model/spec.md 需求段（逐字：用户 .cs MUST NOT 编进引擎 dll。）；specs/csharp-host/spec.md 场景（逐字：引擎 dll MUST NOT 含用户脚本类型）",
+  "evidence_ref": "Scripting/Managed/Scripting.Managed.csproj 逐字：<AssemblyName>Scripting.Managed</AssemblyName>；build.py 逐字：out_dir = BUILD_DIR / \"managed\" 与 bin_dir = BUILD_DIR / \"bin\" 与 (\"Scripting.Managed.dll\", \"Scripting.Managed.runtimeconfig.json\"；Test/GPUBackendTester/Main.cpp 逐字：脚本建窗计数：建窗前 {} → Tick(回值 {}) 之后 {} / UpdateSystem 之后 {}；Tools/ 下现有检查脚本没有读托管程序集类型表的实现",
+  "suggested_fix": "写死三样：① dll 路径 `out/build/x64-debug/bin/Scripting.Managed.dll` 与 `.../GameScripts.dll`；② 用户类型名（`Scripting.Managed.UserScript` 或迁移后的实现类全名）；③ 新增 `Tools/check_game_assembly_split.py`，用 System.Reflection.Metadata 读类型表，断言引擎 dll 命中该类型名 0 次、GameScripts.dll 命中 1 次且能看到实现 IGameScript 的类型，退出码非零即红；在 1.1 验收里写「脚本输出 0/1 两行 + 红态：把类型放回引擎工程后脚本退出码 1」。"
+}

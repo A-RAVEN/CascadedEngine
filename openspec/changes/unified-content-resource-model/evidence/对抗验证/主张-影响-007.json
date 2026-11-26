@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-007",
+  "face": "影响面与静默降级（② 用户 .cs 迁 CAResources 后的编译归属）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D1）、tasks.md（1.1）、build.py 的 build_managed()",
+  "anchor": "tasks 1.1：「新建 `Cascaded.Game` csproj（AssemblyName GameScripts，ProjectReference 引擎，编 CAResources/**/*.cs）；build.py 编两工程。验收：构建过；GameScripts.dll 产出；引擎 dll 不含用户类型」",
+  "problem": "新工程的路径、编译项与产物落点三件都没定，而三件都会直接决定运行期能不能找到游戏 dll：① csproj 位置没写，SDK 工程默认通配 `**/*.cs`——放仓库根会把 `Scripting/Managed/*.cs` 一起编进游戏 dll（违反 design「只编内容根里的用户 .cs」），放 `CAResources/` 会把 `obj/`、`bin/` 生成在内容根里（`obj` 下的 `AssemblyInfo.cs` 会被源树当 csharp-source 扫出来，工件没有排除要求）。② build.py 的 `build_managed()` 只 `dotnet build` 一个 csproj，并把固定 4 个文件拷到 `out/build/<preset>/bin/`，清单里没有 `GameScripts.dll`；tasks 1.1 的验收只要求「GameScripts.dll 产出」，它可以在 `out/build/<preset>/managed/` 里存在并让验收过，而引擎按 exe 目录找它时找不到。③ 两工程的构建顺序与 `-o` 输出目录没写；游戏工程 ProjectReference 引擎，若同用一个 `-o` 目录，后编的游戏会覆盖引擎输出，谁是最终产物没有规定。",
+  "evidence": "build.py 逐字：「csproj = PROJECT_DIR / \"Scripting\" / \"Managed\" / \"Scripting.Managed.csproj\"」「completed = subprocess.run([dotnet, \"build\", str(csproj), \"-c\", configuration, \"-o\", str(out_dir), f\"-p:CascadedBindingDir={binding_dir}\"], cwd=str(PROJECT_DIR))」「for name in (\"Scripting.Managed.dll\", \"Scripting.Managed.runtimeconfig.json\", \"Scripting.Managed.deps.json\", \"Microsoft.Web.WebView2.Core.dll\"): … shutil.copy2(source, bin_dir / name)」；注释逐字：「宿主只把 bin/ 当程序集目录（bin/ 同时是 exe 目录 = hostfxr 组件目录）」「缺了就是运行期 FileNotFoundException，不是编译错误」；tasks 1.1 原文见上；design D2 逐字：「引擎 .cs 留 Scripting/Managed（引擎工程编译）」；`Scripting/Managed/Scripting.Managed.csproj` 无 `EnableDefaultCompileItems` 设置（默认 true，`**/*.cs` 通配）。",
+  "suggestion": "tasks 1.1 写死三件：① csproj 路径固定为 `Scripting/Game/Cascaded.Game.csproj`（不要放 CAResources，避免 obj/bin 落进内容根）；② `<EnableDefaultCompileItems>false</EnableDefaultCompileItems>` + 显式 `Compile Include=\"..\\..\\CAResources\\**\\*.cs\"`（若 csproj 在 Scripting/Game），并给一条 grep 判据；③ build.py 增加第二段 `dotnet build` 与拷贝 `GameScripts.dll` 到 `out/build/<preset>/bin/`，验收写 `Test-Path out/build/x64-debug/bin/GameScripts.dll` 为真 + 构建顺序（先引擎后游戏）。"
+}

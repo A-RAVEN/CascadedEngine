@@ -1,0 +1,4 @@
+{
+  "where": "openspec/specs/editor-code-source-display/spec.md 第 23–25、42–49 行（生效规范，本 change 未列 Modified、无增量）与 openspec/changes/unified-content-resource-model/design.md 第 37–38 行（D6）及 specs/unified-content-resource-model/spec.md 第 26–28 行",
+  "claim": "生效 editor-code-source-display 规定 shader-source/csharp-source 的 path 一律「相对工程根」、CSharpSourceDisplayProvider「MUST 扫 `Scripting/` 手写 *.cs」并注册在 `(csharp-script, \"Scripting.Managed.dll\")`；本 change 的 D6 与新增要求改成「所有显示提供者 path 相对内容根 CAResources」、用户 .cs 迁到 CAResources、显示资源换成 GameScripts.dll，却没有把 editor-code-source-display 列进 Modified Capabilities，也没有该能力的增量。归档后这份生效规范会继续要求扫 Scripting/ 并输出相对工程根的 path，与新规范直接冲突。"
+}

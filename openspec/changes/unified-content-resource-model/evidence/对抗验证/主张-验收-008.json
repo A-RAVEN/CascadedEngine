@@ -1,0 +1,9 @@
+{
+  "id": "验收-008",
+  "face": "⑤ 混放被各扫描器认出",
+  "severity": "blocking",
+  "claim": "2.1「功能文件夹混放 Foo.cs/Foo.slang/Foo.png 被各扫描器认出」没有命令、没有各扫描器的期望读数。三类「认出」对应完全不同的机制（C# 是构建期 dotnet build、shader 是启动扫描、png/obj 是拉取式导入器），各自应该留下什么产物/注册/日志工件没写。尤其 Foo.cs：GameScripts.dll 是否含 Foo 类型、编译是否真的包含该文件，都没有可断言的读数。",
+  "location": "tasks.md 2.1 验收（逐字：验收：构建过；功能文件夹混放 Foo.cs/Foo.slang/Foo.png 被各扫描器认出（evidence/2.1-*.txt）。）；specs/unified-content-resource-model/spec.md 场景「功能文件夹混放被各扫描器认出」",
+  "evidence_ref": "build.py 逐字：[dotnet, \"build\", str(csproj), \"-c\", configuration, \"-o\", str(out_dir),（C# 是构建期）；VulkanRenderBackendNew/private/RenderBackend_Vulkan.cpp 逐字：m_ShaderImporter.SetSourceDirectory(p / \"CAResources\");；Scripting/Managed/Assets/Importers/SourceImporterSupport.cs 逐字：internal const string DefaultSourceDirectory = \"CAResources\";；tasks.md 1.1 只验 GameScripts.dll 产出，未验类型清单",
+  "suggested_fix": "把「认出」拆成三条写死读数：① `Tools/check_game_assembly_split.py` 输出 `game_types=Foo`（GameScripts.dll 类型表命中 Foo）；② 生成的 shLib 字节里含 `Shaders/Foo.slang`（可用 Python 在 dll/shLib 字节里搜 UTF-8 串）；③ `HasResource(\"Images/Foo.tex\")` 为真且落盘字节头魔数正确。三条各自给红态（删 Foo.cs / 删 Foo.slang / 删 Foo.png 后对应读数消失），读数落 evidence/2.1-*.txt。"
+}

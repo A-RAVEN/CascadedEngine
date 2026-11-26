@@ -1,0 +1,4 @@
+{
+  "where": "openspec/specs/csharp-script/spec.md 第 6–13 行（生效规范，本 change 未列 Modified）与 openspec/changes/unified-content-resource-model/design.md 第 18、22 行、tasks.md 第 8 行、specs/csharp-host/spec.md 第 4 行",
+  "claim": "本 change 把 `Scripting/Managed/UserScript.cs` 迁到 CAResources 并改成实现 IGameScript 的实例（design D1/D2、tasks 1.2），但生效 csharp-script 规范没有被本 change 修改，它仍要求「`Scripting/Managed/UserScript.cs` SHALL 提供一个静态类，内含唯一入口 `public static void OnEngineReady(IWindowSystem windows)`」，并逐场景钉死 `UserScript.OnEngineReady`/`OnStart`/`OnUpdate` 的静态调用与 TestScriptHost 的 Tick 序号判据。迁移后这些判据没有一条还能按原文成立，且规范里没有对应的 MODIFIED/REMOVED 承接。"
+}

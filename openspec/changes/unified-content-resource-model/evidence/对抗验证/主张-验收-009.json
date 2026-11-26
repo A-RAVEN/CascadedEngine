@@ -1,0 +1,9 @@
+{
+  "id": "验收-009",
+  "face": "⑤ 混放被各扫描器认出",
+  "severity": "misleading",
+  "claim": "该场景里 shader 与图/模型两条在改动前就已经成立：Vulkan 后端已把着色器导入器的源根设为 CAResources，PNG/OBJ 导入器默认源根也已是 CAResources。把 Foo.slang/Foo.png 放进 CAResources 功能文件夹，改动前的代码就能认出——这两条读数没有红态；真正新增的只有 .cs 进入内容根，而 .cs 那条又没有判据（见 验收-008）。",
+  "location": "tasks.md 2.1（逐字：shader 导入源根 CAResources（已是））；specs/unified-content-resource-model/spec.md 需求段（逐字：shader 导入扫 *.slang、图/模型导入扫 *.png/*.obj）",
+  "evidence_ref": "VulkanRenderBackendNew/private/RenderBackend_Vulkan.cpp 逐字：m_ShaderImporter.SetSourceDirectory(p / \"CAResources\");；Scripting/Managed/Assets/Importers/SourceImporterSupport.cs 逐字：internal const string DefaultSourceDirectory = \"CAResources\";；design.md D3 逐字：ShaderImporter/源导入器源根改 CAResources（现 shader 已是；源导入器 env 默认改 CAResources）",
+  "suggested_fix": "把 2.1 的验收改成「改动前/改动后差分」：在同一台机器上先用改动前代码跑一次同一功能文件夹，保存 shLib/tex 命中数为 0 或缺失；改动后同一文件夹命中为 1。或者把这条验收缩到只剩 .cs 一条，并把 shader/图两条删掉，避免把既有行为算成本次改动。"
+}

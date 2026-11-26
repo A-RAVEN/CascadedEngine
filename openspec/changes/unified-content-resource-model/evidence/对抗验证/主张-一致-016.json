@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md 第 11 行、design.md 第 26 行 与 Scripting/Managed/Assets/Importers/SourceImporterSupport.cs 第 25–35 行",
+  "claim": "tasks 2.1 与 design D3 都写「源导入器 env 默认源根改 CAResources」，但现状代码里这个默认值已经是 CAResources：`SourceImporterSupport.cs` 的 `internal const string DefaultSourceDirectory = \"CAResources\";`，`SourceDirectory()` 在环境变量为空时直接返回它。也就是说任务里点名的这项「改」没有可做的差异，按任务文字实现不出新行为，验收也核不到「改前/改后」的区别。"
+}

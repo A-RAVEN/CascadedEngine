@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md 第 24 行（5.3 验收）与 openspec/specs/source-importers-png-obj/spec.md 第 63 行、openspec/specs/editor-code-source-display/spec.md 第 58 行、openspec/specs/editor-asset-browser/spec.md 第 92–97 行",
+  "claim": "tasks 5.3 同时要求「既有 22 用例零差异」和「TestEditorAssetBrowser/TestSourceImporters/TestCodeSourceDisplay 改源条目后仍过」——改断言本身就不是零差异，两句互相否定。更硬的是：这三个用例的期望被未被本 change 修改的生效规范逐条钉死（TestSourceImporters 的 list-assets texture/mesh 条目、TestCodeSourceDisplay 的「path 相对工程根」源条目、TestEditorAssetBrowser 的 Browser.shLib/.tex/.res 夹具），按 tasks 改测试就违反生效规范，不改又过不了；本 change 没有这三份规范的增量，也没有按「改判据三条」留改前/改后对照。"
+}

@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md:18（逐字：「反射找实现 `IGameScript`（OnEngineReady/Tick/OnShutdown，定义在引擎）的类型实例化调钩子（现 UserScript 的钩子迁成 IGameScript 实现）」）、tasks.md:7（逐字：「引擎定义 `IGameScript`（OnEngineReady/Tick/OnShutdown）」）、design.md:54（逐字：「IGameScript 钩子形状——沿用 UserScript 现有 OnEngineReady/Tick」）",
+  "claim": "IGameScript 的钩子集合与现状不符：全仓 OnShutdown 命中 0 处；Scripting/Managed/UserScript.cs 里没有 Tick 成员（Tick 是 Host.cs:281-282 的 [UnmanagedCallersOnly] public static int Tick(double) 引擎入口）；UserScript 现有公共钩子是 OnEngineReady（UserScript.cs:68）、OnStart（:94）、OnUpdate（:105）。「沿用 UserScript 现有 OnEngineReady/Tick」里只有 OnEngineReady 是真的。"
+}

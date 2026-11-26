@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-012",
+  "face": "影响面与静默降级（④ 浏览器隐藏 .tex/.mesh 产物）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md、tasks.md（5.3）、Test/GPUBackendTester/Main.cpp 的 TestSourceImporters ② 段",
+  "anchor": "spec：「MUST NOT 显示 shLib/dll/.tex/.mesh 产物条目」；tasks 5.3：「TestSourceImporters……改源条目后仍过」",
+  "problem": "TestSourceImporters 的 ② 段（资产浏览器 list-assets 联动）断言 6 条 `.tex`（kind=texture）与 1 条 `.mesh`（kind=mesh）逐条出现在结果里，path/kind 全对、且条目只有两字段。新 spec 要求 .tex/.mesh 产物隐藏 → 这 7 条断言全红。该用例的源文件在另一个临时目录（`workspace/source`），临时资源根（`workspace/root`）里没有 `.png/.obj`，所以改成源条目后只能断言 0 条，② 段「list-assets 联动」这一判据实质消失。tasks 5.3 只写「改源条目后仍过」，没有说这 7 条断言改写什么、也没有说夹具要重排。",
+  "evidence": "Main.cpp 逐字：「for (TextureCase const& fixture : textureCases)」「if (!FindAssetObject(entries, fixture.relativeAsset, entry))」「fail(\"E_SRCIMPORT_EDITOR_LIST\", \"list-assets 结果里没有 \" + fixture.relativeAsset + \"；结果：\" + result);」「requireField(entry, \"kind\", \"texture\");」「requireField(entry, \"path\", meshPath);」「requireField(entry, \"kind\", \"mesh\");」「CA_LOG(\"[TestSourceImporters ②] 资产浏览器 list-assets：6 条 texture + 1 条 mesh 的 path/kind 全对\"」；textureCases 的 relativeAsset 是 `Images/A/*.tex`，meshPath 是 `Models/B.mesh`；spec 逐字见主张-影响-011。",
+  "suggestion": "二选一并写进 tasks：① 把源文件放进内容根，② 段断言 6 条 `.png` 源条目 + 1 条 `.obj` 源条目（path 相对内容根、kind 用源的种类），并加「产物条目 0 条」的反向断言；② 若保留产物断言，删掉「隐藏 .tex/.mesh」这条 spec 或把它缩到只对某类条目生效——不许用「0 条也 ok」通过。"
+}

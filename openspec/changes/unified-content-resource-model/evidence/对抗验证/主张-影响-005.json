@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-005",
+  "face": "影响面与静默降级（② 用户 .cs 迁 CAResources 后的编译归属）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D1/D2）、tasks.md（1.1/1.2）",
+  "anchor": "design D1：「游戏程序集＝新工程 `Cascaded.Game`（AssemblyName GameScripts）：只编**内容根里的用户 .cs**，`ProjectReference` 引擎工程」「游戏引用引擎 API（同 Assembly-CSharp 引用 UnityEngine）」；tasks 1.1：「新建 `Cascaded.Game` csproj……编 CAResources/**/*.cs」",
+  "problem": "「游戏引用引擎 API」这句话在代码里没有对应的公开面：UserScript.cs 用到的引擎渲染糖层 6 个类型全是 internal（`ScriptRenderTarget`、`ScriptTexture`、`ScriptBuffer`、`ScriptShaderStruct`、`ScriptRenderGraph`、`ScriptRenderBackend`），生成绑定产物里还有 660 处 internal（`IWindowHandle`、`IWindowBindings`、各 `*Bindings` 表类等）。`ProjectReference` 只暴露 public 类型，UserScript.cs 迁进 GameScripts 后按现状会成片 CS0122。工件没有一条任务说这些 internal 要公开化、加 `InternalsVisibleTo(\"GameScripts\")`，还是把探针从用户脚本拆回引擎（后者又和「UserScript.cs 整文件迁」冲突，见主张-影响-001）。",
+  "evidence": "NativeRenderSugar.cs 逐字：「internal sealed class ScriptRenderTarget : IDisposable」「internal sealed class ScriptTexture : IDisposable」「internal sealed class ScriptBuffer : IDisposable」「internal sealed class ScriptShaderStruct : IDisposable」「internal sealed class ScriptRenderGraph : IDisposable」「internal sealed class ScriptRenderBackend : IDisposable」；UserScript.cs 逐字：`internal static ScriptRenderTarget RenderWindowTarget;`、`internal static ScriptRenderGraph RenderGraph;`、`internal static void OnRenderProbe(IWindowSystem windows, ScriptRenderBackend backend)`；生成绑定实测：`rg -c \"internal\" out/build/x64-debug/codegen/bindings/*.Bindings.cs` 合计 660 处，`cawindow__IWindow.Bindings.cs` 首部为「internal readonly struct IWindowHandle」「internal static unsafe class IWindowBindings」。",
+  "suggestion": "design D1 增加一个决策：引擎对游戏的公开面是什么（建议：把 6 个糖层类型改成 public 并写进 tasks 的逐类型清单，或声明 `InternalsVisibleTo(\"GameScripts\")` 并说明为什么不走 public）；tasks 1.1 的验收加一条能失败的编译判据：`dotnet build Cascaded.Game.csproj` 成功且 `GameScripts.dll` 含实现 IGameScript 的用户类型，`Scripting.Managed.dll` 不含该类型；红态：糖层仍 internal 时构建报 CS0122。"
+}

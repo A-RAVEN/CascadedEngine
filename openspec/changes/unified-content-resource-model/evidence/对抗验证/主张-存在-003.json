@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-存在-003",
+  "face": "⑤ build.py 的 C# 构建 / GameScripts.dll 落点",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md D1 / Impact 与 tasks.md 1.1",
+  "anchor": "design.md D1 逐字：「**引擎加载游戏**：引擎 Boot 后 `Assembly.LoadFrom(GameScripts.dll)`，反射找实现 `IGameScript`……」；tasks.md 1.1 逐字：「build.py 编两工程。验收：构建过；GameScripts.dll 产出」",
+  "problem": "build.py 的托管段是单工程硬编码 + 拷贝白名单：`build_managed()` 里只有一个 csproj 路径常量，`dotnet build` 只编它；产物拷到 `bin/` 的名单写死 4 个文件名，逐个 `is_file()` 检查、缺一个就抛错。于是 ①「编两工程」实际要改三处（工程常量、第二次编译、拷贝白名单），工件一处没点名；② `GameScripts.dll` 的落点与 `Assembly.LoadFrom` 的解析基准没定义——裸名 `GameScripts.dll` 在 hostfxr 宿主下的基准目录不确定（既有代码注释记载 `AppContext.BaseDirectory` 实测为空串），而 build.py 现在只把 4 个文件拷进 `bin/`，`GameScripts.dll` 不会自己出现在那里。",
+  "evidence": "`build.py` 逐字 `csproj = PROJECT_DIR / \"Scripting\" / \"Managed\" / \"Scripting.Managed.csproj\"`（第 1009 行）、逐字 `[dotnet, \"build\", str(csproj), \"-c\", configuration, \"-o\", str(out_dir),`（第 1024 行）、逐字 `for name in (\"Scripting.Managed.dll\", \"Scripting.Managed.runtimeconfig.json\", \"Scripting.Managed.deps.json\",`（第 1037 行）、逐字 `raise RuntimeError(f\"托管构建没有产出 {name}（在 {out_dir} 下找不到）\")`（第 1041 行）；`build.py` 里 `GameScripts` **0 命中**。全仓 `*.csproj` 只有一份（`Scripting/Managed/Scripting.Managed.csproj`），`*.sln` **0 份**；全仓源码 `Assembly.LoadFrom` **0 命中**。读数见 `证据-存在-003.md`。",
+  "suggestion": "把 1.1 拆成可核的三点：① 游戏工程文件路径（如 `Cascaded.Game/Cascaded.Game.csproj`，`<AssemblyName>GameScripts</AssemblyName>`）；② `build.py` 改动点逐个点名——工程常量、第二次 `dotnet build`（注意 `CascadedBindingDir` 也要传给游戏工程，否则引用引擎侧绑定类型会缺）、`bin/` 拷贝白名单加 `GameScripts.dll` 且 `raise` 名单同步；③ `Assembly.LoadFrom` 的基准写成「相对引擎程序集所在目录解析」（同既有 `Path.GetDirectoryName(typeof(...).Assembly.Location)` 手法），路径作为读数打日志，验收就核这一行。"
+}

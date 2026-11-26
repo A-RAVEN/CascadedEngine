@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md:18（逐字：「引擎 Boot 后 `Assembly.LoadFrom(GameScripts.dll)`」）、specs/csharp-host/spec.md:4 与 :10-12（只覆盖「加载成功→实例化并调钩子」）、tasks.md:22（逐字：「红态（缺游戏 dll 报错/空根空态）」）",
+  "claim": "缺 GameScripts.dll 时的失败可见性没有写进规范：design 只写「Boot 后 Assembly.LoadFrom」，csharp-host 的场景只覆盖加载成功并调钩子，没有错误码/日志/停服/空态要求；tasks 5.1 只在括号里提「缺游戏 dll 报错」。实现可以静默地「引擎照跑、没有游戏」，资产浏览器也没有「脚本资源缺失」这类标记——这是未标记的降级面（AGENTS §9 静默降级条款）。"
+}

@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md:7（逐字：「Unity 参照：单 Assets/ 根、功能文件夹混放 .cs/.shader/.png；Project 窗口=源文件夹树，Library/（编译产物）隐藏；UnityEngine（引擎）vs Assembly-CSharp（用户）两程序集」）",
+  "claim": "「UnityEngine vs Assembly-CSharp 两程序集」不准确：Unity 6.6 官方手册的 Assembly definitions 页逐字写「No Engine References – References to UnityEngine assemblies」（复数），Unity 引擎侧按模块拆成 UnityEngine.CoreModule 等程序集；用户侧也不止一个，还有 Assembly-CSharp-firstpass、Assembly-CSharp-Editor 与 asmdef 程序集。类比方向（引擎/用户两套程序集）成立，「两程序集」的数量描述不成立。"
+}

@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md 第 3–5 行（MODIFIED 需求正文）与 openspec/specs/editor-asset-browser/spec.md 第 9–11 行（生效需求正文）",
+  "claim": "MODIFIED 需求的标题与生效规范逐字一致，但改后正文删掉了生效规范里的两条 MUST：「dock 高 MUST 可配（`CASCADED_EDITOR_DOCK_HEIGHT`，默认值与范围登记 README）」与「本批 MUST 只读，MUST NOT 提供编辑/删除/重命名/导入」，改后只剩「本批只读」。这是与本 change 目标无关的既有判据放松：归档后生效规范不再要求 dock 高度可配、也不再明确禁止编辑/删除/重命名/导入。"
+}

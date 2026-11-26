@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/design.md:18 与 tasks.md:8（逐字：「引擎 Boot 后反射 `Assembly.LoadFrom(GameScripts.dll)` 找 IGameScript 实例调钩子」）",
+  "claim": "加载链只写了裸文件名 `GameScripts.dll` 与「反射找 IGameScript」，没有写路径解析基准（.NET 把 Assembly.LoadFrom 的参数当文件路径交给 Path.GetFullPath，相对路径按进程当前目录解析），也没有写加载上下文同一性判据；若 hostfxr 加载的引擎与 LoadFrom 加载的游戏不在同一 AssemblyLoadContext，IGameScript 的类型身份不一致、cast 失败。风险成立与否取决于引擎所在 ALC，工件两者都没查/没写。"
+}

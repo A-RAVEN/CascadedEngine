@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md:24（逐字：「既有 22 用例零差异 + TestEditorAssetBrowser/TestSourceImporters/TestCodeSourceDisplay 改源条目后仍过 + CoreTests 26 + 绑定基线 0/0/0 + --list/docs 同步。验收：零差异+全过」）",
+  "claim": "22/26/0-0-0 能溯源到旧文档，但来源自身矛盾且 tasks 5.3 没给命令：docs/testing.md:105 仍写「当前清单一共 24 条」（同页 :10/:32 写 26 个测试），docs/testing.md:249 的解释也只提第 23/24 条；实测 Main.cpp 唯一注册用例 26 条、其中 4 条独立进程，26-4=22 才成立。「0/0/0」不在任何文件里逐字出现（全仓 grep 0 命中），check_binding_baseline.py 的输出口径是「缺失/内容不一致/多余」三类，tasks 5.3 也没点出脚本路径 Tools/CodeGen/check_binding_baseline.py。CoreTests 26 可溯源（docs/testing.md:29「PASSED 行数当前为 26」）。"
+}

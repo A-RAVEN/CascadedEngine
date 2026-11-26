@@ -1,0 +1,9 @@
+{
+  "id": "验收-002",
+  "face": "① 引擎加载游戏调钩子的读数可核性",
+  "severity": "blocking",
+  "claim": "IGameScript 的钩子签名与回值在工件里没有定义：spec 只写 OnEngineReady/Tick，design D1 与 tasks 1.1 又多出 OnShutdown；没有任何一句规定 Tick 收什么参数、返回什么、错误如何上报。「回值可核」因此没有对象；现有 TestScriptHost 断言的 1→2 是引擎 Host.Tick 的计数，与游戏钩子无关。",
+  "location": "specs/unified-content-resource-model/spec.md 需求「脚本必须是一种资源且引擎游戏程序集拆分」；specs/csharp-host/spec.md 第二段；design.md D1 与 Open Questions 3；tasks.md 1.1",
+  "evidence_ref": "specs/unified-content-resource-model/spec.md 逐字：引擎 MUST 反射加载游戏程序集并调 `IGameScript` 钩子（OnEngineReady/Tick）；design.md D1 逐字：反射找实现 `IGameScript`（OnEngineReady/Tick/OnShutdown，定义在引擎）的类型实例化调钩子；tasks.md 1.1 逐字：引擎定义 `IGameScript`（OnEngineReady/Tick/OnShutdown）；Test/GPUBackendTester/Main.cpp 逐字：int32_t first = pScriptHost->Tick(0.016);；Scripting/Managed/Host.cs 逐字：return s_tickCount;",
+  "suggested_fix": "在 spec 写出完整接口（逐签名）：`int OnEngineReady(IWindowSystem windows)`、`int Tick(double deltaSeconds)`、`void OnShutdown()`；并写死游戏 Tick 计数从 1 开始、引擎 Host.Tick 回值仍为引擎自己的计数；把 TestScriptHost 的断言扩成两组读数（引擎 1→2、游戏 1→2），红态为不调用游戏 Tick 时第二组缺失。"
+}

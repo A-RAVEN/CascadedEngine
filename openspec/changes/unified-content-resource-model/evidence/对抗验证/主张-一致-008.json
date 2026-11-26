@@ -1,0 +1,4 @@
+{
+  "where": "openspec/specs/csharp-host/spec.md 第 92–97 行（「托管侧必须进构建，缺 SDK 必须失败」，本 change 未改）与 openspec/changes/unified-content-resource-model/design.md 第 17 行、tasks.md 第 7 行、build.py 第 1009–1038 行",
+  "claim": "本 change 增加第二个托管工程/程序集（GameScripts），但没有修改 csharp-host 的「托管侧必须进构建」要求：该要求仍用单数写「托管侧的 `.csproj` MUST 由 `build.py` 编译，产物（程序集 + `runtimeconfig.json`）MUST 落到 `build.py` 的输出目录并与 host 模块同目录」，缺 SDK 时也只描述这一套。design/tasks 没有定 GameScripts.csproj 的路径、GameScripts.dll 的输出目录、是否需要 runtimeconfig.json、以及缺 SDK 时两工程各自的失败/跳过语义；build.py 现状也只编 `Scripting/Managed/Scripting.Managed.csproj` 并只拷 `Scripting.Managed.*`。"
+}

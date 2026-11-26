@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-008",
+  "face": "影响面与静默降级（③ 扫描器源根改 CAResources）",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（Context、D3）、tasks.md（2.1）",
+  "anchor": "design Context：「shader 导入扫 `CAResources/`（ShaderImporter），源导入器扫 env 目录」；design D3：「ShaderImporter/源导入器源根改 CAResources（现 shader 已是；源导入器 env 默认改 CAResources）」；tasks 2.1：「源导入器 env 默认源根改 CAResources」",
+  "problem": "「源导入器 env 默认改 CAResources」在代码里**已经是现状**：`SourceImporterEnvironment.DefaultSourceDirectory` 的值就是 `\"CAResources\"`。这条任务没有可做的改动，工件对现状的描述（「源导入器扫 env 目录」）也不准确。真正的问题被这条空任务遮住：默认值是**相对路径**，按进程 CWD 解析；而唯一相关用例 `TestSourceImporters` 永远传绝对的 `CASCADED_SOURCE_IMPORTERS_DIR`，从不走默认值——所以 2.1 的验收「功能文件夹混放被各扫描器认出」对「默认源根」这一项没有任何能失败的判据。",
+  "evidence": "SourceImporterSupport.cs 逐字：「internal const string DefaultSourceDirectory = \"CAResources\";」「string declared = Environment.GetEnvironmentVariable(SourceDirectoryVariable); return string.IsNullOrEmpty(declared) ? DefaultSourceDirectory : declared;」「/// 默认源根：工程内 `CAResources/`（design D7：① 源与 ② 资产都进工程，源是重建原点）。」；Main.cpp 逐字：「::SetEnvironmentVariableA(\"CASCADED_SOURCE_IMPORTERS_DIR\", sourceRoot.generic_string().c_str());」（sourceRoot = `workspace/source`，%TEMP% 下绝对路径）；Test 侧只有 TestSourceImporters 设置该变量（同用例另有清理/日志/断言 4 处），没有任何用例在不设它时跑默认值。",
+  "suggestion": "把 design Context/D3 改成如实描述「默认已是 CAResources（相对路径）」，并二选一：① 删掉这条空任务；② 若确实要改，把默认值改成由工程根/exe 目录推导的绝对路径，并加一条红态用例（把 CWD 设到仓库外仍能扫到内容根），验收点名读数（例如 `png_source_directory=<内容根绝对路径>`）。"
+}

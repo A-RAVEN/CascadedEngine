@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md 第 18 行（4.1 验收：list-assets 无产物条目）与 openspec/specs/editor-asset-browser/spec.md 第 42–44 行（「显示提供者必须资产中心且按种类注册」，本 change 未改）、第 11 行",
+  "claim": "tasks 4.1 要求 list-assets「无产物条目」，但未被修改的 editor-asset-browser「显示提供者必须资产中心且按种类注册」要求 `EnumerateAssets` MUST 整合资产根文件枚举条目与注册显示资源条目、按 path 去重排序——资产根（CAAssets）枚举出来的正是 .tex/.mesh/.res/.shLib 这些产物。把产物条目从 list-assets 去掉，等于让这条未改要求失去输入；同时 .res 既不在新源扩展名列表（.cs/.slang/.png/.obj）也不在隐藏清单（shLib/dll/.tex/.mesh），它在浏览器/协议里的去向没有任何要求承接。"
+}

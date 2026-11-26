@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/specs/editor-asset-browser/spec.md:5 与 Scripting/Managed/Editor/AssetDisplay.cs:106、Test/GPUBackendTester/Main.cpp:6371、tasks.md:24（逐字：「TestEditorAssetBrowser/TestSourceImporters/TestCodeSourceDisplay 改源条目后仍过」）",
+  "claim": "未知扩展名的行为与既有实现/测试冲突：现实现逐字注释「未知扩展名落 `file` 种类而不是报错（资产根里出现新产物时浏览器不该整体失败）」（AssetDisplay.cs:106），TestEditorAssetBrowser 写死断言 `{ \"Docs/Notes.txt\", \"file\" }`（Main.cpp:6371）；新 spec 的四扩展名闭集会让 .txt 等静默消失，而 tasks 5.3 只说「改源条目后仍过」，没有规定未知扩展名是保留为 kind=file、隐藏并标记、还是禁止出现——规范、实现、测试三方对不上。"
+}

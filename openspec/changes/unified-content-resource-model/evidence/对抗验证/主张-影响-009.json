@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-009",
+  "face": "影响面与静默降级（③ 扫描器源根改 CAResources）",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/specs/unified-content-resource-model/spec.md、tasks.md（5.3）、Test/GPUBackendTester/Main.cpp 的 TestSourceImporters 夹具",
+  "anchor": "spec 要求：「MUST 以 `CAResources/` 为**单一内容根**：shader/图/模型源与用户 C# 脚本同根、功能文件夹混放」；tasks 5.3：「TestSourceImporters 改源条目后仍过」",
+  "problem": "TestSourceImporters 的夹具把「源根」与「资源根」建成两个互不相干的临时目录：`workspace/source` 放 .png/.obj 源，`workspace/root` 收 .tex/.mesh 产物，分别用 `CASCADED_SOURCE_IMPORTERS_DIR` 与 `SetResourceRootPath` 指定。新模型要求源与产物同属一个内容根（由内容根派生浏览器源树），这个夹具布局与新语义不兼容：若 list-assets 改为枚举内容根，夹具的内容根（临时资源根）里一个 .png/.obj 都没有，② 断言只能改成 0 条；若不改枚举根，就还是旧的双根语义。tasks 5.3 只写「改源条目后仍过」，没有「重排夹具/把源放进内容根」的任务，也没有说明 6 张 tex + 1 个 mesh 的裸字节断言怎么随之调整。",
+  "evidence": "Main.cpp 逐字：「const std::filesystem::path workspace = std::filesystem::temp_directory_path() / (\"CascadedSourceImporters_\" + backend);」「const std::filesystem::path root = workspace / \"root\";」「const std::filesystem::path sourceRoot = workspace / \"source\";」「ctx.pResourceManagingSystem->SetResourceRootPath(root.generic_string());」「::SetEnvironmentVariableA(\"CASCADED_SOURCE_IMPORTERS_DIR\", sourceRoot.generic_string().c_str());」；源文件写入 `sourceRoot / \"Images\" / \"A\" / \"Test.png\"`、`sourceRoot / \"Models\" / \"B.obj\"`；产物断言读 `root / \"Images\" / \"A\" / \"Test.tex\"`。生产侧同样是两根：`ctx.resourcePath = (rootPath / \"CAResources\").string();`、`ctx.assetPath = (rootPath / \"CAAssets\").string();`。",
+  "suggestion": "tasks 2.x/5.3 增加夹具重排：把源目录改成内容根（或内容根下的功能文件夹），产物根仍用临时目录以隔离真实 CAAssets；明确 6 张 `.tex` + 1 个 `.mesh` 的裸字节断言不变（只换路径基准），并给出重扫/重建判据的期望读数。"
+}

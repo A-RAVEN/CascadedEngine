@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/unified-content-resource-model/tasks.md 第 7 行（1.1）与第 12 行（2.2），以及 design.md 第 23 行（引擎 .cs 在 Scripting/Managed）",
+  "claim": "tasks 1.1 与 2.2 对同一个扫描范围给了不同口径：1.1 写「编 CAResources/**/*.cs」，2.2 写「扫 CAResources/**/*.cs（排除引擎目录）」。但引擎目录是 Scripting/Managed（design D2），它不在 CAResources 下，所以在 CAResources 扫描里「排除引擎目录」是空条件；两条任务都没有排除 obj/bin/生成源。按 1.1 做和按 2.2 做得到同一结果，任务里的排除条件无法被验收，也无法据此判断哪条口径是准的。"
+}

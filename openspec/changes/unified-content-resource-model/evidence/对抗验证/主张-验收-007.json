@@ -1,0 +1,9 @@
+{
+  "id": "验收-007",
+  "face": "④ 文件夹树派生与产物隐藏断言",
+  "severity": "blocking",
+  "claim": "4.2 的验收「tsc+vite 过；grep 产物渲染 0」不能失败：没有 grep 的 pattern、目标文件与期望读数；tsc/vite 只证明编译过，不测树派生。目录节点/可展开在现有 path+kind 平铺条目里不存在（树由前端派生），C++ 侧没有断言。并且既有 TestEditorAssetBrowser 的三条预置是 .tex/.shLib（都是产物）+ .txt（未知扩展名，显示与否未定义）——换根过滤后旧断言必须放宽，而放宽到「空数组」或多一条未知文件都不构成「树显示了源文件」的证据；空根又是 spec 的合法空态，改完仍可全绿而树里没有 .cs/.slang/.png/.obj。",
+  "location": "tasks.md 4.2 验收（逐字：验收：tsc+vite 过；grep 产物渲染 0。）；tasks.md 5.2（逐字：文件夹树展开显示功能文件夹混放源文件、无产物，read_image 核对）；specs/editor-asset-browser/spec.md 场景「文件夹树派生与产物隐藏」",
+  "evidence_ref": "Test/GPUBackendTester/Main.cpp 逐字：{ \"Assets/Registered.tex\", \"texture\" }、{ \"ShaderLibraries/Browser.shLib\", \"shader-library\" }、{ \"Docs/Notes.txt\", \"file\" }；specs/editor-asset-browser/spec.md 逐字：空根=合法空态；Scripting/Managed/Editor/EditorService.cs 逐字：string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));；AssetDisplay.cs 种类表只有 .shlib/.tex/.mesh/.res，没有 .cs/.slang/.png/.obj",
+  "suggested_fix": "① 给前端树派生加一个纯函数测试（固定输入 path 列表 → 固定输出树 JSON，含目录节点与叶子、零产物叶）；② 5.2 截图验收写死必须看到的文字标签（如 Foo、Foo.cs、Foo.slang、Foo.png）与必须看不到的扩展名，并规定截图前预置文件清单；③ 4.2 的 grep 改成具体命令与期望：`node Tools/check_asset_tree.js` 退出码 0；④ spec 定义 .slang/.png/.obj 源条目的 kind 取值（如 shader-source/texture-source/mesh-source），否则无法逐条断言 path+kind。"
+}

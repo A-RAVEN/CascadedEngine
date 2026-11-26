@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-016",
+  "face": "影响面与静默降级（⑥ 缺游戏 dll 的行为）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/unified-content-resource-model/design.md（D1）、specs/csharp-host/spec.md（MODIFIED）、tasks.md（5.1）",
+  "anchor": "design D1：「引擎 Boot 后 `Assembly.LoadFrom(GameScripts.dll)`，反射找实现 `IGameScript` 的类型实例化调钩子」；tasks 5.1：「红态（缺游戏 dll 报错/空根空态）」",
+  "problem": "spec 与 design 都没有定义「GameScripts.dll 不存在 / 加载失败」时的行为；唯一出现这句的是 tasks 5.1 的括号「缺游戏 dll 报错/空根空态」——那是用例描述，不是规范条文，也不是 design 决策。仓库现状有两条互不相同的失败口径：引擎 C++ 侧对缺 `Scripting.Managed.dll` 是「打印错误 + `std::exit(3)`」，理由是「带着没有 C# 支持继续跑正是规范里 MUST NOT 的静默降级」；托管侧 Host 的失败口径是返回错误码 + `LastError`。GameScripts 的加载若写在 Host 的 try/catch 里（最自然的位置），FileNotFoundException 会被吞成 `s_lastError` 或干脆不处理，「没有游戏脚本」看起来是合法状态——TestScriptHost 只断言 `LastError` 为空且 Tick 回值 1/2，会照常绿；只有 TestCSharpWindow（等 OnEngineReady 建窗）和 tasks 5.1 才会红。工件没有选定口径，5.1 一条用例挡不住静默降级。",
+  "evidence": "CSharpHost.cpp 逐字：「// 失败即\"初始化失败\"：引擎里没有错误回传通道，所以按 spec 的硬判据让进程以非零码退出，// 而不是带着\"没有 C# 支持\"继续跑（那正是 spec 里 MUST NOT 的静默降级）。」「[[noreturn]] void Fatal(std::string const& reason)」「std::exit(3);」；CSharpHost/README.md 逐字：「初始化失败时 `CSharpHost` 打印一行错误并**让进程以退出码 3 退出** —— 引擎里没有错误回传通道，带着\"没有 C# 支持\"继续跑正是规范里 MUST NOT 的静默降级。」；TestScriptHost 逐字：「if (pScriptHost->LastError()[0] != '\\0')」「int32_t first = pScriptHost->Tick(0.016);」「if (first != 1)」；design D1 只写成功路径，无任何失败分支。",
+  "suggestion": "在 csharp-host 增量 spec 加一个 Scenario：GameScripts.dll 缺失 / 加载失败时 MUST 显式失败（点名找过的路径；沿用引擎既有的退出码 3 或让 Boot 返回非零并在 LastError 点名），MUST NOT 静默跳过游戏钩子；tasks 5.1 的红态点名读数（例如「删掉 bin/GameScripts.dll → 进程退出码 3 且 stderr 含 GameScripts.dll」），并说明空内容根（零用户 .cs）时是否允许「没有游戏程序集」的合法路径。"
+}

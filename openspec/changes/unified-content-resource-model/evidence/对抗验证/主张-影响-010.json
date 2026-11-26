@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-010",
+  "face": "影响面与静默降级（③ 扫描器源根改 CAResources）",
+  "severity": "misleading",
+  "artifact": "openspec/changes/unified-content-resource-model/tasks.md（2.2、5.1）、specs/unified-content-resource-model/spec.md",
+  "anchor": "tasks 2.2：「C# 游戏编译扫 CAResources/**/*.cs（排除引擎目录）。验收：构建过；用户 .cs 进 GameScripts 不进引擎」",
+  "problem": "「用户 .cs 进 GameScripts 不进引擎」没有任何点名命令或产物读数：现有 26 条 tester 用例里没有一条检查游戏程序集内容，CoreTests 也没有；tasks 5.1 的新用例只覆盖「混放被扫描器认出 + 钩子 + kind=script + 源树 + 产物隐藏」，没有「引擎 dll 里有没有用户类型」这一项。照字面执行，「构建过」在用户 .cs 谁都没编进去时同样成立（空工程也构建成功），所以这条验收是恒真的。",
+  "evidence": "tasks 2.2 原文见上；`--list` 26 条清单（Main.cpp 12374-12429）没有游戏程序集断言用例；tasks 5.1 原文：「tester 用例（独立进程）：功能文件夹混放→各扫描器认出+游戏钩子+kind=script+树源条目+产物隐藏；红态（缺游戏 dll 报错/空根空态）」；`Scripting/Managed/Scripting.Managed.csproj` 的编译项由 SDK 通配 + 显式绑定 Include 组成，没有任何机制阻止 UserScript.cs 继续留在引擎工程里被编译。",
+  "suggestion": "把 2.2 的验收改成可失败判据：用 `System.Reflection.Metadata`/`Assembly.LoadFrom` 列 `GameScripts.dll` 的公开类型，断言含内容根里的用户类型（如 `UserScript`）且其中不含 `Host`/`EditorService`；对 `Scripting.Managed.dll` 反向断言不含 `UserScript`。命令写死（例如 `dotnet script`/tester 新用例），红态：把 `UserScript.cs` 留在 `Scripting/Managed` 时该断言红。"
+}
