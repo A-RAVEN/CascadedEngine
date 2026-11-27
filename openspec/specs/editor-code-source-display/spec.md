@@ -3,9 +3,7 @@
 ## Purpose
 
 代码型资产的源文件显示：显示提供者必须可按资源类型加路径注册且资源类型自决展示，shader-library 提供者隐去 shLib 显示其实际编译源路径，C# 脚本经注册显示资源隐去 dll 只显示手写 cs 源，代码型源显示必须有可失败的验收且回归零差异、绑定产物不变。
-
 ## Requirements
-
 ### Requirement: 显示提供者必须可按资源类型加路径注册且资源类型自决展示
 
 `AssetDisplayProviders` MUST 支持 `Register(kind, path, provider)`（path 空＝种类默认，兼容单参）与 `Resolve(kind, path)`（精确 (kind,path)→种类默认→默认提供者）。`EnumerateAssets` MUST 按 `Resolve(kind, relative)` 取提供者。展示什么由资源类型自己决定。**生产注册点 MUST 钉死真实路径**：`(shader-library, "VulkanShaderLibrary.shLib")` 与 `(shader-library, "D3D12ShaderLibrary.shLib")` 绑 ShaderSourceDisplayProvider；探针 `ShaderLibraries/Browser.shLib`（路径不同）MUST 落默认提供者仍显（TestEditorAssetBrowser 不受影响）。MUST 有 off 开关 `CASCADED_EDITOR_SOURCE_DISPLAY=off`（默认 on，登记 README）：off 时不做源显示注册，shLib 落默认仍显。本能力 MUST NOT 注册改变 texture/mesh 展示行为的提供者（数据型展示由它们自己的提供者定，本批不写其要求）。
@@ -41,17 +39,17 @@ MUST 有 `ShaderSourceDisplayProvider`（kind=shader-library）。**源映射 MU
 
 ### Requirement: C# 脚本必须经注册显示资源隐去 dll 只显示手写 cs 源
 
-MUST 有「显示资源注册表」`RegisterDisplayResource(kind, path, provider)`，浏览器 MUST 额外对注册显示资源调 Describe 引入条目（不依赖 path 在 CAAssets）。MUST 注册 (csharp-script, "Scripting.Managed.dll", CSharpSourceDisplayProvider)。该提供者 MUST NOT 产 dll 条目，MUST 扫 `Scripting/` 手写 *.cs（**排除 obj/ 与生成产物**）产源条目（**仅 path+kind**：kind=csharp-source，path=相对工程根）。**128 生成绑定源（out/build/<preset>/codegen/bindings）本批 MUST 明示略去 + 给取回目录路径**，MUST NOT 静默隐藏。主线程扫源填 context，提供者纯投影。
+MUST 有「显示资源注册表」`RegisterDisplayResource(kind, path, provider)`。注册 **(csharp-script, "GameScripts.dll", CSharpSourceDisplayProvider)**（游戏程序集，取代 Scripting.Managed.dll）。该提供者 MUST NOT 产 dll 条目，MUST 扫**内容根 CAResources 的用户 .cs**（取代 Scripting/；引擎 .cs 不显示）产源条目（kind=csharp-source，**path 相对 CAResources**，取代相对工程根）。生成绑定源明示略去+取回目录保留。主线程扫源填 context，提供者纯投影。
 
-#### Scenario: dll 隐去手写 cs 源显现
+#### Scenario: dll 隐去内容根用户 cs 源显现
 
-- **WHEN** 注册 C# 显示资源 + 临时工程根预置手写 .cs（含 obj 干扰文件），list-assets
-- **THEN** 结果 MUST NOT 含 dll 条目；MUST 含每个手写 .cs 源条目（path 相对工程根/kind=csharp-source）逐条等于写死期望；obj 生成 .cs MUST NOT 出现；dll 不在 CAAssets 也 MUST 引入源条目
+- **WHEN** 注册 C# 显示资源 + 内容根预置用户 .cs（含 obj 干扰），list-assets
+- **THEN** MUST NOT 含 dll 条目；MUST 含每个用户 .cs 源条目（path 相对 CAResources/kind=csharp-source）；obj MUST NOT 出现；引擎 .cs（Scripting/Managed）MUST NOT 出现
 
 #### Scenario: 生成绑定源明示略去可取回
 
-- **WHEN** 核对本能力对生成绑定源（codegen/bindings）的处置
-- **THEN** MUST 有标记说明略去了生成绑定源 + 取回目录路径（out/build/<preset>/codegen/bindings）；MUST NOT 无标记静默隐藏
+- **WHEN** 核对生成绑定源处置
+- **THEN** MUST 有标记说明略去 + 取回目录路径；MUST NOT 无标记静默隐藏
 
 ### Requirement: 代码型源显示必须有验收且回归零差异绑定不变
 
@@ -66,3 +64,4 @@ MUST 新增 tester `TestCodeSourceDisplay`（独立进程，进 --list 不进全
 
 - **WHEN** 完成后跑现有 22 用例 + TestEditorAssetBrowser 独立 + CoreTests + 绑定基线 + check_csharp_host_readme
 - **THEN** 现有 22 用例 name+status MUST 与基线零差异、TestEditorAssetBrowser MUST 仍过、CoreTests MUST exit 0 + PASSED 26、绑定产物 MUST 逐字节不变（0/0/0）、check_csharp_host_readme MUST 0 问题、--list MUST 含 TestCodeSourceDisplay（26）且全量仍 22
+

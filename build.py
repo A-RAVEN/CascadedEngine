@@ -994,8 +994,26 @@ def build(target: str | None = None) -> None:
     run_msvc(f"cmake --build {BUILD_DIR}{t}", "_build_build.log")
 
 
+def _dotnet_build(dotnet: str, csproj: Path, out_dir: Path, configuration: str, binding_dir: Path) -> None:
+    """编一个托管工程到 out_dir（引擎与游戏两个工程共用；绑定目录按当前构建目录传进去）。"""
+    print(f"[托管侧] {csproj.name}：dotnet build -c {configuration} → {out_dir}", flush=True)
+    completed = subprocess.run(
+        [dotnet, "build", str(csproj), "-c", configuration, "-o", str(out_dir),
+         f"-p:CascadedBindingDir={binding_dir}"],
+        cwd=str(PROJECT_DIR),
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"dotnet build 失败（{csproj.name}），退出码 {completed.returncode}")
+
+
 def build_managed() -> None:
-    """编托管侧（C# 手写壳）并把产物拷到 bin 目录 —— 与 CSharpHost.dll 同目录，hostfxr 按路径找程序集。
+    """编托管侧（C# 手写壳）+ 游戏程序集，并把产物拷到 bin 目录 —— 与 CSharpHost.dll 同目录，
+    hostfxr 按路径找程序集、游戏程序集也按同一个 exe 目录被 Assembly.LoadFrom 找到。
+
+    unified-content-resource-model 1.1（design D7）：这里是**两个**工程 ——
+      ① 引擎：`Scripting/Managed/Scripting.Managed.csproj`（原样保留，含 UserScript 探针）；
+      ② 游戏：`Scripting/Game/Cascaded.Game.csproj`（AssemblyName=GameScripts，编 CAResources 用户 .cs）。
+    bin 拷贝清单多了 `GameScripts.dll` 与它的 runtimeconfig：缺了它们，引擎 Boot 会按错误码 6 显式失败。
 
     缺 .NET SDK 时**必须失败**：静默跳过会让构建看起来成功、其实引擎里没有 C# 可用。
     要走"明知没有托管侧"的路，用显式开关 --without-managed（跳过提示在 main 里打印）。
@@ -1009,24 +1027,24 @@ def build_managed() -> None:
     csproj = PROJECT_DIR / "Scripting" / "Managed" / "Scripting.Managed.csproj"
     if not csproj.is_file():
         raise RuntimeError(f"缺少托管工程：{csproj} 不存在")
+    game_csproj = PROJECT_DIR / "Scripting" / "Game" / "Cascaded.Game.csproj"
+    if not game_csproj.is_file():
+        raise RuntimeError(f"缺少游戏工程：{game_csproj} 不存在")
 
     out_dir = BUILD_DIR / "managed"
+    game_out_dir = BUILD_DIR / "managed_game"
     configuration = "Debug" if config == "Debug" else "Release"
     print()
     print("=" * 60)
-    print(f"[托管侧] dotnet build -c {configuration} → {out_dir}")
+    print(f"[托管侧] dotnet build -c {configuration}（引擎工程 + 游戏工程）")
     print("=" * 60)
     # 生成的绑定目录按**当前构建目录**传进去（工程文件里的默认值只给手工 dotnet build 用）：
     # 不传的话 RelWithDebInfo 也会去读 x64-debug 那一份，构建出来的托管壳带错版本的函数表。
+    # 游戏工程通过 ProjectReference 编引擎，`-p:` 是全局属性、会传下去。
     binding_dir = BUILD_DIR / "codegen" / "bindings"
     print(f"[托管侧] CascadedBindingDir = {binding_dir}", flush=True)
-    completed = subprocess.run(
-        [dotnet, "build", str(csproj), "-c", configuration, "-o", str(out_dir),
-         f"-p:CascadedBindingDir={binding_dir}"],
-        cwd=str(PROJECT_DIR),
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(f"dotnet build 失败，退出码 {completed.returncode}")
+    _dotnet_build(dotnet, csproj, out_dir, configuration, binding_dir)
+    _dotnet_build(dotnet, game_csproj, game_out_dir, configuration, binding_dir)
 
     bin_dir = BUILD_DIR / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -1034,11 +1052,20 @@ def build_managed() -> None:
     # editor-window-panel 1.1：`Microsoft.Web.WebView2.Core.dll` 是面板的运行期托管程序集。
     # 宿主只把 bin/ 当程序集目录（bin/ 同时是 exe 目录 = hostfxr 组件目录），它必须跟
     # Scripting.Managed.dll 一起拷；缺了就是运行期 FileNotFoundException，不是编译错误。
-    for name in ("Scripting.Managed.dll", "Scripting.Managed.runtimeconfig.json", "Scripting.Managed.deps.json",
-                 "Microsoft.Web.WebView2.Core.dll"):
+    # unified-content-resource-model 1.1：`GameScripts.dll`（+ runtimeconfig）从游戏工程产物拷过来。
+    engine_files = ("Scripting.Managed.dll", "Scripting.Managed.runtimeconfig.json",
+                    "Scripting.Managed.deps.json", "Microsoft.Web.WebView2.Core.dll")
+    game_files = ("GameScripts.dll", "GameScripts.runtimeconfig.json")
+    for name in engine_files:
         source = out_dir / name
         if not source.is_file():
             raise RuntimeError(f"托管构建没有产出 {name}（在 {out_dir} 下找不到）")
+        shutil.copy2(source, bin_dir / name)
+        copied.append(name)
+    for name in game_files:
+        source = game_out_dir / name
+        if not source.is_file():
+            raise RuntimeError(f"游戏工程构建没有产出 {name}（在 {game_out_dir} 下找不到）")
         shutil.copy2(source, bin_dir / name)
         copied.append(name)
 

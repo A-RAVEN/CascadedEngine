@@ -1,0 +1,21 @@
+# unified-content-resource-model 4.2 截图视觉核对记录（主循环 read_image 亲核）
+# 采集时间：2026-11-27 01:33；抓窗用 CapturePreviewAsync（不置前、不移动窗口，AGENTS §2）
+
+## 截图与抓窗命令
+- 4.2-截图.png（主，15800 字节）= 4.2-截图-代码源树.png：CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE=<png> → GPUBackendTester.exe --backend vulkan --test TestCodeSourceDisplay --headless 10（CODESRC_CAP_EXIT=0）。
+- 4.2-截图-未知file树.png（15859 字节）：CASCADED_SOURCE_IMPORTERS_CAPTURE=<png> → --test TestSourceImporters --headless 10（SRCIMPORT_CAP_EXIT=0）。
+- 另试 TestEditorAssetBrowser 通用 capture-dock（CASCADED_EDITOR_SELFTEST=capture-dock）未产出 PNG（0 字节，该用例抓窗帧不足），故用上面两个已验证钩子；两张合起来覆盖「混放源文件 + 未知 file」。
+
+## read_image 核对（画面内容逐条）
+### 代码源树（TestCodeSourceDisplay dock，共 7 条）
+- 顶栏「资产浏览器  连接状态：已连接  [刷新资产]  共 7 条」。
+- ▼ Game（目录节点，展开）：GameEntry.cs「C# 源文件」、Tool.cs「C# 源文件」。
+- ▼ Shaders（目录节点，展开）：Alpha.slang / Beta.slang / Shared.slang「着色器源文件」、Missing.slang「着色器源文件（源文件缺失）」。
+- 派生文件夹树（目录可展开 + 源叶子），不是旧两列表格；产物（Build/GameScripts.dll、资源根三个 shLib）一条不出现；source-omitted 顶层一行（画面滚动区下）。
+### 未知 file 树（TestSourceImporters dock，共 7 条）
+- 顶栏「资产浏览器  已连接  共 7 条」。
+- ▼ Images → ▼ A（嵌套目录，展开）：Rgb.png / Test.png / Test1.png / Test2.png / Test3.png / Test4.png 全标「文件（未知扩展名）」（.obj 一条在滚动区下，共 7）。
+- 未知扩展名 .png/.obj 落 kind=file 保留显示；内容根里预置的 .tex/.mesh 产物按 kind 隐藏，一条不出现。
+
+## 判读
+文件夹树展开正常（目录节点 + 嵌套 + 源叶子），混放源文件（C# 源 / 着色器源 / 源文件缺失）与未知扩展名 file 都忠实渲染，产物按 kind 隐藏无泄漏。4.2「文件夹树展开混放源文件+未知 file、无产物」视觉验收满足。树画法无需调整（默认展开、kind 中文标签、source-omitted 顶层一行均符合 design D5/D6）。

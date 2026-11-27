@@ -40,11 +40,11 @@ namespace Scripting.Managed.Editor
     }
 
     /// <summary>
-    /// 一个源文件的信息（editor-code-source-display D3 / 5.3）：**主线程**读 shLib 字节 / 扫源目录之后填好
-    /// （只有源路径 + 存在性），源显示提供者据此决定条目的 kind，不碰文件系统。
+    /// 一个源文件的信息（editor-code-source-display D3 / 5.3）：**主线程**读 shLib 字节 / 扫内容根之后填好
+    ///（只有源路径 + 存在性），源显示提供者据此决定条目的 kind，不碰文件系统。
     ///
-    /// `Path` 是**相对工程根**的正斜杠路径（如 `CAResources/Shaders/FinalBlit.slang`、
-    /// `Scripting/Managed/Host.cs`）—— 源文件在资源根（CAAssets）之外，无法相对资源根。
+    /// `Path` 是**相对内容根** `CAResources` 的正斜杠路径（如 `Shaders/FinalBlit.slang`、
+    /// `Game/GameEntry.cs`）—— unified-content-resource-model D6 起只有这一个基准（删双基准）。
     /// </summary>
     internal sealed class AssetSourceFile
     {
@@ -103,13 +103,28 @@ namespace Scripting.Managed.Editor
     /// 按种类 + 路径注册的提供者表 + 扩展名到种类的映射（design D4 / editor-code-source-display D1）。
     ///
     /// 取用顺序：**精确 (kind, path) → 种类默认（path 空）→ 默认提供者**。没登记的种类落默认提供者；
-    /// 未知扩展名落 `file` 种类而不是报错（资产根里出现新产物时浏览器不该整体失败）。
+    /// 未知扩展名落 `file` 种类而不是报错（资产根里出现新物时浏览器不该整体失败）。
+    ///
+    /// unified-content-resource-model D5：**产物按 kind 隐藏**（`IsProductKind`：shader-library / script /
+    /// texture / mesh）—— 隐藏依据是种类，不是扩展名白名单；未知扩展名（.hdr/.fbx/.txt …）落 `file`
+    /// 保留显示，MUST NOT 静默丢。
     /// </summary>
     internal static class AssetDisplayProviders
     {
         internal const string FileKind = "file";
         internal const string ShaderLibraryKind = "shader-library";
         internal const string CSharpScriptKind = "csharp-script";
+        /// <summary>脚本产物（`GameScripts.dll`）的种类：与 shLib 同级 —— 产物、不进树。</summary>
+        internal const string ScriptKind = "script";
+        internal const string TextureKind = "texture";
+        internal const string MeshKind = "mesh";
+        internal const string ResourceKind = "resource";
+
+        /// <summary>产物种类（unified-content-resource-model D5：不进源文件夹树）。</summary>
+        private static readonly HashSet<string> s_productKinds = new HashSet<string>(StringComparer.Ordinal)
+        {
+            ShaderLibraryKind, ScriptKind, TextureKind, MeshKind,
+        };
 
         /// <summary>种类默认提供者（`Register(kind, provider)`，path 空）。</summary>
         private static readonly Dictionary<string, IDisplayProvider> s_providers =
@@ -133,14 +148,26 @@ namespace Scripting.Managed.Editor
         }
 
         // 种类映射：键是扩展名的小写形式（比对时不区分大小写，`.shLib` / `.SHLIB` 同一种）。
+        // 产物：.shLib（着色器库）/ .dll（脚本程序集）/ .tex（贴图）/ .mesh（网格）—— 由 IsProductKind 隐藏。
+        // 源：.cs → csharp-source、.slang → shader-source（.slang 在内容根里就是源文件叶子，直接枚举得到）；
+        // 其余（.res 数据型资产，以及 .hdr/.fbx/.hlsl/.hslang/.txt 这类未知/未归类的）落 file 保留。
         private static readonly Dictionary<string, string> s_kinds =
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [".shlib"] = ShaderLibraryKind,
-                [".tex"] = "texture",
-                [".mesh"] = "mesh",
-                [".res"] = "resource",
+                [".dll"] = ScriptKind,
+                [".tex"] = TextureKind,
+                [".mesh"] = MeshKind,
+                [".res"] = ResourceKind,
+                [".cs"] = EditorProtocol.AssetKindCSharpSource,
+                [".slang"] = EditorProtocol.AssetKindShaderSource,
             };
+
+        /// <summary>该种类是不是**产物**（不进源文件夹树；见 D5）。</summary>
+        internal static bool IsProductKind(string kind)
+        {
+            return !string.IsNullOrEmpty(kind) && s_productKinds.Contains(kind);
+        }
 
         /// <summary>按种类登记提供者（等价于 path 空的种类默认；v2 的程序集 / 缩略图提供者从这里注册）。</summary>
         internal static void Register(string kind, IDisplayProvider provider)
@@ -245,24 +272,23 @@ namespace Scripting.Managed.Editor
     }
 
     /// <summary>
-    /// 源显示的门控与**生产注册点**（editor-code-source-display D1 / D4）。
+    /// 源显示的门控与**生产注册点**（editor-code-source-display D1 / D4；unified-content-resource-model D4 / D6）。
     ///
     /// 门控 `CASCADED_EDITOR_SOURCE_DISPLAY=off`（默认 on，登记 CSharpHost/README）：off 时**不做任何源显示
-    /// 注册**，代码型程序集（shLib / dll）落默认提供者仍显 —— 红态「未注册落默认」可在同一进程里翻开关
-    /// 观察（枚举时每次读门控，验收要同进程差分）。
+    /// 注册**（不扫 shLib、不产 shader-source-missing、不产略去标记；内容根里的源文件叶子照旧由枚举得到）。
     ///
     /// 生产注册点**钉死真实路径**：`(shader-library, "VulkanShaderLibrary.shLib")` /
-    /// `(shader-library, "D3D12ShaderLibrary.shLib")` 绑 `ShaderSourceDisplayProvider`；
-    /// `(csharp-script, "Scripting.Managed.dll")` 作为注册显示资源引入（dll 在 bin/，不在资产根）。
-    /// 探针 `ShaderLibraries/Browser.shLib` 路径不同 → 精确绑定不命中 → 落默认提供者仍显，
-    /// 既有 `TestEditorAssetBrowser` 的数据型断言不受影响。
+    /// `(shader-library, "D3D12ShaderLibrary.shLib")` 绑 `ShaderSourceDisplayProvider`（shLib 在资源根，
+    /// 源映射写相对内容根的 path）；`(csharp-script, "GameScripts.dll")` 作为注册显示资源引入 ——
+    /// unified-content-resource-model D4：游戏程序集取代旧的 `Scripting.Managed.dll`，引擎 .cs 不再显示。
     /// </summary>
     internal static class EditorSourceDisplay
     {
         internal const string OffValue = "off";
         internal const string VulkanShaderLibraryPath = "VulkanShaderLibrary.shLib";
         internal const string D3D12ShaderLibraryPath = "D3D12ShaderLibrary.shLib";
-        internal const string CSharpAssemblyPath = "Scripting.Managed.dll";
+        /// <summary>注册的 C# 显示资源路径：**游戏程序集**（unified-content-resource-model D4）。</summary>
+        internal const string CSharpAssemblyPath = "GameScripts.dll";
 
         private static bool s_providersInstalled;
 
@@ -286,10 +312,15 @@ namespace Scripting.Managed.Editor
                 return true;
             }
             s_providersInstalled = true;
-            AssetDisplayProviders.Register(AssetDisplayProviders.ShaderLibraryKind, VulkanShaderLibraryPath,
-                ShaderSourceDisplayProvider.Shared);
-            AssetDisplayProviders.Register(AssetDisplayProviders.ShaderLibraryKind, D3D12ShaderLibraryPath,
-                ShaderSourceDisplayProvider.Shared);
+            // 三个源显示资源都走**注册显示资源**（不只是精确 (kind,path) 绑定）：
+            // 旧模型里 shLib 在资产根里、会被枚举到，精确绑定就能命中；unified-content-resource-model 起枚举根
+            // 换成内容根 CAResources，shLib 是 ② 产物、不进树 —— 不注册成显示资源的话，枚举根本不会调它们的
+            // Describe，`shader-source` / `shader-source-missing` 一条都不会产出（实测：TestCodeSourceDisplay
+            // 条目数 6 ≠ 7 就是这条）。注册显示资源的语义正是「该路径不在枚举范围里也额外调 Describe」。
+            AssetDisplayProviders.RegisterDisplayResource(AssetDisplayProviders.ShaderLibraryKind,
+                VulkanShaderLibraryPath, ShaderSourceDisplayProvider.Shared);
+            AssetDisplayProviders.RegisterDisplayResource(AssetDisplayProviders.ShaderLibraryKind,
+                D3D12ShaderLibraryPath, ShaderSourceDisplayProvider.Shared);
             AssetDisplayProviders.RegisterDisplayResource(AssetDisplayProviders.CSharpScriptKind, CSharpAssemblyPath,
                 CSharpSourceDisplayProvider.Shared);
             return true;

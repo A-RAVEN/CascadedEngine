@@ -1,0 +1,23 @@
+# unified-content-resource-model 4.3 回归汇总（主循环验收，真实读数）
+# 采集时间：2026-11-27 01:31；构建 python build.py --config Debug BUILD_EXIT=0
+
+## 全量同进程顺序跑（run-all，两后端）
+- vulkan：GPUBackendTester.exe --backend vulkan --headless 10 → RUNALL EXIT=0，22 条全 pass（4.3-全量-vulkan.json）。
+- d3d12：GPUBackendTester.exe --backend d3d12 --headless 10 → D3D12_RUNALL EXIT=0，22 条全 pass（4.3-全量-d3d12.json）。
+- 对照基线 archive/2026-11-25-editor-code-source-display/evidence/4.1-全量-vulkan.json：逐条 name+status 差异数=0（22/22）。
+- TestCSharpWindow 在 run-all 里 pass；单跑 --test TestCSharpWindow 也 EXIT=0。--test TestScriptHost 配对进程里 TestCSharpWindow 因既有 firstTick==1 判据红（同进程先跑 TestScriptHost 致 Tick 回值 3），属夹具既有分发陷阱，非本 change 回归（run-all 不走该配对分发）；按裁定不拆分发。
+
+## 独立进程用例（不进 run-all 22 条）
+- TestEditorAssetBrowser EXIT=0、TestSourceImporters EXIT=0、TestCodeSourceDisplay EXIT=0（7 条齐全）、TestUnifiedContentModel EXIT=0。日志副本 %TEMP%\ucrm-final-<名>.log/.json。
+
+## ① 层 CoreTests
+- CoreTests.exe → CORE_EXIT=0，PASSED 行数=26（4.3-CoreTests.txt）。
+
+## 绑定产物基线
+- python Tools/CodeGen/check_binding_baseline.py --baseline archive/2026-11-23-csharp-resource-asset-foundation/evidence/新锚.txt --product-dir out/build/x64-debug/codegen/bindings → BASELINE_EXIT=0，「基线对账：缺失 0 / 不一致 0 / 多余 0」（4.3-基线.txt）。
+
+## --list / docs 同步
+- GPUBackendTester.exe --list = 27 行（新增 TestUnifiedContentModel 在最后）。
+- docs/testing.md 主清单已同步 27 条（line 32/34），TestUnifiedContentModel 完整条目在 line 50；TestEditorAssetBrowser/TestSourceImporters/TestCodeSourceDisplay 条目已按新模型（内容根枚举、产物按 kind 隐藏、path 相对内容根、7 条）更新。
+
+判读：全量两后端 22 零差异 + 四独立用例过 + CoreTests 26 + 绑定基线 0/0/0 + --list/docs 同步，4.3 验收满足。

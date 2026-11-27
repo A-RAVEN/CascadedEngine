@@ -1,0 +1,50 @@
+﻿# unified-content-resource-model 1.1 证据：引擎/游戏程序集拆分（反射 GetTypes 断言）
+# 采集时间：2026-11-27 01:11:15；机器：A-RAVEN
+
+## 1. 构建产物（python build.py --config Debug 之后）
+命令：Get-Item out\build\x64-debug\bin\Scripting.Managed.dll, out\build\x64-debug\bin\GameScripts.dll, out\build\x64-debug\bin\GameScripts.runtimeconfig.json | Select-Object Name,Length,LastWriteTime
+
+Name                           Length LastWriteTime     
+----                           ------ -------------     
+Scripting.Managed.dll          472576 2026/11/27 1:10:49
+GameScripts.dll                  4608 2026/11/27 1:10:51
+GameScripts.runtimeconfig.json    410 2026/11/27 1:10:51
+
+
+
+
+## 2. 反射 GetTypes 断言（dotnet 单文件探针，命令与输出逐字）
+命令：dotnet run $env:TEMP\dsh_typeprobe.cs -- "E:\Projects\CascadedEngine\out\build\x64-debug\bin" Scripting.Managed.dll GameScripts.dll
+探针源码：
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+class Probe
+{
+    static void Main(string[] args)
+    {
+        string bin = args[0];
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
+        {
+            string name = new AssemblyName(e.Name).Name + ".dll";
+            string path = Path.Combine(bin, name);
+            return File.Exists(path) ? Assembly.LoadFrom(path) : null;
+        };
+        foreach (string file in args.Skip(1))
+        {
+            var asm = Assembly.LoadFrom(Path.Combine(bin, file));
+            Type[] types;
+            try { types = asm.GetTypes(); }
+            catch (ReflectionTypeLoadException ex) { types = ex.Types.Where(t => t != null).ToArray(); }
+            Console.WriteLine(file + " 类型总数=" + types.Length + " 含GameEntry=" + types.Any(t => t.Name == "GameEntry") + " 含UserScript=" + types.Any(t => t.Name == "UserScript") + " 含Host=" + types.Any(t => t.FullName == "Scripting.Managed.Host"));
+        }
+    }
+}
+
+实测输出：
+Scripting.Managed.dll 类型总数=531 含GameEntry=False 含UserScript=True 含Host=True
+GameScripts.dll 类型总数=1 含GameEntry=True 含UserScript=False 含Host=False
+
+判读：GameScripts.dll 类型数 1、含 GameEntry=True、含 UserScript=False、含 Host=False；Scripting.Managed.dll 含 UserScript=True、含 GameEntry=False → 引擎/游戏程序集分离成立（1.1 验收）。

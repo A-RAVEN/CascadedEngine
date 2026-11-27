@@ -477,8 +477,8 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_EDITOR_PANEL_WIDTH` | 右侧对象检查器面板宽（像素） | `320`（`1`..`客户区宽-1`） |
 | `CASCADED_EDITOR_DOCK_HEIGHT` | 底部资产浏览器 dock 高（像素） | `240`（`1`..`客户区高-1`；运行期固定） |
 | `CASCADED_EDITOR_ASSET_ROOT` | 覆盖资产浏览器的资源根（默认仓库根 `CAAssets`；只影响资产浏览枚举，不动用户文件） | 仓库根 `CAAssets` |
-| `CASCADED_EDITOR_PROJECT_ROOT` | 资产浏览器里源条目的路径基准（工程根；测试/视觉验收传临时工程根） | 资源根的上级目录 |
-| `CASCADED_EDITOR_SOURCE_DISPLAY` | 代码型资产「隐程序集显源」开关：`off` 时不做源显示注册，shLib/dll 落默认提供者仍显（同进程差分红态） | `on` |
+| `CASCADED_EDITOR_PROJECT_ROOT` | 工程根（测试/视觉验收传临时工程根）：资产浏览器枚举的是**内容根 = 工程根/CAResources**（unified-content-resource-model D2/D5），条目 path 一律相对内容根 | 资源根的上级目录 |
+| `CASCADED_EDITOR_SOURCE_DISPLAY` | 代码型资产「隐程序集显源」开关：`off` 时**不做源显示注册**（不读 shLib、不产 `shader-source-missing` 与 `source-omitted` 标记；内容根里的源文件叶子照旧按扩展名枚举，产物仍按 kind 隐藏） | `on` |
 | `CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` | 源显示视觉验收的抓窗钩子（**test 侧**，`TestCodeSourceDisplay` 读）：设了就映射到 `capture-dock=<png>`，list-assets 断言后再推约 3 秒帧把 dock 画面落盘到该 PNG 并断言非空 | 不设 |
 | `CASCADED_EDITOR_SELFTEST=no-runtime` | **仅 Debug**：模拟 WebView2 运行时缺失，验证"明确禁用、不崩"路径 | 不设 |
 | `CASCADED_EDITOR_SELFTEST=no-dock-controller` | 运行时正常、第一控制器建成，只让底部 dock 的第二控制器创建失败（no-runtime 覆盖不到这条分支）；编辑器明确禁用 | 不设 |
@@ -486,6 +486,11 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_EDITOR_SELFTEST=capture-dock=<png 路径>` | dock 控制器就绪后每约 0.5 秒把 dock 当前渲染内容用 `CapturePreviewAsync` 覆盖落盘（视觉验收抓窗；不置前/不最小化/不移动用户窗口） | 不设 |
 | `CASCADED_EDITOR_STOP=1` | 主动停服务（测试收尾隔离后续用例；`EditorService.Stop` 的入口） | 不设 |
 | `CASCADED_EDITOR_READINGS_FILE` | 把 `[编辑器 读数]` 与服务标记行同时追加到该文件（测试读，不依赖 stdout 重定向） | 不设 |
+| `CASCADED_GAME_HOOKS_READINGS` | 游戏程序集（`GameScripts.dll`）的钩子读数文件：加载后写入程序集绝对路径 / 类型数 / `IGameScript` 实现数 / 游戏程序集里引擎命名空间类型数 / 引擎 dll 是否含 `UserScript` / `OnEngineReady`·`OnStart`·`OnUpdate` 调用计数 / 游戏侧经 `EngineLog` 写的日志原文（`TestUnifiedContentModel` 读；不设 = 不写文件、零行为） | 不设 |
+| `CASCADED_GAME_SCRIPT_IMPORTER=1` | 脚本导入器（`ScriptImporter`）测试驱动门控：C# 造导入器强句柄并把读数写进 `CASCADED_GAME_SCRIPT_READINGS`，`AddImporter` / `ScanSourceDirectory` 仍由 C++ 测试侧调用（默认关 = 不绑表、不建导入器、不写读数、零行为） | 不设 |
+| `CASCADED_GAME_SCRIPT_IMPORTER_PHASE` | 脚本导入器阶段机：`create-importer`（造强句柄并写读数）/ `report`（写 `Produce` 次数与最近一轮产出路径） | 空串 |
+| `CASCADED_GAME_SCRIPT_READINGS` | 脚本导入器的读数文件（句柄 / 类型 / 标签 / 反向基类名 / 保活计数 / 内容根 / 程序集绝对路径 / `Produce` 次数与产出路径） | 不设 |
+| `CASCADED_GAME_CONTENT_DIR` | 脚本导入器声明的内容根（`GetSourceDirectory` 读数用；实际程序集字节来自 exe 目录） | `CAResources` |
 | `CASCADED_EDITOR_SPIKE` | `web-render` 时启用**渲染原型**（editor-web-render-spike）：全客户区单 WebView2 控制器加载 `spike.html`；不设走既有三分区编辑器（默认关，零影响）。开启时端口默认改 **18393**、WebView2 数据目录默认 `%TEMP%\cascaded-editor-webview2-spike`（避开 18390/18391/18392 与默认目录），除非显式设了 `CASCADED_EDITOR_PORT` / `CASCADED_EDITOR_WEBVIEW2_DATA` | 不设 |
 | `CASCADED_EDITOR_SPIKE_SELFTEST` | 渲染原型的红态开关（只为构造可失败证据）：`skip-native-render`（不启原生渲染 → 原生侧正控红 `E_SPIKE_PATTERN`）/ `hide-canvas`（画布 `display:none` → `E_WEBCANVAS_DISPLAY`）/ `local-red`（网页本地画红 → `E_WEBCANVAS_MISMATCH`）/ `no-line`（回传断链 → `E_WEBCANVAS_NOLINE`）；写错模式名用例明确报错 | 不设 |
 | `CASCADED_EDITOR_SPIKE_CAPTURE` | 渲染原型的抓窗钩子：导航完成后每约 0.5 秒用 `CapturePreviewAsync` 把控制器当前内容覆盖落盘到该 PNG 路径；**帧到达 / 同源对账推进时另主动补抓一张**（延迟约 3 帧，确保抓到的是含特征图案的画面而不是导航后的空 canvas）。视觉验收用；**不置前、不最小化、不移动用户窗口** | 不设 |

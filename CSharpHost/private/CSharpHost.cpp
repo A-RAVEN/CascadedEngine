@@ -740,9 +740,26 @@ namespace cs_script
 			int32_t bootResult = m_boot(&api);
 			if (bootResult != 0)
 			{
-				Fatal("托管侧 Boot 返回错误码 " + std::to_string(bootResult) +
+				// unified-content-resource-model 1.2（design D7）：托管侧 Boot 现在还会加载游戏程序集
+				// （GameScripts.dll），失败原因（缺哪个文件 / 绝对路径）只在托管侧的静态字段里。这里必须
+				// 把它一并带进致命日志 —— 否则引擎侧只剩一个错误码，日志点不出缺的是哪个文件。
+				char managedDetail[512] = {};
+				if (m_lastErrorFn != nullptr)
+				{
+					const int32_t got = m_lastErrorFn(managedDetail, static_cast<int32_t>(sizeof(managedDetail)));
+					if (got <= 0)
+					{
+						managedDetail[0] = '\0';
+					}
+				}
+				std::string detail = "托管侧 Boot 返回错误码 " + std::to_string(bootResult) +
 					"（引擎侧 ABI 版本 " + std::to_string(api.abi_version) +
-					"、函数表 " + std::to_string(api.size) + " 字节；0 = 成功）");
+					"、函数表 " + std::to_string(api.size) + " 字节；0 = 成功）";
+				if (managedDetail[0] != '\0')
+				{
+					detail += "；托管侧报错：" + std::string(managedDetail);
+				}
+				Fatal(detail);
 			}
 
 			m_bootSucceeded = true;

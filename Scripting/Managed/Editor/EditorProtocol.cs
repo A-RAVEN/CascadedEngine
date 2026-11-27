@@ -121,9 +121,9 @@ namespace Scripting.Managed.Editor
         internal const string ErrorAssetRoot = "E_ASSET_ROOT";
 
         // ---- 资产条目种类（editor-code-source-display 5.1；PROTOCOL.md 2.6 与 protocol.ts 三处镜像）----
-        // 条目只有 path + kind 两个字段（2026-11-25 用户裁定）：数据型种类由扩展名映射
-        //（AssetDisplayProviders.KindOf），源类型 / 标记类型由显示提供者产出；源条目的 path 基准是工程根
-        //（数据型是资源根），前端按这些 kind 区分渲染、不混基准。
+        // 条目只有 path + kind 两个字段（2026-11-25 用户裁定）：种类由扩展名映射（AssetDisplayProviders.KindOf），
+        // 标记类型由显示提供者产出。unified-content-resource-model D6：所有条目 path 一律相对**内容根**
+        // CAResources（source-omitted 的 path 是取回目录，相对工程根）—— 单基准，前端不再按 kind 区分。
         internal const string AssetKindShaderSource = "shader-source";
         internal const string AssetKindCSharpSource = "csharp-source";
         internal const string AssetKindShaderSourceMissing = "shader-source-missing";

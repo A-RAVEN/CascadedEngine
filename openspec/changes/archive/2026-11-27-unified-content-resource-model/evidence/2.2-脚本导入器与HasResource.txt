@@ -1,0 +1,21 @@
+﻿# unified-content-resource-model 2.2 证据：脚本导入器（ResourceImporterBase）产 GameScripts.dll → 管线注册，HasResource 真
+# 采集时间：2026-11-27 01:21:34；来源：TestUnifiedContentModel 的 ③ 段（同一进程先驱动导入器再断言）
+# 命令：GPUBackendTester.exe --backend vulkan --test TestUnifiedContentModel --headless 10
+
+## 判定与读数（result.json + 日志原文，ANSI 颜色码已剥掉）
+[
+  {"name":"TestUnifiedContentModel","status":"pass","duration_ms":1511,"exit_code":0}
+]
+[托管侧] [游戏] GameScripts：GameEntry.OnEngineReady 已调用（内容根 CAResources/Game/ 的用户代码被引擎认出）
+[托管侧] [游戏] GameScripts：GameEntry.OnStart 已调用
+[托管侧] [游戏] GameScripts：GameEntry.OnUpdate 第 1 次，dt=0.016 秒
+[统一内容模型 测试 ①] 游戏程序集：实现数 1、游戏程序集里引擎类型 0、引擎 dll 含 UserScript=1、ready=1 / start=1；游戏侧日志原文已进读数
+[托管侧] [编辑器] 程序集位置：E:\Projects\CascadedEngine\out\build\x64-debug\bin\Scripting.Managed.dll；AppContext.BaseDirectory=""
+ShaderImporter_Vulkan: Import complete. Files=0, Programs=0, Structs=0, RootStructs=0
+[统一内容模型 测试 ③] 脚本资源已注册：HasResource(GameScripts.dll)=真，落盘 4608 字节与 bin\GameScripts.dll 逐字节一致
+TestUnifiedContentModel 通过：游戏程序集加载 + 三钩子（游戏侧日志点名 GameScripts）→ 内容根混放树（5 条源文件叶子 / 产物与 obj 隐藏）→ 脚本导入器注册 GameScripts.dll（HasResource 真 + 落盘字节一致） → 空内容根空数组
+
+## 说明（按 spec 用词：注册表无 kind 参数，kind 只在显示层）
+- 脚本导入器 ScriptImporter 继承 ResourceImporterBase，Produce() 一条产出 (NextPath="GameScripts.dll", NextResource=ScriptAssemblyResource)；
+- 注册由管线 ResourceImportingSystem::ScanSourceDirectory 内部 RegisterResource 完成（导入器自身不调注册表）；
+- 断言：HasResource("GameScripts.dll") 为真、落盘字节与 bin\GameScripts.dll 逐字节一致（4608 字节）；本证据**不写**「注册表 kind=script」——注册表没有 kind 参数。

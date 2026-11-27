@@ -5,11 +5,19 @@
 引擎把 .NET 运行时拉进本进程、加载托管程序集、与它双向调用的最小通道，以及它在缺运行时 / 缺程序集 / 版本或 ABI 不符 / 托管抛异常时的失败语义。
 ## Requirements
 ### Requirement: 引擎必须能在本进程内拉起托管运行时并双向调用
-引擎 MUST 能在一个普通模块的初始化阶段定位 `hostfxr`、按 `runtimeconfig.json` 拉起 .NET 运行时、加载一个托管程序集、取到 `[UnmanagedCallersOnly]` 入口并调用它；托管侧 MUST 能通过交给它的函数表回调引擎。最小双向通道 MUST 包含：引擎调托管的一次 `Boot`（带函数表指针）与一次 `Tick`（带一个数值），以及托管回调引擎的一次 `log` 与一次回值。
+引擎 MUST 能定位 `hostfxr`、按 `runtimeconfig.json` 拉起 .NET、加载**引擎程序集 Scripting.Managed（原样保留含 UserScript/探针）**、取 `[UnmanagedCallersOnly]` 入口调用；托管侧 MUST 能经函数表回调引擎。最小双向通道 MUST 含 Boot/Tick/log/回值。**引擎/游戏拆分：引擎 Boot+绑定后 MUST 以绝对 exe 目录路径、经引擎程序集所在的同一 AssemblyLoadContext 的 `LoadFromAssemblyPath` 加载 GameScripts.dll（实测 hostfxr 把引擎放进组件 ALC 而非 Default，普通 `Assembly.LoadFrom` 会解析出第二份引擎程序集致 `IGameScript` 身份不一致、cast 失败），反射认出游戏程序集（新增，编 CAResources 用户 .cs）里的 `IGameScript` 实现并调钩子（OnEngineReady/OnStart/OnUpdate）；MUST NOT 迁移 UserScript；缺 GameScripts.dll MUST 显式失败（错误码+日志点名），MUST NOT 静默继续。**
 
 #### Scenario: 端到端一次调用有可核读数
 - **WHEN** 引擎以 Debug 配置启动并执行一次 `Boot` + 一次 `Tick`
-- **THEN** 引擎日志里 MUST 出现托管侧写入的一行日志，且 `Tick` 的回值 MUST 与托管侧打印的值一致（两处读数逐字可比）
+- **THEN** 引擎日志 MUST 出现托管侧一行日志，且 `Tick` 回值 MUST 与托管侧打印值一致
+
+#### Scenario: 引擎加载游戏调钩子
+- **WHEN** Boot 后加载 GameScripts.dll
+- **THEN** MUST 调 GameEntry IGameScript 钩子，游戏侧经 public log 写可核日志；引擎 dll 含 UserScript 不含 GameEntry
+
+#### Scenario: 缺游戏 dll 显式失败
+- **WHEN** 移走 GameScripts.dll 启动
+- **THEN** MUST 显式失败点名 GameScripts.dll，非静默继续
 
 ### Requirement: 缺运行时或程序集必须报错并列出找过的路径
 host 在找不到 `hostfxr`、找不到托管程序集、找不到 `runtimeconfig.json`、或配置里的 `TargetFramework` 在本机找不到匹配运行时的时候，MUST 让模块初始化失败（而不是继续跑），并 MUST 在错误信息里给出可核信息：缺运行时 / 缺文件时列出"找过哪些路径"（`nethost` 返回的路径 + `CASCADED_CSHARP_RUNTIMECONFIG` 指向的路径），版本不匹配时列出"本机实际有哪些运行时版本"。MUST NOT 在缺任何一样的情况下静默降级为"没有 C# 支持"。

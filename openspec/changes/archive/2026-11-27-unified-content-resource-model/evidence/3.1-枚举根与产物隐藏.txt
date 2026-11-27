@@ -1,0 +1,60 @@
+# unified-content-resource-model 3.1 证据：枚举根改内容根 CAResources + path 相对内容根 + 未知扩展名落 file + 产物按 kind 隐藏
+# 采集时间：2026-11-27 01:29（本文件由实现子 agent 按下列真实命令输出整理，命令与输出逐字照抄）
+
+## 1. 构建（含本轮全部 C#/C++/前端改动）
+命令：python build.py --config Debug（主循环跑，日志 %TEMP%\ucrm-req5-build.log）
+输出节选：
+[托管侧] Scripting.Managed.csproj：dotnet build -c Debug → E:\Projects\CascadedEngine\out\build\x64-debug\managed
+[托管侧] Cascaded.Game.csproj：dotnet build -c Debug → E:\Projects\CascadedEngine\out\build\x64-debug\managed_game
+  [托管侧] 已拷到 E:\Projects\CascadedEngine\out\build\x64-debug\bin：Scripting.Managed.dll, Scripting.Managed.runtimeconfig.json, Scripting.Managed.deps.json, Microsoft.Web.WebView2.Core.dll, GameScripts.dll, GameScripts.runtimeconfig.json, WebView2Loader.dll（WebView2 1.0.4370.26）
+BUILD SUCCESSFUL
+
+## 2. 实现读数（Select-String 真实输出）
+命令：Select-String Scripting\Managed\Editor\EditorService.cs -Pattern 'ContentRootName|IsProductKind|IsBuildArtifactPath'
+string contentRoot = Path.Combine(projectRoot, ContentRootName);
+ContentRootName + "（工程根 " + projectRoot + "）";
+if (IsBuildArtifactPath(relative))
+if (AssetDisplayProviders.IsProductKind(kind))
+private const string ContentRootName = "CAResources";
+if (IsBuildArtifactPath(relativeFromRoot))
+private static bool IsBuildArtifactPath(string relativePath)
+
+命令：Select-String Scripting\Managed\Editor\AssetDisplay.cs -Pattern 's_productKinds|IsProductKind|\.dll|\.cs|\.slang|\.shlib|\.tex|\.mesh'（节选）
+private static readonly HashSet<string> s_productKinds = new HashSet<string>(StringComparer.Ordinal)
+// 产物：.shLib（着色器库）/ .dll（脚本程序集）/ .tex（贴图）/ .mesh（网格）—— 由 IsProductKind 隐藏。
+// 源：.cs → csharp-source、.slang → shader-source（.slang 在内容根里就是源文件叶子，直接枚举得到）；
+[".shlib"] = ShaderLibraryKind,
+[".dll"] = ScriptKind,
+[".tex"] = TextureKind,
+[".mesh"] = MeshKind,
+[".cs"] = EditorProtocol.AssetKindCSharpSource,
+[".slang"] = EditorProtocol.AssetKindShaderSource,
+
+## 3. TestEditorAssetBrowser 单跑（独立进程，EXIT 0）
+命令：GPUBackendTester.exe --backend vulkan --test TestEditorAssetBrowser --headless 10
+result.json：
+[
+  {"name":"TestEditorAssetBrowser","status":"pass","duration_ms":1883,"exit_code":0}
+]
+用例日志（test_output\TestEditorAssetBrowser.log）节选：
+[资产浏览器 测试] 源文件叶子：path=Docs/Notes.txt kind=file
+[资产浏览器 测试] 源文件叶子：path=Game/Extra.cs kind=csharp-source
+[资产浏览器 测试] 源文件叶子：path=Game/GameEntry.cs kind=csharp-source
+[资产浏览器 测试] 源文件叶子：path=Images/Foo.png kind=file
+[资产浏览器 测试] 源文件叶子：path=Shaders/Foo.slang kind=shader-source
+[资产浏览器 测试] ① 内容根 5 条源文件叶子两项全对（path 相对内容根 + kind；未知扩展名 kind=file），3 个产物按 kind 隐藏
+[资产浏览器 测试] ⑤ 线程归因：requestId=201 那一帧 cmdCalls=1（= 1），mode=main-thread
+[资产浏览器 测试] ② 刷新可见新增：条目 5 → 6，assets-changed added=1 removed=0（无 objectId）
+[资产浏览器 测试] ③ 空根：ok=true 且 assets 为空数组（合法空态，不是错误）
+（注：⑤ 的 cmdCalls=1 证明枚举只取一次 GetResourceRootPath、其余都在主线程命令内完成；
+  内容根里预置的 Build/GameScripts.dll、Build/Probe.shLib、Build/Probe.tex 三个产物一条不出现 —— 该断言就在 ① 里。）
+
+## 4. TestUnifiedContentModel 单跑（独立进程，EXIT 0）
+命令：GPUBackendTester.exe --backend vulkan --test TestUnifiedContentModel --headless 10
+用例日志节选：
+[统一内容模型 测试 ②] 内容根混放树：5 条源文件叶子（path 相对内容根 + kind 逐条写死），3 个产物与 obj 干扰一条不出现
+
+## 判读
+- 枚举根 = 工程根下的内容根 CAResources（`ContentRootName = "CAResources"`）；条目 path 一律相对内容根（无 CAResources/CAAssets 前缀），未知扩展名 `.txt`/`.png` 落 kind=file 保留（没有按扩展名白名单丢）。
+- 产物按 **kind** 隐藏：`shader-library` / `script` / `texture` / `mesh` 四种（对应 .shLib / .dll / .tex / .mesh）一条不进树；obj/ 构建产物目录整枝不显示。
+- 空内容根仍是合法空态（ok=true + assets:[]），不报错。

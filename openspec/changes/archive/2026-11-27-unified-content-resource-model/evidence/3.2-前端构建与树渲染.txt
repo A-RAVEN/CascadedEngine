@@ -1,0 +1,21 @@
+﻿# unified-content-resource-model 3.2 证据：前端 assets.ts 派生可展开文件夹树（tsc + vite 构建读数 + 产物里的树代码）
+# 采集时间：2026-11-27 01:25:54
+
+## 1. 构建（build.py 的前端步骤：npm ci + npm run build）
+> tsc --noEmit && vite build
+vite v8.3.8 building client environment for production...
+dist/assets.html                                3.33 kB │ gzip: 1.75 kB
+dist/assets/index-TFnG6Smo.js                   3.14 kB │ gzip: 1.67 kB
+[前端] npm ci + npm run build → E:\Projects\CascadedEngine\EditorWeb\dist
+  [前端] 已拷 E:\Projects\CascadedEngine\EditorWeb\dist → E:\Projects\CascadedEngine\out\build\x64-debug\bin\editor-web
+BUILD SUCCESSFUL
+
+## 2. 产物里确实是文件夹树渲染（不是旧表格）
+命令：Get-Content EditorWeb\dist\assets\assets-*.js -Raw | Select-String -Pattern '#asset-tree|tree-root|tree-dir|tree-file'（逐条命中，原文含反引号）
+命中 #asset-tree → on-status`),a=r(`#refresh-assets`),o=r(`#asset-tree`),s=r(`#asset-empty`),c=r(`#asset-error`),l=r(`#asset-summary`),u=nu
+命中 tree-root → cument.createElement(`ul`);u.className=`tree-root`;for(let e of Array.from(a.children.values()).sort((e,t)=>e.name.local
+命中 tree-dir → cument.createElement(`li`);t.className=`tree-dir`;let n=document.createElement(`details`);n.open=!0;let r=document.creat
+命中 tree-file → cument.createElement(`li`);n.className=`tree-file`,n.title=e.path;let r=document.createElement(`span`);r.className=`file
+命中 source-omitted → 色器源文件（源文件缺失）`,"csharp-source":`C# 源文件`,"source-omitted":`生成绑定源（已略去）`,file:`文件（未知扩展名）`},n=[`shader-library`,`script`,`tex
+
+判读：tsc --noEmit + vite build 均成功（有 dist 产物并被拷到 bin\editor-web）；产物里的 assets-*.js 含 #asset-tree / tree-root / tree-dir / tree-file —— 前端渲染的是派生文件夹树，产物按 kind 过滤（PRODUCT_KINDS），不再是旧的两列表格。

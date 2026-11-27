@@ -1,0 +1,66 @@
+# unified-content-resource-model 3.3 证据：三用例夹具/断言重写后独立过 + 全量 22 零差异
+# 采集时间：2026-11-27 01:30（命令与输出逐字照抄；用例日志副本在 %TEMP%\ucrm-final-<用例名>.log）
+
+## 0. 改前/改后对照
+见 tasks.md「修订记录（实现轮 · 3.3 重写三用例夹具/断言 · AGENTS §7 改前改后对照）」的 3.3-a / 3.3-b / 3.3-c 三段（逐条列出改前断言、改后断言、删去项与新增项）。
+
+## 1. 三个用例独立跑（各自独立进程，EXIT 0）
+命令：GPUBackendTester.exe --backend vulkan --test <用例名> --headless 10
+
+result.json：
+[
+  {"name":"TestEditorAssetBrowser","status":"pass","duration_ms":1883,"exit_code":0}
+]
+[
+  {"name":"TestSourceImporters","status":"pass","duration_ms":2425,"exit_code":0}
+]
+[
+  {"name":"TestCodeSourceDisplay","status":"pass","duration_ms":1633,"exit_code":0}
+]
+
+关键读数（用例日志原文，ANSI 已剥）：
+
+### TestEditorAssetBrowser（内容根源文件叶子 + 产物隐藏）
+[资产浏览器 测试] 源文件叶子：path=Docs/Notes.txt kind=file
+[资产浏览器 测试] 源文件叶子：path=Game/Extra.cs kind=csharp-source
+[资产浏览器 测试] 源文件叶子：path=Game/GameEntry.cs kind=csharp-source
+[资产浏览器 测试] 源文件叶子：path=Images/Foo.png kind=file
+[资产浏览器 测试] 源文件叶子：path=Shaders/Foo.slang kind=shader-source
+[资产浏览器 测试] ① 内容根 5 条源文件叶子两项全对（path 相对内容根 + kind；未知扩展名 kind=file），3 个产物按 kind 隐藏
+
+### TestSourceImporters（源条目取代 .tex/.mesh）
+[TestSourceImporters ②] 资产浏览器 list-assets：6 条 .png 源条目 + 1 条 .obj 源条目（path 相对内容根 / kind=file），内容根里的 .tex/.mesh 产物被按 kind 隐藏
+TestSourceImporters 通过：门控关零行为 → 门控开测试驱动接入（C# 句柄 → ResolveImpl → AddImporter → ScanSourceDirectory）→ 五滤波 + 多 IDAT + RGB + 四边面 OBJ 的镜像路径落盘与裸字节对拍 → 资产浏览器 list-assets 源条目（path 相对内容根）+ 产物隐藏 → 重导入新对象（旧句柄 1001）→ 源变动重建 → 13 个红态读数点名 → 真实 CAAssets 字节不变
+
+### TestCodeSourceDisplay（path 相对 CAResources、注册 GameScripts.dll）
+[代码源显示 测试 ①] 7 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 source-omitted；内容根里的 .dll 与资源根的 shLib 全部按 kind 隐藏，缺源 kind / obj 排除 / path 相对内容根都成立
+[代码源显示 测试 ②] off → 5 条内容根源叶子、shader-source-missing / source-omitted 各 0；翻回 on → 7 条恢复（提供者独有产出 1+1）
+[代码源显示 测试 ③] 内容根缺失 → E_ASSET_ROOT 且点名内容根；恢复后 ok
+TestCodeSourceDisplay 通过：内容根源条目（3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 略去标记）→ dll / shLib 产物按 kind 隐藏 → 缺源标记 / obj 排除 / 去重 / path 相对内容根 → off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT
+
+## 2. 全量 22 零差异（两后端全 pass，逐条 name+status 与基线比较 = 0 差异）
+命令：GPUBackendTester.exe --backend vulkan --headless 10（不带 --test；d3d12 同）
+vulkan：22 条全 pass（E:\Projects\CascadedEngine\out\build\x64-debug\bin\test_output\result.json 的 --report 全量输出，副本 %TEMP%\ucrm-final-runall-vulkan.json）
+d3d12：22 条全 pass（副本 %TEMP%\ucrm-final-runall-d3d12.json；进程退出码 0，见 %TEMP%\ucrm-req6.log 的 `D3D12_RUNALL_EXIT=0`）
+
+逐条 name+status 与基线的比较（真实命令与输出）：
+命令：
+$baseline = "openspec\changes\archive\2026-11-25-editor-code-source-display\evidence\4.1-全量-vulkan.json"
+$b = Get-Content $baseline -Raw | ConvertFrom-Json
+$n = Get-Content "$env:TEMP\ucrm-req5-runall.json" -Raw | ConvertFrom-Json
+Compare-Object -ReferenceObject ($b | % { $_.name + "|" + $_.status }) -DifferenceObject ($n | % { $_.name + "|" + $_.status })
+输出：
+基线条数=22 本轮条数=22
+差异条数=0
+
+d3d12 同样比对（基线 archive/2026-11-25-editor-code-source-display/evidence/4.1-全量-d3d12.json，本轮 %TEMP%\ucrm-final-runall-d3d12.json）：
+输出：
+基线d3d12条数=22
+d3d12 差异条数=0
+
+基线逐条（22 条，全部 pass）：
+TestSimpleTriangle|pass;TestTriangleWithConstantColor|pass;TestTriangleWithStructuredBufferColor|pass;TestTriangleWithImageBuffer|pass;TestDoublePass|pass;TestComputeBuffer|pass;TestReadback|pass;TestIMGUI|pass;TestScriptHost|pass;TestCSharpWindow|pass;TestCSharpTriangle|pass;TestGPUTiming|pass;TestCSharpConstantColor|pass;TestCSharpStructuredBuffer|pass;TestCSharpTextureSampling|pass;TestEditorWindowPanel|pass;TestIOErrorChannel|pass;TestCSharpScene|pass;TestCSharpResourceFactory|pass;TestCSharpImporter|pass;TestCSharpAssets|pass;TestCSharpWindowCallbacks|pass
+
+## 判读
+- 三个重写用例各自独立进程 EXIT 0，且新判据（产物按 kind 隐藏、path 相对内容根、显示资源点名 GameScripts.dll、缺源 kind 保留、obj 排除）逐条实测成立。
+- 全量同进程顺序跑两后端各 22/22 pass，与命名基线逐条 name+status 零差异 → 重写断言没有把既有用例带红。

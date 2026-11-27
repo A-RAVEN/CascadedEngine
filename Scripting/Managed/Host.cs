@@ -35,6 +35,9 @@ namespace Scripting.Managed
         private const int ErrAbiNull = 3;
         private const int ErrException = 4;
         private const int ErrLayout = 5;
+        // unified-content-resource-model 1.2（design D7）：缺游戏程序集 / 游戏程序集里没有 IGameScript 实现。
+        // 与缺 Scripting.Managed 同口径 —— 引擎侧据非零码以退出码 3 失败，并在日志里点名缺失的文件。
+        private const int ErrGameAssembly = GameAssembly.ErrorCode;
 
         [UnmanagedCallersOnly]
         public static int Boot(IntPtr apiPointer)
@@ -99,6 +102,15 @@ namespace Scripting.Managed
 
                 LogLine($"托管侧已启动：ABI 版本 {api->AbiVersion}、函数表 {api->Size} 字节");
                 LogLine($"托管侧看到的 get_interface_api 地址 = {((long)api->GetInterfaceApi):X}");
+                // unified-content-resource-model 1.2（design D1 / D7）：ABI / 布局自检通过之后按**绝对 exe
+                // 目录路径**加载游戏程序集（GameScripts.dll）。缺它必须显式失败：错误码 6 + 日志点名文件，
+                // MUST NOT 静默按「引擎照跑、没有游戏层」继续（同缺 Scripting.Managed 的口径）。
+                if (!GameAssembly.Load(out string gameAssemblyError))
+                {
+                    s_lastError = gameAssemblyError;
+                    LogLine("[游戏] " + gameAssemblyError);
+                    return ErrGameAssembly;
+                }
                 s_lastEcho = api->Echo(42);
                 LogLine($"回调引擎 Echo(42) 得到 {s_lastEcho}");
                 return Ok;
@@ -301,6 +313,9 @@ namespace Scripting.Managed
                 s_tickCount++;
                 LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
                 EnsureBound();
+                // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
+                // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
+                GameAssembly.Update(deltaSeconds);
                 // editor-window-panel 1.2：编辑器服务（CASCADED_EDITOR=1 门控；默认关时 Tick 直接返回、
                 // 不建线程/窗口/端口）。必须在 EnsureBound 之后：建窗与命令执行都要走已绑定的生成表面；
                 // 引擎调用只在这里（主线程）发生，监听线程只碰网络（D1）。
@@ -334,6 +349,13 @@ namespace Scripting.Managed
                 if (Environment.GetEnvironmentVariable("CASCADED_SOURCE_IMPORTERS") == "1")
                 {
                     Assets.Importers.SourceImporterDriver.Tick(s_api);
+                }
+                // unified-content-resource-model 2.2：脚本导入器（把游戏程序集 GameScripts.dll 作为一种资源
+                // 交给管线）。默认关（不设 CASCADED_GAME_SCRIPT_IMPORTER=1 时不绑表、不建导入器、不写读数：
+                // 零行为）；门控开时 C# 只造导入器强句柄，AddImporter / ScanSourceDirectory 仍由 C++ 侧调。
+                if (Environment.GetEnvironmentVariable("CASCADED_GAME_SCRIPT_IMPORTER") == "1")
+                {
+                    Assets.Importers.ScriptImporterDriver.Tick(s_api);
                 }
                 // csharp-resource-asset-foundation 4.1：资源资产探针（门面注册 / 新建 / 落盘 /
                 // 自读加载 / 替换 / 失败面 / 渲染消费）。默认关（没有 CASCADED_CSHARP_ASSET_PROBE=1 时
@@ -393,6 +415,8 @@ namespace Scripting.Managed
         private static bool s_targetDisposeProbed;
         // 任务 2.2：脚本只调一次
         private static bool s_userScriptCalled;
+        // unified-content-resource-model 1.2：游戏钩子（OnEngineReady / OnStart）也只调一次。
+        private static bool s_gameHooksCalled;
 
         // ---- 回调探针（本 change 任务 1.2 骨架；4.1–4.3 填实）----
         // 只在 `CASCADED_CSHARP_CALLBACK_PROBE=1` 时启用：`TestCSharpWindowCallbacks` 用它走到
@@ -911,6 +935,16 @@ namespace Scripting.Managed
                 {
                     LogLine($"[脚本] 建窗：脚本建的窗口 {UserScript.LastCreatedSummary}");
                 }
+            }
+            // unified-content-resource-model 1.2（design D1）：游戏钩子在引擎就绪（编号 1、2 两张窗口表
+            // 都绑定成功）之后各调一次。与 `UserScript` 的探针钩子**互不消耗**（两个标志各自独立）：
+            // 探针留在引擎里不变，游戏层是新增内容。`OnStart` 紧随 `OnEngineReady`：本批没有场景加载
+            // 阶段，引擎就绪即进入运行态。
+            if (!s_gameHooksCalled && s_system != null)
+            {
+                s_gameHooksCalled = true;
+                GameAssembly.NotifyEngineReady();
+                GameAssembly.NotifyStart();
             }
         }
 
@@ -1450,6 +1484,17 @@ namespace Scripting.Managed
         internal static void LogFromScene(string text)
         {
             LogLine(text);
+        }
+
+        /// <summary>
+        /// 游戏侧（`GameScripts.dll`，经 <see cref="EngineLog"/>）的日志出口（unified-content-resource-model
+        /// 1.2）：与编辑器 / 场景两条同形 —— 统一走宿主日志桥；同时在测试设了读数文件时把这一行也记进
+        /// 读数文件（C++ 用例读它，不依赖 headless 的 stdout 重定向）。
+        /// </summary>
+        internal static void LogFromGame(string text)
+        {
+            LogLine(text);
+            GameAssembly.NoteGameLog(text);
         }
 
         /// <summary>

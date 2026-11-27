@@ -5979,12 +5979,14 @@ void TestEditorWindowPanel(TestContext& ctx)
 // 同一进程里不能共存。所以本用例**不进全量同进程顺序跑**（`--list` 仍列 23 行），只按
 // `GPUBackendTester.exe --test TestEditorAssetBrowser` 独立进程跑。
 //
-// 覆盖（tasks 1.2 / 1.3 / 2.1 / 2.2 / 2.3 / 2.4 / 4.1 / 5.4）：
-//   ① 第一次 list-assets：三条预置文件逐条两项（path / kind）与**写死期望**一致；条目**只有这两个字段**
-//      （出现 sizeBytes/modifiedUtc/registered/children/nodeId 任一就判红）；未知扩展名落 kind=file。
-//   ② 刷新可见新增：写一个新文件后再枚举，条目 +1，且广播 assets-changed(fields 只有 added=1/removed=0、
-//      不带 objectId)。
-//   ③ 空根：目录存在但无文件 ⇒ ok=true 且 "assets":[]（合法空态，不是错误）。
+// 覆盖（unified-content-resource-model 3.1 / 3.3；原 editor-asset-browser 4.1 判据按新模型重写）：
+//   ① 第一次 list-assets：内容根（<工程根>/CAResources）里**五个源文件叶子**逐条两项（path / kind）与
+//      **写死期望**一致（path 相对内容根）；条目**只有这两个字段**（出现 sizeBytes/modifiedUtc/registered/
+//      children/nodeId 任一就判红）；未知扩展名落 kind=file；内容根里预置的三个产物（.dll/.shLib/.tex）
+//      **一条都不出现**（产物按 kind 隐藏，不是按扩展名白名单丢）。
+//   ② 刷新可见新增：向内容根写一个新源文件后再枚举，条目 +1，且广播 assets-changed(fields 只有
+//      added=1/removed=0、不带 objectId)。
+//   ③ 空内容根：目录存在但无文件 ⇒ ok=true 且 "assets":[]（合法空态，不是错误）。
 //   ④ 失败面：根非法 / 目录不存在 / 根空串 / 门面未绑（CASCADED_EDITOR_SELFTEST=no-facade）各回
 //      E_ASSET_ROOT，且**每个 requestId 都等到了 result**（10 秒内有结果 ⇒ 没有挂起）；清掉自检开关后
 //      恢复 ok。
@@ -5993,6 +5995,7 @@ void TestEditorWindowPanel(TestContext& ctx)
 //
 // 红态怎么构造（每条判据都能失败）：
 //   · 枚举漏文件 / 种类映射错 ⇒ ① 的逐项期望不符；
+//   · 产物没按 kind 隐藏 / 按扩展名白名单丢源文件 ⇒ ① 的产物隐藏与 path 基准断言红；
 //   · 提供者多产固定字段 ⇒ ① 的「只有 path+kind」检测红；
 //   · 不广播 assets-changed ⇒ ② 收不到事件（或字段不是 added=1/removed=0）；
 //   · 空目录当错误回 ⇒ ③ 的 ok=true 断言红；
@@ -6345,37 +6348,51 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		fail("E_ASSETBROWSER_HOST", castl::string("托管侧不可用：") + pScriptHost->LastError());
 	}
 
-	// ---- 0. 临时资源根与写死夹具 ----
-	const std::filesystem::path root =
+	// ---- 0. 临时工程根 / 内容根 / 资源根与写死夹具（unified-content-resource-model 3.3）----
+	// 枚举根不再是资源根（CAAssets），而是**内容根** `<工程根>/CAResources`：源文件按目录派生树、
+	// 产物按 kind 隐藏。资源根仍在（门面 GetResourceRootPath 是"资产根不可用"的唯一判据、也是工程根的
+	// 默认来源），这里给它一个空的临时目录。
+	const std::filesystem::path workspace =
 		std::filesystem::temp_directory_path() / ("CascadedAssetBrowser_" + ctx.backendName);
-	const std::filesystem::path emptyRoot =
-		std::filesystem::temp_directory_path() / ("CascadedAssetBrowserEmpty_" + ctx.backendName);
+	const std::filesystem::path projectRoot = workspace / "project";
+	const std::filesystem::path contentRoot = projectRoot / "CAResources";
+	const std::filesystem::path resourceRoot = projectRoot / "CAAssets";
+	const std::filesystem::path emptyProjectRoot = workspace / "empty-project";
 	std::error_code filesystemError;
-	std::filesystem::remove_all(root, filesystemError);
-	std::filesystem::remove_all(emptyRoot, filesystemError);
-	std::filesystem::create_directories(root / "Assets", filesystemError);
-	std::filesystem::create_directories(root / "ShaderLibraries", filesystemError);
-	std::filesystem::create_directories(root / "Docs", filesystemError);
-	std::filesystem::create_directories(emptyRoot, filesystemError);
+	std::filesystem::remove_all(workspace, filesystemError);
+	std::filesystem::create_directories(contentRoot / "Docs", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Game", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Images", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Shaders", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Build", filesystemError);
+	std::filesystem::create_directories(resourceRoot, filesystemError);
+	// 空内容根：目录存在但无文件（合法空态，不是错误）。
+	std::filesystem::create_directories(emptyProjectRoot / "CAResources", filesystemError);
 
-	// 期望值全部写死在这里（不从被测物推导）：相对路径 + 种类（条目只有 path + kind 两个字段）。
-	// 三个文件覆盖 .tex / .shLib / 未知扩展名（.txt → file）。
+	// 期望值全部写死在这里（不从被测物推导）：path 相对**内容根** + 种类（条目只有 path + kind 两个字段）。
+	// 五个源文件叶子覆盖 .cs / .slang / .png / 未知扩展名（.txt → file）。
 	struct PresetFile
 	{
 		char const* relative;
 		char const* kind;
 	};
 	const PresetFile presets[] = {
-		{ "Assets/Registered.tex", "texture" },
-		{ "ShaderLibraries/Browser.shLib", "shader-library" },
 		{ "Docs/Notes.txt", "file" },
+		{ "Game/Extra.cs", "csharp-source" },
+		{ "Game/GameEntry.cs", "csharp-source" },
+		{ "Images/Foo.png", "file" },
+		{ "Shaders/Foo.slang", "shader-source" },
 	};
 	const int presetCount = static_cast<int>(sizeof(presets) / sizeof(presets[0]));
+
+	// 产物（放在内容根里，证明隐藏依据是 kind 而不是"不在枚举范围"）：脚本 / 着色器库 / 贴图。
+	const char* const productFiles[] = { "Build/GameScripts.dll", "Build/Probe.shLib", "Build/Probe.tex" };
+	const int productCount = static_cast<int>(sizeof(productFiles) / sizeof(productFiles[0]));
 
 	{
 		for (PresetFile const& preset : presets)
 		{
-			const std::filesystem::path fullPath = root / preset.relative;
+			const std::filesystem::path fullPath = contentRoot / preset.relative;
 			std::ofstream out(fullPath, std::ios::binary | std::ios::trunc);
 			if (!out)
 			{
@@ -6386,16 +6403,27 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			out.write(payload, static_cast<std::streamsize>(sizeof(payload)));
 			out.close();
 		}
+		for (char const* relative : productFiles)
+		{
+			const std::filesystem::path fullPath = contentRoot / relative;
+			std::ofstream out(fullPath, std::ios::binary | std::ios::trunc);
+			if (!out)
+			{
+				fail("E_ASSETBROWSER_FIXTURE", "写产物夹具失败：" + fullPath.string());
+			}
+			const char payload[6] = { 'p', 'r', 'o', 'd', 'u', 'c' };
+			out.write(payload, static_cast<std::streamsize>(sizeof(payload)));
+			out.close();
+		}
 	}
 
-	// 资源根 = 临时目录（条目不再有注册状态字段，注册表只用来设根）。
-	ctx.pResourceManagingSystem->SetResourceRootPath(root.generic_string());
+	// 资源根 = 临时目录（门面判据 + 工程根默认来源；内容根由 CASCADED_EDITOR_PROJECT_ROOT 决定）。
+	ctx.pResourceManagingSystem->SetResourceRootPath(resourceRoot.generic_string());
 
 	struct AssetBrowserEnvGuard
 	{
 		TestContext* context = nullptr;
-		std::filesystem::path rootPath;
-		std::filesystem::path emptyRootPath;
+		std::filesystem::path workspacePath;
 		~AssetBrowserEnvGuard()
 		{
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
@@ -6403,7 +6431,8 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
-			// editor-code-source-display：本用例关源显示（见下面设置处说明），收尾一并清掉。
+			// unified-content-resource-model：本用例要钉死工程根（内容根 = 工程根/CAResources）并关源显示
+			//（源显示的 shLib 映射 / 略去标记由 TestCodeSourceDisplay 覆盖）。
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", nullptr);
 			if (context != nullptr && context->pResourceManagingSystem != nullptr)
@@ -6411,10 +6440,9 @@ void TestEditorAssetBrowser(TestContext& ctx)
 				context->pResourceManagingSystem->SetResourceRootPath("");
 			}
 			std::error_code ignored;
-			std::filesystem::remove_all(rootPath, ignored);
-			std::filesystem::remove_all(emptyRootPath, ignored);
+			std::filesystem::remove_all(workspacePath, ignored);
 		}
-	} envGuard{ &ctx, root, emptyRoot };
+	} envGuard{ &ctx, workspace };
 
 	// 专用端口（避开 18390/18391：既有的窗口面板用例用 18391）。
 	const int port = 18392;
@@ -6424,13 +6452,11 @@ void TestEditorAssetBrowser(TestContext& ctx)
 	// 免得用例的失败原因指向环境而不是被测物。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
-	// editor-code-source-display：本用例断言的是**数据型**条目与真实文件逐条一致（三条预置文件、两项读数
-	// path+kind），
-	// 源显示开着会额外引入源条目（且本用例的资产根在 %TEMP% 下、工程根 = 其上级，没有 Scripting/ 源根 →
-	// list-assets 会按 D5 显式报错）。MODIFIED 的 editor-asset-browser 规范允许数据型场景「源显示 off 或
-	// 用探针 shLib 落默认」，这里取 off；探针 shLib 落默认的那条判据由 TestCodeSourceDisplay（显示 on）覆盖。
+	// unified-content-resource-model 3.1 / 3.3：枚举根是**内容根**（工程根下的 CAResources），工程根由
+	// CASCADED_EDITOR_PROJECT_ROOT 钉死到临时目录；源显示关掉 —— 本用例断言的是"内容根的源文件叶子 + 产物
+	// 按 kind 隐藏"这一组固定读数，源显示的 shLib 映射 / 略去标记由 TestCodeSourceDisplay（显示 on）覆盖。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "off");
-	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.string().c_str());
 	const char* readingsPath = "test_output/asset_browser_readings.txt";
 	std::filesystem::create_directories("test_output");
 	{
@@ -6616,7 +6642,7 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		}
 	};
 
-	// ---- ① 第一次枚举：三条预置文件逐条两项断言（path + kind；条目只有这两个字段） ----
+	// ---- ① 第一次枚举：五个源文件叶子逐条断言（path + kind；条目只有这两个字段）+ 产物一个都不出现 ----
 	int firstRequest = 0;
 	{
 		std::string result;
@@ -6629,7 +6655,7 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		if (static_cast<int>(entries.size()) != presetCount)
 		{
 			char detail[512] = {};
-			std::snprintf(detail, sizeof(detail), "条目数 %d ≠ 预置文件数 %d；结果：%s",
+			std::snprintf(detail, sizeof(detail), "条目数 %d ≠ 写死的源文件叶子数 %d；结果：%s",
 				static_cast<int>(entries.size()), presetCount, result.c_str());
 			fail("E_ASSETBROWSER_LIST", detail);
 		}
@@ -6638,7 +6664,7 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			std::string entry;
 			if (!FindAssetObject(entries, preset.relative, entry))
 			{
-				fail("E_ASSETBROWSER_LIST", std::string("结果里没有预置文件 ") + preset.relative + "；结果：" + result);
+				fail("E_ASSETBROWSER_LIST", std::string("结果里没有源文件 ") + preset.relative + "；结果：" + result);
 			}
 			requireField(entry, "path", preset.relative);
 			requireField(entry, "kind", preset.kind);
@@ -6647,10 +6673,28 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			{
 				fail("E_ASSETBROWSER_FIELDS", "条目多了没要求过的字段 \"" + offender + "\"：" + entry);
 			}
-			CA_LOG("[资产浏览器 测试] 条目：path={} kind={}", preset.relative, preset.kind);
+			CA_LOG("[资产浏览器 测试] 源文件叶子：path={} kind={}", preset.relative, preset.kind);
 		}
-		CA_LOG("[资产浏览器 测试] ① 第一次枚举：{} 条预置文件两项全对（path + kind；未知扩展名 kind=file）",
-		       presetCount);
+		// 产物按 kind 隐藏（shader-library / script / texture）：它们就在内容根里，MUST NOT 进树。
+		for (char const* product : productFiles)
+		{
+			std::string entry;
+			if (FindAssetObject(entries, product, entry))
+			{
+				fail("E_ASSETBROWSER_PRODUCT", std::string("产物条目没有被隐藏：") + product + "；条目：" + entry);
+			}
+		}
+		for (std::string const& object : entries)
+		{
+			std::string path;
+			if (JsonFieldOf(object, "path", path) &&
+				(path.rfind("CAResources/", 0) == 0 || path.rfind("CAAssets/", 0) == 0))
+			{
+				fail("E_ASSETBROWSER_BASE", "条目 path 不是相对内容根的形式：" + object);
+			}
+		}
+		CA_LOG("[资产浏览器 测试] ① 内容根 {} 条源文件叶子两项全对（path 相对内容根 + kind；未知扩展名 kind=file），"
+		       "{} 个产物按 kind 隐藏", presetCount, productCount);
 	}
 
 	// ---- ⑤ 线程边界运行期归因：cmdCalls = 1（只取一次资源根；条目不再算注册状态）----
@@ -6720,11 +6764,10 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_REFRESH", "无变化枚举的条目数变了：" + settleResult);
 		}
 
-		// 新增一个文件（写死：.mesh → mesh；条目只有 path + kind，不钉大小/时间）。
-		const std::filesystem::path addedRelative = "Added/Extra.mesh";
-		std::filesystem::create_directories(root / "Added", filesystemError);
+		// 新增一个源文件（写死：.slang → shader-source；条目只有 path + kind，不钉大小/时间）。
+		const std::filesystem::path addedRelative = "Shaders/Bar.slang";
 		{
-			const std::filesystem::path fullPath = root / addedRelative;
+			const std::filesystem::path fullPath = contentRoot / addedRelative;
 			std::ofstream out(fullPath, std::ios::binary | std::ios::trunc);
 			if (!out)
 			{
@@ -6756,7 +6799,7 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_REFRESH", "新增文件没有出现在第二次枚举里：" + result);
 		}
 		requireField(addedEntry, "path", addedRelative.generic_string());
-		requireField(addedEntry, "kind", "mesh");
+		requireField(addedEntry, "kind", "shader-source");
 		{
 			std::string offender;
 			if (!JsonEntryHasOnlyPathAndKind(addedEntry, offender))
@@ -6800,15 +6843,17 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		CA_LOG("[资产浏览器 测试] ② 第二次枚举的 requestId={}（事件绑定这次枚举，不是首次）", secondRequest);
 	}
 
-	// ---- ③ 空根：目录存在但无文件 ⇒ ok=true 且 "assets":[] ----
+	// ---- ③ 空内容根：CAResources 存在但没有文件 ⇒ ok=true 且 "assets":[] ----
 	{
-		ctx.pResourceManagingSystem->SetResourceRootPath(emptyRoot.generic_string());
+		// 空态由**内容根**决定（不再靠换资源根）：把工程根指到另一个目录，它下面的 CAResources 是空目录。
+		// 资源根保持不动 —— 它仍然是"资产根不可用"的判据，只是不参与内容。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", emptyProjectRoot.string().c_str());
 		std::string result;
 		const int emptyRequest = requestAssets(result);
 		(void)emptyRequest;
 		if (result.find("\"ok\":true") == std::string::npos)
 		{
-			fail("E_ASSETBROWSER_EMPTY", "空根不是 ok=true：" + result);
+			fail("E_ASSETBROWSER_EMPTY", "空内容根不是 ok=true：" + result);
 		}
 		if (result.find("\"assets\":[]") == std::string::npos)
 		{
@@ -6831,12 +6876,12 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		};
 		// 根非法：系统保留字符；目录不存在：真实路径的子目录；根空串；门面未绑：自检开关。
 		const std::string illegalRoot = "C:\\<>|\\CascadedAssetBrowser";
-		const std::string missingRoot = (root / "NoSuchSubdirectory").generic_string();
+		const std::string missingRoot = (resourceRoot / "NoSuchSubdirectory").generic_string();
 		std::vector<ErrorCase> cases;
 		cases.push_back({ "根非法", illegalRoot, false });
 		cases.push_back({ "目录不存在", missingRoot, false });
 		cases.push_back({ "根空串", std::string(), false });
-		cases.push_back({ "门面未绑", root.generic_string(), true });
+		cases.push_back({ "门面未绑", resourceRoot.generic_string(), true });
 
 		for (ErrorCase const& one : cases)
 		{
@@ -6876,8 +6921,10 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		CA_LOG("[资产浏览器 测试] ④ 失败面四条全部回 E_ASSET_ROOT 且都有 result（没有静默挂起）");
 	}
 
-	// 清掉自检开关后恢复：真实根又能正常枚举（证明"失败只由那一个原因造成"，不是门面永久坏了）。
+	// 清掉自检开关后恢复：资源根 / 工程根都恢复成夹具，枚举重新 ok（证明"失败只由那一个原因造成"）。
 	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.string().c_str());
+		ctx.pResourceManagingSystem->SetResourceRootPath(resourceRoot.generic_string());
 		std::string result;
 		requestAssets(result);
 		if (result.find("\"ok\":true") == std::string::npos)
@@ -6911,8 +6958,9 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			pScriptHost->LastError());
 		fail("E_ASSETBROWSER_HOST_ERROR", detail);
 	}
-	CA_LOG("TestEditorAssetBrowser 通过：① 两项（path+kind）逐条一致 + ② 刷新新增与 assets-changed + ③ 空根空数组 + "
-	       "④ 四种根不可用各 E_ASSET_ROOT 不挂起 + ⑤ 门面调用主线程归因 全部满足");
+	CA_LOG("TestEditorAssetBrowser 通过：① 内容根源文件叶子两项（path+kind）逐条一致 + 产物按 kind 隐藏 + "
+	       "② 刷新新增与 assets-changed + ③ 空内容根空数组 + ④ 四种根不可用各 E_ASSET_ROOT 不挂起 + "
+	       "⑤ 门面调用主线程归因 全部满足");
 }
 
 // ---- TestWebRenderSpike（editor-web-render-spike 2.1 / 2.2 / 2.3 / 3.1，第 24 用例）----
@@ -10057,17 +10105,27 @@ void TestSourceImporters(TestContext& ctx)
 	}
 
 	// ---- ⓪ 工作区、真实资产快照与写死夹具 ----
+	// unified-content-resource-model 3.3：源目录搬进**临时工程根的内容根**（<工程根>/CAResources），
+	// 这样资产浏览器（枚举根 = 内容根）看到的正是这些源文件；② 产物仍落临时资源根（workspace/root）。
 	const std::string backend(ctx.backendName.c_str());
 	const std::filesystem::path workspace =
 		std::filesystem::temp_directory_path() / ("CascadedSourceImporters_" + backend);
+	const std::filesystem::path projectRoot = workspace / "project";
 	const std::filesystem::path root = workspace / "root";
-	const std::filesystem::path sourceRoot = workspace / "source";
+	const std::filesystem::path sourceRoot = projectRoot / "CAResources";
 	const std::filesystem::path readings = workspace / "readings.txt";
 	std::error_code filesystemError;
 	std::filesystem::remove_all(workspace, filesystemError);
 	std::filesystem::create_directories(root, filesystemError);
 	std::filesystem::create_directories(sourceRoot / "Images" / "A", filesystemError);
 	std::filesystem::create_directories(sourceRoot / "Models", filesystemError);
+
+	// 内容根里额外放两个**产物**（.tex / .mesh）：资产浏览器按 kind 隐藏它们 —— 判据不是"它们不在枚举范围"。
+	if (!WriteWholeFileBytes(sourceRoot / "Images" / "A" / "Probe.tex", std::vector<unsigned char>(24, 't')) ||
+		!WriteWholeFileBytes(sourceRoot / "Models" / "Probe.mesh", std::vector<unsigned char>(24, 'm')))
+	{
+		fail("E_SRCIMPORT_FIXTURE", "写内容根里的产物夹具失败（Probe.tex / Probe.mesh）");
+	}
 
 	FileByteSnapshot realAssetsBefore;
 	if (!SnapshotFiles(std::filesystem::path(ctx.assetPath.c_str()), realAssetsBefore))
@@ -10554,7 +10612,7 @@ void TestSourceImporters(TestContext& ctx)
 		       shaderLibraryPath);
 	}
 
-	// ---- ② 资产浏览器 list-assets：写死 path / kind（条目只有两字段）----
+	// ---- ② 资产浏览器 list-assets：内容根的源条目（path 相对内容根 / kind=file）+ 产物按 kind 隐藏 ----
 	{
 		const int editorPort = 18394; // 避开既有编辑器用例的 18390/18391/18392/18393
 		const char* editorReadingsPath = "test_output/source_importers_editor_readings.txt";
@@ -10563,10 +10621,11 @@ void TestSourceImporters(TestContext& ctx)
 		::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 		::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(editorPort).c_str());
 		::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", editorReadingsPath);
-		// editor-code-source-display：本用例的资产是数据型（texture/mesh），源显示开着的源条目会混进同一个
-		// 枚举（且本用例的资产根在 %TEMP% 下、没有 Scripting/ 源根 → list-assets 会按 D5 显式报错）。数据型
-		// 断言不关心源显示，这里关掉；代码型源显示的判据由 TestCodeSourceDisplay（显示 on）覆盖。
+		// unified-content-resource-model 3.1 / 3.3：枚举根是**内容根**（= 本用例的临时源目录），工程根钉死到
+		// workspace/project；源显示关掉（本用例只断言内容根源文件叶子与产物隐藏，源显示的 shLib 映射由
+		// TestCodeSourceDisplay 覆盖）。
 		::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "off");
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.generic_string().c_str());
 		// 3.2 视觉验收的抓窗钩子（test 侧）：主循环设 CASCADED_SOURCE_IMPORTERS_CAPTURE=<png 路径> 时，
 		// 映射到编辑器既有的 dock 抓窗自检钩子 `CASCADED_EDITOR_SELFTEST=capture-dock=<png>`
 		//（EditorWindow 在 dock 控制器就绪后每 30 帧用 CapturePreviewAsync 覆盖落盘，不置前、不移动窗口）。
@@ -10731,13 +10790,17 @@ void TestSourceImporters(TestContext& ctx)
 		};
 		for (TextureCase const& fixture : textureCases)
 		{
+			// unified-content-resource-model 3.3：浏览器看的是**源条目**（内容根里的 .png 源文件，kind=file），
+			// 不再看导入产物（.tex 已被按 kind 隐藏，且它本来就在资源根、不在内容根里）。
+			const std::string sourceRelative = fixture.relativeSource;
 			std::string entry;
-			if (!FindAssetObject(entries, fixture.relativeAsset, entry))
+			if (!FindAssetObject(entries, sourceRelative, entry))
 			{
-				fail("E_SRCIMPORT_EDITOR_LIST", "list-assets 结果里没有 " + fixture.relativeAsset + "；结果：" + result);
+				fail("E_SRCIMPORT_EDITOR_LIST",
+					"list-assets 结果里没有源条目 " + sourceRelative + "；结果：" + result);
 			}
-			requireField(entry, "path", fixture.relativeAsset);
-			requireField(entry, "kind", "texture");
+			requireField(entry, "path", sourceRelative);
+			requireField(entry, "kind", "file");
 			std::string offender;
 			if (!JsonEntryHasOnlyPathAndKind(entry, offender))
 			{
@@ -10746,20 +10809,35 @@ void TestSourceImporters(TestContext& ctx)
 		}
 		{
 			std::string entry;
-			if (!FindAssetObject(entries, meshPath, entry))
+			if (!FindAssetObject(entries, "Models/B.obj", entry))
 			{
-				fail("E_SRCIMPORT_EDITOR_LIST", "list-assets 结果里没有 " + meshPath + "；结果：" + result);
+				fail("E_SRCIMPORT_EDITOR_LIST", "list-assets 结果里没有源条目 Models/B.obj；结果：" + result);
 			}
-			requireField(entry, "path", meshPath);
-			requireField(entry, "kind", "mesh");
+			requireField(entry, "path", "Models/B.obj");
+			requireField(entry, "kind", "file");
 			std::string offender;
 			if (!JsonEntryHasOnlyPathAndKind(entry, offender))
 			{
 				fail("E_SRCIMPORT_EDITOR_FIELD", "条目多了没要求过的字段 \"" + offender + "\"：" + entry);
 			}
 		}
-		CA_LOG("[TestSourceImporters ②] 资产浏览器 list-assets：6 条 texture + 1 条 mesh 的 path/kind 全对"
-		       "（条目只有两字段）");
+		// 产物按 kind 隐藏：内容根里预置的 .tex / .mesh 一个都不许出现；条目数写死 = 6 png + 1 obj。
+		for (char const* product : { "Images/A/Probe.tex", "Models/Probe.mesh" })
+		{
+			std::string entry;
+			if (FindAssetObject(entries, product, entry))
+			{
+				fail("E_SRCIMPORT_EDITOR_PRODUCT", std::string("产物条目没有被隐藏：") + product + "；条目：" + entry);
+			}
+		}
+		if (entries.size() != textureCases.size() + 1u)
+		{
+			fail("E_SRCIMPORT_EDITOR_LIST",
+				"list-assets 条目数 " + std::to_string(entries.size()) + " ≠ 写死值 " +
+					std::to_string(textureCases.size() + 1u) + "（6 png + 1 obj）；结果：" + result);
+		}
+		CA_LOG("[TestSourceImporters ②] 资产浏览器 list-assets：6 条 .png 源条目 + 1 条 .obj 源条目"
+		       "（path 相对内容根 / kind=file），内容根里的 .tex/.mesh 产物被按 kind 隐藏");
 
 		// 3.2 视觉验收（test 侧支撑）：设了 CASCADED_SOURCE_IMPORTERS_CAPTURE 就再推 ~3 秒的帧，
 		// 让 dock 页面把 list-assets 的结果画出来、并让抓窗钩子（每 30 帧一张）覆盖落盘几张；
@@ -10989,37 +11067,41 @@ void TestSourceImporters(TestContext& ctx)
 
 	CA_LOG("TestSourceImporters 通过：门控关零行为 → 门控开测试驱动接入（C# 句柄 → ResolveImpl → "
 	       "AddImporter → ScanSourceDirectory）→ 五滤波 + 多 IDAT + RGB + 四边面 OBJ 的镜像路径落盘与裸字节"
-	       "对拍 → 资产浏览器 list-assets 条目 → 重导入新对象（旧句柄 1001）→ 源变动重建 → 13 个红态读数点名"
-	       " → 真实 CAAssets 字节不变");
+	       "对拍 → 资产浏览器 list-assets 源条目（path 相对内容根）+ 产物隐藏 → 重导入新对象（旧句柄 1001）→ "
+	       "源变动重建 → 13 个红态读数点名 → 真实 CAAssets 字节不变");
 }
 
-// ---- TestCodeSourceDisplay（editor-code-source-display 3.1，第 26 用例）----
+// ---- TestCodeSourceDisplay（editor-code-source-display 3.1，第 26 用例；unified-content-resource-model 3.3 重写）----
 //
 // **独立进程用例**（与 TestEditorAssetBrowser / TestSourceImporters 同一理由：编辑器服务是进程级一次性
 // 状态机；本用例还要换资源根 / 工程根）：`GPUBackendTester.exe --test TestCodeSourceDisplay`。
 // 进 `--list`，**不进**全量同进程顺序跑（全量是 Main.cpp 硬编码的那 22 条）。
 //
-// 覆盖（tasks 1.1 / 1.2 / 2.1 / 2.2 / 2.3 / 3.1 / 5.4）：
-//   ⓪ 代码型隐程序集显源夹具：临时工程根预置两个**写死源路径串**的 shLib（Vulkan / D3D12 两种序列化布局）+
-//      对应 .slang + 手写 .cs（含 obj 干扰）+ 一个**路径不同**的探针 shLib（应落默认提供者仍显）；
-//   ① list-assets 断言（期望全部写死）：shLib/dll 条目不出现、源条目逐条 path（相对工程根）+ kind、
-//      条目**只有 path+kind 两字段**、源条目数写死值、两 shLib 去重无重复 path、缺源历史路径
-//      kind=shader-source-missing、obj 不出现、source-omitted 标记给出取回目录；
-//   ② 红态（同进程差分）：`CASCADED_EDITOR_SOURCE_DISPLAY=off` → 三个 shLib 全落默认提供者仍显、源条目 0 条；
-//      翻回 on 源条目恢复、shLib 又被隐去；
-//   ③ 红态：工程根没有 Scripting/ → list-assets 显式 `E_ASSET_ROOT` 并点名 C# 源根（不静默空列表）；恢复后 ok。
-//   ④ 3.2 抓窗（test 侧）：`CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` 设了时映射 capture-dock；抓窗前用一次
-//      数据型增删把 dock 从 ③ 的红态拉回 8 条源列表，再推约 3 秒帧落盘 PNG 并断言非空（画面内容由
+// 覆盖（unified-content-resource-model 3.1 / 3.3；原 editor-code-source-display 判据按新模型重写）：
+//   ⓪ 夹具：临时工程根 → 内容根 `CAResources`（用户 .cs 混放在 `Game/`、.slang 在 `Shaders/`、一个 obj 干扰、
+//      一个 `Build/GameScripts.dll` 脚本产物）+ 资源根 `CAAssets`（两个**写死源路径串**的 shLib：Vulkan /
+//      D3D12 两种序列化布局 + 一个路径不同的探针 shLib，三个都是产物）；
+//   ① list-assets 断言（期望全部写死，共 7 条）：源条目逐条 path（**相对内容根**）+ kind、条目**只有 path+kind
+//      两字段**、两 shLib 去重无重复 path、缺源历史路径 kind=shader-source-missing、obj 不出现、引擎 .cs
+//      （Scripting/）不出现、source-omitted 标记给出取回目录；内容根里的 .dll 与资源根的 shLib 全部按 kind 隐藏；
+//      编辑器启动日志里注册的显示资源必须是 `(csharp-script, GameScripts.dll)`（旧 Scripting.Managed.dll 不再注册）；
+//   ② 红态（同进程差分）：`CASCADED_EDITOR_SOURCE_DISPLAY=off` → 5 条内容根源叶子、提供者独有产出
+//      （shader-source-missing / source-omitted）各 0 条；翻回 on → 7 条恢复；
+//   ③ 红态：工程根下没有内容根 `CAResources` → list-assets 显式 `E_ASSET_ROOT` 并点名内容根（不静默空列表）；
+//      恢复后 ok。
+//   ④ 抓窗（test 侧）：`CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` 设了时映射 capture-dock；抓窗前用一次
+//      内容根增删把 dock 从 ③ 的红态拉回 7 条源列表，再推约 3 秒帧落盘 PNG 并断言非空（画面内容由
 //      主循环 read_image 核对）。
 //
 // 红态怎么构造（每条判据都能失败）：
-//   · 不读 shLib 字节提源路径 ⇒ ① 的源条目全缺（条数是写死值，缺一条就红）；
-//   · 提供者产 shLib 自身条目 ⇒ ① 的「shLib 不出现」红；
+//   · 不读 shLib 字节提源路径 ⇒ ① 的 Shaders/Missing.slang 条目缺失（条数是写死值）；
+//   · 提供者产 shLib 自身条目 / 不按 kind 隐藏 ⇒ ① 的「产物不出现」红；
 //   · 两 shLib 不去重 ⇒ ① 的 path 重复检测红；
 //   · 缺源路径静默跳过 ⇒ ① 的 Missing.slang 条目缺失；
 //   · 不排除 obj/ ⇒ ① 的 obj 路径出现；
-//   · off 开关不生效 ⇒ ② 的两个钉死 shLib 条目不出现；
-//   · 源根非法静默空列表 ⇒ ③ 收到 ok=true 而不是 E_ASSET_ROOT。
+//   · 显示资源仍注册旧 dll ⇒ ① 的 (csharp-script, GameScripts.dll) 断言红；
+//   · off 开关不生效 ⇒ ② 的条目数 7 而不是 5；
+//   · 内容根缺失静默空列表 ⇒ ③ 收到 ok=true 而不是 E_ASSET_ROOT。
 namespace
 {
 	// shLib 字节夹具里的一个字符串：uint64 长度 + ASCII 字节（CodeGen 的字符串字节契约、本机字节序）。
@@ -11097,27 +11179,30 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		fail("E_CODESRC_RESOURCE", "取不到 ResourceManagingSystem（资源模块没加载成功）");
 	}
 
-	// ---- ⓪ 临时工程根 / 资源根 / 写死夹具 ----
+	// ---- ⓪ 临时工程根 / 内容根 / 资源根 / 写死夹具（unified-content-resource-model 3.3）----
+	// 枚举根 = **内容根** `<工程根>/CAResources`；shLib 是 ② 产物，仍在**资源根** `<工程根>/CAAssets`。
+	// 条目 path 一律相对内容根（删「源条目相对工程根」旧基准）。
 	const std::string backend(ctx.backendName.c_str());
 	const std::filesystem::path workspace =
 		std::filesystem::temp_directory_path() / ("CascadedCodeSourceDisplay_" + backend);
 	const std::filesystem::path projectRoot = workspace / "project";
+	const std::filesystem::path contentRoot = projectRoot / "CAResources";
 	const std::filesystem::path assetRoot = projectRoot / "CAAssets";
-	const std::filesystem::path shaderRoot = projectRoot / "CAResources" / "Shaders";
-	const std::filesystem::path scriptManaged = projectRoot / "Scripting" / "Managed";
-	const std::filesystem::path noScriptingRoot = workspace / "no-scripting";
+	const std::filesystem::path shaderRoot = contentRoot / "Shaders";
+	const std::filesystem::path gameRoot = contentRoot / "Game";
+	const std::filesystem::path noContentRoot = workspace / "no-content";
 	const std::string readingsPath = "test_output/code_source_display_readings.txt";
 	std::error_code filesystemError;
 	std::filesystem::remove_all(workspace, filesystemError);
 	std::filesystem::create_directories(assetRoot / "ShaderLibraries", filesystemError);
 	std::filesystem::create_directories(shaderRoot, filesystemError);
-	std::filesystem::create_directories(scriptManaged / "obj", filesystemError);
-	std::filesystem::create_directories(projectRoot / "Scripting" / "obj" / "Debug", filesystemError);
-	std::filesystem::create_directories(noScriptingRoot, filesystemError);
+	std::filesystem::create_directories(gameRoot / "obj" / "Debug", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Build", filesystemError);
+	std::filesystem::create_directories(noContentRoot, filesystemError);
 	if (!std::filesystem::exists(assetRoot) || !std::filesystem::exists(shaderRoot) ||
-		!std::filesystem::exists(noScriptingRoot))
+		!std::filesystem::exists(noContentRoot))
 	{
-		fail("E_CODESRC_FIXTURE", "临时工程根 / 资源根目录没建出来：" + workspace.string());
+		fail("E_CODESRC_FIXTURE", "临时工程根 / 内容根 / 资源根目录没建出来：" + workspace.string());
 	}
 
 	const std::string preset = BuildPresetFromExecutable();
@@ -11125,7 +11210,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 	{
 		fail("E_CODESRC_FIXTURE", "推导不出构建预设名（tester 不在 <repo>/out/build/<preset>/bin 下）");
 	}
-	// 生成绑定源的取回目录（相对工程根）—— 由 editor 按程序集位置推导，期望值写死在测试侧。
+	// 生成绑定源的取回目录（source-omitted 条目）：它是引擎构建产物、不在内容根里，路径仍相对工程根。
 	const std::string omittedRelative = "out/build/" + preset + "/codegen/bindings";
 
 	// 写死源路径串：两个 shLib 有重叠（Alpha/Beta/Missing 两边都有 → 去重）+ Shared 只在 D3D12 侧；
@@ -11143,20 +11228,22 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		return std::vector<unsigned char>(count, static_cast<unsigned char>(value));
 	};
 	const std::vector<FixtureFile> fixtureFiles = {
-		// pinned 路径的两个 shLib：一个按 Vulkan 布局（键 + 有值 path）、一个按 D3D12 布局（键 + 空 path）。
+		// pinned 路径的两个 shLib（② 产物，在资源根）：一个按 Vulkan 布局（键 + 有值 path）、一个按 D3D12
+		// 布局（键 + 空 path）。它们**不进树**（产物），但源映射要读它们。
 		{ assetRoot / "VulkanShaderLibrary.shLib", BuildShaderLibraryFixture(vulkanPaths, true) },
 		{ assetRoot / "D3D12ShaderLibrary.shLib", BuildShaderLibraryFixture(d3d12Paths, false) },
-		// 路径不同的探针 shLib：精确绑定不命中 → 落默认提供者仍显（数据型行为不变）。
+		// 路径不同的探针 shLib（资源根）：产物，同样不进树（旧模型里它"落默认仍显"，新模型按 kind 隐藏）。
 		{ assetRoot / "ShaderLibraries" / "Browser.shLib", fillBytes(77, 'x') },
-		// 源文件：Alpha/Beta/Shared 有源；Missing 没有（缺源 kind 用）。
+		// 内容根源文件：Alpha/Beta/Shared 有源；Missing 没有（缺源 kind 用）。
 		{ shaderRoot / "Alpha.slang", fillBytes(100, 'a') },
 		{ shaderRoot / "Beta.slang", fillBytes(200, 'b') },
 		{ shaderRoot / "Shared.slang", fillBytes(300, 'c') },
-		// 手写 C# 源 + 两个 obj 干扰（Scripting/Managed/obj 与 Scripting/obj：都要被排除）。
-		{ scriptManaged / "Host.cs", fillBytes(10, 'h') },
-		{ scriptManaged / "Tool.cs", fillBytes(20, 't') },
-		{ scriptManaged / "obj" / "Generated.cs", fillBytes(33, 'g') },
-		{ projectRoot / "Scripting" / "obj" / "Debug" / "Extra.cs", fillBytes(44, 'e') },
+		// 内容根里的用户 C# 源（引擎 .cs 留在 Scripting/Managed，不迁、不显示）+ 一个 obj 干扰。
+		{ gameRoot / "GameEntry.cs", fillBytes(10, 'h') },
+		{ gameRoot / "Tool.cs", fillBytes(20, 't') },
+		{ gameRoot / "obj" / "Debug" / "Generated.cs", fillBytes(33, 'g') },
+		// 内容根里的脚本产物（.dll → kind=script）：来源文本就是游戏程序集名，MUST NOT 进树。
+		{ contentRoot / "Build" / "GameScripts.dll", fillBytes(44, 's') },
 	};
 	for (FixtureFile const& file : fixtureFiles)
 	{
@@ -11386,65 +11473,53 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		return count;
 	};
 
-	// ---- ① 首轮（源显示默认 on）：隐程序集、显源条目、探针 shLib 落默认 ----
+	// ---- ① 首轮（源显示默认 on）：内容根源条目 + 隐程序集 + 产物隐藏（unified-content-resource-model 3.3）----
 	{
 		std::string result;
 		requestAssets(result);
 		requireOk(result, "① 首轮");
 		const std::vector<std::string> entries = JsonAssetObjects(result);
 		// 写死条目数：3 条 shader-source（Alpha/Beta/Shared）+ 1 条 shader-source-missing（Missing）+
-		// 2 条 csharp-source（Host/Tool）+ 1 条 source-omitted（生成绑定略去标记）+
-		// 1 条探针 shLib（数据型，落默认仍显）= 8。
-		if (entries.size() != 8u)
+		// 2 条 csharp-source（GameEntry/Tool）+ 1 条 source-omitted（生成绑定略去标记）= 7。
+		// 内容根里的 GameScripts.dll（script）与资源根里的三个 shLib（shader-library）都是产物、不进树。
+		if (entries.size() != 7u)
 		{
 			fail("E_CODESRC_LIST",
-				"条目数 " + std::to_string(entries.size()) + " ≠ 写死值 8；结果：" + result);
+				"条目数 " + std::to_string(entries.size()) + " ≠ 写死值 7；结果：" + result);
 		}
-		// ①a 两个钉死路径的 shLib 必须隐去（提供者只产源条目，不产 shLib 自身条目）。
-		for (char const* hiddenPath : { "VulkanShaderLibrary.shLib", "D3D12ShaderLibrary.shLib" })
+		// ①a 注册的显示资源点名的是**游戏程序集**（unified-content-resource-model D4）：编辑器启动日志里
+		// 必须出现 (csharp-script, GameScripts.dll)，且旧引擎程序集不再被注册。
+		if (!LogContains(readingsPath.c_str(), "(csharp-script, GameScripts.dll)"))
+		{
+			fail("E_CODESRC_REGISTER", "编辑器启动日志里没有 (csharp-script, GameScripts.dll) 这条注册读数");
+		}
+		if (LogContains(readingsPath.c_str(), "Scripting.Managed.dll)"))
+		{
+			fail("E_CODESRC_REGISTER", "显示资源注册里仍出现旧引擎程序集 Scripting.Managed.dll");
+		}
+		// ①b 产物一条都不许出现：内容根里的 GameScripts.dll（脚本）+ 资源根里的两个 shLib + 探针 shLib。
+		for (char const* productPath : { "Build/GameScripts.dll", "GameScripts.dll", "VulkanShaderLibrary.shLib",
+			     "D3D12ShaderLibrary.shLib", "ShaderLibraries/Browser.shLib" })
 		{
 			std::string entry;
-			if (FindAssetObject(entries, hiddenPath, entry))
+			if (FindAssetObject(entries, productPath, entry))
 			{
-				fail("E_CODESRC_HIDE", std::string("shLib 条目没有被隐去：") + hiddenPath + "；条目：" + entry);
+				fail("E_CODESRC_HIDE", std::string("产物条目没有被隐藏：") + productPath + "；条目：" + entry);
 			}
 		}
-		// ①b dll 条目不出现（dll 本来也不在资产根；这里同时防"显示资源把程序集本体引进来"）。
-		for (std::string const& object : entries)
-		{
-			std::string path;
-			if (JsonFieldOf(object, "path", path) && path.find("Scripting.Managed.dll") != std::string::npos)
-			{
-				fail("E_CODESRC_HIDE", "dll 条目出现（应当只显源）：" + object);
-			}
-		}
-		// ①c 路径不同的探针 shLib 落默认提供者仍显（精确绑定不命中）；条目只有 path + kind。
-		{
-			std::string probe;
-			if (!FindAssetObject(entries, "ShaderLibraries/Browser.shLib", probe))
-			{
-				fail("E_CODESRC_PROBE", "探针 shLib（路径不同）没有落默认提供者仍显；结果：" + result);
-			}
-			requireField(probe, "kind", "shader-library", "探针 shLib");
-			std::string offender;
-			if (!JsonEntryHasOnlyPathAndKind(probe, offender))
-			{
-				fail("E_CODESRC_FIELDS", "探针 shLib 多了没要求过的字段 \"" + offender + "\"：" + probe);
-			}
-		}
-		// ①d 源条目逐条等于写死期望（path 相对工程根 + kind；条目只有这两个字段）。
+		// ①c 源条目逐条等于写死期望（path 相对**内容根** + kind；条目只有这两个字段）。
 		struct ExpectedSource
 		{
 			char const* path;
 			char const* kind;
 		};
 		const ExpectedSource expectedSources[] = {
-			{ "CAResources/Shaders/Alpha.slang", "shader-source" },
-			{ "CAResources/Shaders/Beta.slang", "shader-source" },
-			{ "CAResources/Shaders/Missing.slang", "shader-source-missing" },
-			{ "CAResources/Shaders/Shared.slang", "shader-source" },
-			{ "Scripting/Managed/Host.cs", "csharp-source" },
-			{ "Scripting/Managed/Tool.cs", "csharp-source" },
+			{ "Game/GameEntry.cs", "csharp-source" },
+			{ "Game/Tool.cs", "csharp-source" },
+			{ "Shaders/Alpha.slang", "shader-source" },
+			{ "Shaders/Beta.slang", "shader-source" },
+			{ "Shaders/Missing.slang", "shader-source-missing" },
+			{ "Shaders/Shared.slang", "shader-source" },
 		};
 		for (ExpectedSource const& expected : expectedSources)
 		{
@@ -11462,7 +11537,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 				fail("E_CODESRC_FIELDS", label + " 多了没要求过的字段 \"" + offender + "\"：" + entry);
 			}
 		}
-		// ①e 源条目数写死（不是「== 源文件数」那种恒等式）。
+		// ①d 源条目数写死（不是「== 源文件数」那种恒等式）。
 		if (countKind(entries, "shader-source") != 3)
 		{
 			fail("E_CODESRC_COUNT", "shader-source 条目数 " + std::to_string(countKind(entries, "shader-source")) +
@@ -11478,7 +11553,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			fail("E_CODESRC_COUNT", "csharp-source 条目数 " + std::to_string(countKind(entries, "csharp-source")) +
 				" ≠ 写死值 2；结果：" + result);
 		}
-		// ①f 生成绑定源明示略去 + 取回目录（相对工程根）；128 个生成绑定源不显示但可核。
+		// ①e 生成绑定源明示略去 + 取回目录；128 个生成绑定源不显示但可核。
 		{
 			std::string omitted;
 			if (!FindAssetObject(entries, omittedRelative, omitted))
@@ -11498,7 +11573,8 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			fail("E_CODESRC_COUNT",
 				"source-omitted 条目数 " + std::to_string(countKind(entries, "source-omitted")) + " ≠ 写死值 1");
 		}
-		// ①g obj 生成产物不出现 + path 无重复（两 shLib 按源路径去重的直接证据）。
+		// ①f obj 生成产物不出现 + 引擎 .cs 不出现 + path 一律相对内容根（无 CAResources/ 前缀）+ 无重复
+		//（两 shLib 按源路径去重的直接证据）。
 		std::map<std::string, int> pathCounts;
 		for (std::string const& object : entries)
 		{
@@ -11508,17 +11584,22 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			{
 				fail("E_CODESRC_OBJ", "obj/ 生成产物出现在条目里：" + object);
 			}
-			if (path.rfind("Shaders/", 0) == 0)
+			if (path.rfind("Scripting/", 0) == 0)
 			{
-				fail("E_CODESRC_BASE", "源条目 path 是相对资源根的形式（应为相对工程根）：" + object);
+				fail("E_CODESRC_ENGINE_SOURCE", "引擎 .cs（Scripting/）出现在条目里：" + object);
+			}
+			if (path.rfind("CAResources/", 0) == 0 || path.rfind("CAAssets/", 0) == 0)
+			{
+				fail("E_CODESRC_BASE", "条目 path 带了根前缀（应为相对内容根）：" + object);
 			}
 			if (++pathCounts[path] > 1)
 			{
 				fail("E_CODESRC_DUP", "path 重复（两 shLib 去重失效）：" + path);
 			}
 		}
-		CA_LOG("[代码源显示 测试 ①] 8 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + "
-		       "1 source-omitted + 1 探针 shLib；两个钉死 shLib 与 dll 均不出现，缺源 kind 与 obj 排除都成立");
+		CA_LOG("[代码源显示 测试 ①] 7 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + "
+		       "1 source-omitted；内容根里的 .dll 与资源根的 shLib 全部按 kind 隐藏，缺源 kind / obj 排除 / "
+		       "path 相对内容根都成立");
 	}
 
 	// ---- ② 红态（同进程差分）：SOURCE_DISPLAY=off → 钉死 shLib 落默认仍显；翻回 on 源条目恢复 ----
@@ -11528,58 +11609,55 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		requestAssets(result);
 		requireOk(result, "② off 红态");
 		const std::vector<std::string> entries = JsonAssetObjects(result);
-		// 写死：off 时三个 shLib 全部落默认提供者（两个钉死路径 + 探针），源条目 0 条。
-		if (entries.size() != 3u)
+		// 写死：off 时不注册源显示提供者 —— 内容根里的源文件叶子照旧直枚举（2 csharp-source + 3
+		// shader-source = 5 条），但 shLib 源映射与略去标记的**提供者独有产出**必须消失
+		//（shader-source-missing / source-omitted 各 0 条）。
+		if (entries.size() != 5u)
 		{
-			fail("E_CODESRC_OFF", "off 时条目数 " + std::to_string(entries.size()) + " ≠ 写死值 3；结果：" + result);
+			fail("E_CODESRC_OFF", "off 时条目数 " + std::to_string(entries.size()) + " ≠ 写死值 5；结果：" + result);
 		}
-		for (char const* shaderLibraryPath : { "VulkanShaderLibrary.shLib", "D3D12ShaderLibrary.shLib",
-			     "ShaderLibraries/Browser.shLib" })
+		if (countKind(entries, "shader-source") != 3 || countKind(entries, "csharp-source") != 2)
+		{
+			fail("E_CODESRC_OFF", "off 时内容根源条目数不对（期望 3 shader-source + 2 csharp-source）；结果：" + result);
+		}
+		if (countKind(entries, "shader-source-missing") != 0 || countKind(entries, "source-omitted") != 0)
+		{
+			fail("E_CODESRC_OFF", "off 时仍有提供者独有产出（shader-source-missing / source-omitted）；结果：" + result);
+		}
+		for (char const* productPath : { "Build/GameScripts.dll", "VulkanShaderLibrary.shLib",
+			     "D3D12ShaderLibrary.shLib", "ShaderLibraries/Browser.shLib" })
 		{
 			std::string entry;
-			if (!FindAssetObject(entries, shaderLibraryPath, entry))
+			if (FindAssetObject(entries, productPath, entry))
 			{
-				fail("E_CODESRC_OFF", std::string("off 时 shLib 没有落默认仍显：") + shaderLibraryPath + "；结果：" +
-					result);
+				fail("E_CODESRC_OFF", std::string("off 时产物条目出现（应恒隐藏）：") + productPath + "；条目：" + entry);
 			}
-			requireField(entry, "kind", "shader-library", shaderLibraryPath);
 		}
-		if (countKind(entries, "shader-source") != 0 || countKind(entries, "shader-source-missing") != 0 ||
-			countKind(entries, "csharp-source") != 0 || countKind(entries, "source-omitted") != 0)
-		{
-			fail("E_CODESRC_OFF", "off 时仍有源条目 / 略去标记；结果：" + result);
-		}
-		// 同进程翻回 on：源条目恢复、两个钉死 shLib 又被隐去（差分成立，说明开关每次枚举都读）。
+		// 同进程翻回 on：提供者独有产出恢复（差分成立，说明开关每次枚举都读）。
 		::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", nullptr);
 		std::string recovered;
 		requestAssets(recovered);
 		requireOk(recovered, "② 翻回 on");
 		const std::vector<std::string> recoveredEntries = JsonAssetObjects(recovered);
-		if (recoveredEntries.size() != 8u || countKind(recoveredEntries, "shader-source") != 3 ||
-			countKind(recoveredEntries, "shader-source-missing") != 1)
+		if (recoveredEntries.size() != 7u || countKind(recoveredEntries, "shader-source") != 3 ||
+			countKind(recoveredEntries, "shader-source-missing") != 1 ||
+			countKind(recoveredEntries, "source-omitted") != 1)
 		{
-			fail("E_CODESRC_OFF", "翻回 on 后源条目没有恢复（条目数 " +
+			fail("E_CODESRC_OFF", "翻回 on 后提供者独有产出没有恢复（条目数 " +
 				std::to_string(recoveredEntries.size()) + "）：" + recovered);
 		}
-		for (char const* hiddenPath : { "VulkanShaderLibrary.shLib", "D3D12ShaderLibrary.shLib" })
-		{
-			std::string entry;
-			if (FindAssetObject(recoveredEntries, hiddenPath, entry))
-			{
-				fail("E_CODESRC_OFF", std::string("翻回 on 后 shLib 仍显（源显示没生效）：") + hiddenPath);
-			}
-		}
-		CA_LOG("[代码源显示 测试 ②] off → 3 条 shLib 落默认仍显、源条目 0；翻回 on → 8 条恢复、shLib 又隐去");
+		CA_LOG("[代码源显示 测试 ②] off → 5 条内容根源叶子、shader-source-missing / source-omitted 各 0；"
+		       "翻回 on → 7 条恢复（提供者独有产出 1+1）");
 	}
 
-	// ---- ③ 红态：工程根没有 Scripting/ → 显式 E_ASSET_ROOT（不静默空列表），恢复后 ok ----
+	// ---- ③ 红态：工程根下没有内容根 CAResources → 显式 E_ASSET_ROOT（不静默空列表），恢复后 ok ----
 	{
-		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", noScriptingRoot.string().c_str());
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", noContentRoot.string().c_str());
 		std::string result;
 		requestAssets(result);
 		if (result.find("\"ok\":true") != std::string::npos)
 		{
-			fail("E_CODESRC_ROOT", "工程根没有 Scripting/ 时 list-assets 仍是 ok（静默空列表冒充成功）：" + result);
+			fail("E_CODESRC_ROOT", "工程根下没有 CAResources 时 list-assets 仍是 ok（静默空列表冒充成功）：" + result);
 		}
 		std::string code;
 		std::string message;
@@ -11587,30 +11665,30 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		{
 			fail("E_CODESRC_ROOT", "错误码不是 E_ASSET_ROOT：" + result);
 		}
-		if (!JsonFieldOf(result, "message", message) || message.find("源根") == std::string::npos)
+		if (!JsonFieldOf(result, "message", message) || message.find("内容根") == std::string::npos)
 		{
-			fail("E_CODESRC_ROOT", "错误消息没有点名 C# 源根：" + result);
+			fail("E_CODESRC_ROOT", "错误消息没有点名内容根：" + result);
 		}
 		// 同进程恢复工程根：再枚举必须回到 ok（差分成立）。
 		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.string().c_str());
 		std::string recovered;
 		requestAssets(recovered);
 		requireOk(recovered, "③ 恢复工程根");
-		CA_LOG("[代码源显示 测试 ③] 源根非法 → E_ASSET_ROOT 且点名源根；恢复后 ok");
+		CA_LOG("[代码源显示 测试 ③] 内容根缺失 → E_ASSET_ROOT 且点名内容根；恢复后 ok");
 	}
 
-	// ---- 抓窗（3.2 视觉验收的 test 侧支撑）：设了 CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE 就再推 ~3 秒帧 ----
-	// 抓窗前必须把 dock 拉回「8 条源列表」这个正控画面：
-	//   · ③ 的「源根非法」红态会让 dock 自己的一次重拉画成错误 banner（dock 只渲染它自己 requestId 的结果；
+	// ---- 抓窗（视觉验收的 test 侧支撑）：设了 CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE 就再推 ~3 秒帧 ----
+	// 抓窗前必须把 dock 拉回「7 条源列表」这个正控画面：
+	//   · ③ 的「内容根缺失」红态会让 dock 自己的一次重拉画成错误 banner（dock 只渲染它自己 requestId 的结果；
 	//     我们的 ③ 恢复枚举与上一次快照相同、不会广播 assets-changed，所以 dock 不会自己再拉一次）；
-	//   · 这里制造一次**真实的数据型增删**（加一个探针 .res 再删掉）→ 两次 assets-changed → dock 重拉两次，
-	//     删掉之后那次重拉拿到的是 8 条源列表（错误 banner 被前端 renderAssets 清掉）。
-	// 然后推 ~3 秒帧：让 dock 处理完最后那次重拉并把 8 条画出来，抓窗钩子在这段时间里覆盖落盘。画面内容由
+	//   · 这里制造一次**真实的内容根增删**（加一个源 .slang 再删掉）→ 两次 assets-changed → dock 重拉两次，
+	//     删掉之后那次重拉拿到的是 7 条源列表（错误 banner 被前端 renderAssets 清掉）。
+	// 然后推 ~3 秒帧：让 dock 处理完最后那次重拉并把 7 条画出来，抓窗钩子在这段时间里覆盖落盘。画面内容由
 	// 主循环用 read_image 核对（编辑器任务硬要求），这里只断言「确实抓到非空 PNG」。
 	if (captureDock)
 	{
 		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.string().c_str());
-		const std::filesystem::path refreshProbe = assetRoot / "CaptureRefreshProbe.res";
+		const std::filesystem::path refreshProbe = contentRoot / "Shaders" / "CaptureRefreshProbe.slang";
 		{
 			std::ofstream probeStream(refreshProbe, std::ios::binary | std::ios::trunc);
 			const char payload[2] = { 'r', 'f' };
@@ -11625,7 +11703,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			}
 		}
 		std::string refreshed;
-		requestAssets(refreshed); // 9 条 → 广播 assets-changed(added=1) → dock 重拉
+		requestAssets(refreshed); // 8 条 → 广播 assets-changed(added=1) → dock 重拉
 		requireOk(refreshed, "抓窗刷新（加探针）");
 		std::error_code removeError;
 		if (!std::filesystem::remove(refreshProbe, removeError) || std::filesystem::exists(refreshProbe))
@@ -11633,7 +11711,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			fail("E_CODESRC_CAPTURE", "抓窗刷新探针删不掉（画面会多一行）：" + refreshProbe.string());
 		}
 		std::string restored;
-		requestAssets(restored); // 8 条 → 广播 assets-changed(removed=1) → dock 重拉回 8 条源列表
+		requestAssets(restored); // 7 条 → 广播 assets-changed(removed=1) → dock 重拉回 7 条源列表
 		requireOk(restored, "抓窗刷新（删探针）");
 
 		const auto captureStartedAt = std::chrono::steady_clock::now();
@@ -11662,8 +11740,8 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			fail("E_CODESRC_CAPTURE", "CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE 设了但没抓到 dock 画面（" +
 				WideToUtf8(capturePathWide) + "，推了 " + std::to_string(captureTicks) + " 帧）");
 		}
-		CA_LOG("[代码源显示 测试 抓窗] dock 画面已落盘：{}（{} 字节，推了 {} 帧；抓窗前已用数据型增删把 dock "
-		       "拉回 8 条源列表）", WideToUtf8(capturePathWide), captureSize, captureTicks);
+		CA_LOG("[代码源显示 测试 抓窗] dock 画面已落盘：{}（{} 字节，推了 {} 帧；抓窗前已用内容根增删把 dock "
+		       "拉回 7 条源列表）", WideToUtf8(capturePathWide), captureSize, captureTicks);
 	}
 
 	// 收尾：主动停服务（与既有编辑器用例同一判据），再关本用例的宿主窗口。
@@ -11685,10 +11763,501 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		fail("E_CODESRC_HOST", std::string("编辑器收尾之后宿主 LastError 变了：") + pScriptHost->LastError());
 	}
 
-	CA_LOG("TestCodeSourceDisplay 通过：隐程序集显源（3 shader-source + 1 shader-source-missing + 2 csharp-source "
-	       "+ 1 略去标记 + 1 探针 "
-	       "shLib）→ 缺源标记 / obj 排除 / 去重 / 路径基准 → off 同进程差分（shLib 落默认仍显）→ 源根非法显式 "
-	       "E_ASSET_ROOT");
+	CA_LOG("TestCodeSourceDisplay 通过：内容根源条目（3 shader-source + 1 shader-source-missing + 2 csharp-source "
+	       "+ 1 略去标记）→ dll / shLib 产物按 kind 隐藏 → 缺源标记 / obj 排除 / 去重 / path 相对内容根 → "
+	       "off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT");
+}
+
+// ---- TestUnifiedContentModel（unified-content-resource-model 4.1，第 27 用例）----
+//
+// **独立进程用例**（与三个编辑器用例同一理由：编辑器服务是进程级一次性状态机，且本用例要换资源根 /
+// 工程根）：`GPUBackendTester.exe --test TestUnifiedContentModel --backend <vulkan|d3d12> --headless 10`。
+// 进 `--list`，**不进**全量同进程顺序跑（全量是 Main.cpp 硬编码的那 22 条）。
+//
+// 覆盖（unified-content-resource-model 1.1 / 1.2 / 2.2 / 3.1 / 4.1）：
+//   ① 游戏程序集真的被引擎加载并调钩子（Host 读数：IGameScript 实现数 = 1、游戏程序集里引擎命名空间类型
+//      数 = 0、引擎 dll 含 UserScript = 1；ready_calls = 1、start_calls = 1、update_calls ≥ 2），游戏侧经
+//      引擎 public log（EngineLog）写下的日志逐字进读数文件（点名 GameScripts 与 GameEntry）——这就是
+//      「内容根里的用户 .cs 混放被游戏编译认出」的运行期证据；
+//   ② 内容根混放树：临时内容根里 .cs / .slang / .png / .txt 混放 + 产物（.dll / .shLib / .tex）+ obj 干扰，
+//      list-assets 恰好 5 条源文件叶子（path 相对内容根、kind 逐条写死），产物与 obj 一条不出现；
+//   ③ 脚本资源：门控开 → C# 造 ScriptImporter 强句柄 → C++ ResolveImpl → AddImporter → ScanSourceDirectory
+//      → 管线注册 GameScripts.dll，`HasResource("GameScripts.dll")` 真、落盘字节 == bin\GameScripts.dll 裸字节；
+//   ④ 空内容根：工程根换到只有空 CAResources 的目录 → list-assets ok=true 且 assets 空数组（合法空态）。
+//
+// 红态（缺游戏 dll）：**进程内构造不出来** —— Boot 阶段就失败并以退出码 3 结束。由主循环移走
+// `bin\GameScripts.dll` 后启动一个用例构造，期望退出码 3 且日志点名 GameScripts.dll（CSharpHost 的致命
+// 日志里带托管侧报错原文）。
+void TestUnifiedContentModel(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s", detail.c_str());
+		CA_LOG("[TestUnifiedContentModel 失败] {}", detail);
+		throw std::runtime_error(code);
+	};
+
+	auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (pScriptHost == nullptr)
+	{
+		fail("E_UNIFIED_HOST", "IScriptHost 取不到（CSharpHost 模块没加载成功）");
+	}
+	if (!pScriptHost->IsAvailable())
+	{
+		fail("E_UNIFIED_HOST", std::string("托管侧不可用：") + pScriptHost->LastError());
+	}
+	if (ctx.pResourceManagingSystem == nullptr)
+	{
+		fail("E_UNIFIED_RESOURCE", "取不到 ResourceManagingSystem（资源模块没加载成功）");
+	}
+	if (ctx.pImportingSystem == nullptr)
+	{
+		fail("E_UNIFIED_RESOURCE", "取不到 ResourceImportingSystem（ScanSourceDirectory 属它）");
+	}
+
+	// ---- ⓪ 临时工程根 / 内容根 / 资源根与写死夹具 ----
+	const std::string backend(ctx.backendName.c_str());
+	const std::filesystem::path workspace =
+		std::filesystem::temp_directory_path() / ("CascadedUnifiedContent_" + backend);
+	const std::filesystem::path projectRoot = workspace / "project";
+	const std::filesystem::path contentRoot = projectRoot / "CAResources";
+	const std::filesystem::path resourceRoot = projectRoot / "CAAssets";
+	const std::filesystem::path emptyProjectRoot = workspace / "empty-project";
+	const std::filesystem::path scanRoot = workspace / "scan-root";
+	const std::filesystem::path gameReadings = workspace / "game_hooks_readings.txt";
+	const std::filesystem::path scriptReadings = workspace / "script_importer_readings.txt";
+	const std::string editorReadingsPath = "test_output/unified_content_editor_readings.txt";
+	std::error_code filesystemError;
+	std::filesystem::remove_all(workspace, filesystemError);
+	std::filesystem::create_directories(contentRoot / "Docs", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Game" / "obj" / "Debug", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Images", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Shaders", filesystemError);
+	std::filesystem::create_directories(contentRoot / "Build", filesystemError);
+	std::filesystem::create_directories(resourceRoot, filesystemError);
+	std::filesystem::create_directories(emptyProjectRoot / "CAResources", filesystemError);
+	std::filesystem::create_directories(scanRoot, filesystemError);
+	if (!std::filesystem::exists(resourceRoot) || !std::filesystem::exists(scanRoot))
+	{
+		fail("E_UNIFIED_FIXTURE", "临时工程根 / 内容根 / 资源根没建出来：" + workspace.string());
+	}
+
+	struct UnifiedFixture
+	{
+		std::filesystem::path path;
+		std::size_t size;
+		char value;
+	};
+	const UnifiedFixture fixtures[] = {
+		// 混放的功能文件夹里的用户 .cs（与 shader / 图 / 文本同根）。
+		{ contentRoot / "Game" / "GameEntry.cs", 10, 'h' },
+		{ contentRoot / "Game" / "Extra.cs", 20, 't' },
+		// obj 下的生成产物（.cs）：整枝不显示。
+		{ contentRoot / "Game" / "obj" / "Debug" / "Generated.cs", 33, 'g' },
+		{ contentRoot / "Shaders" / "Foo.slang", 100, 'a' },
+		{ contentRoot / "Images" / "Foo.png", 200, 'p' },
+		{ contentRoot / "Docs" / "Notes.txt", 7, 'n' },
+		// 产物（在内容根里，证明隐藏依据是 kind）：脚本 / 着色器库 / 贴图。
+		{ contentRoot / "Build" / "GameScripts.dll", 44, 's' },
+		{ contentRoot / "Build" / "Probe.shLib", 55, 'l' },
+		{ contentRoot / "Build" / "Probe.tex", 66, 'x' },
+	};
+	for (UnifiedFixture const& fixture : fixtures)
+	{
+		if (!WriteWholeFileBytes(fixture.path, std::vector<unsigned char>(fixture.size, fixture.value)))
+		{
+			fail("E_UNIFIED_FIXTURE", "写夹具文件失败：" + fixture.path.string());
+		}
+	}
+
+	// 期望值全部写死（不从被测物推导）：path 相对内容根 + kind。
+	struct ExpectedEntry
+	{
+		char const* path;
+		char const* kind;
+	};
+	const ExpectedEntry expectedEntries[] = {
+		{ "Docs/Notes.txt", "file" },
+		{ "Game/Extra.cs", "csharp-source" },
+		{ "Game/GameEntry.cs", "csharp-source" },
+		{ "Images/Foo.png", "file" },
+		{ "Shaders/Foo.slang", "shader-source" },
+	};
+	const int expectedCount = static_cast<int>(sizeof(expectedEntries) / sizeof(expectedEntries[0]));
+	const char* const hiddenProducts[] = { "Build/GameScripts.dll", "Build/Probe.shLib", "Build/Probe.tex" };
+
+	struct UnifiedEnvGuard
+	{
+		TestContext* context = nullptr;
+		std::filesystem::path workspacePath;
+		~UnifiedEnvGuard()
+		{
+			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
+			::SetEnvironmentVariableA("CASCADED_GAME_HOOKS_READINGS", nullptr);
+			::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_IMPORTER", nullptr);
+			::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_IMPORTER_PHASE", nullptr);
+			::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_READINGS", nullptr);
+			::SetEnvironmentVariableA("CASCADED_GAME_CONTENT_DIR", nullptr);
+			if (context != nullptr && context->pResourceManagingSystem != nullptr)
+			{
+				context->pResourceManagingSystem->SetResourceRootPath("");
+			}
+			std::error_code ignored;
+			std::filesystem::remove_all(workspacePath, ignored);
+		}
+	} envGuard{ &ctx, workspace };
+
+	// ---- ① 游戏程序集：先设读数通道，再登记窗口 / 窗口系统并 Tick（钩子在引擎就绪后触发）----
+	// 读数文件必须在**第一次 Tick 之前**设好：钩子写在读数里的 game_log 就是游戏侧经 EngineLog 写下的原文。
+	::SetEnvironmentVariableA("CASCADED_GAME_HOOKS_READINGS", gameReadings.generic_string().c_str());
+	// 编辑器部分：内容根由工程根决定；源显示关掉（本用例只断言"混放源文件叶子 + 产物隐藏"这组固定读数）。
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "off");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.generic_string().c_str());
+	ctx.pResourceManagingSystem->SetResourceRootPath(resourceRoot.generic_string());
+	const std::string baselineError = pScriptHost->LastError();
+
+	auto newWindow = ctx.pWindowSystem->NewWindow(640, 480, "Unified Content Model Test Host Window");
+	auto windowKeepAlive = newWindow.lock();
+	if (windowKeepAlive == nullptr)
+	{
+		fail("E_UNIFIED_WINDOW", "IWindowSystem::NewWindow 返回了空弱引用");
+	}
+	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, windowKeepAlive.get());
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+	pScriptHost->Tick(0.016);
+	ctx.pWindowSystem->UpdateSystem();
+
+	auto readGame = [&](char const* key) { return ReadProbeValue(gameReadings, key); };
+	if (readGame("game_script_impls") != "1")
+	{
+		fail("E_UNIFIED_GAME_IMPL", "GameScripts.dll 里的 IGameScript 实现数读数是 \"" + readGame("game_script_impls") +
+			"\"，期望 1（读数文件 " + gameReadings.string() + "）");
+	}
+	if (readGame("game_engine_types") != "0")
+	{
+		fail("E_UNIFIED_GAME_SPLIT", "游戏程序集里引擎命名空间类型数读数是 \"" + readGame("game_engine_types") +
+			"\"，期望 0（引擎代码不许被编进游戏程序集）");
+	}
+	if (readGame("engine_has_userscript") != "1")
+	{
+		fail("E_UNIFIED_GAME_SPLIT", "引擎 dll 含 UserScript 的读数是 \"" + readGame("engine_has_userscript") +
+			"\"，期望 1（UserScript 是引擎探针，必须留在引擎程序集）");
+	}
+	if (readGame("game_type_count").empty())
+	{
+		fail("E_UNIFIED_GAME_IMPL", "读数里没有 game_type_count（游戏程序集没被加载？）");
+	}
+	if (readGame("ready_calls") != "1" || readGame("start_calls") != "1")
+	{
+		fail("E_UNIFIED_GAME_HOOKS", "钩子计数不是 ready=1 / start=1：ready=" + readGame("ready_calls") +
+			" start=" + readGame("start_calls"));
+	}
+	// 游戏侧经引擎 public log 写的那两行必须逐字进读数（点名 GameScripts 与 GameEntry）。
+	if (!LogContains(gameReadings.generic_string().c_str(),
+			"game_log=[游戏] GameScripts：GameEntry.OnEngineReady 已调用"))
+	{
+		fail("E_UNIFIED_GAME_LOG", "读数里没有游戏侧 OnEngineReady 的日志原文（EngineLog 通道没通）");
+	}
+	if (!LogContains(gameReadings.generic_string().c_str(),
+			"game_log=[游戏] GameScripts：GameEntry.OnStart 已调用"))
+	{
+		fail("E_UNIFIED_GAME_LOG", "读数里没有游戏侧 OnStart 的日志原文");
+	}
+	CA_LOG("[统一内容模型 测试 ①] 游戏程序集：实现数 1、游戏程序集里引擎类型 0、引擎 dll 含 UserScript=1、"
+	       "ready=1 / start=1；游戏侧日志原文已进读数");
+
+	// ---- ①b 编辑器就绪（每帧 Tick 也会把 OnUpdate 累加）----
+	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", "18396");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", editorReadingsPath.c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
+	std::filesystem::create_directories("test_output", filesystemError);
+	std::filesystem::remove(editorReadingsPath, filesystemError);
+
+	HostProbeReadings editorReadings;
+	bool editorReady = false;
+	{
+		const auto startedAt = std::chrono::steady_clock::now();
+		int frames = 0;
+		while (true)
+		{
+			const double elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 40000.0)
+			{
+				break;
+			}
+			++frames;
+			pScriptHost->Tick(0.016);
+			ctx.pWindowSystem->UpdateSystem();
+			if ((frames % 5) == 0 && ReadEditorReadings(editorReadingsPath.c_str(), &editorReadings) &&
+				editorReadings.Get("objects") == "1" && editorReadings.I64("exec") > 0 &&
+				editorReadings.Get("controller") == "1" && editorReadings.Get("nav") == "1" &&
+				editorReadings.Get("dockController") == "1" && editorReadings.Get("dockNav") == "1")
+			{
+				editorReady = true;
+				break;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
+	if (!editorReady)
+	{
+		ReadEditorReadings(editorReadingsPath.c_str(), &editorReadings);
+		fail("E_UNIFIED_EDITOR", "编辑器 40 秒内没有进入运行态：objects=" + editorReadings.Get("objects") +
+			" controller=" + editorReadings.Get("controller") + " dockController=" +
+			editorReadings.Get("dockController") + " error=" + editorReadings.Get("error") +
+			"；LastError=" + pScriptHost->LastError());
+	}
+	if (readGame("update_calls").empty() || std::strtol(readGame("update_calls").c_str(), nullptr, 10) < 2)
+	{
+		fail("E_UNIFIED_GAME_HOOKS", "OnUpdate 调用次数读数是 \"" + readGame("update_calls") + "\"，期望 ≥ 2");
+	}
+	CA_LOG("[统一内容模型 测试 ①b] 编辑器就绪；OnUpdate 累计 {} 次", readGame("update_calls").c_str());
+
+	// ---- ② 内容根混放树：WS 发 list-assets，逐条写死断言 + 产物/obj 隐藏 ----
+	WsClient client;
+	std::string wsError;
+	if (!client.Connect(18396, wsError))
+	{
+		fail("E_UNIFIED_WS", wsError);
+	}
+	auto sendText = [&](std::string const& json) {
+		if (!client.SendText(json, wsError))
+		{
+			fail("E_UNIFIED_WS", wsError);
+		}
+	};
+	sendText("{\"type\":\"hello\",\"protocolVersion\":1}");
+	{
+		const auto startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			const double elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 5000.0)
+			{
+				fail("E_UNIFIED_WELCOME", "5 秒内没有收到 welcome");
+			}
+			std::string message;
+			std::string receiveError;
+			if (client.ReceiveText(message, 100, receiveError))
+			{
+				if (message.find("\"type\":\"welcome\"") != std::string::npos)
+				{
+					break;
+				}
+				continue;
+			}
+			if (receiveError.find("超时") == std::string::npos)
+			{
+				fail("E_UNIFIED_WELCOME", "握手期间连接被关闭：" + receiveError);
+			}
+			pScriptHost->Tick(0.016);
+			ctx.pWindowSystem->UpdateSystem();
+		}
+	}
+	int nextRequest = 701;
+	auto requestAssets = [&](std::string& result) {
+		const int requestId = nextRequest++;
+		sendText("{\"type\":\"command\",\"requestId\":" + std::to_string(requestId) +
+			",\"command\":\"list-assets\"}");
+		std::vector<std::string> events;
+		if (!PumpUntilResult(pScriptHost, ctx, client, requestId, result, events, 10000))
+		{
+			fail("E_UNIFIED_RESULT", "list-assets 的 requestId=" + std::to_string(requestId) + " 在 10 秒内没有 result");
+		}
+	};
+	{
+		std::string result;
+		requestAssets(result);
+		if (result.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_UNIFIED_LIST", "list-assets 不是 ok：" + result);
+		}
+		const std::vector<std::string> entries = JsonAssetObjects(result);
+		if (static_cast<int>(entries.size()) != expectedCount)
+		{
+			fail("E_UNIFIED_LIST", "条目数 " + std::to_string(entries.size()) + " ≠ 写死值 " +
+				std::to_string(expectedCount) + "；结果：" + result);
+		}
+		auto requireField = [&](std::string const& entry, char const* key, std::string const& expected,
+		                        char const* label) {
+			std::string actual;
+			if (!JsonFieldOf(entry, key, actual))
+			{
+				fail("E_UNIFIED_FIELD", std::string(label) + "：条目缺字段 " + key + "：" + entry);
+			}
+			if (actual != expected)
+			{
+				fail("E_UNIFIED_FIELD", std::string(label) + "：字段 " + key + " = \"" + actual + "\"，期望 \"" +
+					expected + "\"；条目：" + entry);
+			}
+		};
+		for (ExpectedEntry const& expected : expectedEntries)
+		{
+			std::string entry;
+			if (!FindAssetObject(entries, expected.path, entry))
+			{
+				fail("E_UNIFIED_LIST", std::string("结果里没有混放源文件 ") + expected.path + "；结果：" + result);
+			}
+			const std::string label = std::string("混放源文件 ") + expected.path;
+			requireField(entry, "path", expected.path, label.c_str());
+			requireField(entry, "kind", expected.kind, label.c_str());
+			std::string offender;
+			if (!JsonEntryHasOnlyPathAndKind(entry, offender))
+			{
+				fail("E_UNIFIED_FIELDS", label + " 多了没要求过的字段 \"" + offender + "\"：" + entry);
+			}
+		}
+		for (char const* product : hiddenProducts)
+		{
+			std::string entry;
+			if (FindAssetObject(entries, product, entry))
+			{
+				fail("E_UNIFIED_HIDE", std::string("产物条目没有被隐藏：") + product + "；条目：" + entry);
+			}
+		}
+		for (std::string const& object : entries)
+		{
+			std::string path;
+			JsonFieldOf(object, "path", path);
+			if (path.find("obj/") != std::string::npos)
+			{
+				fail("E_UNIFIED_OBJ", "obj/ 生成产物出现在条目里：" + object);
+			}
+			if (path.rfind("CAResources/", 0) == 0)
+			{
+				fail("E_UNIFIED_BASE", "条目 path 不是相对内容根的形式：" + object);
+			}
+		}
+		CA_LOG("[统一内容模型 测试 ②] 内容根混放树：{} 条源文件叶子（path 相对内容根 + kind 逐条写死），"
+		       "3 个产物与 obj 干扰一条不出现", expectedCount);
+	}
+
+	// ---- ④ 空内容根：工程根换到只有空 CAResources 的目录 → ok=true 且 assets 空数组 ----
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", emptyProjectRoot.generic_string().c_str());
+		std::string result;
+		requestAssets(result);
+		if (result.find("\"ok\":true") == std::string::npos || result.find("\"assets\":[]") == std::string::npos)
+		{
+			fail("E_UNIFIED_EMPTY", "空内容根不是 ok=true + assets:[]：" + result);
+		}
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", projectRoot.generic_string().c_str());
+		CA_LOG("[统一内容模型 测试 ④] 空内容根：ok=true 且 assets 为空数组（合法空态，不是错误）");
+	}
+
+	// 停编辑器：后面的脚本导入器扫描会替换注册表里的着色器库，不需要再驱动编辑器。
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+	pScriptHost->Tick(0.016);
+	ctx.pWindowSystem->UpdateSystem();
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	if (!LogContains(editorReadingsPath.c_str(), "已关闭（测试请求停止"))
+	{
+		fail("E_UNIFIED_STOP", "CASCADED_EDITOR_STOP=1 之后没有服务关闭日志");
+	}
+	client.Close();
+	::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+
+	// ---- ③ 脚本资源：C# 造 ScriptImporter 强句柄 → C++ AddImporter → ScanSourceDirectory → HasResource ----
+	// C# 侧没有 AddImporter 绑定，注册必须由 C++ 侧完成（照 TestSourceImporters 的测试驱动接入）。
+	std::vector<unsigned char> importerTableStorage;
+	auto* importerTable = FetchReverseTable<resource_management__ResourceImporterApi_v2>(
+		pScriptHost, kBindingInterfaceIdresource_management__ResourceImporter, importerTableStorage);
+	if (importerTable == nullptr)
+	{
+		fail("E_UNIFIED_TABLE", "取不到 ResourceImporter 反向函数表（句柄解析不了）");
+	}
+	::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_IMPORTER", "1");
+	::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_READINGS", scriptReadings.generic_string().c_str());
+	::SetEnvironmentVariableA("CASCADED_GAME_CONTENT_DIR", contentRoot.generic_string().c_str());
+	::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_IMPORTER_PHASE", "create-importer");
+	pScriptHost->Tick(0.016);
+	ctx.pWindowSystem->UpdateSystem();
+	auto readScript = [&](char const* key) { return ReadProbeValue(scriptReadings, key); };
+	if (readScript("script_importer_type") != "ScriptImporter" ||
+		readScript("script_importer_base_type") != "ResourceImporterBase")
+	{
+		fail("E_UNIFIED_IMPORTER", "脚本导入器读数不对：type=\"" + readScript("script_importer_type") +
+			"\" base=\"" + readScript("script_importer_base_type") + "\"（读数：" + readScript("driver_error") + "）");
+	}
+	const uint64_t importerHandle = std::strtoull(readScript("script_importer_handle").c_str(), nullptr, 10);
+	if (importerHandle == 0u)
+	{
+		fail("E_UNIFIED_IMPORTER", "脚本导入器没有强句柄（读数 script_importer_handle=0）");
+	}
+	auto* scriptImporter = static_cast<resource_management::ResourceImporter*>(
+		importerTable->ResolveImpl(importerHandle));
+	if (scriptImporter == nullptr)
+	{
+		fail("E_UNIFIED_IMPORTER", "ResolveImpl(脚本导入器强句柄) 返回空");
+	}
+	ctx.pImportingSystem->AddImporter(scriptImporter);
+	// 扫描根用**空目录**：脚本导入器不读它（程序集字节来自 exe 目录）；空根让着色器导入器产空库，
+	// 不编译夹具里的假 .slang（假着色器会编译失败）。
+	ctx.pImportingSystem->ScanSourceDirectory(scanRoot.generic_string());
+	::SetEnvironmentVariableA("CASCADED_GAME_SCRIPT_IMPORTER_PHASE", "report");
+	pScriptHost->Tick(0.016);
+	ctx.pWindowSystem->UpdateSystem();
+	if (readScript("script_produce_count") != "1" || readScript("script_last_round_path_0") != "GameScripts.dll")
+	{
+		fail("E_UNIFIED_IMPORTER", "脚本导入器 Produce 读数不对：produce_count=" + readScript("script_produce_count") +
+			" path=\"" + readScript("script_last_round_path_0") + "\"");
+	}
+	if (!ctx.pResourceManagingSystem->HasResource("GameScripts.dll"))
+	{
+		fail("E_UNIFIED_HASRESOURCE", "管线注册之后 HasResource(\"GameScripts.dll\") 仍是假");
+	}
+	// 落盘字节就是程序集裸字节：byte 级对拍 build.py 拷到 bin 的那一份。
+	{
+		char exePath[MAX_PATH] = {};
+		const DWORD written = ::GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+		if (written == 0 || written >= MAX_PATH)
+		{
+			fail("E_UNIFIED_IMPORTER", "读不到 tester 自己的 exe 路径");
+		}
+		const std::filesystem::path binGameScripts = std::filesystem::path(exePath).parent_path() / "GameScripts.dll";
+		std::vector<unsigned char> expected;
+		std::vector<unsigned char> actual;
+		if (!ReadWholeFileBytes(binGameScripts, &expected))
+		{
+			fail("E_UNIFIED_IMPORTER", "读不到 bin 目录里的游戏程序集：" + binGameScripts.string());
+		}
+		if (!ReadWholeFileBytes(resourceRoot / "GameScripts.dll", &actual))
+		{
+			fail("E_UNIFIED_IMPORTER", "资源根里没有脚本导入器落盘的 GameScripts.dll（" +
+				(resourceRoot / "GameScripts.dll").string() + "）");
+		}
+		if (actual != expected || actual.empty())
+		{
+			fail("E_UNIFIED_IMPORTER", "落盘字节与 bin\\GameScripts.dll 不一致（落盘 " +
+				std::to_string(actual.size()) + " 字节、期望 " + std::to_string(expected.size()) + " 字节）");
+		}
+		CA_LOG("[统一内容模型 测试 ③] 脚本资源已注册：HasResource(GameScripts.dll)=真，落盘 {} 字节与 "
+		       "bin\\GameScripts.dll 逐字节一致", actual.size());
+	}
+
+	// 收尾：关本用例的宿主窗口；宿主错误通道必须仍是基线（没有任何异常穿到 Host.Tick 外层 catch）。
+	windowKeepAlive->CloseWindow();
+	windowKeepAlive.reset();
+	ctx.pWindowSystem->UpdateSystem();
+	if (pScriptHost->LastError() != baselineError)
+	{
+		fail("E_UNIFIED_HOST", std::string("用例收尾之后宿主 LastError 变了：") + pScriptHost->LastError());
+	}
+
+	CA_LOG("TestUnifiedContentModel 通过：游戏程序集加载 + 三钩子（游戏侧日志点名 GameScripts）→ 内容根混放树"
+	       "（5 条源文件叶子 / 产物与 obj 隐藏）→ 脚本导入器注册 GameScripts.dll（HasResource 真 + 落盘字节一致）"
+	       " → 空内容根空数组");
 }
 
 // ---- TestCSharpWindowCallbacks（本 change 任务 4.1 / 4.2 / 4.3 / 5.2）----
@@ -12427,6 +12996,10 @@ int main(int argc, char* argv[])
 		// 注册显示资源 + 同进程差分红态）。**独立进程跑**（编辑器服务一次性状态机 + 换资源根 / 工程根），
 		// 所以它进了清单但**不进下面的全量顺序跑**，只按 `--test TestCodeSourceDisplay` 跑。
 		std::cout << "  TestCodeSourceDisplay\n";
+		// unified-content-resource-model 4.1：第 27 项（统一内容根：游戏程序集加载与钩子 + 内容根混放树 +
+		// 脚本导入器注册 GameScripts.dll + 空内容根空态）。**独立进程跑**（编辑器服务一次性状态机 +
+		// 换资源根 / 工程根），进了清单但不进全量顺序跑，只按 `--test TestUnifiedContentModel` 跑。
+		std::cout << "  TestUnifiedContentModel\n";
 		return 0;
 	}
 
@@ -12788,6 +13361,12 @@ int main(int argc, char* argv[])
 		// editor-code-source-display 3.1：独立进程用例（编辑器服务一次性状态机 + 换资源根 / 工程根），
 		// 只走这条单跑分发，不排进下面的全量顺序跑。
 		runTestWithDiagnostics("TestCodeSourceDisplay", TestCodeSourceDisplay);
+	}
+		else if (strcmp(testName.c_str(), "TestUnifiedContentModel") == 0)
+	{
+		// unified-content-resource-model 4.1：独立进程用例（编辑器服务一次性状态机 + 换资源根 / 工程根 +
+		// 注册脚本导入器），只走这条单跑分发，不排进下面的全量顺序跑。
+		runTestWithDiagnostics("TestUnifiedContentModel", TestUnifiedContentModel);
 	}
 		else if (strcmp(testName.c_str(), "TestIOErrorChannel") == 0)
 	{

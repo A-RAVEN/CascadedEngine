@@ -1,0 +1,36 @@
+﻿# unified-content-resource-model 2.1 证据：内容根 CAResources 混放（示例 GameEntry.cs 在功能文件夹）+ 源根核实
+# 采集时间：2026-11-27 01:11:46
+
+## 1. 示例用户代码在内容根的功能文件夹里（与 shader/图/模型同根）
+命令：Get-ChildItem CAResources -Recurse -File（节选 Game 目录 + 现有 shader/图）
+CAResources\Game\GameEntry.cs
+CAResources\Images\test.png
+CAResources\Shaders\FinalBlit.slang
+CAResources\Shaders\finalBlitShader.hlsl
+
+## 2. 游戏工程只编内容根用户 .cs（显式 Compile Include），并引用引擎
+命令：Get-Content Scripting\Game\Cascaded.Game.csproj -Encoding UTF8 | Select-String -Pattern 'AssemblyName|TargetFramework|Compile Include|ProjectReference'
+<TargetFramework>net8.0</TargetFramework>
+<AssemblyName>GameScripts</AssemblyName>
+<Compile Include="..\..\CAResources\**\*.cs" />
+<ProjectReference Include="..\Managed\Scripting.Managed.csproj" />
+
+## 3. 引擎工程不编内容根（默认 glob 只在 Scripting\Managed）
+命令：Get-Content Scripting\Managed\Scripting.Managed.csproj -Encoding UTF8 | Select-String -Pattern '<AssemblyName>|<Compile Include|<ProjectReference|CAResources'
+<AssemblyName>Scripting.Managed</AssemblyName>
+<Compile Include="@(CascadedBindingFile)" />
+上面只有生成的绑定 Compile Include（@(CascadedBindingFile)），没有 CAResources 相关行 → 引擎工程不编内容根。
+
+## 4. 着色器导入 / 源导入器的源根已是 CAResources（本 change 不改，只核实读数）
+命令：Select-String Test\GPUBackendTester\Main.cpp -Pattern 'ctx.resourcePath = |ScanSourceDirectory\(ctx.resourcePath\)'
+8861: ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath);
+13062: ctx.resourcePath = (rootPath / "CAResources").string();
+13155: ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath);
+命令：Get-Content Scripting\Managed\Assets\Importers\SourceImporterSupport.cs -Encoding UTF8 | Select-String -Pattern 'DefaultSourceDirectory'
+internal const string DefaultSourceDirectory = "CAResources";
+return string.IsNullOrEmpty(declared) ? DefaultSourceDirectory : declared;
+命令：Get-Content VulkanRenderBackendNew\private\RenderBackend_Vulkan.cpp -Encoding UTF8 | Select-String -Pattern 'SetSourceDirectory'
+m_ShaderImporter.SetSourceDirectory(p / "CAResources");
+
+## 5. 混放被游戏编译认出
+反射读数见 evidence\1.1-程序集拆分反射断言.txt：GameScripts.dll 含 GameEntry=True（内容根 CAResources\Game\GameEntry.cs 被游戏工程编进来）；运行期钩子读数见 evidence\4.1-*.txt（OnEngineReady/OnStart/OnUpdate 都被调到）。

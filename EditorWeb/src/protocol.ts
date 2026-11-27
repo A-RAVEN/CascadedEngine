@@ -17,9 +17,9 @@ export type CommandName = 'get-object' | 'list-objects' | 'set-title' | 'set-siz
 
 /**
  * 资产条目（PROTOCOL.md 2.6）：**只有 path + kind 两个字段**（2026-11-25 用户裁定：条目不加强制的固定元数据，
- * 提供者决定显示什么、浏览器忠实渲染）。**路径基准按 kind 区分**（editor-code-source-display）：数据型条目 path
- * 相对资源根；源种类（shader-source / csharp-source / shader-source-missing）path 相对工程根；source-omitted 的
- * path 是取回目录（相对工程根）。path 同时是条目的稳定标识。
+ * 提供者决定显示什么、浏览器忠实渲染）。unified-content-resource-model D6：`path` 一律相对**内容根 CAResources**
+ * （单一基准，删「数据型相对资源根 / 源型相对工程根」双基准）；`source-omitted` 例外 —— 它的 path 是取回目录
+ * （相对工程根）。path 同时是条目的稳定标识。产物按 kind 隐藏（shader-library / script / texture / mesh）。
  */
 export interface AssetEntry {
   path: string;
@@ -28,19 +28,19 @@ export interface AssetEntry {
 
 /**
  * 源种类（PROTOCOL.md 2.6，与 C# 的 EditorProtocol.AssetKindShaderSource / AssetKindCSharpSource /
- * AssetKindShaderSourceMissing 逐字一致）：这些 path 相对**工程根**（源文件在资源根之外），前端不得按资源根解读。
+ * AssetKindShaderSourceMissing 逐字一致）：**path 仍是相对内容根**（Unified 模型起不再有第二套基准）。
  */
 export const SOURCE_KINDS = ['shader-source', 'csharp-source', 'shader-source-missing'] as const;
 
 /**
  * 标记种类（PROTOCOL.md 2.6，与 C# 的 EditorProtocol.AssetKindShaderSourceMissing / AssetKindSourceOmitted
  * 逐字一致）：shader-source-missing = 历史上编译进库、现在找不到源文件的路径（仍产条目）；
- * source-omitted = 本批明示略去的源目录（path 是取回目录）。
+ * source-omitted = 本批明示略去的生成绑定源目录（path 是取回目录，相对工程根）。
  */
 export const SHADER_SOURCE_MISSING_KIND = 'shader-source-missing';
 export const SOURCE_OMITTED_KIND = 'source-omitted';
 
-/** 判断条目是否属于「源种类」（其 path 是相对工程根的）。 */
+/** 判断条目是否属于「源种类」（种类名与中文显示用；path 基准已统一，不参与路径解读）。 */
 export function isSourceKind(kind: string): boolean {
   return (SOURCE_KINDS as readonly string[]).includes(kind);
 }

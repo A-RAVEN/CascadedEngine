@@ -1,0 +1,82 @@
+﻿# unified-content-resource-model 1.2 证据：引擎加载游戏程序集（引擎所在 ALC）+ 调钩子 + 缺 dll 显式失败
+# 采集时间：2026-11-27 01:26:53
+
+## 1. 构建（python build.py --config Debug）
+[托管侧] dotnet build -c Debug（引擎工程 + 游戏工程）
+[托管侧] CascadedBindingDir = E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings
+[托管侧] Scripting.Managed.csproj：dotnet build -c Debug → E:\Projects\CascadedEngine\out\build\x64-debug\managed
+[托管侧] Cascaded.Game.csproj：dotnet build -c Debug → E:\Projects\CascadedEngine\out\build\x64-debug\managed_game
+  [托管侧] 已拷到 E:\Projects\CascadedEngine\out\build\x64-debug\bin：Scripting.Managed.dll, Scripting.Managed.runtimeconfig.json, Scripting.Managed.deps.json, Microsoft.Web.WebView2.Core.dll, GameScripts.dll, GameScripts.runtimeconfig.json, WebView2Loader.dll（WebView2 1.0.4370.26）
+BUILD SUCCESSFUL
+
+## 2. 全量 run-all vulkan（22/22 pass；含 1.2 要求的四条既有用例）
+命令：GPUBackendTester.exe --backend vulkan --headless 10（不带 --test）
+[
+  {"name":"TestSimpleTriangle","status":"pass","duration_ms":170,"exit_code":0},
+  {"name":"TestTriangleWithConstantColor","status":"pass","duration_ms":87,"exit_code":0},
+  {"name":"TestTriangleWithStructuredBufferColor","status":"pass","duration_ms":80,"exit_code":0},
+  {"name":"TestTriangleWithImageBuffer","status":"pass","duration_ms":112,"exit_code":0},
+  {"name":"TestDoublePass","status":"pass","duration_ms":101,"exit_code":0},
+  {"name":"TestComputeBuffer","status":"pass","duration_ms":84,"exit_code":0},
+  {"name":"TestReadback","status":"pass","duration_ms":77,"exit_code":0},
+  {"name":"TestIMGUI","status":"pass","duration_ms":199,"exit_code":0},
+  {"name":"TestScriptHost","status":"pass","duration_ms":32,"exit_code":0},
+  {"name":"TestCSharpWindow","status":"pass","duration_ms":141,"exit_code":0},
+  {"name":"TestCSharpTriangle","status":"pass","duration_ms":274,"exit_code":0},
+  {"name":"TestGPUTiming","status":"pass","duration_ms":63,"exit_code":0},
+  {"name":"TestCSharpConstantColor","status":"pass","duration_ms":137,"exit_code":0},
+  {"name":"TestCSharpStructuredBuffer","status":"pass","duration_ms":140,"exit_code":0},
+  {"name":"TestCSharpTextureSampling","status":"pass","duration_ms":134,"exit_code":0},
+  {"name":"TestEditorWindowPanel","status":"pass","duration_ms":4013,"exit_code":0},
+  {"name":"TestIOErrorChannel","status":"pass","duration_ms":29,"exit_code":0},
+  {"name":"TestCSharpScene","status":"pass","duration_ms":308,"exit_code":0},
+  {"name":"TestCSharpResourceFactory","status":"pass","duration_ms":148,"exit_code":0},
+  {"name":"TestCSharpImporter","status":"pass","duration_ms":481,"exit_code":0},
+  {"name":"TestCSharpAssets","status":"pass","duration_ms":297,"exit_code":0},
+  {"name":"TestCSharpWindowCallbacks","status":"pass","duration_ms":12,"exit_code":0}
+]
+
+## 3. TestCSharpWindow 单跑（新进程，第一次 Tick 就是回值 1）
+[
+  {"name":"TestCSharpWindow","status":"pass","duration_ms":156,"exit_code":0}
+]
+
+## 4. --test TestScriptHost 配对分发（既有陷阱，非本 change 回归）：TestScriptHost 本体 pass、同进程配对的 TestCSharpWindow 红
+[
+  {"name":"TestScriptHost","status":"pass","duration_ms":6,"exit_code":0},
+  {"name":"TestCSharpWindow","status":"fail","duration_ms":78,"exit_code":1,"error":"脚本建窗计数不符：Tick 回值 3（脚本早建过，期望不涨）、Tick 之后 = 2、建窗前 = 1（期望 1）"}
+]
+说明（与上面 run-all 的 22/22 对照）：TestScriptHost 先消耗 Tick 1、2（那两帧没有窗口实例，EnsureBound 提前返回），
+TestCSharpWindow 登记实例后的 Tick 必然是回值 3 —— 该用例判据只接受 scriptTickValue==1 才允许建窗 +1，所以这条配对分发必红；
+run-all 里 TestCSharpWindow=pass（脚本更早建过窗），单跑也 pass。git diff -U0 的改动区块全部在 5982 行之后，
+TestScriptHost / TestCSharpWindow 两个函数一行未改（git show HEAD:Test/GPUBackendTester/Main.cpp 与现文件这两个函数逐字相同）。
+
+## 5. 游戏侧 public log 可核（run-all 里 TestScriptHost 的用例日志原文，ANSI 已剥）
+[托管侧] [游戏] GameScripts：GameEntry.OnEngineReady 已调用（内容根 CAResources/Game/ 的用户代码被引擎认出）
+[托管侧] [游戏] OnEngineReady 调用 #1（实例 1 个）
+[托管侧] [游戏] GameScripts：GameEntry.OnStart 已调用
+[托管侧] [游戏] OnStart 调用 #1（实例 1 个）
+[托管侧] [游戏] GameScripts：GameEntry.OnUpdate 第 1 次，dt=0.016 秒
+[托管侧] [游戏] OnUpdate 第 1 次（dt=0.016 秒）
+
+## 6. 缺游戏 dll 红态（bin\GameScripts.dll 改名后启动；恢复确认 dll 存在、bak 不存在）
+MISSING_DLL_EXIT=3
+=== 缺dll输出尾12 ===
+CSharpHost：资源注册表门面已登记（编号 13；门面地址 1CC8A13CF70；登记表读数 1CC8A13CF70）
+CSharpHost：原生渲染后端已登记（编号 3；后端地址 1CCAA10FFF0；登记表读数 1CCAA10FFF0）
+CSharpHost：引擎侧 OnGetInterfaceApi 的地址 = 7FFC5234591B，函数表 56 字节
+[托管侧] 托管侧已启动：ABI 版本 12、函数表 56 字节
+[托管侧] 托管侧看到的 get_interface_api 地址 = 7FFC5234591B
+[托管侧] [游戏] 缺少游戏程序集 GameScripts.dll：找不到 E:\Projects\CascadedEngine\out\build\x64-debug\bin\GameScripts.dll（引擎 / 游戏拆分后游戏程序集是必需产物：构建会把 GameScripts.dll 拷到 exe 目录；MUST NOT 静默按「没有游戏层」继续）
+
+[void __cdecl cs_script::CSharpHost::Fatal(const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)]
+991)
+[E:\Projects\CascadedEngine\CSharpHost\private\CSharpHost.cpp]
+CSharpHost 初始化失败（退出码 3）：托管侧 Boot 返回错误码 6（引擎侧 ABI 版本 12、函数表 56 字节；0 = 成功）；托管侧报错：缺少游戏程序集 GameScripts.dll：找不到 E:\Projects\CascadedEngine\out\build\x64-debug\bin\GameScripts.dll（引擎 / 游戏拆分后游戏程序集是必需产物：构建会把 GameScripts.dll 拷到 exe 目录；MUST NOT 静默按「没有游戏层」继续）；找过的路径：C:\Program Files\dotnet\host\fxr\11.0.0\hostfxr.dll、E:\Projects\CascadedEngine\out\build\x64-debug\bin\Scripting.Managed.runtimeconfig.json
+
+恢复确认: dll存在=True bak存在=False
+D3D12_RUNALL_EXIT=0
+=== DONE ===
+
+判读：构建过；run-all 22/22 pass（TestScriptHost/TestCSharpWindow/TestCSharpTriangle/TestCSharpScene 均 pass）；TestCSharpWindow 单跑 pass；
+游戏侧经 EngineLog 写的 OnEngineReady/OnStart/OnUpdate 日志逐字可核；缺 GameScripts.dll 时退出码 3、日志点名文件与绝对路径（错误码 6）—— 不静默继续。

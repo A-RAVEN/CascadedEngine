@@ -236,17 +236,19 @@ namespace Scripting.Managed.Editor
                 return;
             }
             // editor-code-source-display D1：源显示的**生产注册点**（钉死真实 shLib 路径 + 注册 C# 显示资源）。
-            // 门控 `CASCADED_EDITOR_SOURCE_DISPLAY` 默认 on；off 时这里什么都不注册（程序集落默认提供者仍显）。
+            // 门控 `CASCADED_EDITOR_SOURCE_DISPLAY` 默认 on；off 时这里什么都不注册（内容根源文件叶子照旧枚举）。
+            // unified-content-resource-model D4：注册的 C# 显示资源是**游戏程序集** `GameScripts.dll`。
+            // 用 LogServiceMarker：注册事实同时进读数文件，C++ 用例（TestCodeSourceDisplay）不依赖 stdout 重定向。
             if (EditorSourceDisplay.EnsureRegistered())
             {
-                Host.LogFromEditor("[编辑器] 源显示已注册：(shader-library, " +
-                                   EditorSourceDisplay.VulkanShaderLibraryPath + ") / (shader-library, " +
-                                   EditorSourceDisplay.D3D12ShaderLibraryPath + ") / (csharp-script, " +
-                                   EditorSourceDisplay.CSharpAssemblyPath + ")");
+                LogServiceMarker("[编辑器] 源显示已注册：(shader-library, " +
+                                 EditorSourceDisplay.VulkanShaderLibraryPath + ") / (shader-library, " +
+                                 EditorSourceDisplay.D3D12ShaderLibraryPath + ") / (csharp-script, " +
+                                 EditorSourceDisplay.CSharpAssemblyPath + ")");
             }
             else
             {
-                Host.LogFromEditor("[编辑器] 源显示关闭（CASCADED_EDITOR_SOURCE_DISPLAY=off）：代码型程序集落默认提供者仍显");
+                LogServiceMarker("[编辑器] 源显示关闭（CASCADED_EDITOR_SOURCE_DISPLAY=off）：不注册源显示提供者");
             }
             s_dataFolder = Environment.GetEnvironmentVariable("CASCADED_EDITOR_WEBVIEW2_DATA");
             if (string.IsNullOrEmpty(s_dataFolder))
@@ -1083,17 +1085,19 @@ namespace Scripting.Managed.Editor
         }
 
         /// <summary>
-        /// 枚举资产根（editor-asset-browser 2.3 / editor-code-source-display D6）：① 资产根文件逐条
-        /// `Resolve(kind, relative)`（精确 (kind,path) → 种类默认 → 默认提供者）；② 注册显示资源（C# 的 dll
-        /// 在 bin/，不靠资产根枚举到）逐条引入；③ 按 path 去重（两个 shLib 的源路径重叠、同路径多来源）；
+        /// 枚举**内容根** `CAResources`（unified-content-resource-model D2 / D5 / D6）：源文件按目录派生树
+        /// （前端从扁平表派生）、文件叶子；**产物按 kind 隐藏**（shader-library/script/texture/mesh 不进树，
+        /// 不按扩展名白名单丢）；未知扩展名落 kind=file 保留。条目只有 `path` + `kind` 两个字段，
+        /// `path` 一律**相对内容根**（单一基准，删「数据型相对资源根 / 源型相对工程根」双基准）。
+        ///
+        /// 结构（沿用既有体系）：① 内容根文件逐个 `Resolve(kind, relative)`（精确 (kind,path) → 种类默认 →
+        /// 默认提供者）；② 注册显示资源（C# 源 / shLib 源映射）逐条引入；③ 按 path 去重（先出现者胜）；
         /// ④ 按 path 序数排序。成功返回条目列表（可能为空数组 = 合法空态）；失败返回 null 并给原因文本
         ///（原因由调用方转 `E_ASSET_ROOT`，这里不抛协议错误）。
         ///
-        /// 条目只有 `path` + `kind` 两个字段（2026-11-25 用户裁定）：这里**不为显示算任何固定元数据**
-        ///（不算文件大小/时间、不查注册状态）；源显示的 IO 是例外但它只填提供者投影需要的输入 ——
-        /// 读 shLib 字节提源路径、扫 Scripting 手写 `*.cs`、逐源路径查存在性，填 `AssetContext.SourceFiles`。
-        /// 门控 `CASCADED_EDITOR_SOURCE_DISPLAY` 每次枚举重读：off 时一律走默认提供者、注册显示资源不引入
-        ///（红态「未注册落默认」可在同一进程里翻开关观察）。
+        /// 门面仍然在枚举开头取一次（`GetResourceRootPath`）：它是「资产根不可用」的唯一判据（门面未绑 /
+        /// 根空串 / 目录不存在 / 非法字符 / IO 错误都由它分流），也是工程根的默认来源（资源根的上级）。
+        /// 门控 `CASCADED_EDITOR_SOURCE_DISPLAY` 每次枚举重读：off 时一律走默认提供者、注册显示资源不引入。
         /// </summary>
         private static List<AssetEntry> EnumerateAssets(out string errorMessage)
         {
@@ -1106,40 +1110,59 @@ namespace Scripting.Managed.Editor
             }
             // 根空串先判空、目录不存在先 Directory.Exists 判：两条都在把路径交给 Directory.EnumerateFiles
             // 之前分流（空串 / 部分非法字符会在枚举里抛 ArgumentException）。
-            string root = registry.GetResourceRootPath();
+            string resourceRoot = registry.GetResourceRootPath();
             NoteNativeCall();
-            if (string.IsNullOrEmpty(root))
+            if (string.IsNullOrEmpty(resourceRoot))
             {
                 errorMessage = "资产根不可用：资源根为空串（门面 GetResourceRootPath 返回空）";
                 return null;
             }
-            if (!Directory.Exists(root))
+            if (!Directory.Exists(resourceRoot))
             {
-                errorMessage = "资产根不可用：目录不存在（\"" + root + "\"）";
+                errorMessage = "资产根不可用：目录不存在（\"" + resourceRoot + "\"）";
+                return null;
+            }
+
+            if (!TryResolveProjectRoot(resourceRoot, out string projectRoot, out errorMessage))
+            {
+                return null;
+            }
+            // 枚举根 = 内容根（工程根下的 CAResources）；它不存在是显式错误，不是空态（空态 = 目录在但没文件）。
+            string contentRoot = Path.Combine(projectRoot, ContentRootName);
+            if (!Directory.Exists(contentRoot))
+            {
+                errorMessage = "内容根不可用：目录不存在（\"" + contentRoot + "\"）；内容根是工程根下的 " +
+                               ContentRootName + "（工程根 " + projectRoot + "）";
                 return null;
             }
 
             // 源显示门控（每次枚举重读；启动时已注册过，这里再调一次覆盖「启动时 off、之后翻回 on」）。
             bool sourceDisplayEnabled = EditorSourceDisplay.Enabled;
-            string projectRoot = string.Empty;
             if (sourceDisplayEnabled)
             {
                 EditorSourceDisplay.EnsureRegistered();
-                if (!TryResolveProjectRoot(root, out projectRoot, out errorMessage))
-                {
-                    return null;
-                }
             }
 
             var entries = new List<AssetEntry>();
-            foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            foreach (string file in Directory.EnumerateFiles(contentRoot, "*", SearchOption.AllDirectories))
             {
-                string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                string relative = Path.GetRelativePath(contentRoot, file).Replace('\\', '/');
                 if (relative.Length == 0 || relative == ".")
                 {
                     continue;
                 }
+                // 构建产物目录（obj / bin）整枝不显示：与「产物按 kind 隐藏」同一诉求（它们是生成物）。
+                if (IsBuildArtifactPath(relative))
+                {
+                    continue;
+                }
                 string kind = AssetDisplayProviders.KindOf(Path.GetExtension(relative));
+                // 产物按 kind 隐藏：shader-library / script / texture / mesh 不进树。未知扩展名（.hdr /
+                // .fbx / .txt …）落 kind=file 保留 —— MUST NOT 用扩展名白名单把它们静默丢掉。
+                if (AssetDisplayProviders.IsProductKind(kind))
+                {
+                    continue;
+                }
                 IDisplayProvider provider = sourceDisplayEnabled
                     ? AssetDisplayProviders.Resolve(kind, relative)
                     : DefaultFileDisplayProvider.Shared;
@@ -1148,11 +1171,6 @@ namespace Scripting.Managed.Editor
                     RelativePath = relative,
                     Kind = kind,
                 };
-                if (sourceDisplayEnabled && provider is ShaderSourceDisplayProvider &&
-                    !TryCollectShaderSourceFiles(file, projectRoot, context.SourceFiles, out errorMessage))
-                {
-                    return null;
-                }
                 IReadOnlyList<AssetEntry> described = provider.Describe(context);
                 if (described == null)
                 {
@@ -1163,11 +1181,6 @@ namespace Scripting.Managed.Editor
 
             if (sourceDisplayEnabled)
             {
-                // C# 源根与「生成绑定源取回目录」只在真有 C# 显示资源时才需要：按需解析（拆到循环里，
-                // 免得只显 shader 源的环境被一个无关目录判失败）。
-                string csharpSourceRoot = string.Empty;
-                bool csharpSourceRootResolved = false;
-                string codegenBindingsRelative = string.Empty;
                 foreach (AssetDisplayProviders.DisplayResource resource in AssetDisplayProviders.DisplayResources)
                 {
                     var context = new AssetContext
@@ -1177,28 +1190,25 @@ namespace Scripting.Managed.Editor
                     };
                     if (resource.Provider is CSharpSourceDisplayProvider)
                     {
-                        if (!csharpSourceRootResolved)
-                        {
-                            if (!TryResolveCSharpSourceRoot(projectRoot, out csharpSourceRoot, out errorMessage))
-                            {
-                                return null;
-                            }
-                            codegenBindingsRelative = ResolveCodegenBindingsRelativePath();
-                            csharpSourceRootResolved = true;
-                        }
-                        if (!TryCollectCSharpSourceFiles(csharpSourceRoot, projectRoot, context.SourceFiles,
-                                out errorMessage))
+                        if (!TryCollectCSharpSourceFiles(contentRoot, context.SourceFiles, out errorMessage))
                         {
                             return null;
                         }
-                        // 128 生成绑定源本批不显示，但明示略去 + 给取回目录（不静默隐藏）。
-                        context.OmittedSourceDirectories.Add(codegenBindingsRelative);
+                        // 128 生成绑定源（引擎构建产物）不在内容根里、本批不显示，但**明示略去 + 给取回目录**
+                        //（不静默隐藏）。只在真的列出了用户 .cs 源时补标记：内容根没有源文件时"略去"无对象，
+                        // 空内容根必须还是空数组（editor-asset-browser 空态场景）。
+                        if (context.SourceFiles.Count != 0)
+                        {
+                            context.OmittedSourceDirectories.Add(ResolveCodegenBindingsRelativePath());
+                        }
                     }
                     else if (resource.Provider is ShaderSourceDisplayProvider)
                     {
-                        string shaderLibraryFullPath = Path.Combine(root,
+                        // shLib 是 ② 产物（资源根下），不是内容根里的源：仍按资源根解析；本工程还没有编译过
+                        // 着色器库时它合法地不存在 —— 跳过并留一行日志（不是错误、不是静默）。
+                        string shaderLibraryFullPath = Path.Combine(resourceRoot,
                             resource.Path.Replace('/', Path.DirectorySeparatorChar));
-                        if (!TryCollectShaderSourceFiles(shaderLibraryFullPath, projectRoot, context.SourceFiles,
+                        if (!TryCollectShaderSourceFiles(shaderLibraryFullPath, contentRoot, context.SourceFiles,
                                 out errorMessage))
                         {
                             return null;
@@ -1227,6 +1237,9 @@ namespace Scripting.Managed.Editor
             return unique;
         }
 
+        /// <summary>内容根名字（工程根下的 `CAResources`：shader / 图 / 模型 / 用户 .cs 同根混放）。</summary>
+        private const string ContentRootName = "CAResources";
+
         // ------------------------------------------------------------------------------------
         // 源显示的主线程 IO（editor-code-source-display 2.1 / 2.2 / design D3）
         //
@@ -1236,9 +1249,9 @@ namespace Scripting.Managed.Editor
 
         /// <summary>
         /// 工程根：env `CASCADED_EDITOR_PROJECT_ROOT` 优先（测试传临时根），否则资源根的上级。
-        /// 不存在 / 路径非法 = 显式错误（不静默按空列表冒充成功，D5）。
+        /// 不存在 / 路径非法 = 显式错误（不静默按空列表冒充成功，D5）。内容根 = 工程根下的 `CAResources`。
         /// </summary>
-        private static bool TryResolveProjectRoot(string assetRoot, out string projectRoot, out string errorMessage)
+        private static bool TryResolveProjectRoot(string resourceRoot, out string projectRoot, out string errorMessage)
         {
             errorMessage = string.Empty;
             projectRoot = string.Empty;
@@ -1250,11 +1263,11 @@ namespace Scripting.Managed.Editor
             }
             else
             {
-                string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(assetRoot));
+                string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(resourceRoot));
                 candidate = Path.GetDirectoryName(fullRoot) ?? string.Empty;
                 if (candidate.Length == 0)
                 {
-                    errorMessage = "工程根不可用：资源根 \"" + assetRoot + "\" 没有上级目录（源条目的 path 基准无从确定）";
+                    errorMessage = "工程根不可用：资源根 \"" + resourceRoot + "\" 没有上级目录（内容根无从确定）";
                     return false;
                 }
             }
@@ -1272,21 +1285,6 @@ namespace Scripting.Managed.Editor
             {
                 errorMessage = "工程根不可用：目录不存在（\"" + projectRoot + "\"；来源 " +
                                (configured.Length != 0 ? "CASCADED_EDITOR_PROJECT_ROOT" : "资源根上级") + "）";
-                return false;
-            }
-            return true;
-        }
-
-        /// <summary>C# 源根 = 工程根下的 `Scripting/`：不存在 / 不是目录 = 显式错误（D5）。</summary>
-        private static bool TryResolveCSharpSourceRoot(string projectRoot, out string sourceRoot,
-            out string errorMessage)
-        {
-            errorMessage = string.Empty;
-            sourceRoot = Path.Combine(projectRoot, "Scripting");
-            if (!Directory.Exists(sourceRoot))
-            {
-                errorMessage = "C# 源根不可用：目录不存在（\"" + sourceRoot + "\"）；源显示需要它在工程根下，" +
-                               "或把 CASCADED_EDITOR_SOURCE_DISPLAY 设为 off";
                 return false;
             }
             return true;
@@ -1440,14 +1438,21 @@ namespace Scripting.Managed.Editor
         }
 
         /// <summary>
-        /// 读一个 shLib 文件 → 源路径列表 → `CAResources/&lt;源路径&gt;.slang` 的源文件信息（相对工程根 +
-        /// 是否存在）。源文件缺失是合法结果（历史路径的 kind 用 missing 变体表达），不在这里失败。
+        /// 读一个 shLib 文件 → 源路径列表 → 内容根下的 `<源路径>.slang` 源文件信息（相对**内容根** +
+        /// 是否存在）。shLib 本身是 ② 产物（在资源根下），还没有编译过时它合法地不存在：跳过并留一行
+        /// 日志，不当错误（不静默：日志点名缺哪个文件）。源文件缺失是合法结果（历史路径的 kind 用
+        /// missing 变体表达），不在这里失败。
         /// </summary>
-        private static bool TryCollectShaderSourceFiles(string shaderLibraryFullPath, string projectRoot,
+        private static bool TryCollectShaderSourceFiles(string shaderLibraryFullPath, string contentRoot,
             List<AssetSourceFile> sourceFiles, out string errorMessage)
         {
             errorMessage = string.Empty;
             sourceFiles.Clear();
+            if (!File.Exists(shaderLibraryFullPath))
+            {
+                LogMissingShaderLibraryOnce(shaderLibraryFullPath);
+                return true;
+            }
             byte[] bytes;
             try
             {
@@ -1466,49 +1471,66 @@ namespace Scripting.Managed.Editor
             }
             foreach (string sourcePath in sourcePaths)
             {
-                sourceFiles.Add(BuildSourcePathInfo("CAResources/" + sourcePath + ".slang", projectRoot));
+                // 源路径相对内容根（D6 单一基准）：shLib 里写的是 `Shaders/Alpha`，源文件就是
+                // `<内容根>/Shaders/Alpha.slang`。
+                sourceFiles.Add(BuildSourcePathInfo(contentRoot, sourcePath + ".slang"));
             }
             return true;
         }
 
+        /// <summary>「资源根下没有这个 shLib」只记一次日志（每次枚举都刷一行会盖掉别的读数）。</summary>
+        private static void LogMissingShaderLibraryOnce(string shaderLibraryFullPath)
+        {
+            if (s_absentShaderLibraries.Add(shaderLibraryFullPath))
+            {
+                Host.LogFromEditor("[编辑器] 源显示：资源根下没有 " + shaderLibraryFullPath +
+                                   "（本工程还没编译这个后端；跳过，不是错误）");
+            }
+        }
+
+        /// <summary>已经点过名的缺失 shLib（只记一次日志）。</summary>
+        private static readonly HashSet<string> s_absentShaderLibraries =
+            new HashSet<string>(StringComparer.Ordinal);
+
         /// <summary>
-        /// 扫 Scripting/ 下的**手写** `*.cs`：`obj/`（MSBuild 生成产物，含 AssemblyInfo / AssemblyAttributes）
-        /// 与 `bin/` 一律排除。128 个生成绑定源在 `out/build/&lt;preset&gt;/codegen/bindings`，不在这个根下 ——
-        /// 它们由 source-omitted 标记条目明示略去 + 给取回目录（见 CSharpSourceDisplayProvider）。
+        /// 扫**内容根** `CAResources` 下的用户 `*.cs`（unified-content-resource-model D2 / D5）：引擎 .cs 留在
+        /// `Scripting/Managed`，不在内容根里，所以天然不出现；`obj/`（MSBuild 生成产物，含 AssemblyInfo /
+        /// AssemblyAttributes）与 `bin/` 一律排除。路径**相对内容根**（如 `Game/GameEntry.cs`），取代旧模型
+        /// 里相对工程根的 `Scripting/Managed/Host.cs`。
         /// </summary>
-        private static bool TryCollectCSharpSourceFiles(string sourceRoot, string projectRoot,
-            List<AssetSourceFile> sourceFiles, out string errorMessage)
+        private static bool TryCollectCSharpSourceFiles(string contentRoot, List<AssetSourceFile> sourceFiles,
+            out string errorMessage)
         {
             errorMessage = string.Empty;
             sourceFiles.Clear();
             var handwritten = new List<string>();
             try
             {
-                foreach (string file in Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories))
+                foreach (string file in Directory.EnumerateFiles(contentRoot, "*.cs", SearchOption.AllDirectories))
                 {
                     // 通配符在 Windows 上对扩展名有历史怪癖（"*.abc" 也可能命中 ".abcd"）：再按扩展名精确收一次。
                     if (!Path.GetExtension(file).Equals(".cs", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
-                    string relativeFromRoot = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
+                    string relativeFromRoot = Path.GetRelativePath(contentRoot, file).Replace('\\', '/');
                     if (IsBuildArtifactPath(relativeFromRoot))
                     {
                         continue;
                     }
-                    handwritten.Add("Scripting/" + relativeFromRoot);
+                    handwritten.Add(relativeFromRoot);
                 }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
                                        ex is NotSupportedException || ex is ArgumentException)
             {
-                errorMessage = "扫 C# 源根失败：\"" + sourceRoot + "\"：" + ex.Message;
+                errorMessage = "扫内容根的 C# 源失败：\"" + contentRoot + "\"：" + ex.Message;
                 return false;
             }
             handwritten.Sort(StringComparer.Ordinal);
             foreach (string sourcePath in handwritten)
             {
-                sourceFiles.Add(BuildSourcePathInfo(sourcePath, projectRoot));
+                sourceFiles.Add(BuildSourcePathInfo(contentRoot, sourcePath));
             }
             return true;
         }
@@ -1529,12 +1551,12 @@ namespace Scripting.Managed.Editor
         }
 
         /// <summary>
-        /// 按源路径（相对工程根）填一条源文件信息：只算**源路径 + 是否存在**（提供者据此选 kind），
+        /// 按源路径（相对**内容根**）填一条源文件信息：只算**源路径 + 是否存在**（提供者据此选 kind），
         /// 不读大小 / 修改时间，也不查注册状态（那些是用户没要求的固定元数据，D5 删）。
         /// </summary>
-        private static AssetSourceFile BuildSourcePathInfo(string sourcePath, string projectRoot)
+        private static AssetSourceFile BuildSourcePathInfo(string contentRoot, string sourcePath)
         {
-            string fullPath = Path.Combine(projectRoot, sourcePath.Replace('/', Path.DirectorySeparatorChar));
+            string fullPath = Path.Combine(contentRoot, sourcePath.Replace('/', Path.DirectorySeparatorChar));
             return new AssetSourceFile
             {
                 Path = sourcePath,

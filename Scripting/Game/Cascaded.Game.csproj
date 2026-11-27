@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    游戏程序集（unified-content-resource-model 1.1，design D1 / D2）：**新增**的内容根用户代码工程。
+    它不是引擎的一部分：引擎程序集（Scripting.Managed）原样保留（含 UserScript 探针），这里只编
+    `CAResources/**/*.cs`（显式 Compile Include 收工程外文件，内容根里的用户 .cs 与 shader/图/模型
+    混放），引用引擎工程拿 public API（IGameScript / EngineLog）。
+
+    产物名字固定为 GameScripts.dll —— 引擎按**绝对 exe 目录路径** Assembly.LoadFrom 它（Host.Boot），
+    build.py 负责把它拷到 bin 目录；改名会让引擎在缺少游戏层时显式失败（错误码 6）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>LatestMinor</RollForward>
+    <!-- 与引擎同构：库形态 + runtimeconfig（build.py 把 dll 与 runtimeconfig 一起拷到 bin）。 -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>GameScripts</AssemblyName>
+    <RootNamespace>GameScripts</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <!-- 内容根里的用户代码：引擎 .cs 留在 Scripting/Managed，绝不编进本工程。 -->
+  <ItemGroup>
+    <Compile Include="..\..\CAResources\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Managed\Scripting.Managed.csproj" />
+  </ItemGroup>
+
+</Project>

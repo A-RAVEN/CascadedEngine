@@ -44,29 +44,40 @@
       #connection-status.warn { color: var(--warn); }
       #connection-status.error { color: var(--error); }
       #asset-summary { color: var(--muted); }
-      #asset-table {
-        width: 100%;
-        /* 底部通栏宽 = 客户区宽：固定列宽 + 断词，两列都留在 dock 内（长路径不撑出横向滚动）。 */
-        table-layout: fixed;
-        border-collapse: collapse;
+      /* 源文件夹树（unified-content-resource-model D5）：目录可折叠、源文件是叶子；产物不渲染。 */
+      #asset-tree {
         font-family: Consolas, "Cascadia Mono", monospace;
         font-size: 11px;
-        line-height: 1.3;
+        line-height: 1.4;
+        max-height: 100%;
+        overflow: auto;
       }
-      #asset-table col.col-path { width: 74%; }
-      #asset-table col.col-kind { width: 26%; }
-      #asset-table th, #asset-table td {
-        text-align: left;
-        padding: 2px 4px;
-        border-bottom: 1px solid rgba(255, 255, 255, .06);
-        vertical-align: top;
+      #asset-tree ul {
+        list-style: none;
+        margin: 0;
+        padding-left: 16px;
+      }
+      #asset-tree > ul.tree-root { padding-left: 0; }
+      #asset-tree li { margin: 1px 0; }
+      #asset-tree summary {
+        cursor: pointer;
+        color: var(--accent);
+        font-weight: 600;
+        padding: 1px 2px;
+        user-select: none;
+      }
+      #asset-tree summary::marker { color: var(--muted); }
+      #asset-tree .tree-file {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 1px 2px;
+        border-bottom: 1px solid rgba(255, 255, 255, .04);
         overflow-wrap: anywhere;
         word-break: break-all;
       }
-      #asset-table th { color: var(--muted); font-weight: 600; }
-      /* editor-code-source-display：源条目与标记条目按 kind 区分着色（路径基准见单元 title）。 */
-      #asset-table tr.source-row td.source-path { color: var(--accent); }
-      #asset-table td.source-marker { color: var(--warn); }
+      #asset-tree .file-name { color: var(--text); }
+      #asset-tree .file-kind { color: var(--muted); flex: 0 0 auto; }
       #asset-empty { color: var(--muted); margin: 2px 0; }
       #asset-error {
         background: #3a1d1d;
@@ -81,7 +92,8 @@
   </head>
   <body>
     <!-- 资产浏览器（底部通栏独立 dock，editor-asset-browser 3.1）：由第二个 WebView2 控制器加载，
-         与右侧对象检查器分离。只读：列出资产根下的编辑器资产与显示提供者产出的源条目（条目只有 path+kind）。 -->
+         与右侧对象检查器分离。只读：把内容根 CAResources 的源文件按 path 派生**可展开文件夹树**
+         （目录是节点、源文件是叶子，产物按 kind 不渲染），条目只有 path+kind。 -->
     <div class="row">
       <h1>资产浏览器</h1>
       <span>连接状态：</span>
@@ -92,22 +104,10 @@
 
     <p id="asset-empty">尚未加载资产列表。</p>
 
-    <table id="asset-table" hidden>
-      <colgroup>
-        <col class="col-path" />
-        <col class="col-kind" />
-      </colgroup>
-      <thead>
-        <tr>
-          <th scope="col">路径</th>
-          <th scope="col">种类</th>
-        </tr>
-      </thead>
-      <tbody id="asset-rows"></tbody>
-    </table>
+    <div id="asset-tree" hidden></div>
 
     <div id="asset-error" hidden></div>
-    <p class="hint">只读资产列表；命令在引擎主线程的下一次 Tick 执行。刷新按钮重拉，资产变化事件也会触发重拉。</p>
+    <p class="hint">只读源文件夹树；命令在引擎主线程的下一次 Tick 执行。刷新按钮重拉，资产变化事件也会触发重拉。</p>
 
     <script type="module" src="./src/assets.ts"></script>
   </body>

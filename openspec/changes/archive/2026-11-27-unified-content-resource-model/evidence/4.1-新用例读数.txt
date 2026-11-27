@@ -1,0 +1,48 @@
+# unified-content-resource-model 4.1 证据：TestUnifiedContentModel 独立用例实测读数
+# 采集时间：2026-11-27 01:21:17；命令：GPUBackendTester.exe --backend vulkan --test TestUnifiedContentModel --headless 10
+
+## result.json（真实判定；数字是主循环最终留存那次单跑的结果文件）
+[
+  {"name":"TestUnifiedContentModel","status":"pass","duration_ms":1927,"exit_code":0}
+]
+
+## 用例日志里的判据读数（grep 原文；日志副本 %TEMP%\ucrm-final-TestUnifiedContentModel.log，对应 test_output\TestUnifiedContentModel.log；ANSI 颜色码已剥掉）
+[托管侧] [游戏] GameScripts：GameEntry.OnEngineReady 已调用（内容根 CAResources/Game/ 的用户代码被引擎认出）
+[托管侧] [游戏] OnEngineReady 调用 #1（实例 1 个）
+[托管侧] [游戏] GameScripts：GameEntry.OnStart 已调用
+[托管侧] [游戏] OnStart 调用 #1（实例 1 个）
+[托管侧] [游戏] GameScripts：GameEntry.OnUpdate 第 1 次，dt=0.016 秒
+[托管侧] [游戏] OnUpdate 第 1 次（dt=0.016 秒）
+[统一内容模型 测试 ①] 游戏程序集：实现数 1、游戏程序集里引擎类型 0、引擎 dll 含 UserScript=1、ready=1 / start=1；游戏侧日志原文已进读数
+[统一内容模型 测试 ①b] 编辑器就绪；OnUpdate 累计 3 次
+[统一内容模型 测试 ②] 内容根混放树：5 条源文件叶子（path 相对内容根 + kind 逐条写死），3 个产物与 obj 干扰一条不出现
+[统一内容模型 测试 ④] 空内容根：ok=true 且 assets 为空数组（合法空态，不是错误）
+[统一内容模型 测试 ③] 脚本资源已注册：HasResource(GameScripts.dll)=真，落盘 4608 字节与 bin\GameScripts.dll 逐字节一致
+TestUnifiedContentModel 通过：游戏程序集加载 + 三钩子（游戏侧日志点名 GameScripts）→ 内容根混放树（5 条源文件叶子 / 产物与 obj 隐藏）→ 脚本导入器注册 GameScripts.dll（HasResource 真 + 落盘字节一致） → 空内容根空数组
+
+判读：① 游戏程序集被引擎加载并认出一个 IGameScript 实现、三个钩子各被调到、游戏侧经 EngineLog 写下的日志可核；② 内容根混放树 5 条源文件叶子逐条对、3 个产物与 obj 干扰不出现；③ 脚本导入器经管线注册 GameScripts.dll（HasResource 真、落盘 4608 字节与 bin 逐字节一致）；④ 空内容根 ok=true 且 assets 空数组。
+
+## 红态 A：空内容根（进程内构造）
+见上面「统一内容模型 测试 ④」行：工程根换到只有空 CAResources 的目录 → list-assets 返回 ok=true 且 assets 为空数组（不是错误）。
+
+## 红态 B：缺游戏 dll（bin\GameScripts.dll 改名后启动；测完已改名回，恢复确认 dll存在=True、bak存在=False）
+命令：Rename-Item bin\GameScripts.dll GameScripts.dll.bak → GPUBackendTester.exe --backend vulkan --test TestScriptHost --headless 2 → Rename-Item 改回
+MISSING_DLL_EXIT=3
+=== 缺dll输出尾12 ===
+CSharpHost：资源注册表门面已登记（编号 13；门面地址 1CC8A13CF70；登记表读数 1CC8A13CF70）
+CSharpHost：原生渲染后端已登记（编号 3；后端地址 1CCAA10FFF0；登记表读数 1CCAA10FFF0）
+CSharpHost：引擎侧 OnGetInterfaceApi 的地址 = 7FFC5234591B，函数表 56 字节
+[托管侧] 托管侧已启动：ABI 版本 12、函数表 56 字节
+[托管侧] 托管侧看到的 get_interface_api 地址 = 7FFC5234591B
+[托管侧] [游戏] 缺少游戏程序集 GameScripts.dll：找不到 E:\Projects\CascadedEngine\out\build\x64-debug\bin\GameScripts.dll（引擎 / 游戏拆分后游戏程序集是必需产物：构建会把 GameScripts.dll 拷到 exe 目录；MUST NOT 静默按「没有游戏层」继续）
+
+[void __cdecl cs_script::CSharpHost::Fatal(const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)]
+991)
+[E:\Projects\CascadedEngine\CSharpHost\private\CSharpHost.cpp]
+CSharpHost 初始化失败（退出码 3）：托管侧 Boot 返回错误码 6（引擎侧 ABI 版本 12、函数表 56 字节；0 = 成功）；托管侧报错：缺少游戏程序集 GameScripts.dll：找不到 E:\Projects\CascadedEngine\out\build\x64-debug\bin\GameScripts.dll（引擎 / 游戏拆分后游戏程序集是必需产物：构建会把 GameScripts.dll 拷到 exe 目录；MUST NOT 静默按「没有游戏层」继续）；找过的路径：C:\Program Files\dotnet\host\fxr\11.0.0\hostfxr.dll、E:\Projects\CascadedEngine\out\build\x64-debug\bin\Scripting.Managed.runtimeconfig.json
+
+恢复确认: dll存在=True bak存在=False
+D3D12_RUNALL_EXIT=0
+=== DONE ===
+
+判读：缺 GameScripts.dll 时进程退出码 3（不是静默继续），日志逐字点名文件与绝对路径、并带出错误码 6。
