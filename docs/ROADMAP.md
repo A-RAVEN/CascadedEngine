@@ -2,7 +2,7 @@
 
 > 这份文件只回答两个问题：**现在处在哪个阶段**、**接下来沿哪些阶段到达产品目标**。
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
-> 欠账只有 `docs/TODO.md`，本文件只做指针。
+> 欠账只有 `docs/backlog.md`，本文件只做指针。
 
 **最后更新**：2026-11-25
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
@@ -11,7 +11,7 @@
 
 ## 一、定位
 
-已确证的技术定位（`docs/project-baseline.md` 第 14 行原话）：
+已确证的技术定位（`docs/architecture.md` 概述原话）：
 
 > CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端架构。引擎使用 Render Graph (GPUGraph) 架构进行帧编排，支持 D3D12 和 Vulkan 两种渲染后端。
 
@@ -87,9 +87,9 @@
 
 前四个 change 均已归档，第五个（纹理与采样）也于 2026-11-04 实施完成 12/12 并归档到 `openspec/changes/archive/2026-11-04-csharp-render-texture-sampling/`。后续方向还包括**其它 GPU 后端接口的 C# 绑定**：按现有后端测试与产品需要，分批覆盖多阶段图、计算、读回和 GPU 查询等能力。上述后续方向均尚未立 OpenSpec change，需分别明确接口范围、资源所有权与可失败的验收，不代表通用渲染框架已获批准。首个切片与未决问题见 `TODO/006-csharp-render-backend-binding.md`。
 
-排期后续方向（用户 2026-11-04 提出）：在绑定批次照现有窄接口形态跑通之后，要把**合并 C++ 端渲染接口**提上日程——现在 C++ 侧是两层并行的接口面（原生 `CRenderBackend`/`GPUGraph` 与手写的 `IScriptRender*` ScriptBridge 适配层），目标是合并为一致的 C++ 接口面，且合并后必须保证 C++ 端的易用性不下降。该方向已立 change `openspec/changes/render-interface-merge/`，2026-11-05 完成机械层合并（登记表/函数表生成、手写分派与手抄表退役，15/15 验证）；**同日用户两次裁定该成果不合格**：其一，"我的合并 interface 的要求就是合并 IScript 和原本的 CRenderBackend"，只并机械层是打折扣；其二，判据的出处是 CodeGen 的定义性要求（用户原话逐字）："我对codegen的要求就是在不牺牲c++接口易用性的前提下直接生成C#binding，你现在写这些iscripting就是在妥协"——`IScript*`+`CScript*` 适配层本身就该退役，原生接口是唯一绑定来源，跨界形状问题由生成器能力补齐（`std::span`、序列化记录、参数注入、错误通道），组合便利按阶段 4 目标既有约定留在 C# 侧。该 change 的机械层成果（登记表/函数表生成、手写分派与手抄表退役，15/15 验证）已于 2026-11-06 归档到 `openspec/changes/archive/2026-11-06-render-interface-merge/`，作为后续直绑批的底座；字面合并与适配层退役由后续批承接（见下一条与 `docs/TODO.md` 直绑批账），本段裁定原文不改。
+排期后续方向（用户 2026-11-04 提出）：在绑定批次照现有窄接口形态跑通之后，要把**合并 C++ 端渲染接口**提上日程——现在 C++ 侧是两层并行的接口面（原生 `CRenderBackend`/`GPUGraph` 与手写的 `IScriptRender*` ScriptBridge 适配层），目标是合并为一致的 C++ 接口面，且合并后必须保证 C++ 端的易用性不下降。该方向已立 change `openspec/changes/render-interface-merge/`，2026-11-05 完成机械层合并（登记表/函数表生成、手写分派与手抄表退役，15/15 验证）；**同日用户两次裁定该成果不合格**：其一，"我的合并 interface 的要求就是合并 IScript 和原本的 CRenderBackend"，只并机械层是打折扣；其二，判据的出处是 CodeGen 的定义性要求（用户原话逐字）："我对codegen的要求就是在不牺牲c++接口易用性的前提下直接生成C#binding，你现在写这些iscripting就是在妥协"——`IScript*`+`CScript*` 适配层本身就该退役，原生接口是唯一绑定来源，跨界形状问题由生成器能力补齐（`std::span`、序列化记录、参数注入、错误通道），组合便利按阶段 4 目标既有约定留在 C# 侧。该 change 的机械层成果（登记表/函数表生成、手写分派与手抄表退役，15/15 验证）已于 2026-11-06 归档到 `openspec/changes/archive/2026-11-06-render-interface-merge/`，作为后续直绑批的底座；字面合并与适配层退役由后续批承接（见下一条与 `docs/backlog.md` 直绑批账），本段裁定原文不改。
 
-排期后续方向（用户 2026-11-05 提出，**优先级最高，排在剩余绑定批次之前**）：**废除手写接口编号**。现状 `CA_BIND(编号)` 要求写接口的人自己填一个数字，用户裁定这违背 CodeGen 服务易用性的初衷（原话：这种要用户自己手写意义不明的 ID 的东西就是狗屎）。目标方向：标注回归无参 `CA_BIND`，人只声明"这个接口要绑"；编号历史改由一份锁文件承载（编号 → 接口限定名），已有名字保持原号、新接口自动取下一个空号、删除与改名退役，对账不符构建必红，期望表与 README 编号表由锁生成——具体机制设计立批时定，本段只钉方向与优先级。该方向已立 change `codegen-native-binding-prereqs`（编号锁文件 + 原生形态直绑能力），2026-11-06 授权执行、18/18 完成（两后端 16/16、CoreTests 23/0、基线 96 产物逐字节不变），2026-11-08 归档到 `openspec/changes/archive/2026-11-08-codegen-native-binding-prereqs/`（归档时按 §3 补写了增量缺的 REMOVED 旧编号条，对照见其 tasks.md 修订记录第 17 条）；直绑+退役批随即立项，开工输入=其 `evidence\原生头投影快照.txt`（见 `docs/TODO.md` 直绑批账）。
+排期后续方向（用户 2026-11-05 提出，**优先级最高，排在剩余绑定批次之前**）：**废除手写接口编号**。现状 `CA_BIND(编号)` 要求写接口的人自己填一个数字，用户裁定这违背 CodeGen 服务易用性的初衷（原话：这种要用户自己手写意义不明的 ID 的东西就是狗屎）。目标方向：标注回归无参 `CA_BIND`，人只声明"这个接口要绑"；编号历史改由一份锁文件承载（编号 → 接口限定名），已有名字保持原号、新接口自动取下一个空号、删除与改名退役，对账不符构建必红，期望表与 README 编号表由锁生成——具体机制设计立批时定，本段只钉方向与优先级。该方向已立 change `codegen-native-binding-prereqs`（编号锁文件 + 原生形态直绑能力），2026-11-06 授权执行、18/18 完成（两后端 16/16、CoreTests 23/0、基线 96 产物逐字节不变），2026-11-08 归档到 `openspec/changes/archive/2026-11-08-codegen-native-binding-prereqs/`（归档时按 §3 补写了增量缺的 REMOVED 旧编号条，对照见其 tasks.md 修订记录第 17 条）；直绑+退役批随即立项，开工输入=其 `evidence\原生头投影快照.txt`（见 `docs/backlog.md` 直绑批账）。
 
 排期后续方向（用户 2026-11-09 裁定，**最高优先级，排在所有未归档绑定批与后续批之前**）：**C# 绑定命名空间与 C++ 对齐、废除"同短名拒绝"判据**。现状生成器把全部托管绑定类发进一个平铺命名空间 `Scripting.Generated.Bindings`，公开身份链（锁文件短名列、登记表常量、C ABI 槽名、审计表、判据族）以接口短名为准；批 A 由此立了"两个命名空间存在同短名接口⇒生成期非零退出"的判据（`csharp-bindings` 主规范 L350-352）。用户裁定该判据是代理自定、不符合要求：C++ 里跨命名空间同名接口是正常写法，生成器拒绝等于牺牲 C++ 接口易用性，违背 CodeGen 定义性要求（用户原话："我对codegen的要求就是在不牺牲c++接口易用性的前提下直接生成C#binding"；"这个规范是你定的不是我定的，而且明显不符合我的要求"；"要改记到RoadMap里，最高优先级"）。目标方向：C# 侧按 C++ 完整限定名分层镜像命名空间（如 `Scripting.Generated.Bindings.GraphicsBackend.GPUGraph`），身份链全链改用限定名、短名只作显示名，跨命名空间同名接口成为合法常态而非构建期拒绝；该改造同时迁移现有全部已绑接口的 C# 命名空间与引用方（糖层、宿主、`using`、判据族）。**已兑现（2026-11-11）**：change `csharp-bindings-namespace-alignment` 16/16（含 `CreateGPUBuffer` 返工）完成并归档（提交 `990bf55`），跨命名空间同名接口实测各自成面，旧"同短名拒绝"判据已从主规范废除。
 
@@ -140,7 +140,7 @@
 - **第三梯队（性能/完善，可缓）**：通用 job/任务系统（并行资产加载/场景翻译；现主线程为中心，ThreadManager 接口在但无 job 系统）、SerializeAll 增量回写 + 源删除清产物、假异步清理 + 读侧句柄缓存、统一输入系统（动作映射）+ 暴露给 C# 的时钟 API。路线图明确首版不向脚本开放原生线程调度。
 - **第四梯队（按验证游戏定）**：物理（Jolt 已拉依赖未集成）、音频、骨骼动画、运行时 UI（ImGui 现仅编辑器用）。
 
-判断：最挡路的是第一梯队（资源资产层 + 脚本框架），没有它们引擎只能画三角形、编辑器只能改窗口属性。多线程/job 是性能问题不挡基本可用，后置。具体任务与欠账见各 change 的 tasks.md 与 docs/TODO.md，本节只记方向。
+判断：最挡路的是第一梯队（资源资产层 + 脚本框架），没有它们引擎只能画三角形、编辑器只能改窗口属性。多线程/job 是性能问题不挡基本可用，后置。具体任务与欠账见各 change 的 tasks.md 与 docs/backlog.md，本节只记方向。
 
 ---
 
@@ -150,9 +150,9 @@
 |---|---|
 | 某条要求算不算数 | `openspec/specs/<能力>/spec.md` |
 | 某个改动做到哪了 | `openspec/changes/<change>/tasks.md` |
-| 还欠什么 | `docs/TODO.md` |
+| 还欠什么 | `docs/backlog.md` |
 | 后端还差什么 | `docs/vulkan-backend-alignment.md` |
-| 有哪些模块 | `docs/project-baseline.md` |
+| 有哪些模块 | `docs/architecture.md` |
 | 试过并失败的做法 | `docs/failed-approaches.md` |
 
 ---

@@ -20,7 +20,7 @@
 
 ### 已有基础
 
-- 引擎是多后端渲染引擎，原生渲染可以继续由 C++ 承担。来源：`docs/project-baseline.md`；逐字引文：“CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端架构。”
+- 引擎是多后端渲染引擎，原生渲染可以继续由 C++ 承担。来源：`docs/architecture.md`；逐字引文：“CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端架构。”
 - CSharpHost 已在引擎进程内加载 CoreCLR，并通过函数表与托管侧双向调用。来源：`CSharpHost/README.md` 的「它做什么」一节；此处是转述、非逐字引文。
 - 现有托管入口在引擎主线程执行。来源：`CSharpHost/README.md`；逐字引文：“`Boot` / `Tick` 都在引擎主线程上被调用”。
 - 托管侧已经能使用生成的 `IWindow` / `IWindowSystem` 表面建窗、读取尺寸和修改窗口。来源：`Scripting/Managed/UserScript.cs` 与 `openspec/specs/csharp-window-runtime/spec.md`；此处是转述、非逐字引文。
