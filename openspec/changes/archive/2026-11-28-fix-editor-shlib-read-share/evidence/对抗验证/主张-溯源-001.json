@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-001",
+  "face": "无中生有",
+  "severity": "blocking",
+  "claim": "「渲染器 GetOrLoadResource<ShaderLibrary> 一直持有的 shLib 句柄」是无中生有：渲染器读 shLib 是读完即关，从不长期持有文件。GetOrLoadResource 走 ResourceImportingSystem.cpp:152-153（Batch + Deserialize），Deserialize 结尾 IResource.h:62 调 SubmitAndWait，读在后台任务里 new std::ifstream（IOManager.cpp:350）、读完 :392 file_src.close()，批对象随 lambda 结束销毁；资源表 m_PathToResource 只存反序列化后的 ShaderLibrary 对象（数据），不含任何文件句柄。真正在整个进程生命周期内持有 shLib 写句柄的是同一进程的 IOManager 写流缓存：SerializeAll（ResourceImportingSystem.cpp:118-125）经 WriteBatch 落盘，WriteBatchImpl::SubmitAndWait（IOManager.cpp:415）从 m_OStreamCache 取缓存 ofstream（:303/:311），提交后只 Clear 批、不关流；tester 主路径在起任何测试前就执行 ScanSourceDirectory(ctx.resourcePath)（Main.cpp:13155）→ ResourceImportingSystem.cpp:96 SerializeAll → 把 <后端>ShaderLibrary.shLib 写进 CAAssets。AssetDatabase.cs:68-70 的既有注释写的就是这条「写批提交后不关流」机制，与本 change 把它归因给「渲染器读句柄」互相矛盾；design.md:5「原生侧写批/资源加载会持有文件句柄」里「资源加载」这半句同样不成立。后果：Why 的根因与 spec 场景的「模拟渲染器持有」指向一个从不存在的持有者，而实际存在的那条持久写句柄既没被修、也没被写进任何任务。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/proposal.md:5、design.md:5、design.md:7、specs/editor-code-source-display/spec.md:5、specs/editor-code-source-display/spec.md:24-25",
+  "anchor": "proposal.md:5「与渲染器 `GetOrLoadResource<ShaderLibrary>` 一直持有的 shLib 句柄冲突」；design.md:5「原生侧写批/资源加载会持有文件句柄」；design.md:7「持有者以写访问打开（渲染器/写批）」；spec.md:24「模拟渲染器 `GetOrLoadResource<ShaderLibrary>` 持有」、spec.md:5「容忍文件被渲染器/写批持有」",
+  "evidence": "证据-溯源-001.md：句柄生命周期逐条引文与命令输出（IResource.h:62、ResourceImportingSystem.cpp:96/118-125/152-153、IOManager.cpp:303/311/350/392/415、Main.cpp:13063/13137/13155），AssetDatabase.cs:68-70 注释原文，以及全仓无原报错读数（git grep -i「being used by another process」0 命中）。",
+  "suggested_fix": "把 proposal.md:5、design.md:5、design.md:7、spec 的持有者统一改成「同进程 IOManager 写流缓存（SerializeAll 落盘后的 ofstream 不关）」；1.2 的持锁构造（FileAccess.Write + FileShare.Read 写句柄）与真持有者同型，保留，但注释与 spec 不要写「模拟渲染器」；若要覆盖渲染器读路径，另写一条「渲染器与我们并发读同一 shLib」的场景（读共享互相相容，本来就不冲突，不是本缺陷）。另在 tasks 里记一条不改/另立批的决定：写流缓存永不关流本身是否要治。"
+}

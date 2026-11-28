@@ -1,0 +1,42 @@
+1.2 红态①：把读改回 File.ReadAllBytes（默认 FileShare.Read）→ ④ 红（E_ASSET_ROOT）
+记录日期：2026-11-28　变异构造与运行：主循环（实现子 agent 不跑构建/测试、不对产品代码做临时变异）
+读数核对方式：实现子 agent 逐行读了 %TEMP%\shlib-lock-red1b.txt 与 report JSON 后摘录。
+
+================================================================================
+一、变异构造（临时，跑完已恢复）
+================================================================================
+EditorService.cs 的 TryCollectShaderSourceFiles 的 try 块整段替换为一行：
+                bytes = File.ReadAllBytes(shaderLibraryFullPath);
+catch 保持原样（errorMessage = "读 shLib 字节失败（源映射需要它）：…" + return false）。
+
+================================================================================
+二、命令
+================================================================================
+cwd = E:\Projects\CascadedEngine
+$ python build.py --config Debug            # 成功
+cwd = out\build\x64-debug\bin
+$ .\GPUBackendTester.exe --backend vulkan --test TestCodeSourceDisplay `
+      --report $env:TEMP\code_source_display_lock_red1b.json *> $env:TEMP\shlib-lock-red1b.txt
+
+================================================================================
+三、读数
+================================================================================
+report（%TEMP%\code_source_display_lock_red1b.json，逐字；error 字段被 tester 定长缓冲截断在 "CascadedCod"）：
+[
+  {"name":"TestCodeSourceDisplay","status":"fail","duration_ms":1367,"exit_code":1,"error":"两个 shLib 都被共享相容写句柄持锁时 list-assets 报了 E_ASSET_ROOT（读的共享模式冲突）：{"type":"result","requestId":506,"ok":false,"error":{"code":"E_ASSET_ROOT","message":"\u8BFB shLib \u5B57\u8282\u5931\u8D25\uFF08\u6E90\u6620\u5C04\u9700\u8981\u5B83\uFF09\uFF1A\u0022C:/Users/76956/AppData/Local/Temp/CascadedCodeSourceDisplay_vulkan/project/CAAssets\\VulkanShaderLibrary.shLib\u0022\uFF1AThe process cannot access the file \u0027C:\\Users\\76956\\AppData\\Local\\Temp\\CascadedCod"}
+]
+status=fail，exit_code=1，errorCode = E_CODESRC_LOCK。
+
+日志原文（%TEMP%\shlib-lock-red1b.txt，一行，error 消息完整）：
+[TestCodeSourceDisplay 失败] 两个 shLib 都被共享相容写句柄持锁时 list-assets 报了 E_ASSET_ROOT（读的共享模式冲突）：{"type":"result","requestId":506,"ok":false,"error":{"code":"E_ASSET_ROOT","message":"\u8BFB shLib \u5B57\u8282\u5931\u8D25\uFF08\u6E90\u6620\u5C04\u9700\u8981\u5B83\uFF09\uFF1A\u0022C:/Users/76956/AppData/Local/Temp/CascadedCodeSourceDisplay_vulkan/project/CAAssets\\VulkanShaderLibrary.shLib\u0022\uFF1AThe process cannot access the file \u0027C:\\Users\\76956\\AppData\\Local\\Temp\\CascadedCodeSourceDisplay_vulkan\\project\\CAAssets\\VulkanShaderLibrary.shLib\u0027 because it is being used by another process."}}
+
+同一 message 按 JSON 转义解出（仅为可读，原文见上面两处）：
+读 shLib 字节失败（源映射需要它）："C:/Users/76956/AppData/Local/Temp/CascadedCodeSourceDisplay_vulkan/project/CAAssets\VulkanShaderLibrary.shLib"：The process cannot access the file 'C:\Users\76956\AppData\Local\Temp\CascadedCodeSourceDisplay_vulkan\project\CAAssets\VulkanShaderLibrary.shLib' because it is being used by another process.
+
+================================================================================
+四、结论
+================================================================================
+默认共享模式（FileShare.Read）与「写访问 + 共享读」的持有句柄冲突 → 打开失败 → 整个 list-assets 显式
+E_ASSET_ROOT（不是静默跳过），④ 的「结果里没有 E_ASSET_ROOT」断言先红。判据能失败：这条红态就是修前的
+真实故障形态。注意报错点名的是 Vulkan 那个库（两个库都锁，先读到的那个冲突即失败）。
+恢复：跑完把备份拷回（哈希见 evidence/1.2-持锁绿态与恢复.txt 第四节）。

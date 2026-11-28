@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-003",
+  "face": "无中生有",
+  "severity": "misleading",
+  "claim": "spec 的相容性保证比实测成立的更宽：「容忍文件被渲染器/写批持有」与场景「持锁时 MUST 仍读出源路径并产源条目」只在持有者以共享写打开且当前不写时成立。实测：写句柄 FileShare.Read 在手时，读句柄 FileShare.Read 打不开、FileShare.ReadWrite 打得开（D1 的「写 ⊆ 读写」成立，④ 属实）；但持有者用 FileShare.None 时 FileShare.ReadWrite 照样打不开（实测 C），而 FileShare.ReadWrite 只解决打开，不解决内容一致性——持有者正在写（真实写批在 SerializeAll 期间就是正在写）时读到的是撕裂字节，TryExtractShaderSourcePaths 会按「声明 N 条、提取 M 条」显式失败（EditorService.cs:1353-1357），仍转 E_ASSET_ROOT 并让整棵资产树一起红（:1211-1215 return null，这正是原缺陷的用户可见症状）。D2 的构造只开写句柄、从不写入，也不构造独占持有者，所以这条 MUST 在它自己的场景之外不成立；工件既没把保证限定为「持有但不写」，也没决定「可选源映射失败是否该拖垮整棵列表」（未标记的整树失败 = 一个可选映射的失败被放大成全 dock 不可用）。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:5、:22-25，design.md:7、:11-13",
+  "anchor": "spec.md:5「容忍文件被渲染器/写批持有」；spec.md:24「以写访问句柄（`FileAccess.Write`/`FileShare.Read`）持锁 shLib 期间发 list-assets」；spec.md:25「源映射 MUST 仍读出源路径并产源条目，MUST NOT 报 `E_ASSET_ROOT`」；design.md:11「用 `FileStream(shaderLibraryFullPath, FileMode.Open, FileAccess.Write, FileShare.Read)` 持锁临时 shLib」",
+  "evidence": "证据-溯源-003.md：三条实测（A：写句柄+FileShare.Read vs 读句柄 FileShare.Read → IOException 原文；B：同持有者 vs FileShare.ReadWrite → 打开成功；C：FileShare.None 持有者 vs FileShare.ReadWrite → 仍失败）；EditorService.cs:1353-1357 撕裂字节报错路径与 :1211-1215 整树失败路径原文。",
+  "suggested_fix": "spec 把保证限定成「持有者以共享读写相容方式打开且当前不写」，并写明边界：独占持有者（FileShare.None）与写入中的持有者仍显式失败（E_ASSET_ROOT，不静默、不冒充空列表）；design D2 补一句为什么「只开写句柄不写」足以代表真实持有者（写批 SubmitAndWait 已 flush，之后空闲）；tasks 1.2 加一条既有行为断言（独占持有者 → 显式 E_ASSET_ROOT 且有 result，不是空列表也不是挂起），或在 design 里写死「本批不处理独占持有者，理由 X」。"
+}

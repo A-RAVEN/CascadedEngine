@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-验收-002",
+  "id": "主张-验收-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "（与 `主张-影响-002` 同一结论；本面独立复算了条目集合，证据见本面文件。）持锁红态段没有钉死锁哪个 shLib，而夹具里 Vulkan 的源路径集合是 D3D12 的真子集：Vulkan = {Shaders/Alpha, Shaders/Beta, Shaders/Missing}，D3D12 = 同三条 + Shaders/Shared（Main.cpp:11218-11220）。锁 Vulkan 时，一个「捕获 IOException 后跳过被锁 shLib」的错误修法（TryCollectShaderSourceFiles 改成记日志 + return true、sourceFiles 留空）产出与正确修法完全相同的 7 条条目、同一组 path（D3D12 补齐 Alpha/Beta/Missing/Shared，缺源 Missing 仍在；内容根枚举 3 条 shader-source + 2 条 csharp-source，略去标记 1 条），list-assets 也是 ok=true、无 E_ASSET_ROOT。现有 ① 的逐条期望（Main.cpp:11516-11523）与条数断言（3 shader-source / 1 shader-source-missing / 2 csharp-source / 1 source-omitted，:11541-11575）全部照过，拟增段的「产源条目、无 E_ASSET_ROOT」也照过。于是 spec 新加的「持锁时 MUST 仍读出源路径」在这条路径上没有任何断言能红；只有锁 D3D12（丢掉 Shared → 6 条）才会暴露。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/tasks.md:7、specs/editor-code-source-display/spec.md:22-25、Test/GPUBackendTester/Main.cpp:11218-11220、:11516-11575（现有夹具与断言）",
+  "anchor": "tasks.md:7「以 `FileStream(shLib, FileMode.Open, FileAccess.Write, FileShare.Read)` 持锁临时 shLib 期间发 list-assets，断言源映射仍产源条目、无 `E_ASSET_ROOT`；释放句柄收尾。」；spec.md:25「源映射 MUST 仍读出源路径并产源条目，MUST NOT 报 `E_ASSET_ROOT`」；Main.cpp:11218「const std::vector<std::string> vulkanPaths = { \"Shaders/Alpha\", \"Shaders/Beta\", \"Shaders/Missing\" };」；Main.cpp:11219「const std::vector<std::string> d3d12Paths = { \"Shaders/Alpha\", \"Shaders/Beta\", \"Shaders/Missing\",」+ Main.cpp:11220「\"Shaders/Shared\" };」",
+  "evidence": "证据-验收-002.md：两条夹具路径的逐字引文、① 的逐条期望与条数断言原文、EditorService.cs:1456-1478 的失败/成功分支原文，以及两组集合比对命令的真实输出（锁 Vulkan 跳过时集合完全相同 = True；锁 D3D12 跳过时丢 Shared = False）与条目数推导。",
+  "suggested_fix": "1.2 同时锁住两个 shLib（两个写句柄），或至少锁 `D3D12ShaderLibrary.shLib` 并断言只有它才有的 `Shaders/Shared.slang` 仍以 kind=shader-source 出现；同时断言读数日志里没有「读 shLib 字节失败」。若要覆盖 Vulkan，给 Vulkan 夹具加一条只有 Vulkan 才声明的源路径，并把该条目写进期望（不能只数总数）。"
+}

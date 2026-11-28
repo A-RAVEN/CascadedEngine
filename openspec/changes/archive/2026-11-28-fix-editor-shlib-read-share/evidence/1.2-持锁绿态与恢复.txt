@@ -1,0 +1,72 @@
+1.2 持锁红态段：绿态与恢复后复跑（TestCodeSourceDisplay 第 ④ 段）
+记录日期：2026-11-28　实现：实现子 agent　构建/测试：主循环代跑（实现子 agent 不跑构建与测试）
+读数核对方式：实现子 agent 逐行读了主循环留下的 %TEMP%\shlib-lock-*.txt 原始日志与 report JSON 后摘录
+（日志行首的 ANSI 颜色前缀 `ESC[0mESC[38;2;128;128;128m` 已剥除，其余逐字）。
+
+================================================================================
+一、新增段（Test/GPUBackendTester/Main.cpp，TestCodeSourceDisplay 内）
+================================================================================
+持锁：Win32 CreateFileW(路径, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL, nullptr)，**Vulkan 与 D3D12 两个 shLib 各一个句柄**，不截断；
+      两个句柄由局部 RAII 结构在作用域结束（含断言抛异常）时 CloseHandle。
+夹具自证：两个库各自再用 CreateFileW(路径, GENERIC_READ, FILE_SHARE_READ, ...) 打开必须失败且错误码
+      = ERROR_SHARING_VIOLATION（这就是 .NET File.ReadAllBytes 的 FileAccess.Read + FileShare.Read 语义）；
+      挡不住即判「锁没生效、红态构造失败」。
+保持打开期间发 list-assets，断言（全部写死）：
+      1) 结果里没有 E_ASSET_ROOT，且 ok=true；
+      2) 条目数 = 7；
+      3) Shaders/Shared.slang 在，kind=shader-source；
+      4) Shaders/Missing.slang 在，kind=shader-source-missing —— 内容根里没有这个文件，条目只能来自
+         shLib 的源映射，是「吞错跳过被锁库」与「正确读」唯一可分辨的产出；
+      5) 3 shader-source + 1 shader-source-missing；
+      6) 解锁后（两个句柄都关）再枚举仍 ok + 7 条（红绿只由持锁决定，解锁即恢复）。
+编号：该段为 ④，原抓窗段顺延为 ⑤（函数头覆盖清单与红态构造清单同步）。
+
+================================================================================
+二、只改 TestCodeSourceDisplay（可核）
+================================================================================
+$ git diff -U0 -- Test/GPUBackendTester/Main.cpp | Select-String '^@@'
+@@ -11092 +11092,4 @@ void TestSourceImporters(TestContext& ctx)
+@@ -11104 +11107,5 @@ void TestSourceImporters(TestContext& ctx)
+@@ -11679,0 +11687,114 @@ void TestCodeSourceDisplay(TestContext& ctx)
+@@ -11768 +11889,3 @@ void TestCodeSourceDisplay(TestContext& ctx)
+→ 前两个 hunk 是本用例函数头注释（前一个函数是 TestSourceImporters），后两个是函数体 ④ 段与末行汇总；
+  没有其它用例被改。
+
+$ git status --short
+ M Scripting/Managed/Editor/EditorService.cs
+ M Test/GPUBackendTester/Main.cpp
+?? .dsh-acl-recovery/
+?? openspec/changes/fix-editor-shlib-read-share/
+→ 实现改动只有这两个文件；?? 两项属既有约定排除目录与本 change 工件。
+
+================================================================================
+三、绿跑（修后，锁两个 shLib）
+================================================================================
+cwd = out\build\x64-debug\bin
+$ .\GPUBackendTester.exe --backend vulkan --test TestCodeSourceDisplay `
+      --report $env:TEMP\code_source_display_lock_green.json *> $env:TEMP\shlib-lock-green2.txt
+
+report（%TEMP%\code_source_display_lock_green.json，逐字）：
+[
+  {"name":"TestCodeSourceDisplay","status":"pass","duration_ms":1870,"exit_code":0}
+]
+
+日志原文（%TEMP%\shlib-lock-green2.txt）：
+[代码源显示 测试 ④] Vulkan + D3D12 两个 shLib 都被 Win32 写访问 + 共享读句柄持锁期间：源映射仍读出源路径，7 条源条目齐全（含 Shaders/Shared.slang 与只靠映射的 Shaders/Missing.slang），无 E_ASSET_ROOT
+[代码源显示 测试 ④] 解锁后同进程再枚举：仍 7 条（红态确由持锁造成，解锁即恢复）
+TestCodeSourceDisplay 通过：内容根源条目（3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 略去标记）→ dll / shLib 产物按 kind 隐藏 → 缺源标记 / obj 排除 / 去重 / path 相对内容根 → off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT → Vulkan + D3D12 两个 shLib 被共享相容写句柄持锁期间仍 7 条含 Shaders/Shared.slang 与只靠映射的 Shaders/Missing.slang、无 E_ASSET_ROOT（解锁后恢复）
+
+================================================================================
+四、恢复后复跑（两次红态变异用完 → 备份拷回 → 重建 → 再绿）
+================================================================================
+恢复哈希（SHA256）：
+  EditorService.cs = 444D6E918E1E52BC265BA17334BFA14B3BAF984F4F5EE6C4E4EFCD5AA0BD9FCC
+  与变异前备份逐字节一致；实现子 agent 本次用 Get-FileHash 复算，结果相同。
+构建：python build.py --config Debug → BUILD_FINAL_EXIT=0。
+绿跑（同一命令，report %TEMP%\code_source_display_lock_green_restored2.json）：
+[
+  {"name":"TestCodeSourceDisplay","status":"pass","duration_ms":1434,"exit_code":0}
+]
+日志（%TEMP%\shlib-lock-green-restored2.txt）的 ④ 两行与第三节逐字相同，「TestCodeSourceDisplay 通过：…」
+末行也逐字相同 → 恢复后终态为绿，仓库里没有留下变异。

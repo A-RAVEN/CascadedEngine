@@ -1,0 +1,19 @@
+# fix-editor-shlib-read-share 2.1 回归汇总（主循环验收，真实读数）
+# 构建 python build.py --config Debug BUILD_FINAL_EXIT=0 BUILD SUCCESSFUL
+
+## 全量 run-all（两后端）
+- vulkan：REG_V=0，22 条全 pass（2.1-全量-vulkan.json）。
+- d3d12：REG_D=0，22 条全 pass（2.1-全量-d3d12.json）。
+- 对照基线 archive/2026-11-27-unified-content-resource-model/evidence/4.3-全量-*.json：逐条 name+status 差异=0（22/22，两后端）。
+
+## TestCodeSourceDisplay 独立
+- 绿跑 green2 EXIT=0 status=pass（锁两库持锁期间 7 条含 Shared+Missing、无 E_ASSET_ROOT）；终态恢复后绿跑 EXIT=0 pass。
+- 红①（File.ReadAllBytes）EXIT=1 E_ASSET_ROOT；红②（吞错跳过）EXIT=1 条目数 6≠7（缺 Missing）。详见 1.2 证据。
+
+## ① 层 CoreTests
+- CORE=0，PASSED 行数=26（2.1-CoreTests.txt）。
+
+## 绑定产物基线
+- BASELINE=0，「基线对账：缺失 0 / 不一致 0 / 多余 0」（2.1-基线.txt）。
+
+判读：构建过 + TestCodeSourceDisplay 独立过 + run-all 两后端 22 零差异 + CoreTests 26 + 绑定基线 0/0/0，2.1 满足。

@@ -1,0 +1,15 @@
+# fix-editor-shlib-read-share 2.2 真实编辑器视觉核对记录（主循环 read_image 亲核）
+# 采集时间：2026-11-28 12:53；启动 CASCADED_EDITOR=1 + PORT=18390 + PROJECT_ROOT=E:\Projects\CascadedEngine + SOURCE_DISPLAY=on，承载 GPUBackendTester.exe --backend vulkan --test TestCSharpWindow --show-window-seconds 600（cwd=bin）；capture.ps1 -Mode full 抓窗（不置前）。
+
+## 启动日志核对（%TEMP%\editor-view2.log）
+- MUST 有「源显示已注册」：✓「[编辑器] 源显示已注册：(shader-library, VulkanShaderLibrary.shLib) / (shader-library, D3D12ShaderLibrary.shLib) / (csharp-script, GameScripts.dll)」。
+- MUST 有「窗口已创建」：✓（视口 960x480 + 检查器 320x480 + dock 1280x240）。
+- MUST NOT 有「读 shLib 字节失败」/「内容根不可用」/E_ASSET_ROOT/list-assets 失败：✓ 全无（修复前此处报 E_ASSET_ROOT「读 shLib 字节失败…being used by another process」，修复后消失）。
+
+## read_image 画面核对（2.2-截图.png）
+- dock 顶栏「资产浏览器  连接状态：已连接  [刷新资产]  共 30 条」——条目数 = 写死 30（29 源文件叶子 + 1 source-omitted）。
+- 文件夹树展开：▼ Game → GameEntry.cs「C# 源文件」；▼ Images → MonValley_A_LookoutPoint_2k.hdr / test.png / vulkanlogo.png 均「文件（未知扩展名）」；▼ Models → VikingRoom.fbx「文件（未知扩展名）」；▼ Shaders（.slang×16 等）在滚动区下。
+- 顶层目录 Game/Images/Models/Shaders 齐（与真实 CAResources 清点一致）；未知扩展名 .hdr/.fbx/.png 落 file 保留显示；无错误横幅、无产物条目。
+
+## 判读
+修复后真实工程开编辑器，dock 正常显示内容根文件夹树共 30 条、无 E_ASSET_ROOT，源显示已注册、无读 shLib 失败。2.2「dock 显示树共 30 条 + 顶层目录 + 日志有注册无读失败」视觉验收满足。对比修复前（同启动方式）dock 报「内容根不可用 E_ASSET_ROOT」树一条不显——本修复确实解决了真实持锁场景。

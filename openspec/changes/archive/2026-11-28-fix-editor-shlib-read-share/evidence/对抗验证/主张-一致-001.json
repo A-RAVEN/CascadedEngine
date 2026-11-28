@@ -1,0 +1,9 @@
+{
+  "id": "一致-001",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "claim": "proposal.md 第 5 行把根因写成「与渲染器 `GetOrLoadResource<ShaderLibrary>` 一直持有的 shLib 句柄冲突」，但同一份 proposal 第 7 行引用的 `AssetDatabase.cs:68-70` 注释说的是「原生侧的写批在 IOManager 的流缓存里保持着文件打开（写批提交后不关流，实测）」；design.md 第 5 行又把持有者扩成「原生侧写批/资源加载」，第 7 行写成「持有者以写访问打开（渲染器/写批）」。代码里 `GetOrLoadResource` 只经 IOManager 批读，`std::ifstream` 在 `SubmitAndWait` 内打开并于第 392 行 close，`ShaderLibrary` 只存内存 map，不持文件句柄；真正长期开着的是 IOManager 的 `OStreamContext` 写流缓存。proposal/design 的自证材料与根因句互相矛盾。修法与测试仍成立，不判 blocking。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/proposal.md:5、:7；design.md:5、:7、:11；openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:24",
+  "evidence": "Scripting/Managed/Editor/EditorService.cs:1459（`bytes = File.ReadAllBytes(shaderLibraryFullPath);`）；IOManager_FS/IOManager.cpp:240、301-307、350、392、415（OStreamContext 缓存 ofstream；批读 ifstream 关闭）；GeneralResources/private/ResourceImportingSystem.cpp:139-155（GetOrLoadResource 只调 Batch/Deserialize）；VulkanRenderBackendNew/private/ShaderLibrary/ShaderLibrary.h:224-230（只存 map）；Scripting/Managed/Assets/AssetDatabase.cs:68-70（逐字：原生侧的写批在 IOManager 的流缓存里保持着文件打开（写批提交后不关流，实测））",
+  "suggestion": "把 proposal.md:5、design.md:5/:7/:11、spec.md:24 的持锁者统一改成「IOManager 写批流缓存（SerializeAll 后不关流）的写句柄」，删掉「渲染器 GetOrLoadResource 一直持有」与「资源加载会持有文件句柄」两处；测试可保留合成锁，但注明是合成，或改成与 ofstream 一致的共享模式（FILE_SHARE_READ|FILE_SHARE_WRITE）以贴近真实。"
+}

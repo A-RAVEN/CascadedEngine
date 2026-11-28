@@ -1,0 +1,9 @@
+{
+  "id": "一致-004",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "claim": "增量第 5 行在同一个需求里先写「提供者 MUST 纯投影（不碰文件系统/不调门面）」，末尾又加「读 shLib 字节 MUST 用 `FileShare.ReadWrite`」，但没有点名读的人是谁；新 Scenario 的 WHEN/THEN 也只说「发 list-assets」，不说谁读。代码把读放在主线程 `EditorService.TryCollectShaderSourceFiles`（第 1446、1459 行），`ShaderSourceDisplayProvider.Describe` 只投影 `AssetContext.SourceFiles`（第 23-46 行）。实现者若把新增 clause 当成提供者义务，就会把 FileStream 放进纯投影的提供者里，违反同一条需求；若不这么读，clause 的主语又悬空。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:5、:24-25",
+  "evidence": "增量第 5 行逐字：「提供者 MUST 纯投影（不碰文件系统/不调门面）」与「**读 shLib 字节 MUST 用 `FileShare.ReadWrite`（照 `AssetDatabase.ReadAllBytes` 既有写法）容忍文件被渲染器/写批持有；MUST NOT 用默认 `File.ReadAllBytes`（`FileShare.Read`）致与已有写句柄冲突报 `E_ASSET_ROOT`。**」；Scripting/Managed/Editor/EditorService.cs:1446（TryCollectShaderSourceFiles 声明）、:1459（File.ReadAllBytes）、:1211（EnumerateAssets 调用它）；Scripting/Managed/Editor/DisplayProviders/ShaderSourceDisplayProvider.cs:3-5（提供者纯投影、读在主线程）、:23-46（Describe 只遍历 context.SourceFiles）。",
+  "suggestion": "在新增 clause 里点名主语，例如「主线程源映射读（`EditorService.TryCollectShaderSourceFiles`）MUST 用 `FileShare.ReadWrite`；提供者仍 MUST 纯投影」，或在新 Scenario 的 WHEN 里写明「主线程读 shLib 字节时」，避免实现者把读塞进提供者。"
+}

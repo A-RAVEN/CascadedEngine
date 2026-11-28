@@ -1,0 +1,10 @@
+{
+  "id": "主张-影响-002",
+  "face": "影响面与静默降级",
+  "severity": "blocking",
+  "claim": "tasks 1.2 与 spec 场景只说「持锁临时 shLib」，没有点名锁哪一个；而夹具里 Vulkan 的源路径是 D3D12 的子集（D3D12 多一条 Shared），若锁的是 Vulkan，一个「读到 IOException 就吞掉、跳过这个 shLib」的实现产出的最终条目集与正常读取完全相同（仍是 7 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 source-omitted），新段照样绿。也就是说这条红态测试测不出它最该防的「读失败被吞」静默降级：只有锁 D3D12（或两个都锁）时，跳过才会少掉 Shared、条目数掉到 6，断言才红。",
+  "artifact指针": "tasks.md:7；specs/editor-code-source-display/spec.md:22-25；design.md:11-13",
+  "anchor": "tasks.md:7「以 `FileStream(shLib, FileMode.Open, FileAccess.Write, FileShare.Read)` 持锁临时 shLib 期间发 list-assets，断言源映射仍产源条目、无 `E_ASSET_ROOT`」；spec.md:25「**THEN** 源映射 MUST 仍读出源路径并产源条目，MUST NOT 报 `E_ASSET_ROOT`」",
+  "证据指针": "Test/GPUBackendTester/Main.cpp:11216-11220（「Shared 只在 D3D12 侧」+ 两组路径）、:11233-11234（两个 shLib 夹具）、:11238-11240（Alpha/Beta/Shared 有源、Missing 无源）、:11516-11523（写死的 6 条源条目）、:11541-11555（3/1/2 计数）；Scripting/Managed/Editor/EditorService.cs:1451-1470（缺文件走 return true 的「合法跳过」分支）、:1211-1215（读失败 return false → 整个 list-assets 失败）；证据-影响-002.md",
+  "建议": "tasks 1.2 写死：锁 `D3D12ShaderLibrary.shLib`（它比 Vulkan 多一条 `Shaders/Shared`），或两个都锁；locked 请求必须按 ① 的写死期望断言完整 7 条（3 shader-source + 1 missing + 2 csharp + 1 omitted），特别点名 `Shaders/Shared.slang` 必须在、`Shaders/Missing.slang` 的 kind 仍是 shader-source-missing。再加一条红态：把读失败临时改成「吞掉并返回 true」时该段必须红，证明它能抓静默跳过。"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "主张-影响-001",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "工件把 shLib 的持锁者写成「渲染器 GetOrLoadResource<ShaderLibrary> 一直持有」，但渲染器的加载路径只经 IOBatch 以读访问打开文件、句柄在 SubmitAndWait 内关闭；能让默认 FileShare.Read 报共享冲突的只能是写访问句柄，现场唯一来源是 IOManager 的 OStreamContext 写流缓存（写批提交后不关流，直到 IOManager 销毁）。因此 proposal 的根因、spec 场景与 design D2 的「模拟渲染器持有」都不成立。修法本身仍能解共享冲突（测试锁的写句柄与真实写句柄同属「已有写访问」这一类），但测试模拟的是错误对象的生命周期，工件也没有记录写者侧泄漏，后续读者会重复踩坑。",
+  "artifact指针": "openspec/changes/fix-editor-shlib-read-share/proposal.md:5；design.md:7、design.md:11；specs/editor-code-source-display/spec.md:24",
+  "anchor": "proposal.md:5「与渲染器 `GetOrLoadResource<ShaderLibrary>` 一直持有的 shLib 句柄冲突」；design.md:11「**持锁**临时 shLib（模拟渲染器持有）」；spec.md:24「（模拟渲染器 `GetOrLoadResource<ShaderLibrary>` 持有）」",
+  "证据指针": "Scripting/Managed/Editor/EditorService.cs:1459；IOManager_FS/IOManager.cpp:240、:243-247、:303、:311、:350、:392；GeneralResources/private/ResourceImportingSystem.cpp:96、:122-124、:152-153；Test/GPUBackendTester/Main.cpp:13137、:13155；Scripting/Managed/Assets/AssetDatabase.cs:68-70；Scripting/Managed/ResourceAssetProbe.cs:78-80；证据-影响-001.md",
+  "建议": "把 Why 与 D2/场景里的持锁者改成「IOManager 写批的 OStreamContext 写流缓存（m_OStreamCache，进程寿命，提交后不关流）」，测试注释改成「模拟原生写批留下的写句柄」；在 design 里记明写者侧不关流是既有行为、本 change 按用户限定只改读者，并决定是否另立 change 处理写者或加一条「新读者必须用 ReadWrite」的守卫。"
+}

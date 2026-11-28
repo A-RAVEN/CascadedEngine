@@ -1,0 +1,76 @@
+1.1 主线程读 shLib 改为 FileShare.ReadWrite（照 AssetDatabase.ReadAllBytes）
+记录日期：2026-11-28　实现：实现子 agent　构建/测试：主循环代跑（实现子 agent 不跑构建与测试）
+
+================================================================================
+一、改动点（唯一一处）
+================================================================================
+文件：Scripting/Managed/Editor/EditorService.cs
+方法：TryCollectShaderSourceFiles（list-assets 主线程枚举时读 shLib 字节提源路径；提供者仍纯投影）
+
+改前（逐字）：
+                bytes = File.ReadAllBytes(shaderLibraryFullPath);
+
+改后（逐字，节选）：
+                using var stream = new FileStream(shaderLibraryFullPath, FileMode.Open, FileAccess.Read,
+                                                  FileShare.ReadWrite);
+                if (stream.Length > int.MaxValue)
+                {
+                    throw new IOException("文件过大：" + stream.Length + " 字节（着色器库不可能是这个量级）");
+                }
+                bytes = new byte[(int)stream.Length];
+                int read = 0;
+                while (read < bytes.Length)
+                {
+                    int count = stream.Read(bytes, read, bytes.Length - read);
+                    if (count == 0)
+                    {
+                        break;
+                    }
+                    read += count;
+                }
+                if (read != bytes.Length)
+                {
+                    throw new IOException("读取不完整：期望 " + bytes.Length + " 字节，实际 " + read + " 字节");
+                }
+
+catch 分支未改（逐字）：
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                       ex is NotSupportedException || ex is ArgumentException)
+            {
+                errorMessage = "读 shLib 字节失败（源映射需要它）：\"" + shaderLibraryFullPath + "\"：" + ex.Message;
+                return false;
+            }
+→ 独占持有者（不共享）打开仍失败 → 显式报错、不静默跳过被锁库（design D3 保证边界）。
+
+依据（同仓库既有写法，逐字引文）：Scripting/Managed/Assets/AssetDatabase.cs 的 ReadAllBytes 注释
+「原生侧的写批在 IOManager 的流缓存里保持着文件打开（写批提交后不关流，实测）」，写法同为
+`new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)` + 读满循环。
+
+================================================================================
+二、只改这一处（可核）
+================================================================================
+$ git diff --stat
+ Scripting/Managed/Editor/EditorService.cs | 28 ++++++-
+ Test/GPUBackendTester/Main.cpp            | 129 +++++++++++++++++++++++++++++-
+ 2 files changed, 153 insertions(+), 4 deletions(-)
+
+EditorService.cs 只有一个 hunk（`@@ -1456,7 +1456,33 @@`，即 TryCollectShaderSourceFiles 方法体内），无其它改动。
+
+$ git grep -n -F -e 'File.ReadAllBytes' -- Scripting/Managed/Editor/EditorService.cs
+Scripting/Managed/Editor/EditorService.cs:1461:                // 默认 `File.ReadAllBytes` 的共享模式（FileShare.Read）会与已有的写句柄冲突，报「文件被
+Scripting/Managed/Editor/EditorService.cs:2020:                body = File.ReadAllBytes(candidate);
+→ 唯一真实调用只剩 ServeStatic 读 editor-web 静态页那一处（改前在 1994，本次新增 26 行后下移为 2020），
+  与 design D4「1994 不动」一致；1461 是新加的说明注释，不是调用。
+
+$ git grep -n -F -e 'FileShare.ReadWrite' -- Scripting/Managed/Editor/EditorService.cs
+Scripting/Managed/Editor/EditorService.cs:1460:                // 所以这里照 `AssetDatabase.ReadAllBytes` 的既有写法显式用 FileShare.ReadWrite 读 ——
+Scripting/Managed/Editor/EditorService.cs:1466:                                                  FileShare.ReadWrite);
+
+================================================================================
+三、验收读数
+================================================================================
+构建（主循环代跑）：python build.py --config Debug → BUILD2_EXIT=0、BUILD_FINAL_EXIT=0（BUILD SUCCESSFUL）。
+修后行为：1.2 持锁绿态通过（report status=pass、exit_code=0），两种红态各能红（exit_code=1）。
+读数原文见 evidence/1.2-持锁绿态与恢复.txt、evidence/1.2-红态①-改回File.ReadAllBytes.txt、
+evidence/1.2-红态②-吞错跳过被锁库.txt。
+恢复终态哈希（SHA256，实现子 agent 本次复算）：444D6E918E1E52BC265BA17334BFA14B3BAF984F4F5EE6C4E4EFCD5AA0BD9FCC

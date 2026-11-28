@@ -1,0 +1,10 @@
+{
+  "id": "主张-影响-004",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "spec 把「持锁时仍读得出源路径并产源条目」写成无条件的 MUST，但 FileShare.ReadWrite 只是允许其它句柄继续读写（共享位），不提供任何一致快照；真实持锁者又是 IOManager 的写流缓存，后续对同一路径的 WriteBatch 会在同一个 ofstream 上 seekp(0)+write+flush。若 list-assets 与一次 shLib 重写交叠，读者可能读到旧/新混合字节：要么提取条数与声明不符 → 整个 list-assets 报 E_ASSET_ROOT（新 MUST 当场为假），要么新旧路径串混在一起而条数恰好相同 → 产出一份没有「不完整」标记的源列表（静默不一致）。新红态只持锁不写，覆盖不到这个分支；design D1 的相容性论证也只算了共享位，没有算数据一致性。",
+  "artifact指针": "specs/editor-code-source-display/spec.md:5、:22-25；design.md:7、:11-13；tasks.md:7",
+  "anchor": "spec.md:5「读 shLib 字节 MUST 用 `FileShare.ReadWrite`（照 `AssetDatabase.ReadAllBytes` 既有写法）容忍文件被渲染器/写批持有」；spec.md:25「持锁 shLib 期间发 list-assets（模拟渲染器 `GetOrLoadResource<ShaderLibrary>` 持有）」与「源映射 MUST 仍读出源路径并产源条目」；design.md:7「共享模式相容性（为什么 `ReadWrite` 能解）：持有者以写访问打开（渲染器/写批），新读者请求 `FileShare.ReadWrite` 时「持有者访问 ⊆ 新读者共享」成立（写 ⊆ 读写）」",
+  "证据指针": "IOManager_FS/IOManager.cpp:432（`file_src.seekp(0, std::ios::beg);`）、:441（`file_src.write(...)`）、:452（`file_src.flush();`）；Scripting/Managed/Editor/EditorService.cs:1353-1357（声明条数 vs 按字节提取条数的唯一一致性判据）；design.md:11（测试只「保持打开期间发 list-assets」，不写）；Microsoft Learn FileShare 枚举（ReadWrite = 允许后续读写，不是快照）https://learn.microsoft.com/en-us/dotnet/api/system.io.fileshare?view=net-8.0 ；证据-影响-004.md",
+  "建议": "把 MUST 限定为「写批已 flush、句柄仍开着」这一实际场景；对并发写定义显式行为：读前/读后校验长度并在不一致时重读一次，或直接回一条点名「shLib 正在被写入」的显式错误（不许把混合字节当成功）；测试至少覆盖「持锁 + 写入中途」或「持锁 + 重写后不截断」两种构造，证明不会静默产出混合列表。如果认定编辑器运行期不可能发生第二次 shLib 写（list-assets 与写批都只在主线程、启动后不再写），就在 design 里把这个前提写出来，别用无条件的 MUST 盖过去。"
+}

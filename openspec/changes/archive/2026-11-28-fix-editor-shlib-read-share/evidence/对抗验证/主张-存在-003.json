@@ -1,0 +1,9 @@
+{
+  "id": "主张-存在-003",
+  "face": "真实存在性",
+  "severity": "misleading",
+  "claim": "design.md:11 与 tasks.md:7 要求 Test/GPUBackendTester/Main.cpp 用 FileStream(shLib, FileMode.Open, FileAccess.Write, FileShare.Read) 持锁；Main.cpp 是 C++（void TestCodeSourceDisplay(TestContext& ctx)），全文 0 处 FileStream / FileMode / FileAccess / FileShare，这些是 .NET 的 System.IO 类型，照字面写不能编译。若把 std::ofstream 当等价物，默认 std::ios::trunc 会截断夹具 shLib（Main.cpp:10017 已有这种写法），红态会因字节为空而失败，不是共享冲突。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/design.md:11；openspec/changes/fix-editor-shlib-read-share/tasks.md:7；openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:24",
+  "evidence": "openspec/changes/fix-editor-shlib-read-share/evidence/对抗验证/证据-存在-003.md",
+  "suggestion": "把持锁写法改成 C++ 可执行的 Win32 调用：CreateFileA(shLib, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)，句柄持有到 list-assets 完成再 CloseHandle；若用 std::fstream，必须用 in|out 且禁止 trunc。并在 design/tasks 写明「不截断夹具」与共享模式的对应关系。"
+}

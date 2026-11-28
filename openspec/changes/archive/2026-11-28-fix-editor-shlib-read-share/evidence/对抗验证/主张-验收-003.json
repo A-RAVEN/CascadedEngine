@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-验收-003",
+  "id": "主张-验收-003",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "claim": "2.2 的验收句「dock MUST 显示内容根文件夹树（无「内容根不可用 E_ASSET_ROOT」），截图 read_image 核对」只能证明 list-assets 没抛错，不能证明 shLib 被读出：真实两个 shLib 各声明 16 条源路径、16 条全部能在 CAResources 找到对应 .slang（按 EditorService 的提取算法实测，两条库的缺文件数都是 0），而 .slang 本来就会被内容根枚举直接产成 shader-source（AssetDisplay.cs:152-163），所以「跳过 shLib 读」与「正确读」渲染出的树逐条相同（真实根静态清点 29 个非产物文件 + 1 条 source-omitted = 30 条，两种实现都是 30 条）。2.2 又没有写死任何期望读数（条数、目录、条目都没有），也没点名启动命令、测试名、端口、抓窗方式；于是换个「捕获异常后跳过」的实现、甚至整段 shLib 映射被跳过，2.2 照样过。它唯一能红的是「抛 E_ASSET_ROOT」（assets.ts:177-179「内容根不可用」）这一条，而这一条与 spec 新加的「持锁时 MUST 仍读出源路径」不是同一件事。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/tasks.md:11、specs/editor-code-source-display/spec.md:25、Scripting/Managed/Editor/AssetDisplay.cs:152-163、EditorWeb/src/assets.ts:139-142/177-179",
+  "anchor": "tasks.md:11「CASCADED_EDITOR=1 + 真实工程根重开编辑器，dock MUST 显示内容根文件夹树（无「内容根不可用 E_ASSET_ROOT」），截图 read_image 核对。验收：evidence/2.2-截图.png + 核对记录。」；spec.md:25「源映射 MUST 仍读出源路径并产源条目」；AssetDisplay.cs:152「源：.cs → csharp-source、.slang → shader-source（.slang 在内容根里就是源文件叶子，直接枚举得到）」",
+  "evidence": "证据-验收-003.md：两个真实 shLib 的解析命令与输出（声明 16 / 提取 16 / 无对应 .slang 0，逐路径列出）、CAResources 扩展名清点（29 个文件、16 个 .slang、1 个 .cs、12 个其它）、AssetDisplay.cs 与 EditorService.cs 的枚举来源原文、assets.ts 的「共 N 条」与错误行原文，以及「跳过被锁库时树逐条相同」的推导（30 条对 30 条）。",
+  "suggested_fix": "把 2.2 的措辞改成它真正能证明的事：「真实持锁下 list-assets 不再回 E_ASSET_ROOT，截图里有树、无『内容根不可用』」；并写死可核读数：按当前静态清点应为「共 30 条」（落地前先抓一次真实读数再写死），同时核对读数/日志里没有「读 shLib 字节失败」。若要在真实根上证明 shLib 真被读，临时把某个 shLib 源路径对应的 .slang 改名，抓图必须出现 shader-source-missing 行，改回后再抓绿；更有分辨力的版本应放进 1.2 的临时夹具，而不是长期改真实内容根。"
+}

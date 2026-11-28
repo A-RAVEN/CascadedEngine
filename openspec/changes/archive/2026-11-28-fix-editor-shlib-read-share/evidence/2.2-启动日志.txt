@@ -1,0 +1,7 @@
+﻿# 2.2 编辑器启动日志（关键行摘录；原始 editor-view2.log 因 600 秒逐帧泵帧达 101MB，仅摘启动/源显示/错误判定相关行）
+[托管侧] 托管侧已启动：ABI 版本 12、函数表 56 字节
+[托管侧] [编辑器] 源显示已注册：(shader-library, VulkanShaderLibrary.shLib) / (shader-library, D3D12ShaderLibrary.shLib) / (csharp-script, GameScripts.dll)
+[托管侧] [编辑器] 监听线程已启动：http://localhost:18390/（面板宽 320，dock 高 240，仅本机；门控 CASCADED_EDITOR=1）
+[托管侧] [编辑器] 窗口已创建（单窗口三分区：视口 960x480 + 检查器 320x480 + dock 1280x240，模式 main-thread，hwnd=0x110167C，windowSelf=0x1CFEC4D0150）
+[托管侧] [编辑器] 客户端 #2 已连接（[::1]:64845）
+[托管侧] [编辑器] 客户端 #3 已连接（[::1]:65297）

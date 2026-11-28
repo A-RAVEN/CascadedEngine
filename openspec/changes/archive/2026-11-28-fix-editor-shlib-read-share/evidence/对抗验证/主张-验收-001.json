@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-验收-001",
+  "id": "主张-验收-001",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "claim": "（与 `主张-存在-003` 是同一事实，本面补的是红/绿两态实测与「修后也红」的后果，不重复计为新的 blocking。）1.2 / design D2 / spec 场景把持锁写成 `FileStream(shLib, FileMode.Open, FileAccess.Write, FileShare.Read)`，但落地位置 `Test/GPUBackendTester/Main.cpp` 是原生 C++（CMake 的 add_executable 目标、正文用 std::filesystem 与 ::SetEnvironmentVariableA）。全仓 438 个 .cpp/.h/.hpp 里 `FileStream|FileShare|FileAccess|FileMode` 0 命中、`FILE_SHARE_` 0 命中：照字面写不出来。共享冲突语义本身是真的（用 .NET 复现：写访问 + 共享读 的句柄存在时，File.ReadAllBytes 抛「The process cannot access the file … because it is being used by another process」，同一文件用 FileShare.ReadWrite 读成功），但工件没有给 C++ 等价写法；本文件既有的输出开法是 `std::ofstream out(fullPath, std::ios::binary | std::ios::trunc)`（:6396、:6409、:6771），默认截断，照它持锁会先把 shLib 夹具截成 0 字节，修后也必然红（shLib 字节过短 → E_ASSET_ROOT），红态与共享冲突无关。能表达「保持写句柄、只挡其它写、不截断」的只有 CreateFileW(GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING)（或 _wsopen_s(_SH_DENYWR) 且不带 _O_TRUNC），工件未点名；1.2 的红态在字面上不可执行、不可复核。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/tasks.md:7、design.md:11、specs/editor-code-source-display/spec.md:24",
+  "anchor": "tasks.md:7「以 `FileStream(shLib, FileMode.Open, FileAccess.Write, FileShare.Read)` 持锁临时 shLib 期间发 list-assets」；design.md:11「用 `FileStream(shaderLibraryFullPath, FileMode.Open, FileAccess.Write, FileShare.Read)` **持锁**临时 shLib（模拟渲染器持有）」；spec.md:24「以写访问句柄（`FileAccess.Write`/`FileShare.Read`）持锁 shLib 期间发 list-assets」",
+  "evidence": "证据-验收-001.md：Main.cpp 为原生 C++ 的逐字引文（:11186/:11227/:11310）与 CMakeLists.txt:13 的 add_executable；438 个 C/C++ 文件 0 命中的命令与输出；Main.cpp:6396 的截断惯用法；.NET 共享冲突复现的完整命令与真实输出（ReadAllBytes 抛 IOException、FileShare.ReadWrite 读成功）。",
+  "suggested_fix": "把 1.2 与 design D2 的持锁构造钉死成 C++ 可执行写法：`HANDLE lock = CreateFileW(shLibPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)`，断言 lock != INVALID_HANDLE_VALUE，用 CloseHandle 收尾；明确禁止 std::ofstream 默认构造与 ios::trunc（会截断夹具）。spec 场景把 `FileAccess.Write`/`FileShare.Read` 改写成「以写访问、且只放行其它读的句柄」。"
+}

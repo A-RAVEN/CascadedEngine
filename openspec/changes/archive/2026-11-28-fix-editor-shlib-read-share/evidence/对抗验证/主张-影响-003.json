@@ -1,0 +1,10 @@
+{
+  "id": "主张-影响-003",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "design D3 与 tasks 1.1 都写「EditorService.cs:1994 读 .cs 源文件的 File.ReadAllBytes 不动（.cs 不被渲染器持有）」，但 1994 行在 ServeStatic 里，读的是编辑器前端静态资源（index.html / assets.html / spike.html 等 bin/editor-web 文件），不是 .cs；EditorService 全文只有 1459（shLib）与 1994（静态页）两处 File.ReadAllBytes，没有任何一处读 .cs。也就是说「只改一处、1994 读 .cs 不动」的影响面清单对第二个站点描述错误：排除理由（.cs 不被渲染器持有）对 1994 并不成立，1994 的真实共享风险（编辑器静态页是否会被写句柄持有）没有被分析。修法本身不受影响，但工件对影响面的「只有两处、一处安全」论证是建立在错误事实上的。",
+  "artifact指针": "design.md:18；tasks.md:6",
+  "anchor": "design.md:18「`EditorService.cs:1994` 读 .cs 源文件的 `File.ReadAllBytes` 不动（.cs 不被渲染器持有，无此冲突）」；tasks.md:6「只改这一处，1994 读 .cs 不动」",
+  "证据指针": "Scripting/Managed/Editor/EditorService.cs:1906（`private static void ServeStatic(HttpListenerContext context, string path)`）、:1908（`string root = ResolveEditorWebRoot();`）、:1918、:1942、:1959、:1974-1978、:1991-1994（`body = File.ReadAllBytes(candidate);`）；EditorService 全文 `File.ReadAllBytes` 仅 1459/1994 两处（grep 输出见证据-影响-003.md）；证据-影响-003.md",
+  "建议": "把 design D3 与 tasks 1.1 改成事实：1994 是 ServeStatic 读 bin/editor-web 静态页（index/assets/spike），不是 .cs；它不属本 change 的同型冲突（运行期没有进程寿命写句柄持有该目录），因此不动。若无法证明「没有写句柄」，就把它列成一条待核项，而不是用「读 .cs」把它排除掉。"
+}

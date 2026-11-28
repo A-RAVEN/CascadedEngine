@@ -11089,7 +11089,10 @@ void TestSourceImporters(TestContext& ctx)
 //      （shader-source-missing / source-omitted）各 0 条；翻回 on → 7 条恢复；
 //   ③ 红态：工程根下没有内容根 `CAResources` → list-assets 显式 `E_ASSET_ROOT` 并点名内容根（不静默空列表）；
 //      恢复后 ok。
-//   ④ 抓窗（test 侧）：`CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` 设了时映射 capture-dock；抓窗前用一次
+//   ④ 持锁红态（fix-editor-shlib-read-share 1.2）：用 Win32 `CreateFileW` 持「写访问 + 共享读、不截断」句柄
+//      锁 **Vulkan 与 D3D12 两个** shLib 期间发 list-assets → 仍 7 条源条目、`Shaders/Shared.slang` 与只靠
+//      shLib 映射的 `Shaders/Missing.slang` 都在、无 `E_ASSET_ROOT`；解锁后同进程再枚举恢复 7 条。
+//   ⑤ 抓窗（test 侧）：`CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` 设了时映射 capture-dock；抓窗前用一次
 //      内容根增删把 dock 从 ③ 的红态拉回 7 条源列表，再推约 3 秒帧落盘 PNG 并断言非空（画面内容由
 //      主循环 read_image 核对）。
 //
@@ -11101,7 +11104,11 @@ void TestSourceImporters(TestContext& ctx)
 //   · 不排除 obj/ ⇒ ① 的 obj 路径出现；
 //   · 显示资源仍注册旧 dll ⇒ ① 的 (csharp-script, GameScripts.dll) 断言红；
 //   · off 开关不生效 ⇒ ② 的条目数 7 而不是 5；
-//   · 内容根缺失静默空列表 ⇒ ③ 收到 ok=true 而不是 E_ASSET_ROOT。
+//   · 内容根缺失静默空列表 ⇒ ③ 收到 ok=true 而不是 E_ASSET_ROOT；
+//   · 读 shLib 用默认共享模式（`File.ReadAllBytes` = FileAccess.Read + FileShare.Read）⇒ 两个库都锁时
+//     打开失败、整条 list-assets 报 E_ASSET_ROOT ⇒ ④ 红；
+//   · 读失败后 catch IOException 静默跳过被锁库 ⇒ ④ 丢掉只由 shLib 映射产出的 Shaders/Missing.slang
+//     （内容根里没有这个文件；Shared 会由内容根按扩展名直产，单看它测不出吞错）⇒ 7 条变 6 条 ⇒ ④ 红。
 namespace
 {
 	// shLib 字节夹具里的一个字符串：uint64 长度 + ASCII 字节（CodeGen 的字符串字节契约、本机字节序）。
@@ -11677,6 +11684,120 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		CA_LOG("[代码源显示 测试 ③] 内容根缺失 → E_ASSET_ROOT 且点名内容根；恢复后 ok");
 	}
 
+	// ---- ④ 持锁红态：Win32 写访问 + 共享读句柄锁**两个** shLib 期间源映射仍可读（fix-editor-shlib-read-share 1.2）----
+	// 真实现场（proposal「Why」）：IOManager 的写批流缓存把 shLib 落盘后不关流，写句柄进程寿命常驻。
+	// 这里用 CreateFileW 复刻这个持有者：GENERIC_WRITE + FILE_SHARE_READ、**OPEN_EXISTING 不截断**、
+	// 句柄保持打开期间发 list-assets。默认共享模式的读（`File.ReadAllBytes` = FileAccess.Read +
+	// FileShare.Read）会与它共享冲突；修后（FileShare.ReadWrite）则相容。
+	// **Vulkan 与 D3D12 两个 shLib 都要锁**：内容根枚举本身就直产 Shaders/Alpha|Beta|Shared.slang（按扩展名
+	// 映射，不经 shLib 字节），只锁 D3D12 时「捕获 IOException 后跳过被锁库」的错误修法仍会绿 —— Vulkan 库
+	// 照旧映射出 Missing、Shared 由内容根直产，7 条与 Shared 都还在（本轮实测假绿）；两个都锁之后，吞错
+	// 跳过的实现必丢**只存在于 shLib 映射**的 Shaders/Missing.slang（内容根里没有这个文件）→ 7 条变 6 条 → 红。
+	{
+		const std::filesystem::path lockedShaderLibraries[] = { assetRoot / "VulkanShaderLibrary.shLib",
+			assetRoot / "D3D12ShaderLibrary.shLib" };
+		{
+			// RAII 收尾：断言失败抛异常时也要 CloseHandle，否则临时工程根删不掉（文件仍被本进程持有）。
+			struct SharedWriteLocks
+			{
+				HANDLE handles[2] = { INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE };
+				~SharedWriteLocks()
+				{
+					for (HANDLE& handle : handles)
+					{
+						if (handle != INVALID_HANDLE_VALUE)
+						{
+							::CloseHandle(handle);
+						}
+					}
+				}
+			} shaderLibraryLocks;
+			std::size_t lockIndex = 0;
+			for (std::filesystem::path const& shaderLibrary : lockedShaderLibraries)
+			{
+				shaderLibraryLocks.handles[lockIndex] = ::CreateFileW(shaderLibrary.c_str(), GENERIC_WRITE,
+					FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+				if (shaderLibraryLocks.handles[lockIndex] == INVALID_HANDLE_VALUE)
+				{
+					const DWORD openError = ::GetLastError();
+					fail("E_CODESRC_LOCK", "CreateFileW 持锁 shLib 失败（错误码 " + std::to_string(openError) +
+						"）：" + shaderLibrary.string());
+				}
+				++lockIndex;
+			}
+			// 夹具自证（红态构造本身要能失败）：每个被锁的库都必须真的挡住默认共享模式的读打开 —— .NET
+			// `File.ReadAllBytes` 就是 FileAccess.Read + FileShare.Read；挡不住说明锁没构造成功，后面的绿是假绿。
+			for (std::filesystem::path const& lockedShaderLibrary : lockedShaderLibraries)
+			{
+				HANDLE probe = ::CreateFileW(lockedShaderLibrary.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+					OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+				const DWORD probeError = ::GetLastError();
+				if (probe != INVALID_HANDLE_VALUE)
+				{
+					::CloseHandle(probe);
+					fail("E_CODESRC_LOCK",
+						"持锁期间默认共享模式（FileShare.Read 语义）的读句柄仍能打开：锁没生效，红态构造失败：" +
+							lockedShaderLibrary.string());
+				}
+				if (probeError != ERROR_SHARING_VIOLATION)
+				{
+					fail("E_CODESRC_LOCK", "持锁期间默认共享模式读打开的错误码 " + std::to_string(probeError) +
+						" ≠ ERROR_SHARING_VIOLATION(" + std::to_string(ERROR_SHARING_VIOLATION) +
+						")：不是共享冲突红态（" + lockedShaderLibrary.string() + "）");
+				}
+			}
+			std::string result;
+			requestAssets(result);
+			if (result.find("E_ASSET_ROOT") != std::string::npos)
+			{
+				fail("E_CODESRC_LOCK",
+					"两个 shLib 都被共享相容写句柄持锁时 list-assets 报了 E_ASSET_ROOT（读的共享模式冲突）：" + result);
+			}
+			requireOk(result, "④ 持锁");
+			const std::vector<std::string> entries = JsonAssetObjects(result);
+			if (entries.size() != 7u)
+			{
+				fail("E_CODESRC_LOCK", "持锁期间条目数 " + std::to_string(entries.size()) +
+					" ≠ 写死值 7（跳过被锁库会少条目）：" + result);
+			}
+			std::string sharedSource;
+			if (!FindAssetObject(entries, "Shaders/Shared.slang", sharedSource))
+			{
+				fail("E_CODESRC_LOCK",
+					"持锁期间 Shaders/Shared.slang 不在结果里（D3D12 库的映射被静默跳过）：" + result);
+			}
+			requireField(sharedSource, "kind", "shader-source", "持锁期间的源条目 Shaders/Shared.slang");
+			// Missing.slang 在内容根里没有这个文件，条目**只能**来自 shLib 的源映射（缺源 kind）：吞错跳过
+			// 被锁库的实现必丢它 —— 这是「跳过被锁库」与「正确读」的唯一可分辨产出（Shared 会由内容根直产）。
+			std::string missingSource;
+			if (!FindAssetObject(entries, "Shaders/Missing.slang", missingSource))
+			{
+				fail("E_CODESRC_LOCK",
+					"持锁期间只由 shLib 映射产出的 Shaders/Missing.slang 不在结果里（被锁库被静默跳过）：" + result);
+			}
+			requireField(missingSource, "kind", "shader-source-missing", "持锁期间的缺源条目 Shaders/Missing.slang");
+			if (countKind(entries, "shader-source") != 3 || countKind(entries, "shader-source-missing") != 1)
+			{
+				fail("E_CODESRC_LOCK", "持锁期间源条目 kind 分布不对（期望 3 shader-source + 1 shader-source-missing，实得 " +
+					std::to_string(countKind(entries, "shader-source")) + " + " +
+					std::to_string(countKind(entries, "shader-source-missing")) + "）：" + result);
+			}
+			CA_LOG("[代码源显示 测试 ④] Vulkan + D3D12 两个 shLib 都被 Win32 写访问 + 共享读句柄持锁期间："
+			       "源映射仍读出源路径，7 条源条目齐全（含 Shaders/Shared.slang 与只靠映射的 Shaders/Missing.slang），"
+			       "无 E_ASSET_ROOT");
+		}
+		// 解锁后（两个句柄都已关）：同进程再枚举必须还是 ok 7 条 —— 证明 ④ 的红绿只由这两把锁决定，解锁即恢复。
+		std::string released;
+		requestAssets(released);
+		requireOk(released, "④ 解锁后");
+		const std::vector<std::string> releasedEntries = JsonAssetObjects(released);
+		if (releasedEntries.size() != 7u)
+		{
+			fail("E_CODESRC_LOCK", "解锁后条目数 " + std::to_string(releasedEntries.size()) + " ≠ 写死值 7：" + released);
+		}
+		CA_LOG("[代码源显示 测试 ④] 解锁后同进程再枚举：仍 7 条（红态确由持锁造成，解锁即恢复）");
+	}
+
 	// ---- 抓窗（视觉验收的 test 侧支撑）：设了 CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE 就再推 ~3 秒帧 ----
 	// 抓窗前必须把 dock 拉回「7 条源列表」这个正控画面：
 	//   · ③ 的「内容根缺失」红态会让 dock 自己的一次重拉画成错误 banner（dock 只渲染它自己 requestId 的结果；
@@ -11765,7 +11886,9 @@ void TestCodeSourceDisplay(TestContext& ctx)
 
 	CA_LOG("TestCodeSourceDisplay 通过：内容根源条目（3 shader-source + 1 shader-source-missing + 2 csharp-source "
 	       "+ 1 略去标记）→ dll / shLib 产物按 kind 隐藏 → 缺源标记 / obj 排除 / 去重 / path 相对内容根 → "
-	       "off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT");
+	       "off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT → Vulkan + D3D12 两个 shLib 被"
+	       "共享相容写句柄持锁期间仍 7 条含 Shaders/Shared.slang 与只靠映射的 Shaders/Missing.slang、"
+	       "无 E_ASSET_ROOT（解锁后恢复）");
 }
 
 // ---- TestUnifiedContentModel（unified-content-resource-model 4.1，第 27 用例）----

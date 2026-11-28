@@ -1,0 +1,9 @@
+{
+  "id": "一致-003",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "claim": "新增 Scenario（spec.md 第 22-25 行）的 THEN 把「把读共享模式改回默认 `FileShare.Read` 时本场景 MUST 红」写进行为场景，但生效规范里定义 `TestCodeSourceDisplay` 红态的是另一条需求「代码型源显示必须有验收且回归零差异绑定不变」（第 56 行），它只列了 `SOURCE_DISPLAY=off` 与源根非法两种红态，没有持锁红态；本 change 只 MODIFIED 了 shader-library 那条需求（`openspec show --json` 的 deltas 只有 editor-code-source-display 一条 MODIFIED），没有同步 tester 需求。结果是：行为场景里混入测试变异指令，而测试契约那条需求仍然不知道要加持锁红态，实现者只读 tester 需求会漏掉 tasks 1.2 要求的红态。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:22-25（新 Scenario）与 openspec/specs/editor-code-source-display/spec.md:56（tester 需求，本 change 未改）",
+  "evidence": "新增 Scenario 逐字：「把读共享模式改回默认 `FileShare.Read` 时本场景 MUST 红」；生效 tester 需求逐字：「红态 `CASCADED_EDITOR_SOURCE_DISPLAY=off`→shLib 落默认仍显（同进程差分）、源根非法→显式错误」。`openspec show fix-editor-shlib-read-share --json` 的 deltas 只有 editor-code-source-display 1 条 MODIFIED。tasks.md:7 要求「把 1.1 的 FileShare.ReadWrite 临时改回 File.ReadAllBytes 时该段红」。",
+  "suggestion": "把红态变异指令从行为 Scenario 移到 tester 需求的红态清单（或至少在 tester 需求里补一句持锁红态），行为 Scenario 只保留可观察的 THEN（源映射仍产源条目、无 `E_ASSET_ROOT`）；若不想扩大 MODIFIED 面，至少在 design 里写明该红态由 TestCodeSourceDisplay 的持锁段覆盖。"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "一致-002",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "claim": "增量的 MODIFIED 需求（spec.md 第 5 行）逐字保留「kind=shader-source，path=相对工程根」，但当前实现与测试早已改成相对内容根：EditorService.cs:1474 注释写「源路径相对内容根（D6 单一基准）」，Main.cpp:11184 写「条目 path 一律相对内容根（删「源条目相对工程根」旧基准）」，测试期望是 `Shaders/Alpha.slang`。生效的 editor-asset-browser/spec.md:9 说「path 相对 CAResources」，同文件 :33 又说源种类「path=相对工程根」，本身已互相冲突。本 change 只加读共享模式 clause、没有顺手改基准（逐字比对：去掉新增句后与生效第 23 行完全相同，3 个 Scenario 也逐字相同），这点是对的；但工件没有声明这是既存冲突/不在本 change 范围，归档后新需求会继续把「相对工程根」固化成与测试相反的要求。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:5、:10；openspec/specs/editor-code-source-display/spec.md:23、:28、:56；openspec/specs/editor-asset-browser/spec.md:9、:33",
+  "evidence": "逐字比对命令：`$live[22].Replace(新增句,'') -eq $delta[4]` 输出 True；`$live[24..37] -eq $delta[6..19]` 输出 True（3 个 Scenario 全保留）。Scripting/Managed/Editor/EditorService.cs:1474-1476；Scripting/Managed/Editor/DisplayProviders/ShaderSourceDisplayProvider.cs:6、:16；Test/GPUBackendTester/Main.cpp:11184、:11519、:11767。",
+  "suggestion": "不要在本 change 改 path 基准；在 design D3 或 tasks 1.x 加一句「path 基准为既存冲突（相对工程根 vs 相对内容根），本 change 不处理，另开 change 修正 editor-code-source-display 第 23/28/56 行与 editor-asset-browser 第 33 行」，避免归档时把旧基准当成新确认。"
+}

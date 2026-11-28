@@ -1,0 +1,9 @@
+{
+  "id": "主张-存在-002",
+  "face": "真实存在性",
+  "severity": "misleading",
+  "claim": "proposal.md:5、design.md:11、spec.md:24 把冲突归因于渲染器 GetOrLoadResource<ShaderLibrary>「一直持有」的 shLib 句柄；该符号确实存在（RenderBackend_Vulkan.cpp 789/809/825/838/906 共 5 处），但它的加载路径是 pIOManager->Batch(...) → TResource::Deserialize → SubmitAndWait，文件句柄是 SubmitAndWait 里的局部 std::ifstream，读完即析构，不跨调用保留。真正长期持有写句柄的是 SerializeAll 的 WriteBatch → IOManager 的 m_OStreamCache（OStreamContext::m_Stream 常驻，析构才 close）。测试里的写句柄实际模拟的是 IOManager 写缓存，不是渲染器。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/proposal.md:5；openspec/changes/fix-editor-shlib-read-share/design.md:11；openspec/changes/fix-editor-shlib-read-share/specs/editor-code-source-display/spec.md:24",
+  "evidence": "openspec/changes/fix-editor-shlib-read-share/evidence/对抗验证/证据-存在-002.md",
+  "suggestion": "把持锁者改成「IOManager 的写批缓存（m_OStreamCache 的 std::ofstream 常驻写句柄）」或「同仓库既有的原生写批持文件」；若要保留「渲染器持有」，必须补证据证明 GetOrLoadResource 跨调用保留句柄（现有代码不支持）。修法与测试里的写句柄不变。"
+}

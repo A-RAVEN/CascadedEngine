@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-002",
+  "face": "无中生有",
+  "severity": "misleading",
+  "claim": "design.md:16（D3）与 tasks.md:6 说「EditorService.cs:1994 读 .cs 源文件」是无中生有：1994 的 `body = File.ReadAllBytes(candidate);` 位于 `ServeStatic`（EditorService.cs:1906）内，读的是编辑器网页静态根 `ResolveEditorWebRoot()` 下的 index.html / assets.html / spike.html 等前端静态页（:1918、:1942、:1959 三处存在性判据都是这几个文件），与 .cs 源文件无关；C# 源文件的读取在 EditorService.cs:1193 的 `TryCollectCSharpSourceFiles`。结论「1994 不动」仍站得住（静态页不会被写批持有），但依据是错的：按字面读者会以为 1994 是另一条 .cs 读路径，从而误判「本 change 只改了唯一一处读源文件」。",
+  "artifact": "openspec/changes/fix-editor-shlib-read-share/design.md:16、tasks.md:6",
+  "anchor": "design.md:16「`EditorService.cs:1994` 读 .cs 源文件的 `File.ReadAllBytes` 不动（.cs 不被渲染器持有，无此冲突）」；tasks.md:6「只改这一处，1994 读 .cs 不动」",
+  "evidence": "证据-溯源-002.md：EditorService.cs:1906 `private static void ServeStatic(...)`、:1908 `ResolveEditorWebRoot()`、:1918/1942/1959 三个静态页判据、:1994 原文；:1193 `TryCollectCSharpSourceFiles` 原文；git grep 行号输出。",
+  "suggested_fix": "把 design.md:16 与 tasks.md:6 的 1994 描述改成「读编辑器网页静态根下的前端静态文件（ServeStatic）」，并把「.cs 不被渲染器持有」的论证改成「静态页不在资源根、不参与 SerializeAll 落盘，故无写句柄冲突」。"
+}

@@ -1456,7 +1456,33 @@ namespace Scripting.Managed.Editor
             byte[] bytes;
             try
             {
-                bytes = File.ReadAllBytes(shaderLibraryFullPath);
+                // 原生侧 IOManager 的写批流缓存对着色器库保持着文件打开（写批提交后不关流、进程寿命常驻），
+                // 所以这里照 `AssetDatabase.ReadAllBytes` 的既有写法显式用 FileShare.ReadWrite 读 ——
+                // 默认 `File.ReadAllBytes` 的共享模式（FileShare.Read）会与已有的写句柄冲突，报「文件被
+                // 另一个进程使用」并把整条 list-assets 打成 E_ASSET_ROOT（真实工程开编辑器时的现场）。
+                // 保证边界：只解共享位、不是快照 —— 持有者共享相容、已 flush 且不再写时读到完整字节；
+                // 独占持有者仍在打开时抛 IOException → 下面显式报错，不静默跳过被锁的库。
+                using var stream = new FileStream(shaderLibraryFullPath, FileMode.Open, FileAccess.Read,
+                                                  FileShare.ReadWrite);
+                if (stream.Length > int.MaxValue)
+                {
+                    throw new IOException("文件过大：" + stream.Length + " 字节（着色器库不可能是这个量级）");
+                }
+                bytes = new byte[(int)stream.Length];
+                int read = 0;
+                while (read < bytes.Length)
+                {
+                    int count = stream.Read(bytes, read, bytes.Length - read);
+                    if (count == 0)
+                    {
+                        break;
+                    }
+                    read += count;
+                }
+                if (read != bytes.Length)
+                {
+                    throw new IOException("读取不完整：期望 " + bytes.Length + " 字节，实际 " + read + " 字节");
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
                                        ex is NotSupportedException || ex is ArgumentException)

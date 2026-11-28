@@ -1,0 +1,65 @@
+1.2 红态②：吞异常跳过被锁库 → ④ 红（丢 shader-source-missing，7 条变 6 条）
+记录日期：2026-11-28　变异构造与运行：主循环（实现子 agent 不跑构建/测试、不对产品代码做临时变异）
+读数核对方式：实现子 agent 逐行读了 %TEMP%\shlib-lock-red2b.txt、report JSON 与首轮 %TEMP%\shlib-lock-red2.txt
+后摘录。
+
+================================================================================
+一、变异构造（临时，跑完已恢复）
+================================================================================
+即「面对共享冲突改为静默跳过被锁库」的错误修法：
+  try 块：                bytes = File.ReadAllBytes(shaderLibraryFullPath);
+  catch 改为：            catch (IOException)
+                          {
+                              return true;
+                          }
+（吞掉 IOException、清空该库的源列表后当成功返回，不报 E_ASSET_ROOT。）
+
+================================================================================
+二、命令
+================================================================================
+cwd = E:\Projects\CascadedEngine
+$ python build.py --config Debug            # 成功
+cwd = out\build\x64-debug\bin
+$ .\GPUBackendTester.exe --backend vulkan --test TestCodeSourceDisplay `
+      --report $env:TEMP\code_source_display_lock_red2b.json *> $env:TEMP\shlib-lock-red2b.txt
+
+================================================================================
+三、读数（锁两个 shLib 版本）
+================================================================================
+report（%TEMP%\code_source_display_lock_red2b.json，逐字）：
+[
+  {"name":"TestCodeSourceDisplay","status":"fail","duration_ms":1665,"exit_code":1,"error":"持锁期间条目数 6 ≠ 写死值 7（跳过被锁库会少条目）：{"type":"result","requestId":506,"ok":true,"value":{"assets":[{"path":"Game/GameEntry.cs","kind":"csharp-source"},{"path":"Game/Tool.cs","kind":"csharp-source"},{"path":"Shaders/Alpha.slang","kind":"shader-source"},{"path":"Shaders/Beta.slang","kind":"shader-source"},{"path":"Shaders/Shared.slang","kind":"shader-source"},{"path":"out/build/x64-debug/codegen/bindings","kind":"source-omitted"}]}}"}
+]
+status=fail，exit_code=1，errorCode = E_CODESRC_LOCK。
+
+日志原文（%TEMP%\shlib-lock-red2b.txt，一行）：
+[TestCodeSourceDisplay 失败] 持锁期间条目数 6 ≠ 写死值 7（跳过被锁库会少条目）：{"type":"result","requestId":506,"ok":true,"value":{"assets":[{"path":"Game/GameEntry.cs","kind":"csharp-source"},{"path":"Game/Tool.cs","kind":"csharp-source"},{"path":"Shaders/Alpha.slang","kind":"shader-source"},{"path":"Shaders/Beta.slang","kind":"shader-source"},{"path":"Shaders/Shared.slang","kind":"shader-source"},{"path":"out/build/x64-debug/codegen/bindings","kind":"source-omitted"}]}}
+
+实得 6 条里没有 Shaders/Missing.slang：
+  · Alpha / Beta / Shared 的 shader-source 由**内容根按扩展名直产**（不走 shLib 字节），
+  · 2 条 csharp-source 与 1 条 source-omitted 也不走 shLib，
+  · 唯一只能来自 shLib 映射的 Shaders/Missing.slang（内容根里没有这个文件）随着两个库都被跳过而丢失。
+→ 断言「条目数=7」红；即使条数恰好凑够，shader-source-missing 的 kind 分布与 Missing 条目存在性也会红。
+
+================================================================================
+四、历史注记：首轮只锁 D3D12 → 红②假绿，已按实测修掉
+================================================================================
+首轮 ④ 段只锁 D3D12（日志原文，%TEMP%\shlib-lock-green.txt）：
+[代码源显示 测试 ④] D3D12 shLib 被 Win32 写访问 + 共享读句柄持锁期间：源映射仍读出源路径，7 条源条目齐全（含 Shaders/Shared.slang），无 E_ASSET_ROOT
+
+同样的红②变异（File.ReadAllBytes + catch(IOException){return true;}）在那一版上得到
+report status=pass、exit_code=0（%TEMP%\code_source_display_lock_red2.json）、日志末行
+「TestCodeSourceDisplay 通过：…」——**假绿**。根因：只锁 D3D12 时，吞错跳过它并不会丢条目：
+  · Vulkan shLib 未被锁、照旧映射出 Missing（shader-source-missing）；
+  · Shaders/Shared.slang 由内容根枚举按扩展名直产（.slang 扩展名映射，不依赖 shLib 字节）；
+  · Alpha / Beta 同样由内容根直产 → 7 条与 Shared 都还在，旧断言全部通过。
+
+改法（判据加严，未放松任何一条）：
+  1) ④ 段改为**同时持锁 Vulkan 与 D3D12 两个 shLib**（各一个 CreateFileW 句柄），夹具自证对两个库都做；
+  2) 断言新增「只靠 shLib 映射产出的 Shaders/Missing.slang 仍在且 kind=shader-source-missing」。
+改后同一变异 status=fail、exit_code=1（本文件第三节）；绿态与红①不受影响（见
+evidence/1.2-持锁绿态与恢复.txt、evidence/1.2-红态①-改回File.ReadAllBytes.txt）。
+工件同步：tasks 1.2 改「持锁两个 shLib（Vulkan + D3D12 各一个句柄）+ 断言 Missing 仍在」，
+design D2 写明假绿根因与两库都锁的理由，spec 场景改「持锁两个 shLib（Vulkan + D3D12）」并加
+shader-source-missing MUST 仍在、条目数 6 的实现 MUST 不符合；tasks 修订记录第 9 条留改前改后对照。
+恢复：跑完把备份拷回（哈希见 evidence/1.2-持锁绿态与恢复.txt 第四节）。
