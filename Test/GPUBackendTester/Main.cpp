@@ -13494,6 +13494,7 @@ namespace
 				"CASCADED_IMGUI_DOCKING_ZERO_SIZE", "CASCADED_IMGUI_DOCKING_PROBE",
 				"CASCADED_IMGUI_DOCKING_PROBE_MODE", "CASCADED_IMGUI_DOCKING_PROBE_RENDER_NOW",
 				"CASCADED_IMGUI_DOCKING_RED", "CASCADED_IMGUI_TWO_SCENES",
+				"CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT", "CASCADED_IMGUI_DOCKING_FLOAT_INSIDE",
 				"CASCADED_IMGUI_SCENE_SPIKE", "CASCADED_IMGUI_SCENE_SPIKE_PHASE",
 				"CASCADED_IMGUI_SCENE_SPIKE_RENDER_NOW" })
 			{
@@ -13531,6 +13532,33 @@ namespace
 			return kExpectedSceneColors[frame - 1];
 		}
 		return ExpectedSceneColor(frame);
+	}
+
+	// 多原生窗口测试的浮窗颜色（与 C# DockingSceneColor.ForFrameViewFloat 同一公式）：绿系为主
+	// （红 ≤49、绿 ≥180、蓝 ≤69），与单场景色、5.2 的 A/B 两窗颜色在任意帧都互异 ——
+	// 次级 OS 窗口的捕获像素因此能证明"浮窗显示的是它自己的纹理"，不是主窗场景色的回声。
+	DockingRGB ExpectedFloatSceneColor(int frame)
+	{
+		int const n = frame < 1 ? 1 : frame;
+		return { static_cast<uint8_t>(10 + (n * 19) % 40), static_cast<uint8_t>(180 + (n * 13) % 60),
+		         static_cast<uint8_t>(20 + (n * 31) % 50) };
+	}
+
+	// 前十六帧写死一份（独立抄公式结果，不从 C# 读数里取，防止两侧公式一起错）。
+	DockingRGB const kExpectedFloatSceneColors[] = {
+		{ 29, 193, 51 }, { 48, 206, 32 }, { 27, 219, 63 }, { 46, 232, 44 }, { 25, 185, 25 },
+		{ 44, 198, 56 }, { 23, 211, 37 }, { 42, 224, 68 }, { 21, 237, 49 }, { 40, 190, 30 },
+		{ 19, 203, 61 }, { 38, 216, 42 }, { 17, 229, 23 }, { 36, 182, 54 }, { 15, 195, 35 },
+		{ 34, 208, 66 },
+	};
+
+	DockingRGB HardcodedFloatSceneColor(int frame)
+	{
+		if (frame >= 1 && frame <= static_cast<int>(std::size(kExpectedFloatSceneColors)))
+		{
+			return kExpectedFloatSceneColors[frame - 1];
+		}
+		return ExpectedFloatSceneColor(frame);
 	}
 
 	struct DockingTraceEntry
@@ -15154,6 +15182,503 @@ void TestImGuiDockingSceneView(TestContext& ctx)
 	       "未渲/后渲/无 dockspace 三红态读数互异且异于绿态；双 SceneView 各自独立 RT 与当帧色、同屏左右分栏");
 }
 
+// ---- 多原生窗口（ImGui 多视口 / platform viewport）：独立进程用例 ----
+// 机制（整条都在门控帧路径 `UpdateDockingFrame` 里）：
+//   NewFrame → dockspace → OnFrame（C# 画 docked `SceneView` + `SceneView Float`）→ Render →
+//   UpdatePlatformWindows。浮窗标题不在 DockBuilderDockWindow 名单里，保持浮动；C++ 侧测试门控
+//   （`CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT`）在它的 Begin 之前 `SetNextWindowPos` 到主视口矩形
+//   右边界之外 → ImGui 的 `WindowSelectViewport` 判定窗口 Rect 不被主视口 `GetMainRect()` 包含 →
+//   `AddUpdateViewport` 建独立平台视口 → `UpdatePlatformWindows` 调 `Platform_CreateWindow`
+//   （本模块的 ImGui_Impl_CreateWindow → IWindowSystem::NewWindow）开次级 OS 窗口。
+// 本用例只按 `--test TestImGuiMultiViewport --headless N` 单跑（IMGUIContext 上下文只初始化一次）。
+//
+// 绿态判据：平台视口数 >= 2、绘制窗数 >= 2、OS 窗口数 = 基线 + 1、次级窗口标题 = "SceneView Float"、
+// 浮窗矩形整体在主视口右边界之外、主视口捕获中心 = docked SceneView 当帧写死色、次级视口捕获中心 =
+// 浮窗纹理当帧写死色（两者互异）、两窗 RT 句柄互异、dockspace 中央节点矩形与浮窗出现前一致。
+// 红态判据：把浮窗放回主视口内（`..._INSIDE=1`）→ 合并回主视口，平台视口数/绘制窗数回到 1、
+// 次级 OS 窗口被销毁（OS 窗口数回到基线）；再放回外面 → 又回到 2。多窗口读数不是恒真。
+void TestImGuiMultiViewport(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+	DockingEnvGuard envGuard;
+	std::filesystem::path const readings =
+		std::filesystem::temp_directory_path() / "cascaded_multiviewport_readings.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+	}
+	// 与 DockingFrameProbe.SceneViewFloatWindow / IMGUIContext.cpp 的 kSceneViewFloatWindow 逐字相同。
+	char const* const kFloatSceneWindow = "SceneView Float";
+	DockingProbeSetup setup = PrepareDockingProbe(ctx, readings, "scene");
+	ctx.pIMGUIContext->SetFrameCallback(setup.ui);
+
+	// 每个平台视口的读数：ImGui 坐标 / OS 窗口坐标与尺寸 / 后台缓冲（捕获 RT 的真实尺寸）与窗口标题。
+	auto logViewports = [&](char const* stage) {
+		ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
+		CA_LOG("TestImGuiMultiViewport[{}]：平台视口 {} 个、绘制窗 {} 个、OS 窗口 {} 个", stage,
+		       platformIO.Viewports.Size, ctx.pIMGUIContext->GetWindowHandles().size(),
+		       ctx.pWindowSystem->GetWindowCount());
+		for (int i = 0; i < platformIO.Viewports.Size; ++i)
+		{
+			ImGuiViewport* viewport = platformIO.Viewports[i];
+			auto* pUserData = static_cast<imgui_display::IMGUIViewportContext*>(viewport->PlatformUserData);
+			int windowPosX = 0, windowPosY = 0, windowSizeX = 0, windowSizeY = 0;
+			std::string title = "(没有平台窗口句柄)";
+			uint32_t backbufferWidth = 0, backbufferHeight = 0;
+			if (pUserData != nullptr && pUserData->pWindowHandle)
+			{
+				pUserData->pWindowHandle->GetWindowPos(windowPosX, windowPosY);
+				pUserData->pWindowHandle->GetWindowSize(windowSizeX, windowSizeY);
+				title = std::string(pUserData->pWindowHandle->GetWindowName());
+			}
+			if (pUserData != nullptr && pUserData->pWindowSurface)
+			{
+				GPUTextureDescriptor const& descriptor = pUserData->pWindowSurface->GetBackbufferDescriptor();
+				backbufferWidth = descriptor.width;
+				backbufferHeight = descriptor.height;
+			}
+			CA_LOG("TestImGuiMultiViewport[{}] 视口[{}]：main={} 标题=\"{}\" imguipos=({:.0f},{:.0f}) "
+			       "imguisize=({:.0f}x{:.0f}) windowpos=({},{}) windowsize=({}x{}) backbuffer={}x{}",
+			       stage, i, (viewport->Flags & ImGuiViewportFlags_CanHostOtherWindows) ? 1 : 0, title.c_str(),
+			       viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y, windowPosX, windowPosY,
+			       windowSizeX, windowSizeY, backbufferWidth, backbufferHeight);
+		}
+	};
+
+	// 交互模式（任务 4）：主窗与次级 OS 窗口都持续渲染，供 PrintWindow 分别抓两个窗口（标题见日志）。
+	if (ctx.headlessFrames == 0)
+	{
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "floating-scene-windows");
+		SetEnvA("CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT", kFloatSceneWindow);
+		CA_LOG("TestImGuiMultiViewport：交互模式（未带 --headless）—— 主窗「{}」与次级 OS 窗口「{}」持续渲染，"
+		       "关主窗即退出（次级窗口标题就是 ImGui 窗口名，可作 PrintWindow 的定位键）",
+		       std::string(setup.window->GetWindowName()).c_str(), kFloatSceneWindow);
+		int loggedFrames = 0;
+		while (!setup.window->WindowShouldClose())
+		{
+			RunGatedDockingFrame(ctx);
+			if (loggedFrames < 2)
+			{
+				logViewports(loggedFrames == 0 ? "交互首帧" : "交互第二帧");
+				++loggedFrames;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(16));
+		}
+		ctx.pGPUBackend->WaitIdle();
+		return;
+	}
+
+	// ---- 阶段一：浮窗出现前的 docking 布局基线（mode=scene：只有 docked SceneView）----
+	for (int frame = 0; frame < 3; ++frame)
+	{
+		RunGatedDockingFrame(ctx);
+	}
+	cacore::Rect<float> dockNodeBefore{};
+	if (!ctx.pIMGUIContext->GetDockNodeRect(&dockNodeBefore))
+	{
+		fail("E_MULTIVIEW_LAYOUT", "浮窗出现前没有 dockspace 中央节点（门控帧路径没建布局？）");
+	}
+	if (!ctx.pIMGUIContext->IsWindowDocked("SceneView"))
+	{
+		fail("E_MULTIVIEW_DOCK", "浮窗出现前 SceneView 没有 dock 进中央节点");
+	}
+	int const baseWindowCount = ctx.pWindowSystem->GetWindowCount();
+	CA_LOG("TestImGuiMultiViewport 基线：OS 窗口 {} 个、中央节点 ({:.0f},{:.0f} {:.0f}x{:.0f})、SceneView docked=1",
+	       baseWindowCount, dockNodeBefore.x, dockNodeBefore.y, dockNodeBefore.width, dockNodeBefore.height);
+
+	// ---- 阶段二：画浮动 SceneView（主视口右边界之外）----
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "floating-scene");
+	SetEnvA("CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT", kFloatSceneWindow);
+	for (int frame = 0; frame < 4; ++frame)
+	{
+		RunGatedDockingFrame(ctx);
+	}
+	ImGuiPlatformIO& platformIO = ImGui::GetPlatformIO();
+	ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+	int const viewportCount = platformIO.Viewports.Size;
+	size_t const drawnWindowCount = ctx.pIMGUIContext->GetWindowHandles().size();
+	int const osWindowCount = ctx.pWindowSystem->GetWindowCount();
+	logViewports("绿态（浮窗在主视口外）");
+	ctx.pIMGUIContext->LogViewports();  // 任务要求：每个视口的几何读数落 stderr
+	if (viewportCount < 2)
+	{
+		fail("E_MULTIVIEW_VIEWPORTS", "平台视口数 " + std::to_string(viewportCount) +
+		                                  "，期望 >= 2（浮窗没有拿到自己的平台视口：位置没生效 / 被合并回主视口？）");
+	}
+	if (drawnWindowCount < 2)
+	{
+		fail("E_MULTIVIEW_DRAWN", "绘制窗（GetWindowHandles）数 " + std::to_string(drawnWindowCount) +
+		                              "，期望 >= 2（次级视口没有被 PrepareDrawData/Draw 覆盖）");
+	}
+	if (osWindowCount != baseWindowCount + 1)
+	{
+		fail("E_MULTIVIEW_OSWINDOW", "OS 窗口数 " + std::to_string(osWindowCount) + "，期望基线 " +
+		                                 std::to_string(baseWindowCount) + " + 1（没有真的开次级 OS 窗口）");
+	}
+	if ((platformIO.Viewports[0]->Flags & ImGuiViewportFlags_CanHostOtherWindows) == 0)
+	{
+		fail("E_MULTIVIEW_MAIN", "Viewports[0] 不是主视口（没有 CanHostOtherWindows）");
+	}
+	// 次级视口按平台窗口标题定位（不赌下标）：标题来自 ImGui 的 Platform_SetWindowTitle →
+	// IWindow::SetWindowName，正好顺带核对 PrintWindow 用的那个标题。
+	ImGuiViewport* floatViewport = nullptr;
+	for (int i = 1; i < platformIO.Viewports.Size; ++i)
+	{
+		ImGuiViewport* const candidate = platformIO.Viewports[i];
+		auto* pUserData = static_cast<imgui_display::IMGUIViewportContext*>(candidate->PlatformUserData);
+		if (pUserData == nullptr || !pUserData->pWindowHandle)
+		{
+			continue;
+		}
+		if (std::string(pUserData->pWindowHandle->GetWindowName()) == kFloatSceneWindow)
+		{
+			floatViewport = candidate;
+			break;
+		}
+	}
+	if (floatViewport == nullptr)
+	{
+		fail("E_MULTIVIEW_TITLE", "没有找到标题为 \"" + std::string(kFloatSceneWindow) +
+		                              "\" 的次级平台视口（平台窗口没建 / 标题没设？）");
+	}
+	if (floatViewport->Flags & ImGuiViewportFlags_CanHostOtherWindows)
+	{
+		fail("E_MULTIVIEW_MAIN", "标题为浮窗的那个视口带着 CanHostOtherWindows（不是次级视口）");
+	}
+	auto* floatUserData = static_cast<imgui_display::IMGUIViewportContext*>(floatViewport->PlatformUserData);
+	if (floatUserData == nullptr || !floatUserData->pWindowHandle || !floatUserData->pWindowSurface)
+	{
+		fail("E_MULTIVIEW_OSWINDOW", "次级视口没有平台窗口（PlatformUserData / pWindowHandle / pWindowSurface 有空）");
+	}
+	std::string const floatWindowTitle(floatUserData->pWindowHandle->GetWindowName());
+	if (floatWindowTitle != kFloatSceneWindow)
+	{
+		fail("E_MULTIVIEW_TITLE", "次级 OS 窗口标题是 \"" + floatWindowTitle + "\"，期望 \"" +
+		                              std::string(kFloatSceneWindow) + "\"（PrintWindow 按标题定位）");
+	}
+	cacore::Rect<float> floatWindowRect{};
+	if (!ctx.pIMGUIContext->GetWindowRect(kFloatSceneWindow, &floatWindowRect))
+	{
+		fail("E_MULTIVIEW_RECT", "读不到浮窗矩形（C# 没画 \"" + std::string(kFloatSceneWindow) + "\"？）");
+	}
+	if (floatWindowRect.x < mainViewport->Pos.x + mainViewport->Size.x)
+	{
+		fail("E_MULTIVIEW_RECT", "浮窗没有被放到主视口右边界之外：浮窗 x=" +
+		                             std::to_string(floatWindowRect.x) + "、主视口右边界=" +
+		                             std::to_string(mainViewport->Pos.x + mainViewport->Size.x));
+	}
+	if (ctx.pIMGUIContext->IsWindowDocked(kFloatSceneWindow))
+	{
+		fail("E_MULTIVIEW_DOCK", "浮窗被 dock 进了节点（它不在 DockBuilderDockWindow 名单里，应保持浮动）");
+	}
+	if (std::abs(floatViewport->Pos.x - floatWindowRect.x) > 2.0f ||
+	    std::abs(floatViewport->Pos.y - floatWindowRect.y) > 2.0f)
+	{
+		fail("E_MULTIVIEW_GEOMETRY", "次级视口坐标与 OS 窗口坐标不一致：imguipos=(" +
+		                                 std::to_string(floatViewport->Pos.x) + "," +
+		                                 std::to_string(floatViewport->Pos.y) + ")、windowpos=(" +
+		                                 std::to_string(floatWindowRect.x) + "," +
+		                                 std::to_string(floatWindowRect.y) + ")");
+	}
+	GPUTextureDescriptor const floatBackbuffer = floatUserData->pWindowSurface->GetBackbufferDescriptor();
+	if (std::abs(static_cast<float>(floatBackbuffer.width) - floatViewport->Size.x) > 2.0f ||
+	    std::abs(static_cast<float>(floatBackbuffer.height) - floatViewport->Size.y) > 2.0f)
+	{
+		fail("E_MULTIVIEW_GEOMETRY", "次级视口后台缓冲尺寸 " + std::to_string(floatBackbuffer.width) + "x" +
+		                                 std::to_string(floatBackbuffer.height) + " 与视口尺寸 " +
+		                                 std::to_string(floatViewport->Size.x) + "x" +
+		                                 std::to_string(floatViewport->Size.y) + " 不一致");
+	}
+	CA_LOG("TestImGuiMultiViewport 绿态几何：次级 OS 窗口 \"{}\" {}x{} @ ({},{})、后台缓冲 {}x{}",
+	       floatWindowTitle.c_str(), static_cast<int>(floatViewport->Size.x),
+	       static_cast<int>(floatViewport->Size.y), static_cast<int>(floatViewport->Pos.x),
+	       static_cast<int>(floatViewport->Pos.y), floatBackbuffer.width, floatBackbuffer.height);
+
+	// ---- 按视口 1:1 捕获：每个绘制视口一张与它后台缓冲同尺寸的可读回 RT，再逐张读回 ----
+	struct ViewportCapture
+	{
+		int viewportCount = 0;
+		std::vector<std::pair<uint32_t, uint32_t>> dimensions;
+		std::vector<std::vector<uint8_t>> pixels;
+	};
+	auto runCapturedFrame = [&](ViewportCapture* out) {
+		ctx.pWindowSystem->UpdateSystem();
+		ctx.pIMGUIContext->UpdateIMGUI();
+		out->viewportCount = ImGui::GetPlatformIO().Viewports.Size;
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		auto const& surfaces = ctx.pIMGUIContext->GetWindowHandles();
+		castl::vector<ImageHandle> captureTargets;
+		out->dimensions.clear();
+		for (auto const& surface : surfaces)
+		{
+			GPUTextureDescriptor const& descriptor = surface->GetBackbufferDescriptor();
+			out->dimensions.push_back(std::make_pair(descriptor.width, descriptor.height));
+			captureTargets.push_back(CreateCaptureRT(ctx, descriptor.width, descriptor.height));
+		}
+		ctx.pIMGUIContext->Draw(graph.get(), captureTargets);
+		for (auto const& surface : surfaces)
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		out->pixels.clear();
+		for (size_t index = 0; index < captureTargets.size(); ++index)
+		{
+			bool ok = false;
+			out->pixels.push_back(ReadbackRGBA(ctx, captureTargets[index], out->dimensions[index].first,
+			                                   out->dimensions[index].second, &ok));
+			if (!ok)
+			{
+				fail("E_MULTIVIEW_READBACK", "第 " + std::to_string(index) + " 个绘制视口的捕获读回失败");
+			}
+			// 同一份像素落一张 PNG：次级视口那张就是"独立 OS 窗口里场景渲染正确"的直观证据
+			// （test_output/TestImGuiMultiViewport_viewport<序号>_<后端>.png），不用只信数字。
+			char pngPath[160] = {};
+			std::snprintf(pngPath, sizeof(pngPath), "test_output/TestImGuiMultiViewport_viewport%zu_%s.png", index,
+			              ctx.backendName.c_str());
+			if (stbi_write_png(pngPath, static_cast<int>(out->dimensions[index].first),
+			                   static_cast<int>(out->dimensions[index].second), 4, out->pixels[index].data(),
+			                   static_cast<int>(out->dimensions[index].first) * 4) != 0)
+			{
+				++ctx.captureWrites;
+				CA_LOG("TestImGuiMultiViewport 捕获图[{}]：{}（{}x{}）", index, pngPath,
+				       out->dimensions[index].first, out->dimensions[index].second);
+			}
+		}
+	};
+	ViewportCapture capture;
+	runCapturedFrame(&capture);
+	if (capture.viewportCount < 2 || capture.dimensions.size() != 2 || capture.pixels.size() != 2)
+	{
+		fail("E_MULTIVIEW_CAPTURE", "捕获帧的视口/捕获张数不对：平台视口 " +
+		                                std::to_string(capture.viewportCount) + "、捕获 " +
+		                                std::to_string(capture.dimensions.size()) + " 张（期望 2 / 2）");
+	}
+	if (capture.dimensions[0].first != static_cast<uint32_t>(setup.width) ||
+	    capture.dimensions[0].second != static_cast<uint32_t>(setup.height))
+	{
+		fail("E_MULTIVIEW_CAPTURE", "主视口捕获尺寸 " + std::to_string(capture.dimensions[0].first) + "x" +
+		                                std::to_string(capture.dimensions[0].second) + "，期望主窗 " +
+		                                std::to_string(setup.width) + "x" + std::to_string(setup.height));
+	}
+	if (capture.dimensions[1].first != floatBackbuffer.width || capture.dimensions[1].second != floatBackbuffer.height)
+	{
+		fail("E_MULTIVIEW_CAPTURE", "次级视口捕获尺寸 " + std::to_string(capture.dimensions[1].first) + "x" +
+		                                std::to_string(capture.dimensions[1].second) + "，期望后台缓冲 " +
+		                                std::to_string(floatBackbuffer.width) + "x" +
+		                                std::to_string(floatBackbuffer.height));
+	}
+
+	// 本帧读数（C# 每帧追加；取最后一次 = 捕获帧的读数）。
+	auto readInt = [&readings](char const* key) -> long long {
+		return std::strtoll(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+	};
+	auto readU64 = [&readings](char const* key) -> uint64_t {
+		return std::strtoull(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+	};
+	int const sceneFrame = static_cast<int>(readInt("rendered_frame"));
+	int const floatFrame = static_cast<int>(readInt("float_rendered_frame"));
+	if (sceneFrame <= 0 || floatFrame != sceneFrame)
+	{
+		fail("E_MULTIVIEW_FRAME", "两侧当帧帧号不一致：docked 场景帧 " + std::to_string(sceneFrame) +
+		                              "、浮窗场景帧 " + std::to_string(floatFrame));
+	}
+	if (readInt("scene_passes") != 1 || readInt("float_scene_passes") != 1)
+	{
+		fail("E_MULTIVIEW_FRAME", "场景 pass 数不是 1/1：" + std::to_string(readInt("scene_passes")) + " / " +
+		                              std::to_string(readInt("float_scene_passes")));
+	}
+	if (readInt("float_scene_index") != 7)
+	{
+		fail("E_MULTIVIEW_FRAME", "浮窗 scene index 是 " + std::to_string(readInt("float_scene_index")) + "，期望 7");
+	}
+	// 内容区矩形：C# 自报（float_rect / rect）与 C++ 独立 oracle（按 scene id 存的）逐字段一致。
+	cacore::Rect<float> sceneContent{};
+	if (!ctx.pIMGUIContext->GetSceneViewContentRect(0, &sceneContent))
+	{
+		fail("E_MULTIVIEW_RECT", "C++ 侧没有 scene id 0 的内容区矩形（docked SceneView 没被调？）");
+	}
+	cacore::Rect<float> floatContent{};
+	if (!ctx.pIMGUIContext->GetSceneViewContentRect(7, &floatContent))
+	{
+		fail("E_MULTIVIEW_RECT", "C++ 侧没有 scene id 7 的内容区矩形（浮窗 SceneView 没被调？）");
+	}
+	auto checkReportedRect = [&fail, &readings](char const* name, char const* key, cacore::Rect<float> const& oracle) {
+		std::array<float, 4> reported{ 0.0f, 0.0f, 0.0f, 0.0f };
+		if (!ReadReportedRect(readings, key, &reported))
+		{
+			fail("E_MULTIVIEW_RECT", std::string("读数文件里没有 ") + key);
+		}
+		if (std::abs(reported[0] - oracle.x) > 1.0f || std::abs(reported[1] - oracle.y) > 1.0f ||
+		    std::abs(reported[2] - oracle.width) > 1.0f || std::abs(reported[3] - oracle.height) > 1.0f)
+		{
+			fail("E_MULTIVIEW_RECT", std::string(name) + " 的 C# 自报矩形 (" + std::to_string(reported[0]) + "," +
+			                             std::to_string(reported[1]) + " " + std::to_string(reported[2]) + "x" +
+			                             std::to_string(reported[3]) + ") 与 C++ 独立 oracle (" +
+			                             std::to_string(oracle.x) + "," + std::to_string(oracle.y) + " " +
+			                             std::to_string(oracle.width) + "x" + std::to_string(oracle.height) +
+			                             ") 不一致");
+		}
+	};
+	checkReportedRect("docked SceneView", "rect", sceneContent);
+	checkReportedRect("浮动 SceneView", "float_rect", floatContent);
+	if (sceneContent.width <= 0.0f || floatContent.width <= 0.0f)
+	{
+		fail("E_MULTIVIEW_RECT", "内容区宽高不是正数：docked " + std::to_string(sceneContent.width) + "、浮窗 " +
+		                             std::to_string(floatContent.width));
+	}
+	// 两张外部纹理必须是各自独立的对象（浮窗自己的 GPUTexture）。
+	uint64_t const sceneTextureHandle = readU64("rt_handle");
+	uint64_t const floatTextureHandle = readU64("float_rt_handle");
+	if (sceneTextureHandle == 0 || floatTextureHandle == 0 || sceneTextureHandle == floatTextureHandle)
+	{
+		fail("E_MULTIVIEW_RT", "两窗的外部纹理句柄不对（docked " + std::to_string(sceneTextureHandle) +
+		                           "、浮窗 " + std::to_string(floatTextureHandle) + "）—— 浮窗没有自己的纹理");
+	}
+	// 主视口捕获：docked SceneView 内容区中心 = 当帧写死色。
+	DockingRGB const expectedScene = HardcodedSceneColor(sceneFrame);
+	std::array<uint8_t, 4> const mainCenter = SampleRectCenterRGBA(
+		capture.pixels[0], capture.dimensions[0].first, capture.dimensions[0].second, sceneContent);
+	if (!SameRGBA(mainCenter, expectedScene, 255))
+	{
+		fail("E_MULTIVIEW_MAIN_PIXEL", "主视口捕获的 docked SceneView 中心 " + DescribeRGBA(mainCenter) +
+		                                   "，期望第 " + std::to_string(sceneFrame) + " 帧场景色 (" +
+		                                   std::to_string(expectedScene.r) + "," +
+		                                   std::to_string(expectedScene.g) + "," +
+		                                   std::to_string(expectedScene.b) + ",255)");
+	}
+	// 次级视口捕获：浮窗内容区中心 = 它自己纹理的当帧写死色。
+	// 内容区矩形是"相对主视口 Pos"的（DrawExternalTextureInCurrentWindow 的既有口径），先换回绝对
+	// 桌面坐标，再减次级视口 Pos 得到该视口后台缓冲里的局部像素坐标。
+	float const absoluteCenterX = mainViewport->Pos.x + floatContent.x + floatContent.width * 0.5f;
+	float const absoluteCenterY = mainViewport->Pos.y + floatContent.y + floatContent.height * 0.5f;
+	float const localCenterX = absoluteCenterX - floatViewport->Pos.x;
+	float const localCenterY = absoluteCenterY - floatViewport->Pos.y;
+	DockingRGB const expectedFloat = HardcodedFloatSceneColor(floatFrame);
+	std::array<uint8_t, 4> const floatCenter =
+		PixelAtRGBA(capture.pixels[1], capture.dimensions[1].first, capture.dimensions[1].second, localCenterX,
+		            localCenterY);
+	if (!SameRGBA(floatCenter, expectedFloat, 255))
+	{
+		fail("E_MULTIVIEW_FLOAT_PIXEL", "次级视口捕获的浮窗中心 " + DescribeRGBA(floatCenter) + "，期望第 " +
+		                                    std::to_string(floatFrame) + " 帧浮窗色 (" +
+		                                    std::to_string(expectedFloat.r) + "," +
+		                                    std::to_string(expectedFloat.g) + "," +
+		                                    std::to_string(expectedFloat.b) + ",255)；局部坐标 (" +
+		                                    std::to_string(localCenterX) + "," + std::to_string(localCenterY) + ")");
+	}
+	if (SamePixel(mainCenter, floatCenter))
+	{
+		fail("E_MULTIVIEW_SAME_PIXEL", "主视口与次级视口的捕获中心同色 " + DescribeRGBA(mainCenter) +
+		                                   " —— 浮窗没有显示自己的纹理");
+	}
+	// 主视口其余 docking 布局不受影响：中央节点矩形与浮窗出现前一致、docked 标记不变。
+	cacore::Rect<float> dockNodeAfter{};
+	if (!ctx.pIMGUIContext->GetDockNodeRect(&dockNodeAfter) || !ctx.pIMGUIContext->IsWindowDocked("SceneView"))
+	{
+		fail("E_MULTIVIEW_LAYOUT", "浮窗出现后 dockspace 中央节点或 SceneView 的 dock 状态丢了");
+	}
+	if (std::abs(dockNodeAfter.x - dockNodeBefore.x) > 1.0f || std::abs(dockNodeAfter.y - dockNodeBefore.y) > 1.0f ||
+	    std::abs(dockNodeAfter.width - dockNodeBefore.width) > 1.0f ||
+	    std::abs(dockNodeAfter.height - dockNodeBefore.height) > 1.0f)
+	{
+		fail("E_MULTIVIEW_LAYOUT", "浮窗出现后中央节点矩形变了：之前 (" + std::to_string(dockNodeBefore.x) + "," +
+		                               std::to_string(dockNodeBefore.y) + " " +
+		                               std::to_string(dockNodeBefore.width) + "x" +
+		                               std::to_string(dockNodeBefore.height) + ")、现在 (" +
+		                               std::to_string(dockNodeAfter.x) + "," + std::to_string(dockNodeAfter.y) + " " +
+		                               std::to_string(dockNodeAfter.width) + "x" +
+		                               std::to_string(dockNodeAfter.height) + ")");
+	}
+	CA_LOG("TestImGuiMultiViewport 绿态：平台视口 {} 个（主 {}x{} @ ({:.0f},{:.0f})、次级 {}x{} @ ({:.0f},{:.0f})）、"
+	       "OS 窗口 {} 个（基线 {}）；主捕获中心 {} = 第 {} 帧场景色、次级捕获中心 {} = 第 {} 帧浮窗色；"
+	       "浮窗 rect=({:.0f},{:.0f} {:.0f}x{:.0f})、docked=0；中央节点保持 ({:.0f},{:.0f} {:.0f}x{:.0f})",
+	       viewportCount, static_cast<int>(mainViewport->Size.x), static_cast<int>(mainViewport->Size.y),
+	       mainViewport->Pos.x, mainViewport->Pos.y, static_cast<int>(floatViewport->Size.x),
+	       static_cast<int>(floatViewport->Size.y), floatViewport->Pos.x, floatViewport->Pos.y, osWindowCount,
+	       baseWindowCount, DescribeRGBA(mainCenter), sceneFrame, DescribeRGBA(floatCenter), floatFrame,
+	       floatWindowRect.x, floatWindowRect.y, floatWindowRect.width, floatWindowRect.height, dockNodeAfter.x,
+	       dockNodeAfter.y, dockNodeAfter.width, dockNodeAfter.height);
+
+	// ---- 阶段三（红态）：把浮窗放回主视口内 → 合并回主视口，平台视口数回到 1、次级 OS 窗口被销毁 ----
+	// 帧数 5 = 合并（1 帧）+ ImGui 销毁平台窗口（再 1 帧）+ WindowSystem 移除已关窗口（下一帧 UpdateSystem）
+	// + 2 帧余量；销毁/移除的实际时序由 UpdatePlatformWindows / UpdateViewportsNewFrame / UpdateWindows 决定。
+	SetEnvA("CASCADED_IMGUI_DOCKING_FLOAT_INSIDE", "1");
+	for (int frame = 0; frame < 5; ++frame)
+	{
+		RunGatedDockingFrame(ctx);
+	}
+	int const redViewportCount = ImGui::GetPlatformIO().Viewports.Size;
+	size_t const redDrawnCount = ctx.pIMGUIContext->GetWindowHandles().size();
+	int const redWindowCount = ctx.pWindowSystem->GetWindowCount();
+	logViewports("红态（浮窗放回主视口内）");
+	if (redViewportCount != 1)
+	{
+		fail("E_MULTIVIEW_RED_VIEWPORTS", "浮窗放回主视口内后平台视口数 " + std::to_string(redViewportCount) +
+		                                      "，期望 1（窗口应合并回主视口）");
+	}
+	if (redDrawnCount != 1)
+	{
+		fail("E_MULTIVIEW_RED_DRAWN", "浮窗放回主视口内后绘制窗数 " + std::to_string(redDrawnCount) + "，期望 1");
+	}
+	if (redWindowCount != baseWindowCount)
+	{
+		fail("E_MULTIVIEW_RED_OSWINDOW", "浮窗放回主视口内后 OS 窗口数 " + std::to_string(redWindowCount) +
+		                                     "，期望回到基线 " + std::to_string(baseWindowCount) +
+		                                     "（次级 OS 窗口应被销毁）");
+	}
+	// 读数下降不能是"浮窗被关掉了"造成的：窗口仍在、仍在画，只是位置在主视口内。
+	cacore::Rect<float> const redFloatWindowRect = [&]() {
+		cacore::Rect<float> rect{};
+		if (!ctx.pIMGUIContext->GetWindowRect(kFloatSceneWindow, &rect))
+		{
+			fail("E_MULTIVIEW_RED_WINDOW", "红态里读不到浮窗矩形（窗口消失了，读数下降不成立）");
+		}
+		return rect;
+	}();
+	if (redFloatWindowRect.x < mainViewport->Pos.x || redFloatWindowRect.y < mainViewport->Pos.y ||
+	    redFloatWindowRect.x + redFloatWindowRect.width > mainViewport->Pos.x + mainViewport->Size.x + 1.0f ||
+	    redFloatWindowRect.y + redFloatWindowRect.height > mainViewport->Pos.y + mainViewport->Size.y + 1.0f)
+	{
+		fail("E_MULTIVIEW_RED_WINDOW", "红态里浮窗没有落在主视口矩形内：rect=(" +
+		                                   std::to_string(redFloatWindowRect.x) + "," +
+		                                   std::to_string(redFloatWindowRect.y) + " " +
+		                                   std::to_string(redFloatWindowRect.width) + "x" +
+		                                   std::to_string(redFloatWindowRect.height) + ")");
+	}
+	CA_LOG("TestImGuiMultiViewport 红态（浮窗在主视口内）：平台视口 {}、绘制窗 {}、OS 窗口 {}（基线 {}）、"
+	       "浮窗 rect=({:.0f},{:.0f} {:.0f}x{:.0f}) 仍在 —— 多窗口读数随窗口位置变化，不是恒真",
+	       redViewportCount, redDrawnCount, redWindowCount, baseWindowCount, redFloatWindowRect.x,
+	       redFloatWindowRect.y, redFloatWindowRect.width, redFloatWindowRect.height);
+
+	// ---- 阶段四：放回主视口外 → 次级 OS 窗口重新出现（2 → 1 → 2 的往返）----
+	SetEnvA("CASCADED_IMGUI_DOCKING_FLOAT_INSIDE", "");
+	for (int frame = 0; frame < 4; ++frame)
+	{
+		RunGatedDockingFrame(ctx);
+	}
+	int const restoredViewportCount = ImGui::GetPlatformIO().Viewports.Size;
+	size_t const restoredDrawnCount = ctx.pIMGUIContext->GetWindowHandles().size();
+	int const restoredWindowCount = ctx.pWindowSystem->GetWindowCount();
+	logViewports("恢复（浮窗又放到主视口外）");
+	if (restoredViewportCount < 2 || restoredDrawnCount < 2 || restoredWindowCount != baseWindowCount + 1)
+	{
+		fail("E_MULTIVIEW_RESTORE", "浮窗又放到主视口外后读数没有恢复：平台视口 " +
+		                                std::to_string(restoredViewportCount) + "、绘制窗 " +
+		                                std::to_string(restoredDrawnCount) + "、OS 窗口 " +
+		                                std::to_string(restoredWindowCount) + "（期望 >=2 / >=2 / " +
+		                                std::to_string(baseWindowCount + 1) + "）");
+	}
+	CA_LOG("TestImGuiMultiViewport 通过：浮窗外置 → 平台视口 {} 个、次级 OS 窗口 \"{}\" 真实存在且捕获到当帧浮窗色；"
+	       "内置（红态）→ 视口 1 个、OS 窗口回到基线；再外置 → 恢复 {} 个视口 / {} 个 OS 窗口",
+	       viewportCount, floatWindowTitle.c_str(), restoredViewportCount, restoredWindowCount);
+}
+
 int main(int argc, char* argv[])
 {
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
@@ -15395,6 +15920,9 @@ int main(int argc, char* argv[])
 		std::cout << "  TestImGuiDockingLayout\n";
 		std::cout << "  TestImGuiSceneViewSpike\n";
 		std::cout << "  TestImGuiDockingSceneView\n";
+		// 多原生窗口（ImGui 多视口）验证：同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
+		// 门控帧路径独占），只按 `--test TestImGuiMultiViewport --headless N` 单跑，不进全量顺序跑。
+		std::cout << "  TestImGuiMultiViewport\n";
 		return 0;
 	}
 
@@ -15697,6 +16225,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestImGuiDockingSceneView") == 0)
 			// imgui-docking-sceneview 4.1/5.1：独立进程用例（SceneView 显示 + 三红态），只单跑。
 			runTestWithDiagnostics("TestImGuiDockingSceneView", TestImGuiDockingSceneView);
+		else if (strcmp(testName.c_str(), "TestImGuiMultiViewport") == 0)
+			// 多原生窗口（ImGui 多视口）：独立进程用例（门控帧路径 + IMGUIContext 上下文只初始化一次），只单跑。
+			runTestWithDiagnostics("TestImGuiMultiViewport", TestImGuiMultiViewport);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

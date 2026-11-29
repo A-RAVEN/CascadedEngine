@@ -54,6 +54,17 @@ namespace imgui_display
 	static char const* const kSceneViewWindow = "SceneView";
 	// 5.2：第二个 SceneView 的窗口名（C# 探针 mode=two-scenes 里逐字相同）。
 	static char const* const kSceneView2Window = "SceneView2";
+	// 多原生窗口测试（TestImGuiMultiViewport）：浮窗 SceneView 的标题（C# 的 SceneViewFloatWindow 逐字相同）。
+	// 它**故意不在**上面 DockBuilderDockWindow 的分配名单里，所以保持浮动。
+	static char const* const kSceneViewFloatWindow = "SceneView Float";
+	// 多视口测试门控（默认关、零行为）：值 = 目标 SceneView 标题。命中时在 Begin 之前给窗口设位置 ——
+	// 默认放到主视口矩形右边界之外（位置相对主视口算，不依赖 OS 窗口/屏幕绝对坐标），ImGui 的
+	// `WindowSelectViewport` 会因此判定它不被主视口包含 → `AddUpdateViewport` 建独立平台视口 →
+	// `UpdatePlatformWindows` 调 `Platform_CreateWindow`（本模块的 ImGui_Impl_CreateWindow →
+	// IWindowSystem::NewWindow）开一个次级 OS 窗口。配 `..._INSIDE=1` 时改为放在主视口内部（红态：
+	// 窗口合并回主视口、平台视口数回到 1，证明"多视口"读数不是恒真）。
+	static char const* const kDockingFloatViewportVariable = "CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT";
+	static char const* const kDockingFloatInsideVariable = "CASCADED_IMGUI_DOCKING_FLOAT_INSIDE";
 	static char const* const kHierarchyWindow = "Hierarchy";
 	static char const* const kInspectorWindow = "Inspector";
 	static char const* const kConsoleWindow = "Console";
@@ -724,6 +735,21 @@ namespace imgui_display
 		}
 		// 浮动（红态 / 未 dock）时给一个确定尺寸；dock 时被节点尺寸覆盖。
 		ImGui::SetNextWindowSize(ImVec2(512.0f, 320.0f), ImGuiCond_FirstUseEver);
+		// 多视口测试门控（见 kDockingFloatViewportVariable）：标题命中时把窗口放到主视口外（或内）
+		// 并给固定尺寸。**必须放在上面的通用尺寸之后**（SetNextWindowSize 后调用者覆盖先调用者），
+		// 否则 `ImGuiCond_FirstUseEver` 会盖掉这里的 `Always`。默认关时这段零行为，生产路径不变。
+		std::string const floatWindowTitle = ReadEnvText(kDockingFloatViewportVariable);
+		if (!floatWindowTitle.empty() && floatWindowTitle == kSceneViewFloatWindow &&
+			floatWindowTitle == title.c_str())
+		{
+			ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+			bool const forceInside = ReadEnvFlag(kDockingFloatInsideVariable);
+			ImVec2 const windowPos = forceInside
+				? ImVec2(mainViewport->Pos.x + 40.0f, mainViewport->Pos.y + 40.0f)
+				: ImVec2(mainViewport->Pos.x + mainViewport->Size.x + 120.0f, mainViewport->Pos.y + 80.0f);
+			ImGui::SetNextWindowPos(windowPos, ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(420.0f, 260.0f), ImGuiCond_Always);
+		}
 		ImGui::Begin(title.c_str());
 		SceneViewRect const rect = DrawExternalTextureInCurrentWindow(texture, id);
 		ImGui::End();

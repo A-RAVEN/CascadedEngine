@@ -239,6 +239,19 @@ namespace Scripting.Managed
             green = (byte)(40 + (n * 13) % 60);
             blue = (byte)(150 + (n * 19) % 90);
         }
+
+        /// <summary>
+        /// 多视口测试的浮动 SceneView（`SceneView Float`）颜色：绿系为主，帧号驱动。红分量恒 ≤49、
+        /// 绿分量恒 ≥180、蓝分量恒 ≤69，所以任何帧都与 A（红≥160）、B（蓝≥150）以及单场景公式
+        /// （绿=60..239、蓝=80..239）互异 —— 次级 OS 窗口的捕获像素因此能证明"浮窗显示的是自己的纹理"。
+        /// </summary>
+        internal static void ForFrameViewFloat(int frame, out byte red, out byte green, out byte blue)
+        {
+            int n = frame < 1 ? 1 : frame;
+            red = (byte)(10 + (n * 19) % 40);
+            green = (byte)(180 + (n * 13) % 60);
+            blue = (byte)(20 + (n * 31) % 50);
+        }
     }
 
     /// <summary>

@@ -23,6 +23,11 @@ namespace Scripting.Managed
     ///                    `SceneView("SceneView2",1,texB)`，两张独立外部纹理各渲一种当帧色（A 偏红、B 偏蓝）；
     ///   * `two-scenes-shared` —— 5.2 红态构造：第二个 SceneView 故意传第一张纹理（两窗共用一张 RT）；
     ///   * `two-scenes-windows` —— 5.2 交互截图用：双 SceneView 之外再画其余三个面板。
+    ///   * `floating-scene` —— 多原生窗口测试：已 dock 的 `SceneView`（id=0）之外再画
+    ///                    `SceneView Float`（id=7，标题不在 DockBuilder 分配名单里、自己的外部纹理、绿系当帧色）。
+    ///                    浮窗位置由 C++ 侧测试门控 `CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT` 在 Begin 前设定：
+    ///                    在主视口外 → ImGui 为它建独立平台视口（次级 OS 窗口）；放回主视口内 → 合并回去；
+    ///   * `floating-scene-windows` —— 同上的交互截图版（再画其余三个面板，让主窗布局整屏可见）。
     ///
     /// 反向注册（design D1）：第一次 Tick 里取 IImGuiUI 反向函数表、`IImGuiUIBindings.Create` 造强句柄，
     /// 把句柄写进读数文件（`ui_handle=`）；C++ 用反向表的 `ResolveImpl(句柄)` 取代理指针，再注入
@@ -43,10 +48,21 @@ namespace Scripting.Managed
         /// <summary>5.2 第二个 SceneView 的窗口名（C++ 侧同名常量 kSceneView2Window）。</summary>
         internal const string SceneView2Window = "SceneView2";
 
+        /// <summary>
+        /// 多原生窗口测试的浮动 SceneView 窗口名：**故意不在** C++ DockBuilderDockWindow 的分配名单里，
+        /// 所以它保持浮动；C++ 测试门控把它的位置设到主视口矩形之外，ImGui 会给它建独立平台视口
+        /// （次级 OS 窗口）。C++ 侧逐字同名常量见 IMGUIContext.cpp 的 kSceneViewFloatWindow。
+        /// </summary>
+        internal const string SceneViewFloatWindow = "SceneView Float";
+
+        /// <summary>浮动 SceneView 的 scene id（C++ 侧按 id=7 读内容区矩形 oracle）。</summary>
+        internal const int SceneViewFloatId = 7;
+
         private static IImGui s_imgui;
         private static IImGuiUISurface s_ui;
         private static DockingSceneTarget s_scene;
         private static DockingSceneTarget s_scene2;
+        private static DockingSceneTarget s_sceneFloat;
         private static GPUTexture s_zeroTexture;
         private static int s_onFrameTicks;
         private static bool s_initialized;
@@ -110,6 +126,17 @@ namespace Scripting.Managed
                     case "two-scenes-windows":
                         // 5.2 交互截图：双 SceneView（纯色区分你我）+ 其余三个面板，让整屏布局可见。
                         RenderTwoScenes(s_onFrameTicks, false);
+                        DrawWindow("Hierarchy");
+                        DrawWindow("Inspector");
+                        DrawWindow("Console");
+                        break;
+                    case "floating-scene":
+                        // 多原生窗口测试：docked SceneView + 主视口外的浮动 SceneView（自己的外部纹理）。
+                        RenderFloatingScene(s_onFrameTicks);
+                        break;
+                    case "floating-scene-windows":
+                        // 多原生窗口的交互截图：再画其余三个面板，让主窗里的 docking 布局整屏可见。
+                        RenderFloatingScene(s_onFrameTicks);
                         DrawWindow("Hierarchy");
                         DrawWindow("Inspector");
                         DrawWindow("Console");
@@ -206,6 +233,12 @@ namespace Scripting.Managed
         private static bool EnsureScene2()
         {
             return EnsureTarget(ref s_scene2);
+        }
+
+        /// <summary>多原生窗口测试：按需建浮窗自己的第三张场景纹理（mode=floating-scene* 用）。</summary>
+        private static bool EnsureSceneFloat()
+        {
+            return EnsureTarget(ref s_sceneFloat);
         }
 
         /// <summary>按需建某个场景目标的纹理；失败原因写读数文件。</summary>
@@ -443,6 +476,97 @@ namespace Scripting.Managed
         private static ulong TextureHandle(GPUTexture texture)
         {
             return texture == null ? 0UL : (ulong)(long)texture.Token;
+        }
+
+        /// <summary>
+        /// 多原生窗口测试（C++ 的 `TestImGuiMultiViewport`）：同帧画两个 SceneView —— 已 dock 的
+        /// `SceneView`（id=0，帧号色）与不在 DockBuilder 分配名单里的 `SceneView Float`（id=7，自己的
+        /// 外部纹理、绿系帧号色）。浮窗的位置由 C++ 侧门控
+        /// `CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT` 在 Begin 之前设定：在主视口之外时 ImGui 会为它建
+        /// 独立平台视口（次级 OS 窗口），放回主视口内则合并回主视口 —— 本方法只负责渲染与提交。
+        /// </summary>
+        private static void RenderFloatingScene(int tick)
+        {
+            if (!EnsureScene())
+            {
+                return;
+            }
+            if (!EnsureSceneFloat())
+            {
+                return;
+            }
+            DockingSceneColor.ForFrame(tick, out byte red, out byte green, out byte blue);
+            DockingSceneColor.ForFrameViewFloat(tick, out byte floatRed, out byte floatGreen, out byte floatBlue);
+            string error;
+            if (!s_scene.Render(red, green, blue, false, out error))
+            {
+                Write("probe_error", error);
+                return;
+            }
+            if (!s_sceneFloat.Render(floatRed, floatGreen, floatBlue, false, out error))
+            {
+                Write("probe_error", error);
+                return;
+            }
+            Write("rendered_frame", tick);
+            Write("rendered_rgba", red + "," + green + "," + blue + ",255");
+            Write("scene_passes", 1);
+            Write("float_rendered_frame", tick);
+            Write("float_rendered_rgba", floatRed + "," + floatGreen + "," + floatBlue + ",255");
+            Write("float_scene_passes", 1);
+            // 主 docked SceneView（沿用既有键 rect / rt_width / rt_handle 等）。
+            SubmitSceneView(tick, s_scene);
+            // 浮动 SceneView（id=7、自己的外部纹理；读数键统一 float_ 前缀）。
+            SubmitFloatingSceneView(tick, SceneViewFloatId, SceneViewFloatWindow, s_sceneFloat);
+        }
+
+        /// <summary>
+        /// 浮窗 SceneView 的读数：与主 docked 窗口的键分开（C++ 侧各自核对矩形与像素），并写
+        /// `float_rt_handle` / `float_rt_width` / `float_rt_height` 证明它用的是另一张外部纹理。
+        /// 尺寸对齐口径与 `SubmitTwoSceneView` 相同：用返回矩形在下一帧对齐 RT 尺寸。
+        /// </summary>
+        private static void SubmitFloatingSceneView(int tick, int sceneId, string title, DockingSceneTarget target)
+        {
+            SceneViewRect rect = s_imgui.SceneView(title, sceneId, target.Texture);
+            // 先取本帧实际显示的纹理描述符：下面的 EnsureSize 会 Dispose 旧纹理。
+            GPUTextureDescriptor descriptor = target.Texture.GetDescriptor();
+            int width = (int)Math.Round(rect.width);
+            int height = (int)Math.Round(rect.height);
+            if (width > 0 && height > 0 && (width != target.Width || height != target.Height))
+            {
+                string error;
+                if (!target.EnsureSize(width, height, out error))
+                {
+                    Write("probe_error", error);
+                }
+                else
+                {
+                    Write("float_rt_resize", width + "x" + height);
+                }
+            }
+            Write("float_rect", rect.x.ToString("F2", CultureInfo.InvariantCulture) + "," +
+                              rect.y.ToString("F2", CultureInfo.InvariantCulture) + "," +
+                              rect.width.ToString("F2", CultureInfo.InvariantCulture) + "," +
+                              rect.height.ToString("F2", CultureInfo.InvariantCulture));
+            Write("float_scene_index", sceneId);
+            Write("float_rect_frame", tick);
+            Write("float_rt_width_displayed", descriptor.width);
+            Write("float_rt_height_displayed", descriptor.height);
+            // 句柄取"目标当前纹理"（不写已 Dispose 的旧句柄；重建失败时写 0 让 C++ 明确报错）。
+            GPUTexture current = target.Ready ? target.Texture : null;
+            if (current == null)
+            {
+                Write("float_rt_width", 0);
+                Write("float_rt_height", 0);
+                Write("float_rt_handle", 0UL);
+            }
+            else
+            {
+                GPUTextureDescriptor currentDescriptor = current.GetDescriptor();
+                Write("float_rt_width", currentDescriptor.width);
+                Write("float_rt_height", currentDescriptor.height);
+                Write("float_rt_handle", TextureHandle(current));
+            }
         }
 
         /// <summary>红态①的零纹理：可读回的全零纹理，场景从未渲染（RT 哈希 = 零哈希）。</summary>
