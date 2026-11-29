@@ -1,0 +1,94 @@
+================================================================================
+imgui-docking-sceneview —— 6.1 连带回归修复：TestCSharpImporter 的 shLib 字节锚换锚
+================================================================================
+执行 / 记录：实现子 agent（主循环跑 run-all 报红，主循环裁定"属本 change 范围，更新期望"）。
+判据口径**不变**：仍是 `<后端>ShaderLibrary.shLib` 的 SHA-256 **逐字节相同**（不放松、不跳过）。
+
+--------------------------------------------------------------------------------
+一、为什么必须换锚（溯源）
+--------------------------------------------------------------------------------
+本 change 改了 `CAResources/Shaders/Imgui.slang`：`SampleFont`（只采 `.aaaa`）→
+`SampleImguiTexture`（采 `.rgba`），授权依据见 design 修订记录第 10 条（主循环 2026-11-29 裁定）。
+`git status --porcelain -- CAResources/Shaders` 的真实输出只有一行：
+    M CAResources/Shaders/Imgui.slang
+即**只有** ImGui 着色器变了；它被编进 `CAAssets/<后端>ShaderLibrary.shLib`，所以该文件的字节
+（以及 SHA-256）随之改变。`TestCSharpImporter` 里写死的"改动前字节"锚因此过期 —— 这是本批 shader
+改动的连带回归，不是导入器缺陷。
+
+--------------------------------------------------------------------------------
+二、改前（旧锚，逐字）
+--------------------------------------------------------------------------------
+Test/GPUBackendTester/Main.cpp 旧常量：
+    // "改前字节"的哈希（逐字写死）。来源：改动前的 tester 在 2026-11-22 20:02 写出的两份
+    // `CAAssets/<后端>ShaderLibrary.shLib`（当时 HEAD = b29b13b、工作区干净）。存档在本次 change 的
+    // `evidence/2.2-改前字节.txt`。导入器漏填 / 漏清 / 写错交出对象都会让哈希变红。
+    constexpr char const* kVulkanShaderLibrarySha256 =
+        "7a3d7d0c5ff8ac8ba014e6a256e2babcb737c7d69105c5481e474be0d8977c81";
+    constexpr char const* kD3D12ShaderLibrarySha256 =
+        "5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3";
+
+--------------------------------------------------------------------------------
+三、红态实测（旧锚对 shLib 真实产物 = 红）
+--------------------------------------------------------------------------------
+run-all（D3D12 段）的真实失败行，`test_output/TestCSharpImporter.log` 逐字：
+    [TestCSharpImporter 失败] 导入器产出的 ShaderLibrary 序列化字节与改动前不一致：实际
+    5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871，
+    期望 5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3
+    （文件 E:\Projects\CascadedEngine\CAAssets\D3D12ShaderLibrary.shLib）
+原始日志已拷入 evidence/6.1-shLib旧锚红-TestCSharpImporter.log。
+Vulkan 同理：旧期望 7a3d7d0c…7c81 与本次 Vulkan 产物的实际哈希 9defb002…c488 不同（见下），
+旧锚对新产物必红。
+
+--------------------------------------------------------------------------------
+四、新锚的来源（真实产物 + 可复现命令）
+--------------------------------------------------------------------------------
+文件（run-all 两后端真实写出，未手改）：
+    CAAssets/VulkanShaderLibrary.shLib   146850 字节   2026-11-29 18:54:20
+    CAAssets/D3D12ShaderLibrary.shLib    293697 字节   2026-11-29 18:54:41
+命令（与测试内 `cahash::sha256_hash::toString()` 同口径：小写十六进制 SHA-256）：
+    Get-ChildItem CAAssets -Filter '*ShaderLibrary.shLib' |
+        ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() }
+真实输出：
+    D3D12ShaderLibrary.shLib 5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871
+    VulkanShaderLibrary.shLib 9defb002d60599c39fd8064a80a2a8b6d3ca5ee5a9e2dfe9ff3dbb33b297c488
+（D3D12 的 5de89f… 与失败行里的"实际"逐字相同 —— 证明取的是同一次 run-all 的产物、同一算法。）
+交叉核对（独立工具，排除 PowerShell 口径问题）：
+    python -c "import hashlib;print(hashlib.sha256(open(r'CAAssets/VulkanShaderLibrary.shLib','rb').read()).hexdigest());print(hashlib.sha256(open(r'CAAssets/D3D12ShaderLibrary.shLib','rb').read()).hexdigest())"
+真实输出：
+    vulkan 9defb002d60599c39fd8064a80a2a8b6d3ca5ee5a9e2dfe9ff3dbb33b297c488
+    d3d12 5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871
+（两工具结果一致。）
+
+--------------------------------------------------------------------------------
+五、改后（新锚，逐字）
+--------------------------------------------------------------------------------
+Test/GPUBackendTester/Main.cpp 新常量：
+    // "改前字节"的哈希（逐字写死）。**imgui-docking-sceneview 换锚后的新锚**：
+    //   * 旧锚（change 之前，2026-11-22 20:02 的 tester 产物，存档于
+    //     `openspec/changes/resource-importer-refactor/evidence/2.2-改前字节.txt`）：
+    //       Vulkan 7a3d7d0c5ff8ac8ba014e6a256e2babcb737c7d69105c5481e474be0d8977c81
+    //       D3D12  5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3
+    //   * 新锚（本 change 改 Imgui.slang 采样之后，2026-11-29 run-all 真实产出的
+    //     CAAssets/<后端>ShaderLibrary.shLib）。换锚依据与改前/改后对照见
+    //     evidence/6.1-shLib换锚.txt；判据口径不变（SHA-256 逐字节相同），只换锚不改严度。
+    constexpr char const* kVulkanShaderLibrarySha256 =
+        "9defb002d60599c39fd8064a80a2a8b6d3ca5ee5a9e2dfe9ff3dbb33b297c488";
+    constexpr char const* kD3D12ShaderLibrarySha256 =
+        "5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871";
+
+--------------------------------------------------------------------------------
+六、红绿闭环与严度
+--------------------------------------------------------------------------------
+- 旧锚 × 新 shLib：红（第三节的真实失败行；Vulkan 由旧/新哈希不同直接可判）。
+- 新锚 × 新 shLib：绿（D3D12 的"实际"与新常量逐字相同；Vulkan 同理由同一命令算出 ——
+  待 S9 run-all 复跑给出两后端 exit=0 的最终读数）。
+- 旧锚 × 旧 shLib（历史）：绿（7a3d…/5d95… 是 2026-11-22 存档锚，见 resource-importer-refactor
+  evidence/2.2-改前字节.txt）。
+- 判据严度不变：仍是"整份 shLib 逐字节相同"，导入器漏填/漏清/写错交出对象都会变红；
+  没有改成"跳过 / 只比长度 / 只比前缀"。
+
+--------------------------------------------------------------------------------
+七、影响面
+--------------------------------------------------------------------------------
+只有 TestCSharpImporter 的两条哈希常量（Vulkan / D3D12）与它们的注释变了；判据逻辑、错误码
+（E_IMPORTER_SHLIB_BYTES / E_IMPORTER_SHLIB_MISSING）、其余用例均未动。

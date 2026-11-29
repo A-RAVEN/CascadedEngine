@@ -59,6 +59,10 @@ INTERFACES = {
     # 5 个方法逐条一行；漏了这一项时审计表新增的五行会被判僵尸行，否则新接口会绕过审计。
     "imgui_display::IImGui": (
         "IMGUIContext/header/IMGUIContext/IImGui.h", "IImGui"),
+    # imgui-docking-sceneview 2.1（design D1）：反向帧回调（C# 实现、C++ 每帧调）。1 个方法
+    # （OnFrame，void 无参）逐条一行；漏了这一项时审计表新增的反向行会被判僵尸行。
+    "imgui_display::IImGuiUI": (
+        "IMGUIContext/header/IMGUIContext/IImGuiUI.h", "IImGuiUI"),
 }
 
 

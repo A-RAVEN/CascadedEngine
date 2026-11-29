@@ -40,7 +40,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     # csharp-reverse-interface-binding 8.1：反向资源产物按基名 include `IResource.h`（同上）。
     ${CMAKE_SOURCE_DIR}/GeneralResources/header/CAResource
     # csharp-resource-asset-foundation 4.2：门面产物按基名 include `IResourceRegistry.h`（同上）。
-    ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header/ScriptHost)
+    ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header/ScriptHost
+    # imgui-docking-sceneview 2.1：反向产物 `imgui_display__IImGuiUI.Bindings.cpp` 按基名 include
+    # `IImGuiUI.h`（与所有产物同一条规则）—— 少了这一条，编译生成的 .cpp 时 C1083 找不到 IImGuiUI.h。
+    ${CMAKE_SOURCE_DIR}/IMGUIContext/header/IMGUIContext)
 
 #target_link_libraries(${PROJECT_NAME} PRIVATE IOManager_FS)
 

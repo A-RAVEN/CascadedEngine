@@ -317,6 +317,11 @@ namespace Scripting.Managed
                 // `CASCADED_IMGUI_BINDING_READINGS`（不设时 Tick 立即返回、零行为）；设了时本帧经
                 // 生成的 IImGui 表面画窗并把返回值写进读数文件，C++ 的 TestImGuiBinding 在帧循环里读。
                 ImGuiBindingProbe.Tick(s_api);
+                // imgui-docking-sceneview 2.1 / 3.1 / 5.1：门控 docking 帧回调探针（没设读数文件时零行为）。
+                // 它在第一次 Tick 里造 IImGuiUI 反向实现并把句柄写进读数文件，C++ 侧再注入门控帧路径。
+                DockingFrameProbe.Tick(s_api);
+                // imgui-docking-sceneview 1.1：跨图排序 spike（同样按读数文件门控；不依赖新绑定）。
+                SceneViewSpikeProbe.Tick(s_api);
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 GameAssembly.Update(deltaSeconds);
@@ -1125,6 +1130,15 @@ namespace Scripting.Managed
                 BindRenderInterfaces();
             }
             return s_renderBackend;
+        }
+
+        /// <summary>
+        /// imgui-docking-sceneview 1.1 / 5.1：docking/SceneView 探针要用的渲染后端糖层。与既有渲染探针
+        /// 共用同一份按需绑定（门控关时不进这条路径，零行为）；绑定失败时返回空，由探针把原因写进读数。
+        /// </summary>
+        internal static ScriptRenderBackend DockingRenderBackend()
+        {
+            return EnsureRenderProbeBackend();
         }
 
         /// <summary>

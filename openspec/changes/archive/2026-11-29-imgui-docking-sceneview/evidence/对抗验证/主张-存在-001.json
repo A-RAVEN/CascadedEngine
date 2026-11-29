@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-001",
+  "face": "真实存在性",
+  "severity": "blocking",
+  "status": "已核（2026-11-29；按工件字面无法生成所要求的返回形状）",
+  "artifact": "openspec/changes/imgui-docking-sceneview/specs/editor-imgui-docking-sceneview/spec.md；openspec/changes/imgui-docking-sceneview/tasks.md；openspec/changes/imgui-docking-sceneview/design.md",
+  "anchor": "spec.md:33「`IImGui.SceneView(castl::string title, int32 id)` MUST 记录窗矩形+scene index、分配 RT（复用 DrawView/CustomTexture/PrepareSingleViewGUIResources 机制），返回 `{ImageHandle, rect}`。ImageHandle MUST 用现有 `CA_BIND_VALUE` 按值过界；MUST NOT 新增绑定值类型或渲染目标表面。」；tasks.md:15「`IImGui.SceneView(title,id)→{ImageHandle,rect}`（复用 DrawView/CustomTexture 机制，返回现有 CA_BIND_VALUE）」；design.md:27「ImageHandle 已 CA_BIND_VALUE 按值过界……**不新增绑定机制**」",
+  "problem": "`CA_BIND_VALUE` 的返回位置在发射器里被显式拒绝：`Tools/CodeGen/CodeGenMain.cpp:4073-4077` 对 `g_valueTypes.count(returnSpelling)` 直接 `return false`，拒绝理由逐字为「资源引用值类的返回位置不在本批支持范围内（只支持 const& 参数过界）」；参数路径 `CodeGenMain.cpp:11546` 也只在 `!outRef` 时处理值类。生成的 C# 值类型注释写「只作参数过界」（`graphics_backend__ImageHandle.Bindings.cs:2`），`ShaderResourceHandle.h:46` 也写「只作为参数/字段过界」。因此 `SceneView` 返回 `{ImageHandle, rect}` 无法由现有生成器产出，工件的「不新增绑定机制」不成立。即便补上返回支持，内部 RT 用 `ImageHandle(\"ExtraViewport\", true)`（unique），而值类型线形只有 kind+handle/name（C# 字段 `Kind`/`Handle`/`Name`），C++ 收到 kind 0 时用 `ImageHandle(NameHash(name))` 重建为 shared；`ResourceHandleKeyData` 的 `uniqueID/threadID` 丢失，`GPUGraph::AllocImage` 按 `GetKey()` 全比较登记，C# 包到的不是同一个 RT。",
+  "evidence": "见 `证据-存在-001.md` 的「一、命令与真实输出」：`git grep -n -F` 命中 `CodeGenMain.cpp:4073/4076`（返回值拒绝）、`:11546`（值类仅 `!outRef`）、`graphics_backend__ImageHandle.Bindings.cs:2`（只作参数过界）、`ShaderResourceHandle.h:46/48`、`IMGUIContext.cpp:973`（unique RT）、`GPUGraph.h:893`（按 GetKey 登记）、`ShaderResourceHandle.h:36/37`（Shared/Unique 键不同）、`GPUGraph.Bindings.cpp:373`（kind 0 重建为 shared）；并给出 `ImageHandle.Bindings.cs:11-13` 只有 Kind/Handle/Name 三字段的原文。",
+  "suggestion": "把契约改成生成器已支持的方向：`SceneView` 返回标量/名称令牌（如 `uint64` 或 `castl::string`），C++ 侧用该令牌查表得到 RT；rect 用四个 `float&` 出参（生成器支持 `T&` 出参→元组返回）。或者显式修改 spec 的「MUST NOT 新增绑定值类型」并为发射器增加值类返回支持（红态：返回值位置仍被 `rejectReason` 拒绝）。不要保留「零新绑定机制」的断言；若坚持 unique RT，必须让值类型线形携带 `uniqueID/threadID`，否则 C# 会拿到 shared 键。"
+}

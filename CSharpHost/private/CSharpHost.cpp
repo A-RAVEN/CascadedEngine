@@ -85,6 +85,10 @@ namespace cs_script
 		// 所以这里是 DefaultInstance（要求默认实例存在）。缺这一行时 ApplyPolicies 判 Unregistered、
 		// GetInterfaceApi 返 0，C# 侧 `get_interface_api` 取不到 IImGui 表（红态见 evidence/1.2-*）。
 		{ kBindingInterfaceIdimgui_display__IImGui, true },
+		// imgui-docking-sceneview 2.1（design D1）：反向帧回调接口（C# 实现 C++：`void OnFrame()`）。
+		// 目标类型表（实例由 C# 经 CreateImpl 造出来），允许空实例；缺这一行时 ApplyPolicies 判
+		// Unregistered、GetInterfaceApi 返 0，托管侧取不到反向函数表（红态即此）。
+		{ kBindingInterfaceIdimgui_display__IImGuiUI, false },
 	};
 	// 接口实例登记表的一项：键是 **(接口编号, 实例名)**（任务 5.4 / design D10）。
 	// 以前是一张 `void* s_interfaceInstances[8]`（下标就是编号），同一个接口登记第二份实现会

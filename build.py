@@ -1219,6 +1219,11 @@ CODEGEN_BINDINGS = [
     # 编号由 `python build.py --config Debug --update-ids` 发（host 段 14，既有行不动）。
     ("IMGUIContext/header/IMGUIContext/IImGui.h", "IImGui 绑定门面",
      ["imgui_display__IImGui"]),
+    # imgui-docking-sceneview 2.1（design D1）：反向帧回调接口 —— C# 实现、C++ 每帧在 dockspace
+    # 之后 Render 之前调一次（单一 `OnFrame`）。反向产物是「公开抽象基类 .cs + C++ 代理 .cpp」两件套；
+    # 编号由 `python build.py --config Debug --update-ids` 发（host 段 15，既有行不动）。
+    ("IMGUIContext/header/IMGUIContext/IImGuiUI.h", "IImGuiUI 反向帧回调",
+     ["imgui_display__IImGuiUI"]),
 ]
 
 
@@ -1266,6 +1271,10 @@ CODEGEN_REGISTRIES = [
         # imgui-editor-framework 1.1（design D1/D3）：ImGui 绑定门面进主登记表 —— C# 侧经
         # get_interface_api 取得到 `imgui_display__IImGui` 函数表（编号由 --update-ids 发；既有序号不动）。
         ("IMGUIContext/header/IMGUIContext/IImGui.h", "imgui-display"),
+        # imgui-docking-sceneview 2.1（design D1）：反向帧回调进主登记表 —— C# 侧经 get_interface_api
+        # 取得到它的反向函数表（CreateImpl / ResolveImpl），C++ 侧用 ResolveImpl(句柄) 取代理指针。
+        # 编号由 --update-ids 发（host 段 15，既有行不动）。
+        ("IMGUIContext/header/IMGUIContext/IImGuiUI.h", "imgui-display-ui"),
     ]),
     # 夹具登记表（只做编号 / 拒绝 / 确定性与编号对账）：夹具专用号段 8/9。
     ("fixture", "fixture", [

@@ -1,6 +1,9 @@
 #include <GPUTexture.h>
 #include <glm/mat4x4.hpp>
 #include "IMGUIContext.h"
+// imgui-docking-sceneview 3.1 / design D2：DockBuilder* 与窗口矩形读数都在内部头里
+// （TimerSystem_Editor 也 include 它，本批的版本耦合面不变）。
+#include <imgui_internal.h>
 #include <CaCore/CAKeyCodes.h>
 #include <CASTL/CAString.h>
 #include <CAWindow/WindowSystem.h>
@@ -17,6 +20,7 @@
 // 同一进程里 `SetEnvironmentVariableA` 写入的值），并校验字体文件是否存在。
 #include <filesystem>
 #include <string>
+#include <cstdio>
 #include <windows.h>
 
 namespace imgui_display
@@ -25,6 +29,54 @@ namespace imgui_display
 	using namespace cawindow;
 	using namespace resource_management;
 	void InitImGUIPlatformFunctors();
+
+	// ---- imgui-docking-sceneview：门控新帧路径的开关、窗口名契约与相位标记（2.1 / 3.1）----
+	// 门控（design D1）：默认关 = 生产/TestIMGUI 仍走原来的 `UpdateIMGUI` demo。开 = C++ 驱动
+	// NewFrame → dockspace/布局 → OnFrame → Render。测试用环境变量打开；值非空且不是 "0" 即开。
+	static char const* const kDockingFrameGateVariable = "CASCADED_IMGUI_DOCKING_FRAME";
+	// 共享帧号（2.1）：C++ 在调 OnFrame 之前把**自己这一帧的调用序号**写进这个环境变量，C# 侧的相位行
+	// 用它当帧号 —— 两侧序列由同一个号合成，且这个号来自 C++ 的独立标记，不由被测函数自报。
+	static char const* const kDockingFrameIndexVariable = "CASCADED_IMGUI_DOCKING_FRAME_INDEX";
+	// 相位读数文件（2.1）：非空时门控帧的每个相位追加一行 `frame=<ImGui 帧号> call=<第几次 OnFrame> phase=<名>`。
+	static char const* const kDockingTraceVariable = "CASCADED_IMGUI_DOCKING_TRACE";
+	// 红态构造（2.1）：`before-dockspace` = 把 OnFrame 挪到 dockspace 提交之前（合法但顺序错，
+	// 相位序列必须判红）。"Render 之后"在 ImGui 里不合法（窗口提交必须在 Render 前），所以红态
+	// 只造这个可执行的方向。
+	static char const* const kDockingPhaseMisplaceVariable = "CASCADED_IMGUI_DOCKING_PHASE_MISPLACE";
+	// 红态构造（3.1）：`1` = 跳过 dockspace 提交与默认布局（窗矩形浮动）。
+	static char const* const kDockingNoDockSpaceVariable = "CASCADED_IMGUI_DOCKING_NODOCKSPACE";
+	// 红态构造（4.1 零尺寸显式态）：`1` = 把 SceneView/spike 的内容区强制成 0x0。
+	static char const* const kDockingZeroSizeVariable = "CASCADED_IMGUI_DOCKING_ZERO_SIZE";
+	// 窗口名契约（design D2）：C++ `DockBuilderDockWindow` 按这些名字分配默认节点，C# 画同名窗口。
+	// C# 侧逐字相同（Scripting/Managed/DockingFrameProbe.cs）。
+	static char const* const kDockSpaceHostWindow = "Cascaded DockSpace";
+	static char const* const kDockSpaceName = "CascadedDockSpace";
+	static char const* const kSceneViewWindow = "SceneView";
+	// 5.2：第二个 SceneView 的窗口名（C# 探针 mode=two-scenes 里逐字相同）。
+	static char const* const kSceneView2Window = "SceneView2";
+	static char const* const kHierarchyWindow = "Hierarchy";
+	static char const* const kInspectorWindow = "Inspector";
+	static char const* const kConsoleWindow = "Console";
+
+	// 用 Win32 读环境变量（与中文字体门控同一理由：测试在同一进程里 SetEnvironmentVariableA
+	// 打开门控，CRT 的 std::getenv 读的是启动时快照）。
+	static bool ReadEnvFlag(char const* name)
+	{
+		char value[64] = {};
+		DWORD const length = ::GetEnvironmentVariableA(name, value, static_cast<DWORD>(sizeof(value)));
+		if (length == 0)
+		{
+			return false;
+		}
+		return !(value[0] == '0' && value[1] == '\0');
+	}
+
+	static std::string ReadEnvText(char const* name)
+	{
+		char value[1024] = {};
+		::GetEnvironmentVariableA(name, value, static_cast<DWORD>(sizeof(value)));
+		return std::string(value);
+	}
 
 	IMGUIContext* GetIMGUIContext()
 	{
@@ -345,6 +397,367 @@ namespace imgui_display
 		ImGui::End();
 	}
 
+	// ---------------------------------------------------------------------------------------
+	// imgui-docking-sceneview：反向帧回调 + 门控新帧路径（2.1）、docking 默认布局（3.1）、
+	// SceneView 显示侧（4.1）与 1.1 spike 的临时显示钩子。
+	// ---------------------------------------------------------------------------------------
+
+	bool IMGUIContext::IsDockingFrameGateEnabled()
+	{
+		return ReadEnvFlag(kDockingFrameGateVariable);
+	}
+
+	void IMGUIContext::TraceFramePhase(char const* phase, int callIndex)
+	{
+		std::string const path = ReadEnvText(kDockingTraceVariable);
+		if (path.empty())
+		{
+			return;
+		}
+		FILE* file = std::fopen(path.c_str(), "a");
+		if (file == nullptr)
+		{
+			CA_LOG_ERR("IMGUIContext：相位读数文件打不开：{}", path.c_str());
+			return;
+		}
+		std::fprintf(file, "frame=%d call=%d phase=%s\n", ImGui::GetFrameCount(), callIndex, phase);
+		std::fclose(file);
+	}
+
+	void IMGUIContext::SubmitDockingFrame(int callIndex)
+	{
+		m_HasDockNode = false;
+		if (ReadEnvFlag(kDockingNoDockSpaceVariable))
+		{
+			// 红态构造（3.1）：整段不提交 —— 之前建过的节点也拆掉，被 dock 的窗口变回浮动窗
+			// （只跳过提交的话，窗口会留在不可见节点里、不是"浮动"）。
+			if (m_DockSpaceId != 0)
+			{
+				ImGui::DockBuilderRemoveNode(m_DockSpaceId);
+				m_DockSpaceId = 0;
+				m_DockCenterNodeId = 0;
+				m_DockSceneView2NodeId = 0;
+				m_DockLayoutBuilt = false;
+			}
+			TraceFramePhase("dockspace-skipped", callIndex);
+			return;
+		}
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+		ImGui::SetNextWindowPos(viewport->WorkPos);
+		ImGui::SetNextWindowSize(viewport->WorkSize);
+		ImGui::SetNextWindowViewport(viewport->ID);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		ImGuiWindowFlags const hostFlags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar |
+			ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+			ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground;
+		ImGui::Begin(kDockSpaceHostWindow, nullptr, hostFlags);
+		ImGui::PopStyleVar(3);
+		ImGuiID const dockspaceId = ImGui::GetID(kDockSpaceName);
+		m_DockSpaceId = dockspaceId;
+		if (!m_DockLayoutBuilt)
+		{
+			// 默认布局（design D2，DockBuilder 全在 C++）：左侧 25% 放 Hierarchy/Inspector，剩余区域
+			// 下方 30% 放 Console，上方左侧给 SceneView、右侧给 SceneView2（5.2）。DockBuilder 必须在
+			// 被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做拖拽布局持久化）。
+			ImGui::DockBuilderRemoveNode(dockspaceId);
+			ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+			ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
+			ImGuiID center = dockspaceId;
+			ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
+			ImGuiID const bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, nullptr, &center);
+			// 5.2 双 SceneView：中央节点再向右拆一半给 SceneView2。选拆分而不是同节点页签，因为页签
+			// 只有选中页窗真的渲染（另一个 `DockTabIsVisible=false`、内容被跳过），两窗各自捕获中心
+			// 当帧色就不可行；拆成左右两个子节点后两窗同屏可见、各自独立采样。
+			// 中央节点保留 CentralNode 标记（拆分时归"留在原位"的那个子节点），所以没画 SceneView2
+			// 时右侧空节点自动隐藏、中央节点照旧占满剩余区域（3.1 的默认布局读数不受影响）。
+			ImGuiID right = 0;
+			// 注意：返回值是"位于 split 方向"的节点（= out_id_at_dir），不能赋回 center；留在原位的
+			// 那个子节点（out_id_at_opposite_dir）才是新的中央节点。
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &right, &center);
+			ImGui::DockBuilderDockWindow(kHierarchyWindow, left);
+			ImGui::DockBuilderDockWindow(kInspectorWindow, left);
+			ImGui::DockBuilderDockWindow(kSceneViewWindow, center);
+			ImGui::DockBuilderDockWindow(kSceneView2Window, right);
+			ImGui::DockBuilderDockWindow(kConsoleWindow, bottom);
+			ImGui::DockBuilderFinish(dockspaceId);
+			m_DockCenterNodeId = center;
+			m_DockSceneView2NodeId = right;
+			m_DockLayoutBuilt = true;
+			CA_LOG("IMGUIContext：默认 docking 布局已建（左侧 Hierarchy/Inspector、上方左 SceneView / 右 SceneView2、"
+				"下方 Console；中央节点 {}、右侧节点 {}）",
+				static_cast<unsigned int>(center), static_cast<unsigned int>(right));
+		}
+		ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
+		ImGui::End();
+		if (ImGuiDockNode* node = ImGui::DockBuilderGetNode(m_DockCenterNodeId); node != nullptr)
+		{
+			m_DockNodeRect = cacore::Rect<float>{ node->Pos.x, node->Pos.y, node->Size.x, node->Size.y };
+			m_HasDockNode = true;
+		}
+		// 5.2：双 SceneView 布局结果（只打一次）。窗口由 C# 在 dockspace 之后才提交，所以这里查到的是
+		// 上一帧的状态：两窗都 docked 时把节点矩形与两窗矩形一起写进日志，作为"按名分配结果"的证据。
+		if (!m_TwoSceneLayoutLogged)
+		{
+			ImGuiWindow* sceneWindow = ImGui::FindWindowByName(kSceneViewWindow);
+			ImGuiWindow* secondSceneWindow = ImGui::FindWindowByName(kSceneView2Window);
+			if (sceneWindow != nullptr && secondSceneWindow != nullptr &&
+				sceneWindow->DockIsActive && secondSceneWindow->DockIsActive)
+			{
+				ImGuiDockNode* centerNode = ImGui::DockBuilderGetNode(m_DockCenterNodeId);
+				ImGuiDockNode* secondNode = ImGui::DockBuilderGetNode(m_DockSceneView2NodeId);
+				if (centerNode != nullptr && secondNode != nullptr)
+				{
+					CA_LOG("IMGUIContext：双 SceneView 布局结果（拆分成左右两个子节点、同屏可见，不是同节点页签）—— "
+						"SceneView 窗 ({:.0f},{:.0f} {:.0f}x{:.0f})、SceneView2 窗 ({:.0f},{:.0f} {:.0f}x{:.0f})，两窗 docked=1；"
+						"中央节点 ({:.0f},{:.0f} {:.0f}x{:.0f})、右侧节点 ({:.0f},{:.0f} {:.0f}x{:.0f})",
+						sceneWindow->Pos.x, sceneWindow->Pos.y, sceneWindow->Size.x, sceneWindow->Size.y,
+						secondSceneWindow->Pos.x, secondSceneWindow->Pos.y, secondSceneWindow->Size.x,
+						secondSceneWindow->Size.y, centerNode->Pos.x, centerNode->Pos.y, centerNode->Size.x,
+						centerNode->Size.y, secondNode->Pos.x, secondNode->Pos.y, secondNode->Size.x, secondNode->Size.y);
+					m_TwoSceneLayoutLogged = true;
+				}
+			}
+		}
+		TraceFramePhase("dockspace", callIndex);
+	}
+
+	void IMGUIContext::UpdateDockingFrame()
+	{
+		m_TextureViewContexts.clear();
+		NewFrame();
+		ImGuiIO& io = ImGui::GetIO();
+		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+		IMGUIViewportContext* pUserData = (IMGUIViewportContext*)mainViewport->PlatformUserData;
+		int sizeX = 0;
+		int sizeY = 0;
+		if (pUserData != nullptr && pUserData->pWindowHandle)
+		{
+			pUserData->pWindowHandle->GetWindowSize(sizeX, sizeY);
+		}
+		io.DisplaySize = ImVec2(static_cast<float>(sizeX), static_cast<float>(sizeY));
+		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+		ImGui::NewFrame();
+		++m_DockingFrameCalls;
+		int const callIndex = m_DockingFrameCalls;
+		TraceFramePhase("newframe", callIndex);
+
+		std::string const misplaced = ReadEnvText(kDockingPhaseMisplaceVariable);
+		bool const callbackBeforeDockspace = misplaced == "before-dockspace";
+		auto invokeCallback = [this, callIndex]() {
+			TraceFramePhase("onframe-begin", callIndex);
+			// 共享帧号：C# 侧相位行用这个号（C++ 独立标记的一部分，不由 C# 自报）。
+			char indexText[24] = {};
+			std::snprintf(indexText, sizeof(indexText), "%d", callIndex);
+			::SetEnvironmentVariableA(kDockingFrameIndexVariable, indexText);
+			if (m_FrameCallback != nullptr)
+			{
+				m_FrameCallback->OnFrame();
+			}
+			else if (!m_NoFrameCallbackLogged)
+			{
+				// 空态（spec：未注册回调 MUST 不崩）：只打一行日志，本帧照样 Render/Draw。
+				CA_LOG_ERR("IMGUIContext：门控新帧路径没有注册 IImGuiUI 回调（空态：本帧不画 C# 内容，继续 Render）");
+				m_NoFrameCallbackLogged = true;
+			}
+			TraceFramePhase("onframe-end", callIndex);
+		};
+		if (callbackBeforeDockspace)
+		{
+			// 红态构造（2.1）：OnFrame 挪到 dockspace 之前。顺序读数必须判红（相位序列不再是
+			// NewFrame → dockspace → OnFrame → Render）。
+			invokeCallback();
+		}
+		SubmitDockingFrame(callIndex);
+		if (!callbackBeforeDockspace)
+		{
+			invokeCallback();
+		}
+		ImGui::Render();
+		TraceFramePhase("render", callIndex);
+		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+		{
+			ImGui::UpdatePlatformWindows();
+		}
+	}
+
+	bool IMGUIContext::GetDockNodeRect(cacore::Rect<float>* outRect) const
+	{
+		if (outRect == nullptr || m_DockCenterNodeId == 0)
+		{
+			return false;
+		}
+		// 每次现查：节点会随窗口尺寸/布局调整变化（构造时记的是快照，读数要的是当前值）。
+		ImGuiDockNode* node = ImGui::DockBuilderGetNode(m_DockCenterNodeId);
+		if (node == nullptr)
+		{
+			return false;
+		}
+		outRect->x = node->Pos.x;
+		outRect->y = node->Pos.y;
+		outRect->width = node->Size.x;
+		outRect->height = node->Size.y;
+		return true;
+	}
+
+	bool IMGUIContext::GetDockSpaceRootRect(cacore::Rect<float>* outRect) const
+	{
+		if (outRect == nullptr || m_DockSpaceId == 0)
+		{
+			return false;
+		}
+		ImGuiDockNode* node = ImGui::DockBuilderGetNode(m_DockSpaceId);
+		if (node == nullptr)
+		{
+			return false;
+		}
+		outRect->x = node->Pos.x;
+		outRect->y = node->Pos.y;
+		outRect->width = node->Size.x;
+		outRect->height = node->Size.y;
+		return true;
+	}
+
+	bool IMGUIContext::GetWindowRect(char const* title, cacore::Rect<float>* outRect) const
+	{
+		if (title == nullptr || outRect == nullptr)
+		{
+			return false;
+		}
+		ImGuiWindow* window = ImGui::FindWindowByName(title);
+		if (window == nullptr)
+		{
+			return false;
+		}
+		outRect->x = window->Pos.x;
+		outRect->y = window->Pos.y;
+		outRect->width = window->Size.x;
+		outRect->height = window->Size.y;
+		return true;
+	}
+
+	bool IMGUIContext::IsWindowDocked(char const* title) const
+	{
+		if (title == nullptr)
+		{
+			return false;
+		}
+		ImGuiWindow* window = ImGui::FindWindowByName(title);
+		return window != nullptr && window->DockIsActive;
+	}
+
+	bool IMGUIContext::GetLastSceneViewContentRect(cacore::Rect<float>* outRect) const
+	{
+		if (outRect == nullptr || !m_HasLastSceneViewContentRect)
+		{
+			return false;
+		}
+		*outRect = m_LastSceneViewContentRect;
+		return true;
+	}
+
+	bool IMGUIContext::GetSceneViewContentRect(int32_t sceneId, cacore::Rect<float>* outRect) const
+	{
+		if (outRect == nullptr)
+		{
+			return false;
+		}
+		auto const found = m_SceneViewContentRects.find(sceneId);
+		if (found == m_SceneViewContentRects.end())
+		{
+			return false;
+		}
+		*outRect = found->second;
+		return true;
+	}
+
+	SceneViewRect IMGUIContext::DrawExternalTextureInCurrentWindow(
+		castl::shared_ptr<GPUTexture> const& texture, int32_t sceneId)
+	{
+		ImVec2 const viewportPos = ImGui::GetMainViewport()->Pos;
+		ImVec2 const contentMin = ImGui::GetCursorScreenPos();
+		ImVec2 avail = ImGui::GetContentRegionAvail();
+		bool const forcedZero = ReadEnvFlag(kDockingZeroSizeVariable);
+		if (forcedZero)
+		{
+			avail = ImVec2(0.0f, 0.0f);
+		}
+		SceneViewRect rect{ contentMin.x - viewportPos.x, contentMin.y - viewportPos.y, avail.x, avail.y };
+		m_LastSceneViewContentRect = cacore::Rect<float>{ rect.x, rect.y, rect.width, rect.height };
+		m_HasLastSceneViewContentRect = true;
+		// 5.2：每个 scene id 各存一份，双 SceneView 的 C# 自报矩形逐个与独立 oracle 核对。
+		m_SceneViewContentRects[sceneId] = m_LastSceneViewContentRect;
+		if (avail.x <= 0.0f || avail.y <= 0.0f)
+		{
+			++m_ZeroSizeSceneViewSkips;
+			// 零尺寸显式态（design D5）：具名日志 + 不画 `ImGui::Image`。没有 draw cmd，也就不存在
+			// 在显示侧被回退成字体纹理的那条路（MUST NOT 静默绑字体纹理）。
+			CA_LOG("IMGUIContext::SceneView：活窗内容区 {}x{}（scene index {}，强制零尺寸={}）—— 显式跳过绘制、不绑字体纹理",
+				avail.x, avail.y, sceneId, forcedZero ? 1 : 0);
+			return rect;
+		}
+		IMGUITextureViewContext viewContext{ {}, {}, { contentMin.x, contentMin.y, avail.x, avail.y }, {}, sceneId };
+		IMGUIViewportContext* pUserData = (IMGUIViewportContext*)ImGui::GetWindowViewport()->PlatformUserData;
+		if (pUserData != nullptr)
+		{
+			viewContext.m_WindowHandle = pUserData->pWindowHandle;
+		}
+		viewContext.m_ExternalTexture = texture;
+		viewContext.m_TextureDescriptor = texture->GetDescriptor();
+		m_TextureViewContexts.push_back(viewContext);
+		IMGUITextureViewContext* pViewContext = &m_TextureViewContexts.back();
+		ImTextureID texID = (uint64_t)(pViewContext);
+		ImGui::Image(texID, avail, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+		return rect;
+	}
+
+	SceneViewRect IMGUIContext::DrawSceneView(castl::string const& title, int32_t id,
+		castl::shared_ptr<GPUTexture> const& texture)
+	{
+		if (title.empty() || texture == nullptr)
+		{
+			++m_ZeroSizeSceneViewSkips;
+			CA_LOG_ERR("IMGUIContext::SceneView：标题为空或外部纹理为空（scene index {}，标题 \"{}\"）—— 本帧显式跳过、不绑字体纹理",
+				id, title.c_str());
+			return {};
+		}
+		// 浮动（红态 / 未 dock）时给一个确定尺寸；dock 时被节点尺寸覆盖。
+		ImGui::SetNextWindowSize(ImVec2(512.0f, 320.0f), ImGuiCond_FirstUseEver);
+		ImGui::Begin(title.c_str());
+		SceneViewRect const rect = DrawExternalTextureInCurrentWindow(texture, id);
+		ImGui::End();
+		return rect;
+	}
+
+	cacore::Rect<float> IMGUIContext::DrawExternalTextureForSpike(castl::shared_ptr<GPUTexture> const& texture,
+		int32_t sceneId, castl::string const& title)
+	{
+		// 1.1 spike 的临时显示钩子：固定窗口铺满主视口（无标题栏、无 padding），让捕获 RT 的中心
+		// 像素就是这张外部纹理的中心。只给 spike 用例用。
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+		ImGui::SetNextWindowPos(viewport->Pos);
+		ImGui::SetNextWindowSize(viewport->Size);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+			ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+		SceneViewRect const rect = DrawExternalTextureInCurrentWindow(texture, sceneId);
+		ImGui::End();
+		ImGui::PopStyleVar();
+		return { rect.x, rect.y, rect.width, rect.height };
+	}
+
+	SceneViewRect ImGuiBinding::SceneView(castl::string const& title, int32_t id,
+		castl::shared_ptr<graphics_backend::GPUTexture> const& tex)
+	{
+		if (m_Context == nullptr)
+		{
+			CA_LOG_ERR("ImGuiBinding::SceneView：IMGUIContext 指针未注入（Init 里的 SetContext 没生效）");
+			return {};
+		}
+		return m_Context->DrawSceneView(title, id, tex);
+	}
+
 	void ShowExampleAppDockSpace(bool* p_open)
 	{
 		// READ THIS !!!
@@ -470,6 +883,9 @@ namespace imgui_display
 	{
 		p_RenderBackend = pModuleManager->GetInstance<CRenderBackend>();
 		p_WindowSystem = pModuleManager->GetInstance<IWindowSystem>();
+		// imgui-docking-sceneview 4.1：SceneView 要回调 IMGUIContext 的显示侧（开窗 / 绑外部纹理 /
+		// 记录矩形），绑定实例跟着拿到指针；其余五方法仍是无状态转发。
+		m_ImGuiBinding.SetContext(this);
 
 		// imgui-editor-framework 1.2 / design D1：把 IImGui 的实现登记给 CSharpHost —— 与
 		// `IResourceRegistry` 在 CSharpHost.cpp 里 `SetInterfaceInstance(...)` 的登记方式同形。
@@ -571,9 +987,10 @@ namespace imgui_display
 
 		unsigned char* fontData;
 		int texWidth, texHeight;
-		// 规范做法：字体位图按 RGBA32 上传，A 通道就是覆盖率（Imgui.slang 读 `.aaaa`）。
+		// 规范做法：字体位图按 RGBA32 上传 —— `GetTexDataAsRGBA32` 写的是 RGB 恒 255 + A=覆盖率，
+		// 所以 Imgui.slang 采样完整 `.rgba` 后，文字输出 = 顶点色 × (1,1,1,覆盖率)（颜色与覆盖率都对）。
 		// 早先用 GetTexDataAsAlpha8 + E_R8_UNORM，要靠采样视图的 SingleChannel(eR) 把 R 复制到 RGBA
-		// 才能让 `.aaaa` 读到覆盖率 —— 那条链依赖 swizzle 在每个后端都被忠实应用，换成 identity 就白块。
+		// 才能让覆盖率读到 alpha —— 那条链依赖 swizzle 在每个后端都被忠实应用，换成 identity 就白块。
 		io.Fonts->GetTexDataAsRGBA32(&fontData, &texWidth, &texHeight);
 
 		m_Fontimage = p_RenderBackend->CreateGPUTexture(GPUTextureDescriptor::Create(texWidth, texHeight
@@ -722,6 +1139,12 @@ namespace imgui_display
 
 	void IMGUIContext::UpdateIMGUI()
 	{
+		// imgui-docking-sceneview 2.1 / design D1：门控新帧路径（默认关 = 下面原来的 demo 完全不变）。
+		if (IsDockingFrameGateEnabled())
+		{
+			UpdateDockingFrame();
+			return;
+		}
 		m_TextureViewContexts.clear();
 		NewFrame();
 		auto& io = ImGui::GetIO();
@@ -926,8 +1349,8 @@ namespace imgui_display
 		shaderArgs->SetSampler(CANAME("IMGUITextureSampler"), TextureSamplerDescriptor::LinearClamp());
 
 		auto defaultImageArgs = GetRenderBackend()->CreateShaderStruct("IMGUITextureBinding");
-		// 字体纹理是 RGBA32，A 通道本就是覆盖率，采样视图用 identity（不再挂 SingleChannel(eR)）：
-		// 否则 RGBA 纹理的 R 恒为 255，`.aaaa` 会把覆盖率读成 1，白块原样复现。
+		// 字体纹理是 RGBA32（RGB=255、A=覆盖率），采样视图用 identity（不挂任何单通道 swizzle）：
+		// 挂 SingleChannel(eR) 会把 R=255 灌进 alpha，覆盖率恒为满值、白块原样复现。
 		defaultImageArgs->SetImage(CANAME("IMGUITexture"), m_Fontimage
 			, GPUTextureView::CreateDefaultForSampling(ETextureFormat::E_R8G8B8A8_UNORM));
 
@@ -962,7 +1385,19 @@ namespace imgui_display
 				IMGUITextureViewContext* textureContext = (IMGUITextureViewContext*)id;
 				if (textureContext != nullptr)
 				{
-					if (textureContext->m_ViewportRect.width > 0 && textureContext->m_ViewportRect.height > 0)
+					// imgui-docking-sceneview 4.1（design D3）：外部 GPUTexture（C# 创建、OnFrame 内
+					// 渲好）直接绑成采样纹理 —— 跨图共享同一个纹理对象，**不**在图内 AllocImage，
+					// 也不因矩形尺寸改动它。零尺寸的外部纹理根本不会产生这条 draw cmd（SceneView
+					// 侧已显式跳过），这里的顺序保证它绝不会被换成字体纹理。
+					if (textureContext->m_ExternalTexture != nullptr)
+					{
+						auto externalImageArgs = GetRenderBackend()->CreateShaderStruct("IMGUITextureBinding");
+						externalImageArgs->SetImage(CANAME("IMGUITexture"), textureContext->m_ExternalTexture,
+							GPUTextureView::CreateDefaultForSampling(
+								textureContext->m_ExternalTexture->GetDescriptor().format));
+						pUserData->m_TextureBindings.push_back(externalImageArgs);
+					}
+					else if (textureContext->m_ViewportRect.width > 0 && textureContext->m_ViewportRect.height > 0)
 					{
 						//ETextureAccessType::eSampled | ETextureAccessType::eTransferDst | ETextureAccessType::eRT
 						textureContext->m_TextureDescriptor = GPUTextureDescriptor::Create(
@@ -979,6 +1414,11 @@ namespace imgui_display
 					}
 					else
 					{
+						// 历史 `CustomTexture` 路径的零尺寸分支：显式打日志（不再静默）后回退字体纹理。
+						// SceneView 的外部纹理走上面的分支，不会到这里（design D5 的 MUST NOT）。
+						CA_LOG("IMGUIContext：纹理视图矩形宽/高<=0（{}x{}，scene index {}）—— 显式跳过内容绘制（历史 CustomTexture 路径回退字体纹理）",
+							textureContext->m_ViewportRect.width, textureContext->m_ViewportRect.height,
+							textureContext->m_SceneViewIndex);
 						pUserData->m_TextureBindings.push_back(defaultImageArgs);
 					}
 				}

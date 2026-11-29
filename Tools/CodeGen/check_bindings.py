@@ -611,6 +611,17 @@ SHARED_VALUE_TYPES = {
         "public float width;",
         "public float height;",
     ],
+    # imgui-docking-sceneview 4.1（design D3）：`IImGui::SceneView` 的纯标量返回记录（四 float）。
+    # 它按值返回、被当成"共享公开值类型"只发一份 .Bindings.cs（没有 .cpp）—— 必须在这里登记，
+    # 否则"只有 .cs 没有 .cpp"会被判成缺产物。
+    "SceneViewRect": [
+        "[StructLayout(LayoutKind.Sequential)]",
+        "public struct SceneViewRect",
+        "public float x;",
+        "public float y;",
+        "public float width;",
+        "public float height;",
+    ],
     "MonitorInfo": [
         "[StructLayout(LayoutKind.Sequential)]",
         "public struct MonitorInfo",

@@ -1,0 +1,84 @@
+================================================================================
+imgui-docking-sceneview 任务 5.1 —— C# OnFrame 渲自有 GPUTexture + SceneView 提交 + 三红态
+================================================================================
+执行：主循环（构建 + 跑测试），实现子 agent 记录。构建 Debug（out/build/x64-debug），后端 Vulkan。
+用例 `TestImGuiDockingSceneView`（独立进程，只单跑）。主循环 **S8 运行**：BUILD_EXIT=0、
+`TestImGuiDockingSceneView exit=0 pass`。原始日志：
+    evidence/5.1-TestImGuiDockingSceneView.log（stdout 逐字）
+    evidence/5.1-TestImGuiDockingSceneView-validation.log（**0 字节** = 验证层零输出）
+
+--------------------------------------------------------------------------------
+一、落地核对
+--------------------------------------------------------------------------------
+- C# 在 `OnFrame` 里：`DockingSceneTarget.Render` 用外部 GPUTexture（`CreateGPUTexture`，eSampled|eRT|
+  eTransferSrc|eTransferDst）+ `ScriptRenderTarget` 渲动态场景（颜色由帧号决定）→ `SubmitGraph` 立即
+  执行 + WaitIdle（先于 C++ Render/Draw）；然后 `IImGui.SceneView("SceneView", 0, texture)` 提交显示。
+- 显示侧（C++）：`IMGUIContext::DrawSceneView` 开窗、把外部纹理按
+  `GPUTextureView::CreateDefaultForSampling(format)` 绑采样（`PrepareSingleViewGUIResources` 的外部纹理
+  分支，不在图内 AllocImage）、返回活窗内容区四 float；C# 用返回矩形在下一帧对齐 RT 尺寸。
+- ImGui 着色器（`CAResources/Shaders/Imgui.slang`）：`SampleFont`（`.aaaa`）→ `SampleImguiTexture`
+  （`.rgba`）。依据：字体图集 RGBA32、RGB 恒 255（imgui_draw.cpp 的 `GetTexDataAsRGBA32` 写
+  `IM_COL32(255,255,255,coverage)`），所以文字 = 顶点色 × (1,1,1,coverage) 不回归；场景纹理则显示真实 RGB。
+- 结构化读数：窗矩形（C++ 独立 oracle：`GetLastSceneViewContentRect` = ImGui 内容区 API 直接算）、
+  SceneView 中心像素 RGBA（捕获 RT 读回）、RT 哈希（外部纹理读回后 FNV-1a）、场景 pass 数、帧号。
+- 红态①：C# `norender` —— 用可读回的全零纹理（eSampled|eTransferSrc），场景从未渲染；
+  红态②：C# `late` —— OnFrame 只提交 SceneView 不渲，图执行之后才用 `..._RENDER_NOW=1` 补渲；
+  红态③：`CASCADED_IMGUI_DOCKING_NODOCKSPACE=1` —— C++ 拆掉 dockspace 节点、窗矩形浮动。
+
+--------------------------------------------------------------------------------
+二、绿态（逐字日志）
+--------------------------------------------------------------------------------
+命令（主循环）：GPUBackendTester.exe --backend vulkan --test TestImGuiDockingSceneView --headless 8
+日志逐字：
+    TestImGuiDockingSceneView 绿态帧 4：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=4、RT=704x445
+    TestImGuiDockingSceneView 绿态帧 5：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=5、RT=704x445
+    TestImGuiDockingSceneView 绿态帧 6：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=6、RT=704x445
+    TestImGuiDockingSceneView 绿态捕获：中心 (99,71,97,255)（第 7 帧的当帧颜色）
+（帧号 7 的写死颜色 = (99,71,97,255)；RT 尺寸在预热帧后已对齐到 704x445。内容区/C# 收到矩形逐字相等 =
+ 返回 SceneViewRect 与 C++ 独立 oracle 相差 ≤1px；RT 尺寸与内容区差 ≤4px。）
+
+--------------------------------------------------------------------------------
+三、零尺寸显式态（design D5）
+--------------------------------------------------------------------------------
+日志逐字：
+    IMGUIContext::SceneView：活窗内容区 0x0（scene index 0，强制零尺寸=1）—— 显式跳过绘制、不绑字体纹理
+    TestImGuiDockingSceneView 零尺寸显式态：跳过计数 0 → 1、捕获中心 (14,14,14,240)（不是当帧场景色 rgb(136,124,168)）
+判据：`GetZeroSizeSceneViewSkips()` 必须增；捕获中心不得等于当帧场景色（证明没画图）；实现上零尺寸时
+不调 `ImGui::Image`，因此不存在"回退字体纹理"的 draw cmd（MUST NOT 静默绑字体纹理）。
+
+--------------------------------------------------------------------------------
+四、三红态互异（逐字日志）
+--------------------------------------------------------------------------------
+    TestImGuiDockingSceneView 红态①（未渲）：SceneView 中心 (14,14,14,0)、RT 中心 (0,0,0,0)、pass=0、RT 哈希 DCE53C1DF8560F83
+    TestImGuiDockingSceneView 红态②（后渲）：采样到旧帧 (47,103,221,255)（第 11 帧），补渲当帧 (84,156,132)（第 12 帧）
+    TestImGuiDockingSceneView 红态③（无 dockspace）：SceneView 浮动 rect=(137.0,166.0 720.0x480.0)、docked=0、节点=无
+    TestImGuiDockingSceneView 三红态互异：绿 green(center=(99,71,97,255),frame=7,rect=704.000000x445.000000,docked=1)；
+      红① norender(center=(14,14,14,0),passes=0,rtHash=15917194557428993923)；
+      红② late(center=(47,103,221,255),oldFrame=11,newFrame=12)；
+      红③ nodock(rect=137.000000,166.000000 720.000000x480.000000,docked=0,node=absent)
+    TestImGuiDockingSceneView 通过：绿态 SceneView 见当帧真实像素、返回矩形=C++ 独立 oracle、RT 尺寸对齐；未渲/后渲/无 dockspace 三红态读数互异且异于绿态
+说明：
+- 红态① 的"中心"指**场景 RT 中心 = (0,0,0,0)**；SceneView 捕获中心是 (14,14,14,0) = ImGui 窗背景
+  （全零纹理 alpha=0 全透明，不覆盖背景），用例判据是"RT 中心零 + RT 哈希=零哈希（8×8×4 全零的
+  FNV-1a）+ 捕获中心 ≠ 绿态当帧色"。S5 曾把"捕获中心=0"写成硬判据，实测不可达（14,14,14,0），
+  按主循环裁定改为"≠当帧色"（可失败性仍成立：若没渲却看到场景色则红）。
+- 红态② 的采样中心 (47,103,221) = 第 11 帧颜色，补渲的当帧是第 12 帧 (84,156,132)：旧帧 ≠ 当帧。
+- 红态③ 窗矩形 720x480 浮动、docked=0、节点=无。
+
+--------------------------------------------------------------------------------
+五、字体渲染零回归（shader `.aaaa`→`.rgba`）
+--------------------------------------------------------------------------------
+命令（主循环，Debug/Vulkan）：
+    GPUBackendTester.exe --backend vulkan --test TestIMGUI --headless 4
+    GPUBackendTester.exe --backend vulkan --test TestImGuiBinding --headless 8
+原始日志：evidence/6.1-font-TestIMGUI.log、evidence/6.1-font-TestImGuiBinding.log（均 pass；
+TestImGuiBinding 的独立 oracle 矩形判据仍按写死期望 ±2px 通过）。文字输出 = 顶点色 × (1,1,1,coverage)，
+与改前 `.aaaa` 的差别只在"场景纹理 RGB 现在可见"，字体覆盖率/颜色不变（全量 run-all 与视觉验收由主循环 6.1/6.2 另跑）。
+
+--------------------------------------------------------------------------------
+六、结论
+--------------------------------------------------------------------------------
+- 绿态：docked SceneView 捕获中心 = 写死的当帧 RGBA（动态场景，帧号驱动）；返回 SceneViewRect = C++ 独立
+  oracle；RT 尺寸按返回矩形对齐；外部纹理跨图采样见真实像素。
+- 零尺寸显式跳过 + 日志，未回退字体纹理。
+- 三红态读数互异且均异于绿态；验证层对 5.1 用例零输出（validation 日志 0 字节）。

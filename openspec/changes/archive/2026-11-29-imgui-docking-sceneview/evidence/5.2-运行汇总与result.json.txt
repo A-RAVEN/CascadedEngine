@@ -1,0 +1,14 @@
+﻿BUILD=0
+GREEN=0
+GREEN_RESULT:
+[
+  {"name":"TestImGuiDockingSceneView","status":"pass","duration_ms":701,"exit_code":0}
+]
+
+RED=1
+RED_RESULT:
+[
+  {"name":"TestImGuiDockingSceneView","status":"fail","duration_ms":342,"exit_code":1,"error":"E_SCENEVIEW2_SHARED: 红态：两个 SceneView 共用同一张外部纹理（句柄 844424930131969），两窗捕获中心同为 (182,36,72,255)、RT 哈希同为 13494284598468381076 —— 判红"}
+]
+
+LAYOUT=0

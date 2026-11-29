@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-003",
+  "face": "无中生有（引文与符号溯源）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-docking-sceneview/design.md（D3 第 27 行）；specs/editor-imgui-docking-sceneview/spec.md（第 33 行与第 43 行）；对照 CACore/header/CodeGenMeta.h、Tools/CodeGen/README.md 第十三节、Tools/CodeGen/CodeGenMain.cpp 的返回位置记录规则。",
+  "anchor": "design.md:27「返回 `{ImageHandle, rect}`」；spec.md:33「返回 `{ImageHandle, rect}`。ImageHandle MUST 用现有 `CA_BIND_VALUE` 按值过界」；spec.md:43「生成器本体 MUST 零改动」。",
+  "problem": "「按值返回一个装着 ImageHandle 和 rect 的合成记录」在现有绑定投影里没有对应形状。① `CA_BIND_VALUE` 的投影规则是把它单独投成 `(kind 枚举, 对象句柄 uint64, 名称 ptr + len)` 的组合线形（CodeGenMeta.h:217-220），它只作为参数/返回的**单个过界值**被特判，没有被定义为「可以当记录字段再按值返回」。② README 第十三节把边界形状限定为「blittable 标量与递归纯标量记录」等五类（README.md:989-991），记录按值返回那一行只覆盖「公开数据记录（平坦 / 嵌套 / bool / 窄枚举 / 记录级 EnumFlags）」（README.md:1017）——没有一个含句柄字段的记录按值返回的先例。③ 生成器对返回位置的记录明确拒绝「值类容器 / 命名映射 / 接口对象引用」字段（CodeGenMain.cpp:10073-10088，逐字「返回位置的这些形状维持不可绑」），方向与工件要的合成记录相反。于是 spec 的「返回 `{ImageHandle, rect}`」与「生成器本体 MUST 零改动」两条 MUST 无法同时满足：要么把签名改成两个方法/出参（例如 `SceneViewImage(id)` + `SceneViewRect(id)`），要么改生成器新增形状。工件两条都没选，D6/tasks 4.1 也只写了发号与审计补行，没有一条针对这个形状的验证。",
+  "evidence": "见 `证据-溯源-003.md`：`CodeGenMeta.h:217-220` 逐字「它只作为参数/返回的过界值……投影成 `(kind 枚举, 对象句柄 uint64, 名称 ptr + len)` 的组合线形」；`README.md:989-991` 五类形状「blittable 标量与递归纯标量记录……」；`README.md:1017` 记录按值返回的覆盖范围；`README.md:1108`「返回位置的记录容器 / 映射 / 含句柄容器」仍不支持；`CodeGenMain.cpp:10073-10088` 的拒绝分支逐字。",
+  "suggestion": "二选一并写进 spec/design：① 改成两个方法（返回 ImageHandle 的 `SceneViewImage` 与返回矩形的 `SceneViewRect`，或一个方法带回填的矩形参数），这是现有投影矩阵能直接出的形状，不需要改生成器；② 如果坚持合成记录，就把「生成器本体 MUST 零改动」删掉，另立一条生成器形状任务并给出它在投影矩阵里的位置与拒绝条件。同时把 tasks 4.1 的验收补上「生成产物里 SceneView 的 C ABI 签名逐字」，否则这条形状没有可核读数。"
+}

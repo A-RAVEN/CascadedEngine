@@ -1,13 +1,19 @@
 #pragma once
 #include <CASTL/CAString.h>
+#include <CASTL/CASharedPtr.h>
 #include <stdint.h>
 #include <CodeGenMeta.h>
+#include <GPUTexture.h>
 
-// C# 可调的 ImGui 窄面（imgui-editor-framework 首批最小切片 / design D2）。
+// C# 可调的 ImGui 窄面。
 //
-// 定位：这是**正向**绑定接口（引擎实现、C# 调），只收首批 5 个方法：
+// 定位：这是**正向**绑定接口（引擎实现、C# 调）。首批五方法（`imgui-editor-framework`）为
 //   Begin(标题, flags) -> 是否展开 / End() / Button(标签) -> 是否点击 /
-//   Text(文本) / Checkbox(标签, 当前值) -> 新值。
+//   Text(文本) / Checkbox(标签, 当前值) -> 新值；
+// `imgui-docking-sceneview`（design D1/D3）把表面扩为**六方法**，新增
+//   `SceneView(标题, sceneId, 外部纹理) -> SceneViewRect`（本文件里「只收五方法」的旧约束到此
+//   superseded —— 不要再按那句话拒绝新的 ImGui 方法；仍不许把 docking / 反向回调塞进这个头：
+//   docking 全在 IMGUIContext 的 C++ 侧，反向帧回调在 IImGuiUI）。
 //
 // 形状约定（全部落在生成器现有投影矩阵里，本批不改生成器）：
 //   * `castl::string` 入参走 UTF-8 两段（`char const*` + 长度）；
@@ -16,10 +22,25 @@
 //   * `Checkbox` 的 `bool*` 出参改成**按值入、按新值返回**（出参 → 返回），
 //     所以托管表面是 `bool Checkbox(string label, bool value)`，返回值就是勾选后的值。
 //
-// 实现见 `ImGuiBinding`（同目录）。Image / InputText / C# EditorWindow 框架 / 反向帧回调 /
-// 编辑器接入都不在本批（proposal「后置清单」），不要往这个头里加。
+// SceneView 的形状（imgui-docking-sceneview design D3，实测见代码生成器探针）：
+//   * 外部纹理按**对象句柄**过界 ⇒ 入参必须是 `castl::shared_ptr<GPUTexture> const&`，托管表面收
+//     生成的 `GPUTexture` 对象。**不是**裸接口 `GPUTexture const&`：生成器把它当镜像记录、直接
+//     拒绝（"找不到类型定义"），也不返回值类。
+//   * 返回值是**纯标量记录** `SceneViewRect`（四个 float）⇒ 生成器出 16 字节镜像 + 逐字段布局
+//     自检。**不能用** `cawindow::FloatRect`：它是 `cacore::Rect<float>` 的别名（typedef/模板
+//     实例），返回位置的记录镜像按短名查定义、查不到（同样实测拒绝）。
 namespace imgui_display
 {
+	// SceneView 返回的活窗内容区矩形（左上角 + 宽高，单位是 ImGui 的主视口坐标）。
+	// 四 float 纯标量、标准布局：生成器按公开记录出 C 镜像与托管同名记录。
+	struct SceneViewRect
+	{
+		float x;
+		float y;
+		float width;
+		float height;
+	};
+
 	CA_BIND()
 	class IImGui
 	{
@@ -41,5 +62,14 @@ namespace imgui_display
 
 		// 一个复选框：`value` 是当前值，返回勾选后的新值（真转发 `ImGui::Checkbox`）。
 		virtual bool Checkbox(castl::string const& label, bool value) = 0;
+
+		// 一个 SceneView 窗口（第六方法，imgui-docking-sceneview design D3）：
+		//   * 用 `title` 开窗（窗口名是 C++ DockBuilder 默认布局的分配键，契约名见 IMGUIContext.cpp）；
+		//   * 把 `tex` 绑成采样纹理、铺满窗口内容区显示（外部 GPUTexture，后端全局登记、跨图共享）；
+		//   * 记录活窗内容区矩形与 `id`（scene index），返回值就是该矩形。
+		// rect 宽或高 <= 0（折叠窗 / 零尺寸节点）时显式跳过绘制 + 日志标记，MUST NOT 静默改绑字体纹理；
+		// 返回值仍是内容区矩形（可能宽高 <= 0）。
+		virtual SceneViewRect SceneView(castl::string const& title, int32_t id,
+			castl::shared_ptr<graphics_backend::GPUTexture> const& tex) = 0;
 	};
 }

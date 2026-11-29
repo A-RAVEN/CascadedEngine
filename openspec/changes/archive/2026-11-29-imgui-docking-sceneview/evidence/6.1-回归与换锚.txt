@@ -1,0 +1,12 @@
+imgui-docking-sceneview 6.1 回归与换锚（主循环验收）
+
+一、回归（TestCSharpImporter shLib 换锚后，S9/复跑）
+- run-all 两后端：vulkan 22/22 pass、d3d12 22/22 pass（6.1-reg-vulkan.json / 6.1-reg-d3d12.json），exit 0。
+- CoreTests 26 PASSED（6.1-CoreTests.txt）。
+- 定向用例（S8）：1.1 spike / 5.1 SceneView / 2.1 帧 / 3.1 布局 绿 pass，2.1-red E_DOCKING_PHASE / 3.1-red E_DOCK_FLOAT，全部 validation 0 字节；字体回归 TestIMGUI/TestImGuiBinding pass。
+- TestCSharpImporter shLib 换锚（Imgui.slang .rgba 连带）：新锚 Vulkan 9defb002…/D3D12 5de89fb1…，红绿闭环见 6.1-shLib换锚.txt + 6.1-shLib旧锚红-TestCSharpImporter.log。
+
+二、绑定基线换锚四步
+① 全绿构建（S9 BUILD=0）；② 旧锚 224（imgui-editor-framework 3.1-新锚）封存 6.1-旧锚封存件.txt；③ 新锚重取 6.1-新锚.txt 228 条；④ 逐文件差异 6.1-换锚前后对照.txt（5 变：3 聚合+IImGui.cpp/.cs；4 增：IImGuiUI.cpp/.cs+SceneViewRect.cs+registry.part；0 删）。
+- 新锚对账 0/0/0、--self-test 过。
+- 发号：--update-ids 后 interface-ids.lock 含 15 IImGuiUI + high water 15（与工具一致）。

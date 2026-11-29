@@ -129,6 +129,8 @@
 
 **绑定首切片已落地（2026-11-29）**：change `imgui-editor-framework` 7/7 完成并归档到 `openspec/changes/archive/2026-11-29-imgui-editor-framework/`——`imgui_display::IImGui` 5 方法经 CodeGen 出 `imgui_display__IImGui.Bindings.cpp/.cs`，`ImGuiBinding` 逐方法转发 `ImGui::`，注册三处落地（IMGUIContext 链 `ScriptHost` + CSharpHost `kBindingPolicies` 补行 + `SetInterfaceInstance` 登记，C# 经 `get_interface_api` 取表画 UI），新测试 `TestImGuiBinding` 独立进程可测（输入注入 + 读数文件 + 独立 oracle）。验收：TestImGuiBinding 通过、三红态干净、run-all 两后端 22/22、CoreTests 26、绑定基线 224 对账 0/0/0、2.2 中文截图视觉验收通过。新能力规范 `openspec/specs/editor-imgui-framework/spec.md`（5 要求/8 场景）生效。
 
+**docking + SceneView 已落地（2026-11-29）**：change `imgui-docking-sceneview` 9/9 完成并归档到 `openspec/changes/archive/2026-11-29-imgui-docking-sceneview/`——C++ `DockBuilder` 默认布局（docking 全在 C++、不暴露 C#）、反向帧回调 `IImGuiUI`（门控新帧路径 NewFrame→dockspace→OnFrame→Render→Draw，单一 C# 回调、主线程）、`IImGui.SceneView` 收 C# 外部 `GPUTexture` 并返回 `imgui_display::SceneViewRect`、C# 渲染管线跨图排序（OnFrame 内用 `ScriptRenderTarget` 渲自有 RT，先于 ImGui 采样）、双 SceneView 同 dock 各自独立 RT/相机。验收读数：run-all 两后端各 22/22、CoreTests 26、绑定基线换锚 224→228（5 变/4 增/0 删）、spike 与各定向用例 validation 日志 0 字节、双 SceneView 截图视觉验收（两窗各自当帧色）。新能力规范 `openspec/specs/editor-imgui-docking-sceneview/spec.md`（6 要求/10 场景）生效，`editor-imgui-framework` 规范 MODIFIED（IImGui 五→六方法、审计 121）。
+
 ### 阶段 7：独立程序与验证游戏
 
 目标：补齐独立程序入口、资产打包和 C# 运行时部署，选定一款验证游戏，并按其需要补物理、音频、运行时界面等能力。性能数据用于决定哪些 C# 热路径需要下沉到 C++，不预先按概念名称划分语言边界。

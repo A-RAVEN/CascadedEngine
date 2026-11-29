@@ -24,7 +24,8 @@
 12	ResourceImporterProductions	resource_management::ResourceImporterProductions	GeneralResources/header/CAResource/ResourceImporter.h
 13	IResourceRegistry	cs_script::IResourceRegistry	Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h
 14	IImGui	imgui_display::IImGui	IMGUIContext/header/IMGUIContext/IImGui.h
-# high water 14
+15	IImGuiUI	imgui_display::IImGuiUI	IMGUIContext/header/IMGUIContext/IImGuiUI.h
+# high water 15
 # scope fixture
 8	IBindRegistry8	ca_bind_fixture::IBindRegistry8	Tools/CodeGen/BindableShapes.RenderRegistry.h
 9	IBindRegistry9	ca_bind_fixture::IBindRegistry9	Tools/CodeGen/BindableShapes.RenderRegistry.h

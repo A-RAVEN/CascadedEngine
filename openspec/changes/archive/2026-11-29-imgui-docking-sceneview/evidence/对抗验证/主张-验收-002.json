@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-验收-002",
+  "id": "主张-验收-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "status": "未修复（只读攻击；未改工件与代码）",
+  "claim": "5.1 要求三类红态「读数互异且异于绿态」，但设计自己把「排序错」与「SceneView 未渲染」都定义成 RT 空，两者是同一个观测；「无 dockspace」只改窗位置、场景像素与绿态相同；工件又没有定义「读数」包含哪些字段，单像素/单张捕获图不可能让三者互不相同。",
+  "artifact": "openspec/changes/imgui-docking-sceneview/tasks.md 5.1；openspec/changes/imgui-docking-sceneview/design.md D7；openspec/changes/imgui-docking-sceneview/specs/editor-imgui-docking-sceneview/spec.md「三类红态各自可失败」",
+  "anchor": "tasks.md 5.1：「三红态（排序错/无 dockspace/未渲染）读数互异且异于绿态」；design.md D7：「红态：① 排序错（C# 后渲）→采样空；② 无 dockspace→窗浮动/不布局；③ SceneView 未渲→RT 空。」；spec.md：「三者捕获读数 MUST 互不相同且均与绿态不同（证明判据非恒真）」",
+  "problem": "按 D7 的字面：① 排序错导致 ImGui 采样到空 RT；③ SceneView 未渲染也导致 RT 空——两者的捕获像素相同。② 无 dockspace 改变的是窗口位置，SceneView 里的场景内容仍照常渲染，若「读数」是窗内像素，则它与绿态相同；若「读数」只取整张窗口捕获，则还要处理背景/边框/其它窗口的遮挡。工件没有把「读数」定义成一个可比较的结构（例如窗矩形 + RT 中心像素 + RT 全图哈希 + C# 提交次数/pass 数 + 帧号），只写「读数互异」。现有捕获助手只判「非全零」，TestIMGUI 的逐视口捕获也只写 PNG 不判读；要满足「三者互不相同」，实现者只能自己发明一套读数，或者把某两个红态做成同一类（例如把 ① 也报成「未渲染」）来凑——两种都不证明判据非恒真。",
+  "evidence": "见 证据-验收-002.md。关键实测：design.md D7 的逐字引文（① 与 ③ 都写「空/RT 空」）；spec.md 的「三者捕获读数 MUST 互不相同」；Test/GPUBackendTester/Main.cpp 的 WriteReadbackPNG 只判「bool nonEmpty = false;」与「capture is BLANK (nonEmpty=false)」；TestIMGUI 的捕获循环只调 WriteReadbackPNG 写 PNG，没有对每个视口做像素或矩形断言；IMGUIContext.h 有 LogViewports() 诊断，但 5.1 没有要求把它的几何读数纳入判据。",
+  "suggestion": "把「读数」写死成结构化记录：窗矩形（相对主视口）+ RT 中心/左上/右下像素 + RT 全图哈希 + 本帧 C# SubmitGraph 次数/pass 数 + 帧号；给三类红态各写一组期望（① 中心像素=哨兵色且 pass 数=0 或 RT 未写；② 窗矩形不等于 dock 节点矩形但中心像素=红；③ 窗矩形在 dock 内但中心像素=哨兵色），逐字段判，不再用一句「互不相同」。或者把 spec 的「互不相同」拆成三条各自可失败的断言。"
+}

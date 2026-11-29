@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-001",
+  "face": "无中生有（引文与符号溯源）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-docking-sceneview/design.md（D3 第 27 行）；specs/editor-imgui-docking-sceneview/spec.md（第 19 行「C# 窗口（Begin/SceneView 同名）」与第 33 行 SceneView 要求）；对照 IMGUIContext/header/IMGUIContext/IMGUIContext.h 与 IMGUIContext/IMGUIContext.cpp。",
+  "anchor": "design.md:27「`IImGui.SceneView(castl::string title, int32 id)` 内部做 DrawView 等价（记录 rect+id、发 Image），返回 `{ImageHandle, rect}`」；spec.md:19「C# 窗口（Begin/SceneView 同名）MUST 被 C++ 按名分配进 dock 节点」；IMGUIContext.h:108「void DrawView(int id = 0);」。",
+  "problem": "`DrawView` 这个符号存在，但语义不是工件说的那样：它没有 title 参数（只有 `int id`），函数体内部自己 `ImGui::Begin(\"View\")` 到 `ImGui::End()`，窗口名写死为 \"View\"；它记录的矩形还是屏幕绝对坐标（`vMin.x += ImGui::GetWindowPos().x`、`vMin.y += ImGui::GetWindowPos().y`）。照 design 的「内部做 DrawView 等价」实现，SceneView 会自己开一个名为 \"View\" 的根窗，而 spec 要求按 C# 的 `Begin/SceneView` 同名窗口去 dock——窗口名落到 \"View\" 上，同名契约失效；若 C# 先 `Begin(title)` 再调 SceneView，同一帧就出现两个根窗（C# 的 title 窗 + SceneView 的 \"View\" 窗），C# 的 `End()` 与 SceneView 内部的 `End()` 顺序也不再是单窗。另外 rect 是屏幕绝对坐标，C# 若按 spec 拿它当 SceneView 渲染目标（RT）的视口矩形，原点会偏出 RT。工件既没写 SceneView 是否自己开窗，也没写 rect 的坐标系（屏幕坐标还是 RT 局部坐标）。",
+  "evidence": "见 `证据-溯源-001.md`：`IMGUIContext.cpp:322` 逐字 `void IMGUIContext::DrawView(int id)`、`:326` `ImGui::Begin(\"View\");`、`:331` `vMin.x += ImGui::GetWindowPos().x;`、`:345` `ImGui::End();`；`IMGUIContext.h:107-108` 只有 `CustomTexture(offset,size,id)` 与 `DrawView(id)`，都没有 title；`CustomTexture` 不开窗（只 `ImGui::Image`），与 `DrawView` 是两种不同窗口语义；spec.md:19 原文；`Scripting/Managed/Editor/EditorSceneView.cs` 现有 scene view 的 pass 视口从 `(0,0,viewportWidth,viewportHeight)` 起算，与屏幕绝对坐标不是同一空间。",
+  "suggestion": "把 design 的复用对象改成 `CustomTexture`（不开窗、只发 Image，由 C# 的 `Begin(title)` 负责窗口），并把 rect 定义成 RT 局部坐标（0,0,w,h）写进 spec 场景；或者明确写一个会 `Begin(title)` 的新函数、删掉「DrawView 等价」这句，并同步删掉 spec 里「C# Begin 与 SceneView 同窗」的读法。两者只能选一个，不能既让 C# Begin 同名窗、又让 SceneView 复用自己开 \"View\" 窗的 DrawView。"
+}

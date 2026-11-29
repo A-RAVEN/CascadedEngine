@@ -1,0 +1,183 @@
+================================================================================
+imgui-docking-sceneview 任务 4.1 —— 生成器探针 / 审计 121 / 绑定端点落地（实现侧证据）
+================================================================================
+执行者：实现子 agent（构建与测试由主循环跑，本文件只记录**不依赖构建**的探针/判据读数）
+工具：out/build/x64-debug/bin/CodeGen.exe（2026-11-23 15:22:47，3180544 字节）
+include 参数口径：取 out/build/x64-debug/compile_commands.json 里 IMGUIContext.cpp 那条编译单元的
+全部 `-I`（与 build.py 的 _binding_includes 对 IMGUIContext 头的结果同源）。
+以下探针头文件都建在 %TEMP%\cgprobe_evidence\，探针输出目录也清一色落 %TEMP%（不入库）。
+
+--------------------------------------------------------------------------------
+一、旧签名实测（裁定 3a 的依据）
+--------------------------------------------------------------------------------
+探针头 OldSignature.h：
+    #pragma once
+    #include <CodeGenMeta.h>
+    #include <CASTL/CAString.h>
+    #include <stdint.h>
+    #include <GPUTexture.h>
+    #include <CAWindow/WindowSystem.h>
+    namespace imgui_probe
+    {
+        CA_BIND()
+        class IImGuiOldProbe
+        {
+        public:
+            virtual ~IImGuiOldProbe() {}
+            virtual cawindow::FloatRect SceneView(castl::string const& title, int32_t id,
+                graphics_backend::GPUTexture const& tex) = 0;
+        };
+    }
+
+命令：
+    out/build/x64-debug/bin/CodeGen.exe %TEMP%\cgprobe_evidence\OldSignature.h --emit-binding
+        --out-dir %TEMP%\cgprobe_evidence\out_old
+        --audit-script Tools/CodeGen/check_bindable_audit.py
+        --known-interface=GPUTexture=graphics_backend::GPUTexture
+        --known-interface=IWindow=cawindow::IWindow
+        <IMGUIContext.cpp 编译单元的全部 -I> -xc++
+
+真实输出（保真；libclang 的两条 warning 已按无关行略去）：
+    exit=1
+    CodeGen: 跳过审计核对 IImGuiOldProbe —— 它不在审计表覆盖的接口清单里
+    CodeGen: 拒绝嵌套记录 —— IImGuiOldProbe::cawindow::FloatRect：找不到类型定义
+    CodeGen: 拒绝嵌套记录 —— IImGuiOldProbe::graphics_backend::GPUTexture：找不到类型定义
+    CodeGen: --emit-binding 返回 1
+
+结论：修订后的设计里「裸接口 `GPUTexture const&` 入参 + `cawindow::FloatRect` 返回」**不是**生成器
+现有能力（`projectMethod` 把裸接口 const& 当镜像记录；返回位置的记录镜像按短名查定义，typedef
+`FloatRect` 查不到）。裁定改 3a：`shared_ptr<GPUTexture> const&` 入参 + `imgui_display::SceneViewRect`
+（IImGui.h 内声明的四 float 纯标量记录）返回。
+
+--------------------------------------------------------------------------------
+二、新签名探针（裁定 3a 的形状）
+--------------------------------------------------------------------------------
+探针头 NewSignature.h：
+    #pragma once
+    #include <CodeGenMeta.h>
+    #include <CASTL/CAString.h>
+    #include <CASTL/CASharedPtr.h>
+    #include <stdint.h>
+    #include <GPUTexture.h>
+    namespace imgui_probe
+    {
+        struct SceneViewRect { float x; float y; float width; float height; };
+        CA_BIND()
+        class IImGuiNewProbe
+        {
+        public:
+            virtual ~IImGuiNewProbe() {}
+            virtual SceneViewRect SceneView(castl::string const& title, int32_t id,
+                castl::shared_ptr<graphics_backend::GPUTexture> const& tex) = 0;
+        };
+    }
+
+命令：同上，替换头文件与 `--out-dir ...\out_new`，去掉 IWindow 那条 known-interface。
+
+真实输出：
+    exit=0
+    CodeGen: 跳过审计核对 IImGuiNewProbe —— 它不在审计表覆盖的接口清单里
+    [镜像] SceneViewRect ← SceneView 返回
+      [接口] IImGuiNewProbe → 1 条：SceneView
+    [共享类型] imgui_probe__SceneViewRect=imgui_probe::SceneViewRect
+    绑定：接口 1 个 / 方法 1 条 / 产物 1 个 / 拒绝 0 条
+    CodeGen: --emit-binding 返回 0
+
+产物：
+    BindingHandleTable.h
+    imgui_probe__IImGuiNewProbe.Bindings.cpp
+    imgui_probe__IImGuiNewProbe.Bindings.cs
+    imgui_probe__SceneViewRect.Bindings.cs
+（托管表面：`SceneViewRect SceneView(string title, int id, GPUTexture tex)`；C ABI 返回 16 字节
+ `SceneViewRectC`，生成物里带 sizeof / offsetof 逐字段自检。）
+
+--------------------------------------------------------------------------------
+三、真实 IImGuiUI 头（反向接口）生成
+--------------------------------------------------------------------------------
+命令：
+    out/build/x64-debug/bin/CodeGen.exe IMGUIContext/header/IMGUIContext/IImGuiUI.h --emit-binding
+        --out-dir %TEMP%\cgprobe_evidence\out_ui
+        --audit-script Tools/CodeGen/check_bindable_audit.py
+        <IMGUIContext.cpp 编译单元的全部 -I> -xc++
+
+真实输出：
+    exit=0
+      [反向] imgui_display::IImGuiUI：代理 + 抽象基类 ImGuiUIBase + glue（被绑定虚方法 1 条）
+    绑定：接口 1 个 / 方法 1 条 / 产物 1 个 / 拒绝 0 条
+    CodeGen: --emit-binding 返回 0
+
+产物：
+    BindingHandleTable.h
+    imgui_display__IImGuiUI.Bindings.cpp
+    imgui_display__IImGuiUI.Bindings.cs
+    ReverseBindingRuntime.h
+（托管基类名 = `ImGuiUIBase`、注册入口 `IImGuiUIBindings.Create`、反向表 `CreateImpl/ResolveImpl`，
+ 与 C# 探针、C++ 用例里的用法逐字相同。）
+
+--------------------------------------------------------------------------------
+四、生成器零改
+--------------------------------------------------------------------------------
+命令：git status --porcelain -- Tools/CodeGen/CodeGenMain.cpp
+真实输出：（空）
+即 CodeGenMain.cpp 无改动；新增形状全部落在它既有投影矩阵里。
+
+--------------------------------------------------------------------------------
+五、审计对账（INTERFACES 补 IImGuiUI、主表 IImGui 6 行、汇总 121）
+--------------------------------------------------------------------------------
+命令：python Tools/CodeGen/check_bindable_audit.py
+真实输出：
+    扫描 16 个接口、对账 121 条方法、命中 0 处问题（审计表：openspec\changes\archive\2026-10-18-csharp-bindable-surface\evidence\bindable-audit.md）
+    exit=0
+
+--------------------------------------------------------------------------------
+六、真实树上的生成落点（主循环第一次构建时已生成，见 out/build）
+--------------------------------------------------------------------------------
+out/build/x64-debug/codegen/bindings/ 下存在：
+    imgui_display__IImGuiUI.Bindings.cpp / .cs
+    imgui_display__SceneViewRect.Bindings.cs
+    imgui_display__IImGui.Bindings.cpp / .cs（6 条方法，含 SceneView）
+    BindingRegistry.Bindings.cpp 已 `#include "imgui_display__IImGuiUI.Bindings.cpp"` 并登记 route
+    EngineApi.Bindings.cs：`public const uint ImguiDisplay__ImGuiUIInterfaceId = 15;`
+Tools/CodeGen/interface-ids.lock：
+    15<TAB>IImGuiUI<TAB>imgui_display::IImGuiUI<TAB>IMGUIContext/header/IMGUIContext/IImGuiUI.h
+（编号来源唯一：host 段高水位 14 → 15，既有行未动；稍后 `--update-ids` 复核无 diff。）
+
+--------------------------------------------------------------------------------
+七、构建前预演（%TEMP% 里跑完整绑定段 + check_bindings.py，不碰 out/build）
+--------------------------------------------------------------------------------
+临时脚本 %TEMP%\bindprobe_run.py 按 build.py 的 CODEGEN_BINDINGS / CODEGEN_REGISTRIES 逐头跑
+`--list-bind-interfaces` / `--emit-binding` / `--emit-registry`，产物落 %TEMP%\bindprobe，再跑
+`python Tools/CodeGen/check_bindings.py --product-dir %TEMP%\bindprobe`。
+真实读数摘要：
+    22 个头 `--emit-binding` 全部 exit 0；host + fixture 两张登记表 `--emit-registry` exit 0；
+    CHECK exit 0
+    共享值类型问题 0 / 共享值类型限定名问题 0 / 覆盖率问题 0 / 托管表面问题 0 /
+    反向基类问题 0 / 反向两侧对齐问题 0 / 反向代理空体问题 0 / 登记表问题 0
+（过程中曾出现「imgui_display__SceneViewRect：只有 .Bindings.cs 没有 .Bindings.cpp，但它不是登记过的
+共享值类型」——按判据要求把 `SceneViewRect` 登记进 check_bindings.py 的 SHARED_VALUE_TYPES（与
+FloatRect 同形）后归零；登记属于"预期产物清单"，不放松任何判据。）
+
+--------------------------------------------------------------------------------
+八、SceneView 绑定面的行为读数（来自 5.1 用例的绿态，evidence/5.1-TestImGuiDockingSceneView.log）
+--------------------------------------------------------------------------------
+命令（主循环）：GPUBackendTester.exe --backend vulkan --test TestImGuiDockingSceneView --headless 8
+逐字读数：
+    TestImGuiDockingSceneView 绿态帧 4：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=4、RT=704x445
+    TestImGuiDockingSceneView 绿态帧 5：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=5、RT=704x445
+    TestImGuiDockingSceneView 绿态帧 6：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=6、RT=704x445
+    TestImGuiDockingSceneView 绿态捕获：中心 (99,71,97,255)（第 7 帧的当帧颜色）
+即：C# 传入的外部 GPUTexture 在 ImGui 里采样到**真实当帧像素**（中心=写死颜色），返回的
+`SceneViewRect` 与 C++ 侧独立算出的活窗内容区矩形逐字相等（≤1px），RT 尺寸按返回矩形在下一帧对齐。
+审计 121 对账（本文件第五节的 exit=0）与"无值类返回 / 生成器零改"（第四节 + 第一~二节探针）同时成立。
+
+--------------------------------------------------------------------------------
+结论（4.1 的生成器/审计/绑定端点部分）
+--------------------------------------------------------------------------------
+1. SceneView 的最终签名形状在 CodeGen 上可生成（退出 0，产物齐全，托管/C ABI 两侧形状正确）。
+2. 生成器源码零改动（CodeGenMain.cpp 无 diff）。
+3. 审计 16 接口 / 121 方法 / 0 问题；IImGui 6 行、IImGuiUI 反向行、谁实现表、汇总 121 均已在审计表。
+4. 编号 15 与两表登记、kBindingPolicies 行、反向产物登记表 route 全部落地。
+5. SceneView 行为读数（第八节）：C# 传外部 GPUTexture 在 ImGui 采样到真实当帧像素；返回
+   SceneViewRect 与 C++ 独立 oracle 逐字相等；RT 尺寸按返回矩形对齐。
+6. 真实构建的绑定判据：主循环 S8 BUILD_EXIT=0（含 build.py 的 check_bindings.py 闸门）；
+   `--update-ids` 无 diff 与「基线换锚四步」由主循环 6.1 执行并留对照（不属于实现条目）。

@@ -1,0 +1,377 @@
+Running: TestImGuiBinding
+[38;2;128;128;128mTestImGuiBinding：IImGui 登记读数 = 2E1FE4E98D0（编号 14）
+[0m[38;2;128;128;128mIMGUIContext：测试中文字体已并入字形图集（C:/Windows/Fonts/simhei.ttf）
+[0m[38;2;128;128;128mVulkanTexture created: 1024x2048, format=6
+[0m[38;2;128;128;128mSwapchain created: 720x480, 3 images, backbufferTransferSrc=1
+[0m[38;2;128;128;128mVulkanWindowHandle initialized
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 16777216, unaliased would be: 16777216
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 16777216, unaliased would be: 16777216
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 16777216
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 16777216 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=99us, Execute=5517us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiBinding：窗口 720x480，中文字体 C:/Windows/Fonts/simhei.ttf
+[0m[38;2;128;128;128mTestImGuiBinding：读数文件 E:\Projects\CascadedEngine\out\build\x64-debug\bin\test_output\TestImGuiBinding_readings_vulkan.txt
+[0m[38;2;128;128;128m[托管侧] Tick #1：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧 渲染] 后端 + 五张目标类型表已绑定（后端实例 3169657226608）
+[0m[38;2;128;128;128m[托管侧] [脚本] OnEngineReady 调用 #1
+[0m[38;2;128;128;128m[托管侧] [脚本] 建窗：脚本建的窗口 320 x 240
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnEngineReady 已调用（内容根 CAResources/Game/ 的用户代码被引擎认出）
+[0m[38;2;128;128;128m[托管侧] [游戏] OnEngineReady 调用 #1（实例 1 个）
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnStart 已调用
+[0m[38;2;128;128;128m[托管侧] [游戏] OnStart 调用 #1（实例 1 个）
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnUpdate 第 1 次，dt=0.016 秒
+[0m[38;2;128;128;128m[托管侧] [游戏] OnUpdate 第 1 次（dt=0.016 秒）
+[0m[38;2;128;128;128m[托管侧] [托管侧] 窗口尺寸 = 720 x 480
+[0m[38;2;128;128;128m[托管侧] [托管侧] IWindowSystem::GetWindowCount = 2
+[0m[38;2;128;128;128m[托管侧] [托管侧] 异常码读数：IWindowException 的 Code = 1001（码表里 1001 = 句柄不可用）
+[0m[38;2;128;128;128m[托管侧] [托管侧] 失败之后紧接着成功调用：720 x 480（没有抛）
+[0m[38;2;128;128;128m[托管侧] [托管侧 GetMonitor] count=1
+[0m[38;2;128;128;128m[托管侧] [托管侧 GetMonitor] probe=1 id=0 rect=(0,0,2560,1600) work=(0,0,2560,1540) dpi=1.25
+[0m[38;2;128;128;128m[托管侧] [托管侧 无效显示器] id=-1 code=1006
+[0m[38;2;128;128;128m[托管侧] [托管侧 无效显示器] id=1 code=1006
+[0m[38;2;128;128;128m[托管侧] [托管侧 目标释放] disposed=ObjectDisposedException borrowedCount=2 ownerCount=2
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #1 回值 1（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 0（item=button phase=layout 引擎 Tick=1 探针 tick=1）：bound=1 begin=1 button=0 checkbox=0 value=0 rect=(365.0,413.0)-(412.0,432.0)
+[0m[38;2;128;128;128m  输入读数：mouse=(-340282346638528859811704183484516925440.0,-340282346638528859811704183484516925440.0) down=0 clicked=0 released=0 anyHovered=0 anyActive=0 命中probeRect=0
+[0m[38;2;128;128;128m[托管侧] Tick #2：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #2 回值 2（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 0 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x2805 vtx=58 idx=111 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 0 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=58）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1385728, unaliased would be: 1385420
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477632, unaliased would be: 1385420
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477632
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3072 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 14335152220826749812 (total: 1)
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=374us, Execute=6692us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #3：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #3 回值 3（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 90（item=button phase=full 引擎 Tick=3 探针 tick=3）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(-340282346638528859811704183484516925440.0,-340282346638528859811704183484516925440.0) down=0 clicked=0 released=0 anyHovered=0 anyActive=0 命中probeRect=0
+[0m[38;2;128;128;128mTestImGuiBinding 帧 90 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=64 idx=132 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 90 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=64）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386240, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477952, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477952
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3392 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=482us, Execute=2790us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #4：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #4 回值 4（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 1（item=button phase=full 引擎 Tick=4 探针 tick=4）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(388.0,422.0) down=1 clicked=1 released=0 anyHovered=1 anyActive=1 命中probeRect=1
+[0m[38;2;128;128;128mTestImGuiBinding 帧 1 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=64 idx=132 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 1 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=64）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386240, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477952, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477952
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3392 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=312us, Execute=1029us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #5：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #5 回值 5（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 2（item=button phase=full 引擎 Tick=5 探针 tick=5）：bound=1 begin=1 button=1 checkbox=0 value=0（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(388.0,422.0) down=0 clicked=0 released=1 anyHovered=1 anyActive=0 命中probeRect=1
+[0m[38;2;128;128;128mTestImGuiBinding 帧 2 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=64 idx=132 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 2 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=64）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386240, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477952, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477952
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3392 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=280us, Execute=848us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #6：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #6 回值 6（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 3（item=button phase=full 引擎 Tick=6 探针 tick=6）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(388.0,422.0) down=0 clicked=0 released=0 anyHovered=1 anyActive=0 命中probeRect=1
+[0m[38;2;128;128;128mTestImGuiBinding 帧 3 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=64 idx=132 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 3 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=64）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386240, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477952, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477952
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3392 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=281us, Execute=908us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #7：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #7 回值 7（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 4（item=checkbox phase=layout 引擎 Tick=7 探针 tick=7）：bound=1 begin=1 button=0 checkbox=0 value=0 rect=(365.0,413.0)-(427.0,432.0)
+[0m[38;2;128;128;128m  输入读数：mouse=(5.0,5.0) down=0 clicked=0 released=0 anyHovered=1 anyActive=0 命中probeRect=0
+[0m[38;2;128;128;128m[托管侧] Tick #8：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #8 回值 8（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 4 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=64 idx=132 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 4 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=64）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386240, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477952, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477952
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3392 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=230us, Execute=772us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #9：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #9 回值 9（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 5（item=checkbox phase=full 引擎 Tick=9 探针 tick=9）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(396.0,422.0) down=1 clicked=1 released=0 anyHovered=1 anyActive=1 命中probeRect=1
+[0m[38;2;128;128;128mTestImGuiBinding 帧 5 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=64 idx=132 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 5 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=64）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386240, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1477952, unaliased would be: 1385744
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1477952
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3392 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=271us, Execute=890us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #10：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #10 回值 10（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 6（item=checkbox phase=full 引擎 Tick=10 探针 tick=10）：bound=1 begin=1 button=0 checkbox=1 value=1（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(396.0,422.0) down=0 clicked=0 released=1 anyHovered=1 anyActive=0 命中probeRect=1
+[0m[38;2;128;128;128mTestImGuiBinding 帧 6 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=76 idx=168 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 6 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=76）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386752, unaliased would be: 1386368
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1478528, unaliased would be: 1386368
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1478528
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3968 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=223us, Execute=760us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #11：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #11 回值 11（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiBinding 帧 7（item=checkbox phase=full 引擎 Tick=11 探针 tick=11）：bound=1 begin=1 button=0 checkbox=1 value=1（非测量帧不读控件矩形）
+[0m[38;2;128;128;128m  输入读数：mouse=(396.0,422.0) down=0 clicked=0 released=0 anyHovered=1 anyActive=0 命中probeRect=1
+[0m[38;2;128;128;128mTestImGuiBinding 帧 7 Render 后：display=(720,480) 主视口 pos=(297,326) size=(720,480) flags=0x805 vtx=76 idx=168 cmdLists=1 metricsWindows=1
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mTestImGuiBinding 帧 7 图：stages=2 renderPasses=1 presents=1 surfaces=1（drawVtx=76）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386752, unaliased would be: 1386368
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1478528, unaliased would be: 1386368
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1478528
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3968 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=8388608)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=252us, Execute=860us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiBinding 独立 oracle（相对主视口）：按钮 (68.0,87.0)-(115.0,106.0)、复选框 (68.0,87.0)-(130.0,106.0)；绝对坐标按钮 (365.0,413.0)-(412.0,432.0)
+[0m[38;2;128;128;128mTestImGuiBinding 通过：Button 无点击=false / 按下+释放=true / 回 false；Checkbox 注入后翻转并保持；独立 oracle 位置与写死期望吻合（±2px）；窗口标题「绑定测试窗」、按钮「点击我」
+[0m

@@ -1,0 +1,14 @@
+{
+  "claim_id": "主张-一致-004",
+  "id": "主张-一致-004",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "status": "未修复（只读攻击；未改工件与代码）",
+  "claim": "proposal 的「Modified Capabilities 无」不成立/不完整：IImGui 是生效规范 `editor-imgui-framework` 已定义的接口，新增 SceneView 使其方法数 5→6、审计主表 `imgui_display::IImGui` 行 5→6、合计 119→至少 120（若 IImGuiUI 反向行也进表则 121）；生效规范逐字写「首批 5 方法」「主表 5 行（114→119）」「审计对账过（主表 119）」，而本 change 的 proposal/design/tasks/spec 没有任何一项修改这份生效规范或它的计数。归档后两份生效规范会互相矛盾；`IImGui.h` 自身「只收首批 5 个方法…不要往这个头里加」的注释也没有更新任务。",
+  "artifact": "openspec/changes/imgui-docking-sceneview/proposal.md「Modified Capabilities」；design.md D6；tasks.md 4.1；对照 openspec/specs/editor-imgui-framework/spec.md、openspec/changes/archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md、IMGUIContext/header/IMGUIContext/IImGui.h。",
+  "anchor": "proposal.md:25「（无：首批五方法要求保持为基线，SceneView/反向回调以新能力 ADDED 增量叠加，不改旧要求文本。）」；editor-imgui-framework/spec.md:5「`imgui_display::IImGui` 5 方法…」；:11「审计 MUST 补 INTERFACES + 主表 5 行（114→119）」；:16「审计对账过（主表 119 + 谁实现表 IImGui 行）」；bindable-audit.md:23「| `imgui_display::IImGui` | 5 | … |」、:24「| **合计** | **119** | |」；design.md:33「IImGui 增 SceneView」；tasks.md:15「审计主表补行」。",
+  "problem": "第一，接口变了：`IImGui` 从 5 个方法变成 6 个（SceneView 加入），这是对生效规范已定义接口的修改，不是「新能力 ADDED 增量叠加」就能完全表达的；至少生效规范的方法清单、Purpose 的「5 方法」描述与审计计数会变成旧值。第二，计数变了：审计表 `bindable-audit.md` 现在是 15 接口 / 119 方法，`IImGui` 5 行（:23-24）；tasks 4.1 明写「审计主表补行」，即 `IImGui` 5→6、合计 119→120；若 IImGuiUI 反向行也进表则 121（见 `主张-影响-003`）。生效规范 `:11` 与 `:16` 把 119 写成 MUST/THEN 的读数，归档后没有任何任务把它改成 120/121。第三，没有落点：在本 change 四份工件里 grep `editor-imgui-framework` 只命中 proposal 的「Modified Capabilities」标题与 design 的「首批」字样，没有一条任务点名「更新 `openspec/specs/editor-imgui-framework/spec.md`」；proposal Impact 也没有这份文件。第四，代码注释也不一致：`IImGui.h:8` 写「只收首批 5 个方法」，`:19-20` 写「反向帧回调…不要往这个头里加」；tasks 4.1 只写加 SceneView，没有任务更新这段注释。结果是 apply 绿、`openspec validate --all` 也可能绿（它不跨规范比对计数），但归档后「IImGui 5 方法/审计 119」与「IImGui.SceneView 存在/审计 120」同时生效。",
+  "evidence": "见 `证据-一致-004.md`：proposal.md:25、design.md:33、tasks.md:15 的逐字引文；editor-imgui-framework/spec.md:5/11/16 的 5 方法/119 读数；bindable-audit.md:23/24 的 5 行/119 合计；本 change 四份工件 grep `editor-imgui-framework` 零任务命中；IImGui.h:8/19-20 的 5 方法与「不要往这个头里加」注释；check_bindable_audit.py 按头文件实算方法数、表与头不一致即非零（故补行是必须的，但补行会让旧的 119 失效）。",
+  "suggestion": "把 proposal 的 Modified Capabilities 改为列出 `editor-imgui-framework`，并新增 `specs/editor-imgui-framework/spec.md` 的 MODIFIED 增量：方法清单 5→6（加 SceneView）、审计主表 `IImGui` 5→6、合计 119→120/121、Scenario 的主表读数 119→120/121；Purpose 的「5 方法」改为「6 方法（SceneView 由 imgui-docking-sceneview 加入）」或明确这是首批切片的历史描述。tasks 增一条「更新生效规范与 IImGui.h 头注释」的验收（grep 旧数字零命中、新数字逐字命中）。如果项目坚持把 119 当历史快照，就在新 spec 里加一句「119 是首批读数，本批之后为 120/121」并在审计表旁留对照，不能让两份生效规范各说各的。",
+  "status_note": "与 `主张-影响-003` 的区别：影响-003 查的是 IImGuiUI 漏审计/INTERFACES 硬编码与基线数字；本主张查的是 proposal「Modified 无」与生效规范 editor-imgui-framework 的文本冲突，不重复审计脚本分析。"
+}

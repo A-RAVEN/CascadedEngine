@@ -1,0 +1,68 @@
+================================================================================
+imgui-docking-sceneview 任务 3.1 —— C++ DockBuilder 默认布局（实测读数）
+================================================================================
+执行：主循环（构建 + 跑测试），实现子 agent 记录。构建 Debug（out/build/x64-debug），后端 Vulkan。
+用例 `TestImGuiDockingLayout`（独立进程，只单跑）。读数来源：主循环 **S8 运行**（BUILD_EXIT=0），
+原始 stdout 日志已拷入 evidence/3.1-TestImGuiDockingLayout.log（validation 日志 0 字节）；
+红态 stdout 日志见 evidence/3.1-red-TestImGuiDockingLayout.log，E_ 失败文本由主循环回传。
+本文件逐字引用上述读数。
+
+--------------------------------------------------------------------------------
+一、落地核对
+--------------------------------------------------------------------------------
+- 布局全在 C++：`IMGUIContext::SubmitDockingFrame` 用 imgui_internal.h 的
+  `DockBuilderAddNode` / `DockBuilderSplitNode` / `DockBuilderDockWindow` / `DockBuilderFinish`
+  摆默认节点：左侧 25% Hierarchy + Inspector（同节点两标签页）、剩余区域下方 30% Console、
+  中央 SceneView；**不向 C# 暴露任何 docking 方法**（IImGui 6 方法 + IImGuiUI.OnFrame 无参，
+  生成绑定表面里没有 DockSpace/DockBuilder/布局参数 —— 审计表与 check_bindings 生成物为证）。
+- 跑前清 `imgui.ini`：`PrepareDockingProbe` 在 Initialize 后 `std::filesystem::remove("imgui.ini")`
+  且 `ImGui::GetIO().IniFilename = nullptr`（本批不做布局持久化，测试不被旧布局干扰）。
+- 结构化读数（C++ 侧，生产不调）：
+  `GetDockNodeRect`（中央节点，按 id 现查）、`GetDockSpaceRootRect`（根节点）、
+  `GetWindowRect(名字)`（ImGui 内部 `FindWindowByName` 的 Pos/Size）、`IsWindowDocked`（`DockIsActive`）。
+
+--------------------------------------------------------------------------------
+二、绿态：窗矩形落在默认节点内
+--------------------------------------------------------------------------------
+命令（主循环）：
+    GPUBackendTester.exe --backend vulkan --test TestImGuiDockingLayout --headless 4
+真实日志（evidence/3.1-TestImGuiDockingLayout.log，S8 逐字）：
+    TestImGuiDockingLayout 通过：dockspace (41,70 720x480)、中央节点 (222,70 539x334)、
+    SceneView (222,70 539x334)、Hierarchy (41,70 179x480)、Inspector 同左节点、
+    Console (222,406 539x144)、四窗 docked=1；默认布局左 25% / 中 SceneView / 下 Console
+（坐标含窗口在桌面上的位置；相对关系：左节点宽 179 ≈ 720×25%、中央节点从 222 = 41+181 起、
+  Console 在中央节点下方 406 = 70+336。窗口位置随运行时窗口摆放变化，节点尺寸稳定：
+  中央 539x334、左 179x480、下 539x144。）
+用例断言（Test/GPUBackendTester/Main.cpp::TestImGuiDockingLayout）：
+- `GetDockNodeRect`（中央节点）与 `GetDockSpaceRootRect`（根节点）都必须存在；
+- 四个窗口：`GetWindowRect` 成功、`IsWindowDocked` 真、矩形落在根节点内（±4px）；
+- SceneView 尺寸不小于中央节点 − 8px（独占中央节点）；
+- 中央节点 x ≥ 窗口宽 20%（左侧 25% 分栏生效）；
+- Hierarchy 右沿 ≤ SceneView 左沿 + 4px；
+- Inspector 与 Hierarchy 矩形一致（±2px，同节点标签页）；
+- Console 上沿 ≥ SceneView 下沿 − 4px。
+
+--------------------------------------------------------------------------------
+三、红态：去 dockspace 提交 → 窗矩形浮动
+--------------------------------------------------------------------------------
+命令（主循环）：
+    set CASCADED_IMGUI_DOCKING_NODOCKSPACE=1
+    GPUBackendTester.exe --backend vulkan --test TestImGuiDockingLayout --headless 4
+真实读数（主循环 S8 回传的真实失败，逐字）：
+    exit=1  E_DOCK_FLOAT（浮动 rect=197,226 149x48、docked=0、节点=无）
+（红态跑法的 stdout 日志见 evidence/3.1-red-TestImGuiDockingLayout.log；E_ 失败文本走 stderr /
+  result.json 的 error 字段，由主循环回传如上。）
+用例逻辑：`SubmitDockingFrame` 在该红态下把已建节点也 `DockBuilderRemoveNode` 掉（否则窗口会留在
+不可见节点里，不是"浮动"）；用例要求 `GetDockNodeRect` 返回假、`IsWindowDocked` 假、窗口仍存在，
+然后判红并点名 `E_DOCK_FLOAT`（若红态仍取到节点则先报 `E_DOCK_RED_NOT_RED`）。
+
+--------------------------------------------------------------------------------
+四、结论
+--------------------------------------------------------------------------------
+- 默认布局在 C++ 侧生效：中央 SceneView 占满中央节点，Hierarchy/Inspector 在左、Console 在下，四窗 docked。
+- 去 dockspace 时窗矩形浮动（可失败性成立）。
+- docking 不经绑定暴露给 C#（生成表面无 docking 方法；审计主表只有 6 个 IImGui 方法 + IImGuiUI.OnFrame）。
+
+原始日志路径（S6 复跑时由主循环拷入）：
+    evidence/3.1-TestImGuiDockingLayout.log
+    evidence/3.1-red-TestImGuiDockingLayout.log

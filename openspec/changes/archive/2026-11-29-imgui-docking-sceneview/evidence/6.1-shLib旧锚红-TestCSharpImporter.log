@@ -1,0 +1,3 @@
+Running: TestCSharpImporter
+[38;2;128;128;128m[TestCSharpImporter 失败] 导入器产出的 ShaderLibrary 序列化字节与改动前不一致：实际 5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871，期望 5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3（文件 E:\Projects\CascadedEngine\CAAssets\D3D12ShaderLibrary.shLib）
+[0m

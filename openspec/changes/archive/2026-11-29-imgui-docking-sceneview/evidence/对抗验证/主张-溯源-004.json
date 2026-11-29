@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-004",
+  "face": "无中生有（引文与符号溯源 / 静默降级标记）",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-docking-sceneview/design.md（Context 第 5 行）；specs/editor-imgui-docking-sceneview/spec.md（第 33、38 行）；对照 IMGUIContext/IMGUIContext.cpp 的 PrepareSingleViewGUIResources。",
+  "anchor": "design.md:5「`PrepareSingleViewGUIResources` 对有效矩形 `AllocImage` RT 并绑定采样」；spec.md:33「`IImGui.SceneView(castl::string title, int32 id)` MUST 记录窗矩形+scene index、分配 RT」；spec.md:38「THEN ImageHandle MUST 非空且可包成 `ScriptRenderTarget`」。",
+  "problem": "现有代码在矩形无效时是静默降级，而 spec 无条件要求 ImageHandle 非空。`PrepareSingleViewGUIResources` 只在 `m_ViewportRect.width > 0 && height > 0` 时 `AllocImage` 并写 `m_RenderTarget`（cpp:965-974）；否则走 else 分支把这条绘制命令绑到**字体纹理** `defaultImageArgs`（cpp:980-982），`m_RenderTarget` 保持默认的 Invalid，全程没有任何日志、计数或标记。窗口折叠、dock 节点被拖成零宽高、或 C# 的 `Begin` 返回 false 导致内容区为 0 时都会走到这里；此时 SceneView「分配 RT」这件事没有发生，返回值是空句柄，而 ImGui 窗里会显示字体图集的一角（不是空、也不是错误色），截图和像素判据都可能把它当成“非空”。工件没有为这个分支写空态标记、没有说明略去了什么、也没有对应红态；spec 的场景只写「ImageHandle MUST 非空」，没有“矩形无效时怎么办”的例外或可观测约定。",
+  "evidence": "见 `证据-溯源-004.md`：`IMGUIContext.cpp:965` `if (textureContext->m_ViewportRect.width > 0 && textureContext->m_ViewportRect.height > 0)`；`:973-974` 只有真分支才 `m_RenderTarget = ImageHandle(\"ExtraViewport\", true)` + `AllocImage`；`:980-982` else 分支 `pUserData->m_TextureBindings.push_back(defaultImageArgs)`，而 `defaultImageArgs` 在 `:928-932` 绑的是 `m_Fontimage`；全函数没有 `CA_LOG`/`std::cerr` 输出；`m_RenderTarget` 的默认值来自 `DrawView`/`CustomTexture` 的 `{}` 初始化（cpp:310、:336）。",
+  "suggestion": "在 spec 补一条：矩形宽或高 ≤ 0 时 MUST 返回无效句柄并在日志里点名「SceneView 矩形无效，未分配 RT」，MUST NOT 静默采样字体纹理；同时给红态（把窗折叠成零尺寸，捕获或读数必须显示“无效”而不是字体图）。若不想引入无效态，就把分支改成「无效矩形也分配 1×1 RT 并填清除色」，并在 design 写明。"
+}

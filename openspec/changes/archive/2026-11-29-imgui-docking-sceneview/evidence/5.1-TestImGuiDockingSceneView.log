@@ -1,0 +1,805 @@
+Running: TestImGuiDockingSceneView
+[38;2;128;128;128mVulkanTexture created: 512x1024, format=6
+[0m[38;2;128;128;128mSwapchain created: 720x480, 3 images, backbufferTransferSrc=1
+[0m[38;2;128;128;128mVulkanWindowHandle initialized
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 4194304, unaliased would be: 4194304
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 4194304, unaliased would be: 4194304
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 4194304
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 4194304 bytes (blockOffset=2097152)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=108us, Execute=4960us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #1：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧 渲染] 后端 + 五张目标类型表已绑定（后端实例 2368800746832）
+[0m[38;2;128;128;128m[托管侧] [脚本] OnEngineReady 调用 #1
+[0m[38;2;128;128;128m[托管侧] [脚本] 建窗：脚本建的窗口 320 x 240
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnEngineReady 已调用（内容根 CAResources/Game/ 的用户代码被引擎认出）
+[0m[38;2;128;128;128m[托管侧] [游戏] OnEngineReady 调用 #1（实例 1 个）
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnStart 已调用
+[0m[38;2;128;128;128m[托管侧] [游戏] OnStart 调用 #1（实例 1 个）
+[0m[38;2;128;128;128m[托管侧] [docking 探针] IImGui 表面 + IImGuiUI 反向实现已建（句柄 2）
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnUpdate 第 1 次，dt=0.016 秒
+[0m[38;2;128;128;128m[托管侧] [游戏] OnUpdate 第 1 次（dt=0.016 秒）
+[0m[38;2;128;128;128m[托管侧] [托管侧] 窗口尺寸 = 720 x 480
+[0m[38;2;128;128;128m[托管侧] [托管侧] IWindowSystem::GetWindowCount = 2
+[0m[38;2;128;128;128m[托管侧] [托管侧] 异常码读数：IWindowException 的 Code = 1001（码表里 1001 = 句柄不可用）
+[0m[38;2;128;128;128m[托管侧] [托管侧] 失败之后紧接着成功调用：720 x 480（没有抛）
+[0m[38;2;128;128;128m[托管侧] [托管侧 GetMonitor] count=0
+[0m[38;2;128;128;128m[托管侧] [托管侧 无效显示器] id=-1 code=1006
+[0m[38;2;128;128;128m[托管侧] [托管侧 无效显示器] id=0 code=1006
+[0m[38;2;128;128;128m[托管侧] [托管侧 目标释放] disposed=ObjectDisposedException borrowedCount=2 ownerCount=2
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #1 回值 1（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiDocking：窗口 720x480、C# 反向实现句柄 2、代理地址 227E4CDABD0、模式 scene
+[0m[38;2;128;128;128mIMGUIContext：默认 docking 布局已建（左侧 Hierarchy/Inspector、中央 SceneView、下方 Console）
+[0m[38;2;128;128;128mVulkanTexture created: 128x128, format=6
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 65608, unaliased would be: 65608
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 65616, unaliased would be: 65608
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 65616
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 65536 bytes (blockOffset=2162688)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 16157032798297562514 (total: 1)
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=218us, Execute=5378us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanTexture created: 704x445, format=6
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 4 resources, total aliased size: 1383168, unaliased would be: 1382748
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 4 resources, total aliased size: 1474944, unaliased would be: 1382748
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1474944
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 384 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 4 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 14335152220826749812 (total: 2)
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=300us, Execute=1854us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=187us, Execute=614us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=398us, Execute=2059us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=185us, Execute=700us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=363us, Execute=1375us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=150us, Execute=482us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=355us, Execute=876us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 绿态帧 4：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=4、RT=704x445
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=177us, Execute=668us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=347us, Execute=1029us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 绿态帧 5：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=5、RT=704x445
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=182us, Execute=795us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=400us, Execute=3096us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 绿态帧 6：内容区 (8.0,27.0 704.0x445.0)、C# 收到 (8.0,27.0 704.0x445.0)、pass=1、渲染帧=6、RT=704x445
+[0m[38;2;128;128;128mVulkanTexture created: 720x480, format=6
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=159us, Execute=680us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 11 resources, total aliased size: 2764800, unaliased would be: 2773496
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 11 resources, total aliased size: 2949120, unaliased would be: 2773496
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 2949120
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 6656 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 11 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 10273012737123252920 (total: 3)
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 10273012737123252920
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=466us, Execute=1121us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 绿态捕获：中心 (99,71,97,255)（第 7 帧的当帧颜色）
+[0m[38;2;128;128;128mVulkanTexture created: 720x480, format=6
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=148us, Execute=797us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mIMGUIContext::SceneView：活窗内容区 0x0（scene index 0，强制零尺寸=1）—— 显式跳过绘制、不绑字体纹理
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 7 resources, total aliased size: 2764800, unaliased would be: 2769092
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 7 resources, total aliased size: 2949120, unaliased would be: 2769092
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 2949120
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4352 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 7 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 10273012737123252920
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=297us, Execute=969us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 零尺寸显式态：跳过计数 0 → 1、捕获中心 (14,14,14,240)（不是当帧场景色 rgb(136,124,168)）
+[0m[38;2;128;128;128mVulkanTexture created: 8x8, format=6
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 512, unaliased would be: 512
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1536, unaliased would be: 512
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1536
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1536 bytes (blockOffset=2101248)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=47us, Execute=980us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=3604480)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=314us, Execute=796us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanTexture created: 720x480, format=6
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 11 resources, total aliased size: 2764800, unaliased would be: 2773496
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 11 resources, total aliased size: 2949120, unaliased would be: 2773496
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 2949120
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 6656 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 11 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 10273012737123252920
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 10273012737123252920
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=422us, Execute=983us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 红态①（未渲）：SceneView 中心 (14,14,14,0)、RT 中心 (0,0,0,0）、pass=0、RT 哈希 DCE53C1DF8560F83
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=143us, Execute=624us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1387264, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1479104, unaliased would be: 1386876
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1479104
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 4544 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=276us, Execute=646us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanTexture created: 720x480, format=6
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 11 resources, total aliased size: 2764800, unaliased would be: 2773496
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 11 resources, total aliased size: 2949120, unaliased would be: 2773496
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 2949120
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 6656 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=6553600)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 11 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 10273012737123252920
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 10273012737123252920
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=447us, Execute=1178us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] Tick #2：dt = 0.016 秒
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=6553600)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=130us, Execute=544us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #2 回值 2（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 红态②（后渲）：采样到旧帧 (47,103,221,255)（第 11 帧），补渲当帧 (84,156,132)（第 12 帧）
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=158us, Execute=654us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386752, unaliased would be: 1385928
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1478144, unaliased would be: 1385928
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1478144
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3584 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=263us, Execute=727us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1253192, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 2 resources, total aliased size: 1441872, unaliased would be: 1253192
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1441872
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 80 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1441792 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 2 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 16157032798297562514
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=2
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=119us, Execute=387us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: ImguiContext
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: IMGUITextureBinding
+[0m[38;2;128;128;128mRenderBackend_Vulkan: ExecuteGraph entry
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext...
+[0m[38;2;128;128;128mRenderBackend_Vulkan: AquireFrameContext done
+[0m[38;2;128;128;128mRenderBackend_Vulkan: calling CompileAndExecute
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1386752, unaliased would be: 1385928
+[0m[38;2;128;128;128mVulkanResourceAliasing: Analyzed 6 resources, total aliased size: 1478144, unaliased would be: 1385928
+[0m[38;2;128;128;128mVulkanResourceAliasing: Replanned with real alignment, total aliased size: 1478144
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 2 (size=256MB, isBuffer=true)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Created VirtualBlock for memoryType 1 (size=256MB, isBuffer=false)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 2: 3584 bytes (blockOffset=0)
+[0m[38;2;128;128;128mVulkanResourceAliasing: Committed physical memory for block 1: 1474560 bytes (blockOffset=5079040)
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Allocated 6 resources via VirtualBlock aliasing
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 14335152220826749812
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=3
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=247us, Execute=674us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanResourceAliasing: Destroyed all VirtualBlocks
+[0m[38;2;128;128;128mVulkanResourceAliasing released
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 红态③（无 dockspace）：SceneView 浮动 rect=(137.0,166.0 720.0x480.0)、docked=0、节点=无
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 三红态互异：绿 green(center=(99,71,97,255),frame=7,rect=704.000000x445.000000,docked=1)；红① norender(center=(14,14,14,0),passes=0,rtHash=15917194557428993923)；红② late(center=(47,103,221,255),oldFrame=11,newFrame=12)；红③ nodock(rect=137.000000,166.000000 720.000000x480.000000,docked=0,node=absent)
+[0m[38;2;128;128;128mTestImGuiDockingSceneView 通过：绿态 SceneView 见当帧真实像素、返回矩形=C++ 独立 oracle、RT 尺寸对齐；未渲/后渲/无 dockspace 三红态读数互异且异于绿态
+[0m

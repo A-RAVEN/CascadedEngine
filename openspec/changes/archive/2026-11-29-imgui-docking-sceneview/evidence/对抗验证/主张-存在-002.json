@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-002",
+  "face": "真实存在性",
+  "severity": "blocking",
+  "status": "已核（2026-11-29；按工件字面无法在 SceneView 调用时取得当帧 RT）",
+  "artifact": "openspec/changes/imgui-docking-sceneview/specs/editor-imgui-docking-sceneview/spec.md；openspec/changes/imgui-docking-sceneview/tasks.md；openspec/changes/imgui-docking-sceneview/design.md",
+  "anchor": "spec.md:33「`IImGui.SceneView(...)` MUST 记录窗矩形+scene index、分配 RT（复用 DrawView/CustomTexture/PrepareSingleViewGUIResources 机制），返回 `{ImageHandle, rect}`」；spec.md:35-38 Scenario「ImageHandle MUST 非空且可包成 ScriptRenderTarget」；tasks.md:15「C# 取非空 ImageHandle 可包 ScriptRenderTarget」；design.md:31「在 PrepareDrawData（AllocImage RT）之后、Draw（采样）之前，C# 场景 pass targeting RT。C++ 暴露 context（RT+rect+id）给 C# 的时机须与 AllocImage 同帧对齐」；tasks.md:18 5.1「C# OnFrame 调 SceneView + 渲染管线渲场景进 RT」",
+  "problem": "现有机制里 `m_RenderTarget` 在 `DrawView`/`CustomTexture` 推入 context 时是默认空值：`IMGUIContext.cpp:310` 与 `:336` 的聚合初始化第二项是 `{}`（字段顺序 `m_WindowHandle, m_RenderTarget, m_ViewportRect, m_TextureDescriptor, m_SceneViewIndex`）；唯一赋值在 `PrepareSingleViewGUIResources`（`:973`），该函数由 `PrepareDrawData`（`:792`）调用，而 `ImGui::Render()` 已在 `UpdateIMGUI`（`:750`）里先执行。测试帧序是 `UpdateIMGUI()`（`Test/GPUBackendTester/Main.cpp:1152`）→ `PrepareDrawData`（`:1156`）→ `Draw`（`:1213`）；`OnFrame` 按 design 在 Render 前，C# 没有 `PrepareDrawData` 之后、`Draw` 之前的第二个回调点。按 tasks 5.1 让 C# 在 `OnFrame` 里调 `SceneView` 并渲进 RT，RT 尚未分配，`SceneView` 只能拿到空/旧句柄，Scenario 的「非空」与「同帧先于采样」不成立。",
+  "evidence": "见 `证据-存在-002.md` 的「一、命令与真实输出」：`git grep -n -F` 命中 `IMGUIContext.cpp:310/336`（context 初始化第二项 `{}`）、`:973`（唯一 m_RenderTarget 赋值）、`:792`（PrepareSingleViewGUIResources 调用点）、`:750/774`（ImGui::Render）、`Main.cpp:1152/1156/1213`（UpdateIMGUI→PrepareDrawData→Draw 的帧序）；并给出 `UpdateIMGUI` 723-750 与 `TestIMGUI` 1152-1158 的原文。",
+  "suggestion": "在 `PrepareDrawData` 之后、`Draw` 之前增加一个 C#「场景 pass」回调（spec 写死相位与红态：去掉该回调则捕获不到 RT 像素），或把 RT 分配提前到 `OnFrame` 之前并让 `SceneView` 返回已分配的句柄。无论选哪条，都要把 `SceneView` 的返回值/上下文与 `AllocImage` 同帧对齐写进 spec/tasks；现在的 D5 只写了「须对齐」，没有给回调点与任务。"
+}

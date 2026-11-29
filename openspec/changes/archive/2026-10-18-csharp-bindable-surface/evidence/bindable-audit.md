@@ -2,7 +2,7 @@
 
 **口径（csharp-native-direct-binding 任务 2.1 换面）**：审计面 = **进入绑定面的公开方法**——`CA_BIND` 接口里的公开成员函数（含非纯虚 virtual 与非虚公开方法；构造 / 析构 / 运算符不算），逐条取类体按访问标号切段后**只数 public 段**；模板方法只在同文件写了 `CA_BIND_INSTANTIATE(方法名, …)` 时计一次（生成器按声明展开具体槽，审计按方法名一行）。`CA_BIND_SKIP` 的方法仍要有行（结论写"不可绑 + 本轮未实现/理由"）。解析实现见 `Tools/CodeGen/check_bindable_audit.py` 的 `header_methods`。
 
-**范围（imgui-editor-framework 首批之后）**：**15** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调），合计 **119** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
+**范围（imgui-docking-sceneview 之后）**：**16** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调），合计 **121** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
@@ -20,8 +20,9 @@
 | `resource_management::ResourceImporter` | 4 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `resource_management::ResourceImporterProductions` | 3 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `cs_script::IResourceRegistry` | 9 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
-| `imgui_display::IImGui` | 5 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
-| **合计** | **119** | |
+| `imgui_display::IImGui` | 6 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
+| `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
+| **合计** | **121** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -34,6 +35,7 @@
 | `resource_management::ResourceImporterProductions` | **托管侧（C#）**（C++ 导入器用 `SingleResourceProductions`） | 反向：`ResourceImporterProductionsBase` 抽象基类 + `<线形>Proxy` 代理 + 注册 glue | C# 覆写 `HasNext()` / `NextPath()` / `NextResource()`；`NextResource` 交出的对象由管线包 `shared_ptr` 注册（单一强所有者） |
 | `cs_script::IResourceRegistry` | **引擎（C++ 宿主）** | 正向：`IDisposable` 表面类 + `cs_script__IResourceRegistryApi_v2` 函数表 | C# 只调、不实现；实现委托 `ResourceManagingSystem`（注册表仍是资源对象单一强所有者，门面不持第二份强引用） |
 | `imgui_display::IImGui` | **引擎（C++）** | 正向：`IDisposable` 表面类 + `imgui_display__IImGuiApi_v2` 函数表 | C# 只调、不实现；`ImGuiBinding` 在 IMGUIContext 模块里逐方法转发 `ImGui::`，实例经 `SetInterfaceInstance` 登记给 CSharpHost |
+| `imgui_display::IImGuiUI` | **托管侧（C#）** | 反向：`ImGuiUIBase` 抽象基类 + `imgui_display__IImGuiUIProxy` 代理 + 注册 glue | C# 覆写 `void OnFrame()`；C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前），C++ 用反向函数表的 `ResolveImpl(句柄)` 取代理后经 `IMGUIContext::SetFrameCallback` 注入 |
 
 
 **列定义**：`拷贝` = 该调用是否需要一次额外的内存拷贝（视图与按值不算）；`谁分配` = 过界内存的分配方（调用方给缓冲区 / 投影层分配 + 配对释放 / 引擎持有 + 只读视图 / `—` 表示不过界内存）；`可绑性` = `可绑` / `需快路` / `不可绑`；`不可绑` 必须在"理由或建议"列给出理由与建议。
@@ -159,6 +161,8 @@
 | `imgui_display::IImGui::Button` | `castl::string const&` → `bool` | 标签 UTF-8 两段 → `int32` | 一次（标签） | 调用方 | 可绑 | 转发 `ImGui::Button`；返回本帧是否点击（按下并在按钮内释放） | 不失败 |
 | `imgui_display::IImGui::Text` | `castl::string const&` | 文本 UTF-8 两段 | 一次（文本） | 调用方 | 可绑 | 转发未格式化文本（`TextUnformatted`），标签里的 `%` 不当格式串 | 不失败 |
 | `imgui_display::IImGui::Checkbox` | `castl::string const&` + `bool`（C++ 侧 `bool*` 出参改成按值入、按新值返回） | 标签 UTF-8 两段 + `int32` 布尔 → `int32` 新值 | 一次（标签） | 调用方 | 可绑 | design D2 的出参→返回约定：托管表面是 `bool Checkbox(string label, bool value)`，返回值是勾选后的值 | 不失败 |
+| `imgui_display::IImGui::SceneView` | `castl::string const&` + `int32_t` + `castl::shared_ptr<GPUTexture> const&` → `imgui_display::SceneViewRect`（四 float 纯标量记录） | 标题 UTF-8 两段 + `int32` + 纹理对象句柄 → 返回 `SceneViewRectC`（16 字节镜像 + 逐字段布局自检） | 一次（标题） | 调用方 | 可绑 | imgui-docking-sceneview D3：外部纹理按对象句柄过界；返回纯标量记录（裸接口 `GPUTexture const&` 与 typedef `cawindow::FloatRect` 返回都被生成器拒绝，见 evidence/4.1-生成器探针.txt）；零尺寸显式跳过、不静默绑字体纹理 | 不失败 |
+| `imgui_display::IImGuiUI::OnFrame` | 无参、`void` 返回（**反向**：C# 实现 `OnFrame()`） | 函数表槽 `void (*OnFrame)(void* user)` + 一个不透明 `user`（第五类形状：一张函数表 + 一个 user） | 无 | 代理分配保活（`GCHandle`，代理析构时 `releaseUser` 释放） | 可绑（反向） | imgui-docking-sceneview D1：C# 实现、C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前）；C# 抛异常落代理错误槽，下一次注册线程调用抛 `ReverseBindingError` | 错误码（1012 反向实现异常 / 1005 非注册线程）；下一次调用抛 `cascaded_reverse::ReverseBindingError` |
 
 ## 汇总：不可绑清单（csharp-reverse-interface-binding 之后 12 条：④ 2 条 + 本轮未实现 10 条）
 

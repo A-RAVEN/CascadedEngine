@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-003",
+  "face": "真实存在性",
+  "severity": "misleading",
+  "status": "已核（2026-11-29；谁实现表存在但无脚本校验，汇总落点缺任务）",
+  "artifact": "openspec/changes/imgui-docking-sceneview/proposal.md；openspec/changes/imgui-docking-sceneview/design.md；openspec/changes/imgui-docking-sceneview/tasks.md",
+  "anchor": "proposal.md:30「interface-ids.lock 发号；build.py 两表 + 审计表 + 谁实现表（反向行）」；design.md:33「build.py 两表 + 审计主表 + 谁实现表（IImGuiUI 反向行）」；tasks.md:9「build.py 两表/发号/审计谁实现反向行」；tasks.md:15「审计主表补行」",
+  "problem": "全仓唯一审计表的「谁实现」表真实存在（`openspec/changes/archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md:28`，表头 `| 接口 | 谁实现 | 反向产物 | 说明 |`），但 `Tools/CodeGen/check_bindable_audit.py` 不解析它：脚本只解析主表 `| 接口::方法 |` 与汇总表 `| 接口 | 方法条数 | 所在头文件 |`（`HEADER_ROW`/`ROW_RE`/`SUMMARY_HEADER`/`SUMMARY_ROW_RE`/`SUMMARY_TOTAL_RE`，:73-79；`table_rows` :195-222；`summary_rows` :225-250），`谁实现` 只在 :43 的一句注释里出现。因此按工件执行，`IImGuiUI` 反向行漏写、`IImGui` 正向行未更新，`check_bindable_audit.py` 仍会绿，tasks 2.1 的「审计谁实现反向行」没有可失败判据。另：给 `IImGui` 加 `SceneView` 后，审计主表要补一行，汇总行 `| imgui_display::IImGui | 5 |`（:23）要改成 6、合计 119→120；tasks 4.1 只写「审计主表补行」，没有写汇总/合计落点，脚本的 `summary_rows` 会因条数不符而红，但工件没有给这一项任务。",
+  "evidence": "见 `证据-存在-003.md` 的「一、命令与真实输出」：`git grep -n -F` 证明 `谁实现` 在 `check_bindable_audit.py` 只有 :43 一条注释；`HEADER_ROW`/`SUMMARY_HEADER`/`SUMMARY_TOTAL_RE` 在 :73-79；`table_rows`/`summary_rows` 在 :195/:225；审计表「谁实现」表头在 `bindable-audit.md:28`，`imgui_display::IImGuiUI` 零命中（exit 1），`imgui_display::IImGui | 5` 在 :23。",
+  "suggestion": "tasks 2.1/4.1 写死三处：① 主表补 `imgui_display::IImGui::SceneView` 一行；② 汇总 `imgui_display::IImGui | 5→6`、合计 `119→120`；③ 「谁实现」表为 `imgui_display::IImGuiUI` 加反向行（谁实现=托管侧 C#，反向产物=ImGuiUIBase + Proxy + 注册 glue）。验收要有能失败的命令：`git grep -n -F 'imgui_display::IImGuiUI' -- <审计表>` 必须命中且 `python Tools/CodeGen/check_bindable_audit.py` 必须绿；若不想人工核，则先扩展脚本解析「谁实现」表（脚本当前不读它）。"
+}

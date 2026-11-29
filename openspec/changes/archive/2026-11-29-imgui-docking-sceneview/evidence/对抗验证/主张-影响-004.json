@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-004",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-docking-sceneview/ 的 design.md（D1、Risks）、specs/editor-imgui-docking-sceneview/spec.md（帧循环要求）、tasks.md（2.1）；对照 Tools/CodeGen/CodeGenMain.cpp 的反向回调桥与代理生成、Tools/CodeGen/README.md 的反向接口错误码说明。",
+  "anchor": "design.md Risks：「**反向回调线程**：OnFrame 在 ImGui 帧线程（主线程）；本批单线程。」；spec.md：「`OnFrame` MUST 在 dockspace 提交之后、`ImGui::Render` 之前被调（固定相位打点可核）」；tasks.md 2.1 验收只写相位序列与未注册空态，没有线程判据。",
+  "problem": "线程边界只有一句风险注记，不是 MUST，也没有验收。spec 只要求相位（dockspace 之后、Render 之前），不要求 `OnFrame` 在调用 `ImGui::NewFrame` 的同一线程。生成的反向桥在托管侧会比较 `Environment.CurrentManagedThreadId`，不符时 `ReportCallbackErrorText(1005)`；但 C++ 代理的 `OnFrame`（void 无参）入口不比较 `m_registrationThread`，只在下一次调用开头 `reportPendingError` 抛 `ReverseBindingError`。也就是说，非主线程调用不会被边界立即拒绝，而是把错误延迟到下一帧的 `OnFrame`，抛出点位于 `NewFrame` 与 `Render` 之间；如果宿主不捕获，ImGui 帧停在半开状态。工件没有非主线程注册/调用的红态，固定相位测试也不会覆盖。",
+  "evidence": "见 `证据-影响-004.md`：`CodeGenMain.cpp` 的 kind 0 代理逐字只有 `reportPendingError(\"...\")` 与 `m_slots.OnFrame(...)`，没有 `std::this_thread::get_id() != m_registrationThread`；线程比较只出现在 kind 3 写路径与托管侧 `[UnmanagedCallersOnly]` 桥（逐字 `if (Environment.CurrentManagedThreadId != state.ThreadId)`）；`reportPendingError` 逐字 `throw cascaded_reverse::ReverseBindingError(code, message)`；spec/tasks 全文 `线程|thread` 只命中 design Risks 那一句。",
+  "suggestion": "spec 增 MUST：`OnFrame` 必须在调用 `ImGui::NewFrame` 的同一线程被调，非该线程 MUST 明确拒绝/报错而不是延迟到下一次调用；C++ 代理入口检查线程并立即返回错误；加一条非主线程红态（在另一线程调 `OnFrame`，断言明确错误且 ImGui 帧不被破坏）；或者把反向回调改为帧调度器派发，并写明线程与队列语义。"
+}

@@ -1,0 +1,77 @@
+================================================================================
+imgui-docking-sceneview 任务 2.1 —— 反向回调 IImGuiUI + 门控新帧路径（实测读数）
+================================================================================
+执行：主循环（构建 + 跑测试），实现子 agent 记录。构建配置 Debug（out/build/x64-debug），
+后端 Vulkan。用例：独立进程用例 `TestImGuiDockingFrame`（只走 `--test` 单跑，不进全量）。
+读数来源：主循环 **S8 运行**（BUILD_EXIT=0），原始 stdout 日志已拷入
+evidence/2.1-TestImGuiDockingFrame.log（validation 日志 0 字节）；红态 stdout 日志见
+evidence/2.1-red-TestImGuiDockingFrame.log，E_ 失败文本由主循环从 stderr/result.json 回传。
+本文件逐字引用上述读数。
+
+--------------------------------------------------------------------------------
+一、落地核对（代码 / 生成物）
+--------------------------------------------------------------------------------
+- 反向接口头：IMGUIContext/header/IMGUIContext/IImGuiUI.h（`CA_BIND_REVERSE()`、唯一方法
+  `virtual void OnFrame() = 0;`、注释写明主线程 MUST 与相位 NewFrame→dockspace→OnFrame→Render）。
+- 生成物（真实树 out/build/x64-debug/codegen/bindings/）：
+    imgui_display__IImGuiUI.Bindings.cs   → `public abstract class ImGuiUIBase { public abstract void OnFrame(); }`
+    imgui_display__IImGuiUI.Bindings.cpp  → 代理类 `imgui_display__IImGuiUIProxy`（OnFrame 调函数指针槽）
+  C# 探针 `Scripting/Managed/DockingFrameProbe.cs` 用 `IImGuiUIBindings.Create` 造强句柄并写 `ui_handle=`；
+  C++ 用例取 CSharpHost 的反向表 `ResolveImpl(ui_handle)` 得到 `IImGuiUI*`，注入
+  `IMGUIContext::SetFrameCallback`。
+- 登记：build.py CODEGEN_BINDINGS/CODEGEN_REGISTRIES 两表 + `15 IImGuiUI` 锁行 + CSharpHost
+  `kBindingPolicies { kBindingInterfaceIdimgui_display__IImGuiUI, false }`（目标类型表）。
+- 门控：`CASCADED_IMGUI_DOCKING_FRAME`（非空且非 "0" = 开；默认关时 `UpdateIMGUI` 原 demo 路径）。
+- 相位读数：`CASCADED_IMGUI_DOCKING_TRACE` 文件；C++ 每相位追加 `frame=<ImGui帧号> call=<第几次OnFrame> phase=<名>`；
+  C# 在 OnFrame 里追加 `phase=onframe-csharp tick=<n>`。共享帧号由 C++ 在调 OnFrame 前写入
+  `CASCADED_IMGUI_DOCKING_FRAME_INDEX`，C# 只抄进相位行（不经被测函数自报）。
+
+--------------------------------------------------------------------------------
+二、绿态：相位序列与共享帧号
+--------------------------------------------------------------------------------
+命令（主循环）：
+    GPUBackendTester.exe --backend vulkan --test TestImGuiDockingFrame --headless 4
+真实日志（evidence/2.1-TestImGuiDockingFrame.log，逐字）：
+    [托管侧] [docking 探针] IImGui 表面 + IImGuiUI 反向实现已建（句柄 2）
+    TestImGuiDocking：窗口 720x480、C# 反向实现句柄 2、代理地址 2A711C97FE0、模式 marker
+    TestImGuiDockingFrame 相位：门控帧序列 newframe → dockspace → onframe-begin → onframe-csharp →
+        onframe-end → render（call=1..3 逐次一致、C# tick=call、总计数 3）
+    TestImGuiDockingFrame 空态：序列 newframe → dockspace → onframe-begin → onframe-end → render
+        （未注册回调不崩、不调 C#）
+    TestImGuiDockingFrame 门控关：C# OnFrame 计数保持 3、原 demo 纹理视图 1 条
+    TestImGuiDockingFrame 通过：空态不崩 / 相位序列 NewFrame→dockspace→OnFrame→Render / 门控关不调 C# 且原 demo 仍在
+用例断言（Test/GPUBackendTester/Main.cpp）：
+- 共享帧号：C++ 调 OnFrame 前把本帧 call 序号写进 `CASCADED_IMGUI_DOCKING_FRAME_INDEX`，C# 的相位行
+  用它当 call；用例要求每次 call 的 C# tick == call（不等则 `E_DOCKING_TICK`）。
+- 空态（先跑 3 绿帧后注销回调，call=4）：序列 = newframe→dockspace→onframe-begin→onframe-end→render
+  （无 C# 行）、C# tick 不增、不崩（不等则 `E_DOCKING_PHASE_NULL` / `E_DOCKING_NULL_STATE`）。
+- 门控关：清 `CASCADED_IMGUI_DOCKING_FRAME` 后跑一次 `UpdateIMGUI`，C# OnFrame 计数保持 3、
+  `GetTextureViewContexts()` 非空（原 demo 的 DrawView 仍记录纹理视图）；违背则 `E_DOCKING_GATE` / `E_DOCKING_GATE_DEMO`。
+- 任一次 OnFrame 的 6 相位序列不匹配即 `E_DOCKING_PHASE` 判红。
+
+--------------------------------------------------------------------------------
+三、红态：OnFrame 挪到 dockspace 之前 → 相位序列判红
+--------------------------------------------------------------------------------
+命令（主循环）：
+    set CASCADED_IMGUI_DOCKING_PHASE_MISPLACE=before-dockspace
+    GPUBackendTester.exe --backend vulkan --test TestImGuiDockingFrame --headless 4
+真实读数（主循环 S8 回传的真实失败，逐字）：
+    exit=1  E_DOCKING_PHASE（onframe 在 dockspace 前，实际序列
+    newframe→onframe-begin→onframe-csharp→onframe-end→dockspace→render）
+（红态跑法的 stdout 日志见 evidence/2.1-red-TestImGuiDockingFrame.log；E_ 失败文本走 stderr /
+  result.json 的 error 字段，由主循环回传如上。）
+用例逻辑：显式构造这一错位后，检查器必须判红；若序列仍等于绿态则额外报 `E_DOCKING_RED_NOT_RED`
+（防止"红态构造没生效"的假红）。
+
+--------------------------------------------------------------------------------
+四、结论
+--------------------------------------------------------------------------------
+- 门控新帧路径相位 = NewFrame → C++ dockspace/布局 → OnFrame → Render，单一 C# 回调；共享帧号
+  （C++ 调用序号）与 C# tick 逐帧一致。
+- 门控默认关：C# OnFrame 不被调、原 UpdateIMGUI/demo 路径不变（TestIMGUI 回归由主循环 6.1 另跑）。
+- 未注册回调空态不崩。
+- 红态（OnFrame 挪位）相位序列判红，可失败性成立。
+
+原始日志路径（S6 复跑时由主循环拷入）：
+    evidence/2.1-TestImGuiDockingFrame.log
+    evidence/2.1-red-TestImGuiDockingFrame.log

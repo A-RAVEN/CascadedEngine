@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-002",
+  "face": "无中生有（引文与符号溯源）",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-docking-sceneview/design.md（D3 第 27 行）；specs/editor-imgui-docking-sceneview/spec.md（第 33、41-43 行）；对照 IMGUIContext/header/IMGUIContext/IMGUIContext.h、CACore/header/CAUtils.h、Interface/RenderInterface/header/ShaderResourceHandle.h、WindowSystem/header/CAWindow/WindowSystem.h 与生成产物。",
+  "anchor": "design.md:27「rect 用四个 float（或现有值类型）」；spec.md:33「返回 `{ImageHandle, rect}`。ImageHandle MUST 用现有 `CA_BIND_VALUE` 按值过界；MUST NOT 新增绑定值类型」；spec.md:41-43「MUST 无新增 CA_BIND_VALUE 类型（SceneView 复用 ImageHandle）；生成器本体 MUST 零改动」。",
+  "problem": "「现有值类型」这半句没有点名，而且两种读法结论相反。① 上下文里现成的矩形是 `IMGUITextureViewContext::m_ViewportRect`，类型 `cacore::Rect<float>`（IMGUIContext.h:69），但 `cacore::Rect` 既没有 `CA_BIND_VALUE` 也没有 `CA_REFLECT` —— 全仓 `CA_BIND_VALUE` 只有 ImageHandle、BufferHandle、NativeResourceRef 三处，所以它不是「现有绑定值类型」，直接拿它当 SceneView 返回值生成器不认。② 现成可绑的矩形是 `cawindow::FloatRect`（`using FloatRect = cacore::Rect<float>`，`WindowSystem.h:41`），它已经有生成的公开记录 `cawindow__FloatRect.Bindings.cs`（float x/y/width/height），但那是 WindowSystem 的共享记录，IImGui 要用就得把它引进头文件并走共享记录生成——不是「零新增」，也不能说「上下文里本来就是它」。工件既没点名用哪个类型，又让 spec 断言「不新增绑定值类型/生成器零改动」，这条断言在实现前没有可核对象。",
+  "evidence": "见 `证据-溯源-002.md`：`Get-ChildItem -Recurse -Include *.h | Select-String '^\\s*CA_BIND_VALUE\\('` 全仓三处（ImageHandle/BufferHandle/NativeResourceRef）；`CAUtils.h:7 struct Rect` 只有定义、无任何 CodeGen 标注；`WindowSystem.h:41 using FloatRect = cacore::Rect<float>;`；`out/build/x64-debug/codegen/bindings/cawindow__FloatRect.Bindings.cs` 存在（568 字节，字段 `public float x/y/width/height`）；`IMGUIContext.h:69 cacore::Rect<float> m_ViewportRect;`。",
+  "suggestion": "在 design D3 点名用 `cawindow::FloatRect`（或明确改成四个 float 返回值 / 两个方法），并在 spec 的「不新增绑定值类型」里补一句「rect 复用 `cawindow::FloatRect` 共享记录，不新增标注」；如果坚持用 `cacore::Rect<float>`，就必须在 CACore 加标注并接受生成器产物变化，与该 spec 场景冲突，需要先改 spec。"
+}

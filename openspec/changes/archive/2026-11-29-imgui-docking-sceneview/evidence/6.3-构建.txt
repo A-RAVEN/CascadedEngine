@@ -1,0 +1,5 @@
+imgui-docking-sceneview 6.3 编译验证（主循环，最后）
+
+- python build.py --config Debug → BUILD=0，BUILD SUCCESSFUL（S9，%TEMP%\dock-build9.log）。
+- 该终态构建产物上：run-all 两后端 22/22、CoreTests 26、定向用例全绿（validation 0 字节）、6.2 交互截图真实场景。
+- 生成器本体零改动；审计 16 接口/121 方法/0 问题；check_csharp_host_readme 15 行过。

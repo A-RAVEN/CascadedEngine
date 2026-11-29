@@ -1,0 +1,25 @@
+换锚前后逐文件差异（imgui-docking-sceneview 6.1）
+旧锚 224 条 -> 新锚 228 条
+
+内容变化 5：
+  BindingRegistry.Bindings.cpp
+    旧 5281a9703dd57ea1411e4f9379ca4b29ed90c4f7de338ed29c7db8e20b7102df
+    新 9aa31a0f35289af2affdcdec9153076f5e94c3da9b94fd61d03709025d6946df
+  BindingRegistry.Bindings.h
+    旧 d1dddf2d0364cfe76aba7642cb1029f4a5569f70a187084b3a59725019aa732d
+    新 8c4c34757f2267382cc355e8d7f0c5edbf6e1210739c1e82c40c497c1cca76cc
+  EngineApi.Bindings.cs
+    旧 12e33d2bd78a37c544811f0bda4e0cee361eae9eba5deab6bde7920af84b43ac
+    新 143502f249cbed6860bfc2a95e060b0005c7d90a17a400b20601ff705dc9ae9b
+  imgui_display__IImGui.Bindings.cpp
+    旧 4451e267cf247bcb169340f1153f5821756d76f4864c870354890fa1114ba5bf
+    新 01f0254d05945bd84f961ce2ba077612274aceda9e42d3521ee396cccdec4482
+  imgui_display__IImGui.Bindings.cs
+    旧 b040077a280f6a33b6a749573a206f16ce39619fde6689ce9bdb026b5a2cbb5e
+    新 41c34948f3b1c13d3be2b4d0bed9c5f7a26029400463e89839f8e4b1593ee72b
+新增 4：
+  imgui-display-ui.registry.part  89abab2f79119a60ce4e91b2f69dfab48b786835bdadb89ba1f04df2d2fef519
+  imgui_display__IImGuiUI.Bindings.cpp  928769a626d6c8cfaff4e91d1401de13177fbc2a39e27f6952bfcf253be4e773
+  imgui_display__IImGuiUI.Bindings.cs  52a35cb607218fdc449688926d67a6bd30d1dfea252464a0dd8faa79d3964f28
+  imgui_display__SceneViewRect.Bindings.cs  df618089ae1b5c24c48ca6612381e2978290fda5ee103a0989551f069ce490b3
+删除 0：[]

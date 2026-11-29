@@ -8,6 +8,10 @@
 
 # 待办（未解决 / 需后续处理）
 
+## [2026-11-29] 反向接口 void 方法的 C# 异常被吞（生成代理只写 LastError、没人取）｜CodeGen 生成代码（跨 change）
+
+**状态**：待修（`imgui-docking-sceneview` 5.2 实测发现；本批在 C# 侧自捕获并写读数文件绕开，不动生成器）。**问题**：反向接口生成的 C# 代理 `imgui_display__IImGuiUI.Bindings.cs` 里 `OnOnFrame` 的 `catch (Exception ex)` 只把文本存进托管状态（`SetLastError(TargetSafe(user), ...)`），不重抛；C++ 代理 `void OnFrame() override` 调用槽前虽有 `reportPendingError("OnFrame")`，但它读的 `m_errorCode` 只由私有 `setError` 写，而该生成文件里 `setError` 与取 C# 文本的 `takeImplementationError()` **都没有调用点**（void 反向方法的生成分支只发 `reportPendingError` + 槽调用）⇒ C# 异常既不抛回 C++、也不进错误通道，当帧静默继续；此后不再调该回调则永不暴露。5.2 实测症状：C# 一个 `ObjectDisposedException` 把 OnFrame 中途打断，C++ 侧零错误，读数文件留着上一帧的旧句柄（`ResolveHandle` 解析成空）。**为何**：生成器对非 void 反向方法才生成「调用后取实现错误并落槽」，void 分支漏了这一步。**改法**：void 反向方法调用槽后补 `setError(imgui_display__IImGuiUI_ERROR_REVERSE_EXCEPTION, takeImplementationError())`（或当帧直接抛），C# 侧照旧不吞。**验收口径**：让 C# 反向 `OnFrame` 里抛异常 ⇒ C++ 侧当帧或下一帧可观测到明确错误码（1012）+ 原文，且不静默继续；红态＝今天该场景 C++ 侧零错误、`onframe_done` 之后照常推进（5.2 的 `probe_error` 读数即现场）。**相关**：`Tools/CodeGen/CodeGenMain.cpp` 的反向代理生成段（逐字 `reportPendingError(` 与 `takeImplementationError()`）、生成的 `imgui_display__IImGuiUI.Bindings.cs`（`catch (Exception ex)` → `SetLastError`）与 `.Bindings.cpp`（`m_errorCode` 仅 `setError` 写入）、`Scripting/Managed/DockingFrameProbe.cs`（逐字注释「反向代理会把 OnFrame 的异常吞掉、只记 LastError」）。
+
 ## [2026-11-29] VulkanGraphExecutor 空图死循环（passDeps.size()-1 下溢）｜VulkanRenderBackendNew（跨 change）
 
 **状态**：待修（`imgui-editor-framework` 首跑挂起栈实测发现；本批只在测试侧加空图保护 `E_IMGUI_EMPTY_FRAME`，不动后端）。**问题**：`VulkanGraphExecutor::BuildDependencyFreeBatches`（`VulkanGraphExecutor.cpp:1259`）`for (size_t prevPass = 0; prevPass < passDeps.size() - 1; ++prevPass)` 在 `passDeps.size()==0` 时 `size()-1` 下溢成 SIZE_MAX，外层 for 无限空转（CPU 100%、不 wait）。空图（无 stage、无 finalize/present）喂给 `ExecuteGraph` 即触发。**为何**：空图没有进展检测/兜底。**改法**：`passDeps` 为空直接 return；循环加「无进展即报错」兜底。**验收**：喂空图给 ExecuteGraph 不卡死（明确报错或正常返回）；红态=空图死循环复现。**相关**：`VulkanRenderBackendNew/private/VulkanRenderBackendNew/VulkanGraphExecutor.cpp:1259`、`openspec/changes/archive/2026-11-29-imgui-editor-framework/`（首跑挂起栈）。

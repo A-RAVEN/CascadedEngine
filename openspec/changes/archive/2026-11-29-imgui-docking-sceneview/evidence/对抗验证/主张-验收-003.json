@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-验收-003",
+  "id": "主张-验收-003",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "status": "未修复（只读攻击；未改工件与代码）",
+  "claim": "2.1 的相位判据没有写清「固定打点」由谁发、放在哪、C++ 与 C# 两侧如何合成同一序列；spec 的 WHEN 只说「注册记录相位的 C# 实现跑一帧，读固定打点」，tasks 2.1 只写「固定相位打点」，没有 C# 探针、读数文件或共享序号。默认实现可以变成被测帧函数里打印四行日志，挪了 OnFrame 调用却忘挪日志仍然绿。",
+  "artifact": "openspec/changes/imgui-docking-sceneview/tasks.md 2.1；openspec/changes/imgui-docking-sceneview/specs/editor-imgui-docking-sceneview/spec.md「帧循环必须 C++ 驱动且反向回调在 dockspace 之后 Render 之前」/「回调相位正确」",
+  "anchor": "spec.md：「OnFrame MUST 在 dockspace 提交之后、`ImGui::Render` 之前被调（固定相位打点可核）」；spec.md：「**WHEN** 注册记录相位的 C# 实现跑一帧，读固定打点」；tasks.md 2.1：「固定相位打点。验收：相位序列 NewFrame→dockspace→OnFrame→Render（**红态挪位则红**）」",
+  "problem": "「固定相位打点」是这条 MUST 的唯一观测，但工件没有规定：① 四个打点分别由哪一侧发出（NewFrame/dockspace/Render 只能在 C++，OnFrame 可以由 C# 在回调入口发）；② C# 打点写到哪个读数文件、用什么键；③ C++ 打点与 C# 打点如何合成一个可比较的序列（共享帧号？同一文件追加？时间戳？）；④ 红态「挪位」的构造（把调用挪到 dockspace 前还是 Render 后、挪哪一行）。现有 `TestImGuiBinding` 给出的是更强的先例：C# 探针写读数文件、C++ 用自己的独立 oracle 读 `ImGui::GetItemRectMin/Max`，并且注释明写「不经 IImGui 绑定，也不让 C# 自报坐标」。2.1 没有沿用这个先例，也没有要求 C++ 打点来自与调用点无关的观测（如 `ImGui::GetFrameCount()`、dockspace 节点是否存在）。因此实现者只要在帧函数里按期望顺序 `CA_LOG` 四行，或把四行写成一条固定字符串，断言就绿；把 OnFrame 调用挪走而日志不动，也仍然绿。",
+  "evidence": "见 证据-验收-003.md。关键实测：spec.md 的「固定相位打点可核」与「注册记录相位的 C# 实现跑一帧，读固定打点」；tasks.md 2.1 全文只有「固定相位打点」四个字，没有 C# 探针/读数文件/共享序号的任何字样；Test/GPUBackendTester/Main.cpp 的既有独立 oracle 注释「独立 oracle：测量帧（layout 相）里 C# 探针**故意不 End 窗口**……直接读 ImGui 的 GetItemRectMin/Max（不经 IImGui 绑定，也不让 C# 自报坐标）」；同文件 `ReadImGuiBindingReading(readingsPath, &result.reading)` 是既有 C#→C++ 读数交接。",
+  "suggestion": "在 tasks 2.1 写死：① C# 探针在 OnFrame 入口写一行 `onframe tick=<引擎 Tick>` 到读数文件；② C++ 在 NewFrame / DockBuilder 之后 / `ImGui::Render` 之前各写一行 `phase=... frame=<ImGui::GetFrameCount()>`；③ 断言两侧按 frame 合并后的序列严格等于 NewFrame→dockspace→OnFrame→Render，且 OnFrame 行来自 C# 文件；④ 红态：把 OnFrame 调用挪到 DockBuilder 之前、或 Render 之后，重跑同一断言，必须红，并记录改前改后的两次读数。"
+}

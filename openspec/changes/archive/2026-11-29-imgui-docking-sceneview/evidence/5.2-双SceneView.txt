@@ -1,0 +1,144 @@
+================================================================================
+imgui-docking-sceneview 任务 5.2 —— 双 SceneView 验证（两张独立外部 GPUTexture、两个窗、两种当帧色、可同 dock）
+================================================================================
+执行：主循环（构建 + 跑测试 + 交互 PrintWindow 截图），实现子 agent 记录。构建 Debug（out/build/x64-debug），
+后端 Vulkan。用例 `TestImGuiDockingSceneView`（5.1 段之后追加 5.2 段，不新增 --list 条目；红态用环境变量构造）。
+
+--------------------------------------------------------------------------------
+一、命令与 result.json 原文
+--------------------------------------------------------------------------------
+1) python build.py --config Debug
+   → BUILD=0（BUILD SUCCESSFUL）
+
+2) 绿跑（重跑一次，stdout/validation/读数全部落盘）：
+   out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestImGuiDockingSceneView --headless 8
+   exit=0；test_output/result.json 原文：
+   [
+     {"name":"TestImGuiDockingSceneView","status":"pass","duration_ms":626,"exit_code":0}
+   ]
+   （前一次绿跑同命令也是 exit=0、status=pass、duration_ms=701，见 5.2-运行汇总与result.json.txt。）
+
+3) 红跑（共用同一张 RT 的构造）：
+   $env:CASCADED_IMGUI_DOCKING_RED='shared-rt'
+   out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestImGuiDockingSceneView --headless 8
+   exit=1；test_output/result.json 原文（error 字段原文为一行，这里仅为排版折行）：
+   [
+     {"name":"TestImGuiDockingSceneView","status":"fail","duration_ms":342,"exit_code":1,"error":"E_SCENEVIEW2_SHARED: 红态：两个 SceneView 共用同一张外部纹理（句柄 844424930131969），两窗捕获中心同为 (182,36,72,255)、RT 哈希同为 13494284598468381076 —— 判红"}
+   ]
+
+4) 3.1 布局回归（右侧拆分不得改动旧读数）：
+   out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestImGuiDockingLayout --headless 8
+   exit=0（LAYOUT=0，见 5.2-运行汇总与result.json.txt；通过行见第五节）。
+
+本任务证据文件（全部在 evidence/ 下）：
+   5.2-绿跑stdout.log            绿跑 stdout 逐字（119270 字节）
+   5.2-绿跑validation.log        绿跑 validation 层输出（**0 字节**）
+   5.2-绿跑stderr.log            绿跑 stderr（引擎/托管侧日志）
+   5.2-绿跑读数.txt              C# 探针读数文件（绿跑；含 tick/rect/句柄/颜色/onframe_done）
+   5.2-红跑stderr.log            红跑 stderr
+   5.2-运行汇总与result.json.txt BUILD/GREEN/RED/LAYOUT 与两次 result.json 原文
+   5.2-截图.png                  交互模式 PrintWindow 截图（738x527）
+
+--------------------------------------------------------------------------------
+二、落地核对
+--------------------------------------------------------------------------------
+1. C#（Scripting/Managed/DockingFrameProbe.cs + DockingSceneSupport.cs）：
+   - 新增探针模式 `two-scenes`（绿）、`two-scenes-shared`（红态：第二个 SceneView 传同一张纹理）、
+     `two-scenes-windows`（交互截图：双 SceneView + 其余三个面板）。
+   - 两张互相独立的**外部 GPUTexture**（`CreateGPUTexture`，eSampled|eRT|eTransferSrc|eTransferDst）：
+     A 窗偏红（R=160+(n*17)%80、G=30+(n*11)%60、B=30+(n*7)%50，红分量恒 >=160）；
+     B 窗偏蓝（R=20+(n*11)%50、G=40+(n*13)%60、B=150+(n*19)%90，红分量恒 <=69）。
+     颜色随帧号 n 变、任何帧 A/B 都互异（A.r>=160 > B.r<=69）。
+   - 同一帧各调一次：`SceneView("SceneView", 0, texA)`、`SceneView("SceneView2", 1, texB)`；
+     各窗用返回的 SceneViewRect 在下一帧对齐自己的 RT 尺寸。
+2. C++（IMGUIContext/IMGUIContext.cpp + IMGUIContext.h）：
+   - DockBuilder 在「左 25% / 下 30%」之后再从中央节点向右拆 0.5：`out_id_at_dir`=右侧节点、
+     `out_id_at_opposite_dir`=中央节点（中央节点保留 CentralNode 标记）；`DockBuilderDockWindow("SceneView2", 右侧节点)`。
+     选拆分而不是同节点页签：页签只有选中那个窗真渲染，两窗各自捕获当帧色不可行。
+   - 没画 SceneView2 时右侧空节点自动隐藏，中央节点照旧占满剩余区域 → 3.1 旧读数不变。
+   - 新增 `GetSceneViewContentRect(sceneId)`：每个 scene id 各存一份 C++ 侧算出的内容区矩形（独立 oracle）。
+   - 布局日志（默认布局建立行，含四区分配与节点 id）逐字见第三节；red3 阶段把布局拆过一次再重建，所以该行出现两次。
+   - 备注：代码里另有一条一次性「双 SceneView 布局结果」诊断行，本轮没有打印 —— 它的检查点在 `DockSpace` 提交
+     之后，而 ImGui 在该次节点更新里把单窗节点的 `DockIsActive` 重置为 false，到下文的 `Begin` 才重新置真。
+     本轮布局结果以「默认 docking 布局已建」行（节点 5/6、四区分配）+ 两窗 rect 读数（x=8 宽 433 / x=459 宽 253）
+     + docked=1/1 为准，功能判据不受影响。
+3. 可测读数与判据（`TestImGuiDockingSceneView` 5.2 段）：
+   - 预热 5 帧后判 2 帧；每帧读两窗 {内容区矩形（C++ oracle）、整帧捕获在各自内容区中心的像素、RT 中心/哈希/句柄}。
+   - 断言：两窗 docked=1/1；左右分栏不重叠（A 右沿 <= B 左沿）；C# 自报矩形 = C++ oracle（±1px）；
+     各自捕获中心 = 各自当帧硬编码色（前 24 帧写死表 + 同一公式）；两张 RT 句柄/哈希互异；两窗中心色互异；
+     RT 尺寸各自对齐内容区（±4px）；`onframe_done == rendered_frame0` 确认 OnFrame 完整跑完。
+   - 读回时序：C# OnFrame 渲完两图后、ImGui 采样图执行前读回两张 RT（与 1.1 spike S7 同一口径；外部 eRT 的
+     `Readback` 以 COLOR_ATTACHMENT_OPTIMAL 为旧布局）；采样图执行后再读整帧捕获。
+     过程中做了两处修正：① 读回按 1.1 spike S7 口径前移到采样图之前（外部 eRT 的 `Readback` 以
+     COLOR_ATTACHMENT_OPTIMAL 为旧布局；原先落在采样图之后属于错误时序）；② `EnsureSize` 重建纹理后仍对已
+     Dispose 的旧 wrapper 调 `GetDescriptor()` 抛 `ObjectDisposedException`（这是 5.2 首轮判红的真正原因）——
+     该异常被反向代理静默吞掉、OnFrame 停在半路、读数文件留上一帧悬空句柄；改成重建前取描述符、重建后取当前
+     纹理句柄，并在 OnFrame 末尾写 `onframe_done`、C++ 采样前校验（另加最多 3 次采样重试，重试原因进日志）。
+4. 红态构造：`two-scenes-shared` 只渲 A，并把同一张 texA 传给两个 SceneView；检出同句柄 + 两窗中心同色 +
+   RT 哈希相同即 `fail(E_SCENEVIEW2_SHARED)`，证明「共用一张 RT 则同色判红」这条判据能失败。
+
+--------------------------------------------------------------------------------
+三、绿态（逐字 stdout；ANSI 颜色码已略）
+--------------------------------------------------------------------------------
+布局行（red3 拆过布局后重建，故同一行出现两次，这里引一次）：
+    IMGUIContext：默认 docking 布局已建（左侧 Hierarchy/Inspector、上方左 SceneView / 右 SceneView2、下方 Console；中央节点 5、右侧节点 6）
+
+读回时序与两判据帧：
+    TestImGuiDockingSceneView 5.2 读回时序：帧 20，采样图执行前读回 rtA 句柄 844424930131969（433x445）、rtB 句柄 1688849860263940（253x445）
+    TestImGuiDockingSceneView 5.2 双 SceneView 帧 20：SceneView rect=(8.0,27.0 433.0x445.0) capture=(180,70,70,255) rt=433x445 hash=C15F7FC844B8191E；SceneView2 rect=(459.0,27.0 253.0x445.0) capture=(40,60,170,255) rt=253x445 hash=C39A95B262509498；docked=1/1
+    TestImGuiDockingSceneView 5.2 读回时序：帧 21，采样图执行前读回 rtA 句柄 844424930131969（433x445）、rtB 句柄 1688849860263940（253x445）
+    TestImGuiDockingSceneView 5.2 双 SceneView 帧 21：SceneView rect=(8.0,27.0 433.0x445.0) capture=(197,81,77,255) rt=433x445 hash=CD395592A72F1129；SceneView2 rect=(459.0,27.0 253.0x445.0) capture=(51,73,189,255) rt=253x445 hash=326D6A1AC4D89B37；docked=1/1
+    TestImGuiDockingSceneView 5.2 双 SceneView 通过：two-scenes(frame=21，SceneView rect=8.000000,27.000000 433.000000x445.000000 center=(197,81,77,255) rtHash=14787944939806200105；SceneView2 rect=459.000000,27.000000 253.000000x445.000000 center=(51,73,189,255) rtHash=3633677137562082103；docked=1/1)
+    TestImGuiDockingSceneView 通过：绿态 SceneView 见当帧真实像素、返回矩形=C++ 独立 oracle、RT 尺寸对齐；未渲/后渲/无 dockspace 三红态读数互异且异于绿态；双 SceneView 各自独立 RT 与当帧色、同屏左右分栏
+
+读数核对：
+- 当帧色：帧 20 SceneView=(180,70,70,255)、SceneView2=(40,60,170,255)；帧 21 SceneView=(197,81,77,255)、
+  SceneView2=(51,73,189,255)。与 C++ 写死表一致（帧 20 = A{180,70,70}/B{40,60,170}；帧 21 = A{197,81,77}/B{51,73,189}），
+  并两窗红系/蓝系互异。
+- 独立 RT：两窗句柄 844424930131969 / 1688849860263940 互异；两帧哈希各自不同（C15F... / C39A...、CD39... / 326D...），
+  且 RT 中心色 = 捕获中心色（读回的是各自被采样的那张纹理）。
+- 布局：两窗 rect 左右不重叠（SceneView x=8 宽 433、SceneView2 x=459 宽 253），docked=1/1，尺寸 433x445 / 253x445 与
+  各自 RT 尺寸一致。
+- 完整性：5.2-绿跑读数.txt 中 `tick=21`、`rendered_frame0=21`、`rendered_frame1=21`、`onframe_done=21`
+  （OnFrame 完整跑完，读数不是半帧旧值）；`two_scenes_shared=0`。
+- 未出现「采样第 N 次失败，重试」行。
+
+--------------------------------------------------------------------------------
+四、红态（共用一张 RT → 判红）
+--------------------------------------------------------------------------------
+result.json 的 error 逐字：
+    E_SCENEVIEW2_SHARED: 红态：两个 SceneView 共用同一张外部纹理（句柄 844424930131969），两窗捕获中心同为 (182,36,72,255)、RT 哈希同为 13494284598468381076 —— 判红
+解读：两个 SceneView 传的是同一张纹理 → 两窗 RT 句柄相同、两窗捕获中心相同、RT 哈希相同；判据在「同句柄 / 同色 /
+同哈希」同时成立时判红（红跑 exit=1）。这与绿态「句柄/哈希/颜色三者两两互异」正相反，证明判据可失败。
+
+--------------------------------------------------------------------------------
+五、3.1 布局回归（右侧拆分不影响旧读数）
+--------------------------------------------------------------------------------
+命令见第一节第 4 条，exit=0。通过行（从该次运行的 test_output 日志读取；该日志随后被绿跑重跑的「跑前清理」删除，
+退出码 0 见 5.2-运行汇总与result.json.txt）：
+    TestImGuiDockingLayout 通过：dockspace (265,294 720x480)、中央节点 (446,294 539x334)、SceneView (446,294 539x334)、Hierarchy (265,294 179x480)、Inspector 同左节点、Console (446,630 539x144)、四窗 docked=1；默认布局左 25% / 中 SceneView / 下 Console
+与 3.1 原证据（5.2 之前）逐项一致：中央节点 539x334、四窗 docked=1、左 25% / 中 SceneView / 下 Console；
+右侧空节点在未画 SceneView2 时自动隐藏，不改变旧布局读数。
+
+--------------------------------------------------------------------------------
+六、交互截图 + 视觉核对（任务要求用户能看两个 SceneView 窗）
+--------------------------------------------------------------------------------
+抓图：交互模式（不带 --headless），`CASCADED_IMGUI_TWO_SCENES=1` 让探针走 two-scenes-windows；
+      PrintWindow 按 HWND「ImGui Docking Test」抓窗，**不置前、不移动用户窗口**；等约 2 秒让两窗落定。
+文件：evidence/5.2-截图.png（738x527）。
+核对（主循环 read_image 与实现子 agent read_image 各做一次，结论一致）：
+- OS 窗标题「ImGui Docking Test」；
+- 左侧节点页签 Hierarchy（选中）/Inspector，底部节点 Console，内容「docking frame probe」；
+- 中央节点页签 SceneView，面板为**纯红**场景；右侧节点页签 SceneView2，面板为**纯蓝**场景；
+- 两个 SceneView 左右分栏、同屏、各自独立页签，颜色互异 —— 完整默认 docking 布局与双场景窗全部可见。
+截图对应的颜色来自 A/B 两套帧号驱动色表（偏红/偏蓝），不是同一张纹理的同一颜色。
+
+--------------------------------------------------------------------------------
+七、结论
+--------------------------------------------------------------------------------
+- 双 SceneView：同帧两个窗口、两张独立外部 GPUTexture、两种当帧色（红系/蓝系、随帧号变）；两窗均 docked、
+  左右分栏同屏；各自捕获中心 = 各自当帧硬编码色；两 RT 句柄/哈希互异且与捕获一致；两窗颜色互异。
+- 红态：两窗共用一张 RT 时句柄/颜色/哈希三者全同，用例以 `E_SCENEVIEW2_SHARED` 判红（exit=1）。
+- 布局：SceneView2 按窗口名分配到中央节点右侧子节点；未画它时右侧空节点自动隐藏，3.1 旧布局读数逐项不变。
+- 交互截图：用户可见左侧 Hierarchy/Inspector、中央红色 SceneView、右侧蓝色 SceneView2、底部 Console 的完整布局。
+- 验证层：绿跑 validation 日志 0 字节；绿/红两次运行的 stderr 日志中 `VUID` / `Validation Error` 命中 0（红跑未单独留存 validation 文件）。

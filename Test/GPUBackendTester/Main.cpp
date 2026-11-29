@@ -39,6 +39,8 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <chrono>
@@ -97,6 +99,18 @@
 // csharp-resource-asset-foundation 4.2：门面接口的函数表类型（同样只用它解释表结构；错误通道
 // 的两个槽与九方法的槽位由生成物与 tester 两侧同源）。
 #include "cs_script__IResourceRegistry.Bindings.cpp"
+// imgui-docking-sceneview 2.1：反向帧回调的函数表类型（CSharpHost 那一份；句柄表是 EXE/DLL 各一份）。
+#include "imgui_display__IImGuiUI.Bindings.cpp"
+// imgui-docking-sceneview 1.1：C# 建的外部 GPUTexture 是 `CRenderBackend::CreateGPUTexture` 的返回值，
+// 句柄登记在**后端接口自己的句柄表**里（targetType 记 "graphics_backend::GPUTexture"），所以解析走
+// 后端的表结构（同样只用来解释表，不调 EXE 自己那份的句柄表）。
+#include "graphics_backend__CRenderBackend.Bindings.cpp"
+// 后端产物里的 `ExecuteGraph` thunk 引用了宿主的调度器注入钩子；本用例只用 `ResolveHandle`，
+// 不调 ExecuteGraph。这里给一个测试替身把链接补上（与 CoreTests 的 BindingsNativeSurfaceTest 同一做法）。
+extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler()
+{
+	return nullptr;
+}
 // 编号常量来自登记表头（唯一来源仍是 interface-ids.lock）。
 #include "BindingRegistry.Bindings.h"
 // 脚本渲染用例的原生核对通道（csharp-native-direct-binding 4.1）：桥退役后不再 include 适配层私有头，
@@ -9212,13 +9226,20 @@ namespace
 		}
 	};
 
-	// "改前字节"的哈希（逐字写死）。来源：改动前的 tester 在 2026-11-22 20:02 写出的两份
-	// `CAAssets/<后端>ShaderLibrary.shLib`（当时 HEAD = b29b13b、工作区干净）。存档在本次 change 的
-	// `evidence/2.2-改前字节.txt`。导入器漏填 / 漏清 / 写错交出对象都会让哈希变红。
+	// "改前字节"的哈希（逐字写死）。**imgui-docking-sceneview 换锚后的新锚**：
+	//   * 旧锚（change 之前，2026-11-22 20:02 的 tester 产物，存档于
+	//     `openspec/changes/resource-importer-refactor/evidence/2.2-改前字节.txt`）：
+	//       Vulkan 7a3d7d0c5ff8ac8ba014e6a256e2babcb737c7d69105c5481e474be0d8977c81
+	//       D3D12  5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3
+	//   * 新锚（本 change 改 `CAResources/Shaders/Imgui.slang` 的采样 `.aaaa`→`.rgba` 之后，
+	//     2026-11-29 run-all 真实产出的 CAAssets/<后端>ShaderLibrary.shLib）。换锚依据与改前/
+	//     改后对照见本 change `evidence/6.1-shLib换锚.txt`：旧期望对 shLib 实测红（5d95… vs 5de8…），
+	//     新期望对同一份真实产物逐字节绿；判据口径不变（仍是 SHA-256 逐字节相同），只换锚不改严度。
+	//     模块导入器漏填 / 漏清 / 写错交出对象都会让哈希变红。
 	constexpr char const* kVulkanShaderLibrarySha256 =
-		"7a3d7d0c5ff8ac8ba014e6a256e2babcb737c7d69105c5481e474be0d8977c81";
+		"9defb002d60599c39fd8064a80a2a8b6d3ca5ee5a9e2dfe9ff3dbb33b297c488";
 	constexpr char const* kD3D12ShaderLibrarySha256 =
-		"5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3";
+		"5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871";
 
 	bool ReadWholeFileBytes(std::filesystem::path const& path, std::vector<unsigned char>* bytes)
 	{
@@ -13434,6 +13455,1705 @@ void TestGPUTiming(TestContext& ctx)
 	       pSyncCompute->beginNs, pSyncCompute->endNs, pSyncCompute->name);
 }
 
+// ---- imgui-docking-sceneview 用例（2.1 / 3.1 / 4.1 / 5.1 / 1.1）----
+// 五条都是**独立进程用例**（IMGUIContext 上下文只初始化一次），只走 `--test <名字>` 单跑，不进全量顺序跑。
+//
+// 红态一律用**环境变量构造器**（与 CASCADED_CSHARP_SELFTEST 同一口径，默认关、零行为）：
+//   * `CASCADED_IMGUI_DOCKING_PHASE_MISPLACE=before-dockspace` —— OnFrame 挪到 dockspace 之前（2.1 红态）；
+//   * `CASCADED_IMGUI_DOCKING_NODOCKSPACE=1`                 —— 不提交 dockspace（3.1 红态）；
+//   * C# 探针 mode 的 `norender` / `late`                    —— 场景未渲 / 后渲（5.1 红态①②）。
+// 红态跑法下用例**必须失败**并点名 `E_DOCKING_*`（证据就是那条失败读数），绿态跑法必须通过。
+namespace
+{
+	std::string EnvTextA(char const* name)
+	{
+		char value[1024] = {};
+		DWORD const length = ::GetEnvironmentVariableA(name, value, static_cast<DWORD>(sizeof(value)));
+		return length == 0 ? std::string() : std::string(value);
+	}
+
+	bool EnvFlagA(char const* name)
+	{
+		std::string const value = EnvTextA(name);
+		return !value.empty() && value != "0";
+	}
+
+	void SetEnvA(char const* name, std::string const& value)
+	{
+		::SetEnvironmentVariableA(name, value.empty() ? nullptr : value.c_str());
+	}
+
+	// 用例结束（含异常路径）把本批所有门控/读数变量清回"未设置"，同进程后续用例不受影响。
+	struct DockingEnvGuard
+	{
+		~DockingEnvGuard()
+		{
+			for (char const* name : { "CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_DOCKING_FRAME_INDEX",
+				"CASCADED_IMGUI_DOCKING_TRACE",
+				"CASCADED_IMGUI_DOCKING_PHASE_MISPLACE", "CASCADED_IMGUI_DOCKING_NODOCKSPACE",
+				"CASCADED_IMGUI_DOCKING_ZERO_SIZE", "CASCADED_IMGUI_DOCKING_PROBE",
+				"CASCADED_IMGUI_DOCKING_PROBE_MODE", "CASCADED_IMGUI_DOCKING_PROBE_RENDER_NOW",
+				"CASCADED_IMGUI_DOCKING_RED", "CASCADED_IMGUI_TWO_SCENES",
+				"CASCADED_IMGUI_SCENE_SPIKE", "CASCADED_IMGUI_SCENE_SPIKE_PHASE",
+				"CASCADED_IMGUI_SCENE_SPIKE_RENDER_NOW" })
+			{
+				::SetEnvironmentVariableA(name, nullptr);
+			}
+		}
+	};
+
+	// 场景颜色（与 C# 的 DockingSceneColor.ForFrame 同一公式；前四帧另外写死常量，防止公式两边一起错）。
+	//   R = 40 + (n*37)%200、G = 60 + (n*53)%180、B = 80 + (n*71)%160，n 从 1 开始。
+	struct DockingRGB
+	{
+		uint8_t r;
+		uint8_t g;
+		uint8_t b;
+	};
+
+	DockingRGB ExpectedSceneColor(int frame)
+	{
+		int const n = frame < 1 ? 1 : frame;
+		return { static_cast<uint8_t>(40 + (n * 37) % 200), static_cast<uint8_t>(60 + (n * 53) % 180),
+		         static_cast<uint8_t>(80 + (n * 71) % 160) };
+	}
+
+	// 写死的前十帧颜色（独立抄一遍公式结果，不从被测读数里取；用例最多用到第 7 帧左右）。
+	DockingRGB const kExpectedSceneColors[] = {
+		{ 77, 113, 151 }, { 114, 166, 222 }, { 151, 219, 133 }, { 188, 92, 204 }, { 225, 145, 115 },
+		{ 62, 198, 186 }, { 99, 71, 97 }, { 136, 124, 168 }, { 173, 177, 239 }, { 210, 230, 150 },
+	};
+
+	DockingRGB HardcodedSceneColor(int frame)
+	{
+		if (frame >= 1 && frame <= 10)
+		{
+			return kExpectedSceneColors[frame - 1];
+		}
+		return ExpectedSceneColor(frame);
+	}
+
+	struct DockingTraceEntry
+	{
+		int frame = 0;
+		int call = 0;
+		int tick = 0;
+		std::string phase;
+	};
+
+	std::vector<DockingTraceEntry> ReadDockingTrace(std::filesystem::path const& path)
+	{
+		std::vector<DockingTraceEntry> entries;
+		std::ifstream in(path, std::ios::in | std::ios::binary);
+		if (!in.is_open())
+		{
+			return entries;
+		}
+		std::string line;
+		while (std::getline(in, line))
+		{
+			if (!line.empty() && line.back() == '\r')
+			{
+				line.pop_back();
+			}
+			DockingTraceEntry entry;
+			std::istringstream tokens(line);
+			std::string token;
+			while (tokens >> token)
+			{
+				const std::size_t equals = token.find('=');
+				if (equals == std::string::npos)
+				{
+					continue;
+				}
+				const std::string key = token.substr(0, equals);
+				const std::string value = token.substr(equals + 1);
+				if (key == "frame") entry.frame = std::atoi(value.c_str());
+				else if (key == "call") entry.call = std::atoi(value.c_str());
+				else if (key == "tick") entry.tick = std::atoi(value.c_str());
+				else if (key == "phase") entry.phase = value;
+			}
+			if (!entry.phase.empty())
+			{
+				entries.push_back(entry);
+			}
+		}
+		return entries;
+	}
+
+	std::string DescribePhases(std::vector<std::string> const& phases)
+	{
+		std::string text;
+		for (std::size_t index = 0; index < phases.size(); ++index)
+		{
+			if (index != 0)
+			{
+				text += " → ";
+			}
+			text += phases[index];
+		}
+		return text.empty() ? std::string("（空）") : text;
+	}
+
+	std::vector<std::string> PhasesOfCall(std::vector<DockingTraceEntry> const& trace, int call)
+	{
+		std::vector<std::string> phases;
+		for (DockingTraceEntry const& entry : trace)
+		{
+			if (entry.call == call)
+			{
+				phases.push_back(entry.phase);
+			}
+		}
+		return phases;
+	}
+
+	std::vector<uint8_t> ReadbackRGBA(TestContext& ctx, ImageHandle const& image, uint32_t width, uint32_t height,
+	                                  bool* ok)
+	{
+		std::vector<uint8_t> pixels(static_cast<std::size_t>(GetImageByteSize(width, height,
+			ETextureFormat::E_R8G8B8A8_UNORM)));
+		auto token = ctx.pGPUBackend->Readback(image, pixels);
+		if (!token)
+		{
+			*ok = false;
+			return pixels;
+		}
+		token->Wait();
+		*ok = true;
+		return pixels;
+	}
+
+	std::array<uint8_t, 4> CenterPixelRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height)
+	{
+		std::array<uint8_t, 4> rgba{ 0, 0, 0, 0 };
+		const std::size_t index = (static_cast<std::size_t>(height / 2u) * width + width / 2u) * 4u;
+		if (index + 3u < pixels.size())
+		{
+			rgba = { pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3] };
+		}
+		return rgba;
+	}
+
+	uint64_t Fnv1aBytes(std::vector<uint8_t> const& bytes)
+	{
+		uint64_t hash = 1469598103934665603ull;
+		for (uint8_t value : bytes)
+		{
+			hash ^= value;
+			hash *= 1099511628211ull;
+		}
+		return hash;
+	}
+
+	bool SameRGBA(std::array<uint8_t, 4> const& actual, DockingRGB const& expected, int alpha)
+	{
+		return actual[0] == expected.r && actual[1] == expected.g && actual[2] == expected.b &&
+		       actual[3] == static_cast<uint8_t>(alpha);
+	}
+
+	std::string DescribeRGBA(std::array<uint8_t, 4> const& rgba)
+	{
+		return "(" + std::to_string(rgba[0]) + "," + std::to_string(rgba[1]) + "," + std::to_string(rgba[2]) + "," +
+		       std::to_string(rgba[3]) + ")";
+	}
+
+	struct DockingProbeSetup
+	{
+		cs_script::IScriptHost* host = nullptr;
+		castl::shared_ptr<cawindow::IWindow> window;
+		imgui_display::IImGuiUI* ui = nullptr;
+		int width = 0;
+		int height = 0;
+	};
+
+	// 公共装配：建窗 → 登记窗口实例（1/2）→ Initialize → 清 imgui.ini → 第一次 Tick 造 C# 反向实现 →
+	// 取反向函数表 + `ResolveImpl(句柄)` 拿代理指针。失败一律 `E_DOCKING_*` 点名。
+	DockingProbeSetup PrepareDockingProbe(TestContext& ctx, std::filesystem::path const& readings,
+	                                      char const* mode)
+	{
+		DockingProbeSetup setup;
+		setup.host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+		if (setup.host == nullptr || !setup.host->IsAvailable())
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail), "E_DOCKING_HOST: IScriptHost 取不到或托管侧不可用");
+			throw std::runtime_error("E_DOCKING_HOST");
+		}
+		if (ctx.pIMGUIContext == nullptr)
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail), "E_DOCKING_CONTEXT: IMGUIContext 取不到");
+			throw std::runtime_error("E_DOCKING_CONTEXT");
+		}
+		SetEnvA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE", readings.string());
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", mode);
+		auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui Docking Test");
+		setup.window = newWindow.lock();
+		if (!setup.window)
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail), "E_DOCKING_WINDOW: NewWindow 返回空弱引用");
+			throw std::runtime_error("E_DOCKING_WINDOW");
+		}
+		setup.host->SetInterfaceInstance(1, kWindowInstanceName, setup.window.get());
+		setup.host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+		{
+			auto scheduler = ctx.pThreadManager->NewScheduler();
+			auto initializeGraph = castl::make_shared<GPUGraph>();
+			ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, setup.window, initializeGraph.get());
+			ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+		}
+		setup.window->GetWindowSize(setup.width, setup.height);
+		{
+			// 跑前清 imgui.ini（spec「跑前 MUST 清 imgui.ini」）：本批不做布局持久化，测试也不许被旧布局干扰。
+			std::error_code ignored;
+			std::filesystem::remove("imgui.ini", ignored);
+		}
+		ImGui::GetIO().IniFilename = nullptr;
+		int32_t const firstTick = setup.host->Tick(0.016);
+		if (firstTick != 1)
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail), "E_DOCKING_TICK: 首次 Tick 回值 %d，期望 1", firstTick);
+			throw std::runtime_error("E_DOCKING_TICK");
+		}
+		uint64_t const uiHandle = std::strtoull(ReadProbeValue(readings, "ui_handle").c_str(), nullptr, 10);
+		if (uiHandle == 0)
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail),
+				"E_DOCKING_UI_HANDLE: C# 没有建 IImGuiUI 反向实现（ui_handle=0；probe_error=%s）",
+				ReadProbeValue(readings, "probe_error").c_str());
+			throw std::runtime_error("E_DOCKING_UI_HANDLE");
+		}
+		std::vector<unsigned char> tableStorage;
+		auto* uiTable = FetchReverseTable<imgui_display__IImGuiUIApi_v2>(
+			setup.host, kBindingInterfaceIdimgui_display__IImGuiUI, tableStorage);
+		if (uiTable == nullptr)
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail),
+				"E_DOCKING_UI_TABLE: 取不到 IImGuiUI 反向函数表（kBindingPolicies / 登记表缺行？）");
+			throw std::runtime_error("E_DOCKING_UI_TABLE");
+		}
+		setup.ui = static_cast<imgui_display::IImGuiUI*>(uiTable->ResolveImpl(uiHandle));
+		if (setup.ui == nullptr)
+		{
+			std::snprintf(g_errorDetail, sizeof(g_errorDetail),
+				"E_DOCKING_UI_RESOLVE: ResolveImpl(句柄 %llu) 返回空", static_cast<unsigned long long>(uiHandle));
+			throw std::runtime_error("E_DOCKING_UI_RESOLVE");
+		}
+		CA_LOG("TestImGuiDocking：窗口 {}x{}、C# 反向实现句柄 {}、代理地址 {:X}、模式 {}", setup.width, setup.height,
+		       static_cast<unsigned long long>(uiHandle), reinterpret_cast<uintptr_t>(setup.ui), mode);
+		return setup;
+	}
+
+	// 跑一个门控帧：UpdateIMGUI（C++ 驱动相位）→ PrepareDrawData/Draw/Present → ExecuteGraph。
+	// `captureTarget` 有效时同一个 IMGUI pass 也镜像进它（用例读中心像素用）。
+	void RunGatedDockingFrame(TestContext& ctx, ImageHandle captureTarget = ImageHandle())
+	{
+		ctx.pWindowSystem->UpdateSystem();
+		ctx.pIMGUIContext->UpdateIMGUI();
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureTarget);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		{
+			// 空图保护：后端 BuildDependencyFreeBatches 对空 passDeps 会无限循环（既有用例的同一守卫）。
+			CA_LOG("TestImGuiDocking：本帧没有可渲染内容（空图保护，跳过 ExecuteGraph）");
+			return;
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+	}
+
+	// ---- 5.2 双 SceneView：两张独立外部纹理、两种当帧色、两窗各自捕获 ----
+	// 颜色公式与 C# 的 DockingSceneColor.ForFrameViewA/B 相同；前 24 帧另写死一份（独立抄，
+	// 防止两侧公式一起错）。A 偏红（红分量恒 >=160），B 偏蓝（红分量恒 <=69），任何帧都互异。
+	DockingRGB ExpectedTwoSceneViewAColor(int frame)
+	{
+		int const n = frame < 1 ? 1 : frame;
+		return { static_cast<uint8_t>(160 + (n * 17) % 80), static_cast<uint8_t>(30 + (n * 11) % 60),
+		         static_cast<uint8_t>(30 + (n * 7) % 50) };
+	}
+
+	DockingRGB ExpectedTwoSceneViewBColor(int frame)
+	{
+		int const n = frame < 1 ? 1 : frame;
+		return { static_cast<uint8_t>(20 + (n * 11) % 50), static_cast<uint8_t>(40 + (n * 13) % 60),
+		         static_cast<uint8_t>(150 + (n * 19) % 90) };
+	}
+
+	DockingRGB const kExpectedTwoSceneViewAColors[] = {
+		{ 177, 41, 37 }, { 194, 52, 44 }, { 211, 63, 51 }, { 228, 74, 58 }, { 165, 85, 65 },
+		{ 182, 36, 72 }, { 199, 47, 79 }, { 216, 58, 36 }, { 233, 69, 43 }, { 170, 80, 50 },
+		{ 187, 31, 57 }, { 204, 42, 64 }, { 221, 53, 71 }, { 238, 64, 78 }, { 175, 75, 35 },
+		{ 192, 86, 42 }, { 209, 37, 49 }, { 226, 48, 56 }, { 163, 59, 63 }, { 180, 70, 70 },
+		{ 197, 81, 77 }, { 214, 32, 34 }, { 231, 43, 41 }, { 168, 54, 48 },
+	};
+
+	DockingRGB const kExpectedTwoSceneViewBColors[] = {
+		{ 31, 53, 169 }, { 42, 66, 188 }, { 53, 79, 207 }, { 64, 92, 226 }, { 25, 45, 155 },
+		{ 36, 58, 174 }, { 47, 71, 193 }, { 58, 84, 212 }, { 69, 97, 231 }, { 30, 50, 160 },
+		{ 41, 63, 179 }, { 52, 76, 198 }, { 63, 89, 217 }, { 24, 42, 236 }, { 35, 55, 165 },
+		{ 46, 68, 184 }, { 57, 81, 203 }, { 68, 94, 222 }, { 29, 47, 151 }, { 40, 60, 170 },
+		{ 51, 73, 189 }, { 62, 86, 208 }, { 23, 99, 227 }, { 34, 52, 156 },
+	};
+
+	DockingRGB HardcodedTwoSceneViewAColor(int frame)
+	{
+		if (frame >= 1 && frame <= static_cast<int>(std::size(kExpectedTwoSceneViewAColors)))
+		{
+			return kExpectedTwoSceneViewAColors[frame - 1];
+		}
+		return ExpectedTwoSceneViewAColor(frame);
+	}
+
+	DockingRGB HardcodedTwoSceneViewBColor(int frame)
+	{
+		if (frame >= 1 && frame <= static_cast<int>(std::size(kExpectedTwoSceneViewBColors)))
+		{
+			return kExpectedTwoSceneViewBColors[frame - 1];
+		}
+		return ExpectedTwoSceneViewBColor(frame);
+	}
+
+	std::array<uint8_t, 4> PixelAtRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height,
+	                                   float x, float y)
+	{
+		std::array<uint8_t, 4> rgba{ 0, 0, 0, 0 };
+		if (width == 0u || height == 0u || pixels.empty())
+		{
+			return rgba;
+		}
+		long const px = std::lround(x);
+		long const py = std::lround(y);
+		long const clampedX = px < 0 ? 0 : (px >= static_cast<long>(width) ? static_cast<long>(width) - 1 : px);
+		long const clampedY = py < 0 ? 0 : (py >= static_cast<long>(height) ? static_cast<long>(height) - 1 : py);
+		std::size_t const index =
+			(static_cast<std::size_t>(clampedY) * width + static_cast<std::size_t>(clampedX)) * 4u;
+		if (index + 3u < pixels.size())
+		{
+			rgba = { pixels[index], pixels[index + 1], pixels[index + 2], pixels[index + 3] };
+		}
+		return rgba;
+	}
+
+	std::array<uint8_t, 4> SampleRectCenterRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height,
+	                                            cacore::Rect<float> const& rect)
+	{
+		return PixelAtRGBA(pixels, width, height, rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f);
+	}
+
+	bool SamePixel(std::array<uint8_t, 4> const& lhs, std::array<uint8_t, 4> const& rhs)
+	{
+		return lhs[0] == rhs[0] && lhs[1] == rhs[1] && lhs[2] == rhs[2] && lhs[3] == rhs[3];
+	}
+
+	bool ReadReportedRect(std::filesystem::path const& readings, char const* key, std::array<float, 4>* rect)
+	{
+		std::string const text = ReadProbeValue(readings, key);
+		if (text.empty())
+		{
+			return false;
+		}
+		return std::sscanf(text.c_str(), "%f,%f,%f,%f", &(*rect)[0], &(*rect)[1], &(*rect)[2], &(*rect)[3]) == 4;
+	}
+
+	// 双 SceneView 一帧的全部结构化读数（一窗一份：矩形/捕获中心/RT 中心/RT 哈希/句柄）。
+	struct TwoSceneFrameSample
+	{
+		int frameA = 0;
+		int frameB = 0;
+		uint64_t handleA = 0;
+		uint64_t handleB = 0;
+		uint64_t hashA = 0;
+		uint64_t hashB = 0;
+		std::array<uint8_t, 4> rtCenterA{ 0, 0, 0, 0 };
+		std::array<uint8_t, 4> rtCenterB{ 0, 0, 0, 0 };
+		std::array<uint8_t, 4> captureA{ 0, 0, 0, 0 };
+		std::array<uint8_t, 4> captureB{ 0, 0, 0, 0 };
+		cacore::Rect<float> contentA{};
+		cacore::Rect<float> contentB{};
+		std::array<float, 4> reportedA{ 0.0f, 0.0f, 0.0f, 0.0f };
+		std::array<float, 4> reportedB{ 0.0f, 0.0f, 0.0f, 0.0f };
+		long long rtWidthA = 0;
+		long long rtHeightA = 0;
+		long long rtWidthB = 0;
+		long long rtHeightB = 0;
+		long long passesA = 0;
+		long long passesB = 0;
+		bool dockedA = false;
+		bool dockedB = false;
+		bool shared = false;
+	};
+
+	// 跑一帧双 SceneView 并取全部读数。失败（读回/句柄解析/C++ oracle 缺数据）返回 false 并写原因。
+	bool SampleTwoSceneFrame(TestContext& ctx, DockingProbeSetup const& setup,
+	                         std::filesystem::path const& readings, ImageHandle const& captureRT,
+	                         TwoSceneFrameSample* out, std::string* error)
+	{
+		// 这一帧必须手动拆成两段：C# OnFrame（渲两张场景纹理 + 提交两个 SceneView）之后、ImGui 采样图
+		// 执行之前，先把两张场景 RT 读回。外部 eRT 纹理的 `Readback` 以 COLOR_ATTACHMENT_OPTIMAL 为旧
+		// 布局并把纹理复位回 RT（RenderBackend_Vulkan.cpp 的 Readback 注释）；1.1 spike S7 实测：放在
+		// 采样图之后读，实际布局是 SHADER_READ_ONLY、读回屏障却按 RT 假定，验证层报错且拿不到 token。
+		// 捕获 RT 是图执行完才写入的，仍放在图执行之后读。
+		ctx.pWindowSystem->UpdateSystem();
+		ctx.pIMGUIContext->UpdateIMGUI();
+		auto readInt = [&readings](char const* key) -> long long {
+			return std::strtoll(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+		};
+		auto readU64 = [&readings](char const* key) -> uint64_t {
+			return std::strtoull(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+		};
+		out->frameA = static_cast<int>(readInt("rendered_frame0"));
+		out->frameB = static_cast<int>(readInt("rendered_frame1"));
+		out->passesA = readInt("scene_passes0");
+		out->passesB = readInt("scene_passes1");
+		out->shared = readInt("two_scenes_shared") != 0;
+		out->rtWidthA = readInt("rt_width0");
+		out->rtHeightA = readInt("rt_height0");
+		out->rtWidthB = readInt("rt_width1");
+		out->rtHeightB = readInt("rt_height1");
+		// OnFrame 完整跑完的标记（C# 在 switch 末尾写）：不相等说明本帧中途异常/提前返回，读数文件里
+		// 的矩形/句柄是上一帧的旧值（5.2 曾因旧 wrapper 被 Dispose 后取描述符抛异常而踩到）。
+		long long const doneTick = readInt("onframe_done");
+		if (doneTick != out->frameA || out->frameA <= 0)
+		{
+			*error = "C# OnFrame 没有完整跑完（onframe_done=" + std::to_string(doneTick) + "、rendered_frame0=" +
+				std::to_string(out->frameA) + "）—— 中途异常/提前返回，读数文件里是旧值；probe_error=" +
+				ReadProbeValue(readings, "probe_error");
+			return false;
+		}
+		if (!ReadReportedRect(readings, "rect0", &out->reportedA))
+		{
+			*error = "读数文件缺 rect0（SceneView 没被调？）";
+			return false;
+		}
+		if (!ReadReportedRect(readings, "rect1", &out->reportedB))
+		{
+			*error = "读数文件缺 rect1（SceneView2 没被调？）";
+			return false;
+		}
+		if (!ctx.pIMGUIContext->GetSceneViewContentRect(0, &out->contentA))
+		{
+			*error = "C++ 没有记录 scene id 0 的 SceneView 内容区矩形";
+			return false;
+		}
+		if (!ctx.pIMGUIContext->GetSceneViewContentRect(1, &out->contentB))
+		{
+			*error = "C++ 没有记录 scene id 1 的 SceneView 内容区矩形";
+			return false;
+		}
+		cacore::Rect<float> windowA{};
+		cacore::Rect<float> windowB{};
+		if (!ctx.pIMGUIContext->GetWindowRect("SceneView", &windowA))
+		{
+			*error = "SceneView 窗口没有被提交";
+			return false;
+		}
+		if (!ctx.pIMGUIContext->GetWindowRect("SceneView2", &windowB))
+		{
+			*error = "SceneView2 窗口没有被提交";
+			return false;
+		}
+		out->dockedA = ctx.pIMGUIContext->IsWindowDocked("SceneView");
+		out->dockedB = ctx.pIMGUIContext->IsWindowDocked("SceneView2");
+
+		// ---- 采样图之前：两张场景 RT 读回（各自中心像素 + FNV-1a 哈希）----
+		std::vector<unsigned char> tableStorage;
+		auto* textureTable = FetchReverseTable<graphics_backend__CRenderBackendApi_v2>(
+			setup.host, kBindingInterfaceIdgraphics_backend__CRenderBackend, tableStorage);
+		if (textureTable == nullptr)
+		{
+			*error = "取不到 CRenderBackend 反向函数表（读回 RT 用）";
+			return false;
+		}
+		out->handleA = readU64("rt_handle0");
+		out->handleB = readU64("rt_handle1");
+		if (out->handleA == 0 || out->handleB == 0)
+		{
+			*error = "rt_handle0/rt_handle1 为 0（C# 没写句柄？）；probe_error=" + ReadProbeValue(readings, "probe_error");
+			return false;
+		}
+		auto readTexture = [&ctx, textureTable](uint64_t handle, uint32_t expectedWidth, uint32_t expectedHeight,
+		                                        std::array<uint8_t, 4>* center, uint64_t* hash,
+		                                        std::string* why) -> bool {
+			void* const raw = textureTable->ResolveHandle(nullptr, handle);
+			if (raw == nullptr)
+			{
+				*why = "ResolveHandle 返回空（句柄失效/类型不符）";
+				return false;
+			}
+			castl::shared_ptr<GPUTexture> const texture(static_cast<GPUTexture*>(raw), [](GPUTexture*) {});
+			GPUTextureDescriptor const& descriptor = texture->GetDescriptor();
+			if (descriptor.width != expectedWidth || descriptor.height != expectedHeight)
+			{
+				*why = "解析出的纹理是 " + std::to_string(descriptor.width) + "x" +
+					std::to_string(descriptor.height) + "，C# 读数是 " + std::to_string(expectedWidth) + "x" +
+					std::to_string(expectedHeight) + "（句柄指向了别的对象？）";
+				return false;
+			}
+			bool ok = false;
+			std::vector<uint8_t> const pixels =
+				ReadbackRGBA(ctx, ImageHandle(texture), descriptor.width, descriptor.height, &ok);
+			if (!ok)
+			{
+				*why = "Readback 没有返回 token（descriptor " + std::to_string(descriptor.width) + "x" +
+					std::to_string(descriptor.height) + "、format " +
+					std::to_string(static_cast<int>(descriptor.format)) + "、mip " +
+					std::to_string(descriptor.mipLevels) + "、layers " + std::to_string(descriptor.layers) + "）";
+				return false;
+			}
+			*center = CenterPixelRGBA(pixels, descriptor.width, descriptor.height);
+			*hash = Fnv1aBytes(pixels);
+			return true;
+		};
+		CA_LOG("TestImGuiDockingSceneView 5.2 读回时序：帧 {}，采样图执行前读回 rtA 句柄 {}（{}x{}）、rtB 句柄 {}（{}x{}）",
+		       out->frameA, out->handleA, out->rtWidthA, out->rtHeightA, out->handleB, out->rtWidthB, out->rtHeightB);
+		if (!readTexture(out->handleA, static_cast<uint32_t>(out->rtWidthA), static_cast<uint32_t>(out->rtHeightA),
+		                 &out->rtCenterA, &out->hashA, error))
+		{
+			*error = "读回 SceneView 的外部纹理失败（句柄 " + std::to_string(out->handleA) + "）：" + *error +
+				"；probe_error=" + ReadProbeValue(readings, "probe_error");
+			return false;
+		}
+		if (!readTexture(out->handleB, static_cast<uint32_t>(out->rtWidthB), static_cast<uint32_t>(out->rtHeightB),
+		                 &out->rtCenterB, &out->hashB, error))
+		{
+			*error = "读回 SceneView2 的外部纹理失败（句柄 " + std::to_string(out->handleB) + "）：" + *error +
+				"；probe_error=" + ReadProbeValue(readings, "probe_error");
+			return false;
+		}
+
+		// ---- 再执行本帧 ImGui 采样图（两窗各自采样自己的外部纹理），然后读回整帧捕获 ----
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureRT);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		{
+			*error = "本帧没有可渲染内容（空图保护触发，捕获 RT 不会被写入）";
+			return false;
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+
+		uint32_t const width = static_cast<uint32_t>(setup.width);
+		uint32_t const height = static_cast<uint32_t>(setup.height);
+		bool captureOk = false;
+		std::vector<uint8_t> const capturePixels = ReadbackRGBA(ctx, captureRT, width, height, &captureOk);
+		if (!captureOk)
+		{
+			*error = "整帧捕获 RT 读回失败";
+			return false;
+		}
+		out->captureA = SampleRectCenterRGBA(capturePixels, width, height, out->contentA);
+		out->captureB = SampleRectCenterRGBA(capturePixels, width, height, out->contentB);
+		return true;
+	}
+}
+
+// ---- 2.1 相位序列：NewFrame → dockspace → OnFrame → Render（红态 = OnFrame 挪位）----
+void TestImGuiDockingFrame(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+	DockingEnvGuard envGuard;
+	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_docking_frame_readings.txt";
+	std::filesystem::path const trace = std::filesystem::temp_directory_path() / "cascaded_docking_frame_trace.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+		std::filesystem::remove(trace, ignored);
+	}
+	bool const redMisplace = EnvTextA("CASCADED_IMGUI_DOCKING_PHASE_MISPLACE") == "before-dockspace";
+	SetEnvA("CASCADED_IMGUI_DOCKING_TRACE", trace.string());
+	DockingProbeSetup setup = PrepareDockingProbe(ctx, readings, "marker");
+
+	auto readCSharpTick = [&readings]() -> long long {
+		return std::strtoll(ReadProbeValue(readings, "tick").c_str(), nullptr, 10);
+	};
+	std::vector<std::string> const expectedGreen{ "newframe", "dockspace", "onframe-begin", "onframe-csharp",
+	                                              "onframe-end", "render" };
+	std::vector<std::string> const expectedNull{ "newframe", "dockspace", "onframe-begin", "onframe-end", "render" };
+
+	if (redMisplace)
+	{
+		// 红态（2.1）：OnFrame 被挪到 dockspace 之前。用例必须判红并点名实际序列。
+		ctx.pIMGUIContext->SetFrameCallback(setup.ui);
+		RunGatedDockingFrame(ctx);
+		RunGatedDockingFrame(ctx);
+		std::vector<std::string> const phases = PhasesOfCall(ReadDockingTrace(trace), 2);
+		if (phases == expectedGreen)
+		{
+			fail("E_DOCKING_RED_NOT_RED", "红态构造（OnFrame 挪到 dockspace 前）没有改变相位序列：" +
+			                                  DescribePhases(phases));
+		}
+		fail("E_DOCKING_PHASE", "红态：OnFrame 被挪到 dockspace 之前，相位序列判红（实际 " +
+		                            DescribePhases(phases) + "）");
+	}
+
+	// 绿态：注册回调后跑三帧（call=1..3，C# tick 也是 1..3 —— 共享帧号逐帧一致）。
+	ctx.pIMGUIContext->SetFrameCallback(setup.ui);
+	for (int frame = 0; frame < 3; ++frame)
+	{
+		RunGatedDockingFrame(ctx);
+	}
+	std::vector<DockingTraceEntry> const traceEntries = ReadDockingTrace(trace);
+	for (int call = 1; call <= 3; ++call)
+	{
+		std::vector<std::string> const phases = PhasesOfCall(traceEntries, call);
+		if (phases != expectedGreen)
+		{
+			fail("E_DOCKING_PHASE", "第 " + std::to_string(call) + " 次 OnFrame 的相位序列不对：" +
+			                            DescribePhases(phases));
+		}
+		int csharpTickOfCall = -1;
+		for (DockingTraceEntry const& entry : traceEntries)
+		{
+			if (entry.call == call && entry.phase == "onframe-csharp")
+			{
+				csharpTickOfCall = entry.tick;
+			}
+		}
+		if (csharpTickOfCall != call)
+		{
+			fail("E_DOCKING_TICK", "第 " + std::to_string(call) + " 次 OnFrame 的 C# tick 是 " +
+			                           std::to_string(csharpTickOfCall) + "，期望 " + std::to_string(call) +
+			                           "（共享帧号必须与 C++ 调用序号一致）");
+		}
+	}
+	long long const csharpTicks = readCSharpTick();
+	if (csharpTicks != 3)
+	{
+		fail("E_DOCKING_TICK", "C# OnFrame 计数 " + std::to_string(csharpTicks) + "，期望 3");
+	}
+	CA_LOG("TestImGuiDockingFrame 相位：门控帧序列 {}（call=1..3 逐次一致、C# tick=call、总计数 {}）",
+	       DescribePhases(expectedGreen), csharpTicks);
+
+	// 空态：注销回调后再跑一帧（call=4）—— 不崩、C# 的 OnFrame 不被调，序列里没有 C# 行。
+	ctx.pIMGUIContext->SetFrameCallback(nullptr);
+	RunGatedDockingFrame(ctx);
+	std::vector<std::string> const nullPhases = PhasesOfCall(ReadDockingTrace(trace), 4);
+	if (nullPhases != expectedNull)
+	{
+		fail("E_DOCKING_PHASE_NULL", "空态相位序列不对：" + DescribePhases(nullPhases));
+	}
+	if (readCSharpTick() != csharpTicks)
+	{
+		fail("E_DOCKING_NULL_STATE", "未注册回调的空态帧却调了 C# OnFrame");
+	}
+	CA_LOG("TestImGuiDockingFrame 空态：序列 {}（未注册回调不崩、不调 C#）", DescribePhases(nullPhases));
+
+	// 门控关：回到原 demo 路径，C# 的 OnFrame 不再被调、DrawView 仍记录纹理视图。
+	SetEnvA("CASCADED_IMGUI_DOCKING_FRAME", "");
+	long long const tickBeforeGateOff = readCSharpTick();
+	ctx.pWindowSystem->UpdateSystem();
+	ctx.pIMGUIContext->UpdateIMGUI();
+	long long const tickAfterGateOff = readCSharpTick();
+	if (tickAfterGateOff != tickBeforeGateOff)
+	{
+		fail("E_DOCKING_GATE", "门控关时仍调了 C# OnFrame（门控默认关不生效）");
+	}
+	if (ctx.pIMGUIContext->GetTextureViewContexts().empty())
+	{
+		fail("E_DOCKING_GATE_DEMO", "门控关时 UpdateIMGUI 没有画原 demo（DrawView 没记录纹理视图）");
+	}
+	CA_LOG("TestImGuiDockingFrame 门控关：C# OnFrame 计数保持 {}、原 demo 纹理视图 {} 条",
+	       tickAfterGateOff, ctx.pIMGUIContext->GetTextureViewContexts().size());
+	CA_LOG("TestImGuiDockingFrame 通过：空态不崩 / 相位序列 NewFrame→dockspace→OnFrame→Render / 门控关不调 C# 且原 demo 仍在");
+}
+
+// ---- 3.1 docking 默认布局：窗矩形落在 C++ 默认节点内（红态 = 不提交 dockspace → 浮动）----
+void TestImGuiDockingLayout(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+	DockingEnvGuard envGuard;
+	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_docking_layout_readings.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+	}
+	bool const redNoDock = EnvFlagA("CASCADED_IMGUI_DOCKING_NODOCKSPACE");
+	DockingProbeSetup setup = PrepareDockingProbe(ctx, readings, "windows");
+	ctx.pIMGUIContext->SetFrameCallback(setup.ui);
+
+	if (redNoDock)
+	{
+		RunGatedDockingFrame(ctx);
+		RunGatedDockingFrame(ctx);
+		cacore::Rect<float> nodeRect{};
+		bool const hasNode = ctx.pIMGUIContext->GetDockNodeRect(&nodeRect);
+		cacore::Rect<float> sceneRect{};
+		bool const hasScene = ctx.pIMGUIContext->GetWindowRect("SceneView", &sceneRect);
+		if (hasNode)
+		{
+			fail("E_DOCK_RED_NOT_RED", "红态（跳过 dockspace 提交）仍取到了节点矩形");
+		}
+		if (!hasScene)
+		{
+			fail("E_DOCK_NO_WINDOW", "红态下 SceneView 窗口没有被提交（C# 画窗没生效？）");
+		}
+		fail("E_DOCK_FLOAT", "红态：没有 dockspace 时 SceneView 窗矩形浮动（rect=" +
+		                         std::to_string(sceneRect.x) + "," + std::to_string(sceneRect.y) + " " +
+		                         std::to_string(sceneRect.width) + "x" + std::to_string(sceneRect.height) +
+		                         "，docked=" + std::to_string(ctx.pIMGUIContext->IsWindowDocked("SceneView") ? 1 : 0) +
+		                         "，节点=无）");
+	}
+
+	// 绿态：第 1 帧建布局并画窗，之后读稳定后的矩形（多跑一帧给新 dock 窗的隐藏/排版落定）。
+	RunGatedDockingFrame(ctx);
+	RunGatedDockingFrame(ctx);
+	RunGatedDockingFrame(ctx);
+	cacore::Rect<float> centerRect{};
+	if (!ctx.pIMGUIContext->GetDockNodeRect(&centerRect))
+	{
+		fail("E_DOCK_NODE", "门控帧没有提交 dockspace 中央节点（SubmitDockingFrame 没跑？）");
+	}
+	cacore::Rect<float> rootRect{};
+	if (!ctx.pIMGUIContext->GetDockSpaceRootRect(&rootRect))
+	{
+		fail("E_DOCK_ROOT", "门控帧没有提交 dockspace 根节点");
+	}
+	auto inside = [](cacore::Rect<float> const& outer, cacore::Rect<float> const& inner, float tolerance) {
+		return inner.x >= outer.x - tolerance && inner.y >= outer.y - tolerance &&
+		       inner.x + inner.width <= outer.x + outer.width + tolerance &&
+		       inner.y + inner.height <= outer.y + outer.height + tolerance;
+	};
+	// 四个窗各自落在 C++ 默认布局里：全部 dock 进 dockspace 根区域，SceneView 独占中央节点，
+	// Hierarchy/Inspector 在左节点（同一节点、是标签页），Console 在下方节点。
+	char const* const windows[] = { "SceneView", "Hierarchy", "Inspector", "Console" };
+	cacore::Rect<float> windowRects[4]{};
+	for (int index = 0; index < 4; ++index)
+	{
+		char const* name = windows[index];
+		cacore::Rect<float>& rect = windowRects[index];
+		if (!ctx.pIMGUIContext->GetWindowRect(name, &rect))
+		{
+			fail("E_DOCK_WINDOW", std::string("窗口没被提交：") + name);
+		}
+		if (!ctx.pIMGUIContext->IsWindowDocked(name))
+		{
+			fail("E_DOCK_NOT_DOCKED", std::string("窗口没有 dock 进节点：") + name);
+		}
+		if (!inside(rootRect, rect, 4.0f))
+		{
+			fail("E_DOCK_RECT", std::string("窗口矩形不在 dockspace 根区域内：") + name + " rect=(" +
+			                        std::to_string(rect.x) + "," + std::to_string(rect.y) + " " +
+			                        std::to_string(rect.width) + "x" + std::to_string(rect.height) + ") root=(" +
+			                        std::to_string(rootRect.x) + "," + std::to_string(rootRect.y) + " " +
+			                        std::to_string(rootRect.width) + "x" + std::to_string(rootRect.height) + ")");
+		}
+	}
+	cacore::Rect<float> const& sceneRect = windowRects[0];
+	cacore::Rect<float> const& hierarchyRect = windowRects[1];
+	cacore::Rect<float> const& inspectorRect = windowRects[2];
+	cacore::Rect<float> const& consoleRect = windowRects[3];
+	// SceneView 独占中央节点（留 8px 给节点边框 / 分隔条取整）。
+	if (sceneRect.width < centerRect.width - 8.0f || sceneRect.height < centerRect.height - 8.0f ||
+	    sceneRect.x < centerRect.x - 8.0f || sceneRect.y < centerRect.y - 8.0f)
+	{
+		fail("E_DOCK_CENTER", "SceneView 没有占满中央节点：rect=(" + std::to_string(sceneRect.x) + "," +
+		                          std::to_string(sceneRect.y) + " " + std::to_string(sceneRect.width) + "x" +
+		                          std::to_string(sceneRect.height) + ") center=(" + std::to_string(centerRect.x) + "," +
+		                          std::to_string(centerRect.y) + " " + std::to_string(centerRect.width) + "x" +
+		                          std::to_string(centerRect.height) + ")");
+	}
+	float const windowWidth = static_cast<float>(setup.width);
+	if (centerRect.x < windowWidth * 0.20f)
+	{
+		fail("E_DOCK_SPLIT", "中央节点起点 " + std::to_string(centerRect.x) + " 太靠左（左侧 25% 分栏没生效？）");
+	}
+	if (hierarchyRect.x + hierarchyRect.width > sceneRect.x + 4.0f)
+	{
+		fail("E_DOCK_ORDER", "Hierarchy 没有在 SceneView 左侧（Hierarchy 右沿 " +
+		                         std::to_string(hierarchyRect.x + hierarchyRect.width) + "、SceneView 左沿 " +
+		                         std::to_string(sceneRect.x) + "）");
+	}
+	if (std::abs(inspectorRect.x - hierarchyRect.x) > 2.0f || std::abs(inspectorRect.y - hierarchyRect.y) > 2.0f ||
+	    std::abs(inspectorRect.width - hierarchyRect.width) > 2.0f ||
+	    std::abs(inspectorRect.height - hierarchyRect.height) > 2.0f)
+	{
+		fail("E_DOCK_TABS", "Inspector 与 Hierarchy 不在同一个左节点（应当是同节点的两个标签页）");
+	}
+	if (consoleRect.y < sceneRect.y + sceneRect.height - 4.0f)
+	{
+		fail("E_DOCK_CONSOLE", "Console 没有在 SceneView 下方（Console 上沿 " + std::to_string(consoleRect.y) +
+		                           "、SceneView 下沿 " + std::to_string(sceneRect.y + sceneRect.height) + "）");
+	}
+	CA_LOG("TestImGuiDockingLayout 通过：dockspace ({:.0f},{:.0f} {:.0f}x{:.0f})、中央节点 ({:.0f},{:.0f} {:.0f}x{:.0f})、"
+	       "SceneView ({:.0f},{:.0f} {:.0f}x{:.0f})、Hierarchy ({:.0f},{:.0f} {:.0f}x{:.0f})、Inspector 同左节点、"
+	       "Console ({:.0f},{:.0f} {:.0f}x{:.0f})、四窗 docked=1；默认布局左 25% / 中 SceneView / 下 Console",
+	       rootRect.x, rootRect.y, rootRect.width, rootRect.height, centerRect.x, centerRect.y, centerRect.width,
+	       centerRect.height, sceneRect.x, sceneRect.y, sceneRect.width, sceneRect.height, hierarchyRect.x,
+	       hierarchyRect.y, hierarchyRect.width, hierarchyRect.height, consoleRect.x, consoleRect.y, consoleRect.width,
+	       consoleRect.height);
+}
+
+// ---- 1.1 spike：C# 外部 GPUTexture 跨图排序（现有绑定；红态 = 未渲 / 后渲）----
+void TestImGuiSceneViewSpike(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+	DockingEnvGuard envGuard;
+	auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (pScriptHost == nullptr || !pScriptHost->IsAvailable())
+	{
+		fail("E_SPIKE_HOST", "IScriptHost 取不到或托管侧不可用");
+	}
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_SPIKE_CONTEXT", "IMGUIContext 取不到");
+	}
+	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_scene_spike_readings.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+	}
+	SetEnvA("CASCADED_IMGUI_SCENE_SPIKE", readings.string());
+	SetEnvA("CASCADED_IMGUI_SCENE_SPIKE_PHASE", "green");
+	auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui Scene Spike Test");
+	auto window = newWindow.lock();
+	if (!window)
+	{
+		fail("E_SPIKE_WINDOW", "NewWindow 返回空弱引用");
+	}
+	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		auto initializeGraph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+	}
+	int width = 0;
+	int height = 0;
+	window->GetWindowSize(width, height);
+	{
+		std::error_code ignored;
+		std::filesystem::remove("imgui.ini", ignored);
+	}
+	ImGui::GetIO().IniFilename = nullptr;
+
+	// C# 建的外部纹理是后端 `CreateGPUTexture` 的返回值 —— 句柄登记在**后端接口**的句柄表里，
+	// 用后端的表解析（EXE 自己那份句柄表是另一份）。
+	std::vector<unsigned char> textureTableStorage;
+	auto* textureTable = FetchReverseTable<graphics_backend__CRenderBackendApi_v2>(
+		pScriptHost, kBindingInterfaceIdgraphics_backend__CRenderBackend, textureTableStorage);
+	if (textureTable == nullptr)
+	{
+		fail("E_SPIKE_TEXTURE_TABLE", "取不到 CRenderBackend 函数表（后端未登记？）");
+	}
+	auto resolveTexture = [&](char const* what) -> castl::shared_ptr<GPUTexture> {
+		uint64_t const handle = std::strtoull(ReadProbeValue(readings, "rt_handle").c_str(), nullptr, 10);
+		if (handle == 0)
+		{
+			fail("E_SPIKE_RT_HANDLE", std::string(what) + "：C# 没有给纹理句柄（rt_handle=0；probe_error=" +
+			                              ReadProbeValue(readings, "probe_error") + "）");
+		}
+		void* const raw = textureTable->ResolveHandle(nullptr, handle);
+		if (raw == nullptr)
+		{
+			fail("E_SPIKE_RESOLVE", std::string(what) + "：ResolveHandle(句柄 " + std::to_string(handle) +
+			                              ") 返回空");
+		}
+		// 非拥有 shared_ptr：对象由 C# 表面 / 句柄表的强引用保活，这里只借指针给 ImGui pass 采样。
+		return castl::shared_ptr<GPUTexture>(static_cast<GPUTexture*>(raw), [](GPUTexture*) {});
+	};
+	ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+
+	struct SpikeFrameReading
+	{
+		std::array<uint8_t, 4> capture{ 0, 0, 0, 0 };
+		std::array<uint8_t, 4> scene{ 0, 0, 0, 0 };
+		uint64_t sceneHash = 0;
+		uint32_t sceneWidth = 0;
+		uint32_t sceneHeight = 0;
+		long long renderedFrame = 0;
+		long long textureFrame = 0;
+		long long scenePasses = 0;
+	};
+
+	auto runFrame = [&](bool tickBeforeSample, bool tickAfterGraph, bool readSceneTexture = true)
+		-> SpikeFrameReading {
+		ctx.pWindowSystem->UpdateSystem();
+		ctx.pIMGUIContext->BeginFrameForTest(width, height);
+		if (tickBeforeSample)
+		{
+			pScriptHost->Tick(0.016);
+		}
+		castl::shared_ptr<GPUTexture> const texture = resolveTexture("spike 帧");
+		SpikeFrameReading reading;
+		bool ok = false;
+		GPUTextureDescriptor const& sceneDescriptor = texture->GetDescriptor();
+		reading.sceneWidth = sceneDescriptor.width;
+		reading.sceneHeight = sceneDescriptor.height;
+		if (readSceneTexture)
+		{
+			// 场景纹理读回必须紧跟在 C# 渲染图之后、ImGui 采样图之前（S7 Vulkan 验证修复）：
+			// 外部 eRT 纹理的 `Readback` 按"eRT → COLOR_ATTACHMENT_OPTIMAL"假定旧布局并把纹理复位回 RT
+			// （RenderBackend_Vulkan.cpp 的 Readback 注释），它不知道图执行器把这张纹理记成了 sampled。
+			// 若放在 ImGui 采样图之后读，实际布局是 SHADER_READ_ONLY、读回屏障却以 RT 为旧布局，验证层报
+			// layout 不符（VUID-vkCmdDraw-None-09600 系列，S7 实测 20 处）。放在采样图之前读，实际布局就是
+			// C# 渲染图留下的 RT，与读回的假定一致；复位也回 RT，随后 ImGui 采样图按缓存状态 RT 发过渡。
+			// `late` 的"采样前不渲"帧例外：那一帧纹理上一手是**采样**（上一帧 ImGui 图），读回假定 RT 会
+			// 冲突，所以该帧不读场景纹理（判据只用捕获中心与补渲读数）。
+			std::vector<uint8_t> const scenePixels = ReadbackRGBA(ctx, ImageHandle(texture), sceneDescriptor.width,
+			                                                      sceneDescriptor.height, &ok);
+			if (!ok)
+			{
+				fail("E_SPIKE_READBACK", "C# 场景纹理读回失败（没有 ReadbackToken）");
+			}
+			reading.scene = CenterPixelRGBA(scenePixels, sceneDescriptor.width, sceneDescriptor.height);
+			reading.sceneHash = Fnv1aBytes(scenePixels);
+		}
+		ctx.pIMGUIContext->DrawExternalTextureForSpike(texture, 0, "SceneSpike");
+		ctx.pIMGUIContext->EndFrameForTest();
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureRT);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		{
+			ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		}
+		std::vector<uint8_t> const capturePixels = ReadbackRGBA(ctx, captureRT, static_cast<uint32_t>(width),
+		                                                        static_cast<uint32_t>(height), &ok);
+		if (!ok)
+		{
+			fail("E_SPIKE_READBACK", "捕获 RT 读回失败（没有 ReadbackToken）");
+		}
+		reading.capture = CenterPixelRGBA(capturePixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+		reading.renderedFrame = std::strtoll(ReadProbeValue(readings, "rendered_frame").c_str(), nullptr, 10);
+		reading.textureFrame = std::strtoll(ReadProbeValue(readings, "texture_frame").c_str(), nullptr, 10);
+		reading.scenePasses = std::strtoll(ReadProbeValue(readings, "scene_passes").c_str(), nullptr, 10);
+		if (tickAfterGraph)
+		{
+			// 红态②的补渲：图已执行、采样已完成，之后才把当帧颜色写进纹理。
+			SetEnvA("CASCADED_IMGUI_SCENE_SPIKE_RENDER_NOW", "1");
+			pScriptHost->Tick(0.016);
+			SetEnvA("CASCADED_IMGUI_SCENE_SPIKE_RENDER_NOW", "");
+		}
+		return reading;
+	};
+
+	// ---- 绿态：三帧，当帧颜色必须同时出现在 C# 场景纹理与 ImGui 捕获的中心 ----
+	for (int frame = 1; frame <= 3; ++frame)
+	{
+		SpikeFrameReading const reading = runFrame(true, false);
+		DockingRGB const expected = HardcodedSceneColor(frame);
+		if (reading.renderedFrame != frame)
+		{
+			fail("E_SPIKE_FRAME", "第 " + std::to_string(frame) + " 帧的 C# 渲染帧号是 " +
+			                          std::to_string(reading.renderedFrame) + "（期望 " + std::to_string(frame) + "）");
+		}
+		if (reading.scenePasses != 1)
+		{
+			fail("E_SPIKE_PASSES", "第 " + std::to_string(frame) + " 帧的场景 pass 数是 " +
+			                           std::to_string(reading.scenePasses) + "，期望 1");
+		}
+		if (!SameRGBA(reading.scene, expected, 255))
+		{
+			fail("E_SPIKE_SCENE_PIXEL", "第 " + std::to_string(frame) + " 帧场景纹理中心 " +
+			                                DescribeRGBA(reading.scene) + "，期望 (" + std::to_string(expected.r) +
+			                                "," + std::to_string(expected.g) + "," + std::to_string(expected.b) + ",255)");
+		}
+		if (!SameRGBA(reading.capture, expected, 255))
+		{
+			fail("E_SPIKE_CAPTURE_PIXEL", "第 " + std::to_string(frame) + " 帧 ImGui 捕获中心 " +
+			                                  DescribeRGBA(reading.capture) + "，期望当帧颜色 (" +
+			                                  std::to_string(expected.r) + "," + std::to_string(expected.g) + "," +
+			                                  std::to_string(expected.b) + ",255)");
+		}
+		CA_LOG("TestImGuiSceneViewSpike 绿态帧 {}：场景中心 {}、捕获中心 {}、RT 哈希 {:016X}、pass={}", frame,
+		       DescribeRGBA(reading.scene), DescribeRGBA(reading.capture), reading.sceneHash, reading.scenePasses);
+	}
+
+	// ---- 红态①：C# 从不渲场景（全零纹理）⇒ 中心零、RT 哈希是零哈希 ----
+	SetEnvA("CASCADED_IMGUI_SCENE_SPIKE_PHASE", "norender");
+	{
+		SpikeFrameReading const reading = runFrame(true, false);
+		if (reading.renderedFrame != 0 || reading.scenePasses != 0)
+		{
+			fail("E_SPIKE_RED1", "未渲红态不该有场景帧 / pass（rendered_frame=" +
+			                         std::to_string(reading.renderedFrame) + "、passes=" +
+			                         std::to_string(reading.scenePasses) + "）");
+		}
+		// 场景 RT 中心必须是零；捕获中心是 ImGui 的窗背景（全零纹理 alpha=0，全透明不覆盖背景），
+		// 所以捕获侧只判"不是绿态当帧色"（S5 实测窗背景 14,14,14,0 —— 与当帧色 77,113,151 明确不同）。
+		if (!SameRGBA(reading.scene, { 0, 0, 0 }, 0))
+		{
+			fail("E_SPIKE_RED1_ZERO", "未渲红态的场景 RT 中心不是零：" + DescribeRGBA(reading.scene));
+		}
+		DockingRGB const lastGreenColor = HardcodedSceneColor(3);
+		if (SameRGBA(reading.capture, lastGreenColor, 255))
+		{
+			fail("E_SPIKE_RED1_CAPTURE", "未渲红态的捕获中心等于绿态当帧色（" + DescribeRGBA(reading.capture) +
+			                                 "）—— 场景没渲却看到了场景色");
+		}
+		std::vector<uint8_t> const zeroBytes(static_cast<std::size_t>(reading.sceneWidth) * reading.sceneHeight * 4u,
+		                                     0u);
+		uint64_t const zeroHash = Fnv1aBytes(zeroBytes);
+		if (reading.sceneHash != zeroHash)
+		{
+			fail("E_SPIKE_RED1_HASH", "未渲红态的 RT 哈希不是零哈希（实际 " + std::to_string(reading.sceneHash) +
+			                              "，期望 " + std::to_string(zeroHash) + "）");
+		}
+		CA_LOG("TestImGuiSceneViewSpike 红态①（未渲）：场景中心 {}、捕获中心 {}、RT 哈希 {:016X}（零哈希 {:016X}）",
+		       DescribeRGBA(reading.scene), DescribeRGBA(reading.capture), reading.sceneHash, zeroHash);
+	}
+
+	// ---- 红态②：C# 在采样之后才渲 ⇒ 采样到上一帧颜色（旧帧 ≠ 当帧） ----
+	SetEnvA("CASCADED_IMGUI_SCENE_SPIKE_PHASE", "green");
+	{
+		// 先把纹理写成已知的绿态第 3 帧颜色（上一轮最后一帧就是 3；这里再跑一帧确保纹理里有确定颜色）。
+		SpikeFrameReading const warmup = runFrame(true, false);
+		DockingRGB const oldColor = HardcodedSceneColor(static_cast<int>(warmup.renderedFrame));
+		SetEnvA("CASCADED_IMGUI_SCENE_SPIKE_PHASE", "late");
+		SpikeFrameReading const late = runFrame(true, true, false);
+		if (late.renderedFrame != 0)
+		{
+			fail("E_SPIKE_RED2", "后渲红态的采样帧不该有当帧渲染（rendered_frame=" +
+			                         std::to_string(late.renderedFrame) + "）");
+		}
+		if (!SameRGBA(late.capture, oldColor, 255))
+		{
+			fail("E_SPIKE_RED2_OLD", "后渲红态的捕获中心 " + DescribeRGBA(late.capture) + "，期望旧帧颜色 (" +
+			                             std::to_string(oldColor.r) + "," + std::to_string(oldColor.g) + "," +
+			                             std::to_string(oldColor.b) + ",255)");
+		}
+		long long const renderedNow = std::strtoll(ReadProbeValue(readings, "rendered_frame").c_str(), nullptr, 10);
+		DockingRGB const newColor = HardcodedSceneColor(static_cast<int>(renderedNow));
+		if (renderedNow == 0)
+		{
+			fail("E_SPIKE_RED2_RENDER", "后渲红态的补渲没有执行（rendered_frame 仍为 0）");
+		}
+		if (newColor.r == oldColor.r && newColor.g == oldColor.g && newColor.b == oldColor.b)
+		{
+			fail("E_SPIKE_RED2_SAME", "当帧颜色与旧帧相同，红态无法区分（帧号 " +
+			                              std::to_string(renderedNow) + "）");
+		}
+		// 补渲真的落进纹理：再采样一帧（仍处 late、不补渲）应看到新颜色。
+		SpikeFrameReading const confirm = runFrame(true, false);
+		if (!SameRGBA(confirm.capture, newColor, 255))
+		{
+			fail("E_SPIKE_RED2_CONFIRM", "补渲后的下一帧捕获中心 " + DescribeRGBA(confirm.capture) +
+			                                 "，期望新颜色 (" + std::to_string(newColor.r) + "," +
+			                                 std::to_string(newColor.g) + "," + std::to_string(newColor.b) + ",255)");
+		}
+		CA_LOG("TestImGuiSceneViewSpike 红态②（后渲）：采样到旧帧 {}（第 {} 帧），补渲当帧 ({},{},{})（第 {} 帧）；"
+		       "下一帧采样到 {}",
+		       DescribeRGBA(late.capture), warmup.renderedFrame, static_cast<int>(newColor.r),
+		       static_cast<int>(newColor.g), static_cast<int>(newColor.b), renderedNow,
+		       DescribeRGBA(confirm.capture));
+	}
+	CA_LOG("TestImGuiSceneViewSpike 通过：绿态当帧像素正确、未渲红态中心零/RT 零哈希、后渲红态采样旧帧且补渲下一帧可见");
+}
+
+// ---- 4.1 / 5.1：SceneView 显示侧 + 可测 demo（三红态互异）----
+void TestImGuiDockingSceneView(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+	DockingEnvGuard envGuard;
+	std::filesystem::path const readings =
+		std::filesystem::temp_directory_path() / "cascaded_docking_sceneview_readings.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+	}
+	std::string const red = EnvTextA("CASCADED_IMGUI_DOCKING_RED");
+	// 5.2 红态跑法：`CASCADED_IMGUI_DOCKING_RED=shared-rt` → C# 用 two-scenes-shared 模式，
+	// 第二个 SceneView 故意传第一张纹理（两窗共用一张 RT），用例必须判红（E_SCENEVIEW2_SHARED）。
+	bool const redSharedRT = red == "shared-rt";
+	DockingProbeSetup setup = PrepareDockingProbe(ctx, readings, redSharedRT ? "two-scenes-shared" : "scene");
+	ctx.pIMGUIContext->SetFrameCallback(setup.ui);
+	// 交互模式（任务 6.2 / 5.2 的截图入口）：不带 --headless 时保持窗口可见、持续渲染，
+	// 关窗即退出；所有断言仍只在 --headless 的确定性帧序里跑。
+	// `CASCADED_IMGUI_TWO_SCENES=1` 时交互模式画双 SceneView（两颗纯色窗 + 其余三个面板），
+	// 否则保持 6.2 的单 SceneView showcase 布局不变。
+	if (ctx.headlessFrames == 0)
+	{
+		bool const twoScenes = EnvFlagA("CASCADED_IMGUI_TWO_SCENES");
+		CA_LOG("TestImGuiDockingSceneView：交互模式（未带 --headless）—— 持续渲染 {} 供截图，关窗即退出",
+		       twoScenes ? "双 SceneView（two-scenes-windows）" : "docked SceneView");
+		// 截图模式额外画其余三个面板，让默认 docking 布局整屏可见（模式见 DockingFrameProbe）。
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", twoScenes ? "two-scenes-windows" : "scene_windows");
+		while (!setup.window->WindowShouldClose())
+		{
+			RunGatedDockingFrame(ctx);
+			std::this_thread::sleep_for(std::chrono::milliseconds(16));
+		}
+		ctx.pGPUBackend->WaitIdle();
+		return;
+	}
+	if (redSharedRT)
+	{
+		// 5.2 红态：两窗共用一张 RT。两窗中心必须同色、两份句柄/哈希必须相同 —— 检出即判红，
+		// 证明"共用一张 RT 则同色判红"这条判据真的能失败（不是恒绿）。
+		for (int warmup = 0; warmup < 5; ++warmup)
+		{
+			RunGatedDockingFrame(ctx);
+		}
+		ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(setup.width),
+		                                              static_cast<uint32_t>(setup.height));
+		TwoSceneFrameSample sample;
+		std::string sampleError;
+		bool sampled = false;
+		for (int attempt = 0; attempt < 3 && !sampled; ++attempt)
+		{
+			sampleError.clear();
+			sampled = SampleTwoSceneFrame(ctx, setup, readings, captureRT, &sample, &sampleError);
+			if (!sampled)
+			{
+				// 采样帧偶发落在 C# 侧重建/排版过渡帧时重试；最终仍失败才判红（重试记录进日志，不静默）。
+				CA_LOG("TestImGuiDockingSceneView 5.2 红态采样第 {} 次失败，重试：{}", attempt + 1, sampleError);
+				RunGatedDockingFrame(ctx);
+			}
+		}
+		if (!sampled)
+		{
+			fail("E_SCENEVIEW2_SAMPLE", "红态双 SceneView 采样失败：" + sampleError);
+		}
+		bool const sameHandle = sample.handleA != 0 && sample.handleA == sample.handleB;
+		bool const sameCapture = SamePixel(sample.captureA, sample.captureB);
+		bool const sameRtCenter = SamePixel(sample.rtCenterA, sample.rtCenterB);
+		if (!sample.dockedA || !sample.dockedB)
+		{
+			fail("E_SCENEVIEW2_RED_NOT_RED", "红态下两窗没有都 dock（docked=" +
+				std::to_string(sample.dockedA ? 1 : 0) + "/" + std::to_string(sample.dockedB ? 1 : 0) +
+				"），红态构造不成立");
+		}
+		if (!sameHandle || !sameCapture || !sameRtCenter)
+		{
+			fail("E_SCENEVIEW2_RED_NOT_RED", "共用一张 RT 的构造没有让两窗同色（handle " +
+				std::to_string(sample.handleA) + " / " + std::to_string(sample.handleB) + "、捕获中心 " +
+				DescribeRGBA(sample.captureA) + " / " + DescribeRGBA(sample.captureB) + "、RT 中心 " +
+				DescribeRGBA(sample.rtCenterA) + " / " + DescribeRGBA(sample.rtCenterB) + "）");
+		}
+		fail("E_SCENEVIEW2_SHARED", "红态：两个 SceneView 共用同一张外部纹理（句柄 " +
+			std::to_string(sample.handleA) + "），两窗捕获中心同为 " + DescribeRGBA(sample.captureA) +
+			"、RT 哈希同为 " + std::to_string(sample.hashA) + " —— 判红");
+	}
+	if (!red.empty())
+	{
+		// 5.1 的三红态由用例自己在同一进程里依次构造（模式切换），这个变量只作显式说明用。
+		CA_LOG("TestImGuiDockingSceneView：红态集合由用例内部构造（环境里的 CASCADED_IMGUI_DOCKING_RED={} 仅记录）",
+		       red);
+	}
+
+	auto readCSharpRect = [&readings]() -> std::array<float, 4> {
+		std::array<float, 4> rect{ 0.0f, 0.0f, 0.0f, 0.0f };
+		std::string const text = ReadProbeValue(readings, "rect");
+		std::sscanf(text.c_str(), "%f,%f,%f,%f", &rect[0], &rect[1], &rect[2], &rect[3]);
+		return rect;
+	};
+	auto readU64 = [&readings](char const* key) -> uint64_t {
+		return std::strtoull(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+	};
+	auto readInt = [&readings](char const* key) -> long long {
+		return std::strtoll(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+	};
+	auto readSceneColor = [&readings]() -> std::array<uint8_t, 4> {
+		std::array<uint8_t, 4> rgba{ 0, 0, 0, 0 };
+		unsigned red = 0;
+		unsigned green = 0;
+		unsigned blue = 0;
+		unsigned alpha = 0;
+		std::string const text = ReadProbeValue(readings, "rendered_rgba");
+		std::sscanf(text.c_str(), "%u,%u,%u,%u", &red, &green, &blue, &alpha);
+		rgba = { static_cast<uint8_t>(red), static_cast<uint8_t>(green), static_cast<uint8_t>(blue),
+		         static_cast<uint8_t>(alpha) };
+		return rgba;
+	};
+
+	// ---- 绿态：预热 3 帧（新 dock 窗首帧可能隐藏、C# 首帧按 128 建 RT）→ 再判 3 帧 ----
+	std::array<uint8_t, 4> greenPixel{ 0, 0, 0, 0 };
+	cacore::Rect<float> greenContentRect{};
+	int greenFrame = 0;
+	for (int warmup = 0; warmup < 3; ++warmup)
+	{
+		RunGatedDockingFrame(ctx);
+	}
+	int const baseFrame = static_cast<int>(readInt("rendered_frame"));
+	for (int offset = 1; offset <= 3; ++offset)
+	{
+		int const frame = baseFrame + offset;
+		RunGatedDockingFrame(ctx);
+		cacore::Rect<float> nodeRect{};
+		if (!ctx.pIMGUIContext->GetDockNodeRect(&nodeRect))
+		{
+			fail("E_SCENEVIEW_NODE", "门控帧没有 dockspace 节点");
+		}
+		cacore::Rect<float> contentRect{};
+		if (!ctx.pIMGUIContext->GetLastSceneViewContentRect(&contentRect))
+		{
+			fail("E_SCENEVIEW_CONTENT_RECT", "C++ 侧没有记录 SceneView 内容区矩形（SceneView 没被调？）");
+		}
+		std::array<float, 4> const reported = readCSharpRect();
+		if (std::abs(reported[0] - contentRect.x) > 1.0f || std::abs(reported[1] - contentRect.y) > 1.0f ||
+		    std::abs(reported[2] - contentRect.width) > 1.0f || std::abs(reported[3] - contentRect.height) > 1.0f)
+		{
+			fail("E_SCENEVIEW_RECT", "C# 收到的 SceneViewRect (" + std::to_string(reported[0]) + "," +
+			                             std::to_string(reported[1]) + " " + std::to_string(reported[2]) + "x" +
+			                             std::to_string(reported[3]) + ") 与 C++ 独立 oracle (" +
+			                             std::to_string(contentRect.x) + "," + std::to_string(contentRect.y) + " " +
+			                             std::to_string(contentRect.width) + "x" +
+			                             std::to_string(contentRect.height) + ") 不一致");
+		}
+		if (contentRect.width <= 0.0f || contentRect.height <= 0.0f)
+		{
+			fail("E_SCENEVIEW_RECT_EMPTY", "SceneView 内容区宽高不是正数（" + std::to_string(contentRect.width) + "x" +
+			                                   std::to_string(contentRect.height) + "）");
+		}
+		if (readInt("scene_passes") != 1)
+		{
+			fail("E_SCENEVIEW_PASSES", "场景 pass 数 " + std::to_string(readInt("scene_passes")) + "，期望 1");
+		}
+		if (readInt("rendered_frame") != frame)
+		{
+			fail("E_SCENEVIEW_FRAME", "C# 渲染帧号 " + std::to_string(readInt("rendered_frame")) + "，期望 " +
+			                              std::to_string(frame));
+		}
+		// RT 尺寸对齐（design D3）：预热后，每帧的 RT 尺寸都应追上上一帧返回的窗内容区。
+		{
+			long long const rtWidth = readInt("rt_width");
+			long long const rtHeight = readInt("rt_height");
+			if (std::abs(rtWidth - static_cast<long long>(contentRect.width)) > 4 ||
+			    std::abs(rtHeight - static_cast<long long>(contentRect.height)) > 4)
+			{
+				fail("E_SCENEVIEW_RT_SIZE", "RT 尺寸没有按返回矩形对齐：RT " + std::to_string(rtWidth) + "x" +
+				                                std::to_string(rtHeight) + "、内容区 " +
+				                                std::to_string(contentRect.width) + "x" +
+				                                std::to_string(contentRect.height));
+			}
+		}
+		CA_LOG("TestImGuiDockingSceneView 绿态帧 {}：内容区 ({:.1f},{:.1f} {:.1f}x{:.1f})、C# 收到 ({:.1f},{:.1f} {:.1f}x{:.1f})、"
+		       "pass={}、渲染帧={}、RT={}x{}",
+		       frame, contentRect.x, contentRect.y, contentRect.width, contentRect.height, reported[0], reported[1],
+		       reported[2], reported[3], readInt("scene_passes"), readInt("rendered_frame"), readInt("rt_width"),
+		       readInt("rt_height"));
+		greenContentRect = contentRect;
+		greenFrame = frame;
+	}
+	// 绿态捕获中心：把最后一帧图的捕获读出来（沿用例既有的“捕获 RT 读回”路径）。
+	// 说明：RunGatedDockingFrame 不传 captureTarget，这里**再跑一帧并带捕获**，颜色取当帧期望。
+	{
+		ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(setup.width),
+		                                              static_cast<uint32_t>(setup.height));
+		// 单跑一帧带捕获：C# 会在 OnFrame 里渲当帧颜色。
+		ctx.pWindowSystem->UpdateSystem();
+		ctx.pIMGUIContext->UpdateIMGUI();
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureRT);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		bool ok = false;
+		std::vector<uint8_t> const pixels = ReadbackRGBA(ctx, captureRT, static_cast<uint32_t>(setup.width),
+		                                                 static_cast<uint32_t>(setup.height), &ok);
+		if (!ok)
+		{
+			fail("E_SCENEVIEW_CAPTURE", "捕获 RT 读回失败");
+		}
+		greenPixel = CenterPixelRGBA(pixels, static_cast<uint32_t>(setup.width), static_cast<uint32_t>(setup.height));
+		long long const renderedFrame = readInt("rendered_frame");
+		DockingRGB const expected = HardcodedSceneColor(static_cast<int>(renderedFrame));
+		if (!SameRGBA(greenPixel, expected, 255))
+		{
+			fail("E_SCENEVIEW_PIXEL", "绿态 SceneView 中心像素 " + DescribeRGBA(greenPixel) + "，期望当帧颜色 (" +
+			                              std::to_string(expected.r) + "," + std::to_string(expected.g) + "," +
+			                              std::to_string(expected.b) + ",255)");
+		}
+		greenFrame = static_cast<int>(renderedFrame);
+		CA_LOG("TestImGuiDockingSceneView 绿态捕获：中心 {}（第 {} 帧的当帧颜色）", DescribeRGBA(greenPixel), greenFrame);
+	}
+	// C# 报告的活窗矩形 = C++ 独立 oracle；且窗口 dock 在节点里。
+	{
+		cacore::Rect<float> sceneWindowRect{};
+		if (!ctx.pIMGUIContext->GetWindowRect("SceneView", &sceneWindowRect) ||
+		    !ctx.pIMGUIContext->IsWindowDocked("SceneView"))
+		{
+			fail("E_SCENEVIEW_DOCK", "SceneView 没有 dock 进默认布局节点");
+		}
+		(void)sceneWindowRect;
+	}
+
+	// ---- 零尺寸显式态（design D5 / 任务 4.1）：内容区 0x0 → 显式跳过 + 日志，MUST NOT 静默绑字体纹理 ----
+	{
+		int const skipsBefore = ctx.pIMGUIContext->GetZeroSizeSceneViewSkips();
+		SetEnvA("CASCADED_IMGUI_DOCKING_ZERO_SIZE", "1");
+		ImageHandle const zeroCaptureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(setup.width),
+		                                                  static_cast<uint32_t>(setup.height));
+		RunGatedDockingFrame(ctx, zeroCaptureRT);
+		bool zeroOk = false;
+		std::vector<uint8_t> const zeroPixels = ReadbackRGBA(ctx, zeroCaptureRT,
+		                                                     static_cast<uint32_t>(setup.width),
+		                                                     static_cast<uint32_t>(setup.height), &zeroOk);
+		SetEnvA("CASCADED_IMGUI_DOCKING_ZERO_SIZE", "");
+		if (!zeroOk)
+		{
+			fail("E_SCENEVIEW_ZERO_READBACK", "零尺寸帧的捕获读回失败");
+		}
+		int const skipsAfter = ctx.pIMGUIContext->GetZeroSizeSceneViewSkips();
+		if (skipsAfter <= skipsBefore)
+		{
+			fail("E_SCENEVIEW_ZERO_SKIP", "零尺寸内容区没有产生显式跳过（计数器 " + std::to_string(skipsBefore) +
+			                                  " → " + std::to_string(skipsAfter) + "）");
+		}
+		std::array<uint8_t, 4> const zeroCenter =
+			CenterPixelRGBA(zeroPixels, static_cast<uint32_t>(setup.width), static_cast<uint32_t>(setup.height));
+		long long const zeroFrame = readInt("rendered_frame");
+		DockingRGB const zeroColor = HardcodedSceneColor(static_cast<int>(zeroFrame));
+		if (SameRGBA(zeroCenter, zeroColor, 255))
+		{
+			fail("E_SCENEVIEW_ZERO_DRAWN", "零尺寸内容区仍然画出了当帧场景色（" + DescribeRGBA(zeroCenter) +
+			                                   "）—— 显式跳过没生效");
+		}
+		CA_LOG("TestImGuiDockingSceneView 零尺寸显式态：跳过计数 {} → {}、捕获中心 {}（不是当帧场景色 rgb({},{},{})）",
+		       skipsBefore, skipsAfter, DescribeRGBA(zeroCenter), static_cast<int>(zeroColor.r),
+		       static_cast<int>(zeroColor.g), static_cast<int>(zeroColor.b));
+	}
+
+	// ---- 红态互异（5.1）：未渲 / 后渲 / 无 dockspace，三者读数互不相同且异于绿态 ----
+	std::string greenReading = "green(center=" + DescribeRGBA(greenPixel) + ",frame=" + std::to_string(greenFrame) +
+	                           ",rect=" + std::to_string(greenContentRect.width) + "x" +
+	                           std::to_string(greenContentRect.height) + ",docked=1)";
+	std::string red1Reading;
+	std::string red2Reading;
+	std::string red3Reading;
+
+	// 红态①：mode=norender —— 全零纹理、无场景 pass、中心零、RT 零哈希。
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "norender");
+	RunGatedDockingFrame(ctx);
+	ImageHandle const red1CaptureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(setup.width),
+	                                                  static_cast<uint32_t>(setup.height));
+	RunGatedDockingFrame(ctx, red1CaptureRT);
+	{
+		bool captureOk = false;
+		std::vector<uint8_t> const capturePixels = ReadbackRGBA(ctx, red1CaptureRT,
+		                                                        static_cast<uint32_t>(setup.width),
+		                                                        static_cast<uint32_t>(setup.height), &captureOk);
+		if (!captureOk)
+		{
+			fail("E_SCENEVIEW_RED1_READBACK", "未渲红态的捕获读回失败");
+		}
+		std::array<uint8_t, 4> const captureCenter =
+			CenterPixelRGBA(capturePixels, static_cast<uint32_t>(setup.width), static_cast<uint32_t>(setup.height));
+		std::array<uint8_t, 4> const sceneColor = readSceneColor();
+		long long const passes = readInt("scene_passes");
+		// 红态① 的 RT 哈希：C# 纹理句柄登记在**后端接口**的句柄表里（CreateGPUTexture 的返回值）。
+		std::vector<unsigned char> tableStorage;
+		auto* textureTable = FetchReverseTable<graphics_backend__CRenderBackendApi_v2>(
+			setup.host, kBindingInterfaceIdgraphics_backend__CRenderBackend, tableStorage);
+		uint64_t const rtHandle = readU64("rt_handle");
+		uint8_t sceneCenter[4] = { 255, 255, 255, 255 };
+		uint64_t sceneHash = 0;
+		if (textureTable != nullptr && rtHandle != 0)
+		{
+			void* const raw = textureTable->ResolveHandle(nullptr, rtHandle);
+			if (raw != nullptr)
+			{
+				castl::shared_ptr<GPUTexture> const texture(static_cast<GPUTexture*>(raw), [](GPUTexture*) {});
+				GPUTextureDescriptor const& descriptor = texture->GetDescriptor();
+				bool ok = false;
+				std::vector<uint8_t> const pixels = ReadbackRGBA(ctx, ImageHandle(texture), descriptor.width,
+				                                                 descriptor.height, &ok);
+				if (ok)
+				{
+					std::array<uint8_t, 4> const center = CenterPixelRGBA(pixels, descriptor.width, descriptor.height);
+					sceneCenter[0] = center[0];
+					sceneCenter[1] = center[1];
+					sceneCenter[2] = center[2];
+					sceneCenter[3] = center[3];
+					sceneHash = Fnv1aBytes(pixels);
+				}
+			}
+		}
+		if (passes != 0 || sceneColor[0] != 0 || sceneColor[1] != 0 || sceneColor[2] != 0)
+		{
+			fail("E_SCENEVIEW_RED1", "未渲红态读数不对（passes=" + std::to_string(passes) + "、rendered_rgba=" +
+			                              std::to_string(sceneColor[0]) + "," + std::to_string(sceneColor[1]) + "," +
+			                              std::to_string(sceneColor[2]) + "）");
+		}
+		if (sceneCenter[0] != 0 || sceneCenter[1] != 0 || sceneCenter[2] != 0)
+		{
+			fail("E_SCENEVIEW_RED1_ZERO", "未渲红态的 RT 中心不是零");
+		}
+		// 捕获中心 = ImGui 窗背景（全零纹理 alpha=0 不覆盖背景，S5 实测 14,14,14,0）；
+		// 只要它与绿态捕获的当帧色不同，就证明 SceneView 里没有场景内容（未被当帧渲染）。
+		if (captureCenter[0] == greenPixel[0] && captureCenter[1] == greenPixel[1] &&
+		    captureCenter[2] == greenPixel[2])
+		{
+			fail("E_SCENEVIEW_RED1_PIXEL", "未渲红态的 SceneView 捕获中心等于绿态当帧像素（" +
+			                                   DescribeRGBA(captureCenter) + "）—— 场景没渲却看到了场景色");
+		}
+		red1Reading = "norender(center=" + DescribeRGBA(captureCenter) + ",passes=0,rtHash=" +
+		              std::to_string(sceneHash) + ")";
+		CA_LOG("TestImGuiDockingSceneView 红态①（未渲）：SceneView 中心 {}、RT 中心 ({},{},{},{}）、pass=0、RT 哈希 {:016X}",
+		       DescribeRGBA(captureCenter), static_cast<int>(sceneCenter[0]), static_cast<int>(sceneCenter[1]),
+		       static_cast<int>(sceneCenter[2]), static_cast<int>(sceneCenter[3]), sceneHash);
+	}
+
+	// 红态②：mode=late —— 采样到上一帧颜色；补渲当帧颜色后，下一帧可见。
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "scene");
+	RunGatedDockingFrame(ctx);  // 再跑一帧 scene，确保纹理里是确定颜色
+	long long const oldFrame = readInt("rendered_frame");
+	DockingRGB const oldColor = HardcodedSceneColor(static_cast<int>(oldFrame));
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "late");
+	{
+		ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(setup.width),
+		                                              static_cast<uint32_t>(setup.height));
+		ctx.pWindowSystem->UpdateSystem();
+		ctx.pIMGUIContext->UpdateIMGUI();
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureRT);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		bool ok = false;
+		std::vector<uint8_t> const pixels = ReadbackRGBA(ctx, captureRT, static_cast<uint32_t>(setup.width),
+		                                                 static_cast<uint32_t>(setup.height), &ok);
+		if (!ok)
+		{
+			fail("E_SCENEVIEW_RED2_READBACK", "后渲红态的捕获读回失败");
+		}
+		std::array<uint8_t, 4> const sampled =
+			CenterPixelRGBA(pixels, static_cast<uint32_t>(setup.width), static_cast<uint32_t>(setup.height));
+		if (!SameRGBA(sampled, oldColor, 255))
+		{
+			fail("E_SCENEVIEW_RED2", "后渲红态的中心 " + DescribeRGBA(sampled) + "，期望上一帧颜色 (" +
+			                             std::to_string(oldColor.r) + "," + std::to_string(oldColor.g) + "," +
+			                             std::to_string(oldColor.b) + ",255)");
+		}
+		// 图执行完之后补渲当帧颜色。
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_RENDER_NOW", "1");
+		setup.host->Tick(0.016);
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_RENDER_NOW", "");
+		long long const newFrame = readInt("rendered_frame");
+		DockingRGB const newColor = HardcodedSceneColor(static_cast<int>(newFrame));
+		if (newFrame == oldFrame || (newColor.r == oldColor.r && newColor.g == oldColor.g && newColor.b == oldColor.b))
+		{
+			fail("E_SCENEVIEW_RED2_SAME", "后渲的当帧帧号/颜色与旧帧相同，红态无法区分");
+		}
+		std::array<uint8_t, 4> const sampledOld{ oldColor.r, oldColor.g, oldColor.b, 255 };
+		red2Reading = "late(center=" + DescribeRGBA(sampledOld) + ",oldFrame=" + std::to_string(oldFrame) +
+		              ",newFrame=" + std::to_string(newFrame) + ")";
+		CA_LOG("TestImGuiDockingSceneView 红态②（后渲）：采样到旧帧 {}（第 {} 帧），补渲当帧 ({},{},{})（第 {} 帧）",
+		       DescribeRGBA(sampledOld), oldFrame, static_cast<int>(newColor.r), static_cast<int>(newColor.g),
+		       static_cast<int>(newColor.b), newFrame);
+	}
+
+	// 红态③：无 dockspace —— 窗矩形浮动（节点不存在、docked=0）。
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "scene");
+	SetEnvA("CASCADED_IMGUI_DOCKING_NODOCKSPACE", "1");
+	RunGatedDockingFrame(ctx);
+	RunGatedDockingFrame(ctx);
+	{
+		cacore::Rect<float> nodeRect{};
+		bool const hasNode = ctx.pIMGUIContext->GetDockNodeRect(&nodeRect);
+		cacore::Rect<float> sceneRect{};
+		bool const hasScene = ctx.pIMGUIContext->GetWindowRect("SceneView", &sceneRect);
+		bool const docked = ctx.pIMGUIContext->IsWindowDocked("SceneView");
+		if (hasNode || !hasScene || docked)
+		{
+			fail("E_SCENEVIEW_RED3", "无 dockspace 红态读数不对（node=" + std::to_string(hasNode ? 1 : 0) +
+			                             "、scene=" + std::to_string(hasScene ? 1 : 0) + "、docked=" +
+			                             std::to_string(docked ? 1 : 0) + "）");
+		}
+		red3Reading = "nodock(rect=" + std::to_string(sceneRect.x) + "," + std::to_string(sceneRect.y) + " " +
+		              std::to_string(sceneRect.width) + "x" + std::to_string(sceneRect.height) + ",docked=0,node=absent)";
+		CA_LOG("TestImGuiDockingSceneView 红态③（无 dockspace）：SceneView 浮动 rect=({:.1f},{:.1f} {:.1f}x{:.1f})、"
+		       "docked=0、节点=无",
+		       sceneRect.x, sceneRect.y, sceneRect.width, sceneRect.height);
+	}
+	SetEnvA("CASCADED_IMGUI_DOCKING_NODOCKSPACE", "");
+
+	if (red1Reading == red2Reading || red1Reading == red3Reading || red2Reading == red3Reading)
+	{
+		fail("E_SCENEVIEW_RED_SAME", "三红态读数有重复：" + red1Reading + " / " + red2Reading + " / " + red3Reading);
+	}
+	CA_LOG("TestImGuiDockingSceneView 三红态互异：绿 {}；红① {}；红② {}；红③ {}", greenReading, red1Reading,
+	       red2Reading, red3Reading);
+
+	// ---- 5.2 双 SceneView：两张独立外部纹理、两个窗、两种当帧色，各自捕获独立核对 ----
+	// 绿态：C# 同帧调 SceneView("SceneView",0,texA) 与 SceneView("SceneView2",1,texB)；texA/texB 各渲
+	// 帧号驱动的偏红/偏蓝色。判据 = 两窗都 docked、各自内容区=C# 自报矩形（±1px）、各自捕获中心=
+	// 各自当帧写死色、两张 RT 的哈希/句柄互异、两窗中心色互异。红态（共用一张 RT）见上面 redSharedRT 分支。
+	std::string twoSceneReading;
+	{
+		SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "two-scenes");
+		for (int warmup = 0; warmup < 5; ++warmup)
+		{
+			RunGatedDockingFrame(ctx);
+		}
+		ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(setup.width),
+		                                              static_cast<uint32_t>(setup.height));
+		auto checkReportedRect = [&fail](char const* name, cacore::Rect<float> const& oracle,
+		                                 std::array<float, 4> const& reported) {
+			if (oracle.width <= 0.0f || oracle.height <= 0.0f)
+			{
+				fail("E_SCENEVIEW2_RECT_EMPTY", std::string(name) + " 的内容区宽高不是正数（" +
+					std::to_string(oracle.width) + "x" + std::to_string(oracle.height) + "）");
+			}
+			if (std::abs(reported[0] - oracle.x) > 1.0f || std::abs(reported[1] - oracle.y) > 1.0f ||
+			    std::abs(reported[2] - oracle.width) > 1.0f || std::abs(reported[3] - oracle.height) > 1.0f)
+			{
+				fail("E_SCENEVIEW2_RECT", std::string(name) + " 的 C# 自报矩形 (" +
+					std::to_string(reported[0]) + "," + std::to_string(reported[1]) + " " +
+					std::to_string(reported[2]) + "x" + std::to_string(reported[3]) + ") 与 C++ 独立 oracle (" +
+					std::to_string(oracle.x) + "," + std::to_string(oracle.y) + " " + std::to_string(oracle.width) +
+					"x" + std::to_string(oracle.height) + ") 不一致");
+			}
+		};
+		for (int judged = 0; judged < 2; ++judged)
+		{
+			TwoSceneFrameSample sample;
+			std::string sampleError;
+			bool sampled = false;
+			for (int attempt = 0; attempt < 3 && !sampled; ++attempt)
+			{
+				sampleError.clear();
+				sampled = SampleTwoSceneFrame(ctx, setup, readings, captureRT, &sample, &sampleError);
+				if (!sampled)
+				{
+					// 判据帧偶发落在 C# 侧重塑/排版过渡帧（旧句柄尚未被新帧读数覆盖）时重试；重试不静默，
+					// 记录进 stdout，最终仍失败才判红。
+					CA_LOG("TestImGuiDockingSceneView 5.2 采样第 {} 次失败，重试：{}", attempt + 1, sampleError);
+					RunGatedDockingFrame(ctx);
+				}
+			}
+			if (!sampled)
+			{
+				fail("E_SCENEVIEW2_SAMPLE", "双 SceneView 采样失败：" + sampleError);
+			}
+			if (sample.shared || sample.frameA != sample.frameB || sample.passesA != 1 || sample.passesB != 1)
+			{
+				fail("E_SCENEVIEW2_FRAME", "双 SceneView 帧号/pass 不对（shared=" +
+					std::to_string(sample.shared ? 1 : 0) + "、frameA=" + std::to_string(sample.frameA) +
+					"、frameB=" + std::to_string(sample.frameB) + "、passA=" + std::to_string(sample.passesA) +
+					"、passB=" + std::to_string(sample.passesB) + "）");
+			}
+			DockingRGB const expectedA = HardcodedTwoSceneViewAColor(sample.frameA);
+			DockingRGB const expectedB = HardcodedTwoSceneViewBColor(sample.frameB);
+			if (expectedA.r == expectedB.r && expectedA.g == expectedB.g && expectedA.b == expectedB.b)
+			{
+				fail("E_SCENEVIEW2_EXPECT", "两窗当帧期望颜色相同，判据失效");
+			}
+			if (!sample.dockedA || !sample.dockedB)
+			{
+				fail("E_SCENEVIEW2_DOCK", "双 SceneView 没有都 dock（SceneView docked=" +
+					std::to_string(sample.dockedA ? 1 : 0) + "、SceneView2 docked=" +
+					std::to_string(sample.dockedB ? 1 : 0) + "）");
+			}
+			checkReportedRect("SceneView", sample.contentA, sample.reportedA);
+			checkReportedRect("SceneView2", sample.contentB, sample.reportedB);
+			// 两窗必须左右分开（同屏各自可见），不是同一个节点里的页签（页签只有选中那个真渲染）。
+			if (sample.contentA.x + sample.contentA.width > sample.contentB.x + 2.0f)
+			{
+				fail("E_SCENEVIEW2_SPLIT", "两个 SceneView 没有左右分栏（SceneView 右沿 " +
+					std::to_string(sample.contentA.x + sample.contentA.width) + "、SceneView2 左沿 " +
+					std::to_string(sample.contentB.x) + "）");
+			}
+			if (std::abs(sample.rtWidthA - static_cast<long long>(sample.contentA.width)) > 4 ||
+			    std::abs(sample.rtHeightA - static_cast<long long>(sample.contentA.height)) > 4 ||
+			    std::abs(sample.rtWidthB - static_cast<long long>(sample.contentB.width)) > 4 ||
+			    std::abs(sample.rtHeightB - static_cast<long long>(sample.contentB.height)) > 4)
+			{
+				fail("E_SCENEVIEW2_RT_SIZE", "两窗 RT 尺寸没有各自对齐内容区：A " +
+					std::to_string(sample.rtWidthA) + "x" + std::to_string(sample.rtHeightA) + " / 内容区 " +
+					std::to_string(sample.contentA.width) + "x" + std::to_string(sample.contentA.height) + "、B " +
+					std::to_string(sample.rtWidthB) + "x" + std::to_string(sample.rtHeightB) + " / 内容区 " +
+					std::to_string(sample.contentB.width) + "x" + std::to_string(sample.contentB.height));
+			}
+			// 各自 RT 的中心 = 各自当帧色；两张 RT 的哈希/句柄互异（独立 RT）。
+			if (!SameRGBA(sample.rtCenterA, expectedA, 255))
+			{
+				fail("E_SCENEVIEW2_RT_A", "SceneView 的 RT 中心 " + DescribeRGBA(sample.rtCenterA) + "，期望当帧色 (" +
+					std::to_string(expectedA.r) + "," + std::to_string(expectedA.g) + "," +
+					std::to_string(expectedA.b) + ",255)");
+			}
+			if (!SameRGBA(sample.rtCenterB, expectedB, 255))
+			{
+				fail("E_SCENEVIEW2_RT_B", "SceneView2 的 RT 中心 " + DescribeRGBA(sample.rtCenterB) + "，期望当帧色 (" +
+					std::to_string(expectedB.r) + "," + std::to_string(expectedB.g) + "," +
+					std::to_string(expectedB.b) + ",255)");
+			}
+			if (sample.handleA == sample.handleB)
+			{
+				fail("E_SCENEVIEW2_RT_SHARED", "两窗的 RT 句柄相同（" + std::to_string(sample.handleA) +
+					"）—— 不是各自独立的外部纹理");
+			}
+			if (sample.hashA == sample.hashB)
+			{
+				fail("E_SCENEVIEW2_RT_HASH", "两张 RT 的哈希相同（" + std::to_string(sample.hashA) +
+					"）—— RT 内容没有各自独立渲染");
+			}
+			// 整帧捕获按各自内容区中心取像素：两窗各自显示自己的当帧色，且两窗互异。
+			if (!SameRGBA(sample.captureA, expectedA, 255))
+			{
+				fail("E_SCENEVIEW2_PIXEL_A", "SceneView 捕获中心 " + DescribeRGBA(sample.captureA) + "，期望当帧色 (" +
+					std::to_string(expectedA.r) + "," + std::to_string(expectedA.g) + "," +
+					std::to_string(expectedA.b) + ",255)");
+			}
+			if (!SameRGBA(sample.captureB, expectedB, 255))
+			{
+				fail("E_SCENEVIEW2_PIXEL_B", "SceneView2 捕获中心 " + DescribeRGBA(sample.captureB) +
+					"，期望当帧色 (" + std::to_string(expectedB.r) + "," + std::to_string(expectedB.g) + "," +
+					std::to_string(expectedB.b) + ",255)");
+			}
+			if (sample.captureA[0] == sample.captureB[0] && sample.captureA[1] == sample.captureB[1] &&
+			    sample.captureA[2] == sample.captureB[2])
+			{
+				fail("E_SCENEVIEW2_SAME_COLOR", "两窗捕获中心同色（" + DescribeRGBA(sample.captureA) + " vs " +
+					DescribeRGBA(sample.captureB) + "）—— 两个 SceneView 没有各自独立显示");
+			}
+			twoSceneReading = "two-scenes(frame=" + std::to_string(sample.frameA) + "，SceneView rect=" +
+				std::to_string(sample.contentA.x) + "," + std::to_string(sample.contentA.y) + " " +
+				std::to_string(sample.contentA.width) + "x" + std::to_string(sample.contentA.height) + " center=" +
+				DescribeRGBA(sample.captureA) + " rtHash=" + std::to_string(sample.hashA) + "；SceneView2 rect=" +
+				std::to_string(sample.contentB.x) + "," + std::to_string(sample.contentB.y) + " " +
+				std::to_string(sample.contentB.width) + "x" + std::to_string(sample.contentB.height) + " center=" +
+				DescribeRGBA(sample.captureB) + " rtHash=" + std::to_string(sample.hashB) + "；docked=1/1)";
+			CA_LOG("TestImGuiDockingSceneView 5.2 双 SceneView 帧 {}：SceneView rect=({:.1f},{:.1f} {:.1f}x{:.1f}) "
+			       "capture={} rt={}x{} hash={:016X}；SceneView2 rect=({:.1f},{:.1f} {:.1f}x{:.1f}) capture={} rt={}x{} "
+			       "hash={:016X}；docked=1/1",
+			       sample.frameA, sample.contentA.x, sample.contentA.y, sample.contentA.width, sample.contentA.height,
+			       DescribeRGBA(sample.captureA), sample.rtWidthA, sample.rtHeightA, sample.hashA, sample.contentB.x,
+			       sample.contentB.y, sample.contentB.width, sample.contentB.height, DescribeRGBA(sample.captureB),
+			       sample.rtWidthB, sample.rtHeightB, sample.hashB);
+		}
+	}
+	CA_LOG("TestImGuiDockingSceneView 5.2 双 SceneView 通过：{}", twoSceneReading);
+	CA_LOG("TestImGuiDockingSceneView 通过：绿态 SceneView 见当帧真实像素、返回矩形=C++ 独立 oracle、RT 尺寸对齐；"
+	       "未渲/后渲/无 dockspace 三红态读数互异且异于绿态；双 SceneView 各自独立 RT 与当帧色、同屏左右分栏");
+}
+
 int main(int argc, char* argv[])
 {
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
@@ -13669,6 +15389,12 @@ int main(int argc, char* argv[])
 		// 读数文件 + 独立 oracle）。**独立进程跑**（IMGUIContext 上下文只初始化一次），进了清单但
 		// **不进下面的全量顺序跑**，只按 `--test TestImGuiBinding --headless 8` 或交互模式（2.2 截图）跑。
 		std::cout << "  TestImGuiBinding\n";
+		// imgui-docking-sceneview：四条独立进程用例（IMGUIContext 上下文只初始化一次 + 门控帧路径独占），
+		// 只按 `--test <名字>` 单跑，不进全量顺序跑。
+		std::cout << "  TestImGuiDockingFrame\n";
+		std::cout << "  TestImGuiDockingLayout\n";
+		std::cout << "  TestImGuiSceneViewSpike\n";
+		std::cout << "  TestImGuiDockingSceneView\n";
 		return 0;
 	}
 
@@ -13959,6 +15685,18 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestImGuiBinding") == 0)
 			// imgui-editor-framework 2.1：独立进程用例，只走这条单跑分发，不排进下面的全量顺序跑。
 			runTestWithDiagnostics("TestImGuiBinding", TestImGuiBinding);
+		else if (strcmp(testName.c_str(), "TestImGuiDockingFrame") == 0)
+			// imgui-docking-sceneview 2.1：独立进程用例（门控帧路径 + 反向回调），只单跑。
+			runTestWithDiagnostics("TestImGuiDockingFrame", TestImGuiDockingFrame);
+		else if (strcmp(testName.c_str(), "TestImGuiDockingLayout") == 0)
+			// imgui-docking-sceneview 3.1：独立进程用例（DockBuilder 默认布局 + 窗矩形读数），只单跑。
+			runTestWithDiagnostics("TestImGuiDockingLayout", TestImGuiDockingLayout);
+		else if (strcmp(testName.c_str(), "TestImGuiSceneViewSpike") == 0)
+			// imgui-docking-sceneview 1.1：独立进程用例（跨图排序 spike），只单跑。
+			runTestWithDiagnostics("TestImGuiSceneViewSpike", TestImGuiSceneViewSpike);
+		else if (strcmp(testName.c_str(), "TestImGuiDockingSceneView") == 0)
+			// imgui-docking-sceneview 4.1/5.1：独立进程用例（SceneView 显示 + 三红态），只单跑。
+			runTestWithDiagnostics("TestImGuiDockingSceneView", TestImGuiDockingSceneView);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);
