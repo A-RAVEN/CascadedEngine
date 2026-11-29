@@ -1,0 +1,21 @@
+imgui-editor-framework 终态红态（主循环，最终代码态——字体门控修复后重跑）
+
+说明：字体门控修复（std::getenv→Win32 GetEnvironmentVariableA）改变了中文标签宽度，为让红态严格落在 shipped 代码上，三组红态在最终代码态重跑。判据（bound/begin/button/checkbox 读数）与字体宽度无关，输入注入用独立 oracle 动态取矩形自适应宽度。每组变异后构建+跑，跑完恢复，git diff 确认空。
+
+B 终态（CSharpHost.cpp kBindingPolicies 去 IImGui 行）：
+- BUILD=0，RUN exit=1，result.json：E_IMGUI_BIND「C# 探针经 get_interface_api 取不到 IImGui（bound=0，error=get_interface_api_返回_0（编号_14：kBindingPolicies_缺行或默认实例未登记））」。
+- readings：tick=2 bound=0 begin=0 button=0 checkbox=0 instance=0 error=get_interface_api_返回_0…。
+- 日志 %TEMP%\imgui-Bf.log。
+
+C 终态（ImGuiBinding.h Button 改 return false）：
+- BUILD=0，RUN exit=1，result.json：E_IMGUI_BUTTON「矩形中心按下+释放之后 Button 仍返回 false（ImGuiBinding::Button 没有转发？）」。
+- readings：tick=11 bound=1 begin=1 button=0 checkbox=1 checkboxValue=1（字体生效宽按钮，点击仍命中、Button 返回 false）。
+- 日志 %TEMP%\imgui-Cf.log。
+
+D 终态（ImGuiBinding.h Checkbox 改 return value）：
+- BUILD=0，RUN exit=1，result.json：E_IMGUI_CHECKBOX「矩形中心按下+释放之后 Checkbox 没有翻转（ImGuiBinding::Checkbox 没有转发？）」。
+- readings：tick=11 bound=1 begin=1 button=0 checkbox=0 checkboxValue=0。
+- 日志 %TEMP%\imgui-Df.log。
+
+恢复核验：ImGuiBinding.h git diff=0、无红态标记；CSharpHost.cpp 无红态标记（仅 policy 行）。
+终态干净构建：BUILD SUCCESSFUL；TestImGuiBinding --headless 8 → status=pass（386ms）。

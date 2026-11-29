@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-一致-r2-002",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/{proposal.md,design.md,tasks.md,specs/editor-imgui-framework/spec.md}",
+  "anchor": "proposal.md:18「唯一审计表补 17 行（汇总 114→131）」｜proposal.md:28「首批无 spec 级要求改动：IImGui/IImGuiUI 遵循现有 csharp-bindings/csharp-bindable-surface 形状与审计覆盖规矩——审计表补 17 行是合规落地」｜design.md:42「check_bindable_audit INTERFACES + 审计表补 17 行（114→131）」｜tasks.md:6「check_bindable_audit.py INTERFACES + 唯一审计表补 17 行（114→131）」｜spec.md:5「MUST 进 check_bindable_audit.py INTERFACES 与唯一审计表（补 17 行，汇总 114→131）」",
+  "problem": "第一轮一致-001 的审计落点只闭合了一半：17 行是「主表方法行」的算术（IImGui 16 + IImGuiUI 1），但现有 `csharp-reverse-interface` 规范第 43 行还有一条 MUST——反向接口进审计面时，审计表 MUST 增「谁实现」列 + 反向行。IImGuiUI 是本批新增的反向接口，唯一审计表当前「谁实现」表（bindable-audit.md:27-34）只有一条正向集合行（列出 9 个接口，不含 IImGui）、4 条反向行（不含 IImGuiUI）和一条 IResourceRegistry 正向宿主行；按现工件执行，主表补 17 行后会绿，但这张表两处都没改：IImGui 没加进正向集合行，IImGuiUI 没有反向行（应写 ImGuiUIBase/Proxy/glue）。`check_bindable_audit.py` 只解析主表与汇总（第 43 行只有一条解释性注释提到「谁实现」，脚本不校验这张表），所以缺口全绿、既有两个规范里至少一条 MUST 被违反。另 proposal.md:28 只点名 csharp-bindings/csharp-bindable-surface，漏了真正管反向接口的 csharp-reverse-interface，「无 spec 级要求改动」的解释因此不完整。",
+  "evidence": "见 `证据-一致-r2-002.md`：openspec/specs/csharp-reverse-interface/spec.md:43 原文；archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md:5（14 接口/114 方法）、:25-34（谁实现表：正向集合行 + 4 条反向行 + 一条 IResourceRegistry 正向宿主行）；四份工件逐字 grep「谁实现」只命中第一轮证据、零命中修订后工件；Tools/CodeGen/check_bindable_audit.py:43（只在注释里提，正文解析主表/汇总）。",
+  "suggestion": "① proposal Impact、design D7、tasks 1.1、spec R1 都补一句：除主表 17 行外，「谁实现」表要把 IImGui 加进正向集合行、为 IImGuiUI 增一条反向行（谁实现=托管侧 C#，反向产物=ImGuiUIBase 抽象基类 + Proxy + 注册 glue）；② 明确 17 是主表方法行数，不等于审计表总行数；③ proposal.md:28 的规范清单补 csharp-reverse-interface；④ tasks 1.1 验收加一条人工/脚本可核的读数：`bindable-audit.md` 的「谁实现」表含 `imgui_display::IImGuiUI` 且正向行含 `imgui_display::IImGui`（缺失即红）。"
+}

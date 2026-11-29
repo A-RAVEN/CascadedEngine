@@ -1,0 +1,90 @@
+imgui-editor-framework 任务 1.1 证据：IImGui 绑定产物 + 发号 + 审计对账
+================================================================================
+环境：Windows / Debug / python build.py；执行者：主循环（构建、发号）；读数取自真实命令输出。
+本文件不包含"换锚四步"（那是 3.1 主循环的验收，不在本条）。
+
+一、发号（编号唯一入口）
+--------------------------------------------------------------------------------
+命令：python build.py --config Debug --update-ids        （主循环执行，exit 0）
+关键输出（原文，来自 %TEMP%\imgui-updateids.log；该日志为 PowerShell 的 UTF-16LE 重定向）：
+
+  [发号] host ← IMGUIContext/header/IMGUIContext/IImGui.h
+    新增：编号 14 / IImGui
+
+锁文件 Tools/CodeGen/interface-ids.lock 的 host 段实际内容（节选最后两行 + 水位）：
+  13	IResourceRegistry	cs_script::IResourceRegistry	Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h
+  14	IImGui	imgui_display::IImGui	IMGUIContext/header/IMGUIContext/IImGui.h
+  # high water 14
+
+判定：编号连续（1..14，既有 1..13 一字未动），IImGui 的头路径与 build.py 登记的头逐字一致。
+
+二、审计脚本：红态 → 绿态
+--------------------------------------------------------------------------------
+红态（已把 imgui_display::IImGui 写进 check_bindable_audit.py 的 INTERFACES、但审计表还没补行时）：
+
+  $ python Tools/CodeGen/check_bindable_audit.py
+  扫描 15 个接口、对账 119 条方法、命中 3 处问题（审计表：openspec\changes\archive\2026-10-18-csharp-bindable-surface\evidence\bindable-audit.md）
+    ✗ 缺少审计行：imgui_display::IImGui::Begin（头文件 1 条、表里 0 条）；imgui_display::IImGui::End（头文件 1 条、表里 0 条）；imgui_display::IImGui::Button（头文件 1 条、表里 0 条）；imgui_display::IImGui::Text（头文件 1 条、表里 0 条）；imgui_display::IImGui::Checkbox（头文件 1 条、表里 0 条）
+    ✗ 汇总表缺少接口 imgui_display::IImGui 的方法条数（头文件实算 5）
+    ✗ 汇总表合计不符：写 114、头文件实算 119
+  [exit=1]
+
+  说明：红态证明这个判据能失败（不是恒绿）——新增接口不进审计表会点名 5 个方法。
+
+绿态（补完审计表后，复核时重跑）：
+
+  $ python Tools/CodeGen/check_bindable_audit.py
+  扫描 15 个接口、对账 119 条方法、命中 0 处问题（审计表：openspec\changes\archive\2026-10-18-csharp-bindable-surface\evidence\bindable-audit.md）
+  [exit=0]
+
+三、构建（python build.py --config Debug）
+--------------------------------------------------------------------------------
+结果：BUILD SUCCESSFUL（exit 0）。关键输出（原文，来自 %TEMP%\imgui-build1.log，UTF-16LE）：
+
+  [绑定清单] IImGui 绑定门面 ← IMGUIContext/header/IMGUIContext/IImGui.h：1 个接口
+  [绑定] IImGui 绑定门面 ← IMGUIContext/header/IMGUIContext/IImGui.h
+    [绑定] 产物：imgui_display__IImGui
+  [绑定判据] check_bindings.py --product-dir E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings
+    两侧对齐问题 0 处
+    被判真实接口：…（列表中包含）imgui_display__IImGui…（其余为既有接口）
+    真实接口桩数 0 / 丢返回值 0 / 结构问题 0
+    覆盖率问题 0 处
+    托管表面问题 0 处
+    第二张矩阵问题 0 处
+    错误码问题 0 处
+    共享值类型问题 0 处
+    夹具识别问题 0 处
+    登记表问题 0 处
+    夹具登记表问题 0 处
+  [托管侧] 已拷到 …\out\build\x64-debug\bin：Scripting.Managed.dll, …, GameScripts.dll, …
+  [耗时] configure 18.5s / codegen 3.0s / 编译 18.4s / 托管侧 5.3s / 前端 6.0s / 合计 180.0s
+  BUILD SUCCESSFUL
+
+产物（out\build\x64-debug\codegen\bindings）：
+  imgui_display__IImGui.Bindings.cpp   24843 字节
+  imgui_display__IImGui.Bindings.cs     9199 字节
+
+四、审计表落地（openspec/changes/archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md）
+--------------------------------------------------------------------------------
+- 主表补 5 行：imgui_display::IImGui::{Begin,End,Button,Text,Checkbox}（C++ 形状 / 投影形状 / 拷贝 / 谁分配 / 可绑性 / 理由 / 失败上报）。
+- 范围汇总表补一行 `imgui_display::IImGui | 5 | IMGUIContext/header/IMGUIContext/IImGui.h`，合计 114 → 119，接口数 14 → 15。
+- 「谁实现」表补一行：imgui_display::IImGui = 引擎（C++）正向；C# 只调、不实现；ImGuiBinding 在 IMGUIContext 模块里逐方法转发 ImGui::，实例经 SetInterfaceInstance 登记。
+
+五、文档同步（CSharpHost 接口编号表）
+--------------------------------------------------------------------------------
+CSharpHost/README.md 接口编号表补第 14 行（imgui_display::IImGui）。静态判据复核：
+
+  $ python Tools/check_csharp_host_readme.py
+  ABI 版本：README v12 / 生成 kEngineApiVersion=12
+  函数表大小：README 56 字节 / 生成 static_assert 56 字节
+  接口编号表：README 14 行 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] / 生成头 14 项 / EngineApi 2 个字段 / C# 14 个常量
+  问题 0 处
+  [exit=0]
+
+六、判定
+--------------------------------------------------------------------------------
+- 产物两件套（imgui_display__IImGui.Bindings.cpp/.cs）存在，文件名与 spec 写死的线形一致。
+- 审计对账 15 接口 / 119 方法 / 0 问题；主表与汇总表一致；「谁实现」表有 IImGui 正向行。
+- 编号连续且只追加（14），既有 1..13 未动。
+- 构建成功、托管侧编译通过（C# 探针与生成的 IImGui 表面一起编进 Scripting.Managed.dll）。
+- 红态可失败：审计表未补时脚本点名 5 个缺行（见第二节）。

@@ -1,0 +1,9 @@
+{
+  "id": "验收-004",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "claim": "4.2 截图验收与 3.2 的位置读数都没有可失败的期望值：4.2 只要求「窗口/控件可见、水平布局正确」，没规定必须出现哪个 C# 窗口（标题）、哪些控件标签、几个窗口、两个 Button 的期望位置关系；3.2 的对照「水平两 Button 成组排列（位置读数）」也没有任何数字。现有 C++ demo 已经画出 dock 窗口和 Button（ShowExampleAppDockSpace / DrawView / DrawTimerSystemEditor），一张改动前的截图字面上就能满足「窗口/控件可见」；2.1 又允许「替换/增补」旧 demo，若选增补，旧 demo 会一直留在画面里。因此这张截图抓不到「C# 框架没画出来」或「Button 竖排」。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 4.2「ImGui 窗口 dock + 控件树渲染截图，read_image 核对（窗口/控件可见、水平布局正确）」｜tasks.md 3.2「水平两 Button 成组排列（位置读数）」｜tasks.md 2.1「（替换/增补现有 C++ demo 调用点）」｜specs/editor-imgui-framework/spec.md 场景「水平布局成组」「位置读数可核」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-004.md",
+  "建议": "把截图判据写死：必须出现 Create<T> 指定的窗口标题原文、GUI.Button 的两个标签、两个窗口各一；截图之外加数值读数：两 Button 的 Y 差 ≤1 像素、X 递增且第二个 X ≥ 第一个 X + 第一个宽度；红态：去掉 SameLine/EndHorizontal 的映射则 Y 差变成一行行高，判据红；把窗口标题改错则判据红。写明截图命令与证据路径，并规定截图必须在「C++ demo 调用点已删除」的构建上拍（2.1 只能替换不能增补）。"
+}

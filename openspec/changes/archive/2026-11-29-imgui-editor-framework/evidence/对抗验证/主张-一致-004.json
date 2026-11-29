@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-一致-004",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/specs/editor-imgui-framework/spec.md",
+  "anchor": "spec.md:47「`Image` MUST 收 renderBackend 纹理句柄」｜tasks.md:14「Image 收 renderBackend 纹理句柄」｜design.md:28「`Image(uint64,float,float)`」",
+  "problem": "三份工件对 GUI.Image 的入参只写「renderBackend 纹理句柄」，但 IImGui.Image 的签名把它固定成裸 `uint64`，而现有渲染路径把这个值当 ImTextureID 直接强转成 IMGUIContext 的私有结构指针：`IMGUIContext.cpp:854-855` 把 `pcmd->GetTexID()` 转成 `IMGUITextureViewContext*`，`:858` 立刻读 `m_ViewportRect`；现有两处 `ImGui::Image` 传的正是 `&m_TextureViewContexts.back()`（`:309`、`:335`）。C# 侧能拿到的 renderBackend 纹理句柄是绑定对象句柄（uint64，指向 GPUTexture 句柄表），审计表里 GPUTexture 只暴露 GetDescriptor/SetName/GetName 三个方法，没有任何取纹理视图或原生 ID 的入口。工件没有定义「renderBackend 纹理句柄 → IMGUITextureViewContext/GPUTextureView」的解析路径，也没有一条承接它的任务；照 spec/tasks 字面把该 uint64 直传，Draw 阶段会在 `:855` 得到非 IMGUITextureViewContext 指针并在 `:858` 解引用，属未定义行为，且即使不崩也显示不出对应纹理。",
+  "evidence": "见 `证据-一致-004.md`：IMGUIContext/IMGUIContext.cpp:302-309、328-335（ImGui::Image 的 texID = `&m_TextureViewContexts.back()`）、:854-858（强转 + 解引用）；Interface/RenderInterface/header/GPUTexture.h:152 与 archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md:87-89（GPUTexture 只暴露 3 个方法）；spec.md:47；tasks.md:14；design.md:28。",
+  "suggestion": "在 design D2/D6 与 spec 把 Image 的 uint64 语义和桥接写死，二选一：① ImGuiBinding 持有「引擎纹理句柄 → IMGUITextureViewContext」表，Image 收到句柄时创建/复用对应视图，并以其地址作为 ImTextureID；② IImGui.Image 改收引擎纹理句柄，由 IMGUIContext 侧登记视图后返回这个句柄。无论哪条，tasks 3.2 的验收都要加：坏句柄/未登记句柄调用不崩且有错误日志；有效句柄绘制出的内容与源纹理逐像素或截图可核。"
+}

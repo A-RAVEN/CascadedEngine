@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-001",
+  "face": "真实存在性",
+  "severity": "falsePositive",
+  "status": "已核（2026-11-29；攻击假设被证伪，非缺陷）",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md；openspec/changes/imgui-editor-framework/proposal.md",
+  "anchor": "design.md:7「IMGUIContext::UpdateIMGUI() 在 ImGui::NewFrame()（IMGUIContext.cpp:654）与 ImGui::Render()（:666）之间画 C++ demo UI（ShowExampleAppDockSpace/DrawView/DrawTimerSystemEditor）」；design.md:6「PrepareSingleViewGUIResources：renderGraph->AllocBuffer/ScheduleData + CreateShaderStruct」；proposal.md:5「ImGui 1.91.6 docking 分支已在用（ShowExampleAppDockSpace）」",
+  "problem": "攻击假设：工件点名的 UpdateIMGUI、ImGui::NewFrame、ImGui::Render、ShowExampleAppDockSpace、PrepareSingleViewGUIResources 与 renderGraph 的 AllocBuffer/ScheduleData/CreateShaderStruct 可能是编的，行号 654/666 可能是猜的，ImGui 1.91.6 docking 可能不实。逐字核对结果：以上全部真实存在，654/666 精确命中，docking 在 IMGUIContext.cpp:478 真的置位，版本 1.91.6 + IMGUI_HAS_DOCK 属实。零裸后端口径也成立，但要把「跟踪源码」与「_deps 依赖源码」分开：git 跟踪源码里 ImGui_ImplVulkan/ImGui_ImplDX12 零命中；_deps 的 backends 目录有官方后端源码（imgui_impl_vulkan.cpp / imgui_impl_dx12.cpp），但 ExternalLib/CMakeLists.txt:39 只 glob 顶层 `*.cpp`，backends 不参与编译、也没有被任何引擎源码 include。本条攻击假设不成立，本面未发现该项缺陷。",
+  "evidence": "见 `证据-存在-001.md` 的「一、命令与真实输出」：git grep -n -F 命中 IMGUIContext.cpp:639/654/666/340/657/789/829/830/845/846/816/821/869；DockingEnable 在 :478；imgui.h:31/32/35 为 1.91.6、19160、IMGUI_HAS_DOCK；ExternalLib/CMakeLists.txt:35 为 `1.91.6-docking`；ImGui_ImplVulkan 与 ImGui_ImplDX12 在 git 跟踪源码里零命中（git grep 退出码 1），_deps/backends 的官方后端源码不参与编译（ExternalLib/CMakeLists.txt:39 只 glob 顶层 *.cpp）。",
+  "suggestion": "无需修改工件内容。仅一条低风险提示：design.md:7 用行号（:654/:666）定位代码，项目规则要求「文件 + 逐字引文、禁止行号」；当前行号精确，但 IMGUIContext.cpp 一改动锚点就漂移，建议改成逐字引文 `ImGui::NewFrame();` 与 `ImGui::Render();`（两条引文已用 git grep -F 逐字验证存在）。"
+}

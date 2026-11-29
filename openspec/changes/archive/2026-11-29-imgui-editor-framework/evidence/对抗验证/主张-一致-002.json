@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-一致-002",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-editor-framework/tasks.md",
+  "anchor": "tasks.md:6「编号经 `Tools/CodeGen/interface-ids.lock --update-ids` 追加」｜tasks.md:6「生成器本体目录 git diff 为空」｜proposal.md:29「`Tools/CodeGen/interface-ids.lock`：IImGui/IImGuiUI 新接口编号（`--update-ids` 追加）」",
+  "problem": "tasks 1.1 的编号步骤把锁文件路径当成命令对象，照字面敲不出来：`--update-ids` 是 CodeGen 可执行文件的 CLI 模式（`CodeGen <头> --update-ids --lock <锁> --scope host`），项目唯一发号入口是 `python build.py --config Debug --update-ids`；生成器文档写明不带 `--config Debug` 时构建目录没有匹配的 compile_commands.json，所有输入头都会 parse failed。同一句的验收判据「生成器本体目录 git diff 为空」又与 proposal Impact 第 29 行直接冲突：proposal 明确要改 `Tools/CodeGen/interface-ids.lock`，而该锁文件就在 `Tools/CodeGen/` 目录下；若「生成器本体目录」按目录理解，1.1 要改锁文件同时要求该目录 diff 为空，自相矛盾；若只指生成器源码，tasks 没写清范围，执行者无法判定锁文件与审计脚本的改动算不算违例。",
+  "evidence": "见 `证据-一致-002.md`：Tools/CodeGen/README.md:81-82（`--update-ids --lock <锁> --scope <段>` 唯一发号入口）、:1314（发号命令必须 `python build.py --config Debug --update-ids`，否则 parse failed）；Tools/CodeGen/CodeGenMain.cpp:14936、14965-14999（参数解析形态）；proposal.md:29；tasks.md:6。",
+  "suggestion": "把 tasks 1.1 的编号步骤改成逐字命令：`python build.py --config Debug --update-ids`，验收写成「interface-ids.lock 的 host 段出现 `IImGui` 与 `IImGuiUI` 两行、段内编号连续、既有行逐字不动」。把差异判据收窄成「`Tools/CodeGen/CodeGenMain.cpp`、`Tools/CodeGen/CodeGenMain.h` 等生成器源文件零改动；`interface-ids.lock`（本批发号预期）与 `check_bindable_audit.py`（审计面预期）的改动不算违例」，并同步 proposal Impact 的措辞。"
+}

@@ -313,6 +313,10 @@ namespace Scripting.Managed
                 s_tickCount++;
                 LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
                 EnsureBound();
+                // imgui-editor-framework 2.1：IImGui 绑定探针。门控是读数文件环境变量
+                // `CASCADED_IMGUI_BINDING_READINGS`（不设时 Tick 立即返回、零行为）；设了时本帧经
+                // 生成的 IImGui 表面画窗并把返回值写进读数文件，C++ 的 TestImGuiBinding 在帧循环里读。
+                ImGuiBindingProbe.Tick(s_api);
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 GameAssembly.Update(deltaSeconds);

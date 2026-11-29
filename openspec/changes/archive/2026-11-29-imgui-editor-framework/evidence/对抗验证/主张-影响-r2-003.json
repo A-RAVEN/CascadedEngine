@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-影响-r2-003",
+  "face": "影响面与静默降级",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md（D5/D6）、tasks.md（2.1、4.2）、specs/editor-imgui-framework/spec.md（IImGuiUI 要求）；对照 IMGUIContext/IMGUIContext.cpp、Test/GPUBackendTester/Main.cpp",
+  "anchor": "design.md D5：「测试门控：设门控时调注册的 OnFrame（C# demo），未设门控保留现有 C++ demo（TestIMGUI 不回归）」；spec.md：「首批注入点测试门控：门控开调 OnFrame、门控关保留现有 C++ demo」；tasks.md 2.1：「门控关 TestIMGUI 不回归」；tasks.md 4.2：「demo 窗口截图，read_image 核对写死的窗口标题/控件标签/个数/水平位置关系」",
+  "problem": "门控的决定写清了「开/关各走哪条」，但没有任何可失败的验收把它钉住，而且 TestIMGUI 本身零断言。① 门控的默认值、开关入口、复位时机都没定义：工件全文没有 CASCADED_ 开关、没有测试专用 setter、没有「demo 测试结束后关掉门控」的任务。run-all 在同一进程里跑，若门控是静态变量或 IMGUIContext 成员且 demo 测试异常退出没复位，后面的 TestIMGUI 会在门控开的状态下跑。② TestIMGUI 的 UpdateIMGUI 后取了 GetTextureViewContexts（Main.cpp:1158、:1211），但变量从未使用；函数体没有 throw/断言，只有可选截图落盘。因此「门控关 TestIMGUI 不回归」无论现有 demo 是否被画出来都会绿——删掉 ShowExampleAppDockSpace/DrawView/DrawTimerSystemEditor 也不会红。③ 门控开时「现有 demo 让位」没有反控：相位序列只证明 OnFrame 被调，不证明那三个窗口没被画；门控关时「恢复」也没有正控：没有一条读数断言 DockSpace Demo/View/Time Profiler 三个窗口存在。④ tasks 4.2 只说「demo 窗口截图」，没有限定必须是 C# 框架建的窗口、没有限定门控开；D6 说「标题/标签/个数/水平位置关系写死」但工件里没有列出这些写死值，截图核对由实现者自定，现有 C++ demo 或自造窗口都能满足。这些叠在一起，正是「验收可绿但 demo 去留/门控行为没被证明」的静默降级。",
+  "evidence": "证据-影响-r2-003.md：IMGUIContext.cpp:657-661 的三处现有 demo 绘制；:639-666 的 UpdateIMGUI 没有门控分支；Test/Main.cpp:1121-1224 的 TestIMGUI（:1158/:1211 取 contexts 后未使用、无 throw）；tasks 2.1/4.2、spec.md:56、design.md:34/40 原文；工件与仓库 Scripting/Managed 对门控开关/复位/CASCADED_ 的命中统计；现有 C++ demo 的窗口标题 DockSpace Demo/View/Time Profiler 的源码位置。",
+  "suggestion": "1) 定义测试门控的三件事：默认关、测试专用 setter（或环境变量，名字登记 README）、demo 测试结束必复位（异常路径也复位）；验收：门控开跑一帧后 TestIMGUI 仍能看到三窗口，复位后再跑仍能看到。2) 给 TestIMGUI 加一条窗口清单/停靠读数断言（例如 GetWindowHandles 或 ImGui 窗口名列表含 DockSpace Demo/View/Time Profiler），门控关时该断言绿、门控开时该断言红且 C# 窗口清单非空；这是把「不回归」变成可失败。3) tasks 4.2 改成「门控开 + C# WindowManager 建的两个窗口」，把标题/标签/个数/坐标的期望值写进工件（不是只写「写死」），并给红态：门控关或删 C# 窗口则截图核对失败。"
+}

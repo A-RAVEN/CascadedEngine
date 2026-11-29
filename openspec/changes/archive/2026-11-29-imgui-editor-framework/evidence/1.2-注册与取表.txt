@@ -1,0 +1,71 @@
+imgui-editor-framework 任务 1.2 证据：ImGuiBinding 转发实现 + 注册落地 + C# 经 get_interface_api 取表
+================================================================================
+环境：Windows / Debug / Vulkan。构建与测试由主循环执行；本文件所有读数均来自真实命令输出。
+
+一、实现与注册落地（代码 + 构建产物）
+--------------------------------------------------------------------------------
+- `IMGUIContext/header/IMGUIContext/IImGui.h`：CA_BIND() 的 5 方法接口（Begin/End/Button/Text/Checkbox）。
+- `IMGUIContext/header/IMGUIContext/ImGuiBinding.h`：`class ImGuiBinding final : public IImGui`，逐方法转发
+  `ImGui::Begin/End/Button/TextUnformatted/Checkbox`；Checkbox 的 `bool*` 出参改成"按值入、按新值返回"。
+- `IMGUIContext/IMGUIContext.cpp` 的 `IMGUIContext::Init`：取 `cs_script::IScriptHost`，调用
+  `pScriptHost->SetInterfaceInstance(kBindingInterfaceIdimgui_display__IImGui, nullptr, &m_ImGuiBinding)`
+  —— 与 `IResourceRegistry` 在 CSharpHost.cpp 里的登记方式同形（宿主层不登记，IMGUIContext 在模块 link 阶段登记）。
+- CMake：`IMGUIContext` 链目标 `ScriptHost`（真名，非 ScriptHost_Interface）+ 补 include 目录；
+  `CSharpHost` 补 `${CMAKE_SOURCE_DIR}/IMGUIContext/header/IMGUIContext`（让 `imgui_display__IImGui.Bindings.cpp`
+  按基名 `#include "IImGui.h"` 能找到头，避免 C1083）。
+- `CSharpHost/private/CSharpHost.cpp` 的 `kBindingPolicies` 补行：
+  `{ kBindingInterfaceIdimgui_display__IImGui, true }`（默认实例，要求实例存在）。
+- 生成产物里的编号/路由（out\build\x64-debug\codegen\bindings）：
+    BindingRegistry.Bindings.h : `inline constexpr uint32_t kBindingInterfaceIdimgui_display__IImGui = 14u;  // imgui_display::IImGui`
+    EngineApi.Bindings.cs      : `public const uint ImguiDisplay__ImGuiInterfaceId = 14;`
+                                 + `new InterfaceTable(ImguiDisplay__ImGuiInterfaceId, "imgui_display::IImGui", …IImGuiBindings.Bind)`
+    BindingRegistry.Bindings.cpp : `#include "imgui_display__IImGui.Bindings.cpp"` + `Route_imgui_display__IImGui`
+                                   + `{ 14u, "IImGui", sizeof(imgui_display__IImGuiApi_v2), … }`
+
+二、C# 经 get_interface_api 取到非空 IImGui（正常路径，A''''' 终态运行，exit 0）
+--------------------------------------------------------------------------------
+C# 探针 `Scripting/Managed/ImGuiBindingProbe.cs::Bind` 的取表路径（不经过 GetInterfaceInstance 直取）：
+    uint tableSize = api->GetInterfaceApi(interfaceId, null, EngineApiBindings.TableVersion, 0, null, null);
+    uint written   = api->GetInterfaceApi(interfaceId, null, EngineApiBindings.TableVersion, tableSize, table, &instance);
+    IImGuiBindings.Bind(table);
+    s_imgui = new IImGui(new IImGuiLease { Self = instance });
+
+运行读数（test_output/TestImGuiBinding_readings_vulkan.txt，A''''' 最后一次写入）：
+    tick=11 bound=1 begin=1 button=0 checkbox=1 checkboxValue=1 instance=1CA940D1FF0 item=checkbox
+
+  `bound=1` = 取表成功；`instance=1CA940D1FF0` = 引擎侧登记的 ImGuiBinding 实例非空（同一实例贯穿整轮）。
+  frame 0 的读数行（A''''' 日志；rect 是绝对坐标，随 OS 窗口位置变；相对主视口恒从 (68,87) 起）：
+    TestImGuiBinding 帧 0（item=button phase=layout 引擎 Tick=1 探针 tick=1）：bound=1 begin=1 button=0 checkbox=0 value=0 rect=(397.0,445.0)-(444.0,464.0)
+
+A''''' 的 result.json：
+    {"name":"TestImGuiBinding","status":"pass","duration_ms":401,"exit_code":0}
+
+  启动期 C++ 侧登记回读行（同一代码路径；实例地址每次进程不同）：
+    TestImGuiBinding：IImGui 登记读数 = 1CA940D1FF0（编号 14）
+  同一进程的字体读数：`IMGUIContext：测试中文字体已并入字形图集（C:/Windows/Fonts/simhei.ttf）`。
+
+三、红态：缺 kBindingPolicies 行 → get_interface_api 返 0、C# 取空（B'，exit 1）
+--------------------------------------------------------------------------------
+变异：注释/删掉 `{ kBindingInterfaceIdimgui_display__IImGui, true },` 这一行，构建后跑同一命令。
+
+运行读数：
+    TestImGuiBinding 帧 0（item=button phase=layout 引擎 Tick=1 探针 tick=1）：bound=0 begin=0 button=0 checkbox=0 value=0 rect=(197.0,226.0)-(597.0,245.0)
+    TestImGuiBinding 帧 0：探针 bound=0，本帧空图不执行 ExecuteGraph
+    {"name":"TestImGuiBinding","status":"fail","duration_ms":134,"exit_code":1,
+     "error":"E_IMGUI_BIND: C# 探针经 get_interface_api 取不到 IImGui（bound=0，error=get_interface_api_返回_0（编号_14：kBindingPolicies_缺行或默认实例未登记））"}
+
+    说明：bound=0 时 C# 探针没有 Begin、也没有窗口，上面 rect 是上一帧残值（不参与判据）；这组红态
+    跑在字体门控修复之前，判据只看 bound/error，与字体无关。
+
+    readings 文件（B'）：
+    tick=2 bound=0 begin=0 button=0 checkbox=0 checkboxValue=0 instance=0 error=get_interface_api_返回_0（编号_14：kBindingPolicies_缺行或默认实例未登记）
+
+判定：缺 kBindingPolicies 行 ⇒ ApplyPolicies 判 Unregistered ⇒ `get_interface_api` 返回 0 ⇒ C# 探针 bound=0、
+取到的实例为 0；恢复该行后 A''''' 重新 pass（见第二节）。这条红态正是"注册路径不可省"的证明。
+
+四、判定
+--------------------------------------------------------------------------------
+- `ImGuiBinding : IImGui` 存在且逐方法转发 ImGui::（代码见第一节；Button/Checkbox 转发由 2.1 的点击红态进一步证明）。
+- IMGUIContext 在 link 阶段经 SetInterfaceInstance 登记默认实例；CSharpHost kBindingPolicies 有 IImGui 行。
+- C# 经 get_interface_api 取到非空表与实例（bound=1、instance=…、Begin=1）。
+- 缺 kBindingPolicies 行时 get_interface_api 返 0、C# 取空（bound=0、instance=0、E_IMGUI_BIND）。

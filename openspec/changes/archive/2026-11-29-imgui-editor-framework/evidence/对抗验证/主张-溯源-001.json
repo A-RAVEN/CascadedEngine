@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-001",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/proposal.md；openspec/changes/imgui-editor-framework/design.md；openspec/changes/imgui-editor-framework/tasks.md",
+  "anchor": "design.md:8「窄面门面先例 `cs_script::IResourceRegistry`（string/uint64/bool/void，不改生成器）」；proposal.md:29「`Tools/CodeGen/interface-ids.lock`：IImGui/IImGuiUI 新接口编号（`--update-ids` 追加）」；tasks.md:6「生成器本体目录 git diff 为空」",
+  "claim": "「不改生成器」这条溯源站不住，且与同目录的锁文件更新互斥。① 先例本身改过生成器：引入 `cs_script::IResourceRegistry` 的提交 `bc9b5ad9dd`（2026-11-23）改了 `Tools/CodeGen/CodeGenMain.cpp` +152 行，其中包含「两段式字符串返回的 Len/Copy 伴生必须把方法参数一并带上」的修复（原实现遇 `GetResourceFullPath(path)` 实测报 C2660）和门面专属错误码 1014（`isFacadeOnlyErrorCode`/`isResourceRegistryFacade`）——`IResourceRegistry` 恰恰是靠改生成器才落地的，不是「不改生成器」的先例。② 本 change 自己的 Impact 就计划改 `Tools/CodeGen/interface-ids.lock`（proposal.md:29），而 tasks.md:6 的验收写「生成器本体目录 git diff 为空」；锁文件就在该目录，两条要求不能同时成立。③ 即使把锁排除在「生成器本体」之外，审计也绕不开该目录：`build.py:1486` 对每个绑定头固定传 `--audit-script Tools/CodeGen/check_bindable_audit.py`，该脚本的 `INTERFACES` 清单里没有 `IImGui`；要让新接口被审计就必须改这个脚本，不改则 `CodeGenMain.cpp:9787` 打印「跳过审计核对」并放行，与生效规范 `csharp-bindings` spec:175-180「被标注接口的每个纯虚方法在审计表里都有结论，否则生成器 MUST 非零退出」冲突。",
+  "evidence": "证据-溯源-001.md：git log -S 命中 bc9b5ad9dd；git show --stat 列出 CodeGenMain.cpp 152 行等五个 Tools/CodeGen 文件；git show 逐行给出 1014 与 C2660 修复；proposal.md:29 与 tasks.md:6 原文；build.py:1432/1486 的 --audit-script；check_bindable_audit.py 的 INTERFACES（无 IImGui）；CodeGenMain.cpp:9782-9809 的跳过分支；csharp-bindings spec:175-180 原文。"
+}

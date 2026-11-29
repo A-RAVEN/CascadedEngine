@@ -55,6 +55,10 @@ INTERFACES = {
     # 但审计口径不变（进入绑定面的公开方法逐条一行）；漏了这一项时审计表新增的九行会被判僵尸行。
     "cs_script::IResourceRegistry": (
         "Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h", "IResourceRegistry"),
+    # imgui-editor-framework 1.1（design D2）：首批最小绑定切片的 ImGui 门面（引擎 C++ 实现、C# 调）。
+    # 5 个方法逐条一行；漏了这一项时审计表新增的五行会被判僵尸行，否则新接口会绕过审计。
+    "imgui_display::IImGui": (
+        "IMGUIContext/header/IMGUIContext/IImGui.h", "IImGui"),
 }
 
 

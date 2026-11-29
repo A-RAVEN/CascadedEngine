@@ -1,0 +1,110 @@
+imgui-editor-framework 任务 2.1 证据：TestImGuiBinding 输入注入 + 独立 oracle + 红绿读数
+================================================================================
+环境：Windows / Debug / Vulkan / `GPUBackendTester.exe --test TestImGuiBinding --headless 8`。
+构建与运行由主循环执行；本文件所有读数均来自真实命令输出（A''''' 终态、B'/C'/D' 三组红态）。
+
+一、测试结构（可测性设计的落地）
+--------------------------------------------------------------------------------
+- 独立进程用例：`TestImGuiBinding` 只走 `--test` 单跑，不排进全量顺序跑（ImGui 上下文只初始化一次）。
+- C# 探针：`Scripting/Managed/ImGuiBindingProbe.cs`，由 `Host.Tick` 驱动。门控环境变量
+  `CASCADED_IMGUI_BINDING_READINGS`（读数文件）/ `CASCADED_IMGUI_BINDING_ITEM`（本帧画哪一项）/
+  `CASCADED_IMGUI_BINDING_PHASE`（full / layout / end）。探针经**生成的托管表面**调
+  `IImGui.Begin("绑定测试窗")` / `Button("点击我")` / `Checkbox("勾选我")` / `End`，
+  每帧把 `bound/begin/button/checkbox/checkboxValue` 写进读数文件。
+- 固定窗口尺寸：C++ 每帧在 `BeginFrameForTest` 之后、`host.Tick` 之前调
+  `ImGui::SetNextWindowSize(ImVec2(300,120), ImGuiCond_Always)`（作用于紧接着的 C# Begin）。
+  目的：① 新窗口"无显式尺寸就 Hidden 一帧"的分支不触发；② 红态里控件不画时窗口不收缩，
+  点击帧的 Begin 仍为 true，读数能归因到"转发被去掉"。
+- 稳定帧：测量帧 0 之后先跑一帧**无输入**（日志里的"帧 90"），让按下发生在窗口第 3 帧。实测
+  在窗口创建后的下一帧注入按下时 Button 没进入 active（Appearing/焦点/布局未落定），稳定帧后正常。
+- 中文字体门控：中文标签要真字形（不是 '?'）。C# 探针在 Initialize 前设 `CASCADED_IMGUI_CJK_FONT=1`
+  （开关语义），`IMGUIContext` 用 **Win32 `GetEnvironmentVariableA`** 读取（不能用 `std::getenv`：它读
+  启动快照，看不到同一进程里 `SetEnvironmentVariableA` 写入的值），非字体路径值依次解析
+  `simhei.ttf` / `msyh.ttc` / `simsun.ttc` 合并进默认字形图集；找不到字体只记日志跳过，绝不把非路径值
+  交给 `AddFontFromFileTTF`（否则断言崩溃）。字形图集因此从 1024x1024 变为 1024x2048（日志实测）。
+- 帧序（headless）：0 测量按钮（layout 相）→ 90 无输入 → 1 按下 → 2 释放 → 3 无输入 →
+  4 测量复选框（layout 相）→ 5 按下 → 6 释放 → 7 无输入。
+- 独立 oracle：测量帧里 C# 探针**故意不 End 窗口**，C++ 在 `host.Tick` 返回后立刻调
+  `ImGui::GetItemRectMin/Max` 读"本帧最后画的 item"（就是 Button/Checkbox）的矩形；随后再用
+  半个 Tick（phase=end）补调 `IImGui.End`。矩形**不经过被测绑定、也不让 C# 自报坐标**。
+  （整帧"先画后取"不行：`ImGui::End` 会把 `g.LastItemData` 还原成父级，读到的是标题条残值。）
+- 输入注入：`io.AddMousePosEvent(矩形中心)` + `io.AddMouseButtonEvent(0, true)` 一帧，下一帧
+  `AddMouseButtonEvent(0, false)`；每帧先 `io.AddFocusEvent(true)`（避免"失去焦点清鼠标"）。
+- C++ 包帧：`BeginFrameForTest`（NewFrame）→ `host.Tick`（C# 探针画）→ `EndFrameForTest`（Render +
+  UpdatePlatformWindows）→ `PrepareDrawData` → `Draw` → `Present` → `renderBackend ExecuteGraph`。
+- 空图保护：本帧 stages=0 且 presents=0 时，bound=1 的异常帧判 `E_IMGUI_EMPTY_FRAME`；bound=0
+  （1.2 红态）则**不喂图**直接返回，让调用方报 `E_IMGUI_BIND`。这条保护来自实测：后端
+  `VulkanGraphExecutor::BuildDependencyFreeBatches` 对空 `passDeps` 会 `size()-1` 无符号下溢成无限循环
+  （已由主循环记入 docs/backlog.md，本批不改后端文件）。
+
+二、A''''' 终态：字体门控生效、8 帧跑满、交互判据全过（exit 0，result.json status=pass，401ms）
+--------------------------------------------------------------------------------
+帧读数（日志原文，节选；rect 只在测量帧打印）：
+  TestImGuiBinding 帧 0（item=button phase=layout 引擎 Tick=1 探针 tick=1）：bound=1 begin=1 button=0 checkbox=0 value=0 rect=(397.0,445.0)-(444.0,464.0)
+  TestImGuiBinding 帧 90（item=button phase=full 引擎 Tick=3 探针 tick=3）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+  TestImGuiBinding 帧 1（item=button phase=full 引擎 Tick=4 探针 tick=4）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+  TestImGuiBinding 帧 2（item=button phase=full 引擎 Tick=5 探针 tick=5）：bound=1 begin=1 button=1 checkbox=0 value=0（非测量帧不读控件矩形）
+  TestImGuiBinding 帧 3（item=button phase=full 引擎 Tick=6 探针 tick=6）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+  TestImGuiBinding 帧 4（item=checkbox phase=layout 引擎 Tick=7 探针 tick=7）：bound=1 begin=1 button=0 checkbox=0 value=0 rect=(397.0,445.0)-(459.0,464.0)
+  TestImGuiBinding 帧 5（item=checkbox phase=full 引擎 Tick=9 探针 tick=9）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+  TestImGuiBinding 帧 6（item=checkbox phase=full 引擎 Tick=10 探针 tick=10）：bound=1 begin=1 button=0 checkbox=1 value=1（非测量帧不读控件矩形）
+  TestImGuiBinding 帧 7（item=checkbox phase=full 引擎 Tick=11 探针 tick=11）：bound=1 begin=1 button=0 checkbox=1 value=1（非测量帧不读控件矩形）
+
+输入读数（不参与判据；证明注入真的打中控件、按下建立了 active）：
+  帧 1（按下）：mouse=(420.0,454.0) down=1 clicked=1 released=0 anyHovered=1 anyActive=1 命中probeRect=1
+  帧 2（释放）：mouse=(420.0,454.0) down=0 clicked=0 released=1 anyHovered=1 anyActive=0 命中probeRect=1
+  帧 5（按下）：mouse=(428.0,454.0) down=1 clicked=1 released=0 anyHovered=1 anyActive=1 命中probeRect=1
+  帧 6（释放）：mouse=(428.0,454.0) down=0 clicked=0 released=1 anyHovered=1 anyActive=0 命中probeRect=1
+
+独立 oracle（相对主视口左上 = 窗口客户区左上，避开 OS 窗口摆放位置影响）：
+  TestImGuiBinding 独立 oracle（相对主视口）：按钮 (68.0,87.0)-(115.0,106.0)、复选框 (68.0,87.0)-(130.0,106.0)；绝对坐标按钮 (397.0,445.0)-(444.0,464.0)
+  写死期望（测试代码常量）：按钮 (68,87)-(115,106)、复选框 (68,87)-(130,106)，容差 ±2px —— 实测差值 0。
+  说明：中文真字形比 '?' 宽，按钮右沿由 97 变 115、复选框右沿由 112 变 130；左沿/上下沿不变（控件仍从
+  内容原点 (68,87) 开始）。字体生效前的旧读数已作废，不作证据。
+
+断言与结论：
+  - Button：无点击帧 false（帧 0）、按下帧 false（帧 1）、释放帧 true（帧 2）、之后回 false（帧 3）。
+  - Checkbox：无点击 false（帧 4）、按下帧 false（帧 5）、释放帧翻转 true（帧 6）、之后保持（帧 7）。
+  - 逐帧渲染读数：`图：stages=2 renderPasses=1 presents=1 surfaces=1`（Present 之后取数），
+    说明 UI 经 IMGUIContext 的 renderBackend 路径实际提交（渲染全量判据由 3.1 主循环负责）。
+  TestImGuiBinding 通过：Button 无点击=false / 按下+释放=true / 回 false；Checkbox 注入后翻转并保持；独立 oracle 位置与写死期望吻合（±2px）；窗口标题「绑定测试窗」、按钮「点击我」
+  {"name":"TestImGuiBinding","status":"pass","duration_ms":401,"exit_code":0}
+  readings：tick=11 bound=1 begin=1 button=0 checkbox=1 checkboxValue=1 instance=1CA940D1FF0 item=checkbox
+  日志开头的字体读数：`IMGUIContext：测试中文字体已并入字形图集（C:/Windows/Fonts/simhei.ttf）`；
+  `VulkanTexture created: 1024x2048, format=6`（并入中文后的字形图集尺寸）。
+
+三、红态②：去掉 ImGuiBinding::Button 转发（C'，exit 1）
+--------------------------------------------------------------------------------
+说明：C'/D' 两组红态在字体门控修复**之前**运行（标签以 '?' 渲染、按钮更窄）；转发判据只依赖
+begin/button/checkbox 三个字段，与字体宽度无关；字体生效后的绿态与矩形见第二节。
+变异：`ImGuiBinding::Button` 改成 `return false;`（不调 `ImGui::Button`），构建后跑同一命令。
+  TestImGuiBinding 帧 2（item=button phase=full 引擎 Tick=5 探针 tick=5）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+  {"name":"TestImGuiBinding","status":"fail","duration_ms":319,"exit_code":1,
+   "error":"E_IMGUI_BUTTON: 矩形中心按下+释放之后 Button 仍返回 false（ImGuiBinding::Button 没有转发？）"}
+  readings：tick=11 bound=1 begin=1 button=0 checkbox=1 checkboxValue=1 instance=2712940B430 item=checkbox
+
+判定：同一注入流程下，帧 2 的 begin=1（窗口正常、按下/释放都送达）而 button=0 ⇒ 测试确实能抓住
+"Button 不转发"。恢复后 A''''' pass。
+
+四、红态③：去掉 ImGuiBinding::Checkbox 转发（D'，exit 1）
+--------------------------------------------------------------------------------
+变异：`ImGuiBinding::Checkbox` 改成 `return value;`（不调 `ImGui::Checkbox`），构建后跑同一命令。
+  TestImGuiBinding 帧 6（item=checkbox phase=full 引擎 Tick=10 探针 tick=10）：bound=1 begin=1 button=0 checkbox=0 value=0（非测量帧不读控件矩形）
+  {"name":"TestImGuiBinding","status":"fail","duration_ms":279,"exit_code":1,
+   "error":"E_IMGUI_CHECKBOX: 矩形中心按下+释放之后 Checkbox 没有翻转（ImGuiBinding::Checkbox 没有转发？）"}
+  readings：tick=11 bound=1 begin=1 button=0 checkbox=0 checkboxValue=0 instance=1B162449430 item=checkbox
+
+判定：帧 6 的 begin=1、点击已注入，而 checkboxValue 仍为 0 ⇒ 测试能抓住"Checkbox 不转发"。
+恢复后 A''''' pass。
+
+五、判定
+--------------------------------------------------------------------------------
+- 有点击 true / 无点击 false 的 Button 判据通过（帧 0/1/2/3）。
+- 注入后 Checkbox 翻转并保持的判据通过（帧 4/5/6/7）。
+- 注入坐标来自 `ImGui::GetItemRectMin/Max`（独立 oracle，不经过绑定）；字体生效后矩形
+  (68,87)-(115,106) / (68,87)-(130,106) 与写死期望差 0（±2px 内）。
+- 两条转发红态各自以专属错误码变红（E_IMGUI_BUTTON / E_IMGUI_CHECKBOX），且红态读数证明
+  Begin=1、点击已送达，归因干净。
+- 2.2 截图（主循环执行）：`evidence/2.2-截图.png` 里 ImGui 窗「绑定测试窗」、按钮「点击我」、
+  复选框「勾选我」、文本「绑定测试文本」均为真中文；截图模式 Button 是第一项，客户区相对矩形
+  (68,87) 起，与本节 headless 读数同一套坐标（核对记录 `evidence/2.2-核对记录.md`）。

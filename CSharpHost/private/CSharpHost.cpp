@@ -80,6 +80,11 @@ namespace cs_script
 		// GetInterfaceApi 返 0（主循环变异红态）。
 		// [主循环变异已恢复] 红态读数存 evidence/1.3-红态-*。
 		{ kBindingInterfaceIdcs_script__IResourceRegistry, true },
+		// imgui-editor-framework 1.2（design D1）：ImGui 绑定门面。IMGUIContext 在 `Init` 里把
+		// `ImGuiBinding` 登记成默认实例（`SetInterfaceInstance`，与上面 IResourceRegistry 同形），
+		// 所以这里是 DefaultInstance（要求默认实例存在）。缺这一行时 ApplyPolicies 判 Unregistered、
+		// GetInterfaceApi 返 0，C# 侧 `get_interface_api` 取不到 IImGui 表（红态见 evidence/1.2-*）。
+		{ kBindingInterfaceIdimgui_display__IImGui, true },
 	};
 	// 接口实例登记表的一项：键是 **(接口编号, 实例名)**（任务 5.4 / design D10）。
 	// 以前是一张 `void* s_interfaceInstances[8]`（下标就是编号），同一个接口登记第二份实现会

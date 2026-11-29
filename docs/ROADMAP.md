@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-11-25
+**最后更新**：2026-11-29
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -124,6 +124,10 @@
 **自由 dock 编辑器方向（2026-11-24 立项探索，原生网页方案）**：当前「原生壳嵌网页子窗」三分区适合固定分区、不适合自由 dock（布局写死、每面板独立子 HWND）。下一编辑器方向取**原生网页方案**——网页全窗 + 网页侧 dock 框架（拖拽/页签/浮动/多窗/布局持久化）+ 原生渲染合成进网页（路线 A 共享纹理 / 路线 B 透明叠层）。协议/服务层不变。最大不确定项是原生渲染进网页（Vulkan↔WebGPU 互操作），故**先做最小 spike 验证渲染进网页（D3D12 优先），跑通再立完整 dock 框架 change**。设计笔记 `TODO/008-free-dock-editor.md`（种子，待 spike 后转 proposal）。
 
 **渲染进网页 spike 已落地（2026-11-24，双后端）**：change `editor-web-render-spike` 15/15 完成归档到 `openspec/changes/archive/2026-11-24-editor-web-render-spike/`——单全窗 WebView2 原型窗（复用编辑器宿主设施 + 独立进程门控）+ D3D12/Vulkan 双后端非绑定面共享纹理助手（`D3D12_HEAP_FLAG_SHARED`/`VK_KHR_external_memory` Win32 句柄，不改 GPUTexture 绑定面）+ CPU 读回→C++→C#→网页 canvas（path=cpu-readback）。**结论：原生渲染进网页用 CPU 读回可行（双后端同源对账证，帧 hash 跨后端一致）；零拷贝互操作当前 WebView2 不可行**（WebGPU 无导入平台句柄入口，GPUWeb #5167），自由 dock 后续走**路线 B 透明叠层或 CPU-GPU 桥**。验收：双后端绿跑 + 各四红态 + 截图视觉（不前置）+ 22 用例零差异 + CoreTests 26 + 绑定基线 0/0/0。新能力规范 `openspec/specs/editor-web-render-spike/spec.md` 生效。**环境修复**：VS 更新致 libclang18 解析不了 MSVC 14.52 STL，升 libclang 21（外部 CACodeGen 仓）+ build.py 工具集 pin VS2022 14.44（14.52 对 string_literal constexpr NTTP 回归 C2975）。
+
+**ImGui 编辑器 GUI 方向（2026-11-29）**：经项目 CodeGen 接 ImGui 做编辑器 GUI（与 WebView2 网页方案并行的原生 ImGui 路线）。绑定首切片 change `imgui-editor-framework`：引擎自有 `imgui_display::IImGui` 正向 `CA_BIND` 窄面（首批 5 方法 Begin/End/Button/Text/Checkbox）+ `ImGuiBinding` 转发 ImGui:: + 经 IScriptHost 实例表登记（编号 14）+ C# 经 get_interface_api 取表画 UI，渲染走 IMGUIContext→renderBackend（零裸 API）；TestImGuiBinding 独立进程可测（输入注入 + 独立 oracle）。**docking 方向（用户 2026-11-29 裁定）**：docking 完全在 C++ 层处理，**不暴露 C# 接口**——C++ IMGUIContext 管 dockspace 布局（已有 `DockSpace`/`DockingEnable`）与窗口到 dock 节点的分配，C# 框架只管窗口内容与生命周期（EditorWindow.OnGUI），`IImGui` 保持窄面不加 DockSpace。后置方向（各自另立 change）：C# EditorWindow/GUI 框架、Image 桥接、InputText、反向帧回调、编辑器宿主接入。
+
+**绑定首切片已落地（2026-11-29）**：change `imgui-editor-framework` 7/7 完成并归档到 `openspec/changes/archive/2026-11-29-imgui-editor-framework/`——`imgui_display::IImGui` 5 方法经 CodeGen 出 `imgui_display__IImGui.Bindings.cpp/.cs`，`ImGuiBinding` 逐方法转发 `ImGui::`，注册三处落地（IMGUIContext 链 `ScriptHost` + CSharpHost `kBindingPolicies` 补行 + `SetInterfaceInstance` 登记，C# 经 `get_interface_api` 取表画 UI），新测试 `TestImGuiBinding` 独立进程可测（输入注入 + 读数文件 + 独立 oracle）。验收：TestImGuiBinding 通过、三红态干净、run-all 两后端 22/22、CoreTests 26、绑定基线 224 对账 0/0/0、2.2 中文截图视觉验收通过。新能力规范 `openspec/specs/editor-imgui-framework/spec.md`（5 要求/8 场景）生效。
 
 ### 阶段 7：独立程序与验证游戏
 

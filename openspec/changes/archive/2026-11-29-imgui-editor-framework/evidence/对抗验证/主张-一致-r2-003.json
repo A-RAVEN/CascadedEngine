@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-一致-r2-003",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-editor-framework/{proposal.md,tasks.md,specs/editor-imgui-framework/spec.md,design.md}",
+  "anchor": "proposal.md:17「`GUI` 12 控件」｜tasks.md:17 3.2「GUI 12 控件包 IImGui……验收：Button/Toggle/Slider/TreeNode 交互红绿；水平两 Button x 递增 y 相同」｜spec.md:84「C# `GUI` 首批 12 控件包 IImGui。交互控件（Button/Toggle/Slider/TreeNode）……」｜design.md:46 D9 只写「GUI.BeginHorizontal/EndHorizontal → IImGui.BeginGroup/EndGroup + 框架管 SameLine」",
+  "problem": "「12 控件」这个数在修订后没有任何一份工件能被核到：design 只在 D9 写了水平布局两项，proposal/spec/tasks 三处只写「12 控件」不列名；首轮修订前 design D6、spec:47、tasks:14 曾列过 12 项（Button/Label/Toggle/Slider/TextField/TreeNode/TreePop/Image/BeginHorizontal/EndHorizontal/Space/Separator），修订后这份清单被删掉，只在首轮证据 md（证据-一致-002.md:61、证据-一致-004.md:64）里残留，而证据不是规范工件。结果是执行者不知道要写哪 12 个，spec R7 也无法判「12 个是否齐」；tasks 3.2 只对 Button/Toggle/Slider/TreeNode 四个交互控件给了红态，另外 8 个（Label/TextField/TreePop/Image/BeginHorizontal/EndHorizontal/Space/Separator）里只有 Image 由 1.3 单独覆盖、水平两项由 3.2 位置覆盖，Label/TextField/TreePop/Space/Separator 的 GUI 包装既无定义也无验收。另有落点冲突：proposal.md:36 把 C# 框架放 `Scripting/Managed/`，而现有 `Scripting/Managed/Editor/EditorWindow.cs:20-23` 已有 `namespace Scripting.Managed.Editor { internal sealed class EditorWindow }`；新框架的 `EditorWindow` 没写命名空间/路径，照最自然落点会与这个类同名同命名空间（C# 重复定义）。四份工件都没有给新框架的命名空间，也没有说「不改现有 EditorWindow.cs」，与「本批不动现有 WebView2 编辑器」的 scope 没有对齐到可执行粒度。",
+  "evidence": "见 `证据-一致-r2-003.md`：四份工件逐字 grep「12 控件」「Button/Label/Toggle」——设计文件零命中清单、proposal/tasks/spec 只命中数字；首轮证据证据-一致-002.md:61 与证据-一致-004.md:64 的 12 项清单；tasks.md:17 的验收只点四个交互控件；Scripting/Managed/Editor/EditorWindow.cs:20-23（命名空间与类名）；proposal.md:36、design.md:16、tasks.md:16 的落点表述。",
+  "suggestion": "① 在 design 增一小节（或恢复 D6）把 12 个控件逐名列全，并在 spec R7 同步列名；② tasks 3.2 的验收按「全部 12 个都有读数」改写：交互四个沿用注入红绿，Label/TreePop/Space/Separator 用「控件归属/绘制命令计数」这类可失败读数，TextField 明确测 GUI 包装（不能只测 IImGui.InputText），Begin/EndHorizontal 用位置读数；③ 给新 C# 框架写死命名空间与目录（例如 `Scripting/Managed/ImGui/`、`Scripting.Managed.ImGui`），并写明现有 `Scripting/Managed/Editor/EditorWindow.cs` 零改动、编译期用「无重复类型」或构建成功来兜底。"
+}

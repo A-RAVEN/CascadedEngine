@@ -1,0 +1,68 @@
+# editor-imgui-framework Specification
+
+## Purpose
+
+首批 ImGui C# 可调面最小切片：`imgui_display::IImGui` 5 方法（`Begin` / `End` / `Button` / `Text` / `Checkbox`）经 CodeGen 生成绑定、由 `ImGuiBinding` 逐方法转发 `ImGui::`，注册路径走 CMake 目标 `ScriptHost` + `kBindingPolicies` + `get_interface_api`；C++ tester 用输入注入、读数文件与独立 oracle 让绑定链路可红绿；UI 经 IMGUIContext 既有 renderGraph 走 renderBackend 渲染。C# EditorWindow/GUI 框架、Image 桥接、InputText、反向帧回调与编辑器宿主接入不在本能力内，各自另立 change。
+
+## Requirements
+
+### Requirement: IImGui 五方法必须经 CodeGen 落地且注册路径正确
+
+MUST 有 `imgui_display::IImGui`（`CA_BIND()`）首批 5 方法 `Begin(string,int)→bool`/`End()`/`Button(string)→bool`/`Text(string)`/`Checkbox(string,bool)→bool`，由 CodeGen 投影成 `imgui_display__IImGui.Bindings.cpp/.cs`。MUST 登记 build.py CODEGEN_BINDINGS/CODEGEN_REGISTRIES 两表 + `python build.py --config Debug --update-ids` 发号。注册 MUST 落地：IMGUIContext 链 CMake 目标 `ScriptHost`（非 ScriptHost_Interface）+ 补 include 目录；CSharpHost `kBindingPolicies` 补 IImGui 行；ImGuiBinding 经 `SetInterfaceInstance` 登记；C# 经 `get_interface_api` 取到非空。审计 MUST 补 INTERFACES + 主表 5 行（114→119）+ 「谁实现」表 IImGui 正向行。聚合产物变化 MUST 按 csharp-bindings spec:421-430 换锚四步更新基线锚（留对照）。
+
+#### Scenario: 绑定产物与注册落地
+
+- **WHEN** 登记两表 + kBindingPolicies + 发号后 `python build.py --config Debug`
+- **THEN** MUST 产出 imgui_display__IImGui.Bindings.cpp/.cs；审计对账过（主表 119 + 谁实现表 IImGui 行）；C# 经 get_interface_api MUST 取到非空 IImGui；**红态：缺 kBindingPolicies 行则 get_interface_api 返 0、C# 取空**
+
+#### Scenario: 换锚四步留对照
+
+- **WHEN** 聚合 BindingRegistry/EngineApi 产物因新接口变化
+- **THEN** MUST 走换锚四步（全绿构建→封存旧锚→新锚重取→逐文件差异入档）；evidence MUST 含旧锚（221 条）与新锚差异；MUST NOT 悄悄换锚无对照
+
+### Requirement: ImGuiBinding 转发必须经输入注入可红绿
+
+`ImGuiBinding : IImGui` MUST 逐方法转发 `ImGui::`。交互方法（Button/Checkbox）MUST 经测试 harness 输入注入产生可红绿读数：Button 用 io.AddMouseButtonEvent 于 Button 矩形中心、按下+释放两帧；C# 探针写返回值到读数文件、C++ 读。
+
+#### Scenario: 按钮点击真转发
+
+- **WHEN** harness 取 Button 矩形中心注入按下+释放两帧，读 C# 探针写的返回值
+- **THEN** 有点击 MUST 返回 true、无点击 MUST 返回 false；**红态：去 ImGuiBinding.Button 转发（空实现 return false）则有点击仍 false**
+
+#### Scenario: 复选框翻转
+
+- **WHEN** 注入点击 Checkbox
+- **THEN** 返回值 MUST 翻转（真转发 ImGui::Checkbox）；**红态：去转发则返回值不变**
+
+### Requirement: 可测 demo 必须用独立 oracle 与写死期望
+
+测试 `TestImGuiBinding` MUST 用**独立 oracle**（ImGui::GetItemRectMin/Max 取 Button 矩形，不经被测绑定）确定注入坐标与位置断言；MUST NOT 由被测框架自报计数/归属。截图与位置 MUST 写死期望（窗口标题「绑定测试窗」、Button 标签「点击我」、矩形坐标容差±2px）。
+
+#### Scenario: 独立 oracle 定位
+
+- **WHEN** 画一帧后取 Button 矩形
+- **THEN** 矩形 MUST 来自 ImGui::GetItemRectMin/Max（独立于绑定）；注入坐标 MUST 用该矩形中心；位置断言 MUST 等于写死期望±2px
+
+#### Scenario: 截图核对写死值
+
+- **WHEN** 抓 demo 窗口截图 read_image 核对
+- **THEN** MUST 见窗口标题「绑定测试窗」+ Button 标签「点击我」（写死值，非「可见」恒真）；现有 C++ demo 截图 MUST NOT 满足（标题/标签不同）
+
+### Requirement: 渲染必须走 renderBackend 且判据用编译清单文件路径口径
+
+C# 探针画的 UI MUST 经 IMGUIContext 现有 renderGraph 路径（AllocBuffer/ScheduleData/CreateShaderStruct）。零裸后端判据 MUST 用 **compile_commands.json 文件路径口径**（imgui_impl_vulkan.cpp/imgui_impl_dx12.cpp 不在编译清单），MUST NOT 用符号串 git grep（GLOB 加入会假绿）。
+
+#### Scenario: 编译清单无裸后端
+
+- **WHEN** 查 compile_commands.json 编译文件路径
+- **THEN** MUST 无 imgui_impl_vulkan.cpp/imgui_impl_dx12.cpp；**红态：把 imgui_impl_vulkan.cpp 加入 ExternalLib GLOB 顶层则清单出现该文件路径判红**（符号串 grep 此时仍 0=假绿，本判据不取）
+
+### Requirement: 生成器改动判据必须用允许清单与文件哈希
+
+本批 5 方法形状生成器已支持，预期不改生成器。验收 MUST 用**生成器源码改动允许清单**（本批预期空）+ 对未跟踪新文件用**文件内容哈希比对**，MUST NOT 用「目录 git diff 为空」（误伤锁/审计合规改动）或「git diff 零改动」（未跟踪文件恒空）。
+
+#### Scenario: 生成器改动受控
+
+- **WHEN** 构建后核生成器源码改动
+- **THEN** 改动文件 MUST 在允许清单内（本批预期空）；锁/审计脚本合规改动 MUST 单独列明；新文件存在性 MUST 用哈希/内容核（非 git diff）
+

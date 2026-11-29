@@ -63,13 +63,16 @@ add_subdirectory ("ExternalLib")
 # 包含子项目。
 #add_subdirectory ("CASTL")
 add_subdirectory ("CACore")
+# imgui-editor-framework 1.2：IMGUIContext 要 `target_link_libraries(... ScriptHost)` 取到
+# `ScriptHost/IScriptHost.h` 的 include 目录 —— CMake 的链接项只对**已定义**的目标生效，所以 ScriptHost
+# 必须先于 IMGUIContext 定义（放在 Interface 段里就晚了，会被当成名为 ScriptHost 的库去链）。
+add_subdirectory ("Interface/ScriptHost")
 add_subdirectory ("IMGUIContext")
 # Interface modules (core abstractions)
 add_subdirectory ("Interface/TimerSystem")
 add_subdirectory ("Interface/IOManager")
 add_subdirectory ("Interface/RenderInterface")
 add_subdirectory ("Interface/ShaderCompiler")
-add_subdirectory ("Interface/ScriptHost")
 
 # Core implementations
 add_subdirectory ("TimerSystem_Impl")

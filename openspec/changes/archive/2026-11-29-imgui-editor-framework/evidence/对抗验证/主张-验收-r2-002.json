@@ -1,0 +1,9 @@
+{
+  "id": "验收-r2-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "第一轮 验收-002 未闭合：1.1 把「生成器目录 git diff 为空」换成「生成器源码改动仅限本批所需形状 + 锁/审计合规改动，留改前改后对照」，但『本批所需』没有文件/段清单、没有命令、没有红态——任何生成器改动都可事后声称为本批所需，判据不可失败（首轮建议的 git status 允许清单未采纳，工件里 porcelain/untracked/允许清单 零命中）。4.1 把 grep 改成「编译清单口径」方向对，但判据仍写成符号串 ImGui_ImplVulkan/DX12「零命中」；compile_commands.json 记录的是文件路径（如 .../imgui_impl_vulkan.cpp），不是该驼峰符号，把后端 .cpp 放进 ExternalLib/CMakeLists.txt 第 39 行 GLOB 的顶层目录后清单会多出该文件而符号串仍零命中。当前清单 611 条、imgui_impl 文件 0 条，判据动工前就是绿；工件没给清单路径、检查命令或红态。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 1.1「生成器源码改动仅限本批所需形状 + 锁/审计合规改动，留改前改后对照（非「目录 diff 为空」）」、4.1「参与编译的源码/产物 ImGui_ImplVulkan/DX12 零命中（编译清单口径，非递归扫 _deps）」｜specs/editor-imgui-framework/spec.md「生成器源码……若缺能力 MUST 显式扩展生成器并留改前改后对照」「MUST NOT 链接裸后端……git 跟踪源码与参与编译的产物中 ImGui_ImplVulkan/ImGui_ImplDX12 零命中」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-r2-002.md",
+  "建议": "1.1：照首轮建议写死允许清单——`git status --porcelain --untracked-files=all -- Tools/CodeGen` 只允许 `M Tools/CodeGen/interface-ids.lock`（且只追加 IImGui/IImGuiUI 两行、既有行逐字不动）+ 明确列出的审计/生成器文件名，其余任何 M/?? 判红；把「本批所需」变成文件清单而不是形容词。4.1：判据改成对 compile_commands.json 的 `file` 字段断言不含文件名模式 `imgui_impl_(vulkan|dx12)\\.cpp`（大小写不敏感），并给出一条红态：把 imgui_impl_vulkan.cpp 放进被 GLOB 的目录、重配后判据必须红（跑完删除）；若要查链接事实，再对产物做符号/字符串检查。"
+}

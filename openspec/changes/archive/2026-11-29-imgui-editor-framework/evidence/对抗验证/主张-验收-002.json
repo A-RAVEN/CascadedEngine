@@ -1,0 +1,9 @@
+{
+  "id": "验收-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "1.1 与 4.1 的两条 git 代理判据一条按字面必红、一条恒绿。1.1 同一句要求经 --update-ids 追加 Tools/CodeGen/interface-ids.lock，该锁文件被 git 跟踪、就在 Tools/CodeGen/ 目录下，锁文件自己的头注释还写着「锁的 diff 进人工评审」；因此「生成器本体目录 git diff 为空」在正确完成发号后、改动未暂存时必然非空；若先 git add 再跑 git diff，已暂存的生成器源码改动又会被一起藏掉，判据变成可绕过。4.1「grep ImGui_ImplVulkan/ImGui_ImplDX12 零命中」在动工前就成立；ImGui 源码由 CPM 拉到不入库的目录、构建用 file(GLOB) 收 .cpp，且 git grep 默认不看未跟踪文件（本 change 的新文件全是未跟踪），把官方后端 .cpp 放进被 GLOB 的目录并链接也不会命中。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 1.1「编号经 `Tools/CodeGen/interface-ids.lock --update-ids` 追加……生成器本体目录 git diff 为空」｜tasks.md 4.1「grep ImGui_ImplVulkan/ImGui_ImplDX12 零命中」｜specs/editor-imgui-framework/spec.md「生成器本体源码 MUST 零改动（git diff 生成器目录为空）」与「MUST NOT 链接 ImGui_ImplVulkan/ImGui_ImplDX12（grep 零命中）」｜design.md D5「编号进 `Tools/CodeGen/interface-ids.lock`（`--update-ids` 追加）」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-002.md",
+  "建议": "1.1：判据改成 `git status --porcelain --untracked-files=all -- Tools/CodeGen` 逐行对照允许清单（只允许 `M Tools/CodeGen/interface-ids.lock` 且只追加 IImGui/IImGuiUI 两行、既有行逐字不动），其余任何 M 或 ?? 都判红；或把锁文件移出生成器目录。发号命令写成可执行的 `python build.py --config Debug --update-ids`（`Tools/CodeGen/README.md` 明写必须带 `--config Debug`）。4.1：不要用符号 grep 代替链接事实；配置后导出 IMGUI 目标的实际源列表并断言不含 `imgui_impl_`，再加一条红态：临时把 `imgui_impl_vulkan.cpp` 放进被 GLOB 的目录，判据必须红（跑完删除）。若坚持 grep，必须用 `--untracked` 或先 `git add -N`，并同时覆盖小写文件名与 `backends/` 路径。"
+}

@@ -1,0 +1,18 @@
+换锚前后逐文件差异（imgui-editor-framework 3.1）
+旧锚 221 条 → 新锚 224 条
+
+内容变化 3（聚合登记表，因 IImGui 编号 14 加入）：
+  BindingRegistry.Bindings.cpp
+    旧 cecb25081a3f5dca0bb5b5d85d7868ce4998670310ec69eaeabab6b1c5fe83d3
+    新 5281a9703dd57ea1411e4f9379ca4b29ed90c4f7de338ed29c7db8e20b7102df
+  BindingRegistry.Bindings.h
+    旧 0db6be4b705839a1fb2095bd5a71bc573de2037bfabe8ad6d34321903b67315a
+    新 d1dddf2d0364cfe76aba7642cb1029f4a5569f70a187084b3a59725019aa732d
+  EngineApi.Bindings.cs
+    旧 beeaa402039504455e75e40aae2100b645ef8cf1ec07ffc9fe90b184813dceda
+    新 12e33d2bd78a37c544811f0bda4e0cee361eae9eba5deab6bde7920af84b43ac
+新增 3（IImGui 绑定产物）：
+  imgui-display.registry.part  1e12951a6b6fa13533069c13a04330e4e3a9ce2b11305c3adf4fd00f6d58a0e7
+  imgui_display__IImGui.Bindings.cpp  4451e267cf247bcb169340f1153f5821756d76f4864c870354890fa1114ba5bf
+  imgui_display__IImGui.Bindings.cs  b040077a280f6a33b6a749573a206f16ce39619fde6689ce9bdb026b5a2cbb5e
+删除 0：[]

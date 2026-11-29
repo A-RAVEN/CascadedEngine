@@ -1,0 +1,27 @@
+imgui-editor-framework 3.1 回归与换锚（主循环验收）
+
+一、回归（干净终态构建后）
+- 构建：python build.py --config Debug → BUILD SUCCESSFUL（BUILD_FINAL_EXIT=0）。
+- run-all 两后端（TestImGuiBinding 独立进程，不进 run-all）：
+  GPUBackendTester.exe --backend vulkan --headless 10 → exit 0，22 条全 pass（3.1-回归-vulkan.json）。
+  GPUBackendTester.exe --backend d3d12 --headless 10 → exit 0，22 条全 pass（3.1-回归-d3d12.json）。
+  两后端各 22/22，零差异。
+- CoreTests.exe → exit 0，PASSED 26（3.1-CoreTests.txt）。
+
+二、绑定基线换锚（csharp-bindings spec 换锚四步）
+① 全绿构建：见上（BUILD SUCCESSFUL + 回归 22/22 + CoreTests 26）。
+② 封存旧锚：上一锚 221 条（archive/2026-11-23-csharp-resource-asset-foundation/evidence/新锚.txt）复制为 3.1-旧锚封存件.txt。
+③ 新锚重取：哈希当前全部产物 → 3.1-新锚.txt，条目数 224（221+3）。
+④ 逐文件差异入档：3.1-换锚前后对照.txt——
+   内容变化 3（聚合登记表，因 IImGui 编号 14 加入）：BindingRegistry.Bindings.cpp/.h、EngineApi.Bindings.cs（旧/新哈希全列）。
+   新增 3（IImGui 绑定产物）：imgui-display.registry.part、imgui_display__IImGui.Bindings.cpp/.cs。
+   删除 0。
+- 新锚自检：check_binding_baseline.py --self-test → 自检通过（删行被点名）。
+- 新锚对账：check_binding_baseline.py --baseline 3.1-新锚.txt --product-dir out/build/x64-debug/codegen/bindings → 缺失 0 / 不一致 0 / 多余 0（exit 0）。
+- 换锚前对旧锚：缺失 0 / 不一致 3 / 多余 3（正是 IImGui 引入的预期变化，非悄悄换锚）。
+
+三、最终代码态复核（字体门控修复 + 探针顺序调整 + 写死常量更新后）
+- TestImGuiBinding --headless 8 → status=pass（A'''''，401ms），oracle 按钮 (68,87)-(115,106)/复选框 (68,87)-(130,106)（中文真字形宽度）。
+- 复跑 run-all：vulkan 22/22 pass、d3d12 22/22 pass（3.1-回归-vulkan.json/d3d12.json 已覆盖为终态）。
+- CoreTests 26 PASSED。
+- 基线对账（3.1-新锚.txt 224 条）：缺失 0 / 不一致 0 / 多余 0（字体门控为 IMGUIContext 运行期门控代码，默认关，不改绑定产物）。

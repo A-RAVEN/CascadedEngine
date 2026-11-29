@@ -1232,6 +1232,548 @@ ctx.pWindowSystem->UpdateSystem();
 // （声明放在 `TestIOErrorChannel` 之前：那段用例的失败细节也走这条通道，见下面的判据汇总。）
 static char g_errorDetail[512] = {};
 
+// ---- TestImGuiBinding（imgui-editor-framework 2.1 / design D4）----
+// C# 探针（Scripting/Managed/ImGuiBindingProbe.cs，Host.Tick 驱动）经生成的 IImGui 表面画窗口并写读数；
+// C++ 侧包帧（BeginFrameForTest → host.Tick → EndFrameForTest → PrepareDrawData/Draw → renderBackend
+// ExecuteGraph），用 ImGui::GetItemRectMin/Max 取控件矩形（独立 oracle，不经绑定）定位注入坐标。
+// 判据：无点击 Button=false、按下+释放两帧后 Button=true、之后回 false；Checkbox 注入后值翻转；
+// 矩形位置与写死期望差 ≤2px。独立进程用例（IMGUIContext 上下文只初始化一次），不排进全量顺序跑。
+namespace
+{
+	// C# 探针每帧整份重写的读数行（`key=value` 空格分隔）。
+	struct ImGuiBindingReading
+	{
+		int tick = -1;
+		int bound = 0;
+		int begin = 0;
+		int button = 0;
+		int checkbox = 0;
+		int checkboxValue = 0;
+		std::string item;
+		std::string instance;
+		std::string error;
+	};
+
+	bool ReadImGuiBindingReading(std::string const& path, ImGuiBindingReading* out)
+	{
+		std::ifstream in(path, std::ios::in | std::ios::binary);
+		if (!in.is_open())
+		{
+			return false;
+		}
+		std::string line;
+		std::getline(in, line);
+		if (line.empty())
+		{
+			return false;
+		}
+		std::istringstream tokens(line);
+		std::string token;
+		while (tokens >> token)
+		{
+			const std::size_t equals = token.find('=');
+			if (equals == std::string::npos)
+			{
+				continue;
+			}
+			const std::string key = token.substr(0, equals);
+			const std::string value = token.substr(equals + 1);
+			if (key == "tick") out->tick = std::atoi(value.c_str());
+			else if (key == "bound") out->bound = std::atoi(value.c_str());
+			else if (key == "begin") out->begin = std::atoi(value.c_str());
+			else if (key == "button") out->button = std::atoi(value.c_str());
+			else if (key == "checkbox") out->checkbox = std::atoi(value.c_str());
+			else if (key == "checkboxValue") out->checkboxValue = std::atoi(value.c_str());
+			else if (key == "item") out->item = value;
+			else if (key == "instance") out->instance = value;
+			else if (key == "error") out->error = value;
+		}
+		return out->tick >= 0;
+	}
+
+	// 中文字体：默认 ImGui 字体只有 ASCII，窗口标题「绑定测试窗」/按钮「点击我」会退化成 '?'，
+	// 2.2 的截图判据就不成立。优先黑体（普通 TTF，stb_truetype 直接吃得下），退回雅黑/宋体（TTC）。
+	std::string FindCjkFontPath()
+	{
+		for (char const* candidate : { "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/msyh.ttc",
+		                              "C:/Windows/Fonts/simsun.ttc" })
+		{
+			std::error_code ignored;
+			if (std::filesystem::is_regular_file(std::filesystem::path(candidate), ignored))
+			{
+				return candidate;
+			}
+		}
+		return {};
+	}
+
+	// 三个环境变量门控的 RAII 清理：测试结束（含异常路径）恢复"未设置"，同进程后续用例不会误触发。
+	struct ImGuiBindingEnvGuard
+	{
+		~ImGuiBindingEnvGuard()
+		{
+			::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_READINGS", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_ITEM", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_PHASE", nullptr);
+		}
+	};
+}
+
+void TestImGuiBinding(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (pScriptHost == nullptr)
+	{
+		fail("E_IMGUI_HOST", "IScriptHost 取不到（CSharpHost 模块没加载成功）");
+	}
+	if (!pScriptHost->IsAvailable())
+	{
+		fail("E_IMGUI_HOST", std::string("托管侧不可用：") + pScriptHost->LastError());
+	}
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_IMGUI_CONTEXT", "IMGUIContext 模块实例取不到");
+	}
+
+	// 1.2 的登记读数：实例由 IMGUIContext::Init 经 SetInterfaceInstance 登记（不在这个测试里登记）。
+	void* const registered = pScriptHost->GetInterfaceInstance(kBindingInterfaceIdimgui_display__IImGui, nullptr);
+	if (registered == nullptr)
+	{
+		fail("E_IMGUI_REGISTER", "IImGui 默认实例没有登记（IMGUIContext::Init 的 SetInterfaceInstance 没生效）");
+	}
+	CA_LOG("TestImGuiBinding：IImGui 登记读数 = {:X}（编号 {}）", reinterpret_cast<uintptr_t>(registered),
+	       kBindingInterfaceIdimgui_display__IImGui);
+
+	ImGuiBindingEnvGuard envGuard;
+
+	// 字体门控必须在 Initialize 构建字形图集**之前**设好（它只在 Init 那一次读）。
+	// 值的语义是"开关"：设成非空（这里用 "1"）即可，IMGUIContext 自己去系统字体目录解析
+	// simhei.ttf / msyh.ttc / simsun.ttc；也接受直接给字体文件路径。这里先自查字体存在，
+	// 是为了在缺字体时给出 E_IMGUI_FONT 的明确错误，而不是让生成的字形图集悄悄退化。
+	std::string const fontPath = FindCjkFontPath();
+	if (fontPath.empty())
+	{
+		fail("E_IMGUI_FONT", "找不到中文字体（msyh.ttc / simhei.ttf / simsun.ttc 都不存在）—— 截图判据需要中文标签字形");
+	}
+	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+
+	auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui Binding Test");
+	auto window = newWindow.lock();
+	if (!window)
+	{
+		fail("E_IMGUI_WINDOW", "IWindowSystem::NewWindow 返回了空弱引用");
+	}
+
+	// 宿主 EnsureBound 的首帧会调 OnEngineReady 建窗：它需要编号 1 / 2 的实例（照 TestCSharpTriangle
+	// 的登记方式）。这两行必须在本测试第一次 Tick 之前。
+	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> initializeGraph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+	}
+
+	int width = 0;
+	int height = 0;
+	window->GetWindowSize(width, height);
+	CA_LOG("TestImGuiBinding：窗口 {}x{}，中文字体 {}", width, height, fontPath);
+
+	// 读数文件：跨边界只有 Tick 的 int 回值，Button/Checkbox 的返回值只能走文件（项目既有探针方向）。
+	std::string const readingsPath = std::filesystem::absolute(
+		std::filesystem::path("test_output") / ("TestImGuiBinding_readings_" + ctx.backendName + ".txt")).string();
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readingsPath, ignored);
+	}
+	::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_READINGS", readingsPath.c_str());
+	::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_ITEM", "button");
+	CA_LOG("TestImGuiBinding：读数文件 {}", readingsPath);
+
+	struct FrameResult
+	{
+		ImGuiBindingReading reading;
+		ImVec2 itemMin = ImVec2(0.0f, 0.0f);
+		ImVec2 itemMax = ImVec2(0.0f, 0.0f);
+		ImVec2 viewportPos = ImVec2(0.0f, 0.0f);
+	};
+
+	// 引擎 Tick 计数必须连续：测量帧会调两次 Tick（前半画、后半收），其余帧一次。
+	int32_t expectedEngineTick = 1;
+	auto tickOnce = [&]() -> int32_t {
+		int32_t const value = pScriptHost->Tick(0.016);
+		if (value != expectedEngineTick)
+		{
+			fail("E_IMGUI_TICK", "引擎 Tick 回值 " + std::to_string(value) + "，期望 " +
+			                         std::to_string(expectedEngineTick) + "（Tick 计数不连续）");
+		}
+		++expectedEngineTick;
+		return value;
+	};
+
+	// 最近一次测量帧的控件矩形（绝对坐标），只给输入诊断用：`IsMouseHoveringRect` 判断注入点
+	// 是否真的落在量到的控件上。诊断不参与判据。
+	ImVec2 probeRectMin(0.0f, 0.0f);
+	ImVec2 probeRectMax(0.0f, 0.0f);
+	bool probeRectValid = false;
+
+	auto stepFrame = [&](int frameIndex, char const* item, bool moveMouse, ImVec2 mousePos, int buttonEvent,
+	                     bool layoutPhase) -> FrameResult {
+		::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_ITEM", item);
+		::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_PHASE", layoutPhase ? "layout" : "full");
+		// 先泵窗口事件、再排 ImGui 输入事件：泵事件可能触发光标/焦点回调覆盖 io.MousePos，
+		// 放在后面会把注入坐标冲掉（首帧的 cursor-enter 就会）。
+		ctx.pWindowSystem->UpdateSystem();
+		ImGuiIO& io = ImGui::GetIO();
+		// 测试进程里的窗口可能没有真实前台焦点；ImGui 在"失去焦点"的帧会清掉鼠标状态，
+		// 注入的按下会被清空。每帧先补一个"获得焦点"事件，保证注入的事件算数。
+		io.AddFocusEvent(true);
+		if (moveMouse)
+		{
+			io.AddMousePosEvent(mousePos.x, mousePos.y);
+		}
+		if (buttonEvent >= 0)
+		{
+			io.AddMouseButtonEvent(0, buttonEvent != 0);
+		}
+		ctx.pIMGUIContext->BeginFrameForTest(width, height);
+		// 固定探针窗口尺寸（见下面"固定尺寸"注释）：避免新窗口首帧 Hidden、也避免红态里空内容收缩。
+		ImGui::SetNextWindowSize(ImVec2(300.0f, 120.0f), ImGuiCond_Always);
+		int32_t const engineTick = tickOnce();
+		FrameResult result;
+		// 独立 oracle：测量帧（layout 相）里 C# 探针**故意不 End 窗口**，本帧最后画的 item 就是被测
+		// 控件 —— 这里直接读 ImGui 的 GetItemRectMin/Max（不经 IImGui 绑定，也不让 C# 自报坐标）。
+		// 非测量帧里窗口已经 End（ImGui 的 End 会把 g.LastItemData 还原成父级），矩形不用。
+		result.itemMin = ImGui::GetItemRectMin();
+		result.itemMax = ImGui::GetItemRectMax();
+		result.viewportPos = ImGui::GetMainViewport()->Pos;
+		if (!ReadImGuiBindingReading(readingsPath, &result.reading))
+		{
+			fail("E_IMGUI_READINGS", "读不到 C# 探针写的读数文件：" + readingsPath);
+		}
+		if (layoutPhase)
+		{
+			CA_LOG("TestImGuiBinding 帧 {}（item={} phase=layout 引擎 Tick={} 探针 tick={}）：bound={} begin={} "
+			       "button={} checkbox={} value={} rect=({:.1f},{:.1f})-({:.1f},{:.1f})",
+			       frameIndex, item, engineTick, result.reading.tick, result.reading.bound,
+			       result.reading.begin, result.reading.button, result.reading.checkbox,
+			       result.reading.checkboxValue, result.itemMin.x, result.itemMin.y, result.itemMax.x,
+			       result.itemMax.y);
+		}
+		else
+		{
+			// 非测量帧不打印矩形：End() 会把 g.LastItemData 还原成父级，读到的是标题条残值，不是控件矩形。
+			CA_LOG("TestImGuiBinding 帧 {}（item={} phase=full 引擎 Tick={} 探针 tick={}）：bound={} begin={} "
+			       "button={} checkbox={} value={}（非测量帧不读控件矩形）",
+			       frameIndex, item, engineTick, result.reading.tick, result.reading.bound,
+			       result.reading.begin, result.reading.button, result.reading.checkbox,
+			       result.reading.checkboxValue);
+		}
+		if (result.reading.tick != engineTick)
+		{
+			fail("E_IMGUI_TICK", "帧 " + std::to_string(frameIndex) + " 的探针 tick=" +
+			                         std::to_string(result.reading.tick) + "，与引擎 Tick=" +
+			                         std::to_string(engineTick) + " 不一致");
+		}
+		// 输入诊断（不参与判据）：注入点是否落在最近测量到的控件矩形里、以及这一帧 ImGui 的
+		// 命中/激活状态。A'' 的 Button 点击没生效时靠这几项区分"坐标没打中"与"按下了但没激活"。
+		CA_LOG("  输入读数：mouse=({:.1f},{:.1f}) down={} clicked={} released={} anyHovered={} anyActive={} "
+		       "命中probeRect={}",
+		       io.MousePos.x, io.MousePos.y, io.MouseDown[0] ? 1 : 0, io.MouseClicked[0] ? 1 : 0,
+		       io.MouseReleased[0] ? 1 : 0, ImGui::IsAnyItemHovered() ? 1 : 0,
+		       ImGui::IsAnyItemActive() ? 1 : 0,
+		       (probeRectValid && ImGui::IsMouseHoveringRect(probeRectMin, probeRectMax, false)) ? 1 : 0);
+		if (layoutPhase)
+		{
+			// 分相的后半：C# 探针只调 IImGui.End 收窗，把这一帧补平（矩形已经在上面读到）。
+			::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_PHASE", "end");
+			tickOnce();
+		}
+		ctx.pIMGUIContext->EndFrameForTest();
+
+		// 渲染读数（只走公开 API）：headless 日志默认全缓冲，每行显式 flush，失败时最后一行才是真实现场。
+		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+		ImDrawData* viewportDrawData = mainViewport->DrawData;
+		int const drawVtx = viewportDrawData != nullptr ? viewportDrawData->TotalVtxCount : -1;
+		int const drawIdx = viewportDrawData != nullptr ? viewportDrawData->TotalIdxCount : -1;
+		int const drawCmdLists = viewportDrawData != nullptr ? viewportDrawData->CmdListsCount : -1;
+		CA_LOG("TestImGuiBinding 帧 {} Render 后：display=({:.0f},{:.0f}) 主视口 pos=({:.0f},{:.0f}) "
+		       "size=({:.0f},{:.0f}) flags=0x{:X} vtx={} idx={} cmdLists={} metricsWindows={}",
+		       frameIndex, io.DisplaySize.x, io.DisplaySize.y, mainViewport->Pos.x, mainViewport->Pos.y,
+		       mainViewport->Size.x, mainViewport->Size.y, static_cast<unsigned>(mainViewport->Flags),
+		       drawVtx, drawIdx, drawCmdLists, ImGui::GetIO().MetricsRenderWindows);
+		std::fflush(stdout);
+
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> frameGraph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(frameGraph.get());
+		ctx.pIMGUIContext->Draw(frameGraph.get());
+		std::size_t const stageCount = frameGraph->GetGraphStages().size();
+		std::size_t const surfaceCount = ctx.pIMGUIContext->GetWindowHandles().size();
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			frameGraph->Present(ImageHandle(surface));
+		}
+		// presents 在 Present 之后取：它要反映本帧真正提交的呈现项（Present 之前恒为 0，会误导）。
+		std::size_t const presentCount = frameGraph->GetFinalizePass().m_PresentBackBuffers.size();
+		CA_LOG("TestImGuiBinding 帧 {} 图：stages={} renderPasses={} presents={} surfaces={}（drawVtx={}）",
+		       frameIndex, stageCount, frameGraph->GetRenderPasses().size(), presentCount, surfaceCount, drawVtx);
+		std::fflush(stdout);
+		if (stageCount == 0 && presentCount == 0)
+		{
+			if (result.reading.bound != 1)
+			{
+				// 探针还没绑定（1.2 红态）时本帧必然空图：不喂空图（后端会死循环），
+				// 直接返回让调用方按 E_IMGUI_BIND 判红 —— 失败原因归到"取不到表"，不是"空帧"。
+				CA_LOG("TestImGuiBinding 帧 {}：探针 bound=0，本帧空图不执行 ExecuteGraph", frameIndex);
+				std::fflush(stdout);
+				return result;
+			}
+			// 绑定正常却出现空图 = 真异常，必须判红（后端 BuildDependencyFreeBatches 对空 passDeps
+			// 会 `passDeps.size() - 1` 下溢成无限循环 —— 本批调试期实测，判据要停在测试侧）。
+			fail("E_IMGUI_EMPTY_FRAME",
+			     "本帧没有任何 ImGui 内容可渲染（stages=0、presents=0、surfaces=" +
+			         std::to_string(surfaceCount) + "、viewportDrawData=" +
+			         std::to_string(viewportDrawData != nullptr ? 1 : 0) + "、drawVtx=" +
+			         std::to_string(drawVtx) + "、主视口 flags=0x" +
+			         std::to_string(static_cast<unsigned>(mainViewport->Flags)) + "）");
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), frameGraph);
+		return result;
+	};
+
+	// C# 探针的窗口用**固定尺寸**（`SetNextWindowSize` 作用于紧接着的那次 Begin = 探针的 Begin），
+	// 它解决两件事：
+	//   ① 新窗口"没有显式尺寸就 Hidden 一帧"的分支因此不触发（imgui.cpp 7646 "Hide new windows for
+	//      one frame until they calculate their size"），首帧就有绘制数据；
+	//   ② 红态里控件不画（Button 不转发）时窗口不会因空内容收缩，点击帧的 Begin 仍返回 true，
+	//      读数才能归因到"转发被去掉"而不是"窗口收没了"。
+	// 控件位置不受影响（内容原点仍是窗口左上 + 标题栏 + padding），写死期望保持 (68,87) 起。
+
+	// 交互模式（不带 --headless）：只画"两项都有"的稳定画面并保持窗口可见，供 2.2 截图；
+	// 关窗即退出。判据全部在 --headless 的确定性帧序里。
+	if (ctx.headlessFrames == 0)
+	{
+		::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_ITEM", "both");
+		::SetEnvironmentVariableA("CASCADED_IMGUI_BINDING_PHASE", "full");
+		CA_LOG("TestImGuiBinding：交互模式（未带 --headless）—— 保持窗口可见供截图，关窗即退出");
+		while (!window->WindowShouldClose())
+		{
+			ctx.pWindowSystem->UpdateSystem();
+			ImGui::GetIO().AddFocusEvent(true);
+			ctx.pIMGUIContext->BeginFrameForTest(width, height);
+			ImGui::SetNextWindowSize(ImVec2(300.0f, 120.0f), ImGuiCond_Always);
+			pScriptHost->Tick(0.016);
+			ctx.pIMGUIContext->EndFrameForTest();
+			auto scheduler = ctx.pThreadManager->NewScheduler();
+			castl::shared_ptr<GPUGraph> frameGraph = castl::make_shared<GPUGraph>();
+			ctx.pIMGUIContext->PrepareDrawData(frameGraph.get());
+			ctx.pIMGUIContext->Draw(frameGraph.get());
+			for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+			{
+				frameGraph->Present(ImageHandle(surface));
+			}
+			// 空图保护：后端 BuildDependencyFreeBatches 对空 passDeps 会无限循环，交互模式不能喂空图。
+			if (frameGraph->GetGraphStages().empty() && frameGraph->GetFinalizePass().m_PresentBackBuffers.empty())
+			{
+				CA_LOG("TestImGuiBinding：交互模式本帧没有可渲染内容（C# 探针未绑定？），跳过 ExecuteGraph");
+				std::fflush(stdout);
+				std::this_thread::sleep_for(std::chrono::milliseconds(16));
+				continue;
+			}
+			ctx.pGPUBackend->ExecuteGraph(scheduler.get(), frameGraph);
+		}
+		ctx.pGPUBackend->WaitIdle();
+		return;
+	}
+
+	if (ctx.headlessFrames < 8)
+	{
+		fail("E_IMGUI_FRAMES", "--headless 至少 8 帧（按钮四帧 + 复选框四帧），实际 " +
+		                          std::to_string(ctx.headlessFrames) + " 帧");
+	}
+
+	// 帧序：0 无点击取矩形（测量帧）/ 1 按下 / 2 释放（点击）/ 3 无点击；4-7 复选框同构。
+	FrameResult const frame0 = stepFrame(0, "button", false, ImVec2(0.0f, 0.0f), -1, true);
+	// 先判绑定/开窗，再判矩形：绑定失败（1.2 红态）时矩形是上一帧的残值，先报 bind 才能一眼看出
+	// 是"取不到 IImGui 表"而不是"oracle 取错了 item"。
+	if (frame0.reading.bound != 1)
+	{
+		fail("E_IMGUI_BIND", "C# 探针经 get_interface_api 取不到 IImGui（bound=0，error=" +
+		                         frame0.reading.error + "）");
+	}
+	if (frame0.reading.begin != 1)
+	{
+		fail("E_IMGUI_BEGIN", "IImGui.Begin 返回 false（窗口没展开，标签「绑定测试窗」写死值不符？）");
+	}
+	auto centerOf = [](FrameResult const& frame) {
+		return ImVec2((frame.itemMin.x + frame.itemMax.x) * 0.5f, (frame.itemMin.y + frame.itemMax.y) * 0.5f);
+	};
+	if (!(frame0.itemMax.x > frame0.itemMin.x && frame0.itemMax.y > frame0.itemMin.y))
+	{
+		fail("E_IMGUI_ORACLE", "首帧的独立 oracle 矩形无效（Button 没有被画出来？）：(" +
+		                           std::to_string(frame0.itemMin.x) + "," + std::to_string(frame0.itemMin.y) +
+		                           ")-(" + std::to_string(frame0.itemMax.x) + "," +
+		                           std::to_string(frame0.itemMax.y) + ")");
+	}
+	ImVec2 const buttonCenter = centerOf(frame0);
+	probeRectMin = frame0.itemMin;
+	probeRectMax = frame0.itemMax;
+	probeRectValid = true;
+	// 稳定帧（imgui-editor-framework 2.1）：A'' 实测在"窗口创建后的下一帧"注入按下时，Button 没进入
+	// active（Begin=1、矩形正确、Checkbox 后点正常）—— 首帧的 Appearing/焦点/布局状态还没落定。
+	// 测量帧之后先跑一帧**无输入**，让按下发生在窗口的第 3 帧（A' 里就是这个节奏且点击成功）。
+	stepFrame(90, "button", false, ImVec2(0.0f, 0.0f), -1, false);
+	FrameResult const frame1 = stepFrame(1, "button", true, buttonCenter, 1, false);
+	FrameResult const frame2 = stepFrame(2, "button", true, buttonCenter, 0, false);
+	FrameResult const frame3 = stepFrame(3, "button", true, buttonCenter, -1, false);
+
+	FrameResult const frame4 = stepFrame(4, "checkbox", true, ImVec2(5.0f, 5.0f), -1, true);
+	ImVec2 const checkboxCenter = centerOf(frame4);
+	if (!(frame4.itemMax.x > frame4.itemMin.x && frame4.itemMax.y > frame4.itemMin.y))
+	{
+		fail("E_IMGUI_ORACLE", "复选框测量帧的独立 oracle 矩形无效（Checkbox 没有被画出来？）");
+	}
+	probeRectMin = frame4.itemMin;
+	probeRectMax = frame4.itemMax;
+	probeRectValid = true;
+	FrameResult const frame5 = stepFrame(5, "checkbox", true, checkboxCenter, 1, false);
+	FrameResult const frame6 = stepFrame(6, "checkbox", true, checkboxCenter, 0, false);
+	FrameResult const frame7 = stepFrame(7, "checkbox", true, checkboxCenter, -1, false);
+
+	for (int extra = 8; extra < ctx.headlessFrames; ++extra)
+	{
+		stepFrame(extra, "both", false, ImVec2(0.0f, 0.0f), -1, false);
+	}
+
+	std::array<FrameResult const*, 8> const frames{ &frame0, &frame1, &frame2, &frame3,
+	                                                &frame4, &frame5, &frame6, &frame7 };
+	for (std::size_t index = 0; index < frames.size(); ++index)
+	{
+		FrameResult const* frame = frames[index];
+		if (frame->reading.bound != 1)
+		{
+			fail("E_IMGUI_BIND", "C# 探针经 get_interface_api 取不到 IImGui（bound=0，error=" +
+			                         frame->reading.error + "）");
+		}
+		// Begin 只在测量帧（0/4）判：它保证 rect 来自一个真正展开的窗口；交互帧的成败由
+		// Button/Checkbox 读数直接判，红态里不转发控件导致窗口收缩时，先报控件专属错误更能定位。
+		if ((index == 0u || index == 4u) && frame->reading.begin != 1)
+		{
+			fail("E_IMGUI_BEGIN", "IImGui.Begin 返回 false（窗口没展开，标签「绑定测试窗」写死值不符？）");
+		}
+	}
+
+	// ---- 按钮：无点击 false → 按下 → 释放 true → 之后回 false ----
+	if (frame0.reading.button != 0)
+	{
+		fail("E_IMGUI_BUTTON_NONE", "无点击帧 Button 返回 true（没有输入却报点击）");
+	}
+	if (frame1.reading.button != 0)
+	{
+		fail("E_IMGUI_BUTTON_NONE", "按下帧 Button 返回 true（ImGui 的点击发生在释放帧）");
+	}
+	if (frame2.reading.button != 1)
+	{
+		fail("E_IMGUI_BUTTON", "矩形中心按下+释放之后 Button 仍返回 false（ImGuiBinding::Button 没有转发？）");
+	}
+	if (frame3.reading.button != 0)
+	{
+		fail("E_IMGUI_BUTTON_NONE", "点击之后的无点击帧 Button 仍返回 true（点击状态没有回落）");
+	}
+
+	// ---- 复选框：无点击 0 → 按下 0 → 释放 1（翻转）→ 之后保持 1 ----
+	if (frame4.reading.checkboxValue != 0)
+	{
+		fail("E_IMGUI_CHECKBOX", "无点击帧 Checkbox 初值不是 false");
+	}
+	if (frame5.reading.checkboxValue != 0)
+	{
+		fail("E_IMGUI_CHECKBOX", "按下帧 Checkbox 已经翻转（ImGui 的翻转发生在释放帧）");
+	}
+	if (frame6.reading.checkboxValue != 1 || frame6.reading.checkbox != 1)
+	{
+		fail("E_IMGUI_CHECKBOX", "矩形中心按下+释放之后 Checkbox 没有翻转（ImGuiBinding::Checkbox 没有转发？）");
+	}
+	if (frame7.reading.checkboxValue != 1 || frame7.reading.checkbox != 1)
+	{
+		fail("E_IMGUI_CHECKBOX", "点击之后 Checkbox 的值没有保持（又翻回去了？）");
+	}
+
+	// ---- 独立 oracle 位置：与写死期望差 ≤2px（spec「位置 MUST 写死期望±2px」）----
+	// 期望值由**首次运行的独立 oracle 读数**确定（相对主视口左上 = 窗口客户区左上，避开 OS 窗口
+	// 摆放位置的影响）；不是从绑定或 C# 自报里拿的。读数与截图证据见 evidence/2.1-*、2.2-*。
+	// 实测（imgui-editor-framework 2.1 字体门控生效后的运行，窗口 720x480、默认字体 + 中文字体合并）：
+	//   按钮 (68,87)-(115,106)、复选框 (68,87)-(130,106)。中文真字形比 '?' 宽：按钮右沿 97→115，
+	//   复选框右沿 112→130；左沿与上下沿不变（控件仍从内容原点 (68,87) 开始）。
+	constexpr float kExpectedButtonMinX = 68.0f;
+	constexpr float kExpectedButtonMinY = 87.0f;
+	constexpr float kExpectedButtonMaxX = 115.0f;
+	constexpr float kExpectedButtonMaxY = 106.0f;
+	constexpr float kExpectedCheckboxMinX = 68.0f;
+	constexpr float kExpectedCheckboxMinY = 87.0f;
+	constexpr float kExpectedCheckboxMaxX = 130.0f;
+	constexpr float kExpectedCheckboxMaxY = 106.0f;
+
+	ImVec2 const viewportPos = frame0.viewportPos;
+	auto relative = [viewportPos](ImVec2 point) {
+		return ImVec2(point.x - viewportPos.x, point.y - viewportPos.y);
+	};
+	ImVec2 const buttonMin = relative(frame0.itemMin);
+	ImVec2 const buttonMax = relative(frame0.itemMax);
+	ImVec2 const checkboxMin = relative(frame4.itemMin);
+	ImVec2 const checkboxMax = relative(frame4.itemMax);
+	CA_LOG("TestImGuiBinding 独立 oracle（相对主视口）：按钮 ({:.1f},{:.1f})-({:.1f},{:.1f})、"
+	       "复选框 ({:.1f},{:.1f})-({:.1f},{:.1f})；绝对坐标按钮 ({:.1f},{:.1f})-({:.1f},{:.1f})",
+	       buttonMin.x, buttonMin.y, buttonMax.x, buttonMax.y, checkboxMin.x, checkboxMin.y, checkboxMax.x,
+	       checkboxMax.y, frame0.itemMin.x, frame0.itemMin.y, frame0.itemMax.x, frame0.itemMax.y);
+	auto outsideTolerance = [](float actual, float expected) {
+		const float difference = actual - expected;
+		return difference > 2.0f || difference < -2.0f;
+	};
+	auto insideWindow = [width, height](ImVec2 min, ImVec2 max) {
+		return min.x >= 0.0f && min.y >= 0.0f && max.x <= static_cast<float>(width) &&
+		       max.y <= static_cast<float>(height);
+	};
+	if (!insideWindow(buttonMin, buttonMax) || !insideWindow(checkboxMin, checkboxMax))
+	{
+		fail("E_IMGUI_ORACLE_BOUNDS", "控件矩形不在窗口客户区内（按钮/复选框的 oracle 取错了 item？）");
+	}
+	if (outsideTolerance(buttonMin.x, kExpectedButtonMinX) ||
+	    outsideTolerance(buttonMin.y, kExpectedButtonMinY) ||
+	    outsideTolerance(buttonMax.x, kExpectedButtonMaxX) ||
+	    outsideTolerance(buttonMax.y, kExpectedButtonMaxY))
+	{
+		fail("E_IMGUI_ORACLE_POS", "Button 矩形与写死期望差超过 2px：实际 (" +
+		                               std::to_string(buttonMin.x) + "," + std::to_string(buttonMin.y) +
+		                               ")-(" + std::to_string(buttonMax.x) + "," +
+		                               std::to_string(buttonMax.y) + ")");
+	}
+	if (outsideTolerance(checkboxMin.x, kExpectedCheckboxMinX) ||
+	    outsideTolerance(checkboxMin.y, kExpectedCheckboxMinY) ||
+	    outsideTolerance(checkboxMax.x, kExpectedCheckboxMaxX) ||
+	    outsideTolerance(checkboxMax.y, kExpectedCheckboxMaxY))
+	{
+		fail("E_IMGUI_ORACLE_POS", "Checkbox 矩形与写死期望差超过 2px：实际 (" +
+		                               std::to_string(checkboxMin.x) + "," +
+		                               std::to_string(checkboxMin.y) + ")-(" +
+		                               std::to_string(checkboxMax.x) + "," +
+		                               std::to_string(checkboxMax.y) + ")");
+	}
+
+	ctx.pGPUBackend->WaitIdle();
+	CA_LOG("TestImGuiBinding 通过：Button 无点击=false / 按下+释放=true / 回 false；Checkbox 注入后翻转并保持；"
+	       "独立 oracle 位置与写死期望吻合（±2px）；窗口标题「绑定测试窗」、按钮「点击我」");
+}
+
 // ---- TestIOErrorChannel（io-error-channel 任务 1.2 / 1.3 / 1.4 / 1.5 / 5.1）----
 // 批式读写的失败通道，以及资源加载失败的透出。每条判据各自打印一行读数、各自记判定，最后统一判红绿 ——
 // 这样改动前的一次运行里 1.2 / 1.3 / 1.4① / 1.4② / 1.5 / 5.1 的**真实读数逐条可辨**，不会被前一条
@@ -13123,6 +13665,10 @@ int main(int argc, char* argv[])
 		// 脚本导入器注册 GameScripts.dll + 空内容根空态）。**独立进程跑**（编辑器服务一次性状态机 +
 		// 换资源根 / 工程根），进了清单但不进全量顺序跑，只按 `--test TestUnifiedContentModel` 跑。
 		std::cout << "  TestUnifiedContentModel\n";
+		// imgui-editor-framework 2.1：第 28 项（IImGui 5 方法正向绑定 + ImGuiBinding 转发 + 输入注入 +
+		// 读数文件 + 独立 oracle）。**独立进程跑**（IMGUIContext 上下文只初始化一次），进了清单但
+		// **不进下面的全量顺序跑**，只按 `--test TestImGuiBinding --headless 8` 或交互模式（2.2 截图）跑。
+		std::cout << "  TestImGuiBinding\n";
 		return 0;
 	}
 
@@ -13410,6 +13956,9 @@ int main(int argc, char* argv[])
 			runTestWithDiagnostics("TestReadback", TestReadback);
 		else if (strcmp(testName.c_str(), "TestIMGUI") == 0)
 			runTestWithDiagnostics("TestIMGUI", TestIMGUI);
+		else if (strcmp(testName.c_str(), "TestImGuiBinding") == 0)
+			// imgui-editor-framework 2.1：独立进程用例，只走这条单跑分发，不排进下面的全量顺序跑。
+			runTestWithDiagnostics("TestImGuiBinding", TestImGuiBinding);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

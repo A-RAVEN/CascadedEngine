@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-002",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md；openspec/changes/imgui-editor-framework/tasks.md",
+  "anchor": "design.md:46「C# 经登记表取 `IImGui`（宿主门面路径，照 IResourceRegistry）；`ImGuiBinding` 注册进模块管理器」；tasks.md:7「注册进模块管理器供 C# 经登记表取（照 IResourceRegistry 宿主门面路径）」",
+  "claim": "「ImGuiBinding 注册进模块管理器」不足以让 C# 取到 IImGui，声称的「照 IResourceRegistry 宿主门面路径」不成立。C# 的 `GetInterfaceApi` 最终走生成登记表 `BindingRegistry.Bindings.cpp` 的 `CSharpHostBindingLookupInstance` → `CSharpHost::HostLookupInstance`（CSharpHost.cpp:406-409）→ `GetInterfaceInstance`（:482-509），读的是 CSharpHost 内部的 `InterfaceInstances()` 表；只有 `IScriptHost::SetInterfaceInstance`（:466-480）能写这张表，`IResourceRegistry` 正是这样登记的（:547-548）。模块管理器（CACore 的 `GetInstance<T>()`，IMGUIContext.cpp:464 取 `IWindowSystem` 用的那个）是另一张纯 C++ 表，C# 根本看不到。且 `IMGUIContext/CMakeLists.txt` 未链接 `ScriptHost_Interface`，要照 IResourceRegistry 路径必须新增该依赖并调用 `SetInterfaceInstance`，工件没有写这一步。按字面实现，C# 取 IImGui 会拿到 0 字节函数表。",
+  "evidence": "证据-溯源-002.md：Host.cs:1247-1270 的取表调用；BindingRegistry.Bindings.cpp:153 调 CSharpHostBindingLookupInstance；CSharpHost.cpp:1149-1152 / 406-409 / 466-480 / 482-509 / 547-548；IMGUIContext.cpp:464 的模块管理器用法；IMGUIContext/CMakeLists.txt 的链接清单（无 ScriptHost_Interface）。"
+}

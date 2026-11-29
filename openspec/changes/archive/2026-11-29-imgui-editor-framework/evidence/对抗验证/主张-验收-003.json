@@ -1,0 +1,9 @@
+{
+  "id": "验收-003",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "2.1 的「OnFrame 时机读数」与 3.1 的「Begin/End 计数=2、控件不串窗」都没有可产生该读数的接入点，红态不可观察。IImGui 首批 16 方法里没有任何帧相位、帧序号、Begin/End 计数或「当前窗口身份」读数，IImGuiUI 只有 void OnFrame()；工件没写读数从哪来、长什么样、期望值是多少。时机若由 UpdateIMGUI 调用点前后自己打点，打点随被测调用点一起移动，是自证；固定打在 NewFrame/Render 两侧的相位探针是可行做法，但工件没有定义这个读数，也没给 C# 读取入口。3.1 的「计数=2」只约束总数（两窗口可以 2/0，全记在 A 上），「控件不串窗」没有任何逐控件的窗口归属读数。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 2.1「OnFrame 时机读数落 NewFrame 后 Render 前（红态：调用点挪到 Render 后则时机断言红）」｜tasks.md 3.1「两窗口 Begin/End 计数=2、控件不串窗」｜specs/editor-imgui-framework/spec.md 场景「帧回调时机正确」与「作用域由框架包」｜design.md D2 16 方法全列、D3「`void OnFrame()`」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-003.md",
+  "建议": "2.1：加测试专用相位读数（如 IImGui 的 GetFramePhase，或 C++ 侧只读探针 g_inFrame），OnFrame 里记录 phase=inFrame 并写读数文件；期望 phase=inFrame、onFrameCalls=1；红态改成把调用点移到 Render 后仍能读出一个明确的 phase=outOfFrame 值判红，不许拿进程崩溃当红。3.1：每窗口独立计数并记录标题或窗口号；补测试专用 GetWindowPos/GetWindowSize/GetItemRectMin/GetItemRectMax，断言每个控件矩形落在各自窗口矩形内；红态改成删掉 A 窗口的 Begin 后 A 的计数 0、A 的控件矩形不在 A 窗口内。"
+}

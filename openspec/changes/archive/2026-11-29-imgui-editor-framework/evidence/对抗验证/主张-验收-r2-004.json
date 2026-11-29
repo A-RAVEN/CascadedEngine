@@ -1,0 +1,9 @@
+{
+  "id": "验收-r2-004",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "第一轮 验收-004 未闭合，且修订新增的 1.3/1.4/4.3 同型：4.2/3.2 说「写死窗口标题/控件标签/个数/水平位置关系」「位置等于写死期望」，但工件没有任何具体标题、标签、个数或像素/容差数字，spec 只写 x 递增、y 相同；现有 demo 已有 View/DockSpace Demo 与 TimerSystem 的两个 SameLine Button，改动前的截图就能满足字面判据（2.1 门控关还保留旧 demo，4.2 没说截图必须在门控开时拍）。1.3 的 IMGUITextureViewContext 没有源纹理字段，Draw 路径无条件把 m_RenderTarget 换成新分配的 ExtraViewport 并采样它，有效句柄走桥接只会得到新空白图——即红态说的「错图」，绿态与红态同值；裸传句柄是 UB，测试 runner 只 catch C++ 异常，接不住访问违例。1.4 的截断标志没有返回通道（InputText 只回 string，imgui.h 无 Truncat），去掉标志与保留标志的返回串长度都是 maxLength，红态「静默丢字」不可区分。4.3 的 git diff 对未跟踪文件恒空：git status 显示整个 change 目录未跟踪，git diff -- tasks.md 为空；新 IImGui 头/绑定/C# 框架在 apply 时同样是未跟踪文件，改了也不会出现在 git diff 里，模拟签名变化也没定义。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 4.2「写死的窗口标题/控件标签/个数/水平位置关系」、3.2「位置等于写死期望」、1.3「有效句柄渲染出纹理（读数/像素）……红态：裸传句柄被当地址读（崩溃/错图）」、1.4「超限返回长度=maxLength 且截断标志真」、4.3「git diff 只落 ImGuiBinding；IImGui 头/绑定产物/C# 框架零改动」｜specs/editor-imgui-framework/spec.md:33「像素/读数可核……崩溃或错图」、:94「x 坐标 MUST 递增、y 相同」、:112「git diff MUST 只落 ImGuiBinding……MUST 零改动」｜design.md D4「读数记截断标志」、D6「期望写死」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-r2-004.md",
+  "建议": "4.2/3.2：把窗口标题原文、两个 Button 标签、窗口数/控件数、两个 Button 的期望 X/Y（含容差，如 Y 差≤1 像素、第二个 X≥第一个 X+第一个宽度）写进 tasks；规定截图必须在门控开、C++ demo 不画的构建上拍；红态：把其中一个 Button 改成竖排/改错标题，判据必须红。1.3：桥接必须把源纹理句柄带进 context（或让 Draw 路径在 m_RenderTarget 已有效时直接采样它），并写死源纹理像素与读回路径；红态改成「不桥接/传错句柄时读回像素与写死值不同」，不要用访问违例当红。1.4：给截断标志一个明确出口（如测试专用 GetLastInputTextTruncated 或读数文件字段），红态是「去掉标志则该字段缺失/为假，而返回串长度仍=maxLength」；同时写清超限输入如何注入。4.3：改判据为「模拟前后逐文件哈希对比」，只允许 ImGuiBinding 实现文件的哈希变化；模拟签名变化的文件与步骤写死，并给红态（把改动漏进 IImGui 头，哈希对比必须红）。注：1.3/1.4 的机制事实另见 主张-溯源-r2-002/003 与 主张-一致-r2-001，本面只补红态/读数角度，复核时可合并。"
+}

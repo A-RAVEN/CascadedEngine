@@ -1,0 +1,9 @@
+{
+  "id": "验收-r2-001",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "第一轮 验收-001 未闭合：修订把「没有输入注入入口」改成「测试 harness 调 io.Add*Event」，只给了 ImGui 的 API 名；Test 里对 AddMouseButtonEvent/AddKeyEvent/AddInputCharacter 的调用数为 0，TestIMGUI 现有函数体没有任何 throw/断言，工件全文没有 READINGS/CASCADED/探针文件/读数文件字样，证据路径仍是 evidence/1.2-*.txt、2.2-*.txt 通配。Button 的「位置」没有坐标，ImGui 默认 Button 要求按下+释放跨两帧，工件没写帧序；C# 返回值也没有出口（16 个 IImGui 方法无读数，IImGuiUI 只有 void OnFrame）。因此「Button 位置注入点击返回 true」「Checkbox/SliderFloat 返回值随输入变」仍无法由第三方按工件复现，红态「无注入返回 false」也没有可读的返回值。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 1.2「harness 注入输入调 Checkbox/SliderFloat 返回值随输入变」、2.2「输入注入测试入口（io.AddMouseButtonEvent/AddKeyEvent/AddInputCharacter）……Button 位置注入点击返回 true（红态：无注入返回 false）」｜design.md D6「测试 harness 经测试专用入口调 io.AddMouseButtonEvent/AddKeyEvent/AddInputCharacter」｜specs/editor-imgui-framework/spec.md 场景「出参形状适配真转发」「按钮点击交互」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-r2-001.md",
+  "建议": "① 点名一个测试函数（如 TestIMGUIFramework）与一个 C# 探针文件（如 ImGuiProbe.cs），写死读数出口（照现有 CASCADED_CSHARP_RESOURCE_READINGS 模式给环境变量与文件路径）；② 写死 demo 窗口初始位置/尺寸与两个 Button 的坐标，或给测试专用 GetItemRectMin/Max；③ 写死帧序：第 N 帧注入按下、第 N+1 帧注入释放，再断言返回 true；④ 写死两点期望（Checkbox 先 false 再 true、Slider 从 0 到 0.5）；⑤ 红态改成「同一坐标同一帧序下删掉转发，读数仍为 false/0」，并规定读数缺失也算红。"
+}

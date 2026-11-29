@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-r2-001",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/proposal.md；design.md；tasks.md；specs/editor-imgui-framework/spec.md",
+  "anchor": "proposal.md:14「IMGUIContext 需链 ScriptHost_Interface」；design.md:26「IMGUIContext 链 ScriptHost_Interface」；tasks.md:7「IMGUIContext 链 ScriptHost_Interface」；spec.md:19「IMGUIContext MUST 链 ScriptHost_Interface」",
+  "claim": "修订后全文沿用的 CMake 目标名 `ScriptHost_Interface` 不存在，真名是 `ScriptHost`。`Interface/ScriptHost/CMakeLists.txt:1` 是 `set(PROJECT_NAME ScriptHost)`、`:6` 是 `add_library(ScriptHost INTERFACE ...)`、`:7` 才带出 `target_include_directories(ScriptHost INTERFACE header)`；全仓源码/CMake（除 out 与工件自身）对 `ScriptHost_Interface` 零命中，两套已生成的 `build.ninja` 也只有 `build Interface\\ScriptHost\\ScriptHost:`。`target_link_libraries(IMGUIContext PRIVATE ScriptHost_Interface)` 拿不到 ScriptHost 的 INTERFACE include 目录（`IScriptHost.h` 不可见；目前只有 CSharpHost/GPUBackendTester 显式链 `ScriptHost` 或手写该 include 目录），按字面实现编译不过。spec 里这是一条 MUST，四项工件都要改。",
+  "evidence": "证据-溯源-r2-001.md：Interface/ScriptHost/CMakeLists.txt 三行原文；全仓 `ScriptHost_Interface` 命中清单（10 处全在工件/首轮证据）；CSharpHost/GPUBackendTester 链 `ScriptHost` 的原文；两套 build.ninja 的计数（ScriptHost_Interface=0、ScriptHost 目标=1）；CMake 中 `ScriptHost` 是唯一提供该头目录的目标。"
+}

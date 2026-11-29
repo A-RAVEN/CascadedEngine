@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-r2-004",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md；tasks.md；specs/editor-imgui-framework/spec.md",
+  "anchor": "design.md:38「C++ 在 NewFrame 后、OnFrame 调用前后、Render 前独立固定标记写读数……C# 探针读相位序列断言」；spec.md:56「时机 MUST 由 C++ 侧独立固定相位标记……写读数证明」；spec.md:58-61 Scenario「C# 探针读固定打点读数」；tasks.md:12；design.md:34「明确『略去 ShowExampleAppDockSpace/DrawView/DrawTimerSystemEditor，门控关即恢复』」；spec.md:56/63-66 与 tasks.md:12 的空态口径",
+  "claim": "两处「可核性」声称没有可核载体。① 相位读数：IImGui 首批 16 方法（design.md:28）与 C# 框架都没有「读取相位读数」的方法；现有探针通道方向相反——C# 侧读数要么 `File.AppendAllText` 写文件（ResourceAssetProbe.cs:60-69），要么打印 `[托管 读数]` 到日志（SceneProbe.cs:145-148，现有 `phase=` 就是 C# 自报），C++ 从日志读（Main.cpp:1938）。C++ 侧打点要回到 C#，必须新增绑定方法（不在首批 16 内）或新增文件/日志约定，工件两样都没写，按现有形状「C# 探针读相位序列」无法执行。② 空态标记：design.md:34 写明要讲清略去哪三块、门控关即恢复，但 spec.md:56/63-66 与 tasks.md:12 的判据只有「不崩 + 有明确空态日志」；日志只写「未注册回调」也能过，§9 三件套里的「说清略去什么、可恢复」没有验收会因缺失而变红。两处都需要补载体/判据，而不是再加一句要求。",
+  "evidence": "证据-溯源-r2-004.md：design.md:28 的 16 方法清单（无读数方法）；ResourceAssetProbe.cs:59-69 的 C# 写读数方向；Main.cpp:1924-1941 的 C++ 读日志；spec.md:56/63-66 与 tasks.md:12 的空态原文；design.md:34 的「略去三块 + 门控关恢复」原文。"
+}

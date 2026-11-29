@@ -1,0 +1,9 @@
+{
+  "id": "验收-001",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "1.2 与 3.2 的交互读数既不可执行也红不了：design D2 把 IImGui 首批 16 方法全列，里面没有任何鼠标或键盘事件入口，C# 只能经这 16 个方法作画，无法让 Button 处于按下、Checkbox 被点、Slider 被拖；现有唯一的鼠标按键注入是窗口回调 ImGui_ImplGlfw_MouseButtonCallback 里的 io.AddMouseButtonEvent，测试代码零调用，也没有任何测试包含 imgui.h。没有交互事件时「调用 MUST 真的改变 ImGui 状态」不成立，正确转发的返回值就等于入参；「去掉转发」若按最自然的空实现返回入参，读数与真实现逐字相同，红态构造不出来——红不红只取决于桩体写成什么，不取决于转发是否缺失。1.2 也没有点名 C# 探针文件、测试名或读数落盘文件。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 1.2「红态：去掉某方法转发则该返回值不随输入变」｜tasks.md 3.2「控件交互返回正确值（Button 点击 true/Toggle 翻转/Slider 新值）」｜specs/editor-imgui-framework/spec.md 场景「出参形状适配可调用」「MUST 返回新值（bool/float），而非出参指针」｜design.md D2「首批约 16 方法」全列",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-001.md",
+  "建议": "① 写死可复现的注入路径：给 IImGui 增测试专用 AddMouseButtonEvent/AddMousePosEvent，或规定 TestGPUBackendTester 用 FakeWindowSystem 的 TriggerMouseButton/TriggerCursorPos 驱动真实 IMGUIContext，并写死坐标；② 读数改成事件前后两次并写死期望：Checkbox 先 false 再 true、Slider 从 0 到 0.5；③ 红态改成「同一注入下删掉转发，点击后仍返回 false、拖动后仍返回 0」；④ 明确 Checkbox 的 bool 返回是「新值」还是「本帧是否按下」（一个 bool 只能表达一个），并同步 GUI.Toggle；⑤ 点名 C# 探针文件、测试名与读数落盘路径。"
+}

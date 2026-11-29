@@ -8,6 +8,10 @@
 
 # 待办（未解决 / 需后续处理）
 
+## [2026-11-29] VulkanGraphExecutor 空图死循环（passDeps.size()-1 下溢）｜VulkanRenderBackendNew（跨 change）
+
+**状态**：待修（`imgui-editor-framework` 首跑挂起栈实测发现；本批只在测试侧加空图保护 `E_IMGUI_EMPTY_FRAME`，不动后端）。**问题**：`VulkanGraphExecutor::BuildDependencyFreeBatches`（`VulkanGraphExecutor.cpp:1259`）`for (size_t prevPass = 0; prevPass < passDeps.size() - 1; ++prevPass)` 在 `passDeps.size()==0` 时 `size()-1` 下溢成 SIZE_MAX，外层 for 无限空转（CPU 100%、不 wait）。空图（无 stage、无 finalize/present）喂给 `ExecuteGraph` 即触发。**为何**：空图没有进展检测/兜底。**改法**：`passDeps` 为空直接 return；循环加「无进展即报错」兜底。**验收**：喂空图给 ExecuteGraph 不卡死（明确报错或正常返回）；红态=空图死循环复现。**相关**：`VulkanRenderBackendNew/private/VulkanRenderBackendNew/VulkanGraphExecutor.cpp:1259`、`openspec/changes/archive/2026-11-29-imgui-editor-framework/`（首跑挂起栈）。
+
 ## [2026-11-05] check_hash_sources 把 std 别名 remove_cvref_t 当键类型点名（基线即红）｜工具（跨 change）
 
 **状态**：待修（基线 `1301768` 即红；本 change 只留档不改）。**条目**：`remove_cvref_t` 被 `check_hash_sources.py` 当作来源不明的哈希键类型点名（出现在 `Test/CoreTests/GeneratedHashTest.cpp`）；待修方向：扫描器展开 std 别名，或该测试改用显式类型。**相关**：`Tools/CodeGen/check_hash_sources.py`、`Test/CoreTests/GeneratedHashTest.cpp`、`openspec/changes/render-interface-merge/evidence/4.3-全量实测.txt`。

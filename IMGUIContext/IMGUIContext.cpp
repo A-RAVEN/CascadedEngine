@@ -10,6 +10,14 @@
 #include <stb_image_write.h>
 #include <stb_image.h>
 #include <iostream>
+// imgui-editor-framework 1.2：宿主接口（登记 ImGuiBinding 实例）与生成的接口编号常量。
+#include <ScriptHost/IScriptHost.h>
+#include "BindingRegistry.Bindings.h"
+// 中文字体门控用 Win32 `GetEnvironmentVariableA` 读取（见 Initialize 里的注释：`std::getenv` 看不到
+// 同一进程里 `SetEnvironmentVariableA` 写入的值），并校验字体文件是否存在。
+#include <filesystem>
+#include <string>
+#include <windows.h>
 
 namespace imgui_display
 {
@@ -462,6 +470,26 @@ namespace imgui_display
 	{
 		p_RenderBackend = pModuleManager->GetInstance<CRenderBackend>();
 		p_WindowSystem = pModuleManager->GetInstance<IWindowSystem>();
+
+		// imgui-editor-framework 1.2 / design D1：把 IImGui 的实现登记给 CSharpHost —— 与
+		// `IResourceRegistry` 在 CSharpHost.cpp 里 `SetInterfaceInstance(...)` 的登记方式同形。
+		// C# 侧经 `get_interface_api` 按编号取表 + 取实例；缺了这次登记，取表会因"默认实例不存在"
+		// 返回 0（`kBindingPolicies` 缺行时则更早被 ApplyPolicies 判 Unregistered）。
+		// 宿主模块不存在时（CoreTests 之类）不登记、只报一行，构建与其它模块不受影响。
+		if (auto* pScriptHost = pModuleManager->GetInstance<cs_script::IScriptHost>(); pScriptHost != nullptr)
+		{
+			pScriptHost->SetInterfaceInstance(kBindingInterfaceIdimgui_display__IImGui, nullptr, &m_ImGuiBinding);
+			void* registered = pScriptHost->GetInterfaceInstance(kBindingInterfaceIdimgui_display__IImGui, nullptr);
+			CA_LOG("IMGUIContext：IImGui 绑定实例{}（编号 {}；实例地址 {:X}；登记表读数 {:X}）",
+				registered == &m_ImGuiBinding ? "已登记" : "未登记",
+				kBindingInterfaceIdimgui_display__IImGui,
+				reinterpret_cast<uintptr_t>(&m_ImGuiBinding),
+				reinterpret_cast<uintptr_t>(registered));
+		}
+		else
+		{
+			CA_LOG_ERR("IMGUIContext：IScriptHost 取不到；IImGui 绑定实例未登记（C# 侧取表会失败）");
+		}
 	}
 
 	void IMGUIContext::Initialize(castl::string const& editorConfigPath
@@ -484,6 +512,62 @@ namespace imgui_display
 		io.Fonts->AddFontDefault();
 
 		catimer::SetupFonts(editorConfigPath);
+
+		// imgui-editor-framework 2.1（截图核对需要可读中文标签）：默认**不加载**任何额外字体，
+		// 生产行为与之前一致；`CASCADED_IMGUI_CJK_FONT` 非空时把系统中文字体按合并模式并入默认字形图集。
+		// 取值语义：
+		//   - 值本身是存在的字体文件路径（.ttf/.ttc）→ 用它；
+		//   - 否则（例如 `CASCADED_IMGUI_CJK_FONT=1`，或外部设的任意非空开关）→ 依次找
+		//     simhei.ttf / msyh.ttc / simsun.ttc。
+		// 找不到字体时只打一行日志并跳过，**绝不**把非路径值传给 AddFontFromFileTTF（它内部是断言级失败；
+		// 2026-11-29 实测：`CASCADED_IMGUI_CJK_FONT=1` 被当成路径 → "Could not load font file!" 崩溃）。
+		// 注意这里必须用 Win32 `GetEnvironmentVariableA` 读取：测试在同一进程里用 `SetEnvironmentVariableA`
+		// 打开门控，MSVC 的 `std::getenv` 读的是启动时快照的 CRT 环境，看不到运行期写入的值 ——
+		// 之前用 `std::getenv` 时门控"看起来没生效"（中文全变 '?'），正是这个原因。
+		char cjkFontSetting[512] = {};
+		DWORD const cjkFontSettingLength = ::GetEnvironmentVariableA(
+			"CASCADED_IMGUI_CJK_FONT", cjkFontSetting, static_cast<DWORD>(sizeof(cjkFontSetting)));
+		if (cjkFontSettingLength > 0)
+		{
+			std::string cjkFontPath;
+			std::error_code ignored;
+			// 1) 值本身就是存在的字体文件 → 直接用。
+			if (std::filesystem::is_regular_file(std::filesystem::path(cjkFontSetting), ignored))
+			{
+				cjkFontPath = cjkFontSetting;
+			}
+			else
+			{
+				// 2) 否则当作开关：找系统里第一份可用的中文字体（黑体是普通 TTF，stb_truetype 直接吃得下；
+				//    雅黑/宋体是 TTC，AddFontFromFileTTF 默认取 0 号字面也能用）。
+				for (char const* candidate : { "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/msyh.ttc",
+				                              "C:/Windows/Fonts/simsun.ttc" })
+				{
+					std::error_code candidateError;
+					if (std::filesystem::is_regular_file(std::filesystem::path(candidate), candidateError))
+					{
+						cjkFontPath = candidate;
+						break;
+					}
+				}
+			}
+			if (cjkFontPath.empty())
+			{
+				CA_LOG("IMGUIContext：CASCADED_IMGUI_CJK_FONT={} 但没找到可用的中文字体（simhei.ttf / msyh.ttc / "
+				       "simsun.ttc），跳过",
+				       cjkFontSetting);
+			}
+			else
+			{
+				ImFontConfig cjkConfig;
+				cjkConfig.MergeMode = true;
+				// 字号与默认字体一致（AddFontDefault 用 13px）：合并字体的字形按自己的 SizePixels 烘焙，
+				// 但基线/行高取第一个字体的 —— 字号不同会把中文字形的上下沿顶出去。
+				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), 13.0f, &cjkConfig,
+					io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+				CA_LOG("IMGUIContext：测试中文字体已并入字形图集（{}）", cjkFontPath);
+			}
+		}
 
 		unsigned char* fontData;
 		int texWidth, texHeight;
@@ -666,6 +750,29 @@ namespace imgui_display
 		ImGui::Render();
 
 		//Multi-Viewport
+		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+		{
+			ImGui::UpdatePlatformWindows();
+		}
+	}
+
+	// imgui-editor-framework 2.1 / design D4：测试用的分帧驱动。与 UpdateIMGUI 的区别只有一件 ——
+	// 它不在中间画编辑器 UI，把 `ImGui::NewFrame` 与 `ImGui::Render` 之间的时段留给调用方
+	// （宿主 Tick 里的 C# 探针在那里调 IImGui::Begin/Button/Checkbox/End 画自己的窗口）。
+	void IMGUIContext::BeginFrameForTest(int width, int height)
+	{
+		m_TextureViewContexts.clear();
+		NewFrame();
+		ImGuiIO& io = ImGui::GetIO();
+		io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+		ImGui::NewFrame();
+	}
+
+	void IMGUIContext::EndFrameForTest()
+	{
+		ImGui::Render();
+		ImGuiIO& io = ImGui::GetIO();
 		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
 		{
 			ImGui::UpdatePlatformWindows();

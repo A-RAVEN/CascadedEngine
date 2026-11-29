@@ -39,7 +39,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/GeneralResources/header/CAResource
     # csharp-resource-asset-foundation 1.6：门面产物 `cs_script__IResourceRegistry.Bindings.cpp`
     # 按基名 `#include "IResourceRegistry.h"` 找头（同上），所以 `ScriptHost` 头目录要可见。
-    ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header/ScriptHost)
+    ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header/ScriptHost
+    # imgui-editor-framework 1.1：`imgui_display__IImGui.Bindings.cpp` 按基名 `#include "IImGui.h"` 找头
+    # （同上）。少了这一条，编译登记表产物时 C1083 找不到 IImGui.h。
+    ${CMAKE_SOURCE_DIR}/IMGUIContext/header/IMGUIContext)
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
 target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost)
 # 5.1：桥退役后宿主直持原生后端（Rendering 的 `CRenderBackend` 实例），登记为编号 3。

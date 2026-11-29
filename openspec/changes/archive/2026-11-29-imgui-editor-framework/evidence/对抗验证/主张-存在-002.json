@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-002",
+  "face": "真实存在性",
+  "severity": "falsePositive",
+  "status": "已核（2026-11-29；攻击假设被证伪，非缺陷）",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md；openspec/changes/imgui-editor-framework/proposal.md；openspec/changes/imgui-editor-framework/specs/editor-imgui-framework/spec.md",
+  "anchor": "design.md:8「CodeGen --emit-binding 按 CA_BIND 接口投影 .Bindings.cpp（C ABI 函数表）+ .Bindings.cs；CA_BIND_REVERSE 反向（C# 实现 C++）；窄面门面先例 cs_script::IResourceRegistry」；proposal.md:29「Tools/CodeGen/interface-ids.lock：IImGui/IImGuiUI 新接口编号（--update-ids 追加）」；spec.md 的 6 个 `### Requirement:` 与 10 个 `#### Scenario:`",
+  "problem": "攻击假设：CA_BIND/CA_BIND_REVERSE 宏、CodeGen 的 --emit-binding/--update-ids 参数、interface-ids.lock、IResourceRegistry 窄面先例、IWindowSystem、SetInterfaceInstance/GetInterfaceInstance 登记机制、spec 的「### Requirement: + #### Scenario:」四井号格式可能有一个或多个是编的。逐字核对结果：全部真实。宏在 CACore/header/CodeGenMeta.h:197/213；参数在 Tools/CodeGen/README.md:75/82；锁文件存在且 host 段 1..13 连续、high water 13，fixture 段 8..14 连续、high water 14；IResourceRegistry 在 Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h:26 且带 CA_BIND()；IWindowSystem 被 IMGUIContext 持有；IScriptHost 声明 Set/GetInterfaceInstance；spec 6 个 requirement、10 个 scenario，全部四井号，openspec validate --strict 返回 valid。本条攻击假设不成立。",
+  "evidence": "见 `证据-存在-002.md` 的「一、命令与真实输出」：git grep -n -F 命中 CodeGenMeta.h:197/213、README.md:75/82、IResourceRegistry.h:25/26、IScriptHost.h:29/32、IMGUIContext.h:103/126；Select-String 列出 interface-ids.lock 的 13 条 host 数据行（1..13）与 7 条 fixture 行（8..14）；spec.md 的 `### Requirement:` 计数 6、`#### Scenario:` 计数 10、五井号 0；openspec validate imgui-editor-framework --strict 输出 `Change 'imgui-editor-framework' is valid`。",
+  "suggestion": "无需修改工件内容。备注：tasks.md:6 把 interface-ids.lock 写成 --update-ids 的命令对象，属命令形态表述问题，已由「工件一致性」面的 主张-一致-002 覆盖，本条不重复计缺陷；本面只判机制与文件是否存在，它们都存在。"
+}

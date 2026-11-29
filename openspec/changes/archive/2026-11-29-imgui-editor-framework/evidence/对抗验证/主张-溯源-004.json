@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-004",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-editor-framework/proposal.md；openspec/changes/imgui-editor-framework/design.md；openspec/changes/imgui-editor-framework/tasks.md；openspec/changes/imgui-editor-framework/specs/editor-imgui-framework/spec.md",
+  "anchor": "proposal.md:15「把现有 C++ demo UI 调用点改为注入反向 `OnFrame` 回调（C# 框架接管 UI 绘制）」；design.md:30「（替换/增补现有 C++ demo 调用点）」；tasks.md:10「（替换/增补现有 C++ demo 调用点）；未注册回调跑帧不崩 + 明确空态日志」；spec.md:19「未注册回调时 MUST 不崩（明确空态）」",
+  "claim": "未注册回调的空态「有标记」（spec.md:19/29、tasks.md:10 都要求明确空态日志），但标记不完整，属于静默降级。proposal.md:15 明确说「把现有 C++ demo UI 调用点改为注入反向 OnFrame 回调」，design.md:30 与 tasks.md:10 又写成「替换/增补」二选一未定。若取「替换」，现有 `ShowExampleAppDockSpace`/`DrawView(0)`/`DrawTimerSystemEditor`（IMGUIContext.cpp:657-661）被移除；未注册时只要求一条「空态日志」，既没写明被略去的是 dockspace/scene view/timer editor，也没有恢复办法。首批 C# 框架只有 EditorWindow/GUI/WindowManager（design.md:36），没有这三样的替代，等于现有编辑器画面静默消失。",
+  "evidence": "证据-溯源-004.md：proposal.md:15/design.md:30/tasks.md:10/spec.md:19/29 原文；IMGUIContext.cpp:654-661 的现有 demo 调用点；design.md:36 的首批 C# 框架清单；spec.md:29 的「明确空态日志」原文；§9 三件套（标记 / 说清略去什么 / 可恢复）逐项对照。"
+}

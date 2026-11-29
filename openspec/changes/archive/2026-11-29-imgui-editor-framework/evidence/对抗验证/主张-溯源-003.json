@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-003",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md；openspec/changes/imgui-editor-framework/tasks.md；openspec/changes/imgui-editor-framework/specs/editor-imgui-framework/spec.md",
+  "anchor": "design.md:28「`Image(uint64,float,float)`」；design.md:36「`Image` 收 renderBackend 纹理句柄」；tasks.md:14「Image 收 renderBackend 纹理句柄」；spec.md:47「`Image` MUST 收 renderBackend 纹理句柄」",
+  "claim": "`Image(uint64,float,float)` +「收 renderBackend 纹理句柄」+「逐方法转发 ImGui::」三者不能同时成立。IMGUIContext 的 `PrepareSingleViewGUIResources` 把 `pcmd->GetTexID()` 直接当 `IMGUITextureViewContext*` 解引用（IMGUIContext.cpp:854-855），现有 `DrawView` 传给 `ImGui::Image` 的是 `(uint64_t)(&m_TextureViewContexts.back())`（:309-310、:335-336），不是 renderBackend 纹理句柄。若按工件字面把裸句柄转成 `ImTextureID` 交给 `ImGui::Image`，渲染期会把句柄当地址读 `m_ViewportRect`/`m_TextureDescriptor`（IMGUIContext.h:64-71），越界/崩溃。工件没有写「纹理句柄 → IMGUITextureViewContext」的桥，也没有任务验收 Image 的交互读数（tasks 3.2 的控件验收只列 Button/Toggle/Slider）。",
+  "evidence": "证据-溯源-003.md：IMGUIContext.cpp:854-855 的强制转换；:309-310 与 :335-336 的现有 Image 调用；IMGUIContext.h:64-71 的结构体字段；imgui.h:261 的 `typedef ImU64 ImTextureID`；design.md:28/36、tasks.md:14、spec.md:47 原文；tasks.md:14 的验收清单。"
+}

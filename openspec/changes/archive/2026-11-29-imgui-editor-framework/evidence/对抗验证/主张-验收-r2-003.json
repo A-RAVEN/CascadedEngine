@@ -1,0 +1,9 @@
+{
+  "id": "验收-r2-003",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "第一轮 验收-003 未闭合：2.1 的「C++ 独立固定相位打点」仍把标记放在 OnFrame 调用前后，标记与调用点在同一函数；只把 OnFrame 调用挪到 Render 后、标记不动，序列仍是 NewFrame→OnFrame→Render，判据自证。design D6 说「C# 探针读相位序列」，但 IImGui 16 方法没有相位读数、IImGuiUI 只有 void OnFrame()，C# 没有跨边界读 C++ 打点的通道，工件也没给读数文件/环境变量；若 OnFrame 里真的调 Begin，挪到 Render 后触发 ImGui 的 WithinFrameScope 断言（imgui.cpp:7386-7387），Debug 进程中断，而不是「序列断言红」。3.1/2.2 的逐窗口计数与控件归属由 WindowManager「包 Begin/End 时记」，而 WindowManager 正是被测框架：删掉 Begin/End 但留下计数语句仍可读出每窗口 1 次；「控件归属」也没有独立 oracle（16 方法无 GetCurrentWindow/GetItemRect）。",
+  "artifact指针": "openspec/changes/imgui-editor-framework/tasks.md 2.1「C++ 独立固定相位打点（NewFrame 后/OnFrame 前后/Render 前写读数）……红态：OnFrame 挪 Render 后则序列红」、3.1「逐窗口计数=1+归属」｜design.md D6「固定相位打点……C# 探针读相位序列」「逐窗口计数/归属：WindowManager 包 Begin/End 时记窗口身份+计数到读数」｜specs/editor-imgui-framework/spec.md 场景「相位序列正确」「逐窗口作用域计数」",
+  "证据指针": "openspec/changes/imgui-editor-framework/evidence/对抗验证/证据-验收-r2-003.md",
+  "建议": "① 相位读数改成固定相位变量：NewFrame 后置 inFrame、Render 前置 outOfFrame，OnFrame 只读该变量并写读数文件；期望 phase=inFrame、onFrameCalls=1，红态是把调用点移到 Render 后读到 phase=outOfFrame（不许拿进程崩溃当红）。② 读数出口写死（环境变量+文件路径，照 CASCADED_CSHARP_RESOURCE_READINGS），并点名 C# 探针文件。③ 逐窗口计数改到 IImGui.Begin/End 的绑定层或 C++ 侧按窗口 ID 计数，不由 WindowManager 自报；控件归属用测试专用 GetCurrentWindowID/GetItemRectMin/Max，断言控件矩形落在对应窗口矩形内；红态是删掉 A 窗口 Begin 后 A 的计数 0 且控件矩形不在 A 窗口内。注：相位读数无 C# 出口另见 主张-溯源-r2-004；本面补标记自证与整块挪后的断言中断角度。"
+}

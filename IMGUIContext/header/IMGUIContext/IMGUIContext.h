@@ -11,6 +11,7 @@
 #include <CAUtils.h>
 #include <CAWindow/WindowSystem.h>
 #include <CACore/CAModuleManager.h>
+#include <IMGUIContext/ImGuiBinding.h>
 
 namespace imgui_display
 {
@@ -82,6 +83,12 @@ namespace imgui_display
 		);
 		void Release();
 		void UpdateIMGUI();
+		// 测试帧驱动（imgui-editor-framework 2.1 / design D4）：把一个 ImGui 帧拆成"开帧 / 收帧"两半，
+		// 让宿主 Tick 里的 C# 探针在 `ImGui::NewFrame` 与 `ImGui::Render` 之间画自己的窗口（Begin/Button/
+		// Checkbox/End）。生产路径仍走 `UpdateIMGUI`（它自己包完整帧并画编辑器 UI）；这两个方法只给
+		// GPUBackendTester 的 TestImGuiBinding 用，不要在引擎代码里调。
+		void BeginFrameForTest(int width, int height);
+		void EndFrameForTest();
 		void PrepareDrawData(GPUGraph* pRenderGraph);
 		// captureTarget: when valid, the same IMGUI pass is also rendered into this external offscreen RT
 		// so a test harness can Readback it (the presented backbuffer has no eTransferSrc usage). Default
@@ -117,6 +124,8 @@ namespace imgui_display
 		ImVec2 m_LastValidMousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 	private:
 		void NewFrame();
+		// 绑定面实例（imgui-editor-framework 1.2）：Init 里登记给 CSharpHost，C# 经 get_interface_api 取。
+		ImGuiBinding m_ImGuiBinding;
 		castl::shared_ptr<GPUTexture> m_Fontimage;
 		ShaderConstantsBuilder m_ImguiShaderConstantsBuilder;
 		ShaderBindingBuilder m_ImguiShaderBindingBuilder;

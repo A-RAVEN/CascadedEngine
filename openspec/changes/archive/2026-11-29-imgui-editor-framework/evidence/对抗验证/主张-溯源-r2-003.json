@@ -1,0 +1,9 @@
+{
+  "claim_id": "主张-溯源-r2-003",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-editor-framework/design.md；tasks.md；specs/editor-imgui-framework/spec.md",
+  "anchor": "design.md:32「ImGuiBinding 内分配 buf_size=maxLength+1 缓冲、调 ImGui::InputText(flags=0)、返回 string。超限语义显式：……超出 ImGui 截断时返回串长度=maxLength 且读数记截断标志（不静默）」；spec.md:42「超出截断时返回串长度 MUST=maxLength 且读数 MUST 记截断标志」；spec.md:51-52「注入长度 > maxLength 的输入 → 返回串长度 MUST=maxLength 且截断标志 MUST 为真」；tasks.md:9",
+  "claim": "`flags=0` 的 ImGui::InputText 给不出「截断标志」，这条「不静默」修订落不了地。ImGui 的 InputText 只有 bool 返回值（imgui.h:637），缓冲区满时 `STB_TEXTEDIT_INSERTCHARS` 直接 `return false`（imgui_widgets.cpp:4068-4069），上层的 `stb_textedit_text` 在 `if (STB_TEXTEDIT_INSERTCHARS(...))` 不成立时什么也不做（imstb_textedit.h:759-764），没有回调、没有输出标志。binding 唯一能自己发现的截断是「调用方传进来的初始 value 本身超过 maxLength」；而 spec 场景与 tasks 2.2 说的是 harness 用 io.AddInputCharacter 注入字符超长，这正属于拿不到的那一类。另外容量单位是**字节**（ImTextCharToUtf8 一次写 1–4 字节，imgui_widgets.cpp:4154-4162），返回的 C# string.Length 按字符计，所以「返回串长度 MUST=maxLength」对非 ASCII 不成立（例：maxLength=5、buffer 已有 `ab中` 共 5 字节/3 字符，再输入一个 2 字节字符会被整字拒绝，长度停在 5 字节/3 字符；若停在 4 字节则连 5 字节都不到）。要闭合必须加回调/影子副本一类的判据并改写「长度=maxLength」，或改验收口径，工件没有。",
+  "evidence": "证据-溯源-r2-003.md：imgui.h:637 的 InputText 签名；imgui_widgets.cpp:4068-4069 的缓冲满直接 return false；imstb_textedit.h:743-765 的 if 不成立即静默返回；imgui_widgets.cpp:4154-4162 的 UTF-8 单字符 1–4 字节；spec.md:44-52 与 tasks.md:9 原文（场景写「注入字符」）。"
+}

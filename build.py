@@ -1213,6 +1213,12 @@ CODEGEN_BINDINGS = [
     # 正向两件套 + 宿主登记分片；编号由 `--update-ids` 发（host 段 13，既有序号不动）。
     ("Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h", "C# 资源注册表门面",
      ["cs_script__IResourceRegistry"]),
+    # imgui-editor-framework 1.1（design D2）：首批最小绑定切片 —— IImGui 5 方法（Begin/End/Button/
+    # Text/Checkbox）正向绑定。头在 IMGUIContext 模块；产物按限定名线形 `imgui_display__IImGui` 落主产物
+    # 目录。形状全部落在生成器现有投影矩阵（string 入参 / bool 返回 / int32）里，本批不改生成器。
+    # 编号由 `python build.py --config Debug --update-ids` 发（host 段 14，既有行不动）。
+    ("IMGUIContext/header/IMGUIContext/IImGui.h", "IImGui 绑定门面",
+     ["imgui_display__IImGui"]),
 ]
 
 
@@ -1257,6 +1263,9 @@ CODEGEN_REGISTRIES = [
         # csharp-resource-asset-foundation 1.2（design D7）：宿主层门面进主登记表 —— C# 侧经
         # get_interface_api 取得到它的正向函数表（编号由 --update-ids 发；既有序号不动）。
         ("Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h", "cs-script-resource-registry"),
+        # imgui-editor-framework 1.1（design D1/D3）：ImGui 绑定门面进主登记表 —— C# 侧经
+        # get_interface_api 取得到 `imgui_display__IImGui` 函数表（编号由 --update-ids 发；既有序号不动）。
+        ("IMGUIContext/header/IMGUIContext/IImGui.h", "imgui-display"),
     ]),
     # 夹具登记表（只做编号 / 拒绝 / 确定性与编号对账）：夹具专用号段 8/9。
     ("fixture", "fixture", [

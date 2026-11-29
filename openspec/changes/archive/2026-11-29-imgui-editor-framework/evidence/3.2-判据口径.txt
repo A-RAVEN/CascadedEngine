@@ -1,0 +1,15 @@
+imgui-editor-framework 3.2 判据口径（主循环验收）
+
+一、零裸后端（compile_commands.json 文件路径口径，非符号串 grep）
+- out/build/x64-debug/compile_commands.json：
+  imgui_impl_vulkan.cpp 命中 0；imgui_impl_dx12.cpp 命中 0；imgui_impl 任意命中 0。
+  → 参与编译的源码无 ImGui 裸后端（_deps 里官方 backends 不参与编译，ExternalLib/CMakeLists.txt 只 glob 顶层 *.cpp）。
+- 红态口径：把 imgui_impl_vulkan.cpp 加入 ExternalLib GLOB 顶层则 compile_commands 出现该文件路径判红（符号串 grep 此时仍 0=假绿，本判据不取）。
+
+二、生成器改动允许清单（本批预期空）
+- Tools/CodeGen/CodeGenMain.cpp git diff 行数 = 0（生成器本体零改动，5 方法形状复用现有能力）。
+- Tools/CodeGen 目录改动文件仅：check_bindable_audit.py（INTERFACES 补 IImGui，合规）、interface-ids.lock（发号 14，合规）。
+  二者属审计/发号合规改动，单独列明，不在「生成器本体」允许清单内（本体清单为空）。
+
+三、未跟踪新文件存在性（文件内容哈希，非 git diff）
+- 新文件 IImGui.h/ImGuiBinding.h/ImGuiBindingProbe.cs 及绑定产物 imgui_display__IImGui.Bindings.cpp/.cs 用内容哈希核（见 3.1-新锚.txt 产物哈希）；git diff 对未跟踪文件恒空，不取作判据。

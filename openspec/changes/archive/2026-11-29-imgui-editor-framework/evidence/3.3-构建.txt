@@ -1,0 +1,6 @@
+imgui-editor-framework 3.3 编译验证（主循环，最后，干净代码态）
+
+- 变异全部恢复后（ImGuiBinding.h git diff=0、CSharpHost.cpp 仅 policy 行、无红态标记）做最终构建。
+- python build.py --config Debug → BUILD_FINAL_EXIT=0，BUILD SUCCESSFUL（日志 %TEMP%\imgui-final-build.log）。
+- 复跑一致：该终态构建产物上 run-all 两后端各 22/22 pass、CoreTests 26 PASSED、TestImGuiBinding --headless 8 pass（A'''，266ms）。
+- 生成器本体 CodeGenMain.cpp 零改动；绑定产物 imgui_display__IImGui.Bindings.cpp/.cs 生成、check_bindings 全 0。
