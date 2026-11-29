@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-验收-002",
+  "id": "主张-验收-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "status": "未修复（只读攻击；只写证据，不改工件与代码）",
+  "claim": "点击注入的「按钮中心」没有坐标来源与命中判据：工件无页面文件、无按钮矩形/文字/尺寸/色值，页面内 CSS 坐标与 DPI 缩放未定；现有注入只写 ImGui 坐标，无法证明打到网页按钮。红态②「不转发保持 A」与「转发但点歪」同读数；又因未禁止悬停变色，仅转发鼠标移动就能让绿态通过。",
+  "artifact": "openspec/changes/imgui-webview-spike/design.md:27、41；openspec/changes/imgui-webview-spike/tasks.md:12；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:33、37-38",
+  "anchor": "tasks.md 3.1：「验收：按钮中心注入点击→后续帧区域变 B（**红态：不转发保持 A**）；其它窗点击页面不变」；design.md D3：「坐标减内容区原点、乘 DPI → `SendMouseInput`(move/left down/up/wheel)」；design.md 风险：「DPI/坐标：多显示器 DPI 换算错会点歪；判据用按钮中心注入可暴露」；spec.md：「在测试页按钮中心注入鼠标按下+释放」",
+  "problem": "第一，坐标没有来源。工件没有测试页文件（change 内 html/js/css 零文件），没有写按钮的 CSS 矩形、尺寸、页面缩放或 DPI 值；设计只写「坐标减内容区原点、乘 DPI」，但没有 DPI 从哪来、页面 CSS 像素与 ImGui 点的换算系数是多少。ImGui 侧内容区原点可以拿到（IMGUIContext.cpp:697-699 记录、759-773 返回矩形），但页面内按钮中心在 CSS 坐标系里的位置没有任何写死值，测试算不出「按钮中心」的 ImGui 坐标。第二，没有命中判据。现有输入注入路径是 `io.AddMousePosEvent` / `io.AddMouseButtonEvent`（Test/GPUBackendTester/Main.cpp:1448-1460），它只把坐标送进 ImGui，不告诉测试这一次按下有没有落到网页按钮上；工件没有要求页面回传点击坐标或点击计数，也没有要求断言「点到了按钮」。第三，红态②不可与点歪区分：不转发点击和转发但坐标偏出按钮，观测值都是 A；工件没有「故意点在按钮外应保持 A」的对照，也没有给「不转发」命名 gate。第四，未区分悬停与点击：页面只规定「初始 A、点击变 B」，没有禁止 CSS `:hover` 把按钮变成 B；而 D3 要求转发鼠标移动，所以一个只转发移动、点击转发完全坏掉的实现也能让「点击后=B」通过。",
+  "evidence": "见 证据-验收-002.md。关键实测：① change 内 `*.html,*.js,*.css` 零文件，工件无按钮矩形/文字/尺寸/色值；② Main.cpp:1448-1460 的注入只有 ImGui 坐标与鼠标键，无页面命中读数；③ IMGUIContext.cpp:697-699、759-773 只能给出 ImGui 内容区，给不出页面内按钮位置；④ design.md:27、41 的「乘 DPI」「点歪」没有任何 DPI 数值或换算的验收。",
+  "suggestion": "把按钮几何写死进工件与测试页：固定 CSS 矩形（例如 left/top/width/height 的像素值）、固定页面缩放/DPI 假设或读取实际 devicePixelRatio；测试用该矩形算出按钮中心的 ImGui 坐标。页面经 `window.chrome.webview.postMessage`（或 `ExecuteScriptAsync`）回报最近一次鼠标按下的 clientX/clientY 与点击计数，测试断言坐标落在按钮矩形内且计数 +1；这样「没转发」「点歪」「打到了」三种情况读数不同。初始色 A、悬停色 H、点击色 B 三色互异（或 CSS 明确禁用 hover 变色），并在工件写死三色值。为红态②命名 gate，另加「点在按钮外」负控，要求两者都不变但页面点击计数分别不增/增，以区分。"
+}

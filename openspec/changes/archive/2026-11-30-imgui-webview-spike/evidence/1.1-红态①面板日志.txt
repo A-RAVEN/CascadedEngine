@@ -1,0 +1,8 @@
+﻿Running: TestImGuiWebViewPanel
+TestImGuiWebViewPanel：窗口 720x480、C# 反向实现句柄 2、模式 no-host、红态变体 no-host
+TestImGuiWebViewPanel 红态① 诊断网格 行0：(76,82)=(17,17,17,240) (127,82)=(17,17,17,240) (178,82)=(17,17,17,240) 
+TestImGuiWebViewPanel 红态① 诊断网格 行1：(76,152)=(17,17,17,240) (127,152)=(17,17,17,240) (178,152)=(17,17,17,240) 
+TestImGuiWebViewPanel 红态① 诊断网格 行2：(76,221)=(17,17,17,240) (127,221)=(17,17,17,240) (178,221)=(17,17,17,240) 
+TestImGuiWebViewPanel 红态① 诊断：WebView docked=0、标题栏采样 (41,74,122,255)、窗矩形 (60.0,60.0 135.0x184.0)
+TestImGuiWebViewPanel 红态① 通过：门控不建 WebView2 → ImGui 窗区域 (17,17,17,240) = 窗背景 (17,17,17,240)，捕获计数 0/0/0（ok/fail/skip）
+TestImGuiWebViewPanel 红态①：UDF 收尾 = absent

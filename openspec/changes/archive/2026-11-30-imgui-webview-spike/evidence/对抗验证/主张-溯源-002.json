@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:6",
+  "claim": "工件把 .NET 的 CoreWebView2Environment.CreateCoreWebView2CompositionControllerAsync 当作 C++ 的 composition 创建入口；该名字在 WebView2.h 中 0 次出现，C++ 实际是 ICoreWebView2Environment3::CreateCoreWebView2CompositionController(HWND ParentWindow, ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler* handler)（无 Async 后缀，WebView2.h:44892-44894）。.NET 程序集里则有 CreateCoreWebView2CompositionControllerAsync（5 处）。"
+}

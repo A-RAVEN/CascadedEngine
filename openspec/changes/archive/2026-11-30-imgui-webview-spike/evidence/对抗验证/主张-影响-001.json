@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-001",
+  "face": "影响面与静默降级",
+  "severity": "blocking",
+  "claim": "design D1/D2 与 spec 要求 1/2 的核心前提是「WebView2 把网页像素渲进宿主自己创建的 D3D11 交换链 backbuffer，宿主 CopyResource→staging 读回即得网页像素」。WebView2 的 composition 模式不是这样工作的：官方 Win32 composition 示例的路径是 CreateDesktopWindowTarget(HWND) → root visual → m_compositionController->put_RootVisualTarget(webViewVisual)，网页视觉树直接挂进应用的 DComp 合成树，由 DWM 合成到窗口；网页渲染在独立的 msedgewebview2.exe 里，其输出是 DComp 视觉树，不写宿主的 DXGI 交换链。RootVisualTarget 文档原文也是「This visual is where the WebView will connect its visual tree」。因此宿主交换链的 backbuffer 里只有宿主自己画的内容，永远读不到网页像素——spec 的「backbuffer 读回像素 MUST 含测试页特征色」「点击后区域像素变 B」「Vulkan/D3D12 两后端特征色一致」全部建立在不成立的前提上；要拿网页像素只有 ICoreWebView2::CapturePreview（异步截图，非逐帧）或 GraphicsCaptureItem 捕获 visual（需 DWM 合成/可见窗口），两者都未出现在工件里。这不是实现细节错误，而是 spike 的核心判据不可达，应先做可行性探针再决定整条路线。",
+  "location": "openspec/changes/imgui-webview-spike/design.md:23-25、31；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:5-10、17-19；openspec/changes/imgui-webview-spike/tasks.md:6、9",
+  "evidence_ref": "证据-影响-001.md",
+  "suggested_fix": "在 tasks 1.1 之前加一条阻塞性探针任务：只建 environment + composition controller + DComp visual + 可见窗口 target，用 GraphicsCaptureItem 或 CapturePreview 各取一次网页像素并写 evidence（贴像素非清屏的证据图与读数），先证明「网页像素可以变成宿主可读的 GPUTexture」；design D1/D2 改成与探针结论一致的捕获机制（GraphicsCapture 帧池或 CapturePreview 异步流），删掉「WebView2 渲进我们的交换链、读回 backbuffer」这条不成立的前提；若探针证明都不可行，proposal 要先改结论再谈测试。"
+}

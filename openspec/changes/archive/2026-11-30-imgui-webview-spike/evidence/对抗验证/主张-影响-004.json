@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-004",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "工件要求「读回/上传失败或跳帧 MUST 有计数，不静默」（design D2、spec 要求 2），但 tasks 2.1 的验收只有「headless 捕获 ImGui 窗区域=色 A」「两后端特征色一致」，没有任何一条读这个计数——实现者可以写一个从不打印、从不判读的计数器，所有场景仍然绿，这正是「要求存在但验收不存在」的静默降级。其次「两后端特征色一致」本身可恒真：若两边都读到同样的清屏色也「一致」，tasks 只比两边、没写死 A 的数值（spec 场景写死了 A，但 tasks 2.1 的验收口径没有逐字引用 A 的具体 RGB）。第三，GPUTexture 生命周期完全没进任务：bounds 跟随 ImGui 窗矩形，窗口 resize 会改尺寸，工件没说上传纹理是每帧重建、尺寸变化时重建还是复用旧尺寸，也没有「resize 后仍显示正确且旧纹理被释放」的验收；D5 还写「读到旧帧可接受」，但没有「这一帧是新帧还是陈旧 backbuffer」的判据，判据「等 N 帧后像素=A」无法区分新帧与陈旧内容。",
+  "location": "openspec/changes/imgui-webview-spike/design.md:25、29、31；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:19、26-29；openspec/changes/imgui-webview-spike/tasks.md:9；IMGUIContext/IMGUIContext.cpp:371-382、1411-1425（外部纹理显示路径与每帧重建的 context）",
+  "evidence_ref": "证据-影响-004.md",
+  "suggested_fix": "tasks 2.1 验收补三条能失败的读数：① 日志打印「跳帧计数=X、读回失败计数=Y、上传失败计数=Z」，正常绿跑要求三个计数有定义且为 0（红态：人为跳过一帧上传，X 必须 ≥1 并在日志点名帧号）；② 写死 A 的具体 RGB（例如 (255,0,0,255)）并打印实际读到像素，两后端各自与 A 比、再互比，不接受「两边相同」代替「等于 A」；③ 加窗口 resize 用例：改变 ImGui 窗尺寸后新尺寸区域像素仍=A，日志打印旧纹理释放/新纹理创建次数，断言没有每帧新建纹理、没有旧尺寸纹理残留。"
+}

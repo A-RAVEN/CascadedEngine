@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:7",
+  "claim": "design 说 IMGUITextureViewContext 记录 rect 加纹理、ImGui::Image 采样、把读回上传的 GPUTexture 交给它即可。结构体实际有两个纹理字段：`ImageHandle m_RenderTarget` 与 `castl::shared_ptr<GPUTexture> m_ExternalTexture`；`DrawSceneView` 的参数是 `castl::shared_ptr<GPUTexture>`，非空时直接走 `m_ExternalTexture` 采样分支、不调 `AllocImage`，`ImageHandle` 只用于内部的图内分配路径。"
+}

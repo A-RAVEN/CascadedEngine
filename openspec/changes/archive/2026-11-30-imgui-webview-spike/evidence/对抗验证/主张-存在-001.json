@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:6,23,25；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:5；openspec/changes/imgui-webview-spike/tasks.md:6,9",
+  "claim": "工件声称 WebView2 composition 宿主创建 D3D11 交换链、由 WebView2 把网页内容渲染进该交换链、再从交换链 backbuffer 读回像素（CPU 像素桥）。WebView2 没有这条机制：微软官方文档说 RootVisualTarget 是 WebView 把自己视觉树接到宿主 visual 的地方（宿主只用 Bounds 定尺寸）；WebView2.h 里 SwapChain 与 CreateSwapChainForComposition 逐字 0 命中；公开的离屏取像素实现说明 WebView 在独立进程用 DirectComposition 渲染，像素要经 Windows.Graphics.Capture（GraphicsCaptureItem::CreateFromVisual 加 Direct3D11CaptureFramePool）捕获，宿主自建交换链的 backbuffer 不会出现网页像素。"
+}

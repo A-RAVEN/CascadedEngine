@@ -1,0 +1,10 @@
+imgui-webview-spike 4.3 编译验证（主循环，最后）
+
+- 最终代码态（含交互停留模式）python build.py --config Debug → BUILD=0，BUILD SUCCESSFUL（%TEMP%\wv-build9.log）。
+- 该终态二进制上：
+  - TestImGuiWebViewPanel 绿 vulkan pass（4297ms）/ 绿 d3d12 pass（7170ms）/ 红① pass / no-runtime pass；
+  - 交互停留两档起窗成功（HOLD=red/green 就绪行 + 截图 4.2-qian/hou.png）；
+  - run-all 复跑：vulkan 22/22 pass、d3d12 22/22 pass（4.3-reg-vulkan.json / 4.3-reg-d3d12.json）；
+  - CoreTests 26 PASSED（4.1-CoreTests.txt）；
+  - TestImGuiDockingSceneView / TestImGuiMultiViewport 回归 pass。
+- 零新绑定、零 C++ 产品代码改动（绑定基线不动）；C# 探针 + 测试用例 + docs/testing.md。

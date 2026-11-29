@@ -13496,7 +13496,12 @@ namespace
 				"CASCADED_IMGUI_DOCKING_RED", "CASCADED_IMGUI_TWO_SCENES",
 				"CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT", "CASCADED_IMGUI_DOCKING_FLOAT_INSIDE",
 				"CASCADED_IMGUI_SCENE_SPIKE", "CASCADED_IMGUI_SCENE_SPIKE_PHASE",
-				"CASCADED_IMGUI_SCENE_SPIKE_RENDER_NOW" })
+				"CASCADED_IMGUI_SCENE_SPIKE_RENDER_NOW",
+				// imgui-webview-spike：C# 探针门控 / 模式 / 输入注入通道 / 关闭开关 / 红态变体。
+				"CASCADED_IMGUI_WEBVIEW_PROBE", "CASCADED_IMGUI_WEBVIEW_PROBE_MODE",
+				"CASCADED_IMGUI_WEBVIEW_MOUSE", "CASCADED_IMGUI_WEBVIEW_MOUSE_BUTTON",
+				"CASCADED_IMGUI_WEBVIEW_MOUSE_WHEEL", "CASCADED_IMGUI_WEBVIEW_PROBE_SHUTDOWN",
+				"CASCADED_IMGUI_WEBVIEW_RED", "CASCADED_IMGUI_WEBVIEW_HOLD" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
 			}
@@ -15679,6 +15684,1067 @@ void TestImGuiMultiViewport(TestContext& ctx)
 	       viewportCount, floatWindowTitle.c_str(), restoredViewportCount, restoredWindowCount);
 }
 
+// ---- imgui-webview-spike 1.1 / 2.1 / 3.1：ImGui 窗内嵌 WebView2 ----
+// 链路：C# 探针（`Scripting/Managed/WebViewPanelProbe.cs` + `Editor/WebViewSpikeHost.cs`）把窗口模式 WebView2
+// 挂到**主窗 HWND**、子窗摆屏外，`CapturePreviewAsync(PNG)` 取像素 → 纯 C# 解码 → 上传 480x320 外部纹理 →
+// `IImGui.SceneView("WebView", 0, tex)` 画进 ImGui 窗；输入走 **CDP** `Input.dispatchMouseEvent`
+//（Puppeteer 同款通道；PostMessage 合成鼠标消息实测对 WebView2 无效，见 tasks 3.1 修订记录）；页面真值
+// （按钮矩形 + 点击计数）走 `ExecuteScriptAsync` 独立 oracle。
+//
+// **独立进程用例**：`IMGUIContext` 的 ImGui 上下文只初始化一次 + 门控帧路径独占，所以不进全量顺序跑。
+// 跑法：`--test TestImGuiWebViewPanel --headless 8`
+// 红态变体（各自单独跑一次；"通过" = 红态被正确判出来，读数进 evidence）：
+//   `CASCADED_IMGUI_WEBVIEW_RED=no-host`    → 红态①：门控不建 WebView2 ⇒ ImGui 窗区域 = 窗背景 (17,17,17,240)；
+//   `CASCADED_IMGUI_WEBVIEW_RED=no-runtime` → 运行时缺失自检 ⇒ 显式错误（错误码 + 门控名），不静默黑屏。
+// 默认跑法里还在同一个进程里依次构造：只移动不点击（防「只转发 move 假绿」）、红态②（不转发）、
+// 红态③（显式白底负控页 —— 不用 about:blank：它跟随浏览器深色模式渲成 #121212）。
+void TestImGuiWebViewPanel(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		CA_LOG("[TestImGuiWebViewPanel 失败] {}: {}", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+	DockingEnvGuard envGuard;
+	std::filesystem::path const readings =
+		std::filesystem::temp_directory_path() / "cascaded_webview_spike_readings.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+	}
+	std::string const redVariant = EnvTextA("CASCADED_IMGUI_WEBVIEW_RED");
+	bool const redNoHost = redVariant == "no-host";
+	bool const redNoRuntime = redVariant == "no-runtime";
+	if (!redVariant.empty() && !redNoHost && !redNoRuntime)
+	{
+		fail("E_WEBVIEW_RED_VALUE", "未知的红态变体 CASCADED_IMGUI_WEBVIEW_RED=" + redVariant +
+		                                "（只认 no-host / no-runtime）");
+	}
+
+	// ---- 探针装配：门控帧路径 + C# 探针读数文件 + 反向实现句柄 → C++ 注入帧回调 ----
+	cs_script::IScriptHost* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (host == nullptr || !host->IsAvailable())
+	{
+		fail("E_WEBVIEW_HOST", "IScriptHost 取不到或托管侧不可用");
+	}
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_WEBVIEW_CONTEXT", "IMGUIContext 取不到");
+	}
+	std::string const probeMode = redNoHost ? "no-host" : (redNoRuntime ? "no-runtime" : "green");
+	SetEnvA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+	SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE", readings.string());
+	SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_MODE", probeMode);
+	auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui WebView Spike Test Window");
+	auto window = newWindow.lock();
+	if (!window)
+	{
+		fail("E_WEBVIEW_WINDOW", "IWindowSystem::NewWindow 返回空弱引用");
+	}
+	host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+	host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+	int width = 0;
+	int height = 0;
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		auto initializeGraph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+	}
+	window->GetWindowSize(width, height);
+	{
+		// 跑前清 imgui.ini（spec「跑前 MUST 清 imgui.ini」；本批不做布局持久化）。
+		std::error_code ignored;
+		std::filesystem::remove("imgui.ini", ignored);
+	}
+	ImGui::GetIO().IniFilename = nullptr;
+	// 注入通道从一开始就是确定的（否则探针会退到真实窗口鼠标，读数不可复现）：先放一个内容区之外的点。
+	::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE", "0,0");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE_BUTTON", "0");
+	int32_t const firstTick = host->Tick(0.016);
+	if (firstTick != 1)
+	{
+		fail("E_WEBVIEW_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
+	}
+	uint64_t const uiHandle = std::strtoull(ReadProbeValue(readings, "ui_handle").c_str(), nullptr, 10);
+	if (uiHandle == 0)
+	{
+		fail("E_WEBVIEW_UI_HANDLE", "C# 没有建 IImGuiUI 反向实现（ui_handle=0；webview_error=" +
+		                                ReadProbeValue(readings, "webview_error") + "）");
+	}
+	std::vector<unsigned char> tableStorage;
+	auto* uiTable = FetchReverseTable<imgui_display__IImGuiUIApi_v2>(
+		host, kBindingInterfaceIdimgui_display__IImGuiUI, tableStorage);
+	if (uiTable == nullptr)
+	{
+		fail("E_WEBVIEW_UI_TABLE", "取不到 IImGuiUI 反向函数表（kBindingPolicies / 登记表缺行？）");
+	}
+	imgui_display::IImGuiUI* ui = static_cast<imgui_display::IImGuiUI*>(uiTable->ResolveImpl(uiHandle));
+	if (ui == nullptr)
+	{
+		fail("E_WEBVIEW_UI_RESOLVE", "ResolveImpl(句柄 " + std::to_string(uiHandle) + ") 返回空");
+	}
+	ctx.pIMGUIContext->SetFrameCallback(ui);
+	CA_LOG("TestImGuiWebViewPanel：窗口 {}x{}、C# 反向实现句柄 {}、模式 {}、红态变体 {}", width, height,
+	       static_cast<unsigned long long>(uiHandle), probeMode, redVariant.empty() ? "（默认）" : redVariant);
+
+	auto readText = [&readings](char const* key) { return ReadProbeValue(readings, key); };
+	auto readInt = [&readings](char const* key) -> long long {
+		return std::strtoll(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+	};
+
+	// ---- 每帧驱动：注入状态 → 泵窗口事件 + ImGui 输入事件 → 引擎 Tick（C# 探针推进 WebView2）→
+	//      门控帧（NewFrame → dockspace → OnFrame 画 WebView 窗 → Render）→ 提交/呈现 → 5ms sleep。
+	//      等待模式与既有编辑器用例同一口径（spec R1：40 秒上限 + 每帧 5ms sleep）。
+	struct WebViewInject
+	{
+		// 默认就注入 (0,0)：确定性 + 一开始落在内容区之外（非悬停，不转发）。
+		bool valid = true;
+		float x = 0.0f;
+		float y = 0.0f;
+		bool down = false;
+		int wheel = 0;
+	};
+	WebViewInject inject;
+	auto publishInjection = [&inject]() {
+		::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE",
+		                          inject.valid ? (std::to_string(inject.x) + "," + std::to_string(inject.y)).c_str()
+		                                       : nullptr);
+		::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE_BUTTON", inject.down ? "1" : "0");
+		::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE_WHEEL",
+		                          inject.wheel != 0 ? std::to_string(inject.wheel).c_str() : nullptr);
+	};
+	auto runFrame = [&](ImageHandle captureTarget) {
+		publishInjection();
+		// 先泵窗口事件、再排 ImGui 输入事件（泵事件可能覆盖 io.MousePos）。
+		ctx.pWindowSystem->UpdateSystem();
+		ImGuiIO& io = ImGui::GetIO();
+		// 测试进程里的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
+		io.AddFocusEvent(true);
+		if (inject.valid)
+		{
+			io.AddMousePosEvent(inject.x, inject.y);
+		}
+		io.AddMouseButtonEvent(0, inject.down);
+		(void)host->Tick(0.016);
+		ctx.pIMGUIContext->UpdateIMGUI();
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureTarget);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		{
+			// 空图保护（后端对空 passDeps 会死循环）—— 与既有用例同一守卫。
+			CA_LOG("TestImGuiWebViewPanel：本帧没有可渲染内容（空图保护，跳过 ExecuteGraph）");
+			return;
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+	};
+	auto pumpFrames = [&](int frames) {
+		for (int index = 0; index < frames; ++index)
+		{
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	// 等读数键达到阈值（每帧都跑一帧门控帧 + 5ms sleep，上限 timeoutMs 毫秒）。
+	auto waitForReading = [&](char const* key, long long target, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readInt(key) >= target)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	// 等一次"重新导航"完整走完：先看到 webview_nav 掉回 0（新文档开始），再看到它回到 1（新文档完成）。
+	// 单等 `nav==1` 会立刻被上一页的旧值骗过（读数文件里 nav 本来就还是 1）。
+	auto waitForRenavigation = [&](int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		auto elapsedMs = [&startedAt]() {
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+		};
+		bool restarted = false;
+		while (elapsedMs() <= static_cast<double>(timeoutMs))
+		{
+			if (readInt("webview_nav") == 0)
+			{
+				restarted = true;
+				break;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		if (!restarted)
+		{
+			return false;
+		}
+		while (elapsedMs() <= static_cast<double>(timeoutMs))
+		{
+			if (readInt("webview_nav") == 1)
+			{
+				return true;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return false;
+	};
+	// 等某个读数键等于期望值（每帧跑一帧门控帧 + 5ms sleep，上限 timeoutMs 毫秒）。
+	auto waitForValue = [&](char const* key, std::string const& expected, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readText(key) == expected)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	// 抓一帧带捕获 RT 的画到 ImGui 捕获 RT 上，再读回整张像素（判据从这里取点）。
+	auto captureFramePixels = [&](std::vector<uint8_t>* out, char const* what) {
+		ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+		runFrame(captureRT);
+		bool readbackOk = false;
+		*out = ReadbackRGBA(ctx, captureRT, static_cast<uint32_t>(width), static_cast<uint32_t>(height), &readbackOk);
+		if (!readbackOk)
+		{
+			fail("E_WEBVIEW_READBACK", std::string(what) + "：ImGui 捕获 RT 读回失败");
+		}
+	};
+	// 把网页 CSS 坐标换算成 ImGui 主视口坐标（内容区把整张网页纹理拉伸显示；DPI=1 时页面尺寸=480x320）。
+	auto cssToImgui = [](cacore::Rect<float> const& rect, long long pageWidth, long long pageHeight, float cssX,
+	                     float cssY) -> ImVec2 {
+		ImVec2 point(0.0f, 0.0f);
+		if (pageWidth <= 0 || pageHeight <= 0)
+		{
+			return point;
+		}
+		point.x = rect.x + cssX * rect.width / static_cast<float>(pageWidth);
+		point.y = rect.y + cssY * rect.height / static_cast<float>(pageHeight);
+		return point;
+	};
+	auto contentRect = [&](bool* ok) -> cacore::Rect<float> {
+		cacore::Rect<float> rect{};
+		*ok = ctx.pIMGUIContext->GetSceneViewContentRect(0, &rect);
+		return rect;
+	};
+	// 窗背景判据 = **RGB + alpha 都要对**：实测 (17,17,17,240) —— ImGuiCol_WindowBg = 0.06/0.94
+	// 混在 ImGui 自己画的空 dock 节点背景 51 上：15*0.94 + 51*0.06 ≈ 17，alpha = 0.94*255 ≈ 240。
+	// 按 tasks 2.1「写死值以实测校准一次后锁定」校准；旧值 (14,14,14) 是 docking 批里"窗背景压在全透明
+	// 图像上"的读数，不是本用例取样点。alpha 也进判据：只判 RGB 会把"网页半透明像素"混进来。
+	// `static constexpr`（静态存储期）：不捕获的 lambda 里也能直接读，不需要 [&]。
+	static constexpr int kWindowBackgroundRgba[4] = { 17, 17, 17, 240 };
+	auto isWindowBackground = [](std::array<uint8_t, 4> const& rgba) {
+		return rgba[0] == kWindowBackgroundRgba[0] && rgba[1] == kWindowBackgroundRgba[1] &&
+		       rgba[2] == kWindowBackgroundRgba[2] && rgba[3] == kWindowBackgroundRgba[3];
+	};
+	// 空窗（没有纹理）的取样点：窗**中心偏下** —— 标题栏之下、文字行之间，远离边框与缩放手柄。
+	// 取样点必须落在窗背景矩形内：窗口很小时贴边取样会拿到窗外的像素（实测踩过）。
+	auto windowSamplePoint = [](cacore::Rect<float> const& rect) -> ImVec2 {
+		return ImVec2(rect.x + rect.width * 0.5f, rect.y + rect.height * 0.55f);
+	};
+	// **坐标空间换算**：`IMGUIContext::GetWindowRect` 返回的是 `ImGuiWindow::Pos`（屏幕坐标）。
+	// 实测主视口 Pos=(329,358)、窗矩形 (325,354)，换算到本地是 (−4,−4)；而捕获 RT 是**主视口本地
+	// 坐标**。所以取样点 / 注入点都必须先减主视口 Pos（`SceneView` 返回的矩形本来就是本地坐标，不用换算）。
+	auto toLocal = [](cacore::Rect<float> const& rect) -> cacore::Rect<float> {
+		ImVec2 const viewportPos = ImGui::GetMainViewport()->Pos;
+		return cacore::Rect<float>{ rect.x - viewportPos.x, rect.y - viewportPos.y, rect.width, rect.height };
+	};
+
+	// ---- 交互停留模式（4.2 截图视觉验收用）：`CASCADED_IMGUI_WEBVIEW_HOLD=red|green` ----
+	// 只在**不带 --headless** 时生效：先跑到"网页像素已经画进 ImGui 窗"，green 档再经 CDP 注入一次点击、
+	// 等页面计数==1 且按钮变绿，然后**停在那一帧画面上**持续渲染（16ms/帧），供 PrintWindow 抓窗
+	//（不置前、不抢焦点），直到关窗。这条分支不做判据（判据只在 headless 跑），只核对并打出画面读数。
+	if (ctx.headlessFrames == 0)
+	{
+		std::string const hold = EnvTextA("CASCADED_IMGUI_WEBVIEW_HOLD");
+		if (!hold.empty() && hold != "red" && hold != "green")
+		{
+			fail("E_WEBVIEW_HOLD_VALUE", "未知的 CASCADED_IMGUI_WEBVIEW_HOLD=" + hold + "（只认 red / green）");
+		}
+		if (!hold.empty())
+		{
+			if (redNoHost || redNoRuntime)
+			{
+				fail("E_WEBVIEW_HOLD_VARIANT", "交互停留模式不能与 CASCADED_IMGUI_WEBVIEW_RED 同用（HOLD=" + hold +
+				                                   "、RED=" + redVariant + "）");
+			}
+			if (!waitForReading("webview_nav", 1, 40000))
+			{
+				fail("E_WEBVIEW_HOLD_NAV", "交互停留：40 秒内导航没完成（webview_error=" + readText("webview_error") +
+				                               "）");
+			}
+			if (!waitForReading("webview_capture_ok", 1, 40000))
+			{
+				fail("E_WEBVIEW_HOLD_CAPTURE", "交互停留：40 秒内没有抓到网页像素（capture_error=" +
+				                                   readText("webview_capture_error") + "）");
+			}
+			pumpFrames(4);
+			bool holdRectOk = false;
+			cacore::Rect<float> holdContent = contentRect(&holdRectOk);
+			if (!holdRectOk || holdContent.width <= 0.0f || holdContent.height <= 0.0f)
+			{
+				fail("E_WEBVIEW_HOLD_RECT", "交互停留：C++ 没有记录到非空内容区矩形（webview_rect=" +
+				                                readText("webview_rect") + "）");
+			}
+			// 页面尺寸与按钮矩形都取 ExecuteScriptAsync 的页面真值（独立 oracle），再换算成 ImGui 点。
+			std::string const holdPageSize = readText("webview_page_size");
+			std::string const holdButtonRect = readText("webview_button_rect");
+			long long holdPageW = 0;
+			long long holdPageH = 0;
+			float holdButtonX = 0.0f;
+			float holdButtonY = 0.0f;
+			float holdButtonW = 0.0f;
+			float holdButtonH = 0.0f;
+			{
+				char const* const separator = std::strchr(holdPageSize.c_str(), 'x');
+				holdPageW = std::strtoll(holdPageSize.c_str(), nullptr, 10);
+				holdPageH = separator == nullptr ? 0 : std::strtoll(separator + 1, nullptr, 10);
+				if (std::sscanf(holdButtonRect.c_str(), "%f,%f,%f,%f", &holdButtonX, &holdButtonY, &holdButtonW,
+				                &holdButtonH) != 4)
+				{
+					fail("E_WEBVIEW_HOLD_BUTTON", "交互停留：读数里没有按钮矩形（webview_button_rect=" +
+					                                  holdButtonRect + "）");
+				}
+				if (holdPageW <= 0 || holdPageH <= 0)
+				{
+					fail("E_WEBVIEW_HOLD_PAGE", "交互停留：页面尺寸解析失败（webview_page_size=" + holdPageSize + "）");
+				}
+			}
+			ImVec2 const holdButtonCenter =
+				cssToImgui(holdContent, holdPageW, holdPageH, holdButtonX + holdButtonW * 0.5f,
+				           holdButtonY + holdButtonH * 0.5f);
+			if (hold == "green")
+			{
+				if (readText("webview_click_count") != "0")
+				{
+					fail("E_WEBVIEW_HOLD_RESET", "交互停留(green)：注入点击前页面计数不是 0（" +
+					                                 readText("webview_click_count") + "）");
+				}
+				long long const holdCaptureBefore = readInt("webview_capture_ok");
+				inject.valid = true;
+				inject.x = holdButtonCenter.x;
+				inject.y = holdButtonCenter.y;
+				inject.down = true;
+				pumpFrames(2);
+				inject.down = false;
+				pumpFrames(2);
+				// 等页面计数变 1（CDP 注入与 ExecuteScript 是两条异步通道，按计数轮询，最长 15 秒）。
+				bool holdClicked = false;
+				auto const holdWaitStart = std::chrono::steady_clock::now();
+				while (true)
+				{
+					if (readText("webview_click_count") == "1")
+					{
+						holdClicked = true;
+						break;
+					}
+					double const elapsedMs =
+						std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - holdWaitStart)
+							.count();
+					if (elapsedMs > 15000.0)
+					{
+						break;
+					}
+					runFrame(ImageHandle());
+					std::this_thread::sleep_for(std::chrono::milliseconds(16));
+				}
+				if (!holdClicked)
+				{
+					fail("E_WEBVIEW_HOLD_CLICK", "交互停留(green)：CDP 点击后页面计数没变 1（" +
+					                                 readText("webview_click_count") + "，input_error=" +
+					                                 readText("webview_input_error") + "）");
+				}
+				// 点击之后至少跑满一轮抓窗周期（30 帧）：此刻**在飞**的那次抓窗可能抓的是点击前的画面，
+				// 让它先完成，再跑一轮，保证屏上那张纹理一定是"点击后"的像素。
+				pumpFrames(40);
+				if (readInt("webview_capture_ok") <= holdCaptureBefore)
+				{
+					fail("E_WEBVIEW_HOLD_CAPTURE2", "交互停留(green)：点击后没有新抓窗（capture_error=" +
+					                                    readText("webview_capture_error") + "）");
+				}
+				pumpFrames(2);
+			}
+			// 画面核对：从 ImGui 捕获 RT 取样按钮中心（与 headless 判据同一取点方式）。
+			std::vector<uint8_t> holdPixels;
+			captureFramePixels(&holdPixels, "交互停留");
+			std::array<uint8_t, 4> const holdButtonPixel =
+				PixelAtRGBA(holdPixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+				            holdButtonCenter.x, holdButtonCenter.y);
+			if (hold == "green" ? !SameRGBA(holdButtonPixel, { 0, 255, 0 }, 255)
+			                    : !SameRGBA(holdButtonPixel, { 255, 0, 0 }, 255))
+			{
+				fail("E_WEBVIEW_HOLD_PIXEL", "交互停留(" + hold + ")：按钮区 " + DescribeRGBA(holdButtonPixel) +
+				                                 "，期望 " + (hold == "green" ? "(0,255,0,255)" : "(255,0,0,255)"));
+			}
+			CA_LOG("TestImGuiWebViewPanel 交互停留就绪（HOLD={}）：按钮区 {}、点击计数 {}、内容区 ({:.1f},{:.1f} "
+			       "{:.1f}x{:.1f})、窗口标题 \"ImGui WebView Spike Test Window\" —— 可用 PrintWindow 抓窗核对"
+			       "（蓝底红按钮 / 点击后绿按钮），关窗即结束",
+			       hold, DescribeRGBA(holdButtonPixel), readText("webview_click_count"), holdContent.x, holdContent.y,
+			       holdContent.width, holdContent.height);
+			long long holdHeartbeat = 0;
+			while (!window->WindowShouldClose())
+			{
+				runFrame(ImageHandle());
+				std::this_thread::sleep_for(std::chrono::milliseconds(16));
+				if ((++holdHeartbeat % 120) == 0)
+				{
+					CA_LOG("TestImGuiWebViewPanel 交互停留中：帧 {}、捕获 ok/fail/skip={}/{}/{}、点击计数 {}、"
+					       "按钮点 {}",
+					       readInt("webview_frame"), readInt("webview_capture_ok"), readInt("webview_capture_fail"),
+					       readInt("webview_capture_skip"), readText("webview_click_count"),
+					       readText("webview_png_button"));
+				}
+			}
+			ctx.pGPUBackend->WaitIdle();
+			CA_LOG("TestImGuiWebViewPanel 交互停留结束：窗口已关（HOLD={}）", hold);
+			return;
+		}
+	}
+
+	// ---- 变体：红态①（门控不建 WebView2）----
+	if (redNoHost)
+	{
+		pumpFrames(6);
+		if (readInt("webview_controller") != 0 || readInt("webview_display") != 0)
+		{
+			fail("E_WEBVIEW_RED1_HOST", "红态① 判据要求门控不建 WebView2，实际 controller=" +
+			                                std::to_string(readInt("webview_controller")) + "、display=" +
+			                                std::to_string(readInt("webview_display")));
+		}
+		if (readInt("webview_capture_ok") != 0)
+		{
+			fail("E_WEBVIEW_RED1_CAPTURE", "红态① 不该有任何捕获成功，实际 webview_capture_ok=" +
+			                                   std::to_string(readInt("webview_capture_ok")));
+		}
+		if (readText("webview_capture_ok").empty() || readText("webview_capture_fail").empty() ||
+		    readText("webview_capture_skip").empty() || readText("webview_capture_frame").empty())
+		{
+			fail("E_WEBVIEW_RED1_KEYS", "红态① 缺少捕获计数键（webview_capture_ok/fail/skip/capture_frame 缺一判红）");
+		}
+		cacore::Rect<float> windowRect{};
+		if (!ctx.pIMGUIContext->GetWindowRect("WebView", &windowRect))
+		{
+			fail("E_WEBVIEW_RED1_WINDOW", "红态① 里 WebView 窗没有被提交（C# 探针没画空窗）");
+		}
+		std::vector<uint8_t> pixels;
+		captureFramePixels(&pixels, "红态①");
+		// 捕获帧之后**重读一次**窗矩形（与捕获帧同帧），再换算到捕获 RT 的主视口本地坐标
+		//（屏幕坐标直接用会让取样点整段偏移，取到别的窗/节点背景）。
+		if (!ctx.pIMGUIContext->GetWindowRect("WebView", &windowRect))
+		{
+			fail("E_WEBVIEW_RED1_WINDOW", "红态① 里 WebView 窗在捕获帧没有被提交（C# 探针没画空窗）");
+		}
+		windowRect = toLocal(windowRect);
+		// 取样点 = 空窗中心偏下（标题栏之下、文字行留白处）。
+		ImVec2 const samplePoint = windowSamplePoint(windowRect);
+		std::array<uint8_t, 4> const background = PixelAtRGBA(
+			pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height), samplePoint.x, samplePoint.y);
+		// 诊断（红态①的成因要能对着读数看）：窗矩形上的 3×3 网格 + 标题栏一点 + docked 标记。
+		for (int gridRow = 0; gridRow < 3; ++gridRow)
+		{
+			std::string line;
+			for (int gridCol = 0; gridCol < 3; ++gridCol)
+			{
+				float const sampleX = windowRect.x + windowRect.width * (0.12f + 0.38f * static_cast<float>(gridCol));
+				float const sampleY = windowRect.y + windowRect.height * (0.12f + 0.38f * static_cast<float>(gridRow));
+				line += "(" + std::to_string(static_cast<int>(sampleX)) + "," +
+				        std::to_string(static_cast<int>(sampleY)) + ")=" +
+				        DescribeRGBA(PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+				                                 static_cast<uint32_t>(height), sampleX, sampleY)) + " ";
+			}
+			CA_LOG("TestImGuiWebViewPanel 红态① 诊断网格 行{}：{}", gridRow, line);
+		}
+		CA_LOG("TestImGuiWebViewPanel 红态① 诊断：WebView docked={}、标题栏采样 {}、窗矩形 ({:.1f},{:.1f} {:.1f}x{:.1f})",
+		       ctx.pIMGUIContext->IsWindowDocked("WebView") ? 1 : 0,
+		       DescribeRGBA(PixelAtRGBA(pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+		                                windowRect.x + windowRect.width * 0.5f, windowRect.y + 9.0f)),
+		       windowRect.x, windowRect.y, windowRect.width, windowRect.height);
+		if (!isWindowBackground(background))
+		{
+			fail("E_WEBVIEW_RED1_PIXEL", "红态① 的 ImGui 窗区域应等于窗背景 (17,17,17,240)，实际 " +
+			                                 DescribeRGBA(background) + "（窗矩形 " +
+			                                 std::to_string(windowRect.x) + "," + std::to_string(windowRect.y) + " " +
+			                                 std::to_string(windowRect.width) + "x" +
+			                                 std::to_string(windowRect.height) + "）");
+		}
+		CA_LOG("TestImGuiWebViewPanel 红态① 通过：门控不建 WebView2 → ImGui 窗区域 {} = 窗背景 (17,17,17,240)，"
+		       "捕获计数 0/0/0（ok/fail/skip）",
+		       DescribeRGBA(background));
+		SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_SHUTDOWN", "1");
+		(void)waitForReading("webview_shutdown", 1, 8000);
+		CA_LOG("TestImGuiWebViewPanel 红态①：UDF 收尾 = {}", readText("webview_udf_cleanup"));
+		return;
+	}
+
+	// ---- 变体：运行时缺失自检 ----
+	if (redNoRuntime)
+	{
+		pumpFrames(6);
+		std::string const error = readText("webview_error");
+		if (error.find("E_WEBVIEW_RUNTIME_MISSING") == std::string::npos)
+		{
+			fail("E_WEBVIEW_RED_RUNTIME_CODE", "运行时缺失自检没有显式错误码 E_WEBVIEW_RUNTIME_MISSING，实际 webview_error=" +
+			                                       (error.empty() ? "（空）" : error));
+		}
+		if (error.find("CASCADED_IMGUI_WEBVIEW_PROBE_MODE") == std::string::npos)
+		{
+			fail("E_WEBVIEW_RED_RUNTIME_GATE", "运行时缺失的错误文本没有点名门控名，实际 webview_error=" + error);
+		}
+		if (readInt("webview_controller") != 0)
+		{
+			fail("E_WEBVIEW_RED_RUNTIME_CONTROLLER", "运行时缺失时不该建出控制器，实际 webview_controller=" +
+			                                            std::to_string(readInt("webview_controller")));
+		}
+		std::vector<uint8_t> pixels;
+		captureFramePixels(&pixels, "运行时缺失");
+		cacore::Rect<float> windowRect{};
+		if (!ctx.pIMGUIContext->GetWindowRect("WebView", &windowRect))
+		{
+			fail("E_WEBVIEW_RED_RUNTIME_WINDOW", "运行时缺失时 WebView 窗没有被提交（C# 探针没画空窗）");
+		}
+		windowRect = toLocal(windowRect);
+		ImVec2 const runtimeSamplePoint = windowSamplePoint(windowRect);
+		std::array<uint8_t, 4> const background = PixelAtRGBA(
+			pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height), runtimeSamplePoint.x,
+			runtimeSamplePoint.y);
+		if (!isWindowBackground(background))
+		{
+			fail("E_WEBVIEW_RED_RUNTIME_PIXEL", "运行时缺失时应是窗背景 (17,17,17,240)（不是静默黑屏/空白），实际 " +
+			                                       DescribeRGBA(background) + "（取样点 " +
+			                                       std::to_string(runtimeSamplePoint.x) + "," +
+			                                       std::to_string(runtimeSamplePoint.y) + "，窗矩形 " +
+			                                       std::to_string(windowRect.x) + "," +
+			                                       std::to_string(windowRect.y) + " " +
+			                                       std::to_string(windowRect.width) + "x" +
+			                                       std::to_string(windowRect.height) + "）");
+		}
+		CA_LOG("TestImGuiWebViewPanel 运行时缺失自检通过：webview_error={}、控制器 0 个、窗区域 {}（不是静默黑屏）",
+		       error, DescribeRGBA(background));
+		SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_SHUTDOWN", "1");
+		(void)waitForReading("webview_shutdown", 1, 8000);
+		CA_LOG("TestImGuiWebViewPanel 运行时缺失：UDF 收尾 = {}", readText("webview_udf_cleanup"));
+		return;
+	}
+
+	// ---- 绿态：等宿主导航完成（40 秒上限，spec R1）+ 等到第一张网页像素 ----
+	if (!waitForReading("webview_nav", 1, 40000))
+	{
+		fail("E_WEBVIEW_NAV", "40 秒内没有完成导航：webview_error=" + readText("webview_error") + "；host_error=" +
+		                          readText("webview_host_error") + "；capture_error=" +
+		                          readText("webview_capture_error"));
+	}
+	if (!waitForReading("webview_capture_ok", 1, 40000))
+	{
+		fail("E_WEBVIEW_FIRST_CAPTURE", "40 秒内没有抓到第一张网页像素：capture_error=" +
+		                                    readText("webview_capture_error") + "；host_error=" +
+		                                    readText("webview_host_error"));
+	}
+	// 再跑几帧让第一张纹理真的被 SceneView 提交（上传在 Tick、采样在同帧 ImGui pass）。
+	pumpFrames(4);
+	{
+		// 先把整批读数打出来（哪怕后面有断言失败，证据里也留得住这一行）。
+		CA_LOG("TestImGuiWebViewPanel 绿态读数：png={}（中心 {}、按钮点 {}）页面={} 按钮矩形={}、捕获 ok/fail/skip={}/{}/{}、"
+		       "最后捕获帧={}、子窗={} @ {}",
+		       readText("webview_png_size"), readText("webview_png_center"), readText("webview_png_button"),
+		       readText("webview_page_size"), readText("webview_button_rect"), readText("webview_capture_ok"),
+		       readText("webview_capture_fail"), readText("webview_capture_skip"), readText("webview_capture_frame"),
+		       readText("webview_child_class"), readText("webview_child_rect"));
+		// spec R1 / design D1：控制器固定 480x320；spec R2：外部纹理 RGBA8 480x320。
+		if (readText("webview_png_size") != "480x320")
+		{
+			fail("E_WEBVIEW_PNG_SIZE", "CapturePreview PNG 尺寸 " + readText("webview_png_size") +
+			                               "，spec 写死 480x320（DPI=1；非 1 说明 DPI 缩放进了捕获）");
+		}
+		if (readText("webview_png_center") != "0,0,255,255")
+		{
+			fail("E_WEBVIEW_PNG_CENTER", "解码后 PNG 中心 " + readText("webview_png_center") +
+			                                 "，spec 写死 (0,0,255,255)（测试页蓝底）");
+		}
+		if (readText("webview_button_rect") != "20,20,120,60")
+		{
+			if (!waitForValue("webview_button_rect", "20,20,120,60", 20000))
+			{
+				fail("E_WEBVIEW_BUTTON_RECT", "ExecuteScript 读到的按钮矩形 " + readText("webview_button_rect") +
+				                                  "，spec 写死 20,20,120,60（独立 oracle，不靠像素猜）");
+			}
+		}
+		if (readText("webview_page_size") != "480x320")
+		{
+			fail("E_WEBVIEW_PAGE_SIZE", "页面视口尺寸 " + readText("webview_page_size") + "，spec/design 写死 480x320");
+		}
+		// 计数键：缺键判红（spec R2「计数可观测」）。
+		if (readText("webview_capture_ok").empty() || readText("webview_capture_fail").empty() ||
+		    readText("webview_capture_skip").empty() || readText("webview_capture_frame").empty())
+		{
+			fail("E_WEBVIEW_CAPTURE_KEYS",
+			     "读数文件缺捕获计数键（webview_capture_ok/fail/skip/capture_frame 缺一判红）");
+		}
+		if (readInt("webview_capture_frame") <= 0)
+		{
+			fail("E_WEBVIEW_CAPTURE_FRAME", "最后捕获帧号不是正数（" + readText("webview_capture_frame") + "）");
+		}
+	}
+	bool rectOk = false;
+	cacore::Rect<float> webViewContent = contentRect(&rectOk);
+	if (!rectOk || webViewContent.width <= 0.0f || webViewContent.height <= 0.0f)
+	{
+		fail("E_WEBVIEW_CONTENT_RECT",
+		     "C++ 没有记录到非空的内容区矩形（scene id 0；webview_rect=" + readText("webview_rect") + "）");
+	}
+	// 重导航/切模式后重新读一次内容区矩形（窗口尺寸不变，但读数必须是当代值而不是上一阶段的）。
+	auto refreshContentRect = [&](char const* what) {
+		rectOk = false;
+		webViewContent = contentRect(&rectOk);
+		if (!rectOk || webViewContent.width <= 0.0f || webViewContent.height <= 0.0f)
+		{
+			fail("E_WEBVIEW_CONTENT_RECT", std::string(what) +
+			                                     "：C++ 没有记录到非空的内容区矩形（webview_rect=" +
+			                                     readText("webview_rect") + "）");
+		}
+	};
+	long long const pageWidth = std::strtoll(readText("webview_page_size").c_str(), nullptr, 10);
+	std::string const pageSizeText = readText("webview_page_size");
+	char const* const pageSizeSeparator = std::strchr(pageSizeText.c_str(), 'x');
+	long long const pageHeight =
+		pageSizeSeparator == nullptr ? 0 : std::strtoll(pageSizeSeparator + 1, nullptr, 10);
+	if (pageWidth <= 0 || pageHeight <= 0)
+	{
+		fail("E_WEBVIEW_PAGE_SIZE", "页面视口尺寸解析失败：" + pageSizeText);
+	}
+	ImVec2 const buttonCenter = cssToImgui(webViewContent, pageWidth, pageHeight, 80.0f, 50.0f);
+	ImVec2 const pageCenter = cssToImgui(webViewContent, pageWidth, pageHeight, 240.0f, 160.0f);
+	{
+		// 绿态像素：按钮区 = (255,0,0)、底区 = (0,0,255)（spec R2 写死；红态红①/③ 用别的值）。
+		std::vector<uint8_t> pixels;
+		captureFramePixels(&pixels, "绿态");
+		std::array<uint8_t, 4> const button = PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+		                                                  static_cast<uint32_t>(height), buttonCenter.x,
+		                                                  buttonCenter.y);
+		std::array<uint8_t, 4> const background = PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+		                                                     static_cast<uint32_t>(height), pageCenter.x,
+		                                                     pageCenter.y);
+		if (!SameRGBA(button, { 255, 0, 0 }, 255))
+		{
+			fail("E_WEBVIEW_BUTTON_PIXEL", "绿态按钮区 " + DescribeRGBA(button) + "，期望 (255,0,0,255)（内容区 " +
+			                                  std::to_string(webViewContent.x) + "," +
+			                                  std::to_string(webViewContent.y) + " " +
+			                                  std::to_string(webViewContent.width) + "x" +
+			                                  std::to_string(webViewContent.height) + "、注入点 " +
+			                                  std::to_string(buttonCenter.x) + "," + std::to_string(buttonCenter.y) +
+			                                  "）");
+		}
+		if (!SameRGBA(background, { 0, 0, 255 }, 255))
+		{
+			fail("E_WEBVIEW_BACKGROUND_PIXEL", "绿态底区 " + DescribeRGBA(background) + "，期望 (0,0,255,255)");
+		}
+		CA_LOG("TestImGuiWebViewPanel 绿态像素通过：按钮区 {}、底区 {}（内容区 ({:.1f},{:.1f} {:.1f}x{:.1f})）",
+		       DescribeRGBA(button), DescribeRGBA(background), webViewContent.x, webViewContent.y,
+		       webViewContent.width, webViewContent.height);
+	}
+
+	// ---- 只移动不点击（spec R3「只移动不变色」：防「只转发 move 假绿」）----
+	{
+		long long const countBefore = readInt("webview_click_count");
+		long long const moveBefore = readInt("webview_forward_move");
+		long long const downBefore = readInt("webview_forward_down");
+		inject.valid = true;
+		inject.x = buttonCenter.x;
+		inject.y = buttonCenter.y;
+		inject.down = false;
+		inject.wheel = 0;
+		pumpFrames(8);
+		if (readInt("webview_hovered") != 1)
+		{
+			fail("E_WEBVIEW_HOVER", "鼠标落在内容区里却 hovered=" + std::to_string(readInt("webview_hovered")) +
+			                            "（内容区 " + std::to_string(webViewContent.x) + "," +
+			                            std::to_string(webViewContent.y) + " " +
+			                            std::to_string(webViewContent.width) + "x" +
+			                            std::to_string(webViewContent.height) + "、注入点 " +
+			                            std::to_string(buttonCenter.x) + "," + std::to_string(buttonCenter.y) + "）");
+		}
+		if (readInt("webview_forward_move") <= moveBefore)
+		{
+			fail("E_WEBVIEW_MOVE_FORWARD", "悬停时没有注入 mouseMoved（forward_move " +
+			                                   std::to_string(moveBefore) + " → " +
+			                                   std::to_string(readInt("webview_forward_move")) + "，input_error=" +
+			                                   readText("webview_input_error") + "）");
+		}
+		if (readInt("webview_forward_down") != downBefore)
+		{
+			fail("E_WEBVIEW_MOVE_DOWN", "没按下却注入了 mousePressed（forward_down " +
+			                                std::to_string(downBefore) + " → " +
+			                                std::to_string(readInt("webview_forward_down")) + "）");
+		}
+		if (readInt("webview_click_count") != countBefore)
+		{
+			fail("E_WEBVIEW_MOVE_CLICK", "只转发移动却让页面点击计数变了（" + std::to_string(countBefore) + " → " +
+			                                 std::to_string(readInt("webview_click_count")) + "）");
+		}
+		std::vector<uint8_t> pixels;
+		captureFramePixels(&pixels, "只移动不点击");
+		std::array<uint8_t, 4> const button = PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+		                                                  static_cast<uint32_t>(height), buttonCenter.x,
+		                                                  buttonCenter.y);
+		if (!SameRGBA(button, { 255, 0, 0 }, 255))
+		{
+			fail("E_WEBVIEW_MOVE_PIXEL", "只移动不点击后按钮区 " + DescribeRGBA(button) +
+			                                "，期望仍 (255,0,0,255)（hover 无样式，防「只转发 move 假绿」）");
+		}
+		CA_LOG("TestImGuiWebViewPanel 只移动不点击通过：hovered=1、forward_move {} → {}、点击计数仍 {}、按钮仍 {}",
+		       moveBefore, readInt("webview_forward_move"), readInt("webview_click_count"), DescribeRGBA(button));
+	}
+
+	// ---- 点击（按 ExecuteScript 读到的按钮中心注入按下 + 释放）----
+	long long releaseFrame = 0;
+	{
+		long long const downBefore = readInt("webview_forward_down");
+		long long const upBefore = readInt("webview_forward_up");
+		inject.down = true;
+		pumpFrames(2);
+		inject.down = false;
+		pumpFrames(2);
+		// 释放那一帧之后，探针会排一次页面握手与一次抓窗；这里记住"释放已发生"的帧号，
+		// 后续只认这之后完成的新读数（否则会被点击之前的旧值骗过）。
+		releaseFrame = readInt("webview_frame");
+		if (readInt("webview_forward_down") <= downBefore || readInt("webview_forward_up") <= upBefore)
+		{
+			fail("E_WEBVIEW_CLICK_FORWARD", "点击没有完整注入网页（forward_down " +
+			                                   std::to_string(downBefore) + "→" +
+			                                   std::to_string(readInt("webview_forward_down")) + "、forward_up " +
+			                                   std::to_string(upBefore) + "→" +
+			                                   std::to_string(readInt("webview_forward_up")) + "、input_error=" +
+			                                   readText("webview_input_error") + "）");
+		}
+		// 等页面点击计数变 1：CDP 注入与 ExecuteScriptAsync 是两条异步通道，谁先完成不保证 ——
+		// 按"计数变 1"轮询（最长 15 秒），别把竞态读成"注入失败"。页面在这一步之前是初值（计数 0、
+		// 只移动那一步已断言过仍是 0），所以"变 1"只可能来自这次点击。
+		bool clicked = false;
+		auto const clickWaitStart = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readText("webview_click_count") == "1")
+			{
+				clicked = true;
+				break;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - clickWaitStart).count();
+			if (elapsedMs > 15000.0)
+			{
+				break;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		if (!clicked)
+		{
+			// 注入不响应（旧 U1' 的同类判据，现在是 CDP 版）：坐标已确认命中按钮（注入点 = 按
+			// ExecuteScript 读到的按钮中心换算，hovered=1，mousePressed/mouseReleased 都发出去了），
+			// 但页面点击计数不变 —— 报主循环，不静默降级。
+			fail("E_WEBVIEW_U1",
+			     "CDP Input.dispatchMouseEvent 注入无响应：坐标已确认命中按钮（注入点 " +
+			         std::to_string(buttonCenter.x) + "," + std::to_string(buttonCenter.y) +
+			         "、hovered=" + std::to_string(readInt("webview_hovered")) + "、forward_down=" +
+			         std::to_string(readInt("webview_forward_down")) + "、forward_up=" +
+			         std::to_string(readInt("webview_forward_up")) + "、input_error=" +
+			         readText("webview_input_error") + "），但页面点击计数仍 " + readText("webview_click_count") +
+			         "（script_frame=" + readText("webview_script_frame") + "、释放帧 " +
+			         std::to_string(releaseFrame) + "）—— 报主循环议其它注入通道，不静默降级");
+		}
+		CA_LOG("TestImGuiWebViewPanel 点击注入通过：页面点击计数 = {}（释放帧 {}）、forward_down/up = {}/{}",
+		       readText("webview_click_count"), releaseFrame, readInt("webview_forward_down"),
+		       readInt("webview_forward_up"));
+	}
+	// 点击后的像素：按钮区必须变绿（抓窗每 30 帧一轮，跑满一轮保证点击后完成的抓窗一定是新内容）。
+	{
+		long long const captureOkBefore = readInt("webview_capture_ok");
+		pumpFrames(45);
+		if (readInt("webview_capture_ok") <= captureOkBefore)
+		{
+			fail("E_WEBVIEW_CLICK_CAPTURE", "点击后 45 帧内没有新的抓窗完成（webview_capture_ok " +
+			                                    std::to_string(captureOkBefore) + " → " +
+			                                    std::to_string(readInt("webview_capture_ok")) + "，capture_error=" +
+			                                    readText("webview_capture_error") + "）");
+		}
+		std::vector<uint8_t> pixels;
+		captureFramePixels(&pixels, "点击后");
+		std::array<uint8_t, 4> const button = PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+		                                                  static_cast<uint32_t>(height), buttonCenter.x,
+		                                                  buttonCenter.y);
+		if (!SameRGBA(button, { 0, 255, 0 }, 255))
+		{
+			fail("E_WEBVIEW_CLICK_PIXEL", "点击后按钮区 " + DescribeRGBA(button) + "，期望 (0,255,0,255)");
+		}
+		CA_LOG("TestImGuiWebViewPanel 点击后像素通过：按钮区 = {}（绿色 = 网页 click 处理真的跑了）",
+		       DescribeRGBA(button));
+	}
+
+	// ---- 非悬停不转发（spec R3「其它窗点击计数不变」）----
+	{
+		// 切到 other-window：行为与绿态相同（不重载页面），只多画一个 `Inspector` 对照窗 ——
+		// 这样像素判据阶段没有第二个窗遮住 WebView 浮窗的采样点。
+		SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_MODE", "other-window");
+		pumpFrames(6);
+		if (readText("webview_mode") != "other-window")
+		{
+			fail("E_WEBVIEW_OTHER_MODE", "模式没有切到 other-window（webview_mode=" + readText("webview_mode") + "）");
+		}
+		if (readInt("webview_nav") != 1)
+		{
+			fail("E_WEBVIEW_OTHER_NAV", "other-window 不该重载页面，却读到 nav=" +
+			                                std::to_string(readInt("webview_nav")));
+		}
+		if (readInt("webview_click_count") != 1)
+		{
+			fail("E_WEBVIEW_OTHER_RESET", "切到 other-window 不该重置页面，点击计数变成 " +
+			                                  readText("webview_click_count") + "（期望仍 1）");
+		}
+		cacore::Rect<float> inspectorRect{};
+		if (!ctx.pIMGUIContext->GetWindowRect("Inspector", &inspectorRect))
+		{
+			fail("E_WEBVIEW_INSPECTOR", "Inspector 窗没有被提交（C# 探针没画对照窗）");
+		}
+		// 注入点要跟 `io.MousePos` / C# 探针的 hovered 判据同一个坐标空间：屏幕坐标 → 主视口本地。
+		inspectorRect = toLocal(inspectorRect);
+		// 在 Inspector 窗内找一个**落在 WebView 内容区之外**的点（两个矩形重叠时 ImGui 里鼠标可能同时
+		// 命中两个窗，这里必须取内容区之外，否则测的是"悬停转发"而不是"非悬停不转发"）。
+		ImVec2 const candidates[] = {
+			ImVec2(inspectorRect.x + inspectorRect.width * 0.1f, inspectorRect.y + inspectorRect.height * 0.5f),
+			ImVec2(inspectorRect.x + inspectorRect.width * 0.1f, inspectorRect.y + inspectorRect.height * 0.2f),
+			ImVec2(inspectorRect.x + inspectorRect.width * 0.5f, inspectorRect.y + inspectorRect.height * 0.85f),
+			ImVec2(inspectorRect.x + inspectorRect.width * 0.9f, inspectorRect.y + inspectorRect.height * 0.9f),
+		};
+		ImVec2 otherPoint(0.0f, 0.0f);
+		bool found = false;
+		for (ImVec2 const& candidate : candidates)
+		{
+			bool const insideWebView = candidate.x >= webViewContent.x && candidate.y >= webViewContent.y &&
+			                           candidate.x < webViewContent.x + webViewContent.width &&
+			                           candidate.y < webViewContent.y + webViewContent.height;
+			if (!insideWebView)
+			{
+				otherPoint = candidate;
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+		{
+			fail("E_WEBVIEW_OTHER_POINT", "Inspector 窗与 WebView 内容区完全重叠，找不到「其它窗」注入点"
+			                                  "（Inspector " + std::to_string(inspectorRect.x) + "," +
+			                                  std::to_string(inspectorRect.y) + " " +
+			                                  std::to_string(inspectorRect.width) + "x" +
+			                                  std::to_string(inspectorRect.height) + "；WebView " +
+			                                  std::to_string(webViewContent.x) + "," +
+			                                  std::to_string(webViewContent.y) + " " +
+			                                  std::to_string(webViewContent.width) + "x" +
+			                                  std::to_string(webViewContent.height) + "）");
+		}
+		long long const countBefore = readInt("webview_click_count");
+		long long const downBefore = readInt("webview_forward_down");
+		long long const skipBefore = readInt("webview_forward_skip");
+		inject.x = otherPoint.x;
+		inject.y = otherPoint.y;
+		inject.down = false;
+		pumpFrames(3);
+		inject.down = true;
+		pumpFrames(2);
+		inject.down = false;
+		pumpFrames(3);
+		if (readInt("webview_hovered") != 0)
+		{
+			fail("E_WEBVIEW_OTHER_HOVER", "鼠标在其它 ImGui 窗上却报 hovered=" +
+			                                  std::to_string(readInt("webview_hovered")));
+		}
+		if (readInt("webview_forward_down") != downBefore)
+		{
+			fail("E_WEBVIEW_OTHER_FORWARD", "非悬停仍然把按下转发进了网页（forward_down " +
+			                                    std::to_string(downBefore) + " → " +
+			                                    std::to_string(readInt("webview_forward_down")) + "）");
+		}
+		if (readInt("webview_forward_skip") <= skipBefore)
+		{
+			fail("E_WEBVIEW_OTHER_SKIP", "非悬停没有记 skip（forward_skip " + std::to_string(skipBefore) + " → " +
+			                                 std::to_string(readInt("webview_forward_skip")) + "）");
+		}
+		// 等一次"点击帧之后完成"的自主页面握手（30 帧一轮）再读计数，证明「没有新点击」是页面真值，
+		// 不是读数文件里点击之前的旧值。
+		long long const otherFrame = readInt("webview_frame");
+		if (!waitForReading("webview_script_frame", otherFrame + 2, 20000))
+		{
+			fail("E_WEBVIEW_OTHER_SCRIPT", "其它窗点击后页面握手读数没有刷新（script_frame 停在 " +
+			                                   readText("webview_script_frame") + "，点击帧 " +
+			                                   std::to_string(otherFrame) + "）");
+		}
+		if (readInt("webview_click_count") != countBefore)
+		{
+			fail("E_WEBVIEW_OTHER_CLICK", "在其它 ImGui 窗上点击后页面点击计数变了（" + std::to_string(countBefore) +
+			                                  " → " + std::to_string(readInt("webview_click_count")) + "）");
+		}
+		CA_LOG("TestImGuiWebViewPanel 非悬停不转发通过：注入点 ({:.1f},{:.1f})、hovered=0、forward_down 不变、"
+		       "点击计数仍 {}",
+		       otherPoint.x, otherPoint.y, readInt("webview_click_count"));
+	}
+
+	// ---- 红态②：不转发（no-forward）⇒ 点击计数 0 且按钮仍红 ----
+	{
+		long long const captureBefore = readInt("webview_capture_ok");
+		SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_MODE", "no-forward");
+		// 模式切换会重新导航（新文档：计数/按钮色回到初值）—— 等导航真的走完一轮 + 新页面第一张像素。
+		if (!waitForRenavigation(40000))
+		{
+			fail("E_WEBVIEW_RED2_NAV", "红态② 重新导航没有完成：webview_error=" + readText("webview_error"));
+		}
+		if (!waitForReading("webview_capture_ok", captureBefore + 1, 40000))
+		{
+			fail("E_WEBVIEW_RED2_CAPTURE", "红态② 重新导航后没有新捕获：capture_error=" +
+			                                   readText("webview_capture_error"));
+		}
+		pumpFrames(6);
+		if (readText("webview_button_rect") != "20,20,120,60")
+		{
+			fail("E_WEBVIEW_RED2_PAGE", "红态② 页面不是测试页（按钮矩形 " + readText("webview_button_rect") + "）");
+		}
+		if (readInt("webview_click_count") != 0)
+		{
+			// 重新导航后页面计数必须回 0；握手是异步的，给足一轮（最长 20 秒）再判。
+			if (!waitForValue("webview_click_count", "0", 20000))
+			{
+				fail("E_WEBVIEW_RED2_RESET", "红态② 重新导航后点击计数不是 0（" + readText("webview_click_count") + "）");
+			}
+		}
+		long long const downBefore = readInt("webview_forward_down");
+		inject.valid = true;
+		inject.x = buttonCenter.x;
+		inject.y = buttonCenter.y;
+		inject.down = true;
+		pumpFrames(2);
+		inject.down = false;
+		pumpFrames(2);
+		long long const red2Frame = readInt("webview_frame");
+		if (!waitForReading("webview_script_frame", red2Frame + 2, 20000))
+		{
+			fail("E_WEBVIEW_RED2_SCRIPT", "红态② 点击后页面握手没有刷新（script_frame 停在 " +
+			                                  readText("webview_script_frame") + "，点击帧 " +
+			                                  std::to_string(red2Frame) + "）");
+		}
+		if (readInt("webview_forward_down") != downBefore)
+		{
+			fail("E_WEBVIEW_RED2_FORWARDED", "红态② 的构造要求不转发，实际转发了按下（forward_down " +
+			                                     std::to_string(downBefore) + " → " +
+			                                     std::to_string(readInt("webview_forward_down")) + "）");
+		}
+		if (readInt("webview_click_count") != 0)
+		{
+			fail("E_WEBVIEW_RED2_COUNT", "红态② 不转发却让点击计数变成 " + readText("webview_click_count") +
+			                                 "（期望 0）—— 这条红态构造不成立，绿态判据也就不可信");
+		}
+		std::vector<uint8_t> pixels;
+		refreshContentRect("红态②");
+		captureFramePixels(&pixels, "红态②");
+		std::array<uint8_t, 4> const button = PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+		                                                  static_cast<uint32_t>(height), buttonCenter.x,
+		                                                  buttonCenter.y);
+		if (!SameRGBA(button, { 255, 0, 0 }, 255))
+		{
+			fail("E_WEBVIEW_RED2_PIXEL", "红态② 按钮区 " + DescribeRGBA(button) + "，期望仍 (255,0,0,255)");
+		}
+		CA_LOG("TestImGuiWebViewPanel 红态② 通过：不转发 → 点击计数 0、按钮仍 {}、forward_down 不变（{}）",
+		       DescribeRGBA(button), std::to_string(downBefore));
+	}
+
+	// ---- 红态③：显式白底负控页 ⇒ 区域 = 空白白 (255,255,255) ≠ 测试页蓝 ----
+	{
+		long long const captureBefore = readInt("webview_capture_ok");
+		SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_MODE", "blank");
+		if (!waitForRenavigation(40000))
+		{
+			fail("E_WEBVIEW_RED3_NAV", "红态③ 白底负控页导航没有完成：webview_error=" + readText("webview_error"));
+		}
+		if (!waitForReading("webview_capture_ok", captureBefore + 1, 40000))
+		{
+			fail("E_WEBVIEW_RED3_CAPTURE", "红态③ 白底负控页没有新捕获：capture_error=" +
+			                                   readText("webview_capture_error"));
+		}
+		pumpFrames(6);
+		if (readText("webview_button_rect") != "none")
+		{
+			if (!waitForValue("webview_button_rect", "none", 20000))
+			{
+				fail("E_WEBVIEW_RED3_BUTTON", "白底负控页里竟然读到按钮（webview_button_rect=" +
+				                                  readText("webview_button_rect") + "）");
+			}
+		}
+		if (readText("webview_png_center") != "255,255,255,255")
+		{
+			if (!waitForValue("webview_png_center", "255,255,255,255", 20000))
+			{
+				fail("E_WEBVIEW_RED3_PNG", "白底负控页解码后中心 " + readText("webview_png_center") +
+				                               "，期望 (255,255,255,255)（显式白底，与浏览器色彩方案无关）");
+			}
+		}
+		std::vector<uint8_t> pixels;
+		refreshContentRect("红态③");
+		captureFramePixels(&pixels, "红态③");
+		ImVec2 const center = cssToImgui(webViewContent, pageWidth, pageHeight, 240.0f, 160.0f);
+		std::array<uint8_t, 4> const blank = PixelAtRGBA(pixels, static_cast<uint32_t>(width),
+		                                                 static_cast<uint32_t>(height), center.x, center.y);
+		if (!SameRGBA(blank, { 255, 255, 255 }, 255))
+		{
+			fail("E_WEBVIEW_RED3_PIXEL", "红态③ 白底负控页区域 " + DescribeRGBA(blank) +
+			                                 "，期望 (255,255,255,255) ≠ 测试页蓝 (0,0,255)");
+		}
+		CA_LOG("TestImGuiWebViewPanel 红态③ 通过：白底负控页区域 = {}（空白白，≠ 测试页蓝）—— 像素确实来自网页",
+		       DescribeRGBA(blank));
+	}
+
+	// ---- 收尾：关控制器 + UDF 残留检查（design D1；临时目录用后清理检查）----
+	{
+		SetEnvA("CASCADED_IMGUI_WEBVIEW_PROBE_SHUTDOWN", "1");
+		if (!waitForReading("webview_shutdown", 1, 20000))
+		{
+			fail("E_WEBVIEW_SHUTDOWN", "设置 PROBE_SHUTDOWN=1 后 20 秒内没有关掉控制器");
+		}
+		std::string const udfPath = readText("webview_udf_path");
+		if (udfPath.empty() || udfPath == "-")
+		{
+			fail("E_WEBVIEW_UDF_PATH", "读数里没有 WebView2 用户数据目录路径（spec 写死 %TEMP%\\cascaded-imgui-webview-spike）");
+		}
+		std::string const expected =
+			(std::filesystem::temp_directory_path() / "cascaded-imgui-webview-spike").string();
+		if (udfPath != expected)
+		{
+			fail("E_WEBVIEW_UDF_VALUE", "WebView2 用户数据目录 " + udfPath + "，spec 写死 " + expected);
+		}
+		CA_LOG("TestImGuiWebViewPanel 收尾：UDF {} 的清理结果 = {}", udfPath, readText("webview_udf_cleanup"));
+	}
+	CA_LOG("TestImGuiWebViewPanel 通过：网页像素经 CapturePreview+纯 C# 解码+外部纹理进了 ImGui 窗（按钮区/底区写死色），"
+	       "CDP 点击注入让页面计数==1 且按钮变绿，只移动不变色，非悬停不注入，不注入/白底负控页/无宿主三红态互异");
+}
+
 int main(int argc, char* argv[])
 {
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
@@ -15923,6 +16989,10 @@ int main(int argc, char* argv[])
 		// 多原生窗口（ImGui 多视口）验证：同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
 		// 门控帧路径独占），只按 `--test TestImGuiMultiViewport --headless N` 单跑，不进全量顺序跑。
 		std::cout << "  TestImGuiMultiViewport\n";
+		// imgui-webview-spike 1.1/2.1/3.1：第 34 项（窗口模式 WebView2 挂主窗 HWND + CapturePreview 像素桥 +
+		// CDP 输入注入 + ExecuteScript 页面握手）。同样是独立进程用例（IMGUIContext 上下文只初始化
+		// 一次 + 门控帧路径独占），只按 `--test TestImGuiWebViewPanel --headless N` 单跑，不进全量顺序跑。
+		std::cout << "  TestImGuiWebViewPanel\n";
 		return 0;
 	}
 
@@ -16228,6 +17298,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestImGuiMultiViewport") == 0)
 			// 多原生窗口（ImGui 多视口）：独立进程用例（门控帧路径 + IMGUIContext 上下文只初始化一次），只单跑。
 			runTestWithDiagnostics("TestImGuiMultiViewport", TestImGuiMultiViewport);
+		else if (strcmp(testName.c_str(), "TestImGuiWebViewPanel") == 0)
+			// imgui-webview-spike 1.1/2.1/3.1：独立进程用例（WebView2 宿主 + 门控帧路径），只单跑。
+			runTestWithDiagnostics("TestImGuiWebViewPanel", TestImGuiWebViewPanel);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

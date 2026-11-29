@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-验收-004",
+  "id": "主张-验收-004",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "status": "未修复（只读攻击；只写证据，不改工件与代码）",
+  "claim": "三处补充验收没有可核的触发/读数：跳帧/失败计数无计数器名、读取接口、日志键、触发条件与期望值；运行时缺失只说「自检开关模拟」但没有开关名与错误码；截图要求「点击后变色」但交互模式没有点击注入路径、没有前后对照文件名和写死文字/色值。",
+  "artifact": "openspec/changes/imgui-webview-spike/design.md:25；openspec/changes/imgui-webview-spike/tasks.md:6、9、16；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:12-15、19、47-52",
+  "anchor": "design.md D2：「读回失败/尺寸未变跳帧要有计数（不静默）」；spec.md：「读回/上传失败或跳帧 MUST 有计数，MUST NOT 静默」；tasks.md 1.1：「缺失自检显式失败（evidence/1.1-*.txt）」；spec.md 场景：「WebView2 运行时不可用（自检开关模拟）」；tasks.md 4.2：「交互模式 ImGui 窗内见测试页按钮文字、点击后变色（evidence/4.2-截图.png + 核对记录）」",
+  "problem": "第一，计数不可核：工件没有给计数器命名、没有读取接口（既有先例是 `IMGUIContext::GetZeroSizeSceneViewSkips`，IMGUIContext.h:124，测试可以读前/后差值）、没有日志键、没有触发条件、没有期望值；「尺寸未变跳帧」的语义也没定——若字面理解成 bounds 不变就跳，则首帧之后每帧都跳，计数无上界；若理解成 WebView2 未重绘，计数在预热期必然大于 0，也没有合格阈值。验收文本无法写出「跑什么命令、看哪个数、期望多少」，因此不可失败。第二，运行时缺失不可复现：spec 说「自检开关模拟」，tasks 说「缺失自检」，但四份被审工件里 `no-runtime`/`SELFTEST` 零命中；既有 C# 编辑器用 `CASCADED_EDITOR_SELFTEST=no-runtime`（CSharpHost/README.md:127，测试断言见 Main.cpp:5272-5280），本 change 没有对应 gate，第三方只能卸载/改名系统 WebView2 运行时或传非法参数来构造，既不在 tasks 里，也没有固定错误码/文本/退出状态。第三，截图「点击后变色」不可执行：交互模式循环只渲染（Main.cpp:14620-14633），没有点击注入；`--capture` 只在 headless 生效（Main.cpp:15931-15933 有显式警告）；工件没有规定点击在什么时刻、经哪条路径注入，也没有要求 before/after 两张 PNG 与文件名；「写死内容」没有按钮文字或 A/B 色值，任意非空页面都能满足「见按钮/文字」。PrintWindow 本身有同窗先例（6.2-核对记录.md:3 抓到了 GLFW 窗的 ImGui 内容），所以这不是抓图方法的问题，而是「点击后」这一步没有执行路径。",
+  "evidence": "见 证据-验收-004.md。关键实测：① `Select-String IMGUIContext/header/IMGUIContext/IMGUIContext.h -Pattern 'Get\\w*(Skip|Count|Frames)'` 只有 `GetZeroSizeSceneViewSkips`（124 行），新宿主无对应接口；② 四份被审工件里 `no-runtime|SELFTEST` 零命中，而 CSharpHost/README.md:127 有 `CASCADED_EDITOR_SELFTEST=no-runtime`；③ Main.cpp:14620-14633 交互循环只 `RunGatedDockingFrame` + sleep，无点击注入；④ Main.cpp:15931-15933 明确 `--capture` 只在 headless 写图；⑤ 四份工件无按钮文字/A-B 色值。",
+  "suggestion": "① 计数：在工件写死 `GetSkippedFrames()` / `GetReadbackFailures()`（或固定日志键 `imgui-webview skip=… fail=…`）、触发方式（强制 bounds 不变、注入一次读回失败）与期望增量（例如触发后 +1、正常绿跑 0 次失败），测试读前/后差值。② 运行时缺失：命名 gate（如 `CASCADED_IMGUI_WEBVIEW_SELFTEST=no-runtime`），写进 tasks 1.1 与 README，规定固定错误码/文本与进程不崩，evidence 抄运行命令与输出。③ 截图：交互模式加一个固定帧的点击注入（经同一 ImGui→SendMouseInput 路径）或明确人类手动点击的步骤，存 before/after 两张 PNG 并写死文件名；把按钮文字与 A/B 色值写进 spec，核对记录逐项列出可见内容。若不想做交互模式点击，就删掉「点击后变色」这半句，只保留页面内容可见，把转发判据留给 headless。"
+}

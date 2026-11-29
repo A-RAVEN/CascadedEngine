@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:6,23；proposal.md:9-10；specs/imgui-webview-panel/spec.md:5,10；tasks.md:6",
+  "claim": "工件把 WebView2 composition 描述成「WebView2 把网页内容渲进宿主创建的 D3D11 交换链」，并以交换链 backbuffer→staging 读回作为 CPU 像素桥和验收判据；但 WebView2.h 的 composition 创建方法只接收 HWND 与完成回调，RootVisualTarget 只接收 IUnknown*（官方文档限定为 IDCompositionVisual 或 Windows::UI::Composition::ContainerVisual），整个头文件 0 处 SwapChain/IDXGI/D3D11。WebView2 不向宿主交换链写入，验收「backbuffer 读回特征色」没有 API 依据。"
+}

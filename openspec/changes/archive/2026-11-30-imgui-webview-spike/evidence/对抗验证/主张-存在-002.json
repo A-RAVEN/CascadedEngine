@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:6",
+  "claim": "design 把 `CreateCoreWebView2CompositionControllerAsync` 与 `SendKeyboardInput` 写成宿主要调用的 WebView2 符号；在 NuGet 缓存 1.0.4370.26 的 WebView2.h 里这两个字符串逐字 0 命中。真实创建符号是 `ICoreWebView2Environment3::CreateCoreWebView2CompositionController`（WebView2.h:44892），composition 控制器的输入方法只有 `SendMouseInput` 与 `SendPointerInput`（WebView2.h:36956、36962），没有 `SendKeyboardInput`。"
+}

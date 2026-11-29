@@ -1,0 +1,12 @@
+﻿Running: TestImGuiWebViewPanel
+TestImGuiWebViewPanel：窗口 720x480、C# 反向实现句柄 2、模式 green、红态变体 （默认）
+TestImGuiWebViewPanel 绿态读数：png=480x320（中心 0,0,255,255、按钮点 255,0,0,255）页面=480x320 按钮矩形=20,20,120,60、捕获 ok/fail/skip=1/0/0、最后捕获帧=59、子窗=Chrome_WidgetWin_0 @ 10233,10262,480,320
+TestImGuiWebViewPanel 绿态像素通过：按钮区 (255,0,0,255)、底区 (0,0,255,255)（内容区 (68.0,87.0 496.0x285.0)）
+TestImGuiWebViewPanel 只移动不点击通过：hovered=1、forward_move 0 → 9、点击计数仍 0、按钮仍 (255,0,0,255)
+TestImGuiWebViewPanel 点击注入通过：页面点击计数 = 1（释放帧 76）、forward_down/up = 1/1
+TestImGuiWebViewPanel 点击后像素通过：按钮区 = (0,255,0,255)（绿色 = 网页 click 处理真的跑了）
+TestImGuiWebViewPanel 非悬停不转发通过：注入点 (17.9,240.0)、hovered=0、forward_down 不变、点击计数仍 1
+TestImGuiWebViewPanel 红态② 通过：不转发 → 点击计数 0、按钮仍 (255,0,0,255)、forward_down 不变（1）
+TestImGuiWebViewPanel 红态③ 通过：白底负控页区域 = (255,255,255,255)（空白白，≠ 测试页蓝）—— 像素确实来自网页
+TestImGuiWebViewPanel 收尾：UDF C:\Users\76956\AppData\Local\Temp\cascaded-imgui-webview-spike 的清理结果 = partial:5（IOException:The process cannot access the file 'lockfile' because it is being used by another process.）
+TestImGuiWebViewPanel 通过：网页像素经 CapturePreview+纯 C# 解码+外部纹理进了 ImGui 窗（按钮区/底区写死色），CDP 点击注入让页面计数==1 且按钮变绿，只移动不变色，非悬停不注入，不注入/白底负控页/无宿主三红态互异

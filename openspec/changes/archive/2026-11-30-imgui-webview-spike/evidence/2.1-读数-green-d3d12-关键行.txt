@@ -1,0 +1,26 @@
+﻿# 来源：%TEMP%\webview-readings-green-d3d12.txt（原始 6925 行 / 308250 字节）
+# 后端：d3d12；本文件是按 key 逐帧取值后【只保留发生变化的值】的压缩关键行（时间顺序保留）。
+# 复跑：out\build\x64-debug\bin\GPUBackendTester.exe --test TestImGuiWebViewPanel --headless 8 --backend d3d12
+
+webview_mode：green -> other-window -> no-forward -> blank
+webview_png_size：- -> 480x320
+webview_page_size：- -> 480x320 -> none
+webview_png_center：- -> 0,0,255,255 -> 255,255,255,255
+webview_png_button：- -> 255,0,0,255 -> 0,255,0,255 -> 255,0,0,255 -> 255,255,255,255
+webview_button_rect：- -> 20,20,120,60 -> none
+webview_click_count：- -> 0 -> 1 -> 0 -> none
+webview_capture_ok：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6
+webview_capture_fail：0
+webview_capture_skip：0
+webview_capture_frame：0 -> 40 -> 59 -> 93 -> 129 -> 161 -> 166
+webview_capture_error：-
+webview_child_class：- -> Chrome_WidgetWin_0
+webview_child_rect：- -> 10105,10134,480,320
+webview_input_error：-
+webview_forward_move：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 20 -> 21 -> 22 -> 23 -> 24 -> 25 -> 26 -> 27 -> 28 -> 29 -> 30 -> 31 -> 32 -> 33 -> 34 -> 35 -> 36 -> 37 -> 38 -> 39 -> 40 -> 41 -> 42 -> 43 -> 44 -> 45 -> 46 -> 47 -> 48 -> 49 -> 50 -> 51 -> 52 -> 53 -> 54 -> 55 -> 56 -> 57 -> 58 -> 59 -> 60 -> 61 -> 62 -> 63 -> 64 -> 65 -> 66
+webview_forward_down：0 -> 1
+webview_forward_up：0 -> 1
+webview_forward_skip：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 20 -> 21 -> 22 -> 23 -> 24 -> 25 -> 26 -> 27 -> 28 -> 29 -> 30 -> 31 -> 32
+webview_hovered：0 -> 1 -> 0
+webview_shutdown：0 -> 1
+webview_udf_cleanup：- -> partial:4（IOException:The process cannot access the file 'CrashpadMetrics-active.pma' because it is being used by another process.）

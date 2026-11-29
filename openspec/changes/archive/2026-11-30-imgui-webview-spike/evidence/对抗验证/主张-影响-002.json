@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-002",
+  "face": "影响面与静默降级",
+  "severity": "blocking",
+  "claim": "headless 用例要在 tester 主线程上驱动 WebView2，但工件没有把三个硬性前提写进任务：① STA 公寓——微软线程模型文档原文「The WebView2 control is based on the Component Object Model (COM) and must run on a Single Threaded Apartments (STA) thread」「must be created on a UI thread that uses a message pump」，官方 Win32 示例还额外建 DQTAT_COM_ASTA 的 DispatcherQueue；引擎自身 C++ 源码（排除 out/ 下第三方依赖）对 CoInitializeEx/CoInitialize/RoInitialize 是 0 处，C# 侧也没有 STAThread/SetApartmentState（0 处），工件的任务里也没有任何一条做 COM 公寓初始化或打印公寓自检。② 真实时间等待——现有 headless 帧循环是全速 for 循环、无 sleep，WebView2 首帧跨进程异步，既有编辑器用例要 40 秒超时 + 每帧 5ms sleep 才等到 controller/nav 就绪；工件 D4/D5 只写「等 WebView2 首帧」「等 N 帧」，没有等待上限、轮询间隔或超时判据。③ U1 的唯一备选「挂一个 1x1 隐藏 HWND 的 DComp target」与 DWM 合成前提冲突：隐藏窗口不被 DWM 合成，网页视觉树不会出帧，备选基本不成立且工件没有第二兜底。三条叠加的后果是：任何一次红都会被归因成「U1 离屏不渲染」，实现者按错误方向切备选，而不是修公寓/等待。",
+  "location": "openspec/changes/imgui-webview-spike/design.md:31、33；openspec/changes/imgui-webview-spike/tasks.md:6、9；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:5-15；Test/GPUBackendTester/Main.cpp:300-311、5240-5247、5302；WindowSystem/private/WindowSystem_Impl.cpp:220-223；WindowSystem/header/CAWindow/WindowSystem.h:56-63",
+  "evidence_ref": "证据-影响-002.md",
+  "suggested_fix": "tasks 1.1 拆成三步并各带能失败的读数：① 公寓/消息泵自检——创建前打印线程公寓（CoInitializeEx 返回值或 CoGetApartmentType 的 APTTYPE）与每帧 glfwPollEvents 计数，断言不是 MTA；② 首帧等待——写死「每帧 sleep 5ms、总超时 40 秒、每 5 帧检查一次 controller/首帧标志」，超时失败信息必须区分「环境创建失败 / 控制器未就绪 / 首帧未到」；③ 明确禁止把 U1 备选写成隐藏窗口，改成与引擎呈现不冲突的可见窗口方案（例如独立可见小窗）并说明 DComp target 与引擎 Vulkan/D3D12 present 不共用同一 HWND 的验证方式。"
+}

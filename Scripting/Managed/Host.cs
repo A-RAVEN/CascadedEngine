@@ -244,6 +244,9 @@ namespace Scripting.Managed
                 // 停监听、断客户端、join 监听线程、关 WebView2 控制器与窗口，全部先于 hostfxr_close。
                 // 门控未开时是空操作（零日志、零副作用）。
                 Editor.EditorService.Shutdown("Host.Shutdown");
+                // imgui-webview-spike：探针的 WebView2 控制器同样必须关在引擎窗口与后端表面之前
+                // （门控未开时是空操作：控制器/纹理都没建）。
+                WebViewPanelProbe.Shutdown();
                 // 关闭顺序（csharp-render-texture-sampling 任务 3.1）：参数结构 → 纹理 → 图 → 离屏目标
                 // → 后端表面。纹理排在参数结构之后：结构持纹理引用，先放持有者。
                 LogShutdownStep("1/4 参数结构表面对象");
@@ -322,6 +325,10 @@ namespace Scripting.Managed
                 DockingFrameProbe.Tick(s_api);
                 // imgui-docking-sceneview 1.1：跨图排序 spike（同样按读数文件门控；不依赖新绑定）。
                 SceneViewSpikeProbe.Tick(s_api);
+                // imgui-webview-spike 1.1 / 2.1 / 3.1：ImGui 窗内嵌 WebView2 的探针（门控
+                // `CASCADED_IMGUI_WEBVIEW_PROBE` = 读数文件路径；不设时零行为）。它自己在 OnFrame 里画
+                // `WebView` 窗并把网页像素经外部纹理交给 ImGui 采样。
+                WebViewPanelProbe.Tick(s_api);
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 GameAssembly.Update(deltaSeconds);
@@ -1139,6 +1146,16 @@ namespace Scripting.Managed
         internal static ScriptRenderBackend DockingRenderBackend()
         {
             return EnsureRenderProbeBackend();
+        }
+
+        /// <summary>
+        /// imgui-webview-spike 1.1：WebView2 宿主探针要挂到**主窗** HWND 上（与既有编辑器用例同一宿主模式：
+        /// `CreateCoreWebView2ControllerAsync(主窗 Hwnd)`），所以这里把最近一次 `EnsureBound` 绑定的窗口
+        /// 表面对象交出去；两张窗口表还没绑好时返回空（探针据此写 `E_WEBVIEW_PARENT_HWND`，不静默）。
+        /// </summary>
+        internal static IWindow ScriptMainWindow()
+        {
+            return s_system != null ? s_window : null;
         }
 
         /// <summary>

@@ -1,0 +1,96 @@
+imgui-webview-spike 任务 1.1 证据：C# 探针的离屏 WebView2 宿主 + 网页像素到达
+================================================================================
+实现：Scripting/Managed/Editor/WebViewSpikeHost.cs（宿主/捕获/解码/上传/输入）+ WebViewPanelProbe.cs（门控、读数）
+工件口径：spec R1（宿主离屏 + 像素到达 + 空白页负控 + 运行时缺失显式失败）
+
+构建（唯一合法路径 python build.py --config Debug）：
+  BUILD SUCCESSFUL（日志 %TEMP%\wv-build7.log 尾部：
+  「[耗时] configure 0.0s / codegen 2.0s / 编译 25.5s / 托管侧 2.4s / 前端 4.3s / 合计 175.5s」+「BUILD SUCCESSFUL」）
+  下文四条读数全部来自**同一次构建**的 out\build\x64-debug\bin\GPUBackendTester.exe。
+
+跑法（每条用例自建 %TEMP%\cascaded_webview_spike_readings.txt 作为 CASCADED_IMGUI_WEBVIEW_PROBE）：
+  Vulkan 绿态：--test TestImGuiWebViewPanel --headless 8 --backend vulkan
+  D3D12  绿态：--test TestImGuiWebViewPanel --headless 8 --backend d3d12
+  红态①：     CASCADED_IMGUI_WEBVIEW_RED=no-host   + 同上（vulkan）
+  运行时缺失： CASCADED_IMGUI_WEBVIEW_RED=no-runtime + 同上（vulkan）
+  结果 JSON（%TEMP%\wv7.log 原文）：
+    VULKAN=0 {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":4297,"exit_code":0}
+    D3D12=0  {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":7170,"exit_code":0}
+  %TEMP%\wv8.log 原文：
+    NOHOST=0 {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":287,"exit_code":0}
+    NORT=0   {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":301,"exit_code":0}
+
+一、宿主：窗口模式控制器挂**主窗 HWND**、子 HWND 摆屏外、480x320、spike 专用 UDF
+-----------------------------------------------------------------------------
+读数（webview-readings-green-vk.txt / -green-d3d12.txt 逐字）：
+  webview_child_class=Chrome_WidgetWin_0
+  webview_child_rect=10233,10262,480,320      ← vulkan 那次：屏外（x/y ≈ 10000 量级）、尺寸 480x320
+  webview_child_rect=10105,10134,480,320      ← d3d12 那次（进程/UDF 不同，坐标略不同）
+  webview_udf_path=C:\Users\76956\AppData\Local\Temp\cascaded-imgui-webview-spike
+                                              ← spec R1 写死的 spike 专用目录（与编辑器默认目录隔离）
+  webview_png_size=480x320                     ← CapturePreviewAsync(PNG) 的尺寸；RasterizationScale 钉 1.0 后
+                                                 与控制器 480x320 一致（DPI 校准见"五"）
+面板日志（%TEMP%\wv7-vk-panel.log，已去掉 ANSI 色码；同文见 3.1-绿态面板日志关键行.txt）：
+  「TestImGuiWebViewPanel 绿态读数：png=480x320（中心 0,0,255,255、按钮点 255,0,0,255）页面=480x320
+    按钮矩形=20,20,120,60、捕获 ok/fail/skip=1/0/0、最后捕获帧=59、子窗=Chrome_WidgetWin_0 @ 10233,10262,480,320」
+
+二、网页像素到达（spec R1 场景一：解码后中心 = (0,0,255)）
+--------------------------------------------------------
+webview_png_center 取值序列（vulkan 与 d3d12 **相同**）：
+  -  →  0,0,255,255  →  255,255,255,255
+  前者 = data: URL 测试页蓝底 #0000FF 解码后的中心像素（(240,160)）——写死期望 (0,0,255) 命中；
+  后者 = 红态③ 的显式白底负控页（见 3.1）。
+webview_png_button 序列（两后端相同）：
+  -  →  255,0,0,255  →  0,255,0,255  →  255,0,0,255  →  255,255,255,255
+  （按钮红 → CDP 点击后变绿 → 红态② 重新导航回红 → 白底负控页）
+
+三、红态①：门控不建 WebView2 ⇒ ImGui 窗区域 = 窗背景（校准后的写死值 (17,17,17,240)）
+------------------------------------------------------------------------------------
+命令：$env:CASCADED_IMGUI_WEBVIEW_RED='no-host'; ... --test TestImGuiWebViewPanel --headless 8 --backend vulkan
+结果：pass / exit_code=0 / 287ms（%TEMP%\wv8.log）
+面板日志 %TEMP%\wv8-red-panel.log 原文（见 1.1-红态①面板日志.txt）：
+  红态① 诊断网格 行0：(76,82)=(17,17,17,240) (127,82)=(17,17,17,240) (178,82)=(17,17,17,240)
+  红态① 诊断网格 行1：(76,152)=(17,17,17,240) (127,152)=(17,17,17,240) (178,152)=(17,17,17,240)
+  红态① 诊断网格 行2：(76,221)=(17,17,17,240) (127,221)=(17,17,17,240) (178,221)=(17,17,17,240)
+  红态① 诊断：WebView docked=0、标题栏采样 (41,74,122,255)、窗矩形 (60.0,60.0 135.0x184.0)
+  红态① 通过：门控不建 WebView2 → ImGui 窗区域 (17,17,17,240) = 窗背景 (17,17,17,240)，捕获计数 0/0/0（ok/fail/skip）
+  红态①：UDF 收尾 = absent
+读数（1.1-读数-red1.txt 全文随附）：webview_controller=0、webview_display=0、
+  webview_capture_ok/fail/skip=0/0/0、webview_input_error=-、webview_udf_cleanup=absent
+判读：区域里是 ImGui 自己画的窗背景（2.5× 采样点全同值），**不是**页面蓝/白/红/绿 —— 绿态像素来自网页、
+      不是宿主自绘；同时证明"门控不建 WebView2"这条路径确实什么都没建（控制器 0、捕获 0）。
+
+四、运行时缺失自检（spec R1 场景三：显式失败，点名错误码 + 门控名）
+------------------------------------------------------------------
+命令：$env:CASCADED_IMGUI_WEBVIEW_RED='no-runtime'; ...（同上）
+结果：pass / exit_code=0 / 301ms（%TEMP%\wv8.log）
+读数（1.1-读数-noruntime.txt 全文随附）逐字：
+  webview_mode=no-runtime
+  webview_error=E_WEBVIEW_RUNTIME_MISSING：WebView2 运行时缺失（自检门控 CASCADED_IMGUI_WEBVIEW_PROBE_MODE=no-runtime 模拟；不建环境/控制器）
+  webview_controller=0、webview_nav=0、webview_display=0、webview_capture_ok/fail/skip=0/0/0、
+  webview_input_error=-、webview_shutdown=1、webview_udf_cleanup=absent
+该变体用例内的断言（exit 0 即通过）：错误码 E_WEBVIEW_RUNTIME_MISSING 在、门控名
+CASCADED_IMGUI_WEBVIEW_PROBE_MODE 在、控制器 0 个、窗区域 = (17,17,17,240)（不是静默黑屏/空白）。
+说明：该变体的面板 stdout 行没有被单独留存（%TEMP%\wv8-nort.log 是引擎侧日志）；这里以结果 JSON
+      （pass/301ms）+ 读数文件为准，读数里错误码与门控名都是原文。
+
+五、校准记录（改前 → 改后，依据都是实测；对应 tasks 2.1「写死值以实测校准一次后锁定」）
+---------------------------------------------------------------------------------------
+1. 捕获色彩：初版解码 PNG 中心 (40,10,245,255)（vulkan/d3d12 逐字节相同）→ 给 WebView2 环境加
+   --force-color-profile=srgb 后 (0,0,255,255)。成因：CapturePreview 输出按显示器 ICC 做色彩管理，
+   不钉 sRGB 的话写死值会随显示器配置漂移。
+2. DPI：初版 page_size=384x256（= 480x320 ÷ 1.25，系统 125%）；只设 RasterizationScale=1.0 会被
+   WebView2 的自动检测改回 → 加 ShouldDetectMonitorScaleChanges=false 后 page_size=480x320。
+3. 红①取样坐标系：初版把 IMGUIContext::GetWindowRect 的**屏幕坐标**直接当捕获 RT 的本地坐标用，取到
+   ImGui 空 dock 节点背景 (51,51,51) → 加 toLocal（rect − ImGui::GetMainViewport()->Pos）后取到真窗背景。
+4. 窗背景写死值：(14,14,14)（docking 批"窗背景压在全透明图像上"的旧读数）→ (17,17,17,240)
+   （ImGuiCol_WindowBg 0.06/0.94 混在空 dock 节点背景 51 上：15*0.94 + 51*0.06 ≈ 17，alpha = 0.94*255 ≈ 240；
+   本文件第三节 2.5× 采样点 9 点全同值可复核）。判据同时比 RGB 与 alpha（只判 RGB 会把网页半透明像素混进来）。
+5. 空窗文本：运行时缺失自检初版把完整错误塞进窗里 → 窗被撑到 801x184、取样点落到窗外；改成固定短串
+   「WebView2：没有可显示的纹理」+ 8 行空白，窗几何与红①一致（135x184）。
+
+六、UDF 与临时文件
+------------------
+绿态跑完 `controller.Close()` 后做残留检查：webview_udf_cleanup=partial:5 / partial:4
+（IOException: lockfile / CrashpadMetrics-active.pma 被其它进程占用 —— Edge 子进程退出滞后）。
+如实记录、不静默：清理不干净时读数里能看到剩余文件数与原因；下一次跑会新建同一目录（不影响结果）。

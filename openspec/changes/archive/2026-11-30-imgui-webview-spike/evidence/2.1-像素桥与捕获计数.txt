@@ -1,0 +1,61 @@
+imgui-webview-spike 任务 2.1 证据：PNG → 外部纹理 → IImGui.SceneView 的像素桥 + 捕获计数可观测
+==================================================================================================
+实现：WebViewSpikeHost（CapturePreviewAsync(PNG) → PngDecoder 纯 C# 解码 → CreateGPUTexture(480x320) 上传）
+      + WebViewPanelProbe（门控帧路径 OnFrame 调 IImGui.SceneView("WebView", 0, tex)；捕获时机与计数键）
+工件口径：spec R2（SceneView 显示 + 双后端一致 + 计数可观测）
+
+跑法（同一次 python build.py --config Debug 的最终二进制；结果为 pass）：
+  VULKAN=0 {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":4297,"exit_code":0}
+  D3D12=0  {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":7170,"exit_code":0}
+读数：%TEMP%\webview-readings-green-vk.txt（原始 7765 行 / 342878 字节）
+      %TEMP%\webview-readings-green-d3d12.txt（原始 308250 字节）
+压缩关键行随附：2.1-读数-green-vk-关键行.txt / 2.1-读数-green-d3d12-关键行.txt
+
+一、ImGui 窗里看到的是网页像素（spec R2 场景一：按钮区 (255,0,0)、底区 (0,0,255)）
+-------------------------------------------------------------------------------
+面板日志 %TEMP%\wv7-vk-panel.log 原文（去掉 ANSI 色码）：
+  「TestImGuiWebViewPanel 绿态像素通过：按钮区 (255,0,0,255)、底区 (0,0,255,255)（内容区 (68.0,87.0 496.0x285.0)）」
+判读：取样点在 ImGui **捕获 RT** 上，按「网页 CSS 坐标 → 内容区矩形」换算（css(80,50) = 按钮中心、
+      css(240,160) = 底区中心）；内容是 CapturePreview 的 PNG 解出来再上传的那张纹理 ——
+      即"网页渲染 → 捕获 → 纯 C# 解码 → 上传 → ImGui 采样"整链真的通了，不是别的东西画的色块。
+
+二、捕获时机与计数键（spec R2 场景三：webview_capture_ok/fail/skip + 最后捕获帧号；缺键判红）
+-------------------------------------------------------------------------------------------
+vulkan 读数序列（2.1-读数-green-vk-关键行.txt 逐字）：
+  webview_capture_ok：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6
+  webview_capture_fail：0            ← 全程 0 次失败
+  webview_capture_skip：0            ← 全程 0 次跳帧（请求都赶在"没有在飞任务"的时候）
+  webview_capture_frame：0 -> 59 -> 79 -> 116 -> 148 -> 180 -> 187   ← 最后捕获帧号（探针 Tick 序号）
+  webview_capture_error：-           ← 没有捕获错误
+  webview_png_size：- -> 480x320     ← 上传纹理 480x320（RGBA8）
+d3d12 读数序列（同形）：
+  webview_capture_ok：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6
+  webview_capture_fail：0 / webview_capture_skip：0
+  webview_capture_frame：0 -> 40 -> 59 -> 93 -> 129 -> 161 -> 166
+时序对得上"导航完成 + 注入后 + 每 30 帧"：
+  · 首次捕获 59（vulkan）/ 40（d3d12）= **导航完成**后立刻排的那一次（面板日志「最后捕获帧=59」时
+    ok=1/1/0 也印证）；
+  · 相邻两次捕获间隔 20~37 帧 = 完成后 30 帧的定期重抓 + 捕获往返本身占几帧（CapturePreviewAsync 是异步）；
+  · 点击那一步会**额外**插入一次抓窗（注入后立即排）—— 所以"点击后像素"能在点击后几帧内就拿到新内容。
+缺键判红：用例在绿态里逐键检查 webview_capture_ok/fail/skip/capture_frame 都非空（fail 码 E_WEBVIEW_CAPTURE_KEYS），
+且 webview_capture_frame 必须是正数（E_WEBVIEW_CAPTURE_FRAME）；红①变体在"没有宿主"时同样要求这四个键存在。
+
+三、双后端一致（spec R2 场景二）
+-------------------------------
+两后端读数逐项相同（压缩关键行对照）：
+  webview_png_size=480x320          （两边都是）
+  webview_page_size=480x320         （两边都是；DPI 钉 1.0 后 CSS=物理）
+  webview_button_rect=20,20,120,60  （两边都是；ExecuteScript 读页面真值）
+  webview_png_center=0,0,255,255    （两边都是；解码后中心）
+  webview_png_button=255,0,0,255 → 0,255,0,255 → 255,0,0,255  （两边序列相同）
+  webview_click_count=0 → 1 → 0     （两边相同）
+  webview_child_class=Chrome_WidgetWin_0（两边相同）
+像素断言也是两条跑都过：vulkan/d3d12 的结果 JSON 都是 status=pass、exit_code=0。
+说明：CPU 桥（捕获→解码→上传）与后端无关，两后端只差在纹理上传/采样实现。
+
+四、纹理与上传（实现细节，便于复看代码）
+---------------------------------------
+CreateGPUTexture：format=E_R8G8B8A8_UNORM、type=e2D、480x320、layers=1、mipLevels=1、samples=1、
+access=eSampled|eTransferDst|eTransferSrc；每张解码后的 RGBA 字节经
+GPUGraph.Create() → ScriptUpload.ScheduleData(image, pixels) → Finalize(eSampled) → ExecuteGraph + WaitIdle
+上传，然后同一帧的 ImGui pass 直接采样（与 docking 批的外部纹理路径一致）。

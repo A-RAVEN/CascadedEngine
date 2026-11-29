@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:6",
+  "claim": "工件写输入经 SendMouseInput/SendKeyboardInput 转发；SendKeyboardInput 在 WebView2.h 与 Microsoft.Web.WebView2.Core.dll 中都 0 次出现，头文件只有 SendMouseInput 与 SendPointerInput。键盘转发虽被列为非目标，但该符号本身在 SDK 中不存在。"
+}

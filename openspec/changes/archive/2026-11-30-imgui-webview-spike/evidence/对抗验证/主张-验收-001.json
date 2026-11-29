@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-验收-001",
+  "id": "主张-验收-001",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "status": "未修复（只读攻击；只写证据，不改工件与代码）",
+  "claim": "核心像素判据的期望色没有写死：A/B 与「清屏色」在工件里零个像素期望色值（hex/rgb），测试页也不存在；红态①「不建 WebView2 则保持清屏色」还与现有宿主窗绘制路径冲突——铺满视口的 ImGui 窗会画窗口背景，未上传纹理时区域不是 IMGUI 通道的清屏色（默认 0,0,0,0）。因此绿态、红态①、红态②的读数可能同色，写不出可失败的断言，「两红态与绿态互异」不成立。",
+  "artifact": "openspec/changes/imgui-webview-spike/proposal.md:12；openspec/changes/imgui-webview-spike/design.md:29；openspec/changes/imgui-webview-spike/tasks.md:6、9；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:10、24",
+  "anchor": "tasks.md 2.1：「验收：headless 捕获 ImGui 窗区域=色 A（**红态：不上传则清屏色**）」；design.md D4：「红态①：不创建 WebView2（门控）→ 区域保持清屏色≠A；红态②：不转发点击 → 仍=A。两红态与绿态互异。」；spec.md：「区域像素 MUST 等于测试页特征色 A（写死期望）；**红态：无桥（不上传）则区域为清屏色**」",
+  "problem": "第一，工件里没有任何色值：对四份被审工件搜 `#[0-9A-Fa-f]{3,8}`、`rgb(`、`rgba(` 零命中（只命中「特征色」「清屏色」这些词），change 内也没有任何 html/js/css 测试页。A、B、清屏色、按钮位置都留给实现者临场决定，「写死期望」只是承诺，不是工件里写死的判据；实现者可以先跑测试再挑一个能让红态通过的 A（例如 A 等于清屏色或 ImGui 窗背景）。第二，红态①的期望值与现有绘制路径不一致：IMGUI 通道用 `AttachmentConfig::Clear()`（IMGUIContext.cpp:1483），默认清屏值是 (0,0,0,0)（Common.h:558-562）；但现有 spike 显示钩子 `DrawExternalTextureForSpike` 把窗口铺满主视口、Push 掉 padding、`ImGui::Begin` 后 `ImGui::Image`（IMGUIContext.cpp:759-773、722），没有 `NoBackground`，所以只要宿主窗打开，区域中心就是 ImGui 窗口背景（暗色、alpha 混合后非 0,0,0,0），不是清屏色。工件没有规定红态①是否仍画宿主窗：画了就不是清屏色，不画才是清屏色，但「不画窗」已经不只是「不建 WebView2」。第三，红态①与②概念上不同（无 WebView2 vs 有 WebView2 但不转发），但两者唯一被写下的观测值是「清屏色」和「A」，工件没有约束 A≠清屏色≠窗口背景；A 一旦取成其中任一色，绿态、红态①、红态②同色，互异判据无法构造。",
+  "evidence": "见 证据-验收-001.md。关键实测：① 对四份被审工件的 `Select-String -Pattern '#[0-9A-Fa-f]{3,8}\\b|rgb\\(|rgba\\('` 零命中；② change 内 `*.html,*.js,*.css` 零文件；③ IMGUIContext.cpp:1483 的 `AttachmentConfig::Clear()` 与 Common.h:561 的 `ClearColorValue{ 0, 0, 0, 0 }`；④ IMGUIContext.cpp:759-773 的铺满视口宿主窗与 722 的 `ImGui::Image`；⑤ Main.cpp:14932-14934 的既有红态实测「捕获中心 = ImGui 窗背景（14,14,14,0）」。",
+  "suggestion": "在工件里写死判据卡：给出测试页完整内容（按钮文字、按钮 CSS 矩形、A/B/悬停色、页面四角标记色、点击计数）与三个精确 RGBA（A、B、清屏色），并明确 A、清屏色、ImGui 窗口背景三者互异。明确红态①是否仍绘制宿主窗：若仍绘制，期望写「窗口背景色」而不是「清屏色」；若不绘制，写明「连宿主窗一起跳过」并给出 gate 名。把「等于 A」的单点判据改成多点/图案匹配（按钮色块中心 + 页面四角标记 + 计数区域），红态①/②/绿态各给 gate 名与运行命令，要求三份读数两两不同。若保留「清屏色」，先写死它的数值，并在测试里显式把捕获目标 clear 成该色。"
+}

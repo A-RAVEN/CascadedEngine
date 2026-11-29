@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-验收-003",
+  "id": "主张-验收-003",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "status": "未修复（只读攻击；只写证据，不改工件与代码）",
+  "claim": "U1 的「读回非清屏色」不足以证明 WebView2 真渲染：它是负向存在性检查，宿主自清成任意非清屏色、未初始化/陈旧 staging 内容都能通过；没有页面握手/同帧正控、没有空白页负控，测试也没有独立于被测代码的 D3D11 交换链读回路径。且 tasks 1.1 对 U1 的两种结果都不判失败（有像素算通、无像素转备选），U1 的答案无法被证伪。",
+  "artifact": "openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:5、10；openspec/changes/imgui-webview-spike/design.md:31；openspec/changes/imgui-webview-spike/tasks.md:6",
+  "anchor": "spec.md：「WebView2 渲染内容 MUST 到达该交换链 backbuffer（读回像素非清屏色可核）」；spec.md 场景：「交换链 backbuffer 读回像素 MUST 含测试页特征色（非全零/非清屏色）」；tasks.md 1.1：「backbuffer 读回含特征色 A（**红态：不建 WebView2 则清屏色**）……**先验 U1：DComp target 不挂可见 HWND 是否有像素；无则报主循环启用隐藏 HWND 备选。**」",
+  "problem": "第一，「非清屏色」只排除一种颜色，不能证明写像素的是 WebView2。D3D11 交换链初始内容未定义，宿主可以自己 clear 成任意非清屏色；staging 资源未初始化或上一帧残留也会给出非清屏色；这些都能通过「非全零/非清屏色」。第二，没有页面侧正控：工件没有要求页面加载完成握手、页面 nonce、按钮/文字特征图案或多点采样；「含测试页特征色」的括号把判据降成「非全零/非清屏色」，任意噪声即可满足。第三，没有负控：没有「导航到 about:blank/空白页应不匹配」的对照，也没有「创建控制器但不导航」的对照，因此无法区分「WebView2 真渲染」与「宿主自己写/陈旧缓冲」。第四，没有独立读回路径：测试的 `ReadbackRGBA` 读的是 IMGUI pass 镜像出来的引擎 captureRT（Main.cpp:14802-14808；镜像逻辑 IMGUIContext.cpp:1517-1518），发生在像素上传之后；D3D11 交换链不在引擎后端的图像句柄表里，除非宿主主动暴露原始字节（工件没有要求接口或固定证据格式），U1 的读数是同一段被测代码自报。第五，U1 没有失败态：tasks 1.1 说「有像素」就继续、「无像素」就启用隐藏 HWND 备选，两种结果都被接受，没有任何一步会因为「不是 WebView2 渲染」而判红；备选一旦启用，读回非清屏也不能区分「离屏 DComp 渲染」与「隐藏 HWND 合成」，U1 原问题被换掉。",
+  "evidence": "见 证据-验收-003.md。关键实测：① spec.md:5、10 的「非清屏色」；② IMGUIContext.cpp:1483 + Common.h:561 的清屏默认值 (0,0,0,0)；③ Main.cpp:14802-14808 的 `ReadbackRGBA(ctx, captureRT, …)` 与 IMGUIContext.cpp:1517-1518 的镜像 pass，证明读的是上传后的引擎图，不是 D3D11 backbuffer；④ tasks.md:6 的 U1 两种结果均放行；⑤ 既有 editor-web-render-spike 已用 `spikePage` / `spikeMatched` 做页面握手与同帧对账（CSharpHost/README.md:191），本工件未沿用。",
+  "suggestion": "把 U1 判据改成同帧正控 + 负控：页面加载完成后经 `PostWebMessageAsJson`（或 `ExecuteScriptAsync`）回报一个随机 nonce 或页面特征图案；同一帧分别取①控制器的 `CapturePreviewAsync` 输出、②交换链读回的原始像素，两者做多点/整图哈希一致才判「WebView2 真渲染进交换链」。再加两个负控：导航到 about:blank/空白页时必须不匹配；创建控制器但不导航时必须不匹配。要求宿主暴露交换链原始读回接口（或固定格式的 evidence 文件，含宽高、RGBA 字节与采样点），让测试不依赖被测代码自报。若启用隐藏 HWND 备选，单独记录「离屏」与「隐藏 HWND」两组读数，不要把后者算作 U1 的「渲染成立」。"
+}

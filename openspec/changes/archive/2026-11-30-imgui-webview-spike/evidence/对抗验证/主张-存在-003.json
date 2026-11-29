@@ -1,0 +1,4 @@
+{
+  "where": "openspec/changes/imgui-webview-spike/design.md:23；openspec/changes/imgui-webview-spike/specs/imgui-webview-panel/spec.md:5",
+  "claim": "design 与 spec 把 `put_Bounds` 归到 `CoreWebView2CompositionController` 上；`ICoreWebView2CompositionController` 接口（WebView2.h:36947-36993）只有 get/put_RootVisualTarget、SendMouseInput、SendPointerInput、get_Cursor、get_SystemCursorId、add/remove_CursorChanged，没有 Bounds 与 put_Bounds。`put_Bounds` 在 `ICoreWebView2Controller`（WebView2.h:39240），官方文档说明实现 composition 接口的对象同时实现 controller 接口，官方示例用 `query<ICoreWebView2Controller>()` 取得该接口再设 Bounds。"
+}

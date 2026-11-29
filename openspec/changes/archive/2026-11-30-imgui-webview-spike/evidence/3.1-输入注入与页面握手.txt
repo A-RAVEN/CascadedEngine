@@ -1,0 +1,96 @@
+imgui-webview-spike 任务 3.1 证据：输入注入（CDP）+ ExecuteScript 页面握手 oracle
+================================================================================
+实现：WebViewSpikeHost.DispatchMouseMove/Pressed/Released/Wheel（CDP Input.dispatchMouseEvent）
+      + WebViewSpikeHost.HandshakeScript（ExecuteScriptAsync 读按钮 getBoundingClientRect + 点击计数）
+      + WebViewPanelProbe.PumpInput（悬停判定、ImGui 点 → 网页 CSS 点换算、按下/释放边沿）
+工件口径：spec R3（悬停注入、独立 oracle、点击计数==1 且按钮变绿、非悬停不注入、只移动不变色）
+
+跑法（最终二进制；四条结果）：
+  VULKAN=0 {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":4297,"exit_code":0}
+  D3D12=0  {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":7170,"exit_code":0}
+  NOHOST=0 {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":287,"exit_code":0}
+  NORT=0   {"name":"TestImGuiWebViewPanel","status":"pass","duration_ms":301,"exit_code":0}
+面板日志：%TEMP%\wv7-vk-panel.log（已去 ANSI 色码，见 3.1-绿态面板日志关键行.txt）
+读数：%TEMP%\webview-readings-green-vk.txt / -green-d3d12.txt（压缩关键行见 2.1-读数-*）
+
+一、U1'（唯一新未知）的裁决：PostMessage 证伪 → 改 CDP（**先记失败，再记成功**）
+-------------------------------------------------------------------------------
+初版实现（已删除）：把合成 WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_LBUTTONUP PostMessage 到 WebView2 子窗
+Chrome_WidgetWin_0。实测结果（主循环回传原话逐字）：
+  「你的 U1' 读数（坐标命中、forward_down/up=1、计数仍 0）确认 PostMessage 对 WebView2 无效」
+  —— 即：注入点按 ExecuteScript 读到的按钮中心换算、hovered=1、两条按键消息都 PostMessage 成功，
+  页面 window.__clicks 仍是 0。结论：Chromium 的输入管线走浏览器侧注入，不读窗口消息队列里的合成消息；
+  SendMessage 同病，不再尝试。
+  【证据可追溯性说明】这条失败跑的读数文件（%TEMP%\cascaded_webview_spike_readings.txt）已被后续跑覆盖，
+  上面引用的是当时主循环回传的失败读数摘要；失败判据码是 E_WEBVIEW_U1（现仍在用例里，含义见下）。
+裁决（主循环同步后的 spec R3 / design D3/D6）：改用
+  CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", json)
+  json = {"type":"mousePressed|mouseReleased|mouseMoved|mouseWheel","x":CSS,"y":CSS,
+          "buttons":0|1,"button":"left","clickCount":1,"deltaX":0,"deltaY":<wheel>}
+  坐标 = **CSS px**（页面里 getBoundingClientRect 量到的 20,20,120,60 直接可用；DPI 钉 1.0 后 CSS=物理 480x320）。
+  这是 Puppeteer 同款官方自动化通道，与窗口可见性/位置无关。
+
+二、点击注入 → 页面响应（spec R3 场景一：计数==1 且按钮区变绿）
+-------------------------------------------------------------
+面板日志原文：
+  「TestImGuiWebViewPanel 点击注入通过：页面点击计数 = 1（释放帧 76）、forward_down/up = 1/1」
+  「TestImGuiWebViewPanel 点击后像素通过：按钮区 = (0,255,0,255)（绿色 = 网页 click 处理真的跑了）」
+读数序列（vulkan 与 d3d12 相同，2.1-读数-* 逐字）：
+  webview_click_count：- -> 0 -> 1 -> 0 -> none
+      （0 = 初值；1 = CDP 点击后 ExecuteScript 读到的页面真值；0 = 红态② 重新导航后的新文档；none = 白底负控页无按钮）
+  webview_png_button：- -> 255,0,0,255 -> 0,255,0,255 -> 255,0,0,255 -> 255,255,255,255
+      （按钮红 → 点击后绿 → 红态②重置回红 → 白底页）
+  webview_forward_down：0 -> 1 ；webview_forward_up：0 -> 1     ← CDP 按下/释放各一次
+  webview_input_error：-                                        ← CDP 通道全程无错误
+判读：**计数（ExecuteScript 的独立 oracle）与像素（捕获 RT 的按钮区）两条证据同时成立**，
+      而且它们是两条独立通道（前者问页面 JS，后者看渲染像素）—— 不是靠像素猜"点到了"，也不是靠页面自报画面对。
+
+三、只移动不点击（spec R3 场景三：按钮必须保持 (255,0,0)，防「只转发 move 假绿」）
+------------------------------------------------------------------------------
+面板日志原文：
+  「TestImGuiWebViewPanel 只移动不点击通过：hovered=1、forward_move 0 → 9、点击计数仍 0、按钮仍 (255,0,0,255)」
+读数：webview_hovered：0 -> 1 -> 0（悬停进内容区、最后退出）；webview_forward_move 逐帧 +1 到 66
+      （每次悬停帧都经 CDP 注入 mouseMoved）；webview_forward_down 保持 0 直到第一次点击。
+判读：move 确实注入进网页（计数在涨），但按钮颜色不变、点击计数不变 —— 测试页 hover 无样式，
+      所以"只转发 move"不可能把按钮点绿。
+
+四、非悬停不注入（spec R3 场景二：其它 ImGui 窗点击，页面计数不变）
+---------------------------------------------------------------
+面板日志原文：
+  「TestImGuiWebViewPanel 非悬停不转发通过：注入点 (17.9,240.0)、hovered=0、forward_down 不变、点击计数仍 1」
+实现：切到 other-window 模式（页面不重载、只多画一个 Inspector 对照窗），鼠标放到 Inspector 窗内、
+      且**在 WebView 内容区之外**的点（用例按两个矩形算出注入点，重叠时另选候选点）；探针 hovered=0 →
+      一条 CDP 命令都不发（只记 webview_forward_skip）。
+读数：webview_forward_skip 递增；webview_forward_down 不变；webview_click_count 仍 1（没有新点击）。
+
+五、红态②：不注入（no-forward）⇒ 计数 0 且按钮仍红（spec R3 场景一的反面）
+-----------------------------------------------------------------------
+面板日志原文：
+  「TestImGuiWebViewPanel 红态② 通过：不转发 → 点击计数 0、按钮仍 (255,0,0,255)、forward_down 不变（1）」
+构造：切 no-forward 模式 → 重新导航（新文档，点击计数/按钮色回初值）；再按按钮中心注入点按下+释放。
+读数：webview_click_count=0、webview_png_button=255,0,0,255、webview_forward_down 不变。
+判读：同一条"点击"注入路径，在关掉注入后计数就是不动 —— 绿态的 1 只可能来自 CDP 注入。
+
+六、红态③：显式白底负控页 ⇒ 区域 = (255,255,255) ≠ 测试页蓝
+-----------------------------------------------------------
+面板日志原文：
+  「TestImGuiWebViewPanel 红态③ 通过：白底负控页区域 = (255,255,255,255)（空白白，≠ 测试页蓝）—— 像素确实来自网页」
+读数：webview_png_center -> 255,255,255,255；webview_button_rect -> none；webview_png_button -> 255,255,255,255。
+负控页为什么不是 about:blank：初版用 about:blank，实测在本机（浏览器深色模式）渲成 #121212：
+  webview_png_center: - -> 0,0,255,255 -> 18,18,18,255（失败判据 E_WEBVIEW_RED3_PNG，期望 255,255,255,255）
+  → 改成 data: URL 内嵌显式 #FFFFFF 的空白页（html/body 都写 background:#FFFFFF），与浏览器色彩方案无关。
+
+七、坐标与握手（独立 oracle）
+----------------------------
+· 页面里量到的按钮矩形（ExecuteScriptAsync 返回，读数 webview_button_rect）：20,20,120,60（两后端相同）。
+· CSS 视口（window.innerWidth/innerHeight，读数 webview_page_size）：480x320 —— ShouldDetectMonitorScaleChanges=false
+  + RasterizationScale=1.0 之后 CSS 与物理一致；初版是 384x256（系统 125% DPI 被自动缩放）。
+· ImGui 点 → 网页 CSS 点的换算：(mouse − 内容区原点) × 页面尺寸 / 内容区尺寸；内容区由 C++ 侧
+  GetSceneViewContentRect(0) 独立测量（本跑 vulkan：68.0,87.0 496.0x285.0），与 C# 侧 SceneView 返回矩形同源不同路。
+· 注入点不用像素猜：按钮中心 (80,50) 由页面 getBoundingClientRect 给出，再按内容区/页面尺寸换算成 ImGui 点。
+
+八、耗时（供验收参考）
+--------------------
+绿 vulkan 4297ms / 绿 d3d12 7170ms（各 ~190 帧门控帧，含 WebView2 起动、导航、捕获、点击与三条负控切换）；
+红① 287ms / 运行时缺失 301ms（不建宿主，8~9 帧即判定）。
+早期版本的绿跑曾 ~24 秒 / 637 帧，主要是等待策略（40 秒上限 + 每帧 5ms）把轮询排得保守；现稳定在 4~7 秒。

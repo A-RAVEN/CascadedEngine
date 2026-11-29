@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-11-29
+**最后更新**：2026-11-30
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -130,6 +130,8 @@
 **绑定首切片已落地（2026-11-29）**：change `imgui-editor-framework` 7/7 完成并归档到 `openspec/changes/archive/2026-11-29-imgui-editor-framework/`——`imgui_display::IImGui` 5 方法经 CodeGen 出 `imgui_display__IImGui.Bindings.cpp/.cs`，`ImGuiBinding` 逐方法转发 `ImGui::`，注册三处落地（IMGUIContext 链 `ScriptHost` + CSharpHost `kBindingPolicies` 补行 + `SetInterfaceInstance` 登记，C# 经 `get_interface_api` 取表画 UI），新测试 `TestImGuiBinding` 独立进程可测（输入注入 + 读数文件 + 独立 oracle）。验收：TestImGuiBinding 通过、三红态干净、run-all 两后端 22/22、CoreTests 26、绑定基线 224 对账 0/0/0、2.2 中文截图视觉验收通过。新能力规范 `openspec/specs/editor-imgui-framework/spec.md`（5 要求/8 场景）生效。
 
 **docking + SceneView 已落地（2026-11-29）**：change `imgui-docking-sceneview` 9/9 完成并归档到 `openspec/changes/archive/2026-11-29-imgui-docking-sceneview/`——C++ `DockBuilder` 默认布局（docking 全在 C++、不暴露 C#）、反向帧回调 `IImGuiUI`（门控新帧路径 NewFrame→dockspace→OnFrame→Render→Draw，单一 C# 回调、主线程）、`IImGui.SceneView` 收 C# 外部 `GPUTexture` 并返回 `imgui_display::SceneViewRect`、C# 渲染管线跨图排序（OnFrame 内用 `ScriptRenderTarget` 渲自有 RT，先于 ImGui 采样）、双 SceneView 同 dock 各自独立 RT/相机。验收读数：run-all 两后端各 22/22、CoreTests 26、绑定基线换锚 224→228（5 变/4 增/0 删）、spike 与各定向用例 validation 日志 0 字节、双 SceneView 截图视觉验收（两窗各自当帧色）。新能力规范 `openspec/specs/editor-imgui-docking-sceneview/spec.md`（6 要求/10 场景）生效，`editor-imgui-framework` 规范 MODIFIED（IImGui 五→六方法、审计 121）。
+
+**ImGui 内嵌网页 spike 已落地（2026-11-30）**：change `imgui-webview-spike` 6/6 完成并归档到 `openspec/changes/archive/2026-11-30-imgui-webview-spike/`——**ImGui 窗内嵌 WebView2 网页**的两条硬通路各自钉死：① 像素通路＝窗口模式 WebView2 离屏宿主（子 HWND 用 `SetWindowPos` 摆屏外保持 visible，UDF 用 spike 专用 `%TEMP%\cascaded-imgui-webview-spike`）→ `CapturePreviewAsync` 取 PNG → 纯 C# PNG 解码 → `CreateGPUTexture`(RGBA8 480x320) 上传 → `IImGui.SceneView` 外部纹理路径画进 ImGui 窗（复用 docking 批的 `m_ExternalTexture` 路径，零新绑定、零 C++ 产品代码改动）；② 输入通路＝**CDP `Input.dispatchMouseEvent`** 转发（ImGui 窗悬停时按 `io.MousePos`−内容区原点换算 CSS 坐标，鼠标移动/左键按下释放/滚轮），`ExecuteScriptAsync` 读页面按钮矩形与点击计数当独立 oracle。原设计的 composition 控制器 + 读回宿主 D3D11 交换链路线**已证伪并留记录**：`WebView2.h`（NuGet 1.0.4370.26）中 `SwapChain`/`IDXGI`/`D3D11` 零命中、官方 WinComp 示例无交换链无读回、[WebView2Feedback#20](https://github.com/MicrosoftEdge/WebView2Feedback/issues/20) 要 DXGI surface 至今 open；`PostMessage` 合成鼠标消息同样被实测证伪（坐标命中、转发计数正常、页面点击计数仍 0，Chromium 不读队列消息），故输入改走 CDP。验收读数：双后端（Vulkan/D3D12）绿跑且写死像素色一致、三种红态互异（①门控不建 WebView2＝窗背景 (17,17,17,240)、②不转发＝点击计数 0 且按钮仍红、③显式白底负控页证明像素来自网页）加运行时缺失显式报错、run-all 两后端各 22/22（终态复跑同读数）、CoreTests 26、交互模式点击前后对照截图（前蓝底红按钮/后按钮变绿，PrintWindow 不置前）。新能力规范 `openspec/specs/imgui-webview-panel/spec.md`（4 要求/10 场景）生效。后置：资产浏览器移植、GraphicsCapture 实时帧（CapturePreview 异步往返仅够面板级刷新）、键盘/IME/光标、resize 跟随、C# API 面。
 
 ### 阶段 7：独立程序与验证游戏
 

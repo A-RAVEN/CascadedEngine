@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-003",
+  "id": "主张-一致-003",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "status": "未修复（只读攻击；只写证据，不改工件与代码）",
+  "claim": "测试页「data: URL 或临时 html」二选一未定，且与 tasks 的「内嵌测试页」不是同一种实现：data URL 是把页面内容内嵌在代码/导航串里，临时 html 是运行时落盘的外部文件；工件没有选，导致测试页内容、证据路径与清理责任都无法写死。spec 要求 4 又说「写死内容」，但 change 内没有任何 html/js/css 页面文件，验收无法从工件独立复现。",
+  "artifact": "openspec/changes/imgui-webview-spike/design.md（D4）、tasks.md（1.1、4.2、验收口径行）、specs/imgui-webview-panel/spec.md（要求 4 的场景）",
+  "anchor": "design.md D4：「内嵌测试页（data: URL 或临时 html）」；tasks.md 1.1：「加载内嵌测试页（大按钮色 A）」；tasks.md 验收口径：「临时文件 %TEMP% 用完即清」；spec.md：「MUST 见测试页按钮与文字（写死内容，非「有东西」恒真）」",
+  "problem": "第一，两个选项的实现与生命周期不同：data: URL 由宿主在导航串里给出，页面内容随代码走；临时 html 要先落盘、再 `Navigate` 到文件路径，运行结束还要删除。前者可以算「内嵌」，后者不是「内嵌」，与 tasks 1.1 的「内嵌测试页」直接矛盾。第二，工件没有选，也没有给出测试页文件或完整 HTML：change 内 `*.html/*.js/*.css` 零文件，按钮文字、按钮矩形、A/B 色值、计数元素都只存在于散文里。验收者无法只凭工件重建页面，也无法判断 data URL 的编码/构造方式、临时文件的路径/清理是否影响结果。第三，若走临时 html，页面文件运行后按 tasks 清理，仓库里不会留下页面；证据里只剩截图，第三方无法重建同一页面。若走 data URL，页面内容在代码里，工件本身仍然没有它。",
+  "evidence": "见 证据-一致-003.md。关键实测：design.md 的「data: URL 或临时 html」；tasks.md 1.1 的「内嵌测试页」；change 内 `Get-ChildItem -Recurse -Include *.html,*.js,*.css` 零文件；spec.md 的「写死内容」；tasks.md 的「临时文件 %TEMP% 用完即清」。",
+  "suggestion": "二选一并写死：① 若选 data URL，把完整 HTML（按钮文字、CSS 矩形、A/B 色、计数元素、页面四角标记）逐字写进 design 或 tasks，并给出在代码里构造它的位置；② 若选临时 html，把页面文件放进本 change 的 evidence/ 或测试数据目录（随仓库走），写死创建/删除时机与截图引用路径，不要放在 %TEMP% 里只存在于运行期。无论哪种，都要让第三方只用仓库里的工件就能重建同一个页面。"
+}

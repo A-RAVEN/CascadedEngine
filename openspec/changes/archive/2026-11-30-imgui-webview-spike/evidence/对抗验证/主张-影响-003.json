@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-003",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "工件完全没有规定 WebView2 用户数据目录、浏览器子进程生命周期与退出清理，也没有说明新宿主与既有 C# WebView2 编辑器（同进程还是跨进程）如何互不干扰。既有编辑器的默认用户数据目录是 %TEMP%\\cascaded-editor-webview2（CSharpHost/README.md:120，CASCADED_EDITOR_WEBVIEW2_DATA 可覆盖），TestEditorWindowPanel 在守卫里清空该变量走默认目录，并在结束时断言日志里有「已关闭」。新 change 的 tasks 1.1-4.3 没有任何一条点名 UDF、controller Close、环境释放或 msedgewebview2.exe 残留检查（工件里 UDF/Close/关闭/清理/残留 关键词只命中 design 的两处无关行）。最省事的实现会照抄默认目录，于是在同一台机器上开着编辑器时跑 spike、或 run-all 里 spike 与 TestEditorWindowPanel 先后/并发创建环境时，两套 WebView2 指向同一目录；失败会表现为环境创建超时或浏览器进程争用，而不是一句明确的「目录冲突」。另一个缺口是：C++ 宿主没有 Close 路径，测试进程退出或崩溃后 msedgewebview2.exe 可能残留，工件的红绿判据都不检查这一点。",
+  "location": "openspec/changes/imgui-webview-spike/tasks.md:5-17；openspec/changes/imgui-webview-spike/design.md:23、33、39-40；CSharpHost/README.md:120、478；Test/GPUBackendTester/Main.cpp:5218、5278、11230；Test/GPUBackendTester/Main.cpp:7903-7905（既有 spike 用专用目录的先例）",
+  "evidence_ref": "证据-影响-003.md",
+  "suggested_fix": "tasks 1.1 写死专用用户数据目录与环境变量（例如 %TEMP%\\cascaded-imgui-webview-spike，CASCADED_IMGUI_WEBVIEW2_DATA 可覆盖），并写明必须与 %TEMP%\\cascaded-editor-webview2 不同；tasks 末尾加一条清理任务：controller->Close()、释放 environment/device、轮询到 msedgewebview2.exe 退出或超时点名，用任务管理器或 Get-Process 的读数当证据；run-all 场景加一条「TestEditorWindowPanel 之后跑 spike」的验收，读两边日志确认目录不同、都打印了关闭。"
+}
