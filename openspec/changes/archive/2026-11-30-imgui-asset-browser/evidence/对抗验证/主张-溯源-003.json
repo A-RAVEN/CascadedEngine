@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-003",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:48；tasks.md:12；design.md:30",
+  "anchor": "spec.md:48「**THEN** 列表 MUST 重载（oracle 重载计数/时间戳变）」；tasks.md:12「点击刷新→重载计数变」；design.md:30「ExecuteScriptAsync 握手读：条目总数、顶层目录名列表、展开状态、选中路径——全部页面真实值（独立 oracle）」",
+  "claim": "刷新判据点名了「oracle 重载计数/时间戳」，但 assets.ts 的刷新按钮只调用 `requestAssets()`（本次实测第 275-277 行），`requestAssets` 只发一条 `list-assets` 命令并自增内部的 `latestRequestId`（第 187-196 行）；页面没有任何「重载计数」或「时间戳」状态，关键词「重载计数/时间戳/timestamp/reload/reloadCount/计数」在 assets.ts 命中全为 0。design.md:30 的 D4 oracle 清单也只有条目总数、顶层目录名、展开状态、选中路径四项，没有重载计数或时间戳。也就是说 spec/tasks 点名的这个 oracle 在页面侧不存在。服务端读数行倒是有 `cmdCalls` 与 `lastCmd`（EditorService.cs 的读数行，本次实测第 2362-2364 行）可以作为宿主侧替代读数，但工件没有这样写，也没说明「时间戳」从哪来。",
+  "evidence": "见 证据-溯源-003.md：assets.ts 关键词计数全 0、刷新按钮与 requestAssets 逐字（187-196、275-277 行）、D4 oracle 四项原文、服务端读数行 cmdCalls/lastCmd 原文（2362-2364 行）。",
+  "suggested_fix": "把刷新判据改成可核的宿主侧读数：点击前后读服务读数行的 `cmdCalls`（或 `cmdRequest`）与 `lastCmd`，断言差值 +1 且 `lastCmd=list-assets`；删掉「时间戳」，或明确时间戳由测试自己记（点击前后 Stopwatch / 读数文件的写入时刻），不要写成页面 oracle。若坚持页面侧 oracle，就必须在 assets.ts 暴露一个重载计数（又碰到「前端零改动」）。"
+}

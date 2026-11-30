@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-002",
+  "id": "主张-一致-002",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-asset-browser/proposal.md（Modified Capabilities）与 design.md（D1）、specs/imgui-asset-browser/spec.md（要求 1）；对照生效规范 openspec/specs/editor-window-panel/spec.md、openspec/specs/editor-asset-browser/spec.md、openspec/specs/editor-code-source-display/spec.md 与 Scripting/Managed/Editor/EditorService.cs",
+  "anchor": "proposal.md Modified Capabilities：「（无 spec 级改动：EditorService 仅后端模式是加门控不改协议要求；`editor-asset-browser`/`editor-code-source-display` 的 WebView2 壳面板要求不动——本批是并行新面板，不替换。）」；design.md D1：「`CASCADED_EDITOR_SHELL=off` 时 CreateEditorWindow 不建壳」",
+  "claim": "「仅后端模式是加门控不改协议要求」这句话本身成立，但 Modified Capabilities 不能为空：新门控 `CASCADED_EDITOR_SHELL=off` 会让 CreateEditorWindow 完全不建壳，直接违反生效规范 editor-window-panel 的无条件要求「服务 MUST 用 NewWindow 创建一个原生窗口……壳内 MUST 为三分区」，也使 editor-asset-browser 的「编辑器 MUST 有底部通栏独立资产浏览器 dock」在 off 模式下没有实现。加门控不是只碰协议；这是对既有壳要求与资产面板要求的修改，必须写 MODIFIED 要求（把壳/面板挂到 SHELL=on 条件）或在 off 模式下重新定义这些能力；只在新能力里 ADDED 一条「off 时不建壳」不能覆盖旧的 MUST。",
+  "problem": "proposal 的 Modified Capabilities 逐字写「无 spec 级改动」，并只解释协议要求未变；但本批同时新增 `CASCADED_EDITOR_SHELL=off`，D1 明确该值下 CreateEditorWindow 不建壳。生效的 editor-window-panel 规范没有给「CASCADED_EDITOR=1 且 SHELL=off」留例外：它要求服务创建一个原生窗口、登记对象 1、三分区铺满客户区。生效的 editor-asset-browser 规范也要求编辑器有底部通栏独立 dock；editor-code-source-display 的验收还要求 dock 截图显示源条目。三处在 off 模式下都会被本批主动关掉，却没有对应的 MODIFIED 增量或场景。归档的 editor-asset-browser 只把壳从两分区改成三分区，就明确写了 MODIFIED editor-window-panel（proposal 原文「单窗口分栏壳要求改三分区」）；本批把整个壳关掉，改动更大，不可能算「无 spec 级改动」。",
+  "evidence": "见 证据-一致-002.md：proposal/design 原文；editor-window-panel、editor-asset-browser 与 editor-code-source-display 生效规范原文；EditorService 的 CreateEditorWindow 调用点、EditorWindow.Create 与 RegisterObject；归档 editor-asset-browser 的 MODIFIED 先例。",
+  "suggestion": "在 proposal 的 Modified Capabilities 增加 `editor-window-panel`、`editor-asset-browser` 与 `editor-code-source-display` 三条，并在 specs/ 下补对应的 MODIFIED Requirements：把「服务创建一个原生窗口、三分区、底部 dock/源条目截图」写成「当 `CASCADED_EDITOR_SHELL` 未设为 off（默认 on）时 MUST……；off 时 MUST 不建壳、不建控制器、只保留监听/协议」，并各加一个 off 场景（无壳窗/无控制器、list-assets 仍通）。这会改变既有产品行为（壳从无条件变成有条件），不能当纯测试开关悄悄做；若不想改生效规范，则删掉 SHELL 门控，改用独立进程/独立服务入口启动仅后端模式，不触碰 editor 能力的既有 MUST。",
+  "evidence_ref": "证据-一致-002.md"
+}

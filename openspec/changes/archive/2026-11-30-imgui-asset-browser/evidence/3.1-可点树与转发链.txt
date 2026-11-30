@@ -1,0 +1,94 @@
+任务：3.1 可点资产树（完整转发链：oracle 矩形 → ImGui 内容区坐标 → io 鼠标注入 → 探针 CDP 转发）
+      + 临时 fixture 根刷新/WS 端到端 + 红①②
+日期：2026-11-30
+执行：实现类由子 agent 完成；构建与测试由主循环执行（BUILD=0）
+
+一、实现位置
+- `Scripting/Managed/AssetBrowserProbe.cs`：
+  * 输入链：读注入的 ImGui 主视口坐标 → 判定在 `SceneView` 内容区矩形内（hovered）→ 按
+    「(mouse − 内容区原点) × 页面尺寸 / 内容区尺寸」换算成网页 CSS px → 调宿主的
+    `DispatchMouseMove/Pressed/Released/Wheel`（宿主内部走 CDP `Input.dispatchMouseEvent`）。
+    **探针不直接发 CDP、C++ 不直发 CDP**：C++ 只往 io/环境变量注入鼠标位置与按键。
+  * 折叠：点击后 `RequestScript` 立即重读 oracle（每 30 帧也会自动重读）。
+  * 可见行统计：沿祖先 `<details>` 链逐个查 `open`（确定性 DOM 状态；不用 offsetParent —— 实测
+    Chrome 对闭合 details 的后代仍可能返回非 null，折叠后可见数会一直等于总数）。
+- `Test/GPUBackendTester/Main.cpp` 的 `TestImGuiAssetBrowser`：3.1 段按 oracle 矩形换算 ImGui 坐标并注入；
+  临时 fixture 根（`%TEMP%\CascadedImGuiAssetBrowser`）镜像结构写入/删除 + 点刷新；收尾 remove_all。
+
+二、折叠（真实读数）
+命令（cwd = out\build\x64-debug\bin）：
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+通过行原文（主循环回传，%TEMP%\ab4-green-panel.log）：
+  TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 30→6、forward_down/up 增量 1
+  （oracle 矩形 10 191.92 430x17.39 → ImGui 点 338.0,431.3）
+通过行原文（主循环回传，%TEMP%\ab5-green-panel.log）：
+  TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 30→6、forward_down/up 增量 1
+  （oracle 矩形 10 191.92188 654x17.390625 → ImGui 点 345.0,444.6）
+读数（与布局无关的字段；页面宽 704、内容区 8,244 704x228）：
+  asset_tree_file_count=30
+  asset_tree_visible_files=6
+  asset_tree_top_dirs=Game|Images|Models|Shaders
+  asset_tree_open_dirs=Game=1|Images=1|Models=1|Shaders=0|Test=1
+  asset_tree_summary=共 30 条
+判据对照：
+- oracle 矩形是页面真值（`Shaders=10,191.921875,654,17.390625`，来自同一次 ExecuteScript）；
+- 换算后的 ImGui 注入点 (345.0,444.6) 落在内容区 (8,244,704x228) 内 ⇒ 探针 hovered=1；
+- `forward_down/up` 增量 1（一次点击 = 一次 pressed + 一次 released）⇒ 走的是完整转发链；
+- 页面结果：`Shaders=0`（details.open true→false）+ 可见行 30→6。
+可见行 6 的口径（真实 CAResources，29 文件 + 1 条 source-omitted = 30 行）：
+  Shaders 子树 24 行 = 根目录 15（7 .slang + 4 .hlsl + 4 .hslang）+ Shaders/Test 子目录 9 个 .slang；
+  剩余 6 = Game 1 + Images 3 + Models 1 + source-omitted 1（顶层独立行）。
+
+三、临时 fixture 根：写文件 → 点刷新 → 出现；删 → 点刷新 → 消失（重列 + 广播端到端）
+通过行原文：
+  TestImGuiAssetBrowser 刷新通过：临时根
+  C:\Users\76956\AppData\Local\Temp\CascadedImGuiAssetBrowser\project\CAResources 下
+  写 Shaders/__probe__.slang → 条目 3→4 → 删除 → 3（点刷新链）
+fixture 阶段读数（同一次运行；该块只在 ab4 留了逐字段原文，ab5 只回传了刷新通过行 —— 条数与目录
+不受布局影响，逐字数值以复跑为准）：
+  asset_tree_file_count=3  asset_tree_visible_files=3
+  asset_tree_top_dirs=Game|Images|Shaders  asset_tree_open_dirs=Game=1|Images=1|Shaders=1
+  asset_tree_summary=共 3 条
+判据对照：
+- 刷新 = 点页面 `#refresh-assets` 按钮（oracle 给矩形 `202.3125,8,70,24.796875`），页面发 list-assets；
+  服务端枚举发现差异时广播 assets-changed（v1 没有磁盘监听、页面也不轮询 —— 所以判据必须是「点刷新」，
+  不是「等 N 帧自动变」）；
+- 3→4→3 的条数变化证明「重列 + 广播」端到端成立；
+- 写测试只在 `%TEMP%\CascadedImGuiAssetBrowser` 下，仓库 CAResources 只读。
+
+四、仓库 CAResources 零写入（可核）
+命令：git status --porcelain -- CAResources
+输出：（空）—— 绿态跑完之后实测，仓库内容根零写入。
+
+五、红①：无服务 ⇒ 导航失败显式报错（命名错误码），不崩
+命令：
+  set CASCADED_IMGUI_ASSET_BROWSER_RED=no-service
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+实测：退出码 0 pass —— 用例判据：
+  * `asset_error` 含 `E_ASSETBROWSER_NAV_FAILED`（命名错误码，不是静默空窗）；
+  * `asset_nav == 0`。
+（修复记录：第一次跑 no-service/nav-503 时进程 ACCESS_VIOLATION 崩溃。已用
+ `python Tools/read_dump.py crash_20261130_122501.dmp` 符号化定位：
+ `strlen` ← `std::string::basic_string(const char*)` ← `TestImGuiAssetBrowser` lambda
+ （Main.cpp:17236/17260）；根因是 `SetEnvA("CASCADED_EDITOR_STOP", nullptr)` —— 本文件 SetEnvA 的
+ 第二参数是 `std::string const&`，传 nullptr 会构造 std::string(nullptr)。已改用 Win32
+ `::SetEnvironmentVariableA(name, nullptr)`；修复后 no-service / nav-503 均 exit=0 pass。）
+
+六、红②：不转发 ⇒ 点击后 details.open 不变
+命令：
+  set CASCADED_IMGUI_ASSET_BROWSER_RED=no-forward
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+实测：退出码 0 pass —— 用例判据：
+  * `Shaders` 的 details.open 仍为 1；
+  * `asset_tree_visible_files` 仍 30；
+  * `asset_forward_down` 不变（探针在该模式下不注入任何鼠标事件）。
+这条红态证明折叠判据不是恒真：没有转发链，页面状态就不会变。
+
+七、临时文件清理
+- 用例收尾把 fixture 根 `%TEMP%\CascadedImGuiAssetBrowser` remove_all、探针读数文件
+  `%TEMP%\cascaded_imguibrowser_readings.txt` 删除（守卫析构，异常路径也执行）；
+- UDF `%TEMP%\cascaded-imgui-asset-browser` 由宿主 Shutdown 尽力删除，读数如实记
+  `partial:5（CrashpadMetrics-active.pma 被 Edge 子进程占用）`（与 spike 同形；用后清理检查不是静默）。
+
+结论：3.1 验收满足 —— 折叠走完整转发链（open 1→0、可见 30→6、forward 增量 1）；临时根写→刷新→出现、
+删→刷新→消失；仓库 CAResources 零写入；红① 无服务显式命名错误码、红② 不转发 open 不变，两者均正确判红。

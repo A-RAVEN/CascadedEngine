@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-003",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "三个既有编辑器用例都硬依赖壳，只靠「默认 on」保护：TestEditorWindowPanel 等 objects=1＋exec>0＋controller=1＋nav=1＋dockController=1＋dockNav=1（Main.cpp:5312-5314），TestCodeSourceDisplay 同判据（:11936-11938），TestUnifiedContentModel 同判据（:12688-12690），TestEditorAssetBrowser 也一样（:7064-7066）；壳被跳过后这四条都会在 40 秒后以「没有进入运行态 controller=0 …」的通用超时红，而不是点名门控。工件只让任务 1.1 跑一条 TestEditorWindowPanel 做默认 on 回归，没有要求把新门控加进既有用例的环境守卫：`CASCADED_EDITOR_SHELL` 在 Test/GPUBackendTester/Main.cpp 里命中 0 次，开发机若残留 `=off`（例如手工跑过仅后端模式），四个用例会一起变 40 秒超时。off 模式自己也没有正就绪读数：Tick 在 state 1 时照旧把 s_state 置 2 再调 CreateEditorWindow（EditorService.cs:179-182），而 state= 只有 s_window/s_spikeWindow 非空才输出 running（:2332）；跳过建壳后 state 永远是 starting，controller/nav/panel/viewport/dock 恒 0/0/-/-/-，与「还没建好」完全同形。任务 1.1 的「无壳窗无控制器（枚举可核）」于是只有反方向可判（建了壳则 controller=1 或窗口枚举命中），正方向没有可命名的读数；实现者要么照抄四用例的等待（40 秒超时），要么自己发明 WS 探测（工件未规定，也就没有断言语义）。",
+  "location": "openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:5、9-10；tasks.md:6；design.md:24；Scripting/Managed/Editor/EditorService.cs:179-182、2332；Test/GPUBackendTester/Main.cpp:5211-5222（守卫清单）、5312-5314、7064-7066、11263-11265、11936-11938、12688-12690",
+  "evidence_ref": "证据-影响-003.md",
+  "suggested_fix": "① 给 off 模式定义可命名的就绪读数（例：state=serving 或 shell=off，不能沿用依赖窗口的 running），tasks 1.1 写死判据：off 起服务后读 state=serving 且 controller=0 且 panel=-，同时 list-assets 返回真实条目；把「40 秒超时」列为红态。② 把 CASCADED_EDITOR_SHELL 加进既有编辑器用例的环境守卫（TestEditorWindowPanel/TestCodeSourceDisplay/TestUnifiedContentModel/TestEditorAssetBrowser 的 EnvGuard 析构清空，与 CASCADED_EDITOR_SPIKE/SOURCE_DISPLAY 同列），并用一条命令核对守卫清单包含该键。③ spec 的「无壳窗无 WebView2 控制器（可核）」点名枚举通道（读数键或 EnumWindows 的读数），不能只写「可核」。"
+}

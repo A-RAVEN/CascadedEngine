@@ -1,0 +1,9 @@
+{
+  "id": "主张-验收-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "「点击 Shaders→展开且条目数增加」与页面真实默认状态相反，且「条目数」不是随展开变化的可读值：renderDirectory 无条件 details.open=true，首帧所有目录已展开，点击 Shaders 只会折叠；页面唯一的条目数是 summaryEl 的「共 N 条」，计全部可见条目（与展开无关），DOM 里 .tree-file 节点数也不因折叠增删。「点击刷新→重载计数变」同样无读数：nextRequestId/latestRequestId 是模块私有 let，ExecuteScript 读不到；刷新后 DOM 文本/结构不变，页面无时间戳。",
+  "artifact": "openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:33、42-43、47-48；openspec/changes/imgui-asset-browser/tasks.md:12；openspec/changes/imgui-asset-browser/design.md:30、32",
+  "evidence": "evidence/对抗验证/证据-验收-002.md；EditorWeb/src/assets.ts:102（details.open=true）、137-148（summary 共 N 条）、53-56 与 187-196（模块私有请求计数）、275-277（刷新仅重发）；构建产物 n.open=!0；Date/performance/window. 赋值零命中",
+  "suggestion": "要么改页面：目录默认折叠（或只开第一层）、把「条目数」定义成可见行数并在 spec 写死判据（offsetParent/getBoundingClientRect），刷新计数写到 window 可读键（例如 window.__assetBrowserReloads）并写死键名；要么改期望：展开判据直接用 details.open 取反并删掉「条目数增」，刷新判据改成 CDP Network 观察到新的 /ws list-assets 响应并写出计数键。两条路都必须在 spec 里点名读法与期望值。"
+}

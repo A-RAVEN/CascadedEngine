@@ -1,0 +1,6 @@
+imgui-asset-browser 4.1 回归（主循环验收）
+
+- run-all 两后端：vulkan 22/22 pass、d3d12 22/22 pass（4.1-reg-vulkan.json / 4.1-reg-d3d12.json），exit 0。
+- CoreTests 26 PASSED（4.1-CoreTests.txt）。
+- 相关用例单跑全过（vulkan）：TestImGuiWebViewPanel=0（spike 稳定键集零回归）、TestImGuiDockingSceneView=0、TestEditorAssetBrowser=0、TestCodeSourceDisplay=0、TestUnifiedContentModel=0；TestEditorWindowPanel=0（默认 on 零回归，测试组已跑）。
+- 门控红态正确判红：CASCADED_EDITOR_SHELL_SELFTEST=ignore-off → E_ASSETBROWSER_SHELL_WINDOW（计数 3 > 基线 2）；=stay-starting → E_ASSETBROWSER_EDITOR_READY（停 starting）。

@@ -5213,6 +5213,10 @@ void TestEditorWindowPanel(TestContext& ctx)
 		~EditorEnvGuard()
 		{
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			// imgui-asset-browser 1.1：仅后端门控残留 =off 会让本用例（依赖壳窗）40 秒超时且不点名门控，
+			// 所以每个会碰 CASCADED_EDITOR 的用例/守卫都把它清回未设置。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_WIDTH", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
@@ -6983,6 +6987,10 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		~AssetBrowserEnvGuard()
 		{
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			// imgui-asset-browser 1.1：仅后端门控与它的红态构造器必须清回未设置（残留 =off 会让
+			// 依赖壳窗的用例超时；残留 =ignore-off 会在不该建壳时建壳）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
@@ -7886,6 +7894,8 @@ void TestWebRenderSpike(TestContext& ctx)
 		~SpikeEnvGuard()
 		{
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SPIKE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
@@ -10818,6 +10828,8 @@ void TestSourceImporters(TestContext& ctx)
 			::SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_DIR", nullptr);
 			::SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_CAPTURE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
@@ -11830,6 +11842,8 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		~CodeSourceDisplayEnvGuard()
 		{
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", nullptr);
@@ -12578,6 +12592,8 @@ void TestUnifiedContentModel(TestContext& ctx)
 		~UnifiedEnvGuard()
 		{
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
@@ -13501,7 +13517,15 @@ namespace
 				"CASCADED_IMGUI_WEBVIEW_PROBE", "CASCADED_IMGUI_WEBVIEW_PROBE_MODE",
 				"CASCADED_IMGUI_WEBVIEW_MOUSE", "CASCADED_IMGUI_WEBVIEW_MOUSE_BUTTON",
 				"CASCADED_IMGUI_WEBVIEW_MOUSE_WHEEL", "CASCADED_IMGUI_WEBVIEW_PROBE_SHUTDOWN",
-				"CASCADED_IMGUI_WEBVIEW_RED", "CASCADED_IMGUI_WEBVIEW_HOLD" })
+				"CASCADED_IMGUI_WEBVIEW_RED", "CASCADED_IMGUI_WEBVIEW_HOLD",
+				// imgui-asset-browser：资产浏览器探针门控 / 模式 / 输入注入 / 关闭开关 / 红态 / HOLD；
+				// 以及编辑器「仅后端模式」门控与它的红态构造器（残留 =off / =ignore-off 会让壳依赖用例超时
+				// 或不建壳，必须在用例结束清回未设置）。
+				"CASCADED_IMGUI_ASSET_BROWSER", "CASCADED_IMGUI_ASSET_BROWSER_MODE",
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", "CASCADED_IMGUI_ASSET_BROWSER_SHUTDOWN",
+				"CASCADED_IMGUI_ASSET_BROWSER_RED", "CASCADED_IMGUI_ASSET_BROWSER_HOLD",
+				"CASCADED_EDITOR_SHELL", "CASCADED_EDITOR_SHELL_SELFTEST" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
 			}
@@ -16745,6 +16769,1243 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 	       "CDP 点击注入让页面计数==1 且按钮变绿，只移动不变色，非悬停不注入，不注入/白底负控页/无宿主三红态互异");
 }
 
+// ---- TestImGuiAssetBrowser（imgui-asset-browser 1.1 / 2.1 / 3.1 的验收用例）----
+//
+// **独立进程用例**（与 TestImGuiWebViewPanel 同一理由：`IMGUIContext` 的 ImGui 上下文只初始化一次 +
+// 门控帧路径独占；且编辑器服务是进程级一次性状态机），不进全量顺序跑。
+//
+// 跑法：`GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8`
+//
+// 覆盖：
+//   1.1 仅后端模式：`CASCADED_EDITOR_SHELL=off` 起服务 —— 窗口计数不增（无壳窗）、读数 state=running 且
+//       shell=off、objects=0、controller/nav/dockController/dockNav 全 0；HTTP /assets.html 200、
+//       WS list-assets 返回真实 30 条（29 文件 + 1 source-omitted）。
+//   2.1 资产浏览器窗：`asset_nav=1`、`asset_controller=1`、`asset_display=1`、内容区非空、页面 480x320；
+//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==30、summary「共 30 条」、初始全展开
+//       （details.open 全 1、可见行 30）；计数键 `asset_capture_ok/fail/skip` 与 `webview_capture_ok/fail/skip`
+//       都在（缺键判红）。
+//   3.1 可点树（完整转发链）：按 oracle 的 Shaders summary 矩形 → 换算 ImGui 内容区坐标 → io 鼠标注入 →
+//       探针 CDP 转发 ⇒ details.open true→false 且可见行 30→6（forward_down/up 增量 > 0）；临时 fixture 根
+//       （镜像结构）写 `Shaders/__probe__.slang` → 点刷新 → 条目 3→4（重列+广播端到端），删除 → 点刷新 →
+//       回到 3；fixture 全在 %TEMP% 下（仓库 CAResources 只读）。
+//
+// 红态变体（各单独跑一次；"通过" = 红态被正确判出来，读数进 evidence）：
+//   `CASCADED_IMGUI_ASSET_BROWSER_RED=no-service` → 红①：无服务 ⇒ 导航失败 + 命名错误码
+//                                                   `E_ASSETBROWSER_NAV_FAILED`（不是静默空窗）；
+//   `CASCADED_IMGUI_ASSET_BROWSER_RED=nav-503`    → 红①附：503 自检页 ⇒ 宿主必须把 5xx 当失败
+//                                                   （只判 IsSuccess 的旧实现会把错误页当成功：nav=1）；
+//   `CASCADED_IMGUI_ASSET_BROWSER_RED=blank`      → 红③：显式白底页 ⇒ 区域像素=(255,255,255,255)
+//                                                   且 oracle 读不到目录名（双条件）；
+//   `CASCADED_IMGUI_ASSET_BROWSER_RED=no-forward` → 红②：不转发 ⇒ 点击后 details.open 不变。
+// 1.1 门控红态（产品侧构造器，跑绿态用例应判红并点名）：
+//   `CASCADED_EDITOR_SHELL_SELFTEST=ignore-off`    → off 仍建壳 ⇒ 窗口计数/controller 判红；
+//   `CASCADED_EDITOR_SHELL_SELFTEST=stay-starting` → 就绪读数退回旧判据 ⇒ state=starting 判红。
+//
+// 交互 HOLD（4.2 截图视觉验收用，不带 --headless）：`CASCADED_IMGUI_ASSET_BROWSER_HOLD=1` 时跑到真实
+// 资产树显示后停在那一帧持续渲染（16ms/帧），PrintWindow 抓窗核对，关窗结束。
+namespace
+{
+	// 资产树 oracle 的 `名字=值` 列表（`|` 分隔）：取某名字的整数值，找不到返回 -1。
+	int AssetListFlag(std::string const& list, std::string const& name)
+	{
+		std::size_t start = 0;
+		while (start <= list.size())
+		{
+			std::size_t const end = list.find('|', start);
+			std::string const item = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			std::size_t const eq = item.find('=');
+			if (eq != std::string::npos && item.substr(0, eq) == name)
+			{
+				return std::atoi(item.c_str() + eq + 1);
+			}
+			if (end == std::string::npos)
+			{
+				break;
+			}
+			start = end + 1;
+		}
+		return -1;
+	}
+
+	// `名字=l,t,w,h` 列表：取某名字的矩形。
+	bool AssetListRect(std::string const& list, std::string const& name, float* x, float* y, float* width,
+	                   float* height)
+	{
+		std::size_t start = 0;
+		while (start <= list.size())
+		{
+			std::size_t const end = list.find('|', start);
+			std::string const item = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			std::size_t const eq = item.find('=');
+			if (eq != std::string::npos && item.substr(0, eq) == name)
+			{
+				return std::sscanf(item.c_str() + eq + 1, "%f,%f,%f,%f", x, y, width, height) == 4;
+			}
+			if (end == std::string::npos)
+			{
+				break;
+			}
+			start = end + 1;
+		}
+		return false;
+	}
+
+	// `a|b|c` 列表是否含某个名字（逐字相等，不做子串匹配）。
+	bool AssetListHas(std::string const& list, std::string const& name)
+	{
+		if (list.empty() || list == "-")
+		{
+			return false;
+		}
+		std::size_t start = 0;
+		while (start <= list.size())
+		{
+			std::size_t const end = list.find('|', start);
+			std::string const item = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+			if (item == name)
+			{
+				return true;
+			}
+			if (end == std::string::npos)
+			{
+				break;
+			}
+			start = end + 1;
+		}
+		return false;
+	}
+}
+
+void TestImGuiAssetBrowser(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		CA_LOG("[TestImGuiAssetBrowser 失败] {}: {}", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	// ---- 0. 环境清理 + 两条读数文件 + 临时 fixture 根 ----
+	struct ImGuiAssetBrowserEnvGuard
+	{
+		// 临时 fixture 根（用例开始时建、结束时 remove_all）：写测试只在 %TEMP% 里，仓库 CAResources 只读。
+		std::filesystem::path workspacePath;
+		// 探针读数文件（%TEMP% 下）：用例结束删掉，不留临时文件。
+		std::filesystem::path readingsPath;
+		~ImGuiAssetBrowserEnvGuard()
+		{
+			for (char const* name : { "CASCADED_EDITOR", "CASCADED_EDITOR_SHELL", "CASCADED_EDITOR_SHELL_SELFTEST",
+				"CASCADED_EDITOR_PORT", "CASCADED_EDITOR_READINGS_FILE", "CASCADED_EDITOR_STOP",
+				"CASCADED_EDITOR_SELFTEST", "CASCADED_EDITOR_SOURCE_DISPLAY", "CASCADED_EDITOR_PROJECT_ROOT",
+				"CASCADED_EDITOR_WEBVIEW2_DATA", "CASCADED_EDITOR_PANEL_WIDTH", "CASCADED_EDITOR_DOCK_HEIGHT",
+				"CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_DOCKING_FRAME_INDEX",
+				"CASCADED_IMGUI_DOCKING_TRACE", "CASCADED_IMGUI_DOCKING_PROBE",
+				"CASCADED_IMGUI_ASSET_BROWSER", "CASCADED_IMGUI_ASSET_BROWSER_MODE",
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", "CASCADED_IMGUI_ASSET_BROWSER_SHUTDOWN",
+				"CASCADED_IMGUI_ASSET_BROWSER_RED", "CASCADED_IMGUI_ASSET_BROWSER_HOLD",
+				"CASCADED_IMGUI_CJK_FONT" })
+			{
+				::SetEnvironmentVariableA(name, nullptr);
+			}
+			if (!workspacePath.empty())
+			{
+				std::error_code ignored;
+				std::filesystem::remove_all(workspacePath, ignored);
+			}
+			if (!readingsPath.empty())
+			{
+				std::error_code ignored;
+				std::filesystem::remove(readingsPath, ignored);
+			}
+		}
+	} envGuard;
+
+	std::string const redVariant = EnvTextA("CASCADED_IMGUI_ASSET_BROWSER_RED");
+	if (!redVariant.empty() && redVariant != "no-service" && redVariant != "nav-503" && redVariant != "blank" &&
+	    redVariant != "no-forward")
+	{
+		fail("E_ASSETBROWSER_RED_VALUE", "未知的红态变体 CASCADED_IMGUI_ASSET_BROWSER_RED=" + redVariant +
+			"（只认 no-service / nav-503 / blank / no-forward）");
+	}
+	std::string const probeMode = redVariant.empty() ? "green" : redVariant;
+	bool const needsService = redVariant.empty() || redVariant == "no-forward" || redVariant == "blank";
+	// 服务端口新选 18490（避开既有 18390-18396 与 18397-18399；低于动态端口起点 49152）。
+	int const port = 18490;
+
+	std::filesystem::path const workspace = std::filesystem::temp_directory_path() / "CascadedImGuiAssetBrowser";
+	// 交给守卫：用例结束（含异常路径）remove_all，临时 fixture 不留在 %TEMP%。
+	envGuard.workspacePath = workspace;
+	std::filesystem::path const fixtureProjectRoot = workspace / "project";
+	std::filesystem::path const fixtureContentRoot = fixtureProjectRoot / "CAResources";
+	std::filesystem::path const fixtureResourceRoot = fixtureProjectRoot / "CAAssets";
+	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
+	std::filesystem::path const realResourceRoot = std::filesystem::path(ctx.assetPath);
+	std::error_code filesystemError;
+	std::filesystem::remove_all(workspace, filesystemError);
+	for (char const* relative : { "Game/GameEntry.cs", "Shaders/Preset.slang", "Images/Preset.png" })
+	{
+		std::filesystem::path const fullPath = fixtureContentRoot / relative;
+		std::filesystem::create_directories(fullPath.parent_path(), filesystemError);
+		std::ofstream out(fullPath, std::ios::binary | std::ios::trunc);
+		if (!out)
+		{
+			fail("E_ASSETBROWSER_FIXTURE", std::string("写临时 fixture 失败：") + fullPath.string());
+		}
+		char const payload[8] = { 'f', 'i', 'x', 't', 'u', 'r', 'e', '\n' };
+		out.write(payload, static_cast<std::streamsize>(sizeof(payload)));
+		out.close();
+	}
+	std::filesystem::create_directories(fixtureResourceRoot, filesystemError);
+	// fixture 必须落在 %TEMP% 下（写测试不碰仓库 CAResources；判据见 3.1 的收尾断言）。
+	if (workspace.string().rfind(std::filesystem::temp_directory_path().string(), 0) != 0)
+	{
+		fail("E_ASSETBROWSER_FIXTURE_ROOT", "临时 fixture 根不在 %TEMP% 下：" + workspace.string());
+	}
+
+	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_imguibrowser_readings.txt";
+	envGuard.readingsPath = readings;
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readings, ignored);
+	}
+	std::filesystem::create_directories("test_output");
+	char const* const editorReadingsPath = "test_output/imgui_asset_browser_editor.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(editorReadingsPath, ignored);
+	}
+
+	// ---- 1. 编辑器（仅后端模式）+ 资产浏览器探针门控 ----
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_ASSETBROWSER_CONTEXT", "IMGUIContext 取不到");
+	}
+	cs_script::IScriptHost* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (host == nullptr || !host->IsAvailable())
+	{
+		fail("E_ASSETBROWSER_HOST", "IScriptHost 取不到或托管侧不可用");
+	}
+	if (needsService)
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
+	}
+	else
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
+	}
+	// 1.1：仅后端模式（不建 WebView2 壳；监听/协议/源显示照常）。
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", "off");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(port).c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", editorReadingsPath);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
+	// 显示判据口径：SOURCE_DISPLAY=on（29 文件 + 1 条 source-omitted == 30）。
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
+	// 真实工程根（只读显示）；资源根给真实的 CAAssets（shLib 在那里，源显示注册要能读到它）。
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
+	if (needsService)
+	{
+		ctx.pResourceManagingSystem->SetResourceRootPath(realResourceRoot.generic_string());
+	}
+
+	// 窗口计数基线在**第一次 Tick 之后**取：Host 的 UserScript 探针会在首次引擎就绪（Tick 1）时建一个
+	// 320x240 的探针窗（既有宿主行为，与编辑器门控无关）。在 NewWindow 之前取会把它的增量算成"壳窗"，
+	// 实测绿态就是这么误红的（窗口计数 2：本用例测试窗 + UserScript 探针窗）。
+	int baselineWindowCount = 0;
+	auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui Asset Browser Test Window");
+	auto window = newWindow.lock();
+	if (!window)
+	{
+		fail("E_ASSETBROWSER_WINDOW", "IWindowSystem::NewWindow 返回空弱引用");
+	}
+	host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+	host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+	// 中文窗标题（「资产浏览器」）与树里的中文需要 CJK 字体：IMGUIContext 在 Initialize 时读这个门控，
+	// 不开的话标题渲成「?????」（4.2 截图实测）。与 TestImGuiBinding 的中文字体路径同一门控。
+	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+	int width = 0;
+	int height = 0;
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		auto initializeGraph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+	}
+	window->GetWindowSize(width, height);
+	{
+		// 跑前清 imgui.ini（与 spike 用例同一口径；本批不做布局持久化）。
+		std::error_code ignored;
+		std::filesystem::remove("imgui.ini", ignored);
+	}
+	ImGui::GetIO().IniFilename = nullptr;
+	// 注入通道从一开始就确定（否则探针会退到真实窗口鼠标，读数不可复现）：先放在内容区之外。
+	::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "0,0");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON", "0");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER", readings.string().c_str());
+	::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MODE", probeMode.c_str());
+	int32_t const firstTick = host->Tick(0.016);
+	if (firstTick != 1)
+	{
+		fail("E_ASSETBROWSER_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
+	}
+	// 第一次 Tick 之后取基线（此时 UserScript 探针窗已建；之后本用例不再新建任何窗口）。
+	baselineWindowCount = ctx.pWindowSystem->GetWindowCount();
+	CA_LOG("TestImGuiAssetBrowser：窗口计数基线 {}（本用例测试窗 + UserScript 探针窗；SHELL={}）", baselineWindowCount,
+	       EnvTextA("CASCADED_EDITOR_SHELL"));
+	uint64_t const uiHandle = std::strtoull(ReadProbeValue(readings, "ui_handle").c_str(), nullptr, 10);
+	if (uiHandle == 0)
+	{
+		fail("E_ASSETBROWSER_UI_HANDLE", "C# 没有建 IImGuiUI 反向实现（ui_handle=0；asset_error=" +
+			ReadProbeValue(readings, "asset_error") + "）");
+	}
+	std::vector<unsigned char> tableStorage;
+	auto* uiTable = FetchReverseTable<imgui_display__IImGuiUIApi_v2>(
+		host, kBindingInterfaceIdimgui_display__IImGuiUI, tableStorage);
+	if (uiTable == nullptr)
+	{
+		fail("E_ASSETBROWSER_UI_TABLE", "取不到 IImGuiUI 反向函数表（kBindingPolicies / 登记表缺行？）");
+	}
+	imgui_display::IImGuiUI* ui = static_cast<imgui_display::IImGuiUI*>(uiTable->ResolveImpl(uiHandle));
+	if (ui == nullptr)
+	{
+		fail("E_ASSETBROWSER_UI_RESOLVE", "ResolveImpl(句柄 " + std::to_string(uiHandle) + ") 返回空");
+	}
+	ctx.pIMGUIContext->SetFrameCallback(ui);
+	CA_LOG("TestImGuiAssetBrowser：窗口 {}x{}、C# 反向实现句柄 {}、探针模式 {}、红态变体 {}", width, height,
+	       static_cast<unsigned long long>(uiHandle), probeMode, redVariant.empty() ? "（默认）" : redVariant);
+
+	auto readText = [&readings](char const* key) { return ReadProbeValue(readings, key); };
+	auto readInt = [&readings](char const* key) -> long long {
+		return std::strtoll(ReadProbeValue(readings, key).c_str(), nullptr, 10);
+	};
+
+	// ---- 2. 每帧驱动（与 TestImGuiWebViewPanel 同一口径）----
+	struct AssetInject
+	{
+		bool valid = true;
+		float x = 0.0f;
+		float y = 0.0f;
+		bool down = false;
+		int wheel = 0;
+	};
+	AssetInject inject;
+	auto publishInjection = [&inject]() {
+		::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE",
+		                          inject.valid ? (std::to_string(inject.x) + "," + std::to_string(inject.y)).c_str()
+		                                       : nullptr);
+		::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON", inject.down ? "1" : "0");
+		::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL",
+		                          inject.wheel != 0 ? std::to_string(inject.wheel).c_str() : nullptr);
+	};
+	auto runFrame = [&](ImageHandle captureTarget) {
+		publishInjection();
+		ctx.pWindowSystem->UpdateSystem();
+		ImGuiIO& io = ImGui::GetIO();
+		// 测试进程里的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
+		io.AddFocusEvent(true);
+		if (inject.valid)
+		{
+			io.AddMousePosEvent(inject.x, inject.y);
+		}
+		io.AddMouseButtonEvent(0, inject.down);
+		(void)host->Tick(0.016);
+		ctx.pIMGUIContext->UpdateIMGUI();
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->PrepareDrawData(graph.get());
+		ctx.pIMGUIContext->Draw(graph.get(), captureTarget);
+		for (auto& surface : ctx.pIMGUIContext->GetWindowHandles())
+		{
+			graph->Present(ImageHandle(surface));
+		}
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		{
+			// 空图保护（后端对空 passDeps 会死循环）—— 与既有用例同一守卫。
+			return;
+		}
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+	};
+	auto pumpFrames = [&](int frames) {
+		for (int index = 0; index < frames; ++index)
+		{
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto waitForReading = [&](char const* key, long long target, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readInt(key) >= target)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto waitForValue = [&](char const* key, std::string const& expected, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readText(key) == expected)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto waitForTextContains = [&](char const* key, std::string const& needle, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readText(key).find(needle) != std::string::npos)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto captureFramePixels = [&](std::vector<uint8_t>* out, char const* what) {
+		ImageHandle const captureRT = CreateCaptureRT(ctx, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+		runFrame(captureRT);
+		bool readbackOk = false;
+		*out = ReadbackRGBA(ctx, captureRT, static_cast<uint32_t>(width), static_cast<uint32_t>(height), &readbackOk);
+		if (!readbackOk)
+		{
+			fail("E_ASSETBROWSER_READBACK", std::string(what) + "：ImGui 捕获 RT 读回失败");
+		}
+	};
+	auto cssToImgui = [](cacore::Rect<float> const& rect, long long pageWidth, long long pageHeight, float cssX,
+	                     float cssY) -> ImVec2 {
+		ImVec2 point(0.0f, 0.0f);
+		if (pageWidth <= 0 || pageHeight <= 0)
+		{
+			return point;
+		}
+		point.x = rect.x + cssX * rect.width / static_cast<float>(pageWidth);
+		point.y = rect.y + cssY * rect.height / static_cast<float>(pageHeight);
+		return point;
+	};
+	auto contentRect = [&](bool* ok) -> cacore::Rect<float> {
+		cacore::Rect<float> rect{};
+		// 资产浏览器探针的 scene id 是 1（0 留给 spike 的 WebView）。
+		*ok = ctx.pIMGUIContext->GetSceneViewContentRect(1, &rect);
+		return rect;
+	};
+	// 等一个 "WxH" 读数与期望尺寸在容差内一致（内容区是浮点数，取整边界差 1px 不算错）。
+	auto waitForSizeNear = [&](char const* key, int expectedWidth, int expectedHeight, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			int widthValue = 0;
+			int heightValue = 0;
+			if (std::sscanf(readText(key).c_str(), "%dx%d", &widthValue, &heightValue) == 2 &&
+			    std::abs(widthValue - expectedWidth) <= 1 && std::abs(heightValue - expectedHeight) <= 1)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto parsePageSize = [&](long long* pageWidth, long long* pageHeight) -> bool {
+		std::string const text = readText("asset_page_size");
+		char const* const separator = std::strchr(text.c_str(), 'x');
+		if (separator == nullptr)
+		{
+			return false;
+		}
+		*pageWidth = std::strtoll(text.c_str(), nullptr, 10);
+		*pageHeight = std::strtoll(separator + 1, nullptr, 10);
+		return *pageWidth > 0 && *pageHeight > 0;
+	};
+	// 点一下（按下 2 帧、释放 2 帧）；返回释放后释放那一帧的帧号。
+	auto clickPoint = [&](ImVec2 const& point) -> long long {
+		inject.valid = true;
+		inject.x = point.x;
+		inject.y = point.y;
+		inject.wheel = 0;
+		inject.down = true;
+		pumpFrames(2);
+		inject.down = false;
+		pumpFrames(2);
+		return readInt("asset_frame");
+	};
+	// 关宿主 + UDF 收尾检查（三条红态与绿态共用）。
+	auto shutdownProbe = [&]() {
+		SetEnvA("CASCADED_IMGUI_ASSET_BROWSER_SHUTDOWN", "1");
+		if (!waitForReading("asset_shutdown", 1, 20000))
+		{
+			fail("E_ASSETBROWSER_SHUTDOWN", "设置 ASSET_BROWSER_SHUTDOWN=1 后 20 秒内没有关掉控制器（asset_error=" +
+				readText("asset_error") + "；host_error=" + readText("asset_host_error") + "）");
+		}
+		std::string const udfPath = readText("asset_udf_path");
+		if (udfPath.empty() || udfPath == "-")
+		{
+			fail("E_ASSETBROWSER_UDF_PATH", "读数里没有 WebView2 用户数据目录路径（本 change 写死 %TEMP%\\cascaded-imgui-asset-browser）");
+		}
+		std::string const expectedUdf =
+			(std::filesystem::temp_directory_path() / "cascaded-imgui-asset-browser").string();
+		if (udfPath != expectedUdf)
+		{
+			fail("E_ASSETBROWSER_UDF_VALUE", "WebView2 用户数据目录 " + udfPath + "，本 change 写死 " + expectedUdf);
+		}
+		CA_LOG("TestImGuiAssetBrowser 收尾：UDF {} 的清理结果 = {}", udfPath, readText("asset_udf_cleanup"));
+		// 停仅后端服务（no-service / nav-503 变体没起服务，STOP 是空操作）。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		pumpFrames(4);
+		// 清回"未设置"必须用 Win32 API：本文件的 SetEnvA 第二参数是 std::string const&，
+		// 传 nullptr 会构造 std::string(nullptr) → strlen(NULL) 崩（实测 nosvc/503 的 ACCESS_VIOLATION）。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	};
+
+	// ---- 变体：红①（无服务 ⇒ 导航失败显式报错）----
+	if (redVariant == "no-service")
+	{
+		if (!waitForTextContains("asset_error", "E_ASSETBROWSER_NAV_FAILED", 30000))
+		{
+			fail("E_ASSETBROWSER_RED1_ERROR",
+			     "无服务时 30 秒内没有显式导航失败（asset_error=" + readText("asset_error") +
+			         "；asset_nav=" + std::to_string(readInt("asset_nav")) + "；host_error=" +
+			         readText("asset_host_error") + "）—— 静默空窗不算显式报错");
+		}
+		if (readInt("asset_nav") != 0)
+		{
+			fail("E_ASSETBROWSER_RED1_NAV", "无服务却读到 asset_nav=" + std::to_string(readInt("asset_nav")));
+		}
+		if (readText("asset_error").find("E_ASSETBROWSER_NAV_FAILED") == std::string::npos)
+		{
+			fail("E_ASSETBROWSER_RED1_CODE", "导航失败错误没有命名错误码 E_ASSETBROWSER_NAV_FAILED：" +
+				readText("asset_error"));
+		}
+		CA_LOG("TestImGuiAssetBrowser 红① 通过：无服务 ⇒ 显式 {}、nav=0、controller={}", readText("asset_error"),
+		       readText("asset_controller"));
+		shutdownProbe();
+		return;
+	}
+
+	// ---- 变体：红①附（503 自检页必须判失败）----
+	if (redVariant == "nav-503")
+	{
+		if (!waitForTextContains("asset_error", "E_ASSETBROWSER_NAV_FAILED", 30000))
+		{
+			fail("E_ASSETBROWSER_RED503_ERROR",
+			     "503 页 30 秒内没有显式导航失败（asset_error=" + readText("asset_error") +
+			         "；asset_nav=" + std::to_string(readInt("asset_nav")) + "；nav_http=" +
+			         std::to_string(readInt("asset_nav_http")) + "）—— 只判 IsSuccess 会把它当成功");
+		}
+		if (readInt("asset_nav") != 0)
+		{
+			fail("E_ASSETBROWSER_RED503_NAV", "503 页被当成导航成功（asset_nav=" + std::to_string(readInt("asset_nav")) +
+				"、nav_http=" + std::to_string(readInt("asset_nav_http")) + "）");
+		}
+		if (readInt("asset_nav_http") != 503)
+		{
+			fail("E_ASSETBROWSER_RED503_HTTP", "读数里没有 503（asset_nav_http=" +
+				std::to_string(readInt("asset_nav_http")) + "；asset_error=" + readText("asset_error") + "）");
+		}
+		if (readText("asset_error").find("503") == std::string::npos)
+		{
+			fail("E_ASSETBROWSER_RED503_TEXT", "导航失败文本没有点名 HTTP 503：" + readText("asset_error"));
+		}
+		CA_LOG("TestImGuiAssetBrowser 红①附 通过：503 错误页被判导航失败（{}、nav_http=503）", readText("asset_error"));
+		shutdownProbe();
+		return;
+	}
+
+	// ---- 服务就绪（1.1）：state=running + shell=off，且无壳窗无控制器 ----
+	HostProbeReadings editorReadings;
+	{
+		auto const startedAt = std::chrono::steady_clock::now();
+		bool ready = false;
+		bool stuckStarting = false;
+		while (true)
+		{
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (ReadEditorReadings(editorReadingsPath, &editorReadings))
+			{
+				if (editorReadings.Get("state") == "running" && editorReadings.Get("shell") == "off")
+				{
+					ready = true;
+					break;
+				}
+				// 停在 starting（shell=off 却永远不是 running）是 1.1 的红态（`stay-starting` 构造器）：
+				// 5 秒还停在 starting 就判红并点名，不干等 40 秒。
+				if (elapsedMs > 5000.0 && editorReadings.Get("state") == "starting" &&
+				    editorReadings.Get("shell") == "off")
+				{
+					stuckStarting = true;
+					break;
+				}
+			}
+			if (elapsedMs > 40000.0)
+			{
+				break;
+			}
+			runFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		if (!ready)
+		{
+			fail("E_ASSETBROWSER_EDITOR_READY",
+			     std::string("40 秒内没有拿到仅后端正就绪读数（state=running + shell=off）：state=") +
+			         editorReadings.Get("state") + "、shell=" + editorReadings.Get("shell") + "、error=" +
+			         editorReadings.Get("error") +
+			         (stuckStarting ? "；读数停在 starting —— 1.1 的红态（读数没有正就绪）" : "") +
+			         "；asset_error=" + readText("asset_error"));
+		}
+	}
+	// 无壳窗：窗口计数**不超过**基线（基线 = 第一次 Tick 后的测试窗 + UserScript 探针窗）；控制器/对象全 0。
+	// 用 `>` 而不是 `!=`：宿主的临时探针窗（ProbeTargetDispose）若晚一帧销毁，计数会短暂低于基线，
+	// 那不是"建了壳窗"，不该判红；壳窗只会让计数**增加**。
+	{
+		int const windowCount = ctx.pWindowSystem->GetWindowCount();
+		if (windowCount > baselineWindowCount)
+		{
+			fail("E_ASSETBROWSER_SHELL_WINDOW",
+			     "仅后端模式（SHELL=off）不该建壳窗：窗口计数 " + std::to_string(windowCount) + " > 基线 " +
+			         std::to_string(baselineWindowCount) +
+			         "（基线 = 测试窗 + UserScript 探针窗，第一次 Tick 后取；SHELL_SELFTEST=" +
+			         EnvTextA("CASCADED_EDITOR_SHELL_SELFTEST") + "）");
+		}
+		struct ExpectedZero
+		{
+			char const* key;
+			char const* why;
+		};
+		for (ExpectedZero const& expected : { ExpectedZero{ "objects", "对象（壳窗）" },
+			ExpectedZero{ "controller", "第一控制器" }, ExpectedZero{ "nav", "第一控制器导航" },
+			ExpectedZero{ "dockController", "dock 控制器" }, ExpectedZero{ "dockNav", "dock 导航" } })
+		{
+			if (editorReadings.Get(expected.key) != "0")
+			{
+				fail("E_ASSETBROWSER_SHELL_STATE",
+				     std::string("仅后端模式（SHELL=off）却建了") + expected.why + "：" + expected.key + "=" +
+				         editorReadings.Get(expected.key));
+			}
+		}
+		if (editorReadings.Get("port") != std::to_string(port))
+		{
+			fail("E_ASSETBROWSER_EDITOR_PORT", "编辑器读数端口 " + editorReadings.Get("port") + " ≠ " +
+				std::to_string(port));
+		}
+		CA_LOG("TestImGuiAssetBrowser 仅后端模式通过：state={} shell={} objects={} controller={} nav={} "
+		       "dockController={} dockNav={} port={}（窗口计数 {} = 基线 {}，不增）",
+		       editorReadings.Get("state"), editorReadings.Get("shell"), editorReadings.Get("objects"),
+		       editorReadings.Get("controller"), editorReadings.Get("nav"), editorReadings.Get("dockController"),
+		       editorReadings.Get("dockNav"), editorReadings.Get("port"), ctx.pWindowSystem->GetWindowCount(),
+		       baselineWindowCount);
+	}
+
+	// ---- 变体：红③（显式白底页 ⇒ 像素白 且 读不到目录名，双条件）----
+	if (redVariant == "blank")
+	{
+		if (!waitForReading("asset_nav", 1, 40000))
+		{
+			fail("E_ASSETBROWSER_RED3_NAV", "白底负控页 40 秒内导航没完成：asset_error=" + readText("asset_error"));
+		}
+		if (!waitForReading("asset_capture_ok", 1, 40000))
+		{
+			fail("E_ASSETBROWSER_RED3_CAPTURE", "白底负控页没有抓到像素：capture_error=" +
+				readText("asset_capture_error"));
+		}
+		pumpFrames(6);
+		if (readText("asset_tree_present") != "0" || readText("asset_tree_file_count") != "0")
+		{
+			fail("E_ASSETBROWSER_RED3_TREE", "白底负控页竟然读到了资产树（present=" + readText("asset_tree_present") +
+				"、条目=" + readText("asset_tree_file_count") + "）");
+		}
+		if (readText("asset_tree_top_dirs") != "-")
+		{
+			fail("E_ASSETBROWSER_RED3_DIRS", "白底负控页读到了目录名（top=[" + readText("asset_tree_top_dirs") + "]）");
+		}
+		bool blankRectOk = false;
+		cacore::Rect<float> const blankContent = contentRect(&blankRectOk);
+		if (!blankRectOk || blankContent.width <= 0.0f || blankContent.height <= 0.0f)
+		{
+			fail("E_ASSETBROWSER_RED3_RECT", "白底负控页没有非空内容区（asset_rect=" + readText("asset_rect") + "）");
+		}
+		std::vector<uint8_t> pixels;
+		captureFramePixels(&pixels, "红③");
+		ImVec2 const blankCenter(blankContent.x + blankContent.width * 0.5f,
+		                         blankContent.y + blankContent.height * 0.5f);
+		std::array<uint8_t, 4> const blankSample = PixelAtRGBA(
+			pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height), blankCenter.x, blankCenter.y);
+		if (!SameRGBA(blankSample, { 255, 255, 255 }, 255))
+		{
+			fail("E_ASSETBROWSER_RED3_PIXEL", "白底负控页区域 " + DescribeRGBA(blankSample) +
+				"，期望 (255,255,255,255)（显式白底 data: URL）");
+		}
+		CA_LOG("TestImGuiAssetBrowser 红③ 通过：白底页区域 {} 且 oracle 读不到目录名（present=0、top=-）",
+		       DescribeRGBA(blankSample));
+		shutdownProbe();
+		return;
+	}
+
+	// ---- 变体：红②（不转发 ⇒ 点击后 details.open 不变）----
+	if (redVariant == "no-forward")
+	{
+		if (!waitForReading("asset_nav", 1, 40000))
+		{
+			fail("E_ASSETBROWSER_RED2_NAV", "红② 40 秒内导航没完成：asset_error=" + readText("asset_error"));
+		}
+		if (!waitForReading("asset_capture_ok", 1, 40000))
+		{
+			fail("E_ASSETBROWSER_RED2_CAPTURE", "红② 没有抓到像素：capture_error=" + readText("asset_capture_error"));
+		}
+		if (!waitForValue("asset_tree_file_count", "30", 20000))
+		{
+			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 30");
+		}
+		bool red2RectOk = false;
+		cacore::Rect<float> const red2Content = contentRect(&red2RectOk);
+		if (!red2RectOk || red2Content.width <= 0.0f || red2Content.height <= 0.0f)
+		{
+			fail("E_ASSETBROWSER_RED2_RECT", "红② 没有非空内容区（asset_rect=" + readText("asset_rect") + "）");
+		}
+		long long red2PageWidth = 0;
+		long long red2PageHeight = 0;
+		if (!parsePageSize(&red2PageWidth, &red2PageHeight))
+		{
+			fail("E_ASSETBROWSER_RED2_PAGE", "红② 页面尺寸解析失败：" + readText("asset_page_size"));
+		}
+		float red2X = 0.0f;
+		float red2Y = 0.0f;
+		float red2W = 0.0f;
+		float red2H = 0.0f;
+		if (!AssetListRect(readText("asset_tree_dir_rects"), "Shaders", &red2X, &red2Y, &red2W, &red2H) ||
+		    red2W <= 0.0f || red2H <= 0.0f)
+		{
+			fail("E_ASSETBROWSER_RED2_SHADERS", "红② oracle 没有给出 Shaders 矩形（dir_rects=[" +
+				readText("asset_tree_dir_rects") + "]）");
+		}
+		long long const red2DownBefore = readInt("asset_forward_down");
+		long long const red2ScriptBefore = readInt("asset_script_frame");
+		ImVec2 const red2Point = cssToImgui(red2Content, red2PageWidth, red2PageHeight, red2X + red2W * 0.5f,
+		                                    red2Y + red2H * 0.5f);
+		clickPoint(red2Point);
+		if (!waitForReading("asset_script_frame", red2ScriptBefore + 2, 20000))
+		{
+			fail("E_ASSETBROWSER_RED2_SCRIPT", "红② 点击后页面握手没有刷新（script_frame 停在 " +
+				readText("asset_script_frame") + "，点击前 " + std::to_string(red2ScriptBefore) + "）");
+		}
+		if (readInt("asset_forward_down") != red2DownBefore)
+		{
+			fail("E_ASSETBROWSER_RED2_FORWARDED", "红② 的构造要求不转发，实际转发了按下（forward_down " +
+				std::to_string(red2DownBefore) + " → " + std::to_string(readInt("asset_forward_down")) + "）");
+		}
+		if (AssetListFlag(readText("asset_tree_open_dirs"), "Shaders") != 1)
+		{
+			fail("E_ASSETBROWSER_RED2_OPEN", "红② 不转发却让 Shaders details.open 变了（open=[" +
+				readText("asset_tree_open_dirs") + "]）—— 这条红态构造不成立，绿态判据也就不可信");
+		}
+		if (readText("asset_tree_visible_files") != "30")
+		{
+			fail("E_ASSETBROWSER_RED2_VISIBLE", "红② 不转发却让可见行数变了（" +
+				readText("asset_tree_visible_files") + "，期望 30）");
+		}
+		CA_LOG("TestImGuiAssetBrowser 红② 通过：不转发 → Shaders open 仍 1、可见仍 30、forward_down 不变（{}）",
+		       red2DownBefore);
+		shutdownProbe();
+		return;
+	}
+
+	// ---- 1.1：HTTP 静态页 + WS list-assets 返回真实条目 ----
+	{
+		int status = 0;
+		std::string body;
+		std::string httpError;
+		if (!HttpGet(port, "/assets.html", status, body, httpError))
+		{
+			fail("E_ASSETBROWSER_HTTP", "GET /assets.html 失败：" + httpError);
+		}
+		if (status != 200 || body.find("资产浏览器") == std::string::npos)
+		{
+			fail("E_ASSETBROWSER_HTTP", "GET /assets.html 状态 " + std::to_string(status) +
+				"、body 里没有「资产浏览器」（仅后端模式的静态服务必须照常）");
+		}
+		WsClient client;
+		std::string wsError;
+		if (!client.Connect(port, wsError))
+		{
+			fail("E_ASSETBROWSER_WS", wsError);
+		}
+		std::vector<std::string> events;
+		auto sendText = [&](std::string const& json) {
+			std::string sendError;
+			if (!client.SendText(json, sendError))
+			{
+				fail("E_ASSETBROWSER_WS_SEND", sendError);
+			}
+		};
+		sendText("{\"type\":\"hello\",\"protocolVersion\":1}");
+		{
+			bool welcomed = false;
+			auto const startedAt = std::chrono::steady_clock::now();
+			while (true)
+			{
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > 5000.0)
+				{
+					break;
+				}
+				std::string message;
+				std::string receiveError;
+				if (client.ReceiveText(message, 100, receiveError))
+				{
+					if (message.find("\"type\":\"welcome\"") != std::string::npos &&
+					    message.find("\"protocolVersion\":1") != std::string::npos)
+					{
+						welcomed = true;
+						break;
+					}
+					continue;
+				}
+				if (receiveError.find("超时") == std::string::npos)
+				{
+					fail("E_ASSETBROWSER_WS_CLOSED", "握手期间连接被关闭：" + receiveError);
+				}
+				runFrame(ImageHandle());
+			}
+			if (!welcomed)
+			{
+				fail("E_ASSETBROWSER_WELCOME", "5 秒内没有收到 welcome(protocolVersion=1)");
+			}
+		}
+		int const requestId = 301;
+		sendText("{\"type\":\"command\",\"requestId\":" + std::to_string(requestId) + ",\"command\":\"list-assets\"}");
+		std::string result;
+		if (!PumpUntilResult(host, ctx, client, requestId, result, events, 10000))
+		{
+			fail("E_ASSETBROWSER_LIST", "仅后端服务的 list-assets 10 秒内没有 result（监听线程/协议不照常？）");
+		}
+		if (result.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_ASSETBROWSER_LIST", "list-assets 不是 ok：" + result);
+		}
+		std::vector<std::string> const entries = JsonAssetObjects(result);
+		if (static_cast<int>(entries.size()) != 30)
+		{
+			fail("E_ASSETBROWSER_LIST", "真实根 list-assets 条目数 " + std::to_string(entries.size()) +
+				" ≠ 30（口径：29 文件 + 1 条 source-omitted，SOURCE_DISPLAY=on）");
+		}
+		bool sawShaders = false;
+		bool sawGame = false;
+		bool sawImages = false;
+		bool sawOmitted = false;
+		for (std::string const& entry : entries)
+		{
+			std::string path;
+			std::string kind;
+			JsonFieldOf(entry, "path", path);
+			JsonFieldOf(entry, "kind", kind);
+			sawShaders = sawShaders || path == "Shaders/FinalBlit.slang";
+			sawGame = sawGame || path == "Game/GameEntry.cs";
+			sawImages = sawImages || path == "Images/test.png";
+			sawOmitted = sawOmitted || kind == "source-omitted";
+		}
+		if (!sawShaders || !sawGame || !sawImages || !sawOmitted)
+		{
+			fail("E_ASSETBROWSER_LIST",
+			     std::string("真实根 list-assets 缺条目（Shaders/FinalBlit.slang=") + (sawShaders ? "有" : "无") +
+			         "、Game/GameEntry.cs=" + (sawGame ? "有" : "无") + "、Images/test.png=" +
+			         (sawImages ? "有" : "无") + "、source-omitted=" + (sawOmitted ? "有" : "无") + "）");
+		}
+		client.Close();
+		CA_LOG("TestImGuiAssetBrowser 仅后端供数通过：HTTP /assets.html 200、WS list-assets {} 条（含 Shaders/Game/Images "
+		       "与 1 条 source-omitted）",
+		       entries.size());
+	}
+
+	// ---- 2.1：等资产浏览器窗显示真实树 ----
+	if (!waitForReading("asset_nav", 1, 40000))
+	{
+		fail("E_ASSETBROWSER_NAV", "40 秒内资产浏览器导航没完成：asset_error=" + readText("asset_error") +
+			"；host_error=" + readText("asset_host_error"));
+	}
+	if (!waitForReading("asset_capture_ok", 1, 40000))
+	{
+		fail("E_ASSETBROWSER_CAPTURE", "40 秒内没有抓到网页像素：capture_error=" + readText("asset_capture_error") +
+			"；host_error=" + readText("asset_host_error"));
+	}
+	pumpFrames(4);
+	{
+		CA_LOG("TestImGuiAssetBrowser 早期读数（尺寸/资产树还没收敛，仅作启动诊断）：nav={} controller={} display={} png={} "
+		       "页面={} 目录=[{}] 条目={} 可见={} open=[{}] summary={} 连接={} 捕获 ok/fail/skip={}/{}/{} 子窗 {} @ {}",
+		       readText("asset_nav"), readText("asset_controller"), readText("asset_display"), readText("asset_png_size"),
+		       readText("asset_page_size"), readText("asset_tree_top_dirs"), readText("asset_tree_file_count"),
+		       readText("asset_tree_visible_files"), readText("asset_tree_open_dirs"),
+		       readText("asset_tree_summary"), readText("asset_connection_status"), readText("asset_capture_ok"),
+		       readText("asset_capture_fail"), readText("asset_capture_skip"), readText("asset_child_class"),
+		       readText("asset_child_rect"));
+		if (readText("asset_controller") != "1" || readText("asset_display") != "1")
+		{
+			fail("E_ASSETBROWSER_DISPLAY", "控制器/显示没就绪：controller=" + readText("asset_controller") +
+				"、display=" + readText("asset_display") + "、error=" + readText("asset_error"));
+		}
+		// 计数键：缺键判红（tasks 2.1 点名 asset_* 与 webview_capture_* 两套都要在）。
+		for (char const* key : { "asset_capture_ok", "asset_capture_fail", "asset_capture_skip",
+			"webview_capture_ok", "webview_capture_fail", "webview_capture_skip" })
+		{
+			if (!readings.empty() && ReadProbeValue(readings, key).empty())
+			{
+				fail("E_ASSETBROWSER_CAPTURE_KEYS", std::string("读数文件缺计数键 ") + key + "（缺键判红）");
+			}
+		}
+	}
+	cacore::Rect<float> assetContent{};
+	{
+		bool rectOk = false;
+		assetContent = contentRect(&rectOk);
+		if (!rectOk || assetContent.width <= 0.0f || assetContent.height <= 0.0f)
+		{
+			fail("E_ASSETBROWSER_CONTENT_RECT",
+			     "C++ 没有记录到非空的内容区矩形（scene id 1；asset_rect=" + readText("asset_rect") + "）");
+		}
+		// DockBuilder 名单判据（tasks 2.1：IMGUIContext.cpp 必须把「资产浏览器」登记进默认布局）：
+		// 漏登记时 C# 按标题 Begin 出来的是**浮动窗**，这里判红。Console 在本用例不画，
+		// 「不与 Console 同页签」由 C++ 把 bottom 拆成两个节点（Console 左 / 资产浏览器右）的结构保证。
+		if (!ctx.pIMGUIContext->IsWindowDocked("资产浏览器"))
+		{
+			fail("E_ASSETBROWSER_DOCK", "资产浏览器窗没有 dock 进节点（IMGUIContext.cpp 的 DockBuilder 名单漏登记？"
+			                              "窗口变成浮动窗）");
+		}
+		// 「底部独立节点」的几何判据：内容区在窗口下部（y > 25% 窗口高）且高度 ≥ 200
+		// （480 高的测试窗下底部带 55% ⇒ 内容区约 230px；30% 时只有 109px，资产树被压扁不可读，4.2 实测）。
+		if (assetContent.y < static_cast<float>(height) * 0.25f || assetContent.height < 200.0f)
+		{
+			fail("E_ASSETBROWSER_DOCK_BOTTOM",
+			     "资产浏览器内容区不在窗口下部或高度不足 200（y=" + std::to_string(assetContent.y) + "、高=" +
+			         std::to_string(assetContent.height) + "、窗口高 " + std::to_string(height) +
+			         "）—— 底部独立节点没生效或被压扁");
+		}
+	}
+	// 尺寸判据（1:1 不糊）：纹理 PNG = 网页视口 = 内容区取整尺寸（容差 1px 浮点取整边界）。
+	// 控制器/纹理跟随 dock 节点内容区 —— SceneView 是**拉伸绘制**，固定 480x320 被压进宽扁内容区会糊。
+	{
+		int const contentWidth = static_cast<int>(std::lround(assetContent.width));
+		int const contentHeight = static_cast<int>(std::lround(assetContent.height));
+		if (!waitForSizeNear("asset_png_size", contentWidth, contentHeight, 20000))
+		{
+			fail("E_ASSETBROWSER_PNG_SIZE", "CapturePreview PNG 尺寸 " + readText("asset_png_size") + "，期望 " +
+				std::to_string(contentWidth) + "x" + std::to_string(contentHeight) +
+				"（= 内容区尺寸；控制器跟随内容区，SceneView 不拉伸）");
+		}
+		if (!waitForSizeNear("asset_page_size", contentWidth, contentHeight, 20000))
+		{
+			fail("E_ASSETBROWSER_PAGE_SIZE", "页面视口尺寸 " + readText("asset_page_size") + "，期望 " +
+				std::to_string(contentWidth) + "x" + std::to_string(contentHeight) + "（= 内容区尺寸）");
+		}
+		CA_LOG("TestImGuiAssetBrowser 尺寸收敛通过：png={} 页面={} 内容区 {}x{}（初始控制器 480x320 起，"
+		       "跟随 dock 内容区 1:1 —— SceneView 不拉伸、文字不糊）",
+		       readText("asset_png_size"), readText("asset_page_size"), contentWidth, contentHeight);
+	}
+	// 资产树 oracle：条目数 30 / 顶层目录 / 全展开 / 可见 30 / summary。
+	if (!waitForValue("asset_tree_file_count", "30", 20000))
+	{
+		fail("E_ASSETBROWSER_TREE_COUNT",
+		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 30（真实根只读；口径 29 文件 + 1 source-omitted，"
+		         "SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
+		         readText("asset_tree_summary") + " 连接=" + readText("asset_connection_status") +
+		         " script_error=" + readText("asset_script_error"));
+	}
+	for (char const* dir : { "Shaders", "Game", "Images" })
+	{
+		if (!AssetListHas(readText("asset_tree_top_dirs"), dir))
+		{
+			fail("E_ASSETBROWSER_TREE_DIRS", std::string("资产树顶层目录列表里没有 ") + dir + "（实际 [" +
+				readText("asset_tree_top_dirs") + "]）");
+		}
+	}
+	if (readText("asset_tree_present") != "1")
+	{
+		fail("E_ASSETBROWSER_TREE_PRESENT", "资产树没显示（asset_tree_present=" + readText("asset_tree_present") + "）");
+	}
+	if (readText("asset_tree_summary") != "共 30 条")
+	{
+		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 30 条」");
+	}
+	if (readText("asset_tree_visible_files") != "30")
+	{
+		fail("E_ASSETBROWSER_TREE_VISIBLE", "初始可见行数 " + readText("asset_tree_visible_files") +
+			"，期望 30（页面默认全展开）");
+	}
+	for (char const* dir : { "Shaders", "Game", "Images", "Models" })
+	{
+		int const flag = AssetListFlag(readText("asset_tree_open_dirs"), dir);
+		if (flag != 1)
+		{
+			fail("E_ASSETBROWSER_TREE_OPEN", std::string("顶层目录 ") + dir + " 的 details.open 不是 1（实际 " +
+				std::to_string(flag) + "；open=[" + readText("asset_tree_open_dirs") + "]）");
+		}
+	}
+	if (readText("asset_connection_status") != "已连接")
+	{
+		fail("E_ASSETBROWSER_TREE_STATUS", "资产页连接状态 \"" + readText("asset_connection_status") +
+			"\"，期望「已连接」");
+	}
+	CA_LOG("TestImGuiAssetBrowser 真实资产树通过：{} 条、top=[{}]、summary={}、可见 {} 行、内容区 ({:.1f},{:.1f} "
+	       "{:.1f}x{:.1f})",
+	       readText("asset_tree_file_count"), readText("asset_tree_top_dirs"), readText("asset_tree_summary"),
+	       readText("asset_tree_visible_files"), assetContent.x, assetContent.y, assetContent.width,
+	       assetContent.height);
+
+	// ---- 3.1：点 Shaders 折叠（oracle 矩形 → ImGui 坐标 → io 注入 → CDP 转发）----
+	{
+		long long pageWidth = 0;
+		long long pageHeight = 0;
+		if (!parsePageSize(&pageWidth, &pageHeight))
+		{
+			fail("E_ASSETBROWSER_PAGE_PARSE", "页面尺寸解析失败：" + readText("asset_page_size"));
+		}
+		float shadersX = 0.0f;
+		float shadersY = 0.0f;
+		float shadersW = 0.0f;
+		float shadersH = 0.0f;
+		if (!AssetListRect(readText("asset_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW, &shadersH) ||
+		    shadersW <= 0.0f || shadersH <= 0.0f)
+		{
+			fail("E_ASSETBROWSER_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
+				readText("asset_tree_dir_rects") + "]）");
+		}
+		// 可点性前提：summary 必须落在页面视口内（否则 CDP 坐标会被夹到别处，点击不是"点 Shaders"）。
+		if (shadersY < 0.0f || shadersY >= static_cast<float>(pageHeight))
+		{
+			fail("E_ASSETBROWSER_SHADERS_VISIBLE", "Shaders summary 不在页面视口内（top=" +
+				std::to_string(shadersY) + "、页面高 " + std::to_string(pageHeight) + "）—— 折叠判据不可执行");
+		}
+		long long const downBefore = readInt("asset_forward_down");
+		long long const upBefore = readInt("asset_forward_up");
+		ImVec2 const shadersPoint =
+			cssToImgui(assetContent, pageWidth, pageHeight, shadersX + shadersW * 0.5f, shadersY + shadersH * 0.5f);
+		long long const releaseFrame = clickPoint(shadersPoint);
+		if (readInt("asset_forward_down") <= downBefore || readInt("asset_forward_up") <= upBefore)
+		{
+			fail("E_ASSETBROWSER_FORWARD",
+			     "点击没有走完整转发链：forward_down " + std::to_string(downBefore) + "→" +
+			         std::to_string(readInt("asset_forward_down")) + "、forward_up " + std::to_string(upBefore) +
+			         "→" + std::to_string(readInt("asset_forward_up")) + "（input_error=" +
+			         readText("asset_input_error") + "、注入点 " + std::to_string(shadersPoint.x) + "," +
+			         std::to_string(shadersPoint.y) + "）");
+		}
+		// 点后页面握手：details.open true→false。
+		bool collapsed = false;
+		{
+			auto const startedAt = std::chrono::steady_clock::now();
+			while (true)
+			{
+				if (AssetListFlag(readText("asset_tree_open_dirs"), "Shaders") == 0)
+				{
+					collapsed = true;
+					break;
+				}
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > 20000.0)
+				{
+					break;
+				}
+				runFrame(ImageHandle());
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+		}
+		if (!collapsed)
+		{
+			fail("E_ASSETBROWSER_COLLAPSE",
+			     "点击 Shaders 后 details.open 没有 true→false（open=[" + readText("asset_tree_open_dirs") +
+			         "]、释放帧 " + std::to_string(releaseFrame) + "、forward_down/up=" +
+			         std::to_string(readInt("asset_forward_down")) + "/" + std::to_string(readInt("asset_forward_up")) +
+			         "、script_error=" + readText("asset_script_error") + "）");
+		}
+		if (!waitForValue("asset_tree_visible_files", "6", 20000))
+		{
+			// 写死口径（真实 CAResources，29 文件 + 1 条 source-omitted = 30 行）：
+			//   Game 1 + Images 3 + Models 1 = 5 行；Shaders 子树 = 24 行（根目录 15 = 7 .slang +
+			//   4 .hlsl + 4 .hslang，加上 Shaders/Test 子目录 9 个 .slang）；source-omitted 是顶层独立行 1。
+			//   折叠 Shaders（含 Test 子树）隐藏 24 行 ⇒ 可见 = 30 − 24 = 6。
+			fail("E_ASSETBROWSER_COLLAPSE_VISIBLE",
+			     "折叠 Shaders 后可见行数 " + readText("asset_tree_visible_files") +
+			         "，期望 6（总 30 − Shaders 子树 24：根 15 + Test 子目录 9；剩余 Game 1 + Images 3 + "
+			         "Models 1 + source-omitted 1）；open=[" +
+			         readText("asset_tree_open_dirs") + "]");
+		}
+		CA_LOG("TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 30→{}、forward_down/up 增量 {}"
+		       "（oracle 矩形 {} {} {}x{} → ImGui 点 {:.1f},{:.1f}）",
+		       readText("asset_tree_visible_files"), readInt("asset_forward_down") - downBefore, shadersX, shadersY,
+		       shadersW, shadersH, shadersPoint.x, shadersPoint.y);
+	}
+
+	// ---- 交互 HOLD（4.2 截图视觉验收）：不带 --headless + HOLD 非空 ----
+	// 只在**真实根阶段**停留（fixture 段会把页面切到 3 条，不适合截图核对真实树）。
+	if (ctx.headlessFrames == 0)
+	{
+		std::string const hold = EnvTextA("CASCADED_IMGUI_ASSET_BROWSER_HOLD");
+		if (!hold.empty())
+		{
+			if (!redVariant.empty())
+			{
+				fail("E_ASSETBROWSER_HOLD_VARIANT", "交互停留模式不能与 CASCADED_IMGUI_ASSET_BROWSER_RED 同用（HOLD=" +
+					hold + "、RED=" + redVariant + "）");
+			}
+			pumpFrames(6);
+			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "30")
+			{
+				fail("E_ASSETBROWSER_HOLD_TREE", "交互停留：真实资产树没有就绪（present=" +
+					readText("asset_tree_present") + "、条目=" + readText("asset_tree_file_count") + "）");
+			}
+			CA_LOG("TestImGuiAssetBrowser 交互停留就绪（HOLD={}）：顶层目录 [{}]、条目 {}、summary {}、内容区 "
+			       "({:.1f},{:.1f} {:.1f}x{:.1f})、窗口标题 \"ImGui Asset Browser Test Window\" —— 可用 PrintWindow 抓窗核对"
+			       "（Shaders/Game/Images 目录与 GameEntry.cs），关窗即结束",
+			       hold, readText("asset_tree_top_dirs"), readText("asset_tree_file_count"),
+			       readText("asset_tree_summary"), assetContent.x, assetContent.y, assetContent.width,
+			       assetContent.height);
+			long long heartbeat = 0;
+			while (!window->WindowShouldClose())
+			{
+				runFrame(ImageHandle());
+				std::this_thread::sleep_for(std::chrono::milliseconds(16));
+				if ((++heartbeat % 120) == 0)
+				{
+					CA_LOG("TestImGuiAssetBrowser 交互停留中：帧 {}、捕获 ok/fail/skip={}/{}/{}、条目 {}、可见 {}、"
+					       "open=[{}]",
+					       readInt("asset_frame"), readInt("asset_capture_ok"), readInt("asset_capture_fail"),
+					       readInt("asset_capture_skip"), readText("asset_tree_file_count"),
+					       readText("asset_tree_visible_files"), readText("asset_tree_open_dirs"));
+				}
+			}
+			ctx.pGPUBackend->WaitIdle();
+			CA_LOG("TestImGuiAssetBrowser 交互停留结束：窗口已关（HOLD={}）", hold);
+			shutdownProbe();
+			return;
+		}
+	}
+
+	// ---- 3.1：临时 fixture 根 —— 写文件 → 点刷新 → 条目出现；删 → 点刷新 → 消失 ----
+	{
+		// 切到 fixture 根（运行中切环境变量：枚举每次重读工程根与源显示门控）。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", fixtureProjectRoot.string().c_str());
+		::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "off");
+		ctx.pResourceManagingSystem->SetResourceRootPath(fixtureResourceRoot.generic_string());
+		// 点击刷新（oracle 给按钮矩形；页面 requestAssets → WS list-assets → 重列）。
+		auto clickRefresh = [&]() {
+			float rectX = 0.0f;
+			float rectY = 0.0f;
+			float rectW = 0.0f;
+			float rectH = 0.0f;
+			if (std::sscanf(readText("asset_tree_refresh_rect").c_str(), "%f,%f,%f,%f", &rectX, &rectY, &rectW,
+			                &rectH) != 4 ||
+			    rectW <= 0.0f || rectH <= 0.0f)
+			{
+				fail("E_ASSETBROWSER_REFRESH_RECT", "oracle 没有给出刷新按钮矩形（refresh_rect=" +
+					readText("asset_tree_refresh_rect") + "）");
+			}
+			long long pageWidth = 0;
+			long long pageHeight = 0;
+			if (!parsePageSize(&pageWidth, &pageHeight))
+			{
+				fail("E_ASSETBROWSER_PAGE_PARSE", "页面尺寸解析失败：" + readText("asset_page_size"));
+			}
+			ImVec2 const point =
+				cssToImgui(assetContent, pageWidth, pageHeight, rectX + rectW * 0.5f, rectY + rectH * 0.5f);
+			long long const downBefore = readInt("asset_forward_down");
+			clickPoint(point);
+			if (readInt("asset_forward_down") <= downBefore)
+			{
+				fail("E_ASSETBROWSER_REFRESH_FORWARD", "刷新点击没有转发进网页（forward_down 不变，input_error=" +
+					readText("asset_input_error") + "）");
+			}
+		};
+		// 第一次刷新：让页面把真实根换成 fixture 根（3 条）。
+		clickRefresh();
+		if (!waitForValue("asset_tree_file_count", "3", 30000))
+		{
+			fail("E_ASSETBROWSER_FIXTURE_LIST", "切到临时 fixture 根后条目数 " +
+				readText("asset_tree_file_count") + " ≠ 3（top=[" + readText("asset_tree_top_dirs") +
+				"]；error=" + readText("asset_error") + "；list 失败时页面显示内容根不可用）");
+		}
+		if (!AssetListHas(readText("asset_tree_top_dirs"), "Shaders") ||
+		    !AssetListHas(readText("asset_tree_top_dirs"), "Game") ||
+		    !AssetListHas(readText("asset_tree_top_dirs"), "Images"))
+		{
+			fail("E_ASSETBROWSER_FIXTURE_DIRS", "fixture 根顶层目录不是镜像结构（top=[" +
+				readText("asset_tree_top_dirs") + "]）");
+		}
+		// 写入新文件 → 点刷新 → 条目出现（重列 + 广播端到端）。
+		{
+			std::filesystem::path const probeFile = fixtureContentRoot / "Shaders" / "__probe__.slang";
+			std::ofstream out(probeFile, std::ios::binary | std::ios::trunc);
+			if (!out)
+			{
+				fail("E_ASSETBROWSER_FIXTURE_WRITE", "写 " + probeFile.string() + " 失败");
+			}
+			char const payload[8] = { 'p', 'r', 'o', 'b', 'e', '\n', '\n', '\n' };
+			out.write(payload, static_cast<std::streamsize>(sizeof(payload)));
+			out.close();
+		}
+		clickRefresh();
+		if (!waitForValue("asset_tree_file_count", "4", 30000))
+		{
+			fail("E_ASSETBROWSER_REFRESH_ADDED", "写 Shaders/__probe__.slang 并点刷新后条目数 " +
+				readText("asset_tree_file_count") + " ≠ 4（summary=" + readText("asset_tree_summary") +
+				"；没有出现新条目 = 刷新没有走「点刷新 → 重列」的真实链路）");
+		}
+		if (!AssetListHas(readText("asset_tree_top_dirs"), "Shaders"))
+		{
+			fail("E_ASSETBROWSER_REFRESH_TOP", "刷新后 Shaders 目录消失（top=[" + readText("asset_tree_top_dirs") + "]）");
+		}
+		// 删除 → 点刷新 → 消失。
+		{
+			std::error_code removeError;
+			std::filesystem::remove(fixtureContentRoot / "Shaders" / "__probe__.slang", removeError);
+		}
+		clickRefresh();
+		if (!waitForValue("asset_tree_file_count", "3", 30000))
+		{
+			fail("E_ASSETBROWSER_REFRESH_REMOVED", "删除 __probe__.slang 并点刷新后条目数 " +
+				readText("asset_tree_file_count") + " ≠ 3（条目没有消失）");
+		}
+		CA_LOG("TestImGuiAssetBrowser 刷新通过：临时根 {} 下 写 Shaders/__probe__.slang → 条目 3→4 → 删除 → 3（点刷新链）",
+		       fixtureContentRoot.string());
+	}
+
+	// 绿态收尾：关探针宿主（shutdownProbe 里同时停仅后端服务）。
+	shutdownProbe();
+	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 30 条）、"
+	       "资产浏览器窗显示真实树（30 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 30→6、CDP 转发）、"
+	       "临时根写文件点刷新条目出现/消失、红①/红③/红② 三红态互异");
+}
+
 int main(int argc, char* argv[])
 {
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
@@ -16993,6 +18254,10 @@ int main(int argc, char* argv[])
 		// CDP 输入注入 + ExecuteScript 页面握手）。同样是独立进程用例（IMGUIContext 上下文只初始化
 		// 一次 + 门控帧路径独占），只按 `--test TestImGuiWebViewPanel --headless N` 单跑，不进全量顺序跑。
 		std::cout << "  TestImGuiWebViewPanel\n";
+		// imgui-asset-browser 1.1/2.1/3.1：第 35 项（仅后端服务 + 资产浏览器 ImGui 窗 + 真实资产树 oracle +
+		// 折叠/刷新完整转发链 + 四红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
+		// 门控帧路径独占 + 编辑器服务一次性状态机），只按 `--test TestImGuiAssetBrowser --headless N` 单跑。
+		std::cout << "  TestImGuiAssetBrowser\n";
 		return 0;
 	}
 
@@ -17301,6 +18566,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestImGuiWebViewPanel") == 0)
 			// imgui-webview-spike 1.1/2.1/3.1：独立进程用例（WebView2 宿主 + 门控帧路径），只单跑。
 			runTestWithDiagnostics("TestImGuiWebViewPanel", TestImGuiWebViewPanel);
+		else if (strcmp(testName.c_str(), "TestImGuiAssetBrowser") == 0)
+			// imgui-asset-browser 1.1/2.1/3.1：独立进程用例（仅后端编辑器服务 + 资产浏览器 ImGui 窗），只单跑。
+			runTestWithDiagnostics("TestImGuiAssetBrowser", TestImGuiAssetBrowser);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

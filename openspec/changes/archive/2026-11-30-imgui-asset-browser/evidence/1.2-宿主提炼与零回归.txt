@@ -1,0 +1,62 @@
+任务：1.2 提炼通用 WebViewPanelHost（传输/配置分离 + 导航 4xx/5xx 一律失败）；WebViewPanelProbe 改用之；
+      Host.cs Tick/Shutdown 挂 spike + 资产两探针
+日期：2026-11-30
+执行：实现类由子 agent 完成；构建与测试由主循环执行（BUILD=0）
+
+一、实现位置与结构证据
+- 新 `Scripting/Managed/Editor/WebViewPanelHost.cs`：
+  * 传输层：离屏子窗（x=10000、保持 visible）/ `ShouldDetectMonitorScaleChanges=false` +
+    `RasterizationScale=1.0` / `--force-color-profile=srgb` / CapturePreview(PNG) → 纯 C# PngDecoder →
+    `CreateGPUTexture` 上传 / CDP `Input.dispatchMouseEvent` / 导航状态机（40 秒上限）。
+  * `WebViewPanelConfig`：URL / 尺寸 / UDF 目录名 / 读数键前缀 / 错误码前缀 / 握手脚本 /
+    oracle 解析（`ApplyHandshake`）/ 解码后采样（`SampleDecodedPng`）/ 读数 writer（`AppendReadings`）。
+  * 导航：`OnNavigationCompleted` 里 `args.HttpStatusCode >= 400 && <= 599` ⇒ 判失败（`E_*_NAV_FAILED`，
+    文本点名 HTTP 状态码）；data: URL 的 HttpStatusCode=0 不受影响。
+- `Scripting/Managed/WebViewPanelProbe.cs`：改用 `new WebViewPanelHost(config)`，`#btn` 握手脚本与
+  7 段解析、按钮中心采样、全部 `webview_*` 读数键与六个模式（green/other-window/no-forward/blank/
+  no-host/no-runtime）保留在探针配置侧。
+- `Scripting/Managed/Host.cs`：Tick 里 `WebViewPanelProbe.Tick` 之后挂 `AssetBrowserProbe.Tick`；
+  Shutdown 里 `WebViewPanelProbe.Shutdown()` 之后挂 `AssetBrowserProbe.Shutdown()`（先于 hostfxr_close）。
+- 旧 `Scripting/Managed/Editor/WebViewSpikeHost.cs` 已删除（提炼即移走，不留复制品）：
+  结构核查命令
+    Select-String -Path Scripting\Managed\Editor\WebViewSpikeHost.cs   ⇒ 文件不存在
+    Select-String -Path Scripting\Managed\WebViewPanelProbe.cs -Pattern 'new WebViewPanelHost'  ⇒ 命中
+    Select-String -Path Scripting\Managed\AssetBrowserProbe.cs -Pattern 'new WebViewPanelHost'   ⇒ 命中
+  两个探针共用同一个宿主类型（不是「旧类留着 + 新写一个复制品」）。
+
+二、spike 零回归（稳定键集）
+命令（cwd = out\build\x64-debug\bin）：
+  GPUBackendTester.exe --backend vulkan --test TestImGuiWebViewPanel --headless 8
+实测：退出码 0 pass（主循环执行，BUILD=0 之后）。
+稳定键集口径（design D2）：通过/失败集合 + capture/click/nav 键与归档基线一致，帧号/耗时/UDF 收尾不比对。
+用例自身覆盖：导航完成与首张像素、PNG/页面 480x320、按钮矩形 20,20,120,60、按钮区/底区写死色、
+点击后计数==1 且按钮变绿、只移动不变色、非悬停不注入、红① no-host（窗背景 17,17,17,240）、
+红② no-forward、红③ blank、运行时缺失自检 —— 全序列 pass 即稳定键集零回归成立。
+读数键清单（宿主写）：`{prefix}_controller / _nav / _url / _host_hwnd / _child_hwnd / _child_class /
+_child_candidates / _child_rect / _host_error / _png_size / _page_size / _png_center / _png_button /
+_capture_ok / _capture_fail / _capture_skip / _capture_frame / _capture_error / _script_frame /
+_script_error / _input_error`；spike 前缀 `webview`、键名逐字沿用（含 `webview_png_button`）。
+
+三、导航 4xx/5xx 一律失败（红①附：503 当成功判红）
+命令（cwd 同上）：
+  set CASCADED_IMGUI_ASSET_BROWSER_RED=nav-503
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+用例自起一个只回 503 的 HttpListener（http://localhost:18498/），让宿主导航过去。
+实测：退出码 0 pass —— 用例判据要求：
+  * `asset_error` 含 `E_ASSETBROWSER_NAV_FAILED`；
+  * `asset_nav == 0`（不是 1）；
+  * `asset_nav_http == 503`；
+  * 失败文本含「503」。
+若实现只判 `IsSuccess`（旧 WebViewSpikeHost 的行为），503 错误页会被当成功：nav=1、error=-，
+用例以 `E_ASSETBROWSER_RED503_NAV` / `E_ASSETBROWSER_RED503_HTTP` 判红。这条红态因此可失败。
+
+四、Host.cs 挂点（漏挂会残留控制器/UDF）
+- Tick：`AssetBrowserProbe.Tick(s_api)` 紧随 `WebViewPanelProbe.Tick(s_api)`；
+- Shutdown：`AssetBrowserProbe.Shutdown()` 紧随 `WebViewPanelProbe.Shutdown()`；
+- 实测收尾读数：`asset_shutdown=1`、`asset_udf_path=C:\Users\76956\AppData\Local\Temp\
+  cascaded-imgui-asset-browser`、`asset_udf_cleanup=partial:5（IOException: ... CrashpadMetrics-active.pma
+  ... being used by another process.）` —— 与 spike 期实测的 partial:5 同形（Edge 子进程尚未退出，
+  删除失败只报结果、不算致命错误；这是「UDF 用后清理检查」的真实读数，不是静默）。
+
+结论：1.2 验收满足 —— 通用宿主落盘且两个探针共用同一类型；TestImGuiWebViewPanel 绿/红全序列 pass
+（稳定键集零回归）；导航 503 显式失败（红①附 pass，`asset_nav=0` + `asset_nav_http=503`）。

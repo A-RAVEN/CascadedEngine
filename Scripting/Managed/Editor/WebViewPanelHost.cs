@@ -1,18 +1,15 @@
-// imgui-webview-spike 1.1 / 2.1 / 3.1：窗口模式 WebView2 宿主（挂**主窗** HWND）+ CapturePreview 像素桥 +
-// 输入注入（CDP `Input.dispatchMouseEvent`）。
+// imgui-asset-browser 1.2 / design D2：**通用 WebView 面板宿主**（从 `WebViewSpikeHost` 提炼）。
 //
-// 与 EditorWindow / SpikeWindow 的关系：**同一套宿主模式**（引擎主线程建环境/控制器、每帧 Pump 轮询异步
-// 任务、关闭先于宿主关闭、`CoreWebView2Controller` 不实现 IDisposable 所以用 `Close()`），区别只有三点：
-//   ① 不建新窗 —— 控制器直接挂在已经存在的主窗 HWND 上（design D1：`CreateCoreWebView2ControllerAsync(主窗 Hwnd)`）；
-//   ② 像素**留在进程内**：CapturePreviewAsync(PNG) → 纯 C# 解码（`PngDecoder`）→ 上传 480x320 外部
-//      `GPUTexture` → 交 C# 的 `IImGui.SceneView` 显示（design D2）。不落盘、不经过宿主交换链；
-//   ③ 输入走 **CDP**（`Input.dispatchMouseEvent`，Puppeteer 同款通道）—— 不是窗口消息：PostMessage 合成
-//      鼠标消息实测对 WebView2 无效（U1' 裁决，见下面输入一节的注释与 evidence/3.1-U1-*.txt）。
+// 分工（design D2 的「传输与面板配置分离」）：
+//   * **传输层**（本类，与面板无关）：离屏子窗 + DPI 钉死（ShouldDetectMonitorScaleChanges=false 且
+//     RasterizationScale=1.0）+ sRGB 色彩钉死 + CapturePreview 像素桥（PNG 解码 → 外部 GPU 纹理）+
+//     CDP 鼠标输入（`Input.dispatchMouseEvent`）+ 导航状态机（**4xx/5xx 一律失败**）；
+//   * **每面板配置**（`WebViewPanelConfig`）：URL/尺寸/UDF 目录名/门控前缀（读数键与错误码）/
+//     页面握手脚本/oracle 解析/解码后采样/读数 writer。
 //
-// 子 HWND 摆屏外（design D1 写死 x=10000）但保持 visible：**不能**让它盖在父窗客户区上 —— 那样截图里
-// 看到的网页像素是"OS 叠上来的"，不是 C# 采样显示的（视觉验收会变成假绿）。
-//
-// 等待上限 40 秒（spec R1 写死，用 Stopwatch 按真实时间算，不是帧数）；调用方每帧 5ms sleep 推进异步任务。
+// 从 spike 宿主提炼时**不改传输行为**：等待上限仍是 40 秒、捕获仍每 30 帧一轮、输入仍走 CDP
+//（PostMessage 合成鼠标消息对 WebView2 无效，见 `imgui-webview-spike/evidence/3.1-U1-*.txt`）、
+// 子窗仍摆在屏外（保持 visible，只挪出父窗客户区，避免截图拍到「OS 叠上来的网页像素」）。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -26,25 +23,71 @@ using Scripting.Managed.Assets.Importers;
 
 namespace Scripting.Managed.Editor
 {
-    internal sealed class WebViewSpikeHost
+    /// <summary>
+    /// 一个 WebView 面板的配置（design D2：URL/尺寸/UDF/门控前缀/握手脚本/oracle 解析/读数 writer）。
+    /// 传输层只读这些字段，不认识任何具体页面。
+    /// </summary>
+    internal sealed class WebViewPanelConfig
     {
-        // WebView2 控制器尺寸（design D1 写死：spike 不做 resize，跟随 ImGui 窗 resize 后置）。
-        internal const int WebViewWidth = 480;
-        internal const int WebViewHeight = 320;
+        /// <summary>首次导航目标（`Navigate` 可改航）。</summary>
+        internal string Url = string.Empty;
 
-        // 屏外位置（design D1：「如 x=10000」）：子窗保持 visible，只把它挪出父窗客户区。
+        /// <summary>WebView2 控制器与子窗尺寸（设计写死 480x320；两个面板当前同尺寸）。</summary>
+        internal int Width = 480;
+        internal int Height = 320;
+
+        /// <summary>`%TEMP%` 下的用户数据目录名（面板之间必须互不相同，避免抢锁）。</summary>
+        internal string DataFolderName = string.Empty;
+
+        /// <summary>读数键前缀（spike = `webview`，资产浏览器 = `asset`）。</summary>
+        internal string ReadingPrefix = "webview";
+
+        /// <summary>错误码前缀（spike = `E_WEBVIEW`，资产浏览器 = `E_ASSETBROWSER`）。</summary>
+        internal string ErrorPrefix = "E_WEBVIEW";
+
+        /// <summary>页面握手脚本（`ExecuteScriptAsync` 的源码）。空串 = 不跑握手。</summary>
+        internal string HandshakeScript = string.Empty;
+
+        /// <summary>
+        /// oracle 解析：参数是剥离 JSON 外层引号后的握手返回文本；由面板把页面真值写进自己的读数
+        /// （页面尺寸经 `host.SetPageSize` 回填，供 CSS↔ImGui 坐标换算）。返回 false = 解析失败。
+        /// </summary>
+        internal Func<string, WebViewPanelHost, bool> ApplyHandshake;
+
+        /// <summary>
+        /// 解码后采样（可选）：面板可以在 PNG 解出来的像素上取自己的诊断点（spike 的按钮中心）。
+        /// 不设时 `PngSample` 保持 `-`。
+        /// </summary>
+        internal Action<WebViewPanelHost, DecodedPng> SampleDecodedPng;
+
+        /// <summary>采样读数的键名后缀（`{prefix}_png_button`，spike 稳定键集写死）。</summary>
+        internal string SampleReadingKey = "png_sample";
+
+        /// <summary>读数 writer（可选）：由面板追加自己的读数键（宿主先写通用键再调它）。</summary>
+        internal Action<StringBuilder, WebViewPanelHost> AppendReadings = (block, host) => { };
+    }
+
+    /// <summary>
+    /// 窗口模式 WebView2 宿主（挂**主窗** HWND）+ CapturePreview 像素桥 + CDP 输入。
+    /// 生命周期：主线程 `Start` → 每帧 `Pump`（推进环境/控制器/导航/捕获/握手）→ 关闭 `Shutdown`。
+    /// </summary>
+    internal sealed class WebViewPanelHost
+    {
+        // 屏外位置（design D1「如 x=10000」）：子窗保持 visible，只把它挪出父窗客户区。
         private const int OffscreenX = 10000;
         private const int OffscreenY = 10000;
 
         // 等待上限（spec R1 写死 40 秒）：环境 / 控制器 / 导航各自从这个时钟算；超时写可读错误。
         private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(40);
 
-        // 测试页按钮的写死几何（spec D4：left:20px; top:20px; width:120px; height:60px）——
-        // 只用来在解码出的 PNG 上取"按钮中心那一点"当诊断读数，不参与任何判据换算。
-        private const int TestButtonLeft = 20;
-        private const int TestButtonTop = 20;
-        private const int TestButtonWidth = 120;
-        private const int TestButtonHeight = 60;
+        private readonly WebViewPanelConfig m_Config;
+
+        internal WebViewPanelHost(WebViewPanelConfig config)
+        {
+            m_Config = config ?? throw new ArgumentNullException(nameof(config));
+        }
+
+        internal WebViewPanelConfig Config => m_Config;
 
         internal IntPtr ParentHwnd { get; private set; }
         internal IntPtr ChildHwnd { get; private set; }
@@ -61,14 +104,17 @@ namespace Scripting.Managed.Editor
         internal string Error = string.Empty;
         /// <summary>当前（或最近一次）导航目标。</summary>
         internal string Target = string.Empty;
+        /// <summary>最近一次导航的 HTTP 状态码（0 = 非 HTTP，例如 data: URL）。</summary>
+        internal int NavigationHttpStatus;
 
         // 最近一次 PNG 解码的读数。
         internal string PngSize = "-";
         internal string PageSize = "-";
         internal string PngCenter = "-";
-        internal string PngButton = "-";
+        /// <summary>面板自定义采样点像素（spike 的按钮中心；未配置时为 `-`）。</summary>
+        internal string PngSample = "-";
 
-        // 捕获计数（spec R2：webview_capture_ok/fail/skip + 最后捕获帧号）。
+        // 捕获计数（spec R2：capture ok/fail/skip + 最后捕获帧号）。
         internal int CaptureOk;
         internal int CaptureFail;
         internal int CaptureSkip;
@@ -76,14 +122,12 @@ namespace Scripting.Managed.Editor
         internal string CaptureError = string.Empty;
         internal int CaptureIntervalTicks = 30;
 
-        // ExecuteScriptAsync 页面握手（独立 oracle：按钮矩形 + 点击计数，spec R3）。
-        internal string ButtonRect = "-";
-        internal string ClickCount = "-";
+        // ExecuteScriptAsync 页面握手（独立 oracle，spec R3）。
         internal int ScriptFrame;
         internal string ScriptError = string.Empty;
         internal int ScriptIntervalTicks = 30;
 
-        // 输入注入的错误（注入次数由探针自己记，读数是探针写的 webview_forward_*）。
+        // 输入注入的错误（注入次数由面板自己记）。
         internal string InputError = string.Empty;
 
         internal GPUTexture Texture { get; private set; }
@@ -107,6 +151,12 @@ namespace Scripting.Managed.Editor
         private Task<string> m_ScriptTask;
         private int m_ScriptCountdown;
 
+        /// <summary>错误码组装：面板前缀 + 传输层名字（spike 保持既有 `E_WEBVIEW_*` 逐字不变）。</summary>
+        private string Code(string name)
+        {
+            return m_Config.ErrorPrefix + "_" + name;
+        }
+
         /// <summary>启动环境创建（主线程调用）。失败返回 false 并给错误码+原因。</summary>
         internal bool Start(IntPtr parentHwnd, string dataFolder, out string error)
         {
@@ -114,12 +164,18 @@ namespace Scripting.Managed.Editor
             ParentHwnd = parentHwnd;
             if (ParentHwnd == IntPtr.Zero)
             {
-                error = "E_WEBVIEW_PARENT_HWND：主窗 HWND 为空，无法挂窗口模式 WebView2 控制器";
+                error = Code("PARENT_HWND") + "：主窗 HWND 为空，无法挂窗口模式 WebView2 控制器";
                 return false;
             }
             try
             {
                 m_StepWatch = Stopwatch.StartNew();
+                // 配置里的 URL 就是默认导航目标（探针仍可 `Navigate` 改航/重载；这里保证「配置项真的驱动导航」，
+                // 不会出现配了 URL 却要靠调用方另外再调一次才生效）。
+                if (!string.IsNullOrEmpty(m_Config.Url))
+                {
+                    Target = m_Config.Url;
+                }
                 // 颜色确定性（实测校准前的主因）：CapturePreview 返回的是 Chromium 合成后的输出，
                 // 默认会按**显示器 ICC 配置**做色彩管理 —— 纯 #0000FF 实测被转成 (40,10,245)（见
                 // evidence 的校准记录）。`--force-color-profile=srgb` 把输出色彩空间钉成 sRGB，
@@ -131,7 +187,7 @@ namespace Scripting.Managed.Editor
             }
             catch (Exception ex)
             {
-                error = "E_WEBVIEW_ENV_FAILED：WebView2 环境创建调用失败（运行时可能未安装）：" + Describe(ex);
+                error = Code("ENV_FAILED") + "：WebView2 环境创建调用失败（运行时可能未安装）：" + Describe(ex);
                 return false;
             }
         }
@@ -151,12 +207,12 @@ namespace Scripting.Managed.Editor
                 {
                     if (m_EnvironmentTask == null)
                     {
-                        Fail("E_WEBVIEW_ENV_FAILED：WebView2 环境任务为空");
+                        Fail(Code("ENV_FAILED") + "：WebView2 环境任务为空");
                         return;
                     }
                     if (m_EnvironmentTask.IsFaulted)
                     {
-                        Fail("E_WEBVIEW_ENV_FAILED：WebView2 环境创建失败（运行时可能未安装）：" +
+                        Fail(Code("ENV_FAILED") + "：WebView2 环境创建失败（运行时可能未安装）：" +
                              Describe(m_EnvironmentTask.Exception));
                         return;
                     }
@@ -164,7 +220,7 @@ namespace Scripting.Managed.Editor
                     {
                         if (m_StepWatch.Elapsed > WaitLimit)
                         {
-                            Fail("E_WEBVIEW_ENV_FAILED：WebView2 环境创建超过 " + WaitLimit.TotalSeconds + " 秒未完成");
+                            Fail(Code("ENV_FAILED") + "：WebView2 环境创建超过 " + WaitLimit.TotalSeconds + " 秒未完成");
                         }
                         return;
                     }
@@ -177,12 +233,12 @@ namespace Scripting.Managed.Editor
                 {
                     if (m_ControllerTask == null)
                     {
-                        Fail("E_WEBVIEW_CONTROLLER_FAILED：WebView2 控制器任务为空");
+                        Fail(Code("CONTROLLER_FAILED") + "：WebView2 控制器任务为空");
                         return;
                     }
                     if (m_ControllerTask.IsFaulted)
                     {
-                        Fail("E_WEBVIEW_CONTROLLER_FAILED：WebView2 控制器创建失败：" +
+                        Fail(Code("CONTROLLER_FAILED") + "：WebView2 控制器创建失败：" +
                              Describe(m_ControllerTask.Exception));
                         return;
                     }
@@ -190,14 +246,14 @@ namespace Scripting.Managed.Editor
                     {
                         if (m_StepWatch.Elapsed > WaitLimit)
                         {
-                            Fail("E_WEBVIEW_CONTROLLER_FAILED：WebView2 控制器创建超过 " +
+                            Fail(Code("CONTROLLER_FAILED") + "：WebView2 控制器创建超过 " +
                                  WaitLimit.TotalSeconds + " 秒未完成");
                         }
                         return;
                     }
                     m_Controller = m_ControllerTask.Result;
-                    // 固定 480x320（design D1）：Bounds 相对父窗客户区，本 spike 不做 resize。
-                    m_Controller.Bounds = new System.Drawing.Rectangle(0, 0, WebViewWidth, WebViewHeight);
+                    // 面板尺寸（design D1：本批不做 resize，跟随 ImGui 窗 resize 后置）。
+                    m_Controller.Bounds = new System.Drawing.Rectangle(0, 0, m_Config.Width, m_Config.Height);
                     // design D3 写死 DPI=1：**先关掉"自动跟踪显示器缩放"**，再把光栅化比例钉成 1.0。
                     // 只设 RasterizationScale=1.0 不够：`ShouldDetectMonitorScaleChanges` 默认 true，
                     // WebView2 会按显示器 DPI 把它改回 1.25 —— 实测系统 125% 时页面 CSS 视口变成
@@ -217,7 +273,7 @@ namespace Scripting.Managed.Editor
                     }
                     else
                     {
-                        Fail("E_WEBVIEW_NAV_FAILED：控制器就绪时没有导航目标（调用方没先 Navigate）");
+                        Fail(Code("NAV_FAILED") + "：控制器就绪时没有导航目标（调用方没先 Navigate）");
                     }
                     return;
                 }
@@ -227,7 +283,7 @@ namespace Scripting.Managed.Editor
                     {
                         if (!m_NavigationOk)
                         {
-                            Fail("E_WEBVIEW_NAV_FAILED：导航失败：" + m_NavigationError + "；目标 " + Target);
+                            Fail(Code("NAV_FAILED") + "：导航失败：" + m_NavigationError + "；目标 " + Target);
                             return;
                         }
                         NavigationDone = true;
@@ -239,7 +295,7 @@ namespace Scripting.Managed.Editor
                     }
                     if (m_StepWatch.Elapsed > WaitLimit)
                     {
-                        Fail("E_WEBVIEW_NAV_FAILED：导航超过 " + WaitLimit.TotalSeconds + " 秒未完成；目标 " + Target);
+                        Fail(Code("NAV_FAILED") + "：导航超过 " + WaitLimit.TotalSeconds + " 秒未完成；目标 " + Target);
                     }
                     return;
                 }
@@ -253,13 +309,13 @@ namespace Scripting.Managed.Editor
             }
             catch (Exception ex)
             {
-                Fail("E_WEBVIEW_PUMP_FAILED：宿主状态机异常：" + Describe(ex));
+                Fail(Code("PUMP_FAILED") + "：宿主状态机异常：" + Describe(ex));
             }
         }
 
         /// <summary>
         /// 下发（或改航）到新目标。首次调用在控制器就绪之前只是记下目标；之后调用立刻重新导航。
-        /// 重新导航 = 新文档：点击计数与按钮色都回到测试页初值（红②/红③ 红态要用它重置）。
+        /// 重新导航 = 新文档（面板的红态重置靠它）。
         /// </summary>
         internal void Navigate(string url)
         {
@@ -298,7 +354,7 @@ namespace Scripting.Managed.Editor
             m_CaptureCountdown = 0;
         }
 
-        /// <summary>事件触发的一次页面握手（点击注入后立刻重读计数）。</summary>
+        /// <summary>事件触发的一次页面握手（点击注入后立刻重读页面真值）。</summary>
         internal void RequestScript()
         {
             if (m_Step != 4)
@@ -312,8 +368,48 @@ namespace Scripting.Managed.Editor
             m_ScriptCountdown = 0;
         }
 
+        /// <summary>
+        /// 面板尺寸跟随 ImGui 内容区（imgui-asset-browser 2.1 / 4.2）：`SceneView` 是**拉伸绘制**，
+        /// 纹理尺寸 = 内容区尺寸才是 1:1（否则 480x320 的网页被压进 458x229 会糊、文字叠在一起）。
+        /// 只改控制器 Bounds 与屏外子窗尺寸，页面随之重排；下一次 CapturePreview 得到新尺寸 PNG，
+        /// 上传时按 PNG 尺寸重建纹理。控制器未就绪时只更新配置（创建时用新尺寸）。
+        /// </summary>
+        internal void Resize(int width, int height)
+        {
+            if (width < 1 || height < 1)
+            {
+                return;
+            }
+            if (width == m_Config.Width && height == m_Config.Height)
+            {
+                return;
+            }
+            m_Config.Width = width;
+            m_Config.Height = height;
+            if (m_Controller == null)
+            {
+                return;
+            }
+            try
+            {
+                m_Controller.Bounds = new System.Drawing.Rectangle(0, 0, width, height);
+                if (ChildHwnd != IntPtr.Zero)
+                {
+                    SetWindowPos(ChildHwnd, IntPtr.Zero, OffscreenX, OffscreenY, width, height,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+                // 旧尺寸的抓窗作废：下一帧重新抓一张新尺寸的（纹理上传会按新 PNG 尺寸重建）。
+                m_CaptureCountdown = 0;
+            }
+            catch (Exception ex)
+            {
+                // 尺寸同步失败不致命（继续用旧尺寸显示）；记可读错误，不阻断 Pump。
+                InputError = Code("RESIZE_FAILED") + "：控制器尺寸同步失败：" + Describe(ex);
+            }
+        }
+
         // ---------------------------------------------------------------------------------------------
-        // 捕获：CapturePreviewAsync(PNG) → PngDecoder → 上传 480x320 外部纹理
+        // 捕获：CapturePreviewAsync(PNG) → PngDecoder → 上传外部纹理
         // ---------------------------------------------------------------------------------------------
 
         private void PumpCapture(int frame)
@@ -339,7 +435,7 @@ namespace Scripting.Managed.Editor
                 else
                 {
                     ++CaptureFail;
-                    CaptureError = "E_WEBVIEW_CAPTURE_FAILED：CapturePreviewAsync 任务失败或内容为空";
+                    CaptureError = Code("CAPTURE_FAILED") + "：CapturePreviewAsync 任务失败或内容为空";
                 }
                 m_CaptureCountdown = CaptureIntervalTicks;
                 return;
@@ -359,7 +455,7 @@ namespace Scripting.Managed.Editor
             catch (Exception ex)
             {
                 ++CaptureFail;
-                CaptureError = "E_WEBVIEW_CAPTURE_FAILED：CapturePreviewAsync 调用失败：" + Describe(ex);
+                CaptureError = Code("CAPTURE_FAILED") + "：CapturePreviewAsync 调用失败：" + Describe(ex);
             }
         }
 
@@ -374,21 +470,13 @@ namespace Scripting.Managed.Editor
             catch (Exception ex)
             {
                 ++CaptureFail;
-                CaptureError = "E_WEBVIEW_DECODE_FAILED：纯 C# PNG 解码失败：" + Describe(ex);
+                CaptureError = Code("DECODE_FAILED") + "：纯 C# PNG 解码失败：" + Describe(ex);
                 return;
             }
             PngSize = decoded.Width + "x" + decoded.Height;
             PngCenter = PixelText(decoded, decoded.Width / 2, decoded.Height / 2);
-            int buttonX = decoded.Width / 2;
-            int buttonY = decoded.Height / 2;
-            int pageWidth = PageWidth();
-            int pageHeight = PageHeight();
-            if (pageWidth > 0 && pageHeight > 0)
-            {
-                buttonX = (TestButtonLeft + TestButtonWidth / 2) * decoded.Width / pageWidth;
-                buttonY = (TestButtonTop + TestButtonHeight / 2) * decoded.Height / pageHeight;
-            }
-            PngButton = PixelText(decoded, buttonX, buttonY);
+            // 面板自定义采样（spike 的按钮中心；资产浏览器不配 → PngSample 保持 `-`）。
+            m_Config.SampleDecodedPng?.Invoke(this, decoded);
             string error;
             if (!Upload(decoded, out error))
             {
@@ -406,14 +494,14 @@ namespace Scripting.Managed.Editor
             if (decoded.Width <= 0 || decoded.Height <= 0 || decoded.Pixels == null ||
                 decoded.Pixels.Length != decoded.Width * decoded.Height * 4)
             {
-                error = "E_WEBVIEW_UPLOAD_FAILED：解码结果的尺寸/字节数不合法（" + decoded.Width + "x" +
+                error = Code("UPLOAD_FAILED") + "：解码结果的尺寸/字节数不合法（" + decoded.Width + "x" +
                         decoded.Height + "、" + (decoded.Pixels == null ? 0 : decoded.Pixels.Length) + " 字节）";
                 return false;
             }
             ScriptRenderBackend backend = Host.DockingRenderBackend();
             if (backend == null)
             {
-                error = "E_WEBVIEW_UPLOAD_FAILED：渲染后端糖层取不到（CRenderBackend 表未绑定）";
+                error = Code("UPLOAD_FAILED") + "：渲染后端糖层取不到（CRenderBackend 表未绑定）";
                 return false;
             }
             try
@@ -438,7 +526,7 @@ namespace Scripting.Managed.Editor
                     Texture = backend.Native.CreateGPUTexture(descriptor, access);
                     if (Texture == null)
                     {
-                        error = "E_WEBVIEW_UPLOAD_FAILED：CreateGPUTexture 返回空：" + backend.GetLastError();
+                        error = Code("UPLOAD_FAILED") + "：CreateGPUTexture 返回空：" + backend.GetLastError();
                         return false;
                     }
                     m_TextureWidth = decoded.Width;
@@ -448,7 +536,7 @@ namespace Scripting.Managed.Editor
                 {
                     if (upload == null)
                     {
-                        error = "E_WEBVIEW_UPLOAD_FAILED：GPUGraph.Create 返回空：" + backend.GetLastError();
+                        error = Code("UPLOAD_FAILED") + "：GPUGraph.Create 返回空：" + backend.GetLastError();
                         return false;
                     }
                     ImageHandle image = ImageHandle.FromGPUTexture(Texture);
@@ -462,26 +550,22 @@ namespace Scripting.Managed.Editor
             }
             catch (Exception ex)
             {
-                error = "E_WEBVIEW_UPLOAD_FAILED：上传纹理异常：" + Describe(ex);
+                error = Code("UPLOAD_FAILED") + "：上传纹理异常：" + Describe(ex);
                 return false;
             }
         }
 
         // ---------------------------------------------------------------------------------------------
-        // 页面握手：ExecuteScriptAsync 读按钮矩形 + 点击计数（独立 oracle，不靠像素猜，spec R3）
+        // 页面握手：ExecuteScriptAsync 跑配置给的脚本（独立 oracle，不靠像素猜，spec R3）
         // ---------------------------------------------------------------------------------------------
-
-        // 返回 [按钮左, 上, 宽, 高, 点击计数, 页面宽, 页面高]，逗号分隔；按钮不存在（about:blank）时返回 "none"。
-        internal const string HandshakeScript =
-            "(function(){var b=document.getElementById('btn');" +
-            "if(!b){return 'none';}" +
-            "var r=b.getBoundingClientRect();" +
-            "return [r.left,r.top,r.width,r.height,(window.__clicks||0),window.innerWidth,window.innerHeight].join(',');" +
-            "})()";
 
         private void PumpScript(int frame)
         {
             if (m_Controller == null || !NavigationDone || m_Step != 4)
+            {
+                return;
+            }
+            if (m_Config.HandshakeScript.Length == 0)
             {
                 return;
             }
@@ -495,7 +579,7 @@ namespace Scripting.Managed.Editor
                 m_ScriptTask = null;
                 if (task.IsFaulted || task.IsCanceled)
                 {
-                    ScriptError = "E_WEBVIEW_SCRIPT_FAILED：ExecuteScriptAsync 任务失败：" + Describe(task.Exception);
+                    ScriptError = Code("SCRIPT_FAILED") + "：ExecuteScriptAsync 任务失败：" + Describe(task.Exception);
                 }
                 else
                 {
@@ -512,38 +596,36 @@ namespace Scripting.Managed.Editor
             }
             try
             {
-                m_ScriptTask = m_Controller.CoreWebView2.ExecuteScriptAsync(HandshakeScript);
+                m_ScriptTask = m_Controller.CoreWebView2.ExecuteScriptAsync(m_Config.HandshakeScript);
             }
             catch (Exception ex)
             {
-                ScriptError = "E_WEBVIEW_SCRIPT_FAILED：ExecuteScriptAsync 调用失败：" + Describe(ex);
+                ScriptError = Code("SCRIPT_FAILED") + "：ExecuteScriptAsync 调用失败：" + Describe(ex);
             }
         }
 
         private void ApplyHandshake(string json)
         {
             string text = UnwrapJsonString(json);
-            if (text == "none" || text == "null" || text.Length == 0)
+            if (m_Config.ApplyHandshake == null)
             {
-                // about:blank 负控：页面没有按钮 —— 这不是错误，是把"没有测试页"记成可读值。
-                ButtonRect = "none";
-                ClickCount = "none";
-                PageSize = "none";
                 return;
             }
-            string[] parts = text.Split(',');
-            if (parts.Length != 7)
+            if (!m_Config.ApplyHandshake(text, this))
             {
-                ScriptError = "E_WEBVIEW_SCRIPT_FAILED：握手返回值不是 7 段（" + text + "）";
-                return;
+                ScriptError = Code("SCRIPT_FAILED") + "：oracle 解析失败（返回值 " +
+                                   (text.Length == 0 ? "（空）" : text) + "）";
             }
-            ButtonRect = parts[0] + "," + parts[1] + "," + parts[2] + "," + parts[3];
-            ClickCount = parts[4];
-            PageSize = parts[5] + "x" + parts[6];
+        }
+
+        /// <summary>页面尺寸（CSS px）：由面板的 oracle 解析经 `SetPageSize` 回填，换算 CSS↔ImGui 坐标用。</summary>
+        internal void SetPageSize(int width, int height)
+        {
+            PageSize = width + "x" + height;
         }
 
         /// <summary>`ExecuteScriptAsync` 把结果再 JSON 编码一层（字符串结果变成带引号的串），这里剥一层。</summary>
-        private static string UnwrapJsonString(string json)
+        internal static string UnwrapJsonString(string json)
         {
             if (string.IsNullOrEmpty(json))
             {
@@ -624,7 +706,7 @@ namespace Scripting.Managed.Editor
         }
 
         // ---------------------------------------------------------------------------------------------
-        // 子窗定位（**只为把 WebView2 摆到屏外**，避免它盖在 ImGui 窗体上；输入不再走窗口消息）
+        // 子窗定位（**只为把 WebView2 摆到屏外**，避免它盖在 ImGui 窗体上；输入走 CDP 不走窗口消息）
         // ---------------------------------------------------------------------------------------------
 
         private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
@@ -715,11 +797,11 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
-            bool moved = SetWindowPos(ChildHwnd, IntPtr.Zero, OffscreenX, OffscreenY, WebViewWidth, WebViewHeight,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            bool moved = SetWindowPos(ChildHwnd, IntPtr.Zero, OffscreenX, OffscreenY, m_Config.Width,
+                m_Config.Height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             if (!moved)
             {
-                InputError = "E_WEBVIEW_SETPOS_FAILED：SetWindowPos 失败（GetLastError=" +
+                InputError = Code("SETPOS_FAILED") + "：SetWindowPos 失败（GetLastError=" +
                              Marshal.GetLastWin32Error() + "）";
                 return;
             }
@@ -740,14 +822,14 @@ namespace Scripting.Managed.Editor
         // ---------------------------------------------------------------------------------------------
         // 输入注入：CDP `Input.dispatchMouseEvent`（Puppeteer 同款官方自动化通道）
         //
-        // **为什么不是 PostMessage**（本 change 的 U1' 实测结论）：把合成 WM_MOUSEMOVE /
+        // **为什么不是 PostMessage**（imgui-webview-spike 的 U1' 实测结论）：把合成 WM_MOUSEMOVE /
         // WM_LBUTTONDOWN / WM_LBUTTONUP PostMessage 到 WebView2 子窗 `Chrome_WidgetWin_0` 后，
         // 坐标已确认落在按钮中心、forward_down/up 都发成功，页面点击计数仍是 0 —— Chromium 的输入
         // 管线走浏览器侧注入（CDP），不读窗口消息队列里的合成消息（SendMessage 同病）。
-        // 证据见 `openspec/changes/imgui-webview-spike/evidence/3.1-U1-*.txt`。
+        // 证据见 `openspec/changes/archive/.../imgui-webview-spike/evidence/3.1-U1-*.txt`。
         //
         // 坐标：CSS px（`ShouldDetectMonitorScaleChanges=false` + `RasterizationScale=1.0` 后
-        // CSS 视口 = 物理 480x320，页面里量到的 20,20,120,60 直接可用）。
+        // CSS 视口 = 物理 480x320，页面里量到的坐标直接可用）。
         // ---------------------------------------------------------------------------------------------
 
         internal bool DispatchMouseMove(int pageX, int pageY, bool leftDown)
@@ -778,7 +860,7 @@ namespace Scripting.Managed.Editor
         {
             if (m_Controller == null || m_Step != 4)
             {
-                InputError = "E_WEBVIEW_INPUT_FAILED：控制器未就绪时收到鼠标注入请求（" + type + "）";
+                InputError = Code("INPUT_FAILED") + "：控制器未就绪时收到鼠标注入请求（" + type + "）";
                 return false;
             }
             var json = new StringBuilder(160);
@@ -807,7 +889,7 @@ namespace Scripting.Managed.Editor
             }
             catch (Exception ex)
             {
-                InputError = "E_WEBVIEW_INPUT_FAILED：CDP " + CdpMethod + " 调用失败：" + Describe(ex);
+                InputError = Code("INPUT_FAILED") + "：CDP " + CdpMethod + " 调用失败：" + Describe(ex);
                 return false;
             }
         }
@@ -822,7 +904,7 @@ namespace Scripting.Managed.Editor
                 }
                 try
                 {
-                    InputError = "E_WEBVIEW_INPUT_FAILED：CDP " + CdpMethod + " 任务失败：" +
+                    InputError = Code("INPUT_FAILED") + "：CDP " + CdpMethod + " 任务失败：" +
                                  Describe(completed.Exception);
                 }
                 catch (Exception)
@@ -830,6 +912,58 @@ namespace Scripting.Managed.Editor
                     // 回调用途只是记录失败原因；记录本身再出错不覆盖别的东西。
                 }
             }, TaskContinuationOptions.ExecuteSynchronously);
+        }
+
+        // ---------------------------------------------------------------------------------------------
+        // 读数（传输层通用键；面板配置可以追加自己的键）
+        // ---------------------------------------------------------------------------------------------
+
+        /// <summary>把本宿主的通用读数写进读数块（键前缀 = 面板配置；面板再追加自己的键）。</summary>
+        internal void WriteReadings(StringBuilder block)
+        {
+            string p = m_Config.ReadingPrefix;
+            Append(block, p + "_controller", ControllerReady ? 1 : 0);
+            Append(block, p + "_nav", NavigationDone ? 1 : 0);
+            Append(block, p + "_url", Target.Length != 0 ? Target : "-");
+            Append(block, p + "_host_hwnd", (long)ParentHwnd);
+            Append(block, p + "_child_hwnd", (long)ChildHwnd);
+            Append(block, p + "_child_class", ChildClass.Length == 0 ? "-" : ChildClass);
+            Append(block, p + "_child_candidates", ChildCandidates.Length == 0 ? "-" : ChildCandidates);
+            Append(block, p + "_child_rect", ChildRect.Length == 0 ? "-" : ChildRect);
+            Append(block, p + "_host_error", Error.Length == 0 ? "-" : Error);
+            Append(block, p + "_png_size", PngSize);
+            Append(block, p + "_page_size", PageSize);
+            Append(block, p + "_png_center", PngCenter);
+            Append(block, p + "_" + m_Config.SampleReadingKey, PngSample);
+            Append(block, p + "_capture_ok", CaptureOk);
+            Append(block, p + "_capture_fail", CaptureFail);
+            Append(block, p + "_capture_skip", CaptureSkip);
+            Append(block, p + "_capture_frame", LastCaptureFrame);
+            Append(block, p + "_capture_error", CaptureError.Length == 0 ? "-" : CaptureError);
+            Append(block, p + "_script_frame", ScriptFrame);
+            Append(block, p + "_script_error", ScriptError.Length == 0 ? "-" : ScriptError);
+            Append(block, p + "_input_error", InputError.Length == 0 ? "-" : InputError);
+            m_Config.AppendReadings?.Invoke(block, this);
+        }
+
+        private static void Append(StringBuilder block, string key, object value)
+        {
+            block.Append(key).Append('=')
+                .Append(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture))
+                .Append('\n');
+        }
+
+        /// <summary>取一点像素的可读文本（越界返回 `-`）。</summary>
+        internal static string PixelText(DecodedPng png, int x, int y)
+        {
+            if (x < 0 || y < 0 || x >= png.Width || y >= png.Height ||
+                png.Pixels == null || png.Pixels.Length < png.Width * png.Height * 4)
+            {
+                return "-";
+            }
+            int index = (y * png.Width + x) * 4;
+            return png.Pixels[index] + "," + png.Pixels[index + 1] + "," + png.Pixels[index + 2] + "," +
+                   png.Pixels[index + 3];
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -850,7 +984,7 @@ namespace Scripting.Managed.Editor
             }
             catch (Exception ex)
             {
-                cleanup = "E_WEBVIEW_CLOSE_FAILED：" + Describe(ex);
+                cleanup = Code("CLOSE_FAILED") + "：" + Describe(ex);
             }
             m_Step = 0;
             ReleaseTexture();
@@ -862,7 +996,7 @@ namespace Scripting.Managed.Editor
         }
 
         /// <summary>
-        /// 尽力删除 spike 专用的 WebView2 数据目录；返回可读结果（removed / partial:剩余文件数 / 失败原因）。
+        /// 尽力删除面板专用的 WebView2 数据目录；返回可读结果（removed / partial:剩余文件数 / 失败原因）。
         /// Edge 子进程可能还没退出（锁着文件），所以这里只报结果，不把"删不干净"当成致命错误。
         /// </summary>
         private static string TryDeleteFolder(string path)
@@ -918,10 +1052,19 @@ namespace Scripting.Managed.Editor
         private void OnNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs args)
         {
             m_NavigationFinished = true;
-            m_NavigationOk = args.IsSuccess;
+            NavigationHttpStatus = args.HttpStatusCode;
+            // imgui-asset-browser 1.2 / design D2：**4xx/5xx 一律当失败**（对齐既有壳对 4xx 失败的口径，
+            // 并修「503 错误页被当成功」——WebView2 对 503 错误页本身会回 IsSuccess=true，只判 IsSuccess
+            // 会把它当成功继续，红①「无服务/错误页」就判不出来）。data: URL 的 HttpStatusCode=0，不受影响。
+            bool httpFailure = args.HttpStatusCode >= 400 && args.HttpStatusCode <= 599;
+            m_NavigationOk = args.IsSuccess && !httpFailure;
             if (!m_NavigationOk)
             {
                 m_NavigationError = args.WebErrorStatus + "（HttpStatus=" + args.HttpStatusCode + "）";
+                if (httpFailure)
+                {
+                    m_NavigationError += "：HTTP " + args.HttpStatusCode + " 视为导航失败（4xx/5xx 一律失败）";
+                }
             }
         }
 
@@ -933,19 +1076,7 @@ namespace Scripting.Managed.Editor
             }
         }
 
-        private static string PixelText(DecodedPng png, int x, int y)
-        {
-            if (x < 0 || y < 0 || x >= png.Width || y >= png.Height ||
-                png.Pixels == null || png.Pixels.Length < png.Width * png.Height * 4)
-            {
-                return "-";
-            }
-            int index = (y * png.Width + x) * 4;
-            return png.Pixels[index] + "," + png.Pixels[index + 1] + "," + png.Pixels[index + 2] + "," +
-                   png.Pixels[index + 3];
-        }
-
-        private static string Describe(Exception exception)
+        internal static string Describe(Exception exception)
         {
             if (exception == null)
             {

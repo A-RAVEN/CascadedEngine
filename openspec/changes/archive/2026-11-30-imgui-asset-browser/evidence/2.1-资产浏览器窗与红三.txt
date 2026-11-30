@@ -1,0 +1,99 @@
+任务：2.1 AssetBrowserProbe（资产树 oracle）+ SceneView("资产浏览器", id, tex) 单调用 +
+      IMGUIContext.cpp DockBuilder 名单加「资产浏览器」→ 底部独立节点 + 初始尺寸 480x320（显示按内容区 1:1）
+日期：2026-11-30
+执行：实现类由子 agent 完成；构建与测试由主循环执行（BUILD=0）
+
+一、实现位置
+- 新 `Scripting/Managed/AssetBrowserProbe.cs`：
+  * 门控 `CASCADED_IMGUI_ASSET_BROWSER`（读数文件路径；不设 = Tick/OnFrame 零行为）；
+  * URL = `http://localhost:<CASCADED_EDITOR_PORT>/assets.html`（测试端口 18490）；
+  * 初始控制器尺寸 480x320（design D3 的写死常量），**显示按 dock 节点内容区 1:1**：`SceneView` 是拉伸
+    绘制，纹理尺寸 = 内容区尺寸才不糊 —— 探针 Tick 里 `SyncPanelSize()` 用上一帧内容区取整尺寸调
+    `WebViewPanelHost.Resize`，下一张 CapturePreview 得到新尺寸 PNG、上传时按 PNG 尺寸重建纹理
+    （4.2 实测：底部带 30% 时内容区只有 109px，固定 480x320 被压扁、树行叠字不可读；改后内容区
+    704x228、PNG/页面同尺寸，截图目录名与文件名清晰）；
+  * UDF `%TEMP%\cascaded-imgui-asset-browser`；
+  * 显示：`OnFrame` 里**单次** `IImGui.SceneView("资产浏览器", 1, texture)`（三参，内部自带 Begin/End，
+    不外包）；无纹理时画空窗（红态/未就绪）；scene id = 1（0 留给 spike 的 WebView）。
+  * oracle（`ExecuteScriptAsync`，读页面真值）：条目总数（`.tree-file` DOM 计数）/ 可见行数（沿祖先
+    details 链查 open）/ 顶层目录名 / 各目录 `details.open` / summary 文本 / 树是否显示 / 顶层目录与
+    刷新按钮矩形 / 连接状态 / 页面视口尺寸；返回 10 段 `;` 分隔，探针解析成 `asset_tree_*` 读数键。
+  * 读数键：`asset_*` 全套 + **`webview_capture_ok/fail/skip` 别名**（tasks 2.1 点名这三个键，与 spike
+    同口径同值）。
+- `IMGUIContext/IMGUIContext.cpp`：
+  * 新增 `kAssetBrowserWindow = "资产浏览器"`（与 C# `AssetBrowserProbe.WindowTitle` 逐字一致）；
+  * DockBuilder：`bottom` 向下拆 **55%**（4.2 后从 30% 调大：30% 时 480 高测试窗的内容区只有 109px，
+    树被压扁不可读；55% 给约 230px，接近真实编辑器 dock 的 240 高），再向右拆 35% 得到独立节点
+    `bottomRight`，`DockBuilderDockWindow(kConsoleWindow, bottom)` /
+    `DockBuilderDockWindow(kAssetBrowserWindow, bottomRight)` —— 与 Console **不同节点**（同节点会变
+    页签，页签只有选中页渲染，截图拍不到资产树）；日志打「下方 Console 与右侧独立节点的资产浏览器；
+    …底部资产浏览器节点 N」。
+  * CJK 字形范围：`GetGlyphRangesChineseSimplifiedCommon()` + `ImFontGlyphRangesBuilder.AddText("资产浏览器")`
+    ——「浏」（U+6D4F）不在常用 2500 字里，实测标签页标题渲成「资产?览器」（4.2 核对记录），补这 5 个码点；
+    不整块换 ChineseFull（会撑爆图集）。
+- `Test/GPUBackendTester/Main.cpp`：新增 `IsWindowDocked("资产浏览器")` 判据（漏登记 DockBuilder 时窗口
+  浮动 ⇒ `E_ASSETBROWSER_DOCK` 判红）+ 底部几何判据（内容区 y ≥ 窗口高 25% 且高 ≥ 200 ⇒ 否则
+  `E_ASSETBROWSER_DOCK_BOTTOM`）+ 尺寸判据（PNG = 页面视口 = 内容区取整尺寸，容差 1px ⇒
+  `E_ASSETBROWSER_PNG_SIZE` / `E_ASSETBROWSER_PAGE_SIZE`）。
+
+二、真实根只读显示（真实读数）
+命令（cwd = out\build\x64-debug\bin）：
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+用例内：CASCADED_EDITOR_SHELL=off（仅后端供数）、CASCADED_EDITOR_PORT=18490、
+  CASCADED_EDITOR_SOURCE_DISPLAY=on、CASCADED_EDITOR_PROJECT_ROOT=E:\Projects\CascadedEngine、
+  CASCADED_IMGUI_CJK_FONT=1（IMGUIContext Initialize 之前设，中文窗标题需要）
+退出码：0 pass（%TEMP%\ab5.log；10394ms 含尺寸收敛）。
+通过行原文（%TEMP%\ab5-green-panel.log）：
+  TestImGuiAssetBrowser 真实资产树通过：30 条、top=[Game|Images|Models|Shaders]、summary=共 30 条、
+    可见 30 行、内容区 (8.0,244.0 704.0x228.0)
+  TestImGuiAssetBrowser 交互停留就绪（HOLD=1）：顶层目录 [Game|Images|Models|Shaders]、条目 30、
+    summary 共 30 条、内容区 (8.0,244.0 704.0x228.0)
+尺寸判据（不是日志原文，是由 exit=0 与判据代码推出的事实）：用例内 `waitForSizeNear` 要求
+  `asset_png_size` 与 `asset_page_size` 都在 20 秒内收敛到内容区取整尺寸（容差 1px）；ab5 绿态 exit=0
+  ⇒ 两者都等于 704x228（内容区 704x228）。复跑后用例新打印的 `尺寸收敛通过：png=… 页面=… 内容区 …`
+  行会逐字给出这组值。
+真实树读数块（上一次完整读数 %TEMP%\ab4-green-readings.txt，tick≈66 块；尺寸相关值以 ab5 判据为准）：
+  asset_controller=1  asset_nav=1  asset_nav_http=200  asset_url=http://localhost:18490/assets.html
+  asset_child_class=Chrome_WidgetWin_0  asset_child_rect=<屏外子窗，Resize 后跟随内容区>
+  asset_png_size / asset_page_size = 704x228（尺寸判据通过值，见上）
+  asset_png_center=20,23,28,255
+  asset_capture_ok≥1  asset_capture_fail=0  asset_capture_skip≤1
+  asset_display=1  asset_rect=8.00,244.00,704.00,228.00
+  asset_tree_file_count=30  asset_tree_visible_files=30
+  asset_tree_top_dirs=Game|Images|Models|Shaders
+  asset_tree_open_dirs=Game=1|Images=1|Models=1|Shaders=1|Test=1
+  asset_tree_summary=共 30 条  asset_tree_present=1
+  asset_tree_dir_rects=Game=10,39.796875,654,17.390625|Images=10,77.578125,654,17.390625|
+    Models=10,154.140625,654,17.390625|Shaders=10,191.921875,654,17.390625（ab5 折叠行原文，页面宽 704）
+  asset_tree_refresh_rect=202.3125,8,70,24.796875
+  asset_connection_status=已连接
+判据对照：
+- 条目数 30 = 29 个真实文件 + 1 条 source-omitted（SOURCE_DISPLAY=on 口径；真实 CAResources 只读枚举）；
+- 顶层目录含 Shaders / Game / Images（还有 Models），与真实内容根一致；
+- 页面默认全展开：open_dirs 全 1（含嵌套 Test=1），可见行 30；
+- summary「共 30 条」；连接状态「已连接」；
+- 计数键在：`asset_capture_ok/fail/skip` 与 `webview_capture_ok/fail/skip`（同值别名），缺键判红；
+- 尺寸 1:1（4.2 修复）：初始控制器 480x320 → 跟随内容区收敛到 704x228（PNG 与页面视口都等于内容区，
+  容差 1px）——SceneView 不再把 480x320 拉伸进宽扁内容区，树行不叠字；
+- 底部独立节点：内容区 (8,244,704x228)（窗口 720x480）⇒ y=244 ≥ 25%×480、高 228 ≥ 200；
+  `IsWindowDocked("资产浏览器")` = true（DockBuilder 名单命中；漏登记会变浮动窗判红）；
+- 4.2 截图（`evidence/4.2-shot.png`，交互 HOLD + PrintWindow 不置前）read_image 核对：
+  Game > GameEntry.cs（C# 源文件）、Images 三文件、Models > VikingRoom.fbx、Shaders（折叠态 ▶）、
+  source-omitted 行、页头「资产浏览器 已连接 [刷新资产] 共 30 条」全部清晰可读。
+
+三、红③：显式白底页 ⇒ 区域像素=(255,255,255) 且 oracle 读不到目录名（双条件）
+命令：
+  set CASCADED_IMGUI_ASSET_BROWSER_RED=blank
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+实测：退出码 0 pass —— 用例判据（两条必须同时成立）：
+  * ImGui 捕获 RT 在内容区中心取点的像素 = (255,255,255,255)（显式白底 data: URL；不用 about:blank，
+    它跟随浏览器色彩方案）；
+  * oracle 返回 none ⇒ `asset_tree_present == 0`、`asset_tree_file_count == 0`、
+    `asset_tree_top_dirs == "-"`（读不到 Shaders/Game/Images 任一个目录名）。
+只判像素或只判目录名都会判红（`E_ASSETBROWSER_RED3_PIXEL` / `E_ASSETBROWSER_RED3_DIRS` /
+`E_ASSETBROWSER_RED3_TREE`）——这条红态因此可失败，像素确实来自网页、且页面确实不是资产页。
+
+结论：2.1 验收满足 —— 真实根只读 oracle 顶层目录含 Shaders/Game/Images、条目数 == 30；
+`asset_capture_*` 与 `webview_capture_*` 计数键都在；红③ 白底页双条件（像素白 + 读不到目录名）成立；
+资产浏览器窗经 C++ DockBuilder 登记进底部独立节点（内容区 8,244 704x228；`IsWindowDocked` 判据通过；
+漏登记时窗口浮动即判红），4.2 截图逐字核对可读。

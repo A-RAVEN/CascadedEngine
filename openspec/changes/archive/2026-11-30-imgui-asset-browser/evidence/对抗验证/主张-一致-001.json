@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-001",
+  "id": "主张-一致-001",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md（D3）、specs/imgui-asset-browser/spec.md（要求 3）、tasks.md（2.1）；对照 proposal.md（What Changes）与 IMGUIContext 的 SceneView 实现",
+  "anchor": "design.md D3：「`IImGui.Begin(\"资产浏览器\")`+`SceneView(id, tex)`+`End`」；spec.md 要求 3：「门控帧路径 MUST 有「资产浏览器」ImGui 窗（Begin+SceneView+End）」；tasks.md 2.1：「门控帧 OnFrame `Begin(\"资产浏览器\")+SceneView+End`」；proposal.md：「`IImGui.SceneView(\"资产浏览器\", id, tex)`」",
+  "claim": "design/spec/tasks 把资产浏览器窗写成 Begin+SceneView+End 的三段式，但现有 IImGui.SceneView 的签名是 SceneView(title, id, tex)，它内部自己调用 ImGui::Begin(title)/ImGui::End。按工件字面实现要么缺少 title 参数（C# 编译失败），要么在 SceneView 内部再套一层同名 Begin（窗口嵌套或 ImGui 断言）；proposal 的 SceneView(\"资产浏览器\", id, tex) 才是可直接执行的写法，四份工件在这里不一致。",
+  "problem": "design D3 与 spec 要求 3、tasks 2.1 都要求 Begin+SceneView+End，且 design 的 SceneView 只写两个参数；现有 C# 绑定只有 SceneView(string title, int id, GPUTexture tex)，SceneView 内部已经 Begin(title)/End。按 design 写会编译失败；按 spec/tasks 的「Begin+SceneView+End」写会在 SceneView 内部再 Begin 一次同名窗，DockBuilder 按标题分配时也无法确定唯一窗口。验收 4.2 的截图与 3.1 的点击都依赖这个窗真的存在，当前工件无法保证。",
+  "evidence": "见 证据-一致-001.md：IMGUIContext.cpp 的 DrawSceneView 在 SceneView 内部 Begin(title)/End；生成绑定与 WebViewPanelProbe 证明 C# 只有三参 SceneView；四份工件的逐字引文与命令输出。",
+  "suggestion": "四份工件统一成 `IImGui.SceneView(\"资产浏览器\", id, tex)` 单调用（SceneView 自己建窗/结束，DockBuilder 用同一标题「资产浏览器」分配）；删除 design/spec/tasks 里的 Begin/End 包壳。若确实需要自定义窗内容，则改用 Begin+Image，不要用 SceneView。改完在 tasks 2.1 的验收里加一条：编译过且旧的两参写法不再出现（grep 逐字核）。",
+  "evidence_ref": "证据-一致-001.md"
+}

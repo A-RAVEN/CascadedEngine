@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-004",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md:34、42",
+  "anchor": "design.md:42「**端口冲突**：写死测试端口需避开既有（18390 编辑器/184xx 检查）。」；design.md:34「测试进程内起 EditorService（仅后端，独立端口如 184xx 写死、UDF spike 专用）」",
+  "claim": "工件里唯一核不到出处的数字是 design.md:42 的「184xx 检查」：全仓（排除 node_modules / out / .git）对 `\\b184[0-9][0-9]\\b` 命中 0。既有测试端口实测是 18391（TestEditorWindowPanel，Main.cpp `CASCADED_EDITOR_PORT=18391`）、18392（TestEditorAssetBrowser，`const int port = 18392;`）、18393（spike，`SpikeDefaultPort = 18393`）、18394/18395/18396（Main.cpp 后段三个用例），没有 184xx。design.md:34 的「独立端口如 184xx 写死」有「如」字，是设计建议、不算事实断言；但 :42 把它写成「既有」就是无出处的，且会让人误以为 184xx 段已被占用。这是 misleading（不是 blocking：换一个空闲端口就能实现，但工件对「既有端口」的描述是错的）。",
+  "evidence": "见 证据-溯源-004.md：184xx 全仓命中 0、18391-18396 的逐条出处（Main.cpp 与 EditorService.cs）、30 条目/18390/30 帧/六个行号/五个符号/两步/鼠标/WS 的逐项核对输出。",
+  "suggested_fix": "把 design.md:42 改成实际既有端口：「避开既有 18390（编辑器）/18391（TestEditorWindowPanel）/18392（TestEditorAssetBrowser）/18393（spike）/18394-18396（其它用例）」或直接写「避开 18390-18396」；design.md:34 的「如 184xx」改成具体选定的空闲端口（例如 18400）并说明它与 18390-18396 不冲突。"
+}

@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-001",
+  "face": "真实存在性",
+  "severity": "blocking",
+  "status": "已核（2026-11-30；缺陷成立）",
+  "artifact": "openspec/changes/imgui-asset-browser/proposal.md:28-29；design.md:28（D3）；tasks.md:9（2.1）；specs/imgui-asset-browser/spec.md:33",
+  "anchor": "proposal.md:28「**不改**：assets.html / assets.ts / 协议 v1 / EditorService 数据路径 / WebView2 壳编辑器 / 绑定面 / docking 布局机制」；proposal.md:29「**复用**：spike 宿主栈（CapturePreview/CDP/ExecuteScript/捕获计数）、门控帧路径、SceneView 显示、DockBuilder 布局」；design.md:28「DockBuilder 把「资产浏览器」分配到底部节点（与 Console 同节点页签或独立下节点，实现时按布局读数定并记录）」；tasks.md:9「DockBuilder 分配底部节点」",
+  "problem": "工件把「DockBuilder 分配」写成资产浏览器进底部 dock 节点的现成机制，同时把「docking 布局机制」列进不改清单。逐字核对：C# 的 IImGui 绑定只有 Begin/End/Button/Text/Checkbox/SceneView（生成绑定 :167-221、实例 :251-271），没有 DockBuilder、DockWindow 或 SetNextWindowDockID；DockBuilder 只存在于 C++ IMGUIContext.cpp:475-495 的默认布局，名单写死为 Hierarchy/Inspector/SceneView/SceneView2/Console，且 :50 的窗口名契约明确「C++ DockBuilderDockWindow 按这些名字分配默认节点，C# 画同名窗口」。新窗口标题「资产浏览器」不在名单里，C# 侧无法把它 dock 到任何节点；WebViewPanelProbe.cs:51 的「WebView」窗正是因为不在名单里而保持浮动。要满足 design D3/tasks 2.1 的「分配到底部节点」，必须在 IMGUIContext.cpp 的名单里加一行 DockBuilderDockWindow(\"资产浏览器\", bottom)（或给 C# 绑定新增 DockBuilder），这既改了 docking 布局、又落在 Impact 未列出的 IMGUIContext/；若不做，窗口只能浮动，D3/tasks 的 dock 判据必然失败。",
+  "evidence": "见 `证据-存在-001.md`：生成绑定公开方法清单（无 DockBuilder）、IMGUIContext.cpp:50-51/57-59/490-494 逐字、IMGUIContext.cpp 与 C# 源码里「资产浏览器」命中 0、WebViewPanelProbe.cs:51 浮动窗注释、proposal/design/tasks 原文。",
+  "suggestion": "二选一并写进工件：① 在 Impact 增加 `IMGUIContext/`，在 design D3/tasks 2.1 明写「C++ 默认布局增加 DockBuilderDockWindow(\"资产浏览器\", bottom)」，并删掉 proposal「不改 docking 布局机制」；② 若坚持不改，则把资产浏览器窗定义为浮动窗（标题独立）并改掉「进 dock 布局/底部节点」的规格与截图判据，不能两边都要。"
+}

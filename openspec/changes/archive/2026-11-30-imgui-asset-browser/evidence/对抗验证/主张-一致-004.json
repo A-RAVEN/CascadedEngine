@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-004",
+  "id": "主张-一致-004",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md（D2 / D3）、tasks.md（2.1 / 4.2）、specs/imgui-asset-browser/spec.md（要求 3）；对照 IMGUIContext 的现有 docking 布局与 WebViewPanelProbe 的尺寸换算",
+  "anchor": "design.md D2：「尺寸随 ImGui 窗内容区（首批固定写死，resize 后置）」；D3：「DockBuilder 把「资产浏览器」分配到底部节点（与 Console 同节点页签或独立下节点，实现时按布局读数定并记录）。页面尺寸按内容区设（D2 固定值）」；tasks.md 2.1：「DockBuilder 分配底部节点」；spec.md 要求 3：「门控帧路径 MUST 有「资产浏览器」ImGui 窗……进 dock 布局」",
+  "claim": "D3 的布局与尺寸都没有定死：① 节点是「与 Console 同节点页签」还是「独立下节点」二选一，工件说「实现时按布局读数定并记录」，spec 只写「进 dock 布局」，tasks 只写「分配底部节点」；② D2 说「尺寸随 ImGui 窗内容区」，同一句又说「首批固定写死」，D3 又说「页面尺寸按内容区设（D2 固定值）」——「随内容区」与「固定值」互斥，且四份工件没有给出任何具体尺寸数字。现有 docking 代码明确写着页签只有选中页才渲染（DockTabIsVisible=false、内容被跳过），所以「同节点页签」会让 4.2 截图默认看不到资产页；「随内容区」与「固定」的选择又直接决定点击坐标换算。实现者与验收者都无法从工件得到唯一答案。",
+  "problem": "D3 把节点选择留给实现时决定，但两个选项的可见性不同：现有 IMGUIContext 默认布局里 Console 在底部节点，注释逐字写着「页签只有选中页窗真的渲染（另一个 DockTabIsVisible=false、内容被跳过）」；若资产浏览器与 Console 同节点，4.2 的截图默认只会看到 Console，任务没有要求切到资产浏览器页签，也没有可见性读数。若选独立下节点，才与现有 SceneView2 的拆分先例一致。尺寸方面，D2 的「随内容区」与「首批固定写死」在同一句里冲突；D3 说「按内容区设（D2 固定值）」，但 D2 没有写固定值，四份工件也找不到 480x320 或其他数字。点击坐标（D4）依赖页面尺寸与内容区尺寸的比值；WebViewPanelProbe 现有实现是「内容区把整张 480x320 的网页纹理拉伸显示」并按 `(mouse − 内容区原点) × 页面尺寸 / 内容区尺寸` 换算，新工件没有继承这条规则，也没有给出页面尺寸。验收 4.2 只写「截图见真实资产树」，没有「页签可见」或「页面尺寸/内容区尺寸」读数，选错节点或尺寸时截图会红，但红因不是资产树而是布局。",
+  "evidence": "见 证据-一致-004.md：D2/D3/tasks/spec 逐字引文；IMGUIContext 的 Console 底部节点与页签不渲染注释；WebViewPanelProbe 的 480x320 拉伸与坐标换算；4.2 截图任务原文。",
+  "suggestion": "二选一并写死：① 选「独立下节点」（与 SceneView2 拆分的先例一致，两窗同屏可见），D3 删掉「同节点页签」选项；或 ② 保留「同节点页签」，但 tasks 4.2 增加「切到资产浏览器页签并断言 DockTabIsVisible/可见性读数」的步骤，截图前必须选中该页。尺寸同样二选一：① 固定 480x320（引用 spike 的 WebViewSpikeHost.WebViewWidth/Height 作为来源），并写明纹理按内容区拉伸、鼠标坐标按 `(mouse−内容区原点)×页面尺寸/内容区尺寸` 换算；或 ② 创建时取内容区尺寸后固定（resize 后置），把实际尺寸写进读数。tasks 2.1/4.2 增加页面尺寸、内容区尺寸、可见性三项读数，避免截图红因误判。",
+  "evidence_ref": "证据-一致-004.md"
+}

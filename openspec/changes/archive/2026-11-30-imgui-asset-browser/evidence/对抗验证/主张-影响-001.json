@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-001",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "工件把面板刷新写成「页面经 WS 收 assets-changed 自动重列，30 帧捕获周期跟进」（proposal.md:11、design.md:6/39），但服务端没有任何磁盘监视：EditorService.cs 全文 FileSystemWatcher 命中 0 次，assets-changed 只在处理 list-assets 命令时做快照比对才产生（EditorService.cs:1045 调用 :1623，注释原文「v1 不轮询，差异靠枚举发现」:125）。前端也没有轮询：assets.ts 只在连上、手动刷新、或收到 assets-changed 时才发 list-assets（:217/:276），收到事件时顶部有「重拉中…」标记（:216）。于是闭环成立：面板静置时磁盘上的新增/删除不产生任何事件，列表永远陈旧，界面上连「已过期」都没有；只有用户点刷新、或另一个客户端恰巧枚举，才会推送一次。design.md:39 的验证「改文件→N 帧后列表变」因此是自证的：测试自己发出第二次 list-assets 才会变，不能证明推送刷新。30 帧只是 CapturePreview 的上屏周期（WebViewSpikeHost.cs:77 CaptureIntervalTicks=30），不是刷新机制。任务清单里也没有任何一条承接这条验证（tasks.md 全文无 assets-changed / 改文件 / 延迟 条目）。",
+  "location": "openspec/changes/imgui-asset-browser/proposal.md:11、34；design.md:6、39；specs/imgui-asset-browser/spec.md（无刷新要求）；tasks.md:6、9、12；Scripting/Managed/Editor/EditorService.cs:125、1045、1621-1623；EditorWeb/src/assets.ts:211-217、275-276；Scripting/Managed/Editor/WebViewSpikeHost.cs:77",
+  "evidence_ref": "证据-影响-001.md",
+  "suggested_fix": "二选一并写死：① 承认刷新只由「用户点刷新 / 其它客户端枚举」触发，删掉 proposal/design 的实时推送承诺与「改文件→N 帧后列表变」验证；② 在捕获周期里主动发 list-assets（或在服务端加文件监视），并在 spec/tasks 增加一条能失败的任务：在**临时内容根**（见主张-影响-004 的隔离要求）写入一个文件后**不发任何 list-assets**，N 帧内 oracle 条目数 +1，且陈旧期间有可见「重拉中/已过期」标记；读不到就红。同时把 30 帧延迟写成可核读数（改文件时刻 → 上屏捕获帧号差），避免只有「最终会变」的恒真判据。"
+}

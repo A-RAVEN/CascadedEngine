@@ -1,0 +1,69 @@
+任务：1.1 EditorService 仅后端门控 + off 正就绪读数 + 门控进环境清理清单 + 主规范同步
+日期：2026-11-30
+执行：实现类由子 agent 完成；构建与测试由主循环执行（python build.py --config Debug，BUILD=0）
+
+一、实现位置
+- Scripting/Managed/Editor/EditorService.cs
+  * `ShellEnabled`（`CASCADED_EDITOR_SHELL=off`，默认 on）、`ShellSelftest`（红态构造器）、`CreateWindowAllowed`；
+  * Tick 的 `s_state == 1` 分支：门控 off 时跳过 `CreateEditorWindow`，直接进运行态并调 `EmitReadings()`；
+  * StartService：off 时只记 WebView2 数据目录路径、**不创建**目录（仅后端不需要，也不因目录失败禁用服务）；
+  * EmitReadings：`state=` 判据改为「状态机到 2 且（非 off 时不要求窗非空）」，新增读数键 `shell=on|off`；
+    `stay-starting` 自检把判据退回旧式（窗非空才 running）。
+- Test/GPUBackendTester/Main.cpp：`DockingEnvGuard` 与各用例 `CASCADED_EDITOR` 清理清单加
+  `CASCADED_EDITOR_SHELL` / `CASCADED_EDITOR_SHELL_SELFTEST`（残留 =off 会让壳依赖用例超时）。
+- openspec/specs/editor-window-panel/spec.md：MODIFIED delta 已同步（壳创建挂 SHELL=on；off 允许仅后端
+  并要有正就绪读数；新增「仅后端模式（SHELL=off）供数且无壳」Scenario）。
+
+二、绿态：off 供数 + 正就绪读数（真实读数）
+命令（cwd = out\build\x64-debug\bin）：
+  GPUBackendTester.exe --backend vulkan --test TestImGuiAssetBrowser --headless 8
+用例内环境：CASCADED_EDITOR=1、CASCADED_EDITOR_SHELL=off、CASCADED_EDITOR_PORT=18490、
+  CASCADED_EDITOR_SOURCE_DISPLAY=on、CASCADED_EDITOR_PROJECT_ROOT=<真实工程根 E:\Projects\CascadedEngine>
+退出码：0。%TEMP%\ab4.log：
+  BUILD=0
+  GREEN=0
+  [{"name":"TestImGuiAssetBrowser","status":"pass","duration_ms":5831,"exit_code":0}]
+
+真实读数（%TEMP%\ab4-green-panel.log 原文，去 ANSI 颜色码）：
+  TestImGuiAssetBrowser：窗口计数基线 2（本用例测试窗 + UserScript 探针窗；SHELL=off）
+  [编辑器] 仅后端模式（CASCADED_EDITOR_SHELL=off）：跳过 WebView2 壳窗，HTTP/WS 监听与
+           list-assets/assets-changed 协议照常
+  [编辑器 读数] probe=editor tick=2 state=running shell=off mode=main-thread port=18490 clients=0
+    objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=-
+    controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0
+    graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0
+    lastCmd=- error=-
+  [编辑器 读数] probe=editor tick=4 state=running shell=off mode=main-thread port=18490 clients=1
+    objects=0 ... nativeCalls=1 cmdRequest=301 cmdCalls=1 lastCmd=list-assets error=-
+  TestImGuiAssetBrowser 仅后端模式通过：state=running shell=off objects=0 controller=0 nav=0
+    dockController=0 dockNav=0 port=18490（窗口计数 2 = 基线 2，不增）
+  TestImGuiAssetBrowser 仅后端供数通过：HTTP /assets.html 200、WS list-assets 30 条
+    （含 Shaders/Game/Images 与 1 条 source-omitted）
+
+判据对照：
+- 正就绪：`state=running` 且 `shell=off`，不是 starting（旧实现窗空时只会写 starting）。
+- 无壳窗无控制器（枚举可核）：`objects=0 controller=0 nav=0 dockController=0 dockNav=0
+  windowSelf=0 panel=- viewport=- dock=-`；窗口计数 2 = 基线 2（基线在第一次 Tick 后取 = 本用例
+  测试窗 + Host 的 UserScript 探针窗 320x240，不是编辑器壳）。
+- 供数照常：HTTP /assets.html 200；WS list-assets 30 条（口径 29 文件 + 1 条 source-omitted）；
+  `cmdRequest=301 cmdCalls=1 lastCmd=list-assets` 证明命令在主线程 drain 时执行。
+
+三、门控红态（产品侧构造器，实测判红）
+1) CASCADED_EDITOR_SHELL_SELFTEST=ignore-off 跑同一用例（模拟「门控没生效、off 仍建壳」）
+   实测：退出码 1，fail `E_ASSETBROWSER_SHELL_WINDOW`（窗口计数 3 > 基线 2）。
+2) CASCADED_EDITOR_SHELL_SELFTEST=stay-starting 跑同一用例（读数退回旧判据）
+   实测：退出码 1，fail `E_ASSETBROWSER_EDITOR_READY`（state 停在 starting 40 秒，错误文本含
+   「读数停在 starting」）。
+两条红态都证明：off 的正就绪读数与「无壳窗」判据不是恒真。
+
+四、默认 on 零回归
+命令（不设 CASCADED_EDITOR_SHELL）：TestEditorWindowPanel（--backend vulkan --headless 10）
+实测：退出码 0 pass（主循环执行）。on 时 ShellEnabled=true，state 判据与壳创建路径与改动前一致，
+读数行只多一个 `shell=on` token（既有用例按 token 解析，不受影响）。
+
+五、主规范同步可核
+命令：openspec validate imgui-asset-browser --strict
+输出：Change 'imgui-asset-browser' is valid
+
+结论：1.1 验收满足 —— off 起服务 list-assets 返回真实 30 条、无壳窗无控制器（读数与窗口计数可核）、
+就绪读数 state=running + shell=off；两条红态正确判红；不设门控 TestEditorWindowPanel 零差异。

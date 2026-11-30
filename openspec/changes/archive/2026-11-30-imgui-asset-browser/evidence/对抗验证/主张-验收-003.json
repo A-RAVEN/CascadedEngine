@@ -1,0 +1,9 @@
+{
+  "id": "主张-验收-003",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "claim": "红③从 spike 的「显式白底像素 (255,255,255)」退化成「读不到目录名」，不再是可失败的负控：无服务导航失败（红①）、黑屏、宿主自绘、错误页都读不到目录名，红③都会通过，无法证明「捕获像素来自网页而不是宿主自绘」。同时红①与红③按写下的读数不可区分——红①只写「导航失败显式报错」，没点名错误键；若只判「没有目录名」，两红态读数相同。",
+  "artifact": "openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:38、43；openspec/changes/imgui-asset-browser/tasks.md:12；openspec/changes/imgui-asset-browser/design.md:32",
+  "evidence": "evidence/对抗验证/证据-验收-003.md；openspec/changes/archive/2026-11-30-imgui-webview-spike/specs/imgui-webview-panel/spec.md:15（空白白 255,255,255）；Scripting/Managed/WebViewPanelProbe.cs:311-317（显式白底 data: URL）；Scripting/Managed/Editor/WebViewSpikeHost.cs:228-231（E_WEBVIEW_NAV_FAILED）",
+  "suggestion": "红③写死两点：捕获区固定采样坐标的像素=(255,255,255) 且 oracle 顶层目录数=0；红①写死：宿主 Error 含 E_WEBVIEW_NAV_FAILED、NavigationDone=0、捕获计数 ok/fail 读数。测试输出落键（如 webview_nav_error / webview_nav_done / webview_capture_ok），并要求红①与红③两组读数至少一项不同。"
+}

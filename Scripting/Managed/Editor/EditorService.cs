@@ -128,6 +128,26 @@ namespace Scripting.Managed.Editor
         internal static bool Enabled => Environment.GetEnvironmentVariable("CASCADED_EDITOR") == "1";
         internal static bool Running => s_state == 2;
 
+        // ---- 仅后端模式（imgui-asset-browser 1.1 / design D1）----
+        // 门控 `CASCADED_EDITOR_SHELL=off`（默认 on）：HTTP/WS 监听、`list-assets`/`assets-changed` 协议、
+        // 源显示注册全部照常，只是**不建 WebView2 壳窗与控制器**。给「服务只供数、界面由别处承载」的
+        // 用法（本 change 的 ImGui 资产浏览器探针就是这种）用；off 时状态机仍走到运行态并有正读数。
+        internal static bool ShellEnabled =>
+            !string.Equals(Environment.GetEnvironmentVariable("CASCADED_EDITOR_SHELL"), "off",
+                StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 仅后端门控的红态构造器（默认空 = 零行为）。两个值只服务于「1.1 的判据能变红」：
+        ///   * `ignore-off`：ShellEnabled=off 时仍建壳（模拟「门控没生效」的回归）→ 窗口枚举判红；
+        ///   * `stay-starting`：就绪读数退回旧判据（窗非空才算 running）→ off 时读数停在 starting，判红。
+        /// 与 `CASCADED_EDITOR_SELFTEST` 同一口径：只在测试显式设置时生效，生产路径不受影响。
+        /// </summary>
+        internal static string ShellSelftest =>
+            Environment.GetEnvironmentVariable("CASCADED_EDITOR_SHELL_SELFTEST") ?? string.Empty;
+
+        /// <summary>这一帧允许建壳窗（正常 = 门控 on；`ignore-off` 自检下 off 也建，用于构造红态）。</summary>
+        private static bool CreateWindowAllowed => ShellEnabled || ShellSelftest == "ignore-off";
+
         // ---- 渲染原型（editor-web-render-spike 2.2）----
         // 原型门控默认关：`CASCADED_EDITOR_SPIKE=web-render` 时服务起"全客户区单控制器"原型窗，
         // 加载 spike.html；不设时走既有三分区编辑器，行为一行不变。
@@ -179,7 +199,19 @@ namespace Scripting.Managed.Editor
             if (s_state == 1)
             {
                 s_state = 2;
-                CreateEditorWindow(backend, renderBound);
+                if (CreateWindowAllowed)
+                {
+                    CreateEditorWindow(backend, renderBound);
+                }
+                else
+                {
+                    // 仅后端模式（1.1）：不建壳窗/控制器，但状态机进入运行态 —— 下一帧起照常 drain 命令、
+                    // 供 list-assets，并写正就绪读数（state=running + shell=off）。禁止停在 starting
+                    // 与「还没建好」同形（design D1）。
+                    Host.LogFromEditor("[编辑器] 仅后端模式（CASCADED_EDITOR_SHELL=off）：跳过 WebView2 壳窗，" +
+                                       "HTTP/WS 监听与 list-assets/assets-changed 协议照常");
+                    EmitReadings();
+                }
                 return;
             }
             if (s_state == 2)
@@ -257,15 +289,21 @@ namespace Scripting.Managed.Editor
                 s_dataFolder = Path.Combine(Path.GetTempPath(),
                     SpikeEnabled ? "cascaded-editor-webview2-spike" : "cascaded-editor-webview2");
             }
-            try
+            if (ShellEnabled)
             {
-                Directory.CreateDirectory(s_dataFolder);
+                try
+                {
+                    Directory.CreateDirectory(s_dataFolder);
+                }
+                catch (Exception ex)
+                {
+                    Disable("WebView2 用户数据目录创建失败：" + ex.Message);
+                    return;
+                }
             }
-            catch (Exception ex)
-            {
-                Disable("WebView2 用户数据目录创建失败：" + ex.Message);
-                return;
-            }
+            // 仅后端模式（1.1）：只记路径、**不创建**用户数据目录 —— 仅后端不需要 WebView2，目录失败也不该
+            // 拖垮只供数的服务。`CASCADED_EDITOR_SHELL_SELFTEST=ignore-off` 的红态若走到建壳，WebView2
+            // 会自己创建这个目录（所以路径必须仍然有值）。
             try
             {
                 s_listener = new HttpListener();
@@ -2329,7 +2367,17 @@ namespace Scripting.Managed.Editor
             }
             string line = "[编辑器 读数] probe=editor" +
                 " tick=" + s_tick +
-                " state=" + (s_state == 2 && (s_window != null || s_spikeWindow != null) ? "running" : "starting") +
+                // 仅后端模式（1.1 / D1）：off 时没有壳窗，但「窗非空」不能是 running 的前提 ——
+                // state=running 只要求状态机进到 2；shell= 字段把门控值写进读数，防止 off 被当成
+                // 「还没建好」的 starting。`stay-starting` 自检把判据退回旧式（窗非空才 running），
+                // 用来证明这条判据能变红。
+                " state=" + (s_state == 2 &&
+                             (ShellSelftest == "stay-starting"
+                                 ? (s_window != null || s_spikeWindow != null)
+                                 : (!ShellEnabled || s_window != null || s_spikeWindow != null))
+                                 ? "running"
+                                 : "starting") +
+                " shell=" + (ShellEnabled ? "on" : "off") +
                 " mode=main-thread" +
                 " port=" + s_port +
                 " clients=" + clientCount +

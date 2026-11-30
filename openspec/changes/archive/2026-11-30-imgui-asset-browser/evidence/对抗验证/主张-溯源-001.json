@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-001",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md:6、30、32；proposal.md:12；specs/imgui-asset-browser/spec.md:33、40-43；tasks.md:12",
+  "anchor": "design.md:6「**前端现成**：`EditorWeb/assets.html` + `src/assets.ts`（文件夹树/选择/刷新/空态，全鼠标交互）」；design.md:30「ExecuteScriptAsync 握手读：条目总数、顶层目录名列表、展开状态、选中路径——全部页面真实值（独立 oracle）」；spec.md:43「oracle 展开状态 MUST 变且条目数增加；随后选中路径 MUST=该 .slang 文件」；tasks.md:12「点击 .slang→选中路径=该文件」",
+  "claim": "工件把「选择/选中」当成 assets.ts 的现成能力（design.md:6 写「文件夹树/选择/刷新/空态」，D4 把「选中路径」列为 ExecuteScript 读到的页面真实值），spec 与 tasks 又把「点击文件 MUST 选中（oracle 选中路径=该文件）」写成验收判据。实测 assets.ts 与已构建的 assets-An2MZ1QI.js 里「选中/selected/selection」命中全为 0；全文件只有 1 个 addEventListener，挂在刷新按钮上；renderFile 只创建 li + 两个 span，没有 click 处理、没有选中类名、没有选中状态变量。页面根本没有「选中」这件事，oracle 也没有可读的选中路径。要让该判据成立只能改 assets.ts（加选中逻辑与选中状态），这与 proposal.md:5「**后端与前端都不用改**」、proposal.md:28「**不改**：assets.html / assets.ts / 协议 v1」直接冲突。这是 blocking：要么把选中加进前端并撤回「前端零改动」，要么删掉选中判据；用测试侧注入 JS 伪造选中也不是 D4 要求的「页面真实值」。",
+  "evidence": "见 证据-溯源-001.md：assets.ts 关键词计数（选中=0、selected=0、selection=0）、唯一 addEventListener 原文（assets.ts 刷新按钮）、renderFile 全文（121-135 行逐字）、dist 产物同项计数、工件 10 处「选中/选择」逐行清单。",
+  "suggested_fix": "二选一写进工件：① 保留「可点选中」，就把 assets.ts 加选中态（点击文件行加 selected 类 + data-selected-path，点另一行时清除旧选中）并删掉 proposal 的「不改前端 / 前端零改动」，同时在 tasks 里加前端改动与截图验收；② 保留「前端零改动」，就删掉 spec/design/tasks 里的「点击文件选中 / oracle 选中路径」，把可点判据缩到「点击文件夹折叠/展开 + 点击刷新重拉」这些页面确实有的行为。"
+}

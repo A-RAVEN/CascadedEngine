@@ -1,0 +1,9 @@
+{
+  "id": "主张-影响-004",
+  "face": "影响面与静默降级",
+  "severity": "misleading",
+  "claim": "工件的绿态判据锁定真实内容根（spec.md:33、design.md:8/41、proposal.md:12「真实 CAResources 内容根」），而 design.md:39 又承诺用「改文件→N 帧后列表变」验证刷新；要真做这条验证只能往内容根写文件。工件没有任何一条任务写「真实内容根只读」「复制到临时根」「写完清理」，tasks.md 也没有「改文件」这条验证（只有点击刷新，tasks.md:12）。既有同类用例 TestEditorAssetBrowser 是反着做的：CASCADED_EDITOR_PROJECT_ROOT 钉到 %TEMP% 临时工程根、自建内容根、写 Shaders/Bar.slang 触发 assets-changed、收尾 remove_all（Main.cpp:6976-7015、7324）。照 design 实现就把探针文件落进仓库 CAResources（当前 29 个文件、顶层 Game/Images/Models/Shaders；崩溃时残留），并让同一用例前后两次 list-assets 的条目数被自己写入改变（后续写死期望互扰）；按 tasks 只读实现则 design 的刷新验证静默消失。真实内容根依赖本身（design.md:41）没有问题，问题在写入面。",
+  "location": "openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:33；design.md:8、39、41；proposal.md:12；tasks.md:3、6、12；Scripting/Managed/Editor/EditorService.cs:1131、1241、1251-1267；Test/GPUBackendTester/Main.cpp:6976-7015、7324；CAResources（29 个文件，顶层 Game/Images/Models/Shaders）",
+  "evidence_ref": "证据-影响-004.md",
+  "suggested_fix": "tasks 1.1/3.1 写死：真实 CAResources 只读；变更/刷新验证一律用 CASCADED_EDITOR_PROJECT_ROOT 指向 %TEMP% 的复制根（至少复制目录骨架），写入文件在同一条任务内删除，收尾用 `git status --porcelain CAResources` 为空 + `Test-Path` 判残留；若不做变更验证，就从 design.md:39 删掉「改文件→N 帧」并把刷新验证限定为点击刷新 + 服务端 list-assets 响应计数/时间戳（页面侧没有重载计数，见验收/溯源面）。"
+}

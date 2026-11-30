@@ -1,0 +1,9 @@
+{
+  "id": "主张-验收-001",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "「点击文件→oracle 选中路径=该文件」在现有页面里没有可读状态：assets.ts 没有文件行点击监听、没有 selected 类/属性、没有选中变量；构建产物里 selected 出现 0 次、唯一 addEventListener 是刷新按钮。提案又把 assets.ts/assets.html 明列为「不改」。因此这条绿态按工件现状不可能通过——要么改前端（违反零改动约束），要么删掉这条期望。",
+  "artifact": "openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:33、42-43；openspec/changes/imgui-asset-browser/tasks.md:12；openspec/changes/imgui-asset-browser/proposal.md:5、28；openspec/changes/imgui-asset-browser/design.md:30",
+  "evidence": "evidence/对抗验证/证据-验收-001.md；EditorWeb/src/assets.ts:53-56、121-135、275-277；out/build/x64-debug/bin/editor-web/assets/assets-An2MZ1QI.js（selected=0 次、addEventListener=1 次）",
+  "suggestion": "二选一并写进工件：① 允许 assets.ts 增加最小选中态（点击文件行加 class/aria-selected，并把相对路径写到可读属性），proposal/Impact 的「不改 assets.ts」改成「只加选中态，协议与列表逻辑不变」，留改前改后对照；② 删掉「选中路径」期望，改成页面真实存在的可读行为（details.open 取反，或由宿主注入脚本维护选中态并在 spec 里写死键名与读法）。"
+}

@@ -68,6 +68,10 @@ namespace imgui_display
 	static char const* const kHierarchyWindow = "Hierarchy";
 	static char const* const kInspectorWindow = "Inspector";
 	static char const* const kConsoleWindow = "Console";
+	// imgui-asset-browser 2.1 / design D3：资产浏览器窗的标题（C# `AssetBrowserProbe.WindowTitle` 逐字相同）。
+	// 必须进下面的 DockBuilder 分配名单，否则 C# 按标题 Begin 出来的只是个浮动窗；而且**不能与 Console
+	// 同节点页签**（页签只有选中页渲染，截图会拍到 Console）—— 底部再拆一个独立子节点给它。
+	static char const* const kAssetBrowserWindow = "资产浏览器";
 
 	// 用 Win32 读环境变量（与中文字体门控同一理由：测试在同一进程里 SetEnvironmentVariableA
 	// 打开门控，CRT 的 std::getenv 读的是启动时快照）。
@@ -470,14 +474,21 @@ namespace imgui_display
 		if (!m_DockLayoutBuilt)
 		{
 			// 默认布局（design D2，DockBuilder 全在 C++）：左侧 25% 放 Hierarchy/Inspector，剩余区域
-			// 下方 30% 放 Console，上方左侧给 SceneView、右侧给 SceneView2（5.2）。DockBuilder 必须在
+			// 下方放 Console，上方左侧给 SceneView、右侧给 SceneView2（5.2）。DockBuilder 必须在
 			// 被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做拖拽布局持久化）。
 			ImGui::DockBuilderRemoveNode(dockspaceId);
 			ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 			ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
 			ImGuiID center = dockspaceId;
 			ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
-			ImGuiID const bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, nullptr, &center);
+			// imgui-asset-browser 2.1 / design D3：底部带从 30% 加到 **55%** —— 底部分左右两个独立节点
+			// （Console 左 / 资产浏览器右），30% 时（480 高的测试窗）资产浏览器内容区只有约 109px，
+			// 480x320 的网页纹理被压进 109px，资产树行全部叠在一起不可读（4.2 截图实测）；
+			// 55% 给内容区约 230px，接近真实编辑器 dock 的 240px 高度，截图能看清目录名与文件名。
+			ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, nullptr, &center);
+			// imgui-asset-browser 2.1 / design D3：底部再向右拆一个**独立节点**给资产浏览器窗 ——
+			// 与 Console 同节点会变成页签（页签只有选中页渲染），独立节点才能两窗同屏可见、截图能同时拍到。
+			ImGuiID const bottomRight = ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, 0.35f, nullptr, &bottom);
 			// 5.2 双 SceneView：中央节点再向右拆一半给 SceneView2。选拆分而不是同节点页签，因为页签
 			// 只有选中页窗真的渲染（另一个 `DockTabIsVisible=false`、内容被跳过），两窗各自捕获中心
 			// 当帧色就不可行；拆成左右两个子节点后两窗同屏可见、各自独立采样。
@@ -492,13 +503,15 @@ namespace imgui_display
 			ImGui::DockBuilderDockWindow(kSceneViewWindow, center);
 			ImGui::DockBuilderDockWindow(kSceneView2Window, right);
 			ImGui::DockBuilderDockWindow(kConsoleWindow, bottom);
+			ImGui::DockBuilderDockWindow(kAssetBrowserWindow, bottomRight);
 			ImGui::DockBuilderFinish(dockspaceId);
 			m_DockCenterNodeId = center;
 			m_DockSceneView2NodeId = right;
 			m_DockLayoutBuilt = true;
 			CA_LOG("IMGUIContext：默认 docking 布局已建（左侧 Hierarchy/Inspector、上方左 SceneView / 右 SceneView2、"
-				"下方 Console；中央节点 {}、右侧节点 {}）",
-				static_cast<unsigned int>(center), static_cast<unsigned int>(right));
+				"下方 Console 与右侧独立节点的资产浏览器；中央节点 {}、右侧节点 {}、底部资产浏览器节点 {}）",
+				static_cast<unsigned int>(center), static_cast<unsigned int>(right),
+				static_cast<unsigned int>(bottomRight));
 		}
 		ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
 		ImGui::End();
@@ -1005,9 +1018,19 @@ namespace imgui_display
 				cjkConfig.MergeMode = true;
 				// 字号与默认字体一致（AddFontDefault 用 13px）：合并字体的字形按自己的 SizePixels 烘焙，
 				// 但基线/行高取第一个字体的 —— 字号不同会把中文字形的上下沿顶出去。
-				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), 13.0f, &cjkConfig,
-					io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-				CA_LOG("IMGUIContext：测试中文字体已并入字形图集（{}）", cjkFontPath);
+				//
+				// 字形范围：常用简体 2500 字（`GetGlyphRangesChineseSimplifiedCommon`）+ **本批 ImGui 窗标题
+				// 固定契约「资产浏览器」显式补入** —— 「浏」（U+6D4F）不在 common 范围里，实测标签页标题
+				// 渲成「资产?览器」（4.2 核对记录），补 5 个码点即可，不整块换成 ChineseFull（那会撑爆图集）。
+				// 范围数组用 static 保存：`AddFontFromFileTTF` 只存指针，图集 Build 在本函数末尾才读它。
+				static ImVector<ImWchar> s_cjkGlyphRanges;
+				ImFontGlyphRangesBuilder glyphBuilder;
+				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+				glyphBuilder.AddText("资产浏览器");
+				glyphBuilder.BuildRanges(&s_cjkGlyphRanges);
+				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), 13.0f, &cjkConfig, s_cjkGlyphRanges.Data);
+				CA_LOG("IMGUIContext：测试中文字体已并入字形图集（{}；范围=常用简体 + 窗标题「资产浏览器」）",
+				       cjkFontPath);
 			}
 		}
 

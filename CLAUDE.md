@@ -31,7 +31,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 |---|---|---|
 | **项目入口（人类）：概述 / 构建 / 文档导航** | `README.md` | 根入口，链接架构、方向、规范、模块文档 |
 | **项目往哪走：现在哪个阶段、下一个阶段做什么** | `docs/ROADMAP.md` | 只记阶段与方向，**不记任务**（任务在 `tasks.md`）、不记欠账（在 `docs/backlog.md`）。产品目标那一格现在是空的，补它只需要一句话 |
-| **这条要求到底存不存在** | `openspec/specs/<能力>/spec.md` | **已生效的规范只有这里算数**。72 个能力目录，一个能力一份 `spec.md`，`### Requirement` + `#### Scenario`。C# 相关三份：`csharp-bindable-surface`（跨界的形状规矩）、`csharp-bindings`（生成器两侧产物规矩）、`csharp-host`（宿主与运行时）。**索引 / 路线图不算规范**，别往这里放（放进来 `openspec validate --all` 会一直红） |
+| **这条要求到底存不存在** | `openspec/specs/<能力>/spec.md` | **已生效的规范只有这里算数**。73 个能力目录，一个能力一份 `spec.md`，`### Requirement` + `#### Scenario`。C# 相关三份：`csharp-bindable-surface`（跨界的形状规矩）、`csharp-bindings`（生成器两侧产物规矩）、`csharp-host`（宿主与运行时）。**索引 / 路线图不算规范**，别往这里放（放进来 `openspec validate --all` 会一直红） |
 | **正在做的改动** | `openspec/changes/<change>/` | `proposal.md` / `design.md` / `specs/` / `tasks.md`（`tasks.md` 是唯一进度事实源，`- [ ]`/`- [x]`） |
 | **做完的改动** | `openspec/changes/archive/<日期>-<change>/` | 现有 93 个；里面的 `evidence/` 放实测记录（例如唯一一份可绑定面审计表 `…csharp-bindable-surface/evidence/bindable-audit.md`） |
 | **设计笔记 / 探索结论（还没成 spec）** | `TODO/<序号>-<kebab>.md` | 索引在 `TODO/README.md`。C# 绑定这套的原始目标与决策在 `TODO/001-csharp-scripting-framework.md`（"生成 C# 函数和包装""IDisposable 包装"这些要求最早写在这里）。状态栏写明是否已达 proposal 水位 |

@@ -1,0 +1,11 @@
+imgui-asset-browser 4.3 编译验证（主循环，最后）
+
+- 最终代码态（含字形修复）python build.py --config Debug → BUILD=0，BUILD SUCCESSFUL（%TEMP%\ab6-build.log）。
+- 该终态二进制上：
+  - TestImGuiAssetBrowser 绿 exit=0（尺寸收敛通过 png=704x228 页面=704x228 内容区 704x228；真实树/折叠 30→6/刷新 3→4→3/三红态互异）；
+  - 四红态（blank/no-forward/no-service/nav-503）全 pass；门控红态（ignore-off/stay-starting）正确判红；
+  - TestImGuiBinding / TestImGuiDockingLayout（字体改动敏感）复跑 pass；
+  - run-all 复跑：vulkan 22/22 pass、d3d12 22/22 pass（4.3-reg-vulkan.json / 4.3-reg-d3d12.json）；
+  - CoreTests 26 PASSED（4.1-CoreTests.txt）；
+  - HOLD 交互截图：标题「资产浏览器」五字齐全、真实资产树可读（4.2-shot.png）。
+- 前端零改动（assets.html/assets.ts 未动）；绑定基线不动（零新绑定）；C++ 改动=IMGUIContext dock 名单+底部带 55%+CJK 字形合并。

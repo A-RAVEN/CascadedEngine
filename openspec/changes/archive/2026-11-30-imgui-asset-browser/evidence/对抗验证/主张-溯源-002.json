@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-溯源-002",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md:32；proposal.md:12；specs/imgui-asset-browser/spec.md:43；tasks.md:12",
+  "anchor": "design.md:32「点击 Shaders 文件夹→oracle 展开且条目数增加」；spec.md:43「oracle 展开状态 MUST 变且条目数增加」；tasks.md:12「点击 Shaders→展开且条目数增」；proposal.md:12「点击文件夹展开（oracle 条目数变）」",
+  "claim": "页面在每个目录节点上都写死 `details.open = true`（assets.ts 的 `details.open = true;`，本次实测第 102 行），页面自己的注释也写「`<details open>` 可折叠」（第 97 行）——导航完成后整棵树默认全展开。因此对 Shaders 的第一次点击是把 open 从 true 切到 false（折叠），不是展开；renderDirectory 在渲染时就把所有子目录/文件 append 进 DOM（第 107-116 行），折叠只改可见性，不改 li 数量，页面也没有任何 toggle 监听去更新计数。按工件原文「点击 Shaders→展开且条目数增加」执行，第一次点击必然判红（方向相反）：若 oracle 数 DOM 行，读数不变；若数可见行，读数下降；两种口径都得不到「增加」。要按原文过，测试必须先折叠再展开（两次点击）或先注入 `open=false`，工件没写这一步。",
+  "evidence": "见 证据-溯源-002.md：assets.ts 第 97-119 行逐字（注释「<details open> 可折叠」与 `details.open = true;`、子节点 append 循环）、`open =` 检索输出、工件四处「展开且条目数增加」原文。",
+  "suggested_fix": "把判据改成页面的真实初始态与真实翻转：先断言初始 `details.open=true`（整棵树全展开），点击 Shaders 后断言 `details.open=false`（折叠）且可见行数下降，再点一次断言回到 true 且可见行数恢复；或者改成「初始全展开、点击只验折叠」。若产品确实要「初始折叠、点击展开」，那就得改 assets.ts 的 `details.open = true` 为 false 并撤回「前端零改动」，这一条要单独进 tasks 与截图验收。"
+}

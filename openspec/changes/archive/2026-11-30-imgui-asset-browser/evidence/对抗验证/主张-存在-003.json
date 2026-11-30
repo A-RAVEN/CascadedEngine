@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-003",
+  "face": "真实存在性",
+  "severity": "falsePositive",
+  "status": "已核（2026-11-30；攻击假设被证伪；附两条低风险提示）",
+  "artifact": "tasks.md:15-17（4.1/4.2）；specs/imgui-asset-browser/spec.md 全文；CAResources/；EditorWeb/；out/build/x64-debug/bin/editor-web/；Test/GPUBackendTester/Main.cpp",
+  "anchor": "tasks.md:15「TestEditorWindowPanel/TestImGuiWebViewPanel/TestImGuiDockingSceneView 不回归」；spec.md 的 `### Requirement` / `#### Scenario`；design.md:8「CAResources（Game/Images/Models/Shaders，30 条目，含 .slang/.cs/.png/.fbx/.hdr 与 GameScripts.dll 显示资源）」；design.md:6「构建到 bin/editor-web/」",
+  "problem": "攻击假设：三个测试名、spec 的四井号格式、CAResources 的真实目录/文件、assets.html/assets.ts 与构建产物可能是编的。逐项核对结果全部真实：① TestEditorWindowPanel 在 Main.cpp:5194、TestImGuiWebViewPanel 在 :15701、TestImGuiDockingSceneView 在 :14602 都有函数定义，--list 输出在 :16946/:16988/:16995，CLI 分派在 :17337/:17301/:17295；② spec.md 有 4 个 `### Requirement`、8 个 `#### Scenario`，逐个要求的场景数为 2/2/3/1，每要求 ≥1；③ CAResources 顶层就是 Game/Images/Models/Shaders 四目录，递归 29 个文件（16 .slang、4 .hslang、4 .hlsl、2 .png、1 .cs、1 .hdr、1 .fbx），Game/GameEntry.cs 存在；④ EditorWeb/assets.html 与 EditorWeb/src/assets.ts 存在，构建产物 out/build/x64-debug/bin/editor-web/assets.html 引用 assets-An2MZ1QI.js，该 JS 含 list-assets、共 N 条、details；⑤ WebViewSpikeHost 的 CapturePreview、CDP、ExecuteScriptAsync、RasterizationScale、--force-color-profile=srgb 全部命中。未发现新的编造。",
+  "evidence": "见 `证据-存在-003.md`：三个测试的定义/注册/分派行号、spec 统计命令输出、CAResources 目录与 29 文件清单、assets.html/assets.ts/构建产物的 Test-Path 与产物 JS 关键词、WebViewSpikeHost 五符号计数；另核 EditorService 的关键符号与行号（CreateEditorWindow/SpikeEnabled/renderBound/ListenerLoop/ServeStatic/list-assets/assets-changed）。",
+  "suggestion": "无需修改工件内容。两条低风险提示：① `bin/editor-web` 是构建输出相对路径，仓库根没有 `bin/`，实际在 out/build/<preset>/bin/editor-web（build.py:1133/1136），验收若从仓库根 `Test-Path bin/editor-web/assets.html` 会误红；② design 的「30 条目」= 29 个真实文件 + 1 条 source-omitted（取回目录 out/build/<preset>/codegen/bindings），不是一条 GameScripts.dll 条目，措辞可写清。另：:1026/:1620 是文档注释而非调用点，实际 list-assets 分派在 :878、assets-changed 广播调用在 :1650（详见 溯源-004）。"
+}

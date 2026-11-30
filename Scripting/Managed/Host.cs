@@ -247,6 +247,9 @@ namespace Scripting.Managed
                 // imgui-webview-spike：探针的 WebView2 控制器同样必须关在引擎窗口与后端表面之前
                 // （门控未开时是空操作：控制器/纹理都没建）。
                 WebViewPanelProbe.Shutdown();
+                // imgui-asset-browser 2.1：资产浏览器探针用同一个通用宿主，关闭顺序同上（漏挂会留下
+                // 控制器与 UDF 锁，spike 收尾实测过 partial:5）。
+                AssetBrowserProbe.Shutdown();
                 // 关闭顺序（csharp-render-texture-sampling 任务 3.1）：参数结构 → 纹理 → 图 → 离屏目标
                 // → 后端表面。纹理排在参数结构之后：结构持纹理引用，先放持有者。
                 LogShutdownStep("1/4 参数结构表面对象");
@@ -329,6 +332,10 @@ namespace Scripting.Managed
                 // `CASCADED_IMGUI_WEBVIEW_PROBE` = 读数文件路径；不设时零行为）。它自己在 OnFrame 里画
                 // `WebView` 窗并把网页像素经外部纹理交给 ImGui 采样。
                 WebViewPanelProbe.Tick(s_api);
+                // imgui-asset-browser 2.1 / 3.1：资产浏览器 ImGui 窗探针（同一个通用宿主
+                // `WebViewPanelHost`；门控 `CASCADED_IMGUI_ASSET_BROWSER` = 读数文件路径，不设时零行为）。
+                // 它自己在 OnFrame 里 `SceneView("资产浏览器", 1, tex)` 单调用把 assets.html 画进 dock 窗。
+                AssetBrowserProbe.Tick(s_api);
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 GameAssembly.Update(deltaSeconds);

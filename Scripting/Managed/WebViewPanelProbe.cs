@@ -1,5 +1,13 @@
 // imgui-webview-spike 1.1 / 2.1 / 3.1：ImGui 窗内嵌 WebView2 网页的 C# 探针（像素桥 + 输入注入 + 页面握手）。
 //
+// imgui-asset-browser 1.2 / design D2：传输层已提炼到通用 `WebViewPanelHost`（离屏子窗 / DPI / sRGB /
+// CapturePreview 桥 / CDP 输入 / 导航 4xx-5xx 判失败）。本探针只剩**spike 自己的面板配置**：
+//   * 测试页（data: URL、蓝底红按钮）+ 白底负控页；
+//   * `#btn` 握手脚本与 7 段返回值解析（按钮矩形 / 点击计数 / 页面尺寸）；
+//   * 按钮中心的 PNG 诊断采样点（`webview_png_button`）；
+//   * `webview_*` 读数键与模式状态机。
+// 读数键与行为**逐字保持**（spike 零回归判据 = 稳定键集：通过/失败集合 + capture/click/nav 键）。
+//
 // 门控：`CASCADED_IMGUI_WEBVIEW_PROBE` = 读数文件路径（不设 = Tick/OnFrame 零行为，生产不受影响）。
 // 行为由 `CASCADED_IMGUI_WEBVIEW_PROBE_MODE` 选（每帧重读，所以同一个进程里可以切模式构造红态）：
 //   * `green`      —— 绿态：加载 data: URL 测试页，悬停时经 CDP `Input.dispatchMouseEvent` 注入鼠标；
@@ -35,6 +43,7 @@ using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.Cawindow;
 using Scripting.Generated.Bindings.GraphicsBackend;
 using Scripting.Generated.Bindings.ImguiDisplay;
+using Scripting.Managed.Assets.Importers;
 using Scripting.Managed.Editor;
 
 namespace Scripting.Managed
@@ -56,6 +65,29 @@ namespace Scripting.Managed
 
         /// <summary>WebView2 用户数据目录：spike 专用，与编辑器默认目录隔离（spec R1 写死）。</summary>
         internal const string DataFolderName = "cascaded-imgui-webview-spike";
+
+        // 控制器/纹理尺寸（design D1 写死 480x320；本批不做 resize）。面板配置里也用这两个常量，
+        // 保证探针的坐标换算与宿主的实际尺寸是同一个来源。
+        internal const int PageWidthDefault = 480;
+        internal const int PageHeightDefault = 320;
+
+        // 测试页按钮的写死几何（spec D4：left:20px; top:20px; width:120px; height:60px）——
+        // 只用来在解码出的 PNG 上取"按钮中心那一点"当诊断读数，不参与任何判据换算。
+        private const int TestButtonLeft = 20;
+        private const int TestButtonTop = 20;
+        private const int TestButtonWidth = 120;
+        private const int TestButtonHeight = 60;
+
+        /// <summary>
+        /// 握手脚本（spike 专用，留在探针里 —— 通用宿主只收「脚本 + 解析」配置）：
+        /// 返回 [按钮左, 上, 宽, 高, 点击计数, 页面宽, 页面高]，逗号分隔；按钮不存在时返回 "none"。
+        /// </summary>
+        internal const string HandshakeScript =
+            "(function(){var b=document.getElementById('btn');" +
+            "if(!b){return 'none';}" +
+            "var r=b.getBoundingClientRect();" +
+            "return [r.left,r.top,r.width,r.height,(window.__clicks||0),window.innerWidth,window.innerHeight].join(',');" +
+            "})()";
 
         /// <summary>
         /// 测试页（spec D4 写死）：底 #0000FF、按钮 #FF0000 固定在 left:20px;top:20px;width:120px;height:60px、
@@ -84,7 +116,7 @@ namespace Scripting.Managed
         private static IImGui s_imgui;
         private static WebViewUI s_uiImplementation;
         private static ulong s_uiHandle;
-        private static WebViewSpikeHost s_host;
+        private static WebViewPanelHost s_host;
         private static string s_dataFolder = string.Empty;
         private static string s_error = string.Empty;
         private static string s_probeError = string.Empty;
@@ -107,6 +139,10 @@ namespace Scripting.Managed
         private static int s_forwardSkip;
         private static int s_injectFrame;
         private static IntPtr s_parentHwnd;
+
+        // 页面握手结果（oracle 解析写进这两个字段；宿主只知道「有脚本、有解析」）。
+        private static string s_buttonRect = "-";
+        private static string s_clickCount = "-";
 
         /// <summary>实现类：C# 侧唯一被 C++ 每帧调用的反向回调（门控帧路径）。</summary>
         private sealed class WebViewUI : ImGuiUIBase
@@ -251,7 +287,21 @@ namespace Scripting.Managed
                 s_initialized = true;
                 return;
             }
-            s_host = new WebViewSpikeHost();
+            // 通用宿主 + 本面板的配置（design D2：传输与面板配置分离）。
+            var config = new WebViewPanelConfig
+            {
+                Url = UrlForMode(s_mode),
+                Width = PageWidthDefault,
+                Height = PageHeightDefault,
+                DataFolderName = DataFolderName,
+                ReadingPrefix = "webview",
+                ErrorPrefix = "E_WEBVIEW",
+                HandshakeScript = HandshakeScript,
+                ApplyHandshake = ApplyHandshake,
+                SampleDecodedPng = SampleButtonPixel,
+                SampleReadingKey = "png_button",
+            };
+            s_host = new WebViewPanelHost(config);
             if (!s_host.Start(s_parentHwnd, s_dataFolder, out string startError))
             {
                 s_error = startError;
@@ -265,6 +315,48 @@ namespace Scripting.Managed
                                    s_dataFolder + "、模式 " + s_mode);
             }
             s_initialized = true;
+        }
+
+        /// <summary>oracle 解析（spike 的 7 段握手返回值）：写探针的按钮矩形/点击计数，页面尺寸回填宿主。</summary>
+        private static bool ApplyHandshake(string text, WebViewPanelHost host)
+        {
+            if (text == "none" || text == "null" || text.Length == 0)
+            {
+                // about:blank 负控：页面没有按钮 —— 这不是错误，是把"没有测试页"记成可读值。
+                s_buttonRect = "none";
+                s_clickCount = "none";
+                host.PageSize = "none";
+                return true;
+            }
+            string[] parts = text.Split(',');
+            if (parts.Length != 7)
+            {
+                return false;
+            }
+            s_buttonRect = parts[0] + "," + parts[1] + "," + parts[2] + "," + parts[3];
+            s_clickCount = parts[4];
+            if (!int.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out int pageWidth) ||
+                !int.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out int pageHeight))
+            {
+                return false;
+            }
+            host.SetPageSize(pageWidth, pageHeight);
+            return true;
+        }
+
+        /// <summary>按钮中心的 PNG 诊断采样点（spec R2 的 `webview_png_button`）。</summary>
+        private static void SampleButtonPixel(WebViewPanelHost host, DecodedPng decoded)
+        {
+            int buttonX = decoded.Width / 2;
+            int buttonY = decoded.Height / 2;
+            int pageWidth = host.PageWidth();
+            int pageHeight = host.PageHeight();
+            if (pageWidth > 0 && pageHeight > 0)
+            {
+                buttonX = (TestButtonLeft + TestButtonWidth / 2) * decoded.Width / pageWidth;
+                buttonY = (TestButtonTop + TestButtonHeight / 2) * decoded.Height / pageHeight;
+            }
+            host.PngSample = WebViewPanelHost.PixelText(decoded, buttonX, buttonY);
         }
 
         /// <summary>模式切换：URL 变了要重导航；回到测试页时也强制重载（把点击计数/按钮色重置成初值）。
@@ -355,8 +447,8 @@ namespace Scripting.Managed
                 ++s_forwardSkip;
                 return;
             }
-            int pageWidth = s_host.PageWidth() > 0 ? s_host.PageWidth() : WebViewSpikeHost.WebViewWidth;
-            int pageHeight = s_host.PageHeight() > 0 ? s_host.PageHeight() : WebViewSpikeHost.WebViewHeight;
+            int pageWidth = s_host.PageWidth() > 0 ? s_host.PageWidth() : PageWidthDefault;
+            int pageHeight = s_host.PageHeight() > 0 ? s_host.PageHeight() : PageHeightDefault;
             int pageX = ToPage(mouseX - rect.x, rect.width, pageWidth);
             int pageY = ToPage(mouseY - rect.y, rect.height, pageHeight);
             ++s_injectFrame;
@@ -522,44 +614,50 @@ namespace Scripting.Managed
         private static void WriteBlock()
         {
             var block = new StringBuilder(1024);
+            // 探针级读数（模式/帧号/显示矩形/转发计数/收尾）。
             Append(block, "webview_mode", s_mode);
             Append(block, "webview_tick", s_tick);
             Append(block, "webview_frame", s_frame);
             Append(block, "webview_error", s_error.Length == 0 ? "-" : s_error);
             Append(block, "webview_probe_error", s_probeError.Length == 0 ? "-" : s_probeError);
-            Append(block, "webview_controller", s_host != null && s_host.ControllerReady ? 1 : 0);
-            Append(block, "webview_nav", s_host != null && s_host.NavigationDone ? 1 : 0);
-            Append(block, "webview_url", s_host != null && s_host.Target.Length != 0 ? s_host.Target : "-");
-            Append(block, "webview_host_hwnd", (long)s_parentHwnd);
-            Append(block, "webview_child_hwnd", s_host == null ? 0L : (long)s_host.ChildHwnd);
-            Append(block, "webview_child_class",
-                s_host == null || s_host.ChildClass.Length == 0 ? "-" : s_host.ChildClass);
-            Append(block, "webview_child_candidates",
-                s_host == null || s_host.ChildCandidates.Length == 0 ? "-" : s_host.ChildCandidates);
-            Append(block, "webview_child_rect",
-                s_host == null || s_host.ChildRect.Length == 0 ? "-" : s_host.ChildRect);
-            Append(block, "webview_host_error",
-                s_host == null || s_host.Error.Length == 0 ? "-" : s_host.Error);
+            // 传输层读数（通用宿主写：controller/nav/url/hwnd/child/png/capture/script/input）。
+            if (s_host != null)
+            {
+                s_host.WriteReadings(block);
+            }
+            else
+            {
+                // no-host / no-runtime / 启动失败：键必须仍存在（稳定键集），值取空态。
+                Append(block, "webview_controller", 0);
+                Append(block, "webview_nav", 0);
+                Append(block, "webview_url", "-");
+                Append(block, "webview_host_hwnd", (long)s_parentHwnd);
+                Append(block, "webview_child_hwnd", 0L);
+                Append(block, "webview_child_class", "-");
+                Append(block, "webview_child_candidates", "-");
+                Append(block, "webview_child_rect", "-");
+                Append(block, "webview_host_error", "-");
+                Append(block, "webview_png_size", "-");
+                Append(block, "webview_page_size", "-");
+                Append(block, "webview_png_center", "-");
+                Append(block, "webview_png_button", "-");
+                Append(block, "webview_capture_ok", 0);
+                Append(block, "webview_capture_fail", 0);
+                Append(block, "webview_capture_skip", 0);
+                Append(block, "webview_capture_frame", 0);
+                Append(block, "webview_capture_error", "-");
+                Append(block, "webview_script_frame", 0);
+                Append(block, "webview_script_error", "-");
+                Append(block, "webview_input_error", "-");
+            }
+            // 显示与握手（探针自己的 oracle 结果）。
             Append(block, "webview_display", s_display);
             Append(block, "webview_rect", s_hasLastRect
                 ? Text(s_lastRect.x) + "," + Text(s_lastRect.y) + "," + Text(s_lastRect.width) + "," +
                   Text(s_lastRect.height)
                 : "-");
-            Append(block, "webview_png_size", s_host == null ? "-" : s_host.PngSize);
-            Append(block, "webview_page_size", s_host == null ? "-" : s_host.PageSize);
-            Append(block, "webview_png_center", s_host == null ? "-" : s_host.PngCenter);
-            Append(block, "webview_png_button", s_host == null ? "-" : s_host.PngButton);
-            Append(block, "webview_capture_ok", s_host == null ? 0 : s_host.CaptureOk);
-            Append(block, "webview_capture_fail", s_host == null ? 0 : s_host.CaptureFail);
-            Append(block, "webview_capture_skip", s_host == null ? 0 : s_host.CaptureSkip);
-            Append(block, "webview_capture_frame", s_host == null ? 0 : s_host.LastCaptureFrame);
-            Append(block, "webview_capture_error",
-                s_host == null || s_host.CaptureError.Length == 0 ? "-" : s_host.CaptureError);
-            Append(block, "webview_button_rect", s_host == null ? "-" : s_host.ButtonRect);
-            Append(block, "webview_click_count", s_host == null ? "-" : s_host.ClickCount);
-            Append(block, "webview_script_frame", s_host == null ? 0 : s_host.ScriptFrame);
-            Append(block, "webview_script_error",
-                s_host == null || s_host.ScriptError.Length == 0 ? "-" : s_host.ScriptError);
+            Append(block, "webview_button_rect", s_buttonRect);
+            Append(block, "webview_click_count", s_clickCount);
             Append(block, "webview_hovered", s_hovered ? 1 : 0);
             Append(block, "webview_forward_move", s_forwardMove);
             Append(block, "webview_forward_down", s_forwardDown);
@@ -567,8 +665,6 @@ namespace Scripting.Managed
             Append(block, "webview_forward_wheel", s_forwardWheel);
             Append(block, "webview_forward_skip", s_forwardSkip);
             Append(block, "webview_inject_frame", s_injectFrame);
-            Append(block, "webview_input_error",
-                s_host == null || s_host.InputError.Length == 0 ? "-" : s_host.InputError);
             Append(block, "webview_shutdown", s_shutdown ? 1 : 0);
             Append(block, "webview_udf_path", s_dataFolder.Length == 0 ? "-" : s_dataFolder);
             Append(block, "webview_udf_cleanup", s_shutdownCleanup);

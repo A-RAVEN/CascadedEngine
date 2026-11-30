@@ -1,0 +1,11 @@
+{
+  "claim_id": "主张-存在-002",
+  "face": "真实存在性",
+  "severity": "misleading",
+  "status": "已核（2026-11-30；缺陷成立，按 D2 字面实现会使 tasks 2.1 判红）",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md:7（Context）、:26（D2）；tasks.md:9（2.1）；specs/imgui-asset-browser/spec.md:19",
+  "anchor": "design.md:7「`WebViewSpikeHost`（离屏子窗、ShouldDetectMonitorScaleChanges=false+RasterizationScale=1.0、--force-color-profile=srgb、CapturePreview→纯 C# PNG 解码→CreateGPUTexture→IImGui.SceneView、CDP Input.dispatchMouseEvent、ExecuteScriptAsync 握手、捕获计数）」；design.md:26「从 WebViewSpikeHost 提炼——配置项（URL/尺寸/UDF/门控名前缀）外提」；tasks.md:9「计数键 webview_capture_ok/fail/skip 在（缺键判红）」",
+  "problem": "工件把 WebViewSpikeHost 当成可整体提炼的通用宿主，但该类的 IImGui 只出现在第 8 行注释里，真正的显示调用在 WebViewPanelProbe.cs:484 的 s_imgui.SceneView(WindowTitle, 0, texture)；webview_capture_ok/fail/skip 三个读数键也在 WebViewPanelProbe.cs:552-554 写出，不在 host。host 的 ExecuteScript 握手是页面专用硬编码：HandshakeScript（:475-480）读 document.getElementById('btn') 与 window.__clicks，RequestScript()（:302）不带脚本参数，PumpScript（:515）永远执行这同一个脚本，ApplyHandshake（:523-543）只接受 7 段逗号分隔值。资产页 assets.html 没有 #btn，也没有 __clicks，握手只会得到 none，读不到条目/目录/展开/选中。D2 的四个配置项里没有 oracle 脚本、结果解析、显示回调或读数 writer，Impact 也只列 Scripting/Managed/Editor/，而 WebViewPanelProbe.cs 在 Scripting/Managed/。按 D2 字面提炼：能导航、能捕获，但没有显示路径、读不到资产 oracle、也产不出 tasks 2.1 要求的三个计数键。",
+  "evidence": "见 `证据-存在-002.md`：WebViewSpikeHost.cs 的 IImGui 命中只有注释 :8；WebViewPanelProbe.cs:114/484/552-554；HandshakeScript :475-480、RequestScript :302、PumpScript :515、ApplyHandshake :523-543；assets.html 的 DOM id 清单（无 #btn）；design/tasks 原文；assets.ts 的 DOM 可读项（共 N 条、details.open）与不可读项（选中路径、重载计数，详见 溯源-001/002/003）。",
+  "suggestion": "把宿主提炼范围写全：D2 的配置项增加「ExecuteScript 脚本 + 结果解析回调」「读数 writer/键名前缀」；把 WebViewPanelProbe.cs 的 Draw/OnFrame/readings 逻辑纳入通用宿主（或明确复制到 Scripting/Managed/Editor/），并把 HandshakeScript 移到 spike 探针；在 Impact 增加 `Scripting/Managed/WebViewPanelProbe.cs`。否则 tasks 2.1 的「捕获窗区域含真实资产页特征」和「计数键在」没有可执行路径。"
+}

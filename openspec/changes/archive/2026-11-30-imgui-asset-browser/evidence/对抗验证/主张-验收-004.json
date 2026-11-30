@@ -1,0 +1,9 @@
+{
+  "id": "主张-验收-004",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "「ImGui 窗内可点」没有被验收覆盖：D4 写「点击坐标=oracle 读到的目标元素 getBoundingClientRect 中心」、tasks 3.1 写「CDP 点击」，允许测试直接按页面坐标 dispatchMouseEvent，绕过宿主「ImGui 窗内鼠标→ToPage→CDP」的转发路径。这样绿态通过也不证明用户能在 ImGui 窗里点中资产树；红②「不转发→展开/选中不变」只能靠测试自己停发点击来构造，变成「测试没点所以没变」，不是产品转发失效的红态。",
+  "artifact": "openspec/changes/imgui-asset-browser/design.md:30、32；openspec/changes/imgui-asset-browser/specs/imgui-asset-browser/spec.md:33、42-43；openspec/changes/imgui-asset-browser/tasks.md:12",
+  "evidence": "evidence/对抗验证/证据-验收-004.md；Scripting/Managed/WebViewPanelProbe.cs:8-10（no-forward 构造）、327-339（该模式停注入）、340-395（ImGui 鼠标→ToPage→CDP）、397-409（ToPage）；Scripting/Managed/Editor/WebViewSpikeHost.cs 的 DispatchMouseMove/Pressed/Released",
+  "suggestion": "在 spec/design 写死点击链：测试读 oracle 矩形 → 反算 ImGui 内容区内坐标（window = rect.origin + page * rect.size / pageSize）→ 经宿主转发 → CDP；红②用与 spike 相同的「关转发」门控，不是测试停发。再加一条前置断言：目标元素矩形必须落在页面视口 480x320 内（必要时先滚轮滚到可见），否则该步判红，避免点在窗内点不到的位置仍绿。"
+}

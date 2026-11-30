@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-003",
+  "id": "主张-一致-003",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/imgui-asset-browser/proposal.md（Why / What Changes / Impact / 风险与未知）、design.md（D3）、tasks.md（2.1）；对照 EditorWeb/assets.html 与 imgui-webview-spike 的测试页",
+  "anchor": "proposal.md Why：「**后端与前端都不用改**——把同一个 assets.html 用 spike 的宿主栈嵌进 ImGui dock 窗，就是移植。」；What Changes：「**EditorService 加「仅后端」模式**」；Impact：「**不改**：assets.html / assets.ts / 协议 v1 / EditorService 数据路径 / WebView2 壳编辑器 / 绑定面 / docking 布局机制。」；风险：「必要时页面加少量 CSS（属于本批允许的微调，需留对照）」；design.md D3：「CSS 若需微调（宽扁→块形）改动留对照」；tasks.md 2.1：「页面尺寸适配（如需 CSS 微调留对照）」",
+  "claim": "proposal 对「本批改什么」给了互斥答案：Why 说「后端与前端都不用改」，Impact 又说「不改 assets.html / assets.ts」，但 What Changes 实际要改 EditorService，风险、design D3、tasks 2.1 又允许改 CSS。CSS 是前端文件的改动，且没有任何任务/验收/spec 场景承接；照 Impact 执行，D3 的 CSS 兜底无主；照风险执行，Impact 的「不改 assets.html/assets.ts」就是假的。另外「页面是响应式还是定宽？spike 时核实」也是失效的计划：spike 只加载了 data: URL 测试页，没有加载 assets.html，这个问题至今未核实。",
+  "problem": "proposal 同一文件内三处互相打架：① Why 的绝对句「后端与前端都不用改」与 What Changes 的「EditorService 加仅后端模式」矛盾（后者就是后端改动）；② Impact 的「不改 assets.html / assets.ts」与风险段「允许页面加少量 CSS」矛盾（CSS 属于前端改动）；③ 风险段把布局适配问题推给「spike 时核实」，但 imgui-webview-spike 的测试页是 data: URL 内嵌的写死页面，从未加载 assets.html，spike 归档证据里也没有 assets.html 的响应式/定宽读数。tasks 2.1 只说「如需 CSS 微调留对照」，没有 CSS 改动任务、没有「只改 CSS 不改交互」的边界、没有改前改后截图验收；spec 也没有 CSS 场景。实现者无法判断可否动前端，验收也无法判定「零改动」是否成立。",
+  "evidence": "见 证据-一致-003.md：proposal/design/tasks 逐字引文；spike 测试页是 data: URL 的证据（WebViewPanelProbe.cs 的 TestPageHtml 与 imgui-webview-spike spec 的测试页要求）；assets.html 存在与前端文件位置。",
+  "suggestion": "把 Why 改成「协议与数据路径不改；EditorService 只加仅后端门控」，删掉「后端与前端都不用改」的绝对句；对 CSS 二选一并写死：① 允许少量 CSS 适配——在 Impact 的「不改」清单里去掉 assets.html 的绝对说法，tasks 增加一条「只改 CSS、交互逻辑不动；改前/改后截图 + DOM 选择器/交互断言零变化」的验收，spec 增加对应场景；② 不允许改前端——删掉风险/D3/tasks 的 CSS 兜底，改为在固定页面尺寸/缩放上做适配，并给出不改 CSS 也能渲染的实测依据。无论哪条，都补一条「assets.html 在 ImGui 窗尺寸下的实际布局」读数，替代已经失效的「spike 时核实」。",
+  "evidence_ref": "证据-一致-003.md"
+}
