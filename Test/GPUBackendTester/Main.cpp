@@ -15830,7 +15830,20 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 		int wheel = 0;
 	};
 	WebViewInject inject;
-	auto publishInjection = [&inject]() {
+	// 交互模式（含 HOLD）把鼠标让给真实用户：不排合成鼠标事件（真实事件由 UpdateSystem 泵进 ImGui），
+	// 同时清空注入通道 —— C# 探针读不到 MOUSE 时会退到窗口真实鼠标（GetMouseX/GetMouseY/IsMouseDown）
+	// 再经 CDP 转发，悬停/点击网页仍走完整链。headless 保持原注入（判据依赖注入坐标）。
+	// HOLD=green 自带的脚本化演示点击依赖注入，只在按下/释放那几帧临时把 syntheticMouse 打开。
+	bool syntheticMouse = ctx.headlessFrames > 0;
+	auto publishInjection = [&inject, &syntheticMouse]() {
+		if (!syntheticMouse)
+		{
+			// 清成"未设置"必须走 Win32 API（本文件的 SetEnvA 第二参数是 std::string const&，传 nullptr 会崩）。
+			::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE_BUTTON", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE_WHEEL", nullptr);
+			return;
+		}
 		::SetEnvironmentVariableA("CASCADED_IMGUI_WEBVIEW_MOUSE",
 		                          inject.valid ? (std::to_string(inject.x) + "," + std::to_string(inject.y)).c_str()
 		                                       : nullptr);
@@ -15845,11 +15858,14 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 		ImGuiIO& io = ImGui::GetIO();
 		// 测试进程里的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
 		io.AddFocusEvent(true);
-		if (inject.valid)
+		if (syntheticMouse)
 		{
-			io.AddMousePosEvent(inject.x, inject.y);
+			if (inject.valid)
+			{
+				io.AddMousePosEvent(inject.x, inject.y);
+			}
+			io.AddMouseButtonEvent(0, inject.down);
 		}
-		io.AddMouseButtonEvent(0, inject.down);
 		(void)host->Tick(0.016);
 		ctx.pIMGUIContext->UpdateIMGUI();
 		auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -16068,6 +16084,8 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 					                                 readText("webview_click_count") + "）");
 				}
 				long long const holdCaptureBefore = readInt("webview_capture_ok");
+				// 演示点击依赖合成注入：只在这几帧临时打开，点完立刻还给真实鼠标。
+				syntheticMouse = true;
 				inject.valid = true;
 				inject.x = holdButtonCenter.x;
 				inject.y = holdButtonCenter.y;
@@ -16075,6 +16093,7 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 				pumpFrames(2);
 				inject.down = false;
 				pumpFrames(2);
+				syntheticMouse = false;
 				// 等页面计数变 1（CDP 注入与 ExecuteScript 是两条异步通道，按计数轮询，最长 15 秒）。
 				bool holdClicked = false;
 				auto const holdWaitStart = std::chrono::steady_clock::now();
@@ -17091,7 +17110,21 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		int wheel = 0;
 	};
 	AssetInject inject;
-	auto publishInjection = [&inject]() {
+	// 交互模式（含 HOLD）把鼠标让给真实用户：不排合成鼠标事件（真实事件由 UpdateSystem 泵进 ImGui），
+	// 同时清空注入通道 —— C# 探针读不到 MOUSE 时会退到窗口真实鼠标（GetMouseX/GetMouseY/IsMouseDown）
+	// 再经 CDP 转发，悬停/点击资产页仍走完整链。headless 保持原注入（判据依赖注入坐标）。
+	// 交互 HOLD 的「点 Shaders 折叠」这一小段仍要注入（不折叠则截图里看不到 Game/Images/Models），
+	// 只在那一小段临时把 syntheticMouse 打开，进 HOLD 前还给真实鼠标。
+	bool syntheticMouse = ctx.headlessFrames > 0;
+	auto publishInjection = [&inject, &syntheticMouse]() {
+		if (!syntheticMouse)
+		{
+			// 清成"未设置"必须走 Win32 API（本文件的 SetEnvA 第二参数是 std::string const&，传 nullptr 会崩）。
+			::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON", nullptr);
+			::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", nullptr);
+			return;
+		}
 		::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE",
 		                          inject.valid ? (std::to_string(inject.x) + "," + std::to_string(inject.y)).c_str()
 		                                       : nullptr);
@@ -17105,11 +17138,14 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		ImGuiIO& io = ImGui::GetIO();
 		// 测试进程里的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
 		io.AddFocusEvent(true);
-		if (inject.valid)
+		if (syntheticMouse)
 		{
-			io.AddMousePosEvent(inject.x, inject.y);
+			if (inject.valid)
+			{
+				io.AddMousePosEvent(inject.x, inject.y);
+			}
+			io.AddMouseButtonEvent(0, inject.down);
 		}
-		io.AddMouseButtonEvent(0, inject.down);
 		(void)host->Tick(0.016);
 		ctx.pIMGUIContext->UpdateIMGUI();
 		auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -17782,7 +17818,15 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	       assetContent.height);
 
 	// ---- 3.1：点 Shaders 折叠（oracle 矩形 → ImGui 坐标 → io 注入 → CDP 转发）----
+	// 注入驱动的判据只在 headless 跑；交互 HOLD 下为了让截图里看到 Shaders 收起后的 Game/Images/Models，
+	// 只在折叠这一小段临时打开合成注入（块结束立刻还给真实鼠标）。
+	bool const interactiveHold = ctx.headlessFrames == 0 && !EnvTextA("CASCADED_IMGUI_ASSET_BROWSER_HOLD").empty();
+	if (ctx.headlessFrames > 0 || interactiveHold)
 	{
+		if (interactiveHold)
+		{
+			syntheticMouse = true;
+		}
 		long long pageWidth = 0;
 		long long pageHeight = 0;
 		if (!parsePageSize(&pageWidth, &pageHeight))
@@ -17864,6 +17908,10 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		       "（oracle 矩形 {} {} {}x{} → ImGui 点 {:.1f},{:.1f}）",
 		       readText("asset_tree_visible_files"), readInt("asset_forward_down") - downBefore, shadersX, shadersY,
 		       shadersW, shadersH, shadersPoint.x, shadersPoint.y);
+		if (interactiveHold)
+		{
+			syntheticMouse = false;
+		}
 	}
 
 	// ---- 交互 HOLD（4.2 截图视觉验收）：不带 --headless + HOLD 非空 ----
@@ -17912,6 +17960,8 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	}
 
 	// ---- 3.1：临时 fixture 根 —— 写文件 → 点刷新 → 条目出现；删 → 点刷新 → 消失 ----
+	// 同上：点刷新链依赖合成注入，只在 headless 判。
+	if (ctx.headlessFrames > 0)
 	{
 		// 切到 fixture 根（运行中切环境变量：枚举每次重读工程根与源显示门控）。
 		::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", fixtureProjectRoot.string().c_str());
