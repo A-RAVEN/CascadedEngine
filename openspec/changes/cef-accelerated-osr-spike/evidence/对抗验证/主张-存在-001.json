@@ -1,0 +1,7 @@
+{
+  "id": "存在-001",
+  "claim": "proposal 用「Vulkan 段连 Vuplex 都退回 CPU 位图」来论证 Vulkan 没有商业先例，但被引调研与 Vuplex 官方页都只把 OnPaint 回退限定在 Direct3D12 与 macOS：Vuplex v4.11 只在 Windows Direct3D11 下用 OnAcceleratedPaint，官方页全文 0 处 Vulkan。该句把 D3D12 的事实挪到了 Vulkan 上，读起来像「Vuplex 在 Vulkan 上也退回 CPU」——这个先例不存在。",
+  "severity": "misleading",
+  "evidence": "① proposal.md:7 原文：「D3D12 段只有 godot-cef 一个开源先例……Vulkan 段连 Vuplex 都退回 CPU 位图」；② 调研-cef加速离屏.md:48 原文：「v4.11 起在 Direct3D11 下用 OnAcceleratedPaint()……D3D12 与 macOS 一律退回 OnPaint()。→ 同一路线有商业先例，但先例只覆盖 D3D11」；③ 联网抓 https://support.vuplex.com/articles/standalone-hardware-acceleration（HTTP 200，32816 字节），正文原句「Hardware acceleration is currently only supported on Windows with the Direct3D11 graphics API. For Direct3D12 and on macOS, 3D WebView uses CEF's non-accelerated OnPaint() method」；对页面全文做大小写不敏感计数：Direct3D11=3、Direct3D12=1、OnPaint=1、Vulkan=0。完整命令与输出见 证据-存在-001.md。",
+  "suggestion": "把 proposal.md:7 改成「D3D12 段连 Vuplex 都退回 CPU 位图；Vulkan 段没有商业先例（Vuplex 只覆盖 D3D11）」。若想保留「Vulkan 无商业先例」的论点，引用调研 §4c「先例只覆盖 D3D11」即可，不要写成 Vuplex 在 Vulkan 上退回 CPU。"
+}

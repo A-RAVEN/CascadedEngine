@@ -1,0 +1,7 @@
+{
+  "id": "存在-003",
+  "claim": "调研-godot-cef先例 对克隆的两处自述与仓库不符：① 声称 snapshot_pool.rs 有「8 个单测」，实际 `#[test]` 只有 7 个（227/243/260/275/290/314/328 行）；② 声称 `vulkan_common.rs:133-356` 覆盖 `submit_vulkan_copy_async` + `VulkanCopyContext` + `find_memory_type_index`，但 find_memory_type_index 在 115-120 行，不在该范围内。范围本身覆盖前两项（133-335、339-356），design D4 引用它作「纯 ash 实现」不受影响；错的是调研对范围的描述。",
+  "severity": "nit",
+  "evidence": "① `Select-String -Path crates/gdcef/src/accelerated_osr/snapshot_pool.rs -Pattern '#\\[test\\]' | Measure-Object` → Count=7；逐条行号 227/243/260/275/290/314/328。② `Select-String -Path crates/gdcef/src/accelerated_osr/vulkan_common.rs -Pattern 'fn find_memory_type_index|fn submit_vulkan_copy_async|struct VulkanCopyContext'` → 115（find_memory_type_index）、133（submit_vulkan_copy_async）、339（VulkanCopyContext）。③ snapshot_pool.rs 共 338 行，与调研「338 行」一致。完整命令与输出见 证据-存在-003.md。",
+  "suggestion": "把「8 个单测」改为「7 个单测」；把范围写成 `vulkan_common.rs:115-120 + 133-356`（或 115-356），并在括号里标明 find_memory_type_index 的具体行。"
+}

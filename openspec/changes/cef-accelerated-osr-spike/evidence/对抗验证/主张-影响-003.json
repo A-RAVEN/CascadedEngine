@@ -1,0 +1,7 @@
+{
+  "id": "主张-影响-003",
+  "claim": "「不动任何现有产品代码、测试、绑定面」与实际改动面不符：探针要进 CMake 就必须改根 CMakeLists.txt（或 build.py），这两个既有文件在 tasks.md 里一次都没点名；另有 7.1 要写既有的 docs/failed-approaches.md。proposal 的「影响」节只列新增项，没有列这些既有文件，也没有一条「现有构建与现有测试未受影响」的回归验收——改完没人核。",
+  "severity": "misleading",
+  "evidence": "见 证据-影响-003.md：proposal.md:24 与 37-38；tasks.md:3/6/23/26；`Select-String tasks.md -Pattern 'CMakeLists|build.py'` 只命中第 3 行的断言（不是任务）；docs/failed-approaches.md 存在（Test-Path 为 True）；根 CMakeLists.txt:92-95 是唯一登记点。",
+  "suggestion": "在 proposal 的「影响」与 tasks 1.1 里点名全部既有文件改动（根 CMakeLists.txt 或 build.py，以及 docs/failed-approaches.md），并把回归写成能失败的验收：改动前后 `python build.py` 都成功、`GPUBackendTester.exe --list` 仍是 10 条、docs/testing.md 的最小集合仍全绿。若坚持不改任何既有文件，就改成独立工程加 build.py 新开关，并把「不动」限定为「不改产品代码路径，只在构建脚本加一个默认关闭的开关」。"
+}

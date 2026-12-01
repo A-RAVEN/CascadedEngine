@@ -1,0 +1,7 @@
+{
+  "id": "主张-影响-004",
+  "claim": "spike 失败后的残留没有处置：out/cef/（精简包压缩 172.6MB、标准包 353.5MB，调研自述解包后再涨 2–4 倍）与 Test/CefOsrSpike/ 的源码和目标，在失败时留不留、删不删、怎么恢复都没写；tasks 头部只清了 %TEMP%，覆盖不到 out/cef 与探针目标。探针的 Chromium 缓存目录也只要求「记录落点」，没有清理或归属。",
+  "severity": "nit",
+  "evidence": "见 证据-影响-004.md：design.md:43-47（D6 只写 evidence 与 docs/failed-approaches.md）、tasks.md:3 与 26、调研-cef加速离屏.md:68 的体积读数、proposal.md:33 失败分支仍用 CEF 的 CPU 位图（说明 out/cef 可能要保留，但没有保留策略）；.gitignore 的 /out/ 让残留不出现在 git status 里，`git clean -xdf` 会静默删掉。",
+  "suggestion": "在 tasks 7.1 加一条明写处置：失败时 out/cef/ 保留，并记录版本 158.0.6 与重新下载/校验命令；Test/CefOsrSpike/ 的目标与源码二选一（保留作二次 spike 参考并标注不进默认构建，或整目录删除）并写判据；成功时说明运行时随产品打包归产品化 change。缓存目录若落在 out/cef 下，写清路径与删除命令。"
+}

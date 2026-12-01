@@ -1,0 +1,99 @@
+# cef-osr-spike 规格增量
+
+> 通用约定：① 测试页 = design D1a 定义的动态页（底色 #0000FF、四角写死色块 左上#FF0000/右上#00FF00/左下#FFFF00/右下#FF00FF、rAF 动画色带 + 页内帧计数器）；采样点 = 中心 + 四角块中心共 5 点（写死）。② 帧率锚 = 探针显式设置的 `windowless_frame_rate`（默认 60，出处：本机显示器实测刷新率 + Vuplex 默认目标 60fps；帧间隔预算 = 1000ms ÷ 该值）。③ 所有 p95 判据的最小样本数 = 120 帧（60fps × 2 秒，由帧率锚算出；样本不足判红）。④ 「自检门控」= 探针实现的命令行开关，tasks 1.1 逐一点名。
+
+## ADDED Requirements
+
+### Requirement: CEF 宿主必须经加速离屏拿到实时帧并实测帧形态
+
+探针 MUST 以 windowless + `shared_texture_enabled=1` 建 CEF 浏览器（Alloy 风格），MUST 显式设置 `windowless_frame_rate`（不设则 CEF 默认 30，见 design D5 的源码依据），MUST 在 `OnAcceleratedPaint` 回调内实测并记录：`info.format`、`shared_texture_handle` 值、`ID3D11Texture2D::GetDesc()` 的格式/尺寸/`MiscFlags`（`D3D11_RESOURCE_MISC_SHARED_NTHANDLE` 是否置位）、`QueryInterface(IDXGIKeyedMutex)` 结果。帧消费 MUST 遵守回调内契约：打开→拷贝→等完成全部在回调返回前做完，MUST NOT 缓存句柄跨帧使用。
+
+#### Scenario: 加速帧到达且形态被记录
+
+- **WHEN** 探针加载动态测试页并收到 ≥120 个加速回调
+- **THEN** 读数文件 MUST 含 format/句柄值/纹理描述/键控互斥体查询结果四项实测值与 `windowless_frame_rate` 设置值；缺一项判红；回调数 <120 判红（说明没出帧）
+
+#### Scenario: 帧新鲜度可判（句柄缓存红态的前提）
+
+- **WHEN** 探针逐帧读回自有纹理的 5 个采样点与动画色带位置
+- **THEN** 每帧读回内容 MUST 与页内帧计数器指示的当前帧一致；**红态：门控 `cache-handle` 把第一帧句柄/内容缓存复用时，探针 MUST 检出「读回帧计数器停滞」并显式报错——静态缓存帧无法伪造帧计数器，缓存必被抓获**
+
+#### Scenario: CPU 回退可识别
+
+- **WHEN** 以 `shared_texture_enabled=0`（门控 `no-shared-texture`）运行对照组
+- **THEN** MUST 只收到 `OnPaint`（CPU 位图）且探针如实记录走的是哪条路；MUST NOT 把 CPU 位图当加速帧计入
+
+### Requirement: D3D12 后端必须能直开 CEF 共享句柄并每帧拷贝
+
+MUST 用 `ID3D12Device::OpenSharedHandle` 直开 CEF 句柄，MUST 在拷前逐项校验（尺寸/格式/单 mip/单 array/无 simultaneous-access），MUST 用 `COMMON↔COPY_SOURCE` 屏障 + `CopyResource` 拷到自有纹理，同步用 fence CPU 等完成。D3D11On12 只作直开失败时的备选路径，MUST NOT 作为前提。
+
+#### Scenario: D3D12 每帧拷贝跑通
+
+- **WHEN** 动态测试页连续运行至 ≥120 个回调
+- **THEN** 每个回调帧的自有纹理 5 采样点 MUST 与页面当前帧一致（含动画色带位置），一致率 = 100%（分母 = 实际回调数，≥120）；任何一帧打开/拷贝失败 MUST 显式报错点名帧号与 HRESULT 原文，MUST NOT 黑图静默
+
+#### Scenario: 校验拦截异形纹理
+
+- **WHEN** 门控 `multi-mip-texture` 喂一个多 mip 的异形共享纹理
+- **THEN** 探针 MUST 在校验处拒绝并点名哪一项不符；MUST NOT 直接拷贝
+
+### Requirement: Vulkan 后端必须能导入 CEF 共享句柄并每帧拷贝
+
+MUST 用 `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT` 导入：`vkGetMemoryWin32HandlePropertiesKHR` 取内存类型位并与镜像需求取交集、dedicated 分配 + `ImportMemoryWin32HandleInfoKHR`；镜像参数 MUST 为 `B8G8R8A8_UNORM`/`R8G8B8A8_UNORM` + `OPTIMAL` + 仅 `TRANSFER_SRC` + `EXCLUSIVE` + 单 mip 单层；源布局 MUST 用 `GENERAL` 配 `VK_QUEUE_FAMILY_EXTERNAL` 所有权取得/释放；每帧重开导入、MUST NOT 按句柄缓存。
+
+#### Scenario: Vulkan 每帧导入拷贝跑通
+
+- **WHEN** 动态测试页连续运行至 ≥120 个回调
+- **THEN** 每个回调帧的自有镜像 5 采样点 MUST 与页面当前帧一致，一致率 = 100%；`memory_type_bits` 交集 MUST 非 0（为 0 时 MUST 显式报「内存类型位交集为空」并列出两侧位掩码——该故障形态见 godot-cef #162 排查记录）；导入失败 MUST 报原始返回码，MUST NOT 黑图静默
+
+#### Scenario: 每帧重开与池化导入对照
+
+- **WHEN** 两种导入策略（定义见 design D4）各运行至 ≥120 个回调
+- **THEN** 两份帧率/耗时实测值 MUST 都落读数文件（对照结论供产品化选型，不设优劣判据）
+
+### Requirement: 适配器一致性必须钉死且错配可判
+
+探针 MUST 导出 `NvOptimusEnablement=1` 与 `AmdPowerXpressRequestHighPerformance=1`，MUST 给 CEF 子进程传 `--gpu-vendor-id`/`--gpu-device-id`（D3D12 侧取自设备 LUID 的 DXGI 比对；Vulkan 侧取 `vkGetPhysicalDeviceProperties2` 的 vendor/device id）；CEF 报告的 GPU 与引擎设备适配器不同 MUST 显式报错。
+
+#### Scenario: 同适配器确认
+
+- **WHEN** 探针启动完成
+- **THEN** 读数 MUST 含 CEF GPU 进程的 vendor/device id 与引擎设备的 vendor/device id，两者相等；不等则 MUST 显式报错（含两侧 ID），MUST NOT 继续出黑图（依据：godot-cef #117 的真因是 Optimus 抢适配器）
+
+#### Scenario: 错配可判红
+
+- **WHEN** 门控 `wrong-gpu-id` 故意传错误的 device id
+- **THEN** 探针 MUST 在启动期检出两侧 ID 不等并显式报错；MUST NOT 静默继续
+
+### Requirement: 性能判据锚定配置帧率的间隔预算
+
+探针 MUST 先实测显示器刷新率落盘，再以 `windowless_frame_rate`（默认 60）的间隔预算为锚：动态测试页连续运行至 ≥120 个回调，加速回调间隔 p95 ≤ 2×预算；回调内「打开+拷贝+等待」p95 ≤ 1×预算。CPU 位图路同条件测帧率与单次拷贝耗时，只记录不判。
+
+#### Scenario: 跟得上帧流
+
+- **WHEN** 动态测试页连续运行至 ≥120 个回调
+- **THEN** 回调间隔 p95 与回调内耗时 p95 两个读数 MUST 落盘且满足上述界限；超界判红并附实测分布；样本 <120 判红（依据推导：回调内契约下超过 1 个预算必然跟不上帧流；`windowless_frame_rate` 不设会被 CEF 默认 30 锁节奏，见 design D5）
+
+#### Scenario: CPU 对照只记录
+
+- **WHEN** CPU 位图路同条件运行至 ≥120 帧
+- **THEN** 帧率与单次拷贝耗时 MUST 落盘（不设判据；「CPU 路是否实时」交 7.1 用户裁定，本 spike 不下结论）
+
+### Requirement: 生命周期、前端回归与打包必须实测留证
+
+浏览器实例创建/销毁循环、杀渲染进程、页面崩溃三组操作（次数为探针命令行参数，默认 20/3/1，工程取值非性能判据）后 MUST 无进程残留（进程数回基线，基线取点 = CEF 初始化完成后首轮创建前；渲染进程按命令行 `--type=renderer` 识别）且探针主进程 `GetProcessHandleCount` 无净增长。前端回归 MUST 用探针现渲现落盘的 WebView2 基准（不依赖 `TestImGuiAssetBrowser`）：D1a 测试页静态帧 + assets.html 静态副本（内嵌假数据、不依赖活服务）各比对一次；比对当天 MUST 记录 WebView2 运行时版本。`libcef.dll`+Resources/locales/.pak MUST 落位到 `out/cef-spike/`（与产品 bin 隔离）、LICENSE.txt MUST 随包、首启缓存目录落点 MUST 记录；落位后现有 run-all MUST 仍全绿。
+
+#### Scenario: 生命周期无残留
+
+- **WHEN** 执行完三组破坏性操作
+- **THEN** 进程列表与主进程句柄计数前后对比 MUST 无净增长；有残留 MUST 列出进程名/PID 判红
+
+#### Scenario: 前端纯色采样点全等
+
+- **WHEN** CEF 与 WebView2 各渲同一比对页一帧
+- **THEN** 5 个写死采样点（纯色区）逐点 MUST 精确相等；不等判红并附双图。文本/抗锯齿区差异像素比例 MUST 落盘；比例 >0 时结论文件 MUST 写明比例与裁定理由，MUST NOT 静默略过
+
+#### Scenario: 落位隔离不污染产品
+
+- **WHEN** CEF 运行时落位完成
+- **THEN** `out/cef-spike/` MUST 含 libcef.dll/Resources/locales/LICENSE.txt（逐条 Test-Path）；产品 bin 目录 MUST NOT 出现 `vulkan-1.dll`/`d3dcompiler_47.dll` 新增；现有 run-all MUST 仍全绿

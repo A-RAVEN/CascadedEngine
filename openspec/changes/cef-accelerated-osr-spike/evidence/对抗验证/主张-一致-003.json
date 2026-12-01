@@ -1,0 +1,7 @@
+{
+  "id": "主张-一致-003",
+  "claim": "前端回归的「与 WebView2 快照逐像素比对差异=0」没有可执行的基线：design 点名「现有 TestImGuiAssetBrowser 的捕获产物」，但该用例只把 CapturePreviewAsync 的 PNG 解码后上传，读数只有 asset_png_size/asset_png_center（资产浏览器不配 sample，PngSample 为 -），不落盘整图；C++ 侧保存的是 ImGui 帧的捕获目标，不是网页原始快照；index.html 根本不在该用例里。design 还把调研的「前端源码零改动」引申为「像素零差异」，而同一份调研明确说色彩管线要重新校准一次。按现有工件，6.2 无法按字面执行，且零差异会把 Chromium 版本、色彩、抗锯齿的正常差异误判为前端回归失败。",
+  "severity": "blocking",
+  "evidence": "design.md:40「与 WebView2 快照（现有 `TestImGuiAssetBrowser` 的捕获产物）做逐像素比对，差异像素比例 = 0 判过 ... 预期零差异——依据：调研第 7 节「前端零改动」」；spec.md:77 与 tasks.md:22 同样要求零差异；实际代码：`Scripting/Managed/Editor/WebViewPanelHost.cs:490-505` 只做「解码 PNG → 记诊断像素 → 上传纹理」，PngSize/PngCenter 是字符串读数；同文件 :963-966 只写 _png_size/_png_center/_sample；`Scripting/Managed/AssetBrowserProbe.cs:1053-1054` 是两条无宿主回退键；正常路径 asset_png_center 只是一个中心像素字符串、asset_png_sample 保持为短横线；`Test/GPUBackendTester/Main.cpp:17776-17794` 只断言 asset_png_size，captureFramePixels（:17253）抓的是 ImGui 帧；`AssetBrowserProbe.cs:1,5` 与 `Main.cpp:17610` 证明该用例只加载 assets.html，不涉及 index.html。调研 `evidence/调研-cef加速离屏.md:77` 写明「--force-color-profile=srgb ... 色彩管线需重新校准一次」；同文件 :97 只说逐像素比对确认零改动，没有承诺像素零差异。",
+  "suggestion": "先定义可产出的基线：用现有 `CASCADED_EDITOR_SELFTEST=capture-dock=<png>`（webview 壳的 dock）或另加一个只读抓图钩子保存 assets.html 的原始 WebView2 PNG；index.html 另找/另加同等抓图路径；把视口尺寸、DPI、RasterizationScale、color profile 写死并记录。判据改成「同尺寸/同 DPI/同色彩配置下的差异像素比例 ≤ 一个明确阈值（或稳定区域逐像素 + 人工看图）」，并把调研的色彩管线校准写成前置步骤；不要用 TestImGuiAssetBrowser 的 asset_png_* 读数充当整图基线。"
+}

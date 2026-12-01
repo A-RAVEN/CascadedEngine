@@ -1,0 +1,7 @@
+{
+  "id": "主张-影响-001",
+  "claim": "「独立 CMake 目标、不进 build.py 默认构建」在本仓库没有落地路径，也没有验收：根 CMakeLists 只显式登记子目录、没有目录级 glob；build.py 不带目标就是 `cmake --build <构建目录>`（全部目标）；仓库自有目标没有 option() 开关，也没有自用 EXCLUDE_FROM_ALL 的先例。新增 Test/CefOsrSpike/ 不登记就根本编不出来，登记的唯一入口是改根 CMakeLists.txt（或改 build.py），两个既有文件 task 都没点名，更没有「默认构建不含探针」的验收。",
+  "severity": "blocking",
+  "evidence": "见 证据-影响-001.md：CMakeLists.txt:24 与 92-95、build.py:987-994 与 1694、Test/ 下没有 CMakeLists.txt、仓库自有目标无 option()/EXCLUDE_FROM_ALL 先例、tasks.md 只有第 3 行一句断言且没有任何任务改这两个文件；另 proposal.md:37 还留着 design.md:9 已否决的「%TEMP% 独立目录」说法，探针落位有三说。",
+  "suggestion": "二选一并写进 tasks 与 proposal 的「影响」节：① 独立工程（自带 project()，构建目录 out/build/cef-spike），build.py 增一个默认关闭的 --cef-spike 开关，只在该开关下构建；② 留在主工程但用 option(CEF_OSR_SPIKE OFF) 包住 add_subdirectory，并给目标 EXCLUDE_FROM_ALL。无论哪条，都加一条能失败的验收：删掉 out/cef 后跑 `python build.py` 必须成功，`out/build/<预设>/bin` 不出现探针 exe，`build.ninja` 默认目标里没有 CefOsrSpike 的编译边。"
+}

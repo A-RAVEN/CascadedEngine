@@ -1,0 +1,7 @@
+{
+  "id": "主张-一致-004",
+  "claim": "proposal 的立项理由写「真机验证 CEF 实时帧能进我们的 D3D12 与 Vulkan 后端」，但 design D1/D3/D4 与 tasks 3.1/4.1 是一个不接项目后端、自建 D3D12/Vulkan 设备的独立探针：直接链 libcef_dll_wrapper + D3D12/Vulkan SDK，自建 copy 队列/fence、自建 vkCreateDevice，工件里没有任何一处使用 D3D12RenderBackend/VulkanRenderBackendNew 或 graphics_backend 接口。项目既有事实是后端设备创建没有启用 VK_KHR_external_memory_win32（`docs/testing.md:44` 的 TestWebRenderSpike 因此自建同一物理设备的 VkDevice），所以本 spike 的「通过」最多证明裸 API 通路，不能证明产品后端可消费；两者之间的设备、队列、资源状态集成风险没有进入判据。",
+  "severity": "misleading",
+  "evidence": "proposal.md:7「真机验证「CEF 实时帧能进我们的 D3D12 与 Vulkan 后端」」；design.md:7-9「独立 C++ 控制台程序 ... 直接链 `libcef_dll_wrapper` + D3D12/Vulkan SDK」；design.md:21-23「自建 copy 队列 + fence」；design.md:31-32「我们自己的 vkCreateDevice 直接 enable VK_KHR_external_memory_win32 + 建专用传输队列」；tasks.md:12/15 只出现 ID3D12Device/OpenSharedHandle 与 Vulkan 导入参数，未出现项目后端模块；在四份工件里 grep `D3D12RenderBackend|VulkanRenderBackendNew|GPUBackend` 只命中 design.md:8 的 GPUBackendTester（测试器名），没有一个链接后端的条目；`docs/testing.md:44` 写明「助手自建同一物理设备的 VkDevice —— 后端设备创建未启用该扩展，而本 change 不改后端公共代码」；proposal.md:24「不改产品代码路径」使本 spike 无法改后端设备创建。",
+  "suggestion": "两条路选一条并写进工件：①把 proposal 的通过判据改成「裸 D3D12/Vulkan API 能持续消费 CEF 帧」，另在产品化 change 里明确列出「后端设备 enable 扩展 + 专用队列 + 资源状态跟踪」为待做项与风险；②若坚持验证「进我们的后端」，加一条任务让探针使用项目后端的设备/队列（需要后端暴露设备句柄或新 API，已超出「不改产品代码」的范围，应在 proposal 里改范围并说明）。无论哪条，都在 design D6 与结论模板里写清本 spike 不覆盖后端集成。"
+}

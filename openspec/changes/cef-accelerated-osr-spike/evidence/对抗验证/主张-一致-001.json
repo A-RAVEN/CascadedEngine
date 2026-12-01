@@ -1,0 +1,7 @@
+{
+  "id": "主张-一致-001",
+  "claim": "「部分通过」的 CPU 位图退路在 proposal、design、spec、tasks 四处不一致：proposal 说只有 D3D12 通时 Vulkan 退回 CPU 位图且「同样实时」，同一份 proposal 的失败退路却说 CPU 位图要「降帧」；design 只列三选一，不定义部分通过，且明说 CPU 位图路「只记录不设判据」；spec 完全没有部分通过/失败结论的要求；tasks 7.1 只写「部分通过（只 D3D12）」。按现有工件，spike 无法用任何判据证明 CPU 位图路「同样实时」，而这个前提又是部分通过分支的产品化依据。",
+  "severity": "blocking",
+  "evidence": "proposal.md:32「部分通过：只有 D3D12 通 → 产品化先做 D3D12 后端，Vulkan 面板暂时退回 CPU 位图路（同样实时，只是 CPU 拷贝）」；proposal.md:33「失败：两条路都不通或主线程开销吃不下 → 退回 CEF CPU 位图 + 降帧策略」；design.md:39「CPU 位图对照：同页面同操作测 CPU 路帧率，只记录不设判据（用途是产品化时决定回退策略是否可用）」；design.md:46 只写「结论三选一（通过/部分通过/失败）」；spec.md:63 与 70-73 只要求 CPU 路「只记录不判」；tasks.md:18「CPU 位图路同条件帧率/拷贝耗时落盘（只记录不判）」；tasks.md:26「通过 / 部分通过（只 D3D12）/ 失败」。另 proposal.md:5 的用户裁定是「要么画面做到实时，要么别做」，与「降帧」退路冲突。",
+  "suggestion": "二选一并四处对齐：①若部分通过允许 CPU 位图，给 CPU 路与加速路相同的 10 秒滚动实测判据（例如帧间隔 p95 ≤ 2×vsync，写进 spec 与 tasks 5.1），并在 design D6 定义部分通过=「D3D12 加速 + Vulkan CPU 位图且达标」；②若 CPU 路不能证明实时，则明确它不满足用户裁定，部分通过不成立，失败分支也不写「降帧」而写「不做」。同时删掉 proposal 的「同样实时」或给出可失败判据，design/spec/tasks 同步。"
+}

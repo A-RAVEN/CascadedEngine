@@ -1,0 +1,7 @@
+{
+  "id": "主张-影响-002",
+  "claim": "探针与 CEF 运行时的落位没写死，按仓库默认会落进所有产品可执行文件共用的 out/build/<预设>/bin；CEF 官方分发包自带 vulkan-1.dll 与 d3dcompiler_47.dll，而现有 VulkanRenderBackend.dll 导入 vulkan-1.dll、D3D12RenderBackend.dll 导入 D3DCOMPILER_47.dll，Windows 又先搜可执行文件所在目录——等于给现有测试器与编辑器换掉 Vulkan 加载器和着色器编译器，spike 自己的 Vulkan 结论也会在 CEF 的加载器下测出、不能代表产品配置。任务 6.3 只写「libcef.dll+Resources/locales/.pak 落位验证」，没写落到哪个目录，也没写「落位后现有测试仍绿」。",
+  "severity": "blocking",
+  "evidence": "见 证据-影响-002.md：CMakeLists.txt:24 设了全局 CMAKE_RUNTIME_OUTPUT_DIRECTORY；CEF tools/make_distrib.py 的 Windows 二进制清单含 chrome_elf.dll、d3dcompiler_47.dll、libcef.dll、vk_swiftshader.dll、vulkan-1.dll；现有产物二进制字符串实测 D3D12RenderBackend.dll 含 D3DCOMPILER_47.dll、VulkanRenderBackend.dll 含 vulkan-1.dll；Vulkan-Hpp 的动态加载器以裸文件名 vulkan-1.dll 调 LoadLibraryA 加载；tasks.md:23 无落位目录、无回归判据。",
+  "suggestion": "钉死落位：探针 exe 与整套 CEF 运行时统一放 out/cef/probe/（对该目标设 RUNTIME_OUTPUT_DIRECTORY），或把探针 exe 直接输出到 out/cef/Release/；明确禁止向 out/build/<预设>/bin 复制 CEF 的 DLL 与资源。加三条验收：① 落位后 bin 里没有 libcef.dll、vulkan-1.dll、d3dcompiler_47.dll、Resources；② 落位前后各跑一遍现有最小集合（D3D12 一条、Vulkan 一条、CoreTests 一条）均全绿，并用进程内模块枚举断言实际加载的是 System32 的 vulkan-1.dll；③ 探针从干净目录启动，只依赖 out/cef 下的文件。"
+}

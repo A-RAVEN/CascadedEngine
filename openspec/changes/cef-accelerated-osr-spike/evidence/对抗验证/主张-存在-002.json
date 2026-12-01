@@ -1,0 +1,7 @@
+{
+  "id": "存在-002",
+  "claim": "实测记录的落盘路径在 design 与 tasks 里是两套命名，tasks 7.1 自己又给了两个名字：design D6 要求 `evidence/spike-<项>.txt` 与 `evidence/spike-结论.md`；tasks 1.1-6.3 要求 `evidence/1.1-*.txt` 到 `evidence/6.3-*.txt`；tasks 7.1 同时写 `evidence/spike-结论.md` 和 `evidence/7.1-结论.md`。按工件验收时无法判定哪个文件是必须存在的产物；若只写一个，另一个引用就是悬空路径。",
+  "severity": "nit",
+  "evidence": "design.md:45「每个验证项产一份实测记录……进 `evidence/spike-<项>.txt`」；design.md:46「结论三选一……写进 `evidence/spike-结论.md`」；tasks.md:6/9/12/15/18/21/22/23 分别写 `evidence/1.1-*.txt` … `evidence/6.3-*.txt`；tasks.md:26 先写 `evidence/spike-结论.md`，句末又写 `（evidence/7.1-结论.md）`。完整命令与输出见 证据-存在-002.md。",
+  "suggestion": "统一成 tasks 的编号命名：design D6 改成 `evidence/<任务号>-*.txt`、结论 `evidence/7.1-结论.md`；tasks 7.1 删掉 `spike-结论.md` 或明确写「同时/仅写 7.1-结论.md」。最好在 tasks 头部加一张证据文件清单（任务号 → 文件名），验收时逐条 Test-Path。"
+}
