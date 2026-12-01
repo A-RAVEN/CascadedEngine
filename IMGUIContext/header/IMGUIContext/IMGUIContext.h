@@ -189,6 +189,11 @@ namespace imgui_display
 		int m_DockingFrameCalls = 0;
 		bool m_NoFrameCallbackLogged = false;
 		int m_ZeroSizeSceneViewSkips = 0;
+		// 4.1 拖回兜底：ImGui 正在拖动一个**浮在平台视口里的**窗口（拖出态），以及被拖的是不是
+		// 资产浏览器窗。松手时若它仍浮着且鼠标落在主窗内，就重建默认 docking 布局把它重新停靠
+		// （当前帧循环下 ImGui 的跨视口停靠没有触发；原生停靠成功时窗口已回主视口，不会重复重建）。
+		bool m_FloatingWindowDragActive = false;
+		bool m_FloatingDragWasAsset = false;
 		// 最近一帧 dockspace 节点矩形（屏幕坐标）与节点是否存在（3.1 结构化读数）。
 		cacore::Rect<float> m_DockNodeRect{};
 		bool m_HasDockNode = false;

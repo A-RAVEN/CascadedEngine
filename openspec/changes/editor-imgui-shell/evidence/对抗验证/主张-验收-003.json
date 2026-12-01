@@ -1,0 +1,10 @@
+{
+  "id": "主张-验收-003",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "「连续交互不未响应（消息泵每帧调用，读数可核）」没有可核读数，而且按现有测试写法必然为真：C++ 用例的 pumpFrames 自己每轮调 Tick + UpdateSystem（Main.cpp 的 runFrame 第一行就是 UpdateSystem），『帧号递增/泵每帧调用』是测试循环自己的属性，不是被测壳的属性；全仓 0 处 IsHungAppWindow，读数行也没有任何消息泵计数键，Windows 的 5 秒未响应判据从未被测。一个每帧卡 6 秒再返回的壳同样能通过「N 帧后帧号递增」；且 N 没写数字，按既有 5ms/帧的循环跑，连 5 秒的未响应阈值都到不了。",
+  "artifact指针": "specs/editor-imgui-shell/spec.md 第 33 行（「连续交互期间窗口 MUST NOT「未响应」（消息泵持续被调用）」）、第 43 行（「帧循环持续推进（帧号递增）且消息泵每帧被调用（读数可核），窗口不进入未响应」）；tasks.md 第 12 行（3.1「连续模拟输入 N 帧帧循环推进且消息泵每帧调用（不未响应）」）；design.md 第 36 行（D4「断言帧循环推进且消息泵被调用」）、第 42 行（D7⑥）",
+  "证据指针": "evidence/对抗验证/证据-验收-003.md；Test/GPUBackendTester/Main.cpp:7043-7050（pumpFrames 自己 Tick + UpdateSystem）、:15854-15857（runFrame 第一行 UpdateSystem）、:18759-18791（既有 keep-window 判据只数 Tick 调用次数 == 循环次数）；全仓 grep IsHungAppWindow 为 0 命中；Scripting/Managed/Editor/EditorService.cs:2368-2413 的读数行无消息泵计数键",
+  "建议": "把「未响应」落到可失败的读数：① 产品侧每帧记录 Tick 墙钟（如 `shell_frame_ms`）与 `UpdateSystem` 调用次数（`shell_pump_calls`），断言连续 N 帧内 `shell_pump_calls == 帧数` 且最大帧耗时 < 1 秒；② 或在连续拖拽 6 秒后由 C++ 调用 `IsHungAppWindow(hwnd)`，必须为 0（Windows 默认 5 秒无消息泵即置位，6 秒 > 5 秒是系统给定的判据，不是自造阈值）；③ 把 N 写成具体数字并给出与 5 秒阈值的关系。只写「帧号递增」不足以判，因为帧号由测试循环自己推进。",
+  "status": "未修复（只读攻击；未改工件与代码）"
+}

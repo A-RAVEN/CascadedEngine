@@ -63,6 +63,12 @@ namespace Scripting.Managed
         /// <summary>WebView2 用户数据目录（本 change 写死；与 spike / 编辑器默认目录隔离）。</summary>
         internal const string DataFolderName = "cascaded-imgui-asset-browser";
 
+        /// <summary>
+        /// 嵌入模式（editor-imgui-shell 2.1）的 UDF：被生产 ImGui 壳（`ImGuiEditorShell`）驱动时用独立目录，
+        /// 避免与独立探针共用同一个数据目录（同一进程两者同开时 WebView2 会抢锁）。
+        /// </summary>
+        internal const string EmbeddedDataFolderName = "cascaded-editor-imgui-shell";
+
         /// <summary>编辑器服务默认端口（门控 `CASCADED_EDITOR_PORT` 优先；测试用 184xx）。</summary>
         internal const int DefaultEditorPort = 18390;
 
@@ -79,6 +85,9 @@ namespace Scripting.Managed
         ///   4 summary 文本                                5 树是否显示（1/0）
         ///   6 顶层目录 summary 矩形（`名字=l,t,w,h`）      7 刷新按钮矩形（l,t,w,h）
         ///   8 连接状态文本                                9 页面视口（`宽x高`）
+        ///   10 `#asset-tree` 容器的可视矩形（l,t,w,h；树隐藏/不在页时为 `0,0,0,0`）
+        ///      —— editor-imgui-shell 3.1 用它判「某个目录行是否真的在可点视区内」并按方向滚动，
+        ///      第 10 段是**追加**的（既有 0-9 段语义与顺序不变；ApplyHandshake 兼容 10/11 段）。
         /// 页面没有资产树元素（白底负控页 / 错误页）时返回 "none"。
         /// </summary>
         internal const string AssetTreeScript =
@@ -115,7 +124,7 @@ namespace Scripting.Managed
             "var status=document.getElementById('connection-status');" +
             "return [files.length,visible,top.join('|'),open.join('|'),summary.textContent," +
             "tree.hidden?0:1,dirRects.join('|'),rect(refresh)," +
-            "(status?status.textContent:''),window.innerWidth+'x'+window.innerHeight].join(';');" +
+            "(status?status.textContent:''),window.innerWidth+'x'+window.innerHeight,rect(tree)].join(';');" +
             "})()";
 
         /// <summary>
@@ -150,8 +159,41 @@ namespace Scripting.Managed
         private static int s_forwardUp;
         private static int s_forwardWheel;
         private static int s_forwardSkip;
-        private static int s_injectFrame;
+        // 注入事件计数（所有转发过的鼠标事件）与**最近一次触发补捕的输入帧号**（editor-imgui-shell 3.1）。
+        private static int s_forwardInject;
+        private static int s_inputFrame;
         private static IntPtr s_parentHwnd;
+
+        // ---- 嵌入模式（editor-imgui-shell 2.1 / 3.1）----
+        // 由生产 ImGui 壳（`ImGuiEditorShell`）在启动时调用 `BeginEmbedded` 打开：同一个资产面板机制
+        // （通用宿主 + assets.html + 资产树 oracle + CDP 输入转发），只是显示交给壳的 OnFrame、读数写进
+        // 壳给的读数文件。独立探针模式（`CASCADED_IMGUI_ASSET_BROWSER` 门控）行为逐字不变。
+        private static bool s_embedded;
+        private static string s_embeddedReadingsPath = string.Empty;
+
+        // ---- 真实滚轮（editor-imgui-shell 交互验收）----
+        // 窗口系统每类回调只保留一个；IMGUIContext 在 Initialize 时注册自己的 GLFW→ImGui 滚轮转发，本探针
+        // 在初始化时再注册自己的（C# 绑定会 supersede 前一个）。ImGui 壳不用 io.MouseWheel，滚轮由本探针
+        // 接管：悬停在资产面板内容区时经 CDP 转发给网页（与点击同一条转发路径），非悬停的滚轮直接丢弃。
+        // 停靠态事件窗口=主窗；拖出态事件窗口=ImGui 平台视口窗 —— 本引擎的平台视口窗由
+        // `ImGui_Impl_CreateWindow` 经 `IWindowSystem::NewWindow` 创建（不是 ImGui 官方 GLFW 后端自己建），
+        // 所以这个全局滚动回调对浮窗同样生效。命中判定与页面坐标用**主视口相对坐标**：SceneView 返回的
+        // 内容区矩形是「相对主视口」的（C++ 侧减的是 `GetMainViewport()->Pos`），而事件窗口的局部鼠标是
+        // 「相对该窗口客户区」的，两者差一个「事件窗口客户区原点 − 主窗客户区原点」的屏幕偏移，回调里
+        // 用两个窗口的 `GetWindowPos` 补上这个偏移（停靠态两者相同、偏移为 0）。
+        private static IWindowSystem s_windowSystem;
+        private static float s_wheelMainX;
+        private static float s_wheelMainY;
+        private static float s_pendingWheel;
+        private static bool s_scrollInstalled;
+        // 诊断：真实滚动回调收到的事件数（含浮窗）与最后一次换算后的主视口相对坐标。
+        private static int s_wheelEvents;
+        private static string s_wheelLast = "-";
+        // GLFW 的滚动偏移一格 = WHEEL_DELTA = 120（Win32 平台常量）；CDP mouseWheel 的 deltaY 以像素计，
+        // 按「一格 120 像素」转发（数值直接取 WHEEL_DELTA，不另造常量）。
+        private const int WheelPixelsPerNotch = 120;
+        // 窗内内容就是 1:1 纹理/占位文本，不需要 ImGui 自己的滚动条（`ImGuiWindowFlags_NoScrollbar = 1 << 3`）。
+        private const int NoScrollbarFlags = 1 << 3;
 
         // 资产树 oracle 结果（ExecuteScript 解析写进这些字段；读数键 `asset_tree_*`）。
         private static string s_treeFileCount = "-";
@@ -162,6 +204,8 @@ namespace Scripting.Managed
         private static string s_treePresent = "0";
         private static string s_treeDirRects = "-";
         private static string s_treeRefreshRect = "-";
+        /// <summary>`#asset-tree` 容器的可视矩形（l,t,w,h；第 11 段；树不可见时 `0,0,0,0`）。</summary>
+        private static string s_treeRect = "-";
         private static string s_connectionStatus = "-";
 
         /// <summary>红态 nav-503 的自检服务（只在探针进程内起，只回 503，用后关）。</summary>
@@ -195,11 +239,14 @@ namespace Scripting.Managed
             }
         }
 
-        /// <summary>宿主每帧调用一次；读数文件没设时立即返回（生产零行为）。</summary>
+        /// <summary>
+        /// 宿主每帧调用一次。独立探针模式：读数门控没设时立即返回（生产零行为）。
+        /// 嵌入模式（editor-imgui-shell 2.1）：不读探针门控，由壳的启动流程打开后每帧推进资产面板。
+        /// </summary>
         internal static void Tick(EngineApiMirror* api)
         {
-            string path = Environment.GetEnvironmentVariable(ReadingsVariable);
-            if (string.IsNullOrEmpty(path) || api == null)
+            string path = ReadingsPath();
+            if (api == null || (!s_embedded && string.IsNullOrEmpty(path)))
             {
                 return;
             }
@@ -220,7 +267,9 @@ namespace Scripting.Managed
             {
                 return;
             }
-            if (!s_shutdown && Environment.GetEnvironmentVariable(ShutdownVariable) == "1")
+            // 关停开关只属于独立探针（`CASCADED_IMGUI_ASSET_BROWSER_SHUTDOWN`）；嵌入模式的关停由
+            // 壳的 `ImGuiEditorShell.Shutdown`（编辑器服务关停）驱动，不读探针门控。
+            if (!s_embedded && !s_shutdown && Environment.GetEnvironmentVariable(ShutdownVariable) == "1")
             {
                 try
                 {
@@ -245,10 +294,14 @@ namespace Scripting.Managed
             {
                 return;
             }
-            s_mode = ReadMode();
+            s_mode = s_embedded ? "green" : ReadMode();
             try
             {
-                ApplyModeChange();
+                // 嵌入模式固定绿态：不重导航、不构造探针红态（红态由独立探针用例负责）。
+                if (!s_embedded)
+                {
+                    ApplyModeChange();
+                }
                 if (s_host != null)
                 {
                     s_host.Pump(s_tick);
@@ -261,6 +314,25 @@ namespace Scripting.Managed
             {
                 s_error = "E_ASSETBROWSER_TICK_FAILED：探针每帧推进异常：" + ex.GetType().Name + ":" + ex.Message;
             }
+            // 嵌入模式没有自己的 IImGuiUI 回调（OnFrame 归生产壳），读数块必须在这里每帧落一次；
+            // 独立探针模式的读数块仍由它的 OnFrame 写（行为逐字不变）。
+            if (s_embedded && !s_shutdown)
+            {
+                WriteBlock();
+            }
+        }
+
+        /// <summary>壳每帧把 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 的当前值交进来（3.1 的可配节奏）。</summary>
+        internal static void SetCaptureInterval(int ticks)
+        {
+            if (ticks < 1)
+            {
+                return;
+            }
+            if (s_host != null)
+            {
+                s_host.CaptureIntervalTicks = ticks;
+            }
         }
 
         private static void Initialize(EngineApiMirror* api)
@@ -268,6 +340,11 @@ namespace Scripting.Managed
             BindInterface(api, EngineApiBindings.ImguiDisplay__ImGuiInterfaceId, "IImGui",
                 table => IImGuiBindings.Bind(table), out void* imguiInstance);
             s_imgui = new IImGui(new IImGuiLease { Self = imguiInstance });
+            if (s_embedded)
+            {
+                InitializeEmbeddedHost();
+                return;
+            }
             BindInterface(api, EngineApiBindings.ImguiDisplay__ImGuiUIInterfaceId, "IImGuiUI",
                 table => IImGuiUIBindings.Bind(table), out _);
             s_uiImplementation = new AssetBrowserUI();
@@ -277,6 +354,32 @@ namespace Scripting.Managed
             s_mode = ReadMode();
             s_lastMode = s_mode;
             s_dataFolder = Path.Combine(Path.GetTempPath(), DataFolderName);
+            if (!StartHost(UrlForMode(s_mode)))
+            {
+                return;
+            }
+            s_initialized = true;
+        }
+
+        /// <summary>
+        /// 嵌入模式（editor-imgui-shell 2.1）的初始化：**不**造自己的 IImGuiUI 反向实现（帧回调归生产壳），
+        /// 只建通用网页宿主加载 assets.html，显示交给壳的 OnFrame。失败一律写命名错误码，不静默。
+        /// </summary>
+        private static void InitializeEmbeddedHost()
+        {
+            s_mode = "green";
+            s_lastMode = "green";
+            s_dataFolder = Path.Combine(Path.GetTempPath(), EmbeddedDataFolderName);
+            if (!StartHost(UrlForMode("green")))
+            {
+                return;
+            }
+            s_initialized = true;
+        }
+
+        /// <summary>建 UDF 目录 + 挂主窗 HWND + 起通用网页宿主 + 首次导航（两种模式共用）。</summary>
+        private static bool StartHost(string url)
+        {
             try
             {
                 Directory.CreateDirectory(s_dataFolder);
@@ -287,7 +390,7 @@ namespace Scripting.Managed
                           ex.Message;
                 Host.LogFromEditor("[资产浏览器 探针] " + s_error);
                 s_initialized = true;
-                return;
+                return false;
             }
             Write("asset_udf_path=" + s_dataFolder);
             if (s_mode == "nav-503" && !StartSelftest503Server(out string selftestError))
@@ -296,7 +399,7 @@ namespace Scripting.Managed
                 s_error = selftestError;
                 Host.LogFromEditor("[资产浏览器 探针] " + s_error);
                 s_initialized = true;
-                return;
+                return false;
             }
             IWindow mainWindow = Host.ScriptMainWindow();
             if (mainWindow == null)
@@ -304,7 +407,7 @@ namespace Scripting.Managed
                 s_error = "E_ASSETBROWSER_PARENT_HWND：主窗表面对象取不到（" + ReadingsVariable + " 门控下要挂主窗 HWND）";
                 Host.LogFromEditor("[资产浏览器 探针] " + s_error);
                 s_initialized = true;
-                return;
+                return false;
             }
             try
             {
@@ -324,14 +427,16 @@ namespace Scripting.Managed
                 }
                 Host.LogFromEditor("[资产浏览器 探针] " + s_error);
                 s_initialized = true;
-                return;
+                return false;
             }
+            // 真实滚轮：注册窗口系统的滚动回调（悬停资产面板时经 CDP 转发，见 PumpInput）。
+            InstallScrollCallback(mainWindow);
             var config = new WebViewPanelConfig
             {
-                Url = UrlForMode(s_mode),
+                Url = url,
                 Width = PanelWidth,
                 Height = PanelHeight,
-                DataFolderName = DataFolderName,
+                DataFolderName = s_embedded ? EmbeddedDataFolderName : DataFolderName,
                 ReadingPrefix = "asset",
                 ErrorPrefix = "E_ASSETBROWSER",
                 HandshakeScript = AssetTreeScript,
@@ -343,14 +448,172 @@ namespace Scripting.Managed
                 s_error = startError;
                 s_host = null;
                 Host.LogFromEditor("[资产浏览器 探针] " + s_error);
+                s_initialized = true;
+                return false;
             }
-            else
-            {
-                s_host.Navigate(UrlForMode(s_mode));
-                Host.LogFromEditor("[资产浏览器 探针] 宿主已启动：主窗 HWND " + (long)s_parentHwnd + "、UDF " +
-                                   s_dataFolder + "、模式 " + s_mode + "、目标 " + UrlForMode(s_mode));
-            }
+            s_host.Navigate(url);
+            Host.LogFromEditor("[资产浏览器 探针] 宿主已启动（" + (s_embedded ? "嵌入模式" : "独立探针") +
+                               "）：主窗 HWND " + (long)s_parentHwnd + "、UDF " + s_dataFolder + "、模式 " + s_mode +
+                               "、目标 " + url);
             s_initialized = true;
+            return true;
+        }
+
+        // -----------------------------------------------------------------------------------------
+        // 真实滚轮：窗口系统滚动回调 → 累积 → 悬停资产面板内容区时经 CDP 转发
+        // -----------------------------------------------------------------------------------------
+        // 为什么不用 ImGui io.MouseWheel：IImGui 绑定面没有鼠标状态（只有 Begin/End/Button/Text/
+        // Checkbox/SceneView），而 `IWindowSystem.SetScrollCallback` 已经在 C# 绑定面里（10 类窗口回调
+        // 之一）。窗口系统每类回调只保留一个，IMGUIContext::Initialize 注册的 GLFW→ImGui 转发会被本探针
+        // supersede —— ImGui 壳不使用 io.MouseWheel，滚轮由探针接管。
+        // **拖出态（4.1）**：浮窗是 ImGui 平台视口，但它同样经 `IWindowSystem::NewWindow` 创建
+        //（`ImGui_Impl_CreateWindow`），所以这个全局滚动回调对它同样生效。回调不再只认主窗，而是记下
+        // **事件窗口**与它的局部鼠标位置；命中判定用这份局部坐标（与 SceneView 返回的内容区矩形同一
+        // 坐标系），停靠态与拖出态走同一条 CDP 转发链。非悬停滚轮丢弃、不补发。
+
+        /// <summary>注册滚动回调（只在探针初始化时一次；嵌入与独立模式共用，独立模式也得到真实滚轮）。</summary>
+        private static void InstallScrollCallback(IWindow mainWindow)
+        {
+            if (s_scrollInstalled || mainWindow == null)
+            {
+                return;
+            }
+            s_windowSystem = Host.ScriptMainWindowSystem();
+            if (s_windowSystem == null)
+            {
+                s_error = "E_ASSETBROWSER_SCROLL_CALLBACK：窗口系统表面取不到，真实滚轮不可用";
+                Host.LogFromEditor("[资产浏览器 探针] " + s_error);
+                return;
+            }
+            try
+            {
+                s_windowSystem.SetScrollCallback(OnRealScroll);
+                s_scrollInstalled = true;
+                Host.LogFromEditor("[资产浏览器 探针] 真实滚轮回调已注册：停靠态（主窗）与拖出态（平台视口窗）" +
+                                   "都收，悬停资产面板内容区时经 CDP mouseWheel 转发" +
+                                   "（一格 120 像素 = Win32 WHEEL_DELTA）");
+            }
+            catch (Exception ex)
+            {
+                s_error = "E_ASSETBROWSER_SCROLL_CALLBACK：注册滚轮回调失败：" + ex.GetType().Name + ":" +
+                          ex.Message;
+                Host.LogFromEditor("[资产浏览器 探针] " + s_error);
+            }
+        }
+
+        /// <summary>滚动回调（主线程，GLFW 事件泵里同步调）：累积纵向滚动量，并记下事件窗口与它的局部鼠标位置。</summary>
+        private static void OnRealScroll(IWindow window, float xoffset, float yoffset)
+        {
+            if (yoffset == 0.0f)
+            {
+                return;
+            }
+            try
+            {
+                if (window == null)
+                {
+                    return;
+                }
+                // 事件窗口可能是主窗（停靠态），也可能是拖出的平台视口窗（拖出态）。把事件窗口的局部
+                // 鼠标换算到**主视口相对坐标**（与 SceneView 返回的内容区矩形同一坐标系）：加上
+                // 「事件窗口客户区原点 − 主窗客户区原点」。停靠态两者相同、偏移为 0。
+                var eventPos = window.GetWindowPos();
+                int mainX = 0;
+                int mainY = 0;
+                IWindow mainWindow = Host.ScriptMainWindow();
+                if (mainWindow != null)
+                {
+                    var mainPos = mainWindow.GetWindowPos();
+                    mainX = mainPos.X;
+                    mainY = mainPos.Y;
+                }
+                s_pendingWheel += yoffset;
+                s_wheelMainX = window.GetMouseX() + (eventPos.X - mainX);
+                s_wheelMainY = window.GetMouseY() + (eventPos.Y - mainY);
+                ++s_wheelEvents;
+                s_wheelLast = ((int)s_wheelMainX) + "," + ((int)s_wheelMainY);
+            }
+            catch (Exception)
+            {
+                // 回调里只允许丢弃，不允许抛（跨托管/原生边界的异常会终止进程）。
+            }
+        }
+
+        /// <summary>注销滚动回调（关停时）：清空窗口系统的滚动回调并丢弃未消费的滚轮。</summary>
+        private static void UninstallScrollCallback()
+        {
+            if (!s_scrollInstalled || s_windowSystem == null)
+            {
+                s_pendingWheel = 0.0f;
+                return;
+            }
+            try
+            {
+                s_windowSystem.SetScrollCallback(null);
+            }
+            catch (Exception)
+            {
+                // 关停路径的异常不覆盖已记录的失败原因。
+            }
+            s_scrollInstalled = false;
+            s_pendingWheel = 0.0f;
+        }
+
+        /// <summary>
+        /// 嵌入模式入口（editor-imgui-shell 2.1）：生产 ImGui 壳启动时调用一次，读数写进壳指定的文件
+        /// （= `CASCADED_EDITOR_READINGS_FILE`），不读独立探针门控。之后每帧的推进仍由 `Host.Tick` 调
+        /// `Tick`（与独立探针同一节奏，不额外多泵一次）。
+        /// </summary>
+        internal static void BeginEmbedded(string readingsPath)
+        {
+            s_embedded = true;
+            s_embeddedReadingsPath = readingsPath ?? string.Empty;
+            Host.LogFromEditor("[ImGui 壳] 资产浏览器面板进入嵌入模式（读数 " +
+                               (s_embeddedReadingsPath.Length == 0 ? "（不落盘）" : s_embeddedReadingsPath) + "）");
+        }
+
+        /// <summary>嵌入模式 = 被生产 ImGui 壳驱动（独立探针门控不参与）。</summary>
+        internal static bool Embedded => s_embedded;
+
+        /// <summary>读数文件路径：嵌入模式取壳给的路径，独立探针模式取自己的门控。</summary>
+        private static string ReadingsPath()
+        {
+            return s_embedded
+                ? s_embeddedReadingsPath
+                : (Environment.GetEnvironmentVariable(ReadingsVariable) ?? string.Empty);
+        }
+
+        // ---- 嵌入模式给壳的读数/显示入口（editor-imgui-shell 2.1 / 3.1）----
+        internal static int CaptureOk => s_host == null ? 0 : s_host.CaptureOk;
+        internal static int CaptureFail => s_host == null ? 0 : s_host.CaptureFail;
+        internal static int CaptureSkip => s_host == null ? 0 : s_host.CaptureSkip;
+        internal static int LastCaptureFrame => s_host == null ? 0 : s_host.LastCaptureFrame;
+        internal static int LastCaptureStartFrame => s_host == null ? 0 : s_host.LastCaptureStartFrame;
+        internal static int InputCaptureStartFrame => s_host == null ? 0 : s_host.InputCaptureStartFrame;
+        internal static int InputFrame => s_inputFrame;
+        internal static int ForwardDown => s_forwardDown;
+        internal static int ForwardUp => s_forwardUp;
+        internal static bool Displayed => s_display != 0;
+        internal static bool AssetPanelShutdown => s_shutdown;
+        internal static string ShutdownCleanup => s_shutdownCleanup;
+        internal static string AssetPanelError => s_error.Length != 0
+            ? s_error
+            : (s_host != null && s_host.Error.Length != 0 ? s_host.Error : string.Empty);
+        internal static SceneViewRect AssetRect => s_lastRect;
+        internal static bool HasAssetRect => s_hasLastRect;
+
+        /// <summary>
+        /// 壳的 OnFrame 调本方法把资产浏览器画进 `SceneView("资产浏览器", 1, tex)`（与独立探针的 Draw 同一段）。
+        /// 未成功初始化 / 已关停时返回 false（壳据此写 `shell_window_asset=0`，不静默）。
+        /// </summary>
+        internal static bool DrawEmbedded()
+        {
+            if (!s_embedded || s_imgui == null || s_shutdown)
+            {
+                return false;
+            }
+            Draw();
+            return s_display != 0;
         }
 
         /// <summary>
@@ -370,12 +633,14 @@ namespace Scripting.Managed
                 s_treePresent = "0";
                 s_treeDirRects = "-";
                 s_treeRefreshRect = "-";
+                s_treeRect = "-";
                 s_connectionStatus = "-";
                 host.PageSize = "none";
                 return true;
             }
             string[] parts = text.Split(';');
-            if (parts.Length != 10)
+            // 10 段 = 旧脚本（没有树容器矩形）；11 段 = 本版（第 10 段追加 `#asset-tree` 可视矩形）。
+            if (parts.Length != 10 && parts.Length != 11)
             {
                 return false;
             }
@@ -388,6 +653,7 @@ namespace Scripting.Managed
             s_treeDirRects = parts[6].Length == 0 ? "-" : parts[6];
             s_treeRefreshRect = parts[7];
             s_connectionStatus = parts[8].Length == 0 ? "-" : parts[8];
+            s_treeRect = parts.Length >= 11 && parts[10].Length != 0 ? parts[10] : "-";
             int separator = parts[9].IndexOf('x');
             if (separator <= 0 ||
                 !int.TryParse(parts[9].Substring(0, separator), NumberStyles.Integer, CultureInfo.InvariantCulture,
@@ -533,36 +799,60 @@ namespace Scripting.Managed
         {
             if (s_host == null || !s_host.ControllerReady || !s_host.NavigationDone)
             {
+                // 面板还没就绪：这期间的滚轮不缓存（避免就绪后第一帧突然滚一大段）。
+                s_pendingWheel = 0.0f;
                 return;
             }
             if (s_mode != "green")
             {
                 // no-forward（红态②）/ blank / no-service / nav-503：不注入任何鼠标事件。
                 s_hovered = false;
+                s_pendingWheel = 0.0f;
                 return;
             }
             if (!TryReadMouse(out float mouseX, out float mouseY))
             {
                 s_hovered = false;
+                s_pendingWheel = 0.0f;
                 return;
             }
             bool down = ReadMouseButtonDown();
             int wheel = ReadMouseWheel();
+            bool wheelFromReal = false;
+            if (wheel == 0 && s_pendingWheel != 0.0f)
+            {
+                // 真实滚轮：GLFW 的 yoffset 正 = 向上；CDP mouseWheel 的 deltaY 正 = 向下 ⇒ 取负，
+                // 一格 120 像素（WHEEL_DELTA）。不足 1 像素的增量留在 pending 里下一帧再累加
+                //（触控板会给小数），够 1 像素才消费。
+                int roundedPixels = (int)Math.Round(-s_pendingWheel * WheelPixelsPerNotch);
+                if (roundedPixels != 0)
+                {
+                    wheel = roundedPixels;
+                    s_pendingWheel = 0.0f;
+                    wheelFromReal = true;
+                }
+            }
             SceneViewRect rect = s_lastRect;
+            // 真实滚轮用**主视口相对**的鼠标位置做命中判定（场景矩形也是主视口相对的）：停靠态就是
+            // 主窗鼠标；拖出态由滚动回调把浮窗局部坐标换算成主视口相对坐标。
+            float hitX = wheelFromReal ? s_wheelMainX : mouseX;
+            float hitY = wheelFromReal ? s_wheelMainY : mouseY;
             bool hovered = s_hasLastRect && rect.width > 0.0f && rect.height > 0.0f &&
-                           mouseX >= rect.x && mouseY >= rect.y &&
-                           mouseX < rect.x + rect.width && mouseY < rect.y + rect.height;
+                           hitX >= rect.x && hitY >= rect.y &&
+                           hitX < rect.x + rect.width && hitY < rect.y + rect.height;
             s_hovered = hovered;
             if (!hovered)
             {
+                // 面板外的滚轮丢弃（不缓存到下次悬停，避免"滚了别处、资产树突然跳"）。
+                s_pendingWheel = 0.0f;
                 ++s_forwardSkip;
                 return;
             }
             int pageWidth = s_host.PageWidth() > 0 ? s_host.PageWidth() : PanelWidth;
             int pageHeight = s_host.PageHeight() > 0 ? s_host.PageHeight() : PanelHeight;
-            int pageX = ToPage(mouseX - rect.x, rect.width, pageWidth);
-            int pageY = ToPage(mouseY - rect.y, rect.height, pageHeight);
-            ++s_injectFrame;
+            int pageX = ToPage(hitX - rect.x, rect.width, pageWidth);
+            int pageY = ToPage(hitY - rect.y, rect.height, pageHeight);
+            ++s_forwardInject;
             if (s_host.DispatchMouseMove(pageX, pageY, down))
             {
                 ++s_forwardMove;
@@ -581,7 +871,9 @@ namespace Scripting.Managed
                 {
                     ++s_forwardUp;
                 }
-                s_host.RequestCapture();
+                // 3.1：输入帧号 = 触发补捕的这一帧（同一帧请求、下一帧发起任务 ⇒ 补捕帧号 − 输入帧号 ≤ 1）。
+                s_inputFrame = s_tick;
+                s_host.RequestCapture(s_tick);
                 s_host.RequestScript();
             }
             if (wheel != 0)
@@ -706,7 +998,7 @@ namespace Scripting.Managed
             }
             else
             {
-                bool open = s_imgui.Begin(WindowTitle, 0);
+                bool open = s_imgui.Begin(WindowTitle, NoScrollbarFlags);
                 if (open)
                 {
                     s_imgui.Text("资产浏览器：没有可显示的网页像素");
@@ -764,6 +1056,11 @@ namespace Scripting.Managed
                 Append(block, "asset_capture_fail", 0);
                 Append(block, "asset_capture_skip", 0);
                 Append(block, "asset_capture_frame", 0);
+                Append(block, "asset_capture_start_frame", 0);
+                Append(block, "asset_input_capture_start_frame", 0);
+                Append(block, "asset_capture_interval", 0);
+                Append(block, "asset_capture_inflight", 0);
+                Append(block, "asset_capture_countdown", 0);
                 Append(block, "asset_capture_error", "-");
                 Append(block, "asset_script_frame", 0);
                 Append(block, "asset_script_error", "-");
@@ -783,6 +1080,7 @@ namespace Scripting.Managed
             Append(block, "asset_tree_present", s_treePresent);
             Append(block, "asset_tree_dir_rects", s_treeDirRects);
             Append(block, "asset_tree_refresh_rect", s_treeRefreshRect);
+            Append(block, "asset_tree_rect", s_treeRect);
             Append(block, "asset_connection_status", s_connectionStatus);
             Append(block, "asset_hovered", s_hovered ? 1 : 0);
             Append(block, "asset_forward_move", s_forwardMove);
@@ -790,15 +1088,22 @@ namespace Scripting.Managed
             Append(block, "asset_forward_up", s_forwardUp);
             Append(block, "asset_forward_wheel", s_forwardWheel);
             Append(block, "asset_forward_skip", s_forwardSkip);
-            Append(block, "asset_inject_frame", s_injectFrame);
+            Append(block, "asset_forward_inject", s_forwardInject);
+            // 诊断：滚动回调收到多少事件、最后一次换算到主视口相对的坐标（拖出态浮窗滚轮是否到达回调）。
+            Append(block, "asset_wheel_events", s_wheelEvents);
+            Append(block, "asset_wheel_last", s_wheelLast);
+            // editor-imgui-shell 3.1：输入帧号（触发补捕的那一帧）；补捕起始帧号由宿主的
+            // `asset_input_capture_start_frame` / `asset_capture_start_frame` 键给出（判据：差 ≤ 1）。
+            Append(block, "asset_inject_frame", s_inputFrame);
             // tasks 2.1 点名这三个计数键（与 spike 同口径）：资产探针的捕获计数同时写 asset_* 与 webview_*。
             Append(block, "webview_capture_ok", s_host == null ? 0 : s_host.CaptureOk);
             Append(block, "webview_capture_fail", s_host == null ? 0 : s_host.CaptureFail);
             Append(block, "webview_capture_skip", s_host == null ? 0 : s_host.CaptureSkip);
             Append(block, "asset_shutdown", s_shutdown ? 1 : 0);
+            Append(block, "asset_embedded", s_embedded ? 1 : 0);
             Append(block, "asset_udf_path", s_dataFolder.Length == 0 ? "-" : s_dataFolder);
             Append(block, "asset_udf_cleanup", s_shutdownCleanup);
-            string path = Environment.GetEnvironmentVariable(ReadingsVariable);
+            string path = ReadingsPath();
             if (string.IsNullOrEmpty(path))
             {
                 return;
@@ -827,7 +1132,7 @@ namespace Scripting.Managed
 
         private static void Write(string line)
         {
-            string path = Environment.GetEnvironmentVariable(ReadingsVariable);
+            string path = ReadingsPath();
             if (string.IsNullOrEmpty(path))
             {
                 return;
@@ -873,16 +1178,21 @@ namespace Scripting.Managed
         private static void ShutdownHost()
         {
             s_shutdown = true;
+            // 真实滚轮：先注销窗口系统滚动回调（不留 C# 委托 keep-alive、不吞后续滚轮）。
+            UninstallScrollCallback();
             s_shutdownCleanup = s_host == null ? "absent" : s_host.Shutdown(s_dataFolder);
             StopSelftest503Server();
             Host.LogFromEditor("[资产浏览器 探针] 宿主已关闭（UDF 收尾：" + s_shutdownCleanup + "）");
-            Write("asset_shutdown=1");
-            Write("asset_udf_cleanup=" + s_shutdownCleanup);
+            // 关停后再写一整块读数：`asset_shutdown=1`、`asset_closed=1`、最后捕获帧与 UDF 收尾都在里面，
+            // 用例不必依赖关停前那一帧的旧块（控制器是否已 Close 可核）。
+            WriteBlock();
         }
 
         /// <summary>`Host.Shutdown` 的收尾（先于 hostfxr_close / 引擎窗口销毁）：关控制器、放纹理。</summary>
         internal static void Shutdown()
         {
+            // 真实滚轮：无论宿主是否起来过都要注销（StartHost 在建设备之前就注册了回调）。
+            UninstallScrollCallback();
             if (s_shutdown || s_host == null)
             {
                 StopSelftest503Server();

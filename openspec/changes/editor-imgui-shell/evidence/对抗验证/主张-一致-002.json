@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-002",
+  "id": "主张-一致-002",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/editor-imgui-shell/design.md（D2、D5）；openspec/changes/editor-imgui-shell/specs/editor-imgui-shell/spec.md（要求 2）；openspec/changes/editor-imgui-shell/tasks.md（2.1）；IMGUIContext/IMGUIContext.cpp（窗口名常量与 DockBuilder 名单）",
+  "anchor": "design.md:26「`SceneView(\"检查器\", 1, inspectorTex)`——inspectorTex 来自 WebViewPanelHost(index.html)」；design.md:29「窗口名与 C++ DockBuilder 名单对齐（SceneView/检查器/资产浏览器/Hierarchy/Console——检查器需加进名单，见 D5）」；同一份 design.md:38「统一用现名单的 `Inspector` 英文名装 index.html」；spec.md:19「dock 布局 MUST 用 C++ DockBuilder 名单（Inspector 用名单现有英文名）」；tasks.md:9「C++ DockBuilder 名单对齐（Inspector 用现有英文名）」；IMGUIContext.cpp:69「static char const* const kInspectorWindow = \"Inspector\";」",
+  "claim": "design 的 D2 把检查器窗写成 SceneView(\"检查器\", 1, inspectorTex) 并说「检查器需加进名单」，D5 却写「统一用现名单的 Inspector 英文名」，spec 与 tasks 也都写 Inspector。C++ DockBuilder 名单里只有 kInspectorWindow = \"Inspector\"，没有「检查器」；窗口名是 ImGui::DockBuilderDockWindow 的分配键，按 D2 用中文名会落不进左侧节点、保持浮动。四份工件对同一个窗口给了两个互斥的名字，implementer 按 D2 写就会静默丢掉 D5 承诺的「左 Inspector」布局。",
+  "problem": "这不是措辞差异：kInspectorWindow 常量的值逐字是 Inspector，DockBuilderDockWindow(kInspectorWindow, left) 用它当键；IMGUIContext.cpp 第 57-58 行的注释还写明「它故意不在上面 DockBuilderDockWindow 的分配名单里，所以保持浮动」——即不在名单里的窗口不会 dock。按 D2 的「检查器」建窗：左节点是空的，窗口浮动；截图用 PrintWindow 抓主窗时浮动窗若压在主窗区域内仍可能被拍到，4.3 的「三面板可见」会假绿，而 D5 的「左 Inspector」布局实际没发生。反过来按 D5/spec/tasks 用 Inspector，D2 的原文就是错的。四份工件必须统一，且要说明「检查器」只是中文叙述、不是窗口标题。",
+  "evidence": "见 证据-一致-002.md：D2/D5/spec/tasks 的逐字引文与行号、IMGUIContext.cpp 的 kInspectorWindow/kSceneViewWindow/kAssetBrowserWindow 常量与 DockBuilderDockWindow 名单、第 57-58 行「不在名单就保持浮动」的注释，以及 grep 命令输出。",
+  "suggestion": "把 design.md D2 的两处「检查器」改成 `Inspector`：`SceneView(\"Inspector\", 1, inspectorTex)`，并删除「检查器需加进名单」；D2 末句改为「窗口名与 C++ DockBuilder 名单逐字对齐（SceneView/Inspector/资产浏览器/Hierarchy/Console）」。在 tasks 2.1 的验收里加一条可失败判据：`grep -F 'SceneView(\"检查器\"'` 在 design/spec/tasks 零命中，且 C++ 默认布局读数里 left 节点包含 Inspector。",
+  "evidence_ref": "证据-一致-002.md"
+}

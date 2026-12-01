@@ -132,7 +132,35 @@ namespace Scripting.Managed.Editor
         // 门控 `CASCADED_EDITOR_SHELL=off`（默认 on）：HTTP/WS 监听、`list-assets`/`assets-changed` 协议、
         // 源显示注册全部照常，只是**不建 WebView2 壳窗与控制器**。给「服务只供数、界面由别处承载」的
         // 用法（本 change 的 ImGui 资产浏览器探针就是这种）用；off 时状态机仍走到运行态并有正读数。
+        //
+        // editor-imgui-shell 1.1 / design D2：`CASCADED_EDITOR_UI=imgui` 时**强制**仅后端（不建 WebView2
+        // 编辑器壳窗，界面由 C++ 帧宿主 + C# `ImGuiEditorShell` 承载）—— 即使显式设了 SHELL=on 也不建窗；
+        // 读数里的 `shell=off` 如实反映这次强制。
+        internal static bool ImGuiShellEnabled => ImGuiEditorShell.Enabled;
+
+        /// <summary>
+        /// 校验 `CASCADED_EDITOR_UI`（editor-imgui-shell 1.1 / design D2）：不设 = webview 默认；
+        /// 只认 `webview` / `imgui`（不区分大小写），其余值明确禁用 —— 不静默当 webview。
+        /// </summary>
+        private static bool TryReadUiMode(out string error)
+        {
+            error = string.Empty;
+            string text = Environment.GetEnvironmentVariable(ImGuiEditorShell.UiVariable);
+            if (string.IsNullOrEmpty(text))
+            {
+                return true;
+            }
+            if (string.Equals(text, "webview", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(text, "imgui", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            error = ImGuiEditorShell.UiVariable + "=\"" + text + "\" 非法（只认 webview / imgui）";
+            return false;
+        }
+
         internal static bool ShellEnabled =>
+            !ImGuiShellEnabled &&
             !string.Equals(Environment.GetEnvironmentVariable("CASCADED_EDITOR_SHELL"), "off",
                 StringComparison.OrdinalIgnoreCase);
 
@@ -145,8 +173,10 @@ namespace Scripting.Managed.Editor
         internal static string ShellSelftest =>
             Environment.GetEnvironmentVariable("CASCADED_EDITOR_SHELL_SELFTEST") ?? string.Empty;
 
-        /// <summary>这一帧允许建壳窗（正常 = 门控 on；`ignore-off` 自检下 off 也建，用于构造红态）。</summary>
-        private static bool CreateWindowAllowed => ShellEnabled || ShellSelftest == "ignore-off";
+        /// <summary>这一帧允许建壳窗（正常 = 门控 on；`ignore-off` 自检下 off 也建，用于构造红态）。
+        /// UI=imgui 时永远不建 WebView2 壳窗（强制仅后端，界面由 ImGui 壳承载）。</summary>
+        private static bool CreateWindowAllowed =>
+            !ImGuiShellEnabled && (ShellEnabled || ShellSelftest == "ignore-off");
 
         // ---- 渲染原型（editor-web-render-spike 2.2）----
         // 原型门控默认关：`CASCADED_EDITOR_SPIKE=web-render` 时服务起"全客户区单控制器"原型窗，
@@ -203,6 +233,27 @@ namespace Scripting.Managed.Editor
                 {
                     CreateEditorWindow(backend, renderBound);
                 }
+                else if (ImGuiShellEnabled)
+                {
+                    // editor-imgui-shell 1.1 / D2：UI=imgui ⇒ 仅后端供数 + 启 C# ImGui 壳（不建 WebView2 壳窗）。
+                    // 壳要渲 SceneView 外部纹理，渲染后端必须已绑定；缺后端时**就地按需绑定**（与既有渲染探针
+                    // 同一入口 `Host.DockingRenderBackend`），仍拿不到就明确禁用，不造空壳。
+                    ScriptRenderBackend shellBackend = renderBound && backend != null ? backend : Host.DockingRenderBackend();
+                    if (shellBackend == null)
+                    {
+                        Disable("UI=imgui 需要渲染后端表面（SceneView 外部纹理），渲染后端未绑定");
+                        return;
+                    }
+                    ImGuiEditorShell.Start(shellBackend);
+                    if (!ImGuiEditorShell.Active)
+                    {
+                        Disable("ImGui 壳启动失败：" + ImGuiEditorShell.LastError);
+                        return;
+                    }
+                    Host.LogFromEditor("[编辑器] ImGui 壳模式（CASCADED_EDITOR_UI=imgui）：仅后端供数（不建 WebView2 " +
+                                       "壳窗）+ C# ImGuiEditorShell 已启动（SceneView/资产浏览器/Hierarchy/Console）");
+                    EmitReadings();
+                }
                 else
                 {
                     // 仅后端模式（1.1）：不建壳窗/控制器，但状态机进入运行态 —— 下一帧起照常 drain 命令、
@@ -218,6 +269,12 @@ namespace Scripting.Managed.Editor
             {
                 PumpWindow();
                 DrainInbound();
+                // editor-imgui-shell 3.1：ImGui 壳的每帧推进（捕获间隔配置重读等）。资产面板的推进仍由
+                // `Host.Tick` 里更早那次 `AssetBrowserProbe.Tick` 完成（嵌入模式），不在这里重复泵。
+                if (ImGuiShellEnabled)
+                {
+                    ImGuiEditorShell.Tick();
+                }
                 // 渲染原型：6000ms 没收到同帧回传 → E_WEBCANVAS_NOLINE（断链/缺回传判红）。
                 if (SpikeEnabled)
                 {
@@ -263,6 +320,12 @@ namespace Scripting.Managed.Editor
                 return;
             }
             if (!TryReadDockHeight(out configError))
+            {
+                Disable("配置非法：" + configError);
+                return;
+            }
+            // editor-imgui-shell 1.1：UI 载体门控（webview 默认 / imgui）；写错明确禁用，不静默当 webview。
+            if (!TryReadUiMode(out configError))
             {
                 Disable("配置非法：" + configError);
                 return;
@@ -367,6 +430,9 @@ namespace Scripting.Managed.Editor
             {
                 s_listenerThread.Join(2000);
             }
+            // editor-imgui-shell 3.1 / D7：ImGui 壳的关停落点 —— 资产面板控制器 Close + UDF 残留检查，
+            // 场景外部纹理先放；先于引擎窗口与后端表面销毁（Host.Shutdown 也是先调本方法）。
+            ImGuiEditorShell.Shutdown();
             if (s_scene != null)
             {
                 s_scene.Dispose();

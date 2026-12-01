@@ -1,0 +1,10 @@
+{
+  "id": "主张-验收-004",
+  "face": "验收可失败性",
+  "severity": "misleading",
+  "claim": "面板节奏的验收没有绑定「默认每 6 帧」：spec 的 Requirement 写「默认每 6 帧」，验收场景只写「捕获计数按间隔增长（非每帧）」。现有 WebViewPanelHost 的 CaptureIntervalTicks 默认是 30，捕获倒计时就按它重置——实现若不动这个默认值，30 帧一轮也满足「非每帧」，2fps 的面板刷新会绿着通过 10fps 的要求。捕获计数键确实存在（`{前缀}_capture_ok/fail/skip/frame`），但没有期望间隔或容差；「输入后立即补」也缺输入帧读数与阈值（`asset_inject_frame` 只有资产面板有，检查器面板没有）。",
+  "artifact指针": "specs/editor-imgui-shell/spec.md 第 33 行（「默认每 6 帧，CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL 可配」）、第 38 行（「面板捕获计数按间隔增长（非每帧），点击后下一次捕获在输入帧后立即发生（读数帧号差可核）」）；tasks.md 第 12 行（3.1「默认每 6 帧……验收：捕获计数按间隔增长（非每帧）」）；design.md 第 35 行（D4「默认每 6 帧一次……默认 6 ≈ 10fps」）",
+  "证据指针": "evidence/对抗验证/证据-验收-004.md；Scripting/Managed/Editor/WebViewPanelHost.cs:123（CaptureIntervalTicks = 30）、:440（m_CaptureCountdown = CaptureIntervalTicks）、:938-941（capture_ok/fail/skip/frame 四个键）；Scripting/Managed/AssetBrowserProbe.cs:793（asset_inject_frame）；WebViewPanelHost.cs:342-355（RequestCapture 只把倒计时置 0，抓取在飞时计 skip）",
+  "建议": "把默认间隔写成可失败的读数判据：① 连续运行 K 帧（K 取间隔的整数倍，写进工件）且无输入，断言 `capture_ok` 增量 ≈ K/间隔（容差写清来源），或直接给请求帧读数；② 点击后断言 `capture_frame - inject_frame` 小于一次正常间隔，并给检查器面板补 `inspector_inject_frame` 读数；③ 加一条红态：把 CaptureIntervalTicks 改回 30（或把配置设成 30），用例必须红，证明判据真的绑了默认值。若溯源面判定「6 帧/10fps」本身无出处（见 面-溯源-结论.md），则默认值必须先改成有出处的配置项并登记 README，验收再断言实际默认值与配置生效；不能只测「非每帧」。",
+  "status": "未修复（只读攻击；未改工件与代码）"
+}

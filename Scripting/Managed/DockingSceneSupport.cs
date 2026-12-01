@@ -52,6 +52,19 @@ namespace Scripting.Managed
             {
                 return true;
             }
+            // 1:1 跟随内容区时会在帧之间重建纹理：先等上一帧的在飞工作（含刚才那次 ImGui 采样图）
+            // 结束，避免旧纹理在 GPU 仍引用时被释放（投递方图的缓存状态由采样方图驱动，跨帧释放不安全）。
+            if (m_Target != null)
+            {
+                try
+                {
+                    m_Backend.WaitIdle();
+                }
+                catch (Exception)
+                {
+                    // 等待失败不改变重建流程；异常由下面的建纹理分支照常报出。
+                }
+            }
             DisposeResources();
             try
             {
@@ -126,6 +139,39 @@ namespace Scripting.Managed
             float clearRed = showcase ? 0.05f : rf;
             float clearGreen = showcase ? 0.05f : gf;
             float clearBlue = showcase ? 0.10f : bf;
+            return SubmitScene(vertexBytes, clearRed, clearGreen, clearBlue, 1.0f, out error);
+        }
+
+        /// <summary>
+        /// 编辑器 ImGui 壳的**固定内容**（editor-imgui-shell 2.1 / design D4）：复用 EditorSceneView 的渲染材料
+        /// （三个顶点全红 (1,0,0) + 着色器 `Shaders/Test/TestSimpleTriangle` + 清屏 (0,0.5,0,1,1)），经本类的
+        /// 外部 GPUTexture 渲进 SceneView——**不是** EditorSceneView 那条窗口 target + capture + Present 路径。
+        /// 读回值：背景 (0,128,0)、三角 (255,0,0)（与既有两个壳的像素口径逐字相同）。
+        /// 帧号不参与颜色：编辑器壳要的是稳定画面，测试按写死色采样。
+        /// </summary>
+        internal bool RenderEditorScene(out string error)
+        {
+            float[] values =
+            {
+                -0.25f, -0.25f, 0.0f, 1.0f, 0.0f, 0.0f,
+                 0.25f, -0.25f, 0.0f, 1.0f, 0.0f, 0.0f,
+                 0.00f,  0.50f, 0.0f, 1.0f, 0.0f, 0.0f,
+            };
+            byte[] vertexBytes = new byte[values.Length * sizeof(float)];
+            Buffer.BlockCopy(values, 0, vertexBytes, 0, vertexBytes.Length);
+            return SubmitScene(vertexBytes, 0.0f, 0.5f, 0.0f, 1.0f, out error);
+        }
+
+        /// <summary>把一份顶点字节按「位置+颜色」流提交进本对象的外部纹理并等待完成（Render 两个入口共用）。</summary>
+        private bool SubmitScene(byte[] vertexBytes, float clearRed, float clearGreen, float clearBlue, float clearAlpha,
+            out string error)
+        {
+            error = string.Empty;
+            if (!Ready)
+            {
+                error = "场景纹理未建（先 EnsureSize）";
+                return false;
+            }
             try
             {
                 using (ScriptRenderGraph graph = m_Backend.CreateGraph())
@@ -149,7 +195,8 @@ namespace Scripting.Managed
                         return false;
                     }
                     status = graph.AddTrianglePass(m_Target, "Shaders/Test/TestSimpleTriangle",
-                        "DockingSceneVertices", "DockingSceneVertices", 3u, clearRed, clearGreen, clearBlue, 1.0f);
+                        "DockingSceneVertices", "DockingSceneVertices", 3u, clearRed, clearGreen, clearBlue,
+                        clearAlpha);
                     if (status != 0)
                     {
                         error = graph.GetLastError();

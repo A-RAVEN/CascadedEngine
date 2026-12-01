@@ -181,7 +181,14 @@ namespace graphics_backend
 		// Get swapchain images
 		m_SwapchainImages = device.getSwapchainImagesKHR(m_Swapchain);
 
-		// Initialize per-swapchain-image backbuffer resource states
+		// Initialize per-swapchain-image backbuffer resource states.
+		// editor-imgui-shell 交互验收（白窗）：重建交换链时**新 image 的实际布局一律是 UNDEFINED**，
+		// 但交换链常以**相同 image 数量**重建（本机重建前后都是 3 张）；`resize(n, v)` 在数量不变时
+		// 不会重置已有元素，旧的终态（PRESENT_SRC_KHR）会被原样留给新 image，重建帧的布局过渡就拿
+		// 旧 layout 当 oldLayout（验证层：pSubmits[0] 期望 PRESENT_SRC、实际 UNDEFINED，三条
+		// VUID-vkCmdDraw-None-09600 紧随 `Swapchain recreated`），呈现内容因此不可信（白窗）。
+		// 所以必须先清空再按新数量填 UNDEFINED，数量相同也重置。
+		m_BackBufferResourceStates.clear();
 		m_BackBufferResourceStates.resize(m_SwapchainImages.size(),
 			{ vk::AccessFlagBits::eNone, vk::PipelineStageFlagBits::eTopOfPipe,
 			  vk::ImageLayout::eUndefined, EGPUQueueType::eDirect, true });

@@ -1,0 +1,10 @@
+4.5 编译验证（最终，2026-12-01 主循环实测）
+
+- 终构建：python build.py --config Debug → exit 0，BUILD SUCCESSFUL
+  （configure 0.0s / codegen 1.6s / 编译 23.4s / 托管侧 5.5s / 前端 7.1s / 合计 172.9s；
+  日志 %TEMP%\editor-imgui-shell-build8.log）。
+- 复跑一致：同一构建产物跑 GPUBackendTester.exe --backend vulkan --test TestEditorImGuiShell --headless 10
+  → exit 0（日志 %TEMP%\eis-45-consistency.log），与 build7 上同用例读数一致（判据全过）。
+- 本构建与 build7 之间无产品代码改动（仅 tasks.md 勾选与 evidence 文本），编译产物一致。
+
+结论：4.5 验收通过。

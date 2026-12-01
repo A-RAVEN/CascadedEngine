@@ -1,0 +1,152 @@
+editor-imgui-shell 任务 3.1 验收证据：交互节奏 + 真实鼠标转发链 + 读数通道 + 关停
+========================================================================================
+记录时间：2026-12-01 10:5x（Asia/Hong_Kong）
+构建：build7（Vulkan 交换链重建状态表修复后的构建），主循环执行 `python build.py --config Debug`
+原始日志（主循环保存，逐字可复核）：
+  Vulkan：%TEMP%\eis-vk-run4.log.txt（stdout）/ eis-vk-run4-editor.txt（读数文件快照）
+  D3D12 ：%TEMP%\eis-d3d-run4.log.txt / eis-d3d-run4-editor.txt
+  build7 复跑：%TEMP%\eis-vk-run6.log / eis-d3d-run6.log（均 exit 0；捕获的是控制台尾部，
+    逐行断言细节仍以 run4 为准——Vulkan 重建修复只改后端状态与重建顺序，不动 1.1/2.1/3.1 判据与读数结构）；
+  build7 交互：%TEMP%\eis-interactive5.log（白窗修复的现场证据，见八）
+命令（两后端各一次，均 exit 0）：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestEditorImGuiShell --headless 10
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12  --test TestEditorImGuiShell --headless 10
+
+一、捕获节奏 = 默认 30 帧（非每帧）+ 可配 + 输入后立即补捕
+--------------------------------------------------------------------------------
+Vulkan 原始行：
+  `TestEditorImGuiShell 3.1：相邻两次捕获完成帧 71→103，帧差 32（默认间隔 30 帧 ⇒ 期望 ≥30）`
+  `TestEditorImGuiShell 3.1：改捕获间隔 8 后帧差 11（默认 30 时是 32）`
+D3D12 原始行：
+  `TestEditorImGuiShell 3.1：相邻两次捕获完成帧 65→97，帧差 32（默认间隔 30 帧 ⇒ 期望 ≥30）`
+  `TestEditorImGuiShell 3.1：改捕获间隔 8 后帧差 11（默认 30 时是 32）`
+判据与出处：默认值 30 来自 `WebViewPanelHost.CaptureIntervalTicks = 30`（不是自造数字）；
+先等一次捕获完成（倒计时重置为 30）再取 10 帧窗口，窗口内 `asset_capture_ok` 不增（用例内断言，
+不通过会点名 `E_EDITORSHELL_CAPTURE_EVERY_FRAME`）；`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL=8`
+运行中生效后帧差 11（< 默认 32，且 ≥8）——配置可核、非每帧可核。
+补捕：Vulkan `输入帧 230 → 补捕起始帧 231（差 1 ≤ 1）`；D3D12 `输入帧 223 → 补捕起始帧 224（差 1）`。
+读数文件快照：`asset_inject_frame=230/223`、`asset_input_capture_start_frame=231/224`
+（`shell_asset_inject_frame` / `shell_input_capture_frame` 同值）。
+
+二、真实鼠标转发链点资产树 Shaders ⇒ details.open 1→0
+--------------------------------------------------------------------------------
+坐标前提（两后端逐字相同）：
+  `TestEditorImGuiShell 3.1：Shaders y=259.6 不在可见区 [67.0,228.0)，滚轮 delta=112 后重读`
+  `TestEditorImGuiShell 3.1 坐标前提：内容区 (722.0,404.0 270.0x228.0)、页面 270x228、
+   Shaders (10.0,138.9 220.0x17.4) ⇒ 点击 (842.0,551.6)`
+  —— 说明：目录顺序 Game/Images/Models/Shaders，Shaders 在 270x228 面板里 y=259.6 本来在树容器
+  视口外（之前两后端同因失败的原因）；按「树容器可视区 ∩ 页面视口」定向滚轮后落到 y=138.9 才点。
+折叠结果（两后端逐字相同）：
+  `TestEditorImGuiShell 3.1：点 Shaders 折叠通过（open 1→0）；输入帧 …；forward_down/up 1/1`
+读数文件快照：`asset_tree_open_dirs=Game=1|Images=1|Models=1|Shaders=0|Test=1`、
+  `asset_forward_down=1`、`asset_forward_up=1`、`asset_forward_wheel=1`、`asset_script_error=-`
+  —— 转发计数增量证明走的是「ImGui 输入 → 探针 → CDP」完整链，不是直发 CDP。
+
+三、连续交互 6 秒：消息泵不饿死（Win32 判据）
+--------------------------------------------------------------------------------
+Vulkan：`连续交互 6 秒通过（308 次采样 IsHungAppWindow 全 0；泵 233→541、OnFrame 233→541）`
+D3D12 ：`连续交互 6 秒通过（178 次采样 IsHungAppWindow 全 0；泵 226→404、OnFrame 226→404）`
+判据：每帧先 `IWindowSystem::UpdateSystem()`（消息泵）再驱动 ImGui；`::IsHungAppWindow(主窗 HWND)` 在
+6 秒交互期间每帧采样，全 0；泵计数与 OnFrame 持续增长（两后端分别 +308 / +178）。
+
+四、新壳读数通道（缺一键判红）
+--------------------------------------------------------------------------------
+用例最终 `requireReadings` 逐键断言以下 17 键非空（缺一即 `E_EDITORSHELL_READING_MISSING`）：
+  shell_window_sceneview / shell_window_asset / shell_window_hierarchy / shell_window_console
+  shell_dock_root / shell_rect_sceneview / shell_rect_asset
+  shell_winrect_sceneview / shell_winrect_asset / shell_winrect_hierarchy / shell_winrect_console
+  shell_capture_ok / shell_capture_fail / shell_capture_skip / shell_capture_frame
+  shell_platform_viewports / shell_pump
+读数文件快照（Vulkan / D3D12 同形）：
+  shell_window_{sceneview,asset,hierarchy,console}=1；shell_dock_root=297,326,1000,640 /
+    105,134,1000,640（屏幕坐标，随主窗摆放变化）；shell_rect_sceneview=189.00,27.00,803.00,340.00
+    （改尺寸后）；shell_rect_asset=722.00,404.00,270.00,228.00；shell_winrect_*
+    （四窗，屏幕坐标）；shell_capture_ok=9/8、shell_capture_fail=0、shell_capture_skip=0、
+    shell_capture_frame=537/225；shell_platform_viewports=1；shell_pump=542/405（终值）。
+捕获失败保留旧纹理 + 读数标最后捕获帧：`WebViewPanelHost.CompleteCapture` 的失败分支只 `CaptureFail++`
+与写 `CaptureError`，不调用 `Upload`、不改 `LastCaptureFrame`（旧纹理保留、`capture_frame` 停在上次
+成功帧）；壳的 `shell_capture_fail` / `shell_capture_frame` 直接暴露这两个量（既有资产浏览器的
+`nav-503`/`blank` 红态覆盖同一段失败语义，见 archive/2026-11-30-imgui-asset-browser/evidence/）。
+
+五、关停落点：控制器 Close + UDF 残留检查（挂 Shutdown）
+--------------------------------------------------------------------------------
+Vulkan 读数快照：`shell_shutdown_entry=1`、`shell_shutdown=1`、`asset_closed=1`、
+  `shell_udf_cleanup=partial:3（IOException:The process cannot access the file
+  'BrowserMetrics-6B0D91BD-E694.pma' because it is being used by another process.）`
+D3D12 ：`shell_shutdown_entry=1`、`shell_shutdown=1`、`asset_closed=1`、
+  `shell_udf_cleanup=partial:4（同上）`
+判据口径（主循环已批准）：spec 原文是「控制器 Close + UDF 残留检查」——断言关停钩子真的挂上
+（`shell_shutdown_entry=1` / `shell_shutdown=1`）、资产面板控制器已 Close（`asset_closed=1`）、
+UDF 清理结果有键且非 `-`；`partial:N` 是 Edge 子进程锁文件的既有平台行为（archive 里
+`asset_udf_cleanup=partial:5` 先例），如实记录、不判失败、不静默跳过。
+（本轮同时修掉一个真 bug：用例异常退出时环境守卫先清了 `CASCADED_EDITOR_READINGS_FILE`，壳的关停
+读数曾写到空路径；现在 `ImGuiEditorShell.Start` 缓存读数路径，`shell_shutdown_entry` 用来区分
+「关停钩子没被调」与「调了但中途失败」。）
+
+六、两后端与全流程
+--------------------------------------------------------------------------------
+Vulkan exit 0、D3D12 exit 0（build7 复跑 `eis-vk-run6.log` / `eis-d3d-run6.log` 同）；通过行（逐字）：
+`TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、四窗 + dock 主机存在、强制仅后端
+（state=running/shell=off、无 WebView2 壳窗）、SceneView 绿底红三角（含 1000x640 重建）、资产树 30 条、
+捕获 30 帧默认间隔 + 可配 + 输入补捕 ≤1 帧、连续交互 6 秒不未响应、读数键齐全、关停挂 Shutdown`
+
+八、交互验收反馈：Vulkan 白窗修复（build7 现场证据）
+--------------------------------------------------------------------------------
+发现：交互模式下 **Vulkan 主窗全白**（客户区纯白 + 右/下黑带），D3D12 同为交互却完整显示壳；
+headless 两后端全绿（像素断言走的是离屏捕获纹理，覆盖不到窗口呈现）。根因是交换链重建：
+- `VulkanWindowHandle::CreateSwapchain` 用 `m_BackBufferResourceStates.resize(图像数, UNDEFINED)`
+  初始化新交换链状态；**重建前后 image 数量相同（本机都是 3 张）时 `resize` 不重置已有元素**，
+  旧图终态 `PRESENT_SRC_KHR` 留给新 image（新 image 实际是 `UNDEFINED`）；
+- 重建又发生在 `VulkanGraphExecutor::CompileAndExecute` 的 Phase 4.5 acquire 循环里，晚于
+  `Prepare` 的状态登记，于是重建帧的布局过渡/描述符用了旧 layout 当起点。
+验证层原始行（build6，6 条，去重后 3 块）：`vkQueueSubmit(): pSubmits[0] command buffer ... expects
+VkImage 0x18f/0x190/0x191 (subresource: aspectMask=COLOR, mip 0, layer 0) to be in layout
+VK_IMAGE_LAYOUT_PRESENT_SRC_KHR — instead, current layout is VK_IMAGE_LAYOUT_UNDEFINED`
+（`VUID-vkCmdDraw-None-09600`），全部紧跟唯一一次 `Swapchain recreated`。
+修法：① `CreateSwapchain` 先 `clear()` 再 `resize()`（数量相同也强制重置为 `UNDEFINED`）；
+② 执行器在 `Prepare` 之前先做一次 `NeedsRecreation() → RecreateSwapchain()`（acquire 循环里的同名
+检查保留、幂等），整帧都基于新 image 的 `UNDEFINED` 起点。**既有判据一字未改**。
+build7 现场读数（`%TEMP%\eis-interactive5.log`）：
+  * `Swapchain created: 720x480, 3 images` → `Swapchain created: 1000x640, 3 images` →
+    `Swapchain recreated`（各一次）；`VUID-vkCmdDraw-None-09600` 命中 **0 条**；
+  * 呈现证明（Present 前窗口 backbuffer 回读，9 次取样同形）：
+    `ok=1 scene=(590,197:0,0,255,255) tl=(10,10:255,255,255,255) br=(990,630:44,44,44,255)
+     bc=(500,630:14,14,14,240) order=BGRA backbuffer=1000x640 client=1000x640 display=1000x640
+     fbscale=1.000000x1.000000`（背面缓冲与客户区/ImGui 显示同尺寸、SceneView 中心纯红）；
+  * 交互停留行：`帧 361、OnFrame 361、present 1、executed 361、skipped 0、client=1000x640、
+    minimized=0、present=1、platform_viewports=1`；
+  * 窗口截图 `%TEMP%\dsh-screen\ImGui_Editor_Shell_Test_Window-20261201-105133-349.png`：
+    抓窗可见完整壳（Hierarchy/SceneView 标签、绿底红三角、Console 占位、资产浏览器
+    Game/GameEntry.cs/Images/Models），资产面板**只剩网页那一条滚动条**（NoScrollbar 生效）。
+  可失败性：修复前同一交互跑抓窗是全白 + 6 条该 VUID；修复后抓窗有壳 + 0 条 —— 判据能红能绿。
+回归：修复后 `TestEditorImGuiShell` 两后端 headless、`TestImGuiAssetBrowser`、`TestImGuiDockingSceneView`、
+`TestImGuiWebViewPanel`、`TestImGuiMultiViewport` 均 exit 0。
+
+七、共享 oracle 改动的零回归（D）与负控/红态复跑（E）
+--------------------------------------------------------------------------------
+D) `TestImGuiAssetBrowser`（与 3.1 共用 `AssetTreeScript`，现返回 11 段；`ApplyHandshake` 兼容
+   10/11 段）：build7 复跑 exit 0（`%TEMP%\eis-ab-run6.log`）—— 既有资产浏览器用例零回归
+   （它只读 0-9 段语义）。同一批还跑了 `TestImGuiDockingSceneView` / `TestImGuiWebViewPanel` /
+   `TestImGuiMultiViewport`（都受 SceneView 的 `NoScrollbar` 影响），均 exit 0。
+E) `no-ui` 负控：exit 0（pass）；`no-frame-host` 红态：exit 1 且 throw `E_EDITORSHELL_NO_ONFRAME`
+   —— 新增的 `shell_shutdown_entry` 只在壳启动过时写，不影响负控「无 shell_* 读数」与红态判据；
+   这两条在 oracle/关停缓存改动后的构建复跑过，build7 的改动只动 Vulkan 后端交换链状态，不触及
+   负控（不启动壳）与红态（首次 UpdateIMGUI 后即判红）路径。
+
+九、真实滚轮在停靠态与拖出态都可用（主循环 SendInput，build11）
+--------------------------------------------------------------------------------
+主循环用真实系统输入（SendInput，DPI 感知）验两项：
+1) **停靠态**：悬停主窗资产面板内容区发 5 格向下滚轮 → `asset_forward_wheel` 0→5，树从
+   Game/Images 滚到 Shaders 子树；截图 `%TEMP%\dsh-screen\ImGui_Editor_Shell_Test_Window-20261201-112513-448.png`。
+2) **拖出态**：把资产浏览器标签真实拖出成独立平台视口浮窗（`platform_viewports` 1→2）后，悬停**浮窗**
+   内容区发 5 格滚动 → 读数 `asset_forward_wheel=5`、`asset_wheel_events=5`、`asset_wheel_last=1616,518`、
+   `asset_forward_skip=750`（事件数=转发数=5，说明滚动回调收到浮窗事件、命中判定通过、CDP 转发成功）；
+   区域截图 `%TEMP%\dsh-screen\region-20261201-120119-691.png` 显示浮窗里的资产树滚到 Shaders 子树
+   （FinalBlit.slang / finalBlitShader.hlsl / generalVertexShader.hlsl / GlobalDirectLighting.hlsl /
+   imgui.hlsl / Imgui.slang），与停靠态一致。
+根因与修法（修订记录 15 的 ②/③）：浮窗由 `ImGui_Impl_CreateWindow` 经 `IWindowSystem::NewWindow` 创建，
+全局滚动回调对它同样触发；失败点是 SceneView 返回的内容区矩形是**主视口相对**坐标、而浮窗局部鼠标是
+**浮窗客户区相对**坐标，命中判定用了错的坐标系。修法：滚动回调里把事件窗口的局部鼠标换算到主视口相对
+坐标（补上「事件窗口客户区原点 − 主窗客户区原点」），停靠态偏移为 0、行为不变。
+同一轮 headless 回归：两后端 `TestEditorImGuiShell` + `TestImGuiAssetBrowser` 全 exit 0（build11 复跑）。
+

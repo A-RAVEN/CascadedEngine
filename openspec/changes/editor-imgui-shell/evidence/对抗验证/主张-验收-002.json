@@ -1,0 +1,10 @@
+{
+  "id": "主张-验收-002",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "「Inspector 区域=index.html 特征（oracle 读页面标题非空）」不能失败：任何带标题的页面（包括不是 index.html 的空白页、占位页、错误页）都满足「非空」；本仓库读数缺值的惯例是写 \"-\"（也是非空），按既有 WriteReadings 写法，标题在页面加载前就已经「非空」。index.html 的真实标题是固定串「Cascaded 编辑器面板」，工件却把判据退到「非空」，等于只证明「某个有标题的文档加载了」，不证明检查器显示的是 index.html。",
+  "artifact指针": "tasks.md 第 9 行（2.1「Inspector 区域=index.html 特征（oracle 标题非空）」）；specs/editor-imgui-shell/spec.md 第 24 行（「Inspector 区域 MUST=index.html 页面特征（oracle 读页面标题非空）」）；design.md 第 42 行（D7「检查器区域=index.html 特征（页面标题/oracle）」）；spec.md 第 19 行（必须经 WebViewPanelHost 加载 http://localhost:PORT/）",
+  "证据指针": "evidence/对抗验证/证据-验收-002.md；EditorWeb/index.html:6（<title>Cascaded 编辑器面板</title>）；Scripting/Managed/Editor/WebViewPanelHost.cs:111（PngSize = \"-\"）、:927（缺 URL 写 \"-\"）、:934-935（缺尺寸写 \"-\"）；Scripting/Managed/AssetBrowserProbe.cs:84-119（页面握手返回 \"none\" 表示没有资产树，且不含标题）；Test/GPUBackendTester/Main.cpp:5614-5629（既有编辑器 index.html 判据是 HTTP 200 + hasIndex，不是标题）",
+  "建议": "把判据换成可区分的真值：① `inspector_title == \"Cascaded 编辑器面板\"`（逐字相等，不是非空）；② 页面内一个固定 DOM 元素（例如 `#connection-status` 的文本或资产面板的固定节点）经 ExecuteScriptAsync 读回并逐字比对；③ 或复用既有 HTTP 判据（GET / 返回 200 且静态根下存在 index.html）再加 `inspector_nav == 1`。只要还写「非空」，就必须说明什么情况下它会变成空/失败，否则删掉。",
+  "status": "未修复（只读攻击；未改工件与代码）"
+}

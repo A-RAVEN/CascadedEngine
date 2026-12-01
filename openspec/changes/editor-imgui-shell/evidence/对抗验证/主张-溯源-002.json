@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-溯源-002",
+  "id": "主张-溯源-002",
+  "face": "无中生有",
+  "severity": "blocking",
+  "artifact": "openspec/changes/editor-imgui-shell/design.md:35、proposal.md:40、specs/editor-imgui-shell/spec.md:33、tasks.md:12；对照 Scripting/Managed/Editor/WebViewPanelHost.cs:123、Scripting/Managed/Editor/SpikeWindow.cs:26、Scripting/Managed/Editor/EditorWindow.cs:30",
+  "anchor": "design.md:35「CapturePreviewAsync 默认**每 6 帧一次**（`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 可配，默认 6 ≈ 10fps 面板刷新）」；proposal.md:40「默认每 6 帧（约 10fps 面板刷新）+ 输入后立即，实测调」；spec.md:33「默认每 6 帧」；tasks.md:12「默认每 6 帧 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 可配」",
+  "claim": "「6 帧」与「≈10fps」两个数字都无出处：① 现成同一份面板宿主 WebViewPanelHost 的捕获间隔常量是 30（CaptureIntervalTicks = 30），SpikeWindow.cs、EditorWindow.cs 也是 30；工件未说明为何从 30 改成 6。② 全仓（除 out/ 与本工件 4 份文件）搜 `60fps|10fps|每 6 帧|每6帧` 为 0 命中，没有任何实测帧率或 60fps 假设的出处；「10fps」只在未声明的 60fps 假设下等于 60÷6，若生产帧率 30fps 则 6 帧=5fps。③ spec 把「每 6 帧」写成 MUST，等于把凭空数字固化成验收。",
+  "problem": "违反 AGENTS「设计里禁止发明上下限魔数」：默认值与换算都没有四类合法来源（用户原话 / 产品已有常量 / 平台硬限制 / 配置项默认值依据）。现存 30 帧是有出处的（既有测试夹具与编辑器窗口的抓窗节奏），工件直接改成 6 且不解释；「≈10fps」是把 6 帧乘以未验证的 60fps。设计把这条当作「未响应」的核心对策，默认值错会让面板刷新率与文档承诺不符或反过来拖帧，却无法从工件判断该按哪个值验收。",
+  "evidence": "见 证据-溯源-002.md：WebViewPanelHost.cs/SpikeWindow.cs/EditorWindow.cs 三处 30 常量原文、全仓 60fps/10fps/每6帧 0 命中的命令输出、6×10fps 的换算依赖。",
+  "suggested_fix": "二选一并写进工件：① 默认值改用有出处的 30 帧（或写成配置项，默认值=现存 30），「≈10fps」删掉；② 保留 6 帧，但补一条实测证据（生产帧循环实测帧率 → 6 帧对应多少 fps），并把「默认 6」降级为「初始值，由 task 3.1 实测后写死」。无论哪种，spec.md:33 的 MUST 只留「按可配间隔 + 输入后立即补」，不写死数字。",
+  "evidence_ref": "证据-溯源-002.md"
+}

@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-溯源-004",
+  "id": "主张-溯源-004",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/editor-imgui-shell/design.md:6、design.md:22（D1）、design.md:29（D2）、design.md:38（D5）、design.md:50（风险）、tasks.md:9（2.1）；对照 Scripting/Managed/Editor/EditorService.cs:177/204/512、IMGUIContext/IMGUIContext.cpp:54-74、501-506",
+  "anchor": "design.md:29「窗口名与 C++ DockBuilder 名单对齐（SceneView/检查器/资产浏览器/Hierarchy/Console——检查器需加进名单，见 D5）」；design.md:38「C++ DockBuilder 名单加「检查器」（现已有 SceneView/SceneView2/Hierarchy/Inspector/Console/资产浏览器……统一用现名单的 `Inspector` 英文名装 index.html）」；design.md:6「Host.Tick → EditorService.Tick（:177）…CreateEditorWindow（:204/:512）」",
+  "claim": "符号与名单多数核得住：EditorSceneView、WebViewPanelHost.Resize（:377）、AssetBrowserProbe、UpdateDockingFrame（:550）、SetFrameCallback（:95）、index.html 在 out/build/x64-debug/bin/editor-web/ 都存在。但两处溯源不实：① design 对「检查器是否已在 DockBuilder 名单」自相矛盾——D2 说「检查器需加进名单」，D5 说「现已有 Inspector…统一用现名单的 Inspector 英文名」，实际代码名单 6 个（Hierarchy/Inspector/SceneView/SceneView2/Console/资产浏览器）已含 Inspector，根本不用加；② 行号锚点 Tick(:177) 是定义、CreateEditorWindow(:512) 是定义，但 :204 是**调用点** `CreateEditorWindow(backend, renderBound)`，工件写成「CreateEditorWindow（:204/:512）建 WebView2 壳」把调用点当定义，且项目规则禁止用行号做锚点。",
+  "problem": "实现者按 D2 会去改 C++ 名单加「检查器」，正好会破坏 imgui-docking-sceneview 3.1 的布局判据（design.md:50 自己承认「检查器页未在 dock 名单」是风险）；按 D5 则不该改。同一份 design 给出相反动作，2.1 的验收要么改坏 3.1 要么按 D5 不改——这是会直接导致实现走偏的内部矛盾。行号锚点 204 还会随编辑漂移。",
+  "evidence": "见 证据-溯源-004.md：design.md 第 29/38/50 行原文、IMGUIContext.cpp 名单常量与 DockBuilderDockWindow 6 行原文、EditorService.cs 177/204/512 三行原文。",
+  "suggested_fix": "统一成一句：「检查器窗用现名单已有英文名 Inspector，不加新窗名（否则破坏 3.1 布局判据）」；删掉 D2 的「需加进名单」与 D5 开头的「名单加「检查器」」。行号锚点改成逐字引文（如 `internal static void Tick(`、`private static void CreateEditorWindow(`），删掉 :204。",
+  "evidence_ref": "证据-溯源-004.md"
+}

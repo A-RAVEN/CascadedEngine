@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-003",
+  "id": "主张-一致-003",
+  "face": "工件一致性",
+  "severity": "misleading",
+  "artifact": "openspec/changes/editor-imgui-shell/design.md（D2）；Scripting/Managed/AssetBrowserProbe.cs；IMGUIContext/IMGUIContext.cpp（SceneView 的 id 映射）",
+  "anchor": "design.md:26「`SceneView(\"检查器\", 1, inspectorTex)`」；design.md:27「`SceneView(\"资产浏览器\", 2, assetTex)`——assetTex 来自 WebViewPanelHost(assets.html)，复用 AssetBrowserProbe 的 oracle/折叠/刷新」；AssetBrowserProbe.cs:57「internal const int SceneId = 1;」；AssetBrowserProbe.cs:702「SceneViewRect rect = s_imgui.SceneView(WindowTitle, SceneId, texture);」；IMGUIContext.cpp:714「m_SceneViewContentRects[sceneId] = m_LastSceneViewContentRect;」",
+  "claim": "D2 给检查器 id=1、资产浏览器 id=2，但被声明「复用」的 AssetBrowserProbe 把 SceneId 写死为 1，并以 SceneView(WindowTitle, SceneId, texture) 调用；原样复用则资产浏览器仍是 1，与检查器 1 撞号；把探针改成 2 又是一处未列入 tasks 的代码改动。C++ 侧 m_SceneViewContentRects 以 id 为键、GetSceneViewContentRect(sceneId) 按 id 取矩形，两个面板同 id 会互相覆盖同一个读数槽，检查器与资产浏览器的 per-id 矩形读数无法同时成立。",
+  "problem": "D2 的数字没有对照被复用组件的现有常量：AssetBrowserProbe.SceneId 是 const 1，call site 直接把常量传给 SceneView；design 却要求资产浏览器用 2。要么实现时改探针常量（工件没写这条任务，且会改归档组件的既有读数口径），要么实际资产浏览器仍是 1（与 design 文档不符）。更实际的风险是 id 撞号：id 不是 dock 键（dock 键是窗口标题），但它是 C++ 的 per-scene 矩形映射键，D7 验收若要分别读取检查器区域与资产浏览器区域，两个面板同用 1 时只能读到后写的一个，另一个被覆盖；而 design 与 tasks 都没有规定 id 必须唯一，也没写谁来改 AssetBrowserProbe 的 SceneId。",
+  "evidence": "见 证据-一致-003.md：D2 的三行 SceneView 调用、AssetBrowserProbe.SceneId 常量与调用点、IMGUIContext 的 GetSceneViewContentRect/m_SceneViewContentRects、现有探针的 id 用法（SceneView=0、SceneView2=1、浮动=7），以及命令输出。",
+  "suggestion": "二选一并写进工件：① 保留资产浏览器沿用 AssetBrowserProbe 的 id=1，把检查器改成未被占用的 id（如 2），SceneView 用 0；② 把 AssetBrowserProbe.SceneId 参数化，在 tasks 里加一条「改探针 SceneId 可传入并保持原有单面板读数不变」的验收。无论哪种，在 spec 或 design 里写明「SceneView id 是 C++ per-scene 矩形映射键，必须唯一」，并在 tasks 2.1 加一条可失败读数：GetSceneViewContentRect(检查器 id) 与 GetSceneViewContentRect(资产浏览器 id) 两个矩形都非空且不相等。",
+  "evidence_ref": "证据-一致-003.md"
+}

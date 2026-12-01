@@ -1,0 +1,19 @@
+4.4 截图视觉验收核对记录（2026-12-01 主循环）
+
+截图：evidence/4.4-截图.png（PrintWindow 按 HWND 抓「ImGui Editor Shell Test Window」，未置前、未动用户窗口；
+      原图 %TEMP%\dsh-screen\ImGui_Editor_Shell_Test_Window-20261201-105133-349.png，build7 Vulkan 交互会话）。
+
+主循环 read_image 逐区核对（对照 tasks 4.4 写死特征）：
+1. SceneView 面板：绿底 + 红色三角形 ✅（读数侧呈现证明 scene=(590,197)=(0,0,255,255) BGRA 纯红，
+   清屏绿 (0,128,0) 与 2.1 五点采样一致；色值写死 (0,128,0)/(255,0,0)）。
+2. 资产浏览器面板：「已连接」+「刷新资产」+「共 30 条」+ 树顶 Game/GameEntry.cs、Images
+   （MonValley_A_Loo / koutPoint_2k.hdr / test.png / vulkanlogo.png）、Models ✅（写死特征齐）；
+   面板只有网页纹理里那一条滚动条（ImGui 第二条已去，NoScrollbar 生效）✅。
+3. Hierarchy 占位窗（左上标签页）✅；Console 占位窗（「Console：占位窗（日志/命令协议后续批）」）✅。
+4. 已知干扰项：白色「脚本建的窗口」是 UserScript 探针副产物（非壳面板），压 SceneView 左上，
+   首轮截图已连同问题说明 present 给用户。
+5. 已 present 给用户：首轮（含白窗问题说明）与修复后各一次（present 卡片
+   「修复后 Vulkan 交互画面：完整壳（绿底红三角+资产树+单滚动条），白窗已修」）。
+
+结论：三面板写死特征全部可见且与读数一致，4.4 验收通过。
+遗留（不影响本条）：真实滚轮滚树与拖回 2→1 的用户复验随 4.1 一并补。

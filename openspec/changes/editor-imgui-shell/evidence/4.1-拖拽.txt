@@ -1,0 +1,37 @@
+4.1 拖出原生窗口 + 拖回还原 验收证据（2026-12-01 主循环，真实鼠标 SendInput 注入，非程序摆位）
+
+注入方式：SendInput（移动+按键全走系统输入链；脚本先 SetProcessDpiAwarenessContext(-4) 按 125% DPI
+物理像素换算——早前 SetCursorPos 版本因 DPI 虚拟化偏移 1.25 倍全部打偏，已弃用并记录在案）。
+被测窗口置顶（SetWindowPos TOPMOST）保证事件落在被测窗而非遮挡窗。
+
+一、拖出（视口 1→2）
+- 用户真实拖拽（2026-11-30，会话 eis-interactive）：日志平台视口 1→2（帧 33609→35082 段）。
+- 主循环 SendInput 复验（2026-12-01，会话 eis-interactive9，build10）：从主窗「资产浏览器」标签
+  (873,520) 拖至窗外 (1600,500) → 生成独立平台视口浮窗（标题 资产浏览器，(1546,491)-(1832,754)），
+  日志 platform_viewports=2。截图 evidence/4.1-拖出.png。
+
+二、拖回（视口 2→1，停靠态可交互）
+- 抓浮窗 ImGui 标题栏（▼ 资产浏览器 行）拖进主窗松手 → platform_viewports=2→1，
+  面板重新停靠主窗右下（IMGUIContext 兜底：松手时仍浮于平台视口且鼠标在主窗内 ⇒ 重建默认布局）。
+  截图 evidence/4.1-拖回.png。
+- 拖回后交互：SendInput 点 Game 节点 → 折叠成功（GameEntry.cs 消失），
+  读数 asset_forward_down=1 / asset_forward_up=1。截图 evidence/4.1-拖回后点树.png。
+- 红态对照：修复前（build7）同样拖法 platform_viewports 恒 2、无停靠预览（三次尝试记录于会话
+  eis-interactive7 日志与当轮汇报）——判据能失败。
+
+三、原生停靠诊断（shell_drag_*，build10 拖回松手前）
+- moving=资产浏览器、payload=1、clickoffset=74,14、mouse=700,600、hovered=资产浏览器
+  ⇒ ImGui 载荷产生正常，原生路径卡在「目标没接受」；兜底覆盖功能，原生预览/吸附留后续（子 agent 知悉）。
+
+四、拖出态浮窗滚轮（修订记录 15 ②，初验红 → 修复后复验通过）
+- 初验（build10）：悬停浮窗内容区发 5 格滚轮，asset_forward_wheel 恒 0、树不滚。
+  根因（子 agent 定位）：浮窗虽经 IWindowSystem::NewWindow 创建（ImGui_Impl_CreateWindow →
+  windowSystem->NewWindow，非官方 GLFW 后端），滚动回调能触发，但命中判定坐标系不一致——
+  内容区矩形是主视口相对、浮窗局部鼠标是相对浮窗客户区，拖出态必然落空。
+- 修复：OnRealScroll 把事件窗口局部鼠标换算到主视口相对坐标
+  （local + eventWindow.GetWindowPos() − mainWindow.GetWindowPos()）。
+- 复验（build11，SendInput 5 格 @ 浮窗 (1689,620)）：asset_forward_wheel=5、asset_wheel_events=5、
+  asset_wheel_last=1616,518、asset_forward_skip=750；区域截图（%TEMP% 会话 region-20261201-120119-691.png）
+  确认浮窗内树滚到 Shaders 子树（FinalBlit.slang 等），与停靠态一致。
+
+结论：拖出 + 拖回 + 拖出态滚轮全部通过（真实鼠标、双向、可交互、红态在先），4.1 通过。

@@ -491,6 +491,23 @@ namespace graphics_backend
 			CA_LOG_WARN("VulkanGraphExecutor: No dedicated compute queue family available; asyncCompute will be degraded to synchronous");
 		}
 
+		// editor-imgui-shell 交互验收（白窗）：交换链重建若发生在 `Prepare` 之后（原位置在 Phase 4.5
+		// 的 acquire 循环里），`Prepare` 阶段读到的交换链 image 状态就还是旧图的快照，重建帧的布局
+		// 过渡会拿旧 layout 当起点（验证层：pSubmits[0] 期望 PRESENT_SRC、实际 UNDEFINED）。这里在
+		// 准备阶段之前先把过期的交换链重建掉（acquire 循环里的同名检查保留，幂等），让整帧都基于新
+		// image 的 UNDEFINED 起点。
+		if (!graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		{
+			for (auto& backBufferImage : graph->GetFinalizePass().m_PresentBackBuffers)
+			{
+				VulkanWindowHandle* pWindow = backBufferImage.GetWindowPtr<VulkanWindowHandle>();
+				if (pWindow != nullptr && pWindow->IsValid() && pWindow->NeedsRecreation())
+				{
+					pWindow->RecreateSwapchain();
+				}
+			}
+		}
+
 		auto prepareStart = std::chrono::high_resolution_clock::now();
 
 		// Phase 1: Prepare

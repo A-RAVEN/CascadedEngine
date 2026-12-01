@@ -100,6 +100,8 @@ namespace Scripting.Managed.Editor
 
         internal bool ControllerReady;
         internal bool NavigationDone;
+        /// <summary>控制器已 Close（关停落点可核：editor-imgui-shell 3.1 的「控制器 Close」读数）。</summary>
+        internal bool Closed;
         /// <summary>错误：**错误码 + 说明**（spec R1：运行时缺失/控制器创建失败 MUST 显式报错点名原因）。</summary>
         internal string Error = string.Empty;
         /// <summary>当前（或最近一次）导航目标。</summary>
@@ -119,8 +121,18 @@ namespace Scripting.Managed.Editor
         internal int CaptureFail;
         internal int CaptureSkip;
         internal int LastCaptureFrame;
+        // editor-imgui-shell 3.1 / design D5：捕获任务的**起始帧**与**输入触发的补捕起始帧**。
+        // 面板帧号 = 调用方传给 `Pump` 的帧号（资产探针用自己 Tick 计数）。补捕帧号 − 输入帧号 ≤ 1 可核。
+        internal int LastCaptureStartFrame;
+        internal int InputCaptureStartFrame;
         internal string CaptureError = string.Empty;
         internal int CaptureIntervalTicks = 30;
+        // editor-imgui-shell 3.1：点击补捕判据需要「当前有没有在飞的捕获」与「距下一次周期捕获还有几帧」
+        //（在飞时 RequestCapture 按既有语义计 skip，补捕帧号就不是这次输入的）。
+        internal bool CaptureInFlight => m_CaptureTask != null;
+        internal int CaptureCountdown => m_CaptureCountdown;
+        // 事件触发捕获的请求帧（-1 = 没有待处理的补捕请求）；PumpCapture 真正发起任务时消费它。
+        private int m_RequestedCaptureFrame = -1;
 
         // ExecuteScriptAsync 页面握手（独立 oracle，spec R3）。
         internal int ScriptFrame;
@@ -338,8 +350,12 @@ namespace Scripting.Managed.Editor
             }
         }
 
-        /// <summary>事件触发的一次抓窗（导航完成 / 注入后）。正在抓的那一次还没回来时计一次 skip（不静默合并）。</summary>
-        internal void RequestCapture()
+        /// <summary>
+        /// 事件触发的一次抓窗（导航完成 / 注入后）。正在抓的那一次还没回来时计一次 skip（不静默合并）。
+        /// `requestFrame` 是事件发生时的面板帧号：下一次真正**发起**捕获任务时把它记进
+        /// `InputCaptureStartFrame`（editor-imgui-shell 3.1 的「补捕帧号 − 输入帧号 ≤ 1」判据）。
+        /// </summary>
+        internal void RequestCapture(int requestFrame = -1)
         {
             if (m_Step != 4)
             {
@@ -352,6 +368,10 @@ namespace Scripting.Managed.Editor
                 return;
             }
             m_CaptureCountdown = 0;
+            if (requestFrame >= 0)
+            {
+                m_RequestedCaptureFrame = requestFrame;
+            }
         }
 
         /// <summary>事件触发的一次页面握手（点击注入后立刻重读页面真值）。</summary>
@@ -449,6 +469,14 @@ namespace Scripting.Managed.Editor
             {
                 var stream = new System.IO.MemoryStream();
                 m_CaptureStream = stream;
+                // 起始帧（3.1）：捕获计数按「完成帧 − 完成帧」算间隔时用它才是发起时刻；
+                // 输入触发的补捕额外消费 `m_RequestedCaptureFrame`，写 `InputCaptureStartFrame`。
+                LastCaptureStartFrame = frame;
+                if (m_RequestedCaptureFrame >= 0)
+                {
+                    InputCaptureStartFrame = frame;
+                    m_RequestedCaptureFrame = -1;
+                }
                 m_CaptureTask = m_Controller.CoreWebView2.CapturePreviewAsync(
                     CoreWebView2CapturePreviewImageFormat.Png, stream);
             }
@@ -923,6 +951,7 @@ namespace Scripting.Managed.Editor
         {
             string p = m_Config.ReadingPrefix;
             Append(block, p + "_controller", ControllerReady ? 1 : 0);
+            Append(block, p + "_closed", Closed ? 1 : 0);
             Append(block, p + "_nav", NavigationDone ? 1 : 0);
             Append(block, p + "_url", Target.Length != 0 ? Target : "-");
             Append(block, p + "_host_hwnd", (long)ParentHwnd);
@@ -939,6 +968,11 @@ namespace Scripting.Managed.Editor
             Append(block, p + "_capture_fail", CaptureFail);
             Append(block, p + "_capture_skip", CaptureSkip);
             Append(block, p + "_capture_frame", LastCaptureFrame);
+            Append(block, p + "_capture_start_frame", LastCaptureStartFrame);
+            Append(block, p + "_input_capture_start_frame", InputCaptureStartFrame);
+            Append(block, p + "_capture_interval", CaptureIntervalTicks);
+            Append(block, p + "_capture_inflight", CaptureInFlight ? 1 : 0);
+            Append(block, p + "_capture_countdown", CaptureCountdown);
             Append(block, p + "_capture_error", CaptureError.Length == 0 ? "-" : CaptureError);
             Append(block, p + "_script_frame", ScriptFrame);
             Append(block, p + "_script_error", ScriptError.Length == 0 ? "-" : ScriptError);
@@ -974,6 +1008,7 @@ namespace Scripting.Managed.Editor
         internal string Shutdown(string dataFolder)
         {
             string cleanup = "-";
+            Closed = true;
             try
             {
                 if (m_Controller != null)

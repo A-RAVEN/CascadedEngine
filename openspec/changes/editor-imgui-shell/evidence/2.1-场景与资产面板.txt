@@ -1,0 +1,57 @@
+editor-imgui-shell 任务 2.1 验收证据：ImGuiEditorShell 的 SceneView + 资产浏览器 + 占位窗
+============================================================================================
+记录时间：2026-12-01 10:5x（Asia/Hong_Kong，数值取 build5 的 run4；build7 复跑仍 exit 0）
+构建：build5（含交互验收反馈的 NoScrollbar / 真实滚轮修复），主循环执行 `python build.py --config Debug`；
+      其后 build7 又修了 Vulkan 交换链重建（后端内部，headless 两后端复跑 exit 0），
+      2.1 的内容区/像素读数结构不受影响。
+原始日志（主循环保存，逐字可复核）：
+  Vulkan：%TEMP%\eis-vk-run4.log.txt（stdout）/ eis-vk-run4-editor.txt（读数文件快照）
+  D3D12 ：%TEMP%\eis-d3d-run4.log.txt / eis-d3d-run4-editor.txt
+说明：两后端均 exit 0；2.1 的读数在两后端逐字相同、与后端无关。**NoScrollbar 改动后复跑数值不变**
+      （内容区仍 523x180 / 803x340、资产面板仍 270x228），证明该改动只去掉 ImGui 自己那条滚动条、
+      不改 1:1 内容几何。
+
+一、SceneView 区域像素（背景 (0,128,0)、三角 (255,0,0)，容差 ±2、多点采样）
+--------------------------------------------------------------------------------
+原始行（Vulkan 与 D3D12 逐字相同；%TEMP%\eis-vk-run4.log.txt）：
+  TestEditorImGuiShell 2.1（初始尺寸）：SceneView 内容区 (189.0,27.0 523.0x180.0) 五点上采样 ——
+      四角=(0,127,0,255)、中心=(255,0,0,255)
+  TestEditorImGuiShell 2.1（1000x640）：SceneView 内容区 (189.0,27.0 803.0x340.0) 五点上采样 ——
+      四角=(0,127,0,255)、中心=(255,0,0,255)
+判据：`(0,127,0)` 在 (0,128,0) 的容差 ±2 内（清屏 (0,0.5,0,1) 的读回量化值）；中心 (255,0,0) 精确。
+      四角采样点 = 内容区 10% 内缩的四角，中心 = 内容区中心；覆盖「三角覆盖中心、四角是清屏」。
+      期望值与 EditorSceneView 的清屏 (0,0.5,0,1) 同源，**不是**探针的 (0,255,0)。
+
+二、窗口尺寸变化后场景纹理 1:1 重建（不糊）
+--------------------------------------------------------------------------------
+同一用例在初始窗口（720x480）与 SetWindowSize(1000,640) 后各采一次：
+  * 初始内容区 523x180 ⇒ 纹理尺寸由 `waitForSceneRt` 断言 = 内容区（±1；未通过会在采样前以
+    `E_EDITORSHELL_SCENE_RT` 失败）；
+  * 改尺寸后内容区 803x340 ⇒ 第二次采样前同样经 `waitForSceneRt` 断言 1:1；
+  * 读数文件快照：`shell_rect_sceneview=189.00,27.00,803.00,340.00`、`shell_scene_renders=541`（逐帧渲）、
+    `shell_scene_rt` 运行期出现 `523x180` 与 `803x340`（与内容区一致；末值 `0x0` 是关停后场景纹理已释放）。
+  证据：%TEMP%\eis-vk-run4-editor.txt 的 `shell_rect_sceneview=` / `shell_scene_renders=` 行与
+      `shell_scene_rt=` 的取值集合。
+
+三、资产浏览器：真实 30 条含 Shaders/Game/Images + summary
+--------------------------------------------------------------------------------
+原始行（两后端逐字相同）：
+  TestEditorImGuiShell 2.1：资产树 30 条、top=[Game|Images|Models|Shaders]、summary=共 30 条
+      （SceneView 绿底红三角已核）
+读数文件快照（%TEMP%\eis-vulkan-run.txt）：
+  asset_nav=1、asset_capture_ok=7、asset_tree_file_count=30、asset_tree_top_dirs=Game|Images|Models|Shaders、
+  asset_tree_open_dirs=Game=1|Images=1|Models=1|Shaders=1|Test=1、asset_tree_present=1、
+  asset_rect=722.00,404.00,270.00,228.00、asset_page_size=270x228、asset_png_size=270x228、
+  asset_capture_fail=0、asset_capture_skip=0、asset_script_error=-。
+判据：顶层目录集合含 Shaders/Game/Images（另 Models），条目 30、summary「共 30 条」（真实 CAResources
+      内容根口径：29 文件 + 1 条 source-omitted）。
+
+四、名单与占位窗（代码 + 读数）
+--------------------------------------------------------------------------------
+  * 窗名：`Scripting/Managed/Editor/ImGuiEditorShell.cs` 的 SceneViewWindow="SceneView"、AssetBrowserWindow
+    =AssetBrowserProbe.WindowTitle（"资产浏览器"）、HierarchyWindow="Hierarchy"、ConsoleWindow="Console"
+    —— 全部是 IMGUIContext.cpp DockBuilder 名单现有英文名，未新增名单项、未用中文「检查器」。
+  * 占位窗：`DrawPlaceholder` 用 Begin/Text/End 写占位文本；读数 `shell_window_hierarchy=1`、
+    `shell_window_console=1`、`shell_window_asset=1`、`shell_window_sceneview=1`（读数文件快照行）。
+  * 不改 EditorSceneView 语义：`EditorSceneView.cs` 未被改动（`git diff --stat` 里无该文件）；
+    2.1 复用的是渲染内容（三红顶点 + TestSimpleTriangle + 清屏 (0,0.5,0,1)）经 DockingSceneTarget 外部纹理。

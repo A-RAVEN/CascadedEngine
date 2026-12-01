@@ -250,6 +250,10 @@ namespace Scripting.Managed
                 // imgui-asset-browser 2.1：资产浏览器探针用同一个通用宿主，关闭顺序同上（漏挂会留下
                 // 控制器与 UDF 锁，spike 收尾实测过 partial:5）。
                 AssetBrowserProbe.Shutdown();
+                // editor-imgui-shell 3.1：生产 ImGui 壳的资产面板（嵌入模式）与场景纹理同样关在
+                // 引擎窗口/后端表面之前。EditorService.Shutdown 已经调过它一次（幂等），这里兜住
+                // 「壳被单独启动、服务已先关」的路径。
+                Editor.ImGuiEditorShell.Shutdown();
                 // 关闭顺序（csharp-render-texture-sampling 任务 3.1）：参数结构 → 纹理 → 图 → 离屏目标
                 // → 后端表面。纹理排在参数结构之后：结构持纹理引用，先放持有者。
                 LogShutdownStep("1/4 参数结构表面对象");
@@ -1147,6 +1151,15 @@ namespace Scripting.Managed
         }
 
         /// <summary>
+        /// editor-imgui-shell 2.1：生产 ImGui 壳启动时要按需绑定 IImGui / IImGuiUI 反向函数表，
+        /// 和既有探针一样只走生成表面的编号查询；引擎函数表还没到手时返回空（壳写命名错误码，不静默）。
+        /// </summary>
+        internal static EngineApiMirror* EngineApi()
+        {
+            return s_api;
+        }
+
+        /// <summary>
         /// imgui-docking-sceneview 1.1 / 5.1：docking/SceneView 探针要用的渲染后端糖层。与既有渲染探针
         /// 共用同一份按需绑定（门控关时不进这条路径，零行为）；绑定失败时返回空，由探针把原因写进读数。
         /// </summary>
@@ -1163,6 +1176,16 @@ namespace Scripting.Managed
         internal static IWindow ScriptMainWindow()
         {
             return s_system != null ? s_window : null;
+        }
+
+        /// <summary>
+        /// editor-imgui-shell 3.1：资产浏览器探针要注册**真实滚轮**回调（`IWindowSystem.SetScrollCallback`，
+        /// 10 类窗口回调之一）——这里交出最近一次 `EnsureBound` 绑定的窗口系统表面对象；还没绑好时返回空
+        /// （探针写 `E_ASSETBROWSER_SCROLL_CALLBACK`，不静默降级）。
+        /// </summary>
+        internal static IWindowSystem ScriptMainWindowSystem()
+        {
+            return s_system;
         }
 
         /// <summary>

@@ -1,0 +1,10 @@
+{
+  "id": "主张-验收-001",
+  "face": "验收可失败性",
+  "severity": "blocking",
+  "claim": "SceneView 的「绿底红三角（写死像素）」实际没有写死任何东西：四份工件里没有任何采样坐标、采样矩形或期望 RGBA（按 255/128/RGBA/像素坐标 grep 为 0 命中）。而真实渲染的绿有两个来源且不是同一个绿——EditorSceneView 的清屏是 (0,0.5,0,1)（读回约 (0,128,0,255)），CSharpTriangleProbe 的清屏是 (0,1,0,1)（既有断言背景 (0,255,0,255)、中心 (255,0,0,255)），工件却把两者写成「同款」。照抄既有期望会误红，按实测回填则恒绿；且三角形顶点 (-0.25,-0.25)/(0.25,-0.25)/(0,0.5) 覆盖视口中心，只采中心或只采角落都能各过一半，无法证明「绿底」与「红三角」同时存在。",
+  "artifact指针": "openspec/changes/editor-imgui-shell/tasks.md 第 9 行（2.1「SceneView 区域=绿底红三角（写死像素）」、同条「尺寸变化时场景纹理 1:1 重建不糊」）；specs/editor-imgui-shell/spec.md 第 24 行（「SceneView 区域 MUST=绿底红三角像素（写死）」）、第 29 行（「1:1 重建（像素不糊），三角保持居中比例」）；design.md 第 5 行（Context「与 CSharpTriangleProbe 同款夹具」）、第 31 行（D3「三红顶点三角 + TestSimpleTriangle + 绿清屏」）、第 42 行（D7「SceneView 区域=场景绿底红三角像素」）；proposal.md 第 7 行（「EditorSceneView 渲三红顶点三角，与探针同款」）",
+  "证据指针": "evidence/对抗验证/证据-验收-001.md；Scripting/Managed/Editor/EditorSceneView.cs:19（自称「与 CSharpTriangleProbe 相同的夹具值」）、:26-29（ClearGreen = 0.5f）、:113-118（三顶点颜色 1,0,0）；Scripting/Managed/UserScript.cs:1277-1281（CSharpTriangleProbe「清除色 (0, 1, 0, 1)」）；Test/GPUBackendTester/Main.cpp:2905-2906（既有期望背景 (0,255,0,255)、中心 (255,0,0,255)）、:5134（编辑器 scene 的「背景是 (0,128,0) 的清除色」）",
+  "建议": "把判据写死到可核的点与值：给「SceneView 内容区」矩形和至少三个采样点——左上角背景 (0,128,0,255)、内容区中心 (255,0,0,255)、三角外右上角背景 (0,128,0,255)——并注明读回通道（GPU Readback 还是 WGC），三点同时比对才同时证明「绿底」与「红三角」。若想沿用 (0,255,0,255)，必须同时把 EditorSceneView 的 ClearGreen 改成 1.0 并删掉「复用不改语义」，否则不许写「与探针同款」。1:1 另写：场景纹理宽高 == SceneView 内容区宽高（容差写明，例如照既有 E_SCENEVIEW_RT_SIZE 的 ≤4），并给出读取该尺寸的读数键；「三角保持居中比例」要么删掉，要么写死三角包围盒相对内容区的比例。",
+  "status": "未修复（只读攻击；未改工件与代码）"
+}

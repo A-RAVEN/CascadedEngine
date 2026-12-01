@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-一致-001",
+  "id": "主张-一致-001",
+  "face": "工件一致性",
+  "severity": "blocking",
+  "artifact": "openspec/changes/editor-imgui-shell/proposal.md（Modified Capabilities）；openspec/changes/editor-imgui-shell/specs/editor-imgui-shell/spec.md（要求 2）；openspec/specs/editor-window-panel/spec.md（Scene view 要求）",
+  "anchor": "proposal.md:28「（无 spec 级改动：仅后端模式（SHELL=off）已在 imgui-asset-browser 的 MODIFIED 里生效；CASCADED_EDITOR_UI 是新门控，webview 默认路径的要求不变。）」；editor-window-panel/spec.md:93「目标窗口 MUST 是 scene view：编辑器开启期间，服务 MUST 经生成绑定的渲染后端表面（C# 糖层）每帧向其**左侧视口区域**渲染三角形（窗口视口区域 + 同区域尺寸离屏捕获双目标）……展示证明 MUST 走 resource-readback……读回窗口真实 swapchain backbuffer 视口区域中心像素」；本 change spec.md:19「SceneView 窗渲场景内容（复用 EditorSceneView 渲染路径：三红顶点三角+绿清屏，渲进 SceneView 外部纹理，尺寸 1:1 跟随内容区）」",
+  "claim": "proposal 声明本 change「无 spec 级改动」，但生效规范 editor-window-panel 的「Scene view 必须由渲染后端真实渲染并证明展示」没有以 CASCADED_EDITOR_SHELL=on 为条件：它要求「编辑器开启期间」服务每帧向目标窗口左侧视口区域渲染三角形（窗口视口 + 同尺寸离屏捕获双目标），并从窗口真实 swapchain backbuffer 读回中心像素。UI=imgui 模式强制 SHELL=off、场景渲进外部 GPUTexture、不渲窗口 backbuffer，按字面直接违反这条仍在生效的 MUST。因此本 change 不能声明「无 spec 级改动」，必须为 editor-window-panel 补 MODIFIED，把该要求限定在 SHELL=on/webview 路径，并补一条 imgui 外部纹理的对应场景。",
+  "problem": "三份文本互相矛盾：① proposal 的 Modified 写「无」；② 生效规范 editor-window-panel 第 93 行的 Scene view 要求是无条件 MUST（同一份规范第 54-55 行的「单窗口分栏壳」要求反而明确写了「当 CASCADED_EDITOR_SHELL=on（默认）时」，证明作者知道怎么加门控，Scene view 这条漏了）；③ 本 change 新 spec 第 19 行要求场景渲进 SceneView 外部纹理，与第 93 行的窗口视口 + 捕获目标 + backbuffer 读回不是同一条路径。SHELL=off 这一段本身确实已被 imgui-asset-browser 的 MODIFIED 同步进生效规范（第 55 行末尾），proposal 这句没错；漏的是同一份规范里另一条无条件的 Scene view 要求。实现侧 EditorService.RenderFrame 在 SHELL=off 时因 s_scene==null 直接返回，旧路径根本不跑。后果：UI=imgui 模式下，生效规范里仍有一条 MUST 无法满足，验收无法引用规范自证；若按旧规范补窗口 backbuffer 渲染，又与本 change 的「不建 WebView2 壳窗、场景进外部纹理」相冲突。",
+  "evidence": "见 证据-一致-001.md：生效规范第 92-101 行逐字引文、第 54-55 行壳要求带 SHELL=on 前置的对照、EditorService.RenderFrame 在 s_scene==null 时直接 return 的源码、本 change 新 spec 的外部纹理要求，以及读取命令输出。",
+  "suggestion": "在本 change 的 specs/ 下新增 specs/editor-window-panel/spec.md 的 ## MODIFIED Requirements，把「Scene view 必须由渲染后端真实渲染并证明展示」整条重述为「当 CASCADED_EDITOR_SHELL=on（默认）时」，并注明 SHELL=off + UI=imgui 时场景渲进外部 GPUTexture、由 ImGui SceneView 采样，不做窗口 backbuffer 读回；proposal 的 Modified Capabilities 改为列出这条。同时在 tasks 里加一条能失败的验收：对生效规范文本 grep「Scene view 必须由渲染后端真实渲染并证明展示」后，紧随的条件句必须含 CASCADED_EDITOR_SHELL=on；不补这条则 UI=imgui 的验收与生效规范对不上。",
+  "evidence_ref": "证据-一致-001.md"
+}

@@ -1,0 +1,10 @@
+{
+  "claim_id": "主张-存在-003",
+  "face": "真实存在性",
+  "severity": "misleading",
+  "artifact": "openspec/changes/editor-imgui-shell/ 的 design.md（D2 与 D5、风险节）、specs/editor-imgui-shell/spec.md（第 2 条要求与场景）",
+  "anchor": "design.md D2：「`SceneView(\"检查器\", 1, inspectorTex)`——inspectorTex 来自 WebViewPanelHost(index.html)」与「窗口名与 C++ DockBuilder 名单对齐（SceneView/检查器/资产浏览器/Hierarchy/Console——检查器需加进名单，见 D5）」；design.md D5：「C++ DockBuilder 名单加「检查器」……统一用现名单的 `Inspector` 英文名装 index.html」；spec.md 第 2 条：「dock 布局 MUST 用 C++ DockBuilder 名单（Inspector 用名单现有英文名）」",
+  "problem": "D2 把检查器窗命名为中文「检查器」，并写明「检查器需加进名单」；但 C++ 的 DockBuilder 分配名单里没有这个名字：现有窗口名常量是 `\"SceneView\"` / `\"SceneView2\"` / `\"SceneView Float\"`（故意不 dock）/ `\"Hierarchy\"` / `\"Inspector\"` / `\"Console\"` / `\"资产浏览器\"`，`DockBuilderDockWindow` 只分配 Hierarchy、Inspector、SceneView、SceneView2、Console、资产浏览器 六个；`IMGUIContext.cpp` 全文「检查器」零命中。D2 第 29 行说「检查器需加进名单」，D5 与 spec 又要求「统一用现名单的 Inspector 英文名」，同一份 design 里三处互相矛盾。按 D2 字面实现 `SceneView(\"检查器\", 1, tex)`，C++ 的 `DrawSceneView` 只会 `ImGui::Begin(\"检查器\")` 开一个不在分配名单里的窗，AssetBrowserProbe 的源码注释已经把这种情形的后果写死：「必须与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致，否则被 dock 不了」——结果是浮动窗，第 2 条要求的「dock 布局 MUST 用 C++ DockBuilder 名单」与场景里的「含 SceneView/Inspector/资产浏览器/Hierarchy/Console 窗」同时不成立。",
+  "evidence": "命令与真实输出见 证据-存在-003.md。关键读数：`Select-String IMGUIContext/IMGUIContext.cpp -Pattern '检查器'` → 计数 0；窗口名常量 → `\"SceneView\"`、`\"SceneView2\"`、`\"SceneView Float\"`、`\"Hierarchy\"`、`\"Inspector\"`、`\"Console\"`、`\"资产浏览器\"`；`DockBuilderDockWindow(` 六处逐字为 `kHierarchyWindow` / `kInspectorWindow` / `kSceneViewWindow` / `kSceneView2Window` / `kConsoleWindow` / `kAssetBrowserWindow`；`DrawSceneView` 逐字 `ImGui::Begin(title.c_str());`；AssetBrowserProbe.cs 注释逐字「必须与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致，否则被 dock 不了」。",
+  "suggestion": "把 D2 的两处「检查器」改成「Inspector」（与 D5、spec 一致），删掉「检查器需加进名单」这句（名单已有 Inspector，不需要加）；D2 的 `SceneView(\"检查器\", 1, …)` 改成 `SceneView(\"Inspector\", 1, …)`。若确实想保留中文标题，则必须同时改 C++ 常量与 `DockBuilderDockWindow` 名单，并把 3.1 布局用例里按 `\"Inspector\"` 取窗的断言一起改（现有用例逐字 `GetWindowRect(\"Inspector\", …)`），工件里要列这条任务；只改一边就会得到浮动窗或旧用例判红。"
+}

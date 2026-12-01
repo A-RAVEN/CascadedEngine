@@ -1,0 +1,49 @@
+editor-imgui-shell 任务 4.2 验收证据：TestEditorImGuiShell 注册四处（缺一判红）
+================================================================================
+记录时间：2026-11-30 22:3x（Asia/Hong_Kong）
+判据：`--list`、`--test` 分派、`docs/testing.md` 清单、回归清单（`docs/testing.md`「改完代码必须跑的最小集合」）
+四处缺一判红。
+
+一、`--list`（真实运行，exit 0；测试计数 36）
+--------------------------------------------------------------------------------
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --list
+实跑输出末 6 行：
+  TestImGuiSceneViewSpike
+  TestImGuiDockingSceneView
+  TestImGuiMultiViewport
+  TestImGuiWebViewPanel
+  TestImGuiAssetBrowser
+  TestEditorImGuiShell
+计数：`^  Test` 行 = 36 个（上一版 35 + 本用例），末行 = TestEditorImGuiShell。
+另：`--test TestEditorImGuiShell --headless 10` 已真跑过（首跑 Vulkan exit 0），证分派可达。
+
+二、`--test` 分派（Test/GPUBackendTester/Main.cpp，逐字引文）
+--------------------------------------------------------------------------------
+  逐字引文 1：`else if (strcmp(testName.c_str(), "TestEditorImGuiShell") == 0)`
+  逐字引文 2：`runTestWithDiagnostics("TestEditorImGuiShell", TestEditorImGuiShell);`
+  函数定义逐字引文：`void TestEditorImGuiShell(TestContext& ctx)`（在 main 之前）
+  复核：`Select-String -Path 'Test/GPUBackendTester/Main.cpp' -Pattern 'strcmp\(testName.c_str\(\), "TestEditorImGuiShell"\)'`
+
+三、`docs/testing.md` 清单（逐字引文）
+--------------------------------------------------------------------------------
+  逐字引文 1（层② 概览）：`当前 **36** 个测试` + 独立进程清单里的 `TestEditorImGuiShell`
+  逐字引文 2（测试清单行末）：`… / TestImGuiAssetBrowser / TestEditorImGuiShell。`
+  逐字引文 3（第 36 条说明）：`TestEditorImGuiShell` 由 `editor-imgui-shell` 加入（**第 36 条，`--list` 最后一行…`
+  逐字引文 4（层② 段）：`当前清单一共 36 条` + 独立进程清单里的 `TestEditorImGuiShell`
+  复核：`Select-String -Path 'docs/testing.md' -Pattern 'TestEditorImGuiShell'` → 5 处命中
+       （测试清单行、第 36 条说明、层② 概览、层② 段、回归清单命令）。
+
+四、回归清单（docs/testing.md「改完代码必须跑的最小集合」，逐字引文）
+--------------------------------------------------------------------------------
+  `… --backend vulkan --test TestEditorImGuiShell --headless 10`
+  `… --backend d3d12 --test TestEditorImGuiShell --headless 10`
+  `$env:CASCADED_EDITOR_SHELL_SELFTEST='no-ui'; … --test TestEditorImGuiShell --headless 10`（负控）
+  `$env:CASCADED_EDITOR_SHELL_SELFTEST='no-frame-host'; …`（红态，必须失败并点名 E_EDITORSHELL_NO_ONFRAME）
+
+五、复核命令（可逐条重跑）
+--------------------------------------------------------------------------------
+  Select-String -Path 'Test/GPUBackendTester/Main.cpp' -Pattern 'std::cout << "  TestEditorImGuiShell'
+  Select-String -Path 'Test/GPUBackendTester/Main.cpp' -Pattern 'strcmp\(testName.c_str\(\), "TestEditorImGuiShell"\)'
+  Select-String -Path 'docs/testing.md' -Pattern 'TestEditorImGuiShell'
+  out\build\x64-debug\bin\GPUBackendTester.exe --list

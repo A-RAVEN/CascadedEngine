@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-溯源-003",
+  "id": "主张-溯源-003",
+  "face": "无中生有",
+  "severity": "misleading",
+  "artifact": "openspec/changes/editor-imgui-shell/design.md:6、design.md:14、specs/editor-imgui-shell/spec.md:45-57、tasks.md:15；对照 Test/GPUBackendTester/Main.cpp:15214-15228、IMGUIContext/IMGUIContext.cpp:66-67、751-765",
+  "anchor": "design.md:6「**ImGui 零件全归档**：门控帧路径（NewFrame→dockspace→OnFrame→Render→UpdatePlatformWindows，多视口拖出原生窗口）」；design.md:14「多视口拖出原生窗口已就绪」；spec.md:47/57「把资产浏览器拖出主窗 MUST 生成新平台视口」",
+  "claim": "工件把「多视口拖出原生窗口」列进「零件全归档 / 已就绪」。仓库唯一的多视口用例 TestImGuiMultiViewport 不是靠用户拖拽：它设环境变量 `CASCADED_IMGUI_DOCKING_FLOAT_VIEWPORT`，由 IMGUIContext.cpp:763 在窗口 Begin 之前 `ImGui::SetNextWindowPos` 把窗口矩形放到主视口右边界外（`mainViewport->Pos.x + mainViewport->Size.x + 120`），ImGui 的 WindowSelectViewport 才判定不受主视口包含、建平台视口。测试代码全程 0 处 IsMouseDragging / DragWindow / 拖拽，注释自己写明是「SetNextWindowPos 到主视口矩形右边界之外」。",
+  "problem": "「拖出」被写成已归档能力，但验证的动作是「程序把窗口摆到视口外」，不是用户拖着窗口标签出主窗。ImGui 侧「窗口矩形不在主视口内 → 自动建平台视口」这条内部路径确实存在，所以机制不算凭空；但用户从 dock 节点把资产浏览器拖出来（undock + 拖拽）这个交互从未被验证，而 spec 4.1 的验收对象正是这个交互。工件因此低估了 task 4.1 的风险（拖拽出 dock 可能因 docking 拦截、拖拽阈值等失败）。",
+  "evidence": "见 证据-溯源-003.md：IMGUIContext.cpp:66-67、751-765 摆位代码原文；Main.cpp:15214-15228 的机制注释与 15284/15323 的 SetEnvA；全仓测试 0 处鼠标拖窗命中的命令输出。",
+  "suggested_fix": "把 design.md:6/14 的「多视口拖出原生窗口」改成「窗口被置到主视口外→自动建平台视口（程序摆位已验证；用户拖拽未验证）」，并在 tasks.md:15（4.1）的验收里明确「用真实鼠标拖资产浏览器标签出主窗」，红态同时覆盖「拖拽不生成视口」。",
+  "evidence_ref": "证据-溯源-003.md"
+}

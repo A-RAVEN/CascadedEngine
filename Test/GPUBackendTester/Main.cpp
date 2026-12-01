@@ -81,6 +81,10 @@
 #include <CACore/CAModuleManager.h>
 #include <CACore/CAHash.h>
 #include <IMGUIContext/IMGUIContext.h>
+#include <imgui.h>
+// 4.1 拖回诊断要读 ImGui 内部状态（g.MovingWindow / g.DragDropPayload / g.ActiveIdClickOffset /
+// g.HoveredWindow）：跨视口停靠卡在哪一步（载荷没产生 / 目标没接受）只能从这里分辨。
+#include <imgui_internal.h>
 #include <crtdbg.h>
 #include <windows.h>
 #include "private/MiniDump.h"
@@ -5217,6 +5221,9 @@ void TestEditorWindowPanel(TestContext& ctx)
 			// 所以每个会碰 CASCADED_EDITOR 的用例/守卫都把它清回未设置。
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
+			// editor-imgui-shell：UI 门控与捕获间隔（残留会把后续用例拖进 imgui 壳模式或改捕获节奏）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_WIDTH", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
@@ -6991,6 +6998,9 @@ void TestEditorAssetBrowser(TestContext& ctx)
 			// 依赖壳窗的用例超时；残留 =ignore-off 会在不该建壳时建壳）。
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
+			// editor-imgui-shell：UI 门控与捕获间隔（残留会把后续用例拖进 imgui 壳模式或改捕获节奏）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
@@ -7896,6 +7906,9 @@ void TestWebRenderSpike(TestContext& ctx)
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
+			// editor-imgui-shell：UI 门控与捕获间隔（残留会把后续用例拖进 imgui 壳模式或改捕获节奏）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SPIKE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
@@ -10830,6 +10843,9 @@ void TestSourceImporters(TestContext& ctx)
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
+			// editor-imgui-shell：UI 门控与捕获间隔（残留会把后续用例拖进 imgui 壳模式或改捕获节奏）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
@@ -11844,6 +11860,9 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
+			// editor-imgui-shell：UI 门控与捕获间隔（残留会把后续用例拖进 imgui 壳模式或改捕获节奏）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", nullptr);
@@ -12594,6 +12613,9 @@ void TestUnifiedContentModel(TestContext& ctx)
 			::SetEnvironmentVariableA("CASCADED_EDITOR", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", nullptr);
+			// editor-imgui-shell：UI 门控与捕获间隔（残留会把后续用例拖进 imgui 壳模式或改捕获节奏）。
+			::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", nullptr);
 			::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
@@ -13525,7 +13547,9 @@ namespace
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", "CASCADED_IMGUI_ASSET_BROWSER_SHUTDOWN",
 				"CASCADED_IMGUI_ASSET_BROWSER_RED", "CASCADED_IMGUI_ASSET_BROWSER_HOLD",
-				"CASCADED_EDITOR_SHELL", "CASCADED_EDITOR_SHELL_SELFTEST" })
+				"CASCADED_EDITOR_SHELL", "CASCADED_EDITOR_SHELL_SELFTEST",
+				// editor-imgui-shell：UI 门控 / 捕获间隔（残留 UI=imgui 会让后续用例进入 ImGui 壳模式）。
+				"CASCADED_EDITOR_UI", "CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
 			}
@@ -16913,6 +16937,8 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		~ImGuiAssetBrowserEnvGuard()
 		{
 			for (char const* name : { "CASCADED_EDITOR", "CASCADED_EDITOR_SHELL", "CASCADED_EDITOR_SHELL_SELFTEST",
+				// editor-imgui-shell：UI 门控 / 捕获间隔（透传用例也清，避免外部残留改变编辑器模式）。
+				"CASCADED_EDITOR_UI", "CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL",
 				"CASCADED_EDITOR_PORT", "CASCADED_EDITOR_READINGS_FILE", "CASCADED_EDITOR_STOP",
 				"CASCADED_EDITOR_SELFTEST", "CASCADED_EDITOR_SOURCE_DISPLAY", "CASCADED_EDITOR_PROJECT_ROOT",
 				"CASCADED_EDITOR_WEBVIEW2_DATA", "CASCADED_EDITOR_PANEL_WIDTH", "CASCADED_EDITOR_DOCK_HEIGHT",
@@ -18056,6 +18082,1563 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	       "临时根写文件点刷新条目出现/消失、红①/红③/红② 三红态互异");
 }
 
+// ---- TestEditorImGuiShell（editor-imgui-shell 1.1 / 2.1 / 3.1 / 4.2 的编辑器载体验收用例）----
+//
+// **这是 C++ 侧的编辑器 ImGui 帧宿主**（design D1）：`CASCADED_EDITOR_UI=imgui` 时本用例建窗、登记窗口实例、
+// 初始化 IMGUIContext（同时开 `CASCADED_IMGUI_DOCKING_FRAME=1`），然后每帧照 RunGatedDockingFrame 的序列驱动：
+//   UpdateSystem → 宿主 Tick（EditorService → ImGui 壳的 C# IImGuiUI 反向实现建好并写句柄）
+//   → 读到句柄就 SetFrameCallback（**这一步是帧宿主**；没有它 OnFrame 永不被调、四窗不存在）
+//   → UpdateIMGUI（NewFrame → dockspace → OnFrame → Render → UpdatePlatformWindows）
+//   → PrepareDrawData → Draw → Present → ExecuteGraph。
+//
+// 覆盖（tasks 1.1 / 2.1 / 3.1）：
+//   * 1.1：OnFrame 每帧递增、四窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
+//   * 2.1：SceneView 内容区背景 (0,128,0)、三角 (255,0,0)（容差 ±2、四点背景 + 中心多点采样，**不是**
+//          探针的 (0,255,0)）；资产树真实 30 条含 Shaders/Game/Images；窗口尺寸变化后场景纹理 1:1 重建；
+//   * 3.1：捕获按默认 30 帧间隔增长（10 帧窗口内不增 —— 非每帧）、`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL`
+//          改成 8 后下一轮间隔缩短（可配可核）、点击后补捕帧号 − 输入帧号 ≤ 1、连续 6 秒交互
+//          `IsHungAppWindow==0` 且泵计数/OnFrame 持续增长、读数键齐全、关停挂 Shutdown（控制器 Close + UDF 收尾读数）。
+//
+// 自检变体（`CASCADED_EDITOR_SHELL_SELFTEST`，只为构造可失败证据）：
+//   * `no-ui`        —— 负控：不设 `CASCADED_EDITOR_UI`、显式 SHELL=off 起仅后端服务并跑帧 ⇒ ImGui 壳 MUST NOT
+//                       被创建（无 `shell_*` 读数、窗口计数不增）；
+//   * `no-frame-host` —— 红态：UI=imgui 但**不注入帧回调**（等价于"没有帧宿主"）⇒ 用例必须失败并点名
+//                       `E_EDITORSHELL_NO_ONFRAME`（OnFrame 不调 ⇒ 四窗不存在）。
+namespace
+{
+	// 本用例每帧有四路写入（C# 壳 / 资产探针 / 编辑器服务行 / C++ 帧宿主），读数文件会到数 MB 级；
+	// 等待循环里每帧全量扫描会把判据拖成 IO 抖动。这里只读**尾部** 512KB 并取同名键的最后一次出现 ——
+	// 所有被读的键都在每帧/关停块里持续写出，尾部窗口足够覆盖（`shell_ui_handle` 只在启动时写一次，
+	// 那时文件还远小于尾部窗口，仍是全量）。
+	std::string ReadProbeValueTail(std::filesystem::path const& path, char const* key)
+	{
+		std::ifstream in(path, std::ios::in | std::ios::binary);
+		if (!in)
+		{
+			return std::string();
+		}
+		in.seekg(0, std::ios::end);
+		std::streamoff const size = in.tellg();
+		if (size <= 0)
+		{
+			return std::string();
+		}
+		constexpr std::streamoff kTailBytes = 512 * 1024;
+		std::streamoff const start = size > kTailBytes ? size - kTailBytes : 0;
+		in.seekg(start, std::ios::beg);
+		std::string text;
+		text.resize(static_cast<std::size_t>(size - start));
+		in.read(text.data(), static_cast<std::streamsize>(text.size()));
+		std::size_t begin = 0;
+		if (start > 0)
+		{
+			std::size_t const newline = text.find('\n');
+			if (newline == std::string::npos)
+			{
+				return std::string();
+			}
+			begin = newline + 1;
+		}
+		std::string value;
+		std::string const prefix = std::string(key) + "=";
+		std::size_t lineStart = begin;
+		while (lineStart < text.size())
+		{
+			std::size_t const lineEnd = text.find('\n', lineStart);
+			std::string line = text.substr(lineStart, lineEnd == std::string::npos ? std::string::npos :
+				lineEnd - lineStart);
+			if (!line.empty() && line.back() == '\r')
+			{
+				line.pop_back();
+			}
+			if (line.rfind(prefix, 0) == 0)
+			{
+				value = line.substr(prefix.size());
+			}
+			if (lineEnd == std::string::npos)
+			{
+				break;
+			}
+			lineStart = lineEnd + 1;
+		}
+		return value;
+	}
+
+	// 编辑器 ImGui 帧宿主（design D1 的 C++ 侧）：建窗 + 登记 + Initialize 一次，之后每帧 RunFrame。
+	struct EditorImGuiFrameHost
+	{
+		TestContext* ctx = nullptr;
+		cs_script::IScriptHost* host = nullptr;
+		castl::shared_ptr<IWindow> window;
+		imgui_display::IImGuiUI* ui = nullptr;
+		std::filesystem::path readings;
+		std::string windowTitle = "ImGui Editor Shell Test Window";
+		int width = 0;
+		int height = 0;
+		int frames = 0;
+		int pumps = 0;
+		HWND hwnd = nullptr;
+		bool callbackSet = false;
+		bool allowCallback = true;
+		// editor-imgui-shell 交互验收反馈（白窗定位）：每帧的呈现/执行计数与「Present 前 backbuffer 回读」证明。
+		// 用来区分「根本没渲染」与「渲染了但 PrintWindow 抓不到」（flip 内容抓取限制）。
+		int presentItems = 0;
+		int executedFrames = 0;
+		int skippedGraphs = 0;
+		std::string presentProof = "-";
+		// 测试用合成鼠标通道（`CASCADED_IMGUI_ASSET_BROWSER_MOUSE*`）：headless 下判据依赖写死坐标；
+		// 交互模式关掉它，探针退到主窗真实鼠标（3.1 的「真实鼠标透传」在交互模式可人工验证）。
+		bool syntheticMouse = false;
+		float mouseX = 0.0f;
+		float mouseY = 0.0f;
+		bool mouseDown = false;
+		int wheel = 0;
+
+		bool Initialize(std::string* error)
+		{
+			*error = std::string();
+			if (ctx == nullptr || host == nullptr || ctx->pIMGUIContext == nullptr)
+			{
+				*error = "上下文 / IScriptHost / IMGUIContext 取不到";
+				return false;
+			}
+			// design D1：UI=imgui 必须同时开门控 docking 帧路径（否则 UpdateIMGUI 走后摇的 demo 路径、
+			// OnFrame 永不被调）。测试已显式设过，这里再钉一次，防调用顺序变化漏设。
+			if (EnvTextA("CASCADED_EDITOR_UI") == "imgui")
+			{
+				::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+			}
+			auto newWindow = ctx->pWindowSystem->NewWindow(720, 480, windowTitle);
+			window = newWindow.lock();
+			if (!window)
+			{
+				*error = "IWindowSystem::NewWindow 返回空弱引用";
+				return false;
+			}
+			host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+			host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx->pWindowSystem);
+			{
+				auto scheduler = ctx->pThreadManager->NewScheduler();
+				auto initializeGraph = castl::make_shared<GPUGraph>();
+				ctx->pIMGUIContext->Initialize(ctx->editorConfigPath, window, initializeGraph.get());
+				ctx->pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+			}
+			window->GetWindowSize(width, height);
+			{
+				// 跑前清 imgui.ini（与既有用例同一口径；本批不做布局持久化）。
+				std::error_code ignored;
+				std::filesystem::remove("imgui.ini", ignored);
+			}
+			ImGui::GetIO().IniFilename = nullptr;
+			void* handle = window->GetNativeWindowHandle();
+			hwnd = handle == nullptr ? nullptr : *static_cast<HWND*>(handle);
+			if (hwnd == nullptr)
+			{
+				*error = "主窗 HWND 为空（IsHungAppWindow 判据不可执行）";
+				return false;
+			}
+			CA_LOG("TestEditorImGuiShell：窗口 {}x{}（HWND 0x{:X}）、IMGUIContext 已初始化、门控帧已开"
+			       "（CASCADED_IMGUI_DOCKING_FRAME={}）",
+			       width, height, reinterpret_cast<uintptr_t>(hwnd), EnvTextA("CASCADED_IMGUI_DOCKING_FRAME"));
+			return true;
+		}
+
+		// 合成鼠标 → 探针读数通道（与 TestImGuiAssetBrowser 同一注入约定：连坐标带按钮一起给）。
+		void PublishInjection() const
+		{
+			if (!syntheticMouse)
+			{
+				::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE", nullptr);
+				::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON", nullptr);
+				::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", nullptr);
+				return;
+			}
+			::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE",
+			                          (std::to_string(mouseX) + "," + std::to_string(mouseY)).c_str());
+			::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON", mouseDown ? "1" : "0");
+			::SetEnvironmentVariableA("CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL",
+			                          wheel != 0 ? std::to_string(wheel).c_str() : nullptr);
+		}
+
+		bool TrySetFrameCallback()
+		{
+			if (callbackSet)
+			{
+				return true;
+			}
+			uint64_t const handle = std::strtoull(ReadProbeValueTail(readings, "shell_ui_handle").c_str(), nullptr, 10);
+			if (handle == 0)
+			{
+				return false;
+			}
+			std::vector<unsigned char> tableStorage;
+			auto* table = FetchReverseTable<imgui_display__IImGuiUIApi_v2>(
+				host, kBindingInterfaceIdimgui_display__IImGuiUI, tableStorage);
+			if (table == nullptr)
+			{
+				CA_LOG_ERR("TestEditorImGuiShell：取不到 IImGuiUI 反向函数表，无法注入帧回调");
+				return false;
+			}
+			ui = static_cast<imgui_display::IImGuiUI*>(table->ResolveImpl(handle));
+			if (ui == nullptr)
+			{
+				CA_LOG_ERR("TestEditorImGuiShell：ResolveImpl(句柄 {}) 返回空，无法注入帧回调",
+				           static_cast<unsigned long long>(handle));
+				return false;
+			}
+			ctx->pIMGUIContext->SetFrameCallback(ui);
+			callbackSet = true;
+			CA_LOG("TestEditorImGuiShell：C++ 帧宿主已把 IImGuiUI（句柄 {}）注入 SetFrameCallback —— OnFrame 从本帧起每帧被调",
+			       static_cast<unsigned long long>(handle));
+			return true;
+		}
+
+		void RunFrame(ImageHandle captureTarget = ImageHandle())
+		{
+			++frames;
+			PublishInjection();
+			ctx->pWindowSystem->UpdateSystem();
+			++pumps;
+			ImGuiIO& io = ImGui::GetIO();
+			// 测试进程的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
+			io.AddFocusEvent(true);
+			if (syntheticMouse)
+			{
+				io.AddMousePosEvent(mouseX, mouseY);
+				io.AddMouseButtonEvent(0, mouseDown);
+			}
+			(void)host->Tick(0.016);
+			if (!callbackSet && allowCallback)
+			{
+				(void)TrySetFrameCallback();
+			}
+			ctx->pIMGUIContext->UpdateIMGUI();
+			auto scheduler = ctx->pThreadManager->NewScheduler();
+			castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
+			ctx->pIMGUIContext->PrepareDrawData(graph.get());
+			ctx->pIMGUIContext->Draw(graph.get(), captureTarget);
+			presentItems = static_cast<int>(ctx->pIMGUIContext->GetWindowHandles().size());
+			for (auto& surface : ctx->pIMGUIContext->GetWindowHandles())
+			{
+				graph->Present(ImageHandle(surface));
+			}
+			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
+			{
+				ctx->pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+				++executedFrames;
+			}
+			else
+			{
+				++skippedGraphs;
+			}
+			WriteHostReadings();
+		}
+
+		// 呈现证明（交互诊断）：按既有编辑器用例同一机制，登记「下一帧 Present 前捕获」窗口 backbuffer，
+		// 跑一帧含 Present 的图，读回并采样 SceneView 内容区中心（三角红 / 清屏绿都算渲染成功）。
+		// 结果写进 `shell_present_proof`（ok=1/0 + 采样点 + 字节 + 色序 + backbuffer 尺寸）。
+		// 若没有可呈现的窗口句柄、Readback 被拒绝或 3 秒内捕获不到，都写成显式原因（不静默、不无限等）。
+		void CaptureWindowPresentProof()
+		{
+			if (ctx == nullptr || window == nullptr || ctx->pIMGUIContext == nullptr)
+			{
+				presentProof = "no-context";
+				return;
+			}
+			if (presentItems <= 0)
+			{
+				presentProof = "no-present-items";
+				return;
+			}
+			auto const handles = ctx->pIMGUIContext->GetWindowHandles();
+			if (handles.empty())
+			{
+				presentProof = "no-window-handle";
+				return;
+			}
+			auto surface = handles.front();
+			auto const& descriptor = surface->GetBackbufferDescriptor();
+			if (descriptor.width == 0u || descriptor.height == 0u)
+			{
+				presentProof = "bad-backbuffer";
+				return;
+			}
+			uint64_t const bytes = GetImageByteSize(descriptor.width, descriptor.height, descriptor.format);
+			if (bytes == 0u)
+			{
+				presentProof = "unsupported-format";
+				return;
+			}
+			std::vector<uint8_t> pixels(static_cast<std::size_t>(bytes), 0u);
+			auto token = ctx->pGPUBackend->Readback(ImageHandle(surface), pixels);
+			if (!token)
+			{
+				presentProof = "readback-rejected";
+				return;
+			}
+			RunFrame();
+			auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+			while (!token->IsReady() && std::chrono::steady_clock::now() < deadline)
+			{
+				RunFrame();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			if (!token->IsReady())
+			{
+				presentProof = "capture-timeout";
+				return;
+			}
+			cacore::Rect<float> content{};
+			int clientWidth = 0;
+			int clientHeight = 0;
+			window->GetWindowSize(clientWidth, clientHeight);
+			if (clientWidth <= 0 || clientHeight <= 0)
+			{
+				presentProof = "bad-client";
+				return;
+			}
+			if (!ctx->pIMGUIContext->GetSceneViewContentRect(0, &content) || content.width <= 0.0f ||
+			    content.height <= 0.0f)
+			{
+				presentProof = "no-content-rect";
+				return;
+			}
+			uint32_t const sampleX = static_cast<uint32_t>((content.x + content.width * 0.5f) *
+				static_cast<float>(descriptor.width) / static_cast<float>(clientWidth));
+			uint32_t const sampleY = static_cast<uint32_t>((content.y + content.height * 0.5f) *
+				static_cast<float>(descriptor.height) / static_cast<float>(clientHeight));
+			if (sampleX >= descriptor.width || sampleY >= descriptor.height)
+			{
+				presentProof = "sample-out-of-range";
+				return;
+			}
+			bool const bgra = descriptor.format == ETextureFormat::E_B8G8R8A8_UNORM;
+			// 多点取样：SceneView 中心（判渲染）+ 左上角 / 右下角 / 底边中点。
+			// 「交换链里画面正确但屏幕白」时，这四个点能区分「整张图都没画」与「只画了上半部分」。
+			struct ProofPoint
+			{
+				char const* name;
+				uint32_t x;
+				uint32_t y;
+			};
+			ProofPoint const points[] = {
+				{ "scene", sampleX, sampleY },
+				{ "tl", 10u, 10u },
+				{ "br", descriptor.width > 20u ? descriptor.width - 10u : 0u,
+					descriptor.height > 20u ? descriptor.height - 10u : 0u },
+				{ "bc", descriptor.width / 2u, descriptor.height > 20u ? descriptor.height - 10u : 0u },
+			};
+			std::string sampleText;
+			bool rendered = false;
+			for (ProofPoint const& point : points)
+			{
+				std::size_t const index =
+					(static_cast<std::size_t>(point.y) * descriptor.width + point.x) * 4u;
+				if (point.x >= descriptor.width || point.y >= descriptor.height || index + 3u >= pixels.size())
+				{
+					sampleText += std::string(" ") + point.name + "=oob";
+					continue;
+				}
+				uint8_t const b0 = pixels[index];
+				uint8_t const b1 = pixels[index + 1];
+				uint8_t const b2 = pixels[index + 2];
+				uint8_t const b3 = pixels[index + 3];
+				int const red = bgra ? b2 : b0;
+				int const green = b1;
+				int const blue = bgra ? b0 : b2;
+				// SceneView 内容区中心在三角形里（设计 D4 写死红 255,0,0）；若中心落在清屏 (0,128,0) 也算渲染成功
+				// （布局异常时中心可能是背景，但画面仍是壳的）。
+				if (std::string(point.name) == "scene")
+				{
+					rendered = (red == 255 && green == 0 && blue == 0 && b3 == 255) ||
+						(red == 0 && green == 127 && blue == 0);
+				}
+				sampleText += std::string(" ") + point.name + "=(" + std::to_string(point.x) + "," +
+					std::to_string(point.y) + ":" + std::to_string(b0) + "," + std::to_string(b1) + "," +
+					std::to_string(b2) + "," + std::to_string(b3) + ")";
+			}
+			ImGuiIO& proofIo = ImGui::GetIO();
+			presentProof = std::string("ok=") + (rendered ? "1" : "0") + sampleText + " order=" +
+				(bgra ? "BGRA" : "RGBA") + " backbuffer=" + std::to_string(descriptor.width) + "x" +
+				std::to_string(descriptor.height) + " client=" + std::to_string(clientWidth) + "x" +
+				std::to_string(clientHeight) + " display=" + std::to_string(static_cast<int>(proofIo.DisplaySize.x)) +
+				"x" + std::to_string(static_cast<int>(proofIo.DisplaySize.y)) + " fbscale=" +
+				std::to_string(proofIo.DisplayFramebufferScale.x) + "x" +
+				std::to_string(proofIo.DisplayFramebufferScale.y);
+			CA_LOG("TestEditorImGuiShell 呈现证明（Present 前窗口 backbuffer 回读）：{}", presentProof);
+		}
+
+		// C++ 侧才有的读数（ImGui 平台视口 / Win32 消息泵 / 窗矩形与 dock 状态）写进壳的读数文件：
+		// 五窗、内容区、平台视口数、泵计数、hung 判据都从这一份文件核（design D7）。
+		void WriteHostReadings() const
+		{
+			if (readings.empty())
+			{
+				return;
+			}
+			std::ofstream out(readings, std::ios::app);
+			if (!out)
+			{
+				return;
+			}
+			out << "shell_frame=" << frames << "\n";
+			out << "shell_pump=" << pumps << "\n";
+			out << "shell_platform_viewports=" << ImGui::GetPlatformIO().Viewports.Size << "\n";
+			out << "shell_hung=" << (hwnd != nullptr && ::IsHungAppWindow(hwnd) ? 1 : 0) << "\n";
+			// 交互白窗定位读数：每帧是否组了图、执行了几次、跳过几次、窗口是否最小化、客户区尺寸。
+			out << "shell_present_items=" << presentItems << "\n";
+			out << "shell_executed_frames=" << executedFrames << "\n";
+			out << "shell_skipped_graphs=" << skippedGraphs << "\n";
+			out << "shell_present_proof=" << presentProof << "\n";
+			out << "shell_minimized=" << (window != nullptr && window->GetWindowMinimized() ? 1 : 0) << "\n";
+			// ImGui 本节产生的顶点/索引数：0 = 壳这一帧没画东西（m_Draw=false ⇒ 无窗口 pass ⇒ 无 Present）。
+			{
+				ImDrawData* drawData = ImGui::GetDrawData();
+				out << "shell_imgui_vtx=" << (drawData != nullptr ? drawData->TotalVtxCount : -1) << "\n";
+				out << "shell_imgui_idx=" << (drawData != nullptr ? drawData->TotalIdxCount : -1) << "\n";
+			}
+			{
+				int clientWidth = 0;
+				int clientHeight = 0;
+				if (window != nullptr)
+				{
+					window->GetWindowSize(clientWidth, clientHeight);
+				}
+				out << "shell_client=" << clientWidth << "x" << clientHeight << "\n";
+				// 交换链实际尺寸：与客户区不等 = 交换链没跟着 resize，右侧会出现未上屏黑带。
+				if (window != nullptr)
+				{
+					auto surface = ctx->pGPUBackend->GetWindowHandle(window);
+					if (surface != nullptr)
+					{
+						auto const& descriptor = surface->GetBackbufferDescriptor();
+						out << "shell_backbuffer=" << descriptor.width << "x" << descriptor.height << "\n";
+					}
+					else
+					{
+						out << "shell_backbuffer=-\n";
+					}
+				}
+			}
+			// 4.1 拖回诊断（只在拖动/拖放期间写）：ImGui 的跨视口停靠要两件事同时成立——① 被拖窗口
+			// 是 g.MovingWindow 且点击偏移落在标题栏内（才会 SetDragDropPayload(WINDOW)）；② 目标宿主
+			// 窗口的 DockNodeUpdate 里 AcceptDragDropPayload 看到这个载荷。读数分开记，卡在哪步一眼能看。
+			{
+				ImGuiContext* imguiContext = ImGui::GetCurrentContext();
+				if (imguiContext != nullptr &&
+				    (imguiContext->MovingWindow != nullptr || imguiContext->DragDropActive))
+				{
+					out << "shell_drag_moving="
+					    << (imguiContext->MovingWindow != nullptr ? imguiContext->MovingWindow->Name : "-") << "\n";
+					out << "shell_drag_payload="
+					    << (imguiContext->DragDropActive &&
+					                imguiContext->DragDropPayload.IsDataType(IMGUI_PAYLOAD_TYPE_WINDOW)
+					            ? 1
+					            : 0)
+					    << "\n";
+					out << "shell_drag_clickoffset=" << imguiContext->ActiveIdClickOffset.x << ","
+					    << imguiContext->ActiveIdClickOffset.y << "\n";
+					out << "shell_drag_mouse=" << imguiContext->IO.MousePos.x << "," << imguiContext->IO.MousePos.y
+					    << "\n";
+					out << "shell_drag_hovered="
+					    << (imguiContext->HoveredWindow != nullptr ? imguiContext->HoveredWindow->Name : "-") << "\n";
+				}
+			}
+			cacore::Rect<float> dockRoot{};
+			if (ctx->pIMGUIContext->GetDockSpaceRootRect(&dockRoot))
+			{
+				out << "shell_dock_root=" << dockRoot.x << "," << dockRoot.y << "," << dockRoot.width << ","
+				    << dockRoot.height << "\n";
+			}
+			else
+			{
+				out << "shell_dock_root=-\n";
+			}
+			struct NamedWindow
+			{
+				char const* key;
+				char const* title;
+			};
+			NamedWindow const windows[] = {
+				{ "sceneview", "SceneView" },
+				{ "asset", "资产浏览器" },
+				{ "hierarchy", "Hierarchy" },
+				{ "console", "Console" },
+			};
+			for (NamedWindow const& named : windows)
+			{
+				cacore::Rect<float> rect{};
+				if (ctx->pIMGUIContext->GetWindowRect(named.title, &rect))
+				{
+					out << "shell_winrect_" << named.key << "=" << rect.x << "," << rect.y << "," << rect.width << ","
+					    << rect.height << "\n";
+				}
+				else
+				{
+					out << "shell_winrect_" << named.key << "=-\n";
+				}
+				out << "shell_windocked_" << named.key << "="
+				    << (ctx->pIMGUIContext->IsWindowDocked(named.title) ? 1 : 0) << "\n";
+			}
+		}
+	};
+
+	struct EditorImGuiShellEnvGuard
+	{
+		~EditorImGuiShellEnvGuard()
+		{
+			for (char const* name : { "CASCADED_EDITOR", "CASCADED_EDITOR_SHELL", "CASCADED_EDITOR_UI",
+				"CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", "CASCADED_EDITOR_SHELL_SELFTEST",
+				"CASCADED_EDITOR_PORT", "CASCADED_EDITOR_READINGS_FILE", "CASCADED_EDITOR_STOP",
+				"CASCADED_EDITOR_SELFTEST", "CASCADED_EDITOR_SOURCE_DISPLAY", "CASCADED_EDITOR_PROJECT_ROOT",
+				"CASCADED_EDITOR_WEBVIEW2_DATA", "CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_CJK_FONT",
+				"CASCADED_IMGUI_ASSET_BROWSER", "CASCADED_IMGUI_ASSET_BROWSER_MODE",
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL" })
+			{
+				::SetEnvironmentVariableA(name, nullptr);
+			}
+		}
+	};
+}
+
+void TestEditorImGuiShell(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		CA_LOG("[TestEditorImGuiShell 失败] {}: {}", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	// ---- 0. 环境清理（异常路径也清）+ 三变体 ----
+	EditorImGuiShellEnvGuard envGuard;
+	std::string const selftest = EnvTextA("CASCADED_EDITOR_SHELL_SELFTEST");
+	bool const noUi = selftest == "no-ui";
+	bool const noFrameHost = selftest == "no-frame-host";
+	if (!selftest.empty() && !noUi && !noFrameHost)
+	{
+		fail("E_EDITORSHELL_SELFTEST", "未知的自检变体 CASCADED_EDITOR_SHELL_SELFTEST=\"" + selftest +
+			"\"（只认 no-ui / no-frame-host）");
+	}
+
+	cs_script::IScriptHost* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (host == nullptr || !host->IsAvailable())
+	{
+		fail("E_EDITORSHELL_HOST", "IScriptHost 取不到或托管侧不可用");
+	}
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_EDITORSHELL_CONTEXT", "IMGUIContext 取不到");
+	}
+
+	std::filesystem::create_directories("test_output");
+	// 会话读数文件：编辑器服务行 + ImGui 壳 `shell_*` + C++ 帧宿主读数都在这一份（ReadProbeValue 取最后一值）。
+	char const* const readingsPath = "test_output/TestEditorImGuiShell_editor.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readingsPath, ignored);
+	}
+	// 服务端口 18491（避开既有 18390-18399、18490、18498/18499）。
+	int const port = 18491;
+
+	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 30 条。
+	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
+
+	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(port).c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", readingsPath);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL_SELFTEST", selftest.empty() ? nullptr : selftest.c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
+	// 1.1：UI=imgui 必须同时开 docking 门控帧（design D1）。负控变体不设 UI（webview 默认）。
+	::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+	// 中文窗标题「资产浏览器」需要 CJK 字体（与 TestImGuiAssetBrowser 同一门控）。
+	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+	if (noUi)
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);
+		::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", "off");
+	}
+	else
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR_UI", "imgui");
+		// 故意不设 CASCADED_EDITOR_SHELL：UI=imgui 必须**强制**仅后端（读数 shell=off 自证）。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+	}
+
+	// ---- 1. 编辑器载体：建窗 + 登记 + Initialize（第一帧 Tick 由 Host 走状态机）----
+	EditorImGuiFrameHost frameHost;
+	frameHost.ctx = &ctx;
+	frameHost.host = host;
+	frameHost.readings = readingsPath;
+	frameHost.syntheticMouse = ctx.headlessFrames > 0;
+	frameHost.allowCallback = !noFrameHost;
+	std::string initError;
+	if (!frameHost.Initialize(&initError))
+	{
+		fail("E_EDITORSHELL_INIT", initError);
+	}
+	int baselineWindowCount = 0;
+	{
+		int32_t const firstTick = host->Tick(0.016);
+		if (firstTick != 1)
+		{
+			fail("E_EDITORSHELL_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
+		}
+		// 第一次 Tick 之后取基线（UserScript 探针窗已建；之后本用例只该有 WebView2 子窗，不是 IWindowSystem 窗）。
+		baselineWindowCount = ctx.pWindowSystem->GetWindowCount();
+	}
+
+	auto readText = [&readingsPath](char const* key) { return ReadProbeValueTail(readingsPath, key); };
+	auto readInt = [&readingsPath](char const* key) -> long long {
+		return std::strtoll(ReadProbeValueTail(readingsPath, key).c_str(), nullptr, 10);
+	};
+	auto runFrames = [&frameHost](int count) {
+		for (int index = 0; index < count; ++index)
+		{
+			frameHost.RunFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto waitForReading = [&](char const* key, long long target, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readInt(key) >= target)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrames(1);
+		}
+	};
+	auto waitForValue = [&](char const* key, std::string const& expected, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (readText(key) == expected)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrames(1);
+		}
+	};
+	auto requireReadings = [&](std::initializer_list<char const*> keys) {
+		for (char const* key : keys)
+		{
+			if (readText(key).empty())
+			{
+				fail("E_EDITORSHELL_READING_MISSING", std::string("新壳读数缺键：") + key +
+					"（读数文件 " + readingsPath + "；design D7 缺一键判红）");
+			}
+		}
+	};
+
+	// ---- 负控变体（no-ui）：UI 未设 ⇒ ImGui 壳 MUST NOT 被创建 ----
+	if (noUi)
+	{
+		runFrames(60);
+		HostProbeReadings editorReadings;
+		if (ctx.headlessFrames > 0)
+		{
+			// 仅后端就绪读数从本用例自己的 stdout 日志里读（headless 才有重定向）；交互模式跳过这条等待。
+			auto const startedAt = std::chrono::steady_clock::now();
+			bool ready = false;
+			while (true)
+			{
+				if (ReadEditorReadings(readingsPath, &editorReadings) &&
+				    editorReadings.Get("state") == "running" && editorReadings.Get("shell") == "off")
+				{
+					ready = true;
+					break;
+				}
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > 40000.0)
+				{
+					break;
+				}
+				runFrames(1);
+			}
+			if (!ready)
+			{
+				fail("E_EDITORSHELL_NEG_READY", "仅后端服务 40 秒内没有 state=running + shell=off（state=" +
+					editorReadings.Get("state") + "、shell=" + editorReadings.Get("shell") + "）");
+			}
+		}
+		if (!readText("shell_ui_handle").empty() || !readText("shell_onframe").empty())
+		{
+			fail("E_EDITORSHELL_NEG_UI", "UI 未设却出现了 ImGui 壳读数（shell_ui_handle=[" + readText("shell_ui_handle") +
+				"]、shell_onframe=[" + readText("shell_onframe") + "]）—— 负控失败：ImGui 壳被创建了");
+		}
+		if (ctx.pWindowSystem->GetWindowCount() > baselineWindowCount)
+		{
+			fail("E_EDITORSHELL_NEG_WINDOW", "UI 未设（webview 默认）窗口计数 " +
+				std::to_string(ctx.pWindowSystem->GetWindowCount()) + " > 基线 " +
+				std::to_string(baselineWindowCount) + "（不该新建壳窗）");
+		}
+		CA_LOG("TestEditorImGuiShell 负控通过：UI 未设 ⇒ state={} shell={}、无 shell_* 读数、窗口计数 {} = 基线 {}"
+		       "（ImGui 壳未创建）",
+		       editorReadings.Get("state"), editorReadings.Get("shell"), ctx.pWindowSystem->GetWindowCount(),
+		       baselineWindowCount);
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		runFrames(4);
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+		return;
+	}
+
+	// ---- 2. 等 C# ImGui 壳建好（写 shell_ui_handle）并由帧宿主注入回调 ----
+	// 红态（no-frame-host）故意不注入：跑同样帧数后 OnFrame 计数必须还是 0，用例据此判红。
+	if (noFrameHost)
+	{
+		runFrames(20);
+		// 红态也要干净收尾：控制器/UDF 必须在判红之前关掉（漏挂会留下 Edge 进程与 UDF 锁）。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		runFrames(6);
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+		// 红态：帧宿主没注入回调 ⇒ OnFrame 不被调、四窗不存在。用命名错误码判红（证据里这条必须失败）。
+		cacore::Rect<float> sceneRect{};
+		fail("E_EDITORSHELL_NO_ONFRAME",
+			"红态构造（CASCADED_EDITOR_SHELL_SELFTEST=no-frame-host）：帧宿主没有注入 IImGuiUI 回调 ⇒ OnFrame 调用数 "
+			"shell_onframe=" + readText("shell_onframe") + "（应为 0）、SceneView 窗存在=" +
+				(ctx.pIMGUIContext->GetWindowRect("SceneView", &sceneRect) ? "1" : "0") +
+				"（应为 0）；壳句柄=" + readText("shell_ui_handle") + "；关停收尾=" +
+				readText("shell_udf_cleanup"));
+	}
+	{
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (!frameHost.callbackSet)
+		{
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 40000.0)
+			{
+				break;
+			}
+			runFrames(1);
+		}
+	}
+	if (!frameHost.callbackSet)
+	{
+		fail("E_EDITORSHELL_NO_UI",
+			"40 秒内没有读到 shell_ui_handle（C# ImGui 壳没起来；shell_error=" + readText("shell_error") +
+				"、shell_panel_error=" + readText("shell_panel_error") + "）");
+	}
+
+	// ---- 3. 1.1：OnFrame 每帧递增 + 四窗 + dock 主机 + 无 WebView2 壳窗 + state=running/shell=off ----
+	{
+		long long const before = readInt("shell_onframe");
+		runFrames(5);
+		long long const after = readInt("shell_onframe");
+		if (after - before != 5)
+		{
+			fail("E_EDITORSHELL_ONFRAME", "OnFrame 没有每帧被调：5 帧里 shell_onframe " + std::to_string(before) +
+				"→" + std::to_string(after) + "（期望 +5；帧宿主没把 IImGuiUI 接上？）");
+		}
+		CA_LOG("TestEditorImGuiShell 1.1：OnFrame 每帧递增通过（{} → {}，5 帧 +5）",
+		       std::to_string(before), std::to_string(after));
+	}
+	HostProbeReadings editorReadings;
+	if (ctx.headlessFrames > 0)
+	{
+		auto const startedAt = std::chrono::steady_clock::now();
+		bool ready = false;
+		while (true)
+		{
+			if (ReadEditorReadings(readingsPath, &editorReadings))
+			{
+				if (editorReadings.Get("state") == "running" && editorReadings.Get("shell") == "off")
+				{
+					ready = true;
+					break;
+				}
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 40000.0)
+			{
+				break;
+			}
+			runFrames(1);
+		}
+		if (!ready)
+		{
+			fail("E_EDITORSHELL_READY", "40 秒内没有拿到 state=running + shell=off（state=" +
+				editorReadings.Get("state") + "、shell=" + editorReadings.Get("shell") + "、error=" +
+				editorReadings.Get("error") + "）—— UI=imgui 必须强制仅后端");
+		}
+		if (editorReadings.Get("controller") != "0" || editorReadings.Get("dockController") != "0")
+		{
+			fail("E_EDITORSHELL_SHELL_WINDOW", "UI=imgui 却建了 WebView2 编辑器壳控制器（controller=" +
+				editorReadings.Get("controller") + "、dockController=" + editorReadings.Get("dockController") +
+				"）—— 强制仅后端没生效");
+		}
+		CA_LOG("TestEditorImGuiShell 1.1：state={} shell={} controller={} dockController={} objects={}",
+		       editorReadings.Get("state"), editorReadings.Get("shell"), editorReadings.Get("controller"),
+		       editorReadings.Get("dockController"), editorReadings.Get("objects"));
+	}
+	if (ctx.pWindowSystem->GetWindowCount() > baselineWindowCount)
+	{
+		fail("E_EDITORSHELL_WINDOW_COUNT", "无 WebView2 壳窗却多了 IWindowSystem 窗口：计数 " +
+			std::to_string(ctx.pWindowSystem->GetWindowCount()) + " > 基线 " + std::to_string(baselineWindowCount));
+	}
+	{
+		cacore::Rect<float> dockRoot{};
+		if (!ctx.pIMGUIContext->GetDockSpaceRootRect(&dockRoot) || dockRoot.width <= 0.0f || dockRoot.height <= 0.0f)
+		{
+			fail("E_EDITORSHELL_DOCK", "dock 主机（dockspace 根节点）不存在或尺寸为空");
+		}
+		for (char const* title : { "SceneView", "资产浏览器", "Hierarchy", "Console" })
+		{
+			cacore::Rect<float> rect{};
+			if (!ctx.pIMGUIContext->GetWindowRect(title, &rect))
+			{
+				fail("E_EDITORSHELL_WINDOW_MISSING", std::string("五窗判据：窗不存在 —— ") + title);
+			}
+			if (!ctx.pIMGUIContext->IsWindowDocked(title))
+			{
+				fail("E_EDITORSHELL_WINDOW_FLOATING", std::string("五窗判据：窗没有 dock 进节点 —— ") + title);
+			}
+		}
+		CA_LOG("TestEditorImGuiShell 1.1：四窗 + dock 主机全部存在并 docked（dock 根 {}x{}）", dockRoot.width,
+		       dockRoot.height);
+	}
+	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
+		"shell_dock_root", "shell_winrect_sceneview", "shell_winrect_asset", "shell_winrect_hierarchy",
+		"shell_winrect_console" });
+
+	// ---- 4. 2.1：SceneView 内容区 1:1 + 像素（背景 (0,128,0)、三角 (255,0,0)、容差 ±2、多点）----
+	auto contentRect = [&](int sceneId, bool* ok) {
+		cacore::Rect<float> rect{};
+		*ok = ctx.pIMGUIContext->GetSceneViewContentRect(sceneId, &rect) && rect.width > 0.0f && rect.height > 0.0f;
+		return rect;
+	};
+	auto parseWh = [](std::string const& text, int* widthValue, int* heightValue) {
+		return std::sscanf(text.c_str(), "%dx%d", widthValue, heightValue) == 2;
+	};
+	auto waitForSceneRt = [&](cacore::Rect<float> const& expected, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			int rtWidth = 0;
+			int rtHeight = 0;
+			if (parseWh(readText("shell_scene_rt"), &rtWidth, &rtHeight) &&
+			    std::abs(rtWidth - static_cast<int>(std::lround(expected.width))) <= 1 &&
+			    std::abs(rtHeight - static_cast<int>(std::lround(expected.height))) <= 1)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrames(1);
+		}
+	};
+	bool sceneRectOk = false;
+	cacore::Rect<float> const sceneContent = contentRect(0, &sceneRectOk);
+	if (!sceneRectOk)
+	{
+		fail("E_EDITORSHELL_SCENE_RECT", "C++ 没有记录 SceneView（scene id 0）的内容区矩形（OnFrame 没调 SceneView？）");
+	}
+	if (!waitForSceneRt(sceneContent, 40000))
+	{
+		fail("E_EDITORSHELL_SCENE_RT", "场景纹理尺寸 40 秒内没有 1:1 跟随 SceneView 内容区（shell_scene_rt=" +
+			readText("shell_scene_rt") + "、内容区 " + std::to_string(sceneContent.width) + "x" +
+			std::to_string(sceneContent.height) + "；shell_scene_error=" + readText("shell_scene_error") + "）");
+	}
+	auto capturePixels = [&](std::vector<uint8_t>* out, char const* what) {
+		ImageHandle const captureRT =
+			CreateCaptureRT(ctx, static_cast<uint32_t>(frameHost.width), static_cast<uint32_t>(frameHost.height));
+		frameHost.RunFrame(captureRT);
+		bool readbackOk = false;
+		*out = ReadbackRGBA(ctx, captureRT, static_cast<uint32_t>(frameHost.width),
+		                    static_cast<uint32_t>(frameHost.height), &readbackOk);
+		if (!readbackOk)
+		{
+			fail("E_EDITORSHELL_READBACK", std::string(what) + "：ImGui 捕获 RT 读回失败");
+		}
+	};
+	auto samplePixel = [&](std::vector<uint8_t> const& pixels, float x, float y) {
+		return PixelAtRGBA(pixels, static_cast<uint32_t>(frameHost.width), static_cast<uint32_t>(frameHost.height), x, y);
+	};
+	auto nearRgb = [](std::array<uint8_t, 4> const& pixel, int red, int green, int blue, int tolerance) {
+		return std::abs(static_cast<int>(pixel[0]) - red) <= tolerance &&
+		       std::abs(static_cast<int>(pixel[1]) - green) <= tolerance &&
+		       std::abs(static_cast<int>(pixel[2]) - blue) <= tolerance;
+	};
+	// design D4 写死值：清屏 (0,0.5,0,1) ⇒ 读回 (0,128,0)；三角全红 ⇒ (255,0,0)；容差 ±2。
+	int const tolerance = 2;
+	auto assertScenePixels = [&](std::vector<uint8_t> const& pixels, cacore::Rect<float> const& content,
+	                             char const* stage) {
+		int const offsetX = static_cast<int>(std::lround(content.width * 0.1f));
+		int const offsetY = static_cast<int>(std::lround(content.height * 0.1f));
+		float const left = content.x + static_cast<float>(offsetX);
+		float const right = content.x + content.width - static_cast<float>(offsetX);
+		float const top = content.y + static_cast<float>(offsetY);
+		float const bottom = content.y + content.height - static_cast<float>(offsetY);
+		float const centerX = content.x + content.width * 0.5f;
+		float const centerY = content.y + content.height * 0.5f;
+		struct Sample
+		{
+			char const* name;
+			float x;
+			float y;
+			bool triangle;
+		};
+		Sample const samples[] = {
+			{ "左上", left, top, false }, { "右上", right, top, false },
+			{ "左下", left, bottom, false }, { "右下", right, bottom, false },
+			{ "中心", centerX, centerY, true },
+		};
+		for (Sample const& sample : samples)
+		{
+			std::array<uint8_t, 4> const pixel = samplePixel(pixels, sample.x, sample.y);
+			bool const ok = sample.triangle ? nearRgb(pixel, 255, 0, 0, tolerance) : nearRgb(pixel, 0, 128, 0, tolerance);
+			if (!ok)
+			{
+				fail("E_EDITORSHELL_SCENE_PIXEL",
+					std::string("SceneView 像素不符（") + stage + "、" + sample.name + " 点 (" +
+						std::to_string(sample.x) + "," + std::to_string(sample.y) + ")）：实际 (" +
+						std::to_string(pixel[0]) + "," + std::to_string(pixel[1]) + "," +
+						std::to_string(pixel[2]) + ")，期望 " + (sample.triangle ? "(255,0,0)" : "(0,128,0)") +
+						"（容差 ±2，多点采样）");
+			}
+		}
+		CA_LOG("TestEditorImGuiShell 2.1（{}）：SceneView 内容区 ({:.1f},{:.1f} {:.1f}x{:.1f}) 五点上采样 —— "
+		       "四角={}、中心={}",
+		       stage, content.x, content.y, content.width, content.height,
+		       DescribeRGBA(samplePixel(pixels, left, top)), DescribeRGBA(samplePixel(pixels, centerX, centerY)));
+	};
+	// 抓一帧并核对像素：内容区在帧之间必须稳定（首帧/改尺寸后布局会收敛，取两次一致的那一帧采样）。
+	auto captureAndAssertScene = [&](char const* stage) {
+		for (int attempt = 0; attempt < 5; ++attempt)
+		{
+			bool rectOk = false;
+			cacore::Rect<float> const before = contentRect(0, &rectOk);
+			if (!rectOk)
+			{
+				fail("E_EDITORSHELL_SCENE_RECT", std::string("抓帧前 SceneView 内容区矩形丢失（") + stage + "）");
+			}
+			std::vector<uint8_t> pixels;
+			capturePixels(&pixels, stage);
+			cacore::Rect<float> const after = contentRect(0, &rectOk);
+			if (!rectOk)
+			{
+				fail("E_EDITORSHELL_SCENE_RECT", std::string("抓帧后 SceneView 内容区矩形丢失（") + stage + "）");
+			}
+			if (std::fabs(before.x - after.x) <= 1.0f && std::fabs(before.y - after.y) <= 1.0f &&
+			    std::fabs(before.width - after.width) <= 1.0f && std::fabs(before.height - after.height) <= 1.0f)
+			{
+				assertScenePixels(pixels, after, stage);
+				return;
+			}
+			runFrames(2);
+		}
+		fail("E_EDITORSHELL_SCENE_UNSTABLE", std::string("SceneView 内容区在抓帧前后不稳定，无法按像素判据采样（") +
+			stage + "）");
+	};
+	captureAndAssertScene("初始尺寸");
+
+	// 尺寸变化 ⇒ 场景纹理 1:1 重建（不糊）：改成 1000x640（既有编辑器用例同一组尺寸），再采样一次。
+	{
+		frameHost.window->SetWindowSize(1000, 640);
+		int newWidth = 0;
+		int newHeight = 0;
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			frameHost.window->GetWindowSize(newWidth, newHeight);
+			if (newWidth >= 900 && newHeight >= 600)
+			{
+				break;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 20000.0)
+			{
+				fail("E_EDITORSHELL_RESIZE", "SetWindowSize(1000,640) 后 20 秒内窗口尺寸没跟上（" +
+					std::to_string(newWidth) + "x" + std::to_string(newHeight) + "）");
+			}
+			runFrames(1);
+		}
+		frameHost.width = newWidth;
+		frameHost.height = newHeight;
+		runFrames(3);
+		bool resizedRectOk = false;
+		cacore::Rect<float> const resizedContent = contentRect(0, &resizedRectOk);
+		if (!resizedRectOk)
+		{
+			fail("E_EDITORSHELL_RESIZE_RECT", "改尺寸后 SceneView 内容区矩形丢失");
+		}
+		if (!waitForSceneRt(resizedContent, 40000))
+		{
+			fail("E_EDITORSHELL_RESIZE_RT", "改尺寸后场景纹理没有 1:1 重建（shell_scene_rt=" +
+				readText("shell_scene_rt") + "、内容区 " + std::to_string(resizedContent.width) + "x" +
+				std::to_string(resizedContent.height) + "）—— 拉伸会糊");
+		}
+		captureAndAssertScene("1000x640");
+	}
+
+	// 资产浏览器：真实 30 条（内容根口径与 TestImGuiAssetBrowser 相同）。
+	if (!waitForValue("asset_nav", "1", 40000))
+	{
+		fail("E_EDITORSHELL_ASSET_NAV", "资产浏览器页 40 秒内没有导航完成（asset_error=" + readText("asset_error") +
+			"、host_error=" + readText("asset_host_error") + "、panel_error=" + readText("shell_panel_error") + "）");
+	}
+	if (!waitForReading("asset_capture_ok", 1, 40000))
+	{
+		fail("E_EDITORSHELL_ASSET_CAPTURE", "资产页 40 秒内没有抓到网页像素（asset_capture_error=" +
+			readText("asset_capture_error") + "）");
+	}
+	if (!waitForValue("asset_tree_file_count", "30", 40000))
+	{
+		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("asset_tree_file_count") +
+			" ≠ 30（top=[" + readText("asset_tree_top_dirs") + "]、summary=" + readText("asset_tree_summary") +
+			"、error=" + readText("asset_error") + "）");
+	}
+	for (char const* dir : { "Shaders", "Game", "Images" })
+	{
+		if (!AssetListHas(readText("asset_tree_top_dirs"), dir))
+		{
+			fail("E_EDITORSHELL_ASSET_DIR", std::string("资产树顶层目录缺 ") + dir + "（top=[" +
+				readText("asset_tree_top_dirs") + "]）");
+		}
+	}
+	if (readText("asset_tree_summary").find("共 30 条") == std::string::npos)
+	{
+		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 30 条」：" + readText("asset_tree_summary"));
+	}
+	CA_LOG("TestEditorImGuiShell 2.1：资产树 {} 条、top=[{}]、summary={}（SceneView 绿底红三角已核）",
+	       readText("asset_tree_file_count"), readText("asset_tree_top_dirs"), readText("asset_tree_summary"));
+
+	// ---- 5. 3.1：捕获节奏 / 输入补捕 / 消息泵 / 读数键 / 关停 ----
+	if (ctx.headlessFrames > 0)
+	{
+		// (a) 默认 30 帧间隔：**先等到一次捕获完成**（它把倒计时重置为 30），再取 10 帧窗口 ——
+		//     窗口内捕获计数不增才算"非每帧"（不先对齐会把随机相位误判成每帧抓窗）。
+		if (!waitForReading("asset_capture_ok", readInt("asset_capture_ok") + 1, 40000))
+		{
+			fail("E_EDITORSHELL_CAPTURE_WARMUP", "40 秒内没有等到一次捕获完成（ok=" +
+				std::to_string(readInt("asset_capture_ok")) + "、capture_error=" + readText("asset_capture_error") + "）");
+		}
+		long long const okBeforeWindow = readInt("asset_capture_ok");
+		runFrames(10);
+		if (readInt("asset_capture_ok") != okBeforeWindow)
+		{
+			fail("E_EDITORSHELL_CAPTURE_EVERY_FRAME",
+				"刚捕获完成后 10 帧内捕获计数又变了 " + std::to_string(okBeforeWindow) + "→" +
+					std::to_string(readInt("asset_capture_ok")) +
+					"（默认间隔 30 帧，非每帧；捕获间隔读数 shell_capture_interval=" +
+					readText("shell_capture_interval") + "）");
+		}
+		// (b) 等下一次捕获，间隔必须 ≥ 30 帧（同一按键取前后两次完成帧）。
+		long long const frameBefore = readInt("asset_capture_frame");
+		if (!waitForReading("asset_capture_ok", okBeforeWindow + 1, 40000))
+		{
+			fail("E_EDITORSHELL_CAPTURE_STALL", "40 秒内没有等到下一次捕获（ok=" +
+				std::to_string(readInt("asset_capture_ok")) + "、capture_error=" + readText("asset_capture_error") + "）");
+		}
+		long long const frameAfter = readInt("asset_capture_frame");
+		long long const gap1 = frameAfter - frameBefore;
+		CA_LOG("TestEditorImGuiShell 3.1：相邻两次捕获完成帧 {}→{}，帧差 {}（默认间隔 {} 帧 ⇒ 期望 ≥30）", frameBefore,
+		       frameAfter, gap1, readText("shell_capture_interval"));
+		if (gap1 < 30)
+		{
+			fail("E_EDITORSHELL_CAPTURE_GAP", "捕获完成帧差 " + std::to_string(gap1) +
+				" < 30（默认间隔 30 帧；shell_capture_frame=" + std::to_string(frameAfter) + "）");
+		}
+		// (c) 可配：改成 8 帧，等两轮（第一轮的倒计时已按 30 设置），第二轮间隔必须缩短。
+		{
+			long long const okBeforeConfig = readInt("asset_capture_ok");
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", "8");
+			if (!waitForValue("asset_capture_interval", "8", 20000))
+			{
+				fail("E_EDITORSHELL_CAPTURE_CONFIG", "把捕获间隔改成 8 后宿主没有采纳（asset_capture_interval=" +
+					readText("asset_capture_interval") + "）");
+			}
+			if (!waitForReading("asset_capture_ok", okBeforeConfig + 1, 40000))
+			{
+				fail("E_EDITORSHELL_CAPTURE_CONFIG_FIRST", "改成 8 帧后第一轮捕获没来（ok=" +
+					std::to_string(readInt("asset_capture_ok")) + "）");
+			}
+			long long const frameSecond = readInt("shell_capture_frame");
+			if (!waitForReading("asset_capture_ok", okBeforeConfig + 2, 40000))
+			{
+				fail("E_EDITORSHELL_CAPTURE_CONFIG_SECOND", "改成 8 帧后第二轮捕获没来（ok=" +
+					std::to_string(readInt("asset_capture_ok")) + "）");
+			}
+			long long const frameThird = readInt("shell_capture_frame");
+			long long const gap2 = frameThird - frameSecond;
+			CA_LOG("TestEditorImGuiShell 3.1：改捕获间隔 8 后帧差 {}（默认 30 时是 {}）", gap2, gap1);
+			if (gap2 < 8 || gap2 >= gap1)
+			{
+				fail("E_EDITORSHELL_CAPTURE_INTERVAL", "捕获间隔改成 8 帧后帧差 " + std::to_string(gap2) +
+					" 不满足 8 ≤ 差 < 默认间隔 " + std::to_string(gap1) +
+					"（配置没生效？shell_capture_interval=" + readText("shell_capture_interval") + "）");
+			}
+			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
+			runFrames(2);
+		}
+
+		// (d) 输入后立即补捕：真实点击链路（ImGui 注入 → 探针 → CDP 转发）点 Shaders 折叠，
+		//     再核「补捕起始帧 − 输入帧 ≤ 1」。
+		//     先把周期捕获拉到 300 帧并等一次完成（倒计时重置为 300）——保证点击时没有在飞的周期捕获，
+		//     否则 RequestCapture 会按既有语义计一次 skip（不静默合并），补捕帧号就不是这次点击的。
+		::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", "300");
+		if (!waitForValue("asset_capture_interval", "300", 40000))
+		{
+			fail("E_EDITORSHELL_INPUT_CAPTURE_INTERVAL", "把周期捕获拉到 300 帧后宿主没有采纳（asset_capture_interval=" +
+				readText("asset_capture_interval") + "）");
+		}
+		bool assetRectOk = false;
+		cacore::Rect<float> const assetContentOracle = contentRect(1, &assetRectOk);
+		if (!assetRectOk)
+		{
+			fail("E_EDITORSHELL_ASSET_RECT", "C++ 没有记录资产浏览器（scene id 1）的内容区矩形");
+		}
+		CA_LOG("TestEditorImGuiShell 3.1 前置读数：display={} nav={} png={} page={} rect={} oracle=({:.1f},{:.1f} "
+		       "{:.1f}x{:.1f}) capture ok/fail/skip={}/{}/{} capture_error={}",
+		       readText("asset_display"), readText("asset_nav"), readText("asset_png_size"),
+		       readText("asset_page_size"), readText("asset_rect"), assetContentOracle.x, assetContentOracle.y,
+		       assetContentOracle.width, assetContentOracle.height, readText("asset_capture_ok"),
+		       readText("asset_capture_fail"), readText("asset_capture_skip"), readText("asset_capture_error"));
+		auto parseRectText = [](std::string const& text, cacore::Rect<float>* rect) {
+			return std::sscanf(text.c_str(), "%f,%f,%f,%f", &rect->x, &rect->y, &rect->width, &rect->height) == 4;
+		};
+		// 点用**探针自报矩形**（`asset_rect`，与探针 hover 判定同一份）换算 —— 两边布局一致时它与
+		// C++ 独立 oracle 相差 ≤1px（先等一致性），这样注入点一定落在探针的命中矩形里。
+		cacore::Rect<float> probeRect = assetContentOracle;
+		{
+			auto const startedAt = std::chrono::steady_clock::now();
+			bool consistent = false;
+			while (true)
+			{
+				cacore::Rect<float> candidate{};
+				if (parseRectText(readText("asset_rect"), &candidate) && candidate.width > 1.0f &&
+				    candidate.height > 1.0f)
+				{
+					probeRect = candidate;
+					cacore::Rect<float> const oracle = contentRect(1, &assetRectOk);
+					if (assetRectOk && std::fabs(probeRect.x - oracle.x) <= 1.0f &&
+					    std::fabs(probeRect.y - oracle.y) <= 1.0f &&
+					    std::fabs(probeRect.width - oracle.width) <= 1.0f &&
+					    std::fabs(probeRect.height - oracle.height) <= 1.0f)
+					{
+						consistent = true;
+						break;
+					}
+				}
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > 20000.0)
+				{
+					break;
+				}
+				runFrames(1);
+			}
+			if (!consistent)
+			{
+				fail("E_EDITORSHELL_ASSET_RECT_MISMATCH",
+					"资产浏览器内容区：探针自报 rect（" + readText("asset_rect") + "）与 C++ oracle（" +
+						std::to_string(assetContentOracle.x) + "," + std::to_string(assetContentOracle.y) + "," +
+						std::to_string(assetContentOracle.width) + "x" +
+						std::to_string(assetContentOracle.height) + "）20 秒内不一致");
+			}
+		}
+		// 尺寸收敛（2.1 的 1:1 前提 / 3.1 的坐标换算前提）：网页视口与 CapturePreview PNG 都必须等于
+		// 当前内容区尺寸。两后端的 WebView2 捕获/握手时序不同（Vulkan 快、D3D12 慢），不收敛就按 CSS
+		// 换算会把点击算到内容区外 —— 本用例首轮 D3D12 就挂在这一步（注入点 y 超出内容区、forward 坐标不变）。
+		auto waitForPanelSize = [&](char const* key, int expectedWidth, int expectedHeight, int timeoutMs) -> bool {
+			auto const startedAt = std::chrono::steady_clock::now();
+			while (true)
+			{
+				int sizeWidth = 0;
+				int sizeHeight = 0;
+				if (parseWh(readText(key), &sizeWidth, &sizeHeight) &&
+				    std::abs(sizeWidth - expectedWidth) <= 1 && std::abs(sizeHeight - expectedHeight) <= 1)
+				{
+					return true;
+				}
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > static_cast<double>(timeoutMs))
+				{
+					return false;
+				}
+				runFrames(1);
+			}
+		};
+		{
+			int const expectedWidth = static_cast<int>(std::lround(probeRect.width));
+			int const expectedHeight = static_cast<int>(std::lround(probeRect.height));
+			if (!waitForPanelSize("asset_page_size", expectedWidth, expectedHeight, 20000))
+			{
+				fail("E_EDITORSHELL_PAGE_SIZE", "资产页视口没有收敛到内容区尺寸 " + std::to_string(expectedWidth) + "x" +
+					std::to_string(expectedHeight) + "（asset_page_size=" + readText("asset_page_size") +
+					"、asset_rect=" + readText("asset_rect") + "）—— CSS↔ImGui 换算不可执行");
+			}
+			if (!waitForPanelSize("asset_png_size", expectedWidth, expectedHeight, 20000))
+			{
+				fail("E_EDITORSHELL_PNG_SIZE", "CapturePreview PNG 没有收敛到内容区尺寸 " +
+					std::to_string(expectedWidth) + "x" + std::to_string(expectedHeight) + "（asset_png_size=" +
+					readText("asset_png_size") + "）");
+			}
+			// 视口收敛后再跑一轮脚本周期（ScriptIntervalTicks=30 帧），让 oracle 的矩形/页面尺寸
+			// 在**最终视口**上刷新 —— 避免拿改尺寸前抓到的 dir_rects 与当前页面尺寸混用。
+			runFrames(35);
+		}
+		// 点击前把 Shaders 滚进**树容器的可见区**（实测布局：目录顺序 Game/Images/Models/Shaders，
+		// Shaders 在 y≈251、而页面只有 228 高 —— 它在视口外；向上回顶只会更糟，必须按方向/距离滚）。
+		// 可见区 = `#asset-tree` 可视矩形 ∩ 页面视口；每轮按「中心差」注入 wheel（正 = 向下滚），
+		// 滚轮不触发 RequestScript，等一个脚本周期（40 帧）刷新 oracle 后再判。
+		frameHost.syntheticMouse = true;
+		frameHost.mouseX = probeRect.x + probeRect.width * 0.5f;
+		frameHost.mouseY = probeRect.y + probeRect.height * 0.5f;
+		frameHost.mouseDown = false;
+		long long pageWidth = 0;
+		long long pageHeight = 0;
+		auto parsePageSize = [&]() -> bool {
+			std::string const pageSize = readText("asset_page_size");
+			char const* const separator = std::strchr(pageSize.c_str(), 'x');
+			if (separator == nullptr)
+			{
+				return false;
+			}
+			pageWidth = std::strtoll(pageSize.c_str(), nullptr, 10);
+			pageHeight = std::strtoll(separator + 1, nullptr, 10);
+			return pageWidth > 0 && pageHeight > 0;
+		};
+		float shadersX = 0.0f;
+		float shadersY = 0.0f;
+		float shadersW = 0.0f;
+		float shadersH = 0.0f;
+		auto readShadersRect = [&]() -> bool {
+			return AssetListRect(readText("asset_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW,
+			                     &shadersH) && shadersW > 0.0f && shadersH > 0.0f;
+		};
+		// 树容器的可见区（视口内）；树矩形不在/不可解析时退回整页视口。
+		auto visibleBand = [&](float* top, float* bottom) {
+			cacore::Rect<float> treeRect{};
+			bool const treeRectOk = parseRectText(readText("asset_tree_rect"), &treeRect) && treeRect.height > 1.0f;
+			float topValue = treeRectOk ? treeRect.y : 0.0f;
+			float bottomValue = treeRectOk ? treeRect.y + treeRect.height : static_cast<float>(pageHeight);
+			float const pageBottom = static_cast<float>(pageHeight);
+			*top = topValue < 0.0f ? 0.0f : topValue;
+			*bottom = bottomValue > pageBottom ? pageBottom : bottomValue;
+		};
+		auto shadersVisible = [&]() -> bool {
+			float bandTop = 0.0f;
+			float bandBottom = 0.0f;
+			visibleBand(&bandTop, &bandBottom);
+			float const centerY = shadersY + shadersH * 0.5f;
+			return centerY >= bandTop + 2.0f && centerY <= bandBottom - 2.0f;
+		};
+		for (int attempt = 0; attempt < 8; ++attempt)
+		{
+			if (!parsePageSize())
+			{
+				fail("E_EDITORSHELL_PAGE_SIZE", "页面尺寸解析失败：" + readText("asset_page_size"));
+			}
+			if (!readShadersRect())
+			{
+				fail("E_EDITORSHELL_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
+					readText("asset_tree_dir_rects") + "]、tree_rect=" + readText("asset_tree_rect") + "）");
+			}
+			if (shadersVisible())
+			{
+				break;
+			}
+			float bandTop = 0.0f;
+			float bandBottom = 0.0f;
+			visibleBand(&bandTop, &bandBottom);
+			float const centerY = shadersY + shadersH * 0.5f;
+			float const target = (bandTop + bandBottom) * 0.5f;
+			int delta = static_cast<int>(std::lround(centerY - target));
+			if (delta == 0)
+			{
+				delta = centerY <= target ? 20 : -20;
+			}
+			// CDP mouseWheel 的 deltaY：正 = 向下滚（内容上移，Shaders 的 y 变小）。
+			CA_LOG("TestEditorImGuiShell 3.1：Shaders y={:.1f} 不在可见区 [{:.1f},{:.1f})，滚轮 delta={} 后重读",
+			       centerY, bandTop, bandBottom, delta);
+			frameHost.wheel = delta;
+			runFrames(1);
+			frameHost.wheel = 0;
+			runFrames(40);
+		}
+		if (!parsePageSize() || !readShadersRect() || !shadersVisible())
+		{
+			float bandTop = 0.0f;
+			float bandBottom = 0.0f;
+			visibleBand(&bandTop, &bandBottom);
+			fail("E_EDITORSHELL_SHADERS_VISIBLE",
+				"Shaders summary 滚不到树容器可见区，折叠判据不可执行（shaders y=" + std::to_string(shadersY) +
+					"、高 " + std::to_string(shadersH) + "、可见区 [" + std::to_string(bandTop) + "," +
+					std::to_string(bandBottom) + ")、页面 " + std::to_string(pageWidth) + "x" +
+					std::to_string(pageHeight) + "、树矩形=" + readText("asset_tree_rect") + "、内容区 " +
+					std::to_string(probeRect.width) + "x" + std::to_string(probeRect.height) + "、dir_rects=[" +
+					readText("asset_tree_dir_rects") + "]）");
+		}
+		ImVec2 const shadersPoint(
+			probeRect.x + (shadersX + shadersW * 0.5f) * probeRect.width / static_cast<float>(pageWidth),
+			probeRect.y + (shadersY + shadersH * 0.5f) * probeRect.height / static_cast<float>(pageHeight));
+		// 点必须落在探针的命中矩形内（2px 内缩）：否则 hovered 必为假、会被误报成"转发链断了"。
+		if (shadersPoint.x < probeRect.x + 2.0f || shadersPoint.x > probeRect.x + probeRect.width - 2.0f ||
+		    shadersPoint.y < probeRect.y + 2.0f || shadersPoint.y > probeRect.y + probeRect.height - 2.0f)
+		{
+			fail("E_EDITORSHELL_SHADERS_VISIBLE",
+				"Shaders 点不在资产内容区内（点 " + std::to_string(shadersPoint.x) + "," +
+					std::to_string(shadersPoint.y) + "、rect " + std::to_string(probeRect.x) + "," +
+					std::to_string(probeRect.y) + "," + std::to_string(probeRect.width) + "x" +
+					std::to_string(probeRect.height) + "、页面 " + std::to_string(pageWidth) + "x" +
+					std::to_string(pageHeight) + "、shaders " + std::to_string(shadersX) + "," +
+					std::to_string(shadersY) + " " + std::to_string(shadersW) + "x" + std::to_string(shadersH) + "）");
+		}
+		CA_LOG("TestEditorImGuiShell 3.1 坐标前提：内容区 ({:.1f},{:.1f} {:.1f}x{:.1f})、页面 {}x{}、Shaders ({:.1f},{:.1f} "
+		       "{:.1f}x{:.1f}) ⇒ 点击 ({:.1f},{:.1f})",
+		       probeRect.x, probeRect.y, probeRect.width, probeRect.height, pageWidth, pageHeight, shadersX, shadersY,
+		       shadersW, shadersH, shadersPoint.x, shadersPoint.y);
+		// 点击前确认**没有在飞的周期捕获**且距下一次周期捕获至少 6 帧（RequestCapture 在任务在飞时按
+		// 既有语义计 skip，补捕帧号就不是这次输入的）：读数 `asset_capture_inflight` / `asset_capture_countdown`。
+		bool captureIdle = false;
+		{
+			auto const startedAt = std::chrono::steady_clock::now();
+			while (true)
+			{
+				if (readInt("asset_capture_inflight") == 0 && readInt("asset_capture_countdown") >= 6)
+				{
+					captureIdle = true;
+					break;
+				}
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > 40000.0)
+				{
+					break;
+				}
+				runFrames(1);
+			}
+		}
+		if (!captureIdle)
+		{
+			fail("E_EDITORSHELL_INPUT_CAPTURE_IDLE", "点击前 40 秒内没有进入「无在飞捕获且倒计时 ≥6 帧」窗口"
+				"（inflight=" + readText("asset_capture_inflight") + "、countdown=" +
+				readText("asset_capture_countdown") + "、ok=" + readText("asset_capture_ok") + "）");
+		}
+		long long const downBefore = readInt("asset_forward_down");
+		long long const upBefore = readInt("asset_forward_up");
+		frameHost.syntheticMouse = true;
+		frameHost.mouseX = shadersPoint.x;
+		frameHost.mouseY = shadersPoint.y;
+		frameHost.mouseDown = true;
+		runFrames(2);
+		frameHost.mouseDown = false;
+		runFrames(2);
+		if (readInt("asset_forward_down") <= downBefore || readInt("asset_forward_up") <= upBefore)
+		{
+			fail("E_EDITORSHELL_FORWARD",
+				"点击没有走完整转发链：forward_down " + std::to_string(downBefore) + "→" +
+					std::to_string(readInt("asset_forward_down")) + "、forward_up " + std::to_string(upBefore) +
+					"→" + std::to_string(readInt("asset_forward_up")) + "（input_error=" +
+					readText("asset_input_error") + "、hovered=" + readText("asset_hovered") + "、skip=" +
+					readText("asset_forward_skip") + "、注入点 " + std::to_string(shadersPoint.x) + "," +
+					std::to_string(shadersPoint.y) + "、rect " + std::to_string(probeRect.x) + "," +
+					std::to_string(probeRect.y) + " " + std::to_string(probeRect.width) + "x" +
+					std::to_string(probeRect.height) + "）");
+		}
+		bool collapsed = false;
+		long long releaseWait = 0;
+		while (releaseWait < 4000)
+		{
+			if (AssetListFlag(readText("asset_tree_open_dirs"), "Shaders") == 0)
+			{
+				collapsed = true;
+				break;
+			}
+			runFrames(1);
+			++releaseWait;
+		}
+		if (!collapsed)
+		{
+			fail("E_EDITORSHELL_COLLAPSE", "点击 Shaders 后 details.open 没有 true→false（open=[" +
+				readText("asset_tree_open_dirs") + "]、script_error=" + readText("asset_script_error") + "）");
+		}
+		long long const inputFrame = readInt("asset_inject_frame");
+		long long const inputCaptureFrame = readInt("asset_input_capture_start_frame");
+		if (inputFrame <= 0 || inputCaptureFrame <= 0)
+		{
+			fail("E_EDITORSHELL_INPUT_FRAME", "输入帧号/补捕帧号没记（asset_inject_frame=" +
+				std::to_string(inputFrame) + "、asset_input_capture_start_frame=" + std::to_string(inputCaptureFrame) +
+				"）");
+		}
+		long long const inputGap = inputCaptureFrame - inputFrame;
+		if (inputGap < 0 || inputGap > 1)
+		{
+			fail("E_EDITORSHELL_INPUT_CAPTURE", "输入后补捕不是立即的：补捕起始帧 " + std::to_string(inputCaptureFrame) +
+				" − 输入帧 " + std::to_string(inputFrame) + " = " + std::to_string(inputGap) + "（要求 ≤ 1）");
+		}
+		CA_LOG("TestEditorImGuiShell 3.1：点 Shaders 折叠通过（open 1→0）；输入帧 {} → 补捕起始帧 {}（差 {} ≤ 1）；"
+		       "forward_down/up {}/{}", inputFrame, inputCaptureFrame, inputGap, readInt("asset_forward_down"),
+		       readInt("asset_forward_up"));
+
+		// (e) 连续交互 6 秒：消息泵不饿死（Win32 IsHungAppWindow==0），泵计数与 OnFrame 持续增长。
+		{
+			long long const pumpBefore = readInt("shell_pump");
+			long long const onframeBefore = readInt("shell_onframe");
+			int hungSamples = 0;
+			int hungHits = 0;
+			auto const startedAt = std::chrono::steady_clock::now();
+			float const baseX = shadersPoint.x;
+			float const baseY = shadersPoint.y;
+			int step = 0;
+			while (true)
+			{
+				double const elapsedMs =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+				if (elapsedMs > 6000.0)
+				{
+					break;
+				}
+				// 在 Shaders 行附近来回移动（连续交互，不点击）。
+				float const phase = static_cast<float>(step % 40) / 40.0f;
+				frameHost.mouseX = baseX - 20.0f + 40.0f * phase;
+				frameHost.mouseY = baseY;
+				frameHost.mouseDown = false;
+				runFrames(1);
+				++hungSamples;
+				if (::IsHungAppWindow(frameHost.hwnd))
+				{
+					++hungHits;
+				}
+				++step;
+			}
+			if (hungHits != 0)
+			{
+				fail("E_EDITORSHELL_HUNG", "连续交互 6 秒里 IsHungAppWindow==1 出现 " + std::to_string(hungHits) + "/" +
+					std::to_string(hungSamples) + " 次（消息泵被饿死）");
+			}
+			long long const pumpAfter = readInt("shell_pump");
+			long long const onframeAfter = readInt("shell_onframe");
+			if (pumpAfter <= pumpBefore)
+			{
+				fail("E_EDITORSHELL_PUMP", "6 秒交互里消息泵计数没有增长（shell_pump " + std::to_string(pumpBefore) +
+					"→" + std::to_string(pumpAfter) + "）");
+			}
+			if (onframeAfter <= onframeBefore)
+			{
+				fail("E_EDITORSHELL_PUMP_ONFRAME", "6 秒交互里 OnFrame 没有增长（shell_onframe " +
+					std::to_string(onframeBefore) + "→" + std::to_string(onframeAfter) + "）");
+			}
+			CA_LOG("TestEditorImGuiShell 3.1：连续交互 6 秒通过（{} 次采样 IsHungAppWindow 全 0；泵 {}→{}、"
+			       "OnFrame {}→{}）", hungSamples, pumpBefore, pumpAfter, onframeBefore, onframeAfter);
+		}
+	}
+
+	// 读数键齐全（design D7 缺一键判红）：五窗 / 内容区 / 捕获 ok/fail/skip/最后捕获帧 / 平台视口 / 泵计数。
+	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
+		"shell_dock_root", "shell_rect_sceneview", "shell_rect_asset", "shell_winrect_sceneview", "shell_winrect_asset",
+		"shell_winrect_hierarchy", "shell_winrect_console", "shell_capture_ok", "shell_capture_fail",
+		"shell_capture_skip", "shell_capture_frame", "shell_platform_viewports", "shell_pump" });
+	// 平台视口：无拖出时只有主视口 1 个；捕获计数至少成功过 1 次。
+	{
+		long long const viewports = readInt("shell_platform_viewports");
+		if (viewports < 1)
+		{
+			fail("E_EDITORSHELL_VIEWPORTS", "平台视口数 " + std::to_string(viewports) + " < 1（主视口都没有？）");
+		}
+		long long const captureOk = readInt("shell_capture_ok");
+		if (captureOk < 1)
+		{
+			fail("E_EDITORSHELL_CAPTURE_OK", "捕获成功计数 " + std::to_string(captureOk) + " < 1");
+		}
+	}
+
+	// ---- 6. 交互模式：持续渲染供截图（PrintWindow 不置前，主循环做视觉验收）----
+	if (ctx.headlessFrames == 0)
+	{
+		// 交互白窗定位：进交互前先打一次窗口可见性（PrintWindow 对不可见/最小化窗口通常抓不到 flip 内容）。
+		CA_LOG("TestEditorImGuiShell 交互模式就绪：窗口标题 \"{}\" —— 四窗（SceneView 绿底红三角 / 资产浏览器树 / "
+		       "Hierarchy / Console）可见，可拖资产浏览器标签出主窗验证平台视口；PrintWindow 抓窗核对，关主窗退出。"
+		       "窗口状态：IsWindowVisible={} IsIconic={} 前台={}（前台只作诊断，不置前）",
+		       frameHost.windowTitle, frameHost.hwnd != nullptr && ::IsWindowVisible(frameHost.hwnd) ? 1 : 0,
+		       frameHost.hwnd != nullptr && ::IsIconic(frameHost.hwnd) ? 1 : 0,
+		       frameHost.hwnd != nullptr && ::GetForegroundWindow() == frameHost.hwnd ? 1 : 0);
+		long long holdFrames = 0;
+		while (!frameHost.window->WindowShouldClose())
+		{
+			frameHost.RunFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(16));
+			++holdFrames;
+			// 每 ~5 秒（以及开场第 30 帧）做一次「Present 前窗口 backbuffer 回读」呈现证明并打印计数：
+			// present/executed/skipped 与 proof 一起，直接区分「没渲染」与「渲染了抓不到」。
+			if ((holdFrames % 300) == 0 || holdFrames == 30)
+			{
+				// 视口几何（stderr）：minimized / draw / imguisize / windowsize / backbuffer 逐项对照，
+				// 交换链没跟着 resize 时这里直接能看到 backbuffer 与 windowsize 不等。
+				ctx.pIMGUIContext->LogViewports();
+				frameHost.CaptureWindowPresentProof();
+				CA_LOG("TestEditorImGuiShell 交互停留：帧 {}、OnFrame {}、present {}、executed {}、skipped {}、"
+				       "client={}、minimized={}、platform_viewports={}；present_proof={}",
+				       frameHost.frames, readInt("shell_onframe"), frameHost.presentItems, frameHost.executedFrames,
+				       frameHost.skippedGraphs, readText("shell_client"), readText("shell_minimized"),
+				       readInt("shell_platform_viewports"), readText("shell_present_proof"));
+			}
+		}
+		CA_LOG("TestEditorImGuiShell 交互停留结束：窗口已关");
+	}
+
+	// ---- 7. 关停落点：控制器 Close + UDF 收尾读数（不把 Edge 锁文件的 partial:N 当失败）----
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (readText("shell_shutdown") != "1")
+		{
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 20000.0)
+			{
+				fail("E_EDITORSHELL_SHUTDOWN", "20 秒内没有关停读数 shell_shutdown=1（shell_error=" +
+					readText("shell_error") + "）—— 两离屏面板的关停落点没挂上");
+			}
+			runFrames(1);
+		}
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+		std::string const cleanup = readText("shell_udf_cleanup");
+		if (cleanup.empty() || cleanup == "-")
+		{
+			fail("E_EDITORSHELL_UDF_CLEANUP", "关停后没有 UDF 残留检查读数（shell_udf_cleanup=[" + cleanup + "]）");
+		}
+		if (readText("asset_closed") != "1")
+		{
+			fail("E_EDITORSHELL_CONTROLLER", "关停后 WebView2 控制器没有 Close（asset_closed=[" +
+				readText("asset_closed") + "]）");
+		}
+		CA_LOG("TestEditorImGuiShell 关停通过：shell_shutdown=1、asset_closed=1、UDF 收尾={}（partial:N 为 Edge "
+		       "子进程锁文件的既有平台行为，如实记录不判失败）", cleanup);
+	}
+	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、四窗 + dock 主机存在、强制仅后端"
+	       "（state=running/shell=off、无 WebView2 壳窗）、SceneView 绿底红三角（含 1000x640 重建）、资产树 30 条、"
+	       "捕获 30 帧默认间隔 + 可配 + 输入补捕 ≤1 帧、连续交互 6 秒不未响应、读数键齐全、关停挂 Shutdown");
+}
+
 int main(int argc, char* argv[])
 {
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
@@ -18308,6 +19891,11 @@ int main(int argc, char* argv[])
 		// 折叠/刷新完整转发链 + 四红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
 		// 门控帧路径独占 + 编辑器服务一次性状态机），只按 `--test TestImGuiAssetBrowser --headless N` 单跑。
 		std::cout << "  TestImGuiAssetBrowser\n";
+		// editor-imgui-shell 4.2：第 36 项（C++ 帧宿主 + C# ImGui 壳四窗 + 场景外部纹理 / 资产面板 /
+		// 捕获节奏 / 读数通道 / 关停）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
+		// 门控帧路径独占 + 编辑器服务一次性状态机），进了清单但不进全量顺序跑，
+		// 只按 `--test TestEditorImGuiShell --headless N` 单跑。
+		std::cout << "  TestEditorImGuiShell\n";
 		return 0;
 	}
 
@@ -18619,6 +20207,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestImGuiAssetBrowser") == 0)
 			// imgui-asset-browser 1.1/2.1/3.1：独立进程用例（仅后端编辑器服务 + 资产浏览器 ImGui 窗），只单跑。
 			runTestWithDiagnostics("TestImGuiAssetBrowser", TestImGuiAssetBrowser);
+		else if (strcmp(testName.c_str(), "TestEditorImGuiShell") == 0)
+			// editor-imgui-shell 1.1/2.1/3.1/4.2：独立进程用例（C++ 帧宿主 + 生产 ImGui 壳四窗），只单跑。
+			runTestWithDiagnostics("TestEditorImGuiShell", TestEditorImGuiShell);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

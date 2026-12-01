@@ -1,0 +1,13 @@
+{
+  "claim_id": "主张-溯源-001",
+  "id": "主张-溯源-001",
+  "face": "无中生有",
+  "severity": "falsePositive",
+  "artifact": "openspec/changes/editor-imgui-shell/proposal.md:7、design.md:5、specs/editor-imgui-shell/spec.md:19；对照 Scripting/Managed/Editor/EditorSceneView.cs:20-29、115-117",
+  "anchor": "proposal.md:7「现生产编辑器的 scene view 本来就是占位三角（EditorSceneView 渲三红顶点三角，与探针同款）」；design.md:5「EditorSceneView 渲的是占位三角（三红顶点 + TestSimpleTriangle + 绿清屏，与 CSharpTriangleProbe 同款夹具）」；spec.md:19「复用 EditorSceneView 渲染路径：三红顶点三角+绿清屏」",
+  "claim": "工件称现编辑器 scene view 是「三红顶点三角 + TestSimpleTriangle + 绿清屏」。逐项核 EditorSceneView.cs：VertexCount=3、顶点色三行都是 (1.0,0.0,0.0)、ShaderPath=\"Shaders/Test/TestSimpleTriangle\"、ClearRed/Green/Blue/Alpha=(0.0,0.5,0.0,1.0)。四项与工件描述一一对应，属实，不是无中生有。",
+  "problem": "这条攻击不成立，工件描述与源码一致。唯一可加强处：spec.md:24 说 SceneView 区域 MUST=「绿底红三角像素（写死）」，但全 spec 没有写出具体 RGB（源码实际是 (0,0.5,0,1) 的中绿，不是纯绿）；「写死」却无值，验收断言的可失败性被削弱，实现者可能各自解释「绿」。",
+  "evidence": "见 证据-溯源-001.md：EditorSceneView.cs 常量行与顶点数组原文、四项逐字对照表、命令与真实输出。",
+  "suggested_fix": "不必改结论；建议把 spec.md:24 的「绿底红三角像素（写死）」补成源码真实值「清屏色 (0,0.5,0,1)、三角三顶点色 (1,0,0)」，让像素断言有唯一期望值。",
+  "evidence_ref": "证据-溯源-001.md"
+}

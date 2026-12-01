@@ -1,0 +1,100 @@
+editor-imgui-shell 任务 1.1 验收证据：C++ 帧宿主 + UI 门控 + 两键守卫 + SHELL=off 强制
+==============================================================================================
+记录时间：2026-12-01 10:5x（Asia/Hong_Kong，数值取 build5 的 run4；build7 复跑仍 exit 0）
+构建：python build.py --config Debug（主循环执行，BUILD SUCCESSFUL；含交互验收反馈的双滚动条/真实滚轮修复后的 build5，
+      以及 Vulkan 交换链重建修复后的 build7——该修复只动 Vulkan 后端状态/重建顺序，不改 1.1 的断言与读数结构，
+      build7 两后端 headless 复跑均 exit 0，见 `%TEMP%\eis-vk-run6.log` / `eis-d3d-run6.log`）
+原始日志（主循环保存，逐字可复核）：
+  %TEMP%\eis-vk-run4.log.txt（stdout）/ eis-vk-run4-editor.txt（CASCADED_EDITOR_READINGS_FILE 快照）
+  %TEMP%\eis-noui.log（负控）/ %TEMP%\eis-nofh.log（红态，stderr 原始行在 297 行）
+说明：登录 stdout 的用例行如下面所引；`test_output/TestEditorImGuiShell.log` 会被下一次 headless
+      跑的「跑前清理」覆盖，故关键行抄录在此（原始文件路径见上）。
+
+一、正控：UI=imgui 起编辑器（Vulkan / D3D12，build5 均 exit 0）
+----------------------------------------------------------------------------------------------
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestEditorImGuiShell --headless 10
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12  --test TestEditorImGuiShell --headless 10
+结果：两后端 exit 0（build5；D3D12 另有 %TEMP%\eis-d3d-run4.log.txt 同形行）。
+读数（原始行引自 %TEMP%\eis-vk-run4.log.txt，两后端逐字相同）：
+  * OnFrame 每帧被调（帧号递增）：`TestEditorImGuiShell 1.1：OnFrame 每帧递增通过（1 → 6，5 帧 +5）`
+    —— C++ 帧宿主每帧 Tick→读 `shell_ui_handle`→`SetFrameCallback`→UpdateIMGUI；没有帧宿主时
+    OnFrame 不会被调（见三、红态）。
+  * 五窗存在：`TestEditorImGuiShell 1.1：四窗 + dock 主机全部存在并 docked（dock 根 720x480）`
+    （SceneView / 资产浏览器 / Hierarchy / Console 经 `GetWindowRect` + `IsWindowDocked`，
+    dock 主机经 `GetDockSpaceRootRect`）。
+  * 无 WebView2 壳窗：`state=running shell=off controller=0 dockController=0 objects=0`，且
+    `GetWindowCount()` 不超基线（UI=imgui 强制仅后端）。
+  * 编辑器读数行：`[编辑器 读数] ... state=running ... shell=off ...`（EmitReadings；
+    `ShellEnabled=false` 由 UI=imgui 强制，与「SHELL=on MUST 建窗」不冲突）。
+  * 读数快照（eis-vk-run4-editor.txt 末值）：`shell_ui_handle=281474976710657`、
+    `shell_onframe=542`、`shell_frame=542`、`shell_scene_renders=541`、
+    `shell_rect_sceneview=189.00,27.00,803.00,340.00`、`shell_rect_asset=722.00,404.00,270.00,228.00`、
+    `shell_dock_root=297,326,1000,640`、`shell_winrect_sceneview=478,326,819,375`、
+    `shell_winrect_asset=1011,703,286,263`、`shell_winrect_hierarchy=297,326,179,640`、
+    `shell_winrect_console=478,703,531,263`、`shell_windocked_{sceneview,asset,hierarchy,console}=1`、
+    `shell_platform_viewports=1`、`shell_pump=542`。
+    （`shell_dock_root` / `shell_winrect_*` 是**屏幕坐标**（随主窗在屏幕上的摆放变化）；内容区这类判据
+     用视口相对的 `shell_rect_*`，两后端/多次跑稳定。）
+  * 场景/资产面板读数（2.1 归属）另见 evidence/2.1-*.txt。
+
+二、负控：UI 未设 ⇒ ImGui 壳 MUST NOT 被创建（exit 0）
+----------------------------------------------------------------------------------------------
+命令：
+  $env:CASCADED_EDITOR_SHELL_SELFTEST='no-ui'
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestEditorImGuiShell --headless 10
+  Remove-Item Env:\CASCADED_EDITOR_SHELL_SELFTEST
+结果：exit 0；日志含
+  `TestEditorImGuiShell 负控通过：UI 未设 ⇒ state=running shell=off、无 shell_* 读数、窗口计数 2 = 基线 2（ImGui 壳未创建）`
+复核：读数文件里没有 `shell_ui_handle` / `shell_onframe`（用例逐键断言），窗口计数不增。
+stderr 原始日志：%TEMP%\eis-noui.log（托管关闭期正常、无崩溃）。
+**复跑（oracle 11 段 / 关停读数路径缓存 / shell_shutdown_entry 改动后的构建）**：
+exit 0（pass）—— 负控仍成立：壳没启动过时 `shell_shutdown_entry` 不写，读数里没有任何 `shell_*` 键。
+build5（双滚动条/真实滚轮修复）未再复跑负控：该路径**不启动壳、探针也不初始化**（不注册滚动回调），
+两条新改动都不触及；若最终构建要再核一次，命令同上。
+
+三、红态：无帧宿主 ⇒ OnFrame 不调、五窗不存在 ⇒ 用例必须失败（exit 1）
+----------------------------------------------------------------------------------------------
+命令：
+  $env:CASCADED_EDITOR_SHELL_SELFTEST='no-frame-host'
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestEditorImGuiShell --headless 10
+  Remove-Item Env:\CASCADED_EDITOR_SHELL_SELFTEST
+结果：exit 1；stderr 原始行（%TEMP%\eis-nofh.log:297）：
+  `Test TestEditorImGuiShell threw exception: E_EDITORSHELL_NO_ONFRAME`
+失败明细（用例点名）：`shell_onframe=0`（应为 0 的构造下确实为 0）、`SceneView 窗存在=0`
+—— 判据能失败：把「注入帧回调」这一步拿掉，五窗立刻不存在。
+**复跑（oracle/关停缓存改动后的构建）**：exit=1 且 throw `E_EDITORSHELL_NO_ONFRAME` —— 红态仍成立。
+build5 的红态路径在第一次 UpdateIMGUI 之后即判红（早于任何滚轮/滚动条逻辑），双滚动条与滚轮修复
+不改变该判据；`shell_shutdown_entry` 只在壳启动过时写，不影响负控/红态。
+
+四、不设 UI 跑 TestEditorWindowPanel 零差异（webview 默认零回归）
+----------------------------------------------------------------------------------------------
+命令（不设 CASCADED_EDITOR_UI）：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestEditorWindowPanel --headless 10
+结果：pass（4177ms，result.json status=pass，exit 0）——既有 WebView2 三分区壳行为不变。
+（D3D12 同名用例由主循环回归任务 4.3 覆盖；本用例代码路径与后端无关。）
+
+五、两个新键进全部既有环境清理守卫（照现有 SHELL 清理写法）
+----------------------------------------------------------------------------------------------
+`Test/GPUBackendTester/Main.cpp` 里对 `CASCADED_EDITOR_UI` / `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL`
+的清理（逐字引文，可 grep 复核）：
+  * 六处逐行清理，每处都是这对逐字邻行：
+      `::SetEnvironmentVariableA("CASCADED_EDITOR_UI", nullptr);`
+      `::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);`
+  * `DockingEnvGuard` 数组（逐字）：
+      `"CASCADED_EDITOR_UI", "CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL" })`
+  * `ImGuiAssetBrowserEnvGuard` 数组（逐字）：
+      `"CASCADED_EDITOR_UI", "CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL",`
+  * 本用例自己的 `EditorImGuiShellEnvGuard` 同样含这两个名字（逐字引文同上两条之一）。
+复核：`Select-String -Path 'Test/GPUBackendTester/Main.cpp' -Pattern 'CASCADED_EDITOR_UI'`
+      → 8 处既有守卫 + 本用例 1 处；计数命令：
+      `(Select-String -Path 'Test/GPUBackendTester/Main.cpp' -Pattern '"CASCADED_EDITOR_UI"').Count`
+README 配置表：CSharpHost/README.md「配置（九项…）」表与文末大表都已登记两键
+（默认 30 的出处 = WebViewPanelHost.CaptureIntervalTicks = 30）。
+
+六、SHELL=off 强制的代码位置
+----------------------------------------------------------------------------------------------
+  `Scripting/Managed/Editor/EditorService.cs`：`ImGuiShellEnabled => ImGuiEditorShell.Enabled`；
+  `ShellEnabled => !ImGuiShellEnabled && …`；`CreateWindowAllowed => !ImGuiShellEnabled && …`
+  ⇒ 即使显式设 `CASCADED_EDITOR_SHELL=on`，UI=imgui 也不建 WebView2 壳窗；读数 `shell=off` 自证。
+  `CASCADED_EDITOR_UI` 非法值（非 webview/imgui）在 `StartService` 里明确禁用（TryReadUiMode）。

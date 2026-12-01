@@ -112,7 +112,7 @@
 
 **门控与入口**：`CASCADED_EDITOR=1` 时 `Host.Tick` 每帧调 `Editor.EditorService.Tick`；`Host.Shutdown` 先停服务（`Stop("Host.Shutdown")`：停监听、断客户端、join 监听线程、关 WebView2 控制器与窗口）再关运行时。**脚本路径不建线程；门控开启时额外一个监听线程**（HttpListener 静态文件 + `/ws` 升级），网络线程只做协议解析与入队，命令统一在引擎主线程的下一次 `Tick` 执行，`result` 在命令执行完成之后才发出。
 
-**配置（七项，默认值与可配范围）**：
+**配置（九项，默认值与可配范围）**：
 
 | 变量 | 作用 | 默认 | 可配范围 |
 |---|---|---|---|
@@ -123,8 +123,12 @@
 | `CASCADED_EDITOR_ASSET_ROOT` | 覆盖资产浏览器的资源根（只影响资产浏览；导入器仍按默认根扫描） | 仓库根 `CAAssets` | 任意已存在目录（供视觉验收的空根构造，不动用户文件） |
 | `CASCADED_EDITOR_PROJECT_ROOT` | 资产浏览器里**源条目**的路径基准（工程根） | 资源根的上级目录 | 任意已存在目录（测试/视觉验收传临时工程根） |
 | `CASCADED_EDITOR_SOURCE_DISPLAY` | 代码型资产「隐程序集显源」开关（off 时不做源显示注册，shLib/dll 落默认提供者仍显） | `on` | `on` / `off`（只有 `off` 关闭，不区分大小写） |
+| `CASCADED_EDITOR_UI` | 编辑器界面载体：`imgui` = C++ 帧宿主 + C# ImGui 壳（SceneView / 资产浏览器 / Hierarchy / Console），并**强制仅后端**（不建 WebView2 壳窗）；不设或 `webview` = 既有 WebView2 三分区壳（零回归） | 不设（webview） | `webview` / `imgui`（其它值明确禁用） |
+| `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` | ImGui 壳里资产浏览器面板的 `CapturePreviewAsync` 间隔（帧） | `30`（沿用 `WebViewPanelHost.CaptureIntervalTicks = 30` 的出处） | `≥1` 的整数（非法值在壳启动时明确禁用并点名 `E_EDITOR_SHELL_CAPTURE_INTERVAL`；运行中非法只记 `shell_error` 并沿用旧值） |
 
 其余开关：`CASCADED_EDITOR_SELFTEST=no-runtime`（**仅 Debug**：模拟 WebView2 运行时缺失 → 明确禁用、不崩）、`CASCADED_EDITOR_SELFTEST=no-dock-controller`（运行时正常、第一控制器建成，只让**底部 dock 的第二控制器**创建失败 → 明确禁用；no-runtime 在 NewWindow 前返回，覆盖不到这条分支）、`CASCADED_EDITOR_SELFTEST=no-facade`（跳过资源注册表门面绑定 → `list-assets` 必回 `E_ASSET_ROOT`，供资产浏览失败面用；**不限 Debug**）、`CASCADED_EDITOR_SELFTEST=capture-dock=<png 路径>`（dock 控制器就绪后每约 0.5 秒把 dock 当前渲染内容用 `CapturePreviewAsync` 覆盖落盘；供视觉验收抓窗，**不置前、不最小化、不移动用户窗口**）、`CASCADED_EDITOR_STOP=1`（主动停服务，测试收尾用）、`CASCADED_EDITOR_READINGS_FILE`（读数行同时追加到该文件，测试用）、`CASCADED_EDITOR_DISPLAY_PROOF=1`（可选屏幕捕获诊断）、`CASCADED_READBACK_FORCE_NO_BB_TRANSFER`（**仅 Debug**：强制窗口 backbuffer 回读走"能力不支持"拒绝分支，供红态）。
+
+**ImGui 壳的自检构造器（editor-imgui-shell，test 侧）**：`CASCADED_EDITOR_SHELL_SELFTEST=no-ui` —— 负控：不设 `CASCADED_EDITOR_UI`、显式 `CASCADED_EDITOR_SHELL=off` 起仅后端服务并跑门控帧，断言 **ImGui 壳没有被创建**（读数里没有 `shell_ui_handle` / `shell_onframe`、窗口计数不增）；`CASCADED_EDITOR_SHELL_SELFTEST=no-frame-host` —— 红态：`CASCADED_EDITOR_UI=imgui` 但 C++ 帧宿主**不注入 `IImGuiUI` 回调**（等价于"没有帧宿主"），用例必须失败并点名 `E_EDITORSHELL_NO_ONFRAME`（OnFrame 不被调 ⇒ 四窗不存在）。两个值只由 `TestEditorImGuiShell` 读，生产不设。
 
 **渲染原型门控（editor-web-render-spike）**：`CASCADED_EDITOR_SPIKE=web-render` 时服务起**一个全客户区单
 WebView2 控制器**加载 `spike.html`（原型窗），而不是三分区的 index.html + assets.html；帧与对账数据走同一条
@@ -183,6 +187,8 @@ dock（底部通栏）第二控制器 `Bounds = (0, ClientHeight − DockHeight,
 DockHeight）重建捕获目标与图。左侧视口由 scene view 渲染（`Shaders/Test/TestSimpleTriangle`，72 字节
 顶点、绿底红三角），每帧复用同一张图 `SubmitGraph` + `WaitIdle` 并 `Present`。`set-size` 要求宽
 **> 面板宽**且高 **> dock 高**，否则 `E_INVALID_ARG`（杜绝视口宽 ≤ 0 或视口高 ≤ 0）。
+
+**ImGui 壳模式（editor-imgui-shell）**：`CASCADED_EDITOR_UI=imgui` 时编辑器换成「仅后端供数 + C++ 帧宿主 + C# ImGui 壳」：**强制**仅后端（即使设了 `CASCADED_EDITOR_SHELL=on` 也不建 WebView2 壳窗，读数 `shell=off` 自证），服务照常走 HTTP/WS 供数与 `list-assets`。C++ 侧载体（`Test/GPUBackendTester` 的 `TestEditorImGuiShell`）初始化 `IMGUIContext` 并同时开 `CASCADED_IMGUI_DOCKING_FRAME=1`，每帧跑门控 docking 帧（`UpdateSystem → 宿主 Tick → UpdateIMGUI → PrepareDrawData → Draw → Present → ExecuteGraph`），读到托管侧写出的 `shell_ui_handle` 后用反向表 `ResolveImpl` 取代理、`SetFrameCallback` 注入 —— 这一步就是"帧宿主"，没有它 `OnFrame` 永不被调。C# 壳（`ImGuiEditorShell`，实现 `IImGuiUI`）在 `OnFrame` 里画四个窗：`SceneView`（scene id=0，外部 `GPUTexture`，三红顶点三角 + 着色器 `Shaders/Test/TestSimpleTriangle` + 清屏 `(0,0.5,0,1)`，读回背景 `(0,128,0)`、三角 `(255,0,0)`，纹理按 SceneView 返回的内容区 1:1 重建）、`资产浏览器`（scene id=1，**复用**资产浏览器探针的嵌入模式加载 `assets.html`，与独立探针共用通用宿主/oracle/CDP 输入转发，UDF 独立为 `%TEMP%\cascaded-editor-imgui-shell`）、`Hierarchy` / `Console` 占位窗（窗名全部沿用 IMGUIContext DockBuilder 名单的现有英文名，不新增名单项、不用中文「检查器」——检查器面板与命令协议是后续批）。资产面板捕获默认每 **30 帧**（`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 可配、每帧重读），输入（鼠标释放）后**立即补捕**：读数 `asset_inject_frame`（输入帧）与 `asset_input_capture_start_frame`（补捕起始帧）之差 ≤ 1；捕获异步不阻塞帧循环，失败保留旧纹理且 `capture_frame` 停在上次成功帧。**真实滚轮**：资产探针初始化时注册 `IWindowSystem.SetScrollCallback`（10 类窗口回调之一；`IMGUIContext` 原来注册的 GLFW→ImGui 转发被 supersede，ImGui 壳不需要 io 滚轮），累积**事件窗口**（停靠态=主窗，拖出态=平台视口窗；本引擎的平台视口窗由 `ImGui_Impl_CreateWindow` 经 `IWindowSystem::NewWindow` 创建，所以同一个全局回调对浮窗也生效）的纵向滚动量，并把事件窗口的局部鼠标**换算到主视口相对坐标**（补上「事件窗口客户区原点 − 主窗客户区原点」，与 SceneView 返回的内容区矩形同一坐标系）；悬停资产面板内容区时经 CDP `Input.dispatchMouseEvent` `type=mouseWheel` 转发（一格 120 像素 = Win32 `WHEEL_DELTA`；GLFW yoffset 正=上、CDP deltaY 正=下，取负），非悬停滚轮丢弃、关停注销；诊断读数 `asset_wheel_events` / `asset_wheel_last` 记回调收到的事件数与最后一次换算坐标。**拖出态拖回**：`IMGUIContext::UpdateDockingFrame` 记下「被 ImGui 拖动的窗口是否浮在平台视口里、是不是资产浏览器」，松手时若它仍浮着且鼠标落在主窗内，就重建默认 docking 布局把它重新停靠（原生跨视口停靠成功时不会重复重建）；拖动期间帧宿主写 `shell_drag_moving` / `shell_drag_payload` / `shell_drag_clickoffset` / `shell_drag_mouse` / `shell_drag_hovered` 诊断读数。**SceneView / 资产浏览器 / 占位窗一律 `ImGuiWindowFlags_NoScrollbar`**（内容就是 1:1 的纹理，避免与网页纹理里烤进去的滚动条并存）。网页自身滚动条的**拖动**不响应（合成事件到不了合成器滚动条，平台限制），可用路径是滚轮。壳的读数写进 `CASCADED_EDITOR_READINGS_FILE`：C# 侧 `shell_*`（`shell_onframe` / 四窗标记 / `shell_rect_*` / `shell_capture_ok|fail|skip|frame` / `shell_asset_inject_frame` / `shell_shutdown` / `shell_udf_cleanup` …），C++ 侧补 `shell_frame` / `shell_pump` / `shell_platform_viewports` / `shell_hung` / `shell_dock_root` / `shell_winrect_*` / `shell_windocked_*`（ImGui 平台视口与 Win32 消息泵是 C++ 概念）。关停：`CASCADED_EDITOR_STOP=1` → `EditorService.Shutdown` → `ImGuiEditorShell.Shutdown` → 资产面板控制器 `Close` + UDF 残留检查（`shell_udf_cleanup` 如实记 `removed` / `absent` / `partial:N`——Edge 子进程锁文件是既有平台行为，不判失败）+ 场景纹理释放。不设 `CASCADED_EDITOR_UI` 时既有 WebView2 三分区壳逐字不变（`TestEditorWindowPanel` 零差异）。
 
 **WebView2 依赖与缺失行为**：NuGet `Microsoft.Web.WebView2`（版本见 `Scripting/Managed/Scripting.Managed.csproj`，`build.py` 从 NuGet 缓存显式拷 `WebView2Loader.dll`）；运行期需要 WebView2 Runtime。运行时缺失/创建失败 → 日志 `[编辑器] 禁用：…运行时缺失…` 并走关闭路径（不静默、不崩）。**导航判据分两级**：对象检查器沿用 `NavigationCompleted.IsSuccess` 或 `HttpStatusCode >= 100`（HTTP 错误页也算导航成功，只有网络失败才禁用）；**资产浏览器 dock 的 4xx/5xx 一律当失败**（拿到"页面未构建"说明错误页说明 dock 不可用 → 明确禁用）。两个控制器各有独立的错误/导航通道（`EditorWindow.DockError`），窗口关闭处置两个控制器。**静态资源根**是 `bin/editor-web/`：解析顺序为 `AppContext.BaseDirectory`（非空时）→ 程序集所在目录（hostfxr 下 `Assembly.Location` = `bin/Scripting.Managed.dll`）→ 进程可执行文件目录，结果必须是绝对路径；启动后第一次请求时日志打印 `[编辑器] 面板静态根：<绝对路径>`（同一条也写进 `CASCADED_EDITOR_READINGS_FILE` 指定的读数文件 —— `TestEditorWindowPanel` 的静态页判据按这个**服务实际用的绝对路径**判资源在不在，不再自己按 CWD 另算一遍）。`index.html` 或 `assets.html` 缺失都返回**说明原因的错误页（503）并写日志**，`assets.html` 单独缺失也一样（不是 404 纯文本）；hostfxr 下 `AppContext.BaseDirectory` 实测为空字符串，早期实现因此退化成相对 CWD 的 `editor-web`，导致面板永远 503，已由 tasks 1.11 修复）。
 
@@ -481,11 +487,15 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_EDITOR_ASSET_ROOT` | 覆盖资产浏览器的资源根（默认仓库根 `CAAssets`；只影响资产浏览枚举，不动用户文件） | 仓库根 `CAAssets` |
 | `CASCADED_EDITOR_PROJECT_ROOT` | 工程根（测试/视觉验收传临时工程根）：资产浏览器枚举的是**内容根 = 工程根/CAResources**（unified-content-resource-model D2/D5），条目 path 一律相对内容根 | 资源根的上级目录 |
 | `CASCADED_EDITOR_SOURCE_DISPLAY` | 代码型资产「隐程序集显源」开关：`off` 时**不做源显示注册**（不读 shLib、不产 `shader-source-missing` 与 `source-omitted` 标记；内容根里的源文件叶子照旧按扩展名枚举，产物仍按 kind 隐藏） | `on` |
+| `CASCADED_EDITOR_UI` | 编辑器界面载体（editor-imgui-shell）：`imgui` = C++ 帧宿主 + C# ImGui 壳（SceneView/资产浏览器/Hierarchy/Console）并强制仅后端（不建 WebView2 壳窗）；不设 / `webview` = 既有 WebView2 三分区壳 | 不设（webview） |
+| `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` | ImGui 壳里资产浏览器面板的捕获间隔（帧）：默认 30（沿用 `WebViewPanelHost.CaptureIntervalTicks = 30` 的出处），每帧重读；输入后另有一次立即补捕 | `30`（`≥1` 的整数） |
 | `CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` | 源显示视觉验收的抓窗钩子（**test 侧**，`TestCodeSourceDisplay` 读）：设了就映射到 `capture-dock=<png>`，list-assets 断言后再推约 3 秒帧把 dock 画面落盘到该 PNG 并断言非空 | 不设 |
 | `CASCADED_EDITOR_SELFTEST=no-runtime` | **仅 Debug**：模拟 WebView2 运行时缺失，验证"明确禁用、不崩"路径 | 不设 |
 | `CASCADED_EDITOR_SELFTEST=no-dock-controller` | 运行时正常、第一控制器建成，只让底部 dock 的第二控制器创建失败（no-runtime 覆盖不到这条分支）；编辑器明确禁用 | 不设 |
 | `CASCADED_EDITOR_SELFTEST=no-facade` | 资产浏览的门面未绑红态：托管侧**跳过**资源注册表门面（编号 13）绑定，`list-assets` 必回 `E_ASSET_ROOT`（`TestEditorAssetBrowser` 用；**不限 Debug** —— 回归在两个配置下都要能跑这条失败面） | 不设 |
 | `CASCADED_EDITOR_SELFTEST=capture-dock=<png 路径>` | dock 控制器就绪后每约 0.5 秒把 dock 当前渲染内容用 `CapturePreviewAsync` 覆盖落盘（视觉验收抓窗；不置前/不最小化/不移动用户窗口） | 不设 |
+| `CASCADED_EDITOR_SHELL_SELFTEST=no-ui` | `TestEditorImGuiShell` 负控（editor-imgui-shell 1.1）：不设 `CASCADED_EDITOR_UI` 起仅后端服务并跑门控帧 ⇒ ImGui 壳 MUST NOT 被创建（无 `shell_*` 读数、窗口计数不增） | 不设 |
+| `CASCADED_EDITOR_SHELL_SELFTEST=no-frame-host` | `TestEditorImGuiShell` 红态（editor-imgui-shell 1.1）：UI=imgui 但帧宿主不注入 `IImGuiUI` 回调 ⇒ 用例必须失败并点名 `E_EDITORSHELL_NO_ONFRAME`（OnFrame 不调、四窗不存在） | 不设 |
 | `CASCADED_EDITOR_STOP=1` | 主动停服务（测试收尾隔离后续用例；`EditorService.Stop` 的入口） | 不设 |
 | `CASCADED_EDITOR_READINGS_FILE` | 把 `[编辑器 读数]` 与服务标记行同时追加到该文件（测试读，不依赖 stdout 重定向） | 不设 |
 | `CASCADED_GAME_HOOKS_READINGS` | 游戏程序集（`GameScripts.dll`）的钩子读数文件：加载后写入程序集绝对路径 / 类型数 / `IGameScript` 实现数 / 游戏程序集里引擎命名空间类型数 / 引擎 dll 是否含 `UserScript` / `OnEngineReady`·`OnStart`·`OnUpdate` 调用计数 / 游戏侧经 `EngineLog` 写的日志原文（`TestUnifiedContentModel` 读；不设 = 不写文件、零行为） | 不设 |
