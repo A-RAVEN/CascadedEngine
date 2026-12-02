@@ -1,0 +1,127 @@
+===== cef-realtime-web-panel 3.2：headless 可核部分（D1a 120 帧 / CDP oracle / CEF 原生输入 / 帧号差 / snapshot-fallback 判红）=====
+（真实鼠标 SendInput 全链与浮窗态坐标属交互验收：按主 agent 纪律交回主 agent（5.2 同批）执行；
+  本文件同时写明交付给主 agent 的机制与读数键，见第 6 节。）
+
+----- 1) D1a 动态页条纹连续 120 帧前进（CEF 视图固定 1280×720）-----
+命令：GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10（result.json status=pass、exit 0）
+日志（test_output/TestCefWebPanel.log）逐字：
+    TestCefWebPanel 4.1 实时性：120 个回调帧读回，帧计数器 14 → 318（前进 304，重复 0 次、倒退 0 次）
+Vulkan 同一条命令（--backend vulkan）：status=pass、exit 0；逐字：
+    120 个回调帧读回，帧计数器 12 → 170（前进 158，重复 0 次、倒退 0 次）
+判据：120 个**回调帧**逐帧读回整张纹理并解码 16 位帧计数器条纹；单调不倒退、前进 ≥100。两后端都过。
+
+----- 2) 内容：assets.html 用新写的 C# 迷你 CDP 客户端（CefCdpClient）读 DOM 真值 ----
+读数逐字（两后端相同）：
+    oracle 条目数=30、顶层目录=[Game|Images|Models|Shaders]、open=[Game=1|Images=1|Models=1|Shaders=1|Test=1]
+判据：条目数 30、顶层含四个目录、资产树可见（cef_tree_present=1）。CDP 端点 = CEF 的 --remote-debugging-port
+（HttpClient /json/list + ClientWebSocket Runtime.evaluate），不是 WebView2 ExecuteScriptAsync。
+
+----- 3) 输入：CEF 原生 SendMouse*（headless 经 CASCADED_CEF_PANEL_MOUSE* 注入主视口相对坐标）-----
+点击（两后端）：
+    TestCefWebPanel 4.1 输入：Shaders 页面坐标 (10.0,191.9 1245.0x17.4)、面板内容区 540.00,244.00,172.00,228.00、
+      点击主视口坐标 (625.0,307.5)；open 前=[Game=1|Images=1|Models=1|Shaders=1|Test=1]
+    TestCefWebPanel 4.1 输入：CEF 原生点击生效（open 前=[...|Shaders=1|...] 后=[...|Shaders=0|...]；
+      输入帧 328 → 反映帧 328，差 0）                     [D3D12]
+    输入帧 179 → 反映帧 179，差 0                          [Vulkan]
+判据：`details.open` 1→0（CDP oracle 读回）；输入帧号差 = 反映帧 − 注入帧 ≤ 2（design D6 定义），实测 0。
+滚轮（两后端）：
+    TestCefWebPanel 4.1 输入：滚轮转发计数 0 → 3
+判据：真实滚轮回调（IWindowSystem.SetScrollCallback，事件窗口局部坐标 → 主视口相对换算）→ CEF 原生
+SendMouseWheelEvent，cef_forward_wheel 增长（读数 cef_wheel_events / cef_wheel_last 同时落盘）。
+
+----- 4) 性能与失败帧（顺带）-----
+    TestCefWebPanel 4.1 性能：回调内 p95=3287 us（界限 16667 us；回调数 329、失败帧 0、CPU OnPaint 0）  [D3D12]
+    TestCefWebPanel 4.1 性能：回调内 p95=1693 us（... 回调数 180、失败帧 0、CPU OnPaint 0）              [Vulkan]
+
+----- 5) snapshot-fallback 门控判红（红态：强制退回快照纹理）-----
+命令：$env:CASCADED_CEF_GATE='snapshot-fallback'; GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+result.json：status=fail、exit_code=1、error 逐字：
+    E_CEF_GATE_SNAPSHOT_RED: 红态构造通过（退回快照纹理：cef_fallback=1、帧数 0）—— 实时性断言必须判红
+进程退出码 1；日志 "Fatal error" 计数 0。另两条门控（no-cef-init / no-vulkan-ext）同批复跑，见
+evidence/4.1-注册与红态门控.txt 与 evidence/4.2-换血对照.txt 的复跑段。
+
+----- 6) 交回主 agent 的交互验收（真实鼠标 SendInput + 浮窗态）-----
+机制已就绪（本 change 新加，headless 不触发）：
+  * CefPanelHost 在面板启动时注册 `IWindowSystem.SetCursorPosCallback` / `SetMouseButtonCallback`（对**所有**
+    窗口生效），把「事件窗口客户区原点 − 主窗客户区原点 + 窗口内局部坐标」换算成主视口相对坐标 ——
+    停靠态与拖出的平台视口窗（浮窗态）同一坐标系，与既有滚轮回调同一换算口径。
+  * 诊断读数（每帧落盘）：`cef_cursor_events` / `cef_cursor_last` / `cef_cursor_hits` / `cef_button_events` /
+    `cef_button_down`，加上既有的 `cef_forward_inject` / `cef_forward_wheel` / `cef_wheel_last` /
+    `cef_input_inject_frame` / `cef_input_reflect_frame` / `cef_input_frame_delta`。
+  * 现成脚本（%TEMP%，不进仓库）：`cef-apply4-sendinput.ps1`，阶段：`-PhaseClick`（点 Shaders）、
+    `-PhaseWheel`（滚轮）、`-PhaseFloat`（拖标签栏出主窗，判 shell_platform_viewports 1→2）、
+    `-PhaseFloatInput`（浮窗内滚轮 + 点击）、`-PhaseClose`。所有注入前用 WindowFromPoint 断言命中目标窗，
+    不命中就抛错（不会误点用户窗口）。
+主 agent 执行方式（5.2 同批）：起 `TestEditorImGuiShell`（不带 --headless，可见窗）+ 依次跑上述阶段 +
+`-PhaseClose`，读**交互进程当前工作目录下的** `test_output/TestEditorImGuiShell_editor.txt`（该路径是
+相对 cwd 的：从 bin 启动读 `bin\test_output\...`，从仓库根启动读 `<仓库根>\test_output\...`；不是固定路径）。
+判据：点 Shaders 后
+`cef_tree_open` 1→0 且 `cef_input_frame_delta ≤ 2`；滚轮 `cef_forward_wheel` 增长；拖出后
+`shell_platform_viewports` 2 且浮窗内 `cef_wheel_last` 是主视口相对坐标（非 0,0）、`cef_forward_inject` 增长。
+坐标排查读数：`cef_mouse_screen`（GetCursorPos 原始屏幕坐标）、`cef_mouse_origin`（主窗内容区原点，
+GetWindowPos 现算）、`cef_main_winpos`（同源，便于对照）、`cef_main_hwnd`（产品实际使用的窗口句柄，
+**权威句柄**：要移动窗口就动它）、`cef_hwnd_origin`（ClientToScreen 口径原点，仅诊断）、
+`cef_cursor_last`（轮询算出的主视口相对坐标，恒等：screen − origin）、`cef_cursor_hits`（命中面板的轮询次数）、
+`cef_mouse_source`（win32 / env / glfw / none）、`cef_mouse_error`（Win32 读坐标失败原因）、
+`cef_pump_ticks`（PumpInput 进入次数）、`cef_pump_early`（提前返回原因）、`cef_button_events` / `cef_button_last`。
+
+【输入实现修正（2026-12-02，交互验收第 2 轮）】两处真缺陷：
+① 早先版本用 `IWindowSystem.SetCursorPosCallback/SetMouseButtonCallback` 订阅浮窗输入，但这两个槽位是
+   单订阅的、IMGUIContext 在 Initialize 里已用于喂 ImGui（IMGUIContext.cpp:1103-1104）——面板一注册就把
+   ImGui 的真实鼠标输入顶掉（拖窗/悬停失效）。已改为 Win32 轮询（GetCursorPos + ClientToScreen + GetAsyncKeyState），
+   不再触碰这两个槽位。
+② `IWindow::GetNativeWindowHandle()` 返回的是 **HWND 变量的地址**（Window_Impl.cpp `return &m_Win32Window;`），
+   必须 `Marshal.ReadIntPtr` 解引用后才能给 ClientToScreen；否则 ClientToScreen 恒 FALSE、轮询一个读数都不落
+   （实测 `cef_mouse_error=ClientToScreen-false`）。build14 起 headless 读数 `cef_mouse_source=win32` 132 次、
+   `cef_mouse_error` 全 `-`，恒等关系 screen−origin=cursor_last 成立。
+
+【交互验算：点击屏幕点怎么算（2026-12-02 第 3 轮核验，实测数据）】
+产品侧两套坐标是**同一空间**（主窗客户区相对、物理像素），有两条独立独立验证：
+* ImGui `window->Pos` 是**绝对屏幕坐标**，而 `SceneView` 返回的内容区矩形是 `GetCursorScreenPos() −
+  GetMainViewport()->Pos`（IMGUIContext.cpp:740-748），主视口 Pos = 主窗客户区原点。实测交叉验证：
+  - SceneView：窗口 Pos(446,294) + 客户区装饰(8,27) = 屏幕(454,321) − 原点(265,294) = (189,27)，
+    与 `shell_rect_sceneview=189.00,27.00,803.00,340.00` 逐字相等；
+  - 资产面板：窗口 Pos(979,671) + (8,27) − (265,294) = (722,404)，与 `cef_view_rect=722.00,404.00` 逐字相等。
+* 光标恒等：`cef_mouse_screen(1136,710) − cef_mouse_origin(265,294) = cef_cursor_last(871,416)`，逐字成立。
+* 唯一写入者：`cef_view_rect` 只有 `CefPanelHost.WriteBlock` 一处写；连续 304 个采样全为 `722.00,404.00,270.00,228.00`，
+  C# 侧的 `shell_rect_asset` 与之逐字相同（不存在第二个写入者，也不是旧帧）。
+因此点击屏幕点（**物理像素、不要再乘 DPI 缩放**）：
+    screen_x = cef_mouse_origin.x + cef_view_rect.x + page_x * cef_view_rect.w / 1280
+    screen_y = cef_mouse_origin.y + cef_view_rect.y + page_y * cef_view_rect.h / 720
+同一公式对停靠态与浮窗态都成立（浮窗的 ImGui 坐标同样以主视口 Pos 为原点）。
+2026-12-02 第 3 轮实测的一次偏差就出在这里：脚本把内容区当成"窗口相对"又加了一次客户区原点
+（722+27=749、404+50=454），并按 125% 把整串再乘 1.25，得到屏幕 (1136,710)；而正确点是
+(265+722+133.4, 294+404+63.5) = (1120.4,761.5)。物理落点 (1136,710) 换算回面板内是 (149,12) →
+页内 (706,38)，而 Shaders 在页内 y≈192–209，所以没点中。
+【结论】产品侧坐标链无需修改（轮询、缩放、oracle 三者同系）；验收脚本必须只用上面公式、不额外加原点、不乘 DPI。
+
+【原点来源修正（2026-12-02 第 4 轮）】第 3 轮的结论只在"窗口未被移动"时成立：交互验收里窗口被移动后，
+`cef_mouse_origin` 冻在启动位置（265,294），`cef_cursor_last` 随之全偏。改法：主窗内容区原点不再用
+`ClientToScreen(HWND)`，改为**每帧 `IWindow::GetWindowPos()`（glfwGetWindowPos，内容区左上角、物理像素）现算**；
+光标仍 GetCursorPos。新增诊断：
+* `cef_main_hwnd` —— 产品实际使用的窗口句柄（解引用后的 HWND）；要与窗口位置打交道就用它（进程里有多
+  个顶层窗：可见主窗、隐藏大窗、ImGui 多视口小窗，脚本按进程/标题找窗可能拿到别的）。
+* `cef_main_winpos` —— GetWindowPos 原点（与 `cef_mouse_origin` 同源）。
+* `cef_hwnd_origin` —— ClientToScreen 口径原点，仅诊断；窗口移动后它与 `cef_main_winpos` 是否一致，
+  可直接判断"脚本动的窗"与"产品用的窗"是不是同一个。
+headless 实测（build15，TestCefWebPanel d3d12）：`cef_main_winpos=329,358`、`cef_hwnd_origin=329,358`、
+`cef_mouse_origin=329,358`、`cef_main_hwnd=0x1BE1D3A` —— 窗口未移动时两条口径一致，句柄解引用无误。
+交互验收建议：**不要移动窗口**，直接用 `cef_mouse_origin + cef_view_rect + page×scale` 算屏幕点。
+
+【截图保持模式（2026-12-02 第 5 轮，供 5.2 截图，测试侧钩子 build16）】
+交互模式（不带 `--headless`）下，外部**显式**设了 `CASCADED_CEF_PANEL_URL`（D1a 动态页）或
+`CASCADED_CEF_GATE`（`no-cef-init` 等）时，`TestEditorImGuiShell` 进入截图保持模式：
+* URL 原样保留（不覆盖成 assets.html）；
+* 跳过 assets.html 内容断言与读数键/帧计数断言（这两类在 D1a 页/错误态下本就不成立）；
+* 直接进交互保持循环供 PrintWindow 截图，关窗后正常关停（exit 0）。
+默认路径（两个变量都不设）与 headless 路径逐字不变；已复跑：`TestEditorImGuiShell` headless exit 0、
+`TestCefWebPanel` headless exit 0（build16）。
+截图①（≥30 回调帧的两张面板图）：`CASCADED_CEF_PANEL_URL=file:///E:/Projects/CascadedEngine/Test/CefOsrSpike/resources/test-page.html`，
+两次捕获时分别读 cwd 下 `test_output\TestEditorImGuiShell_editor.txt` 的 `cef_frame_count`，差值 ≥30。
+截图③（错误态）：`CASCADED_CEF_GATE=no-cef-init`；资产窗显示两行文字「CEF 实时面板不可用」+
+「CEF 面板未启动：E_CEF_PANEL_CREATE：E_CEF_GATE_NO_INIT：门控 CASCADED_CEF_GATE=no-cef-init 断开了
+CEF 初始化（红态构造）」，背景是 ImGui 普通窗背景（深灰，不是纹理黑块），其它三窗照常渲染。
+注意：交互壳固定端口 18491，同一时刻只能跑一个壳用例（并发会 HttpListener 冲突、编辑器服务被禁用）。
+
+交互验收结论（主 agent 2026-12-02）：停靠点击 Shaders 1→0 delta=1、滚轮 0→1、拖出浮窗
+platform_viewports 1→2、浮窗内滚轮+点击坐标全对 —— 3.2 的交互半段通过；勾选等 5.2 截图齐一起落。

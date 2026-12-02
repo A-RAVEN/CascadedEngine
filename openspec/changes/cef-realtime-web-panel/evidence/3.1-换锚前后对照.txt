@@ -1,0 +1,50 @@
+﻿===== cef-realtime-web-panel 3.1 换锚前后对照 =====
+旧锚：openspec/changes/archive/2026-11-11-csharp-bindings-namespace-alignment/evidence/基线产物哈希.txt（203 条）
+旧锚逐字节封存：evidence/3.1-旧锚封存-基线产物哈希.txt
+新锚：evidence/3.1-新锚-基线产物哈希.txt（233 条，产物目录 out/build/x64-debug/codegen/bindings）
+差异：新增 30 / 删除 0 / 内容变化 6
+
+----- 本 change 新增（CEF 面板两个接口的产物）-----
++ cef_webview__ICefPanel.Bindings.cpp
++ cef_webview__ICefPanel.Bindings.cs
++ cef_webview__ICefPanelCallback.Bindings.cpp
++ cef_webview__ICefPanelCallback.Bindings.cs
++ cef-webview.registry.part
+
+----- 旧锚之后、本 change 之前已存在的产物（旧锚未收录，不属于本 change 的改动）-----
++ ca_bind_fixture__IBindReverseShape.Bindings.cpp
++ ca_bind_fixture__IBindReverseShape.Bindings.cs
++ cs_script__IResourceRegistry.Bindings.cpp
++ cs_script__IResourceRegistry.Bindings.cs
++ cs-script-resource-registry.registry.part
++ fixture/fixture-reverse.registry.part
++ imgui_display__IImGui.Bindings.cpp
++ imgui_display__IImGui.Bindings.cs
++ imgui_display__IImGuiUI.Bindings.cpp
++ imgui_display__IImGuiUI.Bindings.cs
++ imgui_display__SceneViewRect.Bindings.cs
++ imgui-display.registry.part
++ imgui-display-ui.registry.part
++ resource_management__IResource.Bindings.cpp
++ resource_management__IResource.Bindings.cs
++ resource_management__IResourceFactory.Bindings.cpp
++ resource_management__IResourceFactory.Bindings.cs
++ resource_management__ResourceImporter.Bindings.cpp
++ resource_management__ResourceImporter.Bindings.cs
++ resource_management__ResourceImporterProductions.Bindings.cpp
++ resource_management__ResourceImporterProductions.Bindings.cs
++ ReverseBindingRuntime.h
++ reverse-resource.registry.part
++ reverse-resource-factory.registry.part
++ reverse-resource-importer.registry.part
+
+----- 内容变化（登记表按 17 个接口重新聚合；接口编号 16/17 写入）-----
+~ BindingRegistry.Bindings.cpp
+~ BindingRegistry.Bindings.h
+~ EngineApi.Bindings.cs
+~ fixture/BindingRegistry.Bindings.cpp
+~ fixture/BindingRegistry.Bindings.h
+~ fixture/EngineApi.Bindings.cs
+
+----- 删除 -----
+（无）

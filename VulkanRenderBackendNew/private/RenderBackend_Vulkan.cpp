@@ -13,6 +13,8 @@
 #include <VulkanObjects/VulkanShaderStruct.h>
 // editor-web-render-spike 5.2：非绑定面的 Vulkan 共享图像适配器（不进 CodeGen、不改后端头/绑定面）。
 #include "WebRenderSpike/VulkanWebRenderSpike.h"
+// cef-realtime-web-panel 2.2: CEF frame sink (non-bindable; registered as instance "CefFrameSink").
+#include "CefWebView/VulkanCefFrameSink.h"
 
 #include <windows.h>
 #include <filesystem>
@@ -42,6 +44,9 @@ namespace graphics_backend
 		// `RenderBackend_Vulkan.h`**，也不改后端渲染/分配路径。
 		std::unique_ptr<VulkanWebRenderSpikeProvider> g_WebRenderSpikeProvider;
 		cacore::IModuleManager* g_WebRenderSpikeModuleManager = nullptr;
+		// cef-realtime-web-panel 2.2: CEF frame sink registered by instance name "CefFrameSink".
+		std::unique_ptr<VulkanCefFrameSinkProvider> g_CefFrameSinkProvider;
+		cacore::IModuleManager* g_CefFrameSinkModuleManager = nullptr;
 	}
 
 	static castl::vector<const char*> GetInstanceExtensionNames()
@@ -229,6 +234,21 @@ namespace graphics_backend
 
 		VULKAN_HPP_DEFAULT_DISPATCHER.init();
 
+		// cef-realtime-web-panel 1.2：隔离检查的**可核读数** —— 产品后端实际加载的 vulkan-1.dll
+		// 必须是系统那份，不能是 bin/cef 里 CEF 自带的那份（落位脚本已排除，这里读实际路径）。
+		{
+			HMODULE vulkanModule = ::GetModuleHandleA("vulkan-1.dll");
+			char vulkanPath[MAX_PATH] = {};
+			if (vulkanModule != nullptr && ::GetModuleFileNameA(vulkanModule, vulkanPath, MAX_PATH) > 0)
+			{
+				CA_LOG_INFO("RenderBackend_Vulkan: vulkan-1.dll 加载路径={}", vulkanPath);
+			}
+			else
+			{
+				CA_LOG_WARN("RenderBackend_Vulkan: 取不到 vulkan-1.dll 的加载路径（GetLastError={}）", ::GetLastError());
+			}
+		}
+
 		vk::ApplicationInfo application_info(
 			"Test Backend"
 			, 1
@@ -295,8 +315,27 @@ namespace graphics_backend
 		}
 		// F1b: only request GPL extensions on devices that expose them.
 		bool gplExtensionAvailable = DeviceHasExtension(m_PhysicalDevice, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+		// cef-realtime-web-panel 2.2 / design D2: probe VK_KHR_external_memory_win32 BEFORE requesting it.
+		// Requesting an absent extension makes vkCreateDevice return VK_ERROR_EXTENSION_NOT_PRESENT and the
+		// whole Vulkan backend fails to start (same failure mode the GPL probe above fixes). Gate
+		// `no-vulkan-ext` forces the probe to "absent" so the CEF panel shows its explicit error state while
+		// every other Vulkan test stays green.
+		bool cefExternalMemory = DeviceHasExtension(m_PhysicalDevice, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+		char const* cefGate = std::getenv("CASCADED_CEF_GATE");
+		bool const gateNoVulkanExt = (cefGate != nullptr && std::strcmp(cefGate, "no-vulkan-ext") == 0);
+		if (gateNoVulkanExt)
+		{
+			cefExternalMemory = false;
+		}
 		InitSubObj(&m_QueueContext);
 		auto deviceExts = GetDeviceExtensionNames(gplExtensionAvailable);
+		if (cefExternalMemory)
+		{
+			deviceExts.push_back(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+		}
+		CA_LOG_INFO("RenderBackend_Vulkan: VK_KHR_external_memory_win32 探测={} 请求={}（门控 no-vulkan-ext={}）",
+			!gateNoVulkanExt && DeviceHasExtension(m_PhysicalDevice, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME) ? 1 : 0,
+			cefExternalMemory ? 1 : 0, gateNoVulkanExt ? 1 : 0);
 		QueueContext::QueueCreationInfo queueCreationInfo{};
 		m_QueueContext.InitQueueCreationInfo(m_PhysicalDevice, queueCreationInfo);
 
@@ -441,6 +480,17 @@ namespace graphics_backend
 		{
 			pModuleManager->AddInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"),
 				g_WebRenderSpikeProvider.get());
+		}
+
+		// cef-realtime-web-panel 2.2: device really came up with (or without) the external-memory extension —
+		// publish the single source of truth the CEF frame sink reads, then register the sink provider.
+		SetVulkanCefExternalMemoryRequested(cefExternalMemory);
+		g_CefFrameSinkModuleManager = pModuleManager;
+		g_CefFrameSinkProvider = std::make_unique<VulkanCefFrameSinkProvider>(this);
+		if (pModuleManager != nullptr)
+		{
+			pModuleManager->AddInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"),
+				g_CefFrameSinkProvider.get());
 		}
 
 		CA_LOG_INFO("VulkanRenderBackend initialized successfully");
@@ -589,6 +639,16 @@ namespace graphics_backend
 			g_WebRenderSpikeModuleManager = nullptr;
 		}
 		g_WebRenderSpikeProvider.reset();
+
+		// cef-realtime-web-panel 2.2: unregister and destroy the CEF frame sink while the device is still
+		// alive — its pooled target texture and command objects hold device references.
+		if (g_CefFrameSinkModuleManager != nullptr)
+		{
+			g_CefFrameSinkModuleManager->RemoveInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"));
+			g_CefFrameSinkModuleManager = nullptr;
+		}
+		g_CefFrameSinkProvider.reset();
+		SetVulkanCefExternalMemoryRequested(false);
 
 		// D1: GPU idle BEFORE any device-object destruction — in-flight present/acquire
 		// referencing swapchain imageViews (destroyed by window CleanupSwapchain) or

@@ -1,0 +1,27 @@
+﻿===== cef-realtime-web-panel 1.2 落位与劫持检查（2026-12-02 16:33:14）=====
+命令：powershell -NoProfile -ExecutionPolicy Bypass -File CefWebView/stage-cef-runtime.ps1 -CefRoot out/cef/cef158 -Destination out/build/x64-debug/bin/cef -Configuration Debug
+[落位] CEF Debug 运行库已是最新，跳过复制
+[落位] 完成：E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef
+  libcef.dll=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+  resources=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\Resources
+  locales=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\locales
+  icudtl.dat=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\icudtl.dat
+  license=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\LICENSE.txt
+  排除确认：vulkan-1.dll=False d3dcompiler_47.dll=False
+
+----- 六项 Test-Path（spec：libcef.dll / Resources / locales / icudtl.dat / *.pak / LICENSE.txt）-----
+libcef.dll = True
+Resources = True
+Resources\locales = True
+locales = True
+icudtl.dat = True
+resources.pak = True
+LICENSE.txt = True
+
+----- 两条否定判据（DLL 劫持风险，必须全否）-----
+bin/cef/vulkan-1.dll Test-Path = False
+bin/cef/d3dcompiler_47.dll Test-Path = False
+
+----- 落位体积 -----
+bin/cef 合计 644.1 MB（675437264 字节，459 文件）
+libcef.dll = 424.0 MB

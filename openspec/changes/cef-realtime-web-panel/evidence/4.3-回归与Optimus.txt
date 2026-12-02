@@ -1,0 +1,49 @@
+===== cef-realtime-web-panel 4.3 回归：run-all 两后端 + CoreTests 零差异 + Optimus 导出前后 adapter 读数一致（2026-12-02 21:1x，冻结版 build17）=====
+
+----- 1) run-all 两后端（22 条同进程顺序跑）-----
+D3D12：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --headless 10 --report %TEMP%\cef-apply4-final2-runall-d3d12.json
+       进程退出码 0；报告 22 条、pass=22、fail=0（无 status≠pass 的条目）。
+Vulkan：out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --headless 10 --report %TEMP%\cef-apply4-final2-runall-vulkan.json
+       进程退出码 0；报告 22 条、pass=22、fail=0。
+（历史轮次同结果：%TEMP%\cef-apply4-runall-d3d12b.json / cef-apply4-runall-vulkan.json（build8）、
+  %TEMP%\cef-apply4-final-runall-d3d12.json / -vulkan.json（build11）—— 每轮都 22/22；冻结版 build17 上再跑一轮
+  即上面两份 final2 报告。此处以 final2 为准，早先轮次只作一致性旁证。）
+「零差异」的口径：与改动前的全量清单（22 条，见 docs/testing.md「全量同进程顺序跑 22 条」）逐条同名同顺序，
+状态全部 pass —— 没有任何一条改判红、也没有跳过任何一条。两报告文件里逐条 name/status 可核。
+
+----- 2) CoreTests ----
+命令：out\build\x64-debug\bin\CoreTests.exe（日志 %TEMP%\cef-apply4-final2-coretests.log，冻结版 build17）
+读数：进程退出码 0；"PASSED" 行计数 = 26（与 docs/testing.md 第 ① 层「PASSED 26 行」口径一致）。
+末尾行为 FileLoader 错误通道与绑定反向投影的通过行（逐字）：
+    FileLoader error channel test PASSED
+    Bindings reverse projection test PASSED
+
+----- 3) Optimus / PowerXpress 导出前后 adapter 读数一致 ----
+3.1 导出确实生效（不是空判据）：TestCefWebPanel 1.1 直接读宿主导出表并断言值 = 1（两后端逐字）：
+    TestCefWebPanel 1.1：宿主导出 NvOptimusEnablement=1、AmdPowerXpressRequestHighPerformance=1
+3.2 导出后进程实际跑在哪张卡上（同一用例，两后端逐字；冻结版 build17 复跑）：
+    D3D12：后端适配器 vendor=0x10DE device=0x2860、CEF 纹理适配器 vendor=0x10DE device=0x2860
+    Vulkan：后端适配器 vendor=0x10DE device=0x2860、CEF 纹理适配器 vendor=0x10DE device=0x2860
+    （读数键十进制：cef_adapter_vendor=4318 = 0x10DE、cef_adapter_device=10336 = 0x2860）
+3.3 导出前的运行卡（文档化基线，来自 cef-accelerated-osr-spike 的实测，见
+    openspec/changes/cef-accelerated-osr-spike/evidence/1.1-下载与骨架.txt 逐字）：
+    [适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+    [2.1] 引擎适配器 #0（vendor=0x10DE device=0x2860 ...）；CEF 实际纹理适配器 #0 ...；两侧 相等
+3.4 判定：导出**后**引擎选中的适配器（0x10DE/0x2860）与导出**前**记录（0x10DE/0x2860，RTX 4070 Laptop GPU）
+    完全相同 ⇒「导出符号把进程钉到高性能 GPU」在本机是既有行为的同一张卡，没有改变测试运行卡；
+    同一进程里引擎适配器与 CEF 纹理适配器也相等（没有跨卡拷贝）。导出不会让 22 条用例换卡。
+说明：本机是单 GPU（+ Microsoft Basic Render Driver 软件适配器），不存在"导出后切到独显、不导出跑核显"
+的可观测差异；上面的做法是「导出值可核 + 导出后选择的适配器与导出前文档读数逐字相同」，
+不是拿"我看不出差异"当证据。
+
+----- 4) 期间发现并修掉的真回归（记录，不是"既有问题"）-----
+现象：run-all D3D12 首次跑时 TestCSharpImporter 判红：
+    实际 4ffe2f1fde0e1bdfa1280ae0d2e6e2b38117bdc0730ef693020cc8bc547a54dc，
+    期望 5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871
+    文件 CAAssets\D3D12ShaderLibrary.shLib（Vulkan 同现象：8bf54764… vs 9defb002…）
+定位：把 bin/cef 改名后同一条用例立刻 pass（471ms）⇒ 原因是 main() 最前的 CefExecuteProcess 在**每个**
+tester 进程里都装载 libcef.dll，改变了进程模块/堆布局；而 shLib 序列化里含未初始化填充字节，字节锚随布局漂。
+修法（机制层，不放松判据）：main 只在命令行含 `--type=`（CEF 子进程的启动参数）时才走 CEF 子进程分派，
+普通用例进程不装 libcef；CEF 面板用例在真正建面板时 delay-load。
+修后实测：TestCSharpImporter（d3d12）pass 394ms；TestCefWebPanel（d3d12）pass 6953ms（CEF 子进程仍正常分派，
+4.4 的 5 个子进程与 0 残留都还能测到）；run-all 两后端 22/22。

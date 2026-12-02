@@ -2,6 +2,7 @@
 #include "D3D12Debug.h"
 #include "RenderBackend_D3D12.h"
 #include "WebRenderSpike/D3D12WebRenderSpike.h"
+#include "CefWebView/D3D12CefFrameSink.h"
 #include <CATimer/Timer.h>
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
@@ -26,6 +27,11 @@ namespace graphics_backend
 		// 解析形态，实测直接让保真守卫拒绝整轮生成）。
 		std::unique_ptr<D3D12WebRenderSpikeProvider> g_WebRenderSpikeProvider;
 		cacore::IModuleManager* g_WebRenderSpikeModuleManager = nullptr;
+
+		// cef-realtime-web-panel 2.1：CEF 帧落点的非绑定面实例（实例名 "CefFrameSink"）。
+		// 与上面的 WebRenderSpike 同形：登记状态放文件作用域静态量，不改被 CodeGen 解析的头。
+		std::unique_ptr<D3D12CefFrameSinkProvider> g_CefFrameSinkProvider;
+		cacore::IModuleManager* g_CefFrameSinkModuleManager = nullptr;
 	}
 
 	void GetHardwareAdapter(
@@ -184,6 +190,16 @@ namespace graphics_backend
 				g_WebRenderSpikeProvider.get());
 		}
 
+		// cef-realtime-web-panel 2.1：CEF 帧落点按实例名 "CefFrameSink" 登记（CefWebView 模块按名取）。
+		// 登记只发生在本 .cpp；被 CodeGen 解析的 RenderBackend_D3D12.h 不含新接口的 include/继承。
+		g_CefFrameSinkModuleManager = pModuleManager;
+		g_CefFrameSinkProvider = std::make_unique<D3D12CefFrameSinkProvider>(this);
+		if (pModuleManager != nullptr)
+		{
+			pModuleManager->AddInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"),
+				g_CefFrameSinkProvider.get());
+		}
+
 	}
 
 //	void RenderBackend_D3D12::Initialize(catimer::TimerSystem* timer
@@ -250,6 +266,14 @@ namespace graphics_backend
 			g_WebRenderSpikeModuleManager = nullptr;
 		}
 		g_WebRenderSpikeProvider.reset();
+		// cef-realtime-web-panel 2.1：注销并销毁 CEF 帧落点 —— 它的 pooled 目标纹理与命令对象持设备
+		// 引用，必须早于下面把 m_Device / m_CommandQueue 置空。
+		if (g_CefFrameSinkModuleManager != nullptr)
+		{
+			g_CefFrameSinkModuleManager->RemoveInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"));
+			g_CefFrameSinkModuleManager = nullptr;
+		}
+		g_CefFrameSinkProvider.reset();
 		// D7: flush both queues (signal + wait) BEFORE releasing frame contexts and
 		// swapchains. The last Present is queued AFTER the frame's Signal
 		// (GPUGraphExecutor.cpp:2241→2245), so FrameContext::GPUWaitIdle (which waits the

@@ -6,8 +6,11 @@
 //   * `SceneView`（scene id=0）—— 外部 GPUTexture，内容与 EditorSceneView 同款（三红顶点三角 +
 //     着色器 Shaders/Test/TestSimpleTriangle + 清屏 (0,0.5,0,1)），经 `DockingSceneTarget` 渲、不 Present；
 //     纹理尺寸按 SceneView 返回的内容区 1:1 重建（D4）；
-//   * `资产浏览器`（scene id=1）—— 复用 `AssetBrowserProbe` 的嵌入模式（同一个通用 WebView2 宿主 +
-//     assets.html + 资产树 oracle + CDP 输入转发），本壳只负责在 OnFrame 里调它的 DrawEmbedded；
+//   * `资产浏览器`（scene id=1）—— cef-realtime-web-panel 3.2 起是 **CEF 实时帧**（`CefPanelHost`：
+//     CEF 原生鼠标输入 + C# 迷你 CDP oracle）；3.3 起 CEF 视图尺寸跟随本窗内容区（每帧 Draw 后
+//     `Resize` → `WasResized`），纹理即内容区宽高比，`SceneView` 按内容区 1:1 画出、不再拉伸；
+//     旧的 WebView2 快照链（AssetBrowserProbe 嵌入模式）
+//     不再参与生产壳，`WebViewPanelHost` 类本身与其快照能力保留给两个独立用例。
 //   * `Hierarchy` / `Console` —— 占位文本（真 Hierarchy / 检查器 / 命令协议都是后续批，本批不做）。
 //
 // 与既有壳的关系：不改 EditorSceneView 语义（它继续服务 WebView2 壳的 backbuffer 像素证据），也不改
@@ -21,9 +24,12 @@
 //
 // 门控：
 //   * `CASCADED_EDITOR_UI=imgui`（不区分大小写）—— 唯一开关；未设 = 本类零行为（webview 默认零回归）。
-//   * `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` —— 资产面板捕获间隔（默认 30，沿用
-//     `WebViewPanelHost.CaptureIntervalTicks = 30` 的出处）；每帧重读，运行中改值下一轮生效。
-//     非法值写命名错误码 `E_EDITOR_SHELL_CAPTURE_INTERVAL`，不静默退回默认值。
+//   * `CASCADED_CEF_GATE` / `CASCADED_CEF_PANEL_URL` / `CASCADED_CEF_PANEL_MOUSE*` —— 透传给
+//     `CefPanelHost`（红态构造与 headless 输入注入，见该类注释）。
+//
+// cef-realtime-web-panel 3.2：资产面板的纹理源/输入/oracle 全部换成 CEF 链（`CefPanelHost`）。
+// 旧的 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 随 WebView2 快照链退役删除（代码 + README 配置表），
+// 不再读取、不再写 `shell_capture_*` 读数。
 using System;
 using System.Globalization;
 using System.IO;
@@ -39,12 +45,6 @@ namespace Scripting.Managed.Editor
         /// <summary>UI 门控：`imgui` 时启用 ImGui 壳（不设 = webview 默认，零行为）。</summary>
         internal const string UiVariable = "CASCADED_EDITOR_UI";
 
-        /// <summary>资产面板捕获间隔门控（默认值见 `DefaultCaptureInterval`）。</summary>
-        internal const string CaptureIntervalVariable = "CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL";
-
-        /// <summary>默认捕获间隔 = 30（出处：`WebViewPanelHost.CaptureIntervalTicks = 30`，不是自造数字）。</summary>
-        internal const int DefaultCaptureInterval = 30;
-
         /// <summary>SceneView 的窗口名（与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致）。</summary>
         internal const string SceneViewWindow = "SceneView";
 
@@ -53,7 +53,7 @@ namespace Scripting.Managed.Editor
 
         internal const string HierarchyWindow = "Hierarchy";
         internal const string ConsoleWindow = "Console";
-        internal const string AssetBrowserWindow = AssetBrowserProbe.WindowTitle;
+        internal const string AssetBrowserWindow = CefPanelHost.WindowTitle;
 
         private static readonly string ReadingsVariable = "CASCADED_EDITOR_READINGS_FILE";
 
@@ -75,7 +75,6 @@ namespace Scripting.Managed.Editor
         private static int s_frame;
         private static int s_draw;
         private static int s_sceneRenders;
-        private static int s_captureInterval = DefaultCaptureInterval;
         private static int s_windowSceneView;
         private static int s_windowAsset;
         private static int s_windowHierarchy;
@@ -118,8 +117,8 @@ namespace Scripting.Managed.Editor
 
         internal static string LastError => s_error;
 
-        /// <summary>本壳是否处于嵌入资产面板模式（AssetBrowserProbe 的门控据此判定）。</summary>
-        internal static bool EmbeddedAssetPanel => s_active && AssetBrowserProbe.Embedded;
+        /// <summary>本壳是否处于嵌入资产面板模式（沿用旧判据的名字，语义 = CEF 面板活跃）。</summary>
+        internal static bool EmbeddedAssetPanel => s_active && CefPanelHost.Active;
 
         /// <summary>
         /// 启动壳（由 `EditorService` 在 UI=imgui 且状态机进入运行态时调用一次）：绑定 IImGui / IImGuiUI
@@ -157,14 +156,6 @@ namespace Scripting.Managed.Editor
                 s_uiHandle = IImGuiUIBindings.Create(s_uiImplementation);
                 Write("shell_ui_handle=" + s_uiHandle.ToString(CultureInfo.InvariantCulture));
                 Write("shell_ui_created=1");
-                // 配置在读任何面板之前校验：非法值必须显式停壳（不静默退回 30）。
-                if (!TryReadCaptureInterval(out int interval, out string configError))
-                {
-                    s_error = configError;
-                    Write("shell_error=" + Sanitize(s_error));
-                    return;
-                }
-                s_captureInterval = interval;
                 s_scene = new DockingSceneTarget(backend);
                 if (!s_scene.EnsureSize(DockingSceneTarget.InitialSize, DockingSceneTarget.InitialSize,
                         out string sceneError))
@@ -173,14 +164,12 @@ namespace Scripting.Managed.Editor
                     s_scene.Dispose();
                     s_scene = null;
                 }
-                // 资产浏览器面板：复用 AssetBrowserProbe 的嵌入模式（它自己的 Host.Tick 每帧推进；
-                // 本壳只在 OnFrame 里画）。读数写进壳的读数文件。
-                AssetBrowserProbe.BeginEmbedded(ReadingsPath());
+                // 资产浏览器面板：CEF 实时帧（cef-realtime-web-panel 3.2）。失败时面板画显式错误态。
+                CefPanelHost.Start(s_imgui, ReadingsPath());
                 s_active = true;
-                Write("shell_capture_interval=" + s_captureInterval);
-                Host.LogFromEditor("[ImGui 壳] 已启动：SceneView(id=" + SceneViewSceneId + ") + 资产浏览器(id=" +
-                                   AssetBrowserProbe.SceneId + ") + Hierarchy/Console 占位；捕获间隔 " +
-                                   s_captureInterval + " 帧；IImGuiUI 句柄 " + s_uiHandle);
+                Write("shell_asset_source=cef");
+                Host.LogFromEditor("[ImGui 壳] 已启动：SceneView(id=" + SceneViewSceneId + ") + CEF 资产浏览器(id=" +
+                                   CefPanelHost.SceneId + ") + Hierarchy/Console 占位；IImGuiUI 句柄 " + s_uiHandle);
             }
             catch (Exception ex)
             {
@@ -190,8 +179,8 @@ namespace Scripting.Managed.Editor
         }
 
         /// <summary>
-        /// 每帧推进（编辑器服务 Tick 里调一次）：重读捕获间隔配置并交给资产面板；面板的推进/捕获/输入
-        /// 转发由 `AssetBrowserProbe.Tick` 自己完成（`Host.Tick` 在本次调用之前已经调过它）。
+        /// 每帧推进（编辑器服务 Tick 里调一次）：CEF 消息泵、输入转发与 oracle 轮询都由
+        /// `CefPanelHost.Tick` 完成（面板的帧回调同样在它的 `Pump` 内分派）。
         /// </summary>
         internal static void Tick()
         {
@@ -199,16 +188,7 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
-            // 捕获间隔每帧重读：运行中改值下一轮捕获生效（3.1 的「可配」判据）；非法值写错误不改旧值。
-            if (TryReadCaptureInterval(out int interval, out string configError))
-            {
-                s_captureInterval = interval;
-                AssetBrowserProbe.SetCaptureInterval(interval);
-            }
-            else if (s_error.Length == 0)
-            {
-                s_error = configError;
-            }
+            CefPanelHost.Tick();
         }
 
         /// <summary>关闭壳（`EditorService.Shutdown` / `Host.Shutdown`，先于 hostfxr_close）：关控制器 + UDF 收尾。</summary>
@@ -226,9 +206,9 @@ namespace Scripting.Managed.Editor
             }
             s_active = false;
             s_shutdown = true;
-            // 资产面板：控制器 Close + UDF 残留检查（读数如实记录 partial:N，不把平台锁文件当致命错误）。
-            AssetBrowserProbe.Shutdown();
-            s_shutdownCleanup = AssetBrowserProbe.ShutdownCleanup;
+            // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
+            CefPanelHost.Shutdown();
+            s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
             if (s_scene != null)
             {
                 s_scene.Dispose();
@@ -296,16 +276,17 @@ namespace Scripting.Managed.Editor
             DrawPlaceholder(SceneViewWindow, "SceneView：场景纹理未就绪", ref s_windowSceneView);
         }
 
-        /// <summary>资产浏览器（id=1）：复用嵌入模式的 AssetBrowserProbe；面板未就绪时画占位文本。</summary>
+        /// <summary>资产浏览器（id=1）：CEF 实时纹理；面板未就绪时画显式错误态（CefPanelHost 负责）。</summary>
         private static void DrawAssetBrowser()
         {
             s_windowAsset = 0;
-            if (AssetBrowserProbe.DrawEmbedded())
+            if (CefPanelHost.Draw())
             {
                 s_windowAsset = 1;
                 return;
             }
-            DrawPlaceholder(AssetBrowserWindow, "资产浏览器：网页面板未就绪", ref s_windowAsset);
+            // CefPanelHost 已经画了同名窗口（显式错误态），这里只标记窗存在（五窗判据不因面板失败消失）。
+            s_windowAsset = CefPanelHost.Active ? 1 : 0;
         }
 
         // 窗口标志：`ImGuiWindowFlags_NoScrollbar = 1 << 3`（出处：imgui.h 的同名枚举）。
@@ -346,25 +327,21 @@ namespace Scripting.Managed.Editor
             Append(block, "shell_window_console", s_windowConsole);
             Append(block, "shell_rect_sceneview", s_hasSceneRect ? RectText(s_lastSceneRect) : "-");
             Append(block, "shell_rect_asset",
-                AssetBrowserProbe.HasAssetRect ? RectText(AssetBrowserProbe.AssetRect) : "-");
+                CefPanelHost.HasPanelRect ? RectText(CefPanelHost.PanelRect) : "-");
             Append(block, "shell_scene_rt",
                 s_scene == null ? "0x0" : s_scene.Width.ToString(CultureInfo.InvariantCulture) + "x" +
                                            s_scene.Height.ToString(CultureInfo.InvariantCulture));
             Append(block, "shell_scene_renders", s_sceneRenders);
-            Append(block, "shell_capture_interval", s_captureInterval);
-            // 捕获计数（3.1）：缺一键判红；失败保留旧纹理由宿主保证（`capture_frame` 停在上次成功帧）。
-            Append(block, "shell_capture_ok", AssetBrowserProbe.CaptureOk);
-            Append(block, "shell_capture_fail", AssetBrowserProbe.CaptureFail);
-            Append(block, "shell_capture_skip", AssetBrowserProbe.CaptureSkip);
-            Append(block, "shell_capture_frame", AssetBrowserProbe.LastCaptureFrame);
-            Append(block, "shell_capture_start_frame", AssetBrowserProbe.LastCaptureStartFrame);
-            Append(block, "shell_asset_inject_frame", AssetBrowserProbe.InputFrame);
-            Append(block, "shell_input_capture_frame", AssetBrowserProbe.InputCaptureStartFrame);
-            Append(block, "shell_asset_display", AssetBrowserProbe.Displayed ? 1 : 0);
+            // CEF 资产面板读数（cef-realtime-web-panel 4.2：快照链那组键换血成 CEF 等价物）：
+            // 帧计数 / 回调数 / 回调内 p95 / 输入帧号差 / 面板是否显示。详细读数在 `cef_*` 块里。
+            Append(block, "shell_asset_display", CefPanelHost.Displayed ? 1 : 0);
+            Append(block, "shell_cef_frame_count", CefPanelHost.FrameCount);
+            Append(block, "shell_cef_input_inject_frame", CefPanelHost.InputInjectFrame);
+            Append(block, "shell_cef_input_reflect_frame", CefPanelHost.InputReflectFrame);
             Append(block, "shell_error", s_error.Length == 0 ? "-" : Sanitize(s_error));
             Append(block, "shell_scene_error", s_sceneError.Length == 0 ? "-" : Sanitize(s_sceneError));
             Append(block, "shell_panel_error",
-                AssetBrowserProbe.AssetPanelError.Length == 0 ? "-" : Sanitize(AssetBrowserProbe.AssetPanelError));
+                CefPanelHost.LastError.Length == 0 ? "-" : Sanitize(CefPanelHost.LastError));
             Append(block, "shell_shutdown", s_shutdown ? 1 : 0);
             Append(block, "shell_udf_path", ShellDataFolder());
             Append(block, "shell_udf_cleanup", s_shutdownCleanup);
@@ -383,10 +360,10 @@ namespace Scripting.Managed.Editor
             }
         }
 
-        /// <summary>壳的资产面板 UDF 路径（与 `AssetBrowserProbe.EmbeddedDataFolderName` 一致，供关停核对）。</summary>
+        /// <summary>壳的资产面板 UDF 路径（WebView2 快照链退役后不再使用；保留读数键的占位语义）。</summary>
         private static string ShellDataFolder()
         {
-            return Path.Combine(Path.GetTempPath(), AssetBrowserProbe.EmbeddedDataFolderName);
+            return Path.Combine(Path.GetTempPath(), "cascaded-editor-imgui-shell");
         }
 
         private static string RectText(SceneViewRect rect)
@@ -442,26 +419,6 @@ namespace Scripting.Managed.Editor
                 }
             }
             return new string(buffer);
-        }
-
-        /// <summary>读并校验捕获间隔：空 = 默认 30；非正整数 = 命名错误码（不 clamp、不静默取默认）。</summary>
-        private static bool TryReadCaptureInterval(out int interval, out string error)
-        {
-            error = string.Empty;
-            string text = Environment.GetEnvironmentVariable(CaptureIntervalVariable);
-            if (string.IsNullOrEmpty(text))
-            {
-                interval = DefaultCaptureInterval;
-                return true;
-            }
-            if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out interval) || interval < 1)
-            {
-                error = "E_EDITOR_SHELL_CAPTURE_INTERVAL：" + CaptureIntervalVariable + "=\"" + text +
-                        "\" 非法（要求 ≥1 的整数）";
-                interval = DefaultCaptureInterval;
-                return false;
-            }
-            return true;
         }
 
         // ---- 反向接口绑定（与 AssetBrowserProbe / DockingFrameProbe 同一口径：跨模块只走函数表）----

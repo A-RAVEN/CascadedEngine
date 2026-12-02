@@ -1224,6 +1224,11 @@ CODEGEN_BINDINGS = [
     # 编号由 `python build.py --config Debug --update-ids` 发（host 段 15，既有行不动）。
     ("IMGUIContext/header/IMGUIContext/IImGuiUI.h", "IImGuiUI 反向帧回调",
      ["imgui_display__IImGuiUI"]),
+    # cef-realtime-web-panel 3.1（design D3）：CEF 面板门面（正向：引擎实现、C# 调）+ 事件回调
+    # （CA_BIND_REVERSE：C# 实现、引擎调）。一个头里两个接口，一次 `--emit-binding` 出两套产物；
+    # 编号由 `python build.py --config Debug --update-ids` 发（host 段 16/17，既有行不动）。
+    ("CefWebView/header/CefWebView/ICefPanel.h", "CEF 面板门面",
+     ["cef_webview__ICefPanel", "cef_webview__ICefPanelCallback"]),
 ]
 
 
@@ -1275,6 +1280,9 @@ CODEGEN_REGISTRIES = [
         # 取得到它的反向函数表（CreateImpl / ResolveImpl），C++ 侧用 ResolveImpl(句柄) 取代理指针。
         # 编号由 --update-ids 发（host 段 15，既有行不动）。
         ("IMGUIContext/header/IMGUIContext/IImGuiUI.h", "imgui-display-ui"),
+        # cef-realtime-web-panel 3.1（design D3）：CEF 面板（正向，默认实例由 CefWebView 模块登记）与
+        # 事件回调（反向，C# 实现）都进主登记表。编号由 --update-ids 发（host 段 16/17，既有行不动）。
+        ("CefWebView/header/CefWebView/ICefPanel.h", "cef-webview"),
     ]),
     # 夹具登记表（只做编号 / 拒绝 / 确定性与编号对账）：夹具专用号段 8/9。
     ("fixture", "fixture", [

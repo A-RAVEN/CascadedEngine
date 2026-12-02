@@ -1,0 +1,40 @@
+===== cef-realtime-web-panel 5.3 编译验证：BUILD SUCCESSFUL + 复跑一致（2026-12-02 21:0x，代码冻结版 build16/build17）=====
+
+----- 1) 命令与结果（同一条命令连跑两次，源码零改动）-----
+命令（每次）：cd E:\Projects\CascadedEngine; python build.py --config Debug --configure > %TEMP%\cef-apply4-buildN.log
+build16（%TEMP%\cef-apply4-build16.log）：退出码 0，末尾逐字
+    [耗时] configure 18.2s / codegen 3.1s / 编译 24.9s / 托管侧 5.1s / 前端 4.7s / 合计 218.1s
+    ============================================================
+    BUILD SUCCESSFUL
+build17（%TEMP%\cef-apply4-build17.log，同源码复跑）：退出码 0，末尾逐字
+    [耗时] configure 12.4s / codegen 2.4s / 编译 19.7s / 托管侧 3.0s / 前端 5.8s / 合计 168.4s
+    ============================================================
+    BUILD SUCCESSFUL
+两次之间没有任何源码改动（代码冻结在 build16；build17 只证明可复跑）。构建失败残留 `_build_run.bat`：
+两次都没有生成（每次跑完检查仓库根，无该文件）。
+
+----- 2) 复跑一致性（产物字节对比，build16 拷贝 vs build17 现产物）-----
+| 产物 | 大小 | 字节差异 | 差异位置 |
+|---|---|---|---|
+| GPUBackendTester.exe | 8232448 / 8232448 | 3 | 偏移 256,257,7341060 |
+| CefWebView.dll | 2657280 / 2657280 | 3 | 偏移 256,257,2357052 |
+| CSharpHost.dll | 1815552 / 1815552 | 7 | 偏移 272,273,1554948,1554949,1554976,1554977,1567224 |
+| D3D12RenderBackend.dll | 4112384 / 4112384 | 0 | 逐字节相同 |
+| VulkanRenderBackend.dll | 6344704 / 6344704 | 0 | 逐字节相同 |
+| Scripting.Managed.dll | 619008 / 619008 | 0 | 逐字节相同 |
+差异字节集中在 PE 头（0x100 附近 = 校验和/时间戳区）与调试目录（PDB GUID）—— MSVC 链接元数据，
+不是代码/数据差异（三个产物只有 3–7 字节不同，且大小完全相同；两个后端 DLL 与托管程序集逐字节相同）。
+判定：复跑一致（同尺寸、同代码、仅链接元数据差异）。
+
+----- 3) 冻结版上的全量回归（不是只信构建成功）-----
+以下全部在 build17 上实测：
+* run-all D3D12：`GPUBackendTester.exe --backend d3d12 --headless 10 --report %TEMP%\cef-apply4-final2-runall-d3d12.json`
+  退出码 0；报告 22 条、pass=22、fail=0。
+* run-all Vulkan：`--backend vulkan --headless 10 --report %TEMP%\cef-apply4-final2-runall-vulkan.json`
+  退出码 0；报告 22 条、pass=22、fail=0。
+* CoreTests：`CoreTests.exe`（日志 %TEMP%\cef-apply4-final2-coretests.log）退出码 0；"PASSED" 行 = 26。
+* TestCefWebPanel：d3d12 exit 0 / vulkan exit 0（4.4 读数 1789→1457 / 1694→1409，CEF 子进程 5→0）。
+* TestEditorImGuiShell：d3d12 exit 0 / vulkan exit 0（4.2 读数：D1a 前进 102、资产树 30、点击 1→0、帧号差 1）。
+
+----- 4) 结论 -----
+5.3 的两条（BUILD SUCCESSFUL、复跑一致）由同源码两次成功构建 + 产物字节对比 + 冻结版全量回归共同坐实。

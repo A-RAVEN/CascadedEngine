@@ -1,0 +1,56 @@
+===== cef-realtime-web-panel 5.1 文档同步核对（2026-12-02 20:1x）=====
+
+----- 1) CSharpHost/README.md（）-----
+命令：Select-String -Path CSharpHost\README.md -Pattern 'CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL'
+输出：0 处（配置键整段删除；第 126 行附近的配置表已换成 CASCADED_CEF_GATE / CASCADED_CEF_PANEL_URL /
+      CASCADED_CEF_CDP_PORT / CASCADED_CEF_PANEL_MOUSE* 四行）。
+接口编号表（命令：Select-String -Path CSharpHost\README.md -Pattern '^\| 1[67] \|'）输出两行：
+    | 16 | `cef_webview::ICefPanelCallback` | **目标类型表（反向）**：C# 实现 `ICefPanelCallbackBase`（OnFrameReady / OnLoadEnd / OnConsoleMessage）…
+    | 17 | `cef_webview::ICefPanel` | 空（默认实例；CefWebView 模块在 link 阶段把 CefPanel 登记进来…
+ImGui 壳模式整段（第 196 行）已重写为 CEF 链描述：纹理源 = CefPanelHost、输入 = CEF 原生 SendMouse*、
+oracle = C# 迷你 CDP 客户端、无捕获间隔/无补捕；读数键从 `shell_capture_ok|fail|skip|frame` 改为
+`shell_cef_frame_count` / `shell_asset_display` / `shell_cef_input_*`，并补一句 cef_* 读数由 CefPanelHost 写。
+检查：`Select-String -Path CSharpHost\README.md -Pattern 'shell_capture_ok|shell_asset_inject_frame'` 输出 0 处。
+
+----- 2) docs/architecture.md（模块索引）-----
+命令：Select-String -Path docs\architecture.md -Pattern 'CefWebView' → 2 处：
+    第 50 行子项目索引：| CefWebView | 库 | 通用 | 已启用 | CEF 实时网页面板宿主（CEF 158.0.6 加速离屏 +
+      后端 pooled 纹理 + CEF 原生鼠标输入）；ICefPanel / ICefPanelCallback 绑定门面。运行时落 <bin>/cef
+      （排除 vulkan-1.dll / d3dcompiler_47.dll），libcef delay-load |
+    第 152 行目录树：├── CefWebView/  # CEF 实时网页面板宿主（CEF 158.0.6 加速离屏）
+
+----- 3) docs/testing.md（新用例 + 换血后的判据）-----
+命令：Select-String -Path docs\testing.md -Pattern 'TestCefWebPanel' → 7 处（第 10 行清单「当前 37 个测试」、
+第 65 行整条用例说明、第 176-180 行三后端/三红态可复制命令等）。
+TestEditorImGuiShell 条目（第 63 行）的 ③ 段已从快照链（asset_capture_ok / 帧差 ≥30 / CAPTURE_INTERVAL
+可配 / asset_closed）改为 CEF 等价物：D1a 上 cef_frame_count 前进且 ≤ 回调数增量、连续前进 ≥100、
+CAPTURE_INTERVAL 设了也不再出读数（键退役）、CEF 原生点击 + 帧号差 ≤2、关停读 cef_closed/cef_browser_closed。
+检查：`Select-String -Path docs\testing.md -Pattern 'asset_capture_ok 不增|asset_input_capture_start_frame'`
+在 TestEditorImGuiShell 段内 0 处（TestImGuiAssetBrowser 段仍保留它自己的旧链描述，那是另一个未改用例）。
+
+----- 4) CEF 升级流程文档（CefWebView/README.md）-----
+命令：Select-String -Path CefWebView\README.md -Pattern '158\.0\.6|8 周|422 MB|846 MB|LICENSE.txt' 输出：
+    22:  | `fetch-cef.ps1` | 下载并解包 CEF 158.0.6 标准分发包（sha1 校验） |
+    49:  ## 版本升级流程（当前钉死 158.0.6）
+    53:  约每 8 周一个版本（design D7 的风险表按这个窗口评估升级成本），升级前先看该版本的 CEF 发行说明。
+    73:  CEF 以 BSD 许可分发；分发包的 LICENSE.txt 随运行库落到 bin/cef/LICENSE.txt（stage-cef-runtime.ps1 的六项检查之一）。发布包必须保留它。
+    86:  - **Release-only 落位 ≈ 422 MB**（334.9 + 87.4）。
+    88:  - **同时保留 Release 与 Debug 两套运行库 ≈ 846 MB**（334.9 + 424.0 + 87.4）—— 这就是发布时「含 Debug ≈846MB」的口径；发布只带 Release。
+升级流程六步齐备：选版本（标准包、扩展通道约 8 周）→ 改 fetch-cef.ps1 四常量（sha1 不允许跳过）→
+重下 → 重配重编 → 五项验收（TestCefWebPanel 两后端 / TestEditorImGuiShell 两后端 / run-all + CoreTests /
+落位六项 + 两条排除 / 版本读数）→ 同提交同步文档；另含回滚一节。
+
+----- 5) LICENSE 随包 ----
+stage-cef-runtime.ps1 的六项 Test-Path 里含 LICENSE.txt（见 evidence/1.2-落位.txt 的输出：
+license=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\LICENSE.txt、LICENSE.txt = True）；
+CefWebView/README.md「许可」一节写明发布包必须保留。
+
+----- 6) 体积口径 ----
+CefWebView/README.md 的「体积（实测口径）」表：Release/ 334.9 MB、Debug/ 474.9 MB、Resources/ 87.4 MB；
+结论两行写死 Release-only ≈422MB、Release+Debug ≈846MB，与 design D5 / tasks 修订记录 13 的口径一致。
+本机 bin/cef 实测 644.1 MB / 459 文件（Debug 配置落位，见 evidence/1.2-落位.txt 的「落位体积」段）。
+
+----- 7) 结论 ----
+5.1 点名的六处文档（CSharpHost/README 配置表与接口表与壳模式段、architecture、testing、CEF 升级流程、
+LICENSE、体积口径）逐处核对通过；两处本轮顺手修掉的过期措辞（README 读数键、testing.md 的 3.1 段）
+已改为 CEF 链口径。命令与输出见上，均可复跑。

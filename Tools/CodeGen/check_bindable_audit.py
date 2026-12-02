@@ -63,6 +63,12 @@ INTERFACES = {
     # （OnFrame，void 无参）逐条一行；漏了这一项时审计表新增的反向行会被判僵尸行。
     "imgui_display::IImGuiUI": (
         "IMGUIContext/header/IMGUIContext/IImGuiUI.h", "IImGuiUI"),
+    # cef-realtime-web-panel 3.1（design D3）：CEF 面板门面（C++ 实现、C# 调）与反向事件回调
+    # （C# 实现、CefWebView 调）。两个接口在同一个头里；24 + 3 条公开方法逐条一行。
+    "cef_webview::ICefPanel": (
+        "CefWebView/header/CefWebView/ICefPanel.h", "ICefPanel"),
+    "cef_webview::ICefPanelCallback": (
+        "CefWebView/header/CefWebView/ICefPanel.h", "ICefPanelCallback"),
 }
 
 

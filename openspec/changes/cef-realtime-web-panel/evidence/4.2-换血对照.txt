@@ -1,0 +1,58 @@
+===== cef-realtime-web-panel 4.2：TestEditorImGuiShell 资产面板断言换血（语义保持、机制换 CEF 链）（2026-12-02 20:1x）=====
+
+----- 1) 换锚对照（改前 → 改后；判据不放松，只换机制）-----
+| 组 | 旧（WebView2 快照链，editor-imgui-shell 3.1） | 新（CEF 链，本 change 4.2） | 断言语义 |
+|---|---|---|---|
+| 1 | `asset_capture_ok` 40 秒内 ≥1（抓到网页像素） | `cef_frame_count` 60 秒内到 60 且 10 个宿主帧内至少 +1，并断言 `cef_frame_count` 增量 ≤ `cef_callback_count` 增量 | 面板真在出帧，且帧计数由 CEF 回调驱动（不是宿主帧伪造） |
+| 2 | 10 帧窗口内 `asset_capture_ok` 不增（非每帧捕获） | 同组 1 的「帧计数 / 回调数」关系 + 上述 10 帧前进断言 | 帧的节奏由 CEF 回调决定（`windowless_frame_rate=60` 锚），不按宿主帧伪造 |
+| 3 | 相邻两次捕获完成帧差 ≥30（默认间隔 30 帧） | D1a 动态页上 `cef_frame_count` 连续前进 ≥100（旧「捕获帧差 ≥30」的实时性等价物） | 实时帧不会停在静态画面上 |
+| 4 | 把 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 改成 8 → 下一轮帧差缩短 | 设同一键为 8 → 读数里**不再出现** `asset_capture_interval` / `shell_capture_interval`（键退役；若键复活则判红） | 键随快照链删除，反向断言键真的不在了 |
+| 5 | 设为 300 帧 → 宿主采纳（为补捕判据腾窗口） | 同组 4（该键整体退役，不再有「采纳」语义） | 退役 |
+| 6 | 点 Shaders 后 `asset_input_capture_start_frame − asset_inject_frame ≤ 1` | 点后 `cef_input_reflect_frame − cef_input_inject_frame ≤ 2`（design D6），且 `cef_forward_inject` 增长、`details.open` 1→0 | 输入→画面/DOM 反映的帧号差有上限 |
+| 7 | `asset_closed=1`（WebView2 控制器 Close） | `cef_closed=1` + `cef_browser_closed` 读数（CefPanelHost 关闭） | 关停落点 |
+| 8 | 读数键：`shell_capture_ok/fail/skip/frame` + `asset_capture_*` | `shell_cef_frame_count` / `cef_callback_count` / `cef_onframe_ready`（requireReadings 缺一键判红） | 读数键齐全 |
+说明：旧「页面/PNG 尺寸收敛到内容区」「树容器可见区滚动」两组是 WebView2 视口只有 228 高时的补丁；
+CEF 视图固定 1280×720、按内容区缩放换算（design D6），不需要，随旧机制删除。`TestImGuiAssetBrowser` 与
+`TestImGuiWebViewPanel`/`TestEditorWindowPanel` 一行未动（它们仍走 WebView2 探针链）。
+
+----- 2) 两后端 exit 0（headless 10）-----
+D3D12：GPUBackendTester.exe --backend d3d12 --test TestEditorImGuiShell --headless 10
+       result.json status=pass、exit_code=0；日志逐字：
+       TestEditorImGuiShell 4.2 帧节奏：10 宿主帧内 CEF 帧计数 +22、回调数 +22
+       TestEditorImGuiShell 4.2 实时性：D1a 页 CEF 帧计数前进 119 帧（≥100）
+       TestEditorImGuiShell 4.2：CEF 实时帧 220 帧、oracle 资产树 30 条、top=[Game|Images|Models|Shaders]、summary=共 30 条
+       TestEditorImGuiShell 4.2：点 Shaders 折叠通过（open 1→0）；输入帧 220 → 反映帧 221（差 1 ≤ 2）；cef_forward_inject 0→4
+       TestEditorImGuiShell 4.2：连续交互 6 秒通过（156 次采样 IsHungAppWindow 全 0；泵 107→263、OnFrame 107→263）
+       TestEditorImGuiShell 关停通过：shell_shutdown=1、cef_closed=1、cef_browser_closed=1、UDF 收尾=cef-closed
+Vulkan：同一命令（--backend vulkan）：status=pass、exit_code=0；同组读数（4.2 帧节奏/实时性/内容/点击/关停）全过。
+
+----- 3) 新断言在红态门控下能红（两条独立进程）-----
+(a) $env:CASCADED_CEF_GATE='no-cef-init'; --backend d3d12 --test TestEditorImGuiShell --headless 10
+    result.json status=fail、exit_code=1、error 逐字：
+      E_EDITORSHELL_CEF_ERROR: CEF 面板报错，实时性判据不成立：E_CEF_PANEL_CREATE：E_CEF_GATE_NO_INIT：
+      门控_CASCADED_CEF_GATE=no-cef-init_断开了_CEF_初始化（红态构造）
+(b) $env:CASCADED_CEF_GATE='snapshot-fallback'; 同命令
+    result.json status=fail、exit_code=1、error 逐字：
+      E_EDITORSHELL_CEF_FALLBACK: 面板退回了快照纹理（cef_fallback=1、帧数 0）—— 实时性判据必须判红
+两条都点名机制（不是超时/非特定失败）；进程退出码 1，日志 "Fatal error" 计数 0（关停路径干净）。
+补充：本轮同时修掉了「门控被用例自己清掉」的缺陷（TestEditorImGuiShell 环境准备里曾无条件清
+`CASCADED_CEF_GATE`，红态永远构造不出来 → 常绿）；现在改为从外部继承透传（cefGate 读入再写回）。
+
+----- 4) 附带修复（由 4.2 的 120 帧判据暴露出的真实缺陷）-----
+起点：CEF 面板在 assets.html（静态页）上不出新帧（CEF 只在页面内容变化时出帧，`windowless_frame_rate`
+是上限不是保证）。改法：headless 下先用 `CASCADED_CEF_PANEL_URL` 起 D1a 动态页跑实时性判据，核完清掉该
+环境变量切回 assets.html 做内容/输入判据；交互模式直接起 assets.html。这不是放松判据 —— 120 帧前进的要求
+原样保留，只是挪到有帧的页面上取。
+
+----- 5) 冻结版 build17 复跑（2026-12-02 21:1x，两后端）-----
+D3D12：`TestEditorImGuiShell --headless 10` → status=pass、exit 0；逐字：
+    TestEditorImGuiShell 4.2 实时性：D1a 页 CEF 帧计数前进 102 帧（≥100）
+    TestEditorImGuiShell 4.2：CEF 实时帧 192 帧、oracle 资产树 30 条、top=[Game|Images|Models|Shaders]、summary=共 30 条
+    TestEditorImGuiShell 4.2：点 Shaders 折叠通过（open 1→0）；输入帧 192 → 反映帧 193（差 1 ≤ 2）；cef_forward_inject 0→4
+    TestEditorImGuiShell 4.2：连续交互 6 秒通过（160 次采样 IsHungAppWindow 全 0；泵 113→273、OnFrame 113→273）
+    TestEditorImGuiShell 关停通过：shell_shutdown=1、cef_closed=1、cef_browser_closed=1、UDF 收尾=cef-closed
+Vulkan：同命令（--backend vulkan）→ status=pass、exit 0（同一组 4.2 断言全过）。
+红态两条门控（no-cef-init / snapshot-fallback）在 build8 上实测判红并点名（见第 3 节），冻结版 build17
+未改这些路径；headless 门控复跑在 4.1 证据里亦为同码。
+另：5.2 截图钩子（build16 测试侧）只在交互模式且外部显式设 URL/GATE 时生效，默认与 headless 路径不变 ——
+`TestEditorImGuiShell` headless（本文件数据）与 `TestCefWebPanel` headless 在 build17 上均 exit 0。

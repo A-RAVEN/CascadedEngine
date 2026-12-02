@@ -44,9 +44,10 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 
 | 子项目 | 类型 | 后端域 | 状态 | 描述 |
 |--------|------|--------|------|------|
-| Scripting/Managed | 库 | 通用 | 已启用 | 引擎 C# 程序集（含 UserScript 探针、场景框架、编辑器服务） |
+| Scripting/Managed | 库 | 通用 | 已启用 | 引擎 C# 程序集（含 UserScript 探针、场景框架、编辑器服务、CEF 面板宿主 `CefPanelHost` + 迷你 CDP 客户端） |
 | Scripting/Game | 库 | 通用 | 已启用 | 游戏 C# 程序集（GameScripts，编 CAResources 用户 .cs） |
 | EditorWeb | 前端 | 通用 | 已启用 | 编辑器网页前端（纯 TS+Vite）。详见 [`EditorWeb/README.md`](../EditorWeb/README.md) |
+| CefWebView | 库 | 通用 | 已启用 | CEF 实时网页面板宿主（CEF 158.0.6 加速离屏 + 后端 pooled 纹理 + CEF 原生鼠标输入）；`ICefPanel` / `ICefPanelCallback` 绑定门面。运行时落 `<bin>/cef`（排除 `vulkan-1.dll` / `d3dcompiler_47.dll`），libcef delay-load |
 
 ### D3D12 后端 (D3D12 Backend)
 
@@ -148,6 +149,7 @@ CascadedEngine/
 ├── CACore/                     # 核心模块
 ├── Tools/CodeGen/              # 绑定生成器（构建期 sidecar）
 ├── CSharpHost/                 # C# 宿主
+├── CefWebView/                 # CEF 实时网页面板宿主（CEF 158.0.6 加速离屏）
 ├── Scripting/                  # C# 引擎/游戏程序集 + 编辑器服务
 ├── EditorWeb/                  # 编辑器网页前端
 ├── D3D12RenderBackend/         # D3D12 后端

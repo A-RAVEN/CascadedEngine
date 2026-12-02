@@ -42,7 +42,7 @@
 
 ## D6 测试与判据锚（验收面两轮修订）
 
-- **观测对象分工**：实时性用 spike 的 D1a 动态测试页（有帧计数器条纹）验证「条纹连续 N 帧前进」（N=120，spike 样本数先例）；内容与输入用真实 `assets.html` 验证。**CEF 视图尺寸固定 1280×720**（D1a 坐标系；面板缩放显示纹理，采样坐标与面板尺寸解耦——验收面 A 修订）。
+- **观测对象分工**：实时性用 spike 的 D1a 动态测试页（有帧计数器条纹）验证「条纹连续 N 帧前进」（N=120，spike 样本数先例）；内容与输入用真实 `assets.html` 验证。**CEF 视图尺寸跟随面板内容区**（用户 2026-12-02 明令：「CEF视图固定尺寸这个规格从一开始就不该存在」；内容区变化时 WasResized，显示不拉伸变形；测试判据读实际视图尺寸，不写死 1280×720——原「固定 1280×720」条款作废，那是把 spike 测试页画布尺寸误抬成产品规格，修订记录 19）。
 - **内容判据（验收面 A 修订：像素采样在真实页上是空洞的，改 oracle 为主）**：assets.html 的内容判据 = **CDP oracle 读数**（条目数=30、顶层目录 Game/Images/Models/Shaders、`details.open` 状态、visible 计数——editor-imgui-shell 已验证的那组断言，具体、可失败）；像素比对只用于 D1a 测试页（写死色块）。assets 静态副本复用 spike 已存在的 `Test/CefOsrSpike/resources/assets-static.html`（不新生成）。
 - **CDP 客户端（验收面 B 修订）**：「复用现有 CDP 读取链」不成立——现有 oracle 是 WebView2 的 `ExecuteScriptAsync`（WebViewPanelHost.cs:627），全仓没有 CDP 客户端。新增实现项：**C# 迷你 CDP 客户端**（`HttpClient` 取 `/json/list` + `ClientWebSocket` 发 `Runtime.evaluate`，只实现 oracle 需要的求值；放 `CefPanelHost` 侧，C# 写 WebSocket 是小事），连接 CEF 的 `--remote-debugging-port`。oracle 断言本身（条目数/目录/details.open）沿用既有逻辑。
 - **输入判据（溯源面 001 + 验收面 D 修订）**：删「输入到画面 ≤16.667ms」（无出处）。改为「输入帧号差 ≤2 个回调帧」，定义写死：**注入打戳** = 调 `SendMouse*` 时记录当前 CEF 回调序号；**反映检测** = 后续回调帧里 CDP oracle 读到 `details.open` 变化（点击）或条纹/rAF 计数变化（滚轮）；**差值** = 反映帧回调序号 − 注入帧回调序号。判据 ≤2 为首版容差（推导：下一 vsync 生效 + 一帧余量），apply 实测分布后如需调整按 §7 修订。测试注入方式分两层写清：headless 用例（TestCefWebPanel）直接调 CEF 原生 `SendMouse*`（被测链本身）；交互验收（3.2/5.2）用 SendInput 真实鼠标走全链。

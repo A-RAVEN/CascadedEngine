@@ -2,7 +2,7 @@
 
 **口径（csharp-native-direct-binding 任务 2.1 换面）**：审计面 = **进入绑定面的公开方法**——`CA_BIND` 接口里的公开成员函数（含非纯虚 virtual 与非虚公开方法；构造 / 析构 / 运算符不算），逐条取类体按访问标号切段后**只数 public 段**；模板方法只在同文件写了 `CA_BIND_INSTANTIATE(方法名, …)` 时计一次（生成器按声明展开具体槽，审计按方法名一行）。`CA_BIND_SKIP` 的方法仍要有行（结论写"不可绑 + 本轮未实现/理由"）。解析实现见 `Tools/CodeGen/check_bindable_audit.py` 的 `header_methods`。
 
-**范围（imgui-docking-sceneview 之后）**：**16** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调），合计 **121** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
+**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **154** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
@@ -22,7 +22,9 @@
 | `cs_script::IResourceRegistry` | 9 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
 | `imgui_display::IImGui` | 6 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
-| **合计** | **121** | |
+| `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
+| `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
+| **合计** | **154** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -36,6 +38,8 @@
 | `cs_script::IResourceRegistry` | **引擎（C++ 宿主）** | 正向：`IDisposable` 表面类 + `cs_script__IResourceRegistryApi_v2` 函数表 | C# 只调、不实现；实现委托 `ResourceManagingSystem`（注册表仍是资源对象单一强所有者，门面不持第二份强引用） |
 | `imgui_display::IImGui` | **引擎（C++）** | 正向：`IDisposable` 表面类 + `imgui_display__IImGuiApi_v2` 函数表 | C# 只调、不实现；`ImGuiBinding` 在 IMGUIContext 模块里逐方法转发 `ImGui::`，实例经 `SetInterfaceInstance` 登记给 CSharpHost |
 | `imgui_display::IImGuiUI` | **托管侧（C#）** | 反向：`ImGuiUIBase` 抽象基类 + `imgui_display__IImGuiUIProxy` 代理 + 注册 glue | C# 覆写 `void OnFrame()`；C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前），C++ 用反向函数表的 `ResolveImpl(句柄)` 取代理后经 `IMGUIContext::SetFrameCallback` 注入 |
+| `cef_webview::ICefPanel` | **引擎（C++）** | 正向：`IDisposable` 表面类 + `cef_webview__ICefPanelApi_v2` 函数表 | C# 只调、不实现；`CefPanel` 在 CefWebView 模块里实现（CEF 宿主 + 后端帧落点 + 原生鼠标输入），link 阶段经 `SetInterfaceInstance` 登记成默认实例（编号 17） |
+| `cef_webview::ICefPanelCallback` | **托管侧（C#）** | 反向：`ICefPanelCallbackBase` 抽象基类 + `cef_webview__ICefPanelCallbackProxy` 代理 + 注册 glue | C# 覆写 `OnFrameReady` / `OnLoadEnd` / `OnConsoleMessage`；C# 用生成的 `Create` 拿强句柄交给 `ICefPanel::SetCallback`（编号 16），CefWebView 每帧 `Pump` 末尾经宿主 `ResolveReverseInterface` 解出代理再回调（主线程） |
 
 
 **列定义**：`拷贝` = 该调用是否需要一次额外的内存拷贝（视图与按值不算）；`谁分配` = 过界内存的分配方（调用方给缓冲区 / 投影层分配 + 配对释放 / 引擎持有 + 只读视图 / `—` 表示不过界内存）；`可绑性` = `可绑` / `需快路` / `不可绑`；`不可绑` 必须在"理由或建议"列给出理由与建议。
@@ -163,6 +167,39 @@
 | `imgui_display::IImGui::Checkbox` | `castl::string const&` + `bool`（C++ 侧 `bool*` 出参改成按值入、按新值返回） | 标签 UTF-8 两段 + `int32` 布尔 → `int32` 新值 | 一次（标签） | 调用方 | 可绑 | design D2 的出参→返回约定：托管表面是 `bool Checkbox(string label, bool value)`，返回值是勾选后的值 | 不失败 |
 | `imgui_display::IImGui::SceneView` | `castl::string const&` + `int32_t` + `castl::shared_ptr<GPUTexture> const&` → `imgui_display::SceneViewRect`（四 float 纯标量记录） | 标题 UTF-8 两段 + `int32` + 纹理对象句柄 → 返回 `SceneViewRectC`（16 字节镜像 + 逐字段布局自检） | 一次（标题） | 调用方 | 可绑 | imgui-docking-sceneview D3：外部纹理按对象句柄过界；返回纯标量记录（裸接口 `GPUTexture const&` 与 typedef `cawindow::FloatRect` 返回都被生成器拒绝，见 evidence/4.1-生成器探针.txt）；零尺寸显式跳过、不静默绑字体纹理 | 不失败 |
 | `imgui_display::IImGuiUI::OnFrame` | 无参、`void` 返回（**反向**：C# 实现 `OnFrame()`） | 函数表槽 `void (*OnFrame)(void* user)` + 一个不透明 `user`（第五类形状：一张函数表 + 一个 user） | 无 | 代理分配保活（`GCHandle`，代理析构时 `releaseUser` 释放） | 可绑（反向） | imgui-docking-sceneview D1：C# 实现、C++ 门控新帧路径每帧调一次（主线程，dockspace 之后 Render 之前）；C# 抛异常落代理错误槽，下一次注册线程调用抛 `ReverseBindingError` | 错误码（1012 反向实现异常 / 1005 非注册线程）；下一次调用抛 `cascaded_reverse::ReverseBindingError` |
+| `cef_webview::ICefPanel::Create` | `int32_t, int32_t, castl::string const&` → `bool` | 宽高 `int32` + URL 两段 → `int32` 布尔 | 一次（URL） | 调用方 | 可绑 | cef-realtime-web-panel 3.1/3.3：懒初始化 CEF 并建浏览器（宽高是**首帧前的初始视图尺寸**，随后由 `Resize` 跟随面板内容区）；失败必须返回 false 且 `LastError()` 点名原因，面板显示显式错误态（spec MUST，不许黑图） | 返回 false + `LastError()` 文本 |
+| `cef_webview::ICefPanel::Destroy` | 无参 | `void` | 无 | — | 可绑 | 关浏览器（幂等）；CEF 进程级关闭挂模块 Release（生命周期挂在引擎 Shutdown 上） | 不失败 |
+| `cef_webview::ICefPanel::Resize` | `int32_t, int32_t` | 两个 `int32` | 无 | — | 可绑 | cef-realtime-web-panel 3.3：视图尺寸跟随面板内容区（物理像素），内部 `CefBrowserHost::WasResized()`；尺寸未变零行为；建浏览器之前调用只改初始尺寸 | 不失败（非正尺寸忽略） |
+| `cef_webview::ICefPanel::ViewWidth` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 3.3：当前 CEF 视图宽（物理像素）；输入映射与测试判据按它换算，不写死 1280×720 | 不失败 |
+| `cef_webview::ICefPanel::ViewHeight` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 3.3：当前 CEF 视图高（物理像素）；与 `ViewWidth` 同义 | 不失败 |
+| `cef_webview::ICefPanel::Navigate` | `castl::string const&` | URL 两段 | 一次（URL） | 调用方 | 可绑 | 测试与壳的页面切换（D1a 动态页 ↔ assets.html）；空串忽略 | 不失败（空主框架时写日志） |
+| `cef_webview::ICefPanel::Pump` | 无参 | `void` | 无 | — | 可绑 | spec MUST：`CefDoMessageLoopWork` 并入引擎主循环每帧调用；事件回调在返回前分派完（主线程） | 不失败 |
+| `cef_webview::ICefPanel::LatestTexture` | 返回 `castl::shared_ptr<GPUTexture>` | 返回已绑定接口 ⇒ 按对象登记发句柄（托管侧 `GPUTexture` 表面对象） | 无 | 投影层句柄 | 可绑 | design D2：pooled 目标纹理由后端持有，C# 只借用；未就绪返回空（面板画等待/错误态） | 返回空句柄 |
+| `cef_webview::ICefPanel::SetCallback` | `uint64_t callbackHandle` | `uint64` 句柄 | 无 | 调用方 | 可绑 | 反向事件回调的强句柄（C# 经 `ICefPanelCallbackBindings.Create` 拿）；C++ 经宿主 `ResolveReverseInterface` 解代理；0 = 清空 | 不失败（句柄失效时事件丢弃并写日志） |
+| `cef_webview::ICefPanel::SendMouseMove` | `float, float` | 两个 `float` | 无 | — | 可绑 | 视图坐标（0..宽/0..高），主视口相对坐标由 C# 换算；CEF 原生 `SendMouseMoveEvent` | 不失败 |
+| `cef_webview::ICefPanel::SendMouseClick` | `float, float, int32_t, bool` | 两个 `float` + `int32` 按钮 + `int32` 布尔 | 无 | — | 可绑 | 按钮 0=左/1=右/2=中；CEF 原生 `SendMouseClickEvent`（键盘/IME 不在本期） | 不失败 |
+| `cef_webview::ICefPanel::SendMouseWheel` | `float, float, int32_t` | 两个 `float` + `int32` | 无 | — | 可绑 | CEF 原生 `SendMouseWheelEvent`；deltaY 以像素计（一格 120 = WHEEL_DELTA） | 不失败 |
+| `cef_webview::ICefPanel::FrameCount` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 成功拷进后端纹理的帧数（实时性/输入帧号判据的读数） | 不失败 |
+| `cef_webview::ICefPanel::CallbackCount` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | `OnAcceleratedPaint` 回调总数（含失败；与 FrameCount 的差即失败帧） | 不失败 |
+| `cef_webview::ICefPanel::CpuPaintCount` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | CPU OnPaint 计数；加速通路正常时应为 0（读数，不做门控） | 不失败 |
+| `cef_webview::ICefPanel::CallbackP95Microseconds` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 回调内"打开+拷贝+等完成"的 p95（微秒）；性能判据 p95 ≤ 16.667ms 由调用方换算。**不许用 `uint64_t` 返回**：生成器的 uint64 返回按"句柄"判（`check_bindings.py` 实测拒绝），微秒值在 int32 范围内 | 不失败 |
+| `cef_webview::ICefPanel::WindowlessFrameRate` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 显式设置的 `windowless_frame_rate`（60；CEF 默认 30，spec MUST 显式设） | 不失败 |
+| `cef_webview::ICefPanel::TextureWidth` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 最近一帧纹理宽 = 当前 CEF 视图宽（跟随面板内容区，3.3） | 不失败 |
+| `cef_webview::ICefPanel::TextureHeight` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 最近一帧纹理高 = 当前 CEF 视图高（跟随面板内容区，3.3） | 不失败 |
+| `cef_webview::ICefPanel::Loaded` | 返回 `bool` | `int32` | 无 | — | 可绑 | 主框架是否加载结束（导航会重置） | 不失败 |
+| `cef_webview::ICefPanel::LastHttpStatus` | 返回 `int32_t` | `int32` | 无 | — | 可绑 | 最近一次 OnLoadEnd 的 HTTP 状态（file:// 为 0；未加载为 -1） | 不失败 |
+| `cef_webview::ICefPanel::AdapterVendorId` | 返回 `uint32_t` | `uint32` | 无 | — | 可绑 | 后端设备适配器 vendor id（与 CEF 收到的那对 id 相等，spec 场景） | 不失败 |
+| `cef_webview::ICefPanel::AdapterDeviceId` | 返回 `uint32_t` | `uint32` | 无 | — | 可绑 | 同上（device id） | 不失败 |
+| `cef_webview::ICefPanel::TextureAdapterVendorId` | 返回 `uint32_t` | `uint32` | 无 | — | 可绑 | CEF 纹理**实际**落的那张适配器的 vendor（D3D11 打开共享句柄读出）；与 `AdapterVendorId` 相等是 spec 场景"两侧 id 相等"的判据 | 不失败（未收到帧时为 0） |
+| `cef_webview::ICefPanel::TextureAdapterDeviceId` | 返回 `uint32_t` | `uint32` | 无 | — | 可绑 | 同上（device id） | 不失败（未收到帧时为 0） |
+| `cef_webview::ICefPanel::HasExternalMemorySupport` | 返回 `bool` | `int32` | 无 | — | 可绑 | 后端是否支持外部内存导入（Vulkan 看 `VK_KHR_external_memory_win32` 探测结果；D3D12 恒真） | 不失败 |
+| `cef_webview::ICefPanel::BrowserClosed` | 返回 `bool` | `int32` | 无 | — | 可绑 | 关停读数（4.2/4.4 的 `closed→CefPanelHost 关闭读数`） | 不失败 |
+| `cef_webview::ICefPanel::CefVersion` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 编译期 `CEF_VERSION_MAJOR/MINOR/PATCH` 拼出的版本串（158.0.6） | 不失败 |
+| `cef_webview::ICefPanel::LastError` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 最近一次失败的点名原因（未失败为空串）；面板显式错误态的数据源 | 不失败 |
+| `cef_webview::ICefPanel::LastConsoleMessage` | 返回 `castl::string` | 两段式（`Len` + `Copy`） | 一次 | 调用方给缓冲区 | 可绑 | 反向回调的参数位置**不收** `castl::string const&`（生成器明确拒绝，见 3.1 实测），所以 console 文本走正向 getter：`OnConsoleMessage()` 只做通知，文本从这里读 | 不失败 |
+| `cef_webview::ICefPanelCallback::OnFrameReady` | `int32_t frameIndex`（**反向**：C# 实现） | 函数表槽 `void (*)(void* user, int32 frameIndex)` + 一个不透明 `user` | 无 | 代理分配保活（`GCHandle`） | 可绑（反向） | design D3：一帧被成功拷进后端纹理时回调（主线程、`Pump` 内）；C# 异常落代理错误槽 | 错误码（1012 / 1005） |
+| `cef_webview::ICefPanelCallback::OnLoadEnd` | `int32_t httpStatus`（**反向**） | 同上（`int32` 参数） | 无 | 代理分配保活 | 可绑（反向） | 主框架加载结束（file:// 为 0） | 错误码（1012 / 1005） |
+| `cef_webview::ICefPanelCallback::OnConsoleMessage` | 无参（**反向**） | 函数表槽 `void (*)(void* user)` | 无 | 代理分配保活 | 可绑（反向） | 页面 console 消息到达的通知；文本走 `ICefPanel::LastConsoleMessage()`（反向参数位置不收字符串，见 3.1 实测） | 错误码（1012 / 1005） |
 
 ## 汇总：不可绑清单（csharp-reverse-interface-binding 之后 12 条：④ 2 条 + 本轮未实现 10 条）
 

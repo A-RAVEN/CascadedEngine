@@ -1,0 +1,36 @@
+===== cef-realtime-web-panel 2.1 D3D12 帧通路验收证据（2026-12-02 18:1x）=====
+构建：python build.py --config Debug（BUILD SUCCESSFUL）
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+原始日志：%TEMP%\cef-apply2-ev-d3d12-green.log（stdout）
+          %TEMP%\cef-apply2-ev-d3d12-green-perTest.log（引擎逐行日志）
+          %TEMP%\cef-apply2-ev-d3d12-green-readings.txt（C# 侧读数快照）
+result.json：
+  [ {"name":"TestCefWebPanel","status":"pass","duration_ms":6962,"exit_code":0} ]
+进程退出码：0；bin 目录 crash_*.dmp 12 → 12（无新增）
+
+----- 连续 120 个回调帧、采样点一致率 100% -----
+TestCefWebPanel 4.1 实时性：120 个回调帧读回，帧计数器 16 → 290（前进 274，重复 0 次、倒退 0 次）
+  —— 每个采样帧都通过 Readback 把 1280×720 后端纹理整张读回并解码 16 位帧计数器条纹；
+     "重复 0 次"= 没有两帧读到同一个帧计数器（排除缓存复用/旧帧）；
+     "倒退 0 次"= 条纹单调前进；前进 274 ≥ 判据下限 100。
+  —— 条纹页 = Test/CefOsrSpike/resources/test-page.html（D1a 动态页）；CEF 视图固定 1280×720。
+
+----- 回调内 p95（打开+拷贝+等完成）-----
+TestCefWebPanel 4.1 性能：回调内 p95=1850 us（界限 16667 us；回调数 305、失败帧 0、CPU OnPaint 0）
+  —— 305 个加速回调全部成功拷进 pooled 目标纹理（失败帧 0），没有退回 CPU OnPaint（0 次）；
+     p95 = 1850 us，是 16.667 ms 预算的 11%。
+
+----- 两侧适配器一致（钉死生效）-----
+TestCefWebPanel 1.1：CEF 版本 158.0.6、windowless_frame_rate=60、纹理 1280x720、
+  后端适配器 vendor=0x10DE device=0x2860、CEF 纹理适配器 vendor=0x10DE device=0x2860
+[CEF] 后端适配器 vendor=0x10DE device=0x2860；CEF 纹理适配器 vendor=0x10DE device=0x2860；两侧 相等
+
+----- 前次阻塞项的处置（红态 → 绿态）-----
+旧症状（evidence/1.1-2.1-红态-拷贝失败.txt）：首帧 Close 命令列表 0x80070057、之后 Reset 连环失败、
+cef_frame_count=0、E_CEFWEBPANEL_NO_FRAME。
+根因：拷贝段用 `ID3D12GraphicsCommandList7::Barrier`（增强屏障）记录命令 → Close 返回 E_INVALIDARG，
+命令列表卡在未关闭状态 → 之后每次 Reset 也失败。
+处置：拷贝段整体换回 spike 实测通过的 legacy `ResourceBarrier` 组合（目标 COMMON→COPY_DEST→COMMON
+状态自记；源 ALLOW_SIMULTANEOUS_ACCESS 全程 COMMON 不转换；目标不带 simultaneous-access），
+与 Test/CefOsrSpike/d3d12_copy.cpp 逐行对齐；同时删掉不再使用的增强屏障辅助函数。
+本证据的 305 帧 0 失败即为该修复的实测结果。

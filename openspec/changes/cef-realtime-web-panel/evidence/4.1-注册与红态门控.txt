@@ -1,0 +1,48 @@
+===== cef-realtime-web-panel 4.1 用例注册四处 + 两后端 exit 0 + 三门控判红（2026-12-02 18:1x）=====
+
+----- 1) 四处注册 -----
+① --list（out\build\x64-debug\bin\GPUBackendTester.exe --list 的最后一行）：
+     TestCefWebPanel
+② --test 分派（Test\GPUBackendTester\Main.cpp）：
+     else if (strcmp(testName.c_str(), "TestCefWebPanel") == 0) { runTestWithDiagnostics("TestCefWebPanel", TestCefWebPanel); }
+③ docs\testing.md：
+     第 10 行测试分层表列出 TestCefWebPanel（"当前 37 个测试"，必须独立进程跑）；
+     第 65 行整条用例说明（实时性/内容/输入/性能/两后端/红态六段）；
+     第 176-180 行三后端/三红态的可复制命令。
+④ 回归清单：docs\testing.md 第 176-180 行就是本用例的回归执行清单（两后端 + 三门控）；
+   本用例不进全量同进程顺序跑（CEF 进程级单例 + IMGUIContext 单例），理由与其它 15 条
+   "必须独立进程"用例同列在第 10 行。
+
+----- 2) 两后端 exit 0 -----
+D3D12：GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+       result.json = status pass、duration 6962 ms、exit_code 0；进程退出码 0
+Vulkan：GPUBackendTester.exe --backend vulkan --test TestCefWebPanel --headless 10
+       result.json = status pass、duration 4899 ms、exit_code 0；进程退出码 0
+两后端各跑一次前后 crash_*.dmp 12 → 12（无新增转储）。
+
+----- 3) 三门控各自判红（各起一个进程，带 CASCADED_CEF_GATE）-----
+(a) no-cef-init（d3d12）：
+    result.json status=fail，error = "E_CEF_GATE_NO_INIT_RED: 红态构造通过（面板显式错误态：
+    E_CEF_PANEL_CREATE：E_CEF_GATE_NO_INIT：门控 CASCADED_CEF_GATE=no-cef-init 断开了 CEF 初始化
+    （红态构造），帧数 0）—— 用例必须判红"
+(b) no-vulkan-ext（vulkan）：
+    result.json status=fail，error = "E_CEF_GATE_NO_VULKAN_EXT_RED: 红态构造通过（缺扩展：
+    cef_external_memory=0、cef_error=...E_CEF_NO_EXTERNAL_MEMORY...、frames=0）—— 用例必须判红"
+(c) snapshot-fallback（d3d12）：
+    result.json status=fail，error = "E_CEF_GATE_SNAPSHOT_RED: 红态构造通过（退回快照纹理：
+    cef_fallback=1、帧数 0）—— 实时性断言必须判红"
+三条都 fail 且各自点名不同错误码 ⇒ "红态能红"成立；任一门控没让用例变红会落到
+E_CEF_GATE_*_NOT_RED 分支。
+
+----- 4) 门控信号的一处修正（记录在案）-----
+第一次跑 snapshot-fallback 时用例报 E_CEFWEBPANEL_GATE_NO_SIGNAL：fallback 分支不建 CEF 面板、
+Tick 直接返回，读数一条没落。修了两处（都是机制层，不是放松判据）：
+  * CefPanelHost.Start 的 fallback 分支立即 WriteBlock 一次（cef_fallback=1 落盘）；
+  * 用例把"有信号"的判据加上 cef_fallback==1，并把门控处理移到"等面板启动 40 秒"之前
+    （否则门控的 20 秒预算被前面的等待吃光）。
+修正后 (c) 立刻按设计判红。
+
+----- 5) 已知遗留（如实记录）-----
+(a)、(b) 两条门控进程在写完 result.json 之后以 0xC0000005 退出（托管侧
+System.AccessViolationException，发生在"用例已判红"的关闭路径，未落项目转储）；(c) 与两条绿态
+路径退出干净。该退出路径崩溃不影响"变红并点名"的判据，但属于待修缺陷（见交接遗留问题）。

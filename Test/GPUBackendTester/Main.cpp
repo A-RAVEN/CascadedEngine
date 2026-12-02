@@ -34,6 +34,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <string>
@@ -52,6 +53,8 @@
 #include <CRenderBackend.h>
 // editor-web-render-spike 2.1：非绑定面 D3D12 共享纹理助手（不进 CodeGen、不改绑定面）。
 #include <WebRenderSpike/IWebRenderSpike.h>
+// cef-realtime-web-panel 4.1：CEF 面板的门面（用例经模块实例 "CefPanel" 直接读帧/回调读数）。
+#include <CefWebView/ICefPanel.h>
 #include <RenderInterfaceManager.h>
 #include <CNativeRenderPassInfo.h>
 #include <CCommandList.h>
@@ -18091,13 +18094,16 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 //   → UpdateIMGUI（NewFrame → dockspace → OnFrame → Render → UpdatePlatformWindows）
 //   → PrepareDrawData → Draw → Present → ExecuteGraph。
 //
-// 覆盖（tasks 1.1 / 2.1 / 3.1）：
+// 覆盖（tasks 1.1 / 2.1 / 4.2）：
 //   * 1.1：OnFrame 每帧递增、四窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
 //   * 2.1：SceneView 内容区背景 (0,128,0)、三角 (255,0,0)（容差 ±2、四点背景 + 中心多点采样，**不是**
 //          探针的 (0,255,0)）；资产树真实 30 条含 Shaders/Game/Images；窗口尺寸变化后场景纹理 1:1 重建；
-//   * 3.1：捕获按默认 30 帧间隔增长（10 帧窗口内不增 —— 非每帧）、`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL`
-//          改成 8 后下一轮间隔缩短（可配可核）、点击后补捕帧号 − 输入帧号 ≤ 1、连续 6 秒交互
-//          `IsHungAppWindow==0` 且泵计数/OnFrame 持续增长、读数键齐全、关停挂 Shutdown（控制器 Close + UDF 收尾读数）。
+//   * 4.2（**语义保持、机制换血**，cef-realtime-web-panel）：资产面板的六组快照链断言换成 CEF 链等价物 ——
+//          D1a 页帧计数 10 宿主帧内前进且不超宿主帧数（旧「捕获 40 秒成功 + 10 帧不增」）、帧计数连续
+//          前进 ≥100（旧「捕获帧差 ≥30」）、`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 设了也不再出读数
+//          （旧「配置 8 / 300」两组随键退役删除）、CEF 原生点击 Shaders 折叠 + 输入帧号差 ≤2（旧「补捕 ≤1」）、
+//          连续 6 秒交互 `IsHungAppWindow==0` 且泵计数/OnFrame 增长、关停读 cef_closed/cef_browser_closed
+//          （旧 asset_closed）。换锚登记见本 change evidence/4.2-换血对照.txt。
 //
 // 自检变体（`CASCADED_EDITOR_SHELL_SELFTEST`，只为构造可失败证据）：
 //   * `no-ui`        —— 负控：不设 `CASCADED_EDITOR_UI`、显式 SHELL=off 起仅后端服务并跑帧 ⇒ ImGui 壳 MUST NOT
@@ -18594,7 +18600,9 @@ namespace
 				"CASCADED_EDITOR_WEBVIEW2_DATA", "CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_CJK_FONT",
 				"CASCADED_IMGUI_ASSET_BROWSER", "CASCADED_IMGUI_ASSET_BROWSER_MODE",
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
-				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL" })
+				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", "CASCADED_CEF_PANEL_URL", "CASCADED_CEF_PANEL_MOUSE",
+				"CASCADED_CEF_PANEL_MOUSE_BUTTON", "CASCADED_CEF_PANEL_MOUSE_WHEEL", "CASCADED_CEF_CDP_PORT",
+				"CASCADED_CEF_GATE" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
 			}
@@ -18654,6 +18662,50 @@ void TestEditorImGuiShell(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
 	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
+	// 门控从调用方继承（4.2 的红态构造：`CASCADED_CEF_GATE=no-cef-init|snapshot-fallback` 由外部带进来）。
+	// 这里只**透传**，不能清掉 —— 清掉的话红态永远构造不出来，用例就成了常绿。
+	std::string const cefGate = EnvTextA("CASCADED_CEF_GATE");
+	::SetEnvironmentVariableA("CASCADED_CEF_GATE", cefGate.empty() ? nullptr : cefGate.c_str());
+	// 4.2 实时性判据在 D1a 动态页上取（assets.html 是静态页，CEF 只在内容变化时出帧；
+	// windowless_frame_rate 是上限不是保证）。headless 先起 D1a，实时性核完再切回 assets.html；
+	// 交互模式默认起 assets.html（要真点树、截图）。
+	//
+	// 截图钩子（5.2，测试侧）：交互模式（不带 --headless）下，调用方**显式**设了
+	// `CASCADED_CEF_PANEL_URL`（例如 D1a 动态页，用来拍"间隔 ≥30 回调帧的两张面板截图"）或
+	// `CASCADED_CEF_GATE`（例如 no-cef-init，用来拍"显式错误态"）时，进入**截图保持模式**：
+	//   * 面板 URL 原样保留（不覆盖成 assets.html）；
+	//   * 跳过 assets.html 专属断言（资产树 30 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
+	//     本来就不成立，不是放松判据：默认路径（两个变量都没设）逐字不变，headless 路径逐字不变。
+	//   * 跑到第 6 段交互保持循环，供主循环 PrintWindow 截图，关窗后走正常关停。
+	// 判据不因此变弱：`CASCADED_CEF_PANEL_URL`/`CASCADED_CEF_GATE` 只有外部显式设置时才走这条路。
+	std::string const presetPanelUrl = EnvTextA("CASCADED_CEF_PANEL_URL");
+	bool const cefScreenshotHold =
+		ctx.headlessFrames == 0 && (!presetPanelUrl.empty() || !cefGate.empty());
+	std::string d1aUrl;
+	if (ctx.headlessFrames > 0)
+	{
+		std::filesystem::path const testPage =
+			realProjectRoot / "Test" / "CefOsrSpike" / "resources" / "test-page.html";
+		std::wstring const widePath = testPage.wstring();
+		d1aUrl = "file:///";
+		for (wchar_t character : widePath)
+		{
+			d1aUrl.push_back(character == L'\\' ? '/' : static_cast<char>(character));
+		}
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", d1aUrl.c_str());
+	}
+	else if (!presetPanelUrl.empty())
+	{
+		// 截图钩子：保留调用方显式设置的 URL（D1a 动态页）。
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", presetPanelUrl.c_str());
+	}
+	else
+	{
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", nullptr);
+	}
 	// 1.1：UI=imgui 必须同时开 docking 门控帧（design D1）。负控变体不设 UI（webview 默认）。
 	::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
 	// 中文窗标题「资产浏览器」需要 CJK 字体（与 TestImGuiAssetBrowser 同一门控）。
@@ -18746,6 +18798,56 @@ void TestEditorImGuiShell(TestContext& ctx)
 				fail("E_EDITORSHELL_READING_MISSING", std::string("新壳读数缺键：") + key +
 					"（读数文件 " + readingsPath + "；design D7 缺一键判红）");
 			}
+		}
+	};
+	// 3.3 视图跟随判据的读数解析：页面视口（window.innerWidth/innerHeight，CDP oracle）、当前 CEF 视图、
+	// 纹理、内容区矩形四者逐值相等（容差 ≤1 物理像素）。视图尺寸跟随面板内容区 ⇒ 纹理 1:1、不拉伸。
+	auto parseCefSize = [](std::string const& text, int* width, int* height) {
+		return std::sscanf(text.c_str(), "%dx%d", width, height) == 2;
+	};
+	auto cefViewMatchesContent = [&]() {
+		cacore::Rect<float> rect{};
+		if (std::sscanf(readText("cef_view_rect").c_str(), "%f,%f,%f,%f", &rect.x, &rect.y, &rect.width,
+		                &rect.height) != 4)
+		{
+			return false;
+		}
+		int pageWidth = 0;
+		int pageHeight = 0;
+		int viewWidth = 0;
+		int viewHeight = 0;
+		int textureWidth = 0;
+		int textureHeight = 0;
+		if (!parseCefSize(readText("cef_page_size"), &pageWidth, &pageHeight) ||
+		    !parseCefSize(readText("cef_view_size"), &viewWidth, &viewHeight) ||
+		    !parseCefSize(readText("cef_texture"), &textureWidth, &textureHeight) || pageWidth <= 0 || pageHeight <= 0 ||
+		    viewWidth <= 0 || viewHeight <= 0)
+		{
+			return false;
+		}
+		int const rectWidth = static_cast<int>(std::lround(rect.width));
+		int const rectHeight = static_cast<int>(std::lround(rect.height));
+		return std::abs(pageWidth - rectWidth) <= 1 && std::abs(pageHeight - rectHeight) <= 1 &&
+		       std::abs(viewWidth - rectWidth) <= 1 && std::abs(viewHeight - rectHeight) <= 1 &&
+		       std::abs(textureWidth - viewWidth) <= 1 && std::abs(textureHeight - viewHeight) <= 1;
+	};
+	auto waitForCefViewMatch = [&](int timeoutMs) {
+		auto const startedAt = std::chrono::steady_clock::now();
+		int consecutive = 0;
+		while (true)
+		{
+			consecutive = cefViewMatchesContent() ? consecutive + 1 : 0;
+			if (consecutive >= 3)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrames(1);
 		}
 	};
 
@@ -19097,154 +19199,205 @@ void TestEditorImGuiShell(TestContext& ctx)
 		captureAndAssertScene("1000x640");
 	}
 
-	// 资产浏览器：真实 30 条（内容根口径与 TestImGuiAssetBrowser 相同）。
-	if (!waitForValue("asset_nav", "1", 40000))
+	// 3.3：CEF 资产面板阶段把窗口拉高到 1800x900。assets.html 的目录行在窄面板（1000 宽 → 内容区约
+	// 176 宽）会大量换行，Shaders 行落到 1200px 之外不可点；拉高后内容区约 456×459，目录行在可视区内。
+	// 这里不改 SceneView 的像素判据（它在上面的 1000x640 块里已经核过），只是给 CEF 面板一个可点视口。
+	if (ctx.headlessFrames > 0)
 	{
-		fail("E_EDITORSHELL_ASSET_NAV", "资产浏览器页 40 秒内没有导航完成（asset_error=" + readText("asset_error") +
-			"、host_error=" + readText("asset_host_error") + "、panel_error=" + readText("shell_panel_error") + "）");
+		frameHost.window->SetWindowSize(1800, 900);
+		int appliedWidth = 0;
+		int appliedHeight = 0;
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			frameHost.window->GetWindowSize(appliedWidth, appliedHeight);
+			if (appliedWidth >= 1700 && appliedHeight >= 850)
+			{
+				break;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 20000.0)
+			{
+				fail("E_EDITORSHELL_CEF_RESIZE", "SetWindowSize(1800,900) 后 20 秒内窗口尺寸没跟上（实际 " +
+					std::to_string(appliedWidth) + "x" + std::to_string(appliedHeight) + "）");
+			}
+			runFrames(1);
+		}
+		frameHost.width = appliedWidth;
+		frameHost.height = appliedHeight;
+		runFrames(3);
+		CA_LOG("TestEditorImGuiShell 3.3：CEF 面板阶段窗口 {}x{}（内容区随 dock 布局实测）", appliedWidth,
+		       appliedHeight);
 	}
-	if (!waitForReading("asset_capture_ok", 1, 40000))
+
+	// ---- 4.2 实时性（headless）：在 D1a 动态页上验帧计数持续前进 ----
+	// 为什么在 D1a 页取：assets.html 是静态页，CEF 只在页面内容变化时出帧（`windowless_frame_rate`
+	// 是上限不是保证），静态页上「120 帧连续前进」不成立；D1a 页有 rAF 帧计数器。验完切回
+	// assets.html（清掉 CASCADED_CEF_PANEL_URL，CefPanelHost 会按编辑器端口导航）。
+	if (ctx.headlessFrames > 0)
 	{
-		fail("E_EDITORSHELL_ASSET_CAPTURE", "资产页 40 秒内没有抓到网页像素（asset_capture_error=" +
-			readText("asset_capture_error") + "）");
+		{
+			// 等 60 帧；红态（no-cef-init / snapshot-fallback / no-vulkan-ext）下 cef_error 立即有值，
+			// 提前判红并点名机制，不白等 60 秒。
+			auto const warmupDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			while (readInt("cef_frame_count") < 60)
+			{
+				std::string const error = readText("cef_error");
+				if (!error.empty() && error != "-")
+				{
+					fail("E_EDITORSHELL_CEF_ERROR", "CEF 面板报错，实时性判据不成立：" + error);
+				}
+				if (readInt("cef_fallback") == 1)
+				{
+					fail("E_EDITORSHELL_CEF_FALLBACK", "面板退回了快照纹理（cef_fallback=1、帧数 0）—— "
+						"实时性判据必须判红（门控 snapshot-fallback）");
+				}
+				if (std::chrono::steady_clock::now() > warmupDeadline)
+				{
+					fail("E_EDITORSHELL_CEF_WARMUP", "60 秒内 CEF 帧计数没到 60（cef_frame_count=" +
+						readText("cef_frame_count") + "、cef_started=" + readText("cef_started") +
+						"、panel_error=" + readText("shell_panel_error") + "）");
+				}
+				runFrames(2);
+			}
+		}
+		// (a) 帧节奏：10 个宿主帧里 CEF 帧计数至少 +1（面板真在泵），且不超过宿主帧数（每回调帧只 +1）。
+		//     旧「捕获 40 秒内成功 + 10 帧不增」两组的等价物：一个证明"有帧"，一个证明"帧的来源是
+		//     CEF 回调而不是宿主帧伪造"。
+		{
+			long long const framesBefore = readInt("cef_frame_count");
+			long long const callbacksBefore = readInt("cef_callback_count");
+			runFrames(10);
+			long long const frameDelta = readInt("cef_frame_count") - framesBefore;
+			long long const callbackDelta = readInt("cef_callback_count") - callbacksBefore;
+			if (frameDelta < 1)
+			{
+				fail("E_EDITORSHELL_CEF_FRAME_STALL", "10 个宿主帧里 CEF 帧计数没有前进（" +
+					std::to_string(framesBefore) + "→" + std::to_string(readInt("cef_frame_count")) +
+					"；cef_callback_count " + std::to_string(callbacksBefore) + "→" +
+					std::to_string(readInt("cef_callback_count")) + "、cef_error=" + readText("cef_error") + "）");
+			}
+			// 每宿主帧可能泵出多个 CEF 回调帧（宿主帧时长 > 60fps 帧间隔时），所以只判
+			// 「帧计数增量不超过回调数增量」= 帧计数确实由 CEF 回调驱动，不按宿主帧数设上限。
+			if (callbackDelta < frameDelta)
+			{
+				fail("E_EDITORSHELL_CEF_FRAME_RATE", "帧计数增量 " + std::to_string(frameDelta) +
+					" 大于回调数增量 " + std::to_string(callbackDelta) + "（帧计数不是 CEF 回调驱动的）");
+			}
+			CA_LOG("TestEditorImGuiShell 4.2 帧节奏：10 宿主帧内 CEF 帧计数 +{}、回调数 +{}", frameDelta,
+			       callbackDelta);
+		}
+		// (b) 连续 120 帧前进（旧「捕获帧差 ≥30」的等价物：实时帧不会停在静态画面上）。
+		{
+			long long const start = readInt("cef_frame_count");
+			auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+			while (readInt("cef_frame_count") - start < 100)
+			{
+				if (std::chrono::steady_clock::now() > deadline)
+				{
+					fail("E_EDITORSHELL_CEF_REALTIME", "90 秒内 CEF 帧计数只前进 " +
+						std::to_string(readInt("cef_frame_count") - start) + "（< 100；cef_callback_count=" +
+						readText("cef_callback_count") + "、cef_error=" + readText("cef_error") + "）");
+				}
+				runFrames(10);
+			}
+			CA_LOG("TestEditorImGuiShell 4.2 实时性：D1a 页 CEF 帧计数前进 {} 帧（≥100）",
+			       readInt("cef_frame_count") - start);
+		}
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", nullptr);
+		CA_LOG("TestEditorImGuiShell 4.2：实时性核完，切回 assets.html");
 	}
-	if (!waitForValue("asset_tree_file_count", "30", 40000))
+
+	if (cefScreenshotHold)
 	{
-		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("asset_tree_file_count") +
-			" ≠ 30（top=[" + readText("asset_tree_top_dirs") + "]、summary=" + readText("asset_tree_summary") +
-			"、error=" + readText("asset_error") + "）");
+		CA_LOG("TestEditorImGuiShell 截图保持模式：跳过 assets.html 内容断言（URL=[{}]、gate=[{}]）—— "
+		       "面板按外部指定页/门控运行，本模式只供 PrintWindow 截图，不做内容判据",
+		       presetPanelUrl, cefGate);
+	}
+	else
+	{
+	// 资产浏览器：CEF 实时帧 + CDP oracle（4.2 换血：语义保持、机制从 WebView2 快照链换成 CEF 链）。
+	// 换锚对照见 evidence/4.2-换血对照.txt：asset_nav/asset_capture_ok → cef_frame_count（面板真出帧）；
+	// asset_tree_* → cef_tree_*（同一个 AssetTreeScript，端点从 WebView2 换成 CEF 的 CDP 端口）。
+	if (!waitForReading("cef_frame_count", 1, 40000))
+	{
+		fail("E_EDITORSHELL_CEF_FRAME", "CEF 面板 40 秒内没有出帧（cef_started=" + readText("cef_started") +
+			"、cef_error=" + readText("cef_error") + "、panel_error=" + readText("shell_panel_error") + "）");
+	}
+	if (!waitForValue("cef_tree_files", "30", 40000))
+	{
+		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 30（top=[" +
+			readText("cef_tree_top") + "]、summary=" + readText("cef_tree_summary") + "、oracle_error=" +
+			readText("cef_oracle_error") + "、cef_error=" + readText("cef_error") + "）");
 	}
 	for (char const* dir : { "Shaders", "Game", "Images" })
 	{
-		if (!AssetListHas(readText("asset_tree_top_dirs"), dir))
+		if (!AssetListHas(readText("cef_tree_top"), dir))
 		{
 			fail("E_EDITORSHELL_ASSET_DIR", std::string("资产树顶层目录缺 ") + dir + "（top=[" +
-				readText("asset_tree_top_dirs") + "]）");
+				readText("cef_tree_top") + "]）");
 		}
 	}
-	if (readText("asset_tree_summary").find("共 30 条") == std::string::npos)
+	if (readText("cef_tree_summary").find("共 30 条") == std::string::npos)
 	{
-		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 30 条」：" + readText("asset_tree_summary"));
+		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 30 条」：" + readText("cef_tree_summary"));
 	}
-	CA_LOG("TestEditorImGuiShell 2.1：资产树 {} 条、top=[{}]、summary={}（SceneView 绿底红三角已核）",
-	       readText("asset_tree_file_count"), readText("asset_tree_top_dirs"), readText("asset_tree_summary"));
+	CA_LOG("TestEditorImGuiShell 4.2：CEF 实时帧 {} 帧、oracle 资产树 {} 条、top=[{}]、summary={}"
+	       "（SceneView 绿底红三角已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
+	       readText("cef_tree_top"), readText("cef_tree_summary"));
+	// 3.3 视图尺寸跟随（能失败）：CDP oracle 的 window.innerWidth/innerHeight 与 cef_view_rect 宽高
+	// 逐值相等（容差 ≤1 物理像素），并且当前视图与纹理都是内容区尺寸（纹理即内容区宽高比、显示 1:1）。
+	if (!waitForCefViewMatch(40000))
+	{
+		fail("E_EDITORSHELL_CEF_VIEW_MATCH",
+			"CEF 视图没有跟随面板内容区（cef_view_rect=" + readText("cef_view_rect") + "、cef_view_size=" +
+				readText("cef_view_size") + "、cef_page_size=" + readText("cef_page_size") + "、cef_texture=" +
+				readText("cef_texture") + "、resizes=" + readText("cef_view_resizes") + "、oracle_error=" +
+				readText("cef_oracle_error") + "）—— 判据要求页面视口/视图/内容区逐值相等（±1 物理像素）");
+	}
+	CA_LOG("TestEditorImGuiShell 3.3 视图跟随：内容区 {}、CEF 视图 {}、页面 innerWidth×innerHeight {}、纹理 {}、"
+	       "Resize 次数 {}（逐值相等，容差 ≤1 物理像素）",
+	       readText("cef_view_rect"), readText("cef_view_size"), readText("cef_page_size"), readText("cef_texture"),
+	       readText("cef_view_resizes"));
+	}
 
-	// ---- 5. 3.1：捕获节奏 / 输入补捕 / 消息泵 / 读数键 / 关停 ----
+	// ---- 5. 4.2：CEF 输入（CEF 原生）/ 消息泵 / 读数键 / 关停 ----
 	if (ctx.headlessFrames > 0)
 	{
-		// (a) 默认 30 帧间隔：**先等到一次捕获完成**（它把倒计时重置为 30），再取 10 帧窗口 ——
-		//     窗口内捕获计数不增才算"非每帧"（不先对齐会把随机相位误判成每帧抓窗）。
-		if (!waitForReading("asset_capture_ok", readInt("asset_capture_ok") + 1, 40000))
+		// (c) 配置键退役断言（旧「配置 8 / 300」两组的等价物）：`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL`
+		//     设了也不再产生任何捕获间隔读数 —— 键随快照链一起删掉了；旧键若还活着这条判红。
 		{
-			fail("E_EDITORSHELL_CAPTURE_WARMUP", "40 秒内没有等到一次捕获完成（ok=" +
-				std::to_string(readInt("asset_capture_ok")) + "、capture_error=" + readText("asset_capture_error") + "）");
-		}
-		long long const okBeforeWindow = readInt("asset_capture_ok");
-		runFrames(10);
-		if (readInt("asset_capture_ok") != okBeforeWindow)
-		{
-			fail("E_EDITORSHELL_CAPTURE_EVERY_FRAME",
-				"刚捕获完成后 10 帧内捕获计数又变了 " + std::to_string(okBeforeWindow) + "→" +
-					std::to_string(readInt("asset_capture_ok")) +
-					"（默认间隔 30 帧，非每帧；捕获间隔读数 shell_capture_interval=" +
-					readText("shell_capture_interval") + "）");
-		}
-		// (b) 等下一次捕获，间隔必须 ≥ 30 帧（同一按键取前后两次完成帧）。
-		long long const frameBefore = readInt("asset_capture_frame");
-		if (!waitForReading("asset_capture_ok", okBeforeWindow + 1, 40000))
-		{
-			fail("E_EDITORSHELL_CAPTURE_STALL", "40 秒内没有等到下一次捕获（ok=" +
-				std::to_string(readInt("asset_capture_ok")) + "、capture_error=" + readText("asset_capture_error") + "）");
-		}
-		long long const frameAfter = readInt("asset_capture_frame");
-		long long const gap1 = frameAfter - frameBefore;
-		CA_LOG("TestEditorImGuiShell 3.1：相邻两次捕获完成帧 {}→{}，帧差 {}（默认间隔 {} 帧 ⇒ 期望 ≥30）", frameBefore,
-		       frameAfter, gap1, readText("shell_capture_interval"));
-		if (gap1 < 30)
-		{
-			fail("E_EDITORSHELL_CAPTURE_GAP", "捕获完成帧差 " + std::to_string(gap1) +
-				" < 30（默认间隔 30 帧；shell_capture_frame=" + std::to_string(frameAfter) + "）");
-		}
-		// (c) 可配：改成 8 帧，等两轮（第一轮的倒计时已按 30 设置），第二轮间隔必须缩短。
-		{
-			long long const okBeforeConfig = readInt("asset_capture_ok");
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", "8");
-			if (!waitForValue("asset_capture_interval", "8", 20000))
+			runFrames(10);
+			std::string const retired = readText("asset_capture_interval") + readText("shell_capture_interval");
+			if (!retired.empty())
 			{
-				fail("E_EDITORSHELL_CAPTURE_CONFIG", "把捕获间隔改成 8 后宿主没有采纳（asset_capture_interval=" +
-					readText("asset_capture_interval") + "）");
-			}
-			if (!waitForReading("asset_capture_ok", okBeforeConfig + 1, 40000))
-			{
-				fail("E_EDITORSHELL_CAPTURE_CONFIG_FIRST", "改成 8 帧后第一轮捕获没来（ok=" +
-					std::to_string(readInt("asset_capture_ok")) + "）");
-			}
-			long long const frameSecond = readInt("shell_capture_frame");
-			if (!waitForReading("asset_capture_ok", okBeforeConfig + 2, 40000))
-			{
-				fail("E_EDITORSHELL_CAPTURE_CONFIG_SECOND", "改成 8 帧后第二轮捕获没来（ok=" +
-					std::to_string(readInt("asset_capture_ok")) + "）");
-			}
-			long long const frameThird = readInt("shell_capture_frame");
-			long long const gap2 = frameThird - frameSecond;
-			CA_LOG("TestEditorImGuiShell 3.1：改捕获间隔 8 后帧差 {}（默认 30 时是 {}）", gap2, gap1);
-			if (gap2 < 8 || gap2 >= gap1)
-			{
-				fail("E_EDITORSHELL_CAPTURE_INTERVAL", "捕获间隔改成 8 帧后帧差 " + std::to_string(gap2) +
-					" 不满足 8 ≤ 差 < 默认间隔 " + std::to_string(gap1) +
-					"（配置没生效？shell_capture_interval=" + readText("shell_capture_interval") + "）");
+				fail("E_EDITORSHELL_CAPTURE_KEY_RETIRED",
+					"捕获间隔读数键没退役（asset_capture_interval=[" + readText("asset_capture_interval") +
+						"]、shell_capture_interval=[" + readText("shell_capture_interval") + "]）");
 			}
 			::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 			runFrames(2);
 		}
 
-		// (d) 输入后立即补捕：真实点击链路（ImGui 注入 → 探针 → CDP 转发）点 Shaders 折叠，
-		//     再核「补捕起始帧 − 输入帧 ≤ 1」。
-		//     先把周期捕获拉到 300 帧并等一次完成（倒计时重置为 300）——保证点击时没有在飞的周期捕获，
-		//     否则 RequestCapture 会按既有语义计一次 skip（不静默合并），补捕帧号就不是这次点击的。
-		::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", "300");
-		if (!waitForValue("asset_capture_interval", "300", 40000))
-		{
-			fail("E_EDITORSHELL_INPUT_CAPTURE_INTERVAL", "把周期捕获拉到 300 帧后宿主没有采纳（asset_capture_interval=" +
-				readText("asset_capture_interval") + "）");
-		}
-		bool assetRectOk = false;
-		cacore::Rect<float> const assetContentOracle = contentRect(1, &assetRectOk);
-		if (!assetRectOk)
-		{
-			fail("E_EDITORSHELL_ASSET_RECT", "C++ 没有记录资产浏览器（scene id 1）的内容区矩形");
-		}
-		CA_LOG("TestEditorImGuiShell 3.1 前置读数：display={} nav={} png={} page={} rect={} oracle=({:.1f},{:.1f} "
-		       "{:.1f}x{:.1f}) capture ok/fail/skip={}/{}/{} capture_error={}",
-		       readText("asset_display"), readText("asset_nav"), readText("asset_png_size"),
-		       readText("asset_page_size"), readText("asset_rect"), assetContentOracle.x, assetContentOracle.y,
-		       assetContentOracle.width, assetContentOracle.height, readText("asset_capture_ok"),
-		       readText("asset_capture_fail"), readText("asset_capture_skip"), readText("asset_capture_error"));
+		// (d) 输入坐标前提：CEF 视图尺寸跟随面板内容区（3.3；不再固定 1280×720）。
+		//     旧「输入补捕帧号 ≤1 / 网页视口与 PNG 收敛到内容区」两组的等价物：命中与换算只依赖
+		//     cef_view_rect（内容区，主视口相对坐标）+ oracle 读到的页面视口尺寸，点击前先等到内容区矩形可读。
 		auto parseRectText = [](std::string const& text, cacore::Rect<float>* rect) {
 			return std::sscanf(text.c_str(), "%f,%f,%f,%f", &rect->x, &rect->y, &rect->width, &rect->height) == 4;
 		};
-		// 点用**探针自报矩形**（`asset_rect`，与探针 hover 判定同一份）换算 —— 两边布局一致时它与
-		// C++ 独立 oracle 相差 ≤1px（先等一致性），这样注入点一定落在探针的命中矩形里。
-		cacore::Rect<float> probeRect = assetContentOracle;
+		cacore::Rect<float> viewRect{};
 		{
 			auto const startedAt = std::chrono::steady_clock::now();
-			bool consistent = false;
+			bool ready = false;
 			while (true)
 			{
-				cacore::Rect<float> candidate{};
-				if (parseRectText(readText("asset_rect"), &candidate) && candidate.width > 1.0f &&
-				    candidate.height > 1.0f)
+				if (parseRectText(readText("cef_view_rect"), &viewRect) && viewRect.width > 1.0f &&
+				    viewRect.height > 1.0f)
 				{
-					probeRect = candidate;
-					cacore::Rect<float> const oracle = contentRect(1, &assetRectOk);
-					if (assetRectOk && std::fabs(probeRect.x - oracle.x) <= 1.0f &&
-					    std::fabs(probeRect.y - oracle.y) <= 1.0f &&
-					    std::fabs(probeRect.width - oracle.width) <= 1.0f &&
-					    std::fabs(probeRect.height - oracle.height) <= 1.0f)
-					{
-						consistent = true;
-						break;
-					}
+					ready = true;
+					break;
 				}
 				double const elapsedMs =
 					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
@@ -19254,221 +19407,86 @@ void TestEditorImGuiShell(TestContext& ctx)
 				}
 				runFrames(1);
 			}
-			if (!consistent)
+			if (!ready)
 			{
-				fail("E_EDITORSHELL_ASSET_RECT_MISMATCH",
-					"资产浏览器内容区：探针自报 rect（" + readText("asset_rect") + "）与 C++ oracle（" +
-						std::to_string(assetContentOracle.x) + "," + std::to_string(assetContentOracle.y) + "," +
-						std::to_string(assetContentOracle.width) + "x" +
-						std::to_string(assetContentOracle.height) + "）20 秒内不一致");
+				fail("E_EDITORSHELL_CEF_VIEW_RECT", "20 秒内没有读到 CEF 面板内容区矩形（cef_view_rect=" +
+					readText("cef_view_rect") + "、cef_window_asset=" + readText("cef_window_asset") +
+					"、cef_error=" + readText("cef_error") + "）");
 			}
 		}
-		// 尺寸收敛（2.1 的 1:1 前提 / 3.1 的坐标换算前提）：网页视口与 CapturePreview PNG 都必须等于
-		// 当前内容区尺寸。两后端的 WebView2 捕获/握手时序不同（Vulkan 快、D3D12 慢），不收敛就按 CSS
-		// 换算会把点击算到内容区外 —— 本用例首轮 D3D12 就挂在这一步（注入点 y 超出内容区、forward 坐标不变）。
-		auto waitForPanelSize = [&](char const* key, int expectedWidth, int expectedHeight, int timeoutMs) -> bool {
-			auto const startedAt = std::chrono::steady_clock::now();
-			while (true)
-			{
-				int sizeWidth = 0;
-				int sizeHeight = 0;
-				if (parseWh(readText(key), &sizeWidth, &sizeHeight) &&
-				    std::abs(sizeWidth - expectedWidth) <= 1 && std::abs(sizeHeight - expectedHeight) <= 1)
-				{
-					return true;
-				}
-				double const elapsedMs =
-					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
-				if (elapsedMs > static_cast<double>(timeoutMs))
-				{
-					return false;
-				}
-				runFrames(1);
-			}
-		};
+		CA_LOG("TestEditorImGuiShell 4.2 输入前置：CEF 帧 {}、视图 {}、内容区 ({:.1f},{:.1f} {:.1f}x{:.1f})",
+		       readInt("cef_frame_count"), readText("cef_texture"), viewRect.x, viewRect.y, viewRect.width,
+		       viewRect.height);
+		// 坐标换算（3.3）：页面坐标 → 主视口相对 = 内容区原点 + 页面坐标 × 内容区宽高 / 页面视口宽高。
+		// 页面视口 = CDP oracle 读的 window.innerWidth/innerHeight（= 当前 CEF 视图尺寸），不写死 1280×720。
+		int pageWidth = 0;
+		int pageHeight = 0;
+		if (!parseCefSize(readText("cef_page_size"), &pageWidth, &pageHeight) || pageWidth <= 0 || pageHeight <= 0)
 		{
-			int const expectedWidth = static_cast<int>(std::lround(probeRect.width));
-			int const expectedHeight = static_cast<int>(std::lround(probeRect.height));
-			if (!waitForPanelSize("asset_page_size", expectedWidth, expectedHeight, 20000))
-			{
-				fail("E_EDITORSHELL_PAGE_SIZE", "资产页视口没有收敛到内容区尺寸 " + std::to_string(expectedWidth) + "x" +
-					std::to_string(expectedHeight) + "（asset_page_size=" + readText("asset_page_size") +
-					"、asset_rect=" + readText("asset_rect") + "）—— CSS↔ImGui 换算不可执行");
-			}
-			if (!waitForPanelSize("asset_png_size", expectedWidth, expectedHeight, 20000))
-			{
-				fail("E_EDITORSHELL_PNG_SIZE", "CapturePreview PNG 没有收敛到内容区尺寸 " +
-					std::to_string(expectedWidth) + "x" + std::to_string(expectedHeight) + "（asset_png_size=" +
-					readText("asset_png_size") + "）");
-			}
-			// 视口收敛后再跑一轮脚本周期（ScriptIntervalTicks=30 帧），让 oracle 的矩形/页面尺寸
-			// 在**最终视口**上刷新 —— 避免拿改尺寸前抓到的 dir_rects 与当前页面尺寸混用。
-			runFrames(35);
+			fail("E_EDITORSHELL_CEF_PAGE_SIZE", "oracle 没有给出页面视口尺寸（cef_page_size=" +
+				readText("cef_page_size") + "、oracle_error=" + readText("cef_oracle_error") + "）");
 		}
-		// 点击前把 Shaders 滚进**树容器的可见区**（实测布局：目录顺序 Game/Images/Models/Shaders，
-		// Shaders 在 y≈251、而页面只有 228 高 —— 它在视口外；向上回顶只会更糟，必须按方向/距离滚）。
-		// 可见区 = `#asset-tree` 可视矩形 ∩ 页面视口；每轮按「中心差」注入 wheel（正 = 向下滚），
-		// 滚轮不触发 RequestScript，等一个脚本周期（40 帧）刷新 oracle 后再判。
-		frameHost.syntheticMouse = true;
-		frameHost.mouseX = probeRect.x + probeRect.width * 0.5f;
-		frameHost.mouseY = probeRect.y + probeRect.height * 0.5f;
-		frameHost.mouseDown = false;
-		long long pageWidth = 0;
-		long long pageHeight = 0;
-		auto parsePageSize = [&]() -> bool {
-			std::string const pageSize = readText("asset_page_size");
-			char const* const separator = std::strchr(pageSize.c_str(), 'x');
-			if (separator == nullptr)
-			{
-				return false;
-			}
-			pageWidth = std::strtoll(pageSize.c_str(), nullptr, 10);
-			pageHeight = std::strtoll(separator + 1, nullptr, 10);
-			return pageWidth > 0 && pageHeight > 0;
-		};
 		float shadersX = 0.0f;
 		float shadersY = 0.0f;
 		float shadersW = 0.0f;
 		float shadersH = 0.0f;
-		auto readShadersRect = [&]() -> bool {
-			return AssetListRect(readText("asset_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW,
-			                     &shadersH) && shadersW > 0.0f && shadersH > 0.0f;
-		};
-		// 树容器的可见区（视口内）；树矩形不在/不可解析时退回整页视口。
-		auto visibleBand = [&](float* top, float* bottom) {
-			cacore::Rect<float> treeRect{};
-			bool const treeRectOk = parseRectText(readText("asset_tree_rect"), &treeRect) && treeRect.height > 1.0f;
-			float topValue = treeRectOk ? treeRect.y : 0.0f;
-			float bottomValue = treeRectOk ? treeRect.y + treeRect.height : static_cast<float>(pageHeight);
-			float const pageBottom = static_cast<float>(pageHeight);
-			*top = topValue < 0.0f ? 0.0f : topValue;
-			*bottom = bottomValue > pageBottom ? pageBottom : bottomValue;
-		};
-		auto shadersVisible = [&]() -> bool {
-			float bandTop = 0.0f;
-			float bandBottom = 0.0f;
-			visibleBand(&bandTop, &bandBottom);
-			float const centerY = shadersY + shadersH * 0.5f;
-			return centerY >= bandTop + 2.0f && centerY <= bandBottom - 2.0f;
-		};
-		for (int attempt = 0; attempt < 8; ++attempt)
+		if (!AssetListRect(readText("cef_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW, &shadersH) ||
+		    shadersW <= 0.0f || shadersH <= 0.0f)
 		{
-			if (!parsePageSize())
-			{
-				fail("E_EDITORSHELL_PAGE_SIZE", "页面尺寸解析失败：" + readText("asset_page_size"));
-			}
-			if (!readShadersRect())
-			{
-				fail("E_EDITORSHELL_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
-					readText("asset_tree_dir_rects") + "]、tree_rect=" + readText("asset_tree_rect") + "）");
-			}
-			if (shadersVisible())
-			{
-				break;
-			}
-			float bandTop = 0.0f;
-			float bandBottom = 0.0f;
-			visibleBand(&bandTop, &bandBottom);
-			float const centerY = shadersY + shadersH * 0.5f;
-			float const target = (bandTop + bandBottom) * 0.5f;
-			int delta = static_cast<int>(std::lround(centerY - target));
-			if (delta == 0)
-			{
-				delta = centerY <= target ? 20 : -20;
-			}
-			// CDP mouseWheel 的 deltaY：正 = 向下滚（内容上移，Shaders 的 y 变小）。
-			CA_LOG("TestEditorImGuiShell 3.1：Shaders y={:.1f} 不在可见区 [{:.1f},{:.1f})，滚轮 delta={} 后重读",
-			       centerY, bandTop, bandBottom, delta);
-			frameHost.wheel = delta;
-			runFrames(1);
-			frameHost.wheel = 0;
-			runFrames(40);
+			fail("E_EDITORSHELL_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
+				readText("cef_tree_dir_rects") + "]）");
 		}
-		if (!parsePageSize() || !readShadersRect() || !shadersVisible())
-		{
-			float bandTop = 0.0f;
-			float bandBottom = 0.0f;
-			visibleBand(&bandTop, &bandBottom);
-			fail("E_EDITORSHELL_SHADERS_VISIBLE",
-				"Shaders summary 滚不到树容器可见区，折叠判据不可执行（shaders y=" + std::to_string(shadersY) +
-					"、高 " + std::to_string(shadersH) + "、可见区 [" + std::to_string(bandTop) + "," +
-					std::to_string(bandBottom) + ")、页面 " + std::to_string(pageWidth) + "x" +
-					std::to_string(pageHeight) + "、树矩形=" + readText("asset_tree_rect") + "、内容区 " +
-					std::to_string(probeRect.width) + "x" + std::to_string(probeRect.height) + "、dir_rects=[" +
-					readText("asset_tree_dir_rects") + "]）");
-		}
+		float const pageToViewX = viewRect.width / static_cast<float>(pageWidth);
+		float const pageToViewY = viewRect.height / static_cast<float>(pageHeight);
 		ImVec2 const shadersPoint(
-			probeRect.x + (shadersX + shadersW * 0.5f) * probeRect.width / static_cast<float>(pageWidth),
-			probeRect.y + (shadersY + shadersH * 0.5f) * probeRect.height / static_cast<float>(pageHeight));
-		// 点必须落在探针的命中矩形内（2px 内缩）：否则 hovered 必为假、会被误报成"转发链断了"。
-		if (shadersPoint.x < probeRect.x + 2.0f || shadersPoint.x > probeRect.x + probeRect.width - 2.0f ||
-		    shadersPoint.y < probeRect.y + 2.0f || shadersPoint.y > probeRect.y + probeRect.height - 2.0f)
+			viewRect.x + (shadersX + shadersW * 0.5f) * pageToViewX,
+			viewRect.y + (shadersY + shadersH * 0.5f) * pageToViewY);
+		if (shadersPoint.x < viewRect.x + 2.0f || shadersPoint.x > viewRect.x + viewRect.width - 2.0f ||
+		    shadersPoint.y < viewRect.y + 2.0f || shadersPoint.y > viewRect.y + viewRect.height - 2.0f)
 		{
 			fail("E_EDITORSHELL_SHADERS_VISIBLE",
-				"Shaders 点不在资产内容区内（点 " + std::to_string(shadersPoint.x) + "," +
-					std::to_string(shadersPoint.y) + "、rect " + std::to_string(probeRect.x) + "," +
-					std::to_string(probeRect.y) + "," + std::to_string(probeRect.width) + "x" +
-					std::to_string(probeRect.height) + "、页面 " + std::to_string(pageWidth) + "x" +
-					std::to_string(pageHeight) + "、shaders " + std::to_string(shadersX) + "," +
+				"Shaders 点不在 CEF 面板内容区内（点 " + std::to_string(shadersPoint.x) + "," +
+					std::to_string(shadersPoint.y) + "、内容区 " + std::to_string(viewRect.x) + "," +
+					std::to_string(viewRect.y) + "," + std::to_string(viewRect.width) + "x" +
+					std::to_string(viewRect.height) + "、页面坐标 Shaders=" + std::to_string(shadersX) + "," +
 					std::to_string(shadersY) + " " + std::to_string(shadersW) + "x" + std::to_string(shadersH) + "）");
 		}
-		CA_LOG("TestEditorImGuiShell 3.1 坐标前提：内容区 ({:.1f},{:.1f} {:.1f}x{:.1f})、页面 {}x{}、Shaders ({:.1f},{:.1f} "
-		       "{:.1f}x{:.1f}) ⇒ 点击 ({:.1f},{:.1f})",
-		       probeRect.x, probeRect.y, probeRect.width, probeRect.height, pageWidth, pageHeight, shadersX, shadersY,
+		CA_LOG("TestEditorImGuiShell 4.2 坐标前提：内容区 ({:.1f},{:.1f} {:.1f}x{:.1f})、视图 {}、Shaders 页面坐标 "
+		       "({:.1f},{:.1f} {:.1f}x{:.1f}) ⇒ 点击主视口坐标 ({:.1f},{:.1f})",
+		       viewRect.x, viewRect.y, viewRect.width, viewRect.height, readText("cef_texture"), shadersX, shadersY,
 		       shadersW, shadersH, shadersPoint.x, shadersPoint.y);
-		// 点击前确认**没有在飞的周期捕获**且距下一次周期捕获至少 6 帧（RequestCapture 在任务在飞时按
-		// 既有语义计 skip，补捕帧号就不是这次输入的）：读数 `asset_capture_inflight` / `asset_capture_countdown`。
-		bool captureIdle = false;
+		// 输入：CEF 原生 SendMouse*（主视口相对坐标）。生产壳的输入链 = 光标/按键 → ImGui 面板命中
+		// → CefPanelHost.SendMouseMove/Click；headless 用例走同一链的环境注入通道（CASCADED_CEF_PANEL_MOUSE*）。
+		// 注入打戳 / 反映检测在 CefPanelHost 里做（design D6：注入帧号 = 调 SendMouse* 时的 CEF 回调序号，
+		// 反映帧号 = 后续帧里 CDP oracle 读到 details.open 变化）。
+		std::string const openBefore = readText("cef_tree_open");
+		if (AssetListFlag(openBefore, "Shaders") != 1)
 		{
-			auto const startedAt = std::chrono::steady_clock::now();
-			while (true)
-			{
-				if (readInt("asset_capture_inflight") == 0 && readInt("asset_capture_countdown") >= 6)
-				{
-					captureIdle = true;
-					break;
-				}
-				double const elapsedMs =
-					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
-				if (elapsedMs > 40000.0)
-				{
-					break;
-				}
-				runFrames(1);
-			}
+			fail("E_EDITORSHELL_OPEN_BASELINE", "点击前 details.open 不是展开态（open=[" + openBefore + "]）");
 		}
-		if (!captureIdle)
-		{
-			fail("E_EDITORSHELL_INPUT_CAPTURE_IDLE", "点击前 40 秒内没有进入「无在飞捕获且倒计时 ≥6 帧」窗口"
-				"（inflight=" + readText("asset_capture_inflight") + "、countdown=" +
-				readText("asset_capture_countdown") + "、ok=" + readText("asset_capture_ok") + "）");
-		}
-		long long const downBefore = readInt("asset_forward_down");
-		long long const upBefore = readInt("asset_forward_up");
-		frameHost.syntheticMouse = true;
-		frameHost.mouseX = shadersPoint.x;
-		frameHost.mouseY = shadersPoint.y;
-		frameHost.mouseDown = true;
+		long long const injectBefore = readInt("cef_forward_inject");
+		std::string const mouse = std::to_string(static_cast<int>(std::lround(shadersPoint.x))) + "," +
+		                          std::to_string(static_cast<int>(std::lround(shadersPoint.y)));
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", mouse.c_str());
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", "1");
 		runFrames(2);
-		frameHost.mouseDown = false;
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", "0");
 		runFrames(2);
-		if (readInt("asset_forward_down") <= downBefore || readInt("asset_forward_up") <= upBefore)
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
+		if (readInt("cef_forward_inject") <= injectBefore)
 		{
-			fail("E_EDITORSHELL_FORWARD",
-				"点击没有走完整转发链：forward_down " + std::to_string(downBefore) + "→" +
-					std::to_string(readInt("asset_forward_down")) + "、forward_up " + std::to_string(upBefore) +
-					"→" + std::to_string(readInt("asset_forward_up")) + "（input_error=" +
-					readText("asset_input_error") + "、hovered=" + readText("asset_hovered") + "、skip=" +
-					readText("asset_forward_skip") + "、注入点 " + std::to_string(shadersPoint.x) + "," +
-					std::to_string(shadersPoint.y) + "、rect " + std::to_string(probeRect.x) + "," +
-					std::to_string(probeRect.y) + " " + std::to_string(probeRect.width) + "x" +
-					std::to_string(probeRect.height) + "）");
+			fail("E_EDITORSHELL_FORWARD", "点击没有经 CEF 原生接口转发（cef_forward_inject " +
+				std::to_string(injectBefore) + "→" + std::to_string(readInt("cef_forward_inject")) + "、skip=" +
+				readText("cef_forward_skip") + "、注入点 " + mouse + "、内容区 " + std::to_string(viewRect.x) + "," +
+				std::to_string(viewRect.y) + " " + std::to_string(viewRect.width) + "x" +
+				std::to_string(viewRect.height) + "、cef_error=" + readText("cef_error") + "）");
 		}
 		bool collapsed = false;
 		long long releaseWait = 0;
 		while (releaseWait < 4000)
 		{
-			if (AssetListFlag(readText("asset_tree_open_dirs"), "Shaders") == 0)
+			if (AssetListFlag(readText("cef_tree_open"), "Shaders") == 0)
 			{
 				collapsed = true;
 				break;
@@ -19478,26 +19496,25 @@ void TestEditorImGuiShell(TestContext& ctx)
 		}
 		if (!collapsed)
 		{
-			fail("E_EDITORSHELL_COLLAPSE", "点击 Shaders 后 details.open 没有 true→false（open=[" +
-				readText("asset_tree_open_dirs") + "]、script_error=" + readText("asset_script_error") + "）");
+			fail("E_EDITORSHELL_COLLAPSE", "点击 Shaders 后 details.open 没有 1→0（open=[" +
+				readText("cef_tree_open") + "]、oracle_error=" + readText("cef_oracle_error") + "）");
 		}
-		long long const inputFrame = readInt("asset_inject_frame");
-		long long const inputCaptureFrame = readInt("asset_input_capture_start_frame");
-		if (inputFrame <= 0 || inputCaptureFrame <= 0)
+		// 输入帧号差（design D6）：反映帧 − 注入帧 ≤ 2（首版容差）。补捕 ≤1 的旧判据随快照链退役。
+		long long const inject = readInt("cef_input_inject_frame");
+		long long const reflect = readInt("cef_input_reflect_frame");
+		long long const delta = readInt("cef_input_frame_delta");
+		if (inject <= 0 || reflect <= 0)
 		{
-			fail("E_EDITORSHELL_INPUT_FRAME", "输入帧号/补捕帧号没记（asset_inject_frame=" +
-				std::to_string(inputFrame) + "、asset_input_capture_start_frame=" + std::to_string(inputCaptureFrame) +
-				"）");
+			fail("E_EDITORSHELL_INPUT_FRAME", "输入帧号/反映帧号没记（inject=" + std::to_string(inject) +
+				"、reflect=" + std::to_string(reflect) + "、timeout=" + readText("cef_input_timeout") + "）");
 		}
-		long long const inputGap = inputCaptureFrame - inputFrame;
-		if (inputGap < 0 || inputGap > 1)
+		if (delta < 0 || delta > 2)
 		{
-			fail("E_EDITORSHELL_INPUT_CAPTURE", "输入后补捕不是立即的：补捕起始帧 " + std::to_string(inputCaptureFrame) +
-				" − 输入帧 " + std::to_string(inputFrame) + " = " + std::to_string(inputGap) + "（要求 ≤ 1）");
+			fail("E_EDITORSHELL_INPUT_DELTA", "输入帧号差 " + std::to_string(delta) + "（注入 " +
+				std::to_string(inject) + " → 反映 " + std::to_string(reflect) + "），容差 ≤2 个回调帧");
 		}
-		CA_LOG("TestEditorImGuiShell 3.1：点 Shaders 折叠通过（open 1→0）；输入帧 {} → 补捕起始帧 {}（差 {} ≤ 1）；"
-		       "forward_down/up {}/{}", inputFrame, inputCaptureFrame, inputGap, readInt("asset_forward_down"),
-		       readInt("asset_forward_up"));
+		CA_LOG("TestEditorImGuiShell 4.2：点 Shaders 折叠通过（open 1→0）；输入帧 {} → 反映帧 {}（差 {} ≤ 2）；"
+		       "cef_forward_inject {}→{}", inject, reflect, delta, injectBefore, readInt("cef_forward_inject"));
 
 		// (e) 连续交互 6 秒：消息泵不饿死（Win32 IsHungAppWindow==0），泵计数与 OnFrame 持续增长。
 		{
@@ -19547,28 +19564,39 @@ void TestEditorImGuiShell(TestContext& ctx)
 				fail("E_EDITORSHELL_PUMP_ONFRAME", "6 秒交互里 OnFrame 没有增长（shell_onframe " +
 					std::to_string(onframeBefore) + "→" + std::to_string(onframeAfter) + "）");
 			}
-			CA_LOG("TestEditorImGuiShell 3.1：连续交互 6 秒通过（{} 次采样 IsHungAppWindow 全 0；泵 {}→{}、"
+			CA_LOG("TestEditorImGuiShell 4.2：连续交互 6 秒通过（{} 次采样 IsHungAppWindow 全 0；泵 {}→{}、"
 			       "OnFrame {}→{}）", hungSamples, pumpBefore, pumpAfter, onframeBefore, onframeAfter);
 		}
 	}
 
-	// 读数键齐全（design D7 缺一键判红）：五窗 / 内容区 / 捕获 ok/fail/skip/最后捕获帧 / 平台视口 / 泵计数。
+	// 读数键齐全（design D7 缺一键判红）：五窗 / 内容区 / CEF 帧与回调 / 平台视口 / 泵计数。
+	// 4.2 换血：shell_capture_*（快照链）→ shell_cef_frame_count / cef_callback_count（CEF 链）。
+	// 截图保持模式跳过：错误态门控下面板不建、帧计数与回调计数本来就是 0，判它们没意义（默认路径不变）。
+	if (!cefScreenshotHold)
+	{
 	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
 		"shell_dock_root", "shell_rect_sceneview", "shell_rect_asset", "shell_winrect_sceneview", "shell_winrect_asset",
-		"shell_winrect_hierarchy", "shell_winrect_console", "shell_capture_ok", "shell_capture_fail",
-		"shell_capture_skip", "shell_capture_frame", "shell_platform_viewports", "shell_pump" });
-	// 平台视口：无拖出时只有主视口 1 个；捕获计数至少成功过 1 次。
+		"shell_winrect_hierarchy", "shell_winrect_console", "shell_cef_frame_count", "cef_callback_count",
+		"cef_onframe_ready", "shell_platform_viewports", "shell_pump" });
+	// 平台视口：无拖出时只有主视口 1 个；CEF 帧与 C# 反向回调都至少到过一次。
 	{
 		long long const viewports = readInt("shell_platform_viewports");
 		if (viewports < 1)
 		{
 			fail("E_EDITORSHELL_VIEWPORTS", "平台视口数 " + std::to_string(viewports) + " < 1（主视口都没有？）");
 		}
-		long long const captureOk = readInt("shell_capture_ok");
-		if (captureOk < 1)
+		long long const frames = readInt("shell_cef_frame_count");
+		if (frames < 1)
 		{
-			fail("E_EDITORSHELL_CAPTURE_OK", "捕获成功计数 " + std::to_string(captureOk) + " < 1");
+			fail("E_EDITORSHELL_CEF_FRAME_COUNT", "壳读数的 CEF 帧计数 " + std::to_string(frames) + " < 1");
 		}
+		long long const onFrameReady = readInt("cef_onframe_ready");
+		if (onFrameReady < 1)
+		{
+			fail("E_EDITORSHELL_ONFRAME_READY", "C# 反向回调 OnFrameReady 到达计数 " + std::to_string(onFrameReady) +
+				" < 1（绑定层的反向回调没通）");
+		}
+	}
 	}
 
 	// ---- 6. 交互模式：持续渲染供截图（PrintWindow 不置前，主循环做视觉验收）----
@@ -19605,7 +19633,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		CA_LOG("TestEditorImGuiShell 交互停留结束：窗口已关");
 	}
 
-	// ---- 7. 关停落点：控制器 Close + UDF 收尾读数（不把 Edge 锁文件的 partial:N 当失败）----
+	// ---- 7. 关停落点：CefPanelHost 关闭读数 + CefShutdown + UDF 收尾读数 ----
 	{
 		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
 		auto const startedAt = std::chrono::steady_clock::now();
@@ -19616,7 +19644,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 			if (elapsedMs > 20000.0)
 			{
 				fail("E_EDITORSHELL_SHUTDOWN", "20 秒内没有关停读数 shell_shutdown=1（shell_error=" +
-					readText("shell_error") + "）—— 两离屏面板的关停落点没挂上");
+					readText("shell_error") + "）—— CEF 面板的关停落点没挂上");
 			}
 			runFrames(1);
 		}
@@ -19626,21 +19654,819 @@ void TestEditorImGuiShell(TestContext& ctx)
 		{
 			fail("E_EDITORSHELL_UDF_CLEANUP", "关停后没有 UDF 残留检查读数（shell_udf_cleanup=[" + cleanup + "]）");
 		}
-		if (readText("asset_closed") != "1")
+		// 4.2 换血：asset_closed=1（WebView2 控制器 Close）→ cef_closed=1 + cef_browser_closed 读数。
+		if (readText("cef_closed") != "1")
 		{
-			fail("E_EDITORSHELL_CONTROLLER", "关停后 WebView2 控制器没有 Close（asset_closed=[" +
-				readText("asset_closed") + "]）");
+			fail("E_EDITORSHELL_CONTROLLER", "关停后 CefPanelHost 没有写 cef_closed=1（cef_closed=[" +
+				readText("cef_closed") + "]）");
 		}
-		CA_LOG("TestEditorImGuiShell 关停通过：shell_shutdown=1、asset_closed=1、UDF 收尾={}（partial:N 为 Edge "
-		       "子进程锁文件的既有平台行为，如实记录不判失败）", cleanup);
+		if (readText("cef_browser_closed") == "-" || readText("cef_browser_closed").empty())
+		{
+			fail("E_EDITORSHELL_CEF_BROWSER_CLOSED", "关停后没有 cef_browser_closed 读数（值=[" +
+				readText("cef_browser_closed") + "]）");
+		}
+		CA_LOG("TestEditorImGuiShell 关停通过：shell_shutdown=1、cef_closed=1、cef_browser_closed={}、UDF 收尾={}"
+		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、四窗 + dock 主机存在、强制仅后端"
-	       "（state=running/shell=off、无 WebView2 壳窗）、SceneView 绿底红三角（含 1000x640 重建）、资产树 30 条、"
-	       "捕获 30 帧默认间隔 + 可配 + 输入补捕 ≤1 帧、连续交互 6 秒不未响应、读数键齐全、关停挂 Shutdown");
+	       "（state=running/shell=off）、SceneView 绿底红三角（含 1000x640 重建）、CEF 资产面板 30 条 + "
+	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
+}
+
+// ---- TestCefWebPanel（cef-realtime-web-panel 4.1）----
+//
+// 覆盖：实时性（D1a 页 16 位帧计数器条纹连续 120 个回调帧前进；视图尺寸跟随面板内容区，判据读实际视图尺寸）、内容
+// （assets.html 用 C# 迷你 CDP 客户端读 DOM 真值：条目数 30、顶层目录）、输入（headless 经环境变量
+// 注入主视口相对坐标，C# 调 CEF 原生 SendMouse*，输入帧号差 ≤2）、性能（回调内 p95 ≤16.667ms）、
+// 两后端（用例本身按 --backend 跑）、红态（`CASCADED_CEF_GATE` 三门控各自判红，见下面 gate 分支）。
+//
+// 为什么通过 C# 壳跑：oracle 是 C# 迷你 CDP 客户端（design D4 / 验收面 B），C++ 侧直接读面板纹理
+// 做像素判据（Readback 只对 C++ 可用），两边共用一个进程内的 ICefPanel 实例。
+namespace
+{
+	struct CefPanelEnvGuard
+	{
+		~CefPanelEnvGuard()
+		{
+			for (char const* name : { "CASCADED_EDITOR", "CASCADED_EDITOR_PORT", "CASCADED_EDITOR_READINGS_FILE",
+				"CASCADED_EDITOR_STOP", "CASCADED_EDITOR_SELFTEST", "CASCADED_EDITOR_SOURCE_DISPLAY",
+				"CASCADED_EDITOR_PROJECT_ROOT", "CASCADED_EDITOR_UI", "CASCADED_EDITOR_SHELL",
+				"CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_CJK_FONT", "CASCADED_CEF_GATE",
+				"CASCADED_CEF_PANEL_URL", "CASCADED_CEF_CDP_PORT", "CASCADED_CEF_PANEL_MOUSE",
+				"CASCADED_CEF_PANEL_MOUSE_BUTTON", "CASCADED_CEF_PANEL_MOUSE_WHEEL",
+				"CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL" })
+			{
+				::SetEnvironmentVariableA(name, nullptr);
+			}
+		}
+	};
+
+	// D1a 测试页的 16 位帧计数器条纹（版式常量与 Test/CefOsrSpike/probe_common.h 逐字一致）：
+	// x=448 起每比特 24px、16 位，y=24..56；像素亮度 >128 = 1。
+	//
+	// 3.3：CEF 视图尺寸跟随面板内容区，不再固定 1280×720。D1a 页的 canvas 位图仍是 1280×720，
+	// 但页面 CSS `#stage{width:100%;height:100%}` 把它**缩放到 CEF 视口**，所以纹理里的条纹位置
+	// = 画布坐标 × 纹理宽高 / 画布宽高（不能拿画布坐标直接当纹理坐标）。
+	constexpr double kD1aCanvasWidth = 1280.0;
+	constexpr double kD1aCanvasHeight = 720.0;
+
+	int DecodeCefBarcode(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height)
+	{
+		if (pixels.size() < static_cast<std::size_t>(width) * height * 4ull)
+		{
+			return -1;
+		}
+		int value = 0;
+		for (int bit = 0; bit < 16; ++bit)
+		{
+			int const x = static_cast<int>(
+				std::lround((448.0 + bit * 24.0 + 12.0) * static_cast<double>(width) / kD1aCanvasWidth));
+			int const y = static_cast<int>(
+				std::lround((24.0 + 16.0) * static_cast<double>(height) / kD1aCanvasHeight));
+			if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= width || static_cast<uint32_t>(y) >= height)
+			{
+				// 条纹采样点不在纹理里 = 条纹区不可见（画布没有铺满视口时会发生）——判红，不越界读。
+				return -1;
+			}
+			std::size_t const offset = (static_cast<std::size_t>(y) * width + static_cast<uint32_t>(x)) * 4ull;
+			int const luminance = (static_cast<int>(pixels[offset]) + pixels[offset + 1] + pixels[offset + 2]) / 3;
+			if (luminance > 128)
+			{
+				value = static_cast<int>(value | (1u << bit));
+			}
+		}
+		return value;
+	}
+
+	struct CefPanelRect
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float width = 0.0f;
+		float height = 0.0f;
+		bool valid = false;
+	};
+
+	CefPanelRect ParseCefRect(std::string const& text)
+	{
+		CefPanelRect rect;
+		rect.valid = std::sscanf(text.c_str(), "%f,%f,%f,%f", &rect.x, &rect.y, &rect.width, &rect.height) == 4;
+		return rect;
+	}
+}
+
+void TestCefWebPanel(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		CA_LOG("[TestCefWebPanel 失败] {}: {}", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	CefPanelEnvGuard envGuard;
+
+	cs_script::IScriptHost* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (host == nullptr || !host->IsAvailable())
+	{
+		fail("E_CEFWEBPANEL_HOST", "IScriptHost 取不到或托管侧不可用");
+	}
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_CEFWEBPANEL_CONTEXT", "IMGUIContext 取不到");
+	}
+
+	std::filesystem::create_directories("test_output");
+	char const* const readingsPath = "test_output/TestCefWebPanel_editor.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readingsPath, ignored);
+	}
+	// 端口 18492（避开 18390-18399、18490-18499 的既有占用）。
+	int const port = 18492;
+	std::filesystem::path const rootPath = std::filesystem::path(ctx.resourcePath).parent_path();
+	std::wstring const testPage = (rootPath / "Test" / "CefOsrSpike" / "resources" / "test-page.html").wstring();
+	std::string testPageUrl = "file:///";
+	for (wchar_t character : testPage)
+	{
+		testPageUrl.push_back(character == L'\\' ? '/' : static_cast<char>(character));
+	}
+	std::string const assetsUrl = "http://localhost:" + std::to_string(port) + "/assets.html";
+	std::string const gate = EnvTextA("CASCADED_CEF_GATE");
+
+	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(port).c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", readingsPath);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", rootPath.string().c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_UI", "imgui");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+	::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+	::SetEnvironmentVariableA("CASCADED_CEF_CDP_PORT", "18395");
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", gate.empty() ? testPageUrl.c_str() : assetsUrl.c_str());
+	::SetEnvironmentVariableA("CASCADED_CEF_GATE", gate.empty() ? nullptr : gate.c_str());
+
+	EditorImGuiFrameHost frameHost;
+	frameHost.ctx = &ctx;
+	frameHost.host = host;
+	frameHost.readings = readingsPath;
+	frameHost.syntheticMouse = true;
+	frameHost.allowCallback = true;
+	std::string initError;
+	if (!frameHost.Initialize(&initError))
+	{
+		fail("E_CEFWEBPANEL_INIT", initError);
+	}
+	// 3.3：D1a 页的条纹区在画布坐标 x=448..832、y=24..56；画布由页面 CSS 缩放到 CEF 视口，视图又
+	// 跟随面板内容区，所以把测试窗放大到内容区足够大（每比特在纹理里约 8 个物理像素），解码有裕量。
+	// 1800×700 只是测试夹具的窗口尺寸（内容区由 dock 比例与实测读数决定，不是产品规格）。
+	frameHost.window->SetWindowSize(1800, 700);
+	{
+		int appliedWidth = 0;
+		int appliedHeight = 0;
+		frameHost.window->GetWindowSize(appliedWidth, appliedHeight);
+		CA_LOG("TestCefWebPanel 3.3：测试窗 {}x{}（面板内容区随 dock 布局实测，内容区尺寸由读数判据核）",
+		       appliedWidth, appliedHeight);
+	}
+	host->Tick(0.016);
+
+	auto readText = [&readingsPath](char const* key) { return ReadProbeValueTail(readingsPath, key); };
+	auto readError = [&readingsPath]() {
+		std::string const text = ReadProbeValueTail(readingsPath, "cef_error");
+		return text.empty() ? std::string("-") : text;
+	};
+	auto readInt = [&readingsPath](char const* key) -> long long {
+		return std::strtoll(ReadProbeValueTail(readingsPath, key).c_str(), nullptr, 10);
+	};
+	auto runFrames = [&frameHost](int count) {
+		for (int index = 0; index < count; ++index)
+		{
+			frameHost.RunFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto waitFor = [&](std::function<bool()> const& predicate, int timeoutMs) -> bool {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (predicate())
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrames(1);
+		}
+	};
+	// 3.3 视图跟随判据（能失败）：CDP oracle 的 window.innerWidth/innerHeight 与 cef_view_rect 宽高
+	// 逐值相等（容差 ≤1 物理像素）；当前视图与纹理也必须是内容区尺寸（纹理即内容区宽高比、显示 1:1）。
+	auto parseCefSize = [](std::string const& text, int* width, int* height) {
+		return std::sscanf(text.c_str(), "%dx%d", width, height) == 2;
+	};
+	auto cefViewMatchesContent = [&]() {
+		CefPanelRect const rect = ParseCefRect(readText("cef_view_rect"));
+		int pageWidth = 0;
+		int pageHeight = 0;
+		int viewWidth = 0;
+		int viewHeight = 0;
+		int textureWidth = 0;
+		int textureHeight = 0;
+		if (!rect.valid || !parseCefSize(readText("cef_page_size"), &pageWidth, &pageHeight) ||
+		    !parseCefSize(readText("cef_view_size"), &viewWidth, &viewHeight) ||
+		    !parseCefSize(readText("cef_texture"), &textureWidth, &textureHeight) || pageWidth <= 0 ||
+		    pageHeight <= 0 || viewWidth <= 0 || viewHeight <= 0)
+		{
+			return false;
+		}
+		int const rectWidth = static_cast<int>(std::lround(rect.width));
+		int const rectHeight = static_cast<int>(std::lround(rect.height));
+		return std::abs(pageWidth - rectWidth) <= 1 && std::abs(pageHeight - rectHeight) <= 1 &&
+		       std::abs(viewWidth - rectWidth) <= 1 && std::abs(viewHeight - rectHeight) <= 1 &&
+		       std::abs(textureWidth - viewWidth) <= 1 && std::abs(textureHeight - viewHeight) <= 1;
+	};
+	auto waitForCefViewMatch = [&](int timeoutMs) {
+		auto const startedAt = std::chrono::steady_clock::now();
+		int consecutive = 0;
+		while (true)
+		{
+			consecutive = cefViewMatchesContent() ? consecutive + 1 : 0;
+			if (consecutive >= 3)
+			{
+				return true;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				return false;
+			}
+			runFrames(1);
+		}
+	};
+	auto requireCefViewMatch = [&](char const* stage) {
+		if (!waitForCefViewMatch(40000))
+		{
+			fail("E_CEFWEBPANEL_VIEW_MATCH",
+				std::string(stage) + "：CEF 视图没有跟随面板内容区（cef_view_rect=" + readText("cef_view_rect") +
+					"、cef_view_size=" + readText("cef_view_size") + "、cef_page_size=" + readText("cef_page_size") +
+					"、cef_texture=" + readText("cef_texture") + "、resizes=" + readText("cef_view_resizes") +
+					"、follow_off=" + readText("cef_view_follow_off") + "、oracle_error=" +
+					readText("cef_oracle_error") + "）—— 判据要求页面视口/视图/内容区逐值相等（±1 物理像素）");
+		}
+		CA_LOG("TestCefWebPanel 3.3（{}）视图跟随：内容区 {}、CEF 视图 {}、页面 innerWidth×innerHeight {}、"
+		       "纹理 {}、Resize 次数 {}（逐值相等，容差 ≤1 物理像素）",
+		       stage, readText("cef_view_rect"), readText("cef_view_size"), readText("cef_page_size"),
+		       readText("cef_texture"), readText("cef_view_resizes"));
+	};
+
+	// 等 C# 壳起帧宿主（与 TestEditorImGuiShell 同一条链）。
+	if (!waitFor([&]() { return frameHost.callbackSet; }, 40000))
+	{
+		fail("E_CEFWEBPANEL_NO_UI", "40 秒内没有读到 shell_ui_handle（shell_error=" + readText("shell_error") +
+			"、cef_error=" + readText("cef_error") + "）");
+	}
+
+	cef_webview::ICefPanel* panel =
+		ctx.pModuleManager->GetInstance<cef_webview::ICefPanel>(CANAME("CefPanel"));
+	if (panel == nullptr)
+	{
+		fail("E_CEFWEBPANEL_PANEL", "取不到 ICefPanel 实例 \"CefPanel\"（CefWebView 模块没登记？）");
+	}
+	// ---- 红态门控（三条各自判红；由调用方用环境变量逐一构造）----
+	// 放在「等面板启动」之前：snapshot-fallback 不建面板、也不写错误码，只写 cef_fallback=1；
+	// 先等 40 秒正常启动会把门控的 20 秒预算白吃掉（实测会误报"无信号"）。
+	// 3.3 的 `no-view-follow` 是第四条（视图不跟随内容区）：面板正常建、正常出帧，只是不做 Resize，
+	// 所以它不进这段"提前判红"，而是走正常路径由尺寸判据判红（E_CEFWEBPANEL_VIEW_MATCH）。
+	if (gate == "no-view-follow")
+	{
+		CA_LOG("TestCefWebPanel 门控 no-view-follow：视图不跟随面板内容区（红态构造）—— 尺寸判据必须判红");
+	}
+	else if (!gate.empty())
+	{
+		// 门控的"有信号"= 有帧 / 有命名错误码 / 明确退回快照（snapshot-fallback 既不泵 CEF 也不报错，
+		// 只有 cef_fallback=1 这一个信号；不认它就会误报"无信号"）。
+		if (!waitFor([&]() {
+			    return readInt("cef_frame_count") > 0 || readError() != "-" || readInt("cef_fallback") == 1;
+		    }, 20000))
+		{
+			fail("E_CEFWEBPANEL_GATE_NO_SIGNAL",
+				"门控 " + gate + " 下 20 秒内既没有帧、没有错误码、也没有 fallback 读数（frames=" +
+					std::to_string(readInt("cef_frame_count")) + "、fallback=" +
+					std::to_string(readInt("cef_fallback")) + "、cef_started=" +
+					std::to_string(readInt("cef_started")) + "、cef_error=" + readError() + "）");
+		}
+		long long const frames = readInt("cef_frame_count");
+		long long const fallback = readInt("cef_fallback");
+		std::string const error = readError();
+		if (gate == "no-cef-init")
+		{
+			if (frames == 0 && error.find("E_CEF_GATE_NO_INIT") != std::string::npos)
+			{
+				fail("E_CEF_GATE_NO_INIT_RED",
+					"红态构造通过（面板显式错误态：" + error + "，帧数 " + std::to_string(frames) +
+						"）—— 用例必须判红");
+			}
+			fail("E_CEF_GATE_NO_INIT_NOT_RED", "门控 no-cef-init 没有让面板进错误态（frames=" +
+				std::to_string(frames) + "、cef_error=" + error + "）");
+		}
+		if (gate == "snapshot-fallback")
+		{
+			if (fallback == 1 && frames == 0)
+			{
+				fail("E_CEF_GATE_SNAPSHOT_RED",
+					"红态构造通过（退回快照纹理：cef_fallback=1、帧数 0）—— 实时性断言必须判红");
+			}
+			fail("E_CEF_GATE_SNAPSHOT_NOT_RED", "门控 snapshot-fallback 没有退回快照（fallback=" +
+				std::to_string(fallback) + "、frames=" + std::to_string(frames) + "）");
+		}
+		if (gate == "no-vulkan-ext")
+		{
+			if (frames == 0 && (error.find("E_CEF_NO_EXTERNAL_MEMORY") != std::string::npos ||
+				readInt("cef_external_memory") == 0))
+			{
+				fail("E_CEF_GATE_NO_VULKAN_EXT_RED",
+					"红态构造通过（缺扩展：cef_external_memory=0、cef_error=" + error + "、frames=0）—— "
+					"用例必须判红");
+			}
+			fail("E_CEF_GATE_NO_VULKAN_EXT_NOT_RED", "门控 no-vulkan-ext 没有让面板进错误态（frames=" +
+				std::to_string(frames) + "、cef_error=" + error + "、external_memory=" +
+				std::to_string(readInt("cef_external_memory")) + "）");
+		}
+		fail("E_CEFWEBPANEL_GATE_UNKNOWN", "未知门控 CASCADED_CEF_GATE=" + gate +
+			"（只认 no-cef-init / no-vulkan-ext / snapshot-fallback）");
+	}
+
+	// 面板创建是懒的（C# Start 里做）：等"有帧"或"有命名错误码"（绿态路径）。
+	waitFor([&]() { return readInt("cef_started") == 1 || readError() != "-"; }, 40000);
+
+	// ---- 1.1：宿主 exe 的 Optimus / PowerXpress 导出（驱动只读主模块导出表，design D1）----
+	{
+		HMODULE const self = ::GetModuleHandleW(nullptr);
+		FARPROC const nv = ::GetProcAddress(self, "NvOptimusEnablement");
+		FARPROC const amd = ::GetProcAddress(self, "AmdPowerXpressRequestHighPerformance");
+		if (nv == nullptr || amd == nullptr)
+		{
+			fail("E_CEFWEBPANEL_OPTIMUS",
+				"宿主 exe 缺少 NvOptimusEnablement / AmdPowerXpressRequestHighPerformance 数据导出"
+				"（gpu_exports.def 没参与链接？）");
+		}
+		unsigned long const nvValue = *reinterpret_cast<unsigned long const*>(nv);
+		unsigned long const amdValue = *reinterpret_cast<unsigned long const*>(amd);
+		if (nvValue != 1 || amdValue != 1)
+		{
+			fail("E_CEFWEBPANEL_OPTIMUS_VALUE", "Optimus/PowerXpress 导出值不是 1（Nv=" +
+				std::to_string(nvValue) + "、Amd=" + std::to_string(amdValue) + "）");
+		}
+		CA_LOG("TestCefWebPanel 1.1：宿主导出 NvOptimusEnablement=1、AmdPowerXpressRequestHighPerformance=1");
+	}
+
+	if (readError() != "-" || readInt("cef_started") != 1)
+	{
+		fail("E_CEFWEBPANEL_CREATE", "面板没有启动：cef_started=" + readText("cef_started") +
+			"、cef_error=" + readError());
+	}
+
+	// ---- 1.1：版本 / 帧率锚 / 两侧适配器 id 相等 / 加速通路（CPU OnPaint 为 0）----
+	if (panel->CefVersion() != "158.0.6")
+	{
+		fail("E_CEFWEBPANEL_VERSION", "CEF 版本读数为 \"" + std::string(panel->CefVersion().c_str()) +
+			"\"，期望 158.0.6");
+	}
+	if (panel->WindowlessFrameRate() != 60)
+	{
+		fail("E_CEFWEBPANEL_FRAMERATE", "windowless_frame_rate=" + std::to_string(panel->WindowlessFrameRate()) +
+			"，期望 60（CEF 默认 30，必须显式设）");
+	}
+	if (!panel->HasExternalMemorySupport())
+	{
+		fail("E_CEFWEBPANEL_EXTERNAL_MEMORY", "后端报告不支持外部内存导入（" + std::string(ctx.backendName.c_str()) + "）");
+	}
+	if (!waitFor([&]() { return panel->FrameCount() > 0; }, 30000))
+	{
+		fail("E_CEFWEBPANEL_NO_FRAME", "30 秒内没有收到任何加速帧（cef_error=" + readText("cef_error") + "）");
+	}
+	// 3.3：视图尺寸跟随面板内容区。判据读实际尺寸（不写死 1280×720）：内容区矩形、CEF 视图、
+	// 纹理、CDP oracle 读的 window.innerWidth/innerHeight 四者逐值相等（容差 ≤1 物理像素）。
+	// 红态门控 no-view-follow 下这里必须判红（视图停在首帧前的主窗尺寸）。
+	requireCefViewMatch(gate.empty() ? "D1a 页" : "门控页");
+	if (panel->TextureWidth() <= 0 || panel->TextureHeight() <= 0)
+	{
+		fail("E_CEFWEBPANEL_VIEW_SIZE", "纹理尺寸非法 " + std::to_string(panel->TextureWidth()) + "x" +
+			std::to_string(panel->TextureHeight()) + "（CEF 视图 " + std::to_string(panel->ViewWidth()) + "x" +
+			std::to_string(panel->ViewHeight()) + "）");
+	}
+	CA_LOG("TestCefWebPanel 1.1：CEF 版本 {}、windowless_frame_rate={}、纹理 {}x{}（视图 {}x{}）、"
+	       "后端适配器 vendor=0x{:04X} device=0x{:04X}、CEF 纹理适配器 vendor=0x{:04X} device=0x{:04X}",
+	       panel->CefVersion().c_str(), panel->WindowlessFrameRate(), panel->TextureWidth(), panel->TextureHeight(),
+	       panel->ViewWidth(), panel->ViewHeight(), panel->AdapterVendorId(), panel->AdapterDeviceId(),
+	       panel->TextureAdapterVendorId(), panel->TextureAdapterDeviceId());
+	if (panel->AdapterVendorId() == 0 || panel->AdapterDeviceId() == 0 ||
+	    panel->AdapterVendorId() != panel->TextureAdapterVendorId() ||
+	    panel->AdapterDeviceId() != panel->TextureAdapterDeviceId())
+	{
+		fail("E_CEFWEBPANEL_ADAPTER_MISMATCH", "两侧适配器 id 不相等（后端 vendor=0x" +
+			std::to_string(panel->AdapterVendorId()) + " device=0x" + std::to_string(panel->AdapterDeviceId()) +
+			"；CEF 纹理 vendor=0x" + std::to_string(panel->TextureAdapterVendorId()) + " device=0x" +
+			std::to_string(panel->TextureAdapterDeviceId()) + "）—— spec 场景要求相等");
+	}
+
+	// ---- 2.1/4.1 实时性：D1a 页条纹连续 120 个回调帧前进（像素读回，不靠 oracle）----
+	{
+		long long lastFrameCount = panel->FrameCount();
+		int accepted = 0;
+		int firstBarcode = -1;
+		int lastBarcode = -1;
+		int monotonicBreaks = 0;
+		int duplicates = 0;
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+		while (accepted < 120)
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+			{
+				fail("E_CEFWEBPANEL_REALTIME_TIMEOUT", "120 秒内只收齐 " + std::to_string(accepted) +
+					" / 120 个可读回的帧");
+			}
+			runFrames(1);
+			long long const current = panel->FrameCount();
+			if (current <= lastFrameCount)
+			{
+				continue;
+			}
+			lastFrameCount = current;
+			castl::shared_ptr<graphics_backend::GPUTexture> texture = panel->LatestTexture();
+			if (texture == nullptr)
+			{
+				fail("E_CEFWEBPANEL_TEXTURE", "帧计数 " + std::to_string(current) + " 但 LatestTexture 为空");
+			}
+			bool ok = false;
+			// 3.3：读回**实际纹理尺寸**（视图跟随内容区，不再是 1280×720）；条纹采样点按画布比例换算。
+			int const textureWidth = panel->TextureWidth();
+			int const textureHeight = panel->TextureHeight();
+			if (textureWidth <= 0 || textureHeight <= 0)
+			{
+				fail("E_CEFWEBPANEL_TEXTURE", "纹理尺寸非法 " + std::to_string(textureWidth) + "x" +
+					std::to_string(textureHeight) + "（CEF 视图 " + std::to_string(panel->ViewWidth()) + "x" +
+					std::to_string(panel->ViewHeight()) + "）");
+			}
+			std::vector<uint8_t> const pixels =
+				ReadbackRGBA(ctx, ImageHandle(texture), static_cast<uint32_t>(textureWidth),
+				             static_cast<uint32_t>(textureHeight), &ok);
+			if (!ok)
+			{
+				fail("E_CEFWEBPANEL_READBACK", "第 " + std::to_string(accepted) + " 个采样帧纹理读回失败（" +
+					std::to_string(textureWidth) + "x" + std::to_string(textureHeight) + "）");
+			}
+			int const barcode = DecodeCefBarcode(pixels, static_cast<uint32_t>(textureWidth),
+			                                     static_cast<uint32_t>(textureHeight));
+			if (barcode < 0)
+			{
+				// 条纹采样点必须全部落在纹理内（画布铺满视口）；落在外面说明条纹区不可见，判红。
+				fail("E_CEFWEBPANEL_BARCODE", "帧计数器条纹解码失败（纹理 " + std::to_string(textureWidth) + "x" +
+					std::to_string(textureHeight) + "，条纹采样点越界或像素数不足）");
+			}
+			if (firstBarcode < 0)
+			{
+				firstBarcode = barcode;
+			}
+			else
+			{
+				if (barcode < lastBarcode)
+				{
+					++monotonicBreaks;
+				}
+				if (barcode == lastBarcode)
+				{
+					++duplicates;
+				}
+			}
+			lastBarcode = barcode;
+			++accepted;
+		}
+		CA_LOG("TestCefWebPanel 4.1 实时性：纹理 {}x{}（视图 {}x{}）120 个回调帧读回，帧计数器 {} → {}"
+		       "（前进 {}，重复 {} 次、倒退 {} 次）",
+		       panel->TextureWidth(), panel->TextureHeight(), panel->ViewWidth(), panel->ViewHeight(), firstBarcode,
+		       lastBarcode, lastBarcode - firstBarcode, duplicates, monotonicBreaks);
+		if (monotonicBreaks != 0)
+		{
+			fail("E_CEFWEBPANEL_REALTIME_MONOTONIC", "帧计数器条纹出现倒退 " + std::to_string(monotonicBreaks) +
+				" 次（同一张静态图/旧帧缓存会这样）");
+		}
+		if (lastBarcode - firstBarcode < 100)
+		{
+			fail("E_CEFWEBPANEL_REALTIME_ADVANCE", "120 帧里帧计数器只前进 " + std::to_string(lastBarcode - firstBarcode) +
+				"（< 100）—— 不是实时帧");
+		}
+	}
+
+	// ---- 4.4 生命周期测量入口（spike 修订 19/20：预热基线 + CefShutdown 后取点）----
+	// 模块导出：CefWebViewLifecycleSnapshot（句柄数 + CEF 直接子进程数）/ CefWebViewShutdownCef。
+	using LifecycleSnapshotFn = int (*)(unsigned long*, int*);
+	using ShutdownCefFn = int (*)();
+	HMODULE const cefModuleHandle = ::GetModuleHandleW(L"CefWebView.dll");
+	auto const lifecycleSnapshot = cefModuleHandle == nullptr
+		? nullptr
+		: reinterpret_cast<LifecycleSnapshotFn>(::GetProcAddress(cefModuleHandle, "CefWebViewLifecycleSnapshot"));
+	auto const shutdownCef = cefModuleHandle == nullptr
+		? nullptr
+		: reinterpret_cast<ShutdownCefFn>(::GetProcAddress(cefModuleHandle, "CefWebViewShutdownCef"));
+	if (lifecycleSnapshot == nullptr || shutdownCef == nullptr)
+	{
+		fail("E_CEFWEBPANEL_LIFECYCLE_EXPORT", "CefWebView.dll 缺少生命周期测量导出（CefWebViewLifecycleSnapshot / "
+			"CefWebViewShutdownCef）—— 4.4 的 CefShutdown 后取点不可执行");
+	}
+	unsigned long baselineHandles = 0;
+	int baselineChildren = -1;
+	if (lifecycleSnapshot(&baselineHandles, &baselineChildren) == 0)
+	{
+		fail("E_CEFWEBPANEL_LIFECYCLE_BASELINE", "预热基线取点失败（GetProcessHandleCount 返回假）");
+	}
+	CA_LOG("TestCefWebPanel 4.4 预热基线：handles={}、CEF 子进程={}（120 帧实时性通过后取点）", baselineHandles,
+	       baselineChildren);
+
+	// ---- 3.2/4.1 内容：切到 assets.html，用 C# 迷你 CDP oracle 读 DOM 真值 ----
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", assetsUrl.c_str());
+	if (!waitFor([&]() { return readText("cef_tree_files") == "30"; }, 40000))
+	{
+		fail("E_CEFWEBPANEL_CONTENT", "40 秒内 oracle 没读到 30 条资产（cef_tree_files=" +
+			readText("cef_tree_files") + "、cef_oracle_error=" + readText("cef_oracle_error") + "）");
+	}
+	{
+		std::string const top = readText("cef_tree_top");
+		for (char const* name : { "Game", "Images", "Models", "Shaders" })
+		{
+			if (top.find(name) == std::string::npos)
+			{
+				fail("E_CEFWEBPANEL_CONTENT_TOP", "顶层目录读数缺 " + std::string(name) + "（cef_tree_top=" + top + "）");
+			}
+		}
+		if (readText("cef_tree_present") != "1")
+		{
+			fail("E_CEFWEBPANEL_CONTENT_TREE", "资产树没有显示（cef_tree_present=" + readText("cef_tree_present") + "）");
+		}
+		CA_LOG("TestCefWebPanel 4.1 内容：oracle 条目数={}、顶层目录=[{}]、open=[{}]（CDP 客户端）",
+		       readText("cef_tree_files"), top, readText("cef_tree_open"));
+	}
+	// 3.3：真实 assets.html 上再核一次视图跟随（判据同上：页面视口/视图/内容区逐值相等 ±1）。
+	requireCefViewMatch("assets.html");
+
+	// ---- 3.2/4.1 输入：headless 直调 CEF 原生 SendMouse*（主视口相对坐标 → 视图坐标）----
+	{
+		std::string const dirRects = readText("cef_tree_dir_rects");
+		std::size_t const shadersAt = dirRects.find("Shaders=");
+		if (shadersAt == std::string::npos)
+		{
+			fail("E_CEFWEBPANEL_INPUT_RECT", "oracle 没给出 Shaders 目录矩形（cef_tree_dir_rects=" + dirRects + "）");
+		}
+		std::string const shadersRectText = dirRects.substr(shadersAt + 8, dirRects.find('|', shadersAt + 8) == std::string::npos
+			? std::string::npos
+			: dirRects.find('|', shadersAt + 8) - (shadersAt + 8));
+		CefPanelRect const shadersRect = ParseCefRect(shadersRectText);
+		CefPanelRect const viewRect = ParseCefRect(readText("cef_view_rect"));
+		if (!shadersRect.valid || !viewRect.valid || viewRect.width <= 0.0f || viewRect.height <= 0.0f)
+		{
+			fail("E_CEFWEBPANEL_INPUT_COORDS", "坐标前提不成立（Shaders rect=" + shadersRectText +
+				"、view rect=" + readText("cef_view_rect") + "）");
+		}
+		// 坐标换算（3.3）：页面坐标 → 主视口相对 = 内容区原点 + 页面坐标 × 内容区宽高 / 页面视口宽高。
+		// 页面视口 = CDP oracle 读的 window.innerWidth/innerHeight（= 当前 CEF 视图尺寸），不写死 1280×720。
+		int pageWidth = 0;
+		int pageHeight = 0;
+		if (!parseCefSize(readText("cef_page_size"), &pageWidth, &pageHeight) || pageWidth <= 0 || pageHeight <= 0)
+		{
+			fail("E_CEFWEBPANEL_PAGE_SIZE", "oracle 没有给出页面视口尺寸（cef_page_size=" +
+				readText("cef_page_size") + "、oracle_error=" + readText("cef_oracle_error") + "）");
+		}
+		float const pageToViewX = viewRect.width / static_cast<float>(pageWidth);
+		float const pageToViewY = viewRect.height / static_cast<float>(pageHeight);
+		float const clickX = viewRect.x + (shadersRect.x + shadersRect.width * 0.5f) * pageToViewX;
+		float const clickY = viewRect.y + (shadersRect.y + shadersRect.height * 0.5f) * pageToViewY;
+		std::string const openBefore = readText("cef_tree_open");
+		CA_LOG("TestCefWebPanel 4.1 输入：Shaders 页面坐标 ({:.1f},{:.1f} {:.1f}x{:.1f})、页面视口 {}x{}、"
+		       "面板内容区 {}、点击主视口坐标 ({:.1f},{:.1f})；open 前=[{}]",
+		       shadersRect.x, shadersRect.y, shadersRect.width, shadersRect.height, pageWidth, pageHeight,
+		       readText("cef_view_rect"), clickX, clickY, openBefore);
+
+		std::string const mouse = std::to_string(static_cast<int>(std::lround(clickX))) + "," +
+		                          std::to_string(static_cast<int>(std::lround(clickY)));
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", mouse.c_str());
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", "1");
+		runFrames(2);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", "0");
+		runFrames(2);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
+
+		if (!waitFor([&]() { return readInt("cef_input_reflect_frame") > 0; }, 20000))
+		{
+			fail("E_CEFWEBPANEL_INPUT_NO_REFLECT", "点击后 20 秒内 oracle 没看到 details.open 变化（输入帧=" +
+				readText("cef_input_inject_frame") + "、forward_inject=" + readText("cef_forward_inject") +
+				"、open=" + readText("cef_tree_open") + "、timeout=" + readText("cef_input_timeout") + "）");
+		}
+		long long const inject = readInt("cef_input_inject_frame");
+		long long const reflect = readInt("cef_input_reflect_frame");
+		long long const delta = readInt("cef_input_frame_delta");
+		std::string const openAfter = readText("cef_tree_open");
+		if (delta < 0 || delta > 2)
+		{
+			fail("E_CEFWEBPANEL_INPUT_DELTA", "输入帧号差 " + std::to_string(delta) + "（注入 " +
+				std::to_string(inject) + " → 反映 " + std::to_string(reflect) + "），容差 ≤2 个回调帧");
+		}
+		if (openAfter.find("Shaders=0") == std::string::npos && openBefore.find("Shaders=1") == std::string::npos)
+		{
+			fail("E_CEFWEBPANEL_INPUT_OPEN", "点击后 details.open 读数没有出现 Shaders=0（前=[" + openBefore +
+				"]、后=[" + openAfter + "]）");
+		}
+		CA_LOG("TestCefWebPanel 4.1 输入：CEF 原生点击生效（open 前=[{}] 后=[{}]；输入帧 {} → 反映帧 {}，差 {}）",
+		       openBefore, openAfter, inject, reflect, delta);
+
+		// 滚轮：真实滚轮回调 → CEF 原生 SendMouseWheelEvent（读数 cef_forward_wheel 增长）。
+		long long const wheelBefore = readInt("cef_forward_wheel");
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", mouse.c_str());
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", "120");
+		runFrames(3);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+		long long const wheelAfter = readInt("cef_forward_wheel");
+		if (wheelAfter <= wheelBefore)
+		{
+			fail("E_CEFWEBPANEL_INPUT_WHEEL", "滚轮没有经 CEF 原生接口转发（cef_forward_wheel " +
+				std::to_string(wheelBefore) + " → " + std::to_string(wheelAfter) + "）");
+		}
+		CA_LOG("TestCefWebPanel 4.1 输入：滚轮转发计数 {} → {}", wheelBefore, wheelAfter);
+	}
+
+	// ---- 4.1 性能：回调内「打开+拷贝+等完成」p95 ≤ 16.667ms ----
+	{
+		uint64_t const p95 = static_cast<uint64_t>(panel->CallbackP95Microseconds());
+		CA_LOG("TestCefWebPanel 4.1 性能：回调内 p95={} us（界限 16667 us；回调数 {}、失败帧 {}、CPU OnPaint {}）",
+		       p95, panel->CallbackCount(), panel->CallbackCount() - panel->FrameCount(), panel->CpuPaintCount());
+		if (p95 == 0 || p95 > 16667ull)
+		{
+			fail("E_CEFWEBPANEL_PERF", "回调内 p95=" + std::to_string(p95) + " us，超过 16667 us 预算");
+		}
+		if (panel->CallbackCount() - panel->FrameCount() != 0)
+		{
+			fail("E_CEFWEBPANEL_FRAME_FAILURES", "有 " + std::to_string(panel->CallbackCount() - panel->FrameCount()) +
+				" 个回调帧拷贝失败（cef_error=" + readText("cef_error") + "）");
+		}
+		if (panel->CpuPaintCount() != 0)
+		{
+			fail("E_CEFWEBPANEL_CPU_PATH", "出现 " + std::to_string(panel->CpuPaintCount()) +
+				" 次 CPU OnPaint（加速共享纹理通路异常）");
+		}
+	}
+
+	// ---- 3.3 尺寸跟随（第二次驱动）：窗口宽度改到 1000（内容区约 176x349），
+	//      视图/纹理/页面视口必须再次逐值收敛。放在资产面板输入之后：窄面板里 assets.html 的目录行
+	//      会大量换行（Shaders 落到 1200px 之外），而本段只核尺寸、不再点击。 ----
+	{
+		frameHost.window->SetWindowSize(1000, 640);
+		int appliedWidth = 0;
+		int appliedHeight = 0;
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			frameHost.window->GetWindowSize(appliedWidth, appliedHeight);
+			if (appliedWidth >= 900 && appliedHeight >= 600)
+			{
+				break;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 20000.0)
+			{
+				fail("E_CEFWEBPANEL_RESIZE", "SetWindowSize(1000,640) 后 20 秒内窗口尺寸没跟上（实际 " +
+					std::to_string(appliedWidth) + "x" + std::to_string(appliedHeight) + "）");
+			}
+			runFrames(1);
+		}
+		frameHost.width = appliedWidth;
+		frameHost.height = appliedHeight;
+		runFrames(3);
+		requireCefViewMatch("改尺寸 1000x640");
+	}
+
+	// ---- 4.4 生命周期：关停面板 → 显式 CefShutdown → 终态取点（句柄 / 子进程）----
+	{
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		if (!waitFor([&]() { return readText("shell_shutdown") == "1"; }, 20000))
+		{
+			fail("E_CEFWEBPANEL_SHUTDOWN", "20 秒内没有关停读数 shell_shutdown=1（cef_error=" +
+				readText("cef_error") + "）");
+		}
+		if (!waitFor([&]() { return readText("cef_closed") == "1"; }, 20000))
+		{
+			fail("E_CEFWEBPANEL_CEF_CLOSED", "关停后没有 cef_closed=1（cef_browser_closed=" +
+				readText("cef_browser_closed") + "）");
+		}
+		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+		CA_LOG("TestCefWebPanel 4.4：面板关停通过（shell_shutdown=1、cef_closed=1、cef_browser_closed={}）",
+		       readText("cef_browser_closed"));
+
+		// 显式关 CEF（spike 修订 19：终态必须取在 CefShutdown 之后 —— 关浏览器不等于关运行时，
+		// 运行时自带的 GPU/网络/备用进程与 OSR 句柄池要到 CefShutdown 才统一释放）。
+		if (shutdownCef() != 1)
+		{
+			fail("E_CEFWEBPANEL_CEF_SHUTDOWN", "CefWebViewShutdownCef 返回 0（没有活动面板可关）");
+		}
+		unsigned long finalHandles = 0;
+		int finalChildren = -1;
+		auto const childDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (true)
+		{
+			if (lifecycleSnapshot(&finalHandles, &finalChildren) == 0)
+			{
+				fail("E_CEFWEBPANEL_LIFECYCLE_FINAL", "CefShutdown 后取点失败（GetProcessHandleCount 返回假）");
+			}
+			if (finalChildren <= 0 || std::chrono::steady_clock::now() > childDeadline)
+			{
+				break;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		}
+		if (finalChildren != 0)
+		{
+			fail("E_CEFWEBPANEL_CEF_CHILDREN", "CefShutdown 10 秒后仍有 " + std::to_string(finalChildren) +
+				" 个 CEF 子进程残留");
+		}
+		if (finalHandles > baselineHandles)
+		{
+			fail("E_CEFWEBPANEL_HANDLE_LEAK", "CefShutdown 后句柄 " + std::to_string(finalHandles) +
+				" > 预热基线 " + std::to_string(baselineHandles) + "（净增长 " +
+				std::to_string(finalHandles - baselineHandles) + "）");
+		}
+		CA_LOG("TestCefWebPanel 4.4：CefShutdown 后取点通过（handles {} ≤ 预热基线 {}、CEF 子进程 0）",
+		       finalHandles, baselineHandles);
+	}
+
+	CA_LOG("TestCefWebPanel 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、"
+	       "assets.html oracle 30 条 + 顶层目录、CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、"
+	       "两后端、关停挂 CefShutdown 且无句柄净增长/无子进程残留");
+}
+
+// cef-realtime-web-panel 1.1 / design D1（影响面 003）：CEF 子进程分派 MUST 在 `main` 最前、
+// 早于 MiniDump::EnableAutoDump 与 _CrtSetReportHook2 —— 否则每个 CEF 子进程继承崩溃处理器，
+// 把 crash_*.dmp 写进工作目录（check_csharp_host_failures.py 的 new_dumps==0 会被打破）。
+// CefWebView.dll 走 LoadLibrary + GetProcAddress：模块由 CA_ADD_MODULE 加载，exe 不静态链它
+// （bin/cef 未落位时模块仍能加载，只有 CEF 面板不可用）。
+namespace
+{
+	int DispatchCefSubprocessIfAny()
+	{
+		HMODULE cefModule = ::LoadLibraryW(L"CefWebView.dll");
+		if (cefModule == nullptr)
+		{
+			return -1;
+		}
+		using DispatchFn = int (*)();
+		auto dispatch = reinterpret_cast<DispatchFn>(::GetProcAddress(cefModule, "CefWebViewDispatchSubprocess"));
+		if (dispatch == nullptr)
+		{
+			return -1;
+		}
+		return dispatch();
+	}
+
+	// 只有 CEF 子进程（renderer/gpu/utility 等）才需要 `CefExecuteProcess`：它们的命令行带
+	// `--type=<name>`（CEF 子进程启动参数）。**普通用例进程不装载 libcef** —— 实测依据
+	// （2026-12-02）：bin/cef 落位后 `TestCSharpImporter` 的 shLib 字节锚立刻判红（实际
+	// 4ffe2f1f… vs 期望 5de89fb1…，两后端同现象），把 bin/cef 挪走再跑同一条用例立刻回绿
+	// （471ms pass）—— 装载 libcef 改变了进程模块/堆布局，而 shLib 序列化里有未初始化填充字节，
+	// 锚就随布局漂。CEF 面板用例在真正建面板时 delay-load libcef，不受这里跳过的影响。
+	bool IsCefSubprocess(int argc, char* argv[])
+	{
+		for (int index = 1; index < argc; ++index)
+		{
+			if (argv[index] != nullptr && std::strncmp(argv[index], "--type=", 7) == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 int main(int argc, char* argv[])
 {
+	// 第一行：CEF 子进程必须在这里返回（不碰 COM、不继承 MiniDump / CRT 钩子）。
+	if (IsCefSubprocess(argc, argv))
+	{
+		int const cefProcessExitCode = DispatchCefSubprocessIfAny();
+		if (cefProcessExitCode >= 0)
+		{
+			return cefProcessExitCode;
+		}
+	}
+
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
 	std::ios::sync_with_stdio(false);
 
@@ -19896,6 +20722,11 @@ int main(int argc, char* argv[])
 		// 门控帧路径独占 + 编辑器服务一次性状态机），进了清单但不进全量顺序跑，
 		// 只按 `--test TestEditorImGuiShell --headless N` 单跑。
 		std::cout << "  TestEditorImGuiShell\n";
+		// cef-realtime-web-panel 4.1：第 37 项（CEF 实时面板：D1a 条纹 / CDP oracle / CEF 原生输入 /
+		// 性能 / 两后端 / 三门控红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
+		// 门控帧路径独占 + 编辑器服务一次性状态机 + CEF 进程级单例），进了清单但不进全量顺序跑，
+		// 只按 `--test TestCefWebPanel --headless N` 单跑（门控红态另起进程带 CASCADED_CEF_GATE）。
+		std::cout << "  TestCefWebPanel\n";
 		return 0;
 	}
 
@@ -19991,6 +20822,9 @@ int main(int argc, char* argv[])
 	CA_ADD_MODULE(ctx.pModuleManager, CAGeneralReourceSystem);
 	CA_ADD_MODULE(ctx.pModuleManager, IMGUIContext);
 	CA_ADD_MODULE(ctx.pModuleManager, CSharpHost);
+	// cef-realtime-web-panel 1.1：CEF 面板模块。必须在 CSharpHost 之后登记 —— 它的模块 link 阶段
+	// 要把 ICefPanel 默认实例登记给 IScriptHost，而 CSharpHost 先 link 才有 IScriptHost 实例。
+	CA_ADD_MODULE(ctx.pModuleManager, CefWebView);
 
 	ctx.pModuleManager->LinkModules();
 
@@ -20210,6 +21044,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestEditorImGuiShell") == 0)
 			// editor-imgui-shell 1.1/2.1/3.1/4.2：独立进程用例（C++ 帧宿主 + 生产 ImGui 壳四窗），只单跑。
 			runTestWithDiagnostics("TestEditorImGuiShell", TestEditorImGuiShell);
+		else if (strcmp(testName.c_str(), "TestCefWebPanel") == 0)
+			// cef-realtime-web-panel 4.1：独立进程用例（CEF 实时面板 + C# 壳 + CDP oracle），只单跑。
+			runTestWithDiagnostics("TestCefWebPanel", TestCefWebPanel);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

@@ -1,0 +1,51 @@
+===== cef-realtime-web-panel 2.2 Vulkan 帧通路验收证据（2026-12-02 18:1x）=====
+构建：python build.py --config Debug（BUILD SUCCESSFUL）
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestCefWebPanel --headless 10
+原始日志：%TEMP%\cef-apply2-ev-vulkan-green.log / -perTest.log / -readings.txt
+result.json：
+  [ {"name":"TestCefWebPanel","status":"pass","duration_ms":4899,"exit_code":0} ]
+进程退出码：0；crash_*.dmp 12 → 12（无新增）
+
+----- 设备创建：先探测、再请求（缺扩展不请求）-----
+RenderBackend_Vulkan: VK_KHR_external_memory_win32 探测=1 请求=1（门控 no-vulkan-ext=0）
+  —— 实现：RenderBackend_Vulkan.cpp 在 vkCreateDevice 之前用 DeviceHasExtension 探测，
+     探测为真才把 VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME 加进设备扩展表；探测值由
+     SetVulkanCefExternalMemoryRequested 写成单一事实源，帧落点读同一个值
+     （VulkanCefExternalMemoryRequested）。
+
+----- 导入参数：D3D11_TEXTURE + dedicated + memory_type_bits 交集非 0 -----
+[CefWebView] Vulkan 源导入：format=44 镜像 memoryTypeBits=0x00000003 句柄 memoryTypeBits=0x00000002
+  交集=0x00000002 选中类型=1（非 0 即 spec 判据）
+  —— format=44 = VK_FORMAT_B8G8R8A8_UNORM（CEF 纹理 DXGI_FORMAT=87）；
+     导入句柄类型 VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT；
+     VkMemoryDedicatedAllocateInfo + VkImportMemoryWin32HandleInfoKHR 一起做 pNext；
+     源镜像 GENERAL → TRANSFER_SRC 时带 VK_QUEUE_FAMILY_EXTERNAL 所有权转移，拷完转回 GENERAL。
+     交集 0x2 ≠ 0，满足 spec 判据；选中内存类型 index=1。
+
+----- 连续 120 个回调帧 -----
+实时性：120 个回调帧读回，帧计数器 17 → 179（前进 162，重复 0 次、倒退 0 次）
+  —— 目标纹理是后端 pooled GPUTexture（eSampled|eTransferDst|eTransferSrc），拷完留
+     SHADER_READ_ONLY_OPTIMAL 并同步引擎 layout/资源状态；读回走 Readback → 条纹解码。
+
+----- 回调内 p95 -----
+TestCefWebPanel 4.1 性能：回调内 p95=1628 us（界限 16667 us；回调数 187、失败帧 0、CPU OnPaint 0）
+
+----- 门控 no-vulkan-ext：缺扩展显式降级、其它功能不受影响 -----
+命令：$env:CASCADED_CEF_GATE="no-vulkan-ext"; GPUBackendTester.exe --backend vulkan --test TestCefWebPanel --headless 10
+result.json：
+  {"name":"TestCefWebPanel","status":"fail","duration_ms":380,"exit_code":1,
+   "error":"E_CEF_GATE_NO_VULKAN_EXT_RED: 红态构造通过（缺扩展：cef_external_memory=0、
+    cef_error=E_CEF_PANEL_CREATE：E_CEF_NO_EXTERNAL_MEMORY：后端不支持外部内存导入，CEF 实时纹理不可用
+    （Vulkan 缺 VK_KHR_external_memory_win32）、frames=0）—— 用例必须判红"}
+  —— 门控下设备创建**不请求**该扩展（vkCreateDevice 成功，其它 Vulkan 用例照常起得来），
+     面板走显式错误态；"其它用例不受影响"的实测：门控开着跑另一条 Vulkan 用例
+     `$env:CASCADED_CEF_GATE="no-vulkan-ext"; GPUBackendTester.exe --backend vulkan --test TestSimpleTriangle --headless 10`
+     → result.json = {"name":"TestSimpleTriangle","status":"pass","duration_ms":142,"exit_code":0}、进程 exit 0
+     （即缺扩展只让 CEF 面板不可用，Vulkan 设备与其它用例照常）。
+     完整的 run-all 两后端回归见 4.3 证据。
+
+----- 实现落点 -----
+新增 VulkanRenderBackendNew/private/CefWebView/VulkanCefFrameSink.{h,cpp}（ICefFrameSink 实现 +
+VulkanCefFrameSinkProvider）；RenderBackend_Vulkan.cpp 在 Init 末尾按实例名 "CefFrameSink" 登记，
+Release 里在销毁设备之前注销并释放；VulkanRenderBackendNew/CmakeLists.txt 显式追加新源文件
+（跳过 configure 的增量构建里 GLOB 看不到新 .cpp）。

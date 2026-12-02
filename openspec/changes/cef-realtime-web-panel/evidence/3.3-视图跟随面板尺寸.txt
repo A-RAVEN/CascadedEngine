@@ -1,0 +1,141 @@
+===== cef-realtime-web-panel 3.3：CEF 视图跟随面板内容区（2026-12-02 23:4x）=====
+依据：tasks.md 3.3；spec「资产浏览器面板必须用 CEF 实时帧、CEF 原生输入与 CDP oracle」的
+「CEF 视图尺寸 MUST 跟随面板内容区尺寸（内容区变化时 WasResized，物理像素），显示 MUST NOT 拉伸变形」；
+用户原话「CEF视图固定尺寸这个规格从一开始就不该存在」。
+构建：首次 `python build.py --config Debug --configure`（BUILD SUCCESSFUL），修缺陷后的增量构建用
+`python build.py --config Debug --no-configure`（最后一次 BUILD SUCCESSFUL，编译 19.9s）。
+所有读数取自本文件列出的命令实测；日志在 %TEMP%（临时，不落仓库）。
+
+----- 0) 改了什么（文件 → 行为）-----
+* CefWebView/header/CefWebView/ICefPanel.h：新增 `Resize(int32,int32)` / `ViewWidth()` / `ViewHeight()`；
+  `Create` 的宽高改为「首帧前的初始视图尺寸」，不再写死 1280×720。
+* CefWebView/private/CefHost.{h,cpp}：`GetViewRect` 返回当前视图尺寸；`SetViewSize` 在尺寸变化时
+  `CefBrowserHost::WasResized()` + `Invalidate(PET_VIEW)`；删除 `kViewWidth/kViewHeight` 常量。
+* CefWebView/private/CefPanel.{h,cpp}：`Resize/ViewWidth/ViewHeight`；建浏览器前先把初始视图尺寸写进宿主。
+* CefWebView/private/FrameConsumer.cpp：共享纹理描述只在**尺寸/格式变化**时重读（`EnsureDescriptor`
+  会清空结构体，`cefColorType` 在它之后补回）；校验失败置 `hasDescriptor_=false` 让下一帧重试。
+* D3D12RenderBackend/private/CefWebView/D3D12CefFrameSink.cpp 与
+  VulkanRenderBackendNew/private/CefWebView/VulkanCefFrameSink.cpp：目标纹理重建前 `WaitIdle()`
+  （旧纹理可能仍被上一帧的 ImGui 采样图引用；与 `DockingSceneTarget.EnsureSize` 同一处置）。
+* Scripting/Managed/Editor/CefPanelHost.cs：Draw 每帧拿到内容区矩形 → `ICefPanel::Resize(round(rect))`；
+  输入换算用当前视图尺寸；新增独立 oracle 脚本 `window.innerWidth/innerHeight`（`cef_page_size`，
+  D1a 页没有资产树也能读）；读数 `cef_view_size / cef_view_resizes / cef_view_resize_last /
+  cef_view_follow_off / cef_page_size / cef_view_match`；红态门控 `no-view-follow`。
+* ImGuiEditorShell.cs 仅注释更新：显示端不变（纹理即内容区尺寸，`SceneView` 的 `Image(avail)` 稳态 1:1）。
+* CSharpHost/README.md 两处门控表加 `no-view-follow`；docs/testing.md 的 TestCefWebPanel /
+  TestEditorImGuiShell 两条说明同步；可绑定面审计表（归档 change evidence/bindable-audit.md）
+  随接口方法数 27→30、合计 151→154 同步（否则 check_bindable_audit.py 会判僵尸/缺失行）。
+* Test/GPUBackendTester/Main.cpp：D1a 解码按实际纹理尺寸换算；TestCefWebPanel 测试窗先 1800×700、
+  资产阶段之后改 1000×640 驱动第二次跟随；TestEditorImGuiShell 在 CEF 阶段把窗口改 1800×900；
+  两用例都加尺寸判据（页面视口/视图/内容区/纹理逐值 ±1）。
+
+----- 1) 无变形判据（能失败）与实测读数 -----
+判据：CDP oracle 的 `window.innerWidth × window.innerHeight` 与 `cef_view_rect` 宽高逐值相等
+（容差 ≤1 物理像素）；同时 `cef_view_size` 与 `cef_texture` 也必须是内容区尺寸（纹理即内容区宽高比）。
+实现：`waitForCefViewMatch` 要求连续 3 帧成立；超时判红 `E_CEFWEBPANEL_VIEW_MATCH` / `E_EDITORSHELL_CEF_VIEW_MATCH`。
+
+(a) TestCefWebPanel --backend d3d12（日志 %TEMP%\cef-apply5-live5.log，逐字）：
+    TestCefWebPanel 3.3（D1a 页）视图跟随：内容区 1336.00,343.00,456.00,349.00、CEF 视图 456x349、
+      页面 innerWidth×innerHeight 456x349、纹理 456x349、Resize 次数 1（逐值相等，容差 ≤1 物理像素）
+    TestCefWebPanel 3.3（assets.html）视图跟随：内容区 1336.00,343.00,456.00,349.00、CEF 视图 456x349、
+      页面 innerWidth×innerHeight 456x349、纹理 456x349、Resize 次数 1（逐值相等，容差 ≤1 物理像素）
+    TestCefWebPanel 3.3（改尺寸 1000x640）视图跟随：内容区 816.00,283.00,176.00,349.00、CEF 视图 176x349、
+      页面 innerWidth×innerHeight 176x349、纹理 176x349、Resize 次数 2（逐值相等，容差 ≤1 物理像素）
+    说明：第二次驱动后内容区确实从 456×349 变到 176×349（宽度变化），不是拿同一个矩形复测。
+
+(b) TestCefWebPanel --backend vulkan（日志 %TEMP%\cef-apply5-live6.log）：三条读数与 (a) 逐字相同
+    （内容区 456×349 → 176×349，Resize 1→2，页面视口/视图/纹理全部相等）。
+
+(c) TestEditorImGuiShell --backend d3d12 / vulkan（两后端日志
+    %TEMP%\cef-apply5-shell-final-d3d12-perTest.log、cef-apply5-shell-final-vulkan-perTest.log）：
+    TestEditorImGuiShell 3.3 视图跟随：内容区 1242.00,664.00,550.00,228.00、CEF 视图 550x228、
+      页面 innerWidth×innerHeight 550x228、纹理 550x228、Resize 次数 3（逐值相等，容差 ≤1 物理像素）
+    （两后端同一行读数相同；这一条同时证明「窗口 1000×640 → CEF 阶段 1800×900」的两次改尺寸后视图都跟上了。）
+
+(d) 红态（能失败实测，命令：$env:CASCADED_CEF_GATE='no-view-follow';
+    GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10：
+    result.json status=fail、exit_code=1，error 逐字：
+    E_CEFWEBPANEL_VIEW_MATCH: 门控页：CEF 视图没有跟随面板内容区（cef_view_rect=1336.00,343.00,456.00,349.00、
+      cef_view_size=1800x700、cef_page_size=1800x700、cef_texture=1800x700、resizes=0、follow_off=1、
+      oracle_error=-）—— 判据要求页面视口/视图/内容区逐值相等（±1 物理像素）
+    即：视图/页面/纹理三者互相相等（1800×700），只有与内容区（456×349）不等 ⇒ 判据比较的是
+    「视图 vs 面板内容区」，不是「视图 vs 自己」；判据若是恒真的，这里不会失败。
+    反向核对：旧行为（build17 固定 1280×720 纹理拉进 270×228 内容区）在新判据下差 1010 px，同样判红。
+
+----- 2) 每条验收的命令与结果 -----
+① headless 两后端 exit 0（全部判据按实际视图尺寸）：
+   TestCefWebPanel d3d12：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12
+     --test TestCefWebPanel --headless 10 --report %TEMP%\cef-apply5-testcef-d3d12d.json
+     → status=pass、duration 8959 ms、exit 0。
+   TestCefWebPanel vulkan：同命令 --backend vulkan、report %TEMP%\cef-apply5-testcef-vulkan.json
+     → status=pass、duration 6266 ms、exit 0。
+   TestEditorImGuiShell d3d12：--test TestEditorImGuiShell、report %TEMP%\cef-apply5-shell-final-d3d12.json
+     → status=pass、duration 11967 ms、exit 0。
+   TestEditorImGuiShell vulkan：report %TEMP%\cef-apply5-shell-final-vulkan.json
+     → status=pass、duration 11594 ms、exit 0。
+   两用例的实时性/输入/帧号差/门控判据全部保留：
+     TestCefWebPanel 4.1 实时性：纹理 456x349（视图 456x349）120 个回调帧读回，帧计数器 41 → 326
+       （前进 285，重复 0 次、倒退 0 次）[d3d12]；48 → 195（前进 147，重复 0、倒退 0）[vulkan]
+     TestCefWebPanel 4.1 输入：CEF 原生点击生效（open 前=[...|Shaders=1|...] 后=[...|Shaders=0|...]；
+       输入帧 337 → 反映帧 338，差 1）[d3d12]；201 → 201，差 0 [vulkan]；滚轮 0 → 3
+     TestEditorImGuiShell 4.2：点 Shaders 折叠通过（open 1→0）；输入帧 212 → 反映帧 212（差 0 ≤ 2）[d3d12]；
+       188 → 188（差 0）[vulkan]
+② 无变形判据：见 1(a)-(d)。
+③ 交互截图两张（默认窗口 + 拉高资产面板）：按分工由主 agent 执行并按 evidence/3.3-*.png 落盘。
+
+旧三门控回归（gate 分支结构改了，重跑确认仍判红；各自另起进程）：
+  no-cef-init（d3d12）→ fail、exit 1、E_CEF_GATE_NO_INIT_RED（面板显式错误态 E_CEF_GATE_NO_INIT、帧数 0）
+  snapshot-fallback（d3d12）→ fail、exit 1、E_CEF_GATE_SNAPSHOT_RED（cef_fallback=1、帧数 0）
+  no-vulkan-ext（vulkan）→ fail、exit 1、E_CEF_GATE_NO_VULKAN_EXT_RED（cef_external_memory=0、
+    E_CEF_NO_EXTERNAL_MEMORY、frames=0）
+
+回归（本轮动了显示与输入映射，必须全跑）：
+  run-all d3d12：GPUBackendTester.exe --backend d3d12 --headless 10 --report %TEMP%\cef-apply5-runall-d3d12.json
+    → exit 0，报告 22 条全部 status=pass（TestSimpleTriangle … TestCSharpWindowCallbacks）。
+  run-all vulkan：同命令 --backend vulkan、report %TEMP%\cef-apply5-runall-vulkan.json
+    → exit 0，22 条全部 status=pass。
+  CoreTests：out\build\x64-debug\bin\CoreTests.exe → exit 0，日志 "PASSED" 行计 26
+    （与 docs/testing.md 第 ① 层的 26 行口径一致）。
+
+----- 3) D1a 页 canvas 与采样（任务里「条纹区必须在可视范围内」的处置）-----
+实测：Test/CefOsrSpike/resources/test-page.html 的 canvas 位图是 1280×720，但页面 CSS
+`#stage { width:100%; height:100% }` 把它**缩放到 CEF 视口**；视图不再是 1280×720 时，条纹在
+纹理里的坐标不是画布坐标 (448,24)，而是「画布坐标 × 纹理宽高 / 1280×720」。
+处置（不改共享测试页）：`DecodeCefBarcode(pixels, width, height)` 按实际纹理尺寸换算 16 个比特的
+采样点（越界即返回 -1 → 用例判红 `E_CEFWEBPANEL_BARCODE`）；TestCefWebPanel 把测试窗先放到
+1800×700（内容区实测 456×349 ⇒ 每比特约 24×456/1280 = 8.5 物理像素、条高约 32×349/720 = 15.5，
+解码有裕量）。产品侧不设视图最小尺寸 —— 那会把小面板重新变成拉伸变形。
+读数：见 2 的 120 帧条纹前进；120 帧解码全部在 456×349 的视图上完成（`cef_texture=456x349`）。
+
+----- 4) 接口增量带来的两处「基线/审计」同步（同一 change 内的 3.1 判据不能因此变红）-----
+* 可绑定面审计表（openspec/changes/archive/2026-10-18-csharp-bindable-surface/evidence/bindable-audit.md）：
+  ICefPanel 27 → 30 条（+Resize/ViewWidth/ViewHeight），合计 151 → 154；新增三行逐条写参数/投影/生命周期。
+  `python Tools\CodeGen\check_bindable_audit.py` → 「扫描 18 个接口、对账 154 条方法、命中 0 处问题」，exit 0。
+* 绑定产物基线（evidence/3.1-新锚-基线产物哈希.txt）：只有 cef_webview__ICefPanel.Bindings.cpp/.cs 两个文件
+  内容变化，旧值 b524acf18441… / 76c93b759a71… 已在文件头注释里留档，新值：
+    d4232fb3d846eb48364b28f6f32b5dd7086fae6ed62a3b8202d07af2182e7f26  cef_webview__ICefPanel.Bindings.cpp
+    b3ddceb69af445344742aa0f08c0652515e89163872786b8129c9ab75ad6ae99  cef_webview__ICefPanel.Bindings.cs
+  `python Tools\CodeGen\check_binding_baseline.py --baseline evidence\3.1-新锚-基线产物哈希.txt
+  --product-dir out\build\x64-debug\codegen\bindings` → 「缺失 0 / 不一致 0 / 多余 0」，exit 0。
+* `python Tools\check_csharp_host_readme.py` → 「问题 0 处」（接口编号表/ABI 未变；门控表已补 no-view-follow），exit 0。
+
+----- 5) apply 期间发现并修掉的缺陷（记录，不是「既有问题」）-----
+第一次跑 TestCefWebPanel 时主线程卡死（进程数分钟不退出、读数文件停在 CEF 启动后 3 秒）。
+cdb 线程栈（%TEMP%\cef-apply5-hang.txt，线程 "CrBrowserMain"）：
+  ntdll!NtWaitForSingleObject ← KERNELBASE!WaitForSingleObjectEx ← nvwgf2umx!… ←
+  d3d11!CDevice::LLOBeginLayerDestruction ← d3d11!NDXGI::CDevice::DestroyDriverInstance
+根因：FrameConsumer 新增的「描述重读」条件把 `EnsureDescriptor` 清空后的 `cefColorType=-1` 与 CEF
+传入值比较，每帧都成立 ⇒ 每秒 60 次 D3D11 设备创建/销毁，最终卡在 NVIDIA 驱动的设备销毁路径。
+修法：`EnsureDescriptor` 之后补回 `descriptor_.cefColorType = cefFormat`（重读只在尺寸/颜色类型变化时发生）。
+修复后同用例 8.9 s 通过（见 2）。教训已写进该函数注释，避免下次再按「-1 与有效值比较」写条件。
+
+----- 6) 证据/日志索引（%TEMP%，临时）-----
+  cef-apply5-live5.log                     TestCefWebPanel d3d12 通过（含 3.3 三条读数）
+  cef-apply5-live6.log                     TestCefWebPanel vulkan 通过
+  cef-apply5-testcef-d3d12d.json / -vulkan.json  两后端 report
+  cef-apply5-shell-final-{d3d12,vulkan}-perTest.log  两后端 TestEditorImGuiShell 通过（含 3.3 与点击）
+  cef-apply5-gate-noviewfollow.json        红态 no-view-follow（E_CEFWEBPANEL_VIEW_MATCH）
+  cef-apply5-gate-{no-cef-init,snapshot-fallback}-d3d12.json / -no-vulkan-ext-vulkan.json  旧三门控
+  cef-apply5-runall-{d3d12,vulkan}.json    两后端 run-all 22/22 pass
+  cef-apply5-coretests.log                 CoreTests exit 0 / PASSED 26
+  cef-apply5-hang.txt                      卡死时的 cdb 线程栈（第 4 节的根因证据）

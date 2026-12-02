@@ -1,0 +1,65 @@
+﻿===== cef-realtime-web-panel 1.1 / 2.1 实测（红态记录，2026-12-02 16:59:44）=====
+命令：out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+配置：Debug；CEF 运行时 Debug 落位 out/build/x64-debug/bin/cef（阻塞排除项已核）；宿主导出 Optimus/PowerXpress=1
+
+----- 已通过的部分 -----
+CEF 初始化成功：版本 158.0.6（日志 [CEF] 版本=158.0.6）
+windowless_frame_rate=60（显式设置；日志 [CEF] windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=60）
+视图尺寸 1280x720（纹理描述 width=1280 height=720 format=87 mip=1 array=1 sample=1 misc=0x00000802）
+两侧适配器相等：后端 vendor=0x10DE device=0x2860；CEF 纹理 vendor=0x10DE device=0x2860（RTX 4070 Laptop）
+Optimus/PowerXpress 导出的两个数据符号=1
+
+----- 未通过的部分（阻塞）-----
+加速回调到达 26 个（cef_callback_count=26），但 D3D12 拷贝全部失败：
+  回调 #1：E_CEF_COPY：Close 命令列表失败：0x80070057（E_INVALIDARG）
+  回调 #2..#26：E_CEF_COPY：命令列表 Reset 失败：0x80070057（列表停在未关闭状态）
+结果：cef_frame_count=0、TestCefWebPanel 失败 E_CEFWEBPANEL_NO_FRAME（result.json status=fail）
+
+----- 现场日志（TestCefWebPanel.log 节选）-----
+[0m[CEF] OnAfterCreated browser_id=1
+[0m[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[0m[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[0m[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[0m[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[0m[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[0m[CEF] 主框架 OnLoadEnd http_status=200
+[0m[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[0m[CEF] 首帧共享纹理：ID3D11Texture2D::GetDesc() width=1280 height=720 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[CEF] MISC_SHARED_NTHANDLE=已置位；QueryInterface(IDXGIKeyedMutex)=空
+[CEF] CEF 纹理所在适配器：vendor=0x10DE device=0x2860 LUID=0000000000018383
+[CEF] 后端适配器 vendor=0x10DE device=0x2860；CEF 纹理适配器 vendor=0x10DE device=0x2860；两侧 相等
+[38;2;128;128;128m[CefWebView] D3D12 源纹理 Flags=0x00000021（ALLOW_SIMULTANEOUS_ACCESS=1；D3D11 共享纹理互操作常态，源全程 COMMON，不做状态转换）
+[0m[CEF] 帧失败（回调 #1）：E_CEF_COPY：Close 命令列表失败：0x80070057
+[CEF] 帧失败（回调 #2）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #3）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #4）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #5）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #6）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #7）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #8）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #9）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #10）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #11）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #12）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[0m[CEF] 帧失败（回调 #13）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #14）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[0m[CEF] 帧失败（回调 #15）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #16）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #17）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[0m[CEF] 帧失败（回调 #18）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #19）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #20）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[0m[CEF] 帧失败（回调 #21）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #22）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #23）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[0m[CEF] 帧失败（回调 #24）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #25）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[CEF] 帧失败（回调 #26）：E_CEF_COPY：命令列表 Reset 失败：0x80070057
+[0m[38;2;128;128;128m[TestCefWebPanel 失败] E_CEFWEBPANEL_NO_FRAME: 30 秒内没有收到任何加速帧（cef_error=-）
+
+----- result.json -----
+[
+  {"name":"TestCefWebPanel","status":"fail","duration_ms":33956,"exit_code":1,"error":"E_CEFWEBPANEL_NO_FRAME: 30 秒内没有收到任何加速帧（cef_error=-）"}
+]
+
+判定：1.1 的 CEF 初始化/版本/帧率/适配器读数已实测通过，但 1.1 的完整验收（cef.log 无 FATAL、子进程无 dump、no-cef-init 门控）+ 2.1 的帧通路未通过，故 tasks.md 两条都未勾选。

@@ -1,0 +1,49 @@
+﻿===== cef-realtime-web-panel 3.1 CodeGen 接入与四个校验（2026-12-02 16:34:34）=====
+
+----- 1) interface-ids.lock host 段（16/17 连续；high water 17）-----
+# scope host
+13	IResourceRegistry	cs_script::IResourceRegistry	Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h
+14	IImGui	imgui_display::IImGui	IMGUIContext/header/IMGUIContext/IImGui.h
+15	IImGuiUI	imgui_display::IImGuiUI	IMGUIContext/header/IMGUIContext/IImGuiUI.h
+16	ICefPanelCallback	cef_webview::ICefPanelCallback	CefWebView/header/CefWebView/ICefPanel.h
+17	ICefPanel	cef_webview::ICefPanel	CefWebView/header/CefWebView/ICefPanel.h
+# high water 17
+13	Widget	a::b::Widget	Tools/CodeGen/BindableShapes.NamespaceCoexistB.h
+14	IBindReverseShape	ca_bind_fixture::IBindReverseShape	Tools/CodeGen/BindableShapes.Reverse.h
+# high water 14
+
+----- 2) check_bindable_audit.py（INTERFACES 已加两个接口；审计表加 30 行）-----
+扫描 18 个接口、对账 151 条方法、命中 0 处问题（审计表：openspec\changes\archive\2026-10-18-csharp-bindable-surface\evidence\bindable-audit.md）
+exit=0
+
+----- 3) check_binding_baseline.py --baseline evidence/3.1-新锚-基线产物哈希.txt -----
+基线对账：缺失 0 / 不一致 0 / 多余 0
+exit=0
+旧锚 203 条封存为 evidence/3.1-旧锚封存-基线产物哈希.txt；对照见 evidence/3.1-换锚前后对照.txt
+
+----- 4) check_csharp_host_readme.py（接口编号表 17 行）-----
+ABI 版本：README v12 / 生成 kEngineApiVersion=12
+函数表大小：README 56 字节 / 生成 static_assert 56 字节
+接口编号表：README 17 行 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] / 生成头 17 项 / EngineApi 2 个字段 / C# 17 个常量
+探针开关：代码里读到 30 个，README 表里 57 个
+问题 0 处
+exit=0
+
+----- 5) BindingRegistry 编号常量（1..17 连续；16=ICefPanelCallback、17=ICefPanel）-----
+inline constexpr uint32_t kBindingInterfaceIdcawindow__IWindow = 1u;  // cawindow::IWindow
+inline constexpr uint32_t kBindingInterfaceIdcawindow__IWindowSystem = 2u;  // cawindow::IWindowSystem
+inline constexpr uint32_t kBindingInterfaceIdgraphics_backend__CRenderBackend = 3u;  // graphics_backend::CRenderBackend
+inline constexpr uint32_t kBindingInterfaceIdgraphics_backend__GPUGraph = 4u;  // graphics_backend::GPUGraph
+inline constexpr uint32_t kBindingInterfaceIdgraphics_backend__ShaderStruct = 5u;  // graphics_backend::ShaderStruct
+inline constexpr uint32_t kBindingInterfaceIdgraphics_backend__GPUTexture = 6u;  // graphics_backend::GPUTexture
+inline constexpr uint32_t kBindingInterfaceIdgraphics_backend__WindowHandle = 7u;  // graphics_backend::WindowHandle
+inline constexpr uint32_t kBindingInterfaceIdgraphics_backend__GPUBuffer = 8u;  // graphics_backend::GPUBuffer
+inline constexpr uint32_t kBindingInterfaceIdresource_management__IResourceFactory = 9u;  // resource_management::IResourceFactory
+inline constexpr uint32_t kBindingInterfaceIdresource_management__IResource = 10u;  // resource_management::IResource
+inline constexpr uint32_t kBindingInterfaceIdresource_management__ResourceImporter = 11u;  // resource_management::ResourceImporter
+inline constexpr uint32_t kBindingInterfaceIdresource_management__ResourceImporterProductions = 12u;  // resource_management::ResourceImporterProductions
+inline constexpr uint32_t kBindingInterfaceIdcs_script__IResourceRegistry = 13u;  // cs_script::IResourceRegistry
+inline constexpr uint32_t kBindingInterfaceIdimgui_display__IImGui = 14u;  // imgui_display::IImGui
+inline constexpr uint32_t kBindingInterfaceIdimgui_display__IImGuiUI = 15u;  // imgui_display::IImGuiUI
+inline constexpr uint32_t kBindingInterfaceIdcef_webview__ICefPanelCallback = 16u;  // cef_webview::ICefPanelCallback
+inline constexpr uint32_t kBindingInterfaceIdcef_webview__ICefPanel = 17u;  // cef_webview::ICefPanel

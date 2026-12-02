@@ -1,0 +1,50 @@
+===== cef-realtime-web-panel 4.4 生命周期：编辑器内 CEF 面板无泄漏无残留（spike 修订 19/20 取点）（2026-12-02 20:1x）=====
+
+----- 1) 取点口径（spike 修订 19/20）-----
+* 预热基线：面板连续出满 120 个回调帧（预热轮）之后取点；
+* 终态：**CefShutdown 完成之后**取点（不是"关浏览器之后"——CEF 运行期自带的 GPU/网络/备用子进程与
+  OSR 句柄池要到 CefShutdown 才统一释放，取在关浏览器之后会把运行时资源误判成泄漏）；
+* 指标：`GetProcessHandleCount(当前进程)` + 本进程的 CEF 直接子进程数（同 exe 名、父 PID = 本进程；
+  CEF 的 renderer/gpu/utility 都由浏览器进程拉起）；
+* 判据：终态句柄数 ≤ 预热基线（无净增长）+ 终态 CEF 子进程数 = 0；任一条不成立用例判红。
+
+----- 2) 实现（新增的显式关闭与测量入口，均在 CefWebView.dll 导出）-----
+`CefWebViewShutdownCef()`：显式关 CEF（幂等；模块析构里的 ShutdownCef 变成空转）；
+`CefWebViewLifecycleSnapshot(unsigned long* handles, int* children)`：取句柄数 + CEF 直接子进程数。
+用例 `TestCefWebPanel` 在 120 帧预热后取基线、在面板关停（cef_closed=1）后调 ShutdownCef、
+轮询子进程退出（最多 10 秒）再取终态并断言。
+
+----- 3) 实测（D3D12，headless 10）-----
+命令：GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10（result.json status=pass、exit 0）
+日志逐字（test_output/TestCefWebPanel.log）：
+    TestCefWebPanel 4.4 预热基线：handles=1784、CEF 子进程=5（120 帧实时性通过后取点）
+    TestCefWebPanel 4.4：面板关停通过（shell_shutdown=1、cef_closed=1、cef_browser_closed=1）
+    TestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1450 ≤ 预热基线 1784、CEF 子进程 0）
+
+----- 4) 实测（Vulkan，headless 10）-----
+命令：GPUBackendTester.exe --backend vulkan --test TestCefWebPanel --headless 10（status=pass、exit 0）
+日志逐字：
+    TestCefWebPanel 4.4 预热基线：handles=1688、CEF 子进程=5（120 帧实时性通过后取点）
+    TestCefWebPanel 4.4：面板关停通过（shell_shutdown=1、cef_closed=1、cef_browser_closed=1）
+    TestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1393 ≤ 预热基线 1688、CEF 子进程 0）
+
+----- 5) 读数解读 -----
+* 两后端基线都是 5 个 CEF 直接子进程（GPU + renderer + utility 等实测落盘，不预设 3–5）；
+  CefShutdown 后 10 秒内全部退出（子进程 0）⇒ 无残留。
+* 终态句柄数比基线**少** 334（D3D12）/ 295（Vulkan）—— 关浏览器 + 关运行时确实释放了句柄；
+  判据要求是「不增长」，实测是净减少，未泄漏。
+* 同一用例里 `cef_browser_closed=1`（浏览器真的关了）与 `cef_closed=1`（CefPanelHost 关停落盘）同时成立，
+  覆盖「面板 → 浏览器 → 运行时」三级关闭。
+
+----- 6) 未覆盖项（如实写）-----
+页面崩溃 / 杀 renderer 三类破坏性操作的生命周期（spike 6.1 做过）不在本 change 的 4.4 判据里
+（tasks 4.4 只要求「编辑器内 CEF 面板（预热轮 + CefShutdown 后取点）无泄漏无残留」）；本文件不把它们记成已验。
+
+----- 7) 冻结版 build17 复跑（2026-12-02 21:1x）-----
+D3D12（`TestCefWebPanel --headless 10`，status=pass、exit 0）逐字：
+    TestCefWebPanel 4.4 预热基线：handles=1789、CEF 子进程=5
+    TestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1457 ≤ 预热基线 1789、CEF 子进程 0）
+Vulkan（status=pass、exit 0）逐字：
+    TestCefWebPanel 4.4 预热基线：handles=1694、CEF 子进程=5
+    TestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1409 ≤ 预热基线 1694、CEF 子进程 0）
+两后端都是「终态句柄 ≤ 基线、子进程 0」，与第 3/4 节（build14）结论一致（数值随运行波动，判据是净增长 ≤0）。

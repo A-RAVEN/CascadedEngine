@@ -1,0 +1,48 @@
+===== cef-realtime-web-panel 1.1 验收证据（CEF 宿主、子进程、错误态门控）2026-12-02 18:1x =====
+构建：python build.py --config Debug（BUILD SUCCESSFUL；%TEMP%\cef-apply2-build9.log）
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+      （%TEMP%\cef-apply2-ev-d3d12-green.log / -perTest.log / -readings.txt）
+
+----- 1) CEF 初始化/版本/帧率/适配器（绿态实测）-----
+[CEF] CefInitialize 成功（context_initialized=1）
+[CEF] 面板已创建：尺寸 1280x720、url=file:///E:/Projects/CascadedEngine/Test/CefOsrSpike/resources/test-page.html、windowless_frame_rate=60
+TestCefWebPanel 1.1：宿主导出 NvOptimusEnablement=1、AmdPowerXpressRequestHighPerformance=1
+TestCefWebPanel 1.1：CEF 版本 158.0.6、windowless_frame_rate=60、纹理 1280x720、后端适配器 vendor=0x10DE device=0x2860、CEF 纹理适配器 vendor=0x10DE device=0x2860
+
+----- 2) cef.log 无 scoped_com_initializer FATAL / 无 pak·icu 错误 -----
+文件：out\build\x64-debug\bin\cef\cef.log（1287 字节、6 行，最后写入 18:08:46）
+grep -E "FATAL|scoped_com_initializer|RPC_E_CHANGED_MODE|pak|icu|\.dat" → 0 命中
+6 行全文（全部是 Chromium 的良性告警/未实现日志，不是初始化失败）：
+  WARNING signin/account_consistency_mode_manager.cc:75 Desktop Identity Consistency cannot be enabled ...
+  ERROR   browser/actor/tools/tool_request.cc:30 Not implemented reached in ToolRequest::GetToolDefinition()
+  ERROR   cef/libcef/browser/osr/web_contents_view_osr.cc:54 Not implemented reached in CefWebContentsViewOSR::GetTopLevelNativeWindow()
+  ERROR   components/system_cpu/cpu_probe_win.cc:112 PdhAddEnglishCounter failed ... 0xC0000BB8（Hyper-V 计数器缺失，与 CEF 无关）
+  ERROR   （同上，第二条）
+  WARNING net/extras/sqlite/sqlite_persistent_store_backend_base.cc:182 Failed to post task from FlushAndNotifyInBackground
+判定：无 scoped_com_initializer FATAL、无 RPC_E_CHANGED_MODE、无 pak/icu/dat 相关错误。
+
+----- 3) CEF 子进程不产生 crash_*.dmp（check_csharp_host_failures.py 过）-----
+命令：python Tools\check_csharp_host_failures.py
+  [通过] 缺托管程序集：退出码 3（期望 3）...
+  [通过] 配置路径不存在：退出码 3（期望 3）...
+  [通过] 运行时版本无匹配：退出码 3（期望 3）...
+  [通过] ABI 版本不符：退出码 3（期望 3）...
+  [通过] 托管抛异常：退出码 1（期望 1 = 受控失败）；含异常文本与错误码 4；新 dump 0 个
+  5 个场景：5 通过、0 失败；exit=0
+bin 目录 crash_*.dmp 计数：两后端绿态各跑一次前后都是 12 → 12（无新增）。
+
+----- 4) 门控 no-cef-init：面板显式错误态（非黑图），非静默 -----
+命令：$env:CASCADED_CEF_GATE="no-cef-init"; GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+result.json：
+  {"name":"TestCefWebPanel","status":"fail","duration_ms":320,"exit_code":1,
+   "error":"E_CEF_GATE_NO_INIT_RED: 红态构造通过（面板显式错误态：E_CEF_PANEL_CREATE：E_CEF_GATE_NO_INIT：门控 CASCADED_CEF_GATE=no-cef-init 断开了 CEF 初始化（红态构造），帧数 0）—— 用例必须判红"}
+读数（%TEMP%\cef-apply2-ev-gate-no-cef-init-readings.txt）：
+  cef_started=0、cef_frame_count=0、cef_error=<E_CEF_GATE_NO_INIT...>、cef_mode=cef
+判定：面板没有产出任何帧，但给出**点名错误码**（画显式错误态文本，不是黑图静默）；
+      用例据此判红（E_CEF_GATE_NO_INIT_RED）。截图视觉那一步归 5.2。
+
+----- 已知缺陷（如实记录，未修）-----
+no-cef-init 与 no-vulkan-ext 两条门控进程在写完 result.json 之后以 0xC0000005 退出
+（托管侧 System.AccessViolationException，发生在"用例已判红"的关闭路径；未落项目转储；
+snapshot-fallback 门控与两条绿态路径都是 exit 0/1 干净退出）。
+门控判据本身（"变红并点名错误码"）成立；该退出路径崩溃已列入本次交接遗留问题。

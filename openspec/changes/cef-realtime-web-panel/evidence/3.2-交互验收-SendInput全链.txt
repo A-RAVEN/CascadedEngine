@@ -1,0 +1,30 @@
+﻿===== 3.2 交互验收（主循环执行，build15，d3d12，真实 SendInput 全链）=====
+脚本：%TEMP%\cef-apply4-sendinput.ps1（DPI 感知 -4、权威句柄 cef_main_hwnd、落点=cef_mouse_origin+cef_view_rect+page×scale）
+读数文件：交互进程 cwd 下 test_output\TestEditorImGuiShell_editor.txt
+
+[停靠态点击 Shaders]（PhaseClick）
+click: open_before=[Game=1|Images=1|Models=1|Shaders=1|Test=1] open_after=[Game=1|Images=1|Models=1|Shaders=0|Test=1]
+click: forward_inject 0->14 cursor_events 628->644 button_events 0->2
+click: reflect_frame=3 delta=1 cursor_last=855,468
+判据：Shaders open 1→0 ✓；cef_input_frame_delta=1 ≤2 ✓
+
+[停靠态滚轮]（PhaseWheel）
+wheel: forward_wheel 0->1 wheel_events 0->1
+wheel: wheel_last=857,518 cursor_last=857,518
+判据：cef_forward_wheel 增长 ✓
+
+[拖出浮窗]（PhaseFloat，SendInput 拖拽标签栏）
+drag start (tab) = (1081,750) viewports before = 1
+drag: platform_viewports 1->2 cef_view_rect=1082.00,644.00,270.00,228.00
+判据：shell_platform_viewports 1→2 ✓（截图 evidence/5.2-浮窗.png）
+
+[浮窗内滚轮+点击]（PhaseFloatInput）
+float wheel: forward_wheel 1->2 wheel_events 1->2 wheel_last=1217,708
+float click: open_before=[...Shaders=0...] open_after=[...Shaders=1...] forward_inject 397->441 cursor_last=1217,708
+判据：浮窗内 cef_wheel_last=1217,708 为主视口相对坐标（非 0,0）✓；浮窗内点击生效（Shaders 0→1）✓
+
+排障记录（验收过程中发现并修复，全部有实测数据）：
+1. CefPanelHost 曾抢 IWindowSystem 单订阅槽位（ImGui 输入被顶掉）→ 产品改 Win32 轮询（build12）。
+2. IWindow::GetNativeWindowHandle 返回 HWND 变量地址，需二次解引用（build14）。
+3. ClientToScreen 原点不随窗口移动 → 改每帧 IWindow::GetWindowPos 现算 + cef_main_hwnd 权威句柄（build15）。
+4. 验收脚本侧：DPI 感知、落点公式（单原点）、Read-Key 取末值、按进程句柄→权威句柄。

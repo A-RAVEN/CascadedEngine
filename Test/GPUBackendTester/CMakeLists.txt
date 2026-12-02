@@ -5,6 +5,8 @@ set(Source_List
 	Main.cpp
 	STB_Impl.cpp
 	private/MiniDump.cpp
+	# cef-realtime-web-panel 1.1：Optimus / PowerXpress 高性能 GPU 提示（数据符号 + .def 导出）。
+	private/GpuExports.cpp
 )
 set(Header_List
 	private/MiniDump.h
@@ -31,6 +33,15 @@ target_link_libraries(${PROJECT_NAME} PRIVATE IMGUIContext)
 target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost)
 target_link_libraries(${PROJECT_NAME} PRIVATE dbghelp)
 
+# cef-realtime-web-panel 1.1（影响面 003）：驱动只读主模块导出表 —— Optimus/PowerXpress 两个数据符号
+# 必须从**这个 exe** 导出（不能放进 CefWebView.dll）。.def 是纯 ASCII（中文注释会吃掉 EXPORTS 段，
+# spike 实测）；/DEF 不自动进重建依赖，所以显式登记 LINK_DEPENDS。
+if (MSVC)
+  target_link_options(${PROJECT_NAME} PRIVATE "/DEF:${CMAKE_CURRENT_SOURCE_DIR}/gpu_exports.def")
+  set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/gpu_exports.def")
+endif()
+
 # 生成的绑定产物（`csharp-window-creation` 任务 2.8）：测试要拿弱句柄，只能走 C ABI 的
 # `cawindow__IWindowSystem__NewWindow` / `__ResolveHandle`，所以要 include `<限定名线形>.Bindings.cpp`。
 # 目录与 CSharpHost/CMakeLists.txt 里那条一致（同一个生成步骤写出的）。
@@ -43,7 +54,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header/ScriptHost
     # imgui-docking-sceneview 2.1：反向产物 `imgui_display__IImGuiUI.Bindings.cpp` 按基名 include
     # `IImGuiUI.h`（与所有产物同一条规则）—— 少了这一条，编译生成的 .cpp 时 C1083 找不到 IImGuiUI.h。
-    ${CMAKE_SOURCE_DIR}/IMGUIContext/header/IMGUIContext)
+    ${CMAKE_SOURCE_DIR}/IMGUIContext/header/IMGUIContext
+    # cef-realtime-web-panel 4.1：`TestCefWebPanel` 直接 include `<CefWebView/ICefPanel.h>` 读帧/读数。
+    ${CMAKE_SOURCE_DIR}/CefWebView/header)
 
 #target_link_libraries(${PROJECT_NAME} PRIVATE IOManager_FS)
 

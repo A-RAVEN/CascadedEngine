@@ -34,11 +34,11 @@ D3D12 MUST 用 `OpenSharedHandle` 直开（源 simultaneous-access 记录 + 全�
 
 ### Requirement: 资产浏览器面板必须用 CEF 实时帧、CEF 原生输入与 CDP oracle
 
-`ImGuiEditorShell` 资产浏览器面板纹理源 MUST 为 `CefPanelHost`（CEF 实时帧），MUST NOT 再经 CapturePreview 快照；鼠标输入 MUST 经 CEF 原生 `SendMouse*`（主视口相对坐标系，含浮窗态换算）；oracle MUST 经 CDP 读取（CEF 开 `--remote-debugging-port`；**实现 = 新写 C# 迷你 CDP 客户端**：`HttpClient` 取 `/json/list` + `ClientWebSocket` 发 `Runtime.evaluate`——现有 oracle 是 WebView2 `ExecuteScriptAsync`，全仓无 CDP 客户端，不存在「零改复用」）；`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` MUST 随快照链退役删除（代码 + 配置表 + `CSharpHost/README.md` 第 191 行整段）；`WebViewPanelHost` 类与快照能力 MUST 保留（消费者为 `TestImGuiAssetBrowser`/`TestImGuiWebViewPanel`）。键盘/IME 不在本期。
+`ImGuiEditorShell` 资产浏览器面板纹理源 MUST 为 `CefPanelHost`（CEF 实时帧），MUST NOT 再经 CapturePreview 快照；鼠标输入 MUST 经 CEF 原生 `SendMouse*`（主视口相对坐标系，含浮窗态换算）；oracle MUST 经 CDP 读取（CEF 开 `--remote-debugging-port`；**实现 = 新写 C# 迷你 CDP 客户端**：`HttpClient` 取 `/json/list` + `ClientWebSocket` 发 `Runtime.evaluate`——现有 oracle 是 WebView2 `ExecuteScriptAsync`，全仓无 CDP 客户端，不存在「零改复用」）；`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` MUST 随快照链退役删除（代码 + 配置表 + `CSharpHost/README.md` 第 191 行整段）；`WebViewPanelHost` 类与快照能力 MUST 保留（消费者为 `TestImGuiAssetBrowser`/`TestImGuiWebViewPanel`）。**CEF 视图尺寸 MUST 跟随面板内容区尺寸**（内容区变化时 WasResized，物理像素），显示 MUST NOT 拉伸变形（纹理宽高比 = 内容区宽高比；用户 2026-12-02 明令：「CEF视图固定尺寸这个规格从一开始就不该存在」）；输入映射与 oracle 页内坐标 MUST 按当前视图尺寸换算，MUST NOT 写死 1280×720。键盘/IME 不在本期。
 
 #### Scenario: 面板实时且可交互
 
-- **WHEN** D1a 动态测试页（CEF 视图固定 1280×720，坐标与面板尺寸解耦）嵌入面板连续显示，且真实鼠标（SendInput 链）在 assets.html 面板滚轮 + 点击树节点
+- **WHEN** D1a 动态测试页（CEF 视图跟随面板内容区，采样按实际视图尺寸换算）嵌入面板连续显示，且真实鼠标（SendInput 链）在 assets.html 面板滚轮 + 点击树节点
 - **THEN** 帧计数器条纹连续 120 帧前进；树滚动可见、`details.open` 1→0（CDP oracle 读回）；**输入帧号差**（注入时记录 CEF 回调序号，反映=后续帧 CDP oracle 读到 `details.open` 变化或条纹/rAF 计数变化）≤2 个回调帧（首版容差，apply 实测分布后按 §7 可调）；**红态：退回快照纹理（门控 `snapshot-fallback`）或 CDP 合成输入判红**
 
 #### Scenario: 浮窗态输入坐标正确

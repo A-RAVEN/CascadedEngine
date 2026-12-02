@@ -25,7 +25,9 @@
 13	IResourceRegistry	cs_script::IResourceRegistry	Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h
 14	IImGui	imgui_display::IImGui	IMGUIContext/header/IMGUIContext/IImGui.h
 15	IImGuiUI	imgui_display::IImGuiUI	IMGUIContext/header/IMGUIContext/IImGuiUI.h
-# high water 15
+16	ICefPanelCallback	cef_webview::ICefPanelCallback	CefWebView/header/CefWebView/ICefPanel.h
+17	ICefPanel	cef_webview::ICefPanel	CefWebView/header/CefWebView/ICefPanel.h
+# high water 17
 # scope fixture
 8	IBindRegistry8	ca_bind_fixture::IBindRegistry8	Tools/CodeGen/BindableShapes.RenderRegistry.h
 9	IBindRegistry9	ca_bind_fixture::IBindRegistry9	Tools/CodeGen/BindableShapes.RenderRegistry.h

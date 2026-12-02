@@ -1,0 +1,44 @@
+===== cef-realtime-web-panel 3.1 补验：C# CefPanelHost 创建/销毁面板并收到 OnFrameReady（2026-12-02 20:1x）=====
+
+----- 1) 判据 -----
+C# 侧 `CefPanelHost`（Scripting/Managed/Editor/CefPanelHost.cs）必须：① 经绑定层创建 CEF 面板；
+② 反向回调 `ICefPanelCallback.OnFrameReady` 真被调到（不是只看 C++ 侧 FrameCount）；③ 关停时销毁面板并写关闭读数。
+绑定层计数键（CefPanelHost.WriteBlock 每帧写）：`cef_started` / `cef_onframe_ready` / `cef_closed` / `cef_browser_closed`。
+
+----- 2) 命令与读数（TestCefWebPanel，headless；读数文件 test_output/TestCefWebPanel_editor.txt）-----
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+result.json：{"name":"TestCefWebPanel","status":"pass","duration_ms":... ,"exit_code":0}
+读数文件尾部（逐字，最后一次出现）：
+    cef_started=1
+    cef_frame_count=329
+    cef_callback_count=329
+    cef_onframe_ready=329
+    cef_texture=1280x720
+    cef_version=158.0.6
+    cef_frame_rate=60
+    cef_adapter_vendor=4318          （= 0x10DE，十进制）
+    cef_adapter_device=10336         （= 0x2860）
+    cef_texture_adapter_vendor=4318
+    cef_texture_adapter_device=10336
+    cef_external_memory=1
+    cef_closed=1
+    cef_browser_closed=1
+解读：
+  * 创建：`cef_started=1`，且 `cef_callback_count=329 > 0`（C++ 侧每帧回调）与 `cef_onframe_ready=329`
+    （**C# 反向实现**的到达计数）相等 ⇒ OnFrameReady 确实穿过绑定层进到 C#，不是只看 C++ 计数。
+  * 存活期：329 个回调帧里 `cef_frame_count=329`（无失败帧），纹理固定 1280×720、CEF 版本 158.0.6、
+    帧率锚 60、两侧适配器 ID 相等、外部内存导入可用。
+  * 销毁：面板关停后 `cef_closed=1`、`cef_browser_closed=1`（CefPanelHost.Shutdown 写；浏览器真的关了）。
+
+----- 3) 第二组独立数据（TestEditorImGuiShell，d3d12，headless）-----
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestEditorImGuiShell --headless 10
+该用例走同一 CefPanelHost，读数（test_output/TestEditorImGuiShell_editor.txt）同样给出 cef_started=1、
+cef_onframe_ready>0、关停后 cef_closed=1 + cef_browser_closed=1；用例日志逐字：
+    TestEditorImGuiShell 4.2：CEF 实时帧 220 帧、oracle 资产树 30 条、...
+    TestEditorImGuiShell 关停通过：shell_shutdown=1、cef_closed=1、cef_browser_closed=1、UDF 收尾=cef-closed
+
+----- 4) 结论 -----
+3.1 的「C# CefPanelHost 创建/销毁面板并收到 OnFrameReady」一条由两组独立用例实测坐实（创建 + 反向回调到达
+计数 + 关闭读数）；其余 3.1 检查链（interface-ids.lock 16/17 连续、check_bindable_audit.py、换锚后的
+check_binding_baseline.py、BindingRegistry 1..N、check_csharp_host_readme.py）证据见 evidence/3.1-绑定接入与校验.txt
+与 evidence/3.1-换锚前后对照.txt，本轮未改动。

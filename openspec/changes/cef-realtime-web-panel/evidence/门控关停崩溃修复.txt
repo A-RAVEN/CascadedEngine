@@ -1,0 +1,47 @@
+===== cef-realtime-web-panel 遗留缺陷修复：红态门控进程关停期 0xC0000005（2026-12-02，交接遗留问题①）=====
+
+----- 1) 现象（修复前）-----
+带 `CASCADED_CEF_GATE=no-cef-init` 或 `no-vulkan-ext` 跑 TestCefWebPanel 时，用例按设计判红并写完
+result.json，随后进程以 0xC0000005 退出；stderr 栈（逐字，%TEMP%\cef-apply2-ev-gate-no-cef-init.log）：
+    Fatal error. System.AccessViolationException: Attempted to read or write protected memory.
+       at Scripting.Generated.Bindings.CefWebview.ICefPanelCalls.Destroy(...)
+       at Scripting.Managed.Editor.CefPanelHost.Shutdown()
+       at Scripting.Managed.Editor.ImGuiEditorShell.Shutdown()
+       at Scripting.Managed.Editor.EditorService.Shutdown(System.String)
+       at Scripting.Managed.Host.Shutdown()
+绿态 exit 0 干净；只有判红后的关停路径崩。
+
+----- 2) 根因（两条，都是"模块先于托管侧释放"）-----
+* 模块管理器按**注册序逆序**销毁实例（CACore/private/CaModuleManager.cpp 的析构循环）；CefWebView 晚于
+  CSharpHost 注册 ⇒ CefPanel 先被 delete，而 CSharpHost 析构里才跑 `Host.Shutdown` → EditorService →
+  ImGuiEditorShell → CefPanelHost.Shutdown。
+* CefPanelHost 用裸指针（`ICefPanelLease{Self=panelInstance}`）持 CefPanel，`IsPanelInstanceAlive` 只比对
+  「登记表里的指针 == 启动时指针」，对象已释放时仍然相等 ⇒ 继续调原生方法。
+修第一处后崩点从 `Destroy` 移到 `CallbackCount`（WriteBlock 读数），再修后又暴露第三处：
+`CefCdpClient.Dispose()` 的泵回调在关停时仍调用 `s_panel.Pump()`（栈：Dispose → PumpUntil →
+ICefPanel.Pump）。三处是同一条根因的不同出口。
+
+----- 3) 修法（机制层，不放松判据）-----
+* CefPanel 析构先 `UnregisterFromScriptHost()`（`SetInterfaceInstance(id, nullptr, nullptr)`）再 `ShutdownCef()`：
+  GetInterfaceApi 对"要求默认实例"的接口读不到实例时回 0，托管侧据此判"模块已先释放"。
+* CefPanelHost.Shutdown 调整顺序：**先**判存活（`IsPanelInstanceAlive`），不存活就写
+  `cef_browser_closed=module-unloaded` 并 `s_panel = null`；**再** `s_cdp.Dispose()`（泵回调此时空转）、
+  再 Destroy。所有读数对 `s_panel == null` 有 0/"-" 兜底。
+* 判定：这不是"降低判据"——红态用例照旧判红（各自点名错误码），改的只是关停路径不再碰已释放对象。
+
+----- 4) 修复后实测（最终二进制 build11，三条门控各起一个进程）-----
+命令模板：$env:CASCADED_CEF_GATE='<门控>'; GPUBackendTester.exe --backend <后端> --test TestCefWebPanel --headless 10
+(a) no-cef-init（d3d12）：进程退出码 1（不再 0xC0000005）；日志 "Fatal error" 计数 0；result.json 逐字：
+    E_CEF_GATE_NO_INIT_RED: 红态构造通过（面板显式错误态：E_CEF_PANEL_CREATE：E_CEF_GATE_NO_INIT：门控
+    _CASCADED_CEF_GATE=no-cef-init_断开了_CEF_初始化（红态构造），帧数 0）—— 用例必须判红
+(b) snapshot-fallback（d3d12）：退出码 1、Fatal 0；result.json：
+    E_CEF_GATE_SNAPSHOT_RED: 红态构造通过（退回快照纹理：cef_fallback=1、帧数 0）—— 实时性断言必须判红
+(c) no-vulkan-ext（vulkan）：退出码 1、Fatal 0；result.json：
+    E_CEF_GATE_NO_VULKAN_EXT_RED: 红态构造通过（缺扩展：cef_external_memory=0、cef_error=…E_CEF_NO_EXTERNAL_MEMORY…、
+    frames=0）—— 用例必须判红
+三条都能在 0.4–0.7 秒内判红（不再等 20 秒预算），关停行正常打印（`[CSharpHost] 托管 Shutdown 返回 0`、
+`[CSharpHost] 运行时已关闭（hostfxr_close 已调用）`）。
+
+----- 5) 同类路径复核 ----
+TestEditorImGuiShell 的红态（no-cef-init / snapshot-fallback）也走这条关停路径：两条都 exit_code=1、
+Fatal 计数 0（见 evidence/4.2-换血对照.txt 第 3 节）。run-all 两后端 22/22 也说明绿态关停无回归。

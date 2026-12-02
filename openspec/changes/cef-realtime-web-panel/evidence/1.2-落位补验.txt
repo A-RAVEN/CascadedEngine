@@ -1,0 +1,44 @@
+===== cef-realtime-web-panel 1.2 补验：加载隔离 + run-all 两后端 + bin/cef 缺位不受影响（2026-12-02 20:1x）=====
+
+----- 1) 产品后端实际加载的 vulkan-1.dll 路径 ≠ bin/cef -----
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --headless 10 --report %TEMP%\cef-apply4-runall-vulkan.json
+      （日志 %TEMP%\cef-apply4-runall-vulkan.log）
+读数（逐字）：
+    RenderBackend_Vulkan: vulkan-1.dll 加载路径=C:\Windows\SYSTEM32\vulkan-1.dll
+判定：路径在 System32，不在 E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef 下 ⇒「AddDllDirectory(bin/cef)
+      不会劫持产品后端的 vulkan-1.dll」这一条成立。
+同一条也在 TestCefWebPanel（vulkan）的进程日志里出现（%TEMP%\cef-apply4-final-cef-vulkan.log），两条一致。
+
+----- 2) run-all 两后端全绿（22 条同进程顺序跑）-----
+D3D12：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --headless 10 --report %TEMP%\cef-apply4-runall-d3d12b.json
+       进程退出码 0；报告 22 条，pass=22，fail=0（逐条 name/status 见报告文件）。
+Vulkan：out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --headless 10 --report %TEMP%\cef-apply4-runall-vulkan.json
+       进程退出码 0；报告 22 条，pass=22，fail=0。
+报告里的 22 条顺序：TestSimpleTriangle / TestTriangleWithConstantColor / TestTriangleWithStructuredBufferColor /
+TestTriangleWithImageBuffer / TestDoublePass / TestComputeBuffer / TestReadback / TestIMGUI / TestScriptHost /
+TestCSharpWindow / TestCSharpTriangle / TestGPUTiming / TestCSharpConstantColor / TestCSharpStructuredBuffer /
+TestCSharpTextureSampling / TestEditorWindowPanel / TestIOErrorChannel / TestCSharpScene / TestCSharpResourceFactory /
+TestCSharpImporter / TestCSharpAssets / TestCSharpWindowCallbacks —— 全部 pass。
+
+----- 3) bin/cef 未落位时其它用例不受影响 -----
+操作：Rename-Item out\build\x64-debug\bin\cef cef_off → 跑用例 → 改回 cef（脚本里 try/finally 同进程完成，已复原）。
+(a) 普通用例：GPUBackendTester.exe --backend d3d12 --test TestSimpleTriangle --headless 10
+    result.json：{"name":"TestSimpleTriangle","status":"pass","duration_ms":127,"exit_code":0}；退出码 0。
+    说明：bin/cef 缺位不影响非 CEF 用例。
+(b) CEF 面板用例：GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+    result.json：status=fail、exit_code=1、error =
+      "E_CEFWEBPANEL_CREATE: 面板没有启动：cef_started=、cef_error=E_CEF_PANEL_CREATE：
+       E_CEF_RUNTIME_MISSING：找不到_libcef.dll：E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+       （先运行_CefWebView/fetch-cef.ps1_并构建，post-build_会落位到_bin/cef）"
+    进程退出码 1；日志里 "Fatal error" 计数 = 0（干净失败，不是崩溃/黑图）。
+    说明：CEF 面板用例显式点名缺 libcef.dll 的绝对路径，不是静默不可用。
+(c) 附带读数：bin/cef 缺位时 TestCSharpImporter（d3d12）也 pass（394→471ms 区间，见 %TEMP%\cef-apply4-importer-nocef.log）,
+    证明「缺位不影响其它用例」不只覆盖图形用例。
+
+----- 4) 落位六项与两条排除（沿用 evidence/1.2-落位.txt 的同一脚本与判据）-----
+stage-cef-runtime.ps1 自带检查：libcef.dll / Resources / locales / icudtl.dat / resources.pak / LICENSE.txt
+六项 Test-Path 全 True；bin/cef/vulkan-1.dll 与 bin/cef/d3dcompiler_47.dll 全 False。
+本文件第 1 节的路径读数与之构成 design D5 的「验收三件套」：排除两项、路径读数、run-all 两后端。
+
+----- 5) 结论 -----
+1.2 的三条验收（路径读数 ≠ bin/cef、run-all 两后端全绿、bin/cef 缺位不影响其它用例）全部实测通过。

@@ -85,6 +85,11 @@ add_subdirectory ("ShaderCompilerSlang")
 # C# 宿主（把 CoreCLR 拉进本进程；手写壳，见 openspec/changes/.../csharp-hostfxr-bootstrap）
 add_subdirectory ("CSharpHost")
 
+# cef-realtime-web-panel 1.1：CEF 实时网页面板宿主模块（从 cef-accelerated-osr-spike 探针提炼）。
+# 依赖 CEF 158.0.6 分发包（out/cef/cef158，CefWebView/fetch-cef.ps1 准备）；找不到包时 configure
+# 显式失败（产品构建必须能落位运行时，不接受静默缺面板）。
+add_subdirectory ("CefWebView")
+
 # Render backends
 add_subdirectory ("VulkanRenderBackendNew")
 add_subdirectory ("D3D12RenderBackend")

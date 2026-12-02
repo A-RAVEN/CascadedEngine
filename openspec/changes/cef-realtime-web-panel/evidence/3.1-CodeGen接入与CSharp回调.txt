@@ -1,0 +1,53 @@
+===== cef-realtime-web-panel 3.1 CodeGen 接入 + C# CefPanelHost 生命周期实测（2026-12-02 18:2x）=====
+
+----- 1) interface-ids.lock：host 段取 16/17 且连续（high water 17）-----
+# scope host
+13  IResourceRegistry   cs_script::IResourceRegistry        Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h
+14  IImGui              imgui_display::IImGui              IMGUIContext/header/IMGUIContext/IImGui.h
+15  IImGuiUI            imgui_display::IImGuiUI            IMGUIContext/header/IMGUIContext/IImGuiUI.h
+16  ICefPanelCallback   cef_webview::ICefPanelCallback     CefWebView/header/CefWebView/ICefPanel.h
+17  ICefPanel           cef_webview::ICefPanel             CefWebView/header/CefWebView/ICefPanel.h
+# high water 17
+（16 是反向接口 ICefPanelCallback、17 是正向接口 ICefPanel，段内连续、无空洞。）
+
+----- 2) check_bindable_audit.py（INTERFACES + 审计表已加行）-----
+扫描 18 个接口、对账 151 条方法、命中 0 处问题
+审计表：openspec\changes\archive\2026-10-18-csharp-bindable-surface\evidence\bindable-audit.md
+exit=0
+
+----- 3) check_binding_baseline.py --baseline evidence/3.1-新锚-基线产物哈希.txt -----
+基线对账：缺失 0 / 不一致 0 / 多余 0
+exit=0
+旧锚 203 条封存为 evidence/3.1-旧锚封存-基线产物哈希.txt；换锚前后对照见 evidence/3.1-换锚前后对照.txt
+
+----- 4) BindingRegistry 编号常量 1..17 连续（末两行）-----
+inline constexpr uint32_t kBindingInterfaceIdcef_webview__ICefPanelCallback = 16u;  // cef_webview::ICefPanelCallback
+inline constexpr uint32_t kBindingInterfaceIdcef_webview__ICefPanel = 17u;           // cef_webview::ICefPanel
+
+----- 5) check_csharp_host_readme.py -----
+ABI 版本：README v12 / 生成 kEngineApiVersion=12
+函数表大小：README 56 字节 / 生成 static_assert 56 字节
+接口编号表：README 17 行 [1..17] / 生成头 17 项 / EngineApi 2 个字段 / C# 17 个常量
+探针开关：代码里读到 30 个，README 表里 57 个
+问题 0 处
+exit=0
+（以上 1–5 的原始输出见 evidence/3.1-绑定接入与校验.txt，本次复跑结果一致。）
+
+----- 6) C# `CefPanelHost` 创建面板 → 收到 OnFrameReady → 销毁面板（本次新增实测）-----
+为什么这条单独列：1–5 证明的是"绑定产物/编号/README 对得上"，不证明**反向回调真的到 C#**。
+为此在 `CefPanelHost.CefPanelCallbackImpl` 里加了两个到达计数（C# 侧自增，不读 C++ 读数）：
+  cef_onframe_ready = 反向 OnFrameReady 被调的次数
+  cef_onloadend     = 反向 OnLoadEnd 被调的次数
+读数文件快照（test_output/TestCefWebPanel_editor.txt 末尾）：
+  D3D12  ：cef_started=1、cef_frame_count=290、cef_onframe_ready=290、cef_onloadend=2、cef_closed=1
+  Vulkan ：cef_started=1、cef_frame_count=192、cef_onframe_ready=192、cef_onloadend=2、cef_closed=1
+判定：
+  * **创建**：cef_started=1（CefPanelHost.Start 里 ICefPanel.Create 成功）；
+  * **收到 OnFrameReady**：cef_onframe_ready 与引擎侧 cef_frame_count **逐帧对齐**（290/290、192/192，
+    一个不漏），证明 ICefPanelCallback 反向绑定与句柄 Resolve 走通，不是只读 C++ 计数；
+  * **销毁**：cef_closed=1（CefPanelHost.Stop → ICefPanel.Destroy → OnBeforeClose），
+    且进程退出码 0、无新增崩溃转储（两后端各一次：d3d12 6774 ms、vulkan 5094 ms）。
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --test TestCefWebPanel --headless 10
+原始日志：%TEMP%\cef-apply2-ev2-d3d12.log / -perTest.log / -readings.txt（vulkan 同名）
