@@ -1,0 +1,7 @@
+{
+  "id": "存在-004",
+  "claim": "proposal 的分发体积写「产品包 +约 500MB（CEF 标准包解包后，含 Debug/Release 双 libcef.dll；发布只带 Release 则 +约 350MB 解包态）」，但仓库里同一份标准包解包后的实测是整棵树 959,337,385 字节（约 915MiB）：Release 351,188,512 字节（约 335MiB）+ Debug 497,988,632 字节（约 475MiB）= 849,177,144 字节（约 810MiB），Resources 另 91,602,415 字节（约 87MiB）；两个 libcef.dll 单独就有 301,870,592 + 444,617,728 = 746,488,320 字节。调研纪要也写「解包后通常再涨 2–4 倍」（353.5MB × 2 = 707MB 起）。「约 500MB」既不等于实测的 915MiB，也低于调研下界，低估约 400MB。",
+  "severity": "misleading",
+  "evidence": "命令与输出见 证据-存在-004.md。要点：`(Get-ChildItem 'out/cef/cef158' -Recurse -File | Measure-Object Length -Sum).Sum` = 959,337,385 字节（约 915MiB）；其中 Release = 351,188,512、Debug = 497,988,632，两者合计 849,177,144；Resources = 91,602,415；`out/cef/cef158/Release/libcef.dll` = 301,870,592、`Debug/libcef.dll` = 444,617,728。`evidence/调研-cef加速离屏.md:68` 写标准包 370,677,054 字节（353.5MB）、「解包后通常再涨 2–4 倍（推断）」；proposal.md:36 写「+约 500MB（含 Debug/Release 双 libcef.dll）」。",
+  "suggestion": "改成「含 Debug/Release 双 libcef 的解包态实测约 915MiB（整棵树 959,337,385 字节；Release 335MiB + Debug 475MiB + Resources 87MiB），发布只带 Release 约 335–350MiB 的 bins、加上 Resources 约 420–440MiB」，并写清测量口径（out/cef/cef158 整树递归求和）；不想写死就给「约 0.9GiB」并附测量命令，别把 500MB 当既有事实。"
+}

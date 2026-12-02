@@ -1,0 +1,8 @@
+{
+  "id": "一致-004",
+  "claim": "帧率锚的溯源引用错两处：design 把 windowless_frame_rate=60 的出处写成「spike 修订记录 15」，但修订 15 是「下载包改标准包」；写着「显示器实测 + Vuplex 先例」的是修订 1「vsync 锚错误」。spec 的通用约定把继承范围写成「修订记录 15–21」，而帧率锚（60 与 16.667ms 的来源）在修订 1，不在这个范围里。proposal 又沿用「vsync 预算锚」的说法，与 spike design D5「回调节奏由 windowless_frame_rate 合成，不是显示器 vsync」以及修订 1 的纠正相反（vsync 这一处与溯源-001 重叠，本主张只新增编号引用错误这一条）。",
+  "severity": "misleading",
+  "evidence": "design.md:10「**帧率锚**：`windowless_frame_rate=60`（spike 修订记录 15 的出处：显示器实测 + Vuplex 先例）；不设会被 CEF 默认 30 锁节奏。」spike tasks.md 修订记录 15 的正文是「下载包改标准包」（minimal 包不含 libcef_dll_wrapper 源码；tasks 1.1 写死标准包 370,677,054 字节 + sha1 d26c98395260cec5748237018f141dbf79502b5c）；「默认 60，出处=显示器实测+Vuplex 先例」出现在修订记录 1「vsync 锚错误」。spike evidence/7.1-结论.md:41 也把 15–21 概括为「标准包/环境变量桥/池化定义/simultaneous-access 对象/生命周期取点与预热/multi-mip 形态」，不含帧率锚。specs/cef-webview/spec.md:3 把继承范围写成「修订记录 15–21」，同样漏掉修订 1。proposal.md:29「判据沿用 spike 的 vsync 预算锚」与 spike design D5「CEF 离屏的合成器节奏由 CefBrowserSettings.windowless_frame_rate 合成，不是显示器 vsync；默认 30（kDefaultFrameRate=30）」及修订 1 的纠正相反。附带事实：spike tasks.md 与 design.md 在磁盘上是双重编码（UTF-8 文本里套一层 CP1252 映射后的 UTF-8），常规 UTF-8 读取显示乱码，以上引文经解码脚本读出，命令与输出见证据文件。",
+  "suggestion": "design.md:10 改成「spike 修订记录 1（帧率锚来自 windowless_frame_rate；出处：显示器实测 + Vuplex 先例）」或直接引 evidence/7.1-结论.md 第二节；spec.md:3 的继承范围改成「修订记录 1 与 15–21」，或按主题分别引（帧率锚引 1，池化引 17，simultaneous-access 引 18，生命周期引 19/20，multi-mip 引 21）；proposal.md:29 的「vsync 预算锚」改成「windowless_frame_rate=60 的帧间隔预算」。另把 spike tasks.md/design.md 的双重编码问题记进主循环待办——那是被引依据，常规工具读不出来就无法复核。",
+  "artifact": "design.md:10、specs/cef-webview/spec.md:3、proposal.md:29"
+}

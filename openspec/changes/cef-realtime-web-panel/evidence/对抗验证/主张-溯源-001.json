@@ -1,0 +1,7 @@
+{
+  "id": "溯源-001",
+  "claim": "新工件把 spike 的「回调内拷贝 p95 ≤16.667ms」预算改成「输入到画面更新 ≤1 帧间隔预算（16.667ms）」的验收判据，但 spike 从未测过输入转发（D7 明写不做输入转发），且其 5.1 实测加速回调间隔 p95 为 D3D12 31.392ms、Vulkan pooled 21.002ms，已大于 16.667ms；该判据没有出处，且与自家实测的帧到达节奏矛盾。",
+  "severity": "blocking",
+  "evidence": "proposal.md:28「延迟 ≤1 帧间隔预算（16.667ms@60）」、:29「判据沿用 spike 的 vsync 预算锚」；specs/cef-webview/spec.md:42「输入到画面更新 ≤1 帧间隔预算（16.667ms）」。spike 侧：design.md D5 的 16.667ms 只用于「回调内『打开+拷贝+等待』p95」；design.md D7 明写「不做……输入转发」；5.1-性能.txt 的实测回调间隔 p95 为 D3D12 31.392ms、Vulkan reopen 22.687ms、Vulkan pooled 21.002ms（p50 分别 15.563/20.567/19.212ms），均高于或接近 16.667ms。5.1 还写明「帧率锚仍是探针显式设置的 windowless_frame_rate=60」，CEF 节奏不是显示器 vsync（spike tasks 修订记录 1 已把 vsync 说法纠正为帧间隔预算）。",
+  "suggestion": "删掉这条输入延迟 MUST，或改成可测且不与实测节奏矛盾的口径：把「输入事件 → OnAcceleratedPaint 回调」与「输入事件 → 上屏」分开定义，阈值按新用例实测回填（例如先记录 p50/p95，再定不超过实测回调间隔 p95 加 1 帧）；若坚持 1 帧预算，须先给出 CEF 输入到合成的实测依据，并把「vsync」改成「windowless_frame_rate=60 的帧间隔预算」。"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "存在-003",
+  "claim": "design/spec/tasks 要求把 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 在配置表标注「仅独立壳窗（快照）」，但这个消费方不存在：该键全仓库只有 `ImGuiEditorShell` 读（ImGuiEditorShell.cs:43 定义、:451 读、:206 交给资产探针），再经 AssetBrowserProbe.cs:334 赋给 WebViewPanelHost.CaptureIntervalTicks；独立 WebView2 壳窗（EditorWindow.cs）的抓窗间隔是写死的 `DockCaptureIntervalTicks = 30`，注释明写「自检钩子内部常量，不是产品配置」（:28-30），SpikeWindow.cs:26 同样是常量，两者都不读这个环境变量。CEF 面板切走后该键没有消费者（即使壳启动时还读一次，读到的值也没有作用点）；proposal.md:13 自己写的处置是「随之废弃」，与 design/spec/tasks 的「仅独立壳窗」互相矛盾。",
+  "severity": "blocking",
+  "evidence": "命令与输出见 证据-存在-003.md。要点：`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 在 Scripting/CSharpHost 的命中只有 ImGuiEditorShell.cs:24/:43、AssetBrowserProbe.cs:325、CSharpHost/README.md:127/:491；读值是 ImGuiEditorShell.cs:451 `Environment.GetEnvironmentVariable(CaptureIntervalVariable)`。EditorWindow.cs:30 `private const int DockCaptureIntervalTicks = 30;`（:28 注释「自检钩子内部常量，不是产品配置」），SpikeWindow.cs:26 `private const int CaptureIntervalTicks = 30;`，这两个文件没有任何对 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 的读取。",
+  "suggestion": "统一成「废弃」：从 `CSharpHost/README.md` 配置表删掉该键，或标注「CEF 面板起不再读取；独立壳窗从未读取（其抓窗间隔是常量 30）」，并同步 proposal/design/spec/tasks 四处措辞。若确实想让独立壳窗可配，先给 EditorWindow 写读该键的实现与可失败验收，再谈「仅独立壳窗」的标注。"
+}

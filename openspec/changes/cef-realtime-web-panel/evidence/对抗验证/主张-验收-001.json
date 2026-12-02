@@ -1,0 +1,12 @@
+{
+  "id": "验收-001",
+  "claim": "实时性与内容两个像素判据在真实资产面板上没有观测对象。D6 要求「资产面板区域读回帧的帧计数器条纹连续 N 帧前进」并比对「5 采样点（D1a 测试页同款写死色）」，tasks 3.2 也要求「面板块计数条纹逐帧前进（非快照）」；但资产面板加载的 EditorWeb/assets.html 是纯 DOM 树，全文没有 canvas、没有 requestAnimationFrame、没有帧计数器、没有写死色块；条纹与五色块只存在于 spike 的 Test/CefOsrSpike/resources/test-page.html（1280×720）。tasks 既没有说 2.1/2.2 在哪个页面测，也没有任何任务给 assets.html 加条纹/色块，或把测试页装进资产面板。spike 自己的 assets 页 6.2 对拍（6.2-assets-compare.txt）五个采样点读数全是页面背景 (20,23,28)，空白页同样能拿 100%，证明这套判据在真实页上没有内容鉴别力；且五点坐标 (80,80)/(1200,80)/(80,640)/(1200,640)/(640,360) 是给 1280×720 页面的，资产探针面板写死 480×320、编辑器 dock 默认高 240，三点必出界。",
+  "severity": "blocking",
+  "evidence": "命令与原始输出见 evidence/对抗验证/证据-验收-001.md。要点：① `Select-String -Path 'EditorWeb\\assets.html','EditorWeb\\dist\\assets.html','EditorWeb\\src\\assets.ts' -Pattern 'canvas|requestAnimationFrame|帧计数器|counter|barcode|条纹|sample'` 零命中；② tasks.md 对 `test-page|测试页|D1a|assets\\.html|资产页` 零命中；③ design.md:41 逐字「资产面板区域读回帧的帧计数器条纹连续 N 帧前进」、:42 逐字「5 采样点（D1a 测试页同款写死色）一致率 100%」；④ test-page.html:43-44 是 `<canvas id=\"stage\" width=\"1280\" height=\"720\">` 与 `<div id=\"counter\">帧计数器：0</div>`，:56-58 是 16 位条纹版式，:65-73 是四角 160×160 色块；⑤ probe_common.cpp:17-23 的五个坐标是 (80,80)、(1200,80)、(80,640)、(1200,640)、(640,360)，probe_common.h:5 注明「纹理尺寸 1280×720」；⑥ 6.2-assets-compare.txt:5-9 五点全部读到 (20,23,28)；⑦ AssetBrowserProbe.cs:6「尺寸写死 480x320」、:721 默认 URL 为 `/assets.html`；CSharpHost/README.md:122 的 dock 高默认 240。",
+  "suggestion": "二选一并写死到 tasks：(A) 2.1/2.2/4.1 明确改成「在 TestCefWebPanel 里加载一张与 test-page.html 同版的 1280×720 专用测试页」并写死页面来源、尺寸、采样点坐标与 RGBA，把 D6 的「资产面板区域」从条纹判据里删掉；资产面板的实时性另用可观测信号（见 验收-002 的输入延迟或受控页面变更）验证，不再借用测试页像素。(B) 若坚持在真实资产页上做实时性，必须新增一条任务给 assets.html 加测试专用条纹/计数器（写明生产是否显示、如何关闭），并在 tasks 里点名该任务。另：D6 的「内容」判据要么落到测试页（写死 5 点 RGBA），要么落到资产页的真实内容（用 oracle 读树条目而不是像素），不能像现在这样把「资产面板区域」与「D1a 测试页同款写死色」拼在一句里；红态「静态缓存帧无法伪造」还需要一个可构造的缓存帧门控（现有 spike 的 `--gate cache-handle` 只在 Test/CefOsrSpike 探针里，产品 tasks 没有对等物）。",
+  "recheck": {
+    "as_of": "2026-12-02T13:21+08:00",
+    "status": "部分覆盖：实时性判据已移到 D1a 测试页；内容判据、页面坐标与「静态副本」仍未闭合",
+    "note": "design.md:45 改为「实时性用 D1a 动态测试页（条纹）」，tasks 3.2/4.1 点名 D1a；但 design.md:46 的内容判据仍是「assets.html 静态副本的写死点（背景 (20,23,28) 等）」——五个点全是背景，空白页也能 100%，且「静态副本」没有文件/任务，五点坐标仍是 1280×720 的 (80,80)…(1200,640)，与 480×320 面板/240 dock 高不匹配；tasks 3.2 的「面板显示实时帧（D1a 测试页…）」与「资产浏览器面板」目标仍歧义。spec.md:3/28 已于 13:20:26 同步为「内容用 assets.html 静态副本写死采样点」，但采样点坐标/RGBA、「静态副本」文件与生成任务仍未定义；design.md:46 仍用背景点。"
+  }
+}

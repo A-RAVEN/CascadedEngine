@@ -1,0 +1,7 @@
+{
+  "id": "溯源-002",
+  "claim": "分发体积「+约 500MB（标准包解包后，含 Debug/Release 双 libcef.dll）/ 发布只带 Release 则 +约 350MB」没有可核出处，且与磁盘实测不符：标准包解包后 959,337,385 字节（约 915MiB/959MB），Debug+Release 两个 libcef.dll 单独就有 746,488,320 字节；Release 目录虽为 351,188,512 字节，但发布还必须带 Resources（91,602,415 字节，内含 locales/pak/icudtl），Release-only 实际至少 442,792,618 字节。",
+  "severity": "blocking",
+  "evidence": "proposal.md:36 的两个数字；design.md:54「+350MB 解包态」。调研-cef加速离屏.md:68 只给出「标准包 370,677,054 字节（353.5MB）……解包后通常再涨 2–4 倍（推断）」，没有 500/350 这两个数。实测（Get-ChildItem 递归求和）：out/cef/cef158 合计 959,337,385 字节；Debug 497,988,632（libcef.dll 444,617,728）、Release 351,188,512（libcef.dll 301,870,592）、Resources 91,602,415；Release+Resources+LICENSE=442,792,618 字节。按 proposal 自己写的「含 Debug/Release 双 libcef.dll」，两个 DLL 合计 746,488,320 字节，已超过 500MB。",
+  "suggestion": "用实测替换：标准包解包 959,337,385 字节（915MiB）；Release-only 运行时至少 442,792,618 字节（Release 351,188,512 + Resources 91,602,415 + LICENSE），若沿用 spike 的「Resources 与根下 locales/pak/icu 并存」布局则约 537MB；在 proposal/design 写明测算口径与字节数，并说明这是压缩包体积的 2.4–2.7 倍，与调研「2–4 倍（推断）」一致。"
+}

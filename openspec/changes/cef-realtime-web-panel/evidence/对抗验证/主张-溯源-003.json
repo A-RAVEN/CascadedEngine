@@ -1,0 +1,7 @@
+{
+  "id": "溯源-003",
+  "claim": "WebView2 快照退役的依赖面说明有两处与代码不符：① `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 被写成「仅独立壳窗」，但全仓只有 ImGuiEditorShell 读它，独立壳窗 EditorWindow/SpikeWindow 用的是各自常量 30，从不读该键；② `TestImGuiAssetBrowser` 被说成「它测的是独立壳窗链」，但该用例显式设 SHELL=off、无壳窗，测的是 ImGui 资产浏览器探针的 WebView2 快照链。",
+  "severity": "misleading",
+  "evidence": "design.md:30 与 specs/cef-webview/spec.md:60、tasks.md:15 都要求把该键标注「仅独立壳窗」；proposal.md:13 又说「随之废弃」。代码：Scripting/Managed/Editor/ImGuiEditorShell.cs:43 定义该键、:451 读取；EditorWindow.cs:30 `private const int DockCaptureIntervalTicks = 30`（:407 注释说明它只服务 capture-dock 自检抓窗）、SpikeWindow.cs:26 同；CSharpHost/README.md:127 原文「ImGui 壳里资产浏览器面板的 CapturePreviewAsync 间隔」。Test/GPUBackendTester/Main.cpp:16823-16824 注释「仅后端模式：CASCADED_EDITOR_SHELL=off 起服务——窗口计数不增（无壳窗）」，:17041-17042 实际设 SHELL=off；该用例断言的是 asset_capture_ok/webview_capture_ok 与 ImGui 探针窗，不是独立壳窗。独立壳窗链的用例是 TestEditorAssetBrowser / TestEditorWindowPanel，未出现在 design D6 的回归名单里。",
+  "suggestion": "把配置表说明改成事实：该键只被 ImGui 壳读取，CEF 面板接管后无消费者，应删除或标「已废弃（无消费者）」；独立壳窗的 30 帧常量是 EditorWindow.DockCaptureIntervalTicks/SpikeWindow.CaptureIntervalTicks，与配置键无关。回归名单改成：TestEditorImGuiShell（oracle 换 CEF 链）+ TestEditorAssetBrowser/TestEditorWindowPanel（独立壳窗链，保持 WebView2 实时控制器）+ TestImGuiAssetBrowser（保留但注明它只覆盖旧 ImGui 探针快照链，不再代表产品路径）。"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "验收-002",
+  "claim": "「输入到画面更新 ≤1 帧间隔预算（16.667ms）」没有测量方案、没有承接任务，按现有工件不可执行。spec.md:42 与 proposal.md:28 立了这条判据，但 design D6 的输入判据只有「SendInput 真实鼠标点树 → details.open 1→0；滚轮 → 树滚动」，tasks 3.2 与 4.1 都没有延迟读数；四份工件里没有一处写「输入时间戳」「帧时间戳」由谁打、打在哪、p95 怎么算、分母是多少。现有 TestEditorImGuiShell 的类似判据是帧号差 `asset_input_capture_start_frame - asset_inject_frame ∈ [0,1]`（Main.cpp:19484-19496），它依赖快照链的「输入后立即补捕」，换 CEF 后补捕机制不存在；帧号分辨率恰好等于 16.667ms，用帧号量「≤16.667ms」在边界上不可判，用墙钟量又没有时钟。另：spec 写「真实鼠标（SendInput 链）」，现有测试注入的是 ImGui `io.AddMousePosEvent/AddMouseButtonEvent`（Main.cpp:18307-18308），没有任何任务加 SendInput。",
+  "severity": "blocking",
+  "evidence": "命令与原始输出见 evidence/对抗验证/证据-验收-002.md。要点：① spec.md:42 逐字「输入到画面更新 ≤1 帧间隔预算（16.667ms）」；proposal.md:28 逐字「延迟 ≤1 帧间隔预算（16.667ms@60）」；② design.md D6 的输入行（:43）没有延迟；tasks.md:15（3.2）、:18（4.1）没有延迟；③ 对 tasks.md 跑 `Select-String -Pattern '16\\.667|时间戳|延迟|timestamp|QPC|QueryPerformance'` 只命中 2.1 的内部回调 p95，输入侧零命中；对 design.md 跑 `16\\.667|延迟` 只命中回调 p95/风险表；④ Main.cpp:19484-19496 逐字 `long long const inputFrame = readInt(\"asset_inject_frame\");`、`long long const inputCaptureFrame = readInt(\"asset_input_capture_start_frame\");`、`if (inputGap < 0 || inputGap > 1)`；⑤ Main.cpp:18307-18308 逐字 `io.AddMousePosEvent(mouseX, mouseY);`、`io.AddMouseButtonEvent(0, mouseDown);`，全仓无 `SendInput`；⑥ spike design.md:70 明写「不做……输入转发」，spike 从未测过输入延迟，这条判据没有可继承的实测。",
+  "suggestion": "把判据写成可执行的测量规格并新增一条实现任务：① 定义 `t_input` = 调用 CEF `SendMouseClickEvent` 的那一帧的 QPC 时间（或 ImGui 收到事件时）；`t_present` = 第一帧读回/上屏后能证明 `details.open` 已翻转为 0 的 `OnAcceleratedPaint` 回调时间；两者都用 `QueryPerformanceCounter`，写死读数键（如 `cef_input_frame_qpc`、`cef_visual_change_qpc`）。② 写清「画面更新」的观测量：是像素读回里 Shaders 行消失、还是 oracle 的 `details.open` 变 0；不能用 oracle 脚本往返时间冒充帧时间。③ 写死样本数（≥120 次输入）、p50/p95 与判红条件，并把这条量测放进 TestCefWebPanel，而不是只放在人工交互里。④ 若要保留「≤1 帧」，就明确按帧号计（≤1 帧），删掉毫秒或写明换算只用于报告；若要毫秒判据，先给出 CEF 输入到合成链的实测依据。⑤ 把「真实鼠标（SendInput 链）」改成测试实际走的注入链（ImGui 注入 + CEF `SendMouse*`），或新增一条 SendInput 驱动任务与对应时间戳。",
+  "recheck": {
+    "as_of": "2026-12-02T13:21+08:00",
+    "status": "部分覆盖：毫秒判据已删、改成帧号差；spec 未同步，且「画面反映帧号」的检测点仍未定义",
+    "note": "proposal.md:28、tasks 3.2/4.1、design.md:47 改成「输入帧号→画面反映帧号差 ≤2 个回调帧」；spec.md:42 已于 13:20:26 同步为「输入帧号→画面反映帧号差 ≤2 个回调帧」，但仍写「真实鼠标（SendInput 链）」，且「画面反映帧号」的检测点未定义。CEF 回调序号只能给帧号，不能判断哪一帧的画面已经反映输入；assets.html 没有条纹，必须定义逐帧读回/像素变化或 oracle 采样点。≤2 的推导（下一 vsync 生效 + 一帧余量）是新约定，尚未实测。"
+  }
+}

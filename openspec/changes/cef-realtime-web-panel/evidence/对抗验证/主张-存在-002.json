@@ -1,0 +1,7 @@
+{
+  "id": "存在-002",
+  "claim": "design D1 把 `windowless_frame_rate=60` 的出处写成「spike 修订记录 15 的出处：显示器实测 + Vuplex 先例」，但 spike 的修订记录 15 讲的是下载包从 minimal 换标准包（172.6MB 不含 wrapper 源码 → 370,677,054 字节标准包 + sha1），与帧率无关。帧率锚的真正出处在 spike design D5（`windowless_frame_rate = 60`，本机显示器实测 + Vuplex 默认 60fps 先例）和 `evidence/2.1-适配器.txt` 的 GetDisplayModeList 读数。照「修订记录 15」去核，核到的是包选择，核不到帧率出处。",
+  "severity": "misleading",
+  "evidence": "命令与输出见 证据-存在-002.md。要点：spike tasks.md:46 第 15 条标题为「下载包改标准包」，正文写 minimal 包 172.6MB 不含 `libcef_dll_wrapper` 源码、改后写死标准包 370,677,054 字节 + sha1 `d26c98395260cec5748237018f141dbf79502b5c`；spike evidence/7.1-结论.md:41 也把 15–21 概括为「标准包/环境变量桥/池化定义/simultaneous-access 对象/生命周期取点与预热/multi-mip 形态」。帧率锚原文在 spike design.md:48（D5），2.1-适配器.txt:21 的 GetDisplayModeList 刷新率列表含 60。",
+  "suggestion": "把 design.md:10 的「spike 修订记录 15 的出处」改成「spike design D5 帧率锚（`evidence/2.1-适配器.txt` 的 GetDisplayModeList 实测刷新率含 60；Vuplex 默认 60fps 先例）」；若要引修订记录，至少不要指 15（它是下载包选择），改引与帧率无关的条目没有意义，直接引 D5 即可。"
+}

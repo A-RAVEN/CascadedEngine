@@ -1,0 +1,7 @@
+{
+  "id": "存在-001",
+  "claim": "design D1 写「从 spike 探针（Test/CefOsrSpike/）提炼：CefHost、FrameConsumer、D3D12Copier/VulkanImporter（两条帧通路）」，但 VulkanImporter 这个符号在全仓库不存在：spike 里 Vulkan 通路的类名是 VulkanCopier（Test/CefOsrSpike/vulkan_copy.h:25），文件名是 vulkan_copy.h。四个被点名的组件里三个能按类名逐字命中，第四个是拼出来的名字，照工件去搜会零命中。",
+  "severity": "misleading",
+  "evidence": "命令与输出见 证据-存在-001.md。要点：`Select-String -Path 'Test/CefOsrSpike/*.h' -Pattern 'class (CefHost|FrameConsumer|D3D12Copier|VulkanImporter)'` 只命中 cef_host.h:22 `class CefHost`、frame_consumer.h:16 `class FrameConsumer`、d3d12_copy.h:13 `class D3D12Copier`；VulkanImporter 零命中，`vulkan_copy.h:25` 是 `class VulkanCopier`。在 openspec/Test/Scripting/IMGUIContext/Interface 里全文搜 `VulkanImporter`，唯一命中就是 design.md:7 自己。",
+  "suggestion": "把 `VulkanImporter` 改成 `VulkanCopier`（`Test/CefOsrSpike/vulkan_copy.h`），或写成「Vulkan 导入通路（`vulkan_copy.h` 的 `VulkanCopier`）」；如果产品模块打算改名，写明「产品侧新名」而不是声称 spike 里已有这个类。"
+}
