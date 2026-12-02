@@ -1,0 +1,14 @@
+页面=test
+WebView2 运行时版本=158.0.4370.45
+CEF 图=E:\Projects\CascadedEngine\openspec\changes\cef-accelerated-osr-spike\evidence\6.2-test-cef.png
+WebView2 图=E:\Projects\CascadedEngine\openspec\changes\cef-accelerated-osr-spike\evidence\6.2-test-webview2.png
+采样点 左上角块 #FF0000 (80,80)：CEF=(255,0,0) WebView2=(255,0,0) 相等
+采样点 右上角块 #00FF00 (1200,80)：CEF=(0,255,0) WebView2=(0,255,0) 相等
+采样点 左下角块 #FFFF00 (80,640)：CEF=(255,255,0) WebView2=(255,255,0) 相等
+采样点 右下角块 #FF00FF (1200,640)：CEF=(255,0,255) WebView2=(255,0,255) 相等
+采样点 中心底色 #0000FF (640,360)：CEF=(0,0,255) WebView2=(0,0,255) 相等
+差异像素比例=0.000000%（0 像素）
+文本/抗锯齿区（排除 5 点邻域与四角块）差异像素比例=0.000000%（0/818911 像素）
+差异来源裁定：本次逐像素零差异，无需裁定。
+5 点纯色采样：逐点精确相等（通过）
+差异热区图=E:\Projects\CascadedEngine\openspec\changes\cef-accelerated-osr-spike\evidence\6.2-test-diff.png

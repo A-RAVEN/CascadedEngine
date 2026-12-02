@@ -1,0 +1,713 @@
+﻿===== CEF 158.0.6 标准包下载校验日志 =====
+[23:18:54] CEF 下载脚本启动：版本 158.0.6，标准包 370677054 字节
+[23:18:54] 仓库根：E:\Projects\CascadedEngine
+[23:18:54] 解包目标：E:\Projects\CascadedEngine\out\cef\cef158
+[23:18:54] 开始下载：https://cef-builds.spotifycdn.com/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_windows64.tar.bz2
+[23:25:56] 下载完成，大小 370677054 字节。校验 sha1……
+[23:25:57] sha1 校验通过：d26c98395260cec5748237018f141dbf79502b5c
+[23:25:57] 解包到临时目录：E:\Projects\CascadedEngine\out\cef\extract-tmp
+[23:26:29] 已删除压缩包以省磁盘（要保留压缩包用 -KeepArchive）。
+[23:26:29] 解包完成：E:\Projects\CascadedEngine\out\cef\cef158
+CEF 下载与解包：OK
+  cef_root=E:\Projects\CascadedEngine\out\cef\cef158
+  version=158.0.6
+  sha1=d26c98395260cec5748237018f141dbf79502b5c
+===== 默认构建（option OFF）回归日志末尾 =====
+=== CascadedEngine Build Script (Python) ===
+  Visual Studio : C:\Program Files\Microsoft Visual Studio\2022\Community
+  Config        : Debug (preset x64-debug)
+  Build dir     : E:\Projects\CascadedEngine\out\build\x64-debug
+============================================================
+[1/2] Configuring CMake...
+============================================================
+
+  cmake --preset x64-debug -DGIT_EXECUTABLE="C:/Program Files/Git/cmd/git.exe"
+-- CPM: Adding package glm@1.0.1 (1.0.1)
+CMake Deprecation Warning at out/build/x64-debug/_deps/glm-src/CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+CMake Deprecation Warning at out/build/x64-debug/_deps/glm-src/CMakeLists.txt:2 (cmake_policy):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+-- GLM: Version 1.0.1
+-- GLM: Build with C++ features auto detection
+-- CPM: Adding package imgui@1.91.6-docking (v1.91.6-docking)
+-- Populating imgui
+-- Configuring done (0.2s)
+-- Generating done (0.1s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-debug/_deps/imgui-subbuild
+[0/7] Performing update step for 'imgui-populate'
+-- Already at requested tag: v1.91.6-docking
+[1/7] No patch step for 'imgui-populate'
+[3/7] No configure step for 'imgui-populate'
+[4/7] No build step for 'imgui-populate'
+[5/7] No install step for 'imgui-populate'
+[6/7] No test step for 'imgui-populate'
+[7/7] Completed 'imgui-populate'
+-- CPM: Adding package assimp@5.4.3 (v5.4.3)
+-- Shared libraries enabled
+-- compiling zlib from sources
+-- tinyusdz disabled
+-- Enabled importer formats: AMF 3DS AC ASE ASSBIN B3D BVH COLLADA DXF CSM HMP IRRMESH IQM IRR LWO LWS M3D MD2 MD3 MD5 MDC MDL NFF NDO OFF OBJ OGRE OPENGEX PLY MS3D COB BLEND IFC XGL FBX Q3D Q3BSP RAW SIB SMD STL TERRAGEN 3D X X3D GLTF 3MF MMD
+-- Disabled importer formats: USD
+-- Enabled exporter formats: OBJ OPENGEX PLY 3DS ASSBIN ASSXML M3D COLLADA FBX STL X X3D GLTF 3MF PBRT ASSJSON STEP
+-- Disabled exporter formats:
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:885 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:886 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:887 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:888 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:889 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:890 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:891 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:892 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-debug/_deps/assimp-src/CMakeLists.txt:893 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+-- CPM: Adding package stb@ (master)
+-- Populating stb
+-- Configuring done (0.1s)
+-- Generating done (0.1s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-debug/_deps/stb-subbuild
+[0/7] Performing update step for 'stb-populate'
+-- Fetching latest from the remote origin
+[1/7] No patch step for 'stb-populate'
+[3/7] No configure step for 'stb-populate'
+[4/7] No build step for 'stb-populate'
+[5/7] No install step for 'stb-populate'
+[6/7] No test step for 'stb-populate'
+[7/7] Completed 'stb-populate'
+-- CPM: Adding package JoltPhysics@5.2.0 (v5.2.0)
+-- CPM: Adding package fmt@11.1.3 (11.1.3)
+-- {fmt} version: 11.1.3
+-- Build type: Debug
+-- CPM: Adding package hash-library@ (hash_library_v8)
+-- CPM: Adding package komihash@5.10 (5.10)
+-- CPM: Adding package mimalloc@3.0.8 (v3.0.8)
+-- 
+-- Architecture: x64
+-- Override standard malloc (MI_OVERRIDE=ON)
+-- Use the C++ compiler to compile (MI_USE_CXX=ON)
+-- 
+-- Library name     : mimalloc-debug
+-- Version          : 3.0.8
+-- Build type       : debug
+-- C++ Compiler     : C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe
+-- Compiler flags   : /Zc:__cplusplus
+-- Compiler defines : MI_CMAKE_BUILD_TYPE=debug
+-- Link libraries   : psapi;shell32;user32;advapi32;bcrypt
+-- Build targets    : shared;static;object;tests
+-- 
+-- CPM: Adding package magic_enum@0.9.7 (v0.9.7)
+-- CA_SETUP_MODULE: target='IMGUIContext' _is_static_val='1'_type='STATIC_LIBRARY'
+-- CA_SETUP_MODULE: target='TimerSystem_Impl' _is_static_val='1'_type='STATIC_LIBRARY'
+-- CA_SETUP_MODULE: target='ThreadManager' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package glfw@3.4 (3.4)
+-- Including Win32 support
+-- CA_SETUP_MODULE: target='WindowSystem' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CA_SETUP_MODULE: target='CAGeneralReourceSystem' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CA_SETUP_MODULE: target='IOManager_FS' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package slang@2025.10 (2025.10)
+-- Populating slang
+-- Configuring done (0.1s)
+-- Generating done (0.1s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-debug/_deps/slang-subbuild
+ninja: no work to do.
+-- CA_SETUP_MODULE: target='ShaderCompilerSlang' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CSharpHost: nethost 取自 C:\Program Files/dotnet/packs/Microsoft.NETCore.App.Host.win-x64/11.0.0/runtimes/win-x64/native
+-- CA_SETUP_MODULE: target='CSharpHost' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package VulkanMemoryAllocator@3.1.0 (v3.1.0)
+-- CA_SETUP_MODULE: target='VulkanRenderBackend' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package D3D12MemoryAllocator@ (master)
+-- Could NOT find Doxygen (missing: DOXYGEN_EXECUTABLE) 
+-- D3D12MA_BUILD_SAMPLE = OFF
+-- DX12 Agility SDK not used.
+-- CPM: Adding package DirectXTex@ (mar2025)
+-- Using LegacyShaderCompiler found in C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/fxc.exe
+-- Build library as a DLL
+-- Building tools: texassemble;texconv;texdiag;ddsview
+-- Building with DirectX 12 Runtime support
+-- CPM: Adding package DirectX-Headers@1.615.0 (v1.615.0)
+-- CA_SETUP_MODULE: target='D3D12RenderBackend' _is_static_val='0'_type='MODULE_LIBRARY'
+-- Configuring done (12.8s)
+-- Generating done (0.8s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-debug
+
+  Patching build.ninja for CMake 4.x compatibility...
+
+============================================================
+[1.5] CodeGen: generating reflection headers for annotated types...
+============================================================
+  (工具的源文件都没动 -> 跳过 `cmake --build --target CodeGen`，省一次 vcvars + ninja)
+  env 'Test/CoreTests': 27 compile unit(s), 29 include dir(s), 10 macro(s), 0 forced include(s)
+  env 'Interface/RenderInterface': 5 compile unit(s), 16 include dir(s), 7 macro(s), 1 forced include(s) [cmake_pch.hxx]
+  env 'D3D12RenderBackend': 24 compile unit(s), 21 include dir(s), 13 macro(s), 0 forced include(s)
+  env 'ShaderCompilerSlang': 2 compile unit(s), 16 include dir(s), 11 macro(s), 0 forced include(s)
+  env 'CACore': 7 compile unit(s), 7 include dir(s), 6 macro(s), 0 forced include(s)
+  env 'VulkanRenderBackendNew': 28 compile unit(s), 20 include dir(s), 11 macro(s), 0 forced include(s)
+  codegen: 重跑 0 条、跳过 77 条（输入没变的那些）
+  [绑定清单] IWindow ← WindowSystem/header/CAWindow/WindowSystem.h：2 个接口
+  [绑定清单] 夹具 BindableShapes ← Tools/CodeGen/BindableShapes.h：22 个接口
+  [绑定清单] 夹具 RenderRegistry ← Tools/CodeGen/BindableShapes.RenderRegistry.h：2 个接口
+  [绑定清单] 夹具 RenderFoundation ← Tools/CodeGen/BindableShapes.RenderFoundation.h：1 个接口
+  [绑定清单] 夹具 RenderResource ← Tools/CodeGen/BindableShapes.RenderResource.h：2 个接口
+  [绑定清单] 夹具 RenderOwner ← Tools/CodeGen/BindableShapes.RenderOwner.h：1 个接口
+  [绑定清单] 夹具 NativeShapes ← Tools/CodeGen/BindableShapes.NativeShapes.h：2 个接口
+  [绑定清单] 原生 CRenderBackend ← Interface/RenderInterface/header/CRenderBackend.h：1 个接口
+  [绑定清单] 原生 GPUGraph ← Interface/RenderInterface/header/GPUGraph.h：1 个接口
+  [绑定清单] 原生 ShaderStruct ← Interface/RenderInterface/header/ShaderStruct.h：1 个接口
+  [绑定清单] 原生 GPUTexture ← Interface/RenderInterface/header/GPUTexture.h：1 个接口
+  [绑定清单] 原生 WindowHandle ← Interface/RenderInterface/header/WindowHandle.h：1 个接口
+  [绑定清单] 原生 GPUBuffer ← Interface/RenderInterface/header/GPUBuffer.h：1 个接口
+  [绑定清单] 夹具 NamespaceCoexistA ← Tools/CodeGen/BindableShapes.NamespaceCoexistA.h：2 个接口
+  [绑定清单] 夹具 NamespaceCoexistB ← Tools/CodeGen/BindableShapes.NamespaceCoexistB.h：2 个接口
+  [绑定清单] 夹具 Reverse ← Tools/CodeGen/BindableShapes.Reverse.h：1 个接口
+  [绑定清单] 原生 IResourceFactory ← GeneralResources/header/CAResource/IResourceFactory.h：1 个接口
+  [绑定清单] 原生 IResource ← GeneralResources/header/CAResource/IResource.h：1 个接口
+  [绑定清单] 原生 ResourceImporter ← GeneralResources/header/CAResource/ResourceImporter.h：2 个接口
+  [绑定清单] C# 资源注册表门面 ← Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h：1 个接口
+  [绑定清单] IImGui 绑定门面 ← IMGUIContext/header/IMGUIContext/IImGui.h：1 个接口
+  [绑定清单] IImGuiUI 反向帧回调 ← IMGUIContext/header/IMGUIContext/IImGuiUI.h：1 个接口
+  [绑定] IWindow ← WindowSystem/header/CAWindow/WindowSystem.h
+    [绑定] 产物：cawindow__IWindow, cawindow__IWindowSystem
+  [绑定] 夹具 BindableShapes ← Tools/CodeGen/BindableShapes.h
+    [绑定] 产物：ca_bind_fixture__IBindRow01, ca_bind_fixture__IBindRow02, ca_bind_fixture__IBindRow09
+  [绑定] 夹具 RenderRegistry ← Tools/CodeGen/BindableShapes.RenderRegistry.h
+    [绑定] 产物：ca_bind_fixture__IBindRegistry8, ca_bind_fixture__IBindRegistry9
+  [绑定] 夹具 RenderFoundation ← Tools/CodeGen/BindableShapes.RenderFoundation.h
+    [绑定] 产物：ca_bind_fixture__IBindFoundation
+  [绑定] 夹具 RenderResource ← Tools/CodeGen/BindableShapes.RenderResource.h
+    [绑定] 产物：ca_bind_fixture__IBindRenderResource, ca_bind_fixture__IBindRenderResourceAlt
+  [绑定] 夹具 RenderOwner ← Tools/CodeGen/BindableShapes.RenderOwner.h
+    [绑定] 产物：ca_bind_fixture__IBindRenderOwner
+  [绑定] 夹具 NativeShapes ← Tools/CodeGen/BindableShapes.NativeShapes.h
+    [绑定] 产物：ca_bind_fixture__IBindNativeShape, ca_bind_fixture__BindNativeObject
+  [绑定] 原生 CRenderBackend ← Interface/RenderInterface/header/CRenderBackend.h
+    [绑定] 产物：graphics_backend__CRenderBackend
+  [绑定] 原生 GPUGraph ← Interface/RenderInterface/header/GPUGraph.h
+    [绑定] 产物：graphics_backend__GPUGraph
+  [绑定] 原生 ShaderStruct ← Interface/RenderInterface/header/ShaderStruct.h
+    [绑定] 产物：graphics_backend__ShaderStruct
+  [绑定] 原生 GPUTexture ← Interface/RenderInterface/header/GPUTexture.h
+    [绑定] 产物：graphics_backend__GPUTexture
+  [绑定] 原生 WindowHandle ← Interface/RenderInterface/header/WindowHandle.h
+    [绑定] 产物：graphics_backend__WindowHandle
+  [绑定] 原生 GPUBuffer ← Interface/RenderInterface/header/GPUBuffer.h
+    [绑定] 产物：graphics_backend__GPUBuffer
+  [绑定] 夹具 NamespaceCoexistA ← Tools/CodeGen/BindableShapes.NamespaceCoexistA.h
+    [绑定] 产物：ns1__Device, a_b__Widget
+  [绑定] 夹具 NamespaceCoexistB ← Tools/CodeGen/BindableShapes.NamespaceCoexistB.h
+    [绑定] 产物：ns2__Device, a__b__Widget
+  [绑定] 夹具 Reverse ← Tools/CodeGen/BindableShapes.Reverse.h
+    [绑定] 产物：ca_bind_fixture__IBindReverseShape
+  [绑定] 原生 IResourceFactory ← GeneralResources/header/CAResource/IResourceFactory.h
+    [绑定] 产物：resource_management__IResourceFactory
+  [绑定] 原生 IResource ← GeneralResources/header/CAResource/IResource.h
+    [绑定] 产物：resource_management__IResource
+  [绑定] 原生 ResourceImporter ← GeneralResources/header/CAResource/ResourceImporter.h
+    [绑定] 产物：resource_management__ResourceImporter, resource_management__ResourceImporterProductions
+  [绑定] C# 资源注册表门面 ← Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h
+    [绑定] 产物：cs_script__IResourceRegistry
+  [绑定] IImGui 绑定门面 ← IMGUIContext/header/IMGUIContext/IImGui.h
+    [绑定] 产物：imgui_display__IImGui
+  [绑定] IImGuiUI 反向帧回调 ← IMGUIContext/header/IMGUIContext/IImGuiUI.h
+    [绑定] 产物：imgui_display__IImGuiUI
+  [登记表] 主登记表 ← 13 个输入
+    [登记表] E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings/BindingRegistry.Bindings.h
+    [登记表] E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings/BindingRegistry.Bindings.cpp
+    [登记表] E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings/EngineApi.Bindings.cs
+  [登记表] 登记表（fixture） ← 4 个输入
+    [登记表] E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\fixture/BindingRegistry.Bindings.h
+    [登记表] E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\fixture/BindingRegistry.Bindings.cpp
+    [登记表] E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\fixture/EngineApi.Bindings.cs
+  [绑定判据] check_bindings.py --product-dir E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings
+    产物目录 E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings
+    矩阵行数 24 / 有夹具的行数 24 / 真实接口行 7 / 签名行 102 / 非签名行（拒绝或错误码）0
+    不符数 0
+    两侧对齐问题 0 处
+    被判真实接口：a__b__Widget, a_b__Widget, ca_bind_fixture__BindNativeObject, ca_bind_fixture__IBindFoundation, ca_bind_fixture__IBindNativeShape, ca_bind_fixture__IBindRegistry8, ca_bind_fixture__IBindRegistry9, ca_bind_fixture__IBindRenderOwner, ca_bind_fixture__IBindRenderResource, ca_bind_fixture__IBindRenderResourceAlt, ca_bind_fixture__IBindRow01, ca_bind_fixture__IBindRow02, ca_bind_fixture__IBindRow03, ca_bind_fixture__IBindRow04, ca_bind_fixture__IBindRow05, ca_bind_fixture__IBindRow06, ca_bind_fixture__IBindRow07, ca_bind_fixture__IBindRow08, ca_bind_fixture__IBindRow09, ca_bind_fixture__IBindRow10, ca_bind_fixture__IBindRow11, ca_bind_fixture__IBindRow12, ca_bind_fixture__IBindRow13, ca_bind_fixture__IBindRow14, ca_bind_fixture__IBindRow15, ca_bind_fixture__IBindRow16, ca_bind_fixture__IBindRow17, ca_bind_fixture__IBindRow18, ca_bind_fixture__IBindRow19, ca_bind_fixture__IBindRow20, ca_bind_fixture__IBindRow21, ca_bind_fixture__IBindRow22, cawindow__IWindow, cawindow__IWindowSystem, cs_script__IResourceRegistry, graphics_backend__CRenderBackend, graphics_backend__GPUBuffer, graphics_backend__GPUGraph, graphics_backend__GPUTexture, graphics_backend__ShaderStruct, graphics_backend__WindowHandle, imgui_display__IImGui, ns1__Device, ns2__Device
+    真实接口桩数 0 / 丢返回值 0 / 结构问题 0
+    夹具接口 34 个、桩数 4 个、丢返回值 0 个（桩只打印，丢返回值参与判定）
+    覆盖率问题 0 处
+    托管表面问题 0 处
+    第二张矩阵问题 0 处
+    错误码问题 0 处
+    共享值类型问题 0 处
+    共享值类型限定名问题 0 处
+    夹具识别问题 0 处
+    渲染基础表面问题 0 处
+    原生形态夹具问题 0 处
+    反向基类问题 0 处（扫描命中反向基类文件 6 个）
+    反向两侧对齐问题 0 处
+    反向代理空体问题 0 处
+    登记表问题 0 处
+    夹具登记表问题 0 处
+
+============================================================
+[2/2] Building all targets...
+============================================================
+
+  cmake --build E:\Projects\CascadedEngine\out\build\x64-debug
+[0/2] Re-checking globbed directories...
+[0/30] Generating HLSL shaders...
+[2/30] Building CXX object IMGUIContext\CMakeFiles\IMGUIContext.dir\IMGUIContext.cpp.obj
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(432): warning C4996: 'fopen': This function or variable may be unsafe. Consider using fopen_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1119): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1119): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1149): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1149): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1165): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1165): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1246): warning C4244: 'argument': conversion from 'int' to 'float', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1246): warning C4244: 'argument': conversion from 'int' to 'float', possible loss of data
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1301): warning C4018: '<': signed/unsigned mismatch
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1395): warning C4018: '<': signed/unsigned mismatch
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\type_traits(1680): warning C4244: 'argument': conversion from '_Ty' to 'int', possible loss of data
+        with
+        [
+            _Ty=float
+        ]
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\type_traits(1680): note: the template instantiation context (the oldest one first) is
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1109): note: see reference to function template instantiation 'std::function<void (cawindow::IWindow *,float,float)>::function<void(__cdecl &)(cawindow::IWindow *,int,int),0>(_Fx)' being compiled
+        with
+        [
+            _Fx=void (__cdecl &)(cawindow::IWindow *,int,int)
+        ]
+E:\Projects\CascadedEngine\IMGUIContext\IMGUIContext.cpp(1109): note: see the first reference to 'std::function<void (cawindow::IWindow *,float,float)>::function' in 'imgui_display::IMGUIContext::Initialize'
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\functional(1106): note: see reference to function template instantiation 'void std::_Func_class<_Ret,cawindow::IWindow *,float,float>::_Reset<void(__cdecl &)(cawindow::IWindow *,int,int)>(_Fx)' being compiled
+        with
+        [
+            _Ret=void,
+            _Fx=void (__cdecl &)(cawindow::IWindow *,int,int)
+        ]
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\functional(973): note: see reference to variable template 'const bool _Is_large<std::_Func_impl_no_alloc<void (__cdecl*)(cawindow::IWindow *,int,int),void,cawindow::IWindow *,float,float> >' being compiled
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\functional(749): note: see reference to class template instantiation 'std::_Func_impl_no_alloc<void (__cdecl *)(cawindow::IWindow *,int,int),_Ret,cawindow::IWindow *,float,float>' being compiled
+        with
+        [
+            _Ret=void
+        ]
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\functional(878): note: while compiling class template member function '_Rx std::_Func_impl_no_alloc<void (__cdecl *)(cawindow::IWindow *,int,int),_Rx,cawindow::IWindow *,float,float>::_Do_call(cawindow::IWindow *&&,float &&,float &&)'
+        with
+        [
+            _Rx=void
+        ]
+C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include\functional(880): note: see reference to function template instantiation 'void std::invoke<void(__cdecl *&)(cawindow::IWindow *,int,int),_Ty,float,float>(_Callable,_Ty1 &&,float &&,float &&) noexcept(false)' being compiled
+        with
+        [
+            _Ty=cawindow::IWindow *,
+            _Callable=void (__cdecl *&)(cawindow::IWindow *,int,int),
+            _Ty1=cawindow::IWindow *
+        ]
+[5/30] Building CXX object Test\GPUBackendTester\CMakeFiles\GPUBackendTester.dir\Main.cpp.obj
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(4371): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(4376): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(13941): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(14746): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(14762): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(16089): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(16885): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(17287): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(18002): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(18932): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19224): warning C4996: 'sscanf': This function or variable may be unsafe. Consider using sscanf_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19971): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19972): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19976): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19980): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19988): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19989): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19990): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19991): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19992): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(19993): warning C5056: operator '==': deprecated for array types
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20089): warning C4996: 'freopen': This function or variable may be unsafe. Consider using freopen_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20089): note: the template instantiation context (the oldest one first) is
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20171): note: see reference to function template instantiation 'bool main::<lambda_1>::operator ()<void(__cdecl *)(TestContext &)>(const char *,_T1) const' being compiled
+        with
+        [
+            _T1=void (__cdecl *)(TestContext &)
+        ]
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20095): warning C4996: 'fopen': This function or variable may be unsafe. Consider using fopen_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20132): warning C4996: 'freopen': This function or variable may be unsafe. Consider using freopen_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20058): warning C4996: 'getenv': This function or variable may be unsafe. Consider using _dupenv_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+E:\Projects\CascadedEngine\Test\GPUBackendTester\Main.cpp(20385): warning C4996: 'fopen': This function or variable may be unsafe. Consider using fopen_s instead. To disable deprecation, use _CRT_SECURE_NO_WARNINGS. See online help for details.
+[6/30] Linking CXX executable bin\GPUBackendTester.exe
+[8/30] Building CXX object _deps\directxtex-build\CMakeFiles\DirectXTex.dir\DirectXTex\BCDirectCompute.cpp.obj
+cl : Command line warning D9025 : overriding '/GR' with '/GR-'
+[9/30] Linking CXX shared library bin\DirectXTex.dll
+[9/26] Generating HLSL shaders for DDSView...
+[12/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\WindowBindingsCompileTest.cpp.obj
+[14/26] Building CXX object _deps\directxtex-build\CMakeFiles\ddsview.dir\DDSView\ddsview.cpp.obj
+cl : Command line warning D9025 : overriding '/GR' with '/GR-'
+E:\Projects\CascadedEngine\out\build\x64-debug\_deps\directxtex-src\DDSView\ddsview.cpp(11): warning C4005: 'NOMINMAX': macro redefinition
+E:\Projects\CascadedEngine\out\build\x64-debug\_deps\directxtex-src\DDSView\ddsview.cpp(11): note: 'NOMINMAX' previously declared on the command line
+[15/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsLayoutTest.cpp.obj
+[16/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsGetApiTest.cpp.obj
+[17/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsHandleTest.cpp.obj
+[18/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsWeakHandleTest.cpp.obj
+[19/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsCallbackTest.cpp.obj
+[20/26] Linking CXX executable bin\ddsview.exe
+[21/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsNestedLayoutTest.cpp.obj
+[22/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsRenderFoundationTest.cpp.obj
+[23/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsNativeShapesTest.cpp.obj
+[24/26] Building CXX object Test\CoreTests\CMakeFiles\CoreTests.dir\BindingsNativeSurfaceTest.cpp.obj
+[25/26] Linking CXX executable bin\CoreTests.exe
+
+
+============================================================
+[托管侧] dotnet build -c Debug（引擎工程 + 游戏工程）
+============================================================
+[托管侧] CascadedBindingDir = E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings
+[托管侧] Scripting.Managed.csproj：dotnet build -c Debug → E:\Projects\CascadedEngine\out\build\x64-debug\managed
+  正在确定要还原的项目…
+  所有项目均是最新的，无法还原。
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: 发现无法解析的“WindowsBase”的不同版本之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: “WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”与“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     已选择“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”，因为它是主版本而“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”不是。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll]的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref/net8.0/WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于或已统一到“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[] 的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\buildTransitive\..\\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+  生成的绑定：a_b__Widget.Bindings.cs、a__b__Widget.Bindings.cs、cawindow__FloatRect.Bindings.cs、cawindow__IWindow.Bindings.cs、cawindow__IWindowSystem.Bindings.cs、cawindow__MonitorInfo.Bindings.cs、ca_bind_fixture__BindFloatRect.Bindings.cs、ca_bind_fixture__BindMonitorInfo.Bindings.cs、ca_bind_fixture__BindNativeObject.Bindings.cs、ca_bind_fixture__BindScalarThing.Bindings.cs、ca_bind_fixture__EBindMode.Bindings.cs、ca_bind_fixture__EPassMode.Bindings.cs、ca_bind_fixture__ERenderFlag.Bindings.cs、ca_bind_fixture__ERenderMode.Bindings.cs、ca_bind_fixture__GraphLikeRecord.Bindings.cs、ca_bind_fixture__IBindFoundation.Bindings.cs、ca_bind_fixture__IBindNativeShape.Bindings.cs、ca_bind_fixture__IBindRegistry8.Bindings.cs、ca_bind_fixture__IBindRegistry9.Bindings.cs、ca_bind_fixture__IBindRenderOwner.Bindings.cs、ca_bind_fixture__IBindRenderResource.Bindings.cs、ca_bind_fixture__IBindRenderResourceAlt.Bindings.cs、ca_bind_fixture__IBindReverseShape.Bindings.cs、ca_bind_fixture__IBindRow01.Bindings.cs、ca_bind_fixture__IBindRow02.Bindings.cs、ca_bind_fixture__IBindRow03.Bindings.cs、ca_bind_fixture__IBindRow04.Bindings.cs、ca_bind_fixture__IBindRow05.Bindings.cs、ca_bind_fixture__IBindRow06.Bindings.cs、ca_bind_fixture__IBindRow07.Bindings.cs、ca_bind_fixture__IBindRow08.Bindings.cs、ca_bind_fixture__IBindRow09.Bindings.cs、ca_bind_fixture__IBindRow10.Bindings.cs、ca_bind_fixture__IBindRow11.Bindings.cs、ca_bind_fixture__IBindRow12.Bindings.cs、ca_bind_fixture__IBindRow13.Bindings.cs、ca_bind_fixture__IBindRow14.Bindings.cs、ca_bind_fixture__IBindRow15.Bindings.cs、ca_bind_fixture__IBindRow16.Bindings.cs、ca_bind_fixture__IBindRow17.Bindings.cs、ca_bind_fixture__IBindRow18.Bindings.cs、ca_bind_fixture__IBindRow19.Bindings.cs、ca_bind_fixture__IBindRow20.Bindings.cs、ca_bind_fixture__IBindRow21.Bindings.cs、ca_bind_fixture__IBindRow22.Bindings.cs、ca_bind_fixture__NativeCount.Bindings.cs、ca_bind_fixture__NativeResourceRef.Bindings.cs、ca_bind_fixture__PassAttachment.Bindings.cs、ca_bind_fixture__PassLike.Bindings.cs、ca_bind_fixture__RenderDesc.Bindings.cs、ca_bind_fixture__RenderHashable.Bindings.cs、ca_bind_fixture__RenderNested.Bindings.cs、ColorAttachmentsBlendStates.Bindings.cs、CPipelineStateObject.Bindings.cs、cs_script__IResourceRegistry.Bindings.cs、DepthStencilStates.Bindings.cs、DrawInfo.Bindings.cs、EAttachmentLoadOp.Bindings.cs、EAttachmentStoreOp.Bindings.cs、EBlendFactor.Bindings.cs、EBlendOp.Bindings.cs、EBufferUsage.Bindings.cs、EColorChannel.Bindings.cs、EColorChannelMask.Bindings.cs、ECompareOp.Bindings.cs、ECullMode.Bindings.cs、EFrontFace.Bindings.cs、EGPUQueueType.Bindings.cs、EIndexBufferType.Bindings.cs、EMultiSampleCount.Bindings.cs、EngineApi.Bindings.cs、EPolygonMode.Bindings.cs、EStencilOp.Bindings.cs、ETextureAccessType.Bindings.cs、ETextureAspect.Bindings.cs、ETextureFormat.Bindings.cs、ETextureType.Bindings.cs、ETopology.Bindings.cs、graphics_backend__AttachmentConfig.Bindings.cs、graphics_backend__BufferHandle.Bindings.cs、graphics_backend__ComputeBatch.Bindings.cs、graphics_backend__ComputeDispatch.Bindings.cs、graphics_backend__CRenderBackend.Bindings.cs、graphics_backend__DrawCall.Bindings.cs、graphics_backend__DrawCallBatch.Bindings.cs、graphics_backend__ETextureSamplerAddressMode.Bindings.cs、graphics_backend__ETextureSamplerBorderColor.Bindings.cs、graphics_backend__ETextureSamplerFilterMode.Bindings.cs、graphics_backend__float3.Bindings.cs、graphics_backend__GPUBuffer.Bindings.cs、graphics_backend__GPUBufferDescriptor.Bindings.cs、graphics_backend__GPUGraph.Bindings.cs、graphics_backend__GPUTexture.Bindings.cs、graphics_backend__GPUTextureDescriptor.Bindings.cs、graphics_backend__GPUTextureSwizzle.Bindings.cs、graphics_backend__GPUTextureView.Bindings.cs、graphics_backend__GPUTimingCapabilities.Bindings.cs、graphics_backend__ImageHandle.Bindings.cs、graphics_backend__IndexBufferData.Bindings.cs、graphics_backend__PipelineDescData.Bindings.cs、graphics_backend__RenderPass.Bindings.cs、graphics_backend__ShaderStruct.Bindings.cs、graphics_backend__TextureSamplerDescriptor.Bindings.cs、graphics_backend__uint2.Bindings.cs、graphics_backend__ViewRectData.Bindings.cs、graphics_backend__WindowHandle.Bindings.cs、imgui_display__IImGui.Bindings.cs、imgui_display__IImGuiUI.Bindings.cs、imgui_display__SceneViewRect.Bindings.cs、InputAssemblyStates.Bindings.cs、ns1__Device.Bindings.cs、ns2__Device.Bindings.cs、RasterizerStates.Bindings.cs、RectSate.Bindings.cs、resource_management__IResource.Bindings.cs、resource_management__IResourceFactory.Bindings.cs、resource_management__ResourceImporter.Bindings.cs、resource_management__ResourceImporterProductions.Bindings.cs、ShaderCompilerSlang__BufferData.Bindings.cs、ShaderCompilerSlang__EShaderResourceAccess.Bindings.cs、ShaderCompilerSlang__ShaderStructData.Bindings.cs、ShaderCompilerSlang__ShaderStructUniforms.Bindings.cs、ShaderCompilerSlang__ShaderTextureData.Bindings.cs、ShaderCompilerSlang__SubStructReference.Bindings.cs、ShaderCompilerSlang__UniformElement.Bindings.cs、ShaderInfo.Bindings.cs、SingleColorAttachmentBlendStates.Bindings.cs、StencilStates.Bindings.cs、VertexAttribute.Bindings.cs、VertexInputFormat.Bindings.cs、VertexInputsDescriptor.Bindings.cs
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\ColorAttachmentsBlendStates.Bindings.cs(53,13): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\ca_bind_fixture__GraphLikeRecord.Bindings.cs(137,13): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\graphics_backend__ComputeBatch.Bindings.cs(85,17): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\graphics_backend__IndexBufferData.Bindings.cs(50,13): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\graphics_backend__RenderPass.Bindings.cs(180,17): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__ResourceImporter.Bindings.cs(43,27): warning CS0649: 从未对字段“ResourceImporterBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__IResource.Bindings.cs(35,27): warning CS0649: 从未对字段“IResourceBindings.InstanceState.StringBuffer”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__IResourceFactory.Bindings.cs(37,27): warning CS0649: 从未对字段“IResourceFactoryBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__ResourceImporterProductions.Bindings.cs(40,27): warning CS0649: 从未对字段“ResourceImporterProductionsBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\imgui_display__IImGuiUI.Bindings.cs(35,27): warning CS0649: 从未对字段“IImGuiUIBindings.InstanceState.StringBuffer”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\imgui_display__IImGuiUI.Bindings.cs(34,27): warning CS0649: 从未对字段“IImGuiUIBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\ca_bind_fixture__IBindReverseShape.Bindings.cs(43,27): warning CS0649: 从未对字段“IBindReverseShapeBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(177,34): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(206,39): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(207,39): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(1248,36): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+  Scripting.Managed -> E:\Projects\CascadedEngine\out\build\x64-debug\managed\Scripting.Managed.dll
+
+已成功生成。
+
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: 发现无法解析的“WindowsBase”的不同版本之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: “WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”与“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     已选择“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”，因为它是主版本而“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”不是。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll]的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref/net8.0/WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于或已统一到“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[] 的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\buildTransitive\..\\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\ColorAttachmentsBlendStates.Bindings.cs(53,13): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\ca_bind_fixture__GraphLikeRecord.Bindings.cs(137,13): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\graphics_backend__ComputeBatch.Bindings.cs(85,17): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\graphics_backend__IndexBufferData.Bindings.cs(50,13): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\graphics_backend__RenderPass.Bindings.cs(180,17): warning CS0162: 检测到无法访问的代码 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__ResourceImporter.Bindings.cs(43,27): warning CS0649: 从未对字段“ResourceImporterBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__IResource.Bindings.cs(35,27): warning CS0649: 从未对字段“IResourceBindings.InstanceState.StringBuffer”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__IResourceFactory.Bindings.cs(37,27): warning CS0649: 从未对字段“IResourceFactoryBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\resource_management__ResourceImporterProductions.Bindings.cs(40,27): warning CS0649: 从未对字段“ResourceImporterProductionsBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\imgui_display__IImGuiUI.Bindings.cs(35,27): warning CS0649: 从未对字段“IImGuiUIBindings.InstanceState.StringBuffer”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\imgui_display__IImGuiUI.Bindings.cs(34,27): warning CS0649: 从未对字段“IImGuiUIBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\out\build\x64-debug\codegen\bindings\ca_bind_fixture__IBindReverseShape.Bindings.cs(43,27): warning CS0649: 从未对字段“IBindReverseShapeBindings.InstanceState.Serialized”赋值，字段将一直保持其默认值 null [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(177,34): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(206,39): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(207,39): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+E:\Projects\CascadedEngine\Scripting\Managed\Host.cs(1248,36): warning CA2014: 潜在的堆栈溢出。将 stackalloc 移出循环。 (https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2014) [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+    17 个警告
+    0 个错误
+
+已用时间 00:00:01.21
+[托管侧] Cascaded.Game.csproj：dotnet build -c Debug → E:\Projects\CascadedEngine\out\build\x64-debug\managed_game
+  正在确定要还原的项目…
+  所有项目均是最新的，无法还原。
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: 发现无法解析的“WindowsBase”的不同版本之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: “WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”与“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     已选择“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”，因为它是主版本而“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”不是。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll]的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref/net8.0/WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于或已统一到“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[] 的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\buildTransitive\..\\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+  生成的绑定：a_b__Widget.Bindings.cs、a__b__Widget.Bindings.cs、cawindow__FloatRect.Bindings.cs、cawindow__IWindow.Bindings.cs、cawindow__IWindowSystem.Bindings.cs、cawindow__MonitorInfo.Bindings.cs、ca_bind_fixture__BindFloatRect.Bindings.cs、ca_bind_fixture__BindMonitorInfo.Bindings.cs、ca_bind_fixture__BindNativeObject.Bindings.cs、ca_bind_fixture__BindScalarThing.Bindings.cs、ca_bind_fixture__EBindMode.Bindings.cs、ca_bind_fixture__EPassMode.Bindings.cs、ca_bind_fixture__ERenderFlag.Bindings.cs、ca_bind_fixture__ERenderMode.Bindings.cs、ca_bind_fixture__GraphLikeRecord.Bindings.cs、ca_bind_fixture__IBindFoundation.Bindings.cs、ca_bind_fixture__IBindNativeShape.Bindings.cs、ca_bind_fixture__IBindRegistry8.Bindings.cs、ca_bind_fixture__IBindRegistry9.Bindings.cs、ca_bind_fixture__IBindRenderOwner.Bindings.cs、ca_bind_fixture__IBindRenderResource.Bindings.cs、ca_bind_fixture__IBindRenderResourceAlt.Bindings.cs、ca_bind_fixture__IBindReverseShape.Bindings.cs、ca_bind_fixture__IBindRow01.Bindings.cs、ca_bind_fixture__IBindRow02.Bindings.cs、ca_bind_fixture__IBindRow03.Bindings.cs、ca_bind_fixture__IBindRow04.Bindings.cs、ca_bind_fixture__IBindRow05.Bindings.cs、ca_bind_fixture__IBindRow06.Bindings.cs、ca_bind_fixture__IBindRow07.Bindings.cs、ca_bind_fixture__IBindRow08.Bindings.cs、ca_bind_fixture__IBindRow09.Bindings.cs、ca_bind_fixture__IBindRow10.Bindings.cs、ca_bind_fixture__IBindRow11.Bindings.cs、ca_bind_fixture__IBindRow12.Bindings.cs、ca_bind_fixture__IBindRow13.Bindings.cs、ca_bind_fixture__IBindRow14.Bindings.cs、ca_bind_fixture__IBindRow15.Bindings.cs、ca_bind_fixture__IBindRow16.Bindings.cs、ca_bind_fixture__IBindRow17.Bindings.cs、ca_bind_fixture__IBindRow18.Bindings.cs、ca_bind_fixture__IBindRow19.Bindings.cs、ca_bind_fixture__IBindRow20.Bindings.cs、ca_bind_fixture__IBindRow21.Bindings.cs、ca_bind_fixture__IBindRow22.Bindings.cs、ca_bind_fixture__NativeCount.Bindings.cs、ca_bind_fixture__NativeResourceRef.Bindings.cs、ca_bind_fixture__PassAttachment.Bindings.cs、ca_bind_fixture__PassLike.Bindings.cs、ca_bind_fixture__RenderDesc.Bindings.cs、ca_bind_fixture__RenderHashable.Bindings.cs、ca_bind_fixture__RenderNested.Bindings.cs、ColorAttachmentsBlendStates.Bindings.cs、CPipelineStateObject.Bindings.cs、cs_script__IResourceRegistry.Bindings.cs、DepthStencilStates.Bindings.cs、DrawInfo.Bindings.cs、EAttachmentLoadOp.Bindings.cs、EAttachmentStoreOp.Bindings.cs、EBlendFactor.Bindings.cs、EBlendOp.Bindings.cs、EBufferUsage.Bindings.cs、EColorChannel.Bindings.cs、EColorChannelMask.Bindings.cs、ECompareOp.Bindings.cs、ECullMode.Bindings.cs、EFrontFace.Bindings.cs、EGPUQueueType.Bindings.cs、EIndexBufferType.Bindings.cs、EMultiSampleCount.Bindings.cs、EngineApi.Bindings.cs、EPolygonMode.Bindings.cs、EStencilOp.Bindings.cs、ETextureAccessType.Bindings.cs、ETextureAspect.Bindings.cs、ETextureFormat.Bindings.cs、ETextureType.Bindings.cs、ETopology.Bindings.cs、graphics_backend__AttachmentConfig.Bindings.cs、graphics_backend__BufferHandle.Bindings.cs、graphics_backend__ComputeBatch.Bindings.cs、graphics_backend__ComputeDispatch.Bindings.cs、graphics_backend__CRenderBackend.Bindings.cs、graphics_backend__DrawCall.Bindings.cs、graphics_backend__DrawCallBatch.Bindings.cs、graphics_backend__ETextureSamplerAddressMode.Bindings.cs、graphics_backend__ETextureSamplerBorderColor.Bindings.cs、graphics_backend__ETextureSamplerFilterMode.Bindings.cs、graphics_backend__float3.Bindings.cs、graphics_backend__GPUBuffer.Bindings.cs、graphics_backend__GPUBufferDescriptor.Bindings.cs、graphics_backend__GPUGraph.Bindings.cs、graphics_backend__GPUTexture.Bindings.cs、graphics_backend__GPUTextureDescriptor.Bindings.cs、graphics_backend__GPUTextureSwizzle.Bindings.cs、graphics_backend__GPUTextureView.Bindings.cs、graphics_backend__GPUTimingCapabilities.Bindings.cs、graphics_backend__ImageHandle.Bindings.cs、graphics_backend__IndexBufferData.Bindings.cs、graphics_backend__PipelineDescData.Bindings.cs、graphics_backend__RenderPass.Bindings.cs、graphics_backend__ShaderStruct.Bindings.cs、graphics_backend__TextureSamplerDescriptor.Bindings.cs、graphics_backend__uint2.Bindings.cs、graphics_backend__ViewRectData.Bindings.cs、graphics_backend__WindowHandle.Bindings.cs、imgui_display__IImGui.Bindings.cs、imgui_display__IImGuiUI.Bindings.cs、imgui_display__SceneViewRect.Bindings.cs、InputAssemblyStates.Bindings.cs、ns1__Device.Bindings.cs、ns2__Device.Bindings.cs、RasterizerStates.Bindings.cs、RectSate.Bindings.cs、resource_management__IResource.Bindings.cs、resource_management__IResourceFactory.Bindings.cs、resource_management__ResourceImporter.Bindings.cs、resource_management__ResourceImporterProductions.Bindings.cs、ShaderCompilerSlang__BufferData.Bindings.cs、ShaderCompilerSlang__EShaderResourceAccess.Bindings.cs、ShaderCompilerSlang__ShaderStructData.Bindings.cs、ShaderCompilerSlang__ShaderStructUniforms.Bindings.cs、ShaderCompilerSlang__ShaderTextureData.Bindings.cs、ShaderCompilerSlang__SubStructReference.Bindings.cs、ShaderCompilerSlang__UniformElement.Bindings.cs、ShaderInfo.Bindings.cs、SingleColorAttachmentBlendStates.Bindings.cs、StencilStates.Bindings.cs、VertexAttribute.Bindings.cs、VertexInputFormat.Bindings.cs、VertexInputsDescriptor.Bindings.cs
+  Scripting.Managed -> E:\Projects\CascadedEngine\out\build\x64-debug\managed_game\Scripting.Managed.dll
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: 发现无法解析的“WindowsBase”的不同版本之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: “WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”与“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     已选择“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”，因为它是主版本而“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”不是。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll]的引用。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref/net8.0/WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于或已统一到“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[] 的引用。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\buildTransitive\..\\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+  Cascaded.Game -> E:\Projects\CascadedEngine\out\build\x64-debug\managed_game\GameScripts.dll
+
+已成功生成。
+
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: 发现无法解析的“WindowsBase”的不同版本之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: “WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”与“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     已选择“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”，因为它是主版本而“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”不是。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll]的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref/net8.0/WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于或已统一到“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[] 的引用。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\buildTransitive\..\\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Managed\Scripting.Managed.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: 发现无法解析的“WindowsBase”的不同版本之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277: “WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”与“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”之间存在冲突。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     已选择“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”，因为它是主版本而“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”不是。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于“WindowsBase, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll]的引用。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref\net8.0\WindowsBase.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Program Files\dotnet\packs\Microsoft.NETCore.App.Ref\8.0.34\ref/net8.0/WindowsBase.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:     依赖于或已统一到“WindowsBase, Version=5.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35”[] 的引用。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:         C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:           导致引用“C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll”的项目文件项 Include 特性。 [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(2468,5): warning MSB3277:             C:\Users\76956\.nuget\packages\microsoft.web.webview2\1.0.4370.26\buildTransitive\..\\lib_manual\net5.0-windows10.0.17763.0\Microsoft.Web.WebView2.Wpf.dll [E:\Projects\CascadedEngine\Scripting\Game\Cascaded.Game.csproj]
+    2 个警告
+    0 个错误
+
+已用时间 00:00:00.65
+
+added 17 packages in 4s
+
+> cascaded-editor-web@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 13 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/assets.html                                3.33 kB │ gzip: 1.75 kB
+dist/index.html                                 3.47 kB │ gzip: 1.61 kB
+dist/spike.html                                 3.51 kB │ gzip: 1.96 kB
+dist/assets/protocol-ui_9-A-F.js                0.03 kB │ gzip: 0.05 kB
+dist/assets/modulepreload-polyfill-P2Xu9kJm.js  0.67 kB │ gzip: 0.38 kB
+dist/assets/index-TFnG6Smo.js                   3.14 kB │ gzip: 1.67 kB
+dist/assets/spike-CACvIjB9.js                   3.54 kB │ gzip: 1.94 kB
+dist/assets/assets-An2MZ1QI.js                  3.89 kB │ gzip: 1.85 kB
+
+✓ built in 115ms
+  [托管侧] 已拷到 E:\Projects\CascadedEngine\out\build\x64-debug\bin：Scripting.Managed.dll, Scripting.Managed.runtimeconfig.json, Scripting.Managed.deps.json, Microsoft.Web.WebView2.Core.dll, GameScripts.dll, GameScripts.runtimeconfig.json, WebView2Loader.dll（WebView2 1.0.4370.26）
+
+============================================================
+[前端] npm ci + npm run build → E:\Projects\CascadedEngine\EditorWeb\dist
+============================================================
+  [前端] 已拷 E:\Projects\CascadedEngine\EditorWeb\dist → E:\Projects\CascadedEngine\out\build\x64-debug\bin\editor-web
+
+  [耗时] configure 16.7s / codegen 2.7s / 编译 45.5s / 托管侧 3.2s / 前端 6.4s / 合计 218.4s
+
+============================================================
+BUILD SUCCESSFUL
+============================================================
+===== 探针加速回调 120 帧（format/句柄/desc/keyedMutex/frame_rate） =====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF6E41D9060 AmdPowerXpressRequestHighPerformance=00007FF6E41D9064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[显示器] 适配器 #0（NVIDIA GeForce RTX 4070 Laptop GPU）输出 \\.\DISPLAY1：GetDisplayModeList 刷新率={30, 48, 60, 120, 240} Hz
+[显示器] 当前桌面模式：2560x1600 @ 60 Hz（\\.\DISPLAY1）
+[显示器] 全部输出刷新率集合：{30, 48, 60, 120, 240} Hz，取最大值 240 Hz；最后输出=\\.\DISPLAY1
+[5.1] 显示器实测刷新率（IDXGIOutput::GetDisplayModeList 最大值）=240 Hz；输出=\\.\DISPLAY1
+[5.1] 帧率锚仍是探针显式设置的 windowless_frame_rate=60（1000ms÷60=16.667 ms 预算）
+[2.1] 传给 CEF 的适配器钉死参数：--gpu-vendor-id=4318 --gpu-device-id=10336（引擎 LUID=00000000:00018383）
+[5.1] 帧率锚 windowless_frame_rate=60，帧间隔预算=16.667 ms；回调间隔 p95 界限=33.333 ms，回调内「打开+拷贝+等待」p95 界限=16.667 ms；最小样本=120 帧
+[5.1] 本次目标帧数=120
+[1.1] backend=info：只记录回调与句柄形态，不做 GPU 拷贝
+[CEF] 版本=158.0.6（CEF_VERSION_MAJOR/MINOR/PATCH）
+[CEF] resources_dir_path=E:\Projects\CascadedEngine\out\cef-spike
+[CEF] locales_dir_path=E:\Projects\CascadedEngine\out\cef-spike\locales
+[CEF] 首启缓存目录 root_cache_path=E:\Projects\CascadedEngine\out\cef-spike\cache
+[CEF] cef.log=E:\Projects\CascadedEngine\out\cef-spike\cef.log
+[CEF] windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=60
+[CEF] 命令行进程类型= gpu-vendor-id=4318 gpu-device-id=10336
+[CEF] OnContextInitialized
+[CEF] CefInitialize 成功（context_initialized=1）
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[运行] 目标=120 帧，超时=60000 ms
+[CEF] OnAfterCreated browser_id=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[1.1] 主框架 OnLoadEnd：从此开始计入加速回调/OnPaint 样本（此前忽略 0 个回调）
+[1.1] 首帧加速回调：format=1（CEF_COLOR_TYPE_BGRA_8888）
+[1.1] shared_texture_handle=0000000000001CFC
+[1.1] ID3D11Texture2D::GetDesc()：width=1280 height=720 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[1.1] MISC_SHARED_NTHANDLE=已置位
+[1.1] QueryInterface(IDXGIKeyedMutex)：空（HRESULT=0x80004002）
+[1.1] CEF coded_size=1280×720；纹理落在适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）
+[2.1] 引擎适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）；CEF 实际纹理适配器 #0 LUID=00000000:00018383；两侧 相等
+[1.1] 已收到 120 个 OnAcceleratedPaint 回调（目标 120）
+[CEF] OnBeforeClose browser_id=1
+
+================ 读数汇总 ================
+[计数] 加速回调=120  CPU OnPaint=0  已校验帧=0  采样不符帧=0
+[1.1] 首帧：format=1（CEF_COLOR_TYPE_BGRA_8888），句柄=0000000000001CFC，纹理=1280×720 format=87 mip=1 array=1 sample=1 misc=0x00000802 NTHANDLE=是 keyedMutex=空
+[判定] 通过
+=========================================
+[CEF] CefShutdown 完成
+===== no-shared-texture CPU 位图 120 帧 =====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF6C3AAB060 AmdPowerXpressRequestHighPerformance=00007FF6C3AAB064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[显示器] 适配器 #0（NVIDIA GeForce RTX 4070 Laptop GPU）输出 \\.\DISPLAY1：GetDisplayModeList 刷新率={30, 48, 60, 120, 240} Hz
+[显示器] 当前桌面模式：2560x1600 @ 60 Hz（\\.\DISPLAY1）
+[显示器] 全部输出刷新率集合：{30, 48, 60, 120, 240} Hz，取最大值 240 Hz；最后输出=\\.\DISPLAY1
+[5.1] 显示器实测刷新率（IDXGIOutput::GetDisplayModeList 最大值）=240 Hz；输出=\\.\DISPLAY1
+[5.1] 帧率锚仍是探针显式设置的 windowless_frame_rate=60（1000ms÷60=16.667 ms 预算）
+[2.1] 传给 CEF 的适配器钉死参数：--gpu-vendor-id=4318 --gpu-device-id=10336（引擎 LUID=00000000:00018383）
+[5.1] 帧率锚 windowless_frame_rate=60，帧间隔预算=16.667 ms；回调间隔 p95 界限=33.333 ms，回调内「打开+拷贝+等待」p95 界限=16.667 ms；最小样本=120 帧
+[5.1] 本次目标帧数=120
+[1.1] 门控 no-shared-texture：windowInfo.shared_texture_enabled=0，只应收到 OnPaint（CPU 位图）
+[CEF] 版本=158.0.6（CEF_VERSION_MAJOR/MINOR/PATCH）
+[CEF] resources_dir_path=E:\Projects\CascadedEngine\out\cef-spike
+[CEF] locales_dir_path=E:\Projects\CascadedEngine\out\cef-spike\locales
+[CEF] 首启缓存目录 root_cache_path=E:\Projects\CascadedEngine\out\cef-spike\cache
+[CEF] cef.log=E:\Projects\CascadedEngine\out\cef-spike\cef.log
+[CEF] windowless_rendering_enabled=1 shared_texture_enabled=0 windowless_frame_rate=60
+[CEF] 命令行进程类型= gpu-vendor-id=4318 gpu-device-id=10336
+[CEF] OnContextInitialized
+[CEF] CefInitialize 成功（context_initialized=1）
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=0
+[运行] 目标=120 帧，超时=60000 ms
+[CEF] OnAfterCreated browser_id=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[1.1] 主框架 OnLoadEnd：从此开始计入加速回调/OnPaint 样本（此前忽略 0 个回调）
+[1.1] 首个 OnPaint（CPU 位图）：1280×720，buffer 拷贝 2.793 ms
+[1.1] CPU 位图路已收到 120 帧（目标 120）；加速回调数=0
+[CEF] OnBeforeClose browser_id=1
+
+================ 读数汇总 ================
+[计数] 加速回调=0  CPU OnPaint=120  已校验帧=0  采样不符帧=0
+[采样] 首帧 5 点：左上角块 #FF0000=(255,0,0)；右上角块 #00FF00=(0,255,0)；左下角块 #FFFF00=(255,255,0)；右下角块 #FF00FF=(255,0,255)；中心底色 #0000FF=(0,0,255)
+[5.1] CPU 位图路：帧数=120 帧率=60.61 fps 单次 buffer 拷贝 p95=3.237 ms（只记录，不设判据；是否实时交 7.1 用户裁定）
+[判定] 通过
+=========================================
+[CEF] CefShutdown 完成
+
+===== 默认构建 --list 条数（6.3 同次核验） =====
+test_count=36（TestSimpleTriangle .. TestEditorImGuiShell，模块注册行不计）

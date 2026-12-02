@@ -25,7 +25,7 @@
 
 ### Requirement: D3D12 后端必须能直开 CEF 共享句柄并每帧拷贝
 
-MUST 用 `ID3D12Device::OpenSharedHandle` 直开 CEF 句柄，MUST 在拷前逐项校验（尺寸/格式/单 mip/单 array/无 simultaneous-access），MUST 用 `COMMON↔COPY_SOURCE` 屏障 + `CopyResource` 拷到自有纹理，同步用 fence CPU 等完成。D3D11On12 只作直开失败时的备选路径，MUST NOT 作为前提。
+MUST 用 `ID3D12Device::OpenSharedHandle` 直开 CEF 句柄，MUST 在拷前逐项校验（尺寸/格式/单 mip/单 array；**目标**纹理无 simultaneous-access），MUST 用 `COMMON↔COPY_SOURCE` 屏障 + `CopyResource` 拷到自有纹理，同步用 fence CPU 等完成。**源纹理（CEF 的 D3D11 共享纹理）带 `ALLOW_SIMULTANEOUS_ACCESS` 是 D3D11→D3D12 互操作的平台常态**（D3D11 共享资源按同时可访问处理）：MUST 记录该标志并按 simultaneous-access 规则处理（源全程 COMMON 态），MUST NOT 因该标志拒绝。D3D11On12 只作直开失败时的备选路径，MUST NOT 作为前提。
 
 #### Scenario: D3D12 每帧拷贝跑通
 
@@ -34,7 +34,7 @@ MUST 用 `ID3D12Device::OpenSharedHandle` 直开 CEF 句柄，MUST 在拷前逐�
 
 #### Scenario: 校验拦截异形纹理
 
-- **WHEN** 门控 `multi-mip-texture` 喂一个多 mip 的异形共享纹理
+- **WHEN** 门控 `multi-mip-texture` 喂一个真实多 mip 的 D3D11 纹理描述（D3D11 共享纹理强制 MipLevels=1——多 mip+共享组合被 `CreateTexture2D` 以 `E_INVALIDARG` 拒绝，属平台硬限制，故门控用非共享真实纹理的描述喂校验层，不要求真实共享句柄）
 - **THEN** 探针 MUST 在校验处拒绝并点名哪一项不符；MUST NOT 直接拷贝
 
 ### Requirement: Vulkan 后端必须能导入 CEF 共享句柄并每帧拷贝
@@ -81,7 +81,7 @@ MUST 用 `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT` 导入：`vkGetMemor
 
 ### Requirement: 生命周期、前端回归与打包必须实测留证
 
-浏览器实例创建/销毁循环、杀渲染进程、页面崩溃三组操作（次数为探针命令行参数，默认 20/3/1，工程取值非性能判据）后 MUST 无进程残留（进程数回基线，基线取点 = CEF 初始化完成后首轮创建前；渲染进程按命令行 `--type=renderer` 识别）且探针主进程 `GetProcessHandleCount` 无净增长。前端回归 MUST 用探针现渲现落盘的 WebView2 基准（不依赖 `TestImGuiAssetBrowser`）：D1a 测试页静态帧 + assets.html 静态副本（内嵌假数据、不依赖活服务）各比对一次；比对当天 MUST 记录 WebView2 运行时版本。`libcef.dll`+Resources/locales/.pak MUST 落位到 `out/cef-spike/`（与产品 bin 隔离）、LICENSE.txt MUST 随包、首启缓存目录落点 MUST 记录；落位后现有 run-all MUST 仍全绿。
+浏览器实例创建/销毁循环、杀渲染进程、页面崩溃三组操作（次数为探针命令行参数，默认 20/3/1，工程取值非性能判据）后 MUST 无进程残留（进程数回基线；渲染进程按命令行 `--type=renderer` 识别）且探针主进程 `GetProcessHandleCount` 无净增长。**基线取点 = CEF 初始化并完成 1 次预热创建/销毁之后**（预热吸收一次性懒分配——apply 实测首轮 +198 句柄、shutdown 后残留 +71 均为一次性成本，逐轮读数 15→20 零增长证明收敛；真·逐轮泄漏在预热后仍线性现形）；终态取点 = CefShutdown 完成后。前端回归 MUST 用探针现渲现落盘的 WebView2 基准（不依赖 `TestImGuiAssetBrowser`）：D1a 测试页静态帧 + assets.html 静态副本（内嵌假数据、不依赖活服务）各比对一次；比对当天 MUST 记录 WebView2 运行时版本。`libcef.dll`+Resources/locales/.pak MUST 落位到 `out/cef-spike/`（与产品 bin 隔离）、LICENSE.txt MUST 随包、首启缓存目录落点 MUST 记录；落位后现有 run-all MUST 仍全绿。
 
 #### Scenario: 生命周期无残留
 

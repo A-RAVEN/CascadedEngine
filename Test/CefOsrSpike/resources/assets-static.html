@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cascaded 资产浏览器（静态副本）</title>
+    <!--
+      cef-accelerated-osr-spike 任务 6.2 / design D1a：assets.html 的静态副本。
+      与 EditorWeb/assets.html 的关系：样式与 DOM 形状照抄，数据内嵌、去掉 WebSocket/活服务依赖，
+      只用于 CEF 与 WebView2 的同页逐像素比对（两边加载的是同一个本地 file:// 文件）。
+      假数据只保留源文件叶子，不渲染产物类型。
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #14171c;
+        --panel: #1c2129;
+        --line: #2c3440;
+        --text: #e6e9ef;
+        --muted: #9aa4b2;
+        --accent: #5aa9ff;
+        --ok: #45c48a;
+        --warn: #e5b455;
+        --error: #f06464;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font: 12px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        padding: 8px 10px;
+      }
+      .row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+      h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+      button {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        color: var(--text);
+        padding: 3px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) { border-color: var(--accent); }
+      button:disabled { opacity: .45; cursor: default; }
+      #connection-status { font-weight: 600; }
+      #connection-status.ok { color: var(--ok); }
+      #connection-status.pending { color: var(--warn); }
+      #connection-status.warn { color: var(--warn); }
+      #connection-status.error { color: var(--error); }
+      #asset-summary { color: var(--muted); }
+      /* 源文件夹树（unified-content-resource-model D5）：目录可折叠、源文件是叶子；产物不渲染。 */
+      #asset-tree {
+        font-family: Consolas, "Cascadia Mono", monospace;
+        font-size: 11px;
+        line-height: 1.4;
+        max-height: 100%;
+        overflow: auto;
+        /* 静态副本：把内容下移，保证 5 个写死采样点（四角/中心）落在纯色背景上。 */
+        margin-top: 200px;
+      }
+      #asset-tree ul {
+        list-style: none;
+        margin: 0;
+        padding-left: 16px;
+      }
+      #asset-tree > ul.tree-root { padding-left: 0; }
+      #asset-tree li { margin: 1px 0; }
+      #asset-tree summary {
+        cursor: pointer;
+        color: var(--accent);
+        font-weight: 600;
+        padding: 1px 2px;
+        user-select: none;
+      }
+      #asset-tree summary::marker { color: var(--muted); }
+      #asset-tree .tree-file {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 1px 2px;
+        border-bottom: 1px solid rgba(255, 255, 255, .04);
+        overflow-wrap: anywhere;
+        word-break: break-all;
+      }
+      #asset-tree .file-name { color: var(--text); }
+      #asset-tree .file-kind { color: var(--muted); flex: 0 0 auto; }
+      #asset-empty { color: var(--muted); margin: 2px 0; }
+      #asset-error {
+        background: #3a1d1d;
+        border: 1px solid var(--error);
+        color: #ffd9d9;
+        border-radius: 4px;
+        padding: 6px 8px;
+        margin-top: 4px;
+      }
+      .hint { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
+    </style>
+  </head>
+  <body>
+    <!-- 静态副本：数据写死在下面，没有 script，也不连任何服务。 -->
+    <div class="row">
+      <h1>资产浏览器</h1>
+      <span>连接状态：</span>
+      <span id="connection-status" class="ok">已连接（静态副本）</span>
+      <button id="refresh-assets" type="button" disabled>刷新资产</button>
+      <span id="asset-summary">共 8 项（静态副本）</span>
+    </div>
+
+    <p id="asset-empty" hidden>尚未加载资产列表。</p>
+
+    <div id="asset-tree">
+      <ul class="tree-root">
+        <li class="tree-dir">
+          <details open>
+            <summary title="Shaders">Shaders</summary>
+            <ul>
+              <li class="tree-file"><span class="file-name">Basic.hlsl</span><span class="file-kind">着色器源文件</span></li>
+              <li class="tree-file"><span class="file-name">Sky.hlsl</span><span class="file-kind">着色器源文件</span></li>
+            </ul>
+          </details>
+        </li>
+        <li class="tree-dir">
+          <details open>
+            <summary title="Scripts">Scripts</summary>
+            <ul>
+              <li class="tree-file"><span class="file-name">Player.cs</span><span class="file-kind">C# 源文件</span></li>
+              <li class="tree-file"><span class="file-name">Camera.cs</span><span class="file-kind">C# 源文件</span></li>
+              <li class="tree-file"><span class="file-name">README.md</span><span class="file-kind">文件（未知扩展名）</span></li>
+            </ul>
+          </details>
+        </li>
+        <li class="tree-dir">
+          <details open>
+            <summary title="Textures">Textures</summary>
+            <ul>
+              <li class="tree-file"><span class="file-name">Checker.png</span><span class="file-kind">文件（未知扩展名）</span></li>
+              <li class="tree-file"><span class="file-name">Noise.png</span><span class="file-kind">文件（未知扩展名）</span></li>
+            </ul>
+          </details>
+        </li>
+        <li class="tree-file"><span class="file-name">Root.txt</span><span class="file-kind">文件（未知扩展名）</span></li>
+      </ul>
+    </div>
+
+    <div id="asset-error" hidden></div>
+    <p class="hint">只读源文件夹树；静态副本内嵌假数据，不连接编辑器服务。</p>
+  </body>
+</html>

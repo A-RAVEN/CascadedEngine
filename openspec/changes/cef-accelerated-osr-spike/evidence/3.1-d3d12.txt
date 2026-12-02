@@ -1,0 +1,89 @@
+﻿===== D3D12 直开 120 帧（源 simultaneous 记录 + COMMON + CopyResource + fence） =====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF6BCF7B060 AmdPowerXpressRequestHighPerformance=00007FF6BCF7B064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[D3D12] 设备创建成功（引擎适配器 #0）
+[显示器] 适配器 #0（NVIDIA GeForce RTX 4070 Laptop GPU）输出 \\.\DISPLAY1：GetDisplayModeList 刷新率={30, 48, 60, 120, 240} Hz
+[显示器] 当前桌面模式：2560x1600 @ 60 Hz（\\.\DISPLAY1）
+[显示器] 全部输出刷新率集合：{30, 48, 60, 120, 240} Hz，取最大值 240 Hz；最后输出=\\.\DISPLAY1
+[5.1] 显示器实测刷新率（IDXGIOutput::GetDisplayModeList 最大值）=240 Hz；输出=\\.\DISPLAY1
+[5.1] 帧率锚仍是探针显式设置的 windowless_frame_rate=60（1000ms÷60=16.667 ms 预算）
+[2.1] 传给 CEF 的适配器钉死参数：--gpu-vendor-id=4318 --gpu-device-id=10336（引擎 LUID=00000000:00018383）
+[5.1] 帧率锚 windowless_frame_rate=60，帧间隔预算=16.667 ms；回调间隔 p95 界限=33.333 ms，回调内「打开+拷贝+等待」p95 界限=16.667 ms；最小样本=120 帧
+[5.1] 本次目标帧数=120
+[CEF] 版本=158.0.6（CEF_VERSION_MAJOR/MINOR/PATCH）
+[CEF] resources_dir_path=E:\Projects\CascadedEngine\out\cef-spike
+[CEF] locales_dir_path=E:\Projects\CascadedEngine\out\cef-spike\locales
+[CEF] 首启缓存目录 root_cache_path=E:\Projects\CascadedEngine\out\cef-spike\cache
+[CEF] cef.log=E:\Projects\CascadedEngine\out\cef-spike\cef.log
+[CEF] windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=60
+[CEF] 命令行进程类型= gpu-vendor-id=4318 gpu-device-id=10336
+[CEF] OnContextInitialized
+[CEF] CefInitialize 成功（context_initialized=1）
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[运行] 目标=120 帧，超时=60000 ms
+[CEF] OnAfterCreated browser_id=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[1.1] 主框架 OnLoadEnd：从此开始计入加速回调/OnPaint 样本（此前忽略 0 个回调）
+[1.1] 首帧加速回调：format=1（CEF_COLOR_TYPE_BGRA_8888）
+[1.1] shared_texture_handle=0000000000001EB4
+[1.1] ID3D11Texture2D::GetDesc()：width=1280 height=720 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[1.1] MISC_SHARED_NTHANDLE=已置位
+[1.1] QueryInterface(IDXGIKeyedMutex)：空（HRESULT=0x80004002）
+[1.1] CEF coded_size=1280×720；纹理落在适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）
+[2.1] 引擎适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）；CEF 实际纹理适配器 #0 LUID=00000000:00018383；两侧 相等
+[3.1] D3D12 源纹理 Flags=0x00000021（ALLOW_SIMULTANEOUS_ACCESS=1；D3D11 共享纹理互操作常态，源全程保持 COMMON，不做 COPY_SOURCE 状态转换）
+[1.2] 首个读回帧计数器=1（回调序号=0），条纹与回调开始对账
+[5.1] 已收到 120 个加速回调（目标 120）；进入读数汇总
+[CEF] OnBeforeClose browser_id=1
+
+================ 读数汇总 ================
+[计数] 加速回调=120  CPU OnPaint=0  已校验帧=120  采样不符帧=0
+[1.1] 首帧：format=1（CEF_COLOR_TYPE_BGRA_8888），句柄=0000000000001EB4，纹理=1280×720 format=87 mip=1 array=1 sample=1 misc=0x00000802 NTHANDLE=是 keyedMutex=空
+[采样] 首帧 5 点：左上角块 #FF0000=(255,0,0)；右上角块 #00FF00=(0,255,0)；左下角块 #FFFF00=(255,255,0)；右下角块 #FF00FF=(255,0,255)；中心底色 #0000FF=(0,0,255)
+[1.2] 帧计数器：首帧=1 末帧=120 读回序列长度=120 停滞次数=0
+[5.1] 加速回调间隔 p95=30.367 ms（界限 33.333 ms，达标）
+[5.1] 回调内「打开+拷贝+等待」p95=1.420 ms（界限 16.667 ms，达标）
+[5.1] 样本数=120（最小 120，达标）
+[判定] 通过
+=========================================
+[CEF] CefShutdown 完成
+===== multi-mip-texture 门控（非共享真实多 mip 描述喂校验层） =====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF61AB99060 AmdPowerXpressRequestHighPerformance=00007FF61AB99064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[3.1] 门控 multi-mip-texture：真实 D3D11 描述 width=1280 height=720 mipLevels=2 arraySize=1 sampleCount=1（D3D11 共享纹理强制 MipLevels=1，故用非共享纹理的真实描述喂校验层）
+[3.1] 门控 multi-mip-texture：校验拒绝并点名——MipLevels=2（要求 1）
+[3.1] 门控 multi-mip-texture：预期红态通过（拒绝且点名不符项，未直接拷贝）

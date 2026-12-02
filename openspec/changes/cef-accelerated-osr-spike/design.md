@@ -5,7 +5,7 @@
 ## D1 探针形态：独立最小程序，不进产品构建
 
 - 探针是一个独立的 C++ 控制台程序（源码放 `Test/CefOsrSpike/`），直接链 `libcef_dll_wrapper` + D3D12/Vulkan SDK。
-- **登记方式（本仓库是显式登记制，根 `CMakeLists.txt` 只显式 `add_subdirectory`、`build.py` 不带目标时编译全部目标）**：在根 `CMakeLists.txt` 加 `option(CEF_OSR_SPIKE "构建 CEF OSR spike 探针" OFF)`，仅当 ON 时 `add_subdirectory(Test/CefOsrSpike)`。默认 OFF ⇒ 默认构建不含探针；构建探针用 `python build.py` 配 `-DCEF_OSR_SPIKE=ON`（经 build.py 的 cmake 配置通道，不手敲 cmake）。
+- **登记方式（本仓库是显式登记制，根 `CMakeLists.txt` 只显式 `add_subdirectory`、`build.py` 不带目标时编译全部目标）**：在根 `CMakeLists.txt` 加 `option(CEF_OSR_SPIKE "构建 CEF OSR spike 探针" OFF)`，仅当 ON 时 `add_subdirectory(Test/CefOsrSpike)`。默认 OFF ⇒ 默认构建不含探针。**启用方式（修订：build.py 不转发 `-D`，design 初版写的「经 build.py 的 cmake 配置通道」不存在）**：option 旁加环境变量桥——`if(DEFINED ENV{CEF_OSR_SPIKE}) set(CEF_OSR_SPIKE $ENV{CEF_OSR_SPIKE})`，启用 = `$env:CEF_OSR_SPIKE='ON'; python build.py --config Debug --configure`，不改 build.py。探针统一用 Debug 预设（apply 实测：不带 `--config` 会触发 x64-relWithDebugInfo 全量重配，撞本机 VS18 工具链混用——cl 14.44 配 VS18 的 14.50 link，TryCompile 失败；属既有环境问题，与本 change 无关）。
 - **探针与 CEF 运行时落独立目录 `out/cef-spike/`，与产品 bin（`out/build/<预设>/bin`）隔离**。理由（实测风险）：CEF 分发含 `vulkan-1.dll` 与 `d3dcompiler_47.dll`，而现有 `VulkanRenderBackend.dll` 导入 `vulkan-1.dll`、`D3D12RenderBackend.dll` 导入 `D3DCOMPILER_47.dll`，Windows 加载器先搜 exe 目录——落进共用 bin 会劫持现有后端的加载器与着色器编译器，且 spike 自己的 Vulkan 结论也会在 CEF 的 loader 下测出、不可迁移。回归验收：探针落位后现有 run-all 仍全绿。
 - 不选「塞进 GPUBackendTester」：CEF 要拉多个子进程、自带消息循环与 GPU 进程，混进测试器会把环境守卫/进程模型搅浑；独立程序炸了也不影响现有测试。
 - 不选「%TEMP% 一次性脚本」：spike 代码是产品化 change 的直接参考（参数组合、屏障序列），必须入库留痕。
@@ -27,7 +27,7 @@
 ## D3 D3D12 通路（直开为主线）
 
 - `ID3D12Device::OpenSharedHandle` 直开 CEF 句柄（godot-cef 现行主线；D3D11On12 方案已被其 #253 删除，本设计不作前提，仅当直开在本机失败时作备选）。
-- 屏障序列照抄 `NativeCopyList`：源 `COMMON→COPY_SOURCE→COMMON`，目标 `COPY_DEST`，一次提交；拷前逐项校验（尺寸/格式/单 mip/单 array/无 simultaneous-access）。
+- 屏障序列照抄 `NativeCopyList`：源 `COMMON→COPY_SOURCE→COMMON`，目标 `COPY_DEST`，一次提交；拷前逐项校验（尺寸/格式/单 mip/单 array；**目标**纹理无 simultaneous-access）。**修订（apply 实测）**：CEF 的 D3D11 共享纹理经 `OpenSharedHandle` 打开后 `GetDesc().Flags` 必带 `ALLOW_SIMULTANEOUS_ACCESS`（D3D11 共享资源按同时可访问处理，是互操作平台常态，godot-cef 的同名校验项针对的是目标纹理）——初版把它列为源纹理拒绝项是不可满足的错误假设；改为「记录该标志、源全程 COMMON 态」，其余校验项不松。
 - 同步：自建 copy 队列 + fence（Signal + SetEventOnCompletion），CPU 等完成（契约要求）；记录每次等待耗时。
 - 适配器：探针 exe 导出 `NvOptimusEnablement=1` / `AmdPowerXpressRequestHighPerformance=1`（.def 或 `/EXPORT:...,DATA`），并用 `--gpu-vendor-id` / `--gpu-device-id` 把 CEF GPU 进程钉到与 D3D12 设备同一适配器（LUID 比对 DXGI 枚举取 ID）。
 
@@ -38,7 +38,9 @@
 - 同步：源布局必须 `GENERAL`（不用 UNDEFINED，会丢内容）；`VK_QUEUE_FAMILY_EXTERNAL` 做所有权取得/释放；跨队列用 `VkSemaphore`；完成 `vkWaitForFences` CPU 等。
 - 我们自己的 `vkCreateDevice` 直接 enable `VK_KHR_external_memory_win32` + 建专用传输队列——godot-cef 那 1353 行 hook（为绕开 Godot 不让改设备创建）整个不需要。
 - 探针的 Vulkan 设备创建参数按 Vulkan-Hpp/裸 C 写，参考 `vulkan_common.rs` 的纯 ash 实现（`submit_vulkan_copy_async` 133-335、`find_memory_type_index` 115-120，与 CEF 类型零耦合）。
-- 对照实验定义：「每帧重开」= 每帧 `vkCreateImage`+分配+导入+用完销毁；「池化导入」= 复用自有目标镜像与内存、每帧仅重新导入句柄到同一镜像（句柄本身仍不缓存）。
+- 对照实验定义：「每帧重开」= 每帧 `vkCreateImage`+分配+导入+用完销毁；「池化导入」= 复用自有**目标**镜像与内存，**源**镜像每帧重建并重新导入新句柄（修订：初版写「重新导入句柄到同一镜像」不可行——`VkImportMemoryWin32HandleInfoKHR` 只能在 `vkAllocateMemory` 时导入，新 HANDLE 无法重导入已存在的 `VkDeviceMemory`；句柄本身仍不缓存）。
+- CEF 包选择（修订）：下**标准包**（370,677,054 字节，sha1 `d26c98395260cec5748237018f141dbf79502b5c`）——minimal 包（180,965,986 字节）不含 `libcef_dll_wrapper` 源码，而 wrapper 要随探针用 CMake 编。
+- 落位布局（修订细化）：探针 exe 放 `out/cef-spike/bin/`，CEF 运行时放 `out/cef-spike/` 根；exe 的 `vulkan-1.dll` 走系统加载（system32），`libcef.dll` 用 delay-load + `AddDllDirectory` 从父目录加载——保证探针的 Vulkan 结论不被 CEF 自带的 vulkan-1.dll 污染（证据打印两模块真实路径）。
 
 ## D5 验收判据与数字出处（不许发明魔数）
 

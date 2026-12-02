@@ -1,0 +1,182 @@
+﻿===== 生命周期 20 创建/销毁 + 3 杀 renderer + 1 crash（预热基线、CefShutdown 终态） =====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF61B47C060 AmdPowerXpressRequestHighPerformance=00007FF61B47C064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[5.1] 帧率锚 windowless_frame_rate=60，帧间隔预算=16.667 ms；回调间隔 p95 界限=33.333 ms，回调内「打开+拷贝+等待」p95 界限=16.667 ms；最小样本=120 帧
+[5.1] 本次目标帧数=120
+[1.1] backend=info：只记录回调与句柄形态，不做 GPU 拷贝
+[CEF] 版本=158.0.6（CEF_VERSION_MAJOR/MINOR/PATCH）
+[CEF] resources_dir_path=E:\Projects\CascadedEngine\out\cef-spike
+[CEF] locales_dir_path=E:\Projects\CascadedEngine\out\cef-spike\locales
+[CEF] 首启缓存目录 root_cache_path=E:\Projects\CascadedEngine\out\cef-spike\cache
+[CEF] cef.log=E:\Projects\CascadedEngine\out\cef-spike\cef.log
+[CEF] windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=60
+[CEF] 命令行进程类型= gpu-vendor-id=4318 gpu-device-id=10336
+[CEF] OnContextInitialized
+[CEF] CefInitialize 成功（context_initialized=1）
+[6.1] 生命周期测试开始：创建/销毁=20，杀渲染进程=3，页面崩溃=1
+[6.1] 预热创建/销毁 1 次（不计入正式轮次，用于吸收 CEF 首浏览器懒分配）
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[1.1] 主框架 OnLoadEnd：从此开始计入加速回调/OnPaint 样本（此前忽略 0 个回调）
+[1.1] 首帧加速回调：format=1（CEF_COLOR_TYPE_BGRA_8888）
+[1.1] shared_texture_handle=0000000000001D00
+[1.1] ID3D11Texture2D::GetDesc()：width=1280 height=720 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[1.1] MISC_SHARED_NTHANDLE=已置位
+[1.1] QueryInterface(IDXGIKeyedMutex)：空（HRESULT=0x80004002）
+[1.1] CEF coded_size=1280×720；纹理落在适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）
+[2.1] 引擎适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）；CEF 实际纹理适配器 #0 LUID=00000000:00018383；两侧 相等
+[CEF] OnBeforeClose browser_id=1
+[6.1] 预热创建/销毁 1 次后的基线：同类子进程 5 个（渲染进程 1 个）
+[6.1]   PID=19508 类型=renderer 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=renderer --no-pre-read-main-dll --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --lang=zh-CN --force-device-scale-factor=1 --no-sandbox --force-device-scale-factor=1 --force-color-profile=srgb --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=6 --launch-time-ticks=664800008508 --metrics-shmem-handle=7016,i,5324292060067510369,5007063751828369936,1572864 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=4615428435704266199 --enable-logging=handle --log-file=7088 --mojo-platform-channel-handle=7084 /prefetch:1
+[6.1]   PID=27020 类型=其它 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=gpu-process --gpu-recent-crash-count=0 --no-sandbox --no-pre-read-main-dll --start-stack-profiler --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --lang=zh-CN --force-device-scale-factor=1 --gpu-preferences=WAAAAAAAAABgAACBAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --metrics-shmem-handle=4988,i,17741083188021867867,11960816999753980434,262144 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=5076000543863935488 --enable-logging=handle --log-file=5192 --mojo-platform-channel-handle=5164 /prefetch:2
+[6.1]   PID=34908 类型=其它 命令行=
+[6.1]   PID=35720 类型=其它 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=zh-CN --service-sandbox-type=service --no-sandbox --no-pre-read-main-dll --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --force-device-scale-factor=1 --metrics-shmem-handle=5564,i,15772554822403540760,1710465124209316301,524288 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=6654549992786121450 --enable-logging=handle --log-file=5588 --mojo-platform-channel-handle=5584 /prefetch:8
+[6.1]   PID=42092 类型=其它 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=zh-CN --service-sandbox-type=none --no-sandbox --no-pre-read-main-dll --start-stack-profiler --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --force-device-scale-factor=1 --metrics-shmem-handle=5464,i,6036741686863308725,16895936346570289859,524288 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=5865275268325028469 --enable-logging=handle --log-file=5460 --mojo-platform-channel-handle=4692 /prefetch:3
+[6.1] 基线主进程句柄数=1816；基线子进程数=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=2
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=2
+[6.1] 创建/销毁进度 1/20；主进程句柄数=1818，同类子进程数=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=3
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=3
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=4
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=4
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=5
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=6
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=6
+[6.1] 创建/销毁进度 5/20；主进程句柄数=1826，同类子进程数=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=7
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=7
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=8
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=8
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=9
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=9
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=10
+[CEF] 主框架 OnLoadEnd http_status=200
+[1.1] 已收到 120 个 OnAcceleratedPaint 回调（目标 120）
+[CEF] OnBeforeClose browser_id=10
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=11
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=11
+[6.1] 创建/销毁进度 10/20；主进程句柄数=1835，同类子进程数=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=12
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=12
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=13
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=13
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=14
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=14
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=15
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=15
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=16
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=16
+[6.1] 创建/销毁进度 15/20；主进程句柄数=1836，同类子进程数=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=17
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=17
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=18
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=18
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=19
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=19
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=20
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=20
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=21
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=21
+[6.1] 创建/销毁进度 20/20；主进程句柄数=1836，同类子进程数=5
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=22
+[CEF] 主框架 OnLoadEnd http_status=200
+[6.1] 已杀渲染进程 PID=57432（--type=renderer）
+[CEF] OnRenderProcessTerminated status=1 error_code=1 error=RESULT_CODE_KILLED
+[6.1] 杀渲染轮次 1 后 OnRenderProcessTerminated 计数=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=22
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=23
+[CEF] 主框架 OnLoadEnd http_status=200
+[6.1] 已杀渲染进程 PID=62976（--type=renderer）
+[6.1] 杀渲染轮次 2 后 OnRenderProcessTerminated 计数=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=23
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=24
+[CEF] 主框架 OnLoadEnd http_status=200
+[6.1] 已杀渲染进程 PID=64412（--type=renderer）
+[CEF] OnRenderProcessTerminated status=1 error_code=1 error=RESULT_CODE_KILLED
+[6.1] 杀渲染轮次 3 后 OnRenderProcessTerminated 计数=2
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnBeforeClose browser_id=24
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[CEF] OnAfterCreated browser_id=25
+[CEF] 主框架 OnLoadEnd http_status=200
+[CEF] OnRenderProcessTerminated status=2 error_code=-1073741819 error=STATUS_ACCESS_VIOLATION
+[6.1] 崩溃轮次 1：已检出渲染进程终止（termination 计数 2→3）
+[CEF] OnBeforeClose browser_id=25
+[6.1] CefShutdown 前的运行期进程表：同类子进程 5 个（渲染进程 1 个）
+[6.1]   PID=27020 类型=其它 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=gpu-process --gpu-recent-crash-count=0 --no-sandbox --no-pre-read-main-dll --start-stack-profiler --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --lang=zh-CN --force-device-scale-factor=1 --gpu-preferences=WAAAAAAAAABgAACBAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --metrics-shmem-handle=4988,i,17741083188021867867,11960816999753980434,262144 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=5076000543863935488 --enable-logging=handle --log-file=5192 --mojo-platform-channel-handle=5164 /prefetch:2
+[6.1]   PID=34908 类型=其它 命令行=
+[6.1]   PID=35720 类型=其它 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=utility --utility-sub-type=storage.mojom.StorageService --lang=zh-CN --service-sandbox-type=service --no-sandbox --no-pre-read-main-dll --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --force-device-scale-factor=1 --metrics-shmem-handle=5564,i,15772554822403540760,1710465124209316301,524288 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=6654549992786121450 --enable-logging=handle --log-file=5588 --mojo-platform-channel-handle=5584 /prefetch:8
+[6.1]   PID=42092 类型=其它 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=zh-CN --service-sandbox-type=none --no-sandbox --no-pre-read-main-dll --start-stack-profiler --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --force-device-scale-factor=1 --metrics-shmem-handle=5464,i,6036741686863308725,16895936346570289859,524288 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=5865275268325028469 --enable-logging=handle --log-file=5460 --mojo-platform-channel-handle=4692 /prefetch:3
+[6.1]   PID=66028 类型=renderer 命令行="E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe" --type=renderer --no-pre-read-main-dll --user-data-dir="E:\Projects\CascadedEngine\out\cef-spike\cache" --locales-dir-path="E:\Projects\CascadedEngine\out\cef-spike\locales" --log-severity=info --resources-dir-path="E:\Projects\CascadedEngine\out\cef-spike" --libcef-path="E:\Projects\CascadedEngine\out\cef-spike\libcef.dll" --gpu-vendor-id=4318 --gpu-device-id=10336 --force-color-profile=srgb --lang=zh-CN --force-device-scale-factor=1 --no-sandbox --force-device-scale-factor=1 --force-color-profile=srgb --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=32 --launch-time-ticks=664818753760 --metrics-shmem-handle=8260,i,16488760234433318132,4471486137520998812,1572864 --field-trial-handle=5168,i,17137081353009241325,4128124543602539648,262144 --disable-features=AutofillActorMode,GlicActorUi,KillOnInvalidNavigationHeaders,LensOverlay --variations-seed-version --pseudonymization-salt-handle=5172,i,18363917456361972530,6419915541038144300,4 --trace-process-track-uuid=7048216241672477640 --enable-logging=handle --log-file=8324 --mojo-platform-channel-handle=8272 /prefetch:1
+[6.1] CefShutdown 前运行期主进程句柄数=1953（CEF 运行期资源/备用渲染进程尚未释放，仅记录）
+[6.1] CefShutdown 前运行期同类子进程数=5（仅记录）
+[CEF] CefShutdown 完成
+[6.1] CefShutdown 并释放 CefHost 引用后的进程表：同类子进程 1 个（渲染进程 0 个）
+[6.1]   PID=34908 类型=其它 命令行=
+[6.1] 结束后主进程句柄数=1687（基线 1816，无净增长）
+[6.1] 结束后同类子进程数=1（基线 5）
+[6.1] 生命周期判据：通过（无进程残留、主进程句柄数无净增长）

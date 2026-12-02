@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CEF OSR spike 动态测试页</title>
+    <!--
+      cef-accelerated-osr-spike 任务 1.2 / design D1a 的动态测试页。
+
+      写死的判据区（探针侧 Test/CefOsrSpike/probe.h 里是同一组坐标/颜色）：
+        底色            #0000FF
+        左上角块        #FF0000（160×160，中心 80,80）
+        右上角块        #00FF00（160×160，中心 1200,80）
+        左下角块        #FFFF00（160×160，中心 80,640）
+        右下角块        #FF00FF（160×160，中心 1200,640）
+        中心点          640,360 = 底色（动画带只在 y=240..320，不覆盖它）
+
+      帧计数器有两份：
+        1) DOM 文本（人看）；
+        2) 画布顶部 16 位黑白条纹（探针从读回的纹理里解码，静态缓存帧无法伪造）。
+      requestAnimationFrame 每帧同时推进条纹、色带位置与色相；没有输入转发。
+      ?static=1 时只画第 0 帧、不启动 rAF，供 6.2 的 WebView2/CEF 静态帧比对。
+    -->
+    <style>
+      :root { color-scheme: light; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0000FF; }
+      #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+      #counter {
+        position: fixed;
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        color: #ffffff;
+        font: 20px/1.2 Consolas, "Cascadia Mono", monospace;
+        text-shadow: 0 0 4px #000000;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage" width="1280" height="720"></canvas>
+    <div id="counter">帧计数器：0</div>
+    <script>
+      (function () {
+        'use strict';
+
+        const WIDTH = 1280;
+        const HEIGHT = 720;
+        const canvas = document.getElementById('stage');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        const counterEl = document.getElementById('counter');
+        const staticMode = new URLSearchParams(location.search).get('static') === '1';
+
+        // 探针读条纹用的写死版式：16 位、从 x=448 起每比特 24px、y=24..56，黑底白位。
+        const BARCODE = { x: 448, y: 24, bitWidth: 24, bitHeight: 32, backgroundX: 440, backgroundY: 16,
+                          backgroundWidth: 400, backgroundHeight: 48 };
+
+        function drawFrame(frame) {
+          // ① 底色写死 #0000FF。
+          ctx.fillStyle = '#0000FF';
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          // ② 四角写死特征色块（160×160）。
+          ctx.fillStyle = '#FF0000';
+          ctx.fillRect(0, 0, 160, 160);
+          ctx.fillStyle = '#00FF00';
+          ctx.fillRect(WIDTH - 160, 0, 160, 160);
+          ctx.fillStyle = '#FFFF00';
+          ctx.fillRect(0, HEIGHT - 160, 160, 160);
+          ctx.fillStyle = '#FF00FF';
+          ctx.fillRect(WIDTH - 160, HEIGHT - 160, 160, 160);
+
+          // ③ 16 位帧计数器条纹（低比特在左）。黑底保证 0/1 都有定义。
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(BARCODE.backgroundX, BARCODE.backgroundY, BARCODE.backgroundWidth, BARCODE.backgroundHeight);
+          ctx.fillStyle = '#FFFFFF';
+          for (let bit = 0; bit < 16; ++bit) {
+            if (((frame >> bit) & 1) !== 0) {
+              ctx.fillRect(BARCODE.x + bit * BARCODE.bitWidth, BARCODE.y, BARCODE.bitWidth, BARCODE.bitHeight);
+            }
+          }
+
+          // ④ rAF 动画色带：x 位置与色相都随帧变化；垂直范围固定 y=240..320，不覆盖中心采样点 (640,360)。
+          const bandWidth = 240;
+          const bandX = ((frame * 7) % (WIDTH + bandWidth)) - bandWidth;
+          const hue = (frame * 3) % 360;
+          const gradient = ctx.createLinearGradient(bandX, 0, bandX + bandWidth, 0);
+          gradient.addColorStop(0.0, 'hsl(' + hue + ', 100%, 50%)');
+          gradient.addColorStop(0.5, 'hsl(' + ((hue + 120) % 360) + ', 100%, 50%)');
+          gradient.addColorStop(1.0, 'hsl(' + ((hue + 240) % 360) + ', 100%, 50%)');
+          ctx.fillStyle = gradient;
+          ctx.fillRect(bandX, 240, bandWidth, 80);
+
+          // ⑤ DOM 帧计数器（人看；探针另从条纹解码同一数字做像素级对账）。
+          counterEl.textContent = '帧计数器：' + frame;
+          window.__cefProbeFrame = frame;
+        }
+
+        if (staticMode) {
+          drawFrame(0);
+          return;
+        }
+
+        let frame = 0;
+        function tick() {
+          drawFrame(frame);
+          frame += 1;
+          requestAnimationFrame(tick);
+        }
+        drawFrame(0);
+        frame = 1;  // 初始帧已经是 0，第一次 rAF 从 1 开始，避免连续两帧同一条纹。
+        requestAnimationFrame(tick);
+      })();
+    </script>
+  </body>
+</html>

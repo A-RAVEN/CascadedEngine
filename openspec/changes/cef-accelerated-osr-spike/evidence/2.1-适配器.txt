@@ -1,0 +1,86 @@
+﻿===== 适配器一致性（info 120 帧）=====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF6E41D9060 AmdPowerXpressRequestHighPerformance=00007FF6E41D9064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[显示器] 适配器 #0（NVIDIA GeForce RTX 4070 Laptop GPU）输出 \\.\DISPLAY1：GetDisplayModeList 刷新率={30, 48, 60, 120, 240} Hz
+[显示器] 当前桌面模式：2560x1600 @ 60 Hz（\\.\DISPLAY1）
+[显示器] 全部输出刷新率集合：{30, 48, 60, 120, 240} Hz，取最大值 240 Hz；最后输出=\\.\DISPLAY1
+[5.1] 显示器实测刷新率（IDXGIOutput::GetDisplayModeList 最大值）=240 Hz；输出=\\.\DISPLAY1
+[5.1] 帧率锚仍是探针显式设置的 windowless_frame_rate=60（1000ms÷60=16.667 ms 预算）
+[2.1] 传给 CEF 的适配器钉死参数：--gpu-vendor-id=4318 --gpu-device-id=10336（引擎 LUID=00000000:00018383）
+[5.1] 帧率锚 windowless_frame_rate=60，帧间隔预算=16.667 ms；回调间隔 p95 界限=33.333 ms，回调内「打开+拷贝+等待」p95 界限=16.667 ms；最小样本=120 帧
+[5.1] 本次目标帧数=120
+[1.1] backend=info：只记录回调与句柄形态，不做 GPU 拷贝
+[CEF] 版本=158.0.6（CEF_VERSION_MAJOR/MINOR/PATCH）
+[CEF] resources_dir_path=E:\Projects\CascadedEngine\out\cef-spike
+[CEF] locales_dir_path=E:\Projects\CascadedEngine\out\cef-spike\locales
+[CEF] 首启缓存目录 root_cache_path=E:\Projects\CascadedEngine\out\cef-spike\cache
+[CEF] cef.log=E:\Projects\CascadedEngine\out\cef-spike\cef.log
+[CEF] windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=60
+[CEF] 命令行进程类型= gpu-vendor-id=4318 gpu-device-id=10336
+[CEF] OnContextInitialized
+[CEF] CefInitialize 成功（context_initialized=1）
+[CEF] CreateBrowser 已提交：url=file:///E:/Projects/CascadedEngine/out/cef-spike/resources/test-page.html shared_texture=1
+[运行] 目标=120 帧，超时=60000 ms
+[CEF] OnAfterCreated browser_id=1
+[CEF] 主框架 OnLoadEnd http_status=200
+[1.1] 主框架 OnLoadEnd：从此开始计入加速回调/OnPaint 样本（此前忽略 0 个回调）
+[1.1] 首帧加速回调：format=1（CEF_COLOR_TYPE_BGRA_8888）
+[1.1] shared_texture_handle=0000000000001CFC
+[1.1] ID3D11Texture2D::GetDesc()：width=1280 height=720 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[1.1] MISC_SHARED_NTHANDLE=已置位
+[1.1] QueryInterface(IDXGIKeyedMutex)：空（HRESULT=0x80004002）
+[1.1] CEF coded_size=1280×720；纹理落在适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）
+[2.1] 引擎适配器 #0（vendor=0x10DE device=0x2860 LUID=00000000:00018383，NVIDIA GeForce RTX 4070 Laptop GPU）；CEF 实际纹理适配器 #0 LUID=00000000:00018383；两侧 相等
+[1.1] 已收到 120 个 OnAcceleratedPaint 回调（目标 120）
+[CEF] OnBeforeClose browser_id=1
+
+================ 读数汇总 ================
+[计数] 加速回调=120  CPU OnPaint=0  已校验帧=0  采样不符帧=0
+[1.1] 首帧：format=1（CEF_COLOR_TYPE_BGRA_8888），句柄=0000000000001CFC，纹理=1280×720 format=87 mip=1 array=1 sample=1 misc=0x00000802 NTHANDLE=是 keyedMutex=空
+[判定] 通过
+=========================================
+[CEF] CefShutdown 完成
+===== wrong-gpu-id 门控 =====
+[启动] exe=E:\Projects\CascadedEngine\out\cef-spike\bin\CefOsrSpike.exe
+[启动] cef_root=E:\Projects\CascadedEngine\out\cef-spike
+[COM] 浏览器进程主线程 CoInitializeEx(STA)=0x00000000（子进程已在 CefExecuteProcess 前返回，不做预初始化）
+[模块] libcef.dll = E:\Projects\CascadedEngine\out\cef-spike\libcef.dll
+[模块] vulkan-1.dll = C:\Windows\SYSTEM32\vulkan-1.dll
+[2.1] 导出符号：NvOptimusEnablement=00007FF6E41D9060 AmdPowerXpressRequestHighPerformance=00007FF6E41D9064
+[2.1] 导出值：NvOptimusEnablement=1 AmdPowerXpressRequestHighPerformance=1
+[适配器] DXGI 适配器数量=5
+[适配器] #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #1 LUID=00000000:0002A84B vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #2 LUID=00000000:00027EAD vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #3 LUID=00000000:00026538 vendor=0x10DE device=0x2860 显存=7948 MB 软件=0 D3D12=1 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #4 LUID=00000000:00019DBC vendor=0x1414 device=0x008C 显存=0 MB 软件=1 D3D12=1 名称=Microsoft Basic Render Driver
+[适配器] 引擎设备选定 #0 LUID=00000000:00018383 vendor=0x10DE device=0x2860 名称=NVIDIA GeForce RTX 4070 Laptop GPU
+[适配器] #0 D3D11 设备就绪（feature level 0xB100）
+[适配器] #1 D3D11 设备就绪（feature level 0xB100）
+[适配器] #2 D3D11 设备就绪（feature level 0xB100）
+[适配器] #3 D3D11 设备就绪（feature level 0xB100）
+[适配器] #4 D3D11 设备就绪（feature level 0xB100）
+[2.1] 引擎适配器：vendor=0x10DE device=0x2860 LUID=00000000:00018383
+[2.1] 门控 wrong-gpu-id：故意传给 CEF 的 device id=0x2861（错误值）
+[错误] 适配器检查：两侧 device id 不等（引擎=0x2860，CEF 将收到=0x2861）——启动期显式报错，不继续出黑图
+[2.1] 门控 wrong-gpu-id：预期红态通过（错误 device id 在启动期被检出）
+===== dumpbin /exports =====
+1    0 002BC064 AmdPowerXpressRequestHighPerformance = AmdPowerXpressRequestHighPerformance
+2    1 002BC060 NvOptimusEnablement = NvOptimusEnablement

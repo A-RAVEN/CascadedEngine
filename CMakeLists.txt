@@ -93,3 +93,17 @@ add_subdirectory ("D3D12RenderBackend")
 #add_subdirectory ("Test/VulkanRendererBackendTester")
 add_subdirectory ("Test/GPUBackendTester")
 add_subdirectory ("Test/CoreTests")
+
+# cef-accelerated-osr-spike 1.1：CEF OSR 探针默认不进构建（option 默认 OFF，仅 ON 时登记子目录）。
+# build.py 的 configure() 只传 preset / GIT_EXECUTABLE / --offline-fetch，没有 -D 透传通道；为不改 build.py，
+# 这里允许用环境变量 CEF_OSR_SPIKE=ON 显式开启（不支持用 -D 开启：每次 configure 都会被这里归一）。探针
+# 产物落 out/cef-spike/，与产品 bin（out/build/<预设>/bin）隔离，不新增/不改任何产品目标。
+option(CEF_OSR_SPIKE "构建 CEF OSR spike 探针" OFF)
+if(DEFINED ENV{CEF_OSR_SPIKE} AND "$ENV{CEF_OSR_SPIKE}" STREQUAL "ON")
+  set(CEF_OSR_SPIKE ON CACHE BOOL "构建 CEF OSR spike 探针" FORCE)
+else()
+  set(CEF_OSR_SPIKE OFF CACHE BOOL "构建 CEF OSR spike 探针" FORCE)
+endif()
+if(CEF_OSR_SPIKE)
+  add_subdirectory ("Test/CefOsrSpike")
+endif()
