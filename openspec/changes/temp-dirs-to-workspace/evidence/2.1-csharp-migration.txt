@@ -1,0 +1,30 @@
+2.1 C# 四处五调用换 CascadedTemp.Root（2026-12-03 实测）
+
+判据①：git grep -n -F "GetTempPath" -- Scripting/Managed
+  输出：0 行（命令退出码 1 = 无命中）
+
+判据②：三个用例各 --backend d3d12 --headless 10，独立进程跑（后两条单跑以保留各自日志；
+  第一次连跑三条也全部 exit 0，见 tmp/apply-2.1.status.txt）。
+
+1) TestEditorImGuiShell
+   命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestEditorImGuiShell --headless 10
+   exit=0
+   读数：test_output/TestEditorImGuiShell_editor.txt
+         shell_udf_path=E:\Projects\CascadedEngine\tmp\cascaded-editor-imgui-shell
+   前缀核对：E:\Projects\CascadedEngine\tmp = 解析出的临时根 ✓
+
+2) TestImGuiAssetBrowser
+   命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestImGuiAssetBrowser --headless 10
+   exit=0
+   读数（test_output/TestImGuiAssetBrowser.log 收尾行）：
+         TestImGuiAssetBrowser 收尾：UDF E:\Projects\CascadedEngine\tmp\cascaded-imgui-asset-browser 的清理结果 = partial:3
+   前缀核对：E:\Projects\CascadedEngine\tmp ✓
+
+3) TestImGuiWebViewPanel
+   命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestImGuiWebViewPanel --headless 10
+   exit=0
+   读数（tmp/cascaded_webview_spike_readings.txt）：
+         webview_udf_path=E:\Projects\CascadedEngine\tmp\cascaded-imgui-webview-spike
+   前缀核对：E:\Projects\CascadedEngine\tmp ✓
+
+原始控制台日志：tmp/apply-2.1.log、tmp/apply-2.1-webview.log、tmp/apply-2.1-asset.log。

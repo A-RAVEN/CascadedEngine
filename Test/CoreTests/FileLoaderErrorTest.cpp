@@ -4,12 +4,14 @@
 // 拿不到任何信号。改后：打不开 / 读不足 / 写失败 / flush 失败一律抛 `cacore::file_error`，
 // 消息里点名路径；空文件合法（返回空，不抛）。
 //
-// 用例全在 %TEMP% 下造真文件，结束清理。红态读数（缺陷仍在时）由 ①②④ 三行给出：
+// 用例全在统一临时根（`cacore::CascadedTemp::Root()`，见 temp-dirs-to-workspace）下造真文件，结束清理。红态读数（缺陷仍在时）由 ①②④ 三行给出：
 //   ① 缺失路径 LoadStringFile   —— 改前静默返回空
 //   ② 缺失路径 LoadBinaryFile   —— 改前静默返回空
 //   ④ 父目录不存在的 WriteBinaryFile —— 改前静默丢写
 // ③（0 字节文件）与 ⑤（正常写读往返）是对照：改前改后都必须绿。
 #include <FileLoader.h>
+// temp-dirs-to-workspace 2.3：统一临时根（`<仓库根>\tmp`；env CASCADED_TMP_DIR 优先）。
+#include <CascadedTemp.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -62,10 +64,12 @@ bool RunFileLoaderErrorTest()
 {
 	namespace fs = std::filesystem;
 	std::error_code ec;
-	const fs::path dir = fs::temp_directory_path() /
+	const fs::path dir = cacore::CascadedTemp::Root() /
 	                     (std::string("cascaded_fileloader_error_") + std::to_string(_getpid()));
 	fs::remove_all(dir, ec);
 	fs::create_directories(dir, ec);
+	// 读数键 tmp_root_coretests：日志里临时路径的前缀必须等于统一临时根（2.3 的验收读数）。
+	std::printf("  [FileLoader] 临时目录：%s\n", dir.string().c_str());
 	if (ec)
 	{
 		std::printf("  [FileLoader] 无法创建临时目录 %s：%s\n", dir.string().c_str(), ec.message().c_str());

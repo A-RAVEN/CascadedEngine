@@ -245,7 +245,7 @@ namespace Scripting.Managed
                 s_initialized = true;
                 return;
             }
-            s_dataFolder = Path.Combine(Path.GetTempPath(), DataFolderName);
+            s_dataFolder = Path.Combine(CascadedTemp.Root, DataFolderName);
             try
             {
                 Directory.CreateDirectory(s_dataFolder);

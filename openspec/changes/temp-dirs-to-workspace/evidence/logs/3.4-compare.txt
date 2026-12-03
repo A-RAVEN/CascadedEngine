@@ -1,0 +1,1 @@
+﻿io两次一致=True; shell两次一致=True; io1={"name":"TestIOErrorChannel","status":"pass","exit_code":0,"error":null}; io2={"name":"TestIOErrorChannel","status":"pass","exit_code":0,"error":null}; shell1={"name":"TestEditorImGuiShell","status":"pass","exit_code":0,"error":null}; shell2={"name":"TestEditorImGuiShell","status":"pass","exit_code":0,"error":null}

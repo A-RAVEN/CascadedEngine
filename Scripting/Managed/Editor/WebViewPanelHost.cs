@@ -36,7 +36,7 @@ namespace Scripting.Managed.Editor
         internal int Width = 480;
         internal int Height = 320;
 
-        /// <summary>`%TEMP%` 下的用户数据目录名（面板之间必须互不相同，避免抢锁）。</summary>
+        /// <summary>统一临时根（`CascadedTemp.Root`）下的用户数据目录名（面板之间必须互不相同，避免抢锁）。</summary>
         internal string DataFolderName = string.Empty;
 
         /// <summary>读数键前缀（spike = `webview`，资产浏览器 = `asset`）。</summary>

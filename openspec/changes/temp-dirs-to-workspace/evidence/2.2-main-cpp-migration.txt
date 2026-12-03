@@ -1,0 +1,24 @@
+2.2 Main.cpp 21 处 temp_directory_path() 换统一临时根（2026-12-03 实测）
+
+判据①：git grep -n -F "temp_directory_path" -- Test/GPUBackendTester
+  输出：0 行（命令退出码 1 = 无命中）
+
+判据②：git grep -n -F "%TEMP%" -- Test/GPUBackendTester/Main.cpp
+  输出：0 行（命令退出码 1 = 无命中；注释与断言串一并清）
+
+替换覆盖：Main.cpp 中 `cacore::CascadedTemp::Root()` 20 处 + 资产浏览器用例的 tmpRoot 局部量
+  （workspace / E_ASSETBROWSER_FIXTURE_ROOT 断言 / readings 三处）= 原 21 个
+  `std::filesystem::temp_directory_path()` 调用点全部换根。
+  断言行（改「必须在解析出的临时根下」）：
+  Test/GPUBackendTester/Main.cpp:17018:
+    fail("E_ASSETBROWSER_FIXTURE_ROOT", "临时 fixture 根不在解析出的临时根（" + tmpRoot.string() + "）下：" + workspace.string());
+
+判据③：三个用例各 --backend d3d12 --headless 10，独立进程：
+  TestIOErrorChannel          exit=0  （1.5s）
+  TestSourceImporters         exit=0  （12.4s）
+  TestImGuiAssetBrowser       exit=0  （16.4s）
+  原始控制台日志：tmp/apply-2.2-TestIOErrorChannel.log、tmp/apply-2.2-TestSourceImporters.log、
+  tmp/apply-2.2-TestImGuiAssetBrowser.log；汇总 tmp/apply-2.2.status.txt。
+
+注：TestImGuiAssetBrowser 的 UDF/fixture 路径读数与 2.1 证据同一构建、同一运行口径：
+  asset_udf_path=E:\Projects\CascadedEngine\tmp\cascaded-imgui-asset-browser（见 2.1 证据）。

@@ -1,0 +1,15 @@
+{
+  "id": "主张-影响-003",
+  "claim": "D1 让 C# 从 `AppContext.BaseDirectory` 逐级向上找仓库根，但编辑器/探针运行在 hostfxr 宿主下、该值实测为空字符串；按设计实现会在正常从 out/build/<preset>/bin 启动时解析失败并抛 InvalidOperationException。异常发生在 EditorService.Tick → StartService 的未捕获段（路径计算在 try 之外），不是可读报错，等于把正常用户挡死。",
+  "verdict": "blocking",
+  "severity": "高",
+  "evidence": [
+    "Scripting/Managed/Editor/EditorService.cs:308-309 注释原文：「hostfxr 宿主下 BaseDirectory 实测为空字符串，静态根改由程序集目录解析」；:2005-2007 又写「AppContext.BaseDirectory 可能是空字符串（实测错误日志里 root 打印成相对 editor-web）」；Scripting/Managed/GameAssembly.cs:79-81 同结论。",
+    "同文件已有正确写法：EditorService.ResolveEditorWebRoot（:2010-2034）先 `AppContext.BaseDirectory`，为空则用 `typeof(EditorService).Assembly.Location` 的目录，再退 `Environment.ProcessPath`；D1 第 ② 步只写 BaseDirectory，没有这两个兜底。",
+    "深度链本身成立：out/build/x64-debug/bin 下同时有 Scripting.Managed.dll 与 GPUBackendTester.exe；bin→x64-debug→build→out→仓库根 = 4 级，仓库根同时含 CMakeLists.txt 与 .git。但这只对 C++ 的 GetModuleFileNameW 有效，C# 侧拿不到 bin（BaseDirectory 为空），所以「4 级向上找」在编辑器里根本走不到。",
+    "「用户从任意 cwd 启动」不是触发条件：设计用的是程序集/模块路径，cwd 不参与；真正触发失败的是 BaseDirectory 为空。tasks 1.1 的红态只把 tester 复制到仓库外测 C++ 路径，没有覆盖编辑器/探针的 C# 路径，也没有「从 bin 正常启动编辑器」的验收。",
+    "异常边界：EditorService.cs:348-353 先算 s_dataFolder（换根后这里调用 CascadedTemp.Root），`try { Directory.CreateDirectory(s_dataFolder); }` 从 :357 才开始，算路径抛出的异常不会被 :361 的 catch 变成 Disable；Tick 在 :226 直接调用 StartService，Tick 自身没有 try/catch（:207-228），异常会穿到 C++ 反向代理调用。ImGuiEditorShell.cs:102 的 WriteBlock 异常也只记成 `E_EDITOR_SHELL_READINGS` 读数，用户界面上看不到「找不到仓库根」。",
+    "即使用 Assembly.Location（bin/Scripting.Managed.dll）向上找，结果是 `<仓库根>/tmp`，这条路径的 4 级深度在本机 out/build 结构下可核；问题只在 D1 选错了起点。"
+  ],
+  "suggestion": "把 D1 的 C# 解析改成「`typeof(CascadedTemp).Assembly.Location` 目录优先 → `Environment.ProcessPath` 目录 → 最后才试 BaseDirectory」，与 ResolveEditorWebRoot 的既有顺序一致；找不到根时走 Disable/读数双通道给出中文可读错误（点名设 CASCADED_TMP_DIR），不要裸抛异常；验收补两条：①从 out/build/x64-debug/bin 启动编辑器（不设 CASCADED_TMP_DIR）必须解析到仓库根且面板正常；②复制整个 bin 到仓库外时要么被 CASCADED_TMP_DIR 救回，要么明确报错但不崩。"
+}

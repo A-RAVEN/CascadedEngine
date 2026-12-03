@@ -1,0 +1,1 @@
+﻿观测=True; 时间=02:49:29.668; 当时内容=; 终止后残留=False; 残留内容=; 快照after=17; 快照含io_error_channel_probe=False

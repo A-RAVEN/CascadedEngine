@@ -1,0 +1,21 @@
+﻿== 1.3 C# 解析器（Scripting/Managed/CascadedTemp.cs） ==
+
+-- ① 绿：TestEditorWindowPanel 读数 tmp_root_managed --
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestEditorWindowPanel --headless 5
+exit=0
+读数行：[ç¼–è¾‘å™¨] tmp_root_managed=E:\Projects\CascadedEngine\tmp
+期望：E:\Projects\CascadedEngine\tmp
+
+-- ② env 覆盖：CASCADED_TMP_DIR=E:\cascaded-tmp-managed --
+exit=0
+读数行：[编辑器] tmp_root_managed=E:\cascaded-tmp-managed
+目录存在=True
+
+-- ③ 红：仓库外 bin 跑 TestEditorWindowPanel --
+命令：cd E:\outside-bin; .\GPUBackendTester.exe --backend d3d12 --test TestEditorWindowPanel --headless 5
+exit=1（期望非 0）
+读数文件命中「找不到仓库根」行数=2
+  [编辑器] 禁用：临时根解析失败：找不到仓库根，请设 CASCADED_TMP_DIR（从程序集位置向上未找到同时含 CMakeLists.txt 与 .git 的目录）
+  [编辑器 读数] probe=editor tick=1 state=starting shell=on mode=main-thread port=0 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=临时根解析失败：找不到仓库根，请设_CASCADED_TMP_DIR（从程序集位置向上未找到同时含_CMakeLists.txt_与_.git_的目录）
+result.json 命中「找不到仓库根」=True
+stderr 命中行：Test TestEditorWindowPanel threw exception: E_EDITOR_START

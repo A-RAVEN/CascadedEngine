@@ -1,0 +1,21 @@
+3.4 最终构建与同源码复跑（2026-12-03 实测）
+
+一、最终构建
+  命令：python build.py --config Debug
+  日志：evidence/logs/apply-3.4-build.log
+  读数：进程 exit=0；日志逐字含 `BUILD SUCCESSFUL`
+       [耗时] configure 0.0s / codegen 1.6s / 编译 14.8s / 托管侧 3.5s / 前端 4.7s / 合计 150.1s
+  仓库根无 `_build_run.bat` / `_build_build.log` 残留（构建成功后 build.py 自行清理，实测 Test-Path 均为 False）。
+
+二、同源码复跑（同一构建产物，d3d12）
+  TestIOErrorChannel     --headless 5   两次：run1 exit=0、run2 exit=0
+  TestEditorImGuiShell   --headless 10  两次：run1 exit=0、run2 exit=0
+  result.json 对比（见 evidence/logs/3.4-compare.txt）：
+    io   两次一致=True
+    shell 两次一致=True
+  口径说明：result.json 的 `duration_ms` 是墙钟耗时，两次必然不同；比较时去掉该字段，
+  其余字段（name / status / exit_code / error）逐字相同：
+    io1=io2={"name":"TestIOErrorChannel","status":"pass","exit_code":0,"error":null}
+    shell1=shell2={"name":"TestEditorImGuiShell","status":"pass","exit_code":0,"error":null}
+  原始文件：evidence/logs/3.4-io-1.json / 3.4-io-2.json / 3.4-shell-1.json / 3.4-shell-2.json
+  原始控制台日志：evidence/logs/3.4-io-1.log、3.4-io-2.log、3.4-shell-1.log、3.4-shell-2.log

@@ -1,0 +1,6 @@
+﻿d3d12 TestSimpleTriangle exit=0
+d3d12 TestComputeBuffer exit=0
+d3d12 TestReadback exit=0
+vulkan TestSimpleTriangle exit=0
+vulkan TestComputeBuffer exit=0
+vulkan TestReadback exit=0

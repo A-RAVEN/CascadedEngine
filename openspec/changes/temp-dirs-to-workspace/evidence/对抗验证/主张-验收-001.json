@@ -1,0 +1,8 @@
+{
+  "id": "主张-验收-001",
+  "claim": "3.3 的「BUILD SUCCESSFUL + 复跑一致」不能失败：BUILD SUCCESSFUL 是 build.py 不抛错时打印的固定行，能编译通过就满足；「复跑一致」没写比什么，也没有红态。同类问题：2.1/2.2 里单独用「两后端 exit 0」不足以当判据——它不能证明临时根换成了 <仓库根>\\tmp。",
+  "verdict": "成立",
+  "severity": "misleading",
+  "evidence": "tasks.md 第 19 行 3.3 原文：「最终构建复跑：BUILD SUCCESSFUL + 复跑一致（evidence/3.3-*.txt）。」build.py 第 1814 行逐字 `print(\"BUILD SUCCESSFUL\")`，全仓只有这一处打印该串。tasks.md 第 11 行 2.1 原文：「TestEditorImGuiShell/TestImGuiAssetBrowser/TestImGuiWebViewPanel 两后端 exit 0 且读数里的 UDF 路径在 `<仓库根>\\tmp` 下」——后半句可失败，前半句「两后端 exit 0」在用例根本没跑（见主张-验收-004）或仍走旧路径时同样成立。tasks.md 第 5 行 1.1 的「设 env 时读数=env 值」也没有点名读数键或文件：C# 侧当前没有任何输出临时根的读数通道（CascadedTemp 尚不存在），无法判读。",
+  "suggestion": "3.3 改成两条可执行断言并写进 tasks：① `python build.py` 退出码 0，且日志出现固定成功令牌（把令牌原文逐字抄进 evidence）；② 把「复跑一致」定义成「同一条测试命令跑两遍，两次 `test_output/result.json` 的通过/失败条目集合差集为空」，用 `Compare-Object` 的差集输出当证据（并在 tasks 里写死命令与文件路径）；如果 3.3 只想作前置检查，就从验收清单里移走，验收力放到 3.1 的显式测试集。2.1/2.2 保留 exit 0 作为附加条件，主判据必须是读数键断言。"
+}

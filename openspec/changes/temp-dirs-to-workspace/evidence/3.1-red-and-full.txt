@@ -1,0 +1,30 @@
+﻿=== 红态（临时把 io_error_channel_probe 一处改回 temp_directory_path） ===
+改的那一行（git diff）：
+-// 失败挡住。临时文件全部落在 `%TEMP%\io_error_channel_probe\` 下，用完删除（异常路径也删，见 TempDirGuard）；
++// 失败挡住。临时文件全部落在统一临时根（`<仓库根>\tmp`，见 `cacore::CascadedTemp`）的 `io_error_channel_probe\` 下，用完删除（异常路径也删，见 TempDirGuard）；
+跑的命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestIOErrorChannel --headless 5
+运行 exit=0；运行期 %TEMP%\io_error_channel_probe 出现=是（轮询作业观测到 02:45:31.623）
+测试日志里的路径（持久读数，逐字）：
+[0m[38;2;128;128;128m[I/O 错误通道 1.2] 不存在的路径在 IOManager::Batch 抛 ca_io::io_error 且点名路径：判据成立 ⇒ ca_io::io_error：批创建期探测源文件失败："C:\Users\76956\AppData\Local\Temp\io_error_channel_probe\missing_input.bin"（The system cannot find the file specified.）
+[0m[38;2;128;128;128m[I/O 错误通道 1.4①] 排队读之后删除源文件，SubmitAndWait 抛 ca_io::io_error 点名路径：判据成立 ⇒ ca_io::io_error：批读提交失败："C:\Users\76956\AppData\Local\Temp\io_error_channel_probe\deleted_after_batch.bin"（打不开源文件）
+跑后同名快照差集=0 —— 原因：本用例的 TempDirGuard 在退出前 remove_all 成功（跑后残留=False），不是没写 %TEMP%；红态写入由上面运行期观测与日志路径两项证明。
+（上面 diff 抓到的第一段是注释行；实际改动的那一行如下）
+
+=== 3.1 绿态：全量跑前跑后 %TEMP% 同名快照差集 = 0 ===
+快照命令：Get-ChildItem $env:TEMP -Force | Where-Object Name -match '^(cascaded|Cascaded|io_error_channel)' | Select-Object -ExpandProperty Name
+跑前 17 项（tmp/apply-3.1-temp-before.txt）、跑后 17 项（tmp/apply-3.1-temp-after.txt），added=0 removed=0。
+全量顺序（每条独立进程，均 exit 0）：
+  run-all d3d12  exit=0；result.json 22 条、pass=22（tmp/apply-3.1-result-d3d12.json）
+  run-all vulkan exit=0；result.json 22 条、pass=22（tmp/apply-3.1-result-vulkan.json）
+  CoreTests      exit=0；PASSED 26 行（tmp/apply-3.1-coretests.log）
+  TestSourceImporters    exit=0 status=pass（tmp/apply-3.1-TestSourceImporters.log）
+  TestImGuiWebViewPanel  exit=0 status=pass（tmp/apply-3.1-TestImGuiWebViewPanel.log）
+  TestImGuiAssetBrowser  exit=0 status=pass（tmp/apply-3.1-TestImGuiAssetBrowser.log）
+  TestEditorImGuiShell  exit=0 status=pass（tmp/apply-3.1-TestEditorImGuiShell.log）
+注：run-all 的日志按用例逐个 freopen 到 test_output/<名字>.log，最后一份是 TestCSharpWindowCallbacks（前面的被各次启动的跑前清理删除，属既有行为）。
+
+=== 3.1 红态的字面判据（跑后同名快照差集非空）补充实测 ===
+自然跑法下 TempDirGuard 会在退出前 remove_all 成功（跑后残留=False，见上），跑后同名快照差集为 0；为满足任务里「差集必须非空」的字面判据，另做一次：用例启动前在 %TEMP%\io_error_channel_probe 放一个外部锁 lock.bin（FileShare.None，只阻止收尾 remove_all），再跑红态二进制。
+读数：before=17 / after=18 / added=io_error_channel_probe（差集非空）；残留文件 lock.bin（外部锁）+ sixteen_bytes.bin、truncated_after_batch.bin（这两份是测试自己写的，证明红态确实在 %TEMP% 落了测试文件）。随后已关闭锁、删残留、把 bin 换回绿态二进制（2:48:21）。原始日志：evidence/logs/3.1-red-lock-run.log
+（上一步状态行原文）
+exit=0; before=17; after=18; added=io_error_channel_probe; 残留文件=lock.bin,sixteen_bytes.bin,truncated_after_batch.bin；说明：lock.bin 是用例启动前放的外部锁（FileShare.None），只阻止收尾 remove_all，用来证明红态真的在 %TEMP% 写了目录与文件；测试日志见 3.1-red-lock-run.log

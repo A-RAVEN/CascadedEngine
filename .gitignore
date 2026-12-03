@@ -19,6 +19,8 @@ __pycache__/
 *.bak3
 *.bak5
 test_output/
+# 临时产物统一落工作区 tmp/（temp-dirs-to-workspace）：运行期临时文件、apply 日志、探针输出。
+tmp/
 imgui.ini
 pipeline_cache.bin
 # Review-round scratch: per-round evidence dumps, probe scripts, snapshots (not deliverables).

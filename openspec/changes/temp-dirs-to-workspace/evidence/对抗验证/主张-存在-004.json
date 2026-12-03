@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-004",
+  "claim": "tasks 2.1/2.2 的 `grep GetTempPath` 判据能证明临时路径已不在 %TEMP%（C# 要求「仅剩 CascadedTemp 自身一处」，C++ 要求「仅剩解析器一处」）。",
+  "verdict": "refuted",
+  "severity": "blocking",
+  "evidence": "（a）C++ 真实符号不在判据里：`Select-String Test/GPUBackendTester/Main.cpp -Pattern GetTempPath` → 0；`-Pattern temp_directory_path` → 21 行；`-Pattern '%TEMP%'` → 10 行，全部是注释/错误串（:1801、:11261、:16804、:16836、:16936、:16938、:16984、:17007、:17010、:17339），没有一处参与路径构造。改这 10 行文字即可让 2.2 的 grep 归零，21 处调用一处未动 → 判据可假绿。\n（b）C# 判据与 design D1 自相矛盾：GetTempPath 在 Scripting/Managed 命中 5 处（AssetBrowserProbe.cs:356/372、EditorService.cs:352、ImGuiEditorShell.cs:366、WebViewPanelProbe.cs:248）；D1 明确「找不到就抛 InvalidOperationException，不做退回 %TEMP%」，正确迁移后应为 0，但 2.1 要求「仅剩 CascadedTemp 自身一处」——正确实现判红，只有加回 %TEMP% 回退才凑得出 1。\n（c）2.1 的「读数里的 UDF 路径在 <仓库根>\\tmp 下」对壳不可核：Test 侧 shell_udf_path 0 命中；实际存在的读数是 webview_udf_path / asset_udf_path（Main.cpp:16801/17336）。",
+  "suggestion": "判据改成行为+符号双轨：C++ 用 temp_directory_path 零命中（或仅解析器 1 处）+ 运行前后 %TEMP% 快照新增 0 + D2 的 21 行逐项核对；C# 用 GetTempPath 零命中；UDF 路径改用 webview_udf_path/asset_udf_path 读数；每条给红态（临时改回一处必须判红）。"
+}

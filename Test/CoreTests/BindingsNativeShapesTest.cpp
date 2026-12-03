@@ -11,6 +11,9 @@
 #include "ca_bind_fixture__IBindNativeShape.Bindings.cpp"
 #include "ca_bind_fixture__BindNativeObject.Bindings.cpp"
 
+// temp-dirs-to-workspace 2.3：统一临时根（环境变量 CASCADED_TMP_DIR 优先，否则 `<仓库根>\tmp`）。
+#include <CascadedTemp.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -220,9 +223,11 @@ namespace
 
 		std::error_code ec;
 		const std::filesystem::path outDir =
-			std::filesystem::temp_directory_path() / (std::string("cascaded_native_reject_") + fixture);
+			cacore::CascadedTemp::Root() / (std::string("cascaded_native_reject_") + fixture);
 		std::filesystem::remove_all(outDir, ec);
 		std::filesystem::create_directories(outDir, ec);
+		// 读数键 tmp_root_coretests：临时输出目录的前缀必须等于统一临时根。
+		std::printf("  [拒绝夹具] 临时输出目录：%s\n", outDir.string().c_str());
 		const std::filesystem::path logPath = outDir / "codegen.log";
 		const std::filesystem::path scriptPath = outDir / "run_codegen.bat";
 		{

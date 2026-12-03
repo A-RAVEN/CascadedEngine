@@ -1,0 +1,16 @@
+{
+  "id": "主张-影响-001",
+  "claim": "design D2 自称「grep 实测」的迁移点清单不完整：至少 9 处独立的 %TEMP% 写点未列出（CoreTests 三处、tester 四处夹具根、tester 为子进程设 UDF 环境变量一处、Tools 检查脚本一处）；另有一处错挂（shell UDF 被说成 CEF root_cache_path 的来源）。照此清单 apply 达不到 tasks 3.1 的「%TEMP% 新增=0」。",
+  "verdict": "blocking",
+  "severity": "高",
+  "evidence": [
+    "Test/CoreTests/BindingsNativeShapesTest.cpp:223 建 `temp_directory_path()/\"cascaded_native_reject_\"+fixture` 并写 codegen.log/run_codegen.bat；BindingsNestedLayoutTest.cpp:97 建 `cascaded_nested_reject`；BindingsRenderFoundationTest.cpp:233 建 `cascaded_reject_\"+fixture`。D2 只列了 FileLoaderErrorTest.cpp 一个 CoreTests 文件。",
+    "Test/GPUBackendTester/Main.cpp:6926 用 `temp_directory_path()/\"CascadedAssetBrowser_\"+backend` 做夹具根（:6928 remove_all、:6929 起 create_directories）；:9723 `CascadedAssetProbe_<backend>`（:9724-9726 建目录）；:11788 `CascadedCodeSourceDisplay_<backend>`（:11800-11805 建目录）；:12542 `CascadedUnifiedContent_<backend>`（:12553-12561 建目录）。这四处 D2 均未列。",
+    "Main.cpp:7929-7930 把 `CASCADED_EDITOR_WEBVIEW2_DATA` 指向 `temp_directory_path()/cascaded-editor-webview2-spike`，由子编辑器进程在该路径写 UDF；D2 未列。",
+    "Tools/check_csharp_host_failures.py:99 `tempfile.mkdtemp(prefix=\"csharp-host-failures-\")`（默认落在 %TEMP%），:131/:134 在其中写 v7.runtimeconfig.json；docs/testing.md:114 把它列为可执行命令。D2 未列，D1 也没有给 Python 侧解析器。",
+    "文档里的可执行指引仍写 %TEMP%：CSharpHost/README.md:122 与 :489 把 `CASCADED_EDITOR_WEBVIEW2_DATA` 默认值写成 `%TEMP%/cascaded-editor-webview2`，:145 与 :514 把 spike 默认写成 `%TEMP%/cascaded-editor-webview2-spike`；docs/testing.md:110 给出可复制命令 `--report %TEMP%/v.json`。tasks 3.2 只要求「配置表加 CASCADED_TMP_DIR」，没要求改这些既有默认值行，换根后它们全部过期。",
+    "错挂：proposal.md:11 与 design.md:17 说 ImGuiEditorShell.cs:366 的 shell UDF「同时是 CEF root_cache_path 的来源」。实际 CefWebView/private/CefHost.cpp:50-54 用 `GetBinCefDir()/cache` 作缓存目录（CefCommon.cpp:97-100：GetBinCefDir = 可执行文件目录 + cef），:80 把它写进 `root_cache_path`，落在 `out/build/<preset>/bin/cef/cache`（实测该目录存在）。该 shell UDF 只在 ImGuiEditorShell.cs:346 作为 `shell_udf_path` 读数写出，:363 的注释写明「WebView2 快照链退役后不再使用；保留读数键的占位语义」。",
+    "D2 的「Main.cpp 读数文件 … 等」一行可以覆盖 8718/9348/14152/14265/14403/14661/15264/15761/17013 等读数文件，未重复计；但这也说明清单用的是「等」而不是逐点，实施时容易只看点名行。"
+  ],
+  "suggestion": "把 D2 改为按文件逐点列全（至少补上 CoreTests 三处、Main.cpp 6926/9723/11788/12542/7930、check_csharp_host_failures.py:99），并明确 CoreTests 三处与 Python 工具用哪个解析器（C++ 解析器只放 Test/GPUBackendTester 时它们够不到）；同步改 CSharpHost/README.md 四处默认值和 docs/testing.md:110；删掉 CEF root_cache_path 这一行错挂，注明 CEF 缓存在 out/（已被 /out/ 忽略）无需迁移。"
+}

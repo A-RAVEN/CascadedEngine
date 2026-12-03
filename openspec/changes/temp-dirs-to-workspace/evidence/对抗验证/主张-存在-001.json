@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-001",
+  "claim": "design D3 断言：生效规范里唯一写死 %TEMP% 目录名的是 openspec/specs/imgui-webview-panel/spec.md（:7/:22），只需用本 change 的 MODIFIED delta 把它改成统一临时根，规范同步就完成。",
+  "verdict": "refuted",
+  "severity": "blocking",
+  "evidence": "唯一性成立：`Get-ChildItem openspec\\specs -Recurse -Filter spec.md | Select-String '%TEMP%'` → 2 命中，均在 imgui-webview-panel/spec.md:7 与 :22（内容 `%TEMP%\\cascaded-imgui-webview-spike`）；73 个能力目录、73 份 spec.md，其余 temp 命中全是 RegisterTemporary*/template 误报。但改法不成立：本 change delta 的 `### Requirement: 离屏 WebView2 面板必须用 CapturePreview 取回真实网页像素`（specs/imgui-webview-panel/spec.md:5）在生效规范里查无此名，生效规范标题是 `### Requirement: 宿主必须离屏建 WebView2 并取回网页像素`（openspec/specs/imgui-webview-panel/spec.md:20）。只读试算（不写盘）：node -e 调 specs-apply.js 的 applySpecs(dryRun:true) → `ERR: imgui-webview-panel MODIFIED failed for header \"### Requirement: 离屏 WebView2 面板必须用 CapturePreview 取回真实网页像素\" - not found`，exit 1；而 `openspec validate temp-dirs-to-workspace --strict --json` 返回 valid:true（validate 不查基线匹配，缺口要到归档合并才爆）。另：delta 只带 1 个场景，生效 requirement 原有 3 个场景（网页像素到达 / 空白页负控 / 运行时缺失显式失败）；specs-apply.js:205 的 MODIFIED 是整块 `Replace block with provided raw`，把标题改对再合并也会删掉这 3 个场景（放松规范）。",
+  "suggestion": "delta 的 Requirement 标题改成生效规范原文标题；正文只改 %TEMP% 表述，保留原有 3 个场景（或逐条列出保留）；tasks 3.2 的验收从「合入视角核对」改成能失败的：dryRun 调 applySpecs 必须通过，且合并后的规范仍含 3 个旧场景名；不要只用 openspec validate 当验收。"
+}

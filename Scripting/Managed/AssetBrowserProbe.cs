@@ -4,7 +4,7 @@
 // sRGB / CapturePreview 桥 / CDP 输入 / 导航 4xx-5xx 判失败），本探针只提供**资产页的面板配置**：
 //   * URL = `http://localhost:<CASCADED_EDITOR_PORT>/assets.html`（端口由只后端服务决定，默认 18390）；
 //   * 尺寸写死 480x320（design D3，spike 常量；页面已自适应，块形直接渲染，前端零改动）；
-//   * UDF = `%TEMP%\cascaded-imgui-asset-browser`；
+//   * UDF = <统一临时根>\cascaded-imgui-asset-browser（`CascadedTemp.Root`；环境变量 `CASCADED_TMP_DIR` 优先）；
 //   * 资产树 oracle 脚本（ExecuteScript 读页面真值：条目总数 / 顶层目录名 / 各目录 details.open /
 //     可见行数 / summary / 元素矩形 / 连接状态）；
 //   * 读数键前缀 `asset_`（另写 `webview_capture_ok/fail/skip` 三个别名 —— tasks 2.1 明确点名这三个键，
@@ -353,7 +353,7 @@ namespace Scripting.Managed
             Write("ui_created=1");
             s_mode = ReadMode();
             s_lastMode = s_mode;
-            s_dataFolder = Path.Combine(Path.GetTempPath(), DataFolderName);
+            s_dataFolder = Path.Combine(CascadedTemp.Root, DataFolderName);
             if (!StartHost(UrlForMode(s_mode)))
             {
                 return;
@@ -369,7 +369,7 @@ namespace Scripting.Managed
         {
             s_mode = "green";
             s_lastMode = "green";
-            s_dataFolder = Path.Combine(Path.GetTempPath(), EmbeddedDataFolderName);
+            s_dataFolder = Path.Combine(CascadedTemp.Root, EmbeddedDataFolderName);
             if (!StartHost(UrlForMode("green")))
             {
                 return;

@@ -1,4 +1,4 @@
-﻿// 嵌套纯标量记录的镜像与按值搬运（`complete-csharp-window-system-bindings` 任务 1.1 / 3.1）。
+// 嵌套纯标量记录的镜像与按值搬运（`complete-csharp-window-system-bindings` 任务 1.1 / 3.1）。
 //
 // 四条读数：
 //   ① 布局：镜像结构体与 C++ 侧的大小、外层字段偏移、嵌套字段偏移都一致；
@@ -14,6 +14,9 @@
 #include "BindableShapes.h"
 
 #include "ca_bind_fixture__IBindRow22.Bindings.cpp"
+
+// temp-dirs-to-workspace 2.3：统一临时根（环境变量 CASCADED_TMP_DIR 优先，否则 `<仓库根>\tmp`）。
+#include <CascadedTemp.h>
 
 #include <cstddef>
 #include <cstdio>
@@ -94,9 +97,11 @@ namespace
 		}
 
 		std::error_code ec;
-		const std::filesystem::path outDir = std::filesystem::temp_directory_path() / "cascaded_nested_reject";
+		const std::filesystem::path outDir = cacore::CascadedTemp::Root() / "cascaded_nested_reject";
 		std::filesystem::remove_all(outDir, ec);
 		std::filesystem::create_directories(outDir, ec);
+		// 读数键 tmp_root_coretests：临时输出目录的前缀必须等于统一临时根。
+		std::printf("  非法嵌套用例：临时输出目录：%s\n", outDir.string().c_str());
 		const std::filesystem::path logPath = outDir / "codegen.log";
 		// 走一个临时 .bat：`std::system` 直接拼一条以引号开头的长命令时，cmd 的引号剥离规则
 		// 会让它报 "filename, directory name, or volume label syntax is incorrect"（实测）。

@@ -119,7 +119,8 @@
 | 变量 | 作用 | 默认 | 可配范围 |
 |---|---|---|---|
 | `CASCADED_EDITOR_PORT` | 监听端口（只绑本机 localhost） | `18390` | `1`-`65535`（非法值明确禁用） |
-| `CASCADED_EDITOR_WEBVIEW2_DATA` | WebView2 用户数据目录 | `%TEMP%\cascaded-editor-webview2` | 任意可写目录 |
+| `CASCADED_TMP_DIR` | 统一临时根（C++ `cacore::CascadedTemp` 与 C# `Scripting.Managed.CascadedTemp` 共用；下表的 WebView2 用户数据目录、探针读数文件都落在这个根下） | 不设时从程序集/模块位置向上找同时含 `CMakeLists.txt` 与 `.git` 的仓库根，取 `<仓库根>\tmp`；找不到显式报错 | 任意可写绝对路径 |
+| `CASCADED_EDITOR_WEBVIEW2_DATA` | WebView2 用户数据目录 | `<统一临时根>\cascaded-editor-webview2` | 任意可写目录 |
 | `CASCADED_EDITOR_PANEL_WIDTH` | 右侧对象检查器面板宽（像素） | `320` | `1`..`客户区宽-1`（越界明确禁用并点名范围） |
 | `CASCADED_EDITOR_DOCK_HEIGHT` | 底部资产浏览器 dock 高（像素） | `240` | `1`..`客户区高-1`（越界明确禁用并点名范围；运行期固定，无拖拽） |
 | `CASCADED_EDITOR_ASSET_ROOT` | 覆盖资产浏览器的资源根（只影响资产浏览；导入器仍按默认根扫描） | 仓库根 `CAAssets` | 任意已存在目录（供视觉验收的空根构造，不动用户文件） |
@@ -142,7 +143,7 @@ WebView2 控制器**加载 `spike.html`（原型窗），而不是三分区的 i
 `IWebRenderSpikeProvider` 接口、模块实例名都是 `WebRenderSpike`，按加载的后端模块二选一），托管侧与网页侧完全相同；
 两者都走 `path=cpu-readback`（零拷贝只研究、不实现）。控制器关闭同样先于 `hostfxr_close`（`Host.Shutdown` 第一步 →
 `EditorService.Shutdown` → `SpikeWindow.Close`）；默认端口 **18393**、默认 WebView2 数据目录
-`%TEMP%\cascaded-editor-webview2-spike`（独立，避开 18390/18391/18392 与默认目录）。**默认关**：不设时既有
+`<统一临时根>\cascaded-editor-webview2-spike`（独立，避开 18390/18391/18392 与默认目录）。**默认关**：不设时既有
 三分区编辑器与两个控制器行为不变。C++ 用例 `TestWebRenderSpike` 只起进程/读回断言，不建控制器（建控制器
 只有托管侧能做），两个后端各跑一次。
 
@@ -486,7 +487,7 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_SOURCE_IMPORTERS_DIR` | 源导入器声明的源根（C# 反向实现读不到管线传入的扫描根，必须自己声明）；测试传临时绝对路径，生产默认工程内 `CAResources/` | `CAResources` |
 | `CASCADED_EDITOR` | `1` 时启用编辑器面板服务（单窗口三分区 + 两个 WebView2 + WebSocket 命令服务）；不设时零行为（不监听、不建线程） | 不设 |
 | `CASCADED_EDITOR_PORT` | 编辑器服务监听端口（只绑 localhost） | `18390`（`1`-`65535`） |
-| `CASCADED_EDITOR_WEBVIEW2_DATA` | WebView2 用户数据目录 | `%TEMP%\cascaded-editor-webview2` |
+| `CASCADED_EDITOR_WEBVIEW2_DATA` | WebView2 用户数据目录 | `<统一临时根>\cascaded-editor-webview2` |
 | `CASCADED_EDITOR_PANEL_WIDTH` | 右侧对象检查器面板宽（像素） | `320`（`1`..`客户区宽-1`） |
 | `CASCADED_EDITOR_DOCK_HEIGHT` | 底部资产浏览器 dock 高（像素） | `240`（`1`..`客户区高-1`；运行期固定） |
 | `CASCADED_EDITOR_ASSET_ROOT` | 覆盖资产浏览器的资源根（默认仓库根 `CAAssets`；只影响资产浏览枚举，不动用户文件） | 仓库根 `CAAssets` |
@@ -511,7 +512,7 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_GAME_SCRIPT_IMPORTER_PHASE` | 脚本导入器阶段机：`create-importer`（造强句柄并写读数）/ `report`（写 `Produce` 次数与最近一轮产出路径） | 空串 |
 | `CASCADED_GAME_SCRIPT_READINGS` | 脚本导入器的读数文件（句柄 / 类型 / 标签 / 反向基类名 / 保活计数 / 内容根 / 程序集绝对路径 / `Produce` 次数与产出路径） | 不设 |
 | `CASCADED_GAME_CONTENT_DIR` | 脚本导入器声明的内容根（`GetSourceDirectory` 读数用；实际程序集字节来自 exe 目录） | `CAResources` |
-| `CASCADED_EDITOR_SPIKE` | `web-render` 时启用**渲染原型**（editor-web-render-spike）：全客户区单 WebView2 控制器加载 `spike.html`；不设走既有三分区编辑器（默认关，零影响）。开启时端口默认改 **18393**、WebView2 数据目录默认 `%TEMP%\cascaded-editor-webview2-spike`（避开 18390/18391/18392 与默认目录），除非显式设了 `CASCADED_EDITOR_PORT` / `CASCADED_EDITOR_WEBVIEW2_DATA` | 不设 |
+| `CASCADED_EDITOR_SPIKE` | `web-render` 时启用**渲染原型**（editor-web-render-spike）：全客户区单 WebView2 控制器加载 `spike.html`；不设走既有三分区编辑器（默认关，零影响）。开启时端口默认改 **18393**、WebView2 数据目录默认 `<统一临时根>\cascaded-editor-webview2-spike`（避开 18390/18391/18392 与默认目录），除非显式设了 `CASCADED_EDITOR_PORT` / `CASCADED_EDITOR_WEBVIEW2_DATA` | 不设 |
 | `CASCADED_EDITOR_SPIKE_SELFTEST` | 渲染原型的红态开关（只为构造可失败证据）：`skip-native-render`（不启原生渲染 → 原生侧正控红 `E_SPIKE_PATTERN`）/ `hide-canvas`（画布 `display:none` → `E_WEBCANVAS_DISPLAY`）/ `local-red`（网页本地画红 → `E_WEBCANVAS_MISMATCH`）/ `no-line`（回传断链 → `E_WEBCANVAS_NOLINE`）；写错模式名用例明确报错 | 不设 |
 | `CASCADED_EDITOR_SPIKE_CAPTURE` | 渲染原型的抓窗钩子：导航完成后每约 0.5 秒用 `CapturePreviewAsync` 把控制器当前内容覆盖落盘到该 PNG 路径；**帧到达 / 同源对账推进时另主动补抓一张**（延迟约 3 帧，确保抓到的是含特征图案的画面而不是导航后的空 canvas）。视觉验收用；**不置前、不最小化、不移动用户窗口** | 不设 |
 | `CASCADED_EDITOR_DISPLAY_PROOF=1` | 可选屏幕捕获诊断（WGC/BitBlt/DXGI，只打印不断言；本机虚拟显示抓不到硬件 flip 内容） | 不设 |

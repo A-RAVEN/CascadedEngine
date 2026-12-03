@@ -363,7 +363,7 @@ namespace Scripting.Managed.Editor
         /// <summary>壳的资产面板 UDF 路径（WebView2 快照链退役后不再使用；保留读数键的占位语义）。</summary>
         private static string ShellDataFolder()
         {
-            return Path.Combine(Path.GetTempPath(), "cascaded-editor-imgui-shell");
+            return Path.Combine(CascadedTemp.Root, "cascaded-editor-imgui-shell");
         }
 
         private static string RectText(SceneViewRect rect)

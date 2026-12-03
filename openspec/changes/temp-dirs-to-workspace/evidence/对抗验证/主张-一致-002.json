@@ -1,0 +1,8 @@
+{
+  "id": "主张-一致-002",
+  "claim": "design D1 把 C++ 解析器「放 Test/GPUBackendTester」，同一段又写「当前唯一 C++ 消费方是 tester 与 CoreTests……没有第二个消费者」，两句话互相矛盾；而 CoreTests 是独立可执行目标（只 glob 自身 *.cpp/*.h、只链接 CACore），拿不到 tester 内的实现，tasks 2.3「CoreTests FileLoaderErrorTest 换根」没有可引用的落点。",
+  "verdict": "成立",
+  "severity": "blocking",
+  "evidence": "① design.md:9 原文：「C++：同逻辑放 `Test/GPUBackendTester`（当前唯一 C++ 消费方是 tester 与 CoreTests；不提前下沉到 CACore——没有第二个消费者，避免 invented abstraction）。」——「消费方是 tester 与 CoreTests」= 两个消费者，与「没有第二个消费者」自相矛盾。② 目标隔离可核：`Test/GPUBackendTester/CMakeLists.txt:4-15` 的源清单只有 Main.cpp / STB_Impl.cpp / private/MiniDump.cpp / private/GpuExports.cpp，解析器只能落在这四个文件之一；`Test/CoreTests/CMakeLists.txt:4-7` 是 `file(GLOB_RECURSE Source_List CONFIGURE_DEPENDS \"*.cpp\")` 后 `add_executable(CoreTests ...)`，只链接 CACore（:9），两个目标之间没有共享 target、没有共享 include 目录（CoreTests 的 include 目录见 :24/:30-34/:44-49，不含 Test/GPUBackendTester）。③ 直接后果：tasks.md:13 要求「CoreTests FileLoaderErrorTest 换根」，但 CoreTests 无法 include 或链接 tester 内定义的解析器；照 design D1 执行，tasks 2.3 只能复制一份逻辑（与 D1「唯一入口」自相矛盾），否则编译不过。④ 同类落点问题也波及 tasks 1.2：验收要求「同 1.1 三条」包含「把 tester 复制到仓库外运行」，而 CoreTests 不在 tester 的可执行目录里（CoreTests/CMakeLists.txt:37 明确 CodeGen 与 libclang 按 CoreTests 自己的可执行文件目录定位，说明两者分别落在不同 bin 位置），CoreTests 侧的红态没有写。",
+  "suggestion": "把解析器抽成两侧都能包含的头文件（例如 `Test/TempRoot.h`，纯 header + inline，不新建库、不下沉 CACore），在 D1 明确「tester 与 CoreTests 各自 include 同一份头」，删掉「没有第二个消费者」这句；tasks 1.2 的验收补上 CoreTests 也要复跑，tasks 2.3 写明「include Test/TempRoot.h」。"
+}

@@ -1,0 +1,88 @@
+3.2 tmp 残留核对（2026-12-03，3.1 全量跑完后）
+
+命令：Get-ChildItem E:\Projects\CascadedEngine\tmp -Force -Recurse -Depth 1
+  顶层 9 项 + 深度 1 的 10 项 = 19 项（完整清单 evidence/logs/3.2-tmp-listing.txt）。
+
+一、UDF 目录（允许剩锁文件残留）——3 个，逐目录点名 + 文件数：
+  1) tmp\cascaded-editor-webview2        （EditorService 默认 UDF）文件 193 个
+     含 CrashpadMetrics-active.pma / CrashpadMetrics.pma / BrowserMetrics-*.pma /
+     Local State / Variations* / Breadcrumbs / Default\… 等（全清单 evidence/logs/3.2-udf-files.txt）
+  2) tmp\cascaded-imgui-asset-browser    （资产浏览器探针 UDF）文件 4 个
+     EBWebView\CrashpadMetrics-active.pma / Local State / Variations / Default\DIPS
+  3) tmp\cascaded-imgui-webview-spike    （webview spike 探针 UDF）文件 4 个
+     EBWebView\Breadcrumbs / CrashpadMetrics-active.pma / Local State / Variations
+  对应 2.1 的关停读数：清理结果 = partial:3（CrashpadMetrics-active.pma 被占用），属 proposal 已载的
+  「UDF 清理 partial」现状。
+
+二、非 UDF 残留——**不为 0**，共 3 个目录 + 3 个文件：
+  1) tmp\CascadedAssetProbe_d3d12    （TestCSharpAssets 的临时资源根；含 Assets\Probe*.tex/res/mesh、
+     D3D12ShaderLibrary.shLib、readings.txt）
+  2) tmp\CascadedAssetProbe_vulkan   （同上，含 VulkanShaderLibrary.shLib）
+  3) tmp\CascadedSourceImporters_d3d12（TestSourceImporters 的临时工程根；含 root\Images、root\Models、
+     root\D3D12ShaderLibrary.shLib）
+  4) tmp\cascaded_csharp_importer_probe.txt   897 B
+  5) tmp\cascaded_reverse_resource_probe.txt 1023 B
+  6) tmp\cascaded_webview_spike_readings.txt 328221 B
+
+三、为什么不等于 0（现场与依据）
+  - 三个目录：用例收尾的 guard 调 `remove_all(rootPath, ignored)`（见 Main.cpp 的 AssetEnvGuard 等处），
+    但此刻 shLib / readings 仍被资源系统占用，remove_all 部分失败且错误被 ignored，目录留下。
+  - 三个 txt：探针读数文件按设计保留（只在**下一次**运行开头 remove），不是本轮漏删。
+  - 这不是本 change 制造的：迁根前的 `%TEMP%` 基线快照（02:06 取，evidence/logs/apply-3.1-temp-before.txt）
+    里就有同类残留：CascadedAssetProbe_d3d12、CascadedAssetProbe_vulkan、CascadedSourceImporters_vulkan、
+    CascadedUnifiedContent_vulkan 四个目录，以及 cascaded_csharp_importer_probe.txt、
+    cascaded_reverse_resource_probe.txt、cascaded_webview_spike_readings.txt 等 8 个 txt。
+    本 change 只换根，不改清理守卫语义（proposal「不做什么」明写）。
+  - 本 change 自己的 apply 日志/辅助产物（89 个 apply-*/probe-*/cdb-*/rebuild-* 等）已在核对前
+    移出 tmp\，放到 evidence/logs/，不计入残留。
+
+四、结论
+  「非 UDF 残留 = 0」判据与现状冲突（现状在迁根前就是非零，且 proposal 承诺不改清理语义）。
+  按纪律不放松判据、不代改工件：如实报给主 agent 裁定是否修订任务判据（建议口径：非 UDF 残留只允许
+  「remove_all 被占用句柄挡住的探针 fixture 目录」与「探针读数 txt」这两类，逐个点名；新增类目 = 0）。
+
+五、若按建议口径（只允许两类非 UDF 残留）复核：
+  UDF 目录 3 个（cascaded-editor-webview2 / cascaded-imgui-*-*）
+  非 UDF 允许类①：guard remove_all 被占用句柄挡下的探针 fixture 目录 3 个（CascadedAssetProbe_d3d12、CascadedAssetProbe_vulkan、CascadedSourceImporters_d3d12）
+  非 UDF 允许类②：探针读数 txt 3 个（cascaded_csharp_importer_probe.txt、cascaded_reverse_resource_probe.txt、cascaded_webview_spike_readings.txt）
+  其它/新增类目 = 0（19 项逐个分类完毕，无未归类项）
+
+六、按修订后判据（tasks.md 3.2 / 修订记录 3 / design D4）复核：逐个点名 + 归类表
+命令：Get-ChildItem E:\Projects\CascadedEngine\tmp -Force -Recurse -Depth 1
+读数：顶层 9 项 + 深度 1 共 19 项（完整清单 evidence/logs/3.2-tmp-listing.txt；UDF 内文件全清单 evidence/logs/3.2-udf-files.txt）
+
+顶层 9 项逐项归类：
+  1) tmp\cascaded-editor-webview2         UDF 目录（EditorService 默认 WebView2 用户数据目录）
+  2) tmp\cascaded-imgui-asset-browser     UDF 目录（资产浏览器探针）
+  3) tmp\cascaded-imgui-webview-spike     UDF 目录（webview spike 探针）
+  4) tmp\CascadedAssetProbe_d3d12         非 UDF 允许类①：清理守卫 remove_all 被占用句柄挡下的夹具目录（TestCSharpAssets 临时资源根）
+  5) tmp\CascadedAssetProbe_vulkan        非 UDF 允许类①（同上）
+  6) tmp\CascadedSourceImporters_d3d12    非 UDF 允许类①（TestSourceImporters 临时工程根）
+  7) tmp\cascaded_csharp_importer_probe.txt    非 UDF 允许类②：设计上只在下一次运行开头才删的探针读数 txt
+  8) tmp\cascaded_reverse_resource_probe.txt   非 UDF 允许类②
+  9) tmp\cascaded_webview_spike_readings.txt   非 UDF 允许类②
+
+深度 1 的 10 项（全部属于上面 1–6 的子项，无独立新类目）：
+  cascaded-editor-webview2\EBWebView                    → 1) UDF 子目录
+  cascaded-imgui-asset-browser\EBWebView                → 2) UDF 子目录
+  cascaded-imgui-webview-spike\EBWebView                → 3) UDF 子目录
+  CascadedAssetProbe_d3d12\Assets                       → 4) 夹具子目录
+  CascadedAssetProbe_d3d12\D3D12ShaderLibrary.shLib     → 4) 夹具产物
+  CascadedAssetProbe_d3d12\readings.txt                 → 4) 夹具读数
+  CascadedAssetProbe_vulkan\Assets                      → 5) 夹具子目录
+  CascadedAssetProbe_vulkan\readings.txt                → 5) 夹具读数
+  CascadedAssetProbe_vulkan\VulkanShaderLibrary.shLib   → 5) 夹具产物
+  CascadedSourceImporters_d3d12\root                    → 6) 夹具子目录
+
+UDF 目录逐个点名目录名与残留文件名（完整文件名见 evidence/logs/3.2-udf-files.txt）：
+  cascaded-editor-webview2：193 个文件，含 CrashpadMetrics-active.pma / CrashpadMetrics.pma /
+    BrowserMetrics\BrowserMetrics-*.pma ×4 / Default\LOCK / Default\LOG / Default\LOG.old /
+    Local State / Variations / Breadcrumbs / Default\… 等
+  cascaded-imgui-asset-browser：4 个文件：EBWebView\CrashpadMetrics-active.pma / Local State /
+    Variations / Default\DIPS
+  cascaded-imgui-webview-spike：4 个文件：EBWebView\Breadcrumbs / CrashpadMetrics-active.pma /
+    Local State / Variations
+
+结论（按修订后判据）：非 UDF 残留 6 项全部落入允许的两类并逐个点名；允许两类之外的**新增类目 = 0**；
+UDF 残留 3 个目录已逐个点名目录名与残留文件名。3.2 判据通过。
+（与迁根前 %TEMP% 基线的同类对照见本文件第三节与 evidence/logs/apply-3.1-temp-before.txt。）

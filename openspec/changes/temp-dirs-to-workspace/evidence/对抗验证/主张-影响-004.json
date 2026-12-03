@@ -1,0 +1,15 @@
+{
+  "id": "主张-影响-004",
+  "claim": "tmp/ 目前没有被 git 忽略（check-ignore 退出码 1，.gitignore 与 .git/info/exclude 都没有 tmp）。WebView2 UDF 会在 `<仓库根>/tmp/cascaded-editor-webview2/EBWebView/...` 写 LOCK/LOG/Login Data 等大量文件；只要在 tasks 1.3 之前跑一次编辑器或测试，git status 就会出现未跟踪的 tmp/，`git add -A` 会把缓存带进索引。设计 D4 的「已在提交惯例排除清单」只是 AGENTS 的文字惯例，git 层没有守卫；构建本身不受影响。",
+  "verdict": "misleading",
+  "severity": "中",
+  "evidence": [
+    "`git -C E:/Projects/CascadedEngine check-ignore -v tmp` 无输出且退出码 1；`.gitignore` 全文没有 `tmp/` 行；`.git/info/exclude` 只有注释。也就是说 design.md:35 的「已在提交惯例排除清单」在 git 层不成立，得等 tasks 1.3 才成立。",
+    "`git status --porcelain` 当前就列出 `?? .dsh-acl-recovery/`、`?? news/`——AGENTS.md §9 说的「提交时排除（与 news/、.dsh-acl-recovery/ 同一惯例）」这两项同样没有被 git 忽略，证明惯例不等于忽略；tmp/ 一旦非空，会以同样的 `?? tmp/` 出现。",
+    "WebView2 UDF 实测内容：本机 `%TEMP%/cascaded-editor-webview2/EBWebView/Default/` 下有 `LOCK`（0 字节）、`LOG`、`LOG.old`、`Login Data`（43008 字节）、`favorites_diagnostic.log`（111941 字节）、`settings_diagnostic.log`（73970 字节），还有多个子库自己的 LOCK/LOG；换根后这些文件落在仓库 tmp/ 下。写 UDF 的入口是 EditorWindow.cs:183、SpikeWindow.cs:147、WebViewPanelHost.cs:196 的 `CoreWebView2Environment.CreateAsync(null, dataFolder, ...)`。",
+    "CEF 不在此风险内：CefWebView/private/CefHost.cpp:50-54 的 cacheDir = `GetBinCefDir()/cache`，:80 写进 root_cache_path；实测 `out/build/x64-debug/bin/cef/cache` 存在，而 .gitignore 的 `/out/` 已忽略整个 out/，不会污染仓库根。",
+    "构建不受影响：根 CMakeLists.txt 只用 add_subdirectory（:57-:113），没有 `file(GLOB ...)` 扫仓库根；build.py 里也没有读 tmp/ 的逻辑。影响集中在 git status、误 `git add -A` 入库，以及 `git clean -xdf` 会删掉编辑器正在用的 UDF 锁文件。",
+    "窗口：tasks 把 .gitignore 放 1.3、迁移 2.x 在后，按顺序做窗口只在 1.1-1.3 之间；但 3.1 要跑全量、实施 2.1 时也会先跑编辑器，任何一次提前运行都发生在 1.3 之前。"
+  ],
+  "suggestion": "把 `.gitignore` 的 `tmp/` 提到第一条（现在的 1.3 改成 1.1）再动任何迁移；验收改为「跑一次编辑器/全量后 `git status --porcelain` 不含 tmp 条目，且 `git check-ignore tmp` 命中」；在文档里注明 `git clean -xdf` 会删除正在使用的 UDF 锁文件，避免有人清理时把编辑器弄坏。"
+}

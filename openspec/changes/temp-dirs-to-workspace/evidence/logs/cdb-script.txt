@@ -1,0 +1,5 @@
+g
+.echo ===STOP===
+kb 20
+dv /t /v
+q

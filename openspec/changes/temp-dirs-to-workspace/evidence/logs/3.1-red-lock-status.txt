@@ -1,0 +1,1 @@
+﻿exit=0; before=17; after=18; added=io_error_channel_probe; 残留文件=lock.bin,sixteen_bytes.bin,truncated_after_batch.bin；说明：lock.bin 是用例启动前放的外部锁（FileShare.None），只阻止收尾 remove_all，用来证明红态真的在 %TEMP% 写了目录与文件；测试日志见 3.1-red-lock-run.log

@@ -1,0 +1,30 @@
+3.3 文档同步（2026-12-03 实测）
+
+一、CSharpHost/README.md
+  - 四处 `%TEMP%` 默认值改成 `<统一临时根>` 口径：
+    :122（编辑器配置表 `CASCADED_EDITOR_WEBVIEW2_DATA`）、:145（渲染原型段）、
+    :489（环境变量总表 `CASCADED_EDITOR_WEBVIEW2_DATA`）、:514（`CASCADED_EDITOR_SPIKE` 行）。
+  - 配置表新增 `CASCADED_TMP_DIR` 一行：默认「不设时从程序集/模块位置向上找同时含 CMakeLists.txt 与 .git
+    的仓库根，取 <仓库根>\tmp；找不到显式报错」，可配范围「任意可写绝对路径」。
+  - 判据：`python Tools\check_csharp_host_readme.py` → exit 0，「问题 0 处」：
+      ABI 版本：README v12 / 生成 kEngineApiVersion=12
+      函数表大小：README 56 字节 / 生成 static_assert 56 字节
+      接口编号表：README 17 行 / 生成头 17 项 / EngineApi 2 个字段 / C# 17 个常量
+      探针开关：代码里读到 30 个，README 表里 58 个
+    原始日志：evidence/logs/apply-3.3-readme-check.log
+  - 残留判据：`git grep -n -F "%TEMP%" -- CSharpHost/README.md` → 0 行（退出码 1）。
+
+二、docs/testing.md
+  引用 `%TEMP%` / `$env:TEMP` 的命令与描述同步为工作区 `tmp\`：
+  - 最小集合两条 run-all 的 `--report tmp\v.json` / `tmp\d.json`；
+  - TestCSharpScene 四条 `--report tmp\scene_*.json`；
+  - ②层示例 `--report tmp\v.json`；
+  - ③层说明（脚本只改工作区 tmp\ 里的副本）、产物说明、FileLoaderErrorTest 的「统一临时根」措辞、
+    TestImGuiWebViewPanel 的 UDF 路径、TestImGuiAssetBrowser 的临时 fixture 根描述。
+  - 残留判据：`git grep -n -F "%TEMP%" -- docs/testing.md` → 0 行（退出码 1）。
+
+三、归档交接（delta 机制改不到的部分）
+  `openspec/specs/imgui-webview-panel/spec.md` 的 Purpose 段（第 7 行）仍是
+  `UDF 用 spike 专用的 `%TEMP%\cascaded-imgui-webview-spike``；delta 只整条替换 MODIFIED Requirement，
+  改不到 Purpose。已写进 `evidence/3.3-归档交接.md`：归档时手工改成 `<统一临时根>\...`，
+  归档后判据 `git grep -F "%TEMP%" -- openspec/specs/imgui-webview-panel/spec.md` → 0 行。

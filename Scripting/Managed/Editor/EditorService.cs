@@ -309,6 +309,20 @@ namespace Scripting.Managed.Editor
             //（hostfxr 宿主下 BaseDirectory 实测为空字符串，静态根改由程序集目录解析）。
             Host.LogFromEditor("[编辑器] 程序集位置：" + typeof(EditorService).Assembly.Location +
                                "；AppContext.BaseDirectory=\"" + AppContext.BaseDirectory + "\"");
+            // temp-dirs-to-workspace 1.3 读数键：托管侧统一临时根（惰性解析并缓存）。仓库外运行时解析抛
+            // `InvalidOperationException`（文案含「找不到仓库根，请设 CASCADED_TMP_DIR」）→ 显式禁用并点名原因，
+            // 不静默退回系统临时目录。
+            string tmpRootManaged;
+            try
+            {
+                tmpRootManaged = CascadedTemp.Root;
+            }
+            catch (Exception ex)
+            {
+                Disable("临时根解析失败：" + ex.Message);
+                return;
+            }
+            LogServiceMarker("[编辑器] tmp_root_managed=" + tmpRootManaged);
             if (!TryReadPort(out string configError))
             {
                 Disable("配置非法：" + configError);
@@ -348,8 +362,8 @@ namespace Scripting.Managed.Editor
             s_dataFolder = Environment.GetEnvironmentVariable("CASCADED_EDITOR_WEBVIEW2_DATA");
             if (string.IsNullOrEmpty(s_dataFolder))
             {
-                // 渲染原型用独立数据目录（D1：避开默认 %TEMP%\cascaded-editor-webview2，两个进程不抢锁）。
-                s_dataFolder = Path.Combine(Path.GetTempPath(),
+                // 渲染原型用独立数据目录（D1：避开默认统一临时根下的 cascaded-editor-webview2，两个进程不抢锁）。
+                s_dataFolder = Path.Combine(CascadedTemp.Root,
                     SpikeEnabled ? "cascaded-editor-webview2-spike" : "cascaded-editor-webview2");
             }
             if (ShellEnabled)

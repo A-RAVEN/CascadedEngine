@@ -1,0 +1,49 @@
+2.3 CoreTests 四文件换根 + check_csharp_host_failures.py 的 mkdtemp 加 dir=（2026-12-03 实测）
+
+判据①：git grep -n -F "temp_directory_path" -- Test/CoreTests
+  输出：0 行（命令退出码 1 = 无命中）
+  同批：git grep -n -F "temp_directory_path" -- Test/ → 0 行（整个 Test 树）。
+
+判据②：CoreTests
+  命令：out\build\x64-debug\bin\CoreTests.exe   （CWD = 仓库根）
+  exit=0，用时 12.7s；PASSED/FAILED 行 26 行（PASSED 26，FAILED 0）
+  日志里的临时路径读数（每个换根点一行，共 25 行）全部以统一临时根开头：
+    [FileLoader] 临时目录：E:\Projects\CascadedEngine\tmp\cascaded_fileloader_error_66912
+    非法嵌套用例：临时输出目录：E:\Projects\CascadedEngine\tmp\cascaded_nested_reject
+    [拒绝夹具] 临时输出目录：E:\Projects\CascadedEngine\tmp\cascaded_reject_BindableShapes.RenderRejectVirtualMethod.h
+    [拒绝夹具] 临时输出目录：E:\Projects\CascadedEngine\tmp\cascaded_native_reject_BindableShapes.NativeShapesRejectTemplate.h
+    …（其余 21 行同前缀）
+  前缀核对：25/25 行命中 `E:\Projects\CascadedEngine\tmp\`，不符 0 行。
+  原始日志：tmp/apply-2.3-coretests.log
+
+判据③：python Tools\check_csharp_host_failures.py
+  exit=0，用时 47s；5 个场景 5 通过、0 失败：
+    [通过] 缺托管程序集：退出码 3（期望 3）；含 dll 名与路径清单：True/True
+    [通过] 配置路径不存在：退出码 3（期望 3）；含该路径与 hostfxr.dll：True/True
+    [通过] 运行时版本无匹配：退出码 3（期望 3）；含 7.0.0 与版本清单：True/True
+    [通过] ABI 版本不符：退出码 3（期望 3）；含 ABI 版本不符 与 托管侧期望 12：True
+    [通过] 托管抛异常：退出码 1（期望 1 = 受控失败）；含异常文本与错误码 4：True/True；新 dump 0 个
+  脚本的 work_dir 已改为 mkdtemp(dir=统一临时根)：tmp/csharp-host-failures-*（跑完 rmtree）。
+  原始日志：tmp/apply-2.3-check-csharp.log
+
+【期间事故与处置（记录，不是判据放松）】
+现象：2026-12-03 02:16–02:30 之间，TestComputeBuffer / TestReadback 两后端均以
+  0x80000003（STATUS_BREAKPOINT）退出；02:20 起连 TestSimpleTriangle 也变成同一断点，导致
+  check_csharp_host_failures 第 5 场景拿到 0x80000003 而非 1，2.3 一度判红。
+定位（cdb 栈，tmp/cdb-simple4.log）：
+  TestSimpleTriangle → D3D12 GPUGraphExecutor::CompileAndExecute → BuildPipelineStates →
+  GPUPipelineStateKey::Init → MakeVertexInputDescriptorsNew+0x3aa（源码
+  D3D12RenderBackend/private/GPUGraph/GPUPipelineInstance.cpp:161 的
+  `CA_LOG_ERR_BREAK("Vertex Attribute Not Bound For Sematics:…")`）。
+  D3D12 debug layer 同时报 CREATEINPUTLAYOUT_MISSINGELEMENT：着色器签名要 'POSITION'/0，
+  输入布局声明里没有同名元素。即「着色器反射要的语义名」与 bin 里 DLL 的输入布局代码对不上。
+成因：2026-12-02 23:48 起挂死的旧壳进程 PID 49072 一直占着 out\build\x64-debug\bin 下的
+  DLL（同一进程还占 18491/18395）；01:52–02:12 的构建在 DLL 被锁的情况下只能写一部分链接产物，
+  于是 bin 变成「部分新、部分旧」的混合 DLL。此时 CAAssets 两份 shLib 内容稳定（SHA256 5DE89F…，
+  与 cef-realtime-web-panel 证据 4.3 里记录的正确锚逐字相同），排除资产损坏。
+处置：结束 PID 49072 → 在恢复后的工作区全量重建（2026-12-03 02:32–02:36：
+  ShaderCompilerSlang.dll 02:34:47 / VulkanRenderBackend.dll 02:34:50 / D3D12RenderBackend.dll 02:35:02 /
+  GPUBackendTester.exe 02:35:10），重建后两后端三条渲染用例全绿：
+    d3d12 TestSimpleTriangle/TestComputeBuffer/TestReadback exit=0
+    vulkan TestSimpleTriangle/TestComputeBuffer/TestReadback exit=0
+  随后 2.3 全部判据复跑通过（上述读数）。

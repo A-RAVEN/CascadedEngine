@@ -1,0 +1,8 @@
+{
+  "id": "主张-验收-002",
+  "claim": "1.1 的红态与 1.2 的「同 1.1 三条」不能按字面执行：没写复制哪些文件、用哪条测试命令触发、「找不到仓库根」从哪个通道读；托管程序集按可执行文件所在目录解析，只复制 GPUBackendTester.exe 会在加载 Scripting.Managed.dll 时失败，永远走不到临时根解析器。1.2 的 C++ 解析器与 1.1 的 C# 解析器是两条不同加载路径，不能共用「同 1.1 三条」。",
+  "verdict": "成立",
+  "severity": "blocking",
+  "evidence": "tasks.md 第 5 行 1.1 原文：「把 tester 复制到仓库外运行（不设 env）→ 显式报错点名「找不到仓库根」，且 `%TEMP%` 无新增目录」；第 6 行 1.2 原文：「同 1.1 三条」。CSharpHost/private/CSharpHost.cpp 第 972-975 行逐字 `static std::wstring AssemblyPath() { return Utf8ToWide(ExeDirectory() + \"\\\\Scripting.Managed.dll\"); }`，第 977-984 行 `ExeDirectory()` 用 `::GetModuleFileNameA(nullptr, buffer, MAX_PATH)`——托管程序集固定从宿主 exe 所在目录取。out/build/x64-debug/bin 实测同时存在 GPUBackendTester.exe、Scripting.Managed.dll、Scripting.Managed.deps.json、Scripting.Managed.runtimeconfig.json、CSharpHost.dll，至少这 5 个文件要一起复制；只复制 exe 时托管宿主在 Boot 前失败，报的是加载程序集失败，不是「找不到仓库根」。1.1 的绿态「读数=env 值」同样没有读数通道（CascadedTemp 尚不存在，C# 侧无该读数键）。1.2 的 C++ 报错文案在 design D1 里也只给了 C# 的「找不到仓库根，请设 CASCADED_TMP_DIR」，C++ 侧文案未定义。",
+  "suggestion": "1.1 写明四件事：① 复制清单（out/build/<preset>/bin 下 GPUBackendTester.exe、Scripting.Managed.dll、Scripting.Managed.deps.json、Scripting.Managed.runtimeconfig.json、CSharpHost.dll 与被测后端 DLL）；② 触发命令（例如 `GPUBackendTester.exe --backend vulkan --test TestEditorWindowPanel --headless 8`，或新增一条只调 CascadedTemp.Root 的 C# 探针用例并写出门控与读数键）；③ 错误落点（stderr 整行原文、readings 文件的键名、退出码，三选一并写死）；④ 绿态「设 env → 读数 = env 值」的读数键名与文件路径。1.2 另写 C++ 的命令与文案（design D1 补 C++ 的报错原文），并把「同 1.1 三条」改成三条具体命令；仓库外运行还要写明 CAResources 等资源目录怎么随行。"
+}

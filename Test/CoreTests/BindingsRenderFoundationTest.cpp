@@ -1,4 +1,4 @@
-﻿// 渲染基础形状的原生行为判据 + 生成期拒绝探针（csharp-render-binding-foundations 任务 1.3）。
+// 渲染基础形状的原生行为判据 + 生成期拒绝探针（csharp-render-binding-foundations 任务 1.3）。
 //
 // 判据分两半：
 //   ① 原生行为：用固定非零字段逐项核对实现收到的记录、枚举、掩码、名称、规范化路径、
@@ -9,6 +9,9 @@
 #include "BindableShapes.RenderFoundation.h"
 
 #include "ca_bind_fixture__IBindFoundation.Bindings.cpp"
+
+// temp-dirs-to-workspace 2.3：统一临时根（环境变量 CASCADED_TMP_DIR 优先，否则 `<仓库根>\tmp`）。
+#include <CascadedTemp.h>
 
 #include <cstddef>
 #include <cstdio>
@@ -230,9 +233,11 @@ namespace
 
 		std::error_code ec;
 		const std::filesystem::path outDir =
-			std::filesystem::temp_directory_path() / (std::string("cascaded_reject_") + fixture);
+			cacore::CascadedTemp::Root() / (std::string("cascaded_reject_") + fixture);
 		std::filesystem::remove_all(outDir, ec);
 		std::filesystem::create_directories(outDir, ec);
+		// 读数键 tmp_root_coretests：临时输出目录的前缀必须等于统一临时根。
+		std::printf("  [拒绝夹具] 临时输出目录：%s\n", outDir.string().c_str());
 		const std::filesystem::path logPath = outDir / "codegen.log";
 		const std::filesystem::path scriptPath = outDir / "run_codegen.bat";
 		{

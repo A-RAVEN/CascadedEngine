@@ -1,0 +1,15 @@
+{
+  "id": "主张-影响-002",
+  "claim": "数字与「用户明令」大体可溯源：引文与 ~/.dsh/AGENTS.md 第 110 行逐字一致，40 秒与 5ms 都有代码/规范出处。但行号锚点有 4 处指向注释而非写点，且 D3 声称用 MODIFIED 改生效规范的 :7/:22，实际 delta 只能改 :22；归档后 :7 仍写 %TEMP%，与新要求自相矛盾。",
+  "verdict": "misleading",
+  "severity": "中",
+  "evidence": [
+    "引文比对：用 `Select-String -Path ~/.dsh/AGENTS.md -SimpleMatch '临时文件和临时log禁止写到C盘下，统一在工作文件夹下弄个临时文件夹'` 命中第 110 行；与 proposal.md:5、tasks.md:23 的引文逐字一致（包括「log」前无空格、末尾无句号）。",
+    "40 秒：生效规范 openspec/specs/imgui-webview-panel/spec.md:22 写「等待上限 40 秒」，代码 Scripting/Managed/Editor/WebViewPanelHost.cs:81 `TimeSpan.FromSeconds(40)`。5ms：同规范 :22 写「每帧 5ms sleep」，Test/GPUBackendTester/Main.cpp:15849 注释与 :15921/:15973 的等待循环同口径。两数在本 change 的 specs delta :7 中只是原样复制。",
+    "行号错位：Test/CoreTests/FileLoaderErrorTest.cpp:7 是注释，真正的 `fs::temp_directory_path()` 在 :65；Main.cpp:1801 是注释，写点在 :1919（TempDirGuard 定义在 :1876）；Main.cpp:16936 是注释，写点在 :16983；:17007 是注释，实际断言在 :17008/:17010。D2 把「夹具」「断言」挂在注释行上。",
+    "CLAUDE.md「引用锚点必须逐字可 grep」要求「文件 + 逐字引文，禁止行号」；本 change 通篇只用文件:行号而没有一句逐字引文，上述 4 处错位正是这种锚点的直接后果。",
+    "D3 说生效规范的 :7/:22 两处 %TEMP% 都要改。但本 change 的 specs/imgui-webview-panel/spec.md 只有一个 `## MODIFIED Requirements` 块（对应生效规范 :22 的 Requirement）；:7 位于 `## Purpose` 散文，MODIFIED Requirements 不会重写它。归档后 :7 仍是 `%TEMP%/cascaded-imgui-webview-spike`，与新 Requirement「根目录 MUST 为统一临时根」冲突。tasks 3.2 也只写「delta 合入视角核对」，没有覆盖 Purpose 的条目。",
+    "目录名逐个可核：`cascaded-editor-imgui-shell`、`cascaded-editor-webview2`、`cascaded-editor-webview2-spike`、`cascaded-imgui-webview-spike`、`cascaded-imgui-asset-browser`、`cascaded_fileloader_error_<pid>`、`CascadedSourceImporters_<backend>` 在代码或本机 %TEMP% 中均存在，没有编造的目录名。"
+  ],
+  "suggestion": "把 D2/D3 的行号锚点换成「文件 + 逐字引文」（至少把 FileLoaderErrorTest.cpp 改到 :65、Main.cpp:1801 改到 :1919、16936/17007 改到 16983/17008）；在 delta 里补一条 Purpose 的同步改法，或在 tasks 3.2 增加「归档时把生效规范 :7 的 %TEMP% 一并改掉」并用 grep 验收（`grep %TEMP% openspec/specs/imgui-webview-panel/spec.md` 零命中）。"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-003",
+  "claim": "design D2 用 :1801 / :16936 / :17007 与 CoreTests FileLoaderErrorTest.cpp:7 定位要改的代码，且自称是 grep 实测的完整 Main.cpp 迁移点清单。",
+  "verdict": "refuted",
+  "severity": "blocking",
+  "evidence": "（a）四个行号全是注释，真实改动点在别处：:1801 注释「临时文件全部落在 `%TEMP%\\io_error_channel_probe\\` 下」，真实赋值在 :1919 `tempGuard.root = std::filesystem::temp_directory_path() / \"io_error_channel_probe\"`；:16936 注释「临时 fixture 根…」，夹具根在 :16983、断言在 :17008-17011（E_ASSETBROWSER_FIXTURE_ROOT）；:17007 注释「fixture 必须落在 %TEMP% 下」，紧接的 :17008 才是断言；FileLoaderErrorTest.cpp:7 也是注释，真实临时目录在 :65-66。照行号改只会改注释，行为不变。\n（b）清单不完整：`Select-String Test/GPUBackendTester/Main.cpp -Pattern temp_directory_path` → 21 行。D2 只点了 1919（写成 1801）、16983/17008（写成 16936/17007）、17013（读数文件，写成「…等」）、10701（源导入器）。未点名且不属于「读数文件」的至少 7 处：:6926 CascadedAssetBrowser_<backend>、:7930 cascaded-editor-webview2-spike（TestWebRenderSpike 写 CASCADED_EDITOR_WEBVIEW2_DATA）、:9722 CascadedAssetProbe_<backend>、:11788 CascadedCodeSourceDisplay_<backend>、:12542 CascadedUnifiedContent_<backend>、:16807 与 :17342 两处「期望 UDF 路径」断言。另有 :8718/:9348/:14152/:14153/:14265/:14403/:14661/:15264/:15761 读数文件只被「等」含糊覆盖。\n（c）后果：按 D2 做完，7930 仍在 %TEMP% 建 WebView2 UDF，11788/12542 等仍建目录；16807/17342 的期望路径不随根改，UDF 一迁测试就判红。",
+  "suggestion": "用 `temp_directory_path` 重跑全仓 grep（不是 GetTempPath），把 21 行逐行归类进 D2（迁移/保留/仅断言），并按 CLAUDE.md「引用锚点必须逐字可 grep，禁止行号」改成文件+逐字引文；tasks 2.2 按这份 21 行清单做逐项验收。"
+}

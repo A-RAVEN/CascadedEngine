@@ -58,6 +58,14 @@ def find_repo_root(start: Path) -> Path:
 REPO = find_repo_root(Path(__file__).resolve())
 
 
+def cascaded_tmp_root() -> Path:
+    """统一临时根（temp-dirs-to-workspace 2.3）：环境变量 CASCADED_TMP_DIR 优先，否则工作区 `tmp/`。"""
+    override = os.environ.get("CASCADED_TMP_DIR")
+    root = Path(override) if override else REPO / "tmp"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def run_tester(binary: Path, extra_env: dict | None = None) -> tuple[int, str]:
     """跑一次测试宿主，返回（退出码，stdout+stderr 合并文本）。"""
     env = dict(os.environ)
@@ -96,7 +104,7 @@ def collect_test_logs() -> str:
 
 def check_scenarios(binary: Path, bin_dir: Path) -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
-    work_dir = Path(tempfile.mkdtemp(prefix="csharp-host-failures-"))
+    work_dir = Path(tempfile.mkdtemp(prefix="csharp-host-failures-", dir=str(cascaded_tmp_root())))
 
     def record(name: str, ok: bool, detail: str) -> None:
         results.append((name, ok, detail))

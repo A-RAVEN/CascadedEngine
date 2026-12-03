@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-002",
+  "claim": "design D2 的两行迁移点真实存在且确实写 %TEMP%：ImGuiEditorShell.cs:366 是壳 UDF、同时是 CEF root_cache_path 的来源；WebViewPanelHost.cs 里是 GetTempPath()/cascaded-editor-webview2。",
+  "verdict": "refuted",
+  "severity": "misleading",
+  "evidence": "（a）CEF 缓存不在 %TEMP%、也不来自 :366：`Select-String CefWebView/private/CefHost.cpp -Pattern root_cache_path` → :53 `const std::wstring cacheDir = JoinPath(cefDir, L\"cache\");`、:80 `CefString(&settings.root_cache_path).FromString(cacheText);`，cefDir 来自 GetBinCefDir()；Scripting/Managed 下 root_cache_path 0 命中。ImGuiEditorShell.cs:363 原注释：「壳的资产面板 UDF 路径（WebView2 快照链退役后不再使用；保留读数键的占位语义）」；ShellDataFolder() 唯一调用点 :346 `Append(block, \"shell_udf_path\", ShellDataFolder())`，只写读数、不建目录；Test 侧 shell_udf_path 0 命中。\n（b）WebViewPanelHost.cs 里两个被点名的符号都不存在：`Select-String WebViewPanelHost.cs -Pattern GetTempPath` → 0；`-Pattern cascaded-editor-webview2` → 0（文件 :39 只有注释「%TEMP% 下的用户数据目录名」、:40 字段 DataFolderName）。该目录名真实默认在 EditorService.cs:351-353；面板 UDF 来自 WebViewPanelConfig.DataFolderName，赋值点 AssetBrowserProbe.cs:439 与 WebViewPanelProbe.cs:296。",
+  "suggestion": "删掉 D2 的 WebViewPanelHost.cs 行（它不是写 %TEMP% 的点），cascaded-editor-webview2 归到 EditorService.cs:352-353；ImGuiEditorShell.cs:366 改成「读数占位，不产生临时目录」，并从 proposal 删掉「CEF root_cache_path 的来源」这句（CEF 缓存在 <bin>/cef/cache，本来就在工作区）；tasks 2.1 的「C# 五处」按 5 处 GetTempPath 调用行写，不按文件名写。"
+}

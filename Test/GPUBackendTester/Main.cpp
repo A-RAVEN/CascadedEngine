@@ -60,6 +60,8 @@
 #include <CCommandList.h>
 #include <ShaderBindingBuilder.h>
 #include <FileLoader.h>
+// temp-dirs-to-workspace 1.2：统一临时根解析器（CACore）。本文件的测试夹具 / 读数 / 探针路径都改走它。
+#include <CascadedTemp.h>
 #include <glm/mat4x4.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <stb_image.h>
@@ -1798,7 +1800,7 @@ void TestImGuiBinding(TestContext& ctx)
 // ---- TestIOErrorChannel（io-error-channel 任务 1.2 / 1.3 / 1.4 / 1.5 / 5.1）----
 // 批式读写的失败通道，以及资源加载失败的透出。每条判据各自打印一行读数、各自记判定，最后统一判红绿 ——
 // 这样改动前的一次运行里 1.2 / 1.3 / 1.4① / 1.4② / 1.5 / 5.1 的**真实读数逐条可辨**，不会被前一条
-// 失败挡住。临时文件全部落在 `%TEMP%\io_error_channel_probe\` 下，用完删除（异常路径也删，见 TempDirGuard）；
+// 失败挡住。临时文件全部落在统一临时根（`<仓库根>\tmp`，见 `cacore::CascadedTemp`）的 `io_error_channel_probe\` 下，用完删除（异常路径也删，见 TempDirGuard）；
 // 5.1 用一个资源字典里没有、磁盘上也不存在的名字，不碰 `CAAssets` 里的真实资产。
 namespace
 {
@@ -1916,7 +1918,11 @@ void TestIOErrorChannel(TestContext& ctx)
 	};
 
 	TempDirGuard tempGuard;
-	tempGuard.root = std::filesystem::temp_directory_path() / "io_error_channel_probe";
+	// temp-dirs-to-workspace 1.2 读数键：统一临时根（首次调用解析并缓存；仓库外运行时这里抛
+	// `找不到仓库根，请设 CASCADED_TMP_DIR`，本用例随即失败且不写任何系统临时目录）。
+	std::filesystem::path const tmpRoot = cacore::CascadedTemp::Root();
+	std::cout << "tmp_root=" << tmpRoot.string() << std::endl;
+	tempGuard.root = tmpRoot / "io_error_channel_probe";
 	std::error_code ignored;
 	std::filesystem::remove_all(tempGuard.root, ignored);
 	std::filesystem::create_directories(tempGuard.root, ignored);
@@ -6923,7 +6929,7 @@ void TestEditorAssetBrowser(TestContext& ctx)
 	// 产物按 kind 隐藏。资源根仍在（门面 GetResourceRootPath 是"资产根不可用"的唯一判据、也是工程根的
 	// 默认来源），这里给它一个空的临时目录。
 	const std::filesystem::path workspace =
-		std::filesystem::temp_directory_path() / ("CascadedAssetBrowser_" + ctx.backendName);
+		cacore::CascadedTemp::Root() / ("CascadedAssetBrowser_" + ctx.backendName);
 	const std::filesystem::path projectRoot = workspace / "project";
 	const std::filesystem::path contentRoot = projectRoot / "CAResources";
 	const std::filesystem::path resourceRoot = projectRoot / "CAAssets";
@@ -7927,7 +7933,7 @@ void TestWebRenderSpike(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 	const std::filesystem::path spikeWebViewData =
-		std::filesystem::temp_directory_path() / "cascaded-editor-webview2-spike";
+		cacore::CascadedTemp::Root() / "cascaded-editor-webview2-spike";
 	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", spikeWebViewData.string().c_str());
 	const char* readingsPath = "test_output/web_render_spike_readings.txt";
 	std::filesystem::create_directories("test_output");
@@ -8715,7 +8721,7 @@ void TestCSharpResourceFactory(TestContext& ctx)
 
 	// ---- 探针门控 + 读数文件（守卫负责清理）----
 	std::filesystem::path const readings =
-		std::filesystem::temp_directory_path() / "cascaded_reverse_resource_probe.txt";
+		cacore::CascadedTemp::Root() / "cascaded_reverse_resource_probe.txt";
 	std::error_code removeError;
 	std::filesystem::remove(readings, removeError);
 	struct ReverseProbeEnvGuard
@@ -9345,7 +9351,7 @@ void TestCSharpImporter(TestContext& ctx)
 
 	// ---- 探针门控 + 读数文件（守卫负责清理）----
 	const std::filesystem::path readings =
-		std::filesystem::temp_directory_path() / "cascaded_csharp_importer_probe.txt";
+		cacore::CascadedTemp::Root() / "cascaded_csharp_importer_probe.txt";
 	std::error_code removeError;
 	std::filesystem::remove(readings, removeError);
 	struct ImporterProbeEnvGuard
@@ -9718,8 +9724,8 @@ void TestCSharpAssets(TestContext& ctx)
 		}
 	}
 
-	// 资源根：临时目录（用例自建、收尾清；按后端名分开，避免两后端并行时互相清目录）。
-	std::filesystem::path root = std::filesystem::temp_directory_path() /
+	// 资源根：统一临时根下的子目录（用例自建、收尾清；按后端名分开，避免两后端并行时互相清目录）。
+	std::filesystem::path root = cacore::CascadedTemp::Root() /
 		("CascadedAssetProbe_" + ctx.backendName);
 	std::error_code filesystemError;
 	std::filesystem::remove_all(root, filesystemError);
@@ -10698,7 +10704,7 @@ void TestSourceImporters(TestContext& ctx)
 	// 这样资产浏览器（枚举根 = 内容根）看到的正是这些源文件；② 产物仍落临时资源根（workspace/root）。
 	const std::string backend(ctx.backendName.c_str());
 	const std::filesystem::path workspace =
-		std::filesystem::temp_directory_path() / ("CascadedSourceImporters_" + backend);
+		cacore::CascadedTemp::Root() / ("CascadedSourceImporters_" + backend);
 	const std::filesystem::path projectRoot = workspace / "project";
 	const std::filesystem::path root = workspace / "root";
 	const std::filesystem::path sourceRoot = projectRoot / "CAResources";
@@ -11258,7 +11264,7 @@ void TestSourceImporters(TestContext& ctx)
 		::SetEnvironmentVariableA("CASCADED_EDITOR_SPIKE_SELFTEST", nullptr);
 		::SetEnvironmentVariableA("CASCADED_EDITOR_SPIKE_CAPTURE", nullptr);
 		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
-		// WebView2 用户数据目录用默认（`%TEMP%\cascaded-editor-webview2`，与既有编辑器用例同一条已验证路径）；
+		// WebView2 用户数据目录用默认（统一临时根下的 cascaded-editor-webview2，与既有编辑器用例同一条已验证路径）；
 		// 外部若设过就清掉，免得指向一个不可用目录。
 		::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
 
@@ -11785,7 +11791,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 	// 条目 path 一律相对内容根（删「源条目相对工程根」旧基准）。
 	const std::string backend(ctx.backendName.c_str());
 	const std::filesystem::path workspace =
-		std::filesystem::temp_directory_path() / ("CascadedCodeSourceDisplay_" + backend);
+		cacore::CascadedTemp::Root() / ("CascadedCodeSourceDisplay_" + backend);
 	const std::filesystem::path projectRoot = workspace / "project";
 	const std::filesystem::path contentRoot = projectRoot / "CAResources";
 	const std::filesystem::path assetRoot = projectRoot / "CAAssets";
@@ -12539,7 +12545,7 @@ void TestUnifiedContentModel(TestContext& ctx)
 	// ---- ⓪ 临时工程根 / 内容根 / 资源根与写死夹具 ----
 	const std::string backend(ctx.backendName.c_str());
 	const std::filesystem::path workspace =
-		std::filesystem::temp_directory_path() / ("CascadedUnifiedContent_" + backend);
+		cacore::CascadedTemp::Root() / ("CascadedUnifiedContent_" + backend);
 	const std::filesystem::path projectRoot = workspace / "project";
 	const std::filesystem::path contentRoot = projectRoot / "CAResources";
 	const std::filesystem::path resourceRoot = projectRoot / "CAAssets";
@@ -14149,8 +14155,8 @@ void TestImGuiDockingFrame(TestContext& ctx)
 		throw std::runtime_error(code);
 	};
 	DockingEnvGuard envGuard;
-	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_docking_frame_readings.txt";
-	std::filesystem::path const trace = std::filesystem::temp_directory_path() / "cascaded_docking_frame_trace.txt";
+	std::filesystem::path const readings = cacore::CascadedTemp::Root() / "cascaded_docking_frame_readings.txt";
+	std::filesystem::path const trace = cacore::CascadedTemp::Root() / "cascaded_docking_frame_trace.txt";
 	{
 		std::error_code ignored;
 		std::filesystem::remove(readings, ignored);
@@ -14262,7 +14268,7 @@ void TestImGuiDockingLayout(TestContext& ctx)
 		throw std::runtime_error(code);
 	};
 	DockingEnvGuard envGuard;
-	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_docking_layout_readings.txt";
+	std::filesystem::path const readings = cacore::CascadedTemp::Root() / "cascaded_docking_layout_readings.txt";
 	{
 		std::error_code ignored;
 		std::filesystem::remove(readings, ignored);
@@ -14400,7 +14406,7 @@ void TestImGuiSceneViewSpike(TestContext& ctx)
 	{
 		fail("E_SPIKE_CONTEXT", "IMGUIContext 取不到");
 	}
-	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_scene_spike_readings.txt";
+	std::filesystem::path const readings = cacore::CascadedTemp::Root() / "cascaded_scene_spike_readings.txt";
 	{
 		std::error_code ignored;
 		std::filesystem::remove(readings, ignored);
@@ -14658,7 +14664,7 @@ void TestImGuiDockingSceneView(TestContext& ctx)
 	};
 	DockingEnvGuard envGuard;
 	std::filesystem::path const readings =
-		std::filesystem::temp_directory_path() / "cascaded_docking_sceneview_readings.txt";
+		cacore::CascadedTemp::Root() / "cascaded_docking_sceneview_readings.txt";
 	{
 		std::error_code ignored;
 		std::filesystem::remove(readings, ignored);
@@ -15261,7 +15267,7 @@ void TestImGuiMultiViewport(TestContext& ctx)
 	};
 	DockingEnvGuard envGuard;
 	std::filesystem::path const readings =
-		std::filesystem::temp_directory_path() / "cascaded_multiviewport_readings.txt";
+		cacore::CascadedTemp::Root() / "cascaded_multiviewport_readings.txt";
 	{
 		std::error_code ignored;
 		std::filesystem::remove(readings, ignored);
@@ -15758,7 +15764,7 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 	};
 	DockingEnvGuard envGuard;
 	std::filesystem::path const readings =
-		std::filesystem::temp_directory_path() / "cascaded_webview_spike_readings.txt";
+		cacore::CascadedTemp::Root() / "cascaded_webview_spike_readings.txt";
 	{
 		std::error_code ignored;
 		std::filesystem::remove(readings, ignored);
@@ -16801,10 +16807,10 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 		std::string const udfPath = readText("webview_udf_path");
 		if (udfPath.empty() || udfPath == "-")
 		{
-			fail("E_WEBVIEW_UDF_PATH", "读数里没有 WebView2 用户数据目录路径（spec 写死 %TEMP%\\cascaded-imgui-webview-spike）");
+			fail("E_WEBVIEW_UDF_PATH", "读数里没有 WebView2 用户数据目录路径（MUST 在统一临时根下的 cascaded-imgui-webview-spike）");
 		}
 		std::string const expected =
-			(std::filesystem::temp_directory_path() / "cascaded-imgui-webview-spike").string();
+			(cacore::CascadedTemp::Root() / "cascaded-imgui-webview-spike").string();
 		if (udfPath != expected)
 		{
 			fail("E_WEBVIEW_UDF_VALUE", "WebView2 用户数据目录 " + udfPath + "，spec 写死 " + expected);
@@ -16833,7 +16839,7 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 //   3.1 可点树（完整转发链）：按 oracle 的 Shaders summary 矩形 → 换算 ImGui 内容区坐标 → io 鼠标注入 →
 //       探针 CDP 转发 ⇒ details.open true→false 且可见行 30→6（forward_down/up 增量 > 0）；临时 fixture 根
 //       （镜像结构）写 `Shaders/__probe__.slang` → 点刷新 → 条目 3→4（重列+广播端到端），删除 → 点刷新 →
-//       回到 3；fixture 全在 %TEMP% 下（仓库 CAResources 只读）。
+//       回到 3；fixture 全在统一临时根下（仓库 CAResources 只读）。
 //
 // 红态变体（各单独跑一次；"通过" = 红态被正确判出来，读数进 evidence）：
 //   `CASCADED_IMGUI_ASSET_BROWSER_RED=no-service` → 红①：无服务 ⇒ 导航失败 + 命名错误码
@@ -16933,9 +16939,9 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	// ---- 0. 环境清理 + 两条读数文件 + 临时 fixture 根 ----
 	struct ImGuiAssetBrowserEnvGuard
 	{
-		// 临时 fixture 根（用例开始时建、结束时 remove_all）：写测试只在 %TEMP% 里，仓库 CAResources 只读。
+		// 临时 fixture 根（用例开始时建、结束时 remove_all）：写测试只在统一临时根里，仓库 CAResources 只读。
 		std::filesystem::path workspacePath;
-		// 探针读数文件（%TEMP% 下）：用例结束删掉，不留临时文件。
+		// 探针读数文件（统一临时根下）：用例结束删掉，不留临时文件。
 		std::filesystem::path readingsPath;
 		~ImGuiAssetBrowserEnvGuard()
 		{
@@ -16980,8 +16986,10 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	// 服务端口新选 18490（避开既有 18390-18396 与 18397-18399；低于动态端口起点 49152）。
 	int const port = 18490;
 
-	std::filesystem::path const workspace = std::filesystem::temp_directory_path() / "CascadedImGuiAssetBrowser";
-	// 交给守卫：用例结束（含异常路径）remove_all，临时 fixture 不留在 %TEMP%。
+	// 统一临时根（temp-dirs-to-workspace 2.2）：fixture 的根与断言都以解析出的临时根为准。
+	std::filesystem::path const tmpRoot = cacore::CascadedTemp::Root();
+	std::filesystem::path const workspace = tmpRoot / "CascadedImGuiAssetBrowser";
+	// 交给守卫：用例结束（含异常路径）remove_all，临时 fixture 不留在临时根里。
 	envGuard.workspacePath = workspace;
 	std::filesystem::path const fixtureProjectRoot = workspace / "project";
 	std::filesystem::path const fixtureContentRoot = fixtureProjectRoot / "CAResources";
@@ -17004,13 +17012,13 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		out.close();
 	}
 	std::filesystem::create_directories(fixtureResourceRoot, filesystemError);
-	// fixture 必须落在 %TEMP% 下（写测试不碰仓库 CAResources；判据见 3.1 的收尾断言）。
-	if (workspace.string().rfind(std::filesystem::temp_directory_path().string(), 0) != 0)
+	// fixture 必须落在解析出的临时根下（写测试不碰仓库 CAResources；判据见 3.1 的收尾断言）。
+	if (workspace.string().rfind(tmpRoot.string(), 0) != 0)
 	{
-		fail("E_ASSETBROWSER_FIXTURE_ROOT", "临时 fixture 根不在 %TEMP% 下：" + workspace.string());
+		fail("E_ASSETBROWSER_FIXTURE_ROOT", "临时 fixture 根不在解析出的临时根（" + tmpRoot.string() + "）下：" + workspace.string());
 	}
 
-	std::filesystem::path const readings = std::filesystem::temp_directory_path() / "cascaded_imguibrowser_readings.txt";
+	std::filesystem::path const readings = tmpRoot / "cascaded_imguibrowser_readings.txt";
 	envGuard.readingsPath = readings;
 	{
 		std::error_code ignored;
@@ -17336,10 +17344,10 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		std::string const udfPath = readText("asset_udf_path");
 		if (udfPath.empty() || udfPath == "-")
 		{
-			fail("E_ASSETBROWSER_UDF_PATH", "读数里没有 WebView2 用户数据目录路径（本 change 写死 %TEMP%\\cascaded-imgui-asset-browser）");
+			fail("E_ASSETBROWSER_UDF_PATH", "读数里没有 WebView2 用户数据目录路径（MUST 在统一临时根下的 cascaded-imgui-asset-browser）");
 		}
 		std::string const expectedUdf =
-			(std::filesystem::temp_directory_path() / "cascaded-imgui-asset-browser").string();
+			(cacore::CascadedTemp::Root() / "cascaded-imgui-asset-browser").string();
 		if (udfPath != expectedUdf)
 		{
 			fail("E_ASSETBROWSER_UDF_VALUE", "WebView2 用户数据目录 " + udfPath + "，本 change 写死 " + expectedUdf);

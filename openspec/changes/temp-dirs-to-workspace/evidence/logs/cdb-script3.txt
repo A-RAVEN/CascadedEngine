@@ -1,0 +1,10 @@
+bp D3D12RenderBackend!graphics_backend::MakeVertexInputDescriptorsNew
+g
+.echo ---ENTRY---
+ln
+dv /t /v
+g
+.echo ---AFTER-G---
+ln
+kb 15
+q

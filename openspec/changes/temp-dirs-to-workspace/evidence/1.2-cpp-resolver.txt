@@ -1,0 +1,20 @@
+﻿== 1.2 C++ 解析器（CACore CascadedTemp） ==
+
+-- ① 绿：tester 内读数 tmp_root --
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestIOErrorChannel --headless 5
+exit=0
+日志行：tmp_root=E:\Projects\CascadedEngine\tmp
+期望：tmp_root=E:\Projects\CascadedEngine\tmp
+仓库根标记：CMakeLists.txt=True .git=True
+
+-- ② env 覆盖：CASCADED_TMP_DIR=E:\cascaded-tmp-envtest --
+exit=0
+日志行：tmp_root=E:\cascaded-tmp-envtest
+目录存在=True（解析器建根）；残留=0 项
+
+-- ③ 红：整个 bin 复制到仓库外 E:\outside-bin，跑 TestIOErrorChannel --
+命令：cd E:\outside-bin; .\GPUBackendTester.exe --backend d3d12 --test TestIOErrorChannel --headless 5
+exit=1（期望非 0）
+stderr 命中「找不到仓库根」行数=1
+  Test TestIOErrorChannel threw exception: 找不到仓库根，请设 CASCADED_TMP_DIR
+%TEMP% 快照：前 17 项 / 后 17 项 / 新增 0 项

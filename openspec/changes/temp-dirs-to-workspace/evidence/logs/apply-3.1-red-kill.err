@@ -1,0 +1,18 @@
+mimalloc-redirect: error: mimalloc-redirect.dll seems to be initialized after ucrtbase.dll
+  (hint: try to link with the mimalloc library earlier on the command line?)
+mimalloc-redirect: warning: standard malloc is _not_ redirected! -- using regular malloc/free. (v1.3.2)
+[托管侧·关闭期] [托管侧 关闭顺序] 1/4 参数结构表面对象
+[托管侧 关闭顺序] 1/4 参数结构表面对象
+[托管侧·关闭期] [托管侧 关闭顺序] 2/4 纹理表面对象
+[托管侧 关闭顺序] 2/4 纹理表面对象
+[托管侧·关闭期] [托管侧 关闭顺序] 3/4 图 → 离屏目标
+[托管侧 关闭顺序] 3/4 图 → 离屏目标
+[托管侧·关闭期] [托管侧 关闭顺序] 4/4 后端表面对象
+[托管侧 关闭顺序] 4/4 后端表面对象
+[托管侧·关闭期] [托管侧 关闭顺序] 释放完成
+[托管侧 关闭顺序] 释放完成
+[托管侧·关闭期] 托管侧 Shutdown：已释放窗口系统表面对象（剩余保活项 0）
+[CSharpHost] 托管 Shutdown 返回 0
+[CSharpHost] 运行时已关闭（hostfxr_close 已调用）
+[CSharpHost] hostfxr 保持加载（不 FreeLibrary：卸载会让仍在跑的运行时代码崩）
+[CSharpHost] TryRelease 进入（写 stderr）
