@@ -90,23 +90,23 @@
 - **THEN** MUST 回 E_OBJECT_INVALIDATED，零原生调用
 
 ### Requirement: Scene view 必须由渲染后端真实渲染并证明展示
-目标窗口 MUST 是 scene view：编辑器开启期间，服务 MUST 经生成绑定的渲染后端表面（C# 糖层）每帧向其**左侧视口区域**渲染三角形（窗口视口区域 + 同区域尺寸离屏捕获双目标），改尺寸成功后 MUST 按新视口区域重建捕获目标与图。渲染后端不可用 MUST 明确报错并禁用编辑器，MUST NOT 静默降级。验收 MUST 含两层像素证据，**像素判据均为 (255,0,0,255) 精确匹配**（沿用现有探针精确匹配惯例，不用凭空容差）：① 渲染证明——托管读数行给出捕获目标句柄与执行计数，C++ 侧经 Readback 读离屏捕获中心像素（确定性；C# 绑定面无读回入口，像素读取在 C++ 侧，沿用现有 C# 渲染探针的像素断言模式）；② **展示证明——读回窗口真实 swapchain backbuffer 视口区域中心像素**（2026-11-22 改方向：本机 GameViewer 虚拟显示适配器阻断屏幕捕获硬件 flip 内容，WGC/BitBlt 实测全白含原生正控；backbuffer 读回证明 Present 把后端输出渲染进窗口交换链表面，环境无关、headless 可跑）。展示证明 MUST 走 resource-readback 受控例外（**呈现前读：ExecuteGraph 渲染窗口后 WaitIdle、下次 Present 前；Vulkan 先查 surface supportedUsageFlags 含 TRANSFER_SRC，不含明确拒绝**），读窗口 ImageHandle（Backbuffer）视口中心。屏幕捕获（WGC/BitBlt）降为可选诊断（虚拟显示环境抓不到，注明限制）。backbuffer 读回失败/像素不红 MUST 判红（E_EDITOR_DISPLAY_PIXEL）；surface 不支持 TRANSFER_SRC 时 MUST 明确拒绝并打印原因（不静默通过）；渲染证明仍 MUST 执行。
 
-#### Scenario: 渲染证明中心像素红
-- **WHEN** 编辑器开启并跑过至少一帧，托管读数行给出捕获目标句柄与执行计数，C++ 侧经 Readback 读该捕获目标中心像素
-- **THEN** ExecuteGraph 计数 MUST >0 且中心像素 MUST 为 (255,0,0,255)
+**当 `CASCADED_EDITOR_UI=webview`（默认）时**，scene view MUST 由 C# 经糖层在窗口左侧视口区域真实渲染（三红顶点三角 + TestSimpleTriangle + 清屏 (0,0.5,0,1)），并有同尺寸离屏捕获目标与窗口 backbuffer 呈现前受控读回（resource-readback 规范）作两层像素证据。**当 `CASCADED_EDITOR_UI=imgui` 时**，scene view MUST 改经 ImGui 壳的 SceneView 外部纹理路径渲染（同渲染内容：三红顶点三角 + TestSimpleTriangle + 清屏 (0,0.5,0,1)，经 DockingSceneTarget 外部 GPUTexture、不 Present，尺寸 1:1 跟随 SceneView 内容区），像素判据为 SceneView 区域背景 `(0,128,0)`、三角 `(255,0,0)`（容差 ±2，多点采样）；此路径 MUST NOT 要求窗口 backbuffer 捕获目标。`CASCADED_EDITOR_UI=imgui` 时 EditorService MUST 走仅后端模式（SHELL=off，不建 WebView2 壳窗，HTTP/WS 供数）——此为合法模式，不与「SHELL=on（默认）MUST 用 NewWindow 建原生窗口」冲突（该 MUST 仅在 SHELL=on 时适用）。
 
-#### Scenario: 展示证明 backbuffer 读回红
-- **WHEN** 编辑器渲染三角形到窗口、WaitIdle 后下次 Present 前，C++ 侧 Readback 窗口 ImageHandle（Backbuffer，surface 支持 TRANSFER_SRC）读视口区域中心像素
-- **THEN** 中心像素 MUST 为 (255,0,0,255)——证明 Present 把后端输出渲染进窗口交换链表面（GPU 级展示能力，环境无关）；surface 不支持时 MUST 明确拒绝打印原因
+#### Scenario: webview 默认 scene view 不变
 
-#### Scenario: 改尺寸后渲染延续
-- **WHEN** set-size 改为新合法宽高（宽>面板宽）并收到 ok 结果
-- **THEN** 捕获尺寸读数 MUST 等于**新视口区域（宽−面板宽，高）**且中心像素 MUST 仍为 (255,0,0,255)（捕获目标与图已按视口区域重建）
+- **WHEN** 不设 `CASCADED_EDITOR_UI`（或 =webview）跑 TestEditorWindowPanel
+- **THEN** 左侧视口渲染、捕获目标、backbuffer 读回像素 MUST 与基线零差异
 
-#### Scenario: 后端不可用明确禁用
-- **WHEN** 渲染后端表面未绑定或不可用时开启编辑器
-- **THEN** MUST 有明确错误日志且编辑器禁用，进程 MUST NOT 崩溃，MUST NOT 出现空壳 scene view 假成功
+#### Scenario: imgui 路径 scene view 外部纹理
+
+- **WHEN** `CASCADED_EDITOR_UI=imgui` 起编辑器并捕获 SceneView 区域
+- **THEN** 区域背景 MUST=`(0,128,0)`、三角 MUST=`(255,0,0)`（容差 ±2，多点采样）；无窗口 backbuffer 捕获目标（imgui 路径不要求）
+
+#### Scenario: UI=imgui 强制仅后端合法
+
+- **WHEN** `CASCADED_EDITOR_UI=imgui` 起编辑器
+- **THEN** EditorService MUST 为仅后端模式（state=running、shell=off、无 WebView2 壳窗），MUST NOT 因「SHELL=on MUST 建窗」判冲突
 
 ### Requirement: 首切片往返必须以 C++ 读回为验收
 set-title/set-size 命令成功结果返回后，C++ 侧对同一目标窗口 GetWindowName/GetWindowSize 的读回 MUST 与请求值逐字/逐值相同；结果 MUST 来自真实执行而非本地乐观显示。tester MUST 新增 TestEditorWindowPanel 用例以进程内 WebSocket 客户端覆盖上述往返与全部负向场景，**注册在 TestCSharpWindowCallbacks 之前**（该用例后托管关闭，编辑器用例须在其前跑），docs/testing.md 清单 MUST 同步。

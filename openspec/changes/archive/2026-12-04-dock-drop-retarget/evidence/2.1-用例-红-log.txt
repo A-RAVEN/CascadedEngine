@@ -1,0 +1,5 @@
+Running: TestDockDropRetarget
+[38;2;128;128;128mTestDockDropRetarget 初始布局：nodeAsset=6 nodeConsole=5（Console 节点 5）
+[0m[38;2;128;128;128mTestDockDropRetarget 浮窗载荷就绪：nodeAsset=-（DockNode 为空）、nodeConsole=4（空节点回收后的当前节点）
+[0m[38;2;128;128;128m[TestDockDropRetarget 失败] E_DOCKDROP_SAME_FRAME_MERGE: 入队当帧就并入了 Console 节点（节点 4）—— 停靠请求被提前处理，原生『下一帧生效』时序被破坏
+[0m

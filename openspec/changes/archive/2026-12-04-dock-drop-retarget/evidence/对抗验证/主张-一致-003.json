@@ -1,0 +1,8 @@
+{
+  "id": "一致-003",
+  "claim": "no-drop-retarget 在 tasks 里只在 1.2 括号内被定义（3.1③ 只是引用），没有定义开关载体——是环境变量还是别的、变量名是什么、默认值是什么、怎么读取；本文件既有的门控全部是 CASCADED_IMGUI_DOCKING_* 环境变量（ReadEnvFlag 值非空且不是 \"0\" 即开），而 no-drop-retarget 在代码里命中 0，只在本 change 的 spec 与 tasks 出现。spec 的红态要求「窗口回默认节点、两节点 ID 不等」，但 1.2 验收只查 shell_dock_drop_result=reset-default，3.1③ 也只写「回默认」，没有任何任务断言两节点 ID 不等。门控实现被折进 1.2，无法单独核；spec 红态与 tasks 验收不是一一对应。",
+  "severity": "misleading",
+  "evidence": "tasks.md:6（1.2）逐字「门控 `no-drop-retarget`（禁用落点停靠、强制回默认，供红态）」；该名字在代码（*.cpp/*.h/*.cs）里 Select-String 命中 0，只在本 change 的 specs/editor-imgui-docking-sceneview/spec.md:12 与 tasks.md:6/14 出现。既有门控命名与读取：IMGUIContext.cpp:36-49 全是 CASCADED_IMGUI_DOCKING_* 环境变量（L36 逐字 kDockingFrameGateVariable = \"CASCADED_IMGUI_DOCKING_FRAME\"），L78-87 的 ReadEnvFlag 用 GetEnvironmentVariableA 读取、值非空且不是 \"0\" 即开。验收：tasks.md:6 只要求「`no-drop-retarget` 门控下读数 `shell_dock_drop_result=reset-default`」；spec.md:12 的红态逐字「落点解析被门控禁用（`no-drop-retarget`）时窗口回默认节点、两节点 ID 不等」；tasks.md:14 的 3.1③ 只写「门控下拖中心 → 回默认（红态对照）」；在 tasks.md 上跑 Select-String -Pattern \"两节点 ID 不等\" 命中 0（只有 3.1① 的「两节点 ID 相等」）。",
+  "suggestion": "在 1.2 里给门控定名（按本文件惯例如 CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET，默认关、用 ReadEnvFlag 读取），并把变量名写进 tasks.md:6/14 与 spec；1.2 验收补断言 shell_dock_node_asset != shell_dock_console_node，3.1③ 补同一断言，并写明 TestEditorImGuiShell 关停时清理该环境变量（若沿用既有守卫）。这样 spec 红态与 tasks 验收才一一对应，验收命令也能照文执行。",
+  "artifact": "tasks.md:6/14；specs/editor-imgui-docking-sceneview/spec.md:12；IMGUIContext/IMGUIContext.cpp:36-49/78-87"
+}

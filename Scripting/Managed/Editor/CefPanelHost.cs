@@ -94,6 +94,11 @@ namespace Scripting.Managed.Editor
         private static int s_display;
         private static SceneViewRect s_lastRect;
         private static bool s_hasLastRect;
+        // dock-drop-retarget 1.3 / design D4：页签可见性 —— `CefPanelHost.Draw` 把
+        // `IImGui.SceneView` 返回值里的 `visible`（= C++ 侧 `ImGui::Begin` 的返回值）记在这里：
+        // 1 = 面板页签是节点里选中的那一个（内容真的在画），0 = 已并入节点但页签未选中 / 折叠。
+        // 初值按可见处理：首帧之前 `s_lastRect` 为空，PumpInput 本来就在更早的分支返回。
+        private static int s_tabVisible = 1;
         // ---- 视图尺寸跟随（cef-realtime-web-panel 3.3）----
         // s_viewWidth/Height = 当前 CEF 视图尺寸（物理像素，等于给 ICefPanel::Resize 的值）；
         // 输入映射与读数都用它，不写死 1280×720。首帧前用主窗尺寸做初始值，Draw 拿到内容区后收敛。
@@ -282,6 +287,14 @@ namespace Scripting.Managed.Editor
                 s_shutdown = false;
                 Write("cef_started=1");
                 Write("cef_url=" + s_url);
+                // dock-drop-retarget 1.3 / design D4：输入转发判定纯函数的三组字面期望自检
+                //（不可见命中→不转 / 可见命中→转 / 未命中→不转）。用例断言 cef_input_gate_selftest=0,1,0；
+                // 判定写错时这个键会变，判据当场红。
+                bool gateHiddenHit = ShouldForwardPanelInput(false, true);
+                bool gateVisibleHit = ShouldForwardPanelInput(true, true);
+                bool gateVisibleMiss = ShouldForwardPanelInput(true, false);
+                Write("cef_input_gate_selftest=" + (gateHiddenHit ? 1 : 0) + "," + (gateVisibleHit ? 1 : 0) + "," +
+                      (gateVisibleMiss ? 1 : 0));
                 Host.LogFromEditor("[CEF 面板] 已创建：url=" + s_url + "、初始视图 " + s_viewWidth + "x" +
                                    s_viewHeight + "（随后跟随面板内容区）、CDP 端口 " + CdpPort());
             }
@@ -385,6 +398,8 @@ namespace Scripting.Managed.Editor
             SceneViewRect rect = s_imgui.SceneView(WindowTitle, SceneId, texture);
             s_lastRect = rect;
             s_hasLastRect = true;
+            // 1.3 / D4：`visible` 来自 C++ 侧 `ImGui::Begin` 的返回值（页签是不是选中的那一个）。
+            s_tabVisible = rect.visible ? 1 : 0;
             // 3.3：显示的是**上一帧**的纹理（尺寸可能还是旧内容区的）；本帧内容区矩形一拿到就驱动
             // 下一帧的 CEF 视图尺寸，纹理随之变成内容区宽高比 → ImGui::Image(avail) 在稳态是 1:1。
             ApplyViewSize(rect);
@@ -425,7 +440,9 @@ namespace Scripting.Managed.Editor
         private static void DrawErrorState(string text)
         {
             // 显式错误态（spec MUST：不黑图静默）：同名窗口 + 点名原因 + 留白让窗口可见。
-            s_imgui.Begin(WindowTitle, NoScrollbarFlags);
+            // 错误态也要记页签可见性：窗口在但页签没选中时同样不该把输入转发给 CEF。
+            bool errorWindowVisible = s_imgui.Begin(WindowTitle, NoScrollbarFlags);
+            s_tabVisible = errorWindowVisible ? 1 : 0;
             s_imgui.Text("CEF 实时面板不可用");
             s_imgui.Text(text);
             for (int blank = 0; blank < 4; ++blank)
@@ -636,6 +653,16 @@ namespace Scripting.Managed.Editor
         // 输入：ImGui 鼠标 → CEF 原生 SendMouse*（主视口相对坐标 → 视图坐标）
         // ------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// 输入转发判定（纯函数，dock-drop-retarget 1.3 / design D4）：页签可见 **且** 鼠标命中面板矩形才转发。
+        /// 只有这两个条件都成立才允许把 Move/Click/Wheel 交给 CEF；页签未选中时命中也不转发（防输入泄漏）。
+        /// 三组字面期望在 `Start` 的自检里写进 `cef_input_gate_selftest`（0,1,0），由 shell 用例断言。
+        /// </summary>
+        internal static bool ShouldForwardPanelInput(bool tabVisible, bool hitsPanelRect)
+        {
+            return tabVisible && hitsPanelRect;
+        }
+
         private static void PumpInput()
         {
             ++s_pumpTicks;
@@ -682,8 +709,12 @@ namespace Scripting.Managed.Editor
             {
                 ++s_buttonEvents;
             }
-            if (!hovered)
+            // dock-drop-retarget 1.3 / design D4：转发判定提成一个纯函数（三组字面期望由启动自检
+            // 写进 `cef_input_gate_selftest`，用例逐字断言）。页签未选中（已并入别的节点、不是选中的
+            // 那一页）时 MUST NOT 转发 —— 否则点击会落到不可见的 CEF 页上（输入泄漏）。
+            if (!ShouldForwardPanelInput(s_tabVisible != 0, hovered))
             {
+                s_pumpEarly = s_tabVisible == 0 ? "tab-hidden" : "no-hit";
                 s_pendingWheel = 0.0f;
                 ++s_forwardSkip;
                 s_previousButtonDown = down;
@@ -955,6 +986,9 @@ namespace Scripting.Managed.Editor
             Append(block, "cef_page_size", s_pageSize);
             Append(block, "cef_view_match", ViewMatchesContent() ? 1 : 0);
             Append(block, "cef_window_asset", s_display);
+            // dock-drop-retarget 1.3 / design D4：页签可见性（1 = 选中的页签在画；0 = 并入节点但未选中）。
+            // 并入后点 Console 区域必须看到它变 0，且 cef_forward_inject 不增（输入隔离）。
+            Append(block, "cef_tab_visible", s_tabVisible);
             Append(block, "cef_load_end", s_loadEndStatus);
             Append(block, "cef_console", s_consoleCount);
             Append(block, "cef_last_console", s_lastConsole);

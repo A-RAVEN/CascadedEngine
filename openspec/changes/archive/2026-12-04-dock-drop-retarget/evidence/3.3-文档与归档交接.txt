@@ -1,0 +1,50 @@
+dock-drop-retarget 3.3 证据：docs/testing.md 清理与新用例说明 + --list 对账 + 归档交接三条
+执行者：apply 子 agent。工作目录：E:\Projects\CascadedEngine。日期：2026-12-03。
+
+一、docs/testing.md 改动（逐处，改前 → 改后）
+1) 第 67 行 `TestDockDropRetarget` 段（整段重写）：
+   改前：两段（① 落点解析纯函数 `ResolveDockDropTargetFromRects` 的三组合成坐标；
+         ② 造平台视口后调生产 `ApplyDockDropRetarget` 的停靠动作回归）。
+   改后：**原生停靠请求下一帧被处理**的时序回归 —— 探针窗 + 与生产同名 dockspace/同构布局（dockspace 先于
+         各窗提交）、资产窗脱离节点成浮窗、`BeginFrameForTest` 之后 / 当帧窗口提交之前 `DockContextQueueDock`
+         入队（7 参）、断言当帧未并入 + 下一次 NewFrame 后两窗节点 ID 相等；范围声明不测交付门；
+         红态 = `CASCADED_DOCKDROP_SAME_FRAME_RED=1` 同帧再调 `DockContextNewFrameUpdateDocking` ⇒
+         `E_DOCKDROP_SAME_FRAME_MERGE`；读数存档指 evidence/2.1-*。
+2) 第 69 行读数键段（整段重写）：
+   改前：五个键 + 一个门控（含 `shell_dock_drop_result` 的三种取值说明、`CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET`
+         对照档、兜底段两行诊断日志说明）。
+   改后：四个键 —— `shell_dock_node_asset` / `shell_dock_node_console` / `cef_tab_visible` /
+         `cef_input_gate_selftest`；两处 requireReadings 的缺键判红机制与 `cef_input_gate_selftest=0,1,0`
+         断言照旧；补一句「拖回由 ImGui 原生停靠在下一帧完成并入，读数只记录结果」。
+3) 第 34 行测试清单（**不改**）：38 条、末两条 `TestCefWebPanel` / `TestDockDropRetarget` —— 这一行在上一轮
+   路线里已补成与 `--list` 一致；本轮只核对，不改。
+
+二、四个已删名字在 docs 的清理核对
+命令（逐条，命中数）：
+  git grep -n -F "ApplyDockDropRetarget" -- docs            → 0
+  git grep -n -F "ResolveDockDropTargetFromRects" -- docs   → 0
+  git grep -n -F "shell_dock_drop_result" -- docs           → 0
+  git grep -n -F "NO_DROP_RETARGET" -- docs                 → 0
+（另核 `DockDropRetarget.h`、`LastDropResult` 在 docs 也各 0 命中。）
+
+三、`--list` 对账（能失败的过期判据）
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --list > tmp\3.3-list.txt
+读数：list=38 条；docs/testing.md 第 34 行用 `` `Test…` `` 取出 38 个名字；
+      Compare-Object（按出现顺序）差异 0 ⇒ 清单与 --list 逐条一致（含顺序）。
+存档：3.3-list.txt。
+
+四、归档交接三条
+① editor-imgui-shell（change 未归档）的 `openspec/changes/editor-imgui-shell/specs/editor-imgui-shell/spec.md`
+   里「拖回 MUST 还原」：归档时按本 change 语义改成「拖回 MUST 由 ImGui 原生停靠机制还原」——
+   松手帧入队、下一帧 NewFrame 并入；引擎 MUST NOT 自建兜底/重建布局；目标切换帧松手不交付属上游边界。
+   并指向本 change 的 ADDED Requirement 与 design D1/D4。
+② 本 change 的 ADDED Requirement（`specs/editor-imgui-docking-sceneview/spec.md`：「资产浏览器跨视口拖回必须经
+   ImGui 原生停靠完成，引擎不得自建兜底」，含三个 Scenario：拖到目标窗中心原生并入 / 松手时目标未连续两帧
+   相同则不交付 / 不可见页签不吃输入）随归档同步进 `openspec/specs/editor-imgui-docking-sceneview/spec.md`
+   （当前 6 条 Requirement，归档后应变为 7 条）。
+③ 归档顺序：**cef-realtime-web-panel 先、本 change 后**。原因：两者都压着 editor-imgui-docking-sceneview 的
+   spec 增量；先归档 cef 再归档本 change 可避免同一能力的增量撞车（design D5 写死）。
+
+五、证据文件
+3.3-list.txt（--list 输出，38 条）
+docs/testing.md（工作区改动，见 git diff）

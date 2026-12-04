@@ -1,0 +1,16 @@
+Running: TestDockDropRetarget
+[38;2;128;128;128mTestDockDropRetarget 落点解析 ①：点 (250,200) 在 Console 矩形内 → 命中 Console/0xA
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ① 读数：hit=1 name=Console node=0xA（期望 hit=1 name=Console node=0xA）
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ②：点 (95,150) 在两窗间隙（Console 左边界 100 之外）→ 未命中
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ② 读数：hit=0 name=- node=0x0（期望 hit=0 name=- node=0x0）
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ③：点 (100,100) 在 Console 左上角边界线上（闭区间）→ 命中 Console/0xA
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ③ 读数：hit=1 name=Console node=0xA（期望 hit=1 name=Console node=0xA）
+[0m[38;2;128;128;128mTestDockDropRetarget 通过：落点解析三组字面期望全对（矩形内命中、间隙未命中、闭区间边界命中）
+[0m[38;2;128;128;128mTestDockDropRetarget 停靠动作：初始 nodeAsset=6 nodeConsole=5（Console 节点 5）、Console 中心 (598,642)
+[0m[38;2;128;128;128mTestDockDropRetarget 停靠动作：拖出后资产窗 viewportOwned=1、可视口数=2
+[0m[38;2;128;128;128mIMGUIContext：兜底动作前状态 —— 资产窗 DockId=0 DockNode=0 视口=platform ViewportOwned=1 BeginCount=0 平台视口数=2
+[0m[38;2;128;128;128mIMGUIContext：兜底动作后状态 —— 资产窗 DockId=4 DockNode=0 视口=platform ViewportOwned=1
+[0m[38;2;128;128;128mIMGUIContext：落点停靠：并入 Console 所在节点（节点 4）
+[0m[38;2;128;128;128mTestDockDropRetarget 停靠动作：并后 hasAssetNode=1 nodeAsset=4 nodeConsole=4 可视口数=1 assetRect=(356,450 749x384) consoleRect(拖出前)=(356,450 485x384) consoleRect(并后)=(356,450 749x384)
+[0m[38;2;128;128;128mTestDockDropRetarget 通过：停靠动作把资产浏览器并入 Console 节点（节点 4）、平台视口回到 1
+[0m

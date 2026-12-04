@@ -1,0 +1,60 @@
+dock-drop-retarget 1.2 证据：兜底动作改造 + 访问器 + 读数键 + 门控（含缺键判红）
+执行者：apply 子 agent。所有命令在仓库根 E:\Projects\CascadedEngine 执行。
+
+一、实现
+- 兜底动作（IMGUIContext/IMGUIContext.cpp，「浮出的资产浏览器在主窗上松手」段）：触发三段判断不变
+  （被拖的是资产浏览器 m_FloatingDragWasAsset + 松手在主窗内 insideMain + 松手时仍浮 assetWindow->Viewport != mainViewport）；
+  只改动作：
+    命中 → ImGui::DockBuilderDockWindow(target.name, target.nodeId)
+    未命中 → m_DockLayoutBuilt = false（现状：同帧 SubmitDockingFrame 重建默认布局）
+  候选 = Hierarchy / SceneView / Console / 资产浏览器 四个壳窗里**有 dock 节点**的；重叠时 FindHoveredWindowEx 命中的排最前。
+- 日志逐字（design D5）：
+    命中：「IMGUIContext：落点停靠：并入 <窗口名> 所在节点（节点 N）」
+    未命中：「IMGUIContext：落点未命中，重建默认 docking 布局（浮出的资产浏览器在主窗上松手，原生跨视口停靠未触发）」
+- 访问器（IMGUIContext.h/.cpp）：
+    bool GetWindowDockNodeId(char const* title, uint32_t* outNodeId) const —— 读 window->DockNode->ID（当前状态）
+    std::string const& LastDropResult() const —— `-` / `tab-into:<窗口名>` / `reset-default`
+- 读数键（生产者 = tester 的 WriteHostReadings，Main.cpp）：
+    shell_dock_drop_result / shell_dock_node_asset / shell_dock_node_console
+  节点 ID 在读数时**事后**从 ImGui 状态读回（GetWindowDockNodeId），不取兜底分支自报（防恒真）。
+- Main.cpp 两处 requireReadings 名单都加了三键；并加默认态断言：
+    headless 不构造拖放 ⇒ shell_dock_drop_result 必须逐字为 `-`，否则 E_EDITORSHELL_DROP_RESULT_DEFAULT。
+- 门控：CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET（ReadEnvFlag，沿既有 CASCADED_IMGUI_DOCKING_* 前缀）：
+  置 1 时命中判定照算但**不使用**其结果，强制走「未命中」回默认 —— 3.1④ 的对照档。
+
+二、绿态
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10
+退出码：0
+result.json（1.2-green.json）：{"name":"TestEditorImGuiShell","status":"pass","duration_ms":13238,"exit_code":0}
+读数文件 test_output/TestEditorImGuiShell_editor.txt（已拷为 1.2-readings.txt）：
+  shell_dock_drop_result=-（默认态；headless 不构造拖放，兜底从未触发）
+  shell_dock_node_asset=6
+  shell_dock_node_console=5
+  cef_tab_visible=1
+  cef_input_gate_selftest=0,1,0
+  shell_platform_viewports=1
+说明：默认布局下两节点 ID 不相等是既有事实（资产浏览器在底部右侧独立节点），本条只证键链路与默认态；
+「命中并入后两 ID 相等」的行为判据在 3.1 交互验收（主循环执行，本执行者不做、不勾）。
+补充：3.1 步骤① 实测暴露了命中分支的停靠目标写错（把目标窗口名当被停靠窗），已在 1.2 的实现里修正，
+并补了 headless 的停靠动作回归（TestDockDropRetarget 第二段，生产与用例同一份 ApplyDockDropRetarget）——
+详见 1.2-停靠动作修复.txt（含红态 E_DOCKDROP_PROBE_DOCKED 与绿态两窗同节点、平台视口 2→1 的读数）。
+
+三、红态（缺键判红）
+临时改动（验后已改回）：WriteHostReadings 里删掉 `out << "shell_dock_node_asset=..."` 那一行。
+重建后同一命令：退出码 1
+result.json（1.2-red.json）：
+  {"name":"TestEditorImGuiShell","status":"fail","duration_ms":1211,"exit_code":1,
+   "error":"E_EDITORSHELL_READING_MISSING: 新壳读数缺键：shell_dock_node_asset
+   （读数文件 test_output/TestEditorImGuiShell_editor.txt；design D7 缺一键判红）"}
+结论：缺键判红机制有效；验后该行已恢复，最终构建见 3.3。
+
+四、门控（行为对照由主循环在 3.1④ 执行）
+CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET=1 时兜底段取 target = 空（未命中）⇒ 即使落点在 Console 中心也走
+reset-default 分支：shell_dock_drop_result=reset-default、两个节点 ID 不相等（3.1④ 的期望）。
+
+五、证据文件
+1.2-green.txt / 1.2-green.json / 1.2-readings.txt
+1.2-red.txt / 1.2-red.json
+1.2-shell-log.txt（壳用例的 test_output/TestEditorImGuiShell.log 拷贝）
+1.2-停靠动作修复.txt / 1.2-停靠动作-红.json / 1.2-停靠动作-绿.json / 1.2-停靠动作-绿.txt /
+1.2-停靠动作-绿-log.txt（3.1 步骤① 缺陷的定位、修复与回归用例红/绿）

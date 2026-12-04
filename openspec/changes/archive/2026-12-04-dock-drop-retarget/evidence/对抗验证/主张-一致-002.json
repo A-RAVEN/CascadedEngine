@@ -1,0 +1,8 @@
+{
+  "id": "一致-002",
+  "claim": "spec 把兜底对象写成「浮在平台视口的壳窗口」（泛指任意壳窗），Scenario 2 的 WHEN 又只写「松手点不在任何已停靠壳窗口矩形内」，既没限定「被拖窗是资产浏览器」，也没写「松手在主窗内、松手时被拖窗仍浮在平台视口」；design D3 则说触发条件不变、仅「被拖窗是浮在平台视口的资产浏览器」且三段判断保留。代码事实站在 design 一边：IMGUIContext.cpp 的 m_FloatingDragWasAsset 只在被拖动的 MovingWindow 就是 kAssetBrowserWindow 时为真，动作条件还要求 insideMain 且 assetWindow->Viewport != mainViewport。spec 的泛化会要求本 change 未实现的其它壳窗（Hierarchy/Console/SceneView 等任一壳窗浮出后拖回）也走兜底；Scenario 2 的绝对化 WHEN 还会把「松手在应用外」误判成必须回默认，而代码此时不动作。判定：design D3 对，spec 错。",
+  "severity": "blocking",
+  "evidence": "specs/editor-imgui-docking-sceneview/spec.md:7 逐字「浮在平台视口的壳窗口被拖回主窗松手、且 ImGui 原生跨视口停靠未触发时，兜底逻辑 MUST 按松手落点决定停靠结果」；同文件 L16（Scenario 2 的 WHEN）逐字「松手点不在任何已停靠壳窗口矩形内」，L11（Scenario 1 的 WHEN）是「真实鼠标把资产浏览器标签从平台视口拖到 Console 窗口中心松手（原生跨视口停靠未触发）」。design.md:21 逐字「触发条件不变：仅「被拖窗是浮在平台视口的资产浏览器、松手在主窗内、松手时仍在平台视口」（现状三段判断保留）」。代码：IMGUIContext.cpp:581-586 在 context->MovingWindow != nullptr && context->MovingWindow->Viewport != mainViewport 时执行 m_FloatingDragWasAsset = ImGui::FindWindowByName(kAssetBrowserWindow) == context->MovingWindow；kAssetBrowserWindow 在 L74 的定义逐字为 \"资产浏览器\"；L597-598 的 if 条件为 draggedAsset && insideMain && assetWindow != nullptr && assetWindow->Viewport != mainViewport；L601 的日志逐字「浮出的资产浏览器在主窗上松手」。因此兜底路径只覆盖资产浏览器，spec 的「壳窗口」把 Hierarchy/Console/SceneView 等其它壳窗也纳入；且 Scenario 2 没有「在主窗内、仍浮」两个前置，按字面会把松手到应用外也判成必须回默认（代码此时只清状态、不动作）。",
+  "suggestion": "把 spec.md:7 的「壳窗口」改成「资产浏览器窗」（与 kAssetBrowserWindow 对齐），并在 Requirement 开头补「松手在主窗内、且松手时被拖窗仍浮在平台视口」；把 Scenario 2 的 WHEN 改成「被拖资产浏览器在主窗内、不落在任何已停靠壳窗口矩形内松手」。若确实要泛化到其它壳窗，必须另立任务改 IMGUIContext.cpp 的触发条件并补对应验收，不能只在 spec 里写宽；否则 spec 会要求实现未做的行为。",
+  "artifact": "specs/editor-imgui-docking-sceneview/spec.md:7/11/16；design.md:21；IMGUIContext/IMGUIContext.cpp:74/581-586/589-603"
+}

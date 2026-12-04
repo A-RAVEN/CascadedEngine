@@ -567,44 +567,6 @@ namespace imgui_display
 		int const callIndex = m_DockingFrameCalls;
 		TraceFramePhase("newframe", callIndex);
 
-		// 4.1 拖回兜底：真实输入把浮出的窗口拖回主窗停靠区松手时，当前帧循环下 ImGui 的跨视口停靠
-		// 没有触发（窗口跟手移动、无停靠预览、松手不重停靠，platform_viewports 保持 2）。这里记下
-		// 「正在被 ImGui 拖动的窗口是不是浮在平台视口里的资产浏览器」；松手时若它仍浮着且鼠标落在
-		// 主窗内，就重建默认 docking 布局把它（和其它窗）重新停靠。只在「松手时窗口仍是浮的」时动作
-		// ——原生停靠成功时窗口已回主视口，不会重复重建。
-		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
-		{
-			ImGuiContext* context = ImGui::GetCurrentContext();
-			ImGuiViewport* mainViewport = ImGui::GetMainViewport();
-			if (context != nullptr && mainViewport != nullptr)
-			{
-				if (context->MovingWindow != nullptr && context->MovingWindow->Viewport != mainViewport)
-				{
-					m_FloatingWindowDragActive = true;
-					m_FloatingDragWasAsset =
-						ImGui::FindWindowByName(kAssetBrowserWindow) == context->MovingWindow;
-				}
-				if (m_FloatingWindowDragActive && ImGui::IsMouseReleased(0))
-				{
-					bool const draggedAsset = m_FloatingDragWasAsset;
-					m_FloatingWindowDragActive = false;
-					m_FloatingDragWasAsset = false;
-					bool const insideMain = io.MousePos.x >= mainViewport->Pos.x &&
-						io.MousePos.y >= mainViewport->Pos.y &&
-						io.MousePos.x < mainViewport->Pos.x + mainViewport->Size.x &&
-						io.MousePos.y < mainViewport->Pos.y + mainViewport->Size.y;
-					ImGuiWindow* assetWindow = ImGui::FindWindowByName(kAssetBrowserWindow);
-					if (draggedAsset && insideMain && assetWindow != nullptr &&
-						assetWindow->Viewport != mainViewport)
-					{
-						m_DockLayoutBuilt = false;
-						CA_LOG("IMGUIContext：浮出的资产浏览器在主窗上松手（原生跨视口停靠未触发），"
-						       "重建默认 docking 布局把它重新停靠");
-					}
-				}
-			}
-		}
-
 		std::string const misplaced = ReadEnvText(kDockingPhaseMisplaceVariable);
 		bool const callbackBeforeDockspace = misplaced == "before-dockspace";
 		auto invokeCallback = [this, callIndex]() {
@@ -709,6 +671,22 @@ namespace imgui_display
 		return window != nullptr && window->DockIsActive;
 	}
 
+	bool IMGUIContext::GetWindowDockNodeId(char const* title, uint32_t* outNodeId) const
+	{
+		if (title == nullptr || outNodeId == nullptr)
+		{
+			return false;
+		}
+		ImGuiWindow* window = ImGui::FindWindowByName(title);
+		// `DockNode` 是**当前**节点（页签隐藏时也在，隐不隐藏不影响节点归属），不是本帧兜底分支的自报值。
+		if (window == nullptr || window->DockNode == nullptr)
+		{
+			return false;
+		}
+		*outNodeId = window->DockNode->ID;
+		return true;
+	}
+
 	bool IMGUIContext::GetLastSceneViewContentRect(cacore::Rect<float>* outRect) const
 	{
 		if (outRect == nullptr || !m_HasLastSceneViewContentRect)
@@ -803,8 +781,11 @@ namespace imgui_display
 		}
 		// editor-imgui-shell 交互验收：SceneView 的内容就是一张 1:1 的纹理，**不需要 ImGui 自己的滚动条**；
 		// 不关它会和网页纹理里烤进去的滚动条并存（用户实测「滚动条还有两个」）。
-		ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar);
-		SceneViewRect const rect = DrawExternalTextureInCurrentWindow(texture, id);
+		// dock-drop-retarget 1.3 / design D4：`Begin` 的返回值就是页签可见性 —— 页签未选中（被并入其它
+		// 节点的页签条里但没选中）时为 false，随 `SceneViewRect.visible` 过界给 C#，用于读数与输入隔离。
+		bool const windowVisible = ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar);
+		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id);
+		rect.visible = windowVisible;
 		ImGui::End();
 		return rect;
 	}

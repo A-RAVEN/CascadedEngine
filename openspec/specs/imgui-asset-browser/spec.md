@@ -51,22 +51,21 @@ MUST 有 `WebViewPanelHost`：传输层（离屏子窗/CapturePreview 桥/CDP �
 
 ### Requirement: 资产浏览器 ImGui 窗必须显示真实资产树且可点走完整转发链
 
-MUST 有「资产浏览器」窗（`SceneView("资产浏览器", id, tex)` 单调用）经 C++ DockBuilder 名单登记进**底部独立节点**（不与 Console 同页签）。显示（真实 CAResources 只读）：顶层目录 MUST 含 Shaders/Game/Images，条目数==30（SOURCE_DISPLAY=on 口径：29 文件+1 source-omitted）。可点面=折叠/刷新/滚动（页面无文件选中交互，本批不做）；点击 MUST 走「oracle 元素矩形→ImGui 内容区坐标→io 鼠标注入→探针 CDP 转发」完整链，MUST NOT 直发 CDP 绕过。oracle MUST 为 ExecuteScript 读页面真实值（条目数/顶层目录名/details.open/可见行数）。
+资产浏览器 ImGui 窗 MUST 显示真实 CAResources 资产树（30 条、顶层 Game/Images/Models/Shaders）。**转发链分两层（本 change 修订）**：
+- **输入**（点击/滚轮/移动）：MUST 经 CEF 原生 `SendMouseClickEvent`/`SendMouseWheelEvent` 注入（坐标用主视口相对坐标系，含浮窗态换算）；MUST NOT 再走 WebView2 CDP `Input.dispatchMouseEvent` 合成输入。
+- **oracle**（`details.open`/条目数/rects 等 DOM 读取）：MUST 经 CDP 读取（CEF 开 `--remote-debugging-port`，复用 AssetBrowserProbe 的读取链）；MUST NOT 要求 CEF 门面提供脚本求值。
 
-#### Scenario: 真实资产树可见
+纹理源 MUST 为 CEF 实时帧（`CefPanelHost`），MUST NOT 再经 WebView2 CapturePreview 快照。
 
-- **WHEN** headless 起仅后端服务（真实根）+资产浏览器窗
-- **THEN** oracle 读顶层目录 MUST 含 Shaders/Game/Images、条目数==30；**红③：显式白底页则区域像素=(255,255,255) 且读不到这些目录名（双条件）**
+#### Scenario: 点 Shaders 折叠走完整链
 
-#### Scenario: 点击折叠走转发链
+- **WHEN** 真实鼠标（SendInput 链）点击资产树 Shaders 节点
+- **THEN** CEF 原生输入注入 → 页面折叠 → CDP oracle 读回 `details.open` 1→0；**红态：退回 WebView2 快照纹理或 CDP 合成输入判红**
 
-- **WHEN** 按 oracle 矩形把 io 鼠标移到 Shaders 行并点击（探针转发）
-- **THEN** 该目录 `details.open` MUST true→false 且可见行数减少；**红②：不转发则 open 不变**
+#### Scenario: 实时帧可判
 
-#### Scenario: 刷新与 WS 端到端（临时根）
-
-- **WHEN** 临时 fixture 根（镜像结构）写入 `Shaders/__probe__.slang` 后点刷新
-- **THEN** 列表 MUST 出现该条目（重列+广播端到端）；删除后点刷新 MUST 消失；仓库 CAResources MUST 零写入（git status 可核）
+- **WHEN** 面板连续显示 ≥120 帧（D1a 动态测试页）
+- **THEN** 帧计数器条纹连续前进（静态缓存帧无法伪造）；任何一帧纹理不更新 MUST 显式报错，MUST NOT 静默显示旧帧
 
 ### Requirement: 移植必须交互可见且截图验收
 

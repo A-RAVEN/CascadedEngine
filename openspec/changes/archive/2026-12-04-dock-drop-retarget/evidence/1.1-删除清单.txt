@@ -1,0 +1,64 @@
+dock-drop-retarget 1.1 证据：兜底层整层删除（design D2 + r2 补漏三站点）——代码域四条 grep 归零、构建 exit 0
+执行者：apply 子 agent。工作目录：E:\Projects\CascadedEngine。日期：2026-12-03。
+
+一、删除清单（逐站点；「删前 → 删后」）
+1) IMGUIContext/IMGUIContext.cpp
+   - `#include <IMGUIContext/DockDropRetarget.h>`（连注释）→ 已删。
+   - 门控常量 kDockingNoDropRetargetVariable（值 `CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET`）→ 已删。
+   - `UpdateDockingFrame` 里的 4.1 拖回兜底段（`m_FloatingWindowDragActive` / `m_FloatingDragWasAsset` 跟踪 + 松手判定 + `ApplyDockDropRetarget(io.MousePos)` 调用）→ 整段已删。
+   - `IMGUIContext::ApplyDockDropRetarget`（含「兜底动作前状态」「兜底动作后状态」两行诊断日志、「落点停靠：并入…」「落点未命中，重建默认 docking 布局…」两句结果日志、门控分支）→ 整个函数已删。
+2) IMGUIContext/header/IMGUIContext/IMGUIContext.h
+   - 访问器 `std::string const& LastDropResult()`（实名，r2 存在-002 补漏）与成员 `m_LastDropResult` → 已删。
+   - 声明 `void ApplyDockDropRetarget(ImVec2 const& mousePos);` → 已删。
+   - 成员 `m_FloatingWindowDragActive` / `m_FloatingDragWasAsset`（连同 4.1 兜底注释）→ 已删。
+   - 仅为上述访问器加的 `#include <string>` → 已删（删后头文件不再用 std::string）。
+3) IMGUIContext/header/IMGUIContext/DockDropRetarget.h
+   - 整个文件删除（`ResolveDockDropTargetFromRects` 落点解析纯函数与其类型都在里面）；删后 `Test-Path` = False。
+4) Test/GPUBackendTester/Main.cpp
+   - `#include <IMGUIContext/DockDropRetarget.h>`（连注释）→ 已删。
+   - 读数键 `shell_dock_drop_result` 的写出（经 LastDropResult()）→ 已删；两窗节点 ID 键的写出保留。
+   - 两处 `requireReadings(...)` 名单里的 `shell_dock_drop_result` → 已删（节点键保留）。
+   - 默认态断言段 `E_EDITORSHELL_DROP_RESULT_DEFAULT`（r2 存在-002 补漏：默认态断言 `shell_dock_drop_result` 为 "-"）→ 整段已删。
+   - TestEditorImGuiShell 环境清理名单里的 `CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET`（r2 验收-001 补漏的读取/清理点）→ 已删。
+   - 旧 `TestDockDropRetarget`（落点解析段 + 停靠动作段）→ 已删，按 design D4 改写成「入队 → 当帧未并入 → 下一帧并入」时序回归（见 2.1 证据）。
+
+二、代码域四条 grep（任务判据，命令与命中数逐字）
+
+git grep -n -F "ApplyDockDropRetarget" -- IMGUIContext Test Scripting
+  （无输出）
+  命中数=0；git grep 退出码=1
+
+git grep -n -F "NO_DROP_RETARGET" -- IMGUIContext Test Scripting
+  （无输出）
+  命中数=0；git grep 退出码=1
+
+git grep -n -F "shell_dock_drop_result" -- IMGUIContext Test Scripting
+  （无输出）
+  命中数=0；git grep 退出码=1
+
+git grep -n -F "ResolveDockDropTargetFromRects" -- IMGUIContext Test Scripting
+  （无输出）
+  命中数=0；git grep 退出码=1
+
+（git grep 退出码 1 = 无匹配；四个名字在 IMGUIContext / Test / Scripting 三个代码目录里均 0 命中。
+ docs 目录里的旧说明由 3.3 清理，不在本条判据内。）
+
+三、构建（删除后的第一次构建）
+命令：python build.py --config Debug --configure
+日志：tmp\build-14-deldrop.log（已拷 evidence/1.1-构建日志.txt）
+退出码：0
+日志尾部逐字：
+  [耗时] configure 22.4s / codegen 4.0s / 编译 34.5s / 托管侧 7.7s / 前端 8.7s / 合计 300.4s
+  ============================================================
+  BUILD SUCCESSFUL
+  ============================================================
+
+四、文件级核对
+- IMGUIContext/header/IMGUIContext/DockDropRetarget.h：Test-Path = False（已删除）。
+- 保留项（不属于兜底层，未删）：GetWindowDockNodeId、shell_dock_node_asset / shell_dock_node_console、
+  cef_tab_visible、ShouldForwardPanelInput —— 消费者核对见 evidence/1.2-保留项.txt。
+
+五、口径说明
+- 本条件下的「构建 exit 0」由删除后第一次构建（build-14）证明；此后 build-15 因新用例一处笔误编译失败
+  （Test/GPUBackendTester/Main.cpp 的 nodeConsoleId 拼错，非产品源码问题，_build_run.bat 已即时删除），
+  build-16 修正后重新构建通过（见 2.1 / 3.4 证据）。产品源码（IMGUIContext）自 build-14 起未再改动。

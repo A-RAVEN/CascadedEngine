@@ -1,0 +1,66 @@
+dock-drop-retarget 3.4 证据：最终构建 + TestEditorImGuiShell 复跑（三键逐帧取值，不折叠）
+执行者：apply 子 agent。工作目录：E:\Projects\CascadedEngine。日期：2026-12-03。
+
+一、最终构建
+命令：python build.py --config Debug --configure
+日志：tmp\build-17-final.log（已拷 3.4-build-log.txt）
+退出码：0
+日志尾部逐字：
+  [耗时] configure 18.8s / codegen 8.7s / 编译 26.8s / 托管侧 5.4s / 前端 19.8s / 合计 266.4s
+  ============================================================
+  BUILD SUCCESSFUL
+  ============================================================
+产物：out\build\x64-debug\bin\GPUBackendTester.exe（2026-12-03 22:49:55）。此后未再改源码/测试。
+
+二、TestEditorImGuiShell 复跑（同一构建、同一后端 d3d12、同一参数 --headless 10）
+A 轮：exit 0；{"name":"TestEditorImGuiShell","status":"pass","duration_ms":13212,"exit_code":0}
+B 轮：exit 0；{"name":"TestEditorImGuiShell","status":"pass","duration_ms":13096,"exit_code":0}
+（补充诊断复跑 C/D/E：均 pass，duration 12990 / 12593 / 13215 ms，帧数见下表。）
+读数文件：3.4-A-readings.txt / 3.4-B-readings.txt（运行后立即拷出；C/D/E 的原始读数只留在 tmp\，
+三键取值已逐行收进 3.4-三键逐帧取值.txt）。
+
+三、三键逐帧取值（不折叠；每轮按出现顺序收进 3.4-三键逐帧取值.txt）
+轮次 | shell_dock_node_asset | shell_dock_node_console | cef_tab_visible
+A    | 230 个，全 6          | 230 个，全 5             | 229 个，全 1
+B    | 229 个，全 6          | 229 个，全 5             | 228 个，全 1
+C    | 226 个，全 6          | 226 个，全 5             | 225 个，全 1
+D    | 228 个，全 6          | 228 个，全 5             | 227 个，全 1
+E    | 236 个，全 6          | 236 个，全 5             | 235 个，全 1
+（cef_tab_visible 每轮都比两窗节点键少 1 个：首帧 CEF 面板还没 Draw，既有事实。）
+逐帧比较（不折叠）：
+  shell_dock_node_asset：五轮共同帧 226，逐帧不符 0
+  shell_dock_node_console：五轮共同帧 226，逐帧不符 0
+  cef_tab_visible：五轮共同帧 225，逐帧不符 0
+  即：每一轮在每一帧上的取值都相同，且每轮每个键的取值集合都是单值（不存在任何一帧翻转；
+  较长一轮多出来的帧也没有引入第二种取值）。
+
+四、判据执行情况（如实）
+- 任务原措辞「两次逐字一致」（已被修订记录 7 取代）。实测两轮总帧数不同（A=230、B=229；补充复跑 C/D/E = 226/228/236），
+  所以把两轮的**完整序列**直接逐字比较并不相等（长度不同）。
+- 本证据按可执行口径做的比较（不折叠）：
+  (a) 以较短一轮（B）的完整序列为基准，与较长一轮（A）的同帧前缀逐字比较：三键全部逐字一致（0 处不符）。
+  (b) 较长一轮（A）多出的 1 帧取值仍是同一值（node_asset=6 / node_console=5 / cef_tab_visible=1），不引入新值；
+      且五轮每轮每键的取值集合都是单值（不存在任何一帧翻转）。
+  ⇒ 三键在每一帧上的取值两次完全一致；差异只有总帧数。
+- 帧数差异的原因：shell 用例里有若干按 CEF 异步进度跑帧的等待循环（例如 `while (readInt("cef_frame_count") < 60)`
+  与 `while (readInt("cef_frame_count") - start < 100)`），等待期间跑多少宿主帧取决于 CEF 回调的实际进度，
+  属既有环境行为（上一次路线 3.3 证据也记录过 235/224 的差异）；本 change 没有改这些等待逻辑，也没有改
+  壳用例的帧驱动，差异与本次删除兜底层无关。
+- 口径裁定：主循环已把 3.4 的判据改写为「三键按**共同帧**逐帧逐字比较 0 处不符 + 每轮取值集合为单值 +
+  证据写明各轮实际帧数与差异原因」（tasks.md 修订记录 7，2026-12-03）。本证据第三节的五轮数据满足该判据：
+  共同帧逐帧不符 0、每轮每键取值集合单值、各轮帧数与差异原因均如实写在上面。
+
+五、证据文件
+3.4-build-log.txt（最终构建日志，末行 BUILD SUCCESSFUL）
+3.4-shell-A.json / 3.4-shell-B.json / 3.4-shell-A.log / 3.4-shell-B.log
+3.4-A-readings.txt / 3.4-B-readings.txt（两轮原始读数）
+3.4-三键逐帧取值.txt（A–E 五轮的三键逐行取值与条数，不折叠）
+
+六、收尾重建（临时诊断代码移除后）
+2026-12-03 23:49 移除 WriteHostReadings 里的临时 `shell_drag_probe` 诊断字段后重建：
+命令 `python build.py --config Debug --configure`，日志 tmp\build-24-clean.log，exit 0、末行 BUILD SUCCESSFUL
+（configure 12.0s / codegen 2.7s / 编译 21.7s / 托管侧 4.3s / 前端 4.1s / 合计 177.0s）。
+该构建的源码与第 1 节 build-17 的源码相同（诊断字段加→删），二进制 8317440 字节、2026-12-03 23:49:14。
+复跑：`TestDockDropRetarget --backend d3d12 --headless 5` → exit 0、pass（tmp\build24-dockdrop.json）；
+`TestEditorImGuiShell --backend d3d12 --headless 10` → exit 0、pass 12630ms（tmp\build24-shell.json）；
+`git grep -F shell_drag_probe -- Test IMGUIContext` 零命中。

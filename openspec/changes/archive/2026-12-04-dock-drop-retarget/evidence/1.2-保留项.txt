@@ -1,0 +1,47 @@
+dock-drop-retarget 1.2 证据：保留项核对（各有消费者）+ TestEditorImGuiShell d3d12 headless 四键读数
+执行者：apply 子 agent。工作目录：E:\Projects\CascadedEngine。日期：2026-12-03。
+构建：tmp\build-16-fix2.log（exit 0、BUILD SUCCESSFUL）。
+
+一、保留项与消费者（`git grep -n -F` 逐条核，代码域 IMGUIContext / Test / Scripting）
+
+1) `GetWindowDockNodeId`
+   - 定义：IMGUIContext/IMGUIContext.cpp 的 `bool IMGUIContext::GetWindowDockNodeId(char const* title, uint32_t* outNodeId) const`
+   - 声明：IMGUIContext/header/IMGUIContext/IMGUIContext.h 的 `bool GetWindowDockNodeId(char const* title, uint32_t* outNodeId) const;`
+   - 消费者①：Test/GPUBackendTester/Main.cpp 的 `WriteHostReadings`：
+     `bool const assetNodeOk = ctx->pIMGUIContext->GetWindowDockNodeId("资产浏览器", &assetNodeId);`
+     `bool const consoleNodeOk = ctx->pIMGUIContext->GetWindowDockNodeId("Console", &consoleNodeId);`
+   - 消费者②：TestDockDropRetarget 的入队前 / 当帧 / 下一帧读数（见 2.1 证据）。
+
+2) `shell_dock_node_asset` / `shell_dock_node_console`
+   - 写出：Main.cpp 的 `out << "shell_dock_node_asset=" << …` 与 `out << "shell_dock_node_console=" << …`
+   - 判红名单：Main.cpp 两处 `requireReadings(...)`：
+     第一处 `"shell_winrect_console", "shell_dock_node_asset", "shell_dock_node_console"`；
+     第二处 `"shell_dock_node_asset", "shell_dock_node_console", "cef_tab_visible"`。
+     缺一键 ⇒ `E_EDITORSHELL_READING_MISSING`。
+
+3) `cef_tab_visible`
+   - 语义来源：IMGUIContext/header/IMGUIContext/IImGui.h 的 `SceneViewRect.visible` 注释
+     「C# 侧据它写 `cef_tab_visible` 读数并隔离输入（不可见时不转发鼠标），不另开 C++ 读数通道」。
+   - 写出：Scripting/Managed/Editor/CefPanelHost.cs 的 `Append(block, "cef_tab_visible", s_tabVisible);`
+   - 判红名单：第二处 requireReadings 含 `"cef_tab_visible"`。
+
+4) `ShouldForwardPanelInput`
+   - 纯函数：CefPanelHost.cs 的 `internal static bool ShouldForwardPanelInput(bool tabVisible, bool hitsPanelRect)`。
+   - 调用：CefPanelHost.cs 的 `if (!ShouldForwardPanelInput(s_tabVisible != 0, hovered))`（PumpInput 转发判定）。
+   - 自检：CefPanelHost.cs Start 里三组字面期望写 `cef_input_gate_selftest`；
+     Main.cpp 逐字断言 `0,1,0`，否则 `E_EDITORSHELL_INPUT_GATE`。
+
+二、TestEditorImGuiShell d3d12 headless 读数
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\1.2-shell.json
+退出码 0；report：{"name":"TestEditorImGuiShell","status":"pass","duration_ms":13526,"exit_code":0}
+读数（test_output/TestEditorImGuiShell_editor.txt；出现次数 / 取值集合）：
+  shell_dock_node_asset     227 次 / {6}
+  shell_dock_node_console   227 次 / {5}
+  cef_tab_visible           226 次 / {1}
+  cef_input_gate_selftest     1 次 / {0,1,0}
+说明：cef_tab_visible 比两窗节点键少 1 次，是首帧 CEF 面板还没 Draw（CefPanelHost 尚未写该键），
+属既有事实；其取值集合只有 1（并入前默认态页签可见），符合默认态预期。
+
+三、证据文件
+1.2-shell.json / 1.2-shell-读数.txt / 1.2-shell-log.txt

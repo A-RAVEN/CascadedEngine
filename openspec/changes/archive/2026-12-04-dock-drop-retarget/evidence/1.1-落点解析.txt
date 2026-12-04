@@ -1,0 +1,49 @@
+dock-drop-retarget 1.1 证据：兜底落点解析纯函数 + 单测（含红态）
+执行者：apply 子 agent。所有命令在仓库根 E:\Projects\CascadedEngine 执行；退出码来自进程本身。
+
+一、实现位置
+- 纯函数：IMGUIContext/header/IMGUIContext/DockDropRetarget.h 的
+  ResolveDockDropTargetFromRects(mouseX, mouseY, candidates, count)。
+  判定口径（design D2）：矩形**闭区间**（边界线算命中）；按候选顺序取**首个**命中；候选名为空或节点 ID 为 0 的跳过。
+  ImGui 取数侧（非纯函数部分）在 IMGUIContext.cpp 兜底段：用 ImGui::FindHoveredWindowEx(io.MousePos, true, &hovered, nullptr)
+  把悬停命中的那个壳窗排到候选最前，其余按壳窗名单（Hierarchy/SceneView/Console/资产浏览器）顺序。
+- 单测：Test/GPUBackendTester/Main.cpp 的 TestDockDropRetarget；注册在 --test 分发表与 --list 末行，
+  **不进全量顺序跑**（全量仍是 22 条，2.1 的基线比较口径不变）。
+- 合成用例字面期望（tasks.md 1.1 写死）：窗口 "Console" 矩形 (100,100)-(400,300) 节点 0xA；
+  窗口 "Hierarchy" 矩形 (0,0)-(90,300) 节点 0xB。
+
+二、绿态
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --test TestDockDropRetarget --backend d3d12 --headless 5 --report tmp\1.1-green.json
+退出码：0
+result.json（1.1-green.json）：{"name":"TestDockDropRetarget","status":"pass","duration_ms":133,"exit_code":0}
+日志（test_output/TestDockDropRetarget.log，已拷为 1.1-green-log.txt）三组读数：
+  ① 读数：hit=1 name=Console node=0xA（期望 hit=1 name=Console node=0xA）
+  ② 读数：hit=0 name=- node=0x0（期望 hit=0 name=- node=0x0）
+  ③ 读数：hit=1 name=Console node=0xA（期望 hit=1 name=Console node=0xA）
+  通过：落点解析三组字面期望全对（矩形内命中、间隙未命中、闭区间边界命中）
+  （同一用例第二段是"停靠动作回归"—— 3.1 步骤① 缺陷的回归，见 1.2-停靠动作修复.txt；
+   本文件只覆盖 1.1 的落点解析判据。）
+原始 stdout/stderr：1.1-green.txt。
+
+三、红态（把命中判定改成恒未命中）
+临时改动（验后已改回）：DockDropRetarget.h 里 `if (insideX && insideY)` 改成 `if (insideX && insideY && false)`。
+重建：python build.py --config Debug --configure（tmp\build-5-red.log 末行含 BUILD SUCCESSFUL）
+同一命令：退出码 1
+result.json（1.1-red.json）：
+  {"name":"TestDockDropRetarget","status":"fail","duration_ms":4,"exit_code":1,
+   "error":"E_DOCKDROP_RESOLVE: 落点解析与字面期望不符：①（点 (250,200) 在 Console 矩形内 → 命中 Console/0xA）；
+   ③（点 (100,100) 在 Console 左上角边界线上（闭区间）→ 命中 Console/0xA）"}
+日志（1.1-red-log.txt）：
+  ① 读数：hit=0 name=- node=0x0（期望 hit=1 name=Console node=0xA） ← 不符
+  ② 读数：hit=0 name=- node=0x0（期望 hit=0 name=- node=0x0）            ← 仍绿
+  ③ 读数：hit=0 name=- node=0x0（期望 hit=1 name=Console node=0xA） ← 不符
+  [TestDockDropRetarget 失败] E_DOCKDROP_RESOLVE: 落点解析与字面期望不符：①…；③…
+结论：用例能失败；①③ 同时判红、② 保持正确（三组全评后一次性判红，见测试注释）。
+
+四、改回与最终态
+红态改动已删除（源码恢复 `if (insideX && insideY)`）；最终构建与最终验证见 evidence/3.3-最终构建.txt。
+
+五、证据文件
+1.1-list.txt（--list；末行为 TestDockDropRetarget，共 38 条）
+1.1-green.txt / 1.1-green-log.txt / 1.1-green.json
+1.1-red.txt / 1.1-red-log.txt / 1.1-red.json

@@ -1,0 +1,755 @@
+Running: TestCefWebPanel
+[CEF] 事件回调句柄=3
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[CEF] ç‰ˆæœ¬=158.0.6ï¼ˆCEF_VERSION_MAJOR/MINOR/PATCHï¼‰
+[CEF] resources_dir_path=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef
+[CEF] locales_dir_path=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\locales
+[CEF] root_cache_path=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\cache
+[CEF] cef.log=E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\cef.log
+[CEF] windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=60
+[CEF] CoInitializeEx(STA)=0x00000000ï¼ˆRPC_E_CHANGED_MODE è¡¨ç¤ºå¥—é—´å·²è¢«åˆ«å¤„è®¾æˆ MTAï¼Œç»§ç»­å¹¶è®°å½•ï¼‰
+[CEF] å‘½ä»¤è¡Œè¿›ç¨‹ç±»åž‹= gpu-vendor-id=4318 gpu-device-id=10336 remote-debugging-port=18395
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[CEF] OnContextInitialized
+[CEF] CefInitialize æˆåŠŸï¼ˆcontext_initialized=1ï¼‰
+[CEF] CreateBrowser å·²æäº¤ï¼šurl=file:///E:/Projects/CascadedEngine/Test/CefOsrSpike/resources/test-page.html shared_texture=1 windowless_frame_rate=60
+[CEF] 面板已创建：尺寸 1800x700、url=file:///E:/Projects/CascadedEngine/Test/CefOsrSpike/resources/test-page.html、windowless_frame_rate=60
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[38;2;128;128;128mIMGUIContext：测试中文字体已并入字形图集（C:/Windows/Fonts/simhei.ttf；范围=常用简体 + 窗标题「资产浏览器」）
+[0m[38;2;128;128;128mTestEditorImGuiShell：窗口 720x480（HWND 0x5971CB6）、IMGUIContext 已初始化、门控帧已开（CASCADED_IMGUI_DOCKING_FRAME=1）
+[0m[38;2;128;128;128mTestCefWebPanel 3.3：测试窗 1800x700（面板内容区随 dock 布局实测，内容区尺寸由读数判据核）
+[0m[38;2;128;128;128m[托管侧] Tick #1：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧 渲染] 后端 + 五张目标类型表已绑定（后端实例 2400668593232）
+[0m[38;2;128;128;128m[托管侧] [脚本] OnEngineReady 调用 #1
+[0m[38;2;128;128;128m[托管侧] [脚本] 建窗：脚本建的窗口 320 x 240
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnEngineReady 已调用（内容根 CAResources/Game/ 的用户代码被引擎认出）
+[0m[38;2;128;128;128m[托管侧] [游戏] OnEngineReady 调用 #1（实例 1 个）
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnStart 已调用
+[0m[38;2;128;128;128m[托管侧] [游戏] OnStart 调用 #1（实例 1 个）
+[0m[38;2;128;128;128m[托管侧] [游戏] GameScripts：GameEntry.OnUpdate 第 1 次，dt=0.016 秒
+[0m[38;2;128;128;128m[托管侧] [游戏] OnUpdate 第 1 次（dt=0.016 秒）
+[0m[38;2;128;128;128m[托管侧] [编辑器] 程序集位置：E:\Projects\CascadedEngine\out\build\x64-debug\bin\Scripting.Managed.dll；AppContext.BaseDirectory=""
+[0m[38;2;128;128;128m[托管侧] [编辑器] tmp_root_managed=E:\Projects\CascadedEngine\tmp
+[0m[38;2;128;128;128m[托管侧] [编辑器] 源显示已注册：(shader-library, VulkanShaderLibrary.shLib) / (shader-library, D3D12ShaderLibrary.shLib) / (csharp-script, GameScripts.dll)
+[0m[38;2;128;128;128m[托管侧] [编辑器] 监听线程已启动：http://localhost:18492/（面板宽 320，dock 高 240，仅本机；门控 CASCADED_EDITOR=1）
+[0m[38;2;128;128;128m[托管侧] [托管侧] 窗口尺寸 = 1800 x 700
+[0m[38;2;128;128;128m[托管侧] [托管侧] IWindowSystem::GetWindowCount = 2
+[0m[38;2;128;128;128m[托管侧] [托管侧] 异常码读数：IWindowException 的 Code = 1001（码表里 1001 = 句柄不可用）
+[0m[38;2;128;128;128m[托管侧] [托管侧] 失败之后紧接着成功调用：1800 x 700（没有抛）
+[0m[38;2;128;128;128m[托管侧] [托管侧 GetMonitor] count=0
+[0m[38;2;128;128;128m[托管侧] [托管侧 无效显示器] id=-1 code=1006
+[0m[38;2;128;128;128m[托管侧] [托管侧 无效显示器] id=0 code=1006
+[0m[38;2;128;128;128m[托管侧] [托管侧 目标释放] disposed=ObjectDisposedException borrowedCount=2 ownerCount=2
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #1 回值 1（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #2：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [CEF 面板] 已创建：url=file:///E:/Projects/CascadedEngine/Test/CefOsrSpike/resources/test-page.html、初始视图 1800x700（随后跟随面板内容区）、CDP 端口 18395
+[0m[38;2;128;128;128m[托管侧] [ImGui 壳] 已启动：SceneView(id=0) + CEF 资产浏览器(id=1) + Hierarchy/Console 占位；IImGuiUI 句柄 281474976710657
+[0m[38;2;128;128;128m[托管侧] [编辑器] ImGui 壳模式（CASCADED_EDITOR_UI=imgui）：仅后端供数（不建 WebView2 壳窗）+ C# ImGuiEditorShell 已启动（SceneView/资产浏览器/Hierarchy/Console）
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=2 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托�[CEF] OnAfterCreated browser_id=1
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[CEF] ä¸»æ¡†æž¶ OnLoadEnd http_status=200
+[CEF] 首帧共享纹理：ID3D11Texture2D::GetDesc() width=1800 height=700 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[CEF] MISC_SHARED_NTHANDLE=已置位；QueryInterface(IDXGIKeyedMutex)=空
+[CEF] CEF 纹理所在适配器：vendor=0x10DE device=0x2860 LUID=0000000000018383
+[CEF] 后端适配器 vendor=0x10DE device=0x2860；CEF 纹理适配器 vendor=0x10DE device=0x2860；两侧 相等
+��侧 Tick #2 回值 2（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestEditorImGuiShell：C++ 帧宿主已把 IImGuiUI（句柄 281474976710657）注入 SetFrameCallback —— OnFrame 从本帧起每帧被调
+[0m[38;2;128;128;128mIMGUIContext：默认 docking 布局已建（左侧 Hierarchy/Inspector、上方左 SceneView / 右 SceneView2、下方 Console 与右侧独立节点的资产浏览器；中央节点 7、右侧节点 8、底部资产浏览器节点 6）
+[0m[38;2;128;128;128mTestCefWebPanel 1.1：宿主导出 NvOptimusEnablement=1、AmdPowerXpressRequestHighPerformance=1
+[0m[38;2;128;128;128m[托管侧] Tick #3：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=3 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #3 回值 3（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #4：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=4 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #4 回值 4（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #5：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=5 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #5 回值 5（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #6：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=6 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #6 回值 6（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #7：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=7 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #7 回值 7（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #8：dt = 0.016 秒
+[0m[38;2;128;128;128m[CefWebView] D3D12 源纹理 Flags=0x00000021（ALLOW_SIMULTANEOUS_ACCESS=1；D3D11 共享纹理互操作常态，源全程 COMMON，不做状态转换）
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=[CEF] 视图尺寸改为 456x349（WasResized 已发）
+[CEF] 面板视图尺寸跟随内容区：456x349
+[CEF] 首帧共享纹理：ID3D11Texture2D::GetDesc() width=456 height=349 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[CEF] MISC_SHARED_NTHANDLE=已置位；QueryInterface(IDXGIKeyedMutex)=空
+[CEF] CEF 纹理所在适配器：vendor=0x10DE device=0x2860 LUID=0000000000018383
+[CEF] 后端适配器 vendor=0x10DE device=0x2860；CEF 纹理适配器 vendor=0x10DE device=0x2860；两侧 相等
+[CEF] CEF 帧描述更新：1800x700 fmt=1 → 456x349 fmt=1
+editor tick=8 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #8 回值 8（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #9：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=9 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #9 回值 9（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #10：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=10 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #10 回值 10（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #11：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=11 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #11 回值 11（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #12：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=12 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #12 回值 12（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #13：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=13 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #13 回值 13（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #14：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=14 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #14 回值 14（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #15：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=15 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #15 回值 15（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #16：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=16 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #16 回值 16（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 3.3（D1a 页）视图跟随：内容区 1336.00,343.00,456.00,349.00、CEF 视图 456x349、页面 innerWidth×innerHeight 456x349、纹理 456x349、Resize 次数 1（逐值相等，容差 ≤1 物理像素）
+[0m[38;2;128;128;128mTestCefWebPanel 1.1：CEF 版本 158.0.6、windowless_frame_rate=60、纹理 456x349（视图 456x349）、后端适配器 vendor=0x10DE device=0x2860、CEF 纹理适配器 vendor=0x10DE device=0x2860
+[0m[38;2;128;128;128m[托管侧] Tick #17：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=17 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #17 回值 17（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #18：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=18 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #18 回值 18（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #19：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=19 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #19 回值 19（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #20：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=20 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #20 回值 20（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #21：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=21 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #21 回值 21（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #22：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=22 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #22 回值 22（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #23：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=23 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #23 回值 23（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #24：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=24 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #24 回值 24（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #25：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=25 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #25 回值 25（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #26：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=26 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #26 回值 26（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #27：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=27 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #27 回值 27（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #28：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=28 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #28 回值 28（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #29：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=29 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #29 回值 29（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #30：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=30 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #30 回值 30（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #31：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=31 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #31 回值 31（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #32：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=32 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #32 回值 32（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #33：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=33 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #33 回值 33（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #34：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=34 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #34 回值 34（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #35：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=35 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #35 回值 35（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #36：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=36 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #36 回值 36（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #37：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=37 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #37 回值 37（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #38：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=38 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #38 回值 38（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #39：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=39 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #39 回值 39（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #40：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=40 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #40 回值 40（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #41：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=41 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #41 回值 41（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #42：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=42 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #42 回值 42（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #43：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=43 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #43 回值 43（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #44：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=44 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #44 回值 44（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #45：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=45 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativ[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[38;2;128;128;128mRegister Module Factory: class catimer::TimerSystem - CATimer
+[0m[38;2;128;128;128mRegister Module Factory: class imgui_display::IMGUIContext - IMGUIContext
+[0m[38;2;128;128;128mRegister Module Factory: class cef_webview::ICefPanel - CefPanel
+[0meCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #45 回值 45（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #46：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=46 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #46 回值 46（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #47：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=47 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #47 回值 47（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #48：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=48 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #48 回值 48（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #49：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=49 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #49 回值 49（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #50：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=50 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #50 回值 50（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #51：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=51 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #51 回值 51（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #52：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=52 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #52 回值 52（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #53：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=53 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #53 回值 53（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #54：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=54 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #54 回值 54（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #55：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=55 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #55 回值 55（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #56：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=56 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #56 回值 56（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #57：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=57 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #57 回值 57（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #58：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=58 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #58 回值 58（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #59：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=59 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #59 回值 59（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #60：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=60 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #60 回值 60（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #61：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=61 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #61 回值 61（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #62：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=62 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #62 回值 62（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #63：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=63 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #63 回值 63（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #64：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=64 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #64 回值 64（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #65：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=65 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #65 回值 65（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #66：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=66 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #66 回值 66（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #67：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=67 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #67 回值 67（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #68：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=68 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #68 回值 68（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #69：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=69 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #69 回值 69（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #70：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=70 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #70 回值 70（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #71：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=71 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #71 回值 71（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #72：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=72 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #72 回值 72（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #73：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=73 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #73 回值 73（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #74：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=74 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #74 回值 74（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #75：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=75 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #75 回值 75（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #76：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=76 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #76 回值 76（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #77：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=77 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #77 回值 77（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #78：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=78 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #78 回值 78（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #79：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=79 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #79 回值 79（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #80：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=80 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #80 回值 80（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #81：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=81 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #81 回值 81（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #82：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=82 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #82 回值 82（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #83：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=83 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #83 回值 83（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #84：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=84 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #84 回值 84（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #85：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=85 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #85 回值 85（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #86：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=86 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #86 回值 86（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #87：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=87 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #87 回值 87（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #88：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=88 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #88 回值 88（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #89：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=89 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #89 回值 89（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #90：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=90 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #90 回值 90（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #91：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=91 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #91 回值 91（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #92：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=92 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #92 回值 92（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #93：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=93 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #93 回值 93（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #94：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=94 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #94 回值 94（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #95：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=95 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #95 回值 95（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #96：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=96 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #96 回值 96（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #97：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=97 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #97 回值 97（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #98：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=98 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #98 回值 98（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #99：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=99 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #99 回值 99（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #100：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=100 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #100 回值 100（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #101：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=101 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #101 回值 101（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #102：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=102 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #102 回值 102（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #103：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=103 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #103 回值 103（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #104：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=104 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #104 回值 104（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #105：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=105 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #105 回值 105（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #106：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=106 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #106 回值 106（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #107：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=107 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #107 回值 107（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #108：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=108 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #108 回值 108（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #109：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=109 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #109 回值 109（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #110：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=110 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #110 回值 110（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #111：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=111 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #111 回值 111（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #112：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=112 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #112 回值 112（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #113：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=113 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #113 回值 113（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #114：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=114 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #114 回值 114（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #115：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=115 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #115 回值 115（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #116：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=116 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #116 回值 116（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #117：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=117 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #117 回值 117（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #118：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=118 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #118 回值 118（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #119：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=119 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #119 回值 119（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #120：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=120 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #120 回值 120（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #121：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=121 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #121 回值 121（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #122：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=122 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #122 回值 122（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #123：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=123 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #123 回值 123（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #124：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=124 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #124 回值 124（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #125：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=125 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #125 回值 125（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #126：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=126 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #126 回值 126（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #127：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=127 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #127 回值 127（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #128：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=128 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #128 回值 128（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #129：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=129 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #129 回值 129（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #130：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=130 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #130 回值 130（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #131：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=131 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #131 回值 131（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #132：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=132 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #132 回值 132（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #133：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=133 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #133 回值 133（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #134：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=134 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 pass[CEF] Navigate：http://localhost:18492/assets.html
+[CEF] libcef.dll = E:\Projects\CascadedEngine\out\build\x64-debug\bin\cef\libcef.dll
+[CEF] ä¸»æ¡†æž¶ OnLoadEnd http_status=200
+es=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #134 回值 134（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #135：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=135 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #135 回值 135（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #136：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=136 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #136 回值 136（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 4.1 实时性：纹理 456x349（视图 456x349）120 个回调帧读回，帧计数器 49 → 347（前进 298，重复 0 次、倒退 0 次）
+[0m[38;2;128;128;128mTestCefWebPanel 4.4 预热基线：handles=1791、CEF 子进程=5（120 帧实时性通过后取点）
+[0m[38;2;128;128;128m[托管侧] Tick #137：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [CEF 面板] 页面切换：http://localhost:18492/assets.html
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=137 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #137 回值 137（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] [编辑器] 面板静态根：E:\Projects\CascadedEngine\out\build\x64-debug\bin\editor-web
+[0m[38;2;128;128;128m[托管侧] Tick #138：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=138 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #138 回值 138（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #139：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=139 state=running shell=off mode=main-thread port=18492 clients=0 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #139 回值 139（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] [编辑器] 客户端 #2 已连接（[::1]:57609）
+[0m[38;2;128;128;128m[托管侧] Tick #140：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器] 命令已入队（监听线程）：requestId=1 command=list-assets
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=140 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=0 cmdRequest=0 cmdCalls=0 lastCmd=- error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #140 回值 140（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #141：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [托管侧 编辑器] 资源注册表门面已绑定（编号 13，实例 2398946258560）
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=141 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #141 回值 141（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #142：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=142 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #142 回值 142（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #143：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=143 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #143 回值 143（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #144：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=144 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #144 回值 144（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #145：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=145 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #145 回值 145（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #146：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=146 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #146 回值 146（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 4.1 内容：oracle 条目数=30、顶层目录=[Game|Images|Models|Shaders]、open=[Game=1|Images=1|Models=1|Shaders=1|Test=1]（CDP 客户端）
+[0m[38;2;128;128;128m[托管侧] Tick #147：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=147 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #147 回值 147（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #148：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=148 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #148 回值 148（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 3.3（assets.html）视图跟随：内容区 1336.00,343.00,456.00,349.00、CEF 视图 456x349、页面 innerWidth×innerHeight 456x349、纹理 456x349、Resize 次数 1（逐值相等，容差 ≤1 物理像素）
+[0m[38;2;128;128;128mTestCefWebPanel 4.1 输入：Shaders 页面坐标 (10.0,191.9 406.0x17.4)、页面视口 456x349、面板内容区 1336.00,343.00,456.00,349.00、点击主视口坐标 (1549.0,543.6)；open 前=[Game=1|Images=1|Models=1|Shaders=1|Test=1]
+[0m[38;2;128;128;128m[托管侧] Tick #149：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=149 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #149 回值 149（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #150：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=150 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #150 回值 150（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #151：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=151 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #151 回值 151（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #152：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=152 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #152 回值 152（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 4.1 输入：CEF 原生点击生效（open 前=[Game=1|Images=1|Models=1|Shaders=1|Test=1] 后=[Game=1|Images=1|Models=1|Shaders=0|Test=1]；输入帧 358 → 反映帧 359，差 1）
+[0m[38;2;128;128;128m[托管侧] Tick #153：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=153 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #153 回值 153（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #154：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=154 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #154 回值 154（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #155：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=155 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #155 回值 155（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 4.1 输入：滚轮转发计数 0 → 3
+[0m[38;2;128;128;128mTestCefWebPanel 4.1 性能：回调内 p95=2143 us（界限 16667 us；回调数 359、失败帧 0、CPU OnPaint 0）
+[0m[38;2;128;128;128m[托管侧] Tick #156：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=156 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=[CEF] 视图尺寸改为 176x349（WasResized 已发）
+[CEF] 面板视图尺寸跟随内容区：176x349
+[CEF] 首帧共享纹理：ID3D11Texture2D::GetDesc() width=176 height=349 format=87 mipLevels=1 arraySize=1 sampleCount=1 miscFlags=0x00000802
+[CEF] MISC_SHARED_NTHANDLE=已置位；QueryInterface(IDXGIKeyedMutex)=空
+[CEF] CEF 纹理所在适配器：vendor=0x10DE device=0x2860 LUID=0000000000018383
+[CEF] 后端适配器 vendor=0x10DE device=0x2860；CEF 纹理适配器 vendor=0x10DE device=0x2860；两侧 相等
+[CEF] CEF 帧描述更新：456x349 fmt=1 → 176x349 fmt=1
+[CEF] OnBeforeClose browser_id=1
+[CEF] 面板已关闭（browser_closed=1）
+[CEF] ShutdownCef 入口：initialized=1 shutdown=0 browser=0 closed=1
+[CEF] CefHost::Shutdown å…¥å£ï¼šinitialized=1 shutdown=0 browser=0 closed=1
+[CEF] CefShutdown è°ƒç”¨å‰ï¼šæµè§ˆå™¨å¼•ç”¨å·²æ”¾æŽ‰ï¼ˆinitialized=1ï¼‰
+[38;2;128;128;128mRegister Module Factory: class catimer::TimerSystem - CATimer
+[0m[38;2;128;128;128mRegister Module Factory: class imgui_display::IMGUIContext - IMGUIContext
+[0m[38;2;128;128;128mRegister Module Factory: class cef_webview::ICefPanel - CefPanel
+[0m[CEF] CefShutdown å®Œæˆ
+[CEF] ShutdownCef：Shutdown 返回后 initialized=0 browser=0
+[CEF] ~CefHostï¼šinitialized=0 browser=0ï¼ˆéžç©ºæ—¶æ‰éœ€è¦æ”¾å¼•ç”¨ï¼‰
+[CEF] CefWebView 进程级关闭完成
+0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #156 回值 156（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #157：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=157 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #157 回值 157（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #158：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=158 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #158 回值 158（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #159：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=159 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #159 回值 159（引擎侧计数与之一致）
+[0m[38;2;128;128;128m[托管侧] Tick #160：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [编辑器 读数] probe=editor tick=160 state=running shell=off mode=main-thread port=18492 clients=1 objects=0 invalidated=0 shellClosed=0 windowSelf=0 client=0x0 panel=- viewport=- dock=- controller=0 nav=0 navHttp=0 dockController=0 dockNav=0 dockNavHttp=0 exec=0 capture=0x0 graphSelf=0 captureSelf=0 wtarget=0x0 passes=0 presents=0 nativeCalls=1 cmdRequest=1 cmdCalls=1 lastCmd=list-assets error=-
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #160 回值 160（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 3.3（改尺寸 1000x640）视图跟随：内容区 816.00,283.00,176.00,349.00、CEF 视图 176x349、页面 innerWidth×innerHeight 176x349、纹理 176x349、Resize 次数 2（逐值相等，容差 ≤1 物理像素）
+[0m[38;2;128;128;128m[托管侧] Tick #161：dt = 0.016 秒
+[0m[38;2;128;128;128m[托管侧] [CEF 面板] 已关闭（-）
+[0m[38;2;128;128;128m[托管侧] [ImGui 壳] 已关闭（资产面板收尾：cef-closed）
+[0m[38;2;128;128;128m[托管侧] [编辑器] 已关闭（测试请求停止（CASCADED_EDITOR_STOP=1））：监听已停、客户端已断、WebView2 控制器已关闭
+[0m[38;2;128;128;128m[托管侧] [托管侧] WindowShouldClose = 0
+[0m[38;2;128;128;128m托管侧 Tick #161 回值 161（引擎侧计数与之一致）
+[0m[38;2;128;128;128mTestCefWebPanel 4.4：面板关停通过（shell_shutdown=1、cef_closed=1、cef_browser_closed=1）
+[0m[38;2;128;128;128mTestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1457 ≤ 预热基线 1791、CEF 子进程 0）
+[0m[38;2;128;128;128mTestCefWebPanel 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、assets.html oracle 30 条 + 顶层目录、CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、两后端、关停挂 CefShutdown 且无句柄净增长/无子进程残留
+[0m

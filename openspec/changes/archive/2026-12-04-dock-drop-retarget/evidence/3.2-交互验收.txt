@@ -1,0 +1,16 @@
+﻿===== 3.2 交互验收（主循环，SendInput 全链，build-23 带诊断字段，d3d12）=====
+脚本 evidence/3.2-drag-dock.ps1（merge/inputgate/flick 三相位）
+
+① 停稳合并：拖出后主窗重读 shell_winrect_console 取新中心（拖出后 Console 531→819 宽、中心右移 144px——
+   旧中心松手=不在投放区，这是此前「不交付」假象的根因，4.1 同源）→ 新中心停稳 400ms 松手：
+   release_frame=4454、merged=True、node_asset=4==node_console=4、viewports 2→1、cef_tab_visible=1（原生选中并入页签）。
+   截图 3.2-页签合并.png。
+② 输入隔离：点 Console 页签（首击被窗口激活吃掉，二次点击生效——已记录）→ cef_tab_visible=0；
+   点节点区域：cef_forward_inject 1075->1075（不增）、cef_pump_ticks 5853->5897（泵不停）。
+③ 甩入边界：瞬移进新中心立即松手（accept 不满两帧）→ 未交付（node_asset=-）、alive、无崩溃、无兜底日志；
+   再拖一次（merge 相位）成功并入（4==4、viewports=1）。截图 3.2-边界后再拖成功.png。
+诊断字段（shell_drag_probe）逐项对账见 tmp/原生停靠机理报告-补.md 第十节：真实层与合成探针仅松手帧 reqs 不同，
+原因=脚本旧坐标（几何实锤），原生链路真实层完好。
+④ 用户亲手复测：待用户点头后勾 3.2。
+
+④ 用户亲手复测：2026-12-04 12:33 用户确认「看起来还好，可以收尾了」——三步（停稳合并/输入隔离/甩入边界）亲手验证通过，3.2 勾。

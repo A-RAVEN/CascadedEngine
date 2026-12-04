@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-004",
+  "claim": "spec delta 的目标能力 `editor-imgui-docking-sceneview` 在 openspec/specs/ 真实存在；其 ADDED Requirement「跨视口拖回的兜底停靠必须跟随松手落点」不与既有 Requirement 重名（ADDED 语义、能力目录与 delta 结构均成立）。",
+  "verdict": "confirmed",
+  "severity": "minor",
+  "evidence": "命令 1（能力存在）：Test-Path \"openspec\\specs\\editor-imgui-docking-sceneview\\spec.md\" → True。\n命令 2（既有 Requirement 名单）：Select-String -Path openspec\\specs\\editor-imgui-docking-sceneview\\spec.md -Pattern '^### Requirement:'\n真实输出 6 条：门控新帧路径必须 C++ 驱动且单一 OnFrame 在 dockspace 后 Render 前 ／ docking 布局必须全 C++ 且不暴露 C# ／ SceneView 必须收 C# 外部 GPUTexture 作入参并返回 SceneViewRect ／ C# 渲染自有 RT 必须同帧先于 ImGui 采样且零尺寸显式 ／ 多 SceneView 必须各自独立 RT 与相机且可同 dock ／ 可测 demo 三红态必须读数互异且结构化。新标题「跨视口拖回的兜底停靠必须跟随松手落点」不在其中。\n命令 3（delta 结构）：Select-String -Path openspec\\changes\\dock-drop-retarget\\specs\\editor-imgui-docking-sceneview\\spec.md -Pattern '^## ADDED Requirements','^### Requirement:','^#### Scenario:' → `## ADDED Requirements` 1 处、`### Requirement:` 1 处、`#### Scenario:` 2 处（拖到目标窗中心合并页签 / 拖到空白区回默认），结构合法。\n命令 4（不冲突）：既有「docking 布局必须全 C++ 且不暴露 C#」与新要求「落点解析 MUST 是纯函数」方向一致（都要求逻辑在 C++ 侧），无互斥。\n附：proposal 点名的「editor-imgui-shell spec『拖回 MUST 还原』」属实——openspec\\changes\\editor-imgui-shell\\specs\\editor-imgui-shell\\spec.md 第 34 行「平台视口数 MUST +1（新原生 OS 窗口）；拖回 MUST 还原」；而 openspec\\specs\\editor-imgui-shell\\spec.md 不存在（该 change 未归档），所以交接说明成立。",
+  "suggestion": "无需改动。归档交接按 tasks 3.2 已列的两条执行即可：editor-imgui-shell 归档时把「拖回 MUST 还原」按本 change 语义细化；本 delta 随归档并入生效规范。"
+}

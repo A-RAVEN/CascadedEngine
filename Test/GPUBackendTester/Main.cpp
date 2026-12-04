@@ -18594,6 +18594,17 @@ namespace
 				out << "shell_windocked_" << named.key << "="
 				    << (ctx->pIMGUIContext->IsWindowDocked(named.title) ? 1 : 0) << "\n";
 			}
+			// dock-drop-retarget 1.2 / design D5：两窗**当前**节点 ID。节点 ID 事后从 ImGui 状态读回
+			//（`GetWindowDockNodeId`），不取任何动作分支自报 —— 分支写什么都不会让这两个键跟着变。
+			// 页签合并后两 ID 必须相等（3.1 交互验收逐条核）。
+			{
+				uint32_t assetNodeId = 0;
+				bool const assetNodeOk = ctx->pIMGUIContext->GetWindowDockNodeId("资产浏览器", &assetNodeId);
+				out << "shell_dock_node_asset=" << (assetNodeOk ? std::to_string(assetNodeId) : "-") << "\n";
+				uint32_t consoleNodeId = 0;
+				bool const consoleNodeOk = ctx->pIMGUIContext->GetWindowDockNodeId("Console", &consoleNodeId);
+				out << "shell_dock_node_console=" << (consoleNodeOk ? std::to_string(consoleNodeId) : "-") << "\n";
+			}
 		}
 	};
 
@@ -19030,7 +19041,17 @@ void TestEditorImGuiShell(TestContext& ctx)
 	}
 	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
 		"shell_dock_root", "shell_winrect_sceneview", "shell_winrect_asset", "shell_winrect_hierarchy",
-		"shell_winrect_console" });
+		"shell_winrect_console", "shell_dock_node_asset", "shell_dock_node_console" });
+
+	// dock-drop-retarget 1.3：输入转发判定纯函数的三组字面期望（不可见命中→不转 / 可见命中→转 /
+	// 未命中→不转）。值由 CefPanelHost.Start 的自检写进读数文件；判定写错时这里是 0,0,0 之类的红值。
+	{
+		std::string const gateSelfTest = readText("cef_input_gate_selftest");
+		if (gateSelfTest != "0,1,0")
+		{
+			fail("E_EDITORSHELL_INPUT_GATE", "ShouldForwardPanelInput 自检读数应为 0,1,0，实际 [" + gateSelfTest + "]");
+		}
+	}
 
 	// ---- 4. 2.1：SceneView 内容区 1:1 + 像素（背景 (0,128,0)、三角 (255,0,0)、容差 ±2、多点）----
 	auto contentRect = [&](int sceneId, bool* ok) {
@@ -19585,7 +19606,8 @@ void TestEditorImGuiShell(TestContext& ctx)
 	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
 		"shell_dock_root", "shell_rect_sceneview", "shell_rect_asset", "shell_winrect_sceneview", "shell_winrect_asset",
 		"shell_winrect_hierarchy", "shell_winrect_console", "shell_cef_frame_count", "cef_callback_count",
-		"cef_onframe_ready", "shell_platform_viewports", "shell_pump" });
+		"cef_onframe_ready", "shell_platform_viewports", "shell_pump",
+		"shell_dock_node_asset", "shell_dock_node_console", "cef_tab_visible" });
 	// 平台视口：无拖出时只有主视口 1 个；CEF 帧与 C# 反向回调都至少到过一次。
 	{
 		long long const viewports = readInt("shell_platform_viewports");
@@ -19679,6 +19701,217 @@ void TestEditorImGuiShell(TestContext& ctx)
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、四窗 + dock 主机存在、强制仅后端"
 	       "（state=running/shell=off）、SceneView 绿底红三角（含 1000x640 重建）、CEF 资产面板 30 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
+}
+
+// ---- TestDockDropRetarget（dock-drop-retarget 2.1 / design D4：原生停靠请求下一帧被处理）----
+//
+// 测什么：帧循环必须把「松手帧入队的停靠请求」留到下一帧 NewFrame 再处理。生产里 ImGui 原生跨视口
+// 拖回就靠这条时序完成并入：松手帧的窗口提交阶段 DockContextQueueDock 入队，下一帧 NewFrame 的
+// DockContextNewFrameUpdateDocking 消费请求、DockNodeAddWindow 完成并入（imgui.cpp:5514/16858/17248）。
+//
+// 怎么测：自建 1000x700 探针窗，用 BeginFrameForTest/EndFrameForTest 驱动与生产同名的 `Cascaded DockSpace`
+// 与同构默认布局（Hierarchy/SceneView/Console/资产浏览器；dockspace 先于各窗提交 —— imgui.cpp:18566/20093
+// 的提交顺序依赖，本用例按生产顺序搭建）。把资产浏览器从节点里脱离成浮窗（DockNode 为空，与原生拖出后
+// 松手前的载荷同态），然后在 BeginFrameForTest 之后、**当帧窗口提交之前**调 DockContextQueueDock
+//（7 参，imgui_internal.h:3488；实参 = 探针资产窗 + Console 节点）模拟原生入队；断言：当帧未并入 →
+// 下一次 NewFrame 后两窗节点 ID 相等。
+//
+// 红态（design D4）：同帧再手动调一次 DockContextNewFrameUpdateDocking（等价"请求当帧被处理"的时序破坏）
+// ⇒「当帧未并入」断言必须判红（E_DOCKDROP_SAME_FRAME_MERGE）。门控：环境变量
+// CASCADED_DOCKDROP_SAME_FRAME_RED=1（只给红态验证用；不设 = 绿态）。
+//
+// 范围（design D4）：只测「队列 → 下一帧 NewFrame 处理」的时序与帧循环顺序，不测交付门（原生
+// IsDelivery 的真实鼠标交付由交互验收覆盖，见 tasks 3.2）。
+void TestDockDropRetarget(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		CA_LOG("[TestDockDropRetarget 失败] {}: {}", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	// ---- 1. 探针窗 + ImGui 上下文（骨架沿用本用例旧版：自建窗、走生产同一个 IMGUIContext 初始化）----
+	auto newWindow = ctx.pWindowSystem->NewWindow(1000, 700, "Dock Drop Retarget Probe");
+	auto probeWindow = newWindow.lock();
+	if (!probeWindow)
+	{
+		fail("E_DOCKDROP_PROBE_WINDOW", "IWindowSystem::NewWindow 返回空弱引用");
+	}
+	{
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		castl::shared_ptr<GPUGraph> initializeGraph = castl::make_shared<GPUGraph>();
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, probeWindow, initializeGraph.get());
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
+	}
+	int probeWidth = 0;
+	int probeHeight = 0;
+	probeWindow->GetWindowSize(probeWidth, probeHeight);
+
+	// ---- 2. 与生产同名的 dockspace + 同构默认布局（dockspace 先于窗口提交）----
+	ImGuiID consoleNodeId = 0;
+	bool probeLayoutBuilt = false;
+	auto drawProbeFrame = [&]() {
+		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+		ImGui::SetNextWindowPos(mainViewport->Pos);
+		ImGui::SetNextWindowSize(mainViewport->Size);
+		ImGui::SetNextWindowViewport(mainViewport->ID);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		ImGui::Begin("Cascaded DockSpace", nullptr,
+			ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+				ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+				ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground);
+		ImGui::PopStyleVar(3);
+		ImGuiID const dockId = ImGui::GetID("CascadedDockSpace");
+		if (!probeLayoutBuilt)
+		{
+			// 与生产 SubmitDockingFrame 同名的宿主与同构的默认布局：左 25% / 中央 / 下方 Console + 底部右侧资产。
+			ImGui::DockBuilderRemoveNode(dockId);
+			ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
+			ImGui::DockBuilderSetNodeSize(dockId, mainViewport->Size);
+			ImGuiID center = dockId;
+			ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
+			ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, nullptr, &center);
+			ImGuiID const bottomRight = ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, 0.35f, nullptr, &bottom);
+			ImGuiID right = 0;
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &right, &center);
+			ImGui::DockBuilderDockWindow("Hierarchy", left);
+			ImGui::DockBuilderDockWindow("Console", bottom);
+			ImGui::DockBuilderDockWindow("资产浏览器", bottomRight);
+			ImGui::DockBuilderDockWindow("SceneView", center);
+			ImGui::DockBuilderFinish(dockId);
+			consoleNodeId = bottom;
+			probeLayoutBuilt = true;
+		}
+		ImGui::DockSpace(dockId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
+		ImGui::End();
+		ImGui::Begin("Hierarchy");
+		ImGui::End();
+		ImGui::Begin("SceneView");
+		ImGui::End();
+		ImGui::Begin("Console");
+		ImGui::End();
+		ImGui::Begin("资产浏览器");
+		ImGui::Text("dock drop probe");
+		ImGui::End();
+	};
+	auto runProbeFrame = [&]() {
+		ctx.pWindowSystem->UpdateSystem();
+		ImGui::GetIO().AddFocusEvent(true);
+		ctx.pIMGUIContext->BeginFrameForTest(probeWidth, probeHeight);
+		drawProbeFrame();
+		ctx.pIMGUIContext->EndFrameForTest();
+	};
+
+	// ---- 3. 布局落定：资产在底部右侧独立节点（与 Console 不同节点），两窗都有节点 ----
+	runProbeFrame();
+	runProbeFrame();
+	runProbeFrame();
+	uint32_t nodeAssetDocked = 0;
+	uint32_t nodeConsole = 0;
+	uint32_t nodeConsoleFromWindow = 0;
+	if (!ctx.pIMGUIContext->GetWindowDockNodeId("资产浏览器", &nodeAssetDocked) ||
+		!ctx.pIMGUIContext->GetWindowDockNodeId("Console", &nodeConsole))
+	{
+		fail("E_DOCKDROP_PROBE_LAYOUT", "初始布局：Console 或资产浏览器没有 dock 节点");
+	}
+	if (nodeAssetDocked == nodeConsole)
+	{
+		fail("E_DOCKDROP_PROBE_SEPARATE", "初始布局里资产浏览器与 Console 已在同一节点（构造错误）");
+	}
+	CA_LOG("TestDockDropRetarget 初始布局：nodeAsset={} nodeConsole={}（Console 节点 {}）", nodeAssetDocked,
+		nodeConsole, static_cast<unsigned int>(consoleNodeId));
+
+	// ---- 4. 造浮窗载荷：资产浏览器脱离节点（DockNode 为空 = 原生拖出后松手前的载荷同态）----
+	ImGuiWindow* assetWindow = ImGui::FindWindowByName("资产浏览器");
+	if (assetWindow == nullptr)
+	{
+		fail("E_DOCKDROP_PROBE_ASSET", "找不到资产浏览器窗口");
+	}
+	ImGui::SetWindowDock(assetWindow, 0, ImGuiCond_Always);
+	runProbeFrame();
+	{
+		uint32_t nodeFloating = 0;
+		if (ctx.pIMGUIContext->GetWindowDockNodeId("资产浏览器", &nodeFloating))
+		{
+			fail("E_DOCKDROP_PROBE_FLOATING",
+				"脱离节点后资产窗仍有 dock 节点（节点 ID " + std::to_string(nodeFloating) + "）");
+		}
+	}
+	// 空叶子节点被回收会重排节点树，Console 的节点 ID 会变（上一步的 nodeConsole 是回收前的值）。
+	// 目标节点一律以**当前** Console 所在节点为准 —— 这也是原生入队时请求里带的那个节点。
+	if (!ctx.pIMGUIContext->GetWindowDockNodeId("Console", &nodeConsoleFromWindow) ||
+		nodeConsoleFromWindow == 0)
+	{
+		fail("E_DOCKDROP_PROBE_CONSOLE_NODE", "脱离资产窗后 Console 没有 dock 节点");
+	}
+	consoleNodeId = nodeConsoleFromWindow;
+	CA_LOG("TestDockDropRetarget 浮窗载荷就绪：nodeAsset=-（DockNode 为空）、nodeConsole={}（空节点回收后的当前节点）",
+		nodeConsoleFromWindow);
+
+	// ---- 5. 入队帧：BeginFrameForTest 之后、当帧窗口提交之前入队（模拟原生拖放松手帧）----
+	ctx.pWindowSystem->UpdateSystem();
+	ImGui::GetIO().AddFocusEvent(true);
+	ctx.pIMGUIContext->BeginFrameForTest(probeWidth, probeHeight);
+	{
+		ImGuiContext* g = ImGui::GetCurrentContext();
+		ImGuiWindow* consoleWindow = ImGui::FindWindowByName("Console");
+		ImGuiDockNode* consoleNode = consoleWindow != nullptr ? consoleWindow->DockNode : nullptr;
+		ImGuiWindow* queuedWindow = ImGui::FindWindowByName("资产浏览器");
+		if (g == nullptr || consoleNode == nullptr || queuedWindow == nullptr)
+		{
+			fail("E_DOCKDROP_QUEUE_STATE", "入队前取不到 ImGui 上下文 / Console 节点 / 资产窗");
+		}
+		if (consoleNode->ID != consoleNodeId)
+		{
+			fail("E_DOCKDROP_QUEUE_TARGET",
+				"入队目标节点与当前 Console 节点不一致（请求 " + std::to_string(consoleNodeId) + "、当前 " +
+					std::to_string(consoleNode->ID) + "）");
+		}
+		// 7 参（imgui_internal.h:3488）：target 传空 = 载荷窗口自己就是停靠对象；目标节点是 Console 节点；
+		// split_dir=None 表示"并入目标节点当页签"，与原生拖到节点中心的请求同形。
+		ImGui::DockContextQueueDock(g, nullptr, consoleNode, queuedWindow, ImGuiDir_None, 0.0f, false);
+		if (EnvTextA("CASCADED_DOCKDROP_SAME_FRAME_RED") == "1")
+		{
+			// 红态（design D4）：同帧把队列消费掉 = 时序破坏；下面「当帧未并入」的断言必须判红。
+			ImGui::DockContextNewFrameUpdateDocking(g);
+		}
+	}
+	drawProbeFrame();
+	ctx.pIMGUIContext->EndFrameForTest();
+
+	// 当帧未并入：入队帧结束时资产窗必须仍是浮窗（没有节点），不能已经进了 Console 节点。
+	uint32_t nodeAssetSameFrame = 0;
+	bool const assetHasNodeSameFrame = ctx.pIMGUIContext->GetWindowDockNodeId("资产浏览器", &nodeAssetSameFrame);
+	if (assetHasNodeSameFrame && nodeAssetSameFrame == consoleNodeId)
+	{
+		fail("E_DOCKDROP_SAME_FRAME_MERGE",
+			"入队当帧就并入了 Console 节点（节点 " + std::to_string(consoleNodeId) +
+				"）—— 停靠请求被提前处理，原生『下一帧生效』时序被破坏");
+	}
+	CA_LOG("TestDockDropRetarget 入队帧结束：当帧未并入（nodeAsset={}、nodeConsole={}）",
+		assetHasNodeSameFrame ? std::to_string(nodeAssetSameFrame) : "-", std::to_string(consoleNodeId));
+
+	// ---- 6. 下一帧：NewFrame 消费停靠请求，两窗节点 ID 必须相等 ----
+	runProbeFrame();
+	uint32_t nodeAssetAfter = 0;
+	uint32_t nodeConsoleAfter = 0;
+	if (!ctx.pIMGUIContext->GetWindowDockNodeId("资产浏览器", &nodeAssetAfter) ||
+		!ctx.pIMGUIContext->GetWindowDockNodeId("Console", &nodeConsoleAfter))
+	{
+		fail("E_DOCKDROP_NEXT_FRAME_NODE", "下一帧后两窗没有节点（资产窗的停靠请求没有被处理？）");
+	}
+	CA_LOG("TestDockDropRetarget 下一帧：nodeAsset={} nodeConsole={}（相等={}）", nodeAssetAfter, nodeConsoleAfter,
+		nodeAssetAfter == nodeConsoleAfter ? 1 : 0);
+	if (nodeAssetAfter != nodeConsoleAfter || nodeAssetAfter != consoleNodeId)
+	{
+		fail("E_DOCKDROP_NEXT_FRAME_MERGE",
+			"下一帧没有并入 Console 节点（nodeAsset=" + std::to_string(nodeAssetAfter) + "、nodeConsole=" +
+				std::to_string(nodeConsoleAfter) + "、Console 节点=" + std::to_string(consoleNodeId) + "）");
+	}
+	CA_LOG("TestDockDropRetarget 通过：DockContextQueueDock 入队后当帧未并入、下一帧 NewFrame 并入 Console "
+	       "节点（两窗节点 {}）", nodeAssetAfter);
 }
 
 // ---- TestCefWebPanel（cef-realtime-web-panel 4.1）----
@@ -20735,6 +20968,10 @@ int main(int argc, char* argv[])
 		// 门控帧路径独占 + 编辑器服务一次性状态机 + CEF 进程级单例），进了清单但不进全量顺序跑，
 		// 只按 `--test TestCefWebPanel --headless N` 单跑（门控红态另起进程带 CASCADED_CEF_GATE）。
 		std::cout << "  TestCefWebPanel\n";
+		// dock-drop-retarget 1.1：第 38 项（兜底落点解析纯函数，三组字面期望）。不建窗、不开画面，
+		// 只按 `--test TestDockDropRetarget --backend d3d12 --headless 5` 单跑，不进全量顺序跑
+		//（全量条数固定 22，基线逐条比较靠它）。
+		std::cout << "  TestDockDropRetarget\n";
 		return 0;
 	}
 
@@ -21055,6 +21292,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestCefWebPanel") == 0)
 			// cef-realtime-web-panel 4.1：独立进程用例（CEF 实时面板 + C# 壳 + CDP oracle），只单跑。
 			runTestWithDiagnostics("TestCefWebPanel", TestCefWebPanel);
+		else if (strcmp(testName.c_str(), "TestDockDropRetarget") == 0)
+			// dock-drop-retarget 1.1：独立进程用例（纯函数单测，不建窗、不开画面），只单跑。
+			runTestWithDiagnostics("TestDockDropRetarget", TestDockDropRetarget);
 		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
 	{
 		runTestWithDiagnostics("TestScriptHost", TestScriptHost);

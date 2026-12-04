@@ -16,13 +16,9 @@
 
 **状态**：待做（不是缺陷，是范围限制；`imgui-asset-browser` 4.2 首抓实测标签页标题渲成「资产?览器」，已按整词补 `AddText("资产浏览器")` 5 码点修复本窗标题）。**问题**：`IMGUIContext.cpp` 的中文字形范围 = `GetGlyphRangesChineseSimplifiedCommon()`（常用简体约 2500 字）+ 资产浏览器 5 个码点，13 号字合并进默认图集；此后任何界面中文文本含常用范围外的字都会渲成「?」（「浏」就在常用范围外，靠单独补的 5 码点才显示）。**为何**：整块换 `GetGlyphRangesChineseFull()` 会撑爆 2048 图集（体积与上传尺寸都不可接受），所以当时按需补字。**改法**：建立一份「界面字表」按需 `AddText`（沿用现机制、可增量），或按运行时文本动态合并字形，或改用动态字体图集；改哪种都要把字号与图集体积实测记进证据。**验收口径**：对一份界面用字清单逐字断言图集里有 glyph（或渲染后不是「?」形）；红态＝把未登记的生僻字当窗标题时标题渲成「?」（4.2 首抓即现场）。**相关**：`IMGUIContext/IMGUIContext.cpp`（`CASCADED_IMGUI_CJK_FONT` 段与 `AddText("资产浏览器")`）、`openspec/changes/archive/2026-11-30-imgui-asset-browser/evidence/4.2-核对记录.md` 的「字形问题已修复」节。
 
-## [2026-11-30] WebView2 面板只有面板级刷新，实时帧待升 GraphicsCapture｜imgui-webview-panel（跨 change）
-
-**状态**：待做（`imgui-webview-spike` 已归档；后续资产浏览器移植批 `imgui-asset-browser` 2026-11-30 归档时也未承载本项——它的 Non-Goals 明确不含 GraphicsCapture，仍待后续批）。**问题**：ImGui 内嵌网页面板的像素桥是 `CapturePreviewAsync` 异步往返，一次捕获要等 PNG 编码回来，只够导航完成 / 输入注入后 / 每 30 帧的定期刷新，网页内动画或视频级的实时帧做不到。**为何**：窗口模式 WebView2 不向宿主暴露可共享的 GPU 表面（composition 路线见下一条，同样拿不到像素），捕获只剩这条 CPU 往返路。**改法**：用 Windows `GraphicsCapture` 抓 WebView2 子 HWND 的实时帧，替换「每 30 帧定期捕获」这一条；捕获失败仍保留上一帧纹理并计数（既有 `webview_capture_ok/fail/skip` 键语义不变）。**验收口径**：测试页里放一个逐帧改色的动画元素，连续 10 帧捕获的动画区像素互不相同（红态＝今天 30 帧才变一次、10 帧内像素全同），且 `webview_capture_fail` 计数 0、`webview_capture_skip` 不涨。**相关**：`Scripting/Managed/Editor/WebViewPanelHost.cs`（原 `WebViewSpikeHost.cs`，`imgui-asset-browser` 1.2 提炼后改名）、`Scripting/Managed/WebViewPanelProbe.cs`、`openspec/changes/archive/2026-11-30-imgui-webview-spike/design.md` 的 D2 与「Risks / Trade-offs」。
-
 ## [2026-11-30] WebView2 composition 模式拿不到网页像素（WebView2Feedback#20 未解）｜imgui-webview-panel（跨 change）
 
-**状态**：外部阻塞（`imgui-webview-spike` 已实测证伪、改走窗口模式 + CapturePreview，本项等上游，不是待修代码）。**问题**：composition 控制器只把网页视觉树挂进 DComp 由 DWM 合成，宿主拿不到网页像素——`WebView2.h`（NuGet 1.0.4370.26、2951155 字节）里 `SwapChain`/`IDXGI`/`D3D11` 零命中，`RootVisualTarget` 只收 IUnknown 视觉，官方 WinComp 示例无交换链无读回；[WebView2Feedback#20](https://github.com/MicrosoftEdge/WebView2Feedback/issues/20) 要 DXGI surface 至今 open。**为何**：上游没有暴露共享表面或交换链的接口，任何「读回宿主 D3D11 交换链」的设计都无从实现。**改法**：不修；实时帧需求走上一条的 `GraphicsCapture`。重提 composition 前先核对 issue #20 状态，并给出这次与已证伪方案的可核差异。**验收口径**：issue #20 关闭且 `WebView2.h` 出现共享表面接口（`SwapChain`/`IDXGI` 至少一处命中）才可重新评估；否则复用窗口模式捕获桥。**相关**：`openspec/changes/archive/2026-11-30-imgui-webview-spike/design.md`（Context 与 D6）、`docs/ROADMAP.md` 阶段 6 的 composition 交换链证伪记录。
+**状态**：外部阻塞（`imgui-webview-spike` 已实测证伪、改走窗口模式 + CapturePreview，本项等上游，不是待修代码）。**问题**：composition 控制器只把网页视觉树挂进 DComp 由 DWM 合成，宿主拿不到网页像素——`WebView2.h`（NuGet 1.0.4370.26、2951155 字节）里 `SwapChain`/`IDXGI`/`D3D11` 零命中，`RootVisualTarget` 只收 IUnknown 视觉，官方 WinComp 示例无交换链无读回；[WebView2Feedback#20](https://github.com/MicrosoftEdge/WebView2Feedback/issues/20) 要 DXGI surface 至今 open。**为何**：上游没有暴露共享表面或交换链的接口，任何「读回宿主 D3D11 交换链」的设计都无从实现。**改法**：不修；实时帧需求已由 CEF 加速离屏路线满足（`cef-realtime-web-panel`，2026-12-04 归档），不再依赖 WebView2 composition。重提 composition 前先核对 issue #20 状态，并给出这次与已证伪方案的可核差异。**验收口径**：issue #20 关闭且 `WebView2.h` 出现共享表面接口（`SwapChain`/`IDXGI` 至少一处命中）才可重新评估；否则复用窗口模式捕获桥。**相关**：`openspec/changes/archive/2026-11-30-imgui-webview-spike/design.md`（Context 与 D6）、`docs/ROADMAP.md` 阶段 6 的 composition 交换链证伪记录。
 
 ## [2026-11-29] 反向接口 void 方法的 C# 异常被吞（生成代理只写 LastError、没人取）｜CodeGen 生成代码（跨 change）
 
@@ -289,3 +285,5 @@
 **审查闭环**：3 轮对抗验证（4 审查者 / 轮，逐 claim 投票）——第二轮修正 C10（跨别名内存依赖改诚实 submission-local 记录 + 移除不成立 compute 分支）、C11（IMGUI 归因更正）；第三轮收敛（mustFix 清空，bottomLine "TRUSTWORTHY and behaviorally COMPLETE"）。**诚实声明**：C10 跨别名内存依赖为 submission-local best-effort——真正跨批次内存依赖需提交模型改动（单 submit 全批次 / 批间 semaphore），超范围未 overclaim；跨批次正确性依赖既有 waitForFences 串行化 + 设备一致性。
 
 **归档**：`openspec/changes/archive/2026-08-30-fix-vulkan-descriptor-registration/`；delta spec 已同步主 spec。
+
+- GPUBackendTester 的 --report 用窄字符 ofstream 打开路径，中文路径静默不写 JSON（dock-drop-retarget apply 期发现，当时用 tmp ASCII 路径绕过）；修法=改宽字符/UTF-8 打开，验收=中文路径 report 落盘。状态：未修。

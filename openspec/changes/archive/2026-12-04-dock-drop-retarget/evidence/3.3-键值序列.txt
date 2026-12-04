@@ -1,0 +1,23 @@
+﻿dock-drop-retarget 3.3：两轮 TestEditorImGuiShell 的读数键值序列逐字比较
+A 轮读数：tmp\shellA-readings.txt（3.3-shell-A 运行后立即拷贝）
+B 轮读数：tmp\shellB-readings.txt（3.3-shell-B 运行后立即拷贝）
+比较口径：每个键按出现顺序取值，相邻重复折叠成一次后逐字比较（6 秒连续交互循环按墙钟跑，两轮帧数本来就不同，所以原始行数不等；任一键出现第二种取值 / 顺序变化即不一致）
+
+键 shell_dock_drop_result
+  A 轮：值序列=[-]，原始出现 235 次
+  B 轮：值序列=[-]，原始出现 224 次
+  一致：True
+键 shell_dock_node_asset
+  A 轮：值序列=[6]，原始出现 235 次
+  B 轮：值序列=[6]，原始出现 224 次
+  一致：True
+键 shell_dock_node_console
+  A 轮：值序列=[5]，原始出现 235 次
+  B 轮：值序列=[5]，原始出现 224 次
+  一致：True
+键 cef_tab_visible
+  A 轮：值序列=[1]，原始出现 234 次
+  B 轮：值序列=[1]，原始出现 223 次
+  一致：True
+
+结论：四个键的两轮值序列逐字相同（- / 6 / 5 / 1），回归稳定；任一键在任一轮出现第二种取值，本文件的两行就不相等。

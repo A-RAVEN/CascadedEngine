@@ -1,0 +1,3 @@
+[
+  {"name":"TestDockDropRetarget","status":"fail","duration_ms":87,"exit_code":1,"error":"E_DOCKDROP_SAME_FRAME_MERGE: 入队当帧就并入了 Console 节点（节点 4）—— 停靠请求被提前处理，原生『下一帧生效』时序被破坏"}
+]

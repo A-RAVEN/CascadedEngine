@@ -26,19 +26,27 @@
 //   * 外部纹理按**对象句柄**过界 ⇒ 入参必须是 `castl::shared_ptr<GPUTexture> const&`，托管表面收
 //     生成的 `GPUTexture` 对象。**不是**裸接口 `GPUTexture const&`：生成器把它当镜像记录、直接
 //     拒绝（"找不到类型定义"），也不返回值类。
-//   * 返回值是**纯标量记录** `SceneViewRect`（四个 float）⇒ 生成器出 16 字节镜像 + 逐字段布局
-//     自检。**不能用** `cawindow::FloatRect`：它是 `cacore::Rect<float>` 的别名（typedef/模板
-//     实例），返回位置的记录镜像按短名查定义、查不到（同样实测拒绝）。
+//   * 返回值是**纯标量记录** `SceneViewRect`（四个 float + 一个可见性 bool，20 字节）⇒ 生成器出
+//     C 镜像（bool 一字节）+ 逐字段布局自检。**不能用** `cawindow::FloatRect`：它是
+//     `cacore::Rect<float>` 的别名（typedef/模板实例），返回位置的记录镜像按短名查定义、查不到
+//     （同样实测拒绝）。
 namespace imgui_display
 {
 	// SceneView 返回的活窗内容区矩形（左上角 + 宽高，单位是 ImGui 的主视口坐标）。
-	// 四 float 纯标量、标准布局：生成器按公开记录出 C 镜像与托管同名记录。
+	// 四个 float + 一个可见性位、标准布局：生成器按公开记录出 C 镜像与托管同名记录（bool 字段在镜像里
+	// 一字节、托管 C 形状里是 byte、公开记录里是 `[MarshalAs(UnmanagedType.I1)] bool`，逐字段偏移由
+	// 生成的 static_assert 钉死）。
+	//
+	// `visible` = 本帧 `ImGui::Begin(标题)` 的返回值（dock-drop-retarget 1.3 / design D4）：窗口是节点里
+	// **被选中的页签**时为 true；被并入节点但页签未选中（`DockTabIsVisible=false`）、折叠、裁剪时为 false。
+	// C# 侧据它写 `cef_tab_visible` 读数并隔离输入（不可见时不转发鼠标），不另开 C++ 读数通道。
 	struct SceneViewRect
 	{
 		float x;
 		float y;
 		float width;
 		float height;
+		bool visible;
 	};
 
 	CA_BIND()

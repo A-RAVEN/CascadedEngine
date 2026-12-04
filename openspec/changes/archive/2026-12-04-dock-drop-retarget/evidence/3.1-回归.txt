@@ -1,0 +1,38 @@
+dock-drop-retarget 3.1 证据：两后端全量回归（与基线逐条比）+ TestEditorImGuiShell 两后端单独跑 + CoreTests
+执行者：apply 子 agent。工作目录：E:\Projects\CascadedEngine。日期：2026-12-03。
+构建：tmp\build-16-fix2.log（exit 0、BUILD SUCCESSFUL）。以下命令全部跑在这份产物上。
+
+一、全量回归（无 --test = 顺序全量 22 条）
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12  --headless 10 --report tmp\3.1-full-d3d12.json
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\3.1-full-vulkan.json
+退出码：d3d12 = 0；vulkan = 0。
+读数：
+  d3d12  22 条、非 pass 0 条；与 evidence/2.1-基线-d3d12.json 逐条 name/status 比较（含顺序）差异 0。
+  vulkan 22 条、非 pass 0 条；与 evidence/2.1-基线-vulkan.json 逐条 name/status 比较（含顺序）差异 0。
+比较方法：两个 JSON 都按出现顺序取出 `name=status` 字符串数组，Compare-Object 差异 0。
+口径说明：无 --test = 顺序全量 22 条；TestDockDropRetarget 与 TestEditorImGuiShell 不进全量（前者已按
+--test 单跑，后者必须独立进程跑），所以全量条数与基线一致（22 条），不是漏跑。
+
+二、TestEditorImGuiShell 两后端单独跑
+命令：
+  … --test TestEditorImGuiShell --backend d3d12  --headless 10 --report tmp\3.1-shell-d3d12.json
+  … --test TestEditorImGuiShell --backend vulkan --headless 10 --report tmp\3.1-shell-vulkan.json
+读数：
+  d3d12  退出码 0；{"name":"TestEditorImGuiShell","status":"pass","duration_ms":13334,"exit_code":0}
+  vulkan 退出码 0；{"name":"TestEditorImGuiShell","status":"pass","duration_ms":12110,"exit_code":0}
+两轮的读数文件（test_output/TestEditorImGuiShell_editor.txt，运行后立即拷出）：
+  3.1-shell-d3d12-readings.txt / 3.1-shell-vulkan-readings.txt。
+
+三、CoreTests
+命令：out\build\x64-debug\bin\CoreTests.exe
+退出码：0。
+读数：输出里 `PASSED` 行共 26 条（UTF-16 输出，按 Unicode 解码核对），末尾含
+  `FileLoader error channel test PASSED` / `Bindings reverse projection test PASSED`
+（与 docs/testing.md 记录的「PASSED 行数当前为 26」一致）。
+
+四、证据文件
+3.1-full-d3d12.json / 3.1-full-vulkan.json / 3.1-full-d3d12.log / 3.1-full-vulkan.log
+3.1-shell-d3d12.json / 3.1-shell-vulkan.json / 3.1-shell-d3d12.log / 3.1-shell-vulkan.log
+3.1-shell-d3d12-readings.txt / 3.1-shell-vulkan-readings.txt
+3.1-CoreTests.txt

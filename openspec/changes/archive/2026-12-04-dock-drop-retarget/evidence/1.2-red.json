@@ -1,0 +1,3 @@
+[
+  {"name":"TestEditorImGuiShell","status":"fail","duration_ms":1211,"exit_code":1,"error":"E_EDITORSHELL_READING_MISSING: 新壳读数缺键：shell_dock_node_asset（读数文件 test_output/TestEditorImGuiShell_editor.txt；design D7 缺一键判红）"}
+]

@@ -1,0 +1,43 @@
+dock-drop-retarget 2.1 证据：全量回归（与本 change 动手前基线逐条比较）
+执行者：apply 子 agent。所有命令在仓库根 E:\Projects\CascadedEngine 执行。
+
+一、基线（本 change 未改任何源码之前，2026-12-03 16:42 用当时的 out\build\x64-debug\bin\GPUBackendTester.exe 跑）
+命令（无 --test = 顺序全量 22 条；--report 用 ASCII 路径，避免窄字符路径打不开）：
+  GPUBackendTester.exe --backend d3d12  --headless 10 --report tmp\baseline-d3d12.json
+  GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\baseline-vulkan.json
+  CoreTests.exe
+读数：d3d12 退出码 0、vulkan 退出码 0、CoreTests 退出码 0
+基线存档：2.1-基线-d3d12.json / 2.1-基线-vulkan.json（各 22 条、status 全 pass）、
+          2.1-基线-d3d12.txt / 2.1-基线-vulkan.txt / 2.1-基线-CoreTests.txt。
+
+二、回归（最终构建 build-11，日志 tmp\build-11-norepair.log 末行 BUILD SUCCESSFUL；含 3.1① 缺陷修复）
+命令：
+  GPUBackendTester.exe --backend d3d12  --headless 10 --report tmp\2.1-after-d3d12.json
+  GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\2.1-after-vulkan.json
+  GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12  --headless 10 --report tmp\2.1-shell-d3d12.json
+  GPUBackendTester.exe --test TestEditorImGuiShell --backend vulkan --headless 10 --report tmp\2.1-shell-vulkan.json
+  CoreTests.exe
+读数：
+  d3d12  全量退出码 0，22 条、fail 0（2.1-after-d3d12.json）
+  vulkan 全量退出码 0，22 条、fail 0（2.1-after-vulkan.json）
+  TestEditorImGuiShell d3d12  退出码 0（{"status":"pass","duration_ms":12624,"exit_code":0}）
+  TestEditorImGuiShell vulkan 退出码 0（{"status":"pass","duration_ms":12368,"exit_code":0}）
+  CoreTests 退出码 0（2.1-CoreTests.txt；尾部含 FileLoader error channel test PASSED /
+  Bindings reverse projection test PASSED）
+比较口径（逐条 name/status，顺序也一致）：
+  d3d12  基线 22 条 / 最终 22 条 / Compare-Object 差异 0
+  vulkan 基线 22 条 / 最终 22 条 / Compare-Object 差异 0
+  ⇒ 两个后端都逐条一致，无回归。
+
+三、口径说明
+- 「无 --test」= 顺序全量 22 条，本 change 新增的 TestDockDropRetarget **不进全量**（只在 --test 分发表与 --list 里），
+  所以全量条数仍是 22、基线比较口径不变（1.1-list.txt 里 38 条是含独立进程用例的完整清单）。
+- TestEditorImGuiShell 不在全量 22 条里（docs/testing.md 明写独立跑），故按两条 --test 命令单独跑，两后端各 exit 0。
+- --report 路径若带中文，tester 用 std::ofstream(char const*) 在 GBK 代码页下打不开且静默不写；本证据一律先写 tmp\ 的
+  ASCII 路径再拷进 evidence/。
+
+四、证据文件
+2.1-基线-d3d12.json / 2.1-基线-vulkan.json / 2.1-基线-*.txt（基线存档）
+2.1-after-d3d12.json / 2.1-after-vulkan.json / 2.1-after-*.txt（最终构建回归）
+2.1-shell-d3d12.json / 2.1-shell-vulkan.json / 2.1-shell-*.txt
+2.1-CoreTests.txt

@@ -1,0 +1,50 @@
+dock-drop-retarget 2.1 证据：TestDockDropRetarget 改造为「原生停靠请求下一帧被处理」时序回归（design D4）
+执行者：apply 子 agent。工作目录：E:\Projects\CascadedEngine。日期：2026-12-03。
+构建：tmp\build-16-fix2.log（exit 0、BUILD SUCCESSFUL，产物 out\build\x64-debug\bin\GPUBackendTester.exe 2026-12-03 22:40:04）。
+
+一、用例新形态（改前 → 改后）
+- 改前（旧两段，已删）：① 落点解析纯函数 ResolveDockDropTargetFromRects 的三组合成坐标；
+  ② 停靠动作段：造平台视口后直接调生产 `ApplyDockDropRetarget`。
+- 改后（一段）：**帧循环保证原生停靠请求下一帧被处理**。
+  1) 自建 1000x700 探针窗，`BeginFrameForTest/EndFrameForTest` 驱动与生产同名的 `Cascaded DockSpace` 与
+     同构默认布局（Hierarchy / SceneView / Console / 资产浏览器；dockspace 先于各窗提交 —— 按生产顺序
+     搭建，注释里点明 imgui.cpp:18566/20093 的提交顺序依赖）。
+  2) 资产浏览器 `SetWindowDock(assetWindow, 0, ImGuiCond_Always)` 脱离节点成浮窗（DockNode 为空，
+     与原生拖出后松手前的载荷同态）；空叶子节点回收后 Console 的节点 ID 会变，用例以**当前**
+     `GetWindowDockNodeId("Console")` 为准（首次运行时发现旧 ID 5 已被回收，改成 4）。
+  3) 入队时点（写死）：`BeginFrameForTest` 之后、当帧窗口提交（drawProbeFrame）之前，调
+     `ImGui::DockContextQueueDock(g, nullptr, consoleNode, assetWindow, ImGuiDir_None, 0.0f, false)`
+     （7 参，imgui_internal.h:3488；实参 = 探针资产窗 + 当前 Console 节点），模拟原生拖放松手帧的入队。
+  4) 断言：**当帧未并入**（入队帧 EndFrame 后资产窗仍无节点、nodeConsole 不变）→ 下一次 NewFrame 后
+     **并入**（两窗节点 ID 相等且等于 Console 节点）。
+- 范围（design D4 声明）：只测「队列 → 下一帧 NewFrame 处理」的时序与帧循环顺序，不测交付门
+  （原生 IsDelivery 的真实鼠标交付由 3.2 交互验收覆盖）。
+
+二、红态构造（design D4 / r2 验收-002 定为可操作构造）
+- 门控：环境变量 `CASCADED_DOCKDROP_SAME_FRAME_RED=1`（只在红态验证时设）。
+- 构造：入队后**同帧**再手动调一次 `ImGui::DockContextNewFrameUpdateDocking(g)`（等价「请求当帧被处理」
+  的时序破坏）⇒「当帧未并入」断言必须判红。
+- 实测：红态 exit 1，错误码 `E_DOCKDROP_SAME_FRAME_MERGE`，日志点名「入队当帧就并入了 Console 节点
+  （节点 4）—— 停靠请求被提前处理，原生『下一帧生效』时序被破坏」。
+
+三、实测命令与读数
+绿态：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestDockDropRetarget --backend d3d12 --headless 5 --report tmp\2.1-green.json
+  退出码 0；report：{"name":"TestDockDropRetarget","status":"pass","duration_ms":73,"exit_code":0}
+  用例日志（逐字，见 2.1-用例-绿-log.txt）：
+    初始布局：nodeAsset=6 nodeConsole=5（Console 节点 5）
+    浮窗载荷就绪：nodeAsset=-（DockNode 为空）、nodeConsole=4（空节点回收后的当前节点）
+    入队帧结束：当帧未并入（nodeAsset=-、nodeConsole=4）
+    下一帧：nodeAsset=4 nodeConsole=4（相等=1）
+    通过：DockContextQueueDock 入队后当帧未并入、下一帧 NewFrame 并入 Console 节点（两窗节点 4）
+红态：
+  $env:CASCADED_DOCKDROP_SAME_FRAME_RED='1'
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestDockDropRetarget --backend d3d12 --headless 5 --report tmp\2.1-red.json
+  退出码 1；report：{"name":"TestDockDropRetarget","status":"fail","duration_ms":87,"exit_code":1,
+  "error":"E_DOCKDROP_SAME_FRAME_MERGE: 入队当帧就并入了 Console 节点（节点 4）—— …时序被破坏"}
+  用例日志见 2.1-用例-红-log.txt。
+
+四、证据文件
+2.1-用例-绿.json / 2.1-用例-绿-log.txt
+2.1-用例-红.json / 2.1-用例-红-log.txt
+（红态环境变量只在该次进程里设置，命令后立即 Remove-Item Env:，不影响后续运行。）

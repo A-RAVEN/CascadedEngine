@@ -1,0 +1,3 @@
+[
+  {"name":"TestDockDropRetarget","status":"fail","duration_ms":210,"exit_code":1,"error":"E_DOCKDROP_PROBE_DOCKED: 并入后两窗不在同一 dock 节点（nodeAsset=0、nodeConsole=4、LastDropResult=tab-into:Console）"}
+]

@@ -1,0 +1,3 @@
+[
+  {"name":"TestDockDropRetarget","status":"fail","duration_ms":4,"exit_code":1,"error":"E_DOCKDROP_RESOLVE: 落点解析与字面期望不符：①（点 (250,200) 在 Console 矩形内 → 命中 Console/0xA）；③（点 (100,100) 在 Console 左上角边界线上（闭区间）→ 命中 Console/0xA）"}
+]

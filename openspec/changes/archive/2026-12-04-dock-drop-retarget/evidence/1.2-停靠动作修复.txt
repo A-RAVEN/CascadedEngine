@@ -1,0 +1,67 @@
+dock-drop-retarget：3.1 步骤① 实测缺陷的定位与修复（1.2 的补充证据）
+执行者：apply 子 agent。命令在仓库根 E:\Projects\CascadedEngine 执行。
+
+一、实测现象（主循环 3.1 步骤①，交互壳实时读数）
+操作：按住资产页签 → 拖出主窗（platform_viewports 1→2）→ 拖回 Console 中心松手。
+松手 3 秒后的稳定读数（test_output/TestEditorImGuiShell_editor.txt）：
+  shell_dock_drop_result=tab-into:Console   ← 兜底动作执行了命中分支
+  shell_dock_node_asset=-                   ← 资产窗没有 dock 节点（仍浮）
+  shell_platform_viewports=2                ← 平台视口没消
+  shell_winrect_asset=512,631,286,263       ← 停在松手点
+  shell_winrect_console=286,511,819,263     ← Console 吸收了资产旧节点空间（531→819 宽）
+日志：IMGUIContext：落点停靠：并入 Console 所在节点（节点 4）
+按帧还原：拖出前 nodeAsset=6 / nodeConsole=5 / vp=1；拖出后 nodeAsset=- / vp=2（浮窗跟手）；
+第 1083 帧 drop=tab-into:Console，nodeAsset 仍为 -。
+
+二、根因（IMGUIContext.cpp 兜底命中分支）
+落点命中的是**目标窗口**（Console），被停靠的应该是**被拖窗**（资产浏览器）。原代码把 target.name 传给了
+DockBuilderDockWindow：
+  ImGui::DockBuilderDockWindow(target.name, target.nodeId);   // target.name = "Console"
+于是执行的是「把 Console 停靠到 Console 自己的节点」= 空操作（SetWindowDock 里 window->DockId 已等于目标，
+直接 return），资产窗的 DockId 根本没被设置 → 同帧 Begin 的 has_dock_node=false → 不进入 BeginDocked，
+所以 nodeAsset=-、平台视口不收敛、窗停在松手点。Console 变宽是拖出时旧资产节点被删除后合并的结果，
+与兜底动作无关。
+
+三、修复（最终只有 1 行；另加 2 行诊断日志）
+  ImGui::DockBuilderDockWindow(kAssetBrowserWindow, target.nodeId);
+日志（命中分支）：兜底动作前/后状态（资产窗 DockId / DockNode / 视口 main|platform / ViewportOwned /
+平台视口数），交互验收可直接核对。
+经过：曾按「窗口拥有平台视口需要显式收回」的假设补过 `SetWindowViewport`，实测**不必要**（去掉后回归用例仍绿，
+平台视口照样 2→1），已删除 —— 最终修复只有上面这一行（窗口名）。
+
+四、回归用例（TestDockDropRetarget 第二段；生产与用例同一份代码）
+兜底动作从 UpdateDockingFrame 提成 `IMGUIContext::ApplyDockDropRetarget(mousePos)`；用例在 headless 里：
+自建 1000×700 探针窗 → `BeginFrameForTest/EndFrameForTest` 驱动与生产同名的 "Cascaded DockSpace" 与同构默认
+布局（Hierarchy/SceneView/Console/资产浏览器）→ 资产窗 `SetWindowDock(0)` 脱离节点 → `SetNextWindowPos` 挪到
+主视口外（造平台视口）→ 拖回 Console 中心（用 ActiveId 挡住自动合并，复现拖拽态）→ 松手帧先调
+`ApplyDockDropRetarget` 再画（与生产顺序一致：NewFrame → 兜底动作 → dockspace 提交 → Begin）。
+断言：资产窗与 Console 的 dock 节点 ID 相等、平台视口回到 1、资产窗矩形等于**当前** Console 节点矩形。
+
+五、红态（缺陷仍在时）
+构建：tmp\build-9-fix.log（源码 = 第二节的 target.name）
+命令：out\build\x64-debug\bin\GPUBackendTester.exe --test TestDockDropRetarget --backend d3d12 --headless 5
+读数：退出码 1；1.2-停靠动作-红.json =
+  {"name":"TestDockDropRetarget","status":"fail","duration_ms":210,"exit_code":1,
+   "error":"E_DOCKDROP_PROBE_DOCKED: 并入后两窗不在同一 dock 节点（nodeAsset=0、nodeConsole=4、LastDropResult=tab-into:Console）"}
+日志摘录：
+  兜底动作前状态：DockId=0 DockNode=0 视口=platform ViewportOwned=1 平台视口数=2
+  兜底动作后状态：DockId=0 DockNode=0 视口=main ViewportOwned=0      ← 只收回了视口，DockId 仍 0
+  并后：hasAssetNode=0 nodeAsset=0 nodeConsole=4 可视口数=2
+结论：用例在缺陷仍在时变红，且红点正是"没设上 DockId"。
+
+六、绿态（最终构建 tmp\build-11-norepair.log；修复只有窗口名这一行）
+同一命令：退出码 0；1.2-停靠动作-绿.json = {"status":"pass","duration_ms":131,"exit_code":0}
+日志（1.2-停靠动作-绿-log.txt）：
+  初始：nodeAsset=6 nodeConsole=5（Console 节点 5）
+  拖出后：viewportOwned=1、可视口数=2
+  兜底动作前：DockId=0 DockNode=0 视口=platform ViewportOwned=1 BeginCount=0 平台视口数=2
+  兜底动作后：DockId=4 DockNode=0 视口=platform ViewportOwned=1     ← DockId 指向 Console 节点
+  落点停靠：并入 Console 所在节点（节点 4）
+  并后：hasAssetNode=1 nodeAsset=4 nodeConsole=4 可视口数=1
+        assetRect=(356,450 749x384) consoleRect(并后)=(356,450 749x384)
+  通过：停靠动作把资产浏览器并入 Console 节点（节点 4）、平台视口回到 1
+
+七、证据文件
+1.2-停靠动作-红.json（红态 result.json）
+1.2-停靠动作-绿.json / 1.2-停靠动作-绿.txt / 1.2-停靠动作-绿-log.txt
+tmp\build-9-fix.log（红态构建） / tmp\build-11-norepair.log（最终构建）

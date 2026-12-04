@@ -1,0 +1,11 @@
+﻿===== 3.1 交互验收（主循环，SendInput 全链，build-11，d3d12）=====
+脚本 tmp\drag-dock.ps1（DPI 感知、读数取几何、WindowFromPoint 进程校验）；读数 test_output\TestEditorImGuiShell_editor.txt
+
+① 拖资产页签出主窗再拖到 Console 中心松手：
+drop_result=tab-into:Console、node_asset=4 == node_console=4、viewports 1(拖中2)→1、截图 3.1-页签合并.png（Console/资产浏览器两页签同节点）
+② 并入后点 Console 页签再点节点区域：cef_tab_visible=0、cef_forward_inject 2009->2009（不增）、cef_pump_ticks 3409->3473（泵不停）
+③ 从合并页签拖到 SceneView/Console 分隔条（不属于任何窗口矩形）：drop_result=reset-default、node_asset=6 != node_console=5、截图 3.1-回默认.png
+④ 门控 CASCADED_IMGUI_DOCKING_NO_DROP_RETARGET=1 下拖 Console 中心：drop_result=reset-default、node 6!=5（红态对照成立）、截图 3.1-门控红态.png
+
+过程缺陷（①首跑抓到，已修复并回归）：兜底把 target.name（Console）当停靠目标=空操作，修为 kAssetBrowserWindow（子 agent 修订记录 3）。
+判据修正（修订记录 4）：②的「帧计数仍涨」改「cef_pump_ticks 仍涨」（静态页无新帧属正常，实测原判据在正确实现下不可满足）。

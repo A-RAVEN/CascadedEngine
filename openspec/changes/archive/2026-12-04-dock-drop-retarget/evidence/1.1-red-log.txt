@@ -1,0 +1,9 @@
+Running: TestDockDropRetarget
+[38;2;128;128;128mTestDockDropRetarget 落点解析 ①：点 (250,200) 在 Console 矩形内 → 命中 Console/0xA
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ① 读数：hit=0 name=- node=0x0（期望 hit=1 name=Console node=0xA） ← 不符
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ②：点 (95,150) 在两窗间隙（Console 左边界 100 之外）→ 未命中
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ② 读数：hit=0 name=- node=0x0（期望 hit=0 name=- node=0x0）
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ③：点 (100,100) 在 Console 左上角边界线上（闭区间）→ 命中 Console/0xA
+[0m[38;2;128;128;128mTestDockDropRetarget 落点解析 ③ 读数：hit=0 name=- node=0x0（期望 hit=1 name=Console node=0xA） ← 不符
+[0m[38;2;128;128;128m[TestDockDropRetarget 失败] E_DOCKDROP_RESOLVE: 落点解析与字面期望不符：①（点 (250,200) 在 Console 矩形内 → 命中 Console/0xA）；③（点 (100,100) 在 Console 左上角边界线上（闭区间）→ 命中 Console/0xA）
+[0m

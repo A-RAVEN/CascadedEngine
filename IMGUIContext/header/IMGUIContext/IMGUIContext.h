@@ -115,6 +115,9 @@ namespace imgui_display
 		bool GetWindowRect(char const* title, cacore::Rect<float>* outRect) const;
 		// 按 ImGui 窗口名读"是否真的 dock 在节点里"（内部 `DockIsActive`）；窗口不存在返回 false。
 		bool IsWindowDocked(char const* title) const;
+		// dock-drop-retarget 1.2 / design D5：按 ImGui 窗口名读它**当前**所在的 dock 节点 ID
+		//（窗口不存在 / 没有 dock 节点返回 false）。读数侧事后从这里读回，不取动作分支自报 —— 防恒真。
+		bool GetWindowDockNodeId(char const* title, uint32_t* outNodeId) const;
 		// 最近一次 SceneView 由 C++ 侧算出的内容区矩形（主视口坐标；独立 oracle，不取 C# 自报）。
 		bool GetLastSceneViewContentRect(cacore::Rect<float>* outRect) const;
 		// 5.2 多 SceneView：按 scene id 读 C++ 侧算出的内容区矩形（每个 id 各存最近一次，
@@ -189,11 +192,6 @@ namespace imgui_display
 		int m_DockingFrameCalls = 0;
 		bool m_NoFrameCallbackLogged = false;
 		int m_ZeroSizeSceneViewSkips = 0;
-		// 4.1 拖回兜底：ImGui 正在拖动一个**浮在平台视口里的**窗口（拖出态），以及被拖的是不是
-		// 资产浏览器窗。松手时若它仍浮着且鼠标落在主窗内，就重建默认 docking 布局把它重新停靠
-		// （当前帧循环下 ImGui 的跨视口停靠没有触发；原生停靠成功时窗口已回主视口，不会重复重建）。
-		bool m_FloatingWindowDragActive = false;
-		bool m_FloatingDragWasAsset = false;
 		// 最近一帧 dockspace 节点矩形（屏幕坐标）与节点是否存在（3.1 结构化读数）。
 		cacore::Rect<float> m_DockNodeRect{};
 		bool m_HasDockNode = false;

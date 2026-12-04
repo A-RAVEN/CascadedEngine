@@ -1,0 +1,7 @@
+Running: TestDockDropRetarget
+[38;2;128;128;128mTestDockDropRetarget 初始布局：nodeAsset=6 nodeConsole=5（Console 节点 5）
+[0m[38;2;128;128;128mTestDockDropRetarget 浮窗载荷就绪：nodeAsset=-（DockNode 为空）、nodeConsole=4（空节点回收后的当前节点）
+[0m[38;2;128;128;128mTestDockDropRetarget 入队帧结束：当帧未并入（nodeAsset=-、nodeConsole=4）
+[0m[38;2;128;128;128mTestDockDropRetarget 下一帧：nodeAsset=4 nodeConsole=4（相等=1）
+[0m[38;2;128;128;128mTestDockDropRetarget 通过：DockContextQueueDock 入队后当帧未并入、下一帧 NewFrame 并入 Console 节点（两窗节点 4）
+[0m

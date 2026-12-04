@@ -1,0 +1,8 @@
+{
+  "id": "一致-004",
+  "claim": "design D2 让实现「用 ImGui::FindHoveredWindow 优先」，但本仓构建实际使用的 imgui 头里没有这个可调用 API：FindHoveredWindow 在 imgui_internal.h 与 imgui.h 精确命中 0，只有 FindHoveredWindowEx(const ImVec2&, bool, ImGuiWindow**, ImGuiWindow**)；imgui.cpp 里的 FindHoveredWindow 只出现在注释，实际函数是 ImGui::FindHoveredWindowEx。按 design 写会编译失败；子 agent 只能自行改成 FindHoveredWindowEx 或 context->HoveredWindow，与 design 点名的符号不符。",
+  "severity": "misleading",
+  "evidence": "design.md:13 逐字「用 `ImGui::FindHoveredWindow` 优先，取不到再按 Rect 遍历」。构建实际使用的两份头：out/build/x64-debug/_deps/imgui-src/imgui_internal.h 与 out/build/x64-relWithDebugInfo/_deps/imgui-src/imgui_internal.h；对两份头跑 Select-String -Pattern \"\\bFindHoveredWindow\\b\" 命中 0，对 imgui.h 命中 0；只有 imgui_internal.h:3245 的 IMGUI_API void FindHoveredWindowEx(const ImVec2& pos, bool find_first_and_in_any_viewport, ImGuiWindow** out_hovered_window, ImGuiWindow** out_hovered_window_under_moving_window)。imgui.cpp 中 FindHoveredWindow 只在注释 L1177/5467/6004/7953 出现，实际定义在 L6007「void ImGui::FindHoveredWindowEx(...)」。design 未提 FindHoveredWindowEx，也未说明四个参数；按 \"ImGui::FindHoveredWindow\" 写无法编译。",
+  "suggestion": "把 design.md:13 改成实际 API，例如 ImGui::FindHoveredWindowEx(io.MousePos, false, &hovered, &hoveredUnderMoving)（或直接用 ImGui::GetCurrentContext()->HoveredWindow），并写明两个出参怎么用；若实现只走 Rect 遍历，就删掉不存在的 API 句，避免子 agent 照抄。",
+  "artifact": "design.md:13；out/build/x64-debug/_deps/imgui-src/imgui_internal.h:3245；out/build/x64-debug/_deps/imgui-src/imgui.cpp:6007"
+}

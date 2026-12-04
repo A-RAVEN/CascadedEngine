@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-001",
+  "claim": "IMGUIContext.cpp 的兜底段与默认布局重建段的代码事实与工件一致：兜底日志「浮出的资产浏览器在主窗上松手（原生跨视口停靠未触发），重建默认 docking 布局把它重新停靠」真实存在、动作逐字是 `m_DockLayoutBuilt = false;`；重建块是 `if (!m_DockLayoutBuilt)` 且块内 DockBuilderSplitNode ×4 + DockBuilderDockWindow ×6；注释「首帧建完节点后不再重建」逐字存在；六个窗口名契约常量（Hierarchy/Inspector/SceneView/SceneView2/Console/资产浏览器）的常量名与字符串拼写均与工件描述一致。",
+  "verdict": "confirmed",
+  "severity": "minor",
+  "evidence": "命令 1（兜底段与重建块）：Select-String -Path IMGUIContext\\IMGUIContext.cpp -SimpleMatch -Pattern \"m_DockLayoutBuilt = false;\",\"浮出的资产浏览器在主窗上松手\",\"if (!m_DockLayoutBuilt)\",\"首帧建完节点后不再重建\"\n真实输出：455: m_DockLayoutBuilt = false; ／ 474: if (!m_DockLayoutBuilt) ／ 478: // 被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做拖拽布局持久化）。 ／ 600: m_DockLayoutBuilt = false; ／ 601: CA_LOG(\"IMGUIContext：浮出的资产浏览器在主窗上松手（原生跨视口停靠未触发），\"（602 行续写「重建默认 docking 布局把它重新停靠」）。\n命令 2（块内调用计数，取 473..515 行切片）：SplitNode=4，DockWindow=6。真实输出：SplitNode=4 ／ DockWindow=6（483/488/491/500 为 DockBuilderSplitNode；501-506 依次为 Hierarchy/Inspector/SceneView/SceneView2/Console/资产浏览器）。\n命令 3（窗口名契约常量）：Select-String -Path IMGUIContext\\IMGUIContext.cpp -Pattern 'static char const\\* const k(Hierarchy|Inspector|SceneView|SceneView2|Console|AssetBrowser)Window'\n真实输出：54: kSceneViewWindow = \"SceneView\"; ／ 56: kSceneView2Window = \"SceneView2\"; ／ 68: kHierarchyWindow = \"Hierarchy\"; ／ 69: kInspectorWindow = \"Inspector\"; ／ 70: kConsoleWindow = \"Console\"; ／ 74: kAssetBrowserWindow = \"资产浏览器\";（50 行注释「窗口名契约（design D2）」）。\n读文件另核：兜底段在 UpdateDockingFrame 内（600 行置 false），同帧随后调用 SubmitDockingFrame（634 行），所以「置 false → 同帧重建」链条成立。",
+  "suggestion": "无需改动。唯一提示：design D1 的「DockBuilderSplitNode × 4」把 :500 那次（返回值赋给 right 而非 center）也算入，计数正确；若实现时改动默认布局，需同步这两个计数（4 与 6）。"
+}
