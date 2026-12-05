@@ -1,0 +1,84 @@
+editor-agent-control 任务 1.2 —— ui-screenshot（全 C++ 侧：镜像捕获 + Readback + WIC 编码 + 落盘）
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、实现定点（设计 D2 / D6 点名的每一处）
+   * 镜像入口：IMGUIContext::Draw(GPUGraph*, ImageHandle captureTarget) 里，请求帧把主视口的同一份绘制数据
+     额外喂进捕获 RT（`if (isMainViewport && m_AgentCaptureArmed && !captureTarget.IsValid() && ...) target =
+     ImageHandle(m_AgentCaptureTexture);`）。调用方已给捕获目标（Present 证明路径）时不动它。
+   * 捕获 RT：IMGUIContext::EnsureAgentCaptureTexture() —— 按主窗口 backbuffer 描述符建
+     `E_R8G8B8A8_UNORM` + `eTransferSrc|eTransferDst|eRT`，跨请求复用（尺寸变了才重建）。无请求帧不建 RT。
+   * Readback：IMGUIContext::CompleteAgentScreenshot() —— `p_RenderBackend->Readback(ImageHandle(rt), pixels)`
+     然后 `token->Wait()`（present 证明同款同步模式）。**全在 C++**，绑定面零扩展（C# 侧没有 Readback，未加）。
+   * WIC PNG 产品化：`IMGUIContext/PngWic.cpp`（先例 Test/CefOsrSpike/png_wic.cpp 提炼；只保留编解码 +
+     往返自校验，落点是 IMGUIContext 模块而不是 spike 目录）。编码后**解码回来逐字节比对**（design D6 的
+     风险缓解），成功才回 ok=1。
+   * 落盘：`<统一临时根>\agent-shots\shot-<YYYYMMDD-HHMMSS-mmm>-<请求号>.png`（统一临时根 = cacore::CascadedTemp，
+     env CASCADED_TMP_DIR 优先；与 C# 的 Scripting.Managed.CascadedTemp 同一根）。
+   * C# 侧只回 {path,width,height}：EditorProtocol.BuildScreenshotResult，值全部来自 C++ 应答。
+   * panel 裁剪：`panel:<ImGui 窗口名>` → GetWindowRect 取窗矩形；扣除主视口原点（ImGui 窗口矩形是屏幕坐标，
+     主视口 Pos = 主窗客户区原点）后按 backbuffer/DisplaySize 比例换算，四舍五入（±1px，与 CefPanelHost
+     waitForSizeNear 同口径）。
+   * 最小化：IsMainWindowMinimized()（IWindow::GetWindowMinimized = GLFW_ICONIFIED）为真 ⇒ 直接回
+     E_AGENT_MINIMIZED，不捕获、不回空图/旧图。
+
+二、实测（真实输出）
+
+运行：out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend vulkan
+      （CASCADED_EDITOR_AGENT=1；交互模式，服务端口 18491；日志 tmp\1.2-shell-on2.log / 1.2-shell-on3.log）
+客户端：tmp\agent-probe.ps1（WS，ws://localhost:18491/ws）
+
+2.1 全窗截图（target=window）
+  recv: {"type":"result","requestId":52,"ok":true,"value":{"path":"E:\\Projects\\CascadedEngine\\tmp\\agent-shots\\shot-20261205-161013-599-2.png","width":1000,"height":640}}
+  读数字段：shell_client=1000x640、shell_backbuffer=1000x640 ⇒ PNG 尺寸 == 主窗客户区/交换链尺寸（1000x640，差 0）。
+  PNG 可解码：System.Drawing 载入成功（tmp\png-sample.ps1）。
+  遮挡态自证（**关键**）：同一时刻宿主的窗口状态读数是
+    「IsWindowVisible=1 IsIconic=0 前台=0（前台只作诊断，不置前）」
+  ⇒ 截这张图时编辑器**不是前台窗口**（被其它窗口盖着），而画面内容仍然采到了全部特征色：
+
+  SceneView 区（客户端坐标 181,0,637,375；= 读数 shell_winrect_sceneview 510,358,637,375 减去主视口原点 329,358）：
+    rect=181,0,637,375 左上(10%)=(0,127,0,255) 右上(10%)=(0,127,0,255) 左下(10%)=(0,127,0,255)
+    右下(10%)=(0,127,0,255) 中心=(255,0,0,255)
+    features sampled=26625 green(0,128,0)+-2=22318 red(255,0,0)+-2=1073
+  ⇒ 绿底与红三角都命中（写死色 (0,128,0)/(255,0,0)，容差 ±2；实际绿读数是 (0,127,0)，与既有 present 证明
+    的 `green == 127` 同一实测值）。
+
+  资产面板区（客户端坐标 181,377,637,263）：
+    rect=181,377,637,263 左上(10%)=(14,14,14,240) 右上(10%)=(14,14,14,240) 左下(10%)=(20,23,28,255)
+    右下(10%)=(28,33,41,255) 中心=(20,23,28,255)
+    distinct_colors=102
+  ⇒ 面板区非纯色（102 种颜色）。
+
+  证据图：evidence/1.2-遮挡态自证-全窗.png
+
+2.2 panel 裁剪（target=panel:资产浏览器）
+  recv: {"type":"result","requestId":51,"ok":true,"value":{"path":"E:\\Projects\\CascadedEngine\\tmp\\agent-shots\\shot-20261205-161009-311-1.png","width":637,"height":263}}
+  同帧读数 shell_winrect_asset=510,735,637,263（宽高 637x263）
+  ⇒ PNG 尺寸 637x263 == 窗矩形宽高（差 0，规格要求 ±1px）。
+  证据图：evidence/1.2-panel裁剪-资产浏览器.png
+
+2.3 红态 selftest=wrong-src（落点=捕获 pass 的源选择分支：故意不喂捕获 RT）
+  recv: {"type":"result","requestId":61,"ok":true,"value":{"path":"E:\\Projects\\CascadedEngine\\tmp\\agent-shots\\shot-20261205-161446-054-1.png","width":1000,"height":640}}
+  （应答仍是合法 PNG —— 红态要判的是**内容**，不是错误码）
+  采样同一 SceneView 区：rect=181,0,637,375 五点全 =(0,0,0,0)
+    features sampled=26625 green(0,128,0)+-2=0 red(255,0,0)+-2=0
+  采样面板区：distinct_colors=1（纯色）
+  ⇒ 绿底/红三角/面板非纯色三条断言全部不成立 ⇒ 内容自证判红（证明该判据能失败，不是恒真）。
+  证据图：evidence/1.2-wrong-src-红态.png（整张全零）
+
+2.4 最小化（E_AGENT_MINIMIZED）
+  先把测试窗最小化：tmp\win-minimize.ps1 -Title "ImGui Editor Shell Test Window" -Action minimize
+    → hwnd=0xB10E74 matches=1，IsIconic=True IsWindowVisible=True 前台=0
+    → 宿主读数 shell_minimized=1
+  再发 ui-screenshot：
+  recv: {"type":"result","requestId":71,"ok":false,"error":{"code":"E_AGENT_MINIMIZED",
+    "message":"目标窗口已最小化（ImGui 视口 IsMinimized 使绘制跳过、捕获 pass 无内容）：不是空图也不是旧图"}}
+  还原（SW_SHOWNOACTIVATE，不置前）：IsIconic=False IsWindowVisible=True 前台=0
+  ⇒ 错误码断言成立，且没有回空图/旧图。
+
+三、构建
+命令：python build.py --config Debug --configure　日志：tmp\build-1.2.log / tmp\build-1.2b.log
+结果：两次都是 BUILD SUCCESSFUL（末次 42.6s 级编译）。
+
+四、零常态开销
+  UpdateDockingFrame 开头只在门控开时读一个环境变量 + 读一条请求；没有请求就不建 RT、不跑捕获 pass、
+  不读回（代码路径 `if (IsEditorAgentGateEnabled()) { PublishEditorAgentReady(); PollAgentChannel(); }`）。

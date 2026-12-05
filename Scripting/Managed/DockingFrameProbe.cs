@@ -75,6 +75,8 @@ namespace Scripting.Managed
         {
             public override void OnFrame()
             {
+                if (Environment.GetEnvironmentVariable(ModeVariable) == "throw-void")
+                    throw new InvalidOperationException("reverse-void sentinel");
                 ++s_onFrameTicks;
                 Write("tick", s_onFrameTicks);
                 AppendTrace(s_onFrameTicks);
@@ -88,7 +90,7 @@ namespace Scripting.Managed
                 }
                 catch (Exception ex)
                 {
-                    // 反向代理会把 OnFrame 的异常吞掉、只记 LastError；这里主动写进读数文件，C++ 侧能直接看到。
+                    // 场景探针把绘制失败写入本帧读数。
                     Write("probe_error", "OnFrame 异常：" + ex.GetType().Name + ":" + ex.Message);
                 }
             }
@@ -217,6 +219,10 @@ namespace Scripting.Managed
             s_ui = new IImGuiUISurface { ImGui = s_imgui, Implementation = new DockingUI() };
             s_ui.Handle = IImGuiUIBindings.Create(s_ui.Implementation);
             Write("ui_handle", s_ui.Handle);
+            if (Environment.GetEnvironmentVariable(ModeVariable) == "reverse-void")
+            {
+                Write("second_ui_handle", IImGuiUIBindings.Create(new DockingUI()));
+            }
             Write("ui_created", 1);
             Write("bind_error", s_bindError.Length == 0 ? "-" : s_bindError);
             s_initialized = true;

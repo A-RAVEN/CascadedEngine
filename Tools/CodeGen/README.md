@@ -1338,3 +1338,6 @@ CodeGen: 拒绝 IBindRowOverloadReject::Set 与 Set —— ③ 依赖隐式转�
 
 **退出码**：0 = 解析成功；2 = 写 `--out` 失败；3 = libclang 解析失败或诊断里有 error。
 
+### 反向 void 回调异常
+
+注册线程上的托管 void 覆写抛出异常时，生成桥接住托管异常；原生代理在同一次调用内向 C++ 调用者抛出 `ReverseBindingError`。错误码为 1012，消息含接口方法名和托管异常文本。成功调用不会重报旧错误。行为用例为 `TestReverseVoidCallback`，运行方法见 [测试规范](../../docs/testing.md)。

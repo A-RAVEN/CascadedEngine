@@ -294,7 +294,7 @@ namespace cacore
         template <char... c>
         static PathHash const& StaticPathHash() {
             constexpr static std::size_t n = sizeof...(c);
-            constexpr static const char data[n] = { c... };
+            constexpr static const char data[n + 1] = { c..., '\0' };
             default_hashclass hasher{};
             hasher(data, n);
             static const result_type hashVal = static_cast<result_type>(hasher);
@@ -446,7 +446,7 @@ namespace cacore
         template <char... c>
         static NameHash const& StaticNameHash() {
             constexpr static std::size_t n = sizeof...(c);
-            constexpr static const char data[n] = { c... };
+            constexpr static const char data[n + 1] = { c..., '\0' };
             default_hashclass hasher{};
 			hasher(data, n);
             static const result_type hashVal = static_cast<result_type>(hasher);

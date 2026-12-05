@@ -1273,7 +1273,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			pendingDependencies.push_back(&passDeps.back());
 		}
 
-		for (size_t prevPass = 0; prevPass < passDeps.size() - 1; ++prevPass)
+		for (size_t prevPass = 0; prevPass < passDeps.size(); ++prevPass)
 			for (size_t latterPass = prevPass + 1; latterPass < passDeps.size(); ++latterPass)
 				passDeps[prevPass].CheckAddSuccessor(&passDeps[latterPass]);
 

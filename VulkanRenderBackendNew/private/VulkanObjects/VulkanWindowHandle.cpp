@@ -129,7 +129,8 @@ namespace graphics_backend
 		swapchainInfo.imageExtent = m_Extent;
 		swapchainInfo.imageArrayLayers = 1;
 		// imageUsage must be a subset of supportedUsageFlags (VUID-VkSwapchainCreateInfoKHR-imageUsage-01275)
-		vk::ImageUsageFlags desiredUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferDst;
+		vk::ImageUsageFlags desiredUsage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferDst
+			| vk::ImageUsageFlagBits::eTransferSrc;
 		swapchainInfo.imageUsage = desiredUsage & capabilities.supportedUsageFlags;
 		if (swapchainInfo.imageUsage != desiredUsage)
 		{
@@ -203,7 +204,7 @@ namespace graphics_backend
 
 		// editor-window-panel（⑩）：呈现前回读窗口交换链 image 需要 TRANSFER_SRC 能力位。
 		m_SupportsBackbufferTransferSrc =
-			(capabilities.supportedUsageFlags & vk::ImageUsageFlagBits::eTransferSrc) != vk::ImageUsageFlags{};
+			(swapchainInfo.imageUsage & vk::ImageUsageFlagBits::eTransferSrc) != vk::ImageUsageFlags{};
 		CA_LOG_INFO("Swapchain created: {}x{}, {} images, backbufferTransferSrc={}", m_Extent.width, m_Extent.height,
 		            m_SwapchainImages.size(), m_SupportsBackbufferTransferSrc ? 1 : 0);
 	}

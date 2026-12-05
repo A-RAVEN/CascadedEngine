@@ -43,9 +43,11 @@
 
 - `requestId`：整数，由客户端分配，连接内不要求唯一，但客户端应保证在收到对应结果前不重复，否则
   结果无法区分。服务端原样回填。
-- `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets` / `asset-details`。
+- `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets` / `asset-details` /
+  `ui-screenshot` / `ui-action` / `ui-query`（后三条是 agent 控制命令，见 2.8；命令集共十条）。
 - `objectId`：对象编号。对象作用域命令（`get-object` / `set-title` / `set-size` / `undo`）必填；
-  **非对象作用域命令**（`list-objects` / `list-assets` / `asset-details`）不使用该字段（缺省即可，给了也被忽略）。
+  **非对象作用域命令**（`list-objects` / `list-assets` / `asset-details` / `ui-screenshot` / `ui-action` /
+  `ui-query`）不使用该字段（缺省即可，给了也被忽略）。
 - `args`：
   - `get-object`：无（可省略）。
   - `list-objects`：无（可省略）。
@@ -58,6 +60,12 @@
     **> dock 高**（即 `高度 > 底部资产浏览器 dock 的高`，dock 高默认 240、`CASCADED_EDITOR_DOCK_HEIGHT`
     可配），否则 `E_INVALID_ARG`（杜绝视口宽 ≤ 0 或视口高 = 高 − dock 高 ≤ 0）。
   - `undo`：无（可省略）。
+  - `ui-screenshot`：`{ "target": <string>, "selftest"?: <string> }`，`target` 必填：`window`（整帧）或
+    `panel:<ImGui 窗口名>`（按该窗矩形裁剪）。字段语义与 `selftest` 取值见 2.8。
+  - `ui-action`：`{ "target"?: <string>, "expression"?: <string>, "selftest"?: <string> }`，`target` 与
+    `expression` **二选一必填**：给 `target` = `select-tab`（切到该 ImGui 窗口的页签），给 `expression` =
+    `page-eval`（在该面板页面里求值）。两者同给或都不给 = `E_BAD_MESSAGE`（args 形状不符）。
+  - `ui-query`：`{ "selftest"?: <string> }`，无必填字段。
 
 ### 2.4 S→C `result`
 
@@ -85,6 +93,9 @@
 | `undo` | `{ "object": { id, title, width, height } }`（撤销后的状态） |
 | `list-assets` | `{ "assets": [ AssetEntry, ... ] }`（条目形状见 2.6；目录存在但无文件时为空数组。条目既含资产根的文件条目（数据型），也含显示提供者产出的源条目与略去标记条目） |
 | `asset-details` | `{ "path": <string>, "kind": <string>, "exists": <bool>, ... }`（按需详情，形状见 2.7；不存在/非法路径回错误 `E_ASSET_DETAILS`） |
+| `ui-screenshot` | `{ "path": <string>, "width": <int>, "height": <int> }`（PNG 的**绝对路径**，落盘在 `<统一临时根>\agent-shots\`；形状见 2.8） |
+| `ui-action` | `{ "action": <string>, "window": <string>, "selected": <string>, "result": <any> }`（`action` = `select-tab` 时 `window` / `selected` 有值；`action` = `page-eval` 时只有 `result`；见 2.8） |
+| `ui-query` | `{ "tick": <int>, "cpp": { ... }, "shell": { ... }, "page": { ... } }`（分组聚合，见 2.8） |
 
 对象快照 `object` 的字段类型：`id`、`width`、`height` 为整数，`title` 为字符串。
 资产条目 `AssetEntry` 的字段与取值范围见 2.6。
@@ -180,6 +191,57 @@
   「路径不存在」；`exists:false` 只用于条目合法但底层源文件确实缺失的情况（`shader-module` 的缺源模块）。
 - 详情是**按需**的：`list-assets` 不返回这些字段；前端选中条目后才发本命令。
 
+### 2.8 agent 控制命令 `ui-screenshot` / `ui-action` / `ui-query`
+
+editor-agent-control 引入的三条命令。它们**非对象作用域**（不带 `objectId`），只对**编辑器 ImGui 壳**
+（`CASCADED_EDITOR_UI=imgui` 的 ImGui 门控帧宿主）有意义，且受独立门控约束。
+
+**门控 `CASCADED_EDITOR_AGENT`**：进程环境变量，默认**关**；`1` = 开。关时三条命令都回
+`E_AGENT_DISABLED`（`message` 点名门控名）。门控开、但该进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）
+或请求在超时内没有应答时，同样回 `E_AGENT_DISABLED`（`message` 点名是哪一种原因）。
+
+**命令字段表**（args；字段名区分大小写）：
+
+| 命令 | args | 必填 / 取值 |
+|---|---|---|
+| `ui-screenshot` | `{ "target": string, "selftest"?: string }` | `target` 必填：`window` = 整帧；`panel:<ImGui 窗口名>` = 按该窗矩形裁剪（±1px，取整与 CefPanelHost 的 `waitForSizeNear` 同口径） |
+| `ui-action` | `{ "target"?: string, "expression"?: string, "selftest"?: string }` | `target` / `expression` 二选一：`target` = 要切换到的页签所属 ImGui 窗口名（`select-tab`）；`expression` = 面板页面里的 JS 表达式（`page-eval`）。同给或都不给 = `E_BAD_MESSAGE` |
+| `ui-query` | `{ "selftest"?: string }` | 无必填 |
+
+`selftest` 是**仅测试用**的红态构造字段（生产客户端不设）：`ui-screenshot` 认 `wrong-src`（捕获 pass 取空源）、
+`ui-action` 认 `no-inject`（注入点跳过）、`ui-query` 认 `stale-query`（回上一 tick 缓存）。未识别的取值 =
+`E_INVALID_ARG`（参数非法，零原生调用）。
+
+**行为**：
+
+- `ui-screenshot` **全 C++ 侧完成**：ImGui 绘制数据经既有镜像入口
+  `IMGUIContext::Draw(GPUGraph*, ImageHandle captureTarget)` 额外提交一张捕获 RT（**无请求帧不执行**，
+  零常态开销）→ C++ Readback（present 证明同款同步模式）→ WIC 编码 PNG → 落盘
+  `<统一临时根>\agent-shots\<时间戳>.png`；C# 只把 `{path, width, height}` 回传。绑定面零扩展
+  （C# 侧没有 Readback，捕获/编码/落盘都不经绑定）。目标窗口**最小化**时回 `E_AGENT_MINIMIZED`
+  （帧循环照跑但绘制被跳过、捕获无内容；MUST NOT 回空图或旧图）。
+- `ui-action` **不经 OS 输入**：`select-tab` 在 `IMGUIContext::UpdateDockingFrame` 的 `NewFrame` 之前
+  的注入点用 `ImGuiIO::AddMousePosEvent` / `AddMouseButtonEvent` 注入点击；`page-eval` 走 CEF 的
+  `Runtime.evaluate`（`returnByValue=true`）。注入是进程内 io 事件，**不改 OS 键态**（`CefPanelHost.PumpInput`
+  读 OS 真值，注入不触发页面转发）。agent 驱动期间用户不操作鼠标（混合场景语义未定义）。
+  MUST NOT 合成 OS 输入（`SendInput` / `mouse_event`）。
+- `ui-query` 回**分组 JSON**：`cpp` 组 = 窗矩形 / dock 节点 ID / 页签选中（字段名保留 C++ 读数原命名，
+  即 `shell_winrect_*` / `shell_windocked_*` / `shell_dock_node_*` / `shell_dock_tab_*`）；`shell` 组 =
+  壳状态（`cef_tab_visible` 等，字段名保留 C# 读数原命名）；`page` 组 = 页面 DOM 摘要。三套来源格式各异，
+  **不强行同名**。**同 tick 对账**：响应 `tick` = 壳帧号；该 tick 的 C++ 读数块（以 `agent_tick=<tick>`
+  起、`agent_block_end` 止，追加在 `CASCADED_EDITOR_READINGS_FILE` 指向的读数文件里）中的同名键
+  MUST 与 `cpp` 组一致。
+
+**示例**：
+
+```json
+C→S  {"type":"command","requestId":21,"command":"ui-screenshot","args":{"target":"panel:资产浏览器"}}
+S→C  {"type":"result","requestId":21,"ok":true,"value":{"path":"E:\\Projects\\CascadedEngine\\tmp\\agent-shots\\20261205-153000-123.png","width":480,"height":240}}
+C→S  {"type":"command","requestId":22,"command":"ui-action","args":{"target":"Console"}}
+S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab","window":"Console","selected":"Console","result":null}}
+```
+
+
 ## 3. 错误码
 
 | 码 | 触发条件 | 是否入引擎队列 |
@@ -192,6 +254,8 @@
 | `E_BAD_MESSAGE` | 形状错误：不是 JSON 对象、缺 `type`、未知 `type`、缺 `requestId`、未知 `command`、缺必需 `objectId`、`args` 形状不符 | 否（零原生调用） |
 | `E_ASSET_ROOT` | 资产根 / 内容根不可用：资源注册表门面未绑定、资源根路径为空串、资源根目录不存在、工程根不可用、**内容根 `CAResources` 不存在**、枚举 IO 错误、门面底层抛错（错误码 1014）；或 shLib 源映射失败（字节提取条数与声明不符）。`message` 必须点名是哪一种原因 | 是（`list-assets` 的枚举在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
 | `E_ASSET_DETAILS` | `asset-details` 无法回答：`args` 里的 `path` / `kind` 缺失或不是非空字符串、路径非法（绝对路径 / 含 `..` 段）、路径不存在、内容根不可用、没有提供者能回答该条目。`message` 必须点名是哪一种原因 | 是（详情查询在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
+| `E_AGENT_DISABLED` | agent 命令不可用：门控 `CASCADED_EDITOR_AGENT` 未开（`message` 点名门控名）；或该进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）；或请求在超时内没有应答。`message` 必须点名是哪一种原因。**关闭时三条 agent 命令零原生调用** | 否（门控判断在主线程命令执行前，零原生调用） |
+| `E_AGENT_MINIMIZED` | `ui-screenshot` 时目标窗口最小化：帧循环照跑但 ImGui 视口 `IsMinimized` 使绘制跳过、捕获 pass 无内容。`message` 点名「最小化」。MUST NOT 回空图或旧图 | 是（截图请求在主线程命令执行内受理；错误在该 `requestId` 的结果里回） |
 
 约定：
 

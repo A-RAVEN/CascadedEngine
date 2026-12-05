@@ -3,9 +3,7 @@
 ## Purpose
 
 托管实现原生接口的反向投影能力：C ABI 面第五类"函数表 + user"形状、C++ 代理 / C# 抽象基类 / 注册 glue / releaseUser 三件产物、单一强所有者 + 借用句柄所有权、注册线程 + 失败哨兵、错误通道，以及检查管线的反向集成。
-
 ## Requirements
-
 ### Requirement: 反向接口必须生成代理、抽象基类与注册 glue 三件产物
 对标注为反向的 C++ 接口，生成器 MUST 产出：① C++ 代理 `<I>Proxy : public <I>`（每**被绑定**纯虚方法体调对应函数指针槽）；② C# 公开抽象基类（去 I 前缀加 Base，IResource→ResourceBase、IResourceFactory→ResourceFactoryBase），每**被绑定**虚方法对应 abstract 托管方法；③ glue `<I>_CreateImpl(void* user, <每被绑定虚方法投影 fnptr>..., void (*releaseUser)(void*)) → 强句柄` + `<I>_ReleaseImpl`。C ABI 面 MUST 用**独立第五类**形状"函数表 + 不透明 user"（MUST NOT 表述成第 4 类扩展，第 4 类仍是单回调）；**一虚方法 MAY 投影成多条函数指针**（两段式 Len/Copy），对齐 MUST 按"每被绑定虚方法的投影槽集合"逐条对，MUST NOT 用"函数指针总数=虚方法数"。每条函数指针参数 MUST 仍在前四类内。生成物 MUST 落构建目录 codegen/bindings（经 CascadedBindingDir 编进程序集），MUST NOT 写回 Scripting/Managed/（csproj 明文不放生成绑定）。
 
@@ -56,3 +54,17 @@
 #### Scenario: 反向夹具六条行为断言
 - **WHEN** 跑 conformance 反向行（结构 CoreTests、行为 tester）
 - **THEN** 六条 MUST 全过；代理改空体/注销保留保活项/无守卫时对应断言 MUST 非零退出点名
+
+### Requirement: 反向 void 回调的托管异常必须在本次调用内交付
+
+生成的原生代理 MUST 在注册线程调用反向 void 方法时，将托管实现抛出的异常在本次调用内交付给原生调用者，包含错误码 1012、方法名和原始异常消息。托管桥 MUST 捕获异常，错误信息的消费 MUST 按实例隔离。
+
+#### Scenario: 回调只执行一次
+
+- **WHEN** 原生调用者只调用一次托管覆写的 void 方法，且覆写抛出含已知文本的异常
+- **THEN** 调用者在该次调用中捕获对应原生错误并核对 1012、方法名和原文
+
+#### Scenario: 错误已消费
+
+- **WHEN** 原生侧处理该错误后，在同一实例及另一实例上分别调用成功的 void 回调
+- **THEN** 两次调用均成功，不会再次报告之前的异常

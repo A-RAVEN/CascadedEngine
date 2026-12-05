@@ -131,6 +131,10 @@
 | `CASCADED_CEF_PANEL_URL` | CEF 面板加载的 URL（测试用它切 D1a 动态页 / assets.html） | 不设时 `http://localhost:<CASCADED_EDITOR_PORT>/assets.html` | 任意合法 URL |
 | `CASCADED_CEF_CDP_PORT` | CEF 的 `--remote-debugging-port`（oracle 的 CDP 端点） | `18395` | `1`-`65535`（非法值退回默认） |
 | `CASCADED_CEF_PANEL_MOUSE` / `_MOUSE_BUTTON` / `_MOUSE_WHEEL` | headless 合成鼠标注入（主视口相对坐标 `x,y` / `0|1` / 像素增量），供 `TestCefWebPanel` 直调 CEF 原生输入 | 不设（退到真实窗口鼠标） | `x,y` + 整数 |
+| `CASCADED_EDITOR_AGENT` | agent 控制命令门控（editor-agent-control）：`ui-screenshot` / `ui-action` / `ui-query` 三条命令是否可用 | **不设（默认关）** | `1` = 开；空串或 `0` = 关（关时三命令都回 `E_AGENT_DISABLED`，`message` 点名门控名，零原生调用） |
+| `CASCADED_AGENT_REQUEST_ID` / `CASCADED_AGENT_READY` / `CASCADED_AGENT_TICK` | agent 三命令的**进程内通道**变量（C# `AgentChannel` ↔ C++ `IMGUIContext` 共用）：待处理请求旗标 / C++ agent 侧就绪 / 本 tick 壳帧号 | 不设 | 由两侧自己写；测试的用例环境清理守卫会清掉，**不是给用户配的** |
+
+**agent 三命令的错误码（editor-agent-control）**：`E_AGENT_DISABLED` —— 门控未开（默认关）、或该进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）、或请求超时没有应答，`message` 点名是哪一种；`E_AGENT_MINIMIZED` —— `ui-screenshot` 时目标窗口最小化（帧循环照跑但 ImGui 视口 `IsMinimized` 使绘制跳过、捕获 pass 无内容），不会回空图或旧图。协议字段见 `Scripting/Managed/Editor/PROTOCOL.md` 2.8；`ui-screenshot` 的 PNG 落 `<统一临时根>\agent-shots\`。
 
 其余开关：`CASCADED_EDITOR_SELFTEST=no-runtime`（**仅 Debug**：模拟 WebView2 运行时缺失 → 明确禁用、不崩）、`CASCADED_EDITOR_SELFTEST=no-dock-controller`（运行时正常、第一控制器建成，只让**底部 dock 的第二控制器**创建失败 → 明确禁用；no-runtime 在 NewWindow 前返回，覆盖不到这条分支）、`CASCADED_EDITOR_SELFTEST=no-facade`（跳过资源注册表门面绑定 → `list-assets` 必回 `E_ASSET_ROOT`，供资产浏览失败面用；**不限 Debug**）、`CASCADED_EDITOR_SELFTEST=capture-dock=<png 路径>`（dock 控制器就绪后每约 0.5 秒把 dock 当前渲染内容用 `CapturePreviewAsync` 覆盖落盘；供视觉验收抓窗，**不置前、不最小化、不移动用户窗口**）、`CASCADED_EDITOR_STOP=1`（主动停服务，测试收尾用）、`CASCADED_EDITOR_READINGS_FILE`（读数行同时追加到该文件，测试用）、`CASCADED_EDITOR_DISPLAY_PROOF=1`（可选屏幕捕获诊断）、`CASCADED_READBACK_FORCE_NO_BB_TRANSFER`（**仅 Debug**：强制窗口 backbuffer 回读走"能力不支持"拒绝分支，供红态）。
 

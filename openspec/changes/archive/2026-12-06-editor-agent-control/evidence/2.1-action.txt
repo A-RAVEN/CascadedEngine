@@ -1,0 +1,65 @@
+editor-agent-control 任务 2.1 —— ui-action（select-tab 注入 + page-eval；禁 OS 输入）
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、实现定点
+   * 注入点（design D3）：`IMGUIContext::UpdateDockingFrame()` 的 `NewFrame()` **之前**调 `PollAgentChannel()`
+     → `InjectAgentSelectTab()`。用的是 `ImGuiIO::AddMousePosEvent` / `AddMouseButtonEvent`（进程内 io 事件），
+     **不碰 OS 输入**。
+   * 页签矩形：按 ImGui 自己的布局公式取（`BarRect.Min + (tab->Offset − ScrollingAnim, 0)`，宽 tab->Width，
+     高 BarRect 高），与 `imgui_widgets.cpp` 的 `TabItemEx` 同一公式。
+   * 四拍注入（实测踩出来的必要节奏）：同一帧里「移动 + 按下」会被 ImGui 的输入节流（trickle）拆到下一帧，
+     按下与松开挤进同帧就看不成一次点击。所以：第 1 拍只送位置 → 第 2 拍送按下 → 第 3 拍送松开 →
+     第 4 拍读真实页签并应答。应答里的 `selected` 是**事后从 ImGui 状态读回的真实页签**，不是请求回声。
+   * page-eval：`CefPanelHost.AgentEvaluate` → `CefCdpClient.Evaluate`（既有 `Runtime.evaluate` 链，
+     `returnByValue=true`），回 JSON 文本。无 click-window（design D3 已删除：SceneView 只画 `ImGui::Image`，
+     对 CEF 面板是空操作）。
+
+二、零 OS 输入的闭环实测（真实输出）
+
+运行：GPUBackendTester.exe --test TestEditorImGuiShell --backend vulkan（CASCADED_EDITOR_AGENT=1，交互模式）
+客户端：tmp\agent-probe.ps1（WS）
+
+2.1 第 1 步：page-eval 选中资产（不点任何东西）
+  请求：{"target":""} 改用 expression：
+    ui-action {"expression":"(function(){var r=document.querySelector('.tree-file[data-path=\"Shaders/FinalBlit.slang\"]');if(!r)return 'missing';r.click();return r.getAttribute('data-path');})()"}
+  应答：{"type":"result","requestId":163,"ok":true,"value":{"action":"page-eval","window":"","selected":"","result":"Shaders/FinalBlit.slang"}}
+  随后 ui-query：shell.cef_tree_selected="Shaders/FinalBlit.slang"、page.selected="Shaders/FinalBlit.slang"
+  ⇒ 选中态经页面求值落到壳读数与页面 DOM 两处。
+
+2.2 第 2 步：select-tab Console
+  应答：{"type":"result","requestId":161,"ok":true,"value":{"action":"select-tab","window":"Console","selected":"Console","result":null}}
+  ui-query：cpp.shell_dock_tab_asset="Console"、cpp.shell_dock_tab_console="Console"、shell.cef_tab_visible=0
+  读数文件：cef_tab_visible=0
+  ⇒ 页签真的切到了 Console（资产面板让出选中态）。
+
+  注入的独立读数（同帧帧末探针，写进读数文件）：
+    agent_probe_clicked=1
+    agent_probe_down=1
+    agent_probe_hoveredid=3934508646   ← 与 agent_probe_console_tabid=3934508646 相等（命中的就是 Console 页签）
+    agent_probe_activeid=3934508646
+    agent_probe_tabbar_next=3934508646  ← TabBarQueueFocus 生效（下一帧 TabBarLayout 应用）
+    agent_probe_tabbar_selected=2396791515（资产页签，切换前一帧）
+  ⇒ 「点击事件到没到 ImGui、命中谁」都是实测读数，不是推断。
+
+2.3 第 3 步：select-tab 资产浏览器（切回）
+  应答：{"type":"result","requestId":165,"ok":true,"value":{"action":"select-tab","window":"资产浏览器","selected":"资产浏览器","result":null}}
+  ui-query：shell.cef_tab_visible=1、page.selected 仍是 Shaders/FinalBlit.slang（选中态没丢）
+  ⇒ 「选中资产 → 切 Console → 切回」三步全程零 OS 输入完成，每步 ui-query 对账。
+
+2.4 红态 selftest=no-inject（落点=注入函数入口整段跳过）
+  应答：{"type":"result","requestId":167,"ok":true,"value":{"action":"select-tab","window":"Console","selected":"资产浏览器","result":null}}
+    ⇒ 回的 `selected` 仍是「资产浏览器」：没切过去（真读数，不是回声）
+  读数文件：cef_tab_visible=1（请求切 Console 但实际没切）
+  ⇒ 驱动序列断言判红（证明「切页签」这条判据能失败）。
+
+三、grep 判据：实现文件里没有 OS 输入合成
+  git grep -n -E "SendInput|mouse_event" -- IMGUIContext/IMGUIContext.cpp IMGUIContext/AgentControl.cpp
+    Scripting/Managed/Editor/EditorService.cs Scripting/Managed/Editor/AgentChannel.cs
+  真实结果：0 行（exit 1）。
+  全仓同一模式只有一处命中，是 PROTOCOL.md 227 行的禁止条款原文：
+    Scripting/Managed/Editor/PROTOCOL.md:227:  MUST NOT 合成 OS 输入（`SendInput` / `mouse_event`）。
+
+四、串扰边界（design D3 已文档化）
+  注入是进程内瞬时 io 事件，不改 OS 键态；CefPanelHost.PumpInput 读 OS 真值（GetCursorPos /
+  GetAsyncKeyState），注入 select-tab 不会触发页面转发；agent 驱动期间用户不操作鼠标（混合场景未定义）。
+  全程没有 SetForegroundWindow，也没有把窗口置前（实测读数「前台=0」）。

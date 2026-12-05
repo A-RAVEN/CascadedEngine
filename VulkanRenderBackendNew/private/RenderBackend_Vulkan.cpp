@@ -504,6 +504,9 @@ namespace graphics_backend
 			return;
 		}
 
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
+			return;
+
 		// Aquire frame context from GPUFrameManager (round-robin, waits for previous GPU work)
 		CA_LOG_INFO("RenderBackend_Vulkan: AquireFrameContext...");
 		auto frameContext = m_GPUFrameManager.AquireFrameContext();

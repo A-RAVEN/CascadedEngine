@@ -140,6 +140,12 @@ bool RunGeneratedHashTest()
         std::printf("CodeGen legacy hash host %-12s = %llu\n", name,
                     (unsigned long long)hasher.getHash());
     };
+    if (CANAME("POSITION") != cacore::NameHash("POSITION") ||
+        CAPATH("Shaders/Test") != cacore::PathHash("Shaders/Test"))
+    {
+        std::puts("Static name/path length differs from its runtime spelling");
+        return false;
+    }
     printLegacyHostHash("NameHash", cacore::NameHash("codegen-probe"));
     printLegacyHostHash("PathHash", cacore::PathHash("dir/codegen-probe.txt"));
     printLegacyHostHash("HashObj<int>", cacore::HashObj<int>(7));

@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-05
+**最后更新**：2026-12-06
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -145,6 +145,8 @@
 
 **临时根统一已落地（2026-12-04）**：change `temp-dirs-to-workspace` 10/10 完成并归档到 `openspec/changes/archive/2026-12-04-temp-dirs-to-workspace/`——C++/C# 两侧的临时目录统一到工作区 `<仓库根>\tmp`（`CASCADED_TMP_DIR` 优先；找不到仓库根显式报错，不静默退回 `%TEMP%`），测试、脚本、`CSharpHost/README.md` 的 `%TEMP%` 引用同批迁移；`imgui-webview-panel` 的宿主要求 MODIFIED（UDF 根改为统一临时根）且 Purpose 段手工同步。
 
+**编辑器 agent 控制面已完成验收（2026-12-05，2026-12-06 归档）**。EditorService 提供状态查询、语义操作和遮挡状态下的截图。三命令已通过双后端验收，可用于后续场景编辑操作的端到端检查。[验收记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)
+
 **Unity 风格默认布局已落地（2026-12-05）**：用户裁定「你这个默认布局不是我定的我也不喜欢，给我参考unity做」——默认布局改左 Hierarchy/中 SceneView/右 Inspector/底部资产+Console 同节点页签（默认选中资产页），Inspector 占位窗落地；比例复用既有值不发明新数字。change `editor-unity-layout` 6/6 完成并归档到 `openspec/changes/archive/2026-12-05-editor-unity-layout/`。生效规范 `openspec/specs/editor-imgui-shell/spec.md` MODIFIED 2 条（「编辑器必须有 C++ ImGui 帧宿主驱动门控帧循环」五窗→六窗、「ImGui 壳必须显示场景与资产浏览器且拖出原生窗口」Unity 布局整条替换）。
 
 **资产管理器完善已落地（2026-12-05）**：用户裁定「先完善资产管理器」并勾选三项——文件选中+详情（按需拉取，AssetEntry 维持两字段极简）、搜索/过滤框（纯前端）、shLib 程序集展开（库节点+模块子条目，数据来自既有提取链；slang 反射明确不做留后续）。change `asset-browser-v2` 9/9 完成并归档到 `openspec/changes/archive/2026-12-05-asset-browser-v2/`，即资产浏览器生长路径 v1→v2 的落地批（缩略图为 v3 候选，用户未勾）。生效规范 `openspec/specs/editor-asset-browser/spec.md` MODIFIED 1 条（协议加法必须以 PROTOCOL.md 为唯一事实源：asset-details 命令/八错误码/shader-module 虚拟路径基准/握手 assetV2 字段）+ ADDED 3 条（选中+详情/路径过滤/shader 库模块虚拟子条目），要求数 5→8。
@@ -155,16 +157,15 @@
 
 阶段结果：从编辑器制作内容到导出、启动并运行独立游戏程序形成完整闭环。验证游戏尚未选定，其类型与必需功能是本阶段的未决范围决策。
 
-### 核心缺口优先级盘点（2026-11-22，方向级，非任务清单）
+### 近期优先级（2026-12-06）
 
-地基已实：多后端渲染图 + 8 接口 C# 直绑 + 糖层（阶段 1-4）、I/O 与 FileLoader 错误通道 + 反序列化边界检查、C# 宿主 + 基本生命周期、场景首切片、编辑器窗口面板首切片。通往"可用引擎 + 编辑器"的核心缺口按挡路程度分梯队：
+当前处于阶段 5 和 6 的交汇点。内容根已统一，PNG/OBJ 导入、游戏程序集 GameScripts、场景存取和资产浏览器的选择与详情均已落地。下一项产品里程碑是让使用者把一个已导入的模型放入场景、编辑它，并在重开后看到编辑结果。
 
-- **第一梯队（挡住"能承载真实内容"）**：① **资源资产层**——GPU 资源层已齐，注册表窄面 + C# 贴图/网格资产 + 自读加载已落地（`csharp-resource-asset-foundation`，2026-11-23 归档）；**PNG/OBJ 源导入已落地**（`source-importers-png-obj`，2026-11-25 归档：纯 C# PNG 解码（多 IDAT/五滤波/CRC）+ OBJ 解析（四边面三角化）→ Texture2D/Mesh，测试驱动接入管线，源+② 资产同进工程、路径镜像、从源重建）；仍缺资源身份重设计（内容哈希 + 依赖记录，编辑器/热重载必需）、其它源格式（FBX/glTF/JPEG）与 mtl 材质/法线 UV；② **脚本框架/ECS**——生命周期已起，但无真 ECS（组件存储/查询/系统调度）、脚本不能按实体挂载（现全局静态）、单程序集无热重载；③ **场景内容能力**——父子层级/相机/任意网格/材质/多着色器合成（现仅三角形）；④ **编辑器场景编辑**——多对象编辑/资源导入 UI/选择/完整撤销栈/GPU 诊断（现仅窗口属性）。
-- **第二梯队（挡住"导出独立游戏"）**：独立游戏入口（脱离 editor/tester）、资产打包、C# 运行时部署、验证游戏选定（阶段 7）。
-- **第三梯队（性能/完善，可缓）**：通用 job/任务系统（并行资产加载/场景翻译；现主线程为中心，ThreadManager 接口在但无 job 系统）、SerializeAll 增量回写 + 源删除清产物、假异步清理 + 读侧句柄缓存、统一输入系统（动作映射）+ 暴露给 C# 的时钟 API。路线图明确首版不向脚本开放原生线程调度。
-- **第四梯队（按验证游戏定）**：物理（Jolt 已拉依赖未集成）、音频、骨骼动画、运行时 UI（ImGui 现仅编辑器用）。
+空图与回调诊断两批修复均已通过验收，于 2026-12-06 归档。常规双后端回归现在默认限定帧数、运行时间和日志量。[空图验收](../openspec/changes/archive/2026-12-06-fix-empty-gpu-graph/evidence/results.md) · [回调和回归入口验收](../openspec/changes/archive/2026-12-06-harden-regression-diagnostics/evidence/results.md)
 
-判断：最挡路的是第一梯队（资源资产层 + 脚本框架），没有它们引擎只能画三角形、编辑器只能改窗口属性。多线程/job 是性能问题不挡基本可用，后置。具体任务与欠账见各 change 的 tasks.md 与 docs/backlog.md，本节只记方向。
+1. **让一个真实对象走完场景编辑流程。** 第一次交付把 OBJ 导入得到的网格通过持久资源引用画进场景，并在两个后端核对结果。第二次交付从资产浏览器将网格放入场景，在 Inspector 修改 Transform，保存、关闭并重开；验收时同时核对对象的网格引用、变换值和 SceneView 画面。
+2. CEF 子进程锁住构建产物的问题先验证正常退出能否复现，再决定修复优先级。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)
+3. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。按实际内容需要安排资源身份与依赖跟踪、相机与层级、实体脚本挂载、输入和材质。完整 ECS、更多导入格式、缩略图、通用任务系统与热重载后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 ---
 

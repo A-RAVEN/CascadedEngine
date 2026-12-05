@@ -2,6 +2,7 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui.h>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <CRenderBackend.h>
 #include <ShaderProvider.h>
@@ -174,6 +175,29 @@ namespace imgui_display
 		void NewFrame();
 		// 门控新帧路径（2.1）：NewFrame → C++ dockspace/默认布局 → OnFrame → Render（→ 平台窗口更新）。
 		void UpdateDockingFrame();
+		// ---- agent 三命令（editor-agent-control 1.2 / 2.1 / 2.2；PROTOCOL.md 2.8）----
+		// 每帧在 `UpdateDockingFrame` 的 `NewFrame` **之前**轮询 C# 侧的请求：读一条请求 → 收上一帧截图的
+		// 读回与编码 / 注入页签点击 / 应答 ui-query。门控关（`CASCADED_EDITOR_AGENT` 空或 "0"）时整段
+		// 不执行；门控开但没有请求的帧只多读一个环境变量，**不跑捕获 pass**（零常态开销）。
+		void PollAgentChannel();
+		// 截图受理（design D2）：主窗口最小化 ⇒ 立刻回 `E_AGENT_MINIMIZED`；否则举旗标让本帧 Draw 多喂一张
+		// 捕获 RT（`selftest=wrong-src` 时不喂 —— 源选择分支取空句柄，红态由此判红）。
+		void BeginAgentScreenshot(int requestId, std::string const& target, std::string const& selftest);
+		// 截图收尾：读回捕获 RT → 按 target 裁剪（`panel:<窗口名>`）→ WIC 编码 PNG（往返自校验）→ 落盘
+		// `<统一临时根>\agent-shots\` → 写应答 `{path,width,height}`。
+		void CompleteAgentScreenshot();
+		// ui-query：把 cpp 组的读数写进应答，并把同一块追加进读数文件（`agent_tick` 起、`agent_block_end` 止）。
+		void AnswerAgentQuery(int requestId, int tick);
+		// 页签注入（design D3）：按 dock 节点页签矩形注入鼠标按下事件；`noInject` 为真时整段跳过（红态）。
+		bool InjectAgentSelectTab(std::string const& window, bool noInject, std::string* error);
+		// 按 ImGui 窗口名读它所在 dock 节点**当前**选中的页签名（没有 dock 节点 / 没有页签栏时回 "-"）。
+		std::string SelectedTabName(char const* window) const;
+		// 主窗口是否最小化（`IWindow::GetWindowMinimized`；主视口不存在按最小化处理，避免空图）。
+		bool IsMainWindowMinimized() const;
+		// 记录捕获帧的裁剪矩形（`panel:<窗口名>` 取该窗矩形；`window` 取整帧）。
+		void RecordAgentCaptureRect(bool mirrored);
+		// 捕获 RT：按主窗口 backbuffer 尺寸建/复用（Readback 的唯一合法源，design D2）。
+		bool EnsureAgentCaptureTexture();
 		// C++ 侧的 dockspace 提交 + DockBuilder 默认布局（3.1 / design D2）：首帧建一次节点，
 		// 之后每帧只提交 DockSpace。`CASCADED_IMGUI_DOCKING_NODOCKSPACE=1`（红态构造）时整段跳过。
 		void SubmitDockingFrame(int callIndex);
@@ -208,6 +232,40 @@ namespace imgui_display
 		// 最近一次 SceneView 内容区矩形（C++ 侧算出的独立 oracle）。
 		cacore::Rect<float> m_LastSceneViewContentRect{};
 		bool m_HasLastSceneViewContentRect = false;
+		// ---- agent 三命令的 C++ 侧状态（editor-agent-control 1.2）----
+		// 捕获 RT 与"本帧要镜像 / 已镜像待读回"两个旗标：请求帧镜像、下一帧开头读回，抓帧与读回跨一帧。
+		castl::shared_ptr<GPUTexture> m_AgentCaptureTexture;
+		bool m_AgentCaptureArmed = false;
+		bool m_AgentCaptureAwaiting = false;
+		bool m_AgentCaptureWrongSource = false;
+		bool m_AgentCaptureMirrored = false;
+		bool m_AgentCaptureCropValid = false;
+		int m_AgentCaptureRequestId = 0;
+		int m_AgentCaptureWidth = 0;
+		int m_AgentCaptureHeight = 0;
+		std::string m_AgentCaptureTarget;
+		cacore::Rect<float> m_AgentCaptureCrop{};
+		// 页签注入：按下与松开分两帧（ImGui 的点击在 NewFrame 处理；同帧松开会被吞掉），
+		// 应答也推到下一帧 —— 回的 `selected` 是**事后从 ImGui 状态读回的真实页签**，不是请求回声。
+		bool m_AgentPendingMouseRelease = false;
+		bool m_AgentInjectArmed = false;
+		int m_AgentSelectTabRequestId = 0;
+		std::string m_AgentSelectTabTarget;
+		// 页签注入的**四拍**（同一帧里「移动 + 按下」会被 ImGui 的输入节流拆到下一帧，按下与松开挤进同帧
+		// 就看不成一次点击）：第 1 拍只送位置 → 第 2 拍送按下（这一帧才算 clicked）→ 第 3 拍送松开 →
+		// 第 4 拍读真实页签并应答。`m_AgentInjectStage` 0=空闲 / 1=已送位置 / 2=已送按下 / 3=已送松开。
+		int m_AgentInjectStage = 0;
+		// 注入诊断（证据用）：最近一次注入的页签矩形与坐标（ImGui 屏幕坐标）。
+		float m_AgentInjectRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float m_AgentInjectPos[2] = { 0.0f, 0.0f };
+		// 注入后下一帧 NewFrame 处的探针：把 io.MouseClicked / MouseDown / HoveredWindow / HoveredId /
+		// ActiveId 记进读数文件（判「事件到没到 ImGui、命中谁」只看真读数，不猜）。
+		bool m_AgentInjectProbe = false;
+		// agent 三命令的累计成功/失败计数（读数与证据用；无请求不增）。
+		int m_AgentScreenshotCount = 0;
+		int m_AgentActionCount = 0;
+		int m_AgentQueryCount = 0;
+		int m_AgentErrorCount = 0;
 		// 5.2：每个 scene id 最近一次的内容区矩形（主视口坐标），双 SceneView 各自核对用。
 		std::unordered_map<int32_t, cacore::Rect<float>> m_SceneViewContentRects;
 		castl::shared_ptr<GPUTexture> m_Fontimage;

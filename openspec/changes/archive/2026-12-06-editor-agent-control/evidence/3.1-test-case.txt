@@ -1,0 +1,52 @@
+editor-agent-control 任务 3.1 —— TestEditorAgentControl（独立进程用例：三命令全断言 + 五红态）
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、三处注册（判据：三处都在，且能核到）
+  ① `--list`：`GPUBackendTester.exe --list` 真实输出里有
+       TestEditorImGuiShell
+       TestEditorAgentControl     ← 新增（排在 TestEditorImGuiShell 之后）
+       TestCefWebPanel
+     源码：Main.cpp 的 `--list` 打印块 `std::cout << "  TestEditorAgentControl\n";`
+  ② `--test` 分发：Main.cpp
+       else if (strcmp(testName.c_str(), "TestEditorAgentControl") == 0)
+           runTestWithDiagnostics("TestEditorAgentControl", TestEditorAgentControl);
+  ③ docs/testing.md：`### ② Test/GPUBackendTester（39 个测试）` 计数 +1、表格「必须独立进程跑」名单加入
+     `TestEditorAgentControl`、用例清单加入本名、并新增一段「第 39 条」完整说明（断言 / 红态 / 怎么弄红 / 证据路径）。
+  不进全量同进程顺序跑（`runTestWithDiagnostics` 的全量序列未加它）。
+
+二、两后端实测（真实输出，exit code 都 = 0）
+
+2.1 Vulkan（日志 tmp\3.1-run4.log）
+  Running: TestEditorAgentControl
+  [托管侧] 失败之后紧接着成功调用：720 x 480（没有抛）
+  TestEditorAgentControl 门控关：三命令各回 E_AGENT_DISABLED、nativeCalls 无增量（0）
+  TestEditorAgentControl ui-query：tick=22、三组齐全、同 tick 对账 16 个同名键全部一致
+  TestEditorAgentControl ui-screenshot window：720x480、SceneView 区绿 6525 点/红 315 点、面板区 243 种颜色
+    （E:\Projects\CascadedEngine\tmp\agent-shots\shot-20261205-172150-018-2.png）
+  TestEditorAgentControl ui-screenshot panel:资产浏览器：357x263 == 窗矩形 357x263
+  TestEditorAgentControl 红态 wrong-src 判红：绿 0 点、红 0 点、颜色数 1
+    （E:\Projects\CascadedEngine\tmp\agent-shots\shot-20261205-172150-617-4.png）
+  TestEditorAgentControl ui-action page-eval：选中 Shaders/FinalBlit.slang，page.selected 对账通过
+  TestEditorAgentControl ui-action select-tab：资产浏览器 → Console → 资产浏览器，cef_tab_visible 1→0→1
+  TestEditorAgentControl 红态 no-inject 判红：selected 仍是资产浏览器、cef_tab_visible 仍 1
+  TestEditorAgentControl 红态 stale-query 判红：响应 shell.cef_tab_visible=1 vs 读数当前 0（tick 53）
+  TestEditorAgentControl 最小化：ui-screenshot 回 E_AGENT_MINIMIZED（不是空图/旧图）
+  TestEditorAgentControl 全部断言通过：三命令 + 五红态（门控关 / wrong-src / no-inject / stale-query / 最小化）
+  exit code = 0
+
+2.2 D3D12（日志 tmp\3.1-run4-d3d12.log）
+  同一串断言逐行相同（端口相同、路径里的时间戳不同）：
+    ui-query tick=22、16 个同名键一致；ui-screenshot window 720x480、绿 6525/红 315、面板 243 种颜色；
+    panel:资产浏览器 357x263；wrong-src 红态 0/0/1；page-eval 选中；select-tab 1→0→1；
+    no-inject 判红；stale-query 判红；最小化 E_AGENT_MINIMIZED；全部断言通过
+  exit code = 0
+
+三、用例自产 PNG（证明 ui-screenshot 链路真的可用，不是只回了个路径）
+  evidence/3.1-用例自产截图-全窗.png         —— 720x480，由用例里 ui-screenshot{window} 产出后再 stbi_load 解码、
+                                                采样（绿 6525 / 红 315 / 面板 243 种颜色）的那一张
+  evidence/3.1-用例自产截图-wrong-src红态.png —— 同尺寸、内容全零（红态）
+
+四、用例内部关键参数（可复核）
+  端口 18492；读数 test_output/TestEditorAgentControl_editor.txt；窗口 720x480；
+  `frameHost.syntheticMouse = false`（**必须**：宿主每帧的 AddMousePosEvent(0,0)+AddMouseButtonEvent(false)
+  会覆盖 agent 注入的页签点击 —— 这是本轮实测踩到的根因，代码里已写明原因）。

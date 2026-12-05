@@ -383,6 +383,8 @@ namespace graphics_backend
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		CleanupWindowHandles();
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
+			return;
 
 		GPUFrameManager::PFrameContext frameContext = m_GPUFrameManager.AquireFrameContext();
 		D3D12GPUGraphExecutor executor(this);

@@ -1,0 +1,54 @@
+editor-agent-control 任务 2.2 —— ui-query（分组 JSON + 同 tick 对账）
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、实现定点（design D4）
+   * 分组 JSON：`{tick, cpp, shell, page}`，三套来源**保留各自原命名**，不强行同名：
+       - cpp 组（C++ 侧，IMGUIContext::AnswerAgentQuery）：16 个键，全部是 C++ 读数原键名 ——
+         shell_frame, shell_client, shell_winrect_sceneview, shell_windocked_sceneview, shell_winrect_asset,
+         shell_windocked_asset, shell_winrect_hierarchy, shell_windocked_hierarchy, shell_winrect_console,
+         shell_windocked_console, shell_winrect_inspector, shell_windocked_inspector, shell_dock_node_asset,
+         shell_dock_node_console, shell_dock_tab_asset, shell_dock_tab_console
+       - shell 组（C# 侧，CefPanelHost.AgentShellSnapshot）：cef_started, cef_tab_visible, cef_tree_files,
+         cef_tree_selected, cef_tree_filter, cef_connection
+       - page 组（页面 DOM 摘要，CefPanelHost.AgentPageSnapshot）：asset_count, tree_rows, selected, filter
+   * `tick` = 壳帧号（EditorService 的 s_tick；C++ 应答时原样回填成 `agent_tick`）。
+   * 同 tick 对账锚：C++ 每答一次 ui-query，就把**同一块**读数追加进 `CASCADED_EDITOR_READINGS_FILE`
+     （`agent_tick=<tick>` 起、`agent_block_end=1` 止）；测试用响应 tick 找块、逐键比对。
+
+二、实测正常态：同 tick 对账通过（真实输出）
+  请求：ui-query {}（requestId 171）
+  响应：tick=2258
+  读数文件块：agent_tick=2258 keys=16
+  判据脚本 tmp\query-check.ps1 的真实输出：
+    response tick=2258
+    block agent_tick=2258 keys=16
+    cpp keys=System.Object[] mismatched=0
+    shell keys=System.Object[] mismatched=0
+    page group: asset_count=[共 62 条] tree_rows=62 selected=[Shaders/FinalBlit.slang]
+    RECONCILE-OK
+  ⇒ cpp 组 16 个同名键与「tick=2258 的读数块」逐字相等（0 不一致）；shell 组 6 个键与读数文件里同键的
+    当前值逐字相等（0 不一致）。
+  （第一次跑出现 2 处 cpp + 1 处 shell MISMATCH，查实是**判据脚本自己**用 PowerShell 默认 ANSI 读 UTF-8
+    读数文件导致的乱码（`资产浏览器` 读成 `èµ„äº§...`）；加 `-Encoding UTF8` 后 0 不一致。产品侧编码没问题：
+    同一份文件 C++ 与 C# 都按 UTF-8 写。）
+
+三、实测红态：selftest=stale-query（落点=查询采样，回上一次缓存）
+  步骤：先 ui-query 拿到 tick=2258 的答案（cef_tab_visible=1，资产页签选中）
+        → select-tab Console（真读数变成 cef_tab_visible=0）
+        → ui-query {"selftest":"stale-query"}
+  真实输出：
+    response tick=2258                      ← 仍是上一次的 tick
+    block agent_tick=2258 keys=16
+    cpp keys=System.Object[] mismatched=0   ← 缓存答案自身自洽（cpp 与旧块一致）
+    SHELL-MISMATCH cef_tab_visible: response=[1] readings=[0]
+    shell keys=System.Object[] mismatched=1
+    RECONCILE-FAIL
+  ⇒ 同 tick 对账判红：响应里的壳状态落后于读数文件的当前值（1 vs 0）。
+  （这正是 design D5 要的形态：缓存答案内部自洽，但对账判据能把它判出来 —— 判据不是恒真。）
+
+四、窗口矩形/节点/页签三类的实际值（tick=2258 的块，节选）
+    shell_client=1000x640
+    shell_winrect_sceneview=510,358,637,375   shell_windocked_sceneview=1
+    shell_winrect_asset=510,735,637,263       shell_windocked_asset=1
+    shell_dock_node_asset=6                   shell_dock_node_console=6
+    shell_dock_tab_asset=资产浏览器            shell_dock_tab_console=资产浏览器

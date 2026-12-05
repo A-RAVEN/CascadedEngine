@@ -20,7 +20,44 @@ export type CommandName =
   | 'set-size'
   | 'undo'
   | 'list-assets'
-  | 'asset-details';
+  | 'asset-details'
+  // editor-agent-control（PROTOCOL.md 2.8）：agent 控制命令，非对象作用域，受门控 CASCADED_EDITOR_AGENT 约束。
+  | 'ui-screenshot'
+  | 'ui-action'
+  | 'ui-query';
+
+/** agent 命令门控（PROTOCOL.md 2.8）：进程环境变量，默认关（`1` = 开）。 */
+export const AGENT_GATE_VARIABLE = 'CASCADED_EDITOR_AGENT';
+
+/** ui-screenshot 的 target 前缀：`window` = 整帧，`panel:<ImGui 窗口名>` = 按窗矩形裁剪。 */
+export const AGENT_TARGET_WINDOW = 'window';
+export const AGENT_TARGET_PANEL_PREFIX = 'panel:';
+
+/** ui-action 的 action 取值（由 args 里给 target 还是 expression 决定）。 */
+export type AgentActionName = 'select-tab' | 'page-eval';
+
+/** ui-query 的分组（三套来源格式各异，字段名保留来源原命名，见 PROTOCOL.md 2.8）。 */
+export interface AgentQueryValue {
+  tick: number;
+  cpp: Record<string, string | number>;
+  shell: Record<string, string | number>;
+  page: Record<string, string | number>;
+}
+
+/** ui-screenshot 的 value（PNG 绝对路径 + 尺寸）。 */
+export interface AgentScreenshotValue {
+  path: string;
+  width: number;
+  height: number;
+}
+
+/** ui-action 的 value：select-tab 带 window/selected，page-eval 只带 result。 */
+export interface AgentActionValue {
+  action: AgentActionName;
+  window?: string;
+  selected?: string;
+  result?: unknown;
+}
 
 /**
  * 资产条目（PROTOCOL.md 2.6）：**只有 path + kind 两个字段**（2026-11-25 用户裁定：条目不加强制的固定元数据，
@@ -107,6 +144,15 @@ export interface CommandMessage {
     /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
     path?: string;
     kind?: string;
+    /**
+     * agent 命令（PROTOCOL.md 2.8）：`ui-screenshot` 的 target = `window` / `panel:<窗口名>`；
+     * `ui-action` 的 target = 要切换到的页签所属 ImGui 窗口名（select-tab）。
+     */
+    target?: string;
+    /** ui-action 的页面求值表达式（page-eval）；与 target 二选一。 */
+    expression?: string;
+    /** 仅测试用红态构造字段（wrong-src / no-inject / stale-query），生产客户端不设。 */
+    selftest?: string;
   };
 }
 
@@ -125,7 +171,11 @@ export type ErrorCode =
   | 'E_UNDO_EMPTY'
   | 'E_BAD_MESSAGE'
   | 'E_ASSET_ROOT'
-  | 'E_ASSET_DETAILS';
+  | 'E_ASSET_DETAILS'
+  // editor-agent-control（PROTOCOL.md 2.8 / 第 3 节）：agent 门控关（或 C++ agent 侧未就绪 / 应答超时）；
+  // ui-screenshot 时目标窗口最小化（捕获无内容，不回空图或旧图）。
+  | 'E_AGENT_DISABLED'
+  | 'E_AGENT_MINIMIZED';
 
 export interface ResultOk {
   type: 'result';
@@ -147,6 +197,19 @@ export interface ResultOk {
     library?: string;
     sourcePath?: string;
     sourceExists?: boolean;
+    /** ui-screenshot（PROTOCOL.md 2.8）：PNG 绝对路径与尺寸。 */
+    width?: number;
+    height?: number;
+    /** ui-action：select-tab 的 window/selected，page-eval 的 result。 */
+    action?: AgentActionName;
+    window?: string;
+    selected?: string;
+    result?: unknown;
+    /** ui-query：壳帧号 + 三组聚合（字段名保留来源原命名）。 */
+    tick?: number;
+    cpp?: Record<string, string | number>;
+    shell?: Record<string, string | number>;
+    page?: Record<string, string | number>;
   };
 }
 

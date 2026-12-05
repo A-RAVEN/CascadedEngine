@@ -1,0 +1,44 @@
+editor-agent-control 任务 3.2 —— 回归（全量两后端 + 既有独立用例单列 + CoreTests）
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、全量两后端（与基线逐条对比）
+  基线：tmp\baseline-vulkan.json（本 change 之前一轮的读数，22 条 22 pass 0 fail）
+  本次命令（与基线同一口径：**必须带 `--headless 10`**）：
+    out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\3.2-vulkan.json
+    out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --headless 10 --report tmp\3.2-d3d12.json
+  真实读数：
+    vulkan：count=22 pass=22 fail=0，退出码 0
+    d3d12 ：count=22 pass=22 fail=0，退出码 0
+    基线   ：count=22 pass=22 fail=0
+  用例名与状态逐条相同（TestSimpleTriangle / TestTriangleWithConstantColor /
+  TestTriangleWithStructuredBufferColor / TestTriangleWithImageBuffer / TestDoublePass / TestComputeBuffer /
+  TestReadback / TestIMGUI / TestScriptHost / TestCSharpWindow / TestCSharpTriangle / TestGPUTiming /
+  TestCSharpConstantColor / TestCSharpStructuredBuffer / TestCSharpTextureSampling / TestEditorWindowPanel /
+  TestIOErrorChannel / TestCSharpScene / TestCSharpResourceFactory / TestCSharpImporter / TestCSharpAssets /
+  TestCSharpWindowCallbacks，两后端与基线都 pass、exit_code 0）。
+  日志：tmp\3.2-vulkan.log、tmp\3.2-d3d12.log
+
+二、既有独立用例单列（vulkan，各自一个进程）
+  命令（每条一个进程）：
+    GPUBackendTester.exe --backend vulkan --test <名字> --headless <N>
+  真实退出码（全 0）：
+    TestEditorImGuiShell      --headless 10  exit=0
+    TestImGuiDockingFrame     --headless 4   exit=0
+    TestImGuiDockingLayout    --headless 4   exit=0
+    TestImGuiDockingSceneView --headless 8   exit=0
+    TestImGuiMultiViewport    --headless 12  exit=0
+    TestDockDropRetarget      --headless 5   exit=0
+  日志：tmp\3.2-ind-<名字>.log
+  （这六个是直接走 IMGUIContext 门控帧 / Draw 镜像入口 / docking 布局的用例 —— 本 change 改的正是这两处；
+    门控 `CASCADED_EDITOR_AGENT` 未设时 `PollAgentChannel` 整段不执行，行为与改前一致，读数也一致。）
+
+三、CoreTests
+  命令：out\build\x64-debug\bin\CoreTests.exe　日志：tmp\3.2-coretests.log
+  真实读数：`PASSED` 行 26 条（与基线 CoreTests 26 条一致），进程退出码 0。
+
+四、过程事故与处置（记进证据，不隐瞒）
+  第一次全量跑卡死 24 分钟、tmp\3.2-vulkan.log 涨到 5.3GB：原因是命令**漏了 `--headless 10`**，
+  全量第一个用例 `TestSimpleTriangle` 在不带头数时走交互保持循环、窗口不关就一直跑（日志里
+  Prepare≈110us/Execute≈530us 的帧反复就是它）。查证方法：杀掉后看日志里的 `Running:` 行，最后一条是
+  `Running: TestSimpleTriangle`（说明卡在**第一个**用例，不是本 change 改过的任何路径）。
+  处置：删除 5.3GB 日志、按基线同一口径（带 `--headless 10`）重跑，得到上面第一节的读数。

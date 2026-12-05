@@ -1,0 +1,29 @@
+editor-agent-control 任务 3.5 —— 最终构建 + 3.1/3.2 复跑
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、最终构建
+  命令：python build.py --config Debug --configure
+  日志：tmp\3.5-build.log
+  真实输出（末四行）：
+    ============================================================
+    BUILD SUCCESSFUL
+    ============================================================
+  退出码：0（"build exit=0"）
+
+二、3.1 复跑（TestEditorAgentControl，两后端各一次，独立进程）
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorAgentControl --backend vulkan  → exit 0
+    （日志 tmp\3.5-agent-vulkan.log，末行：
+      TestEditorAgentControl 全部断言通过：三命令 + 五红态（门控关 / wrong-src / no-inject / stale-query / 最小化））
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorAgentControl --backend d3d12   → exit 0
+    （日志 tmp\3.5-agent-d3d12.log，同一行末句）
+
+三、3.2 复跑（全量两后端 + CoreTests，与基线同口径 --headless 10）
+  --backend vulkan --headless 10 --report tmp\3.5-vulkan.json  → exit 0，count=22 pass=22 fail=0
+  --backend d3d12  --headless 10 --report tmp\3.5-d3d12.json   → exit 0，count=22 pass=22 fail=0
+  CoreTests.exe → exit 0，`PASSED` 行 26 条
+  与 3.2 首跑读数一致（22/22、22/22、26）。
+
+四、复跑期间的环境处置
+  构建/跑测试前先跑 `tmp\kill-testers.ps1`（只杀最近两小时内启动的 GPUBackendTester 及 CEF 子进程），
+  否则上一轮 CEF 子进程会锁住 out\build\...\bin\CefWebView.dll，链接报 LNK1168。这次最终构建与两次复跑
+  都没有再出现 LNK1168。

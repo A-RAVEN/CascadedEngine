@@ -76,6 +76,13 @@ namespace Scripting.Managed.Editor
         /// <summary>`asset-details` 请求的条目路径与种类（PROTOCOL.md 2.7）。</summary>
         internal string DetailPath = string.Empty;
         internal string DetailKind = string.Empty;
+        // ---- editor-agent-control（PROTOCOL.md 2.8）：agent 三命令的 args 扩展字段 ----
+        /// <summary>`ui-screenshot` 的 target（`window` / `panel:<窗口名>`）；`ui-action` 的页签目标窗口名。</summary>
+        internal string Target = string.Empty;
+        /// <summary>`ui-action` 的页面求值表达式（page-eval）；与 Target 二选一。</summary>
+        internal string Expression = string.Empty;
+        /// <summary>仅测试用的红态构造字段（wrong-src / no-inject / stale-query）。</summary>
+        internal string Selftest = string.Empty;
     }
 
     /// <summary>入队项：hello 或 command。客户端引用只用来把结果写回该客户端的发送队列。</summary>
@@ -124,6 +131,30 @@ namespace Scripting.Managed.Editor
         internal const string ErrorAssetRoot = "E_ASSET_ROOT";
         // asset-browser-v2 1.1：详情请求无法回答（路径非法/不存在/内容根不可用/没有提供者能回答）。
         internal const string ErrorAssetDetails = "E_ASSET_DETAILS";
+        // editor-agent-control 1.1（PROTOCOL.md 2.8 / 第 3 节）：agent 门控关（或 C++ agent 侧未就绪 /
+        // 应答超时）；ui-screenshot 时目标窗口最小化（捕获 pass 无内容，不回空图或旧图）。
+        internal const string ErrorAgentDisabled = "E_AGENT_DISABLED";
+        internal const string ErrorAgentMinimized = "E_AGENT_MINIMIZED";
+
+        // ---- agent 三命令（PROTOCOL.md 2.8）----
+        internal const string AgentGateVariable = "CASCADED_EDITOR_AGENT";
+        internal const string AgentTargetWindow = "window";
+        internal const string AgentTargetPanelPrefix = "panel:";
+        internal const string AgentActionSelectTab = "select-tab";
+        internal const string AgentActionPageEval = "page-eval";
+        internal const string AgentSelftestWrongSrc = "wrong-src";
+        internal const string AgentSelftestNoInject = "no-inject";
+        internal const string AgentSelftestStaleQuery = "stale-query";
+
+        /// <summary>
+        /// agent 门控是否开启（`CASCADED_EDITOR_AGENT` 非空且不是 "0"）。由 EditorService 在启动时读环境变量、
+        /// 每条 agent 命令执行时现读一次（测试要在同一进程里开关门控，不能缓存）。
+        /// </summary>
+        internal static bool AgentGateEnabled()
+        {
+            string value = Environment.GetEnvironmentVariable(AgentGateVariable);
+            return !string.IsNullOrEmpty(value) && value != "0";
+        }
 
         // ---- 资产条目种类（editor-code-source-display 5.1；PROTOCOL.md 2.6 与 protocol.ts 三处镜像）----
         // 条目只有 path + kind 两个字段（2026-11-25 用户裁定）：种类由扩展名映射（AssetDisplayProviders.KindOf），
@@ -147,6 +178,8 @@ namespace Scripting.Managed.Editor
         private static readonly HashSet<string> s_knownCommands = new HashSet<string>
         {
             "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details",
+            // editor-agent-control：命令集 7 → 10（PROTOCOL.md 2.3 / 2.8）。
+            "ui-screenshot", "ui-action", "ui-query",
         };
 
         /// <summary>
@@ -587,8 +620,82 @@ namespace Scripting.Managed.Editor
                         return false;
                     }
                 }
+                else if (command == "ui-screenshot")
+                {
+                    if (!argsElement.TryGetProperty("target", out JsonElement targetElement) ||
+                        targetElement.ValueKind != JsonValueKind.String)
+                    {
+                        errorCode = ErrorBadMessage;
+                        errorMessage = "ui-screenshot 的 args.target 必须是字符串";
+                        return false;
+                    }
+                    parsed.Target = targetElement.GetString() ?? string.Empty;
+                    if (parsed.Target != AgentTargetWindow &&
+                        !parsed.Target.StartsWith(AgentTargetPanelPrefix, StringComparison.Ordinal))
+                    {
+                        errorCode = ErrorInvalidArg;
+                        errorMessage = "ui-screenshot 的 args.target 只认 window / panel:<窗口名>，实际 " + parsed.Target;
+                        return false;
+                    }
+                    if (parsed.Target == AgentTargetPanelPrefix)
+                    {
+                        errorCode = ErrorInvalidArg;
+                        errorMessage = "ui-screenshot 的 args.target = panel: 后面必须跟窗口名";
+                        return false;
+                    }
+                    if (!TryReadAgentSelftest(argsElement, command, parsed, out errorCode, out errorMessage))
+                    {
+                        return false;
+                    }
+                }
+                else if (command == "ui-action")
+                {
+                    string target = string.Empty;
+                    string expression = string.Empty;
+                    if (argsElement.TryGetProperty("target", out JsonElement targetElement))
+                    {
+                        if (targetElement.ValueKind != JsonValueKind.String)
+                        {
+                            errorCode = ErrorBadMessage;
+                            errorMessage = "ui-action 的 args.target 必须是字符串";
+                            return false;
+                        }
+                        target = targetElement.GetString() ?? string.Empty;
+                    }
+                    if (argsElement.TryGetProperty("expression", out JsonElement expressionElement))
+                    {
+                        if (expressionElement.ValueKind != JsonValueKind.String)
+                        {
+                            errorCode = ErrorBadMessage;
+                            errorMessage = "ui-action 的 args.expression 必须是字符串";
+                            return false;
+                        }
+                        expression = expressionElement.GetString() ?? string.Empty;
+                    }
+                    // target / expression **二选一**（PROTOCOL.md 2.8）：同给或都不给 = args 形状不符。
+                    if ((target.Length == 0) == (expression.Length == 0))
+                    {
+                        errorCode = ErrorBadMessage;
+                        errorMessage = "ui-action 的 args 必须恰好给 target（select-tab）或 expression（page-eval）之一";
+                        return false;
+                    }
+                    parsed.Target = target;
+                    parsed.Expression = expression;
+                    if (!TryReadAgentSelftest(argsElement, command, parsed, out errorCode, out errorMessage))
+                    {
+                        return false;
+                    }
+                }
+                else if (command == "ui-query")
+                {
+                    if (!TryReadAgentSelftest(argsElement, command, parsed, out errorCode, out errorMessage))
+                    {
+                        return false;
+                    }
+                }
             }
-            else if (command == "set-title" || command == "set-size" || command == "asset-details")
+            else if (command == "set-title" || command == "set-size" || command == "asset-details" ||
+                     command == "ui-screenshot" || command == "ui-action")
             {
                 errorCode = ErrorBadMessage;
                 errorMessage = "命令 " + command + " 缺少 args 对象";
@@ -601,6 +708,50 @@ namespace Scripting.Managed.Editor
                 Command = parsed,
             };
             errorCode = string.Empty;
+            return true;
+        }
+
+        /// <summary>
+        /// 读仅测试用的红态字段 `args.selftest`（PROTOCOL.md 2.8）：缺省 = 不是红态；给了就必须是该命令认的取值，
+        /// 否则 `E_INVALID_ARG`（参数非法，零原生调用）。三个红态各自绑一条命令，不许串用。
+        /// </summary>
+        private static bool TryReadAgentSelftest(JsonElement args, string command, EditorCommand parsed,
+            out string errorCode, out string errorMessage)
+        {
+            errorCode = string.Empty;
+            errorMessage = string.Empty;
+            if (!args.TryGetProperty("selftest", out JsonElement selftestElement))
+            {
+                return true;
+            }
+            if (selftestElement.ValueKind != JsonValueKind.String)
+            {
+                errorCode = ErrorBadMessage;
+                errorMessage = command + " 的 args.selftest 必须是字符串";
+                return false;
+            }
+            string selftest = selftestElement.GetString() ?? string.Empty;
+            bool known;
+            if (command == "ui-screenshot")
+            {
+                known = selftest == AgentSelftestWrongSrc;
+            }
+            else if (command == "ui-action")
+            {
+                known = selftest == AgentSelftestNoInject;
+            }
+            else
+            {
+                known = selftest == AgentSelftestStaleQuery;
+            }
+            if (!known)
+            {
+                errorCode = ErrorInvalidArg;
+                errorMessage = command + " 的 args.selftest 只认该命令的红态取值，实际 " +
+                               (selftest.Length == 0 ? "（空串）" : selftest);
+                return false;
+            }
+            parsed.Selftest = selftest;
             return true;
         }
 
@@ -704,6 +855,84 @@ namespace Scripting.Managed.Editor
                 ["type"] = "event",
                 ["event"] = "assets-changed",
                 ["fields"] = new Dictionary<string, object> { ["added"] = added, ["removed"] = removed },
+            });
+        }
+
+        /// <summary>
+        /// `ui-screenshot` 的成功结果（PROTOCOL.md 2.8）：C++ 侧落盘的 PNG **绝对路径**与尺寸。
+        /// C# 不碰像素（绑定面没有 Readback），只把 C++ 报回来的三个字段转成 WS 结果。
+        /// </summary>
+        internal static string BuildScreenshotResult(int requestId, string path, int width, int height)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "result",
+                ["requestId"] = requestId,
+                ["ok"] = true,
+                ["value"] = new Dictionary<string, object>
+                {
+                    ["path"] = path,
+                    ["width"] = width,
+                    ["height"] = height,
+                },
+            });
+        }
+
+        /// <summary>`ui-action` 的 select-tab 成功结果：回切到的窗口名与实际选中的页签名。</summary>
+        internal static string BuildSelectTabResult(int requestId, string window, string selected)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "result",
+                ["requestId"] = requestId,
+                ["ok"] = true,
+                ["value"] = new Dictionary<string, object>
+                {
+                    ["action"] = AgentActionSelectTab,
+                    ["window"] = window,
+                    ["selected"] = selected,
+                    ["result"] = null,
+                },
+            });
+        }
+
+        /// <summary>`ui-action` 的 page-eval 成功结果：`result` 是脚本返回值（字符串或 JSON 文本）。</summary>
+        internal static string BuildPageEvalResult(int requestId, string result)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "result",
+                ["requestId"] = requestId,
+                ["ok"] = true,
+                ["value"] = new Dictionary<string, object>
+                {
+                    ["action"] = AgentActionPageEval,
+                    ["window"] = string.Empty,
+                    ["selected"] = string.Empty,
+                    ["result"] = result,
+                },
+            });
+        }
+
+        /// <summary>
+        /// `ui-query` 的成功结果（PROTOCOL.md 2.8）：`tick` = 壳帧号，`cpp` / `shell` / `page` 三组分别保留
+        /// 各自来源的字段原命名（三套来源格式各异，不强行同名）。
+        /// </summary>
+        internal static string BuildQueryResult(int requestId, int tick, Dictionary<string, object> cpp,
+            Dictionary<string, object> shell, Dictionary<string, object> page)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "result",
+                ["requestId"] = requestId,
+                ["ok"] = true,
+                ["value"] = new Dictionary<string, object>
+                {
+                    ["tick"] = tick,
+                    ["cpp"] = cpp,
+                    ["shell"] = shell,
+                    ["page"] = page,
+                },
             });
         }
 

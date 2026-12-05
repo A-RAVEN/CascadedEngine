@@ -137,6 +137,32 @@ namespace Scripting.Managed.Editor
         private static readonly Dictionary<string, int> s_assetModuleCounts =
             new Dictionary<string, int>(StringComparer.Ordinal);
 
+        // ---- agent 三命令（editor-agent-control 1.1 / PROTOCOL.md 2.8）----
+        // 这三条不能在本 tick 同步完成：捕获 / 注入 / C++ 读数都在 C++ 侧，而 C++ 的帧要等本 tick 的
+        // `Host.Tick` 返回之后才跑。所以命令先经 `AgentChannel` 写一条请求，应答在**下一个 tick** 收齐后
+        // 再把 result 发回该 requestId（协议语义不变：result 仍按 requestId 配对）。
+        private sealed class PendingAgentCommand
+        {
+            internal int RequestId;
+            internal EditorClient Client;
+            internal string Command = string.Empty;
+            internal string Window = string.Empty;
+            internal int ChannelId;
+            internal DateTime Deadline;
+            /// <summary>ui-query 的 shell 组：受理命令那个 tick 的快照（应答晚一 tick 也不混新状态）。</summary>
+            internal Dictionary<string, object> Shell = new Dictionary<string, object>(StringComparer.Ordinal);
+        }
+
+        private static readonly List<PendingAgentCommand> s_pendingAgent = new List<PendingAgentCommand>();
+        // 应答超时：6000 ms 取既有先例（`Test/GPUBackendTester/Main.cpp` 的 6000ms 帧等待、
+        // PROTOCOL.md 7.4 的 E_WEBCANVAS_NOLINE 同值）—— C++ 侧正常下一帧就应答，6000 ms 留足慢路径。
+        private const int AgentResponseTimeoutMs = 6000;
+        // 上一次 ui-query 的应答（`selftest=stale-query` 的红态：原样回上一次缓存，tick 落后）。
+        private static int s_lastQueryTick = -1;
+        private static Dictionary<string, object> s_lastQueryCpp;
+        private static Dictionary<string, object> s_lastQueryShell;
+        private static Dictionary<string, object> s_lastQueryPage;
+
         internal static bool Enabled => Environment.GetEnvironmentVariable("CASCADED_EDITOR") == "1";
         internal static bool Running => s_state == 2;
 
@@ -279,8 +305,12 @@ namespace Scripting.Managed.Editor
             }
             if (s_state == 2)
             {
+                // agent 三命令（PROTOCOL.md 2.8）：把本 tick 的壳帧号写给 C++（ui-query 应答时原样回填，
+                // 作为「同 tick 对账」的锚），再收上一条请求的应答。
+                AgentChannel.PublishTick(s_tick);
                 PumpWindow();
                 DrainInbound();
+                PumpAgentChannel();
                 // editor-imgui-shell 3.1：ImGui 壳的每帧推进（捕获间隔配置重读等）。资产面板的推进仍由
                 // `Host.Tick` 里更早那次 `AssetBrowserProbe.Tick` 完成（嵌入模式），不在这里重复泵。
                 if (ImGuiShellEnabled)
@@ -1022,6 +1052,13 @@ namespace Scripting.Managed.Editor
                     return;
                 }
 
+                if (command.Name == "ui-screenshot" || command.Name == "ui-action" || command.Name == "ui-query")
+                {
+                    // agent 三命令（editor-agent-control 1.1 / PROTOCOL.md 2.8）：门控关时零原生调用直接拒。
+                    ExecuteAgentCommand(client, command);
+                    return;
+                }
+
                 if (!TryResolve(command.ObjectId, out EditorObject target, out string errorCode,
                         out string errorMessage))
                 {
@@ -1155,6 +1192,180 @@ namespace Scripting.Managed.Editor
             {
                 s_inCommand = false;
             }
+        }
+
+        // ------------------------------------------------------------------------------------
+        // agent 三命令（editor-agent-control 1.1 / PROTOCOL.md 2.8）
+        // ------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// 入口：门控 → 能力检查 → 分发。
+        /// 门控 `CASCADED_EDITOR_AGENT`（默认关）关着时三命令都回 `E_AGENT_DISABLED`（点名门控名），
+        /// 且**零原生调用**（与 E_BAD_MESSAGE 同一条边界判据）。
+        /// </summary>
+        private static void ExecuteAgentCommand(EditorClient client, EditorCommand command)
+        {
+            if (!EditorProtocol.AgentGateEnabled())
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAgentDisabled,
+                    "agent 门控 CASCADED_EDITOR_AGENT 未开（默认关；测试/验收场景显式设 1）"));
+                return;
+            }
+            // page-eval 只需要 CEF 面板（C# 侧），其余两条要 C++ agent 侧（门控 docking 帧宿主）在线。
+            bool needsNativeFrameHost = command.Name != "ui-action" || command.Expression.Length == 0;
+            if (needsNativeFrameHost && !AgentChannel.PeerReady)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAgentDisabled,
+                    "该编辑器进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）：agent 命令只对 " +
+                    "CASCADED_EDITOR_UI=imgui 的编辑器壳有效"));
+                return;
+            }
+            if (command.Name == "ui-action" && command.Expression.Length != 0)
+            {
+                ExecuteAgentPageEval(client, command);
+                return;
+            }
+            if (command.Name == "ui-query" && command.Selftest == EditorProtocol.AgentSelftestStaleQuery &&
+                s_lastQueryTick >= 0)
+            {
+                // 红态（design D5）：原样回上一次缓存 —— 各组值自洽、tick 落后于当前壳帧号，
+                // 同 tick 对账（响应 tick == 读数块 agent_tick）因此判红。
+                Enqueue(client, EditorProtocol.BuildQueryResult(command.RequestId, s_lastQueryTick, s_lastQueryCpp,
+                    s_lastQueryShell, s_lastQueryPage));
+                return;
+            }
+
+            var pending = new PendingAgentCommand
+            {
+                RequestId = command.RequestId,
+                Client = client,
+                Command = command.Name,
+                Window = command.Target,
+                Deadline = DateTime.UtcNow.AddMilliseconds(AgentResponseTimeoutMs),
+            };
+            if (command.Name == "ui-query")
+            {
+                pending.Shell = CefPanelHost.AgentShellSnapshot();
+            }
+            int channelId = AgentChannel.Submit(command.Name, command.Target, command.Selftest, s_tick, out string error);
+            if (channelId == 0)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAgentDisabled,
+                    "agent 通道不可用：" + error));
+                return;
+            }
+            pending.ChannelId = channelId;
+            s_pendingAgent.Add(pending);
+        }
+
+        /// <summary>`ui-action` 的 page-eval：走既有 CDP 链在面板页面里求值，回 JSON 文本结果。</summary>
+        private static void ExecuteAgentPageEval(EditorClient client, EditorCommand command)
+        {
+            if (!CefPanelHost.AgentEvaluate(command.Expression, 5000, out string result, out string error))
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAgentDisabled,
+                    "page-eval 失败：" + error));
+                return;
+            }
+            Enqueue(client, EditorProtocol.BuildPageEvalResult(command.RequestId, result));
+        }
+
+        /// <summary>
+        /// 收 C++ 侧的 agent 应答（每 tick 一次）。超时（6000 ms）时显式回 `E_AGENT_DISABLED` 并清旗标 ——
+        /// 不许让客户端静默挂着等一条永不来的 result。
+        /// </summary>
+        private static void PumpAgentChannel()
+        {
+            if (s_pendingAgent.Count == 0)
+            {
+                return;
+            }
+            for (int index = s_pendingAgent.Count - 1; index >= 0; --index)
+            {
+                PendingAgentCommand pending = s_pendingAgent[index];
+                if (AgentChannel.TryTakeResponse(pending.ChannelId, out Dictionary<string, string> fields))
+                {
+                    s_pendingAgent.RemoveAt(index);
+                    CompleteAgentCommand(pending, fields);
+                    continue;
+                }
+                if (DateTime.UtcNow > pending.Deadline)
+                {
+                    s_pendingAgent.RemoveAt(index);
+                    AgentChannel.Abandon(pending.ChannelId);
+                    Enqueue(pending.Client, EditorProtocol.BuildError(pending.RequestId,
+                        EditorProtocol.ErrorAgentDisabled,
+                        "agent 请求 " + pending.ChannelId + " 在 " + AgentResponseTimeoutMs +
+                        " ms 内没有应答（C++ 侧帧循环已停或没有门控 docking 帧）"));
+                }
+            }
+        }
+
+        /// <summary>把 C++ 应答翻译成该命令的 result（失败时用应答里的错误码）。</summary>
+        private static void CompleteAgentCommand(PendingAgentCommand pending, Dictionary<string, string> fields)
+        {
+            string ok = fields.TryGetValue("ok", out string okText) ? okText : "0";
+            if (ok != "1")
+            {
+                string code = fields.TryGetValue("code", out string codeText) && codeText.Length != 0
+                    ? codeText
+                    : EditorProtocol.ErrorAgentDisabled;
+                string message = fields.TryGetValue("message", out string messageText) && messageText.Length != 0
+                    ? messageText
+                    : "agent 请求失败（C++ 侧未给原因）";
+                Enqueue(pending.Client, EditorProtocol.BuildError(pending.RequestId, code, message));
+                return;
+            }
+            if (pending.Command == "ui-screenshot")
+            {
+                string path = fields.TryGetValue("path", out string pathText) ? pathText : string.Empty;
+                int width = ReadAgentInt(fields, "width");
+                int height = ReadAgentInt(fields, "height");
+                if (path.Length == 0 || width <= 0 || height <= 0)
+                {
+                    Enqueue(pending.Client, EditorProtocol.BuildError(pending.RequestId,
+                        EditorProtocol.ErrorAgentDisabled,
+                        "ui-screenshot 应答缺少 path/width/height（应答键：" + string.Join(",", fields.Keys) + "）"));
+                    return;
+                }
+                Enqueue(pending.Client, EditorProtocol.BuildScreenshotResult(pending.RequestId, path, width, height));
+                return;
+            }
+            if (pending.Command == "ui-action")
+            {
+                string selected = fields.TryGetValue("selected", out string selectedText) ? selectedText : string.Empty;
+                Enqueue(pending.Client, EditorProtocol.BuildSelectTabResult(pending.RequestId, pending.Window, selected));
+                return;
+            }
+            // ui-query：cpp 组 = C++ 应答里所有 `shell_*` 键（保留 C++ 读数原命名）；tick = C++ 回填的壳帧号；
+            // shell 组 = 受理命令时抓的快照；page 组 = 页面 DOM 摘要（页面不可用时为空对象，不冒充有值）。
+            var cpp = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, string> pair in fields)
+            {
+                if (pair.Key.StartsWith("shell_", StringComparison.Ordinal))
+                {
+                    cpp[pair.Key] = pair.Value;
+                }
+            }
+            int tick = ReadAgentInt(fields, "agent_tick");
+            Dictionary<string, object> page = CefPanelHost.AgentPageSnapshot(out Dictionary<string, object> snapshot)
+                ? snapshot
+                : new Dictionary<string, object>(StringComparer.Ordinal);
+            s_lastQueryTick = tick;
+            s_lastQueryCpp = cpp;
+            s_lastQueryShell = pending.Shell;
+            s_lastQueryPage = page;
+            Enqueue(pending.Client,
+                EditorProtocol.BuildQueryResult(pending.RequestId, tick, cpp, pending.Shell, page));
+        }
+
+        private static int ReadAgentInt(Dictionary<string, string> fields, string key)
+        {
+            return fields.TryGetValue(key, out string text) &&
+                   int.TryParse(text, System.Globalization.NumberStyles.Integer,
+                       System.Globalization.CultureInfo.InvariantCulture, out int value)
+                ? value
+                : 0;
         }
 
         // ------------------------------------------------------------------------------------

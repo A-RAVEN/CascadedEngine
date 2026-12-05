@@ -1,0 +1,94 @@
+editor-agent-control 任务 1.1 —— 协议加法（三侧镜像）+ 门控 CASCADED_EDITOR_AGENT
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、字段表逐字比对（判据是逐字比对，不是 grep 名字计数）
+
+1) 命令集：三侧都是十条
+   PROTOCOL.md §2.3（原文，两行）：
+     - `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets` / `asset-details` /
+       `ui-screenshot` / `ui-action` / `ui-query`（后三条是 agent 控制命令，见 2.8；命令集共十条）。
+   EditorWeb/src/protocol.ts 的 CommandName（原文十项）：
+     'get-object' | 'list-objects' | 'set-title' | 'set-size' | 'undo' | 'list-assets' | 'asset-details'
+     | 'ui-screenshot' | 'ui-action' | 'ui-query'
+   Scripting/Managed/Editor/EditorProtocol.cs 的 s_knownCommands（原文两行 + 注释）：
+     // editor-agent-control：命令集 7 → 10（PROTOCOL.md 2.3 / 2.8）。
+     "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details",
+     "ui-screenshot", "ui-action", "ui-query",
+   ⇒ 三侧命令名逐字一致，数量都是 10。
+
+2) args 扩展字段：target / expression / selftest（D1 决策）
+   PROTOCOL.md §2.3（原文）：
+     - `ui-screenshot`：`{ "target": <string>, "selftest"?: <string> }`，`target` 必填：`window`（整帧）或
+       `panel:<ImGui 窗口名>`（按该窗矩形裁剪）。字段语义与 `selftest` 取值见 2.8。
+     - `ui-action`：`{ "target"?: <string>, "expression"?: <string>, "selftest"?: <string> }`，`target` 与
+       `expression` **二选一必填**：给 `target` = `select-tab`（切到该 ImGui 窗口的页签），给 `expression` =
+       `page-eval`（在该面板页面里求值）。两者同给或都不给 = `E_BAD_MESSAGE`（args 形状不符）。
+     - `ui-query`：`{ "selftest"?: <string> }`，无必填字段。
+   protocol.ts CommandMessage.args（原文）：
+     target?: string;   expression?: string;   selftest?: string;
+   EditorProtocol.cs EditorCommand（原文）：
+     internal string Target = string.Empty;
+     internal string Expression = string.Empty;
+     internal string Selftest = string.Empty;
+   ⇒ 字段名逐字一致（target / expression / selftest）。
+
+3) value 形状
+   PROTOCOL.md §2.4（原文三行）：
+     | `ui-screenshot` | `{ "path": <string>, "width": <int>, "height": <int> }`（PNG 的**绝对路径**，落盘在
+       `<统一临时根>\agent-shots\`；形状见 2.8） |
+     | `ui-action` | `{ "action": <string>, "window": <string>, "selected": <string>, "result": <any> }` |
+     | `ui-query` | `{ "tick": <int>, "cpp": { ... }, "shell": { ... }, "page": { ... } }` |
+   protocol.ts ResultOk.value 新增字段（原文）：width? height? action? window? selected? result? tick? cpp? shell? page?
+   EditorProtocol.cs 构造器（原文名）：BuildScreenshotResult / BuildSelectTabResult / BuildPageEvalResult / BuildQueryResult
+   ⇒ 字段名逐字一致（path/width/height、action/window/selected/result、tick/cpp/shell/page）。
+
+4) 错误码：主表十条（§3）
+   PROTOCOL.md §3 主表逐行：E_PROTOCOL_VERSION / E_UNKNOWN_OBJECT / E_OBJECT_INVALIDATED / E_INVALID_ARG /
+     E_UNDO_EMPTY / E_BAD_MESSAGE / E_ASSET_ROOT / E_ASSET_DETAILS / E_AGENT_DISABLED / E_AGENT_MINIMIZED
+   注：§7.4 的 E_WEBCANVAS_* 是渲染原型通道的子表，不属于主表（既有文档结构，本次未动）。
+   protocol.ts ErrorCode（原文）：同上十条，末两项 'E_AGENT_DISABLED' | 'E_AGENT_MINIMIZED'
+   EditorProtocol.cs（原文）：
+     internal const string ErrorAgentDisabled = "E_AGENT_DISABLED";
+     internal const string ErrorAgentMinimized = "E_AGENT_MINIMIZED";
+   ⇒ 错误码逐字一致，主表十条。
+
+5) 门控名与取值常量（三侧）
+   PROTOCOL.md §2.8（出现 2 次，原文）：“**门控 `CASCADED_EDITOR_AGENT`**：进程环境变量，默认**关**；`1` = 开。”
+   EditorProtocol.cs：internal const string AgentGateVariable = "CASCADED_EDITOR_AGENT";
+     internal const string AgentTargetPanelPrefix = "panel:";  AgentActionSelectTab = "select-tab";  AgentActionPageEval = "page-eval";
+   protocol.ts：export const AGENT_GATE_VARIABLE = 'CASCADED_EDITOR_AGENT';
+     export const AGENT_TARGET_WINDOW = 'window';  export const AGENT_TARGET_PANEL_PREFIX = 'panel:';
+     export type AgentActionName = 'select-tab' | 'page-eval';
+   ⇒ 门控名、target 取值、action 取值三侧逐字一致。
+
+6) 门控进环境清理守卫（参照既有门控做法）
+   Test/GPUBackendTester/Main.cpp 的 ImGuiAssetBrowserEnvGuard 与 EditorImGuiShellEnvGuard 两个清理清单各加了：
+     "CASCADED_EDITOR_AGENT", "CASCADED_AGENT_REQUEST_ID", "CASCADED_AGENT_READY", "CASCADED_AGENT_TICK"
+   （两处原文注释：「editor-agent-control 1.1：agent 门控与进程内通道变量（与 ImGuiAssetBrowserEnvGuard 同口径）」）
+
+二、门控关实测：三条命令各回 E_AGENT_DISABLED（真实输出）
+
+运行：out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend vulkan（不设 CASCADED_EDITOR_AGENT）
+服务：读数字段 port=18491、tick=389 state=running shell=off mode=main-thread
+客户端：tmp\agent-probe.ps1（进程内最小 WS 客户端；连 ws://localhost:18491/ws）
+
+  ui-screenshot {"target":"window"} →
+    recv: {"type":"result","requestId":31,"ok":false,"error":{"code":"E_AGENT_DISABLED",
+      "message":"agent 门控 CASCADED_EDITOR_AGENT 未开（默认关；测试/验收场景显式设 1）"}}
+  ui-action {"target":"Console"} →
+    recv: {"type":"result","requestId":32,"ok":false,"error":{"code":"E_AGENT_DISABLED",
+      "message":"agent 门控 CASCADED_EDITOR_AGENT 未开（默认关；测试/验收场景显式设 1）"}}
+  ui-query {} →
+    recv: {"type":"result","requestId":33,"ok":false,"error":{"code":"E_AGENT_DISABLED",
+      "message":"agent 门控 CASCADED_EDITOR_AGENT 未开（默认关；测试/验收场景显式设 1）"}}
+
+（原样 JSON 是 \uXXXX 转义的 UTF-8；上面为可读起见还原成中文，转义原文见下面的「附录 A」。）
+
+三、构建
+命令：python build.py --config Debug --configure　日志：tmp\build-1.1b.log
+结果：BUILD SUCCESSFUL（配置 15.7s / codegen 2.6s / 编译 42.6s / 托管侧 6.8s / 前端 7.4s / 合计 233.8s）
+
+附录 A（转义原文，逐字）
+recv: {"type":"result","requestId":31,"ok":false,"error":{"code":"E_AGENT_DISABLED","message":"agent \u95E8\u63A7 CASCADED_EDITOR_AGENT \u672A\u5F00\uFF08\u9ED8\u8BA4\u5173\uFF1B\u6D4B\u8BD5/\u9A8C\u6536\u573A\u666F\u663E\u5F0F\u8BBE 1\uFF09"}}
+recv: {"type":"result","requestId":32,"ok":false,"error":{"code":"E_AGENT_DISABLED","message":"agent \u95E8\u63A7 CASCADED_EDITOR_AGENT \u672A\u5F00\uFF08\u9ED8\u8BA4\u5173\uFF1B\u6D4B\u8BD5/\u9A8C\u6536\u573A\u666F\u663E\u5F0F\u8BBE 1\uFF09"}}
+recv: {"type":"result","requestId":33,"ok":false,"error":{"code":"E_AGENT_DISABLED","message":"agent \u95E8\u63A7 CASCADED_EDITOR_AGENT \u672A\u5F00\uFF08\u9ED8\u8BA4\u5173\uFF1B\u6D4B\u8BD5/\u9A8C\u6536\u573A\u666F\u663E\u5F0F\u8BBE 1\uFF09"}}

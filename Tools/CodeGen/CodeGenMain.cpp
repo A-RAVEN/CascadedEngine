@@ -8222,6 +8222,10 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             {
                 cpp += "    void " + method.name + "(" + paramText + ")" + constSuffix + " override\n    {\n";
                 cpp += "        reportPendingError(\"" + method.name + "\");\n";
+                cpp += "        if (std::this_thread::get_id() != m_registrationThread)\n        {\n";
+                cpp += "            setError(" + linear + "_ERROR_CALLBACK_WRONG_THREAD, "
+                       "\"非注册线程调用反向接口 " + method.name + "（C# 覆写未执行）\");\n";
+                cpp += "            return;\n        }\n";
                 cpp += "        if (m_slots." + method.name + " != nullptr)\n        {\n";
                 std::vector<std::string> args;
                 for (std::size_t index = 0; index < plan.params.size(); ++index)
@@ -8232,6 +8236,10 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 }
                 cpp += "            m_slots." + method.name + "(m_user" +
                        (args.empty() ? std::string() : ", " + joinWith(args, ", ")) + ");\n";
+                cpp += "            const auto detail = takeImplementationError();\n";
+                cpp += "            if (!detail.empty()) { throw cascaded_reverse::ReverseBindingError("
+                       + linear + "_ERROR_REVERSE_EXCEPTION, \"反向接口 " + shape.qualifiedName + "::" +
+                       method.name + " 失败（错误码 1012）：\" + detail); }\n";
                 cpp += "        }\n    }\n\n";
                 continue;
             }
@@ -8633,7 +8641,9 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         cs += "        static ulong OnTakeLastError(void* user, byte* destination, ulong capacity)\n        {\n";
         cs += "            try\n            {\n";
         cs += "                " + baseName + " target = Target(user);\n";
-        cs += "                byte[] bytes = Encoding.UTF8.GetBytes(StateOf(target).LastError ?? string.Empty);\n";
+        cs += "                string error = StateOf(target).LastError;\n";
+        cs += "                if (string.IsNullOrEmpty(error)) { return 0UL; }\n";
+        cs += "                byte[] bytes = Encoding.UTF8.GetBytes(error);\n";
         cs += "                if (capacity == 0UL) { return (ulong)bytes.Length; }\n";
         cs += "                ulong room = capacity - 1UL;\n";
         cs += "                int take = (ulong)bytes.Length <= room ? bytes.Length : (int)room;\n";
@@ -8657,7 +8667,8 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 cs += "            try\n            {\n";
                 cs += "                " + baseName + " target = Target(user);\n";
                 cs += "                target." + method.name + "(" +
-                      joinWith(reverseCsCallArgs(plan), ", ") + ");\n            }\n";
+                      joinWith(reverseCsCallArgs(plan), ", ") + ");\n";
+                cs += "                SetLastError(target, string.Empty);\n            }\n";
                 cs += "            catch (Exception ex)\n            {\n";
                 cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n            }\n";
                 cs += "        }\n\n";

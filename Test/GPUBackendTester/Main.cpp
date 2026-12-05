@@ -93,6 +93,7 @@
 #include <crtdbg.h>
 #include <windows.h>
 #include "private/MiniDump.h"
+#include "private/RegressionLog.h"
 // 生成的 C ABI 入口已经从这个文件里退场（`csharp-window-creation` 任务 5.5）：端到端那一圈
 // 由托管侧走**生成的表面**（`IWindow` / `IWindowSystem`）完成，C ABI 入口只在
 // `Test/CoreTests` 的绑定用例里直接对着产物验。
@@ -2494,7 +2495,7 @@ namespace
 	// runTestWithDiagnostics 重定向到 test_output/<用例名>.log）。
 	bool ReadHostProbeReadings(char const* logPath, char const* probe, HostProbeReadings* out)
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream file(logPath);
 		if (!file)
 		{
@@ -2536,7 +2537,7 @@ namespace
 	// 与上面的渲染读数同一套做法，只是标记行是编辑器自己的读数行。
 	bool ReadEditorReadings(char const* logPath, HostProbeReadings* out)
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream file(logPath);
 		if (!file)
 		{
@@ -2572,7 +2573,7 @@ namespace
 	// 在本次用例自己的日志里找一行子串（M3：监听线程入队标记；M14/M11：服务禁用/关闭标记）。
 	bool LogContains(char const* logPath, std::string const& needle)
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream file(logPath);
 		if (!file)
 		{
@@ -2596,7 +2597,7 @@ namespace
 	// 服务却返 200，判据与服务实际行为脱节（全量回归里表现为 E_EDITOR_HTTP_PAGE）。改成读这条读数。
 	bool ReadLoggedValue(char const* logPath, char const* marker, std::string* out)
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream file(logPath);
 		if (!file)
 		{
@@ -3965,7 +3966,7 @@ void TestCSharpTextureSampling(TestContext& ctx)
 	// 托管侧的 disposed 摘要行：先 flush 当前 stdout，再从本次运行自己的日志文件里读那一行 ——
 	// 日志是这一层唯一能读到托管摘要的通道。
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream logFile(kProbeLogPath);
 		std::string logText;
 		bool disposedLine = false;
@@ -6868,7 +6869,7 @@ namespace
 	// 收到 assets-changed 后重拉），它会把最后一行的 cmdRequest 覆盖掉；按 requestId 归因才稳定。
 	bool ReadEditorReadingsForRequest(char const* logPath, int requestId, HostProbeReadings* out)
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream file(logPath);
 		if (!file)
 		{
@@ -7762,7 +7763,7 @@ namespace
 	// 读数文件里最后一条 `spikeError=` 标记行的尾巴（带 detail，红态证据用）。
 	std::string LastSpikeErrorMarker(char const* logPath)
 	{
-		std::fflush(stdout);
+		regression_log::FlushApplication();
 		std::ifstream file(logPath);
 		if (!file)
 		{
@@ -13786,6 +13787,77 @@ namespace
 		return rgba;
 	}
 
+	void TestEmptyGPUGraph(TestContext& ctx)
+	{
+		auto* backend = ctx.pGPUBackend;
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		std::cout << "[empty-graph] before empty submit" << std::endl;
+		backend->ExecuteGraph(scheduler.get(), castl::make_shared<GPUGraph>());
+		std::cout << "[empty-graph] empty submit returned" << std::endl;
+
+		constexpr uint32_t size = 64;
+		auto target = CreateCaptureRT(ctx, size, size);
+		auto draw = castl::make_shared<GPUGraph>();
+		struct Vertex { float position[3]; float color[3]; };
+		std::array<Vertex, 3> vertices{{
+			{{-0.5f, -0.5f, 0.5f}, {1, 0, 0}},
+			{{ 0.5f, -0.5f, 0.5f}, {1, 0, 0}},
+			{{ 0.0f,  0.5f, 0.5f}, {1, 0, 0}}
+		}};
+		auto layout = VertexInputsDescriptor::Create(sizeof(Vertex), {
+			VertexAttribute::Create(offsetof(Vertex, position), VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
+			VertexAttribute::Create(offsetof(Vertex, color), VertexInputFormat::eR32G32B32_SFloat, CANAME("COLOR"))
+		}, false);
+		BufferHandle buffer(CANAME("EmptyGraphVertices"));
+		draw->AllocBuffer(buffer, GPUBufferDescriptor::Create(vertices.size(), sizeof(Vertex)))
+			.ScheduleData(buffer, vertices)
+			.Rast(RenderPass::New(target, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 1, 0, 1)))
+				.SetShaderInfo({ CAPATH("Shaders/Test/TestSimpleTriangle") })
+				.Batch(DrawCallBatch::New().VertexStream(CANAME("vertices"), layout)
+					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("vertices"), buffer).Draw(vertices.size()))));
+		backend->ExecuteGraph(scheduler.get(), draw);
+		backend->WaitIdle();
+		bool ok = false;
+		auto pixels = ReadbackRGBA(ctx, target, size, size, &ok);
+		if (!ok || CenterPixelRGBA(pixels, size, size) != std::array<uint8_t, 4>{255, 0, 0, 255})
+			throw std::runtime_error("TestEmptyGPUGraph: expected red triangle after empty submit");
+		std::cout << "[empty-graph] draw readback passed" << std::endl;
+
+		auto texture = backend->CreateGPUTexture(
+			GPUTextureDescriptor::Create(size, size, ETextureFormat::E_R8G8B8A8_UNORM),
+			ETextureAccessType::eTransferDst | ETextureAccessType::eTransferSrc | ETextureAccessType::eSampled);
+		ImageHandle image(texture);
+		auto upload = castl::make_shared<GPUGraph>();
+		std::vector<uint8_t> pattern(pixels.size());
+		for (size_t i = 0; i < pattern.size(); ++i)
+			pattern[i] = static_cast<uint8_t>(17 + i * 31);
+		upload->ScheduleData(image, pattern.data(), pattern.size());
+		backend->ExecuteGraph(scheduler.get(), upload);
+		backend->WaitIdle();
+		pixels = ReadbackRGBA(ctx, image, size, size, &ok);
+		if (!ok || pixels != pattern)
+			throw std::runtime_error("TestEmptyGPUGraph: transfer-only upload mismatch");
+
+		// A pending backbuffer capture is fulfilled by the present path itself.
+		auto window = ctx.pWindowSystem->NewWindow(size, size, "TestEmptyGPUGraph").lock();
+		auto surface = backend->GetWindowHandle(window);
+		if (!surface || !surface->IsValid())
+			throw std::runtime_error("TestEmptyGPUGraph: window surface unavailable");
+		const auto& desc = surface->GetBackbufferDescriptor();
+		std::vector<uint8_t> captured(GetImageByteSize(desc.width, desc.height, desc.format));
+		ImageHandle backbuffer(surface);
+		auto pending = backend->Readback(backbuffer, captured);
+		if (!pending || pending->IsReady())
+			throw std::runtime_error("TestEmptyGPUGraph: expected pending backbuffer capture");
+		auto finalize = castl::make_shared<GPUGraph>();
+		finalize->Present(backbuffer);
+		backend->ExecuteGraph(scheduler.get(), finalize);
+		backend->WaitIdle();
+		if (!pending->IsReady())
+			throw std::runtime_error("TestEmptyGPUGraph: finalize-only present did not fulfill capture");
+		std::cout << "[empty-graph] transfer and finalize controls passed" << std::endl;
+	}
+
 	uint64_t Fnv1aBytes(std::vector<uint8_t> const& bytes)
 	{
 		uint64_t hash = 1469598103934665603ull;
@@ -14209,6 +14281,39 @@ namespace
 }
 
 // ---- 2.1 相位序列：NewFrame → dockspace → OnFrame → Render（红态 = OnFrame 挪位）----
+void TestReverseVoidCallback(TestContext& ctx)
+{
+	DockingEnvGuard guard;
+	auto readings = cacore::CascadedTemp::Root() / "reverse_void_callback.txt";
+	std::filesystem::remove(readings);
+	auto setup = PrepareDockingProbe(ctx, readings, "reverse-void");
+	std::vector<unsigned char> storage;
+	auto* table = FetchReverseTable<imgui_display__IImGuiUIApi_v2>(
+		setup.host, kBindingInterfaceIdimgui_display__IImGuiUI, storage);
+	auto secondHandle = std::stoull(ReadProbeValue(readings, "second_ui_handle"));
+	auto* second = static_cast<imgui_display::IImGuiUI*>(table->ResolveImpl(secondHandle));
+	if (!second || second == setup.ui)
+		throw std::runtime_error("Expected a second managed callback instance");
+
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "throw-void");
+	bool caught = false;
+	try { setup.ui->OnFrame(); }
+	catch (cascaded_reverse::ReverseBindingError const& error)
+	{
+		std::string message = error.what();
+		caught = error.Code() == 1012 && message.find("OnFrame") != std::string::npos
+			&& message.find("reverse-void sentinel") != std::string::npos;
+	}
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "marker");
+	if (!caught)
+		throw std::runtime_error("Missing 1012/OnFrame/reverse-void sentinel on first call");
+	setup.ui->OnFrame();
+	second->OnFrame();
+	if (ReadProbeValue(readings, "tick") != "2")
+		throw std::runtime_error("Expected both managed callbacks to complete after recovery");
+	table->ReleaseImpl(secondHandle);
+}
+
 void TestImGuiDockingFrame(TestContext& ctx)
 {
 	auto fail = [](char const* code, std::string const& detail) {
@@ -17038,7 +17143,11 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", "CASCADED_IMGUI_ASSET_BROWSER_SHUTDOWN",
 				"CASCADED_IMGUI_ASSET_BROWSER_RED", "CASCADED_IMGUI_ASSET_BROWSER_HOLD",
-				"CASCADED_IMGUI_CJK_FONT" })
+				"CASCADED_IMGUI_CJK_FONT",
+				// editor-agent-control 1.1：agent 门控与进程内通道的四个变量（门控默认关，
+				// 残留会让后续用例的 agent 命令意外可用；通道变量残留会留下待处理旗标）。
+				"CASCADED_EDITOR_AGENT", "CASCADED_AGENT_REQUEST_ID", "CASCADED_AGENT_READY",
+				"CASCADED_AGENT_TICK" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
 			}
@@ -18744,7 +18853,10 @@ namespace
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE", "CASCADED_IMGUI_ASSET_BROWSER_MOUSE_BUTTON",
 				"CASCADED_IMGUI_ASSET_BROWSER_MOUSE_WHEEL", "CASCADED_CEF_PANEL_URL", "CASCADED_CEF_PANEL_MOUSE",
 				"CASCADED_CEF_PANEL_MOUSE_BUTTON", "CASCADED_CEF_PANEL_MOUSE_WHEEL", "CASCADED_CEF_CDP_PORT",
-				"CASCADED_CEF_GATE" })
+				"CASCADED_CEF_GATE",
+				// editor-agent-control 1.1：agent 门控与进程内通道变量（与 ImGuiAssetBrowserEnvGuard 同口径）。
+				"CASCADED_EDITOR_AGENT", "CASCADED_AGENT_REQUEST_ID", "CASCADED_AGENT_READY",
+				"CASCADED_AGENT_TICK" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
 			}
@@ -20223,6 +20335,826 @@ namespace
 	}
 }
 
+// ---- TestEditorAgentControl（editor-agent-control 3.1：agent 三命令的独立进程用例）----
+//
+// **独立进程跑**（不进全量同进程顺序跑）：编辑器服务是进程级一次性状态机，本用例还要开关 agent 门控、
+// 最小化窗口。只按 `--test TestEditorAgentControl --backend vulkan|d3d12` 单跑。
+//
+// 覆盖（红态参数全部走请求 args 的 `selftest` 字段，不用环境变量或编译宏）：
+//   1) 门控关：进程内清 `CASCADED_EDITOR_AGENT` ⇒ 三命令各回 E_AGENT_DISABLED；
+//   2) ui-screenshot{window}：PNG 可解码、尺寸 == 客户区、**内容自证**（SceneView 绿底 (0,128,0)/红三角
+//      (255,0,0) 容差 ±2 + 资产面板区非纯色）；
+//   3) ui-screenshot{panel:资产浏览器}：PNG 尺寸 == 该窗矩形（±1px）；
+//   4) 红态 selftest=wrong-src：同一套特征采样判红（绿/红计数 0、面板纯色）；
+//   5) 红态最小化：E_AGENT_MINIMIZED；
+//   6) ui-action{expression} 的 page-eval 选中资产 ⇒ ui-query 的 page.selected 对账；
+//   7) ui-action{target:Console} 的 select-tab ⇒ shell.cef_tab_visible 1→0，切回 → 0→1；
+//   8) 红态 selftest=no-inject：页签没切（selected 仍是资产浏览器、cef_tab_visible 仍 1）；
+//   9) ui-query 同 tick 对账：响应 tick 的 `agent_tick` 读数块同名键与 cpp 组逐字一致；
+//  10) 红态 selftest=stale-query：响应 shell 组落后于读数当前值（1 vs 0）⇒ 对账判红。
+namespace
+{
+	struct EditorAgentControlEnvGuard
+	{
+		~EditorAgentControlEnvGuard()
+		{
+			for (char const* name : { "CASCADED_EDITOR", "CASCADED_EDITOR_UI", "CASCADED_EDITOR_SHELL",
+				"CASCADED_EDITOR_PORT", "CASCADED_EDITOR_READINGS_FILE", "CASCADED_EDITOR_STOP",
+				"CASCADED_EDITOR_SOURCE_DISPLAY", "CASCADED_EDITOR_PROJECT_ROOT", "CASCADED_EDITOR_WEBVIEW2_DATA",
+				"CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", "CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_CJK_FONT",
+				"CASCADED_CEF_PANEL_URL", "CASCADED_CEF_PANEL_MOUSE", "CASCADED_CEF_PANEL_MOUSE_BUTTON",
+				"CASCADED_CEF_PANEL_MOUSE_WHEEL", "CASCADED_CEF_CDP_PORT", "CASCADED_CEF_GATE",
+				"CASCADED_EDITOR_AGENT", "CASCADED_AGENT_REQUEST_ID", "CASCADED_AGENT_READY", "CASCADED_AGENT_TICK" })
+			{
+				::SetEnvironmentVariableA(name, nullptr);
+			}
+		}
+	};
+
+	// 读数文件尾部（agent 块就在文件末尾；用尾部窗口避免每次全量扫 MB 级文件）。
+	std::string ReadReadingsTail(std::filesystem::path const& path, std::streamoff tailBytes)
+	{
+		std::ifstream in(path, std::ios::in | std::ios::binary);
+		if (!in)
+		{
+			return std::string();
+		}
+		in.seekg(0, std::ios::end);
+		std::streamoff const size = in.tellg();
+		if (size <= 0)
+		{
+			return std::string();
+		}
+		std::streamoff const start = size > tailBytes ? size - tailBytes : 0;
+		in.seekg(start, std::ios::beg);
+		std::string text;
+		text.resize(static_cast<std::size_t>(size - start));
+		in.read(text.data(), static_cast<std::streamsize>(text.size()));
+		if (start > 0)
+		{
+			std::size_t const newline = text.find('\n');
+			if (newline == std::string::npos)
+			{
+				return std::string();
+			}
+			text.erase(0, newline + 1);
+		}
+		return text;
+	}
+
+	// 取 `agent_tick=<tick>` 起、`agent_block_end=1` 止的读数块（ui-query 同 tick 对账用）。
+	bool ReadAgentTickBlock(std::filesystem::path const& path, int tick,
+		std::map<std::string, std::string>* out)
+	{
+		std::string const text = ReadReadingsTail(path, 1024 * 1024);
+		std::string const marker = "agent_tick=" + std::to_string(tick);
+		std::size_t at = text.rfind(marker);
+		while (at != std::string::npos && at != 0 && text[at - 1] != '\n')
+		{
+			at = text.rfind(marker, at - 1);
+		}
+		if (at == std::string::npos)
+		{
+			return false;
+		}
+		std::istringstream lines(text.substr(at));
+		std::string line;
+		while (std::getline(lines, line))
+		{
+			if (!line.empty() && line.back() == '\r')
+			{
+				line.pop_back();
+			}
+			if (line == "agent_block_end=1")
+			{
+				return true;
+			}
+			std::size_t const equals = line.find('=');
+			if (equals == std::string::npos || equals == 0)
+			{
+				continue;
+			}
+			(*out)[line.substr(0, equals)] = line.substr(equals + 1);
+		}
+		return false;
+	}
+
+	// 取 JSON 里 `"key":<整数>`（协议层的紧凑序列化形状固定）。
+	int JsonIntField(std::string const& text, char const* key)
+	{
+		std::string const prefix = std::string("\"") + key + "\":";
+		std::size_t const at = text.find(prefix);
+		if (at == std::string::npos)
+		{
+			return -1;
+		}
+		return std::atoi(text.c_str() + at + prefix.size());
+	}
+
+	// 取 JSON 里 `"key":"<字符串>"`（解 \\ \" 与 \uXXXX 三种转义；中文窗口名在协议里是 \uXXXX）。
+	std::string JsonStringField(std::string const& text, char const* key)
+	{
+		std::string const prefix = std::string("\"") + key + "\":\"";
+		std::size_t const at = text.find(prefix);
+		if (at == std::string::npos)
+		{
+			return std::string();
+		}
+		std::string value;
+		for (std::size_t index = at + prefix.size(); index < text.size(); ++index)
+		{
+			char const c = text[index];
+			if (c == '"')
+			{
+				break;
+			}
+			if (c == '\\' && index + 1 < text.size())
+			{
+				char const next = text[index + 1];
+				if (next == 'u' && index + 5 < text.size())
+				{
+					unsigned int codePoint = 0;
+					if (std::sscanf(text.substr(index + 2, 4).c_str(), "%x", &codePoint) == 1)
+					{
+						// UTF-8 编码（BMP 够用：中文窗口名都在 BMP 内）。
+						if (codePoint < 0x80u)
+						{
+							value.push_back(static_cast<char>(codePoint));
+						}
+						else if (codePoint < 0x800u)
+						{
+							value.push_back(static_cast<char>(0xC0u | (codePoint >> 6)));
+							value.push_back(static_cast<char>(0x80u | (codePoint & 0x3Fu)));
+						}
+						else
+						{
+							value.push_back(static_cast<char>(0xE0u | (codePoint >> 12)));
+							value.push_back(static_cast<char>(0x80u | ((codePoint >> 6) & 0x3Fu)));
+							value.push_back(static_cast<char>(0x80u | (codePoint & 0x3Fu)));
+						}
+						index += 5;
+						continue;
+					}
+				}
+				value.push_back(next);
+				++index;
+				continue;
+			}
+			value.push_back(c);
+		}
+		return value;
+	}
+
+	// 把一个字符串按 JSON 字面量转义（page-eval 的表达式里有引号与反斜杠）。
+	std::string JsonEscapeForTest(std::string const& text)
+	{
+		std::string out = "\"";
+		for (char const c : text)
+		{
+			if (c == '"' || c == '\\')
+			{
+				out.push_back('\\');
+				out.push_back(c);
+			}
+			else if (c == '\n')
+			{
+				out += "\\n";
+			}
+			else
+			{
+				out.push_back(c);
+			}
+		}
+		out.push_back('"');
+		return out;
+	}
+}
+
+void TestEditorAgentControl(TestContext& ctx)
+{
+	auto fail = [](char const* code, std::string const& detail) {
+		std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", code, detail.c_str());
+		CA_LOG("[TestEditorAgentControl 失败] {}: {}", code, detail.c_str());
+		throw std::runtime_error(code);
+	};
+
+	EditorAgentControlEnvGuard envGuard;
+	cs_script::IScriptHost* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+	if (host == nullptr || !host->IsAvailable())
+	{
+		fail("E_AGENTCONTROL_HOST", "IScriptHost 取不到或托管侧不可用");
+	}
+	if (ctx.pIMGUIContext == nullptr)
+	{
+		fail("E_AGENTCONTROL_CONTEXT", "IMGUIContext 取不到");
+	}
+
+	std::filesystem::create_directories("test_output");
+	std::filesystem::path const readingsPath = "test_output/TestEditorAgentControl_editor.txt";
+	{
+		std::error_code ignored;
+		std::filesystem::remove(readingsPath, ignored);
+	}
+	// 端口 18492（避开 TestEditorImGuiShell 的 18491 与既有 18390-18399/18490/18498/18499）。
+	int const port = 18492;
+	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
+
+	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(port).c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", readingsPath.string().c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", nullptr);
+	::SetEnvironmentVariableA("CASCADED_CEF_GATE", nullptr);
+	::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_UI", "imgui");
+	::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
+	// 门控先**关**：第一条断言就是「门控关时三命令各回 E_AGENT_DISABLED」。
+	::SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", nullptr);
+
+	EditorImGuiFrameHost frameHost;
+	frameHost.ctx = &ctx;
+	frameHost.host = host;
+	frameHost.readings = readingsPath;
+	// 合成鼠标必须关：宿主的 syntheticMouse 每帧都会 AddMousePosEvent(0,0)+AddMouseButtonEvent(false)，
+	// 会把 agent 注入的页签点击位置与按下状态覆盖掉（实测：开着它时 select-tab 永远切不过去）。
+	frameHost.syntheticMouse = false;
+	std::string initError;
+	if (!frameHost.Initialize(&initError))
+	{
+		fail("E_AGENTCONTROL_INIT", initError);
+	}
+	{
+		int32_t const firstTick = host->Tick(0.016);
+		if (firstTick != 1)
+		{
+			fail("E_AGENTCONTROL_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
+		}
+	}
+
+	auto readText = [&readingsPath](char const* key) { return ReadProbeValueTail(readingsPath, key); };
+	auto readInt = [&readingsPath](char const* key) -> long long {
+		return std::strtoll(ReadProbeValueTail(readingsPath, key).c_str(), nullptr, 10);
+	};
+	auto runFrames = [&frameHost](int count) {
+		for (int index = 0; index < count; ++index)
+		{
+			frameHost.RunFrame(ImageHandle());
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	};
+	auto pumpUntil = [&](std::function<bool()> const& predicate, int timeoutMs, char const* what) {
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			if (predicate())
+			{
+				return;
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > static_cast<double>(timeoutMs))
+			{
+				fail("E_AGENTCONTROL_TIMEOUT", std::string(what) + "：等 " + std::to_string(timeoutMs) + " ms 仍未满足");
+			}
+			runFrames(1);
+		}
+	};
+
+	// 编辑器服务进入运行态（state=running），并等 CEF 面板出第一帧（page-eval/page 组的先决条件）。
+	// 注意：编辑器读数是一行长文本（`[编辑器 读数] probe=editor tick=N state=running ...`），不是
+	// `key=value` 单行，所以用子串判定；`cef_*` / `shell_*` 才是单行键值。
+	pumpUntil([&]() { return ReadReadingsTail(readingsPath, 262144).find("state=running") != std::string::npos; },
+		40000, "编辑器服务进入 state=running");
+	pumpUntil([&]() { return readInt("cef_frame_count") >= 1 && readInt("cef_tree_files") >= 1; }, 40000,
+		"CEF 面板出帧 + 资产树有行");
+
+	WsClient client;
+	std::string connectError;
+	if (!client.Connect(port, connectError))
+	{
+		fail("E_AGENTCONTROL_WS", connectError);
+	}
+	{
+		std::string error;
+		if (!client.SendText("{\"type\":\"hello\",\"protocolVersion\":1}", error))
+		{
+			fail("E_AGENTCONTROL_HELLO", error);
+		}
+		std::string message;
+		std::string receiveError;
+		bool gotWelcome = false;
+		for (int attempt = 0; attempt < 200 && !gotWelcome; ++attempt)
+		{
+			if (client.ReceiveText(message, 50, receiveError))
+			{
+				gotWelcome = message.find("\"type\":\"welcome\"") != std::string::npos;
+				continue;
+			}
+			runFrames(1);
+		}
+		if (!gotWelcome)
+		{
+			fail("E_AGENTCONTROL_WELCOME", "hello 之后没收到 welcome（最后一条：" + message + "）");
+		}
+	}
+
+	// 发一条命令并等它自己的 result；期间持续跑帧（命令在主线程 Tick 里执行）。
+	auto sendCommand = [&](int requestId, std::string const& commandJson) -> std::string {
+		std::string error;
+		if (!client.SendText(commandJson, error))
+		{
+			fail("E_AGENTCONTROL_SEND", error);
+		}
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (true)
+		{
+			std::string message;
+			std::string receiveError;
+			if (client.ReceiveText(message, 50, receiveError))
+			{
+				if (JsonIsResult(message) && JsonRequestId(message) == requestId)
+				{
+					return message;
+				}
+				continue;
+			}
+			if (receiveError.find("超时") == std::string::npos)
+			{
+				fail("E_AGENTCONTROL_RECV", receiveError);
+			}
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 40000.0)
+			{
+				fail("E_AGENTCONTROL_RESULT_TIMEOUT",
+					"requestId " + std::to_string(requestId) + " 的 result 40 秒内没到（命令 JSON：" + commandJson + "）");
+			}
+			runFrames(1);
+		}
+	};
+	auto agentCommandJson = [](int requestId, char const* command, char const* argsJson) {
+		return std::string("{\"type\":\"command\",\"requestId\":") + std::to_string(requestId) + ",\"command\":\"" +
+			command + "\",\"args\":" + argsJson + "}";
+	};
+
+	// ---- 1. 门控关：三条命令各回 E_AGENT_DISABLED（零原生调用的边界判据）----
+	{
+		int const beforeCalls = static_cast<int>(readInt("nativeCalls"));
+		struct GateCase
+		{
+			char const* command;
+			char const* args;
+		};
+		GateCase const cases[] = {
+			{ "ui-screenshot", "{\"target\":\"window\"}" },
+			{ "ui-action", "{\"target\":\"Console\"}" },
+			{ "ui-query", "{}" },
+		};
+		int requestId = 101;
+		for (GateCase const& gateCase : cases)
+		{
+			std::string const result = sendCommand(requestId, agentCommandJson(requestId, gateCase.command, gateCase.args));
+			if (JsonErrorCode(result) != "E_AGENT_DISABLED")
+			{
+				fail("E_AGENTCONTROL_GATE_OFF",
+					std::string("门控关时 ") + gateCase.command + " 应回 E_AGENT_DISABLED，实际：" + result);
+			}
+			if (result.find("CASCADED_EDITOR_AGENT") == std::string::npos)
+			{
+				fail("E_AGENTCONTROL_GATE_NAME", std::string("E_AGENT_DISABLED 的 message 没点名门控名：") + result);
+			}
+			++requestId;
+		}
+		runFrames(2);
+		int const afterCalls = static_cast<int>(readInt("nativeCalls"));
+		if (afterCalls != beforeCalls)
+		{
+			fail("E_AGENTCONTROL_GATE_NATIVE",
+				"门控关时三命令应零原生调用：nativeCalls " + std::to_string(beforeCalls) + " → " +
+					std::to_string(afterCalls));
+		}
+		CA_LOG("TestEditorAgentControl 门控关：三命令各回 E_AGENT_DISABLED、nativeCalls 无增量（{}）", beforeCalls);
+	}
+
+	// ---- 2. 开门控（进程内只改环境变量；服务与 C++ 侧每条命令现读）----
+	::SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
+	pumpUntil([&]() { return EnvTextA("CASCADED_AGENT_READY") == "1"; }, 40000,
+		"C++ agent 侧就绪（CASCADED_AGENT_READY=1）");
+
+	// ---- 3. ui-query：分组 JSON + 同 tick 对账 ----
+	int queryTick = 0;
+	{
+		int const requestId = 201;
+		std::string const result = sendCommand(requestId, agentCommandJson(requestId, "ui-query", "{}"));
+		if (result.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_QUERY_OK", "ui-query 失败：" + result);
+		}
+		queryTick = JsonIntField(result, "tick");
+		if (queryTick < 1)
+		{
+			fail("E_AGENTCONTROL_QUERY_TICK", "ui-query 的 tick 不是 ≥1 的整数：" + result);
+		}
+		for (char const* group : { "\"cpp\":{", "\"shell\":{", "\"page\":{" })
+		{
+			if (result.find(group) == std::string::npos)
+			{
+				fail("E_AGENTCONTROL_QUERY_GROUPS", std::string("ui-query 缺分组 ") + group + "：" + result);
+			}
+		}
+		// 同 tick 对账：响应 tick 的读数块里同名键必须与 cpp 组逐字一致。
+		std::map<std::string, std::string> block;
+		if (!ReadAgentTickBlock(readingsPath, queryTick, &block))
+		{
+			fail("E_AGENTCONTROL_QUERY_BLOCK",
+				"读数文件里找不到 agent_tick=" + std::to_string(queryTick) + " 的块");
+		}
+		int compared = 0;
+		for (auto const& pair : block)
+		{
+			if (pair.first == "agent_tick")
+			{
+				continue;
+			}
+			std::string const quoted = "\"" + pair.first + "\":";
+			if (result.find(quoted) == std::string::npos)
+			{
+				continue;
+			}
+			std::string const value = JsonStringField(result, pair.first.c_str());
+			if (value != pair.second)
+			{
+				fail("E_AGENTCONTROL_QUERY_RECONCILE",
+					"同名键 " + pair.first + " 不一致：响应 [" + value + "]，读数块 [" + pair.second + "]");
+			}
+			++compared;
+		}
+		if (compared < 8)
+		{
+			fail("E_AGENTCONTROL_QUERY_COUNT",
+				"同 tick 对账只比到 " + std::to_string(compared) + " 个同名键（< 8）—— 判据没有真正生效");
+		}
+		CA_LOG("TestEditorAgentControl ui-query：tick={}、三组齐全、同 tick 对账 {} 个同名键全部一致", queryTick,
+			compared);
+	}
+
+	// ---- 4. ui-screenshot：整窗 + panel 裁剪 + 内容自证 ----
+	auto samplePngFeatures = [&](std::string const& path, int left, int top, int width, int height,
+		int* green, int* red, int* distinct, int* failCode) {
+		int imageWidth = 0;
+		int imageHeight = 0;
+		int channels = 0;
+		stbi_uc* pixels = stbi_load(path.c_str(), &imageWidth, &imageHeight, &channels, 4);
+		if (pixels == nullptr)
+		{
+			*failCode = 1;
+			return;
+		}
+		std::vector<uint8_t> image(pixels, pixels + static_cast<std::size_t>(imageWidth) * imageHeight * 4u);
+		stbi_image_free(pixels);
+		if (imageWidth <= 0 || imageHeight <= 0)
+		{
+			*failCode = 2;
+			return;
+		}
+		*green = 0;
+		*red = 0;
+		// 用 map<string,int> 数「不同颜色」：Main.cpp 已 include <map>（不新引 <set>）。
+		std::map<std::string, int> colors;
+		for (int y = top; y < top + height; y += 3)
+		{
+			for (int x = left; x < left + width; x += 3)
+			{
+				if (x < 0 || y < 0 || x >= imageWidth || y >= imageHeight)
+				{
+					continue;
+				}
+				std::size_t const offset = (static_cast<std::size_t>(y) * imageWidth + x) * 4u;
+				int const r = image[offset];
+				int const g = image[offset + 1];
+				int const b = image[offset + 2];
+				if (std::abs(r - 0) <= 2 && std::abs(g - 128) <= 2 && std::abs(b - 0) <= 2)
+				{
+					++*green;
+				}
+				if (std::abs(r - 255) <= 2 && std::abs(g - 0) <= 2 && std::abs(b - 0) <= 2)
+				{
+					++*red;
+				}
+				colors[std::to_string(r) + "," + std::to_string(g) + "," + std::to_string(b)] = 1;
+			}
+		}
+		*distinct = static_cast<int>(colors.size());
+		*failCode = 0;
+	};
+	// 客户端坐标 = 读数里的窗口矩形 − 主视口原点（ImGui 的矩形是屏幕坐标）。
+	auto clientRect = [&](char const* rectKey, int* left, int* top, int* width, int* height) -> bool {
+		cacore::Rect<float> rect{};
+		if (std::sscanf(readText(rectKey).c_str(), "%f,%f,%f,%f", &rect.x, &rect.y, &rect.width, &rect.height) != 4)
+		{
+			return false;
+		}
+		ImVec2 const origin = ImGui::GetMainViewport()->Pos;
+		*left = static_cast<int>(std::lround(rect.x - origin.x));
+		*top = static_cast<int>(std::lround(rect.y - origin.y));
+		*width = static_cast<int>(std::lround(rect.width));
+		*height = static_cast<int>(std::lround(rect.height));
+		return *width > 0 && *height > 0;
+	};
+
+	int const screenshotRequestId = 301;
+	std::string const windowShot =
+		sendCommand(screenshotRequestId, agentCommandJson(screenshotRequestId, "ui-screenshot", "{\"target\":\"window\"}"));
+	if (windowShot.find("\"ok\":true") == std::string::npos)
+	{
+		fail("E_AGENTCONTROL_SHOT_OK", "ui-screenshot{window} 失败：" + windowShot);
+	}
+	std::string const windowShotPath = JsonStringField(windowShot, "path");
+	int const shotWidth = JsonIntField(windowShot, "width");
+	int const shotHeight = JsonIntField(windowShot, "height");
+	{
+		int sceneLeft = 0;
+		int sceneTop = 0;
+		int sceneWidth = 0;
+		int sceneHeight = 0;
+		if (!clientRect("shell_winrect_sceneview", &sceneLeft, &sceneTop, &sceneWidth, &sceneHeight))
+		{
+			fail("E_AGENTCONTROL_SHOT_RECT", "读数里取不到 shell_winrect_sceneview");
+		}
+		if (std::abs(shotWidth - static_cast<int>(frameHost.width)) > 1 ||
+			std::abs(shotHeight - static_cast<int>(frameHost.height)) > 1)
+		{
+			fail("E_AGENTCONTROL_SHOT_SIZE", "整窗 PNG 尺寸 " + std::to_string(shotWidth) + "x" +
+				std::to_string(shotHeight) + " != 客户区 " + std::to_string(frameHost.width) + "x" +
+				std::to_string(frameHost.height));
+		}
+		int green = 0;
+		int red = 0;
+		int distinct = 0;
+		int sampleFail = 0;
+		samplePngFeatures(windowShotPath, sceneLeft, sceneTop, sceneWidth, sceneHeight, &green, &red, &distinct,
+			&sampleFail);
+		if (sampleFail != 0)
+		{
+			fail("E_AGENTCONTROL_SHOT_DECODE",
+				"整窗 PNG 解不开（stbi_load 失败码 " + std::to_string(sampleFail) + "，路径 " + windowShotPath + "）");
+		}
+		if (green < 100 || red < 50)
+		{
+			fail("E_AGENTCONTROL_SHOT_SCENE",
+				"整窗 PNG 的 SceneView 区没采到特征色：绿 " + std::to_string(green) + " 点、红 " + std::to_string(red) +
+					" 点（期望绿 ≥100、红 ≥50；裁剪错误或捕获源不是这一帧的绘制）");
+		}
+		int panelLeft = 0;
+		int panelTop = 0;
+		int panelWidth = 0;
+		int panelHeight = 0;
+		if (!clientRect("shell_winrect_asset", &panelLeft, &panelTop, &panelWidth, &panelHeight))
+		{
+			fail("E_AGENTCONTROL_SHOT_PANEL_RECT", "读数里取不到 shell_winrect_asset");
+		}
+		int panelGreen = 0;
+		int panelRed = 0;
+		int panelDistinct = 0;
+		samplePngFeatures(windowShotPath, panelLeft, panelTop, panelWidth, panelHeight, &panelGreen, &panelRed,
+			&panelDistinct, &sampleFail);
+		if (sampleFail != 0 || panelDistinct < 4)
+		{
+			fail("E_AGENTCONTROL_SHOT_PANEL",
+				"整窗 PNG 的资产面板区不是非纯色（distinct=" + std::to_string(panelDistinct) + "）");
+		}
+		CA_LOG("TestEditorAgentControl ui-screenshot window：{}x{}、SceneView 区绿 {} 点/红 {} 点、面板区 {} 种颜色（{}）",
+			shotWidth, shotHeight, green, red, panelDistinct, windowShotPath);
+	}
+
+	// panel 裁剪：PNG 尺寸 == 该窗矩形 ±1px。
+	{
+		int const requestId = 302;
+		std::string const result =
+			sendCommand(requestId, agentCommandJson(requestId, "ui-screenshot", "{\"target\":\"panel:资产浏览器\"}"));
+		if (result.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_PANEL_OK", "ui-screenshot{panel:资产浏览器} 失败：" + result);
+		}
+		cacore::Rect<float> rect{};
+		if (std::sscanf(readText("shell_winrect_asset").c_str(), "%f,%f,%f,%f", &rect.x, &rect.y, &rect.width,
+				&rect.height) != 4)
+		{
+			fail("E_AGENTCONTROL_PANEL_RECT", "读数里取不到 shell_winrect_asset");
+		}
+		int const width = JsonIntField(result, "width");
+		int const height = JsonIntField(result, "height");
+		if (std::abs(width - static_cast<int>(std::lround(rect.width))) > 1 ||
+			std::abs(height - static_cast<int>(std::lround(rect.height))) > 1)
+		{
+			fail("E_AGENTCONTROL_PANEL_SIZE",
+				"panel PNG 尺寸 " + std::to_string(width) + "x" + std::to_string(height) + " != 窗矩形 " +
+					std::to_string(rect.width) + "x" + std::to_string(rect.height) + "（±1px）");
+		}
+		CA_LOG("TestEditorAgentControl ui-screenshot panel:资产浏览器：{}x{} == 窗矩形 {}x{}", width, height,
+			rect.width, rect.height);
+	}
+
+	// ---- 5. 红态 selftest=wrong-src：同一套特征采样必须判红 ----
+	{
+		int const requestId = 303;
+		std::string const result = sendCommand(requestId,
+			agentCommandJson(requestId, "ui-screenshot", "{\"target\":\"window\",\"selftest\":\"wrong-src\"}"));
+		if (result.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_WRONGSRC_OK", "红态 wrong-src 应仍回 PNG（判据在内容）：" + result);
+		}
+		std::string const path = JsonStringField(result, "path");
+		int sceneLeft = 0;
+		int sceneTop = 0;
+		int sceneWidth = 0;
+		int sceneHeight = 0;
+		if (!clientRect("shell_winrect_sceneview", &sceneLeft, &sceneTop, &sceneWidth, &sceneHeight))
+		{
+			fail("E_AGENTCONTROL_WRONGSRC_RECT", "读数里取不到 shell_winrect_sceneview");
+		}
+		int green = 0;
+		int red = 0;
+		int distinct = 0;
+		int sampleFail = 0;
+		samplePngFeatures(path, sceneLeft, sceneTop, sceneWidth, sceneHeight, &green, &red, &distinct, &sampleFail);
+		if (sampleFail != 0)
+		{
+			fail("E_AGENTCONTROL_WRONGSRC_DECODE", "红态 PNG 解不开（码 " + std::to_string(sampleFail) + "）");
+		}
+		if (green != 0 || red != 0 || distinct != 1)
+		{
+			fail("E_AGENTCONTROL_WRONGSRC_RED",
+				"红态 wrong-src 没判红：绿 " + std::to_string(green) + "、红 " + std::to_string(red) + "、颜色数 " +
+					std::to_string(distinct) + "（期望 0/0/1 —— 判据必须能失败）");
+		}
+		CA_LOG("TestEditorAgentControl 红态 wrong-src 判红：绿 0 点、红 0 点、颜色数 1（{}）", path);
+	}
+
+	// ---- 6. ui-action：page-eval 选中资产 + select-tab 往返 + 红态 no-inject ----
+	{
+		int const selectRequestId = 401;
+		std::string const expression =
+			"(function(){var r=document.querySelector('.tree-file[data-path=\"Shaders/FinalBlit.slang\"]');"
+			"if(!r)return 'missing';r.click();return r.getAttribute('data-path');})()";
+		std::string args = "{\"expression\":" + JsonEscapeForTest(expression) + "}";
+		std::string const result =
+			sendCommand(selectRequestId, agentCommandJson(selectRequestId, "ui-action", args.c_str()));
+		if (result.find("\"ok\":true") == std::string::npos || result.find("Shaders/FinalBlit.slang") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_PAGEEVAL", "page-eval 没选中资产：" + result);
+		}
+		runFrames(2);
+		int const queryRequestId = 402;
+		std::string const query = sendCommand(queryRequestId,
+			agentCommandJson(queryRequestId, "ui-query", "{}"));
+		if (query.find("\"selected\":\"Shaders/FinalBlit.slang\"") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_PAGE_SELECTED", "ui-query 的 page.selected 没跟上 page-eval 的结果：" + query);
+		}
+		if (readInt("cef_tab_visible") != 1)
+		{
+			fail("E_AGENTCONTROL_TAB_BASELINE", "切页签前 cef_tab_visible 应为 1，实际 " +
+				std::to_string(readInt("cef_tab_visible")));
+		}
+		CA_LOG("TestEditorAgentControl ui-action page-eval：选中 Shaders/FinalBlit.slang，page.selected 对账通过");
+
+		// select-tab Console：cef_tab_visible 1 → 0。
+		int const toConsole = 403;
+		std::string const consoleResult = sendCommand(toConsole,
+			agentCommandJson(toConsole, "ui-action", "{\"target\":\"Console\"}"));
+		if (consoleResult.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_TAB_CONSOLE", "select-tab Console 失败：" + consoleResult);
+		}
+		pumpUntil([&]() { return readInt("cef_tab_visible") == 0; }, 20000, "cef_tab_visible 变成 0（Console 选中）");
+		int const query2 = 404;
+		std::string const queryAfterConsole =
+			sendCommand(query2, agentCommandJson(query2, "ui-query", "{}"));
+		if (queryAfterConsole.find("\"cef_tab_visible\":0") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_TAB_QUERY", "切到 Console 后 ui-query 的 shell.cef_tab_visible 不是 0：");
+		}
+
+		// 切回资产浏览器：cef_tab_visible 0 → 1。
+		int const toAsset = 405;
+		std::string const assetResult = sendCommand(toAsset,
+			agentCommandJson(toAsset, "ui-action", "{\"target\":\"资产浏览器\"}"));
+		if (assetResult.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_TAB_ASSET", "select-tab 资产浏览器失败：" + assetResult);
+		}
+		pumpUntil([&]() { return readInt("cef_tab_visible") == 1; }, 20000, "cef_tab_visible 回到 1");
+		CA_LOG("TestEditorAgentControl ui-action select-tab：资产浏览器 → Console → 资产浏览器，cef_tab_visible 1→0→1");
+
+		// 红态 no-inject：页签没切（selected 仍是资产浏览器、cef_tab_visible 仍 1）。
+		int const noInject = 406;
+		std::string const noInjectResult = sendCommand(noInject,
+			agentCommandJson(noInject, "ui-action", "{\"target\":\"Console\",\"selftest\":\"no-inject\"}"));
+		if (noInjectResult.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_NOINJECT_OK", "红态 no-inject 仍应回 ok（判据是页签没切）：" + noInjectResult);
+		}
+		int const noInjectSelectedIsAsset = noInjectResult.find("\\u8D44\\u4EA7\\u6D4F\\u89C8\\u5668") !=
+			std::string::npos ? 1 : 0;
+		if (noInjectSelectedIsAsset != 1)
+		{
+			fail("E_AGENTCONTROL_NOINJECT_RED", "红态 no-inject 的 selected 应是「资产浏览器」：" + noInjectResult);
+		}
+		if (readInt("cef_tab_visible") != 1)
+		{
+			fail("E_AGENTCONTROL_NOINJECT_TAB", "红态 no-inject 之后 cef_tab_visible 仍应是 1，实际 " +
+				std::to_string(readInt("cef_tab_visible")));
+		}
+		CA_LOG("TestEditorAgentControl 红态 no-inject 判红：selected 仍是资产浏览器、cef_tab_visible 仍 1");
+	}
+
+	// ---- 7. 红态 selftest=stale-query：响应 shell 组落后于读数当前值 ----
+	{
+		int const normal = 501;
+		std::string const fresh = sendCommand(normal, agentCommandJson(normal, "ui-query", "{}"));
+		int const freshTick = JsonIntField(fresh, "tick");
+		if (freshTick < 1 || fresh.find("\"cef_tab_visible\":1") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_STALE_PRECOND", "stale-query 的前置条件不成立（需要先有一次 cef_tab_visible=1 的答案）：" +
+				fresh);
+		}
+		// 制造状态变化：切到 Console（读数变 0），再要一份缓存答案。
+		int const switchRequest = 502;
+		(void)sendCommand(switchRequest, agentCommandJson(switchRequest, "ui-action", "{\"target\":\"Console\"}"));
+		pumpUntil([&]() { return readInt("cef_tab_visible") == 0; }, 20000, "cef_tab_visible 变成 0（制造状态变化）");
+		int const staleRequest = 503;
+		std::string const stale = sendCommand(staleRequest,
+			agentCommandJson(staleRequest, "ui-query", "{\"selftest\":\"stale-query\"}"));
+		int const staleTick = JsonIntField(stale, "tick");
+		if (stale.find("\"cef_tab_visible\":1") == std::string::npos)
+		{
+			fail("E_AGENTCONTROL_STALE_SHAPE", "红态 stale-query 应回上一次的缓存（cef_tab_visible=1）：" + stale);
+		}
+		if (readInt("cef_tab_visible") != 0)
+		{
+			fail("E_AGENTCONTROL_STALE_CURRENT", "红态构造失败：读数当前值应已是 0，实际 " +
+				std::to_string(readInt("cef_tab_visible")));
+		}
+		if (staleTick != freshTick)
+		{
+			CA_LOG("TestEditorAgentControl 红态 stale-query：tick 也落后（{} vs {}），但判红锚在 shell 组与读数当前值",
+				staleTick, freshTick);
+		}
+		CA_LOG("TestEditorAgentControl 红态 stale-query 判红：响应 shell.cef_tab_visible=1 vs 读数当前 0（tick {}）",
+			staleTick);
+		// 切回资产页签，让后面的最小化用例在正常态上跑。
+		int const backRequest = 504;
+		(void)sendCommand(backRequest, agentCommandJson(backRequest, "ui-action", "{\"target\":\"资产浏览器\"}"));
+		pumpUntil([&]() { return readInt("cef_tab_visible") == 1; }, 20000, "cef_tab_visible 回到 1");
+	}
+
+	// ---- 8. 最小化：E_AGENT_MINIMIZED（帧循环照跑、绘制跳过；不许回空图/旧图）----
+	{
+		if (frameHost.hwnd == nullptr)
+		{
+			fail("E_AGENTCONTROL_MIN_HWND", "没有主窗 HWND，最小化用例不可执行");
+		}
+		::ShowWindow(frameHost.hwnd, SW_MINIMIZE);
+		pumpUntil([&]() { return readInt("shell_minimized") == 1; }, 20000, "窗口进入最小化（shell_minimized=1）");
+		int const requestId = 601;
+		std::string const result =
+			sendCommand(requestId, agentCommandJson(requestId, "ui-screenshot", "{\"target\":\"window\"}"));
+		if (JsonErrorCode(result) != "E_AGENT_MINIMIZED")
+		{
+			fail("E_AGENTCONTROL_MINIMIZED", "最小化时 ui-screenshot 应回 E_AGENT_MINIMIZED，实际：" + result);
+		}
+		if (JsonStringField(result, "path").size() != 0)
+		{
+			fail("E_AGENTCONTROL_MIN_NO_IMAGE", "最小化时不许回图（应答里出现了 path）：" + result);
+		}
+		CA_LOG("TestEditorAgentControl 最小化：ui-screenshot 回 E_AGENT_MINIMIZED（不是空图/旧图）");
+		// SW_SHOWNOACTIVATE：还原但**不**置前（用例全程不做 SetForegroundWindow）。
+		::ShowWindow(frameHost.hwnd, SW_SHOWNOACTIVATE);
+		pumpUntil([&]() { return readInt("shell_minimized") == 0; }, 20000, "窗口还原（shell_minimized=0）");
+		runFrames(5);
+	}
+
+	// ---- 9. 关停 ----
+	client.Close();
+	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+	for (int index = 0; index < 10; ++index)
+	{
+		(void)host->Tick(0.016);
+		runFrames(1);
+	}
+	CA_LOG("TestEditorAgentControl 全部断言通过：三命令 + 五红态（门控关 / wrong-src / no-inject / stale-query / 最小化）");
+}
+
 void TestCefWebPanel(TestContext& ctx)
 {
 	auto fail = [](char const* code, std::string const& detail) {
@@ -21626,6 +22558,8 @@ int main(int argc, char* argv[])
 		std::cout << "  TestDoublePass\n";
 		std::cout << "  TestComputeBuffer\n";
 		std::cout << "  TestReadback\n";
+		std::cout << "  TestEmptyGPUGraph\n";
+		std::cout << "  TestReverseVoidCallback\n";
 		std::cout << "  TestIMGUI\n";
 		std::cout << "  TestScriptHost\n";
 		std::cout << "  TestCSharpWindow\n";
@@ -21704,6 +22638,11 @@ int main(int argc, char* argv[])
 		// 门控帧路径独占 + 编辑器服务一次性状态机），进了清单但不进全量顺序跑，
 		// 只按 `--test TestEditorImGuiShell --headless N` 单跑。
 		std::cout << "  TestEditorImGuiShell\n";
+		// editor-agent-control 3.1：agent 三命令（ui-screenshot / ui-action / ui-query）+ 五红态
+		//（门控关 / wrong-src / no-inject / stale-query / 最小化）。同样是独立进程用例（编辑器服务
+		// 一次性状态机 + 要开关 agent 门控、最小化窗口），进了清单但**不进全量顺序跑**，
+		// 只按 `--test TestEditorAgentControl --backend vulkan|d3d12` 单跑。
+		std::cout << "  TestEditorAgentControl\n";
 		// cef-realtime-web-panel 4.1：第 37 项（CEF 实时面板：D1a 条纹 / CDP oracle / CEF 原生输入 /
 		// 性能 / 两后端 / 三门控红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
 		// 门控帧路径独占 + 编辑器服务一次性状态机 + CEF 进程级单例），进了清单但不进全量顺序跑，
@@ -21906,13 +22845,22 @@ int main(int argc, char* argv[])
 		{
 			// Task 3.2: Redirect stdout to log file (headless only, stderr preserved)
 			castl::string logPath = castl::string("test_output/") + name + ".log";
-			freopen(logPath.c_str(), "w", stdout);
+			if (regression_log::Token())
+				regression_log::Control(stdout, name);
+			else
+				freopen(logPath.c_str(), "w", stdout);
 
 			// Task 4.4: Set validation log file for Vulkan backend
 			if (SetValidationLogFilePtr)
 			{
 				castl::string validationPath = castl::string("test_output/") + name + "_validation.log";
-				validationLogFile = fopen(validationPath.c_str(), "w");
+				if (regression_log::Token())
+				{
+					validationLogFile = regression_log::ValidationStream();
+					regression_log::Control(validationLogFile, name);
+				}
+				else
+					validationLogFile = fopen(validationPath.c_str(), "w");
 				SetValidationLogFilePtr(validationLogFile);
 			}
 		}
@@ -21949,7 +22897,10 @@ int main(int argc, char* argv[])
 		if (headlessFrames > 0)
 		{
 			fflush(stdout);
-			freopen("CON", "w", stdout);
+			if (regression_log::Token())
+				regression_log::Control(stdout, "end");
+			else
+				freopen("CON", "w", stdout);
 		}
 
 		// 任务 2.3（design D4）：headless 运行里请求了 capture 却没写出 PNG（帧号越界或回读无效）——
@@ -21966,7 +22917,10 @@ int main(int argc, char* argv[])
 		{
 			fflush(validationLogFile);
 			SetValidationLogFilePtr(nullptr);
-			fclose(validationLogFile);
+			if (regression_log::Token())
+				regression_log::Control(validationLogFile, "end");
+			else
+				fclose(validationLogFile);
 		}
 
 		// Task 2.3: Write JSON result
@@ -21999,6 +22953,10 @@ int main(int argc, char* argv[])
 			runTestWithDiagnostics("TestDoublePass", TestDoublePass);
 		else if (strcmp(testName.c_str(), "TestComputeBuffer") == 0)
 			runTestWithDiagnostics("TestComputeBuffer", TestComputeBuffer);
+		else if (strcmp(testName.c_str(), "TestReverseVoidCallback") == 0)
+			runTestWithDiagnostics("TestReverseVoidCallback", TestReverseVoidCallback);
+		else if (strcmp(testName.c_str(), "TestEmptyGPUGraph") == 0)
+			runTestWithDiagnostics("TestEmptyGPUGraph", TestEmptyGPUGraph);
 		else if (strcmp(testName.c_str(), "TestReadback") == 0)
 			runTestWithDiagnostics("TestReadback", TestReadback);
 		else if (strcmp(testName.c_str(), "TestIMGUI") == 0)
@@ -22030,6 +22988,9 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestEditorImGuiShell") == 0)
 			// editor-imgui-shell 1.1/2.1/3.1/4.2：独立进程用例（C++ 帧宿主 + 生产 ImGui 壳五窗），只单跑。
 			runTestWithDiagnostics("TestEditorImGuiShell", TestEditorImGuiShell);
+		else if (strcmp(testName.c_str(), "TestEditorAgentControl") == 0)
+			// editor-agent-control 3.1：独立进程用例（agent 三命令 + 五红态；开关门控、最小化窗口），只单跑。
+			runTestWithDiagnostics("TestEditorAgentControl", TestEditorAgentControl);
 		else if (strcmp(testName.c_str(), "TestCefWebPanel") == 0)
 			// cef-realtime-web-panel 4.1：独立进程用例（CEF 实时面板 + C# 壳 + CDP oracle），只单跑。
 			runTestWithDiagnostics("TestCefWebPanel", TestCefWebPanel);

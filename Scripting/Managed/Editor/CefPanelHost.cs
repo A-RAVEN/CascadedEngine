@@ -17,10 +17,12 @@
 //   * `CASCADED_CEF_GATE=snapshot-fallback` —— 强制退回 WebView2 快照纹理（红态构造：实时性断言必须判红）；
 //   * `CASCADED_CEF_GATE=no-view-follow` —— 视图不跟随内容区（红态构造：尺寸判据必须判红）。
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.CefWebview;
 using Scripting.Generated.Bindings.Cawindow;
@@ -551,6 +553,114 @@ namespace Scripting.Managed.Editor
             Write("cef_cdp_port=" + CdpPort().ToString(CultureInfo.InvariantCulture));
             return true;
         }
+
+        // ------------------------------------------------------------------------------------
+        // agent 三命令的页面侧（editor-agent-control 1.1 / PROTOCOL.md 2.8）
+        // ------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// agent **page-eval**：在面板页面里求值（走既有 `CefCdpClient.Runtime.evaluate` 链，设计 D3）。
+        /// 失败返回 false，原因点名写 `error`（不静默当空串）。
+        /// </summary>
+        internal static bool AgentEvaluate(string expression, int timeoutMs, out string result, out string error)
+        {
+            result = string.Empty;
+            error = string.Empty;
+            if (!EnsureCdp())
+            {
+                error = "CEF 面板页面未就绪（CDP 未连接）：" + s_cdpError;
+                return false;
+            }
+            result = s_cdp.Evaluate(expression, timeoutMs);
+            if (result.Length == 0 && s_cdp.LastError.Length != 0)
+            {
+                error = s_cdp.LastError;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// ui-query 的 `page` 组（PROTOCOL.md 2.8）：从页面 DOM 取资产面板摘要（选中条目 / 计数文本 /
+        /// 树行数 / 过滤串）。字段名保留页面自己的命名（DOM 契约见 PROTOCOL.md §5），不与 cpp/shell 组同名。
+        /// 页面不可用时返回 false，调用方把 `page` 组留成空对象（三组各自独立，缺一组不冒充有值）。
+        /// </summary>
+        internal static bool AgentPageSnapshot(out Dictionary<string, object> page)
+        {
+            page = new Dictionary<string, object>(StringComparer.Ordinal);
+            if (!EnsureCdp())
+            {
+                return false;
+            }
+            string text = s_cdp.Evaluate(AgentPageScript, 3000);
+            if (string.IsNullOrEmpty(text))
+            {
+                return false;
+            }
+            try
+            {
+                using (JsonDocument document = JsonDocument.Parse(text))
+                {
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    {
+                        return false;
+                    }
+                    foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                    {
+                        switch (property.Value.ValueKind)
+                        {
+                            case JsonValueKind.Number:
+                                page[property.Name] = property.Value.GetDouble();
+                                break;
+                            case JsonValueKind.True:
+                            case JsonValueKind.False:
+                                page[property.Name] = property.Value.GetBoolean() ? 1 : 0;
+                                break;
+                            case JsonValueKind.Null:
+                                page[property.Name] = string.Empty;
+                                break;
+                            default:
+                                page[property.Name] = property.Value.ToString();
+                                break;
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+            return page.Count != 0;
+        }
+
+        /// <summary>
+        /// ui-query 的 `shell` 组：壳（C# 侧）自己的状态，字段名沿用本文件写进读数文件的键名
+        ///（`cef_*`），与 cpp 组的 `shell_*` 键**不强行同名**（设计 D4）。
+        /// 快照在**受理命令的那个 tick**取一次，应答晚一个 tick 也不混入新状态；因此这里只放
+        /// **tick 内稳定**的键 —— 单调递增的计数器（`cef_frame_count`）不进组，它按定义跨帧必变，
+        /// 放进来会让「同 tick 同名键一致」这条判据永远不可能成立。
+        /// </summary>
+        internal static Dictionary<string, object> AgentShellSnapshot()
+        {
+            return new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["cef_started"] = s_started ? 1 : 0,
+                ["cef_tab_visible"] = s_tabVisible,
+                ["cef_tree_files"] = s_treeFiles,
+                ["cef_tree_selected"] = s_treeSelected,
+                ["cef_tree_filter"] = s_treeFilter,
+                ["cef_connection"] = s_connectionStatus,
+            };
+        }
+
+        /// <summary>agent 页面摘要脚本（page 组的唯一来源；只读 DOM，不改页面状态）。</summary>
+        private const string AgentPageScript =
+            "(function(){var c=document.getElementById('asset-count');" +
+            "var rows=document.querySelectorAll('.tree-file');" +
+            "var sel=document.querySelector('.tree-file[data-selected=\"1\"]');" +
+            "var f=document.getElementById('asset-filter');" +
+            "return JSON.stringify({asset_count:c?c.textContent.trim():'',tree_rows:rows.length," +
+            "selected:sel?sel.getAttribute('data-path'):'',filter:f?f.value:''});})()";
 
         private static void PollOracle()
         {

@@ -8,6 +8,9 @@
 #include <CASTL/CAString.h>
 #include <CAWindow/WindowSystem.h>
 #include <TimerSystemEditor/TimerSystem_Editor.h>
+// editor-agent-control 1.2 / 2.1：agent 三命令的 C++ 侧通道与 WIC PNG 编码（详见两个头文件的注释）。
+#include "IMGUIContext/AgentControl.h"
+#include "IMGUIContext/PngWic.h"
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 #include <stb_image_write.h>
@@ -22,6 +25,11 @@
 #include <string>
 #include <cstdio>
 #include <windows.h>
+// editor-agent-control 1.2：截图时间戳 / 裁剪的逐行拷贝 / 边界夹取。
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <ctime>
 
 namespace imgui_display
 {
@@ -92,6 +100,20 @@ namespace imgui_display
 		char value[1024] = {};
 		::GetEnvironmentVariableA(name, value, static_cast<DWORD>(sizeof(value)));
 		return std::string(value);
+	}
+
+	// editor-agent-control 2.1：agent 读数里的浮点格式化（窗口矩形 / 注入坐标用同一个精度，便于逐字比对）。
+	static std::string FormatFloat(float value)
+	{
+		char text[32] = {};
+		std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(value));
+		return std::string(text);
+	}
+
+	static std::string FormatRect(cacore::Rect<float> const& rect)
+	{
+		return FormatFloat(rect.x) + "," + FormatFloat(rect.y) + "," + FormatFloat(rect.width) + "," +
+			FormatFloat(rect.height);
 	}
 
 	IMGUIContext* GetIMGUIContext()
@@ -564,6 +586,14 @@ namespace imgui_display
 	void IMGUIContext::UpdateDockingFrame()
 	{
 		m_TextureViewContexts.clear();
+		// editor-agent-control 1.2 / 2.1（design D2 / D3）：agent 三命令的轮询点。放在 `NewFrame` **之前** ——
+		// 页签注入必须在新帧开始前进 io 事件队列（design D3 的注入点），上一帧的捕获 RT 也要在开帧前读回。
+		// 门控关（或没有请求）时这里只多读一个环境变量：不建 RT、不跑捕获 pass。
+		if (IsEditorAgentGateEnabled())
+		{
+			PublishEditorAgentReady();
+			PollAgentChannel();
+		}
 		NewFrame();
 		ImGuiIO& io = ImGui::GetIO();
 		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
@@ -613,6 +643,46 @@ namespace imgui_display
 			invokeCallback();
 		}
 		ImGui::Render();
+		// agent 页签注入的探针（editor-agent-control 2.1）：注入那一帧的**帧末**把 ImGui 真实输入状态记进
+		// 读数文件（NewFrame 处的 HoveredId 还是上一帧的值，读它等于读错帧）。判据：clicked/down 是否到、
+		// HoveredId 是不是目标页签的 TabId、所选 TabBar 的 SelectedTabId 是什么。
+		if (m_AgentInjectProbe)
+		{
+			m_AgentInjectProbe = false;
+			ImGuiContext* probeContext = ImGui::GetCurrentContext();
+			ImGuiIO& probeIo = ImGui::GetIO();
+			ImGuiWindow* probeConsole = ImGui::FindWindowByName(kConsoleWindow);
+			ImGuiWindow* probeAsset = ImGui::FindWindowByName(kAssetBrowserWindow);
+			std::vector<EditorAgentField> probe;
+			probe.emplace_back("agent_probe_clicked", probeIo.MouseClicked[0] ? "1" : "0");
+			probe.emplace_back("agent_probe_down", probeIo.MouseDown[0] ? "1" : "0");
+			probe.emplace_back("agent_probe_hoveredwindow",
+				probeContext != nullptr && probeContext->HoveredWindow != nullptr
+					? std::string(probeContext->HoveredWindow->Name)
+					: std::string("-"));
+			probe.emplace_back("agent_probe_hoveredid",
+				probeContext != nullptr ? std::to_string(probeContext->HoveredId) : std::string("0"));
+			probe.emplace_back("agent_probe_activeid",
+				probeContext != nullptr ? std::to_string(probeContext->ActiveId) : std::string("0"));
+			probe.emplace_back("agent_probe_console_tabid",
+				probeConsole != nullptr ? std::to_string(probeConsole->TabId) : std::string("0"));
+			probe.emplace_back("agent_probe_asset_tabid",
+				probeAsset != nullptr ? std::to_string(probeAsset->TabId) : std::string("0"));
+			probe.emplace_back("agent_probe_tabbar_selected",
+				probeConsole != nullptr && probeConsole->DockNode != nullptr &&
+						probeConsole->DockNode->TabBar != nullptr
+					? std::to_string(probeConsole->DockNode->TabBar->SelectedTabId)
+					: std::string("0"));
+			probe.emplace_back("agent_probe_tabbar_next",
+				probeConsole != nullptr && probeConsole->DockNode != nullptr &&
+						probeConsole->DockNode->TabBar != nullptr
+					? std::to_string(probeConsole->DockNode->TabBar->NextSelectedTabId)
+					: std::string("0"));
+			probe.emplace_back("agent_probe_mouse", FormatFloat(probeIo.MousePos.x) + "," +
+				FormatFloat(probeIo.MousePos.y));
+			probe.emplace_back("agent_probe_want_capture_mouse", probeIo.WantCaptureMouse ? "1" : "0");
+			AppendEditorAgentReadingsLines(probe);
+		}
 		TraceFramePhase("render", callIndex);
 		if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
 		{
@@ -1314,7 +1384,24 @@ namespace imgui_display
 				// the shared main-window-sized RT; a secondary viewport would last-writer-wins + clip wrong.
 				bool isMainViewport = (viewport->Flags & ImGuiViewportFlags_CanHostOtherWindows) != 0;
 				ImageHandle target = (captureTarget.IsValid() && isMainViewport) ? captureTarget : ImageHandle();
+				// editor-agent-control 1.2（design D2）：请求帧把主视口的同一份绘制数据**额外**镜像进捕获 RT
+				// （既有镜像入口 `Draw(GPUGraph*, ImageHandle)` 就是这张 RT 的喂入口）。调用方已经给了捕获目标
+				// （Present 证明路径）时不动它；`selftest=wrong-src` 故意不给 —— 源选择分支取空句柄、RT 不被
+				// 镜像，红态因此可判红。
+				if (isMainViewport && m_AgentCaptureArmed && !captureTarget.IsValid() && !m_AgentCaptureWrongSource &&
+					m_AgentCaptureTexture != nullptr)
+				{
+					target = ImageHandle(m_AgentCaptureTexture);
+				}
 				DrawSingleView(viewport, pRenderGraph, target);
+				if (isMainViewport && m_AgentCaptureArmed)
+				{
+					// 镜像已提交给本帧的图：下一帧开头读回（读回要求图已执行完，见 CompleteAgentScreenshot）。
+					m_AgentCaptureArmed = false;
+					m_AgentCaptureAwaiting = true;
+					m_AgentCaptureMirrored = target.IsValid();
+					RecordAgentCaptureRect(m_AgentCaptureMirrored);
+				}
 			}
 		}
 	}
@@ -1601,7 +1688,537 @@ namespace imgui_display
 		m_ViewportContextPool.Release(viewportContext);
 		viewport->PlatformUserData = nullptr;
 	}
-	
+
+	// ========================================================================================
+	// agent 三命令的 C++ 侧（editor-agent-control 1.2 / 2.1 / 2.2；PROTOCOL.md 2.8，design D2 / D3 / D4）
+	// ========================================================================================
+
+	namespace
+	{
+		// 与宿主读数同名的窗口键（`shell_winrect_<键>`；Test/GPUBackendTester 的 WriteHostReadings 同一份名单）。
+		struct AgentNamedWindow
+		{
+			char const* key;
+			char const* title;
+		};
+		AgentNamedWindow const kAgentNamedWindows[] = {
+			{ "sceneview", "SceneView" },
+			{ "asset", "资产浏览器" },
+			{ "hierarchy", "Hierarchy" },
+			{ "console", "Console" },
+			{ "inspector", "Inspector" },
+		};
+
+		/// 当前时间戳（本地时区，毫秒级）：截图文件名用 `YYYYMMDD-HHMMSS-mmm`。
+		std::string TimestampText()
+		{
+			auto const now = std::chrono::system_clock::now();
+			auto const milliseconds =
+				std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+			std::time_t const seconds = std::chrono::system_clock::to_time_t(now);
+			std::tm local{};
+			localtime_s(&local, &seconds);
+			char text[64] = {};
+			std::snprintf(text, sizeof(text), "%04d%02d%02d-%02d%02d%02d-%03d", local.tm_year + 1900,
+				local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec,
+				static_cast<int>(milliseconds));
+			return std::string(text);
+		}
+	}
+
+	void IMGUIContext::PollAgentChannel()
+	{
+		// ① 上一帧的截图收尾（读回 + 编码 + 落盘 + 应答）：此时那张图的 ExecuteGraph 已经跑完。
+		if (m_AgentCaptureAwaiting)
+		{
+			CompleteAgentScreenshot();
+		}
+		// ② 页签注入的四拍推进（design D3 的注入点就在本函数里、NewFrame 之前）：
+		//    1 = 已送位置 → 本帧送按下（这一帧才算 clicked）；
+		//    2 = 已送按下 → 本帧送松开（ImGui 的输入节流会把「同帧的移动+按下」拆帧，按下与松开同帧就
+		//        看不成一次点击，所以必须分三拍）；
+		//    3 = 已送松开 → 本帧读真实页签并应答（TabBarLayout 在按下之后那一帧才应用 NextSelectedTabId）。
+		if (m_AgentSelectTabRequestId != 0 && m_AgentInjectStage != 0)
+		{
+			ImGuiIO& injectIo = ImGui::GetIO();
+			if (m_AgentInjectStage == 1)
+			{
+				injectIo.AddMouseButtonEvent(0, true);
+				m_AgentInjectStage = 2;
+				m_AgentInjectProbe = true;
+			}
+			else if (m_AgentInjectStage == 2)
+			{
+				injectIo.AddMouseButtonEvent(0, false);
+				m_AgentInjectStage = 3;
+			}
+			else
+			{
+				std::vector<EditorAgentField> fields;
+				fields.emplace_back("id", std::to_string(m_AgentSelectTabRequestId));
+				fields.emplace_back("ok", "1");
+				fields.emplace_back("selected", SelectedTabName(m_AgentSelectTabTarget.c_str()));
+				// 诊断（证据用）：注入矩形 / 注入点 / 当前 ImGui 鼠标位置 / 悬停窗 / 是否捕获鼠标。
+				fields.emplace_back("tab_rect", FormatFloat(m_AgentInjectRect[0]) + "," +
+					FormatFloat(m_AgentInjectRect[1]) + "," + FormatFloat(m_AgentInjectRect[2]) + "," +
+					FormatFloat(m_AgentInjectRect[3]));
+				fields.emplace_back("injected", FormatFloat(m_AgentInjectPos[0]) + "," +
+					FormatFloat(m_AgentInjectPos[1]));
+				fields.emplace_back("io_mouse", FormatFloat(injectIo.MousePos.x) + "," +
+					FormatFloat(injectIo.MousePos.y));
+				ImGuiContext* diagnoseContext = ImGui::GetCurrentContext();
+				fields.emplace_back("hovered", diagnoseContext != nullptr && diagnoseContext->HoveredWindow != nullptr
+					? std::string(diagnoseContext->HoveredWindow->Name)
+					: std::string("-"));
+				// 诊断进读数文件（不进协议）：注入矩形 / 注入点 / 当前 io 鼠标位置 / 悬停窗。
+				AppendEditorAgentReadingsLines(fields);
+				std::string writeError;
+				if (!WriteEditorAgentResponse(fields, &writeError))
+				{
+					CA_LOG_ERR("IMGUIContext：agent 应答写不进去（ui-action）：{}", writeError);
+				}
+				m_AgentSelectTabRequestId = 0;
+				m_AgentSelectTabTarget.clear();
+				m_AgentInjectStage = 0;
+			}
+		}
+		// ③ 取一条新请求。
+		EditorAgentRequest request;
+		std::string error;
+		if (!TryTakeEditorAgentRequest(&request, &error))
+		{
+			if (!error.empty())
+			{
+				CA_LOG_ERR("IMGUIContext：agent 请求读取失败（{}）", error);
+			}
+			return;
+		}
+		if (request.command == "ui-screenshot")
+		{
+			BeginAgentScreenshot(request.id, request.target, request.selftest);
+			return;
+		}
+		if (request.command == "ui-action")
+		{
+			if (request.selftest != "no-inject" && request.target.empty())
+			{
+				std::vector<EditorAgentField> fields{ { "id", std::to_string(request.id) }, { "ok", "0" },
+					{ "code", "E_INVALID_ARG" }, { "message", "ui-action 没有可注入的目标窗口名（page-eval 不经 C++）" } };
+				std::string writeError;
+				WriteEditorAgentResponse(fields, &writeError);
+				++m_AgentErrorCount;
+				return;
+			}
+			std::string selectError;
+			bool const noInject = request.selftest == "no-inject";
+			if (!InjectAgentSelectTab(request.target, noInject, &selectError))
+			{
+				std::vector<EditorAgentField> fields{ { "id", std::to_string(request.id) }, { "ok", "0" },
+					{ "code", "E_INVALID_ARG" }, { "message", selectError } };
+				std::string writeError;
+				WriteEditorAgentResponse(fields, &writeError);
+				++m_AgentErrorCount;
+				return;
+			}
+			// 应答推迟到注入四拍的最后一拍（读真实页签）；红态 no-inject 也走这条 —— 回的是"没切过去"的真读数。
+			m_AgentSelectTabRequestId = request.id;
+			m_AgentSelectTabTarget = request.target;
+			++m_AgentActionCount;
+			return;
+		}
+		if (request.command == "ui-query")
+		{
+			AnswerAgentQuery(request.id, request.tick);
+			return;
+		}
+		{
+			std::vector<EditorAgentField> fields{ { "id", std::to_string(request.id) }, { "ok", "0" },
+				{ "code", "E_BAD_MESSAGE" }, { "message", "未知的 agent 命令：" + request.command } };
+			std::string writeError;
+			WriteEditorAgentResponse(fields, &writeError);
+			++m_AgentErrorCount;
+		}
+	}
+
+	bool IMGUIContext::IsMainWindowMinimized() const
+	{
+		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+		if (mainViewport == nullptr)
+		{
+			return true;
+		}
+		IMGUIViewportContext* userData = (IMGUIViewportContext*)mainViewport->PlatformUserData;
+		if (userData == nullptr || !userData->pWindowHandle)
+		{
+			return true;
+		}
+		return userData->pWindowHandle->GetWindowMinimized();
+	}
+
+	bool IMGUIContext::EnsureAgentCaptureTexture()
+	{
+		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+		if (mainViewport == nullptr)
+		{
+			return false;
+		}
+		IMGUIViewportContext* userData = (IMGUIViewportContext*)mainViewport->PlatformUserData;
+		if (userData == nullptr || !userData->pWindowSurface)
+		{
+			return false;
+		}
+		auto const& descriptor = userData->pWindowSurface->GetBackbufferDescriptor();
+		if (descriptor.width == 0u || descriptor.height == 0u)
+		{
+			return false;
+		}
+		if (m_AgentCaptureTexture != nullptr &&
+			m_AgentCaptureWidth == static_cast<int>(descriptor.width) &&
+			m_AgentCaptureHeight == static_cast<int>(descriptor.height))
+		{
+			return true;
+		}
+		// 捕获 RT：外部离屏纹理（唯一合法的 Readback 源；交换链 backbuffer 没有 eTransferSrc，design D2）。
+		m_AgentCaptureTexture = p_RenderBackend->CreateGPUTexture(
+			GPUTextureDescriptor::Create(descriptor.width, descriptor.height, ETextureFormat::E_R8G8B8A8_UNORM),
+			ETextureAccessType::eTransferSrc | ETextureAccessType::eTransferDst | ETextureAccessType::eRT);
+		if (m_AgentCaptureTexture == nullptr)
+		{
+			return false;
+		}
+		m_AgentCaptureTexture->SetName("AgentCaptureRT");
+		m_AgentCaptureWidth = static_cast<int>(descriptor.width);
+		m_AgentCaptureHeight = static_cast<int>(descriptor.height);
+		return true;
+	}
+
+	void IMGUIContext::RecordAgentCaptureRect(bool mirrored)
+	{
+		m_AgentCaptureCropValid = false;
+		m_AgentCaptureCrop = cacore::Rect<float>{};
+		if (!mirrored)
+		{
+			return;
+		}
+		std::string const prefix = "panel:";
+		if (m_AgentCaptureTarget.rfind(prefix, 0) != 0)
+		{
+			// `window`：整帧（裁剪矩形就是整张 RT）。
+			m_AgentCaptureCrop.x = 0.0f;
+			m_AgentCaptureCrop.y = 0.0f;
+			m_AgentCaptureCrop.width = static_cast<float>(m_AgentCaptureWidth);
+			m_AgentCaptureCrop.height = static_cast<float>(m_AgentCaptureHeight);
+			m_AgentCaptureCropValid = true;
+			return;
+		}
+		std::string const title = m_AgentCaptureTarget.substr(prefix.size());
+		cacore::Rect<float> rect{};
+		if (title.empty() || !GetWindowRect(title.c_str(), &rect) || rect.width <= 0.0f || rect.height <= 0.0f)
+		{
+			return;
+		}
+		m_AgentCaptureCrop = rect;
+		m_AgentCaptureCropValid = true;
+	}
+
+	void IMGUIContext::BeginAgentScreenshot(int requestId, std::string const& target, std::string const& selftest)
+	{
+		std::vector<EditorAgentField> fields{ { "id", std::to_string(requestId) } };
+		auto const fail = [this, &fields](char const* code, std::string const& message) {
+			fields.emplace_back("ok", "0");
+			fields.emplace_back("code", code);
+			fields.emplace_back("message", message);
+			std::string writeError;
+			if (!WriteEditorAgentResponse(fields, &writeError))
+			{
+				CA_LOG_ERR("IMGUIContext：agent 应答写不进去（ui-screenshot）：{}", writeError);
+			}
+			++m_AgentErrorCount;
+		};
+		// design D2 的最小化行为：帧循环照跑，但 ImGui 视口 IsMinimized 让绘制跳过 ⇒ 捕获 pass 没有内容。
+		// MUST 显式回错误码，MUST NOT 回空图或旧图。
+		if (IsMainWindowMinimized())
+		{
+			fail("E_AGENT_MINIMIZED",
+				"目标窗口已最小化（ImGui 视口 IsMinimized 使绘制跳过、捕获 pass 无内容）：不是空图也不是旧图");
+			return;
+		}
+		bool const isWindow = target == "window";
+		bool const isPanel = target.rfind("panel:", 0) == 0;
+		if (!isWindow && !isPanel)
+		{
+			fail("E_INVALID_ARG", "ui-screenshot 的 target 只认 window / panel:<窗口名>，实际 " + target);
+			return;
+		}
+		if (isPanel && target.size() == std::string("panel:").size())
+		{
+			fail("E_INVALID_ARG", "ui-screenshot 的 target = panel: 后面必须跟窗口名");
+			return;
+		}
+		if (!EnsureAgentCaptureTexture())
+		{
+			fail("E_AGENT_DISABLED",
+				"取不到主窗口 backbuffer 尺寸（没有可镜像的 ImGui 视口）；捕获 RT 建不出来");
+			return;
+		}
+		m_AgentCaptureRequestId = requestId;
+		m_AgentCaptureTarget = target;
+		m_AgentCaptureWrongSource = selftest == "wrong-src";
+		m_AgentCaptureArmed = true;
+		++m_AgentScreenshotCount;
+	}
+
+	void IMGUIContext::CompleteAgentScreenshot()
+	{
+		m_AgentCaptureAwaiting = false;
+		int const requestId = m_AgentCaptureRequestId;
+		int const width = m_AgentCaptureWidth;
+		int const height = m_AgentCaptureHeight;
+		bool const mirrored = m_AgentCaptureMirrored;
+		m_AgentCaptureMirrored = false;
+		std::vector<EditorAgentField> fields{ { "id", std::to_string(requestId) } };
+		auto const fail = [this, &fields](char const* code, std::string const& message) {
+			fields.emplace_back("ok", "0");
+			fields.emplace_back("code", code);
+			fields.emplace_back("message", message);
+			std::string writeError;
+			if (!WriteEditorAgentResponse(fields, &writeError))
+			{
+				CA_LOG_ERR("IMGUIContext：agent 应答写不进去（ui-screenshot）：{}", writeError);
+			}
+			++m_AgentErrorCount;
+		};
+		if (m_AgentCaptureTexture == nullptr || width <= 0 || height <= 0)
+		{
+			fail("E_AGENT_DISABLED", "捕获 RT 不可用（没有主视口 backbuffer 尺寸或纹理建失败）");
+			return;
+		}
+		uint64_t const bytes = GetImageByteSize(static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+			ETextureFormat::E_R8G8B8A8_UNORM);
+		std::vector<uint8_t> pixels(static_cast<size_t>(bytes), 0u);
+		auto token = p_RenderBackend->Readback(ImageHandle(m_AgentCaptureTexture), pixels);
+		if (!token)
+		{
+			fail("E_AGENT_DISABLED", "C++ Readback 拒绝了捕获 RT（格式/用途不支持）");
+			return;
+		}
+		// present 证明同款同步：注册读回后等 token 就绪（design D2 / D6 的 fence 等待模式）。
+		token->Wait();
+		if (m_AgentCaptureWrongSource)
+		{
+			// 红态（selftest=wrong-src，落点=捕获 pass 的源选择分支）：本帧**没有**把绘制镜像进捕获 RT，
+			// 读回的缓冲区按零源处理 —— 不拿上一帧留在 RT 里的旧内容冒充这一帧（否则红态会随实现状态
+			// 飘移，判据就不是恒定的红）。内容因此是纯色，特征采样必然判红。
+			std::fill(pixels.begin(), pixels.end(), static_cast<uint8_t>(0u));
+		}
+		// 裁剪：`panel:<窗口名>` 按该窗矩形（窗口坐标按 backbuffer / DisplaySize 的比例换算，±1px 取整）；
+		// `window` 的裁剪矩形就是整张 RT。
+		int cropX = 0;
+		int cropY = 0;
+		int cropWidth = width;
+		int cropHeight = height;
+		if (m_AgentCaptureCropValid && m_AgentCaptureTarget != "window")
+		{
+			ImGuiIO& io = ImGui::GetIO();
+			// ImGui 的窗口矩形是**屏幕坐标**（主视口 Pos = 主窗客户区原点），捕获 RT 是客户区尺寸：
+			// 先减主视口原点把它换成客户端坐标，再按 backbuffer / DisplaySize 的比例（DPI）换算成像素。
+			float originX = 0.0f;
+			float originY = 0.0f;
+			if (ImGuiViewport* mainViewport = ImGui::GetMainViewport())
+			{
+				originX = mainViewport->Pos.x;
+				originY = mainViewport->Pos.y;
+			}
+			float const displayWidth = io.DisplaySize.x > 0.0f ? io.DisplaySize.x : static_cast<float>(width);
+			float const displayHeight = io.DisplaySize.y > 0.0f ? io.DisplaySize.y : static_cast<float>(height);
+			float const scaleX = static_cast<float>(width) / displayWidth;
+			float const scaleY = static_cast<float>(height) / displayHeight;
+			fields.emplace_back("rect", FormatRect(m_AgentCaptureCrop));
+			fields.emplace_back("origin", FormatFloat(originX) + "," + FormatFloat(originY));
+			cropX = static_cast<int>(std::lround((m_AgentCaptureCrop.x - originX) * scaleX));
+			cropY = static_cast<int>(std::lround((m_AgentCaptureCrop.y - originY) * scaleY));
+			cropWidth = static_cast<int>(std::lround(m_AgentCaptureCrop.width * scaleX));
+			cropHeight = static_cast<int>(std::lround(m_AgentCaptureCrop.height * scaleY));
+			cropX = std::clamp(cropX, 0, width - 1);
+			cropY = std::clamp(cropY, 0, height - 1);
+			cropWidth = std::clamp(cropWidth, 1, width - cropX);
+			cropHeight = std::clamp(cropHeight, 1, height - cropY);
+		}
+		std::vector<uint8_t> cropped(static_cast<size_t>(cropWidth) * cropHeight * 4u, 0u);
+		for (int row = 0; row < cropHeight; ++row)
+		{
+			size_t const source = (static_cast<size_t>(cropY + row) * static_cast<size_t>(width) +
+				static_cast<size_t>(cropX)) * 4u;
+			size_t const destination = static_cast<size_t>(row) * static_cast<size_t>(cropWidth) * 4u;
+			std::memcpy(cropped.data() + destination, pixels.data() + source,
+				static_cast<size_t>(cropWidth) * 4u);
+		}
+		// WIC 编码 PNG（往返自校验）→ 落盘 `<统一临时根>\agent-shots\`。
+		std::string const channelDir = EditorAgentChannelDir();
+		if (channelDir.empty())
+		{
+			fail("E_AGENT_DISABLED", "统一临时根解析失败（找不到仓库根，请设 CASCADED_TMP_DIR）");
+			return;
+		}
+		std::filesystem::path const path = std::filesystem::path(channelDir) /
+			(std::string("shot-") + TimestampText() + "-" + std::to_string(requestId) + ".png");
+		std::string encodeError;
+		if (!EncodePngWithVerification(path.wstring(), static_cast<uint32_t>(cropWidth),
+			static_cast<uint32_t>(cropHeight), cropped.data(), &encodeError))
+		{
+			fail("E_AGENT_DISABLED", "PNG 编码失败：" + encodeError);
+			return;
+		}
+		std::u8string const utf8 = path.u8string();
+		std::string const pathText(reinterpret_cast<char const*>(utf8.c_str()), utf8.size());
+		fields.emplace_back("ok", "1");
+		fields.emplace_back("path", pathText);
+		fields.emplace_back("width", std::to_string(cropWidth));
+		fields.emplace_back("height", std::to_string(cropHeight));
+		fields.emplace_back("roundtrip", "1");
+		// 诊断：本帧画面对不对得上镜像源（正文仍是 PNG；红态 wrong-src 时这里是 0，内容自证判红）。
+		fields.emplace_back("mirrored", mirrored ? "1" : "0");
+		std::string writeError;
+		if (!WriteEditorAgentResponse(fields, &writeError))
+		{
+			CA_LOG_ERR("IMGUIContext：agent 应答写不进去（ui-screenshot 成功）：{}", writeError);
+			++m_AgentErrorCount;
+			return;
+		}
+		CA_LOG("IMGUIContext：agent ui-screenshot 完成 —— {}（{}x{}，target={}，selftest={}）", pathText, cropWidth,
+			cropHeight, m_AgentCaptureTarget, m_AgentCaptureWrongSource ? "wrong-src" : "none");
+	}
+
+	std::string IMGUIContext::SelectedTabName(char const* window) const
+	{
+		if (window == nullptr || window[0] == '\0')
+		{
+			return "-";
+		}
+		ImGuiWindow* imguiWindow = ImGui::FindWindowByName(window);
+		if (imguiWindow == nullptr || imguiWindow->DockNode == nullptr || imguiWindow->DockNode->TabBar == nullptr)
+		{
+			return "-";
+		}
+		ImGuiTabBar* tabBar = imguiWindow->DockNode->TabBar;
+		ImGuiTabItem* tab = ImGui::TabBarFindTabByID(tabBar, tabBar->SelectedTabId);
+		if (tab == nullptr)
+		{
+			return "-";
+		}
+		return ImGui::TabBarGetTabName(tabBar, tab);
+	}
+
+	bool IMGUIContext::InjectAgentSelectTab(std::string const& window, bool noInject, std::string* error)
+	{
+		// **注入点**（design D3）：UpdateDockingFrame 的 NewFrame 之前，这里。红态 `selftest=no-inject`
+		// 在入口整段跳过 —— 不注入、但仍应答（驱动序列因此无效，测试的页签断言判红）。
+		if (noInject)
+		{
+			// 直接进第四拍（不送任何鼠标事件）：应答里的 `selected` 是没被切过的真实页签。
+			m_AgentInjectStage = 3;
+			return true;
+		}
+		if (IsMainWindowMinimized())
+		{
+			*error = "目标窗口已最小化，注入的鼠标事件不会命中页签";
+			return false;
+		}
+		ImGuiWindow* imguiWindow = ImGui::FindWindowByName(window.c_str());
+		if (imguiWindow == nullptr)
+		{
+			*error = "按名字找不到 ImGui 窗口：" + window;
+			return false;
+		}
+		ImGuiDockNode* node = imguiWindow->DockNode;
+		if (node == nullptr || node->TabBar == nullptr)
+		{
+			*error = "窗口 " + window + " 没有 dock 页签栏（未并入任何节点）";
+			return false;
+		}
+		ImGuiTabBar* tabBar = node->TabBar;
+		ImGuiTabItem* tab = ImGui::TabBarFindTabByID(tabBar, imguiWindow->TabId);
+		if (tab == nullptr)
+		{
+			*error = "窗口 " + window + " 在该节点的页签栏里找不到自己的页签";
+			return false;
+		}
+		// 页签矩形与 ImGui 自己的布局公式一致（imgui_widgets.cpp 的 TabItemEx：中心区 x = BarRect.Min.x +
+		// (tab->Offset − tab_bar->ScrollingAnim)，宽 = tab->Width，高 = BarRect 的高）。
+		float const tabX = tabBar->BarRect.Min.x + IM_TRUNC(tab->Offset - tabBar->ScrollingAnim);
+		float const tabY = tabBar->BarRect.Min.y;
+		float const tabWidth = tab->Width;
+		float const tabHeight = tabBar->BarRect.GetHeight();
+		if (tabWidth <= 0.0f || tabHeight <= 0.0f)
+		{
+			*error = "页签矩形为空（宽/高 ≤ 0），无法注入点击";
+			return false;
+		}
+		ImGuiIO& io = ImGui::GetIO();
+		// 注入 = 进程内 io 事件（AddMousePosEvent / AddMouseButtonEvent），**不碰 OS 输入**：
+		// 不改 OS 键态、不需要焦点、DPI 与遮挡都不影响（design D3 的串扰边界）。
+		m_AgentInjectRect[0] = tabX;
+		m_AgentInjectRect[1] = tabY;
+		m_AgentInjectRect[2] = tabWidth;
+		m_AgentInjectRect[3] = tabHeight;
+		m_AgentInjectPos[0] = tabX + tabWidth * 0.5f;
+		m_AgentInjectPos[1] = tabY + tabHeight * 0.5f;
+		io.AddMousePosEvent(m_AgentInjectPos[0], m_AgentInjectPos[1]);
+		// 本拍只送位置；按下/松开在接下来两拍的 PollAgentChannel 里送（同帧移动+按下会被 ImGui 的输入
+		// 节流拆到下一帧，按下与松开挤进同帧就看不成一次点击）。
+		m_AgentInjectStage = 1;
+		return true;
+	}
+
+	void IMGUIContext::AnswerAgentQuery(int requestId, int tick)
+	{
+		std::vector<EditorAgentField> cpp;
+		cpp.emplace_back("shell_frame", std::to_string(m_DockingFrameCalls));
+		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+		int clientWidth = 0;
+		int clientHeight = 0;
+		if (mainViewport != nullptr)
+		{
+			IMGUIViewportContext* userData = (IMGUIViewportContext*)mainViewport->PlatformUserData;
+			if (userData != nullptr && userData->pWindowHandle)
+			{
+				userData->pWindowHandle->GetWindowSize(clientWidth, clientHeight);
+			}
+		}
+		cpp.emplace_back("shell_client", std::to_string(clientWidth) + "x" + std::to_string(clientHeight));
+		for (AgentNamedWindow const& named : kAgentNamedWindows)
+		{
+			cacore::Rect<float> rect{};
+			cpp.emplace_back(std::string("shell_winrect_") + named.key,
+				GetWindowRect(named.title, &rect) ? FormatRect(rect) : std::string("-"));
+			cpp.emplace_back(std::string("shell_windocked_") + named.key,
+				IsWindowDocked(named.title) ? std::string("1") : std::string("0"));
+		}
+		uint32_t nodeId = 0;
+		cpp.emplace_back("shell_dock_node_asset",
+			GetWindowDockNodeId(kAssetBrowserWindow, &nodeId) ? std::to_string(nodeId) : std::string("-"));
+		cpp.emplace_back("shell_dock_node_console",
+			GetWindowDockNodeId(kConsoleWindow, &nodeId) ? std::to_string(nodeId) : std::string("-"));
+		cpp.emplace_back("shell_dock_tab_asset", SelectedTabName(kAssetBrowserWindow));
+		cpp.emplace_back("shell_dock_tab_console", SelectedTabName(kConsoleWindow));
+		std::vector<EditorAgentField> fields{ { "id", std::to_string(requestId) }, { "ok", "1" },
+			{ "agent_tick", std::to_string(tick) } };
+		for (EditorAgentField const& field : cpp)
+		{
+			fields.push_back(field);
+		}
+		std::string writeError;
+		if (!WriteEditorAgentResponse(fields, &writeError))
+		{
+			CA_LOG_ERR("IMGUIContext：agent 应答写不进去（ui-query）：{}", writeError);
+			++m_AgentErrorCount;
+			return;
+		}
+		// 同 tick 对账的锚：同一块读数同时进读数文件（`agent_tick` 起、`agent_block_end` 止）。
+		AppendEditorAgentReadingsBlock(tick, cpp);
+		++m_AgentQueryCount;
+	}
+
 }
 
 CA_MODULE_INSTANCE(imgui_display::IMGUIContext, imgui_display::IMGUIContext, IMGUIContext);

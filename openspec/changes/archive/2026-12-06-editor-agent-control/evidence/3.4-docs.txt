@@ -1,0 +1,37 @@
+editor-agent-control 任务 3.4 —— 文档同步
+实测日期：2026-12-05　工作目录：E:\Projects\CascadedEngine
+
+一、docs/testing.md（本 change 的新用例登记 + 计数）
+  * 标题计数：`### ② Test/GPUBackendTester（38 个测试）` → `（39 个测试）`。
+  * 表格「必须独立进程跑」名单：加入 `` `TestEditorAgentControl` ``（排在 TestEditorImGuiShell 之后）。
+  * 用例清单那一行：`… / TestEditorImGuiShell / TestEditorAgentControl / TestCefWebPanel / TestDockDropRetarget。`
+  * 新增「第 39 条」整段说明：端口 18492、三命令逐条断言、五红态（门控关 / wrong-src / no-inject /
+    stale-query / 最小化）、以及「怎么把它弄红」对应的错误码（E_AGENTCONTROL_* 系列）与证据路径
+    `openspec/changes/editor-agent-control/evidence/3.1-*.txt`。
+  判据：`GPUBackendTester.exe --list` 的输出里确有 `TestEditorAgentControl`（见 evidence/3.1-test-case.txt）。
+
+二、CSharpHost/README.md（门控表 + 两错误码）
+  配置表新增两行：
+    | `CASCADED_EDITOR_AGENT` | agent 控制命令门控（editor-agent-control）：`ui-screenshot` / `ui-action` /
+      `ui-query` 三条命令是否可用 | **不设（默认关）** | `1` = 开；空串或 `0` = 关（关时三命令都回
+      `E_AGENT_DISABLED`，`message` 点名门控名，零原生调用） |
+    | `CASCADED_AGENT_REQUEST_ID` / `CASCADED_AGENT_READY` / `CASCADED_AGENT_TICK` | agent 三命令的**进程内通道**
+      变量（C# `AgentChannel` ↔ C++ `IMGUIContext` 共用）… | 不设 | 由两侧自己写（不是给用户配的） |
+  新增一段「agent 三命令的错误码（editor-agent-control）」：
+    `E_AGENT_DISABLED`（门控未开 / 无 ImGui 门控帧宿主 / 请求超时，message 点名是哪一种）与
+    `E_AGENT_MINIMIZED`（截图时目标窗口最小化，不回空图或旧图），并指向 PROTOCOL.md 2.8 与
+    `<统一临时根>\agent-shots\` 落盘目录。
+  判据：`python Tools\check_csharp_host_readme.py` 真实输出 `问题 0 处`、退出码 0——
+    ABI 版本 README v12 / 生成 kEngineApiVersion=12、函数表 56/56、接口编号 17 行对齐。
+  （该脚本只核对 ABI/编号/探针表，配置表新增行不影响它的判据；它 exit 0 说明 README 结构没被改坏。）
+
+三、docs/ROADMAP.md 阶段 6 本 change 段（归档时）
+  段已存在：`**编辑器 agent 控制面已立项（2026-12-05，进行中）**：用户方向「给编辑器加上agent友好的接口…」
+  ——EditorService 协议加 ui-screenshot / ui-action / ui-query 三命令，门控 CASCADED_EDITOR_AGENT…
+  change editor-agent-control。`
+  任务原文对这一段带「（归档时）」——即「进行中」→「已落地」的状态翻面与验收读数回填由**归档步骤**做，
+  apply 阶段不改这一行（避免把未归档的 change 写成已落地）。此处只登记「段已在、内容与本次实现一致」。
+
+四、协议文档（1.1 已做，此处复核）
+  Scripting/Managed/Editor/PROTOCOL.md 2.3 / 2.4 / 2.8 / 第 3 节四处已同步（命令 7→10、args 扩
+  target/expression/selftest、value 三行、错误码 E_AGENT_DISABLED + E_AGENT_MINIMIZED 两行、门控说明）。
