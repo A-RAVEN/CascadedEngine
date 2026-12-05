@@ -113,6 +113,9 @@ namespace Scripting.Managed.Editor
         private static bool s_inCommand;
         private static int s_lastCommandRequest;
         private static string s_lastCommandName = string.Empty;
+        // 已执行命令的累计条数（asset-browser-v2 3.1：测试用它证明「刷新确实重发了 list-assets」——
+        // cmdRequest 是各客户端自己的 requestId，跨连接不可比较大小）。
+        private static long s_commandCount;
 
         private static bool s_staticErrorLogged;
         private static bool s_staticRootLogged;
@@ -124,6 +127,15 @@ namespace Scripting.Managed.Editor
         // 资产浏览（editor-asset-browser）：上次成功枚举的条目路径快照（null = 还没成功枚举过）。
         // 每次成功枚举与它比对，有增删就广播 assets-changed（design D5：v1 不轮询，差异靠枚举发现）。
         private static HashSet<string> s_lastAssetPaths;
+        // asset-browser-v2 1.2：每库模块数读数（提取链读数，测试用它对照 DOM 子行数；键见下）。
+        private static readonly Dictionary<string, string> s_assetModuleReadoutKeys =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [EditorSourceDisplay.VulkanShaderLibraryPath] = "asset_modules_vulkan",
+                [EditorSourceDisplay.D3D12ShaderLibraryPath] = "asset_modules_d3d12",
+            };
+        private static readonly Dictionary<string, int> s_assetModuleCounts =
+            new Dictionary<string, int>(StringComparer.Ordinal);
 
         internal static bool Enabled => Environment.GetEnvironmentVariable("CASCADED_EDITOR") == "1";
         internal static bool Running => s_state == 2;
@@ -974,6 +986,7 @@ namespace Scripting.Managed.Editor
         private static void ExecuteCommand(EditorClient client, EditorCommand command)
         {
             s_cmdCalls = 0;
+            ++s_commandCount;
             s_lastCommandRequest = command.RequestId;
             s_lastCommandName = command.Name;
             s_inCommand = true;
@@ -998,6 +1011,14 @@ namespace Scripting.Managed.Editor
                     // 非对象作用域命令（PROTOCOL.md 2.3）：不查对象表，直接在**主线程命令执行内**枚举
                     // 资产根（design D3）。监听线程绝不碰这些门面 / 文件系统调用。
                     ExecuteListAssets(client, command);
+                    return;
+                }
+
+                if (command.Name == "asset-details")
+                {
+                    // 非对象作用域命令（PROTOCOL.md 2.3 / 2.7）：详情按 kind 路由到显示提供者，同样只在
+                    // 主线程命令执行内做（提供者要 stat / 查内容根）。
+                    ExecuteAssetDetails(client, command);
                     return;
                 }
 
@@ -1203,6 +1224,108 @@ namespace Scripting.Managed.Editor
         }
 
         /// <summary>
+        /// `asset-details`（PROTOCOL.md 2.7 / design D1）：解析内容根 → **按 kind 找注册的显示提供者** →
+        /// 转发详情请求 → 形状校验。这里**只做路由**，没有按 kind 分派的字段开关：新增一种资产类型时，
+        /// 只要新写一个提供者并注册（`AssetDisplayProviders.Register` / `RegisterDisplayResource`），
+        /// 本方法与前端都不用改。提供者返回 null = 无法回答该条目（不存在/非法/不支持）→ `E_ASSET_DETAILS`。
+        /// </summary>
+        private static void ExecuteAssetDetails(EditorClient client, EditorCommand command)
+        {
+            try
+            {
+                if (!TryResolveContentRoot(out _, out string contentRoot, out string rootError))
+                {
+                    // 详情请求同样要内容根（文件 stat / 模块源存在性都以内容根为基准）：根不可用时显式报错，
+                    // 不返回假详情（PROTOCOL.md 2.7 的失败语义）。
+                    Enqueue(client, EditorProtocol.BuildError(command.RequestId,
+                        EditorProtocol.ErrorAssetDetails, rootError));
+                    return;
+                }
+                if (EditorSourceDisplay.Enabled)
+                {
+                    // 幂等：详情可能在第一次 list-assets 之前到达（路由表还没装），这里补齐注册。
+                    EditorSourceDisplay.EnsureRegistered();
+                }
+                IDisplayProvider provider = AssetDisplayProviders.Resolve(command.DetailKind, command.DetailPath);
+                var context = new AssetDetailsContext
+                {
+                    Path = command.DetailPath,
+                    Kind = command.DetailKind,
+                    ContentRoot = contentRoot,
+                };
+                AssetDetails details = provider.DescribeDetails(context);
+                // 形状校验：提供者必须回请求的 path/kind（不为空且逐字回填），否则视为无法回答。
+                if (details == null || string.IsNullOrEmpty(details.Path) || details.Path != command.DetailPath ||
+                    string.IsNullOrEmpty(details.Kind))
+                {
+                    Enqueue(client, EditorProtocol.BuildError(command.RequestId,
+                        EditorProtocol.ErrorAssetDetails, "没有提供者能回答该条目（path=\"" + command.DetailPath +
+                                                          "\"、kind=\"" + command.DetailKind + "\"）"));
+                    return;
+                }
+                Enqueue(client, EditorProtocol.BuildAssetDetailsResult(command.RequestId, details));
+            }
+            catch (IResourceRegistryException ex)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAssetDetails,
+                    "资源注册表门面报错（错误码 " + ex.Code + "）：" + ex.Message));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                       ex is ArgumentException || ex is NotSupportedException ||
+                                       ex is ObjectDisposedException)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAssetDetails,
+                    "详情查询失败：" + ex.Message));
+            }
+        }
+
+        /// <summary>
+        /// 解析内容根（asset-browser-v2 1.1 抽出，`list-assets` 与 `asset-details` 共用）：门面取资源根 →
+        /// 工程根 → 内容根 `CAResources`。任一步失败返回 false 并给点名原因；成功时 `resourceRoot` 是
+        /// 资源根（shLib 所在）、`contentRoot` 是枚举/详情根。全部在主线程命令执行内做完。
+        /// </summary>
+        private static bool TryResolveContentRoot(out string resourceRoot, out string contentRoot,
+            out string errorMessage)
+        {
+            resourceRoot = string.Empty;
+            contentRoot = string.Empty;
+            errorMessage = string.Empty;
+            IResourceRegistry registry = Host.EnsureEditorResourceFacade();
+            if (registry == null)
+            {
+                errorMessage = "资产根不可用：" + Host.EditorResourceFacadeError;
+                return false;
+            }
+            // 根空串先判空、目录不存在先 Directory.Exists 判：两条都在把路径交给 Directory.EnumerateFiles
+            // 之前分流（空串 / 部分非法字符会在枚举里抛 ArgumentException）。
+            resourceRoot = registry.GetResourceRootPath();
+            NoteNativeCall();
+            if (string.IsNullOrEmpty(resourceRoot))
+            {
+                errorMessage = "资产根不可用：资源根为空串（门面 GetResourceRootPath 返回空）";
+                return false;
+            }
+            if (!Directory.Exists(resourceRoot))
+            {
+                errorMessage = "资产根不可用：目录不存在（\"" + resourceRoot + "\"）";
+                return false;
+            }
+            if (!TryResolveProjectRoot(resourceRoot, out string projectRoot, out errorMessage))
+            {
+                return false;
+            }
+            // 枚举根 = 内容根（工程根下的 CAResources）；它不存在是显式错误，不是空态（空态 = 目录在但没文件）。
+            contentRoot = Path.Combine(projectRoot, ContentRootName);
+            if (!Directory.Exists(contentRoot))
+            {
+                errorMessage = "内容根不可用：目录不存在（\"" + contentRoot + "\"）；内容根是工程根下的 " +
+                               ContentRootName + "（工程根 " + projectRoot + "）";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// 枚举**内容根** `CAResources`（unified-content-resource-model D2 / D5 / D6）：源文件按目录派生树
         /// （前端从扁平表派生）、文件叶子；**产物按 kind 隐藏**（shader-library/script/texture/mesh 不进树，
         /// 不按扩展名白名单丢）；未知扩展名落 kind=file 保留。条目只有 `path` + `kind` 两个字段，
@@ -1219,42 +1342,14 @@ namespace Scripting.Managed.Editor
         /// </summary>
         private static List<AssetEntry> EnumerateAssets(out string errorMessage)
         {
-            errorMessage = string.Empty;
-            IResourceRegistry registry = Host.EnsureEditorResourceFacade();
-            if (registry == null)
+            if (!TryResolveContentRoot(out string resourceRoot, out string contentRoot, out errorMessage))
             {
-                errorMessage = "资产根不可用：" + Host.EditorResourceFacadeError;
-                return null;
-            }
-            // 根空串先判空、目录不存在先 Directory.Exists 判：两条都在把路径交给 Directory.EnumerateFiles
-            // 之前分流（空串 / 部分非法字符会在枚举里抛 ArgumentException）。
-            string resourceRoot = registry.GetResourceRootPath();
-            NoteNativeCall();
-            if (string.IsNullOrEmpty(resourceRoot))
-            {
-                errorMessage = "资产根不可用：资源根为空串（门面 GetResourceRootPath 返回空）";
-                return null;
-            }
-            if (!Directory.Exists(resourceRoot))
-            {
-                errorMessage = "资产根不可用：目录不存在（\"" + resourceRoot + "\"）";
-                return null;
-            }
-
-            if (!TryResolveProjectRoot(resourceRoot, out string projectRoot, out errorMessage))
-            {
-                return null;
-            }
-            // 枚举根 = 内容根（工程根下的 CAResources）；它不存在是显式错误，不是空态（空态 = 目录在但没文件）。
-            string contentRoot = Path.Combine(projectRoot, ContentRootName);
-            if (!Directory.Exists(contentRoot))
-            {
-                errorMessage = "内容根不可用：目录不存在（\"" + contentRoot + "\"）；内容根是工程根下的 " +
-                               ContentRootName + "（工程根 " + projectRoot + "）";
                 return null;
             }
 
             // 源显示门控（每次枚举重读；启动时已注册过，这里再调一次覆盖「启动时 off、之后翻回 on」）。
+            // 模块数读数每次枚举重算（off 时清零 —— 读数反映本次提取链的实际产出，不留上一次的旧值）。
+            s_assetModuleCounts.Clear();
             bool sourceDisplayEnabled = EditorSourceDisplay.Enabled;
             if (sourceDisplayEnabled)
             {
@@ -1330,6 +1425,12 @@ namespace Scripting.Managed.Editor
                                 out errorMessage))
                         {
                             return null;
+                        }
+                        // asset-browser-v2 1.2：每库模块数 = 提取链读出的源路径条数（两库实测各 16）。
+                        // 只写已知读数键（`asset_modules_vulkan` / `asset_modules_d3d12`），测试拿它对照 DOM。
+                        if (s_assetModuleReadoutKeys.ContainsKey(resource.Path))
+                        {
+                            s_assetModuleCounts[resource.Path] = context.SourceFiles.Count;
                         }
                     }
                     IReadOnlyList<AssetEntry> described = resource.Provider.Describe(context);
@@ -2488,8 +2589,13 @@ namespace Scripting.Managed.Editor
                 " presents=" + (s_scene == null ? 0 : s_scene.PresentCount) +
                 " nativeCalls=" + s_nativeCalls +
                 " cmdRequest=" + s_lastCommandRequest +
+                " cmds=" + s_commandCount +
                 " cmdCalls=" + s_cmdCalls +
                 " lastCmd=" + (s_lastCommandName.Length == 0 ? "-" : s_lastCommandName) +
+                // asset-browser-v2 1.2：每库模块数读数（= 提取链读出的源路径条数）。测试拿它对照资产树里
+                // 库目录的 DOM 子行数，读数出口固定为这两个键（未枚举过 / off 时为 0）。
+                " asset_modules_vulkan=" + ModuleCountText(EditorSourceDisplay.VulkanShaderLibraryPath) +
+                " asset_modules_d3d12=" + ModuleCountText(EditorSourceDisplay.D3D12ShaderLibraryPath) +
                 " error=" + (s_error.Length == 0 ? "-" : Sanitize(s_error));
             if (SpikeEnabled)
             {
@@ -2520,6 +2626,14 @@ namespace Scripting.Managed.Editor
                     // 读数落盘失败不影响服务本体（宿主日志里仍有同一行）。
                 }
             }
+        }
+
+        /// <summary>每库模块数读数文本（未枚举 / 源显示 off 时为 0）。</summary>
+        private static string ModuleCountText(string shaderLibraryPath)
+        {
+            return s_assetModuleCounts.TryGetValue(shaderLibraryPath, out int count)
+                ? count.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : "0";
         }
 
         internal static string Sanitize(string text)

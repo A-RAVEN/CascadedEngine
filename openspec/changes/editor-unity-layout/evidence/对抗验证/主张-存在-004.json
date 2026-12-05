@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-004",
+  "claim": "新增 Inspector 没有把「窗口数」与「新读数键落点」传播完整：① 生效 spec 第一条要求仍写「ImGui 壳的五窗（SceneView/资产浏览器/Hierarchy/Console + dock 主机）」，加 Inspector 后应是五内容窗 + dock 主机；② `TestEditorImGuiShell` 的四窗枚举循环（Main.cpp:19130）与两处 `requireReadings` 名单（:19145-19147、:19709-19713）都没有 Inspector/`shell_winrect_inspector`；③ tasks 1.1 只说「`shell_winrect_inspector`（新读数键）」，括号却把落点写成「IMGUIContext.cpp 默认布局块」，实际写出在 `Test/GPUBackendTester/Main.cpp` 的 `WriteHostReadings`（:18678-18683 的 windows[] 只有 sceneview/asset/hierarchy/console）。",
+  "verdict": "成立",
+  "severity": "minor",
+  "evidence": "① 生效 spec `openspec/specs/editor-imgui-shell/spec.md:11` 逐字「ImGui 壳的五窗（SceneView/资产浏览器/Hierarchy/Console + dock 主机）MUST 真实出现并可读数」；:16 逐字「ImGui 五窗存在（读数可核）」。② `Main.cpp:19130` 枚举 `{ \"SceneView\", \"资产浏览器\", \"Hierarchy\", \"Console\" }`；:19145-19147 与 :19709-19713 的 `requireReadings` 都没有 inspector。③ `Main.cpp:18678-18683` 的 `windows[]` 只有 `sceneview/SceneView`、`asset/资产浏览器`、`hierarchy/Hierarchy`、`console/Console`；全仓 `shell_winrect_inspector` 只在 `openspec/changes/editor-unity-layout/tasks.md:5` 出现。④ `shell_winrect_hierarchy` 已存在：Main.cpp:19146、:19711 的名单与 :18689 的写出；不需要新增。",
+  "suggestion": "① 在 change spec 里一并 MODIFIED 第一条要求（或在第一条要求上追加 modify），把「五窗」改成「五内容窗（SceneView/资产浏览器/Hierarchy/Console/Inspector）+ dock 主机」；② tasks 1.1/2.1 点名 `Test/GPUBackendTester/Main.cpp`：`windows[]` 加 inspector、两处 `requireReadings` 加 `shell_winrect_inspector`、:19130 的四窗循环改五窗；③ `shell_winrect_hierarchy` 保留不动（已有）。"
+}

@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-002",
+  "claim": "D3 的「前端树按 path 派生（现有机制），库节点自然成为可展开父节点」不成立：assets.ts 的 renderAssets 在 buildTree 之前按 PRODUCT_KINDS 过滤，`shader-library` 正在名单里，库节点条目根本不会进入 DOM；即使放行，buildTree 只按 `/` 建目录，库节点 path 与模块 path 的目录前缀同名同路径，会同时出现一个文件行和一个同名目录，二者不合并。tasks 1.1-2.2 没有一条改前端过滤或树合并，D3 却把它写成零改动。",
+  "verdict": "成立",
+  "severity": "blocking",
+  "evidence": "① assets.ts 逐字 `const PRODUCT_KINDS: readonly string[] = ['shader-library', 'script', 'texture', 'mesh'];` 与 `const visible = assets.filter((entry) => !PRODUCT_KINDS.includes(entry.kind));`，随后才 `const root = buildTree(treeEntries);`；summary 文本逐字：summaryEl.textContent = `共 ${visible.length} 条`；。② buildTree 逐字 `const segments = entry.path.split('/').filter((segment) => segment.length !== 0);`、循环只建 `node.children`、最后 `node.files.push(entry);`，没有「文件条目 path 与目录 path 相同则合并」的分支；库节点 `VulkanShaderLibrary.shLib` 与模块路径 `VulkanShaderLibrary.shLib/Shaders/FinalBlit.slang` 的前缀完全同名同路径。③ assets.html 页头只有 `刷新资产` 按钮与 `#asset-summary`，没有产物种类例外；PROTOCOL.md 逐字「产物按 kind 隐藏（... shader-library ... 四种产物不进树）」。④ tasks 1.2 只写「ShaderSourceDisplayProvider 改造」与枚举读数；tasks 2.1/2.2 只写选中与过滤；全篇没有 `PRODUCT_KINDS` 或「库节点渲染」的前端任务。⑤ 现有 oracle 只数 `.tree-file`：AssetBrowserProbe.AssetTreeScript 逐字 `var files=tree.querySelectorAll('.tree-file');`，库节点被过滤时不会出现在读数里。",
+  "suggestion": "把三件事写进 tasks 并改 D3：① assets.ts 给 shader-library 开白名单（或把库节点改用非产物 kind，同时改服务端 `AssetDisplayProviders.IsProductKind`）；② 定义并实现「同一 path 既是文件条目又是目录前缀」的合并规则（例如库条目作为该目录的 summary 渲染，不再另画文件行）；③ 测试 oracle 同时数「库节点行数」与「模块子行数」，并加一条红态（去掉白名单/合并时必须红）。D3 不能再写「前端树按 path 派生（现有机制）」了事。"
+}

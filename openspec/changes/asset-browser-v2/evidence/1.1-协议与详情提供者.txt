@@ -1,0 +1,85 @@
+asset-browser-v2 1.1 证据：协议三侧镜像 + asset-details 走显示提供者（2026-12-05，apply 实测）
+
+一、三侧镜像 grep（任务里写死的命令，逐条 ≥1）
+$ git grep -c -F "asset-details" -- Scripting/Managed/Editor/PROTOCOL.md EditorWeb/src/protocol.ts Scripting/Managed/Editor/EditorProtocol.cs
+EditorWeb/src/protocol.ts:4
+Scripting/Managed/Editor/EditorProtocol.cs:7
+Scripting/Managed/Editor/PROTOCOL.md:10
+
+$ git grep -c -F "E_ASSET_DETAILS" -- Scripting/Managed/Editor/PROTOCOL.md EditorWeb/src/protocol.ts Scripting/Managed/Editor/EditorProtocol.cs
+EditorWeb/src/protocol.ts:1
+Scripting/Managed/Editor/EditorProtocol.cs:1
+Scripting/Managed/Editor/PROTOCOL.md:3
+
+$ git grep -c -F "assetV2" -- Scripting/Managed/Editor/PROTOCOL.md EditorWeb/src/protocol.ts Scripting/Managed/Editor/EditorProtocol.cs
+EditorWeb/src/protocol.ts:2
+Scripting/Managed/Editor/EditorProtocol.cs:1
+Scripting/Managed/Editor/PROTOCOL.md:1
+
+二、通用性判据：EditorService 的 asset-details 处理函数全文（函数 ExecuteAssetDetails，无按 kind 分派开关）
+
+        private static void ExecuteAssetDetails(EditorClient client, EditorCommand command)
+        {
+            try
+            {
+                if (!TryResolveContentRoot(out _, out string contentRoot, out string rootError))
+                {
+                    // 详情请求同样要内容根（文件 stat / 模块源存在性都以内容根为基准）：根不可用时显式报错，
+                    // 不返回假详情（PROTOCOL.md 2.7 的失败语义）。
+                    Enqueue(client, EditorProtocol.BuildError(command.RequestId,
+                        EditorProtocol.ErrorAssetDetails, rootError));
+                    return;
+                }
+                if (EditorSourceDisplay.Enabled)
+                {
+                    // 幂等：详情可能在第一次 list-assets 之前到达（路由表还没装），这里补齐注册。
+                    EditorSourceDisplay.EnsureRegistered();
+                }
+                IDisplayProvider provider = AssetDisplayProviders.Resolve(command.DetailKind, command.DetailPath);
+                var context = new AssetDetailsContext
+                {
+                    Path = command.DetailPath,
+                    Kind = command.DetailKind,
+                    ContentRoot = contentRoot,
+                };
+                AssetDetails details = provider.DescribeDetails(context);
+                // 形状校验：提供者必须回请求的 path/kind（不为空且逐字回填），否则视为无法回答。
+                if (details == null || string.IsNullOrEmpty(details.Path) || details.Path != command.DetailPath ||
+                    string.IsNullOrEmpty(details.Kind))
+                {
+                    Enqueue(client, EditorProtocol.BuildError(command.RequestId,
+                        EditorProtocol.ErrorAssetDetails, "没有提供者能回答该条目（path=\"" + command.DetailPath +
+                                                          "\"、kind=\"" + command.DetailKind + "\"）"));
+                    return;
+                }
+                Enqueue(client, EditorProtocol.BuildAssetDetailsResult(command.RequestId, details));
+            }
+            catch (IResourceRegistryException ex)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAssetDetails,
+                    "资源注册表门面报错（错误码 " + ex.Code + "）：" + ex.Message));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                       ex is ArgumentException || ex is NotSupportedException ||
+                                       ex is ObjectDisposedException)
+            {
+                Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAssetDetails,
+                    "详情查询失败：" + ex.Message));
+            }
+        }
+
+对函数体内按 kind 的分派开关计数（switch / case / DetailKind == / kind ==）：
+$ python 读该函数文本后 grep -c -E "switch|case |DetailKind\s*==|kind\s*=="
+0
+
+三、路由与提供者分工（新增资产类型 = 新写提供者 + 注册一行）
+- 后端只做：解析内容根 → AssetDisplayProviders.Resolve(kind, path) → IDisplayProvider.DescribeDetails(context) → 形状校验。
+- 默认提供者 DefaultFileDisplayProvider：路径安全校验 + FileInfo stat（sizeBytes / modifiedUtc）；文件不存在返回 null → E_ASSET_DETAILS。
+- ShaderSourceDisplayProvider：解析 `<库文件名>/<源路径>`，回答 library / sourcePath / sourceExists（虚拟路径不对应磁盘文件，不给 sizeBytes/modifiedUtc）。
+- CSharpSourceDisplayProvider：csharp-source 委托默认提供者 stat；source-omitted 标记不回答。
+- 注册点集中在 EditorSourceDisplay.EnsureRegistered（RegisterDisplayResource shLib 两条 + Register(shader-module, ShaderSourceDisplayProvider)），后端与前端都不认识具体 kind 的字段。
+
+四、用例级断言（3.1 的 TestCefWebPanel 实测）
+- 合法路径：选中 Game/GameEntry.cs 后测试侧再发 asset-details，响应 path/kind/sizeBytes/modifiedUtc 与 DOM 详情文本一致。
+- 不存在路径 "NoSuch/DoesNotExist.txt"：ok=false 且 code=E_ASSET_DETAILS。
+（读数见 test_output/TestCefWebPanel.log 的 “TestCefWebPanel 3.1 选中+详情” 行；完整回归读数见 evidence/3.1-*。）

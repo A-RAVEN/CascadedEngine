@@ -1,0 +1,31 @@
+asset-browser-v2 3.4 证据：文档同步（2026-12-05，apply 实测）
+
+一、docs/testing.md（新断言与门控说明）
+$ git diff --stat -- docs/testing.md
+ docs/testing.md | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+改动点（逐条）：
+1. TestCodeSourceDisplay 条目：① 7 条 → 14 条（7 基线 + 7 shader-module，Vulkan 3 + D3D12 4）、
+   ② off 时提供者独有产出含 shader-module、抓窗前 dock 拉回 14 条；并写明列表投影不碰文件系统 / 详情由同一
+   提供者回答。
+2. TestImGuiAssetBrowser 条目：真实 list-assets 30 → 62（29 文件 + 1 source-omitted + 32 模块）、
+   断言条目 62 / summary「共 62 条」/ 可见 30（模块在默认折叠库目录里）/ 折叠后 6；oracle 追加段说明。
+3. TestEditorImGuiShell 条目：真实 62 条、summary「共 62 条」、oracle 兼容 10/11/17 段。
+4. TestCefWebPanel 条目：② 条目数 62；新增 ②b 选中+详情 / 过滤（独立计算）/ 模块数 == asset_modules_* /
+   过期丢弃（MutationObserver）四组断言与构造；⑥ 追加三条资产页门控 CASCADED_CEF_ASSET_GATE=off-* 的判红点。
+5. 「改完代码必须跑的最小集合」追加三条资产页门控命令（off-selection / off-filter / off-modules）。
+
+判据命令：
+$ git grep -c -F "asset_modules_" -- docs/testing.md      → 1
+$ git grep -c -F "assetV2" -- docs/testing.md            → 2
+$ git grep -c -F "CASCADED_CEF_ASSET_GATE" -- docs/testing.md → 4
+
+二、docs/ROADMAP.md（阶段 6 立项段措辞对齐）
+$ git diff --stat -- docs/ROADMAP.md
+ docs/ROADMAP.md | 2 ++
+ 1 file changed, 2 insertions(+)
+
+$ git grep -n -F "v1→v2 的落地批" -- docs/ROADMAP.md
+docs/ROADMAP.md:148:**资产管理器完善已立项（2026-12-04，进行中）**：... change `asset-browser-v2`，即资产浏览器生长
+路径 v1→v2 的落地批（缩略图为 v3 候选，用户未勾）。

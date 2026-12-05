@@ -13,7 +13,14 @@ export interface EditorObject {
   height: number;
 }
 
-export type CommandName = 'get-object' | 'list-objects' | 'set-title' | 'set-size' | 'undo' | 'list-assets';
+export type CommandName =
+  | 'get-object'
+  | 'list-objects'
+  | 'set-title'
+  | 'set-size'
+  | 'undo'
+  | 'list-assets'
+  | 'asset-details';
 
 /**
  * 资产条目（PROTOCOL.md 2.6）：**只有 path + kind 两个字段**（2026-11-25 用户裁定：条目不加强制的固定元数据，
@@ -24,6 +31,22 @@ export type CommandName = 'get-object' | 'list-objects' | 'set-title' | 'set-siz
 export interface AssetEntry {
   path: string;
   kind: string;
+}
+
+/**
+ * `asset-details` 的响应值（PROTOCOL.md 2.7）：列表载荷不带详情，选中条目后才按需拉取。
+ * 文件类给 `sizeBytes` / `modifiedUtc`；`shader-module` 给 `library` / `sourcePath` / `sourceExists`
+ *（虚拟路径不对应磁盘文件）。`exists` 对虚拟模块 = 其源文件是否存在。
+ */
+export interface AssetDetails {
+  path: string;
+  kind: string;
+  exists: boolean;
+  sizeBytes?: number;
+  modifiedUtc?: string;
+  library?: string;
+  sourcePath?: string;
+  sourceExists?: boolean;
 }
 
 /**
@@ -39,6 +62,26 @@ export const SOURCE_KINDS = ['shader-source', 'csharp-source', 'shader-source-mi
  */
 export const SHADER_SOURCE_MISSING_KIND = 'shader-source-missing';
 export const SOURCE_OMITTED_KIND = 'source-omitted';
+
+/**
+ * shLib 编译模块的虚拟条目种类（asset-browser-v2 / PROTOCOL.md 2.6）：`path` = 库文件名 + `/` +
+ * 相对内容根的源路径（如 `VulkanShaderLibrary.shLib/Shaders/FinalBlit.slang`），仅作树分组与
+ * `asset-details` 查询键，不对应磁盘文件。平铺的 shader-source 条目与它并存（重复是语义不是冗余）。
+ */
+export const SHADER_MODULE_KIND = 'shader-module';
+
+/**
+ * 资产页握手测试门控（PROTOCOL.md §5）：从 URL 查询参数 `assetV2` 读，仅测试用于构造红态
+ *（off-selection / off-filter / off-modules 逐特性禁用前端行为）；生产前端不设时全部启用。
+ */
+export type AssetV2Gate = 'off-selection' | 'off-filter' | 'off-modules';
+export const ASSET_V2_QUERY_KEY = 'assetV2';
+
+/** 解析 URL 查询串里的资产页门控；不认识的取值按「未设置」处理（全部启用）。 */
+export function readAssetV2Gate(search: string): AssetV2Gate | null {
+  const value = new URLSearchParams(search).get(ASSET_V2_QUERY_KEY);
+  return value === 'off-selection' || value === 'off-filter' || value === 'off-modules' ? value : null;
+}
 
 /** 判断条目是否属于「源种类」（种类名与中文显示用；path 基准已统一，不参与路径解读）。 */
 export function isSourceKind(kind: string): boolean {
@@ -61,6 +104,9 @@ export interface CommandMessage {
     title?: string;
     width?: number;
     height?: number;
+    /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
+    path?: string;
+    kind?: string;
   };
 }
 
@@ -78,16 +124,29 @@ export type ErrorCode =
   | 'E_INVALID_ARG'
   | 'E_UNDO_EMPTY'
   | 'E_BAD_MESSAGE'
-  | 'E_ASSET_ROOT';
+  | 'E_ASSET_ROOT'
+  | 'E_ASSET_DETAILS';
 
 export interface ResultOk {
   type: 'result';
   requestId: number;
   ok: true;
+  /**
+   * `asset-details` 的 `value` **本身就是详情对象**（PROTOCOL.md 2.4 / 2.7：`value = AssetDetails`）；
+   * 其余命令的 `value` 各带自己的外壳键。两套形状按发起命令区分（客户端按 requestId 配对）。
+   */
   value: {
     object?: EditorObject;
     objects?: EditorObject[];
     assets?: AssetEntry[];
+    path?: string;
+    kind?: string;
+    exists?: boolean;
+    sizeBytes?: number;
+    modifiedUtc?: string;
+    library?: string;
+    sourcePath?: string;
+    sourceExists?: boolean;
   };
 }
 

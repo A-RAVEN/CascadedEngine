@@ -11681,19 +11681,22 @@ void TestSourceImporters(TestContext& ctx)
 //   ⓪ 夹具：临时工程根 → 内容根 `CAResources`（用户 .cs 混放在 `Game/`、.slang 在 `Shaders/`、一个 obj 干扰、
 //      一个 `Build/GameScripts.dll` 脚本产物）+ 资源根 `CAAssets`（两个**写死源路径串**的 shLib：Vulkan /
 //      D3D12 两种序列化布局 + 一个路径不同的探针 shLib，三个都是产物）；
-//   ① list-assets 断言（期望全部写死，共 7 条）：源条目逐条 path（**相对内容根**）+ kind、条目**只有 path+kind
+//   ① list-assets 断言（期望全部写死，asset-browser-v2 1.2 起共 14 条 = 7 条基线 + 7 条模块）：源条目逐条
+//      path（**相对内容根**）+ kind、模块虚拟子条目（path=库文件名/源路径，kind=shader-module，
+//      Vulkan 库 3 + D3D12 库 4）、条目**只有 path+kind
 //      两字段**、两 shLib 去重无重复 path、缺源历史路径 kind=shader-source-missing、obj 不出现、引擎 .cs
 //      （Scripting/）不出现、source-omitted 标记给出取回目录；内容根里的 .dll 与资源根的 shLib 全部按 kind 隐藏；
 //      编辑器启动日志里注册的显示资源必须是 `(csharp-script, GameScripts.dll)`（旧 Scripting.Managed.dll 不再注册）；
 //   ② 红态（同进程差分）：`CASCADED_EDITOR_SOURCE_DISPLAY=off` → 5 条内容根源叶子、提供者独有产出
-//      （shader-source-missing / source-omitted）各 0 条；翻回 on → 7 条恢复；
+//      （shader-source-missing / source-omitted / shader-module）各 0 条；翻回 on → 14 条恢复；
 //   ③ 红态：工程根下没有内容根 `CAResources` → list-assets 显式 `E_ASSET_ROOT` 并点名内容根（不静默空列表）；
 //      恢复后 ok。
 //   ④ 持锁红态（fix-editor-shlib-read-share 1.2）：用 Win32 `CreateFileW` 持「写访问 + 共享读、不截断」句柄
-//      锁 **Vulkan 与 D3D12 两个** shLib 期间发 list-assets → 仍 7 条源条目、`Shaders/Shared.slang` 与只靠
-//      shLib 映射的 `Shaders/Missing.slang` 都在、无 `E_ASSET_ROOT`；解锁后同进程再枚举恢复 7 条。
+//      锁 **Vulkan 与 D3D12 两个** shLib 期间发 list-assets → 仍 14 条（7 基线 + 7 模块）、
+//      `Shaders/Shared.slang` 与只靠 shLib 映射的 `Shaders/Missing.slang` 都在、无 `E_ASSET_ROOT`；
+//      解锁后同进程再枚举恢复 14 条。
 //   ⑤ 抓窗（test 侧）：`CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE` 设了时映射 capture-dock；抓窗前用一次
-//      内容根增删把 dock 从 ③ 的红态拉回 7 条源列表，再推约 3 秒帧落盘 PNG 并断言非空（画面内容由
+//      内容根增删把 dock 从 ③ 的红态拉回 14 条源列表，再推约 3 秒帧落盘 PNG 并断言非空（画面内容由
 //      主循环 read_image 核对）。
 //
 // 红态怎么构造（每条判据都能失败）：
@@ -11708,7 +11711,7 @@ void TestSourceImporters(TestContext& ctx)
 //   · 读 shLib 用默认共享模式（`File.ReadAllBytes` = FileAccess.Read + FileShare.Read）⇒ 两个库都锁时
 //     打开失败、整条 list-assets 报 E_ASSET_ROOT ⇒ ④ 红；
 //   · 读失败后 catch IOException 静默跳过被锁库 ⇒ ④ 丢掉只由 shLib 映射产出的 Shaders/Missing.slang
-//     （内容根里没有这个文件；Shared 会由内容根按扩展名直产，单看它测不出吞错）⇒ 7 条变 6 条 ⇒ ④ 红。
+//     （内容根里没有这个文件；Shared 会由内容根按扩展名直产，单看它测不出吞错）⇒ 14 条变 13 条 ⇒ ④ 红。
 namespace
 {
 	// shLib 字节夹具里的一个字符串：uint64 长度 + ASCII 字节（CodeGen 的字符串字节契约、本机字节序）。
@@ -12091,13 +12094,15 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		requestAssets(result);
 		requireOk(result, "① 首轮");
 		const std::vector<std::string> entries = JsonAssetObjects(result);
-		// 写死条目数：3 条 shader-source（Alpha/Beta/Shared）+ 1 条 shader-source-missing（Missing）+
-		// 2 条 csharp-source（GameEntry/Tool）+ 1 条 source-omitted（生成绑定略去标记）= 7。
-		// 内容根里的 GameScripts.dll（script）与资源根里的三个 shLib（shader-library）都是产物、不进树。
-		if (entries.size() != 7u)
+		// 写死条目数（asset-browser-v2 1.2 纯加法）：3 条 shader-source（Alpha/Beta/Shared）+ 1 条
+		// shader-source-missing（Missing）+ 2 条 csharp-source（GameEntry/Tool）+ 1 条 source-omitted
+		//（生成绑定略去标记）= 7 条基线；再加 7 条 shader-module（Vulkan 库 3 + D3D12 库 4，两个库的
+		// 每个编译模块一条虚拟子条目）= 14。内容根里的 GameScripts.dll（script）与资源根里的三个 shLib
+		//（shader-library）都是产物、条目本身不进树。
+		if (entries.size() != 14u)
 		{
 			fail("E_CODESRC_LIST",
-				"条目数 " + std::to_string(entries.size()) + " ≠ 写死值 7；结果：" + result);
+				"条目数 " + std::to_string(entries.size()) + " ≠ 写死值 14；结果：" + result);
 		}
 		// ①a 注册的显示资源点名的是**游戏程序集**（unified-content-resource-model D4）：编辑器启动日志里
 		// 必须出现 (csharp-script, GameScripts.dll)，且旧引擎程序集不再被注册。
@@ -12185,6 +12190,60 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			fail("E_CODESRC_COUNT",
 				"source-omitted 条目数 " + std::to_string(countKind(entries, "source-omitted")) + " ≠ 写死值 1");
 		}
+		// ①g asset-browser-v2 1.2：模块虚拟子条目（纯加法）—— 每个 shLib 的每个编译模块一条，
+		// Vulkan 库 3 条 + D3D12 库 4 条 = 7；path = "<库文件名>/<相对内容根源路径>"、kind=shader-module。
+		if (countKind(entries, "shader-module") != 7)
+		{
+			fail("E_CODESRC_MODULE_COUNT", "shader-module 条目数 " +
+				std::to_string(countKind(entries, "shader-module")) + " ≠ 写死值 7；结果：" + result);
+		}
+		int vulkanModuleCount = 0;
+		int d3d12ModuleCount = 0;
+		for (std::string const& object : entries)
+		{
+			std::string path;
+			std::string kind;
+			JsonFieldOf(object, "path", path);
+			JsonFieldOf(object, "kind", kind);
+			if (kind != "shader-module")
+			{
+				continue;
+			}
+			if (path.rfind("VulkanShaderLibrary.shLib/", 0) == 0)
+			{
+				++vulkanModuleCount;
+			}
+			else if (path.rfind("D3D12ShaderLibrary.shLib/", 0) == 0)
+			{
+				++d3d12ModuleCount;
+			}
+			else
+			{
+				fail("E_CODESRC_MODULE_PATH", "模块条目的 path 不以库文件名开头：" + object);
+			}
+			std::string offender;
+			if (!JsonEntryHasOnlyPathAndKind(object, offender))
+			{
+				fail("E_CODESRC_FIELDS", "模块条目多了没要求过的字段 \"" + offender + "\"：" + object);
+			}
+		}
+		if (vulkanModuleCount != 3 || d3d12ModuleCount != 4)
+		{
+			fail("E_CODESRC_MODULE_COUNT", "每库模块条目数 " + std::to_string(vulkanModuleCount) + "/" +
+				std::to_string(d3d12ModuleCount) + " ≠ 写死值 3/4（Vulkan/D3D12 夹具源路径条数）");
+		}
+		for (ExpectedSource const& module : { ExpectedSource{ "VulkanShaderLibrary.shLib/Shaders/Alpha.slang",
+			                                                "shader-module" },
+			     ExpectedSource{ "VulkanShaderLibrary.shLib/Shaders/Missing.slang", "shader-module" },
+			     ExpectedSource{ "D3D12ShaderLibrary.shLib/Shaders/Shared.slang", "shader-module" } })
+		{
+			std::string entry;
+			if (!FindAssetObject(entries, module.path, entry))
+			{
+				fail("E_CODESRC_MODULE_PATH", std::string("结果里没有模块条目 ") + module.path + "；结果：" + result);
+			}
+			requireField(entry, "kind", module.kind, "模块条目");
+		}
 		// ①f obj 生成产物不出现 + 引擎 .cs 不出现 + path 一律相对内容根（无 CAResources/ 前缀）+ 无重复
 		//（两 shLib 按源路径去重的直接证据）。
 		std::map<std::string, int> pathCounts;
@@ -12209,9 +12268,9 @@ void TestCodeSourceDisplay(TestContext& ctx)
 				fail("E_CODESRC_DUP", "path 重复（两 shLib 去重失效）：" + path);
 			}
 		}
-		CA_LOG("[代码源显示 测试 ①] 7 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + "
-		       "1 source-omitted；内容根里的 .dll 与资源根的 shLib 全部按 kind 隐藏，缺源 kind / obj 排除 / "
-		       "path 相对内容根都成立");
+		CA_LOG("[代码源显示 测试 ①] 14 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + "
+		       "1 source-omitted + 7 shader-module；内容根里的 .dll 与资源根的 shLib 全部按 kind 隐藏，缺源 kind / "
+		       "obj 排除 / path 相对内容根都成立");
 	}
 
 	// ---- ② 红态（同进程差分）：SOURCE_DISPLAY=off → 钉死 shLib 落默认仍显；翻回 on 源条目恢复 ----
@@ -12232,9 +12291,11 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		{
 			fail("E_CODESRC_OFF", "off 时内容根源条目数不对（期望 3 shader-source + 2 csharp-source）；结果：" + result);
 		}
-		if (countKind(entries, "shader-source-missing") != 0 || countKind(entries, "source-omitted") != 0)
+		if (countKind(entries, "shader-source-missing") != 0 || countKind(entries, "source-omitted") != 0 ||
+		    countKind(entries, "shader-module") != 0)
 		{
-			fail("E_CODESRC_OFF", "off 时仍有提供者独有产出（shader-source-missing / source-omitted）；结果：" + result);
+			fail("E_CODESRC_OFF", "off 时仍有提供者独有产出（shader-source-missing / shader-module / source-omitted）；结果：" +
+				result);
 		}
 		for (char const* productPath : { "Build/GameScripts.dll", "VulkanShaderLibrary.shLib",
 			     "D3D12ShaderLibrary.shLib", "ShaderLibraries/Browser.shLib" })
@@ -12251,15 +12312,15 @@ void TestCodeSourceDisplay(TestContext& ctx)
 		requestAssets(recovered);
 		requireOk(recovered, "② 翻回 on");
 		const std::vector<std::string> recoveredEntries = JsonAssetObjects(recovered);
-		if (recoveredEntries.size() != 7u || countKind(recoveredEntries, "shader-source") != 3 ||
+		if (recoveredEntries.size() != 14u || countKind(recoveredEntries, "shader-source") != 3 ||
 			countKind(recoveredEntries, "shader-source-missing") != 1 ||
-			countKind(recoveredEntries, "source-omitted") != 1)
+			countKind(recoveredEntries, "source-omitted") != 1 || countKind(recoveredEntries, "shader-module") != 7)
 		{
 			fail("E_CODESRC_OFF", "翻回 on 后提供者独有产出没有恢复（条目数 " +
 				std::to_string(recoveredEntries.size()) + "）：" + recovered);
 		}
-		CA_LOG("[代码源显示 测试 ②] off → 5 条内容根源叶子、shader-source-missing / source-omitted 各 0；"
-		       "翻回 on → 7 条恢复（提供者独有产出 1+1）");
+		CA_LOG("[代码源显示 测试 ②] off → 5 条内容根源叶子、shader-source-missing / shader-module / source-omitted 各 0；"
+		       "翻回 on → 14 条恢复（7 条基线 + 7 条模块）");
 	}
 
 	// ---- ③ 红态：工程根下没有内容根 CAResources → 显式 E_ASSET_ROOT（不静默空列表），恢复后 ok ----
@@ -12296,8 +12357,8 @@ void TestCodeSourceDisplay(TestContext& ctx)
 	// FileShare.Read）会与它共享冲突；修后（FileShare.ReadWrite）则相容。
 	// **Vulkan 与 D3D12 两个 shLib 都要锁**：内容根枚举本身就直产 Shaders/Alpha|Beta|Shared.slang（按扩展名
 	// 映射，不经 shLib 字节），只锁 D3D12 时「捕获 IOException 后跳过被锁库」的错误修法仍会绿 —— Vulkan 库
-	// 照旧映射出 Missing、Shared 由内容根直产，7 条与 Shared 都还在（本轮实测假绿）；两个都锁之后，吞错
-	// 跳过的实现必丢**只存在于 shLib 映射**的 Shaders/Missing.slang（内容根里没有这个文件）→ 7 条变 6 条 → 红。
+	// 照旧映射出 Missing、Shared 由内容根直产，14 条与 Shared 都还在（本轮实测假绿）；两个都锁之后，吞错
+	// 跳过的实现必丢**只存在于 shLib 映射**的 Shaders/Missing.slang（内容根里没有这个文件）→ 14 条变 13 条 → 红。
 	{
 		const std::filesystem::path lockedShaderLibraries[] = { assetRoot / "VulkanShaderLibrary.shLib",
 			assetRoot / "D3D12ShaderLibrary.shLib" };
@@ -12360,10 +12421,10 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			}
 			requireOk(result, "④ 持锁");
 			const std::vector<std::string> entries = JsonAssetObjects(result);
-			if (entries.size() != 7u)
+			if (entries.size() != 14u)
 			{
 				fail("E_CODESRC_LOCK", "持锁期间条目数 " + std::to_string(entries.size()) +
-					" ≠ 写死值 7（跳过被锁库会少条目）：" + result);
+					" ≠ 写死值 14（跳过被锁库会少条目）：" + result);
 			}
 			std::string sharedSource;
 			if (!FindAssetObject(entries, "Shaders/Shared.slang", sharedSource))
@@ -12388,28 +12449,28 @@ void TestCodeSourceDisplay(TestContext& ctx)
 					std::to_string(countKind(entries, "shader-source-missing")) + "）：" + result);
 			}
 			CA_LOG("[代码源显示 测试 ④] Vulkan + D3D12 两个 shLib 都被 Win32 写访问 + 共享读句柄持锁期间："
-			       "源映射仍读出源路径，7 条源条目齐全（含 Shaders/Shared.slang 与只靠映射的 Shaders/Missing.slang），"
-			       "无 E_ASSET_ROOT");
+			       "源映射仍读出源路径，14 条齐全（7 基线 + 7 模块；含 Shaders/Shared.slang 与只靠映射的 "
+			       "Shaders/Missing.slang），无 E_ASSET_ROOT");
 		}
-		// 解锁后（两个句柄都已关）：同进程再枚举必须还是 ok 7 条 —— 证明 ④ 的红绿只由这两把锁决定，解锁即恢复。
+		// 解锁后（两个句柄都已关）：同进程再枚举必须还是 ok 14 条 —— 证明 ④ 的红绿只由这两把锁决定，解锁即恢复。
 		std::string released;
 		requestAssets(released);
 		requireOk(released, "④ 解锁后");
 		const std::vector<std::string> releasedEntries = JsonAssetObjects(released);
-		if (releasedEntries.size() != 7u)
+		if (releasedEntries.size() != 14u)
 		{
-			fail("E_CODESRC_LOCK", "解锁后条目数 " + std::to_string(releasedEntries.size()) + " ≠ 写死值 7：" + released);
+			fail("E_CODESRC_LOCK", "解锁后条目数 " + std::to_string(releasedEntries.size()) + " ≠ 写死值 14：" + released);
 		}
-		CA_LOG("[代码源显示 测试 ④] 解锁后同进程再枚举：仍 7 条（红态确由持锁造成，解锁即恢复）");
+		CA_LOG("[代码源显示 测试 ④] 解锁后同进程再枚举：仍 14 条（红态确由持锁造成，解锁即恢复）");
 	}
 
 	// ---- 抓窗（视觉验收的 test 侧支撑）：设了 CASCADED_EDITOR_SOURCE_DISPLAY_CAPTURE 就再推 ~3 秒帧 ----
-	// 抓窗前必须把 dock 拉回「7 条源列表」这个正控画面：
+	// 抓窗前必须把 dock 拉回「14 条源列表」这个正控画面：
 	//   · ③ 的「内容根缺失」红态会让 dock 自己的一次重拉画成错误 banner（dock 只渲染它自己 requestId 的结果；
 	//     我们的 ③ 恢复枚举与上一次快照相同、不会广播 assets-changed，所以 dock 不会自己再拉一次）；
 	//   · 这里制造一次**真实的内容根增删**（加一个源 .slang 再删掉）→ 两次 assets-changed → dock 重拉两次，
-	//     删掉之后那次重拉拿到的是 7 条源列表（错误 banner 被前端 renderAssets 清掉）。
-	// 然后推 ~3 秒帧：让 dock 处理完最后那次重拉并把 7 条画出来，抓窗钩子在这段时间里覆盖落盘。画面内容由
+	//     删掉之后那次重拉拿到的是 14 条源列表（错误 banner 被前端清掉）。
+	// 然后推 ~3 秒帧：让 dock 处理完最后那次重拉并把 14 条画出来，抓窗钩子在这段时间里覆盖落盘。画面内容由
 	// 主循环用 read_image 核对（编辑器任务硬要求），这里只断言「确实抓到非空 PNG」。
 	if (captureDock)
 	{
@@ -12429,7 +12490,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			}
 		}
 		std::string refreshed;
-		requestAssets(refreshed); // 8 条 → 广播 assets-changed(added=1) → dock 重拉
+		requestAssets(refreshed); // 15 条 → 广播 assets-changed(added=1) → dock 重拉
 		requireOk(refreshed, "抓窗刷新（加探针）");
 		std::error_code removeError;
 		if (!std::filesystem::remove(refreshProbe, removeError) || std::filesystem::exists(refreshProbe))
@@ -12437,7 +12498,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 			fail("E_CODESRC_CAPTURE", "抓窗刷新探针删不掉（画面会多一行）：" + refreshProbe.string());
 		}
 		std::string restored;
-		requestAssets(restored); // 7 条 → 广播 assets-changed(removed=1) → dock 重拉回 7 条源列表
+		requestAssets(restored); // 14 条 → 广播 assets-changed(removed=1) → dock 重拉回 14 条源列表
 		requireOk(restored, "抓窗刷新（删探针）");
 
 		const auto captureStartedAt = std::chrono::steady_clock::now();
@@ -12467,7 +12528,7 @@ void TestCodeSourceDisplay(TestContext& ctx)
 				WideToUtf8(capturePathWide) + "，推了 " + std::to_string(captureTicks) + " 帧）");
 		}
 		CA_LOG("[代码源显示 测试 抓窗] dock 画面已落盘：{}（{} 字节，推了 {} 帧；抓窗前已用内容根增删把 dock "
-		       "拉回 7 条源列表）", WideToUtf8(capturePathWide), captureSize, captureTicks);
+		       "拉回 14 条源列表）", WideToUtf8(capturePathWide), captureSize, captureTicks);
 	}
 
 	// 收尾：主动停服务（与既有编辑器用例同一判据），再关本用例的宿主窗口。
@@ -12490,10 +12551,10 @@ void TestCodeSourceDisplay(TestContext& ctx)
 	}
 
 	CA_LOG("TestCodeSourceDisplay 通过：内容根源条目（3 shader-source + 1 shader-source-missing + 2 csharp-source "
-	       "+ 1 略去标记）→ dll / shLib 产物按 kind 隐藏 → 缺源标记 / obj 排除 / 去重 / path 相对内容根 → "
-	       "off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT → Vulkan + D3D12 两个 shLib 被"
-	       "共享相容写句柄持锁期间仍 7 条含 Shaders/Shared.slang 与只靠映射的 Shaders/Missing.slang、"
-	       "无 E_ASSET_ROOT（解锁后恢复）");
+	       "+ 1 略去标记 + 7 条 shader-module）→ dll / shLib 产物按 kind 隐藏 → 缺源标记 / obj 排除 / 去重 / "
+	       "path 相对内容根 → off 同进程差分（提供者独有产出消失）→ 内容根缺失显式 E_ASSET_ROOT → "
+	       "Vulkan + D3D12 两个 shLib 被共享相容写句柄持锁期间仍 14 条含 Shaders/Shared.slang 与只靠映射的 "
+	       "Shaders/Missing.slang、无 E_ASSET_ROOT（解锁后恢复）");
 }
 
 // ---- TestUnifiedContentModel（unified-content-resource-model 4.1，第 27 用例）----
@@ -16831,13 +16892,14 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 // 覆盖：
 //   1.1 仅后端模式：`CASCADED_EDITOR_SHELL=off` 起服务 —— 窗口计数不增（无壳窗）、读数 state=running 且
 //       shell=off、objects=0、controller/nav/dockController/dockNav 全 0；HTTP /assets.html 200、
-//       WS list-assets 返回真实 30 条（29 文件 + 1 source-omitted）。
+//       WS list-assets 返回真实 62 条（29 文件 + 1 source-omitted + 32 个 shader-module，两库各 16）。
 //   2.1 资产浏览器窗：`asset_nav=1`、`asset_controller=1`、`asset_display=1`、内容区非空、页面 480x320；
-//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==30、summary「共 30 条」、初始全展开
-//       （details.open 全 1、可见行 30）；计数键 `asset_capture_ok/fail/skip` 与 `webview_capture_ok/fail/skip`
-//       都在（缺键判红）。
+//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==62、summary「共 62 条」、常规目录全展开
+//       （details.open 全 1、可见行 30；32 个模块行在默认折叠的库目录里，不计入可见）；
+//       计数键 `asset_capture_ok/fail/skip` 与 `webview_capture_ok/fail/skip` 都在（缺键判红）。
 //   3.1 可点树（完整转发链）：按 oracle 的 Shaders summary 矩形 → 换算 ImGui 内容区坐标 → io 鼠标注入 →
-//       探针 CDP 转发 ⇒ details.open true→false 且可见行 30→6（forward_down/up 增量 > 0）；临时 fixture 根
+//       探针 CDP 转发 ⇒ details.open true→false 且可见行 30→6（forward_down/up 增量 > 0；库目录默认折叠，
+//       模块行不参与可见计数）；临时 fixture 根
 //       （镜像结构）写 `Shaders/__probe__.slang` → 点刷新 → 条目 3→4（重列+广播端到端），删除 → 点刷新 →
 //       回到 3；fixture 全在统一临时根下（仓库 CAResources 只读）。
 //
@@ -17556,9 +17618,9 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		{
 			fail("E_ASSETBROWSER_RED2_CAPTURE", "红② 没有抓到像素：capture_error=" + readText("asset_capture_error"));
 		}
-		if (!waitForValue("asset_tree_file_count", "30", 20000))
+		if (!waitForValue("asset_tree_file_count", "62", 20000))
 		{
-			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 30");
+			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 62");
 		}
 		bool red2RectOk = false;
 		cacore::Rect<float> const red2Content = contentRect(&red2RectOk);
@@ -17688,10 +17750,12 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_LIST", "list-assets 不是 ok：" + result);
 		}
 		std::vector<std::string> const entries = JsonAssetObjects(result);
-		if (static_cast<int>(entries.size()) != 30)
+		// asset-browser-v2 1.2：真实根条目 30 → 62（+32 个 shader-module：两库各 16，实测）；
+		// 其余 30 条（29 文件 + 1 source-omitted）逐条不变（纯加法模型）。
+		if (static_cast<int>(entries.size()) != 62)
 		{
 			fail("E_ASSETBROWSER_LIST", "真实根 list-assets 条目数 " + std::to_string(entries.size()) +
-				" ≠ 30（口径：29 文件 + 1 条 source-omitted，SOURCE_DISPLAY=on）");
+				" ≠ 62（口径：29 文件 + 1 条 source-omitted + 32 个 shader-module，SOURCE_DISPLAY=on）");
 		}
 		bool sawShaders = false;
 		bool sawGame = false;
@@ -17805,11 +17869,11 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		       readText("asset_png_size"), readText("asset_page_size"), contentWidth, contentHeight);
 	}
 	// 资产树 oracle：条目数 30 / 顶层目录 / 全展开 / 可见 30 / summary。
-	if (!waitForValue("asset_tree_file_count", "30", 20000))
+	if (!waitForValue("asset_tree_file_count", "62", 20000))
 	{
 		fail("E_ASSETBROWSER_TREE_COUNT",
-		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 30（真实根只读；口径 29 文件 + 1 source-omitted，"
-		         "SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
+		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 62（真实根只读；口径 29 文件 + 1 source-omitted + "
+		         "32 个 shader-module，SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
 		         readText("asset_tree_summary") + " 连接=" + readText("asset_connection_status") +
 		         " script_error=" + readText("asset_script_error"));
 	}
@@ -17825,14 +17889,14 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	{
 		fail("E_ASSETBROWSER_TREE_PRESENT", "资产树没显示（asset_tree_present=" + readText("asset_tree_present") + "）");
 	}
-	if (readText("asset_tree_summary") != "共 30 条")
+	if (readText("asset_tree_summary") != "共 62 条")
 	{
-		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 30 条」");
+		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 62 条」");
 	}
 	if (readText("asset_tree_visible_files") != "30")
 	{
 		fail("E_ASSETBROWSER_TREE_VISIBLE", "初始可见行数 " + readText("asset_tree_visible_files") +
-			"，期望 30（页面默认全展开）");
+			"，期望 30（常规目录默认全展开；32 个 shader-module 在默认折叠的库目录里，不计可见）");
 	}
 	for (char const* dir : { "Shaders", "Game", "Images", "Models" })
 	{
@@ -17880,6 +17944,42 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
 				readText("asset_tree_dir_rects") + "]）");
 		}
+		// 62 条条目下树内容高于可视区：先把 Shaders summary 滚进树容器可视区（真实滚轮 → CDP 转发），
+		// 否则点击坐标会落在树容器外（命中不到 summary，折叠判据不可执行）。
+		for (int attempt = 0; attempt < 12; ++attempt)
+		{
+			float treeX = 0.0f;
+			float treeY = 0.0f;
+			float treeW = 0.0f;
+			float treeH = 0.0f;
+			if (std::sscanf(readText("asset_tree_rect").c_str(), "%f,%f,%f,%f", &treeX, &treeY, &treeW, &treeH) != 4 ||
+			    treeW <= 0.0f || treeH <= 0.0f)
+			{
+				break;
+			}
+			bool const inside = shadersY >= treeY && shadersY + shadersH <= treeY + treeH;
+			if (inside)
+			{
+				break;
+			}
+			inject.valid = true;
+			inject.x = treeX + treeW * 0.5f;
+			inject.y = treeY + treeH * 0.5f;
+			inject.down = false;
+			inject.wheel = 120;
+			pumpFrames(2);
+			inject.wheel = 0;
+			// 资产探针的 oracle 每 30 tick 跑一次：推到下一次读数（40 帧 > 30）后再判是否已滚到位。
+			pumpFrames(40);
+			if (!AssetListRect(readText("asset_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW,
+			                   &shadersH) ||
+			    shadersW <= 0.0f || shadersH <= 0.0f)
+			{
+				break;
+			}
+		}
+		CA_LOG("TestImGuiAssetBrowser 折叠前：Shaders summary 矩形 {} {} {}x{}（树容器 {}）", shadersX, shadersY,
+		       shadersW, shadersH, readText("asset_tree_rect"));
 		// 可点性前提：summary 必须落在页面视口内（否则 CDP 坐标会被夹到别处，点击不是"点 Shaders"）。
 		if (shadersY < 0.0f || shadersY >= static_cast<float>(pageHeight))
 		{
@@ -17931,13 +18031,14 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		}
 		if (!waitForValue("asset_tree_visible_files", "6", 20000))
 		{
-			// 写死口径（真实 CAResources，29 文件 + 1 条 source-omitted = 30 行）：
+			// 写死口径（真实 CAResources，29 文件 + 1 条 source-omitted = 30 个可见行；另有 32 个
+			// shader-module 在默认折叠的两个库目录里，本就不计可见、折叠 Shaders 也隐藏不到它们）：
 			//   Game 1 + Images 3 + Models 1 = 5 行；Shaders 子树 = 24 行（根目录 15 = 7 .slang +
 			//   4 .hlsl + 4 .hslang，加上 Shaders/Test 子目录 9 个 .slang）；source-omitted 是顶层独立行 1。
 			//   折叠 Shaders（含 Test 子树）隐藏 24 行 ⇒ 可见 = 30 − 24 = 6。
 			fail("E_ASSETBROWSER_COLLAPSE_VISIBLE",
 			     "折叠 Shaders 后可见行数 " + readText("asset_tree_visible_files") +
-			         "，期望 6（总 30 − Shaders 子树 24：根 15 + Test 子目录 9；剩余 Game 1 + Images 3 + "
+			         "，期望 6（可见基线 30 − Shaders 子树 24：根 15 + Test 子目录 9；剩余 Game 1 + Images 3 + "
 			         "Models 1 + source-omitted 1）；open=[" +
 			         readText("asset_tree_open_dirs") + "]");
 		}
@@ -17964,7 +18065,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 					hold + "、RED=" + redVariant + "）");
 			}
 			pumpFrames(6);
-			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "30")
+			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "62")
 			{
 				fail("E_ASSETBROWSER_HOLD_TREE", "交互停留：真实资产树没有就绪（present=" +
 					readText("asset_tree_present") + "、条目=" + readText("asset_tree_file_count") + "）");
@@ -18088,8 +18189,8 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 
 	// 绿态收尾：关探针宿主（shutdownProbe 里同时停仅后端服务）。
 	shutdownProbe();
-	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 30 条）、"
-	       "资产浏览器窗显示真实树（30 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 30→6、CDP 转发）、"
+	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 62 条）、"
+	       "资产浏览器窗显示真实树（62 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 30→6、CDP 转发）、"
 	       "临时根写文件点刷新条目出现/消失、红①/红③/红② 三红态互异");
 }
 
@@ -18105,7 +18206,8 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 // 覆盖（tasks 1.1 / 2.1 / 4.2）：
 //   * 1.1：OnFrame 每帧递增、四窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
 //   * 2.1：SceneView 内容区背景 (0,128,0)、三角 (255,0,0)（容差 ±2、四点背景 + 中心多点采样，**不是**
-//          探针的 (0,255,0)）；资产树真实 30 条含 Shaders/Game/Images；窗口尺寸变化后场景纹理 1:1 重建；
+//          探针的 (0,255,0)）；资产树真实 62 条含 Shaders/Game/Images（32 个模块行在默认折叠的库目录里）；
+//          窗口尺寸变化后场景纹理 1:1 重建；
 //   * 4.2（**语义保持、机制换血**，cef-realtime-web-panel）：资产面板的六组快照链断言换成 CEF 链等价物 ——
 //          D1a 页帧计数 10 宿主帧内前进且不超宿主帧数（旧「捕获 40 秒成功 + 10 帧不增」）、帧计数连续
 //          前进 ≥100（旧「捕获帧差 ≥30」）、`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 设了也不再出读数
@@ -18668,7 +18770,8 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// 服务端口 18491（避开既有 18390-18399、18490、18498/18499）。
 	int const port = 18491;
 
-	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 30 条。
+	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 62 条
+	//（29 文件 + 1 source-omitted + 32 个 shader-module）。
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
 	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
@@ -18696,7 +18799,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// `CASCADED_CEF_PANEL_URL`（例如 D1a 动态页，用来拍"间隔 ≥30 回调帧的两张面板截图"）或
 	// `CASCADED_CEF_GATE`（例如 no-cef-init，用来拍"显式错误态"）时，进入**截图保持模式**：
 	//   * 面板 URL 原样保留（不覆盖成 assets.html）；
-	//   * 跳过 assets.html 专属断言（资产树 30 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
+	//   * 跳过 assets.html 专属断言（资产树 62 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
 	//     本来就不成立，不是放松判据：默认路径（两个变量都没设）逐字不变，headless 路径逐字不变。
 	//   * 跑到第 6 段交互保持循环，供主循环 PrintWindow 截图，关窗后走正常关停。
 	// 判据不因此变弱：`CASCADED_CEF_PANEL_URL`/`CASCADED_CEF_GATE` 只有外部显式设置时才走这条路。
@@ -19354,9 +19457,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 		fail("E_EDITORSHELL_CEF_FRAME", "CEF 面板 40 秒内没有出帧（cef_started=" + readText("cef_started") +
 			"、cef_error=" + readText("cef_error") + "、panel_error=" + readText("shell_panel_error") + "）");
 	}
-	if (!waitForValue("cef_tree_files", "30", 40000))
+	if (!waitForValue("cef_tree_files", "62", 40000))
 	{
-		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 30（top=[" +
+		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 62（top=[" +
 			readText("cef_tree_top") + "]、summary=" + readText("cef_tree_summary") + "、oracle_error=" +
 			readText("cef_oracle_error") + "、cef_error=" + readText("cef_error") + "）");
 	}
@@ -19368,9 +19471,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 				readText("cef_tree_top") + "]）");
 		}
 	}
-	if (readText("cef_tree_summary").find("共 30 条") == std::string::npos)
+	if (readText("cef_tree_summary").find("共 62 条") == std::string::npos)
 	{
-		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 30 条」：" + readText("cef_tree_summary"));
+		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 62 条」：" + readText("cef_tree_summary"));
 	}
 	CA_LOG("TestEditorImGuiShell 4.2：CEF 实时帧 {} 帧、oracle 资产树 {} 条、top=[{}]、summary={}"
 	       "（SceneView 绿底红三角已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
@@ -19699,7 +19802,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、四窗 + dock 主机存在、强制仅后端"
-	       "（state=running/shell=off）、SceneView 绿底红三角（含 1000x640 重建）、CEF 资产面板 30 条 + "
+	       "（state=running/shell=off）、SceneView 绿底红三角（含 1000x640 重建）、CEF 资产面板 62 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
 }
 
@@ -19916,10 +20019,17 @@ void TestDockDropRetarget(TestContext& ctx)
 
 // ---- TestCefWebPanel（cef-realtime-web-panel 4.1）----
 //
-// 覆盖：实时性（D1a 页 16 位帧计数器条纹连续 120 个回调帧前进；视图尺寸跟随面板内容区，判据读实际视图尺寸）、内容
-// （assets.html 用 C# 迷你 CDP 客户端读 DOM 真值：条目数 30、顶层目录）、输入（headless 经环境变量
-// 注入主视口相对坐标，C# 调 CEF 原生 SendMouse*，输入帧号差 ≤2）、性能（回调内 p95 ≤16.667ms）、
-// 两后端（用例本身按 --backend 跑）、红态（`CASCADED_CEF_GATE` 三门控各自判红，见下面 gate 分支）。
+// 覆盖：实时性（D1a 页 16 位帧计数器条纹连续 120 个回调帧前进；视图尺寸跟随面板内容区，判据读实际视图尺寸）、
+// 内容（assets.html 用 C# 迷你 CDP 客户端读 DOM 真值：条目数 62 = 30 基线 + 32 个 shader-module、顶层目录）、
+// 选中+详情（CEF 原生单击第一个可见文件行 → `.tree-file[data-selected="1"]` + `#asset-details`；详情文本与
+// 测试侧 list-assets/asset-details 后端读数对照；不存在路径回 `E_ASSET_DETAILS`）、过滤（输入串经 CDP 注入
+// `#asset-filter`；可见叶子数 == 测试侧从 list-assets 独立计算的命中数；无命中「无命中」；刷新后重放过滤串）、
+// 模块数（DOM 库目录子行数 == 后端读数 `asset_modules_vulkan`/`asset_modules_d3d12`，两库各 16）、
+// 过期丢弃（单次 Runtime.evaluate 同步点两条目 + MutationObserver 记录详情文本序列，序列长度必须 1）、
+// 输入（headless 经环境变量注入主视口相对坐标，C# 调 CEF 原生 SendMouse*，输入帧号差 ≤2）、
+// 性能（回调内 p95 ≤16.667ms）、两后端（用例本身按 --backend 跑）、
+// 红态（`CASCADED_CEF_GATE` 三条 CEF 门控 + 资产页门控 `CASCADED_CEF_ASSET_GATE=off-selection|off-filter|off-modules`
+// 各自判红：off-selection 让选中断言红、off-filter 让收窄断言红、off-modules 让库子行数断言红）。
 //
 // 为什么通过 C# 壳跑：oracle 是 C# 迷你 CDP 客户端（design D4 / 验收面 B），C++ 侧直接读面板纹理
 // 做像素判据（Readback 只对 C++ 可用），两边共用一个进程内的 ICefPanel 实例。
@@ -19935,6 +20045,7 @@ namespace
 				"CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_CJK_FONT", "CASCADED_CEF_GATE",
 				"CASCADED_CEF_PANEL_URL", "CASCADED_CEF_CDP_PORT", "CASCADED_CEF_PANEL_MOUSE",
 				"CASCADED_CEF_PANEL_MOUSE_BUTTON", "CASCADED_CEF_PANEL_MOUSE_WHEEL",
+				"CASCADED_CEF_PANEL_EVAL", "CASCADED_CEF_ASSET_GATE",
 				"CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
@@ -20033,6 +20144,16 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 	std::string const assetsUrl = "http://localhost:" + std::to_string(port) + "/assets.html";
 	std::string const gate = EnvTextA("CASCADED_CEF_GATE");
+	// asset-browser-v2 3.1 的三条前端红态门控（PROTOCOL.md §5 握手字段 assetV2）：走资产页 URL 查询串，
+	// 不是 CASCADED_CEF_GATE（那个是 CEF 面板本身的门控）。只认三个写死取值，其它值判红。
+	std::string const assetGate = EnvTextA("CASCADED_CEF_ASSET_GATE");
+	if (!assetGate.empty() && assetGate != "off-selection" && assetGate != "off-filter" &&
+	    assetGate != "off-modules")
+	{
+		fail("E_CEFWEBPANEL_ASSET_GATE", "未知资产页门控 CASCADED_CEF_ASSET_GATE=" + assetGate +
+			"（只认 off-selection / off-filter / off-modules）");
+	}
+	std::string const assetsPageUrl = assetsUrl + (assetGate.empty() ? "" : "?assetV2=" + assetGate);
 
 	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(port).c_str());
@@ -20434,11 +20555,59 @@ void TestCefWebPanel(TestContext& ctx)
 	       baselineChildren);
 
 	// ---- 3.2/4.1 内容：切到 assets.html，用 C# 迷你 CDP oracle 读 DOM 真值 ----
-	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", assetsUrl.c_str());
-	if (!waitFor([&]() { return readText("cef_tree_files") == "30"; }, 40000))
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", assetsPageUrl.c_str());
+	if (!waitFor([&]() {
+		    std::string const files = readText("cef_tree_files");
+		    return !files.empty() && files != "-" && files != "0";
+	    }, 40000))
 	{
-		fail("E_CEFWEBPANEL_CONTENT", "40 秒内 oracle 没读到 30 条资产（cef_tree_files=" +
+		fail("E_CEFWEBPANEL_CONTENT", "40 秒内 oracle 没读到资产（cef_tree_files=" +
 			readText("cef_tree_files") + "、cef_oracle_error=" + readText("cef_oracle_error") + "）");
+	}
+
+	// ---- asset-browser-v2 3.1：每库模块数（后端读数 asset_modules_* vs DOM 库目录子行数）----
+	HostProbeReadings moduleReadings;
+	if (!ReadEditorReadings(readingsPath, &moduleReadings))
+	{
+		fail("E_CEFWEBPANEL_MODULE_READING", "读数文件里没有编辑器读数行（asset_modules_* 取不到）");
+	}
+	std::string const vulkanModules = moduleReadings.Get("asset_modules_vulkan");
+	std::string const d3d12Modules = moduleReadings.Get("asset_modules_d3d12");
+	// 写死两库各 16（实测：CAAssets 下 VulkanShaderLibrary.shLib 与 D3D12ShaderLibrary.shLib 的
+	// m_ShaderFiles 声明条数都是 16）—— 提取链少给/多给、或读数键缺失都判红。
+	if (vulkanModules != "16" || d3d12Modules != "16")
+	{
+		fail("E_CEFWEBPANEL_MODULE_READING", "每库模块数读数不是写死值 16/16（asset_modules_vulkan=" +
+			vulkanModules + "、asset_modules_d3d12=" + d3d12Modules + "）");
+	}
+	auto moduleSubRows = [](std::string const& text, char const* library) -> long long {
+		std::string const needle = std::string(library) + "=";
+		std::size_t const at = text.find(needle);
+		if (at == std::string::npos)
+		{
+			return -1;
+		}
+		std::size_t const begin = at + needle.size();
+		std::size_t const end = text.find('|', begin);
+		return std::strtoll(text.substr(begin, end == std::string::npos ? std::string::npos : end - begin).c_str(),
+			nullptr, 10);
+	};
+	long long const vulkanRows = moduleSubRows(readText("cef_tree_module_counts"), "VulkanShaderLibrary.shLib");
+	long long const d3d12Rows = moduleSubRows(readText("cef_tree_module_counts"), "D3D12ShaderLibrary.shLib");
+	if (vulkanRows != 16 || d3d12Rows != 16)
+	{
+		fail("E_CEFWEBPANEL_MODULE_ROWS",
+			"库目录子行数 " + std::to_string(vulkanRows) + "/" + std::to_string(d3d12Rows) +
+			" ≠ 读数 16/16（cef_tree_module_counts=" + readText("cef_tree_module_counts") +
+			"；门控 off-modules 下这里必须判红）");
+	}
+	CA_LOG("TestCefWebPanel 3.1 模块：asset_modules_vulkan={}、asset_modules_d3d12={}、DOM 库子行={}（逐值相等）",
+		vulkanModules, d3d12Modules, readText("cef_tree_module_counts"));
+
+	if (!waitFor([&]() { return readText("cef_tree_files") == "62"; }, 40000))
+	{
+		fail("E_CEFWEBPANEL_CONTENT", "oracle 条目数 " + readText("cef_tree_files") +
+			" ≠ 62（30 条基线 + 32 个 shader-module；cef_oracle_error=" + readText("cef_oracle_error") + "）");
 	}
 	{
 		std::string const top = readText("cef_tree_top");
@@ -20453,9 +20622,463 @@ void TestCefWebPanel(TestContext& ctx)
 		{
 			fail("E_CEFWEBPANEL_CONTENT_TREE", "资产树没有显示（cef_tree_present=" + readText("cef_tree_present") + "）");
 		}
-		CA_LOG("TestCefWebPanel 4.1 内容：oracle 条目数={}、顶层目录=[{}]、open=[{}]（CDP 客户端）",
-		       readText("cef_tree_files"), top, readText("cef_tree_open"));
+		if (readText("cef_tree_summary") != "共 62 条")
+		{
+			fail("E_CEFWEBPANEL_CONTENT_SUMMARY",
+				"计数文本 \"" + readText("cef_tree_summary") + "\"，期望「共 62 条」");
+		}
+		CA_LOG("TestCefWebPanel 4.1 内容：oracle 条目数={}、顶层目录=[{}]、open=[{}]、计数={}（CDP 客户端）",
+		       readText("cef_tree_files"), top, readText("cef_tree_open"), readText("cef_tree_summary"));
 	}
+
+	// ---- asset-browser-v2 3.1：测试侧独立数据源（list-assets 原始条目；期望值不读前端自报）----
+	WsClient testClient;
+	std::string wsError;
+	if (!testClient.Connect(port, wsError))
+	{
+		fail("E_CEFWEBPANEL_WS", wsError);
+	}
+	std::string sendError;
+	{
+		if (!testClient.SendText("{\"type\":\"hello\",\"protocolVersion\":1}", sendError))
+		{
+			fail("E_CEFWEBPANEL_WS", sendError);
+		}
+		bool welcomed = false;
+		auto const welcomeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (std::chrono::steady_clock::now() < welcomeDeadline)
+		{
+			std::string message;
+			std::string receiveError;
+			if (testClient.ReceiveText(message, 100, receiveError))
+			{
+				if (message.find("\"type\":\"welcome\"") != std::string::npos)
+				{
+					welcomed = true;
+					break;
+				}
+				continue;
+			}
+			if (receiveError.find("超时") == std::string::npos)
+			{
+				fail("E_CEFWEBPANEL_WS", "握手期间连接被关闭：" + receiveError);
+			}
+			host->Tick(0.016);
+			ctx.pWindowSystem->UpdateSystem();
+		}
+		if (!welcomed)
+		{
+			fail("E_CEFWEBPANEL_WS", "5 秒内没有收到 welcome");
+		}
+	}
+	std::vector<std::string> testEvents;
+	std::string listResult;
+	if (!testClient.SendText("{\"type\":\"command\",\"requestId\":701,\"command\":\"list-assets\"}", sendError))
+	{
+		fail("E_CEFWEBPANEL_WS", sendError);
+	}
+	if (!PumpUntilResult(host, ctx, testClient, 701, listResult, testEvents, 10000))
+	{
+		fail("E_CEFWEBPANEL_WS", "测试侧 list-assets 10 秒内没有 result");
+	}
+	std::vector<std::string> const entries = JsonAssetObjects(listResult);
+	if (entries.size() != 62u)
+	{
+		fail("E_CEFWEBPANEL_WS", "测试侧独立清点条目数 " + std::to_string(entries.size()) + " ≠ 62：" + listResult);
+	}
+
+	// ---- asset-browser-v2 3.1：CEF 原生单击第一个可见文件行 → 选中 + 详情区 ----
+	auto clickPagePoint = [&](float pageX, float pageY) {
+		CefPanelRect const view = ParseCefRect(readText("cef_view_rect"));
+		int pageWidth = 0;
+		int pageHeight = 0;
+		if (!view.valid || !parseCefSize(readText("cef_page_size"), &pageWidth, &pageHeight) || pageWidth <= 0 ||
+		    pageHeight <= 0)
+		{
+			fail("E_CEFWEBPANEL_SELECT_COORDS",
+				"点击坐标前提不成立（cef_view_rect=" + readText("cef_view_rect") + "、cef_page_size=" +
+					readText("cef_page_size") + "）");
+		}
+		float const x = view.x + pageX * view.width / static_cast<float>(pageWidth);
+		float const y = view.y + pageY * view.height / static_cast<float>(pageHeight);
+		std::string const mouse = std::to_string(static_cast<int>(std::lround(x))) + "," +
+		                          std::to_string(static_cast<int>(std::lround(y)));
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", mouse.c_str());
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", "1");
+		runFrames(2);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", "0");
+		runFrames(2);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
+	};
+	if (!waitFor([&]() {
+		    std::string const first = readText("cef_tree_first_file");
+		    return !first.empty() && first != "-";
+	    }, 20000))
+	{
+		fail("E_CEFWEBPANEL_SELECT", "20 秒内 oracle 没有给出第一个可见文件行（cef_tree_first_file=" +
+			readText("cef_tree_first_file") + "）");
+	}
+	std::string const firstFileText = readText("cef_tree_first_file");
+	std::size_t const firstFileEq = firstFileText.rfind('=');
+	if (firstFileText.empty() || firstFileText == "-" || firstFileEq == std::string::npos)
+	{
+		fail("E_CEFWEBPANEL_SELECT", "oracle 没给出第一个可见文件行（cef_tree_first_file=" + firstFileText + "）");
+	}
+	std::string const firstFilePath = firstFileText.substr(0, firstFileEq);
+	CefPanelRect const firstFileRect = ParseCefRect(firstFileText.substr(firstFileEq + 1));
+	if (!firstFileRect.valid)
+	{
+		fail("E_CEFWEBPANEL_SELECT", "第一个可见文件行矩形无法解析：" + firstFileText);
+	}
+	clickPagePoint(firstFileRect.x + firstFileRect.width * 0.5f, firstFileRect.y + firstFileRect.height * 0.5f);
+	if (!waitFor([&]() { return readText("cef_tree_selected") == firstFilePath; }, 20000))
+	{
+		fail("E_CEFWEBPANEL_SELECT", "单击后选中行不是 " + firstFilePath + "（cef_tree_selected=" +
+			readText("cef_tree_selected") + "；门控 off-selection 下这里必须判红）");
+	}
+	if (!waitFor([&]() {
+		    std::string const detailText = readText("cef_tree_details_text");
+		    return readText("cef_tree_details_path") == firstFilePath && detailText.find("路径：") != std::string::npos &&
+		           detailText.find(firstFilePath) != std::string::npos;
+	    }, 20000))
+	{
+		fail("E_CEFWEBPANEL_DETAILS", "详情区没有显示 " + firstFilePath + " 的详情（data-path=" +
+			readText("cef_tree_details_path") + "、文本=" + readText("cef_tree_details_text") + "）");
+	}
+	// 详情区文本与后端读数一致：同一 path + kind 再发一次 asset-details，拿后端字段逐项对照 DOM。
+	{
+		std::string firstFileKind;
+		std::string entry;
+		if (!FindAssetObject(entries, firstFilePath, entry) || !JsonFieldOf(entry, "kind", firstFileKind))
+		{
+			fail("E_CEFWEBPANEL_DETAILS", "测试侧 list-assets 里找不到 " + firstFilePath);
+		}
+		std::string const detailsRequest = "{\"type\":\"command\",\"requestId\":702,\"command\":\"asset-details\"," +
+		                                   std::string("\"args\":{\"path\":\"") + firstFilePath + "\",\"kind\":\"" +
+		                                   firstFileKind + "\"}}";
+		if (!testClient.SendText(detailsRequest, sendError))
+		{
+			fail("E_CEFWEBPANEL_DETAILS", sendError);
+		}
+		std::string detailsResult;
+		std::vector<std::string> detailsEvents;
+		if (!PumpUntilResult(host, ctx, testClient, 702, detailsResult, detailsEvents, 10000))
+		{
+			fail("E_CEFWEBPANEL_DETAILS", "asset-details（requestId=702）10 秒内没有 result");
+		}
+		if (detailsResult.find("\"ok\":true") == std::string::npos)
+		{
+			fail("E_CEFWEBPANEL_DETAILS", "asset-details 不是 ok：" + detailsResult);
+		}
+		std::string fieldValue;
+		if (!JsonFieldOf(detailsResult, "path", fieldValue) || fieldValue != firstFilePath ||
+		    !JsonFieldOf(detailsResult, "kind", fieldValue) || fieldValue != firstFileKind)
+		{
+			fail("E_CEFWEBPANEL_DETAILS", "详情回填的 path/kind 与请求不一致：" + detailsResult);
+		}
+		std::string const detailText = readText("cef_tree_details_text");
+		if (firstFileKind == "shader-module")
+		{
+			if (!JsonFieldOf(detailsResult, "library", fieldValue) || fieldValue.empty() ||
+			    !JsonFieldOf(detailsResult, "sourcePath", fieldValue) || fieldValue.empty() ||
+			    !JsonFieldOf(detailsResult, "sourceExists", fieldValue))
+			{
+				fail("E_CEFWEBPANEL_DETAILS", "模块详情缺 library/sourcePath/sourceExists：" + detailsResult);
+			}
+		}
+		else
+		{
+			std::string sizeText;
+			if (!JsonFieldOf(detailsResult, "sizeBytes", sizeText) || sizeText.empty())
+			{
+				fail("E_CEFWEBPANEL_DETAILS", "文件详情缺 sizeBytes：" + detailsResult);
+			}
+			if (!JsonFieldOf(detailsResult, "modifiedUtc", fieldValue) || fieldValue.empty())
+			{
+				fail("E_CEFWEBPANEL_DETAILS", "文件详情缺 modifiedUtc：" + detailsResult);
+			}
+			if (detailText.find(sizeText) == std::string::npos)
+			{
+				fail("E_CEFWEBPANEL_DETAILS", "详情区文本没有后端 sizeBytes=" + sizeText + "：" + detailText);
+			}
+		}
+		// 非法/不存在路径：显式 E_ASSET_DETAILS（不返回 exists:false 冒充）。
+		std::string const badRequest =
+			"{\"type\":\"command\",\"requestId\":703,\"command\":\"asset-details\",\"args\":{\"path\":\"NoSuch/"
+			"DoesNotExist.txt\",\"kind\":\"file\"}}";
+		if (!testClient.SendText(badRequest, sendError))
+		{
+			fail("E_CEFWEBPANEL_DETAILS", sendError);
+		}
+		std::string badResult;
+		std::vector<std::string> badEvents;
+		if (!PumpUntilResult(host, ctx, testClient, 703, badResult, badEvents, 10000))
+		{
+			fail("E_CEFWEBPANEL_DETAILS", "非法路径的 asset-details 10 秒内没有 result");
+		}
+		std::string errorCode;
+		if (badResult.find("\"ok\":true") != std::string::npos || !JsonFieldOf(badResult, "code", errorCode) ||
+		    errorCode != "E_ASSET_DETAILS")
+		{
+			fail("E_CEFWEBPANEL_DETAILS", "不存在路径没有回 E_ASSET_DETAILS：" + badResult);
+		}
+		CA_LOG("TestCefWebPanel 3.1 选中+详情：选中 {}（kind={}）、详情区 data-path 与后端读数一致、"
+		       "不存在路径回 E_ASSET_DETAILS", firstFilePath, firstFileKind);
+	}
+
+	// ---- asset-browser-v2 3.1：过滤（期望命中数由测试侧从 list-assets 独立计算，不读前端计数当期望）----
+	long long expectedHits = 0;
+	for (std::string const& entry : entries)
+	{
+		std::string path;
+		JsonFieldOf(entry, "path", path);
+		std::string lower = path;
+		for (char& ch : lower)
+		{
+			if (ch >= 'A' && ch <= 'Z')
+			{
+				ch = static_cast<char>(ch - 'A' + 'a');
+			}
+		}
+		if (lower.find("slang") != std::string::npos)
+		{
+			++expectedHits;
+		}
+	}
+	// 期望值自证非空且不是全集（否则「收窄」判据退化）。
+	if (expectedHits <= 0 || expectedHits >= static_cast<long long>(entries.size()))
+	{
+		fail("E_CEFWEBPANEL_FILTER", "测试侧独立计算的命中数不合理：" + std::to_string(expectedHits) + " / " +
+			std::to_string(entries.size()));
+	}
+	auto evalPage = [&](std::string const& script, std::string* result) -> bool {
+		long long const seqBefore = readInt("cef_eval_seq");
+		if (!::SetEnvironmentVariableA("CASCADED_CEF_PANEL_EVAL", script.c_str()))
+		{
+			return false;
+		}
+		if (!waitFor([&]() { return readInt("cef_eval_seq") > seqBefore; }, 20000))
+		{
+			::SetEnvironmentVariableA("CASCADED_CEF_PANEL_EVAL", nullptr);
+			return false;
+		}
+		*result = readText("cef_eval_result");
+		::SetEnvironmentVariableA("CASCADED_CEF_PANEL_EVAL", nullptr);
+		return true;
+	};
+	// 读编辑器读数行里的某个整数 token（行中间的值，ReadProbeValueTail 只认行首 key，不能用它）：
+	// 取尾部 128KB、找最后一条 `[编辑器 读数]` 行再按空格切 token。
+	auto editorReadoutLong = [&](char const* key) -> long long {
+		std::ifstream in(readingsPath, std::ios::in | std::ios::binary);
+		if (!in)
+		{
+			return -1;
+		}
+		in.seekg(0, std::ios::end);
+		std::streamoff const size = in.tellg();
+		if (size <= 0)
+		{
+			return -1;
+		}
+		constexpr std::streamoff kTailBytes = 128 * 1024;
+		std::streamoff const start = size > kTailBytes ? size - kTailBytes : 0;
+		in.seekg(start, std::ios::beg);
+		std::string text;
+		text.resize(static_cast<std::size_t>(size - start));
+		in.read(text.data(), static_cast<std::streamsize>(text.size()));
+		std::size_t const marker = text.rfind("[编辑器 读数]");
+		if (marker == std::string::npos)
+		{
+			return -1;
+		}
+		std::size_t const lineEnd = text.find('\n', marker);
+		std::string const line =
+			text.substr(marker, lineEnd == std::string::npos ? std::string::npos : lineEnd - marker);
+		std::string const needle = std::string(" ") + key + "=";
+		std::size_t const at = line.find(needle);
+		if (at == std::string::npos)
+		{
+			return -1;
+		}
+		return std::strtoll(line.c_str() + at + needle.size(), nullptr, 10);
+	};
+	std::string evalResult;
+	if (!evalPage("(function(){var e=document.getElementById('asset-filter');if(!e){return 'no-filter';}"
+	              "e.value='slang';e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
+	              &evalResult) ||
+	    evalResult != "ok")
+	{
+		fail("E_CEFWEBPANEL_FILTER", "过滤输入注入失败（eval_result=" + evalResult + "）");
+	}
+	std::string const expectedCountText = "命中 " + std::to_string(expectedHits) + " / 共 62 条";
+	if (!waitFor([&]() {
+		    return readText("cef_tree_filter") == "slang" &&
+		           readText("cef_tree_visible") == std::to_string(expectedHits) &&
+		           readText("cef_tree_summary") == expectedCountText;
+	    }, 20000))
+	{
+		fail("E_CEFWEBPANEL_FILTER", "过滤 'slang' 后可见行/计数不是独立计算值 " + std::to_string(expectedHits) +
+			"（可见=" + readText("cef_tree_visible") + "、计数=" + readText("cef_tree_summary") +
+			"、输入=" + readText("cef_tree_filter") + "；门控 off-filter 下这里必须判红）");
+	}
+	if (!evalPage("(function(){var e=document.getElementById('asset-filter');e.value='zzz-no-such-path';"
+	              "e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
+	              &evalResult) ||
+	    evalResult != "ok")
+	{
+		fail("E_CEFWEBPANEL_FILTER", "无命中串注入失败（eval_result=" + evalResult + "）");
+	}
+	if (!waitFor([&]() {
+		    return readText("cef_tree_summary") == "无命中" && readText("cef_tree_visible") == "0";
+	    }, 20000))
+	{
+		fail("E_CEFWEBPANEL_FILTER_NOHIT", "不存在串没有显示「无命中」/可见 0（计数=" +
+			readText("cef_tree_summary") + "、可见=" + readText("cef_tree_visible") + "）");
+	}
+	if (!evalPage("(function(){var e=document.getElementById('asset-filter');e.value='';"
+	              "e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
+	              &evalResult) ||
+	    evalResult != "ok")
+	{
+		fail("E_CEFWEBPANEL_FILTER", "清空过滤注入失败（eval_result=" + evalResult + "）");
+	}
+	// 清空后：可见回到基线 30（库目录默认折叠，32 个模块行不计可见），计数回「共 62 条」。
+	if (!waitFor([&]() {
+		    return readText("cef_tree_visible") == "30" && readText("cef_tree_summary") == "共 62 条" &&
+		           readText("cef_tree_filter").empty();
+	    }, 20000))
+	{
+		fail("E_CEFWEBPANEL_FILTER", "清空过滤后没有还原（可见=" + readText("cef_tree_visible") + "、计数=" +
+			readText("cef_tree_summary") + "、输入=" + readText("cef_tree_filter") + "）");
+	}
+	// 过滤中刷新：重放过滤串并重算计数（用编辑器读数 cmdRequest 增长证明这次重拉真的执行了）。
+	{
+		if (!evalPage("(function(){var e=document.getElementById('asset-filter');e.value='slang';"
+		              "e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
+		              &evalResult) ||
+		    evalResult != "ok" ||
+		    !waitFor([&]() { return readText("cef_tree_visible") == std::to_string(expectedHits); }, 20000))
+		{
+			fail("E_CEFWEBPANEL_FILTER", "刷新前重新过滤失败（可见=" + readText("cef_tree_visible") + "）");
+		}
+		long long const commandBefore = editorReadoutLong("cmds");
+		if (!evalPage("(function(){var b=document.getElementById('refresh-assets');if(!b){return 'no-refresh';}"
+		              "b.click();return 'ok';})()",
+		              &evalResult) ||
+		    evalResult != "ok")
+		{
+			fail("E_CEFWEBPANEL_FILTER", "刷新按钮点击注入失败（eval_result=" + evalResult + "）");
+		}
+		if (!waitFor([&]() { return editorReadoutLong("cmds") > commandBefore; }, 10000))
+		{
+			fail("E_CEFWEBPANEL_FILTER", "刷新没有让编辑器执行 list-assets（cmds " +
+				std::to_string(commandBefore) + " → " + std::to_string(editorReadoutLong("cmds")) + "）");
+		}
+		if (!waitFor([&]() {
+			    return readText("cef_tree_filter") == "slang" &&
+			           readText("cef_tree_visible") == std::to_string(expectedHits) &&
+			           readText("cef_tree_summary") == expectedCountText;
+		    }, 20000))
+		{
+			fail("E_CEFWEBPANEL_FILTER_REPLAY", "刷新后过滤串没有重放（可见=" + readText("cef_tree_visible") +
+				"、计数=" + readText("cef_tree_summary") + "、输入=" + readText("cef_tree_filter") + "）");
+		}
+		// 收尾：清空过滤，后续 Shaders 折叠判据在完整树上执行。
+		if (!evalPage("(function(){var e=document.getElementById('asset-filter');e.value='';"
+		              "e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
+		              &evalResult) ||
+		    !waitFor([&]() { return readText("cef_tree_visible") == "30"; }, 20000))
+		{
+			fail("E_CEFWEBPANEL_FILTER", "过滤收尾清空失败（可见=" + readText("cef_tree_visible") + "）");
+		}
+		CA_LOG("TestCefWebPanel 3.1 过滤：串 'slang' 命中 {} / 62（测试侧独立计算）、无命中串显示「无命中」、"
+		       "清空还原 30 可见；刷新后重放过滤串（编辑器读数 cmds 累计条数增长证明重拉执行）", expectedHits);
+	}
+
+	// ---- asset-browser-v2 3.1：过期丢弃（单次 Runtime.evaluate 同步点两条目 + MutationObserver 记录序列）----
+	{
+		// 先把选中挪到第三个可见文件行：否则下面双点第一行时前端把「同一条目」当重复点击、不发第二个请求，
+		// 过期丢弃就没有两笔在途响应可判（构造失效会假绿）。
+		std::string preselectPath;
+		if (!evalPage("(function(){function vis(el){var n=el.parentElement;"
+		              "while(n&&n.id!=='asset-tree'){if(n.tagName==='DETAILS'&&!n.open){return false;}"
+		              "n=n.parentElement;}return true;}"
+		              "var n=document.querySelectorAll('#asset-tree .tree-file');var f=[];"
+		              "for(var i=0;i<n.length;i++){if(vis(n[i])){f.push(n[i]);}if(f.length===3){break;}}"
+		              "if(f.length<3){return 'few';}f[2].dispatchEvent(new MouseEvent('click',{bubbles:true}));"
+		              "return f[2].getAttribute('data-path');})()",
+		              &preselectPath) ||
+		    preselectPath == "few" || preselectPath.empty())
+		{
+			fail("E_CEFWEBPANEL_STALE", "预选第三个可见文件行失败（eval_result=" + preselectPath + "）");
+		}
+		if (!waitFor([&]() {
+			    return readText("cef_tree_selected") == preselectPath &&
+			           readText("cef_tree_details_path") == preselectPath;
+		    }, 20000))
+		{
+			fail("E_CEFWEBPANEL_STALE", "预选行详情没有先落地（选中=" + readText("cef_tree_selected") + "、详情=" +
+				readText("cef_tree_details_path") + "）");
+		}
+		std::string clickResult;
+		std::string const clickScript =
+			"(function(){window.__detailHistory=[];var d=document.getElementById('asset-details');"
+			"if(d){var o=new MutationObserver(function(){if(d.getAttribute('data-state')==='ready'){"
+			"var t=d.textContent||'';var h=window.__detailHistory;"
+			"if(h.length===0||h[h.length-1]!==t){h.push(t);}}});"
+			"o.observe(d,{childList:true,characterData:true,subtree:true});}"
+			// 可见 = 祖先 details 全开（折叠的 details 内容在 Chrome 里仍有布局矩形，不能只看矩形）。
+			"function vis(el){var n=el.parentElement;while(n&&n.id!=='asset-tree'){"
+			"if(n.tagName==='DETAILS'&&!n.open){return false;}n=n.parentElement;}return true;}"
+			"var f=[];var n=document.querySelectorAll('#asset-tree .tree-file');"
+			"for(var i=0;i<n.length;i++){if(vis(n[i])){f.push(n[i]);}if(f.length===2){break;}}"
+			"if(f.length<2){return JSON.stringify({error:'need-two-visible-rows',found:f.length});}"
+			"var a=f[0].getAttribute('data-path');var b=f[1].getAttribute('data-path');"
+			"f[0].dispatchEvent(new MouseEvent('click',{bubbles:true}));"
+			"f[1].dispatchEvent(new MouseEvent('click',{bubbles:true}));"
+			"return JSON.stringify({a:a,b:b});})()";
+		if (!evalPage(clickScript, &clickResult))
+		{
+			fail("E_CEFWEBPANEL_STALE", "双击构造求值失败");
+		}
+		std::string pathA;
+		std::string pathB;
+		if (!JsonFieldOf(clickResult, "a", pathA) || !JsonFieldOf(clickResult, "b", pathB) || pathA == pathB)
+		{
+			fail("E_CEFWEBPANEL_STALE", "双击构造没有拿到两个不同条目：" + clickResult);
+		}
+		// MutationObserver 是异步批处理：再泵 2 秒帧让两笔详情响应与 DOM 变更全部落地。
+		auto const staleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (std::chrono::steady_clock::now() < staleDeadline)
+		{
+			runFrames(1);
+		}
+		std::string history;
+		if (!evalPage("(function(){var h=window.__detailHistory||[];"
+		              "return JSON.stringify({n:h.length,h:h.length?h[0]:''});})()",
+		              &history))
+		{
+			fail("E_CEFWEBPANEL_STALE", "读取 __detailHistory 失败");
+		}
+		std::string historyCount;
+		std::string historyFirst;
+		if (!JsonFieldOf(history, "n", historyCount) || !JsonFieldOf(history, "h", historyFirst))
+		{
+			fail("E_CEFWEBPANEL_STALE", "详情文本序列读数不完整：" + history);
+		}
+		// 正确实现只渲染第二条（第一条的响应在到达时已过期 ⇒ 丢弃）：序列长度必须是 1，内容含第二条 path。
+		// 未按 path/requestId 对账的实现会把第一条也渲染出来 ⇒ 长度 2 ⇒ 判红。
+		if (historyCount != "1" || historyFirst.find(pathB) == std::string::npos ||
+		    historyFirst.find("路径：") == std::string::npos || historyFirst.find(pathA) != std::string::npos)
+		{
+			fail("E_CEFWEBPANEL_STALE", "详情响应过期没有丢弃（序列长度=" + historyCount + "、首条=" +
+				historyFirst + "；点 A=" + pathA + " → B=" + pathB + "）");
+		}
+		CA_LOG("TestCefWebPanel 3.1 过期丢弃：同步点 A={} → B={}，MutationObserver 记录序列长度={}（只渲染 B）",
+		       pathA, pathB, historyCount);
+	}
+	testClient.Close();
 	// 3.3：真实 assets.html 上再核一次视图跟随（判据同上：页面视口/视图/内容区逐值相等 ±1）。
 	requireCefViewMatch("assets.html");
 
@@ -20650,7 +21273,9 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 
 	CA_LOG("TestCefWebPanel 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、"
-	       "assets.html oracle 30 条 + 顶层目录、CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、"
+	       "assets.html oracle 62 条（30 + 32 模块）+ 顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
+	       "过滤收窄（独立计算命中数）+ 无命中 + 刷新重放、模块子行数 == asset_modules_*、过期丢弃（MutationObserver）、"
+	       "CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、"
 	       "两后端、关停挂 CefShutdown 且无句柄净增长/无子进程残留");
 }
 

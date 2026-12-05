@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-004",
+  "claim": "30 的计数基线不止 TestCefWebPanel 一处：TestImGuiAssetBrowser 同时断言 summary `共 30 条` 与 `asset_tree_visible_files == 30`，TestEditorImGuiShell 同时断言 `cef_tree_files == 30` 与 summary 含 `共 30 条`，TestCefWebPanel 断言 `cef_tree_files == 30`；tasks 3.1 只写「TestCefWebPanel 或壳用例按现有归属」并「按实更新」，没有点名 TestImGuiAssetBrowser/TestEditorImGuiShell 的这几处，也没有给出改后数（按实际枚举为 62，若库节点也显示则 64），实现者按字面只改一处仍会红。",
+  "verdict": "成立",
+  "severity": "misleading",
+  "evidence": "① Test/GPUBackendTester/Main.cpp 的 TestImGuiAssetBrowser 段逐字：`if (readText(\"asset_tree_summary\") != \"共 30 条\")`、`if (readText(\"asset_tree_visible_files\") != \"30\")`；TestEditorImGuiShell 段逐字：`if (!waitForValue(\"cef_tree_files\", \"30\", 40000))`、`if (readText(\"cef_tree_summary\").find(\"共 30 条\") == std::string::npos)`；TestCefWebPanel 段逐字：`if (!waitFor([&]() { return readText(\"cef_tree_files\") == \"30\"; }, 40000))`。② 这些读数都数 `.tree-file`（AssetBrowserProbe.AssetTreeScript 逐字 `var files=tree.querySelectorAll('.tree-file');`）或 summary 的 visible.length；D3 新增 2 个库节点 + 32 个模块、平铺 16 条未消失，服务端 64、前端过滤库节点后 62，三处 30 都会变。③ tasks 3.1 逐字：「用例断言扩展（CEF 面板链，TestCefWebPanel 或壳用例按现有归属）……受影响计数基线（条目总数）按实更新」，没有点名 TestImGuiAssetBrowser/TestEditorImGuiShell，也没有写死新数或给计算依据。",
+  "suggestion": "tasks 3.1 改为逐项点名：`TestImGuiAssetBrowser`（summary + visible_files 两处）、`TestEditorImGuiShell`（cef_tree_files + cef_tree_summary 两处）、`TestCefWebPanel`（cef_tree_files 一处），并先把三处新期望写成同一个可核数字（按本 change 实际枚举：服务端 64；若前端仍过滤 shader-library 则 UI 62；若按 spec 放行库节点则 64）。同时在修订记录里写改前 30、改后数字与计算依据（29 文件 + 1 source-omitted + 2 库节点 + 32 模块），红态：只改其中一处时其余必须红。"
+}

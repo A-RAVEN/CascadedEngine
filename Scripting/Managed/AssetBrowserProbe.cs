@@ -79,21 +79,28 @@ namespace Scripting.Managed
         internal const int Selftest503Port = 18498;
 
         /// <summary>
-        /// 资产树 oracle（ExecuteScript，读页面真实值，不靠像素猜）：返回 10 段 `;` 分隔：
-        ///   0 条目总数（`.tree-file` DOM 计数）          1 可见行数（offsetParent 非空）
-        ///   2 顶层目录名（`|` 分隔）                      3 各目录 details.open（`名字=0/1`，`|` 分隔）
-        ///   4 summary 文本                                5 树是否显示（1/0）
+        /// 资产树 oracle（ExecuteScript，读页面真实值，不靠像素猜）：返回 `;` 分隔段：
+        ///   0 条目总数（`.tree-file` DOM 计数）          1 可见行数（沿祖先 details 链判 open）
+        ///   2 顶层目录名（`|` 分隔）                      3 各目录 details.open（`完整data-path=0/1`，`|` 分隔）
+        ///   4 计数文本（`#asset-count`）                  5 树是否显示（1/0）
         ///   6 顶层目录 summary 矩形（`名字=l,t,w,h`）      7 刷新按钮矩形（l,t,w,h）
         ///   8 连接状态文本                                9 页面视口（`宽x高`）
         ///   10 `#asset-tree` 容器的可视矩形（l,t,w,h；树隐藏/不在页时为 `0,0,0,0`）
-        ///      —— editor-imgui-shell 3.1 用它判「某个目录行是否真的在可点视区内」并按方向滚动，
-        ///      第 10 段是**追加**的（既有 0-9 段语义与顺序不变；ApplyHandshake 兼容 10/11 段）。
+        ///      —— editor-imgui-shell 3.1 用它判「某个目录行是否真的在可点视区内」并按方向滚动。
+        ///   11 选中行 path（`.tree-file[data-selected="1"]` 的 data-path；无选中为空串）
+        ///   12 详情区 data-path（`#asset-details`；无详情区为空串）
+        ///   13 详情区文本（`;` 换成 `,`、换行压成空格）
+        ///   14 每库模块子行数（`VulkanShaderLibrary.shLib=N|D3D12ShaderLibrary.shLib=M`，DOM 子行计数）
+        ///   15 过滤输入值（`#asset-filter`；无输入框为空串）
+        ///   16 第一个落在树可视区内的文件行（`path=l,t,w,h`；没有则 `-`）
+        /// 10 段是旧脚本（没有树容器矩形）；11 段是 editor-imgui-shell 3.1 版；17 段是本版（asset-browser-v2
+        /// 追加 11-16）。**既有 0-10 段语义与顺序不变**，解析器兼容旧段数。
         /// 页面没有资产树元素（白底负控页 / 错误页）时返回 "none"。
         /// </summary>
         internal const string AssetTreeScript =
             "(function(){" +
             "var tree=document.getElementById('asset-tree');" +
-            "var summary=document.getElementById('asset-summary');" +
+            "var summary=document.getElementById('asset-count');" +
             "if(!tree||!summary){return 'none';}" +
             "function rect(el){if(!el){return 'none';}var r=el.getBoundingClientRect();" +
             "return [r.left,r.top,r.width,r.height].join(',');}" +
@@ -118,13 +125,38 @@ namespace Scripting.Managed
             "if(sm){top.push(sm.textContent);dirRects.push(sm.textContent+'='+rect(sm));}}}" +
             "var all=tree.querySelectorAll('.tree-dir > details');" +
             "var open=[];" +
-            "for(var k=0;k<all.length;k++){var s=all[k].querySelector('summary');" +
-            "open.push((s?s.textContent:'?')+'='+(all[k].open?1:0));}" +
+            "for(var k=0;k<all.length;k++){" +
+            // 目录名会重名（库目录里的 Shaders 与顶层 Shaders）：按 details 的完整 data-path 报，读侧才不歧义。
+            "var p=all[k].getAttribute('data-path')||'';" +
+            "if(!p){var s=all[k].querySelector('summary');p=s?s.textContent:'?';}" +
+            "open.push(p+'='+(all[k].open?1:0));}" +
             "var refresh=document.getElementById('refresh-assets');" +
             "var status=document.getElementById('connection-status');" +
+            // ---- asset-browser-v2 追加段（11-16）----
+            "var selected='';var sels=tree.querySelectorAll('.tree-file[data-selected=\"1\"]');" +
+            "if(sels.length>0){selected=sels[0].getAttribute('data-path')||'';}" +
+            "var detailEl=document.getElementById('asset-details');" +
+            "var detailPath=detailEl?(detailEl.getAttribute('data-path')||''):'';" +
+            "var detailText=detailEl?(detailEl.textContent||'').replace(/;/g,',').replace(/[\\r\\n]+/g,' ').trim():'';" +
+            "var libs=['VulkanShaderLibrary.shLib','D3D12ShaderLibrary.shLib'];var modules=[];" +
+            "for(var mi=0;mi<libs.length;mi++){var count=0;" +
+            "for(var ni=0;ni<files.length;ni++){var fp=files[ni].getAttribute('data-path')||'';" +
+            "if(fp.indexOf(libs[mi]+'/')===0){count++;}}" +
+            "modules.push(libs[mi]+'='+count);}" +
+            "var filterEl=document.getElementById('asset-filter');" +
+            "var firstFile='-';var treeRect=tree.getBoundingClientRect();" +
+            // 折叠的 <details> 内容在 Chrome 里仍能取到布局矩形（content-visibility 隐藏、不是 display:none），
+            // 所以「可见」必须沿祖先 details 链逐个查 open（与上面的 visible 计数同一判据），不能只看矩形非空。
+            "function visibleInTree(el){var n=el.parentElement;while(n&&n!==tree){" +
+            "if(n.tagName==='DETAILS'&&!n.open){return false;}n=n.parentElement;}return true;}" +
+            "for(var fi=0;fi<files.length;fi++){if(!visibleInTree(files[fi])){continue;}" +
+            "var fr=files[fi].getBoundingClientRect();" +
+            "if(fr.width>0&&fr.height>0&&fr.top>=treeRect.top-0.5&&fr.bottom<=treeRect.bottom+0.5){" +
+            "firstFile=(files[fi].getAttribute('data-path')||'')+'='+[fr.left,fr.top,fr.width,fr.height].join(',');break;}}" +
             "return [files.length,visible,top.join('|'),open.join('|'),summary.textContent," +
             "tree.hidden?0:1,dirRects.join('|'),rect(refresh)," +
-            "(status?status.textContent:''),window.innerWidth+'x'+window.innerHeight,rect(tree)].join(';');" +
+            "(status?status.textContent:''),window.innerWidth+'x'+window.innerHeight,rect(tree)," +
+            "selected,detailPath,detailText,modules.join('|'),(filterEl?filterEl.value:''),firstFile].join(';');" +
             "})()";
 
         /// <summary>
@@ -207,6 +239,13 @@ namespace Scripting.Managed
         /// <summary>`#asset-tree` 容器的可视矩形（l,t,w,h；第 11 段；树不可见时 `0,0,0,0`）。</summary>
         private static string s_treeRect = "-";
         private static string s_connectionStatus = "-";
+        // ---- asset-browser-v2 追加段（11-16）：选中 / 详情 / 模块子行数 / 过滤串 / 首个可见文件行 ----
+        private static string s_treeSelected = "-";
+        private static string s_treeDetailsPath = "-";
+        private static string s_treeDetailsText = "-";
+        private static string s_treeModuleCounts = "-";
+        private static string s_treeFilter = "-";
+        private static string s_treeFirstFile = "-";
 
         /// <summary>红态 nav-503 的自检服务（只在探针进程内起，只回 503，用后关）。</summary>
         private static HttpListener s_selftest503Listener;
@@ -617,7 +656,8 @@ namespace Scripting.Managed
         }
 
         /// <summary>
-        /// oracle 解析（资产树 10 段）：写 `asset_tree_*` 读数；页面尺寸回填宿主（CSS↔ImGui 坐标换算用）。
+        /// oracle 解析（资产树；0-10 段为旧版，本版第 11-16 段追加选中/详情/模块数/过滤串/首个可见文件行）：
+        /// 写 `asset_tree_*` 读数；页面尺寸回填宿主（CSS↔ImGui 坐标换算用）。
         /// 返回 false = 段数不对（宿主会写 `asset_script_error`，不静默）。
         /// </summary>
         private static bool ApplyHandshake(string text, WebViewPanelHost host)
@@ -635,12 +675,18 @@ namespace Scripting.Managed
                 s_treeRefreshRect = "-";
                 s_treeRect = "-";
                 s_connectionStatus = "-";
+                s_treeSelected = "-";
+                s_treeDetailsPath = "-";
+                s_treeDetailsText = "-";
+                s_treeModuleCounts = "-";
+                s_treeFilter = "-";
+                s_treeFirstFile = "-";
                 host.PageSize = "none";
                 return true;
             }
             string[] parts = text.Split(';');
-            // 10 段 = 旧脚本（没有树容器矩形）；11 段 = 本版（第 10 段追加 `#asset-tree` 可视矩形）。
-            if (parts.Length != 10 && parts.Length != 11)
+            // 10 段 = 旧脚本（没有树容器矩形）；11 段 = editor-imgui-shell 3.1 版；17 段 = asset-browser-v2 版。
+            if (parts.Length != 10 && parts.Length != 11 && parts.Length != 17)
             {
                 return false;
             }
@@ -654,6 +700,12 @@ namespace Scripting.Managed
             s_treeRefreshRect = parts[7];
             s_connectionStatus = parts[8].Length == 0 ? "-" : parts[8];
             s_treeRect = parts.Length >= 11 && parts[10].Length != 0 ? parts[10] : "-";
+            s_treeSelected = parts.Length >= 17 && parts[11].Length != 0 ? parts[11] : "-";
+            s_treeDetailsPath = parts.Length >= 17 && parts[12].Length != 0 ? parts[12] : "-";
+            s_treeDetailsText = parts.Length >= 17 && parts[13].Length != 0 ? parts[13] : "-";
+            s_treeModuleCounts = parts.Length >= 17 && parts[14].Length != 0 ? parts[14] : "-";
+            s_treeFilter = parts.Length >= 17 ? parts[15] : "-";
+            s_treeFirstFile = parts.Length >= 17 && parts[16].Length != 0 ? parts[16] : "-";
             int separator = parts[9].IndexOf('x');
             if (separator <= 0 ||
                 !int.TryParse(parts[9].Substring(0, separator), NumberStyles.Integer, CultureInfo.InvariantCulture,
@@ -1081,6 +1133,13 @@ namespace Scripting.Managed
             Append(block, "asset_tree_dir_rects", s_treeDirRects);
             Append(block, "asset_tree_refresh_rect", s_treeRefreshRect);
             Append(block, "asset_tree_rect", s_treeRect);
+            // asset-browser-v2（1.1/2.1/2.2）：选中 / 详情 / 每库模块子行数 / 过滤串 / 首个可见文件行。
+            Append(block, "asset_tree_selected", s_treeSelected);
+            Append(block, "asset_tree_details_path", s_treeDetailsPath);
+            Append(block, "asset_tree_details_text", s_treeDetailsText);
+            Append(block, "asset_tree_module_counts", s_treeModuleCounts);
+            Append(block, "asset_tree_filter", s_treeFilter);
+            Append(block, "asset_tree_first_file", s_treeFirstFile);
             Append(block, "asset_connection_status", s_connectionStatus);
             Append(block, "asset_hovered", s_hovered ? 1 : 0);
             Append(block, "asset_forward_move", s_forwardMove);

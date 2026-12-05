@@ -1,0 +1,46 @@
+asset-browser-v2 1.2 证据：模块虚拟子条目（纯加法）+ 每库模块数读数键（2026-12-05，apply 实测）
+
+一、提取链读数（两库各 16，实测）
+探针按 EditorService.TryExtractShaderSourcePaths 的同一算法复刻（读 uint64 声明条数 → 首条键定目录前缀 →
+逐字节扫「uint64 长度 + 可打印 ASCII 相对路径」去重 → 与声明条数对账）：
+$ python tmp/shlib-count.py CAAssets/VulkanShaderLibrary.shLib CAAssets/D3D12ShaderLibrary.shLib
+CAAssets/VulkanShaderLibrary.shLib declared= 16
+CAAssets/D3D12ShaderLibrary.shLib declared= 16
+（路径略；两库 16 条源路径相同：Shaders/FinalBlit、Shaders/Imgui、Shaders/Test/... 14 条、Shaders/testFinalBlit）
+
+后端读数键落盘（EditorService.EmitReadings 每帧追加，键名与任务一致）：
+$ git grep -n -F "asset_modules_vulkan" -- Scripting/Managed/Editor/EditorService.cs
+... "asset_modules_vulkan=" + ModuleCountText(EditorSourceDisplay.VulkanShaderLibraryPath) +
+... [EditorSourceDisplay.VulkanShaderLibraryPath] = "asset_modules_vulkan",
+$ git grep -n -F "asset_modules_d3d12" -- Scripting/Managed/Editor/EditorService.cs
+... "asset_modules_d3d12=" + ModuleCountText(EditorSourceDisplay.D3D12ShaderLibraryPath) +
+... [EditorSourceDisplay.D3D12ShaderLibraryPath] = "asset_modules_d3d12",
+运行读数（test_output/TestCefWebPanel_editor.txt，TestCefWebPanel 实测）：
+[编辑器 读数] ... asset_modules_vulkan=16 asset_modules_d3d12=16
+
+二、枚举里模块条目数 = 两读数之和（32）
+TestImGuiAssetBrowser（真实根，SOURCE_DISPLAY=on）实测日志：
+TestImGuiAssetBrowser 真实资产树通过：62 条、top=[D3D12ShaderLibrary.shLib|Game|Images|Models|Shaders|VulkanShaderLibrary.shLib]、
+summary=共 62 条、可见 30 行、内容区 (8.0,244.0 704.0x228.0)
+⇒ 62 = 30 条基线 + 32 个 shader-module；模块行在默认折叠的库目录里，不计入可见 30。
+
+TestCefWebPanel（真实根）实测：
+cef_tree_files=62；cef_tree_module_counts=VulkanShaderLibrary.shLib=16|D3D12ShaderLibrary.shLib=16
+（DOM 库目录子行数与后端读数逐值相等，见 evidence/3.1-*）
+
+TestCodeSourceDisplay（临时 fixture，含两个写死源路径串的 shLib）实测日志：
+[代码源显示 测试 ①] 14 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 source-omitted + 7 shader-module
+⇒ 14 = 7 条基线 + 7 条模块（Vulkan 库 3 条 + D3D12 库 4 条，与夹具 shLib 的源路径条数一致）。
+
+三、纯加法差分（平铺源/缺源条目零改动）
+$ git diff --stat -- Scripting/Managed/Editor/DisplayProviders/ShaderSourceDisplayProvider.cs
+ .../ShaderSourceDisplayProvider.cs | 57 +++++++++++++++++++++-
+ 1 file changed, 56 insertions(+), 1 deletion(-)
+逐行看：原有 source 条目的构造（path=source.Path、kind=shader-source / shader-source-missing）未改；
+唯一改动是 List 容量（Count→Count*2）与在每条源条目之后**追加**一条
+{ path = context.RelativePath + "/" + source.Path, kind = shader-module }；不产 shLib 自身条目。
+TestCodeSourceDisplay ① 的 7 条基线条目仍按 path/kind 逐条写死断言（不变量证据）：
+  Game/GameEntry.cs=csharp-source、Game/Tool.cs=csharp-source、
+  Shaders/Alpha.slang / Beta.slang / Shared.slang=shader-source、Shaders/Missing.slang=shader-source-missing、
+  out/build/<preset>/codegen/bindings=source-omitted。
+内容根里的 GameScripts.dll 与资源根三个 shLib（shader-library 条目本身）仍按 kind 隐藏（同用例断言通过）。

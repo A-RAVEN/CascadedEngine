@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-001",
+  "claim": "design D1 把 `DockBuilderSetNodeSelectedTab` 与「停靠顺序+SetWindowDock」并列为二选一，但仓内 imgui 1.91.6-docking 里前者不存在；后者（`SetWindowDock`）存在，但它是内部 API，且只设置停靠节点、不直接选中页签。按 design 字面实现「默认选中资产页签」时，第一条路走不通，第二条路还需要额外的选中机制。",
+  "verdict": "部分成立",
+  "severity": "misleading",
+  "evidence": "① 版本：`out/build/x64-debug/_deps/imgui-src/imgui.h:31-32` 逐字 `IMGUI_VERSION` 为「1.91.6」、`IMGUI_VERSION_NUM` 为 19160。② 全 `_deps/imgui-src` 搜 `SetNodeSelectedTab` 0 命中；`imgui_internal.h` 的 DockBuilder 区只有 `DockBuilderDockWindow`（:3518）、`DockBuilderSetNodeSize`（:3526）等，`imgui.cpp:19513-19526` 的 API 清单也没有它。③ `SetWindowDock` 真存在：`imgui_internal.h:3507` 逐字 `IMGUI_API void SetWindowDock(ImGuiWindow* window, ImGuiID dock_id, ImGuiCond cond);`，`imgui.cpp:19539` 的 `DockBuilderDockWindow` 内部就调它；它只改 `window->DockId`，选中页签是 `ImGuiDockNode::SelectedTabId`（`imgui_internal.h:1908`）。④ design.md:11 逐字把「`DockBuilderSetNodeSelectedTab`（若存在）」列为第一选项。",
+  "suggestion": "design D1 删掉 `DockBuilderSetNodeSelectedTab`，改成两条已核实路线之一并写死：① 用 `SetWindowDock` 把两窗并入同一节点，再把 `ImGuiDockNode::SelectedTabId` 设为资产窗的 `TabId`（标注内部 API 与 1.91.6 行号）；② 只靠停靠/Begin 顺序时，必须在证据里实测 `cef_tab_visible=1` 并写清谁先 Begin，不能只写「停靠顺序」。验收加红态：交换两窗的 dock/Begin 顺序后 `cef_tab_visible` 必须变 0，证明「默认选中资产页签」不是恒真。"
+}

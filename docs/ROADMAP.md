@@ -145,6 +145,10 @@
 
 **临时根统一已落地（2026-12-04）**：change `temp-dirs-to-workspace` 10/10 完成并归档到 `openspec/changes/archive/2026-12-04-temp-dirs-to-workspace/`——C++/C# 两侧的临时目录统一到工作区 `<仓库根>\tmp`（`CASCADED_TMP_DIR` 优先；找不到仓库根显式报错，不静默退回 `%TEMP%`），测试、脚本、`CSharpHost/README.md` 的 `%TEMP%` 引用同批迁移；`imgui-webview-panel` 的宿主要求 MODIFIED（UDF 根改为统一临时根）且 Purpose 段手工同步。
 
+**Unity 风格默认布局已立项（2026-12-05，进行中）**：用户裁定「你这个默认布局不是我定的我也不喜欢，给我参考unity做」——默认布局改左 Hierarchy/中 SceneView/右 Inspector/底部资产+Console 同节点页签（默认选中资产页），Inspector 占位窗落地；比例复用既有值不发明新数字。change `editor-unity-layout`。
+
+**资产管理器完善已立项（2026-12-04，进行中）**：用户裁定「先完善资产管理器」并勾选三项——文件选中+详情（按需拉取，AssetEntry 维持两字段极简）、搜索/过滤框（纯前端）、shLib 程序集展开（库节点+模块子条目，数据来自既有提取链；slang 反射明确不做留后续）。change `asset-browser-v2`，即资产浏览器生长路径 v1→v2 的落地批（缩略图为 v3 候选，用户未勾）。
+
 ### 阶段 7：独立程序与验证游戏
 
 目标：补齐独立程序入口、资产打包和 C# 运行时部署，选定一款验证游戏，并按其需要补物理、音频、运行时界面等能力。性能数据用于决定哪些 C# 热路径需要下沉到 C++，不预先按概念名称划分语言边界。

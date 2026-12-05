@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-003",
+  "claim": "MODIFIED 头名逐字正确；但整条替换丢了三处仍有效的原文表述：①「含 Shaders/Game/Images」——新场景只写「真实条目（计数随资产批基线）」，不再写顶层目录；②「Hierarchy/Console 占位窗」的「占位」；③「不新增名单项、不用中文「检查器」」——spec 只剩「窗口名用 C++ 名单既有 Inspector 契约」，这两条只在 design D2 保留。「真实 30 条」不算丢失：当前基线已是 62，保留 30 反而错；但「计数随资产批基线」没写死 62，验收不可逐字执行。",
+  "verdict": "部分成立",
+  "severity": "minor",
+  "evidence": "① 头名逐字：PowerShell 取 `openspec/specs/editor-imgui-shell/spec.md` 第 23 行与 change spec 第 5 行比较，`-ceq` 为 True，UTF-8 字节串相等，长度都 83。② 原文 `openspec/specs/editor-imgui-shell/spec.md:25` 逐字含「复用 AssetBrowserProbe 加载 assets.html，真实 30 条含 Shaders/Game/Images」「Hierarchy/Console 占位窗」「不新增名单项、不用中文「检查器」」；:30 逐字含「资产树 MUST=真实 30 条含 Shaders/Game/Images」。③ 新 spec `openspec/changes/editor-unity-layout/specs/editor-imgui-shell/spec.md:7` 只写「CEF 实时面板，真实资产树」「Hierarchy 窗、Console 窗」「窗口名用 C++ 名单既有 Inspector 契约」；:12 只写「资产树 MUST=真实条目（计数随资产批基线）」。④ 现基线 62：`Main.cpp:19460` 逐字 `waitForValue(\"cef_tree_files\", \"62\", 40000)`、:19474 逐字 `find(\"共 62 条\")`；顶层目录仍在测：:19466 逐字 `for (char const* dir : { \"Shaders\", \"Game\", \"Images\" })`。⑤ 「复用 AssetBrowserProbe 加载 assets.html」确已过期：生产壳走 `CefPanelHost`（ImGuiEditorShell.cs:9-13 注释、:283 `CefPanelHost.Draw()`），替换成 CEF 实时面板是对的。",
+  "suggestion": "把新场景补成可执行：写「资产树 MUST=真实条目（当前基线 62：30 可见 + 32 shader-module；顶层含 Shaders/Game/Images/Models）」并保留「Hierarchy/Console 占位窗」的「占位」；在 requirement 里补回「窗口名不新增名单项、不用中文「检查器」」。若保留「计数随资产批基线」，同时点名测试键 `cef_tree_files` 与基线值 62。"
+}

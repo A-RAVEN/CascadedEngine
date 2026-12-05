@@ -1,0 +1,29 @@
+asset-browser-v2 2.2 证据：过滤框（2026-12-05，apply 实测）
+
+一、实现落点（纯前端，零协议改动）
+- assets.html：页头 `<input id="asset-filter" type="search">`；计数 `<span id="asset-count">`。
+- assets.ts：`filterText.toLowerCase()` 子串命中（`path.toLowerCase().includes(needle)`）；命中叶子与其祖先保留，
+  其余隐藏；过滤激活时 `renderDirectory(forceOpen=true)` **视觉强制展开**命中祖先，但 `toggle` 事件在
+  forceOpen 期间不写 `explicitOpen`（折叠记忆不动），清空后按记忆还原；计数文本「共 N 条」/
+  「命中 X / 共 N 条」/ 命中 0 用专用文案「无命中」（不复用空根文案）；`assets-changed` 与刷新都保留输入串，
+  `renderTree` 用当前 filterText 重放并重算计数。
+- DOM 契约：#asset-filter / #asset-count / .tree-file[data-path]（PROTOCOL.md §5）。
+
+二、独立计算方（期望值不读前端自报）
+TestCefWebPanel 自己开 WS 客户端发 list-assets（requestId=701），拿到 62 条原始条目，测试侧按同一规则
+（小写子串 'slang'）独立数出 52 条命中；再与 DOM 的可见叶子数、计数文本比对。
+
+三、绿态实测（TestCefWebPanel d3d12，最终二进制）
+[TestCefWebPanel 3.1 过滤] 串 'slang' 命中 52 / 62（测试侧独立计算）、无命中串显示「无命中」、清空还原 30 可见；
+刷新后重放过滤串（编辑器读数 cmds 累计条数增长证明重拉执行）
+- 输入 'slang'：cef_tree_visible=52 == 独立计算 52；cef_tree_summary=「命中 52 / 共 62 条」；
+- 输入 'zzz-no-such-path'：cef_tree_summary=「无命中」、cef_tree_visible=0；
+- 清空：cef_tree_visible=30（库目录默认折叠下的基线）、cef_tree_summary=「共 62 条」；
+- 过滤中刷新：编辑器读数 cmds 增长（list-assets 真的重发）后，cef_tree_filter 仍为 'slang'、
+  可见仍 52、计数仍「命中 52 / 共 62 条」⇒ 过滤串被重放。
+
+四、红态（门控 off-filter，实测判红）
+命令：$env:CASCADED_CEF_ASSET_GATE='off-filter'; out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+进程退出码：1
+[TestCefWebPanel 失败] E_CEFWEBPANEL_FILTER: 过滤 'slang' 后可见行/计数不是独立计算值 52
+（可见=30、计数=共 62 条、输入=slang；门控 off-filter 下这里必须判红）

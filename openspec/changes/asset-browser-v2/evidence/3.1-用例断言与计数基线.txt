@@ -1,0 +1,51 @@
+asset-browser-v2 3.1 证据：用例断言 + 计数基线逐处更新（2026-12-05，最终构建后复跑）
+
+一、新增断言（全部在 TestCefWebPanel，CEF 链；两后端都绿）
+命令（d3d12/vulkan 各一次）：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend <d3d12|vulkan> --test TestCefWebPanel --headless 10
+读数（tmp/final-TestCefWebPanel-{d3d12,vulkan}-test.log，逐字）：
+[TestCefWebPanel 3.1 模块] asset_modules_vulkan=16、asset_modules_d3d12=16、
+  DOM 库子行=VulkanShaderLibrary.shLib=16|D3D12ShaderLibrary.shLib=16（逐值相等）
+[TestCefWebPanel 3.1 选中+详情] 选中 Game/GameEntry.cs（kind=csharp-source）、
+  详情区 data-path 与后端读数一致、不存在路径回 E_ASSET_DETAILS
+[TestCefWebPanel 3.1 过滤] 串 'slang' 命中 52 / 62（测试侧独立计算）、无命中串显示「无命中」、
+  清空还原 30 可见；刷新后重放过滤串（编辑器读数 cmds 累计条数增长证明重拉执行）
+[TestCefWebPanel 3.1 过期丢弃] 同步点 A=Game/GameEntry.cs → B=Images/MonValley_A_LookoutPoint_2k.hdr，
+  MutationObserver 记录序列长度=1（只渲染 B）
+两个后端的进程退出码都是 0，末行都是 TestCefWebPanel 通过：...
+
+二、计数基线逐处更新（改前→改后；依据=两库各 16 模块实测，见 evidence/1.2）
+| 站点 | 改前 | 改后 | 实测证据 |
+|---|---|---|---|
+| TestImGuiAssetBrowser：真实根 list-assets | 30 | 62 | “TestImGuiAssetBrowser 通过：…list-assets 62 条” |
+| TestImGuiAssetBrowser：树条目 | 30 | 62 | “真实资产树通过：62 条” |
+| TestImGuiAssetBrowser：summary | 共 30 条 | 共 62 条 | “summary=共 62 条” |
+| TestImGuiAssetBrowser：初始可见 | 30 | 30（不变；32 个模块在默认折叠库目录里） | “可见 30 行” |
+| TestImGuiAssetBrowser：折叠后可见 | 6 | 6（不变） | “可见行 30→6” |
+| TestEditorImGuiShell：cef_tree_files | 30 | 62 | “oracle 资产树 62 条”（两后端） |
+| TestEditorImGuiShell：summary | 共 30 条 | 共 62 条 | “summary=共 62 条” |
+| TestCefWebPanel：cef_tree_files / 计数 | 30 / 共 30 条 | 62 / 共 62 条 | 见第一节 |
+| TestCodeSourceDisplay：条目 | 7 | 14（7 基线 + 7 模块） | “[代码源显示 测试 ①] 14 条” |
+| TestCodeSourceDisplay 基线构成 | 3/1/2/1 | 3/1/2/1 不变 + 7 shader-module | 同一行 |
+
+TestCodeSourceDisplay 的 fixture **含 shLib**（Vulkan 3 条 + D3D12 4 条源路径），所以按实更新为 14；
+7 条基线 path/kind 仍逐条写死断言（不变量）。核对结论如此，未做「不含 shLib 则不动」分支。
+
+三、三门控红态逐一判红（TestCefWebPanel d3d12，各起独立进程）
+1) $env:CASCADED_CEF_ASSET_GATE='off-selection'; ... → 退出码 1
+   [TestCefWebPanel 失败] E_CEFWEBPANEL_SELECT: 单击后选中行不是 Game/GameEntry.cs（cef_tree_selected=-；
+   门控 off-selection 下这里必须判红）        ⇒ 选中/详情断言在门控下变红
+2) $env:CASCADED_CEF_ASSET_GATE='off-filter'; ... → 退出码 1
+   [TestCefWebPanel 失败] E_CEFWEBPANEL_FILTER: 过滤 'slang' 后可见行/计数不是独立计算值 52
+   （可见=30、计数=共 62 条、输入=slang；门控 off-filter 下这里必须判红）   ⇒ 过滤收窄断言变红
+3) $env:CASCADED_CEF_ASSET_GATE='off-modules'; ... → 退出码 1
+   [TestCefWebPanel 失败] E_CEFWEBPANEL_MODULE_ROWS: 库目录子行数 0/0 ≠ 读数 16/16
+   （cef_tree_module_counts=VulkanShaderLibrary.shLib=0|D3D12ShaderLibrary.shLib=0；
+   门控 off-modules 下这里必须判红）          ⇒ 模块子行数断言变红
+原始日志：tmp/gate-off-selection-test.log、tmp/gate-off-filter-test.log、tmp/gate-off-modules-test.log
+
+四、其它两条新断言的「能失败」构造
+- asset-details 非法路径：直接断言 ok=false 且 code 必须等于 E_ASSET_DETAILS（任何其它错误码都红；见 evidence/1.1 第四节）。
+- 过期丢弃：单次 Runtime.evaluate 同步点两条目 + MutationObserver 记录文本序列；序列长度必须为 1、
+  只含 B 且不含 A。未按 requestId/path 对账的实现会留下 [A,B] 两条 ⇒ 判红（构造里先选第三行，
+  保证 A/B 都是新选中、两笔请求都真的发出）。

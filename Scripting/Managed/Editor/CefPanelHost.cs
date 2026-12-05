@@ -137,6 +137,19 @@ namespace Scripting.Managed.Editor
         private static string s_treeRefreshRect = "-";
         private static string s_treeRect = "-";
         private static string s_connectionStatus = "-";
+        // ---- asset-browser-v2 追加段（11-16）：选中 / 详情 / 每库模块子行数 / 过滤串 / 首个可见文件行 ----
+        private static string s_treeSelected = "-";
+        private static string s_treeDetailsPath = "-";
+        private static string s_treeDetailsText = "-";
+        private static string s_treeModuleCounts = "-";
+        private static string s_treeFilter = "-";
+        private static string s_treeFirstFile = "-";
+        // ---- 测试用脚本求值通道（asset-browser-v2 3.1：过滤输入 / 过期丢弃的双击构造都要页面里执行 JS）----
+        internal const string EvaluationVariable = "CASCADED_CEF_PANEL_EVAL";
+        private static string s_evalScript = string.Empty;
+        private static string s_evalLastScript = string.Empty;
+        private static int s_evalSeq;
+        private static string s_evalResult = "-";
 
         // ---- 输入 ----
         private static bool s_previousButtonDown;
@@ -329,6 +342,7 @@ namespace Scripting.Managed.Editor
                 }
                 s_panel.Pump();
                 PumpInput();
+                PumpEvaluation();
                 bool oracleDue = (s_tick % OraclePollInterval) == 0 || s_waitingForReflect;
                 if (oracleDue)
                 {
@@ -614,7 +628,7 @@ namespace Scripting.Managed.Editor
                    Math.Abs(s_viewWidth - rectWidth) <= 1 && Math.Abs(s_viewHeight - rectHeight) <= 1;
         }
 
-        /// <summary>oracle 解析（与 AssetBrowserProbe.ApplyHandshake 同段义；10/11 段都收）。</summary>
+        /// <summary>oracle 解析（与 AssetBrowserProbe.ApplyHandshake 同段义；10/11/17 段都收）。</summary>
         private static bool ApplyOracle(string text)
         {
             if (text == "none" || text == "null")
@@ -629,10 +643,16 @@ namespace Scripting.Managed.Editor
                 s_treeRefreshRect = "-";
                 s_treeRect = "-";
                 s_connectionStatus = "-";
+                s_treeSelected = "-";
+                s_treeDetailsPath = "-";
+                s_treeDetailsText = "-";
+                s_treeModuleCounts = "-";
+                s_treeFilter = "-";
+                s_treeFirstFile = "-";
                 return true;
             }
             string[] parts = text.Split(';');
-            if (parts.Length != 10 && parts.Length != 11)
+            if (parts.Length != 10 && parts.Length != 11 && parts.Length != 17)
             {
                 return false;
             }
@@ -646,6 +666,12 @@ namespace Scripting.Managed.Editor
             s_treeRefreshRect = parts[7];
             s_connectionStatus = parts[8].Length == 0 ? "-" : parts[8];
             s_treeRect = parts.Length >= 11 && parts[10].Length != 0 ? parts[10] : "-";
+            s_treeSelected = parts.Length >= 17 && parts[11].Length != 0 ? parts[11] : "-";
+            s_treeDetailsPath = parts.Length >= 17 && parts[12].Length != 0 ? parts[12] : "-";
+            s_treeDetailsText = parts.Length >= 17 && parts[13].Length != 0 ? parts[13] : "-";
+            s_treeModuleCounts = parts.Length >= 17 && parts[14].Length != 0 ? parts[14] : "-";
+            s_treeFilter = parts.Length >= 17 ? parts[15] : "-";
+            s_treeFirstFile = parts.Length >= 17 && parts[16].Length != 0 ? parts[16] : "-";
             return true;
         }
 
@@ -748,8 +774,52 @@ namespace Scripting.Managed.Editor
             s_previousButtonDown = down;
         }
 
-        private static bool TryReadMouse(out float x, out float y)
+        /// <summary>
+        /// 测试用脚本求值通道（asset-browser-v2 3.1，仅测试）：环境变量 `CASCADED_CEF_PANEL_EVAL` 的取值
+        /// 变化时，在当前页面执行一次 JS（经 CDP `Runtime.evaluate`），结果写 `cef_eval_result`、序号写
+        /// `cef_eval_seq`（测试等待序号增长后读结果）。生产不设该变量时零行为；页面与引擎行为不变。
+        /// 用途：过滤输入（设置 `#asset-filter` 并派发 input 事件）、过期丢弃构造（一次求值里同步点两条目
+        /// + 安装 MutationObserver）。
+        /// </summary>
+        private static void PumpEvaluation()
         {
+            string script = Environment.GetEnvironmentVariable(EvaluationVariable) ?? string.Empty;
+            if (script.Length == 0)
+            {
+                // 清空 = 复位（下一次同样的脚本也要能再执行一次；测试的重复注入依赖这一点）。
+                s_evalLastScript = string.Empty;
+                return;
+            }
+            if (string.Equals(script, s_evalLastScript, StringComparison.Ordinal))
+            {
+                return;
+            }
+            if (!EnsureCdp())
+            {
+                s_evalResult = "E_CEF_EVAL_CDP：" + s_cdpError;
+                s_evalLastScript = script;
+                ++s_evalSeq;
+                return;
+            }
+            string result = s_cdp.Evaluate(script, 5000);
+            if (string.IsNullOrEmpty(result) && s_cdp.LastError.Length != 0)
+            {
+                s_evalResult = "E_CEF_EVAL：" + s_cdp.LastError;
+            }
+            else if (string.IsNullOrEmpty(result))
+            {
+                s_evalResult = "(空)";
+            }
+            else
+            {
+                // 读数行按行读：结果里的换行压成空格（保留 JSON 可解析性，不改其它字符）。
+                s_evalResult = result.Replace('\r', ' ').Replace('\n', ' ');
+            }
+            s_evalLastScript = script;
+            ++s_evalSeq;
+        }
+
+        private static bool TryReadMouse(out float x, out float y)        {
             x = 0.0f;
             y = 0.0f;
             string injected = Environment.GetEnvironmentVariable(MouseVariable);
@@ -1014,6 +1084,15 @@ namespace Scripting.Managed.Editor
             Append(block, "cef_tree_dir_rects", s_treeDirRects);
             Append(block, "cef_tree_refresh_rect", s_treeRefreshRect);
             Append(block, "cef_tree_rect", s_treeRect);
+            // asset-browser-v2（1.1/2.1/2.2）：选中 / 详情 / 每库模块子行数 / 过滤串 / 首个可见文件行。
+            Append(block, "cef_tree_selected", s_treeSelected);
+            Append(block, "cef_tree_details_path", s_treeDetailsPath);
+            Append(block, "cef_tree_details_text", s_treeDetailsText);
+            Append(block, "cef_tree_module_counts", s_treeModuleCounts);
+            Append(block, "cef_tree_filter", s_treeFilter);
+            Append(block, "cef_tree_first_file", s_treeFirstFile);
+            Append(block, "cef_eval_seq", s_evalSeq);
+            Append(block, "cef_eval_result", s_evalResult.Length == 0 ? "-" : Sanitize(s_evalResult));
             Append(block, "cef_connection", s_connectionStatus);
             Append(block, "cef_forward_inject", s_forwardInject);
             Append(block, "cef_forward_skip", s_forwardSkip);

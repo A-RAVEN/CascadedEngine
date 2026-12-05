@@ -73,6 +73,9 @@ namespace Scripting.Managed.Editor
         internal string Title = string.Empty;
         internal int Width;
         internal int Height;
+        /// <summary>`asset-details` 请求的条目路径与种类（PROTOCOL.md 2.7）。</summary>
+        internal string DetailPath = string.Empty;
+        internal string DetailKind = string.Empty;
     }
 
     /// <summary>入队项：hello 或 command。客户端引用只用来把结果写回该客户端的发送队列。</summary>
@@ -119,6 +122,8 @@ namespace Scripting.Managed.Editor
         // editor-asset-browser 1.3：资产根不可用（门面未绑 / 根空串 / 目录不存在 / 枚举 IO 错误 /
         // 门面底层抛错）。不用 E_INVALID_ARG 兜底：那个码的触发定义是 set-* 的参数非法（PROTOCOL.md 第 3 节）。
         internal const string ErrorAssetRoot = "E_ASSET_ROOT";
+        // asset-browser-v2 1.1：详情请求无法回答（路径非法/不存在/内容根不可用/没有提供者能回答）。
+        internal const string ErrorAssetDetails = "E_ASSET_DETAILS";
 
         // ---- 资产条目种类（editor-code-source-display 5.1；PROTOCOL.md 2.6 与 protocol.ts 三处镜像）----
         // 条目只有 path + kind 两个字段（2026-11-25 用户裁定）：种类由扩展名映射（AssetDisplayProviders.KindOf），
@@ -128,10 +133,20 @@ namespace Scripting.Managed.Editor
         internal const string AssetKindCSharpSource = "csharp-source";
         internal const string AssetKindShaderSourceMissing = "shader-source-missing";
         internal const string AssetKindSourceOmitted = "source-omitted";
+        // asset-browser-v2 1.1：shLib 编译模块的虚拟条目种类（path = 库文件名 + "/" + 相对内容根源路径，
+        // 仅树分组与 asset-details 查询键，不对应磁盘文件）。
+        internal const string AssetKindShaderModule = "shader-module";
+
+        // asset-browser-v2 1.1：握手测试门控字段与取值（PROTOCOL.md §5，仅测试用，生产前端忽略）。
+        // 前端从资产页 URL 查询参数读；后端只镜像字段名/取值，不参与路由（详情按 kind 找提供者）。
+        internal const string AssetV2HandshakeField = "assetV2";
+        internal const string AssetV2OffSelection = "off-selection";
+        internal const string AssetV2OffFilter = "off-filter";
+        internal const string AssetV2OffModules = "off-modules";
 
         private static readonly HashSet<string> s_knownCommands = new HashSet<string>
         {
-            "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets",
+            "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details",
         };
 
         /// <summary>
@@ -557,8 +572,23 @@ namespace Scripting.Managed.Editor
                         return false;
                     }
                 }
+                else if (command == "asset-details")
+                {
+                    // 形状错误 = E_BAD_MESSAGE（args 缺 path/kind 或不是非空字符串，PROTOCOL.md 2.3 / 3）。
+                    if (!argsElement.TryGetProperty("path", out JsonElement pathElement) ||
+                        pathElement.ValueKind != JsonValueKind.String ||
+                        (parsed.DetailPath = pathElement.GetString() ?? string.Empty).Length == 0 ||
+                        !argsElement.TryGetProperty("kind", out JsonElement kindElement) ||
+                        kindElement.ValueKind != JsonValueKind.String ||
+                        (parsed.DetailKind = kindElement.GetString() ?? string.Empty).Length == 0)
+                    {
+                        errorCode = ErrorBadMessage;
+                        errorMessage = "asset-details 的 args.path / args.kind 必须是非空字符串";
+                        return false;
+                    }
+                }
             }
-            else if (command == "set-title" || command == "set-size")
+            else if (command == "set-title" || command == "set-size" || command == "asset-details")
             {
                 errorCode = ErrorBadMessage;
                 errorMessage = "命令 " + command + " 缺少 args 对象";
@@ -645,6 +675,21 @@ namespace Scripting.Managed.Editor
                 ["requestId"] = requestId,
                 ["ok"] = true,
                 ["value"] = new Dictionary<string, object> { ["assets"] = list },
+            });
+        }
+
+        /// <summary>
+        /// `asset-details` 的成功结果：`value` 是详情对象（字段见 PROTOCOL.md 2.7）。详情由显示提供者回答，
+        /// 协议层只负责外壳形状。
+        /// </summary>
+        internal static string BuildAssetDetailsResult(int requestId, AssetDetails details)
+        {
+            return JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["type"] = "result",
+                ["requestId"] = requestId,
+                ["ok"] = true,
+                ["value"] = details.ToJson(),
             });
         }
 

@@ -62,5 +62,18 @@ namespace Scripting.Managed.Editor
             }
             return entries;
         }
+
+        /// <summary>
+        /// 详情（PROTOCOL.md 2.7）：`csharp-source` 是真实文件 → 交给默认提供者答 stat；
+        /// `source-omitted` 是取回目录标记（不是文件）→ 本提供者不回答（后端转 `E_ASSET_DETAILS`）。
+        /// </summary>
+        public AssetDetails DescribeDetails(AssetDetailsContext context)
+        {
+            if (context == null || context.Kind != EditorProtocol.AssetKindCSharpSource)
+            {
+                return null;
+            }
+            return DefaultFileDisplayProvider.Shared.DescribeDetails(context);
+        }
     }
 }

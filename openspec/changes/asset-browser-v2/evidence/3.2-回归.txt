@@ -1,0 +1,29 @@
+asset-browser-v2 3.2 证据：回归（2026-12-05，最终构建后复跑）
+
+一、两后端全量（22 条顺序跑）
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\final-full-vulkan.json
+  out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --headless 10 --report tmp\final-full-d3d12.json
+读数：
+  tmp/final-full-vulkan.json → total 22, {"pass": 22}, 失败 0（进程退出码 0）
+  tmp/final-full-d3d12.json  → total 22, {"pass": 22}, 失败 0（进程退出码 0）
+与基线逐条一致：22 条状态全部 pass（含本 change 改动的 TestImGuiAssetBrowser 之外的 21 条）；改动带来的
+计数基线变化只发生在 3.1 点名的站点（见 evidence/3.1 第二节），全量表里没有其它条目变红。
+
+二、四个独立用例单列跑（不进全量；最终构建后各跑一次，日志在 tmp/final-*-test.log）
+1) TestImGuiAssetBrowser（vulkan，--headless 8）→ 退出码 0
+   “真实资产树通过：62 条 … summary=共 62 条、可见 30 行”＋“折叠通过：open 1→0、可见行 30→6”
+2) TestCodeSourceDisplay（vulkan，--headless 10）→ 退出码 0
+   “[代码源显示 测试 ①] 14 条：3 shader-source + 1 shader-source-missing + 2 csharp-source + 1 source-omitted
+    + 7 shader-module”
+3) TestEditorImGuiShell（d3d12 与 vulkan 各一次，--headless 10）→ 两次退出码 0
+   “oracle 资产树 62 条 … summary=共 62 条”＋“点 Shaders 折叠通过（open 1→0）；输入帧差 ≤2”
+4) TestCefWebPanel（d3d12 与 vulkan 各一次，--headless 10）→ 两次退出码 0
+   “3.1 模块/选中+详情/过滤/过期丢弃”四行读数齐全（见 evidence/3.1 第一节）＋“TestCefWebPanel 通过”
+
+三、CoreTests
+命令：out\build\x64-debug\bin\CoreTests.exe
+读数：退出码 0；日志 tmp/final-coretests.log 末段逐字：
+  [FileLoader] 判据成立：正常写入后读回的字节一致（成功路径不受影响）
+  FileLoader error channel test PASSED
+  Bindings reverse projection test PASSED

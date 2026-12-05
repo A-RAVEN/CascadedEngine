@@ -17,6 +17,8 @@
 //（本文件只在 Scripting/Managed/Editor/ 下）。
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 
 namespace Scripting.Managed.Editor
 {
@@ -71,15 +73,83 @@ namespace Scripting.Managed.Editor
     }
 
     /// <summary>
-    /// 显示提供者：把一个资产投影成显示条目列表。默认实现只产一条；程序集展开 / 衍生物归组在这里产出
-    /// 多个条目（`path` 保持稳定标识）。
+    /// 一个资产的详情请求上下文（PROTOCOL.md 2.7，asset-browser-v2 1.1）：条目 `path` + `kind` + **内容根**。
+    /// 列表投影（<see cref="IDisplayProvider.Describe"/>）仍不碰文件系统；详情查询允许提供者按自己的
+    /// 语义回答（文件类 stat、shader 类库内查询）—— 内容根由主线程解析好交进来，提供者不调门面。
+    /// </summary>
+    internal sealed class AssetDetailsContext
+    {
+        internal string Path = string.Empty;
+        internal string Kind = string.Empty;
+        /// <summary>内容根 `CAResources` 的绝对路径（主线程解析；提供者只读它做查询）。</summary>
+        internal string ContentRoot = string.Empty;
+    }
+
+    /// <summary>
+    /// 一条资产详情（PROTOCOL.md 2.7）：通用字段 `path` / `kind` / `exists`，文件类附 `sizeBytes` /
+    /// `modifiedUtc`，虚拟模块附 `library` / `sourcePath` / `sourceExists`。JSON 形状由这里的
+    /// <see cref="ToJson"/> 决定，三侧镜像按字段名逐字对齐。
+    /// </summary>
+    internal sealed class AssetDetails
+    {
+        internal string Path = string.Empty;
+        internal string Kind = string.Empty;
+        internal bool Exists;
+        internal long? SizeBytes;
+        internal DateTime? ModifiedUtc;
+        internal string Library;
+        internal string SourcePath;
+        internal bool? SourceExists;
+
+        internal Dictionary<string, object> ToJson()
+        {
+            var json = new Dictionary<string, object>
+            {
+                ["path"] = Path,
+                ["kind"] = Kind,
+                ["exists"] = Exists,
+            };
+            if (SizeBytes.HasValue)
+            {
+                json["sizeBytes"] = SizeBytes.Value;
+            }
+            if (ModifiedUtc.HasValue)
+            {
+                // ISO 8601 UTC（"O" 往返格式）：与 PROTOCOL.md 2.7 的 modifiedUtc 约定一致。
+                json["modifiedUtc"] = ModifiedUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+            }
+            if (!string.IsNullOrEmpty(Library))
+            {
+                json["library"] = Library;
+            }
+            if (!string.IsNullOrEmpty(SourcePath))
+            {
+                json["sourcePath"] = SourcePath;
+            }
+            if (SourceExists.HasValue)
+            {
+                json["sourceExists"] = SourceExists.Value;
+            }
+            return json;
+        }
+    }
+
+    /// <summary>
+    /// 显示提供者：把一个资产投影成显示条目列表，并按自己的语义回答**详情**。默认实现只产一条且答 stat；
+    /// 程序集展开 / 衍生物归组在这里产出多个条目（`path` 保持稳定标识），详情也由同一提供者回答 ——
+    /// 后端只按 kind 找提供者转发，**不出现按 kind 分派字段的开关**。
     /// </summary>
     internal interface IDisplayProvider
     {
         IReadOnlyList<AssetEntry> Describe(AssetContext context);
+
+        /// <summary>
+        /// 回答一条详情请求；返回 null = 该提供者无法回答（后端转 `E_ASSET_DETAILS`，不静默造字段）。
+        /// </summary>
+        AssetDetails DescribeDetails(AssetDetailsContext context);
     }
 
-    /// <summary>默认提供者：一文件一条目（`path` = 相对资源根路径、`kind` = 种类映射读数）。</summary>
+    /// <summary>默认提供者：一文件一条目（`path` = 相对内容根路径、`kind` = 种类映射读数），详情答 stat。</summary>
     internal sealed class DefaultFileDisplayProvider : IDisplayProvider
     {
         internal static readonly DefaultFileDisplayProvider Shared = new DefaultFileDisplayProvider();
@@ -96,6 +166,31 @@ namespace Scripting.Managed.Editor
                 Kind = context.Kind,
             };
             return new[] { entry };
+        }
+
+        public AssetDetails DescribeDetails(AssetDetailsContext context)
+        {
+            if (context == null || !AssetDisplayProviders.IsSafeRelativePath(context.Path) ||
+                string.IsNullOrEmpty(context.ContentRoot))
+            {
+                return null;
+            }
+            string fullPath = Path.Combine(context.ContentRoot,
+                context.Path.Replace('/', Path.DirectorySeparatorChar));
+            var info = new FileInfo(fullPath);
+            if (!info.Exists)
+            {
+                // 真实文件不存在 = 非法/不存在的详情请求（PROTOCOL.md 2.7：不得用 exists:false 冒充）。
+                return null;
+            }
+            return new AssetDetails
+            {
+                Path = context.Path,
+                Kind = string.IsNullOrEmpty(context.Kind) ? AssetDisplayProviders.FileKind : context.Kind,
+                Exists = true,
+                SizeBytes = info.Length,
+                ModifiedUtc = info.LastWriteTimeUtc,
+            };
         }
     }
 
@@ -114,6 +209,8 @@ namespace Scripting.Managed.Editor
         internal const string FileKind = "file";
         internal const string ShaderLibraryKind = "shader-library";
         internal const string CSharpScriptKind = "csharp-script";
+        /// <summary>shLib 编译模块的虚拟子条目种类（asset-browser-v2 D3；path = 库文件名/源路径）。</summary>
+        internal const string ShaderModuleKind = EditorProtocol.AssetKindShaderModule;
         /// <summary>脚本产物（`GameScripts.dll`）的种类：与 shLib 同级 —— 产物、不进树。</summary>
         internal const string ScriptKind = "script";
         internal const string TextureKind = "texture";
@@ -269,6 +366,35 @@ namespace Scripting.Managed.Editor
             }
             return normalized.Trim('/');
         }
+
+        /// <summary>
+        /// 详情请求的路径安全判据（PROTOCOL.md 2.7「路径非法」）：必须是相对路径 —— 非空、不是绝对路径、
+        /// 无盘符冒号 / 反斜杠、无 `.`/`..` 空段。提供者据此拒绝越界路径，不把文件系统查询打到内容根之外。
+        /// </summary>
+        internal static bool IsSafeRelativePath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path[0] == '/' || path.IndexOf(':') >= 0 ||
+                path.IndexOf('\\') >= 0)
+            {
+                return false;
+            }
+            foreach (char ch in path)
+            {
+                if (ch < 0x20 || ch > 0x7E)
+                {
+                    return false;
+                }
+            }
+            string[] segments = path.Split('/');
+            foreach (string segment in segments)
+            {
+                if (segment.Length == 0 || segment == "." || segment == "..")
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     /// <summary>
@@ -323,6 +449,9 @@ namespace Scripting.Managed.Editor
                 D3D12ShaderLibraryPath, ShaderSourceDisplayProvider.Shared);
             AssetDisplayProviders.RegisterDisplayResource(AssetDisplayProviders.CSharpScriptKind, CSharpAssemblyPath,
                 CSharpSourceDisplayProvider.Shared);
+            // asset-browser-v2 1.1：模块条目的详情也归 shader 提供者回答。按 kind 注册（path 空）后，
+            // `asset-details` 的「按 kind 找提供者」路由就能找到它 —— 后端不需要认识 shader-module。
+            AssetDisplayProviders.Register(EditorProtocol.AssetKindShaderModule, ShaderSourceDisplayProvider.Shared);
             return true;
         }
     }

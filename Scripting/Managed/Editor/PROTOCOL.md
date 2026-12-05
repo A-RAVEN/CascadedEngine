@@ -43,13 +43,15 @@
 
 - `requestId`：整数，由客户端分配，连接内不要求唯一，但客户端应保证在收到对应结果前不重复，否则
   结果无法区分。服务端原样回填。
-- `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets`。
+- `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets` / `asset-details`。
 - `objectId`：对象编号。对象作用域命令（`get-object` / `set-title` / `set-size` / `undo`）必填；
-  **非对象作用域命令**（`list-objects` / `list-assets`）不使用该字段（缺省即可，给了也被忽略）。
+  **非对象作用域命令**（`list-objects` / `list-assets` / `asset-details`）不使用该字段（缺省即可，给了也被忽略）。
 - `args`：
   - `get-object`：无（可省略）。
   - `list-objects`：无（可省略）。
   - `list-assets`：无（可省略）—— 资产枚举不接受参数：根路径来自资源注册表门面，没有分页/过滤参数。
+  - `asset-details`：`{ "path": <string>, "kind": <string> }`，两者都必须是非空字符串。`kind` 必须是该条目在
+    `list-assets` 结果里的种类（**必带**：`shader-module` 的虚拟路径与真实文件无法靠路径形态可靠区分）。
   - `set-title`：`{ "title": <string> }`。
   - `set-size`：`{ "width": <int>, "height": <int> }`，两者都必须 **> 0**；宽度还必须是
     **视口宽**（即 `宽度 > 面板宽`，面板宽默认 320、`CASCADED_EDITOR_PANEL_WIDTH` 可配），高度必须
@@ -82,6 +84,7 @@
 | `set-size` | `{ "object": { id, title, width, height } }`（执行后的状态） |
 | `undo` | `{ "object": { id, title, width, height } }`（撤销后的状态） |
 | `list-assets` | `{ "assets": [ AssetEntry, ... ] }`（条目形状见 2.6；目录存在但无文件时为空数组。条目既含资产根的文件条目（数据型），也含显示提供者产出的源条目与略去标记条目） |
+| `asset-details` | `{ "path": <string>, "kind": <string>, "exists": <bool>, ... }`（按需详情，形状见 2.7；不存在/非法路径回错误 `E_ASSET_DETAILS`） |
 
 对象快照 `object` 的字段类型：`id`、`width`、`height` 为整数，`title` 为字符串。
 资产条目 `AssetEntry` 的字段与取值范围见 2.6。
@@ -119,16 +122,19 @@
 
 | 字段 | 类型 | 取值 |
 |---|---|---|
-| `path` | string | 资源路径（正斜杠）。**一律相对内容根 `CAResources`**（unified-content-resource-model D6：删「数据型相对资源根 / 源型相对工程根」双基准），例：`Shaders/FinalBlit.slang`、`Game/GameEntry.cs`、`Docs/Notes.txt`；`source-omitted` 例外：它是**取回目录**（相对工程根，如 `out/build/x64-debug/codegen/bindings`），调用方按它取回完整内容。`path` 同时是条目的稳定标识（同一次 `list-assets` 结果里不重复） |
-| `kind` | string | 资源类型。由扩展名映射（大小写不敏感）：`.shlib`→`shader-library`、`.dll`→`script`、`.tex`→`texture`、`.mesh`→`mesh`、`.res`→`resource`、`.cs`→`csharp-source`、`.slang`→`shader-source`、其它→`file`。**标记类型由显示提供者产出**：`shader-source-missing`（shLib 里历史上编译进库、现在找不到源文件的路径 —— 仍产条目，不静默跳过）、`source-omitted`（明示略去的生成绑定源目录，顶层条目） |
+| `path` | string | 资源路径（正斜杠）。**一律相对内容根 `CAResources`**（unified-content-resource-model D6：删「数据型相对资源根 / 源型相对工程根」双基准），例：`Shaders/FinalBlit.slang`、`Game/GameEntry.cs`、`Docs/Notes.txt`；`source-omitted` 例外：它是**取回目录**（相对工程根，如 `out/build/x64-debug/codegen/bindings`），调用方按它取回完整内容。**`shader-module` 例外（asset-browser-v2）**：虚拟路径 = 库文件名（资源根下的文件名，无目录）+ `/` + 相对内容根的源路径，例：`VulkanShaderLibrary.shLib/Shaders/FinalBlit.slang`；它**不对应磁盘文件**，仅作树分组与 `asset-details` 查询键。`path` 同时是条目的稳定标识（同一次 `list-assets` 结果里不重复） |
+| `kind` | string | 资源类型。由扩展名映射（大小写不敏感）：`.shlib`→`shader-library`、`.dll`→`script`、`.tex`→`texture`、`.mesh`→`mesh`、`.res`→`resource`、`.cs`→`csharp-source`、`.slang`→`shader-source`、其它→`file`。**标记类型由显示提供者产出**：`shader-source-missing`（shLib 里历史上编译进库、现在找不到源文件的路径 —— 仍产条目，不静默跳过）、`source-omitted`（明示略去的生成绑定源目录，顶层条目）、`shader-module`（shLib 的每个编译模块一条虚拟子条目，path 见上一行；平铺的 `shader-source` 条目与它并存，重复是语义不是冗余） |
 
 约定：
 
 - **单一路径基准**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；
-  `source-omitted` 的 `path` 是取回目录（相对工程根）。前端不再按 `kind` 区分两套基准。
+  `source-omitted` 的 `path` 是取回目录（相对工程根）；`shader-module` 的 `path` 是虚拟路径（见上）。
+  前端不再按 `kind` 区分两套基准。
 - **产物按 `kind` 隐藏**（unified-content-resource-model D5）：`shader-library` / `script` / `texture` /
-  `mesh` 四种产物不进树；隐藏依据是**种类**，不是扩展名白名单 —— 未知扩展名（`.hdr` / `.fbx` / `.txt` …）
-  落 `file` 保留显示，不得静默丢。
+  `mesh` 四种产物**条目本身**不进树；隐藏依据是**种类**，不是扩展名白名单 —— 未知扩展名（`.hdr` / `.fbx` /
+  `.txt` …）落 `file` 保留显示，不得静默丢。asset-browser-v2 的 `shader-module` 条目**不是**产物条目：
+  它显示在按 path 前缀派生的库目录（`VulkanShaderLibrary.shLib` / `D3D12ShaderLibrary.shLib`）下，
+  库目录默认折叠、由用户展开（纯前端行为，服务端只产条目）。
 - 资产枚举只做**只读**：不导入、不改文件、不注册/释放资源条目。
 - 目录存在但无文件 = 合法空态：`ok=true` 且 `assets` 为空数组；门面未绑、资源根为空串、资源根目录不存在、
   内容根不存在、枚举 IO 错误 = `ok=false` 且错误码 `E_ASSET_ROOT`（**不得**用空数组冒充成功）。
@@ -136,6 +142,43 @@
   不得丢弃；生成绑定源（`out/build/<preset>/codegen/bindings`）不在内容根里、不显示，但**只要有用户 .cs 源**
   就必须有 `source-omitted` 标记条目给出取回目录；内容根不存在 / 不可读时 `list-assets` 回 `E_ASSET_ROOT`
   并点名原因，**不得**用空数组冒充成功。
+
+### 2.7 资产详情 `asset-details`
+
+按需拉取单个条目的详情（列表载荷**不**带详情：`AssetEntry` 维持 path+kind 两字段）。请求：
+
+```json
+{ "type": "command", "requestId": 12, "command": "asset-details",
+  "args": { "path": "Shaders/FinalBlit.slang", "kind": "shader-source" } }
+```
+
+成功结果的 `value` 是详情对象（字段名区分大小写）：
+
+```json
+{ "path": "Shaders/FinalBlit.slang", "kind": "shader-source", "exists": true,
+  "sizeBytes": 2345, "modifiedUtc": "2026-12-04T12:34:56.7890000Z" }
+```
+
+| 字段 | 类型 | 必填 | 含义 |
+|---|---|---|---|
+| `path` | string | 是 | 回填请求的 `path` |
+| `kind` | string | 是 | 回填请求的 `kind` |
+| `exists` | bool | 是 | 该条目对应的底层文件是否存在；`shader-module` 的虚拟路径没有磁盘文件，此字段 = 其源文件是否存在 |
+| `sizeBytes` | int | 否 | 文件类：文件字节数（`shader-module` 不出现：虚拟路径不对应文件） |
+| `modifiedUtc` | string | 否 | 文件类：最后写入时间（ISO 8601 UTC，`"O"` 往返格式）；`shader-module` 不出现 |
+| `library` | string | 否 | `shader-module`：所属库文件名（如 `VulkanShaderLibrary.shLib`） |
+| `sourcePath` | string | 否 | `shader-module`：相对内容根的源路径（如 `Shaders/FinalBlit.slang`） |
+| `sourceExists` | bool | 否 | `shader-module`：源文件当前是否存在 |
+
+路由与失败语义：
+
+- **按 `kind` 找注册的显示提供者转发，由提供者回答详情**（每个资产类型的提供者决定自己怎么展示：
+  文件类答 stat、shader 类答库内查询）。后端 MUST NOT 出现按 `kind` 分派细节字段的开关 ——
+  新增资产类型只需新写提供者并注册，前端与后端路由零改动。
+- `path`/`kind` 缺失、不是字符串、路径非法（绝对路径 / 含 `..` 段）、路径不存在、内容根不可用、
+  提供者拒绝回答 → `E_ASSET_DETAILS`（`message` 点名原因），**不得**用 `exists:false` 冒充
+  「路径不存在」；`exists:false` 只用于条目合法但底层源文件确实缺失的情况（`shader-module` 的缺源模块）。
+- 详情是**按需**的：`list-assets` 不返回这些字段；前端选中条目后才发本命令。
 
 ## 3. 错误码
 
@@ -148,6 +191,7 @@
 | `E_UNDO_EMPTY` | `undo` 时该对象撤销槽为空 | 否（零原生调用） |
 | `E_BAD_MESSAGE` | 形状错误：不是 JSON 对象、缺 `type`、未知 `type`、缺 `requestId`、未知 `command`、缺必需 `objectId`、`args` 形状不符 | 否（零原生调用） |
 | `E_ASSET_ROOT` | 资产根 / 内容根不可用：资源注册表门面未绑定、资源根路径为空串、资源根目录不存在、工程根不可用、**内容根 `CAResources` 不存在**、枚举 IO 错误、门面底层抛错（错误码 1014）；或 shLib 源映射失败（字节提取条数与声明不符）。`message` 必须点名是哪一种原因 | 是（`list-assets` 的枚举在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
+| `E_ASSET_DETAILS` | `asset-details` 无法回答：`args` 里的 `path` / `kind` 缺失或不是非空字符串、路径非法（绝对路径 / 含 `..` 段）、路径不存在、内容根不可用、没有提供者能回答该条目。`message` 必须点名是哪一种原因 | 是（详情查询在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
 
 约定：
 
@@ -184,12 +228,34 @@
 （`assets` 为空数组）→ dock 显示空态文案，不是报错；`E_ASSET_ROOT` → dock 显示错误码与该消息并保留
 树外的错误提示（不得显示成空列表）。dock 高由 `CASCADED_EDITOR_DOCK_HEIGHT` 配置（默认 240，运行期固定）。
 
+**选中与详情（asset-browser-v2）**：单击树条目选中（该行 `data-selected="1"`，再点其它行切换）；选中后
+详情区按需发 `asset-details`（请求带条目的 `path` + `kind`），显示文件类的大小/修改时间/存在性，或
+`shader-module` 的所属库/源路径/源存在性。异步失败（WS 断开 / 发送失败 / 错误响应）必须在详情区显示
+显式错误文案（「连接已断开」/「获取详情失败：<错误码>」），**不得**永停「加载中」；过期响应按 `path`
+对账丢弃（以当前选中条目为准）。刷新后选中路径仍在则保留、不在则清空详情区。
+
+**过滤（asset-browser-v2，纯前端）**：页头过滤输入框按 `path` 子串过滤（大小写不敏感）；命中叶子与其
+祖先目录保留，未命中子树隐藏；过滤激活时命中叶子的祖先目录**视觉强制展开**（不改折叠记忆，清空后
+还原）；计数文本为「命中 X / 共 N 条」，无过滤时为「共 N 条」，命中 0 时显示专用文案「无命中」；过滤中
+收到 `assets-changed` 或点刷新后重渲染，**重放当前过滤串**并重算计数。
+
+**DOM 契约（测试 oracle 依赖，前端 MUST 保持）**：选中行 `.tree-file[data-selected="1"]`；每个树条目行
+`.tree-file` 带 `data-path`（= 条目的完整 path）；详情区 `#asset-details`（`data-path` 属性 = 当前选中
+条目的 path，文本内容为详情或错误文案）；计数 `#asset-count`；过滤输入 `#asset-filter`。库目录节点由
+路径前缀派生（`li.tree-dir > details > summary`），**`<库名>.shLib` 目录默认折叠**（展开后见
+`shader-module` 子行；默认折叠是前端行为，服务端不产库文件条目）。
+
+**握手测试门控 `assetV2`（仅测试用，生产前端忽略）**：资产页 URL 查询参数 `?assetV2=off-selection` /
+`off-filter` / `off-modules` 逐特性禁用对应前端行为（选中 / 过滤 / 模块条目渲染），用于构造红态；
+不设或其它值 = 全部启用。它不进 WebSocket 消息、不影响服务端；生产前端不读该参数时行为不变。
+
 **前端按 `kind` 显示中文种类名**（editor-code-source-display）：源种类 `shader-source`→「着色器源文件」、
 `csharp-source`→「C# 源文件」；`shader-source-missing` 显示「着色器源文件（源文件缺失）」；`source-omitted`
-条目显示「生成绑定源（已略去）」并给出取回目录；其它种类原样显示。**路径基准只有一套**（相对内容根，
-见 2.6），前端不再按 `kind` 区分基准。工程根由 `CASCADED_EDITOR_PROJECT_ROOT` 覆盖（默认资源根的上级），
+条目显示「生成绑定源（已略去）」并给出取回目录；`shader-module` 显示「着色器模块」；其它种类原样显示。
+**路径基准只有一套**（相对内容根，见 2.6；`shader-module` 的虚拟路径只作分组/查询键），前端不再按
+`kind` 区分基准。工程根由 `CASCADED_EDITOR_PROJECT_ROOT` 覆盖（默认资源根的上级），
 内容根 = 工程根下的 `CAResources`；源显示开关 `CASCADED_EDITOR_SOURCE_DISPLAY`（默认 on，`off` 时不注册
-源显示提供者：不读 shLib、不产 `shader-source-missing` 与 `source-omitted` 标记）。
+源显示提供者：不读 shLib、不产 `shader-source-missing` / `shader-module` / `source-omitted` 条目）。
 
 ## 6. 示例往返
 

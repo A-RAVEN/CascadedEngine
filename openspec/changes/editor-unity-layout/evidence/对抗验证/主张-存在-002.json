@@ -1,0 +1,8 @@
+{
+  "id": "主张-存在-002",
+  "claim": "四份工件都写「右 0.25（对称复用左栏值）」，但 `DockBuilderSplitNode` 的比例是相对当前被拆节点，不是根节点：先拆的一侧得根宽 25%，后拆的一侧从剩余 75% 里再按 0.25 拆，只得根宽 18.75%，两侧不可能同时 25%。要真正对称，后拆一侧的比例必须是 0.25/0.75≈0.3333。",
+  "verdict": "成立",
+  "severity": "misleading",
+  "evidence": "① 比例语义：`imgui.cpp:19739-19760`，`req.DockTargetNode = node`、`DockSplitRatio` 按 `size_ratio_for_node_at_dir` 算在该节点上（Right 时 `1.0f - ratio`），不是根节点。② 现状拆分：`IMGUIContext.cpp:483` 逐字 `DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center)`；:488 底 0.55；:491 底右 0.35；:500 中央右 0.5。③ 四份工件同写：proposal.md:11、design.md:9、tasks.md:5、spec.md:7 都是「右 0.25 / 对称」。④ 按 0.25×0.75 算，右栏=18.75% 根宽，左栏=25%。⑤ tasks 1.1 的验收只写「`shell_winrect_inspector` 在右栏」，没有比例容差断言；实现者用任意比例都能过。",
+  "suggestion": "先拆左栏（保持现状顺序）时，把右栏比例改成 `0.25f / 0.75f`（≈0.3333）；若先拆右栏，则左栏比例改成 0.25/0.75。四份工件统一写「两侧各占根宽 25%」；或在 design 里明确接受 18.75% 并删掉「对称」二字。同时给 tasks 1.1 加可失败的比例读数断言（例如 `shell_winrect_inspector.width / shell_dock_root.width` 在 0.25±0.02、底部两窗高度之和除以根高在 0.55±0.02），否则比例要求无法验收。"
+}

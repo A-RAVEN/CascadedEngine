@@ -1,0 +1,35 @@
+asset-browser-v2 2.1 证据：选中 + 详情区（2026-12-05，apply 实测）
+
+一、实现落点
+- assets.ts：单击 `.tree-file`（事件委托）→ `selectEntry` 写 `data-selected="1"` 并清掉其它行的选中；DOM 契约
+  `.tree-file[data-selected="1"]` + 每行 `data-path`/`data-kind`。
+- 详情区 `#asset-details`：`data-path` = 当前选中 path、`data-state` = empty/loading/ready/error；
+  按需发 `asset-details`（args.path+kind），只接受最新 requestId 且 `details.path === selectedPath` 的响应
+  （双重对账丢弃过期）；失败显示「获取详情失败：<码> <消息>」，WS 断开时显示「连接已断开」，不永卡加载中。
+- 刷新后：选中路径仍在则保留、不在则清空选中与详情（renderAssets）。
+- protocol.ts：`AssetEntry` 维持 path+kind 两字段；`AssetDetails` 形状与 PROTOCOL.md 2.7 逐字段一致；
+  详情响应 `value` 本身就是详情对象（与 C# `BuildAssetDetailsResult` 对齐）。
+- PRODUCT_KINDS 仍只挡 shader-library/script/texture/mesh（shader-module 放行），KIND_LABELS 增加
+  `'shader-module': '着色器模块'`。
+
+二、绿态实测（TestCefWebPanel d3d12，最终二进制；完整读数见 test_output/TestCefWebPanel.log）
+[TestCefWebPanel 3.1 选中+详情] 选中 Game/GameEntry.cs（kind=csharp-source）、详情区 data-path 与后端读数一致、
+不存在路径回 E_ASSET_DETAILS
+- oracle：cef_tree_selected=Game/GameEntry.cs、cef_tree_details_path=Game/GameEntry.cs、详情文本含
+  「路径：Game/GameEntry.cs」与后端 asset-details 返回的 sizeBytes 数字；
+- 测试侧同 path+kind 再发 asset-details：path/kind 回填一致、sizeBytes/modifiedUtc 存在；
+- 不存在路径 "NoSuch/DoesNotExist.txt"：ok=false 且 code=E_ASSET_DETAILS（不是 exists:false 冒充）。
+
+三、过期丢弃（design D4 构造）
+[TestCefWebPanel 3.1 过期丢弃] 同步点 A=Game/GameEntry.cs → B=Images/MonValley_A_LookoutPoint_2k.hdr，
+MutationObserver 记录序列长度=1（只渲染 B）
+- 构造：单次 Runtime.evaluate 里装 MutationObserver（只记 data-state=ready 的文本序列）+ 同步点两条目；
+  先选第三行保证前两行都是新选中（否则重复点击不发第二个请求，构造失效）；
+- 断言：序列长度必须 1、内容含 B 的 path 与「路径：」、不含 A 的 path；未按 requestId/path 对账的实现会留下 2 条 ⇒ 判红。
+- 前端实现对应：handleDetailsResult 先判 `message.requestId !== latestDetailsRequestId`，再判 `details.path !== selectedPath`。
+
+四、红态（门控 off-selection，实测判红）
+命令：$env:CASCADED_CEF_ASSET_GATE='off-selection'; out\build\x64-debug\bin\GPUBackendTester.exe --backend d3d12 --test TestCefWebPanel --headless 10
+进程退出码：1
+[TestCefWebPanel 失败] E_CEFWEBPANEL_SELECT: 单击后选中行不是 Game/GameEntry.cs（cef_tree_selected=-；
+门控 off-selection 下这里必须判红）
