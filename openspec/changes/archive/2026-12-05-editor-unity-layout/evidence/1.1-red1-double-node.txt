@@ -1,0 +1,14 @@
+editor-unity-layout 1.1 红态①：底部改回双独立节点（Console / 资产浏览器分属两个节点）
+
+构造：IMGUIContext.cpp 默认布局块临时把底部再向右拆 0.35 给资产浏览器（与 Console 不同节点）；
+其余布局、读数链不变。验后已改回（见 1.1-green-d3d12.txt 与源码最终态）。
+
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\red1-shell.json
+退出码（report 的 exit_code）：1
+result.json：
+  {"name":"TestEditorImGuiShell","status":"fail","duration_ms":10948,"exit_code":1,"error":"E_EDITORSHELL_LAYOUT_NODE_SEPARATED: 底部不是单节点页签：资产节点 10 ≠ Console 节点 9"}
+日志（test_output\TestEditorImGuiShell.log）：
+  [TestEditorImGuiShell 失败] E_EDITORSHELL_LAYOUT_NODE_SEPARATED: 底部不是单节点页签：资产节点 10 ≠ Console 节点 9
+
+判定：同节点值断言成功判红（不是键存在即过）。红态读数：shell_dock_node_asset=10、shell_dock_node_console=9。

@@ -1,0 +1,25 @@
+editor-unity-layout 1.2 绿态：C# Inspector 占位窗（ImGuiEditorShell）
+
+时间：2026-12-05 12:23（本地）
+与 1.1 同一批构建、同一次运行（TestEditorImGuiShell --backend d3d12 --headless 10，退出码 0，report 见 1.1-green-d3d12.txt）。
+
+C# 侧读数（test_output\TestEditorImGuiShell_editor.txt，最后 3 个 block）：
+  shell_window_inspector=1
+  shell_window_inspector=1
+  shell_window_inspector=1
+
+C++ 侧读数（同一文件最后一段）：
+  shell_winrect_inspector=1757,166,180,900
+
+窗口枚举日志（test_output\TestEditorImGuiShell.log）：
+  TestEditorImGuiShell 1.1：五窗 + dock 主机全部存在并 docked（dock 根 720x480）
+  → 枚举名单为 SceneView / 资产浏览器 / Hierarchy / Console / Inspector，Inspector 经 GetWindowRect + IsWindowDocked 判定存在且已 dock。
+
+矩形在右栏的核法：
+- 同帧 SceneView 矩形 318,166,1437,635，右沿 = 318 + 1437 = 1755；
+- Inspector 左沿 1757 > 1755（在 SceneView 右侧，不是左栏或底部节点）；
+- Inspector y=166、高 900，与 Hierarchy（137,166,179,900）同高，为通高右栏。
+
+占位内容：Scripting\Managed\Editor\ImGuiEditorShell.cs 的 `DrawPlaceholder(InspectorWindow, "未选中对象", ref s_windowInspector)`；窗口名常量 `InspectorWindow = "Inspector"`（与 IMGUIContext.cpp 既有名单契约逐字一致，名单不新增）。
+
+判定：通过。

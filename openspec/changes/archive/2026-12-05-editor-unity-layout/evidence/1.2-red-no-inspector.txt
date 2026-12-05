@@ -1,0 +1,15 @@
+editor-unity-layout 1.2 红态：C# 不 Begin Inspector
+
+构造：ImGuiEditorShell.cs Draw() 里注释掉 `DrawPlaceholder(InspectorWindow, "未选中对象", ...)`（其余不变）。
+验后已改回。
+
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\red3-shell.json
+退出码（report 的 exit_code）：1
+result.json：
+  {"name":"TestEditorImGuiShell","status":"fail","duration_ms":995,"exit_code":1,"error":"E_EDITORSHELL_WINDOW_MISSING: 六窗判据：窗不存在 —— Inspector"}
+日志（test_output\TestEditorImGuiShell.log）：
+  [TestEditorImGuiShell 失败] E_EDITORSHELL_WINDOW_MISSING: 六窗判据：窗不存在 —— Inspector
+
+判定：判红成功。窗口枚举（C++ GetWindowRect("Inspector") + IsWindowDocked）在 Inspector 未 Begin 时立即失败；
+这正是 1.2 要求的「窗口枚举含 Inspector、矩形在右栏」判据的缺键红态（design D4 的「shell_winrect_inspector 缺键」）。

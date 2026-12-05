@@ -1,0 +1,20 @@
+editor-unity-layout 1.1 对照（不判红）：SelectedTabId 显式设置 + 交换 Begin 顺序（Console 先画）
+
+目的：证明「默认选中资产页签」不依赖 BeginOrder —— 在显式 `bottomNode->SelectedTabId = assetTabId` 存在时，
+即使把 Console 放到资产浏览器之前 Begin（页签排序里 Console 在前），默认选中的仍是资产页签。
+
+构造（验后已改回）：
+- IMGUIContext.cpp：保留 `bottomNode->SelectedTabId = assetTabId`；
+- ImGuiEditorShell.cs Draw()：DrawAssetBrowser() 移到 DrawPlaceholder(ConsoleWindow, ...) 之后（交换 Begin 顺序）。
+
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\control-shell.json
+退出码：0
+result.json：{"name":"TestEditorImGuiShell","status":"pass","duration_ms":12953,"exit_code":0}
+值断言日志（test_output\TestEditorImGuiShell.log）：
+  TestEditorImGuiShell 1.1/1.2：Unity 默认布局值断言通过 —— asset=console 节点 6、cef_tab_visible=1、hierarchy.x=329 < sceneview.x=510 < inspector.x=869、左右栏宽 179 vs 180（±1px）
+读数：cef_tab_visible=1（交换 Begin 顺序后仍为资产页选中）。
+
+判定：对照不红（符合新 design D4/tasks 1.1 措辞：SelectedTabId 在 + 交换顺序为对照，证明与画窗顺序解耦）。
+结合 1.1-red2b-no-selected-tab-swapped-begin.txt（删设置 + 交换顺序 ⇒ cef_tab_visible=0 判红），
+二者共同证明该值断言的判红能力与显式设置的必要性。

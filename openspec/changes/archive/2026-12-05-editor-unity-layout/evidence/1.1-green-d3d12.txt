@@ -1,0 +1,32 @@
+editor-unity-layout 1.1 绿态：C++ 默认布局改 Unity 风格 + shell_winrect_inspector 读数链
+
+时间：2026-12-05 12:23（本地）
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\green-shell-d3d12.json
+退出码：0
+result.json：{"name":"TestEditorImGuiShell","status":"pass","duration_ms":12230,"exit_code":0}
+日志：tmp\green-shell-d3d12.log（stdout/stderr）、test_output\TestEditorImGuiShell.log（CA_LOG）
+
+布局建日志（test_output\TestEditorImGuiShell.log）：
+  IMGUIContext：默认 docking 布局已建（Unity 风格：左 Hierarchy、右 Inspector、中央 SceneView / SceneView2、底部资产浏览器与 Console 同节点页签且默认选中资产页签；中央节点 7、SceneView2 右侧节点 8、底部页签节点 6、资产页签 ID 2396791515）
+
+值断言日志（同文件）：
+  TestEditorImGuiShell 1.1：五窗 + dock 主机全部存在并 docked（dock 根 720x480）
+  TestEditorImGuiShell 1.1/1.2：Unity 默认布局值断言通过 —— asset=console 节点 6、cef_tab_visible=1、hierarchy.x=137 < sceneview.x=318 < inspector.x=677、左右栏宽 179 vs 180（±1px）
+
+读数（test_output\TestEditorImGuiShell_editor.txt 最后一段；此时窗口已按用例拉到 1800x900）：
+  shell_dock_root=137,166,1800,900
+  shell_dock_node_asset=6
+  shell_dock_node_console=6
+  cef_tab_visible=1
+  shell_winrect_hierarchy=137,166,179,900
+  shell_winrect_sceneview=318,166,1437,635
+  shell_winrect_inspector=1757,166,180,900
+  shell_winrect_console=318,803,1437,263
+
+判定：通过。
+- 节点相等：shell_dock_node_asset == shell_dock_node_console == 6（同节点页签）。
+- 默认页签：cef_tab_visible == "1"（资产页选中）。
+- x 次序：hierarchy.x（137）< sceneview.x（318）< inspector.x（677）【断言时 720x480 初始布局；上表为 1800x900 最终布局的同类读数】。
+- 左右栏宽：179 vs 180，差 1px（±1px 内）。
+- 五窗均存在且 docked。

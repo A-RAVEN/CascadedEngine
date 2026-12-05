@@ -1,0 +1,24 @@
+editor-unity-layout 1.1 红态②（字面版）：删除底节点 SelectedTabId 显式设置
+
+构造：IMGUIContext.cpp 默认布局块把 `bottomNode->SelectedTabId = assetTabId` 整段注释掉（其余不变），
+按 tasks/design D4 的字面红态构造（「删 SelectedTabId ⇒ 默认选中落到 Console ⇒ cef_tab_visible 值断言红」）。
+验后已改回。
+
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\red2-shell.json
+结果：**未判红**（status=pass、exit_code=0、duration_ms=12591）
+  {"name":"TestEditorImGuiShell","status":"pass","duration_ms":12591,"exit_code":0}
+读数：cef_tab_visible=1（资产页仍可见/选中）；shell_dock_node_asset=6、shell_dock_node_console=6。
+
+原因（读 imgui 1.91.6 源码 + 实测推断）：
+- 两个窗口在**同一帧**各自 Begin 加入底节点时，`DockNodeAddWindow` 就在第一个窗口加入时建好 tab bar
+  （imgui.cpp `DockNodeAddWindow`：`DockNodeAddTabBar` + `TabBar->SelectedTabId = node->SelectedTabId`，
+  当时 0），随后把第二个窗口加为页签；到下一次 `DockNodeUpdateTabBar` 时 `tab_bar_is_recreated=false`、
+  `Tabs.Size == tabs_count_old`，所以「选 Tabs.back()」的兜底分支（imgui.cpp:18403）根本不执行。
+- 页签首次绘制时 `ImGuiTabBarFlags_AutoSelectNewTabs` 生效（imgui.cpp:18406 / imgui_widgets.cpp:10078）：
+  `SelectedTabId == 0` 时选中**第一个**出现的页签；页签按 BeginOrder 排序（imgui.cpp:18172），C# 当前
+  先画资产浏览器再画 Console ⇒ 第一个页签是资产 ⇒ 即使不设 SelectedTabId，资产仍然被选中。
+- 结论：字面红态不成立（不是断言写错，而是「删设置」在当前 Begin 顺序下不会让默认选中落到 Console）。
+  断言仍可失败——改用「删 SelectedTabId + 交换 Begin 顺序（Console 先画）」构造，见
+  1.1-red2b-no-selected-tab-swapped-begin.txt；并补「SelectedTabId 在 + 交换顺序仍为 1」的对照，
+  证明不依赖 BeginOrder（见 1.1-control-selected-tab-swapped-begin.txt）。

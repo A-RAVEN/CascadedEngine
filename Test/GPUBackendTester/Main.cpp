@@ -14380,8 +14380,8 @@ void TestImGuiDockingLayout(TestContext& ctx)
 		       inner.x + inner.width <= outer.x + outer.width + tolerance &&
 		       inner.y + inner.height <= outer.y + outer.height + tolerance;
 	};
-	// 四个窗各自落在 C++ 默认布局里：全部 dock 进 dockspace 根区域，SceneView 独占中央节点，
-	// Hierarchy/Inspector 在左节点（同一节点、是标签页），Console 在下方节点。
+	// 四个窗各自落在 C++ 默认布局里（editor-unity-layout 后的 Unity 风格）：全部 dock 进 dockspace 根区域，
+	// SceneView 独占中央节点，Hierarchy 通高左栏、Inspector 通高右栏（左右栏等宽），Console 在中央下方。
 	char const* const windows[] = { "SceneView", "Hierarchy", "Inspector", "Console" };
 	cacore::Rect<float> windowRects[4]{};
 	for (int index = 0; index < 4; ++index)
@@ -14430,11 +14430,28 @@ void TestImGuiDockingLayout(TestContext& ctx)
 		                         std::to_string(hierarchyRect.x + hierarchyRect.width) + "、SceneView 左沿 " +
 		                         std::to_string(sceneRect.x) + "）");
 	}
-	if (std::abs(inspectorRect.x - hierarchyRect.x) > 2.0f || std::abs(inspectorRect.y - hierarchyRect.y) > 2.0f ||
-	    std::abs(inspectorRect.width - hierarchyRect.width) > 2.0f ||
+	// editor-unity-layout design D1：Inspector 在 SceneView 右侧的**右栏**（不是与 Hierarchy 同节点的页签），
+	// 左右栏等宽 ±1px、且两栏都是通高（y/height 相同）。
+	if (inspectorRect.x < sceneRect.x + sceneRect.width - 4.0f)
+	{
+		fail("E_DOCK_TABS", "Inspector 不在 SceneView 右侧的右栏（Inspector 左沿 " +
+		                         std::to_string(inspectorRect.x) + "、SceneView 右沿 " +
+		                         std::to_string(sceneRect.x + sceneRect.width) + "）");
+	}
+	if (std::abs(inspectorRect.width - hierarchyRect.width) > 1.0f)
+	{
+		fail("E_DOCK_SPLIT_SYMMETRY", "左右栏宽不相等（期望 ±1px）：Hierarchy " +
+		                                   std::to_string(hierarchyRect.width) + "、Inspector " +
+		                                   std::to_string(inspectorRect.width));
+	}
+	if (std::abs(inspectorRect.y - hierarchyRect.y) > 2.0f ||
 	    std::abs(inspectorRect.height - hierarchyRect.height) > 2.0f)
 	{
-		fail("E_DOCK_TABS", "Inspector 与 Hierarchy 不在同一个左节点（应当是同节点的两个标签页）");
+		fail("E_DOCK_RIGHT_FULL_HEIGHT", "Inspector 不是通高右栏：Hierarchy rect=(" +
+		                                        std::to_string(hierarchyRect.y) + " h" +
+		                                        std::to_string(hierarchyRect.height) + ")、Inspector rect=(" +
+		                                        std::to_string(inspectorRect.y) + " h" +
+		                                        std::to_string(inspectorRect.height) + ")");
 	}
 	if (consoleRect.y < sceneRect.y + sceneRect.height - 4.0f)
 	{
@@ -14442,11 +14459,13 @@ void TestImGuiDockingLayout(TestContext& ctx)
 		                           "、SceneView 下沿 " + std::to_string(sceneRect.y + sceneRect.height) + "）");
 	}
 	CA_LOG("TestImGuiDockingLayout 通过：dockspace ({:.0f},{:.0f} {:.0f}x{:.0f})、中央节点 ({:.0f},{:.0f} {:.0f}x{:.0f})、"
-	       "SceneView ({:.0f},{:.0f} {:.0f}x{:.0f})、Hierarchy ({:.0f},{:.0f} {:.0f}x{:.0f})、Inspector 同左节点、"
-	       "Console ({:.0f},{:.0f} {:.0f}x{:.0f})、四窗 docked=1；默认布局左 25% / 中 SceneView / 下 Console",
+	       "SceneView ({:.0f},{:.0f} {:.0f}x{:.0f})、Hierarchy 左栏 ({:.0f},{:.0f} {:.0f}x{:.0f})、Inspector 右栏 "
+	       "({:.0f},{:.0f} {:.0f}x{:.0f})、Console ({:.0f},{:.0f} {:.0f}x{:.0f})、四窗 docked=1；"
+	       "默认布局左 25% / 中 SceneView / 右 Inspector / 下 Console（Unity 风格）",
 	       rootRect.x, rootRect.y, rootRect.width, rootRect.height, centerRect.x, centerRect.y, centerRect.width,
 	       centerRect.height, sceneRect.x, sceneRect.y, sceneRect.width, sceneRect.height, hierarchyRect.x,
-	       hierarchyRect.y, hierarchyRect.width, hierarchyRect.height, consoleRect.x, consoleRect.y, consoleRect.width,
+	       hierarchyRect.y, hierarchyRect.width, hierarchyRect.height, inspectorRect.x, inspectorRect.y,
+	       inspectorRect.width, inspectorRect.height, consoleRect.x, consoleRect.y, consoleRect.width,
 	       consoleRect.height);
 }
 
@@ -18199,12 +18218,12 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 // **这是 C++ 侧的编辑器 ImGui 帧宿主**（design D1）：`CASCADED_EDITOR_UI=imgui` 时本用例建窗、登记窗口实例、
 // 初始化 IMGUIContext（同时开 `CASCADED_IMGUI_DOCKING_FRAME=1`），然后每帧照 RunGatedDockingFrame 的序列驱动：
 //   UpdateSystem → 宿主 Tick（EditorService → ImGui 壳的 C# IImGuiUI 反向实现建好并写句柄）
-//   → 读到句柄就 SetFrameCallback（**这一步是帧宿主**；没有它 OnFrame 永不被调、四窗不存在）
+//   → 读到句柄就 SetFrameCallback（**这一步是帧宿主**；没有它 OnFrame 永不被调、五窗不存在）
 //   → UpdateIMGUI（NewFrame → dockspace → OnFrame → Render → UpdatePlatformWindows）
 //   → PrepareDrawData → Draw → Present → ExecuteGraph。
 //
 // 覆盖（tasks 1.1 / 2.1 / 4.2）：
-//   * 1.1：OnFrame 每帧递增、四窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
+//   * 1.1：OnFrame 每帧递增、五窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
 //   * 2.1：SceneView 内容区背景 (0,128,0)、三角 (255,0,0)（容差 ±2、四点背景 + 中心多点采样，**不是**
 //          探针的 (0,255,0)）；资产树真实 62 条含 Shaders/Game/Images（32 个模块行在默认折叠的库目录里）；
 //          窗口尺寸变化后场景纹理 1:1 重建；
@@ -18219,7 +18238,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 //   * `no-ui`        —— 负控：不设 `CASCADED_EDITOR_UI`、显式 SHELL=off 起仅后端服务并跑帧 ⇒ ImGui 壳 MUST NOT
 //                       被创建（无 `shell_*` 读数、窗口计数不增）；
 //   * `no-frame-host` —— 红态：UI=imgui 但**不注入帧回调**（等价于"没有帧宿主"）⇒ 用例必须失败并点名
-//                       `E_EDITORSHELL_NO_ONFRAME`（OnFrame 不调 ⇒ 四窗不存在）。
+//                       `E_EDITORSHELL_NO_ONFRAME`（OnFrame 不调 ⇒ 五窗不存在）。
 namespace
 {
 	// 本用例每帧有四路写入（C# 壳 / 资产探针 / 编辑器服务行 / C++ 帧宿主），读数文件会到数 MB 级；
@@ -18585,7 +18604,7 @@ namespace
 		}
 
 		// C++ 侧才有的读数（ImGui 平台视口 / Win32 消息泵 / 窗矩形与 dock 状态）写进壳的读数文件：
-		// 五窗、内容区、平台视口数、泵计数、hung 判据都从这一份文件核（design D7）。
+		// 六窗、内容区、平台视口数、泵计数、hung 判据都从这一份文件核（design D7）。
 		void WriteHostReadings() const
 		{
 			if (readings.empty())
@@ -18680,6 +18699,8 @@ namespace
 				{ "asset", "资产浏览器" },
 				{ "hierarchy", "Hierarchy" },
 				{ "console", "Console" },
+				// editor-unity-layout 1.1/1.2：右栏 Inspector 占位窗的矩形读数（值断言在 TestEditorImGuiShell）。
+				{ "inspector", "Inspector" },
 			};
 			for (NamedWindow const& named : windows)
 			{
@@ -19035,7 +19056,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
 		runFrames(6);
 		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
-		// 红态：帧宿主没注入回调 ⇒ OnFrame 不被调、四窗不存在。用命名错误码判红（证据里这条必须失败）。
+		// 红态：帧宿主没注入回调 ⇒ OnFrame 不被调、五窗不存在。用命名错误码判红（证据里这条必须失败）。
 		cacore::Rect<float> sceneRect{};
 		fail("E_EDITORSHELL_NO_ONFRAME",
 			"红态构造（CASCADED_EDITOR_SHELL_SELFTEST=no-frame-host）：帧宿主没有注入 IImGuiUI 回调 ⇒ OnFrame 调用数 "
@@ -19064,7 +19085,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 				"、shell_panel_error=" + readText("shell_panel_error") + "）");
 	}
 
-	// ---- 3. 1.1：OnFrame 每帧递增 + 四窗 + dock 主机 + 无 WebView2 壳窗 + state=running/shell=off ----
+	// ---- 3. 1.1：OnFrame 每帧递增 + 五窗 + dock 主机 + 无 WebView2 壳窗 + state=running/shell=off ----
 	{
 		long long const before = readInt("shell_onframe");
 		runFrames(5);
@@ -19127,24 +19148,106 @@ void TestEditorImGuiShell(TestContext& ctx)
 		{
 			fail("E_EDITORSHELL_DOCK", "dock 主机（dockspace 根节点）不存在或尺寸为空");
 		}
-		for (char const* title : { "SceneView", "资产浏览器", "Hierarchy", "Console" })
+		for (char const* title : { "SceneView", "资产浏览器", "Hierarchy", "Console", "Inspector" })
 		{
 			cacore::Rect<float> rect{};
 			if (!ctx.pIMGUIContext->GetWindowRect(title, &rect))
 			{
-				fail("E_EDITORSHELL_WINDOW_MISSING", std::string("五窗判据：窗不存在 —— ") + title);
+				fail("E_EDITORSHELL_WINDOW_MISSING", std::string("六窗判据：窗不存在 —— ") + title);
 			}
 			if (!ctx.pIMGUIContext->IsWindowDocked(title))
 			{
-				fail("E_EDITORSHELL_WINDOW_FLOATING", std::string("五窗判据：窗没有 dock 进节点 —— ") + title);
+				fail("E_EDITORSHELL_WINDOW_FLOATING", std::string("六窗判据：窗没有 dock 进节点 —— ") + title);
 			}
 		}
-		CA_LOG("TestEditorImGuiShell 1.1：四窗 + dock 主机全部存在并 docked（dock 根 {}x{}）", dockRoot.width,
+		CA_LOG("TestEditorImGuiShell 1.1：五窗 + dock 主机全部存在并 docked（dock 根 {}x{}）", dockRoot.width,
 		       dockRoot.height);
 	}
 	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
-		"shell_dock_root", "shell_winrect_sceneview", "shell_winrect_asset", "shell_winrect_hierarchy",
-		"shell_winrect_console", "shell_dock_node_asset", "shell_dock_node_console" });
+		"shell_window_inspector", "shell_dock_root", "shell_winrect_sceneview", "shell_winrect_asset",
+		"shell_winrect_hierarchy", "shell_winrect_console", "shell_winrect_inspector", "shell_dock_node_asset",
+		"shell_dock_node_console" });
+
+	// editor-unity-layout 1.1/1.2（design D3）：默认布局**值断言**（不是键存在）——资产与 Console 同节点
+	// 页签、资产页默认选中、左中右的 x 次序、左右栏等宽 ±1px。读数每帧刷新，先给布局收敛留一小段帧；
+	// 红态（四条判据任一不满足）最多等 10 秒后逐条判红。
+	auto parseRect = [](std::string const& text, cacore::Rect<float>* rect) {
+		return std::sscanf(text.c_str(), "%f,%f,%f,%f", &rect->x, &rect->y, &rect->width, &rect->height) == 4;
+	};
+	auto unityLayoutSatisfied = [&]() {
+		std::string const assetNode = readText("shell_dock_node_asset");
+		std::string const consoleNode = readText("shell_dock_node_console");
+		cacore::Rect<float> hierarchyRect{};
+		cacore::Rect<float> sceneRect{};
+		cacore::Rect<float> inspectorRect{};
+		return !assetNode.empty() && assetNode != "-" && assetNode == consoleNode &&
+		       readText("cef_tab_visible") == "1" && parseRect(readText("shell_winrect_hierarchy"), &hierarchyRect) &&
+		       parseRect(readText("shell_winrect_sceneview"), &sceneRect) &&
+		       parseRect(readText("shell_winrect_inspector"), &inspectorRect) && hierarchyRect.x < sceneRect.x &&
+		       sceneRect.x < inspectorRect.x && std::abs(hierarchyRect.width - inspectorRect.width) <= 1.0f;
+	};
+	{
+		auto const startedAt = std::chrono::steady_clock::now();
+		while (!unityLayoutSatisfied())
+		{
+			double const elapsedMs =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startedAt).count();
+			if (elapsedMs > 10000.0)
+			{
+				break;
+			}
+			runFrames(1);
+		}
+	}
+	{
+		std::string const assetNode = readText("shell_dock_node_asset");
+		std::string const consoleNode = readText("shell_dock_node_console");
+		if (assetNode.empty() || assetNode == "-" || consoleNode.empty() || consoleNode == "-")
+		{
+			fail("E_EDITORSHELL_LAYOUT_NODE_MISSING",
+				"默认布局：资产/Console 没有 dock 节点读数（asset=[" + assetNode + "] console=[" + consoleNode + "]）");
+		}
+		if (assetNode != consoleNode)
+		{
+			fail("E_EDITORSHELL_LAYOUT_NODE_SEPARATED",
+				"底部不是单节点页签：资产节点 " + assetNode + " ≠ Console 节点 " + consoleNode);
+		}
+		std::string const tabVisible = readText("cef_tab_visible");
+		if (tabVisible != "1")
+		{
+			fail("E_EDITORSHELL_LAYOUT_TAB",
+				"默认页签不是资产浏览器：cef_tab_visible=[" + tabVisible + "]（期望 1）");
+		}
+		cacore::Rect<float> hierarchyRect{};
+		cacore::Rect<float> sceneRect{};
+		cacore::Rect<float> inspectorRect{};
+		std::string const hierarchyText = readText("shell_winrect_hierarchy");
+		std::string const sceneViewText = readText("shell_winrect_sceneview");
+		std::string const inspectorText = readText("shell_winrect_inspector");
+		if (!parseRect(hierarchyText, &hierarchyRect) || !parseRect(sceneViewText, &sceneRect) ||
+		    !parseRect(inspectorText, &inspectorRect))
+		{
+			fail("E_EDITORSHELL_LAYOUT_RECT",
+				"默认布局矩形读数解析失败（hierarchy=[" + hierarchyText + "] sceneview=[" + sceneViewText +
+					"] inspector=[" + inspectorText + "]）");
+		}
+		if (!(hierarchyRect.x < sceneRect.x && sceneRect.x < inspectorRect.x))
+		{
+			fail("E_EDITORSHELL_LAYOUT_ORDER",
+				"默认布局 x 次序不对（期望 hierarchy.x < sceneview.x < inspector.x）：" +
+					std::to_string(hierarchyRect.x) + " / " + std::to_string(sceneRect.x) + " / " +
+					std::to_string(inspectorRect.x));
+		}
+		if (std::abs(hierarchyRect.width - inspectorRect.width) > 1.0f)
+		{
+			fail("E_EDITORSHELL_LAYOUT_SYMMETRY",
+				"左右栏宽不相等（期望 ±1px）：Hierarchy " + std::to_string(hierarchyRect.width) + "、Inspector " +
+					std::to_string(inspectorRect.width));
+		}
+		CA_LOG("TestEditorImGuiShell 1.1/1.2：Unity 默认布局值断言通过 —— asset=console 节点 {}、cef_tab_visible=1、"
+		       "hierarchy.x={} < sceneview.x={} < inspector.x={}、左右栏宽 {} vs {}（±1px）",
+		       assetNode, hierarchyRect.x, sceneRect.x, inspectorRect.x, hierarchyRect.width, inspectorRect.width);
+	}
 
 	// dock-drop-retarget 1.3：输入转发判定纯函数的三组字面期望（不可见命中→不转 / 可见命中→转 /
 	// 未命中→不转）。值由 CefPanelHost.Start 的自检写进读数文件；判定写错时这里是 0,0,0 之类的红值。
@@ -19701,14 +19804,15 @@ void TestEditorImGuiShell(TestContext& ctx)
 		}
 	}
 
-	// 读数键齐全（design D7 缺一键判红）：五窗 / 内容区 / CEF 帧与回调 / 平台视口 / 泵计数。
+	// 读数键齐全（design D7 缺一键判红）：六窗 / 内容区 / CEF 帧与回调 / 平台视口 / 泵计数。
 	// 4.2 换血：shell_capture_*（快照链）→ shell_cef_frame_count / cef_callback_count（CEF 链）。
 	// 截图保持模式跳过：错误态门控下面板不建、帧计数与回调计数本来就是 0，判它们没意义（默认路径不变）。
 	if (!cefScreenshotHold)
 	{
 	requireReadings({ "shell_window_sceneview", "shell_window_asset", "shell_window_hierarchy", "shell_window_console",
-		"shell_dock_root", "shell_rect_sceneview", "shell_rect_asset", "shell_winrect_sceneview", "shell_winrect_asset",
-		"shell_winrect_hierarchy", "shell_winrect_console", "shell_cef_frame_count", "cef_callback_count",
+		"shell_window_inspector", "shell_dock_root", "shell_rect_sceneview", "shell_rect_asset", "shell_winrect_sceneview",
+		"shell_winrect_asset", "shell_winrect_hierarchy", "shell_winrect_console", "shell_winrect_inspector",
+		"shell_cef_frame_count", "cef_callback_count",
 		"cef_onframe_ready", "shell_platform_viewports", "shell_pump",
 		"shell_dock_node_asset", "shell_dock_node_console", "cef_tab_visible" });
 	// 平台视口：无拖出时只有主视口 1 个；CEF 帧与 C# 反向回调都至少到过一次。
@@ -19736,7 +19840,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	if (ctx.headlessFrames == 0)
 	{
 		// 交互白窗定位：进交互前先打一次窗口可见性（PrintWindow 对不可见/最小化窗口通常抓不到 flip 内容）。
-		CA_LOG("TestEditorImGuiShell 交互模式就绪：窗口标题 \"{}\" —— 四窗（SceneView 绿底红三角 / 资产浏览器树 / "
+		CA_LOG("TestEditorImGuiShell 交互模式就绪：窗口标题 \"{}\" —— 五窗（SceneView 绿底红三角 / 资产浏览器树 / "
 		       "Hierarchy / Console）可见，可拖资产浏览器标签出主窗验证平台视口；PrintWindow 抓窗核对，关主窗退出。"
 		       "窗口状态：IsWindowVisible={} IsIconic={} 前台={}（前台只作诊断，不置前）",
 		       frameHost.windowTitle, frameHost.hwnd != nullptr && ::IsWindowVisible(frameHost.hwnd) ? 1 : 0,
@@ -19801,7 +19905,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		CA_LOG("TestEditorImGuiShell 关停通过：shell_shutdown=1、cef_closed=1、cef_browser_closed={}、UDF 收尾={}"
 		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
-	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、四窗 + dock 主机存在、强制仅后端"
+	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、五窗 + dock 主机存在、强制仅后端"
 	       "（state=running/shell=off）、SceneView 绿底红三角（含 1000x640 重建）、CEF 资产面板 62 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
 }
@@ -19869,20 +19973,28 @@ void TestDockDropRetarget(TestContext& ctx)
 		ImGuiID const dockId = ImGui::GetID("CascadedDockSpace");
 		if (!probeLayoutBuilt)
 		{
-			// 与生产 SubmitDockingFrame 同名的宿主与同构的默认布局：左 25% / 中央 / 下方 Console + 底部右侧资产。
+			// 与生产 SubmitDockingFrame 同构的 Unity 默认布局（editor-unity-layout design D1）：左 Hierarchy、
+			// 右 Inspector、中央 SceneView、底部单节点 Console + 资产浏览器（同一节点页签、默认选中资产页签）。
 			ImGui::DockBuilderRemoveNode(dockId);
 			ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
 			ImGui::DockBuilderSetNodeSize(dockId, mainViewport->Size);
 			ImGuiID center = dockId;
 			ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
-			ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, nullptr, &center);
-			ImGuiID const bottomRight = ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, 0.35f, nullptr, &bottom);
+			ImGuiID rightColumn = 0;
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 1.0f / 3.0f, &rightColumn, &center);
+			ImGuiID bottom = 0;
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, &bottom, &center);
 			ImGuiID right = 0;
 			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &right, &center);
 			ImGui::DockBuilderDockWindow("Hierarchy", left);
+			ImGui::DockBuilderDockWindow("Inspector", rightColumn);
 			ImGui::DockBuilderDockWindow("Console", bottom);
-			ImGui::DockBuilderDockWindow("资产浏览器", bottomRight);
-			ImGui::DockBuilderDockWindow("SceneView", center);
+			ImGui::DockBuilderDockWindow("资产浏览器", bottom);
+			// 与生产一致：显式设底部节点选中页签 = 资产窗的页签 ID（不靠 Begin 顺序兜底）。
+			if (ImGuiDockNode* bottomNode = ImGui::DockBuilderGetNode(bottom); bottomNode != nullptr)
+			{
+				bottomNode->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("资产浏览器"));
+			}
 			ImGui::DockBuilderFinish(dockId);
 			consoleNodeId = bottom;
 			probeLayoutBuilt = true;
@@ -19890,6 +20002,8 @@ void TestDockDropRetarget(TestContext& ctx)
 		ImGui::DockSpace(dockId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
 		ImGui::End();
 		ImGui::Begin("Hierarchy");
+		ImGui::End();
+		ImGui::Begin("Inspector");
 		ImGui::End();
 		ImGui::Begin("SceneView");
 		ImGui::End();
@@ -19907,7 +20021,7 @@ void TestDockDropRetarget(TestContext& ctx)
 		ctx.pIMGUIContext->EndFrameForTest();
 	};
 
-	// ---- 3. 布局落定：资产在底部右侧独立节点（与 Console 不同节点），两窗都有节点 ----
+	// ---- 3. 布局落定：生产形态（Unity 风格）下资产与 Console 同节点页签，两窗都有节点 ----
 	runProbeFrame();
 	runProbeFrame();
 	runProbeFrame();
@@ -19919,12 +20033,14 @@ void TestDockDropRetarget(TestContext& ctx)
 	{
 		fail("E_DOCKDROP_PROBE_LAYOUT", "初始布局：Console 或资产浏览器没有 dock 节点");
 	}
-	if (nodeAssetDocked == nodeConsole)
+	// editor-unity-layout：生产默认布局就是同节点页签（否则本用例构造的不是生产形态）。
+	if (nodeAssetDocked != nodeConsole)
 	{
-		fail("E_DOCKDROP_PROBE_SEPARATE", "初始布局里资产浏览器与 Console 已在同一节点（构造错误）");
+		fail("E_DOCKDROP_PROBE_SEPARATE", "初始布局里资产浏览器与 Console 不在同一节点（asset=" +
+			std::to_string(nodeAssetDocked) + "、console=" + std::to_string(nodeConsole) + "）");
 	}
-	CA_LOG("TestDockDropRetarget 初始布局：nodeAsset={} nodeConsole={}（Console 节点 {}）", nodeAssetDocked,
-		nodeConsole, static_cast<unsigned int>(consoleNodeId));
+	CA_LOG("TestDockDropRetarget 初始布局（Unity 风格）：nodeAsset={} nodeConsole={}（同节点页签，Console 节点 {}）",
+		nodeAssetDocked, nodeConsole, static_cast<unsigned int>(consoleNodeId));
 
 	// ---- 4. 造浮窗载荷：资产浏览器脱离节点（DockNode 为空 = 原生拖出后松手前的载荷同态）----
 	ImGuiWindow* assetWindow = ImGui::FindWindowByName("资产浏览器");
@@ -21583,7 +21699,7 @@ int main(int argc, char* argv[])
 		// 折叠/刷新完整转发链 + 四红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
 		// 门控帧路径独占 + 编辑器服务一次性状态机），只按 `--test TestImGuiAssetBrowser --headless N` 单跑。
 		std::cout << "  TestImGuiAssetBrowser\n";
-		// editor-imgui-shell 4.2：第 36 项（C++ 帧宿主 + C# ImGui 壳四窗 + 场景外部纹理 / 资产面板 /
+		// editor-imgui-shell 4.2：第 36 项（C++ 帧宿主 + C# ImGui 壳五窗 + 场景外部纹理 / 资产面板 /
 		// 捕获节奏 / 读数通道 / 关停）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
 		// 门控帧路径独占 + 编辑器服务一次性状态机），进了清单但不进全量顺序跑，
 		// 只按 `--test TestEditorImGuiShell --headless N` 单跑。
@@ -21912,7 +22028,7 @@ int main(int argc, char* argv[])
 			// imgui-asset-browser 1.1/2.1/3.1：独立进程用例（仅后端编辑器服务 + 资产浏览器 ImGui 窗），只单跑。
 			runTestWithDiagnostics("TestImGuiAssetBrowser", TestImGuiAssetBrowser);
 		else if (strcmp(testName.c_str(), "TestEditorImGuiShell") == 0)
-			// editor-imgui-shell 1.1/2.1/3.1/4.2：独立进程用例（C++ 帧宿主 + 生产 ImGui 壳四窗），只单跑。
+			// editor-imgui-shell 1.1/2.1/3.1/4.2：独立进程用例（C++ 帧宿主 + 生产 ImGui 壳五窗），只单跑。
 			runTestWithDiagnostics("TestEditorImGuiShell", TestEditorImGuiShell);
 		else if (strcmp(testName.c_str(), "TestCefWebPanel") == 0)
 			// cef-realtime-web-panel 4.1：独立进程用例（CEF 实时面板 + C# 壳 + CDP oracle），只单跑。

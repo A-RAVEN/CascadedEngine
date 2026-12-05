@@ -9,7 +9,7 @@ Unity 官方手册默认布局（常识性描述，结构以本 design 为准）
 2. 余下节点拆右 **1/3**（= 根宽 0.25，与左栏对称——直接写 0.25 只得 18.75%，验收面实测几何）→ Inspector 通高；
 3. 中央余量拆底 0.55（沿用既有值 :488）→ 底部单节点；剩余中央 = SceneView（SceneView2 右拆逻辑维持）。
 - 底部单节点：`DockBuilderDockWindow(资产浏览器)` + `DockBuilderDockWindow(Console)` 同节点页签。
-- **默认选中资产页签**：`DockBuilderFinish` 前显式设 `底部节点->SelectedTabId = 资产窗 ID`（`ImGuiDockNode::SelectedTabId`，imgui_internal.h:1908——C++ 内部结构直接可用）。**不许依赖 BeginOrder 兜底**：1.91.6 无 `DockBuilderSetNodeSelectedTab`，兜底按 Tabs.back() 选最后 Begin 的窗，C# 先画资产后画 Console → 兜底会选中 Console（验收-003 实测推演）。
+- **默认选中资产页签**：`DockBuilderFinish` 前显式设 `底部节点->SelectedTabId = 资产窗 ID`（`ImGuiDockNode::SelectedTabId`，imgui_internal.h:1908——C++ 内部结构直接可用）。**不许依赖 BeginOrder 兜底**：1.91.6 无 `DockBuilderSetNodeSelectedTab`；不显式设置时默认页签随 BeginOrder 变（apply 实测：tab bar 建节点时初始化 + `AutoSelectNewTabs` 选第一页签——画窗顺序一变默认选中就变，修订记录 3）。
 - 验收几何断言：左右栏宽度相等（±1 物理像素，对称的可失败判据）。
 
 ## D2 Inspector 占位窗（C# ImGuiEditorShell）
@@ -30,7 +30,7 @@ Unity 官方手册默认布局（常识性描述，结构以本 design 为准）
 ## D4 红态（全部值断言级）
 
 - 底部改回双独立节点 → `node_asset==node_console` 值断言红。
-- 默认选中落到 Console（如删掉 SelectedTabId 设置）→ `cef_tab_visible=="1"` 值断言红。
+- 默认选中机制（apply 实测修正，修订记录 3）：字面「删 SelectedTabId」**不判红**——1.91.6 的 `AutoSelectNewTabs` 按 BeginOrder 选第一个页签（资产先画仍选中资产）；有效红态=「删 SelectedTabId + 交换 Begin 顺序（Console 先画）」→ `cef_tab_visible=0` 判红；对照「SelectedTabId 在 + 交换 Begin 顺序」→ 仍选中资产（证明显式设置使选中与画窗顺序解耦）。
 - C# 不 Begin Inspector → `shell_winrect_inspector` 缺键/右栏矩形断言红。
 - 右栏拆分比例写错（如 0.25）→ 左右栏宽相等断言红。
 

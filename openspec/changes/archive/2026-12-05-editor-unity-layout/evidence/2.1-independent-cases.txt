@@ -1,0 +1,27 @@
+editor-unity-layout 2.1 证据②：五个独立用例单列（+ TestImGuiDockingLayout）与 CoreTests
+
+命令与读数（最终构建 build-final1 后，2026-12-05 12:58–13:00；每条都是独立进程）：
+  GPUBackendTester.exe --test TestImGuiDockingFrame    --headless 4  --report tmp\final-dockingframe.json    → exit 0，pass，290ms
+  GPUBackendTester.exe --test TestImGuiDockingLayout   --headless 4  --report tmp\final-dockinglayout.json   → exit 0，pass，191ms
+  GPUBackendTester.exe --test TestImGuiSceneViewSpike  --headless 4  --report tmp\final-sceneviewspike.json  → exit 0，pass，391ms
+  GPUBackendTester.exe --test TestImGuiDockingSceneView --headless 8 --report tmp\final-dockingsceneview.json → exit 0，pass，641ms
+  GPUBackendTester.exe --test TestDockDropRetarget --backend d3d12 --headless 5 --report tmp\final-dockdrop.json → exit 0，pass，69ms
+  （另有 TestEditorImGuiShell 两后端见 2.1 证据③与 1.1 绿态）
+  CoreTests.exe → exit 0，PASSED 26 行（尾部 FileLoader error channel test PASSED / Bindings reverse projection test PASSED；tmp\final-CoreTests.log）
+
+TestImGuiDockingLayout 的 Unity 布局期望实跑日志（复跑留档 tmp\rerun-dockinglayout-calog.log）：
+  TestImGuiDockingLayout 通过：dockspace (297,326 720x480)、中央节点 (478,326 357x215)、SceneView (478,326 357x215)、
+  Hierarchy 左栏 (297,326 179x480)、Inspector 右栏 (837,326 180x480)、Console (478,543 357x263)、四窗 docked=1；
+  默认布局左 25% / 中 SceneView / 右 Inspector / 下 Console（Unity 风格）
+  → Inspector 右栏与 Hierarchy 左栏等宽（179 vs 180，±1px）、两栏同高通高；Console 在 SceneView 下方。
+
+TestDockDropRetarget 的初始同节点断言实跑日志（复跑留档 tmp\rerun-dockdrop-calog.log）：
+  TestDockDropRetarget 初始布局（Unity 风格）：nodeAsset=6 nodeConsole=6（同节点页签，Console 节点 6）
+  TestDockDropRetarget 通过：DockContextQueueDock 入队后当帧未并入、下一帧 NewFrame 并入 Console 节点（两窗节点 6）
+  → 自建布局已是生产形态（同节点页签），时序回归仍按「当帧不并入 / 下一帧并入」通过。
+
+额外布局敏感用例（非 2.1 强制清单，防漏回归）：
+  TestImGuiAssetBrowser --backend d3d12 --headless 8 → exit 0，pass，6891ms（tmp\final-assetbrowser.json）
+  TestImGuiMultiViewport --headless 12               → exit 0，pass，636ms（tmp\final-multiviewport.json）
+
+判定：通过（五个独立用例 + DockingLayout 全 exit 0；CoreTests exit 0 且 26 行 PASSED）。

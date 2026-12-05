@@ -263,7 +263,7 @@ namespace Scripting.Managed.Editor
                         return;
                     }
                     Host.LogFromEditor("[编辑器] ImGui 壳模式（CASCADED_EDITOR_UI=imgui）：仅后端供数（不建 WebView2 " +
-                                       "壳窗）+ C# ImGuiEditorShell 已启动（SceneView/资产浏览器/Hierarchy/Console）");
+                                       "壳窗）+ C# ImGuiEditorShell 已启动（SceneView/资产浏览器/Hierarchy/Console/Inspector）");
                     EmitReadings();
                 }
                 else

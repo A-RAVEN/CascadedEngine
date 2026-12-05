@@ -68,9 +68,10 @@ namespace imgui_display
 	static char const* const kHierarchyWindow = "Hierarchy";
 	static char const* const kInspectorWindow = "Inspector";
 	static char const* const kConsoleWindow = "Console";
-	// imgui-asset-browser 2.1 / design D3：资产浏览器窗的标题（C# `AssetBrowserProbe.WindowTitle` 逐字相同）。
-	// 必须进下面的 DockBuilder 分配名单，否则 C# 按标题 Begin 出来的只是个浮动窗；而且**不能与 Console
-	// 同节点页签**（页签只有选中页渲染，截图会拍到 Console）—— 底部再拆一个独立子节点给它。
+	// 资产浏览器窗的标题（C# `CefPanelHost.WindowTitle` 逐字相同）。
+	// 必须进下面的 DockBuilder 分配名单，否则 C# 按标题 Begin 出来的只是个浮动窗。默认布局改 Unity 风格后
+	// （editor-unity-layout design D1）它与 Console **同节点页签**，默认选中资产页签——页签选中态由
+	// 底部节点的 `SelectedTabId` 显式指定，不靠 Begin 顺序兜底。
 	static char const* const kAssetBrowserWindow = "资产浏览器";
 
 	// 用 Win32 读环境变量（与中文字体门控同一理由：测试在同一进程里 SetEnvironmentVariableA
@@ -473,45 +474,58 @@ namespace imgui_display
 		m_DockSpaceId = dockspaceId;
 		if (!m_DockLayoutBuilt)
 		{
-			// 默认布局（design D2，DockBuilder 全在 C++）：左侧 25% 放 Hierarchy/Inspector，剩余区域
-			// 下方放 Console，上方左侧给 SceneView、右侧给 SceneView2（5.2）。DockBuilder 必须在
-			// 被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做拖拽布局持久化）。
+			// 默认布局（editor-unity-layout design D1，DockBuilder 全在 C++）：Unity 风格 ——
+			// 左 25% Hierarchy 通高 → 余量拆右 1/3（= 根宽 25%）Inspector 通高 → 中央拆底 55%
+			// 单节点（资产浏览器与 Console 同节点页签）→ 中央余量照旧右侧拆一半给 SceneView2（5.2）。
+			// 注意 SplitNode 的比例相对**被拆节点**：直接对余量写 0.25 只得根宽 18.75%，所以右栏写 1/3。
+			// DockBuilder 必须在被 dock 的窗口首次 Begin 之前跑；首帧建完节点后不再重建（本批不做布局持久化）。
 			ImGui::DockBuilderRemoveNode(dockspaceId);
 			ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 			ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
 			ImGuiID center = dockspaceId;
 			ImGuiID const left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.25f, nullptr, &center);
-			// imgui-asset-browser 2.1 / design D3：底部带从 30% 加到 **55%** —— 底部分左右两个独立节点
-			// （Console 左 / 资产浏览器右），30% 时（480 高的测试窗）资产浏览器内容区只有约 109px，
-			// 480x320 的网页纹理被压进 109px，资产树行全部叠在一起不可读（4.2 截图实测）；
-			// 55% 给内容区约 230px，接近真实编辑器 dock 的 240px 高度，截图能看清目录名与文件名。
-			ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, nullptr, &center);
-			// imgui-asset-browser 2.1 / design D3：底部再向右拆一个**独立节点**给资产浏览器窗 ——
-			// 与 Console 同节点会变成页签（页签只有选中页渲染），独立节点才能两窗同屏可见、截图能同时拍到。
-			ImGuiID const bottomRight = ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Right, 0.35f, nullptr, &bottom);
+			// 右栏：余量的 1/3（= 根宽 0.25，与左栏对称；对称性由测试的左右栏等宽 ±1px 值断言守住）。
+			ImGuiID rightColumn = 0;
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 1.0f / 3.0f, &rightColumn, &center);
+			// 底部单节点：相对中央列 55%（沿用既有值）。资产浏览器与 Console 都 dock 进它 —— 同节点页签。
+			ImGuiID bottom = 0;
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.55f, &bottom, &center);
 			// 5.2 双 SceneView：中央节点再向右拆一半给 SceneView2。选拆分而不是同节点页签，因为页签
 			// 只有选中页窗真的渲染（另一个 `DockTabIsVisible=false`、内容被跳过），两窗各自捕获中心
 			// 当帧色就不可行；拆成左右两个子节点后两窗同屏可见、各自独立采样。
 			// 中央节点保留 CentralNode 标记（拆分时归"留在原位"的那个子节点），所以没画 SceneView2
 			// 时右侧空节点自动隐藏、中央节点照旧占满剩余区域（3.1 的默认布局读数不受影响）。
-			ImGuiID right = 0;
+			ImGuiID sceneView2Right = 0;
 			// 注意：返回值是"位于 split 方向"的节点（= out_id_at_dir），不能赋回 center；留在原位的
 			// 那个子节点（out_id_at_opposite_dir）才是新的中央节点。
-			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &right, &center);
+			ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.5f, &sceneView2Right, &center);
 			ImGui::DockBuilderDockWindow(kHierarchyWindow, left);
-			ImGui::DockBuilderDockWindow(kInspectorWindow, left);
+			ImGui::DockBuilderDockWindow(kInspectorWindow, rightColumn);
 			ImGui::DockBuilderDockWindow(kSceneViewWindow, center);
-			ImGui::DockBuilderDockWindow(kSceneView2Window, right);
+			ImGui::DockBuilderDockWindow(kSceneView2Window, sceneView2Right);
 			ImGui::DockBuilderDockWindow(kConsoleWindow, bottom);
-			ImGui::DockBuilderDockWindow(kAssetBrowserWindow, bottomRight);
+			ImGui::DockBuilderDockWindow(kAssetBrowserWindow, bottom);
+			// 默认选中资产页签（design D1 / 对抗验证验收-003）：imgui 1.91.6 没有
+			// `DockBuilderSetNodeSelectedTab`；不显式设置时，页签选中由按 BeginOrder 排序后的自动选择决定
+			// （实测 1.91.6 的 AutoSelectNewTabs 选中按 BeginOrder 排第一的页签，见本 change 红态②证据：
+			// 删掉设置后默认页签会随画窗顺序变）。这里在 `DockBuilderFinish` 之前把底部
+			// 节点的 `ImGuiDockNode::SelectedTabId`（imgui_internal.h:1908）显式写成资产窗的页签 ID：
+			// 页签 ID = `window->GetID("#TAB")`（imgui_internal.h:2690）= `ImHashStr("#TAB", 0, 窗口 ID)`，
+			// 窗口 ID 在窗口尚未 Begin 时也可按名字算出。不许依赖 BeginOrder 兜底。
+			ImGuiID const assetTabId = ImHashStr("#TAB", 0, ImHashStr(kAssetBrowserWindow));
+			if (ImGuiDockNode* bottomNode = ImGui::DockBuilderGetNode(bottom); bottomNode != nullptr)
+			{
+				bottomNode->SelectedTabId = assetTabId;
+			}
 			ImGui::DockBuilderFinish(dockspaceId);
 			m_DockCenterNodeId = center;
-			m_DockSceneView2NodeId = right;
+			m_DockSceneView2NodeId = sceneView2Right;
 			m_DockLayoutBuilt = true;
-			CA_LOG("IMGUIContext：默认 docking 布局已建（左侧 Hierarchy/Inspector、上方左 SceneView / 右 SceneView2、"
-				"下方 Console 与右侧独立节点的资产浏览器；中央节点 {}、右侧节点 {}、底部资产浏览器节点 {}）",
-				static_cast<unsigned int>(center), static_cast<unsigned int>(right),
-				static_cast<unsigned int>(bottomRight));
+			CA_LOG("IMGUIContext：默认 docking 布局已建（Unity 风格：左 Hierarchy、右 Inspector、中央 SceneView / "
+				"SceneView2、底部资产浏览器与 Console 同节点页签且默认选中资产页签；中央节点 {}、SceneView2 右侧节点 {}、"
+				"底部页签节点 {}、资产页签 ID {}）",
+				static_cast<unsigned int>(center), static_cast<unsigned int>(sceneView2Right),
+				static_cast<unsigned int>(bottom), static_cast<unsigned int>(assetTabId));
 		}
 		ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
 		ImGui::End();

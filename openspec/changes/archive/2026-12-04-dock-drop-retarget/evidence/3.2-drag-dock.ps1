@@ -1,4 +1,7 @@
 # dock-drop-retarget 3.2 交互验收脚本（主循环用）
+# ⚠ 不维护（editor-unity-layout，2026-12-05）：默认布局改 Unity 风格后资产浏览器与 Console 同节点页签、
+# 两窗矩形重合，本脚本按 `asset.x+40` 猜页签坐标会点错；后续交互验收按节点读数 + 页签条几何定位，
+# 不再修本脚本。下方原文保持归档时状态。
 # 判据对应 tasks 3.2：①停稳合并（并入帧 ≤ 松手帧 R+2）②输入隔离 ③甩入边界（不交付不崩、再拖成功）
 param(
     [string]$Readings = "E:\Projects\CascadedEngine\test_output\TestEditorImGuiShell_editor.txt",

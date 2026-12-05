@@ -1,0 +1,19 @@
+editor-unity-layout 2.1 证据①：全量两后端回归（与改动前基线逐条一致）
+
+基线（本 change 未改任何源码前，2026-12-05 12:16 用当时的 out\build\x64-debug\bin\GPUBackendTester.exe 跑）：
+  GPUBackendTester.exe --backend d3d12  --headless 10 --report tmp\baseline-d3d12.json   → exit 0，22 条全 pass
+  GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\baseline-vulkan.json  → exit 0，22 条全 pass
+
+最终构建后回归（2026-12-05 12:57，build-final1：BUILD SUCCESSFUL）：
+  GPUBackendTester.exe --backend d3d12  --headless 10 --report tmp\final-d3d12.json   → exit 0
+  GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\final-vulkan.json  → exit 0
+
+读数：
+  d3d12 ：22 条、pass 22、fail 0（tmp\final-d3d12.json）
+  vulkan：22 条、pass 22、fail 0（tmp\final-vulkan.json）
+  比较口径：按顺序逐条比较 name:status（Compare-Object -SyncWindow 0）
+    d3d12  基线 22 条 / 最终 22 条 / 差异 0
+    vulkan 基线 22 条 / 最终 22 条 / 差异 0
+  ⇒ 两后端逐条一致，无回归。
+
+判定：通过。

@@ -1,0 +1,21 @@
+editor-unity-layout 1.1 红态②（可判红版）：删 SelectedTabId + 交换 Begin 顺序（Console 先画）
+
+背景：字面红态「仅删 SelectedTabId」不判红（见 1.1-red2a-literal-no-red.txt：资产窗作为第一个页签
+被 `ImGuiTabBarFlags_AutoSelectNewTabs` 自动选中）。为了让「默认选中落到 Console」这一缺陷状态真实出现、
+证明 `cef_tab_visible == "1"` 值断言能失败，本红态在删 SelectedTabId 的同时把 C# 的 Console 挪到
+资产浏览器之前 Begin（交换 BeginOrder）。验后两者均已改回。
+
+构造：
+- IMGUIContext.cpp：注释掉 `bottomNode->SelectedTabId = assetTabId` 整段；
+- ImGuiEditorShell.cs Draw()：DrawAssetBrowser() 移到 DrawPlaceholder(ConsoleWindow, ...) 之后。
+
+命令：
+  out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend d3d12 --headless 10 --report tmp\red2b-shell.json
+退出码（report 的 exit_code）：1
+result.json：
+  {"name":"TestEditorImGuiShell","status":"fail","duration_ms":10737,"exit_code":1,"error":"E_EDITORSHELL_LAYOUT_TAB: 默认页签不是资产浏览器：cef_tab_visible=[0]（期望 1）"}
+日志（test_output\TestEditorImGuiShell.log）：
+  [TestEditorImGuiShell 失败] E_EDITORSHELL_LAYOUT_TAB: 默认页签不是资产浏览器：cef_tab_visible=[0]（期望 1）
+读数：cef_tab_visible=0（多次采样均为 0）；资产与 Console 仍同节点（node 相等断言不红，红在页签选中值）。
+
+判定：判红成功。证明该值断言可失败；缺陷状态=默认选中 Console。

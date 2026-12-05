@@ -1,0 +1,37 @@
+editor-unity-layout 2.3 文档：docs/testing.md（新断言与 TestImGuiDockingLayout 期望变更）
+
+时间：2026-12-05（apply 期间）
+改动逐处（改前 → 改后）：
+
+1) 第 57 行 TestImGuiDockingLayout 期望：
+   改前：「验 C++ 默认布局（中央节点与左列 Hierarchy/Inspector、底部 Console 的窗矩形与 docked 标记；红态 `E_DOCK_FLOAT` = …）」
+   改后：「验 C++ 默认布局（editor-unity-layout 起为 Unity 风格：Hierarchy 通高左栏、Inspector 通高右栏且与左栏等宽 ±1px、SceneView 中央、Console 在 SceneView 下方；四窗 docked 标记；红态 `E_DOCK_FLOAT` = …）」
+
+2) 第 63 行 TestEditorImGuiShell 断言：
+   改前：「四窗（SceneView / 资产浏览器 / Hierarchy / Console）经 C++ GetWindowRect + IsWindowDocked 存在、GetDockSpaceRootRect 有 dock 主机、窗口计数不超基线…」
+   改后：「五窗（SceneView / 资产浏览器 / Hierarchy / Console / Inspector）经 C++ GetWindowRect + IsWindowDocked 存在、GetDockSpaceRootRect 有 dock 主机、默认布局值断言（shell_dock_node_asset == shell_dock_node_console、cef_tab_visible=1、hierarchy.x < sceneview.x < inspector.x、左右栏宽相等 ±1px）、窗口计数不超基线…」
+   同段「读数键齐全（五窗/内容区/…）」→「读数键齐全（六窗/内容区/…）」。
+
+3) 第 67 行 TestDockDropRetarget 自建布局：
+   改前：「同构默认布局（Hierarchy/SceneView/Console/资产浏览器，dockspace 先于各窗提交…）；把资产浏览器脱离节点成浮窗」
+   改后：「同构默认布局（editor-unity-layout 起的 Unity 风格：Hierarchy 左栏 / Inspector 右栏 / SceneView 中央 / 底部 Console + 资产浏览器同节点页签，dockspace 先于各窗提交…）；先断言初始布局里资产与 Console 同节点（生产形态），再把资产浏览器脱离节点成浮窗」
+
+4) 第 69 行读数键说明：
+   改前：「两处 requireReadings(...) 名单都含 shell_dock_node_asset/shell_dock_node_console（cef_tab_visible 在第二处名单里）」
+   改后：追加「editor-unity-layout 起还含 shell_winrect_inspector（两处）与 shell_window_inspector（两处）」。
+
+5) 第 61 行 TestImGuiAssetBrowser 的旧布局描述（避免与新布局矛盾）：
+   改前：「DockBuilder 名单把它分配到**底部独立节点**（与 Console 不同节点，否则页签只渲选中页、截图拍不到）」
+   改后：「DockBuilder 名单把它分配到**底部单节点**（editor-unity-layout 起与 Console 同节点页签；本用例只画资产窗，节点里只有这一个窗，截图能拍到资产页）」。
+
+过期判据（可失败，实测输出）：
+  Select-String -Path docs\testing.md -Pattern 'Inspector 与 Hierarchy 在同一个左节点' → 0 命中
+  Select-String -Path docs\testing.md -Pattern '底部独立节点（与 Console 不同节点' → 0 命中
+  Select-String -Path docs\testing.md -Pattern 'Inspector 通高右栏且与左栏等宽' → 1 命中
+  Select-String -Path docs\testing.md -Pattern '默认布局值断言' → 1 命中
+  Select-String -Path docs\testing.md -Pattern 'shell_winrect_inspector' → 1 命中
+  （旧布局描述已清，新描述在。）
+
+ROADMAP：`docs/ROADMAP.md` 第 148 行已有本 change 的「进行中」立项段；按 tasks 2.3 括注「（归档时）」在归档时更新阶段状态与「最后更新」日期，本 apply 不动归档字段。
+
+判定：通过（docs/testing.md 五处更新完成；ROADMAP 归档时项按任务措辞保留）。

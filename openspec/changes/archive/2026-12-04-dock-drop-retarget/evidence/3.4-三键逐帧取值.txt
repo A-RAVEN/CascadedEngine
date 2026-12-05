@@ -1,4 +1,9 @@
-﻿dock-drop-retarget 3.4：TestEditorImGuiShell 五次复跑的三键逐帧取值（按出现顺序，逗号分隔，不折叠）
+# 基线更新（editor-unity-layout，2026-12-05）：默认布局改 Unity 风格后，三键默认值从 6/5/1 变为 6/6/1
+# （资产浏览器与 Console 同节点页签，Console 节点 ID 由 5 变为与资产相同的 6）。新实测（两轮、共同帧逐字 0 处不符、
+# 每轮取值集合单值）见 openspec/changes/editor-unity-layout/evidence/2.1-dock-drop-3.4-三键基线.txt。
+# 下方为 dock-drop-retarget 归档时的历史原文，保留不覆盖。
+
+dock-drop-retarget 3.4：TestEditorImGuiShell 五次复跑的三键逐帧取值（按出现顺序，逗号分隔，不折叠）
 （A/B 为任务要求的两轮；C/D/E 为帧数方差诊断的补充复跑。每行一个键。）
 
 【A 轮】

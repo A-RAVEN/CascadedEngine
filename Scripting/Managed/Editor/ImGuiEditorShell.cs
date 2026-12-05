@@ -2,7 +2,7 @@
 //
 // 它是什么：`CASCADED_EDITOR_UI=imgui` 时由 `EditorService` 启动的 C# IImGuiUI 实现。C++ 侧的编辑器
 // 载体（GPUBackendTester 的编辑器模式）在 `CASCADED_IMGUI_DOCKING_FRAME=1` 的门控帧路径里每帧调
-// `OnFrame`，壳在这里画四个窗（全部用 IMGUIContext.cpp 的 DockBuilder 名单现有英文名）：
+// `OnFrame`，壳在这里画五个窗（全部用 IMGUIContext.cpp 的 DockBuilder 名单现有英文名）：
 //   * `SceneView`（scene id=0）—— 外部 GPUTexture，内容与 EditorSceneView 同款（三红顶点三角 +
 //     着色器 Shaders/Test/TestSimpleTriangle + 清屏 (0,0.5,0,1)），经 `DockingSceneTarget` 渲、不 Present；
 //     纹理尺寸按 SceneView 返回的内容区 1:1 重建（D4）；
@@ -11,13 +11,15 @@
 //     `Resize` → `WasResized`），纹理即内容区宽高比，`SceneView` 按内容区 1:1 画出、不再拉伸；
 //     旧的 WebView2 快照链（AssetBrowserProbe 嵌入模式）
 //     不再参与生产壳，`WebViewPanelHost` 类本身与其快照能力保留给两个独立用例。
-//   * `Hierarchy` / `Console` —— 占位文本（真 Hierarchy / 检查器 / 命令协议都是后续批，本批不做）。
+//   * `Hierarchy` / `Console` / `Inspector` —— 占位文本（真 Hierarchy / 检查器 / 命令协议都是后续批，
+//     本批不做）。Inspector 是 editor-unity-layout 1.2 新增的右栏占位窗（窗口名沿用 C++ 名单既有契约，
+//     内容=「未选中对象」）。
 //
 // 与既有壳的关系：不改 EditorSceneView 语义（它继续服务 WebView2 壳的 backbuffer 像素证据），也不改
 // AssetBrowserProbe 的 SceneId=1；复用它的面板机制而不是复制一份。UI=imgui 时 EditorService 强制
 // 仅后端（SHELL=off）：不建 WebView2 编辑器壳窗，HTTP/WS 供数照常。
 //
-// 读数（design D7）：本壳写 `shell_*`（OnFrame 计数 / 四窗绘制标记 / 内容区 / 捕获计数 / 输入帧号 /
+// 读数（design D7）：本壳写 `shell_*`（OnFrame 计数 / 五窗绘制标记 / 内容区 / 捕获计数 / 输入帧号 /
 // 关停与 UDF 收尾）；C++ 载体补写 `shell_frame` / `shell_pump` / `shell_platform_viewports` /
 // `shell_hung` / `shell_winrect_*` / `shell_dock_root`（这些是 ImGui 平台视口与 Win32 消息泵的概念，
 // 托管侧取不到）。两边写同一个 `CASCADED_EDITOR_READINGS_FILE`，用例按键逐个核对，缺键判红。
@@ -53,6 +55,8 @@ namespace Scripting.Managed.Editor
 
         internal const string HierarchyWindow = "Hierarchy";
         internal const string ConsoleWindow = "Console";
+        // editor-unity-layout 1.2：Inspector 占位窗（窗口名 = IMGUIContext.cpp 的既有名单契约，不新增名单）。
+        internal const string InspectorWindow = "Inspector";
         internal const string AssetBrowserWindow = CefPanelHost.WindowTitle;
 
         private static readonly string ReadingsVariable = "CASCADED_EDITOR_READINGS_FILE";
@@ -79,6 +83,7 @@ namespace Scripting.Managed.Editor
         private static int s_windowAsset;
         private static int s_windowHierarchy;
         private static int s_windowConsole;
+        private static int s_windowInspector;
         private static SceneViewRect s_lastSceneRect;
         private static bool s_hasSceneRect;
 
@@ -169,7 +174,7 @@ namespace Scripting.Managed.Editor
                 s_active = true;
                 Write("shell_asset_source=cef");
                 Host.LogFromEditor("[ImGui 壳] 已启动：SceneView(id=" + SceneViewSceneId + ") + CEF 资产浏览器(id=" +
-                                   CefPanelHost.SceneId + ") + Hierarchy/Console 占位；IImGuiUI 句柄 " + s_uiHandle);
+                                   CefPanelHost.SceneId + ") + Hierarchy/Console/Inspector 占位；IImGuiUI 句柄 " + s_uiHandle);
             }
             catch (Exception ex)
             {
@@ -233,6 +238,9 @@ namespace Scripting.Managed.Editor
             DrawAssetBrowser();
             DrawPlaceholder(HierarchyWindow, "Hierarchy：占位窗（真 Hierarchy 后续批）", ref s_windowHierarchy);
             DrawPlaceholder(ConsoleWindow, "Console：占位窗（日志/命令协议后续批）", ref s_windowConsole);
+            // editor-unity-layout 1.2：右栏 Inspector 占位窗（内容固定一行「未选中对象」；真实检查器内容
+            // 留给后续 change 接 asset-browser-v2 的选中态）。
+            DrawPlaceholder(InspectorWindow, "未选中对象", ref s_windowInspector);
             s_draw = 1;
         }
 
@@ -272,7 +280,7 @@ namespace Scripting.Managed.Editor
                 s_windowSceneView = 1;
                 return;
             }
-            // 场景纹理没建起来：仍然提交同名窗（五窗存在判据不因渲染失败而消失），只写占位文本。
+            // 场景纹理没建起来：仍然提交同名窗（六窗存在判据不因渲染失败而消失），只写占位文本。
             DrawPlaceholder(SceneViewWindow, "SceneView：场景纹理未就绪", ref s_windowSceneView);
         }
 
@@ -285,7 +293,7 @@ namespace Scripting.Managed.Editor
                 s_windowAsset = 1;
                 return;
             }
-            // CefPanelHost 已经画了同名窗口（显式错误态），这里只标记窗存在（五窗判据不因面板失败消失）。
+            // CefPanelHost 已经画了同名窗口（显式错误态），这里只标记窗存在（六窗判据不因面板失败消失）。
             s_windowAsset = CefPanelHost.Active ? 1 : 0;
         }
 
@@ -320,11 +328,12 @@ namespace Scripting.Managed.Editor
             Append(block, "shell_mode", Enabled ? "imgui" : "off");
             Append(block, "shell_onframe", s_frame);
             Append(block, "shell_draw", s_draw);
-            // 五窗：四个具名窗 + dock 主机（dock 主机由 C++ 载体写 `shell_dock_root`，这里只写四窗标记）。
+            // 六窗：五个具名窗 + dock 主机（dock 主机由 C++ 载体写 `shell_dock_root`，这里只写五窗标记）。
             Append(block, "shell_window_sceneview", s_windowSceneView);
             Append(block, "shell_window_asset", s_windowAsset);
             Append(block, "shell_window_hierarchy", s_windowHierarchy);
             Append(block, "shell_window_console", s_windowConsole);
+            Append(block, "shell_window_inspector", s_windowInspector);
             Append(block, "shell_rect_sceneview", s_hasSceneRect ? RectText(s_lastSceneRect) : "-");
             Append(block, "shell_rect_asset",
                 CefPanelHost.HasPanelRect ? RectText(CefPanelHost.PanelRect) : "-");

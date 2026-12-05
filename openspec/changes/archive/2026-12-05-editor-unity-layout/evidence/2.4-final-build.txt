@@ -1,0 +1,33 @@
+editor-unity-layout 2.4 最终构建与 2.1 用例复跑一致
+
+时间：2026-12-05 13:12（最终构建 build-final3；源码为最终态，构建后未再改源码）
+命令：python build.py --config Debug --configure
+退出码：0
+日志末行（tmp\build-final3.log）：
+  [耗时] configure 16.4s / codegen 2.7s / 编译 24.0s / 托管侧 2.6s / 前端 5.1s / 合计 210.0s
+  ============================================================
+  BUILD SUCCESSFUL
+  ============================================================
+_build_run.bat：不存在（Test-Path=False）。
+说明：build-final2（13:04）之后只改了一处 C++ 注释（把「Tabs.back() 兜底选 Console」的旧推演改为实测的
+AutoSelectNewTabs 机制），无逻辑变更；build-final3 为该注释修正后的最终构建。
+
+2.1 用例复跑（最终构建后，13:12–13:14）：
+  GPUBackendTester.exe --backend d3d12  --headless 10 --report tmp\f3-d3d12.json  → exit 0，22 条 pass
+  GPUBackendTester.exe --backend vulkan --headless 10 --report tmp\f3-vulkan.json → exit 0，22 条 pass
+  与 2.1 首轮（tmp\r2-*.json）按顺序逐条比较 name:status：
+    d3d12  22 条 / pass 22 / 差异 0
+    vulkan 22 条 / pass 22 / 差异 0
+  CoreTests.exe → exit 0，PASSED 26 行（tmp\f3-CoreTests.log）
+  五个独立用例单列：
+    TestImGuiDockingFrame    --headless 4 → exit 0，pass
+    TestImGuiDockingLayout   --headless 4 → exit 0，pass
+    TestImGuiSceneViewSpike  --headless 4 → exit 0，pass
+    TestImGuiDockingSceneView --headless 8 → exit 0，pass
+    TestDockDropRetarget --backend d3d12 --headless 5 → exit 0，pass
+  TestEditorImGuiShell --backend d3d12 --headless 10 → exit 0，pass，12465ms
+    值断言日志（tmp\f3-shell-d3d12-calog.log）：
+      TestEditorImGuiShell 1.1/1.2：Unity 默认布局值断言通过 —— asset=console 节点 6、cef_tab_visible=1、
+      hierarchy.x=73 < sceneview.x=254 < inspector.x=613、左右栏宽 179 vs 180（±1px）
+
+判定：通过（最终构建 exit 0 且逐字 BUILD SUCCESSFUL；2.1 用例复跑结果与首轮逐条一致）。

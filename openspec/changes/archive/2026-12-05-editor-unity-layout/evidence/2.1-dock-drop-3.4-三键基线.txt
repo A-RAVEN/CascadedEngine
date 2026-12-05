@@ -1,0 +1,24 @@
+editor-unity-layout 2.1：dock-drop-retarget 3.4 三键序列基线按实更新（旧 6/5/1 → 新 6/6/1）
+
+口径沿用 dock-drop-retarget 3.4：TestEditorImGuiShell headless 默认态复跑两次，取
+`shell_dock_node_asset` / `shell_dock_node_console` / `cef_tab_visible` 三键的逐帧取值序列；
+比较「共同帧逐帧逐字 0 处不符 + 每轮取值集合为单值」。
+本轮 A = d3d12 复跑，B = vulkan 复跑（读数文件 tmp\shell-A-readings.txt / tmp\shell-B-readings.txt）。
+
+读数：
+  键 shell_dock_node_asset   ：A 251 帧 取值集合=[6]；B 473 帧 取值集合=[6]；共同帧 251，逐帧不符 0
+  键 shell_dock_node_console ：A 251 帧 取值集合=[6]；B 473 帧 取值集合=[6]；共同帧 251，逐帧不符 0
+  键 cef_tab_visible         ：A 250 帧 取值集合=[1]；B 472 帧 取值集合=[1]；共同帧 250，逐帧不符 0
+
+新旧基线对照：
+  旧（2026-12-04 归档的 dock-drop-retarget 3.4 读数）：shell_dock_node_asset=6、shell_dock_node_console=5、cef_tab_visible=1
+  新（本 change Unity 布局：资产与 Console 同节点页签）：  shell_dock_node_asset=6、shell_dock_node_console=6、cef_tab_visible=1
+  → 变化原因：默认布局从「底部两独立节点」改为「底部单节点、两窗同节点页签」，Console 节点 ID 由 5 变为与资产相同的 6。
+
+两轮帧数不同（251 vs 473）的原因：用例内按 CEF 异步进度等帧的既有循环使总长天然不同（dock-drop 3.4 修订记录已裁定），
+比较只取共同帧且不折叠序列；三键在各自整轮内均为单值，不存在中途切换。
+
+归档文件同步：openspec/changes/archive/2026-12-04-dock-drop-retarget/evidence/3.4-三键逐帧取值.txt 顶部已加「基线更新」说明，
+指向本文件；归档原文保留不覆盖。归档脚本 3.2-drag-dock.ps1 顶部已标注「不维护」（editor-unity-layout 2.1）。
+
+判定：通过。

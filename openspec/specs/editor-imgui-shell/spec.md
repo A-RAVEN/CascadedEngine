@@ -2,18 +2,18 @@
 
 ## Purpose
 
-ImGui docking 壳作为生产编辑器的第一切片（本能力由 `editor-imgui-shell` 落地并归档）：`CASCADED_EDITOR_UI=imgui` 时由 C++ 帧宿主每帧驱动门控 docking 帧循环并经 `SetFrameCallback` 回调 C# `ImGuiEditorShell`，壳内五个窗（SceneView / 资产浏览器 / Hierarchy / Console 与 dock 主机）真实出现；SceneView 走外部纹理跨图路径渲占位三角，资产浏览器窗嵌网页，交互节奏为 SceneView 每帧渲、网页面板按可配间隔捕获且输入后补捕，消息泵判据用 `IsHungAppWindow`；真实鼠标可点资产树，资产浏览器可拖出成平台视口并拖回。webview（默认）路径零回归，imgui 时 EditorService 走仅后端（SHELL=off）供数。检查器面板、命令协议、真场景框架、键盘/IME 不在本能力内。
+ImGui docking 壳作为生产编辑器的第一切片（本能力由 `editor-imgui-shell` 落地并归档）：`CASCADED_EDITOR_UI=imgui` 时由 C++ 帧宿主每帧驱动门控 docking 帧循环并经 `SetFrameCallback` 回调 C# `ImGuiEditorShell`，壳内六个窗（SceneView / 资产浏览器 / Hierarchy / Console / Inspector 与 dock 主机）真实出现（六窗与 Unity 风格默认布局由 `editor-unity-layout` 落地：左 Hierarchy / 右 Inspector / 中 SceneView / 底部资产+Console 同节点页签）；SceneView 走外部纹理跨图路径渲占位三角，资产浏览器窗嵌网页（CEF 实时帧），交互节奏为 SceneView 每帧渲，消息泵判据用 `IsHungAppWindow`；真实鼠标可点资产树，资产浏览器可拖出成平台视口并拖回。webview（默认）路径零回归，imgui 时 EditorService 走仅后端（SHELL=off）供数。真实检查器内容、命令协议、真场景框架、键盘/IME 不在本能力内。
 
 ## Requirements
 
 ### Requirement: 编辑器必须有 C++ ImGui 帧宿主驱动门控帧循环
 
-`CASCADED_EDITOR_UI=imgui` 时，编辑器载体 MUST 初始化 IMGUIContext 并每帧驱动门控 docking 帧循环（NewFrame→dockspace→OnFrame→Render→PrepareDrawData→Draw→Present→ExecuteGraph），经 SetFrameCallback 把 OnFrame 回调给 C# ImGuiEditorShell；同时开 `CASCADED_IMGUI_DOCKING_FRAME=1`。webview（默认）MUST NOT 初始化该帧宿主（零回归）。ImGui 壳的五窗（SceneView/资产浏览器/Hierarchy/Console + dock 主机）MUST 真实出现并可读数。
+`CASCADED_EDITOR_UI=imgui` 时，编辑器载体 MUST 初始化 IMGUIContext 并每帧驱动门控 docking 帧循环（NewFrame→dockspace→OnFrame→Render→PrepareDrawData→Draw→Present→ExecuteGraph），经 SetFrameCallback 把 OnFrame 回调给 C# ImGuiEditorShell；同时开 `CASCADED_IMGUI_DOCKING_FRAME=1`。webview（默认）MUST NOT 初始化该帧宿主（零回归）。ImGui 壳的六窗（SceneView/资产浏览器/Hierarchy/Console/Inspector + dock 主机）MUST 真实出现并可读数。
 
-#### Scenario: imgui 壳帧宿主驱动五窗
+#### Scenario: imgui 壳帧宿主驱动六窗
 
 - **WHEN** UI=imgui 起编辑器跑若干帧
-- **THEN** OnFrame 每帧被调（帧号递增）、ImGui 五窗存在（读数可核）、呈现正常；**红态：无帧宿主（OnFrame 不调）则五窗不存在判红**
+- **THEN** OnFrame 每帧被调（帧号递增）、ImGui 六窗存在（读数可核）、呈现正常；**红态：无帧宿主（OnFrame 不调）则六窗不存在判红**
 
 #### Scenario: webview 默认无帧宿主
 
@@ -22,12 +22,17 @@ ImGui docking 壳作为生产编辑器的第一切片（本能力由 `editor-img
 
 ### Requirement: ImGui 壳必须显示场景与资产浏览器且拖出原生窗口
 
-ImGui 壳 MUST 含：SceneView 窗（id=0，渲三红顶点三角+清屏 (0,0.5,0,1) 进外部纹理，尺寸 1:1 跟随内容区）、资产浏览器窗（id=1，复用 AssetBrowserProbe 加载 assets.html，真实 30 条含 Shaders/Game/Images）、Hierarchy/Console 占位窗；dock 用 C++ 名单现有英文名（不新增名单项、不用中文「检查器」——检查器面板本批不做）。真实鼠标 MUST 可点资产树（完整转发链，details.open 变化）；拖资产浏览器出主窗 MUST 生成新平台视口（用户拖拽首验，红态：拖拽不生成视口判红）。
+ImGui 壳 MUST 含：SceneView 窗（id=0，渲三红顶点三角+清屏 (0,0.5,0,1) 进外部纹理，尺寸 1:1 跟随内容区）、资产浏览器窗（id=1，CEF 实时面板，真实资产树含 Shaders/Game/Images，计数随资产批基线——当前 62）、Hierarchy 窗、Console 窗、**Inspector 占位窗**（窗口名用 C++ 名单既有 `Inspector` 契约、名单不新增，内容占位「未选中对象」，真实检查器内容留后续）。**默认布局 MUST 为 Unity 风格**（用户 2026-12-05 裁定「给我参考unity做」；结构参照 Unity 官方手册默认布局）：Hierarchy 通高左栏、Inspector 通高右栏、SceneView 居中、底部单节点内资产浏览器与 Console 同节点页签且**默认选中资产页签**（显式设节点选中页签，不依赖 Begin 顺序兜底）；栏宽比例：左 0.25（既有值）、右=根宽 0.25（拆分比例 1/3，对称）、底 0.55（既有值），左右栏宽 MUST 相等（±1 物理像素）。默认态读数 MUST 满足：`shell_dock_node_asset==shell_dock_node_console`、`cef_tab_visible=1`、Hierarchy 矩形在左、Inspector 矩形在右、SceneView 居中。真实鼠标 MUST 可点资产树（完整转发链，details.open 变化）；拖资产浏览器出主窗 MUST 生成新平台视口（红态：拖拽不生成视口判红）；拖回经 ImGui 原生停靠并入目标节点。
 
-#### Scenario: 三面板显示正确
+#### Scenario: 四区布局与页签默认态
 
-- **WHEN** imgui 壳起来后捕获各窗区域
-- **THEN** SceneView 区域背景 MUST=`(0,128,0)`、三角=`(255,0,0)`（容差 ±2 多点采样）；资产树 MUST=真实 30 条含 Shaders/Game/Images
+- **WHEN** imgui 壳起来后读窗口矩形与节点读数
+- **THEN** Hierarchy 在左栏、Inspector 在右栏、SceneView 居中、左右栏宽相等（±1px）；资产与 Console 节点 ID 相等且 `cef_tab_visible=1`；SceneView 区域背景 MUST=`(0,128,0)`、三角=`(255,0,0)`（容差 ±2 多点采样）；资产树 MUST=真实条目含 Shaders/Game/Images；**红态：底部改回双独立节点则同节点值断言判红；默认选中落到 Console 则 `cef_tab_visible=1` 值断言判红；Inspector 不 Begin 则右栏断言判红；右栏比例错（左右不等宽）则对称断言判红**
+
+#### Scenario: 切 Console 页签
+
+- **WHEN** 真实鼠标点底部 Console 页签
+- **THEN** Console 可见、`cef_tab_visible=0`、资产面板输入隔离生效（既有机制）；点回资产页签恢复
 
 #### Scenario: 点资产树折叠
 
@@ -41,12 +46,7 @@ ImGui 壳 MUST 含：SceneView 窗（id=0，渲三红顶点三角+清屏 (0,0.5,
 
 ### Requirement: 交互节奏必须不饿死消息泵且有读数通道
 
-SceneView MUST 每帧渲；面板捕获默认每 30 帧（`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 可配，沿用 CaptureIntervalTicks=30 出处）+ 输入后立即补（补捕帧号−输入帧号≤1）；捕获异步不阻塞帧循环；动态降频 MUST 记实际间隔。连续交互后 `IsHungAppWindow==0`。ImGui 壳 MUST 有读数文件（五窗存在/各内容区/捕获 ok/fail/skip/最后捕获帧号/平台视口数/消息泵计数），缺一键判红。两新门控键 MUST 进全部环境清理守卫；两离屏面板 MUST 有关停落点（控制器 Close+UDF 残留检查）；捕获失败保留旧纹理且读数标记最后捕获帧（陈旧可见）。
-
-#### Scenario: 节奏与输入补捕
-
-- **WHEN** 连续运行且中途点一下资产树
-- **THEN** 面板捕获计数按 30 帧间隔增长（非每帧），点击后补捕帧号−输入帧号≤1
+SceneView MUST 每帧渲；资产面板为 CEF 实时帧（实时性/输入延迟判据由 `cef-webview` 能力承载，快照捕获机制与 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 已随 `cef-realtime-web-panel` 退役删除）。连续交互后 `IsHungAppWindow==0`。ImGui 壳 MUST 有读数文件（六窗存在/各内容区/平台视口数/消息泵计数/`cef_tab_visible`/`shell_dock_node_asset`/`shell_dock_node_console`），缺一键判红。门控键 MUST 进全部环境清理守卫；CEF 面板 MUST 有关停落点（CefPanelHost 关闭+UDF 残留检查）。
 
 #### Scenario: 连续交互不未响应
 
@@ -56,7 +56,7 @@ SceneView MUST 每帧渲；面板捕获默认每 30 帧（`CASCADED_EDITOR_PANEL
 #### Scenario: 读数通道与守卫
 
 - **WHEN** imgui 壳运行中读数并检查清理清单
-- **THEN** 读数含五窗/内容区/捕获计数/平台视口/泵计数键（缺一键判红）；`CASCADED_EDITOR_UI` 与 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 在全部环境清理守卫
+- **THEN** 读数含六窗/内容区/平台视口/泵计数/页签可见性/节点 ID 键（缺一键判红）；`CASCADED_EDITOR_UI` 在全部环境清理守卫
 
 ### Requirement: 集成用例必须注册且视觉验收给用户看
 

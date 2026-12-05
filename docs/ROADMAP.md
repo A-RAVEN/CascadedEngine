@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-04
+**最后更新**：2026-12-05
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -145,9 +145,9 @@
 
 **临时根统一已落地（2026-12-04）**：change `temp-dirs-to-workspace` 10/10 完成并归档到 `openspec/changes/archive/2026-12-04-temp-dirs-to-workspace/`——C++/C# 两侧的临时目录统一到工作区 `<仓库根>\tmp`（`CASCADED_TMP_DIR` 优先；找不到仓库根显式报错，不静默退回 `%TEMP%`），测试、脚本、`CSharpHost/README.md` 的 `%TEMP%` 引用同批迁移；`imgui-webview-panel` 的宿主要求 MODIFIED（UDF 根改为统一临时根）且 Purpose 段手工同步。
 
-**Unity 风格默认布局已立项（2026-12-05，进行中）**：用户裁定「你这个默认布局不是我定的我也不喜欢，给我参考unity做」——默认布局改左 Hierarchy/中 SceneView/右 Inspector/底部资产+Console 同节点页签（默认选中资产页），Inspector 占位窗落地；比例复用既有值不发明新数字。change `editor-unity-layout`。
+**Unity 风格默认布局已落地（2026-12-05）**：用户裁定「你这个默认布局不是我定的我也不喜欢，给我参考unity做」——默认布局改左 Hierarchy/中 SceneView/右 Inspector/底部资产+Console 同节点页签（默认选中资产页），Inspector 占位窗落地；比例复用既有值不发明新数字。change `editor-unity-layout` 6/6 完成并归档到 `openspec/changes/archive/2026-12-05-editor-unity-layout/`。生效规范 `openspec/specs/editor-imgui-shell/spec.md` MODIFIED 2 条（「编辑器必须有 C++ ImGui 帧宿主驱动门控帧循环」五窗→六窗、「ImGui 壳必须显示场景与资产浏览器且拖出原生窗口」Unity 布局整条替换）。
 
-**资产管理器完善已立项（2026-12-04，进行中）**：用户裁定「先完善资产管理器」并勾选三项——文件选中+详情（按需拉取，AssetEntry 维持两字段极简）、搜索/过滤框（纯前端）、shLib 程序集展开（库节点+模块子条目，数据来自既有提取链；slang 反射明确不做留后续）。change `asset-browser-v2`，即资产浏览器生长路径 v1→v2 的落地批（缩略图为 v3 候选，用户未勾）。
+**资产管理器完善已落地（2026-12-05）**：用户裁定「先完善资产管理器」并勾选三项——文件选中+详情（按需拉取，AssetEntry 维持两字段极简）、搜索/过滤框（纯前端）、shLib 程序集展开（库节点+模块子条目，数据来自既有提取链；slang 反射明确不做留后续）。change `asset-browser-v2` 9/9 完成并归档到 `openspec/changes/archive/2026-12-05-asset-browser-v2/`，即资产浏览器生长路径 v1→v2 的落地批（缩略图为 v3 候选，用户未勾）。生效规范 `openspec/specs/editor-asset-browser/spec.md` MODIFIED 1 条（协议加法必须以 PROTOCOL.md 为唯一事实源：asset-details 命令/八错误码/shader-module 虚拟路径基准/握手 assetV2 字段）+ ADDED 3 条（选中+详情/路径过滤/shader 库模块虚拟子条目），要求数 5→8。
 
 ### 阶段 7：独立程序与验证游戏
 
