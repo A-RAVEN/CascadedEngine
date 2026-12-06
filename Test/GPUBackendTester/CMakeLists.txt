@@ -37,6 +37,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE dbghelp)
 # 必须从**这个 exe** 导出（不能放进 CefWebView.dll）。.def 是纯 ASCII（中文注释会吃掉 EXPORTS 段，
 # spike 实测）；/DEF 不自动进重建依赖，所以显式登记 LINK_DEPENDS。
 if (MSVC)
+  # Optimized builds of the integration-test translation unit exceed the COFF section limit.
+  set_property(SOURCE Main.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:/bigobj>")
   target_link_options(${PROJECT_NAME} PRIVATE "/DEF:${CMAKE_CURRENT_SOURCE_DIR}/gpu_exports.def")
   set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/gpu_exports.def")

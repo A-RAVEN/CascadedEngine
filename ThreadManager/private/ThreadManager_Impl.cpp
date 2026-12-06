@@ -4,6 +4,8 @@
 #include <CASTL/CAChrono.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
+#include <algorithm>
+#include <unordered_set>
 #include <iostream>   // 旧头删掉之后要自己带（本文件用了 castl::cout / std::cerr）
 
 namespace thread_management
@@ -193,6 +195,8 @@ namespace thread_management
         // virtual-calls into freed memory (ThreadManager.DLL RVA ~0x3405C).
         catimer::SetGlobalTimerSystem(nullptr);
         Stop();
+        if (g_ThreadLocalData.manager == this)
+            g_ThreadLocalData = {};
     }
 
     void ThreadManager_Impl::EnqueueSetupTask()
@@ -256,18 +260,12 @@ namespace thread_management
     }
     void ThreadManager_Impl::AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs)
     {
-        size_t queueID;
-        {
-            castl::unique_lock guard(m_Mutex);
-            queueID = m_SharedTaskQueues.size();
-            m_DedicateThreadMap.SetThreadIndex(name, queueID);
-            m_SharedTaskQueues.emplace_back(this, threadIDs);
-        }
-
-		for (uint32_t threadID : threadIDs)
-		{
-			m_TaskWorkers[threadID].AddQueue(queueID);
-		}
+        castl::unique_lock guard(m_Mutex);
+        const auto queueID = m_SharedTaskQueues.size();
+        auto& queue = m_SharedTaskQueues.emplace_back(this, threadIDs);
+        for (auto id : threadIDs)
+            m_TaskWorkers[id].AddQueue(queue);
+        m_DedicateThreadMap.SetThreadIndex(name, queueID);
     }
     CTask_Impl1* ThreadManager_Impl::NewTask()
     {
@@ -346,18 +344,15 @@ namespace thread_management
 
     void ThreadManager_Impl::EnqueueTaskNode(TaskNode* enqueueNode)
     {
-        CA_ASSERT(enqueueNode->m_Running.load() == TaskNodeState::ePrepare, "Task Node Not Prepared");
-        CA_ASSERT_BREAK(enqueueNode->Valid(), "Invalid Task Node");
-		uint32_t queueID = m_DedicateThreadMap.GetThreadIndex(enqueueNode->m_ThreadKey);
-		m_SharedTaskQueues[queueID].EnqueueTaskNodes({ enqueueNode });
+        if (m_EventManager.WaitEventDone(enqueueNode))
+            EnqueueReadyNode(enqueueNode);
     }
-    
-    void ThreadManager_Impl::EnqueueTaskNodes_Loop(castl::array_ref<TaskNode*> nodes)
+
+    void ThreadManager_Impl::EnqueueReadyNode(TaskNode* node)
     {
-        for (TaskNode* node : nodes)
-        {
-            EnqueueTaskNode(node);
-        }
+        castl::shared_lock guard(m_Mutex);
+        auto queueID = m_DedicateThreadMap.GetThreadIndex(node->m_ThreadKey);
+        m_SharedTaskQueues[queueID].EnqueueTaskNodes({node});
     }
 
     void ThreadManager_Impl::SignalEvent(cacore::NameHash const& eventName, uint64_t signalFrame)
@@ -654,126 +649,119 @@ namespace thread_management
     //}
     void TaskNodeEventManager::SignalEvent(ThreadManager_Impl& threadManager, cacore::NameHash const& eventKey, uint64_t signalFrame)
     {
-        castl::lock_guard<castl::mutex> guard(m_Mutex);
-        auto found = m_EventMap.find(eventKey);
-        if (found == m_EventMap.end())
+        castl::vector<TaskNode*> ready;
         {
-            found = m_EventMap.insert(castl::make_pair(eventKey, m_EventWaitLists.size())).first;
-            m_EventWaitLists.emplace_back();
+            castl::lock_guard guard(m_Mutex);
+            auto& event = m_Events[eventKey];
+            event.hasSignal = true;
+            event.signaledFrame = (std::max)(event.signaledFrame, signalFrame);
+            std::erase_if(event.waiting, [&](TaskNode* node) {
+                if (node->GetCurrentFrame() > event.signaledFrame)
+                    return false;
+                ready.push_back(node);
+                return true;
+            });
         }
-        auto& waitList = m_EventWaitLists[found->second];
-        waitList.Signal(signalFrame);
-        if (!waitList.m_WaitingFrames.empty())
-        {
-            while (!waitList.m_WaitingFrames.empty() && waitList.m_WaitingFrames.front().first <= waitList.m_SignaledFrame)
-            {
-                auto waitCount = waitList.m_WaitingFrames.front().second;
-                waitList.m_WaitingFrames.pop_front();
-                for (uint32_t i = 0; i < waitCount; ++i)
-                {
-                    TaskNode* waitNode = waitList.m_WaitingTasks.front();
-                    waitList.m_WaitingTasks.pop_front();
-                    threadManager.EnqueueTaskNode(waitNode);
-                }
-            }
-        }
+        for (auto* node : ready)
+            threadManager.EnqueueReadyNode(node);
     }
+
     bool TaskNodeEventManager::WaitEventDone(TaskNode* node)
     {
         if (!node->m_EventName.Valid())
-        {
-            castl::lock_guard<castl::mutex> guard(m_Mutex);
-            auto found = m_EventMap.find(node->m_EventName);
-            if (found != m_EventMap.end())
-            {
-                auto& waitList = m_EventWaitLists[found->second];
-                if (waitList.m_SignaledFrame < node->m_CurrentFrame)
-                {
-                    waitList.m_WaitingTasks.push_back(node);
-                    if (waitList.m_WaitingFrames.empty() || waitList.m_WaitingFrames.back().first < node->m_CurrentFrame)
-                    {
-                        waitList.m_WaitingFrames.push_back(castl::make_pair(node->m_CurrentFrame, 1));
-                    }
-                    else
-                    {
-                        waitList.m_WaitingFrames.back().second++;
-                    }
-                    return false;
-                }
-            }
-        }
-        return true;
+            return true;
+        castl::lock_guard guard(m_Mutex);
+        auto& event = m_Events[node->m_EventName];
+        if (event.hasSignal && event.signaledFrame >= node->GetCurrentFrame())
+            return true;
+        event.waiting.push_back(node);
+        return false;
     }
 
     TaskScheduler_Impl::TaskScheduler_Impl(TaskBaseObject* owner, ThreadManager_Impl* owningManager, TaskNodeAllocator* allocator)
         : m_Owner(owner), m_OwningManager(owningManager), m_Allocator(allocator)
     {
-        m_EntryWorkerID = g_ThreadLocalData.threadIndex;
+    }
+
+    void TaskScheduler_Impl::Submit(castl::array_ref<TaskBase*> nodes, bool submitAll)
+    {
+        castl::vector<TaskBase*> batch;
+        {
+            castl::unique_lock guard(m_Mutex);
+            if (submitAll)
+                batch.swap(m_SubTasks);
+            else
+            {
+                // Remove prepared nodes before publishing: a worker can recycle
+                // them as soon as its functor completes.
+                std::unordered_set<TaskBase*> remaining(m_SubTasks.begin(), m_SubTasks.end());
+                batch.reserve(nodes.size());
+                for (auto* node : nodes)
+                {
+                    if (remaining.erase(node))
+                        batch.push_back(node);
+                }
+                std::erase_if(m_SubTasks, [&](TaskBase* node) { return !remaining.contains(node); });
+            }
+            m_PendingTaskCount += static_cast<int32_t>(batch.size());
+        }
+        for (auto* item : batch)
+        {
+            auto* node = dynamic_cast<TaskNode*>(item);
+            node->m_Running.store(TaskNodeState::ePending);
+            node->SatisfyPrerequisite();
+        }
     }
 
     void TaskScheduler_Impl::Execute(castl::array_ref<TaskBase*> nodes, bool wait)
     {
-        {
-            castl::unique_lock guard(m_Mutex);
-            int32_t taskCount = 0;
-            for (TaskBase* node : nodes)
-            {
-                TaskNode* taskNode = dynamic_cast<TaskNode*>(node);
-                if (taskNode->WaitingToRun(this))
-                {
-                    taskNode->SetupThisNodeDependencies_Internal();
-                    ++taskCount;
-                }
-            }
-            if (taskCount == 0)
-                return;
-            m_PendingTaskCount = taskCount;
-        }
-        for (TaskBase* node : nodes)
-        {
-            TaskNode* taskNode = dynamic_cast<TaskNode*>(node);
-            if (taskNode->WaitingToRun(this) && taskNode->GetDepenedentCount() == 0)
-            {
-                m_OwningManager->EnqueueTaskNode(taskNode);
-            }
-        }
-
+        Submit(nodes, false);
         if (wait)
-        {
-            auto& threadLocalQueue = m_OwningManager->GetTaskWorker(m_EntryWorkerID);
-            threadLocalQueue.InlineWorkLoop(this);
-        }
+            WaitForCompletion();
     }
 
     void TaskScheduler_Impl::Finalize()
     {
-        Execute(m_SubTasks, true);
-        {
-            castl::unique_lock guard(m_Mutex);
-            m_SubTasks.clear();
-        }
+        Submit({}, true);
+        WaitForCompletion();
     }
 
     bool TaskScheduler_Impl::IsFinished()
     {
-		//castl::shared_lock guard(m_Mutex);
         return m_PendingTaskCount == 0;
     }
 
-    void TaskScheduler_Impl::NotifyChildNodeFinish(TaskNode* childNode)
+    void TaskScheduler_Impl::WaitForCompletion()
     {
-        //int32_t pendingCount;
-        //{
-        //    castl::unique_lock guard(m_Mutex);
-        //    --m_PendingTaskCount;
-        //    pendingCount = m_PendingTaskCount;
-        //}
-        int32_t pendingCount = m_PendingTaskCount.fetch_sub(1, castl::memory_order_seq_cst);
-        if (pendingCount <= 1)
+        castl::unique_lock lock(m_Mutex);
+        if (IsFinished())
+            return;
+        if (g_ThreadLocalData.manager != m_OwningManager)
         {
-            m_OwningManager->GetTaskWorker(m_EntryWorkerID).Notify();
+            m_Completed.wait(lock, [this] { return IsFinished(); });
+            return;
+        }
+
+        auto& worker = m_OwningManager->GetTaskWorker(g_ThreadLocalData.threadIndex);
+        m_WaitingWorkers.push_back(&worker);
+        lock.unlock();
+        worker.InlineWorkLoop(this);
+        lock.lock();
+        // Helping can enter a second wait on the same worker. Drop only this registration.
+        m_WaitingWorkers.erase(std::find(m_WaitingWorkers.begin(), m_WaitingWorkers.end(), &worker));
+    }
+
+    void TaskScheduler_Impl::NotifyChildNodeFinish(TaskNode*)
+    {
+        castl::lock_guard lock(m_Mutex);
+        if (--m_PendingTaskCount == 0)
+        {
+            m_Completed.notify_all();
+            for (auto* worker : m_WaitingWorkers)
+                worker->Notify();
         }
     }
+
     CTask* TaskScheduler_Impl::NewTask()
     {
         auto result = m_Allocator->NewTask(this);
@@ -843,6 +831,7 @@ namespace thread_management
     void GeneralTaskWorker::SetThreadLocalData(ThreadLocalData const& threadLocalData)
     {
         g_ThreadLocalData = threadLocalData;
+        g_ThreadLocalData.manager = m_OwningManager;
 
         HRESULT r;
         r = SetThreadDescription(
@@ -857,110 +846,44 @@ namespace thread_management
     }
     void GeneralTaskWorker::WorkLoop()
     {
-        castl::vector<castl::shared_lock<castl::shared_mutex>> queue_locks;
-        while (true)
-        {
-            CPUTIMER_SCOPE("Task WorkLoop");
-            {
-                {
-                    CPUTIMER_SCOPE("Idle");
-                    castl::unique_lock<castl::mutex> lock(m_WorkerMutex);
-                    queue_locks.clear();
-                    queue_locks.reserve(m_Queues.size());
-                    m_WorkerConditionalVariable.wait(lock, [this, &queue_locks]()
-                    {
-                        //È«²¿Ëø×¡ÔÙÅÐ¶Ï
-                        castl::shared_lock manager_lock(m_OwningManager->GetMutex());
-                        for (auto queueID : m_Queues)
-                        {
-                            queue_locks.emplace_back(m_OwningManager->GetSharedTaskQueue(queueID).GetMutex());
-                        }
-                        bool result = m_Stop || (!m_OwningManager->IsRunning());
-                        for (auto queueID : m_Queues)
-                        {
-                            result = result || !m_OwningManager->GetSharedTaskQueue(queueID).GetQueue().empty();
-                        }
-                        m_Pause = !result;
-                        queue_locks.clear();
-                        return result;
-                    });
-                }
-
-                if (m_Stop || !m_OwningManager->IsRunning())
-                {
-                    return;
-                }
-
-                for (auto queueID : m_Queues)
-                {
-					auto& queue = m_OwningManager->GetSharedTaskQueue(queueID);
-                    TaskNode* pNode = nullptr;
-                    if (queue.TryDeque(pNode))
-                    {
-                        pNode->Execute_Internal();
-                        pNode->ReleaseSelf();
-                    }
-                }
-            }
-        }
+        InlineWorkLoop(nullptr);
     }
-    void GeneralTaskWorker::InlineWorkLoop(TaskScheduler_Impl* taskScheduler)
+
+    void GeneralTaskWorker::InlineWorkLoop(TaskScheduler_Impl* scheduler)
     {
-
-        castl::vector<castl::shared_lock<castl::shared_mutex>> queue_locks;
-        while (true)//(m_OwningManager->IsRunning() && !taskScheduler->IsFinished())
+        for (;;)
         {
-            CPUTIMER_SCOPE("Inline WorkLoop");
+            CPUTIMER_SCOPE(scheduler ? "Inline WorkLoop" : "Task WorkLoop");
+            TaskNode* node = nullptr;
             {
-                {
-                    CPUTIMER_SCOPE("Idle");
-                    castl::unique_lock<castl::mutex> lock(m_WorkerMutex);
-                    queue_locks.clear();
-                    queue_locks.reserve(m_Queues.size());
-                    m_WorkerConditionalVariable.wait(lock, [this, taskScheduler, &queue_locks]()
+                CPUTIMER_SCOPE("Idle");
+                castl::unique_lock lock(m_WorkerMutex);
+                m_WorkerConditionalVariable.wait(lock, [&] {
+                    if (!m_OwningManager->IsRunning() ||
+                        (scheduler ? scheduler->IsFinished() : m_Stop))
+                        return true;
+                    for (size_t i = 0; i < m_Queues.size(); ++i)
                     {
-                        //È«²¿Ëø×¡ÔÙÅÐ¶Ï
-                        castl::shared_lock scheduler_lock(taskScheduler->GetMutex());
-                        castl::shared_lock manager_lock(m_OwningManager->GetMutex());
-                        for (auto queueID : m_Queues)
-                        {
-                            queue_locks.emplace_back(m_OwningManager->GetSharedTaskQueue(queueID).GetMutex());
-                        }
-
-                        bool result = m_Stop
-                            || taskScheduler->IsFinished()
-                            || (!m_OwningManager->IsRunning());
-                        for (auto queueID : m_Queues)
-                        {
-                            result = result || !m_OwningManager->GetSharedTaskQueue(queueID).GetQueue().empty();
-                        }
-                        m_Pause = !result;
-                        queue_locks.clear();
-                        return result;
-                    });
-                }
-
-                if (m_Stop || taskScheduler->IsFinished() || !m_OwningManager->IsRunning())
-                    return;
-
-                for (auto queueID : m_Queues)
-                {
-                    auto& queue = m_OwningManager->GetSharedTaskQueue(queueID);
-                    TaskNode* pNode = nullptr;
-                    if (queue.TryDeque(pNode))
-                    {
-                        pNode->Execute_Internal();
-                        pNode->ReleaseSelf();
+                        auto index = m_NextQueue;
+                        m_NextQueue = (index + 1) % m_Queues.size();
+                        if (m_Queues[index]->TryDeque(node))
+                            return true;
                     }
-                }
+                    return false;
+                });
             }
+            if (!node)
+                return;
+            node->Execute_Internal();
+            node->ReleaseSelf();
         }
     }
 
-    void GeneralTaskWorker::AddQueue(size_t queueID)
+    void GeneralTaskWorker::AddQueue(SharedTaskQueue& queue)
     {
-		castl::unique_lock lock(m_WorkerMutex);
-		m_Queues.push_back(queueID);
+        castl::lock_guard lock(m_WorkerMutex);
+        m_Queues.push_back(&queue);
+        m_WorkerConditionalVariable.notify_one();
     }
 
 	SharedTaskQueue::SharedTaskQueue(ThreadManager_Impl* owningManager, castl::array_ref<uint32_t> worker) :
@@ -971,14 +894,6 @@ namespace thread_management
 		{
 			m_WorkerIDs[i] = worker.data()[i];
 		}
-    }
-
-    SharedTaskQueue::SharedTaskQueue(SharedTaskQueue&& other) noexcept :
-        m_Queue(std::move(other.m_Queue))
-        , m_WorkerIDs(std::move(other.m_WorkerIDs))
-		, m_LastWorkerID(other.m_LastWorkerID)
-		, m_OwningManager(other.m_OwningManager)
-    {
     }
 
     bool SharedTaskQueue::TryDeque(TaskNode*& outNode)
@@ -1002,27 +917,20 @@ namespace thread_management
     {
         if (nodeDeque.empty())
             return;
-        {
-            size_t notifyCount;
-            size_t lastWorkID;
-            {
-                castl::unique_lock lock(m_QueueMutex);
-                for (TaskNode* itrNode : nodeDeque)
-                {
-                    m_Queue.push_back(itrNode);
-                }
-                notifyCount = (castl::min)(nodeDeque.size(), m_WorkerIDs.size());
-				lastWorkID = m_LastWorkerID;
-				m_LastWorkerID = (m_LastWorkerID + notifyCount) % m_WorkerIDs.size();
-            }
-            {
-                for (size_t i = 0; i < notifyCount; ++i)
-                {
-                    lastWorkID = (lastWorkID + 1) % m_WorkerIDs.size();
-                    m_OwningManager->GetTaskWorker(lastWorkID).Notify();
-                }
-            }
 
+        bool wasEmpty;
+        {
+            castl::unique_lock lock(m_QueueMutex);
+            wasEmpty = m_Queue.empty();
+            for (auto* node : nodeDeque)
+                m_Queue.push_back(node);
+        }
+        // A particular member may be busy in another task. Wake the eligible
+        // group on the first insertion; further insertions share that wakeup.
+        if (wasEmpty)
+        {
+            for (auto workerID : m_WorkerIDs)
+                m_OwningManager->GetTaskWorker(workerID).Notify();
         }
     }
 }

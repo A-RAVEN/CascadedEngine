@@ -16,11 +16,13 @@ void* operator new[](size_t size, size_t alignment, size_t alignmentOffset, cons
 namespace thread_management
 {
 	class TaskNodeAllocator;
+	class GeneralTaskWorker;
 
 	struct ThreadLocalData
 	{
 		castl::wstring threadName;
-		uint32_t threadIndex;
+		uint32_t threadIndex{};
+		ThreadManager_Impl* manager = nullptr;
 	};
 
 	class TaskScheduler_Impl : public TaskScheduler, public TaskBaseObject
@@ -38,13 +40,15 @@ namespace thread_management
 		virtual void WaitAll() override;
 		// 通过 TaskBaseObject 继承
 		virtual uint64_t GetCurrentFrame() const override;
-		constexpr castl::shared_mutex& GetMutex() { return m_Mutex; }
 	private:
+		void Submit(castl::array_ref<TaskBase*> nodes, bool submitAll);
+		void WaitForCompletion();
 		TaskBaseObject* m_Owner;
 		ThreadManager_Impl* m_OwningManager;
 		TaskNodeAllocator* m_Allocator;
-		castl::atomic<int32_t> m_EntryWorkerID = -1;
-		castl::shared_mutex m_Mutex;
+		castl::mutex m_Mutex;
+		castl::condition_variable m_Completed;
+		castl::vector<GeneralTaskWorker*> m_WaitingWorkers;
 		castl::atomic<int32_t> m_PendingTaskCount = 0;
 		castl::vector<TaskBase*> m_SubTasks;
 
@@ -172,18 +176,14 @@ namespace thread_management
 	{
 	public:
 		SharedTaskQueue(ThreadManager_Impl* owningManager, castl::array_ref<uint32_t> worker);
-		SharedTaskQueue(SharedTaskQueue&& other) noexcept;
 		SharedTaskQueue(SharedTaskQueue const& other) = delete;
 		SharedTaskQueue& operator= (SharedTaskQueue const& other) = delete;
-		constexpr castl::shared_mutex& GetMutex() { return m_QueueMutex; }
-		constexpr castl::deque<TaskNode*>& GetQueue() { return m_Queue; }
 		bool TryDeque(TaskNode*& outNode);
 		void EnqueueTaskNodes(castl::array_ref<TaskNode*> const& nodeDeque);
 	private:
 		castl::shared_mutex m_QueueMutex;
 		castl::deque<TaskNode*> m_Queue;
 		castl::vector<size_t> m_WorkerIDs;
-		size_t m_LastWorkerID = 0;
 		ThreadManager_Impl* m_OwningManager = nullptr;
 	};
 
@@ -202,13 +202,13 @@ namespace thread_management
 		void WorkLoopWithThreadLocalData(ThreadLocalData const& threadLocalData);
 		void WorkLoop();
 		void InlineWorkLoop(TaskScheduler_Impl* taskScheduler);
-		void AddQueue(size_t queueID);
+		void AddQueue(SharedTaskQueue& queue);
 	private:
 		castl::mutex m_WorkerMutex;
 		castl::condition_variable m_WorkerConditionalVariable;
-		bool m_Pause = false;
+		size_t m_NextQueue = 0;
 		bool m_Stop = false;
-		castl::vector<size_t> m_Queues;
+		castl::vector<SharedTaskQueue*> m_Queues;
 		ThreadManager_Impl* m_OwningManager = nullptr;
 	};
 
@@ -240,17 +240,12 @@ namespace thread_management
 	{
 		struct TaskWaitList
 		{
-			castl::deque<TaskNode*> m_WaitingTasks;
-			castl::deque<castl::pair<uint64_t, uint32_t>> m_WaitingFrames;
-			uint64_t m_SignaledFrame = 0;
-			void Signal(uint64_t signalFrame)
-			{
-				m_SignaledFrame = (castl::max)(m_SignaledFrame, signalFrame);
-			}
+			castl::vector<TaskNode*> waiting;
+			uint64_t signaledFrame = 0;
+			bool hasSignal = false;
 		};
 		castl::mutex m_Mutex;
-		castl::unordered_map<cacore::NameHash, uint32_t> m_EventMap;
-		castl::vector<TaskWaitList> m_EventWaitLists;
+		castl::unordered_map<cacore::NameHash, TaskWaitList> m_Events;
 	public:
 		void SignalEvent(ThreadManager_Impl& threadManager, cacore::NameHash const& eventKey, uint64_t signalFrame);
 		bool WaitEventDone(TaskNode* node);
@@ -274,7 +269,6 @@ namespace thread_management
 		void Stop();
 		void WakeAll();
 		bool IsRunning() noexcept;
-		constexpr SharedTaskQueue& GetSharedTaskQueue(size_t queueID) { return m_SharedTaskQueues[queueID]; }
 		constexpr GeneralTaskWorker& GetTaskWorker(size_t workerID) { return m_TaskWorkers[workerID]; }
 
 		//DedicateTaskQueue& GetDedicateTaskQueue(uint32_t queueIndex) { return m_DedicateTaskQueues[queueIndex]; }
@@ -286,7 +280,7 @@ namespace thread_management
 
 		void EnqueueSetupTask();
 		void EnqueueTaskNode(TaskNode* node);
-		void EnqueueTaskNodes_Loop(castl::array_ref<TaskNode*> nodes);
+		void EnqueueReadyNode(TaskNode* node);
 		//void EnqueueTaskNodes_GeneralThread(castl::array_ref<TaskNode*> nodes);
 		//void EnqueueTaskNode_GeneralThread(TaskNode* node);
 		//void EnqueueTaskNode_DedicateThread(TaskNode* node);
@@ -315,7 +309,7 @@ namespace thread_management
 		TaskNodeEventManager m_EventManager;
 
 		castl::vector<GeneralTaskWorker> m_TaskWorkers;
-		castl::vector<SharedTaskQueue> m_SharedTaskQueues;
+		castl::deque<SharedTaskQueue> m_SharedTaskQueues; // worker queue references remain stable
 
 		castl::atomic<bool> m_WaitingIdle = false;
 		castl::atomic<uint32_t> m_PendingTaskCount = 0;

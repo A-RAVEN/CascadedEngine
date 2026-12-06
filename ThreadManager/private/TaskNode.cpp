@@ -11,7 +11,7 @@ namespace thread_management
 	{
 		Release_Internal();
 	}
-	void TaskNode::NotifyDependsOnFinish(TaskNode* dependsOnNode)
+	void TaskNode::SatisfyPrerequisite()
 	{
 		uint32_t remainCounter = --m_PendingDependsOnTaskCount;
 		if (remainCounter == 0)
@@ -35,16 +35,11 @@ namespace thread_management
 	{
 		CA_ASSERT(dependsOnNode->m_Owner == m_Owner, "Dependency Is Valid For Nodes Under Same Owner");
 		dependsOnNode->m_Successors.push_back(this);
-		m_Dependents.push_back(dependsOnNode);
+		++m_PendingDependsOnTaskCount;
 	}
 	bool TaskNode::RunOnMainThread() const
 	{
 		return m_ThreadKey == CThreadManager::MainThreadName();
-	}
-	void TaskNode::SetupThisNodeDependencies_Internal()
-	{
-		uint32_t pendingCount = m_Dependents.size();
-		m_PendingDependsOnTaskCount.store(pendingCount, castl::memory_order_release);
 	}
 	void TaskNode::ReleaseSelf()
 	{
@@ -60,14 +55,13 @@ namespace thread_management
 		m_SignalEventName.Reset();
 		m_ThreadKey = CThreadManager::CommonTaskName();
 		m_CurrentFrame = 0;
-		m_Dependents.clear();
 		m_Successors.clear();
 	}
 	void TaskNode::FinalizeExecution_Internal()
 	{
 		for (auto itrSuccessor = m_Successors.begin(); itrSuccessor != m_Successors.end(); ++itrSuccessor)
 		{
-			(*itrSuccessor)->NotifyDependsOnFinish(this);
+			(*itrSuccessor)->SatisfyPrerequisite();
 		}
 		if (m_SignalEventName.Valid())
 		{

@@ -98,6 +98,7 @@ add_subdirectory ("D3D12RenderBackend")
 #add_subdirectory ("Test/VulkanRendererBackendTester")
 add_subdirectory ("Test/GPUBackendTester")
 add_subdirectory ("Test/CoreTests")
+add_subdirectory ("Test/TaskSchedulerTests")
 
 # cef-accelerated-osr-spike 1.1：CEF OSR 探针默认不进构建（option 默认 OFF，仅 ON 时登记子目录）。
 # build.py 的 configure() 只传 preset / GIT_EXECUTABLE / --offline-fetch，没有 -D 透传通道；为不改 build.py，

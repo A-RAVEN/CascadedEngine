@@ -1,0 +1,3 @@
+add_executable(TaskSchedulerTests Main.cpp)
+target_link_libraries(TaskSchedulerTests PRIVATE ThreadManager_Interface TimerSystem_Impl)
+add_dependencies(TaskSchedulerTests ThreadManager)

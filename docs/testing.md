@@ -20,6 +20,12 @@
 
 2026-12-06 的完整实跑涵盖两后端各 22 条常规用例、独立回调、受控超时和输出超限。[验收记录](../openspec/changes/archive/2026-12-06-harden-regression-diagnostics/evidence/results.md)
 
+## 原生任务调度回归
+
+从仓库根目录运行 `python Tools/check_task_scheduler.py`。入口使用 Debug 产物 `TaskSchedulerTests.exe`，每个用例在独立子进程内加载计时和调度模块，无需 GPU 或窗口。可用 `python Tools/check_task_scheduler.py dedicated batches` 单跑，默认每例限时 12 秒；超时或断言失败时打印用例名、退出状态及最后的阶段读数。
+
+检查项包括空闲专用 worker 的唤醒、外部线程创建或接手调度器时的主线程归属、帧事件与前置任务、两批重叠提交、显式与隐式提交、重复等待及嵌套 `ParallelFor`。两批用例让第二批先完成，核对第一批完成后等待才返回以及两个执行计数都为一。常规 GPU 回归另覆盖文件 I/O 批处理的隐式等待和 C# 渲染宿主提供调度器的路径。
+
 ## 统一约定
 
 1. **命名**：①层 `<主题>Test.cpp` 里一个函数一个用例；②层 `Test<主题>`（会成为 `--list` 里的一行）；③层 `check_<主题>.py`。

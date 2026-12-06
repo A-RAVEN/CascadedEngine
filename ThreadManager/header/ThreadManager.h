@@ -33,7 +33,10 @@ namespace thread_management
 		virtual CTask* NewTask() = 0;
 		virtual TaskParallelFor* NewTaskParallelFor() = 0;
 		virtual CTaskGraph* NewTaskGraph() = 0;
+		// Wire dependencies before submitting their nodes. Each prepared node runs once.
 		virtual void Execute(castl::array_ref<TaskBase*> nodes, bool wait = false) = 0;
+		// Submit remaining prepared nodes and join outstanding batches. Registered workers
+		// can service their own queues while waiting. Other callers only wait.
 		virtual void WaitAll() = 0;
 	};
 
