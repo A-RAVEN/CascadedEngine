@@ -331,6 +331,16 @@ namespace Scripting.Managed.Assets
             Write("load_texture_handle", IResourceBindings.GetBorrowHandle(s_texture));
             Write("load_mesh_handle", IResourceBindings.GetBorrowHandle(s_mesh));
             Write("pending_count", AssetFactoryBase.PendingCount);
+
+            // Export before the native test cleans up its temporary resource root.
+            string exportDir = Environment.GetEnvironmentVariable("CASCADED_ASYNC_MESH_FIXTURE");
+            if (!string.IsNullOrEmpty(exportDir))
+            {
+                File.WriteAllBytes(Path.Combine(exportDir, "triangle.mesh"),
+                                   ReadSharedBytes(s_registry.GetResourceFullPath(MeshPath)));
+                File.Copy(Environment.GetEnvironmentVariable(ReadingsVariable),
+                          Path.Combine(exportDir, "readings.txt"), overwrite: true);
+            }
         }
 
         private static void Replace()
