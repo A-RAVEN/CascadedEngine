@@ -8185,6 +8185,86 @@ void TestWebRenderSpike(TestContext& ctx)
 //   · 无活动场景时还调钩子或建图 → `scene-idle` 行里 onStart/onUpdate/renderFrames 不为 0；
 //   · 坏着色器路径被静默跳过 → Tick 回值照常递增、LastError 里没有那个路径；
 //   · Rotation 真被施加 → `v0xMicros/v0yMicros/v0zMicros` 与 (-250000,-500000,0) 不符。
+// Standalone because the last phase explicitly shuts down the script host.
+void TestScopedScriptTasks(TestContext& ctx)
+{
+    auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    auto host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+    require(host && host->IsAvailable(), "scoped tasks: script host unavailable");
+    auto window = ctx.pWindowSystem->NewWindow(320, 240, "Script task scene").lock();
+    require(window != nullptr, "scoped tasks: window unavailable");
+    host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+    host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+    struct Event
+    {
+        HANDLE handle;
+        explicit Event(const char* suffix)
+        {
+            const auto name = "CascadedScriptTask" + std::to_string(GetCurrentProcessId()) + suffix;
+            handle = CreateEventA(nullptr, FALSE, FALSE, name.c_str());
+            if (!handle) throw std::runtime_error("script task test event");
+        }
+        ~Event() { CloseHandle(handle); }
+    } ready("Ready"), stopped("Stopped"), release("Release");
+    struct Cleanup
+    {
+        ~Cleanup()
+        {
+            SetEnvironmentVariableA("CASCADED_SCOPED_TASK_TEST", nullptr);
+            SetEnvironmentVariableA("CASCADED_TASK_PHASE", nullptr);
+        }
+    } cleanup;
+    SetEnvironmentVariableA("CASCADED_SCOPED_TASK_TEST", "1");
+    const std::string initialError = host->LastError();
+    auto tick = [&](const char* phase) {
+        SetEnvironmentVariableA("CASCADED_TASK_PHASE", phase);
+        int status = host->Tick(0.016);
+        if (status <= 0 || host->LastError() != initialError) throw std::runtime_error(host->LastError());
+    };
+    auto pixels = [&](bool green) {
+        HostProbeReadings state;
+        require(ReadHostProbeReadings("test_output/TestScopedScriptTasks.log", "script-task-scene", &state),
+                "missing scene task readout");
+        auto objects = ResolveProbeObjects(state);
+        require(objects.captureImage.IsValid() && state.I64("rendered") == 1, "visible instance count");
+        const auto& desc = objects.captureImage.GetExternalManagedTexture()->GetDescriptor();
+        std::vector<uint8_t> image(static_cast<size_t>(GetImageByteSize(desc.width, desc.height, ETextureFormat::E_R8G8B8A8_UNORM)));
+        ctx.pGPUBackend->WaitIdle();
+        auto read = ctx.pGPUBackend->Readback(objects.captureImage, image);
+        require(bool(read), "script task readback");
+        read->Wait();
+        auto center = (size_t(desc.height / 2) * desc.width + desc.width / 2) * 4;
+        require(image[center] == (green ? 0 : 255) && image[center+1] == (green ? 255 : 0) &&
+                image[center+2] == 0 && image[center+3] == 255 && image[0] == 0 &&
+                image[1] == 0 && image[2] == 255, "incorrect task-prepared frame");
+        CA_LOG("Script task frame center=({},{},{},{}) visible=1", image[center], image[center+1], image[center+2], image[center+3]);
+    };
+    for (bool green : {false, true})
+    {
+        tick(green ? "prepare-green" : "prepare-red");
+        require(WaitForSingleObject(ready.handle, 10000) == WAIT_OBJECT_0, "no completion between frames");
+        tick(green ? "apply-green" : "apply-red");
+        pixels(green);
+    }
+    tick("fault");
+    pixels(true);
+    tick("stale");
+    pixels(true);
+    tick("shutdown");
+    std::atomic<bool> returned{false};
+    bool observed = false;
+    std::thread observer([&] {
+        observed = WaitForSingleObject(stopped.handle, 10000) == WAIT_OBJECT_0 && !returned.load();
+        SetEvent(release.handle);
+    });
+    host->Shutdown();
+    returned = true;
+    observer.join();
+    require(observed, "shutdown did not wait for the running callback");
+}
+
 void TestCSharpScene(TestContext& ctx)
 {
 	auto fail = [](char const* code, castl::string const& detail)
@@ -23033,6 +23113,10 @@ int main(int argc, char* argv[])
 		else if (strcmp(testName.c_str(), "TestEditorWindowPanel") == 0)
 	{
 		runTestWithDiagnostics("TestEditorWindowPanel", TestEditorWindowPanel);
+	}
+		else if (strcmp(testName.c_str(), "TestScopedScriptTasks") == 0)
+	{
+		runTestWithDiagnostics("TestScopedScriptTasks", TestScopedScriptTasks);
 	}
 		else if (strcmp(testName.c_str(), "TestCSharpScene") == 0)
 	{

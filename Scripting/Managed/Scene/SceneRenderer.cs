@@ -105,12 +105,17 @@ namespace Scripting.Managed.Scene
         /// 渲染一帧。返回 false 表示失败，<paramref name="error"/> 点名原因（调用方转成异常）。
         /// <paramref name="submitted"/> 为 false 表示这一帧没有可画的实体（不建图、不提交，不算错误）。
         /// </summary>
-        internal bool Render(Scene scene, out string error, out bool submitted)
+        internal bool Render(Scene scene, ScriptTaskScope activation, out string error, out bool submitted)
         {
             error = string.Empty;
             submitted = false;
 
-            Translation translation = Translate(scene, out error);
+            Translation translation;
+            lock (activation.DataGate)
+            {
+                if (activation.Token.IsCancellationRequested) return true;
+                translation = Translate(scene, out error);
+            }
             if (translation == null)
             {
                 return false;

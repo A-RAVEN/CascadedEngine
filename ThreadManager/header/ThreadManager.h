@@ -117,5 +117,7 @@ namespace thread_management
 		virtual castl::shared_ptr<TaskScheduler> NewScheduler() = 0;
 		virtual void Run() = 0;
 		virtual void LogStatus() const = 0;
+		static cacore::NameHash const& WorkerQueueName() { return CANAME("EngineWorkers"); }
+		virtual uint32_t BackgroundWorkerCount() const = 0;
 	};
 }

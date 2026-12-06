@@ -18,6 +18,7 @@
 // 仍然由本文件提供，托管侧只看到生成的直绑表面。
 #include <CRenderBackend.h>
 #include <ThreadManager.h>
+#include <WorkerDispatcher.h>
 
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
@@ -673,6 +674,8 @@ namespace cs_script
 				fprintf(stderr, "[CSharpHost] 托管 Shutdown 返回 %d\n", shutdownResult);
 				fflush(stderr);
 			}
+			// Managed shutdown closes admission and waits for dispatched callbacks first.
+			m_scriptDispatcher.reset();
 			if (m_runtimeContext != nullptr && m_closeFn != nullptr)
 			{
 				m_closeFn(m_runtimeContext);
@@ -699,6 +702,27 @@ namespace cs_script
 		// 第一版把它写成 LoadRuntime() 里的局部变量，Boot 之后表就失效了，Tick 里一读就是野指针（实测崩在
 		// Scripting.Managed.Host.Tick，退出码 0xC0000005）。改成成员。
 		EngineApi m_api{};
+		std::unique_ptr<thread_management::WorkerDispatcher> m_scriptDispatcher;
+		std::mutex m_dispatchMutex;
+		using ScriptCallback = void (*)(uint64_t);
+		static int32_t PostScriptTask(CSharpHost* host, uint64_t lane, uint64_t id, ScriptCallback run) noexcept
+		{
+			try
+			{
+				auto* manager = s_threadManager;
+				if (!manager) return 0;
+				const auto capacity = manager->BackgroundWorkerCount();
+				if (!run) return static_cast<int32_t>(capacity);
+				if (!capacity) return 0;
+				std::lock_guard lock(host->m_dispatchMutex);
+				if (!host->m_scriptDispatcher)
+					host->m_scriptDispatcher = std::make_unique<thread_management::WorkerDispatcher>(*manager);
+				return host->m_scriptDispatcher->Post(lane, [run, id] { run(id); }) ? 1 : 0;
+			}
+			catch (...) { return 0; }
+		}
+		using InstallTasksFn = int32_t (*)(CSharpHost*, decltype(&PostScriptTask));
+		InstallTasksFn m_installTasks = nullptr;
 		// 模块管理器（render-interface-merge 任务 3.1）：生成的装配代码通过固定名工厂钩子回到
 		// 这里，钩子需要一个稳定的管理器指针。
 		cacore::IModuleManager* m_moduleManager = nullptr;
@@ -810,6 +834,8 @@ namespace cs_script
 			}
 
 			m_bootSucceeded = true;
+			if (!m_shutdown || m_installTasks(this, &PostScriptTask) != 0)
+				Fatal("Script worker bridge v1 requires a managed dispatcher and shutdown entry");
 			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - started).count();
 			CA_LOG("CSharpHost：托管运行时已就绪（加载耗时 = {} ms；函数表 {} 字节，ABI v{}）",
@@ -912,6 +938,13 @@ namespace cs_script
 			if (rc != 0 || m_tick == nullptr)
 			{
 				Fail("解析托管入口 Tick 失败，返回 " + std::to_string(rc));
+				return false;
+			}
+			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"InstallScriptTasksV1",
+				UNMANAGEDCALLERSONLY_METHOD, nullptr, reinterpret_cast<void**>(&m_installTasks));
+			if (rc != 0 || !m_installTasks)
+			{
+				Fail("Unable to resolve managed InstallScriptTasksV1");
 				return false;
 			}
 

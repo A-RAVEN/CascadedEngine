@@ -25,6 +25,8 @@ namespace Scripting.Managed.Scene
     /// <summary>场景：一个名字 + 一串实体。首切片不含父子层级 / 场景设置 / 相机。</summary>
     public sealed class Scene
     {
+        internal volatile ScriptTaskScope Activation;
+        public ScriptTaskScope Tasks => Activation ?? throw new InvalidOperationException("Scene has no active task scope.");
         public string Name = string.Empty;
         public List<Entity> Entities = new List<Entity>();
 

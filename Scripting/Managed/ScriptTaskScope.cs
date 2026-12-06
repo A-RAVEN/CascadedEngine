@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Scripting.Managed
+{
+    public sealed class ScriptExecutor
+    {
+        private static long sequence;
+        internal readonly ulong Lane = (ulong)Interlocked.Increment(ref sequence);
+        internal readonly ScriptTaskScope Owner;
+        internal ScriptExecutor(ScriptTaskScope owner) { Owner = owner; }
+    }
+
+    /// <summary>One activation of a scene. Worker computations own their input snapshots.</summary>
+    public sealed class ScriptTaskScope
+    {
+        private readonly object admission = new();
+        private readonly CancellationTokenSource lifetime = new();
+        internal readonly object DataGate;
+        internal ScriptTaskScope(object dataGate) { DataGate = dataGate; }
+        public CancellationToken Token => lifetime.Token;
+        public ScriptExecutor CreateSerialExecutor() => new(this);
+
+        internal void Close()
+        {
+            lock (DataGate)
+            lock (admission)
+            {
+                if (!Token.IsCancellationRequested)
+                    ScriptTaskBridge.Track(lifetime.CancelAsync());
+            }
+        }
+
+        /// <summary>Apply a short, synchronous update while this activation is live.</summary>
+        public bool TryCommit(Action update)
+        {
+            ArgumentNullException.ThrowIfNull(update);
+            foreach (var step in update.GetInvocationList())
+                if (step.Method.IsDefined(typeof(AsyncStateMachineAttribute), false))
+                    throw new ArgumentException("Scene commits must complete synchronously.", nameof(update));
+            lock (DataGate)
+            {
+                if (Token.IsCancellationRequested) return false;
+                update();
+                return true;
+            }
+        }
+
+        private static void RequireSynchronous<T>()
+        {
+            var type = typeof(T);
+            if (typeof(Task).IsAssignableFrom(type) || type == typeof(ValueTask) ||
+                (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>)))
+                throw new ArgumentException("Engine worker delegates must return a synchronous result.");
+        }
+
+        public Task<T> RunAsync<T>(Func<CancellationToken,T> work, ScriptExecutor executor = null,
+                                   CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(work);
+            RequireSynchronous<T>();
+            if (executor != null && executor.Owner != this)
+                throw new ArgumentException("Executor belongs to another scene activation.", nameof(executor));
+            lock (admission)
+            {
+                if (Token.IsCancellationRequested) return Task.FromCanceled<T>(Token);
+                if (token.IsCancellationRequested) return Task.FromCanceled<T>(token);
+                var linked = CancellationTokenSource.CreateLinkedTokenSource(Token, token);
+                var ct = linked.Token;
+                var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    ScriptTaskBridge.Post(executor?.Lane ?? 0, () =>
+                    {
+                        try
+                        {
+                            Token.ThrowIfCancellationRequested();
+                            token.ThrowIfCancellationRequested();
+                            ct.ThrowIfCancellationRequested();
+                            T value = work(ct);
+                            Token.ThrowIfCancellationRequested();
+                            token.ThrowIfCancellationRequested();
+                            ct.ThrowIfCancellationRequested();
+                            done.TrySetResult(value);
+                        }
+                        catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested &&
+                            (ex.CancellationToken == ct || ex.CancellationToken == Token || ex.CancellationToken == token))
+                        { done.TrySetCanceled(ex.CancellationToken); }
+                        catch (Exception ex) { done.TrySetException(ex); }
+                        finally { linked.Dispose(); }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    linked.Dispose();
+                    done.TrySetException(ex);
+                }
+                return done.Task;
+            }
+        }
+
+        /// <summary>The caller keeps the snapshot stable until completion. Output order matches input order.</summary>
+        public Task<TResult[]> ParallelMapAsync<T,TResult>(IReadOnlyList<T> snapshot,
+            Func<T,CancellationToken,TResult> map, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+            ArgumentNullException.ThrowIfNull(map);
+            RequireSynchronous<TResult>();
+            int length = snapshot.Count;
+            lock (admission)
+            {
+                if (Token.IsCancellationRequested) return Task.FromCanceled<TResult[]>(Token);
+                if (token.IsCancellationRequested) return Task.FromCanceled<TResult[]>(token);
+                if (length == 0) return Task.FromResult(Array.Empty<TResult>());
+                var operation = MapBlocks(snapshot, length, map, token);
+                ScriptTaskBridge.Track(operation);
+                return operation;
+            }
+        }
+
+        private Task<TResult[]> MapBlocks<T,TResult>(IReadOnlyList<T> input, int length,
+            Func<T,CancellationToken,TResult> map, CancellationToken token)
+        {
+            var batch = CancellationTokenSource.CreateLinkedTokenSource(Token, token);
+            var result = new TResult[length];
+            int count = Math.Min(result.Length, Math.Max(1, ScriptTaskBridge.Capacity));
+            int blockSize = 1 + (result.Length - 1) / count;
+            var blocks = new List<Task>(count);
+            Exception firstFault = null;
+            for (int block = 0; block < count && !batch.IsCancellationRequested; ++block)
+            {
+                long offset = (long)block * blockSize;
+                if (offset >= result.Length) break;
+                int start = (int)offset;
+                int end = (int)Math.Min(result.Length, offset + blockSize);
+                blocks.Add(RunAsync(ct =>
+                {
+                    try
+                    {
+                        for (int i = start; i < end; ++i)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            result[i] = map(input[i], ct);
+                        }
+                        return true;
+                    }
+                    catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested &&
+                        (ex.CancellationToken == ct || ex.CancellationToken == Token || ex.CancellationToken == token))
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        Interlocked.CompareExchange(ref firstFault, ex, null);
+                        // A user cancellation handler can itself throw; preserve the original map failure.
+                        try { batch.Cancel(); }
+                        catch (AggregateException cancelError) { ex.Data["CancellationCallbackError"] = cancelError; }
+                        throw;
+                    }
+                }, token: batch.Token));
+            }
+            var parent = new TaskCompletionSource<TResult[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task.WhenAll(blocks).ContinueWith(all =>
+            {
+                if (all.IsFaulted) parent.TrySetException(all.Exception.InnerExceptions);
+                else if (firstFault != null) parent.TrySetException(firstFault);
+                else if (all.IsCanceled || batch.IsCancellationRequested) parent.TrySetCanceled(batch.Token);
+                else parent.TrySetResult(result);
+                batch.Dispose();
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return parent.Task;
+        }
+    }
+}

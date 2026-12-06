@@ -26,7 +26,13 @@ namespace Scripting.Managed.Scene
     /// <summary>场景运行时：可选活动场景 + 每帧 OnUpdate 与场景→图翻译。默认无活动场景（零行为）。</summary>
     public static class SceneRuntime
     {
-        private static Scene s_Active;
+        private static volatile Scene s_Active;
+        // One active slot. This gate protects activation changes and short data commits.
+        // Renderer lifetime has its own gate so GPU submission never holds the scene data lock.
+        private static readonly object ActivationGate = new();
+        private static readonly object RenderGate = new();
+        private static ScriptTaskScope rendererOwner;
+        private static bool stopping;
         private static SceneRenderer s_Renderer;
         private static ScriptRenderBackend s_Backend;
         private static IWindowSystem s_Windows;
@@ -154,6 +160,12 @@ namespace Scripting.Managed.Scene
         /// </summary>
         public static void Register(Scene scene)
         {
+            lock (ActivationGate) RegisterCore(scene);
+            RetireOldRenderer();
+        }
+
+        private static void RegisterCore(Scene scene)
+        {
             if (scene == null)
             {
                 throw new ArgumentNullException(nameof(scene),
@@ -163,21 +175,57 @@ namespace Scripting.Managed.Scene
             {
                 return;
             }
+            if (stopping) throw new ObjectDisposedException("Scene runtime");
+            DetachTasks();
+            scene.Activation = new ScriptTaskScope(ActivationGate);
             s_Active = scene;
             // 场景换了：上一份图与目标是按旧场景的内容建的，不能继续用（下一帧按新内容重建）。
-            ReleaseRenderer();
             UserScript.OnStart(scene);
         }
 
         /// <summary>注销活动场景：此后 Tick 立即返回（零行为），不再调 OnStart / OnUpdate。</summary>
         public static void Unregister()
         {
-            if (s_Active == null)
+            lock (ActivationGate)
             {
-                return;
+                if (s_Active == null) return;
+                DetachTasks();
+                s_Active = null;
             }
-            s_Active = null;
-            ReleaseRenderer();
+            RetireOldRenderer();
+        }
+
+        internal static void StopTasks()
+        {
+            lock (ActivationGate)
+            {
+                stopping = true;
+                DetachTasks();
+                s_Active = null;
+            }
+        }
+
+        internal static void StartTasks()
+        {
+            lock (ActivationGate) stopping = false;
+        }
+
+        private static void RetireOldRenderer()
+        {
+            // A frame holding the renderer finishes its accepted snapshot and retires it on exit.
+            if (!System.Threading.Monitor.TryEnter(RenderGate)) return;
+            try
+            {
+                if (rendererOwner != s_Active?.Activation) ReleaseRenderer();
+            }
+            finally { System.Threading.Monitor.Exit(RenderGate); }
+        }
+
+        private static void DetachTasks()
+        {
+            if (s_Active == null) return;
+            s_Active.Activation.Close();
+            s_Active.Activation = null;
         }
 
         // ---- 宿主挂点 ----
@@ -187,6 +235,11 @@ namespace Scripting.Managed.Scene
         /// —— 旧后端或旧窗口上的表面在重绑之后已经失效（沿用 `Host.EnsureBound` 重绑时作废旧表面的既有纪律）。
         /// </summary>
         internal static void Attach(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow)
+        {
+            lock (RenderGate) AttachCore(backend, windows, hostWindow);
+        }
+
+        private static void AttachCore(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow)
         {
             if (ReferenceEquals(backend, s_Backend) && ReferenceEquals(windows, s_Windows) &&
                 ReferenceEquals(hostWindow, s_HostWindow))
@@ -206,9 +259,23 @@ namespace Scripting.Managed.Scene
         /// </summary>
         internal static void Tick(double deltaSeconds)
         {
-            if (s_Active == null)
+            lock (RenderGate)
             {
-                return;
+                try { TickCore(deltaSeconds); }
+                finally { RetireOldRenderer(); }
+            }
+        }
+
+        private static void TickCore(double deltaSeconds)
+        {
+            Scene scene;
+            ScriptTaskScope scope;
+            lock (ActivationGate)
+            {
+                scene = s_Active;
+                scope = scene?.Activation;
+                if (scope == null || scope.Token.IsCancellationRequested) return;
+                if (s_SelfTestMode != "skip-onupdate") UserScript.OnUpdate(scene, deltaSeconds);
             }
             if (s_SelfTestMode.Length != 0 && s_SelfTestMode != "skip-onupdate" && s_SelfTestMode != "bad-color")
             {
@@ -216,22 +283,20 @@ namespace Scripting.Managed.Scene
                 throw new SceneRenderException($"场景运行时：未知的自检模式 {s_SelfTestMode}");
             }
             // design D5：先调钩子（dt 就是引擎这一帧给的值），再翻译成图。
-            if (s_SelfTestMode != "skip-onupdate")
-            {
-                UserScript.OnUpdate(s_Active, deltaSeconds);
-            }
             if (s_Backend == null || s_Windows == null)
             {
                 throw new SceneRenderException(
                     "场景渲染：没有可用的渲染后端或窗口系统（宿主没有把后端 / 窗口交过来，或渲染表没绑上）");
             }
+            if (rendererOwner != scope) ReleaseRenderer();
             if (s_Renderer == null)
             {
                 s_Renderer = new SceneRenderer(s_Backend, EnsureSceneWindow());
+                rendererOwner = scope;
             }
             bool submitted;
             string error;
-            if (!s_Renderer.Render(s_Active, out error, out submitted))
+            if (!s_Renderer.Render(scene, scope, out error, out submitted))
             {
                 LastRenderError = error;
                 throw new SceneRenderException(error);
@@ -277,6 +342,11 @@ namespace Scripting.Managed.Scene
         /// </summary>
         internal static void ReleaseSurfaces()
         {
+            lock (RenderGate) ReleaseSurfacesCore();
+        }
+
+        private static void ReleaseSurfacesCore()
+        {
             ReleaseRenderer();
             ReleaseSceneWindow();
             s_Backend = null;
@@ -286,6 +356,7 @@ namespace Scripting.Managed.Scene
 
         private static void ReleaseRenderer()
         {
+            rendererOwner = null;
             if (s_Renderer != null)
             {
                 s_Renderer.Dispose();

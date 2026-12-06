@@ -1,5 +1,6 @@
 #include <CACore/CAModuleManager.h>
 #include <ThreadManager.h>
+#include <WorkerDispatcher.h>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -12,6 +13,28 @@ using namespace std::chrono_literals;
 
 namespace
 {
+    bool executors(CThreadManager& manager)
+    {
+        WorkerDispatcher dispatcher(manager);
+        std::promise<void> entered, independent, release;
+        auto gate = release.get_future();
+        std::atomic<int> stage = 0;
+        auto caller = std::this_thread::get_id();
+        dispatcher.Post(1, [&] {
+            if (std::this_thread::get_id() != caller) stage = 1;
+            entered.set_value();
+            gate.wait();
+            ++stage;
+        });
+        auto started = entered.get_future();
+        bool ok = started.wait_for(3s) == std::future_status::ready;
+        dispatcher.Post(1, [&] { if (stage++ != 2) stage = -10; });
+        dispatcher.Post(0, [&] { independent.set_value(); });
+        ok = ok && independent.get_future().wait_for(3s) == std::future_status::ready && stage == 1;
+        release.set_value();
+        dispatcher.CloseAndJoin();
+        return ok && stage == 3 && !dispatcher.Post(0, [] {});
+    }
     bool queueCase(CThreadManager& manager, bool dedicated)
     {
         auto scheduler = manager.NewScheduler();
@@ -225,6 +248,7 @@ int main(int argc, char** argv)
     else if (name == "mixed") ok = mixed(*manager);
     else if (name == "nested") ok = nested(*manager);
     else if (name == "split-dependency") ok = splitDependency(*manager);
+    else if (name == "executors") ok = executors(*manager);
     else return 2;
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

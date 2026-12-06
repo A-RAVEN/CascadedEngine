@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ("common", "dedicated", "external", "handoff", "event-late", "event-early",
-         "event-frame", "batches", "mixed", "nested", "split-dependency")
+         "event-frame", "batches", "mixed", "nested", "split-dependency", "executors")
 
 
 def main():

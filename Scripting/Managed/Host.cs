@@ -20,6 +20,13 @@ namespace Scripting.Managed
     /// </summary>
     public static unsafe class Host
     {
+        [UnmanagedCallersOnly]
+        public static int InstallScriptTasksV1(IntPtr context, IntPtr post)
+        {
+            int result = ScriptTaskBridge.Install(context, post);
+            if (result == 0) SceneNS.SceneRuntime.StartTasks();
+            return result;
+        }
         // ABI 版本 / 函数表大小 / 表版本 / 七个接口编号全部来自生成物（render-interface-merge：
         // 两侧同一次生成；手写 EngineApi.cs 与三个手写常量已退役）。
 
@@ -240,6 +247,11 @@ namespace Scripting.Managed
         {
             try
             {
+                ScriptTaskBridge.StopAdmission();
+                SceneNS.SceneRuntime.StopTasks();
+                ScriptTaskBridge.Drain();
+                if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
+                    Console.Error.WriteLine("ScopedTasks drained " + ScriptTaskBridge.Counts());
                 // editor-window-panel 1.2（D1）：编辑器服务必须在释放任何表面对象之前关闭 ——
                 // 停监听、断客户端、join 监听线程、关 WebView2 控制器与窗口，全部先于 hostfxr_close。
                 // 门控未开时是空操作（零日志、零副作用）。
@@ -409,8 +421,12 @@ namespace Scripting.Managed
                 //   无活动场景时 Tick 立即返回：不调钩子、不建图、不提交、不打日志（默认关零行为）。
                 //   位置在 `EditorService.Tick` 之后 —— 探针先注册、同一帧就能翻译成图。
                 RunSceneProbe();
+                if (SceneNS.SceneRuntime.Active != null && !s_renderTablesBound)
+                    BindRenderInterfaces();
                 SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window);
                 SceneNS.SceneRuntime.Tick(deltaSeconds);
+                if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
+                    SceneNS.SceneProbe.EmitState("script-task-scene");
                 if (SceneProbeEnabled)
                 {
                     // 本帧完成后的状态读数（用例按最后一行核对计数 / 图 / 捕获目标 / 顶点）。

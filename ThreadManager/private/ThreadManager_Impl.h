@@ -257,6 +257,7 @@ namespace thread_management
 	public:
 		void Init(cacore::IModuleManager* pManager);
 		virtual void InitializeThreadCount(catimer::TimerSystem* timer, uint32_t threadNum) override;
+		uint32_t BackgroundWorkerCount() const override { return static_cast<uint32_t>(m_WorkerThreads.size()); }
 		void AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs) override;
 		CTask_Impl1* NewTask();
 		TaskParallelFor_Impl* NewTaskParallelFor();

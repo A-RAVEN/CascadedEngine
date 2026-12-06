@@ -257,6 +257,11 @@ namespace thread_management
 		}
         AddTaskQueue(CThreadManager::CommonTaskName(), generalThreadIDs);
         AddTaskQueue(CThreadManager::MainThreadName(), { MAIN_WORKER_ID });
+        if (threadNum > 1)
+        {
+            castl::vector<uint32_t> background(generalThreadIDs.begin() + 1, generalThreadIDs.end());
+            AddTaskQueue(CThreadManager::WorkerQueueName(), background);
+        }
     }
     void ThreadManager_Impl::AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs)
     {
