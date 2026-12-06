@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Scripting.Generated.Bindings.CsScript;
 using Scripting.Generated.Bindings.ResourceManagement;
 
@@ -18,11 +20,41 @@ namespace Scripting.Managed.Assets
     /// </summary>
     public sealed class AssetDatabase
     {
-        private readonly IResourceRegistry m_registry;
+        /// <summary>Game-side database for the active host resource registry.</summary>
+        public static AssetDatabase Current => Host.GameAssets();
 
-        public AssetDatabase(IResourceRegistry registry)
+        private readonly IResourceRegistry m_registry;
+        private readonly bool installLegacyFactories;
+        private static readonly ConditionalWeakTable<IResourceRegistry, Dictionary<string, ulong>> Installed = new();
+
+        private void EnsureFactory(string id)
+        {
+            var codec = GeneratedAssetCodec.Find(id);
+            bool legacy = id == MeshFactory.TypeName || id == Texture2DFactory.TypeName;
+            if (codec == null && !(installLegacyFactories && legacy)) return;
+            var installed = Installed.GetOrCreateValue(m_registry);
+            lock (installed)
+            {
+                if (m_registry.HasFactory(id))
+                {
+                    if (legacy || (installed.TryGetValue(id, out var existing) &&
+                        IResourceFactoryBindings.Resolve(existing) != IntPtr.Zero)) return;
+                    throw new InvalidOperationException($"Resource factory '{id}' already exists.");
+                }
+                var factory = codec?.MakeFactory() ?? (id == MeshFactory.TypeName ? (AssetFactoryBase)new MeshFactory() : new Texture2DFactory());
+                ulong handle = IResourceFactoryBindings.Create(factory);
+                try { m_registry.RegisterFactory(id, handle); }
+                catch { IResourceFactoryBindings.Release(handle); throw; }
+                installed[id] = handle;
+            }
+        }
+
+        public AssetDatabase(IResourceRegistry registry) : this(registry, false) { }
+
+        internal AssetDatabase(IResourceRegistry registry, bool installLegacyFactories)
         {
             m_registry = registry ?? throw new ArgumentNullException(nameof(registry));
+            this.installLegacyFactories = installLegacyFactories;
         }
 
         /// <summary>门面表面（测试要读 `HasResource` 等读数时用）。</summary>
@@ -30,6 +62,12 @@ namespace Scripting.Managed.Assets
 
         /// <summary>新建：门面 `CreateResource`（注册表查工厂 → Create → 注册）→ 从工厂队列取出对象。</summary>
         public ResourceBase Create(string typeName, string path)
+        {
+            EnsureFactory(typeName);
+            return CreateRegistered(typeName, path);
+        }
+
+        private ResourceBase CreateRegistered(string typeName, string path)
         {
             m_registry.CreateResource(typeName, path);
             return AssetFactoryBase.Dequeue(typeName);
@@ -50,15 +88,44 @@ namespace Scripting.Managed.Assets
         {
             string fullPath = m_registry.GetResourceFullPath(path);
             byte[] bytes = ReadAllBytes(path, fullPath);
-            ParsedAsset parsed = Parse(path, bytes);
-            // 到这里文件已经完整解析成功：旧条目这时才可以释放（失败路径已经抛出去了）。
-            if (m_registry.HasResource(path))
+            if (bytes.AsSpan().StartsWith(Texture2D.Magic))
             {
-                m_registry.ReleaseResource(path);
+                var data = Texture2D.Parse(bytes, path);
+                var texture = (Texture2D)Replace(Texture2DFactory.TypeName, path);
+                texture.Width = data.Width;
+                texture.Height = data.Height;
+                texture.Format = data.Format;
+                texture.Pixels = data.Pixels;
+                return texture;
             }
-            ResourceBase resource = Create(parsed.TypeName, path);
-            parsed.Apply(resource);
-            return resource;
+            if (bytes.AsSpan().StartsWith(Mesh.Magic))
+            {
+                var data = Mesh.Parse(bytes, path);
+                var mesh = (Mesh)Replace(MeshFactory.TypeName, path);
+                mesh.VertexCount = data.VertexCount;
+                mesh.IndexCount = data.IndexCount;
+                mesh.VertexData = data.VertexData;
+                mesh.IndexData = data.IndexData;
+                return mesh;
+            }
+            var prefix = ((ReadOnlySpan<byte>)bytes).TrimStart(" \t\r\n"u8);
+            if (prefix.IsEmpty || prefix[0] != (byte)'{')
+                throw new AssetFormatException(path, "无法识别资产文件头：期望 CATX/CAMH 魔数或 JSON 对象");
+            var value = GeneratedAssetCodec.Decode(bytes, path, out var codec);
+            PrepareReplacement(codec.Id, path);
+            return AssetFactoryBase.WithPrepared(codec.Id, value, () => CreateRegistered(codec.Id, path));
+        }
+
+        private ResourceBase Replace(string id, string path)
+        {
+            PrepareReplacement(id, path);
+            return CreateRegistered(id, path);
+        }
+
+        private void PrepareReplacement(string id, string path)
+        {
+            EnsureFactory(id);
+            if (m_registry.HasResource(path)) m_registry.ReleaseResource(path);
         }
 
         private static byte[] ReadAllBytes(string path, string fullPath)
@@ -99,81 +166,5 @@ namespace Scripting.Managed.Assets
             }
         }
 
-        private static ParsedAsset Parse(string path, byte[] bytes)
-        {
-            if (bytes == null || bytes.Length < 4)
-            {
-                throw new AssetFormatException(path,
-                    $"文件长度是 {(bytes == null ? 0 : bytes.Length)} 字节，连 4 字节魔数都不足");
-            }
-            if (StartsWith(bytes, Texture2D.Magic))
-            {
-                return new ParsedAsset { Kind = AssetKind.Texture2D, Texture = Texture2D.Parse(bytes, path) };
-            }
-            if (StartsWith(bytes, Mesh.Magic))
-            {
-                return new ParsedAsset { Kind = AssetKind.Mesh, MeshPayload = Mesh.Parse(bytes, path) };
-            }
-            throw new AssetFormatException(path,
-                $"魔数不是 CATX 也不是 CAMH（实际前四字节 {bytes[0]:X2} {bytes[1]:X2} {bytes[2]:X2} {bytes[3]:X2}）");
-        }
-
-        private static bool StartsWith(byte[] bytes, byte[] magic)
-        {
-            if (bytes.Length < magic.Length)
-            {
-                return false;
-            }
-            for (int index = 0; index < magic.Length; ++index)
-            {
-                if (bytes[index] != magic[index])
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private enum AssetKind
-        {
-            Texture2D,
-            Mesh,
-        }
-
-        private sealed class ParsedAsset
-        {
-            public AssetKind Kind;
-            public Texture2D.Payload Texture;
-            public Mesh.Payload MeshPayload;
-
-            public string TypeName =>
-                Kind == AssetKind.Texture2D ? Texture2DFactory.TypeName : MeshFactory.TypeName;
-
-            public void Apply(ResourceBase resource)
-            {
-                if (Kind == AssetKind.Texture2D)
-                {
-                    if (resource is not Texture2D texture)
-                    {
-                        throw new InvalidOperationException(
-                            $"工厂返回的对象不是 Texture2D（实际 {resource?.GetType().Name ?? "null"}）");
-                    }
-                    texture.Width = Texture.Width;
-                    texture.Height = Texture.Height;
-                    texture.Format = Texture.Format;
-                    texture.Pixels = Texture.Pixels;
-                    return;
-                }
-                if (resource is not Mesh mesh)
-                {
-                    throw new InvalidOperationException(
-                        $"工厂返回的对象不是 Mesh（实际 {resource?.GetType().Name ?? "null"}）");
-                }
-                mesh.VertexCount = MeshPayload.VertexCount;
-                mesh.IndexCount = MeshPayload.IndexCount;
-                mesh.VertexData = MeshPayload.VertexData;
-                mesh.IndexData = MeshPayload.IndexData;
-            }
-        }
     }
 }

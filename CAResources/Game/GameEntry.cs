@@ -35,6 +35,8 @@ namespace CascadedGame
         {
             if (System.Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                 ScopedTaskAcceptance.Tick();
+            if (m_updateCount == 0 && System.Environment.GetEnvironmentVariable("CASCADED_ASSET_CODEC_TEST") == "1")
+                AssetCodecAcceptance.Run();
             ++m_updateCount;
             if (m_updateCount == 1)
             {

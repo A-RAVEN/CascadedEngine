@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.Cawindow;
 using Scripting.Generated.Bindings.CsScript;
+using Scripting.Generated.Bindings.ResourceManagement;
 using Scripting.Generated.Bindings.GraphicsBackend;
 using Scripting.Generated.Bindings.CaBindFixture;
 using Scripting.Generated.Bindings.Shadercompilerslang;
@@ -302,6 +303,10 @@ namespace Scripting.Managed
                 s_callbackProbesRegistered = false;
                 s_userScriptCalled = true;
                 LogLine($"托管侧 Shutdown：已释放窗口系统表面对象（剩余保活项 {IWindowSystemCallbackSlot.LiveKeepAliveCount}）");
+                s_gameAssets = null;
+                s_editorResourceFacade = null;
+                s_editorResourceFacadeFailed = false;
+                s_editorResourceFacadeError = string.Empty;
                 s_api = null;
                 return Ok;
             }
@@ -1311,6 +1316,33 @@ namespace Scripting.Managed
                 s_editorResourceFacadeError = "自检开关 CASCADED_EDITOR_SELFTEST=no-facade：跳过资源注册表门面绑定";
                 return null;
             }
+            return EnsureResourceFacade();
+        }
+
+        private static Assets.AssetDatabase s_gameAssets;
+        internal static Assets.AssetDatabase GameAssets()
+        {
+            if (s_gameAssets != null) return s_gameAssets;
+            if (s_api == null) throw new InvalidOperationException("Game assets require an active host.");
+            var registry = EnsureResourceFacade() ?? throw new InvalidOperationException(EditorResourceFacadeError);
+            BindResourceTable(EngineApiBindings.ResourceManagement__ResourceFactoryInterfaceId, IResourceFactoryBindings.Bind);
+            BindResourceTable(EngineApiBindings.ResourceManagement__ResourceInterfaceId, IResourceBindings.Bind);
+            return s_gameAssets = new Assets.AssetDatabase(registry, installLegacyFactories: true);
+        }
+
+        private delegate void ResourceBinder(byte* table);
+        private static void BindResourceTable(uint id, ResourceBinder bind)
+        {
+            uint size = s_api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, 0, null, null);
+            if (size == 0) throw new InvalidOperationException($"Missing resource binding {id}.");
+            byte* table = stackalloc byte[checked((int)size)];
+            if (s_api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, size, table, null) != size)
+                throw new InvalidOperationException($"Incomplete resource binding {id}.");
+            bind(table);
+        }
+
+        private static IResourceRegistry EnsureResourceFacade()
+        {
             if (s_editorResourceFacade != null)
             {
                 return s_editorResourceFacade;

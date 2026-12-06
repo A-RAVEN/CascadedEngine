@@ -119,9 +119,9 @@ namespace resource_management
 			{
 				castl::filesystem::path destPath = m_AssetRootPath / key.Get();
 				castl::filesystem::create_directories(destPath.parent_path());
-				auto batch = pIOManager->WriteBatch(destPath.generic_string());
+				auto batch = pIOManager->WriteBatch(destPath.generic_string(), ca_io::WriteMode::ReplaceContents);
 				val->Serialize(batch.get());
-				batch->SubmitAndWait();
+				batch->FlushPending();
 			});
 		}
 		void SetResourceRootPath(castl::string const& path) override

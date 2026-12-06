@@ -3,9 +3,7 @@
 ## Purpose
 
 C# 资产层：在托管侧定义继承反向基类的贴图与网格资产类型、带魔数与版本的自定义字节格式、自读加载的替换语义与工厂对象队列，并经验证过的正向绑定把资产字节上传渲染后做两后端像素检查。
-
 ## Requirements
-
 ### Requirement: C# 资产类型必须继承反向基类并持字节数据
 
 贴图资源 `Texture2D` 与网格资源 `Mesh` MUST 定义在 `Scripting/Managed/Assets/`，继承生成的 `ResourceBase`，持字节数据与标量元数据（贴图：宽 / 高 / 格式 / 像素字节；网格：顶点字节 / 索引字节 / 顶点数 / 索引数）。网格顶点布局 MUST 为位置 float3 偏移 0 + 颜色 float3 偏移 12、步长 24（与 `SceneRenderer.cs` 的 `VertexStride` / `PositionOffset` / `ColorOffset` 常量逐字一致）。`override byte[] Serialize()` MUST 返回自定义格式字节；抽象方法数 MUST 与被绑定虚方法数对齐（本批只有 Serialize）。对应工厂 MUST 继承 `ResourceFactoryBase`。
@@ -22,7 +20,7 @@ C# 资产层：在托管侧定义继承反向基类的贴图与网格资产类�
 
 ### Requirement: 资产格式必须带版本且损坏显式失败
 
-C# 资产格式 MUST 含魔数与 formatVersion（本批 = 1），小端逐字段顺序写。解析 MUST 校验魔数、版本、长度边界；魔数不符 / 版本不是 1 / 长度越界 / 文件缺失 MUST 抛 `AssetFormatException`，消息 MUST 点名路径与原因，MUST NOT 静默返回空对象或把垃圾灌进资产。
+Texture2D 与 Mesh 的 CATX/CAMH v1 格式 MUST 含原有魔数与 formatVersion=1，小端逐字段顺序写。解析 MUST 校验魔数、版本、长度边界；魔数不符 / 版本不是 1 / 长度越界 / 文件缺失 MUST 抛 `AssetFormatException`，消息 MUST 点名路径与原因，MUST NOT 静默返回空对象或把垃圾灌进资产。
 
 #### Scenario: 版本字节被改时加载点名失败
 
@@ -38,6 +36,21 @@ C# 资产格式 MUST 含魔数与 formatVersion（本批 = 1），小端逐字�
 
 - **WHEN** 对磁盘上不存在的路径调 `Load`
 - **THEN** MUST 抛 `AssetFormatException` 点名路径（包装底层 IO 异常，MUST NOT 裸抛 `FileNotFoundException`——异常类型本身是判据）；MUST NOT 注册空资源；该路径若有旧条目 MUST 仍在
+
+#### Scenario: 兼容已有网格与贴图文件
+
+- **WHEN** 加载固定的历史 CAMH、CATX v1 字节并保存相同数据
+- **THEN** 两种文件 MUST 经专用编解码器处理，读回值与预期一致，重新写出的字节与历史夹具完全相同。
+
+#### Scenario: 同路径以较短的完整资产覆盖旧内容
+
+- **WHEN** 通过 SaveAll 将包含长标签的配置落盘，再将该标签缩短并再次保存
+- **THEN** 文件 MUST 截止于新载荷末尾；释放内存中的资源后，Load MUST 从同一路径读回新的短标签。普通分段写批仍能按偏移更新已打开文件。
+
+#### Scenario: 按稳定 ID 和版本读取结构化资产
+
+- **WHEN** AssetDatabase.Load 收到带 type、version、data 的 UTF-8 JSON 资源文件
+- **THEN** MUST 按稳定类型标识和版本使用已登记的生成代码。未知类型、未知版本、重复键、字段缺失或类型错误、截断及尾随垃圾 MUST 产生含路径和原因的 AssetFormatException；对同路径旧资源的释放 MUST 发生在文件成功解析之后。
 
 ### Requirement: 自读加载必须走新建填数据且替换语义与导入器同构
 

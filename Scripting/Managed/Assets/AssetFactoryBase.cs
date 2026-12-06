@@ -22,6 +22,25 @@ namespace Scripting.Managed.Assets
         // 验收要求"连造两种类型按序取回"（tasks 3.2 / 4.2）。
         private static readonly Queue<ResourceBase> Pending = new Queue<ResourceBase>();
 
+        // Deserialize fully before replacing the native entry. Its synchronous factory
+        // callback adopts that exact object (including any property setter effects).
+        [ThreadStatic] private static (string Id, ResourceBase Value) prepared;
+        internal static ResourceBase WithPrepared(string id, ResourceBase value, Func<ResourceBase> create)
+        {
+            var previous = prepared;
+            prepared = (id, value);
+            try { return create(); }
+            finally { prepared = previous; }
+        }
+
+        internal static ResourceBase TakePrepared(string id)
+        {
+            if (prepared.Id != id) return null;
+            var value = prepared.Value;
+            prepared = default;
+            return value;
+        }
+
         /// <summary>队列里还没被取走的对象数（阶段末必须为 0；造了没取 = C# 框架 bug）。</summary>
         public static int PendingCount => Pending.Count;
 

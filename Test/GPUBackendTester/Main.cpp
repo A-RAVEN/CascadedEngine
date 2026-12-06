@@ -8186,6 +8186,59 @@ void TestWebRenderSpike(TestContext& ctx)
 //   · 坏着色器路径被静默跳过 → Tick 回值照常递增、LastError 里没有那个路径；
 //   · Rotation 真被施加 → `v0xMicros/v0yMicros/v0zMicros` 与 (-250000,-500000,0) 不符。
 // Standalone because the last phase explicitly shuts down the script host.
+// Isolated process: changing the resource root affects SerializeAll for the entire registry.
+void TestGeneratedAssetCodecs(TestContext& ctx)
+{
+    auto host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+    if (!host || !host->IsAvailable()) throw std::runtime_error("asset codecs: host unavailable");
+    auto window = ctx.pWindowSystem->NewWindow(320, 240, "Generated asset codecs").lock();
+    if (!window) throw std::runtime_error("asset codecs: window unavailable");
+    host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+    host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+    auto root = cacore::CascadedTemp::Root() / ("generated-asset-codecs-" + std::to_string(GetCurrentProcessId()));
+    std::filesystem::create_directories(root);
+    // Full saves truncate once. Offset updates and later submits preserve other ranges.
+    auto io = ctx.pModuleManager->GetInstance<ca_io::IOManager>();
+    auto path = (root / "ranges.bin").generic_string();
+    auto full = io->WriteBatch(path, ca_io::WriteMode::ReplaceContents);
+    full->Write(3, "abc");
+    full->SubmitAndWait();
+    full->Seek(3);
+    full->Write(1, "d");
+    full->SubmitAndWait();
+    auto update = io->WriteBatch(path);
+    update->Seek(1);
+    update->Write(1, "x");
+    update->SubmitAndWait();
+    {
+        std::ifstream input(path, std::ios::binary);
+        char actual[4];
+        if (!input.read(actual, sizeof(actual)) || std::memcmp(actual, "axcd", sizeof(actual)) != 0 ||
+            input.peek() != std::char_traits<char>::eof())
+            throw std::runtime_error("asset write batch lost an unaffected range");
+    }
+    io->WriteBatch(path, ca_io::WriteMode::ReplaceContents)->SubmitAndWait();
+    if (std::filesystem::file_size(path) != 0) throw std::runtime_error("empty replacement retained bytes");
+    auto registry = ctx.pResourceManagingSystem;
+    auto previous = registry->GetResourceRootPath();
+    registry->SetResourceRootPath(root.generic_string());
+    SetEnvironmentVariableA("CASCADED_ASSET_CODEC_TEST", "1");
+    auto previousError = std::string(host->LastError());
+    int status = host->Tick(0.016);
+    auto error = std::string(host->LastError());
+    SetEnvironmentVariableA("CASCADED_ASSET_CODEC_TEST", nullptr);
+    bool complete = registry->HasResource("legacy.mesh") && std::filesystem::exists(root / "display.asset");
+    for (auto path : {"display.asset", "legacy.texture", "legacy.mesh"}) registry->ReleaseResource(path);
+    for (auto type : {"game.model-display", "Mesh", "Texture2D"}) registry->UnregisterFactory(type);
+    registry->SetResourceRootPath(previous);
+    if (status <= 0 || error != previousError || !complete)
+    {
+        std::snprintf(g_errorDetail, sizeof(g_errorDetail), "asset codec acceptance: Tick=%d complete=%d %s",
+            status, static_cast<int>(complete), error.c_str());
+        throw std::runtime_error("E_ASSET_CODEC");
+    }
+}
+
 void TestScopedScriptTasks(TestContext& ctx)
 {
     auto require = [](bool condition, const char* message) {
@@ -22672,6 +22725,7 @@ int main(int argc, char* argv[])
 		// csharp-resource-asset-foundation 4.2：第 22 项（门面自助注册表 + C# 资产自读加载 + 两后端像素；
 		// 要用 C#，全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前）。
 		std::cout << "  TestCSharpAssets\n";
+		std::cout << "  TestGeneratedAssetCodecs\n";
 		// editor-asset-browser 4.1：第 23 项（只读资产浏览器：list-assets / assets-changed / 显示提供者）。
 		// **独立进程跑**（design D8：编辑器服务是进程级一次性状态机，与 TestEditorWindowPanel 不能同进程），
 		// 所以它进了清单但**不进下面的全量顺序跑**，只按 `--test TestEditorAssetBrowser` 跑。
@@ -23114,6 +23168,10 @@ int main(int argc, char* argv[])
 	{
 		runTestWithDiagnostics("TestEditorWindowPanel", TestEditorWindowPanel);
 	}
+        else if (strcmp(testName.c_str(), "TestGeneratedAssetCodecs") == 0)
+        {
+            runTestWithDiagnostics("TestGeneratedAssetCodecs", TestGeneratedAssetCodecs);
+        }
 		else if (strcmp(testName.c_str(), "TestScopedScriptTasks") == 0)
 	{
 		runTestWithDiagnostics("TestScopedScriptTasks", TestScopedScriptTasks);

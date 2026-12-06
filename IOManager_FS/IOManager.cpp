@@ -216,10 +216,17 @@ namespace ca_io
 	{
 	public:
 
-		WriteBatchImpl(IOManagerImpl* owningManager, castl::string_view filePath) : m_OwningManager(owningManager), m_Batchs(filePath), m_SourcePath(filePath) {}
-		virtual bool Write(uint64_t readSize, void const* destination) override { m_Batchs.AppendRange(readSize, (void*)destination); return true; }
+		WriteBatchImpl(IOManagerImpl* owningManager, castl::string_view filePath, WriteMode mode)
+			: m_Batchs(filePath), m_OwningManager(owningManager), m_SourcePath(filePath), m_Mode(mode) {}
+		virtual bool Write(uint64_t readSize, void const* destination) override
+		{
+			m_Batchs.AppendRange(readSize, (void*)destination);
+			m_HasWrites = true;
+			return true;
+		}
 		virtual void Seek(uint64_t offset) override { m_Batchs.Seek(offset); }
 		virtual void SubmitAndWait() override;
+		virtual void FlushPending() override { if (m_HasWrites) SubmitAndWait(); }
 		virtual uint32_t SubmitCount() const override { return m_SubmitCount; }
 		virtual castl::string const& SourcePath() const override { return m_SourcePath; }
 
@@ -227,6 +234,8 @@ namespace ca_io
 		uint64_t m_SubmitCount = 0;
 		IOManagerImpl* m_OwningManager;
 		castl::string m_SourcePath;
+		WriteMode m_Mode;
+		bool m_HasWrites = false;
 	};
 
 	class OStreamContext
@@ -293,9 +302,9 @@ namespace ca_io
 			return castl::shared_ptr<IOBatch>(new IOBatchImpl(this, filePath, fileSize));
 		}
 
-		virtual castl::shared_ptr<WBatch> WriteBatch(castl::string_view filePath) override
+		virtual castl::shared_ptr<WBatch> WriteBatch(castl::string_view filePath, WriteMode mode) override
 		{
-			return castl::shared_ptr<WBatch>(new WriteBatchImpl(this, filePath));
+			return castl::shared_ptr<WBatch>(new WriteBatchImpl(this, filePath, mode));
 		}
 
 		OStreamLock GetOStream(cacore::PathHash const& filePath)
@@ -402,7 +411,8 @@ namespace ca_io
 
 	void WriteBatchImpl::SubmitAndWait()
 	{
-		if (m_Batchs.IsEmpty())
+		const bool replace = m_Mode == WriteMode::ReplaceContents;
+		if (m_Batchs.IsEmpty() && !replace)
 			return;
 		auto scheduler = m_OwningManager->pThreadManager->NewScheduler();
 		// design D2/D4 的写侧：目标打不开、`write()` / `flush()` 之后流状态失败，都在任务体内按值收下，
@@ -414,6 +424,12 @@ namespace ca_io
 				{
 					auto lockedOStream = m_OwningManager->GetOStream(m_Batchs.m_FilePath);
 					auto& file_src = lockedOStream.GetStream();
+					if (replace)
+					{
+						if (file_src.is_open()) file_src.close();
+						file_src.clear();
+						file_src.open(m_SourcePath, std::ios::out | std::ios::binary | std::ios::trunc);
+					}
 
 					uint64_t maxChunkSize = 0;
 					for (auto& chunkState : m_Batchs.m_Chunks)
@@ -463,6 +479,9 @@ namespace ca_io
 		{
 			throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, failureReason));
 		}
+		// Later submits on this batch may append more ranges, including an empty final flush.
+		m_Mode = WriteMode::Update;
+		m_HasWrites = false;
 	}
 
 	//CA_LIBRARY_INSTANCE_LOADING_FUNCTIONS(IOManager, IOManagerImpl)
