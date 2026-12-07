@@ -2,8 +2,8 @@
 //
 // 每帧做什么：
 //   ① 把活动场景里**带 MeshRenderer 的**实体逐个翻译成三角形顶点字节：
-//      内联三角形局部坐标先乘 Transform.Scale、再加 Transform.Position（位移 + 缩放），
-//      顶点色取该实体的 MeshRenderer.Color（design D6「Color 作顶点色」）；
+//      局部坐标先乘 Transform.Scale、再加 Transform.Position（位移 + 缩放），
+//      网格顶点色乘以实体的 MeshRenderer.Color；
 //   ② 按 ShaderPath 分组：同一份着色器的实体合并进**同一个 pass**（一张顶点缓冲里串起多个三角形）。
 //      图里每个分组两个同逻辑 pass（窗口目标 + 同尺寸离屏捕获目标），最后 Present 窗口目标；
 //      翻译结果（着色器路径 + 顶点字节）与上一帧相同就复用同一张图重复提交
@@ -18,7 +18,7 @@
 //
 // 其它首切片限制（design D6 诚实登记，MUST NOT 被当成完整实现）：
 //   · **Rotation 序列化保留，但渲染暂不施加** —— 只施加 Position / Scale（下面刻意只用这两个）；
-//   · 一实体一三角形，没有任意网格 / 相机 / 材质 / 纹理；
+//   · 几何可来自内联三角形或 CAMH 资产。
 //   · 视口固定为整张窗口目标，没有相机矩阵。
 //
 // 资源存在性（design D4）：着色器路径在**建图前**用后端元数据查询 `FindRootStructData` 校验；
@@ -26,7 +26,8 @@
 // 没有后端入口（见 SceneCodec 的注释）。
 using System;
 using System.Collections.Generic;
-using System.Text;
+using System.Runtime.InteropServices;
+using Scripting.Managed.Assets;
 using Scripting.Generated.Bindings.Cawindow;
 using Scripting.Generated.Bindings.GraphicsBackend;
 
@@ -55,7 +56,8 @@ namespace Scripting.Managed.Scene
         private ScriptRenderTarget m_WindowTarget;
         private ScriptRenderTarget m_CaptureTarget;
         private ScriptRenderGraph m_Graph;
-        private string m_Signature = string.Empty;
+        private Translation previous;
+        private readonly Dictionary<string, float[]> meshCache = new(StringComparer.Ordinal);
         private int m_RenderedEntities;
         private int m_RenderedVertices;
         private int m_ShaderGroups;
@@ -90,8 +92,9 @@ namespace Scripting.Managed.Scene
         /// <summary>最近一次翻译进图里的实体数（带 MeshRenderer 的那些）。</summary>
         internal int RenderedEntities => m_RenderedEntities;
 
-        /// <summary>最近一次翻译进图里的三角形顶点总数（每实体 3 个）。</summary>
+        /// <summary>最近一次翻译进图里的三角形流顶点总数。</summary>
         internal int RenderedVertices => m_RenderedVertices;
+        internal int MeshReads { get; private set; }
 
         /// <summary>最近一次翻译出来的着色器分组数（= 图里 pass 数的一半）。</summary>
         internal int ShaderGroups => m_ShaderGroups;
@@ -131,7 +134,7 @@ namespace Scripting.Managed.Scene
             {
                 // 场景里没有渲染成分：不建图、不提交（没有可画的东西不是错误）。
                 DisposeSurfaces();
-                m_Signature = string.Empty;
+                previous = null;
                 FirstVertexX = 0.0f;
                 FirstVertexY = 0.0f;
                 FirstVertexZ = 0.0f;
@@ -142,14 +145,14 @@ namespace Scripting.Managed.Scene
             FirstVertexY = first.Vertices[1];
             FirstVertexZ = first.Vertices[2];
 
-            string signature = BuildSignature(translation);
-            if (m_Graph == null || !string.Equals(signature, m_Signature, StringComparison.Ordinal))
+            if (m_Graph == null || !SameGeometry(translation, previous))
             {
+                previous = null;
                 if (!Build(translation, out error))
                 {
                     return false;
                 }
-                m_Signature = signature;
+                previous = translation;
             }
 
             int status = m_Backend.SubmitGraph(m_Graph);
@@ -170,6 +173,8 @@ namespace Scripting.Managed.Scene
                 return;
             }
             m_Disposed = true;
+            meshCache.Clear();
+            previous = null;
             DisposeSurfaces();
         }
 
@@ -211,13 +216,28 @@ namespace Scripting.Managed.Scene
                     error = $"场景渲染：实体 {Describe(entity)} 引用的着色器路径没有登记：{renderer.ShaderPath}";
                     return null;
                 }
-                if (renderer.Vertices == null || renderer.Vertices.Length != MeshRenderer.VertexFloatCount)
+                string geometryError = renderer.GeometryError();
+                if (geometryError != null)
                 {
-                    error = $"场景渲染：实体 {Describe(entity)} 的内联顶点个数是 " +
-                            $"{(renderer.Vertices == null ? 0 : renderer.Vertices.Length)}，" +
-                            $"期望 {MeshRenderer.VertexFloatCount}（3 顶点 × 3 分量）";
+                    error = $"Entity {Describe(entity)}: {geometryError} ({renderer.MeshPath})";
                     return null;
                 }
+                float[] mesh = null;
+                if (renderer.MeshPath != null && !meshCache.TryGetValue(renderer.MeshPath, out mesh))
+                {
+                    try
+                    {
+                        mesh = AssetDatabase.Current.ReadMeshTriangles(renderer.MeshPath);
+                        ++MeshReads;
+                        meshCache.Add(renderer.MeshPath, mesh);
+                    }
+                    catch (Exception ex) when (ex is AssetFormatException or ArgumentException or InvalidOperationException)
+                    {
+                        error = $"Entity {Describe(entity)}, mesh {renderer.MeshPath}: {ex.Message}";
+                        return null;
+                    }
+                }
+                if (mesh?.Length == 0) continue;
                 ShaderGroup group;
                 if (!byShader.TryGetValue(renderer.ShaderPath, out group))
                 {
@@ -225,34 +245,37 @@ namespace Scripting.Managed.Scene
                     byShader[renderer.ShaderPath] = group;
                     translation.Groups.Add(group);
                 }
-                AppendTriangle(group, renderer, entity.Transform ?? Transform.Identity());
+                int count = mesh?.Length ?? MeshRenderer.VertexCount * 6;
+                if ((long)group.Vertices.Count + count > Array.MaxLength / sizeof(float))
+                {
+                    error = $"Entity {Describe(entity)}, mesh {renderer.MeshPath}: vertex buffer too large";
+                    return null;
+                }
+                AppendGeometry(group, renderer, mesh, entity.Transform ?? Transform.Identity());
                 ++translation.Entities;
             }
             return translation;
         }
 
         /// <summary>
-        /// 追加一个三角形（3 个顶点 × 6 个 float：位置 xyz + 颜色 rgb）。
+        /// 按绘制顺序追加实体的位置与颜色。
         /// **只施加 Position / Scale**：Rotation 序列化保留但渲染暂不施加（design D6，见文件头）。
         /// </summary>
-        private static void AppendTriangle(ShaderGroup group, MeshRenderer renderer, Transform transform)
+        private static void AppendGeometry(ShaderGroup group, MeshRenderer renderer, float[] mesh, Transform transform)
         {
-            // Debug 自检 `bad-color`：颜色换成蓝色 → 中心像素不再是纯红（用例必须以 E_SCENE_PIXEL 判红）。
-            bool badColor = SceneRuntime.SelfTestMode == "bad-color";
-            float red = badColor ? 0.0f : renderer.Color.x;
-            float green = badColor ? 0.0f : renderer.Color.y;
-            float blue = badColor ? 1.0f : renderer.Color.z;
-            for (int vertex = 0; vertex < MeshRenderer.VertexCount; ++vertex)
+            bool tintedBlue = SceneRuntime.SelfTestMode == "bad-color";
+            var source = mesh ?? renderer.Vertices;
+            int stride = mesh == null ? 3 : 6;
+            for (int i = 0; i < source.Length; i += stride)
             {
-                int source = vertex * MeshRenderer.ComponentsPerVertex;
-                group.Vertices.Add(renderer.Vertices[source + 0] * transform.Scale.x + transform.Position.x);
-                group.Vertices.Add(renderer.Vertices[source + 1] * transform.Scale.y + transform.Position.y);
-                group.Vertices.Add(renderer.Vertices[source + 2] * transform.Scale.z + transform.Position.z);
-                group.Vertices.Add(red);
-                group.Vertices.Add(green);
-                group.Vertices.Add(blue);
+                group.Vertices.Add(source[i] * transform.Scale.x + transform.Position.x);
+                group.Vertices.Add(source[i + 1] * transform.Scale.y + transform.Position.y);
+                group.Vertices.Add(source[i + 2] * transform.Scale.z + transform.Position.z);
+                group.Vertices.Add(tintedBlue ? 0 : renderer.Color.x * (mesh == null ? 1 : source[i + 3]));
+                group.Vertices.Add(tintedBlue ? 0 : renderer.Color.y * (mesh == null ? 1 : source[i + 4]));
+                group.Vertices.Add(tintedBlue ? 1 : renderer.Color.z * (mesh == null ? 1 : source[i + 5]));
             }
-            group.VertexCount += MeshRenderer.VertexCount;
+            group.VertexCount = group.Vertices.Count / 6;
         }
 
         private static string Describe(Entity entity)
@@ -261,20 +284,18 @@ namespace Scripting.Managed.Scene
             return name + "（id=" + entity.Id + "）";
         }
 
-        /// <summary>翻译结果签名：着色器路径 + 顶点字节，用来判断「这一帧要不要重建图」。</summary>
-        private static string BuildSignature(Translation translation)
+        private static bool SameGeometry(Translation current, Translation last)
         {
-            StringBuilder builder = new StringBuilder();
-            foreach (ShaderGroup group in translation.Groups)
+            if (last == null || last.Groups.Count != current.Groups.Count) return false;
+            for (int i = 0; i < current.Groups.Count; ++i)
             {
-                builder.Append(group.ShaderPath).Append('|');
-                foreach (float value in group.Vertices)
-                {
-                    builder.Append(BitConverter.SingleToInt32Bits(value).ToString("x8"));
-                }
-                builder.Append(';');
+                var a = current.Groups[i];
+                var b = last.Groups[i];
+                if (a.ShaderPath != b.ShaderPath ||
+                    !MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(a.Vertices)).SequenceEqual(
+                        MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(b.Vertices)))) return false;
             }
-            return builder.ToString();
+            return true;
         }
 
         // ---- 建图 ----

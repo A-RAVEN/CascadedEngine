@@ -37,6 +37,8 @@ namespace CascadedGame
                 ScopedTaskAcceptance.Tick();
             if (m_updateCount == 0 && System.Environment.GetEnvironmentVariable("CASCADED_ASSET_CODEC_TEST") == "1")
                 AssetCodecAcceptance.Run();
+            string meshPhase = System.Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE");
+            if (!string.IsNullOrEmpty(meshPhase)) SceneMeshAcceptance.Step(meshPhase);
             ++m_updateCount;
             if (m_updateCount == 1)
             {

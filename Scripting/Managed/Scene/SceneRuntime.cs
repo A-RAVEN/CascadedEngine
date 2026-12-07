@@ -125,6 +125,8 @@ namespace Scripting.Managed.Scene
         }
 
         /// <summary>最近一次翻译进图里的顶点总数（读数用）。</summary>
+        internal static int MeshReads => s_Renderer?.MeshReads ?? 0;
+
         internal static int RenderedVertices
         {
             get { return s_Renderer == null ? 0 : s_Renderer.RenderedVertices; }

@@ -35,7 +35,7 @@ namespace Scripting.Managed.Scene
     public static class SceneCodec
     {
         /// <summary>当前支持的文件版本。与 CodeGen 的 FormatVersion 无关（design D2）。</summary>
-        public const int FormatVersion = 1;
+        public const int FormatVersion = 2;
 
         /// <summary>把场景写到 <paramref name="path"/>（UTF-8 JSON，缩进可读）。</summary>
         public static void Save(Scene scene, string path)
@@ -120,7 +120,8 @@ namespace Scripting.Managed.Scene
         private static void WriteDocument(Utf8JsonWriter writer, Scene scene)
         {
             writer.WriteStartObject();
-            writer.WriteNumber("formatVersion", FormatVersion);
+            bool referenced = scene.Entities?.Exists(entity => entity?.MeshRenderer?.MeshPath != null) == true;
+            writer.WriteNumber("formatVersion", referenced ? FormatVersion : 1);
             writer.WritePropertyName("scene");
             writer.WriteStartObject();
             writer.WriteString("name", scene.Name ?? string.Empty);
@@ -189,17 +190,18 @@ namespace Scripting.Managed.Scene
             {
                 throw new ArgumentException($"保存场景：实体 {entity.Id} 的 MeshRenderer 缺少 ShaderPath（资源按名字持久化）");
             }
-            if (renderer.Vertices == null || renderer.Vertices.Length != MeshRenderer.VertexFloatCount)
-            {
-                // 首切片一个实体一个三角形：9 个 float（3 顶点 × 3 分量）。长度不对写出去就读不回来。
-                throw new ArgumentException(
-                    $"保存场景：实体 {entity.Id} 的内联顶点个数是 {(renderer.Vertices == null ? 0 : renderer.Vertices.Length)}，" +
-                    $"期望 {MeshRenderer.VertexFloatCount}（3 顶点 × 3 分量）");
-            }
+            string geometryError = renderer.GeometryError();
+            if (geometryError != null) throw new ArgumentException($"Entity {entity.Id}: {geometryError}");
             writer.WriteStartObject();
             writer.WriteString("shaderPath", renderer.ShaderPath);
             writer.WritePropertyName("color");
             WriteFloat3(writer, renderer.Color);
+            if (renderer.MeshPath != null)
+            {
+                writer.WriteString("meshPath", renderer.MeshPath);
+                writer.WriteEndObject();
+                return;
+            }
             writer.WritePropertyName("vertices");
             writer.WriteStartArray();
             foreach (float value in renderer.Vertices)
@@ -232,9 +234,9 @@ namespace Scripting.Managed.Scene
             {
                 throw Format($"formatVersion 不是整数：{path}");
             }
-            if (version != FormatVersion)
+            if (version != 1 && version != FormatVersion)
             {
-                throw Format($"formatVersion 不支持：文件是 {version}，本程序只支持 {FormatVersion}（{path}）");
+                throw Format($"formatVersion 不支持：文件是 {version}，本程序支持 1 至 {FormatVersion}（{path}）");
             }
 
             JsonElement sceneElement = RequireProperty(root, "scene", "顶层", path);
@@ -252,13 +254,13 @@ namespace Scripting.Managed.Scene
             int index = 0;
             foreach (JsonElement item in entities.EnumerateArray())
             {
-                scene.Entities.Add(ReadEntity(item, index, path));
+                scene.Entities.Add(ReadEntity(item, index, path, version));
                 ++index;
             }
             return scene;
         }
 
-        private static Entity ReadEntity(JsonElement element, int index, string path)
+        private static Entity ReadEntity(JsonElement element, int index, string path, int version)
         {
             string label = $"entities[{index}]";
             if (element.ValueKind != JsonValueKind.Object)
@@ -301,6 +303,16 @@ namespace Scripting.Managed.Scene
                 throw Format($"必填字段 {rendererLabel}.shaderPath 是空字符串：{path}");
             }
             mesh.Color = ReadFloat3(renderer, "color", rendererLabel, path);
+            if (version == 2 && renderer.TryGetProperty("meshPath", out JsonElement resource))
+            {
+                if (renderer.TryGetProperty("vertices", out _) || resource.ValueKind != JsonValueKind.String ||
+                    !MeshRenderer.ValidMeshPath(resource.GetString()))
+                    throw Format($"Invalid {rendererLabel}.meshPath or conflicting vertices: {path}");
+                mesh.Vertices = null;
+                mesh.MeshPath = resource.GetString();
+                entity.MeshRenderer = mesh;
+                return entity;
+            }
             JsonElement vertices = RequireProperty(renderer, "vertices", rendererLabel, path);
             mesh.Vertices = ReadFloatArray(vertices, MeshRenderer.VertexFloatCount,
                 rendererLabel + ".vertices", path);

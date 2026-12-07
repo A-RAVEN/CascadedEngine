@@ -116,6 +116,14 @@ namespace Scripting.Managed.Assets
             return AssetFactoryBase.WithPrepared(codec.Id, value, () => CreateRegistered(codec.Id, path));
         }
 
+        // Scene consumers borrow disk data without replacing a shared registry entry.
+        internal float[] ReadMeshTriangles(string path)
+        {
+            byte[] bytes = ReadAllBytes(path, m_registry.GetResourceFullPath(path));
+            var mesh = Mesh.Parse(bytes, path);
+            return Mesh.ExpandTriangles(mesh, path);
+        }
+
         private ResourceBase Replace(string id, string path)
         {
             PrepareReplacement(id, path);

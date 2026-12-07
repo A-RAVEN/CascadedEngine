@@ -1,21 +1,4 @@
-// 场景数据模型（csharp-scene-foundation 任务 1.1）。
-//
-// 形状按 design D1 钉死：
-//   Scene{ Name, Entities }
-//   Entity{ Id, Name, Transform, MeshRenderer? }
-//   Transform{ Position, Rotation, Scale —— 三个 float3 }
-//   MeshRenderer{ ShaderPath, Color, 内联三角形顶点 }
-// 首切片明确不做父子层级、不做通用组件容器、不做任意网格 / 相机 / 材质（见 design 的 Non-Goals）。
-//
-// 身份（design D1 / D7）：`Entity.Id` 是创建时生成的**持久 uuid 字符串**（Guid.NewGuid().ToString("D")），
-// 保存再加载后逐字不变；**不复用编辑器运行期的整数编号**（`EditorService.s_nextObjectId` 是单调整数，
-// 服务重启就变，不能当持久身份）。
-//
-// 顶点：`MeshRenderer.Vertices` 是**一个三角形**的局部坐标 —— 3 个顶点 × 3 个分量 = 9 个 float。
-// 顶点色不逐顶点存：整个三角形用 `MeshRenderer.Color` 一个颜色（design D6「Color 作顶点色」）。
-// 首切片一实体一三角形；任意网格留后续切片。
-//
-// Rotation 序列化保留、渲染暂不施加（design D6 的诚实登记，`SceneRenderer` 里只施加 Position/Scale）。
+// Entities have persistent IDs. MeshRenderer uses inline positions or an imported mesh key.
 using System;
 using System.Collections.Generic;
 using Scripting.Generated.Bindings.GraphicsBackend;
@@ -89,12 +72,12 @@ namespace Scripting.Managed.Scene
     }
 
     /// <summary>
-    /// 网格渲染成分：着色器路径 + 颜色 + 内联三角形顶点（9 个 float）。
+    /// 网格渲染成分：着色器路径、着色以及内联顶点或网格资源路径。
     /// 资源只按**名字**持久化（design D4）：这里没有任何句柄字段 —— 句柄是进程内代际值，不可持久化。
     /// </summary>
     public sealed class MeshRenderer
     {
-        /// <summary>一个三角形 = 3 个顶点（首切片固定；任意网格留后续切片）。</summary>
+        /// <summary>内联三角形的顶点数。</summary>
         public const int VertexCount = 3;
 
         /// <summary>每个顶点 3 个分量（x / y / z）。顶点色由 <see cref="Color"/> 统一给。</summary>
@@ -106,6 +89,47 @@ namespace Scripting.Managed.Scene
         public string ShaderPath = string.Empty;
         public float3 Color;
         public float[] Vertices = DefaultTriangle();
+        /// <summary>资源根相对路径。使用内联 Vertices 时为 null。</summary>
+        public string MeshPath;
+        private static readonly char[] InvalidPathChars = System.IO.Path.GetInvalidFileNameChars();
+
+        public static MeshRenderer FromMesh(string shaderPath, float3 color, string meshPath)
+        {
+            if (!ValidMeshPath(meshPath))
+                throw new ArgumentException("Expected a resource-relative mesh path.", nameof(meshPath));
+            return new MeshRenderer { ShaderPath = shaderPath, Color = color, MeshPath = meshPath, Vertices = null };
+        }
+
+        internal static bool ValidMeshPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || System.IO.Path.IsPathRooted(path)) return false;
+            int depth = 0;
+            foreach (string part in path.Replace('\\', '/').Split('/'))
+            {
+                if (part == "." || part.Length == 0) continue;
+                if (part == "..")
+                {
+                    if (--depth < 0) return false;
+                }
+                else
+                {
+                    if (part.IndexOfAny(InvalidPathChars) >= 0 ||
+                        part.EndsWith('.') || part.EndsWith(' ')) return false;
+                    ++depth;
+                }
+            }
+            return depth > 0;
+        }
+
+        internal string GeometryError()
+        {
+            if (MeshPath != null)
+            {
+                if (Vertices != null) return "meshPath and vertices are mutually exclusive";
+                return ValidMeshPath(MeshPath) ? null : "invalid resource-relative meshPath";
+            }
+            return Vertices?.Length == VertexFloatCount ? null : "vertices must contain nine position components";
+        }
 
         public static MeshRenderer Create(string shaderPath, float3 color)
         {

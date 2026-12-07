@@ -10807,6 +10807,143 @@ namespace
 	}
 }
 
+// Independent process: the importer and resource root belong to this fixture.
+void TestReferencedSceneMeshes(TestContext& ctx)
+{
+    auto check = [](bool ok, std::string const& message) {
+        if (!ok) {
+            std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s", message.c_str());
+            throw std::runtime_error(message);
+        }
+    };
+    auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+    check(host && host->IsAvailable(), "scene mesh host unavailable");
+    auto window = ctx.pWindowSystem->NewWindow(320, 240, "Referenced scene mesh").lock();
+    check(bool(window), "scene mesh window unavailable");
+    host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+    host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+    auto base = cacore::CascadedTemp::Root() / ("scene-mesh-" + std::to_string(GetCurrentProcessId()) +
+                                                "-" + std::to_string(GetTickCount64()));
+    auto src = base / "src";
+    auto root = base / "assets";
+    auto readings = base / "import.txt";
+    std::filesystem::create_directories(src / "Models");
+    std::filesystem::create_directories(root);
+    bool firstOnly = GetEnvironmentVariableA("CASCADED_MESH_FIRST_FACE_ONLY", nullptr, 0) != 0;
+    {
+        std::ofstream obj(src / "Models/Diamond.obj");
+        obj << "v 0 0.6 0\nv 0.8 0 0\nv 0 -0.6 0\nv -0.8 0 0\nf 4 3 1\n";
+        if (!firstOnly) obj << "f 3 2 1\n";
+        check(bool(obj), "write OBJ fixture");
+    }
+    auto registry = ctx.pResourceManagingSystem;
+    auto originalRoot = registry->GetResourceRootPath();
+    struct Restore {
+        TestContext& ctx;
+        castl::string root;
+        ~Restore() {
+            ctx.pResourceManagingSystem->SetResourceRootPath(root);
+            for (auto name : {"CASCADED_SOURCE_IMPORTERS", "CASCADED_SOURCE_IMPORTERS_PHASE",
+                              "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR",
+                              "CASCADED_SCENE_MESH_PHASE"})
+                SetEnvironmentVariableA(name, nullptr);
+        }
+    } restore{ctx, originalRoot};
+    const std::string shaderKey = std::string(ctx.backendName.c_str()) == "d3d12"
+        ? "D3D12ShaderLibrary.shLib" : "VulkanShaderLibrary.shLib";
+    auto shader = registry->GetResource(shaderKey);
+    check(bool(shader), "missing original shader library");
+    registry->SetResourceRootPath(root.generic_string());
+    SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS", "1");
+    SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_PHASE", "create-importers");
+    SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_READINGS", readings.generic_string().c_str());
+    SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_DIR", src.generic_string().c_str());
+    host->Tick(.016);
+    auto handle = std::strtoull(ReadProbeValue(readings, "obj_importer_handle").c_str(), nullptr, 10);
+    std::vector<unsigned char> storage;
+    auto table = FetchReverseTable<resource_management__ResourceImporterApi_v2>(
+        host, kBindingInterfaceIdresource_management__ResourceImporter, storage);
+    auto importer = handle && table ? static_cast<resource_management::ResourceImporter*>(table->ResolveImpl(handle)) : nullptr;
+    check(importer != nullptr, "resolve OBJ importer");
+    ctx.pImportingSystem->AddImporter(importer);
+    ctx.pImportingSystem->ScanSourceDirectory(src.generic_string());
+    registry->ReleaseResource(shaderKey);
+    registry->RegisterResource(shaderKey, shader);
+    const std::string key = "Models/Diamond.mesh";
+    std::vector<unsigned char> disk;
+    check(registry->HasResource(key) && ReadWholeFileBytes(root / key, &disk) && disk.size() >= 32,
+          "import did not persist CAMH");
+    auto tick = [&](char const* phase) {
+        SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", phase);
+        return host->Tick(.016);
+    };
+    auto state = [&]() {
+        HostProbeReadings value;
+        check(ReadHostProbeReadings("test_output/TestReferencedSceneMeshes.log", "referenced-mesh", &value),
+              std::string("missing mesh probe: ") + host->LastError());
+        return value;
+    };
+    auto frame = [&](char const* phase) {
+        int rc = tick(phase);
+        auto value = state();
+        check(rc > 0 && value.I64("rendered") == 3 && value.I64("meshReads") == 1, std::string("render: ") + host->LastError());
+        auto image = ResolveProbeObjects(value).captureImage;
+        check(image.IsValid(), "invalid capture");
+        auto desc = image.GetExternalManagedTexture()->GetDescriptor();
+        std::vector<uint8_t> pixels(size_t(desc.width) * desc.height * 4);
+        auto token = ctx.pGPUBackend->Readback(image, pixels);
+        check(bool(token), "mesh readback");
+        token->Wait();
+        auto sample = [&](double x, std::array<uint8_t,4> color, char const* label) {
+            auto offset = ((desc.height / 2) * size_t(desc.width) + size_t((x+1)*.5*desc.width))*4;
+            check(std::equal(color.begin(), color.end(), pixels.begin() + offset), std::string("wrong pixel: ") + label);
+        };
+        sample(.2, {255,0,0,255}, "right instance first face");
+        sample(.6, {255,0,0,255}, "right instance second face");
+        sample(-.66, {0,255,0,255}, "left instance first face");
+        sample(-.34, {0,255,0,255}, "left instance second face");
+        sample(.95, {0,0,255,255}, "background");
+        return value;
+    };
+    auto fresh = frame("create");
+    tick("close");
+    auto opened = frame("open");
+    std::string id = opened.Get("firstEntityId");
+    check(!id.empty() && fresh.Get("firstEntityId") == id, "entity identity after reload");
+
+    // A root without the original product proves that a later frame uses the activation's cached mesh.
+    auto empty = base / "missing";
+    std::filesystem::create_directory(empty);
+    std::filesystem::copy_file(root / "mesh-scene.json", empty / "mesh-scene.json");
+    registry->SetResourceRootPath(empty.generic_string());
+    auto cached = frame("cached");
+    auto expectError = [&](char const* phase, std::string const& resource, std::string const& cause) {
+        tick(phase);
+        std::string error = host->LastError();
+        check(error.find("SceneRenderException") != error.npos && error.find(id) != error.npos &&
+              error.find(resource) != error.npos && error.find(cause) != error.npos, "wrong diagnostic: " + error);
+    };
+    tick("close");
+    expectError("open", key, "读取文件失败");
+    registry->SetResourceRootPath(root.generic_string());
+    auto broken = disk;
+    broken[0] = 'T';
+    check(WriteWholeFileBytes(root / "type.mesh", broken), "write wrong type");
+    expectError("type.mesh", "type.mesh", "CAMH");
+    broken = disk;
+    broken.pop_back();
+    check(WriteWholeFileBytes(root / "short.mesh", broken), "write truncated file");
+    expectError("short.mesh", "short.mesh", "载荷");
+    broken = disk;
+    broken.back() = 255;
+    check(WriteWholeFileBytes(root / "index.mesh", broken), "write invalid index");
+    expectError("index.mesh", "index.mesh", "vertex range");
+    auto repaired = frame(key.c_str());
+    check(repaired.I64("renderFrames") == cached.I64("renderFrames") + 1, "failed frame submitted");
+    tick("close");
+    CA_LOG("Referenced scene meshes: imported, reopened, sampled both instances and rejected four bad assets");
+}
+
 void TestSourceImporters(TestContext& ctx)
 {
 	auto fail = [](char const* code, std::string const& detail) {
@@ -22725,6 +22862,7 @@ int main(int argc, char* argv[])
 		// csharp-resource-asset-foundation 4.2：第 22 项（门面自助注册表 + C# 资产自读加载 + 两后端像素；
 		// 要用 C#，全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前）。
 		std::cout << "  TestCSharpAssets\n";
+		std::cout << "  TestReferencedSceneMeshes\n";
 		std::cout << "  TestGeneratedAssetCodecs\n";
 		// editor-asset-browser 4.1：第 23 项（只读资产浏览器：list-assets / assets-changed / 显示提供者）。
 		// **独立进程跑**（design D8：编辑器服务是进程级一次性状态机，与 TestEditorWindowPanel 不能同进程），
@@ -23168,6 +23306,10 @@ int main(int argc, char* argv[])
 	{
 		runTestWithDiagnostics("TestEditorWindowPanel", TestEditorWindowPanel);
 	}
+        else if (strcmp(testName.c_str(), "TestReferencedSceneMeshes") == 0)
+        {
+            runTestWithDiagnostics("TestReferencedSceneMeshes", TestReferencedSceneMeshes);
+        }
         else if (strcmp(testName.c_str(), "TestGeneratedAssetCodecs") == 0)
         {
             runTestWithDiagnostics("TestGeneratedAssetCodecs", TestGeneratedAssetCodecs);

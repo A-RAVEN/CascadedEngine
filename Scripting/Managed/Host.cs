@@ -432,6 +432,8 @@ namespace Scripting.Managed
                 SceneNS.SceneRuntime.Tick(deltaSeconds);
                 if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                     SceneNS.SceneProbe.EmitState("script-task-scene");
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE")))
+                    SceneNS.SceneProbe.EmitState("referenced-mesh");
                 if (SceneProbeEnabled)
                 {
                     // 本帧完成后的状态读数（用例按最后一行核对计数 / 图 / 捕获目标 / 顶点）。

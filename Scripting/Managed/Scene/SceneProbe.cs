@@ -157,6 +157,7 @@ namespace Scripting.Managed.Scene
                 $" entities={(active == null || active.Entities == null ? 0 : active.Entities.Count)}" +
                 $" rendered={SceneRuntime.RenderedEntities}" +
                 $" vertices={SceneRuntime.RenderedVertices}" +
+                $" meshReads={SceneRuntime.MeshReads}" +
                 $" shaderGroups={SceneRuntime.ShaderGroups}" +
                 $" firstEntityId={firstId}" +
                 $" graph={SceneRuntime.GraphToken}" +

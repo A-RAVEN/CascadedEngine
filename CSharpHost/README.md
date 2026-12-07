@@ -218,11 +218,22 @@ DockHeight）重建捕获目标与图。左侧视口由 scene view 渲染（`Sha
 | `Scene` | `Name` + `Entities`（`List<Entity>`） | 首切片无父子层级、无场景设置、无相机 |
 | `Entity` | `Id` + `Name` + `Transform`（必有）+ `MeshRenderer`（可选） | `Id` = `Guid.NewGuid().ToString("D")`，**持久 uuid 字符串**；创建时生成、保存再加载逐字不变。**不复用编辑器运行期整数编号**（`EditorService.s_nextObjectId` 服务重启就变） |
 | `Transform` | `Position` / `Rotation` / `Scale`，各一个 `float3`（生成的 `GraphicsBackend.float3`，字段 `x/y/z`） | `Rotation` 是欧拉角；**序列化保留、渲染暂不施加**（见下文限制） |
-| `MeshRenderer` | `ShaderPath`（字符串）+ `Color`（`float3`）+ `Vertices`（9 个 `float`） | 顶点是**一个三角形**的局部坐标（3 顶点 × 3 分量）；顶点色不逐顶点存，整三角形用 `Color`；资源只按**名字**持久化，模型里没有任何句柄字段 |
+| `MeshRenderer` | `ShaderPath`、`Color` 和一种几何来源 | `Create` 创建内联三角形，`FromMesh` 引用 OBJ 导入产物的资源根相对路径。 |
 
-无父子层级、无通用组件容器、无任意网格 / 相机 / 材质 / 灯光 / 纹理导入 —— 这些都是后续切片（design 的 Non-Goals）。
+### 导入网格与场景文件
 
-### 场景文件格式（`formatVersion = 1`）
+假设内容里的 `Models/B.obj` 已由 OBJ 导入器生成 `Models/B.mesh`，游戏脚本可使用现有场景入口保存并注册它。
+
+```csharp
+var scene = Scene.Create("展示");
+var model = scene.AddEntity("模型");
+model.MeshRenderer = MeshRenderer.FromMesh("Shaders/Test/TestSimpleTriangle",
+    SceneValues.Vec(1, 1, 1), "Models/B.mesh");
+SceneCodec.Save(scene, "display.scene.json");
+SceneRuntime.Register(SceneCodec.Load("display.scene.json"));
+```
+
+含引用的文件写为 v2，每个渲染组件恰好包含 `meshPath` 或 `vertices`。场景加载时校验文件结构，渲染时读取 CAMH v1 并复用同次激活的几何。索引决定组面顺序，实体颜色乘以网格顶点色，位置应用实体缩放和平移。错误诊断包含实体 UUID、资源键和原因。仅含内联几何的场景继续使用下面的 v1 格式。
 
 `SceneCodec.Save(scene, path)` / `SceneCodec.Load(path)`，UTF-8 JSON、缩进可读：
 
@@ -253,14 +264,14 @@ DockHeight）重建捕获目标与图。左侧视口由 scene view 渲染（`Sha
 ```
 
 - **编解码是手写的**（`Utf8JsonWriter` 写 / `JsonDocument` 读，逐字段显式读写与校验）。**不用** CodeGen 给 C# 发射的 codec（只覆盖跨 ABI 的 C++ 记录、`internal`、块头是类型 / 布局哈希而非文件版本、反序列化单向）；**也不用** `JsonSerializer.Serialize(生成镜像)`（生成镜像是 public **字段**，STJ 默认不序列化字段，会得到空对象）。
-- **文件里只有名字 / 字符串，没有句柄数值**：句柄是进程内 `(代际<<48)|序号` 值，不可持久化。实测往返文件里出现的字段名恰好 13 个（`formatVersion` / `scene` / `name` / `entities` / `id` / `transform` / `position` / `rotation` / `scale` / `meshRenderer` / `shaderPath` / `color` / `vertices`），多一个都算红。
+- **文件里只有名字 / 字符串，没有句柄数值**：句柄是进程内 `(代际<<48)|序号` 值，不可持久化。v1 内联夹具往返文件里出现的字段名恰好 13 个（`formatVersion` / `scene` / `name` / `entities` / `id` / `transform` / `position` / `rotation` / `scale` / `meshRenderer` / `shaderPath` / `color` / `vertices`），多一个都算红。
 - **失败通道（显式报错，不静默）**：
 
 | 情形 | 抛什么 | 消息点名 | 实测原文（节选） |
 |---|---|---|---|
 | JSON 解析失败 / 文件截断 | `SceneFormatException` | 文件路径 + 「解析失败」 | `场景文件解析失败：test_output/scene_probe_truncated.json（JSON 不完整或格式错：… LineNumber: 55）` |
 | `formatVersion` 缺失 | `SceneFormatException` | 缺哪个字段 | `缺少必填字段 顶层.formatVersion：…` |
-| `formatVersion` 不支持（如 999） | `SceneFormatException` | 文件里是几、只支持几 | `formatVersion 不支持：文件是 999，本程序只支持 1（…）` |
+| `formatVersion` 不支持（如 999） | `SceneFormatException` | 文件里是几、只支持几 | `formatVersion 不支持：文件是 999，本程序支持 1 至 2（…）` |
 | 必填字段缺失（id / transform / …） | `SceneFormatException` | `entities[N].字段` | `缺少必填字段 entities[0].id：…` |
 | 字段类型错（如 position 不是三元数组） | `SceneFormatException` | 哪个字段、期望什么形状 | `字段 entities[0].transform.position 不是数组：…` |
 | 读不到 / 写不进文件 | `IOException` | 完整路径 | `保存场景失败：…\不存在目录\scene_probe_io.json（DirectoryNotFoundException: …）` |
@@ -287,7 +298,7 @@ DockHeight）重建捕获目标与图。左侧视口由 scene view 渲染（`Sha
 - **已知限制（醒目，首切片诚实登记）**：
   - **`Rotation` 序列化保留，但渲染暂不施加** —— 只施加 `Position` / `Scale`（用例里主三角的 `Rotation` 是 `(0,0,π/2)`，而顶点读数仍是未旋转值，这条被断言钉住）；
   - 一个场景里出现**两种以上 `ShaderPath`** 时，后一个分组的 pass 会清掉前一个分组的绘制（要正确合成得给糖层加「不清屏」的 additive 重载，留后续切片）；
-  - 一实体一三角形；没有相机矩阵（视口固定为整张目标）；任意网格 / 材质 / 纹理导入留后续切片；
+  - 每个实体可绘制内联三角形或导入的 CAMH 网格，视口固定为整张目标；
   - 场景窗口只建一次、**不关**（与脚本建的窗口同一弱持有约定：不 `CloseWindow()` 就活到进程退出；`Host.Shutdown` / 窗口重绑时才关）。
 - **资源存在性在渲染期校验**：建图前用后端元数据查询 `FindRootStructData(shaderPath)`，未命中就抛 `SceneRenderException` 并点名该路径（宿主转成非零返回码 `4`），**不静默跳过该实体、不假成功**。实测：引用 `Shaders/Test/csharp_scene_missing_shader` 的场景 → `Tick` 回值 `4`，错误文本点名该路径；同一份文件**能正常加载**（`Load` 不查资源，`badResLoad=ok`）。
 

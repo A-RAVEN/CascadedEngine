@@ -61,6 +61,25 @@ namespace Scripting.Managed.Assets
             }
         }
 
+        internal static float[] ExpandTriangles(Payload mesh, string path)
+        {
+            if (mesh.IndexCount % 3 != 0 || (long)mesh.IndexCount * VertexStride > Array.MaxLength)
+                throw new AssetFormatException(path, $"Invalid triangle index count: {mesh.IndexCount}");
+
+            const int floatsPerVertex = (int)VertexStride / sizeof(float);
+            var vertices = new float[mesh.IndexCount * floatsPerVertex];
+            for (int i = 0; i < mesh.IndexCount; ++i)
+            {
+                uint index = BinaryPrimitives.ReadUInt32LittleEndian(mesh.IndexData.AsSpan(i * sizeof(uint)));
+                if (index >= mesh.VertexCount)
+                    throw new AssetFormatException(path, $"Index {index} at {i} exceeds vertex range [0, {mesh.VertexCount})");
+                var source = mesh.VertexData.AsSpan((int)(index * VertexStride), (int)VertexStride);
+                for (int field = 0; field < floatsPerVertex; ++field)
+                    vertices[i * floatsPerVertex + field] = BinaryPrimitives.ReadSingleLittleEndian(source.Slice(field * sizeof(float)));
+            }
+            return vertices;
+        }
+
         public override byte[] Serialize()
         {
             byte[] vertexData = VertexData ?? Array.Empty<byte>();
