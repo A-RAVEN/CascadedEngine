@@ -79,5 +79,7 @@ namespace imgui_display
 		// 返回值仍是内容区矩形（可能宽高 <= 0）。
 		virtual SceneViewRect SceneView(castl::string const& title, int32_t id,
 			castl::shared_ptr<graphics_backend::GPUTexture> const& tex) = 0;
+
+		virtual float InputFloat(castl::string const& label, float value) = 0;
 	};
 }

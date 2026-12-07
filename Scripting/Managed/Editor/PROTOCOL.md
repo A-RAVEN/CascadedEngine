@@ -44,7 +44,7 @@
 - `requestId`：整数，由客户端分配，连接内不要求唯一，但客户端应保证在收到对应结果前不重复，否则
   结果无法区分。服务端原样回填。
 - `command`：`get-object` / `list-objects` / `set-title` / `set-size` / `undo` / `list-assets` / `asset-details` /
-  `ui-screenshot` / `ui-action` / `ui-query`（后三条是 agent 控制命令，见 2.8；命令集共十条）。
+  `scene-asset-action` / `ui-screenshot` / `ui-action` / `ui-query`（后三条是 agent 控制命令，见 2.8；命令集共十一条）。
 - `objectId`：对象编号。对象作用域命令（`get-object` / `set-title` / `set-size` / `undo`）必填；
   **非对象作用域命令**（`list-objects` / `list-assets` / `asset-details` / `ui-screenshot` / `ui-action` /
   `ui-query`）不使用该字段（缺省即可，给了也被忽略）。
@@ -95,6 +95,7 @@
 | `asset-details` | `{ "path": <string>, "kind": <string>, "exists": <bool>, ... }`（按需详情，形状见 2.7；不存在/非法路径回错误 `E_ASSET_DETAILS`） |
 | `ui-screenshot` | `{ "path": <string>, "width": <int>, "height": <int> }`（PNG 的**绝对路径**，落盘在 `<统一临时根>\agent-shots\`；形状见 2.8） |
 | `ui-action` | `{ "action": <string>, "window": <string>, "selected": <string>, "result": <any> }`（`action` = `select-tab` 时 `window` / `selected` 有值；`action` = `page-eval` 时只有 `result`；见 2.8） |
+| `scene-asset-action` | `{ "message": <string> }`（见场景资产操作） |
 | `ui-query` | `{ "tick": <int>, "cpp": { ... }, "shell": { ... }, "page": { ... } }`（分组聚合，见 2.8） |
 
 对象快照 `object` 的字段类型：`id`、`width`、`height` 为整数，`title` 为字符串。
@@ -254,6 +255,7 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 | `E_BAD_MESSAGE` | 形状错误：不是 JSON 对象、缺 `type`、未知 `type`、缺 `requestId`、未知 `command`、缺必需 `objectId`、`args` 形状不符 | 否（零原生调用） |
 | `E_ASSET_ROOT` | 资产根 / 内容根不可用：资源注册表门面未绑定、资源根路径为空串、资源根目录不存在、工程根不可用、**内容根 `CAResources` 不存在**、枚举 IO 错误、门面底层抛错（错误码 1014）；或 shLib 源映射失败（字节提取条数与声明不符）。`message` 必须点名是哪一种原因 | 是（`list-assets` 的枚举在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
 | `E_ASSET_DETAILS` | `asset-details` 无法回答：`args` 里的 `path` / `kind` 缺失或不是非空字符串、路径非法（绝对路径 / 含 `..` 段）、路径不存在、内容根不可用、没有提供者能回答该条目。`message` 必须点名是哪一种原因 | 是（详情查询在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
+| `E_SCENE_EDIT` | 场景编辑不可用、源或产物无效、文档已切换或操作失败 | 是（执行场景操作时按 requestId 返回） |
 | `E_AGENT_DISABLED` | agent 命令不可用：门控 `CASCADED_EDITOR_AGENT` 未开（`message` 点名门控名）；或该进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）；或请求在超时内没有应答。`message` 必须点名是哪一种原因。**关闭时三条 agent 命令零原生调用** | 否（门控判断在主线程命令执行前，零原生调用） |
 | `E_AGENT_MINIMIZED` | `ui-screenshot` 时目标窗口最小化：帧循环照跑但 ImGui 视口 `IsMinimized` 使绘制跳过、捕获 pass 无内容。`message` 点名「最小化」。MUST NOT 回空图或旧图 | 是（截图请求在主线程命令执行内受理；错误在该 `requestId` 的结果里回） |
 
@@ -397,3 +399,10 @@ S→C  {"type":"result","requestId":3,"ok":false,"error":{"code":"E_UNDO_EMPTY",
 | `E_WEBCANVAS_NOLINE` | 收到帧后 6000ms 内没有收到同帧号的 `spike-report`（断链 / 缺回传） |
 
 超时 6000ms 取既有先例（`Test/GPUBackendTester/Main.cpp` 的 6000ms 帧等待）。
+
+### 场景资产操作
+
+握手的 `welcome.sceneEditing` 为 true 时，资产详情页对 .scene 提供打开，对 .obj 提供添加网格。
+非对象命令 `scene-asset-action` 接受 `args.action`（`open` 或 `add-mesh`）和内容根相对的 `args.path`。
+成功按 requestId 返回 `value.message`。打开动作遇到脏文档时，用户在 Inspector 决定是否保存后继续。
+服务未启用、路径无效、缺少网格产物或排队期间文档已切换时返回 `E_SCENE_EDIT`；参数形状错误返回 `E_BAD_MESSAGE`。

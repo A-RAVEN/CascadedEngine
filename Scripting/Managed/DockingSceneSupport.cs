@@ -142,27 +142,25 @@ namespace Scripting.Managed
             return SubmitScene(vertexBytes, clearRed, clearGreen, clearBlue, 1.0f, out error);
         }
 
-        /// <summary>
-        /// 编辑器 ImGui 壳的**固定内容**（editor-imgui-shell 2.1 / design D4）：复用 EditorSceneView 的渲染材料
-        /// （三个顶点全红 (1,0,0) + 着色器 `Shaders/Test/TestSimpleTriangle` + 清屏 (0,0.5,0,1,1)），经本类的
-        /// 外部 GPUTexture 渲进 SceneView——**不是** EditorSceneView 那条窗口 target + capture + Present 路径。
-        /// 读回值：背景 (0,128,0)、三角 (255,0,0)（与既有两个壳的像素口径逐字相同）。
-        /// 帧号不参与颜色：编辑器壳要的是稳定画面，测试按写死色采样。
-        /// </summary>
-        internal bool RenderEditorScene(out string error)
+        internal ScriptRenderTarget Target => m_Target;
+        internal ScriptRenderBackend Backend => m_Backend;
+
+        internal void ClearPreview()
         {
-            float[] values =
+            using var graph = GPUGraph.Create();
+            var image = ImageHandle.FromGPUTexture(m_Texture);
+            var pixels = new byte[checked(m_Width * m_Height * 4)];
+            for (int i = 0; i < pixels.Length; i += 4)
             {
-                -0.25f, -0.25f, 0.0f, 1.0f, 0.0f, 0.0f,
-                 0.25f, -0.25f, 0.0f, 1.0f, 0.0f, 0.0f,
-                 0.00f,  0.50f, 0.0f, 1.0f, 0.0f, 0.0f,
-            };
-            byte[] vertexBytes = new byte[values.Length * sizeof(float)];
-            Buffer.BlockCopy(values, 0, vertexBytes, 0, vertexBytes.Length);
-            return SubmitScene(vertexBytes, 0.0f, 0.5f, 0.0f, 1.0f, out error);
+                pixels[i + 2] = 255;
+                pixels[i + 3] = 255;
+            }
+            ScriptUpload.ScheduleData(graph, image, pixels);
+            graph.Finalize(image, ETextureAccessType.eSampled);
+            m_Backend.Native.ExecuteGraph(graph);
+            m_Backend.WaitIdle();
         }
 
-        /// <summary>把一份顶点字节按「位置+颜色」流提交进本对象的外部纹理并等待完成（Render 两个入口共用）。</summary>
         private bool SubmitScene(byte[] vertexBytes, float clearRed, float clearGreen, float clearBlue, float clearAlpha,
             out string error)
         {

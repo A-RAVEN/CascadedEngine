@@ -18,7 +18,7 @@ namespace Scripting.Managed.Assets
     /// 加载**不走**引擎 `GetOrLoadResource` / `Deserialize`（反向读仍是显式排除）；
     /// 读文件用 C# IO，解析按魔数分派，新建走门面 `CreateResource`，数据由工厂队列取回后填。
     /// </summary>
-    public sealed class AssetDatabase
+    public sealed partial class AssetDatabase
     {
         /// <summary>Game-side database for the active host resource registry.</summary>
         public static AssetDatabase Current => Host.GameAssets();
@@ -31,7 +31,8 @@ namespace Scripting.Managed.Assets
         {
             var codec = GeneratedAssetCodec.Find(id);
             bool legacy = id == MeshFactory.TypeName || id == Texture2DFactory.TypeName;
-            if (codec == null && !(installLegacyFactories && legacy)) return;
+            bool scene = id == SceneAsset.TypeName;
+            if (codec == null && !scene && !(installLegacyFactories && legacy)) return;
             var installed = Installed.GetOrCreateValue(m_registry);
             lock (installed)
             {
@@ -41,7 +42,13 @@ namespace Scripting.Managed.Assets
                         IResourceFactoryBindings.Resolve(existing) != IntPtr.Zero)) return;
                     throw new InvalidOperationException($"Resource factory '{id}' already exists.");
                 }
-                var factory = codec?.MakeFactory() ?? (id == MeshFactory.TypeName ? (AssetFactoryBase)new MeshFactory() : new Texture2DFactory());
+                AssetFactoryBase factory = id switch
+                {
+                    SceneAsset.TypeName => new SceneAssetFactory(),
+                    MeshFactory.TypeName => new MeshFactory(),
+                    Texture2DFactory.TypeName => new Texture2DFactory(),
+                    _ => codec.MakeFactory()
+                };
                 ulong handle = IResourceFactoryBindings.Create(factory);
                 try { m_registry.RegisterFactory(id, handle); }
                 catch { IResourceFactoryBindings.Release(handle); throw; }
@@ -63,6 +70,15 @@ namespace Scripting.Managed.Assets
         /// <summary>新建：门面 `CreateResource`（注册表查工厂 → Create → 注册）→ 从工厂队列取出对象。</summary>
         public ResourceBase Create(string typeName, string path)
         {
+            if (typeName == SceneAsset.TypeName)
+            {
+                lock (SceneIO)
+                {
+                    ScenePath(m_registry.GetResourceRootPath(), path);
+                    EnsureFactory(typeName);
+                    return CreateRegistered(typeName, path);
+                }
+            }
             EnsureFactory(typeName);
             return CreateRegistered(typeName, path);
         }
@@ -76,7 +92,7 @@ namespace Scripting.Managed.Assets
         /// <summary>全量落盘：门面 `SerializeAll`（引擎经反向 `Serialize()` 写盘，无条件全量）。</summary>
         public void SaveAll()
         {
-            m_registry.SerializeAll();
+            lock (SceneIO) m_registry.SerializeAll();
         }
 
         /// <summary>
@@ -86,6 +102,14 @@ namespace Scripting.Managed.Assets
         /// </summary>
         public ResourceBase Load(string path)
         {
+            if (IsSceneKey(path))
+            {
+                lock (SceneIO)
+                {
+                    var asset = SceneAsset.Parse(ReadAllBytes(path, ScenePath(m_registry.GetResourceRootPath(), path)), path);
+                    return PublishScene(path, asset);
+                }
+            }
             string fullPath = m_registry.GetResourceFullPath(path);
             byte[] bytes = ReadAllBytes(path, fullPath);
             if (bytes.AsSpan().StartsWith(Texture2D.Magic))
@@ -140,9 +164,6 @@ namespace Scripting.Managed.Assets
         {
             try
             {
-                // 原生侧的写批在 IOManager 的流缓存里保持着文件打开（写批提交后不关流，实测），
-                // 所以这里显式用 FileShare.ReadWrite 读 —— 默认 `File.ReadAllBytes` 的共享模式
-                // （FileShare.Read）会与已有的写句柄冲突，报「文件被另一个进程使用」。
                 using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
                                                   FileShare.ReadWrite);
                 if (stream.Length > int.MaxValue)

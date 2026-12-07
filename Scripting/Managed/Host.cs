@@ -822,6 +822,8 @@ namespace Scripting.Managed
                 return;
             }
             s_targetDisposeProbed = true;
+            // The dispose probe can create a temporary window when no script window exists.
+            if (Editor.EditorService.Enabled) return;
             int ownerCountBefore = s_system.GetWindowCount();
             IWindow borrowed = UserScript.LastCreated;
             if (borrowed == null || borrowed.Disposed)
@@ -992,7 +994,7 @@ namespace Scripting.Managed
             // 任务 2.2：两张表都绑定成功之后调一次用户脚本，整个进程只调一次。
             // 先置标志再调用：脚本抛异常时由 `Tick` 的 catch 转成非零返回码 + `s_lastError`，
             // 且不会因为下一帧重试而反复抛。
-            if (!s_userScriptCalled && s_system != null)
+            if (!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled)
             {
                 s_userScriptCalled = true;
                 UserScript.OnEngineReady(s_system);

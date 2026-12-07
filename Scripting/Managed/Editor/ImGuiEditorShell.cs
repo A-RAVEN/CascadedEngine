@@ -1,37 +1,3 @@
-// editor-imgui-shell 2.1 / 3.1（design D3 / D4 / D5 / D7）：生产编辑器的 **ImGui 壳**。
-//
-// 它是什么：`CASCADED_EDITOR_UI=imgui` 时由 `EditorService` 启动的 C# IImGuiUI 实现。C++ 侧的编辑器
-// 载体（GPUBackendTester 的编辑器模式）在 `CASCADED_IMGUI_DOCKING_FRAME=1` 的门控帧路径里每帧调
-// `OnFrame`，壳在这里画五个窗（全部用 IMGUIContext.cpp 的 DockBuilder 名单现有英文名）：
-//   * `SceneView`（scene id=0）—— 外部 GPUTexture，内容与 EditorSceneView 同款（三红顶点三角 +
-//     着色器 Shaders/Test/TestSimpleTriangle + 清屏 (0,0.5,0,1)），经 `DockingSceneTarget` 渲、不 Present；
-//     纹理尺寸按 SceneView 返回的内容区 1:1 重建（D4）；
-//   * `资产浏览器`（scene id=1）—— cef-realtime-web-panel 3.2 起是 **CEF 实时帧**（`CefPanelHost`：
-//     CEF 原生鼠标输入 + C# 迷你 CDP oracle）；3.3 起 CEF 视图尺寸跟随本窗内容区（每帧 Draw 后
-//     `Resize` → `WasResized`），纹理即内容区宽高比，`SceneView` 按内容区 1:1 画出、不再拉伸；
-//     旧的 WebView2 快照链（AssetBrowserProbe 嵌入模式）
-//     不再参与生产壳，`WebViewPanelHost` 类本身与其快照能力保留给两个独立用例。
-//   * `Hierarchy` / `Console` / `Inspector` —— 占位文本（真 Hierarchy / 检查器 / 命令协议都是后续批，
-//     本批不做）。Inspector 是 editor-unity-layout 1.2 新增的右栏占位窗（窗口名沿用 C++ 名单既有契约，
-//     内容=「未选中对象」）。
-//
-// 与既有壳的关系：不改 EditorSceneView 语义（它继续服务 WebView2 壳的 backbuffer 像素证据），也不改
-// AssetBrowserProbe 的 SceneId=1；复用它的面板机制而不是复制一份。UI=imgui 时 EditorService 强制
-// 仅后端（SHELL=off）：不建 WebView2 编辑器壳窗，HTTP/WS 供数照常。
-//
-// 读数（design D7）：本壳写 `shell_*`（OnFrame 计数 / 五窗绘制标记 / 内容区 / 捕获计数 / 输入帧号 /
-// 关停与 UDF 收尾）；C++ 载体补写 `shell_frame` / `shell_pump` / `shell_platform_viewports` /
-// `shell_hung` / `shell_winrect_*` / `shell_dock_root`（这些是 ImGui 平台视口与 Win32 消息泵的概念，
-// 托管侧取不到）。两边写同一个 `CASCADED_EDITOR_READINGS_FILE`，用例按键逐个核对，缺键判红。
-//
-// 门控：
-//   * `CASCADED_EDITOR_UI=imgui`（不区分大小写）—— 唯一开关；未设 = 本类零行为（webview 默认零回归）。
-//   * `CASCADED_CEF_GATE` / `CASCADED_CEF_PANEL_URL` / `CASCADED_CEF_PANEL_MOUSE*` —— 透传给
-//     `CefPanelHost`（红态构造与 headless 输入注入，见该类注释）。
-//
-// cef-realtime-web-panel 3.2：资产面板的纹理源/输入/oracle 全部换成 CEF 链（`CefPanelHost`）。
-// 旧的 `CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` 随 WebView2 快照链退役删除（代码 + README 配置表），
-// 不再读取、不再写 `shell_capture_*` 读数。
 using System;
 using System.Globalization;
 using System.IO;
@@ -70,6 +36,37 @@ namespace Scripting.Managed.Editor
         private static ShellUI s_uiImplementation;
         private static ulong s_uiHandle;
         private static DockingSceneTarget s_scene;
+        private static readonly EditorSceneDocument Document = new();
+        private static Scene.SceneRenderer preview;
+        private static bool cleared;
+        internal static int DocumentGeneration { get { lock (Document) return Document.Generation; } }
+        internal static string ApplySceneAction(int generation, string action, string root, string path)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("场景编辑器未启用");
+                int before = Document.Generation;
+                string result = Document.Apply(generation, action, root, path);
+                if (before != Document.Generation) ResetPreview();
+                return result;
+            }
+        }
+
+        private static void ResetPreview()
+        {
+            preview?.Dispose();
+            preview = null;
+            cleared = false;
+        }
+
+        private static bool RenderDocument(out string error)
+        {
+            preview ??= new Scene.SceneRenderer(s_scene.Backend, null, s_scene.Target);
+            if (!preview.Render(Document.Instance, Document, default, out error, out bool submitted)) return false;
+            if (!submitted && !cleared) s_scene.ClearPreview();
+            cleared = !submitted;
+            return true;
+        }
         private static bool s_initialized;
         private static bool s_active;
         private static bool s_shutdown;
@@ -216,6 +213,7 @@ namespace Scripting.Managed.Editor
             s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
             if (s_scene != null)
             {
+                ResetPreview();
                 s_scene.Dispose();
                 s_scene = null;
             }
@@ -234,13 +232,21 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
-            DrawSceneView();
+            lock (Document) DrawSceneView();
             DrawAssetBrowser();
             DrawPlaceholder(HierarchyWindow, "Hierarchy：占位窗（真 Hierarchy 后续批）", ref s_windowHierarchy);
             DrawPlaceholder(ConsoleWindow, "Console：占位窗（日志/命令协议后续批）", ref s_windowConsole);
-            // editor-unity-layout 1.2：右栏 Inspector 占位窗（内容固定一行「未选中对象」；真实检查器内容
-            // 留给后续 change 接 asset-browser-v2 的选中态）。
-            DrawPlaceholder(InspectorWindow, "未选中对象", ref s_windowInspector);
+            if (s_imgui.Begin(InspectorWindow, 0))
+            {
+                lock (Document)
+                {
+                    int before = Document.Generation;
+                    Document.Draw(s_imgui);
+                    if (Document.Generation != before) ResetPreview();
+                }
+            }
+            s_imgui.End();
+            s_windowInspector = 1;
             s_draw = 1;
         }
 
@@ -257,16 +263,18 @@ namespace Scripting.Managed.Editor
                 int targetHeight = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.height) : s_scene.Height;
                 if (targetWidth > 0 && targetHeight > 0)
                 {
+                    if (targetWidth != s_scene.Width || targetHeight != s_scene.Height) ResetPreview();
                     if (!s_scene.EnsureSize(targetWidth, targetHeight, out string sizeError))
                     {
                         s_sceneError = "E_EDITOR_SHELL_SCENE：" + sizeError;
                     }
-                    else if (!s_scene.RenderEditorScene(out string renderError))
+                    else if (!RenderDocument(out string renderError))
                     {
                         s_sceneError = "E_EDITOR_SHELL_SCENE：" + renderError;
                     }
                     else
                     {
+                        s_sceneError = string.Empty;
                         ++s_sceneRenders;
                     }
                 }
@@ -341,6 +349,14 @@ namespace Scripting.Managed.Editor
                 s_scene == null ? "0x0" : s_scene.Width.ToString(CultureInfo.InvariantCulture) + "x" +
                                            s_scene.Height.ToString(CultureInfo.InvariantCulture));
             Append(block, "shell_scene_renders", s_sceneRenders);
+            lock (Document)
+            {
+                Append(block, "scene_document", Document.Key);
+                Append(block, "scene_entities", Document.Instance?.Entities.Count ?? 0);
+                Append(block, "scene_selection", Document.Selection);
+                Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
+                Append(block, "scene_edit_error", Document.Error);
+            }
             // CEF 资产面板读数（cef-realtime-web-panel 4.2：快照链那组键换血成 CEF 等价物）：
             // 帧计数 / 回调数 / 回调内 p95 / 输入帧号差 / 面板是否显示。详细读数在 `cef_*` 块里。
             Append(block, "shell_asset_display", CefPanelHost.Displayed ? 1 : 0);

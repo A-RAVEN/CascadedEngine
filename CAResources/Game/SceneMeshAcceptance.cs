@@ -35,13 +35,13 @@ internal static class SceneMeshAcceptance
                 legacy.Transform.Position = SceneValues.Vec(3, 0, 0);
                 legacy.MeshRenderer = MeshRenderer.Create(Shader, SceneValues.Vec(1, 1, 1));
                 CheckCodec(scene);
-                SceneRuntime.Register(scene);
+                CheckSceneAsset(scene);
                 break;
             case "close":
                 SceneRuntime.Unregister();
                 break;
             case "open":
-                SceneRuntime.Register(SceneCodec.Load(SceneFile));
+                SceneRuntime.Register(((SceneAsset)AssetDatabase.Current.Load("Levels/runtime.scene")).Instantiate());
                 break;
             case "cached":
                 break;
@@ -49,6 +49,66 @@ internal static class SceneMeshAcceptance
                 SceneRuntime.Active.Entities[0].MeshRenderer.MeshPath = phase;
                 break;
         }
+    }
+
+    private static void CheckSceneAsset(Scene scene)
+    {
+        var db = AssetDatabase.Current;
+        const string key = "Levels/editor.scene";
+        string product = db.Registry.GetResourceFullPath(key);
+        string content = Environment.GetEnvironmentVariable("CASCADED_SOURCE_IMPORTERS_DIR");
+        string source = Path.Combine(content, key);
+        Directory.CreateDirectory(Path.GetDirectoryName(source));
+        SceneCodec.Save(scene, source);
+        Require(((SceneAsset)db.Create(SceneAsset.TypeName, key)).Instantiate().Entities.Count == 0, "empty asset");
+        var asset = db.OpenScene(content, key);
+        var a = asset.Instantiate();
+        var b = asset.Instantiate();
+        SceneRuntime.Register(b);
+        var activation = b.Tasks;
+        try { _ = a.Tasks; throw new Exception("editing instance shared the runtime activation"); }
+        catch (InvalidOperationException) { }
+        float vertex = b.Entities[2].MeshRenderer.Vertices[0];
+        a.Entities[2].MeshRenderer.Vertices[0] = 9;
+        a.Entities[0].Transform.Position.x = 7;
+        a.AddEntity("only A");
+        db.SaveAll();
+        Require(b.Entities.Count == 3 && b.Entities[2].MeshRenderer.Vertices[0] == vertex &&
+                b.Entities[0].Transform.Position.x == .4f && a.Entities[0].Id == b.Entities[0].Id &&
+                asset.MeshPaths.Single() == Key && asset.ShaderPaths.Single() == Shader &&
+                File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(product)), "shared scene snapshot");
+        const string other = "Levels/unrelated.scene";
+        db.SaveScene(other, b);
+        string otherFile = db.Registry.GetResourceFullPath(other);
+        File.SetLastWriteTimeUtc(otherFile, new DateTime(2001, 1, 1));
+        var untouched = File.GetLastWriteTimeUtc(otherFile);
+        byte[] previous = File.ReadAllBytes(product);
+        foreach (var path in new[] { source, product })
+        {
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { db.SaveScene(key, a, content); throw new Exception("saved locked file " + path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            Require(db.Registry.HasResource(key) && previous.SequenceEqual(File.ReadAllBytes(source)) &&
+                    previous.SequenceEqual(File.ReadAllBytes(product)), "failed save lost previous version");
+        }
+        db.SaveScene(key, a, content);
+        var fresh = ((SceneAsset)db.Load(key)).Instantiate();
+        Require(fresh.Entities.Count == 4 && fresh.Entities[2].MeshRenderer.Vertices[0] == 9 &&
+                fresh.Entities[0].Transform.Position.x == 7 && fresh.Entities[0].Id == b.Entities[0].Id &&
+                b.Entities.Count == 3 && File.ReadAllBytes(product).SequenceEqual(File.ReadAllBytes(source)), "save/reopen");
+        File.WriteAllText(source, "{}");
+        try { db.OpenScene(content, key); throw new Exception("accepted corrupt scene"); }
+        catch (AssetFormatException) { }
+        Require(db.Registry.HasResource(key) && ((SceneAsset)db.Load(key)).Instantiate().Entities.Count == 4,
+                "corrupt source replaced product");
+        db.SaveScene("Levels/runtime.scene", b, db.Registry.GetResourceRootPath());
+        Require(File.GetLastWriteTimeUtc(otherFile) == untouched && ReferenceEquals(SceneRuntime.Active, b) &&
+                !activation.Token.IsCancellationRequested && a.Entities.Count == 4, "single commit affected another owner");
+        var v1 = db.OpenScene(db.Registry.GetResourceRootPath(), "legacy.scene").Instantiate();
+        Require(v1.Entities.Single().Id == scene.Entities[2].Id, "v1 asset identity");
     }
 
     private static void CheckCodec(Scene scene)
@@ -99,6 +159,7 @@ internal static class SceneMeshAcceptance
         Require(old.Entities.Single().Id == scene.Entities[2].Id && old.Entities[0].MeshRenderer.MeshPath == null,
                 "legacy scene identity");
         SceneCodec.Save(old, scratch);
+        File.Copy(scratch, AssetDatabase.Current.Registry.GetResourceFullPath("legacy.scene"), true);
         Require((int)JsonNode.Parse(File.ReadAllBytes(scratch))["formatVersion"] == 1, "legacy save version");
     }
 }

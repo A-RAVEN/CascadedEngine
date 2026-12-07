@@ -1,0 +1,68 @@
+{
+  "formatVersion": 2,
+  "scene": {
+    "name": "Editor",
+    "entities": [
+      {
+        "id": "deb5c1dc-413d-4691-9e99-a9dabc669522",
+        "name": "Diamond",
+        "transform": {
+          "position": [
+            -0.55,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "meshRenderer": {
+          "shaderPath": "Shaders/Test/TestSimpleTriangle",
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "meshPath": "Models/Diamond.mesh"
+        }
+      },
+      {
+        "id": "986478af-ccb9-449f-ac6e-60960964176a",
+        "name": "Diamond",
+        "transform": {
+          "position": [
+            0.55,
+            0.04,
+            0.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "meshRenderer": {
+          "shaderPath": "Shaders/Test/TestSimpleTriangle",
+          "color": [
+            1,
+            1,
+            1
+          ],
+          "meshPath": "Models/Diamond.mesh"
+        }
+      }
+    ]
+  }
+}

@@ -21,6 +21,7 @@ export type CommandName =
   | 'undo'
   | 'list-assets'
   | 'asset-details'
+  | 'scene-asset-action'
   // editor-agent-control（PROTOCOL.md 2.8）：agent 控制命令，非对象作用域，受门控 CASCADED_EDITOR_AGENT 约束。
   | 'ui-screenshot'
   | 'ui-action'
@@ -144,6 +145,7 @@ export interface CommandMessage {
     /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
     path?: string;
     kind?: string;
+    action?: 'open' | 'add-mesh';
     /**
      * agent 命令（PROTOCOL.md 2.8）：`ui-screenshot` 的 target = `window` / `panel:<窗口名>`；
      * `ui-action` 的 target = 要切换到的页签所属 ImGui 窗口名（select-tab）。
@@ -159,6 +161,7 @@ export interface CommandMessage {
 /** S→C welcome：objects 是当前仍有效的对象快照（首切片 0 或 1 个）。 */
 export interface WelcomeMessage {
   type: 'welcome';
+  sceneEditing?: boolean;
   protocolVersion: number;
   objects: EditorObject[];
 }
@@ -172,6 +175,7 @@ export type ErrorCode =
   | 'E_BAD_MESSAGE'
   | 'E_ASSET_ROOT'
   | 'E_ASSET_DETAILS'
+  | 'E_SCENE_EDIT'
   // editor-agent-control（PROTOCOL.md 2.8 / 第 3 节）：agent 门控关（或 C++ agent 侧未就绪 / 应答超时）；
   // ui-screenshot 时目标窗口最小化（捕获无内容，不回空图或旧图）。
   | 'E_AGENT_DISABLED'
@@ -186,6 +190,7 @@ export interface ResultOk {
    * 其余命令的 `value` 各带自己的外壳键。两套形状按发起命令区分（客户端按 requestId 配对）。
    */
   value: {
+    message?: string;
     object?: EditorObject;
     objects?: EditorObject[];
     assets?: AssetEntry[];

@@ -75,6 +75,8 @@ namespace Scripting.Managed.Editor
         internal int Height;
         /// <summary>`asset-details` 请求的条目路径与种类（PROTOCOL.md 2.7）。</summary>
         internal string DetailPath = string.Empty;
+        internal string SceneAction;
+        internal int SceneGeneration;
         internal string DetailKind = string.Empty;
         // ---- editor-agent-control（PROTOCOL.md 2.8）：agent 三命令的 args 扩展字段 ----
         /// <summary>`ui-screenshot` 的 target（`window` / `panel:<窗口名>`）；`ui-action` 的页签目标窗口名。</summary>
@@ -130,6 +132,7 @@ namespace Scripting.Managed.Editor
         // 门面底层抛错）。不用 E_INVALID_ARG 兜底：那个码的触发定义是 set-* 的参数非法（PROTOCOL.md 第 3 节）。
         internal const string ErrorAssetRoot = "E_ASSET_ROOT";
         // asset-browser-v2 1.1：详情请求无法回答（路径非法/不存在/内容根不可用/没有提供者能回答）。
+        internal const string ErrorSceneEdit = "E_SCENE_EDIT";
         internal const string ErrorAssetDetails = "E_ASSET_DETAILS";
         // editor-agent-control 1.1（PROTOCOL.md 2.8 / 第 3 节）：agent 门控关（或 C++ agent 侧未就绪 /
         // 应答超时）；ui-screenshot 时目标窗口最小化（捕获 pass 无内容，不回空图或旧图）。
@@ -177,7 +180,7 @@ namespace Scripting.Managed.Editor
 
         private static readonly HashSet<string> s_knownCommands = new HashSet<string>
         {
-            "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details",
+            "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details", "scene-asset-action",
             // editor-agent-control：命令集 7 → 10（PROTOCOL.md 2.3 / 2.8）。
             "ui-screenshot", "ui-action", "ui-query",
         };
@@ -605,6 +608,19 @@ namespace Scripting.Managed.Editor
                         return false;
                     }
                 }
+                else if (command == "scene-asset-action")
+                {
+                    if (!argsElement.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String ||
+                        !argsElement.TryGetProperty("path", out var path) || path.ValueKind != JsonValueKind.String)
+                    {
+                        errorCode = ErrorBadMessage;
+                        errorMessage = "scene-asset-action 需要字符串 action 与 path";
+                        return false;
+                    }
+                    parsed.SceneAction = action.GetString();
+                    parsed.DetailPath = path.GetString();
+                    parsed.SceneGeneration = ImGuiEditorShell.DocumentGeneration;
+                }
                 else if (command == "asset-details")
                 {
                     // 形状错误 = E_BAD_MESSAGE（args 缺 path/kind 或不是非空字符串，PROTOCOL.md 2.3 / 3）。
@@ -694,7 +710,7 @@ namespace Scripting.Managed.Editor
                     }
                 }
             }
-            else if (command == "set-title" || command == "set-size" || command == "asset-details" ||
+            else if (command == "set-title" || command == "set-size" || command == "asset-details" || command == "scene-asset-action" ||
                      command == "ui-screenshot" || command == "ui-action")
             {
                 errorCode = ErrorBadMessage;
@@ -767,10 +783,14 @@ namespace Scripting.Managed.Editor
             return JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["type"] = "welcome",
+                ["sceneEditing"] = ImGuiEditorShell.Active,
                 ["protocolVersion"] = Version,
                 ["objects"] = list,
             });
         }
+
+        internal static string BuildSceneResult(int requestId, string message) =>
+            JsonSerializer.Serialize(new { type = "result", requestId, ok = true, value = new { message } });
 
         internal static string BuildObjectResult(int requestId, EditorObjectSnapshot snapshot)
         {

@@ -126,7 +126,9 @@ function buildTree(entries: AssetEntry[]): TreeNode {
   return root;
 }
 
-function kindLabel(kind: string): string {
+function kindLabel(kind: string, path: string): string {
+  if (kind === 'file' && /\.scene$/i.test(path)) return '场景资源';
+  if (kind === 'file' && /\.obj$/i.test(path)) return 'OBJ 网格源';
   return KIND_LABELS[kind] ?? kind;
 }
 
@@ -218,7 +220,7 @@ function renderFile(entry: AssetEntry, fullPath = false): HTMLLIElement {
   name.textContent = fullPath ? entry.path : segments[segments.length - 1];
   const kind = document.createElement('span');
   kind.className = 'file-kind';
-  kind.textContent = kindLabel(entry.kind);
+  kind.textContent = kindLabel(entry.kind, entry.path);
   item.appendChild(name);
   item.appendChild(kind);
   return item;
@@ -356,8 +358,12 @@ function requestDetails(path: string, kind: string): void {
   socket.send(JSON.stringify(message));
 }
 
+let sceneEditing = false;
+let sceneRequest = 0;
+let sceneActionPath = '';
+
 function formatDetails(details: AssetDetails): string {
-  const lines = [`路径：${details.path}`, `类型：${kindLabel(details.kind)}`];
+  const lines = [`路径：${details.path}`, `类型：${kindLabel(details.kind, details.path)}`];
   if (details.kind === SHADER_MODULE_KIND) {
     lines.push(`所属库：${details.library ?? '-'}`);
     lines.push(`源路径：${details.sourcePath ?? '-'}`);
@@ -387,9 +393,37 @@ function handleDetailsResult(message: ResultMessage): void {
   detailsEl.dataset.path = details.path;
   detailsEl.dataset.state = 'ready';
   detailsEl.textContent = formatDetails(details);
+  const path = details.path;
+  if (!sceneEditing || !/\.(scene|obj)$/i.test(path)) return;
+  const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
+  const button = document.createElement('button');
+  button.textContent = action === 'open' ? '打开场景' : '添加网格';
+  button.onclick = () => {
+    if (socket?.readyState !== WebSocket.OPEN || sceneRequest) return;
+    sceneRequest = nextRequestId++;
+    sceneActionPath = path;
+    button.disabled = true;
+    const command: CommandMessage = {
+      type: 'command', requestId: sceneRequest, command: 'scene-asset-action', args: { action, path }
+    };
+    socket.send(JSON.stringify(command));
+  };
+  detailsEl.prepend(button, document.createElement('br'));
+
 }
 
 function handleResult(message: ResultMessage): void {
+  if (sceneRequest && message.requestId === sceneRequest) {
+    sceneRequest = 0;
+    if (selectedPath === sceneActionPath) {
+      const button = detailsEl.querySelector('button');
+      if (button) button.disabled = false;
+      let output = detailsEl.querySelector('output');
+      if (!output) { output = document.createElement('output'); detailsEl.append(output); }
+      output.textContent = message.ok ? message.value.message ?? '' : message.error.message;
+    }
+    return;
+  }
   if (latestDetailsRequestId !== 0 && message.requestId === latestDetailsRequestId) {
     handleDetailsResult(message);
     return;
@@ -426,6 +460,7 @@ function handleMessage(raw: string): void {
   }
   switch (parsed.type) {
     case 'welcome':
+      sceneEditing = parsed.sceneEditing === true;
       // 连接后立即拉一次资产列表（PROTOCOL.md §5）。
       requestAssets();
       break;
@@ -441,6 +476,8 @@ function handleMessage(raw: string): void {
 }
 
 function connect(): void {
+  sceneEditing = false;
+  sceneRequest = 0;
   if (socket !== null) {
     socket.close();
     socket = null;

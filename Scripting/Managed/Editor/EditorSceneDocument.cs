@@ -1,0 +1,123 @@
+using System;
+using System.IO;
+using Scripting.Generated.Bindings.ImguiDisplay;
+using Scripting.Managed.Assets;
+using Scripting.Managed.Assets.Importers;
+using Scripting.Managed.Scene;
+using SceneModel = Scripting.Managed.Scene.Scene;
+
+namespace Scripting.Managed.Editor;
+
+internal sealed class EditorSceneDocument
+{
+    private string root, key, selection, error, nextRoot, nextKey;
+    private bool dirty, pending;
+    internal SceneModel Instance { get; private set; }
+    internal string Key => key ?? "-";
+    internal string Selection => selection ?? "-";
+    internal bool Dirty => dirty;
+    internal string Error => error ?? "-";
+    internal int Generation { get; private set; }
+    internal string Apply(int generation, string action, string contentRoot, string path)
+    {
+        if (generation != Generation || pending)
+            throw new InvalidOperationException("场景已切换或正在等待确认");
+        string source = AssetDatabase.ContentPath(contentRoot, path);
+        if (!File.Exists(source)) throw new FileNotFoundException("找不到源文件", source);
+        if (action == "open" && path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+        {
+            Request(contentRoot, path);
+            return pending ? "请在 Inspector 确认未保存的修改" : "已打开场景";
+        }
+        if (action != "add-mesh" || !path.EndsWith(".obj", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("动作与源文件类型不匹配");
+        if (Instance == null) throw new InvalidOperationException("请先打开场景");
+        string mesh = SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh");
+        AssetDatabase.Current.ReadMeshTriangles(mesh);
+        var renderer = MeshRenderer.FromMesh("Shaders/Test/TestSimpleTriangle", SceneValues.Vec(1, 1, 1), mesh);
+        Entity entity = Instance.AddEntity(Path.GetFileNameWithoutExtension(path));
+        entity.MeshRenderer = renderer;
+        selection = entity.Id;
+        dirty = true;
+        return "已添加网格";
+    }
+
+    private void Request(string newRoot, string newKey)
+    {
+        if (dirty)
+        {
+            nextRoot = newRoot;
+            nextKey = newKey;
+            pending = true;
+        }
+        else Switch(newRoot, newKey);
+    }
+
+    private void Switch(string newRoot, string newKey)
+    {
+        var instance = newKey == null ? null : AssetDatabase.Current.OpenScene(newRoot, newKey).Instantiate();
+        Instance = instance;
+        root = newRoot;
+        key = newKey;
+        selection = error = null;
+        dirty = pending = false;
+        Generation++;
+    }
+
+    private void ConfirmSwitch(bool save)
+    {
+        if (save) Save();
+        pending = false;
+        Switch(nextRoot, nextKey);
+    }
+
+    private void Save()
+    {
+        AssetDatabase.Current.SaveScene(key, Instance, root);
+        dirty = false;
+        error = null;
+    }
+
+    internal void Draw(IImGui ui)
+    {
+        try
+        {
+            if (Instance == null) { ui.Text("未选中对象"); ui.Text("请从资产浏览器打开场景"); return; }
+            ui.Text(key + (dirty ? " *" : ""));
+            if (pending)
+            {
+                ui.Text("当前场景有未保存的修改");
+                if (ui.Button("保存并继续")) ConfirmSwitch(true);
+                else if (ui.Button("放弃修改")) ConfirmSwitch(false);
+                else if (ui.Button("留在当前场景")) pending = false;
+            }
+            else
+            {
+                if (ui.Button("保存场景")) Save();
+                if (ui.Button("关闭场景")) { Request(null, null); return; }
+                foreach (var entity in Instance.Entities)
+                    if (ui.Button(entity.Name + "##" + entity.Id)) selection = entity.Id;
+                var selected = Instance.Entities.Find(entity => entity.Id == selection);
+                if (selected == null) ui.Text("未选中对象");
+                else
+                {
+                    ui.Text(selected.Name + " · Position");
+                    var pos = selected.Transform.Position;
+                    float x = ui.InputFloat("X##" + selected.Id, pos.x);
+                    float y = ui.InputFloat("Y##" + selected.Id, pos.y);
+                    float z = ui.InputFloat("Z##" + selected.Id, pos.z);
+                    if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
+                        error = "Position 必须是有限数值";
+                    else if (x != pos.x || y != pos.y || z != pos.z)
+                    {
+                        selected.Transform.Position = SceneValues.Vec(x, y, z);
+                        dirty = true;
+                        error = null;
+                    }
+                }
+            }
+        }
+        catch (Exception ex) { error = ex.Message; }
+        if (error != null) ui.Text(error);
+    }
+}

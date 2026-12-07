@@ -111,14 +111,18 @@ namespace Scripting.Managed.Scene
         /// <paramref name="submitted"/> 为 false 表示这一帧没有可画的实体（不建图、不提交，不算错误）。
         /// </summary>
         internal bool Render(Scene scene, ScriptTaskScope activation, out string error, out bool submitted)
+            => Render(scene, activation.DataGate, activation.Token, out error, out submitted);
+
+        internal bool Render(Scene scene, object gate, System.Threading.CancellationToken token,
+            out string error, out bool submitted)
         {
             error = string.Empty;
             submitted = false;
 
             Translation translation;
-            lock (activation.DataGate)
+            lock (gate)
             {
-                if (activation.Token.IsCancellationRequested) return true;
+                if (token.IsCancellationRequested) return true;
                 translation = Translate(scene, out error);
             }
             if (translation == null)

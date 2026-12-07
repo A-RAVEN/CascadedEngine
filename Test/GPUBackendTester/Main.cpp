@@ -5995,6 +5995,10 @@ void TestEditorWindowPanel(TestContext& ctx)
 			fail("E_EDITOR_BAD_MESSAGE", "未知 command 没有被 E_BAD_MESSAGE 拒绝：" + result);
 		}
 
+		sendCommand(R"({"type":"command","requestId":1120,"command":"scene-asset-action","args":{"action":"open","path":"Level.scene"}})");
+		waitResult(1120, result);
+		if (JsonErrorCode(result) != "E_SCENE_EDIT") fail("E_EDITOR_BROWSE_ONLY", result);
+
 		sendCommand("{\"type\":\"command\",\"requestId\":108,\"command\":\"set-size\",\"objectId\":1,"
 		            "\"args\":{\"width\":0,\"height\":560}}");
 		waitResult(108, result);
@@ -10960,7 +10964,8 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     // A root without the original product proves that a later frame uses the activation's cached mesh.
     auto empty = base / "missing";
     std::filesystem::create_directory(empty);
-    std::filesystem::copy_file(root / "mesh-scene.json", empty / "mesh-scene.json");
+    std::filesystem::create_directory(empty / "Levels");
+    std::filesystem::copy_file(root / "Levels/runtime.scene", empty / "Levels/runtime.scene");
     registry->SetResourceRootPath(empty.generic_string());
     auto cached = frame("cached");
     auto expectError = [&](char const* phase, std::string const& resource, std::string const& cause) {
@@ -17571,9 +17576,6 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		ctx.pResourceManagingSystem->SetResourceRootPath(realResourceRoot.generic_string());
 	}
 
-	// 窗口计数基线在**第一次 Tick 之后**取：Host 的 UserScript 探针会在首次引擎就绪（Tick 1）时建一个
-	// 320x240 的探针窗（既有宿主行为，与编辑器门控无关）。在 NewWindow 之前取会把它的增量算成"壳窗"，
-	// 实测绿态就是这么误红的（窗口计数 2：本用例测试窗 + UserScript 探针窗）。
 	int baselineWindowCount = 0;
 	auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui Asset Browser Test Window");
 	auto window = newWindow.lock();
@@ -17612,9 +17614,9 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	{
 		fail("E_ASSETBROWSER_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
 	}
-	// 第一次 Tick 之后取基线（此时 UserScript 探针窗已建；之后本用例不再新建任何窗口）。
+	// 记录启动窗口数，供后续检查资产面板是否额外建窗。
 	baselineWindowCount = ctx.pWindowSystem->GetWindowCount();
-	CA_LOG("TestImGuiAssetBrowser：窗口计数基线 {}（本用例测试窗 + UserScript 探针窗；SHELL={}）", baselineWindowCount,
+	CA_LOG("TestImGuiAssetBrowser：窗口计数基线 {}（启动时已有窗口；SHELL={}）", baselineWindowCount,
 	       EnvTextA("CASCADED_EDITOR_SHELL"));
 	uint64_t const uiHandle = std::strtoull(ReadProbeValue(readings, "ui_handle").c_str(), nullptr, 10);
 	if (uiHandle == 0)
@@ -17964,7 +17966,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			         "；asset_error=" + readText("asset_error"));
 		}
 	}
-	// 无壳窗：窗口计数**不超过**基线（基线 = 第一次 Tick 后的测试窗 + UserScript 探针窗）；控制器/对象全 0。
+	// 无壳窗：窗口计数**不超过**基线（基线取自第一次 Tick 之后）；控制器/对象全 0。
 	// 用 `>` 而不是 `!=`：宿主的临时探针窗（ProbeTargetDispose）若晚一帧销毁，计数会短暂低于基线，
 	// 那不是"建了壳窗"，不该判红；壳窗只会让计数**增加**。
 	{
@@ -17974,7 +17976,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_SHELL_WINDOW",
 			     "仅后端模式（SHELL=off）不该建壳窗：窗口计数 " + std::to_string(windowCount) + " > 基线 " +
 			         std::to_string(baselineWindowCount) +
-			         "（基线 = 测试窗 + UserScript 探针窗，第一次 Tick 后取；SHELL_SELFTEST=" +
+			         "（基线 = 第一次 Tick 后取；SHELL_SELFTEST=" +
 			         EnvTextA("CASCADED_EDITOR_SHELL_SELFTEST") + "）");
 		}
 		struct ExpectedZero
@@ -19219,7 +19221,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// 服务端口 18491（避开既有 18390-18399、18490、18498/18499）。
 	int const port = 18491;
 
-	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 62 条
+	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 66 条
 	//（29 文件 + 1 source-omitted + 32 个 shader-module）。
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
@@ -19248,7 +19250,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// `CASCADED_CEF_PANEL_URL`（例如 D1a 动态页，用来拍"间隔 ≥30 回调帧的两张面板截图"）或
 	// `CASCADED_CEF_GATE`（例如 no-cef-init，用来拍"显式错误态"）时，进入**截图保持模式**：
 	//   * 面板 URL 原样保留（不覆盖成 assets.html）；
-	//   * 跳过 assets.html 专属断言（资产树 62 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
+	//   * 跳过 assets.html 专属断言（资产树 66 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
 	//     本来就不成立，不是放松判据：默认路径（两个变量都没设）逐字不变，headless 路径逐字不变。
 	//   * 跑到第 6 段交互保持循环，供主循环 PrintWindow 截图，关窗后走正常关停。
 	// 判据不因此变弱：`CASCADED_CEF_PANEL_URL`/`CASCADED_CEF_GATE` 只有外部显式设置时才走这条路。
@@ -19305,15 +19307,17 @@ void TestEditorImGuiShell(TestContext& ctx)
 	{
 		fail("E_EDITORSHELL_INIT", initError);
 	}
-	int baselineWindowCount = 0;
+	int const baselineWindowCount = ctx.pWindowSystem->GetWindowCount();
 	{
 		int32_t const firstTick = host->Tick(0.016);
 		if (firstTick != 1)
 		{
 			fail("E_EDITORSHELL_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
 		}
-		// 第一次 Tick 之后取基线（UserScript 探针窗已建；之后本用例只该有 WebView2 子窗，不是 IWindowSystem 窗）。
-		baselineWindowCount = ctx.pWindowSystem->GetWindowCount();
+		if (ctx.pWindowSystem->GetWindowCount() != baselineWindowCount)
+		{
+			fail("E_EDITORSHELL_STARTUP_WINDOW", "首次脚本 Tick 创建或关闭了额外的引擎窗口");
+		}
 	}
 
 	auto readText = [&readingsPath](char const* key) { return ReadProbeValueTail(readingsPath, key); };
@@ -19687,7 +19691,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		}
 	}
 
-	// ---- 4. 2.1：SceneView 内容区 1:1 + 像素（背景 (0,128,0)、三角 (255,0,0)、容差 ±2、多点）----
+	// ---- 4. 2.1：SceneView 内容区 1:1 + 像素（空文档背景 (0,0,255)、容差 ±2、多点）----
 	auto contentRect = [&](int sceneId, bool* ok) {
 		cacore::Rect<float> rect{};
 		*ok = ctx.pIMGUIContext->GetSceneViewContentRect(sceneId, &rect) && rect.width > 0.0f && rect.height > 0.0f;
@@ -19749,7 +19753,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       std::abs(static_cast<int>(pixel[1]) - green) <= tolerance &&
 		       std::abs(static_cast<int>(pixel[2]) - blue) <= tolerance;
 	};
-	// design D4 写死值：清屏 (0,0.5,0,1) ⇒ 读回 (0,128,0)；三角全红 ⇒ (255,0,0)；容差 ±2。
+	// design D4 写死值：关闭文档的所有样点均为背景 (0,0,255)；容差 ±2。
 	int const tolerance = 2;
 	auto assertScenePixels = [&](std::vector<uint8_t> const& pixels, cacore::Rect<float> const& content,
 	                             char const* stage) {
@@ -19766,24 +19770,23 @@ void TestEditorImGuiShell(TestContext& ctx)
 			char const* name;
 			float x;
 			float y;
-			bool triangle;
 		};
 		Sample const samples[] = {
-			{ "左上", left, top, false }, { "右上", right, top, false },
-			{ "左下", left, bottom, false }, { "右下", right, bottom, false },
-			{ "中心", centerX, centerY, true },
+			{ "左上", left, top }, { "右上", right, top },
+			{ "左下", left, bottom }, { "右下", right, bottom },
+			{ "中心", centerX, centerY },
 		};
 		for (Sample const& sample : samples)
 		{
 			std::array<uint8_t, 4> const pixel = samplePixel(pixels, sample.x, sample.y);
-			bool const ok = sample.triangle ? nearRgb(pixel, 255, 0, 0, tolerance) : nearRgb(pixel, 0, 128, 0, tolerance);
+			bool const ok = nearRgb(pixel, 0, 0, 255, tolerance);
 			if (!ok)
 			{
 				fail("E_EDITORSHELL_SCENE_PIXEL",
 					std::string("SceneView 像素不符（") + stage + "、" + sample.name + " 点 (" +
 						std::to_string(sample.x) + "," + std::to_string(sample.y) + ")）：实际 (" +
 						std::to_string(pixel[0]) + "," + std::to_string(pixel[1]) + "," +
-						std::to_string(pixel[2]) + ")，期望 " + (sample.triangle ? "(255,0,0)" : "(0,128,0)") +
+						std::to_string(pixel[2]) + ")，期望 " + "(0,0,255)" +
 						"（容差 ±2，多点采样）");
 			}
 		}
@@ -19988,9 +19991,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 		fail("E_EDITORSHELL_CEF_FRAME", "CEF 面板 40 秒内没有出帧（cef_started=" + readText("cef_started") +
 			"、cef_error=" + readText("cef_error") + "、panel_error=" + readText("shell_panel_error") + "）");
 	}
-	if (!waitForValue("cef_tree_files", "62", 40000))
+	if (!waitForValue("cef_tree_files", "66", 40000))
 	{
-		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 62（top=[" +
+		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 66（top=[" +
 			readText("cef_tree_top") + "]、summary=" + readText("cef_tree_summary") + "、oracle_error=" +
 			readText("cef_oracle_error") + "、cef_error=" + readText("cef_error") + "）");
 	}
@@ -20002,12 +20005,12 @@ void TestEditorImGuiShell(TestContext& ctx)
 				readText("cef_tree_top") + "]）");
 		}
 	}
-	if (readText("cef_tree_summary").find("共 62 条") == std::string::npos)
+	if (readText("cef_tree_summary").find("共 66 条") == std::string::npos)
 	{
-		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 62 条」：" + readText("cef_tree_summary"));
+		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 66 条」：" + readText("cef_tree_summary"));
 	}
 	CA_LOG("TestEditorImGuiShell 4.2：CEF 实时帧 {} 帧、oracle 资产树 {} 条、top=[{}]、summary={}"
-	       "（SceneView 绿底红三角已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
+	       "（SceneView 空场景蓝底已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
 	       readText("cef_tree_top"), readText("cef_tree_summary"));
 	// 3.3 视图尺寸跟随（能失败）：CDP oracle 的 window.innerWidth/innerHeight 与 cef_view_rect 宽高
 	// 逐值相等（容差 ≤1 物理像素），并且当前视图与纹理都是内容区尺寸（纹理即内容区宽高比、显示 1:1）。
@@ -20101,6 +20104,28 @@ void TestEditorImGuiShell(TestContext& ctx)
 		}
 		float const pageToViewX = viewRect.width / static_cast<float>(pageWidth);
 		float const pageToViewY = viewRect.height / static_cast<float>(pageHeight);
+		if (shadersY + shadersH >= pageHeight) {
+			std::string point = std::to_string(int(viewRect.x + viewRect.width * .5f)) + "," +
+				std::to_string(int(viewRect.y + viewRect.height * .7f));
+			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", point.c_str());
+			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", "-120");
+			runFrames(1);
+			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
+			// CEF animates wheel scrolling. Wait for the observed DOM row to stop moving before clicking.
+			auto stableSince = std::chrono::steady_clock::now();
+			auto deadline = stableSince + std::chrono::seconds(4);
+			while (std::chrono::steady_clock::now() < deadline) {
+				float previousY = shadersY;
+				runFrames(1);
+				if (!AssetListRect(readText("cef_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW, &shadersH))
+					continue;
+				auto now = std::chrono::steady_clock::now();
+				if (shadersY != previousY) stableSince = now;
+				if (shadersY >= 0 && shadersY + shadersH < pageHeight &&
+					now - stableSince >= std::chrono::milliseconds(300)) break;
+			}
+			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
+		}
 		ImVec2 const shadersPoint(
 			viewRect.x + (shadersX + shadersW * 0.5f) * pageToViewX,
 			viewRect.y + (shadersY + shadersH * 0.5f) * pageToViewY);
@@ -20268,7 +20293,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	if (ctx.headlessFrames == 0)
 	{
 		// 交互白窗定位：进交互前先打一次窗口可见性（PrintWindow 对不可见/最小化窗口通常抓不到 flip 内容）。
-		CA_LOG("TestEditorImGuiShell 交互模式就绪：窗口标题 \"{}\" —— 五窗（SceneView 绿底红三角 / 资产浏览器树 / "
+		CA_LOG("TestEditorImGuiShell 交互模式就绪：窗口标题 \"{}\" —— 五窗（SceneView 当前场景 / 资产浏览器树 / "
 		       "Hierarchy / Console）可见，可拖资产浏览器标签出主窗验证平台视口；PrintWindow 抓窗核对，关主窗退出。"
 		       "窗口状态：IsWindowVisible={} IsIconic={} 前台={}（前台只作诊断，不置前）",
 		       frameHost.windowTitle, frameHost.hwnd != nullptr && ::IsWindowVisible(frameHost.hwnd) ? 1 : 0,
@@ -20334,7 +20359,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、五窗 + dock 主机存在、强制仅后端"
-	       "（state=running/shell=off）、SceneView 绿底红三角（含 1000x640 重建）、CEF 资产面板 62 条 + "
+	       "（state=running/shell=off）、SceneView 空场景蓝底（含 1000x640 重建）、CEF 资产面板 66 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
 }
 
@@ -20658,10 +20683,10 @@ namespace
 //
 // 覆盖（红态参数全部走请求 args 的 `selftest` 字段，不用环境变量或编译宏）：
 //   1) 门控关：进程内清 `CASCADED_EDITOR_AGENT` ⇒ 三命令各回 E_AGENT_DISABLED；
-//   2) ui-screenshot{window}：PNG 可解码、尺寸 == 客户区、**内容自证**（SceneView 绿底 (0,128,0)/红三角
+//   2) ui-screenshot{window}：PNG 可解码、尺寸 == 客户区、**内容自证**（SceneView 蓝底 (0,0,255)/白色网格
 //      (255,0,0) 容差 ±2 + 资产面板区非纯色）；
 //   3) ui-screenshot{panel:资产浏览器}：PNG 尺寸 == 该窗矩形（±1px）；
-//   4) 红态 selftest=wrong-src：同一套特征采样判红（绿/红计数 0、面板纯色）；
+//   4) 红态 selftest=wrong-src：同一套特征采样判红（蓝/白计数 0、面板纯色）；
 //   5) 红态最小化：E_AGENT_MINIMIZED；
 //   6) ui-action{expression} 的 page-eval 选中资产 ⇒ ui-query 的 page.selected 对账；
 //   7) ui-action{target:Console} 的 select-tab ⇒ shell.cef_tab_visible 1→0，切回 → 0→1；
@@ -20875,13 +20900,41 @@ void TestEditorAgentControl(TestContext& ctx)
 	int const port = 18492;
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
+	const auto project = cacore::CascadedTemp::Root() / ("editor-scene-" + std::to_string(GetCurrentProcessId())
+		+ "-" + std::to_string(GetTickCount64()));
+	const auto content = project / "CAResources";
+	const auto products = project / "assets";
+	std::filesystem::create_directories(content / "Models");
+	std::filesystem::create_directories(content / "Shaders");
+	std::filesystem::create_directories(products);
+	std::filesystem::copy_file(realProjectRoot / "CAResources/Shaders/FinalBlit.slang", content / "Shaders/FinalBlit.slang");
+	std::ofstream(content / "Level.scene") << R"({"formatVersion":1,"scene":{"name":"Editor","entities":[]}})";
+	std::ofstream(content / "Models/Diamond.obj") << "v 0 .32 0\nv .32 0 0\nv 0 -.32 0\nv -.32 0 0\nf 4 3 1\nf 3 2 1\n";
+	const auto previousRoot = ctx.pResourceManagingSystem->GetResourceRootPath();
+	struct RestoreSceneRoot {
+		TestContext& ctx;
+		castl::string root;
+		~RestoreSceneRoot() {
+			ctx.pResourceManagingSystem->SetResourceRootPath(root);
+			for (auto name : {"CASCADED_SOURCE_IMPORTERS", "CASCADED_SOURCE_IMPORTERS_PHASE",
+			                  "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR"})
+				SetEnvironmentVariableA(name, nullptr);
+		}
+	} restoreSceneRoot{ctx, previousRoot};
+	ctx.pResourceManagingSystem->SetResourceRootPath(products.generic_string());
+	const auto importerReadings = project / "import.txt";
+	SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS", "1");
+	SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_PHASE", "create-importers");
+	SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_READINGS", importerReadings.string().c_str());
+	SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_DIR", content.string().c_str());
+
 	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PORT", std::to_string(port).c_str());
 	::SetEnvironmentVariableA("CASCADED_EDITOR_READINGS_FILE", readingsPath.string().c_str());
 	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
-	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
+	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", project.string().c_str());
 	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL", nullptr);
 	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
@@ -20914,6 +20967,27 @@ void TestEditorAgentControl(TestContext& ctx)
 		{
 			fail("E_AGENTCONTROL_TICK", "首次 Tick 回值 " + std::to_string(firstTick) + "，期望 1");
 		}
+	}
+
+	{
+		auto handle = std::strtoull(ReadProbeValue(importerReadings, "obj_importer_handle").c_str(), nullptr, 10);
+		std::vector<unsigned char> storage;
+		auto table = FetchReverseTable<resource_management__ResourceImporterApi_v2>(host,
+			kBindingInterfaceIdresource_management__ResourceImporter, storage);
+		auto importer = handle && table ? static_cast<resource_management::ResourceImporter*>(table->ResolveImpl(handle)) : nullptr;
+		if (!importer) fail("E_EDITOR_OBJ_IMPORT", "OBJ importer missing");
+		const std::string shaderKey = std::string(ctx.backendName.c_str()) == "d3d12" ?
+			"D3D12ShaderLibrary.shLib" : "VulkanShaderLibrary.shLib";
+		auto shader = ctx.pResourceManagingSystem->GetResource(shaderKey);
+		ctx.pImportingSystem->AddImporter(importer);
+		ctx.pImportingSystem->ScanSourceDirectory(content.generic_string());
+		if (shader) {
+			ctx.pResourceManagingSystem->ReleaseResource(shaderKey);
+			ctx.pResourceManagingSystem->RegisterResource(shaderKey, shader);
+		}
+		SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS", nullptr);
+		if (!std::filesystem::exists(products / "Models/Diamond.mesh"))
+			fail("E_EDITOR_OBJ_IMPORT", "missing Models/Diamond.mesh");
 	}
 
 	auto readText = [&readingsPath](char const* key) { return ReadProbeValueTail(readingsPath, key); };
@@ -21125,7 +21199,7 @@ void TestEditorAgentControl(TestContext& ctx)
 
 	// ---- 4. ui-screenshot：整窗 + panel 裁剪 + 内容自证 ----
 	auto samplePngFeatures = [&](std::string const& path, int left, int top, int width, int height,
-		int* green, int* red, int* distinct, int* failCode) {
+		int* blue, int* white, int* distinct, int* failCode) {
 		int imageWidth = 0;
 		int imageHeight = 0;
 		int channels = 0;
@@ -21142,8 +21216,8 @@ void TestEditorAgentControl(TestContext& ctx)
 			*failCode = 2;
 			return;
 		}
-		*green = 0;
-		*red = 0;
+		*blue = 0;
+		*white = 0;
 		// 用 map<string,int> 数「不同颜色」：Main.cpp 已 include <map>（不新引 <set>）。
 		std::map<std::string, int> colors;
 		for (int y = top; y < top + height; y += 3)
@@ -21158,13 +21232,13 @@ void TestEditorAgentControl(TestContext& ctx)
 				int const r = image[offset];
 				int const g = image[offset + 1];
 				int const b = image[offset + 2];
-				if (std::abs(r - 0) <= 2 && std::abs(g - 128) <= 2 && std::abs(b - 0) <= 2)
+				if (std::abs(r - 0) <= 2 && std::abs(g - 0) <= 2 && std::abs(b - 255) <= 2)
 				{
-					++*green;
+					++*blue;
 				}
-				if (std::abs(r - 255) <= 2 && std::abs(g - 0) <= 2 && std::abs(b - 0) <= 2)
+				if (std::abs(r - 255) <= 2 && std::abs(g - 255) <= 2 && std::abs(b - 255) <= 2)
 				{
-					++*red;
+					++*white;
 				}
 				colors[std::to_string(r) + "," + std::to_string(g) + "," + std::to_string(b)] = 1;
 			}
@@ -21187,9 +21261,195 @@ void TestEditorAgentControl(TestContext& ctx)
 		return *width > 0 && *height > 0;
 	};
 
+
+	int editRequest = 600;
+	auto pageEval = [&](std::string const& expression) {
+		std::string args = "{\"expression\":" + JsonEscapeForTest(expression) + "}";
+		int id = ++editRequest;
+		return sendCommand(id, agentCommandJson(id, "ui-action", args.c_str()));
+	};
+	auto assetAction = [&](std::string path) {
+		auto row = "document.querySelector('.tree-file[data-path=\"" + path + "\"]')";
+		auto selected = pageEval("(()=>{let r=" + row + ";if(!r)return 'absent';r.click();return 'selected'})()");
+		if (selected.find("selected") == std::string::npos) fail("E_EDITOR_ROW", path + ": " + selected);
+		pumpUntil([&] {
+			auto result = pageEval("(()=>{let d=document.querySelector('#asset-details');let b=d.querySelector('button');"
+				"if(d.dataset.path!='" + path + "'||!b||b.disabled)return 'wait';b.click();return 'clicked'})()");
+			return result.find("clicked") != std::string::npos;
+		}, 10000, path.c_str());
+		runFrames(3);
+	};
+	auto expectEditError = [&](char const* arguments) {
+		int id = ++editRequest;
+		auto result = sendCommand(id, agentCommandJson(id, "scene-asset-action", arguments));
+		if (result.find("E_SCENE_EDIT") == result.npos) fail("E_EDITOR_EXPECT_ERROR", result);
+	};
+	expectEditError(R"({"action":"add-mesh","path":"Models/Diamond.obj"})");
+	// Queue both commands against one generation before ticking. Opening the document invalidates the add.
+	{
+		std::string error;
+		if (!client.SendText(agentCommandJson(901, "scene-asset-action", R"({"action":"open","path":"Level.scene"})"), error) ||
+			!client.SendText(agentCommandJson(902, "scene-asset-action", R"({"action":"add-mesh","path":"Models/Diamond.obj"})"), error))
+			fail("E_EDITOR_STALE_SEND", error);
+		auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (ReadReadingsTail(readingsPath, 65536).find("requestId=902 command=scene-asset-action") == std::string::npos) {
+			if (std::chrono::steady_clock::now() >= deadline) fail("E_EDITOR_STALE_QUEUE", "commands not queued");
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		bool stale = false;
+		while (!stale) {
+			runFrames(1);
+			std::string response;
+			if (client.ReceiveText(response, 50, error) && JsonIsResult(response) && JsonRequestId(response) == 902) {
+				if (JsonErrorCode(response) != "E_SCENE_EDIT") fail("E_EDITOR_STALE_RESPONSE", response);
+				stale = true;
+			}
+			if (std::chrono::steady_clock::now() >= deadline) fail("E_EDITOR_STALE_RESPONSE", "timeout");
+		}
+		if (readInt("scene_entities") != 0) fail("E_EDITOR_STALE_MUTATION", "stale action added an entity");
+	}
+	assetAction("Level.scene");
+	if (readText("scene_document") != "Level.scene") fail("E_EDITOR_OPEN", readText("scene_edit_error"));
+	assetAction("Models/Diamond.obj");
+	std::ofstream(content / "Models/Missing.obj") << "# no product";
+	expectEditError(R"({"action":"add-mesh","path":"Models/Missing.obj"})");
+	if (readInt("scene_entities") != 1) fail("E_EDITOR_MISSING_PRODUCT", "document changed on failure");
+	std::string firstEntity = readText("scene_selection");
+	assetAction("Models/Diamond.obj");
+	std::string secondEntity = readText("scene_selection");
+	if (readInt("scene_entities") != 2 || firstEntity == secondEntity || secondEntity.size() != 36)
+		fail("E_EDITOR_ADD", "duplicate placements did not create independent entities");
+
+	// Read both the external image used by id 0 and the final composited UI at the same NDC points.
+	auto checkGeometry = [&](char const* stage, bool middle, bool right, bool left) {
+		const auto target = CreateCaptureRT(ctx, frameHost.width, frameHost.height);
+		frameHost.RunFrame(target);
+		bool ok = false;
+		auto ui = ReadbackRGBA(ctx, target, frameHost.width, frameHost.height, &ok);
+		cacore::Rect<float> rect{};
+		if (!ok || !ctx.pIMGUIContext->GetSceneViewContentRect(0, &rect)) fail("E_EDITOR_UI_CAPTURE", stage);
+		for (auto const& view : ctx.pIMGUIContext->GetTextureViewContexts()) {
+			if (view.m_SceneViewIndex != 0 || !view.m_ExternalTexture) continue;
+			auto desc = view.m_ExternalTexture->GetDescriptor();
+			auto rt = ReadbackRGBA(ctx, ImageHandle(view.m_ExternalTexture), desc.width, desc.height, &ok);
+			if (!ok) fail("E_EDITOR_RT_CAPTURE", stage);
+			auto sample = [&](float ndc, bool mesh) {
+				float u = (ndc + 1) * .5f;
+				auto src = PixelAtRGBA(rt, desc.width, desc.height, u * desc.width, .5f * desc.height);
+				auto display = PixelAtRGBA(ui, frameHost.width, frameHost.height,
+					rect.x + u * rect.width, rect.y + .5f * rect.height);
+				auto matches = [&](auto const& pixel) {
+					return pixel[2] >= 253 && (mesh ? pixel[0] >= 253 && pixel[1] >= 253 :
+						pixel[0] <= 2 && pixel[1] <= 2);
+				};
+				CA_LOG("Editor scene {} x={} RT={} UI={}", stage, ndc, DescribeRGBA(src), DescribeRGBA(display));
+				if (!matches(src) || !matches(display)) fail("E_EDITOR_GEOMETRY", std::string(stage) +
+					" x=" + std::to_string(ndc) + " RT=" + DescribeRGBA(src) + " UI=" + DescribeRGBA(display));
+			};
+			for (float delta : {-.08f, .08f}) {
+				sample(delta, middle); sample(.55f + delta, right); sample(-.55f + delta, left);
+			}
+			return;
+		}
+		fail("E_EDITOR_TEXTURE", stage);
+	};
+	checkGeometry("placed", true, false, false);
+
+	// The Inspector lays out the document label, save/close, entity buttons, selection label and X/Y/Z.
+	auto clickInspector = [&](int buttonRow, bool coordinate) {
+		auto window = ImGui::FindWindowByName("Inspector");
+		if (!window) fail("E_EDITOR_INSPECTOR", "Inspector missing");
+		auto& style = ImGui::GetStyle();
+		float text = ImGui::GetFontSize() + style.ItemSpacing.y;
+		float control = text + style.FramePadding.y * 2;
+		frameHost.syntheticMouse = true;
+		frameHost.mouseX = window->DC.CursorStartPos.x + 14;
+		frameHost.mouseY = window->DC.CursorStartPos.y + text + buttonRow * control +
+			(coordinate ? text : 0) + (control - style.ItemSpacing.y) * .5f;
+		frameHost.mouseDown = false; runFrames(2);
+		frameHost.mouseDown = true; runFrames(1);
+		frameHost.mouseDown = false; runFrames(1);
+		frameHost.syntheticMouse = false;
+	};
+	auto setCoordinate = [&](int axis, char const* value) {
+		clickInspector(4 + axis, true);
+		auto& io = ImGui::GetIO();
+		io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddKeyEvent(ImGuiKey_A, true); runFrames(1);
+		io.AddKeyEvent(ImGuiKey_A, false); io.AddKeyEvent(ImGuiMod_Ctrl, false); runFrames(1);
+		io.AddInputCharactersUTF8(value); runFrames(1);
+		io.AddKeyEvent(ImGuiKey_Enter, true); runFrames(1);
+		io.AddKeyEvent(ImGuiKey_Enter, false); runFrames(2);
+	};
+	setCoordinate(0, "1e999");
+	if (readText("scene_edit_error") == "-") fail("E_EDITOR_FINITE", "missing error for nonfinite position");
+	checkGeometry("invalid-position", true, false, false);
+	setCoordinate(0, "0.55");
+	setCoordinate(1, "0.04");
+	setCoordinate(2, "0.2");
+	checkGeometry("second-moved", true, true, false);
+	clickInspector(2, false);
+	if (readText("scene_selection") != firstEntity) fail("E_EDITOR_SELECTION", readText("scene_selection"));
+	setCoordinate(0, "-0.55");
+	checkGeometry("both-moved", false, true, true);
+	clickInspector(1, false); // dirty close
+	clickInspector(2, true);  // stay (after the warning label)
+	if (readInt("scene_dirty") != 1 || readInt("scene_entities") != 2) fail("E_EDITOR_STAY", "lost dirty document");
+	{
+		HANDLE locked = CreateFileW((products / "Level.scene").c_str(), GENERIC_READ, FILE_SHARE_READ,
+			nullptr, OPEN_EXISTING, 0, nullptr);
+		if (locked == INVALID_HANDLE_VALUE) fail("E_EDITOR_LOCK", "cannot lock product for failure injection");
+		clickInspector(0, false);
+		CloseHandle(locked);
+		if (readInt("scene_dirty") != 1 || readText("scene_edit_error") == "-")
+			fail("E_EDITOR_SAVE_FAILURE", "failed save lost dirty state or diagnostic");
+	}
+	clickInspector(0, false);
+	std::vector<unsigned char> sourceBytes, productBytes;
+	if (readInt("scene_dirty") != 0 || !ReadWholeFileBytes(content / "Level.scene", &sourceBytes) ||
+		!ReadWholeFileBytes(products / "Level.scene", &productBytes) || sourceBytes != productBytes)
+		fail("E_EDITOR_SAVE", readText("scene_edit_error"));
+	std::string persisted(sourceBytes.begin(), sourceBytes.end());
+	for (auto const& field : {firstEntity, secondEntity, std::string("Models/Diamond.mesh"), std::string("-0.55"),
+		std::string("0.04"), std::string("0.2")})
+		if (persisted.find(field) == std::string::npos) fail("E_EDITOR_SAVE_FIELD", field);
+	clickInspector(1, false);
+	if (readText("scene_document") != "-") fail("E_EDITOR_CLOSE", readText("scene_document"));
+	checkGeometry("closed", false, false, false);
+	assetAction("Level.scene");
+	checkGeometry("reopened", false, true, true);
+	assetAction("Models/Diamond.obj");
+	assetAction("Level.scene"); // dirty open
+	clickInspector(1, true); // discard changes and open
+	if (readInt("scene_dirty") != 0 || readInt("scene_entities") != 2) fail("E_EDITOR_DISCARD", "discard failed");
+	std::ofstream(content / "Corrupt.scene") << "{}";
+	expectEditError(R"({"action":"open","path":"Corrupt.scene"})");
+	if (readText("scene_document") != "Level.scene") fail("E_EDITOR_CORRUPT", "corrupt open lost document");
+	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_ZERO_SIZE", "1");
+	runFrames(3);
+	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_ZERO_SIZE", nullptr);
+	runFrames(4);
+	checkGeometry("restored-size", false, true, true);
+	CA_LOG("Editor scene saved and reopened source={} product={} ids={} / {}", (content / "Level.scene").string(),
+		(products / "Level.scene").string(), firstEntity, secondEntity);
+
 	int const screenshotRequestId = 301;
-	std::string const windowShot =
-		sendCommand(screenshotRequestId, agentCommandJson(screenshotRequestId, "ui-screenshot", "{\"target\":\"window\"}"));
+	std::string windowShot;
+	{
+		RECT bounds{};
+		GetWindowRect(frameHost.hwnd, &bounds);
+		struct Cover {
+			HWND window;
+			~Cover() { if (window) DestroyWindow(window); }
+		} cover{CreateCaptureStimulusWindow(1)};
+		if (!cover.window) fail("E_EDITOR_COVER", "cannot create occluding window");
+		SetWindowPos(cover.window, HWND_TOPMOST, bounds.left, bounds.top, bounds.right - bounds.left,
+			bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+		UpdateWindow(cover.window);
+		POINT center{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+		if (WindowFromPoint(center) != cover.window) fail("E_EDITOR_COVER", "editor is not occluded");
+		windowShot = sendCommand(screenshotRequestId, agentCommandJson(screenshotRequestId, "ui-screenshot",
+			R"({"target":"window"})"));
+	}
 	if (windowShot.find("\"ok\":true") == std::string::npos)
 	{
 		fail("E_AGENTCONTROL_SHOT_OK", "ui-screenshot{window} 失败：" + windowShot);
@@ -21213,22 +21473,22 @@ void TestEditorAgentControl(TestContext& ctx)
 				std::to_string(shotHeight) + " != 客户区 " + std::to_string(frameHost.width) + "x" +
 				std::to_string(frameHost.height));
 		}
-		int green = 0;
-		int red = 0;
+		int blue = 0;
+		int white = 0;
 		int distinct = 0;
 		int sampleFail = 0;
-		samplePngFeatures(windowShotPath, sceneLeft, sceneTop, sceneWidth, sceneHeight, &green, &red, &distinct,
+		samplePngFeatures(windowShotPath, sceneLeft, sceneTop, sceneWidth, sceneHeight, &blue, &white, &distinct,
 			&sampleFail);
 		if (sampleFail != 0)
 		{
 			fail("E_AGENTCONTROL_SHOT_DECODE",
 				"整窗 PNG 解不开（stbi_load 失败码 " + std::to_string(sampleFail) + "，路径 " + windowShotPath + "）");
 		}
-		if (green < 100 || red < 50)
+		if (blue < 100 || white < 50)
 		{
 			fail("E_AGENTCONTROL_SHOT_SCENE",
-				"整窗 PNG 的 SceneView 区没采到特征色：绿 " + std::to_string(green) + " 点、红 " + std::to_string(red) +
-					" 点（期望绿 ≥100、红 ≥50；裁剪错误或捕获源不是这一帧的绘制）");
+				"整窗 PNG 的 SceneView 区没采到特征色：蓝 " + std::to_string(blue) + " 点、白 " + std::to_string(white) +
+					" 点（期望蓝 ≥100、白 ≥50；裁剪错误或捕获源不是这一帧的绘制）");
 		}
 		int panelLeft = 0;
 		int panelTop = 0;
@@ -21248,8 +21508,8 @@ void TestEditorAgentControl(TestContext& ctx)
 			fail("E_AGENTCONTROL_SHOT_PANEL",
 				"整窗 PNG 的资产面板区不是非纯色（distinct=" + std::to_string(panelDistinct) + "）");
 		}
-		CA_LOG("TestEditorAgentControl ui-screenshot window：{}x{}、SceneView 区绿 {} 点/红 {} 点、面板区 {} 种颜色（{}）",
-			shotWidth, shotHeight, green, red, panelDistinct, windowShotPath);
+		CA_LOG("TestEditorAgentControl ui-screenshot window：{}x{}、SceneView 区蓝 {} 点/白 {} 点、面板区 {} 种颜色（{}）",
+			shotWidth, shotHeight, blue, white, panelDistinct, windowShotPath);
 	}
 
 	// panel 裁剪：PNG 尺寸 == 该窗矩形 ±1px。
@@ -21280,7 +21540,7 @@ void TestEditorAgentControl(TestContext& ctx)
 			rect.width, rect.height);
 	}
 
-	// ---- 5. 红态 selftest=wrong-src：同一套特征采样必须判红 ----
+	// ---- 5. 红态 selftest=wrong-src：同一套特征采样必须判白 ----
 	{
 		int const requestId = 303;
 		std::string const result = sendCommand(requestId,
@@ -21298,22 +21558,22 @@ void TestEditorAgentControl(TestContext& ctx)
 		{
 			fail("E_AGENTCONTROL_WRONGSRC_RECT", "读数里取不到 shell_winrect_sceneview");
 		}
-		int green = 0;
-		int red = 0;
+		int blue = 0;
+		int white = 0;
 		int distinct = 0;
 		int sampleFail = 0;
-		samplePngFeatures(path, sceneLeft, sceneTop, sceneWidth, sceneHeight, &green, &red, &distinct, &sampleFail);
+		samplePngFeatures(path, sceneLeft, sceneTop, sceneWidth, sceneHeight, &blue, &white, &distinct, &sampleFail);
 		if (sampleFail != 0)
 		{
 			fail("E_AGENTCONTROL_WRONGSRC_DECODE", "红态 PNG 解不开（码 " + std::to_string(sampleFail) + "）");
 		}
-		if (green != 0 || red != 0 || distinct != 1)
+		if (blue != 0 || white != 0 || distinct != 1)
 		{
 			fail("E_AGENTCONTROL_WRONGSRC_RED",
-				"红态 wrong-src 没判红：绿 " + std::to_string(green) + "、红 " + std::to_string(red) + "、颜色数 " +
+				"红态 wrong-src 没判红：蓝 " + std::to_string(blue) + "、白 " + std::to_string(white) + "、颜色数 " +
 					std::to_string(distinct) + "（期望 0/0/1 —— 判据必须能失败）");
 		}
-		CA_LOG("TestEditorAgentControl 红态 wrong-src 判红：绿 0 点、红 0 点、颜色数 1（{}）", path);
+		CA_LOG("TestEditorAgentControl 红态 wrong-src 判红：蓝 0 点、白 0 点、颜色数 1（{}）", path);
 	}
 
 	// ---- 6. ui-action：page-eval 选中资产 + select-tab 往返 + 红态 no-inject ----

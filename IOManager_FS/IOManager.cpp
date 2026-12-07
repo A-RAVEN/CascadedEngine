@@ -238,48 +238,6 @@ namespace ca_io
 		bool m_HasWrites = false;
 	};
 
-	class OStreamContext
-	{
-	public:
-		OStreamContext(OStreamContext&& other) noexcept
-		{
-			castl::lock_guard(other.m_Mutex);
-			m_Stream = std::move(other.m_Stream);
-		}
-		OStreamContext(castl::string const& path) : m_Stream(path, std::ios::out | std::ios::binary)
-		{
-		}
-		~OStreamContext()
-		{
-			if (m_Stream.is_open())
-				m_Stream.close();
-		}
-		castl::mutex m_Mutex;
-		castl::ofstream m_Stream;
-	private:
-	};
-
-	class OStreamLock
-	{
-	public:
-		OStreamLock(OStreamLock const&) = delete;
-		OStreamLock& operator=(OStreamLock const&) = delete;
-		OStreamLock(OStreamContext& context) : m_Context(context), m_Lock(context.m_Mutex)
-		{
-		}
-		castl::ofstream& GetStream()
-		{
-			return m_Context.m_Stream;
-		}
-		castl::ofstream* operator->()
-		{
-			return &m_Context.m_Stream;
-		}
-	private:
-		castl::lock_guard<castl::mutex> m_Lock;
-		OStreamContext& m_Context;
-	};
-
 	class IOManagerImpl : public IOManager
 	{
 	public:
@@ -307,17 +265,15 @@ namespace ca_io
 			return castl::shared_ptr<WBatch>(new WriteBatchImpl(this, filePath, mode));
 		}
 
-		OStreamLock GetOStream(cacore::PathHash const& filePath)
+		castl::shared_ptr<castl::mutex> GetWriteMutex(cacore::PathHash const& path)
 		{
-			auto result = m_OStreamCache.get_or_create(filePath, [&](cacore::PathHash const& key)
-			{
-				return OStreamContext(key.string());
-			});
-			return OStreamLock(result->second);
+			return m_WriteLocks.get_or_create(path, [](auto const&) {
+				return castl::make_shared<castl::mutex>();
+			})->second;
 		}
 
 		thread_management::CThreadManager* pThreadManager;
-		castl::shared_dic<cacore::PathHash, OStreamContext> m_OStreamCache;
+		castl::shared_dic<cacore::PathHash, castl::shared_ptr<castl::mutex>> m_WriteLocks;
 	};
 
 	IOBatchImpl::IOBatchImpl(IOManagerImpl* owningManager, castl::string_view filePath, uint64_t fileSize)
@@ -422,13 +378,18 @@ namespace ca_io
 			->Name("IOBatch")
 			->Functor([&]()
 				{
-					auto lockedOStream = m_OwningManager->GetOStream(m_Batchs.m_FilePath);
-					auto& file_src = lockedOStream.GetStream();
+					auto mutex = m_OwningManager->GetWriteMutex(m_Batchs.m_FilePath);
+					castl::lock_guard lock(*mutex);
+					// Keep the path lock across the write, release the OS handle when the batch finishes.
+					std::ofstream file_src;
 					if (replace)
+						file_src.open(m_SourcePath, std::ios::binary | std::ios::trunc);
+					else
 					{
-						if (file_src.is_open()) file_src.close();
-						file_src.clear();
-						file_src.open(m_SourcePath, std::ios::out | std::ios::binary | std::ios::trunc);
+						// app creates a missing file without truncating existing bytes.
+						std::ofstream create(m_SourcePath, std::ios::binary | std::ios::app);
+						create.close();
+						file_src.open(m_SourcePath, std::ios::binary | std::ios::in | std::ios::out);
 					}
 
 					uint64_t maxChunkSize = 0;

@@ -49,16 +49,7 @@ namespace Scripting.Managed.Scene
                 throw new ArgumentException("保存场景：文件路径不能为空", nameof(path));
             }
 
-            // 先在内存里编完再落盘：编码途中的编程错误（空实体 / 顶点数不对）不会留下半个文件。
-            byte[] bytes;
-            using (MemoryStream stream = new MemoryStream())
-            {
-                using (Utf8JsonWriter writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-                {
-                    WriteDocument(writer, scene);
-                }
-                bytes = stream.ToArray();
-            }
+            byte[] bytes = Encode(scene);
 
             try
             {
@@ -100,6 +91,20 @@ namespace Scripting.Managed.Scene
                 throw new IOException($"加载场景失败：{path}（{ex.GetType().Name}: {ex.Message}）", ex);
             }
 
+            return Decode(bytes, path);
+        }
+
+        internal static byte[] Encode(Scene scene)
+        {
+            ArgumentNullException.ThrowIfNull(scene);
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+                WriteDocument(writer, scene);
+            return stream.ToArray();
+        }
+
+        internal static Scene Decode(byte[] bytes, string path)
+        {
             JsonDocument document;
             try
             {

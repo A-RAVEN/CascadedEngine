@@ -178,7 +178,7 @@
 
 3. **C# 结构化资源的编译期序列化已通过验收。** 游戏程序集中的模型显示配置由 Roslyn 生成强类型读写、工厂和登记代码；改名后可读旧文件，字段不支持时在构建阶段定位。Vulkan 和 D3D12 均验证了实际落盘、损坏文件保留旧资源，以及 CATX/CAMH 历史字节兼容。[验收与复跑记录](../openspec/changes/archive/2026-12-06-generate-csharp-asset-codecs/evidence/results.md)
 4. **双后端日常 GPU 回归已通过静默验收。** 原生绘制与 C# 场景网格均可离屏读回，窗口呈现和交互验证走显式桌面入口。供人观察的三角形、纹理与材质演示后续可整理为按需启动的 C# 示例合集。[回归入口与复跑方法](testing.md)
-5. **让一个真实对象走完场景编辑流程。** 运行时已通过双后端验收，重开场景后两个实体仍按各自的变换和颜色绘制同一份 OBJ 导入网格。随后让编辑器 SceneView 复用场景绘制路径，从资产浏览器放入网格，在 Inspector 修改 Transform，保存、关闭并重开，同时核对网格引用、变换值和视图画面。[场景网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
+5. **让一个真实对象走完场景编辑流程（已实现，待归档）。** 游戏和编辑器可以从同一个 SceneAsset 创建独立场景实例。CEF 资产浏览器支持打开场景和放入已导入的 OBJ，Inspector 可按实体 UUID 编辑 Position 并保存。Vulkan 和 D3D12 均已验证两个同名实体的独立移动、保存失败重试及关闭重开后的画面。[编辑器场景验收](../openspec/changes/edit-scene-meshes-in-editor/evidence/verification.md) · [运行时网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
 6. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。按实际内容需要安排资源身份与依赖跟踪、相机与层级、实体脚本挂载、输入和材质。完整 ECS、更多导入格式、缩略图与热重载后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 若能稳定复现编辑器正常退出后 CEF 子进程仍锁住产物并阻断构建，优先修复这个构建阻塞。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)

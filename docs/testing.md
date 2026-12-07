@@ -327,3 +327,18 @@ python Tools\check_csharp_texture_sampling.py
 `Scripting/Managed/UserScript.cs` 是**用户可写的脚本**：宿主 `Host.cs` 在**编号 1、2 两张函数表都绑定成功之后**调用它一次（整个进程只调一次），使用者改这个文件重新构建即生效，不必碰 `Host.cs`。脚本里建的窗口是弱持有：不 `CloseWindow()` 就一直活到进程退出（`Dispose` 只释放句柄）。
 
 `GPUBackendTester` 的 `--show-window-seconds <N>`：所有选中的测试跑完之后，进程再保持 N 秒，每轮 `Tick()` + `UpdateSystem()`，用来让窗口留在屏幕上给人看见/截图。**没有默认值**：不传就不进这段循环；`N` 必须是正整数（`0` / 负数 / 非数字 / 溢出都非零退出并在 stderr 说明用法）。判据落在 `test_output/keep_window.log`：`保持窗口判据：通过/失败（循环 … 次 / Tick 调用 … 次 / 实际 … 秒 / 计数 … → …）`，`Tick` 次数必须大于 0 且等于循环次数。为什么单独一个文件：测试自己的日志此时已关闭、`stdout`/`stderr` 都已改道，`CA_LOG` 写进去看不到。
+
+## 编辑器中的场景资源与网格
+
+`TestReferencedSceneMeshes` 使用隔离的内容根和资源根，经过真实 OBJ 导入器生成 CAMH。它检查 v1/v2 场景资源往返、实例间的 UUID 与可变状态、SaveAll 与单资源提交，以及锁定源或产物时的回滚和重试。quiet 套件在两个后端都运行该用例。
+
+`TestEditorAgentControl` 在临时项目中创建 `Level.scene` 和 `Models/Diamond.obj`。用例操作 CEF 资产行、ImGui Inspector 的实体按钮和浮点输入框。每个阶段分别从场景纹理及最终合成视图读取六个样点，检查保存到两个根的字节，再关闭并重开。整窗截图额外验证窗口被遮挡时的场景和 CEF 面板。`TestEditorImGuiShell` 检查空文档的背景、缩放、dock 和真实 CEF 点击。当前仓库的资产树有 66 条。
+
+在仓库根执行 quiet 和 desktop 套件。独立壳用例使用已构建的 Debug 测试程序，参数如下，D3D12 使用 `--backend d3d12`。
+
+```powershell
+python Tools/run_gpu_regression.py
+python Tools/run_gpu_regression.py --suite desktop
+.\out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend vulkan --headless 10
+.\out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorAgentControl --backend vulkan --headless 10
+```

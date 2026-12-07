@@ -57,6 +57,12 @@ namespace imgui_display
 		SceneViewRect SceneView(castl::string const& title, int32_t id,
 			castl::shared_ptr<graphics_backend::GPUTexture> const& tex) override;
 
+		float InputFloat(castl::string const& label, float value) override
+		{
+			ImGui::InputFloat(label.c_str(), &value);
+			return value;
+		}
+
 	private:
 		IMGUIContext* m_Context = nullptr;
 	};

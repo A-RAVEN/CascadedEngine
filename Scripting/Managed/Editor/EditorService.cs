@@ -1044,6 +1044,24 @@ namespace Scripting.Managed.Editor
                     return;
                 }
 
+                if (command.Name == "scene-asset-action")
+                {
+                    try
+                    {
+                        if (!ImGuiEditorShell.Active) throw new InvalidOperationException("场景编辑器未启用");
+                        if (!TryResolveContentRoot(out _, out string contentRoot, out string problem))
+                            throw new InvalidOperationException(problem);
+                        var message = ImGuiEditorShell.ApplySceneAction(command.SceneGeneration, command.SceneAction,
+                            contentRoot, command.DetailPath);
+                        Enqueue(client, EditorProtocol.BuildSceneResult(command.RequestId, message));
+                    }
+                    catch (Exception ex)
+                    {
+                        Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorSceneEdit,
+                            command.DetailPath + "：" + ex.Message));
+                    }
+                    return;
+                }
                 if (command.Name == "asset-details")
                 {
                     // 非对象作用域命令（PROTOCOL.md 2.3 / 2.7）：详情按 kind 路由到显示提供者，同样只在
