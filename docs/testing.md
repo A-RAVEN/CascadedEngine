@@ -31,6 +31,12 @@ Python 入口为每个后端共用 240 秒与 64 MiB 日志预算，支持 `--ti
 
 独立运行 `GPUBackendTester.exe --test TestReferencedSceneMeshes --backend vulkan --headless 10`；D3D12 使用 `--backend d3d12`。测试用真实导入的双三角形网格检查两实例、五个像素、v1/v2 存盘、重开和坏引用。设置 `CASCADED_MESH_FIRST_FACE_ONLY=1` 可复现第二个面缺失时的像素断言失败。
 
+### 场景相机与不透明绘制
+
+日常运行 `python Tools/run_gpu_regression.py`。单跑相机用例可执行 `GPUBackendTester.exe --suite quiet --test TestReferencedSceneMeshes --headless 10 --backend vulkan`，D3D12 使用 `--backend d3d12`。用例从同一份 CAMH 生成多个实例，检查 v3 镜头、跨 shader 的深度遮挡、反向提交、近远裁剪、相机切换及几何上传次数。离屏宿主依次提供方形、零尺寸和宽屏目标。各视角的原始读回写入工作目录的 `test_output/scene-*.png`。
+
+窗口与编辑器验收单独运行 `--test TestCSharpScene`、`--test TestEditorAgentControl` 和 `--test TestEditorImGuiShell`，使用同样的后端和 `--headless 10` 参数。编辑器在 SceneView 内用右键拖动绕转、中键平移、滚轮缩放。`TestEditorAgentControl` 打开与游戏相同的 v3 资源，保存导航前后的场景纹理，核对游戏像素、实体选择、脏标记和保存字节。
+
 ## 原生任务调度回归
 
 从仓库根目录运行 `python Tools/check_task_scheduler.py`。入口使用 Debug 产物 `TaskSchedulerTests.exe`，每个用例在独立子进程内加载计时和调度模块，无需 GPU 或窗口。可用 `python Tools/check_task_scheduler.py dedicated batches` 单跑，默认每例限时 12 秒；超时或断言失败时打印用例名、退出状态及最后的阶段读数。

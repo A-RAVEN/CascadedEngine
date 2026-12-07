@@ -27,6 +27,21 @@ namespace Scripting.Managed.Scene
     public static class SceneRuntime
     {
         private static volatile Scene s_Active;
+        private static string cameraId;
+
+        /// <summary>选择当前运行实例中的相机。每帧在 OnUpdate 后读取该实体的位姿和镜头。</summary>
+        public static void SelectCamera(Scene scene, string entityId)
+        {
+            lock (ActivationGate)
+            {
+                if (scene == null || scene != s_Active) throw new SceneRenderException("Camera selection requires the active scene instance");
+                SceneView.FromEntity(scene, entityId);
+                cameraId = entityId;
+            }
+        }
+
+        internal static SceneView CurrentView(Scene scene) =>
+            cameraId == null ? SceneView.Compatibility : SceneView.FromEntity(scene, cameraId);
         // One active slot. This gate protects activation changes and short data commits.
         // Renderer lifetime has its own gate so GPU submission never holds the scene data lock.
         private static readonly object ActivationGate = new();
@@ -126,6 +141,7 @@ namespace Scripting.Managed.Scene
         }
 
         /// <summary>最近一次翻译进图里的顶点总数（读数用）。</summary>
+        internal static int GeometryUploads => s_Renderer?.GeometryUploads ?? 0;
         internal static int MeshReads => s_Renderer?.MeshReads ?? 0;
 
         internal static int RenderedVertices
@@ -180,6 +196,7 @@ namespace Scripting.Managed.Scene
             }
             if (stopping) throw new ObjectDisposedException("Scene runtime");
             DetachTasks();
+            cameraId = null;
             scene.Activation = new ScriptTaskScope(ActivationGate);
             s_Active = scene;
             // 场景换了：上一份图与目标是按旧场景的内容建的，不能继续用（下一帧按新内容重建）。
@@ -245,9 +262,15 @@ namespace Scripting.Managed.Scene
         private static void AttachCore(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow, ScriptRenderTarget offscreenTarget)
         {
             if (ReferenceEquals(backend, s_Backend) && ReferenceEquals(windows, s_Windows) &&
-                ReferenceEquals(hostWindow, s_HostWindow) && ReferenceEquals(offscreenTarget, s_OffscreenTarget))
+                ReferenceEquals(hostWindow, s_HostWindow))
             {
-                return;
+                if (ReferenceEquals(offscreenTarget, s_OffscreenTarget)) return;
+                if (offscreenTarget != null && s_OffscreenTarget != null)
+                {
+                    s_Renderer?.SetTarget(offscreenTarget);
+                    s_OffscreenTarget = offscreenTarget;
+                    return;
+                }
             }
             ReleaseRenderer();
             ReleaseSceneWindow();
@@ -295,6 +318,11 @@ namespace Scripting.Managed.Scene
             if (rendererOwner != scope) ReleaseRenderer();
             if (s_Renderer == null)
             {
+                if (s_OffscreenTarget == null && s_SceneWindow == null && s_HostWindow != null)
+                {
+                    var (width, height) = s_HostWindow.GetWindowSize();
+                    if (width <= 0 || height <= 0) return;
+                }
                 s_Renderer = new SceneRenderer(s_Backend, s_OffscreenTarget == null ? EnsureSceneWindow() : null, s_OffscreenTarget);
                 rendererOwner = scope;
             }

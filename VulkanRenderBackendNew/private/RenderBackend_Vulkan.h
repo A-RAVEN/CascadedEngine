@@ -127,6 +127,8 @@ namespace graphics_backend
 		struct RenderPassCacheKey
 		{
 			castl::vector<vk::Format> colorFormats;
+			castl::vector<vk::AttachmentLoadOp> loadOps;
+			castl::vector<vk::AttachmentStoreOp> storeOps;
 			vk::Format depthFormat = vk::Format::eUndefined;
 			bool hasDepth = false;
 		};

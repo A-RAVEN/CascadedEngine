@@ -1,0 +1,74 @@
+## MODIFIED Requirements
+
+### Requirement: 场景数据模型必须有持久身份与最小成分
+C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.Scene`）MUST 提供 `Scene`（名称 + 实体列表）、`Entity`（持久 id + 名称 + Transform + 可选 MeshRenderer 和可选 Camera）、`Transform`（Position/Rotation/Scale 三个 float3）、`MeshRenderer`（着色器路径 + 颜色 + 一种几何来源）。实体 id MUST 是创建时生成的持久 uuid 字符串，序列化往返保持不变；MUST NOT 复用编辑器运行期整数编号（`EditorService.s_nextObjectId`，服务重启即变）。几何来源 MUST 支持内联三角形或导入网格的资源路径。
+
+#### Scenario: 实体带持久 uuid 身份
+- **WHEN** 创建一个实体
+- **THEN** 其 id MUST 是非空 uuid 字符串；保存场景再加载后同一实体的 id MUST 逐字相同
+
+#### Scenario: 最小成分齐全
+- **WHEN** 创建一个带 Transform 与 MeshRenderer 的实体
+- **THEN** Transform MUST 含 Position/Rotation/Scale 三个 float3，MeshRenderer MUST 含着色器路径和颜色，旧创建入口仍提供默认内联三角形，引用创建入口记录网格资源键
+
+
+#### Scenario: 相机实体与独立实例
+- **WHEN** 给实体添加 Camera 并设置垂直视场角、近远裁剪距离，从保存后的 SceneAsset 实例化两次并在其中一份修改镜头参数
+- **THEN** 两实例 MUST 保留相同实体 UUID，另一实例及已提交快照的参数保持原值；同一实体可独立拥有 Camera 和 MeshRenderer
+
+### Requirement: 场景必须能保存为带版本 JSON 并加载还原
+场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion`（含 Camera 写 3；无 Camera 时纯内联写 1、含网格引用写 2；三个版本均可读）的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。编解码 MUST 用 System.Text.Json 手写（Utf8JsonWriter/JsonDocument），MUST NOT 用 CodeGen 的 C# codec（其只覆盖跨 ABI C++ 记录、反序列化单向），MUST NOT 用反射默认序列化生成镜像（public 字段会被 STJ 默认漏掉）。保存→加载往返 MUST 逐字段相等（实体 id/名称/Transform 各分量/MeshRenderer 各字段、Camera 各参数）。
+
+#### Scenario: 保存加载往返逐字段相等
+- **WHEN** 建一个含两实体（各带 Transform 与 MeshRenderer）的场景，Save 到文件，再 Load 回来
+- **THEN** 加载场景的名称、实体数、每个实体的 id/名称/Transform 三分量/MeshRenderer 各字段 MUST 与保存前逐字段相等
+
+#### Scenario: 改字段再保存文件必不同
+- **WHEN** 保存场景后修改某实体 Transform.Position 的一个分量再保存到另一文件
+- **THEN** 两份文件字节 MUST 不同（证明字段真写进了文件，非空对象）
+
+#### Scenario: 新旧几何来源混合往返
+- **WHEN** 保存无 Camera 且同时含内联三角形和网格引用的场景并重新加载
+- **THEN** 文件 MUST 为 v2，引用实体的 meshRenderer MUST 只用 `meshPath` 记录其几何来源，内联实体仍用 `vertices`，实体 UUID、变换、颜色、着色器和各自几何来源均逐字段还原
+
+#### Scenario: 拒绝歧义或非法资源键
+- **WHEN** v2 的非空 meshRenderer 同时提供两种几何字段、两种都缺，或 meshPath 为空白、非字符串、绝对路径或向上越出资源根
+- **THEN** Load MUST 抛 SceneFormatException 并定位有问题的实体或字段；保存等价的非法内存状态 MUST 在覆盖目标文件前失败
+
+#### Scenario: 历史 v1 文件仍可使用
+- **WHEN** 读取改动前写出的 v1 内联场景，再保存并渲染
+- **THEN** 纯内联场景 MUST 仍写成 v1，内联顶点、实体身份和既有像素结果均保持一致
+
+
+#### Scenario: v3 镜头校验与场景资源往返
+- **WHEN** 场景包含 Camera 以及引用网格，通过文件入口与 SceneAsset 按键保存和重开
+- **THEN** v3 MUST 保留实体 UUID、网格键及 camera 对象的 verticalFovDegrees、nearClip、farClip。观察矩阵、视口比例和编辑器导航状态 MUST 留在运行态
+
+#### Scenario: 拒绝非法镜头
+- **WHEN** v3 相机缺少必需数值字段、数值非有限、视场角超出开区间 (0,180)，或不满足 0 < nearClip < farClip
+- **THEN** 读取 MUST 报出实体及字段；保存等价非法状态 MUST 在覆盖文件或替换注册快照前失败，旧版本仍可打开
+
+### Requirement: 场景必须每帧翻译为渲染图并提交且有像素证据
+
+注册活动场景后，场景运行时 MUST 每帧将 MeshRenderer 按实体 Position/Rotation/Scale 与本次视图翻译为 GPUGraph 不透明绘制，沿用 ScriptRenderBackend/ScriptRenderGraph、SubmitGraph 和 WaitIdle。窗口模式 MUST 可呈现并生成同尺寸的离屏捕获；宿主仅提供离屏目标时 MUST 向该目标绘制，无需创建窗口或提交呈现。两种模式 MUST 共用场景翻译逻辑并保留精确像素读回验收。无活动场景时 MUST 不建图、不渲染、不打场景日志。Rotation MUST 按弧度欧拉角参与模型变换。有显式相机时 MUST 使用该相机的观察与投影；旧入口使用兼容视图。
+
+#### Scenario: 场景渲染中心像素红
+- **WHEN** 注册一个含红色三角形 MeshRenderer 的场景并跑过至少一帧，C++ 侧 Readback 离屏捕获中心像素
+- **THEN** 中心像素 MUST 为精确红色（按格式色序），证明场景真驱动了渲染
+
+#### Scenario: 无活动场景零行为
+- **WHEN** 不注册任何场景跑现有全部 tester 用例
+- **THEN** MUST NOT 出现场景渲染、场景日志或额外图提交，现有用例 name/status MUST 与改前基线一致
+
+#### Scenario: 加载后的场景仍能渲染
+- **WHEN** 保存场景→清空内存→Load 回来→注册并跑帧
+- **THEN** 离屏捕获中心像素 MUST 仍为精确红色（加载还原的场景驱动渲染与保存前一致）
+
+#### Scenario: 导入网格的各个面按引用与变换绘制
+- **WHEN** 将含共享顶点的双三角形 OBJ 经真实导入管线落盘，保存引用该产物的场景，关闭后加载并绘制
+- **THEN** Vulkan 和 D3D12 MUST 都按 uint32 索引顺序绘制两个面，沿用实体 Position/Scale，顶点色按分量乘以实体颜色；离屏读回 MUST 命中变换后两个面各自的内部颜色，轮廓外的对照点仍为背景色
+
+#### Scenario: 离屏宿主绘制已保存的引用网格
+
+- **WHEN** 宿主提供离屏目标，加载含两个网格实例的场景并推进一帧
+- **THEN** 两个后端均 MUST 在该目标读回两实例及背景的预期像素，场景路径的窗口创建数、呈现数均为零

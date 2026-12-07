@@ -633,6 +633,8 @@ namespace Scripting.Managed
         private sealed class PassPlan
         {
             public RenderPass Record;
+            public bool SceneDraw;
+            public bool JoinPrevious;
             public Dictionary<string, ScriptShaderStruct> Params =
                 new Dictionary<string, ScriptShaderStruct>();
         }
@@ -982,6 +984,49 @@ namespace Scripting.Managed
             return ClearError();
         }
 
+        internal void AddSceneClear(ScriptRenderTarget target)
+        {
+            m_Passes.Add(new PassPlan { Record = new RenderPass {
+                m_PipelineStates = ScriptPipelineDefaults.CreatePipelineDesc(string.Empty),
+                shaderStructs = new(), m_DrawCallBatches = Array.Empty<DrawCallBatch>(),
+                m_Attachments = new[] { target.Image }, m_Name = "Clear empty scene",
+                m_AttachmentConfigs = new[] { new AttachmentConfig {
+                    loadOp = EAttachmentLoadOp.eClear, storeOp = EAttachmentStoreOp.eStore,
+                    clearValue = ScriptPipelineDefaults.ClearColorBytes(0, 0, 1, 1) } }
+            } });
+        }
+
+        internal int AddSceneDraw(ScriptRenderTarget target, ImageHandle depth, bool clear, string shader,
+            ScriptBuffer geometry, ScriptShaderStruct parameters)
+        {
+            const string stream = "SceneVertices";
+            if (!m_Streams.ContainsKey(stream)) SetPositionColorStream(stream, 24, 0, 12);
+            m_Buffers[stream] = geometry.Descriptor;
+            int status = AddTrianglePass(target, shader, stream, stream, (uint)geometry.Descriptor.count, 0, 0, 1, 1);
+            if (status != 0) return status;
+            var plan = m_Passes[^1];
+            plan.SceneDraw = true;
+            plan.JoinPrevious = !clear && m_Passes.Count > 1 &&
+                m_Passes[^2].Record.m_PipelineStates.m_ShaderInfo.path == shader;
+            var record = plan.Record;
+            var pipeline = record.m_PipelineStates;
+            pipeline.m_PipelineStates.depthStencilStates.depthTestEnable = true;
+            pipeline.m_PipelineStates.depthStencilStates.depthWriteEnable = true;
+            pipeline.m_PipelineStates.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+            record.m_PipelineStates = pipeline;
+            record.m_DrawCallBatches[0].pipelineStateDesc = pipeline;
+            record.m_DrawCallBatches[0].m_DrawCalls[0].m_BoundVertexBuffers[stream] = geometry.Handle;
+            record.m_Attachments = new[] { target.Image, depth };
+            record.m_HasDepthAttachment = true;
+            var color = record.m_AttachmentConfigs[0];
+            color.loadOp = clear ? EAttachmentLoadOp.eClear : EAttachmentLoadOp.eLoad;
+            record.m_AttachmentConfigs = new[] { color, new AttachmentConfig {
+                loadOp = color.loadOp, storeOp = EAttachmentStoreOp.eStore,
+                // GraphicsClearValue stores depth and stencil in its first two words.
+                clearValue = ScriptPipelineDefaults.ClearColorBytes(1, 0, 0, 0) } };
+            return SetPassParam((uint)m_Passes.Count - 1, "sceneParams", parameters);
+        }
+
         /// <summary>
         /// 索引绘制 pass（csharp-resource-asset-foundation 4.3）：与 `AddTrianglePass` 同一份管线 /
         /// 附件 / 参数结构，区别只有两处 —— `DrawInfo.drawIndexed = true` 与
@@ -1211,7 +1256,9 @@ namespace Scripting.Managed
         /// </summary>
         public uint GetPassCount()
         {
-            return (uint)m_Passes.Count;
+            uint count = 0;
+            foreach (var plan in m_Passes) if (!plan.JoinPrevious) ++count;
+            return count;
         }
 
         /// <summary>
@@ -1233,12 +1280,26 @@ namespace Scripting.Managed
             }
             try
             {
-                foreach (PassPlan plan in m_Passes)
+                for (int i = 0; i < m_Passes.Count; ++i)
                 {
-                    plan.Record.shaderStructs.Clear();
-                    foreach (KeyValuePair<string, ScriptShaderStruct> pair in plan.Params)
+                    var plan = m_Passes[i];
+                    if (plan.SceneDraw)
                     {
-                        plan.Record.shaderStructs[pair.Key] = pair.Value.Native;
+                        var batches = new List<DrawCallBatch>();
+                        for (;;)
+                        {
+                            var draw = m_Passes[i];
+                            var batch = draw.Record.m_DrawCallBatches[0];
+                            foreach (var pair in draw.Params) batch.shaderStructs[pair.Key] = pair.Value.Native;
+                            batches.Add(batch);
+                            if (i + 1 == m_Passes.Count || !m_Passes[i + 1].JoinPrevious) break;
+                            ++i;
+                        }
+                        plan.Record.m_DrawCallBatches = batches.ToArray();
+                    }
+                    else
+                    {
+                        foreach (var pair in plan.Params) plan.Record.shaderStructs[pair.Key] = pair.Value.Native;
                     }
                     m_Graph.AddPass(plan.Record);
                 }

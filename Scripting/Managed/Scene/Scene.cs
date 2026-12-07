@@ -5,7 +5,7 @@ using Scripting.Generated.Bindings.GraphicsBackend;
 
 namespace Scripting.Managed.Scene
 {
-    /// <summary>场景：一个名字 + 一串实体。首切片不含父子层级 / 场景设置 / 相机。</summary>
+    /// <summary>场景：一个名字 + 一串实体。可包含多个相机实体。</summary>
     public sealed class Scene
     {
         internal volatile ScriptTaskScope Activation;
@@ -28,8 +28,7 @@ namespace Scripting.Managed.Scene
     }
 
     /// <summary>
-    /// 实体：持久身份 + 名字 + 必有 Transform + 可选 MeshRenderer。
-    /// 不做通用组件容器（首切片只有这两个具体成分，见 design D1）。
+    /// 实体：持久身份、名字、Transform，以及独立可选的 MeshRenderer 和 Camera。
     /// </summary>
     public sealed class Entity
     {
@@ -37,6 +36,7 @@ namespace Scripting.Managed.Scene
         public string Name = string.Empty;
         public Transform Transform = Transform.Identity();
         public MeshRenderer MeshRenderer;
+        public Camera Camera;
 
         /// <summary>新建实体：id 是创建时生成的小写 uuid 字符串（"D" 格式，带连字符）。</summary>
         public static Entity Create(string name)
@@ -51,7 +51,7 @@ namespace Scripting.Managed.Scene
     }
 
     /// <summary>
-    /// 变换：三个 float3。Rotation 是欧拉角（弧度），首切片只序列化、渲染暂不施加（design D6）。
+    /// 变换：三个 float3。Rotation 是按 X、Y、Z 顺序施加的欧拉角（弧度）。
     /// </summary>
     public sealed class Transform
     {

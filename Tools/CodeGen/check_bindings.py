@@ -621,6 +621,12 @@ SHARED_VALUE_TYPES = {
         "public float y;",
         "public float width;",
         "public float height;",
+        "public bool visible;",
+        "public float orbitX;",
+        "public float orbitY;",
+        "public float panX;",
+        "public float panY;",
+        "public float zoom;",
     ],
     "MonitorInfo": [
         "[StructLayout(LayoutKind.Sequential)]",

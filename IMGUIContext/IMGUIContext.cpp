@@ -870,6 +870,22 @@ namespace imgui_display
 		bool const windowVisible = ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar);
 		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id);
 		rect.visible = windowVisible;
+		bool const hovered = windowVisible && rect.width > 0 && rect.height > 0 && ImGui::IsItemHovered();
+		ImGuiStorage* storage = ImGui::GetStateStorage();
+		auto drag = [&](ImGuiMouseButton button, char const* key, float& x, float& y)
+		{
+			ImGuiID const dragId = ImGui::GetID(key);
+			if (!ImGui::IsMouseDown(button)) storage->SetBool(dragId, false);
+			else if (ImGui::IsMouseClicked(button)) storage->SetBool(dragId, hovered);
+			else if (windowVisible && storage->GetBool(dragId))
+			{
+				x = ImGui::GetIO().MouseDelta.x;
+				y = ImGui::GetIO().MouseDelta.y;
+			}
+		};
+		drag(ImGuiMouseButton_Right, "orbit gesture", rect.orbitX, rect.orbitY);
+		drag(ImGuiMouseButton_Middle, "pan gesture", rect.panX, rect.panY);
+		rect.zoom = hovered ? ImGui::GetIO().MouseWheel : 0.0f;
 		ImGui::End();
 		return rect;
 	}

@@ -8225,7 +8225,7 @@ void TestWebRenderSpike(TestContext& ctx)
 //   · Host.Tick 不传 dt → `lastDtMicros` 不为 125000 / 250000、`onUpdate` 不涨；
 //   · 无活动场景时还调钩子或建图 → `scene-idle` 行里 onStart/onUpdate/renderFrames 不为 0；
 //   · 坏着色器路径被静默跳过 → Tick 回值照常递增、LastError 里没有那个路径；
-//   · Rotation 真被施加 → `v0xMicros/v0yMicros/v0zMicros` 与 (-250000,-500000,0) 不符。
+//   · Rotation 应用顺序错或丢失会改变第一顶点读数。
 // Standalone because the last phase explicitly shuts down the script host.
 // Isolated process: changing the resource root affects SerializeAll for the entire registry.
 void TestGeneratedAssetCodecs(TestContext& ctx)
@@ -8465,7 +8465,7 @@ void TestCSharpScene(TestContext& ctx)
 			              objects.graph->GetFinalizePass().m_PresentBackBuffers.size());
 			fail("E_SCENE_RENDER", detail);
 		}
-		// 每个 pass 的绘制：一条 POSITION + COLOR（步长 24）顶点流、一个绘制调用、顶点数 = 2 个三角形 × 3。
+		// 每个 pass 的绘制：一条 POSITION + COLOR（步长 24）顶点流、每实体一批，每批绘制 3 个顶点。
 		for (auto const& pass : objects.graph->GetRenderPasses())
 		{
 			for (auto const& batch : pass.GetDrawCallBatches())
@@ -8493,11 +8493,10 @@ void TestCSharpScene(TestContext& ctx)
 					fail("E_SCENE_DRAW", detail);
 				}
 				const uint32_t drawn = batch.m_DrawCalls[0].GetDrawInfo().vertexCount;
-				if (drawn != static_cast<uint32_t>(kVertexCount))
+				if (pass.GetDrawCallBatches().size() != 2 || drawn != 3)
 				{
 					char detail[256] = {};
-					std::snprintf(detail, sizeof(detail), "绘制顶点数 %u，期望 %lld（两个三角形串在同一个 pass 里）",
-					              drawn, static_cast<long long>(kVertexCount));
+					std::snprintf(detail, sizeof(detail), "每批应绘制 3 个顶点；共两批。实际顶点数 %u", drawn);
 					fail("E_SCENE_DRAW", detail);
 				}
 			}
@@ -8624,8 +8623,8 @@ void TestCSharpScene(TestContext& ctx)
 	requireInt("E_SCENE_RENDER", "state1.present", state1.I64("present"), 1);
 	requireText("E_SCENE_RENDER", "state1.size", state1.Get("size"), "320x240");
 	// Transform 真施加到顶点上：Position (0.25,0,0) + Scale 2 → 第一顶点 (-0.25*2+0.25, -0.25*2, 0)。
-	// Rotation 非零（Z 轴 π/2）却没有参与 → 读数必须仍是 (-0.25,-0.5,0)，即「旋转暂不施加」可核。
-	requireInt("E_SCENE_TRANSFORM", "state1.v0xMicros", state1.I64("v0xMicros"), -250000);
+	// Z 轴 π/2 旋转后，第一顶点为 (.75,-.5,0)。
+	requireInt("E_SCENE_TRANSFORM", "state1.v0xMicros", state1.I64("v0xMicros"), 750000);
 	requireInt("E_SCENE_TRANSFORM", "state1.v0yMicros", state1.I64("v0yMicros"), -500000);
 	requireInt("E_SCENE_TRANSFORM", "state1.v0zMicros", state1.I64("v0zMicros"), 0);
 	const std::string freshFirstId = state1.Get("firstEntityId");
@@ -9433,20 +9432,11 @@ namespace
 		}
 	};
 
-	// "改前字节"的哈希（逐字写死）。**imgui-docking-sceneview 换锚后的新锚**：
-	//   * 旧锚（change 之前，2026-11-22 20:02 的 tester 产物，存档于
-	//     `openspec/changes/resource-importer-refactor/evidence/2.2-改前字节.txt`）：
-	//       Vulkan 7a3d7d0c5ff8ac8ba014e6a256e2babcb737c7d69105c5481e474be0d8977c81
-	//       D3D12  5d9551ca7711bbd5f6a0e7d7c117f6eb1a8f5afd9cc26f0250332e4a657193f3
-	//   * 新锚（本 change 改 `CAResources/Shaders/Imgui.slang` 的采样 `.aaaa`→`.rgba` 之后，
-	//     2026-11-29 run-all 真实产出的 CAAssets/<后端>ShaderLibrary.shLib）。换锚依据与改前/
-	//     改后对照见本 change `evidence/6.1-shLib换锚.txt`：旧期望对 shLib 实测红（5d95… vs 5de8…），
-	//     新期望对同一份真实产物逐字节绿；判据口径不变（仍是 SHA-256 逐字节相同），只换锚不改严度。
-	//     模块导入器漏填 / 漏清 / 写错交出对象都会让哈希变红。
+	// 两库各包含 18 个 shader 模块，含 SceneColor 和第二个场景分组夹具。
 	constexpr char const* kVulkanShaderLibrarySha256 =
-		"9defb002d60599c39fd8064a80a2a8b6d3ca5ee5a9e2dfe9ff3dbb33b297c488";
+		"391f34f25b51c10388bae0b1aec090a9fc28f8d1b82e3fc06ca74176a0f2af36";
 	constexpr char const* kD3D12ShaderLibrarySha256 =
-		"5de89fb1057ef616f0c9baec5c473410b9f9e84bc1df25d61080fe9413d40871";
+		"cba08579e5d4ff744a246e753b29bb8c47fccf1c6d591f4c0f46aa8e322ab583";
 
 	bool ReadWholeFileBytes(std::filesystem::path const& path, std::vector<unsigned char>* bytes)
 	{
@@ -10890,7 +10880,7 @@ void TestReferencedSceneMeshes(TestContext& ctx)
             ctx.pResourceManagingSystem->SetResourceRootPath(root);
             for (auto name : {"CASCADED_SOURCE_IMPORTERS", "CASCADED_SOURCE_IMPORTERS_PHASE",
                               "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR",
-                              "CASCADED_SCENE_MESH_PHASE"})
+                              "CASCADED_SCENE_MESH_PHASE", "CASCADED_TEST_SCENE_SIZE"})
                 SetEnvironmentVariableA(name, nullptr);
         }
     } restore{ctx, originalRoot};
@@ -10903,7 +10893,7 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_PHASE", "create-importers");
     SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_READINGS", readings.generic_string().c_str());
     SetEnvironmentVariableA("CASCADED_SOURCE_IMPORTERS_DIR", src.generic_string().c_str());
-    host->Tick(.016);
+    int expectedTick = host->Tick(.016);
     auto handle = std::strtoull(ReadProbeValue(readings, "obj_importer_handle").c_str(), nullptr, 10);
     std::vector<unsigned char> storage;
     auto table = FetchReverseTable<resource_management__ResourceImporterApi_v2>(
@@ -10920,6 +10910,7 @@ void TestReferencedSceneMeshes(TestContext& ctx)
           "import did not persist CAMH");
     auto tick = [&](char const* phase) {
         SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", phase);
+        ++expectedTick;
         return host->Tick(.016);
     };
     auto state = [&]() {
@@ -10931,7 +10922,7 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     auto frame = [&](char const* phase) {
         int rc = tick(phase);
         auto value = state();
-        check(rc > 0 && value.I64("rendered") == 3 && value.I64("meshReads") == 1, std::string("render: ") + host->LastError());
+        check(rc == expectedTick && value.I64("rendered") == 3 && value.I64("meshReads") == 1, std::string("render: ") + host->LastError());
         auto objects = ResolveProbeObjects(value);
         if (ctx.quiet)
             check(objects.graph && objects.graph->GetFinalizePass().m_PresentBackBuffers.empty() &&
@@ -10992,7 +10983,59 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     auto repaired = frame(key.c_str());
     check(repaired.I64("renderFrames") == cached.I64("renderFrames") + 1, "failed frame submitted");
     tick("close");
-    CA_LOG("Referenced scene meshes: imported, reopened, sampled both instances and rejected four bad assets");
+    using Pixel = std::array<uint8_t, 4>;
+    const Pixel red{255, 0, 0, 255}, green{0, 255, 0, 255}, blue{0, 0, 255, 255};
+    struct Sample { float x, y; Pixel rgba; };
+    auto cameraFrame = [&](char const* phase, std::initializer_list<Sample> samples) {
+        int rc = tick(phase);
+        check(rc == expectedTick, std::string(phase) + ": " + host->LastError());
+        auto value = state();
+        check(value.I64("geometryUploads") == 1 && value.I64("meshReads") == 1, "shared CAMH was uploaded twice");
+        auto objects = ResolveProbeObjects(value);
+        check(objects.captureImage.IsValid(), "missing current camera target");
+        auto desc = objects.captureImage.GetExternalManagedTexture()->GetDescriptor();
+        std::vector<uint8_t> pixels(size_t(desc.width) * desc.height * 4);
+        auto read = ctx.pGPUBackend->Readback(objects.captureImage, pixels);
+        check(bool(read), "camera readback"); read->Wait();
+        auto png = std::string("test_output/scene-") + phase + "-" + ctx.backendName.c_str() + ".png";
+        check(stbi_write_png(png.c_str(), desc.width, desc.height, 4, pixels.data(), desc.width * 4) != 0, png);
+        for (auto sample : samples) {
+            int x = int(desc.width * .5f + sample.x * desc.height * .5f);
+            int y = int((1 - sample.y) * desc.height * .5f);
+            size_t offset = (size_t(y) * desc.width + x) * 4;
+            check(std::equal(sample.rgba.begin(), sample.rgba.end(), pixels.begin() + offset),
+                std::string(phase) + " pixel " + std::to_string(x) + "," + std::to_string(y) +
+                " got " + std::to_string(pixels[offset]) + "," + std::to_string(pixels[offset+1]) +
+                "," + std::to_string(pixels[offset+2]));
+        }
+    };
+    for (auto phase : {"camera", "reverse"})
+        cameraFrame(phase, {{0,.1f,red},{-.55f,.1f,red},{.48f,.1f,green},{0,.7f,blue},{0,-.7f,blue}});
+    if (ctx.quiet) {
+        SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", "240x240");
+        cameraFrame("cached", {{-.55f,.1f,red},{.48f,.1f,green},{0,.7f,blue}});
+        auto square = state();
+        check(square.Get("size") == "240x240", "square capture size");
+        SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", "0x0");
+        int zeroTick = tick("cached");
+        check(zeroTick == expectedTick && state().I64("renderFrames") == square.I64("renderFrames"), "submitted zero-size view");
+        SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", "480x240");
+        cameraFrame("cached", {{-.55f,.1f,red},{.48f,.1f,green},{1.25f,.1f,blue}});
+        check(state().Get("size") == "480x240", "wide capture size");
+        SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", nullptr);
+    }
+    cameraFrame("rotate", {{-.55f,.1f,blue},{-.2f,.45f,red},{.48f,.1f,green}});
+    cameraFrame("moveNear", {{0,.1f,green},{-.2f,.45f,blue}});
+    cameraFrame("restoreNear", {{0,.1f,red}});
+    cameraFrame("moveCamera", {{-.7f,.45f,red},{.25f,.1f,green},{.48f,.1f,blue}});
+    cameraFrame("backCamera", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}});
+    tick("missingBlock");
+    check(std::string(host->LastError()).find("sceneParams") != std::string::npos &&
+          std::string(host->LastError()).find("foreground") != std::string::npos, host->LastError());
+    cameraFrame("empty", {{-.4f,.2f,blue},{0,.1f,blue},{.48f,.1f,blue}});
+    cameraFrame("reactivate", {{-.2f,.1f,blue},{.2f,.1f,blue}});
+    tick("close");
+    CA_LOG("Referenced scene meshes and v3 camera views passed");
 }
 
 void TestSourceImporters(TestContext& ctx)
@@ -17337,9 +17380,9 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 // 覆盖：
 //   1.1 仅后端模式：`CASCADED_EDITOR_SHELL=off` 起服务 —— 窗口计数不增（无壳窗）、读数 state=running 且
 //       shell=off、objects=0、controller/nav/dockController/dockNav 全 0；HTTP /assets.html 200、
-//       WS list-assets 返回真实 62 条（29 文件 + 1 source-omitted + 32 个 shader-module，两库各 16）。
+//       WS list-assets 返回真实 72 条（35 文件 + 1 source-omitted + 36 个 shader-module，两库各 18）。
 //   2.1 资产浏览器窗：`asset_nav=1`、`asset_controller=1`、`asset_display=1`、内容区非空、页面 480x320；
-//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==62、summary「共 62 条」、常规目录全展开
+//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==72、summary「共 72 条」、常规目录全展开
 //       （details.open 全 1、可见行 30；32 个模块行在默认折叠的库目录里，不计入可见）；
 //       计数键 `asset_capture_ok/fail/skip` 与 `webview_capture_ok/fail/skip` 都在（缺键判红）。
 //   3.1 可点树（完整转发链）：按 oracle 的 Shaders summary 矩形 → 换算 ImGui 内容区坐标 → io 鼠标注入 →
@@ -17567,7 +17610,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
-	// 显示判据口径：SOURCE_DISPLAY=on（29 文件 + 1 条 source-omitted == 30）。
+	// 显示判据口径：SOURCE_DISPLAY=on（35 文件 + 1 条 source-omitted == 36）。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
 	// 真实工程根（只读显示）；资源根给真实的 CAAssets（shLib 在那里，源显示注册要能读到它）。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
@@ -18064,9 +18107,9 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		{
 			fail("E_ASSETBROWSER_RED2_CAPTURE", "红② 没有抓到像素：capture_error=" + readText("asset_capture_error"));
 		}
-		if (!waitForValue("asset_tree_file_count", "62", 20000))
+		if (!waitForValue("asset_tree_file_count", "72", 20000))
 		{
-			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 62");
+			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 72");
 		}
 		bool red2RectOk = false;
 		cacore::Rect<float> const red2Content = contentRect(&red2RectOk);
@@ -18110,10 +18153,10 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_RED2_OPEN", "红② 不转发却让 Shaders details.open 变了（open=[" +
 				readText("asset_tree_open_dirs") + "]）—— 这条红态构造不成立，绿态判据也就不可信");
 		}
-		if (readText("asset_tree_visible_files") != "30")
+		if (readText("asset_tree_visible_files") != "36")
 		{
 			fail("E_ASSETBROWSER_RED2_VISIBLE", "红② 不转发却让可见行数变了（" +
-				readText("asset_tree_visible_files") + "，期望 30）");
+				readText("asset_tree_visible_files") + "，期望 36）");
 		}
 		CA_LOG("TestImGuiAssetBrowser 红② 通过：不转发 → Shaders open 仍 1、可见仍 30、forward_down 不变（{}）",
 		       red2DownBefore);
@@ -18196,12 +18239,12 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_LIST", "list-assets 不是 ok：" + result);
 		}
 		std::vector<std::string> const entries = JsonAssetObjects(result);
-		// asset-browser-v2 1.2：真实根条目 30 → 62（+32 个 shader-module：两库各 16，实测）；
-		// 其余 30 条（29 文件 + 1 source-omitted）逐条不变（纯加法模型）。
-		if (static_cast<int>(entries.size()) != 62)
+		// asset-browser-v2 1.2：真实根有 72 条，其中两库各 18 个 shader-module。
+		// 其余 36 条为 35 个文件和 1 条 source-omitted。
+		if (static_cast<int>(entries.size()) != 72)
 		{
 			fail("E_ASSETBROWSER_LIST", "真实根 list-assets 条目数 " + std::to_string(entries.size()) +
-				" ≠ 62（口径：29 文件 + 1 条 source-omitted + 32 个 shader-module，SOURCE_DISPLAY=on）");
+				" ≠ 72（口径：35 文件 + 1 条 source-omitted + 36 个 shader-module，SOURCE_DISPLAY=on）");
 		}
 		bool sawShaders = false;
 		bool sawGame = false;
@@ -18315,11 +18358,11 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		       readText("asset_png_size"), readText("asset_page_size"), contentWidth, contentHeight);
 	}
 	// 资产树 oracle：条目数 30 / 顶层目录 / 全展开 / 可见 30 / summary。
-	if (!waitForValue("asset_tree_file_count", "62", 20000))
+	if (!waitForValue("asset_tree_file_count", "72", 20000))
 	{
 		fail("E_ASSETBROWSER_TREE_COUNT",
-		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 62（真实根只读；口径 29 文件 + 1 source-omitted + "
-		         "32 个 shader-module，SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
+		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 72（真实根只读；口径 35 文件 + 1 source-omitted + "
+		         "36 个 shader-module，SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
 		         readText("asset_tree_summary") + " 连接=" + readText("asset_connection_status") +
 		         " script_error=" + readText("asset_script_error"));
 	}
@@ -18335,14 +18378,14 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	{
 		fail("E_ASSETBROWSER_TREE_PRESENT", "资产树没显示（asset_tree_present=" + readText("asset_tree_present") + "）");
 	}
-	if (readText("asset_tree_summary") != "共 62 条")
+	if (readText("asset_tree_summary") != "共 72 条")
 	{
-		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 62 条」");
+		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 72 条」");
 	}
-	if (readText("asset_tree_visible_files") != "30")
+	if (readText("asset_tree_visible_files") != "36")
 	{
 		fail("E_ASSETBROWSER_TREE_VISIBLE", "初始可见行数 " + readText("asset_tree_visible_files") +
-			"，期望 30（常规目录默认全展开；32 个 shader-module 在默认折叠的库目录里，不计可见）");
+			"，期望 36（常规目录默认全展开；36 个 shader-module 在默认折叠的库目录里，不计可见）");
 	}
 	for (char const* dir : { "Shaders", "Game", "Images", "Models" })
 	{
@@ -18390,7 +18433,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
 				readText("asset_tree_dir_rects") + "]）");
 		}
-		// 62 条条目下树内容高于可视区：先把 Shaders summary 滚进树容器可视区（真实滚轮 → CDP 转发），
+		// 72 条条目下树内容高于可视区：先把 Shaders summary 滚进树容器可视区（真实滚轮 → CDP 转发），
 		// 否则点击坐标会落在树容器外（命中不到 summary，折叠判据不可执行）。
 		for (int attempt = 0; attempt < 12; ++attempt)
 		{
@@ -18475,20 +18518,20 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			         std::to_string(readInt("asset_forward_down")) + "/" + std::to_string(readInt("asset_forward_up")) +
 			         "、script_error=" + readText("asset_script_error") + "）");
 		}
-		if (!waitForValue("asset_tree_visible_files", "6", 20000))
+		if (!waitForValue("asset_tree_visible_files", "10", 20000))
 		{
-			// 写死口径（真实 CAResources，29 文件 + 1 条 source-omitted = 30 个可见行；另有 32 个
+			// 写死口径（真实 CAResources，35 文件 + 1 条 source-omitted = 36 个可见行；另有 36 个
 			// shader-module 在默认折叠的两个库目录里，本就不计可见、折叠 Shaders 也隐藏不到它们）：
-			//   Game 1 + Images 3 + Models 1 = 5 行；Shaders 子树 = 24 行（根目录 15 = 7 .slang +
-			//   4 .hlsl + 4 .hslang，加上 Shaders/Test 子目录 9 个 .slang）；source-omitted 是顶层独立行 1。
-			//   折叠 Shaders（含 Test 子树）隐藏 24 行 ⇒ 可见 = 30 − 24 = 6。
+			//   Game 5 + Images 3 + Models 1 = 9 行；Shaders 子树 = 26 行（根目录 16 = 8 .slang +
+			//   4 .hlsl + 4 .hslang，加上 Shaders/Test 子目录 10 个 .slang）；source-omitted 是顶层独立行 1。
+			//   折叠 Shaders（含 Test 子树）隐藏 26 行 ⇒ 可见 = 36 − 26 = 10。
 			fail("E_ASSETBROWSER_COLLAPSE_VISIBLE",
 			     "折叠 Shaders 后可见行数 " + readText("asset_tree_visible_files") +
-			         "，期望 6（可见基线 30 − Shaders 子树 24：根 15 + Test 子目录 9；剩余 Game 1 + Images 3 + "
+			         "，期望 10（可见基线 36 − Shaders 子树 26：根 16 + Test 子目录 10；剩余 Game 5 + Images 3 + "
 			         "Models 1 + source-omitted 1）；open=[" +
 			         readText("asset_tree_open_dirs") + "]");
 		}
-		CA_LOG("TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 30→{}、forward_down/up 增量 {}"
+		CA_LOG("TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 36→{}、forward_down/up 增量 {}"
 		       "（oracle 矩形 {} {} {}x{} → ImGui 点 {:.1f},{:.1f}）",
 		       readText("asset_tree_visible_files"), readInt("asset_forward_down") - downBefore, shadersX, shadersY,
 		       shadersW, shadersH, shadersPoint.x, shadersPoint.y);
@@ -18511,7 +18554,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 					hold + "、RED=" + redVariant + "）");
 			}
 			pumpFrames(6);
-			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "62")
+			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "72")
 			{
 				fail("E_ASSETBROWSER_HOLD_TREE", "交互停留：真实资产树没有就绪（present=" +
 					readText("asset_tree_present") + "、条目=" + readText("asset_tree_file_count") + "）");
@@ -18635,8 +18678,8 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 
 	// 绿态收尾：关探针宿主（shutdownProbe 里同时停仅后端服务）。
 	shutdownProbe();
-	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 62 条）、"
-	       "资产浏览器窗显示真实树（62 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 30→6、CDP 转发）、"
+	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 72 条）、"
+	       "资产浏览器窗显示真实树（72 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 36→10、CDP 转发）、"
 	       "临时根写文件点刷新条目出现/消失、红①/红③/红② 三红态互异");
 }
 
@@ -18652,7 +18695,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 // 覆盖（tasks 1.1 / 2.1 / 4.2）：
 //   * 1.1：OnFrame 每帧递增、五窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
 //   * 2.1：SceneView 内容区背景 (0,128,0)、三角 (255,0,0)（容差 ±2、四点背景 + 中心多点采样，**不是**
-//          探针的 (0,255,0)）；资产树真实 62 条含 Shaders/Game/Images（32 个模块行在默认折叠的库目录里）；
+//          探针的 (0,255,0)）；资产树真实 72 条含 Shaders/Game/Images（36 个模块行在默认折叠的库目录里）；
 //          窗口尺寸变化后场景纹理 1:1 重建；
 //   * 4.2（**语义保持、机制换血**，cef-realtime-web-panel）：资产面板的六组快照链断言换成 CEF 链等价物 ——
 //          D1a 页帧计数 10 宿主帧内前进且不超宿主帧数（旧「捕获 40 秒成功 + 10 帧不增」）、帧计数连续
@@ -19221,8 +19264,8 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// 服务端口 18491（避开既有 18390-18399、18490、18498/18499）。
 	int const port = 18491;
 
-	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 66 条
-	//（29 文件 + 1 source-omitted + 32 个 shader-module）。
+	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 72 条
+	//（35 文件 + 1 source-omitted + 36 个 shader-module）。
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
 	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
@@ -19250,7 +19293,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// `CASCADED_CEF_PANEL_URL`（例如 D1a 动态页，用来拍"间隔 ≥30 回调帧的两张面板截图"）或
 	// `CASCADED_CEF_GATE`（例如 no-cef-init，用来拍"显式错误态"）时，进入**截图保持模式**：
 	//   * 面板 URL 原样保留（不覆盖成 assets.html）；
-	//   * 跳过 assets.html 专属断言（资产树 66 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
+	//   * 跳过 assets.html 专属断言（资产树 72 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
 	//     本来就不成立，不是放松判据：默认路径（两个变量都没设）逐字不变，headless 路径逐字不变。
 	//   * 跑到第 6 段交互保持循环，供主循环 PrintWindow 截图，关窗后走正常关停。
 	// 判据不因此变弱：`CASCADED_CEF_PANEL_URL`/`CASCADED_CEF_GATE` 只有外部显式设置时才走这条路。
@@ -19991,9 +20034,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 		fail("E_EDITORSHELL_CEF_FRAME", "CEF 面板 40 秒内没有出帧（cef_started=" + readText("cef_started") +
 			"、cef_error=" + readText("cef_error") + "、panel_error=" + readText("shell_panel_error") + "）");
 	}
-	if (!waitForValue("cef_tree_files", "66", 40000))
+	if (!waitForValue("cef_tree_files", "72", 40000))
 	{
-		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 66（top=[" +
+		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 72（top=[" +
 			readText("cef_tree_top") + "]、summary=" + readText("cef_tree_summary") + "、oracle_error=" +
 			readText("cef_oracle_error") + "、cef_error=" + readText("cef_error") + "）");
 	}
@@ -20005,9 +20048,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 				readText("cef_tree_top") + "]）");
 		}
 	}
-	if (readText("cef_tree_summary").find("共 66 条") == std::string::npos)
+	if (readText("cef_tree_summary").find("共 72 条") == std::string::npos)
 	{
-		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 66 条」：" + readText("cef_tree_summary"));
+		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 72 条」：" + readText("cef_tree_summary"));
 	}
 	CA_LOG("TestEditorImGuiShell 4.2：CEF 实时帧 {} 帧、oracle 资产树 {} 条、top=[{}]、summary={}"
 	       "（SceneView 空场景蓝底已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
@@ -20359,7 +20402,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、五窗 + dock 主机存在、强制仅后端"
-	       "（state=running/shell=off）、SceneView 空场景蓝底（含 1000x640 重建）、CEF 资产面板 66 条 + "
+	       "（state=running/shell=off）、SceneView 空场景蓝底（含 1000x640 重建）、CEF 资产面板 72 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
 }
 
@@ -20917,7 +20960,8 @@ void TestEditorAgentControl(TestContext& ctx)
 		~RestoreSceneRoot() {
 			ctx.pResourceManagingSystem->SetResourceRootPath(root);
 			for (auto name : {"CASCADED_SOURCE_IMPORTERS", "CASCADED_SOURCE_IMPORTERS_PHASE",
-			                  "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR"})
+			                  "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR",
+					  "CASCADED_SCENE_MESH_PHASE", "CASCADED_TEST_OFFSCREEN"})
 				SetEnvironmentVariableA(name, nullptr);
 		}
 	} restoreSceneRoot{ctx, previousRoot};
@@ -21334,7 +21378,14 @@ void TestEditorAgentControl(TestContext& ctx)
 			auto rt = ReadbackRGBA(ctx, ImageHandle(view.m_ExternalTexture), desc.width, desc.height, &ok);
 			if (!ok) fail("E_EDITOR_RT_CAPTURE", stage);
 			auto sample = [&](float ndc, bool mesh) {
-				float u = (ndc + 1) * .5f;
+				// The empty document starts one vertical world unit from the viewport edge.
+                // Reopening fits the bounds [-.87,.87] x [-.32,.36] x [0,.2].
+                bool fitted = std::string(stage) == "reopened" || std::string(stage) == "restored-size";
+                float aspect = float(desc.width) / desc.height;
+                float distance = fitted ? .1f + 1.25f * std::max(.34f, .87f / aspect) * std::sqrt(3.f) : std::sqrt(3.f);
+                float eyeZ = distance + (fitted ? .1f : 0.f);
+                float objectZ = right && ndc > .3f ? .2f : 0.f;
+                float u = .5f + .5f * ndc * std::sqrt(3.f) / (aspect * (eyeZ - objectZ));
 				auto src = PixelAtRGBA(rt, desc.width, desc.height, u * desc.width, .5f * desc.height);
 				auto display = PixelAtRGBA(ui, frameHost.width, frameHost.height,
 					rect.x + u * rect.width, rect.y + .5f * rect.height);
@@ -21429,6 +21480,132 @@ void TestEditorAgentControl(TestContext& ctx)
 	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_ZERO_SIZE", nullptr);
 	runFrames(4);
 	checkGeometry("restored-size", false, true, true);
+	// Open the same v3 asset in the game and the editor. Only the window under the
+	// pointer may consume a gesture. Compare both GPU targets across each operation.
+	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "editorCamera");
+	runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "cached");
+	assetAction("Level.scene");
+	clickInspector(2, false);
+	if (readText("scene_selection") != firstEntity) fail("E_CAMERA_SELECTION", readText("scene_selection"));
+	auto gameState = [&]() {
+		HostProbeReadings value;
+		if (!ReadHostProbeReadings("test_output/TestEditorAgentControl.log", "referenced-mesh", &value))
+			fail("E_GAME_CAMERA", host->LastError());
+		return value;
+	};
+	auto gameImage = [&]() {
+		auto image = ResolveProbeObjects(gameState()).captureImage;
+		if (!image.IsValid()) fail("E_GAME_CAMERA", "no game image");
+		bool ok = false;
+		auto pixels = ReadbackRGBA(ctx, image, 320, 240, &ok);
+		if (!ok || PixelAtRGBA(pixels, 320, 240, 160, 120)[0] < 253 ||
+			PixelAtRGBA(pixels, 320, 240, 250, 120)[0] > 2) fail("E_GAME_CAMERA", "game camera framing");
+		return pixels;
+	};
+	auto previewImage = [&](char const* stage) {
+		runFrames(2);
+		auto target = CreateCaptureRT(ctx, frameHost.width, frameHost.height);
+		frameHost.RunFrame(target);
+		bool composited = false;
+		auto ui = ReadbackRGBA(ctx, target, frameHost.width, frameHost.height, &composited);
+		cacore::Rect<float> rect{};
+		if (!composited || !ctx.pIMGUIContext->GetSceneViewContentRect(0, &rect))
+			fail("E_EDITOR_CAMERA", "missing composited frame");
+		for (auto const& view : ctx.pIMGUIContext->GetTextureViewContexts()) {
+			if (view.m_SceneViewIndex != 0 || !view.m_ExternalTexture) continue;
+			auto desc = view.m_ExternalTexture->GetDescriptor();
+			bool ok = false;
+			auto pixels = ReadbackRGBA(ctx, ImageHandle(view.m_ExternalTexture), desc.width, desc.height, &ok);
+			if (!ok) fail("E_EDITOR_CAMERA", stage);
+			auto png = std::string("test_output/sceneview-") + stage + "-" + ctx.backendName.c_str() + ".png";
+			stbi_write_png(png.c_str(), desc.width, desc.height, 4, pixels.data(), desc.width * 4);
+			if (std::string(stage) == "orbit" || std::string(stage) == "zoom") {
+				int visibleMesh = 0, background = 0;
+				for (uint32_t y = 4; y + 4 < desc.height; y += 7)
+					for (uint32_t x = 4; x + 4 < desc.width; x += 7) {
+						auto expected = PixelAtRGBA(pixels, desc.width, desc.height, x, y);
+						if (PixelAtRGBA(pixels, desc.width, desc.height, x-2, y-2) != expected ||
+							PixelAtRGBA(pixels, desc.width, desc.height, x+2, y+2) != expected) continue;
+						auto display = PixelAtRGBA(ui, frameHost.width, frameHost.height,
+							rect.x + (x+.5f)*rect.width/desc.width, rect.y + (y+.5f)*rect.height/desc.height);
+						if (display != expected) fail("E_EDITOR_CAMERA_COMPOSITE", stage);
+						if (expected[0] > 250) ++visibleMesh; else ++background;
+					}
+				if (visibleMesh < 4 || background < 4) fail("E_EDITOR_CAMERA_COMPOSITE", "missing mesh or background");
+				auto compositePng = std::string("test_output/editor-") + stage + "-" + ctx.backendName.c_str() + ".png";
+				stbi_write_png(compositePng.c_str(), frameHost.width, frameHost.height, 4, ui.data(), frameHost.width * 4);
+			}
+			return pixels;
+		}
+		fail("E_EDITOR_CAMERA", "missing SceneView");
+		return std::vector<uint8_t>{};
+	};
+	auto gameBefore = gameImage();
+	auto before = previewImage("initial");
+	int const oldWidth = frameHost.width, oldHeight = frameHost.height;
+	auto resize = [&](int width) {
+		frameHost.window->SetWindowSize(width, oldHeight);
+		runFrames(4);
+		frameHost.window->GetWindowSize(frameHost.width, frameHost.height);
+		runFrames(3);
+	};
+	resize(oldWidth + 320);
+	auto wider = previewImage("wide");
+	auto whiteCount = [](std::vector<uint8_t> const& pixels) {
+		size_t count = 0;
+		for (size_t i = 0; i < pixels.size(); i += 4)
+			if (pixels[i] > 250 && pixels[i+1] > 250 && pixels[i+2] > 250) ++count;
+		return count;
+	};
+	auto white = whiteCount(before);
+	if (!white || wider.size() <= before.size() || std::abs(double(whiteCount(wider)) / white - 1) > .05 ||
+		gameImage() != gameBefore) fail("E_EDITOR_CAMERA_ASPECT", "changing width distorted a mesh or moved the game camera");
+	resize(oldWidth);
+	cacore::Rect<float> imageRect{};
+	ctx.pIMGUIContext->GetSceneViewContentRect(0, &imageRect);
+	frameHost.syntheticMouse = true;
+	frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
+	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
+	runFrames(2);
+	auto drag = [&](int button, int dx, int dy) {
+		auto& io = ImGui::GetIO();
+		io.AddMouseButtonEvent(button, true); runFrames(1);
+		frameHost.mouseX += dx; frameHost.mouseY += dy; runFrames(2);
+		io.AddMouseButtonEvent(button, false); runFrames(2);
+	};
+	auto hooks = gameState();
+	int const framesBeforeNavigation = frameHost.frames;
+	drag(1, 45, 12);
+	auto orbit = previewImage("orbit");
+	drag(2, -15, 8);
+	auto pan = previewImage("pan");
+	ImGui::GetIO().AddMouseWheelEvent(0, 2); runFrames(2);
+	auto zoom = previewImage("zoom");
+	if (before == orbit || orbit == pan || pan == zoom) fail("E_EDITOR_NAVIGATION", "gesture left preview unchanged");
+	auto& io = ImGui::GetIO();
+	io.AddMouseButtonEvent(1, true); runFrames(1);
+	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height + 30; runFrames(2);
+	io.AddMouseButtonEvent(1, false); runFrames(2);
+	auto released = previewImage("released");
+	frameHost.mouseX += 20; io.AddMouseWheelEvent(0, 1); runFrames(2);
+	if (previewImage("outside") != released) fail("E_EDITOR_NAVIGATION", "outside gesture changed preview");
+	frameHost.syntheticMouse = false;
+	auto after = gameState();
+	if (gameImage() != gameBefore || readText("scene_selection") != firstEntity || readInt("scene_dirty") ||
+		after.I64("onStart") != hooks.I64("onStart") ||
+		frameHost.frames - framesBeforeNavigation != after.I64("onUpdate") - hooks.I64("onUpdate"))
+		fail("E_CAMERA_ISOLATION", "preview changed game, hooks or document");
+	std::vector<unsigned char> lensBefore, lensAfter;
+	ReadWholeFileBytes(content / "Level.scene", &lensBefore);
+	clickInspector(0, false);
+	if (!ReadWholeFileBytes(content / "Level.scene", &lensAfter) || lensBefore != lensAfter)
+		fail("E_CAMERA_ISOLATION", "navigation changed serialized scene");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "close"); runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+	assetAction("Level.scene");
 	CA_LOG("Editor scene saved and reopened source={} product={} ids={} / {}", (content / "Level.scene").string(),
 		(products / "Level.scene").string(), firstEntity, secondEntity);
 
@@ -22197,11 +22374,11 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 	std::string const vulkanModules = moduleReadings.Get("asset_modules_vulkan");
 	std::string const d3d12Modules = moduleReadings.Get("asset_modules_d3d12");
-	// 写死两库各 16（实测：CAAssets 下 VulkanShaderLibrary.shLib 与 D3D12ShaderLibrary.shLib 的
-	// m_ShaderFiles 声明条数都是 16）—— 提取链少给/多给、或读数键缺失都判红。
-	if (vulkanModules != "16" || d3d12Modules != "16")
+	// 写死两库各 18（实测：CAAssets 下 VulkanShaderLibrary.shLib 与 D3D12ShaderLibrary.shLib 的
+	// m_ShaderFiles 声明条数都是 18）—— 提取链少给/多给、或读数键缺失都判红。
+	if (vulkanModules != "18" || d3d12Modules != "18")
 	{
-		fail("E_CEFWEBPANEL_MODULE_READING", "每库模块数读数不是写死值 16/16（asset_modules_vulkan=" +
+		fail("E_CEFWEBPANEL_MODULE_READING", "每库模块数读数不是写死值 18/18（asset_modules_vulkan=" +
 			vulkanModules + "、asset_modules_d3d12=" + d3d12Modules + "）");
 	}
 	auto moduleSubRows = [](std::string const& text, char const* library) -> long long {
@@ -22218,20 +22395,20 @@ void TestCefWebPanel(TestContext& ctx)
 	};
 	long long const vulkanRows = moduleSubRows(readText("cef_tree_module_counts"), "VulkanShaderLibrary.shLib");
 	long long const d3d12Rows = moduleSubRows(readText("cef_tree_module_counts"), "D3D12ShaderLibrary.shLib");
-	if (vulkanRows != 16 || d3d12Rows != 16)
+	if (vulkanRows != 18 || d3d12Rows != 18)
 	{
 		fail("E_CEFWEBPANEL_MODULE_ROWS",
 			"库目录子行数 " + std::to_string(vulkanRows) + "/" + std::to_string(d3d12Rows) +
-			" ≠ 读数 16/16（cef_tree_module_counts=" + readText("cef_tree_module_counts") +
+			" ≠ 读数 18/18（cef_tree_module_counts=" + readText("cef_tree_module_counts") +
 			"；门控 off-modules 下这里必须判红）");
 	}
 	CA_LOG("TestCefWebPanel 3.1 模块：asset_modules_vulkan={}、asset_modules_d3d12={}、DOM 库子行={}（逐值相等）",
 		vulkanModules, d3d12Modules, readText("cef_tree_module_counts"));
 
-	if (!waitFor([&]() { return readText("cef_tree_files") == "62"; }, 40000))
+	if (!waitFor([&]() { return readText("cef_tree_files") == "72"; }, 40000))
 	{
 		fail("E_CEFWEBPANEL_CONTENT", "oracle 条目数 " + readText("cef_tree_files") +
-			" ≠ 62（30 条基线 + 32 个 shader-module；cef_oracle_error=" + readText("cef_oracle_error") + "）");
+			" ≠ 72（36 条基线 + 36 个 shader-module；cef_oracle_error=" + readText("cef_oracle_error") + "）");
 	}
 	{
 		std::string const top = readText("cef_tree_top");
@@ -22246,10 +22423,10 @@ void TestCefWebPanel(TestContext& ctx)
 		{
 			fail("E_CEFWEBPANEL_CONTENT_TREE", "资产树没有显示（cef_tree_present=" + readText("cef_tree_present") + "）");
 		}
-		if (readText("cef_tree_summary") != "共 62 条")
+		if (readText("cef_tree_summary") != "共 72 条")
 		{
 			fail("E_CEFWEBPANEL_CONTENT_SUMMARY",
-				"计数文本 \"" + readText("cef_tree_summary") + "\"，期望「共 62 条」");
+				"计数文本 \"" + readText("cef_tree_summary") + "\"，期望「共 72 条」");
 		}
 		CA_LOG("TestCefWebPanel 4.1 内容：oracle 条目数={}、顶层目录=[{}]、open=[{}]、计数={}（CDP 客户端）",
 		       readText("cef_tree_files"), top, readText("cef_tree_open"), readText("cef_tree_summary"));
@@ -22306,9 +22483,9 @@ void TestCefWebPanel(TestContext& ctx)
 		fail("E_CEFWEBPANEL_WS", "测试侧 list-assets 10 秒内没有 result");
 	}
 	std::vector<std::string> const entries = JsonAssetObjects(listResult);
-	if (entries.size() != 62u)
+	if (entries.size() != 72u)
 	{
-		fail("E_CEFWEBPANEL_WS", "测试侧独立清点条目数 " + std::to_string(entries.size()) + " ≠ 62：" + listResult);
+		fail("E_CEFWEBPANEL_WS", "测试侧独立清点条目数 " + std::to_string(entries.size()) + " ≠ 72：" + listResult);
 	}
 
 	// ---- asset-browser-v2 3.1：CEF 原生单击第一个可见文件行 → 选中 + 详情区 ----
@@ -22535,7 +22712,7 @@ void TestCefWebPanel(TestContext& ctx)
 	{
 		fail("E_CEFWEBPANEL_FILTER", "过滤输入注入失败（eval_result=" + evalResult + "）");
 	}
-	std::string const expectedCountText = "命中 " + std::to_string(expectedHits) + " / 共 62 条";
+	std::string const expectedCountText = "命中 " + std::to_string(expectedHits) + " / 共 72 条";
 	if (!waitFor([&]() {
 		    return readText("cef_tree_filter") == "slang" &&
 		           readText("cef_tree_visible") == std::to_string(expectedHits) &&
@@ -22567,9 +22744,9 @@ void TestCefWebPanel(TestContext& ctx)
 	{
 		fail("E_CEFWEBPANEL_FILTER", "清空过滤注入失败（eval_result=" + evalResult + "）");
 	}
-	// 清空后：可见回到基线 30（库目录默认折叠，32 个模块行不计可见），计数回「共 62 条」。
+	// 清空后：可见回到基线 36（库目录默认折叠，36 个模块行不计可见），计数回「共 72 条」。
 	if (!waitFor([&]() {
-		    return readText("cef_tree_visible") == "30" && readText("cef_tree_summary") == "共 62 条" &&
+		    return readText("cef_tree_visible") == "36" && readText("cef_tree_summary") == "共 72 条" &&
 		           readText("cef_tree_filter").empty();
 	    }, 20000))
 	{
@@ -22612,11 +22789,11 @@ void TestCefWebPanel(TestContext& ctx)
 		if (!evalPage("(function(){var e=document.getElementById('asset-filter');e.value='';"
 		              "e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
 		              &evalResult) ||
-		    !waitFor([&]() { return readText("cef_tree_visible") == "30"; }, 20000))
+		    !waitFor([&]() { return readText("cef_tree_visible") == "36"; }, 20000))
 		{
 			fail("E_CEFWEBPANEL_FILTER", "过滤收尾清空失败（可见=" + readText("cef_tree_visible") + "）");
 		}
-		CA_LOG("TestCefWebPanel 3.1 过滤：串 'slang' 命中 {} / 62（测试侧独立计算）、无命中串显示「无命中」、"
+		CA_LOG("TestCefWebPanel 3.1 过滤：串 'slang' 命中 {} / 72（测试侧独立计算）、无命中串显示「无命中」、"
 		       "清空还原 30 可见；刷新后重放过滤串（编辑器读数 cmds 累计条数增长证明重拉执行）", expectedHits);
 	}
 
@@ -22897,7 +23074,7 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 
 	CA_LOG("TestCefWebPanel 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、"
-	       "assets.html oracle 62 条（30 + 32 模块）+ 顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
+	       "assets.html oracle 72 条（36 + 36 模块）+ 顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
 	       "过滤收窄（独立计算命中数）+ 无命中 + 刷新重放、模块子行数 == asset_modules_*、过期丢弃（MutationObserver）、"
 	       "CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、"
 	       "两后端、关停挂 CefShutdown 且无句柄净增长/无子进程残留");

@@ -30,17 +30,22 @@
 
 ### Requirement: 协议加法必须以 PROTOCOL.md 为唯一事实源且三处镜像一致
 
-新增 MUST 仅为加法：命令 `list-assets`（非对象作用域）、事件 `assets-changed`（无 objectId，`fields: { added: number; removed: number }`）、类型 `AssetEntry`（**path/kind 两字段，极简**——用户裁定条目只有资源路径+资源类型）、错误码 `E_ASSET_ROOT`；asset-browser-v2 加：命令 `asset-details`、错误码 `E_ASSET_DETAILS`、握手测试门控字段 `assetV2`；editor-agent-control 加：命令 `ui-screenshot`/`ui-action`/`ui-query`（门控 `CASCADED_EDITOR_AGENT`，行为见 editor-agent-control 能力）、错误码 `E_AGENT_DISABLED` 与 `E_AGENT_MINIMIZED`、args 扩展字段 `target`/`expression`。MUST 先改 `Scripting/Managed/Editor/PROTOCOL.md`，再镜像 `EditorWeb/src/protocol.ts` 与 `EditorProtocol.cs`，字段名/错误码逐字一致。协议版本 MUST 保持 1。**路径基准只有一套**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；`source-omitted` 的 path 是取回目录（相对工程根）；`shader-module` 的 path 是虚拟路径（库文件名 + `/` + 内容根相对源路径），仅作树分组与 asset-details 查询键，不对应磁盘文件。既有命令/错误码的形状语义 MUST NOT 改动；命令集十条、事件集三条、错误码十条。
+新增 MUST 仅为加法：命令 `list-assets`（非对象作用域）、事件 `assets-changed`（无 objectId，`fields: { added: number; removed: number }`）、类型 `AssetEntry`（**path/kind 两字段，极简**——用户裁定条目只有资源路径+资源类型）、错误码 `E_ASSET_ROOT`；asset-browser-v2 加：命令 `asset-details`、错误码 `E_ASSET_DETAILS`、握手测试门控字段 `assetV2`；editor-agent-control 加：命令 `ui-screenshot`/`ui-action`/`ui-query`（门控 `CASCADED_EDITOR_AGENT`，行为见 editor-agent-control 能力）、错误码 `E_AGENT_DISABLED` 与 `E_AGENT_MINIMIZED`、args 扩展字段 `target`/`expression`。MUST 先改 `Scripting/Managed/Editor/PROTOCOL.md`，再镜像 `EditorWeb/src/protocol.ts` 与 `EditorProtocol.cs`，字段名/错误码逐字一致。协议版本 MUST 保持 1。**路径基准只有一套**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；`source-omitted` 的 path 是取回目录（相对工程根）；`shader-module` 的 path 是虚拟路径（库文件名 + `/` + 内容根相对源路径），仅作树分组与 asset-details 查询键，不对应磁盘文件。既有命令/错误码的形状语义 MUST NOT 改动；本批增加非对象作用域命令 `scene-asset-action`（参数 action、path）和错误码 `E_SCENE_EDIT`。welcome 可加可选布尔能力字段 `sceneEditing`，仅为 true 时网页提供场景操作。命令集十一条、事件集三条、错误码十一条。
 
 #### Scenario: 三处镜像逐字一致
 
 - **WHEN** 按字段表逐一核对 PROTOCOL.md / protocol.ts / EditorProtocol.cs 的命令与错误码定义
-- **THEN** 字段名与错误码 MUST 逐字一致（字段表比对，非名字计数）；协议版本 MUST 均为 1；既有命令形状不变；命令集 MUST 为十条、错误码 MUST 为十条（含 E_ASSET_ROOT、E_ASSET_DETAILS、E_AGENT_DISABLED、E_AGENT_MINIMIZED）
+- **THEN** 字段名与错误码 MUST 逐字一致（字段表比对，非名字计数）；协议版本 MUST 均为 1；既有命令形状不变；命令集 MUST 为十一条、错误码 MUST 为十一条（含 E_ASSET_ROOT、E_ASSET_DETAILS、E_AGENT_DISABLED、E_AGENT_MINIMIZED）
 
 #### Scenario: 路径基准单一口径
 
 - **WHEN** 核对 PROTOCOL.md 路径基准段
 - **THEN** MUST 写明所有条目 path 相对内容根 `CAResources`（单基准，unified-content-resource-model D6）、shader-module 虚拟路径只作分组/查询键；三处镜像 MUST 一致；前端 MUST NOT 按种类切换基准
+
+#### Scenario: 浏览器将所选条目的路径交给编辑文档
+
+- **WHEN** ImGui 壳内选中场景文件并点击打开，或选中已导入 OBJ 并点击添加
+- **THEN** 网页 MUST 通过 scene-asset-action 传 open 或 add-mesh 和对应内容根相对 path，服务端根据 open 的相对 path 确定场景资源键，通过 AssetDatabase 实例化编辑文档；同一 requestId 收到操作结果。旧客户端可继续浏览；普通浏览、选中或展开节点本身不修改文档
 
 ### Requirement: 显示提供者必须资产中心且按种类注册，核心资源接口不动
 

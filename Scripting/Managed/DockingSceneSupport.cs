@@ -145,22 +145,6 @@ namespace Scripting.Managed
         internal ScriptRenderTarget Target => m_Target;
         internal ScriptRenderBackend Backend => m_Backend;
 
-        internal void ClearPreview()
-        {
-            using var graph = GPUGraph.Create();
-            var image = ImageHandle.FromGPUTexture(m_Texture);
-            var pixels = new byte[checked(m_Width * m_Height * 4)];
-            for (int i = 0; i < pixels.Length; i += 4)
-            {
-                pixels[i + 2] = 255;
-                pixels[i + 3] = 255;
-            }
-            ScriptUpload.ScheduleData(graph, image, pixels);
-            graph.Finalize(image, ETextureAccessType.eSampled);
-            m_Backend.Native.ExecuteGraph(graph);
-            m_Backend.WaitIdle();
-        }
-
         private bool SubmitScene(byte[] vertexBytes, float clearRed, float clearGreen, float clearBlue, float clearAlpha,
             out string error)
         {

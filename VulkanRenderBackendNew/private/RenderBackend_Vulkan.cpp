@@ -1082,6 +1082,8 @@ vk::RenderPass RenderBackend_Vulkan::GetOrCreateRenderPass(RenderPassCacheKey co
 	if (key.hasDepth)
 		hash = cacore::hash_combine(hash, static_cast<uint32_t>(key.depthFormat));
 	hash = cacore::hash_combine(hash, key.hasDepth);
+	for (auto op : key.loadOps) hash = cacore::hash_combine(hash, static_cast<uint32_t>(op));
+	for (auto op : key.storeOps) hash = cacore::hash_combine(hash, static_cast<uint32_t>(op));
 
 	auto it = m_RenderPassCache.find(hash);
 	if (it != m_RenderPassCache.end())
@@ -1096,8 +1098,8 @@ vk::RenderPass RenderBackend_Vulkan::GetOrCreateRenderPass(RenderPassCacheKey co
 		vk::AttachmentDescription attachment{};
 		attachment.format = key.colorFormats[i];
 		attachment.samples = vk::SampleCountFlagBits::e1;
-		attachment.loadOp = vk::AttachmentLoadOp::eClear;
-		attachment.storeOp = vk::AttachmentStoreOp::eStore;
+		attachment.loadOp = key.loadOps[i];
+		attachment.storeOp = key.storeOps[i];
 		attachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
 		attachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
 		attachment.initialLayout = vk::ImageLayout::eColorAttachmentOptimal;
@@ -1111,8 +1113,8 @@ vk::RenderPass RenderBackend_Vulkan::GetOrCreateRenderPass(RenderPassCacheKey co
 		vk::AttachmentDescription depthAttachment{};
 		depthAttachment.format = key.depthFormat;
 		depthAttachment.samples = vk::SampleCountFlagBits::e1;
-		depthAttachment.loadOp = vk::AttachmentLoadOp::eClear;
-		depthAttachment.storeOp = vk::AttachmentStoreOp::eStore;
+		depthAttachment.loadOp = key.loadOps[key.colorFormats.size()];
+		depthAttachment.storeOp = key.storeOps[key.colorFormats.size()];
 		depthAttachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
 		depthAttachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
 		depthAttachment.initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
@@ -1636,17 +1638,11 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		}
 
 		vk::Image srcImage = texture->GetImage();
-		// Layout the graph expects the RT in: the graph executor tracks an external render target's
-		// layout in its OWN state (COLOR_ATTACHMENT_OPTIMAL for an eRT), NOT in VulkanTexture::
-		// m_CurrentLayout (which the graph never updates for external RTs, so it stays UNDEFINED).
-		// Derive from the access role so the src barrier's oldLayout matches the graph's assumption
-		// (VUID-vkCmdPipelineBarrier-oldLayout-01197/-01189) and the rest layout stays consistent for
-		// the next frame's render. An eRT texture rests in COLOR_ATTACHMENT_OPTIMAL; a sampled texture
-		// in SHADER_READ_ONLY_OPTIMAL.
-		bool isRenderTarget = (texture->GetAccessType() & ETextureAccessType::eRT) != ETextureAccessTypeFlags{};
-		vk::ImageLayout srcLayout = isRenderTarget
-			? vk::ImageLayout::eColorAttachmentOptimal
-			: vk::ImageLayout::eShaderReadOnlyOptimal;
+		// A SceneView texture has both RT and sampled usage. The most recent graph
+		// determines its layout; the creation flags only describe allowed operations.
+		auto const state = texture->GetResourceState();
+		bool const tracked = state.imageLayout != vk::ImageLayout::eUndefined;
+		auto const srcLayout = tracked ? state.imageLayout : texture->GetCurrentLayout();
 
 		// Host staging buffer = TRANSFER_DST (copy target) + HOST_ACCESS_RANDOM (we read bytes back out).
 		vk::BufferCreateInfo stagingCI{};
@@ -1682,20 +1678,9 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		// Layout barrier: srcLayout -> TRANSFER_SRC_OPTIMAL (the copy reads from it). Producer is the
 		// color attachment writer; consumer is the transfer read. We record on graphics queue so
 		// COLOR_ATTACHMENT_OUTPUT / all shader stages are valid (dedicated transfer family would not be).
-		vk::PipelineStageFlags srcStage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
-		vk::AccessFlags srcAccess = vk::AccessFlagBits::eColorAttachmentWrite;
-		if (srcLayout == vk::ImageLayout::eShaderReadOnlyOptimal)
-		{
-			srcStage = vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eComputeShader;
-			srcAccess = vk::AccessFlagBits::eShaderRead;
-		}
-		else if (srcLayout != vk::ImageLayout::eColorAttachmentOptimal)
-		{
-			// eUndefined / transfer-own / unknown: no prior content to make visible (or undefined);
-			// treat as empty source sync (the caller guarantees prior work completed before readback).
-			srcStage = vk::PipelineStageFlagBits::eTransfer;
-			srcAccess = vk::AccessFlagBits::eNone;
-		}
+		auto const srcStage = tracked ? state.stageFlags : vk::PipelineStageFlags(vk::PipelineStageFlagBits::eAllCommands);
+		auto const srcAccess = tracked ? state.accessFlags : srcLayout == vk::ImageLayout::eUndefined ?
+			vk::AccessFlags{} : vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
 		vk::ImageMemoryBarrier toSrc{};
 		toSrc.oldLayout = srcLayout;
 		toSrc.newLayout = vk::ImageLayout::eTransferSrcOptimal;
@@ -1729,29 +1714,10 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		// in a real state (SHADER_READ_ONLY). Access/stage map to the target layout.
 		vk::ImageLayout restLayout = (srcLayout == vk::ImageLayout::eUndefined)
 			? vk::ImageLayout::eShaderReadOnlyOptimal : srcLayout;
-		vk::AccessFlags restAccess = vk::AccessFlagBits::eNone;
-		vk::PipelineStageFlags restStage = vk::PipelineStageFlagBits::eBottomOfPipe;
-		switch (restLayout)
-		{
-		case vk::ImageLayout::eColorAttachmentOptimal:
-			restAccess = vk::AccessFlagBits::eColorAttachmentWrite;
-			restStage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
-			break;
-		case vk::ImageLayout::eShaderReadOnlyOptimal:
-			restAccess = vk::AccessFlagBits::eShaderRead;
-			restStage = vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eComputeShader;
-			break;
-		case vk::ImageLayout::eDepthStencilAttachmentOptimal:
-			restAccess = vk::AccessFlagBits::eDepthStencilAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentRead;
-			restStage = vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
-			break;
-		case vk::ImageLayout::eTransferDstOptimal:
-			restAccess = vk::AccessFlagBits::eTransferWrite;
-			restStage = vk::PipelineStageFlagBits::eTransfer;
-			break;
-		default:
-			break;
-		}
+		auto const restAccess = srcLayout == vk::ImageLayout::eUndefined ?
+			vk::AccessFlags(vk::AccessFlagBits::eShaderRead) : srcAccess;
+		auto const restStage = srcLayout == vk::ImageLayout::eUndefined ?
+			vk::PipelineStageFlags(vk::PipelineStageFlagBits::eAllCommands) : srcStage;
 		vk::ImageMemoryBarrier back{};
 		back.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
 		back.newLayout = restLayout;
@@ -1762,7 +1728,6 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		back.srcAccessMask = vk::AccessFlagBits::eTransferRead;
 		back.dstAccessMask = restAccess;
 		cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, restStage, vk::DependencyFlags{}, {}, {}, back);
-		texture->SetCurrentLayout(restLayout);
 
 		m_CommandListManager.EndCommandBuffer(cmd);
 
@@ -1778,6 +1743,9 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			device.destroyFence(fence);
 			return nullptr;
 		}
+		texture->SetCurrentLayout(restLayout);
+		if (!tracked)
+			texture->SetResourceState({restAccess, restStage, restLayout, EGPUQueueType::eDirect, true});
 		auto token = std::make_unique<VulkanReadbackToken>(this, dst);
 		token->SetStaging(cmd, stagingBuffer, stagingAlloc, stagingInfo, fence, byteSize, width, height, rowPitch);
 		return token;

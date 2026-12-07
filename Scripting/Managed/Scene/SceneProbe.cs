@@ -93,6 +93,19 @@ namespace Scripting.Managed.Scene
             // ① 这一行必须在**任何注册之前**打：OnStart / OnUpdate / 场景帧数都还得是 0
             //（进程里跑到这一步之前也没有任何用例注册过场景）。
             EmitState("scene-idle");
+            var transform = Transform.Identity();
+            transform.Scale = SceneValues.Vec(-2, .5f, 3);
+            transform.Rotation = SceneValues.Vec(MathF.PI / 2, MathF.PI / 2, MathF.PI / 2);
+            transform.Position = SceneValues.Vec(3, -2, 5);
+            var p = System.Numerics.Vector3.Transform(new(1, 2, 3), SceneView.Model(transform));
+            if (System.Numerics.Vector3.Distance(p, new(12, -1, 7)) > .00001f)
+                throw new Exception("Model TRS rotation order: " + p);
+            var projection = new SceneView(System.Numerics.Matrix4x4.Identity, 90, 1, 10).ViewProjection(320, 240);
+            foreach (var (z, expected) in new[] { (-1f, 0f), (-10f, 1f) })
+            {
+                var projected = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(0, 0, z, 1), projection);
+                if (MathF.Abs(projected.Z / projected.W - expected) > .00001f) throw new Exception("Camera depth range");
+            }
             RunFormatChecks();
             Scene fresh = BuildRenderScene();
             SceneCodec.Save(fresh, RenderScenePath);
@@ -157,7 +170,7 @@ namespace Scripting.Managed.Scene
                 $" entities={(active == null || active.Entities == null ? 0 : active.Entities.Count)}" +
                 $" rendered={SceneRuntime.RenderedEntities}" +
                 $" vertices={SceneRuntime.RenderedVertices}" +
-                $" meshReads={SceneRuntime.MeshReads}" +
+                $" meshReads={SceneRuntime.MeshReads} geometryUploads={SceneRuntime.GeometryUploads}" +
                 $" shaderGroups={SceneRuntime.ShaderGroups}" +
                 $" firstEntityId={firstId}" +
                 $" graph={SceneRuntime.GraphToken}" +
@@ -315,7 +328,7 @@ namespace Scripting.Managed.Scene
             // Position (0.25,0,0) + Scale 2：把默认三角形（中心已在原点左侧）整体放大并右移，
             // 中心 (0,0) 仍被覆盖 → 离屏捕获中心必须是纯红。v0 = (-0.25*2+0.25, -0.25*2, 0) = (-0.25,-0.5,0)。
             main.Transform.Position = SceneValues.Vec(0.25f, 0.0f, 0.0f);
-            // Rotation 非零：序列化保留、渲染**暂不施加**（design D6）—— 顶点读数据此可判「没有施加旋转」。
+            // 非零旋转同时覆盖持久化和渲染矩阵。
             main.Transform.Rotation = SceneValues.Vec(0.0f, 0.0f, 1.5707964f);
             main.Transform.Scale = SceneValues.Vec(2.0f, 2.0f, 2.0f);
             main.MeshRenderer = MeshRenderer.Create("Shaders/Test/TestSimpleTriangle",

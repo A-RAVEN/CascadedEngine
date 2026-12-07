@@ -35,7 +35,7 @@ namespace Scripting.Managed.Scene
     public static class SceneCodec
     {
         /// <summary>当前支持的文件版本。与 CodeGen 的 FormatVersion 无关（design D2）。</summary>
-        public const int FormatVersion = 2;
+        public const int FormatVersion = 3;
 
         /// <summary>把场景写到 <paramref name="path"/>（UTF-8 JSON，缩进可读）。</summary>
         public static void Save(Scene scene, string path)
@@ -126,7 +126,8 @@ namespace Scripting.Managed.Scene
         {
             writer.WriteStartObject();
             bool referenced = scene.Entities?.Exists(entity => entity?.MeshRenderer?.MeshPath != null) == true;
-            writer.WriteNumber("formatVersion", referenced ? FormatVersion : 1);
+            bool hasCamera = scene.Entities?.Exists(entity => entity?.Camera != null) == true;
+            writer.WriteNumber("formatVersion", hasCamera ? FormatVersion : referenced ? 2 : 1);
             writer.WritePropertyName("scene");
             writer.WriteStartObject();
             writer.WriteString("name", scene.Name ?? string.Empty);
@@ -164,6 +165,16 @@ namespace Scripting.Managed.Scene
             writer.WriteString("name", entity.Name ?? string.Empty);
             writer.WritePropertyName("transform");
             WriteTransform(writer, entity.Transform);
+            if (entity.Camera is Camera camera)
+            {
+                if (camera.InvalidField is string field)
+                    throw new ArgumentException($"Entity {entity.Id}: invalid camera.{field}");
+                writer.WriteStartObject("camera");
+                writer.WriteNumber("verticalFovDegrees", camera.VerticalFovDegrees);
+                writer.WriteNumber("nearClip", camera.NearClip);
+                writer.WriteNumber("farClip", camera.FarClip);
+                writer.WriteEndObject();
+            }
             writer.WritePropertyName("meshRenderer");
             if (entity.MeshRenderer == null)
             {
@@ -239,7 +250,7 @@ namespace Scripting.Managed.Scene
             {
                 throw Format($"formatVersion 不是整数：{path}");
             }
-            if (version != 1 && version != FormatVersion)
+            if (version < 1 || version > FormatVersion)
             {
                 throw Format($"formatVersion 不支持：文件是 {version}，本程序支持 1 至 {FormatVersion}（{path}）");
             }
@@ -290,6 +301,20 @@ namespace Scripting.Managed.Scene
                 Rotation = ReadFloat3(transform, "rotation", label + ".transform", path),
                 Scale = ReadFloat3(transform, "scale", label + ".transform", path),
             };
+            if (version >= 3 && element.TryGetProperty("camera", out var lens) && lens.ValueKind != JsonValueKind.Null)
+            {
+                if (lens.ValueKind != JsonValueKind.Object) throw Format($"{label}.camera: expected object ({path})");
+                float ReadLens(string field)
+                {
+                    var value = RequireProperty(lens, field, label + ".camera", path);
+                    if (value.ValueKind != JsonValueKind.Number || !value.TryGetSingle(out float number) || !float.IsFinite(number))
+                        throw Format($"{label}.camera.{field}: expected finite number ({path})");
+                    return number;
+                }
+                entity.Camera = new Camera { VerticalFovDegrees = ReadLens("verticalFovDegrees"),
+                    NearClip = ReadLens("nearClip"), FarClip = ReadLens("farClip") };
+                if (entity.Camera.InvalidField is string field) throw Format($"{label}.camera.{field}: invalid lens ({path})");
+            }
             if (!element.TryGetProperty("meshRenderer", out JsonElement renderer) ||
                 renderer.ValueKind == JsonValueKind.Null)
             {
@@ -308,7 +333,7 @@ namespace Scripting.Managed.Scene
                 throw Format($"必填字段 {rendererLabel}.shaderPath 是空字符串：{path}");
             }
             mesh.Color = ReadFloat3(renderer, "color", rendererLabel, path);
-            if (version == 2 && renderer.TryGetProperty("meshPath", out JsonElement resource))
+            if (version >= 2 && renderer.TryGetProperty("meshPath", out JsonElement resource))
             {
                 if (renderer.TryGetProperty("vertices", out _) || resource.ValueKind != JsonValueKind.String ||
                     !MeshRenderer.ValidMeshPath(resource.GetString()))

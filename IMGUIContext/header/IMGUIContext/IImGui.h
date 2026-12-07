@@ -26,7 +26,7 @@
 //   * 外部纹理按**对象句柄**过界 ⇒ 入参必须是 `castl::shared_ptr<GPUTexture> const&`，托管表面收
 //     生成的 `GPUTexture` 对象。**不是**裸接口 `GPUTexture const&`：生成器把它当镜像记录、直接
 //     拒绝（"找不到类型定义"），也不返回值类。
-//   * 返回值是**纯标量记录** `SceneViewRect`（四个 float + 一个可见性 bool，20 字节）⇒ 生成器出
+//   * 返回值是**纯标量记录** `SceneViewRect`（内容区矩形、可见性及鼠标导航增量）⇒ 生成器出
 //     C 镜像（bool 一字节）+ 逐字段布局自检。**不能用** `cawindow::FloatRect`：它是
 //     `cacore::Rect<float>` 的别名（typedef/模板实例），返回位置的记录镜像按短名查定义、查不到
 //     （同样实测拒绝）。
@@ -47,6 +47,9 @@ namespace imgui_display
 		float width;
 		float height;
 		bool visible;
+		float orbitX, orbitY;
+		float panX, panY;
+		float zoom;
 	};
 
 	CA_BIND()

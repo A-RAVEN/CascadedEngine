@@ -4,7 +4,7 @@
 C# 场景数据模型（持久 uuid 身份 + Transform/MeshRenderer 最小成分）、带版本 JSON 序列化保存加载与显式失败通道、资源按名持久化注册渲染期校验、脚本生命周期钩子、每帧场景→图翻译与像素证据。
 ## Requirements
 ### Requirement: 场景数据模型必须有持久身份与最小成分
-C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.Scene`）MUST 提供 `Scene`（名称 + 实体列表）、`Entity`（持久 id + 名称 + Transform + 可选 MeshRenderer）、`Transform`（Position/Rotation/Scale 三个 float3）、`MeshRenderer`（着色器路径 + 颜色 + 一种几何来源）。实体 id MUST 是创建时生成的持久 uuid 字符串，序列化往返保持不变；MUST NOT 复用编辑器运行期整数编号（`EditorService.s_nextObjectId`，服务重启即变）。几何来源 MUST 支持内联三角形或导入网格的资源路径。
+C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.Scene`）MUST 提供 `Scene`（名称 + 实体列表）、`Entity`（持久 id + 名称 + Transform + 可选 MeshRenderer 和可选 Camera）、`Transform`（Position/Rotation/Scale 三个 float3）、`MeshRenderer`（着色器路径 + 颜色 + 一种几何来源）。实体 id MUST 是创建时生成的持久 uuid 字符串，序列化往返保持不变；MUST NOT 复用编辑器运行期整数编号（`EditorService.s_nextObjectId`，服务重启即变）。几何来源 MUST 支持内联三角形或导入网格的资源路径。
 
 #### Scenario: 实体带持久 uuid 身份
 - **WHEN** 创建一个实体
@@ -14,8 +14,12 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 - **WHEN** 创建一个带 Transform 与 MeshRenderer 的实体
 - **THEN** Transform MUST 含 Position/Rotation/Scale 三个 float3，MeshRenderer MUST 含着色器路径和颜色，旧创建入口仍提供默认内联三角形，引用创建入口记录网格资源键
 
+#### Scenario: 相机实体与独立实例
+- **WHEN** 给实体添加 Camera 并设置垂直视场角、近远裁剪距离，从保存后的 SceneAsset 实例化两次并在其中一份修改镜头参数
+- **THEN** 两实例 MUST 保留相同实体 UUID，另一实例及已提交快照的参数保持原值；同一实体可独立拥有 Camera 和 MeshRenderer
+
 ### Requirement: 场景必须能保存为带版本 JSON 并加载还原
-场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion`（纯内联场景写 1，含引用场景写 2，两种版本均可读）的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。编解码 MUST 用 System.Text.Json 手写（Utf8JsonWriter/JsonDocument），MUST NOT 用 CodeGen 的 C# codec（其只覆盖跨 ABI C++ 记录、反序列化单向），MUST NOT 用反射默认序列化生成镜像（public 字段会被 STJ 默认漏掉）。保存→加载往返 MUST 逐字段相等（实体 id/名称/Transform 各分量/MeshRenderer 各字段）。
+场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion`（含 Camera 写 3；无 Camera 时纯内联写 1、含网格引用写 2；三个版本均可读）的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。编解码 MUST 用 System.Text.Json 手写（Utf8JsonWriter/JsonDocument），MUST NOT 用 CodeGen 的 C# codec（其只覆盖跨 ABI C++ 记录、反序列化单向），MUST NOT 用反射默认序列化生成镜像（public 字段会被 STJ 默认漏掉）。保存→加载往返 MUST 逐字段相等（实体 id/名称/Transform 各分量/MeshRenderer 各字段、Camera 各参数）。
 
 #### Scenario: 保存加载往返逐字段相等
 - **WHEN** 建一个含两实体（各带 Transform 与 MeshRenderer）的场景，Save 到文件，再 Load 回来
@@ -26,7 +30,7 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 - **THEN** 两份文件字节 MUST 不同（证明字段真写进了文件，非空对象）
 
 #### Scenario: 新旧几何来源混合往返
-- **WHEN** 保存同时含内联三角形和网格引用的场景并重新加载
+- **WHEN** 保存无 Camera 且同时含内联三角形和网格引用的场景并重新加载
 - **THEN** 文件 MUST 为 v2，引用实体的 meshRenderer MUST 只用 `meshPath` 记录其几何来源，内联实体仍用 `vertices`，实体 UUID、变换、颜色、着色器和各自几何来源均逐字段还原
 
 #### Scenario: 拒绝歧义或非法资源键
@@ -36,6 +40,14 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 #### Scenario: 历史 v1 文件仍可使用
 - **WHEN** 读取改动前写出的 v1 内联场景，再保存并渲染
 - **THEN** 纯内联场景 MUST 仍写成 v1，内联顶点、实体身份和既有像素结果均保持一致
+
+#### Scenario: v3 镜头校验与场景资源往返
+- **WHEN** 场景包含 Camera 以及引用网格，通过文件入口与 SceneAsset 按键保存和重开
+- **THEN** v3 MUST 保留实体 UUID、网格键及 camera 对象的 verticalFovDegrees、nearClip、farClip。观察矩阵、视口比例和编辑器导航状态 MUST 留在运行态
+
+#### Scenario: 拒绝非法镜头
+- **WHEN** v3 相机缺少必需数值字段、数值非有限、视场角超出开区间 (0,180)，或不满足 0 < nearClip < farClip
+- **THEN** 读取 MUST 报出实体及字段；保存等价非法状态 MUST 在覆盖文件或替换注册快照前失败，旧版本仍可打开
 
 ### Requirement: 场景加载失败必须显式报错不静默
 `SceneCodec.Load` 遇 JSON 解析失败/文件截断、`formatVersion` 缺失或不支持、必填字段缺失、字段类型错，MUST 抛带具体问题名的 `SceneFormatException` 且 MUST NOT 返回部分场景；`Save` 遇 IO 失败 MUST 抛带路径名的错误。MUST NOT 静默补默认值、MUST NOT 静默返回半个场景。**Load 只做格式/结构校验，不查资源存在性**（Load 无后端入口；资源存在性在注册/渲染期校验，见下条）。
@@ -73,7 +85,7 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 
 ### Requirement: 场景必须每帧翻译为渲染图并提交且有像素证据
 
-注册活动场景后，场景运行时 MUST 每帧将 MeshRenderer 按实体的 Position/Scale 翻译为 GPUGraph 三角形 pass，沿用 ScriptRenderBackend/ScriptRenderGraph、SubmitGraph 和 WaitIdle。窗口模式 MUST 可呈现并生成同尺寸的离屏捕获；宿主仅提供离屏目标时 MUST 向该目标绘制，无需创建窗口或提交呈现。两种模式 MUST 共用场景翻译逻辑并保留精确像素读回验收。无活动场景时 MUST 不建图、不渲染、不打场景日志。Rotation 继续序列化，首切片未施加其渲染效果的限制 MUST 在文档中登记。
+注册活动场景后，场景运行时 MUST 每帧将 MeshRenderer 按实体 Position/Rotation/Scale 与本次视图翻译为 GPUGraph 不透明绘制，沿用 ScriptRenderBackend/ScriptRenderGraph、SubmitGraph 和 WaitIdle。窗口模式 MUST 可呈现并生成同尺寸的离屏捕获；宿主仅提供离屏目标时 MUST 向该目标绘制，无需创建窗口或提交呈现。两种模式 MUST 共用场景翻译逻辑并保留精确像素读回验收。无活动场景时 MUST 不建图、不渲染、不打场景日志。Rotation MUST 按弧度欧拉角参与模型变换。有显式相机时 MUST 使用该相机的观察与投影；旧入口使用兼容视图。
 
 #### Scenario: 场景渲染中心像素红
 - **WHEN** 注册一个含红色三角形 MeshRenderer 的场景并跑过至少一帧，C++ 侧 Readback 离屏捕获中心像素

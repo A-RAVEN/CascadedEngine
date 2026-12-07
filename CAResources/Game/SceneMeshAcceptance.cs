@@ -43,12 +43,120 @@ internal static class SceneMeshAcceptance
             case "open":
                 SceneRuntime.Register(((SceneAsset)AssetDatabase.Current.Load("Levels/runtime.scene")).Instantiate());
                 break;
+            case "editorCamera":
+                var db = AssetDatabase.Current;
+                string content = Environment.GetEnvironmentVariable("CASCADED_SOURCE_IMPORTERS_DIR");
+                var editorScene = db.OpenScene(content, "Level.scene").Instantiate();
+                var gameCamera = editorScene.AddEntity("Game camera");
+                gameCamera.Transform.Position = SceneValues.Vec(-.55f, 0, 1);
+                gameCamera.Camera = new Camera();
+                var runtime = db.SaveScene("Level.scene", editorScene, content).Instantiate();
+                SceneRuntime.Register(runtime);
+                SceneRuntime.SelectCamera(runtime, gameCamera.Id);
+                break;
+            case "camera":
+                CreateCameraScene();
+                break;
+            case "reverse":
+                SceneRuntime.Active.Entities.Reverse();
+                break;
+            case "rotate":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "foreground").Transform.Rotation.z = MathF.PI / 2;
+                break;
+            case "moveNear":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "foreground").Transform.Position.x -= 3;
+                break;
+            case "restoreNear":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "foreground").Transform.Position.x = -.4f;
+                break;
+            case "moveCamera":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "front").Transform.Position.x = 1;
+                break;
+            case "backCamera":
+                var active = SceneRuntime.Active;
+                SceneRuntime.SelectCamera(active, active.Entities.Single(e => e.Name == "back").Id);
+                foreach (string invalid in new[] { Guid.NewGuid().ToString(), active.Entities.Single(e => e.Name == "foreground").Id })
+                {
+                    try { SceneRuntime.SelectCamera(active, invalid); throw new Exception("accepted invalid selection"); }
+                    catch (SceneRenderException ex) when (ex.Message.Contains(invalid)) { }
+                }
+                break;
+            case "reactivate":
+                var previous = SceneRuntime.Active;
+                var fresh = ((SceneAsset)AssetDatabase.Current.Load("Levels/camera.scene")).Instantiate();
+                SceneRuntime.Register(fresh);
+                try { SceneRuntime.SelectCamera(previous, fresh.Entities.Single(e => e.Name == "back").Id);
+                    throw new Exception("retired scene instance controlled the fresh camera"); }
+                catch (SceneRenderException) { }
+                break;
+            case "empty":
+                SceneRuntime.Active.Entities.RemoveAll(entity => entity.MeshRenderer != null);
+                break;
+            case "missingBlock":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "foreground").MeshRenderer.ShaderPath = "Shaders/Test/TestTriangleWithConstantColor";
+                break;
             case "cached":
                 break;
             default:
                 SceneRuntime.Active.Entities[0].MeshRenderer.MeshPath = phase;
                 break;
         }
+    }
+
+    private static void CreateCameraScene()
+    {
+        var scene = Scene.Create("Camera fixture");
+        void Mesh(string name, string shader, float x, float y, float z, float s, bool red)
+        {
+            var e = scene.AddEntity(name);
+            e.Transform.Position = SceneValues.Vec(x, y, z);
+            e.Transform.Scale = SceneValues.Vec(-s, s, s);
+            e.MeshRenderer = MeshRenderer.FromMesh(shader, red ? SceneValues.Vec(1, 0, 0) : SceneValues.Vec(0, 1, 0), Key);
+        }
+        Mesh("foreground", Shader, -.4f, .2f, -2, 1, true);
+        Mesh("background", "Shaders/Test/TestSceneColor", .8f, .4f, -4, 2, false);
+        Mesh("before near", Shader, 0, .35f, -.5f, .12f, true);
+        Mesh("beyond far", Shader, 0, -8.4f, -12, 2, true);
+        var front = scene.AddEntity("front");
+        front.Camera = new Camera { VerticalFovDegrees = 90, NearClip = 1, FarClip = 10 };
+        front.Transform.Scale = SceneValues.Vec(-2, 0, 3);
+        var back = scene.AddEntity("back");
+        back.Transform.Position.z = -6;
+        back.Transform.Rotation.y = MathF.PI;
+        back.Camera = new Camera { VerticalFovDegrees = 90, NearClip = 1, FarClip = 10 };
+        var db = AssetDatabase.Current;
+        const string assetKey = "Levels/camera.scene";
+        var asset = db.SaveScene(assetKey, scene);
+        var bytes = asset.Serialize();
+        Require((int)JsonNode.Parse(bytes)["formatVersion"] == 3, "v3 version");
+        var a = asset.Instantiate();
+        var b = ((SceneAsset)db.Load(assetKey)).Instantiate();
+        var lens = a.Entities.Single(e => e.Id == front.Id).Camera;
+        lens.FarClip = float.PositiveInfinity;
+        try { db.SaveScene(assetKey, a); throw new Exception("saved invalid camera"); }
+        catch (ArgumentException ex) when (ex.Message.Contains("farClip")) { }
+        Require(((SceneAsset)db.Load(assetKey)).Serialize().SequenceEqual(bytes) &&
+                b.Entities.Single(e => e.Id == front.Id).Camera.FarClip == 10, "invalid camera replaced asset or sibling");
+        var doc = JsonNode.Parse(bytes);
+        var camera = doc["scene"]["entities"][4]["camera"].AsObject();
+        string invalidPath = SceneFile + ".invalid";
+        foreach (var (field, value) in new[] { ("verticalFovDegrees", 180), ("nearClip", 0), ("farClip", 1) })
+        {
+            var original = camera[field].DeepClone();
+            camera[field] = value;
+            File.WriteAllText(invalidPath, doc.ToJsonString());
+            try { SceneCodec.Load(invalidPath); throw new Exception("loaded invalid camera"); }
+            catch (SceneFormatException ex) when (ex.Message.Contains(field)) { }
+            camera[field] = original;
+        }
+        camera.Remove("nearClip");
+        File.WriteAllText(invalidPath, doc.ToJsonString());
+        try { SceneCodec.Load(invalidPath); throw new Exception("loaded incomplete camera"); }
+        catch (SceneFormatException ex) when (ex.Message.Contains("nearClip")) { }
+        SceneRuntime.Register(b);
+        SceneRuntime.SelectCamera(b, front.Id);
+        try { SceneRuntime.SelectCamera(a, back.Id); throw new Exception("selected from inactive scene"); }
+        catch (SceneRenderException) { }
     }
 
     private static void CheckSceneAsset(Scene scene)

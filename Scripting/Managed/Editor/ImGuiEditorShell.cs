@@ -38,7 +38,8 @@ namespace Scripting.Managed.Editor
         private static DockingSceneTarget s_scene;
         private static readonly EditorSceneDocument Document = new();
         private static Scene.SceneRenderer preview;
-        private static bool cleared;
+        private static readonly EditorSceneCamera camera = new();
+        private static int cameraGeneration = -1;
         internal static int DocumentGeneration { get { lock (Document) return Document.Generation; } }
         internal static string ApplySceneAction(int generation, string action, string root, string path)
         {
@@ -56,16 +57,18 @@ namespace Scripting.Managed.Editor
         {
             preview?.Dispose();
             preview = null;
-            cleared = false;
         }
 
         private static bool RenderDocument(out string error)
         {
             preview ??= new Scene.SceneRenderer(s_scene.Backend, null, s_scene.Target);
-            if (!preview.Render(Document.Instance, Document, default, out error, out bool submitted)) return false;
-            if (!submitted && !cleared) s_scene.ClearPreview();
-            cleared = !submitted;
-            return true;
+            if (cameraGeneration != Document.Generation)
+            {
+                try { camera.Fit(Document.Instance, (float)s_scene.Width / s_scene.Height); }
+                catch (Exception ex) { error = ex.Message; return false; }
+                cameraGeneration = Document.Generation;
+            }
+            return preview.Render(Document.Instance, camera.View(), s_scene.Target, Document, out error, out _);
         }
         private static bool s_initialized;
         private static bool s_active;
@@ -263,7 +266,8 @@ namespace Scripting.Managed.Editor
                 int targetHeight = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.height) : s_scene.Height;
                 if (targetWidth > 0 && targetHeight > 0)
                 {
-                    if (targetWidth != s_scene.Width || targetHeight != s_scene.Height) ResetPreview();
+                    if (targetWidth != s_scene.Width || targetHeight != s_scene.Height)
+                        preview?.SetTarget(null);
                     if (!s_scene.EnsureSize(targetWidth, targetHeight, out string sizeError))
                     {
                         s_sceneError = "E_EDITOR_SHELL_SCENE：" + sizeError;
@@ -283,6 +287,7 @@ namespace Scripting.Managed.Editor
             {
                 SceneViewRect rect =
                     s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
+                camera.Navigate(rect);
                 s_lastSceneRect = rect;
                 s_hasSceneRect = true;
                 s_windowSceneView = 1;

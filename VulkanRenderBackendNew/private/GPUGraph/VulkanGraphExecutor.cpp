@@ -1672,6 +1672,32 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		}
 	}
 
+	static RenderBackend_Vulkan::RenderPassCacheKey RenderPassKey(GPUGraph const& graph, RenderPass const& pass)
+	{
+		RenderBackend_Vulkan::RenderPassCacheKey key{};
+		auto const& attachments = pass.GetAttachments();
+		for (size_t i = 0; i < attachments.size(); ++i)
+		{
+			auto format = VulkanTexture::ConvertFormat(GetDescriptor(graph, attachments[i]).format);
+			if (static_cast<int>(i) == pass.GetDepthAttachmentIndex())
+			{
+				key.hasDepth = true;
+				key.depthFormat = format;
+			}
+			else key.colorFormats.push_back(format);
+			auto const& config = pass.GetAttachmentConfig(i);
+			switch (config.loadOp)
+			{
+			case EAttachmentLoadOp::eLoad: key.loadOps.push_back(vk::AttachmentLoadOp::eLoad); break;
+			case EAttachmentLoadOp::eClear: key.loadOps.push_back(vk::AttachmentLoadOp::eClear); break;
+			case EAttachmentLoadOp::eDontCare: key.loadOps.push_back(vk::AttachmentLoadOp::eDontCare); break;
+			}
+			key.storeOps.push_back(config.storeOp == EAttachmentStoreOp::eStore ?
+				vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare);
+		}
+		return key;
+	}
+
 	void VulkanGraphExecutor::BuildPipelineStates(GPUGraph const& graph)
 	{
 		auto pApp = GetApp();
@@ -1894,23 +1920,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				}
 
 				// ===== RenderPass (shared between GPL and Monolithic) =====
-				RenderBackend_Vulkan::RenderPassCacheKey rpKey{};
-				{
-					auto const& rpAttachments = rasterPass.GetAttachments();
-					for (size_t i = 0; i < rpAttachments.size(); ++i)
-					{
-						auto desc = GetDescriptor(graph, rpAttachments[i]);
-						if (static_cast<int>(i) == rasterPass.GetDepthAttachmentIndex())
-						{
-							rpKey.depthFormat = VulkanTexture::ConvertFormat(desc.format);
-							rpKey.hasDepth = true;
-						}
-						else
-						{
-							rpKey.colorFormats.push_back(VulkanTexture::ConvertFormat(desc.format));
-						}
-					}
-				}
+				auto rpKey = RenderPassKey(graph, rasterPass);
 				vk::RenderPass renderPass = GetApp()->GetOrCreateRenderPass(rpKey);
 				if (!renderPass)
 				{
@@ -2284,21 +2294,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		cmdBuf.setScissor(0, scissor);
 
 		// Build render pass cache key
-		RenderBackend_Vulkan::RenderPassCacheKey rpKey{};
-		for (size_t i = 0; i < attachments.size(); ++i)
-		{
-			auto desc = GetDescriptor(graph, attachments[i]);
-			if (static_cast<int>(i) == rasterPass.GetDepthAttachmentIndex())
-			{
-				rpKey.depthFormat = VulkanTexture::ConvertFormat(desc.format);
-				rpKey.hasDepth = true;
-			}
-			else
-			{
-				rpKey.colorFormats.push_back(VulkanTexture::ConvertFormat(desc.format));
-			}
-		}
-
+		auto rpKey = RenderPassKey(graph, rasterPass);
 		vk::RenderPass renderPass = GetApp()->GetOrCreateRenderPass(rpKey);
 		if (!renderPass) return;
 

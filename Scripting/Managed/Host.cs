@@ -433,9 +433,7 @@ namespace Scripting.Managed
                 RunSceneProbe();
                 if (SceneNS.SceneRuntime.Active != null && !s_renderTablesBound)
                     BindRenderInterfaces();
-                if (offscreen && SceneNS.SceneRuntime.Active != null && s_testSceneTarget == null)
-                    s_testSceneTarget = s_renderBackend.CreateCaptureTarget(320, 240)
-                        ?? throw new InvalidOperationException(s_renderBackend.GetLastError());
+                if (offscreen && SceneNS.SceneRuntime.Active != null) EnsureTestSceneTarget();
                 bool releaseTarget = s_testSceneTarget != null && SceneNS.SceneRuntime.Active == null;
                 SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window, releaseTarget ? null : s_testSceneTarget);
                 if (releaseTarget) ReleaseTestSceneTarget();
@@ -478,6 +476,24 @@ namespace Scripting.Managed
         // unified-content-resource-model 1.2：游戏钩子（OnEngineReady / OnStart）也只调一次。
         private static bool s_gameHooksCalled;
         private static ScriptRenderTarget s_testSceneTarget;
+
+        private static void EnsureTestSceneTarget()
+        {
+            uint width = 320, height = 240;
+            if (Environment.GetEnvironmentVariable("CASCADED_TEST_SCENE_SIZE") is string size)
+            {
+                var parts = size.Split('x');
+                if (parts.Length != 2 || !uint.TryParse(parts[0], out width) || !uint.TryParse(parts[1], out height))
+                    throw new ArgumentException("CASCADED_TEST_SCENE_SIZE expects widthxheight");
+            }
+            if (s_testSceneTarget?.Width == width && s_testSceneTarget.Height == height) return;
+            var next = width == 0 || height == 0
+                ? new ScriptRenderTarget(ImageHandle.Invalid, width, height, false, null, null)
+                : s_renderBackend.CreateCaptureTarget(width, height) ?? throw new InvalidOperationException(s_renderBackend.GetLastError());
+            SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window, next);
+            s_testSceneTarget?.Dispose();
+            s_testSceneTarget = next;
+        }
 
         private static void ReleaseTestSceneTarget()
         {

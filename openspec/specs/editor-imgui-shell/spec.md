@@ -3,9 +3,7 @@
 ## Purpose
 
 ImGui docking 壳作为生产编辑器的第一切片（本能力由 `editor-imgui-shell` 落地并归档）：`CASCADED_EDITOR_UI=imgui` 时由 C++ 帧宿主每帧驱动门控 docking 帧循环并经 `SetFrameCallback` 回调 C# `ImGuiEditorShell`，壳内六个窗（SceneView / 资产浏览器 / Hierarchy / Console / Inspector 与 dock 主机）真实出现（六窗与 Unity 风格默认布局由 `editor-unity-layout` 落地：左 Hierarchy / 右 Inspector / 中 SceneView / 底部资产+Console 同节点页签）；SceneView 走外部纹理跨图路径渲占位三角，资产浏览器窗嵌网页（CEF 实时帧），交互节奏为 SceneView 每帧渲，消息泵判据用 `IsHungAppWindow`；真实鼠标可点资产树，资产浏览器可拖出成平台视口并拖回。webview（默认）路径零回归，imgui 时 EditorService 走仅后端（SHELL=off）供数。真实检查器内容、命令协议、真场景框架、键盘/IME 不在本能力内。
-
 ## Requirements
-
 ### Requirement: 编辑器必须有 C++ ImGui 帧宿主驱动门控帧循环
 
 `CASCADED_EDITOR_UI=imgui` 时，编辑器载体 MUST 初始化 IMGUIContext 并每帧驱动门控 docking 帧循环（NewFrame→dockspace→OnFrame→Render→PrepareDrawData→Draw→Present→ExecuteGraph），经 SetFrameCallback 把 OnFrame 回调给 C# ImGuiEditorShell；同时开 `CASCADED_IMGUI_DOCKING_FRAME=1`。webview（默认）MUST NOT 初始化该帧宿主（零回归）。ImGui 壳的六窗（SceneView/资产浏览器/Hierarchy/Console/Inspector + dock 主机）MUST 真实出现并可读数。
@@ -22,12 +20,12 @@ ImGui docking 壳作为生产编辑器的第一切片（本能力由 `editor-img
 
 ### Requirement: ImGui 壳必须显示场景与资产浏览器且拖出原生窗口
 
-ImGui 壳 MUST 含：SceneView 窗（id=0，渲三红顶点三角+清屏 (0,0.5,0,1) 进外部纹理，尺寸 1:1 跟随内容区）、资产浏览器窗（id=1，CEF 实时面板，真实资产树含 Shaders/Game/Images，计数随资产批基线——当前 62）、Hierarchy 窗、Console 窗、**Inspector 占位窗**（窗口名用 C++ 名单既有 `Inspector` 契约、名单不新增，内容占位「未选中对象」，真实检查器内容留后续）。**默认布局 MUST 为 Unity 风格**（用户 2026-12-05 裁定「给我参考unity做」；结构参照 Unity 官方手册默认布局）：Hierarchy 通高左栏、Inspector 通高右栏、SceneView 居中、底部单节点内资产浏览器与 Console 同节点页签且**默认选中资产页签**（显式设节点选中页签，不依赖 Begin 顺序兜底）；栏宽比例：左 0.25（既有值）、右=根宽 0.25（拆分比例 1/3，对称）、底 0.55（既有值），左右栏宽 MUST 相等（±1 物理像素）。默认态读数 MUST 满足：`shell_dock_node_asset==shell_dock_node_console`、`cef_tab_visible=1`、Hierarchy 矩形在左、Inspector 矩形在右、SceneView 居中。真实鼠标 MUST 可点资产树（完整转发链，details.open 变化）；拖资产浏览器出主窗 MUST 生成新平台视口（红态：拖拽不生成视口判红）；拖回经 ImGui 原生停靠并入目标节点。
+ImGui 壳 MUST 含：SceneView 窗（id=0，将当前编辑场景渲染进宿主的可采样外部纹理，尺寸 1:1 跟随内容区）、资产浏览器窗（id=1，CEF 实时面板，真实资产树含 Shaders/Game/Images，计数随资产批基线——当前 66）、Hierarchy 窗、Console 窗、Inspector 窗（沿用既有名称，选择实体时可编辑 Position，无选择时显示「未选中对象」）。**默认布局 MUST 为 Unity 风格**（用户 2026-12-05 裁定「给我参考unity做」；结构参照 Unity 官方手册默认布局）：Hierarchy 通高左栏、Inspector 通高右栏、SceneView 居中、底部单节点内资产浏览器与 Console 同节点页签且**默认选中资产页签**（显式设节点选中页签，不依赖 Begin 顺序兜底）；栏宽比例：左 0.25（既有值）、右=根宽 0.25（拆分比例 1/3，对称）、底 0.55（既有值），左右栏宽 MUST 相等（±1 物理像素）。默认态读数 MUST 满足：`shell_dock_node_asset==shell_dock_node_console`、`cef_tab_visible=1`、Hierarchy 矩形在左、Inspector 矩形在右、SceneView 居中。真实鼠标 MUST 可点资产树（完整转发链，details.open 变化）；拖资产浏览器出主窗 MUST 生成新平台视口（红态：拖拽不生成视口判红）；拖回经 ImGui 原生停靠并入目标节点。
 
 #### Scenario: 四区布局与页签默认态
 
 - **WHEN** imgui 壳起来后读窗口矩形与节点读数
-- **THEN** Hierarchy 在左栏、Inspector 在右栏、SceneView 居中、左右栏宽相等（±1px）；资产与 Console 节点 ID 相等且 `cef_tab_visible=1`；SceneView 区域背景 MUST=`(0,128,0)`、三角=`(255,0,0)`（容差 ±2 多点采样）；资产树 MUST=真实条目含 Shaders/Game/Images；**红态：底部改回双独立节点则同节点值断言判红；默认选中落到 Console 则 `cef_tab_visible=1` 值断言判红；Inspector 不 Begin 则右栏断言判红；右栏比例错（左右不等宽）则对称断言判红**
+- **THEN** Hierarchy 在左栏、Inspector 在右栏、SceneView 居中、左右栏宽相等（±1px）；资产与 Console 节点 ID 相等且 `cef_tab_visible=1`；打开已知场景时，SceneView 区域的实体内部和背景 MUST 与夹具预期颜色匹配（容差 ±2，多点采样）；资产树 MUST=真实条目含 Shaders/Game/Images；**红态：底部改回双独立节点则同节点值断言判红；默认选中落到 Console 则 `cef_tab_visible=1` 值断言判红；Inspector 不 Begin 则右栏断言判红；右栏比例错（左右不等宽）则对称断言判红**
 
 #### Scenario: 切 Console 页签
 
@@ -70,4 +68,4 @@ SceneView MUST 每帧渲；资产面板为 CEF 实时帧（实时性/输入延�
 #### Scenario: 截图见三面板并给用户看
 
 - **WHEN** 交互模式 PrintWindow 抓窗 read_image 核对并 present 给用户
-- **THEN** MUST 见绿底红三角、资产树目录名与 GameEntry.cs（写死，非「有内容」恒真），且截图经 present 展示给用户
+- **THEN** MUST 见已打开场景中的夹具网格、资产树目录名与 GameEntry.cs（写死，非「有内容」恒真），且截图经 present 展示给用户
