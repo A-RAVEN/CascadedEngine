@@ -17,6 +17,8 @@ import threading
 import time
 import _winapi
 
+from gpu_window_watch import WindowWatch
+
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -129,9 +131,10 @@ def collect(source, destination, channel, marker, ack, budget, state):
             output.close()
 
 
-def execute(command, folder, timeout, limit):
+def execute(command, folder, timeout, limit, *, quiet=False, budget=None):
     """Assign the suspended child before it can spawn descendants; inherit only four pipe handles."""
-    budget = LogBudget(limit)
+    if budget is None:
+        budget = LogBudget(limit)
     state = {}
     token = secrets.token_hex(16)
     folder.mkdir()
@@ -165,8 +168,9 @@ def execute(command, folder, timeout, limit):
         try:
             for handle in handles:
                 os.set_handle_inheritable(handle, True)
-            process, thread, _, _ = _winapi.CreateProcess(
-                None, subprocess.list2cmdline(command), None, None, True, 0x4, env, str(folder), startup)
+            flags = 0x4 | (subprocess.CREATE_NO_WINDOW if quiet else 0)
+            process, thread, pid, tid = _winapi.CreateProcess(
+                None, subprocess.list2cmdline(command), None, None, True, flags, env, str(folder), startup)
         finally:
             for handle in handles:
                 os.set_handle_inheritable(handle, False)
@@ -177,6 +181,9 @@ def execute(command, folder, timeout, limit):
             _winapi.TerminateProcess(process, 1)
             raise err
         stack.callback(end_job, job, 1)
+        watch = stack.enter_context(ExitStack())
+        if quiet:
+            watch.enter_context(WindowWatch(job, pid, tid, budget.fail))
         for f in child_ends:
             f.close()
         workers = []
@@ -200,6 +207,7 @@ def execute(command, folder, timeout, limit):
             _winapi.WaitForSingleObject(process, _winapi.INFINITE)
             for worker in workers:
                 worker.join()
+            watch.close()
         if budget.failure:
             raise RuntimeError(f"{budget.failure}; case={state.get('case', 'startup')}")
         rc = _winapi.GetExitCodeProcess(process)
@@ -207,13 +215,17 @@ def execute(command, folder, timeout, limit):
             raise RuntimeError(f"process exit {rc}; last case={state.get('case', 'startup')}")
 
 
-def check_report(path):
+def read_report(path):
     try:
         records = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"invalid report: {exc}") from exc
     if not isinstance(records, list) or not records:
         raise ValueError("empty or invalid report")
+    return records
+
+
+def check_records(records, expected):
     names = set()
     for row in records:
         if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
@@ -222,13 +234,36 @@ def check_report(path):
                 or type(row.get("exit_code")) is not int or row["exit_code"] != 0):
             raise ValueError(f"unsuccessful or malformed report entry: {str(row)[:256]}")
         names.add(row["name"])
+    if expected is not None and names != set(expected):
+        raise ValueError(f"case mismatch: missing={sorted(set(expected)-names)}, unexpected={sorted(names-set(expected))}")
     return len(records)
+
+
+def check_report(path, expected=None):
+    return check_records(read_report(path), expected)
+
+
+def suite_members(suite):
+    manifest = ROOT / "Test/GPUBackendTester/TestSuites.inc"
+    names = []
+    for line in manifest.read_text(encoding="utf8").splitlines():
+        if not line or line.startswith("//"):
+            continue
+        match = re.fullmatch(r"CASE\((Test\w+), (true|false), (true|false), (true|false)\)", line)
+        if not match:
+            raise ValueError(f"invalid suite entry: {line}")
+        if match[3 if suite == "quiet" else 4] == "true":
+            names.append(match[1])
+    if not names or len(names) != len(set(names)):
+        raise ValueError(f"empty suite or duplicate case: {suite}")
+    return names
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=float, default=240, help="seconds per backend")
     parser.add_argument("--log-bytes", type=int, default=64 << 20, help="combined log budget per backend")
+    parser.add_argument("--suite", choices=("quiet", "desktop"), default="quiet")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.log_bytes <= 0:
         parser.error("limits must be positive and finite")
@@ -240,21 +275,54 @@ def main():
     failed = False
     for backend in ("vulkan", "d3d12"):
         folder = run / backend
-        report = folder / "results.json"
+        folder.mkdir()
+        combined = []
+        aggregate = folder / "results.json"
         try:
-            execute([str(exe), "--backend", backend, "--headless", "10", "--report", str(report)],
-                    folder, args.timeout, args.log_bytes)
-            summary = f"pass ({check_report(report)} tests)"
+            expected = suite_members(args.suite)
+            base_command = [str(exe), "--suite", args.suite, "--backend", backend, "--headless", "10"]
+            budget = LogBudget(args.log_bytes)
+            deadline = time.monotonic() + args.timeout
+            # Quiet cases have independent resource registries and managed host state.
+            # Desktop uses the original window/callback lifetime and ordering.
+            batches = [[name] for name in expected] if args.suite == "quiet" else [expected]
+            for names in batches:
+                isolated = len(names) == 1
+                part = folder / (names[0] if isolated else "desktop")
+                report = part / "results.json"
+                command = base_command + (["--test", names[0]] if isolated else [])
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("timeout")
+                process_error = None
+                try:
+                    execute(command + ["--report", str(report)], part, remaining, args.log_bytes,
+                            quiet=args.suite == "quiet", budget=budget)
+                except RuntimeError as exc:
+                    if not report.exists():
+                        raise
+                    process_error = exc
+                try:
+                    records = read_report(report)
+                    combined.extend(records)
+                    check_records(records, names)
+                except ValueError as exc:
+                    if process_error:
+                        raise RuntimeError(f"{process_error}; {exc}") from exc
+                    raise
+                if process_error:
+                    raise process_error
+            count = check_records(combined, expected)
+            summary = f"pass ({count} tests)"
+            if args.suite == "quiet":
+                summary += ", 0 visible windows / 0 foreground activations"
         except (ValueError, OSError, RuntimeError) as exc:
             failed = True
             summary = f"fail: {exc}"
-            if isinstance(exc, RuntimeError) and str(exc).startswith("process exit") and report.exists():
-                try:
-                    check_report(report)
-                except ValueError as report_error:
-                    summary += f"; {report_error}"
-        (folder / "summary.txt").write_text(f"{backend}: {summary}\n", encoding="utf-8")
-        print(f"{backend}: {summary}", flush=True)
+        aggregate.write_text(json.dumps(combined, ensure_ascii=False, indent=2), encoding="utf-8")
+        line = f"{args.suite}/{backend}: {summary}"
+        (folder / "summary.txt").write_text(line + "\n", encoding="utf-8")
+        print(line, flush=True)
     return int(failed)
 
 

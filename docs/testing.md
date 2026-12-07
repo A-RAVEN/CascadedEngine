@@ -7,14 +7,21 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（27 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **43** 个测试，注册在 `Main.cpp` 的 `runTestWithDiagnostics("TestXxx", TestXxx)` 列表里；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **44** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Windows 无人值守回归
 
-在仓库根目录运行 `python Tools/run_gpu_regression.py`。默认用 Debug 产物依次执行 Vulkan、D3D12 常规回归，各传 `--headless 10`。每个后端限时 240 秒，stdout、stderr、用例应用日志与 Vulkan 校验日志共享 64 MiB。可用 `--timeout 120 --log-bytes 33554432` 覆盖。运行开始时打印本轮目录，两个后端分别保留 `results.json`、`summary.txt` 和 `test_output/`。
+从仓库根目录运行，使用 Debug 产物。以下两个入口均在 Vulkan、D3D12 上真实提交 GPU 工作，默认帧数为 10。
 
-两边均通过才返回 0。发生 `process exit`、`invalid report`、`timeout` 或 `log-limit` 时命令返回非零；摘要记录相应后端，限额失败还会记录已知用例。使用 `python Tools/check_gpu_regression.py` 检查失败报告、日志超限和进程树超时清理。小限额可以用 `python Tools/run_gpu_regression.py --log-bytes 128` 在真实 tester 上验证启动日志超限。
+| 命令 | 运行内容 |
+| --- | --- |
+| `python Tools/run_gpu_regression.py` | 默认 quiet。离屏绘制、GPU 读回、C# 资源及场景网格重开。每例使用独立进程，进程树出现可见窗口或取得前台焦点即失败。 |
+| `python Tools/run_gpu_regression.py --suite desktop` | 显式桌面集成。测试会显示窗口，验证交换链呈现、脚本建窗与回调、编辑器面板及 resize。 |
+| `GPUBackendTester.exe --list --suite quiet` | 列举静默用例；用 `desktop` 查看桌面用例，省略套件可列出含独立探针的全部用例。 |
+| `GPUBackendTester.exe --suite quiet --test TestReferencedSceneMeshes --headless 10` | 单跑离屏网格验收。旧的按名交互或手动展示命令继续可用。 |
+
+Python 入口为每个后端共用 240 秒与 64 MiB 日志预算，支持 `--timeout` 和 `--log-bytes`。启动时打印本轮目录。每后端的 `summary.txt` 记录套件和结果，`results.json` 汇总本轮已取得的记录，通过时包含全部预期用例；各次执行的报告和 `test_output/` 位于用例或桌面子目录。选例不齐、重复、像素错误、弹窗、超时、超量日志或进程失败均返回非零。用 `python Tools/check_gpu_regression.py` 验证报告判定、窗口观测、进程树清理与日志预算。
 
 `TestReverseVoidCallback` 是使用真实托管实现的独立用例。运行 `out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --headless 4 --test TestReverseVoidCallback`，D3D12 同理。它在第一次 OnFrame 调用内核对 1012、方法名与原消息，再验证同实例和另一实例均可继续调用。
 

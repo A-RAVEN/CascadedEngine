@@ -16,9 +16,9 @@ class RunnerTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)
 
-    def child(self, name, script, timeout=10, limit=1024):
+    def child(self, name, script, timeout=10, limit=1024, **kwargs):
         folder = self.path / name
-        execute([sys.executable, "-c", script], folder, timeout, limit)
+        execute([sys.executable, "-c", script], folder, timeout, limit, **kwargs)
         return folder
 
     def test_report(self):
@@ -31,11 +31,40 @@ class RunnerTests(unittest.TestCase):
                 check_report(p)
         p.write_text(json.dumps([dict(name="case", status="pass", duration_ms=0, exit_code=0)]), encoding="utf8")
         self.assertEqual(check_report(p), 1)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            check_report(p, ["case", "omitted"])
+        passing = json.loads(p.read_text())
+        p.write_text(json.dumps(passing * 2), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "malformed"):
+            check_report(p, ["case"])
         # A previous run's passing report is never reused, even on an identical invocation.
         with self.assertRaises(FileExistsError):
             execute([sys.executable, "-c", "pass"], self.path, 10, 1024)
         with self.assertRaisesRegex(RuntimeError, "exit 7"):
             self.child("exit", "raise SystemExit(7)")
+
+    def test_window_watch(self):
+        # A non-activating, immediately destroyed top-level window in a grandchild.
+        popup = """import ctypes, time
+u = ctypes.windll.user32
+u.CreateWindowExW.restype = ctypes.c_void_p
+h = u.CreateWindowExW(0x08000000, 'STATIC', 'regression fixture', 0x80000000,
+                      0, 0, 1, 1, None, None, None, None)
+assert h
+u.ShowWindow(ctypes.c_void_p(h), 4)
+u.DestroyWindow(ctypes.c_void_p(h))
+"""
+        for event, script in (("show", popup), ("foreground", popup.replace(
+                "u.ShowWindow(ctypes.c_void_p(h), 4)",
+                "u.NotifyWinEvent(3, ctypes.c_void_p(h), 0, 0)"))):
+            command = "import subprocess, sys; subprocess.run([sys.executable, '-c', " + repr(script) + "], check=True)"
+            with self.assertRaisesRegex(RuntimeError, f"window-{event} pid=[0-9]+"):
+                self.child(event, command, quiet=True)
+        # A separate process emits the same event while the observed job is active.
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(.3)\n" + popup],
+                              creationflags=subprocess.CREATE_NO_WINDOW) as unrelated:
+            self.child("unrelated", "import time; time.sleep(.9)", quiet=True)
+            self.assertEqual(unrelated.wait(), 0)
 
     def test_budget(self):
         for kind in ("stdout", "stderr", "application", "validation"):

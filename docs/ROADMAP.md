@@ -163,7 +163,7 @@
 
 ### 近期优先级（2026-12-07）
 
-当前处于阶段 5 和 6 的交汇点。批量文件 I/O、C# 渲染宿主和游戏脚本均已使用原生任务系统。PNG/OBJ 导入和场景存取已具备，C# 结构化资源已通过生成读写代码完成磁盘往返。运行时已能按持久资源引用绘制导入网格，下一步打通编辑和保存。
+当前处于阶段 5 和 6 的交汇点。批量文件 I/O、C# 渲染宿主和游戏脚本均已使用原生任务系统。PNG/OBJ 导入和场景存取已具备，C# 结构化资源已通过生成读写代码完成磁盘往返。运行时已能按持久资源引用绘制导入网格。日常 GPU 回归已切换到静默入口，下一项把同一套场景绘制接入编辑器，打通编辑和保存。
 
 空图与回调诊断两批修复均已通过验收，于 2026-12-06 归档。常规双后端回归现在默认限定帧数、运行时间和日志量。[空图验收](../openspec/changes/archive/2026-12-06-fix-empty-gpu-graph/evidence/results.md) · [回调和回归入口验收](../openspec/changes/archive/2026-12-06-harden-regression-diagnostics/evidence/results.md)
 
@@ -177,8 +177,9 @@
    真实玩法脚本在四个引擎 worker 上分块计算，按实体 ID 核对的结果与串行计算一致。渲染脚本切换可见实例后，Vulkan 和 D3D12 均读回了预期像素。计算失败和旧场景关闭后的写入次数均为零。[任务接口规范](../openspec/specs/scoped-script-tasks/spec.md) · [验收与复跑记录](../openspec/changes/archive/2026-12-06-add-scoped-script-tasks/evidence/results.md)
 
 3. **C# 结构化资源的编译期序列化已通过验收。** 游戏程序集中的模型显示配置由 Roslyn 生成强类型读写、工厂和登记代码；改名后可读旧文件，字段不支持时在构建阶段定位。Vulkan 和 D3D12 均验证了实际落盘、损坏文件保留旧资源，以及 CATX/CAMH 历史字节兼容。[验收与复跑记录](../openspec/changes/archive/2026-12-06-generate-csharp-asset-codecs/evidence/results.md)
-4. **让一个真实对象走完场景编辑流程。** 运行时已通过双后端验收，重开场景后两个实体仍按各自的变换和颜色绘制同一份 OBJ 导入网格。编辑器下一步从资产浏览器将网格放入场景，在 Inspector 修改 Transform，保存、关闭并重开，同时核对网格引用、变换值和 SceneView 画面。[场景网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
-5. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。按实际内容需要安排资源身份与依赖跟踪、相机与层级、实体脚本挂载、输入和材质。完整 ECS、更多导入格式、缩略图与热重载后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
+4. **双后端日常 GPU 回归已通过静默验收。** 原生绘制与 C# 场景网格均可离屏读回，窗口呈现和交互验证走显式桌面入口。供人观察的三角形、纹理与材质演示后续可整理为按需启动的 C# 示例合集。[回归入口与复跑方法](testing.md)
+5. **让一个真实对象走完场景编辑流程。** 运行时已通过双后端验收，重开场景后两个实体仍按各自的变换和颜色绘制同一份 OBJ 导入网格。随后让编辑器 SceneView 复用场景绘制路径，从资产浏览器放入网格，在 Inspector 修改 Transform，保存、关闭并重开，同时核对网格引用、变换值和视图画面。[场景网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
+6. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。按实际内容需要安排资源身份与依赖跟踪、相机与层级、实体脚本挂载、输入和材质。完整 ECS、更多导入格式、缩略图与热重载后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 若能稳定复现编辑器正常退出后 CEF 子进程仍锁住产物并阻断构建，优先修复这个构建阻塞。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)
 

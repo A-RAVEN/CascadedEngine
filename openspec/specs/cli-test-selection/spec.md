@@ -8,9 +8,7 @@
 ## Purpose
 
 约束 `GPUBackendTester.exe` 的命令行选择：backend 的选择与取值校验、初始化失败的处理、测试列举与按名运行、headless 帧数与超时保护、validation layer 开关、帮助信息。
-
 ## Requirements
-
 ### Requirement: Backend 选择
 
 系统 SHALL 支持 `--backend <name>` 参数在运行时选择 GPU 后端。`vulkan` 加载 VulkanRenderBackend，`d3d12` 加载 D3D12RenderBackend。未指定时默认 `vulkan`。非法值 SHALL 输出错误并返回 exit code 1。
@@ -69,36 +67,36 @@
 
 ### Requirement: 按名运行测试
 
-`--test <name>` 参数 SHALL 仅运行指定的测试函数。名称不存在时 SHALL 输出错误并返回 exit code 1。未指定时 SHALL 运行全部测试。
+系统 SHALL 支持 `--test <name>` 定向运行。未给套件与用例时保留旧的常规序列，显式套件按其成员执行。名称不存在时 SHALL 输出错误并返回 1。
 
 #### Scenario: 运行指定测试
 
-- **WHEN** `GPUBackendTester.exe --test TestSimpleTriangle`
-- **THEN** 仅 `TestSimpleTriangle` 被执行
+- **WHEN** 运行 `GPUBackendTester.exe --test TestSimpleTriangle`
+- **THEN** 仅执行指定用例
 
 #### Scenario: 运行不存在的测试
 
-- **WHEN** `GPUBackendTester.exe --test NonExistent`
-- **THEN** 错误输出到 stderr，exit code 1
+- **WHEN** 指定不存在的测试名称
+- **THEN** 错误输出到 stderr，退出码为 1
 
 #### Scenario: 运行所有测试
 
-- **WHEN** 未指定 `--test`
-- **THEN** 按顺序运行全部 7 个测试
+- **WHEN** 直接启动 tester 且未指定套件或测试名称
+- **THEN** 按原有顺序运行常规序列，独立用例仍可按名运行
 
 ### Requirement: Headless 帧数控制
 
-当 `--headless <N>` 指定且 N > 0 时，每个测试 SHALL 在渲染循环中执行 N 帧后自动退出。窗口仍然创建，但循环由帧计数器控制。
+指定 `--headless <N>` 且 N > 0 时，每个带渲染循环的用例 SHALL 在 N 帧后自动退出。套件及用例决定渲染目标和窗口可见性。
 
 #### Scenario: Headless 模式
 
-- **WHEN** `GPUBackendTester.exe --headless 10 --test TestSimpleTriangle`
-- **THEN** 创建窗口、渲染 10 帧、自动退出
+- **WHEN** 运行 `GPUBackendTester.exe --suite quiet --headless 10 --test TestSimpleTriangle`
+- **THEN** 实际绘制 10 帧并自动退出，整个过程无可见窗口且不激活前台
 
 #### Scenario: 正常模式不受影响
 
-- **WHEN** 未指定 `--headless`
-- **THEN** 渲染循环等待用户关闭窗口
+- **WHEN** 按现有方式单跑交互绘制用例，未指定套件和帧数
+- **THEN** 保留原窗口和等待用户关闭的交互流程
 
 ### Requirement: Headless 超时保护
 
@@ -136,3 +134,17 @@ Headless 模式下系统 SHALL 设置 `VK_INSTANCE_LAYERS` 环境变量启用 Vu
 
 - **WHEN** `GPUBackendTester.exe --help`
 - **THEN** 帮助信息输出到 stdout，exit code 0
+
+### Requirement: 按套件选择运行范围
+
+tester SHALL 支持 `--suite quiet|desktop`。仅给套件时运行该套件，合用 `--test` 时仅运行该套件内的指定用例。原有按名入口、列举、手动展示和后端选择均应继续可用。
+
+#### Scenario: 指定桌面专用用例与静默套件冲突
+
+- **WHEN** 请求未知套件、静默套件的桌面专用用例，或在静默套件中显式要求展示窗口
+- **THEN** tester 在启动测试前以非零退出并解释冲突
+
+#### Scenario: 发现并定向运行
+
+- **WHEN** 开发者查看可用测试，然后选择桌面或静默套件中一个适用的名字
+- **THEN** 能查到其套件归属，运行报告仅含指定用例，返回值反映该次执行结果

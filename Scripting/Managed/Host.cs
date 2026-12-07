@@ -276,6 +276,7 @@ namespace Scripting.Managed
                 LogShutdownStep("3/4 图 → 离屏目标");
                 // csharp-scene-foundation 2.3：场景运行时的图 / 离屏目标 / 窗口目标也必须在后端表面之前释放。
                 SceneNS.SceneRuntime.ReleaseSurfaces();
+                ReleaseTestSceneTarget();
                 // csharp-resource-asset-foundation 4.3：资源资产探针的图 / 目标 / 纹理也在后端表面之前释放。
                 Assets.ResourceAssetProbe.ReleaseSurfaces();
                 UserScript.ReleaseRenderSurfaces();
@@ -339,7 +340,11 @@ namespace Scripting.Managed
 
                 s_tickCount++;
                 LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
-                EnsureBound();
+                bool offscreen = Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1";
+                if (offscreen)
+                    NotifyGameReady();
+                else
+                    EnsureBound();
                 // imgui-editor-framework 2.1：IImGui 绑定探针。门控是读数文件环境变量
                 // `CASCADED_IMGUI_BINDING_READINGS`（不设时 Tick 立即返回、零行为）；设了时本帧经
                 // 生成的 IImGui 表面画窗并把返回值写进读数文件，C++ 的 TestImGuiBinding 在帧循环里读。
@@ -428,7 +433,12 @@ namespace Scripting.Managed
                 RunSceneProbe();
                 if (SceneNS.SceneRuntime.Active != null && !s_renderTablesBound)
                     BindRenderInterfaces();
-                SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window);
+                if (offscreen && SceneNS.SceneRuntime.Active != null && s_testSceneTarget == null)
+                    s_testSceneTarget = s_renderBackend.CreateCaptureTarget(320, 240)
+                        ?? throw new InvalidOperationException(s_renderBackend.GetLastError());
+                bool releaseTarget = s_testSceneTarget != null && SceneNS.SceneRuntime.Active == null;
+                SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window, releaseTarget ? null : s_testSceneTarget);
+                if (releaseTarget) ReleaseTestSceneTarget();
                 SceneNS.SceneRuntime.Tick(deltaSeconds);
                 if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                     SceneNS.SceneProbe.EmitState("script-task-scene");
@@ -467,6 +477,13 @@ namespace Scripting.Managed
         private static bool s_userScriptCalled;
         // unified-content-resource-model 1.2：游戏钩子（OnEngineReady / OnStart）也只调一次。
         private static bool s_gameHooksCalled;
+        private static ScriptRenderTarget s_testSceneTarget;
+
+        private static void ReleaseTestSceneTarget()
+        {
+            s_testSceneTarget?.Dispose();
+            s_testSceneTarget = null;
+        }
 
         // ---- 回调探针（本 change 任务 1.2 骨架；4.1–4.3 填实）----
         // 只在 `CASCADED_CSHARP_CALLBACK_PROBE=1` 时启用：`TestCSharpWindowCallbacks` 用它走到
@@ -990,7 +1007,12 @@ namespace Scripting.Managed
             // 都绑定成功）之后各调一次。与 `UserScript` 的探针钩子**互不消耗**（两个标志各自独立）：
             // 探针留在引擎里不变，游戏层是新增内容。`OnStart` 紧随 `OnEngineReady`：本批没有场景加载
             // 阶段，引擎就绪即进入运行态。
-            if (!s_gameHooksCalled && s_system != null)
+            NotifyGameReady();
+        }
+
+        private static void NotifyGameReady()
+        {
+            if (!s_gameHooksCalled)
             {
                 s_gameHooksCalled = true;
                 GameAssembly.NotifyEngineReady();

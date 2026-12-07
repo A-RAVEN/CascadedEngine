@@ -158,7 +158,8 @@ static int __cdecl AutoDismissAssertHook(int reportType, char* message, int* /*r
 		const char* title = (reportType == _CRT_ASSERT)
 			? "Assertion Failed (auto-dismiss)"
 			: "Runtime Error (auto-dismiss)";
-		MessageBoxTimeoutA(nullptr,
+		if (!GetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr, 0))
+			MessageBoxTimeoutA(nullptr,
 			message ? message : "(no message)",
 			title,
 			MB_OK | MB_ICONERROR | MB_SYSTEMMODAL,
@@ -188,6 +189,7 @@ struct TestContext
 	castl::string assetPath;
 	castl::string resourcePath;
 	int headlessFrames = 0;
+	bool quiet = false;
 	int captureFrame = -1; // add-render-readback: read back this frame (index into headless loop) to PNG
 	int captureWrites = 0; // 本测试成功写出的 capture PNG 数（任务 2.3：0 = 没写成，帧循环结束后警告）
 	castl::string backendName = "vulkan"; // which backend is running; tags capture PNG filenames
@@ -236,23 +238,57 @@ static bool WriteReadbackPNG(TestContext& ctx, ImageHandle const& rt, int w, int
 
 // ---- Test Functions ----
 
+struct TestDrawTarget
+{
+	castl::shared_ptr<IWindow> window;
+	ImageHandle image;
+	GPUTextureDescriptor descriptor;
+
+	TestDrawTarget(TestContext& ctx, int width, int height, char const* title)
+	{
+		if (ctx.quiet)
+		{
+			image = CreateCaptureRT(ctx, width, height);
+			descriptor = image.GetExternalManagedTexture()->GetDescriptor();
+		}
+		else
+		{
+			window = ctx.pWindowSystem->NewWindow(width, height, title).lock();
+			auto handle = ctx.pGPUBackend->GetWindowHandle(window);
+			descriptor = handle->GetBackbufferDescriptor();
+			image = ImageHandle(handle);
+		}
+	}
+
+	void VerifyOffscreen(TestContext& ctx) const
+	{
+		if (!ctx.quiet) return;
+		std::vector<uint8_t> bytes(GetImageByteSize(descriptor.width, descriptor.height, descriptor.format));
+		auto token = ctx.pGPUBackend->Readback(image, bytes);
+		if (!token) throw std::runtime_error("Offscreen readback failed");
+		token->Wait();
+		for (size_t i = 4; i < bytes.size(); i += 4)
+			if (!std::equal(bytes.begin(), bytes.begin() + 4, bytes.begin() + i)) return;
+		throw std::runtime_error("Offscreen draw produced a uniform image");
+	}
+};
+
 void TestSimpleTriangle(TestContext& ctx)
 {
-	auto newWindow = ctx.pWindowSystem->NewWindow(1024, 512, "Hello Triangle");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, 1024, 512, "Hello Triangle");
 
 	// 端到端（csharp-bindings-generator 任务 3.2）：把窗口登记给 CSharpHost，并打出 C++ 侧的
 	// GetWindowSize 读数 —— 托管侧在第一次 Tick 时会取同一张表、调同一个方法，两处尺寸必须逐字一致。
-	if (auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>())
+	if (auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>(); output.window && pScriptHost)
 	{
-		pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, newWindow.lock().get());
+		pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, output.window.get());
 		// 编号 2 也必须登记（`csharp-window-creation` 任务 3.3 实测发现）：登记表是进程级 static，
 		// 跑全量时这个测试先登记了编号 1，之后 TestScriptHost 的 Tick 就会一路走到托管侧的编号 2
 		// 探针上；那里取不到实例就会写 `s_lastError`，把 TestScriptHost 判红。
 		pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
 		int cppWidth = 0;
 		int cppHeight = 0;
-		newWindow.lock()->GetWindowSize(cppWidth, cppHeight);
+		output.window->GetWindowSize(cppWidth, cppHeight);
 		CA_LOG("C++ 侧窗口尺寸 = {} x {}（托管侧稍后会用同一张表读一次）", cppWidth, cppHeight);
 	}
 	struct VertexStruct
@@ -272,14 +308,14 @@ void TestSimpleTriangle(TestContext& ctx)
 		{{0.0f, 0.5f, 0.5f }, {0.0f, 0.0f, 1.0f}},
 	};
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 	BufferHandle vbuffer(CANAME("TestVertBuffer"));
 	// add-render-readback: render the same content to an external offscreen RT so we can screenshot it.
 	ImageHandle captureRT;
 	int capW = 0, capH = 0;
 	if (ctx.captureFrame >= 0)
 	{
-		auto backDesc = windowHandle->GetBackbufferDescriptor();
+		auto backDesc = output.descriptor;
 		capW = backDesc.width; capH = backDesc.height;
 		captureRT = CreateCaptureRT(ctx, capW, capH);
 	}
@@ -298,8 +334,8 @@ void TestSimpleTriangle(TestContext& ctx)
 			);
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
-	newGraph->Present(windowBackBuffer)
-		.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
+	if (output.window) newGraph->Present(windowBackBuffer);
+	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
 		.ScheduleData(vbuffer, testBuffer.data(), testBuffer.size() * sizeof(testBuffer[0]))
 		.Rast(renderContent(windowBackBuffer));
 	if (ctx.captureFrame >= 0)
@@ -318,10 +354,11 @@ ctx.pWindowSystem->UpdateSystem();
 				WriteReadbackPNG(ctx, captureRT, capW, capH, "TestSimpleTriangle");
 		}
 		ctx.pGPUBackend->WaitIdle();
+		output.VerifyOffscreen(ctx);
 	}
 	else
 	{
-		while (!newWindow.lock()->WindowShouldClose())
+		while (!output.window->WindowShouldClose())
 		{
 			ctx.pWindowSystem->UpdateSystem();
 			auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -336,8 +373,7 @@ ctx.pWindowSystem->UpdateSystem();
 // presented backbuffer) then Readback it, wait, export PNG + assert non-empty.
 void TestReadback(TestContext& ctx)
 {
-	auto newWindow = ctx.pWindowSystem->NewWindow(1024, 512, "TestReadback");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, 1024, 512, "TestReadback");
 	struct VertexStruct
 	{
 		std::array<float, 3> pos;
@@ -362,7 +398,7 @@ void TestReadback(TestContext& ctx)
 		ETextureAccessType::eTransferSrc | ETextureAccessType::eTransferDst | ETextureAccessType::eRT);
 	ImageHandle rtImage(offscreenRT);
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 	BufferHandle vbuffer(CANAME("ReadbackVertBuffer"));
 	// Render the triangle to BOTH the backbuffer (so the present semaphore signals normally —
 	// VUID-vkQueuePresentKHR-pWaitSemaphores-03268 requires signaled present semaphores) and the
@@ -382,8 +418,8 @@ void TestReadback(TestContext& ctx)
 			);
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
-	newGraph->Present(windowBackBuffer)
-		.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
+	if (output.window) newGraph->Present(windowBackBuffer);
+	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
 		.ScheduleData(vbuffer, testBuffer.data(), testBuffer.size() * sizeof(testBuffer[0]))
 		.Rast(makeTrianglePass(windowBackBuffer))
 		.Rast(makeTrianglePass(rtImage));
@@ -403,6 +439,7 @@ void TestReadback(TestContext& ctx)
 		}
 	}
 	ctx.pGPUBackend->WaitIdle();
+	output.VerifyOffscreen(ctx);
 	if (ctx.captureFrame >= 0 && !captured)
 	{
 		// closed-loop validation: a requested readback that produced a null/blank frame is a real failure.
@@ -436,8 +473,7 @@ void TestReadback(TestContext& ctx)
 
 void TestTriangleWithConstantColor(TestContext& ctx)
 {
-	auto newWindow = ctx.pWindowSystem->NewWindow(1024, 512, "Hello Triangle With Constant Color");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, 1024, 512, "Hello Triangle With Constant Color");
 	struct VertexStruct
 	{
 		std::array<float, 3> pos;
@@ -462,16 +498,16 @@ void TestTriangleWithConstantColor(TestContext& ctx)
 		pConstantColor->SetStruct(CANAME("colorStruct"), colorStructs[i], i);
 	}
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 	BufferHandle vbuffer(CANAME("TestVertBuffer"));
 	ImageHandle depthBuffer(CANAME("WindowDepth"));
-	GPUTextureDescriptor depthTextureDesc = windowHandle->GetBackbufferDescriptor();
+	GPUTextureDescriptor depthTextureDesc = output.descriptor;
 	depthTextureDesc.format = ETextureFormat::E_D32_SFLOAT;
 	ImageHandle captureRT;
 	int capW = 0, capH = 0;
 	if (ctx.captureFrame >= 0)
 	{
-		auto backDesc = windowHandle->GetBackbufferDescriptor();
+		auto backDesc = output.descriptor;
 		capW = backDesc.width; capH = backDesc.height;
 		captureRT = CreateCaptureRT(ctx, capW, capH);
 	}
@@ -493,8 +529,8 @@ void TestTriangleWithConstantColor(TestContext& ctx)
 			);
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
-	newGraph->Present(windowBackBuffer)
-		.AllocImage(depthBuffer, depthTextureDesc)
+	if (output.window) newGraph->Present(windowBackBuffer);
+	newGraph->AllocImage(depthBuffer, depthTextureDesc)
 		.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
 		.ScheduleData(vbuffer, testBuffer.data(), testBuffer.size() * sizeof(testBuffer[0]))
 		.Rast(renderContent(windowBackBuffer));
@@ -525,10 +561,11 @@ ctx.pWindowSystem->UpdateSystem();
 				WriteReadbackPNG(ctx, captureRT, capW, capH, "TestTriangleWithConstantColor");
 		}
 		ctx.pGPUBackend->WaitIdle();
+		output.VerifyOffscreen(ctx);
 	}
 	else
 	{
-		while (!newWindow.lock()->WindowShouldClose())
+		while (!output.window->WindowShouldClose())
 		{
 			ctx.pWindowSystem->UpdateSystem();
 			auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -549,8 +586,7 @@ ctx.pWindowSystem->UpdateSystem();
 
 void TestTriangleWithStructuredBufferColor(TestContext& ctx)
 {
-	auto newWindow = ctx.pWindowSystem->NewWindow(1024, 512, "Hello Triangle With Structured Color");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, 1024, 512, "Hello Triangle With Structured Color");
 	struct VertexStruct
 	{
 		std::array<float, 3> pos;
@@ -572,13 +608,13 @@ void TestTriangleWithStructuredBufferColor(TestContext& ctx)
 
 	glm::vec3 testColor = glm::vec3(1.0f, 0.0f, 1.0f);
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 	BufferHandle vbuffer(CANAME("TestVertBuffer"));
 	ImageHandle captureRT;
 	int capW = 0, capH = 0;
 	if (ctx.captureFrame >= 0)
 	{
-		auto backDesc = windowHandle->GetBackbufferDescriptor();
+		auto backDesc = output.descriptor;
 		capW = backDesc.width; capH = backDesc.height;
 		captureRT = CreateCaptureRT(ctx, capW, capH);
 	}
@@ -598,8 +634,8 @@ void TestTriangleWithStructuredBufferColor(TestContext& ctx)
 			);
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
-	newGraph->Present(windowBackBuffer)
-		.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
+	if (output.window) newGraph->Present(windowBackBuffer);
+	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
 		.ScheduleData(vbuffer, testBuffer.data(), testBuffer.size() * sizeof(testBuffer[0]))
 		.AllocBuffer(structuredColorBuffer, GPUBufferDescriptor::Create(1, sizeof(glm::vec3)))
 		.ScheduleData(structuredColorBuffer, &testColor, sizeof(testColor))
@@ -620,10 +656,11 @@ ctx.pWindowSystem->UpdateSystem();
 				WriteReadbackPNG(ctx, captureRT, capW, capH, "TestTriangleWithStructuredBufferColor");
 		}
 		ctx.pGPUBackend->WaitIdle();
+		output.VerifyOffscreen(ctx);
 	}
 	else
 	{
-		while (!newWindow.lock()->WindowShouldClose())
+		while (!output.window->WindowShouldClose())
 		{
 			ctx.pWindowSystem->UpdateSystem();
 			auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -636,8 +673,7 @@ ctx.pWindowSystem->UpdateSystem();
 
 void TestTriangleWithImageBuffer(TestContext& ctx)
 {
-	auto newWindow = ctx.pWindowSystem->NewWindow(1024, 512, "Texture Sampling");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, 1024, 512, "Texture Sampling");
 	struct VertexStruct
 	{
 		std::array<float, 3> pos;
@@ -661,7 +697,7 @@ void TestTriangleWithImageBuffer(TestContext& ctx)
 		2, 3, 0
 	};
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 
 	castl::shared_ptr<GPUTexture> testTexture;
 	castl::shared_ptr<GPUBuffer> testVertexBuffer;
@@ -713,7 +749,7 @@ void TestTriangleWithImageBuffer(TestContext& ctx)
 	int capW = 0, capH = 0;
 	if (ctx.captureFrame >= 0)
 	{
-		auto backDesc = windowHandle->GetBackbufferDescriptor();
+		auto backDesc = output.descriptor;
 		capW = backDesc.width; capH = backDesc.height;
 		captureRT = CreateCaptureRT(ctx, capW, capH);
 	}
@@ -734,8 +770,8 @@ void TestTriangleWithImageBuffer(TestContext& ctx)
 			);
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
-	newGraph->Present(windowBackBuffer)
-		.AllocAndUploadBuffer(vbuffer, testBuffer)
+	if (output.window) newGraph->Present(windowBackBuffer);
+	newGraph->AllocAndUploadBuffer(vbuffer, testBuffer)
 		.AllocAndUploadBuffer(ibuffer, indicesBuffer)
 		.Rast(renderContent(windowBackBuffer));
 	if (ctx.captureFrame >= 0)
@@ -752,10 +788,11 @@ ctx.pWindowSystem->UpdateSystem();
 				WriteReadbackPNG(ctx, captureRT, capW, capH, "TestTriangleWithImageBuffer");
 		}
 		ctx.pGPUBackend->WaitIdle();
+		output.VerifyOffscreen(ctx);
 	}
 	else
 	{
-		while (!newWindow.lock()->WindowShouldClose())
+		while (!output.window->WindowShouldClose())
 		{
 			ctx.pWindowSystem->UpdateSystem();
 			auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -771,8 +808,7 @@ void TestDoublePass(TestContext& ctx)
 {
 	int windowWidth = 1024;
 	int windowHeight = 512;
-	auto newWindow = ctx.pWindowSystem->NewWindow(windowWidth, windowHeight, "Hello Double Pass");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, windowWidth, windowHeight, "Hello Double Pass");
 	struct VertexStruct
 	{
 		std::array<float, 3> pos;
@@ -803,7 +839,7 @@ void TestDoublePass(TestContext& ctx)
 		2, 3, 0
 	};
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 
 	castl::shared_ptr<GPUTexture> testTexture;
 	castl::shared_ptr<GPUBuffer> testVertexBuffer;
@@ -870,7 +906,7 @@ void TestDoublePass(TestContext& ctx)
 	int capW = 0, capH = 0;
 	if (ctx.captureFrame >= 0)
 	{
-		auto backDesc = windowHandle->GetBackbufferDescriptor();
+		auto backDesc = output.descriptor;
 		capW = backDesc.width; capH = backDesc.height;
 		captureRT = CreateCaptureRT(ctx, capW, capH);
 	}
@@ -977,10 +1013,11 @@ ctx.pWindowSystem->UpdateSystem();
 				WriteReadbackPNG(ctx, cullBackRT, capW, capH, "TestDoublePass_cullBack");
 		}
 		ctx.pGPUBackend->WaitIdle();
+		output.VerifyOffscreen(ctx);
 	}
 	else
 	{
-		while (!newWindow.lock()->WindowShouldClose())
+		while (!output.window->WindowShouldClose())
 		{
 			ctx.pWindowSystem->UpdateSystem();
 			auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -993,8 +1030,7 @@ ctx.pWindowSystem->UpdateSystem();
 
 void TestComputeBuffer(TestContext& ctx)
 {
-	auto newWindow = ctx.pWindowSystem->NewWindow(1024, 512, "Compute Modify Vertex Position");
-	auto windowHandle = ctx.pGPUBackend->GetWindowHandle(newWindow.lock());
+	TestDrawTarget output(ctx, 1024, 512, "Compute Modify Vertex Position");
 
 	cacore::HashObj<VertexInputsDescriptor> descs = VertexInputsDescriptor::Create(
 		sizeof(float) * 3,
@@ -1026,7 +1062,7 @@ void TestComputeBuffer(TestContext& ctx)
 	};
 
 
-	ImageHandle windowBackBuffer(windowHandle);
+	auto const& windowBackBuffer = output.image;
 
 	castl::shared_ptr<GPUBuffer> testIndexBuffer;
 
@@ -1063,7 +1099,7 @@ void TestComputeBuffer(TestContext& ctx)
 	int capW = 0, capH = 0;
 	if (ctx.captureFrame >= 0)
 	{
-		auto backDesc = windowHandle->GetBackbufferDescriptor();
+		auto backDesc = output.descriptor;
 		capW = backDesc.width; capH = backDesc.height;
 		captureRT = CreateCaptureRT(ctx, capW, capH);
 		// captureRT2 mirrors dispatch2's output (vbuffer1) so we can verify it was written independently
@@ -1088,8 +1124,8 @@ void TestComputeBuffer(TestContext& ctx)
 			);
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
-	newGraph->Present(windowBackBuffer)
-		.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
+	if (output.window) newGraph->Present(windowBackBuffer);
+	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
 		.AllocBuffer(vbuffer1, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
 		.Comp(ComputeBatch::New(true)
 			.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
@@ -1124,10 +1160,11 @@ auto elapsedTime = timer.now() - startTime;
 				WriteReadbackPNG(ctx, captureRT2, capW, capH, "TestComputeBuffer_d1");
 		}
 		ctx.pGPUBackend->WaitIdle();
+		output.VerifyOffscreen(ctx);
 	}
 	else
 	{
-		while (!newWindow.lock()->WindowShouldClose())
+		while (!output.window->WindowShouldClose())
 		{
 			auto elapsedTime = timer.now() - startTime;
 			auto duration = castl::chrono::duration_cast<castl::chrono::duration<float>>(elapsedTime).count();
@@ -10818,10 +10855,14 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     };
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     check(host && host->IsAvailable(), "scene mesh host unavailable");
-    auto window = ctx.pWindowSystem->NewWindow(320, 240, "Referenced scene mesh").lock();
-    check(bool(window), "scene mesh window unavailable");
-    host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
-    host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+    castl::shared_ptr<IWindow> window;
+    if (!ctx.quiet)
+    {
+        window = ctx.pWindowSystem->NewWindow(320, 240, "Referenced scene mesh").lock();
+        check(bool(window), "scene mesh window unavailable");
+        host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
+        host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+    }
     auto base = cacore::CascadedTemp::Root() / ("scene-mesh-" + std::to_string(GetCurrentProcessId()) +
                                                 "-" + std::to_string(GetTickCount64()));
     auto src = base / "src";
@@ -10887,7 +10928,12 @@ void TestReferencedSceneMeshes(TestContext& ctx)
         int rc = tick(phase);
         auto value = state();
         check(rc > 0 && value.I64("rendered") == 3 && value.I64("meshReads") == 1, std::string("render: ") + host->LastError());
-        auto image = ResolveProbeObjects(value).captureImage;
+        auto objects = ResolveProbeObjects(value);
+        if (ctx.quiet)
+            check(objects.graph && objects.graph->GetFinalizePass().m_PresentBackBuffers.empty() &&
+                  !objects.windowImage.IsValid() && ctx.pWindowSystem->GetWindowCount() == 0,
+                  "offscreen scene created a window or queued a present");
+        auto image = objects.captureImage;
         check(image.IsValid(), "invalid capture");
         auto desc = image.GetExternalManagedTexture()->GetDescriptor();
         std::vector<uint8_t> pixels(size_t(desc.width) * desc.height * 4);
@@ -22639,6 +22685,19 @@ namespace
 	}
 }
 
+struct TestEntry
+{
+	const char* name;
+	void (*run)(TestContext&);
+	bool legacy, quiet, desktop;
+};
+
+static constexpr TestEntry testEntries[] = {
+#define CASE(name, legacy, quiet, desktop) {#name, name, legacy, quiet, desktop},
+#include "TestSuites.inc"
+#undef CASE
+};
+
 int main(int argc, char* argv[])
 {
 	// 第一行：CEF 子进程必须在这里返回（不碰 COM、不继承 MiniDump / CRT 钩子）。
@@ -22672,6 +22731,7 @@ int main(int argc, char* argv[])
 	// ---- CLI Argument Parsing ----
 	castl::string backendName = "vulkan";
 	castl::string testName;
+	castl::string suite;
 	bool listOnly = false;
 	bool showHelp = false;
 	int headlessFrames = 0;
@@ -22686,6 +22746,15 @@ int main(int argc, char* argv[])
 		if (strcmp(argv[i], "--help") == 0)
 		{
 			showHelp = true;
+		}
+		else if (strcmp(argv[i], "--suite") == 0)
+		{
+			if (++i >= argc || (strcmp(argv[i], "quiet") && strcmp(argv[i], "desktop")))
+			{
+				std::cerr << "Error: --suite requires quiet or desktop\n";
+				return 1;
+			}
+			suite = argv[i];
 		}
 		else if (strcmp(argv[i], "--list") == 0)
 		{
@@ -22807,6 +22876,8 @@ int main(int argc, char* argv[])
 		std::cout << "Options:\n";
 		std::cout << "  --backend <vulkan|d3d12>   Select GPU backend (default: vulkan)\n";
 		std::cout << "  --test <name>              Run a specific test by name\n";
+		std::cout << "  --suite <quiet|desktop>    Select offscreen or desktop integration tests\n";
+		std::cout << "  --show-window-seconds <N>   Keep the desktop session visible for N seconds\n";
 		std::cout << "  --list                     List all available tests\n";
 		std::cout << "  --headless <N>             Run N frames then exit (headless mode)\n";
 		std::cout << "  --headless-timeout <N>     Headless timeout in seconds (default: 60)\n";
@@ -22817,116 +22888,36 @@ int main(int argc, char* argv[])
 		return 0;
 	}
 
-	// --list
+	bool const quiet = suite == "quiet";
+	std::vector<const TestEntry*> selected;
+	for (auto const& entry : testEntries)
+	{
+		if (!testName.empty() && testName != entry.name) continue;
+		if (quiet && !entry.quiet) continue;
+		if (suite == "desktop" && !entry.desktop) continue;
+		if (suite.empty() && !listOnly && testName.empty() && !entry.legacy) continue;
+		selected.push_back(&entry);
+	}
+	if (selected.empty() || (quiet && showWindowSeconds > 0))
+	{
+		std::cerr << "Unknown test or incompatible suite/window selection: "
+		          << suite.c_str() << " " << testName.c_str() << std::endl;
+		return 1;
+	}
 	if (listOnly)
 	{
 		std::cout << "Available tests:\n";
-		std::cout << "  TestSimpleTriangle\n";
-		std::cout << "  TestTriangleWithConstantColor\n";
-		std::cout << "  TestTriangleWithStructuredBufferColor\n";
-		std::cout << "  TestTriangleWithImageBuffer\n";
-		std::cout << "  TestDoublePass\n";
-		std::cout << "  TestComputeBuffer\n";
-		std::cout << "  TestReadback\n";
-		std::cout << "  TestEmptyGPUGraph\n";
-		std::cout << "  TestReverseVoidCallback\n";
-		std::cout << "  TestIMGUI\n";
-		std::cout << "  TestScriptHost\n";
-		std::cout << "  TestCSharpWindow\n";
-		std::cout << "  TestCSharpTriangle\n";
-		// csharp-scene-foundation 3.2：第 19 项（场景模型 / 序列化 / 生命周期 / 场景→图）。
-		// 也要用 C#，所以全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前（见 run-all 那段）。
-		std::cout << "  TestCSharpScene\n";
-		std::cout << "  TestCSharpWindowCallbacks\n";
-		std::cout << "  TestGPUTiming\n";
-		// csharp-render-shader-constants 任务 1.2：第 14 项
-		std::cout << "  TestCSharpConstantColor\n";
-		// csharp-render-structured-buffer 任务 1.2：第 15 项（`--list` 顺序 ≠ 全量执行顺序：
-		// 全量里它必须排在 `TestCSharpWindowCallbacks` 之前，见 run-all 那段的注释）
-		std::cout << "  TestCSharpStructuredBuffer\n";
-		// csharp-render-texture-sampling 任务 1.2：第 16 项（同样：`--list` 里排最后，
-		// 全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前）
-		std::cout << "  TestCSharpTextureSampling\n";
-		// editor-window-panel 3.1：第 18 项（单窗口分栏面板 + scene view）。0.2 阶段先由它承载 WebView2
-		// 贴附探针；全量执行位置见 run-all 那段（要用 C#，必须排在 `TestCSharpWindowCallbacks` 之前）。
-		std::cout << "  TestEditorWindowPanel\n";
-		// io-error-channel 任务 4.2 / 5.1：第 17 项（批式读写的失败通道与资源加载失败透出；
-		// 不开窗口、不用 C#，所以全量里放哪都不影响别的用例，见 run-all 那段）
-		std::cout << "  TestIOErrorChannel\n";
-		// csharp-reverse-interface-binding 8.1：第 20 项（C# 工厂/资源经反向代理被 C++ 调到；
-		// 要用 C#，全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前）。
-		std::cout << "  TestCSharpResourceFactory\n";
-		// resource-importer-refactor 4.2：第 21 项（导入器双反向 + 拉取式管线 + 导入器级字节对拍；
-		// 要用 C#，全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前）。
-		std::cout << "  TestCSharpImporter\n";
-		// csharp-resource-asset-foundation 4.2：第 22 项（门面自助注册表 + C# 资产自读加载 + 两后端像素；
-		// 要用 C#，全量执行位置必须排在 `TestCSharpWindowCallbacks` 之前）。
-		std::cout << "  TestCSharpAssets\n";
-		std::cout << "  TestReferencedSceneMeshes\n";
-		std::cout << "  TestGeneratedAssetCodecs\n";
-		// editor-asset-browser 4.1：第 23 项（只读资产浏览器：list-assets / assets-changed / 显示提供者）。
-		// **独立进程跑**（design D8：编辑器服务是进程级一次性状态机，与 TestEditorWindowPanel 不能同进程），
-		// 所以它进了清单但**不进下面的全量顺序跑**，只按 `--test TestEditorAssetBrowser` 跑。
-		std::cout << "  TestEditorAssetBrowser\n";
-		// editor-web-render-spike 2.2：第 24 项（D3D12 共享纹理 → WebView2 网页 canvas 的渲染原型）。
-		// 同样是独立进程用例（同一个一次性状态机的理由），只按
-		// `--test TestWebRenderSpike --backend d3d12` 跑；进了清单但不进全量顺序跑。
-		std::cout << "  TestWebRenderSpike\n";
-		// source-importers-png-obj 3.1：第 25 项（PNG/OBJ 源导入器：镜像路径落盘 + 裸字节对拍 +
-		// 资产浏览器 list-assets 联动 + 红态读数）。**独立进程跑**（编辑器服务一次性状态机 + 换资源根），
-		// 所以它进了清单但**不进下面的全量顺序跑**，只按 `--test TestSourceImporters` 跑。
-		std::cout << "  TestSourceImporters\n";
-		// editor-code-source-display 3.1：第 26 项（代码型隐程序集显源：shLib 字节读源路径 + 手写 C# 源 +
-		// 注册显示资源 + 同进程差分红态）。**独立进程跑**（编辑器服务一次性状态机 + 换资源根 / 工程根），
-		// 所以它进了清单但**不进下面的全量顺序跑**，只按 `--test TestCodeSourceDisplay` 跑。
-		std::cout << "  TestCodeSourceDisplay\n";
-		// unified-content-resource-model 4.1：第 27 项（统一内容根：游戏程序集加载与钩子 + 内容根混放树 +
-		// 脚本导入器注册 GameScripts.dll + 空内容根空态）。**独立进程跑**（编辑器服务一次性状态机 +
-		// 换资源根 / 工程根），进了清单但不进全量顺序跑，只按 `--test TestUnifiedContentModel` 跑。
-		std::cout << "  TestUnifiedContentModel\n";
-		// imgui-editor-framework 2.1：第 28 项（IImGui 5 方法正向绑定 + ImGuiBinding 转发 + 输入注入 +
-		// 读数文件 + 独立 oracle）。**独立进程跑**（IMGUIContext 上下文只初始化一次），进了清单但
-		// **不进下面的全量顺序跑**，只按 `--test TestImGuiBinding --headless 8` 或交互模式（2.2 截图）跑。
-		std::cout << "  TestImGuiBinding\n";
-		// imgui-docking-sceneview：四条独立进程用例（IMGUIContext 上下文只初始化一次 + 门控帧路径独占），
-		// 只按 `--test <名字>` 单跑，不进全量顺序跑。
-		std::cout << "  TestImGuiDockingFrame\n";
-		std::cout << "  TestImGuiDockingLayout\n";
-		std::cout << "  TestImGuiSceneViewSpike\n";
-		std::cout << "  TestImGuiDockingSceneView\n";
-		// 多原生窗口（ImGui 多视口）验证：同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
-		// 门控帧路径独占），只按 `--test TestImGuiMultiViewport --headless N` 单跑，不进全量顺序跑。
-		std::cout << "  TestImGuiMultiViewport\n";
-		// imgui-webview-spike 1.1/2.1/3.1：第 34 项（窗口模式 WebView2 挂主窗 HWND + CapturePreview 像素桥 +
-		// CDP 输入注入 + ExecuteScript 页面握手）。同样是独立进程用例（IMGUIContext 上下文只初始化
-		// 一次 + 门控帧路径独占），只按 `--test TestImGuiWebViewPanel --headless N` 单跑，不进全量顺序跑。
-		std::cout << "  TestImGuiWebViewPanel\n";
-		// imgui-asset-browser 1.1/2.1/3.1：第 35 项（仅后端服务 + 资产浏览器 ImGui 窗 + 真实资产树 oracle +
-		// 折叠/刷新完整转发链 + 四红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
-		// 门控帧路径独占 + 编辑器服务一次性状态机），只按 `--test TestImGuiAssetBrowser --headless N` 单跑。
-		std::cout << "  TestImGuiAssetBrowser\n";
-		// editor-imgui-shell 4.2：第 36 项（C++ 帧宿主 + C# ImGui 壳五窗 + 场景外部纹理 / 资产面板 /
-		// 捕获节奏 / 读数通道 / 关停）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
-		// 门控帧路径独占 + 编辑器服务一次性状态机），进了清单但不进全量顺序跑，
-		// 只按 `--test TestEditorImGuiShell --headless N` 单跑。
-		std::cout << "  TestEditorImGuiShell\n";
-		// editor-agent-control 3.1：agent 三命令（ui-screenshot / ui-action / ui-query）+ 五红态
-		//（门控关 / wrong-src / no-inject / stale-query / 最小化）。同样是独立进程用例（编辑器服务
-		// 一次性状态机 + 要开关 agent 门控、最小化窗口），进了清单但**不进全量顺序跑**，
-		// 只按 `--test TestEditorAgentControl --backend vulkan|d3d12` 单跑。
-		std::cout << "  TestEditorAgentControl\n";
-		// cef-realtime-web-panel 4.1：第 37 项（CEF 实时面板：D1a 条纹 / CDP oracle / CEF 原生输入 /
-		// 性能 / 两后端 / 三门控红态）。同样是独立进程用例（IMGUIContext 上下文只初始化一次 +
-		// 门控帧路径独占 + 编辑器服务一次性状态机 + CEF 进程级单例），进了清单但不进全量顺序跑，
-		// 只按 `--test TestCefWebPanel --headless N` 单跑（门控红态另起进程带 CASCADED_CEF_GATE）。
-		std::cout << "  TestCefWebPanel\n";
-		// dock-drop-retarget 1.1：第 38 项（兜底落点解析纯函数，三组字面期望）。不建窗、不开画面，
-		// 只按 `--test TestDockDropRetarget --backend d3d12 --headless 5` 单跑，不进全量顺序跑
-		//（全量条数固定 22，基线逐条比较靠它）。
-		std::cout << "  TestDockDropRetarget\n";
+		for (auto const* entry : selected) std::cout << "  " << entry->name << '\n';
 		return 0;
 	}
-
+	if (quiet)
+	{
+		if (headlessFrames == 0) headlessFrames = 10;
+		SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+		_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+		_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
+	}
 	// 任务 2.2（design D4）：非 headless 带 --capture —— 写图仅在 headless 生效，但交互模式
 	// TestReadback 的单帧路径确实会写 PNG（依赖 test_output 目录已存在），所以只警告、不拒绝。
 	if (headlessFrames <= 0 && captureFrame >= 0)
@@ -22952,6 +22943,7 @@ int main(int argc, char* argv[])
 
 	// ---- Initialize TestContext ----
 	TestContext ctx;
+	ctx.quiet = quiet;
 	ctx.headlessFrames = headlessFrames;
 	ctx.captureFrame = captureFrame;
 	ctx.backendName = backendName;
@@ -23209,214 +23201,8 @@ int main(int argc, char* argv[])
 		return (exitCode == 0);
 	};
 
-	// ---- Run Tests ----
-	if (!testName.empty())
-	{
-		// Single test dispatch
-		if (strcmp(testName.c_str(), "TestSimpleTriangle") == 0)
-			runTestWithDiagnostics("TestSimpleTriangle", TestSimpleTriangle);
-		else if (strcmp(testName.c_str(), "TestTriangleWithConstantColor") == 0)
-			runTestWithDiagnostics("TestTriangleWithConstantColor", TestTriangleWithConstantColor);
-		else if (strcmp(testName.c_str(), "TestTriangleWithStructuredBufferColor") == 0)
-			runTestWithDiagnostics("TestTriangleWithStructuredBufferColor", TestTriangleWithStructuredBufferColor);
-		else if (strcmp(testName.c_str(), "TestTriangleWithImageBuffer") == 0)
-			runTestWithDiagnostics("TestTriangleWithImageBuffer", TestTriangleWithImageBuffer);
-		else if (strcmp(testName.c_str(), "TestDoublePass") == 0)
-			runTestWithDiagnostics("TestDoublePass", TestDoublePass);
-		else if (strcmp(testName.c_str(), "TestComputeBuffer") == 0)
-			runTestWithDiagnostics("TestComputeBuffer", TestComputeBuffer);
-		else if (strcmp(testName.c_str(), "TestReverseVoidCallback") == 0)
-			runTestWithDiagnostics("TestReverseVoidCallback", TestReverseVoidCallback);
-		else if (strcmp(testName.c_str(), "TestEmptyGPUGraph") == 0)
-			runTestWithDiagnostics("TestEmptyGPUGraph", TestEmptyGPUGraph);
-		else if (strcmp(testName.c_str(), "TestReadback") == 0)
-			runTestWithDiagnostics("TestReadback", TestReadback);
-		else if (strcmp(testName.c_str(), "TestIMGUI") == 0)
-			runTestWithDiagnostics("TestIMGUI", TestIMGUI);
-		else if (strcmp(testName.c_str(), "TestImGuiBinding") == 0)
-			// imgui-editor-framework 2.1：独立进程用例，只走这条单跑分发，不排进下面的全量顺序跑。
-			runTestWithDiagnostics("TestImGuiBinding", TestImGuiBinding);
-		else if (strcmp(testName.c_str(), "TestImGuiDockingFrame") == 0)
-			// imgui-docking-sceneview 2.1：独立进程用例（门控帧路径 + 反向回调），只单跑。
-			runTestWithDiagnostics("TestImGuiDockingFrame", TestImGuiDockingFrame);
-		else if (strcmp(testName.c_str(), "TestImGuiDockingLayout") == 0)
-			// imgui-docking-sceneview 3.1：独立进程用例（DockBuilder 默认布局 + 窗矩形读数），只单跑。
-			runTestWithDiagnostics("TestImGuiDockingLayout", TestImGuiDockingLayout);
-		else if (strcmp(testName.c_str(), "TestImGuiSceneViewSpike") == 0)
-			// imgui-docking-sceneview 1.1：独立进程用例（跨图排序 spike），只单跑。
-			runTestWithDiagnostics("TestImGuiSceneViewSpike", TestImGuiSceneViewSpike);
-		else if (strcmp(testName.c_str(), "TestImGuiDockingSceneView") == 0)
-			// imgui-docking-sceneview 4.1/5.1：独立进程用例（SceneView 显示 + 三红态），只单跑。
-			runTestWithDiagnostics("TestImGuiDockingSceneView", TestImGuiDockingSceneView);
-		else if (strcmp(testName.c_str(), "TestImGuiMultiViewport") == 0)
-			// 多原生窗口（ImGui 多视口）：独立进程用例（门控帧路径 + IMGUIContext 上下文只初始化一次），只单跑。
-			runTestWithDiagnostics("TestImGuiMultiViewport", TestImGuiMultiViewport);
-		else if (strcmp(testName.c_str(), "TestImGuiWebViewPanel") == 0)
-			// imgui-webview-spike 1.1/2.1/3.1：独立进程用例（WebView2 宿主 + 门控帧路径），只单跑。
-			runTestWithDiagnostics("TestImGuiWebViewPanel", TestImGuiWebViewPanel);
-		else if (strcmp(testName.c_str(), "TestImGuiAssetBrowser") == 0)
-			// imgui-asset-browser 1.1/2.1/3.1：独立进程用例（仅后端编辑器服务 + 资产浏览器 ImGui 窗），只单跑。
-			runTestWithDiagnostics("TestImGuiAssetBrowser", TestImGuiAssetBrowser);
-		else if (strcmp(testName.c_str(), "TestEditorImGuiShell") == 0)
-			// editor-imgui-shell 1.1/2.1/3.1/4.2：独立进程用例（C++ 帧宿主 + 生产 ImGui 壳五窗），只单跑。
-			runTestWithDiagnostics("TestEditorImGuiShell", TestEditorImGuiShell);
-		else if (strcmp(testName.c_str(), "TestEditorAgentControl") == 0)
-			// editor-agent-control 3.1：独立进程用例（agent 三命令 + 五红态；开关门控、最小化窗口），只单跑。
-			runTestWithDiagnostics("TestEditorAgentControl", TestEditorAgentControl);
-		else if (strcmp(testName.c_str(), "TestCefWebPanel") == 0)
-			// cef-realtime-web-panel 4.1：独立进程用例（CEF 实时面板 + C# 壳 + CDP oracle），只单跑。
-			runTestWithDiagnostics("TestCefWebPanel", TestCefWebPanel);
-		else if (strcmp(testName.c_str(), "TestDockDropRetarget") == 0)
-			// dock-drop-retarget 1.1：独立进程用例（纯函数单测，不建窗、不开画面），只单跑。
-			runTestWithDiagnostics("TestDockDropRetarget", TestDockDropRetarget);
-		else if (strcmp(testName.c_str(), "TestScriptHost") == 0)
-	{
-		runTestWithDiagnostics("TestScriptHost", TestScriptHost);
-		runTestWithDiagnostics("TestCSharpWindow", TestCSharpWindow);
-	}
-	else if (strcmp(testName.c_str(), "TestCSharpWindow") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpWindow", TestCSharpWindow);
-	}
-		else if (strcmp(testName.c_str(), "TestGPUTiming") == 0)
-	{
-		runTestWithDiagnostics("TestGPUTiming", TestGPUTiming);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpWindowCallbacks") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpWindowCallbacks", TestCSharpWindowCallbacks);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpTriangle") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpTriangle", TestCSharpTriangle);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpConstantColor") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpConstantColor", TestCSharpConstantColor);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpStructuredBuffer") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpStructuredBuffer", TestCSharpStructuredBuffer);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpTextureSampling") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpTextureSampling", TestCSharpTextureSampling);
-	}
-		else if (strcmp(testName.c_str(), "TestEditorWindowPanel") == 0)
-	{
-		runTestWithDiagnostics("TestEditorWindowPanel", TestEditorWindowPanel);
-	}
-        else if (strcmp(testName.c_str(), "TestReferencedSceneMeshes") == 0)
-        {
-            runTestWithDiagnostics("TestReferencedSceneMeshes", TestReferencedSceneMeshes);
-        }
-        else if (strcmp(testName.c_str(), "TestGeneratedAssetCodecs") == 0)
-        {
-            runTestWithDiagnostics("TestGeneratedAssetCodecs", TestGeneratedAssetCodecs);
-        }
-		else if (strcmp(testName.c_str(), "TestScopedScriptTasks") == 0)
-	{
-		runTestWithDiagnostics("TestScopedScriptTasks", TestScopedScriptTasks);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpScene") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpScene", TestCSharpScene);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpResourceFactory") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpResourceFactory", TestCSharpResourceFactory);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpImporter") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpImporter", TestCSharpImporter);
-	}
-		else if (strcmp(testName.c_str(), "TestCSharpAssets") == 0)
-	{
-		runTestWithDiagnostics("TestCSharpAssets", TestCSharpAssets);
-	}
-		else if (strcmp(testName.c_str(), "TestEditorAssetBrowser") == 0)
-	{
-		// 独立进程用例（design D8）：只走这条单跑分发，不排进下面的全量顺序跑。
-		runTestWithDiagnostics("TestEditorAssetBrowser", TestEditorAssetBrowser);
-	}
-		else if (strcmp(testName.c_str(), "TestWebRenderSpike") == 0)
-	{
-		// editor-web-render-spike 2.2：独立进程用例（编辑器服务一次性状态机），只支持 --backend d3d12。
-		runTestWithDiagnostics("TestWebRenderSpike", TestWebRenderSpike);
-	}
-		else if (strcmp(testName.c_str(), "TestSourceImporters") == 0)
-	{
-		// source-importers-png-obj 3.1：独立进程用例（编辑器服务一次性状态机 + 换资源根 / 注册表），
-		// 只走这条单跑分发，不排进下面的全量顺序跑。
-		runTestWithDiagnostics("TestSourceImporters", TestSourceImporters);
-	}
-		else if (strcmp(testName.c_str(), "TestCodeSourceDisplay") == 0)
-	{
-		// editor-code-source-display 3.1：独立进程用例（编辑器服务一次性状态机 + 换资源根 / 工程根），
-		// 只走这条单跑分发，不排进下面的全量顺序跑。
-		runTestWithDiagnostics("TestCodeSourceDisplay", TestCodeSourceDisplay);
-	}
-		else if (strcmp(testName.c_str(), "TestUnifiedContentModel") == 0)
-	{
-		// unified-content-resource-model 4.1：独立进程用例（编辑器服务一次性状态机 + 换资源根 / 工程根 +
-		// 注册脚本导入器），只走这条单跑分发，不排进下面的全量顺序跑。
-		runTestWithDiagnostics("TestUnifiedContentModel", TestUnifiedContentModel);
-	}
-		else if (strcmp(testName.c_str(), "TestIOErrorChannel") == 0)
-	{
-		runTestWithDiagnostics("TestIOErrorChannel", TestIOErrorChannel);
-	}
-		else
-		{
-			std::cerr << "Error: Unknown test: " << testName.c_str() << std::endl;
-			std::cerr << "Use --list to see available tests." << std::endl;
-			return 1;
-		}
-	}
-	else
-	{
-		// Run all tests in order
-		runTestWithDiagnostics("TestSimpleTriangle", TestSimpleTriangle);
-		runTestWithDiagnostics("TestTriangleWithConstantColor", TestTriangleWithConstantColor);
-		runTestWithDiagnostics("TestTriangleWithStructuredBufferColor", TestTriangleWithStructuredBufferColor);
-		runTestWithDiagnostics("TestTriangleWithImageBuffer", TestTriangleWithImageBuffer);
-		runTestWithDiagnostics("TestDoublePass", TestDoublePass);
-		runTestWithDiagnostics("TestComputeBuffer", TestComputeBuffer);
-		runTestWithDiagnostics("TestReadback", TestReadback);
-		runTestWithDiagnostics("TestIMGUI", TestIMGUI);
-		runTestWithDiagnostics("TestScriptHost", TestScriptHost);
-		runTestWithDiagnostics("TestCSharpWindow", TestCSharpWindow);
-		runTestWithDiagnostics("TestCSharpTriangle", TestCSharpTriangle);
-		runTestWithDiagnostics("TestGPUTiming", TestGPUTiming);
-		// 常量色参数测试也要用 C#：必须排在 `TestCSharpWindowCallbacks`（它会显式关掉托管运行时）之前。
-		runTestWithDiagnostics("TestCSharpConstantColor", TestCSharpConstantColor);
-		// 结构化缓冲探针同样要用 C#：`--list` 里它紧跟常量色，但**全量执行位置必须在这里** ——
-		// `TestCSharpWindowCallbacks` 会显式关闭托管运行时，把它排在那个用例之后就再也拿不到 C#。
-		runTestWithDiagnostics("TestCSharpStructuredBuffer", TestCSharpStructuredBuffer);
-		// 纹理采样探针同样要用 C#：**全量执行位置必须在这里**、排在 `TestCSharpWindowCallbacks` 之前
-		//（那个用例会显式关闭托管运行时，排在它之后就再也拿不到 C#）。
-		runTestWithDiagnostics("TestCSharpTextureSampling", TestCSharpTextureSampling);
-		// editor-window-panel 3.1：第 18 用例（WebView2 面板 + scene view）。同样要用 C#，必须排在
-		// `TestCSharpWindowCallbacks`（它会显式关掉托管运行时）之前。
-		runTestWithDiagnostics("TestEditorWindowPanel", TestEditorWindowPanel);
-		// io-error-channel 任务 4.2：批式读写的失败通道与资源加载失败透出。它不开窗口、不用 C#，
-		// 放在 `TestCSharpWindowCallbacks` 之前（那条会关掉托管运行时；这条与 C# 无关，位置只为好读）。
-		runTestWithDiagnostics("TestIOErrorChannel", TestIOErrorChannel);
-		// csharp-scene-foundation 3.2：第 19 用例。同样要用 C#，必须排在
-		// `TestCSharpWindowCallbacks`（它会显式关掉托管运行时）之前。
-		runTestWithDiagnostics("TestCSharpScene", TestCSharpScene);
-		// csharp-reverse-interface-binding 8.1：第 20 用例。同样要用 C#，必须排在
-		// `TestCSharpWindowCallbacks`（它会显式关掉托管运行时）之前。
-		runTestWithDiagnostics("TestCSharpResourceFactory", TestCSharpResourceFactory);
-		// resource-importer-refactor 4.2：第 21 用例。同样要用 C#，必须排在
-		// `TestCSharpWindowCallbacks`（它会显式关掉托管运行时）之前。
-		runTestWithDiagnostics("TestCSharpImporter", TestCSharpImporter);
-		// csharp-resource-asset-foundation 4.2：第 22 用例（门面注册表 + 资产自读加载 + 索引绘制像素）。
-		// 同样要用 C#，必须排在 `TestCSharpWindowCallbacks`（它会显式关掉托管运行时）之前。
-		runTestWithDiagnostics("TestCSharpAssets", TestCSharpAssets);
-		// 关闭运行时的用例放在最后：它会显式调用 `IScriptHost::Shutdown`，之后的用例不可能再用 C#。
-		runTestWithDiagnostics("TestCSharpWindowCallbacks", TestCSharpWindowCallbacks);
-	}
+	for (auto const* entry : selected)
+		runTestWithDiagnostics(entry->name, entry->run);
 
 	// 任务 3.2：`--show-window-seconds N` —— 所有选中的测试跑完之后，再保持 N 秒：
 	// 每轮 `Tick()` + `UpdateSystem()`，期间不关脚本建的窗口（脚本本来就没关，这里也不去动它）。

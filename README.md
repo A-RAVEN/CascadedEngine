@@ -16,7 +16,7 @@ python build.py --config Debug
 - `GPUBackendTester.exe --backend vulkan|d3d12 --list|--test <名>|--headless <N>` —— 后端/集成。
 - `Tools/check_*.py` + `Tools/CodeGen/check_*.py` —— 进程级断言。
 
-无人值守双后端回归运行 `python Tools/run_gpu_regression.py`。每轮单独保存报告，默认每个后端限时 240 秒、日志上限 64 MiB。测试分层与清单见 [`docs/testing.md`](docs/testing.md)。
+日常双后端 GPU 回归运行 `python Tools/run_gpu_regression.py`，默认离屏绘制并监测弹窗和前台激活。需要验证真实呈现和窗口交互时运行 `python Tools/run_gpu_regression.py --suite desktop`。每轮单独保存报告，默认每个后端限时 240 秒、日志上限 64 MiB。测试分层与清单见 [`docs/testing.md`](docs/testing.md)。
 
 ## 文档导航
 

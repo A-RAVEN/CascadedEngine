@@ -8,7 +8,7 @@
 // `UserScript.OnStart(scene)`；重复注册**同一个**场景对象不再调（spec 的 OnStart 场景）。
 // 想停掉场景渲染就调 `Unregister()`；此后 Tick 回到零行为。
 //
-// 后端与窗口系统由宿主（Host.Tick）经 `Attach` 交过来。场景渲染到**自己建的窗口**
+// 宿主通过 Attach 提供后端及目标。离屏宿主直接提供纹理，窗口模式将场景渲染到自己的窗口
 // （`IWindowSystem.NewWindow`，尺寸取宿主绑定窗口的尺寸）并另建一张同尺寸离屏捕获目标（像素证据走这张）。
 // 为什么建自己的窗口而不是直接画宿主那个：宿主手上的 `IWindow` 表面是「实例指针 + 句柄 0」形态
 // （`Host.EnsureBound` 只拿到实例指针），拿它去 `CRenderBackend.GetWindowHandle` 会被判句柄失效；
@@ -37,6 +37,7 @@ namespace Scripting.Managed.Scene
         private static ScriptRenderBackend s_Backend;
         private static IWindowSystem s_Windows;
         private static IWindow s_HostWindow;
+        private static ScriptRenderTarget s_OffscreenTarget;
         private static IWindow s_SceneWindow;
         private static int s_RenderFrameCount;
 
@@ -236,15 +237,15 @@ namespace Scripting.Managed.Scene
         /// 宿主把当前的后端、窗口系统与它绑定的那个窗口（只用来读尺寸）交过来。引用一变就释放旧表面与旧窗口
         /// —— 旧后端或旧窗口上的表面在重绑之后已经失效（沿用 `Host.EnsureBound` 重绑时作废旧表面的既有纪律）。
         /// </summary>
-        internal static void Attach(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow)
+        internal static void Attach(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow, ScriptRenderTarget offscreenTarget)
         {
-            lock (RenderGate) AttachCore(backend, windows, hostWindow);
+            lock (RenderGate) AttachCore(backend, windows, hostWindow, offscreenTarget);
         }
 
-        private static void AttachCore(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow)
+        private static void AttachCore(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow, ScriptRenderTarget offscreenTarget)
         {
             if (ReferenceEquals(backend, s_Backend) && ReferenceEquals(windows, s_Windows) &&
-                ReferenceEquals(hostWindow, s_HostWindow))
+                ReferenceEquals(hostWindow, s_HostWindow) && ReferenceEquals(offscreenTarget, s_OffscreenTarget))
             {
                 return;
             }
@@ -253,6 +254,7 @@ namespace Scripting.Managed.Scene
             s_Backend = backend;
             s_Windows = windows;
             s_HostWindow = hostWindow;
+            s_OffscreenTarget = offscreenTarget;
         }
 
         /// <summary>
@@ -285,7 +287,7 @@ namespace Scripting.Managed.Scene
                 throw new SceneRenderException($"场景运行时：未知的自检模式 {s_SelfTestMode}");
             }
             // design D5：先调钩子（dt 就是引擎这一帧给的值），再翻译成图。
-            if (s_Backend == null || s_Windows == null)
+            if (s_Backend == null || (s_OffscreenTarget == null && s_Windows == null))
             {
                 throw new SceneRenderException(
                     "场景渲染：没有可用的渲染后端或窗口系统（宿主没有把后端 / 窗口交过来，或渲染表没绑上）");
@@ -293,7 +295,7 @@ namespace Scripting.Managed.Scene
             if (rendererOwner != scope) ReleaseRenderer();
             if (s_Renderer == null)
             {
-                s_Renderer = new SceneRenderer(s_Backend, EnsureSceneWindow());
+                s_Renderer = new SceneRenderer(s_Backend, s_OffscreenTarget == null ? EnsureSceneWindow() : null, s_OffscreenTarget);
                 rendererOwner = scope;
             }
             bool submitted;
@@ -354,6 +356,7 @@ namespace Scripting.Managed.Scene
             s_Backend = null;
             s_Windows = null;
             s_HostWindow = null;
+            s_OffscreenTarget = null;
         }
 
         private static void ReleaseRenderer()

@@ -5,7 +5,7 @@
 //      局部坐标先乘 Transform.Scale、再加 Transform.Position（位移 + 缩放），
 //      网格顶点色乘以实体的 MeshRenderer.Color；
 //   ② 按 ShaderPath 分组：同一份着色器的实体合并进**同一个 pass**（一张顶点缓冲里串起多个三角形）。
-//      图里每个分组两个同逻辑 pass（窗口目标 + 同尺寸离屏捕获目标），最后 Present 窗口目标；
+//      每组向选定目标各提交一个 pass。窗口模式同时绘制捕获纹理并呈现，离屏模式只写宿主纹理。
 //      翻译结果（着色器路径 + 顶点字节）与上一帧相同就复用同一张图重复提交
 //      （与 EditorSceneView 每帧 SubmitGraph 同一语义，糖层 SubmitGraph 支持「已落盘则跳过 Materialize」）；
 //   ③ SubmitGraph + WaitIdle（同步语义与既有三角形探针一致）。
@@ -34,7 +34,7 @@ using Scripting.Generated.Bindings.GraphicsBackend;
 namespace Scripting.Managed.Scene
 {
     /// <summary>
-    /// 一个活动场景的渲染器：持有窗口目标、同尺寸离屏捕获目标与一张图，按内容变化重建、每帧提交。
+    /// 活动场景共用一套翻译与建图逻辑，按宿主提供的目标绘制，内容变化时重建。
     /// 只在有活动场景时被创建（`SceneRuntime`）；无活动场景时这个对象根本不存在。
     /// </summary>
     internal sealed class SceneRenderer : IDisposable
@@ -53,6 +53,7 @@ namespace Scripting.Managed.Scene
 
         private readonly ScriptRenderBackend m_Backend;
         private readonly IWindow m_Window;
+        private readonly ScriptRenderTarget m_OffscreenTarget;
         private ScriptRenderTarget m_WindowTarget;
         private ScriptRenderTarget m_CaptureTarget;
         private ScriptRenderGraph m_Graph;
@@ -63,10 +64,11 @@ namespace Scripting.Managed.Scene
         private int m_ShaderGroups;
         private bool m_Disposed;
 
-        internal SceneRenderer(ScriptRenderBackend backend, IWindow window)
+        internal SceneRenderer(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget)
         {
             m_Backend = backend;
             m_Window = window;
+            m_OffscreenTarget = offscreenTarget;
         }
 
         /// <summary>图对象地址（读数用；图不存在时 0）。</summary>
@@ -306,24 +308,28 @@ namespace Scripting.Managed.Scene
             DisposeSurfaces();
             try
             {
-                m_WindowTarget = m_Backend.GetWindowTarget(m_Window);
-                if (m_WindowTarget == null)
+                m_CaptureTarget = m_OffscreenTarget;
+                if (m_OffscreenTarget == null)
                 {
-                    error = "场景渲染：GetWindowTarget 返回空：" + m_Backend.GetLastError();
-                    return false;
-                }
-                uint width = m_WindowTarget.GetWidth();
-                uint height = m_WindowTarget.GetHeight();
-                if (width == 0u || height == 0u)
-                {
-                    error = "场景渲染：窗口目标尺寸为零（" + width + "x" + height + "），无法建同尺寸离屏捕获目标";
-                    return false;
-                }
-                m_CaptureTarget = m_Backend.CreateCaptureTarget(width, height);
-                if (m_CaptureTarget == null)
-                {
-                    error = "场景渲染：CreateCaptureTarget 返回空：" + m_Backend.GetLastError();
-                    return false;
+                    m_WindowTarget = m_Backend.GetWindowTarget(m_Window);
+                    if (m_WindowTarget == null)
+                    {
+                        error = "场景渲染：GetWindowTarget 返回空：" + m_Backend.GetLastError();
+                        return false;
+                    }
+                    uint width = m_WindowTarget.GetWidth();
+                    uint height = m_WindowTarget.GetHeight();
+                    if (width == 0u || height == 0u)
+                    {
+                        error = "场景渲染：窗口目标尺寸为零（" + width + "x" + height + "），无法建同尺寸离屏捕获目标";
+                        return false;
+                    }
+                    m_CaptureTarget = m_Backend.CreateCaptureTarget(width, height);
+                    if (m_CaptureTarget == null)
+                    {
+                        error = "场景渲染：CreateCaptureTarget 返回空：" + m_Backend.GetLastError();
+                        return false;
+                    }
                 }
                 m_Graph = m_Backend.CreateGraph();
                 if (m_Graph == null)
@@ -353,7 +359,7 @@ namespace Scripting.Managed.Scene
                         return false;
                     }
                     // 窗口与离屏各一个同逻辑 pass（像素验证镜像，与既有探针同形）。
-                    if (!Check(m_Graph.AddTrianglePass(m_WindowTarget, group.ShaderPath, bufferName, bufferName,
+                    if (m_WindowTarget != null && !Check(m_Graph.AddTrianglePass(m_WindowTarget, group.ShaderPath, bufferName, bufferName,
                             (uint)group.VertexCount, ClearRed, ClearGreen, ClearBlue, ClearAlpha),
                             "AddTrianglePass(窗口)", out error))
                     {
@@ -366,7 +372,7 @@ namespace Scripting.Managed.Scene
                         return false;
                     }
                 }
-                if (!Check(m_Graph.Present(m_WindowTarget), "Present", out error))
+                if (m_WindowTarget != null && !Check(m_Graph.Present(m_WindowTarget), "Present", out error))
                 {
                     return false;
                 }
@@ -400,7 +406,7 @@ namespace Scripting.Managed.Scene
             }
             if (m_CaptureTarget != null)
             {
-                m_CaptureTarget.Dispose();
+                if (m_OffscreenTarget == null) m_CaptureTarget.Dispose();
                 m_CaptureTarget = null;
             }
             if (m_WindowTarget != null)

@@ -288,11 +288,12 @@ SceneRuntime.Register(SceneCodec.Load("display.scene.json"));
 
 - 激活方式只有一条：脚本 / 测试显式 `SceneRuntime.Register(scene)`；想停掉就 `SceneRuntime.Unregister()`。
 - **默认无活动场景 = 零行为**：不调任何钩子、不建图、不提交、不打场景日志（既有 18 条 tester 用例的 name / status 与改前基线一致，见 `docs/testing.md` 的最小集合）。
-- 绑定挂在 `Host.Tick` 里、`EditorService.Tick` **之后**：`SceneProbe`（仅开关打开时）→ `SceneRuntime.Attach(后端, 窗口系统, 宿主窗口)` → `SceneRuntime.Tick(deltaSeconds)`。`Shutdown` 与窗口重绑都会先释放场景的表面与场景窗口。
+- 绑定挂在 `Host.Tick` 里、`EditorService.Tick` **之后**：`SceneProbe`（仅开关打开时）→ `SceneRuntime.Attach(后端, 窗口系统, 宿主窗口, 可选离屏目标)` → `SceneRuntime.Tick(deltaSeconds)`。`Shutdown` 与窗口重绑都会先释放场景的表面与场景窗口。
 
 ### 场景→图翻译（每帧）
 
-- 场景运行时按**宿主绑定窗口的尺寸**自己 `IWindowSystem.NewWindow(width, height, "C# 场景窗口", visible:true, …)` 建场景窗口（表面带真实句柄；宿主手上那个 `IWindow` 只有实例指针、句柄为 0，拿去做 `GetWindowHandle` 会被判失效），再建一张**同尺寸离屏捕获目标**；窗口 + 离屏各一个同逻辑 pass，最后一帧 `SubmitGraph` + `WaitIdle`。
+- 窗口模式下，场景运行时按**宿主绑定窗口的尺寸**自己 `IWindowSystem.NewWindow(width, height, "C# 场景窗口", visible:true, …)` 建场景窗口（表面带真实句柄；宿主手上那个 `IWindow` 只有实例指针、句柄为 0，拿去做 `GetWindowHandle` 会被判失效），再建一张**同尺寸离屏捕获目标**；窗口 + 离屏各一个同逻辑 pass，最后一帧 `SubmitGraph` + `WaitIdle`。
+- 离屏宿主通过同一 `Attach` 入口提供捕获目标，场景按原有实体与着色器分组为该目标建图。调用方持有目标，渲染器重建图时仅释放自己的引用。网格回归在两个后端的实际读数为 `size=320x240 pass=1 present=0`，关闭后为 `graph=0 capture=0`。复跑命令见[测试入口](../docs/testing.md)。
 - 顶点：内联顶点先乘 `Transform.Scale`、再加 `Transform.Position`；顶点色取该实体的 `MeshRenderer.Color`。实测第一个顶点 `(-0.25,-0.5,0)` = 局部 `(-0.25,-0.25,0)` × `Scale(2,2,2)` + `Position(0.25,0,0)`（`v0xMicros=-250000 v0yMicros=-500000 v0zMicros=0`）。
 - **按 `ShaderPath` 分组**：同一份着色器的所有三角形并进**同一个 pass**（一张顶点缓冲里串多个三角形，顶点色逐顶点给）。原因：糖层的 `AddTrianglePass` 每个 pass 的附件都是 `eAttachmentLoadOp.eClear`，同一目标上第二个 pass 会把前一个 pass 的画清掉。
 - **已知限制（醒目，首切片诚实登记）**：

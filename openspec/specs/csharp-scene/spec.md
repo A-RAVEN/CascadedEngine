@@ -72,7 +72,8 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 - **THEN** 首次激活期间同路径成功读取 MUST 仅发生一次，两实体可各自变换；重开后 MUST 报告缺失产物
 
 ### Requirement: 场景必须每帧翻译为渲染图并提交且有像素证据
-注册活动场景后，场景运行时 MUST 每帧把 MeshRenderer 实体按 Transform（首切片 Position/Scale）翻译成三角形 pass（复用糖层 ScriptRenderBackend/ScriptRenderGraph），窗口目标 + 同尺寸离屏捕获双目标，SubmitGraph + WaitIdle。无活动场景时 MUST 零行为（不建图、不渲染、不打场景日志）。验收 MUST 含离屏捕获中心像素精确证据（Readback），MUST NOT 以「没崩」代替。首切片 Rotation 序列化保留但渲染暂不施加，MUST 在文档诚实登记。
+
+注册活动场景后，场景运行时 MUST 每帧将 MeshRenderer 按实体的 Position/Scale 翻译为 GPUGraph 三角形 pass，沿用 ScriptRenderBackend/ScriptRenderGraph、SubmitGraph 和 WaitIdle。窗口模式 MUST 可呈现并生成同尺寸的离屏捕获；宿主仅提供离屏目标时 MUST 向该目标绘制，无需创建窗口或提交呈现。两种模式 MUST 共用场景翻译逻辑并保留精确像素读回验收。无活动场景时 MUST 不建图、不渲染、不打场景日志。Rotation 继续序列化，首切片未施加其渲染效果的限制 MUST 在文档中登记。
 
 #### Scenario: 场景渲染中心像素红
 - **WHEN** 注册一个含红色三角形 MeshRenderer 的场景并跑过至少一帧，C++ 侧 Readback 离屏捕获中心像素
@@ -89,3 +90,8 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 #### Scenario: 导入网格的各个面按引用与变换绘制
 - **WHEN** 将含共享顶点的双三角形 OBJ 经真实导入管线落盘，保存引用该产物的场景，关闭后加载并绘制
 - **THEN** Vulkan 和 D3D12 MUST 都按 uint32 索引顺序绘制两个面，沿用实体 Position/Scale，顶点色按分量乘以实体颜色；离屏读回 MUST 命中变换后两个面各自的内部颜色，轮廓外的对照点仍为背景色
+
+#### Scenario: 离屏宿主绘制已保存的引用网格
+
+- **WHEN** 宿主提供离屏目标，加载含两个网格实例的场景并推进一帧
+- **THEN** 两个后端均 MUST 在该目标读回两实例及背景的预期像素，场景路径的窗口创建数、呈现数均为零
