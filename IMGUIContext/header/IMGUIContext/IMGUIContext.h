@@ -222,6 +222,7 @@ namespace imgui_display
 		// dockspace 节点 id（首帧建布局时记下）：红态构造要在跳过提交时把旧节点拆掉，否则被 dock 的
 		// 窗口会留在不可见的节点里而不是变回浮动窗。
 		ImGuiID m_DockSpaceId = 0;
+		bool m_EditorShell = false;
 		// 中央节点 id（SceneView 的节点）：3.1 的"窗矩形落在节点内"读数用它，而不是 dockspace 根节点
 		// （根节点覆盖整个 dockspace，拿它做包含判据等于恒真）。
 		ImGuiID m_DockCenterNodeId = 0;

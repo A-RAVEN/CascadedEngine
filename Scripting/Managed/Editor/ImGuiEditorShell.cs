@@ -61,7 +61,8 @@ namespace Scripting.Managed.Editor
 
         private static bool RenderDocument(out string error)
         {
-            preview ??= new Scene.SceneRenderer(s_scene.Backend, null, s_scene.Target);
+            preview ??= new Scene.SceneRenderer(s_scene.Backend, null, s_scene.Target,
+                new System.Numerics.Vector3(59, 65, 69) / 255f);
             if (cameraGeneration != Document.Generation)
             {
                 try { camera.Fit(Document.Instance, (float)s_scene.Width / s_scene.Height); }
@@ -237,14 +238,19 @@ namespace Scripting.Managed.Editor
             }
             lock (Document) DrawSceneView();
             DrawAssetBrowser();
-            DrawPlaceholder(HierarchyWindow, "Hierarchy：占位窗（真 Hierarchy 后续批）", ref s_windowHierarchy);
-            DrawPlaceholder(ConsoleWindow, "Console：占位窗（日志/命令协议后续批）", ref s_windowConsole);
+            if (s_imgui.Begin(HierarchyWindow, 0))
+            {
+                lock (Document) Document.DrawHierarchy(s_imgui);
+            }
+            s_imgui.End();
+            s_windowHierarchy = 1;
+            DrawMessage(ConsoleWindow, "日志尚未接入", ref s_windowConsole);
             if (s_imgui.Begin(InspectorWindow, 0))
             {
                 lock (Document)
                 {
                     int before = Document.Generation;
-                    Document.Draw(s_imgui);
+                    Document.DrawInspector(s_imgui);
                     if (Document.Generation != before) ResetPreview();
                 }
             }
@@ -294,7 +300,7 @@ namespace Scripting.Managed.Editor
                 return;
             }
             // 场景纹理没建起来：仍然提交同名窗（六窗存在判据不因渲染失败而消失），只写占位文本。
-            DrawPlaceholder(SceneViewWindow, "SceneView：场景纹理未就绪", ref s_windowSceneView);
+            DrawMessage(SceneViewWindow, "等待场景视口就绪", ref s_windowSceneView);
         }
 
         /// <summary>资产浏览器（id=1）：CEF 实时纹理；面板未就绪时画显式错误态（CefPanelHost 负责）。</summary>
@@ -315,17 +321,12 @@ namespace Scripting.Managed.Editor
         // 不关它会和网页纹理里烤进去的滚动条并存（用户交互验收原话「滚动条还有两个」）。
         private const int NoScrollbarFlags = 1 << 3;
 
-        private static void DrawPlaceholder(string title, string text, ref int flag)
+        private static void DrawMessage(string title, string text, ref int flag)
         {
             bool open = s_imgui.Begin(title, NoScrollbarFlags);
             if (open)
             {
                 s_imgui.Text(text);
-                // 留几行空文本，让占位窗有最小高度（与既有探针的占位写法一致）。
-                for (int blank = 0; blank < 6; ++blank)
-                {
-                    s_imgui.Text(" ");
-                }
             }
             s_imgui.End();
             flag = 1;

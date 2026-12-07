@@ -19,11 +19,11 @@ ImGui 编辑器 MUST 能通过可见操作选取项目内容根中的场景条�
 
 ### Requirement: 通过所选源资产创建和编辑网格实体
 
-用户 MUST 能从可见资产行添加已导入网格，每次成功创建独立 UUID 的实体，立即选中并绘制。Inspector MUST 显示所选实体与 Position 三轴，支持重新选择及提交有限数值。
+用户 MUST 能从可见资产行添加已导入网格，每次成功创建独立 UUID 的实体，立即选中并绘制。Hierarchy MUST 列出实体并标记当前选择。Inspector MUST 显示所选实体与 Position 三轴，支持提交有限数值。
 
 #### Scenario: 两个实体引用同一产物
 
-- **WHEN** 将同一个 OBJ 添加两次，通过 Inspector 选中其中一个实体并修改 X、Y、Z
+- **WHEN** 将同一个 OBJ 添加两次，在 Hierarchy 选中其中一个实体，然后通过 Inspector 修改 X、Y、Z
 - **THEN** 两实体引用同一合法产物键、UUID 不同，仅所选实体的位置变化；移动前后 SceneView 原位置、目标位置和背景的像素与预期相符
 
 #### Scenario: 输入或产物无效

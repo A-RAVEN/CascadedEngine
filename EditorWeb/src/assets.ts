@@ -362,18 +362,29 @@ let sceneEditing = false;
 let sceneRequest = 0;
 let sceneActionPath = '';
 
-function formatDetails(details: AssetDetails): string {
-  const lines = [`路径：${details.path}`, `类型：${kindLabel(details.kind, details.path)}`];
-  if (details.kind === SHADER_MODULE_KIND) {
-    lines.push(`所属库：${details.library ?? '-'}`);
-    lines.push(`源路径：${details.sourcePath ?? '-'}`);
-    lines.push(`源文件：${details.sourceExists === true ? '存在' : '缺失'}`);
-  } else {
-    lines.push(`大小：${details.sizeBytes === undefined ? '-' : `${details.sizeBytes} 字节`}`);
-    lines.push(`修改时间：${details.modifiedUtc ?? '-'}`);
-    lines.push(`存在：${details.exists ? '是' : '否'}`);
+function renderDetails(details: AssetDetails): HTMLDListElement {
+  const list = document.createElement('dl');
+  function field(label: string, value: string, title?: string): void {
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const description = document.createElement('dd');
+    description.textContent = value;
+    if (title) description.title = title;
+    list.append(term, description);
   }
-  return lines.join('\n');
+  field('路径', details.path);
+  field('类型', kindLabel(details.kind, details.path));
+  if (details.kind === SHADER_MODULE_KIND) {
+    field('所属库', details.library ?? '-');
+    field('源路径', details.sourcePath ?? '-');
+    field('源文件', details.sourceExists === true ? '存在' : '缺失');
+  } else {
+    field('大小', details.sizeBytes === undefined ? '-' : `${details.sizeBytes} 字节`);
+    const utc = details.modifiedUtc;
+    field('修改', utc?.replace(/T(\d\d:\d\d):\d\d(?:\.\d+)?Z$/, ' $1 UTC') ?? '-', utc);
+    field('存在', details.exists ? '是' : '否');
+  }
+  return list;
 }
 
 function handleDetailsResult(message: ResultMessage): void {
@@ -392,7 +403,7 @@ function handleDetailsResult(message: ResultMessage): void {
   }
   detailsEl.dataset.path = details.path;
   detailsEl.dataset.state = 'ready';
-  detailsEl.textContent = formatDetails(details);
+  detailsEl.replaceChildren(renderDetails(details));
   const path = details.path;
   if (!sceneEditing || !/\.(scene|obj)$/i.test(path)) return;
   const action = /\.scene$/i.test(path) ? 'open' : 'add-mesh';
@@ -408,8 +419,7 @@ function handleDetailsResult(message: ResultMessage): void {
     };
     socket.send(JSON.stringify(command));
   };
-  detailsEl.prepend(button, document.createElement('br'));
-
+  detailsEl.prepend(button);
 }
 
 function handleResult(message: ResultMessage): void {

@@ -867,7 +867,9 @@ namespace imgui_display
 		// 不关它会和网页纹理里烤进去的滚动条并存（用户实测「滚动条还有两个」）。
 		// dock-drop-retarget 1.3 / design D4：`Begin` 的返回值就是页签可见性 —— 页签未选中（被并入其它
 		// 节点的页签条里但没选中）时为 false，随 `SceneViewRect.visible` 过界给 C#，用于读数与输入隔离。
+		if (m_EditorShell) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
 		bool const windowVisible = ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar);
+		if (m_EditorShell) ImGui::PopStyleVar();
 		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id);
 		rect.visible = windowVisible;
 		bool const hovered = windowVisible && rect.width > 0 && rect.height > 0 && ImGui::IsItemHovered();
@@ -1068,6 +1070,46 @@ namespace imgui_display
 		}
 	}
 
+	static void ApplyEditorStyle(ImGuiStyle& style)
+	{
+		style.WindowPadding = { 12, 10 };
+		style.FramePadding = { 8, 4 };
+		style.ItemSpacing = { 7, 6 };
+		style.FrameRounding = 3;
+		style.TabRounding = 0;
+		style.TabBarBorderSize = 0;
+		style.TabBarOverlineSize = 2;
+		style.DockingSeparatorSize = 3;
+		style.ScrollbarSize = 9;
+		style.SeparatorTextBorderSize = 1;
+		style.SeparatorTextPadding = { 0, 4 };
+		style.WindowBorderSize = 0;
+
+		const ImColor panel(35, 38, 40), bar(27, 30, 32), edge(61, 67, 69);
+		const ImColor field(46, 51, 53), hover(57, 65, 65), selected(50, 76, 72), accent(115, 204, 179);
+		auto* c = style.Colors;
+		c[ImGuiCol_Text] = ImColor(229, 233, 231);
+		c[ImGuiCol_TextDisabled] = ImColor(157, 168, 165);
+		c[ImGuiCol_WindowBg] = c[ImGuiCol_ChildBg] = c[ImGuiCol_PopupBg] = panel;
+		c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = bar;
+		c[ImGuiCol_Tab] = c[ImGuiCol_TabDimmed] = bar;
+		c[ImGuiCol_TabSelected] = c[ImGuiCol_TabDimmedSelected] = panel;
+		c[ImGuiCol_TabSelectedOverline] = accent;
+		c[ImGuiCol_TabDimmedSelectedOverline] = edge;
+		c[ImGuiCol_Border] = c[ImGuiCol_Separator] = edge;
+		c[ImGuiCol_Button] = c[ImGuiCol_FrameBg] = field;
+		c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = c[ImGuiCol_TabHovered] = hover;
+		c[ImGuiCol_Header] = c[ImGuiCol_HeaderActive] = c[ImGuiCol_ButtonActive] = selected;
+		c[ImGuiCol_HeaderHovered] = hover;
+		c[ImGuiCol_FrameBgActive] = c[ImGuiCol_TextSelectedBg] = selected;
+		c[ImGuiCol_SeparatorHovered] = c[ImGuiCol_SeparatorActive] = c[ImGuiCol_CheckMark] = accent;
+		c[ImGuiCol_NavCursor] = accent;
+		c[ImGuiCol_DockingPreview] = ImColor(115, 204, 179, 100);
+		c[ImGuiCol_ScrollbarBg] = bar;
+		c[ImGuiCol_ScrollbarGrab] = edge;
+		c[ImGuiCol_ScrollbarGrabHovered] = c[ImGuiCol_ScrollbarGrabActive] = hover;
+	}
+
 	void IMGUIContext::Initialize(castl::string const& editorConfigPath
 		, castl::shared_ptr<IWindow> const& mainWindowHandle
 		, GPUGraph* initializeGraph
@@ -1085,16 +1127,24 @@ namespace imgui_display
 		io.ConfigWindowsMoveFromTitleBarOnly = true;
 		io.ConfigDockingTransparentPayload = true;
 
-		io.Fonts->AddFontDefault();
+		m_EditorShell = _stricmp(ReadEnvText("CASCADED_EDITOR_UI").c_str(), "imgui") == 0;
+		float const fontSize = m_EditorShell ? 15.0f : 13.0f;
+		if (m_EditorShell) ApplyEditorStyle(ImGui::GetStyle());
+		if (!m_EditorShell || !std::filesystem::is_regular_file("C:/Windows/Fonts/segoeui.ttf") ||
+			!io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", fontSize))
+		{
+			ImFontConfig fallback;
+			fallback.SizePixels = fontSize;
+			io.Fonts->AddFontDefault(&fallback);
+		}
 
 		catimer::SetupFonts(editorConfigPath);
 
-		// imgui-editor-framework 2.1（截图核对需要可读中文标签）：默认**不加载**任何额外字体，
-		// 生产行为与之前一致；`CASCADED_IMGUI_CJK_FONT` 非空时把系统中文字体按合并模式并入默认字形图集。
+		// 编辑器始终合并中文字体。其它宿主可以用 CASCADED_IMGUI_CJK_FONT 显式启用。
 		// 取值语义：
 		//   - 值本身是存在的字体文件路径（.ttf/.ttc）→ 用它；
 		//   - 否则（例如 `CASCADED_IMGUI_CJK_FONT=1`，或外部设的任意非空开关）→ 依次找
-		//     simhei.ttf / msyh.ttc / simsun.ttc。
+		//     msyh.ttc / simhei.ttf / simsun.ttc。
 		// 找不到字体时只打一行日志并跳过，**绝不**把非路径值传给 AddFontFromFileTTF（它内部是断言级失败；
 		// 2026-11-29 实测：`CASCADED_IMGUI_CJK_FONT=1` 被当成路径 → "Could not load font file!" 崩溃）。
 		// 注意这里必须用 Win32 `GetEnvironmentVariableA` 读取：测试在同一进程里用 `SetEnvironmentVariableA`
@@ -1103,7 +1153,7 @@ namespace imgui_display
 		char cjkFontSetting[512] = {};
 		DWORD const cjkFontSettingLength = ::GetEnvironmentVariableA(
 			"CASCADED_IMGUI_CJK_FONT", cjkFontSetting, static_cast<DWORD>(sizeof(cjkFontSetting)));
-		if (cjkFontSettingLength > 0)
+		if (m_EditorShell || cjkFontSettingLength > 0)
 		{
 			std::string cjkFontPath;
 			std::error_code ignored;
@@ -1116,7 +1166,7 @@ namespace imgui_display
 			{
 				// 2) 否则当作开关：找系统里第一份可用的中文字体（黑体是普通 TTF，stb_truetype 直接吃得下；
 				//    雅黑/宋体是 TTC，AddFontFromFileTTF 默认取 0 号字面也能用）。
-				for (char const* candidate : { "C:/Windows/Fonts/simhei.ttf", "C:/Windows/Fonts/msyh.ttc",
+				for (char const* candidate : { "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simhei.ttf",
 				                              "C:/Windows/Fonts/simsun.ttc" })
 				{
 					std::error_code candidateError;
@@ -1137,7 +1187,7 @@ namespace imgui_display
 			{
 				ImFontConfig cjkConfig;
 				cjkConfig.MergeMode = true;
-				// 字号与默认字体一致（AddFontDefault 用 13px）：合并字体的字形按自己的 SizePixels 烘焙，
+				// 字号与基础字体一致：合并字体的字形按自己的 SizePixels 烘焙，
 				// 但基线/行高取第一个字体的 —— 字号不同会把中文字形的上下沿顶出去。
 				//
 				// 字形范围：常用简体 2500 字（`GetGlyphRangesChineseSimplifiedCommon`）+ **本批 ImGui 窗标题
@@ -1147,9 +1197,9 @@ namespace imgui_display
 				static ImVector<ImWchar> s_cjkGlyphRanges;
 				ImFontGlyphRangesBuilder glyphBuilder;
 				glyphBuilder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-				glyphBuilder.AddText("资产浏览器");
+				glyphBuilder.AddText("资产浏览器层级列表选择对象视口等待场景就绪日志未接入");
 				glyphBuilder.BuildRanges(&s_cjkGlyphRanges);
-				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), 13.0f, &cjkConfig, s_cjkGlyphRanges.Data);
+				io.Fonts->AddFontFromFileTTF(cjkFontPath.c_str(), fontSize, &cjkConfig, s_cjkGlyphRanges.Data);
 				CA_LOG("IMGUIContext：测试中文字体已并入字形图集（{}；范围=常用简体 + 窗标题「资产浏览器」）",
 				       cjkFontPath);
 			}

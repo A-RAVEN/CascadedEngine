@@ -20,7 +20,7 @@ ImGui docking 壳作为生产编辑器的第一切片（本能力由 `editor-img
 
 ### Requirement: ImGui 壳必须显示场景与资产浏览器且拖出原生窗口
 
-ImGui 壳 MUST 含：SceneView 窗（id=0，将当前编辑场景渲染进宿主的可采样外部纹理，尺寸 1:1 跟随内容区）、资产浏览器窗（id=1，CEF 实时面板，真实资产树含 Shaders/Game/Images，计数随资产批基线——当前 66）、Hierarchy 窗、Console 窗、Inspector 窗（沿用既有名称，选择实体时可编辑 Position，无选择时显示「未选中对象」）。**默认布局 MUST 为 Unity 风格**（用户 2026-12-05 裁定「给我参考unity做」；结构参照 Unity 官方手册默认布局）：Hierarchy 通高左栏、Inspector 通高右栏、SceneView 居中、底部单节点内资产浏览器与 Console 同节点页签且**默认选中资产页签**（显式设节点选中页签，不依赖 Begin 顺序兜底）；栏宽比例：左 0.25（既有值）、右=根宽 0.25（拆分比例 1/3，对称）、底 0.55（既有值），左右栏宽 MUST 相等（±1 物理像素）。默认态读数 MUST 满足：`shell_dock_node_asset==shell_dock_node_console`、`cef_tab_visible=1`、Hierarchy 矩形在左、Inspector 矩形在右、SceneView 居中。真实鼠标 MUST 可点资产树（完整转发链，details.open 变化）；拖资产浏览器出主窗 MUST 生成新平台视口（红态：拖拽不生成视口判红）；拖回经 ImGui 原生停靠并入目标节点。
+ImGui 壳 MUST 含：SceneView 窗（id=0，将当前编辑场景渲染进宿主的可采样外部纹理，尺寸 1:1 跟随内容区）、资产浏览器窗（id=1，CEF 实时面板，真实资产树含 Shaders/Game/Images，计数随资产批基线——当前 66）、Hierarchy 窗、Console 窗、Inspector 窗（沿用既有名称，选择实体时可编辑 Position，无选择时提示如何打开场景或选择对象）。**默认布局 MUST 为 Unity 风格**（用户 2026-12-05 裁定「给我参考unity做」；结构参照 Unity 官方手册默认布局）：Hierarchy 通高左栏、Inspector 通高右栏、SceneView 居中、底部单节点内资产浏览器与 Console 同节点页签且**默认选中资产页签**（显式设节点选中页签，不依赖 Begin 顺序兜底）；栏宽比例：左 0.25（既有值）、右=根宽 0.25（拆分比例 1/3，对称）、底 0.55（既有值），左右栏宽 MUST 相等（±1 物理像素）。默认态读数 MUST 满足：`shell_dock_node_asset==shell_dock_node_console`、`cef_tab_visible=1`、Hierarchy 矩形在左、Inspector 矩形在右、SceneView 居中。真实鼠标 MUST 可点资产树（完整转发链，details.open 变化）；拖资产浏览器出主窗 MUST 生成新平台视口（红态：拖拽不生成视口判红）；拖回经 ImGui 原生停靠并入目标节点。
 
 #### Scenario: 四区布局与页签默认态
 

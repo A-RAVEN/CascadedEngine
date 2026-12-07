@@ -84,5 +84,8 @@ namespace imgui_display
 			castl::shared_ptr<graphics_backend::GPUTexture> const& tex) = 0;
 
 		virtual float InputFloat(castl::string const& label, float value) = 0;
+		virtual bool Selectable(castl::string const& label, bool selected) = 0;
+		virtual void SameLine() = 0;
+		virtual void SeparatorText(castl::string const& label) = 0;
 	};
 }

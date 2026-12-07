@@ -984,7 +984,7 @@ namespace Scripting.Managed
             return ClearError();
         }
 
-        internal void AddSceneClear(ScriptRenderTarget target)
+        internal void AddSceneClear(ScriptRenderTarget target, System.Numerics.Vector3 background)
         {
             m_Passes.Add(new PassPlan { Record = new RenderPass {
                 m_PipelineStates = ScriptPipelineDefaults.CreatePipelineDesc(string.Empty),
@@ -992,17 +992,18 @@ namespace Scripting.Managed
                 m_Attachments = new[] { target.Image }, m_Name = "Clear empty scene",
                 m_AttachmentConfigs = new[] { new AttachmentConfig {
                     loadOp = EAttachmentLoadOp.eClear, storeOp = EAttachmentStoreOp.eStore,
-                    clearValue = ScriptPipelineDefaults.ClearColorBytes(0, 0, 1, 1) } }
+                    clearValue = ScriptPipelineDefaults.ClearColorBytes(background.X, background.Y, background.Z, 1) } }
             } });
         }
 
-        internal int AddSceneDraw(ScriptRenderTarget target, ImageHandle depth, bool clear, string shader,
+        internal int AddSceneDraw(ScriptRenderTarget target, ImageHandle depth, bool clear, System.Numerics.Vector3 background, string shader,
             ScriptBuffer geometry, ScriptShaderStruct parameters)
         {
             const string stream = "SceneVertices";
             if (!m_Streams.ContainsKey(stream)) SetPositionColorStream(stream, 24, 0, 12);
             m_Buffers[stream] = geometry.Descriptor;
-            int status = AddTrianglePass(target, shader, stream, stream, (uint)geometry.Descriptor.count, 0, 0, 1, 1);
+            int status = AddTrianglePass(target, shader, stream, stream, (uint)geometry.Descriptor.count,
+                background.X, background.Y, background.Z, 1);
             if (status != 0) return status;
             var plan = m_Passes[^1];
             plan.SceneDraw = true;

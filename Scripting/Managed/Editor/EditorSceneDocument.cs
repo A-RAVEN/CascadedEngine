@@ -78,11 +78,22 @@ internal sealed class EditorSceneDocument
         error = null;
     }
 
-    internal void Draw(IImGui ui)
+    internal void DrawHierarchy(IImGui ui)
+    {
+        if (Instance == null) { ui.Text("尚未打开场景"); return; }
+        ui.SeparatorText($"对象  ·  {Instance.Entities.Count}");
+        foreach (var entity in Instance.Entities)
+        {
+            if (ui.Selectable(entity.Name + "##" + entity.Id, entity.Id == selection) && !pending)
+                selection = entity.Id;
+        }
+    }
+
+    internal void DrawInspector(IImGui ui)
     {
         try
         {
-            if (Instance == null) { ui.Text("未选中对象"); ui.Text("请从资产浏览器打开场景"); return; }
+            if (Instance == null) { ui.Text("从资产浏览器打开场景"); return; }
             ui.Text(key + (dirty ? " *" : ""));
             if (pending)
             {
@@ -93,15 +104,14 @@ internal sealed class EditorSceneDocument
             }
             else
             {
-                if (ui.Button("保存场景")) Save();
-                if (ui.Button("关闭场景")) { Request(null, null); return; }
-                foreach (var entity in Instance.Entities)
-                    if (ui.Button(entity.Name + "##" + entity.Id)) selection = entity.Id;
+                if (ui.Button("保存")) Save();
+                ui.SameLine();
+                if (ui.Button("关闭")) { Request(null, null); return; }
                 var selected = Instance.Entities.Find(entity => entity.Id == selection);
-                if (selected == null) ui.Text("未选中对象");
+                if (selected == null) ui.Text("在 Hierarchy 选择对象");
                 else
                 {
-                    ui.Text(selected.Name + " · Position");
+                    ui.SeparatorText(selected.Name + " · 位置");
                     var pos = selected.Transform.Position;
                     float x = ui.InputFloat("X##" + selected.Id, pos.x);
                     float y = ui.InputFloat("Y##" + selected.Id, pos.y);

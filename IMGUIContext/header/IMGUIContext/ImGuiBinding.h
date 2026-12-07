@@ -59,9 +59,29 @@ namespace imgui_display
 
 		float InputFloat(castl::string const& label, float value) override
 		{
-			ImGui::InputFloat(label.c_str(), &value);
+			// Align the property name before its editor. Keep the full label (including
+			// the entity ID suffix) as the ID scope when two visible names are identical.
+			ImGui::PushID(label.c_str());
+			auto const hidden = label.find("##");
+			if (hidden != 0 && !label.empty())
+			{
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextUnformatted(label.c_str(), label.c_str() + (hidden == label.npos ? label.size() : hidden));
+				ImGui::SameLine();
+			}
+			ImGui::SetNextItemWidth(-1);
+			ImGui::InputFloat("##value", &value);
+			ImGui::PopID();
 			return value;
 		}
+
+		bool Selectable(castl::string const& label, bool selected) override
+		{
+			return ImGui::Selectable(label.c_str(), selected);
+		}
+
+		void SameLine() override { ImGui::SameLine(); }
+		void SeparatorText(castl::string const& label) override { ImGui::SeparatorText(label.c_str()); }
 
 	private:
 		IMGUIContext* m_Context = nullptr;

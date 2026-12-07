@@ -7,127 +7,86 @@
     <style>
       :root {
         color-scheme: dark;
-        --bg: #14171c;
-        --panel: #1c2129;
-        --line: #2c3440;
-        --text: #e6e9ef;
-        --muted: #9aa4b2;
-        --accent: #5aa9ff;
-        --ok: #45c48a;
-        --warn: #e5b455;
-        --error: #f06464;
+        --panel: #232628;
+        --bar: #1b1e20;
+        --field: #2e3335;
+        --line: #3d4345;
+        --text: #e5e9e7;
+        --muted: #a2adaa;
+        --accent: #73ccb3;
+        --selection: #324c48;
       }
       * { box-sizing: border-box; }
-      html, body { margin: 0; height: 100%; }
+      html, body { height: 100%; margin: 0; }
       body {
-        background: var(--bg);
-        color: var(--text);
-        font: 12px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-        padding: 8px 10px;
         display: flex;
         flex-direction: column;
-        height: 100vh;
-      }
-      .row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; flex: 0 0 auto; }
-      /* 主工作区：树在左、详情在右（详情不占纵向空间，树行保持可点；窄面板时详情自动收窄）。 */
-      .workspace { display: flex; gap: 8px; flex: 1 1 auto; min-height: 0; }
-      h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .02em; }
-      button {
         background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 4px;
         color: var(--text);
-        padding: 3px 10px;
-        font: inherit;
-        cursor: pointer;
+        font: 13px/1.45 "Segoe UI", "Microsoft YaHei UI", sans-serif;
       }
-      button:hover:not(:disabled) { border-color: var(--accent); }
-      button:disabled { opacity: .45; cursor: default; }
-      #connection-status { font-weight: 600; }
-      #connection-status.ok { color: var(--ok); }
-      #connection-status.pending { color: var(--warn); }
-      #connection-status.warn { color: var(--warn); }
-      #connection-status.error { color: var(--error); }
-      #asset-count { color: var(--muted); }
-      /* 过滤框（asset-browser-v2 2.2）：纯前端路径子串过滤。 */
-      #asset-filter {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 4px;
+      .toolbar, footer { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+      .toolbar { border-bottom: 1px solid var(--line); }
+      button, input {
+        min-width: 0;
+        border: 0;
+        border-radius: 3px;
+        padding: 4px 8px;
+        background: var(--field);
         color: var(--text);
-        padding: 3px 8px;
         font: inherit;
-        min-width: 150px;
-        flex: 1 1 150px;
       }
-      #asset-filter:focus { outline: 1px solid var(--accent); }
-      /* 详情区（asset-browser-v2 2.1）：选中条目后按需拉详情；右侧栏，文本可换行。 */
+      #asset-filter { flex: 1; }
+      #asset-filter::placeholder { color: var(--muted); }
+      button { cursor: pointer; }
+      button:hover:not(:disabled) { background: #394141; }
+      button:disabled { opacity: .55; cursor: default; }
+      :focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+      .workspace { display: flex; flex: 1; min-height: 0; }
+      #asset-tree, #asset-details { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+      #asset-tree { flex: 1; min-width: 0; padding: 4px; }
+      #asset-tree ul { list-style: none; margin: 0; padding-left: 13px; }
+      #asset-tree > ul { padding-left: 0; }
+      #asset-tree summary, .tree-file { min-height: 23px; padding: 2px 6px; cursor: pointer; }
+      #asset-tree summary { font-weight: 600; user-select: none; }
+      #asset-tree summary::marker { color: var(--muted); }
+      .tree-file { display: flex; align-items: baseline; gap: 12px; }
+      #asset-tree summary:hover, .tree-file:hover { background: var(--field); }
+      .tree-file[data-selected="1"] { background: var(--selection); box-shadow: inset 2px 0 var(--accent); }
+      .file-name, .file-kind { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .file-name { flex: 1; }
+      .file-kind { max-width: 40%; color: var(--muted); font-size: 11px; }
       #asset-details {
-        flex: 0 1 34%;
-        min-width: 80px;
-        max-width: 260px;
-        max-height: 100%;
-        border: 1px solid var(--line);
-        border-radius: 4px;
-        background: var(--panel);
-        color: var(--text);
-        font-size: 11px;
-        line-height: 1.5;
-        overflow: auto;
+        flex: 0 0 36%;
+        max-width: 300px;
+        min-width: 0;
+        padding: 8px;
+        border-left: 1px solid var(--line);
         white-space: pre-wrap;
         overflow-wrap: anywhere;
-        padding: 4px 6px;
       }
-      /* 源文件夹树（unified-content-resource-model D5）：目录可折叠、源文件是叶子；产物不渲染。 */
-      #asset-tree {
-        flex: 1 1 auto;
-        min-width: 0;
-        font-family: Consolas, "Cascadia Mono", monospace;
-        font-size: 11px;
-        line-height: 1.35;
-        max-height: 100%;
-        overflow: auto;
+      #asset-details[data-state="empty"] { display: none; }
+      #asset-details dl {
+        display: grid; grid-template-columns: max-content minmax(0, 1fr);
+        gap: 4px 8px; margin: 0; font-size: 12px;
       }
-      #asset-tree ul {
-        list-style: none;
-        margin: 0;
-        padding-left: 16px;
+      #asset-details dt { color: var(--muted); }
+      #asset-details dd { margin: 0; }
+      #asset-details button { margin-bottom: 8px; }
+      #asset-details output { display: block; margin-top: 8px; }
+      #asset-empty, #asset-error { margin: 6px 8px; }
+      #asset-empty, footer { color: var(--muted); }
+      #asset-error, #connection-status.error { color: #ffaaa0; }
+      #connection-status.pending, #connection-status.warn { color: #e5bd7d; }
+      footer { justify-content: space-between; border-top: 1px solid var(--line); font-size: 11px; padding-block: 2px; }
+      #connection-status::before {
+        content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+        margin-right: 5px; background: currentColor;
       }
-      #asset-tree > ul.tree-root { padding-left: 0; }
-      #asset-tree li { margin: 0; }
-      #asset-tree summary {
-        cursor: pointer;
-        color: var(--accent);
-        font-weight: 600;
-        padding: 0 2px;
-        user-select: none;
-      }
-      #asset-tree summary::marker { color: var(--muted); }
-      #asset-tree .tree-file {
-        display: flex;
-        gap: 8px;
-        align-items: baseline;
-        padding: 0 2px;
-        border-bottom: 1px solid rgba(255, 255, 255, .04);
-        overflow-wrap: anywhere;
-        word-break: break-all;
-        cursor: pointer;
-      }
-      /* 选中行（asset-browser-v2 2.1）：DOM 契约 .tree-file[data-selected="1"]。 */
-      #asset-tree .tree-file[data-selected="1"] {
-        background: rgba(90, 169, 255, .22);
-        outline: 1px solid var(--accent);
-      }
-      #asset-tree .file-name { color: var(--text); }
-      #asset-tree .file-kind { color: var(--muted); flex: 0 0 auto; }
-      #asset-empty { color: var(--muted); margin: 2px 0; }
-      #asset-error {
-        background: #3a1d1d;
-        border: 1px solid var(--error);
-        color: #ffd9d9;
-        border-radius: 4px;
-        padding: 6px 8px;
-        margin-top: 4px;
+      #connection-status.ok::before { background: var(--accent); }
+      @media (max-width: 420px) {
+        #asset-details { flex-basis: 42%; }
+        .workspace:has(#asset-details:not([data-state="empty"])) .file-kind { display: none; }
       }
     </style>
   </head>
@@ -135,13 +94,9 @@
     <!-- 资产浏览器（底部通栏独立 dock，editor-asset-browser 3.1）：由第二个 WebView2 控制器加载，
          与右侧对象检查器分离。只读：把内容根 CAResources 的源文件按 path 派生**可展开文件夹树**
          （目录是节点、源文件是叶子，产物按 kind 不渲染），条目只有 path+kind。 -->
-    <div class="row">
-      <h1>资产浏览器</h1>
-      <span>连接状态：</span>
-      <span id="connection-status" class="pending">未连接</span>
-      <button id="refresh-assets" type="button">刷新资产</button>
-      <input id="asset-filter" type="search" placeholder="按路径过滤…" aria-label="按路径过滤资产" />
-      <span id="asset-count"></span>
+    <div class="toolbar">
+      <input id="asset-filter" type="search" placeholder="按路径过滤资产…" aria-label="按路径过滤资产" />
+      <button id="refresh-assets" type="button">刷新</button>
     </div>
 
     <p id="asset-empty">尚未加载资产列表。</p>
@@ -152,6 +107,11 @@
     </div>
 
     <div id="asset-error" hidden></div>
+
+    <footer>
+      <span id="asset-count"></span>
+      <span id="connection-status" role="status" class="pending">未连接</span>
+    </footer>
 
     <script type="module" src="./src/assets.ts"></script>
   </body>

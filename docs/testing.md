@@ -338,7 +338,7 @@ python Tools\check_csharp_texture_sampling.py
 
 `TestReferencedSceneMeshes` 使用隔离的内容根和资源根，经过真实 OBJ 导入器生成 CAMH。它检查 v1/v2 场景资源往返、实例间的 UUID 与可变状态、SaveAll 与单资源提交，以及锁定源或产物时的回滚和重试。quiet 套件在两个后端都运行该用例。
 
-`TestEditorAgentControl` 在临时项目中创建 `Level.scene` 和 `Models/Diamond.obj`。用例操作 CEF 资产行、ImGui Inspector 的实体按钮和浮点输入框。每个阶段分别从场景纹理及最终合成视图读取六个样点，检查保存到两个根的字节，再关闭并重开。整窗截图额外验证窗口被遮挡时的场景和 CEF 面板。`TestEditorImGuiShell` 检查空文档的背景、缩放、dock 和真实 CEF 点击。当前仓库的资产树有 66 条。
+`TestEditorAgentControl` 在临时项目中创建 `Level.scene` 和 `Models/Diamond.obj`。用例操作 CEF 资产行、Hierarchy 实体行和 Inspector 的浮点输入框。每个阶段分别从场景纹理及最终合成视图读取六个样点，检查保存到两个根的字节，再关闭并重开。整窗截图额外验证窗口被遮挡时的场景和 CEF 面板。`TestEditorImGuiShell` 检查空文档的背景、缩放、dock 和真实 CEF 点击。当前仓库的资产树有 66 条。
 
 在仓库根执行 quiet 和 desktop 套件。独立壳用例使用已构建的 Debug 测试程序，参数如下，D3D12 使用 `--backend d3d12`。
 

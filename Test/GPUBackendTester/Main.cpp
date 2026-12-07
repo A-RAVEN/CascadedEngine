@@ -17429,6 +17429,16 @@ namespace
 		return -1;
 	}
 
+	// Reveal the row first, then let the native click (and its open-state assertion) exercise input.
+	constexpr char kRevealShadersRow[] = R"JS((()=>{
+		const row = document.querySelector('details[data-path="Shaders"] > summary');
+		if (!row) return 'missing';
+		row.scrollIntoView({block:'center', behavior:'instant'});
+		const r = row.getBoundingClientRect();
+		if (!row.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))) return 'clipped';
+		return [r.x,r.y,r.width,r.height].join(',');
+	})())JS";
+
 	// `名字=l,t,w,h` 列表：取某名字的矩形。
 	bool AssetListRect(std::string const& list, std::string const& name, float* x, float* y, float* width,
 	                   float* height)
@@ -19345,6 +19355,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	frameHost.readings = readingsPath;
 	frameHost.syntheticMouse = ctx.headlessFrames > 0;
 	frameHost.allowCallback = !noFrameHost;
+	if (ctx.headlessFrames == 0) frameHost.windowTitle = "Cascaded Editor";
 	std::string initError;
 	if (!frameHost.Initialize(&initError))
 	{
@@ -19734,7 +19745,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		}
 	}
 
-	// ---- 4. 2.1：SceneView 内容区 1:1 + 像素（空文档背景 (0,0,255)、容差 ±2、多点）----
+	// ---- 4. 2.1：SceneView 内容区 1:1 + 像素（空文档背景 (59,65,69)、容差 ±2、多点）----
 	auto contentRect = [&](int sceneId, bool* ok) {
 		cacore::Rect<float> rect{};
 		*ok = ctx.pIMGUIContext->GetSceneViewContentRect(sceneId, &rect) && rect.width > 0.0f && rect.height > 0.0f;
@@ -19796,7 +19807,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       std::abs(static_cast<int>(pixel[1]) - green) <= tolerance &&
 		       std::abs(static_cast<int>(pixel[2]) - blue) <= tolerance;
 	};
-	// design D4 写死值：关闭文档的所有样点均为背景 (0,0,255)；容差 ±2。
+	// design D4 写死值：关闭文档的所有样点均为背景 (59,65,69)；容差 ±2。
 	int const tolerance = 2;
 	auto assertScenePixels = [&](std::vector<uint8_t> const& pixels, cacore::Rect<float> const& content,
 	                             char const* stage) {
@@ -19822,14 +19833,14 @@ void TestEditorImGuiShell(TestContext& ctx)
 		for (Sample const& sample : samples)
 		{
 			std::array<uint8_t, 4> const pixel = samplePixel(pixels, sample.x, sample.y);
-			bool const ok = nearRgb(pixel, 0, 0, 255, tolerance);
+			bool const ok = nearRgb(pixel, 59, 65, 69, tolerance);
 			if (!ok)
 			{
 				fail("E_EDITORSHELL_SCENE_PIXEL",
 					std::string("SceneView 像素不符（") + stage + "、" + sample.name + " 点 (" +
 						std::to_string(sample.x) + "," + std::to_string(sample.y) + ")）：实际 (" +
 						std::to_string(pixel[0]) + "," + std::to_string(pixel[1]) + "," +
-						std::to_string(pixel[2]) + ")，期望 " + "(0,0,255)" +
+						std::to_string(pixel[2]) + ")，期望 " + "(59,65,69)" +
 						"（容差 ±2，多点采样）");
 			}
 		}
@@ -20053,7 +20064,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 72 条」：" + readText("cef_tree_summary"));
 	}
 	CA_LOG("TestEditorImGuiShell 4.2：CEF 实时帧 {} 帧、oracle 资产树 {} 条、top=[{}]、summary={}"
-	       "（SceneView 空场景蓝底已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
+	       "（SceneView 空场景灰底已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
 	       readText("cef_tree_top"), readText("cef_tree_summary"));
 	// 3.3 视图尺寸跟随（能失败）：CDP oracle 的 window.innerWidth/innerHeight 与 cef_view_rect 宽高
 	// 逐值相等（容差 ≤1 物理像素），并且当前视图与纹理都是内容区尺寸（纹理即内容区宽高比、显示 1:1）。
@@ -20139,36 +20150,17 @@ void TestEditorImGuiShell(TestContext& ctx)
 		float shadersY = 0.0f;
 		float shadersW = 0.0f;
 		float shadersH = 0.0f;
-		if (!AssetListRect(readText("cef_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW, &shadersH) ||
-		    shadersW <= 0.0f || shadersH <= 0.0f)
-		{
-			fail("E_EDITORSHELL_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
-				readText("cef_tree_dir_rects") + "]）");
-		}
+		long long const seqBefore = readInt("cef_eval_seq");
+		SetEnvironmentVariableA("CASCADED_CEF_PANEL_EVAL", kRevealShadersRow);
+		auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (readInt("cef_eval_seq") <= seqBefore && std::chrono::steady_clock::now() < deadline) runFrames(1);
+		SetEnvironmentVariableA("CASCADED_CEF_PANEL_EVAL", nullptr);
+		std::string const visibleRow = readText("cef_eval_result");
+		if (readInt("cef_eval_seq") <= seqBefore ||
+			std::sscanf(visibleRow.c_str(), "%f,%f,%f,%f", &shadersX, &shadersY, &shadersW, &shadersH) != 4)
+			fail("E_EDITORSHELL_SHADERS_RECT", "Shaders row could not be revealed: " + visibleRow);
 		float const pageToViewX = viewRect.width / static_cast<float>(pageWidth);
 		float const pageToViewY = viewRect.height / static_cast<float>(pageHeight);
-		if (shadersY + shadersH >= pageHeight) {
-			std::string point = std::to_string(int(viewRect.x + viewRect.width * .5f)) + "," +
-				std::to_string(int(viewRect.y + viewRect.height * .7f));
-			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", point.c_str());
-			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", "-120");
-			runFrames(1);
-			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
-			// CEF animates wheel scrolling. Wait for the observed DOM row to stop moving before clicking.
-			auto stableSince = std::chrono::steady_clock::now();
-			auto deadline = stableSince + std::chrono::seconds(4);
-			while (std::chrono::steady_clock::now() < deadline) {
-				float previousY = shadersY;
-				runFrames(1);
-				if (!AssetListRect(readText("cef_tree_dir_rects"), "Shaders", &shadersX, &shadersY, &shadersW, &shadersH))
-					continue;
-				auto now = std::chrono::steady_clock::now();
-				if (shadersY != previousY) stableSince = now;
-				if (shadersY >= 0 && shadersY + shadersH < pageHeight &&
-					now - stableSince >= std::chrono::milliseconds(300)) break;
-			}
-			SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
-		}
 		ImVec2 const shadersPoint(
 			viewRect.x + (shadersX + shadersW * 0.5f) * pageToViewX,
 			viewRect.y + (shadersY + shadersH * 0.5f) * pageToViewY);
@@ -20402,7 +20394,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、五窗 + dock 主机存在、强制仅后端"
-	       "（state=running/shell=off）、SceneView 空场景蓝底（含 1000x640 重建）、CEF 资产面板 72 条 + "
+	       "（state=running/shell=off）、SceneView 空场景灰底（含 1000x640 重建）、CEF 资产面板 72 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
 }
 
@@ -20726,7 +20718,7 @@ namespace
 //
 // 覆盖（红态参数全部走请求 args 的 `selftest` 字段，不用环境变量或编译宏）：
 //   1) 门控关：进程内清 `CASCADED_EDITOR_AGENT` ⇒ 三命令各回 E_AGENT_DISABLED；
-//   2) ui-screenshot{window}：PNG 可解码、尺寸 == 客户区、**内容自证**（SceneView 蓝底 (0,0,255)/白色网格
+//   2) ui-screenshot{window}：PNG 可解码、尺寸 == 客户区、**内容自证**（SceneView 灰底 (59,65,69)/白色网格
 //      (255,0,0) 容差 ±2 + 资产面板区非纯色）；
 //   3) ui-screenshot{panel:资产浏览器}：PNG 尺寸 == 该窗矩形（±1px）；
 //   4) 红态 selftest=wrong-src：同一套特征采样判红（蓝/白计数 0、面板纯色）；
@@ -21243,7 +21235,7 @@ void TestEditorAgentControl(TestContext& ctx)
 
 	// ---- 4. ui-screenshot：整窗 + panel 裁剪 + 内容自证 ----
 	auto samplePngFeatures = [&](std::string const& path, int left, int top, int width, int height,
-		int* blue, int* white, int* distinct, int* failCode) {
+		int* background, int* white, int* distinct, int* failCode) {
 		int imageWidth = 0;
 		int imageHeight = 0;
 		int channels = 0;
@@ -21260,7 +21252,7 @@ void TestEditorAgentControl(TestContext& ctx)
 			*failCode = 2;
 			return;
 		}
-		*blue = 0;
+		*background = 0;
 		*white = 0;
 		// 用 map<string,int> 数「不同颜色」：Main.cpp 已 include <map>（不新引 <set>）。
 		std::map<std::string, int> colors;
@@ -21276,9 +21268,9 @@ void TestEditorAgentControl(TestContext& ctx)
 				int const r = image[offset];
 				int const g = image[offset + 1];
 				int const b = image[offset + 2];
-				if (std::abs(r - 0) <= 2 && std::abs(g - 0) <= 2 && std::abs(b - 255) <= 2)
+				if (std::abs(r - 59) <= 2 && std::abs(g - 65) <= 2 && std::abs(b - 69) <= 2)
 				{
-					++*blue;
+					++*background;
 				}
 				if (std::abs(r - 255) <= 2 && std::abs(g - 255) <= 2 && std::abs(b - 255) <= 2)
 				{
@@ -21390,8 +21382,8 @@ void TestEditorAgentControl(TestContext& ctx)
 				auto display = PixelAtRGBA(ui, frameHost.width, frameHost.height,
 					rect.x + u * rect.width, rect.y + .5f * rect.height);
 				auto matches = [&](auto const& pixel) {
-					return pixel[2] >= 253 && (mesh ? pixel[0] >= 253 && pixel[1] >= 253 :
-						pixel[0] <= 2 && pixel[1] <= 2);
+					return mesh ? pixel[0] >= 253 && pixel[1] >= 253 && pixel[2] >= 253 :
+						std::abs(pixel[0] - 59) <= 2 && std::abs(pixel[1] - 65) <= 2 && std::abs(pixel[2] - 69) <= 2;
 				};
 				CA_LOG("Editor scene {} x={} RT={} UI={}", stage, ndc, DescribeRGBA(src), DescribeRGBA(display));
 				if (!matches(src) || !matches(display)) fail("E_EDITOR_GEOMETRY", std::string(stage) +
@@ -21406,24 +21398,31 @@ void TestEditorAgentControl(TestContext& ctx)
 	};
 	checkGeometry("placed", true, false, false);
 
-	// The Inspector lays out the document label, save/close, entity buttons, selection label and X/Y/Z.
-	auto clickInspector = [&](int buttonRow, bool coordinate) {
-		auto window = ImGui::FindWindowByName("Inspector");
-		if (!window) fail("E_EDITOR_INSPECTOR", "Inspector missing");
-		auto& style = ImGui::GetStyle();
-		float text = ImGui::GetFontSize() + style.ItemSpacing.y;
-		float control = text + style.FramePadding.y * 2;
+	// Drive the actual docked rows in logical ImGui coordinates, including current font metrics.
+	auto& style = ImGui::GetStyle();
+	float const line = ImGui::GetFontSize() + style.ItemSpacing.y;
+	float const control = line + 2 * style.FramePadding.y;
+	float const section = line + 2 * style.SeparatorTextPadding.y;
+	auto clickRow = [&](char const* title, float x, float y) {
+		auto window = ImGui::FindWindowByName(title);
+		if (!window) fail("E_EDITOR_WINDOW", title);
 		frameHost.syntheticMouse = true;
-		frameHost.mouseX = window->DC.CursorStartPos.x + 14;
-		frameHost.mouseY = window->DC.CursorStartPos.y + text + buttonRow * control +
-			(coordinate ? text : 0) + (control - style.ItemSpacing.y) * .5f;
+		frameHost.mouseX = window->DC.CursorStartPos.x + x;
+		frameHost.mouseY = window->DC.CursorStartPos.y + y;
 		frameHost.mouseDown = false; runFrames(2);
 		frameHost.mouseDown = true; runFrames(1);
 		frameHost.mouseDown = false; runFrames(1);
 		frameHost.syntheticMouse = false;
 	};
+	auto selectFirstEntity = [&]() { clickRow("Hierarchy", 14, section + ImGui::GetFontSize() / 2); };
+	auto clickSave = [&]() { clickRow("Inspector", 14, line + control / 2); };
+	auto clickClose = [&]() {
+		float closeX = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x + 12;
+		clickRow("Inspector", closeX, line + control / 2);
+	};
+	auto clickConfirmation = [&](int index) { clickRow("Inspector", 14, line * 2 + (index + .5f) * control); };
 	auto setCoordinate = [&](int axis, char const* value) {
-		clickInspector(4 + axis, true);
+		clickRow("Inspector", 44, line + control + section + (axis + .5f) * control);
 		auto& io = ImGui::GetIO();
 		io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddKeyEvent(ImGuiKey_A, true); runFrames(1);
 		io.AddKeyEvent(ImGuiKey_A, false); io.AddKeyEvent(ImGuiMod_Ctrl, false); runFrames(1);
@@ -21438,23 +21437,23 @@ void TestEditorAgentControl(TestContext& ctx)
 	setCoordinate(1, "0.04");
 	setCoordinate(2, "0.2");
 	checkGeometry("second-moved", true, true, false);
-	clickInspector(2, false);
+	selectFirstEntity();
 	if (readText("scene_selection") != firstEntity) fail("E_EDITOR_SELECTION", readText("scene_selection"));
 	setCoordinate(0, "-0.55");
 	checkGeometry("both-moved", false, true, true);
-	clickInspector(1, false); // dirty close
-	clickInspector(2, true);  // stay (after the warning label)
+	clickClose(); // dirty close
+	clickConfirmation(2);  // stay (after the warning label)
 	if (readInt("scene_dirty") != 1 || readInt("scene_entities") != 2) fail("E_EDITOR_STAY", "lost dirty document");
 	{
 		HANDLE locked = CreateFileW((products / "Level.scene").c_str(), GENERIC_READ, FILE_SHARE_READ,
 			nullptr, OPEN_EXISTING, 0, nullptr);
 		if (locked == INVALID_HANDLE_VALUE) fail("E_EDITOR_LOCK", "cannot lock product for failure injection");
-		clickInspector(0, false);
+		clickSave();
 		CloseHandle(locked);
 		if (readInt("scene_dirty") != 1 || readText("scene_edit_error") == "-")
 			fail("E_EDITOR_SAVE_FAILURE", "failed save lost dirty state or diagnostic");
 	}
-	clickInspector(0, false);
+	clickSave();
 	std::vector<unsigned char> sourceBytes, productBytes;
 	if (readInt("scene_dirty") != 0 || !ReadWholeFileBytes(content / "Level.scene", &sourceBytes) ||
 		!ReadWholeFileBytes(products / "Level.scene", &productBytes) || sourceBytes != productBytes)
@@ -21463,14 +21462,14 @@ void TestEditorAgentControl(TestContext& ctx)
 	for (auto const& field : {firstEntity, secondEntity, std::string("Models/Diamond.mesh"), std::string("-0.55"),
 		std::string("0.04"), std::string("0.2")})
 		if (persisted.find(field) == std::string::npos) fail("E_EDITOR_SAVE_FIELD", field);
-	clickInspector(1, false);
+	clickClose();
 	if (readText("scene_document") != "-") fail("E_EDITOR_CLOSE", readText("scene_document"));
 	checkGeometry("closed", false, false, false);
 	assetAction("Level.scene");
 	checkGeometry("reopened", false, true, true);
 	assetAction("Models/Diamond.obj");
 	assetAction("Level.scene"); // dirty open
-	clickInspector(1, true); // discard changes and open
+	clickConfirmation(1); // discard changes and open
 	if (readInt("scene_dirty") != 0 || readInt("scene_entities") != 2) fail("E_EDITOR_DISCARD", "discard failed");
 	std::ofstream(content / "Corrupt.scene") << "{}";
 	expectEditError(R"({"action":"open","path":"Corrupt.scene"})");
@@ -21487,7 +21486,7 @@ void TestEditorAgentControl(TestContext& ctx)
 	runFrames(1);
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "cached");
 	assetAction("Level.scene");
-	clickInspector(2, false);
+	selectFirstEntity();
 	if (readText("scene_selection") != firstEntity) fail("E_CAMERA_SELECTION", readText("scene_selection"));
 	auto gameState = [&]() {
 		HostProbeReadings value;
@@ -21599,7 +21598,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		fail("E_CAMERA_ISOLATION", "preview changed game, hooks or document");
 	std::vector<unsigned char> lensBefore, lensAfter;
 	ReadWholeFileBytes(content / "Level.scene", &lensBefore);
-	clickInspector(0, false);
+	clickSave();
 	if (!ReadWholeFileBytes(content / "Level.scene", &lensAfter) || lensBefore != lensAfter)
 		fail("E_CAMERA_ISOLATION", "navigation changed serialized scene");
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "close"); runFrames(1);
@@ -21650,22 +21649,22 @@ void TestEditorAgentControl(TestContext& ctx)
 				std::to_string(shotHeight) + " != 客户区 " + std::to_string(frameHost.width) + "x" +
 				std::to_string(frameHost.height));
 		}
-		int blue = 0;
+		int background = 0;
 		int white = 0;
 		int distinct = 0;
 		int sampleFail = 0;
-		samplePngFeatures(windowShotPath, sceneLeft, sceneTop, sceneWidth, sceneHeight, &blue, &white, &distinct,
+		samplePngFeatures(windowShotPath, sceneLeft, sceneTop, sceneWidth, sceneHeight, &background, &white, &distinct,
 			&sampleFail);
 		if (sampleFail != 0)
 		{
 			fail("E_AGENTCONTROL_SHOT_DECODE",
 				"整窗 PNG 解不开（stbi_load 失败码 " + std::to_string(sampleFail) + "，路径 " + windowShotPath + "）");
 		}
-		if (blue < 100 || white < 50)
+		if (background < 100 || white < 50)
 		{
 			fail("E_AGENTCONTROL_SHOT_SCENE",
-				"整窗 PNG 的 SceneView 区没采到特征色：蓝 " + std::to_string(blue) + " 点、白 " + std::to_string(white) +
-					" 点（期望蓝 ≥100、白 ≥50；裁剪错误或捕获源不是这一帧的绘制）");
+				"整窗 PNG 的 SceneView 区没采到特征色：灰 " + std::to_string(background) + " 点、白 " + std::to_string(white) +
+					" 点（期望灰 ≥100、白 ≥50；裁剪错误或捕获源不是这一帧的绘制）");
 		}
 		int panelLeft = 0;
 		int panelTop = 0;
@@ -21675,18 +21674,18 @@ void TestEditorAgentControl(TestContext& ctx)
 		{
 			fail("E_AGENTCONTROL_SHOT_PANEL_RECT", "读数里取不到 shell_winrect_asset");
 		}
-		int panelGreen = 0;
-		int panelRed = 0;
+		int panelBackground = 0;
+		int panelWhite = 0;
 		int panelDistinct = 0;
-		samplePngFeatures(windowShotPath, panelLeft, panelTop, panelWidth, panelHeight, &panelGreen, &panelRed,
+		samplePngFeatures(windowShotPath, panelLeft, panelTop, panelWidth, panelHeight, &panelBackground, &panelWhite,
 			&panelDistinct, &sampleFail);
 		if (sampleFail != 0 || panelDistinct < 4)
 		{
 			fail("E_AGENTCONTROL_SHOT_PANEL",
 				"整窗 PNG 的资产面板区不是非纯色（distinct=" + std::to_string(panelDistinct) + "）");
 		}
-		CA_LOG("TestEditorAgentControl ui-screenshot window：{}x{}、SceneView 区蓝 {} 点/白 {} 点、面板区 {} 种颜色（{}）",
-			shotWidth, shotHeight, blue, white, panelDistinct, windowShotPath);
+		CA_LOG("TestEditorAgentControl ui-screenshot window：{}x{}、SceneView 区灰 {} 点/白 {} 点、面板区 {} 种颜色（{}）",
+			shotWidth, shotHeight, background, white, panelDistinct, windowShotPath);
 	}
 
 	// panel 裁剪：PNG 尺寸 == 该窗矩形 ±1px。
@@ -21735,22 +21734,22 @@ void TestEditorAgentControl(TestContext& ctx)
 		{
 			fail("E_AGENTCONTROL_WRONGSRC_RECT", "读数里取不到 shell_winrect_sceneview");
 		}
-		int blue = 0;
+		int background = 0;
 		int white = 0;
 		int distinct = 0;
 		int sampleFail = 0;
-		samplePngFeatures(path, sceneLeft, sceneTop, sceneWidth, sceneHeight, &blue, &white, &distinct, &sampleFail);
+		samplePngFeatures(path, sceneLeft, sceneTop, sceneWidth, sceneHeight, &background, &white, &distinct, &sampleFail);
 		if (sampleFail != 0)
 		{
 			fail("E_AGENTCONTROL_WRONGSRC_DECODE", "红态 PNG 解不开（码 " + std::to_string(sampleFail) + "）");
 		}
-		if (blue != 0 || white != 0 || distinct != 1)
+		if (background != 0 || white != 0 || distinct != 1)
 		{
 			fail("E_AGENTCONTROL_WRONGSRC_RED",
-				"红态 wrong-src 没判红：蓝 " + std::to_string(blue) + "、白 " + std::to_string(white) + "、颜色数 " +
+				"红态 wrong-src 没判红：灰 " + std::to_string(background) + "、白 " + std::to_string(white) + "、颜色数 " +
 					std::to_string(distinct) + "（期望 0/0/1 —— 判据必须能失败）");
 		}
-		CA_LOG("TestEditorAgentControl 红态 wrong-src 判红：蓝 0 点、白 0 点、颜色数 1（{}）", path);
+		CA_LOG("TestEditorAgentControl 红态 wrong-src 判红：灰 0 点、白 0 点、颜色数 1（{}）", path);
 	}
 
 	// ---- 6. ui-action：page-eval 选中资产 + select-tab 往返 + 红态 no-inject ----
@@ -22540,7 +22539,7 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 	if (!waitFor([&]() {
 		    std::string const detailText = readText("cef_tree_details_text");
-		    return readText("cef_tree_details_path") == firstFilePath && detailText.find("路径：") != std::string::npos &&
+		    return readText("cef_tree_details_path") == firstFilePath && detailText.find("路径") != std::string::npos &&
 		           detailText.find(firstFilePath) != std::string::npos;
 	    }, 20000))
 	{
@@ -22826,7 +22825,7 @@ void TestCefWebPanel(TestContext& ctx)
 		std::string const clickScript =
 			"(function(){window.__detailHistory=[];var d=document.getElementById('asset-details');"
 			"if(d){var o=new MutationObserver(function(){if(d.getAttribute('data-state')==='ready'){"
-			"var t=d.textContent||'';var h=window.__detailHistory;"
+			"var t=d.querySelector('dl dd')?.textContent||'';var h=window.__detailHistory;"
 			"if(h.length===0||h[h.length-1]!==t){h.push(t);}}});"
 			"o.observe(d,{childList:true,characterData:true,subtree:true});}"
 			// 可见 = 祖先 details 全开（折叠的 details 内容在 Chrome 里仍有布局矩形，不能只看矩形）。
@@ -22870,8 +22869,7 @@ void TestCefWebPanel(TestContext& ctx)
 		}
 		// 正确实现只渲染第二条（第一条的响应在到达时已过期 ⇒ 丢弃）：序列长度必须是 1，内容含第二条 path。
 		// 未按 path/requestId 对账的实现会把第一条也渲染出来 ⇒ 长度 2 ⇒ 判红。
-		if (historyCount != "1" || historyFirst.find(pathB) == std::string::npos ||
-		    historyFirst.find("路径：") == std::string::npos || historyFirst.find(pathA) != std::string::npos)
+		if (historyCount != "1" || historyFirst != pathB)
 		{
 			fail("E_CEFWEBPANEL_STALE", "详情响应过期没有丢弃（序列长度=" + historyCount + "、首条=" +
 				historyFirst + "；点 A=" + pathA + " → B=" + pathB + "）");
@@ -22885,15 +22883,9 @@ void TestCefWebPanel(TestContext& ctx)
 
 	// ---- 3.2/4.1 输入：headless 直调 CEF 原生 SendMouse*（主视口相对坐标 → 视图坐标）----
 	{
-		std::string const dirRects = readText("cef_tree_dir_rects");
-		std::size_t const shadersAt = dirRects.find("Shaders=");
-		if (shadersAt == std::string::npos)
-		{
-			fail("E_CEFWEBPANEL_INPUT_RECT", "oracle 没给出 Shaders 目录矩形（cef_tree_dir_rects=" + dirRects + "）");
-		}
-		std::string const shadersRectText = dirRects.substr(shadersAt + 8, dirRects.find('|', shadersAt + 8) == std::string::npos
-			? std::string::npos
-			: dirRects.find('|', shadersAt + 8) - (shadersAt + 8));
+		std::string shadersRectText;
+		if (!evalPage(kRevealShadersRow, &shadersRectText))
+			fail("E_CEFWEBPANEL_INPUT_RECT", "Shaders row could not be revealed");
 		CefPanelRect const shadersRect = ParseCefRect(shadersRectText);
 		CefPanelRect const viewRect = ParseCefRect(readText("cef_view_rect"));
 		if (!shadersRect.valid || !viewRect.valid || viewRect.width <= 0.0f || viewRect.height <= 0.0f)

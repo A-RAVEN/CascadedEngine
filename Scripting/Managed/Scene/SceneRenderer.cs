@@ -14,6 +14,7 @@ namespace Scripting.Managed.Scene
     {
         private readonly ScriptRenderBackend m_Backend;
         private readonly IWindow m_Window;
+        private readonly Vector3 m_ClearColor;
         private ScriptRenderTarget m_OffscreenTarget;
         private ScriptRenderTarget m_WindowTarget;
         private ScriptRenderTarget m_CaptureTarget;
@@ -24,10 +25,12 @@ namespace Scripting.Managed.Scene
         private int m_ShaderGroups;
         private bool m_Disposed;
 
-        internal SceneRenderer(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget)
+        internal SceneRenderer(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget,
+            Vector3? clearColor = null)
         {
             m_Backend = backend;
             m_Window = window;
+            m_ClearColor = clearColor ?? Vector3.UnitZ;
             m_OffscreenTarget = offscreenTarget;
         }
 
@@ -271,7 +274,7 @@ namespace Scripting.Managed.Scene
         {
             if (draws.Count == 0)
             {
-                m_Graph.AddSceneClear(target);
+                m_Graph.AddSceneClear(target, m_ClearColor);
                 return;
             }
             var depth = ImageHandle.FromName(depthName);
@@ -293,7 +296,7 @@ namespace Scripting.Managed.Scene
                     if (param.SetBuffer("camera", buffers[CameraBuffer].Buffer) != 0 ||
                         param.SetBuffer("objectData", buffers["object:" + draw.Id].Buffer) != 0)
                         throw new SceneRenderException(context + ": " + param.GetLastError());
-                    if (m_Graph.AddSceneDraw(target, depth, clear, group.Key, buffers[draw.Geometry].Buffer, param) != 0)
+                    if (m_Graph.AddSceneDraw(target, depth, clear, m_ClearColor, group.Key, buffers[draw.Geometry].Buffer, param) != 0)
                         throw new SceneRenderException(context + ": " + m_Graph.GetLastError());
                     clear = false;
                 }
