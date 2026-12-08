@@ -32,6 +32,7 @@ namespace Scripting.Managed
         // 两侧同一次生成；手写 EngineApi.cs 与三个手写常量已退役）。
 
         private static EngineApiMirror* s_api;
+        private static GameSession s_gameSession = new();
         private static int s_tickCount;
         private static int s_lastEcho;
         private static string s_lastError = string.Empty;
@@ -276,6 +277,8 @@ namespace Scripting.Managed
                 LogShutdownStep("3/4 图 → 离屏目标");
                 // csharp-scene-foundation 2.3：场景运行时的图 / 离屏目标 / 窗口目标也必须在后端表面之前释放。
                 SceneNS.SceneRuntime.ReleaseSurfaces();
+                s_gameSession.CloseWindow();
+                s_gameSession = new();
                 ReleaseTestSceneTarget();
                 // csharp-resource-asset-foundation 4.3：资源资产探针的图 / 目标 / 纹理也在后端表面之前释放。
                 Assets.ResourceAssetProbe.ReleaseSurfaces();
@@ -364,7 +367,9 @@ namespace Scripting.Managed
                 AssetBrowserProbe.Tick(s_api);
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
-                GameAssembly.Update(deltaSeconds);
+                if (offscreen) s_gameSession.CloseWindow();
+                var update = s_gameSession.BeginUpdate(deltaSeconds);
+                GameAssembly.Update(update);
                 // editor-window-panel 1.2：编辑器服务（CASCADED_EDITOR=1 门控；默认关时 Tick 直接返回、
                 // 不建线程/窗口/端口）。必须在 EnsureBound 之后：建窗与命令执行都要走已绑定的生成表面；
                 // 引擎调用只在这里（主线程）发生，监听线程只碰网络（D1）。
@@ -435,9 +440,11 @@ namespace Scripting.Managed
                     BindRenderInterfaces();
                 if (offscreen && SceneNS.SceneRuntime.Active != null) EnsureTestSceneTarget();
                 bool releaseTarget = s_testSceneTarget != null && SceneNS.SceneRuntime.Active == null;
-                SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window, releaseTarget ? null : s_testSceneTarget);
+                var presentation = !offscreen && SceneNS.SceneRuntime.Active != null
+                    ? s_gameSession.GetPresentationWindow(s_system, s_window) : null;
+                SceneNS.SceneRuntime.Attach(s_renderBackend, presentation, releaseTarget ? null : s_testSceneTarget);
                 if (releaseTarget) ReleaseTestSceneTarget();
-                SceneNS.SceneRuntime.Tick(deltaSeconds);
+                SceneNS.SceneRuntime.Tick(update);
                 if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                     SceneNS.SceneProbe.EmitState("script-task-scene");
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE")))
@@ -490,7 +497,7 @@ namespace Scripting.Managed
             var next = width == 0 || height == 0
                 ? new ScriptRenderTarget(ImageHandle.Invalid, width, height, false, null, null)
                 : s_renderBackend.CreateCaptureTarget(width, height) ?? throw new InvalidOperationException(s_renderBackend.GetLastError());
-            SceneNS.SceneRuntime.Attach(s_renderBackend, s_system, s_window, next);
+            SceneNS.SceneRuntime.Attach(s_renderBackend, null, next);
             s_testSceneTarget?.Dispose();
             s_testSceneTarget = next;
         }
@@ -971,6 +978,7 @@ namespace Scripting.Managed
             // csharp-scene-foundation 2.3：场景运行时的图 / 目标绑在旧后端 / 旧窗口上，一起作废
             // （重绑之后 `Attach` 会把新的后端与窗口交过来，下一帧按需重建）。
             SceneNS.SceneRuntime.ReleaseSurfaces();
+            s_gameSession.CloseWindow();
             s_renderTablesBound = false;
             if (s_renderBackend != null)
             {

@@ -7,6 +7,8 @@
 #include <include/cef_version.h>
 
 #include <cstdio>
+#include <algorithm>
+#include <imm.h>
 #include <tlhelp32.h>
 
 namespace cef_webview
@@ -410,6 +412,132 @@ namespace cef_webview
 		texture_.reset();
 		textureRaw_ = nullptr;
 		Log("CefWebView 进程级关闭完成");
+	}
+
+	void CefPanel::SetInputFocus(void* hwnd)
+	{
+		if (inputWindow_ == hwnd) return;
+		auto browser = host_ ? host_->browser() : nullptr;
+		if (inputWindow_ && mouseFlags_ && browser) browser->GetHost()->SendCaptureLostEvent();
+		if (inputWindow_ && composing_)
+		{
+			if (browser) browser->GetHost()->ImeCancelComposition();
+			if (HIMC imc = ImmGetContext(inputWindow_))
+			{
+				ImmNotifyIME(imc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+				ImmReleaseContext(inputWindow_, imc);
+			}
+		}
+		composing_ = false;
+		mouseFlags_ = 0;
+		inputWindow_ = static_cast<HWND>(hwnd);
+		if (browser) browser->GetHost()->SetFocus(hwnd != nullptr);
+	}
+
+	void CefPanel::SetInputBounds(float x, float y, float width, float height)
+	{
+		inputX_ = x; inputY_ = y;
+		inputWidth_ = width; inputHeight_ = height;
+	}
+
+	void CefPanel::UpdateCandidate(CefRect const& caret)
+	{
+		if (!inputWindow_ || !IsWindow(inputWindow_)) return;
+		HIMC context = ImmGetContext(inputWindow_);
+		if (!context) return;
+		CANDIDATEFORM form{};
+		form.dwStyle = CFS_EXCLUDE;
+		LONG x = LONG(inputX_ + caret.x * inputWidth_ / viewWidth_);
+		LONG y = LONG(inputY_ + caret.y * inputHeight_ / viewHeight_);
+		LONG bottom = LONG(inputY_ + (caret.y + caret.height) * inputHeight_ / viewHeight_);
+		form.ptCurrentPos = {x, bottom};
+		form.rcArea = {x, y, x + 1, bottom};
+		ImmSetCandidateWindow(context, &form);
+		ImmReleaseContext(inputWindow_, context);
+	}
+
+	void CefPanel::SendWindowInput(cawindow::WindowEvent const& e)
+	{
+		using cawindow::InputKind;
+		auto browser = host_ ? host_->browser() : nullptr;
+		if (!browser || inputWidth_ <= 0 || inputHeight_ <= 0) return;
+		auto host = browser->GetHost();
+		uint32_t mods = (e.mods & 1 ? EVENTFLAG_SHIFT_DOWN : 0) |
+			(e.mods & 2 ? EVENTFLAG_CONTROL_DOWN : 0) | (e.mods & 4 ? EVENTFLAG_ALT_DOWN : 0) |
+			(e.mods & 8 ? EVENTFLAG_COMMAND_DOWN : 0);
+		CefMouseEvent pointer{};
+		pointer.x = int((e.x - inputX_) * viewWidth_ / inputWidth_);
+		pointer.y = int((e.y - inputY_) * viewHeight_ / inputHeight_);
+		pointer.modifiers = mods | mouseFlags_;
+		CefKeyEvent key{};
+		key.modifiers = mods;
+		switch (e.kind)
+		{
+		case InputKind::Move: host->SendMouseMoveEvent(pointer, false); break;
+		case InputKind::Enter: if (!e.action) host->SendMouseMoveEvent(pointer, true); break;
+		case InputKind::Button:
+		{
+			if (e.key < 0 || e.key > 2) break;
+			static constexpr uint32_t flags[] = {EVENTFLAG_LEFT_MOUSE_BUTTON, EVENTFLAG_RIGHT_MOUSE_BUTTON, EVENTFLAG_MIDDLE_MOUSE_BUTTON};
+			static constexpr cef_mouse_button_type_t buttons[] = {MBT_LEFT, MBT_RIGHT, MBT_MIDDLE};
+			if (e.action) mouseFlags_ |= flags[e.key]; else mouseFlags_ &= ~flags[e.key];
+			pointer.modifiers = mods | mouseFlags_;
+			host->SendMouseClickEvent(pointer, buttons[e.key], !e.action, 1);
+			break;
+		}
+		case InputKind::Wheel:
+			host->SendMouseWheelEvent(pointer, int(e.dx * WHEEL_DELTA), int(e.dy * WHEEL_DELTA));
+			break;
+		case InputKind::Key:
+		{
+			UINT scan = e.scan & 0xff;
+			if (e.scan & 0x100) scan |= 0xe000;
+			key.windows_key_code = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0));
+			key.native_key_code = int(1u | (unsigned(e.scan & 0x1ff) << 16) |
+				(e.action == 0 ? 0xc0000000u : e.action == 2 ? 0x40000000u : 0u));
+			key.type = e.action ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
+			host->SendKeyEvent(key);
+			break;
+		}
+		case InputKind::Character:
+		{
+			auto send = [&](int unit) {
+				key.type = KEYEVENT_CHAR; key.windows_key_code = unit;
+				key.character = key.unmodified_character = static_cast<char16_t>(unit);
+				host->SendKeyEvent(key);
+			};
+			if (e.key <= 0xffff) send(e.key);
+			else { int cp = e.key - 0x10000; send(0xd800 + (cp >> 10)); send(0xdc00 + (cp & 1023)); }
+			break;
+		}
+		case InputKind::Compose:
+		{
+			composing_ = true;
+			std::vector<CefCompositionUnderline> underlines;
+			if (!e.text.empty())
+			{
+				CefCompositionUnderline line{};
+				line.range = CefRange(0, static_cast<uint32_t>(e.text.size()));
+				line.color = 0xff303030;
+				underlines.push_back(line);
+			}
+			int caret = std::clamp(e.caret, 0, static_cast<int>(e.text.size()));
+			CefRange selection(caret, caret);
+			if (e.selectionBegin >= 0 && e.selectionEnd >= e.selectionBegin && size_t(e.selectionEnd) <= e.text.size())
+				selection = CefRange(e.selectionBegin, e.selectionEnd);
+			host->ImeSetComposition(CefString(e.text), underlines, CefRange::InvalidRange(), selection);
+			break;
+		}
+		case InputKind::Commit:
+			host->ImeCommitText(CefString(e.text), CefRange::InvalidRange(), 0);
+			composing_ = false;
+			break;
+		case InputKind::Cancel:
+			if (composing_) host->ImeCancelComposition();
+			composing_ = false;
+			break;
+		default: break;
+		}
 	}
 
 	void CefPanel::SendMouseMove(float x, float y)

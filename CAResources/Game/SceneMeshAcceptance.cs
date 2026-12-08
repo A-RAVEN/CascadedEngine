@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using Scripting.Managed;
 using Scripting.Managed.Assets;
 using Scripting.Managed.Scene;
 
@@ -17,10 +18,58 @@ internal static class SceneMeshAcceptance
         if (!condition) throw new InvalidOperationException("Scene mesh acceptance: " + message);
     }
 
-    internal static void Step(string phase)
+    private static PlayerInputSnapshot heldInput;
+    private static int inputPresses, inputReleases;
+    private static ulong transitionUpdate;
+
+    private static void ObserveInput(PlayerInputSnapshot now)
+    {
+        var scene = SceneRuntime.Active;
+        if (now.MoveForward.Pressed) ++inputPresses;
+        if (now.MoveForward.Released) ++inputReleases;
+        if (now.MoveForward.Pressed && now.MoveForward.Held) heldInput = now;
+        Environment.SetEnvironmentVariable("CASCADED_INPUT_OBSERVED", $"{inputPresses},{inputReleases},{(now.MoveForward.Held ? 1 : 0)}");
+        if (heldInput != null && now.MoveForward.Released)
+        {
+            var captured = heldInput;
+            heldInput = null;
+            _ = scene.Tasks.RunAsync(_ =>
+            {
+                bool valid = captured.Update < now.Update && captured.MoveForward.Pressed && captured.MoveForward.Held && now.MoveForward.Released && !now.MoveForward.Held;
+                Environment.SetEnvironmentVariable("CASCADED_INPUT_WORKER", valid ? "matched" : "different");
+                return valid;
+            });
+        }
+    }
+
+    internal static void Step(string phase, PlayerInputSnapshot input)
     {
         switch (phase)
         {
+            case "input.begin":
+                Environment.SetEnvironmentVariable("CASCADED_INPUT_WORKER", null);
+                Environment.SetEnvironmentVariable("CASCADED_INPUT_TRANSITION", null);
+                inputPresses = inputReleases = 0;
+                heldInput = null;
+                SceneRuntime.Register(Scene.Create("Input fixture"));
+                break;
+            case "input.leave":
+                Require(SceneRuntime.Active != null && input.MoveForward == new ButtonState(false, true, false), "held in A");
+                transitionUpdate = input.Update;
+                SceneRuntime.Unregister();
+                break;
+            case "input.empty":
+            case "input.enter":
+            case "input.resumed":
+                Require(input.Update == ++transitionUpdate && input.MoveForward == new ButtonState(false, true, false),
+                    $"input changed across scene transition at {phase}");
+                Require((SceneRuntime.Active == null) == (phase != "input.resumed"), "unexpected active scene");
+                if (phase == "input.enter") SceneRuntime.Register(Scene.Create("Input fixture B"));
+                if (phase == "input.resumed") Environment.SetEnvironmentVariable("CASCADED_INPUT_TRANSITION", "matched");
+                break;
+            case "input.observe":
+                ObserveInput(input);
+                break;
             case "create":
                 var scene = Scene.Create("Mesh fixture");
                 var red = scene.AddEntity("right");

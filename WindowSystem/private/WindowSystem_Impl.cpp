@@ -54,6 +54,15 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Key};
+			event.key = WindowSystem_ImplGlfw_TranslateUntranslatedKey(keycode, scancode); event.physicalKey = keycode;
+			event.scan = scancode;
+			event.action = action == GLFW_PRESS && windowHandle->dispatchingKeyRepeat ? GLFW_REPEAT : action;
+			event.mods = windowHandle->modifiers = mods;
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_KeyCallback)
 		{
 			keycode = WindowSystem_ImplGlfw_TranslateUntranslatedKey(keycode, scancode);
@@ -65,6 +74,13 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Focus};
+			event.action = focused;
+			if (!focused) windowHandle->modifiers = 0;
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_WindowFocusCallback)
 		{
 			ws->m_WindowFocusCallback(windowHandle, focused);
@@ -75,6 +91,13 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Move};
+			event.mods = windowHandle->modifiers;
+			event.x = static_cast<float>(x); event.y = static_cast<float>(y);
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_CursorPosCallback)
 		{
 			ws->m_CursorPosCallback(windowHandle, x, y);
@@ -87,6 +110,12 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Enter};
+			event.action = entered;
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_CursorEnterCallback)
 		{
 			ws->m_CursorEnterCallback(windowHandle, entered);
@@ -97,6 +126,13 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Character};
+			event.mods = windowHandle->modifiers;
+			event.key = static_cast<int>(c);
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_CharCallback)
 		{
 			ws->m_CharCallback(windowHandle, c);
@@ -107,6 +143,14 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Button};
+			event.key = button; event.action = action; event.mods = windowHandle->modifiers = mods;
+			double x, y; glfwGetCursorPos(window, &x, &y);
+			event.x = static_cast<float>(x); event.y = static_cast<float>(y);
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_MouseButtonCallback)
 		{
 			ws->m_MouseButtonCallback(windowHandle, button, action, mods);
@@ -117,6 +161,15 @@ namespace cawindow
 	{
 		WindowImpl* windowHandle = reinterpret_cast<WindowImpl*>(glfwGetWindowUserPointer(window));
 		WindowSystem* ws = s_WindowSystem;
+		if (ws && windowHandle)
+		{
+			WindowEvent event{InputKind::Wheel};
+			event.mods = windowHandle->modifiers;
+			event.dx = static_cast<float>(xoffset); event.dy = static_cast<float>(yoffset);
+			double x, y; glfwGetCursorPos(window, &x, &y);
+			event.x = static_cast<float>(x); event.y = static_cast<float>(y);
+			ws->inputEvents.Push(windowHandle->inputId, std::move(event));
+		}
 		if (ws && ws->m_ScrollCallback)
 		{
 			ws->m_ScrollCallback(windowHandle, xoffset, yoffset);
@@ -194,10 +247,17 @@ namespace cawindow
 		// guards `ws && ws->m_Xxx`) becomes a no-op. GLFW 3.4 zeroes callbacks on its own destroy
 		// (src/window.c: memset before _glfwDestroyWindowWin32), so a destroy-time dispatch is impossible.
 		s_WindowSystem = nullptr;
+		for (auto const& window : m_Windows)
+		{
+			auto* impl = static_cast<WindowImpl*>(window.get());
+			impl->inputSink = nullptr;
+			impl->m_WindowSystem = nullptr;
+		}
 	}
 	castl::weak_ptr<IWindow> WindowSystem::NewWindow(int width, int height, castl::string_view const& windowName, bool visible, bool focused, bool decorate, bool floating)
 	{
 		WindowImpl* window = new WindowImpl();
+		window->inputId = ++nextInputId;
 		window->Initialize(this, castl::string{ windowName }, width, height, visible, focused, decorate, floating);
 		InitializeWindowCallbacks(window->m_Window);
 		castl::shared_ptr<IWindow> result = castl::shared_ptr<IWindow>(window, [this](IWindow* releasedWindow)
@@ -220,6 +280,18 @@ namespace cawindow
 	void WindowSystem::UpdateSystem()
 	{
 		glfwPollEvents();
+		for (auto const& event : inputEvents.Take())
+		{
+			for (auto const& window : m_Windows)
+			{
+				auto* source = static_cast<WindowImpl*>(window.get());
+				if (source->inputId == event.windowId)
+				{
+					source->DispatchInput(event);
+					break;
+				}
+			}
+		}
 		UpdateMonitors();
 		UpdateWindows();
 	}

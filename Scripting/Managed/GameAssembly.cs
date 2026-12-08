@@ -17,7 +17,7 @@ namespace Scripting.Managed
     ///     `LoadFrom` 进默认 ALC，与 hostfxr 加载的引擎程序集同上下文，所以 `IGameScript` 的 cast 成立；
     ///     相对路径 / 裸文件名会依赖当前工作目录，换目录启动就静默找不到 —— 所以路径必须绝对。
     ///   * 引擎就绪（窗口 / 窗口系统两表绑定完成）之后调 `OnEngineReady` / `OnStart` 各一次。
-    ///   * 此后每帧调 `OnUpdate(double)`。
+    ///   * 此后每帧调 `OnUpdate(GameUpdateContext)`。
     ///
     /// 缺 `GameScripts.dll` / 里面没有任何 `IGameScript` 实现时 **显式失败**（`Host.Boot` 返回错误码 6，
     /// 引擎侧据此以退出码 3 失败并打日志点名文件），MUST NOT 静默按「引擎照跑、没有游戏层」继续。
@@ -234,28 +234,30 @@ namespace Scripting.Managed
             RefreshReadings();
         }
 
-        /// <summary>每帧调一次：所有游戏实例的 `OnUpdate(deltaSeconds)`（只在 `OnEngineReady` 之后）。</summary>
-        internal static void Update(double deltaSeconds)
+        /// <summary>每帧调一次：所有游戏实例的 `OnUpdate(update)`（只在 `OnEngineReady` 之后）。</summary>
+        internal static void Update(GameUpdateContext update)
         {
             if (!s_loaded || s_readyCalls == 0)
             {
                 return;
             }
             ++s_updateCalls;
-            foreach (IGameScript script in s_scripts)
-            {
-                script.OnUpdate(deltaSeconds);
-            }
+            DispatchUpdate(s_scripts, update);
             if (s_updateCalls == 1)
             {
                 Host.LogFromGame("[游戏] OnUpdate 第 1 次（dt=" +
-                                 deltaSeconds.ToString("F3", CultureInfo.InvariantCulture) + " 秒）");
+                                 update.DeltaSeconds.ToString("F3", CultureInfo.InvariantCulture) + " 秒）");
             }
             // 只在前几帧落读数：每帧重写文件是没必要的 I/O；计数到 3 就足够证明"每帧都调"。
             if (s_updateCalls <= 3)
             {
                 RefreshReadings();
             }
+        }
+
+        internal static void DispatchUpdate(IReadOnlyList<IGameScript> scripts, GameUpdateContext update)
+        {
+            foreach (var script in scripts) script.OnUpdate(update);
         }
 
         /// <summary>游戏程序集里命名空间属于引擎（`Scripting.Managed` 开头）的类型数 —— 拆分的直接读数。</summary>

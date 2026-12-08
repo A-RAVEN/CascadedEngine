@@ -5,8 +5,7 @@
 //   * 纹理：ICefPanel 每帧 Pump 推进 CEF、把后端 pooled 纹理交给 `IImGui.SceneView("资产浏览器", 1, tex)`；
 //     视图尺寸**跟随面板内容区**（每帧 Draw 拿到内容区矩形后 Resize → CEF WasResized；纹理即为内容区
 //     宽高比，显示端因此 1:1，不再把固定 1280×720 纹理拉伸进小面板 —— cef-realtime-web-panel 3.3）；
-//   * 输入：ImGui 鼠标位置（主视口相对）→ 面板内容区命中 → 换算到 **当前 CEF 视图尺寸**（不写死 1280×720）
-//     → CEF 原生 SendMouse*（不再走 CDP Input.dispatchMouseEvent）；
+//   * 输入：生产事件由窗口路由交给原生 CefPanel。这里保留显式 headless 指针夹具。
 //   * oracle：C# 迷你 CDP 客户端（CefCdpClient）读 DOM 真值（条目数/顶层目录/details.open），
 //     断言沿用 editor-imgui-shell 已验证的那组（AssetBrowserProbe.AssetTreeScript 原样复用）；
 //     另读 `window.innerWidth/innerHeight`（`cef_page_size`）作为「视图与页面视口等宽高」判据的 oracle。
@@ -20,7 +19,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Scripting.Generated.Bindings;
@@ -33,23 +31,6 @@ namespace Scripting.Managed.Editor
 {
     internal static unsafe class CefPanelHost
     {
-        // ---- Win32 轮询（真实鼠标；见「输入」段字段注释）----
-        [StructLayout(LayoutKind.Sequential)]
-        private struct NativePoint
-        {
-            public int X;
-            public int Y;
-        }
-
-        [DllImport("user32.dll")]
-        private static extern bool GetCursorPos(out NativePoint point);
-
-        [DllImport("user32.dll")]
-        private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
-
-        [DllImport("user32.dll")]
-        private static extern short GetAsyncKeyState(int virtualKey);
-
         /// <summary>窗口名（**必须与 IMGUIContext.cpp 的 DockBuilder 名单逐字一致**）。</summary>
         internal const string WindowTitle = "资产浏览器";
 
@@ -74,7 +55,6 @@ namespace Scripting.Managed.Editor
 
         private const int NoScrollbarFlags = 1 << 3;
         // GLFW 的滚动偏移一格 = WHEEL_DELTA = 120（Win32 平台常量）；CEF 的 SendMouseWheelEvent 以像素计。
-        private const int WheelPixelsPerNotch = 120;
         // oracle 轮询节奏：每 6 帧（约 100ms）一次；点击后立即请求一次（输入帧号差判据靠它）。
         private const int OraclePollInterval = 6;
         // 点击后等待 DOM 反映的帧数上限（判定窗，超过即写超时读数，不静默当作没发生）。
@@ -165,34 +145,12 @@ namespace Scripting.Managed.Editor
         private static int s_waitingSinceTick;
         private static int s_inputTimeout;
 
-        // ---- 真实滚轮（与 AssetBrowserProbe 同一机制：事件窗口局部坐标 → 主视口相对）----
-        private static IWindowSystem s_windowSystem;
-        private static float s_wheelMainX;
-        private static float s_wheelMainY;
-        private static float s_pendingWheel;
-        private static bool s_scrollInstalled;
-        private static int s_wheelEvents;
-        private static string s_wheelLast = "-";
-
-        // ---- 真实鼠标光标/按键（主视口相对坐标；Win32 轮询，不用窗口系统的单槽回调）----
-        // 为什么不用 IWindowSystem.SetCursorPosCallback / SetMouseButtonCallback：这两个槽位是**单订阅**的，
-        // IMGUIContext 在 Initialize 里已经用它们给 ImGui 喂输入（ImGui_ImplGlfw_CursorPosCallback /
-        // MouseButtonCallback，IMGUIContext.cpp:1103-1104）。面板再注册一次会把 ImGui 的真实鼠标输入顶掉
-        // （拖窗/悬停全失效）—— 2026-12-02 交互壳点击失败即由此暴露，已改回轮询。
-        // 坐标口径：GetCursorPos（屏幕物理像素）− 主窗客户区原点（ClientToScreen(0,0)）= 主视口相对坐标；
-        // 引擎侧 io.DisplaySize = GetWindowSize、io.DisplayFramebufferScale = 1（IMGUIContext.cpp:561-564），
-        // 所以 ImGui 全局坐标就是这套物理像素坐标；停靠态与平台视口（浮窗）同一原点（浮窗的 ImGui 坐标
-        // 也以主窗客户区原点为原点），浮窗态不需要另加换算。
+        // Legacy scripted pointer fixture. Desktop events arrive through WindowSystem.
         private static int s_cursorEvents;
         private static int s_buttonEvents;
         private static int s_cursorHits;
         private static string s_cursorLast = "-";
-        private static string s_mouseScreen = "-";
-        private static string s_mouseOrigin = "-";
-        private static string s_mainHwnd = "-";
-        private static string s_hwndOrigin = "-";
-        private static string s_mainWindowPos = "-";
-        // 输入路径诊断（交互验收排查）：PumpInput 进入次数 / 提前返回原因 / 坐标来源 / 坐标读取错误。
+        // 输入路径诊断（交互验收排查）：测试指针注入次数 / 提前返回原因 / 坐标来源 / 坐标读取错误。
         private static int s_pumpTicks;
         private static string s_pumpEarly = "-";
         private static string s_mouseSource = "none";
@@ -297,7 +255,7 @@ namespace Scripting.Managed.Editor
                     Host.LogFromEditor("[CEF 面板] " + s_error);
                     return;
                 }
-                InstallScrollCallback();
+
                 s_started = true;
                 s_shutdown = false;
                 Write("cef_started=1");
@@ -343,7 +301,7 @@ namespace Scripting.Managed.Editor
                     Host.LogFromEditor("[CEF 面板] 页面切换：" + s_url);
                 }
                 s_panel.Pump();
-                PumpInput();
+                PumpInjectedPointer();
                 PumpEvaluation();
                 bool oracleDue = (s_tick % OraclePollInterval) == 0 || s_waitingForReflect;
                 if (oracleDue)
@@ -480,7 +438,7 @@ namespace Scripting.Managed.Editor
                 AssetBrowserProbe.Shutdown();
                 return;
             }
-            UninstallScrollCallback();
+
             // 先判原生面板还在不在，**再**断 CDP：CefCdpClient.Dispose 会泵 CEF 直到请求收敛
             // （泵回调 = s_panel.Pump()），模块已先释放时那一下就是 AV（实测 2026-12-02：
             // Dispose → PumpUntil → ICefPanel.Pump）。置空 s_panel 后泵回调自然空转。
@@ -786,7 +744,7 @@ namespace Scripting.Managed.Editor
         }
 
         // ------------------------------------------------------------------------------------
-        // 输入：ImGui 鼠标 → CEF 原生 SendMouse*（主视口相对坐标 → 视图坐标）
+        // 测试夹具：显式注入指针坐标（主视口相对坐标 → CEF 视图坐标）
         // ------------------------------------------------------------------------------------
 
         /// <summary>
@@ -799,38 +757,24 @@ namespace Scripting.Managed.Editor
             return tabVisible && hitsPanelRect;
         }
 
-        private static void PumpInput()
+        private static void PumpInjectedPointer()
         {
             ++s_pumpTicks;
             if (!s_started || s_lastRect.width <= 0.0f || s_lastRect.height <= 0.0f)
             {
                 s_pumpEarly = !s_started ? "not-started" : "no-rect";
-                s_pendingWheel = 0.0f;
                 return;
             }
             s_pumpEarly = "-";
             if (!TryReadMouse(out float mouseX, out float mouseY))
             {
                 s_pumpEarly = "no-mouse";
-                s_pendingWheel = 0.0f;
                 return;
             }
-            bool down = ReadMouseButtonDown();
+            bool down = Environment.GetEnvironmentVariable(MouseButtonVariable) == "1";
             int wheel = ReadMouseWheel();
-            bool wheelFromReal = false;
-            if (wheel == 0 && s_pendingWheel != 0.0f)
-            {
-                int roundedPixels = (int)Math.Round(-s_pendingWheel * WheelPixelsPerNotch);
-                if (roundedPixels != 0)
-                {
-                    wheel = roundedPixels;
-                    s_pendingWheel = 0.0f;
-                    wheelFromReal = true;
-                }
-            }
             SceneViewRect rect = s_lastRect;
-            float hitX = wheelFromReal ? s_wheelMainX : mouseX;
-            float hitY = wheelFromReal ? s_wheelMainY : mouseY;
+            float hitX = mouseX, hitY = mouseY;
             bool hovered = hitX >= rect.x && hitY >= rect.y &&
                            hitX < rect.x + rect.width && hitY < rect.y + rect.height;
             // 轮询诊断读数（4.2/3.2 交互验收用）：每次读到的位置、命中次数、按键跳变次数。
@@ -851,7 +795,6 @@ namespace Scripting.Managed.Editor
             if (!ShouldForwardPanelInput(s_tabVisible != 0, hovered))
             {
                 s_pumpEarly = s_tabVisible == 0 ? "tab-hidden" : "no-hit";
-                s_pendingWheel = 0.0f;
                 ++s_forwardSkip;
                 s_previousButtonDown = down;
                 return;
@@ -948,109 +891,8 @@ namespace Scripting.Managed.Editor
                 s_mouseError = "env-parse";
                 return false;
             }
-            // 主视口相对坐标（物理像素）：屏幕光标 − 主窗**内容区原点**。停靠态与浮窗态同一原点，
-            // 与 ImGui 全局坐标（io.DisplayFramebufferScale=1、DisplaySize=GetWindowSize）同口径。
-            //
-            // 内容区原点用 `IWindow::GetWindowPos()`（glfwGetWindowPos：内容区左上角，屏幕坐标，DPR 物理像素）
-            // **每帧现算** —— 窗口被移动后立刻跟手。早先版本用 ClientToScreen(HWND) 取原点，实测窗口一移动
-            // 原点就冻在启动位置（cef_mouse_origin 恒 265,294），不再可信；GetWindowPos 走的是同一个窗口对象，
-            // 不依赖句柄解引用，窗口移动后读数立刻变化（诊断读数 cef_main_winpos / cef_main_hwnd 可对照）。
-            s_mouseSource = "none";
-            s_mouseError = "-";
-            IWindow mainWindow = Host.ScriptMainWindow();
-            if (mainWindow == null)
-            {
-                s_mouseError = "no-main-window";
-                return false;
-            }
-            try
-            {
-                NativePoint screen;
-                if (!GetCursorPos(out screen))
-                {
-                    s_mouseError = "GetCursorPos-false";
-                    return TryFallbackMouse(mainWindow, out x, out y);
-                }
-                (int originX, int originY) = mainWindow.GetWindowPos();
-                // 诊断：HWND（解引用后）与「ClientToScreen 口径的原点」，只记录不参与命中判定。
-                try
-                {
-                    IntPtr storage = mainWindow.GetNativeWindowHandle();
-                    if (storage != IntPtr.Zero)
-                    {
-                        IntPtr handle = Marshal.ReadIntPtr(storage);
-                        s_mainHwnd = "0x" + handle.ToInt64().ToString("X", CultureInfo.InvariantCulture);
-                        NativePoint hwndOrigin = default;
-                        if (ClientToScreen(handle, ref hwndOrigin))
-                        {
-                            s_hwndOrigin = hwndOrigin.X.ToString(CultureInfo.InvariantCulture) + "," +
-                                hwndOrigin.Y.ToString(CultureInfo.InvariantCulture);
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    // 诊断失败不影响主路径。
-                }
-                s_mouseScreen = screen.X.ToString(CultureInfo.InvariantCulture) + "," +
-                    screen.Y.ToString(CultureInfo.InvariantCulture);
-                s_mouseOrigin = originX.ToString(CultureInfo.InvariantCulture) + "," +
-                    originY.ToString(CultureInfo.InvariantCulture);
-                s_mainWindowPos = originX.ToString(CultureInfo.InvariantCulture) + "," +
-                    originY.ToString(CultureInfo.InvariantCulture);
-                s_mouseSource = "win32";
-                x = screen.X - originX;
-                y = screen.Y - originY;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                s_mouseError = "exception:" + ex.GetType().Name + ":" + ex.Message;
-                return TryFallbackMouse(mainWindow, out x, out y);
-            }
-        }
-
-        /// <summary>
-        /// Win32 轮询失败时的退路：主窗 GLFW 光标坐标（停靠态正确；浮窗态是主窗坐标、命中会偏）。
-        /// 只用来保证「停靠态可点」不会因为 P/Invoke 某天真失效而全瘫，读数里用 `cef_mouse_source=glfw`
-        /// 与 `cef_mouse_error` 明示走了退路，不静默降级。
-        /// </summary>
-        private static bool TryFallbackMouse(IWindow mainWindow, out float x, out float y)
-        {
-            x = 0.0f;
-            y = 0.0f;
-            try
-            {
-                x = mainWindow.GetMouseX();
-                y = mainWindow.GetMouseY();
-                s_mouseSource = "glfw";
-                return true;
-            }
-            catch (Exception ex)
-            {
-                s_mouseError = (s_mouseError == "-" ? string.Empty : s_mouseError + "|") + "fallback:" +
-                    ex.GetType().Name;
-                return false;
-            }
-        }
-
-        private static bool ReadMouseButtonDown()
-        {
-            string injected = Environment.GetEnvironmentVariable(MouseButtonVariable);
-            if (!string.IsNullOrEmpty(injected))
-            {
-                return injected == "1";
-            }
-            // 物理左键态（全局；UIPI 同完整性级别可读）。比窗口回调更可靠：窗口回调槽位被
-            // IMGUIContext 占用（见字段注释），而 IsMouseDown 只在主窗有焦点/悬停时才反映。
-            try
-            {
-                return (GetAsyncKeyState(0x01) & 0x8000) != 0;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+            s_mouseSource = "window-events";
+            return false;
         }
 
         private static int ReadMouseWheel()
@@ -1061,76 +903,6 @@ namespace Scripting.Managed.Editor
                 return 0;
             }
             return int.TryParse(injected, NumberStyles.Integer, CultureInfo.InvariantCulture, out int wheel) ? wheel : 0;
-        }
-
-        private static void InstallScrollCallback()
-        {
-            s_windowSystem = Host.ScriptMainWindowSystem();
-            if (s_windowSystem == null)
-            {
-                s_error = "E_CEF_PANEL_SCROLL：窗口系统表面取不到，真实滚轮不可用";
-                return;
-            }
-            try
-            {
-                s_windowSystem.SetScrollCallback(OnRealScroll);
-                s_scrollInstalled = true;
-            }
-            catch (Exception ex)
-            {
-                s_error = "E_CEF_PANEL_SCROLL：注册滚轮回调失败：" + ex.GetType().Name + ":" + ex.Message;
-            }
-        }
-
-        private static void OnRealScroll(IWindow window, float xoffset, float yoffset)
-        {
-            if (yoffset == 0.0f || window == null)
-            {
-                return;
-            }
-            try
-            {
-                // 事件窗口可能是主窗（停靠态）或拖出的平台视口窗（浮窗态）：把局部鼠标换算成
-                // **主视口相对坐标**（与 SceneView 返回的内容区矩形同一坐标系）。
-                var eventPos = window.GetWindowPos();
-                int mainX = 0;
-                int mainY = 0;
-                IWindow mainWindow = Host.ScriptMainWindow();
-                if (mainWindow != null)
-                {
-                    var mainPos = mainWindow.GetWindowPos();
-                    mainX = mainPos.X;
-                    mainY = mainPos.Y;
-                }
-                s_pendingWheel += yoffset;
-                s_wheelMainX = window.GetMouseX() + (eventPos.X - mainX);
-                s_wheelMainY = window.GetMouseY() + (eventPos.Y - mainY);
-                ++s_wheelEvents;
-                s_wheelLast = ((int)s_wheelMainX) + "," + ((int)s_wheelMainY);
-            }
-            catch (Exception)
-            {
-                // 回调里只允许丢弃，不允许抛。
-            }
-        }
-
-        private static void UninstallScrollCallback()
-        {
-            if (!s_scrollInstalled || s_windowSystem == null)
-            {
-                s_pendingWheel = 0.0f;
-                return;
-            }
-            try
-            {
-                s_windowSystem.SetScrollCallback(null);
-            }
-            catch (Exception)
-            {
-                // 关停路径的异常不覆盖已记录的失败原因。
-            }
-            s_scrollInstalled = false;
-            s_pendingWheel = 0.0f;
         }
 
         // ------------------------------------------------------------------------------------
@@ -1204,26 +976,19 @@ namespace Scripting.Managed.Editor
             Append(block, "cef_eval_seq", s_evalSeq);
             Append(block, "cef_eval_result", s_evalResult.Length == 0 ? "-" : Sanitize(s_evalResult));
             Append(block, "cef_connection", s_connectionStatus);
-            Append(block, "cef_forward_inject", s_forwardInject);
+            Append(block, "cef_forward_inject", s_forwardInject + s_lastRect.pointerEvents);
             Append(block, "cef_forward_skip", s_forwardSkip);
-            Append(block, "cef_forward_wheel", s_forwardWheel);
+            Append(block, "cef_forward_wheel", s_forwardWheel + s_lastRect.wheelEvents);
             Append(block, "cef_input_inject_frame", s_inputInjectFrame);
             Append(block, "cef_input_reflect_frame", s_inputReflectFrame);
             Append(block, "cef_input_frame_delta",
                 s_inputInjectFrame >= 0 && s_inputReflectFrame >= 0 ? s_inputReflectFrame - s_inputInjectFrame : -1);
             Append(block, "cef_input_timeout", s_inputTimeout);
-            Append(block, "cef_wheel_events", s_wheelEvents);
-            Append(block, "cef_wheel_last", s_wheelLast);
-            // 真实鼠标诊断（3.2 交互验收）：每次轮询的位置、命中数、按键跳变数，以及
-            // 「屏幕光标」与「主窗客户区原点」两个原始读数 —— 坐标偏差一眼可定位是屏幕侧还是窗口侧。
+            Append(block, "cef_wheel_events", s_lastRect.wheelEvents);
+            // 显式测试注入的位置、命中、按键跳变和提前返回原因。
             Append(block, "cef_cursor_events", s_cursorEvents);
             Append(block, "cef_cursor_last", s_cursorLast);
             Append(block, "cef_cursor_hits", s_cursorHits);
-            Append(block, "cef_mouse_screen", s_mouseScreen);
-            Append(block, "cef_mouse_origin", s_mouseOrigin);
-            Append(block, "cef_main_hwnd", s_mainHwnd);
-            Append(block, "cef_main_winpos", s_mainWindowPos);
-            Append(block, "cef_hwnd_origin", s_hwndOrigin);
             Append(block, "cef_mouse_source", s_mouseSource);
             Append(block, "cef_mouse_error", s_mouseError);
             Append(block, "cef_pump_ticks", s_pumpTicks);

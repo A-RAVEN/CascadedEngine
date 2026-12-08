@@ -49,7 +49,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/Interface/RenderInterface/header)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
-target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost)
+target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost WindowSystem_Interface imm32)
 target_link_libraries(${PROJECT_NAME} PRIVATE Rendering)
 target_link_libraries(${PROJECT_NAME} PRIVATE libcef_dll_wrapper)
 if (DEFINED CEF_LIB_DEBUG AND DEFINED CEF_LIB_RELEASE)

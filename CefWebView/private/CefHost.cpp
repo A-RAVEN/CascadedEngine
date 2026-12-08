@@ -265,6 +265,16 @@ namespace cef_webview
 		return true;
 	}
 
+	void CefHost::OnImeCompositionRangeChanged(CefRefPtr<CefBrowser>, CefRange const& selection,
+		RectList const& bounds)
+	{
+		if (!bounds.empty())
+		{
+			size_t index = std::min<size_t>(selection.to, bounds.size() - 1);
+			panel_.UpdateCandidate(bounds[index]);
+		}
+	}
+
 	void CefHost::OnPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, RectList const& dirtyRects,
 	                      void const* buffer, int width, int height)
 	{
@@ -302,7 +312,7 @@ namespace cef_webview
 				host->WasHidden(false);
 				host->SetWindowlessFrameRate(kWindowlessFrameRate);
 				host->WasResized();
-				host->SetFocus(true);
+				host->SetFocus(false);
 				host->Invalidate(PET_VIEW);
 			}
 		}

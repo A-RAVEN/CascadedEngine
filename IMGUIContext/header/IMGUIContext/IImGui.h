@@ -50,6 +50,7 @@ namespace imgui_display
 		float orbitX, orbitY;
 		float panX, panY;
 		float zoom;
+		int32_t pointerEvents, wheelEvents;
 	};
 
 	CA_BIND()

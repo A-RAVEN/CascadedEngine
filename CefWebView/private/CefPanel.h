@@ -15,6 +15,7 @@
 #include "CefHost.h"
 #include "FrameConsumer.h"
 #include <CefWebView/ICefPanel.h>
+#include <CefWebView/ICefWindowInput.h>
 
 #include <CACore/CAModuleManager.h>
 
@@ -26,7 +27,7 @@
 
 namespace cef_webview
 {
-	class CefPanel final : public ICefPanel
+	class CefPanel final : public ICefPanel, public ICefWindowInput
 	{
 	public:
 		CefPanel() = default;
@@ -54,6 +55,10 @@ namespace cef_webview
 		void Pump() override;
 		castl::shared_ptr<graphics_backend::GPUTexture> LatestTexture() override;
 		void SetCallback(uint64_t callbackHandle) override;
+		void SetInputFocus(void* hwnd) override;
+		void SetInputBounds(float x, float y, float width, float height) override;
+		void SendWindowInput(cawindow::WindowEvent const& event) override;
+		void UpdateCandidate(CefRect const& caret);
 		void SendMouseMove(float x, float y) override;
 		void SendMouseClick(float x, float y, int32_t button, bool down) override;
 		void SendMouseWheel(float x, float y, int32_t deltaY) override;
@@ -125,6 +130,10 @@ namespace cef_webview
 		int32_t lastHttpStatus_ = -1;
 		uint32_t adapterVendorId_ = 0;
 		uint32_t adapterDeviceId_ = 0;
+		HWND inputWindow_{};
+		float inputX_{}, inputY_{}, inputWidth_{1}, inputHeight_{1};
+		uint32_t mouseFlags_{};
+		bool composing_{};
 		int32_t viewWidth_ = 1;
 		int32_t viewHeight_ = 1;
 	};

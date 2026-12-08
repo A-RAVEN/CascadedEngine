@@ -1411,6 +1411,7 @@ def check_coverage(product_dir: Path, signatures: list[tuple[str, str]]) -> list
     """
     problems: list[str] = []
     expected_by_interface: dict[str, set[str]] = {}
+    declared = {match.group(1) for _, body in signatures if (match := SYMBOL_RE.search(body))}
     for row, body in signatures:
         if row.isdigit():
             continue
@@ -1420,7 +1421,13 @@ def check_coverage(product_dir: Path, signatures: list[tuple[str, str]]) -> list
             # 两段式伴生（`<M>Len` / `Copy<M>`）与配对释放没有 thunk：它们不在覆盖率集合里。
             # 新槽名是 `<限定名线形>__<方法>`，方法名内部不含 `__`，所以从最后一个 `__` 切。
             short = symbol.rsplit("__", 1)[-1]
-            if is_companion(short):
+            if short.endswith("Count"):
+                # A collection count has a Copy<M> companion; a scalar count is a real slot.
+                owner, method = symbol.rsplit("__", 1)
+                companion = f"{owner}__Copy{method[:-5]}" in declared
+            else:
+                companion = is_companion(short)
+            if companion:
                 continue
             expected_by_interface.setdefault(row, set()).add(symbol)
 

@@ -284,11 +284,11 @@ SceneRuntime.Register(SceneCodec.Load("display.scene.json"));
 |---|---|---|
 | `UserScript.OnEngineReady(IWindowSystem)` | 既有入口，两张表都绑好之后**整个进程只调一次**（判据逐字不变） | 建一个保持可见的窗口（既有行为） |
 | `UserScript.OnStart(Scene)` | `SceneRuntime.Register(scene)` 时一次；**重复注册同一个场景对象不重复调** | 只累加 `StartCount` 并记下场景名（不做事） |
-| `UserScript.OnUpdate(Scene, double dt)` | 有活动场景时**每帧**一次；`dt` 就是引擎这一帧传给 `IScriptHost::Tick` 的 `deltaSeconds`（此前只打日志、被丢弃） | 只累加 `UpdateCount` 并记下 `dt`（不做事） |
+| `UserScript.OnUpdate(Scene, GameUpdateContext update)` | 活动场景每次模拟更新调用一次，和本次游戏脚本共享 `DeltaSeconds` 与动作快照 | 累加 `UpdateCount` 并记录时间步长与场景名 |
 
 - 激活方式只有一条：脚本 / 测试显式 `SceneRuntime.Register(scene)`；想停掉就 `SceneRuntime.Unregister()`。
-- **默认无活动场景 = 零行为**：不调任何钩子、不建图、不提交、不打场景日志（既有 18 条 tester 用例的 name / status 与改前基线一致，见 `docs/testing.md` 的最小集合）。
-- 绑定挂在 `Host.Tick` 里、`EditorService.Tick` **之后**：`SceneProbe`（仅开关打开时）→ `SceneRuntime.Attach(后端, 窗口系统, 宿主窗口, 可选离屏目标)` → `SceneRuntime.Tick(deltaSeconds)`。`Shutdown` 与窗口重绑都会先释放场景的表面与场景窗口。
+- **默认无活动场景 = 零行为**：跳过场景钩子、建图、提交与场景日志；游戏会话继续分发更新（既有 18 条 tester 用例的 name / status 与改前基线一致，见 `docs/testing.md` 的最小集合）。
+- 绑定挂在 `Host.Tick` 里、`EditorService.Tick` **之后**：`SceneProbe`（仅开关打开时）→ `SceneRuntime.Attach(后端, 游戏窗口, 可选离屏目标)` → `SceneRuntime.Tick(update)`。`Shutdown` 与窗口重绑都会先释放场景的表面与场景窗口。
 
 ### 场景→图翻译（每帧）
 

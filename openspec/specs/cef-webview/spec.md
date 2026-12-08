@@ -5,9 +5,7 @@
 CEF（Chromium Embedded Framework 158.0.6）加速离屏帧接入产品面板（本能力由 `cef-realtime-web-panel` 落地并归档）：新增 `CefWebView` 模块把 CEF 进程分派、`CefDoMessageLoopWork` 与引擎生命周期绑定，加速帧共享句柄经 D3D12 直开或 Vulkan pooled 导入进后端纹理；资产浏览器面板纹理源从 WebView2 `CapturePreview` 快照换成 CEF 实时帧，鼠标输入走 CEF 原生 `SendMouse*`，DOM oracle 走 CDP；CEF 运行时隔离落位 `bin/cef/` 并以 delay-load/`AddDllDirectory` 防 DLL 劫持。键盘/IME、多面板并发、CEF 自动升级不在本能力内。
 
 > 通用约定：① 帧通路参数组合继承 `cef-accelerated-osr-spike` 的实测结论（其 evidence/7.1-结论.md 与修订记录 1–21）；② 性能锚 = `windowless_frame_rate`（60）的帧间隔预算 16.667ms；③ 「回调内契约」= 打开→拷贝→等完成全部在 `OnAcceleratedPaint` 返回前完成、句柄不跨帧缓存；④ 观测分工：实时性用 spike D1a 动态测试页（帧计数器条纹），内容与输入用真实 assets.html（静态副本写死采样点 + CDP oracle）。
-
 ## Requirements
-
 ### Requirement: CEF 宿主必须作为引擎模块运行并并入主循环
 
 MUST 有 `CefWebView/` 模块：宿主 exe = `GPUBackendTester.exe`，`CefExecuteProcess` 分派 MUST 在 `main` 最前、早于 MiniDump 与 CRT 钩子（子进程 MUST NOT 碰 COM、MUST NOT 继承崩溃处理器）；`CefDoMessageLoopWork` MUST 并入引擎主循环每帧调用；`windowless_frame_rate` MUST 显式设置（默认 60）；适配器 MUST 钉死（导出 `NvOptimusEnablement`/`AmdPowerXpressRequestHighPerformance` 纯 ASCII .def + `--gpu-vendor-id`/`--gpu-device-id` 与引擎设备一致，错配 MUST 显式报错；导出符号的进程级 GPU 偏好 MUST 以 run-all 前后 adapter 读数一致对冲）；CEF 初始化/关闭 MUST 挂引擎生命周期；libcef MUST delay-load（未落位时仅 CEF 面板不可用、显式报错，其它用例不受影响）。
@@ -38,7 +36,7 @@ D3D12 MUST 用 `OpenSharedHandle` 直开（源 simultaneous-access 记录 + 全�
 
 ### Requirement: 资产浏览器面板必须用 CEF 实时帧、CEF 原生输入与 CDP oracle
 
-`ImGuiEditorShell` 资产浏览器面板纹理源 MUST 为 `CefPanelHost`（CEF 实时帧），MUST NOT 再经 CapturePreview 快照；鼠标输入 MUST 经 CEF 原生 `SendMouse*`（主视口相对坐标系，含浮窗态换算）；oracle MUST 经 CDP 读取（CEF 开 `--remote-debugging-port`；**实现 = 新写 C# 迷你 CDP 客户端**：`HttpClient` 取 `/json/list` + `ClientWebSocket` 发 `Runtime.evaluate`——现有 oracle 是 WebView2 `ExecuteScriptAsync`，全仓无 CDP 客户端，不存在「零改复用」）；`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` MUST 随快照链退役删除（代码 + 配置表 + `CSharpHost/README.md` 第 191 行整段）；`WebViewPanelHost` 类与快照能力 MUST 保留（消费者为 `TestImGuiAssetBrowser`/`TestImGuiWebViewPanel`）。**CEF 视图尺寸 MUST 跟随面板内容区尺寸**（内容区变化时 WasResized，物理像素），显示 MUST NOT 拉伸变形（纹理宽高比 = 内容区宽高比；用户 2026-12-02 明令：「CEF视图固定尺寸这个规格从一开始就不该存在」）；输入映射与 oracle 页内坐标 MUST 按当前视图尺寸换算，MUST NOT 写死 1280×720。键盘/IME 不在本期。
+`ImGuiEditorShell` 资产浏览器面板纹理源 MUST 为 `CefPanelHost`（CEF 实时帧），MUST NOT 再经 CapturePreview 快照；鼠标输入 MUST 经 CEF 原生 `SendMouse*`（主视口相对坐标系，含浮窗态换算）；oracle MUST 经 CDP 读取（CEF 开 `--remote-debugging-port`；**实现 = 新写 C# 迷你 CDP 客户端**：`HttpClient` 取 `/json/list` + `ClientWebSocket` 发 `Runtime.evaluate`——现有 oracle 是 WebView2 `ExecuteScriptAsync`，全仓无 CDP 客户端，不存在「零改复用」）；`CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL` MUST 随快照链退役删除（代码 + 配置表 + `CSharpHost/README.md` 第 191 行整段）；`WebViewPanelHost` 类与快照能力 MUST 保留（消费者为 `TestImGuiAssetBrowser`/`TestImGuiWebViewPanel`）。**CEF 视图尺寸 MUST 跟随面板内容区尺寸**（内容区变化时 WasResized，物理像素），显示 MUST NOT 拉伸变形（纹理宽高比 = 内容区宽高比；用户 2026-12-02 明令：「CEF视图固定尺寸这个规格从一开始就不该存在」）；输入映射与 oracle 页内坐标 MUST 按当前视图尺寸换算，MUST NOT 写死 1280×720。面板 MUST 按真实键盘焦点接收编辑键、提交文本与 Windows IME 组合更新、提交和取消；浮窗候选位置 MUST 跟随实际输入框。失焦或页签隐藏 MUST 结束活跃组合并释放文本焦点。
 
 #### Scenario: 面板实时且可交互
 
@@ -49,6 +47,14 @@ D3D12 MUST 用 `OpenSharedHandle` 直开（源 simultaneous-access 记录 + 全�
 
 - **WHEN** 资产浏览器拖出为平台视口后滚轮/点击
 - **THEN** 命中判定与页面坐标 MUST 用事件窗口局部坐标换算到主视口相对（editor-imgui-shell 修订记录 15 的同一坐标系），转发计数增长
+
+#### Scenario: 在资产搜索框输入中文
+- **WHEN** 用户点击资产搜索框，通过系统拼音输入法组合并选词，随后用退格修改查询
+- **THEN** 预编辑期间可见组合反馈，系统候选随当前输入框定位；选词只提交一次，最终搜索框文本及过滤结果与输入相符，编辑器相机和玩法动作没有副作用
+
+#### Scenario: 组合取消与切换目标
+- **WHEN** 在资产搜索框组合期间按 Escape 取消，再次组合时切换到 Console 页签，随后聚焦 Inspector 并输入
+- **THEN** 取消和隐藏均不会留下半段提交、重复字符或活动候选；隐藏面板不再接收文本，新焦点可正常编辑；同样的焦点与候选定位规则适用于浮动资产窗
 
 ### Requirement: CEF 运行时落位必须隔离且可核
 

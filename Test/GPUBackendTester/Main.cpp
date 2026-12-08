@@ -28,6 +28,8 @@
 #pragma comment(lib, "windowsapp.lib")
 #include<mimalloc.h>
 #include <ScriptHost/IScriptHost.h>
+#include <CACore/CAKeyCodes.h>
+#include <CAWindow/WindowInput.h>
 // csharp-resource-asset-foundation 4.2：门面接口的虚调用与错误通道直检。
 #include <ScriptHost/IResourceRegistry.h>
 #include <cstdlib>
@@ -10838,6 +10840,27 @@ namespace
 	}
 }
 
+static HWND FindInputTestGameWindow()
+{
+	HWND gameWindow{};
+	EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM result) -> BOOL {
+		wchar_t title[64]{};
+		GetWindowTextW(w, title, 64);
+		if (wcscmp(title, L"C# 场景窗口") != 0) return TRUE;
+		*reinterpret_cast<HWND*>(result) = w;
+		return FALSE;
+	}, reinterpret_cast<LPARAM>(&gameWindow));
+	return gameWindow;
+}
+
+static void SendInputTestW(HWND gameWindow, UINT message, bool repeat = false)
+{
+	LPARAM code = 1 | (0x11 << 16);
+	if (repeat) code |= LPARAM(1) << 30;
+	if (message == WM_KEYUP) code |= LPARAM(3) << 30;
+	SendMessageW(gameWindow, message, 'W', code);
+}
+
 // Independent process: the importer and resource root belong to this fixture.
 void TestReferencedSceneMeshes(TestContext& ctx)
 {
@@ -11035,6 +11058,55 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     cameraFrame("empty", {{-.4f,.2f,blue},{0,.1f,blue},{.48f,.1f,blue}});
     cameraFrame("reactivate", {{-.2f,.1f,blue},{.2f,.1f,blue}});
     tick("close");
+    if (!ctx.quiet)
+    {
+        tick("input.begin");
+        HWND game = FindInputTestGameWindow();
+        check(game != nullptr, "standalone input window missing");
+        // Earlier rendering phases have not pumped desktop activation messages.
+        // Establish and verify the actual focus before testing a held physical key.
+        ctx.pWindowSystem->UpdateSystem();
+        SetActiveWindow(game);
+        SetFocus(game);
+        ctx.pWindowSystem->UpdateSystem();
+        check(GetFocus() == game, "standalone input window did not acquire focus");
+        auto observe = [&](char const* expected) {
+            ctx.pWindowSystem->UpdateSystem();
+            tick("input.observe");
+            tick("input.observe");
+            char value[32]{};
+            GetEnvironmentVariableA("CASCADED_INPUT_OBSERVED", value, sizeof(value));
+            check(std::string(value) == expected, std::string("standalone input ") + value + " expected " + expected);
+        };
+        SendInputTestW(game, WM_KEYDOWN);
+        SendInputTestW(game, WM_KEYUP);
+        observe("1,1,0");
+        SendInputTestW(game, WM_KEYDOWN);
+        observe("2,1,1");
+        SendInputTestW(game, WM_KEYDOWN, true);
+        observe("2,1,1");
+        for (char const* phase : {"input.leave", "input.empty", "input.enter", "input.resumed"})
+        {
+            ctx.pWindowSystem->UpdateSystem();
+            int rc = tick(phase);
+            check(rc == expectedTick, std::string(phase) + ": " + host->LastError());
+            check(FindInputTestGameWindow() == game && GetFocus() == game, "changing scene replaced the input target");
+        }
+        char transition[16]{};
+        GetEnvironmentVariableA("CASCADED_INPUT_TRANSITION", transition, sizeof(transition));
+        check(std::string(transition) == "matched", "missing cross-scene input observations");
+        SendInputTestW(game, WM_KEYUP);
+        observe("2,2,0");
+        for (int n = 0; n < 200; ++n) {
+            char value[16]{};
+            GetEnvironmentVariableA("CASCADED_INPUT_WORKER", value, sizeof(value));
+            if (std::string(value) == "matched") break;
+            check(n < 199, "standalone worker failed to retain the older input snapshot");
+            tick("input.observe");
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        tick("close");
+    }
     CA_LOG("Referenced scene meshes and v3 camera views passed");
 }
 
@@ -21304,6 +21376,65 @@ void TestEditorAgentControl(TestContext& ctx)
 		int id = ++editRequest;
 		return sendCommand(id, agentCommandJson(id, "ui-action", args.c_str()));
 	};
+	// Native ingress, with CDP used only to observe the actual search field.
+	auto* editorInput = dynamic_cast<cawindow::WindowInputEndpoint*>(frameHost.window.get());
+	if (!editorInput) fail("E_WINDOW_INPUT", "missing native editor input endpoint");
+	auto sendInput = [&](cawindow::WindowEvent e) { editorInput->QueueInput(std::move(e)); };
+	auto fieldHas = [&](char const* expected) {
+		auto result = pageEval("document.querySelector('#asset-filter').value === " +
+			JsonEscapeForTest(expected) + " ? 'field-matched' : 'field-different'");
+		return result.find("field-matched") != result.npos;
+	};
+	auto focusSearch = [&]() {
+		cacore::Rect<float> rect{};
+		if (!ctx.pIMGUIContext->GetSceneViewContentRect(1, &rect)) fail("E_WINDOW_INPUT", "missing asset rect");
+		cawindow::WindowEvent e{cawindow::InputKind::Move};
+		e.x = rect.x + 35; e.y = rect.y + 14;
+		sendInput(e); runFrames(2);
+		e.kind = cawindow::InputKind::Button; e.key = 0; e.action = 1;
+		sendInput(e); runFrames(1); e.action = 0; sendInput(e); runFrames(2);
+	};
+	focusSearch();
+	for (char c : std::string("dia")) {
+		cawindow::WindowEvent e{cawindow::InputKind::Character};
+		e.key = c; sendInput(e);
+	}
+	pumpUntil([&] {
+		if (!fieldHas("dia")) return false;
+		auto result = pageEval("Array.from(document.querySelectorAll('.tree-file'), e=>e.dataset.path).join('|')");
+		return result.find("Models/Diamond.obj") != std::string::npos && result.find("Level.scene") == std::string::npos;
+	}, 8000, "native keyboard filters the asset tree");
+	auto backspace = [&] {
+		cawindow::WindowEvent key{cawindow::InputKind::Key};
+		key.key = key.physicalKey = CA_KEY_BACKSPACE; key.scan = 14; key.action = 1;
+		sendInput(key); key.action = 0; sendInput(key);
+	};
+	backspace();
+	pumpUntil([&] { return fieldHas("di"); }, 8000, "native backspace");
+	backspace(); backspace();
+	cawindow::WindowEvent composing{cawindow::InputKind::Compose};
+	composing.text = u"wang"; composing.caret = 4; sendInput(composing);
+	cawindow::WindowEvent committed{cawindow::InputKind::Commit};
+	committed.text = u"网"; sendInput(committed); sendInput({cawindow::InputKind::Cancel});
+	pumpUntil([&] { return fieldHas("网"); }, 8000, "single IME commit");
+	composing.text = u"ge"; composing.caret = 2; sendInput(composing);
+	sendInput({cawindow::InputKind::Cancel}); runFrames(3);
+	if (!fieldHas("网")) fail("E_WINDOW_INPUT", "cancelled preedit modified committed text");
+	backspace();
+	pumpUntil([&] { return fieldHas(""); }, 8000, "clear native search");
+	sendInput(composing); runFrames(3);
+	ImGui::SetWindowFocus("Console"); runFrames(4);
+	if (!ImGui::FindWindowByName("资产浏览器")->Hidden)
+		fail("E_WINDOW_INPUT", "Console did not hide the asset tab");
+	sendInput(committed); runFrames(2);
+	ImGui::SetWindowFocus("资产浏览器"); runFrames(4);
+	if (!fieldHas("")) fail("E_WINDOW_INPUT", "hidden tab retained or committed preedit");
+	focusSearch();
+	cawindow::WindowEvent fresh{cawindow::InputKind::Character}; fresh.key = 'a';
+	sendInput(fresh);
+	pumpUntil([&] { return fieldHas("a"); }, 8000, "first character after tab activation");
+	backspace(); runFrames(2);
+
 	auto assetAction = [&](std::string path) {
 		auto row = "document.querySelector('.tree-file[data-path=\"" + path + "\"]')";
 		auto selected = pageEval("(()=>{let r=" + row + ";if(!r)return 'absent';r.click();return 'selected'})()");
@@ -21409,9 +21540,14 @@ void TestEditorAgentControl(TestContext& ctx)
 		frameHost.syntheticMouse = true;
 		frameHost.mouseX = window->DC.CursorStartPos.x + x;
 		frameHost.mouseY = window->DC.CursorStartPos.y + y;
-		frameHost.mouseDown = false; runFrames(2);
-		frameHost.mouseDown = true; runFrames(1);
-		frameHost.mouseDown = false; runFrames(1);
+		auto origin = ImGui::GetMainViewport()->Pos;
+		cawindow::WindowEvent pointer{cawindow::InputKind::Move};
+		pointer.x = frameHost.mouseX - origin.x;
+		pointer.y = frameHost.mouseY - origin.y;
+		frameHost.mouseDown = false; sendInput(pointer); runFrames(2);
+		pointer.kind = cawindow::InputKind::Button;
+		pointer.action = 1; frameHost.mouseDown = true; sendInput(pointer); runFrames(1);
+		pointer.action = 0; frameHost.mouseDown = false; sendInput(pointer); runFrames(1);
 		frameHost.syntheticMouse = false;
 	};
 	auto selectFirstEntity = [&]() { clickRow("Hierarchy", 14, section + ImGui::GetFontSize() / 2); };
@@ -21423,12 +21559,19 @@ void TestEditorAgentControl(TestContext& ctx)
 	auto clickConfirmation = [&](int index) { clickRow("Inspector", 14, line * 2 + (index + .5f) * control); };
 	auto setCoordinate = [&](int axis, char const* value) {
 		clickRow("Inspector", 44, line + control + section + (axis + .5f) * control);
-		auto& io = ImGui::GetIO();
-		io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddKeyEvent(ImGuiKey_A, true); runFrames(1);
-		io.AddKeyEvent(ImGuiKey_A, false); io.AddKeyEvent(ImGuiMod_Ctrl, false); runFrames(1);
-		io.AddInputCharactersUTF8(value); runFrames(1);
-		io.AddKeyEvent(ImGuiKey_Enter, true); runFrames(1);
-		io.AddKeyEvent(ImGuiKey_Enter, false); runFrames(2);
+		auto key = [&](int code, int action, int mods) {
+			cawindow::WindowEvent event{cawindow::InputKind::Key};
+			event.key = event.physicalKey = code; event.action = action; event.mods = mods;
+			sendInput(event);
+		};
+		key(CA_KEY_LEFT_CONTROL, 1, 2); key('A', 1, 2); runFrames(1);
+		key('A', 0, 2); key(CA_KEY_LEFT_CONTROL, 0, 0); runFrames(1);
+		for (char c : std::string(value)) {
+			cawindow::WindowEvent event{cawindow::InputKind::Character}; event.key = c; sendInput(event);
+		}
+		runFrames(1);
+		key(CA_KEY_ENTER, 1, 0); runFrames(1);
+		key(CA_KEY_ENTER, 0, 0); runFrames(2);
 	};
 	setCoordinate(0, "1e999");
 	if (readText("scene_edit_error") == "-") fail("E_EDITOR_FINITE", "missing error for nonfinite position");
@@ -21568,11 +21711,18 @@ void TestEditorAgentControl(TestContext& ctx)
 	frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
 	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
 	runFrames(2);
+	auto pointer = [&](cawindow::InputKind kind, int button = 0, int action = 0, float wheel = 0) {
+		cawindow::WindowEvent event{kind};
+		auto origin = ImGui::GetMainViewport()->Pos;
+		event.x = frameHost.mouseX - origin.x; event.y = frameHost.mouseY - origin.y;
+		event.key = button; event.action = action; event.dy = wheel;
+		sendInput(event);
+	};
 	auto drag = [&](int button, int dx, int dy) {
-		auto& io = ImGui::GetIO();
-		io.AddMouseButtonEvent(button, true); runFrames(1);
-		frameHost.mouseX += dx; frameHost.mouseY += dy; runFrames(2);
-		io.AddMouseButtonEvent(button, false); runFrames(2);
+		pointer(cawindow::InputKind::Button, button, 1); runFrames(1);
+		frameHost.mouseX += dx; frameHost.mouseY += dy;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		pointer(cawindow::InputKind::Button, button, 0); runFrames(2);
 	};
 	auto hooks = gameState();
 	int const framesBeforeNavigation = frameHost.frames;
@@ -21580,16 +21730,38 @@ void TestEditorAgentControl(TestContext& ctx)
 	auto orbit = previewImage("orbit");
 	drag(2, -15, 8);
 	auto pan = previewImage("pan");
-	ImGui::GetIO().AddMouseWheelEvent(0, 2); runFrames(2);
+	pointer(cawindow::InputKind::Wheel, 0, 0, 2); runFrames(2);
 	auto zoom = previewImage("zoom");
 	if (before == orbit || orbit == pan || pan == zoom) fail("E_EDITOR_NAVIGATION", "gesture left preview unchanged");
-	auto& io = ImGui::GetIO();
-	io.AddMouseButtonEvent(1, true); runFrames(1);
-	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height + 30; runFrames(2);
-	io.AddMouseButtonEvent(1, false); runFrames(2);
+	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
+	auto inspectorWindow = ImGui::FindWindowByName("Inspector");
+	frameHost.mouseX = inspectorWindow->DC.CursorStartPos.x + 44;
+	frameHost.mouseY = inspectorWindow->DC.CursorStartPos.y + 50;
+	pointer(cawindow::InputKind::Move); runFrames(2);
+	pointer(cawindow::InputKind::Button, 1, 0); runFrames(2);
 	auto released = previewImage("released");
-	frameHost.mouseX += 20; io.AddMouseWheelEvent(0, 1); runFrames(2);
+	frameHost.mouseX += 20; pointer(cawindow::InputKind::Move);
+	pointer(cawindow::InputKind::Wheel, 0, 0, 1); runFrames(2);
 	if (previewImage("outside") != released) fail("E_EDITOR_NAVIGATION", "outside gesture changed preview");
+	frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
+	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
+	pointer(cawindow::InputKind::Move); runFrames(2);
+	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
+	cawindow::WindowEvent lost{cawindow::InputKind::Focus}; sendInput(lost);
+	lost.action = 1; sendInput(lost); runFrames(2);
+	auto refocused = previewImage("refocused");
+	frameHost.mouseX += 18; pointer(cawindow::InputKind::Move); runFrames(2);
+	if (previewImage("unheld") != refocused) fail("E_EDITOR_NAVIGATION", "focus restored a cancelled orbit");
+	pointer(cawindow::InputKind::Button, 1, 0); runFrames(1);
+	drag(1, 20, 8);
+	if (previewImage("new-orbit") == refocused) fail("E_EDITOR_NAVIGATION", "fresh orbit did not reactivate");
+	focusSearch();
+	auto whileEditing = previewImage("search-focused");
+	pointer(cawindow::InputKind::Move); pointer(cawindow::InputKind::Wheel, 0, 0, 1); runFrames(3);
+	if (previewImage("hover-zoom") == whileEditing) fail("E_EDITOR_NAVIGATION", "search focus swallowed scene wheel");
+	sendInput(fresh); runFrames(2);
+	if (!fieldHas("a")) fail("E_WINDOW_INPUT", "hovering SceneView stole keyboard focus");
+	backspace(); runFrames(2);
 	frameHost.syntheticMouse = false;
 	auto after = gameState();
 	if (gameImage() != gameBefore || readText("scene_selection") != firstEntity || readInt("scene_dirty") ||
@@ -21604,6 +21776,44 @@ void TestEditorAgentControl(TestContext& ctx)
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "close"); runFrames(1);
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+	// Use the normal standalone game-window path while the editor is also open.
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.begin");
+	runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.observe");
+	HWND gameWindow = FindInputTestGameWindow();
+	if (!gameWindow) fail("E_GAME_INPUT", "game did not create its own window");
+	auto gameKey = [&](UINT message, bool repeat = false) { SendInputTestW(gameWindow, message, repeat); };
+	auto expectGame = [&](char const* expected) {
+		runFrames(3);
+		auto actual = EnvTextA("CASCADED_INPUT_OBSERVED");
+		if (actual != expected) fail("E_GAME_INPUT", actual + " expected " + expected);
+	};
+	SetFocus(gameWindow); runFrames(2);
+	gameKey(WM_KEYDOWN); gameKey(WM_KEYUP); expectGame("1,1,0");
+	gameKey(WM_KEYDOWN); expectGame("2,1,1");
+	SetFocus(frameHost.hwnd); expectGame("2,2,0");
+	focusSearch();
+	cawindow::WindowEvent w{cawindow::InputKind::Character}; w.key = 'w'; sendInput(w);
+	pumpUntil([&] { return fieldHas("w"); }, 8000, "typing W in editor while game is running");
+	expectGame("2,2,0"); backspace(); runFrames(2);
+	auto inspector = ImGui::FindWindowByName("Inspector");
+	auto origin = ImGui::GetMainViewport()->Pos;
+	cawindow::WindowEvent activate{cawindow::InputKind::Button};
+	activate.x = inspector->DC.CursorStartPos.x + 44 - origin.x;
+	activate.y = inspector->DC.CursorStartPos.y + line + control + section + .5f * control - origin.y;
+	activate.action = 1; sendInput(activate); runFrames(1);
+	activate.action = 0; sendInput(activate); runFrames(2);
+	SendInputTestW(frameHost.hwnd, WM_KEYDOWN); sendInput(w); SendInputTestW(frameHost.hwnd, WM_KEYUP);
+	expectGame("2,2,0");
+	if (!fieldHas("")) fail("E_GAME_INPUT", "Inspector typing leaked into the search field");
+	SetFocus(gameWindow); expectGame("2,2,0");
+	gameKey(WM_KEYDOWN, true); expectGame("2,2,0");
+	gameKey(WM_KEYUP); gameKey(WM_KEYDOWN); expectGame("3,2,1");
+	gameKey(WM_KEYUP); expectGame("3,3,0");
+	pumpUntil([&] { return EnvTextA("CASCADED_INPUT_WORKER") == "matched"; }, 8000, "worker snapshot lifetime");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "close"); runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	SetFocus(frameHost.hwnd); runFrames(2);
 	assetAction("Level.scene");
 	CA_LOG("Editor scene saved and reopened source={} product={} ids={} / {}", (content / "Level.scene").string(),
 		(products / "Level.scene").string(), firstEntity, secondEntity);

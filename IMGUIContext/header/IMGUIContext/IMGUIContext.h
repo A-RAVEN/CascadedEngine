@@ -12,6 +12,8 @@
 #include <glm/glm.hpp>
 #include <CAUtils.h>
 #include <CAWindow/WindowSystem.h>
+#include <CAWindow/WindowInput.h>
+namespace cef_webview { class ICefWindowInput; }
 #include <CACore/CAModuleManager.h>
 #include <IMGUIContext/ImGuiBinding.h>
 // 反向帧回调接口（imgui-docking-sceneview 2.1 / design D1）：C# 实现、门控新帧路径每帧调一次。
@@ -82,7 +84,7 @@ namespace imgui_display
 	};
 
 
-	class IMGUIContext
+	class IMGUIContext : public WindowInputSink
 	{
 	public:
 		IMGUIContext();
@@ -223,6 +225,17 @@ namespace imgui_display
 		// 窗口会留在不可见的节点里而不是变回浮动窗。
 		ImGuiID m_DockSpaceId = 0;
 		bool m_EditorShell = false;
+		cacore::IModuleManager* m_Modules{};
+		cef_webview::ICefWindowInput* m_WebInput{};
+		IWindow* m_WebWindow{};
+		ImVec2 m_WebMin{}, m_WebSize{};
+		PanelInputRoute m_WebRoute;
+		int m_WebFrame{-1};
+		int m_WebEventCount{}, m_WebWheelCount{};
+		bool m_WebHovered{};
+		void CancelWebInput(bool forgetWindow = true);
+		void OnWindowInput(IWindow* source, WindowEvent const& event) override;
+		bool OwnsComposition(IWindow* source) const override;
 		// 中央节点 id（SceneView 的节点）：3.1 的"窗矩形落在节点内"读数用它，而不是 dockspace 根节点
 		// （根节点覆盖整个 dockspace，拿它做包含判据等于恒真）。
 		ImGuiID m_DockCenterNodeId = 0;

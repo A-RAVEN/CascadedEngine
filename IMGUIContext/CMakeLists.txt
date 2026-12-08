@@ -7,7 +7,7 @@ file(GLOB_RECURSE Header_List "*.h")
 add_library(${PROJECT_NAME} STATIC ${Header_List} ${Source_List})
 
 target_include_directories(${PROJECT_NAME} PUBLIC header)
-target_include_directories(${PROJECT_NAME} PRIVATE header/IMGUIContext)
+target_include_directories(${PROJECT_NAME} PRIVATE header/IMGUIContext ${CMAKE_SOURCE_DIR}/CefWebView/header)
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
 target_link_libraries(${PROJECT_NAME} PRIVATE ThreadManager_Interface)
 target_link_libraries(${PROJECT_NAME} PRIVATE Rendering)

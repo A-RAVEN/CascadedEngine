@@ -7,7 +7,7 @@ namespace Scripting.Managed
     /// 编进 `GameScripts.dll`）。引擎在 Boot（ABI / 布局自检通过）之后按**绝对 exe 目录路径**
     /// `Assembly.LoadFrom("GameScripts.dll")` 加载它，反射找出全部实现、各造一个实例，然后在
     /// 引擎就绪（窗口 / 窗口系统两表绑定完成）之后调 `OnEngineReady` / `OnStart`，此后每帧调
-    /// `OnUpdate(double)`。
+    /// `OnUpdate(GameUpdateContext)`。
     ///
     /// 与 `UserScript` 的关系：`UserScript` 是**引擎自己的测试探针**（public static、被 Host /
     /// SceneProbe / SceneRuntime 静态引用几十处），留在引擎程序集里、绝不迁移；本接口是**游戏层**
@@ -24,7 +24,7 @@ namespace Scripting.Managed
         /// <summary>游戏开始运行：紧随 <see cref="OnEngineReady"/> 之后调一次。</summary>
         void OnStart();
 
-        /// <summary>每帧调一次；<paramref name="deltaSeconds"/> 是本帧时间（秒）。</summary>
-        void OnUpdate(double deltaSeconds);
+        /// <summary>每次模拟更新调一次，所有游戏脚本共享此更新的时间步长与玩家动作快照。</summary>
+        void OnUpdate(GameUpdateContext update);
     }
 }

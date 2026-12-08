@@ -54,6 +54,7 @@
 
   <ItemGroup>
     <Compile Include="@(CascadedBindingFile)" />
+    <InternalsVisibleTo Include="GameInputTests" />
   </ItemGroup>
 
 </Project>

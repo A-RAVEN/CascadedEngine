@@ -1,7 +1,7 @@
 // 场景运行时（csharp-scene-foundation 任务 2.2 / 2.3 / 3.1，design D5 / D6）。
 //
 // 职责只有一个：持一个**可选**的活动场景，并在宿主每帧调 `Tick(deltaSeconds)` 时
-//   ① 有活动场景：先调 `UserScript.OnUpdate(scene, dt)`，再把场景翻译成图并提交（SceneRenderer）；
+//   ① 有活动场景：先调 `UserScript.OnUpdate(scene, update)`，再把场景翻译成图并提交（SceneRenderer）；
 //   ② 没有活动场景：立即返回 —— 不调钩子、不建图、不提交、不打日志（默认关零行为）。
 //
 // 激活方式只有一条：脚本 / 测试显式调 `Register(scene)`（design D5）。注册时调一次
@@ -50,10 +50,8 @@ namespace Scripting.Managed.Scene
         private static bool stopping;
         private static SceneRenderer s_Renderer;
         private static ScriptRenderBackend s_Backend;
-        private static IWindowSystem s_Windows;
-        private static IWindow s_HostWindow;
+        private static IWindow s_PresentationWindow;
         private static ScriptRenderTarget s_OffscreenTarget;
-        private static IWindow s_SceneWindow;
         private static int s_RenderFrameCount;
 
         /// <summary>当前活动场景（没有注册时是 null）。</summary>
@@ -250,19 +248,15 @@ namespace Scripting.Managed.Scene
 
         // ---- 宿主挂点 ----
 
-        /// <summary>
-        /// 宿主把当前的后端、窗口系统与它绑定的那个窗口（只用来读尺寸）交过来。引用一变就释放旧表面与旧窗口
-        /// —— 旧后端或旧窗口上的表面在重绑之后已经失效（沿用 `Host.EnsureBound` 重绑时作废旧表面的既有纪律）。
-        /// </summary>
-        internal static void Attach(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow, ScriptRenderTarget offscreenTarget)
+        /// <summary>绑定本次渲染使用的目标。游戏窗口的生命周期由宿主管理。</summary>
+        internal static void Attach(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget)
         {
-            lock (RenderGate) AttachCore(backend, windows, hostWindow, offscreenTarget);
+            lock (RenderGate) AttachCore(backend, window, offscreenTarget);
         }
 
-        private static void AttachCore(ScriptRenderBackend backend, IWindowSystem windows, IWindow hostWindow, ScriptRenderTarget offscreenTarget)
+        private static void AttachCore(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget)
         {
-            if (ReferenceEquals(backend, s_Backend) && ReferenceEquals(windows, s_Windows) &&
-                ReferenceEquals(hostWindow, s_HostWindow))
+            if (ReferenceEquals(backend, s_Backend) && ReferenceEquals(window, s_PresentationWindow))
             {
                 if (ReferenceEquals(offscreenTarget, s_OffscreenTarget)) return;
                 if (offscreenTarget != null && s_OffscreenTarget != null)
@@ -273,10 +267,8 @@ namespace Scripting.Managed.Scene
                 }
             }
             ReleaseRenderer();
-            ReleaseSceneWindow();
             s_Backend = backend;
-            s_Windows = windows;
-            s_HostWindow = hostWindow;
+            s_PresentationWindow = window;
             s_OffscreenTarget = offscreenTarget;
         }
 
@@ -284,16 +276,16 @@ namespace Scripting.Managed.Scene
         /// 每帧入口（只有 Host 调）。有活动场景才做事；没有活动场景时零行为。
         /// 渲染失败抛 `SceneRenderException`，由宿主转成非零返回码 + 明确错误文本。
         /// </summary>
-        internal static void Tick(double deltaSeconds)
+        internal static void Tick(GameUpdateContext update)
         {
             lock (RenderGate)
             {
-                try { TickCore(deltaSeconds); }
+                try { TickCore(update); }
                 finally { RetireOldRenderer(); }
             }
         }
 
-        private static void TickCore(double deltaSeconds)
+        private static void TickCore(GameUpdateContext update)
         {
             Scene scene;
             ScriptTaskScope scope;
@@ -302,7 +294,7 @@ namespace Scripting.Managed.Scene
                 scene = s_Active;
                 scope = scene?.Activation;
                 if (scope == null || scope.Token.IsCancellationRequested) return;
-                if (s_SelfTestMode != "skip-onupdate") UserScript.OnUpdate(scene, deltaSeconds);
+                if (s_SelfTestMode != "skip-onupdate") UserScript.OnUpdate(scene, update);
             }
             if (s_SelfTestMode.Length != 0 && s_SelfTestMode != "skip-onupdate" && s_SelfTestMode != "bad-color")
             {
@@ -310,7 +302,7 @@ namespace Scripting.Managed.Scene
                 throw new SceneRenderException($"场景运行时：未知的自检模式 {s_SelfTestMode}");
             }
             // design D5：先调钩子（dt 就是引擎这一帧给的值），再翻译成图。
-            if (s_Backend == null || (s_OffscreenTarget == null && s_Windows == null))
+            if (s_Backend == null)
             {
                 throw new SceneRenderException(
                     "场景渲染：没有可用的渲染后端或窗口系统（宿主没有把后端 / 窗口交过来，或渲染表没绑上）");
@@ -318,12 +310,8 @@ namespace Scripting.Managed.Scene
             if (rendererOwner != scope) ReleaseRenderer();
             if (s_Renderer == null)
             {
-                if (s_OffscreenTarget == null && s_SceneWindow == null && s_HostWindow != null)
-                {
-                    var (width, height) = s_HostWindow.GetWindowSize();
-                    if (width <= 0 || height <= 0) return;
-                }
-                s_Renderer = new SceneRenderer(s_Backend, s_OffscreenTarget == null ? EnsureSceneWindow() : null, s_OffscreenTarget);
+                if (s_PresentationWindow == null && s_OffscreenTarget == null) return;
+                s_Renderer = new SceneRenderer(s_Backend, s_PresentationWindow, s_OffscreenTarget);
                 rendererOwner = scope;
             }
             bool submitted;
@@ -341,35 +329,7 @@ namespace Scripting.Managed.Scene
         }
 
         /// <summary>
-        /// 场景窗口（只建一次）：尺寸取宿主绑定窗口的尺寸，可见、可聚焦、带边框、非浮动。
-        /// 宿主没给窗口时明确报错（不拿魔数尺寸顶着）。
-        /// </summary>
-        private static IWindow EnsureSceneWindow()
-        {
-            if (s_SceneWindow != null)
-            {
-                return s_SceneWindow;
-            }
-            if (s_HostWindow == null)
-            {
-                throw new SceneRenderException("场景渲染：宿主没有绑定窗口，取不到场景窗口该用的尺寸");
-            }
-            var (width, height) = s_HostWindow.GetWindowSize();
-            if (width <= 0 || height <= 0)
-            {
-                throw new SceneRenderException($"场景渲染：宿主窗口尺寸非法（{width}x{height}），无法建场景窗口");
-            }
-            IWindow created = s_Windows.NewWindow(width, height, "C# 场景窗口", true, true, true, false);
-            if (created == null)
-            {
-                throw new SceneRenderException($"场景渲染：IWindowSystem.NewWindow 返回空（{width}x{height}）");
-            }
-            s_SceneWindow = created;
-            return s_SceneWindow;
-        }
-
-        /// <summary>
-        /// 释放场景运行时的全部原生表面（图 → 离屏目标 → 窗口目标）并关掉场景窗口。
+        /// 释放渲染器的表面引用。游戏窗口由会话关闭。
         /// 宿主关闭 / 重绑时调：之后 Attach 会重新交后端与窗口系统，下一次 Tick 按需重建。
         /// </summary>
         internal static void ReleaseSurfaces()
@@ -380,10 +340,8 @@ namespace Scripting.Managed.Scene
         private static void ReleaseSurfacesCore()
         {
             ReleaseRenderer();
-            ReleaseSceneWindow();
             s_Backend = null;
-            s_Windows = null;
-            s_HostWindow = null;
+            s_PresentationWindow = null;
             s_OffscreenTarget = null;
         }
 
@@ -395,18 +353,6 @@ namespace Scripting.Managed.Scene
                 s_Renderer.Dispose();
                 s_Renderer = null;
             }
-        }
-
-        private static void ReleaseSceneWindow()
-        {
-            if (s_SceneWindow == null)
-            {
-                return;
-            }
-            // 与既有探针的收尾同形：先请求关闭，再释放表面句柄；窗口本身由引擎在关闭且引用计数归 1 时回收。
-            s_SceneWindow.CloseWindow();
-            s_SceneWindow.Dispose();
-            s_SceneWindow = null;
         }
     }
 }

@@ -2,8 +2,8 @@
 
 `CefWebView` 把 CEF（Chromium Embedded Framework）的**加速离屏**帧接进引擎的 ImGui 面板：CEF 在自己的
 GPU 进程里渲染网页，通过共享纹理把一帧交给本模块，本模块再交给**当前渲染后端**在引擎设备上拷进一张
-pooled 纹理（`GPUTexture`），由 `IImGui.SceneView` 采样显示。输入走 CEF 原生 `SendMouse*`；DOM 读取
-（oracle）走 CEF 的远程调试端口（CDP）。
+pooled 纹理（`GPUTexture`），由 `IImGui.SceneView` 采样显示。编辑器根据窗口来源、内容区命中、焦点及捕获状态，经 `ICefWindowInput` 投递鼠标、编辑键、字符与 IME 组合。
+Windows 系统候选窗使用所属平台窗口的客户区坐标。测试通过 CDP 读取页面状态。
 
 依据与实测结论见 `openspec/changes/cef-accelerated-osr-spike/`（完整探针 + 性能/生命周期实测）与
 `openspec/changes/cef-realtime-web-panel/`（产品化设计 D1–D7、规格增量与任务）。
@@ -15,7 +15,7 @@ pooled 纹理（`GPUTexture`），由 `IImGui.SceneView` 采样显示。输入�
 | `header/CefWebView/ICefPanel.h` | 绑定门面：`ICefPanel`（C++ 实现、C# 调）+ `ICefPanelCallback`（C# 实现、引擎调）。编号 17 / 16（`Tools/CodeGen/interface-ids.lock` host 段） |
 | `private/CefHost.*` | CEF 进程宿主：`CefInitialize`/`CefShutdown`、浏览器创建、窗口无、帧回调、加载/console 事件 |
 | `private/FrameConsumer.*` | 用 D3D11 打开 CEF 共享句柄读真实描述（格式/尺寸/misc/适配器）、校验、交给后端 sink、统计 p95 |
-| `private/CefPanel.*` | `ICefPanel` 实现：懒初始化、每帧 `Pump`、事件分派、鼠标转发、读数 |
+| `private/CefPanel.*` | `ICefPanel` 实现：懒初始化、每帧 `Pump`、事件分派、键鼠及 Windows IME 适配、读数 |
 | `private/CefCommon.*` | 路径 / DLL 搜索序列 / 门控 |
 | `Interface/RenderInterface/header/CefWebView/ICefFrameSink.h` | **非绑定面**后端接口：各后端在自己的设备上 `OpenSharedHandle`/导入并拷贝 |
 | `stage-cef-runtime.ps1` | 构建后把 CEF 运行时落 `<bin>/cef`（排除两个会劫持产品加载器的 DLL） |

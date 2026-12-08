@@ -82,6 +82,7 @@ namespace cef_webview
 		// CefRenderHandler
 		void GetViewRect(CefRefPtr<CefBrowser> browser, CefRect& rect) override;
 		bool GetScreenInfo(CefRefPtr<CefBrowser> browser, CefScreenInfo& screenInfo) override;
+		void OnImeCompositionRangeChanged(CefRefPtr<CefBrowser>, CefRange const&, RectList const&) override;
 		void OnPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, RectList const& dirtyRects,
 		             void const* buffer, int width, int height) override;
 		void OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, RectList const& dirtyRects,

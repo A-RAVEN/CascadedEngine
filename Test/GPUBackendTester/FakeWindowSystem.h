@@ -56,6 +56,7 @@ namespace fake_window
 		bool IsKeyDown(int) const override { return false; }
 		bool IsKeyTriggered(int) const override { return false; }
 		bool IsMouseDown(int) const override { return false; }
+		uint32_t GetKeyTransitionCount(int, int) const override { return 0; }
 		bool IsMouseUp(int) const override { return false; }
 
 	private:

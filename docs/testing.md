@@ -348,3 +348,21 @@ python Tools/run_gpu_regression.py --suite desktop
 .\out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorImGuiShell --backend vulkan --headless 10
 .\out\build\x64-debug\bin\GPUBackendTester.exe --test TestEditorAgentControl --backend vulkan --headless 10
 ```
+
+## 窗口输入与玩法动作
+
+`CoreTests` 检查两个来源窗口的事件顺序、同一更新内的短按及面板捕获的取消。`TestEditorAgentControl` 通过窗口事件入口操作搜索框，读取实际网页过滤结果，同时检查 SceneView 导航与玩法窗口的隔离。`TestReferencedSceneMeshes` 的桌面路径在独立游戏窗口读取物理 W 的短按、持有、释放及 worker 保留的旧快照。分别用 `--backend vulkan` 和 `--backend d3d12` 运行。
+
+脚本从 `IGameScript.OnUpdate(GameUpdateContext update)` 读取 `update.DeltaSeconds` 和 `update.Input.MoveForward`。同一次更新的脚本共享不可变快照，可将它交给 worker。序号属于游戏会话；切换场景或经过无活动场景的一次更新时继续递增。一次短按可以同时置位 `Pressed` 和 `Released`。
+
+```csharp
+public void OnUpdate(GameUpdateContext update)
+{
+    if (update.Input.MoveForward.Pressed)
+        EngineLog.Write($"向前移动，游戏更新 {update.Input.Update}");
+}
+```
+
+在 Debug 构建后运行 `dotnet run --project Test/GameInputTests -c Debug`。CPU 测试将无窗口按钮源分配给玩家，经实际绑定和脚本分发路径验证两个脚本观察到相同短按，目标撤销会取消持有。独立游戏用例还会在按住 W 时卸载 A、推进空场景更新并加载 B。
+
+系统拼音验收单独启动交互壳。在测试项目内容根放入 `中文.txt`，运行 `TestEditorImGuiShell` 的交互入口，选择微软拼音并点击资产搜索框。输入 `zhongwen`，观察候选框位置，按空格后核对文件行，退格后另起一段拼音并按 Escape。拖出资产页签，在浮窗中重复以上操作，并在组合期间切换到 Inspector。

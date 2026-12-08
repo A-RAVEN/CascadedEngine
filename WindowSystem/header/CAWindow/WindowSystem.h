@@ -36,6 +36,8 @@ namespace cawindow
 		virtual bool IsKeyTriggered(int keycode) const = 0;
 		virtual bool IsMouseDown(int mousecode) const = 0;
 		virtual bool IsMouseUp(int mousecode) const = 0;
+		// Non-destructive count of routed transitions. Odd counts mean held.
+		virtual uint32_t GetKeyTransitionCount(int source, int physicalKey) const = 0;
 	};
 
 	using FloatRect = cacore::Rect<float>;

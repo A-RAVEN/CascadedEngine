@@ -99,14 +99,14 @@ namespace Scripting.Managed
 
         /// <summary>
         /// 每帧钩子（design D5）：有活动场景时，`SceneRuntime.Tick` 每帧调一次。
-        /// `deltaSeconds` 就是引擎这一帧传给宿主的值（此前只打日志、被丢弃）。
+        /// 更新上下文与本次游戏脚本收到的相同。
         /// **默认实现不做事**，只累加计数并记下收到的 dt 与场景名。
         /// </summary>
-        public static void OnUpdate(SceneModel scene, double deltaSeconds)
+        public static void OnUpdate(SceneModel scene, GameUpdateContext update)
         {
             UpdateCount++;
             LastUpdateSceneName = scene == null ? string.Empty : (scene.Name ?? string.Empty);
-            LastUpdateDeltaSeconds = deltaSeconds;
+            LastUpdateDeltaSeconds = update.DeltaSeconds;
         }
 
         /// <summary>

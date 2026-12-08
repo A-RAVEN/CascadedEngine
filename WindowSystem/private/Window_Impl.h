@@ -1,12 +1,29 @@
 #pragma once
 #include <CAWindow/WindowSystem.h>
 #include "GLFWInclude.h"
+#include <array>
+#include <CAWindow/WindowInput.h>
 
 namespace cawindow
 {
 	class WindowSystem;
-	class WindowImpl : public IWindow
+	class WindowImpl : public IWindow, public WindowInputEndpoint
 	{
+	public:
+		uint64_t inputId{};
+		bool dispatchingKeyRepeat{};
+		int modifiers{};
+		void QueueInput(WindowEvent event) override;
+		void DispatchInput(WindowEvent const& event);
+		bool externalComposition() { return inputSink && inputSink->OwnsComposition(this); }
+	private:
+		std::array<ButtonTransitions, GLFW_KEY_LAST + 1> keys_{};
+		bool inputFocused_{};
+		uint32_t GetKeyTransitionCount(int source, int key) const override
+		{
+			return source == static_cast<int>(InputSource::Keyboard) && key >= 0 && key <= GLFW_KEY_LAST
+				? keys_[key].Count() : 0;
+		}
 		void Initialize(WindowSystem* windowSystem
 			, castl::string const& windowName
 			, int initialWidth

@@ -1,4 +1,6 @@
 #include <GPUTexture.h>
+#include <CefWebView/ICefPanel.h>
+#include <CefWebView/ICefWindowInput.h>
 #include <glm/mat4x4.hpp>
 #include "IMGUIContext.h"
 // imgui-docking-sceneview 3.1 / design D2：DockBuilder* 与窗口矩形读数都在内部头里
@@ -247,15 +249,14 @@ namespace imgui_display
 		}
 	}
 
-	// X11 does not include current pressed/released modifier key in 'mods' flags submitted by GLFW
-	// See https://github.com/ocornut/imgui/issues/6034 and https://github.com/glfw/glfw/issues/1630
-	static void ImGui_ImplGlfw_UpdateKeyModifiers(IWindow* window)
+	// Events may be consumed after several physical key changes in one platform pump.
+	static void ImGui_ImplGlfw_UpdateKeyModifiers(int mods)
 	{
 		ImGuiIO& io = ImGui::GetIO();
-		io.AddKeyEvent(ImGuiMod_Ctrl, window->GetKeyState(CA_KEY_LEFT_CONTROL, CA_PRESS) || window->GetKeyState(CA_KEY_RIGHT_CONTROL, CA_PRESS));
-		io.AddKeyEvent(ImGuiMod_Shift, window->GetKeyState(CA_KEY_LEFT_SHIFT, CA_PRESS) || window->GetKeyState(CA_KEY_RIGHT_SHIFT, CA_PRESS));
-		io.AddKeyEvent(ImGuiMod_Alt, window->GetKeyState(CA_KEY_LEFT_ALT, CA_PRESS) || window->GetKeyState(CA_KEY_RIGHT_ALT, CA_PRESS));
-		io.AddKeyEvent(ImGuiMod_Super, window->GetKeyState(CA_KEY_LEFT_SUPER, CA_PRESS) || window->GetKeyState(CA_KEY_RIGHT_SUPER, CA_PRESS));
+		io.AddKeyEvent(ImGuiMod_Ctrl, (mods & 2) != 0);
+		io.AddKeyEvent(ImGuiMod_Shift, (mods & 1) != 0);
+		io.AddKeyEvent(ImGuiMod_Alt, (mods & 4) != 0);
+		io.AddKeyEvent(ImGuiMod_Super, (mods & 8) != 0);
 	}
 
 	void ImGui_ImplGlfw_KeyCallback(IWindow* window, int keycode, int scancode, int action, int mods)
@@ -263,7 +264,7 @@ namespace imgui_display
 		if (action != CA_PRESS && action != CA_RELEASE)
 			return;
 
-		ImGui_ImplGlfw_UpdateKeyModifiers(window);
+		ImGui_ImplGlfw_UpdateKeyModifiers(mods);
 
 		ImGuiIO& io = ImGui::GetIO();
 		ImGuiKey imgui_key = ImGui_ImplGlfw_KeyToImGuiKey(keycode);
@@ -321,7 +322,7 @@ namespace imgui_display
 	void ImGui_ImplGlfw_MouseButtonCallback(IWindow* window, int button, int action, int mods)
 	{
 
-		ImGui_ImplGlfw_UpdateKeyModifiers(window);
+		ImGui_ImplGlfw_UpdateKeyModifiers(mods);
 
 		ImGuiIO& io = ImGui::GetIO();
 		if (button >= 0 && button < ImGuiMouseButton_COUNT)
@@ -622,6 +623,7 @@ namespace imgui_display
 			if (m_FrameCallback != nullptr)
 			{
 				m_FrameCallback->OnFrame();
+				if (m_WebWindow && m_WebFrame != ImGui::GetFrameCount()) CancelWebInput();
 			}
 			else if (!m_NoFrameCallbackLogged)
 			{
@@ -872,12 +874,33 @@ namespace imgui_display
 		if (m_EditorShell) ImGui::PopStyleVar();
 		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id);
 		rect.visible = windowVisible;
+		if (m_EditorShell && title == kAssetBrowserWindow)
+		{
+			auto* data = static_cast<IMGUIViewportContext*>(ImGui::GetWindowViewport()->PlatformUserData);
+			auto* owner = data ? data->pWindowHandle.get() : nullptr;
+			if (!windowVisible || !owner || rect.width <= 0 || rect.height <= 0) CancelWebInput();
+			else
+			{
+				if (owner != m_WebWindow) CancelWebInput();
+				if (!m_WebInput) m_WebInput = dynamic_cast<cef_webview::ICefWindowInput*>(
+					m_Modules->GetInstance<cef_webview::ICefPanel>(CANAME("CefPanel")));
+				m_WebWindow = owner;
+				m_WebFrame = ImGui::GetFrameCount();
+				int ox, oy; owner->GetWindowPos(ox, oy);
+				auto min = ImGui::GetItemRectMin();
+				m_WebMin = { min.x - ox, min.y - oy };
+				m_WebSize = { rect.width, rect.height };
+				if (m_WebInput) m_WebInput->SetInputBounds(m_WebMin.x, m_WebMin.y, rect.width, rect.height);
+			}
+			rect.pointerEvents = m_WebEventCount;
+			rect.wheelEvents = m_WebWheelCount;
+		}
 		bool const hovered = windowVisible && rect.width > 0 && rect.height > 0 && ImGui::IsItemHovered();
 		ImGuiStorage* storage = ImGui::GetStateStorage();
 		auto drag = [&](ImGuiMouseButton button, char const* key, float& x, float& y)
 		{
 			ImGuiID const dragId = ImGui::GetID(key);
-			if (!ImGui::IsMouseDown(button)) storage->SetBool(dragId, false);
+			if (!windowVisible || !ImGui::IsMouseDown(button)) storage->SetBool(dragId, false);
 			else if (ImGui::IsMouseClicked(button)) storage->SetBool(dragId, hovered);
 			else if (windowVisible && storage->GetBool(dragId))
 			{
@@ -1043,6 +1066,7 @@ namespace imgui_display
 
 	void IMGUIContext::Init(cacore::IModuleManager* pModuleManager)
 	{
+		m_Modules = pModuleManager;
 		p_RenderBackend = pModuleManager->GetInstance<CRenderBackend>();
 		p_WindowSystem = pModuleManager->GetInstance<IWindowSystem>();
 		// imgui-docking-sceneview 4.1：SceneView 要回调 IMGUIContext 的显示侧（开窗 / 绑外部纹理 /
@@ -1229,13 +1253,16 @@ namespace imgui_display
 		PrepareInitViewportContext(main_viewport, mainWindowHandle, true);
 
 		//Register Callbacks
-		p_WindowSystem->SetWindowFocusCallback(ImGui_ImplGlfw_WindowFocusCallback);
-		p_WindowSystem->SetCursorEnterCallback(ImGui_ImplGlfw_CursorEnterCallback);
-		p_WindowSystem->SetCursorPosCallback(ImGui_ImplGlfw_CursorPosCallback);
-		p_WindowSystem->SetMouseButtonCallback(ImGui_ImplGlfw_MouseButtonCallback);
-		p_WindowSystem->SetScrollCallback(ImGui_ImplGlfw_ScrollCallback);
-		p_WindowSystem->SetKeyCallback(ImGui_ImplGlfw_KeyCallback);
-		p_WindowSystem->SetCharCallback(ImGui_ImplGlfw_CharCallback);
+		if (!dynamic_cast<WindowInputEndpoint*>(mainWindowHandle.get()))
+		{
+			p_WindowSystem->SetWindowFocusCallback(ImGui_ImplGlfw_WindowFocusCallback);
+			p_WindowSystem->SetCursorEnterCallback(ImGui_ImplGlfw_CursorEnterCallback);
+			p_WindowSystem->SetCursorPosCallback(ImGui_ImplGlfw_CursorPosCallback);
+			p_WindowSystem->SetMouseButtonCallback(ImGui_ImplGlfw_MouseButtonCallback);
+			p_WindowSystem->SetScrollCallback(ImGui_ImplGlfw_ScrollCallback);
+			p_WindowSystem->SetKeyCallback(ImGui_ImplGlfw_KeyCallback);
+			p_WindowSystem->SetCharCallback(ImGui_ImplGlfw_CharCallback);
+		}
 		p_WindowSystem->SetWindowCloseCallback(ImGui_ImplGlfw_WindowCloseCallback);
 		p_WindowSystem->SetWindowPosCallback(ImGui_ImplGlfw_WindowPosCallback);
 		p_WindowSystem->SetWindowSizeCallback(ImGui_ImplGlfw_WindowSizeCallback);
@@ -1353,6 +1380,14 @@ namespace imgui_display
 
 	void IMGUIContext::Release()
 	{
+		CancelWebInput();
+		m_WebInput = nullptr;
+		for (auto* viewport : ImGui::GetPlatformIO().Viewports)
+		{
+			auto* data = static_cast<IMGUIViewportContext*>(viewport->PlatformUserData);
+			if (data)
+				if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(data->pWindowHandle.get())) endpoint->inputSink = nullptr;
+		}
 		m_Fontimage = {};
 		ImGui::DestroyContext();
 	}
@@ -1731,10 +1766,108 @@ namespace imgui_display
 
 
 
+	bool IMGUIContext::OwnsComposition(IWindow* source) const
+	{
+		return source == m_WebWindow && m_WebRoute.focused() && m_WebInput;
+	}
+
+	void IMGUIContext::CancelWebInput(bool forgetWindow)
+	{
+		if (m_WebRoute.Cancel() && m_WebInput)
+		{
+			if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(m_WebWindow)) ++endpoint->textEpoch;
+			m_WebInput->SetInputFocus(nullptr);
+		}
+		if (m_WebHovered && m_WebInput) m_WebInput->SendWindowInput({InputKind::Enter});
+		m_WebHovered = false;
+		if (forgetWindow) m_WebWindow = nullptr;
+	}
+
+	void IMGUIContext::OnWindowInput(IWindow* source, WindowEvent const& event)
+	{
+		auto kind = event.kind;
+		if (kind == InputKind::Focus)
+		{
+			if (!event.action && source == m_WebWindow) CancelWebInput(false);
+			if (!event.action)
+			{
+				auto* scene = ImGui::FindWindowByName(kSceneViewWindow);
+				auto* viewport = scene && scene->Viewport ? static_cast<IMGUIViewportContext*>(scene->Viewport->PlatformUserData) : nullptr;
+				if (viewport && viewport->pWindowHandle.get() == source)
+				{
+					scene->StateStorage.SetBool(scene->GetID("orbit gesture"), false);
+					scene->StateStorage.SetBool(scene->GetID("pan gesture"), false);
+				}
+			}
+			ImGui_ImplGlfw_WindowFocusCallback(source, event.action != 0);
+			return;
+		}
+		bool panel = source == m_WebWindow && m_WebInput;
+		bool pointer = kind == InputKind::Button || kind == InputKind::Move || kind == InputKind::Wheel;
+		bool hit = panel && pointer && event.x >= m_WebMin.x && event.x < m_WebMin.x + m_WebSize.x &&
+			event.y >= m_WebMin.y && event.y < m_WebMin.y + m_WebSize.y;
+		if (hit)
+		{
+			auto* window = ImGui::FindWindowByName(kAssetBrowserWindow);
+			auto& g = *ImGui::GetCurrentContext();
+			int x, y; source->GetWindowPos(x, y);
+			ImGuiWindow* top = nullptr;
+			if (window && !g.MovingWindow && g.OpenPopupStack.empty())
+			{
+				auto* prior = g.MouseViewport;
+				g.MouseViewport = window->Viewport;
+				ImGui::FindHoveredWindowEx({x + event.x, y + event.y}, true, &top, nullptr);
+				g.MouseViewport = prior;
+			}
+			hit = top == window && top != nullptr;
+		}
+
+		bool forward = panel && (pointer ? hit || m_WebRoute.captured() : m_WebRoute.focused());
+		if (panel && (kind == InputKind::Move || (kind == InputKind::Enter && !event.action)))
+		{
+			if (!hit && m_WebHovered && !m_WebRoute.captured()) m_WebInput->SendWindowInput({InputKind::Enter});
+			m_WebHovered = hit;
+		}
+		if (kind == InputKind::Button && !panel && event.action) CancelWebInput(false);
+		if (kind == InputKind::Button && panel)
+		{
+			bool focused = m_WebRoute.focused();
+			forward = m_WebRoute.Button(event.key, event.action != 0, hit);
+			if (focused != m_WebRoute.focused() && m_WebInput)
+			{
+				if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(m_WebWindow)) ++endpoint->textEpoch;
+				m_WebInput->SetInputFocus(m_WebRoute.focused() ? *static_cast<void**>(source->GetNativeWindowHandle()) : nullptr);
+			}
+		}
+		if (forward && m_WebInput)
+		{
+			m_WebInput->SendWindowInput(event);
+			if (pointer) ++m_WebEventCount;
+			if (kind == InputKind::Wheel) ++m_WebWheelCount;
+		}
+		switch (kind)
+		{
+		case InputKind::Key:
+			if (!forward || event.action == CA_RELEASE)
+				ImGui_ImplGlfw_KeyCallback(source, event.key, event.scan, event.action, event.mods);
+			break;
+		case InputKind::Character: if (!forward) ImGui_ImplGlfw_CharCallback(source, event.key); break;
+		case InputKind::Enter: ImGui_ImplGlfw_CursorEnterCallback(source, event.action); break;
+		case InputKind::Move: ImGui_ImplGlfw_CursorPosCallback(source, event.x, event.y); break;
+		case InputKind::Button:
+			ImGui_ImplGlfw_CursorPosCallback(source, event.x, event.y);
+			ImGui_ImplGlfw_MouseButtonCallback(source, event.key, event.action, event.mods);
+			break;
+		case InputKind::Wheel: if (!forward) ImGui_ImplGlfw_ScrollCallback(source, event.dx, event.dy); break;
+		default: break;
+		}
+	}
+
 	void IMGUIContext::PrepareInitViewportContext(ImGuiViewport* viewport, castl::shared_ptr<IWindow> const& pWindow, bool mainWindow)
 	{
 		auto viewportContext = m_ViewportContextPool.Alloc();
 		viewportContext->pWindowHandle = pWindow;
+		if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(pWindow.get())) endpoint->inputSink = this;
 		viewportContext->pWindowSurface = p_RenderBackend->GetWindowHandle(pWindow);
 		viewportContext->pContext = this;
 		viewport->PlatformUserData = viewportContext;
@@ -1750,6 +1883,8 @@ namespace imgui_display
 	void IMGUIContext::ReleaseViewportContext(ImGuiViewport* viewport)
 	{
 		IMGUIViewportContext* viewportContext = (IMGUIViewportContext*)viewport->PlatformUserData;
+		if (m_WebWindow == viewportContext->pWindowHandle.get()) CancelWebInput();
+		if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(viewportContext->pWindowHandle.get())) endpoint->inputSink = nullptr;
 		viewportContext->pWindowHandle->CloseWindow();
 		m_ViewportContextPool.Release(viewportContext);
 		viewport->PlatformUserData = nullptr;

@@ -3,12 +3,15 @@
 #include <CASTL/CAVector.h>
 #include <CASTL/CASharedPtr.h>
 #include "GLFWInclude.h"
+#include <CAWindow/WindowInput.h>
 
 namespace cawindow
 {
 	class WindowSystem : public IWindowSystem
 	{
 	public:
+		WindowEvents inputEvents;
+		uint64_t nextInputId{};
 		WindowSystem();
 		~WindowSystem();
 	public:

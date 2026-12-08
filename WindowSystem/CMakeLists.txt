@@ -21,7 +21,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE "private")
 target_include_directories(${PROJECT_NAME} PRIVATE header)
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
 target_link_libraries(${PROJECT_NAME} PRIVATE ThreadManager_Interface)
-target_link_libraries(${PROJECT_NAME} PRIVATE glfw)
+target_link_libraries(${PROJECT_NAME} PRIVATE glfw comctl32 imm32)
 
 add_library(${PROJECT_INTERFACE_NAME} INTERFACE)
 target_include_directories(${PROJECT_INTERFACE_NAME} INTERFACE header)

@@ -1,8 +1,100 @@
 #include "Window_Impl.h"
 #include "WindowSystem_Impl.h"
+#include <commctrl.h>
+#include <imm.h>
 
 namespace cawindow
 {
+	// The HWND subclass handles only the OSR text client. GLFW retains normal ImGui character handling.
+	static std::u16string CompositionText(HIMC context, DWORD index)
+	{
+		LONG bytes = ImmGetCompositionStringW(context, index, nullptr, 0);
+		if (bytes <= 0) return {};
+		std::u16string value(bytes / sizeof(char16_t), u'\0');
+		ImmGetCompositionStringW(context, index, value.data(), bytes);
+		return value;
+	}
+
+	static LRESULT CALLBACK InputProcedure(HWND hwnd, UINT message, WPARAM w, LPARAM l,
+		UINT_PTR id, DWORD_PTR data)
+	{
+		auto* window = reinterpret_cast<WindowImpl*>(data);
+		if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, InputProcedure, id);
+		if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
+		{
+			// GLFW clears its key state at focus loss. Windows still distinguishes an
+			// auto-repeat after refocus from a fresh physical press in bit 30.
+			bool previous = std::exchange(window->dispatchingKeyRepeat, (l & (LPARAM(1) << 30)) != 0);
+			auto result = DefSubclassProc(hwnd, message, w, l);
+			window->dispatchingKeyRepeat = previous;
+			return result;
+		}
+		if (!window->externalComposition()) return DefSubclassProc(hwnd, message, w, l);
+		if (message == WM_IME_SETCONTEXT)
+			return DefSubclassProc(hwnd, message, w, l & ~ISC_SHOWUICOMPOSITIONWINDOW);
+		if (message == WM_IME_STARTCOMPOSITION) return 0;
+		if (message == WM_IME_ENDCOMPOSITION)
+		{
+			window->QueueInput({InputKind::Cancel});
+			return 0;
+		}
+		if (message == WM_IME_COMPOSITION)
+		{
+			HIMC context = ImmGetContext(hwnd);
+			if (!context) return DefSubclassProc(hwnd, message, w, l);
+			if (l & GCS_RESULTSTR)
+			{
+				WindowEvent commit{InputKind::Commit};
+				commit.text = CompositionText(context, GCS_RESULTSTR);
+				window->QueueInput(std::move(commit));
+			}
+			if (l & (GCS_COMPSTR | GCS_CURSORPOS | GCS_COMPATTR))
+			{
+				WindowEvent edit{InputKind::Compose};
+				edit.text = CompositionText(context, GCS_COMPSTR);
+				edit.caret = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
+				std::vector<BYTE> attributes(edit.text.size());
+				LONG count = ImmGetCompositionStringW(context, GCS_COMPATTR, attributes.data(), static_cast<DWORD>(attributes.size()));
+				for (LONG i = 0; i < count && i < static_cast<LONG>(attributes.size()); ++i)
+				{
+					if (attributes[i] == ATTR_TARGET_CONVERTED || attributes[i] == ATTR_TARGET_NOTCONVERTED)
+					{
+						if (edit.selectionBegin < 0) edit.selectionBegin = i;
+						edit.selectionEnd = i + 1;
+					}
+					else if (edit.selectionBegin >= 0) break;
+				}
+				window->QueueInput(std::move(edit));
+			}
+			ImmReleaseContext(hwnd, context);
+			return 0; // DefWindowProc would translate the result into duplicate WM_IME_CHAR/WM_CHAR.
+		}
+		if (message == WM_IME_CHAR) return 0;
+		return DefSubclassProc(hwnd, message, w, l);
+	}
+
+	void WindowImpl::QueueInput(WindowEvent event)
+	{
+		if (!m_WindowSystem) return;
+		event.textEpoch = textEpoch;
+		m_WindowSystem->inputEvents.Push(inputId, std::move(event));
+	}
+
+	void WindowImpl::DispatchInput(WindowEvent const& event)
+	{
+		if ((event.kind == InputKind::Compose || event.kind == InputKind::Cancel || event.kind == InputKind::Commit) &&
+			event.textEpoch != textEpoch) return;
+		if (event.kind == InputKind::Focus)
+		{
+			inputFocused_ = event.action != 0;
+			if (!inputFocused_) for (auto& key : keys_) key.Set(false);
+		}
+		if (inputSink) inputSink->OnWindowInput(this, event);
+		else if (inputFocused_ && event.source == InputSource::Keyboard && event.kind == InputKind::Key && event.physicalKey >= 0 &&
+			event.physicalKey <= GLFW_KEY_LAST && event.action != GLFW_REPEAT)
+			keys_[event.physicalKey].Set(event.action == GLFW_PRESS);
+	}
+
 	void WindowImpl::Initialize(WindowSystem* windowSystem, castl::string const& windowName, int initialWidth, int initialHeight, bool visible, bool focused, bool decorate, bool floating)
 	{
 		m_WindowSystem = windowSystem;
@@ -18,6 +110,8 @@ namespace cawindow
 
 #if defined(_WIN32) || defined(_WIN64)
 		m_Win32Window = glfwGetWin32Window(m_Window);
+		inputFocused_ = GetWindowFocus();
+		SetWindowSubclass(m_Win32Window, InputProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
 #endif
 	}
 
@@ -35,6 +129,7 @@ namespace cawindow
 		// The load-bearing fixes are: ~WindowSystem() nulls s_WindowSystem, and every GLFW callback
 		// guards `WindowSystem* ws = s_WindowSystem; if (ws && ws->m_Xxx)`. No event is dispatched to
 		// a freed std::function member because ws is null there. Idempotence still guards the destroy.
+		RemoveWindowSubclass(m_Win32Window, InputProcedure, 1);
 		glfwDestroyWindow(m_Window);
 		m_Window = nullptr;
 	}

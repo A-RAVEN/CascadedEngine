@@ -3,7 +3,7 @@
 // 这个文件 `#include` 了生成出来的 `IWindow.Bindings.cpp`：只要 CoreTests 能链接成功，就证明
 // 那份产物**进了编译**（不是躺在磁盘上没人用）。运行期再验两条：
 //   ① `cawindow__IWindow__GetApi` 的版本/大小握手按约定工作；
-//   ② 表里的方法条数与审计过的可绑方法数一致（23 条纯虚 − 1 条带理由排除 = 22）。
+//   ② 表里的方法条数与审计过的可绑方法数一致（24 条公开方法）。
 
 #include <CAWindow/WindowSystem.h>
 
@@ -52,12 +52,59 @@ namespace
 		bool IsKeyDown(int) const override { return false; }
 		bool IsKeyTriggered(int) const override { return false; }
 		bool IsMouseDown(int) const override { return false; }
+		uint32_t GetKeyTransitionCount(int, int) const override { return 0; }
 		bool IsMouseUp(int) const override { return false; }
 	};
 }
 
+#include <CAWindow/WindowInput.h>
+#include <iostream>
+static bool CheckWindowInput()
+{
+	using namespace cawindow;
+	WindowEvents stream;
+	for (int action : {1, 2, 0})
+	{
+		WindowEvent key{InputKind::Key};
+		key.key = key.physicalKey = 'W'; key.action = action;
+		stream.Push(7, key);
+	}
+	stream.Push(15, WindowEvent{InputKind::Wheel});
+	auto batch = stream.Take();
+	if (batch.size() != 4 || !stream.Take().empty()) return false;
+	ButtonTransitions forward;
+	for (size_t i = 0; i < batch.size(); ++i)
+	{
+		auto const& e = batch[i];
+		if (e.sequence != i + 1 || e.windowId != (i == 3 ? 15 : 7)) return false;
+		if (e.source != (i < 3 ? InputSource::Keyboard : InputSource::Mouse)) return false;
+		if (i < 3 && e.action != (i == 2 ? 0 : int(i + 1))) return false;
+		if (e.kind == InputKind::Key && e.action != 2) forward.Set(e.action != 0);
+	}
+	if (forward.Count() != 2) return false;
+	WindowEvent editorKey{InputKind::Key};
+	editorKey.physicalKey = 'W';
+	stream.Push(15, editorKey);
+	auto editor = stream.Take();
+	if (editor.size() != 1 || editor[0].source != batch[0].source ||
+		editor[0].windowId == batch[0].windowId || editor[0].sequence <= batch.back().sequence) return false;
+	PanelInputRoute route;
+	struct Step { bool down, hit, cancel, delivered, focused, captured; };
+	for (Step step : {Step{true, true, false, true, true, true}, {false, false, false, true, true, false},
+		{true, false, false, false, false, false}, {true, true, false, true, true, true},
+		{false, false, true, true, false, false}, {false, false, true, false, false, false},
+		{false, true, false, false, false, false}, {true, true, false, true, true, true}})
+	{
+		bool delivered = step.cancel ? route.Cancel() : route.Button(0, step.down, step.hit);
+		if (delivered != step.delivered || route.focused() != step.focused || route.captured() != step.captured)
+			return false;
+	}
+	return true;
+}
+
 bool RunWindowBindingsCompileTest()
 {
+	if (!CheckWindowInput()) { std::cerr << "Window input ordering/routing failed\n"; return false; }
 	const uint32_t realSize = static_cast<uint32_t>(sizeof(cawindow__IWindowApi_v2));
 	cawindow__IWindowApi_v2 table;
 	std::memset(&table, 0xCD, sizeof(table));
@@ -74,12 +121,12 @@ bool RunWindowBindingsCompileTest()
 		return false;
 	}
 	// 表大小**从审计过的条数算出来**，不从生成物里读（两侧都读生成物就是同源恒等）：
-	// IWindow 有 23 条纯虚方法，全部可绑（任务 5.3 之后一条 `CA_BIND_SKIP` 都没有）；其中
-	// `GetWindowName` 走两段式伴生、不占方法槽但占**两个**伴生槽 ⇒ 22 + 2 = 24 个方法侧槽位；
+	// IWindow 有 24 条纯虚方法，全部可绑（任务 5.3 之后一条 `CA_BIND_SKIP` 都没有）；其中
+	// `GetWindowName` 走两段式伴生、不占方法槽但占**两个**伴生槽 ⇒ 23 + 2 = 25 个方法侧槽位；
 	// 再加表头的四个非方法槽（错误通道 2 + 句柄解析/释放 2）⇒ 28 个槽；本 change（任务 3.2）
 	// 在末尾追加两个目标接口槽（ResolveTargetHandle / ReleaseTargetHandle）⇒ 30 个槽。
 	// 每槽 8 字节，前面还有 abi_version/size 两个 4 字节字段 ⇒ 8 + 8 × 30 = 248 字节。
-	const uint32_t expectedSlots = 4u + 22u + 2u + 2u;
+	const uint32_t expectedSlots = 4u + 23u + 2u + 2u;
 	const uint32_t expectedSize = 8u + 8u * expectedSlots;
 	if (realSize != expectedSize)
 	{
