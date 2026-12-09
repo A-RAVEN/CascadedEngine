@@ -181,6 +181,16 @@ namespace Scripting.Managed.Scene
             RetireOldRenderer();
         }
 
+        internal static void RegisterIfIdle(Scene scene)
+        {
+            lock (ActivationGate)
+            {
+                if (s_Active != null) throw new InvalidOperationException("已有活动游戏场景，无法开始试玩");
+                RegisterCore(scene);
+            }
+            RetireOldRenderer();
+        }
+
         private static void RegisterCore(Scene scene)
         {
             if (scene == null)
@@ -202,11 +212,13 @@ namespace Scripting.Managed.Scene
         }
 
         /// <summary>注销活动场景：此后 Tick 立即返回（零行为），不再调 OnStart / OnUpdate。</summary>
-        public static void Unregister()
+        public static void Unregister() => Unregister(null);
+
+        internal static void Unregister(Scene owner)
         {
             lock (ActivationGate)
             {
-                if (s_Active == null) return;
+                if (s_Active == null || (owner != null && owner != s_Active)) return;
                 DetachTasks();
                 s_Active = null;
             }

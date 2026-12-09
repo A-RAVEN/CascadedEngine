@@ -37,6 +37,16 @@ namespace Scripting.Managed.Editor
         private static ulong s_uiHandle;
         private static DockingSceneTarget s_scene;
         private static readonly EditorSceneDocument Document = new();
+        internal static GameSession AdvancePlay(Scripting.Generated.Bindings.Cawindow.IWindowSystem windows,
+            Scripting.Generated.Bindings.Cawindow.IWindow host, bool offscreen)
+        {
+            lock (Document) return Document.Play.Advance(windows, host, offscreen);
+        }
+
+        internal static void FinishPlay(string error = null)
+        {
+            lock (Document) Document.Play.Finish(error);
+        }
         private static Scene.SceneRenderer preview;
         private static readonly EditorSceneCamera camera = new();
         private static int cameraGeneration = -1;
@@ -212,6 +222,7 @@ namespace Scripting.Managed.Editor
             }
             s_active = false;
             s_shutdown = true;
+            FinishPlay();
             // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
             CefPanelHost.Shutdown();
             s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
@@ -293,7 +304,7 @@ namespace Scripting.Managed.Editor
             {
                 SceneViewRect rect =
                     s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
-                camera.Navigate(rect);
+                if (!Document.Play.Busy) camera.Navigate(rect);
                 s_lastSceneRect = rect;
                 s_hasSceneRect = true;
                 s_windowSceneView = 1;
@@ -361,6 +372,8 @@ namespace Scripting.Managed.Editor
                 Append(block, "scene_entities", Document.Instance?.Entities.Count ?? 0);
                 Append(block, "scene_selection", Document.Selection);
                 Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
+                Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
+                Append(block, "scene_play_error", Document.Play.Error ?? "-");
                 Append(block, "scene_edit_error", Document.Error);
             }
             // CEF 资产面板读数（cef-realtime-web-panel 4.2：快照链那组键换血成 CEF 等价物）：

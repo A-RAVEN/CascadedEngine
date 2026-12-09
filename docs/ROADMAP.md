@@ -181,7 +181,8 @@
 5. **让一个真实对象走完场景编辑流程（已归档）。** 游戏和编辑器可以从同一个 SceneAsset 创建独立场景实例。CEF 资产浏览器支持打开场景和放入已导入的 OBJ，Inspector 可按实体 UUID 编辑 Position 并保存。Vulkan 和 D3D12 均已验证两个同名实体的独立移动、保存失败重试及关闭重开后的画面。[编辑器场景验收](../openspec/changes/archive/2026-12-07-edit-scene-meshes-in-editor/evidence/verification.md) · [运行时网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
 6. **基础 3D 绘制与相机已实现。** C# 游戏按实体 UUID 选取透视相机，SceneView 独立绕转、平移和缩放。两者复用局部网格与不透明绘制路径，支持完整模型变换及跨着色器的深度遮挡。[相机验收](../openspec/changes/archive/2026-12-07-add-scene-camera-rendering/evidence/verification.md)
 7. **统一窗口输入与编辑器文本输入（已归档）。** 编辑器的中文资产搜索、视口拖拽和玩法焦点隔离已验收。玩法通过游戏会话的更新上下文读取动作。设备来源、玩家分配和接收目标分别表达；跨场景持有、失焦释放及无窗口来源均已验收。后续接手柄时验证模拟轴与断连，接触屏时验证多指独立捕获。[输入验收](../openspec/changes/archive/2026-12-08-route-window-input/evidence/README.md) · [设备接入设计](../openspec/changes/archive/2026-12-08-route-window-input/design.md)
-8. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与热重载后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
+8. **在编辑器里试玩当前场景（已归档）。** 点击 Inspector 的“运行”即可用当前编辑文档的内存副本在游戏窗口验证相机与玩法输入，包含尚未保存的修改。点击“停止”或关闭游戏窗后回到原文档继续编辑。Vulkan 与 D3D12 均已验收。[试玩验收](../openspec/changes/archive/2026-12-09-play-current-editor-scene/evidence/verification.md)
+9. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与热重载后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 若能稳定复现编辑器正常退出后 CEF 子进程仍锁住产物并阻断构建，优先修复这个构建阻塞。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)
 

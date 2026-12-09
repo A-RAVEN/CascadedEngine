@@ -23,10 +23,10 @@ namespace Scripting.Managed
             this.forwardControl = forwardControl;
         }
 
-        internal void RouteTo(Func<int, int, uint> target)
+        internal void RouteTo(Func<int, int, uint> target, bool previousTargetAlive = true)
         {
             if (target == readTransitions) return;
-            ReadChanges();
+            if (previousTargetAlive) ReadChanges();
             released |= held;
             held = false;
             readTransitions = target;

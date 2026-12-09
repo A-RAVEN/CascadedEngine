@@ -368,7 +368,9 @@ namespace Scripting.Managed
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 if (offscreen) s_gameSession.CloseWindow();
-                var update = s_gameSession.BeginUpdate(deltaSeconds);
+                var play = Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
+                var session = play ?? s_gameSession;
+                var update = session.BeginUpdate(deltaSeconds);
                 GameAssembly.Update(update);
                 // editor-window-panel 1.2：编辑器服务（CASCADED_EDITOR=1 门控；默认关时 Tick 直接返回、
                 // 不建线程/窗口/端口）。必须在 EnsureBound 之后：建窗与命令执行都要走已绑定的生成表面；
@@ -441,10 +443,14 @@ namespace Scripting.Managed
                 if (offscreen && SceneNS.SceneRuntime.Active != null) EnsureTestSceneTarget();
                 bool releaseTarget = s_testSceneTarget != null && SceneNS.SceneRuntime.Active == null;
                 var presentation = !offscreen && SceneNS.SceneRuntime.Active != null
-                    ? s_gameSession.GetPresentationWindow(s_system, s_window) : null;
+                    ? session.GetPresentationWindow(s_system, s_window) : null;
                 SceneNS.SceneRuntime.Attach(s_renderBackend, presentation, releaseTarget ? null : s_testSceneTarget);
                 if (releaseTarget) ReleaseTestSceneTarget();
-                SceneNS.SceneRuntime.Tick(update);
+                try { SceneNS.SceneRuntime.Tick(update); }
+                catch (SceneNS.SceneRenderException ex) when (play != null)
+                {
+                    Editor.ImGuiEditorShell.FinishPlay(ex.Message);
+                }
                 if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                     SceneNS.SceneProbe.EmitState("script-task-scene");
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE")))
@@ -978,6 +984,7 @@ namespace Scripting.Managed
             // csharp-scene-foundation 2.3：场景运行时的图 / 目标绑在旧后端 / 旧窗口上，一起作废
             // （重绑之后 `Attach` 会把新的后端与窗口交过来，下一帧按需重建）。
             SceneNS.SceneRuntime.ReleaseSurfaces();
+            Editor.ImGuiEditorShell.FinishPlay();
             s_gameSession.CloseWindow();
             s_renderTablesBound = false;
             if (s_renderBackend != null)

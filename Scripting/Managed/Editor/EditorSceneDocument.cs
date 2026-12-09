@@ -18,8 +18,10 @@ internal sealed class EditorSceneDocument
     internal bool Dirty => dirty;
     internal string Error => error ?? "-";
     internal int Generation { get; private set; }
+    internal EditorScenePlay Play { get; } = new();
     internal string Apply(int generation, string action, string contentRoot, string path)
     {
+        if (Play.Busy) throw new InvalidOperationException("请先停止试玩");
         if (generation != Generation || pending)
             throw new InvalidOperationException("场景已切换或正在等待确认");
         string source = AssetDatabase.ContentPath(contentRoot, path);
@@ -84,7 +86,7 @@ internal sealed class EditorSceneDocument
         ui.SeparatorText($"对象  ·  {Instance.Entities.Count}");
         foreach (var entity in Instance.Entities)
         {
-            if (ui.Selectable(entity.Name + "##" + entity.Id, entity.Id == selection) && !pending)
+            if (ui.Selectable(entity.Name + "##" + entity.Id, entity.Id == selection) && !pending && !Play.Busy)
                 selection = entity.Id;
         }
     }
@@ -95,6 +97,11 @@ internal sealed class EditorSceneDocument
         {
             if (Instance == null) { ui.Text("从资产浏览器打开场景"); return; }
             ui.Text(key + (dirty ? " *" : ""));
+            if (Play.Busy)
+            {
+                if (ui.Button("停止")) Play.RequestStop();
+                return;
+            }
             if (pending)
             {
                 ui.Text("当前场景有未保存的修改");
@@ -107,6 +114,8 @@ internal sealed class EditorSceneDocument
                 if (ui.Button("保存")) Save();
                 ui.SameLine();
                 if (ui.Button("关闭")) { Request(null, null); return; }
+                ui.SameLine();
+                bool run = ui.Button("运行");
                 var selected = Instance.Entities.Find(entity => entity.Id == selection);
                 if (selected == null) ui.Text("在 Hierarchy 选择对象");
                 else
@@ -125,9 +134,11 @@ internal sealed class EditorSceneDocument
                         error = null;
                     }
                 }
+                if (run) Play.Request(Instance, Key);
             }
         }
         catch (Exception ex) { error = ex.Message; }
         if (error != null) ui.Text(error);
+        if (Play.Error != null) ui.Text(Play.Error);
     }
 }

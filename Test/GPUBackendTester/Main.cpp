@@ -21025,7 +21025,7 @@ void TestEditorAgentControl(TestContext& ctx)
 			ctx.pResourceManagingSystem->SetResourceRootPath(root);
 			for (auto name : {"CASCADED_SOURCE_IMPORTERS", "CASCADED_SOURCE_IMPORTERS_PHASE",
 			                  "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR",
-					  "CASCADED_SCENE_MESH_PHASE", "CASCADED_TEST_OFFSCREEN"})
+					  "CASCADED_SCENE_MESH_PHASE", "CASCADED_TEST_OFFSCREEN", "CASCADED_PLAY_ENTITY"})
 				SetEnvironmentVariableA(name, nullptr);
 		}
 	} restoreSceneRoot{ctx, previousRoot};
@@ -21557,7 +21557,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		clickRow("Inspector", closeX, line + control / 2);
 	};
 	auto clickConfirmation = [&](int index) { clickRow("Inspector", 14, line * 2 + (index + .5f) * control); };
-	auto setCoordinate = [&](int axis, char const* value) {
+	auto setCoordinate = [&](int axis, char const* value, bool pressEnter = true) {
 		clickRow("Inspector", 44, line + control + section + (axis + .5f) * control);
 		auto key = [&](int code, int action, int mods) {
 			cawindow::WindowEvent event{cawindow::InputKind::Key};
@@ -21570,6 +21570,7 @@ void TestEditorAgentControl(TestContext& ctx)
 			cawindow::WindowEvent event{cawindow::InputKind::Character}; event.key = c; sendInput(event);
 		}
 		runFrames(1);
+		if (!pressEnter) return;
 		key(CA_KEY_ENTER, 1, 0); runFrames(1);
 		key(CA_KEY_ENTER, 0, 0); runFrames(2);
 	};
@@ -21773,7 +21774,39 @@ void TestEditorAgentControl(TestContext& ctx)
 	clickSave();
 	if (!ReadWholeFileBytes(content / "Level.scene", &lensAfter) || lensBefore != lensAfter)
 		fail("E_CAMERA_ISOLATION", "navigation changed serialized scene");
+	auto clickPlay = [&]() {
+		float buttonWidth = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
+		clickRow("Inspector", 2 * buttonWidth + 12, line + control / 2);
+		runFrames(2);
+	};
+	auto clickStop = [&]() { clickRow("Inspector", 14, line + control / 2); runFrames(2); };
+	clickPlay();
+	if (readInt("scene_play") || readText("scene_play_error") == "-" || gameImage() != gameBefore)
+		fail("E_PLAY_OCCUPIED", "play replaced an active game or failed silently");
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "close"); runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "cached");
+	setCoordinate(0, "-0.75", false);
+	auto dirtyPreview = previewImage("play-start");
+	SetEnvironmentVariableA("CASCADED_PLAY_ENTITY", firstEntity.c_str());
+	for (int round = 0; round < 2; ++round) {
+		clickPlay();
+		if (readInt("scene_play") != 1) fail("E_PLAY_START", readText("scene_play_error"));
+		SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "play.move"); runFrames(1);
+		SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "cached");
+		if (gameImage() != gameBefore || previewImage("play-running") != dirtyPreview)
+			fail("E_PLAY_VIEW", "game and editor transforms or camera changed unexpectedly");
+		expectEditError(R"({"action":"open","path":"Level.scene"})");
+		clickStop();
+		std::vector<unsigned char> productAfter;
+		if (readInt("scene_play") || readInt("scene_dirty") != 1 || readText("scene_selection") != firstEntity ||
+			previewImage("play-stopped") != dirtyPreview ||
+			!ReadWholeFileBytes(content / "Level.scene", &lensAfter) || lensBefore != lensAfter ||
+			!ReadWholeFileBytes(products / "Level.scene", &productAfter) || lensBefore != productAfter)
+			fail("E_PLAY_RESTORE", "stop did not preserve document, preview or persisted bytes");
+	}
+	SetEnvironmentVariableA("CASCADED_PLAY_ENTITY", nullptr);
+	assetAction("Level.scene");
+	clickConfirmation(1);
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
 	// Use the normal standalone game-window path while the editor is also open.
@@ -21812,7 +21845,35 @@ void TestEditorAgentControl(TestContext& ctx)
 	gameKey(WM_KEYUP); expectGame("3,3,0");
 	pumpUntil([&] { return EnvTextA("CASCADED_INPUT_WORKER") == "matched"; }, 8000, "worker snapshot lifetime");
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "close"); runFrames(1);
+	// The standalone session retains its input target across scene changes.
+	// Release that target through the existing transition to offscreen mode.
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1"); runFrames(2);
+	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+	SetFocus(frameHost.hwnd);
+	clickPlay();
+	gameWindow = FindInputTestGameWindow();
+	if (!gameWindow) fail("E_PLAY_WINDOW", "play did not open a game window");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "play.input"); runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.observe");
+	SetFocus(gameWindow); runFrames(2);
+	gameKey(WM_KEYDOWN); expectGame("1,0,1");
+	SetFocus(frameHost.hwnd); expectGame("1,1,0");
+	SendInputTestW(frameHost.hwnd, WM_KEYDOWN); SendInputTestW(frameHost.hwnd, WM_KEYUP); expectGame("1,1,0");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	SendMessageW(gameWindow, WM_CLOSE, 0, 0);
+	runFrames(3);
+	if (readInt("scene_play") || readInt("scene_dirty") || FindInputTestGameWindow())
+		fail("E_PLAY_CLOSE", "closing game window did not restore clean document");
+	clickPlay();
+	gameWindow = FindInputTestGameWindow();
+	if (!gameWindow) fail("E_PLAY_REOPEN", "second game window missing");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "play.input"); runFrames(1);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.observe");
+	SetFocus(gameWindow); runFrames(2);
+	gameKey(WM_KEYDOWN); gameKey(WM_KEYUP); expectGame("1,1,0");
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	clickStop();
 	SetFocus(frameHost.hwnd); runFrames(2);
 	assetAction("Level.scene");
 	CA_LOG("Editor scene saved and reopened source={} product={} ids={} / {}", (content / "Level.scene").string(),

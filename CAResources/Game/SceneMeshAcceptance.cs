@@ -46,12 +46,21 @@ internal static class SceneMeshAcceptance
     {
         switch (phase)
         {
+            case "play.move":
+                var playing = SceneRuntime.Active;
+                var moved = playing.Entities.Single(e => e.Id == Environment.GetEnvironmentVariable("CASCADED_PLAY_ENTITY"));
+                Require(moved.Transform.Position.x == -.75f && moved.MeshRenderer.MeshPath == Key,
+                    "play did not start with the unsaved transform and mesh reference");
+                moved.Transform.Position.x = -.55f;
+                SceneRuntime.SelectCamera(playing, playing.Entities.Single(e => e.Camera != null).Id);
+                break;
+            case "play.input":
             case "input.begin":
                 Environment.SetEnvironmentVariable("CASCADED_INPUT_WORKER", null);
                 Environment.SetEnvironmentVariable("CASCADED_INPUT_TRANSITION", null);
                 inputPresses = inputReleases = 0;
                 heldInput = null;
-                SceneRuntime.Register(Scene.Create("Input fixture"));
+                if (phase == "input.begin") SceneRuntime.Register(Scene.Create("Input fixture"));
                 break;
             case "input.leave":
                 Require(SceneRuntime.Active != null && input.MoveForward == new ButtonState(false, true, false), "held in A");
