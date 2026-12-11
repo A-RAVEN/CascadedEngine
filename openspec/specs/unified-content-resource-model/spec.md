@@ -2,7 +2,6 @@
 
 ## Purpose
 统一内容根与一切皆资源（含脚本）：以 `CAResources/` 为单一内容根，用户游戏 .cs 与 shader/图/模型按功能文件夹混放（参考 Unity 单一 Assets/ 根）。引擎程序集 Scripting.Managed 原样保留（含 UserScript 探针），游戏程序集 GameScripts 新增、编内容根用户 .cs，经引擎反射加载调 IGameScript；脚本产物同 shader 走源→编译→注册→可浏览管线。资产浏览器以派生文件夹树浏览源文件，编译/导入产物按 kind 隐藏。
-
 ## Requirements
 ### Requirement: 必须单一内容根混放且游戏层为新增用户代码（不迁引擎探针）
 
@@ -20,17 +19,22 @@ MUST 以 `CAResources/` 为单一内容根，用户游戏 .cs 与 shader/图/模
 
 ### Requirement: 引擎必须加载游戏程序集并调真实钩子且缺失显式失败
 
-引擎 MUST 在 Boot+绑定后以**绝对 exe 目录路径** `Assembly.LoadFrom(GameScripts.dll)`（进默认 ALC，与引擎同上下文保证 IGameScript cast 成立），反射找 `IGameScript`（public interface，**OnEngineReady/OnStart/OnUpdate(double)** 真实钩子名，实例方法）实例调钩子。游戏只用引擎 public API。**缺 GameScripts.dll MUST 显式失败**（错误码+日志点名，同缺 Scripting.Managed 口径），MUST NOT 静默「引擎照跑无游戏」。build.py MUST 编两工程且 bin 拷贝清单含 GameScripts.dll。
+构建 MUST 分别编译引擎和内容根的游戏工程，并将 GameScripts.dll 放入 bin。启动时 MUST 使用 exe 目录中的绝对路径，识别公开 IGameScript 的实例并调用 OnEngineReady、OnStart、OnUpdate(GameUpdateContext)。游戏只依赖引擎 public API。编辑器会话中后续版本 MAY 从独立编译目录加载，且 MUST 与引擎共享脚本契约。启动时缺 GameScripts.dll MUST 显式失败并返回错误码和点名日志。
 
 #### Scenario: 加载调钩子可核
 
 - **WHEN** 引擎 Boot 后加载 GameScripts.dll
-- **THEN** MUST 调 GameEntry.OnEngineReady/OnStart/OnUpdate，游戏侧经引擎 public log 写一行可核日志（点名 GameScripts）；LoadFrom 路径 MUST 绝对 exe 目录
+- **THEN** MUST 从 exe 目录绝对路径加载启动版本并调用 GameEntry 的三个钩子，游戏侧经引擎 public log 写出点名 GameScripts 的可核日志
 
 #### Scenario: 缺游戏 dll 显式失败
 
 - **WHEN** 移走 GameScripts.dll 启动
-- **THEN** MUST 显式失败（错误码+日志点名 GameScripts.dll），MUST NOT 静默继续
+- **THEN** MUST 显式失败，错误码和日志点名 GameScripts.dll
+
+#### Scenario: 会话内加载新产物
+
+- **WHEN** 编辑器为已打开的项目编译出候选版本
+- **THEN** MUST 可使用该版本独立的编译产物完成切换，下一轮游戏使用新版行为，无需覆盖正在加载的 bin 文件
 
 ### Requirement: 脚本产物必须注册且源可浏览（注册表无 kind）
 

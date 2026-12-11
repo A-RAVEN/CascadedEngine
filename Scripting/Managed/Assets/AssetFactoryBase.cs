@@ -43,6 +43,12 @@ namespace Scripting.Managed.Assets
 
         /// <summary>队列里还没被取走的对象数（阶段末必须为 0；造了没取 = C# 框架 bug）。</summary>
         public static int PendingCount => Pending.Count;
+        internal static ResourceBase[] PendingSnapshot() => Pending.ToArray();
+        internal static void RestorePending(ResourceBase[] snapshot)
+        {
+            Pending.Clear();
+            foreach (var resource in snapshot) Pending.Enqueue(resource);
+        }
 
         /// <summary>`Create()` 里调用：把新对象交出去等待 `AssetDatabase` 出队。</summary>
         protected static void Enqueue(ResourceBase resource)

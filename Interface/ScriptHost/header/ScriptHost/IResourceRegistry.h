@@ -58,5 +58,10 @@ namespace cs_script
 
 		// 相对路径拼成绝对路径（与注册表 `GetResourceFullPath` 逐字一致）
 		virtual castl::string GetResourceFullPath(castl::string const& path) const = 0;
+
+		// A candidate script may use this facade directly during initialization.
+		// Preserve the old native registrations until its hooks have returned.
+		virtual void BeginScriptReload() = 0;
+		virtual void EndScriptReload(bool commit) = 0;
 	};
 }

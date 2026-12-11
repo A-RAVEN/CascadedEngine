@@ -2,7 +2,7 @@
 
 **口径（csharp-native-direct-binding 任务 2.1 换面）**：审计面 = **进入绑定面的公开方法**——`CA_BIND` 接口里的公开成员函数（含非纯虚 virtual 与非虚公开方法；构造 / 析构 / 运算符不算），逐条取类体按访问标号切段后**只数 public 段**；模板方法只在同文件写了 `CA_BIND_INSTANTIATE(方法名, …)` 时计一次（生成器按声明展开具体槽，审计按方法名一行）。`CA_BIND_SKIP` 的方法仍要有行（结论写"不可绑 + 本轮未实现/理由"）。解析实现见 `Tools/CodeGen/check_bindable_audit.py` 的 `header_methods`。
 
-**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **159** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
+**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **161** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
@@ -19,12 +19,12 @@
 | `resource_management::IResourceFactory` | 2 | `GeneralResources/header/CAResource/IResourceFactory.h` |
 | `resource_management::ResourceImporter` | 4 | `GeneralResources/header/CAResource/ResourceImporter.h` |
 | `resource_management::ResourceImporterProductions` | 3 | `GeneralResources/header/CAResource/ResourceImporter.h` |
-| `cs_script::IResourceRegistry` | 9 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
+| `cs_script::IResourceRegistry` | 11 | `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h` |
 | `imgui_display::IImGui` | 10 | `IMGUIContext/header/IMGUIContext/IImGui.h` |
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **159** | |
+| **合计** | **161** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -161,6 +161,8 @@
 | `cs_script::IResourceRegistry::SerializeAll` | 无参，返回 `void` | `void` | 无 | — | 可绑 | 无条件全量落盘（导入器批规矩）；反向 `Serialize` 抛异常时首次该资源落盘缺席、错误落代理槽，下一次经该代理的调用抛出 | 错误通道：反向 Serialize 异常（1012 标识 + 原始文本）在第二次调用被门面转 1014 |
 | `cs_script::IResourceRegistry::GetResourceRootPath` | `const`，返回 `castl::string` | 返回两段式（`Len` + `Copy`），文本返回不许把内部指针交给 C# | 一次 | 调用方给缓冲区 | 可绑 | 与 C++ 直调 `ResourceManagingSystem` 逐字相同 | 不失败 |
 | `cs_script::IResourceRegistry::GetResourceFullPath` | `const`，`castl::string const& path` → `castl::string` | 路径入参两段 + 返回两段式（`Len` + `Copy`） | 两次（路径入参 + 返回缓冲） | 调用方给缓冲区 | 可绑 | 与 C++ 直调 `GetResourceFullPath` 逐字相同 | 不失败 |
+| `cs_script::IResourceRegistry::BeginScriptReload` | 无参，返回 `void` | 无参数 | 无 | 宿主 | 可绑 | 暂存游戏版本初始化期间改动的工厂和资源 | 嵌套切换经错误通道报告 1014 |
+| `cs_script::IResourceRegistry::EndScriptReload` | `bool commit`，返回 `void` | 布尔参数 | 无 | 宿主 | 可绑 | 提交登记或恢复原工厂、句柄及资源 | 无活动切换经错误通道报告 1014 |
 | `imgui_display::IImGui::Begin` | `castl::string const&` + `int32_t flags` → `bool` | 标题 UTF-8 两段（`char const* + uint64`）+ `int32` → `int32` | 一次（标题） | 调用方 | 可绑 | imgui-editor-framework 首批：ImGui 窗口入口；`flags` 原样交给 `ImGui::Begin`（0 = 默认），返回是否展开 | 不失败 |
 | `imgui_display::IImGui::End` | 无参 | `void` | 无 | — | 可绑 | 与 `Begin` 配对的收窗；`Begin` 返回 false 时也必须调 | 不失败 |
 | `imgui_display::IImGui::Button` | `castl::string const&` → `bool` | 标签 UTF-8 两段 → `int32` | 一次（标签） | 调用方 | 可绑 | 转发 `ImGui::Button`；返回本帧是否点击（按下并在按钮内释放） | 不失败 |

@@ -1282,9 +1282,14 @@ def resolve_interface_header(product_text: str) -> Path | None:
     local = HERE / name
     if local.is_file():
         return local
-    for candidate in sorted(REPO.rglob(name)):
-        if candidate.is_file():
-            return candidate
+    # Search source trees only. Live editor builds create and remove intermediate
+    # directories under tmp while this audit is running.
+    for root in sorted(REPO.iterdir()):
+        if not root.is_dir() or root.name.startswith(".") or root.name in {"tmp", "out"}:
+            continue
+        for candidate in sorted(root.rglob(name)):
+            if candidate.is_file():
+                return candidate
     return None
 
 

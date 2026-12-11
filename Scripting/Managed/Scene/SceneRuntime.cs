@@ -191,6 +191,21 @@ namespace Scripting.Managed.Scene
             RetireOldRenderer();
         }
 
+        internal static void CommitScriptReload(ScriptWorkGroup group, Action commit)
+        {
+            lock (ActivationGate)
+            {
+                EnsureReloadOwner(group);
+                commit();
+            }
+        }
+
+        private static void EnsureReloadOwner(ScriptWorkGroup group)
+        {
+            if (group != null && s_Active != null && s_Active.Activation?.WorkGroup != group)
+                throw new InvalidOperationException("脚本切换期间已有其他活动场景");
+        }
+
         private static void RegisterCore(Scene scene)
         {
             if (scene == null)
@@ -198,6 +213,7 @@ namespace Scripting.Managed.Scene
                 throw new ArgumentNullException(nameof(scene),
                     "注册场景：场景对象不能为空（要停掉场景渲染请调 SceneRuntime.Unregister）");
             }
+            EnsureReloadOwner(GameAssembly.InitializingWork);
             if (ReferenceEquals(scene, s_Active))
             {
                 return;
@@ -219,6 +235,7 @@ namespace Scripting.Managed.Scene
             lock (ActivationGate)
             {
                 if (s_Active == null || (owner != null && owner != s_Active)) return;
+                EnsureReloadOwner(GameAssembly.InitializingWork);
                 DetachTasks();
                 s_Active = null;
             }

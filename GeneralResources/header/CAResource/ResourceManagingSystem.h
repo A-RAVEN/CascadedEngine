@@ -20,6 +20,8 @@ namespace resource_management
 		virtual void SetResourceRootPath(castl::string const& path) = 0;
 		virtual castl::string GetResourceRootPath() const = 0;
 		virtual castl::string GetResourceFullPath(castl::string const& path) const = 0;
+		virtual void BeginScriptReload() = 0;
+		virtual void EndScriptReload(bool commit) = 0;
 
 		// ---- 注册式工厂构造（csharp-reverse-interface-binding 6.1/4.3）----
 		// 工厂注册表：按类型名登记工厂，运行时多态构造资源（取代编译期模板做"新建"）。

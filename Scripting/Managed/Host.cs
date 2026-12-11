@@ -308,6 +308,8 @@ namespace Scripting.Managed
                 s_userScriptCalled = true;
                 LogLine($"托管侧 Shutdown：已释放窗口系统表面对象（剩余保活项 {IWindowSystemCallbackSlot.LiveKeepAliveCount}）");
                 s_gameAssets = null;
+                GameAssembly.Shutdown();
+                if (!GameAssembly.Loaded) s_gameHooksCalled = false;
                 s_editorResourceFacade = null;
                 s_editorResourceFacadeFailed = false;
                 s_editorResourceFacadeError = string.Empty;
@@ -368,10 +370,11 @@ namespace Scripting.Managed
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 if (offscreen) s_gameSession.CloseWindow();
-                var play = Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
+                bool waitingForScripts = Editor.EditorService.AdvanceScripts();
+                var play = waitingForScripts ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
                 var session = play ?? s_gameSession;
                 var update = session.BeginUpdate(deltaSeconds);
-                GameAssembly.Update(update);
+                if (!waitingForScripts) GameAssembly.Update(update);
                 // editor-window-panel 1.2：编辑器服务（CASCADED_EDITOR=1 门控；默认关时 Tick 直接返回、
                 // 不建线程/窗口/端口）。必须在 EnsureBound 之后：建窗与命令执行都要走已绑定的生成表面；
                 // 引擎调用只在这里（主线程）发生，监听线程只碰网络（D1）。

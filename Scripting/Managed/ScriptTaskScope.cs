@@ -20,6 +20,7 @@ namespace Scripting.Managed
         private readonly object admission = new();
         private readonly CancellationTokenSource lifetime = new();
         internal readonly object DataGate;
+        internal readonly ScriptWorkGroup WorkGroup = GameAssembly.WorkGroup;
         internal ScriptTaskScope(object dataGate) { DataGate = dataGate; }
         public CancellationToken Token => lifetime.Token;
         public ScriptExecutor CreateSerialExecutor() => new(this);
@@ -30,7 +31,7 @@ namespace Scripting.Managed
             lock (admission)
             {
                 if (!Token.IsCancellationRequested)
-                    ScriptTaskBridge.Track(lifetime.CancelAsync());
+                    ScriptTaskBridge.Track(lifetime.CancelAsync(), WorkGroup);
             }
         }
 
@@ -91,7 +92,7 @@ namespace Scripting.Managed
                         { done.TrySetCanceled(ex.CancellationToken); }
                         catch (Exception ex) { done.TrySetException(ex); }
                         finally { linked.Dispose(); }
-                    });
+                    }, WorkGroup);
                 }
                 catch (Exception ex)
                 {
@@ -116,7 +117,7 @@ namespace Scripting.Managed
                 if (token.IsCancellationRequested) return Task.FromCanceled<TResult[]>(token);
                 if (length == 0) return Task.FromResult(Array.Empty<TResult>());
                 var operation = MapBlocks(snapshot, length, map, token);
-                ScriptTaskBridge.Track(operation);
+                ScriptTaskBridge.Track(operation, WorkGroup);
                 return operation;
             }
         }

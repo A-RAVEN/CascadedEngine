@@ -26,6 +26,36 @@ namespace Scripting.Managed.Assets
         private readonly IResourceRegistry m_registry;
         private readonly bool installLegacyFactories;
         private static readonly ConditionalWeakTable<IResourceRegistry, Dictionary<string, ulong>> Installed = new();
+        internal static bool IsRegistered(GameResourceSlot slot) =>
+            IResourceBindings.Resolve(IResourceBindings.GetBorrowHandle(slot)) != IntPtr.Zero;
+
+        internal (ulong Factory, ulong Resource) GetGameResourceHandles(string path)
+        {
+            var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
+            if (!entries.TryGetValue(path, out var entry) || !entry.Slot.TryGetTarget(out var slot)) return default;
+            return (Installed.GetOrCreateValue(m_registry).GetValueOrDefault(entry.Type), IResourceBindings.GetBorrowHandle(slot));
+        }
+
+        internal static void ValidateFactories(IResourceRegistry host, IEnumerable<string> ids)
+        {
+            Installed.GetOrCreateValue(host);
+            foreach (var (registry, installed) in Installed)
+                foreach (var id in ids)
+                    if (registry.HasFactory(id) && (!installed.TryGetValue(id, out var handle) ||
+                        IResourceFactoryBindings.Resolve(handle) == IntPtr.Zero))
+                        throw new InvalidOperationException($"Resource factory '{id}' already exists.");
+        }
+
+        internal static void RemoveGameFactories(string id, GameResourceReload transaction)
+        {
+            foreach (var (registry, installed) in Installed)
+                if (installed.TryGetValue(id, out var handle) && IResourceFactoryBindings.Resolve(handle) != IntPtr.Zero)
+                {
+                    registry.UnregisterFactory(id);
+                    installed.Remove(id);
+                    transaction.Record(() => installed[id] = handle);
+                }
+        }
 
         private void EnsureFactory(string id)
         {
@@ -47,11 +77,16 @@ namespace Scripting.Managed.Assets
                     SceneAsset.TypeName => new SceneAssetFactory(),
                     MeshFactory.TypeName => new MeshFactory(),
                     Texture2DFactory.TypeName => new Texture2DFactory(),
-                    _ => codec.MakeFactory()
+                    _ => new GameResourceFactory(id)
                 };
                 ulong handle = IResourceFactoryBindings.Create(factory);
                 try { m_registry.RegisterFactory(id, handle); }
                 catch { IResourceFactoryBindings.Release(handle); throw; }
+                if (GameResourceReload.Current is { } reload)
+                {
+                    bool hadPrevious = installed.TryGetValue(id, out var previous);
+                    reload.Record(() => { if (hadPrevious) installed[id] = previous; else installed.Remove(id); });
+                }
                 installed[id] = handle;
             }
         }
@@ -85,8 +120,26 @@ namespace Scripting.Managed.Assets
 
         private ResourceBase CreateRegistered(string typeName, string path)
         {
-            m_registry.CreateResource(typeName, path);
-            return AssetFactoryBase.Dequeue(typeName);
+            var resource = GameResourceFactory.CreateRegistered(m_registry, typeName, path);
+            if (resource is not GameResourceSlot slot) return resource;
+            slot.Path = path;
+            var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
+            if (GameResourceReload.Current is { } transaction)
+            {
+                var previous = entries.GetValueOrDefault(path);
+                transaction.Record(() => { if (previous == null) entries.Remove(path); else entries[path] = previous; });
+            }
+            entries[path] = new(typeName, new(slot));
+            return slot.Current;
+        }
+
+        /// <summary>取得已经登记的游戏数据资源，包括尚未保存的字段。</summary>
+        public ResourceBase GetLoadedGameResource(string path)
+        {
+            var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
+            if (entries.TryGetValue(path, out var entry) && entry.Slot.TryGetTarget(out var slot) &&
+                m_registry.HasResource(path) && IsRegistered(slot)) return slot.Current;
+            throw new KeyNotFoundException(path);
         }
 
         /// <summary>全量落盘：门面 `SerializeAll`（引擎经反向 `Serialize()` 写盘，无条件全量）。</summary>
@@ -157,7 +210,8 @@ namespace Scripting.Managed.Assets
         private void PrepareReplacement(string id, string path)
         {
             EnsureFactory(id);
-            if (m_registry.HasResource(path)) m_registry.ReleaseResource(path);
+            if (!m_registry.HasResource(path)) return;
+            m_registry.ReleaseResource(path);
         }
 
         private static byte[] ReadAllBytes(string path, string fullPath)

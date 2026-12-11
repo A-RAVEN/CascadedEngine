@@ -21016,6 +21016,21 @@ void TestEditorAgentControl(TestContext& ctx)
 	std::filesystem::create_directories(products);
 	std::filesystem::copy_file(realProjectRoot / "CAResources/Shaders/FinalBlit.slang", content / "Shaders/FinalBlit.slang");
 	std::ofstream(content / "Level.scene") << R"({"formatVersion":1,"scene":{"name":"Editor","entities":[]}})";
+	bool const reloadAcceptance = EnvTextA("CASCADED_RELOAD_ACCEPTANCE") == "1";
+	if (reloadAcceptance) {
+		SetEnvironmentVariableA("CASCADED_RELOAD_PROBE_RESOURCE", "reload-settings.json");
+		auto const game = project / "Scripting/Game";
+		auto const generator = project / "Scripting/AssetGenerator";
+		std::filesystem::create_directories(game);
+		std::filesystem::create_directories(generator);
+		for (auto const& entry : std::filesystem::directory_iterator(realProjectRoot / "Scripting/AssetGenerator"))
+			if (entry.path().extension() == ".cs" || entry.path().extension() == ".csproj")
+				std::filesystem::copy_file(entry.path(), generator / entry.path().filename());
+		std::filesystem::copy_file(realProjectRoot / "Scripting/Game/Cascaded.Game.csproj", game / "Cascaded.Game.csproj");
+		for (auto const& entry : std::filesystem::directory_iterator(realProjectRoot / "CAResources/Game"))
+			if (entry.path().extension() == ".cs") std::filesystem::copy_file(entry.path(), game / entry.path().filename());
+		std::filesystem::copy_file(realProjectRoot / "Test/Fixtures/GameScriptReload/ReloadProbe.cs", game / "ReloadProbe.cs");
+	}
 	std::ofstream(content / "Models/Diamond.obj") << "v 0 .32 0\nv .32 0 0\nv 0 -.32 0\nv -.32 0 0\nf 4 3 1\nf 3 2 1\n";
 	const auto previousRoot = ctx.pResourceManagingSystem->GetResourceRootPath();
 	struct RestoreSceneRoot {
@@ -21788,6 +21803,92 @@ void TestEditorAgentControl(TestContext& ctx)
 	setCoordinate(0, "-0.75", false);
 	auto dirtyPreview = previewImage("play-start");
 	SetEnvironmentVariableA("CASCADED_PLAY_ENTITY", firstEntity.c_str());
+	auto const script = content / "Speed.cs";
+	auto speed = [&](int value) {
+		std::ofstream(script) << "public sealed partial class ReloadProbe { static partial void Configure(ref int speed) => speed = "
+			<< value << "; }";
+	};
+	if (reloadAcceptance) {
+		auto waitStatus = [&](char const* message) {
+			pumpUntil([&] { return readText("script_compile_status").find(message) != std::string::npos; },
+				90000, message);
+		};
+		auto waitSpeed = [&](int value) {
+			pumpUntil([&] { return EnvTextA("RELOAD_ACTIVE") == std::to_string(value); }, 90000, "activate compiled scripts");
+		};
+		auto move = [&](char const* expected) {
+			SetEnvironmentVariableA("RELOAD_COMMAND", "move"); runFrames(1);
+			if (EnvTextA("RELOAD_MOVE") != expected) fail("E_RELOAD_MOVE", EnvTextA("RELOAD_MOVE"));
+		};
+		waitSpeed(1);
+		auto* factory = ctx.pResourceManagingSystem->GetFactory("reload.settings");
+		if (!factory) fail("E_RELOAD_FACTORY", "missing native factory");
+		std::vector<unsigned char> factoryStorage, resourceStorage;
+		auto factoryApi = FetchReverseTable<resource_management__IResourceFactoryApi_v2>(
+			host, kBindingInterfaceIdresource_management__IResourceFactory, factoryStorage);
+		auto resourceApi = FetchReverseTable<resource_management__IResourceApi_v2>(
+			host, kBindingInterfaceIdresource_management__IResource, resourceStorage);
+		auto factoryHandle = readInt("script_factory_handle");
+		auto resourceHandle = readInt("script_resource_handle");
+		auto verifyResource = [&] {
+			auto resource = ctx.pResourceManagingSystem->GetResource("reload-settings.json");
+			if (!factoryApi || !resourceApi || !resourceHandle || !factoryHandle || !resource ||
+				resourceApi->ResolveImpl(resourceHandle) != resource.get() || factoryApi->ResolveImpl(factoryHandle) != factory ||
+				resourceApi->ReverseKeepAliveCount(resourceHandle) != 1 || factoryApi->ReverseKeepAliveCount(factoryHandle) != 1)
+				fail("E_RELOAD_OWNERSHIP", "resource or factory handle changed");
+			ReverseRecordingBatch batch;
+			resource->Serialize(&batch);
+			std::string json(batch.Bytes.begin(), batch.Bytes.end());
+			if (batch.Submits != 1 || json.find("\"Value\":73") == std::string::npos)
+				fail("E_RELOAD_SERIALIZE", json);
+		};
+		verifyResource();
+		ctx.pResourceManagingSystem->CreateResource("reload.settings", "native-only.json");
+		ctx.pResourceManagingSystem->ReleaseResource("native-only.json");
+		clickPlay(); move("-0.75,0.25,73");
+		SetEnvironmentVariableA("RELOAD_COMMAND", "worker"); runFrames(1);
+		pumpUntil([&] { return EnvTextA("RELOAD_WORKER") == "running"; }, 5000, "game worker");
+		speed(2); waitStatus("停止试玩后生效");
+		speed(3); waitStatus("正在编译"); waitStatus("停止试玩后生效");
+		if (EnvTextA("RELOAD_ACTIVE") != "1") fail("E_RELOAD_EARLY", "switched during play");
+		clickStop(); waitStatus("等待脚本任务结束");
+		SetEnvironmentVariableA("RELOAD_RELEASE", "1"); waitSpeed(3);
+		if (EnvTextA("RELOAD_WORKER") != "cancelled") fail("E_RELOAD_WORKER", EnvTextA("RELOAD_WORKER"));
+		clickPlay(); move("-0.75,2.25,73"); clickStop();
+		std::ofstream(script) << "#error reload-compile-fixture"; waitStatus("reload-compile-fixture");
+		clickPlay(); move("-0.75,2.25,73"); clickStop();
+		auto foreign = castl::shared_ptr<resource_management::IResourceFactory>(new NativeProbeFactory(),
+			[](resource_management::IResourceFactory* factory) { delete factory; });
+		ctx.pResourceManagingSystem->RegisterFactory("CppProbe", foreign);
+		std::ofstream(script) << "[Scripting.Managed.Assets.AssetType(\"CppProbe\")] public sealed partial class Conflict { public int Value; }";
+		waitStatus("Resource factory 'CppProbe' already exists"); verifyResource();
+		if (ctx.pResourceManagingSystem->GetFactory("CppProbe") != foreign.get()) fail("E_RELOAD_FOREIGN", "foreign factory changed");
+		ctx.pResourceManagingSystem->UnregisterFactory("CppProbe");
+		auto source = project / "Scripting/Game/ReloadProbe.cs";
+		std::vector<unsigned char> original;
+		if (!ReadWholeFileBytes(source, &original)) fail("E_RELOAD_SOURCE", source.string());
+		std::string incompatible(original.begin(), original.end());
+		auto attribute = incompatible.find("AssetType(\"reload.settings\")");
+		if (attribute == std::string::npos) fail("E_RELOAD_SOURCE", "asset attribute missing");
+		incompatible.insert(attribute + std::string("AssetType(\"reload.settings\"").size(), ", Version = 2");
+		std::ofstream(source, std::ios::binary) << incompatible;
+		speed(4); waitStatus("Unsupported version"); verifyResource();
+		if (readText("script_compile_status").find("reload-settings.json") == std::string::npos)
+			fail("E_RELOAD_DIAGNOSTIC", readText("script_compile_status"));
+		std::ofstream(source, std::ios::binary).write(reinterpret_cast<char const*>(original.data()), original.size());
+		speed(-1); waitStatus("Rejected candidate fixture"); verifyResource();
+		clickPlay(); move("-0.75,2.25,73"); clickStop();
+		for (int version = 4; version <= 12; ++version) {
+			speed(version); waitSpeed(version); verifyResource();
+			if (ctx.pResourceManagingSystem->GetFactory("reload.settings") != factory)
+				fail("E_RELOAD_FACTORY", "native factory replaced or duplicated");
+		}
+		SetEnvironmentVariableA("RELOAD_COMMAND", "check"); runFrames(1);
+		if (EnvTextA("RELOAD_CHECK") != "15,1,73,False,0" || readText("scene_selection") != firstEntity ||
+			readInt("scene_dirty") != 1 || previewImage("reload-finished") != dirtyPreview)
+			fail("E_RELOAD_FINAL", EnvTextA("RELOAD_CHECK"));
+		CA_LOG("Script reload verified old contexts, resource callbacks, deferred activation and retained document: {}", EnvTextA("RELOAD_CHECK"));
+	}
 	for (int round = 0; round < 2; ++round) {
 		clickPlay();
 		if (readInt("scene_play") != 1) fail("E_PLAY_START", readText("scene_play_error"));
@@ -21861,12 +21962,18 @@ void TestEditorAgentControl(TestContext& ctx)
 	SetFocus(frameHost.hwnd); expectGame("1,1,0");
 	SendInputTestW(frameHost.hwnd, WM_KEYDOWN); SendInputTestW(frameHost.hwnd, WM_KEYUP); expectGame("1,1,0");
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	if (reloadAcceptance) {
+		speed(13);
+		pumpUntil([&] { return readText("script_compile_status").find("停止试玩后生效") != std::string::npos; },
+			90000, "compiled before native window close");
+	}
 	SendMessageW(gameWindow, WM_CLOSE, 0, 0);
 	runFrames(3);
 	if (readInt("scene_play") || readInt("scene_dirty") || FindInputTestGameWindow())
 		fail("E_PLAY_CLOSE", "closing game window did not restore clean document");
 	clickPlay();
 	gameWindow = FindInputTestGameWindow();
+	if (reloadAcceptance && EnvTextA("RELOAD_ACTIVE") != "13") fail("E_RELOAD_REOPEN", EnvTextA("RELOAD_ACTIVE"));
 	if (!gameWindow) fail("E_PLAY_REOPEN", "second game window missing");
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "play.input"); runFrames(1);
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.observe");
@@ -23686,6 +23793,9 @@ int main(int argc, char* argv[])
 	}
 
 	// ---- Load Modules ----
+	// The editor's initial game assembly must already be collectible at Host.Boot.
+	if (testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl")
+		SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	ctx.pModuleManager = &ctx.moduleManager;
 
 	CA_ADD_MODULE(ctx.pModuleManager, TimerSystem_Impl);

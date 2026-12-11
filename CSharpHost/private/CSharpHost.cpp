@@ -29,6 +29,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 #ifdef CASCADED_HAS_NETHOST
@@ -365,6 +367,19 @@ namespace cs_script
 			}
 		}
 
+		void BeginScriptReload() override
+		{
+			if (!EnsureRegistry("开始脚本切换")) return;
+			try { m_registry->BeginScriptReload(); }
+			catch (std::exception const& error) { ReportRejected(error.what()); }
+		}
+		void EndScriptReload(bool commit) override
+		{
+			if (!EnsureRegistry("结束脚本切换")) return;
+			try { m_registry->EndScriptReload(commit); }
+			catch (std::exception const& error) { ReportRejected(error.what()); }
+		}
+
 	private:
 		bool EnsureRegistry(char const* action) const
 		{
@@ -657,6 +672,15 @@ namespace cs_script
 			return m_lastErrorText;
 		}
 
+		thread_management::TaskScheduler* NewRenderScheduler()
+		{
+			std::lock_guard lock(m_renderSchedulerMutex);
+			if (!s_threadManager) return nullptr;
+			auto& scheduler = m_renderSchedulers[std::this_thread::get_id()];
+			scheduler = s_threadManager->NewScheduler();
+			return scheduler.get();
+		}
+
 		void Shutdown() override
 		{
 #ifdef CASCADED_HAS_NETHOST
@@ -676,6 +700,13 @@ namespace cs_script
 			}
 			// Managed shutdown closes admission and waits for dispatched callbacks first.
 			m_scriptDispatcher.reset();
+			// The scheduler deleter lives in ThreadManager. Drop every submission
+			// thread's last scheduler while the manager and its DLL are still alive.
+			{
+				std::lock_guard lock(m_renderSchedulerMutex);
+				s_threadManager = nullptr;
+				m_renderSchedulers.clear();
+			}
 			if (m_runtimeContext != nullptr && m_closeFn != nullptr)
 			{
 				m_closeFn(m_runtimeContext);
@@ -704,6 +735,8 @@ namespace cs_script
 		EngineApi m_api{};
 		std::unique_ptr<thread_management::WorkerDispatcher> m_scriptDispatcher;
 		std::mutex m_dispatchMutex;
+		std::mutex m_renderSchedulerMutex;
+		std::unordered_map<std::thread::id, castl::shared_ptr<thread_management::TaskScheduler>> m_renderSchedulers;
 		using ScriptCallback = void (*)(uint64_t);
 		static int32_t PostScriptTask(CSharpHost* host, uint64_t lane, uint64_t id, ScriptCallback run) noexcept
 		{
@@ -1279,18 +1312,9 @@ extern "C" CA_MODULE_API void TryRelease(void* pManager)
 
 CA_MODULE_INSTANCE(cs_script::IScriptHost, cs_script::CSharpHost, CSharpHost);
 
-// 参数注入钩子（csharp-native-direct-binding 2.2 / design D1）：`CRenderBackend::ExecuteGraph` 的
-// 调度器参数由引擎在这里提供 —— 每次调用新建一个调度器，用一个线程局部强引用保活到下一次调用
-// （ExecuteGraph 是同步提交，返回时调度器不再被使用）。线程管理器缺失时返回空指针，thunk 会把它
-// 当空值传给原生（后端对空调度器的行为不在本批改动面内）。
+// ExecuteGraph borrows the scheduler retained by the host for this submission thread.
 extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler()
 {
-	static thread_local castl::shared_ptr<thread_management::TaskScheduler> s_scheduler;
-	if (cs_script::s_threadManager == nullptr)
-	{
-		s_scheduler.reset();
-		return nullptr;
-	}
-	s_scheduler = cs_script::s_threadManager->NewScheduler();
-	return s_scheduler.get();
+	auto* host = cs_script::CSharpHost::s_instance;
+	return host ? host->NewRenderScheduler() : nullptr;
 }

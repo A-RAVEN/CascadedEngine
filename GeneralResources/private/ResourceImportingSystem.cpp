@@ -7,6 +7,7 @@
 #include <CASTL/CAVector.h>
 #include <CASTL/CAMutex.h>
 #include <filesystem>
+#include <atomic>
 //#include <LibraryExportCommon.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
@@ -184,6 +185,48 @@ namespace resource_management
 			ResourceFactoryRelease release = nullptr;
 		};
 
+		void BeginScriptReload() override
+		{
+			if (s_reloadOwner || m_reloadBusy.test_and_set()) throw resource_creation_error("Nested script reload");
+			s_reloadOwner = this;
+		}
+		void EndScriptReload(bool commit) override
+		{
+			if (s_reloadOwner != this) throw resource_creation_error("No script reload in progress");
+			s_reloadOwner = nullptr;
+			for (auto& [type, saved] : m_savedFactories)
+			{
+				if (commit) ReleaseFactoryRecord(saved);
+				else
+				{
+					UnregisterFactory(type);
+					if (saved.factory) m_TypeToFactory[type] = saved;
+				}
+			}
+			if (!commit)
+				for (auto const& [path, saved] : m_savedResources)
+				{
+					ReleaseResource(path);
+					if (saved) RegisterResource(path, saved);
+				}
+			m_savedFactories.clear();
+			m_savedResources.clear();
+			m_reloadBusy.clear();
+		}
+		void SaveFactoryBeforeChange(castl::string const& type)
+		{
+			if (s_reloadOwner != this || m_savedFactories.find(type) != m_savedFactories.end()) return;
+			auto it = m_TypeToFactory.find(type);
+			m_savedFactories[type] = it == m_TypeToFactory.end() ? FactoryRecord{} : it->second;
+			// Transfer disposal of the old reverse handle to the reload transaction.
+			if (it != m_TypeToFactory.end()) it->second.release = nullptr;
+		}
+		void SaveResourceBeforeChange(castl::string const& path)
+		{
+			if (s_reloadOwner == this && m_savedResources.find(path) == m_savedResources.end())
+				m_savedResources[path] = GetResource(path);
+		}
+
 		void ReleaseFactoryRecord(FactoryRecord& record)
 		{
 			if (record.release != nullptr)
@@ -210,6 +253,7 @@ namespace resource_management
 			record.factory = factory;
 			record.handle = handle;
 			record.release = release;
+			SaveFactoryBeforeChange(typeName);
 			// 同类型名再注册 = 替换：先释放旧记录（反向工厂在这里析构）。
 			auto previous = m_TypeToFactory.find(typeName);
 			if (previous != m_TypeToFactory.end())
@@ -227,6 +271,7 @@ namespace resource_management
 			FactoryRecord record;
 			record.factory = factory.get();
 			record.owned = factory;
+			SaveFactoryBeforeChange(typeName);
 			auto previous = m_TypeToFactory.find(typeName);
 			if (previous != m_TypeToFactory.end())
 			{
@@ -250,6 +295,7 @@ namespace resource_management
 			{
 				return false;
 			}
+			SaveFactoryBeforeChange(typeName);
 			ReleaseFactoryRecord(found->second);
 			m_TypeToFactory.erase(found);
 			return true;
@@ -262,6 +308,7 @@ namespace resource_management
 				// 可观测契约：MUST NOT 注册空资源；调用方应先用 HasResource 读数确认没留下空对象。
 				throw resource_creation_error("注册资源失败：传入了空资源（路径 " + path + "）");
 			}
+			SaveResourceBeforeChange(path);
 			cacore::PathHash key(path);
 			m_PathToResource.get_or_create(key, [&](cacore::PathHash const&)
 				{
@@ -280,6 +327,7 @@ namespace resource_management
 		}
 		bool ReleaseResource(castl::string const& path) override
 		{
+			SaveResourceBeforeChange(path);
 			return m_PathToResource.try_erase(cacore::PathHash(path));
 		}
 		castl::shared_ptr<IResource> CreateResource(castl::string const& typeName,
@@ -324,6 +372,10 @@ namespace resource_management
 		ca_io::IOManager* pIOManager;
 		castl::shared_dic<cacore::PathHash, castl::shared_ptr<IResource>> m_PathToResource;
 		castl::unordered_map<castl::string, FactoryRecord> m_TypeToFactory;
+		inline static thread_local ResourceManagingSystem_Impl* s_reloadOwner = nullptr;
+		std::atomic_flag m_reloadBusy{};
+		castl::unordered_map<castl::string, FactoryRecord> m_savedFactories;
+		castl::unordered_map<castl::string, castl::shared_ptr<IResource>> m_savedResources;
 	};
 
 	class ResourceFactoryImpl : public ResourceFactory

@@ -255,7 +255,9 @@ namespace Scripting.Managed.Editor
             }
             s_imgui.End();
             s_windowHierarchy = 1;
-            DrawMessage(ConsoleWindow, "日志尚未接入", ref s_windowConsole);
+            if (s_imgui.Begin(ConsoleWindow, 0)) s_imgui.Text(EditorService.ScriptStatus);
+            s_imgui.End();
+            s_windowConsole = 1;
             if (s_imgui.Begin(InspectorWindow, 0))
             {
                 lock (Document)
@@ -366,6 +368,13 @@ namespace Scripting.Managed.Editor
                 s_scene == null ? "0x0" : s_scene.Width.ToString(CultureInfo.InvariantCulture) + "x" +
                                            s_scene.Height.ToString(CultureInfo.InvariantCulture));
             Append(block, "shell_scene_renders", s_sceneRenders);
+            Append(block, "script_compile_status", EditorService.ScriptStatus.Replace('\r', ' ').Replace('\n', ' '));
+            if (Environment.GetEnvironmentVariable("CASCADED_RELOAD_PROBE_RESOURCE") is string resource)
+            {
+                var handles = Host.GameAssets().GetGameResourceHandles(resource);
+                Append(block, "script_factory_handle", handles.Factory.ToString(CultureInfo.InvariantCulture));
+                Append(block, "script_resource_handle", handles.Resource.ToString(CultureInfo.InvariantCulture));
+            }
             lock (Document)
             {
                 Append(block, "scene_document", Document.Key);

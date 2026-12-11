@@ -29,7 +29,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Managed\Scripting.Managed.csproj" />
+    <ProjectReference Include="..\Managed\Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
+    <Reference Include="Scripting.Managed" Condition="'$(GameHostAssembly)' != ''">
+      <HintPath>$(GameHostAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
     <ProjectReference Include="..\AssetGenerator\Cascaded.AssetGenerator.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

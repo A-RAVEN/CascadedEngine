@@ -165,6 +165,11 @@ namespace Scripting.Managed.Editor
 
         internal static bool Enabled => Environment.GetEnvironmentVariable("CASCADED_EDITOR") == "1";
         internal static bool Running => s_state == 2;
+        private static GameScriptCompiler compiler;
+        private static string compilerError;
+        internal static string ScriptStatus => compiler?.Status ?? compilerError ?? "游戏脚本 · 启动版本";
+        internal static bool AdvanceScripts() =>
+            compiler?.Tick(Scene.SceneRuntime.Active != null, GameAssembly.WorkGroup?.Idle != false, GameAssembly.Reload) == true;
 
         // ---- 仅后端模式（imgui-asset-browser 1.1 / design D1）----
         // 门控 `CASCADED_EDITOR_SHELL=off`（默认 on）：HTTP/WS 监听、`list-assets`/`assets-changed` 协议、
@@ -288,6 +293,12 @@ namespace Scripting.Managed.Editor
                         Disable("ImGui 壳启动失败：" + ImGuiEditorShell.LastError);
                         return;
                     }
+                    try
+                    {
+                        if (TryResolveContentRoot(out _, out var content, out compilerError))
+                            compiler = new GameScriptCompiler(content);
+                    }
+                    catch (Exception ex) { compilerError = ex.Message; }
                     Host.LogFromEditor("[编辑器] ImGui 壳模式（CASCADED_EDITOR_UI=imgui）：仅后端供数（不建 WebView2 " +
                                        "壳窗）+ C# ImGuiEditorShell 已启动（SceneView/资产浏览器/Hierarchy/Console/Inspector）");
                     EmitReadings();
@@ -459,6 +470,8 @@ namespace Scripting.Managed.Editor
                 return; // 门控未开 / 已经关过：零行为、幂等
             }
             s_listenerStop = true;
+            compiler?.Dispose();
+            compiler = null;
             try
             {
                 s_listener?.Stop();

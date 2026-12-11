@@ -16,8 +16,9 @@ internal static class Program
         if (!ok) throw new InvalidOperationException(message);
     }
 
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (Array.IndexOf(args, "--script-compiler") >= 0) GameScriptCompilerTests.Run();
         EditorPlayTests.Run();
         const int device = 17;
         const int button = 3;

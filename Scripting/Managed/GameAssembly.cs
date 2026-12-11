@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.Loader;
 using System.Text;
 
 namespace Scripting.Managed
@@ -13,8 +11,8 @@ namespace Scripting.Managed
     ///
     /// 时机（spec「引擎必须加载游戏程序集并调真实钩子且缺失显式失败」）：
     ///   * `Host.Boot` 通过 ABI / 布局自检之后 **Load**：按**绝对 exe 目录路径**（引擎程序集所在目录，
-    ///     与 CSharpHost 找 `Scripting.Managed.dll` 同一口径）`Assembly.LoadFrom("GameScripts.dll")`。
-    ///     `LoadFrom` 进默认 ALC，与 hostfxr 加载的引擎程序集同上下文，所以 `IGameScript` 的 cast 成立；
+    ///     与 CSharpHost 找 Scripting.Managed.dll 同一口径）加载启动版本。
+    ///     编辑器为各版游戏代码创建可卸载上下文并共享引擎契约。
     ///     相对路径 / 裸文件名会依赖当前工作目录，换目录启动就静默找不到 —— 所以路径必须绝对。
     ///   * 引擎就绪（窗口 / 窗口系统两表绑定完成）之后调 `OnEngineReady` / `OnStart` 各一次。
     ///   * 此后每帧调 `OnUpdate(GameUpdateContext)`。
@@ -38,7 +36,17 @@ namespace Scripting.Managed
         /// <summary>读数文件路径的开关（测试设；生产不设 = 不写文件、零行为）。</summary>
         internal const string ReadingsVariable = "CASCADED_GAME_HOOKS_READINGS";
 
-        private static readonly List<IGameScript> s_scripts = new List<IGameScript>();
+        private static volatile GameScriptVersion current;
+        private static List<IGameScript> s_scripts => current.Scripts;
+        [ThreadStatic] private static GameScriptVersion initializing;
+        internal static ScriptWorkGroup InitializingWork => initializing?.Work;
+        internal static ScriptWorkGroup WorkGroup => (initializing ?? current)?.Work;
+        internal static Dictionary<string, Assets.GeneratedAssetCodec> OwnedCodecs(System.Reflection.Assembly assembly)
+        {
+            var owner = initializing ?? current;
+            return owner?.Context.IsCollectible == true &&
+                System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(assembly) == owner.Context ? owner.Codecs : null;
+        }
         // 游戏侧写过的日志行（读数文件里要保留：`RefreshReadings` 整份重写文件，不攒起来就会丢掉）。
         private static readonly List<string> s_gameLogs = new List<string>();
         private static bool s_loaded;
@@ -89,115 +97,26 @@ namespace Scripting.Managed
                 return false;
             }
 
-            Assembly assembly;
-            // **同一性关键**（design Risks 的最高风险段，2026-11-27 实测踩中）：游戏程序集必须加载进
-            // **引擎程序集所在的那个 AssemblyLoadContext**。实测 hostfxr 把引擎加载进的是组件自己的 ALC，
-            // 不是 Default —— 用 `Assembly.LoadFrom` 会把游戏程序集放进 Default，它对 `Scripting.Managed`
-            // 的引用于是被解析成**第二份**引擎程序集，GameEntry 实现的 IGameScript 与 Host 看到的 IGameScript
-            // 成了两个不同程序集里的同名类型（`IsAssignableFrom` 返回假，而 `GetTypes()` 却成功，报错只剩
-            // 「没有任何 IGameScript 实现」）。放进引擎的 ALC 后依赖解析命中同一份引擎程序集，cast 成立。
-            // 路径语义不变：绝对路径、exe 目录（= 引擎程序集目录），非裸文件名。
-            AssemblyLoadContext engineContext =
-                AssemblyLoadContext.GetLoadContext(typeof(GameAssembly).Assembly) ?? AssemblyLoadContext.Default;
             try
             {
-                assembly = engineContext.LoadFromAssemblyPath(path);
-            }
-            catch (Exception ex) when (ex is IOException || ex is BadImageFormatException ||
-                                       ex is FileLoadException || ex is UnauthorizedAccessException)
-            {
-                error = "加载游戏程序集失败：" + path + "（ALC " + ContextName(engineContext) + "）：" +
-                        ex.GetType().Name + ": " + ex.Message;
-                return false;
-            }
-
-            Type[] types;
-            try
-            {
-                types = assembly.GetTypes();
-            }
-            catch (ReflectionTypeLoadException ex)
-            {
-                string first = ex.LoaderExceptions != null && ex.LoaderExceptions.Length != 0 &&
-                               ex.LoaderExceptions[0] != null
-                    ? ex.LoaderExceptions[0].Message
-                    : ex.Message;
-                error = "读取游戏程序集类型失败：" + path + "：" + first;
-                return false;
-            }
-            s_typeCount = types.Length;
-            s_engineTypes = CountEngineNamespaceTypes(types);
-
-            Type contract = typeof(IGameScript);
-            var implementations = new List<Type>();
-            foreach (Type type in types)
-            {
-                if (type == null || !type.IsClass || type.IsAbstract || !contract.IsAssignableFrom(type))
-                {
-                    continue;
-                }
-                if (type.GetConstructor(Type.EmptyTypes) == null)
-                {
-                    error = "游戏脚本类型缺少无参构造：" + type.FullName + "（" + FileName + "，" + path + "）";
-                    return false;
-                }
-                implementations.Add(type);
-            }
-            if (implementations.Count == 0)
-            {
-                // 诊断（身份不一致时这条最重要）：把"实现了同名 IGameScript、但它来自另一份程序集"的类型点名出来，
-                // 连同引擎自己那份 IGameScript 的来处一起报 —— 只报「没有实现」会让下次排查又从零开始。
-                var mismatched = new List<string>();
-                foreach (Type type in types)
-                {
-                    if (type == null)
-                    {
-                        continue;
-                    }
-                    foreach (Type contractInterface in type.GetInterfaces())
-                    {
-                        if (contractInterface.Name == contract.Name && contractInterface != contract)
-                        {
-                            mismatched.Add(type.FullName + " 实现的 IGameScript 来自 " +
-                                           (contractInterface.Assembly.Location.Length == 0
-                                               ? "(动态程序集)"
-                                               : contractInterface.Assembly.Location));
-                        }
-                    }
-                }
-                error = FileName + " 里没有任何 IGameScript 实现（游戏层等于不存在）：" + path +
-                        "；引擎的 IGameScript 来自 " +
-                        (contract.Assembly.Location.Length == 0 ? "(动态程序集)" : contract.Assembly.Location) +
-                        "（ALC " + ContextName(engineContext) + "）" +
-                        (mismatched.Count == 0
-                            ? "；游戏程序集里也没有同名接口的实现类型"
-                            : "；诊断：" + string.Join("；", mismatched));
-                return false;
-            }
-            implementations.Sort((left, right) => string.CompareOrdinal(left.FullName, right.FullName));
-            var names = new List<string>(implementations.Count);
-            try
-            {
-                foreach (Type implementation in implementations)
-                {
-                    s_scripts.Add((IGameScript)Activator.CreateInstance(implementation));
-                    names.Add(implementation.FullName ?? implementation.Name);
-                }
+                initializing = new GameScriptVersion(path, Editor.EditorService.Enabled);
+                using var registration = Assets.GeneratedAssetCodec.Stage(initializing.Context.IsCollectible ? initializing.Codecs : null);
+                initializing.Instantiate(initializing.Discover(path));
+                current = initializing;
+                if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(current.Codecs);
             }
             catch (Exception ex)
             {
-                error = "实例化游戏脚本失败：" + path + "：" + ex.GetType().Name + ": " + ex.Message;
+                initializing?.Retire();
+                error = $"加载游戏程序集失败 {path}：{ex.GetBaseException().Message}";
                 return false;
             }
-
+            finally { initializing = null; }
             s_loaded = true;
-            s_engineHasUserScript = FindType(typeof(GameAssembly).Assembly, "Scripting.Managed.UserScript") != null;
-            Host.LogFromGame("[游戏] 已加载游戏程序集：" + path + "（类型 " + s_typeCount + " 个，IGameScript 实现 " +
-                             s_scripts.Count + " 个：" + string.Join("、", names) + "；ALC " +
-                             ContextName(engineContext) + "，与引擎同上下文）");
-            Host.LogFromGame("[游戏] 程序集分离断言：游戏程序集里引擎命名空间类型 " + s_engineTypes + " 个（期望 0）；" +
-                             "引擎 dll 含 UserScript=" + YesNo(s_engineHasUserScript) + "（期望 是）；" +
-                             "游戏类型只在 " + FileName + " 里");
+            s_typeCount = current.TypeCount;
+            s_engineTypes = current.EngineTypes;
+            s_engineHasUserScript = typeof(GameAssembly).Assembly.GetType("Scripting.Managed.UserScript") != null;
+            Host.LogFromGame($"[游戏] 已加载游戏程序集：{path}（IGameScript 实现 {s_scripts.Count} 个）");
             RefreshReadings();
             return true;
         }
@@ -260,51 +179,73 @@ namespace Scripting.Managed
             foreach (var script in scripts) script.OnUpdate(update);
         }
 
-        /// <summary>游戏程序集里命名空间属于引擎（`Scripting.Managed` 开头）的类型数 —— 拆分的直接读数。</summary>
-        private static int CountEngineNamespaceTypes(Type[] types)
+        internal static void Reload(string path)
         {
-            int count = 0;
-            foreach (Type type in types)
-            {
-                if (type != null && type.Namespace != null &&
-                    (type.Namespace == "Scripting.Managed" ||
-                     type.Namespace.StartsWith("Scripting.Managed.", StringComparison.Ordinal)))
-                {
-                    ++count;
-                }
-            }
-            return count;
-        }
-
-        private static Type FindType(Assembly assembly, string fullName)
-        {
+            if (current?.Context.IsCollectible != true)
+                throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
+            var previous = current;
+            GameScriptVersion candidate = null;
+            string phase = "准备游戏程序集";
             try
             {
-                return assembly.GetType(fullName, false);
+                using var transaction = Assets.GameResourceReload.Begin();
+                candidate = new GameScriptVersion(path, true);
+                initializing = candidate;
+                using var registration = Assets.GeneratedAssetCodec.Stage(candidate.Codecs);
+                var implementations = candidate.Discover(path);
+                phase = "迁移游戏资源";
+                transaction.Prepare(previous.Codecs, candidate.Codecs);
+                phase = "创建脚本实例";
+                candidate.Instantiate(implementations);
+                if (s_readyCalls != 0)
+                    foreach (var script in candidate.Scripts)
+                    {
+                        phase = script.GetType().FullName + ".OnEngineReady";
+                        script.OnEngineReady();
+                    }
+                if (s_startCalls != 0)
+                    foreach (var script in candidate.Scripts)
+                    {
+                        phase = script.GetType().FullName + ".OnStart";
+                        script.OnStart();
+                    }
+                phase = "提交脚本与资源";
+                Scene.SceneRuntime.CommitScriptReload(candidate.Work, () =>
+                {
+                    if (!previous.Work.Idle)
+                        throw new InvalidOperationException("旧版尚有未结束的脚本任务");
+                    transaction.Commit();
+                    Assets.GeneratedAssetCodec.Activate(candidate.Codecs);
+                    current = candidate;
+                });
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                return null;
+                var scene = Scene.SceneRuntime.Active;
+                if (scene != null && candidate != null && scene.Activation?.WorkGroup == candidate.Work)
+                    Scene.SceneRuntime.Unregister(scene);
+                candidate?.Retire();
+                string detail = ex.Message;
+                var cause = ex.GetBaseException();
+                if (!detail.Contains(cause.Message, StringComparison.Ordinal)) detail += " " + cause.Message;
+                throw new InvalidOperationException($"{phase}失败：{detail}", ex);
             }
+            finally { initializing = null; }
+            previous.Retire();
+            s_assemblyPath = path;
+            s_typeCount = current.TypeCount;
+            s_engineTypes = current.EngineTypes;
+            RefreshReadings();
         }
 
-        private static string YesNo(bool value)
+        internal static void Shutdown()
         {
-            return value ? "是" : "否";
-        }
-
-        /// <summary>ALC 的可读名字（Default / 组件 ALC / 无名上下文）。身份排查时靠它区分上下文。</summary>
-        private static string ContextName(AssemblyLoadContext context)
-        {
-            if (context == null)
-            {
-                return "(无上下文)";
-            }
-            if (ReferenceEquals(context, AssemblyLoadContext.Default))
-            {
-                return "Default";
-            }
-            return string.IsNullOrEmpty(context.Name) ? "(无名 ALC)" : context.Name;
+            if (current?.Context.IsCollectible != true) return;
+            Assets.GeneratedAssetCodec.Activate(null);
+            current.Retire();
+            current = null;
+            s_loaded = false;
+            s_readyCalls = s_startCalls = s_updateCalls = 0;
         }
 
         // ---- 读数文件（测试用；不设环境变量时什么都不写）----
@@ -319,7 +260,7 @@ namespace Scripting.Managed
             var text = new StringBuilder();
             text.Append("game_assembly_path=").Append(s_assemblyPath).Append('\n');
             text.Append("game_type_count=").Append(s_typeCount.ToString(CultureInfo.InvariantCulture)).Append('\n');
-            text.Append("game_script_impls=").Append(s_scripts.Count.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            text.Append("game_script_impls=").Append((current?.Scripts.Count ?? 0).ToString(CultureInfo.InvariantCulture)).Append('\n');
             text.Append("game_engine_types=").Append(s_engineTypes.ToString(CultureInfo.InvariantCulture)).Append('\n');
             text.Append("engine_has_userscript=").Append(s_engineHasUserScript ? 1 : 0).Append('\n');
             text.Append("ready_calls=").Append(s_readyCalls.ToString(CultureInfo.InvariantCulture)).Append('\n');

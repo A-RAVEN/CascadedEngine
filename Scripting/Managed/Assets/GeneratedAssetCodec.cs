@@ -23,9 +23,29 @@ public abstract class GeneratedAssetCodec
     public string Id { get; }
     public int Version { get; }
     internal abstract ResourceBase Read(ref Utf8JsonReader reader);
-    internal abstract AssetFactoryBase MakeFactory();
+    internal abstract ResourceBase CreateValue();
+    internal abstract System.Reflection.Assembly ResourceAssembly { get; }
 
     private static readonly Dictionary<string, GeneratedAssetCodec> Catalog = new(StringComparer.Ordinal);
+    private static Dictionary<string, GeneratedAssetCodec> active;
+    [ThreadStatic] private static Dictionary<string, GeneratedAssetCodec> staged;
+
+    internal static IDisposable Stage(Dictionary<string, GeneratedAssetCodec> entries)
+    {
+        var scope = new RegistrationScope(staged);
+        staged = entries;
+        return scope;
+    }
+
+    private sealed class RegistrationScope(Dictionary<string, GeneratedAssetCodec> previous) : IDisposable
+    {
+        public void Dispose() => staged = previous;
+    }
+
+    internal static void Activate(Dictionary<string, GeneratedAssetCodec> entries)
+    {
+        lock (Catalog) active = entries;
+    }
 
     public static void Register(params GeneratedAssetCodec[] codecs)
     {
@@ -33,16 +53,20 @@ public abstract class GeneratedAssetCodec
         {
             var incoming = new HashSet<string>(StringComparer.Ordinal);
             foreach (var codec in codecs)
-                if (!incoming.Add(codec.Id) || Catalog.ContainsKey(codec.Id) ||
+            {
+                bool shared = GameAssembly.OwnedCodecs(codec.ResourceAssembly) == null;
+                if ((shared && active?.ContainsKey(codec.Id) == true) || !incoming.Add(codec.Id) || Find(codec.Id) != null || codec.Id == SceneAsset.TypeName ||
                     codec.Id == MeshFactory.TypeName || codec.Id == Texture2DFactory.TypeName)
                     throw new InvalidOperationException($"Duplicate asset type '{codec.Id}'.");
-            foreach (var codec in codecs) Catalog.Add(codec.Id, codec);
+            }
+            foreach (var codec in codecs)
+                (GameAssembly.OwnedCodecs(codec.ResourceAssembly) ?? Catalog).Add(codec.Id, codec);
         }
     }
 
     internal static GeneratedAssetCodec Find(string id)
     {
-        lock (Catalog) return Catalog.GetValueOrDefault(id);
+        lock (Catalog) return (staged ?? active)?.GetValueOrDefault(id) ?? Catalog.GetValueOrDefault(id);
     }
 
     public static ResourceBase Decode(ReadOnlySpan<byte> bytes, string path) => Decode(bytes, path, out _);
@@ -117,16 +141,6 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
     }
 
     internal override ResourceBase Read(ref Utf8JsonReader reader) => read(ref reader);
-    internal override AssetFactoryBase MakeFactory() => new Factory(Id);
-
-    private sealed class Factory(string id) : AssetFactoryBase
-    {
-        public override string GetResourceType() => id;
-        public override ResourceBase Create()
-        {
-            var result = TakePrepared(id) ?? new T();
-            Enqueue(result);
-            return result;
-        }
-    }
+    internal override ResourceBase CreateValue() => new T();
+    internal override System.Reflection.Assembly ResourceAssembly => typeof(T).Assembly;
 }

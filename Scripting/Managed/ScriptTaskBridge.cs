@@ -6,6 +6,14 @@ using System.Threading.Tasks;
 
 namespace Scripting.Managed
 {
+    internal sealed class ScriptWorkGroup
+    {
+        private int count;
+        internal bool Idle => Volatile.Read(ref count) == 0;
+        internal void Enter() => Interlocked.Increment(ref count);
+        internal void Leave() => Interlocked.Decrement(ref count);
+    }
+
     internal static unsafe class ScriptTaskBridge
     {
         private static readonly object Gate = new();
@@ -34,15 +42,21 @@ namespace Scripting.Managed
             get { lock (Gate) return accepting ? post(context, 0, 0, null) : 0; }
         }
 
-        internal static void Post(ulong lane, Action run)
+        internal static void Post(ulong lane, Action run, ScriptWorkGroup owner)
         {
             lock (Gate)
             {
                 if (!accepting) throw new ObjectDisposedException("Script task host");
                 ulong id = checked(++sequence);
-                Entries.Add(id, run);
+                owner?.Enter();
+                Entries.Add(id, () =>
+                {
+                    try { run(); }
+                    finally { owner?.Leave(); }
+                });
                 if (post(context, lane, id, &Dispatch) == 1) return;
                 Entries.Remove(id);
+                owner?.Leave();
                 throw new InvalidOperationException("Engine worker queue rejected the script task");
             }
         }
@@ -68,15 +82,17 @@ namespace Scripting.Managed
             }
         }
 
-        internal static void Track(Task operation)
+        internal static void Track(Task operation, ScriptWorkGroup owner)
         {
             if (operation.IsCompleted) return;
+            owner?.Enter();
             lock (Gate) ++managedOperations;
             operation.ContinueWith(_ =>
             {
                 lock (Gate)
                 {
                     --managedOperations;
+                    owner?.Leave();
                     Monitor.PulseAll(Gate);
                 }
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -91,6 +107,7 @@ namespace Scripting.Managed
         {
             lock (Gate) return $"queued={Entries.Count - running} running={running} retained={Entries.Count} groups={managedOperations}";
         }
+
 
         internal static void Drain()
         {
