@@ -309,12 +309,15 @@ def _write_bat(cmd: str, log_file: str | None = None) -> Path:
     lines.append(f'{PROJECT_DIR.drive}')
     lines.append(f'cd /d "{PROJECT_DIR}"')
     if log_file:
-        lines.append(f'{cmd} > "{PROJECT_DIR / log_file}" 2>&1')
+        lines.append(f'{cmd} > "{PROJECT_DIR / "tmp" / log_file}" 2>&1')
     else:
         lines.append(cmd)
     lines.append("exit /b %ERRORLEVEL%")
 
-    bat = PROJECT_DIR / "_build_run.bat"
+    # 一切临时产物落 `<仓库根>\tmp`（工作区临时目录规矩）：仓库根不留构建脚本/日志。
+    tmp_dir = PROJECT_DIR / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    bat = tmp_dir / "_build_run.bat"
     bat.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
     return bat
 
@@ -330,7 +333,7 @@ def run_msvc(cmd: str, log_file: str | None = None) -> None:
     )
 
     if log_file:
-        log_path = PROJECT_DIR / log_file
+        log_path = PROJECT_DIR / "tmp" / log_file
         # The log is deleted whether or not printing it worked. It used to be
         # `print(...)` followed by `unlink()`: one failed print (a console encoding error) skipped the
         # deletion, the bat APPENDED to the leftover file on every later run, and every subsequent build
