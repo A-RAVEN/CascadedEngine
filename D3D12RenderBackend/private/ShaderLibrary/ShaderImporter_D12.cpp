@@ -1,3 +1,4 @@
+#include <ShaderLibraryArtifact.h>
 #include "ShaderImporter_D12.h"
 #include <CAResource/ResourceManagingSystem.h>
 #include <CAResource/SingleResourceProductions.h>
@@ -345,102 +346,126 @@ namespace graphics_backend
 	// 只产对象、不注册：管线负责包 shared_ptr / 替换 / SerializeAll。
 	resource_management::ResourceImporterProductions* D3D12ShaderResourceImporter::Produce()
 	{
-		// 有效源根：管线传入的扫描根（D3D12 没有额外回退目录）。
-		cafs::path sourcePath(GetScanSourceDirectory(), cafs::path::format::generic_format);
-		if (!cafs::exists(sourcePath))
+		m_LastError.clear();
+		try
 		{
-			CA_LOG_WARN("D3D12ShaderResourceImporter: 源目录不存在 {}，本轮无产出", sourcePath.generic_string());
-			return new resource_management::SingleResourceProductions(castl::string(), nullptr);
-		}
-		castl::unordered_map<cahash::sha256_hash::result_type, ShaderCode> shaderPrograms;
+			// 有效源根：管线传入的扫描根（D3D12 没有额外回退目录）。
+			cafs::path sourcePath(GetScanSourceDirectory(), cafs::path::format::generic_format);
 
-		// 新建库：导入器只产对象，注册交给管线（不再走资源系统的旧建库模板 —— 那会把旧库静默留下）。
-		auto* shaderLibrary = new ShaderLibrary();
-		shaderLibrary->m_ShaderPrograms.clear();
+			castl::unordered_map<cahash::sha256_hash::result_type, ShaderCode> shaderPrograms;
 
-		for (auto& p : cafs::recursive_directory_iterator(sourcePath))
-		{
-			if (p.is_regular_file())
+			// 新建库：导入器只产对象，注册交给管线（不再走资源系统的旧建库模板 —— 那会把旧库静默留下）。
+			struct PublishedLibrary final : ShaderLibrary, resource_management::IPublishedResource {};
+			auto shaderLibrary = std::make_unique<PublishedLibrary>();
+			shaderLibrary->m_ShaderPrograms.clear();
+
+			for (auto& p : cafs::recursive_directory_iterator(sourcePath))
 			{
-				auto postfix = p.path().extension();
-				if (postfix == ".slang")
+				if (p.is_regular_file())
 				{
-					auto relative_path = cafs::relative(p.path(), sourcePath);
-					auto shaderpath = relative_path;
-					shaderpath.replace_extension("");
+					auto postfix = p.path().extension();
+					if (postfix == ".slang")
+					{
+						auto relative_path = cafs::relative(p.path(), sourcePath);
+						auto shaderpath = relative_path;
+						shaderpath.replace_extension("");
 
-					auto pCompiler = m_ShaderCompilerManager->AquireShaderCompilerShared();
-					pCompiler->BeginCompileTask();
-					pCompiler->AddInlcudePath(sourcePath.generic_string().c_str());
-					pCompiler->AddSourceFile(p.path().generic_string().c_str());
-					pCompiler->EnableDebugInfo();
-					pCompiler->SetTarget(ShaderCompilerSlang::EShaderTargetType::eDXIL);
-					pCompiler->Compile();
-					if (pCompiler->HasError())
-					{
-						CA_LOG_ERR("Shader compile failed");
-					}
-					else
-					{
-						cacore::PathHash shaderPathHash = shaderpath;
-						auto compileResults = pCompiler->GetResults();
-						for (auto& result : compileResults)
+						auto pCompiler = m_ShaderCompilerManager->AquireShaderCompilerShared();
+						pCompiler->BeginCompileTask();
+						pCompiler->AddInlcudePath(sourcePath.generic_string().c_str());
+						pCompiler->AddSourceFile(p.path().generic_string().c_str());
+						pCompiler->EnableDebugInfo();
+						pCompiler->SetTarget(ShaderCompilerSlang::EShaderTargetType::eDXIL);
+						pCompiler->Compile();
+						if (pCompiler->HasError())
 						{
-							if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eDXIL)
+							auto error = p.path().string() + ": " + pCompiler->GetDiagnostics();
+							pCompiler->EndCompileTask();
+							throw std::runtime_error(error);
+						}
+						else
+						{
+							cacore::PathHash shaderPathHash = shaderpath;
+							auto compileResults = pCompiler->GetResults();
+							for (auto& result : compileResults)
 							{
-								auto& shaderInfo = shaderLibrary->m_ShaderFiles[shaderPathHash];
-								shaderInfo.entryPointToShaderProgram.clear();
-								shaderInfo.reflectionData = result.m_ReflectionData;
-								shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(p.path().generic_string().c_str(), shaderInfo.reflectionData);
-								for (auto& program : result.programs)
+								if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eDXIL)
 								{
-									auto shaHash = cahash::getHash<cahash::sha256_hash>(program.data.data(), program.data.size());
-									auto found = shaderLibrary->m_ShaderPrograms.find(shaHash);
-									if (found == shaderLibrary->m_ShaderPrograms.end())
+									auto& shaderInfo = shaderLibrary->m_ShaderFiles[shaderPathHash];
+									shaderInfo.entryPointToShaderProgram.clear();
+									shaderInfo.reflectionData = result.m_ReflectionData;
+									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(p.path().generic_string().c_str(), shaderInfo.reflectionData);
+									for (auto& program : result.programs)
 									{
-										ShaderCode shaderCode;
-										//shaderCode.data = program.data;
-										cacore::codegen::wrapper_traits<ComPtr<ID3DBlob>>::set_data(shaderCode.data, program.data);
-										shaderCode.shaderType = program.shaderType;
-										found = shaderLibrary->m_ShaderPrograms.insert(castl::make_pair(shaHash, shaderCode)).first;
+										auto shaHash = cahash::getHash<cahash::sha256_hash>(program.data.data(), program.data.size());
+										auto found = shaderLibrary->m_ShaderPrograms.find(shaHash);
+										if (found == shaderLibrary->m_ShaderPrograms.end())
+										{
+											ShaderCode shaderCode;
+											//shaderCode.data = program.data;
+											cacore::codegen::wrapper_traits<ComPtr<ID3DBlob>>::set_data(shaderCode.data, program.data);
+											shaderCode.shaderType = program.shaderType;
+											found = shaderLibrary->m_ShaderPrograms.insert(castl::make_pair(shaHash, shaderCode)).first;
+										}
+										cacore::NameHash entryPointName = program.entryPointName;
+										shaderInfo.entryPointToShaderProgram.push_back({ entryPointName, shaHash, program.shaderType });
+										found->second.sourceKeys.insert(ShaderSourceKey{ shaderPathHash, entryPointName });
 									}
-									cacore::NameHash entryPointName = program.entryPointName;
-									shaderInfo.entryPointToShaderProgram.push_back({ entryPointName, shaHash, program.shaderType });
-									found->second.sourceKeys.insert(ShaderSourceKey{ shaderPathHash, entryPointName });
-								}
 
 
-								///RegisterStructsInfo
-								{
-									for (auto& pairs : result.m_ReflectionData.m_ShaderStructs)
+									///RegisterStructsInfo
 									{
-										auto& name = pairs.first;
-										auto& shaderStruct = pairs.second;
-										if (name == CANAME("__Root"))
+										for (auto& pairs : result.m_ReflectionData.m_ShaderStructs)
 										{
-			
-											shaderLibrary->m_ShaderRootStructs.insert(castl::make_pair(shaderpath, shaderStruct));
-											castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
-										}
-										else if (shaderLibrary->m_ShaderStructs.find(name) == shaderLibrary->m_ShaderStructs.end())
-										{
-											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
-											shaderLibrary->m_ShaderStructs.insert(castl::make_pair(name, shaderStruct));
-										}
-										else
-										{
+											auto& name = pairs.first;
+											auto& shaderStruct = pairs.second;
+											if (name == CANAME("__Root"))
+											{
+
+												shaderLibrary->m_ShaderRootStructs.insert(castl::make_pair(shaderpath, shaderStruct));
+												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
+											}
+											else if (shaderLibrary->m_ShaderStructs.find(name) == shaderLibrary->m_ShaderStructs.end())
+											{
+												castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
+												shaderLibrary->m_ShaderStructs.insert(castl::make_pair(name, shaderStruct));
+											}
+											else
+											{
+											}
 										}
 									}
 								}
 							}
 						}
+						pCompiler->EndCompileTask();
 					}
-					pCompiler->EndCompileTask();
 				}
 			}
-		}
 
-		// 单条产出：注册键 / 落盘路径与旧行为逐字相同（消费者按同一个键取库）。
-		return new resource_management::SingleResourceProductions("D3D12ShaderLibrary.shLib", shaderLibrary);
+			// 单条产出：注册键 / 落盘路径与旧行为逐字相同（消费者按同一个键取库）。
+			if (shaderLibrary->m_ShaderFiles.empty())
+				throw std::runtime_error("No shader modules in " + GetScanSourceDirectory());
+			const auto path = std::filesystem::path(GetScanDestDirectory()) / "D3D12ShaderLibrary.shLib";
+			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "d3d12");
+			return new resource_management::SingleResourceProductions("D3D12ShaderLibrary.shLib", shaderLibrary.release());
+		}
+		catch (std::exception const& error)
+		{
+			m_LastError = GetScanSourceDirectory() + ": " + error.what();
+			CA_LOG_ERR("Shader import failed: {}", m_LastError);
+			return new resource_management::SingleResourceProductions("", nullptr);
+		}
 	}
+}
+extern "C" __declspec(dllexport) bool CompileShaderLibrary(ShaderCompilerSlang::IShaderCompilerManager* compiler,
+	char const* source, char const* destination)
+{
+	graphics_backend::D3D12ShaderResourceImporter importer;
+	importer.SetCompiler(compiler);
+	importer.SetScanDirectories(source, destination);
+	std::unique_ptr<resource_management::ResourceImporterProductions> output(importer.Produce());
+	if (!output->HasNext()) return false;
+	std::unique_ptr<resource_management::IResource> library(output->NextResource());
+	return true;
 }

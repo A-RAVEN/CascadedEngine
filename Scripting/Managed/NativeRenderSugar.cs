@@ -206,6 +206,7 @@ namespace Scripting.Managed
         private readonly ShaderStructData m_Data;
         private readonly ScriptRenderBackend m_Backend;
         internal readonly string TypeName;
+        internal readonly string Library;
         private string m_LastError = string.Empty;
 
         // 资源绑定的托管侧登记：提交前置校验要逐字段核对"写过没有 / 缓冲在不在本图"。
@@ -222,7 +223,9 @@ namespace Scripting.Managed
         {
             m_Native = native;
             m_Data = data;
-            TypeName = typeName;
+            var reference = ShaderReference.Parse(typeName);
+            TypeName = reference.Entry;
+            Library = reference.Library;
             m_Backend = backend;
         }
 
@@ -315,6 +318,8 @@ namespace Scripting.Managed
             {
                 return Fail("field", $"子结构字段不在类型 {TypeName} 的元数据里：{field}");
             }
+            if (sub.Library != Library || sub.m_Backend != m_Backend)
+                return Fail("sub", $"参数块 {field} 需要库 {Library}，实际为 {sub.Library}");
             if (sub.TypeName != reference.Value.m_StructTypeName)
             {
                 return Fail("sub", $"子结构类型不符：期望 {reference.Value.m_StructTypeName}，实际 {sub.TypeName}");
@@ -1186,6 +1191,9 @@ namespace Scripting.Managed
             {
                 return Fail("blockName", $"参数块不在该 pass 着色器的根结构里：{blockName}");
             }
+            var expectedLibrary = ShaderReference.Parse(shaderPath).Library;
+            if (parameters.Library != expectedLibrary)
+                return Fail("params", $"参数块 {blockName} 需要库 {expectedLibrary}，实际为 {parameters.Library}");
             if (parameters.TypeName != reference.Value.m_StructTypeName)
             {
                 return Fail("params",

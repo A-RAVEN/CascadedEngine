@@ -30,7 +30,9 @@ namespace graphics_backend
 		// 扫源 → 编译 → 单条产出；没有可编的源时返回空迭代器（HasNext 恒假）。
 		virtual resource_management::ResourceImporterProductions* Produce() override;
 		void Test();
+		std::string const& LastError() const { return m_LastError; }
 	private:
+		std::string m_LastError;
 		ShaderCompilerSlang::IShaderCompilerManager* m_ShaderCompilerManager = nullptr;
 	};
 }

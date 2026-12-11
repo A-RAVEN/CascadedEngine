@@ -183,7 +183,8 @@
 7. **统一窗口输入与编辑器文本输入（已归档）。** 编辑器的中文资产搜索、视口拖拽和玩法焦点隔离已验收。玩法通过游戏会话的更新上下文读取动作。设备来源、玩家分配和接收目标分别表达；跨场景持有、失焦释放及无窗口来源均已验收。后续接手柄时验证模拟轴与断连，接触屏时验证多指独立捕获。[输入验收](../openspec/changes/archive/2026-12-08-route-window-input/evidence/README.md) · [设备接入设计](../openspec/changes/archive/2026-12-08-route-window-input/design.md)
 8. **在编辑器里试玩当前场景（已归档）。** 点击 Inspector 的“运行”即可用当前编辑文档的内存副本在游戏窗口验证相机与玩法输入，包含尚未保存的修改。点击“停止”或关闭游戏窗后回到原文档继续编辑。Vulkan 与 D3D12 均已验收。[试玩验收](../openspec/changes/archive/2026-12-09-play-current-editor-scene/evidence/verification.md)
 9. **在编辑器内重新编译游戏脚本（已归档）。** 保存 C# 源码后可在 Console 查看编译结果。试玩期间继续使用当前版本，停止后下一轮启用新版。生成的资源读写代码随版本切换，已加载资源保留兼容的未保存字段。[脚本重载验收](../openspec/changes/archive/2026-12-11-reload-game-scripts-in-editor/evidence/verification.md)
-10. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与运行中玩法状态迁移后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
+10. **拆分编辑器和工程 ShaderLibrary（已归档）。** Vulkan 与 D3D12 按库查找程序、参数布局和管线，工程 shader 出错时 ImGui 仍能显示诊断。随后另立 change 实现工程 shader 保存后的后台编译与版本切换。[多库挂载规范](../openspec/specs/shader-library-mounts/spec.md) · [验收记录](../openspec/changes/archive/2026-12-11-mount-multiple-shader-libraries/verification.md)
+11. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与运行中玩法状态迁移后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 若能稳定复现编辑器正常退出后 CEF 子进程仍锁住产物并阻断构建，优先修复这个构建阻塞。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)
 

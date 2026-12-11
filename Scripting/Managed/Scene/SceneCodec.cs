@@ -209,6 +209,7 @@ namespace Scripting.Managed.Scene
             string geometryError = renderer.GeometryError();
             if (geometryError != null) throw new ArgumentException($"Entity {entity.Id}: {geometryError}");
             writer.WriteStartObject();
+            _ = ShaderReference.Parse(renderer.ShaderPath);
             writer.WriteString("shaderPath", renderer.ShaderPath);
             writer.WritePropertyName("color");
             WriteFloat3(writer, renderer.Color);
@@ -332,6 +333,8 @@ namespace Scripting.Managed.Scene
             {
                 throw Format($"必填字段 {rendererLabel}.shaderPath 是空字符串：{path}");
             }
+            try { _ = ShaderReference.Parse(mesh.ShaderPath); }
+            catch (FormatException ex) { throw Format($"{rendererLabel}.shaderPath: {ex.Message} ({path})"); }
             mesh.Color = ReadFloat3(renderer, "color", rendererLabel, path);
             if (version >= 2 && renderer.TryGetProperty("meshPath", out JsonElement resource))
             {

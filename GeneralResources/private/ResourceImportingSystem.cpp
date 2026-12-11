@@ -118,6 +118,7 @@ namespace resource_management
 		{
 			m_PathToResource.for_each([&](cacore::PathHash const& key, castl::shared_ptr<IResource>& val)
 			{
+				if (dynamic_cast<IPublishedResource*>(val.get())) return;
 				castl::filesystem::path destPath = m_AssetRootPath / key.Get();
 				castl::filesystem::create_directories(destPath.parent_path());
 				auto batch = pIOManager->WriteBatch(destPath.generic_string(), ca_io::WriteMode::ReplaceContents);

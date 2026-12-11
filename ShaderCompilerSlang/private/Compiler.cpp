@@ -133,6 +133,13 @@ namespace ShaderCompilerSlang
 		{
 			return m_ErrorList.size() > 0;
 		}
+		castl::string GetDiagnostics() const override
+		{
+			castl::string result;
+			for (auto const& message : m_ErrorList)
+				result += message + "\n";
+			return result;
+		}
 		
 	private:
 		/// <summary>
@@ -1341,7 +1348,11 @@ namespace ShaderCompilerSlang
 
 			Slang::ComPtr<ISlangBlob> diagnostics;
 			//Initialize Session
-			m_Session->createSession(m_CompileSessionDesc, m_CompileSession.writeRef());
+			if (SLANG_FAILED(m_Session->createSession(m_CompileSessionDesc, m_CompileSession.writeRef())))
+			{
+				m_ErrorList.emplace_back("Slang could not create a compilation session");
+				return;
+			}
 			std::vector<IComponentType*> components;
 			components.reserve(m_ModuleNames.size());
 			for (auto& module : m_ModuleNames)
@@ -1353,6 +1364,11 @@ namespace ShaderCompilerSlang
 					m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
 					diagnostics.setNull();
 				}
+				if (!imodule)
+				{
+					m_ErrorList.emplace_back("Could not load shader module: " + module);
+					return;
+				}
 				components.push_back(imodule);
 				int moduleEntryPointCount = imodule->getDefinedEntryPointCount();
 				for (int i = 0; i < moduleEntryPointCount; ++i)
@@ -1363,10 +1379,14 @@ namespace ShaderCompilerSlang
 				}
 			}
 			Slang::ComPtr<IComponentType> program;
-			m_CompileSession->createCompositeComponentType(components.data(), components.size(), program.writeRef());
+			if (SLANG_FAILED(m_CompileSession->createCompositeComponentType(components.data(), components.size(), program.writeRef())))
+			{
+				m_ErrorList.emplace_back("Slang could not compose the shader program");
+				return;
+			}
 
 			Slang::ComPtr<IComponentType> linkedProgram;
-			program->link(linkedProgram.writeRef(), diagnostics.writeRef());
+			auto linkStatus = program->link(linkedProgram.writeRef(), diagnostics.writeRef());
 			if (diagnostics)
 			{
 				CA_LOG_ERR((const char*)diagnostics->getBufferPointer());
@@ -1374,6 +1394,11 @@ namespace ShaderCompilerSlang
 				diagnostics.setNull();
 			}
 
+			if (SLANG_FAILED(linkStatus) || !linkedProgram)
+			{
+				m_ErrorList.emplace_back("Slang could not link the shader program");
+				return;
+			}
 			m_CompileResults.clear();
 			m_CompileResults.reserve(m_TargetDescs.size());
 			for (int targetIndex = 0; targetIndex < m_TargetDescs.size(); ++targetIndex)
@@ -1404,6 +1429,11 @@ namespace ShaderCompilerSlang
 					m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
 					diagnostics.setNull();
 				}
+				if (!layout)
+				{
+					m_ErrorList.emplace_back("Slang could not reflect the shader program");
+					return;
+				}
 				ShaderReflectionData reflectionData = {};
 
 				int entryPointCount = layout->getEntryPointCount();
@@ -1421,8 +1451,13 @@ namespace ShaderCompilerSlang
 						m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
 						diagnostics.setNull();
 					}
+					if (!kernelBlob)
+					{
+						m_ErrorList.emplace_back("Slang produced no entry-point code");
+						return;
+					}
 					ShaderProgramData outProgramData = {};
-					linkedProgram->getEntryPointMetadata(
+					auto metadataStatus = linkedProgram->getEntryPointMetadata(
 						entryPointIndex,
 						targetIndex,
 						&entryPointMetaDatas[entryPointIndex]
@@ -1434,6 +1469,11 @@ namespace ShaderCompilerSlang
 						diagnostics.setNull();
 					}
 
+					if (SLANG_FAILED(metadataStatus) || !entryPointMetaDatas[entryPointIndex])
+					{
+						m_ErrorList.emplace_back("Slang produced no entry-point metadata");
+						return;
+					}
 					auto entryPointRef = layout->getEntryPointByIndex(entryPointIndex);
 					auto shaderStage = entryPointRef->getStage();
 					switch (shaderStage)

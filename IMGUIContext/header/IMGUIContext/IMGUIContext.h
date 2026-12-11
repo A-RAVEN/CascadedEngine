@@ -88,10 +88,14 @@ namespace imgui_display
 	{
 	public:
 		IMGUIContext();
+	private:
+		ShaderInfo m_UiShader;
+		cacore::NameHash m_UiParams, m_TextureParams;
+	public:
 		void Init(cacore::IModuleManager* pModuleManager);
 		void Initialize(castl::string const& editorConfigPath
 			, castl::shared_ptr<IWindow> const& mainWindowHandle
-			, GPUGraph* initializeGraph
+			, GPUGraph* initializeGraph, ShaderInfo const& uiShader
 		);
 		void Release();
 		void UpdateIMGUI();

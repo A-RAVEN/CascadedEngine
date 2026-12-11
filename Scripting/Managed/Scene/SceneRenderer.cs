@@ -109,7 +109,7 @@ namespace Scripting.Managed.Scene
                 {
                     if (token.IsCancellationRequested) return true;
                     view = viewSource();
-                    draws = Snapshot(scene);
+                    draws = Snapshot(scene, out error);
                 }
                 m_RenderedEntities = draws.Count;
                 m_RenderedVertices = draws.Sum(d => d.Vertices.Length / 6);
@@ -129,6 +129,11 @@ namespace Scripting.Managed.Scene
                 if (m_Backend.SubmitGraph(m_Graph) != 0) throw new SceneRenderException(m_Backend.GetLastError());
                 m_Backend.WaitIdle();
                 submitted = true;
+                if (draws.Count == 0 && error.Length != 0)
+                {
+                    error = "场景渲染：" + error;
+                    return false;
+                }
                 return true;
             }
             catch (Exception ex)
@@ -138,9 +143,13 @@ namespace Scripting.Managed.Scene
             }
         }
 
-        private List<Draw> Snapshot(Scene scene)
+        private readonly Dictionary<string, bool> shaderAvailability = new(StringComparer.Ordinal);
+
+        private List<Draw> Snapshot(Scene scene, out string diagnostics)
         {
             List<Draw> draws = new();
+            var missing = new HashSet<string>(StringComparer.Ordinal);
+            diagnostics = string.Empty;
             if (scene == null) return draws;
             foreach (Entity entity in scene.Entities)
             {
@@ -168,10 +177,21 @@ namespace Scripting.Managed.Scene
                 }
                 if (vertices.Length == 0) continue;
                 var tint = SceneRuntime.SelfTestMode == "bad-color" ? Vector3.UnitZ : SceneView.Vector(renderer.Color);
-                string shader = renderer.ShaderPath == "Shaders/Test/TestSimpleTriangle" ? "Shaders/SceneColor" : renderer.ShaderPath;
+                var reference = ShaderReference.Parse(renderer.ShaderPath);
+                if (reference is { Library: "Project", Entry: "Shaders/Test/TestSimpleTriangle" })
+                    reference = new("Project", "Shaders/SceneColor");
+                string shader = reference.ToString();
+                if (!shaderAvailability.TryGetValue(shader, out bool available))
+                    shaderAvailability[shader] = available = m_Backend.FindRootStructData(shader) != null;
+                if (!available)
+                {
+                    missing.Add($"Entity {entity.Name} ({entity.Id}), shader '{reference.Library}::{reference.Entry}': 着色器路径没有登记");
+                    continue;
+                }
                 draws.Add(new(entity.Id, entity.Name, shader, source == null ? "inline:" + entity.Id : "mesh:" + source,
                     vertices, SceneView.Model(entity.Transform ?? Transform.Identity()), new Vector4(tint, 1)));
             }
+            diagnostics = string.Join("\n", missing);
             return draws;
         }
 
@@ -291,7 +311,7 @@ namespace Scripting.Managed.Scene
                     if (root == null) throw new SceneRenderException(context + ": 着色器路径没有登记");
                     var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == "sceneParams") ?? default;
                     if (string.IsNullOrEmpty(block.m_StructTypeName)) throw new SceneRenderException(context + ": missing sceneParams");
-                    var param = m_Backend.CreateShaderStruct(block.m_StructTypeName) ?? throw new SceneRenderException(context + ": " + m_Backend.GetLastError());
+                    var param = m_Backend.CreateShaderStruct(new ShaderReference(ShaderReference.Parse(group.Key).Library, block.m_StructTypeName).ToString()) ?? throw new SceneRenderException(context + ": " + m_Backend.GetLastError());
                     parameters.Add(param);
                     if (param.SetBuffer("camera", buffers[CameraBuffer].Buffer) != 0 ||
                         param.SetBuffer("objectData", buffers["object:" + draw.Id].Buffer) != 0)

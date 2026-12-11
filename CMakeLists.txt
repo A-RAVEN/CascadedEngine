@@ -97,6 +97,22 @@ add_subdirectory ("D3D12RenderBackend")
 # Test projects
 #add_subdirectory ("Test/VulkanRendererBackendTester")
 add_subdirectory ("Test/GPUBackendTester")
+add_executable(ShaderLibraryCompiler ShaderLibraryCompiler/Main.cpp)
+target_link_libraries(ShaderLibraryCompiler PRIVATE CACore Rendering)
+set(editor_shader_root "${CMAKE_CURRENT_SOURCE_DIR}/IMGUIContext/Resources")
+set(editor_shader_output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/EditorShaders")
+foreach(shader_backend IN ITEMS Vulkan D3D12)
+  set(shader_file "${editor_shader_output}/${shader_backend}ShaderLibrary.shLib")
+  set(shader_manifest "${editor_shader_output}.shader-manifests/${shader_backend}ShaderLibrary.shLib.manifest")
+  add_custom_command(OUTPUT "${shader_file}" "${shader_manifest}"
+    COMMAND ShaderLibraryCompiler "$<TARGET_FILE:${shader_backend}RenderBackend>" "${editor_shader_root}" "${editor_shader_output}"
+    DEPENDS ShaderLibraryCompiler ShaderCompilerSlang ${shader_backend}RenderBackend "${editor_shader_root}/Shaders/Imgui.slang"
+    WORKING_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    VERBATIM)
+  list(APPEND editor_shader_products "${shader_file}" "${shader_manifest}")
+endforeach()
+add_custom_target(EditorShaderLibraries ALL DEPENDS ${editor_shader_products})
+add_dependencies(GPUBackendTester EditorShaderLibraries)
 add_subdirectory ("Test/CoreTests")
 add_subdirectory ("Test/TaskSchedulerTests")
 add_subdirectory ("Test/AsyncMesh")

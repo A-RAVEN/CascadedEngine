@@ -69,6 +69,8 @@ namespace Scripting.Managed.Editor
             preview = null;
         }
 
+        private static string projectShaderConsole;
+
         private static bool RenderDocument(out string error)
         {
             preview ??= new Scene.SceneRenderer(s_scene.Backend, null, s_scene.Target,
@@ -255,7 +257,14 @@ namespace Scripting.Managed.Editor
             }
             s_imgui.End();
             s_windowHierarchy = 1;
-            if (s_imgui.Begin(ConsoleWindow, 0)) s_imgui.Text(EditorService.ScriptStatus);
+            if (s_imgui.Begin(ConsoleWindow, 0))
+            {
+                s_imgui.Text(EditorService.ScriptStatus);
+                string status = Environment.GetEnvironmentVariable("CASCADED_PROJECT_SHADER_STATUS");
+                projectShaderConsole = status;
+                if (!string.IsNullOrEmpty(status)) s_imgui.Text(status);
+                if (!string.IsNullOrEmpty(s_sceneError)) s_imgui.Text(s_sceneError);
+            }
             s_imgui.End();
             s_windowConsole = 1;
             if (s_imgui.Begin(InspectorWindow, 0))
@@ -279,6 +288,7 @@ namespace Scripting.Managed.Editor
         private static void DrawSceneView()
         {
             s_windowSceneView = 0;
+            bool frameReady = false;
             if (s_scene != null)
             {
                 int targetWidth = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.width) : s_scene.Width;
@@ -297,12 +307,13 @@ namespace Scripting.Managed.Editor
                     }
                     else
                     {
-                        s_sceneError = string.Empty;
+                        s_sceneError = renderError;
+                        frameReady = true;
                         ++s_sceneRenders;
                     }
                 }
             }
-            if (s_scene != null && s_scene.Ready)
+            if (frameReady)
             {
                 SceneViewRect rect =
                     s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
@@ -313,7 +324,7 @@ namespace Scripting.Managed.Editor
                 return;
             }
             // 场景纹理没建起来：仍然提交同名窗（六窗存在判据不因渲染失败而消失），只写占位文本。
-            DrawMessage(SceneViewWindow, "等待场景视口就绪", ref s_windowSceneView);
+            DrawMessage(SceneViewWindow, string.IsNullOrEmpty(s_sceneError) ? "等待场景视口就绪" : s_sceneError, ref s_windowSceneView);
         }
 
         /// <summary>资产浏览器（id=1）：CEF 实时纹理；面板未就绪时画显式错误态（CefPanelHost 负责）。</summary>
@@ -382,6 +393,7 @@ namespace Scripting.Managed.Editor
                 Append(block, "scene_selection", Document.Selection);
                 Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
                 Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
+                if (Document.Play.Busy) Append(block, "scene_play_graph", Scene.SceneRuntime.GraphSelf);
                 Append(block, "scene_play_error", Document.Play.Error ?? "-");
                 Append(block, "scene_edit_error", Document.Error);
             }
@@ -392,6 +404,7 @@ namespace Scripting.Managed.Editor
             Append(block, "shell_cef_input_inject_frame", CefPanelHost.InputInjectFrame);
             Append(block, "shell_cef_input_reflect_frame", CefPanelHost.InputReflectFrame);
             Append(block, "shell_error", s_error.Length == 0 ? "-" : Sanitize(s_error));
+            Append(block, "project_shader_console", Sanitize(projectShaderConsole ?? string.Empty));
             Append(block, "shell_scene_error", s_sceneError.Length == 0 ? "-" : Sanitize(s_sceneError));
             Append(block, "shell_panel_error",
                 CefPanelHost.LastError.Length == 0 ? "-" : Sanitize(CefPanelHost.LastError));

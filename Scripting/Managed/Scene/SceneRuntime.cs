@@ -350,7 +350,7 @@ namespace Scripting.Managed.Scene
                 LastRenderError = error;
                 throw new SceneRenderException(error);
             }
-            LastRenderError = string.Empty;
+            LastRenderError = error;
             if (submitted)
             {
                 ++s_RenderFrameCount;

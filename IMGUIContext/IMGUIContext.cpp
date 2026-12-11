@@ -1136,10 +1136,16 @@ namespace imgui_display
 
 	void IMGUIContext::Initialize(castl::string const& editorConfigPath
 		, castl::shared_ptr<IWindow> const& mainWindowHandle
-		, GPUGraph* initializeGraph
+		, GPUGraph* initializeGraph, ShaderInfo const& uiShader
 	)
 	{
-		//p_RenderBackend = renderBackend;
+		m_UiShader = uiShader;
+		auto ui = graphics_backend::ShaderReference::Parse(uiShader.path.Get());
+		m_UiParams = ui.Qualify("ImguiContext");
+		m_TextureParams = ui.Qualify("IMGUITextureBinding");
+		if (!GetRenderBackend()->FindShaderRootStructData(uiShader.path) ||
+			!GetRenderBackend()->FindShaderStructData(m_UiParams) || !GetRenderBackend()->FindShaderStructData(m_TextureParams))
+			throw std::runtime_error("Incomplete ImGui shader: " + uiShader.path.string());
 		//p_WindowSystem = windowSystem;
 		ImGui::CreateContext();
 		ImGuiIO& io = ImGui::GetIO();
@@ -1615,12 +1621,12 @@ namespace imgui_display
 		}
 
 		m_WindowHandles.push_back(pUserData->pWindowSurface);
-		auto shaderArgs = GetRenderBackend()->CreateShaderStruct("ImguiContext");
+		auto shaderArgs = GetRenderBackend()->CreateShaderStruct(m_UiParams);
 		pUserData->m_ShaderStruct = shaderArgs;
 		shaderArgs->SetValue(CANAME("IMGUIScale_Pos"), meshScale_Pos);
 		shaderArgs->SetSampler(CANAME("IMGUITextureSampler"), TextureSamplerDescriptor::LinearClamp());
 
-		auto defaultImageArgs = GetRenderBackend()->CreateShaderStruct("IMGUITextureBinding");
+		auto defaultImageArgs = GetRenderBackend()->CreateShaderStruct(m_TextureParams);
 		// 字体纹理是 RGBA32（RGB=255、A=覆盖率），采样视图用 identity（不挂任何单通道 swizzle）：
 		// 挂 SingleChannel(eR) 会把 R=255 灌进 alpha，覆盖率恒为满值、白块原样复现。
 		defaultImageArgs->SetImage(CANAME("IMGUITexture"), m_Fontimage
@@ -1663,7 +1669,7 @@ namespace imgui_display
 					// 侧已显式跳过），这里的顺序保证它绝不会被换成字体纹理。
 					if (textureContext->m_ExternalTexture != nullptr)
 					{
-						auto externalImageArgs = GetRenderBackend()->CreateShaderStruct("IMGUITextureBinding");
+						auto externalImageArgs = GetRenderBackend()->CreateShaderStruct(m_TextureParams);
 						externalImageArgs->SetImage(CANAME("IMGUITexture"), textureContext->m_ExternalTexture,
 							GPUTextureView::CreateDefaultForSampling(
 								textureContext->m_ExternalTexture->GetDescriptor().format));
@@ -1680,7 +1686,7 @@ namespace imgui_display
 						textureContext->m_RenderTarget = ImageHandle("ExtraViewport", true);
 						renderGraph->AllocImage(textureContext->m_RenderTarget, textureContext->m_TextureDescriptor);
 
-						auto customImageArgs = GetRenderBackend()->CreateShaderStruct("IMGUITextureBinding");
+						auto customImageArgs = GetRenderBackend()->CreateShaderStruct(m_TextureParams);
 						customImageArgs->SetImage(CANAME("IMGUITexture"), textureContext->m_RenderTarget, GPUTextureView::CreateDefaultForSampling(textureContext->m_TextureDescriptor.format));
 						pUserData->m_TextureBindings.push_back(customImageArgs);
 					}
@@ -1730,7 +1736,7 @@ namespace imgui_display
 				.Name(CANAME("IMGUI View"))
 				.SetPipelineState({ {}, {}, ColorAttachmentsBlendStates::AlphaTransparent()})
 				.SetParam(CANAME("imguiCommon"), pUserData->m_ShaderStruct)
-				.SetShaderInfo({"Shaders/Imgui"});
+				.SetShaderInfo(m_UiShader);
 
 			for (uint32_t i = 0; i < pUserData->m_IndexDataOffsets.size(); ++i)
 			{

@@ -629,6 +629,7 @@ namespace ShaderCompilerSlang
 		virtual void EnableDebugInfo() = 0;
 		virtual void Compile() = 0;
 		virtual bool HasError() const = 0;
+		virtual castl::string GetDiagnostics() const = 0;
 		virtual void const* GetOutputData(int entryPointID, uint64_t& dataSize) const = 0;
 		virtual castl::vector<ShaderCompileTargetResult> GetResults() const = 0;
 	};

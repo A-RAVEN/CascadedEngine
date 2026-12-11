@@ -1,6 +1,8 @@
 #pragma once
 // 绑定标注宏（CA_BIND / CA_BIND_INSTANTIATE）：这个头自己也进绑定面（2.2）。
 #include <CodeGenMeta.h>
+#include <iostream>
+#include <ShaderLibraryMount.h>
 #include "ShaderResourceHandle.h"
 #include "ShaderBindingBuilder.h"
 #include "TextureSampler.h"
@@ -20,9 +22,23 @@ namespace graphics_backend
 		float z = 0.0f;
 	};
 
+	class ShaderBlockOwner
+	{
+	public:
+		void SetShaderOwner(void const* device, std::string library) { device_ = device; library_ = std::move(library); }
+		bool CheckOwner(void const* device, std::string const& library, std::string_view block) const
+		{
+			if (device == device_ && library == library_) return true;
+			std::cerr << "Shader block " << block << " expected library " << library << ", actual " << library_ << '\n';
+			return false;
+		}
+	protected:
+		void const* device_ = nullptr;
+		std::string library_;
+	};
 	//Interface for setting shader arguments
 	CA_BIND()
-	class ShaderStruct
+	class ShaderStruct : public ShaderBlockOwner
 	{
 	protected:
 		virtual void SetValueInternal(cacore::NameHash const& name
@@ -94,6 +110,7 @@ namespace graphics_backend
 			, castl::shared_ptr<ShaderStruct> const& subStruct
 			, uint32_t elementIndex = 0)
 		{
+			if (subStruct && !subStruct->CheckOwner(device_, library_, name.Get())) return *this;
 			SetStructInternal(name, subStruct, elementIndex);
 			return *this;
 		}

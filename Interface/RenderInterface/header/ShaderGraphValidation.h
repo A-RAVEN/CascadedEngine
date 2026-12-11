@@ -1,0 +1,59 @@
+#pragma once
+#include <GPUGraph.h>
+#include "ShaderLibraryMount.h"
+#include <algorithm>
+
+namespace graphics_backend
+{
+	// Validate before either backend acquires a frame context or starts recording commands.
+	template<class Backend>
+	bool ValidateShaderGraph(Backend* device, GPUGraph const& graph)
+	{
+		auto validate = [&](ShaderInfo const& shader, ShaderStructDic const& local, ShaderStructDic const& inherited,
+			bool compute)
+		{
+			auto const* file = device->GetShaderFileInfo(shader);
+			if (!file) throw std::invalid_argument("Unknown shader: " + shader.path.string());
+			if (std::none_of(file->entryPointToShaderProgram.begin(), file->entryPointToShaderProgram.end(),
+				[compute](auto const& program) {
+					using Stage = decltype(program.shaderType);
+					return program.shaderType == (compute ? Stage::eComp : Stage::eVert);
+				}))
+				throw std::invalid_argument("Missing shader entry point: " + shader.path.string());
+			auto ref = ShaderReference::Parse(shader.path.Get());
+			auto const& binding = file->reflectionData.m_BindingInfo;
+			auto const& root = binding.m_BindingDataHierarchies.at(binding.m_RootHierarchyID);
+			for (auto index : root.m_SubBindingHierarchies)
+			{
+				auto const& required = binding.m_BindingDataHierarchies.at(index);
+				auto get = [&](ShaderStructDic const& blocks) -> ShaderStruct const* {
+					auto it = blocks.find(required.m_Name);
+					return it == blocks.end() ? nullptr : it->second.get();
+				};
+				auto* block = get(local);
+				if (!block) block = get(inherited);
+				if (!block) throw std::invalid_argument("Missing shader block " + ref.Qualify(required.m_Name.Get()));
+				if (!block->CheckOwner(device, ref.library, required.m_Name.Get())) return false;
+				if (block->GetStructTypeName() != required.m_TypeName)
+					throw std::invalid_argument("Unexpected block layout: " + ref.Qualify(required.m_Name.Get()));
+			}
+			return true;
+		};
+		try
+		{
+			for (auto const& pass : graph.GetRenderPasses())
+				for (auto const& batch : pass.GetDrawCallBatches())
+					if (!validate(batch.pipelineStateDesc.m_ShaderInfo.isValid() ? batch.pipelineStateDesc.m_ShaderInfo :
+						pass.GetPipelineStates().m_ShaderInfo, batch.shaderStructs, pass.GetShaderStructs(), false)) return false;
+			for (auto const& pass : graph.GetComputePasses())
+				for (auto const& dispatch : pass.dispatchs)
+					if (!validate(dispatch.m_ShaderInfo, dispatch.shaderStructs, pass.shaderStructs, true)) return false;
+			return true;
+		}
+		catch (std::exception const& error)
+		{
+			CA_LOG_ERR("Shader binding: {}", error.what());
+			return false;
+		}
+	}
+}

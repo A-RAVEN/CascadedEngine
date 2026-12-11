@@ -1,6 +1,7 @@
 #pragma once
 #include <Utils/TypeTraits.h>
 #include <CRenderBackend.h>
+#include <ShaderLibraryArtifact.h>
 #include <ThreadManager.h>
 #include <ShaderBindingBuilder.h>
 #include <CAWindow/WindowSystem.h>
@@ -38,9 +39,10 @@ namespace graphics_backend
 		std::string Error;
 	};
 
-	class RenderBackend_D3D12 : public CRenderBackend
+	class RenderBackend_D3D12 : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>
 	{
 	public:
+		std::string ProjectImportError() const override { return m_ShaderResourceImporter.LastError(); }
 		RenderBackend_D3D12();
 
 		void Init(cacore::IModuleManager* pModuleManager);

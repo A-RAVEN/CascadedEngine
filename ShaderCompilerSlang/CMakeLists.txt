@@ -29,5 +29,6 @@ CA_SETUP_MODULE(${PROJECT_NAME})
 add_custom_command(TARGET ShaderCompilerSlang POST_BUILD
   COMMENT "-E copy -t $<TARGET_FILE_DIR:ShaderCompilerSlang> $<TARGET_RUNTIME_DLLS:ShaderCompilerSlang>"
   COMMAND ${CMAKE_COMMAND} -E copy -t $<TARGET_FILE_DIR:ShaderCompilerSlang> $<TARGET_RUNTIME_DLLS:ShaderCompilerSlang>
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${slang_SOURCE_DIR}/bin/slang-glslang.dll" "$<TARGET_FILE_DIR:ShaderCompilerSlang>"
   COMMAND_EXPAND_LISTS
 )

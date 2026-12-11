@@ -1,3 +1,4 @@
+#include <ShaderGraphValidation.h>
 #include "D3D12Includes.h"
 #include "D3D12Debug.h"
 #include "RenderBackend_D3D12.h"
@@ -117,7 +118,7 @@ namespace graphics_backend
 	}
 
 	RenderBackend_D3D12::RenderBackend_D3D12() :
-		m_PendingInitializeObjects()
+		ShaderLibraryMounts("d3d12"), m_PendingInitializeObjects()
 		, m_MemoryManager(this)
 		, m_SamplerManager(this)
 		, m_RootSignatureManager(this)
@@ -383,6 +384,7 @@ namespace graphics_backend
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		CleanupWindowHandles();
+		if (!ValidateShaderGraph(this, *graph)) return;
 		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
 			return;
 
@@ -434,6 +436,8 @@ namespace graphics_backend
 			return nullptr;
 		}
 
+		if (!ValidateShaderGraph(this, *graph)) return nullptr;
+
 		// 结果对象自己持有查询堆 / 回读缓冲 / fence（design D5），执行器返回即析构也不影响它。
 		auto pTiming = D3D12GPUTiming::Create(this, *graph.get(), ++m_TimingSubmissionCounter);
 		if (!pTiming)
@@ -483,14 +487,11 @@ namespace graphics_backend
 
 	castl::shared_ptr<ShaderStruct> RenderBackend_D3D12::CreateShaderStruct(cacore::NameHash const& structType)
 	{
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("D3D12ShaderLibrary.shLib");
-		auto found = shaderLibrary->m_ShaderStructs.find(structType);
-		ShaderCompilerSlang::ShaderStructData const* pData = nullptr;
-		if (found != shaderLibrary->m_ShaderStructs.end())
-		{
-			pData = &found->second;
-		}
-		return NewSubObject_Shared<D3D2ShaderStruct>(pData);
+		auto const* pData = FindShaderStructData(structType);
+		if (!pData) return nullptr;
+		auto shaderStruct = NewSubObject_Shared<D3D2ShaderStruct>(pData);
+		shaderStruct->SetShaderOwner(this, ShaderReference::Parse(structType.Get()).library);
+		return shaderStruct;
 	}
 
 	// csharp-render-shader-constants 任务 1.1：未命中返回空指针且不打断。直接读公开段的两张表，
@@ -498,25 +499,21 @@ namespace graphics_backend
 	ShaderCompilerSlang::ShaderStructData const* RenderBackend_D3D12::FindShaderStructData(
 		cacore::NameHash const& structType)
 	{
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("D3D12ShaderLibrary.shLib");
-		if (shaderLibrary == nullptr)
-		{
-			return nullptr;
-		}
-		auto found = shaderLibrary->m_ShaderStructs.find(structType);
-		return found == shaderLibrary->m_ShaderStructs.end() ? nullptr : &found->second;
+		auto ref = ShaderReference::Parse(structType.Get());
+		auto* library = FindLibrary(ref.library);
+		if (!library) return nullptr;
+		auto found = library->m_ShaderStructs.find(ref.entry);
+		return found == library->m_ShaderStructs.end() ? nullptr : &found->second;
 	}
 
 	ShaderCompilerSlang::ShaderStructData const* RenderBackend_D3D12::FindShaderRootStructData(
 		cacore::PathHash const& shaderPath)
 	{
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("D3D12ShaderLibrary.shLib");
-		if (shaderLibrary == nullptr)
-		{
-			return nullptr;
-		}
-		auto found = shaderLibrary->m_ShaderRootStructs.find(shaderPath);
-		return found == shaderLibrary->m_ShaderRootStructs.end() ? nullptr : &found->second;
+		auto ref = ShaderReference::Parse(shaderPath.Get());
+		auto* library = FindLibrary(ref.library);
+		if (!library) return nullptr;
+		auto found = library->m_ShaderRootStructs.find(ref.entry);
+		return found == library->m_ShaderRootStructs.end() ? nullptr : &found->second;
 	}
 
 	void RenderBackend_D3D12::RunTestCode()
@@ -566,16 +563,19 @@ namespace graphics_backend
 
 	ShaderFileInfo const* RenderBackend_D3D12::GetShaderFileInfo(ShaderInfo const& shaderInfo)
 	{
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("D3D12ShaderLibrary.shLib");
-		auto fileInfo = shaderLibrary->GetShaderFileInfo(shaderInfo.path);
-		return fileInfo;
+		auto ref = ShaderReference::Parse(shaderInfo.path.Get());
+		auto* library = FindLibrary(ref.library);
+		if (!library) return nullptr;
+		auto found = library->m_ShaderFiles.find(ref.entry);
+		return found == library->m_ShaderFiles.end() ? nullptr : &found->second;
 	}
 
 	ShaderSetData RenderBackend_D3D12::GetShaderCodes(ShaderInfo const& shaderInfo)
 	{
 		ShaderSetData result;
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("D3D12ShaderLibrary.shLib");
-		auto fileInfo = shaderLibrary->GetShaderFileInfo(shaderInfo.path);
+		auto shaderLibrary = FindLibrary(ShaderReference::Parse(shaderInfo.path.Get()).library);
+		auto fileInfo = GetShaderFileInfo(shaderInfo);
+		if (!fileInfo) throw std::runtime_error("Shader not found: " + shaderInfo.path.string());
 		result.reflectionData = &fileInfo->reflectionData;
 		for (auto& fileInfo : fileInfo->entryPointToShaderProgram)
 		{
@@ -1163,7 +1163,10 @@ namespace graphics_backend
 		ID3D12Resource* srcResource = buf->GetGPUResource().GetResource();
 		{
 			UINT8* pData = nullptr;
-			if (srcResource && SUCCEEDED(srcResource->Map(0, nullptr, reinterpret_cast<void**>(&pData)) && pData))
+			D3D12_HEAP_PROPERTIES heap{};
+			if (srcResource && SUCCEEDED(srcResource->GetHeapProperties(&heap, nullptr)) &&
+				(heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK) &&
+				SUCCEEDED(srcResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) && pData)
 			{
 				size_t n = static_cast<size_t>(byteSize);
 				if (n > dst.size()) n = dst.size();
@@ -1223,7 +1226,7 @@ namespace graphics_backend
 
 		CD3DX12_BARRIER_GROUP g1(1, &toCopy);
 		cmdList->Barrier(1, &g1);
-		cmdList->CopyBufferRegion(srcResource, 0, readbackResource, 0, byteSize);
+		cmdList->CopyBufferRegion(readbackResource, 0, srcResource, 0, byteSize);
 		CD3DX12_BARRIER_GROUP g2(1, &rest);
 		cmdList->Barrier(1, &g2);
 		cmdList->Close();
@@ -1234,13 +1237,14 @@ namespace graphics_backend
 
 		WaitD3D12Fence(fence.Get(), fenceValue);
 		UINT8* pData = nullptr;
-		if (SUCCEEDED(readbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) && pData)
+		if (FAILED(readbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) || !pData)
 		{
-			size_t n = static_cast<size_t>(byteSize);
-			if (n > dst.size()) n = dst.size();
-			memcpy(dst.data(), pData, n);
-			readbackResource->Unmap(0, nullptr);
+			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) could not map staging buffer");
+			readbackAlloc->Release();
+			return nullptr;
 		}
+		memcpy(dst.data(), pData, static_cast<size_t>(byteSize));
+		readbackResource->Unmap(0, nullptr);
 		cmdList.Reset();
 		allocator.Reset();
 		fence.Reset();

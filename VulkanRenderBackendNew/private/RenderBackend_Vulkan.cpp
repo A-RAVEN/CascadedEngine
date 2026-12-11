@@ -1,3 +1,4 @@
+#include <ShaderGraphValidation.h>
 #include <RenderBackend_Vulkan.h>
 #include <GPUGraph/VulkanGPUTiming.h>
 #include <Utils/VulkanDebug.h>
@@ -196,39 +197,6 @@ namespace graphics_backend
 				m_ShaderImporter.SetCompiler(shaderCompiler);
 				p_ResourceImporter->AddImporter(&m_ShaderImporter);
 
-				// Decision 3: Configure fallback source directory by deriving project root from DLL path.
-				// This protects against CWD-dependent path resolution failures in ScanSourceDirectory.
-				HMODULE hModule = GetModuleHandleA("VulkanRenderBackend.dll");
-				if (hModule)
-				{
-					char dllPath[MAX_PATH];
-					DWORD len = GetModuleFileNameA(hModule, dllPath, MAX_PATH);
-					if (len > 0 && len < MAX_PATH)
-					{
-						std::filesystem::path p(dllPath);
-						p = p.parent_path(); // strip DLL filename
-						bool found = false;
-						for (int i = 0; i < 10 && !p.empty() && p != p.root_path(); ++i)
-						{
-							if (std::filesystem::exists(p / "CAResources"))
-							{
-								m_ShaderImporter.SetSourceDirectory(p / "CAResources");
-								CA_LOG("ShaderImporter_Vulkan: Fallback source directory set to {}", (p / "CAResources").string());
-								found = true;
-								break;
-							}
-							p = p.parent_path();
-						}
-						if (!found)
-						{
-							CA_LOG_WARN("ShaderImporter_Vulkan: Could not find CAResources/ by walking up from DLL path: {}", dllPath);
-						}
-					}
-				}
-				else
-				{
-					CA_LOG_WARN("ShaderImporter_Vulkan: GetModuleHandleA failed, no fallback source directory configured");
-				}
 			}
 		}
 
@@ -504,6 +472,7 @@ namespace graphics_backend
 			return;
 		}
 
+		if (!ValidateShaderGraph(this, *graph)) return;
 		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
 			return;
 
@@ -571,6 +540,8 @@ namespace graphics_backend
 			CA_LOG_ERR("RenderBackend_Vulkan::ExecuteGraphTimed: 图为空，无法计时");
 			return nullptr;
 		}
+
+		if (!ValidateShaderGraph(this, *graph)) return nullptr;
 
 		// 结果对象自己持有查询池 / 回读缓冲 / CPU 数组（design D5），执行器返回即析构不影响它。
 		auto pTiming = VulkanGPUTiming::Create(this, *graph.get(), ++m_TimingSubmissionCounter);
@@ -842,21 +813,12 @@ namespace graphics_backend
 	}
 	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStruct(cacore::NameHash const& structType)
 	{
+		auto const* pData = FindShaderStructData(structType);
+		if (!pData) return nullptr;
 		auto shaderStruct = castl::make_shared<VulkanShaderStruct>();
 		InitSubObj(shaderStruct.get());
-
-		// Look up ShaderStructData from ShaderLibrary (references D3D12 pattern)
-		ShaderCompilerSlang::ShaderStructData const* pData = nullptr;
-		if (p_ResourceManager != nullptr)
-		{
-			auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("VulkanShaderLibrary.shLib");
-			if (shaderLibrary != nullptr)
-			{
-				pData = shaderLibrary->GetShaderStruct(structType);
-			}
-		}
-
 		shaderStruct->Init(pData);
+		shaderStruct->SetShaderOwner(this, ShaderReference::Parse(structType.Get()).library);
 		return shaderStruct;
 	}
 
@@ -865,43 +827,30 @@ namespace graphics_backend
 	ShaderCompilerSlang::ShaderStructData const* RenderBackend_Vulkan::FindShaderStructData(
 		cacore::NameHash const& structType)
 	{
-		if (p_ResourceManager == nullptr)
-		{
-			return nullptr;
-		}
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("VulkanShaderLibrary.shLib");
-		if (shaderLibrary == nullptr)
-		{
-			return nullptr;
-		}
-		auto found = shaderLibrary->m_ShaderStructs.find(structType);
-		return found == shaderLibrary->m_ShaderStructs.end() ? nullptr : &found->second;
+		auto ref = ShaderReference::Parse(structType.Get());
+		auto* library = FindLibrary(ref.library);
+		if (!library) return nullptr;
+		auto found = library->m_ShaderStructs.find(ref.entry);
+		return found == library->m_ShaderStructs.end() ? nullptr : &found->second;
 	}
 
 	ShaderCompilerSlang::ShaderStructData const* RenderBackend_Vulkan::FindShaderRootStructData(
 		cacore::PathHash const& shaderPath)
 	{
-		if (p_ResourceManager == nullptr)
-		{
-			return nullptr;
-		}
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("VulkanShaderLibrary.shLib");
-		if (shaderLibrary == nullptr)
-		{
-			return nullptr;
-		}
-		auto found = shaderLibrary->m_ShaderRootStructs.find(shaderPath);
-		return found == shaderLibrary->m_ShaderRootStructs.end() ? nullptr : &found->second;
+		auto ref = ShaderReference::Parse(shaderPath.Get());
+		auto* library = FindLibrary(ref.library);
+		if (!library) return nullptr;
+		auto found = library->m_ShaderRootStructs.find(ref.entry);
+		return found == library->m_ShaderRootStructs.end() ? nullptr : &found->second;
 	}
 
 	VulkanShaderFileInfo const* RenderBackend_Vulkan::GetShaderFileInfo(ShaderInfo const& shaderInfo)
 	{
-		if (p_ResourceManager == nullptr)
-			return nullptr;
-		auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("VulkanShaderLibrary.shLib");
-		if (shaderLibrary == nullptr)
-			return nullptr;
-		return shaderLibrary->GetShaderFileInfo(shaderInfo.path);
+		auto ref = ShaderReference::Parse(shaderInfo.path.Get());
+		auto* library = FindLibrary(ref.library);
+		if (!library) return nullptr;
+		auto found = library->m_ShaderFiles.find(ref.entry);
+		return found == library->m_ShaderFiles.end() ? nullptr : &found->second;
 	}
 	castl::shared_ptr<WindowHandle> RenderBackend_Vulkan::GetWindowHandle(castl::shared_ptr<cawindow::IWindow> window)
 	{
@@ -957,7 +906,7 @@ namespace graphics_backend
 namespace graphics_backend
 {
 
-vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(cahash::sha256_hash::result_type const& programHash)
+vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(ShaderInfo const& info, cahash::sha256_hash::result_type const& programHash)
 {
 	auto it = m_ShaderModuleCache.find(programHash);
 	if (it != m_ShaderModuleCache.end())
@@ -966,7 +915,7 @@ vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(cahash::sha256_ha
 	if (p_ResourceManager == nullptr)
 		return vk::ShaderModule(nullptr);
 
-	auto shaderLibrary = p_ResourceManager->GetOrLoadResource<ShaderLibrary>("VulkanShaderLibrary.shLib");
+	auto shaderLibrary = FindLibrary(ShaderReference::Parse(info.path.Get()).library);
 	if (shaderLibrary == nullptr)
 		return vk::ShaderModule(nullptr);
 

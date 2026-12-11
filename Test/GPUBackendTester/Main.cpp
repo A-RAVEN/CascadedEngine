@@ -1,3 +1,4 @@
+#include <ShaderLibraryMount.h>
 // editor-window-panel 3.1：进程内最小 WebSocket 客户端（Winsock 手写 RFC6455 客户端握手 + 掩码文本帧，
 // 零新依赖）。`winsock2.h` 必须先于 `windows.h`，否则 windows.h 会先拉进 winsock1 的声明、两边冲突；
 // 链接用 `#pragma comment` 补齐（0.1⑤ 实测 CMakeLists/build.ninja 里没有 ws2_32）。
@@ -188,6 +189,20 @@ struct TestContext
 	ResourceManagingSystem* pResourceManagingSystem = nullptr;
 	ResourceImportingSystem* pImportingSystem = nullptr;
 	castl::string editorConfigPath;
+	std::string uiLibrary;
+	ShaderInfo uiShader;
+	ShaderInfo const& PrepareUiShader()
+	{
+		if (uiShader.isValid()) return uiShader;
+		wchar_t executable[MAX_PATH]{};
+		GetModuleFileNameW(nullptr, executable, MAX_PATH);
+		auto file = std::filesystem::path(executable).parent_path() / "EditorShaders" /
+			(backendName == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
+		auto mounted = dynamic_cast<IShaderLibraryMounts&>(*pGPUBackend).MountShaderLibrary(uiLibrary, file, ShaderManifestPath(file));
+		if (!mounted) throw std::runtime_error(mounted.error);
+		uiShader.path = uiLibrary + "::Shaders/Imgui";
+		return uiShader;
+	}
 	castl::string assetPath;
 	castl::string resourcePath;
 	int headlessFrames = 0;
@@ -1188,7 +1203,7 @@ void TestIMGUI(TestContext& ctx)
 	{
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		castl::shared_ptr<GPUGraph> initializeGraph = castl::make_shared<GPUGraph>();
-		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, newWindow.lock(), initializeGraph.get());
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, newWindow.lock(), initializeGraph.get(), ctx.PrepareUiShader());
 		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 	}
 
@@ -1255,6 +1270,38 @@ ctx.pWindowSystem->UpdateSystem();
 					snprintf(base, sizeof(base), "TestIMGUI_viewport%zu", v);
 					WriteReadbackPNG(ctx, captureRTs[v], captureDims[v].first, captureDims[v].second, base);
 				}
+			}
+		}
+		// Exercise the external-texture binding with the same host-selected library as the font and pass.
+		auto sample = ctx.pGPUBackend->CreateGPUTexture(GPUTextureDescriptor::Create(16, 16,
+			ETextureFormat::E_R8G8B8A8_UNORM), ETextureAccessType::eRT | ETextureAccessType::eSampled);
+		auto externalCapture = CreateCaptureRT(ctx, 1024, 512);
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		for (int n = 0; n < 2; ++n)
+		{
+			auto graph = castl::make_shared<GPUGraph>();
+			graph->Rast(RenderPass::New(ImageHandle(sample),
+				AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 1, 1))));
+			ctx.pIMGUIContext->BeginFrameForTest(1024, 512);
+			auto main = ImGui::GetMainViewport();
+			ImGui::SetNextWindowViewport(main->ID);
+			ImGui::SetNextWindowPos({main->Pos.x + 32, main->Pos.y + 32}, ImGuiCond_Always);
+			auto rect = ctx.pIMGUIContext->DrawSceneView("External texture", 1, sample);
+			ctx.pIMGUIContext->EndFrameForTest();
+			ctx.pIMGUIContext->PrepareDrawData(graph.get());
+			ctx.pIMGUIContext->Draw(graph.get(), externalCapture);
+			ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+			ctx.pGPUBackend->WaitIdle();
+			if (n == 1)
+			{
+				std::vector<uint8_t> pixels(1024 * 512 * 4);
+				auto read = ctx.pGPUBackend->Readback(externalCapture, pixels);
+				int x = int(rect.x + rect.width / 2), y = int(rect.y + rect.height / 2);
+				if (!read || x < 0 || x >= 1024 || y < 0 || y >= 512) throw std::runtime_error("UI capture");
+				read->Wait();
+				auto i = (y * 1024 + x) * 4;
+				if (pixels[i] != 255 || pixels[i+1] != 0 || pixels[i+2] != 255)
+					throw std::runtime_error("UI texture");
 			}
 		}
 		ctx.pGPUBackend->WaitIdle();
@@ -1441,7 +1488,7 @@ void TestImGuiBinding(TestContext& ctx)
 	{
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		castl::shared_ptr<GPUGraph> initializeGraph = castl::make_shared<GPUGraph>();
-		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get(), ctx.PrepareUiShader());
 		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 	}
 
@@ -9434,11 +9481,11 @@ namespace
 		}
 	};
 
-	// 两库各包含 18 个 shader 模块，含 SceneColor 和第二个场景分组夹具。
+	// 两库各包含 17 个工程 shader 模块，含 SceneColor 和第二个场景分组夹具。
 	constexpr char const* kVulkanShaderLibrarySha256 =
-		"391f34f25b51c10388bae0b1aec090a9fc28f8d1b82e3fc06ca74176a0f2af36";
+		"4d11948fee96abd6dffca9bad0f657a1eb6a592eca92f7fa88df384bf5bc1c95";
 	constexpr char const* kD3D12ShaderLibrarySha256 =
-		"cba08579e5d4ff744a246e753b29bb8c47fccf1c6d591f4c0f46aa8e322ab583";
+		"2b27843265b5f0b28225edef216663f923ebc062f498aaf435c61562e2d50fd7";
 
 	bool ReadWholeFileBytes(std::filesystem::path const& path, std::vector<unsigned char>* bytes)
 	{
@@ -14358,7 +14405,7 @@ namespace
 		{
 			auto scheduler = ctx.pThreadManager->NewScheduler();
 			auto initializeGraph = castl::make_shared<GPUGraph>();
-			ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, setup.window, initializeGraph.get());
+			ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, setup.window, initializeGraph.get(), ctx.PrepareUiShader());
 			ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 		}
 		setup.window->GetWindowSize(setup.width, setup.height);
@@ -15045,7 +15092,7 @@ void TestImGuiSceneViewSpike(TestContext& ctx)
 	{
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		auto initializeGraph = castl::make_shared<GPUGraph>();
-		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get(), ctx.PrepareUiShader());
 		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 	}
 	int width = 0;
@@ -16426,7 +16473,7 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 	{
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		auto initializeGraph = castl::make_shared<GPUGraph>();
-		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get(), ctx.PrepareUiShader());
 		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 	}
 	window->GetWindowSize(width, height);
@@ -17452,9 +17499,9 @@ void TestImGuiWebViewPanel(TestContext& ctx)
 // 覆盖：
 //   1.1 仅后端模式：`CASCADED_EDITOR_SHELL=off` 起服务 —— 窗口计数不增（无壳窗）、读数 state=running 且
 //       shell=off、objects=0、controller/nav/dockController/dockNav 全 0；HTTP /assets.html 200、
-//       WS list-assets 返回真实 72 条（35 文件 + 1 source-omitted + 36 个 shader-module，两库各 18）。
+//       WS list-assets 返回真实 69 条（34 文件 + 1 source-omitted + 34 个 shader-module，两库各 17）。
 //   2.1 资产浏览器窗：`asset_nav=1`、`asset_controller=1`、`asset_display=1`、内容区非空、页面 480x320；
-//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==72、summary「共 72 条」、常规目录全展开
+//       oracle 顶层目录含 Shaders/Game/Images/Models、条目数==69、summary「共 69 条」、常规目录全展开
 //       （details.open 全 1、可见行 30；32 个模块行在默认折叠的库目录里，不计入可见）；
 //       计数键 `asset_capture_ok/fail/skip` 与 `webview_capture_ok/fail/skip` 都在（缺键判红）。
 //   3.1 可点树（完整转发链）：按 oracle 的 Shaders summary 矩形 → 换算 ImGui 内容区坐标 → io 鼠标注入 →
@@ -17692,7 +17739,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SELFTEST", nullptr);
 	::SetEnvironmentVariableA("CASCADED_EDITOR_WEBVIEW2_DATA", nullptr);
-	// 显示判据口径：SOURCE_DISPLAY=on（35 文件 + 1 条 source-omitted == 36）。
+	// 显示判据口径：SOURCE_DISPLAY=on（34 文件 + 1 条 source-omitted == 35）。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SOURCE_DISPLAY", "on");
 	// 真实工程根（只读显示）；资源根给真实的 CAAssets（shLib 在那里，源显示注册要能读到它）。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_PROJECT_ROOT", realProjectRoot.string().c_str());
@@ -17718,7 +17765,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	{
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		auto initializeGraph = castl::make_shared<GPUGraph>();
-		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get());
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, window, initializeGraph.get(), ctx.PrepareUiShader());
 		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 	}
 	window->GetWindowSize(width, height);
@@ -18189,9 +18236,9 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		{
 			fail("E_ASSETBROWSER_RED2_CAPTURE", "红② 没有抓到像素：capture_error=" + readText("asset_capture_error"));
 		}
-		if (!waitForValue("asset_tree_file_count", "72", 20000))
+		if (!waitForValue("asset_tree_file_count", "69", 20000))
 		{
-			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 72");
+			fail("E_ASSETBROWSER_RED2_TREE", "红② 资产树条目数 " + readText("asset_tree_file_count") + " ≠ 69");
 		}
 		bool red2RectOk = false;
 		cacore::Rect<float> const red2Content = contentRect(&red2RectOk);
@@ -18235,10 +18282,10 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_RED2_OPEN", "红② 不转发却让 Shaders details.open 变了（open=[" +
 				readText("asset_tree_open_dirs") + "]）—— 这条红态构造不成立，绿态判据也就不可信");
 		}
-		if (readText("asset_tree_visible_files") != "36")
+		if (readText("asset_tree_visible_files") != "35")
 		{
 			fail("E_ASSETBROWSER_RED2_VISIBLE", "红② 不转发却让可见行数变了（" +
-				readText("asset_tree_visible_files") + "，期望 36）");
+				readText("asset_tree_visible_files") + "，期望 35）");
 		}
 		CA_LOG("TestImGuiAssetBrowser 红② 通过：不转发 → Shaders open 仍 1、可见仍 30、forward_down 不变（{}）",
 		       red2DownBefore);
@@ -18321,12 +18368,12 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_LIST", "list-assets 不是 ok：" + result);
 		}
 		std::vector<std::string> const entries = JsonAssetObjects(result);
-		// asset-browser-v2 1.2：真实根有 72 条，其中两库各 18 个 shader-module。
-		// 其余 36 条为 35 个文件和 1 条 source-omitted。
-		if (static_cast<int>(entries.size()) != 72)
+		// asset-browser-v2 1.2：真实根有 69 条，其中两库各 17 个 shader-module。
+		// 其余 35 条为 34 个文件和 1 条 source-omitted。
+		if (static_cast<int>(entries.size()) != 69)
 		{
 			fail("E_ASSETBROWSER_LIST", "真实根 list-assets 条目数 " + std::to_string(entries.size()) +
-				" ≠ 72（口径：35 文件 + 1 条 source-omitted + 36 个 shader-module，SOURCE_DISPLAY=on）");
+				" ≠ 69（口径：34 文件 + 1 条 source-omitted + 34 个 shader-module，SOURCE_DISPLAY=on）");
 		}
 		bool sawShaders = false;
 		bool sawGame = false;
@@ -18440,11 +18487,11 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		       readText("asset_png_size"), readText("asset_page_size"), contentWidth, contentHeight);
 	}
 	// 资产树 oracle：条目数 30 / 顶层目录 / 全展开 / 可见 30 / summary。
-	if (!waitForValue("asset_tree_file_count", "72", 20000))
+	if (!waitForValue("asset_tree_file_count", "69", 20000))
 	{
 		fail("E_ASSETBROWSER_TREE_COUNT",
-		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 72（真实根只读；口径 35 文件 + 1 source-omitted + "
-		         "36 个 shader-module，SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
+		     "资产树条目数 " + readText("asset_tree_file_count") + " ≠ 69（真实根只读；口径 34 文件 + 1 source-omitted + "
+		         "34 个 shader-module，SOURCE_DISPLAY=on）；top=[" + readText("asset_tree_top_dirs") + "] summary=" +
 		         readText("asset_tree_summary") + " 连接=" + readText("asset_connection_status") +
 		         " script_error=" + readText("asset_script_error"));
 	}
@@ -18460,14 +18507,14 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 	{
 		fail("E_ASSETBROWSER_TREE_PRESENT", "资产树没显示（asset_tree_present=" + readText("asset_tree_present") + "）");
 	}
-	if (readText("asset_tree_summary") != "共 72 条")
+	if (readText("asset_tree_summary") != "共 69 条")
 	{
-		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 72 条」");
+		fail("E_ASSETBROWSER_TREE_SUMMARY", "summary 文本 \"" + readText("asset_tree_summary") + "\"，期望「共 69 条」");
 	}
-	if (readText("asset_tree_visible_files") != "36")
+	if (readText("asset_tree_visible_files") != "35")
 	{
 		fail("E_ASSETBROWSER_TREE_VISIBLE", "初始可见行数 " + readText("asset_tree_visible_files") +
-			"，期望 36（常规目录默认全展开；36 个 shader-module 在默认折叠的库目录里，不计可见）");
+			"，期望 35（常规目录默认全展开；34 个 shader-module 在默认折叠的库目录里，不计可见）");
 	}
 	for (char const* dir : { "Shaders", "Game", "Images", "Models" })
 	{
@@ -18515,7 +18562,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 			fail("E_ASSETBROWSER_SHADERS_RECT", "oracle 没有给出 Shaders summary 矩形（dir_rects=[" +
 				readText("asset_tree_dir_rects") + "]）");
 		}
-		// 72 条条目下树内容高于可视区：先把 Shaders summary 滚进树容器可视区（真实滚轮 → CDP 转发），
+		// 69 条条目下树内容高于可视区：先把 Shaders summary 滚进树容器可视区（真实滚轮 → CDP 转发），
 		// 否则点击坐标会落在树容器外（命中不到 summary，折叠判据不可执行）。
 		for (int attempt = 0; attempt < 12; ++attempt)
 		{
@@ -18534,10 +18581,12 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 				break;
 			}
 			inject.valid = true;
-			inject.x = treeX + treeW * 0.5f;
-			inject.y = treeY + treeH * 0.5f;
+			auto treeCenter = cssToImgui(assetContent, pageWidth, pageHeight,
+				treeX + treeW * 0.5f, treeY + treeH * 0.5f);
+			inject.x = treeCenter.x;
+			inject.y = treeCenter.y;
 			inject.down = false;
-			inject.wheel = 120;
+			inject.wheel = shadersY < treeY ? -120 : 120;
 			pumpFrames(2);
 			inject.wheel = 0;
 			// 资产探针的 oracle 每 30 tick 跑一次：推到下一次读数（40 帧 > 30）后再判是否已滚到位。
@@ -18602,18 +18651,18 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 		}
 		if (!waitForValue("asset_tree_visible_files", "10", 20000))
 		{
-			// 写死口径（真实 CAResources，35 文件 + 1 条 source-omitted = 36 个可见行；另有 36 个
+			// 写死口径（真实 CAResources，34 文件 + 1 条 source-omitted = 35 个可见行；另有 36 个
 			// shader-module 在默认折叠的两个库目录里，本就不计可见、折叠 Shaders 也隐藏不到它们）：
 			//   Game 5 + Images 3 + Models 1 = 9 行；Shaders 子树 = 26 行（根目录 16 = 8 .slang +
 			//   4 .hlsl + 4 .hslang，加上 Shaders/Test 子目录 10 个 .slang）；source-omitted 是顶层独立行 1。
-			//   折叠 Shaders（含 Test 子树）隐藏 26 行 ⇒ 可见 = 36 − 26 = 10。
+			//   折叠 Shaders（含 Test 子树）隐藏 25 行 ⇒ 可见 = 35 − 25 = 10。
 			fail("E_ASSETBROWSER_COLLAPSE_VISIBLE",
 			     "折叠 Shaders 后可见行数 " + readText("asset_tree_visible_files") +
-			         "，期望 10（可见基线 36 − Shaders 子树 26：根 16 + Test 子目录 10；剩余 Game 5 + Images 3 + "
+			         "，期望 10（可见基线 35 − Shaders 子树 25：根 15 + Test 子目录 10；剩余 Game 5 + Images 3 + "
 			         "Models 1 + source-omitted 1）；open=[" +
 			         readText("asset_tree_open_dirs") + "]");
 		}
-		CA_LOG("TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 36→{}、forward_down/up 增量 {}"
+		CA_LOG("TestImGuiAssetBrowser 折叠通过：Shaders open 1→0、可见行 35→{}、forward_down/up 增量 {}"
 		       "（oracle 矩形 {} {} {}x{} → ImGui 点 {:.1f},{:.1f}）",
 		       readText("asset_tree_visible_files"), readInt("asset_forward_down") - downBefore, shadersX, shadersY,
 		       shadersW, shadersH, shadersPoint.x, shadersPoint.y);
@@ -18636,7 +18685,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 					hold + "、RED=" + redVariant + "）");
 			}
 			pumpFrames(6);
-			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "72")
+			if (readText("asset_tree_present") != "1" || readText("asset_tree_file_count") != "69")
 			{
 				fail("E_ASSETBROWSER_HOLD_TREE", "交互停留：真实资产树没有就绪（present=" +
 					readText("asset_tree_present") + "、条目=" + readText("asset_tree_file_count") + "）");
@@ -18760,8 +18809,8 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 
 	// 绿态收尾：关探针宿主（shutdownProbe 里同时停仅后端服务）。
 	shutdownProbe();
-	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 72 条）、"
-	       "资产浏览器窗显示真实树（72 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 36→10、CDP 转发）、"
+	CA_LOG("TestImGuiAssetBrowser 通过：仅后端模式供数（state=running/shell=off、无壳窗、list-assets 69 条）、"
+	       "资产浏览器窗显示真实树（69 条、Shaders/Game/Images）、点 Shaders 折叠（open 1→0、可见 35→10、CDP 转发）、"
 	       "临时根写文件点刷新条目出现/消失、红①/红③/红② 三红态互异");
 }
 
@@ -18777,7 +18826,7 @@ void TestImGuiAssetBrowser(TestContext& ctx)
 // 覆盖（tasks 1.1 / 2.1 / 4.2）：
 //   * 1.1：OnFrame 每帧递增、五窗 + dock 主机存在、窗口计数不增（无 WebView2 壳窗）、state=running + shell=off；
 //   * 2.1：SceneView 内容区背景 (0,128,0)、三角 (255,0,0)（容差 ±2、四点背景 + 中心多点采样，**不是**
-//          探针的 (0,255,0)）；资产树真实 72 条含 Shaders/Game/Images（36 个模块行在默认折叠的库目录里）；
+//          探针的 (0,255,0)）；资产树真实 69 条含 Shaders/Game/Images（34 个模块行在默认折叠的库目录里）；
 //          窗口尺寸变化后场景纹理 1:1 重建；
 //   * 4.2（**语义保持、机制换血**，cef-realtime-web-panel）：资产面板的六组快照链断言换成 CEF 链等价物 ——
 //          D1a 页帧计数 10 宿主帧内前进且不超宿主帧数（旧「捕获 40 秒成功 + 10 帧不增」）、帧计数连续
@@ -18907,7 +18956,7 @@ namespace
 			{
 				auto scheduler = ctx->pThreadManager->NewScheduler();
 				auto initializeGraph = castl::make_shared<GPUGraph>();
-				ctx->pIMGUIContext->Initialize(ctx->editorConfigPath, window, initializeGraph.get());
+				ctx->pIMGUIContext->Initialize(ctx->editorConfigPath, window, initializeGraph.get(), ctx->PrepareUiShader());
 				ctx->pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 			}
 			window->GetWindowSize(width, height);
@@ -19346,8 +19395,8 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// 服务端口 18491（避开既有 18390-18399、18490、18498/18499）。
 	int const port = 18491;
 
-	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 72 条
-	//（35 文件 + 1 source-omitted + 36 个 shader-module）。
+	// 资产浏览器的真实根口径（与 TestImGuiAssetBrowser 相同）：工程根 = 资源根的上级，源显示 on ⇒ 69 条
+	//（34 文件 + 1 source-omitted + 34 个 shader-module）。
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
 	::SetEnvironmentVariableA("CASCADED_EDITOR", "1");
@@ -19375,7 +19424,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	// `CASCADED_CEF_PANEL_URL`（例如 D1a 动态页，用来拍"间隔 ≥30 回调帧的两张面板截图"）或
 	// `CASCADED_CEF_GATE`（例如 no-cef-init，用来拍"显式错误态"）时，进入**截图保持模式**：
 	//   * 面板 URL 原样保留（不覆盖成 assets.html）；
-	//   * 跳过 assets.html 专属断言（资产树 72 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
+	//   * 跳过 assets.html 专属断言（资产树 69 条）与读数键/帧计数断言 —— 这些在 D1a 页或错误态下
 	//     本来就不成立，不是放松判据：默认路径（两个变量都没设）逐字不变，headless 路径逐字不变。
 	//   * 跑到第 6 段交互保持循环，供主循环 PrintWindow 截图，关窗后走正常关停。
 	// 判据不因此变弱：`CASCADED_CEF_PANEL_URL`/`CASCADED_CEF_GATE` 只有外部显式设置时才走这条路。
@@ -20117,9 +20166,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 		fail("E_EDITORSHELL_CEF_FRAME", "CEF 面板 40 秒内没有出帧（cef_started=" + readText("cef_started") +
 			"、cef_error=" + readText("cef_error") + "、panel_error=" + readText("shell_panel_error") + "）");
 	}
-	if (!waitForValue("cef_tree_files", "72", 40000))
+	if (!waitForValue("cef_tree_files", "69", 40000))
 	{
-		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 72（top=[" +
+		fail("E_EDITORSHELL_ASSET_TREE", "资产树条目数 " + readText("cef_tree_files") + " ≠ 69（top=[" +
 			readText("cef_tree_top") + "]、summary=" + readText("cef_tree_summary") + "、oracle_error=" +
 			readText("cef_oracle_error") + "、cef_error=" + readText("cef_error") + "）");
 	}
@@ -20131,9 +20180,9 @@ void TestEditorImGuiShell(TestContext& ctx)
 				readText("cef_tree_top") + "]）");
 		}
 	}
-	if (readText("cef_tree_summary").find("共 72 条") == std::string::npos)
+	if (readText("cef_tree_summary").find("共 69 条") == std::string::npos)
 	{
-		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 72 条」：" + readText("cef_tree_summary"));
+		fail("E_EDITORSHELL_ASSET_SUMMARY", "资产树 summary 不是「共 69 条」：" + readText("cef_tree_summary"));
 	}
 	CA_LOG("TestEditorImGuiShell 4.2：CEF 实时帧 {} 帧、oracle 资产树 {} 条、top=[{}]、summary={}"
 	       "（SceneView 空场景灰底已核）", readInt("cef_frame_count"), readText("cef_tree_files"),
@@ -20466,7 +20515,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       "（partial:N 为平台锁文件的既有行为，如实记录不判失败）", readText("cef_browser_closed"), cleanup);
 	}
 	CA_LOG("TestEditorImGuiShell 通过：C++ 帧宿主每帧驱动 OnFrame、五窗 + dock 主机存在、强制仅后端"
-	       "（state=running/shell=off）、SceneView 空场景灰底（含 1000x640 重建）、CEF 资产面板 72 条 + "
+	       "（state=running/shell=off）、SceneView 空场景灰底（含 1000x640 重建）、CEF 资产面板 69 条 + "
 	       "帧计数前进 + CEF 原生点击折叠（帧号差 ≤2）、连续交互 6 秒不未响应、读数键齐全、关停挂 CefShutdown");
 }
 
@@ -20507,7 +20556,7 @@ void TestDockDropRetarget(TestContext& ctx)
 	{
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		castl::shared_ptr<GPUGraph> initializeGraph = castl::make_shared<GPUGraph>();
-		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, probeWindow, initializeGraph.get());
+		ctx.pIMGUIContext->Initialize(ctx.editorConfigPath, probeWindow, initializeGraph.get(), ctx.PrepareUiShader());
 		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), initializeGraph);
 	}
 	int probeWidth = 0;
@@ -21007,15 +21056,20 @@ void TestEditorAgentControl(TestContext& ctx)
 	int const port = 18492;
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
-	const auto project = cacore::CascadedTemp::Root() / ("editor-scene-" + std::to_string(GetCurrentProcessId())
+	const std::string shaderCase = EnvTextA("CASCADED_SHADER_EDITOR_CASE");
+	const auto project = !shaderCase.empty() ? realProjectRoot : cacore::CascadedTemp::Root() / ("editor-scene-" + std::to_string(GetCurrentProcessId())
 		+ "-" + std::to_string(GetTickCount64()));
 	const auto content = project / "CAResources";
-	const auto products = project / "assets";
+	const auto products = shaderCase.empty() ? project / "assets" : std::filesystem::path(ctx.assetPath);
 	std::filesystem::create_directories(content / "Models");
 	std::filesystem::create_directories(content / "Shaders");
 	std::filesystem::create_directories(products);
-	std::filesystem::copy_file(realProjectRoot / "CAResources/Shaders/FinalBlit.slang", content / "Shaders/FinalBlit.slang");
-	std::ofstream(content / "Level.scene") << R"({"formatVersion":1,"scene":{"name":"Editor","entities":[]}})";
+	if (shaderCase.empty())
+	{
+		std::filesystem::copy_file(realProjectRoot / "CAResources/Shaders/FinalBlit.slang", content / "Shaders/FinalBlit.slang");
+		std::ofstream(content / "Level.scene") << R"({"formatVersion":1,"scene":{"name":"Editor","entities":[]}})";
+	}
+
 	bool const reloadAcceptance = EnvTextA("CASCADED_RELOAD_ACCEPTANCE") == "1";
 	if (reloadAcceptance) {
 		SetEnvironmentVariableA("CASCADED_RELOAD_PROBE_RESOURCE", "reload-settings.json");
@@ -21219,6 +21273,108 @@ void TestEditorAgentControl(TestContext& ctx)
 			command + "\",\"args\":" + argsJson + "}";
 	};
 
+	if (!shaderCase.empty())
+	{
+		SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
+		if (shaderCase == "third")
+		{
+			auto file = project / "ExamplePackage" / (ctx.backendName == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
+			auto mounted = dynamic_cast<IShaderLibraryMounts&>(*ctx.pGPUBackend).MountShaderLibrary("Example", file, ShaderManifestPath(file));
+			if (!mounted) fail("E_SHADER_PACKAGE", mounted.error);
+		}
+		auto open = [&]() {
+			auto result = sendCommand(900, agentCommandJson(900, "scene-asset-action", R"({"action":"open","path":"Level.scene"})"));
+			if (result.find("\"ok\":true") == result.npos) fail("E_SHADER_SCENE_OPEN", result);
+			runFrames(4);
+		};
+		if (shaderCase != "absent")
+		{
+			auto details = sendCommand(899, agentCommandJson(899, "asset-details", R"({"path":"Shaders/Imgui.slang","kind":"shader-source"})"));
+			if (details.find("\"ok\":true") == details.npos || details.find("Shaders/Imgui.slang") == details.npos)
+				fail("E_SHADER_PROJECT_SOURCE", details);
+		}
+		open();
+		bool const unavailable = shaderCase == "absent" || shaderCase == "corrupt" || shaderCase == "compile-error";
+		bool const mixed = shaderCase == "mixed";
+		auto diagnostics = readText("shell_scene_error");
+		if ((unavailable || mixed) == (diagnostics == "-") || readInt("scene_entities") != (mixed ? 2 : 1))
+			fail("E_SHADER_SCENE_DOCUMENT", diagnostics);
+		auto target = CreateCaptureRT(ctx, frameHost.width, frameHost.height);
+		frameHost.RunFrame(target);
+		bool ok = false;
+		auto ui = ReadbackRGBA(ctx, target, frameHost.width, frameHost.height, &ok);
+		if (!ok || std::count_if(ui.begin(), ui.end(), [](uint8_t n) { return n > 128 && n < 255; }) < 200)
+			fail("E_SHADER_SCENE_UI", "UI capture has no controls");
+		if (!unavailable)
+		{
+			bool matched = false;
+			cacore::Rect<float> rect{};
+			ctx.pIMGUIContext->GetSceneViewContentRect(0, &rect);
+			for (auto const& view : ctx.pIMGUIContext->GetTextureViewContexts())
+			{
+				if (view.m_SceneViewIndex != 0 || !view.m_ExternalTexture) continue;
+				auto desc = view.m_ExternalTexture->GetDescriptor();
+				auto rt = ReadbackRGBA(ctx, ImageHandle(view.m_ExternalTexture), desc.width, desc.height, &ok);
+				if (!ok) fail("E_SHADER_SCENE_CAPTURE", shaderCase);
+				auto color = PixelAtRGBA(rt, desc.width, desc.height, desc.width/2, desc.height/2);
+				auto display = PixelAtRGBA(ui, frameHost.width, frameHost.height, rect.x + rect.width/2, rect.y + rect.height/2);
+				int channel = shaderCase == "green" || shaderCase == "mixed" || shaderCase == "third" ? 1 : 0;
+				matched = color[channel] >= 250 && color[1-channel] <= 5 && display[channel] >= 250 && display[1-channel] <= 5;
+				CA_LOG("Editor shader case {} RT={} UI={}", shaderCase, DescribeRGBA(color), DescribeRGBA(display));
+			}
+			if (!matched) fail("E_SHADER_SCENE_PIXEL", shaderCase);
+		}
+		auto selected = sendCommand(901, agentCommandJson(901, "ui-action", R"({"target":"Console"})"));
+		if (selected.find("\"ok\":true") == selected.npos) fail("E_SHADER_CONSOLE", selected);
+		pumpUntil([&] { return readInt("cef_tab_visible") == 0; }, 10000, "Console tab");
+		auto status = readText("project_shader_console");
+		if (unavailable || shaderCase == "fallback")
+		{
+			if (status.find("Project") == status.npos || status.find(ctx.backendName) == status.npos)
+				fail("E_SHADER_CONSOLE_STATUS", status);
+			if ((shaderCase == "fallback" || shaderCase == "compile-error" || shaderCase == "corrupt") &&
+				status.find("Broken.slang") == status.npos) fail("E_SHADER_CONSOLE_SOURCE", status);
+			if (shaderCase == "corrupt" && status.find("SHA-256") == status.npos) fail("E_SHADER_CONSOLE_MANIFEST", status);
+			if (shaderCase == "fallback" && status.find("last_successful") == status.npos) fail("E_SHADER_CONSOLE_VERSION", status);
+		}
+		// Click the actual Save button, then reopen through the scene-asset command.
+		auto inspector = ImGui::FindWindowByName("Inspector");
+		auto& style = ImGui::GetStyle();
+		auto clickInspector = [&](float x) {
+			frameHost.syntheticMouse = true;
+			frameHost.mouseX = inspector->DC.CursorStartPos.x + x;
+			frameHost.mouseY = inspector->DC.CursorStartPos.y + ImGui::GetFontSize() + style.ItemSpacing.y +
+				(ImGui::GetFontSize() + style.ItemSpacing.y + 2*style.FramePadding.y)/2;
+			frameHost.mouseDown = false; runFrames(2);
+			frameHost.mouseDown = true; runFrames(1);
+			frameHost.mouseDown = false; runFrames(2);
+			frameHost.syntheticMouse = false;
+		};
+		clickInspector(14);
+		if (!std::filesystem::exists(products / "Level.scene")) fail("E_SHADER_SCENE_SAVE", "missing saved scene");
+		open();
+		if (readInt("scene_entities") != (mixed ? 2 : 1)) fail("E_SHADER_SCENE_REOPEN", shaderCase);
+		if (shaderCase == "green" || shaderCase == "third")
+		{
+			SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
+			clickInspector(2 * (ImGui::CalcTextSize("保存").x + 2*style.FramePadding.x + style.ItemSpacing.x) + 12);
+			pumpUntil([&] { return readInt("scene_play_graph") != 0; }, 10000, "play graph");
+			HostProbeReadings game;
+			game.values["graphSelf"] = readText("scene_play_graph");
+			auto image = ResolveProbeObjects(game).captureImage;
+			if (!image.IsValid()) fail("E_SHADER_PLAY", readText("scene_play_error"));
+			auto desc = image.GetExternalManagedTexture()->GetDescriptor();
+			auto pixels = ReadbackRGBA(ctx, image, desc.width, desc.height, &ok);
+			if (!ok) fail("E_SHADER_PLAY", "no readback");
+			auto color = PixelAtRGBA(pixels, desc.width, desc.height, desc.width/2, desc.height/2);
+			if (color[1] < 250 || color[0] > 5) fail("E_SHADER_PLAY", DescribeRGBA(color));
+			clickInspector(14);
+		}
+		client.Close();
+		SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		for (int n=0; n<10; ++n) { (void)host->Tick(.016); runFrames(1); }
+		return;
+	}
 	// ---- 1. 门控关：三条命令各回 E_AGENT_DISABLED（零原生调用的边界判据）----
 	{
 		int const beforeCalls = static_cast<int>(readInt("nativeCalls"));
@@ -22751,11 +22907,11 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 	std::string const vulkanModules = moduleReadings.Get("asset_modules_vulkan");
 	std::string const d3d12Modules = moduleReadings.Get("asset_modules_d3d12");
-	// 写死两库各 18（实测：CAAssets 下 VulkanShaderLibrary.shLib 与 D3D12ShaderLibrary.shLib 的
-	// m_ShaderFiles 声明条数都是 18）—— 提取链少给/多给、或读数键缺失都判红。
-	if (vulkanModules != "18" || d3d12Modules != "18")
+	// 写死两库各 17（实测：CAAssets 下 VulkanShaderLibrary.shLib 与 D3D12ShaderLibrary.shLib 的
+	// m_ShaderFiles 声明条数都是 17）—— 提取链少给/多给、或读数键缺失都判红。
+	if (vulkanModules != "17" || d3d12Modules != "17")
 	{
-		fail("E_CEFWEBPANEL_MODULE_READING", "每库模块数读数不是写死值 18/18（asset_modules_vulkan=" +
+		fail("E_CEFWEBPANEL_MODULE_READING", "每库模块数读数不是写死值 17/17（asset_modules_vulkan=" +
 			vulkanModules + "、asset_modules_d3d12=" + d3d12Modules + "）");
 	}
 	auto moduleSubRows = [](std::string const& text, char const* library) -> long long {
@@ -22772,20 +22928,20 @@ void TestCefWebPanel(TestContext& ctx)
 	};
 	long long const vulkanRows = moduleSubRows(readText("cef_tree_module_counts"), "VulkanShaderLibrary.shLib");
 	long long const d3d12Rows = moduleSubRows(readText("cef_tree_module_counts"), "D3D12ShaderLibrary.shLib");
-	if (vulkanRows != 18 || d3d12Rows != 18)
+	if (vulkanRows != 17 || d3d12Rows != 17)
 	{
 		fail("E_CEFWEBPANEL_MODULE_ROWS",
 			"库目录子行数 " + std::to_string(vulkanRows) + "/" + std::to_string(d3d12Rows) +
-			" ≠ 读数 18/18（cef_tree_module_counts=" + readText("cef_tree_module_counts") +
+			" ≠ 读数 17/17（cef_tree_module_counts=" + readText("cef_tree_module_counts") +
 			"；门控 off-modules 下这里必须判红）");
 	}
 	CA_LOG("TestCefWebPanel 3.1 模块：asset_modules_vulkan={}、asset_modules_d3d12={}、DOM 库子行={}（逐值相等）",
 		vulkanModules, d3d12Modules, readText("cef_tree_module_counts"));
 
-	if (!waitFor([&]() { return readText("cef_tree_files") == "72"; }, 40000))
+	if (!waitFor([&]() { return readText("cef_tree_files") == "69"; }, 40000))
 	{
 		fail("E_CEFWEBPANEL_CONTENT", "oracle 条目数 " + readText("cef_tree_files") +
-			" ≠ 72（36 条基线 + 36 个 shader-module；cef_oracle_error=" + readText("cef_oracle_error") + "）");
+			" ≠ 69（35 条基线 + 34 个 shader-module；cef_oracle_error=" + readText("cef_oracle_error") + "）");
 	}
 	{
 		std::string const top = readText("cef_tree_top");
@@ -22800,10 +22956,10 @@ void TestCefWebPanel(TestContext& ctx)
 		{
 			fail("E_CEFWEBPANEL_CONTENT_TREE", "资产树没有显示（cef_tree_present=" + readText("cef_tree_present") + "）");
 		}
-		if (readText("cef_tree_summary") != "共 72 条")
+		if (readText("cef_tree_summary") != "共 69 条")
 		{
 			fail("E_CEFWEBPANEL_CONTENT_SUMMARY",
-				"计数文本 \"" + readText("cef_tree_summary") + "\"，期望「共 72 条」");
+				"计数文本 \"" + readText("cef_tree_summary") + "\"，期望「共 69 条」");
 		}
 		CA_LOG("TestCefWebPanel 4.1 内容：oracle 条目数={}、顶层目录=[{}]、open=[{}]、计数={}（CDP 客户端）",
 		       readText("cef_tree_files"), top, readText("cef_tree_open"), readText("cef_tree_summary"));
@@ -22860,9 +23016,9 @@ void TestCefWebPanel(TestContext& ctx)
 		fail("E_CEFWEBPANEL_WS", "测试侧 list-assets 10 秒内没有 result");
 	}
 	std::vector<std::string> const entries = JsonAssetObjects(listResult);
-	if (entries.size() != 72u)
+	if (entries.size() != 69u)
 	{
-		fail("E_CEFWEBPANEL_WS", "测试侧独立清点条目数 " + std::to_string(entries.size()) + " ≠ 72：" + listResult);
+		fail("E_CEFWEBPANEL_WS", "测试侧独立清点条目数 " + std::to_string(entries.size()) + " ≠ 69：" + listResult);
 	}
 
 	// ---- asset-browser-v2 3.1：CEF 原生单击第一个可见文件行 → 选中 + 详情区 ----
@@ -23089,7 +23245,7 @@ void TestCefWebPanel(TestContext& ctx)
 	{
 		fail("E_CEFWEBPANEL_FILTER", "过滤输入注入失败（eval_result=" + evalResult + "）");
 	}
-	std::string const expectedCountText = "命中 " + std::to_string(expectedHits) + " / 共 72 条";
+	std::string const expectedCountText = "命中 " + std::to_string(expectedHits) + " / 共 69 条";
 	if (!waitFor([&]() {
 		    return readText("cef_tree_filter") == "slang" &&
 		           readText("cef_tree_visible") == std::to_string(expectedHits) &&
@@ -23121,9 +23277,9 @@ void TestCefWebPanel(TestContext& ctx)
 	{
 		fail("E_CEFWEBPANEL_FILTER", "清空过滤注入失败（eval_result=" + evalResult + "）");
 	}
-	// 清空后：可见回到基线 36（库目录默认折叠，36 个模块行不计可见），计数回「共 72 条」。
+	// 清空后：可见回到基线 35（库目录默认折叠，34 个模块行不计可见），计数回「共 69 条」。
 	if (!waitFor([&]() {
-		    return readText("cef_tree_visible") == "36" && readText("cef_tree_summary") == "共 72 条" &&
+		    return readText("cef_tree_visible") == "35" && readText("cef_tree_summary") == "共 69 条" &&
 		           readText("cef_tree_filter").empty();
 	    }, 20000))
 	{
@@ -23166,11 +23322,11 @@ void TestCefWebPanel(TestContext& ctx)
 		if (!evalPage("(function(){var e=document.getElementById('asset-filter');e.value='';"
 		              "e.dispatchEvent(new Event('input',{bubbles:true}));return 'ok';})()",
 		              &evalResult) ||
-		    !waitFor([&]() { return readText("cef_tree_visible") == "36"; }, 20000))
+		    !waitFor([&]() { return readText("cef_tree_visible") == "35"; }, 20000))
 		{
 			fail("E_CEFWEBPANEL_FILTER", "过滤收尾清空失败（可见=" + readText("cef_tree_visible") + "）");
 		}
-		CA_LOG("TestCefWebPanel 3.1 过滤：串 'slang' 命中 {} / 72（测试侧独立计算）、无命中串显示「无命中」、"
+		CA_LOG("TestCefWebPanel 3.1 过滤：串 'slang' 命中 {} / 69（测试侧独立计算）、无命中串显示「无命中」、"
 		       "清空还原 30 可见；刷新后重放过滤串（编辑器读数 cmds 累计条数增长证明重拉执行）", expectedHits);
 	}
 
@@ -23444,7 +23600,7 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 
 	CA_LOG("TestCefWebPanel 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、"
-	       "assets.html oracle 72 条（36 + 36 模块）+ 顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
+	       "assets.html oracle 69 条（35 + 34 模块）+ 顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
 	       "过滤收窄（独立计算命中数）+ 无命中 + 刷新重放、模块子行数 == asset_modules_*、过期丢弃（MutationObserver）、"
 	       "CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、"
 	       "两后端、关停挂 CefShutdown 且无句柄净增长/无子进程残留");
@@ -23491,6 +23647,8 @@ namespace
 		return false;
 	}
 }
+
+#include "ShaderLibraryTests.inc"
 
 struct TestEntry
 {
@@ -23786,6 +23944,18 @@ int main(int argc, char* argv[])
 	ctx.assetPath = (rootPath / "CAAssets").string();
 	ctx.editorConfigPath = (rootPath / "EditorConfigs").string();
 
+	const bool editorHost = testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl";
+	if (editorHost)
+	{
+		if (auto project = std::getenv("CASCADED_EDITOR_PROJECT_ROOT"); project && *project)
+		{
+			ctx.resourcePath = (std::filesystem::path(project) / "CAResources").string();
+			ctx.assetPath = (std::filesystem::path(project) / "CAAssets").string();
+		}
+		if (auto assets = std::getenv("CASCADED_EDITOR_ASSET_ROOT"); assets && *assets)
+			ctx.assetPath = assets;
+	}
+
 	// ---- Headless: Enable Vulkan Validation Layer ----
 	if (headlessFrames > 0)
 	{
@@ -23881,7 +24051,39 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath);
+	auto* mounts = dynamic_cast<IShaderLibraryMounts*>(ctx.pGPUBackend);
+	if (!mounts) return 1;
+	std::string filename = backendName == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib";
+	ctx.uiLibrary = testName == "TestIMGUI" ? "DemoUI" : "Editor";
+	if (editorHost)
+	{
+		try { ctx.PrepareUiShader(); }
+		catch (std::exception const& error) { std::cerr << error.what() << '\n'; return 1; }
+	}
+
+	if (testName != "TestIMGUI")
+	{
+		ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath);
+		auto file = std::filesystem::path(ctx.assetPath) / filename;
+		std::string diagnostic = mounts->ProjectImportError();
+		auto project = mounts->MountShaderLibrary("Project", file, ShaderManifestPath(file));
+		if (!project) diagnostic += "\n" + project.error;
+		else if (!diagnostic.empty()) diagnostic += "\nUsing last successful Project shader library: " + project.digest;
+		if (!diagnostic.empty())
+		{
+			diagnostic = "Project [" + std::string(backendName) + "] " + diagnostic;
+			std::cerr << diagnostic << '\n';
+		}
+		if (editorHost)
+		{
+			SetEnvironmentVariableW(L"CASCADED_REJECTED_PROJECT_SHADER_PATH", project ? nullptr : file.c_str());
+			int size = MultiByteToWideChar(CP_UTF8, 0, diagnostic.c_str(), -1, nullptr, 0);
+			std::wstring wide(size, L'\0');
+			MultiByteToWideChar(CP_UTF8, 0, diagnostic.c_str(), -1, wide.data(), size);
+			SetEnvironmentVariableW(L"CASCADED_PROJECT_SHADER_STATUS", wide.c_str());
+		}
+	}
+
 
 	// editor-asset-browser 3.2⑦：交互式视觉验收的**空根构造路径** —— 资源根可用环境变量覆盖（默认仍是
 	// 仓库根/CAAssets，不设时行为与之前逐字相同）。必须放在 ScanSourceDirectory **之后**：导入器会把

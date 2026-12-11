@@ -1768,8 +1768,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					continue;
 				}
 
-				vk::ShaderModule vertexShaderModule = pApp->GetOrCreateShaderModule(vertexProgramHash);
-				vk::ShaderModule fragmentShaderModule = pApp->GetOrCreateShaderModule(fragmentProgramHash);
+				vk::ShaderModule vertexShaderModule = pApp->GetOrCreateShaderModule(shaderInfo, vertexProgramHash);
+				vk::ShaderModule fragmentShaderModule = pApp->GetOrCreateShaderModule(shaderInfo, fragmentProgramHash);
 				if (!vertexShaderModule || !fragmentShaderModule)
 				{
 					CA_LOG_WARN("VulkanGraphExecutor: Failed to create shader module(s), skipping pipeline creation");
@@ -2084,7 +2084,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 				if (!hasCompute) continue;
 
-				vk::ShaderModule computeShaderModule = pApp->GetOrCreateShaderModule(computeProgramHash);
+				vk::ShaderModule computeShaderModule = pApp->GetOrCreateShaderModule(shaderInfo, computeProgramHash);
 				if (!computeShaderModule)
 				{
 					CA_LOG_WARN("VulkanGraphExecutor: Failed to create compute shader module, skipping pipeline creation");

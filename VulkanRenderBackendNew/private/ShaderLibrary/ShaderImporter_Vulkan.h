@@ -53,19 +53,14 @@ namespace graphics_backend
 		// Set compiler manager (following D3D12ShaderResourceImporter pattern)
 		void SetCompiler(ShaderCompilerSlang::IShaderCompilerManager* compiler);
 
-		// Set fallback source directory (Decision 2: bypasses CWD-dependent ScanSourceDirectory path)
-		void SetSourceDirectory(cafs::path const& path) { m_SourceDirectory = path; }
-
 		// Debug/test method
 		void Test();
+		std::string const& LastError() const { return m_LastError; }
 
 	private:
+		std::string m_LastError;
 		// IShaderCompilerManager instance
 		ShaderCompilerSlang::IShaderCompilerManager* m_ShaderCompilerManager = nullptr;
 
-		// Fallback source directory for .slang scanning (Decision 2+3)
-		// 管线传入的源根（`GetScanSourceDirectory()`）不存在时，Produce 回退到这个目录（如果配了）。
-		// 空 = 没有回退；导入器完全依赖 ScanSourceDirectory 传入的根。
-		cafs::path m_SourceDirectory;
 	};
 }

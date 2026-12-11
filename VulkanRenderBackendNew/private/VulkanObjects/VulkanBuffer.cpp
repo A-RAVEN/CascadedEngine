@@ -106,6 +106,7 @@ namespace graphics_backend
 			return m_MappedPtr;
 		}
 
+		if ((m_UsageFlags & EBufferUsage::eCpuAccess) == EBufferUsageFlags{}) return nullptr;
 		m_MappedPtr = GetApp()->GetMemoryManager().MapMemory(m_Allocation);
 		return m_MappedPtr;
 	}

@@ -10,6 +10,9 @@
 
 namespace resource_management
 {
+	// An immutable import that published its payload and manifest together.
+	struct IPublishedResource { virtual ~IPublishedResource() = default; };
+
 	// 资源接口也是**反向接口**（csharp-reverse-interface-binding）：C# 继承生成的 `ResourceBase`
 	// 实现 `byte[] Serialize()`，经反向代理被 C++ 资源系统与 TResource 同构地写进批。
 	// Deserialize 本批显式排除（`CA_BIND_SKIP`，理由见方法上方）：IOBatch 问不到剩余长度，

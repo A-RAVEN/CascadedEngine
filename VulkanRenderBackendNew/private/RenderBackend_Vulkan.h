@@ -1,6 +1,7 @@
 #pragma once
 #include <Utils/TypeTraits.h>
 #include <CRenderBackend.h>
+#include <ShaderLibraryArtifact.h>
 #include <CACore/CAModuleManager.h>
 #include <Utils/VulkanIncludes.h>
 #include <Utils/VulkanSubobjectBase.h>
@@ -43,10 +44,11 @@ namespace graphics_backend
 		std::string Error;
 	};
 
-	class RenderBackend_Vulkan : public CRenderBackend
+	class RenderBackend_Vulkan : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>
 	{
 	public:
-		RenderBackend_Vulkan() = default;
+		std::string ProjectImportError() const override { return m_ShaderImporter.LastError(); }
+		RenderBackend_Vulkan() : ShaderLibraryMounts("vulkan") {}
 		~RenderBackend_Vulkan();
 		void Init(cacore::IModuleManager* pModuleManager);
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) override;
@@ -120,7 +122,7 @@ namespace graphics_backend
 		}
 
 		// Cross-frame cache accessors (moved from VulkanGraphExecutor)
-		vk::ShaderModule GetOrCreateShaderModule(cahash::sha256_hash::result_type const& programHash);
+		vk::ShaderModule GetOrCreateShaderModule(ShaderInfo const& info, cahash::sha256_hash::result_type const& programHash);
 		vk::PipelineLayout GetOrCreatePipelineLayout(VulkanShaderResourceBindingInfo const& bindingInfo);
 		vk::DescriptorSetLayout GetOrCreateDescriptorSetLayout(VulkanDescriptorSetLayoutInfo const& setLayoutInfo);
 

@@ -1909,6 +1909,10 @@ namespace Scripting.Managed.Editor
         {
             errorMessage = string.Empty;
             sourceFiles.Clear();
+            string rejected = Environment.GetEnvironmentVariable("CASCADED_REJECTED_PROJECT_SHADER_PATH");
+            if (!string.IsNullOrEmpty(rejected) && string.Equals(Path.GetFullPath(rejected),
+                    Path.GetFullPath(shaderLibraryFullPath), StringComparison.OrdinalIgnoreCase))
+                return true; // The host already reports this artifact in Console. Source files remain browsable.
             if (!File.Exists(shaderLibraryFullPath))
             {
                 LogMissingShaderLibraryOnce(shaderLibraryFullPath);
