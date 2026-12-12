@@ -43,6 +43,7 @@ def verify(model, cpp, cs):
             elif delegates.get(field) != slot['managed']:
                 raise ValueError(f'{key}: managed slot {field} differs')
     missing = actual.keys() - seen - ({'TakeLastError'} if reverse else HELPERS)
+    missing = {key for key in missing if not re.fullmatch(r'Reserved_\d+', key)}
     if missing:
         raise ValueError(f'{name}: unaccounted slots {sorted(missing)}')
 

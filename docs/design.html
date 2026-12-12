@@ -393,14 +393,14 @@ static GPUGraph Record(GPUGraph graph, RenderPass pass,
 </section>
 <section id="codegen">
 <h2>CodeGen 审计与重构</h2>
-<p><span class="tag">设计提案 · 尚未实现</span> 建议保留 libclang、已有的对象句柄和函数表，把“C++ 声明如何变成 C# 接口”独立成一个可检查的步骤。图、Pass、Batch 和 Draw 的公开写法都应从 C++ 获得。宿主只定义视口与游戏会话的约束。</p>
+<p><span class="tag">绑定基础已落地</span> CodeGen 已经从 C++ 声明生成跨语言调用描述，固定函数表槽位，并在加载前验证兼容性。下文的 Pass、Batch 和 Draw 链式录制仍是下一阶段提案。</p>
 <p class="links"><a href="#cg-probes">复现实验</a><a href="#cg-coverage">生成范围</a><a href="#cg-builders">如何生成链式调用</a><a href="#cg-stages">重构顺序</a></p>
 <h3 id="cg-probes">返回对象与数组存活期</h3>
 <p>以下是用临时声明和真实生成器核对的结果。表中的状态区分已完成的修复和待实施的设计。</p>
 <table><thead><tr><th>状态</th><th>行为及使用方式</th></tr></thead><tbody>
 <tr><td>已修复<br>上传存活期</td><td>图像和缓冲均用 <code>graph.ScheduleData(handle, bytes, offset, true)</code>。调用返回前图已复制数据，可以复用原数组。传 false 时托管入口抛 ArgumentException，原生桥返回 1010，图中不会留下传输记录。</td></tr>
 <tr><td>已修复<br>返回对象身份</td><td>同类型引用也可能指向另一实例。下方 Self 可生成链式调用，Other 会被拒绝。转发方法可用 CA_BIND_SELF 声明契约。原生桥在调用后核对地址，虚函数覆盖违反契约时返回 1011。</td></tr>
-<tr><td>已复现<br>重载改变函数表</td><td>互换 Set(int) 和 Set(float) 的声明顺序，生成的首槽 Set 从 int 变成 float，Set_2 也随之交换。两端同步生成时仍能匹配。若混用不同版本，单靠接口编号无法判定槽位是否相同。应固定每个签名的槽位并在加载时校验整张表。</td></tr>
+<tr><td>已修复<br>重载顺序</td><td>第一次导入时，Set(int) 对应 Set，Set(float) 对应 Set_2。交换声明顺序后，两者的名字和偏移不变。显式添加 Set(double) 后取得 Set_3。删除 Set(int) 时原位置留空。</td></tr>
 </tbody></table>
 <pre><code>// C++ 最小复现。两个返回值的类型完全相同。
 CA_BIND()
@@ -454,12 +454,18 @@ batch.DrawCall(DrawCall::New().Draw(6));</code></pre>
 <tr><td>④ 生成并核对</td><td>原生桥写入调用方提供的空间，C# 包装方法负责分配和固定数组。两端复用同一条调用描述。独立检查读取实际函数表和托管委托，漏掉任一槽都会报告接口名和缺失项。</td></tr>
 <tr><td>⑤ 发布</td><td>生成器在临时目录写完整套产物。通过检查后才切换目录。输入头及其依赖、工具或编译参数改变都会触发重新生成。遇到错误，先修复日志里的首条诊断再构建，上一套成功产物仍可用。</td></tr>
 </tbody></table>
+<h3>我给 C++ 接口加了一个方法，接下来怎么做？</h3>
+<p>只改参数名、默认值或声明顺序时直接构建。新增或移除公开绑定方法时，先确认改变符合预期。如果是新登记的接口，先运行 <code>build.bat --config Debug --update-ids</code>。然后在仓库根目录执行以下两步。</p>
+<pre><code>build.bat --config Debug --update-methods
+build.bat --config Debug --render-fixtures</code></pre>
+<p>第一步根据当前头文件更新方法锁，新增槽位追加到末尾，已删除的槽位标记为退休。第二步只读锁并生成、编译两端。检查锁的差异，现有签名应保留原来的符号和偏移。把锁与声明改动一同提交。</p>
+<p><strong>升级时要同时替换宿主和托管程序集。</strong> 引擎入口从 ABI 12 的 56 字节变为 ABI 13 的 80 字节。加载时依次检查版本、大小和绑定指纹。旧版与新版混用会在版本检查时报错。若大小相同却出现指纹错误，日志会给出两端的指纹和首个有差异的接口。核对打包来源，重新部署同一次构建的整套文件。回退时也要成套恢复。</p>
 <h3 id="cg-stages">近期路线图与验收</h3>
 <p>托管游戏模块与可选 ECS 原型已于 2026 年 12 月 12 日归档。以下是六项变更的依赖顺序。A1 和 B 已完成，两条线在 C 汇合。</p>
 <table><thead><tr><th>顺序</th><th>交付目标</th></tr></thead><tbody>
 <tr><td>A1 · 已完成</td><td>修复返回对象身份和上传数据存活期。<br><code>harden-binding-lifetimes</code></td></tr>
 <tr><td>A2</td><td>已完成。两端共用调用描述，失败保留上次成功产物。<br><code>refactor-codegen-binding-model</code></td></tr>
-<tr><td>A3</td><td>基于 A2 的签名固定方法槽位，拒绝加载不兼容的函数表。<br><code>stabilize-binding-method-slots</code></td></tr>
+<tr><td>A3</td><td>已完成。固定重载符号和偏移，ABI 13 在加载前检查签名和布局。<br><code>stabilize-binding-method-slots</code></td></tr>
 <tr><td>B · 已完成</td><td>独立验证和修复原生计算分派与交错上传，提供 C++ 对照。<br><code>fix-gpu-graph-recording</code></td></tr>
 <tr><td>C</td><td>A3 和 B 完成后，生成可组合的绘制接口，测量并选择调用方式。<br><code>generate-gpu-graph-builders</code></td></tr>
 <tr><td>D</td><td>用 C 的接口迁移清屏、双 Pass 和网格工程，验证已有游戏仍能运行。<br><code>adopt-generated-viewport-graphs</code></td></tr>

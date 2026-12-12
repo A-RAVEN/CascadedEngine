@@ -212,15 +212,16 @@ namespace ca_bind_fixture
 
 		// 同名两签重载（任务 2.4）：无隐式转换歧义；第 1 槽保持 Overloaded、第 2 槽 Overloaded_2。
 		// 两个实现各带一个计数，CoreTests 用它证明"分别调用、互不冒充"。
-		virtual uint32_t Overloaded(uint32_t value)
-		{
-			++s_OverloadOneCalls;
-			return value + 1u;
-		}
+		// 故意把第二个重载移到前面，函数表仍须保持首次导入的偏移和符号。
 		virtual uint32_t Overloaded(uint32_t value, uint32_t add)
 		{
 			++s_OverloadTwoCalls;
 			return value + add;
+		}
+		virtual uint32_t Overloaded(uint32_t value)
+		{
+			++s_OverloadOneCalls;
+			return value + 1u;
 		}
 		static inline uint32_t s_OverloadOneCalls = 0u;
 		static inline uint32_t s_OverloadTwoCalls = 0u;

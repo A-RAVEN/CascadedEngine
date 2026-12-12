@@ -6918,6 +6918,7 @@ namespace bindemit
 } // namespace bindemit
 
 #include "BindingModel.h"
+#include "BindingSlots.h"
 
 namespace bindemit
 {
@@ -7001,21 +7002,6 @@ namespace bindemit
         std::vector<std::string> paramNames;
     };
 
-    std::vector<std::string> allSlotNames(std::vector<ReverseMethodPlan> const& plans)
-    {
-        std::vector<std::string> names;
-        for (ReverseMethodPlan const& plan : plans)
-        {
-            for (std::string const& decl : plan.slotDecls)
-            {
-                const std::size_t star = decl.find("(*");
-                const std::size_t close = decl.find(')', star);
-                names.push_back(decl.substr(star + 2, close - star - 2));
-            }
-        }
-        return names;
-    }
-
     // C# 托管桥的参数声明（`int p0`；bool 参数在 C ABI 上是 int）。
     std::vector<std::string> reverseCsSlotParamDecls(ReverseMethodPlan const& plan)
     {
@@ -7085,7 +7071,7 @@ namespace bindemit
         return 0;
     }
 
-    int emitReverseProducts(InterfaceShape const& shape, CallIndex& calls,
+    int emitReverseProducts(InterfaceShape const& shape, CallIndex& calls, MethodLock const& methodLock,
                             std::map<std::string, InterfaceShape const*> const& reverseByShort,
                             std::set<std::string> const& reverseKnown,
                             char const* filePath, std::size_t handleIndexBits,
@@ -7143,9 +7129,9 @@ namespace bindemit
                 method.params[0].first.find('*') != std::string::npos)
             {
                 plan.kind = 3;
-                plan.slotDecls.push_back("uint64_t (*SerializeLen)(void* user)");
+                plan.slotDecls.push_back("uint64_t (*" + method.abiName + "Len)(void* user)");
                 plan.slotCsTypes.push_back("delegate* unmanaged<void*, ulong>");
-                plan.slotDecls.push_back("uint64_t (*SerializeCopy)(void* user, void* dst, uint64_t cap)");
+                plan.slotDecls.push_back("uint64_t (*" + method.abiName + "Copy)(void* user, void* dst, uint64_t cap)");
                 plan.slotCsTypes.push_back("delegate* unmanaged<void*, void*, ulong, ulong>");
                 plans.push_back(std::move(plan));
                 continue;
@@ -7193,9 +7179,9 @@ namespace bindemit
                     continue;
                 }
                 plan.kind = 2;
-                plan.slotDecls.push_back("uint64_t (*" + method.name + "Len)(void* user)");
+                plan.slotDecls.push_back("uint64_t (*" + method.abiName + "Len)(void* user)");
                 plan.slotCsTypes.push_back("delegate* unmanaged<void*, ulong>");
-                plan.slotDecls.push_back("uint64_t (*Copy" + method.name +
+                plan.slotDecls.push_back("uint64_t (*Copy" + method.abiName +
                                          ")(void* user, char* dst, uint64_t cap)");
                 plan.slotCsTypes.push_back("delegate* unmanaged<void*, byte*, ulong, ulong>");
                 plans.push_back(std::move(plan));
@@ -7298,7 +7284,7 @@ namespace bindemit
             {
                 slotReturn = "void*";
             }
-            plan.slotDecls.push_back(slotReturn + " (*" + method.name + ")(" +
+            plan.slotDecls.push_back(slotReturn + " (*" + method.abiName + ")(" +
                                      joinWith(slotParams, ", ") + ")");
             std::string csSlotReturn;
             if (plan.kind == 0)
@@ -7335,6 +7321,7 @@ namespace bindemit
         // 错误通道槽（所有反向接口共用）：取实现侧的异常文本。
         const std::string takeErrorDecl = "uint64_t (*TakeLastError)(void* user, char* dst, uint64_t cap)";
         const std::string takeErrorCs = "delegate* unmanaged<void*, byte*, ulong, ulong>";
+        std::vector<BindingSlot> callbackSlots;
         std::vector<std::string> allSlotDecls;
         std::vector<std::string> allSlotCs;
         for (ReverseMethodPlan const& plan : plans)
@@ -7345,12 +7332,20 @@ namespace bindemit
                 auto start = decl.find("(*") + 2;
                 calls.at(plan.method).slots.push_back({decl.substr(start, decl.find(')', start) - start),
                                                        decl, plan.slotCsTypes[index]});
-                allSlotDecls.push_back(decl);
-                allSlotCs.push_back(plan.slotCsTypes[index]);
+                callbackSlots.push_back(calls.at(plan.method).slots.back());
             }
         }
-        allSlotDecls.push_back(takeErrorDecl);
-        allSlotCs.push_back(takeErrorCs);
+        callbackSlots.push_back({"TakeLastError", takeErrorDecl, takeErrorCs});
+        if (!methodLock.order(shape, calls, callbackSlots, [](const std::string& name) {
+                return BindingSlot{name, "void (*" + name + ")(void)", "delegate* unmanaged<void>", true};
+            })) return 1;
+        std::vector<std::string> slotNames;
+        for (const auto& slot : callbackSlots)
+        {
+            allSlotDecls.push_back(slot.native);
+            allSlotCs.push_back(slot.managed);
+            slotNames.push_back(slot.name);
+        }
         const std::string allSlotDeclText = joinWith(allSlotDecls, ", ");
         const std::string allSlotCsText = joinWith(allSlotCs, ", ");
 
@@ -7547,7 +7542,7 @@ namespace bindemit
                 cpp += "            setError(" + linear + "_ERROR_CALLBACK_WRONG_THREAD, "
                        "\"非注册线程调用反向接口 " + method.name + "（C# 覆写未执行）\");\n";
                 cpp += "            return;\n        }\n";
-                cpp += "        if (m_slots." + method.name + " != nullptr)\n        {\n";
+                cpp += "        if (m_slots." + method.abiName + " != nullptr)\n        {\n";
                 std::vector<std::string> args;
                 for (std::size_t index = 0; index < plan.params.size(); ++index)
                 {
@@ -7555,7 +7550,7 @@ namespace bindemit
                                        ? ("(" + plan.paramNames[index] + " ? 1 : 0)")
                                        : plan.paramNames[index]);
                 }
-                cpp += "            m_slots." + method.name + "(m_user" +
+                cpp += "            m_slots." + method.abiName + "(m_user" +
                        (args.empty() ? std::string() : ", " + joinWith(args, ", ")) + ");\n";
                 cpp += "            const auto detail = takeImplementationError();\n";
                 cpp += "            if (!detail.empty()) { throw cascaded_reverse::ReverseBindingError("
@@ -7572,7 +7567,7 @@ namespace bindemit
                 // 空槽守卫必须**按返回类型给值**：非 void 方法裸 `return ;` 是 C2561（实测过：
                 // 夹具的 `int32_t Add` 守卫漏了返回值）。`return {};` 对标量 / castl::string /
                 // 指针都成立（值初始化），void 根本走不到这里（kind 0 单独处理）。
-                cpp += "        if (m_slots." + method.name + " == nullptr) { return {}; }\n";
+                cpp += "        if (m_slots." + method.abiName + " == nullptr) { return {}; }\n";
                 std::vector<std::string> args;
                 for (std::size_t index = 0; index < plan.params.size(); ++index)
                 {
@@ -7580,7 +7575,7 @@ namespace bindemit
                                        ? ("(" + plan.paramNames[index] + " ? 1 : 0)")
                                        : plan.paramNames[index]);
                 }
-                const std::string call = "m_slots." + method.name + "(m_user" +
+                const std::string call = "m_slots." + method.abiName + "(m_user" +
                                          (args.empty() ? std::string() : ", " + joinWith(args, ", ")) + ")";
                 if (reverseSpecIsBool(plan.retScalar))
                 {
@@ -7598,16 +7593,16 @@ namespace bindemit
                 cpp += "    " + bareType(method.returnSpelling) + " " + method.name + "(" + paramText + ")" +
                        constSuffix + " override\n    {\n";
                 cpp += "        reportPendingError(\"" + method.name + "\");\n";
-                cpp += "        const uint64_t needed = (m_slots." + method.name + "Len != nullptr) ? "
-                       "m_slots." + method.name + "Len(m_user) : UINT64_MAX;\n";
+                cpp += "        const uint64_t needed = (m_slots." + method.abiName + "Len != nullptr) ? "
+                       "m_slots." + method.abiName + "Len(m_user) : UINT64_MAX;\n";
                 cpp += "        if (needed == UINT64_MAX) { setError(" + linear +
                        "_ERROR_REVERSE_EXCEPTION, takeImplementationError()); return "
                        + bareType(method.returnSpelling) + "(); }\n";
                 cpp += "        " + bareType(method.returnSpelling) +
                        " text(static_cast<std::size_t>(needed), '\\0');\n";
                 cpp += "        if (needed > 0u)\n        {\n";
-                cpp += "            const uint64_t written = (m_slots.Copy" + method.name + " != nullptr) ? "
-                       "m_slots.Copy" + method.name + "(m_user, text.data(), needed) : UINT64_MAX;\n";
+                cpp += "            const uint64_t written = (m_slots.Copy" + method.abiName + " != nullptr) ? "
+                       "m_slots.Copy" + method.abiName + "(m_user, text.data(), needed) : UINT64_MAX;\n";
                 cpp += "            if (written == UINT64_MAX || written > needed) { setError(" + linear +
                        "_ERROR_REVERSE_EXCEPTION, takeImplementationError()); return "
                        + bareType(method.returnSpelling) + "(); }\n";
@@ -7624,8 +7619,8 @@ namespace bindemit
                 cpp += "            setError(" + linear + "_ERROR_CALLBACK_WRONG_THREAD, "
                        "\"非注册线程调用反向接口 " + method.name + "（C# 覆写未执行）\");\n";
                 cpp += "            return;\n        }\n";
-                cpp += "        const uint64_t length = (m_slots.SerializeLen != nullptr) ? "
-                       "m_slots.SerializeLen(m_user) : UINT64_MAX;\n";
+                cpp += "        const uint64_t length = (m_slots." + method.abiName + "Len != nullptr) ? "
+                       "m_slots." + method.abiName + "Len(m_user) : UINT64_MAX;\n";
                 cpp += "        if (length == UINT64_MAX)\n        {\n";
                 cpp += "            const std::string detail = takeImplementationError();\n";
                 cpp += "            setError(" + linear + "_ERROR_REVERSE_EXCEPTION, detail.empty() ? "
@@ -7634,8 +7629,8 @@ namespace bindemit
                 cpp += "        std::vector<unsigned char> buffer(static_cast<std::size_t>(length));\n";
                 cpp += "        uint64_t written = 0u;\n";
                 cpp += "        if (length > 0u)\n        {\n";
-                cpp += "            written = (m_slots.SerializeCopy != nullptr) ? "
-                       "m_slots.SerializeCopy(m_user, buffer.data(), length) : UINT64_MAX;\n";
+                cpp += "            written = (m_slots." + method.abiName + "Copy != nullptr) ? "
+                       "m_slots." + method.abiName + "Copy(m_user, buffer.data(), length) : UINT64_MAX;\n";
                 cpp += "            if (written == UINT64_MAX || written > length)\n            {\n";
                 cpp += "                const std::string detail = takeImplementationError();\n";
                 cpp += "                setError(" + linear + "_ERROR_REVERSE_EXCEPTION, detail.empty() ? "
@@ -7652,7 +7647,7 @@ namespace bindemit
             cpp += "    " + plan.objectTargetQualified + "* " + method.name + "(" + paramText + ")" +
                    constSuffix + " override\n    {\n";
             cpp += "        reportPendingError(\"" + method.name + "\");\n";
-            cpp += "        if (m_slots." + method.name + " == nullptr) { return nullptr; }\n";
+            cpp += "        if (m_slots." + method.abiName + " == nullptr) { return nullptr; }\n";
             std::vector<std::string> args;
             for (std::size_t index = 0; index < plan.params.size(); ++index)
             {
@@ -7660,7 +7655,7 @@ namespace bindemit
                                    ? ("(" + plan.paramNames[index] + " ? 1 : 0)")
                                    : plan.paramNames[index]);
             }
-            cpp += "        void* created = m_slots." + method.name + "(m_user" +
+            cpp += "        void* created = m_slots." + method.abiName + "(m_user" +
                    (args.empty() ? std::string() : ", " + joinWith(args, ", ")) + ");\n";
             cpp += "        if (created == nullptr)\n        {\n";
             cpp += "            const std::string detail = takeImplementationError();\n";
@@ -7742,8 +7737,7 @@ namespace bindemit
         cpp += "extern \"C\" uint64_t " + linear + "__CreateImpl(void* user, " + allSlotDeclText +
                ", void (*releaseUser)(void* user))\n{\n";
         cpp += "    " + linear + "Proxy* proxy = new " + linear + "Proxy(user, " +
-               joinWith(allSlotNames(plans), ", ") + (allSlotNames(plans).empty() ? "" : ", ") +
-               "TakeLastError, releaseUser);\n";
+               joinWith(slotNames, ", ") + ", releaseUser);\n";
         cpp += "    std::shared_ptr<void> owner(static_cast<void*>(proxy), [](void* released) { delete static_cast<" +
                linear + "Proxy*>(released); });\n";
         cpp += "    const uint64_t handle = " + linear + "_registerStrongHandle(proxy, owner);\n";
@@ -7754,8 +7748,7 @@ namespace bindemit
         cpp += "extern \"C\" void* " + linear + "__CreateProxy(void* user, " + allSlotDeclText +
                ", void (*releaseUser)(void* user), uint64_t* outHandle)\n{\n";
         cpp += "    " + linear + "Proxy* proxy = new " + linear + "Proxy(user, " +
-               joinWith(allSlotNames(plans), ", ") + (allSlotNames(plans).empty() ? "" : ", ") +
-               "TakeLastError, releaseUser);\n";
+               joinWith(slotNames, ", ") + ", releaseUser);\n";
         cpp += "    const uint64_t handle = " + linear + "_registerBorrowHandle(proxy);\n";
         cpp += "    if (handle == 0u) { delete proxy; if (outHandle != nullptr) { *outHandle = 0u; } "
                "return nullptr; }\n";
@@ -7789,7 +7782,7 @@ namespace bindemit
                "_takeStrongHandle(handle));\n}\n\n";
         cpp += "extern \"C\" uint32_t " + linear + "__GetApi(uint32_t version, uint32_t size, " +
                linear + "Api_v2* out)\n{\n";
-        cpp += "    if (out == nullptr || version != 2u || size < static_cast<uint32_t>(sizeof(" + linear +
+        cpp += "    if (out == nullptr || version != 2u || size != static_cast<uint32_t>(sizeof(" + linear +
                "Api_v2))) { return 0u; }\n";
         cpp += "    " + linear + "Api_v2 table{};\n";
         cpp += "    table.abi_version = 2u;\n";
@@ -7907,11 +7900,8 @@ namespace bindemit
         std::string csBridgeRefsText;
         {
             std::vector<std::string> refs;
-            for (std::string const& slotName : allSlotNames(plans))
-            {
-                refs.push_back("&On" + slotName);
-            }
-            refs.push_back("&OnTakeLastError");
+            for (const auto& slot : callbackSlots)
+                refs.push_back(slot.retired ? "null" : "&On" + slot.name);
             refs.push_back("&OnReleaseUser");
             csBridgeRefsText = joinWith(refs, ", ");
         }
@@ -7982,7 +7972,7 @@ namespace bindemit
                 cs += "        [UnmanagedCallersOnly]\n";
                 {
                     const std::vector<std::string> slotParams = reverseCsSlotParamDecls(plan);
-                    cs += "        static void On" + method.name + "(void* user" +
+                    cs += "        static void On" + method.abiName + "(void* user" +
                           (slotParams.empty() ? "" : ", " + joinWith(slotParams, ", ")) + ")\n        {\n";
                 }
                 cs += "            try\n            {\n";
@@ -8000,7 +7990,7 @@ namespace bindemit
                 cs += "        [UnmanagedCallersOnly]\n";
                 {
                     const std::vector<std::string> slotParams = reverseCsSlotParamDecls(plan);
-                    cs += "        static " + std::string(plan.retScalar->csNative) + " On" + method.name +
+                    cs += "        static " + std::string(plan.retScalar->csNative) + " On" + method.abiName +
                           "(void* user" + (slotParams.empty() ? "" : ", " + joinWith(slotParams, ", ")) +
                           ")\n        {\n";
                 }
@@ -8032,7 +8022,7 @@ namespace bindemit
             if (plan.kind == 2)
             {
                 cs += "        [UnmanagedCallersOnly]\n";
-                cs += "        static ulong On" + method.name + "Len(void* user)\n        {\n";
+                cs += "        static ulong On" + method.abiName + "Len(void* user)\n        {\n";
                 cs += "            try\n            {\n";
                 cs += "                " + baseName + " target = Target(user);\n";
                 cs += "                string result = target." + method.name + "(" +
@@ -8043,7 +8033,7 @@ namespace bindemit
                 cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
                 cs += "                return ulong.MaxValue;\n            }\n        }\n\n";
                 cs += "        [UnmanagedCallersOnly]\n";
-                cs += "        static ulong OnCopy" + method.name + "(void* user, byte* destination, ulong capacity)\n        {\n";
+                cs += "        static ulong OnCopy" + method.abiName + "(void* user, byte* destination, ulong capacity)\n        {\n";
                 cs += "            try\n            {\n";
                 cs += "                " + baseName + " target = Target(user);\n";
                 cs += "                byte[] bytes = StateOf(target).StringBuffer ?? Array.Empty<byte>();\n";
@@ -8061,7 +8051,7 @@ namespace bindemit
             if (plan.kind == 3)
             {
                 cs += "        [UnmanagedCallersOnly]\n";
-                cs += "        static ulong OnSerializeLen(void* user)\n        {\n";
+                cs += "        static ulong On" + method.abiName + "Len(void* user)\n        {\n";
                 cs += "            try\n            {\n";
                 cs += "                " + baseName + " target = Target(user);\n";
                 cs += "                StateOf(target).Serialized = target." + method.name + "();\n";
@@ -8070,7 +8060,7 @@ namespace bindemit
                 cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
                 cs += "                return ulong.MaxValue;\n            }\n        }\n\n";
                 cs += "        [UnmanagedCallersOnly]\n";
-                cs += "        static ulong OnSerializeCopy(void* user, void* destination, ulong capacity)\n        {\n";
+                cs += "        static ulong On" + method.abiName + "Copy(void* user, void* destination, ulong capacity)\n        {\n";
                 cs += "            try\n            {\n";
                 cs += "                " + baseName + " target = Target(user);\n";
                 cs += "                byte[] bytes = StateOf(target).Serialized ?? Array.Empty<byte>();\n";
@@ -8089,7 +8079,7 @@ namespace bindemit
             cs += "        [UnmanagedCallersOnly]\n";
             {
                 const std::vector<std::string> slotParams = reverseCsSlotParamDecls(plan);
-                cs += "        static void* On" + method.name + "(void* user" +
+                cs += "        static void* On" + method.abiName + "(void* user" +
                       (slotParams.empty() ? "" : ", " + joinWith(slotParams, ", ")) + ")\n        {\n";
             }
             cs += "            try\n            {\n";
@@ -8139,8 +8129,10 @@ namespace bindemit
     int run(const char* filePath, const char* outDir, const std::vector<const char*>& clangArgs,
             const std::string& auditScriptPath, unsigned handleIndexBits, unsigned handleGenerationBits,
             std::string const& registryPartLabel, std::string const& registryPartDir,
-            std::string const& idLockPath, std::string const& idScope)
+            std::string const& idLockPath, std::string const& idScope, std::string const& methodLockPath)
     {
+        MethodLock methodLock;
+        if (!methodLock.load(methodLockPath)) return 1;
         std::vector<const char*> args;
         args.push_back("-std=c++20");
         args.push_back("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
@@ -8297,6 +8289,7 @@ namespace bindemit
             for (InterfaceShape& shape : reverseShapes)
             {
                 shape.isReverse = true;
+                for (auto& method : shape.methods) method.abiName = method.name;
             }
             // 反向接口必须真的找到类定义（标注写了但没有类 = 生成期拒绝）。
             int missingReverse = 0;
@@ -9448,14 +9441,28 @@ namespace bindemit
                     return 1;
                 }
             }
-            for (const auto* group : {&shapes, &reverseShapes})
+            for (auto* group : {&shapes, &reverseShapes})
             {
-                for (const auto& shape : *group)
+                for (auto& shape : *group)
                 {
                     auto marker = std::find_if(markers.begin(), markers.end(), [&](auto const& m) {
                         return m.declarationLine == shape.declarationLine && m.reverse == (group == &reverseShapes);
                     });
-                    if (marker != markers.end()) planCalls(plans, shape, *marker);
+                    if (marker == markers.end())
+                    {
+                        std::fprintf(stderr, "CodeGen: missing declaration for %s\n", shape.qualifiedName.c_str());
+                        clang_disposeTranslationUnit(unit);
+                        clang_disposeIndex(index);
+                        return 1;
+                    }
+                    methodLock.arrange(shape);
+                    planCalls(plans, shape, *marker);
+                    if (!methodLock.assign(shape, plans, group == &reverseShapes))
+                    {
+                        clang_disposeTranslationUnit(unit);
+                        clang_disposeIndex(index);
+                        return 1;
+                    }
                 }
             }
             for (InterfaceShape const& shape : shapes)
@@ -9864,7 +9871,7 @@ namespace bindemit
                     return 1;
                 }
                 int emitted = 0;
-                const int result = emitReverseProducts(shape, plans, reverseByShort, reverseKnownNames,
+                const int result = emitReverseProducts(shape, plans, methodLock, reverseByShort, reverseKnownNames,
                                                        filePath, handleIndexBits, handleGenerationBits, outDir,
                                                        &emitted);
                 if (result != 0)
@@ -11522,6 +11529,9 @@ namespace bindemit
             // 版本从 1 升到 2（任务 5.10）：表头在 abi_version / size 之后多两个错误通道槽。
             // 两侧 `GetApi` 的"版本相等且大小相等"双校验因此自然拦住上一版产物 —— 不需要
             // 另加一条兼容判断，旧表拿到新版本号直接返回 0。
+            if (!methodLock.order(shape, plans, tableSlots, [](const std::string& name) {
+                    return TableSlot{name, "void (*" + name + ")(void)", "nullptr", "void"};
+                })) return 1;
             cpp += "typedef struct " + linear + "Api_v2 {\n";
             cpp += "    uint32_t abi_version;\n";
             cpp += "    uint32_t size;\n";
@@ -11612,6 +11622,7 @@ namespace bindemit
                       std::to_string(tableHeaderBytes) + " + 8 * " + std::to_string(tableSlots.size()) + ";\n";
                 for (TableSlot const& slot : tableSlots)
                 {
+                    if (slot.init == "nullptr") { ++memberIndex; continue; }
                     // 托管侧的字段声明也从这里出：一个槽一行 `delegate* unmanaged<…>`
                     cs += "        public static delegate* unmanaged<" + slot.csType + "> " + slot.name + ";\n";
                     cpp += "static_assert(offsetof(" + linear + "Api_v2, " + slot.name + ") == " +
@@ -11984,6 +11995,7 @@ namespace bindemit
                     unsigned slotIndex = 0;
                     for (TableSlot const& slot : tableSlots)
                     {
+                        if (slot.init == "nullptr") { ++slotIndex; continue; }
                         cs += "            " + slot.name + " = (delegate* unmanaged<" + slot.csType +
                               ">)*(void**)(table + " + std::to_string(8u + 8u * slotIndex) + ");\n";
                         ++slotIndex;
@@ -13637,7 +13649,7 @@ namespace bindemit
         char const* hostSymbol;       // 非空 = 装配成宿主固定名函数
     };
 
-    // 9 个字段的顺序与宽度就是 ABI（csharp-native-direct-binding 6.2：v10 重建 —— 桥五类的五个编号字段
+    // v13 在 v12 的 56 字节后追加整体指纹和只读诊断表（csharp-native-direct-binding 6.2：v10 重建 —— 桥五类的五个编号字段
     // 随退役删除，布局从 14 字段 / 80 字节缩到 9 字段 / 56 字节）。两侧的 struct 与装配代码都从这一张表发出。
     EngineApiFieldSpec const kEngineApiFields[] = {
         { "uint32_t", "abi_version", "uint", "AbiVersion", nullptr, nullptr },
@@ -13662,6 +13674,9 @@ namespace bindemit
           "get_binding_layout_field",
           "delegate* unmanaged<uint, uint, uint, byte*, uint, byte*, uint, ulong*, uint>",
           "GetBindingLayoutField", nullptr, "CSharpHostBindingLayoutField" },
+        { "uint64_t", "binding_fingerprint", "ulong", "BindingFingerprint", nullptr, nullptr },
+        { "uintptr_t", "fingerprint_entries", "nuint", "FingerprintEntries", nullptr, nullptr },
+        { "uint64_t", "fingerprint_count", "ulong", "FingerprintCount", nullptr, nullptr },
     };
 
     // 把字段声明拼成合法 C++：函数指针类型的名字必须写在 `(*` 之后
@@ -13927,7 +13942,7 @@ namespace bindemit
 
         std::string header;
         header += "// 由 CodeGen --emit-registry 生成，勿手改。\n";
-        header += "// 编号唯一来源：各接口头上的 CA_BIND(编号) 标注。\n";
+        header += "// 编号唯一来源：interface-ids.lock。\n";
         header += "// 登记输入（按编号排序）：\n";
         for (RegistryEntry const& entry : entries)
         {
@@ -13944,9 +13959,9 @@ namespace bindemit
         }
         header += "\n// 生成接口表的 ABI 版本（生成器固定 2u，本 change 不提升；窗口两表与渲染五表同版）\n";
         header += "inline constexpr uint32_t kBindingInterfaceTableVersion = 2u;\n";
-        header += "// 跨边界函数表版本（csharp-bindings-namespace-alignment 4.1：v10 → v11；身份链改完整限定名，布局不变 9 字段 / 56 字节）\n";
-        header += "inline constexpr uint32_t kEngineApiVersion = 12u;\n";
-        header += "inline constexpr uint32_t kEngineApiSize = 56u;\n\n";
+        header += "// 跨边界函数表版本。v13 追加绑定签名指纹。\n";
+        header += "inline constexpr uint32_t kEngineApiVersion = 13u;\n";
+        header += "inline constexpr uint32_t kEngineApiSize = 80u;\n\n";
         header += "// 交给托管侧的函数表。字段顺序与宽度就是 ABI —— 只许在末尾追加。\n";
         header += "struct EngineApi\n{\n";
         for (EngineApiFieldSpec const& field : kEngineApiFields)
@@ -13954,9 +13969,9 @@ namespace bindemit
             header += "    " + cppFieldDeclaration(field) + "\n";
         }
         header += "};\n\n";
-        header += "static_assert(sizeof(EngineApi) == 56u,\n";
-        header += "              \"生成的 EngineApi 必须是 56 字节（9 字段：4 + 4 + 8×5 + 4 + 4）\");\n";
-        header += "static_assert(kEngineApiSize == 56u, \"kEngineApiSize 必须与 sizeof(EngineApi) 一致\");\n\n";
+        header += "static_assert(sizeof(EngineApi) == 80u,\n";
+        header += "              \"生成的 EngineApi 必须是 80 字节（原 56 字节 + 指纹、诊断表地址和条目数各 8 字节）\");\n";
+        header += "static_assert(kEngineApiSize == 80u, \"kEngineApiSize 必须与 sizeof(EngineApi) 一致\");\n\n";
         header += "// 宿主固定名字的实现钩子：实现留手写（log / echo / 实例查找 / 错误出口 / 默认实例工厂 /\n";
         header += "// 角色登记），登记表只按固定名字调用它们 —— 逐接口分支不再存在。\n";
         header += "extern \"C\" void CSharpHostManagedLog(int level, uint8_t const* utf8, uint64_t len);\n";
@@ -13991,6 +14006,7 @@ namespace bindemit
         cpp += "// 由 CodeGen --emit-registry 生成，勿手改。\n";
         cpp += "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#include <stdio.h>\n";
         cpp += "#include \"BindingRegistry.Bindings.h\"\n";
+        cpp += "#include \"BindingFingerprints.h\"\n";
         cpp += "// 逐接口产物：路由直接调它们生成的 GetApi / 布局查询入口。\n";
         for (RegistryEntry const& entry : entries)
         {
@@ -14112,6 +14128,12 @@ namespace bindemit
             {
                 cpp += "        api.size = static_cast<uint32_t>(sizeof(EngineApi));\n";
             }
+            else if (cppName == "binding_fingerprint")
+            {
+                cpp += "        api.binding_fingerprint = kBindingFingerprint;\n";
+                cpp += "        api.fingerprint_entries = reinterpret_cast<uintptr_t>(kBindingFingerprints);\n";
+                cpp += "        api.fingerprint_count = kBindingFingerprintCount;\n";
+            }
             else if (std::string(cppName) == "get_interface_api")
             {
                 cpp += "        api.get_interface_api = &GetInterfaceApi;\n";
@@ -14159,8 +14181,8 @@ namespace bindemit
         cs += "    }\n\n";
         cs += "    /// <summary>生成的 ABI 常量与接口编号清单（Host.cs 只读这里，不再手抄）。</summary>\n";
         cs += "    internal static unsafe class EngineApiBindings\n    {\n";
-        cs += "        public const uint AbiVersion = 12;\n";
-        cs += "        public const uint Size = 56;\n";
+        cs += "        public const uint AbiVersion = 13;\n";
+        cs += "        public const uint Size = 80;\n";
         cs += "        public const uint TableVersion = 2;\n\n";
         for (RegistryEntry const& entry : entries)
         {
@@ -14421,6 +14443,7 @@ int main(int argc, char** argv)
     std::string registryPartLabel;
     std::string registryPartDir;
     // 编号锁（本 change 任务 1.2）：登记表输入的编号从锁文件读，段名区分宿主 / 夹具两个号空间。
+    std::string methodLockPath;
     std::string idLockPath;
     std::string idScope;
     // 句柄位宽（任务 2.9）：序号位默认 48、代际位默认 16，合法范围由"两者之和不超过 64"约束
@@ -14489,6 +14512,10 @@ int main(int argc, char** argv)
         {
             if (i + 1 < argc)
                 registryPartDir = argv[++i];
+        }
+        else if (a == "--method-lock" && i + 1 < argc)
+        {
+            methodLockPath = argv[++i];
         }
         else if (a == "--id-lock")
         {
@@ -14565,7 +14592,7 @@ int main(int argc, char** argv)
         const std::string effectivePartDir = registryPartDir.empty() ? std::string(outDir) : registryPartDir;
         const int bindingResult =
             bindemit::run(filePath, outDir, clangArgs, auditScript, handleIndexBits, handleGenerationBits,
-                          registryPartLabel, effectivePartDir, idLockPath, idScope);
+                          registryPartLabel, effectivePartDir, idLockPath, idScope, methodLockPath);
         std::fprintf(stderr, "CodeGen: --emit-binding 返回 %d\n", bindingResult);
         return bindingResult;
     }

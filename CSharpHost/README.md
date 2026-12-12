@@ -4,7 +4,7 @@
 
 游戏程序集可以实现 `IProjectRendering`，为编辑预览和游戏窗口分别注册绘制代码。宿主拥有输出纹理和窗口呈现，工程可通过 `CASCADED_GAME_ASSEMBLY` 选择游戏程序集。[管线接口与三个独立工程示例](../docs/project-rendering.md)
 
-函数表（`EngineApi`）当前是 **v12**、56 字节（9 字段；桥五类的五个编号字段已随退役删除），字段顺序就是 ABI、只许在末尾追加：
+函数表（`EngineApi`）当前是 **v13**、80 字节（12 字段）。新增字段只能追加。
 
 | 字段 | 从哪一版起 | 作用 |
 |---|---|---|
@@ -13,9 +13,11 @@
 | `get_interface_api` | v2（v4 加实例名参数） | 按 (接口编号, 实例名) 取该接口的函数表与实例；`size == 0` 是"只问大小"的探针调用 |
 | `window_interface_id` / `window_system_interface_id` | v3 | 接口编号由引擎侧单向下发，托管侧不手抄 |
 | `get_binding_layout_type` / `get_binding_layout_field` | v5 | 布局清单的引擎侧读数（真实 `sizeof` / `offsetof`）：托管 `Host.Boot` 逐项比对后才允许绑定 |
-| `script_render_backend_interface_id` / `script_render_graph_interface_id` / `script_render_target_interface_id` | v6 | 脚本渲染适配面的三个编号（3 / 4 / 5）；后端表有默认实例，图与目标表是目标类型表 |
-| `script_shader_struct_interface_id` | v7 | 脚本参数结构表的编号（6）；与图、目标同属目标类型表（没有默认实例） |
-| `script_texture_interface_id` | v8 | 脚本只读纹理表的编号（7）；同样属目标类型表（没有默认实例） |
+| `binding_fingerprint` | v13 | 生成的整体绑定指纹 |
+| `fingerprint_entries` | v13 | 静态只读诊断表地址，逐项记录限定名和指纹 |
+| `fingerprint_count` | v13 | 诊断表条目数 |
+
+**v13** 在原有布局末尾追加 64 位 `binding_fingerprint`。托管启动先读版本和大小，再检查两端的非零指纹。指纹覆盖所有绑定表、调用签名和布局。只有通过这些检查才能使用回调。失败时宿主从 GetLastError 获取诊断并以 3 退出，版本、大小和指纹不符的 Boot 返回值分别为 1、2 和 7。升级和回退时请成套更换原生宿主与托管程序集。
 
 **v12（csharp-bindings-namespace-alignment 7.1）**：补 `GPUBuffer` 直绑（第六原生接口、编号 8），
 `CreateGPUBuffer` 解 SKIP；函数表布局不变（仍 9 字段 / 56 字节），版本号 11 → 12。
@@ -31,9 +33,9 @@
 暴露的几项实现（`log` / `echo` / 实例查找 / 错误出口 / 默认实例工厂 / 角色登记）。
 
 `sizeof(EngineApi)` 由**生成的** `BindingRegistry.Bindings.h` 里的
-`static_assert(sizeof(EngineApi) == 56u)` 由编译器核对：v10 的正文 = 4 + 4 + 8×5 + 4 + 4 = 56 字节，8 字节对齐没有尾部填充；
+`static_assert(sizeof(EngineApi) == 80u)` 由编译器核对。v13 末尾增加 24 字节。v10 的正文 = 4 + 4 + 8×5 + 4 + 4 = 56 字节，8 字节对齐没有尾部填充；
 旧版 v8 追加一个 `uint32_t` 后正文 76 字节、按 8 字节对齐补到 **80 字节**
-（不是 72）；v9 布局不变，v10 因删字段缩到 56 字节（不是 80）。
+（不是 72）；v9 布局不变，v10 因删字段缩到 56 字节，v13 增加指纹及诊断后恢复到 80 字节。
 
 接口编号表（编号**在 `Tools/CodeGen/interface-ids.lock` 里，构建时核对；发号经 `--update-ids`**，由生成器发射成
 `kBindingInterfaceId*` 常量与 `EngineApi.Bindings.cs` 的编号常量；这里只是给它一个可读的名字）：
@@ -474,6 +476,15 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | 变量 | 作用 | 默认 |
 |---|---|---|
 | `CASCADED_CSHARP_RUNTIMECONFIG` | 指定托管侧的 `runtimeconfig.json` 路径 | `<bin>\Scripting.Managed.runtimeconfig.json` |
+| `CASCADED_PIPELINE_PROBE=1` | 输出工程管线的 project-output 场景状态 | 不设 |
+| `CASCADED_REJECTED_PROJECT_SHADER_PATH` | 宿主已报告拒绝的工程着色器库路径，编辑器跳过该产物的加载 | 不设 |
+| `CASCADED_SCENE_MESH_PHASE` | 引用网格测试阶段，非空时记录 referenced-mesh 状态 | 不设 |
+| `CASCADED_SCOPED_TASK_TEST=1` | 启用脚本任务测试并记录 script-task-scene 状态 | 不设 |
+| `CASCADED_TEST_OFFSCREEN=1` | 使用离屏测试路径 | 不设 |
+| `CASCADED_TEST_SCENE_SIZE` | 测试场景尺寸，格式为宽x高，例如 480x240 | 不设 |
+| `CASCADED_CSHARP_SELFTEST=size-mismatch` | 仅 Debug，模拟短表且指纹为零，必须先报告大小错误 | 不设 |
+| `CASCADED_CSHARP_SELFTEST=fingerprint-missing` | 仅 Debug，模拟缺失指纹 | 不设 |
+| `CASCADED_CSHARP_SELFTEST=fingerprint-mismatch` | 仅 Debug，注入同大小异签名的指纹 | 不设 |
 | `CASCADED_CSHARP_SELFTEST=abi-mismatch` | **仅 Debug**：引擎侧故意把 `abi_version` 加一，用来构造"ABI 不符"失败路径 | 不设 |
 | `CASCADED_CSHARP_SELFTEST=throw` | **仅 Debug**：托管侧第一次 `Tick` 抛一个异常，用来构造"托管抛异常"失败路径 | 不设 |
 | `CASCADED_CSHARP_SELFTEST=layout-mismatch` | **仅 Debug**：引擎侧把布局清单第一条字段的偏移加 8，模拟"引擎与托管清单不同源"；`Host.Boot` 必须拒绝启动并点名字段 | 不设 |
@@ -545,7 +556,7 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | 托管程序集缺失 | `CSharpHost 初始化失败（退出码 3）：解析托管入口 Boot 失败，返回 -2146233079（程序集 …\bin\Scripting.Managed.dll）；找过的路径：…\hostfxr.dll、…\Scripting.Managed.runtimeconfig.json` |
 | 配置路径不存在 | `CSharpHost 初始化失败（退出码 3）：找不到托管侧的 runtimeconfig.json：…\bad.runtimeconfig.json；找过的路径：C:\Program Files\dotnet\host\fxr\10.0.2\hostfxr.dll、…\bad.runtimeconfig.json` |
 | 配置要的运行时版本本机没有 | `hostfxr_initialize_for_runtime_config 返回 -2147450730（…；配置里要的框架版本：7.0.0；本机已装的运行时版本：10.0.2、8.0.23、8.0.6、9.0.12）` |
-| 函数表 ABI 版本不符 | `CSharpHost 自检开关已生效：故意把 abi_version 改成 13（真实值 12）` + `[托管侧] ABI 版本不符：引擎 13，托管侧期望 12` + `CSharpHost 初始化失败（退出码 3）：托管侧 Boot 返回错误码 1（引擎侧 ABI 版本 12、函数表 56 字节；0 = 成功）；找过的路径：…` |
+| 函数表 ABI 版本不符 | `ABI 版本不符：引擎 14，托管侧期望 13` |
 | 托管方法抛异常 | `[托管侧] Tick 抛异常：InvalidOperationException: …` + 引擎侧收到错误码 **4**；进程**不崩**。当前测试操作算失败，`GPUBackendTester` 按既有约定返回 **1**（不是无条件 0）；`Tools/check_csharp_host_failures.py` 按此断言 |
 
 ## 关闭
@@ -564,9 +575,9 @@ Select-String -LiteralPath $env:TEMP\csharp.out -Pattern '托管侧|IScriptHost|
 实测输出（节选）：
 
 ```
-[托管侧] 托管侧已启动：ABI 版本 12、函数表 56 字节
+[托管侧] 托管侧已启动：ABI 版本 13、函数表 80 字节
 [托管侧] 回调引擎 Echo(42) 得到 43
-CSharpHost：托管运行时已就绪（加载耗时 = 43 ms；函数表 56 字节，ABI v12）
+CSharpHost：托管运行时已就绪（加载耗时 = 43 ms；函数表 80 字节，ABI v13）
 IScriptHost 已取到：IsAvailable = true
 ```
 

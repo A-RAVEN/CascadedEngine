@@ -835,6 +835,21 @@ namespace cs_script
 				CA_LOG_ERR("CSharpHost 自检开关已生效：故意把 abi_version 改成 {}（真实值 {}）",
 					api.abi_version, kEngineApiVersion);
 			}
+			else if (SelfTestMode() == "size-mismatch")
+			{
+				api.size = static_cast<uint32_t>(offsetof(EngineApi, binding_fingerprint));
+				api.binding_fingerprint = 0;
+			}
+			else if (SelfTestMode() == "fingerprint-missing")
+			{
+				api.binding_fingerprint = 0;
+			}
+			else if (SelfTestMode() == "fingerprint-mismatch")
+			{
+				static_assert(kIncompatibleFingerprint != 0 && kIncompatibleFingerprint != kBindingFingerprint);
+				api.binding_fingerprint = kIncompatibleFingerprint;
+				api.fingerprint_entries = reinterpret_cast<uintptr_t>(kIncompatibleFingerprints);
+			}
 #endif
 			CA_LOG("CSharpHost：引擎侧 OnGetInterfaceApi 的地址 = {:X}，函数表 {} 字节",
 				reinterpret_cast<uintptr_t>(api.get_interface_api), api.size);

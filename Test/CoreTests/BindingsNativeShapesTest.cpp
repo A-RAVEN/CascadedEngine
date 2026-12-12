@@ -341,11 +341,17 @@ bool RunBindingsNativeShapesTest()
 		"静态工厂返回的纯标量记录没有逐字段搬回") && ok;
 
 	// ---- 重载序数槽（任务 2.4）：第 1 槽保持现名、第 2 槽 `_2`；两实现计数互不冒充 ----
+	using NativeTable = ca_bind_fixture__IBindNativeShapeApi_v2;
+	static_assert(offsetof(NativeTable, Overloaded) == 160);
+	static_assert(offsetof(NativeTable, Overloaded_2) == 168);
+	NativeTable api{};
+	if (!Expect(ca_bind_fixture__IBindNativeShape__GetApi(2, sizeof(api), &api) == sizeof(api) &&
+	            api.Overloaded && api.Overloaded_2, "重载函数表未完整加载")) return false;
 	const uint32_t oneBefore = ca_bind_fixture::IBindNativeShape::s_OverloadOneCalls;
 	const uint32_t twoBefore = ca_bind_fixture::IBindNativeShape::s_OverloadTwoCalls;
-	ok = Expect(ca_bind_fixture__IBindNativeShape__Overloaded(&fake, 10u) == 11u,
+	ok = Expect(api.Overloaded(&fake, 10u) == 11u,
 		"重载第 1 槽没有命中 Overloaded(uint32_t) 的实现") && ok;
-	ok = Expect(ca_bind_fixture__IBindNativeShape__Overloaded_2(&fake, 10u, 5u) == 15u,
+	ok = Expect(api.Overloaded_2(&fake, 10u, 5u) == 15u,
 		"重载第 2 槽没有命中 Overloaded(uint32_t, uint32_t) 的实现") && ok;
 	ok = Expect(ca_bind_fixture::IBindNativeShape::s_OverloadOneCalls == oneBefore + 1u &&
 	            ca_bind_fixture::IBindNativeShape::s_OverloadTwoCalls == twoBefore + 1u,

@@ -1319,6 +1319,7 @@ CODEGEN_REGISTRIES = [
 
 # 接口编号的唯一来源（本 change 任务 1.2）：入库锁文件。构建只核对、不改写；
 # 发号只走 `python build.py --update-ids`（转成逐头的 `CodeGen --update-ids`）。
+METHOD_LOCK = PROJECT_DIR / "Tools" / "CodeGen" / "binding-methods.lock"
 INTERFACE_ID_LOCK = PROJECT_DIR / "Tools" / "CodeGen" / "interface-ids.lock"
 
 # 原生四头（csharp-native-direct-binding 2.2）：它们是被别的模块 include 的接口头，
@@ -1494,6 +1495,7 @@ def _binding_inputs(tool: Path, includes: dict, dependencies: set[str]) -> dict:
     changes = PROJECT_DIR / "openspec" / "changes"
     files = {tool, tool.with_name("libclang.dll"), Path(__file__).resolve(),
              codegen_dir / "check_bindable_audit.py", INTERFACE_ID_LOCK,
+             codegen_dir / "binding_fingerprint.py", codegen_dir / "binding_slots.py",
              *codegen_dir.glob("*.lock"),
              *changes.glob("*/evidence/bindable-audit.md"),
              *changes.glob("archive/*/evidence/bindable-audit.md"),
@@ -1581,7 +1583,7 @@ def build_bindings(force: bool = False) -> list[str]:
 
 
 def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
-                   dependencies: set[str]) -> list[str]:
+                   dependencies: set[str], *, discovery: bool = False) -> list[str]:
     repo_root = PROJECT_DIR
     script = repo_root / "Tools" / "CodeGen" / "check_bindable_audit.py"
     failures: list[str] = []
@@ -1637,6 +1639,8 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                "--audit-script", str(script)] + [
                    f"--known-interface={short}={qualified}"
                    for short, qualified in known if qualified not in own_interfaces.get(header, set())]
+        if CODEGEN_REGISTRIES and not discovery:
+            cmd += ["--method-lock", str(METHOD_LOCK)]
         for part_dir, scope, tag in registry_membership.get(header, []):
             cmd += ["--registry-part", tag, "--registry-part-dir", str(part_dir),
                     "--id-lock", str(INTERFACE_ID_LOCK), "--id-scope", scope]
@@ -1735,7 +1739,41 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                          "EngineApi.Bindings.cs"):
             if not (product_dir / filename).is_file():
                 failures.append(f"{label}：缺少登记产物 {filename}（目录 {product_dir}）")
+    if not failures and CODEGEN_REGISTRIES and not discovery:
+        from Tools.CodeGen.binding_fingerprint import write_fingerprints
+        write_fingerprints(out_dir)
     return failures
+
+
+def update_methods(initial: bool) -> int:
+    """Import the last complete tables, or discover changes without publishing a build."""
+    from Tools.CodeGen.binding_slots import update
+    if initial:
+        # Import from the actual prior release, never reassign by today's declaration order.
+        products = BUILD_DIR / "codegen" / "bindings"
+        stamp = json.loads((products / _BINDING_STAMP).read_text(encoding="utf8"))
+        if stamp["products"] != _binding_products(products):
+            raise ValueError("previous binding products changed since publication")
+        check = METHOD_LOCK.with_name("check_binding_model.py")
+        if subprocess.call([sys.executable, str(check), "--product-dir", str(products)]):
+            return 1
+        update(METHOD_LOCK, products, initial=True)
+        return 0
+    if error := ensure_codegen_tool():
+        print(error)
+        return 1
+    entries = json.loads((BUILD_DIR / "compile_commands.json").read_text(encoding="utf8"))
+    includes = {h: _binding_includes(entries, h) for h, _, _ in CODEGEN_BINDINGS}
+    with tempfile.TemporaryDirectory(prefix="discover-", dir=BUILD_DIR) as scratch:
+        products = Path(scratch)
+        errors = _emit_bindings(BUILD_DIR / "bin" / "CodeGen.exe", products,
+                                includes, set(), discovery=True)
+        if errors:
+            print("\n".join(errors))
+            return 1
+        update(METHOD_LOCK, products, initial=False)
+    return 0
+
 
 def update_interface_ids() -> int:
     """发号入口（本 change 任务 1.2）：逐登记输入跑 `CodeGen --update-ids`，只改锁文件。
@@ -1811,6 +1849,8 @@ def main() -> None:
     NINJA_FILE = BUILD_DIR / "build.ninja"
 
     # 发号入口（本 change 任务 1.2）：只改锁文件，不 configure、不编译、不产绑定。
+    if "--import-methods" in args or "--update-methods" in args:
+        sys.exit(update_methods("--import-methods" in args))
     if "--update-ids" in args:
         sys.exit(update_interface_ids())
 
@@ -1877,6 +1917,10 @@ def main() -> None:
         for msg in codegen_failures:
             print(f"  - {msg}")
         print("=" * 60)
+        # Failed publication leaves the previous ABI on disk. Never compile a
+        # new host against it, or copy a partially upgraded binary set.
+        if binding_failures:
+            sys.exit(1)
     started = time.perf_counter()
     build(target)
     build_seconds = time.perf_counter() - started

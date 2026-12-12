@@ -146,7 +146,7 @@ CHANNEL_SLOTS = {"LastErrorCode", "LastErrorText", "ResolveHandle", "ReleaseHand
 # 这三份是**跨接口**产物，不是"一个接口一份"的绑定产物：逐接口判据（桩 / 两侧对齐 / 表面 /
 # 错误码 / 共享值类型）必须跳过它们，另由 `check_registry()` 按编号表与 EngineApi 形状判。
 REGISTRY_PRODUCT_NAMES = {"BindingRegistry.Bindings.cpp", "BindingRegistry.Bindings.cs",
-                          "EngineApi.Bindings.cs"}
+                          "EngineApi.Bindings.cs", "BindingFingerprints.Bindings.cs"}
 
 
 def is_registry_product(path: Path) -> bool:
@@ -393,7 +393,7 @@ def read_lock_scope(scope: str) -> dict[int, str]:
     return numbers
 
 
-# `EngineApi` 的 9 个字段（C++ 名 / C# 名，顺序就是 ABI；6.2 的 v10 重建：桥五类编号字段已删）。两侧必须逐字段同序。
+# `EngineApi` 的 12 个字段（C++ 名 / C# 名，顺序就是 ABI；6.2 的 v10 重建：桥五类编号字段已删）。两侧必须逐字段同序。
 ENGINE_API_FIELD_PAIRS = [
     ("abi_version", "AbiVersion"),
     ("size", "Size"),
@@ -404,6 +404,9 @@ ENGINE_API_FIELD_PAIRS = [
     ("window_system_interface_id", "WindowSystemInterfaceId"),
     ("get_binding_layout_type", "GetBindingLayoutType"),
     ("get_binding_layout_field", "GetBindingLayoutField"),
+    ("binding_fingerprint", "BindingFingerprint"),
+    ("fingerprint_entries", "FingerprintEntries"),
+    ("fingerprint_count", "FingerprintCount"),
 ]
 # 逐字段的**逐字声明**（C++ 侧）：除了名字，宽度与函数指针形状也必须同 v8 手写表一致。
 # 只数名字会放过"函数指针把名字写了两遍"这种编译不过的产物（实际踩过一次）。
@@ -420,6 +423,9 @@ ENGINE_API_FIELD_DECLARATIONS = [
     "uint32_t nameCap, uint64_t* sizeBytes, uint32_t* fieldCount);",
     "uint32_t (*get_binding_layout_field)(uint32_t interfaceId, uint32_t typeIndex, uint32_t fieldIndex, "
     "char* name, uint32_t nameCap, char* typeName, uint32_t typeCap, uint64_t* offsetBytes);",
+    "uint64_t binding_fingerprint;",
+    "uintptr_t fingerprint_entries;",
+    "uint64_t fingerprint_count;",
 ]
 
 # ---- 共享公开值类型（csharp-render-binding-foundations 任务 1.1 / 2.3）----
@@ -1963,10 +1969,10 @@ def check_registry(product_dir: Path, expected_numbers: dict[int, str],
     四类断言：
       ① 编号对账：生成物里的「编号 → 接口完整限定名」必须与期望表逐项相同（缺 / 多 / 改号 /
          换限定名都报，并点名差异）；
-      ② `EngineApi` 形状：C++ struct 恰好 9 个字段、顺序与 `ENGINE_API_FIELD_PAIRS` 相同、
-         `static_assert(sizeof(EngineApi) == 56u`、`kEngineApiVersion = 12`、`kEngineApiSize = 56`；
-      ③ 同一次生成的托管对照：`EngineApiMirror` 恰好 9 个字段、顺序与 C++ 侧逐字段对上，
-         `AbiVersion = 12`、`Size = 56`、逐接口编号常量与 ① 一致；
+      ② `EngineApi` 形状：C++ struct 恰好 12 个字段、顺序与 `ENGINE_API_FIELD_PAIRS` 相同、
+         `static_assert(sizeof(EngineApi) == 80u`、`kEngineApiVersion = 13`、`kEngineApiSize = 80`；
+      ③ 同一次生成的托管对照：`EngineApiMirror` 恰好 12 个字段、顺序与 C++ 侧逐字段对上，
+         `AbiVersion = 13`、`Size = 80`、逐接口编号常量与 ① 一致；
       ④ （主登记表）装配代码里 7 个编号字段必须引用生成常量，不许回落到 0。
     """
     problems: list[str] = []
@@ -2015,12 +2021,12 @@ def check_registry(product_dir: Path, expected_numbers: dict[int, str],
         problems.append("  登记表：一个编号都没读到")
 
     # ② C++ EngineApi 形状
-    if re.search(r"inline constexpr uint32_t kEngineApiVersion = 12u;", header) is None:
-        problems.append("  登记表：kEngineApiVersion 不是 11u")
-    if re.search(r"inline constexpr uint32_t kEngineApiSize = 56u;", header) is None:
-        problems.append("  登记表：kEngineApiSize 不是 56u")
-    if "static_assert(sizeof(EngineApi) == 56u" not in header:
-        problems.append("  登记表：缺 `static_assert(sizeof(EngineApi) == 56u`")
+    if re.search(r"inline constexpr uint32_t kEngineApiVersion = 13u;", header) is None:
+        problems.append("  登记表：kEngineApiVersion 不是 13u")
+    if re.search(r"inline constexpr uint32_t kEngineApiSize = 80u;", header) is None:
+        problems.append("  登记表：kEngineApiSize 不是 80u")
+    if "static_assert(sizeof(EngineApi) == 80u" not in header:
+        problems.append("  登记表：缺 `static_assert(sizeof(EngineApi) == 80u`")
     struct_match = ENGINE_API_STRUCT_RE.search(header)
     if struct_match is None:
         problems.append("  登记表：找不到 `struct EngineApi { ... };`")
@@ -2031,18 +2037,18 @@ def check_registry(product_dir: Path, expected_numbers: dict[int, str],
             cpp_fields.append(function_name or variable_name)
         expected_cpp = [cpp for cpp, _cs in ENGINE_API_FIELD_PAIRS]
         if cpp_fields != expected_cpp:
-            problems.append(f"  登记表：C++ EngineApi 字段 {cpp_fields} 与期望 9 字段 {expected_cpp} 不一致")
-        if len(cpp_fields) != 9:
-            problems.append(f"  登记表：C++ EngineApi 字段数是 {len(cpp_fields)}，期望 9")
+            problems.append(f"  登记表：C++ EngineApi 字段 {cpp_fields} 与期望 12 字段 {expected_cpp} 不一致")
+        if len(cpp_fields) != 12:
+            problems.append(f"  登记表：C++ EngineApi 字段数是 {len(cpp_fields)}，期望 12")
         for declaration in ENGINE_API_FIELD_DECLARATIONS:
             if ("    " + declaration) not in header:
                 problems.append(f"  登记表：EngineApi 缺少逐字声明 `{declaration}`")
 
     # ③ 托管对照
-    if "public const uint AbiVersion = 12;" not in cs:
-        problems.append("  登记表：C# 侧 AbiVersion 不是 11")
-    if "public const uint Size = 56;" not in cs:
-        problems.append("  登记表：C# 侧 Size 不是 56")
+    if "public const uint AbiVersion = 13;" not in cs:
+        problems.append("  登记表：C# 侧 AbiVersion 不是 13")
+    if "public const uint Size = 80;" not in cs:
+        problems.append("  登记表：C# 侧 Size 不是 80")
     mirror_match = ENGINE_API_MIRROR_RE.search(cs)
     if mirror_match is None:
         problems.append("  登记表：找不到 `struct EngineApiMirror { ... }`")
@@ -2051,9 +2057,9 @@ def check_registry(product_dir: Path, expected_numbers: dict[int, str],
         cs_fields = re.findall(r"^\s*public\s+[^;=]+\s+(\w+)\s*;", mirror_match.group(1), re.M)
         expected_cs = [cs for _cpp, cs in ENGINE_API_FIELD_PAIRS]
         if cs_fields != expected_cs:
-            problems.append(f"  登记表：C# EngineApiMirror 字段 {cs_fields} 与期望 9 字段 {expected_cs} 不一致")
-        if len(cs_fields) != 9:
-            problems.append(f"  登记表：C# EngineApiMirror 字段数是 {len(cs_fields)}，期望 9")
+            problems.append(f"  登记表：C# EngineApiMirror 字段 {cs_fields} 与期望 12 字段 {expected_cs} 不一致")
+        if len(cs_fields) != 12:
+            problems.append(f"  登记表：C# EngineApiMirror 字段数是 {len(cs_fields)}，期望 12")
     if "public const uint TableVersion = 2;" not in cs:
         problems.append("  登记表：C# 侧 TableVersion 不是 2（生成接口表版本必须保持 2）")
     for number, qualified in sorted(expected_numbers.items()):
@@ -2063,6 +2069,11 @@ def check_registry(product_dir: Path, expected_numbers: dict[int, str],
     table_entries = re.findall(r"new InterfaceTable\(", cs)
     if len(table_entries) != len(expected_numbers):
         problems.append(f"  登记表：C# 绑定清单条目 {len(table_entries)} 个，期望 {len(expected_numbers)} 个")
+
+    if "api.binding_fingerprint = kBindingFingerprint;" not in cpp:
+        problems.append("  登记表：缺少绑定指纹装配")
+    if "public ulong BindingFingerprint;" not in cs:
+        problems.append("  登记表：托管绑定指纹必须是 ulong")
 
     # ④ 主登记表：EngineApi 的编号字段必须装配到生成常量（不是 0）。
     # 6.2 的 ABI v10：桥五类的五个编号字段已从 struct 删除（布局 14 字段 / 80 字节 → 9 字段 / 56 字节），
@@ -2297,7 +2308,7 @@ def main() -> int:
 
     # 5.1：桥与它的表面判据一起退役（原生五类表面的判据在 check_surface_matrix / 原生夹具里）。
 
-    # ---- 登记表（本 change 任务 1.3 / 6.2）：编号对账 + EngineApi 两侧 9 字段 + v10 / 56 字节 ----
+    # ---- 登记表（本 change 任务 1.3 / 6.2）：编号对账 + EngineApi 两侧 12 字段 + v13 / 80 字节 ----
     registry_problems = check_registry(product_dir, host_numbers,
                                        require_engine_api_ids=True, contiguous_from=1)
     for problem in registry_problems:

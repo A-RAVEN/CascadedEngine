@@ -48,6 +48,40 @@ namespace Scripting.Managed
         private const int ErrAbiNull = 3;
         private const int ErrException = 4;
         private const int ErrLayout = 5;
+        private const int ErrBindingFingerprint = 7;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FingerprintEntry
+        {
+            public IntPtr Name;
+            public ulong Value;
+        }
+
+        // The v13 diagnostic block contains data only, never callable entries.
+        private static string FirstBindingDifference(EngineApiMirror* api)
+        {
+            if (api->BindingFingerprint == 0 || api->FingerprintEntries == 0 ||
+                api->FingerprintCount == 0 || api->FingerprintCount > 4096)
+                return string.Empty;
+            var entries = (FingerprintEntry*)api->FingerprintEntries;
+            var expected = BindingFingerprints.Entries;
+            int count = (int)api->FingerprintCount;
+            for (int i = 0; i < Math.Max(count, expected.Length); ++i)
+            {
+                string name = i < count ? Marshal.PtrToStringUTF8(entries[i].Name) : null;
+                ulong actual = i < count ? entries[i].Value : 0;
+                if (i >= expected.Length || expected[i].Name != name)
+                {
+                    if (i >= expected.Length || (name != null && string.CompareOrdinal(name, expected[i].Name) < 0))
+                        return $"，接口 {name} 引擎 0x{actual:X16}，托管侧不存在";
+                    return $"，接口 {expected[i].Name} 引擎不存在，托管侧期望 0x{expected[i].Value:X16}";
+                }
+                if (actual != expected[i].Value)
+                    return $"，接口 {name} 引擎 0x{actual:X16}，托管侧期望 0x{expected[i].Value:X16}";
+            }
+            return string.Empty;
+        }
+
         // unified-content-resource-model 1.2（design D7）：缺游戏程序集 / 游戏程序集里没有 IGameScript 实现。
         // 与缺 Scripting.Managed 同口径 —— 引擎侧据非零码以退出码 3 失败，并在日志里点名缺失的文件。
         private const int ErrGameAssembly = GameAssembly.ErrorCode;
@@ -65,10 +99,11 @@ namespace Scripting.Managed
 
                 var api = (EngineApiMirror*)apiPointer;
 
+                // Only read the common prefix until version and size match.
+                // CSharpHost obtains failures via LastError, without using this table.
                 if (api->AbiVersion != EngineApiBindings.AbiVersion)
                 {
                     s_lastError = $"ABI 版本不符：引擎 {api->AbiVersion}，托管侧期望 {EngineApiBindings.AbiVersion}";
-                    LogVia(api, s_lastError); // 失败也要让引擎侧看到"两边的版本号"
                     return ErrAbiVersion;
                 }
 
@@ -77,14 +112,19 @@ namespace Scripting.Managed
                 {
                     s_lastError = $"生成物自相矛盾：EngineApiMirror 是 {expectedSize} 字节，" +
                                   $"EngineApiBindings.Size = {EngineApiBindings.Size}";
-                    LogVia(api, s_lastError);
                     return ErrAbiSize;
                 }
                 if (api->Size != expectedSize)
                 {
                     s_lastError = $"函数表大小不符：引擎 {api->Size} 字节，托管侧 {expectedSize} 字节";
-                    LogVia(api, s_lastError);
                     return ErrAbiSize;
+                }
+
+                if (api->BindingFingerprint == 0 || api->BindingFingerprint != BindingFingerprints.Expected)
+                {
+                    s_lastError = $"EngineApi 绑定指纹不符：引擎 0x{api->BindingFingerprint:X16}，" +
+                                  $"托管侧期望 0x{BindingFingerprints.Expected:X16}" + FirstBindingDifference(api);
+                    return ErrBindingFingerprint;
                 }
 
                 if (api->Log == null || api->Echo == null || api->GetInterfaceApi == null)

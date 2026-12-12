@@ -7,6 +7,7 @@ namespace bindemit
     struct BindingSlot
     {
         std::string name, native, managed;
+        bool retired = false;
     };
 
     struct BindingCall

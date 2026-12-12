@@ -1,5 +1,19 @@
 # CodeGen —— 把带标注的 C++ 类型变成代码的构建期工具
 
+## 方法槽位与 ABI 13
+
+普通构建只读 `binding-methods.lock`，接口编号沿用 `interface-ids.lock`。方法锁按限定签名保存物理槽、符号和字节偏移。正向表从 8 字节表头后开始，反向回调块从 0 开始。两段式方法有两行。重排声明无需改锁。新增或移除方法需先执行 `build.bat --config Debug --update-methods`，检查差异后连同头文件提交。退休位置永久保留。新增已登记接口先执行 `build.bat --config Debug --update-ids`。
+
+首次迁移从上次已验证的 A2 产物运行 `build.bat --config Debug --import-methods`。此命令拒绝覆盖已有锁。独立调用 CodeGen 测试临时声明时传 `--method-lock <路径>` 可启用相同检查。省略此参数可在独立目录发现新方法。
+
+版本 13 的 EngineApi 末尾追加 64 位整体指纹、静态诊断表地址和条目数。指纹用 SHA-256 的前 64 位，涵盖生成表、方向、签名、记录和登记。用途是发现误配。先核对版本、大小和指纹，再绑定入口。升级与回退都同步替换原生宿主和托管程序集。Debug 可运行以下检查。
+
+```powershell
+python -X utf8 Tools/CodeGen/check_binding_slots.py
+python -X utf8 Tools/CodeGen/check_binding_fingerprint.py
+python -X utf8 Tools/CodeGen/check_binding_upgrade.py --handshake
+```
+
 ## 绑定清单与发布
 
 在根目录运行 `build.bat --config Debug --render-fixtures`。每个接口旁的 `*.binding-model.json` 记录限定签名、位置、投影理由、参数策略和物理槽。一个方法可以有多个槽。例如 GetPassIndices 会先取元素数再复制。反向接口的 slots 描述创建代理时传入的回调。原生声明采集、投影策略和逐接口清单分别在 BindingDeclarations.h、BindingProjection.h 和 BindingModel.h 中。领域错误码可在 BindErrorCode 登记 owner，生成时仅写入匹配的接口。
@@ -1338,7 +1352,7 @@ CodeGen: 拒绝 IBindRowOverloadReject::Set 与 Set —— ③ 依赖隐式转�
 
 | 产物 | 内容 |
 |---|---|
-| `BindingRegistry.Bindings.h` | `kBindingInterfaceId<接口>` 编号常量、`EngineApi` struct 与 9 字段的 `static_assert(sizeof(EngineApi) == 56u`、宿主固定名钩子声明 |
+| `BindingRegistry.Bindings.h` | `kBindingInterfaceId<接口>` 编号常量、`EngineApi` struct 与 12 字段的 `static_assert(sizeof(EngineApi) == 80u)`、宿主固定名钩子声明 |
 | `BindingRegistry.Bindings.cpp` | `get_interface_api` 路由（编号 → `<线形>__GetApi`、默认实例 / 目标类型表角色）、布局查询路由、`FillEngineApi` 装配（按固定名字调宿主工厂/错误通道钩子） |
 | `EngineApi.Bindings.cs` | 与 C++ struct 同一次生成的托管逐字段镜像 `EngineApiMirror` + `EngineApiBindings`（`AbiVersion` / `Size` / `TableVersion` / 逐接口编号常量 / 绑定清单 `Tables`） |
 
