@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../CAResources/*.cs" />
+    <ProjectReference Include="../../../../../Packages/Jolt/Cascaded.Jolt.csproj" />
+    <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" Condition="'$(GameHostAssembly)' != ''" />
+  </ItemGroup>
+</Project>

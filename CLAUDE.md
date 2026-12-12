@@ -25,6 +25,11 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 
 ## 文档地图（找东西先看这张表，别临场 grep）
 
+[引擎设计手册](docs/design.html) 是离线阅读入口，样式与交互位于 `docs/design/`。架构边界改变时同步对应章节。归档 ECS 原型时更新手册中指向 change 的链接。性能图数据来自同一份基准报告。
+
+托管游戏模块的登记、依赖和会话生命周期见 [接入示例](docs/game-modules.md)。
+可选 ECS 的实体、组件与查询见 [包说明](Packages/Ecs/README.md)。
+
 写东西**只能**写到下面对应的位置；找东西**先**看这里。位置写错的产物等于没写 —— 归档后没人会去翻。
 
 | 要找 / 要写什么 | 在哪 | 说明 |

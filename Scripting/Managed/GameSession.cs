@@ -9,6 +9,20 @@ namespace Scripting.Managed
         private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
         private readonly GameInput input = new(DesktopKeyboard, forwardControl: 'W');
         internal readonly RenderViewport Viewport = new(ViewportPurpose.Game);
+        internal readonly PlayLifetime Lifetime = new();
+        private GameModuleInstances modules;
+
+        internal void StartModules(GameModules plan)
+        {
+            if (modules != null || plan == null) return;
+            var instances = plan.Create();
+            if (instances != GameModuleInstances.Empty && !Lifetime.TryRegister(instances))
+            {
+                instances.Dispose();
+                throw new InvalidOperationException("游戏会话已结束");
+            }
+            modules = instances;
+        }
         private ScriptRenderTarget windowTarget;
         private IWindow window;
 
@@ -55,7 +69,7 @@ namespace Scripting.Managed
         internal GameUpdateContext BeginUpdate(double deltaSeconds)
         {
             if (WindowClosing) input.RouteTo(null, previousTargetAlive: WindowAlive);
-            return input.BeginUpdate(deltaSeconds);
+            return input.BeginUpdate(deltaSeconds) with { Modules = modules ?? GameModuleInstances.Empty };
         }
 
         internal IWindow GetPresentationWindow(IWindowSystem windows, IWindow host)

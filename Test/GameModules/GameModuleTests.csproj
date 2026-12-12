@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameModuleTests</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" />
+    <Compile Remove="Fixture/**/*.cs" />
+    <None Remove="Fixture/**" />
+    <None Include="Fixture/**/*.cs;Fixture/**/*.csproj"
+          Exclude="Fixture/**/bin/**;Fixture/**/obj/**"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

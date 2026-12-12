@@ -1,0 +1,324 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace Cascaded.Ecs;
+
+public delegate void WriteQuery<TWrite, TRead>(Entity entity, ref TWrite write, in TRead read)
+    where TWrite : unmanaged
+    where TRead : unmanaged;
+
+public delegate void ReadQuery<TFirst, TSecond>(Entity entity, in TFirst first, in TSecond second)
+    where TFirst : unmanaged
+    where TSecond : unmanaged;
+
+/// <summary>Owns entities and component storage. Access a world from one caller at a time.</summary>
+public sealed class World : IDisposable
+{
+    private const int NoFreeSlot = -1;
+    private const int AliveSlot = -2;
+
+    private static long s_lastWorldIdentity;
+    private readonly long _identity = AllocateWorldIdentity();
+    private Dictionary<Type, IComponentPool>? _pools = new();
+    private EntitySlot[] _slots = [];
+    private int _slotCount;
+    private int _freeSlot = NoFreeSlot;
+    private int _queryDepth;
+
+    private struct EntitySlot
+    {
+        public uint Generation;
+        public int NextFree;
+    }
+
+    public bool IsDisposed => _pools is null;
+
+    /// <summary>Changes after each successful mutation and after a writable query exits.</summary>
+    public ulong Revision { get; private set; }
+
+    public Entity Create()
+    {
+        EnsureWritable();
+        int slot = _freeSlot;
+        if (slot == NoFreeSlot)
+        {
+            slot = _slotCount;
+            if (slot == _slots.Length)
+                Array.Resize(ref _slots, StorageCapacity.Grow(_slots.Length, slot + 1));
+
+            _slots[slot].Generation = 1;
+            _slotCount++;
+        }
+        else
+        {
+            _freeSlot = _slots[slot].NextFree;
+        }
+
+        _slots[slot].NextFree = AliveSlot;
+        Revision++;
+        return EntityAt(slot);
+    }
+
+    public void Destroy(Entity entity)
+    {
+        EnsureWritable();
+        int slot = RequireAlive(entity);
+        foreach (var pool in _pools!.Values)
+            pool.RemoveIfPresent(slot);
+
+        ref var entry = ref _slots[slot];
+        if (entry.Generation == uint.MaxValue)
+        {
+            entry.NextFree = NoFreeSlot;
+        }
+        else
+        {
+            entry.Generation++;
+            entry.NextFree = _freeSlot;
+            _freeSlot = slot;
+        }
+
+        Revision++;
+    }
+
+    public bool IsAlive(Entity entity) =>
+        !IsDisposed && entity.WorldIdentity == _identity && (uint)entity.Slot < (uint)_slotCount &&
+        _slots[entity.Slot].NextFree == AliveSlot && _slots[entity.Slot].Generation == entity.Generation;
+
+    public void Add<T>(Entity entity, T value) where T : unmanaged
+    {
+        EnsureWritable();
+        int slot = RequireAlive(entity);
+        var pool = FindPool<T>();
+        if (pool is null)
+        {
+            pool = new ComponentPool<T>();
+            pool.Add(slot, value);
+            _pools!.Add(typeof(T), pool);
+        }
+        else
+        {
+            pool.Add(slot, value);
+        }
+
+        Revision++;
+    }
+
+    public void Set<T>(Entity entity, T value) where T : unmanaged
+    {
+        EnsureWritable();
+        int slot = RequireAlive(entity);
+        var pool = RequirePool<T>(slot, out int index);
+        pool.ValueAt(index) = value;
+        Revision++;
+    }
+
+    public T Get<T>(Entity entity) where T : unmanaged
+    {
+        int slot = RequireAlive(entity);
+        var pool = RequirePool<T>(slot, out int index);
+        return pool.ValueAt(index);
+    }
+
+    public bool TryGet<T>(Entity entity, out T value) where T : unmanaged
+    {
+        int slot = RequireAlive(entity);
+        var pool = FindPool<T>();
+        if (pool is not null)
+        {
+            int index = pool.FindIndex(slot);
+            if (index >= 0)
+            {
+                value = pool.ValueAt(index);
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
+
+    public bool Has<T>(Entity entity) where T : unmanaged
+    {
+        int slot = RequireAlive(entity);
+        return FindPool<T>()?.FindIndex(slot) >= 0;
+    }
+
+    public void Remove<T>(Entity entity) where T : unmanaged
+    {
+        EnsureWritable();
+        int slot = RequireAlive(entity);
+        var pool = RequirePool<T>(slot, out int index);
+        pool.RemoveAt(slot, index);
+        Revision++;
+    }
+
+    public int Count<T>() where T : unmanaged
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        return FindPool<T>()?.Count ?? 0;
+    }
+
+    /// <summary>Gets the number of rows allocated in the dense component pool.</summary>
+    public int Capacity<T>() where T : unmanaged
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        return FindPool<T>()?.Capacity ?? 0;
+    }
+
+    /// <summary>Visits the intersection synchronously, with references valid for the callback.</summary>
+    public void Query<TWrite, TRead>(WriteQuery<TWrite, TRead> callback)
+        where TWrite : unmanaged
+        where TRead : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        EnsureWritable();
+        if (typeof(TWrite) == typeof(TRead))
+            throw new ArgumentException("A writable query requires two distinct component types.", nameof(callback));
+
+        var write = FindPool<TWrite>();
+        var read = FindPool<TRead>();
+        _queryDepth++;
+        try
+        {
+            if (write is null || read is null)
+                return;
+
+            if (write.Count <= read.Count)
+            {
+                for (int index = 0; index < write.Count; index++)
+                {
+                    int slot = write.SlotAt(index);
+                    int match = read.FindIndex(slot);
+                    if (match >= 0)
+                        callback(EntityAt(slot), ref write.ValueAt(index), in read.ValueAt(match));
+                }
+            }
+            else
+            {
+                for (int index = 0; index < read.Count; index++)
+                {
+                    int slot = read.SlotAt(index);
+                    int match = write.FindIndex(slot);
+                    if (match >= 0)
+                        callback(EntityAt(slot), ref write.ValueAt(match), in read.ValueAt(index));
+                }
+            }
+        }
+        finally
+        {
+            _queryDepth--;
+            Revision++;
+        }
+    }
+
+    /// <summary>Visits the intersection synchronously with read-only component references.</summary>
+    public void Read<TFirst, TSecond>(ReadQuery<TFirst, TSecond> callback)
+        where TFirst : unmanaged
+        where TSecond : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        var first = FindPool<TFirst>();
+        var second = FindPool<TSecond>();
+        if (first is null || second is null)
+            return;
+
+        _queryDepth++;
+        try
+        {
+            if (first.Count <= second.Count)
+            {
+                for (int index = 0; index < first.Count; index++)
+                {
+                    int slot = first.SlotAt(index);
+                    int match = second.FindIndex(slot);
+                    if (match >= 0)
+                        callback(EntityAt(slot), in first.ValueAt(index), in second.ValueAt(match));
+                }
+            }
+            else
+            {
+                for (int index = 0; index < second.Count; index++)
+                {
+                    int slot = second.SlotAt(index);
+                    int match = first.FindIndex(slot);
+                    if (match >= 0)
+                        callback(EntityAt(slot), in first.ValueAt(match), in second.ValueAt(index));
+                }
+            }
+        }
+        finally
+        {
+            _queryDepth--;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (IsDisposed)
+            return;
+
+        EnsureOutsideQuery();
+        _pools = null;
+        _slots = [];
+        if (Revision < ulong.MaxValue)
+            Revision++;
+    }
+
+    private Entity EntityAt(int slot) => new(_identity, slot, _slots[slot].Generation);
+
+    private int RequireAlive(Entity entity)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        if (!IsAlive(entity))
+            throw new InvalidOperationException("The entity is not alive in this world.");
+
+        return entity.Slot;
+    }
+
+    private ComponentPool<T>? FindPool<T>() where T : unmanaged =>
+        _pools!.TryGetValue(typeof(T), out var pool) ? (ComponentPool<T>)pool : null;
+
+    private ComponentPool<T> RequirePool<T>(int slot, out int index) where T : unmanaged
+    {
+        var pool = FindPool<T>();
+        if (pool is not null)
+        {
+            index = pool.FindIndex(slot);
+            if (index >= 0)
+                return pool;
+        }
+
+        throw new InvalidOperationException("The entity does not have this component.");
+    }
+
+    private void EnsureWritable()
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        EnsureOutsideQuery();
+        if (Revision == ulong.MaxValue)
+            throw new InvalidOperationException("The world has exhausted its revision numbers.");
+    }
+
+    private void EnsureOutsideQuery()
+    {
+        if (_queryDepth != 0)
+            throw new InvalidOperationException("A world cannot be mutated during a query callback.");
+    }
+
+    private static long AllocateWorldIdentity()
+    {
+        long current;
+        do
+        {
+            current = Volatile.Read(ref s_lastWorldIdentity);
+            if (current == long.MaxValue)
+                throw new InvalidOperationException("All world identities have been allocated.");
+        }
+        while (Interlocked.CompareExchange(ref s_lastWorldIdentity, current + 1, current) != current);
+
+        return current + 1;
+    }
+}

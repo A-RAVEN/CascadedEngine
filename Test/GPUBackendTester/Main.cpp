@@ -21194,14 +21194,22 @@ void TestEditorAgentControl(TestContext& ctx)
 	std::filesystem::path const realProjectRoot = std::filesystem::path(ctx.resourcePath).parent_path();
 
 	const std::string shaderCase = EnvTextA("CASCADED_SHADER_EDITOR_CASE");
-	const auto project = !shaderCase.empty() ? realProjectRoot : cacore::CascadedTemp::Root() / ("editor-scene-" + std::to_string(GetCurrentProcessId())
+	bool const moduleAcceptance = EnvTextA("CASCADED_GAME_MODULE_EDITOR") == "1";
+	const bool isolatedProject = moduleAcceptance || !shaderCase.empty();
+	const auto project = isolatedProject ? realProjectRoot : cacore::CascadedTemp::Root() / ("editor-scene-" + std::to_string(GetCurrentProcessId())
 		+ "-" + std::to_string(GetTickCount64()));
 	const auto content = project / "CAResources";
-	const auto products = shaderCase.empty() ? project / "assets" : std::filesystem::path(ctx.assetPath);
+	const auto products = isolatedProject ? std::filesystem::path(ctx.assetPath) : project / "assets";
+	if (moduleAcceptance && (EnvTextA("CASCADED_EDITOR_PROJECT_ROOT").empty() || !shaderCase.empty() ||
+		EnvTextA("CASCADED_RELOAD_ACCEPTANCE") == "1" || EnvTextA("CASCADED_GAME_MODULE_READINGS").empty() ||
+		!std::filesystem::is_regular_file(content / "EditorModuleProbe.cs") ||
+		!std::filesystem::is_regular_file(content / "FixtureVersion.cs") ||
+		!std::filesystem::is_regular_file(content / "Level.scene")))
+		fail("E_MODULE_PROJECT", "use Tools/check_game_modules.py to prepare the isolated editor fixture");
 	std::filesystem::create_directories(content / "Models");
 	std::filesystem::create_directories(content / "Shaders");
 	std::filesystem::create_directories(products);
-	if (shaderCase.empty())
+	if (!isolatedProject)
 	{
 		std::filesystem::copy_file(realProjectRoot / "CAResources/Shaders/FinalBlit.slang", content / "Shaders/FinalBlit.slang");
 		std::ofstream(content / "Level.scene") << R"({"formatVersion":1,"scene":{"name":"Editor","entities":[]}})";
@@ -21266,6 +21274,18 @@ void TestEditorAgentControl(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_EDITOR_SHELL", nullptr);
 	// 门控先**关**：第一条断言就是「门控关时三命令各回 E_AGENT_DISABLED」。
 	::SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", nullptr);
+
+	struct WindowActivationGuard {
+		HHOOK hook{};
+		~WindowActivationGuard() { if (hook) UnhookWindowsHookEx(hook); }
+	} activationGuard;
+	if (moduleAcceptance) {
+		// Keep the real game HWND available for WM_CLOSE without taking desktop focus.
+		activationGuard.hook = SetWindowsHookExW(WH_CBT, [](int code, WPARAM w, LPARAM l) -> LRESULT {
+			return code == HCBT_ACTIVATE ? 1 : CallNextHookEx(nullptr, code, w, l);
+		}, nullptr, GetCurrentThreadId());
+		if (!activationGuard.hook) fail("E_MODULE_WINDOW", "could not suppress test window activation");
+	}
 
 	EditorImGuiFrameHost frameHost;
 	frameHost.ctx = &ctx;
@@ -21413,6 +21433,102 @@ void TestEditorAgentControl(TestContext& ctx)
 		return std::string("{\"type\":\"command\",\"requestId\":") + std::to_string(requestId) + ",\"command\":\"" +
 			command + "\",\"args\":" + argsJson + "}";
 	};
+
+	if (moduleAcceptance) {
+		auto const trace = std::filesystem::path(EnvTextA("CASCADED_GAME_MODULE_READINGS"));
+		auto phase = [&](char const* name) {
+			std::ofstream log(trace, std::ios::app);
+			if (!(log << "phase " << name << '\n')) fail("E_MODULE_TRACE", trace.string());
+		};
+		auto waitStatus = [&](char const* expected) {
+			pumpUntil([&] { return readText("script_compile_status").find(expected) != std::string::npos; }, 90000, expected);
+		};
+		auto compile = [&](char const* name, bool missingCounter) {
+			std::ofstream source(content / "FixtureVersion.cs");
+			source << "internal static class FixtureVersion { internal const string Name = \"" << name
+				<< "\"; internal static readonly bool MissingCounter = " << (missingCounter ? "true" : "false") << "; }\n";
+			if (!source) fail("E_MODULE_SOURCE", "could not save FixtureVersion.cs");
+		};
+		auto click = [&](bool play) {
+			auto inspector = ImGui::FindWindowByName("Inspector");
+			if (!inspector) fail("E_MODULE_INSPECTOR", "missing Inspector");
+			auto const& style = ImGui::GetStyle();
+			float const line = ImGui::GetFontSize() + style.ItemSpacing.y;
+			float const button = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
+			frameHost.syntheticMouse = true;
+			frameHost.mouseX = inspector->DC.CursorStartPos.x + (play ? 2 * button + 12 : 14);
+			frameHost.mouseY = inspector->DC.CursorStartPos.y + line + (line + 2 * style.FramePadding.y) / 2;
+			frameHost.mouseDown = false; runFrames(2);
+			frameHost.mouseDown = true; runFrames(1);
+			frameHost.mouseDown = false; runFrames(3);
+			frameHost.syntheticMouse = false;
+		};
+		auto play = [&] {
+			click(true);
+			if (readInt("scene_play") != 1) fail("E_MODULE_PLAY", readText("scene_play_error"));
+		};
+		auto stop = [&] {
+			click(false);
+			if (readInt("scene_play") || FindInputTestGameWindow()) fail("E_MODULE_STOP", "game session still active");
+		};
+
+		SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
+		waitStatus("已生效");
+		auto open = sendCommand(890, agentCommandJson(890, "scene-asset-action", R"({"action":"open","path":"Level.scene"})"));
+		if (open.find("\"ok\":true") == open.npos || readText("scene_document") != "Level.scene")
+			fail("E_MODULE_DOCUMENT", open);
+		runFrames(6);
+		if (EnvTextA("CASCADED_GAME_MODULE_IDLE") != "A") fail("E_MODULE_IDLE", "no empty A update from the editor");
+		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
+		phase("stop");
+		play(); stop();
+		phase("window-close");
+		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+		play();
+		auto gameWindow = FindInputTestGameWindow();
+		if (!gameWindow) fail("E_MODULE_WINDOW", "play did not open the game window");
+		compile("Rejected", true);
+		waitStatus("停止试玩后生效");
+		SendMessageW(gameWindow, WM_CLOSE, 0, 0);
+		runFrames(5);
+		if (readInt("scene_play") || FindInputTestGameWindow()) fail("E_MODULE_CLOSE", "native close left play active");
+		phase("rollback-idle");
+		waitStatus("Missing game module dependency 'Fixture.Counter.ICounter' required by 'Fixture.Sampler.ISampler'");
+		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
+		phase("rollback-play");
+		play(); stop();
+		for (auto failure : {"throw", "null"}) {
+			phase(failure);
+			SetEnvironmentVariableA("CASCADED_GAME_MODULE_FACTORY_FAILURE", failure);
+			click(true);
+			if (readInt("scene_play") || readText("scene_play_error").find("Fixture.Sampler.ISampler") == std::string::npos)
+				fail("E_MODULE_FAILURE", readText("scene_play_error"));
+		}
+		SetEnvironmentVariableA("CASCADED_GAME_MODULE_FACTORY_FAILURE", nullptr);
+		phase("recovery");
+		play();
+		compile("B", false);
+		waitStatus("停止试玩后生效");
+		stop();
+		phase("publish");
+		waitStatus("已生效");
+		SetEnvironmentVariableA("CASCADED_GAME_MODULE_COLLECT", "1");
+		pumpUntil([&] { return EnvTextA("CASCADED_GAME_MODULE_CONTEXTS") == "False,False,True"; }, 10000,
+			"collect retired A and rejected contexts while B remains active");
+		phase("switch");
+		play(); stop();
+		phase("final-idle");
+		runFrames(6);
+		if (EnvTextA("CASCADED_GAME_MODULE_IDLE") != "B" || !EnvTextA("CASCADED_GAME_MODULE_BAD_UPDATE").empty())
+			fail("E_MODULE_UPDATE", EnvTextA("CASCADED_GAME_MODULE_BAD_UPDATE"));
+		CA_LOG("Game modules collected retired A, rejected and active B: {}", EnvTextA("CASCADED_GAME_MODULE_CONTEXTS"));
+		client.Close();
+		SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		runFrames(3);
+		SetEnvironmentVariableA("CASCADED_GAME_MODULE_COLLECT", nullptr);
+		SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+		return;
+	}
 
     if (shaderCase == "viewport-empty" || shaderCase == "viewport-2d")
     {

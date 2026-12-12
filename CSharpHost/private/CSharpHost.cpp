@@ -19,6 +19,7 @@
 #include <CRenderBackend.h>
 #include <ThreadManager.h>
 #include <WorkerDispatcher.h>
+#include <NativeWorkerScope.h>
 
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
@@ -41,8 +42,7 @@
 
 namespace cs_script
 {
-	// 注入钩子用的线程管理器（csharp-native-direct-binding 2.2 / design D1）：`CreateRenderAdapter`
-	// 从模块管理器取到真实 `CThreadManager` 后写这里；钩子只被生成产物的 thunk 调用。
+	// Worker services are available even when the host has no render backend.
 	static thread_management::CThreadManager* s_threadManager = nullptr;
 	// EngineApi 的字段、版本与大小断言都在生成的 `BindingRegistry.Bindings.h` 里（同一次生成发出
 	// C++ struct、托管镜像与两侧常量）；宿主不再保留手写 struct / 版本常量 / 编号常量。
@@ -587,6 +587,7 @@ namespace cs_script
 			// （FillEngineApi → CSharpHostBindingCreateDefaultInstances），仍发生在托管 Boot 之前；
 			// 这里只把模块管理器留下来给钩子用。
 			m_moduleManager = pModuleManager;
+			s_threadManager = pModuleManager ? pModuleManager->GetInstance<thread_management::CThreadManager>() : nullptr;
 			// csharp-resource-asset-foundation 1.3（design D7）：门面的实例登记 MUST 在
 			// `CreateRenderAdapter` 的渲染后端缺失 early-return **之前** —— 无渲染后端的宿主也要能
 			// 取门面。这里在 LoadRuntime（FillEngineApi → CreateRenderAdapter）之前完成。
@@ -754,7 +755,9 @@ namespace cs_script
 			}
 			catch (...) { return 0; }
 		}
-		using InstallTasksFn = int32_t (*)(CSharpHost*, decltype(&PostScriptTask));
+		using WorkerScope = thread_management::NativeWorkerScope;
+		using InstallTasksFn = int32_t (*)(CSharpHost*, decltype(&PostScriptTask),
+			thread_management::CThreadManager*, const CaWorkerApi*, decltype(&WorkerScope::Create), decltype(&WorkerScope::Destroy));
 		InstallTasksFn m_installTasks = nullptr;
 		// 模块管理器（render-interface-merge 任务 3.1）：生成的装配代码通过固定名工厂钩子回到
 		// 这里，钩子需要一个稳定的管理器指针。
@@ -772,12 +775,7 @@ namespace cs_script
 			auto* backend = pModuleManager != nullptr
 				? pModuleManager->GetInstance<graphics_backend::CRenderBackend>()
 				: nullptr;
-			auto* threads = pModuleManager != nullptr
-				? pModuleManager->GetInstance<thread_management::CThreadManager>()
-				: nullptr;
-			// 注入钩子（csharp-native-direct-binding 2.2 / design D1）要用它新建调度器：
-			// `ExecuteGraph(TaskScheduler*, graph)` 的调度器参数由引擎提供，脚本永远看不到它。
-			s_threadManager = threads;
+			auto* threads = s_threadManager;
 			if (backend == nullptr || threads == nullptr)
 			{
 				m_lastError = std::string("渲染后端未登记：缺少 ") +
@@ -867,8 +865,9 @@ namespace cs_script
 			}
 
 			m_bootSucceeded = true;
-			if (!m_shutdown || m_installTasks(this, &PostScriptTask) != 0)
-				Fatal("Script worker bridge v1 requires a managed dispatcher and shutdown entry");
+			if (!m_shutdown || m_installTasks(this, &PostScriptTask, s_threadManager,
+				WorkerScope::Api(), &WorkerScope::Create, &WorkerScope::Destroy) != 0)
+				Fatal("Script worker bridge v2 requires a managed dispatcher and shutdown entry");
 			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - started).count();
 			CA_LOG("CSharpHost：托管运行时已就绪（加载耗时 = {} ms；函数表 {} 字节，ABI v{}）",
@@ -973,11 +972,11 @@ namespace cs_script
 				Fail("解析托管入口 Tick 失败，返回 " + std::to_string(rc));
 				return false;
 			}
-			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"InstallScriptTasksV1",
+			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"InstallScriptTasksV2",
 				UNMANAGEDCALLERSONLY_METHOD, nullptr, reinterpret_cast<void**>(&m_installTasks));
 			if (rc != 0 || !m_installTasks)
 			{
-				Fail("Unable to resolve managed InstallScriptTasksV1");
+				Fail("Unable to resolve managed InstallScriptTasksV2");
 				return false;
 			}
 

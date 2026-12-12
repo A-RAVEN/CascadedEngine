@@ -1069,7 +1069,14 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     # unified-content-resource-model 1.1：`GameScripts.dll`（+ runtimeconfig）从游戏工程产物拷过来。
     engine_files = ("Scripting.Managed.dll", "Scripting.Managed.runtimeconfig.json",
                     "Scripting.Managed.deps.json", "Microsoft.Web.WebView2.Core.dll")
-    game_files = ("GameScripts.dll", "GameScripts.runtimeconfig.json")
+    # A game can bring its own managed modules and native sidecars via ProjectReference.
+    # Mirror the game's runtime files, keeping the host's SDK and build-time analyzer separate.
+    game_files = ["GameScripts.dll", "GameScripts.runtimeconfig.json", "GameScripts.deps.json"]
+    for library in sorted(game_out_dir.glob("*.dll")):
+        if library.name in ("GameScripts.dll", "Cascaded.AssetGenerator.dll"):
+            continue
+        if not (out_dir / library.name).is_file():
+            game_files.append(library.name)
     for name in engine_files:
         source = out_dir / name
         if not source.is_file():

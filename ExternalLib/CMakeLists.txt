@@ -120,17 +120,3 @@ CPMAddPackage(
 add_library(stb INTERFACE)
 target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
 endif()
-
-CPMAddPackage(
-  NAME JoltPhysics
-  VERSION 5.2.0
-  GITHUB_REPOSITORY jrouwe/JoltPhysics
-  SOURCE_SUBDIR Build
-  EXCLUDE_FROM_ALL TRUE
-  OPTIONS
-	"CROSS_PLATFORM_DETERMINISTIC ON"
-	"OVERRIDE_CXX_FLAGS OFF"
-)
-
-
-

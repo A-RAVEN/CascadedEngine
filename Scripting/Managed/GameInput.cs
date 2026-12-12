@@ -4,7 +4,12 @@ namespace Scripting.Managed
 {
     public readonly record struct ButtonState(bool Pressed, bool Held, bool Released);
     public sealed record PlayerInputSnapshot(ulong Update, ButtonState MoveForward);
-    public readonly record struct GameUpdateContext(double DeltaSeconds, PlayerInputSnapshot Input);
+    public readonly record struct GameUpdateContext(double DeltaSeconds, PlayerInputSnapshot Input)
+    {
+        public PlayLifetime Play { get; internal init; }
+        /// <summary>当前游戏会话的模块。编辑器空闲帧没有会话实例。</summary>
+        public IGameModules Modules { get; internal init; } = GameModuleInstances.Empty;
+    }
 
     // A local player's assigned source is stable across changes of input target.
     // The desktop adapter reads counters filtered by that target's native route.

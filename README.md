@@ -20,6 +20,8 @@ python build.py --config Debug
 
 ## 文档导航
 
+从 [引擎设计手册](docs/design.html) 开始。用浏览器打开本地 HTML 即可离线阅读，支持正文搜索、交互式稀疏集示例和性能对照。
+
 | 想找什么 | 去哪 |
 |----------|------|
 | 架构与模块索引（含 CodeGen 绑定生成器） | [`docs/architecture.md`](docs/architecture.md) |
@@ -28,6 +30,8 @@ python build.py --config Debug
 | 设计笔记（探索结论，不构成要求） | [`TODO/README.md`](TODO/README.md) |
 | 生效规范 / 正在做的改动 / 做完的改动 | `openspec/specs/` / `openspec/changes/` / `openspec/changes/archive/` |
 | C# 工程如何绘制游戏和 SceneView | [工程管线 API 与示例](docs/project-rendering.md) |
+| 如何组合托管游戏模块 | [登记、依赖与会话生命周期](docs/game-modules.md) |
+| 如何使用可选 ECS | [实体、组件查询与移动示例](Packages/Ecs/README.md) |
 | 测试怎么写 | [`docs/testing.md`](docs/testing.md) |
 | 崩溃转储调试 | [`docs/debugging.md`](docs/debugging.md) |
 | 试过并失败的做法 | [`docs/failed-approaches.md`](docs/failed-approaches.md) |

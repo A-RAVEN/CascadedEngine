@@ -39,6 +39,7 @@ namespace Scripting.Managed
         private static volatile GameScriptVersion current;
         internal static readonly object RenderGate = new();
         internal static RenderPipelines Rendering => current?.Pipelines;
+        internal static GameModules Modules => s_readyCalls == 0 ? null : current?.Modules;
         internal static Scene.MeshRenderer CreateEditorMesh(string key)
         {
             lock (RenderGate)
@@ -142,7 +143,7 @@ namespace Scripting.Managed
             ++s_readyCalls; // 先计数再调用：游戏代码抛异常时读数也能证明"调过"
             foreach (IGameScript script in s_scripts)
             {
-                script.OnEngineReady();
+                current.StartScript(script);
             }
             Host.LogFromGame("[游戏] OnEngineReady 调用 #" + s_readyCalls + "（实例 " + s_scripts.Count + " 个）");
             RefreshReadings();
@@ -217,7 +218,7 @@ namespace Scripting.Managed
                     foreach (var script in candidate.Scripts)
                     {
                         phase = script.GetType().FullName + ".OnEngineReady";
-                        script.OnEngineReady();
+                        candidate.StartScript(script);
                     }
                 if (s_startCalls != 0)
                     foreach (var script in candidate.Scripts)

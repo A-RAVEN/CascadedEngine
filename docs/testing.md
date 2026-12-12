@@ -367,6 +367,41 @@ public void OnUpdate(GameUpdateContext update)
 
 系统拼音验收单独启动交互壳。在测试项目内容根放入 `中文.txt`，运行 `TestEditorImGuiShell` 的交互入口，选择微软拼音并点击资产搜索框。输入 `zhongwen`，观察候选框位置，按空格后核对文件行，退格后另起一段拼音并按 Escape。拖出资产页签，在浮窗中重复以上操作，并在组合期间切换到 Inspector。
 
+## 可选 ECS
+
+从仓库根执行。首次运行先构建 Debug 引擎和 CPU 测试用的 WorkerTestHost。编辑器用例共用端口，按顺序执行。正式计时前退出其他测试进程。
+
+```powershell
+.\build.bat --config Debug --render-fixtures
+.\build.bat --config Debug WorkerTestHost
+dotnet run --project Test/EcsCore -c Release
+dotnet run --project Test/EcsGame -c Release
+python Tools/check_ecs_optional.py --backend vulkan
+python Tools/check_game_modules.py --backend vulkan --ecs
+dotnet run --project Test/EcsBenchmark -c Release -- out/build/x64-debug/bin/WorkerTestHost.dll --verify-only
+```
+
+| 入口 | 检查内容 |
+| --- | --- |
+| EcsCore | 固定种子字典对照、槽位复用、跨世界拒绝、查询重入与异常恢复 |
+| EcsGame | 移除速度后停止移动，同名实体反序导入后按 UUID 投影，文档保存字节保持一致 |
+| check_ecs_optional.py | 清洁构建空工程，检查依赖与宿主两次更新 |
+| check_game_modules.py --ecs | 真实试玩前后检查原始位置、旧句柄、世界释放和脚本切换。事件保存在脚本输出目录的 modules.ecs |
+| EcsBenchmark | 真实 worker 分块与逐实体、串行批量对照。故障注入覆盖改写、槽位复用、场景结束、取消和单块失败。去掉 --verify-only 运行计时 |
+
+## 托管游戏模块
+
+在仓库根运行以下命令。原生宿主测试使用 Debug 产物，编辑器用例按顺序运行，避免争用端口。
+
+```powershell
+.\build.bat --config Debug --render-fixtures
+dotnet run --project Test/GameModules -c Debug
+python Tools/check_game_module_shutdown.py --backend vulkan
+python Tools/check_game_modules.py --backend vulkan
+```
+
+托管测试使用独立的计数包和采样包，覆盖依赖排序、重复登记、缺失依赖、循环、创建失败回收与移除引用。普通运行在采样器释放时主动抛错，检查计数器仍被释放。编辑器用例检查多轮试玩、停止、关闭窗口以及脚本切换。接入方式见[托管游戏模块](game-modules.md)。
+
 ## 工程视口管线
 
 用 `build.bat --config Debug --render-fixtures` 构建独立测试程序集。下列命令在仓库根目录运行。分别将后端设为 `vulkan`、`d3d12`，即可复验两套设备。编辑器验收共用本机端口，按顺序执行。

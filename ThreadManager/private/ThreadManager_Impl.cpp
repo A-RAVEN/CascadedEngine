@@ -216,6 +216,11 @@ namespace thread_management
         EnqueueTaskNode(setupTaskGraph);
     }
 
+    bool ThreadManager_Impl::IsCurrentWorker() const
+    {
+        return g_ThreadLocalData.manager == this && g_ThreadLocalData.threadIndex != MAIN_WORKER_ID;
+    }
+
     void ThreadManager_Impl::Init(cacore::IModuleManager* pManager)
     {
         //catimer::SetGlobalTimerSystem(pManager->GetInstance<catimer::TimerSystem>());
@@ -688,6 +693,43 @@ namespace thread_management
     {
     }
 
+    bool TaskScheduler_Impl::TryPostWorker(castl::function<void()> work) noexcept
+    {
+        if (!work || !m_OwningManager->BackgroundWorkerCount()) return false;
+        // Never register this node in m_SubTasks: Finalize cannot retry a rejected post.
+        CTask_Impl1* task = nullptr;
+        try
+        {
+            castl::unique_lock lock(m_Mutex);
+            task = m_Allocator->NewTask(this);
+            task->Thread(CThreadManager::WorkerQueueName())->Functor(std::move(work));
+            task->m_Running.store(TaskNodeState::ePending);
+            ++m_PendingTaskCount;
+            try
+            {
+#ifdef CA_WORKER_TESTS
+                if (rejectBeforePublish) throw std::bad_alloc();
+#endif
+                // One deque insertion commits the task. Notifications are noexcept.
+                m_OwningManager->EnqueueReadyNode(task);
+            }
+            catch (...)
+            {
+                --m_PendingTaskCount;
+                throw;
+            }
+        }
+        catch (...)
+        {
+            if (task) task->ReleaseSelf();
+            return false;
+        }
+#ifdef CA_WORKER_TESTS
+        if (afterPublish) afterPublish();
+#endif
+        return true;
+    }
+
     void TaskScheduler_Impl::Submit(castl::array_ref<TaskBase*> nodes, bool submitAll)
     {
         castl::vector<TaskBase*> batch;
@@ -815,7 +857,7 @@ namespace thread_management
         , m_Queues(std::move(other.m_Queues))
     {
     }
-    void GeneralTaskWorker::Notify()
+    void GeneralTaskWorker::Notify() noexcept
     {
         castl::unique_lock<castl::mutex> lock(m_WorkerMutex);
         m_WorkerConditionalVariable.notify_one();

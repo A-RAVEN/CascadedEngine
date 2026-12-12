@@ -35,6 +35,10 @@ vc140.pdb
 # Managed sample and fixture build intermediates
 /Samples/**/obj/
 /Samples/**/bin/
+/Packages/**/bin/
+/Packages/**/obj/
+/Test/Jolt/**/bin/
+/Test/Jolt/**/obj/
 /Test/Fixtures/MeshRenderGame/obj/
 /Test/Fixtures/MeshRenderGame/bin/
 /Test/Fixtures/ViewportLifecycle/obj/

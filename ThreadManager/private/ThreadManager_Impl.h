@@ -38,6 +38,11 @@ namespace thread_management
 		virtual TaskParallelFor* NewTaskParallelFor() override;
 		virtual CTaskGraph* NewTaskGraph() override;
 		virtual void WaitAll() override;
+		bool TryPostWorker(castl::function<void()> work) noexcept override;
+#ifdef CA_WORKER_TESTS
+        inline static thread_local bool rejectBeforePublish = false;
+        inline static thread_local void (*afterPublish)() = nullptr;
+#endif
 		// 通过 TaskBaseObject 继承
 		virtual uint64_t GetCurrentFrame() const override;
 	private:
@@ -195,7 +200,7 @@ namespace thread_management
 		GeneralTaskWorker(GeneralTaskWorker&& other) noexcept;
 		GeneralTaskWorker(GeneralTaskWorker const& other) = delete;
 		GeneralTaskWorker& operator= (GeneralTaskWorker const& other) = delete;
-		void Notify();
+		void Notify() noexcept;
 		void Stop();
 		void Reset();
 		void SetThreadLocalData(ThreadLocalData const& threadLocalData);
@@ -258,6 +263,7 @@ namespace thread_management
 		void Init(cacore::IModuleManager* pManager);
 		virtual void InitializeThreadCount(catimer::TimerSystem* timer, uint32_t threadNum) override;
 		uint32_t BackgroundWorkerCount() const override { return static_cast<uint32_t>(m_WorkerThreads.size()); }
+		bool IsCurrentWorker() const override;
 		void AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs) override;
 		CTask_Impl1* NewTask();
 		TaskParallelFor_Impl* NewTaskParallelFor();

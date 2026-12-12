@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" />
+    <ProjectReference Include="../Counter/Fixture.Counter.csproj" />
+  </ItemGroup>
+</Project>

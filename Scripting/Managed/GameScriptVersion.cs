@@ -11,7 +11,7 @@ namespace Scripting.Managed;
 
 internal sealed class GameScriptVersion
 {
-    private sealed class GameContext(string path) : AssemblyLoadContext(Path.GetFileName(Path.GetDirectoryName(path)), true)
+    private sealed class GameContext(string path, bool collectible) : AssemblyLoadContext(Path.GetFileName(Path.GetDirectoryName(path)), collectible)
     {
         private readonly AssemblyDependencyResolver resolver = new(path);
         protected override Assembly Load(AssemblyName name)
@@ -27,7 +27,38 @@ internal sealed class GameScriptVersion
         protected override IntPtr LoadUnmanagedDll(string name)
         {
             string file = resolver.ResolveUnmanagedDllToPath(name);
-            return file == null ? IntPtr.Zero : LoadUnmanagedDllFromPath(file);
+            // ProjectReference content may sit beside GameScripts.dll without a
+            // native deps.json entry. Stream-loaded assemblies have no Location.
+            if (file == null && Path.GetFileName(name) == name)
+            {
+                string filename = name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll";
+                string local = Path.Combine(Path.GetDirectoryName(path), filename);
+                if (File.Exists(local)) file = local;
+            }
+            if (file == null) return IntPtr.Zero;
+            if (IsCollectible)
+            {
+                // Windows locks a loaded DLL past Unload(). Keep version build
+                // directories disposable and share identical binaries across reloads.
+                using var input = File.OpenRead(file);
+                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input));
+                string cache = Path.Combine(CascadedTemp.Root, "native-modules", hash);
+                Directory.CreateDirectory(cache);
+                string cached = Path.Combine(cache, Path.GetFileName(file));
+                if (!File.Exists(cached))
+                {
+                    string staging = cached + "." + Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        File.Copy(file, staging);
+                        File.Move(staging, cached);
+                    }
+                    catch (IOException) when (File.Exists(cached)) { }
+                    finally { File.Delete(staging); }
+                }
+                file = cached;
+            }
+            return LoadUnmanagedDllFromPath(file);
         }
     }
 
@@ -35,13 +66,17 @@ internal sealed class GameScriptVersion
     internal readonly List<IGameScript> Scripts = new();
     internal Editor.IMeshAuthoring MeshAuthoring;
     internal readonly RenderPipelines Pipelines = new();
+    internal readonly GameModules Modules = new();
     internal readonly ScriptWorkGroup Work = new();
+    internal readonly NativeWorkers Workers = new();
     internal readonly AssemblyLoadContext Context;
     internal int TypeCount, EngineTypes;
 
     internal GameScriptVersion(string path, bool collectible)
     {
-        Context = collectible ? new GameContext(path) : AssemblyLoadContext.GetLoadContext(typeof(IGameScript).Assembly);
+        Context = collectible || File.Exists(Path.ChangeExtension(path, ".deps.json"))
+            ? new GameContext(path, collectible)
+            : AssemblyLoadContext.GetLoadContext(typeof(IGameScript).Assembly);
     }
 
     internal Type[] Discover(string path)
@@ -76,12 +111,21 @@ internal sealed class GameScriptVersion
                 MeshAuthoring = authoring;
             }
             if (script is IProjectRendering rendering) rendering.RegisterPipelines(Pipelines);
+            if (script is IProjectModules project) project.RegisterModules(Modules);
         }
+        Modules.Seal();
         Pipelines.Seal();
+    }
+
+    internal void StartScript(IGameScript script)
+    {
+        if (script is IWorkerConsumer consumer) consumer.InitializeWorkers(Workers);
+        script.OnEngineReady();
     }
 
     internal void Retire()
     {
+        Modules.Retire();
         Pipelines.Retire();
         MeshAuthoring = null;
         for (int i = Scripts.Count - 1; i >= 0; --i)
@@ -91,6 +135,7 @@ internal sealed class GameScriptVersion
             catch (Exception e) { Host.LogFromEditor($"Game script disposal failed: {e.Message}"); }
         }
         Scripts.Clear();
+        Workers.Retire();
         if (Context.IsCollectible) Context.Unload();
     }
 }

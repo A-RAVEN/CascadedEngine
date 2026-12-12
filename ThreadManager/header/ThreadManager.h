@@ -38,6 +38,7 @@ namespace thread_management
 		// Submit remaining prepared nodes and join outstanding batches. Registered workers
 		// can service their own queues while waiting. Other callers only wait.
 		virtual void WaitAll() = 0;
+		virtual bool TryPostWorker(castl::function<void()> work) noexcept = 0;
 	};
 
 	class CTask : public TaskBase
@@ -119,5 +120,6 @@ namespace thread_management
 		virtual void LogStatus() const = 0;
 		static cacore::NameHash const& WorkerQueueName() { return CANAME("EngineWorkers"); }
 		virtual uint32_t BackgroundWorkerCount() const = 0;
+		virtual bool IsCurrentWorker() const = 0;
 	};
 }

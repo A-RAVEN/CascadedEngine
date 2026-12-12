@@ -1,5 +1,7 @@
 # CascadedEngine 架构与模块索引
 
+首次阅读可从 [引擎设计手册](design.html) 了解一帧的执行路径、会话所有权和可选包边界。早期原生构建与渲染关系见 [2026 年 9 月架构图](architecture/cascaded-engine-architecture.html)。
+
 > 本文件是项目架构参考与子项目索引（原 `docs/project-baseline.md`，2026-11-28 归并至此并去掉 spec-kit 基线壳）。
 > 人类入口见根 [`README.md`](../README.md)；阶段方向见 [`ROADMAP.md`](ROADMAP.md)；生效规范见 `openspec/specs/`。
 > 过期判据：下表模块目录都能 `Test-Path`；模块文档索引里的 README 路径都存在。
@@ -9,6 +11,8 @@
 CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端架构。引擎使用 Render Graph (GPUGraph) 架构进行帧编排，支持 D3D12 和 Vulkan 两种渲染后端。C# 脚本/编辑器坐在原生直绑表面之上，**所有 C# 绑定由 CodeGen 生成**（见下「核心基础设施」）。
 
 工程通过可选的 C# 接口分别注册预览和游戏管线。宿主管理视口输出与窗口呈现，网格绘制、深度和观察相机由独立的 Mesh3D 示例实现。[工程管线 API 与示例](project-rendering.md)
+
+工程也可以通过 `IProjectModules` 登记托管能力。脚本版本持有创建计划，游戏会话持有实例，`GameUpdateContext.Modules` 提供只读查询。宿主按依赖顺序创建实例，在会话结束时逆序释放。详见[托管模块接入示例](game-modules.md)。
 
 ## 子项目索引
 
@@ -47,6 +51,8 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | 子项目 | 类型 | 后端域 | 状态 | 描述 |
 |--------|------|--------|------|------|
 | Scripting/Managed | 库 | 通用 | 已启用 | 引擎 C# 程序集（含 UserScript 探针、场景框架、编辑器服务、CEF 面板宿主 `CefPanelHost` + 迷你 CDP 客户端） |
+| Packages/Ecs | 可选 C# 库 | 通用 | 原型 | [World、带代数的实体句柄、稀疏集和双组件查询](../Packages/Ecs/README.md)，无引擎程序集依赖 |
+| Samples/Ecs/Movement | 示例玩法包 | 通用 | 原型 | 移动系统、按 UUID 关联的场景副本、场景任务分块对照。由示例工程组合，宿主不引用此包 |
 | Scripting/Game | 库 | 通用 | 已启用 | 游戏 C# 程序集（GameScripts，编 CAResources 用户 .cs） |
 | EditorWeb | 前端 | 通用 | 已启用 | 编辑器网页前端（纯 TS+Vite）。详见 [`EditorWeb/README.md`](../EditorWeb/README.md) |
 | CefWebView | 库 | 通用 | 已启用 | CEF 实时网页面板宿主（CEF 158.0.6 加速离屏 + 后端 pooled 纹理 + CEF 原生鼠标输入）；`ICefPanel` / `ICefPanelCallback` 绑定门面。运行时落 `<bin>/cef`（排除 `vulkan-1.dll` / `d3dcompiler_47.dll`），libcef delay-load |

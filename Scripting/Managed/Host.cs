@@ -22,10 +22,14 @@ namespace Scripting.Managed
     public static unsafe class Host
     {
         [UnmanagedCallersOnly]
-        public static int InstallScriptTasksV1(IntPtr context, IntPtr post)
+        public static int InstallScriptTasksV2(IntPtr context, IntPtr post, nint manager, nint api, nint create, nint destroy)
         {
             int result = ScriptTaskBridge.Install(context, post);
-            if (result == 0) SceneNS.SceneRuntime.StartTasks();
+            if (result == 0)
+            {
+                NativeWorkers.Install(manager, api, create, destroy);
+                SceneNS.SceneRuntime.StartTasks();
+            }
             return result;
         }
         // ABI 版本 / 函数表大小 / 表版本 / 七个接口编号全部来自生成物（render-interface-merge：
@@ -276,6 +280,7 @@ namespace Scripting.Managed
                 UserScript.ReleaseTextureSurfaces();
                 LogShutdownStep("3/4 图 → 离屏目标");
                 // csharp-scene-foundation 2.3：场景运行时的图 / 离屏目标 / 窗口目标也必须在后端表面之前释放。
+                s_gameSession.Lifetime.Finish();
                 s_gameSession.ReleaseSurfaces();
                 s_gameSession.CloseWindow();
                 s_gameSession = new();
@@ -283,6 +288,7 @@ namespace Scripting.Managed
                 // csharp-resource-asset-foundation 4.3：资源资产探针的图 / 目标 / 纹理也在后端表面之前释放。
                 Assets.ResourceAssetProbe.ReleaseSurfaces();
                 GameAssembly.Shutdown();
+                NativeWorkers.Install(0, 0, 0, 0);
                 UserScript.ReleaseRenderSurfaces();
                 LogShutdownStep("4/4 后端表面对象");
                 if (s_renderBackend != null)
@@ -376,7 +382,9 @@ namespace Scripting.Managed
                 bool waitingForScripts = Editor.EditorService.AdvanceScripts();
                 var play = waitingForScripts ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
                 var session = play ?? s_gameSession;
-                var update = session.BeginUpdate(deltaSeconds);
+                if (!waitingForScripts && play == null && !Editor.EditorService.Enabled)
+                    session.StartModules(GameAssembly.Modules);
+                var update = session.BeginUpdate(deltaSeconds) with { Play = play?.Lifetime };
                 if (!waitingForScripts) GameAssembly.Update(update);
                 // editor-window-panel 1.2：编辑器服务（CASCADED_EDITOR=1 门控；默认关时 Tick 直接返回、
                 // 不建线程/窗口/端口）。必须在 EnsureBound 之后：建窗与命令执行都要走已绑定的生成表面；

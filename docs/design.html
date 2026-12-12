@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>引擎设计手册 · CascadedEngine</title>
+<link rel="stylesheet" href="design/handbook.css">
+<script defer src="design/handbook.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="#overview"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path fill="#0d817b" d="M1 21l16 8 16-8v5l-16 8-16-8z"/><path fill="#22b9a7" d="M1 13l16 8 16-8v5l-16 8-16-8z"/><path fill="#49d6b9" d="M1 9l16-8 16 8-16 8z"/></svg>CascadedEngine</a>
+  <span class="book">设计手册</span>
+  <button id="menu" aria-expanded="false" aria-controls="side">目录</button>
+  <button id="theme" aria-label="切换深浅主题" title="切换深浅主题"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg></button>
+  <button id="print"><svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/></svg>打印</button>
+  <div id="progress"></div>
+</header>
+<div class="layout">
+<aside id="side">
+  <label class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" aria-label="搜索章节和正文" placeholder="搜索手册"><kbd>/</kbd></label>
+  <div id="hits" aria-live="polite"></div>
+  <nav aria-label="章节">
+    <b>快速入门</b>
+    <a href="#overview">架构总览</a>
+    <a href="#frame">一帧如何运行</a>
+    <b>工程与运行时</b>
+    <a href="#modules">模块与生命周期</a>
+    <a href="#scene">场景与编辑器</a>
+    <a href="#ecs">ECS 与组件存储</a>
+    <a href="#jobs">任务与物理</a>
+    <b>图形与内容</b>
+    <a href="#render">渲染管线</a>
+    <a href="#render-api">C# 渲染接口审计</a>
+    <a href="#codegen">CodeGen 审计与重构</a>
+    <a href="#assets">资源与导入</a>
+    <b>工程实践</b>
+    <a href="#measure">性能与取舍</a>
+    <a href="#sources">验证与排障</a>
+  </nav>
+  <footer>工作区快照 · 2026.12.12</footer>
+</aside>
+<main>
+<section id="overview">
+<div class="eyebrow">ENGINE DESIGN &nbsp; / &nbsp; 01</div>
+<h1>引擎架构总览</h1>
+<p class="lead">游戏工程定义玩法和渲染策略。C# 负责组合模块、更新场景和构建绘制指令，C++ 负责执行原生任务、管理 GPU 资源并通过图形后端提交命令。</p>
+<figure class="stack">
+  <div class="plate">
+  <svg viewBox="0 0 340 324" role="img" aria-label="从上到下依次为工程、可选包、托管宿主与原生执行层">
+    <defs>
+      <pattern id="mesh" width="36" height="16" patternUnits="userSpaceOnUse"><path d="M0 0 36 16M36 0 0 16" stroke="#e2ffff" opacity=".34" stroke-width=".7"/></pattern>
+      <g id="layer" stroke="currentColor" stroke-linejoin="round">
+        <path d="M33 65 167 125 301 65v10l-134 60L33 75Z" fill="currentColor" fill-opacity=".38"/>
+        <path d="M33 65 167 5 301 65 167 125Z" fill="currentColor" fill-opacity=".83"/>
+        <path d="M33 65 167 5 301 65 167 125Z" fill="url(#mesh)"/>
+        <path d="m48 65 119-53 119 53-119 53z" fill="none" stroke="white" stroke-opacity=".45"/>
+        <path d="M301 65h39" stroke-dasharray="3 3"/><circle cx="301" cy="65" r="3" fill="white"/>
+      </g>
+    </defs>
+    <path d="M33 65v191M301 65v191M167 4v191" stroke="#8cbbc3" stroke-dasharray="3 5"/>
+    <use href="#layer" y="184" color="#5583c8"/>
+    <use href="#layer" y="123" color="#3aaccd"/>
+    <use href="#layer" y="62" color="#28c2a5"/>
+    <use href="#layer" y="1" color="#7ae4bf"/>
+    <g transform="translate(167 66) scale(1 .45) rotate(45)" fill="#103b42">
+      <path d="M-39-39h33v33h-33zM6-39h33v33H6zM-39 6h33v33h-33zM6 6h33v33H6z"/>
+    </g>
+  </svg>
+  </div>
+  <div class="layers">
+    <a href="#frame"><strong>游戏工程</strong><small>玩法脚本 · 视口管线 · 内容</small></a>
+    <a href="#modules"><strong>可选功能包</strong><small>ECS · 移动系统 · Jolt 物理</small></a>
+    <a href="#scene"><strong>托管宿主</strong><small>会话 · 场景 · 编辑器服务</small></a>
+    <a href="#graph"><strong>原生执行层</strong><small>线程池 · GPUGraph · D3D12 / Vulkan</small></a>
+  </div>
+</figure>
+<p class="caption">图 01 &nbsp;·&nbsp; 职责分层。点击层名进入章节。纯 C# 的 ECS 库可以独立使用。</p>
+<p>第一次写工程时，先选一个可观察的结果。要看到颜色，可以直接<a href="#render">搭建清屏管线</a>。只想验证玩法，可以先<a href="#ecs">让一个实体移动半秒</a>，这条路径不需要 GPU。</p>
+<h2>改动应该放在哪里？</h2>
+<table><thead><tr><th>如果你要…</th><th>从这里开始</th><th>原因</th></tr></thead><tbody>
+<tr><td>增加一种移动规则</td><td><a href="#ecs">玩法包</a></td><td>系统和组件可以随工程一起替换。</td></tr>
+<tr><td>改变停止试玩时的行为</td><td><a href="#modules">游戏会话</a></td><td>会话决定实例何时创建和释放。</td></tr>
+<tr><td>给场景预览加一遍绘制</td><td><a href="#render">Preview 管线</a></td><td>预览和游戏窗口各自持有管线实例。</td></tr>
+<tr><td>排查两种后端的画面差异</td><td><a href="#graph">图提交与后端</a></td><td>先核对图和资源，再对照像素读回。</td></tr>
+</tbody></table>
+</section>
+<section id="frame">
+<h2>一帧如何运行</h2>
+<p>以编辑器打开移动示例、点击运行后的第一帧为例。这里的“第一帧”指已进入有效游戏会话的更新，脚本发现与编译已经完成。</p>
+<ol class="flow">
+<li><strong>宿主选择脚本版本与会话</strong> <code>Host.Tick</code> 处理脚本编译状态和试玩请求。已有会话继续使用当前版本，首次启动则激活编辑文档的副本。</li>
+<li><strong>会话创建模块，采集输入</strong> 会话先按依赖顺序创建实例，再生成 <code>GameUpdateContext</code>。同一次更新中的脚本共享时间步长、输入快照和模块实例。</li>
+<li><strong>工程运行玩法</strong> <code>GameAssembly.Update</code> 调用脚本的 <code>OnUpdate</code>。移动示例从副本导入初始位置，给目标实体添加速度，执行系统后将位置写回副本。</li>
+<li><strong>场景更新，视口按需绘制</strong> 经过编辑器服务与场景更新后，有效视口可取得场景快照，构建渲染图并提交。没有注册绘制管线的工程也能推进玩法。</li>
+</ol>
+<div class="note"><strong>为什么在编辑器空闲时也会收到更新？</strong>宿主允许脚本在没有试玩会话时收到更新。读取可选模块时先用 <code>TryGet</code>。只在编辑器试玩期间执行的代码还要检查 <code>update.Play</code>，普通游戏运行也可能没有这个标记。</div>
+</section>
+<section id="modules">
+<h2>模块与生命周期</h2>
+<p>一个 Package 可以包含多个 Module。工程采用项目引用决定能用哪些库，再通过 <code>IProjectModules.RegisterModules</code> 决定本轮游戏需要哪些能力。System 负责处理数据，执行时机由玩法代码安排。</p>
+<h3>给每轮游戏加一个计数器</h3>
+<p>在空工程里用下面的代码替换游戏入口。这里把两个类型放在一起，拆包时让游戏工程通过项目引用引入类库。宿主只在游戏入口上找登记方法，引用类库后仍需显式登记。</p>
+<pre><code>using Scripting.Managed;
+
+public sealed class Counter { public int Value; }
+
+public sealed class Game : IGameScript, IProjectModules
+{
+    public void RegisterModules(GameModules modules)
+    {
+        modules.Add&lt;Counter&gt;(() =&gt; new Counter());
+    }
+
+    public void OnEngineReady() { }
+    public void OnStart() { }
+    public void OnUpdate(GameUpdateContext update)
+    {
+        if (update.Modules.TryGet&lt;Counter&gt;(out var counter))
+            System.Console.WriteLine(++counter.Value);
+    }
+}</code></pre>
+<p>连续更新两次应输出 1、2。停止再开始，新实例从 1 重新计数。若需要让另一个模块读取计数，在 Game 类外声明下方类型，再把注释中的登记行放进 RegisterModules。</p>
+<pre><code>public sealed class Sampler(Counter counter)
+{
+    public int Read() =&gt; counter.Value;
+}
+// modules.Add&lt;Sampler, Counter&gt;(c =&gt; new Sampler(c));</code></pre>
+<p>第一个类型是要创建的模块，第二个类型是它需要的依赖。宿主按依赖关系先创建 Counter，再把同一个实例交给 Sampler。</p>
+<h3>三种生命周期</h3>
+<table><thead><tr><th>归属</th><th>持有内容</th><th>结束时机</th></tr></thead><tbody>
+<tr><td>原生模块管理器</td><td>由工厂创建的原生模块实例</td><td>管理器析构时按注册逆序销毁。</td></tr>
+<tr><td>脚本版本</td><td>脚本实例、模块工厂、绘制登记</td><td>版本退休时清理登记和对程序集的引用。</td></tr>
+<tr><td>游戏会话</td><td>World、移动系统等实例</td><td>停止试玩或退出时逆序释放可释放实例。</td></tr>
+</tbody></table>
+<h3>失败发生在哪一步？</h3>
+<p>登记时检查重复提供、缺少依赖和依赖环。候选版本在发布前被拒绝，旧版本仍可继续使用。若版本已经发布而某个会话工厂抛错，宿主只回收这一轮已交付的实例。工厂尚未交出的资源需要自己清理。</p>
+<p>一个包若在创建时订阅事件，应在释放时解除订阅，否则下一轮可能仍然调用上一轮的对象。</p>
+</section>
+<section id="scene">
+<h2>场景与编辑器</h2>
+<p>编辑器需要稳定的内容身份，运行时需要能随时销毁的实例。选中对象、保存、试玩和渲染分别使用不同的数据边界。</p>
+<h3>同一个对象，三份用途不同的数据</h3>
+<ol class="flow">
+<li><strong>编辑文档</strong> 保存对象的 UUID、名字、Transform 和可选的相机或网格数据。Inspector 用 UUID 区分同名对象。</li>
+<li><strong>试玩副本</strong> 点击运行时，<code>EditorScenePlay.Request</code> 对当前内存文档编码再解码。尚未保存的修改也进入副本。停止时注销副本，编辑文档不接收玩法改动。</li>
+<li><strong>绘制快照</strong> 工程的视口管线按需取得一份场景快照。预览视角和游戏相机可以不同，绘制代码无需保存编辑器文档指针。</li>
+</ol>
+<h3>如何确认试玩没有改动原文档？</h3>
+<p>在 Inspector 中把一个对象的 X 改为 1，先不保存。开始试玩，让玩法把它移到 2，再停止试玩。此时 Inspector 应显示 1。若重开文档后数值又变了，先检查刚才有没有保存。停止试玩会丢弃运行时副本，保存才会更新磁盘上的文档。</p>
+<h3>编辑器由哪些部分组成？</h3>
+<p>在 ImGui 路径中，原生层管理停靠与窗口，托管层组织视口、属性检查器和试玩操作。CEF 把网页资产面板的离屏帧交给原生渲染，网页通过编辑器协议请求资产与场景操作。仓库也保留 WebView2 路径。</p>
+<h3>热重载何时生效？</h3>
+<p>保存 C# 文件触发候选构建。正在试玩时保持原脚本版本，停止后等待相关任务结束，再尝试切换代码、资源登记和视口状态。编译成功只说明程序集已生成，登记或资源迁移仍可能失败。排查时先看 Console 的版本状态。</p>
+</section>
+<section id="ecs">
+<h2>ECS 与组件存储</h2>
+<p><span class="tag">可选原型</span> <code>Cascaded.Ecs</code> 是独立的 .NET 8 库。工程可以只用场景对象，也可以引入 World，用脚本逐个改值，再让系统批量处理同一份组件。</p>
+<h3>让一个实体移动半秒</h3>
+<p>在仓库根目录执行下面两行，创建一个独立控制台工程并引用 ECS。把下一段代码作为这个工程的 Program.cs，然后执行 <code>dotnet run --project tmp/FirstMove</code>。预期输出为 2。</p>
+<pre><code>dotnet new console -f net8.0 -o tmp/FirstMove
+dotnet add tmp/FirstMove reference Packages/Ecs/Cascaded.Ecs.csproj</code></pre>
+<pre><code>using Cascaded.Ecs;
+
+using var world = new World();
+var id = world.Create();
+world.Add(id, new Position(1));
+world.Add(id, new Velocity(2));
+world.Query&lt;Position, Velocity&gt;(
+    static (Entity entity, ref Position p, in Velocity v) =&gt;
+        p = new Position(p.X + v.X * 0.5f));
+System.Console.WriteLine(world.Get&lt;Position&gt;(id).X);
+
+readonly record struct Position(float X);
+readonly record struct Velocity(float X);</code></pre>
+<p>组件必须满足 unmanaged 约束。Add 首次添加，Set 替换已有值，Get 读出副本。去掉添加速度的那一行，查询就会跳过这个实体，输出仍为 1。</p>
+<h3>句柄为什么有三个字段？</h3>
+<p>世界身份防止把上一轮的对象当成这一轮的对象，槽位用于查找组件，代数用于识别已被复用的槽位。销毁实体后，即使下一名实体拿到同一槽位，旧句柄也会失效。保存游戏内容时保留场景 UUID。</p>
+<h3>稀疏集怎样找到组件？</h3>
+<p>每种组件各有稠密值数组、对应的实体槽位数组，以及从槽位查行号的稀疏索引。下面模拟四个实体，只有三个带速度。移除中间一行后，末行会移到空位。</p>
+<figure class="demo">
+<div class="demohead"><strong>Velocity 组件池</strong><button id="swap">移除实体 2 的速度</button></div>
+<div class="pool"><label>实体槽位</label><span>0</span><span>1</span><span>2</span><span>3</span>
+<label>稀疏索引</label><span>1</span><span>0</span><span id="s2">2</span><span id="s3">3</span>
+<label>稠密值</label><span class="solid">V₀</span><span class="solid" id="v2">V₂</span><span class="solid" id="v3">V₃</span></div>
+<p id="explain" aria-live="polite">索引保存行号加一。0 表示缺失，槽位 3 的速度在第 3 行。</p>
+</figure>
+<p>查询选择较小的池，按槽位检查另一个池是否有值。遍历顺序会因填洞改变，业务逻辑不能把行号当成持久身份。</p>
+
+<p><code>ref</code> 允许写位置，<code>in</code> 限定只读速度。回调中不能增删组件、销毁实体或另行调用 Set。需要删除时，先记下句柄，等查询完成后处理。回调异常会解除访问限制，之前完成的写入仍保留。</p>
+<h3>从世界回到场景</h3>
+<p>移动示例按 UUID 把试玩副本的位置导入 World，再给其中一个同名对象赋速度。它从 x = 1 出发，速度为每秒 2 个单位，半秒后 x = 2。另一个对象仍在 −1。<code>SceneProjection.Apply</code> 把结果投影到试玩副本，当前仍有一次显式复制。</p>
+</section>
+<section id="jobs">
+<h2>任务与物理</h2>
+<p>这两条路径共享引擎的线程池，但有各自的生命周期。场景任务的有效期跟随一次场景激活。Jolt 的原生任务则由物理运行时和 worker 作用域管理。</p>
+<h3>为什么分块任务完成后还要检查一次？</h3>
+<ol class="flow">
+<li><strong>捕获输入</strong> 世界拥有者复制句柄、位置和速度，并记录当前修订号。每个世界最多保留一步待提交的移动计算。</li>
+<li><strong>并行计算</strong> <code>scene.Tasks.ParallelMapAsync</code> 将输入分块。工作线程计算新位置，按输入次序返回结果，不直接写 World。</li>
+<li><strong>再次校验</strong> 后续更新轮询 <code>TryCommit</code>。先确认场景激活仍有效，再检查取消标记、世界修订号和全部实体。整批有效才开始写入。</li>
+</ol>
+<div class="note"><strong>一个容易漏掉的情况</strong>任务运行时脚本把角色速度改成了零。角色身份仍然有效，但旧速度计算出的位移已经过期。世界修订号可以拦住这次写回。代价是无关组件的修改也可能让整批计算失效。</div>
+<h3>物理如何接入？</h3>
+<p>选用 Jolt 的工程引入托管包和匹配的原生库，经宿主取得 worker 服务，显式建立物理运行时与世界，并按固定步长推进。动态就绪的物理任务交给共享线程池。游戏代码负责读回位姿、决定何时同步到场景或 ECS。</p>
+<p>例如，想验证重力和接触是否生效，让游戏入口实现 <code>IWorkerConsumer</code>，在 <code>InitializeWorkers(NativeWorkers value)</code> 保存宿主提供的 workers。在已引用 Cascaded.Jolt 并部署匹配原生库的工程里，下面的代码可放入 OnEngineReady 做一次独立测试。</p>
+<pre><code>using var runtime = Cascaded.Jolt.JoltRuntime.Create(workers);
+using var world = runtime.CreateWorld();
+world.AddBox(new(0, -0.5f, 0), new(10, 0.5f, 10), false);
+var box = world.AddBox(new(0, 5, 0), new(0.5f), true);
+for (int i = 0; i &lt; 240; ++i) world.Step(1f / 60);
+System.Console.WriteLine(box.Pose.Position.Y);</code></pre>
+<p>第一个盒子是静态地面，顶面在 0。第二个盒子的半高是 0.5，模拟四秒后中心高度应接近 0.5。实际游戏要跨帧持有物理世界，结束时先释放世界，再释放运行时。</p>
+<p>原生对象可以由工程按轮释放或跨轮复用，脚本版本退休时还有兜底清理。当前移动示例未连接刚体。将来接入时，需要先规定同一步内物理和玩法谁有位置写权限。</p>
+</section>
+<section id="render">
+<h2>渲染管线</h2>
+<p class="links"><a href="#render-api">查看拟议的 C# 接口</a><a href="#codegen">查看 CodeGen 改进方案</a></p>
+<p>先让编辑器预览和游戏窗口都显示纯蓝色。这个例子只需要一个游戏入口和一个管线类，不依赖场景、相机、顶点或工程着色器。</p>
+<p class="links"><a href="#pipeline-entry">登记视口</a><a href="#pipeline-draw">实现 Render</a><a href="#pipeline-test">运行验证</a><a href="#triangle">画三角形</a><a href="#graph">理解 GPUGraph</a><a href="#black-screen">排查黑屏</a></p>
+<h3 id="pipeline-entry">第一步 · 给两个视口登记工厂</h3>
+<p>仓库里的 <code>Samples/Clear</code> 是完整工程。从空模板练习时，把 <code>Samples/Empty</code> 复制到同级新目录，把前两步的代码按顺序合并，覆盖新目录中的 <code>CAResources/Game.cs</code>。保留模板里的工程文件，它会编译内容目录里的 C#。已有游戏入口时，把接口和登记方法合并进去，每种用途只登记一次。</p>
+<div id="copy-pipeline"></div>
+<pre><code>using System;
+using System.Numerics;
+using Scripting.Managed;
+
+public sealed class Game : IGameScript, IProjectRendering
+{
+    public void RegisterPipelines(RenderPipelines pipelines)
+    {
+        pipelines.Register(ViewportPurpose.Preview, () =&gt; new ClearPipeline());
+        pipelines.Register(ViewportPurpose.Game, () =&gt; new ClearPipeline());
+    }
+
+    public void OnEngineReady() { }
+    public void OnStart() { }
+    public void OnUpdate(GameUpdateContext update) { }
+}</code></pre>
+<p>宿主加载脚本版本时调用一次 <code>RegisterPipelines</code>。Preview 对应编辑器的场景预览，Game 对应试玩或独立游戏。工厂里的 <code>new</code> 让两个视口分别持有自己的实例。只想改预览时可以省去 Game 那行，此时游戏视口显示空背景。</p>
+<h3 id="pipeline-draw">第二步 · 实现每帧绘制</h3>
+<p>把下面的类接在 Game 类后面。宿主在视口尺寸有效时调用 <code>Render</code>。参数 <code>frame</code> 代表这一次绘制，已经带着输出目标。</p>
+<pre><code>public sealed class ClearPipeline : IViewportPipeline
+{
+    public bool Render(ViewportFrame frame)
+    {
+        var device = ScriptRenderBackend.Current;
+        using var graph = device.CreateGraph()
+            ?? throw new InvalidOperationException(device.GetLastError());
+        frame.Clear(graph, new Vector4(0, 0, 1, 1));
+        if (device.SubmitGraph(graph) != 0)
+            throw new InvalidOperationException(device.GetLastError());
+        return true;
+    }
+
+    public void Dispose() { }
+}</code></pre>
+<ol class="flow">
+<li><strong>创建图</strong> 从当前设备取得空的 <code>ScriptRenderGraph</code>。它记录这次要交给 GPU 的工作。管线实例可以跨帧存在，这张图只用一次。</li>
+<li><strong>录制清屏</strong> <code>frame.Clear</code> 把当前视口绑定到图，记录一次清屏。四个数依次表示红、绿、蓝和不透明度。把颜色改成 <code>new Vector4(1, 0, 0, 1)</code> 就会得到红色。</li>
+<li><strong>提交并报告成功</strong> <code>SubmitGraph</code> 返回 0 表示提交成功。宿主还会检查图确实写入本帧目标。只返回 true、漏掉提交或提交后抛错都会导致空背景。</li>
+</ol>
+<p>方法结束时 <code>using</code> 释放本地的图引用。宿主负责输出目标和窗口呈现，工程不能缓存 frame 留到下一帧使用。这里没有跨帧资源，所以 <code>Dispose</code> 留空。以后若管线自己创建了长期使用的纹理或缓冲区，就在这里释放。</p>
+<h3 id="pipeline-test">第三步 · 构建并验证两帧</h3>
+<p>在仓库根目录打开新的 PowerShell 窗口。首次使用先执行 <code>.\build.bat --config Debug --render-fixtures</code> 生成宿主和绑定。下方命令使用现成的 Clear 工程，自己复制模板时将 Clear 换成新目录名。测试需要可用的 Vulkan 设备。</p>
+<pre><code>$bin = (Resolve-Path out/build/x64-debug/bin).Path
+dotnet build Samples/Clear/Scripting/Game/Cascaded.Game.csproj "-p:GameHostAssembly=$bin/Scripting.Managed.dll" -o tmp/game-clear
+$env:CASCADED_GAME_ASSEMBLY = (Resolve-Path tmp/game-clear/GameScripts.dll).Path
+$env:CASCADED_EDITOR = "0"
+$env:CASCADED_TEST_OFFSCREEN = "1"
+$env:CASCADED_PIPELINE_PROBE = "1"
+&amp; "$bin/GPUBackendTester.exe" --backend vulkan --test TestScriptHost --suite quiet --headless 2
+Select-String -Path test_output/TestScriptHost.log -Pattern 'project-output'</code></pre>
+<p>这是离屏测试，不会弹窗。最后两条读数中 <code>renderFrames</code> 应从 1 增到 2，每帧 <code>pass=1</code>。<code>present=0</code> 表示没有向窗口呈现。计数能验证管线确实在执行，无法证明颜色正确。关闭临时终端即可清除这些环境变量。</p>
+<h3 id="triangle">下一步 · 在图中画一个三角形</h3>
+<p>清屏只写一个颜色。画三角形还需要说明顶点如何排列、用哪个着色器处理、结果写到哪里。在工程内容目录下准备 <code>Shaders/Fill.slang</code>，顶点阶段直接输出裁剪空间坐标，片元阶段输出绿色。</p>
+<pre><code>struct Input { float2 xy : POSITION; };
+[shader("vertex")]
+float4 vert(Input v) : SV_POSITION { return float4(v.xy, 0, 1); }
+[shader("fragment")]
+float4 frag() : SV_TARGET0 { return float4(0, 1, 0, 1); }</code></pre>
+<p>下面的片段用于已编译并挂载该工程着色器库的环境。上面的离屏命令只编译 C#，不会编译着色器。用这段代码替换清屏那一行，保留建图和提交。</p>
+<pre><code>// 文件顶部还需引入 System.Runtime.InteropServices、
+// Scripting.Generated.Bindings 和 Scripting.Generated.Bindings.GraphicsBackend。
+float[] xy = { -0.5f, -0.5f, 0, 0.5f, 0.5f, -0.5f };
+graph.SetVertexStream("xy", new VertexInputsDescriptor {
+    stride = 8, attributes = new[] {
+        new VertexAttribute { semanticName = "POSITION",
+            format = VertexInputFormat.eR32G32_SFloat }
+    }
+});
+var desc = new GPUBufferDescriptor { count = 3, stride = 8 };
+var data = MemoryMarshal.AsBytes(xy.AsSpan()).ToArray();
+if (graph.AddBuffer("vertices", desc, data) != 0)
+    throw new InvalidOperationException(graph.GetLastError());
+if (frame.AddTrianglePass(graph, "Shaders/Fill", "xy",
+        "vertices", 3, new Vector4(0, 0, 0, 1)) != 0)
+    throw new InvalidOperationException(graph.GetLastError());</code></pre>
+<p>每个顶点取两个 4 字节的浮点数，所以步长是 8 字节。<code>xy</code> 给布局命名，<code>vertices</code> 给数据命名。最后一行把两者交给同一次绘制，黑色是三角形外的背景。这里每帧上传 24 字节。静态网格可以在管线创建时上传一次并复用。</p>
+<h3>为什么有的例子要画两遍？</h3>
+<p>如果要给整张画面换色，第一遍可以把三角形画进自建纹理，再用 <code>SetTargetImage</code> 把这张纹理绑定给第二遍的着色器。第二遍用覆盖全屏的三角形采样、换色并写入 frame。只有第一遍能完成需求时，直接画到 frame 即可。引入中间纹理后，还要在视口尺寸改变时重建它和对应的采样绑定。</p>
+<h3 id="graph">引擎内部如何接手这张图？</h3>
+<p>工程实现的接口是 <code>IViewportPipeline</code>。引擎内部的 <code>RenderViewport</code> 负责选择实例、发放本帧输出、检查提交结果和安排呈现。把这些规则放在宿主里，才能在工程提交后又抛错时丢弃这次结果，避免将半成品送上屏幕。</p>
+<p>C# 的 <code>ScriptRenderGraph</code> 提供面向工程的录制方法。提交时，托管层检查目标是否仍有效，把图交给原生后端。原生 <code>GPUGraph</code> 保存绘制、计算、传输和最终处理等阶段，由后端的 <code>ExecuteGraph</code> 执行。写上面的 C# 管线时无需实现这些原生类型。</p>
+<p>游戏窗口先接收一张临时纹理，回调成功后宿主将它复制到交换链并呈现。编辑器直接把预览纹理合成进 SceneView。两个视口可以用不同的相机，也可以像本例一样完全跳过场景读取。</p>
+<h3 id="black-screen">视口一片黑，先查什么？</h3>
+<table><thead><tr><th>现象</th><th>先做哪一步</th></tr></thead><tbody>
+<tr><td>没有进入 Render</td><td>确认加载了刚生成的游戏程序集，检查视口用途对应的登记和非零尺寸。试玩期间重编译要等停止后才生效。</td></tr>
+<tr><td>进入了回调却没有输出</td><td>恢复纯蓝清屏，检查提交返回值和设备错误。写入自建纹理后还要有一次绘制写入 frame。</td></tr>
+<tr><td>清屏有效，三角形消失</td><td>检查工程着色器是否已挂载，核对 POSITION、步长、缓冲区名字和顶点数。录制失败时读取图的错误信息。</td></tr>
+<tr><td>预览正常，游戏为空</td><td>单独检查 Game 工厂。两边不能共用上一次回调的 frame 或带有它的图。依赖场景时还要检查 GetSceneSnapshot() 是否返回空值。</td></tr>
+</tbody></table>
+</section>
+<section id="render-api">
+<h2>C# 渲染接口审计</h2>
+<p><span class="tag">设计提案 · 尚未实现</span> 建议恢复 C++ 的书写顺序。先选择附件，再组织批次和绘制，最后把整个 Pass 放进图。视口只提供这次绘制所需的上下文。当前可运行的例子仍在<a href="#render">渲染管线</a>。</p>
+<p class="links"><a href="#audit-example">看目标写法</a><a href="#audit-current">核对现状</a><a href="#audit-owner">资源与提交</a><a href="#codegen">生成器审计</a></p>
+<h3 id="audit-example">同一个 Pass 画两个物体</h3>
+<p>假设左右两个物体使用同一个着色器和顶点布局，各自有一份已经上传的顶点缓冲。下面只展示管线的 Render 方法。两个 BufferHandle 分别叫 left 和 right，layout 是 VertexInputsDescriptor，shader 是 ShaderInfo。</p>
+<pre><code>// 以下为建议的 C# 接口，当前版本还不能编译。
+public bool Render(ViewportFrame frame)
+{
+    var clear = AttachmentConfig.Clear(
+        GraphicsClearValue.ClearColor(0, 0, 0, 1));
+
+    frame.Graph.Rast(
+        RenderPass.New(frame.Color, clear)
+            .SetShaderInfo(shader)
+            .Batch(
+                DrawCallBatch.New()
+                    .VertexStream("Position", layout)
+                    .DrawCall(DrawCall.New()
+                        .SetVertexBuffer("Position", left)
+                        .Draw(3))
+                    .DrawCall(DrawCall.New()
+                        .SetVertexBuffer("Position", right)
+                        .Draw(3))
+            )
+    );
+    return true;
+}</code></pre>
+<p>这段代码清屏一次、开始一个 Pass、创建一个 Batch、发出两次 Draw。第二个物体不再清屏。只想清屏时，整个录制过程缩短为 <code>frame.Graph.Rast(RenderPass.New(frame.Color, clear))</code>。</p>
+<figure class="demo" id="draw-demo">
+<div class="demohead"><strong>相同状态下画多少个物体？</strong><select id="draw-count" aria-label="绘制物体数量"><option>1</option><option selected>2</option><option>100</option><option>1000</option></select></div>
+<table aria-live="polite"><thead><tr><th>录制方式</th><th>Pass</th><th>Batch</th><th>Draw</th></tr></thead><tbody>
+<tr><td>现有 AddDraw</td><td id="old-pass">2</td><td id="old-batch">2</td><td class="draw-n">2</td></tr>
+<tr><td>提案中复用批次</td><td>1</td><td>1</td><td class="draw-n">2</td></tr>
+</tbody></table>
+<p>按每个物体一次绘制推算的录制结构。现有路径第二遍起需要保留之前的颜色。这里没有做实例化，也没有测量 GPU 耗时。</p>
+</figure>
+<h3>什么时候换 Draw、Batch 或 Pass？</h3>
+<table><thead><tr><th>发生的变化</th><th>在提案里怎么写</th></tr></thead><tbody>
+<tr><td>换网格</td><td>继续向当前 Batch 添加 DrawCall。索引绘制用 <code>SetIndexBuffer(EIndexBufferType.e32, ib)</code> 和 <code>DrawIndexed(count)</code>。实例数和偏移沿用 C++ 参数顺序。</td></tr>
+<tr><td>换着色器或管线状态</td><td>附件不变时，向同一个 RenderPass 添加另一个 Batch。用批次的 SetShaderInfo、SetPipelineState、SetParam 指定差异。</td></tr>
+<tr><td>先画到纹理，再全屏采样</td><td>用 AllocImage 分配图内纹理，第一次 Rast 写入它。第二次 Rast 以 frame.Color 为附件，SetParam 传入已绑定该纹理的 ShaderStruct。两个阶段之间的资源转换交给后端。</td></tr>
+<tr><td>插入计算</td><td>按执行次序组合 <code>graph.Rast(first).Comp(compute).Rast(last)</code>。ComputeBatch 中可以有多次 Dispatch。异步计算能力需单独验证。</td></tr>
+</tbody></table>
+<pre><code>// 提案。depthDesc 要匹配当前视口的尺寸和深度格式。
+var depth = ImageHandle.FromName("SceneDepth");
+frame.Graph.AllocImage(depth, depthDesc)
+    .Rast(RenderPass.New(frame.Color, depth, clear,
+                        AttachmentConfig.ClearDepthStencil())
+        .SetShaderInfo(shader)
+        .SetPipelineState(depthTestState)
+        .Batch(meshBatch));</code></pre>
+<p>深度由工程按需分配。二维清屏无需付出深度纹理开销。多颜色附件沿用 C++ 的颜色数组重载，以 SetAttachmentConfig 指定每个附件的加载与存储行为。</p>
+<h3 id="audit-current">现有调用在哪里丢失了组合能力？</h3>
+<p>审计基准选用 2025 年 7 月提交 b873391 的三角形调用，以及 2026 年 3 月目录调整前的双 Pass 调用。早在 2024 年 3 月的 300f09e 中，接口还使用 NewRenderPass 和回调式 Draw。这里对齐后来已经实际运行的链式版本。</p>
+<pre><code>// 现有 DLL 可以编译这段 C#。调用者需先构造有效记录。
+static GPUGraph Record(GPUGraph graph, RenderPass pass,
+                       ComputeBatch compute)
+    =&gt; graph.Rast(pass).Comp(compute);</code></pre>
+<p>用 Debug 的 Scripting.Managed.dll 做反射，统计每个类型自身声明的公开方法，包含静态方法与重载，排除构造器、属性访问器和继承成员。图本身已经可以链式调用。缺口集中在构造参数的过程。</p>
+<table><thead><tr><th>类型</th><th>实际生成结果及影响</th></tr></thead><tbody>
+<tr><td>GPUGraph</td><td>13 个方法，含 Create、Dispose、两种 AddPass、Rast、Comp、两种 ScheduleData、AllocImage、AllocBuffer、Present、Finalize 和 GetPassIndices。保留这些能力。</td></tr>
+<tr><td>RenderPass</td><td>7 个字段，0 个方法。工程要自行组装附件、状态和批次数组，缺少 New、SetShaderInfo、SetParam 和 Batch。</td></tr>
+<tr><td>DrawCallBatch / DrawCall</td><td>分别为 6 和 5 个字段，均为 0 个方法。嵌套值类型还含字典或数组，复制结构体会共享这些容器。直接修改字段很难复现 C++ 追加时的复制语义。</td></tr>
+<tr><td>ComputeBatch / ComputeDispatch</td><td>分别为 3 和 6 个字段，均为 0 个方法。Comp 能收记录，创建与追加 Dispatch 的调用没有投影出来。</td></tr>
+<tr><td>AttachmentConfig</td><td>3 个字段，0 个方法。清屏联合体投影为 byte[]，颜色、深度与模板的解释留给了手写代码。C++ 的 Create 默认加载已有内容，Clear 才表示清除。</td></tr>
+<tr><td>ShaderStruct / CRenderBackend</td><td>分别有 8 和 12 个方法。已有 SetBuffer、SetImage、SetSampler、SetStruct、两种 SetValue 以及创建资源和执行图等能力。可沿用。SetValue 当前只有 float 和 float3。</td></tr>
+</tbody></table>
+<p>工程拿到的 ScriptRenderGraph 另有 16 个公开方法，内部 GPUGraph 和视口目标均未对工程公开。AddDraw 先调用 AddTrianglePass 新建一条 Pass 记录，随后修改其中第 0 个批次的第 0 个 Draw。提交阶段才把每条记录逐一交给原生 AddPass。两个原生后端都已经按批次和 Draw 遍历，恢复这层表达能力可以先从绑定入手。</p>
+<div class="note"><strong>一个会改变画面的差异</strong>连续两次 AddDraw 如果都使用 Clear，第二次会清除第一次写入的颜色。旧路径要在第二次选择 Load。新接口把清屏放在附件上，读代码就能知道两次绘制是否共享这次清屏。</div>
+<h3 id="audit-owner">视口只负责哪些事？</h3>
+<p>保留 IProjectRendering 的工厂登记和 IViewportPipeline 的 <code>bool Render(ViewportFrame frame)</code>、Dispose。提案新增只读的 <code>GPUGraph Graph</code> 与 <code>ImageHandle Color</code>。保留尺寸、用途、输入和按需读取的场景快照。移除视口上的绘制快捷方法。</p>
+<ol class="flow">
+<li><strong>进入回调</strong> 宿主给本次调用分配一个独立凭据，关联视口、脚本版本和本次回调。图与借用颜色目标都带该凭据。同一视口下一帧也要换凭据。</li>
+<li><strong>录制</strong> 工程只录制。借用图不允许自行执行、呈现或销毁。图接收附件、参数和嵌套资源时检查凭据，禁止跨视口和跨帧引用。宿主保留图及资源直到 GPU 使用结束。</li>
+<li><strong>退出回调</strong> 提案将 true 定义为允许宿主提交。确认最终输出有有效写入且保留结果后，只执行一次。false、异常、失效引用或没有输出则丢弃记录并显示空背景。预览合成与游戏窗口呈现继续由宿主负责。</li>
+</ol>
+<p>原来的 C++ 示例可以在循环外建图。这里仍保留 <code>GPUGraph.Create()</code> 创建自有图，供上传、离屏处理和重复执行。通过授权的设备入口执行，禁止纳入借用目标。尺寸、资源或脚本版本改变后按依赖失效重建。视口管线可缓存自有缓冲、纹理和不含帧资源的批次描述。</p>
+<p>兼容期用独立的新版登记入口区分自动提交与旧版显式 SubmitGraph。旧管线继续按原约定运行，同一个回调不能混用两种模式。迁移完成后再统一名称。<a href="#codegen">下一节说明哪些代码可以生成。</a></p>
+</section>
+<section id="codegen">
+<h2>CodeGen 审计与重构</h2>
+<p><span class="tag">设计提案 · 尚未实现</span> 建议保留 libclang、已有的对象句柄和函数表，把“C++ 声明如何变成 C# 接口”独立成一个可检查的步骤。图、Pass、Batch 和 Draw 的公开写法都应从 C++ 获得。宿主只定义视口与游戏会话的约束。</p>
+<p class="links"><a href="#cg-probes">复现实验</a><a href="#cg-coverage">生成范围</a><a href="#cg-builders">如何生成链式调用</a><a href="#cg-stages">重构顺序</a></p>
+<h3 id="cg-probes">优先处理的三个问题</h3>
+<p>以下两个最小实验在临时目录用当前 Debug 的 CodeGen.exe 执行了绑定生成，并对照生成的 C++ 和 C#。项目原有的 check_bindings 检查通过。下表区分已复现的生成结果与静态检查发现的风险。</p>
+<table><thead><tr><th>证据</th><th>影响与建议</th></tr></thead><tbody>
+<tr><td>静态检查<br>上传数据存活期</td><td>ScheduleData 接受 byte[] 和 copy。C# 仅在调用期间固定数组，原生 copy=false 分支会保存指针供稍后使用。现有上传辅助方法传 true，但公开绑定仍允许传 false。第一步让托管数组入口只允许复制，旧签名传 false 时明确拒绝。未来零拷贝需要独立的内存所有者和完成通知。</td></tr>
+<tr><td>已复现<br>返回了错误对象</td><td>生成器看到同名类型的引用返回值就假定它等于 this。下面两个方法均通过生成，原生桥均丢弃返回值，C# 均返回 this。第二个结果错误。改为核对完整类型与引用种类，再验证所有返回路径，无法证明时要求显式标注或报错。调试模式可核对实际地址。</td></tr>
+<tr><td>已复现<br>重载改变函数表</td><td>互换 Set(int) 和 Set(float) 的声明顺序，生成的首槽 Set 从 int 变成 float，Set_2 也随之交换。两端同步生成时仍能匹配。若混用不同版本，单靠接口编号无法判定槽位是否相同。应固定每个签名的槽位并在加载时校验整张表。</td></tr>
+</tbody></table>
+<pre><code>// C++ 最小复现。两个返回值的类型完全相同。
+CA_BIND()
+class Probe {
+public:
+    Probe&amp; Self()  { return *this; }
+    Probe&amp; Other() { static Probe other; return other; }
+};</code></pre>
+<p>给原生对象生成链式方法时，标注应表达“返回当前对象”这个契约。普通 <code>T&amp;</code> 还可能表示其他实例或借用子对象。后两种情况需要明确所有者和有效期。当前无法表达时，生成失败比悄悄改变语义更容易排查。</p>
+<h3>原生端也有三处需要先核实</h3>
+<p>下面是阅读当前 C++ 实现得到的结论，尚未执行 GPU 回归。即使生成代码与原生完全一致，这些问题也会跟着进入 C#。</p>
+<ul>
+<li><code>ComputeDispatch.Dispatch(x,y,z)</code> 的赋值写成了 <code>x = x</code> 等形式，参数遮蔽了成员。用非对称值 2、3、5 检查三个成员是否真的改变。</li>
+<li><code>ComputeBatch.Dispatch(shader, kernel, x, y, z, params)</code> 校验了 kernel 名称，随后创建记录时只传入 shader 和维度。测试应同时读取 kernel 和参数表，确认两者都进入了新记录。</li>
+<li>两种 ScheduleData 在切换到传输阶段时登记新的下标，却只在传输数组为空时新增元素。按“上传 → 绘制 → 再上传”录制时，第二段可能引用不存在的传输记录。应验证阶段下标、记录数和两次上传的目标。</li>
+</ul>
+<h3 id="cg-coverage">哪些能由 CodeGen 负责？</h3>
+<table><thead><tr><th>范围</th><th>生成方式和限制</th></tr></thead><tbody>
+<tr><td>直接复用</td><td>保留 GPUGraph、CRenderBackend、ShaderStruct 已有方法和资源句柄。NameHash 用名称，资源用具备类型和代际检查的句柄。调度器继续通过已有的原生参数注入机制提供。</td></tr>
+<tr><td>新增构造方法生成</td><td>RenderPass、DrawCallBatch、DrawCall、ComputeBatch、ComputeDispatch 目前作为序列化记录处理，只发射字段。增加对静态工厂、链式修改、嵌套记录参数和各重载的采集。公开方法从声明生成，具体状态变化交给 C++ 原方法。</td></tr>
+<tr><td>默认参数和联合体</td><td>Draw 的 instanceCount 默认为 1，SetIndexBuffer 的 byteOffset 默认为 0。普通常量可以直接生成。AttachmentConfig::Create() 这类默认表达式通过省略尾参的原生调用求值。GraphicsClearValue 生成 ClearColor 与 ClearDepthStencil 工厂，向工程隐藏字节布局。保留原生 PSO 默认构造，避免 C# 逐字段重抄。</td></tr>
+<tr><td>模板与容器</td><td>开放模板无法枚举所有实例。SetValue 继续按明确的类型清单生成。连续数据上传可将已声明安全布局的元素映射为 ReadOnlySpan&lt;T&gt;，检查长度溢出后复制。GetGraphStages 可扩展已有的计数和复制机制来支持枚举数组。复杂记录查询优先返回只读快照，避免泄漏原生容器引用。</td></tr>
+<tr><td>需要原生补充约定</td><td>Readback 涉及异步写入的目标内存，ExecuteGraphTimed 返回拥有所有权的计时对象。需先定义谁等待、何时释放、取消后谁持有数据，再生成对应的持有对象。仅凭 span 或 unique_ptr 类型无法确定完成时机。</td></tr>
+<tr><td>宿主手写</td><td>Preview 与 Game 的工厂选择、窗口呈现、热重载、帧凭据、提交失败回退、GPU 完成后回收。生成器可插入检查调用，但这些规则由宿主提供。通用绑定工具不应内置视口或三角形概念。</td></tr>
+</tbody></table>
+<h3 id="cg-builders">怎样生成 New、Batch 和 DrawCall？</h3>
+<p>关键选择是“谁执行原来的 C++ 方法”。例如 DrawIndexed 会同时修改索引计数、偏移、实例数、绘制模式等字段。函数签名没有描述这些赋值。为每个方法手写一份 C# 实现，很容易在原生行为变化时失去同步。</p>
+<p><strong>推荐先做一个按 Pass 批量调用原生方法的原型。</strong> 对明确标记为纯录制的类型，CodeGen 为 C# 生成同名方法，为 C++ 生成解码和调用代码。C# 调用时只在本地记录方法编号、参数和子记录。到 Rast 或 Comp 时一次传递整个 Pass，由生成的原生代码按顺序调用原方法。</p>
+<pre><code>// 目标 C# 写法
+var batch = DrawCallBatch.New()
+    .DrawCall(DrawCall.New().Draw(3))
+    .DrawCall(DrawCall.New().Draw(6));
+
+// 生成的原生调用逻辑示意，省略解码与检查
+auto batch = DrawCallBatch::New();
+batch.DrawCall(DrawCall::New().Draw(3));
+batch.DrawCall(DrawCall::New().Draw(6));</code></pre>
+<p>最初用标注选定参与录制的类型。自动接受有明确返回自身语义的方法和按值返回本类型的工厂。查询、回调、外部副作用和依赖即时执行结果的方法走普通绑定。若方法无法分类，报告完整签名和原因。已有的字段记录可留在兼容命名空间，避免同名类型冲突。</p>
+<ol class="flow">
+<li><strong>保持 C++ 的复制语义</strong> 将子记录加入父记录时固定当下的版本。之后修改同一个 DrawCall，已加入批次的内容不变。共享资源只捕获引用并延长生命周期。用连续缓冲区与偏移量实现，避免每次追加都复制整棵树。</li>
+<li><strong>在边界做检查</strong> 校验版本、长度、参数类型、资源代际、帧归属和附件索引。解码到临时对象，完整成功后才追加到图。错误应能指明第几个 Pass、Batch、Draw 和具体参数。</li>
+<li><strong>保留图的执行顺序</strong> 沿用现有 GPUGraph 的 AllocImage、ScheduleData、Rast、Comp 调用顺序。每个 Pass 批量过界一次。工程看不到命令编号、字节缓冲或内部字段。</li>
+</ol>
+<p>代价是增加一套编码和回放逻辑，部分错误也会延迟到加入图时出现。原型应同时测量逐方法直绑和现有整条记录序列化。若逐方法直绑在目标负载下足够快，可以优先选简单实现。尚无性能数据支持提前定论。</p>
+<h3>生成器内部应该怎么拆？</h3>
+<p>当前主翻译单元有 15,953 行。绑定主函数从约第 8,818 行延续到第 14,149 行，混合了标记扫描、类型判断、重载编号、C++ 与 C# 输出和登记表分片。已有 MethodSignature、InterfaceShape 等中间结构，可以逐步收拢职责。</p>
+<table><thead><tr><th>职责</th><th>可独立验证的输出</th></tr></thead><tbody>
+<tr><td>① C++ 声明采集</td><td>用 libclang 提取完整限定名、类型身份、模板实参、引用种类、默认参数和位置。当前部分值类型靠扫描类体文本提取枚举，容器与哈希类型也有字符串匹配。逐步换成枚举游标、求值结果和规范类型。宏标记保留原始位置。</td></tr>
+<tr><td>② 绑定规则</td><td>每条签名得到直接调用、批量录制、宿主注入、显式排除或拒绝五种结果之一，并记录理由。把资源登记接口专用错误码等领域规则移至独立配置。普通渲染类型无需按名称写入生成器。</td></tr>
+<tr><td>③ 跨语言调用约定</td><td>生成一份共享描述，包含稳定方法编号、原生参数布局、数据方向、内存所有权和版本。保留已有接口编号锁。首轮从当前槽位建立基准，新增签名只追加，删除保留空位。修改已有签名要显式升级版本。</td></tr>
+<tr><td>④ 两端代码生成</td><td>C++ 桥、C# 类型、编解码器和登记表读同一份描述。两端不再各自推断类型。绑定时同时检查函数表签名指纹和记录布局，避免新旧程序集误配。</td></tr>
+<tr><td>⑤ 构建与诊断</td><td>保留现有独立工具构建、输入指纹和增量生成。增加可比较的接口清单，列出新增、变化、拒绝和原因。临时目录完成全部生成和验证后再发布产物。工具链路径应允许通过构建配置指定，减少对本机 LLVM 目录的依赖。</td></tr>
+</tbody></table>
+<h3 id="cg-stages">近期路线图与验收</h3>
+<p>托管游戏模块与可选 ECS 原型已于 2026 年 12 月 12 日归档。下列六项已立项，尚未实施。先从 A1 和 B 开始，两条线在 C 汇合。</p>
+<table><thead><tr><th>顺序</th><th>交付目标</th></tr></thead><tbody>
+<tr><td>A1</td><td>修复返回对象身份和上传数据存活期。<br><code>harden-binding-lifetimes</code></td></tr>
+<tr><td>A2</td><td>沿用 A1 的规则，统一两端生成所需的类型与调用描述。<br><code>refactor-codegen-binding-model</code></td></tr>
+<tr><td>A3</td><td>基于 A2 的签名固定方法槽位，拒绝加载不兼容的函数表。<br><code>stabilize-binding-method-slots</code></td></tr>
+<tr><td>B</td><td>独立验证和修复原生计算分派与交错上传，提供 C++ 对照。<br><code>fix-gpu-graph-recording</code></td></tr>
+<tr><td>C</td><td>A3 和 B 完成后，生成可组合的绘制接口，测量并选择调用方式。<br><code>generate-gpu-graph-builders</code></td></tr>
+<tr><td>D</td><td>用 C 的接口迁移清屏、双 Pass 和网格工程，验证已有游戏仍能运行。<br><code>adopt-generated-viewport-graphs</code></td></tr>
+</tbody></table>
+<p>随后回到自定义组件在 Inspector 中的编辑、保存与重载，再用验证游戏检验各模块能否顺利组合。</p>
+<ol class="flow">
+<li><strong>先锁定现有行为</strong> 加入返回其他实例、交换重载、数组延迟上传三个回归用例。禁止不安全的借用。已有正确的链式方法要继续返回原对象。混用不兼容版本要在首次调用前失败。</li>
+<li><strong>提取共享的绑定描述</strong> 先让原有生成路径消费统一的类型和方法信息。用接口清单、原生编译、C# 编译、实际加载和已存在的窗口、反向调用、渲染测试验证兼容性。保留独立的声明核对，防止生成器漏采时测试也跟着漏掉。</li>
+<li><strong>只打通一个完整例子</strong> 先生成 Clear、New、VertexStream、SetVertexBuffer、Draw、DrawCall、Batch、Rast。将同一份输入交给手写 C++ 与生成的 C#，核对附件、默认状态、Draw 数量与次序。追加后修改原对象，验证之前的记录不变。</li>
+<li><strong>验证两种图形后端</strong> Vulkan 和 D3D12 都要读回左右两个物体及背景像素。验证一 Pass 两批次、索引偏移、深度、双 Pass 采样、上传与计算交错、失效帧、跨视口、异常和热重载。修复并复测前述原生问题，再扩大 API 范围。</li>
+<li><strong>用数据决定是否迁移</strong> 对 1、100、1,000、10,000 次 Draw 分别记录托管分配字节、跨语言调用数、录制及提交 CPU 耗时、中位数与 P95。区分冷启动与稳态，GPU 等待另计。同图对照验证通过后，逐步迁移清屏、二维和网格工程，再退役 AddTrianglePass 等手写捷径。</li>
+</ol>
+<p class="links"><a href="#audit-example">回看目标 C# 写法</a><a href="#render">回到当前可运行的管线</a></p>
+</section>
+<section id="assets">
+<h2>资源与导入</h2>
+<p>引擎把源内容、编辑器可用资产和面向发布平台的产物分开考虑。前两者已有具体实现，独立游戏的完整打包流程仍在路线图中。</p>
+<table><thead><tr><th>阶段</th><th>例子</th><th>负责的工作</th></tr></thead><tbody>
+<tr><td>源内容</td><td><code>CAResources</code></td><td>模型、贴图、C# 与着色器源码。工程决定内容根。</td></tr>
+<tr><td>编辑器资产</td><td><code>CAAssets</code></td><td>导入后的纹理、网格等。资产浏览器按类型提供展示方式。</td></tr>
+<tr><td>发布产物</td><td><span class="tag">规划</span></td><td>按目标平台准备运行时资产、依赖与托管运行环境。</td></tr>
+</tbody></table>
+<h3>一份 OBJ 怎样进入场景？</h3>
+<p>启用源导入器后，导入管线读取 OBJ，C# 导入器负责解析并产生网格，管线负责注册与落盘。场景对象持有网格资源引用。运行时解析引用并准备 GPU 资源，场景文件不保存设备句柄。</p>
+<p>脚本和 shader 另有编译路径。游戏代码生成程序集，工程 shader 生成对应的 ShaderLibrary。设备可以挂载多份库，使编辑器自身的绘制不必依赖工程 shader 能否编译成功。</p>
+<h3>模型导入了，为什么仍看不见？</h3>
+<p>先在资产浏览器确认生成了网格。只有源文件时，检查导入器是否启用和解析诊断。已有网格时，检查对象引用的资产路径，再确认当前视口管线读取了场景快照并发出了网格绘制。清屏管线忽略所有场景对象，因此导入成功后仍会显示纯蓝色。</p>
+<h3>存盘与运行时身份</h3>
+<p>场景 UUID、资产路径和 GPU 句柄各有用途。资源移动与完整依赖追踪仍需后续设计。普通 C# 组件的持久化也需要单独验证，当前生成的结构化资源读写器已经有对应的测试。</p>
+</section>
+<section id="measure">
+<h2>性能与取舍</h2>
+<p>移动系统每个实体只做三组乘加。对这项负载，减少查表和数据搬运比增加工作线程更有效。下面是同一台机器上三条执行路径的中位数。</p>
+<figure class="demo chart">
+<div class="demohead"><strong>移动耗时</strong><select id="load" aria-label="基准负载"><option>全部移动</option><option>1% 匹配</option><option>频繁增删</option></select>
+<select id="size" aria-label="实体数量"><option>1 千实体</option><option>1 万实体</option><option selected>10 万实体</option></select></div>
+<div class="bars" aria-live="polite">
+<div>逐实体<i><b style="width:68.8%"></b></i><output>89.497</output></div>
+<div>串行查询<i><b style="width:4.9%"></b></i><output>6.370</output></div>
+<div>场景分块<i><b style="width:100%"></b></i><output>130.080</output></div>
+</div>
+<p>毫秒 / 16 步 · 11 轮中位数 · 每组最长条为该组最大值</p>
+</figure>
+<p>基准环境为 Ryzen 9 7945HX、.NET 8 Release、4 个原生 worker。每组预热 3 轮。频繁增删模式每步移除 10% 实体的速度，再为另 10% 添加速度，保持一半匹配。移动计时不含世界创建、结果校验或场景投影。</p>
+<h3>怎样读这张图？</h3>
+<p>固定实体数量，先切换“全部移动”和“1% 匹配”。前者让每个实体参与计算，后者让查询只处理很小的交集。每组条形长度都会重新缩放，跨组比较请读右侧毫秒数。要估算每步平均耗时，将数值除以 16。</p>
+<h3>为什么保留串行查询？</h3>
+<p>在 10 万实体全部移动时，16 步串行批量查询耗时 6.370 ms。分块路径仅提交阶段就需要 101.704 ms，还要复制输入、分派、等待并分配结果。这里比较的是完整实现，无法单独推断线程池效率。</p>
+<div class="note"><strong>下一处值得优化的地方</strong>同样规模下，按 UUID 全量投影 16 次另需 126.640 ms。可以先测只投影变更行的效果。更重的模拟负载还需要另测，这组结果不足以决定所有系统的调度策略。</div>
+</section>
+<section id="sources">
+<h2>验证与排障</h2>
+<p>先用最小例子确认行为，再逐步恢复工程内容。记录出错的运行模式、图形后端和第一条错误信息，方便区分脚本加载、玩法更新和绘制失败。</p>
+<h3>首次验证</h3>
+<p>在 Windows 仓库根目录执行。第一条命令生成绑定、构建宿主与渲染测试工程。后两条分别检查纯 ECS 和场景集成。</p>
+<pre><code>.\build.bat --config Debug --render-fixtures
+dotnet run --project Test/EcsCore -c Release
+dotnet run --project Test/EcsGame -c Release</code></pre>
+<p>已有构建产物时，用 <code>python Tools/check_game_modules.py --backend vulkan --ecs</code> 检查真实编辑器试玩。换成 <code>d3d12</code> 可在另一后端复验。编辑器测试共用端口，按顺序运行。</p>
+<h3>根据症状定位问题</h3>
+<table><thead><tr><th>症状</th><th>先检查什么</th></tr></thead><tbody>
+<tr><td>没有进入玩法</td><td>先确认脚本能编译，再看 <a href="#frame">更新顺序</a>。收到了 OnUpdate 但没有试玩标记时，先确认当前运行模式。</td></tr>
+<tr><td>启动时取不到模块</td><td>检查 <a href="#modules">登记的类型和依赖</a>。若只在编辑器空闲时取不到，确认游戏会话是否存在。</td></tr>
+<tr><td>代码改动没有生效</td><td>停止试玩，再看 Console 是否接受候选版本。<a href="#scene">热重载</a>失败时旧版本会继续运行。</td></tr>
+<tr><td>画面黑屏</td><td>按 <a href="#render">清屏示例</a>隔离场景和着色器，先确认提交，再恢复绘制。</td></tr>
+<tr><td>并行计算没有写回</td><td>核对<a href="#jobs">场景激活和世界修订号</a>。任务成功完成后，输入仍可能已经过期。</td></tr>
+<tr><td>移动变慢</td><td>在<a href="#measure">移动基准</a>选择匹配比例相近的负载，分开记录查询、任务提交和场景投影的耗时。</td></tr>
+</tbody></table>
+<p class="links"><a href="#overview">返回架构总览 ↑</a></p>
+</section>
+</main>
+</div>
+</body>
+</html>

@@ -37,6 +37,7 @@ internal sealed class EditorScenePlay
                 Session = new GameSession();
                 if (!offscreen && Session.GetPresentationWindow(windows, host) == null)
                     throw new InvalidOperationException("游戏窗口尺寸不可用");
+                Session.StartModules(GameAssembly.Modules);
             }
         }
         catch (Exception ex) { Finish(ex.Message); }
@@ -47,6 +48,7 @@ internal sealed class EditorScenePlay
     {
         if (!Busy) return;
         SceneRuntime.Unregister(copy);
+        Session?.Lifetime.Finish();
         Session?.ReleaseSurfaces();
         Session?.CloseWindow();
         Session = null;

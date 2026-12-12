@@ -1,0 +1,28 @@
+{
+  "formatVersion": 1,
+  "scene": {
+    "name": "ECS Movement",
+    "entities": [
+      {
+        "id": "24cac8a7-301a-4b40-9317-a52120fc5556",
+        "name": "Entity",
+        "transform": {
+          "position": [1, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "meshRenderer": null
+      },
+      {
+        "id": "30c1985b-6ad1-440a-ae43-5645cfa363ee",
+        "name": "Entity",
+        "transform": {
+          "position": [-1, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "meshRenderer": null
+      }
+    ]
+  }
+}

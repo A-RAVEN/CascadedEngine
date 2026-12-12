@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <JoltNativeDir Condition="'$(JoltNativeDir)' == ''">$(MSBuildThisFileDirectory)..\..\out\jolt</JoltNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
+    <Reference Include="Scripting.Managed" HintPath="$(GameHostAssembly)" Private="false" Condition="'$(GameHostAssembly)' != ''" />
+    <None Include="$(JoltNativeDir)/CascadedJoltNative.dll" Link="CascadedJoltNative.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="runtimes/win-x64/native/" />
+  </ItemGroup>
+  <Target Name="CheckNativeLibrary" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(JoltNativeDir)/CascadedJoltNative.dll')" Text="Build Packages/Jolt with CMake first or set JoltNativeDir." />
+  </Target>
+</Project>
