@@ -194,7 +194,7 @@ namespace Scripting.Managed.Assets
         }
 
         // Scene consumers borrow disk data without replacing a shared registry entry.
-        internal float[] ReadMeshTriangles(string path)
+        public float[] ReadMeshTriangles(string path)
         {
             byte[] bytes = ReadAllBytes(path, m_registry.GetResourceFullPath(path));
             var mesh = Mesh.Parse(bytes, path);

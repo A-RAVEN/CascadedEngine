@@ -8,6 +8,12 @@ using SceneModel = Scripting.Managed.Scene.Scene;
 
 namespace Scripting.Managed.Editor;
 
+/// <summary>Optional project policy for the editor's Add Mesh action.</summary>
+public interface IMeshAuthoring
+{
+    MeshRenderer CreateMesh(string assetKey);
+}
+
 internal sealed class EditorSceneDocument
 {
     private string root, key, selection, error, nextRoot, nextKey;
@@ -36,7 +42,7 @@ internal sealed class EditorSceneDocument
         if (Instance == null) throw new InvalidOperationException("请先打开场景");
         string mesh = SourceImporterEnvironment.MirrorPath(path, ".obj", ".mesh");
         AssetDatabase.Current.ReadMeshTriangles(mesh);
-        var renderer = MeshRenderer.FromMesh("Shaders/Test/TestSimpleTriangle", SceneValues.Vec(1, 1, 1), mesh);
+        var renderer = GameAssembly.CreateEditorMesh(mesh);
         Entity entity = Instance.AddEntity(Path.GetFileNameWithoutExtension(path));
         entity.MeshRenderer = renderer;
         selection = entity.Id;

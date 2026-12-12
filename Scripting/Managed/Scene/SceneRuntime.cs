@@ -1,73 +1,42 @@
-// 场景运行时（csharp-scene-foundation 任务 2.2 / 2.3 / 3.1，design D5 / D6）。
-//
-// 职责只有一个：持一个**可选**的活动场景，并在宿主每帧调 `Tick(deltaSeconds)` 时
-//   ① 有活动场景：先调 `UserScript.OnUpdate(scene, update)`，再把场景翻译成图并提交（SceneRenderer）；
-//   ② 没有活动场景：立即返回 —— 不调钩子、不建图、不提交、不打日志（默认关零行为）。
-//
-// 激活方式只有一条：脚本 / 测试显式调 `Register(scene)`（design D5）。注册时调一次
-// `UserScript.OnStart(scene)`；重复注册**同一个**场景对象不再调（spec 的 OnStart 场景）。
-// 想停掉场景渲染就调 `Unregister()`；此后 Tick 回到零行为。
-//
-// 宿主通过 Attach 提供后端及目标。离屏宿主直接提供纹理，窗口模式将场景渲染到自己的窗口
-// （`IWindowSystem.NewWindow`，尺寸取宿主绑定窗口的尺寸）并另建一张同尺寸离屏捕获目标（像素证据走这张）。
-// 为什么建自己的窗口而不是直接画宿主那个：宿主手上的 `IWindow` 表面是「实例指针 + 句柄 0」形态
-// （`Host.EnsureBound` 只拿到实例指针），拿它去 `CRenderBackend.GetWindowHandle` 会被判句柄失效；
-// 自己 `NewWindow` 出来的表面带真实句柄（与四个渲染探针同一做法）。
-// 窗口只建一次、**不关**（与脚本建的窗口同一弱持有约定：不 CloseWindow 就活到进程退出），
-// 宿主换窗口 / 重绑后端时 `Attach` 会发现引用变了并释放旧表面与旧窗口。
-//
-// `Tick` 是 internal：只有 Host 该调它。用户脚本能用的入口是 Register / Unregister。
 using System;
-using Scripting.Generated.Bindings.Cawindow;
-using Scripting.Generated.Bindings.GraphicsBackend;
 
 namespace Scripting.Managed.Scene
 {
-    /// <summary>场景运行时：可选活动场景 + 每帧 OnUpdate 与场景→图翻译。默认无活动场景（零行为）。</summary>
+    /// <summary>管理活动场景及其任务作用域，推进场景更新。</summary>
     public static class SceneRuntime
     {
         private static volatile Scene s_Active;
         private static string cameraId;
 
-        /// <summary>选择当前运行实例中的相机。每帧在 OnUpdate 后读取该实体的位姿和镜头。</summary>
+        /// <summary>记录运行实例选中的相机，供需要相机的工程管线查询。</summary>
         public static void SelectCamera(Scene scene, string entityId)
         {
             lock (ActivationGate)
             {
                 if (scene == null || scene != s_Active) throw new SceneRenderException("Camera selection requires the active scene instance");
-                SceneView.FromEntity(scene, entityId);
+                var entity = scene.Entities.Find(e => e?.Id == entityId);
+                if (entity?.Camera == null || entity.Camera.InvalidField != null || entity.Transform == null)
+                    throw new SceneRenderException($"Invalid Camera on entity '{entityId}'");
                 cameraId = entityId;
             }
         }
 
-        internal static SceneView CurrentView(Scene scene) =>
-            cameraId == null ? SceneView.Compatibility : SceneView.FromEntity(scene, cameraId);
-        // One active slot. This gate protects activation changes and short data commits.
-        // Renderer lifetime has its own gate so GPU submission never holds the scene data lock.
+        public static string SelectedCameraId { get { lock (ActivationGate) return cameraId; } }
         private static readonly object ActivationGate = new();
-        private static readonly object RenderGate = new();
-        private static ScriptTaskScope rendererOwner;
         private static bool stopping;
-        private static SceneRenderer s_Renderer;
-        private static ScriptRenderBackend s_Backend;
-        private static IWindow s_PresentationWindow;
-        private static ScriptRenderTarget s_OffscreenTarget;
-        private static int s_RenderFrameCount;
+        internal static int Generation { get; private set; }
+
+        internal static Scene Snapshot()
+        {
+            lock (ActivationGate)
+                return s_Active?.Snapshot();
+        }
 
         /// <summary>当前活动场景（没有注册时是 null）。</summary>
         public static Scene Active
         {
             get { return s_Active; }
         }
-
-        /// <summary>已经提交并等待完成的场景帧数（读数口：无活动场景时恒不涨）。</summary>
-        internal static int RenderFrameCount
-        {
-            get { return s_RenderFrameCount; }
-        }
-
-        /// <summary>最近一次渲染失败的原因（成功时为空串）。</summary>
-        internal static string LastRenderError = string.Empty;
 
         // ---- Debug 自检开关（只在 Debug 生效；生产脚本不依赖）----
         // `TestCSharpScene` 的红态靠它构造，不必临时改源码：
@@ -91,84 +60,6 @@ namespace Scripting.Managed.Scene
 #endif
         }
 
-        // ---- 读数口（测试用例按这些值核对；无活动场景时全为 0）----
-
-        internal static ulong GraphSelf
-        {
-            get { return s_Renderer == null ? 0UL : s_Renderer.GraphSelf; }
-        }
-
-        internal static ulong GraphToken
-        {
-            get { return s_Renderer == null ? 0UL : s_Renderer.GraphToken; }
-        }
-
-        internal static ulong CaptureSelf
-        {
-            get { return s_Renderer == null ? 0UL : s_Renderer.CaptureSelf; }
-        }
-
-        internal static ulong CaptureToken
-        {
-            get { return s_Renderer == null ? 0UL : s_Renderer.CaptureToken; }
-        }
-
-        internal static uint CaptureWidth
-        {
-            get { return s_Renderer == null ? 0u : s_Renderer.CaptureWidth; }
-        }
-
-        internal static uint CaptureHeight
-        {
-            get { return s_Renderer == null ? 0u : s_Renderer.CaptureHeight; }
-        }
-
-        internal static uint PassCount
-        {
-            get { return s_Renderer == null ? 0u : s_Renderer.PassCount; }
-        }
-
-        internal static int PresentCount
-        {
-            get { return s_Renderer == null ? 0 : s_Renderer.PresentCount; }
-        }
-
-        internal static int RenderedEntities
-        {
-            get { return s_Renderer == null ? 0 : s_Renderer.RenderedEntities; }
-        }
-
-        /// <summary>最近一次翻译进图里的顶点总数（读数用）。</summary>
-        internal static int GeometryUploads => s_Renderer?.GeometryUploads ?? 0;
-        internal static int MeshReads => s_Renderer?.MeshReads ?? 0;
-
-        internal static int RenderedVertices
-        {
-            get { return s_Renderer == null ? 0 : s_Renderer.RenderedVertices; }
-        }
-
-        /// <summary>最近一次翻译出来的着色器分组数（读数用；= 图里 pass 数的一半）。</summary>
-        internal static int ShaderGroups
-        {
-            get { return s_Renderer == null ? 0 : s_Renderer.ShaderGroups; }
-        }
-
-        /// <summary>第一个被翻译顶点的位置分量（读数用；无活动场景 / 未建图时为 0）。</summary>
-        internal static float FirstVertexX
-        {
-            get { return s_Renderer == null ? 0.0f : s_Renderer.FirstVertexX; }
-        }
-
-        internal static float FirstVertexY
-        {
-            get { return s_Renderer == null ? 0.0f : s_Renderer.FirstVertexY; }
-        }
-
-        internal static float FirstVertexZ
-        {
-            get { return s_Renderer == null ? 0.0f : s_Renderer.FirstVertexZ; }
-        }
-
         // ---- 激活 / 注销 ----
 
         /// <summary>
@@ -178,7 +69,6 @@ namespace Scripting.Managed.Scene
         public static void Register(Scene scene)
         {
             lock (ActivationGate) RegisterCore(scene);
-            RetireOldRenderer();
         }
 
         internal static void RegisterIfIdle(Scene scene)
@@ -188,7 +78,6 @@ namespace Scripting.Managed.Scene
                 if (s_Active != null) throw new InvalidOperationException("已有活动游戏场景，无法开始试玩");
                 RegisterCore(scene);
             }
-            RetireOldRenderer();
         }
 
         internal static void CommitScriptReload(ScriptWorkGroup group, Action commit)
@@ -211,7 +100,7 @@ namespace Scripting.Managed.Scene
             if (scene == null)
             {
                 throw new ArgumentNullException(nameof(scene),
-                    "注册场景：场景对象不能为空（要停掉场景渲染请调 SceneRuntime.Unregister）");
+                    "注册场景：场景对象不能为空");
             }
             EnsureReloadOwner(GameAssembly.InitializingWork);
             if (ReferenceEquals(scene, s_Active))
@@ -223,7 +112,7 @@ namespace Scripting.Managed.Scene
             cameraId = null;
             scene.Activation = new ScriptTaskScope(ActivationGate);
             s_Active = scene;
-            // 场景换了：上一份图与目标是按旧场景的内容建的，不能继续用（下一帧按新内容重建）。
+            ++Generation;
             UserScript.OnStart(scene);
         }
 
@@ -239,7 +128,6 @@ namespace Scripting.Managed.Scene
                 DetachTasks();
                 s_Active = null;
             }
-            RetireOldRenderer();
         }
 
         internal static void StopTasks()
@@ -257,17 +145,6 @@ namespace Scripting.Managed.Scene
             lock (ActivationGate) stopping = false;
         }
 
-        private static void RetireOldRenderer()
-        {
-            // A frame holding the renderer finishes its accepted snapshot and retires it on exit.
-            if (!System.Threading.Monitor.TryEnter(RenderGate)) return;
-            try
-            {
-                if (rendererOwner != s_Active?.Activation) ReleaseRenderer();
-            }
-            finally { System.Threading.Monitor.Exit(RenderGate); }
-        }
-
         private static void DetachTasks()
         {
             if (s_Active == null) return;
@@ -275,112 +152,12 @@ namespace Scripting.Managed.Scene
             s_Active.Activation = null;
         }
 
-        // ---- 宿主挂点 ----
-
-        /// <summary>绑定本次渲染使用的目标。游戏窗口的生命周期由宿主管理。</summary>
-        internal static void Attach(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget)
-        {
-            lock (RenderGate) AttachCore(backend, window, offscreenTarget);
-        }
-
-        private static void AttachCore(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget)
-        {
-            if (ReferenceEquals(backend, s_Backend) && ReferenceEquals(window, s_PresentationWindow))
-            {
-                if (ReferenceEquals(offscreenTarget, s_OffscreenTarget)) return;
-                if (offscreenTarget != null && s_OffscreenTarget != null)
-                {
-                    s_Renderer?.SetTarget(offscreenTarget);
-                    s_OffscreenTarget = offscreenTarget;
-                    return;
-                }
-            }
-            ReleaseRenderer();
-            s_Backend = backend;
-            s_PresentationWindow = window;
-            s_OffscreenTarget = offscreenTarget;
-        }
-
-        /// <summary>
-        /// 每帧入口（只有 Host 调）。有活动场景才做事；没有活动场景时零行为。
-        /// 渲染失败抛 `SceneRenderException`，由宿主转成非零返回码 + 明确错误文本。
-        /// </summary>
         internal static void Tick(GameUpdateContext update)
         {
-            lock (RenderGate)
-            {
-                try { TickCore(update); }
-                finally { RetireOldRenderer(); }
-            }
-        }
-
-        private static void TickCore(GameUpdateContext update)
-        {
-            Scene scene;
-            ScriptTaskScope scope;
             lock (ActivationGate)
             {
-                scene = s_Active;
-                scope = scene?.Activation;
-                if (scope == null || scope.Token.IsCancellationRequested) return;
-                if (s_SelfTestMode != "skip-onupdate") UserScript.OnUpdate(scene, update);
-            }
-            if (s_SelfTestMode.Length != 0 && s_SelfTestMode != "skip-onupdate" && s_SelfTestMode != "bad-color")
-            {
-                // 自检模式写错不许静默空转：宁可让 Tick 报错，也不要让红态构造悄悄失效。
-                throw new SceneRenderException($"场景运行时：未知的自检模式 {s_SelfTestMode}");
-            }
-            // design D5：先调钩子（dt 就是引擎这一帧给的值），再翻译成图。
-            if (s_Backend == null)
-            {
-                throw new SceneRenderException(
-                    "场景渲染：没有可用的渲染后端或窗口系统（宿主没有把后端 / 窗口交过来，或渲染表没绑上）");
-            }
-            if (rendererOwner != scope) ReleaseRenderer();
-            if (s_Renderer == null)
-            {
-                if (s_PresentationWindow == null && s_OffscreenTarget == null) return;
-                s_Renderer = new SceneRenderer(s_Backend, s_PresentationWindow, s_OffscreenTarget);
-                rendererOwner = scope;
-            }
-            bool submitted;
-            string error;
-            if (!s_Renderer.Render(scene, scope, out error, out submitted))
-            {
-                LastRenderError = error;
-                throw new SceneRenderException(error);
-            }
-            LastRenderError = error;
-            if (submitted)
-            {
-                ++s_RenderFrameCount;
-            }
-        }
-
-        /// <summary>
-        /// 释放渲染器的表面引用。游戏窗口由会话关闭。
-        /// 宿主关闭 / 重绑时调：之后 Attach 会重新交后端与窗口系统，下一次 Tick 按需重建。
-        /// </summary>
-        internal static void ReleaseSurfaces()
-        {
-            lock (RenderGate) ReleaseSurfacesCore();
-        }
-
-        private static void ReleaseSurfacesCore()
-        {
-            ReleaseRenderer();
-            s_Backend = null;
-            s_PresentationWindow = null;
-            s_OffscreenTarget = null;
-        }
-
-        private static void ReleaseRenderer()
-        {
-            rendererOwner = null;
-            if (s_Renderer != null)
-            {
-                s_Renderer.Dispose();
-                s_Renderer = null;
+                if (s_Active?.Activation is not {} scope || scope.Token.IsCancellationRequested) return;
+                if (SelfTestMode != "skip-onupdate") UserScript.OnUpdate(s_Active, update);
             }
         }
     }

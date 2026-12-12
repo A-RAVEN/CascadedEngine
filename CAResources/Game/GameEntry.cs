@@ -32,12 +32,8 @@ namespace CascadedGame
         /// <summary>每帧调一次；只把第 1 次写进日志（每帧写会淹掉同进程其它用例的读数）。</summary>
         public void OnUpdate(GameUpdateContext update)
         {
-            if (System.Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
-                ScopedTaskAcceptance.Tick();
             if (m_updateCount == 0 && System.Environment.GetEnvironmentVariable("CASCADED_ASSET_CODEC_TEST") == "1")
                 AssetCodecAcceptance.Run();
-            string meshPhase = System.Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE");
-            if (!string.IsNullOrEmpty(meshPhase)) SceneMeshAcceptance.Step(meshPhase, update.Input);
             ++m_updateCount;
             if (m_updateCount == 1)
             {

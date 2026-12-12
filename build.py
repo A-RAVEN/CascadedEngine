@@ -1009,7 +1009,7 @@ def _dotnet_build(dotnet: str, csproj: Path, out_dir: Path, configuration: str, 
         raise RuntimeError(f"dotnet build 失败（{csproj.name}），退出码 {completed.returncode}")
 
 
-def build_managed() -> None:
+def build_managed(with_render_fixtures: bool = False) -> None:
     """编托管侧（C# 手写壳）+ 游戏程序集，并把产物拷到 bin 目录 —— 与 CSharpHost.dll 同目录，
     hostfxr 按路径找程序集、游戏程序集也按同一个 exe 目录被 Assembly.LoadFrom 找到。
 
@@ -1048,6 +1048,17 @@ def build_managed() -> None:
     print(f"[托管侧] CascadedBindingDir = {binding_dir}", flush=True)
     _dotnet_build(dotnet, csproj, out_dir, configuration, binding_dir)
     _dotnet_build(dotnet, game_csproj, game_out_dir, configuration, binding_dir)
+
+    if with_render_fixtures:
+        # Test hosts select one isolated project DLL before boot. These do not enter bin/.
+        for fixture, project in (
+            ("Mesh3D", PROJECT_DIR / "Test/Fixtures/MeshRenderGame/MeshRenderGame.csproj"),
+            ("ViewportLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportLifecycle/ViewportLifecycle.csproj"),
+            ("WebViewTriangle", PROJECT_DIR / "Test/Fixtures/WebViewTriangle/WebViewTriangle.csproj"),
+            ("TwoPass2D", PROJECT_DIR / "Samples/TwoPass2D/Scripting/Game/Cascaded.Game.csproj"),
+            ("Empty", PROJECT_DIR / "Samples/Empty/Scripting/Game/Cascaded.Game.csproj"),
+        ):
+            _dotnet_build(dotnet, project, BUILD_DIR / "render-fixtures" / fixture, configuration, binding_dir)
 
     bin_dir = BUILD_DIR / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -1780,7 +1791,7 @@ def main() -> None:
         print("  已跳过托管侧，C# 不可用（--without-managed）：产物目录里不会有 Scripting.Managed.dll")
     else:
         try:
-            build_managed()
+            build_managed("--render-fixtures" in args)
         except Exception as exc:  # noqa: BLE001 — 托管侧任何失败都要报成"构建失败"，不是裸 traceback
             print()
             print("=" * 60)

@@ -33,6 +33,8 @@ internal sealed class GameScriptVersion
 
     internal readonly Dictionary<string, GeneratedAssetCodec> Codecs = new(StringComparer.Ordinal);
     internal readonly List<IGameScript> Scripts = new();
+    internal Editor.IMeshAuthoring MeshAuthoring;
+    internal readonly RenderPipelines Pipelines = new();
     internal readonly ScriptWorkGroup Work = new();
     internal readonly AssemblyLoadContext Context;
     internal int TypeCount, EngineTypes;
@@ -64,11 +66,30 @@ internal sealed class GameScriptVersion
 
     internal void Instantiate(Type[] implementations)
     {
-        foreach (var type in implementations) Scripts.Add((IGameScript)Activator.CreateInstance(type));
+        foreach (var type in implementations)
+        {
+            var script = (IGameScript)Activator.CreateInstance(type);
+            Scripts.Add(script);
+            if (script is Editor.IMeshAuthoring authoring)
+            {
+                if (MeshAuthoring != null) throw new InvalidOperationException("Duplicate mesh authoring provider");
+                MeshAuthoring = authoring;
+            }
+            if (script is IProjectRendering rendering) rendering.RegisterPipelines(Pipelines);
+        }
+        Pipelines.Seal();
     }
 
     internal void Retire()
     {
+        Pipelines.Retire();
+        MeshAuthoring = null;
+        for (int i = Scripts.Count - 1; i >= 0; --i)
+        {
+            if (Scripts[i] is not IDisposable owner) continue;
+            try { owner.Dispose(); }
+            catch (Exception e) { Host.LogFromEditor($"Game script disposal failed: {e.Message}"); }
+        }
         Scripts.Clear();
         if (Context.IsCollectible) Context.Unload();
     }

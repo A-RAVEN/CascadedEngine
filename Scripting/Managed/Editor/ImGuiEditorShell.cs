@@ -47,19 +47,15 @@ namespace Scripting.Managed.Editor
         {
             lock (Document) Document.Play.Finish(error);
         }
-        private static Scene.SceneRenderer preview;
-        private static readonly EditorSceneCamera camera = new();
-        private static int cameraGeneration = -1;
+        private static RenderViewport preview;
+        internal static RenderViewport PlayViewport => Document.Play.Session?.Viewport;
         internal static int DocumentGeneration { get { lock (Document) return Document.Generation; } }
         internal static string ApplySceneAction(int generation, string action, string root, string path)
         {
             lock (Document)
             {
                 if (!Active) throw new InvalidOperationException("场景编辑器未启用");
-                int before = Document.Generation;
-                string result = Document.Apply(generation, action, root, path);
-                if (before != Document.Generation) ResetPreview();
-                return result;
+                return Document.Apply(generation, action, root, path);
             }
         }
 
@@ -73,15 +69,10 @@ namespace Scripting.Managed.Editor
 
         private static bool RenderDocument(out string error)
         {
-            preview ??= new Scene.SceneRenderer(s_scene.Backend, null, s_scene.Target,
-                new System.Numerics.Vector3(59, 65, 69) / 255f);
-            if (cameraGeneration != Document.Generation)
-            {
-                try { camera.Fit(Document.Instance, (float)s_scene.Width / s_scene.Height); }
-                catch (Exception ex) { error = ex.Message; return false; }
-                cameraGeneration = Document.Generation;
-            }
-            return preview.Render(Document.Instance, camera.View(), s_scene.Target, Document, out error, out _);
+            Scene.Scene Snapshot() => Document.Instance?.Snapshot();
+            preview ??= new RenderViewport(ViewportPurpose.Preview);
+            return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
+                Snapshot, Document.Generation, Document.Play.Busy ? default : s_lastSceneRect);
         }
         private static bool s_initialized;
         private static bool s_active;
@@ -271,9 +262,7 @@ namespace Scripting.Managed.Editor
             {
                 lock (Document)
                 {
-                    int before = Document.Generation;
                     Document.DrawInspector(s_imgui);
-                    if (Document.Generation != before) ResetPreview();
                 }
             }
             s_imgui.End();
@@ -295,15 +284,15 @@ namespace Scripting.Managed.Editor
                 int targetHeight = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.height) : s_scene.Height;
                 if (targetWidth > 0 && targetHeight > 0)
                 {
-                    if (targetWidth != s_scene.Width || targetHeight != s_scene.Height)
-                        preview?.SetTarget(null);
                     if (!s_scene.EnsureSize(targetWidth, targetHeight, out string sizeError))
                     {
                         s_sceneError = "E_EDITOR_SHELL_SCENE：" + sizeError;
                     }
                     else if (!RenderDocument(out string renderError))
                     {
-                        s_sceneError = "E_EDITOR_SHELL_SCENE：" + renderError;
+                        s_sceneError = renderError;
+                        WindowOutput.Clear(s_scene.Backend, s_scene.Target);
+                        frameReady = true;
                     }
                     else
                     {
@@ -313,11 +302,16 @@ namespace Scripting.Managed.Editor
                     }
                 }
             }
+            if (!frameReady && s_scene?.Ready == true)
+            {
+                // Keep measuring the panel while collapsed so a positive size can resume requests.
+                WindowOutput.Clear(s_scene.Backend, s_scene.Target);
+                frameReady = true;
+            }
             if (frameReady)
             {
                 SceneViewRect rect =
                     s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
-                if (!Document.Play.Busy) camera.Navigate(rect);
                 s_lastSceneRect = rect;
                 s_hasSceneRect = true;
                 s_windowSceneView = 1;
@@ -393,7 +387,7 @@ namespace Scripting.Managed.Editor
                 Append(block, "scene_selection", Document.Selection);
                 Append(block, "scene_dirty", Document.Dirty ? 1 : 0);
                 Append(block, "scene_play", Document.Play.Busy ? 1 : 0);
-                if (Document.Play.Busy) Append(block, "scene_play_graph", Scene.SceneRuntime.GraphSelf);
+                if (Document.Play.Busy) Append(block, "scene_play_graph", Document.Play.Session?.Viewport.LastGraphSelf ?? 0);
                 Append(block, "scene_play_error", Document.Play.Error ?? "-");
                 Append(block, "scene_edit_error", Document.Error);
             }

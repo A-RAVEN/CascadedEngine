@@ -16,7 +16,7 @@ python build.py --config Debug
 - `GPUBackendTester.exe --backend vulkan|d3d12 --list|--test <名>|--headless <N>` —— 后端/集成。
 - `Tools/check_*.py` + `Tools/CodeGen/check_*.py` —— 进程级断言。
 
-日常双后端 GPU 回归运行 `python Tools/run_gpu_regression.py`，默认离屏绘制并监测弹窗和前台激活。需要验证真实呈现和窗口交互时运行 `python Tools/run_gpu_regression.py --suite desktop`。每轮单独保存报告，默认每个后端限时 240 秒、日志上限 64 MiB。测试分层与清单见 [`docs/testing.md`](docs/testing.md)。
+首次运行 GPU 回归前，使用 `build.bat --config Debug --render-fixtures` 构建测试工程。日常双后端 GPU 回归运行 `python Tools/run_gpu_regression.py`，默认离屏绘制并监测弹窗和前台激活。需要验证真实呈现和窗口交互时运行 `python Tools/run_gpu_regression.py --suite desktop`。每轮单独保存报告，默认每个后端限时 240 秒、日志上限 64 MiB。测试分层与清单见 [`docs/testing.md`](docs/testing.md)。
 
 ## 文档导航
 
@@ -27,6 +27,7 @@ python build.py --config Debug
 | 跨 change 欠账 | [`docs/backlog.md`](docs/backlog.md) |
 | 设计笔记（探索结论，不构成要求） | [`TODO/README.md`](TODO/README.md) |
 | 生效规范 / 正在做的改动 / 做完的改动 | `openspec/specs/` / `openspec/changes/` / `openspec/changes/archive/` |
+| C# 工程如何绘制游戏和 SceneView | [工程管线 API 与示例](docs/project-rendering.md) |
 | 测试怎么写 | [`docs/testing.md`](docs/testing.md) |
 | 崩溃转储调试 | [`docs/debugging.md`](docs/debugging.md) |
 | 试过并失败的做法 | [`docs/failed-approaches.md`](docs/failed-approaches.md) |

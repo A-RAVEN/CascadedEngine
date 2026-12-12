@@ -211,7 +211,7 @@ namespace CascadedGame
                               "serial gameplay oracle");
                         // Keep the test triangles at z=0, store gameplay state in rotation.
                         entity.Transform.Rotation.z = draw.X;
-                        entity.MeshRenderer = draw.Visible ? MeshRenderer.Create("Shaders/Test/TestSimpleTriangle",
+                        entity.MeshRenderer = draw.Visible ? Cascaded.Samples.Mesh3D.MeshPrimitives.Triangle("Shaders/Test/TestSimpleTriangle",
                             SceneValues.Vec(draw.Green ? 0 : 1, draw.Green ? 1 : 0, 0)) : null;
                     }
                 }), "apply to live scene");

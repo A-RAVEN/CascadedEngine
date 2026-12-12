@@ -37,6 +37,16 @@ namespace Scripting.Managed
         internal const string ReadingsVariable = "CASCADED_GAME_HOOKS_READINGS";
 
         private static volatile GameScriptVersion current;
+        internal static readonly object RenderGate = new();
+        internal static RenderPipelines Rendering => current?.Pipelines;
+        internal static Scene.MeshRenderer CreateEditorMesh(string key)
+        {
+            lock (RenderGate)
+            {
+                var authoring = current?.MeshAuthoring ?? throw new InvalidOperationException("工程未登记网格编辑支持");
+                return authoring.CreateMesh(key) ?? throw new InvalidOperationException("工程未创建网格组件");
+            }
+        }
         private static List<IGameScript> s_scripts => current.Scripts;
         [ThreadStatic] private static GameScriptVersion initializing;
         internal static ScriptWorkGroup InitializingWork => initializing?.Work;
@@ -87,7 +97,8 @@ namespace Scripting.Managed
             // 游戏程序集由 build.py 拷到同一个目录（AppContext.BaseDirectory 在 hostfxr 宿主下实测为空串，
             // 不能当基准 —— 见 EditorService 的启动日志）。
             string baseDirectory = Path.GetDirectoryName(typeof(GameAssembly).Assembly.Location) ?? string.Empty;
-            string path = Path.GetFullPath(Path.Combine(baseDirectory, FileName));
+            string configured = Environment.GetEnvironmentVariable("CASCADED_GAME_ASSEMBLY");
+            string path = Path.GetFullPath(string.IsNullOrWhiteSpace(configured) ? Path.Combine(baseDirectory, FileName) : configured);
             s_assemblyPath = path;
             if (!File.Exists(path))
             {
@@ -183,6 +194,11 @@ namespace Scripting.Managed
         {
             if (current?.Context.IsCollectible != true)
                 throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
+            lock (RenderGate) ReloadCore(path);
+        }
+
+        private static void ReloadCore(string path)
+        {
             var previous = current;
             GameScriptVersion candidate = null;
             string phase = "准备游戏程序集";
@@ -209,6 +225,8 @@ namespace Scripting.Managed
                         phase = script.GetType().FullName + ".OnStart";
                         script.OnStart();
                     }
+                phase = "恢复工程视口状态";
+                candidate.Pipelines.PrepareViews(previous.Pipelines);
                 phase = "提交脚本与资源";
                 Scene.SceneRuntime.CommitScriptReload(candidate.Work, () =>
                 {
@@ -240,8 +258,13 @@ namespace Scripting.Managed
 
         internal static void Shutdown()
         {
-            if (current?.Context.IsCollectible != true) return;
-            Assets.GeneratedAssetCodec.Activate(null);
+            lock (RenderGate) ShutdownCore();
+        }
+
+        private static void ShutdownCore()
+        {
+            if (current == null) return;
+            if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
             current.Retire();
             current = null;
             s_loaded = false;

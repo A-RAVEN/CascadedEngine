@@ -10,6 +10,7 @@
     build.py 负责把它拷到 bin 目录；改名会让引擎在缺少游戏层时显式失败（错误码 6）。
   -->
   <PropertyGroup>
+    <GameContentRoot Condition="'$(GameContentRoot)' == ''">$(MSBuildThisFileDirectory)..\..\CAResources</GameContentRoot>
     <TargetFramework>net8.0</TargetFramework>
     <RollForward>LatestMinor</RollForward>
     <!-- 与引擎同构：库形态 + runtimeconfig（build.py 把 dll 与 runtimeconfig 一起拷到 bin）。 -->
@@ -25,7 +26,7 @@
 
   <!-- 内容根里的用户代码：引擎 .cs 留在 Scripting/Managed，绝不编进本工程。 -->
   <ItemGroup>
-    <Compile Include="..\..\CAResources\**\*.cs" />
+    <Compile Include="$(GameContentRoot)\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup>

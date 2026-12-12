@@ -47,6 +47,7 @@ internal sealed class EditorScenePlay
     {
         if (!Busy) return;
         SceneRuntime.Unregister(copy);
+        Session?.ReleaseSurfaces();
         Session?.CloseWindow();
         Session = null;
         copy = null;

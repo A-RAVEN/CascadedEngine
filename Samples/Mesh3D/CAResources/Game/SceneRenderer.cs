@@ -8,68 +8,20 @@ using Scripting.Generated.Bindings.Cawindow;
 using Scripting.Generated.Bindings.GraphicsBackend;
 using Scripting.Managed.Assets;
 
-namespace Scripting.Managed.Scene
+using Scripting.Managed;
+using Scripting.Managed.Scene;
+
+namespace Cascaded.Samples.Mesh3D
 {
-    internal sealed class SceneRenderer : IDisposable
+    internal sealed class SceneRenderer : IViewportPipeline, IViewportReloadState
     {
-        private readonly ScriptRenderBackend m_Backend;
-        private readonly IWindow m_Window;
-        private readonly Vector3 m_ClearColor;
-        private ScriptRenderTarget m_OffscreenTarget;
-        private ScriptRenderTarget m_WindowTarget;
-        private ScriptRenderTarget m_CaptureTarget;
-        private ScriptRenderGraph m_Graph;
+        private readonly ScriptRenderBackend m_Backend = ScriptRenderBackend.Current;
         private readonly Dictionary<string, float[]> meshCache = new(StringComparer.Ordinal);
-        private int m_RenderedEntities;
-        private int m_RenderedVertices;
-        private int m_ShaderGroups;
-        private bool m_Disposed;
-
-        internal SceneRenderer(ScriptRenderBackend backend, IWindow window, ScriptRenderTarget offscreenTarget,
-            Vector3? clearColor = null)
-        {
-            m_Backend = backend;
-            m_Window = window;
-            m_ClearColor = clearColor ?? Vector3.UnitZ;
-            m_OffscreenTarget = offscreenTarget;
-        }
-
-        /// <summary>图对象地址（读数用；图不存在时 0）。</summary>
-        internal ulong GraphSelf => m_Graph == null ? 0UL : (ulong)(long)m_Graph.NativeSelf;
-
-        /// <summary>图的对象句柄（读数用；图不存在时 0）。</summary>
-        internal ulong GraphToken => m_Graph == null ? 0UL : m_Graph.Token;
-
-        /// <summary>离屏捕获纹理地址（读数用；未建图时 0）。</summary>
-        internal ulong CaptureSelf => m_CaptureTarget == null ? 0UL : m_CaptureTarget.CaptureTextureSelf;
-
-        /// <summary>离屏捕获纹理的对象句柄（读数用；未建图时 0）。</summary>
-        internal ulong CaptureToken => m_CaptureTarget == null ? 0UL : m_CaptureTarget.CaptureTextureToken;
-
-        internal uint PassCount => m_Graph == null ? 0u : m_Graph.GetPassCount();
-
-        internal int PresentCount => m_Graph == null ? 0 : m_Graph.PresentCount;
-
-        internal uint CaptureWidth => m_CaptureTarget == null ? 0u : m_CaptureTarget.GetWidth();
-
-        internal uint CaptureHeight => m_CaptureTarget == null ? 0u : m_CaptureTarget.GetHeight();
-
-        /// <summary>最近一次翻译进图里的实体数（带 MeshRenderer 的那些）。</summary>
-        internal int RenderedEntities => m_RenderedEntities;
-
-        /// <summary>最近一次翻译进图里的三角形流顶点总数。</summary>
-        internal int RenderedVertices => m_RenderedVertices;
-        internal int GeometryUploads { get; private set; }
-        internal int MeshReads { get; private set; }
-
-        /// <summary>最近一次翻译出来的着色器分组数（= 图里 pass 数的一半）。</summary>
-        internal int ShaderGroups => m_ShaderGroups;
-
-        /// <summary>第一个被翻译顶点的位置分量（读数用：证明 Position / Scale 真施加到了顶点上）。</summary>
-        internal float FirstVertexX;
-        internal float FirstVertexY;
-        internal float FirstVertexZ;
-
+        private readonly EditorSceneCamera camera = new();
+        private int generation = -1;
+        private int GeometryUploads, MeshReads;
+        private ScriptRenderGraph m_Graph;
+        private Vector3 m_ClearColor;
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices,
             Matrix4x4 Model, Vector4 Tint);
@@ -84,63 +36,73 @@ namespace Scripting.Managed.Scene
 
         private readonly Dictionary<string, BufferEntry> buffers = new(StringComparer.Ordinal);
         private readonly List<ScriptShaderStruct> parameters = new();
-        private List<(string, string, ScriptBuffer)> layout;
         private const string CameraBuffer = "view";
 
-        internal bool Render(Scene scene, ScriptTaskScope activation, out string error, out bool submitted)
-            => Render(scene, activation.DataGate, activation.Token, () => SceneRuntime.CurrentView(scene), out error, out submitted);
-
-        internal bool Render(Scene scene, SceneView view, ScriptRenderTarget target, object gate, out string error, out bool submitted)
+        public byte[] SaveViewportState()
         {
-            SetTarget(target);
-            return Render(scene, gate, default, () => view, out error, out submitted);
+            var values = camera.Capture();
+            byte[] bytes = new byte[32];
+            BitConverter.TryWriteBytes(bytes.AsSpan(), generation);
+            MemoryMarshal.AsBytes(values.AsSpan()).CopyTo(bytes.AsSpan(4));
+            return bytes;
         }
 
-        private bool Render(Scene scene, object gate, System.Threading.CancellationToken token,
-            Func<SceneView> viewSource, out string error, out bool submitted)
+        public void RestoreViewportState(byte[] bytes)
         {
-            error = string.Empty;
-            submitted = false;
-            try
+            if (bytes.Length != 32) return;
+            generation = BitConverter.ToInt32(bytes);
+            camera.Restore(MemoryMarshal.Cast<byte, float>(bytes.AsSpan(4)).ToArray());
+        }
+
+        public bool Render(ViewportFrame frame)
+        {
+            var scene = frame.GetSceneSnapshot();
+            if (generation != frame.DocumentGeneration)
             {
-                SceneView view;
-                List<Draw> draws;
-                lock (gate)
-                {
-                    if (token.IsCancellationRequested) return true;
-                    view = viewSource();
-                    draws = Snapshot(scene, out error);
-                }
-                m_RenderedEntities = draws.Count;
-                m_RenderedVertices = draws.Sum(d => d.Vertices.Length / 6);
-                m_ShaderGroups = draws.Select(d => d.Shader).Distinct().Count();
-                if (draws.Count == 0)
-                {
-                    FirstVertexX = FirstVertexY = FirstVertexZ = 0;
-                }
-                else
-                {
-                    var first = draws[0];
-                    var point = Vector3.Transform(new(first.Vertices[0], first.Vertices[1], first.Vertices[2]), first.Model);
-                    (FirstVertexX, FirstVertexY, FirstVertexZ) = (point.X, point.Y, point.Z);
-                }
-                if (!EnsureTargets()) return true;
-                Update(draws, view.ViewProjection(CaptureWidth, CaptureHeight));
-                if (m_Backend.SubmitGraph(m_Graph) != 0) throw new SceneRenderException(m_Backend.GetLastError());
-                m_Backend.WaitIdle();
-                submitted = true;
-                if (draws.Count == 0 && error.Length != 0)
-                {
-                    error = "场景渲染：" + error;
-                    return false;
-                }
-                return true;
+                ReleaseUnused(new());
+                meshCache.Clear();
+                GeometryUploads = MeshReads = 0;
+                if (frame.Purpose == ViewportPurpose.Preview)
+                    camera.Fit(scene, (float)frame.Width / frame.Height);
+                generation = frame.DocumentGeneration;
             }
-            catch (Exception ex)
+            if (scene == null && frame.Purpose == ViewportPurpose.Game) return false;
+            SceneView view;
+            if (frame.Purpose == ViewportPurpose.Preview)
             {
-                error = "场景渲染：" + ex.Message;
-                return false;
+                camera.Navigate(frame.Pointer, frame.Height);
+                view = camera.View();
+                m_ClearColor = new Vector3(59, 65, 69) / 255f;
             }
+            else
+            {
+                view = SceneRuntime.SelectedCameraId is string id ? SceneView.FromEntity(scene, id) : SceneView.Compatibility;
+                m_ClearColor = Vector3.UnitZ;
+            }
+            var draws = Snapshot(scene, out string diagnostic);
+            if (diagnostic.Length != 0)
+            {
+                if (draws.Count == 0) throw new SceneRenderException(diagnostic);
+                frame.Diagnostic = diagnostic;
+            }
+            Update(frame, draws, view.ViewProjection(frame.Width, frame.Height));
+            if (m_Backend.SubmitGraph(m_Graph) != 0) throw new SceneRenderException(m_Backend.GetLastError());
+            m_Backend.WaitIdle();
+            if (frame.Purpose == ViewportPurpose.Game && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
+                Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_PROBE") == "1" ||
+                Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1"))
+            {
+                var point = Vector3.Zero;
+                if (draws.Count > 0)
+                {
+                    var draw = draws[0];
+                    point = Vector3.Transform(new(draw.Vertices[0],draw.Vertices[1],draw.Vertices[2]), draw.Model);
+                }
+                EngineLog.Write($"[托管 读数] probe=mesh-sample rendered={draws.Count} vertices={draws.Sum(d => d.Vertices.Length / 6)} " +
+                    $"meshReads={MeshReads} geometryUploads={GeometryUploads} shaderGroups={draws.Select(d => d.Shader).Distinct().Count()} " +
+                    $"v0xMicros={Math.Round(point.X*1000000)} v0yMicros={Math.Round(point.Y*1000000)} v0zMicros={Math.Round(point.Z*1000000)}");
+            }
+            return true;
         }
 
         private readonly Dictionary<string, bool> shaderAvailability = new(StringComparer.Ordinal);
@@ -176,7 +138,7 @@ namespace Scripting.Managed.Scene
                     ++MeshReads;
                 }
                 if (vertices.Length == 0) continue;
-                var tint = SceneRuntime.SelfTestMode == "bad-color" ? Vector3.UnitZ : SceneView.Vector(renderer.Color);
+                var tint = Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_SELFTEST") == "bad-color" ? Vector3.UnitZ : SceneView.Vector(renderer.Color);
                 var reference = ShaderReference.Parse(renderer.ShaderPath);
                 if (reference is { Library: "Project", Entry: "Shaders/Test/TestSimpleTriangle" })
                     reference = new("Project", "Shaders/SceneColor");
@@ -195,40 +157,14 @@ namespace Scripting.Managed.Scene
             return draws;
         }
 
-        internal void SetTarget(ScriptRenderTarget target)
+        private void Update(ViewportFrame frame, List<Draw> draws, Matrix4x4 viewProjection)
         {
-            if (m_OffscreenTarget == target) return;
-            ReleaseTargets();
-            m_OffscreenTarget = target;
-        }
-
-        private bool EnsureTargets()
-        {
-            if (m_OffscreenTarget != null)
-            {
-                m_CaptureTarget = m_OffscreenTarget;
-                return CaptureWidth > 0 && CaptureHeight > 0;
-            }
-            var (width, height) = m_Window.GetWindowSize();
-            if (width <= 0 || height <= 0) return false;
-            if (m_WindowTarget != null && m_WindowTarget.Width == width && m_WindowTarget.Height == height &&
-                m_CaptureTarget != null) return true;
-            ReleaseTargets();
-            m_WindowTarget = m_Backend.GetWindowTarget(m_Window) ?? throw new SceneRenderException(m_Backend.GetLastError());
-            m_CaptureTarget = m_Backend.CreateCaptureTarget(m_WindowTarget.Width, m_WindowTarget.Height)
-                ?? throw new SceneRenderException(m_Backend.GetLastError());
-            return true;
-        }
-
-        private void Update(List<Draw> draws, Matrix4x4 viewProjection)
-        {
-            var next = new List<(string, string, ScriptBuffer)>();
             var used = new HashSet<string>();
             var writes = new List<(BufferEntry Entry, byte[] Bytes, bool Geometry)>();
             void UpdateBuffer(string key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
             {
                 if (!used.Add(key)) return;
-                if (!buffers.TryGetValue(key, out var entry) || entry.Buffer.Descriptor.count * stride != (ulong)bytes.Length)
+                if (!buffers.TryGetValue(key, out var entry) || entry.Buffer.GetDescriptor().count * stride != (ulong)bytes.Length)
                 {
                     var descriptor = new GPUBufferDescriptor { count = (ulong)bytes.Length / stride, stride = stride };
                     var buffer = m_Backend.CreateBuffer(descriptor, usage | EBufferUsage.eDataDst)
@@ -256,14 +192,10 @@ namespace Scripting.Managed.Scene
                 MemoryMarshal.Write(MemoryMarshal.AsBytes(objectValues), in model);
                 draw.Tint.CopyTo(objectValues[16..]);
                 UpdateBuffer("object:" + draw.Id, MemoryMarshal.AsBytes(objectValues), 80, EBufferUsage.eStructuredBuffer);
-                next.Add((draw.Id, draw.Shader, buffers[draw.Geometry].Buffer));
             }
             if (writes.Count > 0)
             {
-                using var upload = GPUGraph.Create();
-                foreach (var write in writes) ScriptUpload.ScheduleData(upload, write.Entry.Buffer.Handle, write.Bytes);
-                m_Backend.Native.ExecuteGraph(upload);
-                m_Backend.Native.WaitIdle();
+                foreach (var write in writes) m_Backend.UploadBuffer(write.Entry.Buffer, write.Bytes);
                 foreach (var write in writes)
                 {
                     write.Entry.Bytes = write.Bytes;
@@ -277,29 +209,22 @@ namespace Scripting.Managed.Scene
                     mesh.Bytes = null;
                 }
             }
-            if (layout == null || !next.SequenceEqual(layout))
-            {
-                ReleaseGraph();
-                m_Graph = m_Backend.CreateGraph() ?? throw new SceneRenderException(m_Backend.GetLastError());
-                if (m_WindowTarget != null) AddView(m_WindowTarget, "WindowDepth", draws);
-                AddView(m_CaptureTarget, "CaptureDepth", draws);
-                if (m_WindowTarget != null && m_Graph.Present(m_WindowTarget) != 0)
-                    throw new SceneRenderException(m_Graph.GetLastError());
-                layout = next;
-            }
+            ReleaseGraph();
+            m_Graph = m_Backend.CreateGraph() ?? throw new SceneRenderException(m_Backend.GetLastError());
+            AddView(frame, "depth", draws);
             ReleaseUnused(used);
         }
 
-        private void AddView(ScriptRenderTarget target, string depthName, List<Draw> draws)
+        private void AddView(ViewportFrame frame, string depthName, List<Draw> draws)
         {
             if (draws.Count == 0)
             {
-                m_Graph.AddSceneClear(target, m_ClearColor);
+                frame.Clear(m_Graph, new Vector4(m_ClearColor, 1));
                 return;
             }
-            var depth = ImageHandle.FromName(depthName);
-            m_Graph.Native.AllocImage(depth, new GPUTextureDescriptor { format = ETextureFormat.E_D32_SFLOAT,
-                textureType = ETextureType.e2D, width = target.Width, height = target.Height,
+            m_Graph.SetPositionColorStream("vertices", 24, 0, 12);
+            m_Graph.AllocateImage(depthName, new GPUTextureDescriptor { format = ETextureFormat.E_D32_SFLOAT,
+                textureType = ETextureType.e2D, width = frame.Width, height = frame.Height,
                 layers = 1, mipLevels = 1, samples = EMultiSampleCount.e1 });
             bool clear = true;
             foreach (var group in draws.GroupBy(d => d.Shader))
@@ -316,7 +241,9 @@ namespace Scripting.Managed.Scene
                     if (param.SetBuffer("camera", buffers[CameraBuffer].Buffer) != 0 ||
                         param.SetBuffer("objectData", buffers["object:" + draw.Id].Buffer) != 0)
                         throw new SceneRenderException(context + ": " + param.GetLastError());
-                    if (m_Graph.AddSceneDraw(target, depth, clear, m_ClearColor, group.Key, buffers[draw.Geometry].Buffer, param) != 0)
+                    if (m_Graph.AddDraw(frame, group.Key, "vertices", buffers[draw.Geometry].Buffer, depthName,
+                        clear ? EAttachmentLoadOp.eClear : EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore,
+                        new Vector4(m_ClearColor, 1), "sceneParams", param) != 0)
                         throw new SceneRenderException(context + ": " + m_Graph.GetLastError());
                     clear = false;
                 }
@@ -334,27 +261,15 @@ namespace Scripting.Managed.Scene
 
         private void ReleaseGraph()
         {
-            layout = null;
             m_Graph?.Dispose();
             m_Graph = null;
             foreach (var param in parameters) param.Dispose();
             parameters.Clear();
         }
 
-        private void ReleaseTargets()
-        {
-            ReleaseGraph();
-            if (m_OffscreenTarget == null) m_CaptureTarget?.Dispose();
-            m_CaptureTarget = null;
-            m_WindowTarget?.Dispose();
-            m_WindowTarget = null;
-        }
-
         public void Dispose()
         {
-            if (m_Disposed) return;
-            m_Disposed = true;
-            ReleaseTargets();
+            ReleaseGraph();
             ReleaseUnused(new());
             meshCache.Clear();
         }

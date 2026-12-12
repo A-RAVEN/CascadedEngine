@@ -323,6 +323,7 @@ namespace graphics_backend
 			shaderLibrary->m_ShaderRootStructs.clear();
 
 			// Task 4.4: Directory traversal using recursive_directory_iterator
+			bool foundSource = false;
 			for (auto& p : cafs::recursive_directory_iterator(effectiveSourcePath))
 			{
 				if (p.is_regular_file())
@@ -330,6 +331,7 @@ namespace graphics_backend
 					auto postfix = p.path().extension();
 					if (postfix == ".slang")
 					{
+						foundSource = true;
 						auto relative_path = cafs::relative(p.path(), effectiveSourcePath);
 						auto shaderpath = relative_path;
 						shaderpath.replace_extension("");
@@ -446,6 +448,7 @@ namespace graphics_backend
 				shaderLibrary->m_ShaderRootStructs.size());
 
 			// 单条产出：注册键 / 落盘路径与旧行为逐字相同（消费者按同一个键取库）。
+			if (!foundSource) return new resource_management::SingleResourceProductions("", nullptr);
 			if (shaderLibrary->m_ShaderFiles.empty())
 				throw std::runtime_error("No shader modules in " + GetScanSourceDirectory());
 			const auto path = std::filesystem::path(GetScanDestDirectory()) / "VulkanShaderLibrary.shLib";

@@ -7,7 +7,7 @@ namespace Scripting.Managed.Assets
     /// <summary>
     /// C# 网格资源（csharp-resource-asset-foundation design D5）：持顶点字节、索引字节与两个计数。
     ///
-    /// 顶点布局**必须**与 `Scene/SceneRenderer.cs` 的三个常量逐字一致：
+    /// CAMH v1 的顶点布局：
     ///   位置 float3 偏移 0 + 颜色 **float3** 偏移 12、步长 24（颜色不是 float4）。
     /// 改这里等于改场景着色器输入布局 —— 三个常量就是对照点，测试按写死值核对。
     ///
@@ -27,7 +27,7 @@ namespace Scripting.Managed.Assets
         /// <summary>文件魔数 `CAMH`（网格）。</summary>
         public static readonly byte[] Magic = { (byte)'C', (byte)'A', (byte)'M', (byte)'H' };
 
-        // 与 SceneRenderer.cs 的 VertexStride / PositionOffset / ColorOffset 逐字相同（uint）。
+        // CAMH v1 文件中的步长与字段偏移。
         public const uint VertexStride = 24;
         public const uint PositionOffset = 0;
         public const uint ColorOffset = 12;

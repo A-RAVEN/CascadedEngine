@@ -108,7 +108,7 @@ internal static class SceneMeshAcceptance
                 green.MeshRenderer = MeshRenderer.FromMesh(Shader, SceneValues.Vec(0, 1, 0), Key);
                 var legacy = scene.AddEntity("legacy");
                 legacy.Transform.Position = SceneValues.Vec(3, 0, 0);
-                legacy.MeshRenderer = MeshRenderer.Create(Shader, SceneValues.Vec(1, 1, 1));
+                legacy.MeshRenderer = Cascaded.Samples.Mesh3D.MeshPrimitives.Triangle(Shader, SceneValues.Vec(1, 1, 1));
                 CheckCodec(scene);
                 CheckSceneAsset(scene);
                 break;
@@ -309,7 +309,7 @@ internal static class SceneMeshAcceptance
         SceneCodec.Save(loaded, scratch);
         Require(saved.SequenceEqual(File.ReadAllBytes(scratch)), "round trip changed fields");
         var renderer = scene.Entities[0].MeshRenderer;
-        renderer.Vertices = MeshRenderer.DefaultTriangle();
+        renderer.Vertices = new float[9];
         try { SceneCodec.Save(scene, SceneFile); throw new Exception("saved conflicting geometry"); }
         catch (ArgumentException) { }
         renderer.Vertices = null;

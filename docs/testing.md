@@ -338,7 +338,7 @@ python Tools\check_csharp_texture_sampling.py
 
 `TestReferencedSceneMeshes` 使用隔离的内容根和资源根，经过真实 OBJ 导入器生成 CAMH。它检查 v1/v2 场景资源往返、实例间的 UUID 与可变状态、SaveAll 与单资源提交，以及锁定源或产物时的回滚和重试。quiet 套件在两个后端都运行该用例。
 
-`TestEditorAgentControl` 在临时项目中创建 `Level.scene` 和 `Models/Diamond.obj`。用例操作 CEF 资产行、Hierarchy 实体行和 Inspector 的浮点输入框。每个阶段分别从场景纹理及最终合成视图读取六个样点，检查保存到两个根的字节，再关闭并重开。整窗截图额外验证窗口被遮挡时的场景和 CEF 面板。`TestEditorImGuiShell` 检查空文档的背景、缩放、dock 和真实 CEF 点击。当前仓库的资产树有 66 条。
+`TestEditorAgentControl` 在临时项目中创建 `Level.scene` 和 `Models/Diamond.obj`。用例操作 CEF 资产行、Hierarchy 实体行和 Inspector 的浮点输入框。每个阶段分别从场景纹理及最终合成视图读取六个样点，检查保存到两个根的字节，再关闭并重开。整窗截图额外验证窗口被遮挡时的场景和 CEF 面板。`TestEditorImGuiShell` 检查空文档的背景、缩放、dock 和真实 CEF 点击。资产树的总行数和展开时的可见行数与资产服务发布的列表核对。
 
 在仓库根执行 quiet 和 desktop 套件。独立壳用例使用已构建的 Debug 测试程序，参数如下，D3D12 使用 `--backend d3d12`。
 
@@ -366,3 +366,24 @@ public void OnUpdate(GameUpdateContext update)
 在 Debug 构建后运行 `dotnet run --project Test/GameInputTests -c Debug`。CPU 测试将无窗口按钮源分配给玩家，经实际绑定和脚本分发路径验证两个脚本观察到相同短按，目标撤销会取消持有。独立游戏用例还会在按住 W 时卸载 A、推进空场景更新并加载 B。
 
 系统拼音验收单独启动交互壳。在测试项目内容根放入 `中文.txt`，运行 `TestEditorImGuiShell` 的交互入口，选择微软拼音并点击资产搜索框。输入 `zhongwen`，观察候选框位置，按空格后核对文件行，退格后另起一段拼音并按 Escape。拖出资产页签，在浮窗中重复以上操作，并在组合期间切换到 Inspector。
+
+## 工程视口管线
+
+用 `build.bat --config Debug --render-fixtures` 构建独立测试程序集。下列命令在仓库根目录运行。分别将后端设为 `vulkan`、`d3d12`，即可复验两套设备。编辑器验收共用本机端口，按顺序执行。
+
+```powershell
+$gpu = 'vulkan'
+$tester = 'out/build/x64-debug/bin/GPUBackendTester.exe'
+& $tester --backend $gpu --test TestProjectRenderPipelines --suite quiet --headless 1
+& $tester --backend $gpu --test TestProjectRenderPipelines --headless 1
+& $tester --backend $gpu --test TestReferencedSceneMeshes --suite quiet --headless 1
+& $tester --backend $gpu --test TestEditorWindowPanel --headless 3
+python Tools/check_project_viewports.py --backend $gpu
+& $tester --backend $gpu --test TestCSharpScene --headless 3
+& $tester --backend $gpu --test TestEditorAgentControl --headless 3
+python Tools/check_shader_editor.py --backend $gpu
+```
+
+2D 工程在 64×64 和 96×48 的输出上读回蓝色中心与绿色背景。零尺寸跳过绘制，主动跳过、提交后抛错及过期图提交后的输出为不透明黑色。编辑器用例另外检查最终合成像素、空工程的打开与保存、双视口隔离，以及重载时的延迟切换、登记失败回退和移除注册。每项成功的退出码为 0。
+
+3D 回归同时核对深度遮挡与索引网格、蓝色背景上的红色旧场景三角形、相机导航、预览与试玩独立、保存重开。设置环境变量 `CASCADED_RELOAD_ACCEPTANCE=1` 后运行 TestEditorAgentControl，还会在真实脚本编译中检查观察相机状态及旧程序集回收。

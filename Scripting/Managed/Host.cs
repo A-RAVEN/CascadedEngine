@@ -276,12 +276,13 @@ namespace Scripting.Managed
                 UserScript.ReleaseTextureSurfaces();
                 LogShutdownStep("3/4 图 → 离屏目标");
                 // csharp-scene-foundation 2.3：场景运行时的图 / 离屏目标 / 窗口目标也必须在后端表面之前释放。
-                SceneNS.SceneRuntime.ReleaseSurfaces();
+                s_gameSession.ReleaseSurfaces();
                 s_gameSession.CloseWindow();
                 s_gameSession = new();
                 ReleaseTestSceneTarget();
                 // csharp-resource-asset-foundation 4.3：资源资产探针的图 / 目标 / 纹理也在后端表面之前释放。
                 Assets.ResourceAssetProbe.ReleaseSurfaces();
+                GameAssembly.Shutdown();
                 UserScript.ReleaseRenderSurfaces();
                 LogShutdownStep("4/4 后端表面对象");
                 if (s_renderBackend != null)
@@ -308,7 +309,6 @@ namespace Scripting.Managed
                 s_userScriptCalled = true;
                 LogLine($"托管侧 Shutdown：已释放窗口系统表面对象（剩余保活项 {IWindowSystemCallbackSlot.LiveKeepAliveCount}）");
                 s_gameAssets = null;
-                GameAssembly.Shutdown();
                 if (!GameAssembly.Loaded) s_gameHooksCalled = false;
                 s_editorResourceFacade = null;
                 s_editorResourceFacadeFailed = false;
@@ -444,23 +444,27 @@ namespace Scripting.Managed
                 //   无活动场景时 Tick 立即返回：不调钩子、不建图、不提交、不打日志（默认关零行为）。
                 //   位置在 `EditorService.Tick` 之后 —— 探针先注册、同一帧就能翻译成图。
                 RunSceneProbe();
-                if (SceneNS.SceneRuntime.Active != null && !s_renderTablesBound)
-                    BindRenderInterfaces();
-                if (offscreen && SceneNS.SceneRuntime.Active != null) EnsureTestSceneTarget();
-                bool releaseTarget = s_testSceneTarget != null && SceneNS.SceneRuntime.Active == null;
-                var presentation = !offscreen && SceneNS.SceneRuntime.Active != null
-                    ? session.GetPresentationWindow(s_system, s_window) : null;
-                SceneNS.SceneRuntime.Attach(s_renderBackend, presentation, releaseTarget ? null : s_testSceneTarget);
-                if (releaseTarget) ReleaseTestSceneTarget();
-                try { SceneNS.SceneRuntime.Tick(update); }
-                catch (SceneNS.SceneRenderException ex) when (play != null)
+                SceneNS.SceneRuntime.Tick(update);
+                bool gameView = !waitingForScripts && (play != null || SceneNS.SceneRuntime.Active != null ||
+                    !Editor.EditorService.Enabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
+                if (gameView)
                 {
-                    Editor.ImGuiEditorShell.FinishPlay(ex.Message);
+                    if (!s_renderTablesBound) BindRenderInterfaces();
+                    if (offscreen) EnsureTestSceneTarget();
+                    var window = offscreen ? null : session.GetPresentationWindow(s_system, s_window);
+                    session.Render(s_renderBackend, window, offscreen ? s_testSceneTarget : null);
+                }
+                else if (s_testSceneTarget != null)
+                {
+                    session.ReleaseSurfaces();
+                    ReleaseTestSceneTarget();
                 }
                 if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                     SceneNS.SceneProbe.EmitState("script-task-scene");
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE")))
                     SceneNS.SceneProbe.EmitState("referenced-mesh");
+                if (Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1")
+                    SceneNS.SceneProbe.EmitState("project-output");
                 if (SceneProbeEnabled)
                 {
                     // 本帧完成后的状态读数（用例按最后一行核对计数 / 图 / 捕获目标 / 顶点）。
@@ -496,6 +500,8 @@ namespace Scripting.Managed
         private static bool s_gameHooksCalled;
         private static ScriptRenderTarget s_testSceneTarget;
 
+        internal static RenderViewport GameViewport => Editor.ImGuiEditorShell.PlayViewport ?? s_gameSession.Viewport;
+
         private static void EnsureTestSceneTarget()
         {
             uint width = 320, height = 240;
@@ -509,7 +515,7 @@ namespace Scripting.Managed
             var next = width == 0 || height == 0
                 ? new ScriptRenderTarget(ImageHandle.Invalid, width, height, false, null, null)
                 : s_renderBackend.CreateCaptureTarget(width, height) ?? throw new InvalidOperationException(s_renderBackend.GetLastError());
-            SceneNS.SceneRuntime.Attach(s_renderBackend, null, next);
+            s_renderBackend.WaitIdle();
             s_testSceneTarget?.Dispose();
             s_testSceneTarget = next;
         }
@@ -989,7 +995,7 @@ namespace Scripting.Managed
             UserScript.ReleaseRenderSurfaces();
             // csharp-scene-foundation 2.3：场景运行时的图 / 目标绑在旧后端 / 旧窗口上，一起作废
             // （重绑之后 `Attach` 会把新的后端与窗口交过来，下一帧按需重建）。
-            SceneNS.SceneRuntime.ReleaseSurfaces();
+            s_gameSession.ReleaseSurfaces();
             Editor.ImGuiEditorShell.FinishPlay();
             s_gameSession.CloseWindow();
             s_renderTablesBound = false;
@@ -1195,6 +1201,7 @@ namespace Scripting.Managed
         // 后端表有真实实例（编号以生成常量为准）；图 / 参数结构 / 纹理 / 窗口句柄是目标类型表。
         private static ScriptRenderBackend s_renderBackend;
         private static bool s_renderTablesBound;
+        internal static ScriptRenderBackend BoundRenderBackend => s_renderTablesBound ? s_renderBackend : null;
         internal static ScriptRenderBackend CurrentRenderBackend => s_renderTablesBound ? s_renderBackend :
             throw new InvalidOperationException(string.IsNullOrEmpty(s_renderBindError)
                 ? "宿主渲染设备尚未就绪或已关闭" : s_renderBindError);

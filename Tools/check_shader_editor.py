@@ -27,7 +27,7 @@ def exercise(backend):
     filename = ("Vulkan" if backend == "vulkan" else "D3D12") + "ShaderLibrary.shLib"
     library = products / filename
     manifest = workspace / "CAAssets.shader-manifests" / (filename + ".manifest")
-    src = ROOT / "CAResources/Shaders"
+    src = ROOT / "Samples/Mesh3D/CAResources/Shaders"
     shutil.copyfile(src / "CameraData.hslang", shaders / "CameraData.hslang")
     scene_shader = (src / "SceneColor.slang").read_text(encoding="utf-8")
     imgui = (ROOT / "IMGUIContext/Resources/Shaders/Imgui.slang").read_text(encoding="utf-8")
@@ -41,7 +41,8 @@ def exercise(backend):
         (products / "Level.scene").unlink(missing_ok=True)
         report = workspace / (case + ".json")
         env = dict(os.environ, CASCADED_EDITOR_PROJECT_ROOT=str(workspace), CASCADED_EDITOR_ASSET_ROOT=str(products),
-                   CASCADED_SHADER_EDITOR_CASE=case)
+                   CASCADED_SHADER_EDITOR_CASE=case, CASCADED_REQUIRE_PROJECT_SHADERS="1",
+                   CASCADED_GAME_ASSEMBLY=str(BIN.parent / "render-fixtures/Mesh3D/GameScripts.dll"))
         with (workspace / (case + ".log")).open("wb") as log:
             result = subprocess.run([BIN / "GPUBackendTester.exe", "--backend", backend, "--test",
                 "TestEditorAgentControl", "--headless", "3", "--report", report],

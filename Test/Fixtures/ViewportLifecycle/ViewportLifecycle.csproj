@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Samples/TwoPass2D/CAResources/TwoPass.cs" />
+    <ProjectReference Include="../../../Scripting/Managed/Scripting.Managed.csproj" />
+  </ItemGroup>
+</Project>

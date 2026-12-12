@@ -13,6 +13,13 @@ namespace Scripting.Managed.Scene
         public string Name = string.Empty;
         public List<Entity> Entities = new List<Entity>();
 
+        internal Scene Snapshot()
+        {
+            var copy = new Scene { Name = Name, Entities = new List<Entity>(Entities.Count) };
+            foreach (var entity in Entities) copy.Entities.Add(entity?.Snapshot());
+            return copy;
+        }
+
         public static Scene Create(string name)
         {
             return new Scene { Name = name ?? string.Empty };
@@ -38,6 +45,15 @@ namespace Scripting.Managed.Scene
         public MeshRenderer MeshRenderer;
         public Camera Camera;
 
+        internal Entity Snapshot() => new()
+        {
+            Id = Id,
+            Name = Name,
+            Transform = Transform?.Snapshot(),
+            Camera = Camera?.Snapshot(),
+            MeshRenderer = MeshRenderer?.Snapshot()
+        };
+
         /// <summary>新建实体：id 是创建时生成的小写 uuid 字符串（"D" 格式，带连字符）。</summary>
         public static Entity Create(string name)
         {
@@ -58,6 +74,8 @@ namespace Scripting.Managed.Scene
         public float3 Position;
         public float3 Rotation;
         public float3 Scale;
+
+        internal Transform Snapshot() => (Transform)MemberwiseClone();
 
         /// <summary>单位变换：位置零、旋转零、缩放 1。</summary>
         public static Transform Identity()
@@ -88,10 +106,17 @@ namespace Scripting.Managed.Scene
 
         public string ShaderPath = string.Empty;
         public float3 Color;
-        public float[] Vertices = DefaultTriangle();
+        public float[] Vertices;
         /// <summary>资源根相对路径。使用内联 Vertices 时为 null。</summary>
         public string MeshPath;
         private static readonly char[] InvalidPathChars = System.IO.Path.GetInvalidFileNameChars();
+
+        internal MeshRenderer Snapshot()
+        {
+            var copy = (MeshRenderer)MemberwiseClone();
+            copy.Vertices = (float[])Vertices?.Clone();
+            return copy;
+        }
 
         public static MeshRenderer FromMesh(string shaderPath, float3 color, string meshPath)
         {
@@ -121,7 +146,7 @@ namespace Scripting.Managed.Scene
             return depth > 0;
         }
 
-        internal string GeometryError()
+        public string GeometryError()
         {
             if (MeshPath != null)
             {
@@ -131,29 +156,7 @@ namespace Scripting.Managed.Scene
             return Vertices?.Length == VertexFloatCount ? null : "vertices must contain nine position components";
         }
 
-        public static MeshRenderer Create(string shaderPath, float3 color)
-        {
-            return new MeshRenderer
-            {
-                ShaderPath = shaderPath ?? string.Empty,
-                Color = color,
-                Vertices = DefaultTriangle(),
-            };
-        }
 
-        /// <summary>
-        /// 首切片的默认三角形局部坐标（与既有 `TestSimpleTriangle` 夹具同形）：
-        /// (-0.25,-0.25,0) / (0.25,-0.25,0) / (0,0.5,0)。
-        /// </summary>
-        public static float[] DefaultTriangle()
-        {
-            return new[]
-            {
-                -0.25f, -0.25f, 0.0f,
-                 0.25f, -0.25f, 0.0f,
-                 0.00f,  0.50f, 0.0f,
-            };
-        }
     }
 
     /// <summary>

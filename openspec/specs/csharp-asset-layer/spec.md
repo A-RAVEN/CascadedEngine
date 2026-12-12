@@ -6,7 +6,7 @@ C# 资产层：在托管侧定义继承反向基类的贴图与网格资产类�
 ## Requirements
 ### Requirement: C# 资产类型必须继承反向基类并持字节数据
 
-贴图资源 `Texture2D` 与网格资源 `Mesh` MUST 定义在 `Scripting/Managed/Assets/`，继承生成的 `ResourceBase`，持字节数据与标量元数据（贴图：宽 / 高 / 格式 / 像素字节；网格：顶点字节 / 索引字节 / 顶点数 / 索引数）。网格顶点布局 MUST 为位置 float3 偏移 0 + 颜色 float3 偏移 12、步长 24（与 `SceneRenderer.cs` 的 `VertexStride` / `PositionOffset` / `ColorOffset` 常量逐字一致）。`override byte[] Serialize()` MUST 返回自定义格式字节；抽象方法数 MUST 与被绑定虚方法数对齐（本批只有 Serialize）。对应工厂 MUST 继承 `ResourceFactoryBase`。
+贴图资源 `Texture2D` 与网格资源 `Mesh` MUST 定义在 `Scripting/Managed/Assets/`，继承生成的 `ResourceBase`，持字节数据与标量元数据（贴图：宽 / 高 / 格式 / 像素字节；网格：顶点字节 / 索引字节 / 顶点数 / 索引数）。既有 CAMH v1 网格载荷的顶点布局 MUST 为位置 float3 偏移 0 + 颜色 float3 偏移 12、步长 24。该约定由资产格式定义，工程可为 GPU 缓冲选择自己的布局。`override byte[] Serialize()` MUST 返回自定义格式字节；抽象方法数 MUST 与被绑定虚方法数对齐（本批只有 Serialize）。对应工厂 MUST 继承 `ResourceFactoryBase`。
 
 #### Scenario: 写盘字节被原生侧钉死对照
 

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GameContentRoot>$(MSBuildThisFileDirectory)..\..\CAResources</GameContentRoot>
+  </PropertyGroup>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(GameContentRoot)\**\*.cs" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\..\..\Scripting\Managed\Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
+    <Reference Include="Scripting.Managed" Condition="'$(GameHostAssembly)' != ''" HintPath="$(GameHostAssembly)" Private="false" />
+  </ItemGroup>
+</Project>

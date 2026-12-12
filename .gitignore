@@ -32,3 +32,12 @@ pipeline_cache.bin
 _synth.json
 vc140.pdb
 *_rerun.log
+# Managed sample and fixture build intermediates
+/Samples/**/obj/
+/Samples/**/bin/
+/Test/Fixtures/MeshRenderGame/obj/
+/Test/Fixtures/MeshRenderGame/bin/
+/Test/Fixtures/ViewportLifecycle/obj/
+/Test/Fixtures/ViewportLifecycle/bin/
+/Test/Fixtures/WebViewTriangle/obj/
+/Test/Fixtures/WebViewTriangle/bin/

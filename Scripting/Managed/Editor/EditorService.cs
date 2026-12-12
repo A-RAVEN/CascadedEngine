@@ -127,6 +127,7 @@ namespace Scripting.Managed.Editor
         // 资产浏览（editor-asset-browser）：上次成功枚举的条目路径快照（null = 还没成功枚举过）。
         // 每次成功枚举与它比对，有增删就广播 assets-changed（design D5：v1 不轮询，差异靠枚举发现）。
         private static HashSet<string> s_lastAssetPaths;
+        private static int s_listedAssetCount, s_listedVisibleCount, s_listedOutsideShaders;
         // asset-browser-v2 1.2：每库模块数读数（提取链读数，测试用它对照 DOM 子行数；键见下）。
         private static readonly Dictionary<string, string> s_assetModuleReadoutKeys =
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -538,6 +539,7 @@ namespace Scripting.Managed.Editor
             s_objects.Clear();
             s_invalidated.Clear();
             s_lastAssetPaths = null;
+            s_listedAssetCount = s_listedVisibleCount = s_listedOutsideShaders = 0;
             // 原型通道：服务关了就不再接受 spike 消息；读数状态清零（同一进程不会重复跑，但不留脏状态）。
             EditorProtocol.SpikeMessagesEnabled = false;
             SpikeChannel.Reset();
@@ -1422,6 +1424,14 @@ namespace Scripting.Managed.Editor
                 {
                     FailListAssets(client, command, errorMessage);
                     return;
+                }
+                s_listedAssetCount = assets.Count;
+                s_listedVisibleCount = s_listedOutsideShaders = 0;
+                foreach (var entry in assets)
+                {
+                    if (entry.Kind == EditorProtocol.AssetKindShaderModule) continue;
+                    ++s_listedVisibleCount;
+                    if (!entry.Path.StartsWith("Shaders/", StringComparison.Ordinal)) ++s_listedOutsideShaders;
                 }
                 BroadcastAssetsChangedIfNeeded(assets);
                 Enqueue(client, EditorProtocol.BuildAssetsResult(command.RequestId, assets));
@@ -2829,6 +2839,7 @@ namespace Scripting.Managed.Editor
                 " exec=" + (s_scene == null ? 0 : s_scene.ExecuteFrames) +
                 " capture=" + (s_scene == null ? "0x0" : s_scene.ViewportWidth + "x" + s_scene.ViewportHeight) +
                 " graphSelf=" + (s_scene == null ? 0UL : s_scene.GraphSelf) +
+                " presentGraphSelf=" + (s_scene?.PresentationGraphSelf ?? 0UL) +
                 " captureSelf=" + (s_scene == null ? 0UL : s_scene.CaptureSelf) +
                 " wtarget=" + (s_scene == null ? "0x0" : s_scene.WindowTargetWidth + "x" + s_scene.WindowTargetHeight) +
                 " passes=" + (s_scene == null ? 0u : s_scene.PassCount) +
@@ -2840,6 +2851,8 @@ namespace Scripting.Managed.Editor
                 " lastCmd=" + (s_lastCommandName.Length == 0 ? "-" : s_lastCommandName) +
                 // asset-browser-v2 1.2：每库模块数读数（= 提取链读出的源路径条数）。测试拿它对照资产树里
                 // 库目录的 DOM 子行数，读数出口固定为这两个键（未枚举过 / off 时为 0）。
+                " asset_list_total=" + s_listedAssetCount + " asset_list_visible=" + s_listedVisibleCount +
+                " asset_list_outside_shaders=" + s_listedOutsideShaders +
                 " asset_modules_vulkan=" + ModuleCountText(EditorSourceDisplay.VulkanShaderLibraryPath) +
                 " asset_modules_d3d12=" + ModuleCountText(EditorSourceDisplay.D3D12ShaderLibraryPath) +
                 " error=" + (s_error.Length == 0 ? "-" : Sanitize(s_error));

@@ -38,6 +38,7 @@ namespace Scripting.Managed
         internal readonly bool Backbuffer;
         // 捕获目标持有离屏纹理的句柄；窗口目标持有窗口句柄的句柄。两者都要活到提交之后。
         private readonly GPUTexture m_CaptureTexture;
+        internal ScriptTexture SampledImage { get; }
         private readonly WindowHandle m_WindowHandle;
 
         internal ScriptRenderTarget(ImageHandle image, uint width, uint height, bool backbuffer,
@@ -48,6 +49,7 @@ namespace Scripting.Managed
             Height = height;
             Backbuffer = backbuffer;
             m_CaptureTexture = captureTexture;
+            if (captureTexture != null) SampledImage = new ScriptTexture(captureTexture, width, height);
             m_WindowHandle = windowHandle;
         }
 
@@ -82,6 +84,7 @@ namespace Scripting.Managed
         {
             if (m_CaptureTexture != null)
             {
+                SampledImage.Dispose();
                 m_CaptureTexture.Dispose();
             }
             if (m_WindowHandle != null)
@@ -467,6 +470,8 @@ namespace Scripting.Managed
         internal bool IsExternalBuffer(string field) => m_ExternalBufferFields.Contains(field);
 
         /// <summary>把后端发行的纹理按字段名绑到本结构的纹理字段。</summary>
+        public int SetTargetImage(string field, ScriptRenderTarget target) => SetImage(field, target?.SampledImage);
+
         public int SetImage(string field, ScriptTexture texture)
         {
             if (string.IsNullOrEmpty(field))
@@ -638,8 +643,6 @@ namespace Scripting.Managed
         private sealed class PassPlan
         {
             public RenderPass Record;
-            public bool SceneDraw;
-            public bool JoinPrevious;
             public Dictionary<string, ScriptShaderStruct> Params =
                 new Dictionary<string, ScriptShaderStruct>();
         }
@@ -662,6 +665,7 @@ namespace Scripting.Managed
             m_Backend = backend;
         }
 
+        internal ViewportFrame Frame { get; set; }
         internal GPUGraph Native => m_Graph;
 
         /// <summary>图对象句柄（测试侧按它解析原生 `GPUGraph`）。</summary>
@@ -989,48 +993,99 @@ namespace Scripting.Managed
             return ClearError();
         }
 
-        internal void AddSceneClear(ScriptRenderTarget target, System.Numerics.Vector3 background)
+        internal void AddColorPass(ScriptRenderTarget target, System.Numerics.Vector4 background, bool preserve)
         {
             m_Passes.Add(new PassPlan { Record = new RenderPass {
                 m_PipelineStates = ScriptPipelineDefaults.CreatePipelineDesc(string.Empty),
                 shaderStructs = new(), m_DrawCallBatches = Array.Empty<DrawCallBatch>(),
-                m_Attachments = new[] { target.Image }, m_Name = "Clear empty scene",
+                m_Attachments = new[] { target.Image }, m_Name = "Color output",
                 m_AttachmentConfigs = new[] { new AttachmentConfig {
-                    loadOp = EAttachmentLoadOp.eClear, storeOp = EAttachmentStoreOp.eStore,
-                    clearValue = ScriptPipelineDefaults.ClearColorBytes(background.X, background.Y, background.Z, 1) } }
+                    loadOp = preserve ? EAttachmentLoadOp.eLoad : EAttachmentLoadOp.eClear, storeOp = EAttachmentStoreOp.eStore,
+                    clearValue = ScriptPipelineDefaults.ClearColorBytes(background.X, background.Y, background.Z, background.W) } }
             } });
         }
 
-        internal int AddSceneDraw(ScriptRenderTarget target, ImageHandle depth, bool clear, System.Numerics.Vector3 background, string shader,
-            ScriptBuffer geometry, ScriptShaderStruct parameters)
+        public void AllocateImage(string name, GPUTextureDescriptor descriptor)
         {
-            const string stream = "SceneVertices";
-            if (!m_Streams.ContainsKey(stream)) SetPositionColorStream(stream, 24, 0, 12);
-            m_Buffers[stream] = geometry.Descriptor;
-            int status = AddTrianglePass(target, shader, stream, stream, (uint)geometry.Descriptor.count,
-                background.X, background.Y, background.Z, 1);
+            if (string.IsNullOrEmpty(name) || descriptor.width == 0 || descriptor.height == 0 || Materialized)
+                throw new ArgumentException("Invalid graph image");
+            m_Graph.AllocImage(ImageHandle.FromName(name), descriptor);
+        }
+
+        public int AddDraw(ViewportFrame frame, string shader, string stream, ScriptBuffer vertices,
+            string depthImage, EAttachmentLoadOp load, EAttachmentStoreOp store, System.Numerics.Vector4 background,
+            string parameterBlock = null, ScriptShaderStruct parameters = null, ScriptBuffer indices = null, CPipelineStateObject states = null,
+            AttachmentConfig? depthAttachment = null)
+        {
+            frame.Bind(this);
+            if (vertices == null || vertices.Disposed || !m_Streams.ContainsKey(stream))
+                return Fail("vertices", "Expected a live vertex buffer and a declared stream");
+            m_Buffers[stream] = vertices.Descriptor;
+            if (indices != null && (indices.Disposed || indices.Descriptor.stride != 4))
+                return Fail("indices", "Expected a live uint32 index buffer");
+            int status = AddTrianglePass(frame.Target, shader, stream, stream, checked((uint)vertices.Descriptor.count),
+                background.X, background.Y, background.Z, background.W, 0, 0, (int)frame.Width, (int)frame.Height);
             if (status != 0) return status;
             var plan = m_Passes[^1];
-            plan.SceneDraw = true;
-            plan.JoinPrevious = !clear && m_Passes.Count > 1 &&
-                m_Passes[^2].Record.m_PipelineStates.m_ShaderInfo.path == shader;
             var record = plan.Record;
+            var batch = record.m_DrawCallBatches[0];
+            var call = batch.m_DrawCalls[0];
+            call.m_BoundVertexBuffers[stream] = vertices.Handle;
+            if (indices != null)
+            {
+                call.m_DrawInfo.drawIndexed = true;
+                call.m_DrawInfo.indexCount = checked((uint)indices.Descriptor.count);
+                call.m_DrawInfo.vertexCount = 0;
+                call.m_IndexBufferData.indexBufferHandle = indices.Handle;
+                call.m_IndexBufferData.indexBufferType = EIndexBufferType.e32;
+                batch.m_DrawCalls[0] = call;
+            }
+            record.m_AttachmentConfigs[0].loadOp = load;
+            record.m_AttachmentConfigs[0].storeOp = store;
             var pipeline = record.m_PipelineStates;
-            pipeline.m_PipelineStates.depthStencilStates.depthTestEnable = true;
-            pipeline.m_PipelineStates.depthStencilStates.depthWriteEnable = true;
-            pipeline.m_PipelineStates.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+            if (states != null) pipeline.m_PipelineStates = states;
+            if (depthImage != null)
+            {
+                if (states == null)
+                {
+                    pipeline.m_PipelineStates.depthStencilStates.depthTestEnable = true;
+                    pipeline.m_PipelineStates.depthStencilStates.depthWriteEnable = true;
+                    pipeline.m_PipelineStates.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+                }
+                record.m_Attachments = new[] { frame.Target.Image, ImageHandle.FromName(depthImage) };
+                record.m_HasDepthAttachment = true;
+                record.m_AttachmentConfigs = new[] { record.m_AttachmentConfigs[0], depthAttachment ?? new AttachmentConfig {
+                    loadOp = load, storeOp = store, clearValue = ScriptPipelineDefaults.ClearColorBytes(1, 0, 0, 0) } };
+            }
             record.m_PipelineStates = pipeline;
-            record.m_DrawCallBatches[0].pipelineStateDesc = pipeline;
-            record.m_DrawCallBatches[0].m_DrawCalls[0].m_BoundVertexBuffers[stream] = geometry.Handle;
-            record.m_Attachments = new[] { target.Image, depth };
-            record.m_HasDepthAttachment = true;
-            var color = record.m_AttachmentConfigs[0];
-            color.loadOp = clear ? EAttachmentLoadOp.eClear : EAttachmentLoadOp.eLoad;
-            record.m_AttachmentConfigs = new[] { color, new AttachmentConfig {
-                loadOp = color.loadOp, storeOp = EAttachmentStoreOp.eStore,
-                // GraphicsClearValue stores depth and stencil in its first two words.
-                clearValue = ScriptPipelineDefaults.ClearColorBytes(1, 0, 0, 0) } };
-            return SetPassParam((uint)m_Passes.Count - 1, "sceneParams", parameters);
+            batch.pipelineStateDesc = pipeline;
+            record.m_DrawCallBatches[0] = batch;
+            plan.Record = record;
+            return parameterBlock == null ? ClearError() : SetPassParam((uint)m_Passes.Count - 1, parameterBlock, parameters);
+        }
+
+        public static CPipelineStateObject CreatePipelineStates() =>
+            ScriptPipelineDefaults.CreatePipelineDesc(string.Empty).m_PipelineStates;
+
+        public void SetVertexStream(string name, VertexInputsDescriptor descriptor)
+        {
+            if (descriptor?.attributes == null || descriptor.attributes.Length == 0 || descriptor.stride == 0)
+                throw new ArgumentException("A vertex stream needs a stride and attributes", nameof(descriptor));
+            var semantics = new HashSet<(string, uint)>();
+            foreach (var attribute in descriptor.attributes)
+            {
+                uint bytes = attribute.format switch {
+                    VertexInputFormat.eR32G32B32A32_SFloat => 16, VertexInputFormat.eR32G32B32_SFloat => 12,
+                    VertexInputFormat.eR32G32_SFloat => 8, VertexInputFormat.eR8G8B8A8_UNorm or
+                    VertexInputFormat.eR32_SFloat or VertexInputFormat.eR32_UInt or VertexInputFormat.eR32_SInt => 4,
+                    _ => 0
+                };
+                if (bytes == 0 || bytes > descriptor.stride || attribute.offset > descriptor.stride - bytes ||
+                    string.IsNullOrEmpty(attribute.semanticName) || !semantics.Add((attribute.semanticName, attribute.sematicIndex)))
+                    throw new ArgumentException("Invalid or duplicate vertex attribute", nameof(descriptor));
+            }
+            if (Materialized || string.IsNullOrEmpty(name) || !m_Streams.TryAdd(name, descriptor))
+                throw new ArgumentException("Invalid or duplicate vertex stream", nameof(name));
         }
 
         /// <summary>
@@ -1265,9 +1320,7 @@ namespace Scripting.Managed
         /// </summary>
         public uint GetPassCount()
         {
-            uint count = 0;
-            foreach (var plan in m_Passes) if (!plan.JoinPrevious) ++count;
-            return count;
+            return (uint)m_Passes.Count;
         }
 
         /// <summary>
@@ -1292,24 +1345,7 @@ namespace Scripting.Managed
                 for (int i = 0; i < m_Passes.Count; ++i)
                 {
                     var plan = m_Passes[i];
-                    if (plan.SceneDraw)
-                    {
-                        var batches = new List<DrawCallBatch>();
-                        for (;;)
-                        {
-                            var draw = m_Passes[i];
-                            var batch = draw.Record.m_DrawCallBatches[0];
-                            foreach (var pair in draw.Params) batch.shaderStructs[pair.Key] = pair.Value.Native;
-                            batches.Add(batch);
-                            if (i + 1 == m_Passes.Count || !m_Passes[i + 1].JoinPrevious) break;
-                            ++i;
-                        }
-                        plan.Record.m_DrawCallBatches = batches.ToArray();
-                    }
-                    else
-                    {
-                        foreach (var pair in plan.Params) plan.Record.shaderStructs[pair.Key] = pair.Value.Native;
-                    }
+                    foreach (var pair in plan.Params) plan.Record.shaderStructs[pair.Key] = pair.Value.Native;
                     m_Graph.AddPass(plan.Record);
                 }
                 foreach (ImageHandle present in m_Presents)
@@ -1336,11 +1372,24 @@ namespace Scripting.Managed
             return result;
         }
 
+        internal bool WritesOutput(ScriptRenderTarget target) =>
+            m_Passes.Exists(pass => Array.IndexOf(pass.Record.m_Attachments, target.Image) >= 0);
+
         internal bool HasBuffer(string name) => m_Buffers.ContainsKey(name);
+
+        private int references = 1;
+        private bool disposed;
+        internal void RetainReference() => ++references;
+        internal void ReleaseReference()
+        {
+            if (--references == 0) m_Graph.Dispose();
+        }
 
         public void Dispose()
         {
-            m_Graph.Dispose();
+            if (disposed) return;
+            disposed = true;
+            ReleaseReference();
         }
 
         private int Fail(string parameter, string reason)
@@ -1433,7 +1482,10 @@ namespace Scripting.Managed
         }
 
         /// <summary>离屏捕获目标（design D12）：后端纹理 + 按纹理句柄构造的引用 + 托管记尺寸。</summary>
-        public ScriptRenderTarget CreateCaptureTarget(uint width, uint height)
+        public ScriptRenderTarget CreateCaptureTarget(uint width, uint height) =>
+            CreateColorTarget(width, height, ETextureFormat.E_R8G8B8A8_UNORM);
+
+        public ScriptRenderTarget CreateColorTarget(uint width, uint height, ETextureFormat format)
         {
             if (width == 0u || height == 0u)
             {
@@ -1445,7 +1497,7 @@ namespace Scripting.Managed
                 // 固定使用当前原生验证路径的 RGBA8、二维、单层、单 mip、单采样。
                 GPUTextureDescriptor descriptor = new GPUTextureDescriptor
                 {
-                    format = ETextureFormat.E_R8G8B8A8_UNORM,
+                    format = format,
                     textureType = ETextureType.e2D,
                     width = width,
                     height = height,
@@ -1455,7 +1507,7 @@ namespace Scripting.Managed
                 };
                 GPUTexture texture = m_Native.CreateGPUTexture(descriptor,
                     AccessFlags(ETextureAccessType.eTransferSrc, ETextureAccessType.eTransferDst,
-                        ETextureAccessType.eRT));
+                        ETextureAccessType.eRT, ETextureAccessType.eSampled));
                 if (texture == null)
                 {
                     Fail("width", "后端拒绝了离屏纹理创建");
@@ -1566,6 +1618,17 @@ namespace Scripting.Managed
         /// 后端直建缓冲（7.1）：返回的 `ScriptBuffer` 持有生成的 `GPUBuffer` 表面，生命周期跟随后端
         /// `shared_ptr`，不跟任何一张图。描述符非零且不溢出；创建失败返回空并由 `GetLastError()` 点名。
         /// </summary>
+        public void UploadBuffer(ScriptBuffer buffer, byte[] bytes)
+        {
+            if (buffer == null || buffer.Disposed || bytes == null ||
+                (ulong)bytes.Length != buffer.Descriptor.count * buffer.Descriptor.stride)
+                throw new ArgumentException("Buffer upload size does not match the allocation");
+            using var graph = GPUGraph.Create();
+            ScriptUpload.ScheduleData(graph, buffer.Handle, bytes);
+            m_Native.ExecuteGraph(graph);
+            m_Native.WaitIdle();
+        }
+
         public ScriptBuffer CreateBuffer(GPUBufferDescriptor descriptor, EBufferUsage usageFlags)
         {
             if (descriptor.count == 0UL || descriptor.stride == 0UL)
@@ -1641,10 +1704,23 @@ namespace Scripting.Managed
         /// </summary>
         public int SubmitGraph(ScriptRenderGraph graph)
         {
+            int result = SubmitGraphCore(graph);
+            if (result != 0 && RenderViewport.ActiveFrame is {} active)
+            {
+                active.Failed = true;
+                active.Diagnostic ??= GetLastError();
+            }
+            return result;
+        }
+
+        private int SubmitGraphCore(ScriptRenderGraph graph)
+        {
             if (graph == null)
             {
                 return Fail("graph", "提交的图不能为空");
             }
+            if (graph.Frame is {} output && (!output.Live || !graph.WritesOutput(output.Target)))
+                return Fail("frame", "Expired viewport graph or missing output attachment");
             if (graph.GetPassCount() == 0u)
             {
                 return Fail("graph", "空图不能提交（至少需要一个 render pass）");
@@ -1664,6 +1740,8 @@ namespace Scripting.Managed
             for (int passIndex = 0; passIndex < plans.Count; ++passIndex)
             {
                 ShaderStructData rootStruct = FindRootStructData(plans[passIndex].ShaderPath);
+                if (rootStruct == null && !string.IsNullOrEmpty(plans[passIndex].ShaderPath))
+                    return Fail("shaderPath", $"Unknown shader: {plans[passIndex].ShaderPath}");
                 if (rootStruct == null || rootStruct.m_SubStructReferences == null)
                 {
                     continue;
@@ -1744,6 +1822,11 @@ namespace Scripting.Managed
             {
                 ++ExecuteGraphCount;
                 m_Native.ExecuteGraph(graph.Native);
+                if (graph.Frame is {} frame)
+                {
+                    frame.Submitted = true;
+                    frame.Owner.Record(graph);
+                }
             }
             catch (Exception ex)
             {
@@ -1768,7 +1851,7 @@ namespace Scripting.Managed
         }
 
         /// <summary>参数结构元数据的根结构查询（着色器路径 → 根结构记录，未命中为 null）。</summary>
-        internal ShaderStructData FindRootStructData(string shaderPath)
+        public ShaderStructData FindRootStructData(string shaderPath)
         {
             if (string.IsNullOrEmpty(shaderPath))
             {

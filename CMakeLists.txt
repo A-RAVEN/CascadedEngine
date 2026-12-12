@@ -99,20 +99,29 @@ add_subdirectory ("D3D12RenderBackend")
 add_subdirectory ("Test/GPUBackendTester")
 add_executable(ShaderLibraryCompiler ShaderLibraryCompiler/Main.cpp)
 target_link_libraries(ShaderLibraryCompiler PRIVATE CACore Rendering)
-set(editor_shader_root "${CMAKE_CURRENT_SOURCE_DIR}/IMGUIContext/Resources")
-set(editor_shader_output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/EditorShaders")
-foreach(shader_backend IN ITEMS Vulkan D3D12)
-  set(shader_file "${editor_shader_output}/${shader_backend}ShaderLibrary.shLib")
-  set(shader_manifest "${editor_shader_output}.shader-manifests/${shader_backend}ShaderLibrary.shLib.manifest")
-  add_custom_command(OUTPUT "${shader_file}" "${shader_manifest}"
-    COMMAND ShaderLibraryCompiler "$<TARGET_FILE:${shader_backend}RenderBackend>" "${editor_shader_root}" "${editor_shader_output}"
-    DEPENDS ShaderLibraryCompiler ShaderCompilerSlang ${shader_backend}RenderBackend "${editor_shader_root}/Shaders/Imgui.slang"
-    WORKING_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-    VERBATIM)
-  list(APPEND editor_shader_products "${shader_file}" "${shader_manifest}")
-endforeach()
-add_custom_target(EditorShaderLibraries ALL DEPENDS ${editor_shader_products})
-add_dependencies(GPUBackendTester EditorShaderLibraries)
+# The editor also presents standalone game windows. Package its copy shader in
+# the Editor library so an empty editor project needs only that library.
+set(present_shader_root "${CMAKE_CURRENT_SOURCE_DIR}/Rendering/Resources")
+set(editor_shader_root "${CMAKE_CURRENT_BINARY_DIR}/editor-shader-input")
+configure_file(IMGUIContext/Resources/Shaders/Imgui.slang "${editor_shader_root}/Shaders/Imgui.slang" COPYONLY)
+configure_file(Rendering/Resources/Shaders/ViewportCopy.slang "${editor_shader_root}/Shaders/ViewportCopy.slang" COPYONLY)
+function(add_host_shaders library source_root)
+  set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}Shaders")
+  foreach(backend IN ITEMS Vulkan D3D12)
+    set(file "${output}/${backend}ShaderLibrary.shLib")
+    set(manifest "${output}.shader-manifests/${backend}ShaderLibrary.shLib.manifest")
+    add_custom_command(OUTPUT "${file}" "${manifest}"
+      COMMAND ShaderLibraryCompiler "$<TARGET_FILE:${backend}RenderBackend>" "${source_root}" "${output}"
+      DEPENDS ShaderLibraryCompiler ShaderCompilerSlang ${backend}RenderBackend ${ARGN}
+      WORKING_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+      VERBATIM)
+    list(APPEND products "${file}" "${manifest}")
+  endforeach()
+  add_custom_target(${library}ShaderLibraries ALL DEPENDS ${products})
+  add_dependencies(GPUBackendTester ${library}ShaderLibraries)
+endfunction()
+add_host_shaders(Editor "${editor_shader_root}" "${editor_shader_root}/Shaders/Imgui.slang" "${editor_shader_root}/Shaders/ViewportCopy.slang")
+add_host_shaders(Presentation "${present_shader_root}" "${present_shader_root}/Shaders/ViewportCopy.slang")
 add_subdirectory ("Test/CoreTests")
 add_subdirectory ("Test/TaskSchedulerTests")
 add_subdirectory ("Test/AsyncMesh")

@@ -1,3 +1,4 @@
+using System;
 using Scripting.Generated.Bindings.Cawindow;
 using Scripting.Managed.Scene;
 
@@ -7,12 +8,48 @@ namespace Scripting.Managed
     {
         private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
         private readonly GameInput input = new(DesktopKeyboard, forwardControl: 'W');
+        internal readonly RenderViewport Viewport = new(ViewportPurpose.Game);
+        private ScriptRenderTarget windowTarget;
         private IWindow window;
+
+        internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen)
+        {
+            var target = offscreen;
+            if (surface != null)
+            {
+                var (width, height) = surface.GetWindowSize();
+                if (width <= 0 || height <= 0) return;
+                if (windowTarget?.GetWidth() != width || windowTarget.GetHeight() != height)
+                {
+                    backend.WaitIdle();
+                    windowTarget?.Dispose();
+                    windowTarget = backend.GetWindowTarget(surface) ?? throw new SceneRenderException(backend.GetLastError());
+                }
+                target = windowTarget;
+            }
+            if (target == null || target.GetWidth() == 0 || target.GetHeight() == 0) return;
+            bool drawn = Viewport.Draw(target, target.GetWidth(), target.GetHeight(), out string error,
+                SceneRuntime.Snapshot, SceneRuntime.Generation);
+            Viewport.Finish(backend, target, drawn);
+            Viewport.LastPresentCount = target.IsBackbuffer() ? 1 : 0;
+            if (!drawn && error.Length != 0 && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
+                Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_PROBE") == "1"))
+                throw new SceneRenderException(error);
+        }
+
+        internal void ReleaseSurfaces()
+        {
+            Viewport.Dispose();
+            windowTarget?.Dispose();
+            windowTarget = null;
+        }
+
         private IWindowSystem owner;
         // NewWindow returns a weak handle. The native event pump can collect a
         // closed window before the next managed update observes its close flag.
         private unsafe bool WindowAlive => window != null &&
             IWindowBindings.ResolveTargetHandle(owner.NativeSelf.ToPointer(), (ulong)window.Token) != null;
+        internal bool HasWindow => window != null;
         internal bool WindowClosing => window != null && (!WindowAlive || window.WindowShouldClose());
 
         internal GameUpdateContext BeginUpdate(double deltaSeconds)
@@ -37,6 +74,7 @@ namespace Scripting.Managed
         internal void CloseWindow()
         {
             if (window == null) return;
+            ReleaseSurfaces();
             bool alive = WindowAlive;
             input.RouteTo(null, previousTargetAlive: alive);
             if (alive) window.CloseWindow();

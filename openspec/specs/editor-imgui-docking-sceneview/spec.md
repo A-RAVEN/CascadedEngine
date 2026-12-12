@@ -10,9 +10,7 @@ C++ `DockBuilder` 摆默认节点并按窗口名分配、不经绑定暴露 C#�
 同帧先于 ImGui 采样，支持同帧多个独立 SceneView 同 dock。验收口径是 headless 结构化读数（窗矩形、中心
 像素、RT 哈希、pass 数、帧号）与三种互异红态。生产 `UpdateIMGUI` 帧路径切换、C# EditorWindow 框架、
 布局 ini 持久化**不在本能力内**（由后续 change 承载）。
-
 ## Requirements
-
 ### Requirement: 门控新帧路径必须 C++ 驱动且单一 OnFrame 在 dockspace 后 Render 前
 
 MUST 有反向接口 `IImGuiUI`（`CA_BIND_REVERSE`，`void OnFrame()`），C# 实现，MUST 在主线程被调。门控新帧路径 MUST 为 NewFrame → C++ dockspace/布局 → OnFrame → Render → Draw，**单一 C# 回调**。相位 MUST 由 C++ 独立标记+共享帧号合成可核（不经被测函数自报）。门控默认关 MUST 保持现有 UpdateIMGUI/demo 不变（TestIMGUI 不回归）。未注册回调 MUST 明确空态不崩。
@@ -55,29 +53,6 @@ IMGUIContext MUST 用 `DockBuilderAddNode/DockBuilderSplitNode/DockBuilderDockWi
 - **WHEN** 检查 SceneView 绑定投影与生成器源码
 - **THEN** MUST 无值类返回位置（ImageHandle 不作返回）；生成器本体 MUST 零改动
 
-### Requirement: C# 渲染自有 RT 必须同帧先于 ImGui 采样且零尺寸显式
-
-C# MUST 在 OnFrame 内用 ScriptRenderTarget 渲场景进自有 GPUTexture 并立即 ExecuteGraph（先于 Render/Draw）。rect 宽或高≤0 MUST 显式跳过+日志标记，MUST NOT 静默绑字体纹理。
-
-#### Scenario: 排序正确见真实像素
-
-- **WHEN** C# OnFrame 内渲场景（动态场景当帧颜色）后 SceneView 提交，捕获
-- **THEN** SceneView 中心像素 MUST 等于写死的当帧期望 RGBA（动态场景使旧帧≠当帧）
-
-#### Scenario: 零尺寸显式态
-
-- **WHEN** 折叠窗/零尺寸节点使 rect≤0
-- **THEN** MUST 有显式跳过日志标记，MUST NOT 静默采样字体纹理
-
-### Requirement: 多 SceneView 必须各自独立 RT 与相机且可同 dock
-
-MUST 支持同帧创建≥2 个 SceneView 窗（不同 title/id/外部 GPUTexture），各自渲染独立场景/相机色；C++ MUST 按窗口名把多个 SceneView 分配进 dock（同节点页签或拆分子节点），各窗矩形/像素互不串。
-
-#### Scenario: 双 SceneView 独立显示
-
-- **WHEN** C# 同帧调 SceneView 两次（SceneView/SceneView2，两张 GPUTexture、两种当帧色）
-- **THEN** 两窗 MUST 均 docked、各自捕获中心=各自当帧色（互异）；**红态：两窗共用一张 RT 则中心同色判红**
-
 ### Requirement: 可测 demo 三红态必须读数互异且结构化
 
 headless 用例 MUST 读结构化读数｛窗矩形、SceneView 中心像素 RGBA、RT 哈希、场景 pass 数、帧号｝。三红态 MUST 互异且异于绿态：未渲＝**场景 RT 中心 (0,0,0,0) + RT 空哈希 + 捕获中心≠绿态当帧色**（捕获中心不要求 0：全零纹理 alpha=0 透明，ImGui 窗背景会透出，故以「无当帧场景色」判）；后渲＝旧帧颜色≠当帧；无 dockspace＝窗矩形不在节点内。
@@ -105,3 +80,26 @@ headless 用例 MUST 读结构化读数｛窗矩形、SceneView 中心像素 RGB
 
 - **WHEN** 资产浏览器已并入 Console 节点且用户切到 Console 页签（`cef_tab_visible=0`）
 - **THEN** 在该节点区域内点击/滚轮 MUST NOT 增加 CEF 转发计数（`cef_forward_inject` 不变）；CEF 帧泵读数（`cef_pump_ticks`）MUST 继续增长（静态页无新回调帧属正常）；切回资产页签后输入恢复转发
+
+### Requirement: 多个 SceneView 的独立输出可在同一 dock 布局显示
+
+MUST 支持同帧创建≥2 个 SceneView 窗（不同 title/id/外部 GPUTexture），分别显示各自的工程输出；各视口的相机或其他状态由工程按需持有；C++ MUST 按窗口名把多个 SceneView 分配进 dock（同节点页签或拆分子节点），各窗矩形/像素互不串。
+
+#### Scenario: 双 SceneView 独立显示
+
+- **WHEN** C# 同帧调 SceneView 两次（SceneView/SceneView2，两张 GPUTexture、两种当帧色）
+- **THEN** 两窗 MUST 均 docked、各自捕获中心=各自当帧色（互异）；**红态：两窗共用一张 RT 则中心同色判红**
+
+### Requirement: SceneView 同帧合成工程输出并显式处理零尺寸
+
+有工程输出时，宿主 MUST 确保该视口的生产先于 ImGui 采样；无工程输出时 MUST 显示空视口。rect 宽或高≤0 MUST 显式跳过+日志标记，MUST NOT 静默绑字体纹理。
+
+#### Scenario: 排序正确见真实像素
+
+- **WHEN** C# OnFrame 内渲场景（动态场景当帧颜色）后 SceneView 提交，捕获
+- **THEN** SceneView 中心像素 MUST 等于写死的当帧期望 RGBA（动态场景使旧帧≠当帧）
+
+#### Scenario: 零尺寸显式态
+
+- **WHEN** 折叠窗/零尺寸节点使 rect≤0
+- **THEN** MUST 有显式跳过日志标记，MUST NOT 静默采样字体纹理

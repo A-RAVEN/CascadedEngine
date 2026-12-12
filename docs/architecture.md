@@ -8,6 +8,8 @@
 
 CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端架构。引擎使用 Render Graph (GPUGraph) 架构进行帧编排，支持 D3D12 和 Vulkan 两种渲染后端。C# 脚本/编辑器坐在原生直绑表面之上，**所有 C# 绑定由 CodeGen 生成**（见下「核心基础设施」）。
 
+工程通过可选的 C# 接口分别注册预览和游戏管线。宿主管理视口输出与窗口呈现，网格绘制、深度和观察相机由独立的 Mesh3D 示例实现。[工程管线 API 与示例](project-rendering.md)
+
 ## 子项目索引
 
 ### 核心基础设施 (Core Infrastructure)

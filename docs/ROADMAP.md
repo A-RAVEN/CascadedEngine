@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-07
+**最后更新**：2026-12-12
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -179,12 +179,12 @@
 3. **C# 结构化资源的编译期序列化已通过验收。** 游戏程序集中的模型显示配置由 Roslyn 生成强类型读写、工厂和登记代码；改名后可读旧文件，字段不支持时在构建阶段定位。Vulkan 和 D3D12 均验证了实际落盘、损坏文件保留旧资源，以及 CATX/CAMH 历史字节兼容。[验收与复跑记录](../openspec/changes/archive/2026-12-06-generate-csharp-asset-codecs/evidence/results.md)
 4. **双后端日常 GPU 回归已通过静默验收。** 原生绘制与 C# 场景网格均可离屏读回，窗口呈现和交互验证走显式桌面入口。供人观察的三角形、纹理与材质演示后续可整理为按需启动的 C# 示例合集。[回归入口与复跑方法](testing.md)
 5. **让一个真实对象走完场景编辑流程（已归档）。** 游戏和编辑器可以从同一个 SceneAsset 创建独立场景实例。CEF 资产浏览器支持打开场景和放入已导入的 OBJ，Inspector 可按实体 UUID 编辑 Position 并保存。Vulkan 和 D3D12 均已验证两个同名实体的独立移动、保存失败重试及关闭重开后的画面。[编辑器场景验收](../openspec/changes/archive/2026-12-07-edit-scene-meshes-in-editor/evidence/verification.md) · [运行时网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
-6. **基础 3D 绘制与相机已实现。** C# 游戏按实体 UUID 选取透视相机，SceneView 独立绕转、平移和缩放。两者复用局部网格与不透明绘制路径，支持完整模型变换及跨着色器的深度遮挡。[相机验收](../openspec/changes/archive/2026-12-07-add-scene-camera-rendering/evidence/verification.md)
+6. **基础 3D 绘制与相机已迁入 Mesh3D 示例。** C# 游戏按实体 UUID 选取透视相机，SceneView 独立绕转、平移和缩放。两者复用局部网格与不透明绘制路径，支持完整模型变换及跨着色器的深度遮挡。[相机验收](../openspec/changes/archive/2026-12-07-add-scene-camera-rendering/evidence/verification.md)
 7. **统一窗口输入与编辑器文本输入（已归档）。** 编辑器的中文资产搜索、视口拖拽和玩法焦点隔离已验收。玩法通过游戏会话的更新上下文读取动作。设备来源、玩家分配和接收目标分别表达；跨场景持有、失焦释放及无窗口来源均已验收。后续接手柄时验证模拟轴与断连，接触屏时验证多指独立捕获。[输入验收](../openspec/changes/archive/2026-12-08-route-window-input/evidence/README.md) · [设备接入设计](../openspec/changes/archive/2026-12-08-route-window-input/design.md)
 8. **在编辑器里试玩当前场景（已归档）。** 点击 Inspector 的“运行”即可用当前编辑文档的内存副本在游戏窗口验证相机与玩法输入，包含尚未保存的修改。点击“停止”或关闭游戏窗后回到原文档继续编辑。Vulkan 与 D3D12 均已验收。[试玩验收](../openspec/changes/archive/2026-12-09-play-current-editor-scene/evidence/verification.md)
 9. **在编辑器内重新编译游戏脚本（已归档）。** 保存 C# 源码后可在 Console 查看编译结果。试玩期间继续使用当前版本，停止后下一轮启用新版。生成的资源读写代码随版本切换，已加载资源保留兼容的未保存字段。[脚本重载验收](../openspec/changes/archive/2026-12-11-reload-game-scripts-in-editor/evidence/verification.md)
 10. **拆分编辑器和工程 ShaderLibrary（已归档）。** Vulkan 与 D3D12 按库查找程序、参数布局和管线，工程 shader 出错时 ImGui 仍能显示诊断。随后另立 change 实现工程 shader 保存后的后台编译与版本切换。[多库挂载规范](../openspec/specs/shader-library-mounts/spec.md) · [验收记录](../openspec/changes/archive/2026-12-11-mount-multiple-shader-libraries/verification.md)
-11. **由工程决定绘制管线（下一项，已提案）。** 清除引擎和通用模板的默认场景 Renderer。先验证空工程可直接启动、两个编辑器壳与游戏均可无画面运行，再用独立 2D 工程验证公开 GPU 接口和两遍绘制。绘制注册随玩法脚本一起热重载；现有网格与相机绘制迁入可单独选择的 3D 示例。[工程绘制管线提案](../openspec/changes/project-owned-render-pipelines/proposal.md)
+11. **工程自有绘制管线（已归档）。** 工程可以分别登记 SceneView 与游戏视口的 C# 绘制入口，空工程可直接编辑和运行。纯 2D 与网格 3D 示例具有独立的源码及 shader 根，绘制注册随脚本热重载切换。[工程绘制接口与示例](project-rendering.md) · [验收记录](../openspec/changes/archive/2026-12-12-project-owned-render-pipelines/evidence/verification.md)
 12. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与运行中玩法状态迁移后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 若能稳定复现编辑器正常退出后 CEF 子进程仍锁住产物并阻断构建，优先修复这个构建阻塞。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)

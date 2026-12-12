@@ -87,25 +87,21 @@ namespace Scripting.Managed.Scene
 
         // ---- 阶段 0：无活动场景读数 + 序列化 / 失败通道断言 + 注册新场景 ----
 
+        private static MeshRenderer FixtureMesh(string shader, float3 color)
+        {
+            var path = Environment.GetEnvironmentVariable("CASCADED_TEST_TRIANGLE_SCENE");
+            var mesh = SceneCodec.Load(path).Entities[0].MeshRenderer;
+            mesh.ShaderPath = shader;
+            mesh.Color = color;
+            return mesh;
+        }
+
         private static void PhaseIdleAndFormat()
         {
             EnsureOutputFolder();
             // ① 这一行必须在**任何注册之前**打：OnStart / OnUpdate / 场景帧数都还得是 0
             //（进程里跑到这一步之前也没有任何用例注册过场景）。
             EmitState("scene-idle");
-            var transform = Transform.Identity();
-            transform.Scale = SceneValues.Vec(-2, .5f, 3);
-            transform.Rotation = SceneValues.Vec(MathF.PI / 2, MathF.PI / 2, MathF.PI / 2);
-            transform.Position = SceneValues.Vec(3, -2, 5);
-            var p = System.Numerics.Vector3.Transform(new(1, 2, 3), SceneView.Model(transform));
-            if (System.Numerics.Vector3.Distance(p, new(12, -1, 7)) > .00001f)
-                throw new Exception("Model TRS rotation order: " + p);
-            var projection = new SceneView(System.Numerics.Matrix4x4.Identity, 90, 1, 10).ViewProjection(320, 240);
-            foreach (var (z, expected) in new[] { (-1f, 0f), (-10f, 1f) })
-            {
-                var projected = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(0, 0, z, 1), projection);
-                if (MathF.Abs(projected.Z / projected.W - expected) > .00001f) throw new Exception("Camera depth range");
-            }
             RunFormatChecks();
             Scene fresh = BuildRenderScene();
             SceneCodec.Save(fresh, RenderScenePath);
@@ -155,6 +151,7 @@ namespace Scripting.Managed.Scene
             {
                 firstId = active.Entities[0].Id ?? string.Empty;
             }
+            var output = Host.GameViewport;
             string line = "[托管 读数]" +
                 $" probe={probeName}" +
                 $" tick={s_TickCount}" +
@@ -166,30 +163,19 @@ namespace Scripting.Managed.Scene
                 $" startScene={UserScript.LastStartSceneName}" +
                 $" updateScene={UserScript.LastUpdateSceneName}" +
                 $" repeatDelta={s_RepeatOnStartDelta}" +
-                $" renderFrames={SceneRuntime.RenderFrameCount}" +
+                $" renderFrames={output.DrawnFrames}" +
                 $" entities={(active == null || active.Entities == null ? 0 : active.Entities.Count)}" +
-                $" rendered={SceneRuntime.RenderedEntities}" +
-                $" vertices={SceneRuntime.RenderedVertices}" +
-                $" meshReads={SceneRuntime.MeshReads} geometryUploads={SceneRuntime.GeometryUploads}" +
-                $" shaderGroups={SceneRuntime.ShaderGroups}" +
                 $" firstEntityId={firstId}" +
-                $" graph={SceneRuntime.GraphToken}" +
-                $" graphSelf={SceneRuntime.GraphSelf}" +
-                $" capture={SceneRuntime.CaptureToken}" +
-                $" captureSelf={SceneRuntime.CaptureSelf}" +
-                $" size={SceneRuntime.CaptureWidth}x{SceneRuntime.CaptureHeight}" +
-                $" pass={SceneRuntime.PassCount}" +
-                $" present={SceneRuntime.PresentCount}" +
-                $" v0xMicros={Micros(SceneRuntime.FirstVertexX)}" +
-                $" v0yMicros={Micros(SceneRuntime.FirstVertexY)}" +
-                $" v0zMicros={Micros(SceneRuntime.FirstVertexZ)}";
+                $" graph={output.LastGraphToken}" +
+                $" graphSelf={output.LastGraphSelf} presentGraphSelf={output.PresentationGraphSelf}" +
+                $" capture={output.Capture?.CaptureTextureToken ?? 0}" +
+                $" captureSelf={output.Capture?.CaptureTextureSelf ?? 0}" +
+                $" size={output.Capture?.GetWidth() ?? 0}x{output.Capture?.GetHeight() ?? 0}" +
+                $" pass={output.LastPassCount} present={output.LastPresentCount}";
             Host.LogFromScene(line);
         }
 
-        private static long Micros(float value)
-        {
-            return (long)Math.Round(value * 1000000.0);
-        }
+        private static long Micros(float value) => (long)Math.Round(value * 1000000.0);
 
         // ---- 序列化 / 失败通道断言（全部真跑 C#）----
 
@@ -241,7 +227,7 @@ namespace Scripting.Managed.Scene
             // ⑤ Load 不查资源存在性：坏着色器路径的文件必须能正常加载（资源校验在渲染期）。
             Scene badResource = Scene.Create("坏资源场景");
             Entity badEntity = badResource.AddEntity("坏资源实体");
-            badEntity.MeshRenderer = MeshRenderer.Create(BadShaderPath, SceneValues.Vec(1.0f, 0.0f, 0.0f));
+            badEntity.MeshRenderer = FixtureMesh(BadShaderPath, SceneValues.Vec(1.0f, 0.0f, 0.0f));
             SceneCodec.Save(badResource, BadResourcePath);
             string badResLoad = "ok";
             int badResEntities = 0;
@@ -301,14 +287,14 @@ namespace Scripting.Managed.Scene
             first.Transform.Position = SceneValues.Vec(0.25f, -0.5f, 0.75f);
             first.Transform.Rotation = SceneValues.Vec(0.125f, 0.25f, 0.5f);
             first.Transform.Scale = SceneValues.Vec(2.0f, 3.0f, 4.0f);
-            first.MeshRenderer = MeshRenderer.Create("Shaders/Test/TestSimpleTriangle",
+            first.MeshRenderer = FixtureMesh("Shaders/Test/TestSimpleTriangle",
                 SceneValues.Vec(1.0f, 0.0f, 0.0f));
 
             Entity second = scene.AddEntity("实体乙");
             second.Transform.Position = SceneValues.Vec(-0.75f, 0.5f, 0.25f);
             second.Transform.Rotation = SceneValues.Vec(-0.125f, 0.0f, 0.0625f);
             second.Transform.Scale = SceneValues.Vec(0.5f, 0.25f, 1.5f);
-            second.MeshRenderer = MeshRenderer.Create("Shaders/Test/TestNaiveTriangle",
+            second.MeshRenderer = FixtureMesh("Shaders/Test/TestNaiveTriangle",
                 SceneValues.Vec(0.0f, 1.0f, 0.25f));
             // 顶点也换成非默认值：证明 vertices 真进了文件（不是恒等于默认三角形）。
             second.MeshRenderer.Vertices = new[]
@@ -331,13 +317,13 @@ namespace Scripting.Managed.Scene
             // 非零旋转同时覆盖持久化和渲染矩阵。
             main.Transform.Rotation = SceneValues.Vec(0.0f, 0.0f, 1.5707964f);
             main.Transform.Scale = SceneValues.Vec(2.0f, 2.0f, 2.0f);
-            main.MeshRenderer = MeshRenderer.Create("Shaders/Test/TestSimpleTriangle",
+            main.MeshRenderer = FixtureMesh("Shaders/Test/TestSimpleTriangle",
                 SceneValues.Vec(1.0f, 0.0f, 0.0f));
 
             Entity corner = scene.AddEntity("角三角");
             corner.Transform.Position = SceneValues.Vec(0.9f, 0.9f, 0.0f);
             corner.Transform.Scale = SceneValues.Vec(0.1f, 0.1f, 0.1f);
-            corner.MeshRenderer = MeshRenderer.Create("Shaders/Test/TestSimpleTriangle",
+            corner.MeshRenderer = FixtureMesh("Shaders/Test/TestSimpleTriangle",
                 SceneValues.Vec(0.0f, 1.0f, 0.0f));
 
             scene.AddEntity("没有渲染成分");

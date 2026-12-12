@@ -13,6 +13,9 @@ set(Header_List
 )
 
 add_executable(${PROJECT_NAME} ${Header_List} ${Source_List})
+if(MSVC)
+    set_source_files_properties(Main.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
 target_link_libraries(${PROJECT_NAME} PRIVATE TimerSystem)

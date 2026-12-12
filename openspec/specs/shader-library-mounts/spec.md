@@ -3,7 +3,6 @@
 ## Purpose
 
 定义 Vulkan 和 D3D12 设备如何挂载多份 shader 库、解析场景引用并校验参数归属，使编辑器在工程 shader 导入失败时仍可运行并显示诊断。
-
 ## Requirements
 ### Requirement: 宿主按逻辑名为设备挂载独立 shader 库
 
@@ -31,7 +30,14 @@ Vulkan 和 D3D12 MUST 允许宿主为当前设备挂载任意名称的多份 sha
 
 ### Requirement: 编辑器启动导入失败时可使用上次成功的工程库
 
+以下网格回退的预览读数在登记了示例管线的工程中验收；库挂载本身 MUST 不安装绘制管线。
+
 编译任一工程 shader 失败时，导入器 MUST 保全上次成功的整库与清单。编辑器 MUST 只从当前工程为当前后端配置的产物位置选用通过校验的版本，并在 Console 中分别说明本次编译结果与实际挂载结果。
+
+#### Scenario: 空工程没有声明工程 shader 库
+
+- **WHEN** 工程未配置待挂载的工程库、没有 shader 源码或历史产物，以正常编辑器入口打开
+- **THEN** 编辑器只依赖自身 UI 库，Project 可保持未挂载，无工程 shader 编译或挂载失败诊断；显式请求的库缺失仍按挂载错误处理
 
 #### Scenario: 多模块工程部分编译失败，使用上次成功的完整库
 
@@ -70,6 +76,8 @@ Vulkan 和 D3D12 MUST 允许宿主为当前设备挂载任意名称的多份 sha
 
 ### Requirement: 场景持久化与已有绘制入口兼容
 
+以下场景路径与网格用例 MUST 使用显式采用该资源格式的工程管线。
+
 已有只含路径的场景及原生、C# 调用 MUST 按 Project 解析。显式指定其他库的场景 MUST 往返保存稳定库名与库内路径，独立于当前设备和挂载顺序。
 
 #### Scenario: 原有场景继续显示
@@ -84,7 +92,7 @@ Vulkan 和 D3D12 MUST 允许宿主为当前设备挂载任意名称的多份 sha
 
 ### Requirement: 工程 shader 与编辑器 UI 独立交付和绘制
 
-编辑器 MUST 用 Editor 产物绘制 ImGui，包括字体、控件和 SceneView 外部纹理的合成；场景内容 MUST 使用场景指定的 shader。工程库构建或装入失败 MUST 保留可操作的编辑器及可读的诊断。
+编辑器 MUST 用 Editor 产物绘制 ImGui，包括字体、控件和 SceneView 外部纹理的合成；工程管线 MUST 自行选择场景内容的 shader；以下网格场景采用显式配置的示例管线。工程库构建或装入失败 MUST 保留可操作的编辑器及可读的诊断。
 
 #### Scenario: 项目自行定义全透明的 ImGui shader
 
