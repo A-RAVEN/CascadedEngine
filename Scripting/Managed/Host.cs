@@ -347,7 +347,10 @@ namespace Scripting.Managed
                 LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
                 bool offscreen = Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1";
                 if (offscreen)
+                {
+                    if (!s_gameHooksCalled) BindRenderInterfaces();
                     NotifyGameReady();
+                }
                 else
                     EnsureBound();
                 // imgui-editor-framework 2.1：IImGui 绑定探针。门控是读数文件环境变量
@@ -1192,6 +1195,9 @@ namespace Scripting.Managed
         // 后端表有真实实例（编号以生成常量为准）；图 / 参数结构 / 纹理 / 窗口句柄是目标类型表。
         private static ScriptRenderBackend s_renderBackend;
         private static bool s_renderTablesBound;
+        internal static ScriptRenderBackend CurrentRenderBackend => s_renderTablesBound ? s_renderBackend :
+            throw new InvalidOperationException(string.IsNullOrEmpty(s_renderBindError)
+                ? "宿主渲染设备尚未就绪或已关闭" : s_renderBindError);
         /// <summary>
         /// 最近一次渲染表绑定失败的原因（`CRenderBackend` / 某张目标类型表没登记、写入字节数不符）。
         /// `BindRenderInterfaces` 会清空 `s_lastError`（未启用探针的窗口路径要保持原行为），所以这里

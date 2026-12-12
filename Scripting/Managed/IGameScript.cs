@@ -13,8 +13,7 @@ namespace Scripting.Managed
     /// SceneProbe / SceneRuntime 静态引用几十处），留在引擎程序集里、绝不迁移；本接口是**游戏层**
     /// 的入口，两者是不同层，钩子名同形但互不替代。
     ///
-    /// 游戏侧只允许用引擎的 public API（`IGameScript` / `EngineLog` / public 场景类型）——
-    /// 引擎的 internal 糖层对游戏程序集不可见，用它会编译失败（CS0122），这是刻意的边界。
+    /// 工程脚本可以在 OnEngineReady 及后续回调中通过 ScriptRenderBackend.Current 取得渲染设备。
     /// </summary>
     public interface IGameScript
     {

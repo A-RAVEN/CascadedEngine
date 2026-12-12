@@ -30,7 +30,7 @@ namespace Scripting.Managed
     /// 渲染目标（托管糖层对象，design D12）：窗口后台缓冲或后端创建的离屏纹理。
     /// 原生侧没有对应对象，尺寸与 isBackbuffer 由这里记；`Image` 是要过界的资源引用。
     /// </summary>
-    internal sealed class ScriptRenderTarget : IDisposable
+    public sealed class ScriptRenderTarget : IDisposable
     {
         internal readonly ImageHandle Image;
         internal readonly uint Width;
@@ -92,7 +92,7 @@ namespace Scripting.Managed
     }
 
     /// <summary>只读纹理（托管糖层对象）：后端纹理对象 + 创建时记下的尺寸。</summary>
-    internal sealed class ScriptTexture : IDisposable
+    public sealed class ScriptTexture : IDisposable
     {
         internal readonly GPUTexture Native;
         internal readonly uint Width;
@@ -146,7 +146,7 @@ namespace Scripting.Managed
     /// `Handle` 交给参数结构后，图以"外部缓冲"引用它：跨两张图复用同一对象、不需要 `AllocBuffer`，
     /// 图销毁也不释放它。
     /// </summary>
-    internal sealed class ScriptBuffer : IDisposable
+    public sealed class ScriptBuffer : IDisposable
     {
         internal readonly GPUBuffer Native;
         internal readonly GPUBufferDescriptor Descriptor;
@@ -200,7 +200,7 @@ namespace Scripting.Managed
     /// 元数据的只读副本。字段级校验全部在这里做，原生 `Set*` 的未知字段静默跳过 / 越界
     /// `CA_ASSERT` 路径不会被脚本输入触达。
     /// </summary>
-    internal sealed class ScriptShaderStruct : IDisposable
+    public sealed class ScriptShaderStruct : IDisposable
     {
         private readonly ShaderStruct m_Native;
         private readonly ShaderStructData m_Data;
@@ -633,7 +633,7 @@ namespace Scripting.Managed
     /// 按出参方向排除），而脚本 API 的时序是"先 AddTrianglePass、后 SetPassParam"。把参数记在
     /// 托管计划里、提交时一起序列化，语义与退役前适配层"事后补写既有 pass"逐项等价。
     /// </summary>
-    internal sealed class ScriptRenderGraph : IDisposable
+    public sealed class ScriptRenderGraph : IDisposable
     {
         private sealed class PassPlan
         {
@@ -936,7 +936,7 @@ namespace Scripting.Managed
                             {
                                 m_BoundVertexBuffers = new Dictionary<string, BufferHandle>
                                 {
-                                    [bufferName] = BufferHandle.FromName(bufferName),
+                                    [streamName] = BufferHandle.FromName(bufferName),
                                 },
                                 // 原生 `DrawCall::New()` 的索引缓冲是默认构造的 Invalid 句柄：
                                 // 非索引绘制不会读它，但记录字段必须能表达"未设置"。
@@ -1361,10 +1361,13 @@ namespace Scripting.Managed
     /// **提交前置校验 + 原生执行入口** 的唯一落点。所有计数都是"进入原生实现之前"的托管读数，
     /// 供拒绝用例断言"原生执行计数增量 0"。
     /// </summary>
-    internal sealed class ScriptRenderBackend : IDisposable
+    public sealed class ScriptRenderBackend
     {
         private readonly CRenderBackend m_Native;
         private string m_LastError = string.Empty;
+
+        /// <summary>当前宿主的渲染设备，可在 OnEngineReady 及后续游戏回调中取得。宿主负责设备生命周期。</summary>
+        public static ScriptRenderBackend Current => Host.CurrentRenderBackend;
 
         internal ScriptRenderBackend(CRenderBackend native)
         {
@@ -1781,7 +1784,7 @@ namespace Scripting.Managed
             }
         }
 
-        public void Dispose()
+        internal void Dispose()
         {
             m_Native.Dispose();
         }

@@ -10,8 +10,7 @@ namespace CascadedGame
     /// 同根；游戏工程 `Scripting/Game/Cascaded.Game.csproj` 用 `<Compile Include="..\..\CAResources\**\*.cs" />`
     /// 把它编进 `GameScripts.dll`，引擎 Boot 之后反射认出它是 `IGameScript` 并调三个钩子。
     ///
-    /// 只用引擎的 public API（`IGameScript` / `EngineLog`）：引擎的 internal 糖层对游戏程序集不可见，
-    /// 用它会编译失败（CS0122）—— 这条边界是设计里写死的。
+    /// 游戏程序集通过引擎公开的场景、输入和渲染 API 工作。
     /// </summary>
     public sealed class GameEntry : IGameScript
     {

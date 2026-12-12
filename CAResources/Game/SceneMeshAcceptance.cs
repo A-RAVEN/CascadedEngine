@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Scripting.Managed;
+using Scripting.Generated.Bindings.GraphicsBackend;
 using Scripting.Managed.Assets;
 using Scripting.Managed.Scene;
 
@@ -40,6 +41,21 @@ internal static class SceneMeshAcceptance
                 return valid;
             });
         }
+    }
+
+    private static void CheckProjectRenderAccess()
+    {
+        var backend = ScriptRenderBackend.Current;
+        using var target = backend.CreateCaptureTarget(32, 32) ?? throw new InvalidOperationException(backend.GetLastError());
+        using var graph = backend.CreateGraph() ?? throw new InvalidOperationException(backend.GetLastError());
+        float[] vertices = { -1, -1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, -1, 0, 1, 0, 0 };
+        var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(vertices.AsSpan()).ToArray();
+        Require(graph.AddBuffer("vertices", new GPUBufferDescriptor { count = 3, stride = 24 }, bytes) == 0, graph.GetLastError());
+        Require(graph.SetPositionColorStream("geometry", 24, 0, 12) == 0, graph.GetLastError());
+        Require(graph.AddTrianglePass(target, "Project::" + Shader, "geometry", "vertices", 3, 0, 0, 0, 1) == 0,
+            graph.GetLastError());
+        Require(backend.SubmitGraph(graph) == 0, backend.GetLastError());
+        backend.WaitIdle();
     }
 
     internal static void Step(string phase, PlayerInputSnapshot input)
@@ -80,6 +96,7 @@ internal static class SceneMeshAcceptance
                 ObserveInput(input);
                 break;
             case "create":
+                CheckProjectRenderAccess();
                 var scene = Scene.Create("Mesh fixture");
                 var red = scene.AddEntity("right");
                 red.Transform.Position = SceneValues.Vec(.4f, 0, 0);
