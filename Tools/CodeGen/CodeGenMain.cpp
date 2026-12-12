@@ -1351,6 +1351,7 @@ namespace bindemit
     {
         char const* name;
         int32_t value;
+        const char* owner = nullptr;
     };
 
     BindErrorCode const kBindErrorCodes[] = {
@@ -1378,7 +1379,7 @@ namespace bindemit
         // 门面实现自行捕获委托异常后写错误通道（正向普通方法 thunk 没有 try/catch，实测）。
         // 照 1012/1013 的作用域先例只发射进门面产物，既有正向产物逐字节不变（5.1 硬判据）。
         // 三处同步：这里 / check_bindings.py 的 ERROR_CODE_TABLE / README 的错误码表。
-        { "RESOURCE_OPERATION_REJECTED", 1014 },
+        { "RESOURCE_OPERATION_REJECTED", 1014, "cs_script::IResourceRegistry" },
     };
 
     // 反向专属错误码（1012/1013）只发射进**反向**产物：正向产物（含既有 8 接口、夹具、窗口/渲染）
@@ -1388,18 +1389,6 @@ namespace bindemit
     bool isReverseOnlyErrorCode(BindErrorCode const& errorCode)
     {
         return errorCode.value == 1012 || errorCode.value == 1013;
-    }
-
-    // 门面专属错误码（csharp-resource-asset-foundation 1.7）：只发射进 `cs_script::IResourceRegistry`
-    // 的产物。既有正向接口永远不会写它，发射进去只会让"各接口产物逐字节不变"的判据变红。
-    bool isFacadeOnlyErrorCode(BindErrorCode const& errorCode)
-    {
-        return errorCode.value == 1014;
-    }
-
-    bool isResourceRegistryFacade(std::string const& qualifiedName)
-    {
-        return qualifiedName == "cs_script::IResourceRegistry";
     }
 
     // 回调形状要认"参数是不是已绑定接口的裸指针"，所以这两个声明提前到这里。
@@ -1418,6 +1407,10 @@ namespace bindemit
         bool isVirtual = false;        // virtual（含非纯虚）—— 反向投影只绑可覆写的虚方法
         bool isStatic = false;         // 静态成员函数（任务 2.3 只接"返回纯标量记录的静态工厂"）
         bool isTemplate = false;       // 成员函数模板（① 类：显式排除或生成期拒绝）
+        std::string location;
+        std::string refQualifier;
+        std::string specialization;
+        std::vector<std::string> defaults;
         bool invalidSelf = false;
         std::string requiredCopyParam;
         bool returnsSelfRef = false;   // 返回本类引用（任务 2.2：C ABI 投影成 void，C# 返回 this）
@@ -2081,6 +2074,7 @@ namespace bindemit
 
     struct InterfaceShape
     {
+        unsigned declarationLine = 0;
         std::string name;
         std::string qualifiedName; // 带命名空间的完整拼写，用于 static_cast
         std::vector<MethodSignature> methods;
@@ -2092,327 +2086,12 @@ namespace bindemit
         bool isReverse = false;
     };
 
-    struct ClassCollector
-    {
-        std::vector<std::string> const* wanted = nullptr;
-        std::vector<InterfaceShape>* sink = nullptr;
-    };
+} // namespace bindemit
 
-    struct CtorProbe
-    {
-        bool hasPublicDefaultCtor = false;
-        bool hasPureVirtual = false;
-        // 任意用户声明的构造函数（含拷贝/移动）。为假且非抽象 ⇒ 默认构造是**隐式公开**的。
-        bool hasAnyCtor = false;
-    };
+#include "BindingDeclarations.h"
 
-    CXChildVisitResult collectCtorProbe(CXCursor cursor, CXCursor, CXClientData data)
-    {
-        auto* probe = static_cast<CtorProbe*>(data);
-        const CXCursorKind kind = clang_getCursorKind(cursor);
-        if (kind == CXCursor_CXXMethod && clang_CXXMethod_isPureVirtual(cursor) != 0u)
-        {
-            probe->hasPureVirtual = true;
-        }
-        if (kind == CXCursor_Constructor)
-        {
-            probe->hasAnyCtor = true;
-        }
-        if (kind == CXCursor_Constructor &&
-            clang_CXXConstructor_isDefaultConstructor(cursor) != 0u &&
-            clang_getCXXAccessSpecifier(cursor) == CX_CXXPublic &&
-            clang_CXXMethod_isDeleted(cursor) == 0u)
-        {
-            probe->hasPublicDefaultCtor = true;
-        }
-        return CXChildVisit_Continue;
-    }
-
-    struct MethodCollector
-    {
-        std::vector<MethodSignature>* sink = nullptr;
-    };
-
-    bool hasMethodNamed(std::vector<MethodSignature> const& methods, MethodSignature const& candidate)
-    {
-        for (MethodSignature const& method : methods)
-        {
-            if (method.name != candidate.name || method.params.size() != candidate.params.size())
-            {
-                continue;
-            }
-            bool sameTypes = true;
-            for (std::size_t i = 0; i < method.params.size(); ++i)
-            {
-                if (method.params[i].first != candidate.params[i].first)
-                {
-                    sameTypes = false;
-                    break;
-                }
-            }
-            if (sameTypes)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-    // Accept a self-return projection only for the declaring record itself. A reference
-    // to another object of that type is not a fluent call. Keep the runtime check even
-    // for a proven body: a virtual override can return a different instance.
-    bool hasBindingAnnotation(CXCursor cursor, const char* name)
-    {
-        struct Annotation { const char* name; bool found; } search{name, false};
-        clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
-            auto& target = *static_cast<Annotation*>(data);
-            if (clang_getCursorKind(child) == CXCursor_AnnotateAttr &&
-                toStd(clang_getCursorSpelling(child)) == target.name)
-            {
-                target.found = true;
-                return CXChildVisit_Break;
-            }
-            return CXChildVisit_Continue;
-        }, &search);
-        return search.found;
-    }
-
-    bool returnsCurrentObject(CXCursor method)
-    {
-        CXCursor definition = clang_getCursorDefinition(method);
-        if (clang_Cursor_isNull(definition)) return false;
-        struct Proof { bool seen = false, valid = true; } proof;
-        clang_visitChildren(definition, [](CXCursor child, CXCursor, CXClientData data) {
-            auto& result = *static_cast<Proof*>(data);
-            const auto kind = clang_getCursorKind(child);
-            if (kind == CXCursor_LambdaExpr || kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl)
-                return CXChildVisit_Continue;
-            if (kind != CXCursor_ReturnStmt) return CXChildVisit_Recurse;
-            result.seen = true;
-            CXTranslationUnit tu = clang_Cursor_getTranslationUnit(child);
-            CXToken* tokens = nullptr;
-            unsigned count = 0;
-            clang_tokenize(tu, clang_getCursorExtent(child), &tokens, &count);
-            std::string expression;
-            for (unsigned i = 0; i < count; ++i)
-                if (clang_getTokenKind(tokens[i]) != CXToken_Comment)
-                    expression += toStd(clang_getTokenSpelling(tu, tokens[i]));
-            clang_disposeTokens(tu, tokens, count);
-            // Deliberately conservative: indirect calls and macros need a contract.
-            result.valid = expression == "return*this" || expression == "return(*this)";
-            return result.valid ? CXChildVisit_Continue : CXChildVisit_Break;
-        }, &proof);
-        return proof.seen && proof.valid;
-    }
-
-    void collectReferenceContract(CXCursor cursor, MethodSignature& method)
-    {
-        const bool declared = hasBindingAnnotation(cursor, "ca.bind.self");
-        auto type = clang_getCanonicalType(clang_getCursorResultType(cursor));
-        if (type.kind == CXType_LValueReference || type.kind == CXType_RValueReference)
-        {
-            const auto target = clang_getTypeDeclaration(clang_getPointeeType(type));
-            const auto owner = clang_getCursorSemanticParent(cursor);
-            if (clang_equalCursors(clang_getCanonicalCursor(target), clang_getCanonicalCursor(owner)))
-            {
-                method.returnsSelfRef = type.kind == CXType_LValueReference && !method.isStatic &&
-                                        (declared || returnsCurrentObject(cursor));
-                method.invalidSelf = !method.returnsSelfRef;
-                return;
-            }
-            // A different namespace can contain another record with the same short name.
-            if (!clang_Cursor_isNull(target) && toStd(clang_getCursorSpelling(target)) ==
-                                                  toStd(clang_getCursorSpelling(owner)))
-                method.invalidSelf = true;
-        }
-        if (declared) method.invalidSelf = true;
-    }
-
-
-    CXChildVisitResult collectMethods(CXCursor cursor, CXCursor, CXClientData data)
-    {
-        auto* collector = static_cast<MethodCollector*>(data);
-        const CXCursorKind kind = clang_getCursorKind(cursor);
-        // 本批（任务 2.2）：公开成员函数**不再限定纯虚** —— 非纯虚 virtual 与非虚公开方法都要进表。
-        // 仍然不采的三类：非 public（父类 private/protected）、静态成员（任务 2.3 才接）、
-        // 成员函数模板（libclang 报 FunctionTemplate；① 类，由 CA_BIND_SKIP 排除或生成期拒绝）。
-        const bool isTemplate = kind == CXCursor_FunctionTemplate;
-        if (!isTemplate && kind != CXCursor_CXXMethod)
-        {
-            return CXChildVisit_Continue;
-        }
-        const CX_CXXAccessSpecifier access = clang_getCXXAccessSpecifier(cursor);
-        // 结构体的默认访问级是 public，libclang 对"没写访问标号"的成员给 Invalid —— 放行，
-        // 由下面的类种类判定并不参与（这里只挡显式 private/protected）。
-        if (access == CX_CXXPrivate || access == CX_CXXProtected)
-        {
-            return CXChildVisit_Continue;
-        }
-        MethodSignature method;
-        method.name = toStd(clang_getCursorSpelling(cursor));
-        if (method.name.empty() || method.name[0] == '~')
-        {
-            return CXChildVisit_Continue;
-        }
-        method.isTemplate = isTemplate;
-        method.isStatic = clang_CXXMethod_isStatic(cursor) != 0u;
-        collectReferenceContract(cursor, method);
-        if (isTemplate)
-        {
-            // FunctionTemplate 游标上取不到"函数类型"（Clang 报 Invalid），但可以从子游标读到
-            // 模板参数名与形参声明 —— 显式实例化声明（D9）要按名替换成具体类型。
-            if (hasMethodNamed(*collector->sink, method))
-            {
-                return CXChildVisit_Continue;
-            }
-            struct TemplateShape
-            {
-                MethodSignature* method = nullptr;
-            } templateShape{ &method };
-            clang_visitChildren(
-                cursor,
-                [](CXCursor child, CXCursor, CXClientData data) {
-                    auto* shape = static_cast<TemplateShape*>(data);
-                    const CXCursorKind childKind = clang_getCursorKind(child);
-                    if (childKind == CXCursor_TemplateTypeParameter)
-                    {
-                        shape->method->templateParams.push_back(toStd(clang_getCursorSpelling(child)));
-                    }
-                    else if (childKind == CXCursor_ParmDecl)
-                    {
-                        const CXType childType = clang_getCursorType(child);
-                        shape->method->params.emplace_back(toStd(clang_getTypeSpelling(childType)),
-                                                           toStd(clang_getCursorSpelling(child)));
-                        shape->method->paramCanonicalSpellings.push_back(
-                            toStd(clang_getTypeSpelling(clang_getCanonicalType(childType))));
-                        shape->method->paramKinds.push_back(
-                            static_cast<int>(clang_getCanonicalType(childType).kind));
-                    }
-                    return CXChildVisit_Continue;
-                },
-                &templateShape);
-            const CXType templateResult = clang_getCursorResultType(cursor);
-            if (templateResult.kind != CXType_Invalid)
-            {
-                method.returnSpelling = toStd(clang_getTypeSpelling(templateResult));
-                method.returnCanonicalSpelling =
-                    toStd(clang_getTypeSpelling(clang_getCanonicalType(templateResult)));
-                method.returnKind = static_cast<int>(clang_getCanonicalType(templateResult).kind);
-            }
-            collector->sink->push_back(std::move(method));
-            return CXChildVisit_Continue;
-        }
-        method.isPure = clang_CXXMethod_isPureVirtual(cursor) != 0u;
-        method.isVirtual = clang_CXXMethod_isVirtual(cursor) != 0u;
-        method.isConst = clang_CXXMethod_isConst(cursor) != 0u;
-
-        const CXType functionType = clang_getCursorType(cursor);
-        const CXType resultType = clang_getResultType(functionType);
-        method.returnSpelling = toStd(clang_getTypeSpelling(resultType));
-        method.returnCanonicalSpelling = toStd(clang_getTypeSpelling(clang_getCanonicalType(resultType)));
-        method.returnKind = static_cast<int>(clang_getCanonicalType(resultType).kind);
-
-        const int count = clang_Cursor_getNumArguments(cursor);
-        for (int index = 0; index < count; ++index)
-        {
-            const CXCursor argument = clang_Cursor_getArgument(cursor, static_cast<unsigned>(index));
-            const CXType argumentCXType = clang_getCursorType(argument);
-            const std::string argumentType = toStd(clang_getTypeSpelling(argumentCXType));
-            const std::string argumentName = toStd(clang_getCursorSpelling(argument));
-            method.params.emplace_back(argumentType, argumentName);
-            if (hasBindingAnnotation(argument, "ca.bind.require_copy"))
-            {
-                const bool valid = method.requiredCopyParam.empty() && !argumentName.empty() &&
-                                   clang_getCanonicalType(argumentCXType).kind == CXType_Bool;
-                method.requiredCopyParam = valid ? argumentName : "<invalid>";
-            }
-            method.paramCanonicalSpellings.push_back(
-                toStd(clang_getTypeSpelling(clang_getCanonicalType(argumentCXType))));
-            method.paramKinds.push_back(static_cast<int>(clang_getCanonicalType(argumentCXType).kind));
-        }
-        // 前向声明与定义会被访问两次：同名同参的方法只收一次（此时形参已填好）
-        if (hasMethodNamed(*collector->sink, method))
-        {
-            return CXChildVisit_Continue;
-        }
-        collector->sink->push_back(std::move(method));
-        return CXChildVisit_Continue;
-    }
-
-
-    CXChildVisitResult collectClasses(CXCursor cursor, CXCursor, CXClientData data)
-    {
-        auto* collector = static_cast<ClassCollector*>(data);
-        if (clang_getCursorKind(cursor) == CXCursor_ClassDecl || clang_getCursorKind(cursor) == CXCursor_StructDecl)
-        {
-            // 前向声明也会走这个 visitor：它不是定义、拿不到方法，先把它收下会让后面真正的定义
-            // 被下面的"只收一次"挡掉。实测：`IWindowSystem` 前面有一句 `class IWindowSystem;`
-            // 前向声明，结果 `[接口] IWindowSystem → 0 条`、产物一个都没出。
-            if (clang_isCursorDefinition(cursor) == 0)
-            {
-                return CXChildVisit_Recurse;
-            }
-            const std::string name = toStd(clang_getCursorSpelling(cursor));
-            // 带命名空间的完整拼写（thunk 里 static_cast 要用它；只写短名在命名空间里编不过）。
-            // libclang 的类型拼写在这里只给短名，所以自己沿"语义父"把命名空间串起来。
-            std::string qualified;
-            {
-                std::string prefix;
-                for (CXCursor parent = clang_getCursorSemanticParent(cursor);
-                     !clang_Cursor_isNull(parent) &&
-                     clang_getCursorKind(parent) == CXCursor_Namespace;
-                     parent = clang_getCursorSemanticParent(parent))
-                {
-                    prefix = toStd(clang_getCursorSpelling(parent)) + "::" + prefix;
-                }
-                qualified = prefix + name;
-            }
-            for (std::string const& wanted : *collector->wanted)
-            {
-                if (name == wanted)
-                {
-                    // 同一**完整限定名**可能被访问多次（前向声明 + 定义）：只收一次。
-                    // 本批 1.1：同短名不同命名空间是两个不同的接口，都必须收下 —— 否则映射后
-                    // 碰撞夹具永远看不到冲突的一方，判据恒绿。
-                    bool alreadyCollected = false;
-                    for (InterfaceShape const& existing : *collector->sink)
-                    {
-                        if (existing.qualifiedName == qualified)
-                        {
-                            alreadyCollected = true;
-                            break;
-                        }
-                    }
-                    if (alreadyCollected)
-                    {
-                        return CXChildVisit_Recurse;
-                    }
-                    InterfaceShape shape;
-                    shape.name = name;
-                    shape.qualifiedName = qualified;
-                    MethodCollector methods;
-                    methods.sink = &shape.methods;
-                    clang_visitChildren(cursor, collectMethods, &methods);
-                    CtorProbe probe;
-                    clang_visitChildren(cursor, collectCtorProbe, &probe);
-                    shape.hasPublicDefaultCtor = probe.hasPublicDefaultCtor;
-                    // 隐式公开默认构造（真实形状：`GPUGraph` 的 public 段没有任何构造函数声明）：
-                    // 语言规定它存在且公开，但 libclang **不会为隐式构造生成 Constructor 游标** ——
-                    // 只看游标会漏掉 `<类>_Create` 槽（实测 3.1 对账把 `CreateGraph` 判成"无等价物"）。
-                    if (!probe.hasPublicDefaultCtor && !probe.hasAnyCtor)
-                    {
-                        shape.hasPublicDefaultCtor = true;
-                    }
-                    shape.isAbstract = probe.hasPureVirtual;
-                    collector->sink->push_back(std::move(shape));
-                    break;
-                }
-            }
-            return CXChildVisit_Recurse;
-        }
-        return CXChildVisit_Recurse;
-    }
-
-    // 从源码文本里读 `CA_BIND`（与之后的 class/struct 名字）。与 CA_REFLECT 同一条通道：按文本认。
+namespace bindemit
+{
     std::string readWholeFile(const char* path)
     {
         std::ifstream in(path, std::ios::binary);
@@ -2424,8 +2103,29 @@ namespace bindemit
     }
 
     // 从源码文本里读 `CA_BIND`（紧跟着的 class/struct 名字）与 `CA_BIND_SKIP(方法, "理由")`。
+    // Blank inactive regions without moving physical lines or byte offsets.
+    std::string activeSource(CXTranslationUnit unit, const char* path)
+    {
+        std::string text = readWholeFile(path);
+        auto* file = clang_getFile(unit, path);
+        if (!file) return text;
+        auto* ranges = clang_getSkippedRanges(unit, file);
+        if (!ranges) return text;
+        for (unsigned i = 0; i < ranges->count; ++i)
+        {
+            unsigned begin = 0, end = 0;
+            clang_getExpansionLocation(clang_getRangeStart(ranges->ranges[i]), nullptr, nullptr, nullptr, &begin);
+            clang_getExpansionLocation(clang_getRangeEnd(ranges->ranges[i]), nullptr, nullptr, nullptr, &end);
+            for (; begin < end && begin < text.size(); ++begin)
+                if (text[begin] != '\n') text[begin] = ' ';
+        }
+        clang_disposeSourceRangeList(ranges);
+        return text;
+    }
+
     struct BoundMarker
     {
+        unsigned declarationLine = 0;
         std::string interfaceName;
         bool isTemplate = false;
         // csharp-reverse-interface-binding：`CA_BIND_REVERSE()` 标的是**反向接口**（C# 实现 C++）。
@@ -2470,10 +2170,11 @@ namespace bindemit
                 index += 2;
                 while (index + 1 < text.size() && !(text[index] == '*' && text[index + 1] == '/'))
                 {
+                    if (text[index] == '\n') stripped.push_back('\n');
                     ++index;
                 }
                 index += 1;
-                stripped.push_back('\n');
+                stripped.push_back(' ');
                 continue;
             }
             stripped.push_back(current);
@@ -2481,6 +2182,7 @@ namespace bindemit
         const std::string& source = stripped;
         std::vector<BoundMarker> markers;
         std::size_t position = 0;
+        unsigned lineNumber = 0;
         bool pendingBind = false;
         bool pendingReverse = false;
         bool pendingTemplate = false;
@@ -2489,11 +2191,14 @@ namespace bindemit
         std::string pendingNumberText;
         while (position < source.size())
         {
+            ++lineNumber;
             const std::size_t lineEnd = source.find('\n', position);
             std::string line = source.substr(position, lineEnd == std::string::npos ? std::string::npos
                                                                                    : lineEnd - position);
             position = lineEnd == std::string::npos ? source.size() : lineEnd + 1;
 
+            auto firstToken = line.find_first_not_of(" \t");
+            if (firstToken != std::string::npos && line[firstToken] == '#') continue;
             if (line.find("template") != std::string::npos)
             {
                 pendingTemplate = true;
@@ -2687,6 +2392,7 @@ namespace bindemit
             if (!name.empty())
             {
                 BoundMarker marker;
+                marker.declarationLine = lineNumber;
                 marker.interfaceName = name;
                 marker.isTemplate = isTemplateLine;
                 marker.reverse = pendingReverse;
@@ -3872,450 +3578,12 @@ namespace bindemit
     // 已标记 CA_BIND 的接口名在文件上方提前定义（回调形状解析也要用）。
 
     // 把一条方法投影成 C ABI 的（参数们, 返回类型）。返回 false 表示该形状必须被拒绝。
-    bool projectMethod(MethodSignature const& method, std::vector<Projected>* params, std::string* returnType,
-std::string* rejectReason, bool* needsTwoStep, bool* isHandleReturn, bool* isCallback = nullptr,
-std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = nullptr)
-    {
-        *needsTwoStep = false;
-        *isHandleReturn = false;
-        if (twoStepScalarElement != nullptr)
-        {
-            twoStepScalarElement->clear();
-        }
-        if (twoStepRecordShort != nullptr)
-        {
-            twoStepRecordShort->clear();
-        }
-        if (isCallback != nullptr)
-        {
-            *isCallback = false;
-        }
-        params->clear();
-        *returnType = "void";
+} // namespace bindemit
 
-        // 回调参数（本 change 任务 2.1）：只允许"唯一形参就是回调"。先整体检查，再逐参投影 ——
-        // 不带这个检查的话，回调跟其它形参混在一起会生成一条原生实现根本调不通的签名。
-        {
-            MethodCallbackInfo callbackInfo;
-            std::string callbackWhyNot;
-            if (analyzeCallbackMethod(method, &callbackInfo, &callbackWhyNot))
-            {
-                if (isCallback != nullptr)
-                {
-                    *isCallback = true;
-                }
-                params->push_back(
-                    { callbackFunctionPointerType(callbackInfo.shape), callbackInfo.paramName + "Fn", true,
-                      callbackInfo.shape });
-                params->push_back({ "void*", callbackInfo.paramName + "User", false, {} });
-                // 安装入口返回内部注册号；公开 C# setter 仍然返回 void（design D1）。
-                *returnType = "uint64_t";
-                return true;
-            }
-            for (auto const& param : method.params)
-            {
-                const std::string bare = bareType(param.first);
-                if (hasPrefix(bare, "castl::function") || hasPrefix(bare, "std::function"))
-                {
-                    *rejectReason = "回调投影：" + callbackWhyNot;
-                    return false;
-                }
-            }
-        }
+#include "BindingProjection.h"
 
-        for (auto const& param : method.params)
-        {
-            const std::string spelling = trimCopy(param.first);
-            const std::string bare = bareType(spelling);
-            const std::string name = param.second.empty() ? std::string("arg") : param.second;
-            // 注入参数（任务 3.3）：不进 C ABI、不进托管表面；thunk 从固定名钩子取值。
-            if (method.injectedParams.count(param.second) > 0)
-            {
-                continue;
-            }
-
-            // 内存窗（任务 1.1 / design D2）：指针参数出两段 ABI（`uint8_t const*` + 长度），
-            // 配对的长度参数被吸收、不再单独出参。配对表由 run() 的配对检查填；这里只消费。
-            // 两张表的键：`windowLengthByPointer` 的键是**指针**下标、值是长度下标；
-            // `windowPointerByLength` 的键是**长度**下标、值是指针下标。
-            {
-                const std::size_t paramIndex = static_cast<std::size_t>(&param - method.params.data());
-                if (method.windowLengthByPointer.count(paramIndex) > 0)
-                {
-                    params->push_back({"uint8_t const*", name});
-                    params->push_back({"uint64_t", name + "Count"});
-                    continue;
-                }
-                if (method.windowPointerByLength.count(paramIndex) > 0)
-                {
-                    continue;
-                }
-            }
-
-            // 字节入参（任务 2.5）：必须在通用容器判定之前，否则会拼出不存在的 `uint8_tC`。
-            if (isByteVectorSpelling(spelling))
-            {
-                params->push_back({"uint8_t const*", name});
-                params->push_back({"uint64_t", name + "Count"});
-                continue;
-            }
-            // 独立包装值入参（任务 2.4）。
-            if (isNameHashSpelling(spelling) || isPathHashSpelling(spelling))
-            {
-                params->push_back({"char const*", name});
-                params->push_back({"uint64_t", name + "Len"});
-                continue;
-            }
-            {
-                std::string hashInner;
-                if (parseHashObjWrapper(spelling, &hashInner))
-                {
-                    params->push_back({shortTypeName(hashInner) + "C const*", name});
-                    continue;
-                }
-            }
-            {
-                std::string flagsInner;
-                const std::size_t paramIndex = static_cast<std::size_t>(&param - method.params.data());
-                const std::string canonicalSpelling =
-                    paramIndex < method.paramCanonicalSpellings.size() ? method.paramCanonicalSpellings[paramIndex]
-                                                                      : spelling;
-                if (parseFlagsWrapper(spelling, &flagsInner) || parseFlagsWrapper(canonicalSpelling, &flagsInner))
-                {
-                    EnumInfo const* info = findEnumByShort(flagsInner);
-                    if (info == nullptr || !isEnumUnderlyingSpelling(info->underlying))
-                    {
-                        *rejectReason = "方法级 EnumFlags 的参数 " + name + " 找不到枚举 " + flagsInner +
-                                        " 的真实底层类型";
-                        return false;
-                    }
-                    if (spelling.find('&') != std::string::npos && spelling.find("const") == std::string::npos)
-                    {
-                        *rejectReason = "EnumFlags 出参不在本 change 的支持范围内（参数 " + name + "）";
-                        return false;
-                    }
-                    params->push_back({info->underlying, name});
-                    continue;
-                }
-            }
-            // 资源引用值类（任务 3.1）：四段线形 = kind 枚举 + 对象句柄 + 名称 ptr/len，
-            // 全部由既有四类线形组合，不新增 C ABI 线形类别。
-            {
-                auto valueType = g_valueTypes.find(bare);
-                if (valueType != g_valueTypes.end())
-                {
-                    if (spelling.find('*') != std::string::npos)
-                    {
-                        *rejectReason = "资源引用值类 " + bare +
-                                        " 只支持按值 / const& 参数（指针位置不在本批支持范围内）";
-                        return false;
-                    }
-                    params->push_back({"uint32_t", name + "Kind"});
-                    params->push_back({"uint64_t", name + "Handle"});
-                    params->push_back({"uint8_t const*", name + "Name"});
-                    params->push_back({"uint64_t", name + "NameLen"});
-                    continue;
-                }
-            }
-            // 序列化块记录（任务 3.2）：输入方向（const& / 值），过界是 uint8_t const* + count。
-            // 非 const 引用是出参方向 —— 本批只定义输入方向，生成期拒绝并留名。
-            {
-                auto serialized = g_serializedTypes.find(bare);
-                if (serialized != g_serializedTypes.end())
-                {
-                    if (spelling.find('*') != std::string::npos)
-                    {
-                        *rejectReason = "序列化块记录 " + bare + " 只支持 const& / 按值入参（指针位置不支持）";
-                        return false;
-                    }
-                    if (spelling.find('&') != std::string::npos && spelling.find("const") == std::string::npos)
-                    {
-                        *rejectReason = "序列化块记录的出参方向（非 const 引用 T&）不在本批支持范围内 —— "
-                                        "本批只定义输入方向；出参投影是独立形状，留给出参投影批";
-                        return false;
-                    }
-                    params->push_back({"uint8_t const*", name + "Bytes"});
-                    params->push_back({"uint64_t", name + "Len"});
-                    continue;
-                }
-            }
-            if (hasPrefix(bare, "castl::weak_ptr") || hasPrefix(bare, "std::weak_ptr"))
-            {
-                *rejectReason = "② 所有权不明裸指针：weak_ptr 入参不投影（参数 " + name + "）";
-                return false;
-            }
-            if (hasPrefix(bare, "castl::shared_ptr") || hasPrefix(bare, "std::shared_ptr") ||
-                hasPrefix(bare, "std::unique_ptr"))
-            {
-                params->push_back({"uint64_t", name + "Handle"});
-                continue;
-            }
-            if (hasPrefix(bare, "castl::string_view") || hasPrefix(bare, "std::string_view") ||
-                bare == "castl::string" || bare == "std::string")
-            {
-                params->push_back({"char const*", name});
-                params->push_back({"uint64_t", name + "Len"});
-                continue;
-            }
-            if (hasPrefix(bare, "castl::vector") || hasPrefix(bare, "std::vector"))
-            {
-                const std::size_t open = bare.find('<');
-                const std::size_t close = bare.rfind('>');
-                const std::string element = (open != std::string::npos && close != std::string::npos && close > open)
-                                                ? bareType(bare.substr(open + 1, close - open - 1))
-                                                : std::string();
-                const bool isOut = spelling.find('&') != std::string::npos &&
-                                   spelling.find("const") == std::string::npos;
-                if (isScalarType(element) || element == "BindScalarThing" || element == "MonitorInfo")
-                {
-                    if (isOut)
-                    {
-                        params->push_back({element + "C*", name + "Dst"});
-                        params->push_back({"uint64_t", name + "Cap"});
-                    }
-                    else
-                    {
-                        params->push_back({element + "C const*", name});
-                        params->push_back({"uint64_t", name + "Count"});
-                    }
-                }
-                else
-                {
-                    params->push_back({"uint8_t const*", name + "Bytes"});
-                    params->push_back({"uint64_t", name + "Len"});
-                }
-                continue;
-            }
-            if (hasPrefix(bare, "castl::unordered_map") || hasPrefix(bare, "castl::map") ||
-                hasPrefix(bare, "castl::set") || hasPrefix(bare, "std::unordered_map"))
-            {
-                const std::size_t open = bare.find('<');
-                const std::size_t close = bare.rfind('>');
-                const std::string inside = (open != std::string::npos && close != std::string::npos && close > open)
-                                               ? bare.substr(open + 1, close - open - 1)
-                                               : std::string();
-                const std::size_t comma = inside.find(',');
-                const std::string key = trimCopy(comma == std::string::npos ? inside : inside.substr(0, comma));
-                const std::string value = trimCopy(comma == std::string::npos ? std::string()
-                                                                             : inside.substr(comma + 1));
-                // 标量键/值不带镜像后缀（`uint32_t const*`），只有记录类型才加 `C`
-                const auto mirror = [](std::string const& t) { return isScalarType(t) ? t : t + "C"; };
-                params->push_back({mirror(key) + " const*", name + "Keys"});
-                if (!value.empty())
-                {
-                    params->push_back({mirror(value) + " const*", name + "Values"});
-                }
-                params->push_back({"uint64_t", name + "Count"});
-                continue;
-            }
-            if (hasPrefix(bare, "castl::function") || hasPrefix(bare, "std::function"))
-            {
-                // 走到这里说明整体形状检查没认出它（例如形参名对不上）—— 仍然拒绝，不许硬发签名。
-                *rejectReason = "回调投影：回调参数没有通过形状检查";
-                return false;
-            }
-            // `T&`（无 const）是出参 ⇒ 指针；`T const&` 是入参 ⇒ 走各自的形状分支（别再按指针写）
-            const bool isOutRef = spelling.find('&') != std::string::npos &&
-                                  spelling.find("const") == std::string::npos;
-            if (isScalarType(bare))
-            {
-                params->push_back({isOutRef ? bare + "*" : (bare == "bool" ? "int32_t" : bare), name});
-                continue;
-            }
-            // 裸指针按不透明指针原样透传（`void*` 就是 `void*`，别拼成 `voidC const*`）
-            if (!bare.empty() && bare.back() == '*' || bare == "void")
-            {
-                params->push_back({spelling.find('*') != std::string::npos ? bareType(spelling) + "*" : "void*", name});
-                continue;
-            }
-            // 枚举按定宽整数投影（矩阵第 1 行）；CXTypeKind 与 params 同序，用规范类型的 kind 认
-            if (paramKindFor(method, static_cast<std::size_t>(&param - method.params.data())) ==
-                static_cast<int>(CXType_Enum))
-            {
-                params->push_back({isOutRef ? "int32_t*" : "int32_t", name});
-                continue;
-            }
-            if (spelling.find('&') != std::string::npos && spelling.find("const") == std::string::npos)
-            {
-                params->push_back({bare + "C*", name + "Out"});
-                continue;
-            }
-            params->push_back({bare + "C const*", name});
-        }
-
-        // 返回本类引用（任务 2.2）：C ABI 槽返回 void；托管表面返回同一表面对象（链式）。
-        if (method.returnsSelfRef)
-        {
-            *returnType = "void";
-            return true;
-        }
-
-        // 资源引用值类的返回位置不在本批支持范围内（只支持 const& 参数过界）。
-        if (g_valueTypes.count(bareType(method.returnSpelling)) > 0)
-        {
-            *rejectReason = "资源引用值类的返回位置不在本批支持范围内（只支持 const& 参数过界）";
-            return false;
-        }
-        // 序列化块记录的返回位置**按值/引用**不在本批支持范围内（本批只定义输入方向）；
-        // 返回位置指向它的**裸指针**走 D8 的记录两段式（下面单独一支）。
-        if (method.returnSpelling.find('*') == std::string::npos &&
-            g_serializedTypes.count(unqualifiedName(bareType(method.returnSpelling))) > 0)
-        {
-            *rejectReason = "序列化块记录的返回位置不在本批支持范围内（本批只定义输入方向）";
-            return false;
-        }
-
-        // 静态工厂（任务 2.3）：本批只接"返回纯标量记录"的值记录构造通道。
-        // 返回位置含容器 / 文本 / 句柄的工厂在 run() 的镜像收集之前按"返回位置容器"拒绝。
-        if (method.isStatic)
-        {
-            const std::string staticReturn = bareType(method.returnSpelling);
-            if (staticReturn.empty() || staticReturn.back() == '*' || isScalarType(staticReturn) ||
-                hasPrefix(staticReturn, "castl::vector") || hasPrefix(staticReturn, "std::vector") ||
-                hasPrefix(staticReturn, "castl::string") || hasPrefix(staticReturn, "std::string") ||
-                hasPrefix(staticReturn, "castl::shared_ptr") || hasPrefix(staticReturn, "std::shared_ptr") ||
-                isNameHashSpelling(staticReturn) || isPathHashSpelling(staticReturn))
-            {
-                *rejectReason = "静态工厂只支持返回纯标量记录（实际 " + staticReturn + "）";
-                return false;
-            }
-            *returnType = shortTypeName(staticReturn) + "C";
-            return true;
-        }
-
-        const std::string returnBare = bareType(method.returnSpelling);
-        // 包装值返回方向不在本 change 内（spec「独立包装值与字节入参必须有确定的值语义」）。
-        {
-            std::string wrapperInner;
-            if (isNameHashSpelling(method.returnSpelling) || isPathHashSpelling(method.returnSpelling) ||
-                parseHashObjWrapper(method.returnSpelling, &wrapperInner))
-            {
-                *rejectReason = "包装值只支持独立入参，不支持返回方向（" + method.returnSpelling + "）";
-                return false;
-            }
-            std::string flagsInner;
-            if (parseFlagsWrapper(method.returnSpelling, &flagsInner) ||
-                parseFlagsWrapper(method.returnCanonicalSpelling, &flagsInner))
-            {
-                *rejectReason = "EnumFlags 返回方向不在本 change 的支持范围内（" + method.returnSpelling + "）";
-                return false;
-            }
-        }
-        // `void*` 与 `void` 的 bareType 都是 `"void"`，但投影完全不同：
-        //   · `void`  → 真的没有返回值
-        //   · `void*` → 不透明令牌 `uint64_t`（`GetNativeWindowHandle` 就是这种，旧代码把返回值丢了）
-        // 只认 `void*` 这一种拼写；其它 `T*` 返回在下面的兜底里会被拒（见 2.3 的要求）。
-        const bool returnIsVoidPointer = returnBare == "void" &&
-                                         method.returnSpelling.find('*') != std::string::npos;
-        if (returnBare.empty() || (returnBare == "void" && !returnIsVoidPointer))
-        {
-            *returnType = "void";
-        }
-        else if (returnIsVoidPointer)
-        {
-            *returnType = "uint64_t";
-        }
-        else if (!returnBare.empty() && returnBare.back() != '*' &&
-                 method.returnSpelling.find('*') != std::string::npos &&
-                 g_bindableInterfaceNames.count(unqualifiedName(returnBare)) > 0)
-        {
-            // 返回**另一个可绑定接口**的裸指针（`IWindow::GetWindowSystem()` 就是这种，任务 5.3 /
-            // design D9）：所有权在模块，本质是借用 —— 投成借用句柄（kind 4），释放只清槽、不销毁。
-            // 其它 `T*` 仍按 ② 拒绝：没有"这是借用"的说明就不许静默绑成裸地址。
-            *returnType = "uint64_t";
-            *isHandleReturn = true;
-        }
-        else if (!returnBare.empty() && returnBare.back() != '*' &&
-                 method.returnSpelling.find('*') != std::string::npos &&
-                 g_recordReturnTypes.count(unqualifiedName(returnBare)) > 0)
-        {
-            // 记录两段式（本批 D8）：返回位置指向**可序列化记录**的非拥有裸指针。
-            // C ABI 不发直出槽，发 `Len` / `Copy` 两个伴生（与字符串两段式同线形）：
-            // 原生返回空指针 ⇒ Len 返回 0 ⇒ 托管得到 null（不解引用）。
-            *returnType = "void";
-            *needsTwoStep = true;
-            if (twoStepRecordShort != nullptr)
-            {
-                *twoStepRecordShort = unqualifiedName(returnBare);
-            }
-            return true;
-        }
-        else if (!returnBare.empty() && returnBare.back() != '*' &&
-                 method.returnSpelling.find('*') != std::string::npos)
-        {
-            // 所有权不明的裸指针返回（`T*`）：没有登记成可绑定接口时不能静默绑成裸地址；
-            // 抽象接口尤其不能生成引用不存在公开类型的产物（任务 2.4 / 3.1）。
-            *rejectReason = "返回的裸指针类型 " + returnBare +
-                            " 不是构建期已知接口清单里的已绑定接口（未登记抽象接口不得生成悬空公开类型）";
-            return false;
-        }
-        else if (hasPrefix(returnBare, "castl::weak_ptr") || hasPrefix(returnBare, "std::weak_ptr"))
-        {
-            // 弱句柄（任务 1.4 / design D1）：句柄表里存**弱引用**，不抬高 `use_count()`，
-            // 对象析构后 `lock()` 失败 ⇒ 旧句柄按 1001 判失效。旧实现把 `weak_ptr` 塞进 ② 类
-            // 整体拒绝，但 ② 的定义是"所有权不明的**裸指针**"，`weak_ptr` 不是裸指针。
-            *returnType = "uint64_t";
-        }
-        else if (hasPrefix(returnBare, "castl::shared_ptr") || hasPrefix(returnBare, "std::shared_ptr") ||
-                 hasPrefix(returnBare, "std::unique_ptr"))
-        {
-            *returnType = "uint64_t";
-            *isHandleReturn = true;
-        }
-        else if (hasPrefix(returnBare, "castl::string_view") || hasPrefix(returnBare, "std::string_view") ||
-                 returnBare == "castl::string" || returnBare == "std::string" ||
-                 hasPrefix(returnBare, "castl::vector") || hasPrefix(returnBare, "std::vector"))
-        {
-            *returnType = "void"; // 两段式：由伴生函数拷出
-            *needsTwoStep = true;
-            // 返回位置的**标量容器**（本批 1.6 / design D13）：`Count` 查条数 + `Copy` 按定长缓冲
-            // 逐字节拷；元素限可 blittable 标量/枚举，其它元素（记录 / 句柄 / 文本）维持不可绑，
-            // 在这里生成期点名（不静默降级）。
-            if (hasPrefix(returnBare, "castl::vector") || hasPrefix(returnBare, "std::vector"))
-            {
-                const std::size_t open = returnBare.find('<');
-                const std::size_t close = returnBare.rfind('>');
-                const std::string element =
-                    (open != std::string::npos && close != std::string::npos && close > open)
-                        ? bareType(trimCopy(returnBare.substr(open + 1, close - open - 1)))
-                        : std::string();
-                std::string width = normalizeScalarSpelling(element);
-                if (width.empty())
-                {
-                    EnumInfo const* info = findEnumBySpelling(element);
-                    if (info != nullptr && isEnumUnderlyingSpelling(info->underlying))
-                    {
-                        width = info->underlying;
-                    }
-                }
-                if (width.empty())
-                {
-                    *rejectReason = "返回位置的容器元素 " + element +
-                                    " 不是可 blittable 标量/枚举 —— design D13 只开标量容器的两段式；"
-                                    "记录容器、含句柄/文本的容器维持不可绑";
-                    return false;
-                }
-                if (twoStepScalarElement != nullptr)
-                {
-                    *twoStepScalarElement = width;
-                }
-            }
-        }
-        else if (method.returnKind == static_cast<int>(CXType_Enum))
-        {
-            *returnType = "int32_t";
-        }
-        else if (isScalarType(returnBare))
-        {
-            *returnType = returnBare == "bool" ? "int32_t" : returnBare;
-        }
-        else
-        {
-            *returnType = returnBare + "C";
-        }
-        return true;
-    }
-
+namespace bindemit
+{
     // ---- 接口编号锁文件（codegen-native-binding-prereqs 任务 1.2）----
     // 编号的唯一来源是入库文件 Tools/CodeGen/interface-ids.lock。默认构建只读它、核对它；
     // 分配新编号只发生在显式 `--update-ids` 模式（append：该段水位 + 1；delete：消失的名字）。
@@ -4572,14 +3840,6 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
     int updateInterfaceIds(const char* filePath, std::string const& lockPath, std::string const& scopeName,
                            const std::vector<const char*>& clangArgs)
     {
-        const std::string sourceText = readWholeFile(filePath);
-        const std::vector<BoundMarker> markers = scanBoundMarkers(sourceText);
-        if (markers.empty())
-        {
-            std::fprintf(stderr, "CodeGen: --update-ids 在 '%s' 里找不到 CA_BIND 标注\n", filePath);
-            return 1;
-        }
-        // 完整限定名要从 AST 取：文本扫描只有短名，而锁文件的数据行要写完整限定名。
         std::vector<const char*> args;
         args.push_back("-std=c++20");
         args.push_back("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
@@ -4599,6 +3859,17 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             clang_disposeIndex(index);
             return 3;
         }
+        const std::string sourceText = activeSource(unit, filePath);
+        const std::vector<BoundMarker> markers = scanBoundMarkers(sourceText);
+        if (markers.empty())
+        {
+            std::fprintf(stderr, "CodeGen: --update-ids 在 '%s' 里找不到 CA_BIND 标注\n", filePath);
+            clang_disposeTranslationUnit(unit);
+            clang_disposeIndex(index);
+            return 1;
+        }
+        // 完整限定名要从 AST 取：文本扫描只有短名，而锁文件的数据行要写完整限定名。
+
         unsigned errorCount = 0;
         const unsigned diagnosticCount = clang_getNumDiagnostics(unit);
         for (unsigned i = 0; i < diagnosticCount; ++i)
@@ -4628,6 +3899,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         std::vector<InterfaceShape> shapes;
         ClassCollector collector;
         collector.wanted = &wanted;
+        for (const auto& m : markers) collector.declarationLines.insert(m.declarationLine);
         collector.sink = &shapes;
         clang_visitChildren(clang_getTranslationUnitCursor(unit), collectClasses, &collector);
         clang_disposeTranslationUnit(unit);
@@ -5132,68 +4404,27 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         return !text.empty() && findClassBodyText(text, className, body);
     }
 
-    bool parseEnumConstantsFromText(std::string const& classBody, std::vector<std::pair<std::string, int64_t>>* constants,
-                                    std::string* enumShort)
+    bool collectKindConstants(CXCursor record, std::vector<std::pair<std::string, int64_t>>& values,
+                              std::string& enumName)
     {
-        const std::size_t enumAt = classBody.find("enum ");
-        if (enumAt == std::string::npos)
-        {
-            return false;
-        }
-        std::size_t cursor = enumAt + 5;
-        // `enum class <名字>` / `enum <名字>`
-        while (cursor < classBody.size() && std::isspace(static_cast<unsigned char>(classBody[cursor])))
-        {
-            ++cursor;
-        }
-        if (classBody.compare(cursor, 5, "class") == 0)
-        {
-            cursor += 5;
-            while (cursor < classBody.size() && std::isspace(static_cast<unsigned char>(classBody[cursor])))
-            {
-                ++cursor;
-            }
-        }
-        const std::size_t nameBegin = cursor;
-        while (cursor < classBody.size() &&
-               (std::isalnum(static_cast<unsigned char>(classBody[cursor])) || classBody[cursor] == '_'))
-        {
-            ++cursor;
-        }
-        *enumShort = classBody.substr(nameBegin, cursor - nameBegin);
-        const std::size_t open = classBody.find('{', cursor);
-        const std::size_t close = open == std::string::npos ? std::string::npos : classBody.find('}', open);
-        if (open == std::string::npos || close == std::string::npos || close <= open)
-        {
-            return false;
-        }
-        int64_t nextValue = 0;
-        for (std::string const& raw : splitTopLevelArguments(classBody.substr(open + 1, close - open - 1)))
-        {
-            const std::string text = trimCopy(raw);
-            if (text.empty())
-            {
-                continue;
-            }
-            const std::size_t equals = text.find('=');
-            std::string name = trimCopy(equals == std::string::npos ? text : text.substr(0, equals));
-            if (name.empty())
-            {
-                continue;
-            }
-            int64_t value = nextValue;
-            if (equals != std::string::npos)
-            {
-                const std::string valueText = trimCopy(text.substr(equals + 1));
-                value = static_cast<int64_t>(std::strtoll(valueText.c_str(), nullptr, 10));
-            }
-            constants->emplace_back(name, value);
-            nextValue = value + 1;
-        }
-        return !constants->empty();
+        struct EnumState { decltype(values) constants; std::string& name; } state{values, enumName};
+        clang_visitChildren(record, [](CXCursor item, CXCursor, CXClientData data) {
+            if (clang_getCursorKind(item) != CXCursor_EnumDecl || !clang_isCursorDefinition(item))
+                return CXChildVisit_Continue;
+            auto& dest = *static_cast<EnumState*>(data);
+            dest.name = toStd(clang_getCursorSpelling(item));
+            clang_visitChildren(item, [](CXCursor entry, CXCursor, CXClientData enumData) {
+                if (clang_getCursorKind(entry) == CXCursor_EnumConstantDecl)
+                    static_cast<EnumState*>(enumData)->constants.emplace_back(
+                        toStd(clang_getCursorSpelling(entry)), clang_getEnumConstantDeclValue(entry));
+                return CXChildVisit_Continue;
+            }, data);
+            return CXChildVisit_Break;
+        }, &state);
+        return !values.empty();
     }
 
-    bool buildValueTypeInfo(CXCursor cursor, std::string const& classBody, ValueTypeInfo* info,
+    bool buildValueTypeInfo(CXCursor cursor, ValueTypeInfo* info,
                             std::string* whyNot)
     {
         info->shortName = toStd(clang_getCursorSpelling(cursor));
@@ -5272,7 +4503,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 return CXChildVisit_Continue;
             },
             &state);
-        if (!parseEnumConstantsFromText(classBody, &constants, &info->enumShort))
+        if (!collectKindConstants(cursor, constants, info->enumShort))
         {
             *whyNot = "值类 " + info->shortName + " 没有可用的 kind 枚举（托管工厂的 kind 无从投影）";
             return false;
@@ -7684,6 +6915,12 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
     //   ④ 返回另一个**反向**接口的裸指针（C# 侧返回该接口的抽象基类，C ABI 槽传 void*）
     // 方法级 `CA_BIND_SKIP` 跳过的纯虚方法在代理里出一份抛异常的体（不改接口签名）。
     // =========================================================================================
+} // namespace bindemit
+
+#include "BindingModel.h"
+
+namespace bindemit
+{
     struct ReverseScalarSpec
     {
         char const* canonical;
@@ -7848,7 +7085,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         return 0;
     }
 
-    int emitReverseProducts(InterfaceShape const& shape, BoundMarker const& marker,
+    int emitReverseProducts(InterfaceShape const& shape, CallIndex& calls,
                             std::map<std::string, InterfaceShape const*> const& reverseByShort,
                             std::set<std::string> const& reverseKnown,
                             char const* filePath, std::size_t handleIndexBits,
@@ -7870,8 +7107,8 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             {
                 continue;
             }
-            auto skip = marker.skipReasons.find(method.name);
-            if (skip != marker.skipReasons.end())
+            auto& call = calls.at(&method);
+            if (call.kind == BindingKind::Skipped)
             {
                 if (method.isPure)
                 {
@@ -8104,7 +7341,11 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         {
             for (std::size_t index = 0; index < plan.slotDecls.size(); ++index)
             {
-                allSlotDecls.push_back(plan.slotDecls[index]);
+                const auto& decl = plan.slotDecls[index];
+                auto start = decl.find("(*") + 2;
+                calls.at(plan.method).slots.push_back({decl.substr(start, decl.find(')', start) - start),
+                                                       decl, plan.slotCsTypes[index]});
+                allSlotDecls.push_back(decl);
                 allSlotCs.push_back(plan.slotCsTypes[index]);
             }
         }
@@ -8900,7 +8141,27 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             std::string const& registryPartLabel, std::string const& registryPartDir,
             std::string const& idLockPath, std::string const& idScope)
     {
-        const std::string sourceText = readWholeFile(filePath);
+        std::vector<const char*> args;
+        args.push_back("-std=c++20");
+        args.push_back("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
+        for (const char* argument : clangArgs)
+        {
+            args.push_back(argument);
+        }
+
+        CXIndex index = clang_createIndex(1, 0);
+        CXTranslationUnit unit = nullptr;
+        const CXErrorCode error = clang_parseTranslationUnit2(
+            index, filePath, args.data(), static_cast<int>(args.size()), nullptr, 0,
+            CXTranslationUnit_DetailedPreprocessingRecord, &unit);
+        if (error != CXError_Success || unit == nullptr)
+        {
+            std::fprintf(stderr, "CodeGen: libclang parse failed (error=%d) for '%s'\n",
+                         static_cast<int>(error), filePath);
+            clang_disposeIndex(index);
+            return 3;
+        }
+        const std::string sourceText = activeSource(unit, filePath);
         const std::vector<BoundMarker> markers = scanBoundMarkers(sourceText);
         // `CA_BIND_VALUE` 的标注可以写在被包含的头里（句柄值类在它们自己的定义文件里标注，
         // 例如 `ShaderResourceHandle.h` 的 ImageHandle / BufferHandle）：只扫主头会把它们漏掉，
@@ -8917,6 +8178,8 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         if (bound.empty() && reverseBound.empty())
         {
             std::fprintf(stderr, "CodeGen: --emit-binding found no CA_BIND marker in '%s'.\n", filePath);
+            clang_disposeTranslationUnit(unit);
+            clang_disposeIndex(index);
             return 1;
         }
 
@@ -8937,6 +8200,8 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             }
             if (numberedMarkers > 0)
             {
+                clang_disposeTranslationUnit(unit);
+                clang_disposeIndex(index);
                 return 1;
             }
         }
@@ -8949,6 +8214,8 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             std::fprintf(stderr,
                          "CodeGen: 拒绝登记 %s —— 登记表输入必须给 --id-lock <锁文件> 与 --id-scope <host|fixture>\n",
                          filePath != nullptr ? filePath : "");
+            clang_disposeTranslationUnit(unit);
+            clang_disposeIndex(index);
             return 1;
         }
 
@@ -8978,29 +8245,12 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             }
             if (earlyRejections > 0)
             {
+                clang_disposeTranslationUnit(unit);
+                clang_disposeIndex(index);
                 return 1;
             }
         }
-        std::vector<const char*> args;
-        args.push_back("-std=c++20");
-        args.push_back("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
-        for (const char* argument : clangArgs)
-        {
-            args.push_back(argument);
-        }
 
-        CXIndex index = clang_createIndex(1, 0);
-        CXTranslationUnit unit = nullptr;
-        const CXErrorCode error = clang_parseTranslationUnit2(
-            index, filePath, args.data(), static_cast<int>(args.size()), nullptr, 0,
-            CXTranslationUnit_DetailedPreprocessingRecord, &unit);
-        if (error != CXError_Success || unit == nullptr)
-        {
-            std::fprintf(stderr, "CodeGen: libclang parse failed (error=%d) for '%s'\n",
-                         static_cast<int>(error), filePath);
-            clang_disposeIndex(index);
-            return 3;
-        }
 
         // 诊断逐条打出来便于定位；但只有**错误及以上**才拒绝继续 —— 警告（例如 `#pragma once in main
         // file`）在绑定模式下是正常的，按警告拒会让批量跑不通。
@@ -9030,15 +8280,18 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         std::vector<InterfaceShape> shapes;
         ClassCollector collector;
         collector.wanted = &bound;
+        for (const auto& m : markers) if (!m.reverse) collector.declarationLines.insert(m.declarationLine);
         collector.sink = &shapes;
         clang_visitChildren(clang_getTranslationUnitCursor(unit), collectClasses, &collector);
         // 反向接口（csharp-reverse-interface-binding）：单独收一份形状，**不进**正向 `shapes` ——
         // 正向那一路的投影/拒绝/句柄/回调判据对反向产物都不适用（反向走独立发射分支）。
         std::vector<InterfaceShape> reverseShapes;
+        CallIndex plans;
         if (!reverseBound.empty())
         {
             ClassCollector reverseCollector;
             reverseCollector.wanted = &reverseBound;
+            for (const auto& m : markers) if (m.reverse) reverseCollector.declarationLines.insert(m.declarationLine);
             reverseCollector.sink = &reverseShapes;
             clang_visitChildren(clang_getTranslationUnitCursor(unit), collectClasses, &reverseCollector);
             for (InterfaceShape& shape : reverseShapes)
@@ -9108,6 +8361,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 {
                     continue;
                 }
+                std::printf("CodeGen deps: %s\n", path.c_str());
                 const std::string includedText = readWholeFile(path.c_str());
                 const std::set<std::string> extra = scanValueTypeNames(includedText);
                 valueTypeNames.insert(extra.begin(), extra.end());
@@ -9195,16 +8449,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 }
                 ValueTypeInfo info;
                 std::string whyNot;
-                std::string classBody;
-                if (!findClassBodyTextNearCursor(found->second, name, sourceText, &classBody))
-                {
-                    std::fprintf(stderr,
-                                 "CodeGen: 拒绝 %s —— CA_BIND_VALUE 标注了它，但源码里找不到类体\n",
-                                 name.c_str());
-                    ++valueProblems;
-                    continue;
-                }
-                if (!buildValueTypeInfo(found->second, classBody, &info, &whyNot))
+                if (!buildValueTypeInfo(found->second, &info, &whyNot))
                 {
                     std::fprintf(stderr, "CodeGen: 拒绝 %s —— %s\n", name.c_str(), whyNot.c_str());
                     ++valueProblems;
@@ -9789,6 +9034,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                         {
                             canonical = substitute(canonical);
                         }
+                        clone.specialization = typeName;
                         clone.abiName = method.name + "_" + typeToken(typeName);
                         clone.ownerName = shape.name;
                         clone.ownerQualified = shape.qualifiedName;
@@ -10202,6 +9448,16 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     return 1;
                 }
             }
+            for (const auto* group : {&shapes, &reverseShapes})
+            {
+                for (const auto& shape : *group)
+                {
+                    auto marker = std::find_if(markers.begin(), markers.end(), [&](auto const& m) {
+                        return m.declarationLine == shape.declarationLine && m.reverse == (group == &reverseShapes);
+                    });
+                    if (marker != markers.end()) planCalls(plans, shape, *marker);
+                }
+            }
             for (InterfaceShape const& shape : shapes)
             {
                 std::set<std::string> wantedMirrors;
@@ -10231,15 +9487,10 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     {
                         continue;   // 2.2 过渡：同名第二槽不绑；排除方法不参与镜像收集
                     }
-                    std::vector<Projected> params;
-                    std::string returnType;
-                    std::string rejectReason;
-                    bool needsTwoStep = false;
-                    bool isHandleReturn = false;
-                    if (!projectMethod(method, &params, &returnType, &rejectReason, &needsTwoStep, &isHandleReturn))
-                    {
-                        continue;
-                    }
+                    const auto& plan = plans.at(&method);
+                    if (plan.kind != BindingKind::Direct) continue;
+                    const auto& params = plan.params;
+                    const auto& returnType = plan.returnType;
                     noteType(returnType, method.name + " 返回");
                     for (Projected const& projected : params)
                     {
@@ -10420,7 +9671,6 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         {
             markerByName[marker.interfaceName] = &marker;
         }
-        std::map<std::string, std::set<std::string>> skippedMethods;
         for (auto const& entry : markerByName)
         {
             BoundMarker const& marker = *entry.second;
@@ -10449,7 +9699,6 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 {
                     std::fprintf(stderr, "CodeGen: 排除 %s::%s —— %s\n", marker.interfaceName.c_str(),
                                  skip.first.c_str(), skip.second.c_str());
-                    skippedMethods[marker.interfaceName].insert(skip.first);
                 }
             }
         }
@@ -10465,21 +9714,15 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 }
                 // 带理由排除的方法：不出绑定（理由上面已经逐条打过日志），也别再让它走一次投影
                 {
-                    auto skipped = skippedMethods.find(shape.name);
-                    if (skipped != skippedMethods.end() && skipped->second.count(method.name) > 0)
+                    if (plans.at(&method).kind == BindingKind::Skipped)
                     {
                         continue;
                     }
                 }
-                std::vector<Projected> params;
-                std::string returnType;
-                std::string rejectReason;
-                bool needsTwoStep = false;
-                bool isHandleReturn = false;
-                if (!projectMethod(method, &params, &returnType, &rejectReason, &needsTwoStep, &isHandleReturn))
-                {
-                    continue;
-                }
+                const auto& plan = plans.at(&method);
+                if (plan.kind != BindingKind::Direct) continue;
+                const auto& params = plan.params;
+                const auto& returnType = plan.returnType;
                 // 判据看两件事叠加：
                 // ① ABI 形状（原来那条）——抓"两个不同拼写投影成同一串字节"的隐式转换重载；
                 // ② 值类 / 序列化块 / 已绑定接口 / 内存窗参数的**托管类型**后缀 ——它们在同一串
@@ -10621,7 +9864,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     return 1;
                 }
                 int emitted = 0;
-                const int result = emitReverseProducts(shape, *marker, reverseByShort, reverseKnownNames,
+                const int result = emitReverseProducts(shape, plans, reverseByShort, reverseKnownNames,
                                                        filePath, handleIndexBits, handleGenerationBits, outDir,
                                                        &emitted);
                 if (result != 0)
@@ -10832,8 +10075,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     {
                         continue;   // 2.2 过渡：同名第二槽不绑
                     }
-                    auto skipped = skippedMethods.find(shape.name);
-                    if (skipped != skippedMethods.end() && skipped->second.count(method.name) > 0)
+                    if (plans.at(&method).kind == BindingKind::Skipped)
                     {
                         continue;
                     }
@@ -11014,28 +10256,30 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 }
                 // 带理由排除的方法：不出绑定（理由上面已经逐条打过日志），也别再让它走一次投影
                 {
-                    auto skipped = skippedMethods.find(shape.name);
-                    if (skipped != skippedMethods.end() && skipped->second.count(method.name) > 0)
+                    if (plans.at(&method).kind == BindingKind::Skipped)
                     {
                         continue;
                     }
                 }
-                std::vector<Projected> params;
-                std::string returnType;
-                std::string rejectReason;
-                bool needsTwoStep = false;
-                bool isHandleReturn = false;
-                bool isCallback = false;
-                std::string twoStepRecordShort;
-                std::string twoStepScalarElement;
-                if (!projectMethod(method, &params, &returnType, &rejectReason, &needsTwoStep, &isHandleReturn,
-                                   &isCallback, &twoStepRecordShort, &twoStepScalarElement))
+                auto& plan = plans.at(&method);
+                auto appendSlot = [&](TableSlot slot) {
+                    plan.slots.push_back({slot.name, slot.member, slot.csType});
+                    tableSlots.push_back(std::move(slot));
+                };
+                if (plan.kind != BindingKind::Direct)
                 {
                     std::fprintf(stderr, "CodeGen: 拒绝 %s::%s —— %s\n", shape.name.c_str(),
-                                 method.name.c_str(), rejectReason.c_str());
+                                 method.name.c_str(), plan.reason.c_str());
                     ++rejected;
                     continue;
                 }
+                const auto& params = plan.params;
+                const auto& returnType = plan.returnType;
+                const bool needsTwoStep = plan.needsTwoStep;
+                const bool isHandleReturn = plan.isHandleReturn;
+                const bool isCallback = plan.isCallback;
+                const auto& twoStepRecordShort = plan.twoStepRecordShort;
+                const auto& twoStepScalarElement = plan.twoStepScalarElement;
                 const std::string abiName = method.abiName;
                 MethodCallbackInfo callbackInfo;
                 std::size_t callbackIndex = static_cast<std::size_t>(-1);
@@ -11221,11 +10465,11 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     lateDefs += "    dst[copied] = 0;\n}\n";
                     // 两段式伴生也进表（任务 5.2）：托管表面的 `string GetXxx()` 两段都得能调到，
                     // 而它们只是导出符号、不在表里 —— 托管侧拿不到地址。
-                    tableSlots.push_back({abiName + "Len",
+                    appendSlot({abiName + "Len",
                                           "uint64_t (*" + abiName + "Len)(void* self" + abiParamTypes + ")",
                                           "&" + linear + "__" + abiName + "Len",
                                           csParamTypes + ", ulong"});
-                    tableSlots.push_back({"Copy" + abiName,
+                    appendSlot({"Copy" + abiName,
                                           "void (*Copy" + abiName + ")(void* self" + abiParamTypes +
                                               ", char* dst, uint64_t cap)",
                                           "&" + linear + "__Copy" + abiName,
@@ -11267,9 +10511,9 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     lateDefs += "    const std::size_t limit = static_cast<std::size_t>(cap);\n";
                     lateDefs += "    const std::size_t copied = (bytes < limit) ? bytes : limit;\n";
                     lateDefs += "    ::memcpy(dst, value.data(), copied);\n}\n";
-                    tableSlots.push_back({abiName + "Count", "uint64_t (*" + abiName + "Count)(void* self)",
+                    appendSlot({abiName + "Count", "uint64_t (*" + abiName + "Count)(void* self)",
                                           "&" + linear + "__" + abiName + "Count", "void*, ulong"});
-                    tableSlots.push_back({"Copy" + abiName,
+                    appendSlot({"Copy" + abiName,
                                           "void (*Copy" + abiName +
                                               ")(void* self, uint8_t* dst, uint64_t cap)",
                                           "&" + linear + "__Copy" + abiName,
@@ -11413,11 +10657,11 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     lateDefs += "    const uint64_t copied = (static_cast<uint64_t>(bytes.size()) < cap) ? "
                                 "static_cast<uint64_t>(bytes.size()) : cap;\n";
                     lateDefs += "    ::memcpy(dst, bytes.data(), static_cast<std::size_t>(copied));\n}\n";
-                    tableSlots.push_back({abiName + "Len",
+                    appendSlot({abiName + "Len",
                                           "uint64_t (*" + abiName + "Len)(void* self" + abiParamTypes + ")",
                                           "&" + linear + "__" + abiName + "Len",
                                           csParamTypes + ", ulong"});
-                    tableSlots.push_back({"Copy" + abiName,
+                    appendSlot({"Copy" + abiName,
                                           "void (*Copy" + abiName + ")(void* self" + abiParamTypes +
                                               ", uint8_t* dst, uint64_t cap)",
                                           "&" + linear + "__Copy" + abiName,
@@ -11487,7 +10731,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     paramTypes += ", " + projected.type;
                     csParamTypes += ", " + abiCSharpType(projected.type);
                 }
-                tableSlots.push_back({abiName,
+                appendSlot({abiName,
                                       returnType + " (*" + abiName + ")(" + paramTypes + ")",
                                       "&" + linear + "_thunk_" + abiName,
                                       csParamTypes + ", " + abiCSharpType(returnType)});
@@ -12305,7 +11549,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 {
                     continue;
                 }
-                if (isFacadeOnlyErrorCode(errorCode) && !isResourceRegistryFacade(shape.qualifiedName))
+                if (errorCode.owner && errorCode.owner != shape.qualifiedName)
                 {
                     continue;
                 }
@@ -12769,7 +12013,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     {
                         continue;
                     }
-                    if (isFacadeOnlyErrorCode(errorCode) && !isResourceRegistryFacade(shape.qualifiedName))
+                    if (errorCode.owner && errorCode.owner != shape.qualifiedName)
                     {
                         continue;
                     }
@@ -14175,7 +13419,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 InterfaceShape const* found = nullptr;
                 for (InterfaceShape const& shape : shapes)
                 {
-                    if (shape.name == marker.interfaceName)
+                    if (shape.declarationLine == marker.declarationLine)
                     {
                         found = &shape;
                         break;
@@ -14185,7 +13429,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 {
                     for (InterfaceShape const& shape : reverseShapes)
                     {
-                        if (shape.name == marker.interfaceName)
+                        if (shape.declarationLine == marker.declarationLine)
                         {
                             found = &shape;
                             break;
@@ -14223,17 +13467,14 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             {
                 auto owner = std::find_if(shapes.begin(), shapes.end(),
                                           [&marker](InterfaceShape const& shape) {
-                                              return shape.name == marker.interfaceName;
+                                              return shape.declarationLine == marker.declarationLine;
                                           });
-                const std::string ownerQualified =
-                    owner == shapes.end() ? marker.interfaceName : owner->qualifiedName;
-                for (auto const& injection : marker.injectParams)
+                if (owner == shapes.end()) continue;
+                for (const auto& method : owner->methods)
                 {
-                    for (std::string const& parameterName : injection.second)
-                    {
-                        part += "# inject\t" +
-                                injectHookName(ownerQualified, injection.first, parameterName) + "\n";
-                    }
+                    if (plans.at(&method).kind != BindingKind::Direct) continue;
+                    for (const auto& parameter : method.injectedParams)
+                        part += "# inject\t" + injectHookName(owner->qualifiedName, method.name, parameter) + "\n";
                 }
             }
             const std::string partPath = registryPartDir + "/" + registryPartLabel + ".registry.part";
@@ -14246,6 +13487,9 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             }
             std::fprintf(stderr, "登记分片：%s（%zu 个接口）\n", partPath.c_str(), markers.size());
         }
+        for (const auto* group : {&shapes, &reverseShapes})
+            for (const auto& shape : *group)
+                if (!writeModel(outDir, shape, plans, group == &reverseShapes)) return 2;
         // 没有产物不等于失败：整个接口的方法都被带理由排除掉时，0 个产物是正确的
         return 0;
     }
@@ -14255,26 +13499,6 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
     // 再以重复的 `--known-interface` 传给正式生成；清单本身不产出任何文件。
     int listBindInterfaces(const char* filePath, const std::vector<const char*>& clangArgs)
     {
-        const std::string sourceText = readWholeFile(filePath);
-        const std::vector<BoundMarker> markers = scanBoundMarkers(sourceText);
-        if (markers.empty())
-        {
-            std::fprintf(stderr, "CodeGen: --list-bind-interfaces found no CA_BIND marker in '%s'.\n",
-                         filePath);
-            return 1;
-        }
-        // 带号标注在清单阶段就拒绝（任务 1.4）：不然后面的 --emit-binding 才是第一次报错，
-        // 而 build.py 的"清单先跑"这一步会在产品目录留下旧分片，红态不够单因。
-        for (BoundMarker const& marker : markers)
-        {
-            if (marker.hasNumber)
-            {
-                std::fprintf(stderr,
-                             "CodeGen: 拒绝 %s —— 编号由锁文件治理、标注无参数（标注里写的是 \"%s\"）\n",
-                             marker.interfaceName.c_str(), marker.numberText.c_str());
-                return 1;
-            }
-        }
         std::vector<const char*> args;
         args.push_back("-std=c++20");
         args.push_back("-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
@@ -14294,6 +13518,31 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             clang_disposeIndex(index);
             return 3;
         }
+        const std::string sourceText = activeSource(unit, filePath);
+        const std::vector<BoundMarker> markers = scanBoundMarkers(sourceText);
+        if (markers.empty())
+        {
+            std::fprintf(stderr, "CodeGen: --list-bind-interfaces found no CA_BIND marker in '%s'.\n",
+                         filePath);
+            clang_disposeTranslationUnit(unit);
+            clang_disposeIndex(index);
+            return 1;
+        }
+        // 带号标注在清单阶段就拒绝（任务 1.4）：不然后面的 --emit-binding 才是第一次报错，
+        // 而 build.py 的"清单先跑"这一步会在产品目录留下旧分片，红态不够单因。
+        for (BoundMarker const& marker : markers)
+        {
+            if (marker.hasNumber)
+            {
+                std::fprintf(stderr,
+                             "CodeGen: 拒绝 %s —— 编号由锁文件治理、标注无参数（标注里写的是 \"%s\"）\n",
+                             marker.interfaceName.c_str(), marker.numberText.c_str());
+                clang_disposeTranslationUnit(unit);
+                clang_disposeIndex(index);
+                return 1;
+            }
+        }
+
         const unsigned diagnosticCount = clang_getNumDiagnostics(unit);
         unsigned errorCount = 0;
         for (unsigned i = 0; i < diagnosticCount; ++i)
@@ -14323,6 +13572,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         std::vector<InterfaceShape> shapes;
         ClassCollector collector;
         collector.wanted = &wanted;
+        for (const auto& m : markers) collector.declarationLines.insert(m.declarationLine);
         collector.sink = &shapes;
         clang_visitChildren(clang_getTranslationUnitCursor(unit), collectClasses, &collector);
         clang_disposeTranslationUnit(unit);
@@ -14334,7 +13584,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
         for (BoundMarker const& marker : markers)
         {
             auto found = std::find_if(shapes.begin(), shapes.end(), [&marker](InterfaceShape const& shape) {
-                return shape.name == marker.interfaceName;
+                return shape.declarationLine == marker.declarationLine;
             });
             if (found == shapes.end())
             {

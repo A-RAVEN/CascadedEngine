@@ -1,5 +1,17 @@
 # CodeGen —— 把带标注的 C++ 类型变成代码的构建期工具
 
+## 绑定清单与发布
+
+在根目录运行 `build.bat --config Debug --render-fixtures`。每个接口旁的 `*.binding-model.json` 记录限定签名、位置、投影理由、参数策略和物理槽。一个方法可以有多个槽。例如 GetPassIndices 会先取元素数再复制。反向接口的 slots 描述创建代理时传入的回调。原生声明采集、投影策略和逐接口清单分别在 BindingDeclarations.h、BindingProjection.h 和 BindingModel.h 中。领域错误码可在 BindErrorCode 登记 owner，生成时仅写入匹配的接口。
+
+构建用临时目录生成，独立核对成功才切换。工具、编译参数、编号锁、依赖头及产品内容共同决定是否可复用。缓存命中时仍重跑核对。以下命令分别验证真实头、故意遗漏重载、依赖和发布失败。
+
+```powershell
+python -X utf8 Tools/CodeGen/check_binding_model.py --fixture out/build/x64-debug/bin/CodeGen.exe
+python -X utf8 Tools/CodeGen/check_binding_model.py --product-dir out/build/x64-debug/codegen/bindings --self-test
+python -X utf8 Tools/CodeGen/check_binding_publication.py
+```
+
 ## 链式返回与上传存活期
 
 绑定带当前类左值引用返回值的方法时，工具检查规范类型和每个 return。直接返回 `*this` 可自动识别。定义不可见或转发到另一重载时，可在方法声明前加 `CA_BIND_SELF`，由声明者保证返回当前实例。标注来自 `BindingContracts.h`。原生桥会核对实际地址，错误的虚函数覆盖或契约违反返回 1011。未证明且未声明的方法在生成期返回 1 并报告限定签名。不能用该标注表达借用子对象。

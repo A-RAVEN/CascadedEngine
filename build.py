@@ -26,6 +26,7 @@ import json
 import re
 import shlex
 import shutil
+import tempfile
 import hashlib
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1341,13 +1342,6 @@ CODEGEN_BINDING_EXTRA_INCLUDE_DIRS = {
 }
 
 
-def _registry_product_dirs() -> dict[str, Path]:
-    """登记产物的落点：子目录名 → 绝对路径。"""
-    return {subdir: (BUILD_DIR / "codegen" / "bindings" / subdir if subdir
-                     else BUILD_DIR / "codegen" / "bindings")
-            for subdir, _scope, _inputs in CODEGEN_REGISTRIES}
-
-
 def _record_path_parts(file_path: str) -> list[str]:
     """compile_commands.json 里的文件名是**绝对路径**；先归一成"相对仓库根的 POSIX 路径"再按目录匹配。
 
@@ -1455,31 +1449,142 @@ def check_binding_product_shapes(product_dir: Path, stems: list[str]) -> list[st
     return problems
 
 
-def build_bindings() -> list[str]:
-    """跑绑定发射器。返回失败列表（空 = 全绿）。
+def _check_bindings(product_dir: Path) -> list[str]:
+    # 绑定判据（binding-stub-and-shapes 任务 2.8）：签名对拍 + 两侧对齐 + 结构桩 + 覆盖率。
+    # 产物目录由这里传进去，脚本里不再留第二份硬编码路径；stdout 原样转发，
+    # 否则判据打印的夹具桩数会被吞掉（调用方就再也看不见那 7 个未覆盖的桩）。
+    failures: list[str] = []
+    print(f"  [绑定判据] check_bindings.py --product-dir {product_dir}", flush=True)
+    try:
+        verdict = subprocess.run(
+            [sys.executable, str(PROJECT_DIR / "Tools" / "CodeGen" / "check_bindings.py"),
+             "--product-dir", str(product_dir)],
+            cwd=str(PROJECT_DIR), capture_output=True, text=True,
+            encoding="utf-8", errors="replace")
+        for line in (verdict.stdout or "").splitlines():
+            print(f"    {line}", flush=True)
+        for line in (verdict.stderr or "").splitlines():
+            print(f"    {line}", flush=True)
+        if verdict.returncode != 0:
+            failures.append(
+                f"绑定判据失败（退出码 {verdict.returncode}）：见上面 check_bindings.py 的输出")
+    except Exception as exc:  # noqa: BLE001
+        failures.append(f"绑定判据跑不起来：{type(exc).__name__}: {exc}")
+    model = PROJECT_DIR / "Tools" / "CodeGen" / "check_binding_model.py"
+    result = subprocess.run([sys.executable, str(model), "--product-dir", str(product_dir)])
+    if result.returncode:
+        failures.append("绑定调用清单与实际函数表不一致")
+    return failures
 
-    流程（csharp-render-binding-foundations 任务 3.1）：
-      ① 对每个生成输入跑 `--list-bind-interfaces`，汇总 `<短名>=<完整限定名>`；
-      ② 同短名不同完整限定名 = 构建失败并点名双方；
-      ③ 把汇总清单以重复的 `--known-interface` 传给正式 `--emit-binding`。
-    期望产物前缀只用于产物存在性检查，不再兼任接口清单。
-    """
+
+# Binding headers share value types and registry fragments. Cache the validated
+# set as a unit, with the same lifetime as the directory consumed by both sides.
+_BINDING_STAMP = '.bindings.stamp.json'
+
+
+def _binding_products(directory: Path) -> dict[str, str]:
+    return {p.relative_to(directory).as_posix(): _sha256_file(p)
+            for p in directory.rglob('*') if p.is_file() and p.name != _BINDING_STAMP}
+
+
+def _binding_inputs(tool: Path, includes: dict, dependencies: set[str]) -> dict:
+    # Include policy and audit sources, so a successful cache hit cannot bypass
+    # a new rejection rule or changes to binding IDs.
+    codegen_dir = PROJECT_DIR / "Tools" / "CodeGen"
+    changes = PROJECT_DIR / "openspec" / "changes"
+    files = {tool, tool.with_name("libclang.dll"), Path(__file__).resolve(),
+             codegen_dir / "check_bindable_audit.py", INTERFACE_ID_LOCK,
+             *codegen_dir.glob("*.lock"),
+             *changes.glob("*/evidence/bindable-audit.md"),
+             *changes.glob("archive/*/evidence/bindable-audit.md"),
+             *(PROJECT_DIR / h for h in includes)}
+    dirs = {d for args in includes.values() for d in _include_dirs(args)}
+    dirs.update(Path(p).parent for p in dependencies)
+    return {
+        "files": {str(p): _sha256_file(p) for p in files},
+        "deps": {p: _sha256_file(Path(p)) for p in dependencies},
+        "dirs": {str(d): _dir_listing_hash(d, {}) for d in dirs},
+        "includes": includes,
+        "clang_env": {k: os.environ.get(k) for k in ("INCLUDE", "CPATH", "CPLUS_INCLUDE_PATH")},
+    }
+
+
+def _publish_bindings(stage: Path, live: Path, previous: Path) -> None:
+    # Both renames stay on the same volume. On Windows an open handle can
+    # prevent a rename; never delete the good copy until the switch succeeds.
+    if live.exists():
+        live.rename(previous)
+    try:
+        stage.rename(live)
+    except BaseException:
+        if previous.exists():
+            previous.rename(live)
+        raise
+    if previous.exists():
+        shutil.rmtree(previous)
+
+
+def build_bindings(force: bool = False) -> list[str]:
     if not CODEGEN_BINDINGS:
         return []
     tool = BUILD_DIR / "bin" / "CodeGen.exe"
-    if not tool.is_file():
-        return [f"绑定：找不到 {tool}"]
     cc_file = BUILD_DIR / "compile_commands.json"
-    if not cc_file.is_file():
-        return [f"绑定：找不到 {cc_file}（configure 必须导出编译数据库）"]
+    for required in (tool, cc_file):
+        if not required.is_file():
+            return [f"绑定：找不到 {required}"]
     entries = json.loads(cc_file.read_text(encoding="utf-8"))
-    out_dir = BUILD_DIR / "codegen" / "bindings"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    repo_root = Path(__file__).resolve().parent
+    includes = {h: _binding_includes(entries, h) for h, _, _ in CODEGEN_BINDINGS}
+    live = BUILD_DIR / "codegen" / "bindings"
+    previous = live.with_name(".bindings-previous")
+    live.parent.mkdir(parents=True, exist_ok=True)
+    if previous.exists():
+        if not live.exists():
+            previous.rename(live)
+        else:
+            shutil.rmtree(previous)
+    if not force:
+        try:
+            saved = json.loads((live / _BINDING_STAMP).read_text(encoding="utf-8"))
+            dependencies = set(saved["inputs"]["deps"])
+            hit = (dependencies and saved["inputs"] == _binding_inputs(tool, includes, dependencies)
+                   and saved["products"] == _binding_products(live))
+        except (OSError, ValueError, KeyError, TypeError):
+            hit = False
+        if hit:
+            print("  [绑定] 内容指纹一致，复用已发布产物并重新核对。", flush=True)
+            return _check_bindings(live)
+
+    with tempfile.TemporaryDirectory(prefix="bindings-", dir=BUILD_DIR) as scratch:
+        stage = Path(scratch) / "bindings"
+        stage.mkdir()
+        dependencies: set[str] = set()
+        failures = _emit_bindings(tool, stage, includes, dependencies)
+        if failures:
+            return failures
+        failures = _check_bindings(stage)
+        if failures:
+            return failures
+        products = _binding_products(stage)
+        inputs = _binding_inputs(tool, includes, dependencies)
+        missing = [p for p, digest in inputs["deps"].items() if not digest]
+        if missing:
+            return [f"绑定依赖在生成期间消失：{missing[0]}"]
+        stamp = {"inputs": inputs, "products": products}
+        (stage / _BINDING_STAMP).write_text(
+            json.dumps(stamp, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        # Avoid recompiling an unchanged native consumer after a forced run.
+        for name, digest in products.items():
+            if digest == _sha256_file(live / name):
+                shutil.copystat(live / name, stage / name)
+        _publish_bindings(stage, live, previous)
+    return []
+
+
+def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
+                   dependencies: set[str]) -> list[str]:
+    repo_root = PROJECT_DIR
     script = repo_root / "Tools" / "CodeGen" / "check_bindable_audit.py"
     failures: list[str] = []
-    includes_by_header = {header: _binding_includes(entries, header)
-                          for header, _name, _expected in CODEGEN_BINDINGS}
 
     # 已知接口清单按**完整限定名**去重（本批 1.1）：同一个短名可以出现在多个命名空间，
     # 不再以短名为主键、也不再按短名冲突拒绝；映射后 C# 全名冲突由生成器非零点名。
@@ -1518,10 +1623,9 @@ def build_bindings() -> list[str]:
     # 登记表发射输入（本 change 任务 1.1）：头文件 → [(产物目录, 段名, 分片标签), ...]。
     # 分片在 `--emit-binding` 那一轮写出，全部绑定输入跑完后由 `--emit-registry` 汇总。
     # 段名（host / fixture）同时传给生成器：编号从锁文件的同名段里取。
-    registry_dirs = _registry_product_dirs()
     registry_membership: dict[str, list[tuple[Path, str, str]]] = {}
     for subdir, scope, inputs in CODEGEN_REGISTRIES:
-        product_dir = registry_dirs[subdir]
+        product_dir = out_dir / subdir
         product_dir.mkdir(parents=True, exist_ok=True)
         for header, tag in inputs:
             registry_membership.setdefault(header, []).append((product_dir, scope, tag))
@@ -1544,6 +1648,11 @@ def build_bindings() -> list[str]:
             detail = (proc.stderr or proc.stdout or "").strip()
             failures.append(f"绑定 {name} 失败（exit {proc.returncode}）：{detail[:800]}")
             continue
+        deps = [line.removeprefix("CodeGen deps: ") for line in proc.stdout.splitlines()
+                if line.startswith("CodeGen deps: ")]
+        if not deps:
+            failures.append(f"绑定 {name} 没有报告依赖，无法安全复用。")
+        dependencies.update(str((repo_root / p).resolve()) for p in deps)
         # 共享公开值类型（任务 2.3 / 本批 D6）：生成器逐行报告 `[共享类型] <限定名线形>=<完整限定名>`；
         # 同一份限定名只发一份、内容必须逐字节相同；同一个线形文件名不许对应两个限定名。
         for line in (proc.stderr or "").splitlines():
@@ -1594,7 +1703,7 @@ def build_bindings() -> list[str]:
     # 每个登记输入在 `--emit-binding` 那一轮写一份分片；这里按登记表逐个汇合。
     # 分片缺失 = 对应输入在写分片之前就失败了（上面已有失败条目），这里再点名一次避免静默。
     for subdir, scope, inputs in CODEGEN_REGISTRIES:
-        product_dir = registry_dirs[subdir]
+        product_dir = out_dir / subdir
         label = "主登记表" if not subdir else f"登记表（{subdir}）"
         part_paths = [product_dir / f"{tag}.registry.part" for _header, tag in inputs]
         missing_parts = [path for path in part_paths if not path.is_file()]
@@ -1753,30 +1862,10 @@ def main() -> None:
         codegen_failures = [f"生成段意外出错：{type(exc).__name__}: {exc}"]
     codegen_seconds = time.perf_counter() - started
     try:
-        binding_failures = build_bindings()
+        binding_failures = [] if codegen_failures else build_bindings(force=codegen_all)
     except Exception as exc:  # noqa: BLE001 — 绑定段的意外同样按"生成失败"报
         binding_failures = [f"绑定段意外出错：{type(exc).__name__}: {exc}"]
     codegen_failures.extend(binding_failures)
-    # 绑定判据（binding-stub-and-shapes 任务 2.8）：签名对拍 + 两侧对齐 + 结构桩 + 覆盖率。
-    # 产物目录由这里传进去，脚本里不再留第二份硬编码路径；stdout 原样转发，
-    # 否则判据打印的夹具桩数会被吞掉（调用方就再也看不见那 7 个未覆盖的桩）。
-    product_dir = BUILD_DIR / "codegen" / "bindings"
-    print(f"  [绑定判据] check_bindings.py --product-dir {product_dir}", flush=True)
-    try:
-        verdict = subprocess.run(
-            [sys.executable, str(PROJECT_DIR / "Tools" / "CodeGen" / "check_bindings.py"),
-             "--product-dir", str(product_dir)],
-            cwd=str(PROJECT_DIR), capture_output=True, text=True,
-            encoding="utf-8", errors="replace")
-        for line in (verdict.stdout or "").splitlines():
-            print(f"    {line}", flush=True)
-        for line in (verdict.stderr or "").splitlines():
-            print(f"    {line}", flush=True)
-        if verdict.returncode != 0:
-            codegen_failures.append(
-                f"绑定判据失败（退出码 {verdict.returncode}）：见上面 check_bindings.py 的输出")
-    except Exception as exc:  # noqa: BLE001
-        codegen_failures.append(f"绑定判据跑不起来：{type(exc).__name__}: {exc}")
     if codegen_failures:
         # Printed BEFORE the build: `build()` exits on the first compile error, and the report used to sit
         # after it — so when codegen and the compile both failed, the codegen list (the actionable one: a
