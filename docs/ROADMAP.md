@@ -184,7 +184,8 @@
 8. **在编辑器里试玩当前场景（已归档）。** 点击 Inspector 的“运行”即可用当前编辑文档的内存副本在游戏窗口验证相机与玩法输入，包含尚未保存的修改。点击“停止”或关闭游戏窗后回到原文档继续编辑。Vulkan 与 D3D12 均已验收。[试玩验收](../openspec/changes/archive/2026-12-09-play-current-editor-scene/evidence/verification.md)
 9. **在编辑器内重新编译游戏脚本（已归档）。** 保存 C# 源码后可在 Console 查看编译结果。试玩期间继续使用当前版本，停止后下一轮启用新版。生成的资源读写代码随版本切换，已加载资源保留兼容的未保存字段。[脚本重载验收](../openspec/changes/archive/2026-12-11-reload-game-scripts-in-editor/evidence/verification.md)
 10. **拆分编辑器和工程 ShaderLibrary（已归档）。** Vulkan 与 D3D12 按库查找程序、参数布局和管线，工程 shader 出错时 ImGui 仍能显示诊断。随后另立 change 实现工程 shader 保存后的后台编译与版本切换。[多库挂载规范](../openspec/specs/shader-library-mounts/spec.md) · [验收记录](../openspec/changes/archive/2026-12-11-mount-multiple-shader-libraries/verification.md)
-11. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与运行中玩法状态迁移后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
+11. **由工程决定绘制管线（下一项，已提案）。** 清除引擎和通用模板的默认场景 Renderer。先验证空工程可直接启动、两个编辑器壳与游戏均可无画面运行，再用独立 2D 工程验证公开 GPU 接口和两遍绘制。绘制注册随玩法脚本一起热重载；现有网格与相机绘制迁入可单独选择的 3D 示例。[工程绘制管线提案](../openspec/changes/project-owned-render-pipelines/proposal.md)
+12. **由验证游戏确定后续投入。** 可提前选定核心玩法，独立入口、打包和运行时部署仍属阶段 7。手柄、重绑定、资源身份与依赖跟踪、层级、实体脚本挂载和材质按实际内容安排。完整 ECS、更多导入格式、缩略图与运行中玩法状态迁移后置。物理、音频、动画和运行时 UI 随验证游戏的玩法确定优先级。
 
 若能稳定复现编辑器正常退出后 CEF 子进程仍锁住产物并阻断构建，优先修复这个构建阻塞。[构建记录](../openspec/changes/archive/2026-12-06-editor-agent-control/evidence/3.5-final-build.txt)
 
