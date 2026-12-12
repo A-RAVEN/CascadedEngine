@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-12
+**最后更新**：2026-12-13
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -171,9 +171,9 @@
 
 近期优先恢复 C# 对原生 GPUGraph 的表达能力。工程通过 CodeGen 生成的 API 组合 Pass、Batch 和 Draw，宿主管理视口借用与呈现。[网页接口方案](design.html#render-api) · [CodeGen 审计](design.html#codegen)
 
-| 顺序 | 已立项的 change | 方向 | 前置 |
+| 顺序 | 变更 | 方向 | 前置 |
 | --- | --- | --- | --- |
-| A1 | `harden-binding-lifetimes` | 修正链式返回身份与托管上传的存活期 | 可立即开始 |
+| A1 | `harden-binding-lifetimes` | 修正链式返回身份与托管上传的存活期 | 已于 2026-12-13 归档 |
 | A2 | `refactor-codegen-binding-model` | 用统一的声明与绑定描述驱动两端生成 | A1 |
 | A3 | `stabilize-binding-method-slots` | 固定重载槽位，加载时核对签名 | A2 |
 | B | `fix-gpu-graph-recording` | 验证和修复原生计算分派、交错上传 | 可与 A 线并行 |

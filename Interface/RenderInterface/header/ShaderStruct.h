@@ -1,6 +1,7 @@
 #pragma once
 // 绑定标注宏（CA_BIND / CA_BIND_INSTANTIATE）：这个头自己也进绑定面（2.2）。
 #include <CodeGenMeta.h>
+#include <BindingContracts.h>
 #include <iostream>
 #include <ShaderLibraryMount.h>
 #include "ShaderResourceHandle.h"
@@ -83,7 +84,7 @@ namespace graphics_backend
 			return *this;
 		}
 
-		inline ShaderStruct& SetImage(cacore::NameHash const& name
+		inline CA_BIND_SELF ShaderStruct& SetImage(cacore::NameHash const& name
 			, castl::shared_ptr<GPUTexture> const& pImage
 			, uint32_t elementIndex = 0)
 		{

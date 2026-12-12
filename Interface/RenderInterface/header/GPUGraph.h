@@ -6,6 +6,7 @@
 #include "ShaderProvider.h"
 #include "ShaderResourceHandle.h"
 #include <CodeGenMeta.h>
+#include <BindingContracts.h>
 #include <DebugUtils.h>
 #include <CASTL/CAFunctional.h>
 #include <CASTL/CAUnorderedMap.h>
@@ -631,8 +632,8 @@ namespace graphics_backend
 		inline GPUGraph& AddPass(ComputeBatch const& computePass);
 		inline GPUGraph& Comp(ComputeBatch const& computePass);
 		//Data Transition
-		inline GPUGraph& ScheduleData(ImageHandle const& imageHandle, void const* data, uint64_t size, uint64_t offset = 0, bool copy = true);
-		inline GPUGraph& ScheduleData(BufferHandle const& bufferHandle, void const* data, uint64_t size, uint64_t offset = 0, bool copy = true);
+		inline GPUGraph& ScheduleData(ImageHandle const& imageHandle, void const* data, uint64_t size, uint64_t offset = 0, CA_BIND_REQUIRE_COPY bool copy = true);
+		inline GPUGraph& ScheduleData(BufferHandle const& bufferHandle, void const* data, uint64_t size, uint64_t offset = 0, CA_BIND_REQUIRE_COPY bool copy = true);
 		template<typename TVector>
 		GPUGraph& ScheduleData(ImageHandle const& imageHandle, TVector const& imageVector)
 		{

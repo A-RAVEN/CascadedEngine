@@ -807,6 +807,48 @@ namespace Scripting.Managed
         internal static ScriptRenderGraph TextureGraph;
         internal static ScriptShaderStruct TextureParams;
         internal static ScriptTexture TextureProbeTexture;
+        private static GPUGraph uploadOffsetProbe;
+
+        // Never execute a negative graph, even if a broken binding accepted a borrowed pointer.
+        private static unsafe void CheckUploadOwnership()
+        {
+            var image = ImageHandle.FromName("probe");
+            var buffer = BufferHandle.FromName("probe");
+            byte[] data = { 7, 11, 13, 17 };
+            int rejected = 0;
+            foreach (bool useImage in new[] { true, false })
+            {
+                using var managed = GPUGraph.Create();
+                try
+                {
+                    if (useImage) managed.ScheduleData(image, data, 0, false);
+                    else managed.ScheduleData(buffer, data, 0, false);
+                }
+                catch (ArgumentException ex) when (ex.ParamName == "copy")
+                {
+                    if (managed.GetPassIndices().Length == 0) ++rejected;
+                }
+
+                using var raw = GPUGraph.Create();
+                void* self = raw.NativeSelf.ToPointer();
+                var schedule = useImage ? GPUGraphBindings.ScheduleData : GPUGraphBindings.ScheduleData_2;
+                fixed (byte* name = "probe"u8)
+                fixed (byte* bytes = data)
+                    schedule(self, useImage ? image.Kind : buffer.Kind, 0, name, 5, bytes, 4, 0, 0);
+                try { GPUGraphBindings.ThrowIfFailed(self); }
+                catch (GPUGraphException ex) when (ex.Code == 1010)
+                {
+                    if (raw.GetPassIndices().Length == 0) ++rejected;
+                }
+            }
+            if (rejected != 4)
+                throw new InvalidOperationException($"ScheduleData copy=false rejected without recording {rejected}/4");
+
+            // Native test reads both nonzero offsets and copied bytes. Never execute these synthetic names.
+            uploadOffsetProbe = GPUGraph.Create();
+            uploadOffsetProbe.ScheduleData(image, data, 12, true).ScheduleData(buffer, data, 24, true);
+            Array.Clear(data);
+        }
 
         /// <summary>
         /// 纹理采样探针（csharp-render-texture-sampling 任务 3.2）：一次 `CreateTexture` 完成
@@ -880,8 +922,10 @@ namespace Scripting.Managed
             // 2×2 纹理：正常全黄 (255,255,0,255)、bad-texture-color 全青 (0,255,255,255)。
             // 16 字节 = 2 × 2 × 4，必须等于 GetImageByteSize(2, 2, RGBA8)，否则适配层当场拒绝。
             byte[] texels = CSharpTextureProbe.BuildTexelBytes(badTextureColor);
+            if (mode.Length == 0) CheckUploadOwnership();
             TextureProbeTexture = backend.CreateTexture(CSharpTextureProbe.TextureName,
-                CSharpTextureProbe.TextureWidth, CSharpTextureProbe.TextureHeight, texels);
+                CSharpTextureProbe.TextureWidth, CSharpTextureProbe.TextureHeight,
+                mode.Length == 0 ? new byte[texels.Length] : texels);
             if (TextureProbeTexture == null)
             {
                 throw new InvalidOperationException(
@@ -902,6 +946,15 @@ namespace Scripting.Managed
             };
             CheckStatus(TextureGraph.AddBuffer(CSharpTextureProbe.VertexBufferName, vertexDescriptor,
                 vertexBytes), TextureGraph, "AddBuffer(顶点)");
+            if (mode.Length == 0)
+            {
+                // The initial texture was black. Only the delayed upload can produce yellow.
+                TextureGraph.Native.ScheduleData(ImageHandle.FromGPUTexture(TextureProbeTexture.Native),
+                    texels, 0, true);
+                Array.Clear(texels);
+                Array.Clear(vertexBytes);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            }
             CheckStatus(TextureGraph.SetPositionTextureStream(CSharpTextureProbe.VertexBufferName,
                 CSharpTextureProbe.VertexStride, CSharpTextureProbe.PositionOffset,
                 CSharpTextureProbe.TexcoordOffset), TextureGraph, "SetPositionTextureStream");
@@ -961,6 +1014,7 @@ namespace Scripting.Managed
             // 对象句柄必须在 disposed 步之前取：释放后租约里的句柄归零。
             ulong textureToken = TextureProbeTexture.Token;
             string extras = $" texture={textureToken} textureSelf={TextureProbeTexture.NativeSelf}";
+            if (mode.Length == 0) extras += $" offsetGraphSelf={uploadOffsetProbe.NativeSelf}";
             if (TextureGraph != null)
             {
                 extras += $" boundTexture0={TextureGraph.GetBoundImageToken(0, CSharpTextureProbe.TextureField)}" +
@@ -1035,6 +1089,8 @@ namespace Scripting.Managed
         /// </summary>
         internal static void ReleaseTextureSurfaces()
         {
+            uploadOffsetProbe?.Dispose();
+            uploadOffsetProbe = null;
             if (TextureProbeTexture != null)
             {
                 TextureProbeTexture.ReleaseNative();

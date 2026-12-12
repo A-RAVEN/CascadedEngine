@@ -1418,6 +1418,8 @@ namespace bindemit
         bool isVirtual = false;        // virtual（含非纯虚）—— 反向投影只绑可覆写的虚方法
         bool isStatic = false;         // 静态成员函数（任务 2.3 只接"返回纯标量记录的静态工厂"）
         bool isTemplate = false;       // 成员函数模板（① 类：显式排除或生成期拒绝）
+        bool invalidSelf = false;
+        std::string requiredCopyParam;
         bool returnsSelfRef = false;   // 返回本类引用（任务 2.2：C ABI 投影成 void，C# 返回 this）
         // C ABI 槽名：同名重载第 1 槽保持原名，第 2 槽起 `_<序数>`（任务 2.4）；
         // 2.2 过渡期同名第二槽留空 = 不绑（由 CA_BIND_SKIP 之外的临时口径处理）。
@@ -2155,6 +2157,77 @@ namespace bindemit
         }
         return false;
     }
+    // Accept a self-return projection only for the declaring record itself. A reference
+    // to another object of that type is not a fluent call. Keep the runtime check even
+    // for a proven body: a virtual override can return a different instance.
+    bool hasBindingAnnotation(CXCursor cursor, const char* name)
+    {
+        struct Annotation { const char* name; bool found; } search{name, false};
+        clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData data) {
+            auto& target = *static_cast<Annotation*>(data);
+            if (clang_getCursorKind(child) == CXCursor_AnnotateAttr &&
+                toStd(clang_getCursorSpelling(child)) == target.name)
+            {
+                target.found = true;
+                return CXChildVisit_Break;
+            }
+            return CXChildVisit_Continue;
+        }, &search);
+        return search.found;
+    }
+
+    bool returnsCurrentObject(CXCursor method)
+    {
+        CXCursor definition = clang_getCursorDefinition(method);
+        if (clang_Cursor_isNull(definition)) return false;
+        struct Proof { bool seen = false, valid = true; } proof;
+        clang_visitChildren(definition, [](CXCursor child, CXCursor, CXClientData data) {
+            auto& result = *static_cast<Proof*>(data);
+            const auto kind = clang_getCursorKind(child);
+            if (kind == CXCursor_LambdaExpr || kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl)
+                return CXChildVisit_Continue;
+            if (kind != CXCursor_ReturnStmt) return CXChildVisit_Recurse;
+            result.seen = true;
+            CXTranslationUnit tu = clang_Cursor_getTranslationUnit(child);
+            CXToken* tokens = nullptr;
+            unsigned count = 0;
+            clang_tokenize(tu, clang_getCursorExtent(child), &tokens, &count);
+            std::string expression;
+            for (unsigned i = 0; i < count; ++i)
+                if (clang_getTokenKind(tokens[i]) != CXToken_Comment)
+                    expression += toStd(clang_getTokenSpelling(tu, tokens[i]));
+            clang_disposeTokens(tu, tokens, count);
+            // Deliberately conservative: indirect calls and macros need a contract.
+            result.valid = expression == "return*this" || expression == "return(*this)";
+            return result.valid ? CXChildVisit_Continue : CXChildVisit_Break;
+        }, &proof);
+        return proof.seen && proof.valid;
+    }
+
+    void collectReferenceContract(CXCursor cursor, MethodSignature& method)
+    {
+        const bool declared = hasBindingAnnotation(cursor, "ca.bind.self");
+        auto type = clang_getCanonicalType(clang_getCursorResultType(cursor));
+        if (type.kind == CXType_LValueReference || type.kind == CXType_RValueReference)
+        {
+            const auto target = clang_getTypeDeclaration(clang_getPointeeType(type));
+            const auto owner = clang_getCursorSemanticParent(cursor);
+            if (clang_equalCursors(clang_getCanonicalCursor(target), clang_getCanonicalCursor(owner)))
+            {
+                method.returnsSelfRef = type.kind == CXType_LValueReference && !method.isStatic &&
+                                        (declared || returnsCurrentObject(cursor));
+                method.invalidSelf = !method.returnsSelfRef;
+                return;
+            }
+            // A different namespace can contain another record with the same short name.
+            if (!clang_Cursor_isNull(target) && toStd(clang_getCursorSpelling(target)) ==
+                                                  toStd(clang_getCursorSpelling(owner)))
+                method.invalidSelf = true;
+        }
+        if (declared) method.invalidSelf = true;
+    }
+
+
     CXChildVisitResult collectMethods(CXCursor cursor, CXCursor, CXClientData data)
     {
         auto* collector = static_cast<MethodCollector*>(data);
@@ -2181,6 +2254,8 @@ namespace bindemit
             return CXChildVisit_Continue;
         }
         method.isTemplate = isTemplate;
+        method.isStatic = clang_CXXMethod_isStatic(cursor) != 0u;
+        collectReferenceContract(cursor, method);
         if (isTemplate)
         {
             // FunctionTemplate 游标上取不到"函数类型"（Clang 报 Invalid），但可以从子游标读到
@@ -2228,7 +2303,6 @@ namespace bindemit
         }
         method.isPure = clang_CXXMethod_isPureVirtual(cursor) != 0u;
         method.isVirtual = clang_CXXMethod_isVirtual(cursor) != 0u;
-        method.isStatic = clang_CXXMethod_isStatic(cursor) != 0u;
         method.isConst = clang_CXXMethod_isConst(cursor) != 0u;
 
         const CXType functionType = clang_getCursorType(cursor);
@@ -2245,6 +2319,12 @@ namespace bindemit
             const std::string argumentType = toStd(clang_getTypeSpelling(argumentCXType));
             const std::string argumentName = toStd(clang_getCursorSpelling(argument));
             method.params.emplace_back(argumentType, argumentName);
+            if (hasBindingAnnotation(argument, "ca.bind.require_copy"))
+            {
+                const bool valid = method.requiredCopyParam.empty() && !argumentName.empty() &&
+                                   clang_getCanonicalType(argumentCXType).kind == CXType_Bool;
+                method.requiredCopyParam = valid ? argumentName : "<invalid>";
+            }
             method.paramCanonicalSpellings.push_back(
                 toStd(clang_getTypeSpelling(clang_getCanonicalType(argumentCXType))));
             method.paramKinds.push_back(static_cast<int>(clang_getCanonicalType(argumentCXType).kind));
@@ -9457,6 +9537,14 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             std::map<std::string, int> nameCounts;
             for (MethodSignature& method : shape.methods)
             {
+                if (method.invalidSelf && !method.skipped)
+                {
+                    std::fprintf(stderr, "CodeGen: %s::%s cannot prove self reference (CA_BIND_SELF)\n",
+                                 shape.qualifiedName.c_str(), method.name.c_str());
+                    clang_disposeTranslationUnit(unit);
+                    clang_disposeIndex(index);
+                    return 1;
+                }
                 if (method.isTemplate)
                 {
                     // 模板成员本身**不出槽**（D9）：它的具体形态由 `CA_BIND_INSTANTIATE` 的展开
@@ -9465,9 +9553,6 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     method.abiName.clear();
                     continue;
                 }
-                const std::string bare = bareType(method.returnSpelling);
-                method.returnsSelfRef = method.returnSpelling.find('&') != std::string::npos &&
-                                        !bare.empty() && unqualifiedName(bare) == shape.name;
                 const int ordinal = ++nameCounts[method.name];
                 // 任务 2.4：第 1 槽保持现名，第 2 槽起 `_<序数>`（既有产物逐字节锚不受影响）。
                 method.abiName = ordinal == 1 ? method.name
@@ -9539,6 +9624,14 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                                          method.params[paramIndex - 1].second.c_str(),
                                          method.params[paramIndex + 1].second.c_str());
                         }
+                        ++windowProblems;
+                    }
+                    if (!method.requiredCopyParam.empty() &&
+                        (method.requiredCopyParam == "<invalid>" || method.windowLengthByPointer.empty() ||
+                         (!method.returnsSelfRef && method.returnKind != CXType_Void)))
+                    {
+                        std::fprintf(stderr, "CodeGen: %s::%s requires a bool copy flag and a byte window on a void/fluent method\n",
+                                     shape.qualifiedName.c_str(), method.name.c_str());
                         ++windowProblems;
                     }
                 }
@@ -9699,15 +9792,6 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                         clone.abiName = method.name + "_" + typeToken(typeName);
                         clone.ownerName = shape.name;
                         clone.ownerQualified = shape.qualifiedName;
-                        // 自返回识别在这一步之后不再重跑（槽名已定），克隆体自己算一次：
-                        // `ShaderStruct::SetValue` 返回 `ShaderStruct&`，托管侧要能继续链。
-                        {
-                            const std::string cloneReturnBare = bareType(clone.returnSpelling);
-                            clone.returnsSelfRef =
-                                clone.returnSpelling.find('&') != std::string::npos &&
-                                !cloneReturnBare.empty() &&
-                                unqualifiedName(cloneReturnBare) == shape.name;
-                        }
                         clone.templateParams.clear();
                         clone.instantiateTypes.clear();
                         expansions.push_back(std::move(clone));
@@ -10554,8 +10638,11 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             std::string cpp;
             // 本接口的限定名线形（D2/D6）：C ABI 槽名、产物文件名与文件内 C++ 辅助标识符统一用它作前缀。
             const std::string linear = qualifiedLinearName(shape.qualifiedName);
+            // 序列化块或强制复制的内存窗使用 BAD_BLOCK_PAYLOAD。
             // 序列化块四条错误码只在"确实用了序列化块"的接口产物里出现：既有接口的产物
             // 因此逐字节不变（本批的回归硬锚），而用了块的接口仍能逐项点名。
+            const bool needsCopyCheck = std::any_of(shape.methods.begin(), shape.methods.end(),
+                [](const MethodSignature& m) { return !m.requiredCopyParam.empty(); });
             const bool usesSerializedBlocks = [&shape]() {
                 for (MethodSignature const& method : shape.methods)
                 {
@@ -10570,6 +10657,9 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 return false;
             }();
             cpp += "// 由 CodeGen --emit-binding 生成，勿手改。\n#pragma once\n#include <stdint.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <string.h>\n#include <exception>\n#include <mutex>\n#include <vector>\n#include <type_traits>\n";
+            if (std::any_of(shape.methods.begin(), shape.methods.end(),
+                            [](const MethodSignature& m) { return m.returnsSelfRef; }))
+                cpp += "#include <memory>\n";
             // 接口自己的声明从哪来：写源头的文件名（用基名，靠调用方的 include 目录解析）。
             // 真实接口（例如 IWindow）在模块自己的头目录里，构建时那条目录一定在 include 路径上。
             {
@@ -11413,6 +11503,12 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 // 每个 thunk 入口先清一次（任务 5.10）：读到 0 只可能表示"这次调用没出错"。
                 // 上一次失败留下的码不会粘在这里 —— D8 的误抛就是粘出来的。
                 thunkDefs += "    " + linear + "_clearError(self);\n";
+                if (!method.requiredCopyParam.empty())
+                {
+                    thunkDefs += "    if (!" + method.requiredCopyParam + ") { " + linear +
+                                 "_setError(self, " + linear +
+                                 "_ERROR_BAD_BLOCK_PAYLOAD, \"Managed byte uploads require a copy\"); return; }\n";
+                }
                 bool simpleShape = true;
                 for (Projected const& projected : params)
                 {
@@ -11930,7 +12026,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 }
                 else if (method.returnsSelfRef && nativeArgsSupported)
                 {
-                    // 返回自身引用（任务 2.2）：C ABI 槽是 void；原生返回的 *this 就是 self，不需要写回。
+                    // A virtual override or an explicitly annotated declaration may violate the contract.
                     thunkDefs += nativePrelude;
                     thunkDefs += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
                     std::string call = "object->" + method.name + "(";
@@ -11939,7 +12035,9 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                         call += (index == 0 ? "" : ", ") + nativeArgs[index];
                     }
                     call += ")";
-                    thunkDefs += "    " + call + ";\n";
+                    thunkDefs += "    if (std::addressof(" + call + ") != object) { " + linear +
+                                 "_setError(self, " + linear + "_ERROR_BAD_OBJECT_HANDLE, \"" +
+                                 method.name + " did not return this\"); return; }\n";
                 }
                 else if (stringCallable && returnType == "void" && isDirectReturn && nativeArgsSupported)
                 {
@@ -12198,7 +12296,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
             // 裸字面量；`check_bindings.py` 的 `ERROR_CODE_TABLE` 与 README 的错误码表跟它逐项对齐。
             for (BindErrorCode const& errorCode : kBindErrorCodes)
             {
-                if (!usesSerializedBlocks &&
+                if (!usesSerializedBlocks && !needsCopyCheck &&
                     std::strncmp(errorCode.name, "BAD_BLOCK_", 10) == 0)
                 {
                     continue;
@@ -12662,7 +12760,7 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                 // 错误标识在 C# 侧也具名（本 change 任务 4.3）：桥与表面代码不许手抄数字。
                 for (BindErrorCode const& errorCode : kBindErrorCodes)
                 {
-                    if (!usesSerializedBlocks &&
+                    if (!usesSerializedBlocks && !needsCopyCheck &&
                         std::strncmp(errorCode.name, "BAD_BLOCK_", 10) == 0)
                     {
                         continue;
@@ -13262,6 +13360,11 @@ std::string* twoStepRecordShort = nullptr, std::string* twoStepScalarElement = n
                     // 已释放的表面对象：调用 MUST 在托管侧被挡下（ObjectDisposedException），不得进入 thunk。
                     cs += "            if (lease.Disposed) { throw new ObjectDisposedException(\"" + shape.name +
                           "\"); }\n";
+                    if (!method.requiredCopyParam.empty())
+                    {
+                        const auto& flag = method.requiredCopyParam;
+                        cs += "            if (!" + flag + ") throw new ArgumentException(\"Managed byte uploads require a copy\", nameof(" + flag + "));\n";
+                    }
                     if (isBorrowable)
                     {
                         // 借用对象只在回调执行期间可用：任何方法进 native 之前先查作用域。

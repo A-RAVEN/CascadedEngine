@@ -49,6 +49,7 @@ namespace
 	class FakeNativeShape final : public ca_bind_fixture::IBindNativeShape
 	{
 	public:
+		FakeNativeShape* alternate = nullptr;
 		uint32_t GetCounter() const override { return counter; }
 
 		void SetCounter(uint32_t value) override
@@ -61,6 +62,7 @@ namespace
 		{
 			counter += value;
 			chainOrder.push_back(value);
+			if (alternate) return *alternate;
 			return *this;
 		}
 
@@ -326,6 +328,12 @@ bool RunBindingsNativeShapesTest()
 		"链式两次调用后原生计数应为 9 + 3 + 4 = 16") && ok;
 	ok = Expect(fake.chainOrder.size() == 2u && fake.chainOrder[0] == 3u && fake.chainOrder[1] == 4u,
 		"链式两次调用的顺序与实参没有按声明顺序到达原生实现") && ok;
+	FakeNativeShape other;
+	fake.alternate = &other;
+	ca_bind_fixture__IBindNativeShape__ChainAdd(&fake, 0u);
+	ok = Expect(ca_bind_fixture__IBindNativeShape__LastErrorCode(&fake) == 1011,
+		"ChainAdd 返回另一实例却被当作当前对象") && ok;
+	fake.alternate = nullptr;
 
 	// ---- 静态工厂（任务 2.3）：返回纯标量记录，字段逐项到达 ----
 	const NativeCountC count = ca_bind_fixture__IBindNativeShape__MakeTally(&fake, 41u);

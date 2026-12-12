@@ -1,5 +1,26 @@
 # CodeGen —— 把带标注的 C++ 类型变成代码的构建期工具
 
+## 链式返回与上传存活期
+
+绑定带当前类左值引用返回值的方法时，工具检查规范类型和每个 return。直接返回 `*this` 可自动识别。定义不可见或转发到另一重载时，可在方法声明前加 `CA_BIND_SELF`，由声明者保证返回当前实例。标注来自 `BindingContracts.h`。原生桥会核对实际地址，错误的虚函数覆盖或契约违反返回 1011。未证明且未声明的方法在生成期返回 1 并报告限定签名。不能用该标注表达借用子对象。
+
+上传会在返回后继续使用数组时，在已配对字节窗的 bool 参数前加 `CA_BIND_REQUIRE_COPY`。例如图像与缓冲统一使用 `graph.ScheduleData(handle, bytes, offset, true)`，返回后可改写原数组。传 false 时 C# 抛 ArgumentException，直接走生成函数表会收到 1010，两者均不会录制。原生 C++ 直接调用仍由调用者管理数据存活期。
+
+在仓库根目录运行 `python -X utf8 Tools/CodeGen/check_binding_identity.py`。成功退出 0，任一判定不符退出 1。下面是 Debug 的实测输出，exit 是被测生成器的退出码。显式契约允许通过生成，实际地址由 CoreTests 的虚函数覆盖用例检查。
+
+```text
+Self PASS exit 0
+Other PASS exit 1
+Mixed PASS exit 1
+Foreign PASS exit 1
+Missing PASS exit 1
+Promise PASS exit 0
+Liar PASS exit 0
+WrongType PASS exit 1
+WrongCopy PASS exit 1
+```
+
+
 `Tools/CodeGen/CodeGenMain.cpp` 编译出的 `CodeGen.exe` 是一个**命令行工具**：给它一个头文件和一个类型名，
 它用 libclang 解析该类型，读出**声明顺序的字段表**，再按请求发射三选一的代码片段（反射描述符 / 序列化
 特化 / 哈希特化）。它**不是**引擎的一部分：引擎不链接 libclang，这个工具只在构建期跑。

@@ -3819,6 +3819,26 @@ void TestCSharpTextureSampling(TestContext& ctx)
 	{
 		fail("E_TEX_READINGS", "托管读数行 `[托管 读数] probe=texture` 没有出现在日志里");
 	}
+	if (mode.empty())
+	{
+		auto* offsetGraph = reinterpret_cast<graphics_backend::GPUGraph*>(
+			static_cast<uintptr_t>(readings.U64("offsetGraphSelf")));
+		if (!offsetGraph || offsetGraph->GetDataTransfers().size() != 1)
+			fail("E_TEX_UPLOAD", "Missing managed upload probe");
+		auto const& transfer = offsetGraph->GetDataTransfers().front();
+		auto const& bytes = offsetGraph->GetUploadDataHolder().m_Data;
+		auto check = [&](auto const& uploads, uint64_t offset) {
+			if (uploads.size() != 1) return false;
+			auto const& ref = uploads.front().second;
+			constexpr std::array<uint8_t, 4> expected{7, 11, 13, 17};
+			return ref.copied && !ref.pData && ref.dstOffset == offset && ref.dataSize == expected.size()
+				&& ref.dataIndex <= bytes.size() && bytes.size() - ref.dataIndex >= expected.size()
+				&& std::equal(expected.begin(), expected.end(), bytes.data() + ref.dataIndex);
+		};
+		if (!check(transfer.m_ImageDataUploads, 12) || !check(transfer.m_BufferDataUploads, 24))
+			fail("E_TEX_UPLOAD", "Copied upload bytes or destination offsets changed");
+		CA_LOG("ScheduleData copy=false rejected 4/4, image offset=12, buffer offset=24, copied bytes matched after GC");
+	}
 
 	ProbeNativeObjects objects = ResolveProbeObjects(readings);
 	if (objects.graph == nullptr)

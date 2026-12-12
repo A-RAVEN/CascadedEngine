@@ -395,11 +395,11 @@ static GPUGraph Record(GPUGraph graph, RenderPass pass,
 <h2>CodeGen 审计与重构</h2>
 <p><span class="tag">设计提案 · 尚未实现</span> 建议保留 libclang、已有的对象句柄和函数表，把“C++ 声明如何变成 C# 接口”独立成一个可检查的步骤。图、Pass、Batch 和 Draw 的公开写法都应从 C++ 获得。宿主只定义视口与游戏会话的约束。</p>
 <p class="links"><a href="#cg-probes">复现实验</a><a href="#cg-coverage">生成范围</a><a href="#cg-builders">如何生成链式调用</a><a href="#cg-stages">重构顺序</a></p>
-<h3 id="cg-probes">优先处理的三个问题</h3>
-<p>以下两个最小实验在临时目录用当前 Debug 的 CodeGen.exe 执行了绑定生成，并对照生成的 C++ 和 C#。项目原有的 check_bindings 检查通过。下表区分已复现的生成结果与静态检查发现的风险。</p>
-<table><thead><tr><th>证据</th><th>影响与建议</th></tr></thead><tbody>
-<tr><td>静态检查<br>上传数据存活期</td><td>ScheduleData 接受 byte[] 和 copy。C# 仅在调用期间固定数组，原生 copy=false 分支会保存指针供稍后使用。现有上传辅助方法传 true，但公开绑定仍允许传 false。第一步让托管数组入口只允许复制，旧签名传 false 时明确拒绝。未来零拷贝需要独立的内存所有者和完成通知。</td></tr>
-<tr><td>已复现<br>返回了错误对象</td><td>生成器看到同名类型的引用返回值就假定它等于 this。下面两个方法均通过生成，原生桥均丢弃返回值，C# 均返回 this。第二个结果错误。改为核对完整类型与引用种类，再验证所有返回路径，无法证明时要求显式标注或报错。调试模式可核对实际地址。</td></tr>
+<h3 id="cg-probes">返回对象与数组存活期</h3>
+<p>以下是用临时声明和真实生成器核对的结果。表中的状态区分已完成的修复和待实施的设计。</p>
+<table><thead><tr><th>状态</th><th>行为及使用方式</th></tr></thead><tbody>
+<tr><td>已修复<br>上传存活期</td><td>图像和缓冲均用 <code>graph.ScheduleData(handle, bytes, offset, true)</code>。调用返回前图已复制数据，可以复用原数组。传 false 时托管入口抛 ArgumentException，原生桥返回 1010，图中不会留下传输记录。</td></tr>
+<tr><td>已修复<br>返回对象身份</td><td>同类型引用也可能指向另一实例。下方 Self 可生成链式调用，Other 会被拒绝。转发方法可用 CA_BIND_SELF 声明契约。原生桥在调用后核对地址，虚函数覆盖违反契约时返回 1011。</td></tr>
 <tr><td>已复现<br>重载改变函数表</td><td>互换 Set(int) 和 Set(float) 的声明顺序，生成的首槽 Set 从 int 变成 float，Set_2 也随之交换。两端同步生成时仍能匹配。若混用不同版本，单靠接口编号无法判定槽位是否相同。应固定每个签名的槽位并在加载时校验整张表。</td></tr>
 </tbody></table>
 <pre><code>// C++ 最小复现。两个返回值的类型完全相同。
@@ -409,7 +409,7 @@ public:
     Probe&amp; Self()  { return *this; }
     Probe&amp; Other() { static Probe other; return other; }
 };</code></pre>
-<p>给原生对象生成链式方法时，标注应表达“返回当前对象”这个契约。普通 <code>T&amp;</code> 还可能表示其他实例或借用子对象。后两种情况需要明确所有者和有效期。当前无法表达时，生成失败比悄悄改变语义更容易排查。</p>
+<p>给原生对象生成链式方法时，标注表达“返回当前对象”这个契约。普通 <code>T&amp;</code> 还可能表示其他实例或借用子对象。后两种情况需要明确所有者和有效期。当前无法表达时，生成失败比悄悄改变语义更容易排查。</p>
 <h3>原生端也有三处需要先核实</h3>
 <p>下面是阅读当前 C++ 实现得到的结论，尚未执行 GPU 回归。即使生成代码与原生完全一致，这些问题也会跟着进入 C#。</p>
 <ul>
@@ -455,9 +455,9 @@ batch.DrawCall(DrawCall::New().Draw(6));</code></pre>
 <tr><td>⑤ 构建与诊断</td><td>保留现有独立工具构建、输入指纹和增量生成。增加可比较的接口清单，列出新增、变化、拒绝和原因。临时目录完成全部生成和验证后再发布产物。工具链路径应允许通过构建配置指定，减少对本机 LLVM 目录的依赖。</td></tr>
 </tbody></table>
 <h3 id="cg-stages">近期路线图与验收</h3>
-<p>托管游戏模块与可选 ECS 原型已于 2026 年 12 月 12 日归档。下列六项已立项，尚未实施。先从 A1 和 B 开始，两条线在 C 汇合。</p>
+<p>托管游戏模块与可选 ECS 原型已于 2026 年 12 月 12 日归档。以下是六项变更的依赖顺序。先从 A1 和 B 开始，两条线在 C 汇合。</p>
 <table><thead><tr><th>顺序</th><th>交付目标</th></tr></thead><tbody>
-<tr><td>A1</td><td>修复返回对象身份和上传数据存活期。<br><code>harden-binding-lifetimes</code></td></tr>
+<tr><td>A1 · 已完成</td><td>修复返回对象身份和上传数据存活期。<br><code>harden-binding-lifetimes</code></td></tr>
 <tr><td>A2</td><td>沿用 A1 的规则，统一两端生成所需的类型与调用描述。<br><code>refactor-codegen-binding-model</code></td></tr>
 <tr><td>A3</td><td>基于 A2 的签名固定方法槽位，拒绝加载不兼容的函数表。<br><code>stabilize-binding-method-slots</code></td></tr>
 <tr><td>B</td><td>独立验证和修复原生计算分派与交错上传，提供 C++ 对照。<br><code>fix-gpu-graph-recording</code></td></tr>

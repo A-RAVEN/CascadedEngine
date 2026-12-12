@@ -1293,20 +1293,14 @@ def resolve_interface_header(product_text: str) -> Path | None:
     return None
 
 
-def is_self_return(interface: str, declared: str) -> bool:
-    """`declarations` 里的返回拼写是不是"该接口自身的引用"（任务 2.2 的丢返回值豁免）。
-
-    识别口径（写死，不放宽）：末尾必须是 `&`；去掉末尾 `const` 后的短名必须等于接口名。
-    因此 `IBindNativeShape&` / `IBindNativeShape const&` 豁免；
-    `castl::shared_ptr<BindScalarThing>` / `uint32_t` 这类非自身引用仍然按"丢返回值"拒绝。
-    """
-    text = " ".join(declared.split())
-    if not text.endswith("&"):
+def is_self_return(interface: str, declared: str, body: str) -> bool:
+    """Only exempt an lvalue reference when the thunk checks the actual returned address."""
+    core = re.sub(r"\bconst\b", "", declared).replace(" ", "")
+    if core not in {interface + "&", interface.rsplit("::", 1)[-1] + "&"}:
         return False
-    core = text[:-1].strip()
-    if core.endswith("const"):
-        core = core[:-len("const")].strip()
-    return core.rsplit("::", 1)[-1] == interface
+    return bool(re.search(r"if\s*\(\s*std::addressof\(object->\w+\(.*?\)\)\s*!=\s*object\s*\)"
+                          r"\s*\{[^}]*_setError\(self,[^}]*_ERROR_BAD_OBJECT_HANDLE,[^}]*return;",
+                          strip_comments(body), re.S))
 
 
 def self_test_self_return_exemption() -> int:
@@ -1317,7 +1311,10 @@ def self_test_self_return_exemption() -> int:
     `is_self_return` 的两组输入做自检：写宽成"任何返回值都豁免"时，`IBindRow09` 的
     `castl::shared_ptr<BindScalarThing>` 会被误判为豁免 ⇒ 自检立刻红。
     """
+    guarded = 'if (std::addressof(object->F()) != object) { X_setError(self, X_ERROR_BAD_OBJECT_HANDLE, "fail"); return; }'
     cases = [
+        ("test::Device", "other::Device&", False),
+        ("Device", "Device&&", False),
         ("IBindNativeShape", "IBindNativeShape&", True),
         ("IBindNativeShape", "IBindNativeShape const&", True),
         ("IBindRow09", "castl::shared_ptr<BindScalarThing>", False),
@@ -1325,7 +1322,7 @@ def self_test_self_return_exemption() -> int:
     ]
     problems: list[str] = []
     for interface, declared, expected in cases:
-        actual = is_self_return(interface, declared)
+        actual = is_self_return(interface, declared, guarded) and not is_self_return(interface, declared, "object->F();")
         if actual != expected:
             problems.append(
                 f"  自返回豁免自检：{interface} + `{declared}` 期望 "
@@ -1390,7 +1387,7 @@ def check_stubs(product_dir: Path) -> tuple[int, int, int, list[str], list[str],
                 continue
             # 独立红条件（design D2 第 4 条）：投影成 void，而实现返回的不是 void ⇒ 调了但丢结果
             if projected_void and member in declarations and declarations[member] != "void":
-                if is_self_return(interface, declarations[member]):
+                if is_self_return(path.name.removesuffix(".Bindings.cpp").replace("__", "::"), declarations[member], body):
                     # 返回本类引用的链式方法：C ABI 就是 void（托管侧返回 this），不算丢返回值。
                     continue
                 if is_real:
