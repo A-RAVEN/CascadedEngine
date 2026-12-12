@@ -410,12 +410,12 @@ public:
     Probe&amp; Other() { static Probe other; return other; }
 };</code></pre>
 <p>给原生对象生成链式方法时，标注表达“返回当前对象”这个契约。普通 <code>T&amp;</code> 还可能表示其他实例或借用子对象。后两种情况需要明确所有者和有效期。当前无法表达时，生成失败比悄悄改变语义更容易排查。</p>
-<h3>原生端也有三处需要先核实</h3>
-<p>下面是阅读当前 C++ 实现得到的结论，尚未执行 GPU 回归。即使生成代码与原生完全一致，这些问题也会跟着进入 C#。</p>
+<h3>怎样确认原生图录制正确？</h3>
+<p>下列问题已修复。Vulkan 和 D3D12 分别通过了记录检查、双内核、交错上传、空图及计算缓冲五个用例。</p>
 <ul>
-<li><code>ComputeDispatch.Dispatch(x,y,z)</code> 的赋值写成了 <code>x = x</code> 等形式，参数遮蔽了成员。用非对称值 2、3、5 检查三个成员是否真的改变。</li>
-<li><code>ComputeBatch.Dispatch(shader, kernel, x, y, z, params)</code> 校验了 kernel 名称，随后创建记录时只传入 shader 和维度。测试应同时读取 kernel 和参数表，确认两者都进入了新记录。</li>
-<li>两种 ScheduleData 在切换到传输阶段时登记新的下标，却只在传输数组为空时新增元素。按“上传 → 绘制 → 再上传”录制时，第二段可能引用不存在的传输记录。应验证阶段下标、记录数和两次上传的目标。</li>
+<li><code>ComputeDispatch.Dispatch(2, 3, 5)</code> 会更新记录的三个维度。三个值不同，能检测顺序颠倒或参数遮蔽。</li>
+<li>同一着色器文件可指定不同计算入口。批次保存每次 Dispatch 的入口名和参数，两后端按入口选程序。验证用例读回两张图，红色三角形应分别出现在左侧与右侧。</li>
+<li>相邻的图像与缓冲上传使用同一传输段。中间插入绘制后，再次上传会创建新段。按“上传 → 绘制 → 上传 → 绘制”录制时，两次采样分别读回蓝色和红色。</li>
 </ul>
 <h3 id="cg-coverage">哪些能由 CodeGen 负责？</h3>
 <table><thead><tr><th>范围</th><th>生成方式和限制</th></tr></thead><tbody>
@@ -455,12 +455,12 @@ batch.DrawCall(DrawCall::New().Draw(6));</code></pre>
 <tr><td>⑤ 构建与诊断</td><td>保留现有独立工具构建、输入指纹和增量生成。增加可比较的接口清单，列出新增、变化、拒绝和原因。临时目录完成全部生成和验证后再发布产物。工具链路径应允许通过构建配置指定，减少对本机 LLVM 目录的依赖。</td></tr>
 </tbody></table>
 <h3 id="cg-stages">近期路线图与验收</h3>
-<p>托管游戏模块与可选 ECS 原型已于 2026 年 12 月 12 日归档。以下是六项变更的依赖顺序。先从 A1 和 B 开始，两条线在 C 汇合。</p>
+<p>托管游戏模块与可选 ECS 原型已于 2026 年 12 月 12 日归档。以下是六项变更的依赖顺序。A1 和 B 已完成，两条线在 C 汇合。</p>
 <table><thead><tr><th>顺序</th><th>交付目标</th></tr></thead><tbody>
 <tr><td>A1 · 已完成</td><td>修复返回对象身份和上传数据存活期。<br><code>harden-binding-lifetimes</code></td></tr>
 <tr><td>A2</td><td>沿用 A1 的规则，统一两端生成所需的类型与调用描述。<br><code>refactor-codegen-binding-model</code></td></tr>
 <tr><td>A3</td><td>基于 A2 的签名固定方法槽位，拒绝加载不兼容的函数表。<br><code>stabilize-binding-method-slots</code></td></tr>
-<tr><td>B</td><td>独立验证和修复原生计算分派与交错上传，提供 C++ 对照。<br><code>fix-gpu-graph-recording</code></td></tr>
+<tr><td>B · 已完成</td><td>独立验证和修复原生计算分派与交错上传，提供 C++ 对照。<br><code>fix-gpu-graph-recording</code></td></tr>
 <tr><td>C</td><td>A3 和 B 完成后，生成可组合的绘制接口，测量并选择调用方式。<br><code>generate-gpu-graph-builders</code></td></tr>
 <tr><td>D</td><td>用 C 的接口迁移清屏、双 Pass 和网格工程，验证已有游戏仍能运行。<br><code>adopt-generated-viewport-graphs</code></td></tr>
 </tbody></table>

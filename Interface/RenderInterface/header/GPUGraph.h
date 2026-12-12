@@ -420,9 +420,9 @@ namespace graphics_backend
 
 		ComputeDispatch& Dispatch(uint32_t x, uint32_t y, uint32_t z)
 		{
-			x = x;
-			y = y;
-			z = z;
+			this->x = x;
+			this->y = y;
+			this->z = z;
 			return *this;
 		}
 
@@ -477,7 +477,10 @@ namespace graphics_backend
 			CA_ASSERT(valid, "Invalid Compute Dispatch!");
 			if (valid)
 			{
-				dispatchs.push_back(ComputeDispatch::Create(shaderSet, x, y, z));
+				auto dispatch = ComputeDispatch::Create(shaderSet, x, y, z);
+				dispatch.kernelName.assign(kernelName.data(), kernelName.size());
+				dispatch.shaderStructs = shaderStructs;
+				dispatchs.push_back(castl::move(dispatch));
 			}
 			return *this;
 		}
@@ -692,6 +695,16 @@ namespace graphics_backend
 		//Compute Passes
 		castl::deque<ComputeBatch> m_ComputePasses;
 		//Data Syncs
+		GPUDataTransfers& CurrentTransfer()
+		{
+			if (m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass)
+			{
+				m_StageTypes.push_back(EGraphStageType::eTransferPass);
+				m_PassIndices.push_back(static_cast<uint32_t>(m_DataTransfers.size()));
+				m_DataTransfers.emplace_back();
+			}
+			return m_DataTransfers.back();
+		}
 		castl::vector<GPUDataTransfers> m_DataTransfers;
 		//Stages
 		castl::vector<EGraphStageType> m_StageTypes;
@@ -839,24 +852,16 @@ namespace graphics_backend
 
 	GPUGraph& GPUGraph::ScheduleData(ImageHandle const& imageHandle, void const* data, uint64_t size, uint64_t offset, bool copy)
 	{
-		if (m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass)
-		{
-			m_StageTypes.push_back(EGraphStageType::eTransferPass);
-			m_PassIndices.push_back(m_DataTransfers.size());
-		}
-		if (m_DataTransfers.empty())
-		{
-			m_DataTransfers.emplace_back();
-		}
+		auto& transfer = CurrentTransfer();
 		if (copy)
 		{
 			uint64_t dataIndex = m_DataHolder.AddData(data, size);
-			m_DataTransfers.back().m_ImageDataUploads.push_back(castl::make_pair(imageHandle
+			transfer.m_ImageDataUploads.push_back(castl::make_pair(imageHandle
 				, GPUDataTransfers::DataReference::Create(nullptr, dataIndex, offset, size, true)));
 		}
 		else
 		{
-			m_DataTransfers.back().m_ImageDataUploads.push_back(castl::make_pair(imageHandle
+			transfer.m_ImageDataUploads.push_back(castl::make_pair(imageHandle
 				, GPUDataTransfers::DataReference::Create(data, 0, offset, size, false)));
 		}
 
@@ -864,24 +869,16 @@ namespace graphics_backend
 	}
 	GPUGraph& GPUGraph::ScheduleData(BufferHandle const& bufferHandle, void const* data, uint64_t size, uint64_t offset, bool copy)
 	{
-		if (m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass)
-		{
-			m_StageTypes.push_back(EGraphStageType::eTransferPass);
-			m_PassIndices.push_back(m_DataTransfers.size());
-		}
-		if (m_DataTransfers.empty())
-		{
-			m_DataTransfers.emplace_back();
-		}
+		auto& transfer = CurrentTransfer();
 		if (copy)
 		{
 			uint64_t dataIndex = m_DataHolder.AddData(data, size);
-			m_DataTransfers.back().m_BufferDataUploads.push_back(castl::make_pair(bufferHandle
+			transfer.m_BufferDataUploads.push_back(castl::make_pair(bufferHandle
 				, GPUDataTransfers::DataReference::Create(nullptr, dataIndex, offset, size, true)));
 		}
 		else
 		{
-			m_DataTransfers.back().m_BufferDataUploads.push_back(castl::make_pair(bufferHandle
+			transfer.m_BufferDataUploads.push_back(castl::make_pair(bufferHandle
 				, GPUDataTransfers::DataReference::Create(data, 0, offset, size, false)));
 		}
 

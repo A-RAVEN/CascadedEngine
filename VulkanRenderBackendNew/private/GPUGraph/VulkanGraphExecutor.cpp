@@ -2073,7 +2073,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 				for (auto const& programInfo : pFileInfo->entryPointToShaderProgram)
 				{
-					if (programInfo.shaderType == ECompileShaderType::eComp)
+					if (programInfo.shaderType == ECompileShaderType::eComp &&
+						(dispatch.kernelName.empty() || programInfo.entryPointName.Get() == dispatch.kernelName))
 					{
 						computeProgramHash = programInfo.programHash;
 						computeEntryPointName = programInfo.entryPointName;

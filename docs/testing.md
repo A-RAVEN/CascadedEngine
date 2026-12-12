@@ -62,7 +62,29 @@ Python 入口为每个后端共用 240 秒与 64 MiB 日志预算，支持 `--ti
 跑法：`out\build\x64-debug\bin\CoreTests.exe`（退出码 0，`PASSED` 行数当前为 **26** = 16 条主分支打印 + 9 条函数内自印 + 新增的 `Resource importer retirement/decoupling test PASSED` 一行；实测只有 25 行时先查这一行在不在）。`ResourceImporterTest` 由 `resource-importer-refactor` 加入：按目录递归扫 **C++ 源码范围**（`GeneralResources/header+private`、两个后端的 `ShaderLibrary` 目录）断言旧 1:1 导入器抽象 / 模板（折行感知）/ 后缀扫描成员 / 旧入口名零命中，断言两个着色器导入器的源码里没有五个写注册表入口，并用编译期成员指针 + `SingleResourceProductions` 的最小行为对拉取式接口的签名与"先问 HasNext 再取一条、取完即空"钉死。**怎么把它弄红**：把任意一个退役符号写回范围内源码 ⇒ `E_IMPORTER_RETIRED` / `E_IMPORTER_TEMPLATE`；在 `ShaderImporter_Vulkan.cpp` 里加一句 `RegisterResource` ⇒ `E_IMPORTER_REGISTERS`；把 `SingleResourceProductions::NextResource` 改成不清空指针 ⇒ `E_IMPORTER_ITER_SECOND`。`BindingsReverseTest` 由 `csharp-reverse-interface-binding` 加入：直接 include 反向夹具产物，用 C 函数指针当"假 C# 实现"，断言代理继承/可实例化、句柄表 kind 1→4（强 → 借用）、每条被绑定虚方法真的调到、`CA_BIND_SKIP` 的方法抛 1013、`releaseUser` 只调一次、保活计数 1→0、旧句柄 1001 且重复释放幂等。**怎么把它弄红**：把生成的代理方法体改成空体 ⇒ `impl.*Calls` 不涨；删掉代理析构里的 `release(m_user)` ⇒ `releaseUser 没有被调`；删掉 `TakeOwnership` 里的 `entry.kind = 4` ⇒ kind 断言红。
 `FileLoaderErrorTest` 由 `failure-visibility-hygiene` 加入：统一临时根（工作区 `tmp\`）下的真文件验证 `cacore::file_error` 的三条红态判据（缺失路径读文本 / 读二进制、父目录不存在的写）与两条对照（0 字节文件、正常写读）；`LoadBinaryFile` 的读不足分支与 `WriteBinaryFile` 的写流失败分支没有独立注入读数（只实现检查 + 走读），见 `CACore/README.md` 的错误行为表。`BindingsNativeSurfaceTest` 直接 include 真实接口的生成产物，断言五个原生表面的工厂槽 / 句柄往返 / 窗口尺寸与后台缓冲描述，并含一条值类**第二条对象通道**的读数：`Present` 用 `WindowHandle` 构造的后台缓冲引用必须回错误码 0 且呈现清单收到 1 项（`[原生表面] Present(windows 句柄构造) 错误码=0 呈现项=1`）。旧的 `ScriptRenderBridgeTest` 随桥一起删除（5.1），它原来的拒绝路径 / 字节复制 / 图结构判据由四条 C# 渲染用例与托管读数行承接。
 
-### ② `Test/GPUBackendTester`（43 个测试）
+### ② `Test/GPUBackendTester`
+
+#### 原生图录制与执行
+
+以下三项独立运行，使用仓库根目录和 Debug 测试器。每项成功返回 0，断言失败返回非零。连续运行时请保留各自的报告，避免启动下一项时清理日志。
+
+```powershell
+$tester = ".\out\build\x64-debug\bin\GPUBackendTester.exe"
+foreach ($gpu in "vulkan","d3d12") {
+    foreach ($case in "TestGraphRecording","TestGraphKernels","TestGraphTransfers") {
+        & $tester --backend $gpu --test $case --headless 1 --report "tmp/$gpu-$case.json"
+        if ($LASTEXITCODE -ne 0) { throw "$gpu $case failed" }
+    }
+}
+```
+
+| 用例 | 判定方法 |
+| --- | --- |
+| TestGraphRecording | 在执行前直接检查 2×3×5 的分派、两个内核名称与参数引用、阶段顺序及第二段上传的字节偏移。 |
+| TestGraphKernels | 使用仅该测试挂载的 Slang 双入口模块。每个入口写入独立顶点缓冲，两个参数块的水平偏移不同。读回两张 64×64 纹理，在预期一侧得到红色，另一侧得到蓝色。 |
+| TestGraphTransfers | 同一张图中两次上传到相同纹理及顶点缓冲，每次紧接一次采样绘制。顶点 UV 决定红通道，采样的透明度决定蓝通道，两张图的中心像素依次为蓝色和红色。 |
+
+#### 空图与其他回归
 
 `TestEmptyGPUGraph` 独立运行。父进程限制时长，避免空图挂起拖住全量回归。从仓库根目录分别执行下面两条命令。每个进程启动时会清理测试日志，排查时先保存上一轮的 `test_output/TestEmptyGPUGraph.log`。
 

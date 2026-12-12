@@ -1166,7 +1166,8 @@ namespace graphics_backend
 					auto& dispatch = computePass.dispatchs[dispatchID];
 					auto& dispatchData = computePassData.dispatchs[dispatchID];
 
-					dispatchData.pipelineInstances = app->GetComputePipelineManager().GetPipelineState(dispatch.m_ShaderInfo);
+					dispatchData.pipelineInstances = app->GetComputePipelineManager().GetPipelineState(
+						dispatch.m_ShaderInfo, dispatch.kernelName);
 				}
 			}
 		}

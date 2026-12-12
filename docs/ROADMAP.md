@@ -176,7 +176,7 @@
 | A1 | `harden-binding-lifetimes` | 修正链式返回身份与托管上传的存活期 | 已于 2026-12-13 归档 |
 | A2 | `refactor-codegen-binding-model` | 用统一的声明与绑定描述驱动两端生成 | A1 |
 | A3 | `stabilize-binding-method-slots` | 固定重载槽位，加载时核对签名 | A2 |
-| B | `fix-gpu-graph-recording` | 验证和修复原生计算分派、交错上传 | 可与 A 线并行 |
+| B | `fix-gpu-graph-recording` | 验证和修复原生计算分派、交错上传 | 已于 2026-12-13 归档 |
 | C | `generate-gpu-graph-builders` | 从 C++ 声明生成可组合的 C# 接口，以原生行为和测量结果选型 | A3、B |
 | D | `adopt-generated-viewport-graphs` | 迁移清屏、二维和网格管线，保留旧工程可用性 | C |
 

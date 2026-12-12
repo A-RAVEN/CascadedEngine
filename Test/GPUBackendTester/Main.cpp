@@ -14432,6 +14432,142 @@ namespace
 		return rgba;
 	}
 
+	void TestGraphRecording(TestContext& ctx)
+	{
+		const auto shader = ShaderInfo{ CAPATH("Shaders/Test/TestComputeVertexBuffer") };
+		auto a = ctx.pGPUBackend->CreateShaderStruct(CANAME("TestComputeBufferParams"));
+		auto b = ctx.pGPUBackend->CreateShaderStruct(CANAME("TestComputeBufferParams"));
+		if (!a || !b || a == b) throw std::runtime_error("Missing distinct compute parameter blocks");
+		auto member = ComputeDispatch::New().SetShader(shader).Dispatch(2, 3, 5);
+		const auto slot = CANAME("computeParams");
+		ShaderStructDic params;
+		params[slot] = a;
+		auto batch = ComputeBatch::New();
+		batch.Dispatch(shader, "first", 2, 3, 5, params);
+		params[slot] = b;
+		batch.Dispatch(shader, "second", 7, 1, 3, params);
+		params.clear();
+		GPUGraph graph;
+		BufferHandle buffer(CANAME("buffer"));
+		ImageHandle image(CANAME("image"));
+		std::array<uint8_t, 4> data{1, 2, 3, 4};
+		graph.ScheduleData(image, data).ScheduleData(buffer, data)
+			.Rast(RenderPass::New(image))
+			.ScheduleData(buffer, data.data(), data.size(), 12, false)
+			.ScheduleData(image, data).Comp(batch);
+		std::string errors;
+		if (member.x != 2 || member.y != 3 || member.z != 5) errors += " member dimensions";
+		auto const& calls = graph.GetComputePasses().front().dispatchs;
+		if (calls.size() != 2) throw std::runtime_error("Missing compute records");
+		if (calls[0].kernelName != "first" || calls[1].kernelName != "second") errors += " kernel names";
+		if (calls[0].shaderStructs.count(slot) != 1 || calls[1].shaderStructs.count(slot) != 1 ||
+			calls[0].shaderStructs.at(slot) != a || calls[1].shaderStructs.at(slot) != b) errors += " parameter blocks";
+		if (calls[0].m_ShaderInfo != shader || calls[1].m_ShaderInfo != shader ||
+			calls[0].x != 2 || calls[0].y != 3 || calls[0].z != 5 ||
+			calls[1].x != 7 || calls[1].y != 1 || calls[1].z != 3) errors += " batch shader/dimensions";
+		using Stage = GPUGraph::EGraphStageType;
+		auto const& uploads = graph.GetDataTransfers();
+		if (graph.GetGraphStages() != castl::vector<Stage>{ Stage::eTransferPass, Stage::eRenderPass,
+			Stage::eTransferPass, Stage::eComputePass } ||
+			graph.GetPassIndices() != castl::vector<uint32_t>{ 0, 0, 1, 0 } || uploads.size() != 2)
+			errors += " transfer indices";
+		else
+		{
+			for (auto const& segment : uploads)
+				if (segment.m_BufferDataUploads.size() != 1 || segment.m_ImageDataUploads.size() != 1)
+					throw std::runtime_error("Mixed uploads assigned to wrong segment");
+			auto const& ref = uploads[1].m_BufferDataUploads.front().second;
+			if (ref.copied || ref.pData != data.data() || ref.dstOffset != 12 || ref.dataSize != data.size()
+				|| !uploads[0].m_BufferDataUploads.front().second.copied) errors += " transfer reference";
+		}
+		if (!errors.empty()) throw std::runtime_error("Graph recording mismatch:" + errors);
+	}
+
+	std::array<uint8_t, 4> PixelAtRGBA(std::vector<uint8_t> const&, uint32_t, uint32_t, float, float);
+
+	void TestGraphKernels(TestContext& ctx)
+	{
+		auto graph = castl::make_shared<GPUGraph>();
+		auto batch = ComputeBatch::New();
+		const ShaderInfo shader{ CAPATH("Shaders/Test/TestGraphKernels") };
+		auto layout = VertexInputsDescriptor::Create(12, {
+			VertexAttribute::Create(0, VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")) }, false);
+		BufferHandle buffers[]{ BufferHandle(CANAME("left")), BufferHandle(CANAME("right")) };
+		ImageHandle targets[]{ CreateCaptureRT(ctx, 64, 64), CreateCaptureRT(ctx, 64, 64) };
+		for (int i = 0; i < 2; ++i)
+		{
+			auto params = ctx.pGPUBackend->CreateShaderStruct(CANAME("GraphKernelParams"));
+			if (!params) throw std::runtime_error("Missing GraphKernelParams");
+			params->SetBuffer(CANAME("outputVertices"), buffers[i]);
+			params->SetValue(CANAME("shift"), i ? 0.25f : -0.25f);
+			graph->AllocBuffer(buffers[i], GPUBufferDescriptor::Create(3, 12));
+			ShaderStructDic blocks;
+			blocks[CANAME("kernelParams")] = params;
+			batch.Dispatch(shader, i ? "rightKernel" : "leftKernel", 3, 1, 1, blocks);
+		}
+		if (batch.dispatchs[0].shaderStructs.empty()) throw std::runtime_error("Missing dispatch parameters");
+		graph->Comp(batch);
+		for (int i = 0; i < 2; ++i)
+			graph->Rast(RenderPass::New(targets[i], AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,0,1,1)))
+				.SetShaderInfo({ CAPATH("Shaders/Test/TestNaiveTriangle") })
+				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
+					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), buffers[i]).Draw(3))));
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		ctx.pGPUBackend->WaitIdle();
+		for (int i = 0; i < 2; ++i)
+		{
+			bool ok = false;
+			auto rgba = ReadbackRGBA(ctx, targets[i], 64, 64, &ok);
+			if (!ok || PixelAtRGBA(rgba,64,64,i ? 48 : 16,32) != std::array<uint8_t,4>{255,0,0,255}
+				|| PixelAtRGBA(rgba,64,64,i ? 16 : 48,32) != std::array<uint8_t,4>{0,0,255,255})
+				throw std::runtime_error(i ? "rightKernel output mismatch" : "leftKernel output mismatch");
+		}
+	}
+
+	void TestGraphTransfers(TestContext& ctx)
+	{
+		auto graph = castl::make_shared<GPUGraph>();
+		auto texture = ctx.pGPUBackend->CreateGPUTexture(GPUTextureDescriptor::Create(64,64,ETextureFormat::E_R8G8B8A8_UNORM),
+			ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
+		auto params = ctx.pGPUBackend->CreateShaderStruct(CANAME("SamplingTextureData"));
+		params->SetImage(CANAME("testTexture"), texture);
+		params->SetSampler(CANAME("testSampler"), TextureSamplerDescriptor::LinearClamp());
+		struct Vertex { float xyz[3]; float uv[2]; };
+		auto layout = VertexInputsDescriptor::Create(sizeof(Vertex), {
+			VertexAttribute::Create(0, VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
+			VertexAttribute::Create(offsetof(Vertex,uv), VertexInputFormat::eR32G32_SFloat, CANAME("TEXCOORD")) }, false);
+		BufferHandle buffer(CANAME("vertices"));
+		graph->AllocBuffer(buffer, GPUBufferDescriptor::Create(3, sizeof(Vertex)));
+		ImageHandle targets[]{ CreateCaptureRT(ctx,64,64), CreateCaptureRT(ctx,64,64) };
+		for (int i = 0; i < 2; ++i)
+		{
+			float u = i ? 1.f : 0.f;
+			std::array<Vertex,3> vertices{{
+				{{-0.5f,-0.5f,0.5f},{u,0}}, {{0.5f,-0.5f,0.5f},{u,0}}, {{0,0.5f,0.5f},{u,0}}
+			}};
+			std::vector<uint8_t> bytes(64*64*4, i ? 0 : 255);
+			graph->ScheduleData(ImageHandle(texture), bytes).ScheduleData(buffer, vertices)
+				.Rast(RenderPass::New(targets[i], AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,1,0,1)))
+				.SetShaderInfo({ CAPATH("Shaders/Test/TestTriangleWithTextureSampling") })
+				.SetParam(CANAME("textureData"), params)
+				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
+					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), buffer).Draw(3))));
+		}
+		if (graph->GetDataTransfers().size() != 2) throw std::runtime_error("Missing second transfer");
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		ctx.pGPUBackend->WaitIdle();
+		for (int i = 0; i < 2; ++i)
+		{
+			bool ok = false;
+			auto rgba = ReadbackRGBA(ctx, targets[i], 64, 64, &ok);
+			auto expected = i ? std::array<uint8_t,4>{255,0,0,255} : std::array<uint8_t,4>{0,0,255,255};
+			if (!ok || CenterPixelRGBA(rgba,64,64) != expected)
+				throw std::runtime_error(i ? "Second upload mismatch" : "First upload mismatch");
+		}
+	}
+
 	void TestEmptyGPUGraph(TestContext& ctx)
 	{
 		auto* backend = ctx.pGPUBackend;
@@ -24351,6 +24487,20 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
+    if (testName == "TestGraphKernels")
+    {
+        // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
+        auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));
+        shaderSource = work / "content";
+        auto shaders = shaderSource / "Shaders/Test";
+        std::filesystem::create_directories(shaders);
+        std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestNaiveTriangle.slang",
+            shaders / "TestNaiveTriangle.slang", std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphKernels.slang",
+            shaders / "TestGraphKernels.slang", std::filesystem::copy_options::overwrite_existing);
+        ctx.assetPath = (work / "assets").string();
+        std::filesystem::create_directories(ctx.assetPath);
+    }
     bool meshFixture = testName == "TestReferencedSceneMeshes" || testName == "TestCSharpScene" ||
         testName == "TestScopedScriptTasks" ||
         (editorHost && headlessFrames > 0 && !std::getenv("CASCADED_EDITOR_PROJECT_ROOT"));

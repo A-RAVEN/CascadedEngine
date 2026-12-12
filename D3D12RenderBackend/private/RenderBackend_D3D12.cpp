@@ -570,7 +570,7 @@ namespace graphics_backend
 		return found == library->m_ShaderFiles.end() ? nullptr : &found->second;
 	}
 
-	ShaderSetData RenderBackend_D3D12::GetShaderCodes(ShaderInfo const& shaderInfo)
+	ShaderSetData RenderBackend_D3D12::GetShaderCodes(ShaderInfo const& shaderInfo, castl::string_view kernel)
 	{
 		ShaderSetData result;
 		auto shaderLibrary = FindLibrary(ShaderReference::Parse(shaderInfo.path.Get()).library);
@@ -590,7 +590,8 @@ namespace graphics_backend
 				result.fragmentShader = code->data;
 				break;
 			case ECompileShaderType::eComp:
-				result.computeShader = code->data;
+				if (kernel.empty() || fileInfo.entryPointName.Get() == kernel)
+					result.computeShader = code->data;
 				break;
 			default:
 				break;

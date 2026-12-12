@@ -10,16 +10,17 @@ namespace graphics_backend
 	bool ValidateShaderGraph(Backend* device, GPUGraph const& graph)
 	{
 		auto validate = [&](ShaderInfo const& shader, ShaderStructDic const& local, ShaderStructDic const& inherited,
-			bool compute)
+			bool compute, castl::string_view kernel = {})
 		{
 			auto const* file = device->GetShaderFileInfo(shader);
 			if (!file) throw std::invalid_argument("Unknown shader: " + shader.path.string());
 			if (std::none_of(file->entryPointToShaderProgram.begin(), file->entryPointToShaderProgram.end(),
-				[compute](auto const& program) {
+				[compute, kernel](auto const& program) {
 					using Stage = decltype(program.shaderType);
-					return program.shaderType == (compute ? Stage::eComp : Stage::eVert);
+					return program.shaderType == (compute ? Stage::eComp : Stage::eVert)
+						&& (kernel.empty() || program.entryPointName.Get() == kernel);
 				}))
-				throw std::invalid_argument("Missing shader entry point: " + shader.path.string());
+				throw std::invalid_argument("Missing shader entry point: " + shader.path.string() + " " + castl::string(kernel));
 			auto ref = ShaderReference::Parse(shader.path.Get());
 			auto const& binding = file->reflectionData.m_BindingInfo;
 			auto const& root = binding.m_BindingDataHierarchies.at(binding.m_RootHierarchyID);
@@ -47,7 +48,8 @@ namespace graphics_backend
 						pass.GetPipelineStates().m_ShaderInfo, batch.shaderStructs, pass.GetShaderStructs(), false)) return false;
 			for (auto const& pass : graph.GetComputePasses())
 				for (auto const& dispatch : pass.dispatchs)
-					if (!validate(dispatch.m_ShaderInfo, dispatch.shaderStructs, pass.shaderStructs, true)) return false;
+					if (!validate(dispatch.m_ShaderInfo, dispatch.shaderStructs, pass.shaderStructs, true,
+						dispatch.kernelName)) return false;
 			return true;
 		}
 		catch (std::exception const& error)

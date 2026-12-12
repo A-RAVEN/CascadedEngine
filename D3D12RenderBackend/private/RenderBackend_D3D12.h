@@ -203,7 +203,7 @@ namespace graphics_backend
 
 		ShaderFileInfo const* GetShaderFileInfo(ShaderInfo const& shaderInfo);
 
-		ShaderSetData GetShaderCodes(ShaderInfo const& shaderInfo);
+		ShaderSetData GetShaderCodes(ShaderInfo const& shaderInfo, castl::string_view kernel = {});
 
 		void OnDeviceInit(castl::function<void()>const& callback);
 
