@@ -177,3 +177,5 @@ extern "C" __declspec(dllexport) int64_t GraphBenchmarkAllocations(int begin) no
     return -1;
 #endif
 }
+
+#include "GraphBindingBenchmark.inc"

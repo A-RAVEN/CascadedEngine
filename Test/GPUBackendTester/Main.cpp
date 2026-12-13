@@ -14852,6 +14852,7 @@ namespace
 	}
 
 #include "GeneratedGraphTest.inc"
+#include "GraphBindingsTest.inc"
 #include "ViewportGraphsTest.inc"
 
 	std::array<uint8_t, 4> SampleRectCenterRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height,
@@ -24511,7 +24512,7 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
-    if (testName == "TestGeneratedGraph")
+    if (testName == "TestGeneratedGraph" || testName == "TestGraphBindings")
     {
         auto work = cacore::CascadedTemp::Root() / ("graph-builders-" + std::to_string(GetCurrentProcessId()));
         shaderSource = work / "content";
@@ -24520,8 +24521,9 @@ int main(int argc, char* argv[])
         for (auto name : { "TestSimpleTriangle.slang", "TestComputeVertexBuffer.slang" })
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / name,
                 shaders / name, std::filesystem::copy_options::overwrite_existing);
-        std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture/TestGraphMrt.slang",
-            shaders / "TestGraphMrt.slang", std::filesystem::copy_options::overwrite_existing);
+        auto fixture = testName == "TestGraphBindings" ? "TestGraphBindings.slang" : "TestGraphMrt.slang";
+        std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / fixture,
+            shaders / fixture, std::filesystem::copy_options::overwrite_existing);
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }

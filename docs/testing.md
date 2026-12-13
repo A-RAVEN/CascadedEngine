@@ -7,7 +7,7 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（27 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **44** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **53** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Windows 无人值守回归
@@ -481,3 +481,19 @@ python -X utf8 Tools/check_generated_graph.py --native-only
 python -X utf8 Tools/check_generated_graph.py
 python -X utf8 Tools/CodeGen/benchmark_graph_builders.py
 ```
+
+## 图形绑定容器
+
+第二层 TestGraphBindings 在 Vulkan 和 D3D12 上分别执行两次相同的双流图。检查空表、65 项增长、覆盖、引用、参数优先级与释放，读回红蓝绿三个像素并比较整帧。把第二次绘制的颜色缓冲改回第一次的缓冲，右侧像素断言应失败。
+
+```powershell
+.\build.bat --config RelWithDebInfo --render-fixtures
+$bin = 'out/build/x64-relWithDebugInfo/bin'
+$env:CASCADED_TEST_OFFSCREEN = '1'
+foreach ($backend in 'vulkan','d3d12') {
+    & "$bin/GPUBackendTester.exe" --test TestGraphBindings --backend $backend --headless 2
+}
+python Tools/CodeGen/benchmark_graph_bindings.py --bin $bin --output tmp/tables.json
+```
+
+比较完整构图时，先在对照版构建后保存含 GraphBindingBuild 的 CSharpHost.dll 到 tmp/before.dll，再构建候选并运行 `python Tools/CodeGen/benchmark_binding_graph.py --bin $bin --baseline tmp/before.dll --output tmp/graphs.json`。固定 256 次绘制，分别录入一批和 256 批。只用同配置、兼容依赖的两个版本，测量期间避免并行构建。
