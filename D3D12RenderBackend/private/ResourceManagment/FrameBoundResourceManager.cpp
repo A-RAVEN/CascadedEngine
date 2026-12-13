@@ -12,8 +12,10 @@ namespace graphics_backend
 		, m_DescriptorAllocatorSet(app)
 		, m_AliasedMemoryAllocator(app)
 	{
-		GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_DirectQueueFence));
-		GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_ComputeQueueFence));
+		ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_DirectQueueFence)));
+		m_FrameFences.m_DirectQueueFence->SetName(L"FrameLocalDirectQueueFence");
+		ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_ComputeQueueFence)));
+		m_FrameFences.m_ComputeQueueFence->SetName(L"FrameLocalComputeQueueFence");
 	}
 
 	GPUFrameManager::GPUFrameManager(RenderBackend_D3D12* app, uint64_t maxFrameCount)

@@ -1,4 +1,5 @@
 #include <GraphSubmissionProbe.h>
+#include <stdexcept>
 #include "GPUGraphExecutor.h"
 #include <GPUGraph/D3D12GPUTiming.h>
 #include <ShaderLibrary/D3D12ShaderStruct.h>
@@ -1499,14 +1500,14 @@ namespace graphics_backend
 		struct QueueExecutionRange
 		{
 			castl::vector<ID3D12GraphicsCommandList7*> commands;
-			int waitingFenceID = 0;
-			int signalFenceID = 0;
-			void Signal(int fenceID)
+			uint64_t waitingFenceID = 0;
+			uint64_t signalFenceID = 0;
+			void Signal(uint64_t fenceID)
 			{
 				if (fenceID == 0)return;
 				signalFenceID = fenceID;
 			}
-			void Wait(int fenceID)
+			void Wait(uint64_t fenceID)
 			{
 				if (fenceID == 0)return;
 				waitingFenceID = fenceID;
@@ -1524,7 +1525,7 @@ namespace graphics_backend
 				if (waitingFenceID != 0)
 				{
 					graph_probe::Span dependency("queueWait");
-					queue->Wait(waitFence, waitingFenceID);
+					ThrowIfFailed(queue->Wait(waitFence, waitingFenceID));
 				}
 				if (!commands.empty())
 				{
@@ -1533,7 +1534,7 @@ namespace graphics_backend
 				}
 				if (signalFenceID != 0)
 				{
-					queue->Signal(fence, signalFenceID);
+					ThrowIfFailed(queue->Signal(fence, signalFenceID));
 				}
 			}
 		};
@@ -1543,14 +1544,14 @@ namespace graphics_backend
 			QueueExecutionRange directQueueRange;
 			QueueExecutionRange computeQueueRange;
 			
-			void Signal(int directFenceID, int computeFenceID)
+			void Signal(uint64_t directFenceID, uint64_t computeFenceID)
 			{
 				CA_ASSERT_BREAK(directFenceID == 0 || !directQueueRange.Signaled(), "DirectQueue Should Not Be Signaled");
 				CA_ASSERT_BREAK(computeFenceID == 0 || !computeQueueRange.Signaled(), "ComputeQueue Should Not Be Signaled");
 				directQueueRange.Signal(directFenceID);
 				computeQueueRange.Signal(computeFenceID);
 			}
-			void Wait(int directWaitFenceID, int computeWaitFenceID)
+			void Wait(uint64_t directWaitFenceID, uint64_t computeWaitFenceID)
 			{
 				CA_ASSERT_BREAK((directWaitFenceID == 0) || (!directQueueRange.Waited()), "DirectQueue Should Not Wait");
 				CA_ASSERT_BREAK((computeWaitFenceID == 0) || (!computeQueueRange.Waited()), "ComputeQueue Should Not Wait");
@@ -1598,8 +1599,8 @@ namespace graphics_backend
 
 	struct SignalFenceIDPair
 	{
-		int directSignal = 0;
-		int computeSignal = 0;
+		uint64_t directSignal = 0;
+		uint64_t computeSignal = 0;
 
 		bool AnySignal() const
 		{
@@ -1617,7 +1618,7 @@ namespace graphics_backend
 			range.Wait(computeSignal, directSignal);
 		}
 
-		void AssignSignals(EGPUQueueTypeFlags flags, int& directFenceCounter, int& computeFenceCounter)
+		void AssignSignals(EGPUQueueTypeFlags flags, uint64_t& directFenceCounter, uint64_t& computeFenceCounter)
 		{
 			directSignal = 0;
 			computeSignal = 0;
@@ -2089,8 +2090,8 @@ namespace graphics_backend
 			closeCommands();
 		}
 
-		void AssignFenceIDs(int& directFenceCounter
-			, int& computeFenceCounter
+		void AssignFenceIDs(uint64_t& directFenceCounter
+			, uint64_t& computeFenceCounter
 			, GPUExecutionBatch const& executionBatch)
 		{
 			aquireBarrierSignals.AssignSignals(executionBatch.aquireBarriersEmitFenceQueues, directFenceCounter, computeFenceCounter);
@@ -2176,13 +2177,18 @@ namespace graphics_backend
 				, pFrameContext
 				, pTiming);
 		}
-		int directFenceCounter = 0;
-		int computeFenceCounter = 0;
+
+		FrameLocalFences& frameLocalFences = pFrameContext->GetResourceManager().GetFrameLocalFences();
+		// Each batch can signal at acquire, body and release. UINT64_MAX is
+		// reserved for device removal. Check before enqueueing any queue work.
+		const uint64_t limit = (UINT64_MAX - 1) - 3ull * executeBatchs.size();
+		if (frameLocalFences.directValue > limit || frameLocalFences.computeValue > limit)
+			throw std::overflow_error("D3D12 frame-local fence exhausted");
 		for (int executeBatchID = 0; executeBatchID < executeBatchs.size(); ++executeBatchID)
 		{
 			auto& executeBatch = executeBatchs[executeBatchID];
 			BatchExecutionContext& batchContext = contexts[executeBatchID];
-			batchContext.AssignFenceIDs(directFenceCounter, computeFenceCounter, executeBatch);
+			batchContext.AssignFenceIDs(frameLocalFences.directValue, frameLocalFences.computeValue, executeBatch);
 		}
 		for (int executeBatchID = 0; executeBatchID < executeBatchs.size(); ++executeBatchID)
 		{
@@ -2199,7 +2205,7 @@ namespace graphics_backend
 			batchContext.CollectCommands(executionRanges);
 		}
 
-		FrameLocalFences& frameLocalFences = pFrameContext->GetResourceManager().GetFrameLocalFences();
+		pFrameContext->BeginSubmission();
 		for (auto& range : executionRanges.ranges)
 		{
 			graph_probe::Span submit("submit");

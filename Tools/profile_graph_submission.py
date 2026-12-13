@@ -80,7 +80,7 @@ def check_stages(role, backend, names):
     if backend == 'vulkan' and role != 'idle':
         required.add('batchWait')
     if backend == 'd3d12' and role != 'idle':
-        required.update(('allocatorReset', 'fenceRebuild'))
+        required.add('allocatorReset')
     missing = required - names
     if missing or names - REQUIRED - OPTIONAL:
         raise ValueError(f'{role}: missing {sorted(missing)}, unknown {sorted(names - REQUIRED - OPTIONAL)}')

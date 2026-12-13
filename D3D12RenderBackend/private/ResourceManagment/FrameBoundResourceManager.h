@@ -9,6 +9,7 @@
 #include <DebugUtils.h>
 #include <D3D12Debug.h>
 #include <thread>
+#include <stdexcept>
 namespace graphics_backend
 {
 	struct FrameLocalFences
@@ -16,11 +17,10 @@ namespace graphics_backend
 		ComPtr<ID3D12Fence> m_DirectQueueFence;
 		ComPtr<ID3D12Fence> m_ComputeQueueFence;
 
-		void Reset()
-		{
-			m_DirectQueueFence->Signal(0);
-			m_ComputeQueueFence->Signal(0);
-		}
+		// Values belong to the lifetime of the fences, not to one graph.
+		uint64_t directValue = 0;
+		uint64_t computeValue = 0;
+
 		void Release()
 		{
 			m_DirectQueueFence.Reset();
@@ -52,21 +52,13 @@ namespace graphics_backend
 		}
 		void Reset()
 		{
-			graph_probe::Span phase("allocatorReset");
+			graph_probe::Span reset("allocatorReset");
 			m_DescriptorAllocatorSet.Reset();
 			m_ResourceGPUHeap.Reset();
 			m_SamplerGPUHeap.Reset();
 			m_CommandListManager.Reset();
 			m_StagingMemoryManager.Reset();
 			m_AliasedMemoryAllocator.Reset();
-			phase.Next("fenceRebuild");
-			m_FrameFences.Release();
-			GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_DirectQueueFence));
-			GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_ComputeQueueFence));
-
-			m_FrameFences.m_DirectQueueFence->SetName(L"FrameLocalDirectQueueFence");
-			m_FrameFences.m_ComputeQueueFence->SetName(L"FrameLocalComputeQueueFence");
-			//GetDevice()->SetName(m_FrameFences.m_ComputeQueueFence, )
 		}
 	private:
 		CPUDescriptorAllocatorSet m_DescriptorAllocatorSet;
@@ -86,7 +78,9 @@ namespace graphics_backend
 			, m_Semaphore(1)
 			, pFence(std::move(other.pFence))
 			, pComputeFence(std::move(other.pComputeFence))
-			, m_FenceID(std::move(other.m_FenceID))
+			, m_FenceID(other.m_FenceID)
+			, m_NextFenceID(other.m_NextFenceID)
+			, m_Submitting(other.m_Submitting)
 			, m_ResourceManager(std::move(other.m_ResourceManager))
 		{
 		}
@@ -119,9 +113,20 @@ namespace graphics_backend
 		void Aquire(uint64_t frameID)
 		{
 			{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
-			GPUWaitIdle();
-			m_ResourceManager.Reset();
-			m_FenceID = frameID + 1;
+			try
+			{
+				// A failed queue operation may have left work in flight without
+				// both completion signals. Only backend teardown may drain it.
+				if (m_Submitting) throw std::runtime_error("D3D12 slot has an incomplete submission");
+				GPUWaitIdle();
+				m_ResourceManager.Reset();
+				m_NextFenceID = frameID + 1;
+			}
+			catch (...)
+			{
+				m_Semaphore.release();
+				throw;
+			}
 		}
 		void Reset()
 		{
@@ -135,11 +140,15 @@ namespace graphics_backend
 			m_Semaphore.release();
 		}
 
+		void BeginSubmission() { m_Submitting = true; }
 		void Signal(ComPtr<ID3D12CommandQueue> const& directQueue
 			, ComPtr<ID3D12CommandQueue> const& computeQueue)
 		{
-			directQueue->Signal(pFence, m_FenceID);
-			computeQueue->Signal(pComputeFence, m_FenceID);
+			// Do not arm a wait when recording failed before queue submission.
+			ThrowIfFailed(directQueue->Signal(pFence, m_NextFenceID));
+			ThrowIfFailed(computeQueue->Signal(pComputeFence, m_NextFenceID));
+			m_FenceID = m_NextFenceID;
+			m_Submitting = false;
 		}
 		FrameBoundResourceManager& GetResourceManager() { return m_ResourceManager; }
 	private:
@@ -147,6 +156,8 @@ namespace graphics_backend
 		ID3D12Fence* pFence;
 		ID3D12Fence* pComputeFence;
 		uint64_t m_FenceID;
+		uint64_t m_NextFenceID = 0;
+		bool m_Submitting = false;
 		FrameBoundResourceManager m_ResourceManager;
 	};
 

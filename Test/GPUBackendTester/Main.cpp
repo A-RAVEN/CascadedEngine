@@ -1049,8 +1049,49 @@ ctx.pWindowSystem->UpdateSystem();
 }
 
 
+// Repeat with different contents after slot retirement. This crosses the
+// 32-page cache boundary and includes both exact-page and oversized copies.
+static void VerifyFrameUploads(TestContext& ctx)
+{
+	auto* backend = ctx.pGPUBackend;
+	auto scheduler = ctx.pThreadManager->NewScheduler();
+	constexpr size_t count = 35;
+	std::array<BufferHandle, count> buffers;
+	std::array<std::vector<uint8_t>, count> data;
+	for (size_t i = 0; i < count; ++i)
+	{
+		size_t bytes = i == 0 ? 65540 : i == 1 ? 65536 : (i + 1) * 4;
+		data[i].resize(bytes);
+		buffers[i] = BufferHandle(backend->CreateGPUBuffer(GPUBufferDescriptor::Create(bytes / 4, 4),
+			EBufferUsage::eDataSrc | EBufferUsage::eDataDst | EBufferUsage::eStructuredBuffer));
+	}
+	for (int round = 0; round < 3; ++round)
+	{
+		auto graph = castl::make_shared<GPUGraph>();
+		for (size_t i = 0; i < count; ++i)
+		{
+			for (size_t j = 0; j < data[i].size(); ++j)
+				data[i][j] = static_cast<uint8_t>(round * 73 + i * 13 + j);
+			graph->ScheduleData(buffers[i], data[i].data(), data[i].size());
+		}
+		backend->ExecuteGraph(scheduler.get(), graph);
+		backend->WaitIdle();
+		for (size_t i = 0; i < count; ++i)
+		{
+			std::vector<uint8_t> bytes(data[i].size());
+			auto token = backend->Readback(buffers[i], bytes);
+			if (!token) throw std::runtime_error("Frame upload readback rejected");
+			token->Wait();
+			if (bytes != data[i]) throw std::runtime_error("Frame upload content mismatch");
+		}
+	}
+	std::cout << "[frame-reuse] verified 105 uploads" << std::endl;
+}
+
 void TestComputeBuffer(TestContext& ctx)
 {
+	if (GetEnvironmentVariableA("CASCADED_VERIFY_FRAME_UPLOADS", nullptr, 0))
+		VerifyFrameUploads(ctx);
 	TestDrawTarget output(ctx, 1024, 512, "Compute Modify Vertex Position");
 
 	cacore::HashObj<VertexInputsDescriptor> descs = VertexInputsDescriptor::Create(
@@ -1166,6 +1207,23 @@ void TestComputeBuffer(TestContext& ctx)
 
 	if (ctx.headlessFrames > 0)
 	{
+		static thread_local int dependencies;
+		graph_probe::Install install = nullptr;
+		if (ctx.backendName == "d3d12" && GetEnvironmentVariableA("CASCADED_VERIFY_FRAME_UPLOADS", nullptr, 0))
+		{
+			install = reinterpret_cast<graph_probe::Install>(GetProcAddress(
+				GetModuleHandleA("D3D12RenderBackend.dll"), "InstallGraphSubmissionProbe"));
+			if (!install) throw std::runtime_error("Missing frame reuse probe");
+			dependencies = 0;
+			install([](const char* stage, int64_t, int64_t, const void*) noexcept {
+				if (std::string_view(stage) == "queueWait") ++dependencies;
+			});
+		}
+		struct DetachProbe
+		{
+			graph_probe::Install install;
+			~DetachProbe() { if (install) install(nullptr); }
+		} detach{install};
 		for (int i = 0; i < ctx.headlessFrames; ++i)
 		{
 auto elapsedTime = timer.now() - startTime;
@@ -1179,6 +1237,11 @@ auto elapsedTime = timer.now() - startTime;
 				WriteReadbackPNG(ctx, captureRT, capW, capH, "TestComputeBuffer");
 			if (ctx.captureFrame >= 0 && i == ctx.captureFrame && captureRT2.IsValid())
 				WriteReadbackPNG(ctx, captureRT2, capW, capH, "TestComputeBuffer_d1");
+		}
+		if (install)
+		{
+			std::cout << "[frame-reuse] queue dependencies " << dependencies << std::endl;
+			if (dependencies < ctx.headlessFrames) throw std::runtime_error("Missing cross-queue waits");
 		}
 		ctx.pGPUBackend->WaitIdle();
 		output.VerifyOffscreen(ctx);

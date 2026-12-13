@@ -1,0 +1,42 @@
+{
+  "g1-regression-TestComputeBuffer": [
+    {
+      "name": "TestComputeBuffer",
+      "status": "pass",
+      "duration_ms": 531,
+      "exit_code": 0
+    }
+  ],
+  "g1-regression-TestDoublePass": [
+    {
+      "name": "TestDoublePass",
+      "status": "pass",
+      "duration_ms": 225,
+      "exit_code": 0
+    }
+  ],
+  "g1-regression-TestGPUTiming": [
+    {
+      "name": "TestGPUTiming",
+      "status": "pass",
+      "duration_ms": 122,
+      "exit_code": 0
+    }
+  ],
+  "g1-regression-TestTriangleWithConstantColor": [
+    {
+      "name": "TestTriangleWithConstantColor",
+      "status": "pass",
+      "duration_ms": 95,
+      "exit_code": 0
+    }
+  ],
+  "g1-regression-TestTriangleWithImageBuffer": [
+    {
+      "name": "TestTriangleWithImageBuffer",
+      "status": "pass",
+      "duration_ms": 109,
+      "exit_code": 0
+    }
+  ]
+}

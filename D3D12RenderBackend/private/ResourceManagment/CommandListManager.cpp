@@ -74,6 +74,7 @@ namespace graphics_backend
 	}
 	void PooledCommandAllocator::Reset()
 	{
+		if (m_InUseCount == 0) return;
 		ThrowIfFailed(m_Allocator->Reset());
 		m_InUseCount = 0;
 	}

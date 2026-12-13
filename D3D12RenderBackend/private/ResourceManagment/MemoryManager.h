@@ -41,7 +41,10 @@ namespace graphics_backend
 		void Reset();
 	private:
 		ComPtr<D3D12MA::Allocator> m_Allocator;
-		castl::vector<D3D12MA::Allocation*> m_Allocations;
+		ComPtr<D3D12MA::Allocation> CreateUpload(D3D12_RESOURCE_DESC const& resourceDesc);
+		castl::vector<ComPtr<D3D12MA::Allocation>> m_Allocations;
+		castl::vector<ComPtr<D3D12MA::Allocation>> m_UploadPages;
+		size_t m_NextUpload = 0;
 	};
 
 	struct ResourceInfo

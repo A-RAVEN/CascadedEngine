@@ -545,3 +545,20 @@ python Tools/profile_graph_submission.py --output tmp/submission --summarize-onl
 raw.csv.gz 保留单调时钟事件。calls.csv.gz 用进程分组、帧号和帧内调用序号关联主图、单独上传、呈现及外部等待。summary.csv 以纳秒报告阶段独占时间和包含子阶段的调用总耗时，n 是实际观测数。无对应事件的阶段不补零。窗口 resize 和 settle 分别表示发起调整与后一帧。checks.csv 中 idleWait 和 slotWait 是有条件的 CPU 等待次数。GPU 查询只在独立 TestGPUTiming 中运行，CPU 探针无需时间戳支持。
 
 paired.csv 在每个进程追加 32 对交替顺序的相邻 Tick，比对同进程内 CPU 探针开销。D3D12 的 allocatorReset 与 fenceRebuild 分别统计分配器重置和帧局部围栏重建。它们已从 slot 的独占耗时中扣除。
+
+## D3D12 帧槽复用
+
+在有图形设备的 PowerShell 会话运行。TestComputeBuffer 的额外检查循环三轮，逐字节比对 35 个不同上传源，涵盖 64 KiB、超大块和超出 32 个缓存槽的临时分配。随后运行实际的异步计算和绘制。队列依赖次数少于帧数、读回失败或任一字节不符都会失败。
+
+```powershell
+$env:CASCADED_VERIFY_FRAME_UPLOADS='1'
+try {
+    & 'out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe' --backend d3d12 --suite quiet --test TestComputeBuffer --headless 24 --capture 22 --report tmp/frame-reuse.json
+    Get-Content test_output/TestComputeBuffer.log | Select-String 'frame-reuse'
+} finally {
+    Remove-Item Env:CASCADED_VERIFY_FRAME_UPLOADS
+}
+python Tools/profile_graph_submission.py --backend d3d12 --output tmp/g1-after
+```
+
+正常输出包含 verified 105 uploads 与 queue dependencies 24。checks.csv 应无局部围栏重建，历史采样的 fenceRebuild 字段仍可解析。

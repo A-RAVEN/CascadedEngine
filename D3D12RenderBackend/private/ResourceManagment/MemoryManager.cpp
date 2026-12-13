@@ -118,49 +118,44 @@ namespace graphics_backend
 	void LinearMemoryManager::Release()
 	{
 		Reset();
+		m_UploadPages.clear();
 		m_Allocator.Reset();
+	}
+
+	ComPtr<D3D12MA::Allocation> LinearMemoryManager::CreateUpload(D3D12_RESOURCE_DESC const& resourceDesc)
+	{
+		D3D12MA::ALLOCATION_DESC allocationDesc = {};
+		allocationDesc.HeapType = D3D12_HEAP_TYPE_UPLOAD;
+
+		ComPtr<D3D12MA::Allocation> allocation;
+		ThrowIfFailed(m_Allocator->CreateResource(&allocationDesc, &resourceDesc,
+			D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, allocation.GetAddressOf(), IID_NULL, nullptr));
+		return allocation;
 	}
 
 	ID3D12Resource* LinearMemoryManager::AllocUploadStagingResource(D3D12_RESOURCE_DESC const& resourceDesc)
 	{
-		D3D12MA::ALLOCATION_DESC allocationDesc = {};
-		allocationDesc.HeapType = D3D12_HEAP_TYPE_UPLOAD;
-
-		D3D12MA::Allocation* allocation;
-		HRESULT hr = m_Allocator->CreateResource(
-			&allocationDesc,
-			&resourceDesc,
-			D3D12_RESOURCE_STATE_GENERIC_READ,
-			NULL,
-			&allocation,
-			IID_NULL, NULL);
-		m_Allocations.push_back(allocation);
-		return allocation->GetResource();
+		m_Allocations.push_back(CreateUpload(resourceDesc));
+		return m_Allocations.back()->GetResource();
 	}
 
 	ID3D12Resource* LinearMemoryManager::AllocUploadStagingBuffer(uint64_t bufferSize)
 	{
-		D3D12_RESOURCE_DESC resourceDesc = CD3DX12_RESOURCE_DESC::Buffer(bufferSize, D3D12_RESOURCE_FLAG_NONE);
-		D3D12MA::ALLOCATION_DESC allocationDesc = {};
-		allocationDesc.HeapType = D3D12_HEAP_TYPE_UPLOAD;
+		// Copy commands address offset zero. Never lend the same page twice
+		// before this slot has retired on both queues.
+		constexpr uint64_t pageBytes = 64 * 1024;
+		constexpr size_t maxPages = 32;
+		if (bufferSize == 0 || bufferSize > pageBytes || m_NextUpload == maxPages)
+			return AllocUploadStagingResource(CD3DX12_RESOURCE_DESC::Buffer(bufferSize));
 
-		D3D12MA::Allocation* allocation;
-		HRESULT hr = m_Allocator->CreateResource(
-			&allocationDesc,
-			&resourceDesc,
-			D3D12_RESOURCE_STATE_GENERIC_READ,
-			NULL,
-			&allocation,
-			IID_NULL, NULL);
-		m_Allocations.push_back(allocation);
-		return allocation->GetResource();
+		if (m_NextUpload == m_UploadPages.size())
+			m_UploadPages.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(pageBytes)));
+		return m_UploadPages[m_NextUpload++]->GetResource();
 	}
+
 	void LinearMemoryManager::Reset()
 	{
-		for (D3D12MA::Allocation* allocation : m_Allocations)
-		{
-			allocation->Release();
-		}
+		m_NextUpload = 0;
 		m_Allocations.clear();
 	}
 
