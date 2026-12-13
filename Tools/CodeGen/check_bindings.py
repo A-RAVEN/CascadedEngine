@@ -1472,7 +1472,7 @@ def is_companion(name: str) -> bool:
 def check_alignment(product_dir: Path) -> list[str]:
     """C++ 侧与 C# 侧的对齐，分两层判（任务 1.3 + 5.1）。
 
-    **第一层（native 字段层）**：`extern "C"` 的方法名与顺序 vs `internal` 类里的
+    **第一层（native 字段层）**：实际 C++ 函数表的方法名与顺序 vs `internal` 类里的
     `public static delegate* unmanaged<…> NAME;` 字段。这一层对**所有**产物都判（含夹具），
     也是"原生字段层继续被接受"的那一条 —— 改第二层不许把它判成"C# 缺方法"。
 
@@ -1532,6 +1532,18 @@ def check_alignment(product_dir: Path) -> list[str]:
             if is_generic(linear, method):
                 continue
             cpp_pairs.setdefault(linear, []).append(method)
+        # Synthesized factories can precede newly appended methods in the ABI
+        # even though their forward declarations follow all methods.
+        table = re.search(r"typedef struct " + re.escape(linear) + r"Api_v2 \{([^}]*)\}", text)
+        if not table:
+            problems.append(f"  {linear}：找不到原生函数表")
+            continue
+        fields = [name for name in re.findall(r"\(\*(\w+)\)\(", table[1])
+                  if not is_generic(linear, name) and not re.fullmatch(r"Reserved_\d+", name)]
+        if sorted(fields) != sorted(cpp_pairs.get(linear, [])):
+            problems.append(f"  {linear}：原生函数表与导出声明不一致 {fields} / {cpp_pairs.get(linear, [])}")
+        if fields:
+            cpp_pairs[linear] = fields
     for path in sorted(product_dir.glob("*.Bindings.cs")):
         interface = path.name[: -len(".Bindings.cs")]
         text = path.read_text(encoding="utf-8", errors="replace")

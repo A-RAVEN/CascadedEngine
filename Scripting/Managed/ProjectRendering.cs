@@ -35,16 +35,25 @@ public interface IViewportReloadState
 
 public sealed class RenderPipelines
 {
-    private readonly Dictionary<ViewportPurpose, Func<IViewportPipeline>> factories = new();
+    private readonly Dictionary<ViewportPurpose, (Func<IViewportPipeline> Create, bool Automatic)> factories = new();
     private readonly Dictionary<RenderViewport, IViewportPipeline> instances = new();
     private bool sealedRegistry;
 
     internal RenderPipelines() { }
 
-    public void Register(ViewportPurpose purpose, Func<IViewportPipeline> factory)
+    public void Register(ViewportPurpose purpose, Func<IViewportPipeline> factory) =>
+        Add(purpose, factory, false);
+
+    /// <summary>Record into frame.Graph. Only the host submits a successful, stored output.</summary>
+    public void RegisterGraph(ViewportPurpose purpose, Func<IViewportPipeline> factory) =>
+        Add(purpose, factory, true);
+
+    internal bool Automatic(ViewportPurpose purpose) => factories[purpose].Automatic;
+
+    private void Add(ViewportPurpose purpose, Func<IViewportPipeline> factory, bool automatic)
     {
         ArgumentNullException.ThrowIfNull(factory);
-        if (sealedRegistry || !factories.TryAdd(purpose, factory))
+        if (sealedRegistry || !factories.TryAdd(purpose, (factory, automatic)))
             throw new InvalidOperationException($"Cannot register viewport pipeline for {purpose}");
     }
 
@@ -55,7 +64,7 @@ public sealed class RenderPipelines
     {
         if (!factories.TryGetValue(viewport.Purpose, out var factory)) return null;
         if (!instances.TryGetValue(viewport, out var pipeline))
-            instances.Add(viewport, pipeline = factory() ?? throw new InvalidOperationException("Viewport factory returned null"));
+            instances.Add(viewport, pipeline = factory.Create() ?? throw new InvalidOperationException("Viewport factory returned null"));
         return pipeline;
     }
 
@@ -87,6 +96,8 @@ public sealed class RenderPipelines
     {
         foreach (var viewport in new List<RenderViewport>(instances.Keys)) Release(viewport);
         factories.Clear();
+        if (Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_RELOAD") == "1")
+            EngineLog.Write($"viewport-retired liveBorrowed={RenderViewport.LiveBorrowed}");
     }
 }
 
@@ -122,12 +133,63 @@ public sealed class ViewportFrame
         Pointer = new(navigation.orbitX, navigation.orbitY, navigation.panX, navigation.panY, navigation.zoom);
     }
 
+    // The game receives guarded aliases only. The underlying lease and image belong to the host.
+    private GPUGraph graph;
+    private ImageHandle color;
+    private CRenderBackend device;
+    internal bool Automatic => graph != null;
+    public GPUGraph Graph => Live && Automatic ? graph : throw Rejected("Graph outside RegisterGraph callback");
+    public ImageHandle Color => Live && Automatic ? color : throw Rejected("Color outside RegisterGraph callback");
+    public CRenderBackend Device => Live && Automatic ? device : throw Rejected("Device outside RegisterGraph callback");
+
+    internal InvalidOperationException Rejected(string reason)
+    {
+        if (RenderViewport.ActiveFrame is {} current)
+        {
+            current.Failed = true;
+            current.Diagnostic ??= reason;
+        }
+        return new InvalidOperationException(reason);
+    }
+
+    internal void Borrow(GPUGraph owned, CRenderBackend backend)
+    {
+        graph = owned.Borrow(CheckGraph);
+        color = new ImageHandle(Target.Image.Kind, Target.Image.Handle, Target.Image.Name) { Access = CheckGraph };
+        device = backend.Borrow(CheckDevice);
+        device.CheckArgument = CheckDeviceArgument;
+    }
+
+    private void CheckDeviceArgument(object argument)
+    {
+        if (argument is not GPUGraph candidate) return;
+        // Check the alias even when the underlying diagnostic lease has already retired.
+        candidate.Access?.Invoke("Export");
+        if (!candidate.Disposed && candidate.HasPresentation())
+            throw Rejected("Only the host may present a viewport");
+    }
+
+    private void CheckGraph(string operation)
+    {
+        if (!Live) throw Rejected("Expired viewport graph or color");
+        if (operation is "Dispose" or "Export" or "Present")
+            throw Rejected($"Viewport host owns graph submission and presentation ({operation})");
+    }
+
+    private void CheckDevice(string operation)
+    {
+        if (!Live || operation is "Dispose" or "GetWindowHandle" or "Export")
+            throw Rejected($"Invalid viewport device operation ({operation})");
+    }
+
+    [Obsolete("Use RegisterGraph and frame.Graph.Rast(RenderPass.New(frame.Color, config)).")]
     public void Clear(ScriptRenderGraph graph, System.Numerics.Vector4 color)
     {
         Bind(graph);
         graph.AddColorPass(Target, color, false);
     }
 
+    [Obsolete("Use RegisterGraph and append DrawCall records to a batch.")]
     public int AddTrianglePass(ScriptRenderGraph graph, string shader, string stream, string buffer,
         uint count, System.Numerics.Vector4 clear)
     {
@@ -139,6 +201,7 @@ public sealed class ViewportFrame
     internal void Bind(ScriptRenderGraph graph)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        if (Automatic) throw Rejected("RegisterGraph does not allow explicit output submission");
         if (!Live || graph.Frame != null && graph.Frame != this || graph.Materialized)
             throw new InvalidOperationException("Invalid frame or submitted viewport graph");
         graph.Frame = this;
@@ -163,10 +226,58 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     internal ulong PresentationGraphSelf { get; private set; }
     private ScriptRenderGraph retainedGraph;
     private RenderPipelines graphOwner;
+    private GPUGraph retainedAutomatic;
+    internal static int LiveBorrowed;
+    internal int Executions;
+
+    private void ReleaseAutomatic()
+    {
+        if (retainedAutomatic == null) return;
+        retainedAutomatic.Dispose();
+        retainedAutomatic = null;
+        Interlocked.Decrement(ref LiveBorrowed);
+    }
+
+    private bool RenderAutomatic(IViewportPipeline pipeline, ViewportFrame frame)
+    {
+        var backend = ScriptRenderBackend.Current;
+        var owned = GPUGraph.Create();
+        Interlocked.Increment(ref LiveBorrowed);
+        try
+        {
+            frame.Borrow(owned, backend.Native);
+            if (!pipeline.Render(frame) || frame.Failed) return false;
+            if (owned.HasPresentation() || !owned.StoresExternalColor(frame.Target.Image))
+                throw frame.Rejected("Viewport graph must write and store frame.Color without presenting");
+            var count = (uint)owned.GetPassIndices().Length;
+            backend.Native.ExecuteGraph(owned);
+            ++backend.ExecuteGraphCount;
+            ++Executions;
+            backend.Native.WaitIdle();
+            ++backend.WaitIdleCount;
+            ReleaseAutomatic();
+            graphOwner = GameAssembly.Rendering;
+            retainedAutomatic = owned;
+            LastGraphSelf = (ulong)owned.NativeSelf;
+            LastGraphToken = (ulong)owned.Token;
+            LastPassCount = count;
+            frame.Submitted = true;
+            return true;
+        }
+        finally
+        {
+            if (retainedAutomatic != owned)
+            {
+                owned.Dispose();
+                Interlocked.Decrement(ref LiveBorrowed);
+            }
+        }
+    }
 
     internal void ReleaseGraph(RenderPipelines owner)
     {
         if (graphOwner != owner) return;
+        ReleaseAutomatic();
         retainedGraph?.ReleaseReference();
         retainedGraph = null;
         graphOwner = null;
@@ -176,6 +287,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     private string lastFailure;
     internal void Record(ScriptRenderGraph graph)
     {
+        ++Executions;
         if (graph != retainedGraph)
         {
             retainedGraph?.ReleaseReference();
@@ -195,7 +307,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             error = string.Empty;
             if (width == 0 || height == 0 || target == null) return false;
             LastGraphSelf = LastGraphToken = LastPassCount = 0;
-            LastPresentCount = 0;
+            Executions = LastPresentCount = 0;
             if (target.IsBackbuffer())
             {
                 if (window != target || staging?.Width != width || staging.Height != height)
@@ -216,7 +328,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
                 if (pipeline == null) return false;
                 var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation);
                 ActiveFrame = frame;
-                bool completed = pipeline.Render(frame);
+                bool completed = GameAssembly.Rendering.Automatic(Purpose)
+                    ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);
                 bool drawn = completed && frame.Submitted && !frame.Failed;
                 error = frame.Diagnostic ?? (completed && !frame.Submitted ? "Viewport callback completed without submitting its output" : string.Empty);
                 if (error.Length != 0 && lastFailure != error) Host.LogFromEditor($"{Purpose} viewport {Id}: {error}");
@@ -296,6 +409,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         lock (GameAssembly.RenderGate)
         {
             GameAssembly.Rendering?.Release(this);
+            ReleaseAutomatic();
             retainedGraph?.ReleaseReference();
             retainedGraph = null;
             ReleasePresentation();

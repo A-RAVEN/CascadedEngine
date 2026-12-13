@@ -4,7 +4,6 @@
     <AssemblyName>GameScripts</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../Samples/TwoPass2D/CAResources/TwoPass.cs" />
     <ProjectReference Include="../../../Scripting/Managed/Scripting.Managed.csproj" />
   </ItemGroup>
 </Project>

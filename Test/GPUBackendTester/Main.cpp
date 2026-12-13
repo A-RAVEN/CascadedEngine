@@ -11070,8 +11070,10 @@ void TestProjectRenderPipelines(TestContext& ctx)
     }
 }
 
+#include "ViewportGraphLifecycle.inc"
+
 // Independent process: the importer and resource root belong to this fixture.
-void TestReferencedSceneMeshes(TestContext& ctx)
+void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContext&))
 {
     auto check = [](bool ok, std::string const& message) {
         if (!ok) {
@@ -11082,7 +11084,7 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     check(host && host->IsAvailable(), "scene mesh host unavailable");
     castl::shared_ptr<IWindow> window;
-    if (!ctx.quiet)
+    if (!ctx.quiet && !viewportCheck)
     {
         window = ctx.pWindowSystem->NewWindow(320, 240, "Referenced scene mesh").lock();
         check(bool(window), "scene mesh window unavailable");
@@ -11140,6 +11142,7 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     std::vector<unsigned char> disk;
     check(registry->HasResource(key) && ReadWholeFileBytes(root / key, &disk) && disk.size() >= 32,
           "import did not persist CAMH");
+    if (viewportCheck) return viewportCheck(ctx);
     auto tick = [&](char const* phase) {
         SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", phase);
         ++expectedTick;
@@ -11317,6 +11320,11 @@ void TestReferencedSceneMeshes(TestContext& ctx)
         tick("close");
     }
     CA_LOG("Referenced scene meshes and v3 camera views passed");
+}
+
+void TestReferencedSceneMeshes(TestContext& ctx)
+{
+    RunReferencedSceneMeshes(ctx, nullptr);
 }
 
 void TestSourceImporters(TestContext& ctx)
@@ -14844,6 +14852,7 @@ namespace
 	}
 
 #include "GeneratedGraphTest.inc"
+#include "ViewportGraphsTest.inc"
 
 	std::array<uint8_t, 4> SampleRectCenterRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height,
 	                                            cacore::Rect<float> const& rect)
@@ -21750,19 +21759,32 @@ void TestEditorAgentControl(TestContext& ctx)
 using System;
 using System.Numerics;
 using Scripting.Managed;
+using Scripting.Generated.Graph;
+using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
 public sealed class Switch : IGameScript, IProjectRendering, IViewportPipeline {
     public void RegisterPipelines(RenderPipelines p) {
-        p.Register(ViewportPurpose.Preview, () => new Switch());
-        p.Register(ViewportPurpose.Game, () => new Switch());
+        p.RegisterGraph(ViewportPurpose.Preview, () => new Switch());
+        p.RegisterGraph(ViewportPurpose.Game, () => new Switch());
     }
     public bool Render(ViewportFrame frame) {
-        var device = ScriptRenderBackend.Current;
-        using var graph = device.CreateGraph();
-        frame.Clear(graph, new Vector4(1,0,0,1));
-        return device.SubmitGraph(graph) == 0;
+        frame.Graph.Rast(RenderPass.New(frame.Color, AttachmentConfig.Clear(GraphicsClearValue.ClearColor(1,0,0,1))));
+        return true;
     }
     public void OnEngineReady() {}
-    public void OnStart() { Environment.SetEnvironmentVariable("CASCADED_SWITCHED", "red"); }
+    public void OnStart() {
+        if (Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_RELOAD") == "1")
+        {
+            var old = AppContext.GetData("viewport.previous") as Gfx.ImageHandle
+                ?? throw new Exception("Missing previous viewport color");
+            AppContext.SetData("viewport.previous", null);
+            try {
+                RenderPass.New(old);
+                throw new Exception("Accepted a color from a retired project");
+            }
+            catch (InvalidOperationException) { EngineLog.Write("viewport-reload rejected-old-color"); }
+        }
+        Environment.SetEnvironmentVariable("CASCADED_SWITCHED", "red");
+    }
     public void OnUpdate(GameUpdateContext update) {}
     public void Dispose() {}
 })cs";
@@ -24517,17 +24539,27 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool meshFixture = testName == "TestReferencedSceneMeshes" || testName == "TestCSharpScene" ||
+    bool viewportFixture = testName == "TestViewportGraphs";
+    auto viewportProject = EnvTextA("CASCADED_TEST_VIEWPORT_PROJECT");
+    bool meshFixture = (viewportFixture && viewportProject == "Mesh3D") ||
+        testName == "TestReferencedSceneMeshes" || testName == "TestCSharpScene" ||
         testName == "TestScopedScriptTasks" ||
         (editorHost && headlessFrames > 0 && !std::getenv("CASCADED_EDITOR_PROJECT_ROOT"));
-    bool pipelineFixture = testName == "TestProjectRenderPipelines";
+    bool graphLifecycle = testName == "TestViewportGraphLifecycle";
+    bool pipelineFixture = graphLifecycle || testName == "TestProjectRenderPipelines";
     bool panelFixture = testName == "TestEditorWindowPanel";
-    if ((meshFixture || pipelineFixture || panelFixture) && !std::getenv("CASCADED_GAME_ASSEMBLY"))
+    if (viewportFixture || ((meshFixture || pipelineFixture || panelFixture) && !std::getenv("CASCADED_GAME_ASSEMBLY")))
     {
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::string fixture = meshFixture ? "Mesh3D" : panelFixture ? "WebViewTriangle" : "ViewportLifecycle";
+        std::string fixture = meshFixture ? "Mesh3D" : panelFixture ? "WebViewTriangle" : graphLifecycle ? "ViewportGraphLifecycle" : "ViewportLifecycle";
         auto assembly = std::filesystem::path(exe).parent_path().parent_path() / "render-fixtures" / fixture / "GameScripts.dll";
+        if (viewportFixture)
+        {
+            wchar_t game[MAX_PATH]{};
+            GetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", game, MAX_PATH);
+            assembly = game;
+        }
         if (!std::filesystem::is_regular_file(assembly))
         {
             std::cerr << "Missing " << fixture << " test assembly. Build with build.bat --config Debug --render-fixtures\n";
@@ -24545,6 +24577,7 @@ int main(int argc, char* argv[])
                 std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
         }
         else if (pipelineFixture) shaderSource = rootPath / "Samples/TwoPass2D/CAResources";
+        else if (viewportFixture) shaderSource = rootPath / "Samples" / viewportProject / "CAResources";
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
@@ -24667,7 +24700,8 @@ int main(int argc, char* argv[])
 		ctx.pImportingSystem->ScanSourceDirectory(shaderSource.generic_string());
 		auto file = std::filesystem::path(ctx.assetPath) / filename;
 		std::string diagnostic = mounts->ProjectImportError();
-		bool requested = !(editorHost || webviewEmpty) || EnvTextA("CASCADED_REQUIRE_PROJECT_SHADERS") == "1" || !diagnostic.empty() || std::filesystem::exists(file) ||
+		bool noShaders = viewportFixture && (viewportProject == "Empty" || viewportProject == "Clear");
+		bool requested = !(editorHost || webviewEmpty || noShaders) || EnvTextA("CASCADED_REQUIRE_PROJECT_SHADERS") == "1" || !diagnostic.empty() || std::filesystem::exists(file) ||
 			std::filesystem::exists(ShaderManifestPath(file));
 		if (requested)
 		{
@@ -24830,7 +24864,7 @@ int main(int argc, char* argv[])
 	{
 		std::string_view name(entry->name);
 		bool ownsProject = name == "TestCSharpScene" || name == "TestEditorWindowPanel" ||
-			name == "TestProjectRenderPipelines" || name == "TestReferencedSceneMeshes";
+			name == "TestViewportGraphLifecycle" || name == "TestProjectRenderPipelines" || name == "TestReferencedSceneMeshes";
 		if (selected.size() == 1 || !ownsProject)
 		{
 			runTestWithDiagnostics(entry->name, entry->run);

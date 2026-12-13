@@ -456,6 +456,20 @@ python -X utf8 Tools/CodeGen/check_binding_upgrade.py --handshake
 python -X utf8 Tools/CodeGen/check_binding_upgrade.py --baseline tmp/abi12-a2
 ```
 
+## 工程视口的提交与回收
+
+构建独立游戏程序集后，在仓库根目录运行下列命令。窗口用例需要桌面会话。第一项覆盖四个工程、预览和游戏、零尺寸与恢复、像素和深度。第二项覆盖两种登记、回调失败、越权执行、跨视口、重载和回收。后两项保持旧工程及空工程的编辑器回归。
+
+```powershell
+.\build.bat --config Debug --render-fixtures
+python -X utf8 Tools/check_viewport_graphs.py
+python -X utf8 Tools/check_viewport_lifecycle.py
+python -X utf8 Tools/check_project_viewports.py --backend vulkan
+python -X utf8 Tools/check_project_viewports.py --backend d3d12
+```
+
+前两个命令默认运行 Vulkan 和 D3D12，可传 `--backend` 选择一个。若有迁移前构建保存的 render-fixtures 目录，向第一项传 `--legacy-fixtures` 加该目录，比对每次读回的整图哈希。旧 Clear 和旧 TwoPass 生命周期工程单独编译，日常回归不需要历史构建。工程图执行次数与窗口呈现次数独立记录。
+
 ## 生成的 GPUGraph 录制接口
 
 运行 Debug 构建后做命令匹配、独立原生基准、双后端逐字节对照和四档 CPU 录制测量。基准会启动多个独立进程，建议避开并行构建。

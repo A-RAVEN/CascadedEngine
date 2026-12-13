@@ -30,7 +30,7 @@ def main():
             sample = ROOT / "Samples" / ("TwoPass2D" if case == "2d" else "Empty")
             shutil.copyfile(sample / "Scripting/Game/Cascaded.Game.csproj", game / "Cascaded.Game.csproj")
             if case == "2d":
-                shutil.copyfile(sample / "CAResources/TwoPass.cs", content / "TwoPass.cs")
+                shutil.copyfile(ROOT / "Test/Fixtures/ViewportLifecycle/TwoPass.cs", content / "TwoPass.cs")
                 shutil.copyfile(ROOT / "Test/Fixtures/ViewportLifecycle/Lifecycle.cs", content / "Game.cs")
             else:
                 shutil.copyfile(sample / "CAResources/Game.cs", content / "Game.cs")

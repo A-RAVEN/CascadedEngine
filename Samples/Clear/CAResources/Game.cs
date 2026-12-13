@@ -1,13 +1,12 @@
-using System;
-using System.Numerics;
+using Scripting.Generated.Graph;
 using Scripting.Managed;
 
 public sealed class Game : IGameScript, IProjectRendering
 {
     public void RegisterPipelines(RenderPipelines pipelines)
     {
-        pipelines.Register(ViewportPurpose.Preview, () => new ClearPipeline());
-        pipelines.Register(ViewportPurpose.Game, () => new ClearPipeline());
+        pipelines.RegisterGraph(ViewportPurpose.Preview, () => new ClearPipeline());
+        pipelines.RegisterGraph(ViewportPurpose.Game, () => new ClearPipeline());
     }
 
     public void OnEngineReady() { }
@@ -19,12 +18,8 @@ public sealed class ClearPipeline : IViewportPipeline
 {
     public bool Render(ViewportFrame frame)
     {
-        var device = ScriptRenderBackend.Current;
-        using var graph = device.CreateGraph()
-            ?? throw new InvalidOperationException(device.GetLastError());
-        frame.Clear(graph, new Vector4(0, 0, 1, 1));
-        if (device.SubmitGraph(graph) != 0)
-            throw new InvalidOperationException(device.GetLastError());
+        var blue = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0, 0, 1, 1));
+        frame.Graph.Rast(RenderPass.New(frame.Color, blue));
         return true;
     }
 

@@ -506,7 +506,10 @@ namespace Scripting.Managed
                 //   位置在 `EditorService.Tick` 之后 —— 探针先注册、同一帧就能翻译成图。
                 RunSceneProbe();
                 SceneNS.SceneRuntime.Tick(update);
-                bool gameView = !waitingForScripts && (play != null || SceneNS.SceneRuntime.Active != null ||
+                bool gameView = !waitingForScripts && (
+                    (Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
+                     !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE"))) ||
+                    play != null || SceneNS.SceneRuntime.Active != null ||
                     !Editor.EditorService.Enabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
                 if (gameView)
                 {

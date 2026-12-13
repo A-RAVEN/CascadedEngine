@@ -1697,6 +1697,7 @@ namespace bindemit
     std::vector<std::pair<std::string, std::string>> g_knownInterfaces;
     std::vector<std::string> g_recordTypes;
     std::set<std::string> g_recordRoots;
+    std::set<std::string> g_guardTypes;
 
     bool isEnumUnderlyingSpelling(std::string const& bare)
     {
@@ -4586,11 +4587,20 @@ namespace bindemit
         cs += "    /// <summary>资源引用值类：kind + 对象句柄 / 名称两态，托管工厂与构造通道一一对应</summary>\n";
         cs += "    public sealed class " + info.shortName + "\n    {\n";
         cs += "        internal readonly uint Kind;\n";
-        cs += "        internal readonly ulong Handle;\n";
+        const bool guarded = g_guardTypes.count(info.qualifiedName);
+        if (guarded)
+        {
+            cs += "        internal Action<string> Access { get; init; }\n";
+            cs += "        internal readonly ulong RawHandle;\n";
+            cs += "        internal ulong Handle { get { Access?.Invoke(\"Export\"); return RawHandle; } }\n";
+        }
+        else cs += "        internal readonly ulong Handle;\n";
         cs += "        internal readonly string Name;\n";
         cs += "        internal object Owner { get; private init; }\n";
         cs += "        internal " + info.shortName + "(uint kind, ulong handle, string name)\n        {\n";
-        cs += "            Kind = kind;\n            Handle = handle;\n            Name = name;\n        }\n";
+        cs += "            Kind = kind;\n";
+        cs += guarded ? "            RawHandle = handle;\n" : "            Handle = handle;\n";
+        cs += "            Name = name;\n        }\n";
         if (!info.objectChannels.empty())
         {
             // 每条对象构造通道一个工厂（design D12：ImageHandle 的 GPUTexture / WindowHandle 两条）。
@@ -12135,7 +12145,15 @@ namespace bindemit
                 surfaceClass += "        internal IntPtr NativeSelf => " + callsName + ".NativeSelfOf(m_lease);\n";
                 // 智能指针入参要从目标表面对象取回句柄（internal，不出现在公开签名里）；
                 // 已释放对象在 Calls 层被挡下，不得进入原生实现。
-                surfaceClass += "        internal IntPtr Token => (IntPtr)m_lease.Handle;\n";
+                const bool guarded = g_guardTypes.count(shape.qualifiedName);
+                if (guarded)
+                {
+                    surfaceClass += "        internal Action<string> Access { get; init; }\n";
+                    surfaceClass += "        internal Action<object> CheckArgument { get; set; }\n";
+                    surfaceClass += "        internal " + shape.name + " Borrow(Action<string> guard) => new(m_lease) { Access = guard };\n";
+                    surfaceClass += "        internal IntPtr Token { get { Access?.Invoke(\"Export\"); return (IntPtr)m_lease.Handle; } }\n";
+                }
+                else surfaceClass += "        internal IntPtr Token => (IntPtr)m_lease.Handle;\n";
                 surfaceClass += "        internal bool Disposed => m_lease.Disposed;\n";
                 if (emitCreate)
                 {
@@ -12163,7 +12181,8 @@ namespace bindemit
                 else
                 {
                     surfaceClass += "        /// <summary>释放这个对象持有的句柄（对应的 native 对象由实现决定是否销毁）</summary>\n";
-                    surfaceClass += "        public void Dispose() { m_lease.Dispose(); }\n";
+                    if (guarded) surfaceClass += "        public void Dispose() { Access?.Invoke(\"Dispose\"); m_lease.Dispose(); }\n";
+                    else surfaceClass += "        public void Dispose() { m_lease.Dispose(); }\n";
                 }
 
                 for (SurfaceMethod const& surface : surfaceMethods)
@@ -12918,6 +12937,13 @@ namespace bindemit
                     const std::string surfaceCallReturn = method.returnsSelfRef ? shape.name : callReturn;
                     surfaceClass += "        public " + surfaceCallReturn + " " + surfaceSignature +
                                     "\n        {\n";
+                    if (guarded)
+                    {
+                        surfaceClass += "            Access?.Invoke(\"" + method.name + "\");\n";
+                        for (auto const& param : surfaceParams)
+                            if (!param.isOut && param.isSurfaceObject)
+                                surfaceClass += "            CheckArgument?.Invoke(" + param.name + ");\n";
+                    }
                     surfaceClass += (callReturn == "void" ? "            " : "            return ") + callsName + "." +
                                     method.name + "(m_lease";
                     for (SurfaceParam const& param : surfaceParams)
@@ -14491,6 +14517,8 @@ int main(int argc, char** argv)
         }
         else if (a == "--record-type" && i + 1 < argc)
             bindemit::g_recordTypes.emplace_back(argv[++i]);
+        else if (a == "--guard-type" && i + 1 < argc)
+            bindemit::g_guardTypes.emplace(argv[++i]);
         else if (a == "--record-root" && i + 1 < argc)
             bindemit::g_recordRoots.emplace(argv[++i]);
         else if (a == "--known-interface")

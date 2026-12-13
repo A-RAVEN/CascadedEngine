@@ -1,4 +1,3 @@
-using System;
 using Scripting.Managed;
 using Scripting.Managed.Scene;
 
@@ -8,8 +7,8 @@ public sealed class MeshProject : IGameScript, IProjectRendering, Scripting.Mana
 {
     public void RegisterPipelines(RenderPipelines pipelines)
     {
-        pipelines.Register(ViewportPurpose.Preview, () => new SceneRenderer());
-        pipelines.Register(ViewportPurpose.Game, () => new SceneRenderer());
+        pipelines.RegisterGraph(ViewportPurpose.Preview, () => new SceneRenderer());
+        pipelines.RegisterGraph(ViewportPurpose.Game, () => new SceneRenderer());
     }
 
     public void OnEngineReady() { }

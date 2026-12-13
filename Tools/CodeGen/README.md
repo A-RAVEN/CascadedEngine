@@ -12,6 +12,12 @@ python -X utf8 Tools/CodeGen/check_graph_records.py
 python -X utf8 Tools/CodeGen/benchmark_graph_builders.py --output tmp/graph-benchmark.json
 ```
 
+## 回调借用
+
+构建按完整限定名传入 `--guard-type`。生成器为选中的表面对象提供内部借用别名，并在访问、传递对象参数、导出令牌和释放前调用宿主安装的校验。普通自有实例没有校验委托。对资源引用值类，旧字段序列化和直接传参都经过 Handle。生成的录制器仅在凭据有效时写入借用令牌，并在追加到 GPUGraph 前再次核对递归收集的引用及目标身份。录制产生的本地字节不对工程公开。
+
+视口的目标策略由 Scripting.Managed 提供。管线使用 RegisterGraph 时，工程得到图和设备的借用别名，宿主保留独占的提交入口。StoresExternalColor 和 HasPresentation 是 GPUGraph 的原生查询。方法表按锁中偏移追加它们。核对表面时，以 C++ 函数表和 C# 字段的物理顺序为准，另核对导出的声明集合，避免把声明位置误作槽位。
+
 ## 方法槽位与 ABI 13
 
 普通构建只读 `binding-methods.lock`，接口编号沿用 `interface-ids.lock`。方法锁按限定签名保存物理槽、符号和字节偏移。正向表从 8 字节表头后开始，反向回调块从 0 开始。两段式方法有两行。重排声明无需改锁。新增或移除方法需先执行 `build.bat --config Debug --update-methods`，检查差异后连同头文件提交。退休位置永久保留。新增已登记接口先执行 `build.bat --config Debug --update-ids`。

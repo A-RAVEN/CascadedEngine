@@ -215,22 +215,21 @@ System.Console.WriteLine(box.Pose.Position.Y);</code></pre>
 </section>
 <section id="render">
 <h2>渲染管线</h2>
-<p class="links"><a href="#render-api">查看拟议的 C# 接口</a><a href="#codegen">查看 CodeGen 改进方案</a></p>
+<p class="links"><a href="#render-api">在一个 Pass 画多个物体</a><a href="#codegen">查看 CodeGen 改进方案</a></p>
 <p>先让编辑器预览和游戏窗口都显示纯蓝色。这个例子只需要一个游戏入口和一个管线类，不依赖场景、相机、顶点或工程着色器。</p>
 <p class="links"><a href="#pipeline-entry">登记视口</a><a href="#pipeline-draw">实现 Render</a><a href="#pipeline-test">运行验证</a><a href="#triangle">画三角形</a><a href="#graph">理解 GPUGraph</a><a href="#black-screen">排查黑屏</a></p>
 <h3 id="pipeline-entry">第一步 · 给两个视口登记工厂</h3>
 <p>仓库里的 <code>Samples/Clear</code> 是完整工程。从空模板练习时，把 <code>Samples/Empty</code> 复制到同级新目录，把前两步的代码按顺序合并，覆盖新目录中的 <code>CAResources/Game.cs</code>。保留模板里的工程文件，它会编译内容目录里的 C#。已有游戏入口时，把接口和登记方法合并进去，每种用途只登记一次。</p>
 <div id="copy-pipeline"></div>
-<pre><code>using System;
-using System.Numerics;
+<pre><code>using Scripting.Generated.Graph;
 using Scripting.Managed;
 
 public sealed class Game : IGameScript, IProjectRendering
 {
     public void RegisterPipelines(RenderPipelines pipelines)
     {
-        pipelines.Register(ViewportPurpose.Preview, () =&gt; new ClearPipeline());
-        pipelines.Register(ViewportPurpose.Game, () =&gt; new ClearPipeline());
+        pipelines.RegisterGraph(ViewportPurpose.Preview, () =&gt; new ClearPipeline());
+        pipelines.RegisterGraph(ViewportPurpose.Game, () =&gt; new ClearPipeline());
     }
 
     public void OnEngineReady() { }
@@ -244,34 +243,29 @@ public sealed class Game : IGameScript, IProjectRendering
 {
     public bool Render(ViewportFrame frame)
     {
-        var device = ScriptRenderBackend.Current;
-        using var graph = device.CreateGraph()
-            ?? throw new InvalidOperationException(device.GetLastError());
-        frame.Clear(graph, new Vector4(0, 0, 1, 1));
-        if (device.SubmitGraph(graph) != 0)
-            throw new InvalidOperationException(device.GetLastError());
+        var blue = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0, 0, 1, 1));
+        frame.Graph.Rast(RenderPass.New(frame.Color, blue));
         return true;
     }
 
     public void Dispose() { }
 }</code></pre>
 <ol class="flow">
-<li><strong>创建图</strong> 从当前设备取得空的 <code>ScriptRenderGraph</code>。它记录这次要交给 GPU 的工作。管线实例可以跨帧存在，这张图只用一次。</li>
-<li><strong>录制清屏</strong> <code>frame.Clear</code> 把当前视口绑定到图，记录一次清屏。四个数依次表示红、绿、蓝和不透明度。把颜色改成 <code>new Vector4(1, 0, 0, 1)</code> 就会得到红色。</li>
-<li><strong>提交并报告成功</strong> <code>SubmitGraph</code> 返回 0 表示提交成功。宿主还会检查图确实写入本帧目标。只返回 true、漏掉提交或提交后抛错都会导致空背景。</li>
+<li><strong>指定颜色</strong> <code>ClearColor</code> 的四个数依次表示红、绿、蓝和不透明度。<code>AttachmentConfig.Clear</code> 让这个附件从纯蓝开始，并在 Pass 结束时保存结果。</li>
+<li><strong>录制光栅 Pass</strong> <code>frame.Color</code> 是宿主给本视口的输出。<code>RenderPass.New</code> 将它与清屏方式配对。<code>frame.Graph.Rast</code> 把整个 Pass 追加到本帧的图中。清屏本身就能写入颜色，不需要 Draw。</li>
+<li><strong>返回成功</strong> 返回 true 后宿主检查图中是否写入且保留了输出，随后执行一次。返回 false、抛错、仅加载旧颜色或最后丢弃颜色都会显示空背景。</li>
 </ol>
-<p>方法结束时 <code>using</code> 释放本地的图引用。宿主负责输出目标和窗口呈现，工程不能缓存 frame 留到下一帧使用。这里没有跨帧资源，所以 <code>Dispose</code> 留空。以后若管线自己创建了长期使用的纹理或缓冲区，就在这里释放。</p>
+<p>不要手动提交或释放 <code>frame.Graph</code>。图、颜色、设备入口都只在当前回调可用。这个示例没有跨帧资源，所以 <code>Dispose</code> 留空。长期使用的自有纹理和缓冲可以放在管线实例中，在实例退出时释放。<a href="#audit-owner">从旧接口迁移</a></p>
 <h3 id="pipeline-test">第三步 · 构建并验证两帧</h3>
-<p>在仓库根目录打开新的 PowerShell 窗口。首次使用先执行 <code>.\build.bat --config Debug --render-fixtures</code> 生成宿主和绑定。下方命令使用现成的 Clear 工程，自己复制模板时将 Clear 换成新目录名。测试需要可用的 Vulkan 设备。</p>
+<p>在仓库根目录打开新的 PowerShell 窗口。首次使用先执行 <code>.\build.bat --config Debug --render-fixtures</code> 生成宿主和绑定。构建已经包含 Clear 游戏程序集。下方命令用 Vulkan 验证，换成 d3d12 即可验证另一后端。</p>
 <pre><code>$bin = (Resolve-Path out/build/x64-debug/bin).Path
-dotnet build Samples/Clear/Scripting/Game/Cascaded.Game.csproj "-p:GameHostAssembly=$bin/Scripting.Managed.dll" -o tmp/game-clear
-$env:CASCADED_GAME_ASSEMBLY = (Resolve-Path tmp/game-clear/GameScripts.dll).Path
+$env:CASCADED_GAME_ASSEMBLY = (Resolve-Path out/build/x64-debug/render-fixtures/Clear/GameScripts.dll).Path
 $env:CASCADED_EDITOR = "0"
 $env:CASCADED_TEST_OFFSCREEN = "1"
 $env:CASCADED_PIPELINE_PROBE = "1"
 &amp; "$bin/GPUBackendTester.exe" --backend vulkan --test TestScriptHost --suite quiet --headless 2
 Select-String -Path test_output/TestScriptHost.log -Pattern 'project-output'</code></pre>
-<p>这是离屏测试，不会弹窗。最后两条读数中 <code>renderFrames</code> 应从 1 增到 2，每帧 <code>pass=1</code>。<code>present=0</code> 表示没有向窗口呈现。计数能验证管线确实在执行，无法证明颜色正确。关闭临时终端即可清除这些环境变量。</p>
+<p>这是离屏测试，不会弹窗。最后两条读数中 <code>renderFrames</code> 应从 1 增到 2，每帧 <code>pass=1 execution=1</code>。<code>present=0</code> 表示没有向窗口呈现。计数能验证管线确实在执行，无法证明颜色正确。关闭临时终端即可清除这些环境变量。</p>
 <h3 id="triangle">下一步 · 在图中画一个三角形</h3>
 <p>清屏只写一个颜色。画三角形还需要说明顶点如何排列、用哪个着色器处理、结果写到哪里。在工程内容目录下准备 <code>Shaders/Fill.slang</code>，顶点阶段直接输出裁剪空间坐标，片元阶段输出绿色。</p>
 <pre><code>struct Input { float2 xy : POSITION; };
@@ -279,45 +273,50 @@ Select-String -Path test_output/TestScriptHost.log -Pattern 'project-output'</co
 float4 vert(Input v) : SV_POSITION { return float4(v.xy, 0, 1); }
 [shader("fragment")]
 float4 frag() : SV_TARGET0 { return float4(0, 1, 0, 1); }</code></pre>
-<p>下面的片段用于已编译并挂载该工程着色器库的环境。上面的离屏命令只编译 C#，不会编译着色器。用这段代码替换清屏那一行，保留建图和提交。</p>
-<pre><code>// 文件顶部还需引入 System.Runtime.InteropServices、
-// Scripting.Generated.Bindings 和 Scripting.Generated.Bindings.GraphicsBackend。
-float[] xy = { -0.5f, -0.5f, 0, 0.5f, 0.5f, -0.5f };
-graph.SetVertexStream("xy", new VertexInputsDescriptor {
+<p>需要先编译并挂载工程着色器库。将以下三行加入文件顶部。资源类型使用别名 Gfx，避免把旧的字段记录和新生成的构造类同时引入。</p>
+<pre><code>using System.Runtime.InteropServices;
+using Scripting.Generated.Bindings;
+using Gfx = Scripting.Generated.Bindings.GraphicsBackend;</code></pre>
+<p>将清屏示例中 Render 的方法体替换成以下代码。先录制一次顶点上传，再把绘制命令加入同一张图。</p>
+<pre><code>float[] xy = { -0.5f, -0.5f, 0, 0.5f, 0.5f, -0.5f };
+var layout = new VertexInputsDescriptor {
     stride = 8, attributes = new[] {
         new VertexAttribute { semanticName = "POSITION",
             format = VertexInputFormat.eR32G32_SFloat }
     }
-});
-var desc = new GPUBufferDescriptor { count = 3, stride = 8 };
-var data = MemoryMarshal.AsBytes(xy.AsSpan()).ToArray();
-if (graph.AddBuffer("vertices", desc, data) != 0)
-    throw new InvalidOperationException(graph.GetLastError());
-if (frame.AddTrianglePass(graph, "Shaders/Fill", "xy",
-        "vertices", 3, new Vector4(0, 0, 0, 1)) != 0)
-    throw new InvalidOperationException(graph.GetLastError());</code></pre>
+};
+var vertices = Gfx.BufferHandle.FromName("vertices");
+var graph = frame.Graph;
+graph.AllocBuffer(vertices, new Gfx.GPUBufferDescriptor { count = 3, stride = 8 })
+    .ScheduleData(vertices, MemoryMarshal.AsBytes(xy.AsSpan()).ToArray(), 0, true);
+var black = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0, 0, 0, 1));
+graph.Rast(RenderPass.New(frame.Color, black)
+    .SetShaderInfo(new ShaderInfo { path = "Shaders/Fill" })
+    .Batch(DrawCallBatch.New().VertexStream("xy", layout)
+        .DrawCall(DrawCall.New().SetVertexBuffer("xy", vertices).Draw(3))));
+return true;</code></pre>
 <p>每个顶点取两个 4 字节的浮点数，所以步长是 8 字节。<code>xy</code> 给布局命名，<code>vertices</code> 给数据命名。最后一行把两者交给同一次绘制，黑色是三角形外的背景。这里每帧上传 24 字节。静态网格可以在管线创建时上传一次并复用。</p>
 <h3>为什么有的例子要画两遍？</h3>
-<p>如果要给整张画面换色，第一遍可以把三角形画进自建纹理，再用 <code>SetTargetImage</code> 把这张纹理绑定给第二遍的着色器。第二遍用覆盖全屏的三角形采样、换色并写入 frame。只有第一遍能完成需求时，直接画到 frame 即可。引入中间纹理后，还要在视口尺寸改变时重建它和对应的采样绑定。</p>
+<p>如果要给整张画面换色，第一遍可以把三角形画进自建纹理，再用 <code>ShaderStruct.SetImage</code> 把这张纹理绑定给第二遍的着色器。第二遍用覆盖全屏的三角形采样、换色并写入 frame。只有第一遍能完成需求时，直接画到 frame 即可。引入中间纹理后，还要在视口尺寸改变时重建它和对应的采样绑定。</p>
 <h3 id="graph">引擎内部如何接手这张图？</h3>
 <p>工程实现的接口是 <code>IViewportPipeline</code>。引擎内部的 <code>RenderViewport</code> 负责选择实例、发放本帧输出、检查提交结果和安排呈现。把这些规则放在宿主里，才能在工程提交后又抛错时丢弃这次结果，避免将半成品送上屏幕。</p>
-<p>C# 的 <code>ScriptRenderGraph</code> 提供面向工程的录制方法。提交时，托管层检查目标是否仍有效，把图交给原生后端。原生 <code>GPUGraph</code> 保存绘制、计算、传输和最终处理等阶段，由后端的 <code>ExecuteGraph</code> 执行。写上面的 C# 管线时无需实现这些原生类型。</p>
+<p>生成的 C# 方法在追加子记录时保存快照。每次 Rast 将完整的 Pass 交给原生层，依次调用 C++ 工厂和成员函数。原生 GPUGraph 保存绘制、计算、传输和最终处理等阶段。宿主用 <code>StoresExternalColor</code> 检查最后一次写入与存储，确认没有工程呈现请求后才调用 <code>ExecuteGraph</code>。当前实现用 WaitIdle 等待 GPU 完成，下一次成功录制后释放上一张留作诊断的图。</p>
 <p>游戏窗口先接收一张临时纹理，回调成功后宿主将它复制到交换链并呈现。编辑器直接把预览纹理合成进 SceneView。两个视口可以用不同的相机，也可以像本例一样完全跳过场景读取。</p>
 <h3 id="black-screen">视口一片黑，先查什么？</h3>
 <table><thead><tr><th>现象</th><th>先做哪一步</th></tr></thead><tbody>
 <tr><td>没有进入 Render</td><td>确认加载了刚生成的游戏程序集，检查视口用途对应的登记和非零尺寸。试玩期间重编译要等停止后才生效。</td></tr>
-<tr><td>进入了回调却没有输出</td><td>恢复纯蓝清屏，检查提交返回值和设备错误。写入自建纹理后还要有一次绘制写入 frame。</td></tr>
+<tr><td>进入了回调却没有输出</td><td>恢复纯蓝清屏，检查返回值、颜色附件和最终存储操作。写入自建纹理后还要有一次绘制写入 frame。</td></tr>
 <tr><td>清屏有效，三角形消失</td><td>检查工程着色器是否已挂载，核对 POSITION、步长、缓冲区名字和顶点数。录制失败时读取图的错误信息。</td></tr>
 <tr><td>预览正常，游戏为空</td><td>单独检查 Game 工厂。两边不能共用上一次回调的 frame 或带有它的图。依赖场景时还要检查 GetSceneSnapshot() 是否返回空值。</td></tr>
 </tbody></table>
 </section>
 <section id="render-api">
 <h2>C# 渲染接口审计</h2>
-<p><span class="tag">设计提案 · 尚未实现</span> 建议恢复 C++ 的书写顺序。先选择附件，再组织批次和绘制，最后把整个 Pass 放进图。视口只提供这次绘制所需的上下文。当前可运行的例子仍在<a href="#render">渲染管线</a>。</p>
-<p class="links"><a href="#audit-example">看目标写法</a><a href="#audit-current">核对现状</a><a href="#audit-owner">资源与提交</a><a href="#codegen">生成器审计</a></p>
+<p>从 <a href="#render">纯蓝清屏管线</a> 出发，下一步是把多个物体放进一个 Pass。附件决定写到哪里，Batch 组织共享状态，DrawCall 选择每次绘制使用的缓冲区和范围。</p>
+<p class="links"><a href="#audit-example">看两次绘制</a><a href="#audit-current">迁移旧接口</a><a href="#audit-owner">资源与提交</a><a href="#codegen">生成器审计</a></p>
 <h3 id="audit-example">同一个 Pass 画两个物体</h3>
 <p>假设左右两个物体使用同一个着色器和顶点布局，各自有一份已经上传的顶点缓冲。下面只展示管线的 Render 方法。两个 BufferHandle 分别叫 left 和 right，layout 是 VertexInputsDescriptor，shader 是 ShaderInfo。</p>
-<pre><code>// 以下为建议的 C# 接口，当前版本还不能编译。
+<pre><code>// 沿用上节的命名空间和 RegisterGraph 登记。
 public bool Render(ViewportFrame frame)
 {
     var clear = AttachmentConfig.Clear(
@@ -343,20 +342,20 @@ public bool Render(ViewportFrame frame)
 <figure class="demo" id="draw-demo">
 <div class="demohead"><strong>相同状态下画多少个物体？</strong><select id="draw-count" aria-label="绘制物体数量"><option>1</option><option selected>2</option><option>100</option><option>1000</option></select></div>
 <table aria-live="polite"><thead><tr><th>录制方式</th><th>Pass</th><th>Batch</th><th>Draw</th></tr></thead><tbody>
-<tr><td>现有 AddDraw</td><td id="old-pass">2</td><td id="old-batch">2</td><td class="draw-n">2</td></tr>
-<tr><td>提案中复用批次</td><td>1</td><td>1</td><td class="draw-n">2</td></tr>
+<tr><td>旧版 AddDraw</td><td id="old-pass">2</td><td id="old-batch">2</td><td class="draw-n">2</td></tr>
+<tr><td>生成接口复用批次</td><td>1</td><td>1</td><td class="draw-n">2</td></tr>
 </tbody></table>
-<p>按每个物体一次绘制推算的录制结构。现有路径第二遍起需要保留之前的颜色。这里没有做实例化，也没有测量 GPU 耗时。</p>
+<p>按每个物体一次绘制推算的录制结构。旧路径第二遍起需要保留之前的颜色。这里没有做实例化，也没有测量 GPU 耗时。</p>
 </figure>
 <h3>什么时候换 Draw、Batch 或 Pass？</h3>
-<table><thead><tr><th>发生的变化</th><th>在提案里怎么写</th></tr></thead><tbody>
+<table><thead><tr><th>发生的变化</th><th>如何录制</th></tr></thead><tbody>
 <tr><td>换网格</td><td>继续向当前 Batch 添加 DrawCall。索引绘制用 <code>SetIndexBuffer(EIndexBufferType.e32, ib)</code> 和 <code>DrawIndexed(count)</code>。实例数和偏移沿用 C++ 参数顺序。</td></tr>
 <tr><td>换着色器或管线状态</td><td>附件不变时，向同一个 RenderPass 添加另一个 Batch。用批次的 SetShaderInfo、SetPipelineState、SetParam 指定差异。</td></tr>
 <tr><td>先画到纹理，再全屏采样</td><td>用 AllocImage 分配图内纹理，第一次 Rast 写入它。第二次 Rast 以 frame.Color 为附件，SetParam 传入已绑定该纹理的 ShaderStruct。两个阶段之间的资源转换交给后端。</td></tr>
 <tr><td>插入计算</td><td>按执行次序组合 <code>graph.Rast(first).Comp(compute).Rast(last)</code>。ComputeBatch 中可以有多次 Dispatch。异步计算能力需单独验证。</td></tr>
 </tbody></table>
-<pre><code>// 提案。depthDesc 要匹配当前视口的尺寸和深度格式。
-var depth = ImageHandle.FromName("SceneDepth");
+<pre><code>// depthDesc 要匹配当前视口的尺寸和深度格式。
+var depth = Gfx.ImageHandle.FromName("SceneDepth");
 frame.Graph.AllocImage(depth, depthDesc)
     .Rast(RenderPass.New(frame.Color, depth, clear,
                         AttachmentConfig.ClearDepthStencil())
@@ -364,32 +363,31 @@ frame.Graph.AllocImage(depth, depthDesc)
         .SetPipelineState(depthTestState)
         .Batch(meshBatch));</code></pre>
 <p>深度由工程按需分配。二维清屏无需付出深度纹理开销。多颜色附件沿用 C++ 的颜色数组重载，以 SetAttachmentConfig 指定每个附件的加载与存储行为。</p>
-<h3 id="audit-current">现有调用在哪里丢失了组合能力？</h3>
+<h3 id="audit-current">从旧接口迁移时要改哪些调用？</h3>
 <p>审计基准选用 2025 年 7 月提交 b873391 的三角形调用，以及 2026 年 3 月目录调整前的双 Pass 调用。早在 2024 年 3 月的 300f09e 中，接口还使用 NewRenderPass 和回调式 Draw。这里对齐后来已经实际运行的链式版本。</p>
 <pre><code>// 现有 DLL 可以编译这段 C#。调用者需先构造有效记录。
-static GPUGraph Record(GPUGraph graph, RenderPass pass,
+static Gfx.GPUGraph Record(Gfx.GPUGraph graph, RenderPass pass,
                        ComputeBatch compute)
     =&gt; graph.Rast(pass).Comp(compute);</code></pre>
-<p>用 Debug 的 Scripting.Managed.dll 做反射，统计每个类型自身声明的公开方法，包含静态方法与重载，排除构造器、属性访问器和继承成员。图本身已经可以链式调用。缺口集中在构造参数的过程。</p>
-<table><thead><tr><th>类型</th><th>实际生成结果及影响</th></tr></thead><tbody>
-<tr><td>GPUGraph</td><td>13 个方法，含 Create、Dispose、两种 AddPass、Rast、Comp、两种 ScheduleData、AllocImage、AllocBuffer、Present、Finalize 和 GetPassIndices。保留这些能力。</td></tr>
-<tr><td>RenderPass</td><td>7 个字段，0 个方法。工程要自行组装附件、状态和批次数组，缺少 New、SetShaderInfo、SetParam 和 Batch。</td></tr>
-<tr><td>DrawCallBatch / DrawCall</td><td>分别为 6 和 5 个字段，均为 0 个方法。嵌套值类型还含字典或数组，复制结构体会共享这些容器。直接修改字段很难复现 C++ 追加时的复制语义。</td></tr>
-<tr><td>ComputeBatch / ComputeDispatch</td><td>分别为 3 和 6 个字段，均为 0 个方法。Comp 能收记录，创建与追加 Dispatch 的调用没有投影出来。</td></tr>
-<tr><td>AttachmentConfig</td><td>3 个字段，0 个方法。清屏联合体投影为 byte[]，颜色、深度与模板的解释留给了手写代码。C++ 的 Create 默认加载已有内容，Clear 才表示清除。</td></tr>
-<tr><td>ShaderStruct / CRenderBackend</td><td>分别有 8 和 12 个方法。已有 SetBuffer、SetImage、SetSampler、SetStruct、两种 SetValue 以及创建资源和执行图等能力。可沿用。SetValue 当前只有 float 和 float3。</td></tr>
+<p>旧字段接口可以交给图执行，但每个工厂默认值、嵌套数组和清屏联合体都要靠工程自己填。现在可以保留旧工程代码，逐个工厂切换。</p>
+<table><thead><tr><th>旧版显式提交</th><th>迁移到宿主提交</th></tr></thead><tbody>
+<tr><td>pipelines.Register</td><td>改为 RegisterGraph。Preview、Game 各选一个工厂，同一用途重复登记会失败。</td></tr>
+<tr><td>device.CreateGraph()</td><td>用 frame.Graph，颜色输出用 frame.Color。缓存的自有纹理可用 frame.Device 创建。</td></tr>
+<tr><td>frame.Clear</td><td>在 RenderPass.New 的附件配置中传入 AttachmentConfig.Clear。</td></tr>
+<tr><td>frame.AddTrianglePass、graph.AddDraw</td><td>用 Batch、VertexStream、DrawCall 组合。索引绘制使用 SetIndexBuffer 和 DrawIndexed。三个旧快捷入口已标记弃用。</td></tr>
+<tr><td>SetTargetImage</td><td>将自有纹理传给 ShaderStruct.SetImage，再用 SetParam 绑定到 Pass 或 Batch。禁止把 frame.Color 放入可跨帧保存的参数块。</td></tr>
+<tr><td>device.SubmitGraph(graph)</td><td>录制完成后返回 true。宿主检查并执行借用图。旧版 Register 仍需自行提交并检查返回值。</td></tr>
 </tbody></table>
-<p>工程拿到的 ScriptRenderGraph 另有 16 个公开方法，内部 GPUGraph 和视口目标均未对工程公开。AddDraw 先调用 AddTrianglePass 新建一条 Pass 记录，随后修改其中第 0 个批次的第 0 个 Draw。提交阶段才把每条记录逐一交给原生 AddPass。两个原生后端都已经按批次和 Draw 遍历，恢复这层表达能力可以先从绑定入手。</p>
 <div class="note"><strong>一个会改变画面的差异</strong>连续两次 AddDraw 如果都使用 Clear，第二次会清除第一次写入的颜色。旧路径要在第二次选择 Load。新接口把清屏放在附件上，读代码就能知道两次绘制是否共享这次清屏。</div>
 <h3 id="audit-owner">视口只负责哪些事？</h3>
-<p>保留 IProjectRendering 的工厂登记和 IViewportPipeline 的 <code>bool Render(ViewportFrame frame)</code>、Dispose。提案新增只读的 <code>GPUGraph Graph</code> 与 <code>ImageHandle Color</code>。保留尺寸、用途、输入和按需读取的场景快照。移除视口上的绘制快捷方法。</p>
+<p>两个入口共用 <code>IViewportPipeline.Render(ViewportFrame frame)</code>。只有 RegisterGraph 回调能读取 Graph、Color 和 Device。两种模式都能读取尺寸、用途、输入和场景快照。</p>
 <ol class="flow">
 <li><strong>进入回调</strong> 宿主给本次调用分配一个独立凭据，关联视口、脚本版本和本次回调。图与借用颜色目标都带该凭据。同一视口下一帧也要换凭据。</li>
 <li><strong>录制</strong> 工程只录制。借用图不允许自行执行、呈现或销毁。图接收附件、参数和嵌套资源时检查凭据，禁止跨视口和跨帧引用。宿主保留图及资源直到 GPU 使用结束。</li>
-<li><strong>退出回调</strong> 提案将 true 定义为允许宿主提交。确认最终输出有有效写入且保留结果后，只执行一次。false、异常、失效引用或没有输出则丢弃记录并显示空背景。预览合成与游戏窗口呈现继续由宿主负责。</li>
+<li><strong>退出回调</strong> 返回 true 允许宿主提交。确认最终输出有有效写入且保留结果后，只执行一次。false、异常、失效引用或没有输出则丢弃记录并显示空背景。预览合成与游戏窗口呈现继续由宿主负责。</li>
 </ol>
-<p>原来的 C++ 示例可以在循环外建图。这里仍保留 <code>GPUGraph.Create()</code> 创建自有图，供上传、离屏处理和重复执行。通过授权的设备入口执行，禁止纳入借用目标。尺寸、资源或脚本版本改变后按依赖失效重建。视口管线可缓存自有缓冲、纹理和不含帧资源的批次描述。</p>
-<p>兼容期用独立的新版登记入口区分自动提交与旧版显式 SubmitGraph。旧管线继续按原约定运行，同一个回调不能混用两种模式。迁移完成后再统一名称。<a href="#codegen">下一节说明哪些代码可以生成。</a></p>
+<p>原来的 C++ 示例可以在循环外建图。这里仍保留 <code>GPUGraph.Create()</code> 创建自有图，供上传、离屏处理和重复执行。通过 frame.Device.ExecuteGraph 执行，禁止纳入借用目标。尺寸、资源或脚本版本改变后按依赖失效重建。视口管线可缓存自有缓冲、纹理和不含帧资源的批次描述。</p>
+<p>一个回调内不要混用两种提交模式。<a href="#codegen">下一节说明哪些代码可以生成。</a></p>
 </section>
 <section id="codegen">
 <h2>CodeGen 审计与重构</h2>
@@ -527,7 +525,7 @@ build.bat --config Debug --render-fixtures</code></pre>
 <li><strong>验证两种图形后端</strong> Vulkan 和 D3D12 都要读回左右两个物体及背景像素。验证一 Pass 两批次、索引偏移、深度、双 Pass 采样、上传与计算交错、失效帧、跨视口、异常和热重载。修复并复测前述原生问题，再扩大 API 范围。</li>
 <li><strong>用数据决定是否迁移</strong> 对 1、100、1,000、10,000 次 Draw 分别记录托管分配字节、跨语言调用数、录制及提交 CPU 耗时、中位数与 P95。区分冷启动与稳态，GPU 等待另计。同图对照验证通过后，逐步迁移清屏、二维和网格工程，再退役 AddTrianglePass 等手写捷径。</li>
 </ol>
-<p class="links"><a href="#audit-example">回看目标 C# 写法</a><a href="#render">回到当前可运行的管线</a></p>
+<p class="links"><a href="#audit-example">回看 C# 绘制示例</a><a href="#render">回到当前可运行的管线</a></p>
 </section>
 <section id="assets">
 <h2>资源与导入</h2>

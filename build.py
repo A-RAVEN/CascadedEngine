@@ -1053,6 +1053,9 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     if with_render_fixtures:
         # Test hosts select one isolated project DLL before boot. These do not enter bin/.
         for fixture, project in (
+            ("ClearLegacy", PROJECT_DIR / "Test/Fixtures/ClearLegacy/ClearLegacy.csproj"),
+            ("Clear", PROJECT_DIR / "Samples/Clear/Scripting/Game/Cascaded.Game.csproj"),
+            ("ViewportGraphLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportGraphLifecycle/ViewportGraphLifecycle.csproj"),
             ("GraphBuilders", PROJECT_DIR / "Test/Fixtures/GraphBuilders/GraphBuilders.csproj"),
             ("Mesh3D", PROJECT_DIR / "Test/Fixtures/MeshRenderGame/MeshRenderGame.csproj"),
             ("ViewportLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportLifecycle/ViewportLifecycle.csproj"),
@@ -1642,6 +1645,8 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                    f"--known-interface={short}={qualified}"
                    for short, qualified in known if qualified not in own_interfaces.get(header, set())]
         from Tools.CodeGen import graph_records
+        for guarded_type in ("GPUGraph", "ImageHandle", "CRenderBackend"):
+            cmd.extend(["--guard-type", "graphics_backend::" + guarded_type])
         if header == graph_records.HEADER:
             cmd.extend(graph_records.options())
         if CODEGEN_REGISTRIES and not discovery:

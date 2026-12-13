@@ -59,7 +59,8 @@ namespace Scripting.Generated.Graph
         {
             ArgumentNullException.ThrowIfNull(image);
             Put(image.Kind);
-            Token(image.Handle);
+            image.Access?.Invoke("Record");
+            Token(image.RawHandle);
             Put(image.Name ?? string.Empty);
             Retain(image);
         }
@@ -100,6 +101,19 @@ namespace Scripting.Generated.Graph
                         batch ? batches : r.Batch, draw ? draws : r.Draw));
             if (batch) batches++;
             if (draw) draws++;
+        }
+
+        internal void ValidateDestination(GPUGraph graph)
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+            graph.Access?.Invoke("Record");
+            if (resources == null) return;
+            foreach (var resource in resources)
+                if (resource.Target is ImageHandle image && image.Access != null)
+                {
+                    image.Access("Record");
+                    if (image.Access != graph.Access) image.Access("Export");
+                }
         }
 
         internal byte[] Encode(uint root)

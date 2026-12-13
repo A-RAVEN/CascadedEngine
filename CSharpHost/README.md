@@ -480,7 +480,9 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_GRAPH_BENCHMARK` | 录制成本测试的 JSON 输出路径，首次 Tick 运行 | 不设 |
 | `CASCADED_GRAPH_COLD_SIZE` | 指定首次测量的 Draw 数，支持 1、100、1000、10000，0 运行稳态测试 | 0 |
 | `CASCADED_GRAPH_ROTATION` | 轮换四条测量路径的起始顺序，范围 0 到 3 | 0 |
-| `CASCADED_PIPELINE_PROBE=1` | 输出工程管线的 project-output 场景状态 | 不设 |
+| `CASCADED_PIPELINE_PROBE=1` | 输出 project-output，包含视口用途、工程图执行次数、窗口呈现次数和保留的借用图数量 | 不设 |
+| `CASCADED_TEST_VIEWPORT_PURPOSE=preview` | 配合管线探针选择预览工厂。设为 game 选择游戏工厂。测试可在无场景、无注册时检查空背景 | 不设 |
+| `CASCADED_VIEWPORT_RELOAD=1` | 编辑器夹具跨版本保留颜色别名并核对过期拒绝和旧图释放 | 不设 |
 | `CASCADED_REJECTED_PROJECT_SHADER_PATH` | 宿主已报告拒绝的工程着色器库路径，编辑器跳过该产物的加载 | 不设 |
 | `CASCADED_SCENE_MESH_PHASE` | 引用网格测试阶段，非空时记录 referenced-mesh 状态 | 不设 |
 | `CASCADED_SCOPED_TASK_TEST=1` | 启用脚本任务测试并记录 script-task-scene 状态 | 不设 |

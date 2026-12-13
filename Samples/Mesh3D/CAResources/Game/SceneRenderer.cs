@@ -4,8 +4,9 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
-using Scripting.Generated.Bindings.Cawindow;
-using Scripting.Generated.Bindings.GraphicsBackend;
+using Scripting.Generated.Bindings.Shadercompilerslang;
+using Scripting.Generated.Graph;
+using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
 using Scripting.Managed.Assets;
 
 using Scripting.Managed;
@@ -15,27 +16,25 @@ namespace Cascaded.Samples.Mesh3D
 {
     internal sealed class SceneRenderer : IViewportPipeline, IViewportReloadState
     {
-        private readonly ScriptRenderBackend m_Backend = ScriptRenderBackend.Current;
-        private readonly Dictionary<string, float[]> meshCache = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (float[] Vertices, uint[] Indices)> meshCache = new(StringComparer.Ordinal);
+        private static readonly uint[] Triangle = { 0, 1, 2 };
         private readonly EditorSceneCamera camera = new();
         private int generation = -1;
         private int GeometryUploads, MeshReads;
-        private ScriptRenderGraph m_Graph;
         private Vector3 m_ClearColor;
 
-        private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices,
+        private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
             Matrix4x4 Model, Vector4 Tint);
 
         private sealed class BufferEntry : IDisposable
         {
-            internal ScriptBuffer Buffer;
+            internal Gfx.GPUBuffer Buffer;
             internal byte[] Bytes;
             internal float[] ImmutableMesh;
             public void Dispose() => Buffer?.Dispose();
         }
 
         private readonly Dictionary<string, BufferEntry> buffers = new(StringComparer.Ordinal);
-        private readonly List<ScriptShaderStruct> parameters = new();
         private const string CameraBuffer = "view";
 
         public byte[] SaveViewportState()
@@ -79,15 +78,13 @@ namespace Cascaded.Samples.Mesh3D
                 view = SceneRuntime.SelectedCameraId is string id ? SceneView.FromEntity(scene, id) : SceneView.Compatibility;
                 m_ClearColor = Vector3.UnitZ;
             }
-            var draws = Snapshot(scene, out string diagnostic);
+            var draws = Snapshot(frame.Device, scene, out string diagnostic);
             if (diagnostic.Length != 0)
             {
                 if (draws.Count == 0) throw new SceneRenderException(diagnostic);
                 frame.Diagnostic = diagnostic;
             }
             Update(frame, draws, view.ViewProjection(frame.Width, frame.Height));
-            if (m_Backend.SubmitGraph(m_Graph) != 0) throw new SceneRenderException(m_Backend.GetLastError());
-            m_Backend.WaitIdle();
             if (frame.Purpose == ViewportPurpose.Game && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
                 Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_PROBE") == "1" ||
                 Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1"))
@@ -96,18 +93,19 @@ namespace Cascaded.Samples.Mesh3D
                 if (draws.Count > 0)
                 {
                     var draw = draws[0];
-                    point = Vector3.Transform(new(draw.Vertices[0],draw.Vertices[1],draw.Vertices[2]), draw.Model);
+                    int first = checked((int)draw.Indices[0] * 6);
+                    point = Vector3.Transform(new(draw.Vertices[first],draw.Vertices[first+1],draw.Vertices[first+2]), draw.Model);
                 }
-                EngineLog.Write($"[托管 读数] probe=mesh-sample rendered={draws.Count} vertices={draws.Sum(d => d.Vertices.Length / 6)} " +
+                EngineLog.Write($"[托管 读数] probe=mesh-sample rendered={draws.Count} vertices={draws.Sum(d => d.Indices.Length)} " +
                     $"meshReads={MeshReads} geometryUploads={GeometryUploads} shaderGroups={draws.Select(d => d.Shader).Distinct().Count()} " +
                     $"v0xMicros={Math.Round(point.X*1000000)} v0yMicros={Math.Round(point.Y*1000000)} v0zMicros={Math.Round(point.Z*1000000)}");
             }
             return true;
         }
 
-        private readonly Dictionary<string, bool> shaderAvailability = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ShaderStructData> shaderRoots = new(StringComparer.Ordinal);
 
-        private List<Draw> Snapshot(Scene scene, out string diagnostics)
+        private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, out string diagnostics)
         {
             List<Draw> draws = new();
             var missing = new HashSet<string>(StringComparer.Ordinal);
@@ -120,38 +118,42 @@ namespace Cascaded.Samples.Mesh3D
                 string source = renderer.MeshPath;
                 if (renderer.GeometryError() is string invalid)
                     throw new SceneRenderException($"Entity {entity.Name} ({entity.Id}), mesh '{source}': {invalid}");
-                float[] vertices;
+                (float[] Vertices, uint[] Indices) mesh;
                 if (source == null)
                 {
-                    vertices = new float[18];
+                    mesh = (new float[18], Triangle);
                     for (int i = 0; i < 3; ++i)
                     {
-                        Array.Copy(renderer.Vertices, i * 3, vertices, i * 6, 3);
-                        Array.Fill(vertices, 1f, i * 6 + 3, 3);
+                        Array.Copy(renderer.Vertices, i * 3, mesh.Vertices, i * 6, 3);
+                        Array.Fill(mesh.Vertices, 1f, i * 6 + 3, 3);
                     }
                 }
-                else if (!meshCache.TryGetValue(source, out vertices))
+                else if (!meshCache.TryGetValue(source, out mesh))
                 {
-                    try { vertices = AssetDatabase.Current.ReadMeshTriangles(source); }
+                    try { mesh = AssetDatabase.Current.ReadIndexedMesh(source); }
                     catch (Exception ex) { throw new SceneRenderException($"Entity {entity.Name} ({entity.Id}), mesh {source}: {ex.Message}", ex); }
-                    meshCache[source] = vertices;
+                    meshCache[source] = mesh;
                     ++MeshReads;
                 }
-                if (vertices.Length == 0) continue;
+                if (mesh.Indices.Length == 0) continue;
                 var tint = Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_SELFTEST") == "bad-color" ? Vector3.UnitZ : SceneView.Vector(renderer.Color);
                 var reference = ShaderReference.Parse(renderer.ShaderPath);
                 if (reference is { Library: "Project", Entry: "Shaders/Test/TestSimpleTriangle" })
                     reference = new("Project", "Shaders/SceneColor");
                 string shader = reference.ToString();
-                if (!shaderAvailability.TryGetValue(shader, out bool available))
-                    shaderAvailability[shader] = available = m_Backend.FindRootStructData(shader) != null;
-                if (!available)
+                if (!shaderRoots.TryGetValue(shader, out var root))
+                {
+                    try { root = device.FindShaderRootStructData(shader); }
+                    catch (Gfx.CRenderBackendException) { root = null; }
+                    shaderRoots[shader] = root;
+                }
+                if (root == null)
                 {
                     missing.Add($"Entity {entity.Name} ({entity.Id}), shader '{reference.Library}::{reference.Entry}': 着色器路径没有登记");
                     continue;
                 }
                 draws.Add(new(entity.Id, entity.Name, shader, source == null ? "inline:" + entity.Id : "mesh:" + source,
-                    vertices, SceneView.Model(entity.Transform ?? Transform.Identity()), new Vector4(tint, 1)));
+                    mesh.Vertices, mesh.Indices, SceneView.Model(entity.Transform ?? Transform.Identity()), new Vector4(tint, 1)));
             }
             diagnostics = string.Join("\n", missing);
             return draws;
@@ -166,9 +168,7 @@ namespace Cascaded.Samples.Mesh3D
                 if (!used.Add(key)) return;
                 if (!buffers.TryGetValue(key, out var entry) || entry.Buffer.GetDescriptor().count * stride != (ulong)bytes.Length)
                 {
-                    var descriptor = new GPUBufferDescriptor { count = (ulong)bytes.Length / stride, stride = stride };
-                    var buffer = m_Backend.CreateBuffer(descriptor, usage | EBufferUsage.eDataDst)
-                        ?? throw new SceneRenderException(m_Backend.GetLastError());
+                    var buffer = frame.Device.CreateGPUBuffer(usage | EBufferUsage.eDataDst, (ulong)bytes.Length / stride, stride);
                     entry?.Dispose();
                     buffers[key] = entry = new BufferEntry { Buffer = buffer };
                 }
@@ -183,10 +183,14 @@ namespace Cascaded.Samples.Mesh3D
             foreach (var draw in draws)
             {
                 if (buffers.TryGetValue(draw.Geometry, out var cached) && ReferenceEquals(cached.ImmutableMesh, draw.Vertices))
+                {
                     used.Add(draw.Geometry);
+                    used.Add("indices:" + draw.Geometry);
+                }
                 else
                 {
-                    UpdateBuffer(draw.Geometry, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), 24, EBufferUsage.eVertexBuffer);
+                    UpdateBuffer(draw.Geometry, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), Mesh.VertexStride, EBufferUsage.eVertexBuffer);
+                    UpdateBuffer("indices:" + draw.Geometry, MemoryMarshal.AsBytes(draw.Indices.AsSpan()), sizeof(uint), EBufferUsage.eIndexBuffer);
                 }
                 var model = Matrix4x4.Transpose(draw.Model);
                 MemoryMarshal.Write(MemoryMarshal.AsBytes(objectValues), in model);
@@ -195,7 +199,12 @@ namespace Cascaded.Samples.Mesh3D
             }
             if (writes.Count > 0)
             {
-                foreach (var write in writes) m_Backend.UploadBuffer(write.Entry.Buffer, write.Bytes);
+                // Only cache data after the independent upload graph has completed.
+                using var upload = Gfx.GPUGraph.Create();
+                foreach (var write in writes)
+                    upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(write.Entry.Buffer), write.Bytes, 0, true);
+                frame.Device.ExecuteGraph(upload);
+                frame.Device.WaitIdle();
                 foreach (var write in writes)
                 {
                     write.Entry.Bytes = write.Bytes;
@@ -207,46 +216,70 @@ namespace Cascaded.Samples.Mesh3D
                     var mesh = buffers[draw.Geometry];
                     mesh.ImmutableMesh = draw.Vertices;
                     mesh.Bytes = null;
+                    buffers["indices:" + draw.Geometry].Bytes = null;
                 }
             }
-            ReleaseGraph();
-            m_Graph = m_Backend.CreateGraph() ?? throw new SceneRenderException(m_Backend.GetLastError());
-            AddView(frame, "depth", draws);
+            AddView(frame, draws);
             ReleaseUnused(used);
         }
 
-        private void AddView(ViewportFrame frame, string depthName, List<Draw> draws)
+        private void AddView(ViewportFrame frame, List<Draw> draws)
         {
+            var graph = frame.Graph;
+            var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(m_ClearColor.X, m_ClearColor.Y, m_ClearColor.Z, 1));
             if (draws.Count == 0)
             {
-                frame.Clear(m_Graph, new Vector4(m_ClearColor, 1));
+                graph.Rast(RenderPass.New(frame.Color, clear));
                 return;
             }
-            m_Graph.SetPositionColorStream("vertices", 24, 0, 12);
-            m_Graph.AllocateImage(depthName, new GPUTextureDescriptor { format = ETextureFormat.E_D32_SFLOAT,
-                textureType = ETextureType.e2D, width = frame.Width, height = frame.Height,
-                layers = 1, mipLevels = 1, samples = EMultiSampleCount.e1 });
-            bool clear = true;
-            foreach (var group in draws.GroupBy(d => d.Shader))
+
+            var depth = Gfx.ImageHandle.FromName("depth");
+            graph.AllocImage(depth, new Gfx.GPUTextureDescriptor {
+                format = ETextureFormat.E_D32_SFLOAT, textureType = ETextureType.e2D,
+                width = frame.Width, height = frame.Height, layers = 1, mipLevels = 1, samples = EMultiSampleCount.e1
+            });
+            var states = ScriptRenderGraph.CreatePipelineStates();
+            states.depthStencilStates.depthTestEnable = true;
+            states.depthStencilStates.depthWriteEnable = true;
+            states.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+            var pass = RenderPass.New(frame.Color, depth, clear, AttachmentConfig.ClearDepthStencil())
+                .SetPipelineState(states);
+            var layout = new VertexInputsDescriptor { stride = Mesh.VertexStride, attributes = new[] {
+                new VertexAttribute { semanticName = "POSITION", format = VertexInputFormat.eR32G32B32_SFloat, offset = Mesh.PositionOffset },
+                new VertexAttribute { semanticName = "COLOR", format = VertexInputFormat.eR32G32B32_SFloat, offset = Mesh.ColorOffset }
+            } };
+            Gfx.BufferHandle Buffer(string key) => Gfx.BufferHandle.FromGPUBuffer(buffers[key].Buffer);
+
+            // Object parameters vary per batch. All batches share one color and depth clear.
+            var parameters = new List<Gfx.ShaderStruct>(draws.Count);
+            try
             {
-                var root = m_Backend.FindRootStructData(group.Key);
-                foreach (var draw in group)
+                foreach (var group in draws.GroupBy(d => d.Shader))
                 {
-                    string context = $"Entity {draw.Name} ({draw.Id}), shader '{group.Key}'";
-                    if (root == null) throw new SceneRenderException(context + ": 着色器路径没有登记");
+                    var root = shaderRoots[group.Key];
                     var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == "sceneParams") ?? default;
-                    if (string.IsNullOrEmpty(block.m_StructTypeName)) throw new SceneRenderException(context + ": missing sceneParams");
-                    var param = m_Backend.CreateShaderStruct(new ShaderReference(ShaderReference.Parse(group.Key).Library, block.m_StructTypeName).ToString()) ?? throw new SceneRenderException(context + ": " + m_Backend.GetLastError());
-                    parameters.Add(param);
-                    if (param.SetBuffer("camera", buffers[CameraBuffer].Buffer) != 0 ||
-                        param.SetBuffer("objectData", buffers["object:" + draw.Id].Buffer) != 0)
-                        throw new SceneRenderException(context + ": " + param.GetLastError());
-                    if (m_Graph.AddDraw(frame, group.Key, "vertices", buffers[draw.Geometry].Buffer, depthName,
-                        clear ? EAttachmentLoadOp.eClear : EAttachmentLoadOp.eLoad, EAttachmentStoreOp.eStore,
-                        new Vector4(m_ClearColor, 1), "sceneParams", param) != 0)
-                        throw new SceneRenderException(context + ": " + m_Graph.GetLastError());
-                    clear = false;
+                    if (string.IsNullOrEmpty(block.m_StructTypeName))
+                        throw new SceneRenderException($"Entity {group.First().Name} ({group.First().Id}), shader '{group.Key}': missing sceneParams");
+                    string type = new ShaderReference(ShaderReference.Parse(group.Key).Library, block.m_StructTypeName).ToString();
+                    foreach (var draw in group)
+                    {
+                        var param = frame.Device.CreateShaderStruct(type);
+                        parameters.Add(param);
+                        param.SetBuffer("camera", Buffer(CameraBuffer), 0)
+                            .SetBuffer("objectData", Buffer("object:" + draw.Id), 0);
+                        var call = DrawCall.New().SetVertexBuffer("vertices", Buffer(draw.Geometry))
+                            .SetIndexBuffer(EIndexBufferType.e32, Buffer("indices:" + draw.Geometry))
+                            .DrawIndexed((uint)draw.Indices.Length);
+                        pass.Batch(DrawCallBatch.New().SetPipelineState(states)
+                            .SetShaderInfo(new ShaderInfo { path = group.Key })
+                            .SetParam("sceneParams", param).VertexStream("vertices", layout).DrawCall(call));
+                    }
                 }
+                graph.Rast(pass);
+            }
+            finally
+            {
+                foreach (var param in parameters) param.Dispose();
             }
         }
 
@@ -259,19 +292,11 @@ namespace Cascaded.Samples.Mesh3D
             }
         }
 
-        private void ReleaseGraph()
-        {
-            m_Graph?.Dispose();
-            m_Graph = null;
-            foreach (var param in parameters) param.Dispose();
-            parameters.Clear();
-        }
-
         public void Dispose()
         {
-            ReleaseGraph();
             ReleaseUnused(new());
             meshCache.Clear();
+            shaderRoots.Clear();
         }
     }
 }

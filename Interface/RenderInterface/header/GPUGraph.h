@@ -670,6 +670,11 @@ namespace graphics_backend
 			return *this;
 		}
 
+		// Check the recorded attachment state, including changes made after New().
+		// A load alone preserves an earlier write in this graph, never last frame's pixels.
+		bool StoresExternalColor(ImageHandle const& target) const;
+		bool HasPresentation() const { return !m_FinalizePass.m_PresentBackBuffers.empty(); }
+
 		castl::vector<EGraphStageType> const& GetGraphStages() const { return m_StageTypes; }
 		castl::deque<RenderPass> const& GetRenderPasses() const { return m_RenderPasses; }
 		// csharp-render-shader-constants 任务 2.2：受控可变 pass 访问器。
@@ -735,6 +740,32 @@ namespace graphics_backend
 	// 两段式进表（Count + Copy），前者仍排除 —— 它的消费点（3.1 对账）没有"数 pass"的需求，
 	// 而 D13 只给标量容器开了通道，枚举容器要另立形状批（点名留档，不静默降级）。
 	CA_BIND_SKIP(GetGraphStages, "本轮未实现：返回位置的**枚举**容器（D13 只开标量容器两段式；枚举容器另立形状批）")
+
+	inline bool GPUGraph::StoresExternalColor(ImageHandle const& target) const
+	{
+		auto texture = target.GetExternalManagedTexture();
+		if (!texture) return false;
+		bool stored = false;
+		for (auto const& pass : m_RenderPasses)
+		{
+			for (uint32_t i = 0; i < pass.GetColorAttachmentCount(); ++i)
+			{
+				if (pass.GetAttachments()[i].GetExternalManagedTexture() != texture) continue;
+				auto const& config = pass.GetAttachmentConfig(i);
+				bool written = config.loadOp == EAttachmentLoadOp::eClear ||
+					(config.loadOp == EAttachmentLoadOp::eLoad && stored);
+				for (auto const& batch : pass.GetDrawCallBatches())
+					for (auto const& draw : batch.m_DrawCalls)
+					{
+						auto const& info = draw.GetDrawInfo();
+						if (info.instanceCount && (info.drawIndexed ? info.indexCount : info.vertexCount))
+							written = true;
+					}
+				stored = written && config.storeOp == EAttachmentStoreOp::eStore;
+			}
+		}
+		return stored;
+	}
 
 	template<typename TSS, typename TSSRange>
 	static void ForeachShaderStructs(TSSRange const& inShaderStructRange, castl::function<void(TSS const&)> callback)

@@ -4,8 +4,8 @@ public sealed class Game : IGameScript, IProjectRendering
 {
     public void RegisterPipelines(RenderPipelines registrations)
     {
-        registrations.Register(ViewportPurpose.Preview, () => new TwoPass());
-        registrations.Register(ViewportPurpose.Game, () => new TwoPass());
+        registrations.RegisterGraph(ViewportPurpose.Preview, () => new TwoPass());
+        registrations.RegisterGraph(ViewportPurpose.Game, () => new TwoPass());
     }
 
     public void OnEngineReady() { }

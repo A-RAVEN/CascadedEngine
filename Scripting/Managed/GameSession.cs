@@ -8,7 +8,10 @@ namespace Scripting.Managed
     {
         private const int DesktopKeyboard = 1; // cawindow::InputSource::Keyboard
         private readonly GameInput input = new(DesktopKeyboard, forwardControl: 'W');
-        internal readonly RenderViewport Viewport = new(ViewportPurpose.Game);
+        internal readonly RenderViewport Viewport = new(
+            Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
+            Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE") == "preview"
+                ? ViewportPurpose.Preview : ViewportPurpose.Game);
         internal readonly PlayLifetime Lifetime = new();
         private GameModuleInstances modules;
 
@@ -28,6 +31,7 @@ namespace Scripting.Managed
 
         internal void Render(ScriptRenderBackend backend, IWindow surface, ScriptRenderTarget offscreen)
         {
+            Viewport.Executions = Viewport.LastPresentCount = 0;
             var target = offscreen;
             if (surface != null)
             {

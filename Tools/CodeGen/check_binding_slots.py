@@ -9,6 +9,7 @@ import tempfile
 from binding_fingerprint import binding_contract
 from binding_slots import collect, read_lock, update, validate
 from check_binding_model import verify
+from check_bindings import check_alignment
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -54,6 +55,17 @@ def exercise(work, tool):
     native = cpp.read_text('utf8')
     assert native.index('__Set(') < native.index('__Set_2('), 'extern declaration order changed'
     assert collect(products)[owner] == initial
+    # Reordering prototypes is harmless. Swapping the physical slots is not.
+    declarations = re.findall(r'^extern "C" .*?__Set(?:_2)?\(.*?;$', native, re.M)
+    assert len(declarations) == 2
+    def swap(text, first, second):
+        return text.replace(first, '@FIRST@').replace(second, first).replace('@FIRST@', second)
+    cpp.write_text(swap(native, *declarations), encoding='utf8')
+    assert not check_alignment(products), check_alignment(products)
+    cpp.write_text(swap(native, '(*Set)', '(*Set_2)'), encoding='utf8')
+    assert any('顺序不同' in p for p in check_alignment(products))
+    cpp.write_text(native, encoding='utf8')
+    print('PASS prototype reorder and physical slot mismatch')
     emit(['double', 'int', 'float'], error='Device::Set(double)')
     emit(['double', 'int', 'float'], False)
     update(lock, products, False)
@@ -66,6 +78,7 @@ def exercise(work, tool):
     retired = read_lock(lock)[owner]
     assert retired[4].state == 'retired' and retired[5:] == expanded[5:]
     assert '(*Reserved_4)(void)' in emit(['double', 'float'])
+    assert not check_alignment(products), check_alignment(products)
     assert '    nullptr,' in cpp.read_text('utf8') and ' Reserved_4' not in cs.read_text('utf8')
     emit(['int', 'double', 'float'], error='Device::Set(int)')
     emit(['int', 'double', 'float'], False)

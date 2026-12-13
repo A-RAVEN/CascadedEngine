@@ -194,6 +194,13 @@ namespace Scripting.Managed.Assets
         }
 
         // Scene consumers borrow disk data without replacing a shared registry entry.
+        /// <summary>读取 CAMH 网格的交错位置、颜色与三角形索引，保留顶点复用关系。</summary>
+        public (float[] Vertices, uint[] Indices) ReadIndexedMesh(string path)
+        {
+            byte[] bytes = ReadAllBytes(path, m_registry.GetResourceFullPath(path));
+            return Mesh.ReadIndexed(Mesh.Parse(bytes, path), path);
+        }
+
         public float[] ReadMeshTriangles(string path)
         {
             byte[] bytes = ReadAllBytes(path, m_registry.GetResourceFullPath(path));

@@ -206,6 +206,7 @@ def generate(directory: Path):
             extensions.append(f'''        public static GPUGraph {ROOTS[owner]}(this GPUGraph graph, {owner} record)
         {{
             ArgumentNullException.ThrowIfNull(record);
+            record.Buffer.ValidateDestination(graph);
             SubmitRaw(graph, {str(owner == "ComputeBatch").lower()}, record.Encode());
             GC.KeepAlive(record);
             return graph;

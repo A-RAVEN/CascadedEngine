@@ -169,18 +169,18 @@
 
 ### 近期开发顺序
 
-近期优先恢复 C# 对原生 GPUGraph 的表达能力。工程通过 CodeGen 生成的 API 组合 Pass、Batch 和 Draw，宿主管理视口借用与呈现。[网页接口方案](design.html#render-api) · [CodeGen 审计](design.html#codegen)
+2026-12-13 已完成原生 GPUGraph 录制接口与视口接入。工程通过 CodeGen 生成的 API 组合 Pass、Batch 和 Draw，宿主管理视口借用与呈现。[网页接口方案](design.html#render-api) · [CodeGen 审计](design.html#codegen)
 
-| 顺序 | 变更 | 方向 | 前置 |
+| 顺序 | 变更 | 方向 | 状态 |
 | --- | --- | --- | --- |
 | A1 | `harden-binding-lifetimes` | 修正链式返回身份与托管上传的存活期 | 已于 2026-12-13 归档 |
 | A2 | `refactor-codegen-binding-model` | 用统一的声明与绑定描述驱动两端生成 | 已于 2026-12-13 归档 |
 | A3 | `stabilize-binding-method-slots` | 固定重载槽位，加载时核对签名 | 已于 2026-12-13 归档 |
 | B | `fix-gpu-graph-recording` | 验证和修复原生计算分派、交错上传 | 已于 2026-12-13 归档 |
 | C | `generate-gpu-graph-builders` | 从 C++ 声明生成可组合的 C# 接口，以原生行为和测量结果选型 | 已于 2026-12-13 归档 |
-| D | `adopt-generated-viewport-graphs` | 迁移清屏、二维和网格管线，保留旧工程可用性 | C |
+| D | `adopt-generated-viewport-graphs` | 迁移清屏、二维和网格管线，保留旧工程可用性 | 已于 2026-12-13 归档 |
 
-首个可见结果是在同一 Pass 内清屏一次并绘制两个物体。Vulkan 与 D3D12 的结构、像素及生命周期验证通过后，再扩大样例覆盖。
+Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有效时执行一次工程图。Mesh3D 将三次绘制合并到一个光栅 Pass，保留原始索引。旧 Register 工程维持显式提交。下一轮渲染优化先在 Release 环境测量大批量绘制的分配与回放开销，再评估缓冲复用和替换逐帧 WaitIdle 的方案。
 
 ### 游戏运行时与编辑器的后续方向
 

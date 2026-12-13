@@ -1012,6 +1012,7 @@ namespace Scripting.Managed
             m_Graph.AllocImage(ImageHandle.FromName(name), descriptor);
         }
 
+        [Obsolete("Use RegisterGraph and a generated DrawCall batch.")]
         public int AddDraw(ViewportFrame frame, string shader, string stream, ScriptBuffer vertices,
             string depthImage, EAttachmentLoadOp load, EAttachmentStoreOp store, System.Numerics.Vector4 background,
             string parameterBlock = null, ScriptShaderStruct parameters = null, ScriptBuffer indices = null, CPipelineStateObject states = null,
@@ -1719,6 +1720,10 @@ namespace Scripting.Managed
             {
                 return Fail("graph", "提交的图不能为空");
             }
+            if (RenderViewport.ActiveFrame is {} active && (active.Automatic || graph.PresentCount != 0))
+                return Fail("frame", "Viewport host owns submission and presentation");
+            if (graph.Frame is { Submitted: true, Live: true })
+                return Fail("frame", "Viewport output was already submitted");
             if (graph.Frame is {} output && (!output.Live || !graph.WritesOutput(output.Target)))
                 return Fail("frame", "Expired viewport graph or missing output attachment");
             if (graph.GetPassCount() == 0u)

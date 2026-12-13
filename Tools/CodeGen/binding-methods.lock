@@ -449,6 +449,8 @@ graphics_backend::GPUGraph	forward	128	live	GetPassIndices	CopyGetPassIndices	gr
 graphics_backend::GPUGraph	forward	136	live	Create	Create	@Create
 graphics_backend::GPUGraph	forward	144	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 graphics_backend::GPUGraph	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+graphics_backend::GPUGraph	forward	160	live	StoresExternalColor	StoresExternalColor	graphics_backend::GPUGraph::StoresExternalColor(const graphics_backend::ImageHandle &) const -> bool
+graphics_backend::GPUGraph	forward	168	live	HasPresentation	HasPresentation	graphics_backend::GPUGraph::HasPresentation() const -> bool
 graphics_backend::GPUTexture	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUTexture	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUTexture	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
