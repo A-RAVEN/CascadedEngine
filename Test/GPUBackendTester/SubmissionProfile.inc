@@ -106,9 +106,29 @@ void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
     int const warmup = benchmark ? 300 : 5;
     int const samples = benchmark ? 1000 : 31;
     for (int i = 0; i < warmup; ++i) tick("warmup", trace);
-    for (int i = 0; i < samples; ++i) tick("steady", trace);
+    bool const interleave = EnvTextA("CASCADED_SUBMISSION_INTERLEAVE") == "1";
+    if (interleave)
+    {
+        check(control.set && !annotations.attach, "interleaving requires an untraced Vulkan benchmark");
+        // Reverse the starting path across processes. A separate audit warms
+        // each block after the switch and is never part of the measured data.
+        for (int block = 0; block < 80; ++block)
+        {
+            bool const edge = block % 4 == 0 || block % 4 == 3;
+            bool const batch = edge == (path == "batch");
+            control.set(batch);
+            tick("blockAudit", true);
+            for (int frame = 0; frame < 25; ++frame)
+                tick(batch ? "batchTick" : "mergedTick", false);
+        }
+        control.set(path == "batch");
+    }
+    else
+    {
+        for (int i = 0; i < samples; ++i) tick("steady", trace);
+    }
     auto last = state();
-    check(last.I64("renderFrames") == first.I64("renderFrames") + warmup + samples, "dropped render frame");
+    check(last.I64("renderFrames") == first.I64("renderFrames") + warmup + (interleave ? 80 * 26 : samples), "dropped render frame");
 
     // Capture a separate verification frame in both modes.
     std::vector<uint8_t> pixels;

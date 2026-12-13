@@ -582,3 +582,7 @@ check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，
 ### G4 Nsight Vulkan 追踪
 
 第三层运行 `python Tools/check_trace_vulkan.py`，覆盖空 NVTX、丢失提交、GPU 调试标签重复计时、无效指标和权限错误。Windows 上按 Tools/SubmissionProfiling.md 的 Systems 和 Graphics 示例分开跑。Systems 必须拿到 1000 个主线程稳定帧并逐帧关联提交和命令缓冲，Graphics 必须生成非空轨迹和真实 SM 活动。标记关闭后复跑 `python Tools/check_frame_submission.py`。
+
+### G5 同进程切换
+
+第三层 `python Tools/check_submission_pairs.py` 验证 ABBA/BAAB、逐块提交等待和计时样本数，调换起始路径或破坏等待计数必须失败。完整命令 `python Tools/diagnose_vulkan_submission.py --output tmp/g5-pairs`，同一命令加 `--replay` 离线重算。丢失区块、尺寸或像素不一致、结果与摘要不符时必须失败。

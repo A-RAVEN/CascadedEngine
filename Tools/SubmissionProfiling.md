@@ -38,3 +38,18 @@ Systems 使用 NVTX、Vulkan API 和命令缓冲时间线，关闭 CPU 采样和
 Graphics 单独运行，预热后按提交数触发，导出整段硬件指标。工具导出后会主动结束应用，测试程序可能来不及写报告。只用该次运行证明采集，功能通过另由完整运行验证。不要把硬件采样区间当成与 Systems 完全相同的帧。
 
 本机 Systems 2026.6.1 采集示例输出为 `PASS systems merged E:\Projects\CascadedEngine\tmp\g4-merged\summary.json`。Mesh3D 窗口的 gpu_labels 包括 main/render[0]、presentGraph/render[0] 与 transfer。Graphics 2026.4.1 的 metrics 按指标保留每列采样值，非数值单元记为 null。示例 `PASS graphics batch E:\Projects\CascadedEngine\tmp\g4-hw-batch\summary.json`。
+
+## 同进程定位（G5）
+
+~~~powershell
+python Tools/diagnose_vulkan_submission.py --output tmp/g5-pairs
+python Tools/diagnose_vulkan_submission.py --replay --output tmp/g5-pairs
+~~~
+
+使用与 G3 相同的构建，固定 Mesh3D，默认窗口、离屏各启动 10 个独立进程（--processes 可传更大的偶数）。输出次序按进程对轮换。每进程预热 300 帧，按 ABBA 或 BAAB 顺序运行 20 轮，A 为逐批，B 为合并。每块先验证单帧的提交和等待次数，随后连续计时 25 个无阶段探针的 Tick。相邻同路径块也保留相同的审计帧。每条路径各 1000 个计时样本，结束后按起始路径另做像素和尺寸检查，跨进程比较输出。开关 CASCADED_SUBMISSION_INTERLEAVE 仅用于测试程序。
+
+blocks.csv.gz 每行一个区块，含路径、进程、审计结果和 25 个 Tick 纳秒值。summary.json 记录每进程的分位数及跨进程配对区间，算法与 G3 相同。退出码 0 表示采样与校验成功，性能方向由报告判断。--replay 离线检查每块、重算区间并核对摘要。无 GPU 时可只运行单元测试和回放。
+
+预设主指标是窗口 P50 的配对差。95% 区间完全为正且单批离屏没有同向显著变化时，优先检查合并路径。区间跨零表示方向未定。P95、P99 另行报告。G4 仅用于定位 API 和 GPU 开销。驱动、工作负载或窗口状态变化后重新采集，不能用这组实验反推旧驱动上的绝对帧率。
+
+本机首轮示例 `window 50 -7.62 [-8.34, -6.14]` 对应窗口 P50 配对耗时中位数下降 7.62%，括号内为百分比区间。独立复跑为 `window 50 -8.26 [-10.52, -2.55]`。

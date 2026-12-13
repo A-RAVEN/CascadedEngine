@@ -25,7 +25,7 @@ REQUIRED = {'validate', 'slot', 'slotAcquire', 'setup', 'executor', 'compile',
 OPTIONAL = {'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
 
 
-def capture(build, results, backend, project, surface, mode, trial, *, path=None):
+def capture(build, results, backend, project, surface, mode, trial, *, path=None, interleave=False):
     tag = f'{backend}-{project}-{surface}-{trial}-{mode}'
     env = {k: v for k, v in os.environ.items() if not k.startswith('CASCADED_')}
     env.update(CASCADED_GAME_ASSEMBLY=str(build / 'render-fixtures' / project / 'GameScripts.dll'),
@@ -35,6 +35,8 @@ def capture(build, results, backend, project, surface, mode, trial, *, path=None
     if path:
         tag += '-' + path
         env['CASCADED_SUBMISSION_PATH'] = path
+    if interleave:
+        env['CASCADED_SUBMISSION_INTERLEAVE'] = '1'
     if surface == 'window':
         env['CASCADED_SUBMISSION_WINDOW'] = '1'
     else:
@@ -171,7 +173,7 @@ def analyze(events, backend, surface, mode, schedule=FRAMES):
             pending = []
         if pending:
             raise ValueError(f'frame {frame}: unfinished submission')
-        if kind in ('pairedOn', 'audit') or (mode == 'on' and kind != 'pairedOff'):
+        if kind in ('pairedOn', 'audit', 'blockAudit') or (mode == 'on' and kind != 'pairedOff'):
             if counts['main'] != 1 or counts['presentGraph'] != int(surface == 'window') or not counts['idle']:
                 raise ValueError(f'frame {frame}: unexpected graph counts {counts}')
             values['outsideBackend'] = values['tick'] - values['backendWall']
