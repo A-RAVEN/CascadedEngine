@@ -528,3 +528,20 @@ python Tools/check_viewport_lifecycle.py --build $build
 ```
 
 比较 summary.csv 的 time 和 allocation 两种独立轮次，分别以纳秒和当前线程的字节计量。payloads.csv 对照实际载荷长度与 SHA-256，按同一路径、规模和绑定分组。TestGeneratedGraph 中的探针在多父追加后修改源、回滚写入、显式销毁或强制 GC，出现快照变化、失效位置错误或提前回收就会失败。
+
+## Game 视口提交阶段分析
+
+使用 RelWithDebInfo 和 --render-fixtures 构建。在有桌面窗口的会话下运行以下命令。测试使用独立工作目录，逐个启动 TestViewportGraphs，会短暂打开游戏窗口。
+
+```powershell
+python Tools/check_gpu_timing.py
+python Tools/profile_graph_submission.py --self-test
+python Tools/profile_graph_submission.py --output tmp/submission
+python Tools/profile_graph_submission.py --output tmp/submission --summarize-only
+```
+
+完整运行比较 Clear、TwoPass2D、Mesh3D 在 Vulkan、D3D12 下的窗口与离屏 Game 视口。可用 --backend vulkan --project Clear --surface window --runs 1 缩小到一对进程。额外校验帧回读像素，独立审计帧统计调用。丢失必需阶段、时间越界、像素或固定提交次数变化、错误尺寸、验证层报错都会失败。
+
+raw.csv.gz 保留单调时钟事件。calls.csv.gz 用进程分组、帧号和帧内调用序号关联主图、单独上传、呈现及外部等待。summary.csv 以纳秒报告阶段独占时间和包含子阶段的调用总耗时，n 是实际观测数。无对应事件的阶段不补零。窗口 resize 和 settle 分别表示发起调整与后一帧。checks.csv 中 idleWait 和 slotWait 是有条件的 CPU 等待次数。GPU 查询只在独立 TestGPUTiming 中运行，CPU 探针无需时间戳支持。
+
+paired.csv 在每个进程追加 32 对交替顺序的相邻 Tick，比对同进程内 CPU 探针开销。D3D12 的 allocatorReset 与 fenceRebuild 分别统计分配器重置和帧局部围栏重建。它们已从 slot 的独占耗时中扣除。

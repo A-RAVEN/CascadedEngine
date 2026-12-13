@@ -14,6 +14,9 @@ void CheckViewportFrames(TestContext& ctx)
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     check(host && host->IsAvailable(), "managed host unavailable");
 
+    if (!EnvTextA("CASCADED_SUBMISSION_PROBE").empty())
+        return ProfileViewport(ctx, host, mesh);
+
     int64_t frames = -1;
     for (auto size : {"320x240", "0x0", "240x240", "320x240"})
     {

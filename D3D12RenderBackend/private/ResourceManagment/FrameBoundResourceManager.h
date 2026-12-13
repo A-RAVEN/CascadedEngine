@@ -1,4 +1,5 @@
 #pragma once
+#include <GraphSubmissionProbe.h>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/MemoryManager.h>
 #include <ResourceManagment/CommandListManager.h>
@@ -51,12 +52,14 @@ namespace graphics_backend
 		}
 		void Reset()
 		{
+			graph_probe::Span phase("allocatorReset");
 			m_DescriptorAllocatorSet.Reset();
 			m_ResourceGPUHeap.Reset();
 			m_SamplerGPUHeap.Reset();
 			m_CommandListManager.Reset();
 			m_StagingMemoryManager.Reset();
 			m_AliasedMemoryAllocator.Reset();
+			phase.Next("fenceRebuild");
 			m_FrameFences.Release();
 			GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_DirectQueueFence));
 			GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_ComputeQueueFence));
@@ -102,20 +105,20 @@ namespace graphics_backend
 			{
 				HANDLE eventHandle = CreateEvent(nullptr, false, false, nullptr);
 				ThrowIfFailed(pFence->SetEventOnCompletion(m_FenceID, eventHandle));
-				WaitForSingleObject(eventHandle, INFINITE);
+				{ graph_probe::Span wait("slotWait"); WaitForSingleObject(eventHandle, INFINITE); }
 				CloseHandle(eventHandle);
 			}
 			if (pComputeFence->GetCompletedValue() < m_FenceID)
 			{
 				HANDLE eventHandle = CreateEvent(nullptr, false, false, nullptr);
 				ThrowIfFailed(pComputeFence->SetEventOnCompletion(m_FenceID, eventHandle));
-				WaitForSingleObject(eventHandle, INFINITE);
+				{ graph_probe::Span wait("slotWait"); WaitForSingleObject(eventHandle, INFINITE); }
 				CloseHandle(eventHandle);
 			}
 		}
 		void Aquire(uint64_t frameID)
 		{
-			m_Semaphore.acquire();
+			{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
 			GPUWaitIdle();
 			m_ResourceManager.Reset();
 			m_FenceID = frameID + 1;

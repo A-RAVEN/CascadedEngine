@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include "GPUGraphExecutor.h"
 #include <GPUGraph/D3D12GPUTiming.h>
 #include <ShaderLibrary/D3D12ShaderStruct.h>
@@ -1522,10 +1523,12 @@ namespace graphics_backend
 			{
 				if (waitingFenceID != 0)
 				{
+					graph_probe::Span dependency("queueWait");
 					queue->Wait(waitFence, waitingFenceID);
 				}
 				if (!commands.empty())
 				{
+					graph_probe::Span dispatch("dispatch");
 					queue->ExecuteCommandLists(commands.size(), (ID3D12CommandList *const*)commands.data());
 				}
 				if (signalFenceID != 0)
@@ -2199,6 +2202,7 @@ namespace graphics_backend
 		FrameLocalFences& frameLocalFences = pFrameContext->GetResourceManager().GetFrameLocalFences();
 		for (auto& range : executionRanges.ranges)
 		{
+			graph_probe::Span submit("submit");
 			range.Submit(pBackend, frameLocalFences);
 		}
 
@@ -2212,6 +2216,7 @@ namespace graphics_backend
 			// editor-window-panel（⑩ 展示证明）：若该窗口登记了 backbuffer 呈现前捕获
 			//（Readback(Backbuffer) 登记），在 IDXGISwapChain::Present 之前把已渲染的 backbuffer 拷走。
 			backend->CaptureRequestedBackbuffer(pWindow);
+			graph_probe::Span present("present");
 			pWindow->Present();
 		}
 	}
@@ -2249,6 +2254,7 @@ namespace graphics_backend
 
 	void D3D12GPUGraphExecutor::CompileAndExecute(GPUGraph const& owningGraph, GPUFrameManager::PFrameContext&& frameContext)
 	{
+		graph_probe::Span phase("compile");
 		//Setup Frame Context
 		m_CurrentFrameContext = castl::move(frameContext);
 
@@ -2276,6 +2282,7 @@ namespace graphics_backend
 			, passRWStates, computePassRWStates, transferPassRWStates
 			, rasterPassGPUDataList, computePassGPUDataList
 		);
+		phase.Next("resources");
 		Prepare(owningGraph
 			, GetApp()
 			, m_LocalResourceManager
@@ -2286,6 +2293,7 @@ namespace graphics_backend
 			, computePassGPUDataList);
 		//整理出多个连续的无依赖batch
 		castl::vector<GPUExecutionBatch> executionBatchs;
+		phase.Next("compile");
 		BuildDependencyFreeBatchs(owningGraph
 			, passRWStates
 			, computePassRWStates
@@ -2301,6 +2309,7 @@ namespace graphics_backend
 		BuildResourceUsageRanges(imageLifeTimes, bufferLifeTimes, cbufferLifeTimes, executionBatchs);
 
 		//依据资源的生命周期实际分配资源
+		phase.Next("resources");
 		m_LocalResourceManager.AllocateAliasedResources(executionBatchs.size(), imageLifeTimes, bufferLifeTimes
 			, cbufferLifeTimes, m_ConstantBufferManager);
 		m_LocalResourceManager.CommitAliasedResources();
@@ -2335,6 +2344,7 @@ namespace graphics_backend
 			, computePassGPUDataList);
 
 
+		phase.Next("record");
 		Execute(GetApp()
 			, owningGraph
 			, commandListManager
@@ -2350,8 +2360,10 @@ namespace graphics_backend
 			, m_CurrentFrameContext
 			, m_pTiming);
 
+		phase.Next("submit");
 		m_CurrentFrameContext->Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue());
 
+		phase.Next("retire");
 		ApplyExternalResourceStates(owningGraph, imageLifeTimes, bufferLifeTimes);
 
 		PresentWindows(owningGraph, GetApp());
@@ -2492,6 +2504,7 @@ namespace graphics_backend
 		GPUGraph const& graph,
 		uint64_t submissionID)
 	{
+		graph_probe::Span query("gpuQuery");
 		if (pBackend == nullptr || !pBackend->DeviceInited())
 		{
 			CA_LOG_ERR("D3D12GPUTiming: 后端未初始化，无法计时");

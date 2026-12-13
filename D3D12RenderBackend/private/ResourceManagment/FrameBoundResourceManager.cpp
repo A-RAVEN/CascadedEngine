@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include "FrameBoundResourceManager.h"
 #include <RenderBackend_D3D12.h>
 
@@ -55,7 +56,8 @@ namespace graphics_backend
 		{
 			HANDLE eventHandle = CreateEvent(nullptr, false, false, nullptr);
 			ThrowIfFailed(m_FrameCounterFence->SetEventOnCompletion(m_FrameIndex, eventHandle));
-			DWORD waitResult = WaitForSingleObject(eventHandle, INFINITE);
+			DWORD waitResult;
+			{ graph_probe::Span wait("idleWait"); waitResult = WaitForSingleObject(eventHandle, INFINITE); }
 			CloseHandle(eventHandle);
 			if (waitResult == WAIT_FAILED)
 			{
@@ -66,7 +68,8 @@ namespace graphics_backend
 		{
 			HANDLE eventHandle = CreateEvent(nullptr, false, false, nullptr);
 			ThrowIfFailed(m_ComputeCounterFence->SetEventOnCompletion(m_FrameIndex, eventHandle));
-			DWORD waitResult = WaitForSingleObject(eventHandle, INFINITE);
+			DWORD waitResult;
+			{ graph_probe::Span wait("idleWait"); waitResult = WaitForSingleObject(eventHandle, INFINITE); }
 			CloseHandle(eventHandle);
 			if (waitResult == WAIT_FAILED)
 			{

@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include <ResourceManagement/VulkanFrameManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <Utils/VulkanDebug.h>
@@ -193,7 +194,7 @@ namespace graphics_backend
 
 	void VulkanFrameContext::Aquire()
 	{
-		m_Semaphore.acquire();
+		{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
 
 		auto device = GetDevice();
 		auto& resourceManager = m_FrameBoundResourceManager;

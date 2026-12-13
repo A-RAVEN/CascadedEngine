@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include <process.h>
 #include <ShaderLibraryMount.h>
 // editor-window-panel 3.1：进程内最小 WebSocket 客户端（Winsock 手写 RFC6455 客户端握手 + 掩码文本帧，
@@ -11086,7 +11087,7 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     check(host && host->IsAvailable(), "scene mesh host unavailable");
     castl::shared_ptr<IWindow> window;
-    if (!ctx.quiet && !viewportCheck)
+    if (!ctx.quiet && (!viewportCheck || GetEnvironmentVariableA("CASCADED_SUBMISSION_WINDOW", nullptr, 0)))
     {
         window = ctx.pWindowSystem->NewWindow(320, 240, "Referenced scene mesh").lock();
         check(bool(window), "scene mesh window unavailable");
@@ -14855,6 +14856,7 @@ namespace
 
 #include "GeneratedGraphTest.inc"
 #include "GraphBindingsTest.inc"
+#include "SubmissionProfile.inc"
 #include "ViewportGraphsTest.inc"
 
 	std::array<uint8_t, 4> SampleRectCenterRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height,

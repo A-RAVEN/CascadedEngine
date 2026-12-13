@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include <ShaderGraphValidation.h>
 #include "D3D12Includes.h"
 #include "D3D12Debug.h"
@@ -17,6 +18,13 @@
 #include <thread>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
+
+#if defined(_WIN32)
+extern "C" __declspec(dllexport) void InstallGraphSubmissionProbe(graph_probe::Sink sink)
+{
+	graph_probe::sink = sink;
+}
+#endif
 
 namespace graphics_backend
 {
@@ -308,6 +316,7 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::WaitIdle()
 	{
+		graph_probe::Span idle("idle");
 		// Real implementation: flush both queues (direct + compute) by signaling a fresh
 		// fence value and waiting for it. The fresh value is signaled AFTER the last Present
 		// is queued (GPUGraphExecutor.cpp:2241→2245), so waiting covers the render work that
@@ -354,7 +363,10 @@ namespace graphics_backend
 			return;
 		}
 
-		m_GPUFrameManager.WaitIdle();
+		{
+			graph_probe::Span wait("resizeWait");
+			m_GPUFrameManager.WaitIdle();
+		}
 		auto itr = m_WindowContexts.begin();
 		while(itr != m_WindowContexts.end())
 		{
@@ -383,14 +395,20 @@ namespace graphics_backend
 	void RenderBackend_D3D12::ExecuteGraph(TaskScheduler* scheduler
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
+		graph_probe::Span call(graph_probe::Role(graph), graph.get());
+		graph_probe::Span phase("validate");
 		CleanupWindowHandles();
 		if (!ValidateShaderGraph(this, *graph)) return;
 		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
 			return;
 
+		phase.Next("slot");
 		GPUFrameManager::PFrameContext frameContext = m_GPUFrameManager.AquireFrameContext();
+		phase.Next("setup");
 		D3D12GPUGraphExecutor executor(this);
+		phase.Next("executor");
 		executor.CompileAndExecute(*graph.get(), std::move(frameContext));
+		phase.Next("release");
 		executor.Release();
 	}
 

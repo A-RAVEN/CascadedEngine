@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include <ShaderGraphValidation.h>
 #include <RenderBackend_Vulkan.h>
 #include <GPUGraph/VulkanGPUTiming.h>
@@ -35,6 +36,13 @@ extern "C" __declspec(dllexport) void SetValidationLogFile(FILE* file)
 {
 	g_ValidationLogFile = file;
 }
+
+#if defined(_WIN32)
+extern "C" __declspec(dllexport) void InstallGraphSubmissionProbe(graph_probe::Sink sink)
+{
+	graph_probe::sink = sink;
+}
+#endif
 
 namespace graphics_backend
 {
@@ -465,6 +473,8 @@ namespace graphics_backend
 	}
 	void RenderBackend_Vulkan::ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
 	{
+		graph_probe::Span call(graph_probe::Role(graph), graph.get());
+		graph_probe::Span phase("validate");
 		CA_LOG_INFO("RenderBackend_Vulkan: ExecuteGraph entry");
 		if (!graph)
 		{
@@ -478,18 +488,22 @@ namespace graphics_backend
 
 		// Aquire frame context from GPUFrameManager (round-robin, waits for previous GPU work)
 		CA_LOG_INFO("RenderBackend_Vulkan: AquireFrameContext...");
+		phase.Next("slot");
 		auto frameContext = m_GPUFrameManager.AquireFrameContext();
 		CA_LOG_INFO("RenderBackend_Vulkan: AquireFrameContext done");
 
 		// Create graph executor (per-frame, like D3D12)
+		phase.Next("setup");
 		VulkanGraphExecutor executor;
 		InitSubObj(&executor);
 
 		// Execute graph with frame context
 		CA_LOG_INFO("RenderBackend_Vulkan: calling CompileAndExecute");
+		phase.Next("executor");
 		executor.CompileAndExecute(graph, std::move(frameContext));
 
 		// Release executor (frame context auto-released by PFrameContext deleter)
+		phase.Next("release");
 		executor.Release();
 	}
 
@@ -876,6 +890,7 @@ namespace graphics_backend
 	}
 	void RenderBackend_Vulkan::WaitIdle()
 	{
+		graph_probe::Span idle("idle");
 		m_Device.waitIdle();
 	}
 	bool RenderBackend_Vulkan::AnyWindowRunning()
