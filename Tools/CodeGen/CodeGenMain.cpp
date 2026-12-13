@@ -5925,7 +5925,15 @@ namespace bindemit
                          field.elementRecordQualified + ">::ReadFields(reader, element);\n";
                 *code += indent + "            if (elementCode != 0u) { return elementCode; }\n";
                 *code += indent + "        }\n";
-                *code += indent + "        " + access + ".push_back(element);\n";
+                // Only the two verified graph edges consume this local on its last use.
+                if ((owner == "graphics_backend::DrawCallBatch" && field.name == "m_DrawCalls" &&
+                     field.elementRecordQualified == "graphics_backend::DrawCall") ||
+                    (owner == "graphics_backend::RenderPass" && field.name == "m_DrawCallBatches" &&
+                     field.elementRecordQualified == "graphics_backend::DrawCallBatch"))
+                    *code += indent + "        graphics_backend::detail::GraphRecordTransfer::Append(" +
+                             object + ", std::move(element));\n";
+                else
+                    *code += indent + "        " + access + ".push_back(element);\n";
             }
             *code += indent + "    }\n" + indent + "}\n";
         }
@@ -10880,6 +10888,7 @@ namespace bindemit
                 std::string nativePrelude;
                 std::vector<std::string> nativeArgs;
                 bool nativeArgsSupported = true;
+                bool ownsRasterPass = false;
                 for (std::size_t paramIndex = 0; paramIndex < method.params.size(); ++paramIndex)
                 {
                     const std::string spelling = trimCopy(method.params[paramIndex].first);
@@ -11028,6 +11037,9 @@ namespace bindemit
                         {
                             const SerializedTypeInfo& blockType = serialized->second;
                             const std::string valueLocal = paramName + "Value";
+                            ownsRasterPass = shape.qualifiedName == "graphics_backend::GPUGraph" &&
+                                (method.name == "Rast" || method.name == "AddPass") &&
+                                method.params.size() == 1 && blockType.qualifiedName == "graphics_backend::RenderPass";
                             // D11：块里可能有值类容器元素 / 接口对象引用，按句柄从绑定对象表反查。
                             // 解析器把 `self` 交给产物自己的 `_lookupStrongHandle`（它负责类型核对、
                             // 查不到时写错误码并返回空 ⇒ 块读取返回 12 ⇒ 边界拒）。
@@ -11353,6 +11365,9 @@ namespace bindemit
                         call += (index == 0 ? "" : ", ") + nativeArgs[index];
                     }
                     call += ")";
+                    if (ownsRasterPass)
+                        call = "graphics_backend::detail::GraphRecordTransfer::Append(*object, std::move(" +
+                               nativeArgs.front() + "))";
                     thunkDefs += "    if (std::addressof(" + call + ") != object) { " + linear +
                                  "_setError(self, " + linear + "_ERROR_BAD_OBJECT_HANDLE, \"" +
                                  method.name + " did not return this\"); return; }\n";

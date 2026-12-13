@@ -209,7 +209,7 @@ extern "C" __declspec(dllexport) int GraphBenchmarkDraws(graphics_backend::GPUGr
             auto code = mode == 2 ? replay::decode<Policy::Estimate>(body, pass)
                                   : replay::decode<Policy::Scan>(body, pass);
             if (code) return code;
-            graph->Rast(pass);
+            graphics_backend::detail::GraphRecordTransfer::Append(*graph, std::move(pass));
             return 0;
         }
         if (mode == 4)

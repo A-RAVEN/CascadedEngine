@@ -512,3 +512,5 @@ python Tools/CodeGen/benchmark_graph_capacity.py --summarize-only --output tmp/c
 ```
 
 summary.csv 的耗时单位为纳秒。Field 和 Replay 走完整原生提交入口，Estimate 和 Scan 仅用于比较同入口下的两种解码策略。Native 和 Reserved 额外列出构建、追加批次、追加 Pass、临时对象析构四段。growth.json 的 vectorBytes 为当前 Draw 向量各次容量乘元素大小的累加值，不含分配器开销及上层对象。
+
+分层转移对照运行 `python Tools/CodeGen/benchmark_graph_transfers.py --output tmp/transfers --batch-pass`。按 Draw、Batch、Pass 逐层启用内部转移，最后一组仅转移 Batch 和 Pass。探针在非计时轮次检查绑定节点、两级数组地址和外部缓冲引用数，最终图销毁后引用必须归零。TestGeneratedGraph 另将同一批源对象修改后用于第二张图，分别在原生和 C# 中重复执行两图，并验证末条失效句柄不会污染已提交记录或泄漏临时附件。

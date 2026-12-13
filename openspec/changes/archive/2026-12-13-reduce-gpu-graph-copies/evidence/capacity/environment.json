@@ -1,0 +1,19 @@
+{
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "os": "Windows-10-10.0.26300-SP0",
+  "configuration": "x64-relWithDebugInfo",
+  "hashes": {
+    "baseline": {
+      "CSharpHost.dll": "6bf8347e45d6524e18bb3499aff513b390b3710dbcf0dcfc09f41591857f7738",
+      "Scripting.Managed.dll": "5eaeb85bb22648dc275519418d1522fdf25c3add87e1eec676fd86a76028d101"
+    },
+    "candidate": {
+      "CSharpHost.dll": "2bf84ca981afe946d7031d1796963a8af2c522b20fd857620c78b15eb5ea994c",
+      "Scripting.Managed.dll": "e0316425682ae453160a8e4e660092ef24e9c6df9b0890dd1a64f6f4ec653553"
+    }
+  },
+  "unit": "ns",
+  "processes": 3,
+  "warmup": 5,
+  "samples": 31
+}

@@ -8,6 +8,25 @@ import tempfile
 import shutil
 
 import graph_records
+from check_bindings import checked_raster_transfer, extract_thunks
+
+
+def check_transfers(directory):
+    interface = 'graphics_backend::GPUGraph'
+    thunks = extract_thunks((directory/'graphics_backend__GPUGraph.Bindings.cpp').read_text('utf8'))
+    for member in ('Rast', 'AddPass'):
+        body = thunks[member][1]
+        if not checked_raster_transfer(interface, member, body):
+            raise ValueError(f'missing checked {member} transfer')
+        for fragment in ('DecodeGraphRecord', 'if (blockCode != 0u)', 'return;',
+                         'GraphRecordTransfer::Append', 'std::move', '!= object'):
+            damaged = body.replace(fragment, '', 1)
+            if checked_raster_transfer(interface, member, damaged):
+                raise ValueError(f'accepted {member} without {fragment}')
+    for file, count in [('graphics_backend__RenderPass.BindingCodec.h', 2), ('GraphReplay.BindingCodec.h', 3)]:
+        if (directory/file).read_text('utf8').count('graphics_backend::detail::GraphRecordTransfer::Append(') != count:
+            raise ValueError(f'unexpected transfer count in {file}')
+    print('PASS checked raster transfers and negative controls')
 
 
 def check(out):
@@ -70,4 +89,5 @@ if __name__ == '__main__':
                         default=Path(__file__).resolve().parents[2]/'out/build/x64-debug/codegen/bindings')
     args = parser.parse_args()
     check(args.product_dir)
+    check_transfers(args.product_dir)
     exercise(args.product_dir)

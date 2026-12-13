@@ -1,0 +1,20 @@
+{
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "os": "Windows-10-10.0.26300-SP0",
+  "configuration": "x64-relWithDebugInfo",
+  "sha256": "2bf84ca981afe946d7031d1796963a8af2c522b20fd857620c78b15eb5ea994c",
+  "unit": "ns",
+  "processes": 3,
+  "warmup": 5,
+  "samples": 31,
+  "routes": [
+    "copy",
+    "draw",
+    "draw_batch",
+    "draw_batch_pass",
+    "batch_pass"
+  ],
+  "build": "E1 Reserved through draw loop including local draw destruction",
+  "cleanup": "temporary batch and pass destruction; final graph destruction excluded",
+  "probes": "Separate shared external buffer run, reference counts exclude external owners"
+}

@@ -9,6 +9,11 @@ HEADER = 'Interface/RenderInterface/header/GPUGraph.h'
 RECORDS = ('GraphicsClearValue', 'AttachmentConfig', 'DrawCall', 'DrawCallBatch', 'RenderPass',
            'ComputeDispatch', 'ComputeBatch')
 ROOTS = {'RenderPass': 'Rast', 'ComputeBatch': 'Comp'}
+OWNED_CHILDREN = {
+    ('DrawCallBatch', 'DrawCall', ('const graphics_backend::DrawCall &',)),
+    ('RenderPass', 'DrawCall', ('const graphics_backend::DrawCallBatch &',)),
+    ('RenderPass', 'Batch', ('const graphics_backend::DrawCallBatch &',)),
+}
 DESCRIPTORS = ('ShaderInfo', 'CPipelineStateObject', 'InputAssemblyStates', 'VertexInputsDescriptor', 'ViewRectData')
 HANDLES = {'ImageHandle': ('GPUTexture', 'WindowHandle'), 'BufferHandle': ('GPUBuffer',)}
 ENUMS = ('EIndexBufferType', 'EAttachmentLoadOp', 'EAttachmentStoreOp')
@@ -202,6 +207,9 @@ def emit_method(owner, method, args, opcode, enums):
         }}'''
     call = f'{name}({", ".join(expressions)})'
     invoke = f'result = {owner}::{call};' if factory else f'if (std::addressof(result.{call}) != &result) return 4u;'
+    # A decoded child is a fresh local, consumed exactly once after validation.
+    if (owner, name, tuple(a['canonical'] for a, _ in args)) in OWNED_CHILDREN:
+        invoke = 'graphics_backend::detail::GraphRecordTransfer::Append(result, std::move(a0));'
     if owner == 'DrawCallBatch' and factory:
         invoke += '''
                 if constexpr (Policy == DrawReservePolicy::Scan)

@@ -1,5 +1,34 @@
 namespace graph_fixture
 {
+    void CheckLateHandleFailure(TestContext& ctx, GPUGraph& graph)
+    {
+        auto texture = CreateCaptureRT(ctx, size, size).GetExternalManagedTexture();
+        auto refs = texture.use_count();
+        auto token = graphics_backend__GPUGraph_registerStrongHandle(&graph, texture, "graphics_backend::GPUTexture");
+        Require(token && texture.use_count() == refs + 1, "failed to register test attachment");
+        auto stages = graph.GetGraphStages();
+        auto indices = graph.GetPassIndices();
+        auto count = graph.GetRenderPasses().size();
+        // A live external target and a complete first draw precede a null external
+        // vertex-buffer token. A malformed wire prefix would report 1010 instead.
+        constexpr uint32_t append = 360413930u, create = 3430595283u;
+        constexpr uint32_t draw = 3022190286u, bind = 49540544u;
+        uint32_t block[]{
+            0x32525047u, 3520593689u, 104u,
+            374812188u, 1u, uint32_t(token), uint32_t(token >> 32), 0u,
+            1482369461u, 76u, 2954184050u,
+            append, 24u, create, draw, 3u, 1u, 0u, 0u,
+            append, 32u, create, bind, 4u, 0x74736574u, 1u, 0u, 0u, 0u
+        };
+        graphics_backend__GPUGraph__Rast(&graph, reinterpret_cast<uint8_t const*>(block), sizeof(block));
+        auto error = graphics_backend__GPUGraph__LastErrorCode(&graph);
+        graphics_backend__GPUGraph__ReleaseHandle(&graph, token);
+        Require(error == graphics_backend__GPUGraph_ERROR_BAD_OBJECT_HANDLE &&
+            graph.GetGraphStages() == stages && graph.GetPassIndices() == indices &&
+            graph.GetRenderPasses().size() == count && texture.use_count() == refs,
+            "late handle failure changed the graph or retained an uncommitted attachment");
+    }
+
     // Exercise the actual generated ABI with a local graph and named resources only.
     // The valid blocks are positive controls for every corruption below.
     void CheckGraphCapacity()

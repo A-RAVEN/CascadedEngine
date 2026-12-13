@@ -5,7 +5,7 @@ using Scripting.Generated.Graph;
 
 namespace Scripting.Managed;
 
-// Native tests inspect and execute the first two graphs after Tick returns.
+// Native tests inspect and execute the recorded graphs after Tick returns.
 // Keep test-only handles and malformed payloads out of the public game API.
 internal static class GraphBuilderProbe
 {
@@ -34,7 +34,7 @@ internal static class GraphBuilderProbe
             try { GraphCommands.SubmitRaw(graph, compute, payload); }
             catch (GPUGraphException ex)
             {
-                if (before.Length == 1 && before.SequenceEqual(graph.GetPassIndices())) return;
+                if (before.Length == 2 && before.SequenceEqual(graph.GetPassIndices())) return;
                 throw new InvalidOperationException($"{reason} changed the graph", ex);
             }
             throw new InvalidOperationException($"{reason} accepted");

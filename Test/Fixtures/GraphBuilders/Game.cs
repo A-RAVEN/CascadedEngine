@@ -24,9 +24,9 @@ public sealed class Game : IGameScript, IProjectModules
 
     private static void Record(CRenderBackend device, GPUGraph[] graphs, ImageHandle[] colors)
     {
-        TwoTriangles(graphs[0], colors[0]);
+        TwoTriangles(graphs[0], graphs[2], colors[0]);
         ComputeAndDraw(device, graphs[1], colors[1], colors[2]);
-        CheckSnapshots(device, graphs[2], colors[0]);
+        CheckRejectedAppend(device, graphs[2], colors[0]);
     }
 
     private static VertexAttribute Attribute(string name, uint offset) => new()
@@ -43,7 +43,7 @@ public sealed class Game : IGameScript, IProjectModules
     private static RenderPass ColorPass(ImageHandle target) => RenderPass.New(target, Blue())
         .SetShaderInfo(new ShaderInfo { path = "Shaders/Test/TestSimpleTriangle" });
 
-    private static void TwoTriangles(GPUGraph graph, ImageHandle target)
+    private static void TwoTriangles(GPUGraph graph, GPUGraph snapshot, ImageHandle target)
     {
         BufferHandle Upload(string name, float center, float red, float green)
         {
@@ -55,14 +55,33 @@ public sealed class Game : IGameScript, IProjectModules
             };
             graph.AllocBuffer(handle, new GPUBufferDescriptor { count = 3, stride = 24 })
                 .ScheduleData(handle, MemoryMarshal.AsBytes(data.AsSpan()).ToArray(), 0, true);
+            // The second graph addresses the right triangle with base vertex 2.
+            if (name == "right") data = new float[12].Concat(data).ToArray();
+            snapshot.AllocBuffer(handle, new GPUBufferDescriptor { count = (ulong)(data.Length / 6), stride = 24 })
+                .ScheduleData(handle, MemoryMarshal.AsBytes(data.AsSpan()).ToArray(), 0, true);
             return handle;
         }
 
         var left = Upload("left", -.5f, 1, 0);
         var right = Upload("right", .5f, 0, 1);
-        graph.Rast(ColorPass(target).Batch(ColorBatch()
-            .DrawCall(DrawCall.New().SetVertexBuffer("v", left).Draw(3))
-            .DrawCall(DrawCall.New().SetVertexBuffer("v", right).Draw(3))));
+        var draw = DrawCall.New().SetVertexBuffer("v", left).Draw(3);
+        var batch = ColorBatch().DrawCall(draw);
+        draw.SetVertexBuffer("v", right);
+        batch.DrawCall(draw);
+        var pass = ColorPass(target).Batch(batch);
+        graph.Rast(pass);
+
+        var ib = BufferHandle.FromName("ib");
+        uint[] indices = { 0, 0, 0, 1, 2 };
+        snapshot.AllocBuffer(ib, new GPUBufferDescriptor { count = 5, stride = 4 })
+            .ScheduleData(ib, MemoryMarshal.AsBytes(indices.AsSpan()).ToArray(), 0, true);
+        draw.SetIndexBuffer(EIndexBufferType.e32, ib, 4).DrawIndexed(3, 2, 1, 2, 3);
+        batch.DrawCall(draw);
+        pass.SetAttachmentConfig(0, AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0, 0, 0, 1)))
+            .Batch(batch);
+        snapshot.Rast(pass);
+        batch.DrawCall(DrawCall.New().Draw(99));
+        pass.Batch(batch);
     }
 
     private static void ComputeAndDraw(CRenderBackend device, GPUGraph graph, ImageHandle first, ImageHandle second)
@@ -98,29 +117,20 @@ public sealed class Game : IGameScript, IProjectModules
             .Batch(Half(1)).Batch(Half(4)));
     }
 
-    private static void CheckSnapshots(CRenderBackend device, GPUGraph graph, ImageHandle target)
+    private static void CheckRejectedAppend(CRenderBackend device, GPUGraph graph, ImageHandle target)
     {
-        var draw = DrawCall.New().SetVertexBuffer("v", BufferHandle.FromName("a")).Draw(3);
-        var batch = ColorBatch().DrawCall(draw);
-        draw.SetVertexBuffer("v", BufferHandle.FromName("b"))
-            .SetIndexBuffer(EIndexBufferType.e32, BufferHandle.FromName("ib"), 4)
-            .DrawIndexed(3, 2, 1, 2, 3);
-        batch.DrawCall(draw);
-        var pass = ColorPass(target).Batch(batch);
-        batch.DrawCall(DrawCall.New().Draw(99));
-        graph.Rast(pass);
-
         var before = graph.GetPassIndices();
         var buffer = device.CreateGPUBuffer(new GPUBufferDescriptor { count = 3, stride = 24 },
             EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst);
         var stale = BufferHandle.FromGPUBuffer(buffer);
         buffer.Dispose();
         var invalid = ColorPass(target).Batch(ColorBatch()
+            .DrawCall(DrawCall.New().SetVertexBuffer("v", BufferHandle.FromName("left")).Draw(3))
             .DrawCall(DrawCall.New().SetVertexBuffer("v", stale).Draw(3)));
         try { graph.Rast(invalid); }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("Batch[0]") && ex.Message.Contains("Draw[0]"))
+        catch (InvalidOperationException ex) when (ex.Message.Contains("Batch[0]") && ex.Message.Contains("Draw[1]"))
         {
-            if (before.Length == 1 && graph.GetPassIndices().SequenceEqual(before)) return;
+            if (before.Length == 2 && graph.GetPassIndices().SequenceEqual(before)) return;
             throw new InvalidOperationException("Stale buffer changed the graph", ex);
         }
         throw new InvalidOperationException("A disposed buffer was accepted");

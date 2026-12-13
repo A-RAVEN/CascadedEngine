@@ -190,12 +190,12 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | --- | --- | --- | --- |
 | E0 | P0 | `optimize-gpu-graph-binding-containers` | 已归档（2026-12-13）。内联表减少分配但改变公开类型，兼容写入方案收益不稳定。保留原表和分表、全图基准，后续单独评审只读访问接口。 |
 | E1 | P0 | `reserve-gpu-graph-draws` | 已归档（2026-12-13）。原生可选预留，字段按数量、GPR2 按预扫描有界预留。单批万条的原生、字段和回放中位数下降约 29% 至 37%。 |
-| E2 | P0 | `reduce-gpu-graph-copies` | 在 E1 基线上减少独占临时记录的复制，保留工程侧追加快照。 |
+| E2 | P0 | `reduce-gpu-graph-copies` | 已归档（2026-12-13）。生成解码器转移独占记录，公开接口保留快照。相对 E1，万条绘制的字段解码中位数再降 48% 至 54%，GPR2 回放再降 41% 至 47%。修复 D3D12 索引缓冲字节偏移。 |
 | F | P1 | `reduce-graph-recorder-allocations` | 在 E2 后降低生成录制器的缓冲与引用分配，保持 C# 调用方式。 |
 | G | P1 | `profile-gpu-graph-submission` | 分解 Vulkan 和 D3D12 的 CPU 提交、内部等待和呈现成本。排在 F 后，诊断能力可独立开发。 |
 | H | 后续 | `retire-viewport-graphs-on-completion` | 依据 G 的测量选择试验范围，用完成信号保护在途资源，保留同步回退。 |
 
-E0、E1 已归档，其他四项待实施。E0、E1、E2、F 分开测量，避免重复计算收益。三个离屏示例在两后端的 ExecuteGraph 中位数均高于末尾 WaitIdle。G 还需验证真实窗口和提交内部阻塞。H 仅在资源寿命、呈现正确性及延迟对照通过后考虑默认启用。
+E0、E1、E2 已归档，F、G、H 待实施。E0、E1、E2、F 分开测量，避免重复计算收益。三个离屏示例在两后端的 ExecuteGraph 中位数均高于末尾 WaitIdle。G 还需验证真实窗口和提交内部阻塞。H 仅在资源寿命、呈现正确性及延迟对照通过后考虑默认启用。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 

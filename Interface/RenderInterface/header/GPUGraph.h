@@ -15,9 +15,11 @@
 #include <ShaderStruct.h>
 #include <CASTL/CAStringView.h>
 #include <CVertexInputDescriptor.h>
+#include <utility>
 
 namespace graphics_backend
 {
+	namespace detail { struct GraphRecordTransfer; }
 	//using VertexInputBufferMap = castl::unordered_map<cacore::HashObj<VertexInputsDescriptor>, BufferHandle>;
 	using ShaderStructDic = castl::unordered_map<cacore::NameHash, castl::shared_ptr<ShaderStruct>>;
 #pragma region Upload Data Holder
@@ -285,6 +287,7 @@ namespace graphics_backend
 	class RenderPass
 	{
 		CA_CODEGEN_FRIEND(RenderPass);
+		friend struct detail::GraphRecordTransfer;
 
 	public:
 		//RenderPass() = default;
@@ -698,6 +701,27 @@ namespace graphics_backend
 		FinalizePass const& GetFinalizePass() const { return m_FinalizePass; }
 		//castl::vector<ImageHandle> const& GetPresentBackBuffers() const { return m_PresentBackBuffers; }
 	private:
+		friend struct detail::GraphRecordTransfer;
+		// Both native snapshots and decoded records publish the same three entries.
+		// Append the pass last so a failed insertion cannot leave a partial stage.
+		template<class Pass>
+		void AppendRaster(Pass&& pass)
+		{
+			auto const oldSize = m_PassIndices.size();
+			m_StageTypes.push_back(EGraphStageType::eRenderPass);
+			try
+			{
+				m_PassIndices.push_back(static_cast<uint32_t>(m_RenderPasses.size()));
+				m_RenderPasses.push_back(std::forward<Pass>(pass));
+			}
+			catch (...)
+			{
+				if (m_PassIndices.size() != oldSize) m_PassIndices.pop_back();
+				m_StageTypes.pop_back();
+				throw;
+			}
+		}
+
 		//Render Passes
 		castl::deque<RenderPass> m_RenderPasses;
 		//Compute Passes
@@ -852,19 +876,34 @@ namespace graphics_backend
 		return *this;
 	}
 
+	// Only generated decoders own their local records through their last use.
+	// Public builders keep their const& snapshot semantics, including temporaries.
+	struct detail::GraphRecordTransfer
+	{
+		static void Append(DrawCallBatch& batch, DrawCall&& draw)
+		{
+			batch.m_DrawCalls.push_back(std::move(draw));
+		}
+		static void Append(RenderPass& pass, DrawCallBatch&& batch)
+		{
+			pass.m_DrawCallBatches.push_back(std::move(batch));
+		}
+		static GPUGraph& Append(GPUGraph& graph, RenderPass&& pass)
+		{
+			graph.AppendRaster(std::move(pass));
+			return graph;
+		}
+	};
+
 	GPUGraph& GPUGraph::AddPass(RenderPass const& renderPass)
 	{
-		m_StageTypes.push_back(EGraphStageType::eRenderPass);
-		m_PassIndices.push_back(m_RenderPasses.size());
-		m_RenderPasses.push_back(renderPass);
+		AppendRaster(renderPass);
 		return *this;
 	}
 
 	GPUGraph& GPUGraph::Rast(RenderPass const& renderPass)
 	{
-		m_StageTypes.push_back(EGraphStageType::eRenderPass);
-		m_PassIndices.push_back(m_RenderPasses.size());
-		m_RenderPasses.push_back(renderPass);
+		AppendRaster(renderPass);
 		return *this;
 	}
 

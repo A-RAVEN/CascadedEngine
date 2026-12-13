@@ -1935,9 +1935,19 @@ namespace graphics_backend
 							auto& indexBufferData = drawcall.GetIndexBuffer();
 							auto pBufferResource = resourceManager.GetBufferD3D12Resource(indexBufferData.indexBufferHandle);
 
+							// The view starts at a byte offset. DrawIndexedInstanced's
+							// StartIndexLocation is an element offset within that view.
+							const auto offset = indexBufferData.indexBufferOffset;
+							const auto width = pBufferResource->GetDesc().Width;
+							const UINT stride = indexBufferData.indexBufferType == EIndexBufferType::e16 ? 2u : 4u;
+							if (offset >= width || offset % stride != 0)
+							{
+								CA_LOG_ERR("D3D12: invalid index buffer byte offset {} for {} bytes", offset, width);
+								continue;
+							}
 							D3D12_INDEX_BUFFER_VIEW bufferView{};
-							bufferView.BufferLocation = pBufferResource->GetGPUVirtualAddress();
-							bufferView.SizeInBytes = pBufferResource->GetDesc().Width;
+							bufferView.BufferLocation = pBufferResource->GetGPUVirtualAddress() + offset;
+							bufferView.SizeInBytes = static_cast<UINT>((std::min<UINT64>)(width - offset, UINT_MAX));
 							bufferView.Format = indexBufferData.indexBufferType == EIndexBufferType::e16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
 							pCommand->IASetIndexBuffer(&bufferView);
 							pCommand->DrawIndexedInstanced(drawInfo.indexCount, drawInfo.instanceCount, drawInfo.indexOffset, drawInfo.vertexOffset, drawInfo.firstInstanceID);

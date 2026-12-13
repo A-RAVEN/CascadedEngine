@@ -23,9 +23,11 @@ namespace graph_fixture
         return layout;
     }
 
-    Graph NativePair(TestContext& ctx, size_t hint = 0)
+    Graph NativePair(TestContext& ctx, size_t hint = 0, Graph snapshot = {}, bool transfer = false)
     {
+        using Transfer = graphics_backend::detail::GraphRecordTransfer;
         auto graph = castl::make_shared<GPUGraph>();
+        auto draw = DrawCall::New().Draw(3);
         auto batch = DrawCallBatch::New().VertexStream(CANAME("v"), Layout(true));
         batch.ReserveDrawCalls(hint);
         for (int i = 0; i < 2; ++i)
@@ -39,13 +41,93 @@ namespace graph_fixture
             };
             BufferHandle vertices(i ? CANAME("right") : CANAME("left"));
             graph->AllocBuffer(vertices, GPUBufferDescriptor::Create(3, 24)).ScheduleData(vertices, data);
-            batch.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertices).Draw(3));
+            draw.SetVertexBuffer(CANAME("v"), vertices);
+            batch.DrawCall(draw);
+            if (snapshot)
+            {
+                // Two zero vertices make the non-indexed right draw degenerate.
+                // Only the indexed draw with base vertex 2 should turn it green.
+                std::vector<float> padded(i * 12, 0.f);
+                padded.insert(padded.end(), data.begin(), data.end());
+                snapshot->AllocBuffer(vertices, GPUBufferDescriptor::Create(padded.size() / 6, 24))
+                    .ScheduleData(vertices, padded);
+            }
         }
-        graph->Rast(RenderPass::New(CreateCaptureRT(ctx, size, size),
+        auto pass = RenderPass::New(CreateCaptureRT(ctx, size, size),
                 AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 1, 1)))
             .SetShaderInfo({ CAPATH("Shaders/Test/TestSimpleTriangle") })
-            .Batch(batch));
+            .Batch(batch);
+        graph->Rast(pass);
+        if (snapshot)
+        {
+            BufferHandle ib(CANAME("ib"));
+            constexpr std::array<uint32_t, 5> indices{0, 0, 0, 1, 2};
+            snapshot->AllocBuffer(ib, GPUBufferDescriptor::Create(5, 4)).ScheduleData(ib, indices);
+            draw.SetIndexBuffer(EIndexBufferType::e32, ib, 4).DrawIndexed(3, 2, 1, 2, 3);
+            pass.SetAttachmentConfig(0, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 0, 1)));
+            if (transfer)
+            {
+                Transfer::Append(batch, std::move(draw));
+                Transfer::Append(pass, std::move(batch));
+                Transfer::Append(*snapshot, std::move(pass));
+            }
+            else
+            {
+                batch.DrawCall(draw);
+                pass.Batch(batch);
+                snapshot->Rast(pass);
+                batch.DrawCall(DrawCall::New().Draw(99));
+                pass.Batch(batch);
+            }
+        }
         return graph;
+    }
+
+    void CheckDepthOcclusion(TestContext& ctx)
+    {
+        using Transfer = graphics_backend::detail::GraphRecordTransfer;
+        std::vector<uint8_t> reference;
+        for (bool nearFirst : {false, true})
+        {
+            auto graph = castl::make_shared<GPUGraph>();
+            auto color = CreateCaptureRT(ctx, size, size);
+            ImageHandle depth(CANAME("occlusion"));
+            graph->AllocImage(depth, GPUTextureDescriptor::Create(size, size, ETextureFormat::E_D32_SFLOAT));
+            CPipelineStateObject state{};
+            state.depthStencilStates = DepthStencilStates::NormalOpaque();
+            auto pass = RenderPass::New(color, depth,
+                AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 1, 1)),
+                AttachmentConfig::ClearDepthStencil());
+            pass.SetPipelineState(state).SetShaderInfo({ CAPATH("Shaders/Test/TestSimpleTriangle") });
+            auto batch = DrawCallBatch::New().VertexStream(CANAME("v"), Layout(true));
+            for (bool close : {nearFirst, !nearFirst})
+            {
+                float s = close ? .25f : .875f, z = close ? .25f : .75f;
+                float r = close ? 1.f : 0.f, g = 1.f - r;
+                std::array<float, 18> data{
+                    -s, -s, z, r, g, 0,
+                     s, -s, z, r, g, 0,
+                     0,  s, z, r, g, 0
+                };
+                BufferHandle vertex(close ? CANAME("front") : CANAME("back"));
+                graph->AllocBuffer(vertex, GPUBufferDescriptor::Create(3, 24)).ScheduleData(vertex, data);
+                auto draw = DrawCall::New().SetVertexBuffer(CANAME("v"), vertex).Draw(3);
+                Transfer::Append(batch, std::move(draw));
+            }
+            Transfer::Append(pass, std::move(batch));
+            Transfer::Append(*graph, std::move(pass));
+            auto scheduler = ctx.pThreadManager->NewScheduler();
+            ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+            ctx.pGPUBackend->WaitIdle();
+            bool ok = false;
+            auto rgba = ReadbackRGBA(ctx, color, size, size, &ok);
+            Require(ok && PixelAtRGBA(rgba, size, size, 32, 32) == red &&
+                PixelAtRGBA(rgba, size, size, 42, 32) == green &&
+                PixelAtRGBA(rgba, size, size, 2, 2) == blue, "D32 occlusion or coverage");
+            Require(!nearFirst || reference == rgba, "depth output depends on draw order");
+            reference = std::move(rgba);
+        }
+        std::cout << "[graph-fixture] verified D32 occlusion in both draw orders" << std::endl;
     }
 
     Graph NativeMixed(TestContext& ctx)
@@ -101,11 +183,18 @@ namespace graph_fixture
     void CheckSnapshot(GPUGraph const& graph)
     {
         auto const& passes = graph.GetRenderPasses();
-        Require(passes.size() == 1 && passes[0].GetDrawCallBatches().size() == 1, "snapshot pass or batch count");
-        auto const& draws = passes[0].GetDrawCallBatches()[0].m_DrawCalls;
-        Require(draws.size() == 2, "snapshot draw count");
-        CheckDraw(draws[0], "a", 0);
-        CheckDraw(draws[1], "b", 1, true);
+        using Stage = GPUGraph::EGraphStageType;
+        Require(graph.GetGraphStages() == castl::vector<Stage>{Stage::eTransferPass, Stage::eRenderPass} &&
+            graph.GetPassIndices() == castl::vector<uint32_t>{0, 0} && passes.size() == 1 &&
+            passes[0].GetDrawCallBatches().size() == 2, "snapshot stages or batch count");
+        for (size_t i = 0; i < 2; ++i)
+        {
+            auto const& draws = passes[0].GetDrawCallBatches()[i].m_DrawCalls;
+            Require(draws.size() == 2 + i, "snapshot draw count");
+            CheckDraw(draws[0], "left", 0);
+            CheckDraw(draws[1], "right", 0);
+            if (i) CheckDraw(draws[2], "right", 1, true);
+        }
     }
 
     void CheckStructure(GPUGraph const& graph, bool mixed)
@@ -177,9 +266,10 @@ namespace graph_fixture
             dispatch.shaderStructs.at(CANAME("computeParams")) != nullptr, "compute entry or block");
     }
 
-    Images Execute(TestContext& ctx, Graph const& graph, bool mixed, char const* origin)
+    Images Execute(TestContext& ctx, Graph const& graph, bool mixed, char const* origin, bool snapshot = false)
     {
-        CheckStructure(*graph, mixed);
+        if (snapshot) CheckSnapshot(*graph);
+        else CheckStructure(*graph, mixed);
         auto scheduler = ctx.pThreadManager->NewScheduler();
         using Clock = std::chrono::steady_clock;
         auto start = Clock::now();
@@ -190,7 +280,7 @@ namespace graph_fixture
         auto micros = [](auto t) { return std::chrono::duration<double, std::micro>(t).count(); };
         std::cout << "[graph-fixture] origin=" << origin << " mixed=" << mixed
             << " submit_us=" << micros(submitted - start) << " wait_idle_us=" << micros(done - submitted)
-            << " raster=1 batches=" << (mixed ? 2 : 1) << " draws=2" << std::endl;
+            << " raster=1 batches=" << (mixed || snapshot ? 2 : 1) << " draws=" << (snapshot ? 5 : 2) << std::endl;
 
         Images outputs;
         auto const& pass = graph->GetRenderPasses()[0];
@@ -206,7 +296,7 @@ namespace graph_fixture
                         std::to_string(x) + "," + std::to_string(y) + " got " + std::to_string(actual[0]) + "," +
                         std::to_string(actual[1]) + "," + std::to_string(actual[2]) + "," + std::to_string(actual[3]));
             };
-            check(2, 2, i ? black : blue);
+            check(2, 2, i || snapshot ? black : blue);
             if (mixed)
             {
                 check(22, 32, i ? green : red);
@@ -215,7 +305,7 @@ namespace graph_fixture
             else
             {
                 check(16, 32, red);
-                check(32, 32, blue);
+                check(32, 32, snapshot ? black : blue);
                 check(48, 32, green);
             }
             std::cout << "[graph-fixture] origin=" << origin << " mixed=" << mixed << " target=" << i
@@ -232,10 +322,24 @@ void TestGeneratedGraph(TestContext& ctx)
 {
     using namespace graph_fixture;
     CheckGraphCapacity();
-    auto pair = Execute(ctx, NativePair(ctx), false, "native");
+    CheckDepthOcclusion(ctx);
+    auto snapshot = castl::make_shared<GPUGraph>();
+    auto source = NativePair(ctx, 0, snapshot);
+    auto pair = Execute(ctx, source, false, "native");
+    auto revised = Execute(ctx, snapshot, false, "snapshot", true);
+    CheckLateHandleFailure(ctx, *source);
+    Require(Execute(ctx, source, false, "native-repeat") == pair, "original changed after failure");
+    Require(Execute(ctx, snapshot, false, "snapshot-repeat", true) == revised, "snapshot changed");
+    auto moved = castl::make_shared<GPUGraph>();
+    auto original = NativePair(ctx, 0, moved, true);
+    Require(Execute(ctx, original, false, "pre-transfer") == pair, "transfer changed first graph");
+    Require(Execute(ctx, moved, false, "transferred", true) == revised, "transfer changed second graph");
     for (size_t hint : {1u, 2u, 4u})
         Require(Execute(ctx, NativePair(ctx, hint), false, "reserved") == pair, "capacity changed pixels");
-    auto mixed = Execute(ctx, NativeMixed(ctx), true, "native");
+    auto withDepth = NativeMixed(ctx);
+    auto mixed = Execute(ctx, withDepth, true, "native");
+    Require(Execute(ctx, withDepth, true, "native-repeat") == mixed, "MRT repeat changed");
+    std::cout << "[graph-fixture] verified native transfer and repeated snapshots" << std::endl;
     if (EnvTextA("CASCADED_GRAPH_PROBE") != "1") return;
 
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
@@ -257,8 +361,13 @@ void TestGeneratedGraph(TestContext& ctx)
         Require(ptr != nullptr, std::string("missing graph ") + key);
         return Graph(ptr, [](GPUGraph*) {});
     };
-    CheckSnapshot(*borrow("snapshotGraphSelf"));
-    Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");
-    Require(Execute(ctx, borrow("extraGraphSelf"), true, "generated") == mixed, "MRT images differ from C++");
+    for (int run = 0; run < 2; ++run)
+    {
+        Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");
+        Require(Execute(ctx, borrow("snapshotGraphSelf"), false, "generated-snapshot", true) == revised,
+            "modified second graph differs from C++");
+        Require(Execute(ctx, borrow("extraGraphSelf"), true, "generated") == mixed, "MRT images differ from C++");
+    }
+    std::cout << "[graph-fixture] verified repeated managed snapshots" << std::endl;
     std::cout << "[graph-fixture] verified snapshot and three byte-identical images" << std::endl;
 }

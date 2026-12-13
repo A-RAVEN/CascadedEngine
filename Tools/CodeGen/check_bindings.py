@@ -1206,6 +1206,26 @@ def table_members(text: str) -> list[str]:
     return [name for name in MEMBER_RE.findall(match.group(2)) if name not in CHANNEL_SLOTS]
 
 
+def checked_raster_transfer(interface: str, member: str, body: str) -> bool:
+    """Only a validated, owned RenderPass may use the internal append path."""
+    if interface != 'graphics_backend::GPUGraph' or member not in ('Rast', 'AddPass'):
+        return False
+    code = re.sub(r'\s+', '', strip_comments(body))
+    decoded = re.search(
+        r'graphics_backend::RenderPass(\w+)Value;\{constuint32_tblockCode='
+        r'cacore::codegen::DecodeGraphRecord\(\1Value,\1Bytes,\1Len,\1Resolver\);'
+        r'if\(blockCode!=0u\)\{', code)
+    if not decoded:
+        return False
+    commit = ('graphics_backend__GPUGraph_setError(self,blockError,blockText);return;}}'
+              'auto*object=static_cast<graphics_backend::GPUGraph*>(self);'
+              'if(std::addressof(graphics_backend::detail::GraphRecordTransfer::Append('
+              f'*object,std::move({decoded[1]}Value)))!=object){{'
+              'graphics_backend__GPUGraph_setError(self,graphics_backend__GPUGraph_ERROR_BAD_OBJECT_HANDLE,'
+              f'"{member}didnotreturnthis");return;}}')
+    return code.count('GraphRecordTransfer::Append(') == 1 and commit in code[decoded.end():]
+
+
 def thunk_is_stub(body: str, projected_void: bool) -> bool:
     """函数体里没有真正调用实现，就算桩。四条口径见 design D2。"""
     code = strip_comments(body)
@@ -1383,6 +1403,9 @@ def check_stubs(product_dir: Path) -> tuple[int, int, int, list[str], list[str],
                 continue
             projected, body = thunks[member]
             projected_void = projected == "void"
+            if projected_void and checked_raster_transfer(path.name.removesuffix(".Bindings.cpp").replace("__", "::"),
+                                                         member, body):
+                continue
             # `Create` 是工厂槽：它的 thunk 就是 `new <类>()`（没有 `object->` 调用），
             # 按"桩"判会误报（实测 `GPUGraph::Create：thunk 体内没有真正调用实现（桩）`）。
             if thunk_is_stub(body, projected_void) and member != "Create":
