@@ -327,6 +327,7 @@ namespace Scripting.Managed
                 ReleaseTestSceneTarget();
                 // csharp-resource-asset-foundation 4.3：资源资产探针的图 / 目标 / 纹理也在后端表面之前释放。
                 Assets.ResourceAssetProbe.ReleaseSurfaces();
+                GraphBuilderProbe.Release();
                 GameAssembly.Shutdown();
                 NativeWorkers.Install(0, 0, 0, 0);
                 UserScript.ReleaseRenderSurfaces();
@@ -426,6 +427,18 @@ namespace Scripting.Managed
                     session.StartModules(GameAssembly.Modules);
                 var update = session.BeginUpdate(deltaSeconds) with { Play = play?.Lifetime };
                 if (!waitingForScripts) GameAssembly.Update(update);
+                if (s_tickCount == 1)
+                {
+                    bool recordGraph = Environment.GetEnvironmentVariable("CASCADED_GRAPH_PROBE") == "1";
+                    bool benchmark = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_GRAPH_BENCHMARK"));
+                    if (recordGraph || benchmark)
+                    {
+                        BindRenderInterfaces();
+                        if (!s_renderTablesBound) throw new InvalidOperationException(s_renderBindError);
+                        if (recordGraph) GraphBuilderProbe.Record(update.Modules, s_renderBackend);
+                        if (benchmark) GraphBuilderBenchmark.Run();
+                    }
+                }
                 // editor-window-panel 1.2：编辑器服务（CASCADED_EDITOR=1 门控；默认关时 Tick 直接返回、
                 // 不建线程/窗口/端口）。必须在 EnsureBound 之后：建窗与命令执行都要走已绑定的生成表面；
                 // 引擎调用只在这里（主线程）发生，监听线程只碰网络（D1）。

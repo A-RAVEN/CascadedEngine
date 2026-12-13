@@ -1,5 +1,17 @@
 # CodeGen —— 把带标注的 C++ 类型变成代码的构建期工具
 
+## 图录制方法
+
+`graph_records.py` 选择七个 C++ 类型。普通 `CA_BIND` 接口仍按方法锁投影，录制类型用 `--record-type` 收集到 `*.record.json`。只有返回本类型的静态工厂及能证明返回自身的修改方法会进入 `Scripting.Generated.Graph`。新增重载优先改 C++，新参数类别要在生成器中同时提供写入和读取规则。复杂默认值通过原生省略尾参求值。方法编号由限定签名和参数个数生成，冲突直接拒绝。
+
+旧字段对象仍可传给原生接口。新接口把子记录的当前值复制到父记录，同时保留资源引用。调用 `Rast` 或 `Comp` 时传入整段数据，首部是 GPR2、根类型和字节长度。原生端在临时对象上调用工厂和方法，最后一步才修改图。一个成功的 Pass 包含一次载荷调用与一次错误码查询。基准中的逐方法导出是对照夹具，工程不依赖这些入口。
+
+```powershell
+.\build.bat --config Debug --render-fixtures
+python -X utf8 Tools/CodeGen/check_graph_records.py
+python -X utf8 Tools/CodeGen/benchmark_graph_builders.py --output tmp/graph-benchmark.json
+```
+
 ## 方法槽位与 ABI 13
 
 普通构建只读 `binding-methods.lock`，接口编号沿用 `interface-ids.lock`。方法锁按限定签名保存物理槽、符号和字节偏移。正向表从 8 字节表头后开始，反向回调块从 0 开始。两段式方法有两行。重排声明无需改锁。新增或移除方法需先执行 `build.bat --config Debug --update-methods`，检查差异后连同头文件提交。退休位置永久保留。新增已登记接口先执行 `build.bat --config Debug --update-ids`。

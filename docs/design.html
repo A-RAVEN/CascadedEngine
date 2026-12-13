@@ -393,7 +393,7 @@ static GPUGraph Record(GPUGraph graph, RenderPass pass,
 </section>
 <section id="codegen">
 <h2>CodeGen 审计与重构</h2>
-<p><span class="tag">绑定基础已落地</span> CodeGen 已经从 C++ 声明生成跨语言调用描述，固定函数表槽位，并在加载前验证兼容性。下文的 Pass、Batch 和 Draw 链式录制仍是下一阶段提案。</p>
+<p><span class="tag">绑定基础已落地</span> CodeGen 已经从 C++ 声明生成跨语言调用描述，固定函数表槽位，并在加载前验证兼容性。Pass、Batch 和 Draw 链式录制已经可以在独立工程中使用。</p>
 <p class="links"><a href="#cg-probes">复现实验</a><a href="#cg-coverage">生成范围</a><a href="#cg-builders">如何生成链式调用</a><a href="#cg-stages">重构顺序</a></p>
 <h3 id="cg-probes">返回对象与数组存活期</h3>
 <p>以下是用临时声明和真实生成器核对的结果。表中的状态区分已完成的修复和待实施的设计。</p>
@@ -420,7 +420,7 @@ public:
 <h3 id="cg-coverage">哪些能由 CodeGen 负责？</h3>
 <table><thead><tr><th>范围</th><th>生成方式和限制</th></tr></thead><tbody>
 <tr><td>直接复用</td><td>保留 GPUGraph、CRenderBackend、ShaderStruct 已有方法和资源句柄。NameHash 用名称，资源用具备类型和代际检查的句柄。调度器继续通过已有的原生参数注入机制提供。</td></tr>
-<tr><td>新增构造方法生成</td><td>RenderPass、DrawCallBatch、DrawCall、ComputeBatch、ComputeDispatch 目前作为序列化记录处理，只发射字段。增加对静态工厂、链式修改、嵌套记录参数和各重载的采集。公开方法从声明生成，具体状态变化交给 C++ 原方法。</td></tr>
+<tr><td>新增构造方法生成</td><td>RenderPass、DrawCallBatch、DrawCall、ComputeBatch、ComputeDispatch 同时保留字段镜像和可组合的生成接口。clang 采集静态工厂、链式修改、嵌套记录参数和各重载。公开方法从声明生成，具体状态变化交给 C++ 原方法。</td></tr>
 <tr><td>默认参数和联合体</td><td>Draw 的 instanceCount 默认为 1，SetIndexBuffer 的 byteOffset 默认为 0。普通常量可以直接生成。AttachmentConfig::Create() 这类默认表达式通过省略尾参的原生调用求值。GraphicsClearValue 生成 ClearColor 与 ClearDepthStencil 工厂，向工程隐藏字节布局。保留原生 PSO 默认构造，避免 C# 逐字段重抄。</td></tr>
 <tr><td>模板与容器</td><td>开放模板无法枚举所有实例。SetValue 继续按明确的类型清单生成。连续数据上传可将已声明安全布局的元素映射为 ReadOnlySpan&lt;T&gt;，检查长度溢出后复制。GetGraphStages 可扩展已有的计数和复制机制来支持枚举数组。复杂记录查询优先返回只读快照，避免泄漏原生容器引用。</td></tr>
 <tr><td>需要原生补充约定</td><td>Readback 涉及异步写入的目标内存，ExecuteGraphTimed 返回拥有所有权的计时对象。需先定义谁等待、何时释放、取消后谁持有数据，再生成对应的持有对象。仅凭 span 或 unique_ptr 类型无法确定完成时机。</td></tr>
@@ -428,23 +428,72 @@ public:
 </tbody></table>
 <h3 id="cg-builders">怎样生成 New、Batch 和 DrawCall？</h3>
 <p>关键选择是“谁执行原来的 C++ 方法”。例如 DrawIndexed 会同时修改索引计数、偏移、实例数、绘制模式等字段。函数签名没有描述这些赋值。为每个方法手写一份 C# 实现，很容易在原生行为变化时失去同步。</p>
-<p><strong>推荐先做一个按 Pass 批量调用原生方法的原型。</strong> 对明确标记为纯录制的类型，CodeGen 为 C# 生成同名方法，为 C++ 生成解码和调用代码。C# 调用时只在本地记录方法编号、参数和子记录。到 Rast 或 Comp 时一次传递整个 Pass，由生成的原生代码按顺序调用原方法。</p>
-<pre><code>// 目标 C# 写法
-var batch = DrawCallBatch.New()
-    .DrawCall(DrawCall.New().Draw(3))
-    .DrawCall(DrawCall.New().Draw(6));
+<p>生成器为 C# 生成同名方法，记录方法编号、参数与子记录。在 <code>Rast</code> 或 <code>Comp</code> 时一次传入整个 Pass。原生端先还原临时对象，调用真实的 C++ 工厂与成员，完整成功后才加入图。</p>
+<h4>在自己的图上录制两个三角形</h4>
+<p>下面的方法接收已有的图和颜色目标。着色器读取位置和颜色两个三维向量，每个顶点共 24 字节。<code>v</code> 同时是顶点布局名和两条绘制的缓冲绑定名。先上传两组数据，在蓝色背景上分别绘制左红、右绿两个物体。调用方负责执行图。</p>
+<pre><code>using System;
+using System.Runtime.InteropServices;
+using Scripting.Generated.Bindings;
+using Scripting.Generated.Graph;
+using GPUGraph = Scripting.Generated.Bindings.GraphicsBackend.GPUGraph;
+using GPUBufferDescriptor = Scripting.Generated.Bindings.GraphicsBackend.GPUBufferDescriptor;
+using ImageHandle = Scripting.Generated.Bindings.GraphicsBackend.ImageHandle;
+using BufferHandle = Scripting.Generated.Bindings.GraphicsBackend.BufferHandle;
 
-// 生成的原生调用逻辑示意，省略解码与检查
-auto batch = DrawCallBatch::New();
-batch.DrawCall(DrawCall::New().Draw(3));
-batch.DrawCall(DrawCall::New().Draw(6));</code></pre>
-<p>最初用标注选定参与录制的类型。自动接受有明确返回自身语义的方法和按值返回本类型的工厂。查询、回调、外部副作用和依赖即时执行结果的方法走普通绑定。若方法无法分类，报告完整签名和原因。已有的字段记录可留在兼容命名空间，避免同名类型冲突。</p>
+public static class Pair
+{
+    private static VertexAttribute Attribute(string name, uint offset) =&gt; new()
+    {
+        semanticName = name, format = VertexInputFormat.eR32G32B32_SFloat, offset = offset
+    };
+
+    private static DrawCallBatch ColorBatch() =&gt; DrawCallBatch.New().VertexStream(&quot;v&quot;,
+        new VertexInputsDescriptor { stride = 24, attributes = new[] { Attribute(&quot;POSITION&quot;, 0), Attribute(&quot;COLOR&quot;, 12) } });
+
+    private static AttachmentConfig Blue() =&gt;
+        AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0, 0, 1, 1));
+
+    private static RenderPass ColorPass(ImageHandle target) =&gt; RenderPass.New(target, Blue())
+        .SetShaderInfo(new ShaderInfo { path = &quot;Shaders/Test/TestSimpleTriangle&quot; });
+
+    public static void TwoTriangles(GPUGraph graph, ImageHandle target)
+    {
+        BufferHandle Upload(string name, float center, float red, float green)
+        {
+            var handle = BufferHandle.FromName(name);
+            float[] data = {
+                center - .25f, -.25f, .5f, red, green, 0,
+                center + .25f, -.25f, .5f, red, green, 0,
+                center,         .25f, .5f, red, green, 0
+            };
+            graph.AllocBuffer(handle, new GPUBufferDescriptor { count = 3, stride = 24 })
+                .ScheduleData(handle, MemoryMarshal.AsBytes(data.AsSpan()).ToArray(), 0, true);
+            return handle;
+        }
+
+        var left = Upload(&quot;left&quot;, -.5f, 1, 0);
+        var right = Upload(&quot;right&quot;, .5f, 0, 1);
+        graph.Rast(ColorPass(target).Batch(ColorBatch()
+            .DrawCall(DrawCall.New().SetVertexBuffer(&quot;v&quot;, left).Draw(3))
+            .DrawCall(DrawCall.New().SetVertexBuffer(&quot;v&quot;, right).Draw(3))));
+    }
+}</code></pre>
+<p>引入 <code>Scripting.Generated.Graph</code> 后，可以使用 <code>graph.Rast(pass)</code> 和 <code>graph.Comp(batch)</code>。上方单独导入图、缓冲描述和资源句柄，避免与旧的同名字段类冲突。</p>
 <ol class="flow">
-<li><strong>保持 C++ 的复制语义</strong> 将子记录加入父记录时固定当下的版本。之后修改同一个 DrawCall，已加入批次的内容不变。共享资源只捕获引用并延长生命周期。用连续缓冲区与偏移量实现，避免每次追加都复制整棵树。</li>
-<li><strong>在边界做检查</strong> 校验版本、长度、参数类型、资源代际、帧归属和附件索引。解码到临时对象，完整成功后才追加到图。错误应能指明第几个 Pass、Batch、Draw 和具体参数。</li>
-<li><strong>保留图的执行顺序</strong> 沿用现有 GPUGraph 的 AllocImage、ScheduleData、Rast、Comp 调用顺序。每个 Pass 批量过界一次。工程看不到命令编号、字节缓冲或内部字段。</li>
+<li><strong>追加时复制</strong> 调用 <code>batch.DrawCall(draw)</code> 时会复制 draw 的当前记录。之后修改它再追加，第一条绘制保持原值。向 Pass 追加批次时遵守相同规则。</li>
+<li><strong>资源保活</strong> 记录会保留资源对象引用，成功加入图后原生图持有共享引用。提交前主动释放了缓冲时，错误会标出批次和绘制下标。数组上传仍需传入 true。</li>
+<li><strong>默认值</strong> <code>Draw(3)</code> 默认绘制一个实例。<code>RenderPass.New(color)</code> 使用原生默认的加载和存储配置，想清屏时请显式传入 <code>AttachmentConfig.Clear()</code>。</li>
 </ol>
-<p>代价是增加一套编码和回放逻辑，部分错误也会延迟到加入图时出现。原型应同时测量逐方法直绑和现有整条记录序列化。若逐方法直绑在目标负载下足够快，可以优先选简单实现。尚无性能数据支持提前定论。</p>
+<h4>怎样比较录制成本？</h4>
+<p>在相同的绘制规模下对照 C++ 直接录制、逐方法跨语言调用、原有字段序列化与按 Pass 回放。测量范围是准备并加入图，独立统计原生分配和托管分配。实际渲染的等待时间单列。</p>
+<p>Windows x64 Debug 实测。表格每格为预热 5 轮后 31 次 CPU 录制的中位数 / P95，单位为微秒。每档都录一次清屏、一个批次，只改变绘制数量。逐调用列使用固定操作的实验桥接。这里没有提交 GPU。</p>
+<table><thead><tr><th>Draw 数</th><th>原生 C++</th><th>逐调用</th><th>旧字段序列化</th><th>生成的按 Pass 回放</th></tr></thead><tbody>
+<tr><td>1</td><td>113.7 / 126.5</td><td>156.7 / 173.5</td><td>180.2 / 203.6</td><td>170.6 / 200.7</td></tr>
+<tr><td>100</td><td>3,671.2 / 4,012.1</td><td>4,239.9 / 4,696.3</td><td>3,975.2 / 4,338.3</td><td>4,441.1 / 4,790.7</td></tr>
+<tr><td>1,000</td><td>31,097.7 / 34,498.9</td><td>35,728.6 / 40,957.9</td><td>33,112.8 / 37,866.4</td><td>37,514.7 / 44,366.9</td></tr>
+<tr><td>10,000</td><td>347,712.2 / 385,937.9</td><td>405,571.7 / 468,238.2</td><td>357,860.9 / 393,291.3</td><td>403,578.5 / 490,971.8</td></tr>
+</tbody></table>
+<p>1 万次绘制时，逐调用跨界 50,008 次。旧字段和生成回放都只跨界 2 次，分别分配约 3.88 MB 和 5.14 MB 托管内存。旧字段在 100 次及以上绘制时暖态更快。新工程示例选用生成回放，以便沿用原生工厂、默认值与追加语义。已有大批量字段路径保留。这里的数据只说明 Debug 的录制成本，不能据此推算发布版帧率。</p>
 <h3>怎样看懂一条方法的生成结果？</h3>
 <p>以 <code>GPUGraph.GetPassIndices()</code> 为例。工程调用一次就能得到数组，跨语言时要先知道数组有多长。下表展示从 C++ 声明到一次 C# 调用的完整过程。</p>
 <table><thead><tr><th>步骤</th><th>生成器怎么处理</th></tr></thead><tbody>
@@ -467,7 +516,7 @@ build.bat --config Debug --render-fixtures</code></pre>
 <tr><td>A2</td><td>已完成。两端共用调用描述，失败保留上次成功产物。<br><code>refactor-codegen-binding-model</code></td></tr>
 <tr><td>A3</td><td>已完成。固定重载符号和偏移，ABI 13 在加载前检查签名和布局。<br><code>stabilize-binding-method-slots</code></td></tr>
 <tr><td>B · 已完成</td><td>独立验证和修复原生计算分派与交错上传，提供 C++ 对照。<br><code>fix-gpu-graph-recording</code></td></tr>
-<tr><td>C</td><td>A3 和 B 完成后，生成可组合的绘制接口，测量并选择调用方式。<br><code>generate-gpu-graph-builders</code></td></tr>
+<tr><td>C</td><td>已生成可组合的绘制接口。用原生图、三张读回图和四档录制规模核对结果。<br><code>generate-gpu-graph-builders</code></td></tr>
 <tr><td>D</td><td>用 C 的接口迁移清屏、双 Pass 和网格工程，验证已有游戏仍能运行。<br><code>adopt-generated-viewport-graphs</code></td></tr>
 </tbody></table>
 <p>随后回到自定义组件在 Inspector 中的编辑、保存与重载，再用验证游戏检验各模块能否顺利组合。</p>

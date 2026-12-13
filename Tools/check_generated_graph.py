@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""运行 C++ 图录制基准，默认也检查独立 C# 工程的结构与逐字节读回。"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = "TestGeneratedGraph"
+BACKENDS = ("vulkan", "d3d12")
+
+
+def run(backend, build, results, native_only):
+    mode = "native" if native_only else "combined"
+    stem = results / f"{mode}-{backend}"
+    report = stem.with_suffix(".json")
+    log = stem.with_suffix(".log")
+    report.unlink(missing_ok=True)
+    env = dict(os.environ, CASCADED_EDITOR="0", CASCADED_TEST_OFFSCREEN="1")
+    env.pop("CASCADED_GRAPH_PROBE", None)
+    env.pop("CASCADED_GAME_ASSEMBLY", None)
+    if not native_only:
+        game = build / "render-fixtures/GraphBuilders/GameScripts.dll"
+        env.update(CASCADED_GRAPH_PROBE="1", CASCADED_GAME_ASSEMBLY=str(game.resolve(strict=True)))
+    cmd = [build / "bin/GPUBackendTester.exe", "--backend", backend, "--test", TEST,
+           "--headless", "1", "--report", report]
+    with log.open("wb") as output:
+        child = subprocess.run(cmd, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=120)
+    text = log.read_text(encoding="utf-8", errors="replace")
+    for suffix in (".log", "_validation.log"):
+        extra = ROOT / "test_output" / (TEST + suffix)
+        if extra.exists():
+            text += "\n" + extra.read_text(encoding="utf-8", errors="replace")
+    log.write_text(text, encoding="utf-8")
+    print(f"{backend} {mode} {log}")
+    for line in text.splitlines():
+        if "[graph-fixture]" in line:
+            print(line[line.index("[graph-fixture]"):])
+    cases = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
+    if child.returncode or len(cases) != 1 or cases[0]["name"] != TEST or cases[0]["status"] != "pass":
+        raise RuntimeError(f"exit={child.returncode}, report={cases}")
+    if not native_only and "verified snapshot and three byte-identical images" not in text:
+        raise RuntimeError("缺少托管快照及三份像素对照结果")
+    if re.search(r"VUID-|D3D12 ERROR|Validation Error:", text):
+        raise RuntimeError("图形 API 诊断，请检查日志")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-only", action="store_true", help="只运行原生基准")
+    parser.add_argument("--backend", choices=BACKENDS, help="默认依次验证 Vulkan 和 D3D12")
+    parser.add_argument("--build", type=Path, default=ROOT / "out/build/x64-debug")
+    parser.add_argument("--results", type=Path, default=ROOT / "tmp/graph-c-results")
+    args = parser.parse_args()
+    args.results.mkdir(exist_ok=True, parents=True)
+    failed = False
+    for backend in (args.backend,) if args.backend else BACKENDS:
+        try:
+            run(backend, args.build.resolve(), args.results.resolve(), args.native_only)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            print(f"{backend} failed: {exc}", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

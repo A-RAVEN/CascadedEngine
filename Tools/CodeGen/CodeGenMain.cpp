@@ -1695,6 +1695,8 @@ namespace bindemit
     // 它只用于类型投影与诊断，不决定产物 —— 产物仍只看主头里的 CA_BIND。
     // 跨命名空间同短名（本批 1.1）起改成列表：同一个短名可以对应多条完整限定名。
     std::vector<std::pair<std::string, std::string>> g_knownInterfaces;
+    std::vector<std::string> g_recordTypes;
+    std::set<std::string> g_recordRoots;
 
     bool isEnumUnderlyingSpelling(std::string const& bare)
     {
@@ -4586,6 +4588,7 @@ namespace bindemit
         cs += "        internal readonly uint Kind;\n";
         cs += "        internal readonly ulong Handle;\n";
         cs += "        internal readonly string Name;\n";
+        cs += "        internal object Owner { get; private init; }\n";
         cs += "        internal " + info.shortName + "(uint kind, ulong handle, string name)\n        {\n";
         cs += "            Kind = kind;\n            Handle = handle;\n            Name = name;\n        }\n";
         if (!info.objectChannels.empty())
@@ -4597,7 +4600,7 @@ namespace bindemit
                 cs += "        public static " + info.shortName + " " + channel.factoryName + "(" +
                       channel.pointeeShort + " value)\n        {\n";
                 cs += "            return new " + info.shortName + "(" + std::to_string(channel.kind) +
-                      "u, (ulong)(long)value.Token, string.Empty);\n        }\n";
+                      "u, (ulong)(long)value.Token, string.Empty) { Owner = value };\n        }\n";
             }
         }
         if (info.hasNameCtor)
@@ -8269,6 +8272,13 @@ namespace bindemit
             return 3;
         }
 
+        if (!g_recordTypes.empty() && !collectRecordDeclarations(unit, outDir, g_recordTypes))
+        {
+            clang_disposeTranslationUnit(unit);
+            clang_disposeIndex(index);
+            return 1;
+        }
+
         std::vector<InterfaceShape> shapes;
         ClassCollector collector;
         collector.wanted = &bound;
@@ -9957,6 +9967,7 @@ namespace bindemit
                            ".BindingCodec.h\"\n";
                 }
             }
+            if (!g_recordRoots.empty()) cpp += "#include \"GraphReplay.BindingCodec.h\"\n";
             // 注入钩子的声明放在全局作用域：夹具头里可能把它声明在命名空间内，而 extern "C"
             // 的名字查找仍按命名空间走，thunk 在全局作用域里找不到（实测 C3861）。
             for (MethodSignature const& method : shape.methods)
@@ -10975,9 +10986,10 @@ namespace bindemit
                                              "_lookupStrongHandle(user, handle, expectedType, fieldPath); };\n";
                             nativePrelude += "    " + blockType.qualifiedName + " " + valueLocal + ";\n";
                             nativePrelude += "    {\n";
-                            nativePrelude += "        const uint32_t blockCode = cacore::codegen::"
-                                             "CodeGenBindingCodec<" + blockType.qualifiedName +
-                                             ">::Deserialize(" + valueLocal + ", " + paramName +
+                            std::string decoder = g_recordRoots.count(blockType.qualifiedName) ?
+                                "DecodeGraphRecord" : "CodeGenBindingCodec<" + blockType.qualifiedName + ">::Deserialize";
+                            nativePrelude += "        const uint32_t blockCode = cacore::codegen::" +
+                                             decoder + "(" + valueLocal + ", " + paramName +
                                              "Bytes, " + paramName + "Len, " + paramName + "Resolver);\n";
                             nativePrelude += "        if (blockCode != 0u)\n        {\n";
                             nativePrelude += "            int32_t blockError = " + linear +
@@ -14477,6 +14489,10 @@ int main(int argc, char** argv)
         {
             listBindInterfaceMode = true;
         }
+        else if (a == "--record-type" && i + 1 < argc)
+            bindemit::g_recordTypes.emplace_back(argv[++i]);
+        else if (a == "--record-root" && i + 1 < argc)
+            bindemit::g_recordRoots.emplace(argv[++i]);
         else if (a == "--known-interface")
         {
             if (i + 1 < argc)

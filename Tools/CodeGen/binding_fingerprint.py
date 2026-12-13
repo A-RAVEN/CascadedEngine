@@ -122,7 +122,7 @@ def binding_contract(product_dir):
     wire = {}
     for pattern in ('*.BindingCodec.h', '*.Bindings.cs'):
         for path in product_dir.glob(pattern):
-            if path.name in ('BindingFingerprints.Bindings.cs', 'EngineApi.Bindings.cs'):
+            if path.name in ('BindingFingerprints.Bindings.cs', 'EngineApi.Bindings.cs', 'GraphRecord.Bindings.cs'):
                 continue
             if path.with_suffix('.cpp').exists():
                 continue

@@ -126,4 +126,59 @@ namespace bindemit
         if (!file) std::fprintf(stderr, "CodeGen: cannot publish %s\n", path.c_str());
         return bool(file);
     }
+
+    // Record candidates never enter the ordinary ABI projection. A separate
+    // emitter consumes these declarations, including the reason for exclusions.
+    inline bool collectRecordDeclarations(CXTranslationUnit unit, const char* directory,
+                                          const std::vector<std::string>& selected)
+    {
+        ClassCollector collector;
+        std::vector<InterfaceShape> records;
+        collector.selectedRecords = true;
+        collector.wanted = &selected;
+        collector.sink = &records;
+        clang_visitChildren(clang_getTranslationUnitCursor(unit), collectClasses, &collector);
+        for (const auto& name : selected)
+        {
+            auto found = std::find_if(records.begin(), records.end(), [&](const auto& r) {
+                return r.qualifiedName == name;
+            });
+            if (found == records.end())
+            {
+                std::fprintf(stderr, "CodeGen: missing recording type %s\n", name.c_str());
+                return false;
+            }
+            const auto& shape = *found;
+            const auto path = std::string(directory) + "/" + qualifiedLinearName(name) + ".record.json";
+            std::ofstream out(path, std::ios::binary);
+            out << "{\"type\":" << jsonString(name) << ",\"methods\":[";
+            bool first = true;
+            for (const auto& m : shape.methods)
+            {
+                if (!first) out << ",";
+                first = false;
+                const auto& ret = m.returnCanonicalSpelling;
+                const char* kind = m.isTemplate ? "template" :
+                    (m.isStatic && ret == name) ? "factory" :
+                    (!m.isStatic && ret == name + " &" && m.returnsSelfRef) ? "self" :
+                    (!m.isStatic && ret == name + " &") ? "unverified" : "query";
+                out << "\n{\"name\":" << jsonString(m.name) << ",\"kind\":" << jsonString(kind)
+                    << ",\"signature\":" << jsonString(methodKey(shape, m))
+                    << ",\"location\":" << jsonString(m.location) << ",\"args\":[";
+                for (size_t i = 0; i < m.params.size(); ++i)
+                {
+                    if (i) out << ",";
+                    out << "{\"type\":" << jsonString(m.params[i].first)
+                        << ",\"canonical\":" << jsonString(m.paramCanonicalSpellings.at(i))
+                        << ",\"name\":" << jsonString(m.params[i].second)
+                        << ",\"default\":" << jsonString(m.defaults.at(i)) << "}";
+                }
+                out << "]}";
+            }
+            out << "]}\n";
+            out.close();
+            if (!out) return false;
+        }
+        return true;
+    }
 }

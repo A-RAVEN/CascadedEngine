@@ -1,7 +1,7 @@
 set(PROJECT_NAME CSharpHost)
 project(${PROJECT_NAME})
 
-file(GLOB_RECURSE Source_List "*.cpp")
+file(GLOB_RECURSE Source_List CONFIGURE_DEPENDS "*.cpp")
 file(GLOB_RECURSE Header_List "*.h")
 
 # nethost：用已装的 .NET Host pack 里的那一份（不写死版本号 —— 原型把它写死成 8.0.4，本机没有那个版本）。

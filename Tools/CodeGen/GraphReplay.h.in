@@ -1,0 +1,102 @@
+#pragma once
+// Generated native replay. Never expose a partial record to the target GPUGraph.
+#include "GPUGraph.h"
+#include "BindingHandleTable.h"
+#include "graphics_backend__RenderPass.BindingCodec.h"
+#include "graphics_backend__ComputeBatch.BindingCodec.h"
+@INCLUDES@
+
+namespace cacore::codegen::replay
+{
+    using namespace graphics_backend;
+    struct Reader
+    {
+        const uint8_t* data;
+        uint64_t size;
+        BindingHandleResolver resolver;
+
+        template<class T> bool read(T& value)
+        {
+            static_assert(std::is_trivially_copyable_v<T>);
+            if (size < sizeof(T)) return false;
+            std::memcpy(&value, data, sizeof(T));
+            size -= sizeof(T);
+            data += sizeof(T);
+            return true;
+        }
+
+        bool block(Reader& child)
+        {
+            uint32_t bytes;
+            if (!read(bytes) || bytes > size) return false;
+            child = {data, bytes, resolver};
+            data += bytes;
+            size -= bytes;
+            return true;
+        }
+
+        bool text(castl::string& value)
+        {
+            Reader part{};
+            if (!block(part)) return false;
+            value.assign(reinterpret_cast<char const*>(part.data), static_cast<size_t>(part.size));
+            return true;
+        }
+
+        template<class T> uint32_t descriptor(T& value)
+        {
+            Reader part{};
+            if (!block(part)) return 4u;
+            return CodeGenBindingCodec<T>::Deserialize(value, part.data, part.size, resolver);
+        }
+
+        template<class T> std::shared_ptr<T> object(uint64_t handle, char const* type, char const* path)
+        {
+            if (!resolver.resolve || !handle) return {};
+            return std::static_pointer_cast<T>(resolver.resolve(resolver.user, handle, type, path));
+        }
+
+        uint32_t shader(castl::shared_ptr<ShaderStruct>& value)
+        {
+            uint64_t handle;
+            if (!read(handle)) return 4u;
+            value = object<ShaderStruct>(handle, "graphics_backend::ShaderStruct", "SetParam");
+            return value ? 0u : 12u;
+        }
+
+        uint32_t dictionary(ShaderStructDic& values)
+        {
+            uint32_t count;
+            if (!read(count) || count > size / 12u) return 4u;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                castl::string key;
+                if (!text(key)) return 4u;
+                auto& value = values[cacore::NameHash(key)];
+                if (auto code = shader(value)) return code;
+            }
+            return 0u;
+        }
+
+@HANDLE_READERS@
+        uint32_t images(castl::vector<ImageHandle>& colors)
+        {
+            uint32_t n;
+            if (!read(n) || n == 0 || n > size / 16u) return 4u;
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                ImageHandle image{};
+                if (auto code = resource(image)) return code;
+                colors.push_back(image);
+            }
+            return 0u;
+        }
+    };
+
+@METHODS@
+}
+
+namespace cacore::codegen
+{
+@ROOTS@
+}

@@ -455,3 +455,15 @@ python -X utf8 Tools/CodeGen/check_binding_upgrade.py --snapshot tmp/abi12-a2
 python -X utf8 Tools/CodeGen/check_binding_upgrade.py --handshake
 python -X utf8 Tools/CodeGen/check_binding_upgrade.py --baseline tmp/abi12-a2
 ```
+
+## 生成的 GPUGraph 录制接口
+
+运行 Debug 构建后做命令匹配、独立原生基准、双后端逐字节对照和四档 CPU 录制测量。基准会启动多个独立进程，建议避开并行构建。
+
+```powershell
+.\build.bat --config Debug --render-fixtures
+python -X utf8 Tools/CodeGen/check_graph_records.py
+python -X utf8 Tools/check_generated_graph.py --native-only
+python -X utf8 Tools/check_generated_graph.py
+python -X utf8 Tools/CodeGen/benchmark_graph_builders.py
+```

@@ -6,6 +6,7 @@ namespace bindemit
     {
         std::vector<std::string> const* wanted = nullptr;
         std::set<unsigned> declarationLines;
+        bool selectedRecords = false;
         std::vector<InterfaceShape>* sink = nullptr;
     };
 
@@ -302,7 +303,8 @@ namespace bindemit
     CXChildVisitResult collectClasses(CXCursor cursor, CXCursor, CXClientData data)
     {
         auto* collector = static_cast<ClassCollector*>(data);
-        if (clang_getCursorKind(cursor) == CXCursor_ClassDecl || clang_getCursorKind(cursor) == CXCursor_StructDecl)
+        if (clang_getCursorKind(cursor) == CXCursor_ClassDecl || clang_getCursorKind(cursor) == CXCursor_StructDecl ||
+            (collector->selectedRecords && clang_getCursorKind(cursor) == CXCursor_UnionDecl))
         {
             // 前向声明也会走这个 visitor：它不是定义、拿不到方法，先把它收下会让后面真正的定义
             // 被下面的"只收一次"挡掉。实测：`IWindowSystem` 前面有一句 `class IWindowSystem;`
@@ -329,11 +331,11 @@ namespace bindemit
             unsigned line = 0;
             auto location = clang_getCursorLocation(cursor);
             clang_getExpansionLocation(location, nullptr, &line, nullptr, nullptr);
-            if (!clang_Location_isFromMainFile(location) || !collector->declarationLines.count(line))
+            if (!collector->selectedRecords && (!clang_Location_isFromMainFile(location) || !collector->declarationLines.count(line)))
                 return CXChildVisit_Recurse;
             for (std::string const& wanted : *collector->wanted)
             {
-                if (name == wanted)
+                if ((collector->selectedRecords ? qualified : name) == wanted)
                 {
                     // 同一**完整限定名**可能被访问多次（前向声明 + 定义）：只收一次。
                     // 本批 1.1：同短名不同命名空间是两个不同的接口，都必须收下 —— 否则映射后

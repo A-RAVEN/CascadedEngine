@@ -1,0 +1,264 @@
+"""Project selected record declarations into typed writers and native factory replay."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+HERE = Path(__file__).parent
+HEADER = 'Interface/RenderInterface/header/GPUGraph.h'
+RECORDS = ('GraphicsClearValue', 'AttachmentConfig', 'DrawCall', 'DrawCallBatch', 'RenderPass',
+           'ComputeDispatch', 'ComputeBatch')
+ROOTS = {'RenderPass': 'Rast', 'ComputeBatch': 'Comp'}
+DESCRIPTORS = ('ShaderInfo', 'CPipelineStateObject', 'InputAssemblyStates', 'VertexInputsDescriptor', 'ViewRectData')
+HANDLES = {'ImageHandle': ('GPUTexture', 'WindowHandle'), 'BufferHandle': ('GPUBuffer',)}
+ENUMS = ('EIndexBufferType', 'EAttachmentLoadOp', 'EAttachmentStoreOp')
+SCALARS = {'uint32_t': 'uint', 'int': 'int', 'float': 'float', 'bool': 'bool'}
+MANAGED = {**SCALARS, 'cacore::NameHash': 'string', 'castl::string_view': 'string',
+           'castl::shared_ptr<ShaderStruct>': 'ShaderStruct', 'ShaderStructDic': 'IReadOnlyDictionary<string, ShaderStruct>',
+           'castl::vector<ImageHandle>': 'ImageHandle[]', 'cacore::HashObj<VertexInputsDescriptor>': 'VertexInputsDescriptor'}
+
+
+def qualified(name):
+    return ('graphics_backend::' if name in (*RECORDS[1:], 'ViewRectData') else '') + name
+
+
+def options():
+    for option, names in [('--record-type', RECORDS), ('--record-root', ROOTS)]:
+        for name in names:
+            yield option
+            yield qualified(name)
+
+
+def tag(key):
+    return int.from_bytes(sha256(key.encode()).digest()[:4], 'little')
+
+
+def resource_reader(handle, targets):
+    branches = []
+    for kind, target in enumerate(targets, 1):
+        branches.append(f'''            if (kind == {kind}u)
+            {{
+                auto ptr = object<{target}>(token, "graphics_backend::{target}", "{handle}");
+                if (!ptr) return 12u;
+                value = {handle}(ptr);
+                return 0u;
+            }}''')
+    return f'''        uint32_t resource({handle}& value)
+        {{
+            uint32_t kind;
+            uint64_t token;
+            castl::string name;
+            if (!read(kind) || !read(token) || !text(name)) return 4u;
+            if (kind == 0u && !name.empty() && !token)
+            {{
+                value = {handle}(cacore::NameHash(name));
+                return 0u;
+            }}
+{chr(10).join(branches)}
+            return 12u;
+        }}
+'''
+
+
+def literal(arg):
+    text = arg['default'].replace(' ', '')
+    if re.fullmatch(r'(?:true|false|\d+[uU]?|\d+\.\d+[fF]|E\w+::\w+)', text):
+        return text.replace('::', '.')
+    return ''
+
+
+def variants(args):
+    # Complex defaults are omitted at the C++ call site, never evaluated in C#.
+    while True:
+        defaults = [''] * len(args)
+        for i in reversed(range(len(args))):
+            if not literal(args[i]):
+                break
+            defaults[i] = ' = ' + literal(args[i])
+        yield list(zip(args, defaults))
+        complex_args = [i for i, arg in enumerate(args) if arg['default'] and not literal(arg)]
+        if not complex_args:
+            break
+        args = args[:complex_args[-1]]
+
+
+def parameter(arg, index, enums):
+    native = arg['type'].removeprefix('const ').removesuffix(' &')
+    name = '@' + arg['name']
+    local = 'a' + str(index)
+    surface = MANAGED.get(native, native)
+    put = f'w.Put({name});'
+    decl = f'{native} {local}{{}};'
+    get = f'if (!r.read({local})) return 4u;'
+    expr = local
+    if surface in RECORDS:
+        batch = 'true' if surface == 'DrawCallBatch' else 'false'
+        draw = 'true' if surface == 'DrawCall' else 'false'
+        put = f'w.Child({name}.Buffer, {batch}, {draw});'
+        get = f'if (auto code = child(r, {local})) return code;'
+    elif surface in DESCRIPTORS:
+        put = f'w.Put({surface}Codec.Serialize({name}));'
+        decl = f'{surface} {local}{{}};'
+        get = f'if (auto code = r.descriptor({local})) return code;'
+        if surface == 'VertexInputsDescriptor':
+            expr = f'cacore::HashObj<VertexInputsDescriptor>({local})'
+    elif surface == 'string':
+        decl = f'castl::string {local};'
+        get = f'if (!r.text({local})) return 4u;'
+        expr = f'{native}({local})'
+    elif native in ENUMS:
+        put = f'w.Put((uint){name});'
+        decl = f'uint32_t {local};'
+        condition = ' && '.join(f'{local} != {v}u' for v in enums[native])
+        get += f' if ({condition}) return 4u;'
+        expr = f'static_cast<{native}>({local})'
+    elif native == 'bool':
+        decl = f'uint32_t {local};'
+        get += f' if ({local} > 1u) return 4u;'
+        expr = f'({local} != 0)'
+    elif native not in SCALARS:
+        reader = {'ImageHandle': 'resource', 'BufferHandle': 'resource', 'ImageHandle[]': 'images',
+                  'ShaderStruct': 'shader', 'IReadOnlyDictionary<string, ShaderStruct>': 'dictionary'}.get(surface)
+        if not reader:
+            raise ValueError(f'unsupported recording parameter {arg}')
+        get = f'if (auto code = r.{reader}({local})) return code;'
+    return surface + ' ' + name, put, decl + ' ' + get, expr
+
+
+def emit_method(owner, method, args, opcode, enums):
+    factory = method['kind'] == 'factory'
+    name = method['name']
+    parameters, writers, readers, expressions = [], [], [], []
+    for i, (arg, default) in enumerate(args):
+        decl, write, read, expr = parameter(arg, i, enums)
+        parameters.append(decl + default)
+        writers.append('                ' + write)
+        readers.append('                ' + read)
+        expressions.append(expr)
+    # Protect native preconditions before calling operators that index or assert.
+    if name == 'SetAttachmentConfig':
+        readers.append('                if (a0 >= result.GetAttachments().size()) return 4u;')
+    if owner == 'ComputeBatch' and name == 'Dispatch':
+        if len(args) == 1:
+            check = '!a0.m_ShaderInfo.isValid() || !a0.x || !a0.y || !a0.z'
+        else:
+            check = '!a0.isValid() || a1.empty() || !a2 || !a3 || !a4'
+        readers.append(f'                if ({check}) return 4u;')
+    static = 'static ' if factory else ''
+    target = 'new ' + owner + '()' if factory else 'this'
+    cs = f'''        public {static}{owner} {name}({", ".join(parameters)})
+        {{
+            var record = {target};
+            var w = record.Buffer;
+            var mark = w.Mark();
+            try
+            {{
+                w.Put({opcode}u);
+{chr(10).join(writers)}
+                return record;
+            }}
+            catch {{ w.Restore(mark); throw; }}
+        }}'''
+    call = f'{name}({", ".join(expressions)})'
+    invoke = f'result = {owner}::{call};' if factory else f'if (std::addressof(result.{call}) != &result) return 4u;'
+    cpp = f'''            case {opcode}u:
+            {{
+                if ({"initialized" if factory else "!initialized"}) return 4u;
+{chr(10).join(readers)}
+                {invoke}
+                initialized = true;
+                break;
+            }}'''
+    return cs, cpp
+
+
+def generate(directory: Path):
+    enums = {}
+    for name in ENUMS:
+        source = (directory / (name + '.Bindings.cs')).read_text('utf8')
+        enums[name] = re.findall(r'\w+\s*=\s*(\d+),', source)
+        if not enums[name]:
+            raise ValueError('no values for ' + name)
+    classes, functions, roots, extensions, codes = [], [], [], [], {}
+    for owner in RECORDS:
+        path = directory / (qualified(owner).replace('::', '__') + '.record.json')
+        model = json.loads(path.read_text('utf8'))
+        members, cases = [], []
+        if model['type'] != qualified(owner) or not any(m['kind'] == 'factory' for m in model['methods']):
+            raise ValueError(f'missing recording factory for {owner}')
+        for method in model['methods']:
+            if method['kind'] == 'query':
+                continue
+            if method['kind'] not in ('factory', 'self'):
+                raise ValueError(f'{method["location"]} unverified recording method {method["signature"]}')
+            for args in variants(method['args']):
+                key = method['signature'] + '/' + str(len(args))
+                opcode = tag(key)
+                if opcode in codes:
+                    raise ValueError(f'collision: {codes[opcode]} and {key}')
+                codes[opcode] = key
+                cs, cpp = emit_method(owner, method, args, opcode, enums)
+                members.append(cs)
+                cases.append(cpp)
+        if owner in ROOTS:
+            root = tag(qualified(owner))
+            members.append(f'        internal byte[] Encode() => Buffer.Encode({root}u);')
+            extensions.append(f'''        public static GPUGraph {ROOTS[owner]}(this GPUGraph graph, {owner} record)
+        {{
+            ArgumentNullException.ThrowIfNull(record);
+            SubmitRaw(graph, {str(owner == "ComputeBatch").lower()}, record.Encode());
+            GC.KeepAlive(record);
+            return graph;
+        }}''')
+            roots.append(f'''    inline uint32_t DecodeGraphRecord({qualified(owner)}& result, const uint8_t* data,
+                                      uint64_t size, BindingHandleResolver resolver)
+    {{
+        replay::Reader reader{{data, size, resolver}};
+        uint32_t magic, type;
+        if (!data || !reader.read(magic)) return 4u;
+        if (magic != 0x32525047u)
+            return CodeGenBindingCodec<{qualified(owner)}>::Deserialize(result, data, size, resolver);
+        if (!reader.read(type) || type != {root}u) return 2u;
+        replay::Reader body{{}};
+        if (!reader.block(body) || reader.size) return 4u;
+        return replay::decode(body, result);
+    }}''')
+        classes.append(f'''    public sealed class {owner}
+    {{
+        internal readonly RecordBuffer Buffer = new();
+        private {owner}() {{ }}
+{chr(10).join(members)}
+    }}''')
+        functions.append(f'''    inline uint32_t decode(Reader& r, {owner}& result)
+    {{
+        bool initialized = false;
+        while (r.size)
+        {{
+            uint32_t opcode;
+            if (!r.read(opcode)) return 4u;
+            switch (opcode)
+            {{
+{chr(10).join(cases)}
+            default: return 4u;
+            }}
+        }}
+        return initialized ? 0u : 4u;
+    }}''')
+    declarations = '\n'.join(f'    inline uint32_t decode(Reader&, {name}&);' for name in RECORDS)
+    functions.insert(0, declarations + '''
+    template<class T> uint32_t child(Reader& parent, T& result)
+    {
+        Reader r{};
+        return parent.block(r) ? decode(r, result) : 4u;
+    }''')
+    includes = [f'#include "{qualified(t).replace("::", "__")}.BindingCodec.h"' for t in DESCRIPTORS]
+    readers = [resource_reader(k, v) for k, v in HANDLES.items()]
+    for template, product, replacements in [
+        ('GraphRecord.cs.in', 'GraphRecord.Bindings.cs', {'RECORDS': classes, 'EXTENSIONS': extensions}),
+        ('GraphReplay.h.in', 'GraphReplay.BindingCodec.h',
+         {'INCLUDES': includes, 'HANDLE_READERS': readers, 'METHODS': functions, 'ROOTS': roots})]:
+        text = (HERE / template).read_text('utf8')
+        for token, blocks in replacements.items():
+            text = text.replace('@' + token + '@', '\n'.join(blocks))
+        (directory / product).write_bytes(text.encode('utf8'))
+    print(f'  [recording] {len(RECORDS)} types, {len(codes)} overloads including native defaults')

@@ -1,0 +1,73 @@
+"""Cross-check actual native switch cases and managed command IDs, then exercise policy failures."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import tempfile
+import shutil
+
+import graph_records
+
+
+def check(out):
+    csharp = (out/'GraphRecord.Bindings.cs').read_text('utf8')
+    native = (out/'GraphReplay.BindingCodec.h').read_text('utf8')
+    ids = Counter(re.findall(r'w\.Put\((\d+)u\);', csharp))
+    cases = Counter(re.findall(r'case (\d+)u:', native))
+    if not ids or ids != cases or max(ids.values()) != 1:
+        raise ValueError(f'writer/replay mismatch {ids-cases} {cases-ids}')
+    for required in ['DrawCall Draw(', 'DrawCall DrawIndexed(', 'RenderPass New(',
+                     'DrawCallBatch VertexStream(', 'DrawCallBatch DrawCall(', 'RenderPass Batch(',
+                     'GPUGraph Rast(', 'GPUGraph Comp(', 'ComputeBatch Dispatch(']:
+        if required not in csharp:
+            raise ValueError('missing ' + required)
+    print(f'{len(ids)} distinct commands with matching writers and replay cases')
+
+
+def exercise(directory):
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for pattern in ('*.record.json', 'E*.Bindings.cs', 'GraphRecord.Bindings.cs', 'GraphReplay.BindingCodec.h'):
+            for path in directory.glob(pattern):
+                shutil.copyfile(path, d/path.name)
+        native = d/'GraphReplay.BindingCodec.h'
+        cs = d/'GraphRecord.Bindings.cs'
+        native.write_text(native.read_text('utf8').replace('case ', 'omitted ', 1), encoding='utf8')
+        try:
+            check(d)
+        except ValueError as err:
+            print('Expected rejection:', err)
+        else:
+            raise AssertionError('missing opcode accepted')
+        graph_records.generate(d)
+        for path in (native, cs):
+            assert path.read_bytes() == (directory/path.name).read_bytes(), path
+        path = d/'graphics_backend__DrawCall.record.json'
+        record = json.loads(path.read_text('utf8'))
+        draw = next(m for m in record['methods'] if m['name'] == 'Draw')
+        assert draw['args'][1]['default'] == '1'
+        draw['args'][1]['default'] = '7'
+        path.write_text(json.dumps(record), encoding='utf8')
+        graph_records.generate(d)
+        assert 'uint @instanceCount = 7' in cs.read_text('utf8')
+        assert native.read_bytes() == (directory/native.name).read_bytes()
+        draw['kind'] = 'unverified'
+        path.write_text(json.dumps(record), encoding='utf8')
+        try:
+            graph_records.generate(d)
+        except ValueError as err:
+            assert 'DrawCall::Draw(' in str(err)
+            print('Expected rejection:', err)
+        else:
+            raise AssertionError('unverified self accepted')
+        print('PASS deterministic output, declaration defaults, self contract')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--product-dir', type=Path,
+                        default=Path(__file__).resolve().parents[2]/'out/build/x64-debug/codegen/bindings')
+    args = parser.parse_args()
+    check(args.product_dir)
+    exercise(args.product_dir)

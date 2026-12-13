@@ -1053,6 +1053,7 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     if with_render_fixtures:
         # Test hosts select one isolated project DLL before boot. These do not enter bin/.
         for fixture, project in (
+            ("GraphBuilders", PROJECT_DIR / "Test/Fixtures/GraphBuilders/GraphBuilders.csproj"),
             ("Mesh3D", PROJECT_DIR / "Test/Fixtures/MeshRenderGame/MeshRenderGame.csproj"),
             ("ViewportLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportLifecycle/ViewportLifecycle.csproj"),
             ("WebViewTriangle", PROJECT_DIR / "Test/Fixtures/WebViewTriangle/WebViewTriangle.csproj"),
@@ -1495,6 +1496,7 @@ def _binding_inputs(tool: Path, includes: dict, dependencies: set[str]) -> dict:
     changes = PROJECT_DIR / "openspec" / "changes"
     files = {tool, tool.with_name("libclang.dll"), Path(__file__).resolve(),
              codegen_dir / "check_bindable_audit.py", INTERFACE_ID_LOCK,
+             codegen_dir / "graph_records.py", codegen_dir / "GraphRecord.cs.in", codegen_dir / "GraphReplay.h.in",
              codegen_dir / "binding_fingerprint.py", codegen_dir / "binding_slots.py",
              *codegen_dir.glob("*.lock"),
              *changes.glob("*/evidence/bindable-audit.md"),
@@ -1639,6 +1641,9 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                "--audit-script", str(script)] + [
                    f"--known-interface={short}={qualified}"
                    for short, qualified in known if qualified not in own_interfaces.get(header, set())]
+        from Tools.CodeGen import graph_records
+        if header == graph_records.HEADER:
+            cmd.extend(graph_records.options())
         if CODEGEN_REGISTRIES and not discovery:
             cmd += ["--method-lock", str(METHOD_LOCK)]
         for part_dir, scope, tag in registry_membership.get(header, []):
@@ -1739,6 +1744,8 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                          "EngineApi.Bindings.cs"):
             if not (product_dir / filename).is_file():
                 failures.append(f"{label}：缺少登记产物 {filename}（目录 {product_dir}）")
+    if not failures and graph_records.HEADER in includes_by_header:
+        graph_records.generate(out_dir)
     if not failures and CODEGEN_REGISTRIES and not discovery:
         from Tools.CodeGen.binding_fingerprint import write_fingerprints
         write_fingerprints(out_dir)

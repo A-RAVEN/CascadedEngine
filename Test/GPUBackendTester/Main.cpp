@@ -14843,6 +14843,8 @@ namespace
 		return rgba;
 	}
 
+#include "GeneratedGraphTest.inc"
+
 	std::array<uint8_t, 4> SampleRectCenterRGBA(std::vector<uint8_t> const& pixels, uint32_t width, uint32_t height,
 	                                            cacore::Rect<float> const& rect)
 	{
@@ -24487,6 +24489,20 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
+    if (testName == "TestGeneratedGraph")
+    {
+        auto work = cacore::CascadedTemp::Root() / ("graph-builders-" + std::to_string(GetCurrentProcessId()));
+        shaderSource = work / "content";
+        auto shaders = shaderSource / "Shaders/Test";
+        std::filesystem::create_directories(shaders);
+        for (auto name : { "TestSimpleTriangle.slang", "TestComputeVertexBuffer.slang" })
+            std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / name,
+                shaders / name, std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture/TestGraphMrt.slang",
+            shaders / "TestGraphMrt.slang", std::filesystem::copy_options::overwrite_existing);
+        ctx.assetPath = (work / "assets").string();
+        std::filesystem::create_directories(ctx.assetPath);
+    }
     if (testName == "TestGraphKernels")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.

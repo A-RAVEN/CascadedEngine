@@ -1,0 +1,258 @@
+// Included in Main.cpp alongside the existing headless capture and host probe helpers.
+namespace graph_fixture
+{
+    constexpr uint32_t size = 64;
+    using Pixel = std::array<uint8_t, 4>;
+    using Images = std::vector<std::vector<uint8_t>>;
+    using Graph = castl::shared_ptr<GPUGraph>;
+    constexpr Pixel red{255, 0, 0, 255}, green{0, 255, 0, 255};
+    constexpr Pixel blue{0, 0, 255, 255}, black{0, 0, 0, 255};
+
+    void Require(bool ok, std::string const& message)
+    {
+        if (!ok) throw std::runtime_error("Generated graph: " + message);
+    }
+
+    VertexInputsDescriptor Layout(bool colors)
+    {
+        auto layout = VertexInputsDescriptor::Create(colors ? 24 : 12, {
+            VertexAttribute::Create(0, VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION"))
+        });
+        if (colors)
+            layout.attributes.push_back(VertexAttribute::Create(12, VertexInputFormat::eR32G32B32_SFloat, CANAME("COLOR")));
+        return layout;
+    }
+
+    Graph NativePair(TestContext& ctx)
+    {
+        auto graph = castl::make_shared<GPUGraph>();
+        auto batch = DrawCallBatch::New().VertexStream(CANAME("v"), Layout(true));
+        for (int i = 0; i < 2; ++i)
+        {
+            float x = i ? .5f : -.5f;
+            float r = i ? 0.f : 1.f, g = 1.f - r;
+            std::array<float, 18> data{
+                x - .25f, -.25f, .5f, r, g, 0,
+                x + .25f, -.25f, .5f, r, g, 0,
+                x,         .25f, .5f, r, g, 0
+            };
+            BufferHandle vertices(i ? CANAME("right") : CANAME("left"));
+            graph->AllocBuffer(vertices, GPUBufferDescriptor::Create(3, 24)).ScheduleData(vertices, data);
+            batch.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertices).Draw(3));
+        }
+        graph->Rast(RenderPass::New(CreateCaptureRT(ctx, size, size),
+                AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 1, 1)))
+            .SetShaderInfo({ CAPATH("Shaders/Test/TestSimpleTriangle") })
+            .Batch(batch));
+        return graph;
+    }
+
+    Graph NativeMixed(TestContext& ctx)
+    {
+        auto graph = castl::make_shared<GPUGraph>();
+        BufferHandle quad(CANAME("quad")), ib(CANAME("ib"));
+        ImageHandle depth(CANAME("depth"));
+        auto params = ctx.pGPUBackend->CreateShaderStruct(CANAME("TestComputeBufferParams"));
+        Require(params != nullptr, "missing TestComputeBufferParams");
+        params->SetBuffer(CANAME("RWVertexBuffer"), quad);
+        params->SetValue(CANAME("time"), 0.f);
+        // Skip a prefix index. Each batch addresses a different half of the computed quad.
+        constexpr std::array<uint32_t, 7> indices{0, 0, 1, 2, 2, 3, 0};
+        graph->AllocBuffer(quad, GPUBufferDescriptor::Create(4, 12))
+            .AllocBuffer(ib, GPUBufferDescriptor::Create(indices.size(), 4))
+            .AllocImage(depth, GPUTextureDescriptor::Create(size, size, ETextureFormat::E_D32_SFLOAT))
+            .ScheduleData(ib, indices)
+            .Comp(ComputeBatch::New().Dispatch(
+                ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
+                    .SetParam(CANAME("computeParams"), params)));
+        castl::vector<ImageHandle> colors{CreateCaptureRT(ctx, size, size), CreateCaptureRT(ctx, size, size)};
+        auto pass = RenderPass::New(colors, depth)
+            .SetAttachmentConfig(0, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 1, 1)))
+            .SetAttachmentConfig(1, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 0, 1)))
+            .SetDepthAttachmentConfig(AttachmentConfig::ClearDepthStencil())
+            .SetShaderInfo({ CAPATH("Shaders/Test/TestGraphMrt") });
+        for (uint32_t offset : {1u, 4u})
+            pass.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), Layout(false))
+                .DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), quad)
+                    .SetIndexBuffer(EIndexBufferType::e32, ib).DrawIndexed(3, 1, offset)));
+        graph->Rast(pass);
+        return graph;
+    }
+
+    void CheckDraw(DrawCall const& draw, char const* name, uint32_t indexOffset, bool snapshot = false)
+    {
+        auto const& vertices = draw.GetVertexBuffers();
+        Require(vertices.size() == 1 && vertices.at(CANAME("v")).GetName() == name,
+            std::string("unexpected vertex binding, expected ") + name);
+        auto const& info = draw.GetDrawInfo();
+        auto const& ib = draw.GetIndexBuffer();
+        bool const indexed = indexOffset != 0;
+        Require(info.drawIndexed == indexed && info.indexOffset == indexOffset &&
+            info.indexCount == (indexed ? 3u : 0u) && info.vertexCount == (indexed ? 0u : 3u) &&
+            info.instanceCount == (snapshot ? 2u : 1u) && info.vertexOffset == (snapshot ? 2u : 0u) &&
+            info.firstInstanceID == (snapshot ? 3u : 0u), std::string("draw arguments for ") + name);
+        Require(ib.IsValid() == indexed, "index binding presence");
+        if (indexed) Require(ib.indexBufferType == EIndexBufferType::e32 &&
+            ib.indexBufferHandle.GetName() == "ib" && ib.indexBufferOffset == (snapshot ? 4u : 0u),
+            "index buffer format, identity or byte offset");
+    }
+
+    void CheckSnapshot(GPUGraph const& graph)
+    {
+        auto const& passes = graph.GetRenderPasses();
+        Require(passes.size() == 1 && passes[0].GetDrawCallBatches().size() == 1, "snapshot pass or batch count");
+        auto const& draws = passes[0].GetDrawCallBatches()[0].m_DrawCalls;
+        Require(draws.size() == 2, "snapshot draw count");
+        CheckDraw(draws[0], "a", 0);
+        CheckDraw(draws[1], "b", 1, true);
+    }
+
+    void CheckStructure(GPUGraph const& graph, bool mixed)
+    {
+        using Stage = GPUGraph::EGraphStageType;
+        castl::vector<Stage> stages{Stage::eTransferPass};
+        if (mixed) stages.push_back(Stage::eComputePass);
+        stages.push_back(Stage::eRenderPass);
+        Require(graph.GetGraphStages() == stages && graph.GetPassIndices() == castl::vector<uint32_t>(stages.size(), 0)
+            && graph.GetFinalizePass().isEmpty(), "unexpected stage sequence or indices");
+        Require(graph.GetDataTransfers().size() == 1 && graph.GetRenderPasses().size() == 1 &&
+            graph.GetComputePasses().size() == (mixed ? 1 : 0), "unexpected pass counts");
+        auto const& transfers = graph.GetDataTransfers()[0];
+        Require(transfers.m_ImageDataUploads.empty() && transfers.m_BufferDataUploads.size() == (mixed ? 1 : 2),
+            "upload count");
+        for (size_t i = 0; i < transfers.m_BufferDataUploads.size(); ++i)
+        {
+            auto const& [buffer, ref] = transfers.m_BufferDataUploads[i];
+            auto desc = graph.GetBufferManager().GetDescriptor(buffer.GetKey());
+            auto expected = mixed ? GPUBufferDescriptor::Create(7, 4) : GPUBufferDescriptor::Create(3, 24);
+            Require(buffer.GetName() == (mixed ? "ib" : i ? "right" : "left") && desc && *desc == expected &&
+                ref.copied && ref.dstOffset == 0 && ref.dataSize == expected.SizeInByte(), "upload descriptor");
+        }
+
+        auto const& pass = graph.GetRenderPasses()[0];
+        Require(pass.GetColorAttachmentCount() == (mixed ? 2 : 1) && pass.HasDepthAttachment() == mixed,
+            "attachment count or depth");
+        Require(pass.GetPipelineStates().m_ShaderInfo.path.Get() ==
+            (mixed ? "Shaders/Test/TestGraphMrt" : "Shaders/Test/TestSimpleTriangle"), "raster shader");
+        for (uint32_t i = 0; i < pass.GetColorAttachmentCount(); ++i)
+        {
+            auto tex = pass.GetAttachments()[i].GetExternalManagedTexture();
+            Require(tex && tex->GetDescriptor() == GPUTextureDescriptor::Create(size, size, ETextureFormat::E_R8G8B8A8_UNORM),
+                "invalid capture target");
+            auto const& config = pass.GetAttachmentConfig(i);
+            auto const& color = config.clearValue.color;
+            Require(config.loadOp == EAttachmentLoadOp::eClear && config.storeOp == EAttachmentStoreOp::eStore &&
+                color.r == 0 && color.g == 0 && color.b == (i ? 0 : 1) && color.a == 1, "color clear/store");
+        }
+        auto const& batches = pass.GetDrawCallBatches();
+        Require(batches.size() == (mixed ? 2 : 1), "batch count");
+        for (auto const& batch : batches)
+        {
+            Require(batch.m_VertexInputDescs.size() == 1 &&
+                batch.m_VertexInputDescs.at(CANAME("v")).Get() == Layout(!mixed), "vertex layout");
+            Require(batch.m_DrawCalls.size() == (mixed ? 1 : 2), "draw count");
+        }
+        if (!mixed)
+        {
+            CheckDraw(batches[0].m_DrawCalls[0], "left", 0);
+            CheckDraw(batches[0].m_DrawCalls[1], "right", 0);
+            return;
+        }
+
+        CheckDraw(batches[0].m_DrawCalls[0], "quad", 1);
+        CheckDraw(batches[1].m_DrawCalls[0], "quad", 4);
+        auto const& depth = pass.GetAttachments()[2];
+        auto desc = graph.GetImageManager().GetDescriptor(depth.GetKey());
+        auto const& clear = pass.GetAttachmentConfig(2);
+        Require(depth.GetName() == "depth" && desc &&
+            *desc == GPUTextureDescriptor::Create(size, size, ETextureFormat::E_D32_SFLOAT) &&
+            clear.loadOp == EAttachmentLoadOp::eClear && clear.clearValue.depthStencil.depth == 1 &&
+            clear.clearValue.depthStencil.stencil == 0, "depth descriptor or clear");
+        auto const& dispatches = graph.GetComputePasses()[0].dispatchs;
+        Require(dispatches.size() == 1, "dispatch count");
+        auto const& dispatch = dispatches[0];
+        Require(dispatch.x == 1 && dispatch.y == 1 && dispatch.z == 1 &&
+            dispatch.m_ShaderInfo.path.Get() == "Shaders/Test/TestComputeVertexBuffer" &&
+            dispatch.shaderStructs.at(CANAME("computeParams")) != nullptr, "compute entry or block");
+    }
+
+    Images Execute(TestContext& ctx, Graph const& graph, bool mixed, char const* origin)
+    {
+        CheckStructure(*graph, mixed);
+        auto scheduler = ctx.pThreadManager->NewScheduler();
+        using Clock = std::chrono::steady_clock;
+        auto start = Clock::now();
+        ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+        auto submitted = Clock::now();
+        ctx.pGPUBackend->WaitIdle();
+        auto done = Clock::now();
+        auto micros = [](auto t) { return std::chrono::duration<double, std::micro>(t).count(); };
+        std::cout << "[graph-fixture] origin=" << origin << " mixed=" << mixed
+            << " submit_us=" << micros(submitted - start) << " wait_idle_us=" << micros(done - submitted)
+            << " raster=1 batches=" << (mixed ? 2 : 1) << " draws=2" << std::endl;
+
+        Images outputs;
+        auto const& pass = graph->GetRenderPasses()[0];
+        for (uint32_t i = 0; i < pass.GetColorAttachmentCount(); ++i)
+        {
+            bool ok = false;
+            auto rgba = ReadbackRGBA(ctx, pass.GetAttachments()[i], size, size, &ok);
+            Require(ok, "readback failed");
+            auto check = [&](int x, int y, Pixel expected) {
+                auto actual = PixelAtRGBA(rgba, size, size, float(x), float(y));
+                if (actual != expected)
+                    throw std::runtime_error(std::string(origin) + " target " + std::to_string(i) + " pixel " +
+                        std::to_string(x) + "," + std::to_string(y) + " got " + std::to_string(actual[0]) + "," +
+                        std::to_string(actual[1]) + "," + std::to_string(actual[2]) + "," + std::to_string(actual[3]));
+            };
+            check(2, 2, i ? black : blue);
+            if (mixed)
+            {
+                check(22, 32, i ? green : red);
+                check(42, 32, i ? green : red);
+            }
+            else
+            {
+                check(16, 32, red);
+                check(32, 32, blue);
+                check(48, 32, green);
+            }
+            std::cout << "[graph-fixture] origin=" << origin << " mixed=" << mixed << " target=" << i
+                << " rgba_hash=" << Fnv1aBytes(rgba) << std::endl;
+            outputs.push_back(std::move(rgba));
+        }
+        return outputs;
+    }
+}
+
+void TestGeneratedGraph(TestContext& ctx)
+{
+    using namespace graph_fixture;
+    auto pair = Execute(ctx, NativePair(ctx), false, "native");
+    auto mixed = Execute(ctx, NativeMixed(ctx), true, "native");
+    if (EnvTextA("CASCADED_GRAPH_PROBE") != "1") return;
+
+    auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
+    Require(host && host->IsAvailable(), "managed host unavailable");
+    struct RestoreOffscreen
+    {
+        std::string previous = EnvTextA("CASCADED_TEST_OFFSCREEN");
+        ~RestoreOffscreen() { SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", previous.empty() ? nullptr : previous.c_str()); }
+    } restore;
+    SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
+    if (host->Tick(.016) != 1)
+        throw std::runtime_error(std::string("Generated graph fixture Tick failed: ") + host->LastError());
+    HostProbeReadings readings;
+    Require(ReadHostProbeReadings("test_output/TestGeneratedGraph.log", "generated-graph", &readings),
+        "no generated-graph probe");
+    // The test host retains its graph leases until shutdown. No second Tick runs while borrowing them.
+    auto borrow = [&](char const* key) {
+        auto* ptr = reinterpret_cast<GPUGraph*>(static_cast<uintptr_t>(readings.U64(key)));
+        Require(ptr != nullptr, std::string("missing graph ") + key);
+        return Graph(ptr, [](GPUGraph*) {});
+    };
+    CheckSnapshot(*borrow("snapshotGraphSelf"));
+    Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");
+    Require(Execute(ctx, borrow("extraGraphSelf"), true, "generated") == mixed, "MRT images differ from C++");
+    std::cout << "[graph-fixture] verified snapshot and three byte-identical images" << std::endl;
+}

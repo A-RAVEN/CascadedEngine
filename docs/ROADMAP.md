@@ -177,7 +177,7 @@
 | A2 | `refactor-codegen-binding-model` | 用统一的声明与绑定描述驱动两端生成 | 已于 2026-12-13 归档 |
 | A3 | `stabilize-binding-method-slots` | 固定重载槽位，加载时核对签名 | 已于 2026-12-13 归档 |
 | B | `fix-gpu-graph-recording` | 验证和修复原生计算分派、交错上传 | 已于 2026-12-13 归档 |
-| C | `generate-gpu-graph-builders` | 从 C++ 声明生成可组合的 C# 接口，以原生行为和测量结果选型 | A3、B |
+| C | `generate-gpu-graph-builders` | 从 C++ 声明生成可组合的 C# 接口，以原生行为和测量结果选型 | 已于 2026-12-13 归档 |
 | D | `adopt-generated-viewport-graphs` | 迁移清屏、二维和网格管线，保留旧工程可用性 | C |
 
 首个可见结果是在同一 Pass 内清屏一次并绘制两个物体。Vulkan 与 D3D12 的结构、像素及生命周期验证通过后，再扩大样例覆盖。

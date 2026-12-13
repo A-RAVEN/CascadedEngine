@@ -24,3 +24,6 @@
 ## Impact
 
 依赖 stabilize-binding-method-slots 和 fix-gpu-graph-recording。涉及 CodeGen、RenderInterface 与独立 C# 对照工程。
+## Review
+
+以一次清屏、单批左右两次绘制为最小可运行样例。记录直接绑定、批量回放、现有序列化和原生对照的测量边界，保留既有字段接口。视口所有权由后续 change 单独迁移。

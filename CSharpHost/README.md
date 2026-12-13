@@ -476,6 +476,10 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | 变量 | 作用 | 默认 |
 |---|---|---|
 | `CASCADED_CSHARP_RUNTIMECONFIG` | 指定托管侧的 `runtimeconfig.json` 路径 | `<bin>\Scripting.Managed.runtimeconfig.json` |
+| `CASCADED_GRAPH_PROBE=1` | 启用独立 GraphBuilders 游戏程序集的录制对照，供 TestGeneratedGraph 读取 | 不设 |
+| `CASCADED_GRAPH_BENCHMARK` | 录制成本测试的 JSON 输出路径，首次 Tick 运行 | 不设 |
+| `CASCADED_GRAPH_COLD_SIZE` | 指定首次测量的 Draw 数，支持 1、100、1000、10000，0 运行稳态测试 | 0 |
+| `CASCADED_GRAPH_ROTATION` | 轮换四条测量路径的起始顺序，范围 0 到 3 | 0 |
 | `CASCADED_PIPELINE_PROBE=1` | 输出工程管线的 project-output 场景状态 | 不设 |
 | `CASCADED_REJECTED_PROJECT_SHADER_PATH` | 宿主已报告拒绝的工程着色器库路径，编辑器跳过该产物的加载 | 不设 |
 | `CASCADED_SCENE_MESH_PHASE` | 引用网格测试阶段，非空时记录 referenced-mesh 状态 | 不设 |

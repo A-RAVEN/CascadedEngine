@@ -146,7 +146,7 @@ CHANNEL_SLOTS = {"LastErrorCode", "LastErrorText", "ResolveHandle", "ReleaseHand
 # 这三份是**跨接口**产物，不是"一个接口一份"的绑定产物：逐接口判据（桩 / 两侧对齐 / 表面 /
 # 错误码 / 共享值类型）必须跳过它们，另由 `check_registry()` 按编号表与 EngineApi 形状判。
 REGISTRY_PRODUCT_NAMES = {"BindingRegistry.Bindings.cpp", "BindingRegistry.Bindings.cs",
-                          "EngineApi.Bindings.cs", "BindingFingerprints.Bindings.cs"}
+                          "EngineApi.Bindings.cs", "BindingFingerprints.Bindings.cs", "GraphRecord.Bindings.cs"}
 
 
 def is_registry_product(path: Path) -> bool:

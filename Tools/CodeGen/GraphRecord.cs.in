@@ -1,0 +1,155 @@
+// Generated from selected C++ declarations. Values are frozen at the append site.
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Text;
+using Scripting.Generated.Bindings;
+using Scripting.Generated.Bindings.GraphicsBackend;
+
+namespace Scripting.Generated.Graph
+{
+    internal sealed class RecordBuffer
+    {
+        private byte[] data = new byte[64];
+        private int count;
+        private int batches, draws;
+        private readonly record struct Resource(object Target, int Batch, int Draw);
+        private List<Resource> resources;
+
+        internal (int, int, int, int) Mark() => (count, resources?.Count ?? 0, batches, draws);
+        internal void Restore((int Size, int References, int Batches, int Draws) mark)
+        {
+            count = mark.Size;
+            batches = mark.Batches;
+            draws = mark.Draws;
+            if (resources != null)
+                resources.RemoveRange(mark.References, resources.Count - mark.References);
+        }
+
+        private Span<byte> Reserve(int length)
+        {
+            int end = checked(count + length);
+            if (end > data.Length) Array.Resize(ref data, Math.Max(end, checked(data.Length * 2)));
+            var target = data.AsSpan(count, length);
+            count = end;
+            return target;
+        }
+
+        internal void Put(uint value) => BinaryPrimitives.WriteUInt32LittleEndian(Reserve(4), value);
+        internal void Put(int value) => BinaryPrimitives.WriteInt32LittleEndian(Reserve(4), value);
+        internal void Put(float value) => BinaryPrimitives.WriteSingleLittleEndian(Reserve(4), value);
+        internal void Put(bool value) => Put(value ? 1u : 0u);
+        private void Token(ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(Reserve(8), value);
+        internal void Put(string value)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            int bytes = Encoding.UTF8.GetByteCount(value);
+            Put(bytes);
+            Encoding.UTF8.GetBytes(value, Reserve(bytes));
+        }
+        internal void Put(byte[] value)
+        {
+            Put(value.Length);
+            value.AsSpan().CopyTo(Reserve(value.Length));
+        }
+        private void Retain(object value) =>
+            (resources ??= new()).Add(new Resource(value, -1, -1));
+
+        internal void Put(ImageHandle image)
+        {
+            ArgumentNullException.ThrowIfNull(image);
+            Put(image.Kind);
+            Token(image.Handle);
+            Put(image.Name ?? string.Empty);
+            Retain(image);
+        }
+        internal void Put(ImageHandle[] images)
+        {
+            ArgumentNullException.ThrowIfNull(images);
+            Put(images.Length);
+            foreach (var image in images) Put(image);
+        }
+        internal void Put(BufferHandle buffer)
+        {
+            ArgumentNullException.ThrowIfNull(buffer);
+            Put(buffer.Kind);
+            Token(buffer.Handle);
+            Put(buffer.Name ?? string.Empty);
+            Retain(buffer);
+        }
+        internal void Put(ShaderStruct shader)
+        {
+            ArgumentNullException.ThrowIfNull(shader);
+            Token((ulong)shader.Token);
+            Retain(shader);
+        }
+        internal void Put(IReadOnlyDictionary<string, ShaderStruct> parameters)
+        {
+            ArgumentNullException.ThrowIfNull(parameters);
+            Put(parameters.Count);
+            foreach (var pair in parameters) { Put(pair.Key); Put(pair.Value); }
+        }
+
+        internal void Child(RecordBuffer child, bool batch, bool draw)
+        {
+            Put(child.count);
+            child.data.AsSpan(0, child.count).CopyTo(Reserve(child.count));
+            if (child.resources != null)
+                foreach (var r in child.resources)
+                    (resources ??= new()).Add(new Resource(r.Target,
+                        batch ? batches : r.Batch, draw ? draws : r.Draw));
+            if (batch) batches++;
+            if (draw) draws++;
+        }
+
+        internal byte[] Encode(uint root)
+        {
+            if (resources != null)
+                foreach (var r in resources)
+                {
+                    object target = r.Target switch
+                    {
+                        BufferHandle b => b.Owner,
+                        ImageHandle i => i.Owner,
+                        _ => r.Target
+                    };
+                    bool stale = target switch
+                    {
+                        GPUBuffer b => b.Disposed,
+                        GPUTexture t => t.Disposed,
+                        WindowHandle w => w.Disposed,
+                        ShaderStruct s => s.Disposed,
+                        _ => false
+                    };
+                    if (stale) throw new InvalidOperationException(
+                        $"Batch[{r.Batch}] Draw[{r.Draw}] references a disposed {target.GetType().Name}");
+                }
+            byte[] bytes = new byte[checked(12 + count)];
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes, 0x32525047u);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), root);
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), count);
+            data.AsSpan(0, count).CopyTo(bytes.AsSpan(12));
+            return bytes;
+        }
+    }
+
+@RECORDS@
+
+    public static class GraphCommands
+    {
+@EXTENSIONS@
+        internal static unsafe void SubmitRaw(GPUGraph graph, bool compute, byte[] bytes)
+        {
+            ArgumentNullException.ThrowIfNull(graph);
+            if (graph.Disposed) throw new ObjectDisposedException(nameof(GPUGraph));
+            void* self = (void*)graph.NativeSelf;
+            fixed (byte* data = bytes)
+            {
+                if (compute) GPUGraphBindings.Comp(self, data, (ulong)bytes.Length);
+                else GPUGraphBindings.Rast(self, data, (ulong)bytes.Length);
+                GPUGraphBindings.ThrowIfFailed(self);
+            }
+            GC.KeepAlive(graph);
+        }
+    }
+}
