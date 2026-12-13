@@ -180,7 +180,26 @@
 | C | `generate-gpu-graph-builders` | 从 C++ 声明生成可组合的 C# 接口，以原生行为和测量结果选型 | 已于 2026-12-13 归档 |
 | D | `adopt-generated-viewport-graphs` | 迁移清屏、二维和网格管线，保留旧工程可用性 | 已于 2026-12-13 归档 |
 
-Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有效时执行一次工程图。Mesh3D 将三次绘制合并到一个光栅 Pass，保留原始索引。旧 Register 工程维持显式提交。下一轮渲染优化先在 Release 环境测量大批量绘制的分配与回放开销，再评估缓冲复用和替换逐帧 WaitIdle 的方案。
+Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有效时执行一次工程图。Mesh3D 将三次绘制合并到一个光栅 Pass，保留原始索引。旧 Register 工程维持显式提交。
+
+### 渲染性能优化顺序（2026-12-13）
+
+已在原生 RelWithDebInfo 与托管 Release 上完成首轮审计。先测三张按名绑定表，再优化 Draw 数组增长。单批一万次绘制的原生实验中，单独预留数组容量让无顶点绑定和带顶点绑定的录制耗时中位数分别下降约 30% 和 38%。更换绑定容器的收益仍需独立测量。
+
+| 顺序 | 优先级 | OpenSpec 变更 | 目标与先后关系 |
+| --- | --- | --- | --- |
+| E0 | P0 | `optimize-gpu-graph-binding-containers` | 先测每次 Draw 的顶点缓冲表，再分别测 Batch 的参数表和顶点布局表。保留按名绑定和公开接口，按实测结果逐表优化。 |
+| E1 | P0 | `reserve-gpu-graph-draws` | 以 E0 落地版本为基线，为原生批次和两种解码路径安全预留容量。 |
+| E2 | P0 | `reduce-gpu-graph-copies` | 在 E1 基线上减少独占临时记录的复制，保留工程侧追加快照。 |
+| F | P1 | `reduce-graph-recorder-allocations` | 在 E2 后降低生成录制器的缓冲与引用分配，保持 C# 调用方式。 |
+| G | P1 | `profile-gpu-graph-submission` | 分解 Vulkan 和 D3D12 的 CPU 提交、内部等待和呈现成本。排在 F 后，诊断能力可独立开发。 |
+| H | 后续 | `retire-viewport-graphs-on-completion` | 依据 G 的测量选择试验范围，用完成信号保护在途资源，保留同步回退。 |
+
+六项均已提案，尚未实施。E0、E1、E2、F 分开测量，避免重复计算收益。三个离屏示例在两后端的 ExecuteGraph 中位数均高于末尾 WaitIdle。G 还需验证真实窗口和提交内部阻塞。H 仅在资源寿命、呈现正确性及延迟对照通过后考虑默认启用。
+
+### Shader 反射与 C# 参数生成（后续探索）
+
+后续单独评估从 Slang 反射结果通过 CodeGen 生成强类型 C# 参数结构及资源绑定代码。先用 Mesh3D 的一组参数验证字段偏移、矩阵布局、数组步长和资源类型，在 Vulkan 与 D3D12 对照现有按名绑定结果。再评估着色器变体、重载后布局失配诊断和预解析绑定槽位。此方向暂未立项，E0 不依赖反射改造。
 
 ### 游戏运行时与编辑器的后续方向
 
