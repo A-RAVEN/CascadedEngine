@@ -1,0 +1,162 @@
+[
+ {
+  "count": 0,
+  "hint": 0,
+  "growth": 0,
+  "capacity": 0,
+  "vectorBytes": 0,
+  "drawSize": 376
+ },
+ {
+  "count": 0,
+  "hint": 0,
+  "growth": 0,
+  "capacity": 0,
+  "vectorBytes": 0,
+  "drawSize": 376
+ },
+ {
+  "count": 0,
+  "hint": 0,
+  "growth": 0,
+  "capacity": 0,
+  "vectorBytes": 0,
+  "drawSize": 376
+ },
+ {
+  "count": 0,
+  "hint": 1,
+  "growth": 0,
+  "capacity": 1,
+  "vectorBytes": 376,
+  "drawSize": 376
+ },
+ {
+  "count": 1,
+  "hint": 0,
+  "growth": 1,
+  "capacity": 1,
+  "vectorBytes": 376,
+  "drawSize": 376
+ },
+ {
+  "count": 1,
+  "hint": 0,
+  "growth": 1,
+  "capacity": 1,
+  "vectorBytes": 376,
+  "drawSize": 376
+ },
+ {
+  "count": 1,
+  "hint": 1,
+  "growth": 0,
+  "capacity": 1,
+  "vectorBytes": 376,
+  "drawSize": 376
+ },
+ {
+  "count": 1,
+  "hint": 2,
+  "growth": 0,
+  "capacity": 2,
+  "vectorBytes": 752,
+  "drawSize": 376
+ },
+ {
+  "count": 100,
+  "hint": 0,
+  "growth": 13,
+  "capacity": 141,
+  "vectorBytes": 159800,
+  "drawSize": 376
+ },
+ {
+  "count": 100,
+  "hint": 50,
+  "growth": 2,
+  "capacity": 112,
+  "vectorBytes": 89112,
+  "drawSize": 376
+ },
+ {
+  "count": 100,
+  "hint": 100,
+  "growth": 0,
+  "capacity": 100,
+  "vectorBytes": 37600,
+  "drawSize": 376
+ },
+ {
+  "count": 100,
+  "hint": 101,
+  "growth": 0,
+  "capacity": 101,
+  "vectorBytes": 37976,
+  "drawSize": 376
+ },
+ {
+  "count": 1000,
+  "hint": 0,
+  "growth": 18,
+  "capacity": 1066,
+  "vectorBytes": 1204328,
+  "drawSize": 376
+ },
+ {
+  "count": 1000,
+  "hint": 500,
+  "growth": 2,
+  "capacity": 1125,
+  "vectorBytes": 893000,
+  "drawSize": 376
+ },
+ {
+  "count": 1000,
+  "hint": 1000,
+  "growth": 0,
+  "capacity": 1000,
+  "vectorBytes": 376000,
+  "drawSize": 376
+ },
+ {
+  "count": 1000,
+  "hint": 1001,
+  "growth": 0,
+  "capacity": 1001,
+  "vectorBytes": 376376,
+  "drawSize": 376
+ },
+ {
+  "count": 10000,
+  "hint": 0,
+  "growth": 24,
+  "capacity": 12138,
+  "vectorBytes": 13694672,
+  "drawSize": 376
+ },
+ {
+  "count": 10000,
+  "hint": 5000,
+  "growth": 2,
+  "capacity": 11250,
+  "vectorBytes": 8930000,
+  "drawSize": 376
+ },
+ {
+  "count": 10000,
+  "hint": 10000,
+  "growth": 0,
+  "capacity": 10000,
+  "vectorBytes": 3760000,
+  "drawSize": 376
+ },
+ {
+  "count": 10000,
+  "hint": 10001,
+  "growth": 0,
+  "capacity": 10001,
+  "vectorBytes": 3760376,
+  "drawSize": 376
+ }
+]

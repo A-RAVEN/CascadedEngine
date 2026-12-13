@@ -119,6 +119,8 @@
 // 句柄登记在**后端接口自己的句柄表**里（targetType 记 "graphics_backend::GPUTexture"），所以解析走
 // 后端的表结构（同样只用来解释表，不调 EXE 自己那份的句柄表）。
 #include "graphics_backend__CRenderBackend.Bindings.cpp"
+// Malformed graph blocks are injected into a tester-local graph. No host handles cross DLLs.
+#include "graphics_backend__GPUGraph.Bindings.cpp"
 // 后端产物里的 `ExecuteGraph` thunk 引用了宿主的调度器注入钩子；本用例只用 `ResolveHandle`，
 // 不调 ExecuteGraph。这里给一个测试替身把链接补上（与 CoreTests 的 BindingsNativeSurfaceTest 同一做法）。
 extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler()

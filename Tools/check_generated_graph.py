@@ -43,6 +43,8 @@ def run(backend, build, results, native_only):
     cases = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
     if child.returncode or len(cases) != 1 or cases[0]["name"] != TEST or cases[0]["status"] != "pass":
         raise RuntimeError(f"exit={child.returncode}, report={cases}")
+    if "verified capacity and atomic rejection" not in text:
+        raise RuntimeError("缺少容量提示及损坏记录拒绝验证")
     if not native_only and "verified snapshot and three byte-identical images" not in text:
         raise RuntimeError("缺少托管快照及三份像素对照结果")
     if re.search(r"VUID-|D3D12 ERROR|Validation Error:", text):

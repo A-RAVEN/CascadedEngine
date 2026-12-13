@@ -5601,8 +5601,40 @@ namespace bindemit
         *code += indent + "else { return " + std::to_string(failureCode) + "u; }\n";
     }
 
+    // 字段流不含原生对齐填充。变长内容可以为空，但长度前缀仍必须存在。
+    // 与 ReadFields 共用字段模型，避免把当前 DrawCall 的 90 字节写死在解码器里。
+    uint64_t minimumWireBytes(std::vector<SerializedField> const& fields)
+    {
+        uint64_t bytes = 0;
+        for (auto const& field : fields)
+        {
+            switch (field.kind)
+            {
+            case 0: case 1:
+                bytes += scalarWidthBytes(field.widthType);
+                break;
+            case 2: case 3: case 5: case 6:
+                bytes += sizeof(uint64_t); // 文本、容器的长度或接口句柄
+                break;
+            case 4: case 7:
+                bytes += minimumWireBytes(field.nestedFields);
+                break;
+            case 8:
+                bytes += field.fixedCount * minimumWireBytes(field.elementFields);
+                break;
+            case 9:
+                bytes += sizeof(uint32_t) + 2 * sizeof(uint64_t); // kind、句柄、名称长度
+                break;
+            case 10:
+                bytes += field.blobSize;
+                break;
+            }
+        }
+        return bytes;
+    }
+
     void appendCppReadField(std::string* code, SerializedField const& field, std::string const& object,
-                            std::string const& indent)
+                            std::string const& indent, std::string const& owner = {})
     {
         const std::string access = object + "." + field.name;
         if (field.kind == 0 || field.kind == 1)
@@ -5810,6 +5842,19 @@ namespace bindemit
             *code += indent +
                      "    if (!reader.ReadValue(count) || count > reader.Remaining()) { return 4u; }\n";
             *code += indent + "    " + access + ".clear();\n";
+            if (owner == "graphics_backend::DrawCallBatch" && field.name == "m_DrawCalls" &&
+                field.elementRecordQualified == "graphics_backend::DrawCall")
+            {
+                // 除法检查避免不可信的 count 乘法溢出。预算只约束预留量，后续仍逐字段校验。
+                *code += indent + "    constexpr uint64_t minDrawBytes = " +
+                         std::to_string(minimumWireBytes(field.elementFields)) + "ull;\n";
+                *code += indent + "    if (count > reader.Remaining() / minDrawBytes || count > " +
+                         access + ".max_size()) { return 4u; }\n";
+                *code += indent + "    constexpr uint64_t maxDrawHint = (4ull * 1024 * 1024) / sizeof(" +
+                         field.elementRecordQualified + ");\n";
+                *code += indent + "    " + object +
+                         ".ReserveDrawCalls(static_cast<std::size_t>(count < maxDrawHint ? count : maxDrawHint));\n";
+            }
             *code += indent + "    for (uint64_t index = 0u; index < count; ++index)\n" + indent + "    {\n";
             if (field.elementKind == 0)
             {
@@ -5904,7 +5949,7 @@ namespace bindemit
         std::string reads;
         for (SerializedField const& field : element.fields)
         {
-            appendCppReadField(&reads, field, "obj", "        ");
+            appendCppReadField(&reads, field, "obj", "        ", element.qualifiedName);
         }
         *code += reads;
         *code += "        return 0u;\n    }\n";
@@ -6058,7 +6103,7 @@ namespace bindemit
         std::string reads;
         for (SerializedField const& field : info.fields)
         {
-            appendCppReadField(&reads, field, "obj", "        ");
+            appendCppReadField(&reads, field, "obj", "        ", info.qualifiedName);
         }
         code += reads;
         code += "        return 0u;\n    }\n};\n}\n\n";

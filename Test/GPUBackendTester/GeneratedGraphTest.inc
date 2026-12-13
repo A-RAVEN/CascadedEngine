@@ -23,10 +23,11 @@ namespace graph_fixture
         return layout;
     }
 
-    Graph NativePair(TestContext& ctx)
+    Graph NativePair(TestContext& ctx, size_t hint = 0)
     {
         auto graph = castl::make_shared<GPUGraph>();
         auto batch = DrawCallBatch::New().VertexStream(CANAME("v"), Layout(true));
+        batch.ReserveDrawCalls(hint);
         for (int i = 0; i < 2; ++i)
         {
             float x = i ? .5f : -.5f;
@@ -225,10 +226,15 @@ namespace graph_fixture
     }
 }
 
+#include "GraphCapacityTest.inc"
+
 void TestGeneratedGraph(TestContext& ctx)
 {
     using namespace graph_fixture;
+    CheckGraphCapacity();
     auto pair = Execute(ctx, NativePair(ctx), false, "native");
+    for (size_t hint : {1u, 2u, 4u})
+        Require(Execute(ctx, NativePair(ctx, hint), false, "reserved") == pair, "capacity changed pixels");
     auto mixed = Execute(ctx, NativeMixed(ctx), true, "native");
     if (EnvTextA("CASCADED_GRAPH_PROBE") != "1") return;
 

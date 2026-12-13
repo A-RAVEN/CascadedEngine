@@ -242,6 +242,9 @@ namespace graphics_backend
 			return *this;
 		}
 
+		// Native storage hint only. This is not a recorded command or a draw limit.
+		void ReserveDrawCalls(size_t count) { m_DrawCalls.reserve(count); }
+
 		//inline DrawCallBatch& SetIndexBuffer(EIndexBufferType indexBufferType, BufferHandle const& bufferHandle, uint32_t byteOffset = 0);
 		//inline DrawCallBatch& Draw(castl::function<void(CommandList&)> commandFunc);
 		inline DrawCallBatch& DrawCall(DrawCall const& drawcall)

@@ -179,3 +179,98 @@ extern "C" __declspec(dllexport) int64_t GraphBenchmarkAllocations(int begin) no
 }
 
 #include "GraphBindingBenchmark.inc"
+
+#include "GraphReplay.BindingCodec.h"
+
+// See GraphBuilderBenchmark.Capacity. Native paths time individual append layers.
+// Alternative replay policies consume identical already-encoded named resources.
+extern "C" __declspec(dllexport) int GraphBenchmarkDraws(graphics_backend::GPUGraph* graph, uint32_t count,
+    int binding, int mode, uint8_t const* data, uint32_t bytes, int64_t* values) noexcept
+{
+    using namespace graphics_backend;
+    using namespace std::chrono;
+    namespace replay = cacore::codegen::replay;
+    try
+    {
+        auto start = steady_clock::now();
+        auto mark = [&](int i) {
+            auto now = steady_clock::now();
+            values[i] = duration_cast<nanoseconds>(now - start).count();
+            start = now;
+        };
+        if (mode == 2 || mode == 3)
+        {
+            replay::Reader reader{data, bytes, {}}, body{};
+            uint32_t magic, type;
+            if (!data || !reader.read(magic) || magic != 0x32525047u || !reader.read(type)
+                || !reader.block(body) || reader.size) return 1;
+            RenderPass pass{};
+            using Policy = replay::DrawReservePolicy;
+            auto code = mode == 2 ? replay::decode<Policy::Estimate>(body, pass)
+                                  : replay::decode<Policy::Scan>(body, pass);
+            if (code) return code;
+            graph->Rast(pass);
+            return 0;
+        }
+        if (mode == 4)
+        {
+            const auto& draws = graph->GetRenderPasses().front().GetDrawCallBatches().front().m_DrawCalls;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                auto const& buffers = draws.at(i).GetVertexBuffers();
+                if (buffers.size() != (binding ? 1u : 0u)) return 5;
+                if (binding && buffers.at(CANAME("v")).GetName() !=
+                    (binding == 1 ? "vertices" : std::to_string(i))) return 6;
+            }
+            return 0;
+        }
+        {
+            auto pass = RenderPass::New(ImageHandle(cacore::NameHash(target)),
+                AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 0, 0, 1)));
+            auto batch = DrawCallBatch::New();
+            batch.SetViewPort(rect).SetScissor(rect);
+            if (mode) batch.ReserveDrawCalls(count);
+            BufferHandle buffer(CANAME("vertices"));
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                auto draw = DrawCall::New();
+                if (binding == 1) draw.SetVertexBuffer(CANAME("v"), buffer);
+                if (binding == 2) draw.SetVertexBuffer(CANAME("v"), BufferHandle(cacore::NameHash(std::to_string(i).c_str())));
+                batch.DrawCall(draw.ViewPort(0, 0, 64, 64).Scissor(0, 0, 64, 64).Draw(3, 1, 3 * i, 0));
+            }
+            mark(0);
+            pass.Batch(batch);
+            mark(1);
+            graph->Rast(pass);
+            mark(2);
+        }
+        mark(3);
+        return 0;
+    }
+    catch (...) { return -1; }
+}
+
+// Untimed replay of the vector growth schedule. Excludes maps and parent copies.
+extern "C" __declspec(dllexport) int GraphBenchmarkGrowth(uint32_t count, uint32_t hint, int64_t* data) noexcept
+{
+    try
+    {
+        using namespace graphics_backend;
+        auto batch = DrawCallBatch::New();
+        batch.ReserveDrawCalls(hint);
+        auto& calls = batch.m_DrawCalls;
+        size_t growth = 0, total = calls.capacity();
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            auto old = calls.capacity();
+            batch.DrawCall(DrawCall::New());
+            if (old != calls.capacity()) { ++growth; total += calls.capacity(); }
+        }
+        data[0] = growth;
+        data[1] = calls.capacity();
+        data[2] = total * sizeof(DrawCall);
+        data[3] = sizeof(DrawCall);
+        return 0;
+    }
+    catch (...) { return -1; }
+}

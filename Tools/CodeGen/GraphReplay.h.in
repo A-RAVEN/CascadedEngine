@@ -9,6 +9,14 @@
 namespace cacore::codegen::replay
 {
     using namespace graphics_backend;
+    enum class DrawReservePolicy { None, Estimate, Scan };
+
+    inline void reserveDraws(DrawCallBatch& batch, uint64_t count)
+    {
+        constexpr size_t limit = (4u * 1024u * 1024u) / sizeof(DrawCall);
+        if (count) batch.ReserveDrawCalls(count > limit ? limit : static_cast<size_t>(count));
+    }
+
     struct Reader
     {
         const uint8_t* data;
@@ -30,6 +38,14 @@ namespace cacore::codegen::replay
             uint32_t bytes;
             if (!read(bytes) || bytes > size) return false;
             child = {data, bytes, resolver};
+            data += bytes;
+            size -= bytes;
+            return true;
+        }
+
+        bool skip(uint32_t bytes)
+        {
+            if (bytes > size) return false;
             data += bytes;
             size -= bytes;
             return true;
@@ -92,6 +108,37 @@ namespace cacore::codegen::replay
             return 0u;
         }
     };
+
+    // Scan on a cursor copy. Only framing is checked here. Normal replay
+    // validates descriptor contents, resolves handles and calls the builders.
+    inline bool scanDraw(Reader r)
+    {
+        bool initialized = false;
+        while (r.size)
+        {
+            Reader part{};
+            uint32_t opcode;
+            if (!r.read(opcode)) return false;
+@DRAW_SCAN@
+            else return false;
+        }
+        return initialized;
+    }
+
+    // The batch factory has already run. A second factory is invalid.
+    inline bool scanBatchTail(Reader r, uint64_t& draws)
+    {
+        draws = 0;
+        while (r.size)
+        {
+            Reader part{};
+            uint32_t opcode;
+            if (!r.read(opcode)) return false;
+@BATCH_SCAN@
+            else return false;
+        }
+        return true;
+    }
 
 @METHODS@
 }

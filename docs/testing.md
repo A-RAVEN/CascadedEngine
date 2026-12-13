@@ -497,3 +497,18 @@ python Tools/CodeGen/benchmark_graph_bindings.py --bin $bin --output tmp/tables.
 ```
 
 比较完整构图时，先在对照版构建后保存含 GraphBindingBuild 的 CSharpHost.dll 到 tmp/before.dll，再构建候选并运行 `python Tools/CodeGen/benchmark_binding_graph.py --bin $bin --baseline tmp/before.dll --output tmp/graphs.json`。固定 256 次绘制，分别录入一批和 256 批。只用同配置、兼容依赖的两个版本，测量期间避免并行构建。
+
+## Draw 容量与分层复制
+
+TestGeneratedGraph 检查 0、低估、准确与偏大的容量提示，并用合法图包围截断、超限计数和错误子块。若把容量当作追加上限、把截断块提前入图或忽略最后一个错误指令，结构或像素对照会失败。
+
+对照版和候选版使用相同的托管基准代码并以 RelWithDebInfo 构建。将对照版 CSharpHost.dll 与 Scripting.Managed.dll 一起保存到 tmp/before，保留配套绑定指纹。以下脚本按交替顺序运行两版宿主。仅使用本地同工程且依赖相容的构建。
+
+```powershell
+$build = 'out/build/x64-relWithDebugInfo'
+python Tools/check_generated_graph.py --build $build
+python Tools/CodeGen/benchmark_graph_capacity.py --baseline tmp/before --output tmp/capacity
+python Tools/CodeGen/benchmark_graph_capacity.py --summarize-only --output tmp/capacity
+```
+
+summary.csv 的耗时单位为纳秒。Field 和 Replay 走完整原生提交入口，Estimate 和 Scan 仅用于比较同入口下的两种解码策略。Native 和 Reserved 额外列出构建、追加批次、追加 Pass、临时对象析构四段。growth.json 的 vectorBytes 为当前 Draw 向量各次容量乘元素大小的累加值，不含分配器开销及上层对象。

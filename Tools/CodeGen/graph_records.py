@@ -95,7 +95,7 @@ def parameter(arg, index, enums):
         batch = 'true' if surface == 'DrawCallBatch' else 'false'
         draw = 'true' if surface == 'DrawCall' else 'false'
         put = f'w.Child({name}.Buffer, {batch}, {draw});'
-        get = f'if (auto code = child(r, {local})) return code;'
+        get = f'if (auto code = child<Policy>(r, {local})) return code;'
     elif surface in DESCRIPTORS:
         put = f'w.Put({surface}Codec.Serialize({name}));'
         decl = f'{surface} {local}{{}};'
@@ -123,6 +123,47 @@ def parameter(arg, index, enums):
             raise ValueError(f'unsupported recording parameter {arg}')
         get = f'if (auto code = r.{reader}({local})) return code;'
     return surface + ' ' + name, put, decl + ' ' + get, expr
+
+
+def scan_case(owner, method, args, opcode, first):
+    """Mirror the wire shapes needed by the batch and draw cursors only."""
+    checks, effects = [], []
+    if owner == 'DrawCall':
+        factory = method['kind'] == 'factory'
+        checks.append('initialized' if factory else '!initialized')
+        if factory:
+            effects.append('initialized = true;')
+    # Collapse adjacent fixed-width fields into a single boundary check.
+    def fixed(size):
+        if checks and isinstance(checks[-1], int):
+            checks[-1] += size
+        else:
+            checks.append(size)
+
+    for arg, _ in args:
+        native = arg['type'].removeprefix('const ').removesuffix(' &')
+        surface = MANAGED.get(native, native)
+        if surface in DESCRIPTORS or surface == 'string':
+            checks.append('!r.block(part)')
+        elif native in SCALARS or native in ENUMS:
+            fixed(4)
+        elif surface == 'ShaderStruct':
+            fixed(8)
+        elif surface in HANDLES:
+            fixed(12)
+            checks.append('!r.block(part)')
+        elif surface == 'DrawCall' and owner == 'DrawCallBatch' and method['name'] == 'DrawCall':
+            checks.extend(['!r.block(part)', '!scanDraw(part)'])
+            effects.append('++draws;')
+        else:
+            raise ValueError(f'unsupported draw scan parameter {arg}')
+    checks = [f'!r.skip({c}u)' if isinstance(c, int) else c for c in checks]
+    actions = ([f'if ({" || ".join(checks)}) return false;'] if checks else []) + effects
+    body = '\n'.join('                ' + line for line in actions)
+    return f'''            {"if" if first else "else if"} (opcode == {opcode}u)
+            {{
+{body}
+            }}'''
 
 
 def emit_method(owner, method, args, opcode, enums):
@@ -161,6 +202,22 @@ def emit_method(owner, method, args, opcode, enums):
         }}'''
     call = f'{name}({", ".join(expressions)})'
     invoke = f'result = {owner}::{call};' if factory else f'if (std::addressof(result.{call}) != &result) return 4u;'
+    if owner == 'DrawCallBatch' and factory:
+        invoke += '''
+                if constexpr (Policy == DrawReservePolicy::Scan)
+                {
+                    uint64_t count;
+                    if (!scanBatchTail(r, count)) return 4u;
+                    reserveDraws(result, count);
+                }'''
+    elif owner == 'DrawCallBatch' and name == 'DrawCall':
+        readers.insert(0, '                [[maybe_unused]] const auto before = r.size;')
+        readers.append('''                if constexpr (Policy == DrawReservePolicy::Estimate)
+                {
+                    // Use the first decoded child including opcode and block length.
+                    if (result.m_DrawCalls.empty())
+                        reserveDraws(result, 1u + r.size / (sizeof(opcode) + before - r.size));
+                }''')
     cpp = f'''            case {opcode}u:
             {{
                 if ({"initialized" if factory else "!initialized"}) return 4u;
@@ -180,6 +237,7 @@ def generate(directory: Path):
         if not enums[name]:
             raise ValueError('no values for ' + name)
     classes, functions, roots, extensions, codes = [], [], [], [], {}
+    scans = {'DrawCall': [], 'DrawCallBatch': []}
     for owner in RECORDS:
         path = directory / (qualified(owner).replace('::', '__') + '.record.json')
         model = json.loads(path.read_text('utf8'))
@@ -200,6 +258,8 @@ def generate(directory: Path):
                 cs, cpp = emit_method(owner, method, args, opcode, enums)
                 members.append(cs)
                 cases.append(cpp)
+                if owner in scans and not (owner == 'DrawCallBatch' and method['kind'] == 'factory'):
+                    scans[owner].append(scan_case(owner, method, args, opcode, not scans[owner]))
         if owner in ROOTS:
             root = tag(qualified(owner))
             members.append(f'        internal byte[] Encode() => Buffer.Encode({root}u);')
@@ -230,7 +290,8 @@ def generate(directory: Path):
         private {owner}() {{ }}
 {chr(10).join(members)}
     }}''')
-        functions.append(f'''    inline uint32_t decode(Reader& r, {owner}& result)
+        functions.append(f'''    template<DrawReservePolicy Policy>
+    inline uint32_t decode(Reader& r, {owner}& result)
     {{
         bool initialized = false;
         while (r.size)
@@ -245,19 +306,21 @@ def generate(directory: Path):
         }}
         return initialized ? 0u : 4u;
     }}''')
-    declarations = '\n'.join(f'    inline uint32_t decode(Reader&, {name}&);' for name in RECORDS)
+    declarations = '\n'.join(f'    template<DrawReservePolicy Policy = DrawReservePolicy::Scan>\n'
+                             f'    inline uint32_t decode(Reader&, {name}&);' for name in RECORDS)
     functions.insert(0, declarations + '''
-    template<class T> uint32_t child(Reader& parent, T& result)
+    template<DrawReservePolicy Policy, class T> uint32_t child(Reader& parent, T& result)
     {
         Reader r{};
-        return parent.block(r) ? decode(r, result) : 4u;
+        return parent.block(r) ? decode<Policy>(r, result) : 4u;
     }''')
     includes = [f'#include "{qualified(t).replace("::", "__")}.BindingCodec.h"' for t in DESCRIPTORS]
     readers = [resource_reader(k, v) for k, v in HANDLES.items()]
     for template, product, replacements in [
         ('GraphRecord.cs.in', 'GraphRecord.Bindings.cs', {'RECORDS': classes, 'EXTENSIONS': extensions}),
         ('GraphReplay.h.in', 'GraphReplay.BindingCodec.h',
-         {'INCLUDES': includes, 'HANDLE_READERS': readers, 'METHODS': functions, 'ROOTS': roots})]:
+         {'INCLUDES': includes, 'HANDLE_READERS': readers, 'METHODS': functions, 'ROOTS': roots,
+          'DRAW_SCAN': scans['DrawCall'], 'BATCH_SCAN': scans['DrawCallBatch']})]:
         text = (HERE / template).read_text('utf8')
         for token, blocks in replacements.items():
             text = text.replace('@' + token + '@', '\n'.join(blocks))

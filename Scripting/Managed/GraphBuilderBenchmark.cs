@@ -54,31 +54,39 @@ internal static unsafe class GraphBuilderBenchmark
         Call(Op.Rast, self);
     }
 
-    private static void Generated(GPUGraph graph, uint count)
+    private static Replay.RenderPass BuildReplay(uint count, int binding = 0)
     {
         var rect = new ViewRectData { width = 64, height = 64 };
         var pass = Replay.RenderPass.New(ImageHandle.FromName(Target),
             Replay.AttachmentConfig.Clear(Replay.GraphicsClearValue.ClearColor(0, 0, 0, 1)));
         var batch = Replay.DrawCallBatch.New().SetViewPort(rect).SetScissor(rect);
+        var shared = binding == 1 ? BufferHandle.FromName("vertices") : null;
         for (uint i = 0; i < count; ++i)
-            batch.DrawCall(Replay.DrawCall.New().ViewPort(0, 0, 64, 64).Scissor(0, 0, 64, 64).Draw(3, 1, 3 * i, 0));
-        Replay.GraphCommands.Rast(graph, pass.Batch(batch));
+        {
+            var draw = Replay.DrawCall.New();
+            if (binding != 0) draw.SetVertexBuffer("v", shared ?? BufferHandle.FromName(i.ToString()));
+            batch.DrawCall(draw.ViewPort(0, 0, 64, 64).Scissor(0, 0, 64, 64).Draw(3, 1, 3 * i, 0));
+        }
+        return pass.Batch(batch);
     }
 
-    private static void Existing(GPUGraph graph, uint count)
+    private static RenderPass BuildFields(uint count, int binding = 0)
     {
         var rect = new ViewRectData { width = 64, height = 64 };
         var noIndex = new IndexBufferData { indexBufferHandle = BufferHandle.Invalid, indexBufferType = EIndexBufferType.e16 };
+        var shared = binding == 1 ? new Dictionary<string, BufferHandle> { ["v"] = BufferHandle.FromName("vertices") } : null;
         var draws = new DrawCall[count];
         for (uint i = 0; i < count; ++i)
             draws[i] = new DrawCall
             {
                 m_IndexBufferData = noIndex,
+                m_BoundVertexBuffers = binding == 2
+                    ? new Dictionary<string, BufferHandle> { ["v"] = BufferHandle.FromName(i.ToString()) } : shared,
                 m_ViewPort = rect,
                 m_Sissor = rect,
                 m_DrawInfo = new DrawInfo { vertexCount = 3, instanceCount = 1, vertexOffset = 3 * i }
             };
-        graph.Rast(new RenderPass
+        return new RenderPass
         {
             m_PipelineStates = ScriptPipelineDefaults.CreatePipelineDesc(string.Empty),
             m_Attachments = new[] { ImageHandle.FromName(Target) },
@@ -99,8 +107,62 @@ internal static unsafe class GraphBuilderBenchmark
                 }
             },
             m_Name = string.Empty
-        });
+        };
     }
+
+    // Reuse the exact payload across samples. This isolates native decoding,
+    // insertion and temporary teardown from managed recording and serialization.
+    private static void Capacity(IntPtr library, string output, bool candidate)
+    {
+        var run = candidate ? (delegate* unmanaged<IntPtr, uint, int, int, byte*, uint, long*, int>)
+            NativeLibrary.GetExport(library, "GraphBenchmarkDraws") : null;
+        var growth = candidate ? (delegate* unmanaged<uint, uint, long*, int>)
+            NativeLibrary.GetExport(library, "GraphBenchmarkGrowth") : null;
+        var results = new List<object>();
+        long* times = stackalloc long[4];
+        string[] routes = candidate ? ["Field", "Replay", "Native", "Reserved", "Estimate", "Scan"] : ["Field", "Replay"];
+        foreach (uint count in new uint[] { 0, 1, 100, 1000, 10000 })
+        foreach (int binding in new[] { 0, 1, 2 })
+        {
+            var fields = RenderPassCodec.Serialize(BuildFields(count, binding));
+            var replay = BuildReplay(count, binding).Encode();
+            for (int iteration = 0; iteration < Preheat + Repeats; ++iteration)
+            for (int step = 0; step < routes.Length; ++step)
+            {
+                int index = (iteration + step) % routes.Length;
+                string route = routes[index];
+                using var graph = GPUGraph.Create();
+                long start = Stopwatch.GetTimestamp();
+                if (index < 2) Replay.GraphCommands.SubmitRaw(graph, false, index == 0 ? fields : replay);
+                else
+                {
+                    fixed (byte* data = replay)
+                        if (run(graph.NativeSelf, count, binding, index - 2, data, (uint)replay.Length, times) != 0)
+                            throw new InvalidOperationException($"Failed to build {route}");
+                }
+                long elapsed = (long)Math.Round((Stopwatch.GetTimestamp() - start) * 1e9 / Stopwatch.Frequency);
+                if (verify(graph.NativeSelf, count) != 0 ||
+                    (candidate && run(graph.NativeSelf, count, binding, 4, null, 0, times) != 0))
+                    throw new InvalidOperationException($"Invalid {route}/{binding}/{count}");
+                if (iteration >= Preheat)
+                {
+                    long[] stages = index is 2 or 3 ? new long[] { times[0], times[1], times[2], times[3] } : null;
+                    results.Add(new { count, binding, route, elapsed, stages });
+                }
+            }
+            if (candidate && binding == 0)
+            {
+                foreach (uint hint in new uint[] { 0, count / 2, count, count + 1 })
+                {
+                    if (growth(count, hint, times) != 0) throw new InvalidOperationException("Growth probe failed");
+                    results.Add(new { count, hint, growth = times[0], capacity = times[1],
+                        vectorBytes = times[2], drawSize = times[3] });
+                }
+            }
+        }
+        File.WriteAllText(output, JsonSerializer.Serialize(results));
+    }
+
 
     private sealed record Sample(string route, uint draws, string phase, uint crossings,
                                  long? nanoseconds, long? managedBytes, long? nativeBytes);
@@ -120,8 +182,8 @@ internal static unsafe class GraphBuilderBenchmark
             {
                 case Route.Native: elapsed = native(self, count); break;
                 case Route.Direct: Direct(self, count); break;
-                case Route.Record: Existing(graph, count); break;
-                case Route.Replay: Generated(graph, count); break;
+                case Route.Record: graph.Rast(BuildFields(count)); break;
+                case Route.Replay: Replay.GraphCommands.Rast(graph, BuildReplay(count)); break;
             }
             long end = Stopwatch.GetTimestamp();
             if (instrument) managed = GC.GetAllocatedBytesForCurrentThread() - managed;
@@ -157,6 +219,12 @@ internal static unsafe class GraphBuilderBenchmark
             step = (delegate* unmanaged<Op, IntPtr, uint, uint, uint, uint, int>)NativeLibrary.GetExport(library, "GraphBenchmarkStep");
             verify = (delegate* unmanaged<IntPtr, uint, int>)NativeLibrary.GetExport(library, "GraphBenchmarkVerify");
             allocations = (delegate* unmanaged<int, long>)NativeLibrary.GetExport(library, "GraphBenchmarkAllocations");
+            string profile = Environment.GetEnvironmentVariable("CASCADED_GRAPH_CAPACITY");
+            if (profile is "baseline" or "candidate")
+            {
+                Capacity(library, output, profile == "candidate");
+                return;
+            }
             var samples = new List<Sample>();
             foreach (uint count in new uint[] { 1, 100, 1000, 10000 })
             {
