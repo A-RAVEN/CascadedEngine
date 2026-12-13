@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.GraphicsBackend;
@@ -54,7 +55,7 @@ internal static unsafe class GraphBuilderBenchmark
         Call(Op.Rast, self);
     }
 
-    private static Replay.RenderPass BuildReplay(uint count, int binding = 0)
+    private static Replay.RenderPass BuildReplay(uint count, int binding = 0, bool perDraw = true)
     {
         var rect = new ViewRectData { width = 64, height = 64 };
         var pass = Replay.RenderPass.New(ImageHandle.FromName(Target),
@@ -65,7 +66,8 @@ internal static unsafe class GraphBuilderBenchmark
         {
             var draw = Replay.DrawCall.New();
             if (binding != 0) draw.SetVertexBuffer("v", shared ?? BufferHandle.FromName(i.ToString()));
-            batch.DrawCall(draw.ViewPort(0, 0, 64, 64).Scissor(0, 0, 64, 64).Draw(3, 1, 3 * i, 0));
+            if (perDraw) draw.ViewPort(0, 0, 64, 64).Scissor(0, 0, 64, 64);
+            batch.DrawCall(draw.Draw(3, 1, 3 * i, 0));
         }
         return pass.Batch(batch);
     }
@@ -164,6 +166,70 @@ internal static unsafe class GraphBuilderBenchmark
     }
 
 
+    // Follow the generated Rast path, splitting at Encode and SubmitRaw.
+    // Measure allocation and process-wide collection deltas on separate repeats.
+    private static void Recorder(IntPtr library, string output, int rotation)
+    {
+        var check = (delegate* unmanaged<IntPtr, uint, int, int, byte*, uint, long*, int>)
+            NativeLibrary.GetExport(library, "GraphBenchmarkDraws");
+        var results = new List<object>();
+        string[] routes = ["Field", "Replay", "Batch"];
+        foreach (uint count in new uint[] { 1, 100, 1000, 10000 })
+        foreach (int binding in new[] { 0, 1, 2 })
+        {
+            for (int iteration = 0; iteration < Preheat + Repeats + AllocationRepeats; ++iteration)
+            for (int offset = 0; offset < routes.Length; ++offset)
+            {
+                string route = routes[(rotation + iteration + offset) % routes.Length];
+                using var graph = GPUGraph.Create();
+                bool instrument = iteration >= Preheat + Repeats;
+                bool field = route == "Field";
+                Replay.RenderPass replay = null;
+                RenderPass fields = default;
+                int g0 = 0, g1 = 0, g2 = 0;
+                if (instrument)
+                {
+                    g0 = GC.CollectionCount(0);
+                    g1 = GC.CollectionCount(1);
+                    g2 = GC.CollectionCount(2);
+                }
+                long start = Mark(instrument);
+                if (field) fields = BuildFields(count, binding);
+                else replay = BuildReplay(count, binding, route == "Replay");
+                long built = Mark(instrument);
+                if (!field) replay.Buffer.ValidateDestination(graph);
+                byte[] payload = field ? RenderPassCodec.Serialize(fields) : replay.Encode();
+                long encoded = Mark(instrument);
+                Replay.GraphCommands.SubmitRaw(graph, false, payload);
+                GC.KeepAlive(replay);
+                long submitted = Mark(instrument);
+                if (instrument)
+                {
+                    g0 = GC.CollectionCount(0) - g0;
+                    g1 = GC.CollectionCount(1) - g1;
+                    g2 = GC.CollectionCount(2) - g2;
+                }
+                // The E1 verifier requires an explicit ViewPort on every Draw.
+                if ((route != "Batch" && verify(graph.NativeSelf, count) != 0) ||
+                    check(graph.NativeSelf, count, binding, 4, null, 0, null) != 0)
+                    throw new InvalidOperationException($"Invalid {route}/{binding}/{count}");
+                if (iteration < Preheat) continue;
+                results.Add(new
+                {
+                    count, binding, route, phase = instrument ? "allocation" : "time",
+                    build = Units(built - start, instrument), encode = Units(encoded - built, instrument),
+                    submit = Units(submitted - encoded, instrument), total = Units(submitted - start, instrument),
+                    g0, g1, g2, length = payload.Length,
+                    sha256 = Convert.ToHexString(SHA256.HashData(payload))
+                });
+            }
+        }
+        File.WriteAllText(output, JsonSerializer.Serialize(results));
+
+        static long Mark(bool allocation) => allocation ? GC.GetAllocatedBytesForCurrentThread() : Stopwatch.GetTimestamp();
+        static long Units(long delta, bool allocation) => allocation ? delta : (long)Math.Round(delta * 1e9 / Stopwatch.Frequency);
+    }
+
     private sealed record Sample(string route, uint draws, string phase, uint crossings,
                                  long? nanoseconds, long? managedBytes, long? nativeBytes);
 
@@ -220,6 +286,11 @@ internal static unsafe class GraphBuilderBenchmark
             verify = (delegate* unmanaged<IntPtr, uint, int>)NativeLibrary.GetExport(library, "GraphBenchmarkVerify");
             allocations = (delegate* unmanaged<int, long>)NativeLibrary.GetExport(library, "GraphBenchmarkAllocations");
             string profile = Environment.GetEnvironmentVariable("CASCADED_GRAPH_CAPACITY");
+            if (profile == "recorder")
+            {
+                Recorder(library, output, rotation);
+                return;
+            }
             if (profile is "baseline" or "candidate")
             {
                 Capacity(library, output, profile == "candidate");

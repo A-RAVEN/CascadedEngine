@@ -51,6 +51,8 @@ def run(backend, build, results, native_only):
         raise RuntimeError("缺少原生转移及快照复用验证")
     if not native_only and "verified repeated managed snapshots" not in text:
         raise RuntimeError("缺少独立托管工程两图快照重复执行结果")
+    if not native_only and "[graph-recorder] verified rollback, ownership and collection" not in text:
+        raise RuntimeError("缺少托管录制器回滚、资源保活和回收结果")
     if not native_only and "verified snapshot and three byte-identical images" not in text:
         raise RuntimeError("缺少托管快照及三份像素对照结果")
     if re.search(r"VUID-|D3D12 ERROR|Validation Error:", text):

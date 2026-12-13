@@ -27,6 +27,7 @@ public sealed class Game : IGameScript, IProjectModules
         TwoTriangles(graphs[0], graphs[2], colors[0]);
         ComputeAndDraw(device, graphs[1], colors[1], colors[2]);
         CheckRejectedAppend(device, graphs[2], colors[0]);
+        CheckSharedBuffers(device, colors[0]);
     }
 
     private static VertexAttribute Attribute(string name, uint offset) => new()
@@ -134,5 +135,52 @@ public sealed class Game : IGameScript, IProjectModules
             throw new InvalidOperationException("Stale buffer changed the graph", ex);
         }
         throw new InvalidOperationException("A disposed buffer was accepted");
+    }
+
+    private static void CheckSharedBuffers(CRenderBackend device, ImageHandle target)
+    {
+        GPUBuffer Allocate() => device.CreateGPUBuffer(new GPUBufferDescriptor { count = 3, stride = 24 },
+            EBufferUsage.eVertexBuffer | EBufferUsage.eDataDst);
+        using var shared = Allocate();
+        using var distinct = Allocate();
+        using var scratch = GPUGraph.Create();
+        var sharedHandle = BufferHandle.FromGPUBuffer(shared);
+        var draw = DrawCall.New().SetVertexBuffer("v", sharedHandle).Draw(3);
+        var prefix = DrawCall.New().SetVertexBuffer("v", BufferHandle.FromName("prefix")).Draw(3);
+        var batch = ColorBatch().DrawCall(prefix).DrawCall(draw).DrawCall(draw);
+        var first = ColorPass(target).Batch(batch);
+        var second = ColorPass(target).Batch(ColorBatch().DrawCall(prefix)).Batch(batch);
+        // A second handle wrapper denotes the same owner. A distinct resource
+        // added later must not be retained by either of the frozen parents.
+        batch.DrawCall(DrawCall.New().SetVertexBuffer("v", BufferHandle.FromGPUBuffer(shared)).Draw(3));
+        draw.SetVertexBuffer("v", BufferHandle.FromGPUBuffer(distinct));
+        batch.DrawCall(draw);
+        var third = ColorPass(target).Batch(batch);
+        var fourth = ColorPass(target).Batch(ColorBatch().DrawCall(prefix))
+            .Batch(ColorBatch().DrawCall(draw));
+        scratch.Rast(first).Rast(second).Rast(third).Rast(fourth);
+
+        void Reject(RenderPass pass, int batchIndex, int drawIndex)
+        {
+            var before = scratch.GetPassIndices();
+            try { scratch.Rast(pass); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains($"Batch[{batchIndex}]") &&
+                ex.Message.Contains($"Draw[{drawIndex}]") && ex.Message.Contains("GPUBuffer"))
+            {
+                if (before.SequenceEqual(scratch.GetPassIndices())) return;
+                throw new InvalidOperationException("Rejected resource changed scratch graph", ex);
+            }
+            throw new InvalidOperationException("Disposed GPUBuffer accepted");
+        }
+
+        distinct.Dispose();
+        Reject(third, 0, 4);
+        Reject(fourth, 1, 0);
+        scratch.Rast(first).Rast(second);
+        shared.Dispose();
+        Reject(first, 0, 1);
+        Reject(second, 1, 1);
+        if (scratch.GetPassIndices().Length != 6)
+            throw new InvalidOperationException("Unexpected successful append count");
     }
 }
