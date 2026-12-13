@@ -152,7 +152,7 @@ namespace graphics_backend
 		// CAUTION: Caller MUST ensure all GPU work using these command buffers
 		// has completed before invoking Reset(). VulkanFrameContext::Aquire()
 		// (VulkanFrameManager.cpp) documents that SubmitBatches performs
-		// per-batch waitForFences + resetFences, guaranteeing GPU completion
+		// queue completion waits + resetFences, guaranteeing GPU completion
 		// before the frame-level Reset() is reached.
 		auto device = GetDevice();
 		// Free per-call allocated command buffers before resetting pools

@@ -1,0 +1,36 @@
+d3d12-TestComputeBuffer.log
+[frame-reuse] verified 105 uploads
+[frame-reuse] queue dependencies 24
+d3d12-TestDoublePass.log
+d3d12-TestGPUTiming.log
+d3d12-TestTriangleWithConstantColor.log
+d3d12-TestTriangleWithImageBuffer.log
+vulkan-TestComputeBuffer.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+[0m[frame-reuse] verified 105 uploads
+vulkan-TestDoublePass.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+[0m[merged] submits=1 waits=1 aliases=11
+vulkan-TestGPUTiming.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-TestTriangleWithConstantColor.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-TestTriangleWithImageBuffer.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-automatic-offscreen.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-automatic-window.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-editor.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-explicit-offscreen.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.
+vulkan-explicit-window.log
+Current Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT.

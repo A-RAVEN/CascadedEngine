@@ -201,12 +201,8 @@ namespace graphics_backend
 
 		if (!m_FirstFrame)
 		{
-			// NOTE: Fence wait removed — SubmitBatches already does per-batch
-			// waitForFences + resetFences after every submit, so all GPU work
-			// (and semaphore consumptions) are guaranteed complete by frame end.
-			// Waiting here on an already-reset (unsignaled) fence would deadlock.
-			// TODO: For async frames-in-flight, restore fence wait here and remove
-			// the per-batch CPU serialization in SubmitBatches.
+			// SubmitBatches retires all submitted work before returning.
+			// The completion fences have already been reset at this point.
 
 			// ResetDescriptorPool: vkResetDescriptorPool implicitly returns ALL descriptor
 			// sets in the pool to the initial state — their contents are discarded.
@@ -215,12 +211,8 @@ namespace graphics_backend
 			// makes descriptor write caching infeasible with the current per-frame
 			// pool reset strategy. See ResetDescriptorPool() method docs.
 			//
-			// F22 PRECONDITION (frozen by design): vkResetDescriptorPool / resetCommandPool
-			// require no GPU work to be in flight on these resources. This holds because
-			// SubmitBatches performs per-batch waitForFences + resetFences, guaranteeing GPU
-			// completion before this frame-level Reset is reached. If async frames-in-flight
-			// are ever introduced (see TODO above), a frame-level fence wait MUST be
-			// restored here BEFORE the pool resets — do not remove the serialization first.
+			// If multiple frames are ever in flight, wait for this slot's
+			// last use before resetting the descriptor and command pools.
 			resourceManager.ResetDescriptorPool();
 			resourceManager.Reset();
 		}

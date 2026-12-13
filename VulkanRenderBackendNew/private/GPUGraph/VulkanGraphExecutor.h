@@ -146,14 +146,7 @@ namespace graphics_backend
 	{
 		castl::vector<VulkanImageBarrier> imageBarriers;
 		castl::vector<VulkanBufferBarrier> bufferBarriers;
-		// Cross-alias memory dependencies (vkMemoryBarrier): two graph resources aliasing the same
-		// memory offset, used at non-overlapping batches with at least one write, benefit from a
-		// memory barrier at the later resource's first-use batch. NOTE (best-effort, submission-
-		// local): each batch is its OWN vkQueueSubmit, so this barrier only orders memory within
-		// one submit and does NOT span back to the previous batch. True cross-batch memory
-		// correctness rides on the same-queue waitForFences serialization (execution ordering) +
-		// device-local coherence. This field does NOT claim to establish a cross-submission
-		// dependency. See AddAliasedResourceMemoryDependencies() comment.
+		// Protect non-overlapping lifetimes that share a physical allocation.
 		castl::vector<vk::MemoryBarrier> memoryBarriers;
 
 		void AddImageBarrier(ImageHandle const& handle, vk::ImageMemoryBarrier const& barrier);
@@ -191,6 +184,12 @@ namespace graphics_backend
 
 		VulkanExecutorRWState batchRWStates;
 		bool anyComputeQueueOperations = false;
+
+		bool NeedsComputeCommands() const
+		{
+			return computeAquireBarriers.AnyBarrier() || computeReleaseBarriers.AnyBarrier()
+				|| anyComputeQueueOperations || computeCBufferBarriers.AnyBarrier();
+		}
 
 		VulkanRenderStateBarriers& GetAquireBarriers(EGPUQueueTypeFlags queueFlags);
 		VulkanRenderStateBarriers& GetReleaseBarriers(EGPUQueueTypeFlags queueFlags);
@@ -319,13 +318,7 @@ namespace graphics_backend
 		// longer relies on the hardcoded batch 0 from the top-level Foreach. Requires the
 		// Get*HandleToResource accessors to map handle→resourceId.
 		void ExtendGraphResourceLifetimes();
-		// D-C cross-alias (best-effort, submission-local): detect graph resources that alias the same
-		// (blockIndex, offset) with non-overlapping lifetimes and insert a vkMemoryBarrier at the
-		// later alias's first-use batch. NOTE: each batch is its OWN vkQueueSubmit, so the barrier is
-		// submission-local — it does NOT establish a cross-submission dependency. True cross-batch
-		// memory correctness rides on same-queue waitForFences serialization (execution ordering) +
-		// device-local coherence. Kept as a harmless within-submission ordering; not claimed to be a
-		// cross-submission memory dependency.
+		// Place the memory dependency at the later alias's first use.
 		void AddAliasedResourceMemoryDependencies();
 
 		// Phase 2: Build dependency-free batches
@@ -350,11 +343,11 @@ namespace graphics_backend
 		int GetQueueFamilyIndex(EGPUQueueType queueType) const;
 
 		// Helpers
-		void RecordBatchCommands(VulkanGPUExecutionBatch& batch, GPUGraph const& graph);
+		void RecordBatchCommands(VulkanGPUExecutionBatch& batch, GPUGraph const& graph, bool afterDirectBatch);
 		void RecordRenderPass(VulkanGPUExecutionBatch& batch, uint32_t rasterPassID, GPUGraph const& graph);
 		void RecordComputePass(VulkanGPUExecutionBatch& batch, uint32_t computePassID, GPUGraph const& graph, bool asyncCompute);
 		void RecordTransferPass(VulkanGPUExecutionBatch& batch, uint32_t transferPassID, GPUGraph const& graph);
-		void SubmitBatches(GPUGraph const& graph);
+		void SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined);
 		void ApplyExternalResourceStates();
 		void PresentWindows(GPUGraph const& graph);
 		void Reset();

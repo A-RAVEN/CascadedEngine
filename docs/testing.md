@@ -562,3 +562,15 @@ python Tools/profile_graph_submission.py --backend d3d12 --output tmp/g1-after
 ```
 
 正常输出包含 verified 105 uploads 与 queue dependencies 24。checks.csv 应无局部围栏重建，历史采样的 fenceRebuild 字段仍可解析。
+
+## Vulkan 提交合并和同步回归
+
+```powershell
+python Tools/check_frame_submission.py --output tmp/frame-submission
+python Tools/profile_graph_submission.py --backend vulkan --verify-merged --output tmp/g2-after
+python Tools/check_viewport_lifecycle.py --backend vulkan --build out/build/x64-relWithDebugInfo --results tmp/g2-views
+```
+
+check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，需要安装 Vulkan SDK 的验证层。该检查与正式计时分开。TestDoublePass 将已知颜色经过五张临时图像传递到外部目标，连续八轮验证全部像素并要求实际发生别名复用，每张图只有一次提交和一次围栏等待。另跑异步计算、上传、GPU 计时、采样纹理和常量颜色。即便测试程序返回成功，VUID、同步错误或未确认验证层启用也会失败。使用 --backend d3d12 可单独执行 G1 回归。
+
+--verify-merged 仅用于三个已知纯图形队列样例，核对有诊断事件的每一帧。带独立计算命令的其他图仍按原队列依赖提交。

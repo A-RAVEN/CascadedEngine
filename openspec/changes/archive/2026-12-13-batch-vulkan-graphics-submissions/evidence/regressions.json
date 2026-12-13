@@ -1,0 +1,122 @@
+{
+  "g2-regression-d3d12-TestComputeBuffer": [
+    {
+      "name": "TestComputeBuffer",
+      "status": "pass",
+      "duration_ms": 278,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-d3d12-TestDoublePass": [
+    {
+      "name": "TestDoublePass",
+      "status": "pass",
+      "duration_ms": 223,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-d3d12-TestGPUTiming": [
+    {
+      "name": "TestGPUTiming",
+      "status": "pass",
+      "duration_ms": 125,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-d3d12-TestTriangleWithConstantColor": [
+    {
+      "name": "TestTriangleWithConstantColor",
+      "status": "pass",
+      "duration_ms": 98,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-d3d12-TestTriangleWithImageBuffer": [
+    {
+      "name": "TestTriangleWithImageBuffer",
+      "status": "pass",
+      "duration_ms": 93,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-vulkan-TestComputeBuffer": [
+    {
+      "name": "TestComputeBuffer",
+      "status": "pass",
+      "duration_ms": 408,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-vulkan-TestDoublePass": [
+    {
+      "name": "TestDoublePass",
+      "status": "pass",
+      "duration_ms": 249,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-vulkan-TestGPUTiming": [
+    {
+      "name": "TestGPUTiming",
+      "status": "pass",
+      "duration_ms": 164,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-vulkan-TestTriangleWithConstantColor": [
+    {
+      "name": "TestTriangleWithConstantColor",
+      "status": "pass",
+      "duration_ms": 184,
+      "exit_code": 0
+    }
+  ],
+  "g2-regression-vulkan-TestTriangleWithImageBuffer": [
+    {
+      "name": "TestTriangleWithImageBuffer",
+      "status": "pass",
+      "duration_ms": 136,
+      "exit_code": 0
+    }
+  ],
+  "g2-views-vulkan-automatic-offscreen": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 471,
+      "exit_code": 0
+    }
+  ],
+  "g2-views-vulkan-automatic-window": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 638,
+      "exit_code": 0
+    }
+  ],
+  "g2-views-vulkan-editor": [
+    {
+      "name": "TestEditorAgentControl",
+      "status": "pass",
+      "duration_ms": 29121,
+      "exit_code": 0
+    }
+  ],
+  "g2-views-vulkan-explicit-offscreen": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 72,
+      "exit_code": 0
+    }
+  ],
+  "g2-views-vulkan-explicit-window": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 261,
+      "exit_code": 0
+    }
+  ]
+}

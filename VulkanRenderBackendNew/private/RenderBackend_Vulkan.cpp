@@ -324,7 +324,11 @@ namespace graphics_backend
 		// query is kept defensively and gates m_PipelineLibrarySupported. Feature-unsupported
 		// devices fall back to the monolithic pipeline path (m_PipelineLibrarySupported=false).
 		vk::PhysicalDeviceFeatures deviceFeatures{};
+		// The constant-color vertex shader declares SPIR-V DrawParameters.
+		// Carry only this queried Vulkan 1.1 feature into device creation.
+		vk::PhysicalDeviceShaderDrawParametersFeatures drawParameters{};
 		vk::PhysicalDeviceVulkan13Features vulkan13Features{};
+		vulkan13Features.pNext = &drawParameters;
 		vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gplFeatures{};
 		gplFeatures.pNext = &vulkan13Features;
 		{
@@ -572,7 +576,7 @@ namespace graphics_backend
 		executor.CompileAndExecute(graph, std::move(frameContext));
 		executor.Release();
 
-		// SubmitBatches 已逐批 waitForFences；Finish 里再显式 waitIdle + 失效映射内存后读回（design D10）。
+		// SubmitBatches 已等待所提交的队列完成；Finish 里再显式 waitIdle + 失效映射内存后读回（design D10）。
 		if (!pTiming->Finish(this))
 		{
 			return nullptr;

@@ -1,0 +1,7 @@
+backend,project,surface,pairs,off,on,delta,deltaP95,medianPercent
+vulkan,Clear,offscreen,192,535350.0,558950.0,8900.0,306900,1.658
+vulkan,Clear,window,192,2227400.0,2265550.0,-19400.0,1066400,-1.128
+vulkan,Mesh3D,offscreen,192,3111450.0,3030900.0,-39150.0,1056700,-1.681
+vulkan,Mesh3D,window,192,3383200.0,3223700.0,-14850.0,1471000,-0.639
+vulkan,TwoPass2D,offscreen,192,1369500.0,1362600.0,8300.0,677900,0.657
+vulkan,TwoPass2D,window,192,2927800.0,2972850.0,35050.0,1296200,1.468

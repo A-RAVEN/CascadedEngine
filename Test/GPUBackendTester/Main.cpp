@@ -988,6 +988,57 @@ void TestDoublePass(TestContext& ctx)
 				)
 			);
 	};
+	if (ctx.backendName == "vulkan" && GetEnvironmentVariableA("CASCADED_VERIFY_MERGED_BATCHES", nullptr, 0))
+	{
+		// Consecutive images overlap for one pass, while images two hops
+		// apart can alias. The shader preserves red through all five blits.
+		auto install = reinterpret_cast<graph_probe::Install>(GetProcAddress(
+			GetModuleHandleA("VulkanRenderBackend.dll"), "InstallGraphSubmissionProbe"));
+		if (!install) throw std::runtime_error("Missing graph probe");
+		static thread_local int submits, waits, aliases;
+		auto target = CreateCaptureRT(ctx, 64, 64);
+		std::array<ImageHandle, 5> images{ ImageHandle(CANAME("Chain0")), ImageHandle(CANAME("Chain1")),
+			ImageHandle(CANAME("Chain2")), ImageHandle(CANAME("Chain3")), ImageHandle(CANAME("Chain4")) };
+		for (int frame = 0; frame < 8; ++frame)
+		{
+			auto graph = castl::make_shared<GPUGraph>();
+			for (auto& image : images)
+				graph->AllocImage(image, GPUTextureDescriptor::Create(64, 64, ETextureFormat::E_R8G8B8A8_UNORM));
+			graph->Rast(RenderPass::New(images[0], AttachmentConfig::Clear(
+				GraphicsClearValue::ClearColor(frame % 2 ? 1.f : 0.f, 0.f, 0.f, 1.f))));
+			for (size_t j = 0; j < images.size(); ++j)
+			{
+				auto texture = ctx.pGPUBackend->CreateShaderStruct(CANAME("SamplingTextureData"));
+				texture->SetImage(CANAME("testTexture"), images[j], GPUTextureView::CreateDefaultForRenderTarget());
+				texture->SetSampler(CANAME("testSampler"), TextureSamplerDescriptor::LinearClamp());
+				graph->Rast(blitPass(j + 1 < images.size() ? images[j + 1] : target)
+					.SetParam(CANAME("textureData"), texture));
+			}
+			auto scheduler = ctx.pThreadManager->NewScheduler();
+			submits = waits = aliases = 0;
+			{
+				struct ResetProbe { graph_probe::Install set; ~ResetProbe() { set(nullptr); } } reset{install};
+				install([](const char* stage, int64_t, int64_t, const void*) noexcept {
+					std::string_view name(stage);
+					if (name == "dispatch") ++submits;
+					if (name == "batchWait") ++waits;
+					if (name == "aliasBoundary") ++aliases;
+				});
+				ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+			}
+			std::cout << "[merged] submits=" << submits << " waits=" << waits << " aliases=" << aliases << std::endl;
+			if (submits != 1 || waits != 1 || aliases == 0)
+				throw std::runtime_error("Expected one submission with aliased intermediate images");
+			std::vector<uint8_t> bytes(64 * 64 * 4);
+			auto token = ctx.pGPUBackend->Readback(target, bytes);
+			if (!token) throw std::runtime_error("Chain readback rejected");
+			token->Wait();
+			for (size_t j = 0; j < bytes.size(); j += 4)
+				if (bytes[j] != (frame % 2 ? 255 : 0) || bytes[j + 1] || bytes[j + 2] || bytes[j + 3] != 255)
+					throw std::runtime_error("Stale aliased image in submission chain");
+		}
+	}
+
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
 	newGraph->Present(windowBackBuffer)
 		//.AllocAndUploadBuffer(vbuffer, testBuffer)

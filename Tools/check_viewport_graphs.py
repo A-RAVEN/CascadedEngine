@@ -16,11 +16,13 @@ BACKENDS = ("vulkan", "d3d12")
 PURPOSES = ("preview", "game")
 
 
-def run(exe, results, tag, backend, test, env, quiet=False):
+def run(exe, results, tag, backend, test, env, quiet=False, *, frames=1, capture_frame=None):
     log = results / f"{tag}.log"
     report = results / f"{tag}.json"
     report.unlink(missing_ok=True)
-    command = [exe, "--backend", backend, "--test", test, "--headless", "1", "--report", report]
+    command = [exe, "--backend", backend, "--test", test, "--headless", str(frames), "--report", report]
+    if capture_frame is not None:
+        command.extend(["--capture", str(capture_frame)])
     if quiet:
         command.extend(["--suite", "quiet"])
     # Each headless process cleans old logs in its working directory on startup.
@@ -36,7 +38,7 @@ def run(exe, results, tag, backend, test, env, quiet=False):
     cases = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
     if child.returncode or len(cases) != 1 or cases[0]["name"] != test or cases[0]["status"] != "pass":
         raise RuntimeError(f"{log} exit={child.returncode} report={cases}")
-    if re.search(r"VUID-|D3D12 ERROR|Validation Error:", output):
+    if re.search(r"VUID-|SYNC-HAZARD|D3D12 ERROR|Validation Error:", output):
         raise RuntimeError(f"{log} graphics API diagnostic")
     return output
 

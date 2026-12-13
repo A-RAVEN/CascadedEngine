@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <stdexcept>
 #include <GraphSubmissionProbe.h>
 #include <GPUGraph/VulkanGraphExecutor.h>
 #include <GPUGraph/VulkanGPUTiming.h>
@@ -610,7 +612,7 @@ namespace graphics_backend
 
 					m_CurrentFrameContext->EnsureWindowSync(windowIdx + 1, pWindow->GetSwapchainImageCount());
 
-					// Acquire semaphore is per-window (free due to per-batch CPU serialization).
+					// Acquire semaphore is per-window (reusable after graph completion).
 					vk::Semaphore acquireSem = m_CurrentFrameContext->GetAcquireSync(windowIdx);
 					graph_probe::Span image("acquireImage");
 					pWindow->AcquireNextImage(acquireSem);
@@ -806,24 +808,9 @@ namespace graphics_backend
 
 	void VulkanGraphExecutor::AddAliasedResourceMemoryDependencies()
 	{
-		// D-C cross-alias memory dependency (BEST-EFFORT, SUBMISSION-LOCAL — see honest note).
-		// Two graph resources may alias the same (blockIndex, offset) memory range only if their
-		// live batches do NOT overlap (VMA only reuses a freed virtual slot for a later allocation).
-		// Per Vulkan memory aliasing + VMA resource_aliasing an access where at least one side writes
-		// requires a memory dependency between the earlier resource's last use and the later one's
-		// first use. We insert a vkMemoryBarrier at the later alias's first-use batch.
-		//
-		// HONEST LIMITATION (adversarial-verified): each batch is submitted as its OWN vkQueueSubmit
-		// (SubmitBatches, commandBufferCount=1) with a host waitForFences between batches. A
-		// pipeline barrier's first sync scope is limited to commands in the SAME submission, so this
-		// vkMemoryBarrier is SUBMISSION-LOCAL: it orders memory within one batch's submit, but does
-		// NOT span back to the previous batch's separate submission. A true cross-submission memory
-		// dependency would require either a single-submission-all-batches model or per-batch
-		// signal/wait semaphores — a submission-model change out of scope here. Actual cross-batch
-		// ordering/memory correctness in this codebase therefore rides on the same-queue
-		// waitForFences serialization (execution ordering) + device-local coherence. The barrier is
-		// kept because it is harmless (within-submission ordering) and spec-valid on the direct
-		// queue; it is NOT claimed to be a cross-submission dependency.
+		// Order the previous alias's writes before using the same memory for a
+		// different resource. Independent queues additionally need their own
+		// semaphore dependencies. Keep the resource-specific layout transitions.
 		// For an optimal-tiling image, the later alias's first use transitions from
 		// VK_IMAGE_LAYOUT_UNDEFINED via its own image barrier (Internal image resources begin at
 		// eUndefined, so stale contents are discarded).
@@ -868,10 +855,11 @@ namespace graphics_backend
 
 				// Direct-queue: the direct command buffer is always created & submitted, and a
 				// compute pass with asyncCompute off runs on it too — so the barrier lands in
-				// batch.aquireBarriers (submission-local, spec-valid). We deliberately do NOT add to
+				// batch.aquireBarriers. We deliberately do NOT add to
 				// computeAquireBarriers: a compute-queue barrier cannot source a write performed on
 				// the graphics queue without a cross-queue semaphore (only present under
 				// hasCrossQueueSync), so that branch would be an ineffective/no-op dependency.
+				graph_probe::Span alias("aliasBoundary");
 				auto& batch = m_ExecutionBatches[cur.first];
 				batch.aquireBarriers.AddMemoryBarrier(mem);
 			}
@@ -2136,15 +2124,24 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 	// Task 3.3: CommandBuffer from FrameContext's CommandListManager
 	void VulkanGraphExecutor::Execute(GPUGraph const& graph)
 	{
+		// Do not flatten a graph containing a second queue. In particular,
+		// ownership transfers can require compute commands even without a dispatch.
+		const bool merge = m_ExecutionBatches.size() > 1 &&
+			std::none_of(m_ExecutionBatches.begin(), m_ExecutionBatches.end(),
+				[](auto const& batch) { return batch.NeedsComputeCommands(); });
+		castl::vector<vk::CommandBuffer> combined;
+		if (merge) combined.reserve(m_ExecutionBatches.size());
 		for (auto& batch : m_ExecutionBatches)
-			RecordBatchCommands(batch, graph);
-
-		SubmitBatches(graph);
+		{
+			RecordBatchCommands(batch, graph, !combined.empty());
+			if (merge) combined.push_back(batch.directCommandBuffer);
+		}
+		SubmitBatches(graph, combined);
 	}
 
 	// Task 3.3: Get CommandBuffer from FrameContext's CommandListManager
 	// Task 3.5: Staging buffer allocation via LinearMemoryManager
-	void VulkanGraphExecutor::RecordBatchCommands(VulkanGPUExecutionBatch& batch, GPUGraph const& graph)
+	void VulkanGraphExecutor::RecordBatchCommands(VulkanGPUExecutionBatch& batch, GPUGraph const& graph, bool afterDirectBatch)
 	{
 		CA_LOG_INFO("VulkanGraphExecutor: RecordBatchCommands entry");
 		auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
@@ -2203,10 +2200,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		};
 
 		// Task 4.1: Determine if compute command buffer is needed
-		bool needsComputeCmdBuf = batch.computeAquireBarriers.AnyBarrier()
-			|| batch.computeReleaseBarriers.AnyBarrier()
-			|| batch.anyComputeQueueOperations
-			|| batch.computeCBufferBarriers.AnyBarrier();
+		const bool needsComputeCmdBuf = batch.NeedsComputeCommands();
 
 		if (needsComputeCmdBuf)
 		{
@@ -2230,6 +2224,16 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		vk::CommandBufferBeginInfo beginInfo{};
 		beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
 		batch.directCommandBuffer.begin(beginInfo);
+		if (afterDirectBatch)
+		{
+			// Submission order alone is not a memory dependency. Cover writes
+			// including partially overlapping aliases before layout transitions.
+			vk::MemoryBarrier boundary{};
+			boundary.srcAccessMask = vk::AccessFlagBits::eMemoryWrite;
+			boundary.dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
+			batch.directCommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+				vk::PipelineStageFlagBits::eAllCommands, {}, boundary, {}, {});
+		}
 
 		// 计时（任务 3.1）：本批次从哪个槽位开始写时间戳。普通 ExecuteGraph 的 m_pTiming 为空，
 		// 整段计时逻辑不执行（design D6）。
@@ -2738,14 +2742,12 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		}
 	}
 
-	// Task 3.4: SubmitBatches — no more waitForFences(UINT64_MAX), use window semaphores for last batch
-	void VulkanGraphExecutor::SubmitBatches(GPUGraph const& graph)
+	void VulkanGraphExecutor::SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined)
 	{
 		graph_probe::Span submit("submit");
 		auto device = GetDevice();
 		auto const& queueContext = GetApp()->GetQueueContext();
 		auto graphicsQueue = device.getQueue(queueContext.GetGraphicsQueueFamily(), 0);
-		auto computeQueue = device.getQueue(queueContext.GetComputeQueueFamily(), 0);
 		auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
 
 		// Task 10.2: Extract window semaphore sync logic to lambda
@@ -2780,7 +2782,9 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				// semaphore; waiting on it would hang the GPU.
 				if (!pWindow || !pWindow->IsValid() || pWindow->IsAcquireFailed()) continue;
 				outWaitSems.push_back(m_CurrentFrameContext->GetAcquireSync(static_cast<uint32_t>(w)));
-				outWaitStages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+				// The swapchain layout transition can precede color output,
+				// including on the mixed-queue and single-batch paths.
+				outWaitStages.push_back(vk::PipelineStageFlagBits::eAllCommands);
 			}
 		};
 
@@ -2819,6 +2823,43 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			submitInfo.pSignalSemaphores = signalSems.empty() ? nullptr : signalSems.data();
 		};
 
+		// Only wait on a fence after a successful submit. A timeout must
+		// never reset an in-flight fence or release resources still in use.
+		auto complete = [&](vk::Queue queue, vk::Fence fence)
+		{
+			graph_probe::Span wait("batchWait");
+			auto result = device.waitForFences(fence, VK_TRUE, 5000000000ULL);
+			if (result == vk::Result::eTimeout)
+			{
+				CA_LOG_WARN("VulkanGraphExecutor: fence timeout after 5s, draining submitted queue");
+				queue.waitIdle();
+			}
+			else if (result != vk::Result::eSuccess)
+				throw std::runtime_error("Vulkan graph completion failed");
+			device.resetFences(fence);
+		};
+
+		if (!combined.empty())
+		{
+			castl::vector<vk::Semaphore> waits, signals;
+			castl::vector<vk::PipelineStageFlags> stages;
+			if (firstSwapchainBatch >= 0)
+				addAcquireWait(firstSwapchainBatch, waits, stages);
+			addPresentSignal(true, m_ExecutionBatches.back().hasFinalizePass, signals);
+			vk::SubmitInfo info{};
+			info.commandBufferCount = static_cast<uint32_t>(combined.size());
+			info.pCommandBuffers = combined.data();
+			wireSubmitSync(info, waits, signals, stages);
+			const auto fence = resourceManager.GetDirectFence();
+			{
+				graph_probe::Span dispatch("dispatch");
+				graphicsQueue.submit(info, fence);
+			}
+			complete(graphicsQueue, fence);
+			return;
+		}
+
+		vk::Queue computeQueue{};
 		for (size_t i = 0; i < m_ExecutionBatches.size(); ++i)
 		{
 			auto& batch = m_ExecutionBatches[i];
@@ -2828,6 +2869,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 			bool hasComputeCmdBuf = batch.computeCommandBuffer != vk::CommandBuffer{};
 			bool hasDirectCmdBuf = batch.directCommandBuffer != vk::CommandBuffer{};
+			if (hasComputeCmdBuf && !computeQueue)
+				computeQueue = device.getQueue(queueContext.GetComputeQueueFamily(), 0);
 			bool hasCrossQueueSync = hasComputeCmdBuf && hasDirectCmdBuf &&
 				(batch.computeAquireBarriers.AnyBarrier() || batch.computeReleaseBarriers.AnyBarrier());
 
@@ -2923,53 +2966,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				}
 			}
 
-			// Task 6.3: Batch ordering -- wait for batch N to complete before submitting batch N+1
-			{
-				if (directSubmitted)
-				{
-					vk::Fence directFence = resourceManager.GetDirectFence();
-					if (directFence)
-					{
-						graph_probe::Span fence("batchWait");
-						vk::Result waitResult = device.waitForFences(directFence, VK_TRUE, 5000000000ULL);
-						if (waitResult == vk::Result::eTimeout)
-						{
-							CA_LOG_ERR("VulkanGraphExecutor: waitForFences (direct) timed out after 5s");
-						}
-						else if (waitResult == vk::Result::eErrorDeviceLost)
-						{
-							CA_LOG_ERR("VulkanGraphExecutor: waitForFences (direct) DEVICE LOST");
-						}
-						else if (waitResult != vk::Result::eSuccess)
-						{
-							CA_LOG_ERR("VulkanGraphExecutor: waitForFences (direct) failed: {}", vk::to_string(waitResult));
-						}
-						device.resetFences(directFence);
-					}
-				}
-				if (computeSubmitted)
-				{
-					vk::Fence computeFence = resourceManager.GetComputeFence();
-					if (computeFence)
-					{
-						graph_probe::Span fence("batchWait");
-						vk::Result waitResult = device.waitForFences(computeFence, VK_TRUE, 5000000000ULL);
-						if (waitResult == vk::Result::eTimeout)
-						{
-							CA_LOG_ERR("VulkanGraphExecutor: waitForFences (compute) timed out after 5s");
-						}
-						else if (waitResult == vk::Result::eErrorDeviceLost)
-						{
-							CA_LOG_ERR("VulkanGraphExecutor: waitForFences (compute) DEVICE LOST");
-						}
-						else if (waitResult != vk::Result::eSuccess)
-						{
-							CA_LOG_ERR("VulkanGraphExecutor: waitForFences (compute) failed: {}", vk::to_string(waitResult));
-						}
-						device.resetFences(computeFence);
-					}
-				}
-			}
+			if (directSubmitted) complete(graphicsQueue, resourceManager.GetDirectFence());
+			if (computeSubmitted) complete(computeQueue, resourceManager.GetComputeFence());
 		}
 	}
 
@@ -3374,7 +3372,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			return false;
 		}
 
-		// 等到 GPU 完成之后才允许 CPU 读（design D10）。SubmitBatches 已经逐批 waitForFences，
+		// 等到 GPU 完成之后才允许 CPU 读（design D10）。SubmitBatches 已等待所提交的队列完成，
 		// 这里的 waitIdle 是显式兜底：结果对象不依赖帧上下文的 fence（design D5）。
 		try
 		{

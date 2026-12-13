@@ -135,7 +135,7 @@ namespace graphics_backend
 		// F19 PRECONDITION: rewinding page offsets reuses staging regions that GPU work
 		// may still reference. This is safe ONLY because the caller guarantees GPU
 		// completion before Reset() — VulkanFrameContext::Aquire() runs after
-		// SubmitBatches' per-batch waitForFences (single frame in flight). If async
+		// SubmitBatches' queue completion waits (single frame in flight). If async
 		// frames-in-flight are introduced, per-page fence tracking MUST be added here.
 		// Trim old pages: AllocUploadStagingBuffer only probes m_Pages.back(),
 		// so pages before the last are dead weight. Keep at least 1 page.

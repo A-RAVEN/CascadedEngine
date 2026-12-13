@@ -22,7 +22,7 @@ PAIRS = ['pairedOn', 'pairedOff', 'pairedOff', 'pairedOn'] * 16
 FRAMES = ['first'] + ['warmup'] * 5 + ['steady'] * 31 + ['capture', 'audit'] + PAIRS + ['resize', 'settle']
 REQUIRED = {'validate', 'slot', 'slotAcquire', 'setup', 'executor', 'compile',
             'resources', 'record', 'submit', 'dispatch', 'retire', 'release'}
-OPTIONAL = {'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
+OPTIONAL = {'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
 
 
 def capture(build, results, backend, project, surface, mode, trial):
@@ -198,7 +198,14 @@ def profile(args):
                 for mode in (('on', 'off') if i % 2 else ('off', 'on')):
                     pixels, resize, events = capture(args.build, results, *scenario, mode, i)
                     writer.writerows([*scenario, i, mode, pixels, resize, *event] for event in events)
-                    list(analyze(events, scenario[0], scenario[2], mode))
+                    frames = list(analyze(events, scenario[0], scenario[2], mode))
+                    if args.verify_merged and scenario[0] == 'vulkan':
+                        for kind, _, counts, calls in frames:
+                            if not calls:
+                                continue
+                            expected = sum(counts[key] for key in ROLES if key != 'idle')
+                            if counts['dispatch'] != expected or counts['batchWait'] != expected:
+                                raise ValueError(f'{scenario} {kind}: expected one submit and wait per graph, got {counts}')
 
 
 def summarize(folder, runs):
@@ -226,7 +233,7 @@ def summarize(folder, runs):
                               'call', 'role', 'start', 'end', *stages])
         out = csv.writer(dest, lineterminator='\n')
         columns = sorted(REQUIRED | OPTIONAL | set(ROLES) | {'gpuQuery'})
-        fixed_columns = [col for col in columns if col not in ('idleWait', 'slotWait')]
+        fixed_columns = [col for col in columns if col not in ('idleWait', 'slotWait', 'aliasBoundary')]
         out.writerow(['backend', 'project', 'surface', 'trial', 'mode', 'pixels', 'resize', *columns])
         for (backend, project, surface, trial, mode, pixels, resize), events in groups.items():
             scenario = (backend, project, surface)
@@ -287,6 +294,8 @@ if __name__ == '__main__':
     parser.add_argument('--project', choices=PROJECTS)
     parser.add_argument('--runs', type=int, default=3)
     parser.add_argument('--summarize-only', action='store_true')
+    parser.add_argument('--verify-merged', action='store_true',
+                        help='Require one Vulkan dispatch and completion wait per single-queue fixture graph')
     parser.add_argument('--self-test', action='store_true')
     options = parser.parse_args()
     self_test()
