@@ -6,6 +6,9 @@
 // 链接用 `#pragma comment` 补齐（0.1⑤ 实测 CMakeLists/build.ninja 里没有 ws2_32）。
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifdef CA_TESTER_NVTX
+#include <nvtx3/nvToolsExt.h>
+#endif
 #pragma comment(lib, "ws2_32.lib")
 // editor-window-panel 3.2 ⑩：桌面验证的第二条捕获通道 —— DXGI Desktop Duplication 能抓到
 // independent-flip 交换链真实上屏内容（屏幕 DC 的 BitBlt 在 flip 呈现下可能只抓到窗口背景）。

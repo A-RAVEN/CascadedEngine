@@ -578,3 +578,7 @@ check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，
 ### G3 Vulkan 提交对照
 
 第三层执行 `python Tools/check_submission_pairs.py`。将合并路径的模拟提交数从 2 改为 4、改变像素或破坏配对长度必须被拒绝。真实窗口和离屏分别用 `python Tools/benchmark_vulkan_pairs.py --project Mesh3D --surface window --output tmp/mesh-window` 与 `--surface offscreen --output tmp/mesh-offscreen`。两个模式的窗口提交数相同或出现像素差异时失败。参数与统计口径见 Tools/SubmissionProfiling.md。
+
+### G4 Nsight Vulkan 追踪
+
+第三层运行 `python Tools/check_trace_vulkan.py`，覆盖空 NVTX、丢失提交、GPU 调试标签重复计时、无效指标和权限错误。Windows 上按 Tools/SubmissionProfiling.md 的 Systems 和 Graphics 示例分开跑。Systems 必须拿到 1000 个主线程稳定帧并逐帧关联提交和命令缓冲，Graphics 必须生成非空轨迹和真实 SM 活动。标记关闭后复跑 `python Tools/check_frame_submission.py`。

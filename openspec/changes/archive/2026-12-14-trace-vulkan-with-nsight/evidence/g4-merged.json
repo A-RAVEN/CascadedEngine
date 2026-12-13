@@ -1,0 +1,45 @@
+{
+  "ticks": 1000,
+  "gpu_labels": {
+    "main/render[0]": 1370,
+    "presentGraph/render[0]": 1369,
+    "transfer": 1371
+  },
+  "median": {
+    "acquireImage": 2645.0,
+    "batchWait": 356977.5,
+    "buffers": 4.0,
+    "compile": 26996.5,
+    "dispatch": 121840.5,
+    "gpuCommands": 55556.0,
+    "gpuSpan": 60386.5,
+    "idle": 399015.5,
+    "main": 1263349.0,
+    "present": 306891.0,
+    "presentGraph": 821297.0,
+    "record": 670613.5,
+    "resources": 669178.5,
+    "retire": 577333.5,
+    "submitToStart": 272921.0,
+    "submits": 2.0,
+    "tick": 2980952.5,
+    "vkAcquireNextImageKHR": 1313.0,
+    "vkDeviceWaitIdle": 395824.0,
+    "vkQueuePresentKHR": 267541.0,
+    "vkQueueSubmit": 108305.0,
+    "vkWaitForFences": 345158.5,
+    "waits": 2.0
+  },
+  "pixels": "5200292676298989267",
+  "kind": "systems",
+  "project": "Mesh3D",
+  "surface": "window",
+  "path": "merged",
+  "version": "NVIDIA Nsight Systems version 2026.6.1.251-266139333969v0",
+  "sha256": {
+    "GPUBackendTester.exe": "6717460e0a6a8a8e4d46a930c2bfe4e09d4ac42fa0fac2abd20d2166a7460766",
+    "VulkanRenderBackend.dll": "77bed04a680cb218191c1918a697844d65c830c9a47977c95cce2cfd58afe1ae",
+    "Scripting.Managed.dll": "a1c7bf2d5d667ad04f19b7fadb53a7324e9f60ce419da8cbc50c3546a2143939",
+    "GameScripts.dll": "49d2ce7efb5b149d9837aa42b991dbf2e8a7f5174470104157a2cafd00c8d97e"
+  }
+}

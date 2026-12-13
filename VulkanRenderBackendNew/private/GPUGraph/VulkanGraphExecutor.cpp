@@ -20,6 +20,10 @@
 
 // Scoped to the tester's render thread. Default and mixed-queue paths are unchanged.
 static thread_local bool forceBatchSubmissions = false;
+extern "C" __declspec(dllexport) void InstallGraphAnnotations(graph_probe::Annotate callback)
+{
+	graph_probe::annotate = callback;
+}
 extern "C" __declspec(dllexport) void SetBatchSubmissionControl(bool enabled)
 {
 	forceBatchSubmissions = enabled;
@@ -27,6 +31,34 @@ extern "C" __declspec(dllexport) void SetBatchSubmissionControl(bool enabled)
 
 namespace graphics_backend
 {
+	namespace
+	{
+		// Resolve dispatch against the current device only for annotated runs.
+		struct PassLabel
+		{
+			VkCommandBuffer command;
+			PFN_vkCmdEndDebugUtilsLabelEXT end = nullptr;
+
+			template<class Name>
+			PassLabel(vk::Device device, vk::CommandBuffer buffer, Name makeName) : command(buffer)
+			{
+				if (!graph_probe::annotate) return;
+				auto begin = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+					VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(device, "vkCmdBeginDebugUtilsLabelEXT"));
+				if (!begin) return;
+				end = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+					VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr(device, "vkCmdEndDebugUtilsLabelEXT"));
+				if (!end) return;
+				auto name = makeName();
+				VkDebugUtilsLabelEXT info{};
+				info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+				info.pLabelName = name.c_str();
+				begin(command, &info);
+			}
+			PassLabel(PassLabel const&) = delete;
+			~PassLabel() { if (end) end(command); }
+		};
+	}
 	// vulkan-gpu-queries（任务 3.1）：计时结果里 pass 的名称规则，与 D3D12 侧一致（design D3）：
 	// 渲染 pass 取 RenderPass::GetName()，无效时 render[<原始序号>]；计算 pass 用 compute[<原始序号>]。
 	static castl::string GetRenderPassTimingName(GPUGraph const& graph, uint32_t rasterPassID)
@@ -2371,6 +2403,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				GetRenderPassTimingName(graph, rasterPassID), EGPUQueueType::eDirect);
 		}
 
+		PassLabel label(GetDevice(), cmdBuf, [&] {
+			auto const* role = graph.GetFinalizePass().m_PresentBackBuffers.empty() ? "main/" : "presentGraph/";
+			return castl::string(role) + GetRenderPassTimingName(graph, rasterPassID);
+		});
 		cmdBuf.beginRenderPass(renderPassBegin, vk::SubpassContents::eInline);
 
 		for (size_t batchID = 0; batchID < rasterPass.GetDrawCallBatches().size(); ++batchID)
@@ -2516,6 +2552,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		// 计时（任务 3.1）：用哪个查询池取决于实际记录在哪个命令缓冲区；结果里的 queue 反映实际队列
 		// —— compute 命令缓冲区提交到独立计算队列时才报 eCompute，回退到图形队列时如实报 eDirect
 		// （spec 场景二）。
+		PassLabel label(GetDevice(), targetCmdBuf, [&] { return GetComputePassTimingName(computePassID); });
 		bool const onComputeCommandBuffer = (batch.computeCommandBuffer != vk::CommandBuffer{})
 			&& (targetCmdBuf == batch.computeCommandBuffer);
 		if (m_pTiming != nullptr)
@@ -2619,6 +2656,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		auto& transferPass = graph.GetDataTransfers()[transferPassID];
 		auto cmdBuf = batch.directCommandBuffer;
 		auto device = GetDevice();
+		PassLabel label(device, cmdBuf, [] { return castl::string("transfer"); });
 		auto const& uploadDataHolder = graph.GetUploadDataHolder();
 		auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
 		auto& stagingManager = resourceManager.GetStagingMemoryManager();

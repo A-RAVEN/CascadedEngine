@@ -13,6 +13,12 @@ set(Header_List
 )
 
 add_executable(${PROJECT_NAME} ${Header_List} ${Source_List})
+# NVTX 3 is header-only. Keep the toolkit off the engine and public include paths.
+find_path(CA_NVTX_INCLUDE_DIR nvtx3/nvToolsExt.h HINTS "$ENV{CUDA_PATH}/include")
+if(CA_NVTX_INCLUDE_DIR)
+    target_include_directories(${PROJECT_NAME} PRIVATE "${CA_NVTX_INCLUDE_DIR}")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE CA_TESTER_NVTX=1)
+endif()
 if(MSVC)
     set_source_files_properties(Main.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()

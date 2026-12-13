@@ -28,6 +28,25 @@ void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
         check(control.set != nullptr, "missing Vulkan submission control");
         control.set(path == "batch");
     }
+    struct AnnotationScope
+    {
+        graph_probe::InstallAnnotations attach = nullptr;
+        ~AnnotationScope() { if (attach) attach(nullptr); }
+    } annotations;
+    if (EnvTextA("CASCADED_NSIGHT") == "1")
+    {
+#ifdef CA_TESTER_NVTX
+        annotations.attach = reinterpret_cast<graph_probe::InstallAnnotations>(
+            GetProcAddress(module, "InstallGraphAnnotations"));
+        check(annotations.attach != nullptr, "Vulkan graph annotations missing");
+        annotations.attach([](const char* stage) noexcept {
+            if (stage) nvtxRangePushA(stage);
+            else nvtxRangePop();
+        });
+#else
+        check(false, "reconfigure GPUBackendTester with NVTX 3 headers");
+#endif
+    }
     castl::shared_ptr<IWindow> parent;
     if (window && !mesh)
     {
@@ -55,9 +74,15 @@ void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
         if (mesh) SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", buffer.frame ? "cached" : "create");
         if (window) ctx.pWindowSystem->UpdateSystem();
         install(attached ? collect : nullptr);
+#ifdef CA_TESTER_NVTX
+        if (annotations.attach) nvtxRangePushA(kind);
+#endif
         auto start = graph_probe::Now();
         int rc = host->Tick(.016);
         collect(kind, start, graph_probe::Now(), nullptr);
+#ifdef CA_TESTER_NVTX
+        if (annotations.attach) nvtxRangePop();
+#endif
         install(nullptr);
         check(rc > 0, host->LastError());
         ++buffer.frame;
