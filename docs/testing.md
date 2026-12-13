@@ -574,3 +574,7 @@ python Tools/check_viewport_lifecycle.py --backend vulkan --build out/build/x64-
 check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，需要安装 Vulkan SDK 的验证层。该检查与正式计时分开。TestDoublePass 将已知颜色经过五张临时图像传递到外部目标，连续八轮验证全部像素并要求实际发生别名复用，每张图只有一次提交和一次围栏等待。另跑异步计算、上传、GPU 计时、采样纹理和常量颜色。即便测试程序返回成功，VUID、同步错误或未确认验证层启用也会失败。使用 --backend d3d12 可单独执行 G1 回归。
 
 --verify-merged 仅用于三个已知纯图形队列样例，核对有诊断事件的每一帧。带独立计算命令的其他图仍按原队列依赖提交。
+
+### G3 Vulkan 提交对照
+
+第三层执行 `python Tools/check_submission_pairs.py`。将合并路径的模拟提交数从 2 改为 4、改变像素或破坏配对长度必须被拒绝。真实窗口和离屏分别用 `python Tools/benchmark_vulkan_pairs.py --project Mesh3D --surface window --output tmp/mesh-window` 与 `--surface offscreen --output tmp/mesh-offscreen`。两个模式的窗口提交数相同或出现像素差异时失败。参数与统计口径见 Tools/SubmissionProfiling.md。

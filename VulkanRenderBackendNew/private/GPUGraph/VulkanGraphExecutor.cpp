@@ -18,6 +18,13 @@
 #include <HashKeys.h>
 #include <chrono>
 
+// Scoped to the tester's render thread. Default and mixed-queue paths are unchanged.
+static thread_local bool forceBatchSubmissions = false;
+extern "C" __declspec(dllexport) void SetBatchSubmissionControl(bool enabled)
+{
+	forceBatchSubmissions = enabled;
+}
+
 namespace graphics_backend
 {
 	// vulkan-gpu-queries（任务 3.1）：计时结果里 pass 的名称规则，与 D3D12 侧一致（design D3）：
@@ -2126,7 +2133,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 	{
 		// Do not flatten a graph containing a second queue. In particular,
 		// ownership transfers can require compute commands even without a dispatch.
-		const bool merge = m_ExecutionBatches.size() > 1 &&
+		const bool merge = m_ExecutionBatches.size() > 1 && !forceBatchSubmissions &&
 			std::none_of(m_ExecutionBatches.begin(), m_ExecutionBatches.end(),
 				[](auto const& batch) { return batch.NeedsComputeCommands(); });
 		castl::vector<vk::CommandBuffer> combined;

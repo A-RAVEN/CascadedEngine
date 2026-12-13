@@ -1,0 +1,44 @@
+{
+  "project": "Mesh3D",
+  "surface": "offscreen",
+  "pairs": 10,
+  "warmup": 300,
+  "frames": 1000,
+  "os": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "sha256": {
+    "GPUBackendTester.exe": "3e1a696f29595a9524d69517edd35eeb183412a84d7905af76df7bc782f352b3",
+    "VulkanRenderBackend.dll": "b609ec1eba327b4ad8e2f11a12c34633cc2df472492a8c2a54862e47b9a64789",
+    "Scripting.Managed.dll": "60cf13a9d9343688efcf0210a838c76611ef44898a59eff9a9e85197d8bd75dc",
+    "GameScripts.dll": "7f08b199ebb2f289e454b25900584ac14f80bc1f16c17e5277b8796b816e846d"
+  },
+  "cpu_samples": true,
+  "gpu_samples": true,
+  "p50": {
+    "batch_ms": 2.7287,
+    "merged_ms": 2.8392,
+    "delta_pct": -16.623242232215862,
+    "ci95_pct": [
+      -33.169060850721756,
+      59.96446071832426
+    ]
+  },
+  "p95": {
+    "batch_ms": 4.1753,
+    "merged_ms": 5.26205,
+    "delta_pct": -7.899023831446561,
+    "ci95_pct": [
+      -34.318691995588495,
+      77.12424029920524
+    ]
+  },
+  "p99": {
+    "batch_ms": 5.0509,
+    "merged_ms": 6.15945,
+    "delta_pct": -12.407166484415981,
+    "ci95_pct": [
+      -34.010974989724495,
+      78.65663900414938
+    ]
+  }
+}

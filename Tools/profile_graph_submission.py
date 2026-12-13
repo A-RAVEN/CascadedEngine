@@ -25,13 +25,16 @@ REQUIRED = {'validate', 'slot', 'slotAcquire', 'setup', 'executor', 'compile',
 OPTIONAL = {'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
 
 
-def capture(build, results, backend, project, surface, mode, trial):
+def capture(build, results, backend, project, surface, mode, trial, *, path=None):
     tag = f'{backend}-{project}-{surface}-{trial}-{mode}'
     env = {k: v for k, v in os.environ.items() if not k.startswith('CASCADED_')}
     env.update(CASCADED_GAME_ASSEMBLY=str(build / 'render-fixtures' / project / 'GameScripts.dll'),
                CASCADED_EDITOR='0', CASCADED_PIPELINE_PROBE='1',
                CASCADED_TEST_VIEWPORT_PROJECT=project, CASCADED_TEST_VIEWPORT_PURPOSE='game',
                CASCADED_SUBMISSION_PROBE=mode)
+    if path:
+        tag += '-' + path
+        env['CASCADED_SUBMISSION_PATH'] = path
     if surface == 'window':
         env['CASCADED_SUBMISSION_WINDOW'] = '1'
     else:
@@ -127,13 +130,13 @@ def startup_roles(spans):
         spans[index] = (tid, 'initialization', a, b)
 
 
-def analyze(events, backend, surface, mode):
+def analyze(events, backend, surface, mode, schedule=FRAMES):
     frames = defaultdict(list)
     for frame, thread, name, a, b in events:
         frames[int(frame)].append((int(thread), name, int(a), int(b)))
-    if sorted(frames) != list(range(len(FRAMES))):
+    if sorted(frames) != list(range(len(schedule))):
         raise ValueError('missing or extra frame')
-    for frame, kind in enumerate(FRAMES):
+    for frame, kind in enumerate(schedule):
         spans = frames[frame]
         thread, label, start, end = spans.pop()
         if label != kind or end <= start:

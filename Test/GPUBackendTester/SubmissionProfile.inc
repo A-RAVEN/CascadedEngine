@@ -13,6 +13,21 @@ void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
     auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
     auto install = reinterpret_cast<graph_probe::Install>(GetProcAddress(module, "InstallGraphSubmissionProbe"));
     check(install != nullptr, "missing CPU probe entry");
+    auto const path = EnvTextA("CASCADED_SUBMISSION_PATH");
+    bool const benchmark = !path.empty();
+    struct SubmissionControl
+    {
+        using Set = void (*)(bool);
+        Set set = nullptr;
+        ~SubmissionControl() { if (set) set(false); }
+    } control;
+    if (benchmark)
+    {
+        check(!trace && (path == "batch" || path == "merged"), "invalid submission benchmark");
+        control.set = reinterpret_cast<SubmissionControl::Set>(GetProcAddress(module, "SetBatchSubmissionControl"));
+        check(control.set != nullptr, "missing Vulkan submission control");
+        control.set(path == "batch");
+    }
     castl::shared_ptr<IWindow> parent;
     if (window && !mesh)
     {
@@ -63,10 +78,12 @@ void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
         if (std::string_view(event.name) == "main" && event.identity != first.U64("graphSelf"))
             event.name = "initialization";
     check(first.Get("size") == "320x240", "unexpected initial size " + first.Get("size"));
-    for (int i = 0; i < 5; ++i) tick("warmup", trace);
-    for (int i = 0; i < 31; ++i) tick("steady", trace);
+    int const warmup = benchmark ? 300 : 5;
+    int const samples = benchmark ? 1000 : 31;
+    for (int i = 0; i < warmup; ++i) tick("warmup", trace);
+    for (int i = 0; i < samples; ++i) tick("steady", trace);
     auto last = state();
-    check(last.I64("renderFrames") == first.I64("renderFrames") + 36, "dropped render frame");
+    check(last.I64("renderFrames") == first.I64("renderFrames") + warmup + samples, "dropped render frame");
 
     // Capture a separate verification frame in both modes.
     std::vector<uint8_t> pixels;
