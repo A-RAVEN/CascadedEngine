@@ -8,29 +8,141 @@ using Scripting.Generated.Bindings.GraphicsBackend;
 
 namespace Scripting.Generated.Graph
 {
-    internal sealed class RecordBuffer
+    // Embedded in each generated builder. Mutate by ref only. Bytes before the
+    // current append position are immutable, including prefixes shared by parents.
+    internal struct RecordBuffer
     {
-        private byte[] data = new byte[64];
-        private int count;
+        private byte[] data;
+        private int used, count;
+        private List<ReadOnlyMemory<byte>> blocks;
         private int batches, draws;
-        private readonly record struct Resource(object Target, int Batch, int Draw);
-        private List<Resource> resources;
+        private Resource first;
+        private References more;
 
-        internal (int, int, int, int) Mark() => (count, resources?.Count ?? 0, batches, draws);
-        internal void Restore((int Size, int References, int Batches, int Draws) mark)
+        [System.Runtime.CompilerServices.InlineArray(104)]
+        private struct InlineBytes { private byte element; }
+        private InlineBytes small;
+
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+        private readonly ReadOnlySpan<byte> Written
         {
+            get
+            {
+                ReadOnlySpan<byte> storage = data == null ? small : data;
+                return storage[..used];
+            }
+        }
+        private readonly ReadOnlyMemory<byte> Snapshot() =>
+            data == null ? Written.ToArray() : data.AsMemory(0, used);
+
+        // The usual single GPU binding needs no collection. Additional uses are
+        // stored in order, with one identity slot per owner (per image credential).
+        private readonly record struct Resource(object Target, int Batch, int Draw);
+        private sealed class References
+        {
+            private readonly Dictionary<object, int> ids = new(ReferenceEqualityComparer.Instance);
+            private readonly List<Resource> owners = new();
+            private readonly List<(int Id, int Batch, int Draw)> sites = new();
+
+            internal int Count => sites.Count;
+            internal int Unique => owners.Count;
+            internal Resource Owner(int index) => owners[index];
+            internal void Add(object target, int batch, int draw)
+            {
+                if (!ids.TryGetValue(target, out int id))
+                {
+                    id = owners.Count;
+                    ids.Add(target, id);
+                    owners.Add(new Resource(target, batch, draw));
+                }
+                sites.Add((id, batch, draw));
+            }
+            internal Resource Get(int index)
+            {
+                var site = sites[index];
+                return new Resource(owners[site.Id].Target, site.Batch, site.Draw);
+            }
+            internal void Restore(int size, int retained)
+            {
+                if (size == sites.Count) return;
+                for (int i = retained; i < owners.Count; ++i) ids.Remove(owners[i].Target);
+                owners.RemoveRange(retained, owners.Count - retained);
+                sites.RemoveRange(size, sites.Count - size);
+            }
+        }
+
+        private readonly int Resources => more?.Count ?? (first.Target == null ? 0 : 1);
+        private readonly int Unique => more?.Unique ?? Resources;
+        private readonly Resource Owner(int index) => more == null ? first : more.Owner(index);
+        private readonly Resource At(int index) => more == null ? first : more.Get(index);
+        private void Retain(object target, int batch = -1, int draw = -1)
+        {
+            if (more == null && first.Target == null) { first = new Resource(target, batch, draw); return; }
+            if (more == null)
+            {
+                more = new References();
+                more.Add(first.Target, first.Batch, first.Draw);
+                first = default;
+            }
+            more.Add(target, batch, draw);
+        }
+
+        internal readonly record struct Checkpoint(byte[] Data, int Used, int Size, int Blocks,
+            int References, int Owners, int Batches, int Draws);
+        internal readonly Checkpoint Mark() => new(data, used, count, blocks?.Count ?? 0, Resources, Unique, batches, draws);
+        internal void Restore(Checkpoint mark)
+        {
+            data = mark.Data;
+            used = mark.Used;
             count = mark.Size;
             batches = mark.Batches;
             draws = mark.Draws;
-            if (resources != null)
-                resources.RemoveRange(mark.References, resources.Count - mark.References);
+            if (blocks != null) blocks.RemoveRange(mark.Blocks, blocks.Count - mark.Blocks);
+            if (mark.References == 0) first = default;
+            if (mark.References == 1 && more != null) first = more.Owner(0);
+            if (mark.References < 2) more = null;
+            else more.Restore(mark.References, mark.Owners);
         }
 
+        private void Seal()
+        {
+            if (used != 0) (blocks ??= new()).Add(Snapshot());
+            data = Array.Empty<byte>();
+            used = 0;
+        }
+
+        // Once the tail reaches 2 KiB, grow by adding blocks instead of
+        // copying the accumulated prefix. Ramp up gradually for medium batches.
+        private const int BlockThreshold = 2048;
+        private void Grow(int length)
+        {
+            if (data == null)
+            {
+                var next = new byte[Math.Max(used + length, 256)];
+                Written.CopyTo(next);
+                data = next;
+            }
+            else if (data.Length >= BlockThreshold)
+            {
+                int capacity = Math.Min(data.Length, 8192) * 2;
+                Seal();
+                data = new byte[Math.Max(length, capacity)];
+            }
+            else Array.Resize(ref data, Math.Max(used + length, Math.Max(64, data.Length * 2)));
+        }
+
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
         private Span<byte> Reserve(int length)
         {
             int end = checked(count + length);
-            if (end > data.Length) Array.Resize(ref data, Math.Max(end, checked(data.Length * 2)));
-            var target = data.AsSpan(count, length);
+            Span<byte> storage = data == null ? small : data;
+            if (length > storage.Length - used)
+            {
+                Grow(length);
+                storage = data;
+            }
+            var target = storage.Slice(used, length);
+            used += length;
             count = end;
             return target;
         }
@@ -52,9 +164,6 @@ namespace Scripting.Generated.Graph
             Put(value.Length);
             value.AsSpan().CopyTo(Reserve(value.Length));
         }
-        private void Retain(object value) =>
-            (resources ??= new()).Add(new Resource(value, -1, -1));
-
         internal void Put(ImageHandle image)
         {
             ArgumentNullException.ThrowIfNull(image);
@@ -62,7 +171,7 @@ namespace Scripting.Generated.Graph
             image.Access?.Invoke("Record");
             Token(image.RawHandle);
             Put(image.Name ?? string.Empty);
-            Retain(image);
+            if (image.Access != null || image.Owner != null) Retain(image);
         }
         internal void Put(ImageHandle[] images)
         {
@@ -76,7 +185,7 @@ namespace Scripting.Generated.Graph
             Put(buffer.Kind);
             Token(buffer.Handle);
             Put(buffer.Name ?? string.Empty);
-            Retain(buffer);
+            if (buffer.Owner != null) Retain(buffer.Owner);
         }
         internal void Put(ShaderStruct shader)
         {
@@ -91,14 +200,27 @@ namespace Scripting.Generated.Graph
             foreach (var pair in parameters) { Put(pair.Key); Put(pair.Value); }
         }
 
-        internal void Child(RecordBuffer child, bool batch, bool draw)
+        internal void Child(in RecordBuffer child, bool batch, bool draw)
         {
             Put(child.count);
-            child.data.AsSpan(0, child.count).CopyTo(Reserve(child.count));
-            if (child.resources != null)
-                foreach (var r in child.resources)
-                    (resources ??= new()).Add(new Resource(r.Target,
-                        batch ? batches : r.Batch, draw ? draws : r.Draw));
+            if (child.blocks == null && child.used < BlockThreshold)
+                child.Written.CopyTo(Reserve(child.used));
+            else
+            {
+                // Freeze lengths, never a mutable builder or its list. Future
+                // appends can only extend the tail beyond the frozen slice.
+                Seal();
+                blocks ??= new();
+                if (child.blocks != null) blocks.AddRange(child.blocks);
+                if (child.used != 0) blocks.Add(child.Snapshot());
+                count = checked(count + child.count);
+            }
+            int references = child.Resources;
+            for (int i = 0; i < references; ++i)
+            {
+                var r = child.At(i);
+                Retain(r.Target, batch ? batches : r.Batch, draw ? draws : r.Draw);
+            }
             if (batch) batches++;
             if (draw) draws++;
         }
@@ -107,9 +229,8 @@ namespace Scripting.Generated.Graph
         {
             ArgumentNullException.ThrowIfNull(graph);
             graph.Access?.Invoke("Record");
-            if (resources == null) return;
-            foreach (var resource in resources)
-                if (resource.Target is ImageHandle image && image.Access != null)
+            for (int i = 0; i < Unique; ++i)
+                if (Owner(i).Target is ImageHandle image && image.Access != null)
                 {
                     image.Access("Record");
                     if (image.Access != graph.Access) image.Access("Export");
@@ -118,31 +239,33 @@ namespace Scripting.Generated.Graph
 
         internal byte[] Encode(uint root)
         {
-            if (resources != null)
-                foreach (var r in resources)
+            for (int index = 0; index < Unique; ++index)
+            {
+                var r = Owner(index);
+                object target = r.Target is ImageHandle image ? image.Owner : r.Target;
+                bool stale = target switch
                 {
-                    object target = r.Target switch
-                    {
-                        BufferHandle b => b.Owner,
-                        ImageHandle i => i.Owner,
-                        _ => r.Target
-                    };
-                    bool stale = target switch
-                    {
-                        GPUBuffer b => b.Disposed,
-                        GPUTexture t => t.Disposed,
-                        WindowHandle w => w.Disposed,
-                        ShaderStruct s => s.Disposed,
-                        _ => false
-                    };
-                    if (stale) throw new InvalidOperationException(
-                        $"Batch[{r.Batch}] Draw[{r.Draw}] references a disposed {target.GetType().Name}");
-                }
+                    GPUBuffer b => b.Disposed,
+                    GPUTexture t => t.Disposed,
+                    WindowHandle w => w.Disposed,
+                    ShaderStruct s => s.Disposed,
+                    _ => false
+                };
+                if (stale) throw new InvalidOperationException(
+                    $"Batch[{r.Batch}] Draw[{r.Draw}] references a disposed {target.GetType().Name}");
+            }
             byte[] bytes = new byte[checked(12 + count)];
             BinaryPrimitives.WriteUInt32LittleEndian(bytes, 0x32525047u);
             BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), root);
             BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(8), count);
-            data.AsSpan(0, count).CopyTo(bytes.AsSpan(12));
+            var rest = bytes.AsSpan(12);
+            if (blocks != null)
+                foreach (var block in blocks)
+                {
+                    block.Span.CopyTo(rest);
+                    rest = rest[block.Length..];
+                }
+            Written.CopyTo(rest);
             return bytes;
         }
     }

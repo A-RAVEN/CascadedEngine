@@ -1,0 +1,98 @@
+{
+  "d3d12-automatic-offscreen": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 752,
+      "exit_code": 0
+    }
+  ],
+  "d3d12-automatic-window": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 886,
+      "exit_code": 0
+    }
+  ],
+  "d3d12-editor": [
+    {
+      "name": "TestEditorAgentControl",
+      "status": "pass",
+      "duration_ms": 32720,
+      "exit_code": 0
+    }
+  ],
+  "d3d12-explicit-offscreen": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 85,
+      "exit_code": 0
+    }
+  ],
+  "d3d12-explicit-window": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 303,
+      "exit_code": 0
+    }
+  ],
+  "vulkan-automatic-offscreen": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 513,
+      "exit_code": 0
+    }
+  ],
+  "vulkan-automatic-window": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 593,
+      "exit_code": 0
+    }
+  ],
+  "vulkan-editor": [
+    {
+      "name": "TestEditorAgentControl",
+      "status": "pass",
+      "duration_ms": 33448,
+      "exit_code": 0
+    }
+  ],
+  "vulkan-explicit-offscreen": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 73,
+      "exit_code": 0
+    }
+  ],
+  "vulkan-explicit-window": [
+    {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 273,
+      "exit_code": 0
+    }
+  ],
+  "combined-d3d12": [
+    {
+      "name": "TestGeneratedGraph",
+      "status": "pass",
+      "duration_ms": 439,
+      "exit_code": 0
+    }
+  ],
+  "combined-vulkan": [
+    {
+      "name": "TestGeneratedGraph",
+      "status": "pass",
+      "duration_ms": 197,
+      "exit_code": 0
+    }
+  ]
+}

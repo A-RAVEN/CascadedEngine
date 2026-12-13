@@ -1,0 +1,32 @@
+{
+  "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+  "os": "Windows-10-10.0.26300-SP0",
+  "configuration": "x64-relWithDebugInfo",
+  "hashes": {
+    "baseline": {
+      "CSharpHost.dll": "2bf84ca981afe946d7031d1796963a8af2c522b20fd857620c78b15eb5ea994c",
+      "Scripting.Managed.dll": "a393c459eed6c55ced356be09e9d0a11db943a8974a7cd0123c09a9d1edc9026"
+    },
+    "candidate": {
+      "CSharpHost.dll": "2bf84ca981afe946d7031d1796963a8af2c522b20fd857620c78b15eb5ea994c",
+      "Scripting.Managed.dll": "11c07ed1a949aefeccce96b78a1ffb265799d8661e4e6f91c30bc778f040eea4"
+    }
+  },
+  "processes": 3,
+  "warmup": 5,
+  "repeats": {
+    "time": 31,
+    "allocation": 3
+  },
+  "units": {
+    "time": "ns",
+    "allocation": "managed bytes on recording thread"
+  },
+  "gc": "process-wide collection counts during allocation samples only",
+  "payload": "SHA256 checked per retained sample against first sample of same group",
+  "routes": {
+    "Field": "E2 field path",
+    "Replay": "viewport/scissor on batch and each draw",
+    "Batch": "viewport/scissor on batch only"
+  }
+}

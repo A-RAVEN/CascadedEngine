@@ -195,7 +195,7 @@ def emit_method(owner, method, args, opcode, enums):
     cs = f'''        public {static}{owner} {name}({", ".join(parameters)})
         {{
             var record = {target};
-            var w = record.Buffer;
+            ref var w = ref record.Buffer;
             var mark = w.Mark();
             try
             {{
@@ -294,7 +294,7 @@ def generate(directory: Path):
     }}''')
         classes.append(f'''    public sealed class {owner}
     {{
-        internal readonly RecordBuffer Buffer = new();
+        internal RecordBuffer Buffer = new();
         private {owner}() {{ }}
 {chr(10).join(members)}
     }}''')

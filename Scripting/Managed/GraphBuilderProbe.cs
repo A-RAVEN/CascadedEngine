@@ -133,6 +133,20 @@ internal static class GraphBuilderProbe
                 !expected.SequenceEqual(Replay.RenderPass.New(target).Batch(batch.DrawCall(draw)).Encode()))
                 throw new InvalidOperationException("Child rollback changed a parent or retry payload");
         }
+        // Cross several block boundaries, then append more commands to both
+        // levels. Each parent must see the bytes present at its append site.
+        var large = Replay.DrawCallBatch.New();
+        for (int i = 0; i < 1200; ++i) large.DrawCall(clean);
+        var frozen = Replay.RenderPass.New(target).Batch(large);
+        var bytes = frozen.Encode();
+        var other = Replay.RenderPass.New(target).Batch(large);
+        var checkpoint = other.Buffer.Mark();
+        large.DrawCall(Replay.DrawCall.New().Draw(99));
+        other.Batch(large);
+        other.Buffer.Restore(checkpoint);
+        if (!bytes.SequenceEqual(frozen.Encode()) || !bytes.SequenceEqual(other.Encode()))
+            throw new InvalidOperationException("Segmented parent changed after reuse or rollback");
+
         var released = VerifyOwner(device, target);
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true);
         if (released.IsAlive) throw new InvalidOperationException("Retired record still retains GPUBuffer");

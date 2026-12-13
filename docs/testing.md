@@ -514,3 +514,17 @@ python Tools/CodeGen/benchmark_graph_capacity.py --summarize-only --output tmp/c
 summary.csv 的耗时单位为纳秒。Field 和 Replay 走完整原生提交入口，Estimate 和 Scan 仅用于比较同入口下的两种解码策略。Native 和 Reserved 额外列出构建、追加批次、追加 Pass、临时对象析构四段。growth.json 的 vectorBytes 为当前 Draw 向量各次容量乘元素大小的累加值，不含分配器开销及上层对象。
 
 分层转移对照运行 `python Tools/CodeGen/benchmark_graph_transfers.py --output tmp/transfers --batch-pass`。按 Draw、Batch、Pass 逐层启用内部转移，最后一组仅转移 Batch 和 Pass。探针在非计时轮次检查绑定节点、两级数组地址和外部缓冲引用数，最终图销毁后引用必须归零。TestGeneratedGraph 另将同一批源对象修改后用于第二张图，分别在原生和 C# 中重复执行两图，并验证末条失效句柄不会污染已提交记录或泄漏临时附件。
+
+## C# 录制器分配与快照
+
+使用相同配置构建 9c45a2d 并把 CSharpHost.dll 和 Scripting.Managed.dll 保存到 tmp/f-before。切回候选版本构建后运行以下命令。
+
+```powershell
+$build = 'out/build/x64-relWithDebugInfo'
+python Tools/CodeGen/benchmark_graph_recorder.py --baseline tmp/f-before --output tmp/f-measure
+python Tools/CodeGen/check_graph_records.py --product-dir "$build/codegen/bindings"
+python Tools/check_generated_graph.py --build $build
+python Tools/check_viewport_lifecycle.py --build $build
+```
+
+比较 summary.csv 的 time 和 allocation 两种独立轮次，分别以纳秒和当前线程的字节计量。payloads.csv 对照实际载荷长度与 SHA-256，按同一路径、规模和绑定分组。TestGeneratedGraph 中的探针在多父追加后修改源、回滚写入、显式销毁或强制 GC，出现快照变化、失效位置错误或提前回收就会失败。
