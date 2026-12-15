@@ -198,8 +198,8 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | G3 | P1 | `benchmark-vulkan-submission-pairs` | 已归档（2026-12-13）。同一二进制交错测量，保留原始帧和配对区间。窗口与单批离屏对照均受跨进程波动影响。 |
 | G4 | P1 | `trace-vulkan-with-nsight` | 已归档（2026-12-14）。支持 NVTX 阶段、GPU Pass 标记、Systems 时间线与 Graphics 计数器采集。 |
 | G5 | P1 | `investigate-vulkan-submission-regression` | 已归档（2026-12-14）。Mesh3D 窗口同进程交错两轮 P50 分别降低 7.62% 和 8.26%，保留合并和帧尾同步。 |
-| H0 | P0 | `define-gpu-graph-completion` | 已立项，下一步。统一两后端的提交结果、完成证明与失败处理，保留现有默认行为。 |
-| H1 | P1 | `measure-vulkan-main-graph-idle` | 已立项。依赖 H0，单独测量省去 Vulkan 主图后第一次设备等待的整帧收益。 |
+| H0 | P0 | `define-gpu-graph-completion` | 已归档（2026-12-15）。双后端报告实际提交、信号和完成状态，保留默认同步。 |
+| H1 | P1 | `measure-vulkan-main-graph-idle` | 已立项，下一步。依赖 H0，单独测量省去 Vulkan 主图后第一次设备等待的整帧收益。 |
 | H2 | P1 | `synchronize-gpu-graphs-by-fence-point` | 已立项。依赖 H0，排在 H1 后。用 GPUFencePoint 和资源读写记录自动推导跨图依赖，按最后使用回收资源。 |
 | H3 | P1 | `retire-viewport-graphs-on-completion` | 已立项，沿用原 H。依赖 H2，验证窗口和预览最多两帧在途的正确性、延迟及资源成本。 |
 

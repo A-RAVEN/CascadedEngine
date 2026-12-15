@@ -1,4 +1,5 @@
 #pragma once
+#include <GraphSubmission.h>
 #include <Utils/VulkanSubobjectBase.h>
 #include <GPUGraph/VulkanResourceState.h>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
@@ -295,7 +296,14 @@ namespace graphics_backend
 		// 执行器因此完全不碰查询池（design D6）。
 		void SetTimingRecorder(VulkanGPUTiming* pTiming) { m_pTiming = pTiming; }
 
+		GraphSubmissionResult& Submission() { return m_Submission; }
+		bool NeedsQuarantine() const { return m_Quarantine; }
+
 	private:
+		GraphSubmissionResult m_Submission;
+		bool m_SubmitFailed = false;
+		bool m_Quarantine = false;
+
 		// Phase 1: Prepare
 		void Prepare(GPUGraph const& graph);
 		void InitArraySizes(GPUGraph const& graph);

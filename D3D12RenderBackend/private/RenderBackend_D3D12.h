@@ -211,6 +211,8 @@ namespace graphics_backend
 			return m_DescriptorAllocatorSet;
 		}
 	private:
+		GraphSubmissionResult ExecuteGraphTracked(TaskScheduler* scheduler,
+			castl::shared_ptr<GPUGraph> const& graph) override;
 		void AfterDeviceInit();
 
 		// editor-window-panel（⑩）：Readback(Backbuffer) 的登记实现（返回等待 Present 前捕获的 token）。
@@ -244,6 +246,8 @@ namespace graphics_backend
 		CPUDescriptorAllocatorSet m_DescriptorAllocatorSet;
 
 		GPUFrameManager m_GPUFrameManager;
+		bool m_GraphSubmissionFailed = false;
+		std::unique_ptr<IGPUGraphTiming> m_FailedGraphTiming;
 
 		castl::atomic<uint64_t> m_ResourceVersion = 1;
 		// vulkan-gpu-queries（任务 2.1）：计时执行的单调编号（不是引擎帧号，见 design D2）。

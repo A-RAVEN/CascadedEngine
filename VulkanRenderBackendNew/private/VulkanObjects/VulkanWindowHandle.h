@@ -34,8 +34,9 @@ namespace graphics_backend
 		vk::Extent2D GetSwapchainExtent() const { return m_Extent; }
 
 		// Swapchain operations
-		uint32_t AcquireNextImage(vk::Semaphore semaphore, vk::Fence fence = {});
-		void Present(vk::Queue queue, vk::Semaphore waitSemaphore);
+		vk::Result AcquireNextImage(vk::Semaphore semaphore, vk::Fence fence = {});
+		vk::Result Present(vk::Queue queue, vk::Semaphore waitSemaphore);
+		vk::Semaphore GetPresentSemaphore() const { return m_PresentSemaphores[m_CurrentImageIndex]; }
 
 		// Get current swapchain image
 		vk::Image GetCurrentImage() const;
@@ -85,6 +86,8 @@ namespace graphics_backend
 		vk::Extent2D m_Extent;
 
 		castl::vector<vk::Image> m_SwapchainImages;
+		castl::vector<vk::Semaphore> m_PresentSemaphores;
+		bool m_PresentAttempted = false;
 		castl::vector<vk::ImageView> m_SwapchainImageViews;
 		uint32_t m_CurrentImageIndex = 0;
 

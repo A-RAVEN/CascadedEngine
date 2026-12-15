@@ -46,26 +46,6 @@ namespace graphics_backend
 			return castl::string("compute[") + std::to_string(computePassID) + "]";
 		}
 
-		bool WaitForTimingFence(ID3D12Fence* pFence, uint64_t value)
-		{
-			if (pFence == nullptr)
-			{
-				return false;
-			}
-			if (pFence->GetCompletedValue() >= value)
-			{
-				return true;
-			}
-			HANDLE eventHandle = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-			if (eventHandle == nullptr)
-			{
-				return false;
-			}
-			bool const ok = SUCCEEDED(pFence->SetEventOnCompletion(value, eventHandle))
-				&& (WaitForSingleObject(eventHandle, INFINITE) == WAIT_OBJECT_0);
-			CloseHandle(eventHandle);
-			return ok;
-		}
 	}
 
 	GPUTextureDescriptor GetDescriptor(GPUGraph const& graph, ImageHandle const& image)
@@ -1520,21 +1500,29 @@ namespace graphics_backend
 			{
 				return waitingFenceID != 0;
 			}
-			void Submit(ID3D12CommandQueue* queue, ID3D12Fence* fence, ID3D12Fence* waitFence)
+			void Submit(ID3D12CommandQueue* queue, ID3D12Fence* fence, ID3D12Fence* waitFence,
+				EGPUQueueType queueType, FrameContext& frame, GraphSubmissionResult& result)
 			{
+				if (waitingFenceID == 0 && commands.empty() && signalFenceID == 0) return;
+				frame.BeginSubmission(queueType);
 				if (waitingFenceID != 0)
 				{
 					graph_probe::Span dependency("queueWait");
-					ThrowIfFailed(queue->Wait(waitFence, waitingFenceID));
+					HRESULT const hr = queue->Wait(waitFence, waitingFenceID);
+					if (FAILED(hr)) result.Fail(GraphError::Wait);
+					ThrowIfFailed(hr);
 				}
 				if (!commands.empty())
 				{
 					graph_probe::Span dispatch("dispatch");
-					queue->ExecuteCommandLists(commands.size(), (ID3D12CommandList *const*)commands.data());
+					queue->ExecuteCommandLists(static_cast<UINT>(commands.size()), (ID3D12CommandList *const*)commands.data());
+					result.Submitted(queueType);
 				}
 				if (signalFenceID != 0)
 				{
-					ThrowIfFailed(queue->Signal(fence, signalFenceID));
+					HRESULT const hr = queue->Signal(fence, signalFenceID);
+					if (FAILED(hr)) result.Fail(GraphError::Signal);
+					ThrowIfFailed(hr);
 				}
 			}
 		};
@@ -1563,19 +1551,20 @@ namespace graphics_backend
 				return directQueueRange.Signaled() || computeQueueRange.Signaled();
 			}
 
-			void Submit(RenderBackend_D3D12* pBackend, FrameLocalFences& fences)
+			void Submit(RenderBackend_D3D12* pBackend, FrameLocalFences& fences,
+				FrameContext& frame, GraphSubmissionResult& result)
 			{
 				{
 					auto queue = pBackend->GetComputeQueue().Get();
 					auto fence = fences.m_ComputeQueueFence.Get();
 					auto waitFence = fences.m_DirectQueueFence.Get();
-					computeQueueRange.Submit(queue, fence, waitFence);
+					computeQueueRange.Submit(queue, fence, waitFence, EGPUQueueType::eCompute, frame, result);
 				}
 				{
 					auto queue = pBackend->GetDirectQueue().Get();
 					auto fence = fences.m_DirectQueueFence.Get();
 					auto waitFence = fences.m_ComputeQueueFence.Get();
-					directQueueRange.Submit(queue, fence, waitFence);
+					directQueueRange.Submit(queue, fence, waitFence, EGPUQueueType::eDirect, frame, result);
 				}
 			}
 
@@ -2156,6 +2145,7 @@ namespace graphics_backend
 		, castl::vector<ComputePassGPUData> const& computePassGPUData
 		, GPUFrameManager::PFrameContext& pFrameContext
 		, D3D12GPUTiming* pTiming
+		, GraphSubmissionResult& result
 	)
 	{
 		std::vector<BatchExecutionContext> contexts(executeBatchs.size());
@@ -2205,16 +2195,15 @@ namespace graphics_backend
 			batchContext.CollectCommands(executionRanges);
 		}
 
-		pFrameContext->BeginSubmission();
 		for (auto& range : executionRanges.ranges)
 		{
 			graph_probe::Span submit("submit");
-			range.Submit(pBackend, frameLocalFences);
+			range.Submit(pBackend, frameLocalFences, *pFrameContext, result);
 		}
 
 	}
 
-	void PresentWindows(GPUGraph const& owningGraph, RenderBackend_D3D12* backend)
+	void PresentWindows(GPUGraph const& owningGraph, RenderBackend_D3D12* backend, GraphSubmissionResult& result)
 	{
 		for (auto& backBufferImage : owningGraph.GetFinalizePass().m_PresentBackBuffers)
 		{
@@ -2223,7 +2212,14 @@ namespace graphics_backend
 			//（Readback(Backbuffer) 登记），在 IDXGISwapChain::Present 之前把已渲染的 backbuffer 拷走。
 			backend->CaptureRequestedBackbuffer(pWindow);
 			graph_probe::Span present("present");
-			pWindow->Present();
+			++result.presentAttempts;
+			HRESULT const hr = pWindow->Present();
+			if (FAILED(hr))
+			{
+				result.Fail(GraphError::Present);
+				ThrowIfFailed(hr);
+			}
+			if (hr == S_OK) ++result.presentSuccesses;
 		}
 	}
 
@@ -2258,7 +2254,8 @@ namespace graphics_backend
 		transferPassRWStates.resize(owningGraph.GetDataTransfers().size());
 	}
 
-	void D3D12GPUGraphExecutor::CompileAndExecute(GPUGraph const& owningGraph, GPUFrameManager::PFrameContext&& frameContext)
+	void D3D12GPUGraphExecutor::CompileAndExecute(GPUGraph const& owningGraph, GPUFrameManager::PFrameContext&& frameContext,
+		GraphSubmissionResult& result)
 	{
 		graph_probe::Span phase("compile");
 		//Setup Frame Context
@@ -2351,28 +2348,39 @@ namespace graphics_backend
 
 
 		phase.Next("record");
-		Execute(GetApp()
-			, owningGraph
-			, commandListManager
-			, stagingMemoryAllocator
-			, m_LocalResourceManager
-			, descriptorAllocatorSet
-			, resourceGPUHeap
-			, samplerGPUHeap
-			//, finalizeBatch
-			, executionBatchs
-			, rasterPassGPUDataList
-			, computePassGPUDataList
-			, m_CurrentFrameContext
-			, m_pTiming);
+		try
+		{
+			Execute(GetApp()
+				, owningGraph
+				, commandListManager
+				, stagingMemoryAllocator
+				, m_LocalResourceManager
+				, descriptorAllocatorSet
+				, resourceGPUHeap
+				, samplerGPUHeap
+				//, finalizeBatch
+				, executionBatchs
+				, rasterPassGPUDataList
+				, computePassGPUDataList
+				, m_CurrentFrameContext
+				, m_pTiming
+				, result);
+		}
+		catch (...)
+		{
+			result.Fail(GraphError::Submit);
+			m_CurrentFrameContext->Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue(), result);
+			throw;
+		}
 
 		phase.Next("submit");
-		m_CurrentFrameContext->Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue());
+		m_CurrentFrameContext->Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue(), result);
+		if (result.Failed()) return;
 
 		phase.Next("retire");
 		ApplyExternalResourceStates(owningGraph, imageLifeTimes, bufferLifeTimes);
 
-		PresentWindows(owningGraph, GetApp());
+		PresentWindows(owningGraph, GetApp(), result);
 
 		Reset();
 	}
@@ -2650,7 +2658,7 @@ namespace graphics_backend
 			ComPtr<ID3D12CommandQueue> pQueue = pBackend->GetDirectQueue();
 			if (pQueue != nullptr)
 			{
-				pQueue->Signal(m_Direct.fence.Get(), kFenceValue);
+				ThrowIfFailed(pQueue->Signal(m_Direct.fence.Get(), kFenceValue));
 			}
 		}
 		if (m_Compute.fence != nullptr && m_Compute.queryHeap != nullptr)
@@ -2658,7 +2666,7 @@ namespace graphics_backend
 			ComPtr<ID3D12CommandQueue> pQueue = pBackend->GetComputeQueue();
 			if (pQueue != nullptr)
 			{
-				pQueue->Signal(m_Compute.fence.Get(), kFenceValue);
+				ThrowIfFailed(pQueue->Signal(m_Compute.fence.Get(), kFenceValue));
 			}
 		}
 	}
@@ -2669,7 +2677,6 @@ namespace graphics_backend
 		{
 			return !m_Passes.empty();
 		}
-		(void)pBackend;
 
 		// 1) 等对应队列完成，再读回原始 tick（design D7：读完才允许 CPU 使用）。
 		for (EGPUQueueType queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
@@ -2679,13 +2686,7 @@ namespace graphics_backend
 			{
 				continue;
 			}
-			if (!WaitForTimingFence(pState->fence.Get(), kFenceValue))
-			{
-				CA_LOG_ERR("D3D12GPUTiming: 等待队列 {} 的计时 fence 失败",
-					(queue == EGPUQueueType::eCompute) ? "compute" : "direct");
-				m_Passes.clear();
-				return false;
-			}
+			WaitForGraphFence(pBackend->GetDevice().Get(), pState->fence.Get(), kFenceValue);
 
 			D3D12_RANGE readRange{ 0, static_cast<SIZE_T>(pState->slotCount) * sizeof(uint64_t) };
 			uint8_t* pData = nullptr;

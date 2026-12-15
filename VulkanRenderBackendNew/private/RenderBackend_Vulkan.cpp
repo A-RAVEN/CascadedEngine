@@ -477,38 +477,82 @@ namespace graphics_backend
 	}
 	void RenderBackend_Vulkan::ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
 	{
+		ExecuteGraphTracked(scheduler, graph);
+	}
+
+	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphTracked(
+		TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
+	{
+		(void)scheduler;
+		std::lock_guard lock(m_GraphExecutionMutex);
+		return ExecuteGraphImpl(graph);
+	}
+
+	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphImpl(
+		castl::shared_ptr<GPUGraph> const& graph, std::unique_ptr<VulkanGPUTiming>* timing)
+	{
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase("validate");
-		CA_LOG_INFO("RenderBackend_Vulkan: ExecuteGraph entry");
-		if (!graph)
+		GraphSubmissionResult result;
+		if (!graph || !ValidateShaderGraph(this, *graph))
 		{
-			CA_LOG_WARN("RenderBackend_Vulkan::ExecuteGraph - null graph");
-			return;
+			result.Fail(GraphError::Validation);
+			return result;
+		}
+		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
+		{
+			result.status = GraphStatus::Empty;
+			return result;
+		}
+		if (m_GraphExecutionFailure != GraphError::None)
+		{
+			if (m_GraphExecutionFailure == GraphError::DeviceLost)
+				result.Fail(GraphError::DeviceLost);
+			else
+				result.status = GraphStatus::Rejected;
+			return result;
 		}
 
-		if (!ValidateShaderGraph(this, *graph)) return;
-		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
-			return;
-
-		// Aquire frame context from GPUFrameManager (round-robin, waits for previous GPU work)
-		CA_LOG_INFO("RenderBackend_Vulkan: AquireFrameContext...");
-		phase.Next("slot");
-		auto frameContext = m_GPUFrameManager.AquireFrameContext();
-		CA_LOG_INFO("RenderBackend_Vulkan: AquireFrameContext done");
-
-		// Create graph executor (per-frame, like D3D12)
 		phase.Next("setup");
-		VulkanGraphExecutor executor;
-		InitSubObj(&executor);
-
-		// Execute graph with frame context
-		CA_LOG_INFO("RenderBackend_Vulkan: calling CompileAndExecute");
-		phase.Next("executor");
-		executor.CompileAndExecute(graph, std::move(frameContext));
-
-		// Release executor (frame context auto-released by PFrameContext deleter)
+		auto executor = std::make_unique<VulkanGraphExecutor>();
+		InitSubObj(executor.get());
+		if (timing)
+			executor->SetTimingRecorder(timing->get());
+		try
+		{
+			phase.Next("slot");
+			auto frameContext = m_GPUFrameManager.AquireFrameContext();
+			phase.Next("executor");
+			executor->CompileAndExecute(graph, std::move(frameContext));
+		}
+		catch (vk::DeviceLostError const&)
+		{
+			executor->Submission().Fail(GraphError::DeviceLost);
+		}
+		catch (std::exception const& error)
+		{
+			CA_LOG_ERR("Vulkan graph execution failed: {}", error.what());
+			executor->Submission().Fail(GraphError::Unknown);
+		}
+		catch (...)
+		{
+			executor->Submission().Fail(GraphError::Unknown);
+		}
 		phase.Next("release");
-		executor.Release();
+		result = executor->Submission();
+		if (executor->NeedsQuarantine() || result.status == GraphStatus::DeviceLost)
+		{
+			m_GraphExecutionFailure = result.error;
+			m_QuarantinedGraph = graph;
+			m_QuarantinedExecutor = std::move(executor);
+			if (timing)
+				m_QuarantinedTiming = std::move(*timing);
+		}
+		else
+		{
+			executor->Release();
+		}
+		return result;
 	}
 
 	// vulkan-gpu-queries（能力 `gpu-graph-timing`）任务 3.1：Vulkan 的逐 pass GPU 计时。
@@ -553,28 +597,13 @@ namespace graphics_backend
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		(void)scheduler;
-		if (!graph)
-		{
-			CA_LOG_ERR("RenderBackend_Vulkan::ExecuteGraphTimed: 图为空，无法计时");
+		std::lock_guard lock(m_GraphExecutionMutex);
+		if (!graph || m_GraphExecutionFailure != GraphError::None || !ValidateShaderGraph(this, *graph))
 			return nullptr;
-		}
 
-		if (!ValidateShaderGraph(this, *graph)) return nullptr;
-
-		// 结果对象自己持有查询池 / 回读缓冲 / CPU 数组（design D5），执行器返回即析构不影响它。
-		auto pTiming = VulkanGPUTiming::Create(this, *graph.get(), ++m_TimingSubmissionCounter);
-		if (!pTiming)
-		{
-			// 具体原因（哪个队列不支持 / 哪次分配失败）已由 VulkanGPUTiming::Create 记录。
+		auto pTiming = VulkanGPUTiming::Create(this, *graph, ++m_TimingSubmissionCounter);
+		if (!pTiming || !ExecuteGraphImpl(graph, &pTiming).IsComplete())
 			return nullptr;
-		}
-
-		auto frameContext = m_GPUFrameManager.AquireFrameContext();
-		VulkanGraphExecutor executor;
-		InitSubObj(&executor);
-		executor.SetTimingRecorder(pTiming.get());
-		executor.CompileAndExecute(graph, std::move(frameContext));
-		executor.Release();
 
 		// SubmitBatches 已等待所提交的队列完成；Finish 里再显式 waitIdle + 失效映射内存后读回（design D10）。
 		if (!pTiming->Finish(this))
@@ -667,6 +696,14 @@ namespace graphics_backend
 			{
 				CA_LOG_WARN("RenderBackend_Vulkan: Release() WaitIdle threw unknown; continuing");
 			}
+		}
+
+		if (m_QuarantinedExecutor)
+		{
+			m_QuarantinedExecutor->Release();
+			m_QuarantinedExecutor.reset();
+			m_QuarantinedTiming.reset();
+			m_QuarantinedGraph.reset();
 		}
 
 		// Destroy framebuffers BEFORE window handles — framebuffers reference

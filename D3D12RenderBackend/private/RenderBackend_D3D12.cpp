@@ -290,7 +290,16 @@ namespace graphics_backend
 		// is still in flight makes the D3D12 debug layer report that a resource was destroyed
 		// while GPU work still references it. WaitIdle
 		// signals a fresh value after the present and waits for it.
-		WaitIdle();
+		if (!m_Device) return;
+		try
+		{
+			WaitIdle();
+		}
+		catch (...)
+		{
+			if (SUCCEEDED(m_Device->GetDeviceRemovedReason())) throw;
+		}
+		m_FailedGraphTiming.reset();
 		m_GPUFrameManager.Release();
 
 		// D7: release window contexts (swapchain + backbuffers) while the device and the
@@ -395,21 +404,87 @@ namespace graphics_backend
 	void RenderBackend_D3D12::ExecuteGraph(TaskScheduler* scheduler
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
+		auto const result = ExecuteGraphTracked(scheduler, graph);
+		if (result.Failed() && result.status != GraphStatus::Rejected)
+			CA_LOG_ERR("D3D12 graph failed with error {}", static_cast<unsigned>(result.error));
+	}
+
+	GraphSubmissionResult RenderBackend_D3D12::ExecuteGraphTracked(TaskScheduler* scheduler
+		, castl::shared_ptr<GPUGraph> const& graph)
+	{
+		(void)scheduler;
+		GraphSubmissionResult result;
+		if (!graph)
+		{
+			result.Fail(GraphError::Validation);
+			return result;
+		}
+
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase("validate");
-		CleanupWindowHandles();
-		if (!ValidateShaderGraph(this, *graph)) return;
-		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
-			return;
+		GraphError operation = GraphError::Validation;
+		try
+		{
+			if (!ValidateShaderGraph(this, *graph))
+			{
+				result.Fail(GraphError::Validation);
+				return result;
+			}
+			if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
+			{
+				result.status = GraphStatus::Empty;
+				return result;
+			}
+			if (!m_Device)
+			{
+				result.Fail(GraphError::Acquire);
+				return result;
+			}
+			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
+			if (m_GraphSubmissionFailed)
+			{
+				result.Fail(GraphError::Unknown);
+				return result;
+			}
 
-		phase.Next("slot");
-		GPUFrameManager::PFrameContext frameContext = m_GPUFrameManager.AquireFrameContext();
-		phase.Next("setup");
-		D3D12GPUGraphExecutor executor(this);
-		phase.Next("executor");
-		executor.CompileAndExecute(*graph.get(), std::move(frameContext));
-		phase.Next("release");
-		executor.Release();
+			operation = GraphError::Acquire;
+			CleanupWindowHandles();
+			phase.Next("slot");
+			operation = GraphError::Wait;
+			auto frameContext = m_GPUFrameManager.AquireFrameContext();
+			operation = GraphError::Acquire;
+			frameContext->RetainGraph(graph);
+			phase.Next("setup");
+			D3D12GPUGraphExecutor executor(this);
+			operation = GraphError::Submit;
+			phase.Next("executor");
+			executor.CompileAndExecute(*graph, std::move(frameContext), result);
+			phase.Next("release");
+			executor.Release();
+			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
+		}
+		catch (HrException const& error)
+		{
+			HRESULT const hr = error.Error();
+			if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET
+				|| (m_Device && FAILED(m_Device->GetDeviceRemovedReason())))
+				result.Fail(GraphError::DeviceLost);
+			else if (hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT))
+				result.Fail(GraphError::Timeout);
+			else
+				result.Fail(operation);
+		}
+		catch (...)
+		{
+			result.Fail(operation);
+		}
+
+		if (!result.Failed())
+			result.status = GraphStatus::Success;
+		else if (operation == GraphError::Submit && result.error != GraphError::Present
+			&& (result.submissions != 0 || result.error == GraphError::Signal || result.error == GraphError::Wait))
+			m_GraphSubmissionFailed = true;
+		return result;
 	}
 
 	// vulkan-gpu-queries（能力 `gpu-graph-timing`）任务 2.1：D3D12 的逐 pass GPU 计时。
@@ -454,6 +529,7 @@ namespace graphics_backend
 			return nullptr;
 		}
 
+		if (!m_Device || m_GraphSubmissionFailed || FAILED(m_Device->GetDeviceRemovedReason())) return nullptr;
 		if (!ValidateShaderGraph(this, *graph)) return nullptr;
 
 		// 结果对象自己持有查询堆 / 回读缓冲 / fence（design D5），执行器返回即析构也不影响它。
@@ -469,16 +545,40 @@ namespace graphics_backend
 		GPUFrameManager::PFrameContext frameContext = m_GPUFrameManager.AquireFrameContext();
 		D3D12GPUGraphExecutor executor(this);
 		executor.SetTimingRecorder(pTiming.get());
-		executor.CompileAndExecute(*graph.get(), std::move(frameContext));
-		executor.Release();
-
-		// 提交之后在两条队列上给本对象自己的 fence 发信号，再等待并读取（design D7）。
-		pTiming->SignalAfterExecution(this);
-		if (!pTiming->Finish(this))
+		GraphSubmissionResult result;
+		frameContext->RetainGraph(graph);
+		try
 		{
+			executor.CompileAndExecute(*graph, std::move(frameContext), result);
+			executor.Release();
+		}
+		catch (...)
+		{
+			m_GraphSubmissionFailed = true;
+			m_FailedGraphTiming = std::move(pTiming);
 			return nullptr;
 		}
-		return pTiming;
+		if (result.Failed())
+		{
+			m_GraphSubmissionFailed = true;
+			m_FailedGraphTiming = std::move(pTiming);
+			return nullptr;
+		}
+
+		// 提交之后在两条队列上给本对象自己的 fence 发信号，再等待并读取（design D7）。
+		try
+		{
+			pTiming->SignalAfterExecution(this);
+			if (pTiming->Finish(this)) return pTiming;
+			return nullptr;
+		}
+		catch (HrException const& error)
+		{
+			CA_LOG_ERR("D3D12 timing fence failed with HRESULT {}", static_cast<unsigned>(error.Error()));
+		}
+		m_GraphSubmissionFailed = true;
+		m_FailedGraphTiming = std::move(pTiming);
+		return nullptr;
 	}
 
 	castl::shared_ptr<GPUBuffer> RenderBackend_D3D12::CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags)

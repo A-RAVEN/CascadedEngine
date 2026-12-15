@@ -1,5 +1,7 @@
 #pragma once
 #include <GraphSubmissionProbe.h>
+#include <GraphSubmission.h>
+#include <GPUGraph.h>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/MemoryManager.h>
 #include <ResourceManagment/CommandListManager.h>
@@ -12,6 +14,7 @@
 #include <stdexcept>
 namespace graphics_backend
 {
+	void WaitForGraphFence(ID3D12Device* device, ID3D12Fence* fence, uint64_t value);
 	struct FrameLocalFences
 	{
 		ComPtr<ID3D12Fence> m_DirectQueueFence;
@@ -78,9 +81,11 @@ namespace graphics_backend
 			, m_Semaphore(1)
 			, pFence(std::move(other.pFence))
 			, pComputeFence(std::move(other.pComputeFence))
-			, m_FenceID(other.m_FenceID)
+			, m_DirectFenceID(other.m_DirectFenceID)
+			, m_ComputeFenceID(other.m_ComputeFenceID)
 			, m_NextFenceID(other.m_NextFenceID)
-			, m_Submitting(other.m_Submitting)
+			, m_TouchedQueues(other.m_TouchedQueues)
+			, m_Graph(std::move(other.m_Graph))
 			, m_ResourceManager(std::move(other.m_ResourceManager))
 		{
 		}
@@ -89,27 +94,10 @@ namespace graphics_backend
 			, m_Semaphore(1)
 			, pFence(fence)
 			, pComputeFence(computeFence)
-			, m_FenceID(0)
 			, m_ResourceManager(app)
 		{
 		}
-		void GPUWaitIdle()
-		{
-			if (pFence->GetCompletedValue() < m_FenceID)
-			{
-				HANDLE eventHandle = CreateEvent(nullptr, false, false, nullptr);
-				ThrowIfFailed(pFence->SetEventOnCompletion(m_FenceID, eventHandle));
-				{ graph_probe::Span wait("slotWait"); WaitForSingleObject(eventHandle, INFINITE); }
-				CloseHandle(eventHandle);
-			}
-			if (pComputeFence->GetCompletedValue() < m_FenceID)
-			{
-				HANDLE eventHandle = CreateEvent(nullptr, false, false, nullptr);
-				ThrowIfFailed(pComputeFence->SetEventOnCompletion(m_FenceID, eventHandle));
-				{ graph_probe::Span wait("slotWait"); WaitForSingleObject(eventHandle, INFINITE); }
-				CloseHandle(eventHandle);
-			}
-		}
+		void GPUWaitIdle();
 		void Aquire(uint64_t frameID)
 		{
 			{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
@@ -117,8 +105,9 @@ namespace graphics_backend
 			{
 				// A failed queue operation may have left work in flight without
 				// both completion signals. Only backend teardown may drain it.
-				if (m_Submitting) throw std::runtime_error("D3D12 slot has an incomplete submission");
+				if (m_TouchedQueues != 0) throw std::runtime_error("D3D12 slot has an incomplete submission");
 				GPUWaitIdle();
+				m_Graph = nullptr;
 				m_ResourceManager.Reset();
 				m_NextFenceID = frameID + 1;
 			}
@@ -135,29 +124,25 @@ namespace graphics_backend
 		void Release() override
 		{
 			m_Semaphore.acquire();
-			GPUWaitIdle();
+			m_Graph = nullptr;
 			m_ResourceManager.Release();
 			m_Semaphore.release();
 		}
 
-		void BeginSubmission() { m_Submitting = true; }
-		void Signal(ComPtr<ID3D12CommandQueue> const& directQueue
-			, ComPtr<ID3D12CommandQueue> const& computeQueue)
-		{
-			// Do not arm a wait when recording failed before queue submission.
-			ThrowIfFailed(directQueue->Signal(pFence, m_NextFenceID));
-			ThrowIfFailed(computeQueue->Signal(pComputeFence, m_NextFenceID));
-			m_FenceID = m_NextFenceID;
-			m_Submitting = false;
-		}
+		void RetainGraph(castl::shared_ptr<GPUGraph> const& graph) { m_Graph = graph; }
+		void BeginSubmission(EGPUQueueType queue) { m_TouchedQueues |= static_cast<uint32_t>(queue); }
+		void Signal(ComPtr<ID3D12CommandQueue> const& directQueue,
+			ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result);
 		FrameBoundResourceManager& GetResourceManager() { return m_ResourceManager; }
 	private:
 		std::binary_semaphore m_Semaphore;
 		ID3D12Fence* pFence;
 		ID3D12Fence* pComputeFence;
-		uint64_t m_FenceID;
+		uint64_t m_DirectFenceID = 0;
+		uint64_t m_ComputeFenceID = 0;
 		uint64_t m_NextFenceID = 0;
-		bool m_Submitting = false;
+		uint32_t m_TouchedQueues = 0;
+		castl::shared_ptr<GPUGraph> m_Graph;
 		FrameBoundResourceManager m_ResourceManager;
 	};
 

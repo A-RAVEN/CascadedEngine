@@ -1,0 +1,280 @@
+{
+  "vulkan-TestEmptyGPUGraph": {
+    "exit": 0,
+    "results": [
+      "[graph-result] empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+      "\u001b[0m[graph-result] rejected shader status=2 error=8 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+      "\u001b[0m[graph-result] draw status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=0/0",
+      "\u001b[0m[graph-result] transfer status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=0/0",
+      "\u001b[0m[graph-result] finalize status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=1/1",
+      "[graph-result] retained empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0"
+    ],
+    "report": [
+      {
+        "name": "TestEmptyGPUGraph",
+        "status": "pass",
+        "duration_ms": 108,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestGraphSubmissionFixture": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestGraphSubmissionFixture",
+        "status": "pass",
+        "duration_ms": 0,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestGraphTransfers": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestGraphTransfers",
+        "status": "pass",
+        "duration_ms": 20,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestComputeBuffer": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestComputeBuffer",
+        "status": "pass",
+        "duration_ms": 109,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestGPUTiming": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestGPUTiming",
+        "status": "pass",
+        "duration_ms": 110,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestCSharpTriangle": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpTriangle",
+        "status": "pass",
+        "duration_ms": 307,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestCSharpConstantColor": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpConstantColor",
+        "status": "pass",
+        "duration_ms": 228,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestCSharpStructuredBuffer": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpStructuredBuffer",
+        "status": "pass",
+        "duration_ms": 195,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestCSharpTextureSampling": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpTextureSampling",
+        "status": "pass",
+        "duration_ms": 193,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestReadback": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestReadback",
+        "status": "pass",
+        "duration_ms": 112,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestDoublePass": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestDoublePass",
+        "status": "pass",
+        "duration_ms": 110,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestEmptyGPUGraph": {
+    "exit": 0,
+    "results": [
+      "[graph-result] empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+      "\u001b[0m[graph-result] rejected shader status=2 error=8 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+      "[graph-result] draw status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=0/0",
+      "[graph-result] transfer status=3 error=0 submissions=1 submitted=1 signaled=1 completed=0 presents=0/0",
+      "\u001b[0m[graph-result] finalize status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=1/1",
+      "[graph-result] retained empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0"
+    ],
+    "report": [
+      {
+        "name": "TestEmptyGPUGraph",
+        "status": "pass",
+        "duration_ms": 64,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestGraphSubmissionFixture": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestGraphSubmissionFixture",
+        "status": "pass",
+        "duration_ms": 0,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestGraphTransfers": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestGraphTransfers",
+        "status": "pass",
+        "duration_ms": 11,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestComputeBuffer": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestComputeBuffer",
+        "status": "pass",
+        "duration_ms": 58,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestGPUTiming": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestGPUTiming",
+        "status": "pass",
+        "duration_ms": 67,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestCSharpTriangle": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpTriangle",
+        "status": "pass",
+        "duration_ms": 128,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestCSharpConstantColor": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpConstantColor",
+        "status": "pass",
+        "duration_ms": 142,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestCSharpStructuredBuffer": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpStructuredBuffer",
+        "status": "pass",
+        "duration_ms": 188,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestCSharpTextureSampling": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestCSharpTextureSampling",
+        "status": "pass",
+        "duration_ms": 166,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestReadback": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestReadback",
+        "status": "pass",
+        "duration_ms": 55,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestDoublePass": {
+    "exit": 0,
+    "results": [],
+    "report": [
+      {
+        "name": "TestDoublePass",
+        "status": "pass",
+        "duration_ms": 69,
+        "exit_code": 0
+      }
+    ]
+  }
+}

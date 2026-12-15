@@ -21,7 +21,7 @@ namespace graphics_backend
 		bool NeedResize();
 		void CheckResize();
 		void ApplyCurrentBackBufferResourceState(ResourceState const& resourceState);
-		void Present();
+		HRESULT Present();
 		void Aquire()
 		{
 			m_Semaphore.acquire();

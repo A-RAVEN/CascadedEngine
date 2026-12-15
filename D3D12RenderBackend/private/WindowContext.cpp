@@ -106,9 +106,11 @@ namespace graphics_backend
     {
         m_BackBuffers[m_BackBufferIndex].resourceState = resourceState;
     }
-    void WindowContext::Present()
+    HRESULT WindowContext::Present()
     {
-        m_Swapchain->Present(0, 0);
-        m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
+        HRESULT const hr = m_Swapchain->Present(0, 0);
+        if (SUCCEEDED(hr))
+            m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
+        return hr;
     }
 }

@@ -494,9 +494,12 @@ namespace graphics_backend
 	// Cross-frame caches lifecycle managed by RenderBackend_Vulkan. FrameContext reference released on exit.
 	void VulkanGraphExecutor::Release()
 	{
-		m_LocalResourceManager.Release();
-		m_ConstantBufferManager.Release();
+		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
+			if (instance) instance->Release();
 		m_ShaderResourceInstances.clear();
+		if (m_LocalResourceManager.GetApp())
+			m_LocalResourceManager.Release();
+		m_ConstantBufferManager.Release();
 		m_CurrentFrameContext.reset();
 		CA_LOG_INFO("VulkanGraphExecutor released");
 	}
@@ -511,7 +514,7 @@ namespace graphics_backend
 		CA_LOG_INFO("VulkanGraphExecutor: CompileAndExecute entry");
 		if (!graph)
 		{
-			CA_LOG_ERR("VulkanGraphExecutor: Null graph");
+			m_Submission.Fail(GraphError::Validation);
 			return;
 		}
 
@@ -630,16 +633,14 @@ namespace graphics_backend
 		if (!AllocateAliasedResources())
 		{
 			CA_LOG_ERR("VulkanGraphExecutor: AllocateAliasedResources failed, aborting frame");
+			m_Submission.Fail(GraphError::Validation);
 			return;
 		}
 
 		// Swapchain acquire — moved here to avoid acquiring images on frames that will abort
 		if (!graph->GetFinalizePass().isEmpty())
 		{
-			// D3: acquire semaphores are per WINDOW POSITION, present semaphores per
-			// (window × swapchain image). EnsureWindowSync is called per valid window
-			// with its swapchain image count — arrays grow on demand and cover every
-			// position the acquire-wait / present loops index by window position.
+			// The slot owns acquire semaphores. Each swapchain image owns its present semaphore.
 			uint32_t windowIdx = 0;
 			for (auto& backBufferImage : graph->GetFinalizePass().m_PresentBackBuffers)
 			{
@@ -649,13 +650,30 @@ namespace graphics_backend
 					if (pWindow->NeedsRecreation())
 						pWindow->RecreateSwapchain();
 
-					m_CurrentFrameContext->EnsureWindowSync(windowIdx + 1, pWindow->GetSwapchainImageCount());
+					m_CurrentFrameContext->EnsureWindowSync(windowIdx + 1);
 
 					// Acquire semaphore is per-window (reusable after graph completion).
 					vk::Semaphore acquireSem = m_CurrentFrameContext->GetAcquireSync(windowIdx);
 					graph_probe::Span image("acquireImage");
-					pWindow->AcquireNextImage(acquireSem);
+					auto const acquired = pWindow->AcquireNextImage(acquireSem);
+					if (acquired == vk::Result::eErrorDeviceLost)
+					{
+						m_Submission.Fail(GraphError::DeviceLost);
+						m_Quarantine = true;
+						return;
+					}
+					if (pWindow->IsAcquireFailed())
+					{
+						m_Submission.Fail(acquired == vk::Result::eTimeout ? GraphError::Timeout : GraphError::Acquire);
+						return;
+					}
+					m_Quarantine = true;
 					// acquiredImageIndex now stored in pWindow->GetCurrentImageIndex()
+				}
+				else
+				{
+					m_Submission.Fail(GraphError::Acquire);
+					return;
 				}
 				++windowIdx;
 			}
@@ -696,6 +714,8 @@ namespace graphics_backend
 		m_ExecuteTime = std::chrono::duration_cast<std::chrono::microseconds>(
 			std::chrono::high_resolution_clock::now() - executeStart).count();
 
+		if (m_SubmitFailed) return;
+
 		// Apply external resource states
 		phase.Next("retire");
 		ApplyExternalResourceStates();
@@ -711,6 +731,11 @@ namespace graphics_backend
 			graph_probe::Span present("present");
 			PresentWindows(*graph);
 		}
+
+		if (m_SubmitFailed || m_Submission.status == GraphStatus::DeviceLost) return;
+		m_Quarantine = false;
+		if (!m_Submission.Failed())
+			m_Submission.status = m_Submission.submissions ? GraphStatus::Success : GraphStatus::Empty;
 
 		// Task 3.8: Clear descriptor set references (pool will be reset on next Aquire)
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
@@ -2851,8 +2876,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				// would stay signaled across frames and re-signaling it next frame violates
 				// VUID-vkQueueSubmit-pSignalSemaphores-00067 (must be unsignaled at signal).
 				if (!pWindow || !pWindow->IsValid() || pWindow->IsAcquireFailed()) continue;
-				outSignalSems.push_back(m_CurrentFrameContext->GetPresentSync(
-					static_cast<uint32_t>(w), pWindow->GetCurrentImageIndex()));
+				outSignalSems.push_back(pWindow->GetPresentSemaphore());
 			}
 		};
 
@@ -2868,20 +2892,57 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			submitInfo.pSignalSemaphores = signalSems.empty() ? nullptr : signalSems.data();
 		};
 
-		// Only wait on a fence after a successful submit. A timeout must
-		// never reset an in-flight fence or release resources still in use.
-		auto complete = [&](vk::Queue queue, vk::Fence fence)
+		auto submitQueue = [&](vk::Queue queue, EGPUQueueType type, vk::SubmitInfo const& info, vk::Fence fence)
 		{
-			graph_probe::Span wait("batchWait");
-			auto result = device.waitForFences(fence, VK_TRUE, 5000000000ULL);
-			if (result == vk::Result::eTimeout)
+			try
 			{
-				CA_LOG_WARN("VulkanGraphExecutor: fence timeout after 5s, draining submitted queue");
-				queue.waitIdle();
+				graph_probe::Span dispatch("dispatch");
+				queue.submit(info, fence);
+				m_Quarantine = true;
+				m_Submission.Submitted(type);
+				m_Submission.Signaled(type);
+				return true;
 			}
-			else if (result != vk::Result::eSuccess)
-				throw std::runtime_error("Vulkan graph completion failed");
-			device.resetFences(fence);
+			catch (vk::DeviceLostError const&)
+			{
+				m_Submission.Fail(GraphError::DeviceLost);
+			}
+			catch (vk::SystemError const& error)
+			{
+				CA_LOG_ERR("VulkanGraphExecutor: queue submit failed: {}", error.what());
+				m_Submission.Fail(GraphError::Submit);
+			}
+			m_SubmitFailed = true;
+			return false;
+		};
+
+		auto complete = [&](EGPUQueueType type, vk::Fence fence)
+		{
+			bool fenceCompleted = false;
+			try
+			{
+				graph_probe::Span wait("batchWait");
+				auto const result = device.waitForFences(fence, VK_TRUE, 5000000000ULL);
+				if (result == vk::Result::eSuccess)
+				{
+					m_Submission.Completed(type);
+					fenceCompleted = true;
+					device.resetFences(fence);
+					return;
+				}
+				m_Submission.Fail(result == vk::Result::eTimeout ? GraphError::Timeout : GraphError::Wait);
+			}
+			catch (vk::DeviceLostError const&)
+			{
+				m_Submission.Fail(GraphError::DeviceLost);
+			}
+			catch (vk::SystemError const& error)
+			{
+				CA_LOG_ERR("VulkanGraphExecutor: fence handling failed: {}", error.what());
+				m_Submission.Fail(fenceCompleted ? GraphError::Signal : GraphError::Wait);
+			}
+			m_SubmitFailed = true;
+			m_Quarantine = true;
 		};
 
 		if (!combined.empty())
@@ -2896,11 +2957,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			info.pCommandBuffers = combined.data();
 			wireSubmitSync(info, waits, signals, stages);
 			const auto fence = resourceManager.GetDirectFence();
-			{
-				graph_probe::Span dispatch("dispatch");
-				graphicsQueue.submit(info, fence);
-			}
-			complete(graphicsQueue, fence);
+			if (submitQueue(graphicsQueue, EGPUQueueType::eDirect, info, fence))
+				complete(EGPUQueueType::eDirect, fence);
 			return;
 		}
 
@@ -2939,8 +2997,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					addPresentSignal(isLastBatch, batch.hasFinalizePass, signalSems);
 					wireSubmitSync(directSubmit, waitSems, signalSems, waitStages);
 
-					{ graph_probe::Span dispatch("dispatch"); graphicsQueue.submit(directSubmit, resourceManager.GetDirectFence()); }
-					directSubmitted = true;
+					directSubmitted = submitQueue(graphicsQueue, EGPUQueueType::eDirect, directSubmit, resourceManager.GetDirectFence());
 
 					vk::SubmitInfo computeSubmit{};
 					computeSubmit.commandBufferCount = 1;
@@ -2948,8 +3005,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					computeSubmit.waitSemaphoreCount = 1;
 					computeSubmit.pWaitSemaphores = &crossQueueSemaphore;
 					computeSubmit.pWaitDstStageMask = &waitStage;
-					{ graph_probe::Span dispatch("dispatch"); computeQueue.submit(computeSubmit, resourceManager.GetComputeFence()); }
-					computeSubmitted = true;
+					if (directSubmitted)
+						computeSubmitted = submitQueue(computeQueue, EGPUQueueType::eCompute, computeSubmit, resourceManager.GetComputeFence());
 				}
 				else
 				{
@@ -2963,8 +3020,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					computeSubmit.pCommandBuffers = &batch.computeCommandBuffer;
 					computeSubmit.signalSemaphoreCount = 1;
 					computeSubmit.pSignalSemaphores = &crossQueueSemaphore;
-					{ graph_probe::Span dispatch("dispatch"); computeQueue.submit(computeSubmit, resourceManager.GetComputeFence()); }
-					computeSubmitted = true;
+					computeSubmitted = submitQueue(computeQueue, EGPUQueueType::eCompute, computeSubmit, resourceManager.GetComputeFence());
 
 					vk::SubmitInfo directSubmit{};
 					directSubmit.commandBufferCount = 1;
@@ -2978,8 +3034,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					addPresentSignal(isLastBatch, batch.hasFinalizePass, signalSems);
 					wireSubmitSync(directSubmit, waitSems, signalSems, waitStages);
 
-					{ graph_probe::Span dispatch("dispatch"); graphicsQueue.submit(directSubmit, resourceManager.GetDirectFence()); }
-					directSubmitted = true;
+					if (computeSubmitted)
+						directSubmitted = submitQueue(graphicsQueue, EGPUQueueType::eDirect, directSubmit, resourceManager.GetDirectFence());
 				}
 			}
 			else
@@ -2990,11 +3046,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					vk::SubmitInfo computeSubmitInfo{};
 					computeSubmitInfo.commandBufferCount = 1;
 					computeSubmitInfo.pCommandBuffers = &batch.computeCommandBuffer;
-					{ graph_probe::Span dispatch("dispatch"); computeQueue.submit(computeSubmitInfo, resourceManager.GetComputeFence()); }
-					computeSubmitted = true;
+					computeSubmitted = submitQueue(computeQueue, EGPUQueueType::eCompute, computeSubmitInfo, resourceManager.GetComputeFence());
 				}
 
-				if (hasDirectCmdBuf)
+				if (hasDirectCmdBuf && !m_SubmitFailed)
 				{
 					vk::SubmitInfo submitInfo{};
 					submitInfo.commandBufferCount = 1;
@@ -3006,13 +3061,15 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					addPresentSignal(isLastBatch, batch.hasFinalizePass, signalSems);
 					wireSubmitSync(submitInfo, waitSems, signalSems, waitStages);
 
-					{ graph_probe::Span dispatch("dispatch"); graphicsQueue.submit(submitInfo, resourceManager.GetDirectFence()); }
-					directSubmitted = true;
+					directSubmitted = submitQueue(graphicsQueue, EGPUQueueType::eDirect, submitInfo, resourceManager.GetDirectFence());
 				}
 			}
 
-			if (directSubmitted) complete(graphicsQueue, resourceManager.GetDirectFence());
-			if (computeSubmitted) complete(computeQueue, resourceManager.GetComputeFence());
+			if (directSubmitted && m_Submission.status != GraphStatus::DeviceLost)
+				complete(EGPUQueueType::eDirect, resourceManager.GetDirectFence());
+			if (computeSubmitted && m_Submission.status != GraphStatus::DeviceLost)
+				complete(EGPUQueueType::eCompute, resourceManager.GetComputeFence());
+			if (m_SubmitFailed) return;
 		}
 	}
 
@@ -3063,64 +3120,33 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		}
 	}
 
-	// PresentWindows: uses per-swapchain-image present semaphore from FrameContext
 	void VulkanGraphExecutor::PresentWindows(GPUGraph const& graph)
 	{
 		auto device = GetDevice();
 		auto const& queueContext = GetApp()->GetQueueContext();
-		// R5-10: vkQueuePresentKHR must run on a queue of a family that supports
-		// presentation for the surface (VUID-vkQueuePresentKHR-pSwapchains-01292) — on
-		// split-family devices the present family differs from the graphics family.
-		// [AUDIT] defensive: only index [0] when present backbuffers exist — the caller
-		// guards this, but any direct caller must not OOB-read an empty vector. A null
-		// pFirstWindow falls through to the graphics queue below (harmless no-op).
-		auto const& presentBackBuffers = graph.GetFinalizePass().m_PresentBackBuffers;
-		VulkanWindowHandle* pFirstWindow = presentBackBuffers.empty()
-			? nullptr
-			: presentBackBuffers[0].GetWindowPtr<VulkanWindowHandle>();
-		int presentFamily = (pFirstWindow) ? queueContext.FindPresentQueueFamily(pFirstWindow->GetSurface()) : -1;
-		vk::Queue presentQueue = (presentFamily >= 0)
-			? device.getQueue(presentFamily, 0)
-			: device.getQueue(queueContext.GetGraphicsQueueFamily(), 0);
-
-		uint32_t windowIdx = 0;
 		for (auto& backBufferImage : graph.GetFinalizePass().m_PresentBackBuffers)
 		{
-			VulkanWindowHandle* pWindow = backBufferImage.GetWindowPtr<VulkanWindowHandle>();
-			if (!pWindow || !pWindow->IsValid())
+			auto* window = backBufferImage.GetWindowPtr<VulkanWindowHandle>();
+			int const presentFamily = queueContext.FindPresentQueueFamily(window->GetSurface());
+			if (presentFamily < 0)
 			{
-				// F36b: keep windowIdx aligned with m_PresentBackBuffers positions even for
-				// skipped windows — GetWindowSync is indexed by window position.
-				++windowIdx;
-				continue;
+				m_Submission.Fail(GraphError::Present);
+				m_SubmitFailed = true;
+				return;
 			}
 
-			// F3a: acquire failed this frame — no present was signaled for this window
-			// (SubmitBatches skipped it); present the same image again would wait on an
-			// unsignaled semaphore. Skip and let RecreateSwapchain handle the stale image.
-			if (pWindow->IsAcquireFailed())
+			GetApp()->CaptureRequestedBackbuffer(window);
+			++m_Submission.presentAttempts;
+			auto const presented = window->Present(device.getQueue(presentFamily, 0), window->GetPresentSemaphore());
+			if (presented == vk::Result::eSuccess || presented == vk::Result::eSuboptimalKHR)
+				++m_Submission.presentSuccesses;
+			else if (presented == vk::Result::eErrorDeviceLost)
 			{
-				++windowIdx;
-				continue;
+				m_Submission.Fail(GraphError::DeviceLost);
+				return;
 			}
-
-			// R4-1: recreating HERE would destroy the swapchain this frame's acquire used
-			// and present with a stale image index — unreachable today (acquire loop
-			// recreates first and clears the flag; m_SwapchainOutdated implies
-			// m_AcquireFailed which is skipped above), so assert instead of acting.
-			CA_ASSERT(!pWindow->NeedsRecreation(),
-				"PresentWindows: NeedsRecreation must have been handled by the acquire loop");
-
-			// editor-window-panel（⑩ 展示证明）：若该窗口登记了 backbuffer 呈现前捕获
-			//（Readback(Backbuffer) 登记），在 vkQueuePresentKHR 之前把已渲染的交换链 image 拷到主机内存。
-			GetApp()->CaptureRequestedBackbuffer(pWindow);
-
-			// Index by (window position, acquired image index) — consistent with
-			// SubmitBatches::addPresentSignal, which signaled this window's present
-			// semaphore for this exact image slot this frame.
-			vk::Semaphore presentSem = m_CurrentFrameContext->GetPresentSync(windowIdx, pWindow->GetCurrentImageIndex());
-			pWindow->Present(presentQueue, presentSem);
-			++windowIdx;
+			else
+				m_Submission.Fail(GraphError::Present);
 		}
 	}
 

@@ -7,7 +7,7 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（27 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **53** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **54** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Windows 无人值守回归
@@ -94,6 +94,14 @@ python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBacken
 ```
 
 用例从原生入口提交空图，再读回同一后端绘制的红色三角形。纯上传图需逐字节匹配已知纹理，纯呈现图需完成之前登记的后台缓冲捕获。呈现检查需要支持后台缓冲回读的窗口表面。 2026-12-05 的 Vulkan / D3D12 独立用例分别为 98 ms / 42 ms，两者均通过。[验收记录](../openspec/changes/archive/2026-12-06-fix-empty-gpu-graph/evidence/results.md)
+
+提交结果回归沿用 `TestEmptyGPUGraph`。空图与无效着色器图都应零提交，分别返回 Empty 和 Rejected。绘制、纯传输与仅 finalize 各检查实际提交次数，最后一项另外核对呈现尝试数与成功数。Vulkan 提交返回时应完成本图。把拒绝结果改成 Empty、漏记提交或将呈现计入提交次数，结果断言都会失败。
+
+`TestGraphSubmissionFixture` 驱动两条模拟队列，经由后端共用的提交记录接口检查暂停、放行、同队列再次提交、第 2 次提交被拒绝、信号失败、等待失败、超时与设备丢失。超时使用固定观察次数，外层再限制整个测试进程的时长。去掉后续提交对旧完成位的清除，或让信号失败仍登记有效信号，夹具断言会失败。资源保留由提交及完成位模拟，实际帧上下文与设备资源由后端回归覆盖。
+
+```powershell
+python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBackendTester.exe','--backend','vulkan','--test','TestGraphSubmissionFixture','--headless','1'],timeout=60,check=True)"
+```
 
 `TestSimpleTriangle` / `TestTriangleWithConstantColor` / `TestTriangleWithStructuredBufferColor` / `TestTriangleWithImageBuffer` / `TestDoublePass` / `TestComputeBuffer` / `TestReadback` / `TestIMGUI` / `TestScriptHost` / `TestCSharpWindow` / `TestCSharpTriangle` / `TestCSharpScene` / `TestCSharpWindowCallbacks` / `TestGPUTiming` / `TestCSharpConstantColor` / `TestCSharpStructuredBuffer` / `TestCSharpTextureSampling` / `TestEditorWindowPanel` / `TestIOErrorChannel` / `TestCSharpResourceFactory` / `TestCSharpImporter` / `TestCSharpAssets` / `TestEditorAssetBrowser` / `TestWebRenderSpike` / `TestSourceImporters` / `TestCodeSourceDisplay` / `TestUnifiedContentModel` / `TestImGuiBinding` / `TestImGuiDockingFrame` / `TestImGuiDockingLayout` / `TestImGuiSceneViewSpike` / `TestImGuiDockingSceneView` / `TestImGuiMultiViewport` / `TestImGuiWebViewPanel` / `TestImGuiAssetBrowser` / `TestEditorImGuiShell` / `TestEditorAgentControl` / `TestCefWebPanel` / `TestDockDropRetarget` / `TestEmptyGPUGraph` / `TestReverseVoidCallback` / `TestGeneratedAssetCodecs` / `TestReferencedSceneMeshes`。
 

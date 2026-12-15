@@ -82,9 +82,9 @@ namespace graphics_backend
 	{
 		auto device = GetDevice();
 		vk::FenceCreateInfo fenceInfo{};
-		m_DirectFence = device.createFence(fenceInfo);
+		if (!m_DirectFence) m_DirectFence = device.createFence(fenceInfo);
 		SetVKObjectDebugName(GetDevice(), m_DirectFence, "Fence:direct");
-		m_ComputeFence = device.createFence(fenceInfo);
+		if (!m_ComputeFence) m_ComputeFence = device.createFence(fenceInfo);
 		SetVKObjectDebugName(GetDevice(), m_ComputeFence, "Fence:compute");
 	}
 
@@ -181,10 +181,6 @@ namespace graphics_backend
 		for (auto& sem : m_AcquireSemaphores)
 			if (sem) device.destroySemaphore(sem);
 		m_AcquireSemaphores.clear();
-		for (auto& sem : m_PresentSemaphores)
-			if (sem) device.destroySemaphore(sem);
-		m_PresentSemaphores.clear();
-		m_PresentImageCount = 0;
 	}
 
 	void VulkanFrameContext::Reset()
@@ -196,59 +192,50 @@ namespace graphics_backend
 	{
 		{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
 
-		auto device = GetDevice();
-		auto& resourceManager = m_FrameBoundResourceManager;
-
-		if (!m_FirstFrame)
+		try
 		{
-			// SubmitBatches retires all submitted work before returning.
-			// The completion fences have already been reset at this point.
+			auto& resourceManager = m_FrameBoundResourceManager;
 
-			// ResetDescriptorPool: vkResetDescriptorPool implicitly returns ALL descriptor
-			// sets in the pool to the initial state — their contents are discarded.
-			// Newly allocated sets are blank and require full vkUpdateDescriptorSets
-			// rewrite every frame. This is the root architectural constraint that
-			// makes descriptor write caching infeasible with the current per-frame
-			// pool reset strategy. See ResetDescriptorPool() method docs.
-			//
-			// If multiple frames are ever in flight, wait for this slot's
-			// last use before resetting the descriptor and command pools.
-			resourceManager.ResetDescriptorPool();
-			resourceManager.Reset();
+			if (!m_FirstFrame)
+			{
+				// SubmitBatches retires all submitted work before returning.
+				// The completion fences have already been reset at this point.
+
+				// ResetDescriptorPool: vkResetDescriptorPool implicitly returns ALL descriptor
+				// sets in the pool to the initial state — their contents are discarded.
+				// Newly allocated sets are blank and require full vkUpdateDescriptorSets
+				// rewrite every frame. This is the root architectural constraint that
+				// makes descriptor write caching infeasible with the current per-frame
+				// pool reset strategy. See ResetDescriptorPool() method docs.
+				//
+				// If multiple frames are ever in flight, wait for this slot's
+				// last use before resetting the descriptor and command pools.
+				resourceManager.ResetDescriptorPool();
+				resourceManager.Reset();
+			}
+			else
+			{
+				resourceManager.CreateFences();
+				m_FirstFrame = false;
+				// First frame: skip Reset() — all state (command buffers, fence, semaphore index)
+				// is already default from Init(). Calling resetCommandPool on a never-used pool
+				// may cause driver-specific issues on some GPU implementations.
+			}
 		}
-		else
+		catch (...)
 		{
-			m_FirstFrame = false;
-			resourceManager.CreateFences();
-			// First frame: skip Reset() — all state (command buffers, fence, semaphore index)
-			// is already default from Init(). Calling resetCommandPool on a never-used pool
-			// may cause driver-specific issues on some GPU implementations.
+			m_Semaphore.release();
+			throw;
 		}
-
 	}
 
-	void VulkanFrameContext::EnsureWindowSync(uint32_t windowCount, uint32_t imageCount)
+	void VulkanFrameContext::EnsureWindowSync(uint32_t windowCount)
 	{
 		auto device = GetDevice();
 		while (m_AcquireSemaphores.size() < windowCount)
 		{
 			vk::SemaphoreCreateInfo semaphoreInfo{};
 			m_AcquireSemaphores.push_back(device.createSemaphore(semaphoreInfo));
-		}
-		// D3 uniform-imageCount invariant: m_PresentImageCount is one block stride shared by
-		// all windows. Different per-window swapchain image counts would alias present
-		// semaphores across windows (GetPresentSync(w0,1) collides with GetPresentSync(w1,0)),
-		// re-signaling a binary semaphore in flight → VUID-vkQueueSubmit-pSignalSemaphores-00067.
-		if (m_PresentImageCount != 0 && m_PresentImageCount != imageCount)
-		{
-			CA_ASSERT(false, "VulkanFrameContext: per-window swapchain imageCount differs; uniform imageCount assumed");
-		}
-		m_PresentImageCount = imageCount;
-		uint32_t needed = windowCount * imageCount;
-		while (m_PresentSemaphores.size() < needed)
-		{
-			vk::SemaphoreCreateInfo semaphoreInfo{};
-			m_PresentSemaphores.push_back(device.createSemaphore(semaphoreInfo));
 		}
 	}
 
@@ -257,10 +244,6 @@ namespace graphics_backend
 		return m_AcquireSemaphores[windowIdx];
 	}
 
-	vk::Semaphore VulkanFrameContext::GetPresentSync(uint32_t windowIdx, uint32_t imageIndex) const
-	{
-		return m_PresentSemaphores[windowIdx * m_PresentImageCount + imageIndex];
-	}
 
 	// --- VulkanGPUFrameManager ---
 

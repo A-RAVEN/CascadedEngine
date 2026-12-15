@@ -15,6 +15,7 @@
 #include <ShaderLibrary/ShaderLibrary.h>
 #include <ShaderLibrary/ShaderImporter_Vulkan.h>
 #include <GPUGraph/VulkanGraphExecutor.h>
+#include <GPUGraph/VulkanGPUTiming.h>
 #include <GPUGraph/VulkanSamplerManager.h>
 #include <PipelineLibrary/VulkanPipelineLibrary.h>
 #include <PipelineLibrary/PipelineLibraryCache.h>
@@ -52,6 +53,7 @@ namespace graphics_backend
 		~RenderBackend_Vulkan();
 		void Init(cacore::IModuleManager* pModuleManager);
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) override;
+		GraphSubmissionResult ExecuteGraphTracked(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) override;
 		// vulkan-gpu-queries（能力 `gpu-graph-timing`）：1.2 阶段先补 override，能力报假、计时入口返回空；
 		// 真正的查询池与结果对象在 3.1 落地。
 		GPUTimingCapabilities GetTimingCapabilities(EGPUQueueType queue) const override;
@@ -217,6 +219,13 @@ namespace graphics_backend
 		std::unordered_map<VulkanWindowHandle*, std::shared_ptr<BackbufferReadbackState>> m_BackbufferReadbacks;
 
 		// GPU Frame Manager (multi-frame pipelining)
+		GraphSubmissionResult ExecuteGraphImpl(castl::shared_ptr<GPUGraph> const& graph,
+			std::unique_ptr<VulkanGPUTiming>* timing = nullptr);
+		std::mutex m_GraphExecutionMutex;
+		std::unique_ptr<VulkanGraphExecutor> m_QuarantinedExecutor;
+		std::unique_ptr<VulkanGPUTiming> m_QuarantinedTiming;
+		castl::shared_ptr<GPUGraph> m_QuarantinedGraph;
+		GraphError m_GraphExecutionFailure = GraphError::None;
 		VulkanGPUFrameManager m_GPUFrameManager;
 
 		// vulkan-gpu-queries（任务 3.1）：计时执行的单调编号（不是引擎帧号，见 design D2）。

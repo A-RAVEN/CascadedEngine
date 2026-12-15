@@ -1,6 +1,7 @@
 #pragma once
 #include <Utils/D3D12SubobjectBase.h>
 #include <GPUGraph.h>
+#include <GraphSubmission.h>
 #include <ShaderLibrary/D3D12ShaderStruct.h>
 #include <unordered_set>
 #include <ResourceManagment/MemoryManager.h>
@@ -17,7 +18,8 @@ namespace graphics_backend
 	{
 	public:
 		D3D12GPUGraphExecutor(RenderBackend_D3D12* app);
-		void CompileAndExecute(GPUGraph const& owningGraph, GPUFrameManager::PFrameContext&& frameContext);
+		void CompileAndExecute(GPUGraph const& owningGraph, GPUFrameManager::PFrameContext&& frameContext,
+			GraphSubmissionResult& result);
 		void Release() override;
 
 		// vulkan-gpu-queries（任务 2.1）：计时执行时由后端传入结果对象；普通 ExecuteGraph 不设置，

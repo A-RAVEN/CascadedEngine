@@ -1,0 +1,90 @@
+{
+  "vulkan-TestEmptyGPUGraph": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestEmptyGPUGraph",
+        "status": "pass",
+        "duration_ms": 57,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestGraphTransfers": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestGraphTransfers",
+        "status": "pass",
+        "duration_ms": 13,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestComputeBuffer": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestComputeBuffer",
+        "status": "pass",
+        "duration_ms": 61,
+        "exit_code": 0
+      }
+    ]
+  },
+  "vulkan-TestCSharpTriangle": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestCSharpTriangle",
+        "status": "pass",
+        "duration_ms": 122,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestEmptyGPUGraph": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestEmptyGPUGraph",
+        "status": "pass",
+        "duration_ms": 36,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestGraphTransfers": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestGraphTransfers",
+        "status": "pass",
+        "duration_ms": 8,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestComputeBuffer": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestComputeBuffer",
+        "status": "pass",
+        "duration_ms": 70,
+        "exit_code": 0
+      }
+    ]
+  },
+  "d3d12-TestCSharpTriangle": {
+    "exit": 0,
+    "report": [
+      {
+        "name": "TestCSharpTriangle",
+        "status": "pass",
+        "duration_ms": 154,
+        "exit_code": 0
+      }
+    ]
+  }
+}

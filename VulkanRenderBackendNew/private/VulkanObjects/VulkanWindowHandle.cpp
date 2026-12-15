@@ -48,8 +48,20 @@ namespace graphics_backend
 	void VulkanWindowHandle::Release()
 	{
 		if (m_Released) return;
+		if (m_PresentAttempted)
+		{
+			try
+			{
+				GetDevice().waitIdle();
+			}
+			catch (vk::DeviceLostError const&)
+			{
+				// Device-loss teardown may destroy device objects.
+			}
+		}
 		m_Released = true;
 
+		GetApp()->ClearFramebufferCache();
 		CleanupSwapchain();
 
 		if (m_Surface)
@@ -181,6 +193,9 @@ namespace graphics_backend
 
 		// Get swapchain images
 		m_SwapchainImages = device.getSwapchainImagesKHR(m_Swapchain);
+		m_PresentSemaphores.resize(m_SwapchainImages.size());
+		for (auto& semaphore : m_PresentSemaphores)
+			semaphore = device.createSemaphore(vk::SemaphoreCreateInfo{});
 
 		// Initialize per-swapchain-image backbuffer resource states.
 		// editor-imgui-shell 交互验收（白窗）：重建交换链时**新 image 的实际布局一律是 UNDEFINED**，
@@ -244,6 +259,10 @@ namespace graphics_backend
 		}
 		m_SwapchainImageViews.clear();
 		m_SwapchainImages.clear();
+		for (auto semaphore : m_PresentSemaphores)
+			if (semaphore) device.destroySemaphore(semaphore);
+		m_PresentSemaphores.clear();
+		m_PresentAttempted = false;
 
 		if (m_Swapchain)
 		{
@@ -291,7 +310,7 @@ namespace graphics_backend
 		return actualExtent;
 	}
 
-	uint32_t VulkanWindowHandle::AcquireNextImage(vk::Semaphore semaphore, vk::Fence fence)
+	vk::Result VulkanWindowHandle::AcquireNextImage(vk::Semaphore semaphore, vk::Fence fence)
 	{
 		// throwing-mode vulkan.hpp: the result-check whitelist for acquireNextImageKHR is
 		// {eSuccess, eTimeout, eNotReady, eSuboptimalKHR} — OUT_OF_DATE / SURFACE_LOST /
@@ -299,10 +318,10 @@ namespace graphics_backend
 		// swapchain-rebuild path would be unreachable dead code.
 		try
 		{
-			auto result = GetDevice().acquireNextImageKHR(m_Swapchain, UINT64_MAX, semaphore, fence);
-			m_CurrentImageIndex = result.value;
-			m_AcquireFailed = false;
-			return result.value;
+			auto result = GetDevice().acquireNextImageKHR(m_Swapchain, 5000000000ULL, semaphore, fence);
+			m_AcquireFailed = result.result != vk::Result::eSuccess && result.result != vk::Result::eSuboptimalKHR;
+			if (!m_AcquireFailed) m_CurrentImageIndex = result.value;
+			return result.result;
 		}
 		catch (vk::OutOfDateKHRError const&)
 		{
@@ -312,26 +331,27 @@ namespace graphics_backend
 			// on it this frame (IsAcquireFailed) or the GPU would hang.
 			m_SwapchainOutdated = true;
 			m_AcquireFailed = true;
-			return 0;
+			return vk::Result::eErrorOutOfDateKHR;
 		}
 		catch (vk::DeviceLostError const& e)
 		{
 			CA_LOG_ERR("VulkanWindowHandle: acquireNextImageKHR device lost: {}", e.what());
 			m_SwapchainOutdated = true;
 			m_AcquireFailed = true;
-			return 0;
+			return vk::Result::eErrorDeviceLost;
 		}
 		catch (vk::SurfaceLostKHRError const& e)
 		{
 			CA_LOG_ERR("VulkanWindowHandle: acquireNextImageKHR surface lost: {}", e.what());
 			m_SwapchainOutdated = true;
 			m_AcquireFailed = true;
-			return 0;
+			return vk::Result::eErrorSurfaceLostKHR;
 		}
 	}
 
-	void VulkanWindowHandle::Present(vk::Queue queue, vk::Semaphore waitSemaphore)
+	vk::Result VulkanWindowHandle::Present(vk::Queue queue, vk::Semaphore waitSemaphore)
 	{
+		m_PresentAttempted = true;
 		vk::PresentInfoKHR presentInfo{};
 		presentInfo.waitSemaphoreCount = 1;
 		presentInfo.pWaitSemaphores = &waitSemaphore;
@@ -344,7 +364,7 @@ namespace graphics_backend
 		// instead of returning, so they must be caught here or the rebuild path is dead code.
 		try
 		{
-			queue.presentKHR(presentInfo);
+			return queue.presentKHR(presentInfo);
 		}
 		catch (vk::OutOfDateKHRError const&)
 		{
@@ -353,16 +373,19 @@ namespace graphics_backend
 			// 21.9 REVERTED (scope audit): m_AcquireFailed not set here — redundant;
 			// the next frame's acquire fails the same way and sets it itself.
 			m_SwapchainOutdated = true;
+			return vk::Result::eErrorOutOfDateKHR;
 		}
 		catch (vk::DeviceLostError const& e)
 		{
 			CA_LOG_ERR("VulkanWindowHandle: presentKHR device lost: {}", e.what());
 			m_SwapchainOutdated = true;
+			return vk::Result::eErrorDeviceLost;
 		}
 		catch (vk::SurfaceLostKHRError const& e)
 		{
 			CA_LOG_ERR("VulkanWindowHandle: presentKHR surface lost: {}", e.what());
 			m_SwapchainOutdated = true;
+			return vk::Result::eErrorSurfaceLostKHR;
 		}
 	}
 
@@ -386,8 +409,9 @@ namespace graphics_backend
 
 	void VulkanWindowHandle::RecreateSwapchain()
 	{
+		GetDevice().waitIdle();
+		GetApp()->ClearFramebufferCache();
 		CleanupSwapchain();
-		GetApp()->ClearFramebufferCache(); // old framebuffers reference destroyed swapchain imageViews
 		CreateSwapchain();
 		CreateImageViews();
 		m_SwapchainOutdated = false;

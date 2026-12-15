@@ -14700,12 +14700,34 @@ namespace
 	{
 		auto* backend = ctx.pGPUBackend;
 		auto scheduler = ctx.pThreadManager->NewScheduler();
+		auto submit = [&](castl::shared_ptr<GPUGraph> const& graph) {
+			return graphics_backend::ExecuteGraphTracked(*backend, scheduler.get(), graph);
+		};
+		auto check = [&](char const* phase, GraphSubmissionResult const& result, GraphStatus status,
+			uint32_t submissions, uint32_t presents, GraphError error = GraphError::None) {
+			std::cout << "[graph-result] " << phase << " status=" << static_cast<int>(result.status)
+				<< " error=" << static_cast<int>(result.error) << " submissions=" << result.submissions
+				<< " submitted=" << result.submittedMask << " signaled=" << result.signaledMask << " completed=" << result.completedMask
+				<< " presents=" << result.presentSuccesses << '/' << result.presentAttempts << std::endl;
+			if (result.status != status || result.error != error || result.submissions != submissions
+				|| result.presentAttempts != presents || result.presentSuccesses != presents
+				|| result.signaledMask != result.submittedMask || (result.completedMask & ~result.submittedMask)
+				|| result.submittedMask != (submissions ? static_cast<uint32_t>(EGPUQueueType::eDirect) : 0)
+				|| (submissions && ctx.backendName == "vulkan" && !result.IsComplete()))
+				throw std::runtime_error(std::string("TestEmptyGPUGraph: unexpected tracked result for ") + phase);
+		};
 		std::cout << "[empty-graph] before empty submit" << std::endl;
-		backend->ExecuteGraph(scheduler.get(), castl::make_shared<GPUGraph>());
+		auto empty = submit(castl::make_shared<GPUGraph>());
+		check("empty", empty, GraphStatus::Empty, 0, 0);
 		std::cout << "[empty-graph] empty submit returned" << std::endl;
 
 		constexpr uint32_t size = 64;
 		auto target = CreateCaptureRT(ctx, size, size);
+		auto invalid = castl::make_shared<GPUGraph>();
+		invalid->Rast(RenderPass::New(target, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 1, 0, 1)))
+			.SetShaderInfo({ CAPATH("Shaders/Test/H0MissingShader") })
+			.Batch(DrawCallBatch::New().DrawCall(DrawCall::New().Draw(3))));
+		check("rejected shader", submit(invalid), GraphStatus::Rejected, 0, 0, GraphError::Validation);
 		auto draw = castl::make_shared<GPUGraph>();
 		struct Vertex { float position[3]; float color[3]; };
 		std::array<Vertex, 3> vertices{{
@@ -14724,7 +14746,7 @@ namespace
 				.SetShaderInfo({ CAPATH("Shaders/Test/TestSimpleTriangle") })
 				.Batch(DrawCallBatch::New().VertexStream(CANAME("vertices"), layout)
 					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("vertices"), buffer).Draw(vertices.size()))));
-		backend->ExecuteGraph(scheduler.get(), draw);
+		check("draw", submit(draw), GraphStatus::Success, 1, 0);
 		backend->WaitIdle();
 		bool ok = false;
 		auto pixels = ReadbackRGBA(ctx, target, size, size, &ok);
@@ -14741,7 +14763,7 @@ namespace
 		for (size_t i = 0; i < pattern.size(); ++i)
 			pattern[i] = static_cast<uint8_t>(17 + i * 31);
 		upload->ScheduleData(image, pattern.data(), pattern.size());
-		backend->ExecuteGraph(scheduler.get(), upload);
+		check("transfer", submit(upload), GraphStatus::Success, 1, 0);
 		backend->WaitIdle();
 		pixels = ReadbackRGBA(ctx, image, size, size, &ok);
 		if (!ok || pixels != pattern)
@@ -14760,12 +14782,15 @@ namespace
 			throw std::runtime_error("TestEmptyGPUGraph: expected pending backbuffer capture");
 		auto finalize = castl::make_shared<GPUGraph>();
 		finalize->Present(backbuffer);
-		backend->ExecuteGraph(scheduler.get(), finalize);
+		check("finalize", submit(finalize), GraphStatus::Success, 1, 1);
 		backend->WaitIdle();
 		if (!pending->IsReady())
 			throw std::runtime_error("TestEmptyGPUGraph: finalize-only present did not fulfill capture");
 		std::cout << "[empty-graph] transfer and finalize controls passed" << std::endl;
+		check("retained empty", empty, GraphStatus::Empty, 0, 0);
 	}
+
+#include "GraphSubmissionFixture.inc"
 
 	uint64_t Fnv1aBytes(std::vector<uint8_t> const& bytes)
 	{

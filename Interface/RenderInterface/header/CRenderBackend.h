@@ -28,6 +28,7 @@
 #include "ShaderResourceHandle.h"
 // vulkan-gpu-queries：逐 pass GPU 计时的公共类型与结果对象（能力 `gpu-graph-timing`）。
 #include "GPUTiming.h"
+#include "GraphSubmission.h"
 
 namespace thread_management
 {
@@ -63,12 +64,21 @@ namespace graphics_backend
 	};
 
 	// 原生渲染后端进绑定面（csharp-native-direct-binding 2.2 / design D1）：无参 CA_BIND 只声明绑定意图，
-	// 编号由锁文件治理。四个 SKIP 是主循环裁定过的（各带理由，审计表记"不可绑 + 本轮未实现/④"）。
+	// 编号由锁文件治理。公开排除项是主循环裁定过的（各带理由，审计表记"不可绑 + 本轮未实现/④"）。
 	CA_BIND()
 	class CRenderBackend
 	{
 	public:
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) = 0;
+	private:
+		friend GraphSubmissionResult ExecuteGraphTracked(CRenderBackend&, TaskScheduler*, castl::shared_ptr<GPUGraph> const&);
+		// Backends without tracking still execute exactly once and supply no completion proof.
+		virtual GraphSubmissionResult ExecuteGraphTracked(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
+		{
+			ExecuteGraph(scheduler, graph);
+			return {};
+		}
+	public:
 		// vulkan-gpu-queries（能力 `gpu-graph-timing`）：每队列的计时能力，以及一次计时图执行。
 		// 普通 `ExecuteGraph` 保持原样，不承担查询开销（design D6）；只有 `ExecuteGraphTimed`
 		// 才创建查询资源、记录时间戳并等待回读。
@@ -134,10 +144,16 @@ namespace graphics_backend
 		virtual std::unique_ptr<IReadbackToken> Readback(ImageHandle const& image, std::span<uint8_t> dst) = 0;
 		virtual std::unique_ptr<IReadbackToken> Readback(BufferHandle const& buffer, std::span<uint8_t> dst) = 0;
 	};
+	inline GraphSubmissionResult ExecuteGraphTracked(CRenderBackend& backend, TaskScheduler* scheduler,
+		castl::shared_ptr<GPUGraph> const& graph)
+	{
+		return backend.ExecuteGraphTracked(scheduler, graph);
+	}
+
 	// 参数位置裸指针的唯一通道（design D1 / csharp-native-direct-binding 2.2）：调度器由引擎钩子提供，
 	// 不进 C ABI、不进托管表面。钩子名固定 `<类>_<方法>_<参数>`，定义在宿主（CSharpHost）。
 	CA_BIND_INJECT(ExecuteGraph, scheduler)
-	// 四条按主循环裁定排除（审计表逐行记"不可绑 + 原因"）。
+
 	CA_BIND_SKIP(ExecuteGraphTimed, "本轮未实现：返回 unique_ptr<IGPUGraphTiming>，要让这条进表必须把第五个接口一起放门；脚本渲染用例不用计时")
 	CA_BIND_SKIP(RunTestCode, "④ 语义越界：测试专用入口，脚本不该调")
 	CA_BIND_SKIP(Release, "④ 语义越界：销毁整个后端，脚本不该调（沿用 csharp-bindable-surface 审计表既定结论）")
