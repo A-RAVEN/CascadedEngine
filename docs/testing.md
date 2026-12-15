@@ -594,3 +594,19 @@ check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，
 ### G5 同进程切换
 
 第三层 `python Tools/check_submission_pairs.py` 验证 ABBA/BAAB、逐块提交等待和计时样本数，调换起始路径或破坏等待计数必须失败。完整命令 `python Tools/diagnose_vulkan_submission.py --output tmp/g5-pairs`，同一命令加 `--replay` 离线重算。丢失区块、尺寸或像素不一致、结果与摘要不符时必须失败。
+
+### H1 Vulkan 自动主图等待
+
+用 `build.bat --config RelWithDebInfo --render-fixtures` 构建后，在桌面会话的仓库根目录运行。每组默认启动四个独立进程，交替使用 ABBA 和 BAAB，同一进程内每种模式采集 64 个稳定帧。完整矩阵包括 Vulkan 和 D3D12、窗口与离屏，以及 Clear、TwoPass2D、Mesh3D。
+
+```powershell
+python -B -X utf8 Tools/measure_main_idle.py --output tmp/h1-main-idle
+python -B -X utf8 Tools/measure_main_idle.py --output tmp/h1-main-idle --summarize-only
+python -B -X utf8 Tools/measure_main_idle.py --backend vulkan --project Mesh3D --surface window --output tmp/h1-mesh
+```
+
+`environment.json` 保存命令和构建对象的 SHA-256，`raw.jsonl.gz` 保存原始事件、每帧命中原因和像素哈希。`frames.jsonl.gz` 保存逐帧耗时与计数，`summary.json` 汇总各阶段的 P50/P95、相邻稳定区块差值、进程中位数及配对差的 95% 区间。单位为纳秒。
+
+每块开头使用带探针的预检帧，核对主图及呈现图的提交、围栏和 Present 调用，命中时 Idle 调用应恰好少一次。摘要按当前块和上一块的模式汇总预检帧，用于检查下一帧的取图、槽位等待、围栏及呈现耗时。其余稳定帧关闭阶段探针，用于整帧判断。首次、热身、读回、resize 与 settle 各自保留。离屏和 D3D12 作为负对照。
+
+区间触及零、两个起始顺序的收益方向不一致或候选 P95 升高时，摘要保留基线。删掉一次候选命中记录、改变像素哈希或给带探针的候选帧补回一次 Idle，离线重算都应失败。

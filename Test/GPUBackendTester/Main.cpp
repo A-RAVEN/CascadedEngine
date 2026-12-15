@@ -1,4 +1,6 @@
 #include <GraphSubmissionProbe.h>
+#include <GraphSubmission.h>
+#include <atomic>
 #include <process.h>
 #include <ShaderLibraryMount.h>
 // editor-window-panel 3.1：进程内最小 WebSocket 客户端（Winsock 手写 RFC6455 客户端握手 + 掩码文本帧，
@@ -151,6 +153,46 @@ using namespace thread_management;
 using namespace resource_management;
 using namespace library_loader;
 using namespace graphics_backend;
+
+namespace
+{
+	// Only the tester thread writes the candidate identity. Any extra callback
+	// before the decision, including one on another thread, invalidates it.
+	struct MainIdleTrial
+	{
+		inline static thread_local MainIdleTrial* active = nullptr;
+		inline static std::atomic<unsigned> observed{};
+		bool candidate = false;
+		char const* reason = "ineligible";
+		void const* eligible = nullptr;
+		bool consumed = false;
+		using Observer = void (*)(void const*, GraphSubmissionResult const&, size_t);
+		using Install = void (*)(Observer);
+
+		static void Observe(void const* graph, GraphSubmissionResult const& result, size_t windows)
+		{
+			if (++observed != 1 || !active) return;
+			if (windows == 1 && result.IsComplete() && result.submissions == 1 &&
+				result.submittedMask == static_cast<uint32_t>(EGPUQueueType::eDirect) &&
+				result.presentAttempts == 0)
+				active->eligible = graph;
+		}
+
+		bool Decide(void const* graph)
+		{
+			if (consumed || !graph || graph != eligible || observed != 1) return false;
+			consumed = true;
+			reason = candidate ? "skipped" : "baseline";
+			return candidate;
+		}
+	};
+}
+
+extern "C" __declspec(dllexport) int TrySkipMainGraphIdle(uintptr_t identity)
+{
+	auto* trial = MainIdleTrial::active;
+	return trial && trial->Decide(reinterpret_cast<void const*>(identity));
+}
 using namespace cawindow;
 using namespace catimer;
 using namespace ca_io;

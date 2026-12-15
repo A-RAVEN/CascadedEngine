@@ -238,7 +238,24 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         Interlocked.Decrement(ref LiveBorrowed);
     }
 
-    private bool RenderAutomatic(IViewportPipeline pipeline, ViewportFrame frame)
+    // The experiment is available only inside the native tester. Production hosts
+    // have no export and never transfer submission ownership to the project.
+    private static unsafe class MainIdleTrial
+    {
+        private static readonly delegate* unmanaged<nuint, int> decide = Resolve();
+
+        private static delegate* unmanaged<nuint, int> Resolve()
+        {
+            if (Environment.GetEnvironmentVariable("CASCADED_MAIN_IDLE_TRIAL") is not ("ABBA" or "BAAB"))
+                return null;
+            return NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), "TrySkipMainGraphIdle", out var address)
+                ? (delegate* unmanaged<nuint, int>)address : null;
+        }
+
+        internal static bool Skip(GPUGraph graph) => decide != null && decide((nuint)graph.NativeSelf) == 1;
+    }
+
+    private bool RenderAutomatic(IViewportPipeline pipeline, ViewportFrame frame, bool stableWindow)
     {
         var backend = ScriptRenderBackend.Current;
         var owned = GPUGraph.Create();
@@ -253,8 +270,11 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             backend.Native.ExecuteGraph(owned);
             ++backend.ExecuteGraphCount;
             ++Executions;
-            backend.Native.WaitIdle();
-            ++backend.WaitIdleCount;
+            if (!stableWindow || !MainIdleTrial.Skip(owned))
+            {
+                backend.Native.WaitIdle();
+                ++backend.WaitIdleCount;
+            }
             ReleaseAutomatic();
             graphOwner = GameAssembly.Rendering;
             retainedAutomatic = owned;
@@ -308,6 +328,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             if (width == 0 || height == 0 || target == null) return false;
             LastGraphSelf = LastGraphToken = LastPassCount = 0;
             Executions = LastPresentCount = 0;
+            bool stableWindow = false;
             if (target.IsBackbuffer())
             {
                 if (window != target || staging?.Width != width || staging.Height != height)
@@ -318,6 +339,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
                     staging = backend.CreateCaptureTarget(width, height) ?? throw new InvalidOperationException(backend.GetLastError());
                     window = target;
                 }
+                else stableWindow = Purpose == ViewportPurpose.Game && DrawnFrames > 0 && ActiveFrame == null;
                 target = staging;
             }
             Capture = target;
@@ -329,7 +351,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
                 var frame = new ViewportFrame(this, target, width, height, snapshot, generation, navigation);
                 ActiveFrame = frame;
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
-                    ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);
+                    ? RenderAutomatic(pipeline, frame, stableWindow) : pipeline.Render(frame);
                 bool drawn = completed && frame.Submitted && !frame.Failed;
                 error = frame.Diagnostic ?? (completed && !frame.Submitted ? "Viewport callback completed without submitting its output" : string.Empty);
                 if (error.Length != 0 && lastFailure != error) Host.LogFromEditor($"{Purpose} viewport {Id}: {error}");

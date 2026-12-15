@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include <atomic>
 #include <VulkanObjects/VulkanBuffer.h>
 #include <VulkanObjects/VulkanTexture.h>
 #include <VulkanObjects/VulkanWindowHandle.h>
@@ -27,6 +28,15 @@
 // SDK 1.4+: defaultDispatchLoaderDynamic moved to vk::detail:: namespace
 namespace vk::detail {
 	DispatchLoaderDynamic defaultDispatchLoaderDynamic;
+}
+
+// Only the single-owner viewport tester installs this observer, around one Tick.
+// Any second submission (including a worker upload) invalidates the proof.
+using MainGraphObserver = void (*)(void const*, graphics_backend::GraphSubmissionResult const&, size_t);
+static std::atomic<MainGraphObserver> mainGraphObserver{};
+extern "C" __declspec(dllexport) void InstallMainGraphObserver(MainGraphObserver observer)
+{
+	mainGraphObserver.store(observer);
 }
 
 // Global validation log file + setter (exported for GetProcAddress in Main.cpp)
@@ -485,7 +495,15 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::lock_guard lock(m_GraphExecutionMutex);
-		return ExecuteGraphImpl(graph);
+		auto result = ExecuteGraphImpl(graph);
+		if (auto observe = mainGraphObserver.load())
+		{
+			size_t windows = 0;
+			for (auto const& entry : m_WindowHandles)
+				if (entry.second.lock()) ++windows;
+			observe(graph.get(), result, windows);
+		}
+		return result;
 	}
 
 	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphImpl(
@@ -598,6 +616,7 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::lock_guard lock(m_GraphExecutionMutex);
+		if (auto observe = mainGraphObserver.load()) observe(nullptr, {}, 0);
 		if (!graph || m_GraphExecutionFailure != GraphError::None || !ValidateShaderGraph(this, *graph))
 			return nullptr;
 
