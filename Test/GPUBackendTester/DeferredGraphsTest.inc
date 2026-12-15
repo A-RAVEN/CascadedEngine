@@ -245,8 +245,223 @@
 		std::cout << "[graph-fence] parallel admissions=" << unique.size() << " latest=" << latest << std::endl;
 	}
 
+	void TestDeferredResourceUses(TestContext& ctx, TaskScheduler* scheduler)
+	{
+		using Kind = graph_dependency::Kind;
+		using Event = graph_dependency::Event;
+		constexpr auto direct = EGPUQueueType::eDirect;
+		constexpr auto compute = EGPUQueueType::eCompute;
+		constexpr uint32_t size = 64;
+		auto const require = DeferredGraphTest::Require;
+		auto& backend = *ctx.pGPUBackend;
+		auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+		auto install = reinterpret_cast<graph_dependency::Install>(GetProcAddress(module, "InstallGraphDependencyProbe"));
+		require(install != nullptr, "missing resource dependency probe");
+		struct Trace
+		{
+			std::array<Event, 128> events{};
+			size_t count = 0;
+			bool overflow = false;
+		};
+		static thread_local Trace* activeTrace = nullptr;
+		struct Reset
+		{
+			graph_dependency::Install install;
+			~Reset() { install(nullptr); activeTrace = nullptr; }
+		} reset{install};
+		install([](Event const& event) noexcept {
+			if (!activeTrace) return;
+			if (activeTrace->count == activeTrace->events.size())
+				activeTrace->overflow = true;
+			else
+				activeTrace->events[activeTrace->count++] = event;
+		});
+
+		auto makeVertexBuffer = [&] {
+			return backend.CreateGPUBuffer(EBufferUsage::eUnorderedAccess | EBufferUsage::eStructuredBuffer
+				| EBufferUsage::eVertexBuffer, 9, sizeof(float));
+		};
+		auto x = makeVertexBuffer();
+		auto z = makeVertexBuffer();
+		require(x && z && x != z, "missing independent resource-scope buffers");
+		auto yTexture = backend.CreateGPUTexture(GPUTextureDescriptor::Create(size, size, ETextureFormat::E_R8G8B8A8_UNORM),
+			ETextureAccessType::eRT | ETextureAccessType::eSampled | ETextureAccessType::eTransferSrc);
+		require(bool(yTexture), "missing resource-scope color target");
+		ImageHandle y(yTexture);
+		auto xTarget = CreateCaptureRT(ctx, size, size);
+		auto zTarget = CreateCaptureRT(ctx, size, size);
+		auto layout = VertexInputsDescriptor::Create(12, {
+			VertexAttribute::Create(0, VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")) }, false);
+		auto recordWrite = [&](GPUGraph& graph, BufferHandle const& target, bool right) {
+			auto params = backend.CreateShaderStruct(CANAME("GraphKernelParams"));
+			require(bool(params), "missing resource-scope compute parameters");
+			params->SetBuffer(CANAME("outputVertices"), target);
+			params->SetValue(CANAME("shift"), right ? 0.25f : -0.25f);
+			ShaderStructDic blocks;
+			blocks[CANAME("kernelParams")] = params;
+			auto batch = ComputeBatch::New(true);
+			batch.Dispatch({ CAPATH("Shaders/Test/TestGraphKernels") }, right ? "rightKernel" : "leftKernel", 3, 1, 1, blocks);
+			graph.Comp(batch);
+		};
+		auto recordRead = [&](GPUGraph& graph, BufferHandle const& source, ImageHandle const& target) {
+			graph.Rast(RenderPass::New(target, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,0,1,1)))
+				.SetShaderInfo({ CAPATH("Shaders/Test/TestNaiveTriangle") })
+				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
+					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), source).Draw(3))));
+		};
+		DeferredGraphTest test{ctx};
+		auto submit = [&](castl::shared_ptr<GPUGraph> graph, char const* phase, Trace& trace) {
+			activeTrace = &trace;
+			auto result = test.Submit(scheduler, graph, phase);
+			activeTrace = nullptr;
+			require(!trace.overflow, std::string(phase) + ": dependency trace overflow");
+			for (size_t i = 0; i < trace.count; ++i)
+			{
+				auto const& event = trace.events[i];
+				std::cout << "[graph-use] " << phase << " event=" << static_cast<int>(event.kind)
+					<< " resource=" << static_cast<void const*>(event.resource) << " queue=" << static_cast<int>(event.queue)
+					<< " producer=" << static_cast<int>(event.producer) << " value=" << event.value << '\n';
+			}
+			return result;
+		};
+
+		Trace written, consumed, independentRead;
+		auto producer = castl::make_shared<GPUGraph>();
+		recordWrite(*producer, BufferHandle(x), false);
+		producer->Rast(RenderPass::New(y, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,1,0,1))));
+		auto write = submit(std::move(producer), "scope write X and Y", written);
+		auto consumer = castl::make_shared<GPUGraph>();
+		recordWrite(*consumer, BufferHandle(z), true);
+		recordRead(*consumer, BufferHandle(x), xTarget);
+		auto read = submit(std::move(consumer), "scope unrelated Z then read X", consumed);
+		auto zDraw = castl::make_shared<GPUGraph>();
+		recordRead(*zDraw, BufferHandle(z), zTarget);
+		submit(std::move(zDraw), "scope read Z", independentRead);
+
+		std::array<Trace, 2> viewTraces;
+		std::array<ImageHandle, 2> viewTargets{ CreateCaptureRT(ctx, size, size), CreateCaptureRT(ctx, size, size) };
+		struct SampleVertex { float position[3]; float uv[2]; };
+		std::array<SampleVertex, 3> const sampleVertices{{
+			{{-0.5f,-0.5f,0.5f},{0,0}}, {{0.5f,-0.5f,0.5f},{0,0}}, {{0,0.5f,0.5f},{0,0}}
+		}};
+		auto sampleLayout = VertexInputsDescriptor::Create(sizeof(SampleVertex), {
+			VertexAttribute::Create(offsetof(SampleVertex, position), VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
+			VertexAttribute::Create(offsetof(SampleVertex, uv), VertexInputFormat::eR32G32_SFloat, CANAME("TEXCOORD"))
+		}, false);
+		for (size_t i = 0; i < viewTargets.size(); ++i)
+		{
+			auto params = backend.CreateShaderStruct(CANAME("SamplingTextureData"));
+			require(bool(params), "missing texture view shader parameters");
+			auto swizzle = i ? GPUTextureSwizzle::SingleChannel(EColorChannel::eR) : GPUTextureSwizzle::Create();
+			params->SetImage(CANAME("testTexture"), ImageHandle(yTexture),
+				GPUTextureView::CreateDefaultForSampling(ETextureFormat::E_R8G8B8A8_UNORM, swizzle));
+			params->SetSampler(CANAME("testSampler"), TextureSamplerDescriptor::LinearClamp());
+			auto graph = castl::make_shared<GPUGraph>();
+			BufferHandle vertices(CANAME("ScopedViewVertices"));
+			graph->AllocBuffer(vertices, GPUBufferDescriptor::Create(sampleVertices.size(), sizeof(SampleVertex)))
+				.ScheduleData(vertices, sampleVertices)
+				.Rast(RenderPass::New(viewTargets[i], AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1,0,0,1)))
+					.SetShaderInfo({ CAPATH("Shaders/Test/TestTriangleWithTextureSampling") })
+					.SetParam(CANAME("textureData"), params)
+					.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), sampleLayout)
+						.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertices).Draw(3))));
+			submit(std::move(graph), i ? "scope read Y red view" : "scope read Y default view", viewTraces[i]);
+		}
+
+		if (!test.points.Empty())
+			require(WaitGraphPoints(backend, test.points, 10'000'000'000ull) == GPUWaitStatus::Complete,
+				"resource-scope graph did not complete");
+		auto pixel = [&](ImageHandle const& image, int xPos) {
+			bool ok = false;
+			auto pixels = ReadbackRGBA(ctx, image, size, size, &ok);
+			require(ok, "resource-scope readback failed");
+			return PixelAtRGBA(pixels, size, size, xPos, 32);
+		};
+		using Color = std::array<uint8_t, 4>;
+		require(pixel(xTarget, 16) == Color{255,0,0,255} && pixel(xTarget, 48) == Color{0,0,255,255},
+			"X must be visible to its graphics reader");
+		require(pixel(y, 32) == Color{0,255,0,255}, "independent Y clear was lost");
+		require(pixel(zTarget, 48) == Color{255,0,0,255} && pixel(zTarget, 16) == Color{0,0,255,255},
+			"Z prefix must reach its own graphics reader");
+		require(pixel(viewTargets[0], 32) == Color{0,0,255,255} && pixel(viewTargets[1], 32) == Color{0,0,0,255},
+			"Y default and red-swizzled views must sample the original color differently");
+
+		if (!write.deferred)
+		{
+			std::cout << "[graph-use] synchronous fallback; pixels checked\n";
+			return;
+		}
+		auto writes = std::span(written.events.data(), written.count);
+		auto reads = std::span(consumed.events.data(), consumed.count);
+		auto published = [](auto events, void const* resource, EGPUQueueType queue) {
+			uint64_t value = 0;
+			for (auto const& event : events)
+				if (event.kind == Kind::Publish && event.resource == resource && event.queue == queue)
+					value = std::max(value, event.value);
+			return value;
+		};
+		void const* xUse = nullptr;
+		void const* yUse = nullptr;
+		for (auto const& event : writes)
+		{
+			if (event.kind != Kind::Publish) continue;
+			bool usedByReader = published(reads, event.resource, direct) || published(reads, event.resource, compute);
+			auto& identity = usedByReader ? xUse : yUse;
+			require(!identity || identity == event.resource, "resource identities were not unique to X and Y");
+			identity = event.resource;
+		}
+		require(xUse && yUse && xUse != yUse, "X UAV and vertex views must share one resource identity, distinct from Y");
+		for (auto const& trace : viewTraces)
+		{
+			auto view = std::span(trace.events.data(), trace.count);
+			require(published(view, yUse, direct) != 0, "Y sampling view did not publish under its texture identity");
+			require(std::none_of(view.begin(), view.end(), [](auto const& event) { return event.kind == Kind::Wait; }),
+				"Y-only draw waited on an unrelated queue");
+		}
+		if (!write.points.Value(compute))
+		{
+			require(std::none_of(reads.begin(), reads.end(), [](auto const& event) { return event.kind == Kind::Wait; }),
+				"single physical queue must not wait on its own completion timeline");
+			std::cout << "[graph-use] single physical queue; independent queue coverage unavailable\n";
+			return;
+		}
+		auto const xPoint = write.points.Value(compute);
+		auto const yPoint = write.points.Value(direct);
+		require(xPoint && yPoint && write.submissions == 2 && read.points.Value(compute) && read.points.Value(direct),
+			"scope graphs must submit to their independent actual queues");
+		auto const producerWait = std::any_of(writes.begin(), writes.end(), [](auto const& event) {
+			return event.kind == Kind::Wait;
+		});
+		auto const falseWait = std::any_of(reads.begin(), reads.end(), [&](auto const& event) {
+			return event.kind == Kind::Wait && event.queue == compute && event.producer == direct && event.value >= yPoint;
+		});
+		auto const trueWait = std::any_of(reads.begin(), reads.end(), [&](auto const& event) {
+			return event.kind == Kind::Wait && event.queue == direct && event.producer == compute && event.value >= xPoint;
+		});
+		std::cout << "[graph-use] producerWait=" << producerWait << " unrelatedWait=" << falseWait << " requiredWait=" << trueWait
+			<< " Xdirect=" << published(writes, xUse, direct) << " Xcompute=" << published(writes, xUse, compute)
+			<< " Ydirect=" << published(writes, yUse, direct) << " Ycompute=" << published(writes, yUse, compute) << '\n';
+		require(!falseWait && trueWait, "independent compute Z waited on Y, or graphics failed to wait on X");
+		require(!producerWait, "independent writes to X and Y must not wait on each other");
+		require(published(writes, xUse, compute) == xPoint && !published(writes, xUse, direct)
+			&& published(writes, yUse, direct) == yPoint && !published(writes, yUse, compute),
+			"X and Y must publish only their actual queue points");
+	}
+
 	void TestDeferredGraphQueues(TestContext& ctx)
 	{
+#ifndef NDEBUG
+		std::array<uint64_t, 2> plannerWaits{};
+		if (ctx.backendName == "d3d12")
+		{
+			auto planner = reinterpret_cast<void (*)(uint64_t*)>(GetProcAddress(
+				GetModuleHandleA("D3D12RenderBackend.dll"), "TestGraphReadBeforeOverwrite"));
+			DeferredGraphTest::Require(planner != nullptr, "missing D3D12 first-conflict planner probe");
+			planner(plannerWaits.data());
+			std::cout << "[graph-use] compatibleReadWait=" << plannerWaits[0]
+				<< " overwriteWait=" << plannerWaits[1] << std::endl;
+		}
+#endif
 		constexpr uint32_t size = 64;
 		auto& backend = *ctx.pGPUBackend;
 		auto scheduler = ctx.pThreadManager->NewScheduler();
@@ -330,4 +545,10 @@
 		}
 		backend.WaitIdle();
 		DeferredGraphTest::Require(witness.expired(), "completed shared vertex buffer remains retained after drain");
+		TestDeferredResourceUses(ctx, scheduler.get());
+#ifndef NDEBUG
+		if (ctx.backendName == "d3d12")
+			DeferredGraphTest::Require(plannerWaits == std::array<uint64_t, 2>{3, 7},
+				"compatible read must wait only on writer 3; overwrite must wait on reader 7");
+#endif
 	}

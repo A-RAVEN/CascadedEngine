@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <GraphSubmissionProbe.h>
+#include <GraphDependencyProbe.h>
 
 #ifndef NDEBUG
 // One-shot fault at the boundary between publication and resource retirement.
@@ -736,8 +737,12 @@ namespace graphics_backend
 		// Apply external resource states
 		phase.Next("retire");
 		ApplyExternalResourceStates();
-		for (auto const& [access, writeOrTransition] : m_ExternalAccesses)
-			access->Publish(writeOrTransition, m_Submission.points);
+		for (auto const& access : m_ExternalAccesses)
+		{
+			if (access.uses.Empty()) continue;
+			*access.resource = access.pending;
+			graph_dependency::Publish(access.resource, access.uses);
+		}
 
 		// Present windows — only when there is at least one present backbuffer. A graph
 		// whose finalize pass has image usages but no present backbuffer (e.g. a plain
@@ -893,60 +898,55 @@ namespace graphics_backend
 
 	void VulkanGraphExecutor::AddAliasedResourceMemoryDependencies()
 	{
-		// Order the previous alias's writes before using the same memory for a
-		// different resource. Independent queues additionally need their own
-		// semaphore dependencies. Keep the resource-specific layout transitions.
-		// For an optimal-tiling image, the later alias's first use transitions from
-		// VK_IMAGE_LAYOUT_UNDEFINED via its own image barrier (Internal image resources begin at
-		// eUndefined, so stale contents are discarded).
 		auto const& resources = m_LocalResourceManager.GetLocalResources();
-		auto const& persist = m_LocalResourceManager.GetPersistentVirtualAllocs();
-		if (persist.size() < 2)
-			return;
-
-		// Group resource ids by (blockIndex<<32 | offset): resources sharing a key alias the same memory.
-		castl::unordered_map<uint64_t, castl::vector<uint64_t>> groups;
-		for (auto const& [id, alloc] : persist)
-			groups[(static_cast<uint64_t>(alloc.blockIndex) << 32) | alloc.offset].push_back(id);
-
-		struct Item { uint64_t id; uint32_t first; uint32_t last; };
-		for (auto& [key, ids] : groups)
+		auto const& allocations = m_LocalResourceManager.GetPersistentVirtualAllocs();
+		struct AllocationUse
 		{
-			if (ids.size() < 2) continue;
+			uint32_t block;
+			uint64_t offset;
+			uint64_t size;
+			uint32_t firstBatch;
+			uint32_t lastBatch;
+		};
+		castl::vector<AllocationUse> uses;
+		uses.reserve(allocations.size());
+		for (auto const& [id, allocation] : allocations)
+		{
+			auto resource = resources.find(id);
+			if (resource == resources.end()) continue;
+			uses.push_back({allocation.blockIndex, allocation.offset, allocation.size,
+				resource->second.firstUseBatch, resource->second.lastUseBatch});
+		}
+		std::sort(uses.begin(), uses.end(), [](auto const& a, auto const& b)
+		{
+			return a.block == b.block ? a.offset < b.offset : a.block < b.block;
+		});
 
-			castl::vector<Item> items;
-			items.reserve(ids.size());
-			for (uint64_t id : ids)
+		for (size_t i = 0; i < uses.size(); ++i)
+		{
+			auto const& first = uses[i];
+			for (size_t j = i + 1; j < uses.size(); ++j)
 			{
-				auto lit = resources.find(id);
-				if (lit == resources.end()) continue;
-				items.push_back({ id, lit->second.firstUseBatch, lit->second.lastUseBatch });
-			}
-			castl::sort(items.begin(), items.end(),
-				[](Item const& a, Item const& b) { return a.first < b.first; });
+				auto const& second = uses[j];
+				if (first.block != second.block || second.offset - first.offset >= first.size) break;
+				auto const& oldUse = first.firstBatch < second.firstBatch ? first : second;
+				auto const& newUse = first.firstBatch < second.firstBatch ? second : first;
+				if (oldUse.lastBatch >= newUse.firstBatch || newUse.firstBatch >= m_ExecutionBatches.size())
+					continue;
 
-			for (size_t i = 1; i < items.size(); ++i)
-			{
-				Item const& prev = items[i - 1];
-				Item const& cur = items[i];
-				// prev.last < cur.first => the two live windows do not overlap (prev freed before
-				// cur is allocated) => a genuine time-overlap-free alias on the same offset.
-				if (prev.last >= cur.first) continue;
-				if (cur.first >= m_ExecutionBatches.size()) continue;
-
-				vk::MemoryBarrier mem{};
-				mem.srcAccessMask = vk::AccessFlagBits::eMemoryWrite;
-				mem.dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
-
-				// Direct-queue: the direct command buffer is always created & submitted, and a
-				// compute pass with asyncCompute off runs on it too — so the barrier lands in
-				// batch.aquireBarriers. We deliberately do NOT add to
-				// computeAquireBarriers: a compute-queue barrier cannot source a write performed on
-				// the graphics queue without a cross-queue semaphore (only present under
-				// hasCrossQueueSync), so that branch would be an ineffective/no-op dependency.
+				// Aliasing currently tracks a batch lifetime, so preserve the predecessor
+				// prefixes on both queues that may have used the previous allocation.
 				graph_probe::Span alias("aliasBoundary");
-				auto& batch = m_ExecutionBatches[cur.first];
-				batch.aquireBarriers.AddMemoryBarrier(mem);
+				auto& batch = m_ExecutionBatches[newUse.firstBatch];
+				vk::MemoryBarrier memory(vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
+					vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
+				batch.aquireBarriers.AddMemoryBarrier(memory);
+				batch.directPlan.DependOnOtherQueue(oldUse.lastBatch);
+				if (batch.NeedsComputeCommands())
+				{
+					batch.computeAquireBarriers.AddMemoryBarrier(memory);
+					batch.computePlan.DependOnOtherQueue(oldUse.lastBatch);
+				}
 			}
 		}
 	}
@@ -972,6 +972,9 @@ namespace graphics_backend
 				if (lifetimeIt != m_CBufferLifetimes.end())
 				{
 					auto const& lifeTime = lifetimeIt->second.lifeTime;
+					auto const both = EGPUQueueTypeFlags(EGPUQueueType::eDirect) | EGPUQueueType::eCompute;
+					if (lifetimeIt->second.queueTypes == both)
+						m_LocalResourceManager.ShareBufferBetweenQueues(resourceId, m_GraphicsQueueFamily, m_ComputeQueueFamily);
 					if (!lifeTime.empty())
 					{
 						m_LocalResourceManager.MarkResourceUse(resourceId, *lifeTime.begin());
@@ -1374,6 +1377,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				{
 					depItr = pendingDependencies.erase(depItr);
 					passFreeDeps.push_back(dep);
+					dep->batchIndex = static_cast<uint32_t>(m_ExecutionBatches.size() - 1);
 					newBatch.batchRWStates.Append(dep->rwState);
 
 					switch (dep->passType)
@@ -1382,9 +1386,12 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 						newBatch.rasterPassRefs.push_back(dep->passID);
 						break;
 					case EGraphStageType::eComputePass:
-						newBatch.anyComputeQueueOperations =
-							newBatch.anyComputeQueueOperations ||
-							graph.GetComputePasses()[dep->passID].asyncCompute && m_ComputeQueueFamily != static_cast<int>(vk::QueueFamilyIgnored);
+						if (graph.GetComputePasses()[dep->passID].asyncCompute &&
+							m_ComputeQueueFamily != static_cast<int>(vk::QueueFamilyIgnored))
+						{
+							dep->queue = EGPUQueueType::eCompute;
+							newBatch.anyComputeQueueOperations = true;
+						}
 						newBatch.computePassRefs.push_back(dep->passID);
 						break;
 					case EGraphStageType::eTransferPass:
@@ -1404,6 +1411,11 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			for (VulkanPassDependency* dep : passFreeDeps)
 				dep->RemoveSelfDeps();
 		}
+		for (auto const& producer : passDeps)
+			for (auto const* consumer : producer.successors)
+				if (producer.queue != consumer->queue)
+					m_ExecutionBatches[consumer->batchIndex].Plan(consumer->queue)
+						.DependOnOtherQueue(producer.batchIndex);
 	}
 
 	void VulkanGraphExecutor::BuildResourceUsageRanges()
@@ -1449,17 +1461,24 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 	void VulkanGraphExecutor::TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
 		VulkanResourceUsageRangeData const& range)
 	{
-		bool writeOrTransition = false;
+		auto [entry, inserted] = m_ExternalAccessIndices.emplace(&access, m_ExternalAccesses.size());
+		if (inserted)
+			m_ExternalAccesses.push_back({&access, access, {}});
+
+		bool first = true;
 		for (auto const& use : range.states)
 		{
 			auto const& next = use.state;
-			writeOrTransition |= next.Write() || state.queueType != next.queueType ||
+			bool const ownershipChange = state.queueType != next.queueType;
+			bool const initialized = state.isImage ? state.imageLayout != vk::ImageLayout::eUndefined
+				: static_cast<bool>(state.accessFlags);
+			bool const writeOrTransition = next.Write() || ownershipChange ||
 				state.imageLayout != next.imageLayout || state.accessFlags != next.accessFlags;
+			m_ExecutionBatches[use.batchID].Plan(next.queueType).externalUses.push_back(
+				{entry->second, writeOrTransition, first && initialized && ownershipChange});
+			first = false;
 			state = next;
 		}
-
-		m_GraphDependencies.Merge(access.Dependencies(writeOrTransition));
-		m_ExternalAccesses.emplace_back(&access, writeOrTransition);
 	}
 
 	void VulkanGraphExecutor::PrepareBatchResourceBarriers(GPUGraph const& graph)
@@ -1536,7 +1555,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					auto releaseBarrier = acquireBarrier;
 					releaseBarrier.srcAccessMask = lastState.accessFlags;
 					releaseBarrier.dstAccessMask = {};
-					ReleaseBarriers(lastState.queueType).images.push_back(releaseBarrier);
+					dstBatch.Plan(currentState.queueType).ownershipImages.push_back(releaseBarrier);
 					acquireContainer.AddImageBarrier(image, acquireBarrier);
 				}
 
@@ -1557,7 +1576,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 						releaseBarrier.srcAccessMask = lastState.accessFlags;
 						releaseBarrier.dstAccessMask = {};
 						releaseBarrier.oldLayout = lastState.imageLayout;
-						releaseBarrier.newLayout = lastState.imageLayout;
+						releaseBarrier.newLayout = currentState.imageLayout;
 						releaseBarrier.srcQueueFamilyIndex = srcFamily;
 						releaseBarrier.dstQueueFamilyIndex = dstFamily;
 						releaseBarrier.image = m_LocalResourceManager.GetTexture(image);
@@ -1690,7 +1709,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					auto releaseBarrier = acquireBarrier;
 					releaseBarrier.srcAccessMask = lastState.accessFlags;
 					releaseBarrier.dstAccessMask = {};
-					ReleaseBarriers(lastState.queueType).buffers.push_back(releaseBarrier);
+					dstBatch.Plan(currentState.queueType).ownershipBuffers.push_back(releaseBarrier);
 					acquireContainer.AddBufferBarrier(buffer, acquireBarrier);
 				}
 
@@ -1787,6 +1806,21 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			auto& initialBatch = m_ExecutionBatches[initialBatchID];
 			EGPUQueueTypeFlags queueFlags = cbufferUsage.queueTypes;
 			initialBatch.GetCBufferBarriers(queueFlags).AddCBuffer(resourceId, pStruct);
+			auto const both = EGPUQueueTypeFlags(EGPUQueueType::eDirect) | EGPUQueueType::eCompute;
+			if (queueFlags == both)
+			{
+				for (auto batchIndex : cbufferUsage.lifeTime)
+				{
+					auto& batch = m_ExecutionBatches[batchIndex];
+					auto const use = batch.batchRWStates.cBufferUsageStates.find(pStruct);
+					if (use == batch.batchRWStates.cBufferUsageStates.end() ||
+						!(use->second & EGPUQueueTypeFlags(EGPUQueueType::eCompute))) continue;
+					if (batchIndex == initialBatchID)
+						batch.computePlan.waitsForDirectUpload = true;
+					else
+						batch.computePlan.DependOnOtherQueue(initialBatchID);
+				}
+			}
 		}
 	}
 
@@ -2923,14 +2957,14 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			}
 		};
 
-		// Present semaphore signal: only on the last batch with finalize pass.
+		// Signal present on the submission containing the finalize pass.
 		// D3: index by (window position, ACQUIRED image index) — the present
 		// semaphore must be per swapchain image (VUID-00067); the acquire side
 		// remains window-position indexed.
-		auto addPresentSignal = [&](bool isLastBatch, bool hasFinalizePass,
+		auto addPresentSignal = [&](bool hasFinalizePass,
 			castl::vector<vk::Semaphore>& outSignalSems)
 		{
-			if (!(isLastBatch && hasFinalizePass)) return;
+			if (!hasFinalizePass) return;
 			auto const& finalizePass = graph.GetFinalizePass();
 			for (size_t w = 0; w < finalizePass.m_PresentBackBuffers.size(); ++w)
 			{
@@ -2957,22 +2991,35 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			submitInfo.pSignalSemaphores = signalSems.empty() ? nullptr : signalSems.data();
 		};
 
-		auto submitQueue = [&](vk::Queue queue, EGPUQueueType type, vk::SubmitInfo const& info, vk::Fence fence)
+		uint64_t admittedWaits[2]{};
+		auto submitQueue = [&](vk::Queue queue, EGPUQueueType type, vk::SubmitInfo const& info,
+			vk::Fence fence, GPUCompletionSet const& waits, GPUCompletionSet& point)
 		{
 			try
 			{
 				graph_probe::Span dispatch("dispatch");
-				if (type == EGPUQueueType::eCompute && m_ComputeQueueFamily == m_GraphicsQueueFamily)
-					type = EGPUQueueType::eDirect;
-				auto dependencies = m_GraphDependencies;
-				if (m_Submission.deferred)
-					dependencies.Merge(m_Submission.points);
-				auto point = GetApp()->SubmitGraphBatch(queue, type, info,
-					m_Submission.deferred ? vk::Fence{} : fence, dependencies);
+				auto const producer = type == EGPUQueueType::eDirect ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
+				auto& admitted = admittedWaits[type == EGPUQueueType::eDirect ? 0 : 1];
+				auto const required = waits.Value(producer);
+				GPUCompletionSet newWait;
+				// vkQueueSubmit's all-commands wait also covers later submissions
+				// on this queue, so a covered point needs no second wait.
+				if (required > admitted)
+				{
+					newWait.owner = waits.owner;
+					newWait.generation = waits.generation;
+					newWait.Add({producer, required});
+				}
+				auto const signal = GetApp()->SubmitGraphBatch(queue, type, info,
+					m_Submission.deferred ? vk::Fence{} : fence, newWait);
 				m_Quarantine = true;
+				admitted = std::max(admitted, required);
 				m_Submission.Submitted(type);
 				m_Submission.Signaled(type);
-				m_Submission.points.Add(point);
+				m_Submission.points.Add(signal);
+				point.owner = m_Submission.points.owner;
+				point.generation = m_Submission.points.generation;
+				point.Add(signal);
 				return true;
 			}
 			catch (vk::DeviceLostError const&)
@@ -2996,8 +3043,6 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		auto complete = [&](EGPUQueueType type, vk::Fence fence)
 		{
 			if (m_Submission.deferred) return;
-			if (type == EGPUQueueType::eCompute && m_ComputeQueueFamily == m_GraphicsQueueFamily)
-				type = EGPUQueueType::eDirect;
 			bool fenceCompleted = false;
 			try
 			{
@@ -3025,170 +3070,163 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			m_Quarantine = true;
 		};
 
-		// A release is a real submission on the old owner. The destination
-		// waits for its published timeline point before running the paired barrier.
-		for (auto type : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
+		auto queueFence = [&](EGPUQueueType type)
 		{
-			auto& barriers = ReleaseBarriers(type);
-			if (barriers.buffers.empty() && barriers.images.empty()) continue;
-			if (!GetApp()->HasGraphTimeline())
+			return type == EGPUQueueType::eDirect ? resourceManager.GetDirectFence() : resourceManager.GetComputeFence();
+		};
+		auto opposite = [](EGPUQueueType type)
+		{
+			return type == EGPUQueueType::eDirect ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
+		};
+		auto queueHandle = [&](EGPUQueueType type)
+		{
+			return type == EGPUQueueType::eDirect ? graphicsQueue : device.getQueue(m_ComputeQueueFamily, 0);
+		};
+		auto prepareWaits = [&](VulkanBatchQueuePlan const& plan, EGPUQueueType type, GPUCompletionSet& waits)
+		{
+			GPUCompletionSet releaseWaits;
+			for (auto const& use : plan.externalUses)
 			{
-				m_Submission.Fail(GraphError::Validation);
-				m_SubmitFailed = true;
-				return;
+				auto& resource = m_ExternalAccesses[use.resource];
+				auto& target = use.needsOwnershipRelease ? releaseWaits : waits;
+				target.Merge(resource.pending.Dependencies(use.writeOrTransition));
 			}
 
-			auto& commands = resourceManager.GetCommandListManager();
-			auto command = type == EGPUQueueType::eDirect ? commands.GraphicsCommand() : commands.ComputeCommand();
-			commands.BeginCommandBuffer(command);
-			command.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eBottomOfPipe,
-				{}, {}, barriers.buffers, barriers.images);
-			commands.EndCommandBuffer(command);
-			auto queue = device.getQueue(GetQueueFamilyIndex(type), 0);
-			auto fence = type == EGPUQueueType::eDirect ? resourceManager.GetDirectFence() : resourceManager.GetComputeFence();
-			vk::SubmitInfo release{};
-			release.commandBufferCount = 1;
-			release.pCommandBuffers = &command;
-			if (!submitQueue(queue, type, release, fence)) return;
-#ifndef NDEBUG
-			if (failGraphHandoff && m_Submission.deferred)
+			if (!plan.ownershipImages.empty() || !plan.ownershipBuffers.empty())
 			{
-				failGraphHandoff = false;
-				m_Submission.Fail(GraphError::Submit);
-				m_SubmitFailed = true;
-				m_Quarantine = true;
-				return;
-			}
+				// Submit the old owner's release just before the batch that will
+				// acquire it. Only this batch waits for its signal.
+				auto const source = opposite(type);
+				auto& commands = resourceManager.GetCommandListManager();
+				auto command = source == EGPUQueueType::eDirect ? commands.GraphicsCommand() : commands.ComputeCommand();
+				commands.BeginCommandBuffer(command);
+				command.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eBottomOfPipe,
+					{}, {}, plan.ownershipBuffers, plan.ownershipImages);
+				commands.EndCommandBuffer(command);
+				vk::SubmitInfo release{};
+				release.commandBufferCount = 1;
+				release.pCommandBuffers = &command;
+				GPUCompletionSet releasePoint;
+				if (!submitQueue(queueHandle(source), source, release, queueFence(source), releaseWaits, releasePoint))
+					return false;
+#ifndef NDEBUG
+				if (failGraphHandoff && m_Submission.deferred)
+				{
+					failGraphHandoff = false;
+					m_Submission.Fail(GraphError::Submit);
+					m_SubmitFailed = true;
+					return false;
+				}
 #endif
-			m_GraphDependencies.Merge(m_Submission.points);
-			complete(type, fence);
-			if (m_SubmitFailed) return;
-		}
+				waits.Merge(releasePoint);
+				complete(source, queueFence(source));
+				if (m_SubmitFailed) return false;
+			}
+
+			if (plan.otherQueuePredecessor != UINT32_MAX)
+			{
+				// A pass dependency names a real source batch. An alias boundary
+				// can name a batch with no source-queue work, so use its latest
+				// available source-queue prefix in that case.
+				auto const source = opposite(type);
+				for (auto i = plan.otherQueuePredecessor + 1; i != 0; --i)
+				{
+					auto const& point = m_ExecutionBatches[i - 1].Plan(source).point;
+					if (point.Empty()) continue;
+					waits.Merge(point);
+					break;
+				}
+			}
+			return true;
+		};
+		auto recordUses = [&](VulkanBatchQueuePlan const& plan, GPUCompletionSet const& point)
+		{
+			for (auto const& use : plan.externalUses)
+			{
+				auto& resource = m_ExternalAccesses[use.resource];
+				resource.pending.Publish(use.writeOrTransition, point);
+				resource.uses.Merge(point);
+			}
+		};
+		auto configureWindowSync = [&](vk::SubmitInfo& info, int batchIndex, bool finalize,
+			castl::vector<vk::Semaphore>& waits, castl::vector<vk::Semaphore>& signals,
+			castl::vector<vk::PipelineStageFlags>& stages)
+		{
+			addAcquireWait(batchIndex, waits, stages);
+			addPresentSignal(finalize, signals);
+			wireSubmitSync(info, waits, signals, stages);
+		};
 
 		if (!combined.empty())
 		{
+			// All recorded graphics batches share this one submission signal.
+			GPUCompletionSet dependencies, point;
+			bool finalize = false;
+			for (auto const& batch : m_ExecutionBatches)
+			{
+				if (!prepareWaits(batch.directPlan, EGPUQueueType::eDirect, dependencies))
+					return;
+				finalize |= batch.hasFinalizePass;
+			}
 			castl::vector<vk::Semaphore> waits, signals;
 			castl::vector<vk::PipelineStageFlags> stages;
-			if (firstSwapchainBatch >= 0)
-				addAcquireWait(firstSwapchainBatch, waits, stages);
-			addPresentSignal(true, m_ExecutionBatches.back().hasFinalizePass, signals);
 			vk::SubmitInfo info{};
 			info.commandBufferCount = static_cast<uint32_t>(combined.size());
 			info.pCommandBuffers = combined.data();
-			wireSubmitSync(info, waits, signals, stages);
-			const auto fence = resourceManager.GetDirectFence();
-			if (submitQueue(graphicsQueue, EGPUQueueType::eDirect, info, fence))
+			configureWindowSync(info, firstSwapchainBatch, finalize, waits, signals, stages);
+
+			auto const fence = resourceManager.GetDirectFence();
+			if (submitQueue(graphicsQueue, EGPUQueueType::eDirect, info, fence, dependencies, point))
+			{
+				for (auto const& batch : m_ExecutionBatches)
+					recordUses(batch.directPlan, point);
 				complete(EGPUQueueType::eDirect, fence);
+			}
 			return;
 		}
 
-		vk::Queue computeQueue{};
 		for (size_t i = 0; i < m_ExecutionBatches.size(); ++i)
 		{
 			auto& batch = m_ExecutionBatches[i];
-			bool isLastBatch = (i == m_ExecutionBatches.size() - 1);
-			bool directSubmitted = false;
-			bool computeSubmitted = false;
-
-			bool hasComputeCmdBuf = batch.computeCommandBuffer != vk::CommandBuffer{};
-			bool hasDirectCmdBuf = batch.directCommandBuffer != vk::CommandBuffer{};
-			if (hasComputeCmdBuf && !computeQueue)
-				computeQueue = device.getQueue(queueContext.GetComputeQueueFamily(), 0);
-			bool hasCrossQueueSync = hasComputeCmdBuf && hasDirectCmdBuf &&
-				(batch.computeAquireBarriers.AnyBarrier() || batch.computeReleaseBarriers.AnyBarrier());
-
-			if (hasCrossQueueSync)
+			auto submitBatch = [&](EGPUQueueType type, vk::CommandBuffer command)
 			{
-				vk::Semaphore crossQueueSemaphore = resourceManager.AllocCrossQueueSemaphore();
+				if (!command || m_SubmitFailed) return;
+				auto& plan = batch.Plan(type);
+				GPUCompletionSet dependencies;
+				if (plan.waitsForDirectUpload)
+					dependencies.Merge(batch.directPlan.point);
+				if (!prepareWaits(plan, type, dependencies))
+					return;
 
-				if (batch.computeAquireBarriers.AnyBarrier())
-				{
-					// Direct->Compute QFOT: direct queue signals, compute queue waits
-					vk::PipelineStageFlags waitStage = vk::PipelineStageFlagBits::eComputeShader;
+				vk::SubmitInfo info{};
+				info.commandBufferCount = 1;
+				info.pCommandBuffers = &command;
+				castl::vector<vk::Semaphore> waits, signals;
+				castl::vector<vk::PipelineStageFlags> stages;
+				if (type == EGPUQueueType::eDirect)
+					configureWindowSync(info, static_cast<int>(i), batch.hasFinalizePass, waits, signals, stages);
+				auto const fence = queueFence(type);
+				if (!submitQueue(queueHandle(type), type, info, fence, dependencies, plan.point))
+					return;
+				recordUses(plan, plan.point);
+				// Synchronous submissions may need this fence for the next
+				// ownership release in the same batch.
+				complete(type, fence);
+			};
 
-					vk::SubmitInfo directSubmit{};
-					directSubmit.commandBufferCount = 1;
-					directSubmit.pCommandBuffers = &batch.directCommandBuffer;
-
-					// Window sync: acquire wait + present signal + cross-queue signal
-					castl::vector<vk::Semaphore> waitSems, signalSems = { crossQueueSemaphore };
-					castl::vector<vk::PipelineStageFlags> waitStages;
-					addAcquireWait(static_cast<int>(i), waitSems, waitStages);
-					addPresentSignal(isLastBatch, batch.hasFinalizePass, signalSems);
-					wireSubmitSync(directSubmit, waitSems, signalSems, waitStages);
-
-					directSubmitted = submitQueue(graphicsQueue, EGPUQueueType::eDirect, directSubmit, resourceManager.GetDirectFence());
-
-					vk::SubmitInfo computeSubmit{};
-					computeSubmit.commandBufferCount = 1;
-					computeSubmit.pCommandBuffers = &batch.computeCommandBuffer;
-					computeSubmit.waitSemaphoreCount = 1;
-					computeSubmit.pWaitSemaphores = &crossQueueSemaphore;
-					computeSubmit.pWaitDstStageMask = &waitStage;
-					if (directSubmitted)
-						computeSubmitted = submitQueue(computeQueue, EGPUQueueType::eCompute, computeSubmit, resourceManager.GetComputeFence());
-				}
-				else
-				{
-					// Compute->Direct QFOT: compute queue signals, direct queue waits
-					// Task 15.1: Use precise pipeline stages instead of eAllCommands
-					vk::PipelineStageFlags waitStage = vk::PipelineStageFlagBits::eVertexShader |
-						vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eColorAttachmentOutput;
-
-					vk::SubmitInfo computeSubmit{};
-					computeSubmit.commandBufferCount = 1;
-					computeSubmit.pCommandBuffers = &batch.computeCommandBuffer;
-					computeSubmit.signalSemaphoreCount = 1;
-					computeSubmit.pSignalSemaphores = &crossQueueSemaphore;
-					computeSubmitted = submitQueue(computeQueue, EGPUQueueType::eCompute, computeSubmit, resourceManager.GetComputeFence());
-
-					vk::SubmitInfo directSubmit{};
-					directSubmit.commandBufferCount = 1;
-					directSubmit.pCommandBuffers = &batch.directCommandBuffer;
-
-					// Build wait semaphores: cross-queue first, then acquire if needed
-					castl::vector<vk::Semaphore> waitSems = { crossQueueSemaphore };
-					castl::vector<vk::Semaphore> signalSems;
-					castl::vector<vk::PipelineStageFlags> waitStages = { waitStage };
-					addAcquireWait(static_cast<int>(i), waitSems, waitStages);
-					addPresentSignal(isLastBatch, batch.hasFinalizePass, signalSems);
-					wireSubmitSync(directSubmit, waitSems, signalSems, waitStages);
-
-					if (computeSubmitted)
-						directSubmitted = submitQueue(graphicsQueue, EGPUQueueType::eDirect, directSubmit, resourceManager.GetDirectFence());
-				}
+			// The upload for a uniform buffer shared by both queues is
+			// recorded on graphics. Its same-batch compute consumer is the
+			// only reason to submit graphics ahead of compute in this batch.
+			if (batch.computePlan.waitsForDirectUpload)
+			{
+				submitBatch(EGPUQueueType::eDirect, batch.directCommandBuffer);
+				submitBatch(EGPUQueueType::eCompute, batch.computeCommandBuffer);
 			}
 			else
 			{
-				// No cross-queue sync needed -- submit independently
-				if (hasComputeCmdBuf)
-				{
-					vk::SubmitInfo computeSubmitInfo{};
-					computeSubmitInfo.commandBufferCount = 1;
-					computeSubmitInfo.pCommandBuffers = &batch.computeCommandBuffer;
-					computeSubmitted = submitQueue(computeQueue, EGPUQueueType::eCompute, computeSubmitInfo, resourceManager.GetComputeFence());
-				}
-
-				if (hasDirectCmdBuf && !m_SubmitFailed)
-				{
-					vk::SubmitInfo submitInfo{};
-					submitInfo.commandBufferCount = 1;
-					submitInfo.pCommandBuffers = &batch.directCommandBuffer;
-
-					castl::vector<vk::Semaphore> waitSems, signalSems;
-					castl::vector<vk::PipelineStageFlags> waitStages;
-					addAcquireWait(static_cast<int>(i), waitSems, waitStages);
-					addPresentSignal(isLastBatch, batch.hasFinalizePass, signalSems);
-					wireSubmitSync(submitInfo, waitSems, signalSems, waitStages);
-
-					directSubmitted = submitQueue(graphicsQueue, EGPUQueueType::eDirect, submitInfo, resourceManager.GetDirectFence());
-				}
+				submitBatch(EGPUQueueType::eCompute, batch.computeCommandBuffer);
+				submitBatch(EGPUQueueType::eDirect, batch.directCommandBuffer);
 			}
-
-			if (directSubmitted && m_Submission.status != GraphStatus::DeviceLost)
-				complete(EGPUQueueType::eDirect, resourceManager.GetDirectFence());
-			if (computeSubmitted && m_Submission.status != GraphStatus::DeviceLost)
-				complete(EGPUQueueType::eCompute, resourceManager.GetComputeFence());
 			if (m_SubmitFailed) return;
 		}
 	}

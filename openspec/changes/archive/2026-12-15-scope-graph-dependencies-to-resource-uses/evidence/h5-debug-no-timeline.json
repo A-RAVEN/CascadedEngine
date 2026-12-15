@@ -1,0 +1,61 @@
+{
+  "binary": {
+    "GPUBackendTester.exe": "4d786e27a964725d2b9917b86927c2198712794c1f8dd09ff4cea3da2f630340",
+    "VulkanRenderBackend.dll": "4bb8b7603feebfdb844c59c712a90725e52ff7ef82bf5073231d54ef434b5bd0",
+    "D3D12RenderBackend.dll": "c0c31c182d694449e3d171f6e549873e4fec1c7797d6a267ce6ab5f692a249a0"
+  },
+  "cases": [
+    {
+      "backend": "vulkan",
+      "test": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "events": [
+        "[graph-fence] transfer frame 0 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 0 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 1 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 1 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 2 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 2 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 3 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 3 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 4 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 4 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 5 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 5 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 6 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 6 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 7 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 7 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 8 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 8 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 9 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 9 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 10 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 10 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 11 upload status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] transfer frame 11 draw status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] synchronous fallback graphs=24",
+        "[graph-fence] initialize shared buffer status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] patch shared buffer status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1"
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestDeferredGraphQueues",
+      "status": "pass",
+      "events": [
+        "[graph-fence] compute write status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] graphics read original vertices status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] compute overwrite status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] graphics read overwritten vertices status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] synchronous fallback graphs=4",
+        "[graph-fence] scope write X and Y status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] scope unrelated Z then read X status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] scope read Z status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] scope read Y default view status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-fence] scope read Y red view status=3 error=0 submitted=1 count=1 deferred=0 direct=0 compute=0 copy=0 queueWaits=0 batchWaits=1",
+        "[graph-use] synchronous fallback; pixels checked"
+      ]
+    }
+  ]
+}

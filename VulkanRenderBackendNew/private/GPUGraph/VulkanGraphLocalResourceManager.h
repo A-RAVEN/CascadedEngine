@@ -22,6 +22,8 @@ namespace graphics_backend
 		uint32_t firstUseBatch = UINT32_MAX;
 		uint32_t lastUseBatch = 0;
 		uint64_t resourceId = 0;
+		uint32_t concurrentFamilies[2]{};
+		bool concurrentBuffer = false;
 	};
 
 	// Managed GPU resource
@@ -56,6 +58,7 @@ namespace graphics_backend
 
 		// Mark resource usage for a batch
 		void MarkResourceUse(uint64_t resourceId, uint32_t batchIndex);
+		void ShareBufferBetweenQueues(uint64_t resourceId, uint32_t graphicsFamily, uint32_t computeFamily);
 
 		// Allocate all registered resources with aliasing
 		bool AllocateAliasedResources();

@@ -1,5 +1,6 @@
 #include <GraphSubmissionProbe.h>
 #include <GraphSubmission.h>
+#include <GraphDependencyProbe.h>
 #include <atomic>
 #include <set>
 #include <process.h>
@@ -24721,6 +24722,9 @@ int main(int argc, char* argv[])
         std::filesystem::create_directories(shaders);
         std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestNaiveTriangle.slang",
             shaders / "TestNaiveTriangle.slang", std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestDeferredGraphQueues")
+            std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithTextureSampling.slang",
+            shaders / "TestTriangleWithTextureSampling.slang", std::filesystem::copy_options::overwrite_existing);
         std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphKernels.slang",
             shaders / "TestGraphKernels.slang", std::filesystem::copy_options::overwrite_existing);
         ctx.assetPath = (work / "assets").string();

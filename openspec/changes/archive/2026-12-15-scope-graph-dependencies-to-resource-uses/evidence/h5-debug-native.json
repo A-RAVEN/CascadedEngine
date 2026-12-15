@@ -1,0 +1,240 @@
+{
+  "binary": {
+    "GPUBackendTester.exe": "4d786e27a964725d2b9917b86927c2198712794c1f8dd09ff4cea3da2f630340",
+    "VulkanRenderBackend.dll": "4bb8b7603feebfdb844c59c712a90725e52ff7ef82bf5073231d54ef434b5bd0",
+    "D3D12RenderBackend.dll": "c0c31c182d694449e3d171f6e549873e4fec1c7797d6a267ce6ab5f692a249a0"
+  },
+  "cases": [
+    {
+      "backend": "vulkan",
+      "test": "TestDeferredGraphQueues",
+      "status": "pass",
+      "events": [
+        "[graph-fence] compute write status=3 error=0 submitted=2 count=1 deferred=1 direct=0 compute=1 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] graphics read original vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=1 compute=2 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-fence] compute overwrite status=3 error=0 submitted=3 count=2 deferred=1 direct=2 compute=3 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-fence] graphics read overwritten vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=3 compute=4 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-fence] query=0 deferredGraphs=4/4 pendingQueries=1",
+        "[graph-fence] scope write X and Y status=3 error=0 submitted=3 count=2 deferred=1 direct=4 compute=5 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope write X and Y event=0 resource=- queue=2 producer=2 value=5",
+        "[graph-use] scope write X and Y event=0 resource=- queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=2 resource=R1 queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=2 resource=R2 queue=2 producer=2 value=5",
+        "[graph-fence] scope unrelated Z then read X status=3 error=0 submitted=3 count=3 deferred=1 direct=5 compute=7 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=2 producer=2 value=7",
+        "[graph-use] scope unrelated Z then read X event=1 resource=- queue=1 producer=2 value=7",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R3 queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R4 queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R2 queue=1 producer=1 value=5",
+        "[graph-fence] scope read Z status=3 error=0 submitted=3 count=2 deferred=1 direct=6 compute=8 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-use] scope read Z event=0 resource=- queue=2 producer=2 value=8",
+        "[graph-use] scope read Z event=1 resource=- queue=1 producer=2 value=8",
+        "[graph-use] scope read Z event=0 resource=- queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R5 queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R4 queue=1 producer=1 value=6",
+        "[graph-fence] scope read Y default view status=3 error=0 submitted=1 count=1 deferred=1 direct=7 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope read Y default view event=0 resource=- queue=1 producer=1 value=7",
+        "[graph-use] scope read Y default view event=2 resource=R6 queue=1 producer=1 value=7",
+        "[graph-use] scope read Y default view event=2 resource=R1 queue=1 producer=1 value=7",
+        "[graph-fence] scope read Y red view status=3 error=0 submitted=1 count=1 deferred=1 direct=8 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope read Y red view event=0 resource=- queue=1 producer=1 value=8",
+        "[graph-use] scope read Y red view event=2 resource=R7 queue=1 producer=1 value=8",
+        "[graph-use] scope read Y red view event=2 resource=R1 queue=1 producer=1 value=8",
+        "[graph-use] producerWait=0 unrelatedWait=0 requiredWait=1 Xdirect=0 Xcompute=5 Ydirect=4 Ycompute=0"
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestGraphSubmissionFixture",
+      "status": "pass",
+      "events": [
+        "[graph-fence] delayed Y: independent X ready, overwrite and executor held, both controls detected"
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "events": [
+        "[graph-fence] transfer frame 0 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=1 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 0 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=2 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 1 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=3 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 1 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=4 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 2 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=5 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 2 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=6 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 3 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=7 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 3 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=8 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 4 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=9 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 4 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=10 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 5 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=11 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 5 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=12 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 6 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=13 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 6 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=14 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 7 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=15 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 7 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=16 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 8 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=17 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 8 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=18 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 9 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=19 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 9 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=20 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 10 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=21 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 10 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=22 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 11 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=23 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 11 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=24 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] query=0 deferredGraphs=24/24 pendingQueries=14",
+        "[graph-fence] initialize shared buffer status=3 error=0 submitted=1 count=1 deferred=1 direct=25 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] patch shared buffer status=3 error=0 submitted=1 count=1 deferred=1 direct=26 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] parallel admissions=32 latest=58"
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestGraphKernels",
+      "status": "pass",
+      "events": []
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestGraphTransfers",
+      "status": "pass",
+      "events": []
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestGraphRecording",
+      "status": "pass",
+      "events": []
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestEmptyGPUGraph",
+      "status": "pass",
+      "events": [
+        "[graph-result] empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] rejected shader status=2 error=8 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] draw status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=0/0",
+        "[graph-result] transfer status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=0/0",
+        "[graph-result] finalize status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=1/1",
+        "[graph-result] retained empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] failed acquire status=5 error=7 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] paired windows 12 alternating orders 24 presents"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestDeferredGraphQueues",
+      "status": "pass",
+      "events": [
+        "[graph-use] compatibleReadWait=3 overwriteWait=7",
+        "[graph-fence] compute write status=3 error=0 submitted=2 count=1 deferred=1 direct=0 compute=1 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] graphics read original vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=1 compute=2 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] compute overwrite status=3 error=0 submitted=3 count=2 deferred=1 direct=2 compute=3 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] graphics read overwritten vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=3 compute=4 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] query=0 deferredGraphs=4/4 pendingQueries=0",
+        "[graph-fence] scope write X and Y status=3 error=0 submitted=3 count=2 deferred=1 direct=4 compute=5 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope write X and Y event=0 resource=- queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=0 resource=- queue=2 producer=2 value=5",
+        "[graph-use] scope write X and Y event=2 resource=R1 queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=2 resource=R2 queue=2 producer=2 value=5",
+        "[graph-fence] scope unrelated Z then read X status=3 error=0 submitted=3 count=3 deferred=1 direct=5 compute=6 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-use] scope unrelated Z then read X event=1 resource=- queue=1 producer=2 value=5",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R3 queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R4 queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R2 queue=1 producer=1 value=5",
+        "[graph-fence] scope read Z status=3 error=0 submitted=3 count=2 deferred=1 direct=6 compute=7 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-use] scope read Z event=1 resource=- queue=1 producer=2 value=6",
+        "[graph-use] scope read Z event=0 resource=- queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=0 resource=- queue=2 producer=2 value=7",
+        "[graph-use] scope read Z event=2 resource=R5 queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R4 queue=1 producer=1 value=6",
+        "[graph-fence] scope read Y default view status=3 error=0 submitted=1 count=1 deferred=1 direct=7 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope read Y default view event=0 resource=- queue=1 producer=1 value=7",
+        "[graph-use] scope read Y default view event=2 resource=R6 queue=1 producer=1 value=7",
+        "[graph-use] scope read Y default view event=2 resource=R1 queue=1 producer=1 value=7",
+        "[graph-fence] scope read Y red view status=3 error=0 submitted=1 count=1 deferred=1 direct=8 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope read Y red view event=0 resource=- queue=1 producer=1 value=8",
+        "[graph-use] scope read Y red view event=2 resource=R7 queue=1 producer=1 value=8",
+        "[graph-use] scope read Y red view event=2 resource=R1 queue=1 producer=1 value=8",
+        "[graph-use] producerWait=0 unrelatedWait=0 requiredWait=1 Xdirect=0 Xcompute=5 Ydirect=4 Ycompute=0"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestGraphSubmissionFixture",
+      "status": "pass",
+      "events": [
+        "[graph-fence] delayed Y: independent X ready, overwrite and executor held, both controls detected"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "events": [
+        "[graph-fence] transfer frame 0 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=1 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 0 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=2 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 1 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=3 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 1 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=4 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 2 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=5 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 2 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=6 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 3 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=7 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 3 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=8 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 4 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=9 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 4 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=10 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 5 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=11 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 5 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=12 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 6 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=13 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 6 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=14 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 7 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=15 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 7 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=16 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 8 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=17 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 8 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=18 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 9 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=19 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 9 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=20 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 10 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=21 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 10 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=22 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 11 upload status=3 error=0 submitted=1 count=1 deferred=1 direct=23 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] transfer frame 11 draw status=3 error=0 submitted=1 count=1 deferred=1 direct=24 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] query=0 deferredGraphs=24/24 pendingQueries=1",
+        "[graph-fence] initialize shared buffer status=3 error=0 submitted=1 count=1 deferred=1 direct=25 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] patch shared buffer status=3 error=0 submitted=1 count=1 deferred=1 direct=26 compute=0 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] parallel admissions=32 latest=58"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestGraphKernels",
+      "status": "pass",
+      "events": []
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestGraphTransfers",
+      "status": "pass",
+      "events": []
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestGraphRecording",
+      "status": "pass",
+      "events": []
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestEmptyGPUGraph",
+      "status": "pass",
+      "events": [
+        "[graph-result] empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] rejected shader status=2 error=8 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] draw status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=0/0",
+        "[graph-result] transfer status=3 error=0 submissions=1 submitted=1 signaled=1 completed=0 presents=0/0",
+        "[graph-result] finalize status=3 error=0 submissions=1 submitted=1 signaled=1 completed=1 presents=1/1",
+        "[graph-result] retained empty status=1 error=0 submissions=0 submitted=0 signaled=0 completed=0 presents=0/0",
+        "[graph-result] paired windows 12 alternating orders 24 presents"
+      ]
+    }
+  ]
+}

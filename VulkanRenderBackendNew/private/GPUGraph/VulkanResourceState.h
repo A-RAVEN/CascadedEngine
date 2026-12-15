@@ -20,7 +20,7 @@ namespace graphics_backend
 		}
 
 		bool CompatibleToCombine(VulkanResourceState const& other) const {
-			return queueType == other.queueType;
+			return queueType == other.queueType && imageLayout == other.imageLayout;
 		}
 
 		void Combine(VulkanResourceState const& other) {

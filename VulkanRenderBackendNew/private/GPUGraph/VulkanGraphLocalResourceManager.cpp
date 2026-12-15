@@ -89,6 +89,12 @@ namespace
 	{
 		bufferInfo.size = resource.bufferDesc.SizeInByte();
 		bufferInfo.usage = GetBufferUsageFlags(resource.bufferUsage);
+		if (resource.concurrentBuffer)
+		{
+			bufferInfo.sharingMode = vk::SharingMode::eConcurrent;
+			bufferInfo.queueFamilyIndexCount = 2;
+			bufferInfo.pQueueFamilyIndices = resource.concurrentFamilies;
+		}
 	}
 
 	static void FillImageCreateInfo(GraphLocalResource const& resource, vk::ImageCreateInfo& imageInfo)
@@ -180,6 +186,16 @@ namespace graphics_backend
 		});
 
 		return id;
+	}
+
+	void VulkanGraphLocalResourceManager::ShareBufferBetweenQueues(
+		uint64_t resourceId, uint32_t graphicsFamily, uint32_t computeFamily)
+	{
+		auto resource = m_LocalResources.find(resourceId);
+		if (resource == m_LocalResources.end()) return;
+		resource->second.concurrentBuffer = true;
+		resource->second.concurrentFamilies[0] = graphicsFamily;
+		resource->second.concurrentFamilies[1] = computeFamily;
 	}
 
 	void VulkanGraphLocalResourceManager::MarkResourceUse(uint64_t resourceId, uint32_t batchIndex)

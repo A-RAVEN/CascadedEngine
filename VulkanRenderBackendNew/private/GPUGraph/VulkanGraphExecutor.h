@@ -54,6 +54,8 @@ namespace graphics_backend
 		uint32_t passID;
 		GPUGraph::EGraphStageType passType;
 		uint32_t predecessorCount = 0;
+		uint32_t batchIndex = 0;
+		EGPUQueueType queue = EGPUQueueType::eDirect;
 		castl::vector<VulkanPassDependency*> successors;
 
 		VulkanPassDependency(VulkanExecutorRWState const& rwState, uint32_t passID, GPUGraph::EGraphStageType passType)
@@ -167,6 +169,28 @@ namespace graphics_backend
 		bool AnyBarrier() const { return !cbufferData.empty(); }
 	};
 
+	struct VulkanBatchQueuePlan
+	{
+		struct ResourceUse
+		{
+			size_t resource;
+			bool writeOrTransition;
+			bool needsOwnershipRelease;
+		};
+		castl::vector<ResourceUse> externalUses;
+		castl::vector<vk::ImageMemoryBarrier> ownershipImages;
+		castl::vector<vk::BufferMemoryBarrier> ownershipBuffers;
+		uint32_t otherQueuePredecessor = UINT32_MAX;
+		bool waitsForDirectUpload = false;
+		GPUCompletionSet point;
+
+		void DependOnOtherQueue(uint32_t batchIndex)
+		{
+			if (otherQueuePredecessor == UINT32_MAX || otherQueuePredecessor < batchIndex)
+				otherQueuePredecessor = batchIndex;
+		}
+	};
+
 	// Execution batch
 	struct VulkanGPUExecutionBatch
 	{
@@ -185,6 +209,13 @@ namespace graphics_backend
 
 		VulkanExecutorRWState batchRWStates;
 		bool anyComputeQueueOperations = false;
+		VulkanBatchQueuePlan directPlan;
+		VulkanBatchQueuePlan computePlan;
+
+		VulkanBatchQueuePlan& Plan(EGPUQueueType type)
+		{
+			return type == EGPUQueueType::eCompute ? computePlan : directPlan;
+		}
 
 		bool NeedsComputeCommands() const
 		{
@@ -359,18 +390,14 @@ namespace graphics_backend
 		void ApplyExternalResourceStates();
 		void TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
 			VulkanResourceUsageRangeData const& range);
-		struct OwnershipRelease
+		struct ExternalAccess
 		{
-			castl::vector<vk::ImageMemoryBarrier> images;
-			castl::vector<vk::BufferMemoryBarrier> buffers;
+			GPUResourceAccess* resource;
+			GPUResourceAccess pending;
+			GPUCompletionSet uses;
 		};
-		OwnershipRelease& ReleaseBarriers(EGPUQueueType queue)
-		{
-			return m_OwnershipReleases[queue == EGPUQueueType::eCompute ? 1 : 0];
-		}
-		OwnershipRelease m_OwnershipReleases[2];
-		GPUCompletionSet m_GraphDependencies;
-		castl::vector<castl::pair<GPUResourceAccess*, bool>> m_ExternalAccesses;
+		castl::vector<ExternalAccess> m_ExternalAccesses;
+		castl::unordered_map<GPUResourceAccess*, size_t> m_ExternalAccessIndices;
 		void PresentWindows(GPUGraph const& graph);
 		void Reset();
 

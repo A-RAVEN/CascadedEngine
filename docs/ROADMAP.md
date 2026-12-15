@@ -203,8 +203,8 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | H2 | P1 | `synchronize-gpu-graphs-by-fence-point` | 已归档（2026-12-15）。双后端已按实际队列完成点推导跨图依赖并延迟回收。 |
 | H3 | P1 | `retire-viewport-graphs-on-completion` | 已归档（2026-12-15）。视口按最后读者回收，双帧试验覆盖 72 个进程，保留默认同步。 |
 | H4 | P0 | `retire-viewport-submission-experiments` | 已归档（2026-12-15）。已移除在线双槽、等待试验与专用桥，保留安全修复及离线复算。 |
-| H5 | P0 | `scope-graph-dependencies-to-resource-uses` | 已立项，下一步。按实际资源访问规划跨图等待与完成点。 |
-| H6 | P1 | `defer-ordinary-gpu-graph-retirement` | 已立项，接续 H5。核对兼容性后让普通 ExecuteGraph 支持安全延迟回收。 |
+| H5 | P0 | `scope-graph-dependencies-to-resource-uses` | 已归档（2026-12-15）。两后端按实际冲突安排等待，资源完成点与整图回收集合分开维护。 |
+| H6 | P1 | `defer-ordinary-gpu-graph-retirement` | 已立项，下一步。核对兼容性后让普通 ExecuteGraph 支持安全延迟回收。 |
 
 H0 至 H3 已归档。[原始视口审计](../openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)保留同步基线。H3 联合试验的 12 组正确性通过，7 组达到性能门槛，结果不能单独归因于纹理轮换。
 

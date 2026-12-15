@@ -99,6 +99,36 @@
 		shared.Clear();
 		require(shared.Dependencies(true).Empty(), "resource reuse must start without stale state");
 
+		// These are queue counters, not elapsed times. Advance X while the
+		// queue using Y is held back, and then complete the prior read of X.
+		GPUResourceAccess x, y;
+		x.Publish(true, write);
+		y.Publish(true, read);
+		GPUCompletionSet whole = write;
+		whole.Merge(read);
+		GPUCompletionSet observed{write.owner, write.generation};
+		auto ready = [&](GPUCompletionSet const& use) {
+			return use.owner == observed.owner && use.generation == observed.generation &&
+				use.Value(compute) <= observed.Value(compute) && use.Value(direct) <= observed.Value(direct);
+		};
+		require(!ready(x.Dependencies(false)), "read cannot outrun producer");
+		observed.Merge(write);
+		require(ready(x.Dependencies(false)) && !ready(y.Dependencies(false)) && !ready(whole),
+			"independent X reader can run before Y, but executor must stay alive");
+		auto excessive = x.Dependencies(false);
+		excessive.Merge(whole);
+		require(!ready(excessive), "negative control: graph union must stall the independent reader");
+		x.Publish(false, read);
+		require(ready(x.Dependencies(false)) && !ready(x.Dependencies(true)),
+			"read-before-write must defer waiting for the pending reader to the write");
+		auto missing = x.Dependencies(true);
+		missing.values[GPUCompletionSet::Index(direct)] = 0;
+		require(ready(missing) && !ready(x.Dependencies(true)),
+			"negative control: omitting the pending reader must expose a premature overwrite");
+		observed.Merge(read);
+		require(ready(x.Dependencies(true)) && ready(whole), "release the last reader and executor");
+		std::cout << "[graph-fence] delayed Y: independent X ready, overwrite and executor held, both controls detected" << std::endl;
+
 		GraphSubmissionFixture paused;
 		paused.Pause(compute);
 		paused.Submit(direct);

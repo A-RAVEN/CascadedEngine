@@ -1,3 +1,4 @@
+#include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <ShaderGraphValidation.h>
 #include "D3D12Includes.h"
@@ -25,6 +26,8 @@ extern "C" __declspec(dllexport) void InstallGraphSubmissionProbe(graph_probe::S
 	graph_probe::sink = sink;
 }
 #endif
+
+GRAPH_DEPENDENCY_PROBE_EXPORT()
 
 namespace graphics_backend
 {

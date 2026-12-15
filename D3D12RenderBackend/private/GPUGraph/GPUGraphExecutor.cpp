@@ -1,3 +1,4 @@
+#include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
 #include "GPUGraphExecutor.h"
@@ -1161,8 +1162,8 @@ namespace graphics_backend
 	struct ExternalGraphAccess
 	{
 		GPUResourceAccess* access;
-		bool writeOrTransition;
-		EGPUQueueTypeFlags queues;
+		EGPUQueueTypeFlags writers;
+		EGPUQueueTypeFlags readers;
 	};
 
 	static bool CompatibleExternalReads(ResourceState const& before, ResourceState const& after)
@@ -1187,39 +1188,67 @@ namespace graphics_backend
 		ResourceUsageRangeData const& uses, castl::vector<GPUExecutionBatch>& batches,
 		castl::vector<ExternalGraphAccess>& tracked)
 	{
-		EGPUQueueTypeFlags queues = EGPUQueueType::eNone;
-		bool writeOrTransition = false;
+		auto const writer = access.Dependencies(false);
+		auto const all = access.Dependencies(true);
+		ExternalGraphAccess record{ &access, EGPUQueueType::eNone, EGPUQueueType::eNone };
+		uint64_t directWait = 0;
+		uint64_t computeWait = 0;
 		auto const* previous = &cachedState;
 		for (auto const& use : uses.states)
 		{
-			queues |= use.state.queueTypes;
-			writeOrTransition |= !CompatibleExternalReads(*previous, use.state);
+			bool const conflicts = !CompatibleExternalReads(*previous, use.state);
+			if (conflicts)
+			{
+				// Earlier writers and readers are covered by this conflict's
+				// same-queue order or intra-graph waits and barriers.
+				record.writers = use.state.queueTypes;
+				record.readers = EGPUQueueType::eNone;
+			}
+			else record.readers |= use.state.queueTypes;
+
+			auto const& required = conflicts ? all : writer;
+			auto& batch = batches[use.batchID];
+			if (use.state.hasDirectQueue() && required.Value(EGPUQueueType::eCompute) > directWait)
+			{
+				directWait = required.Value(EGPUQueueType::eCompute);
+				WaitForExternalAccess(batch, EGPUQueueType::eDirect, required);
+			}
+			if (use.state.hasComputeQueue() && required.Value(EGPUQueueType::eDirect) > computeWait)
+			{
+				computeWait = required.Value(EGPUQueueType::eDirect);
+				WaitForExternalAccess(batch, EGPUQueueType::eCompute, required);
+			}
 			previous = &use.state;
 		}
-		tracked.push_back({ &access, writeOrTransition, queues });
-		auto const dependencies = access.Dependencies(writeOrTransition);
-		// An independent queue can first access this resource in a later batch.
-		// Insert each queue's wait only at its first access.
-		EGPUQueueTypeFlags remaining = queues;
-		for (auto const& use : uses.states)
-		{
-			auto const first = remaining & use.state.queueTypes;
-			WaitForExternalAccess(batches[use.batchID], first, dependencies);
-			remaining &= ~first;
-		}
-		return dependencies;
+		tracked.push_back(record);
+		// An initial layout release must cover earlier readers as well as the
+		// writer. Its local fence is consumed by the new queue before use.
+		return all;
 	}
 
 	static void PublishExternalAccess(castl::vector<ExternalGraphAccess> const& tracked, GPUCompletionSet const& points)
 	{
+		// Global queue timelines are signaled at the graph tail. Earlier
+		// intra-graph signals belong to slot-local fences and cannot be
+		// published as points on these timelines.
 		for (auto const& item : tracked)
 		{
-			GPUCompletionSet use;
-			use.owner = points.owner;
-			use.generation = points.generation;
-			for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
-				if (item.queues & queue) use.Add({ queue, points.Value(queue) });
-			if (!use.Empty()) item.access->Publish(item.writeOrTransition, use);
+			auto publish = [&](EGPUQueueTypeFlags queues, bool conflicts)
+			{
+				GPUCompletionSet use;
+				use.owner = points.owner;
+				use.generation = points.generation;
+				for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+					if (queues & queue) use.Add({ queue, points.Value(queue) });
+				if (use.Empty()) return;
+				item.access->Publish(conflicts, use);
+				graph_dependency::Publish(item.access, use);
+			};
+
+			publish(item.writers, true);
+			// A tail signal on a writer queue already covers later reads
+			// queued there. Other readers must remain independent until a write.
+			publish(item.readers & ~item.writers, false);
 		}
 	}
 
@@ -2561,6 +2590,34 @@ namespace graphics_backend
 
 		Reset();
 	}
+#ifndef NDEBUG
+	extern "C" __declspec(dllexport) void TestGraphReadBeforeOverwrite(uint64_t* waits)
+	{
+		GPUResourceAccess resource;
+		GPUCompletionSet use;
+		use.owner = 1;
+		use.generation = 1;
+		use.Add({ EGPUQueueType::eCompute, 3 });
+		resource.Publish(true, use);
+		use.Add({ EGPUQueueType::eCompute, 7 });
+		resource.Publish(false, use);
+
+		using ShaderCompilerSlang::EShaderResourceAccess;
+		ResourceState const read{ EShaderResourceAccess::eReadOnly, EShaderTypeMask::eFrag,
+			EResourceUsage::eShaderResource, EGPUQueueType::eDirect, true };
+		ResourceState const overwrite{ EShaderResourceAccess::eWriteOnly, EShaderTypeMask::eNone,
+			EResourceUsage::eCopy, EGPUQueueType::eDirect, true };
+		ResourceUsageRangeData uses;
+		uses.Expand(0, read);
+		uses.Expand(1, overwrite);
+		castl::vector<GPUExecutionBatch> batches(2);
+		castl::vector<ExternalGraphAccess> tracked;
+		TrackExternalAccess(resource, read, uses, batches, tracked);
+		waits[0] = batches[0].directWaitComputePoint;
+		waits[1] = batches[1].directWaitComputePoint;
+	}
+#endif
+
 	void D3D12GPUGraphExecutor::Release()
 	{
 		m_LocalResourceManager.Release();

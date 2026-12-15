@@ -1,4 +1,5 @@
 #include <GraphSubmissionProbe.h>
+#include <GraphDependencyProbe.h>
 #include <ShaderGraphValidation.h>
 #include <RenderBackend_Vulkan.h>
 #include <GPUGraph/VulkanGPUTiming.h>
@@ -28,6 +29,8 @@
 namespace vk::detail {
 	DispatchLoaderDynamic defaultDispatchLoaderDynamic;
 }
+
+GRAPH_DEPENDENCY_PROBE_EXPORT()
 
 // Global validation log file + setter (exported for GetProcAddress in Main.cpp)
 static FILE* g_ValidationLogFile = nullptr;
@@ -612,6 +615,13 @@ namespace graphics_backend
 		submission.setWaitSemaphores(waitSemaphores).setWaitDstStageMask(waitStages).setSignalSemaphores(signalSemaphores);
 		queue.submit(submission, fence);
 		timeline.value.store(next, std::memory_order_release);
+		for (auto producer : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
+		{
+			auto const value = dependencies.Value(producer);
+			if (value && producer != type)
+				graph_dependency::Wait(type, producer, value);
+		}
+		graph_dependency::Signal(type, next);
 		return {type, next};
 	}
 

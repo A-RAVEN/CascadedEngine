@@ -1,0 +1,102 @@
+{
+  "binary": {
+    "GPUBackendTester.exe": "1c7b9d56b12d9f2c6aad781f232da82bc70763366a80ab18b11f181a1a1212cb",
+    "VulkanRenderBackend.dll": "48bbbce3ce27d7786a82a82286d8db0d06dd70efab63eb11da4b5c8448a74989",
+    "D3D12RenderBackend.dll": "20022a5b8080304a15f698afe8d94d5b38cba4a8846ead70d775aac03b4c15c3"
+  },
+  "cases": [
+    {
+      "backend": "vulkan",
+      "test": "TestDeferredGraphQueues",
+      "status": "fail",
+      "error": "[{'name': 'TestDeferredGraphQueues', 'status': 'fail', 'duration_ms': 116, 'exit_code': 1, 'error': 'Deferred graphs: independent compute Z waited on Y, or graphics failed to wait on X'}]",
+      "events": [
+        "[graph-fence] compute write status=3 error=0 submitted=2 count=1 deferred=1 direct=0 compute=1 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] graphics read original vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=1 compute=2 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-fence] compute overwrite status=3 error=0 submitted=3 count=2 deferred=1 direct=2 compute=3 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] graphics read overwritten vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=3 compute=4 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] query=0 deferredGraphs=4/4 pendingQueries=3",
+        "[graph-fence] scope write X and Y status=3 error=0 submitted=3 count=2 deferred=1 direct=4 compute=5 copy=0 queueWaits=1 batchWaits=0",
+        "[graph-use] scope write X and Y event=0 resource=- queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=1 resource=- queue=2 producer=1 value=4",
+        "[graph-use] scope write X and Y event=0 resource=- queue=2 producer=2 value=5",
+        "[graph-use] scope write X and Y event=2 resource=R1 queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=2 resource=R1 queue=2 producer=2 value=5",
+        "[graph-use] scope write X and Y event=2 resource=R2 queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=2 resource=R2 queue=2 producer=2 value=5",
+        "[graph-fence] scope unrelated Z then read X status=3 error=0 submitted=3 count=3 deferred=1 direct=5 compute=7 copy=0 queueWaits=3 batchWaits=0",
+        "[graph-use] scope unrelated Z then read X event=1 resource=- queue=2 producer=1 value=4",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=1 resource=- queue=1 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=1 resource=- queue=2 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=2 producer=2 value=7",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R3 queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R3 queue=2 producer=2 value=7",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R4 queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R4 queue=2 producer=2 value=7",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R2 queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R2 queue=2 producer=2 value=7",
+        "[graph-fence] scope read Z status=3 error=0 submitted=3 count=2 deferred=1 direct=6 compute=8 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-use] scope read Z event=1 resource=- queue=2 producer=1 value=5",
+        "[graph-use] scope read Z event=0 resource=- queue=2 producer=2 value=8",
+        "[graph-use] scope read Z event=1 resource=- queue=1 producer=2 value=8",
+        "[graph-use] scope read Z event=0 resource=- queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R5 queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R5 queue=2 producer=2 value=8",
+        "[graph-use] scope read Z event=2 resource=R4 queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R4 queue=2 producer=2 value=8",
+        "[graph-use] unrelatedWait=1 requiredWait=1 Xdirect=4 Xcompute=5 Ydirect=4 Ycompute=5"
+      ]
+    },
+    {
+      "backend": "vulkan",
+      "test": "TestGraphSubmissionFixture",
+      "status": "pass",
+      "events": [
+        "[graph-fence] delayed Y: independent X ready, overwrite and executor held, both controls detected"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestDeferredGraphQueues",
+      "status": "fail",
+      "error": "[{'name': 'TestDeferredGraphQueues', 'status': 'fail', 'duration_ms': 167, 'exit_code': 1, 'error': 'Deferred graphs: compatible read must wait only on writer 3; overwrite must wait on reader 7'}]",
+      "events": [
+        "[graph-use] compatibleReadWait=7 overwriteWait=0",
+        "[graph-fence] compute write status=3 error=0 submitted=2 count=1 deferred=1 direct=0 compute=1 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] graphics read original vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=1 compute=2 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] compute overwrite status=3 error=0 submitted=3 count=2 deferred=1 direct=2 compute=3 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] graphics read overwritten vertices status=3 error=0 submitted=3 count=2 deferred=1 direct=3 compute=4 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-fence] query=0 deferredGraphs=4/4 pendingQueries=0",
+        "[graph-fence] scope write X and Y status=3 error=0 submitted=3 count=2 deferred=1 direct=4 compute=5 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-use] scope write X and Y event=0 resource=- queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=0 resource=- queue=2 producer=2 value=5",
+        "[graph-use] scope write X and Y event=2 resource=R1 queue=1 producer=1 value=4",
+        "[graph-use] scope write X and Y event=2 resource=R2 queue=2 producer=2 value=5",
+        "[graph-fence] scope unrelated Z then read X status=3 error=0 submitted=3 count=3 deferred=1 direct=5 compute=6 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-use] scope unrelated Z then read X event=1 resource=- queue=1 producer=2 value=5",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=0 resource=- queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R3 queue=1 producer=1 value=5",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R4 queue=2 producer=2 value=6",
+        "[graph-use] scope unrelated Z then read X event=2 resource=R2 queue=1 producer=1 value=5",
+        "[graph-fence] scope read Z status=3 error=0 submitted=3 count=2 deferred=1 direct=6 compute=7 copy=0 queueWaits=2 batchWaits=0",
+        "[graph-use] scope read Z event=1 resource=- queue=1 producer=2 value=6",
+        "[graph-use] scope read Z event=0 resource=- queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=0 resource=- queue=2 producer=2 value=7",
+        "[graph-use] scope read Z event=2 resource=R5 queue=1 producer=1 value=6",
+        "[graph-use] scope read Z event=2 resource=R4 queue=1 producer=1 value=6",
+        "[graph-use] unrelatedWait=0 requiredWait=1 Xdirect=0 Xcompute=5 Ydirect=4 Ycompute=0"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestGraphSubmissionFixture",
+      "status": "pass",
+      "events": [
+        "[graph-fence] delayed Y: independent X ready, overwrite and executor held, both controls detected"
+      ]
+    }
+  ]
+}

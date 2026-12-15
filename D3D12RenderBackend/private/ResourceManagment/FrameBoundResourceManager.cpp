@@ -1,3 +1,4 @@
+#include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 
 #ifndef NDEBUG
@@ -105,7 +106,9 @@ namespace graphics_backend
 		auto const& queue = consumer == EGPUQueueType::eDirect ? GetApp()->GetDirectQueue() : GetApp()->GetComputeQueue();
 		auto const& fence = producer == EGPUQueueType::eDirect ? m_FrameCounterFence : m_ComputeCounterFence;
 		graph_probe::Span wait("queueWait");
-		return queue->Wait(fence.Get(), value);
+		HRESULT const hr = queue->Wait(fence.Get(), value);
+		if (SUCCEEDED(hr)) graph_dependency::Wait(consumer, producer, value);
+		return hr;
 	}
 
 	D3D12FenceWait GPUFrameManager::Snapshot(GPUCompletionSet const& points) const
@@ -250,6 +253,7 @@ namespace graphics_backend
 			{
 				result.Signaled(type);
 				result.points.Add({ type, retirementValue });
+				graph_dependency::Signal(type, retirementValue);
 			}
 			uint64_t const completed = fence->GetCompletedValue();
 			if (completed == UINT64_MAX || FAILED(GetDevice()->GetDeviceRemovedReason()))
