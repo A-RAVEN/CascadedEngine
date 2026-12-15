@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPUGraph 之间的资源同步 · H 系列范围审计</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f4;color:#1c302e;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:960px;margin:auto;padding:5vw max(20px,4vw) 70px}header{border-top:5px solid #137665;padding-top:20px}
+small,b,dt{color:#086858;font-weight:700}small{letter-spacing:.08em}h1{font-size:clamp(28px,4.4vw,44px);line-height:1.25;margin:.5em 0}
+h2{font-size:23px;line-height:1.45;margin:2em 0 .7em}p{margin:.65em 0}header p{font-size:18px}
+code{font: .94em ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+li{padding:16px;background:white;border-top:3px solid #218576}li:nth-child(2){border-color:#bc752e}
+li strong{display:block;font-size:18px}aside{padding:12px 18px;background:#e0eee9}
+dl{margin:0}dt{margin-top:1em}dd{margin:0}footer{margin-top:2.6em;padding-top:14px;border-top:1px solid #acbfba;color:#4f6462;font-size:14px}
+@media(max-width:640px){ol{grid-template-columns:1fr}}@media print{body{background:white}main{padding:0}h2,dt{break-after:avoid}ol,li,dd{break-inside:avoid}}
+</style>
+</head>
+<body><main>
+<header><small>CASCADED ENGINE　/　设计审计　·　2026-12-15</small>
+<h1>两张图共用资源，谁负责同步？</h1>
+<p>工程决定创建几张纹理、每张图读写哪一张。后端根据已提交的访问安排 GPU 等待和屏障，并保护每次执行占用的资源。</p>
+</header>
+<h2>一张纹理就能验证跨图同步</h2>
+<p>假设三张图依次提交，使用同一张纹理 X。每次执行各自取得一个 FrameContext。上下文完成后可以复用，三次调用不要求常驻三个上下文。</p>
+<ol>
+<li><b>图 A · 计算队列</b><strong>写入 X</strong>发出计算队列信号 42。后端记下 X 的写入完成点。</li>
+<li><b>图 B · 图形队列</b><strong>读取 X</strong>采样前等计算队列到 42，完成必要的状态转换。读取由图形队列信号 105 覆盖。</li>
+<li><b>图 C · 计算队列</b><strong>覆写 X</strong>写入前等图形队列到 105。若还有其他独立读者，也要覆盖它们的读取。</li>
+</ol>
+<aside>42 和 105 是不同队列上的示例值。若三张图在同一实际队列上执行，后端按命令顺序和必要屏障处理。CPU 能否继续提交还取决于可用上下文及资源保活条件。</aside>
+<p>如果 UI 只记下了 X，读取图尚未提交，后端无从知道未来的消费。调用方必须先提交读取、明确放弃读取，或显式保留另一份数据。等待已提交的图无法保护这次未来的读取。</p>
+<h2>现有实现到了哪一步？</h2>
+<dl>
+<dt>H0 与 H2 · 保留提交记录和资源跟踪</dt>
+<dd>Vulkan 使用时间线信号量，D3D12 使用队列围栏。内部延迟入口能发布完成点、延迟释放资源并隔离部分失败。现有外部纹理和缓冲按整个对象保守跟踪，不承诺不同子范围可并行。</dd>
+<dt>H1 与 H3 · 退役在线试验，保留安全修复</dt>
+<dd>H1 在特定主图已完成后跳过一次设备等待。H3 同时切换了提交入口、输出份数、上下文预算和等待位置。72 个进程中，12 种组合通过画面与提交校验，7 种达到性能门槛。这组数据无法证明需要两份纹理。回调返回即撤权、实际窗口尺寸校验和呈现安全仍有独立价值。</dd>
+<dt>普通入口 · 仍有同步约束</dt>
+<dd>普通 Vulkan <code>ExecuteGraph</code> 要求成功返回前确认整图完成。D3D12 普通入口可以先返回，但下一图可能要等唯一的普通上下文。宿主还会主动调用 <code>WaitIdle</code>。仅移除视口双槽不能保证连续提交。</dd>
+</dl>
+<h2>为什么要把资源完成点和整图完成点分开？</h2>
+<p>同一张图中，计算队列写 X，图形队列单独写 Y，两者没有其他依赖。X 完成而 Y 尚未完成时，另一张图应能使用 X。原图的命令分配器和描述符仍须等两条队列都完成才能回收。</p>
+<p>当前 Vulkan 会合并整图前驱，再向各外部资源发布整图完成集合。D3D12 已按实际使用队列筛选，仍可能使用晚于最后访问的队尾信号。这会扩大等待范围。具体影响需通过独立队列上的受控实验验证。</p>
+<h2>建议按什么顺序改？</h2>
+<dl>
+<dt>H4　清理视口试验</dt><dd>撤销双槽、隐式输出副本和专用票据桥。恢复明确的窗口中间纹理、正常提交顺序和生成绑定。保留旧接口与历史样本。</dd>
+<dt>H5　收窄跨图等待</dt><dd>用 X 与 Y 的例子验证无关工作可以继续，并用读后覆写验证必要等待没有漏掉。整图回收仍须覆盖所有实际使用。</dd>
+<dt>H6　单独评审普通调用的返回语义</dt><dd>先确认哪些调用者在返回后立刻改写内存、读回或释放资源。具备完整保活条件后才允许普通入口提前返回，条件不足时保留同步路径。</dd>
+</dl>
+<footer>审计基线为 123efc2 至 be92e6b。结论来自代码、现行规范及已归档试验。H4–H6 均为提案，尚未改变运行行为。</footer>
+</main></body></html>
