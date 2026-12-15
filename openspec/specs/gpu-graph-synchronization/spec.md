@@ -1,7 +1,8 @@
 # gpu-graph-synchronization Specification
 
 ## Purpose
-TBD - created by archiving change synchronize-gpu-graphs-by-fence-point. Update Purpose after archive.
+约定跨 GPUGraph 的资源依赖、队列完成点与资源回收规则，使宿主能在有界帧槽中安全复用输出。后端依据实际提交结果处理读写冲突，保留仍在使用的资源，并在提交部分失败时隔离无法证明已完成的工作。
+
 ## Requirements
 ### Requirement: 每条实际队列具有独立的完成时间线
 

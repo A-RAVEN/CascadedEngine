@@ -2743,7 +2743,8 @@ namespace
 
 	// 从本次用例自己的日志里读最后一条 `probe=<名字>` 的读数行（stdout 已被
 	// runTestWithDiagnostics 重定向到 test_output/<用例名>.log）。
-	bool ReadHostProbeReadings(char const* logPath, char const* probe, HostProbeReadings* out)
+	bool ReadHostProbeReadings(char const* logPath, char const* probe, HostProbeReadings* out,
+		std::vector<HostProbeReadings>* history = nullptr)
 	{
 		regression_log::FlushApplication();
 		std::ifstream file(logPath);
@@ -2779,6 +2780,7 @@ namespace
 				}
 				out->values[token.substr(0, eq)] = token.substr(eq + 1);
 			}
+			if (history) history->push_back(*out);
 		}
 		if (out->found && out->U64("graphSelf") != 0 && (std::string_view(probe) == "referenced-mesh" ||
             std::string_view(probe) == "scene-state" || std::string_view(probe) == "script-task-scene"))
@@ -14831,6 +14833,41 @@ namespace
 			throw std::runtime_error("TestEmptyGPUGraph: finalize-only present did not fulfill capture");
 		std::cout << "[empty-graph] transfer and finalize controls passed" << std::endl;
 		check("retained empty", empty, GraphStatus::Empty, 0, 0);
+#ifndef NDEBUG
+		if (EnvTextA("CASCADED_VIEWPORT_FRAMES") == "2")
+		{
+			auto secondWindow = ctx.pWindowSystem->NewWindow(size, size, "Reordered viewport").lock();
+			auto secondSurface = backend->GetWindowHandle(secondWindow);
+			if (!secondSurface || !secondSurface->IsValid())
+				throw std::runtime_error("second viewport unavailable");
+			ImageHandle other(secondSurface);
+			if (ctx.backendName == "vulkan")
+			{
+				SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_ACQUIRE_FAILURE", "1");
+				auto failed = graphics_backend::ExecuteGraphDeferred(*backend, scheduler.get(), finalize);
+				SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_ACQUIRE_FAILURE", nullptr);
+				check("failed acquire", failed, GraphStatus::Failed, 0, 0, GraphError::Acquire);
+				if (!failed.points.Empty()) throw std::runtime_error("unpublished viewport point");
+			}
+			GPUCompletionSet latest;
+			for (int i = 0; i < 12; ++i)
+			{
+				auto pair = castl::make_shared<GPUGraph>();
+				pair->Rast(RenderPass::New(backbuffer, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 1, 0, 1))));
+				pair->Rast(RenderPass::New(other, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 0, 1))));
+				pair->Present(i % 2 ? other : backbuffer);
+				pair->Present(i % 2 ? backbuffer : other);
+				auto result = graphics_backend::ExecuteGraphDeferred(*backend, scheduler.get(), pair);
+				if (result.Failed() || result.presentAttempts != 2 || result.presentSuccesses != 2)
+					throw std::runtime_error("reordered viewport pair did not present exactly twice");
+				latest.Merge(result.points);
+			}
+			if (!latest.Empty() && graphics_backend::WaitGraphPoints(*backend, latest, 10000000000ULL) != GPUWaitStatus::Complete)
+				throw std::runtime_error("reordered viewport completion timeout");
+			backend->WaitIdle();
+			std::cout << "[graph-result] paired windows 12 alternating orders 24 presents" << std::endl;
+		}
+#endif
 	}
 
 #include "GraphSubmissionFixture.inc"
@@ -19549,13 +19586,26 @@ namespace
 			{
 				graph->Present(ImageHandle(surface));
 			}
+			// A preview may have handed a texture to OnFrame before this composite
+			// graph existed. Return its real H2 completion set, including cancellation.
+			using FinishUI = int (*)(GraphSubmissionResult const*);
+			auto finish = EnvTextA("CASCADED_VIEWPORT_FRAMES") == "2"
+				? reinterpret_cast<FinishUI>(GetProcAddress(GetModuleHandleA("CSharpHost.dll"), "FinishViewportUI"))
+				: nullptr;
 			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
 			{
-				ctx->pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+				if (finish)
+				{
+					auto result = graphics_backend::ExecuteGraphDeferred(*ctx->pGPUBackend, scheduler.get(), graph);
+					if (finish(&result) < 0 || result.Failed())
+						throw std::runtime_error("Editor composite submission failed");
+				}
+				else ctx->pGPUBackend->ExecuteGraph(scheduler.get(), graph);
 				++executedFrames;
 			}
 			else
 			{
+				if (finish) finish(nullptr);
 				++skippedGraphs;
 			}
 			WriteHostReadings();

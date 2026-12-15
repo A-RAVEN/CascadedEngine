@@ -1,3 +1,291 @@
+// The H3 experiment uses process-isolated modes. Keep the measurement,
+// capture, and changing-color validation ticks separately identifiable.
+void ProfileViewportFrames(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
+{
+    using namespace graphics_backend;
+    bool const window = EnvTextA("CASCADED_SUBMISSION_WINDOW") == "1";
+    auto const mode = EnvTextA("CASCADED_VIEWPORT_FRAMES");
+    auto check = [](bool ok, std::string const& detail) {
+        if (ok) return;
+        std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s", detail.c_str());
+        throw std::runtime_error(detail);
+    };
+    check(mode == "1" || mode == "2", "H3 requires an explicit logical frame count");
+    auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+    auto install = reinterpret_cast<graph_probe::Install>(GetProcAddress(module, "InstallGraphSubmissionProbe"));
+    using BatchControl = void (*)(bool);
+    using ReadLocalMemory = bool (*)(CRenderBackend*, uint64_t*);
+    auto batchControl = reinterpret_cast<BatchControl>(GetProcAddress(module, "SetBatchSubmissionControl"));
+    auto memory = reinterpret_cast<ReadLocalMemory>(GetProcAddress(module, "QueryViewportLocalMemory"));
+    check(install && (ctx.backendName != "vulkan" || batchControl), "missing H3 backend diagnostics");
+    if (batchControl) batchControl(false);
+
+    castl::shared_ptr<IWindow> parent;
+    if (window && !mesh)
+    {
+        parent = ctx.pWindowSystem->NewWindow(320, 240, "Viewport profile host", false).lock();
+        check(bool(parent), "missing H3 host window");
+        host->SetInterfaceInstance(1, kWindowInstanceName, parent.get());
+        host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+    }
+
+    struct Event { char const* name; int64_t start, end; uintptr_t identity; };
+    struct CaptureState { std::vector<Event> events; bool overflow = false; } collector;
+    collector.events.reserve(16384);
+    static thread_local CaptureState* activeProfile = nullptr;
+    activeProfile = &collector;
+    struct Reset
+    {
+        graph_probe::Install install;
+        ReadLocalMemory memory;
+        ~Reset()
+        {
+            install(nullptr);
+            if (memory) memory(nullptr, nullptr);
+            activeProfile = nullptr;
+            for (auto name : {"CASCADED_VIEWPORT_INPUT_MARKER", "CASCADED_VIEWPORT_VERIFY_COLOR",
+                             "CASCADED_VIEWPORT_SCREENSHOT", "CASCADED_TEST_SCENE_SIZE"})
+                SetEnvironmentVariableA(name, nullptr);
+        }
+    } reset{install, memory};
+    graph_probe::Sink sink = [](char const* name, int64_t start, int64_t end, void const* identity) noexcept {
+        if (activeProfile->events.size() == activeProfile->events.capacity())
+        {
+            activeProfile->overflow = true;
+            return;
+        }
+        activeProfile->events.push_back({ name, start, end, reinterpret_cast<uintptr_t>(identity) });
+    };
+    struct Frame
+    {
+        char const* phase;
+        size_t begin, end;
+        int64_t input, start, finish;
+        int64_t vram;
+        uint64_t hash = 0;
+        int backWidth = -1, backHeight = -1;
+    };
+    std::vector<Frame> frames;
+    frames.reserve(48);
+    auto tick = [&](char const* phase) {
+        if (window) ctx.pWindowSystem->UpdateSystem();
+        if (mesh) SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", frames.empty() ? "create" : "cached");
+        auto const marker = std::to_string(frames.size() + 1);
+        auto const input = graph_probe::Now();
+        SetEnvironmentVariableA("CASCADED_VIEWPORT_INPUT_MARKER", marker.c_str());
+        size_t const begin = collector.events.size();
+        install(sink);
+        auto const start = graph_probe::Now();
+        int const rc = host->Tick(.016);
+        auto const finish = graph_probe::Now();
+        install(nullptr);
+        check(rc > 0, host->LastError());
+        uint64_t bytes = 0;
+        auto const local = memory && memory(ctx.pGPUBackend, &bytes) ? static_cast<int64_t>(bytes) : -1;
+        frames.push_back({ phase, begin, collector.events.size(), input, start, finish, local });
+    };
+
+    constexpr auto logPath = "test_output/TestViewportGraphs.log";
+    auto state = [&]() {
+        HostProbeReadings value;
+        check(ReadHostProbeReadings(logPath, "project-output", &value), "missing H3 project output");
+        return value;
+    };
+    auto setExtent = [&](int width, int height) {
+        if (!window)
+        {
+            auto const size = std::to_string(width) + "x" + std::to_string(height);
+            SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", size.c_str());
+            return;
+        }
+        HWND game = FindInputTestGameWindow();
+        RECT outer{}, client{};
+        check(game && GetWindowRect(game, &outer) && GetClientRect(game, &client), "missing H3 game HWND");
+        check(SetWindowPos(game, nullptr, 0, 0, outer.right - outer.left - client.right + width,
+            outer.bottom - outer.top - client.bottom + height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0,
+            "H3 window resize failed");
+    };
+
+    auto retainExtent = [&](HostProbeReadings const& reading) {
+        if (!window) return;
+        auto image = ResolveProbeObjects(reading).windowImage;
+        check(image.IsValid(), "missing H3 presentation texture");
+        auto const desc = image.GetWindowHandle()->GetBackbufferDescriptor();
+        frames.back().backWidth = static_cast<int>(desc.width);
+        frames.back().backHeight = static_cast<int>(desc.height);
+    };
+
+    using Pixel = std::array<uint8_t, 4>;
+    auto capture = [&](char const* phase, Pixel expected, bool verify) {
+        std::vector<uint8_t> pixels;
+        std::unique_ptr<IReadbackToken> read;
+        GPUTextureDescriptor desc{};
+        if (window)
+        {
+            auto image = ResolveProbeObjects(state()).windowImage;
+            check(image.IsValid(), "missing H3 capture swapchain");
+            desc = image.GetWindowHandle()->GetBackbufferDescriptor();
+            pixels.resize(size_t(desc.width) * desc.height * 4);
+            read = ctx.pGPUBackend->Readback(image, pixels);
+            check(bool(read), "H3 presentation capture registration failed");
+        }
+
+        SetEnvironmentVariableA("CASCADED_VIEWPORT_SCREENSHOT", "1");
+        tick(phase);
+        SetEnvironmentVariableA("CASCADED_VIEWPORT_SCREENSHOT", nullptr);
+        if (!window)
+        {
+            auto const reading = state();
+            auto* tex = reinterpret_cast<GPUTexture*>(static_cast<uintptr_t>(reading.U64("captureSelf")));
+            check(tex != nullptr, "missing H3 offscreen capture");
+            desc = tex->GetDescriptor();
+            pixels.resize(size_t(desc.width) * desc.height * 4);
+            read = ctx.pGPUBackend->Readback(ImageHandle(castl::shared_ptr<GPUTexture>(tex, [](GPUTexture*) {})), pixels);
+        }
+        check(read && desc.width == 320 && desc.height == 240, "wrong H3 capture dimensions");
+        read->Wait();
+        if (mode == "2")
+        {
+            auto done = reinterpret_cast<int (*)()>(GetProcAddress(GetModuleHandleA("CSharpHost.dll"), "FinishViewportCapture"));
+            check(done && done() == 1, "missing screenshot reservation");
+        }
+        if (desc.format == ETextureFormat::E_B8G8R8A8_UNORM)
+            for (size_t i = 0; i < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);
+        check(PixelAtRGBA(pixels, desc.width, desc.height, 2, 2) == expected, "H3 frame color or order mismatch");
+        if (verify)
+            check(PixelAtRGBA(pixels, desc.width, desc.height, desc.width/2, desc.height/2) == expected,
+                  "H3 verification marker did not reach the displayed target");
+        frames.back().hash = Fnv1aBytes(pixels);
+        if (window)
+        {
+            frames.back().backWidth = static_cast<int>(desc.width);
+            frames.back().backHeight = static_cast<int>(desc.height);
+        }
+    };
+
+    SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", "320x240");
+    tick("first");
+    for (int i = 0; i < 5; ++i) tick("warmup");
+    for (int i = 0; i < 31; ++i) tick("steady");
+    bool const green = EnvTextA("CASCADED_TEST_VIEWPORT_PROJECT") == "TwoPass2D";
+    capture("capture", green ? Pixel{0,255,0,255} : Pixel{0,0,255,255}, false);
+    setExtent(240, 240);
+    tick("resize");
+    retainExtent(state());
+    tick("settle");
+    retainExtent(state());
+    setExtent(320, 240);
+    tick("recovery");
+    retainExtent(state());
+
+    struct Color { char const* marker; Pixel rgba; };
+    constexpr Color colors[] = {
+        {"255,0,0", {255,0,0,255}}, {"0,255,0", {0,255,0,255}}, {"0,0,255", {0,0,255,255}},
+        {"255,255,0", {255,255,0,255}}, {"0,255,255", {0,255,255,255}}, {"255,0,255", {255,0,255,255}}
+    };
+    for (auto const& color : colors)
+    {
+        SetEnvironmentVariableA("CASCADED_VIEWPORT_VERIFY_COLOR", color.marker);
+        capture("verify", color.rgba, true);
+    }
+    SetEnvironmentVariableA("CASCADED_VIEWPORT_VERIFY_COLOR", nullptr);
+    check(!collector.overflow, "H3 CPU event buffer overflow");
+
+    HostProbeReadings latest;
+    std::vector<HostProbeReadings> history;
+    check(ReadHostProbeReadings(logPath, "project-output", &latest, &history), "missing H3 per-frame output");
+    std::ostringstream output;
+    std::array<uint64_t, 2> versions{}, bindings{};
+    for (size_t i = 0; i < frames.size(); ++i)
+    {
+        auto const marker = static_cast<int64_t>(i + 1);
+        auto const reading = std::find_if(history.begin(), history.end(), [&](auto const& row) {
+            return row.I64("inputMarker") == marker;
+        });
+        check(reading != history.end(), "H3 input marker did not reach its render frame " + std::to_string(marker));
+        auto const& frame = frames[i];
+        auto const get = [&](char const* key) { return reading->Has(key) ? reading->I64(key) : int64_t{-1}; };
+        check(get("execution") == 1 && get("present") == int(window) && get("serial") == marker,
+            "H3 frame submission or ordering mismatch");
+        bool const restarted = std::string_view(frame.phase) == "resize" || std::string_view(frame.phase) == "recovery";
+        if (restarted) { versions = {}; bindings = {}; }
+        auto const slot = get("slot");
+        check(slot >= 0 && slot < (mode == "2" ? 2 : 1), "invalid viewport slot");
+        auto const texture = reading->U64("captureSelf");
+        auto const binding = reading->U64("presentGraphSelf");
+        check(texture && (!versions[slot] || versions[slot] == texture) && versions[1 - slot] != texture,
+              "viewport output changed or aliased another slot");
+        if (window)
+            check(binding && (!bindings[slot] || bindings[slot] == binding) && bindings[1 - slot] != binding,
+                  "presentation binding changed or aliased another slot");
+        versions[slot] = texture;
+        bindings[slot] = binding;
+        auto const graph = reading->U64("graphSelf");
+        size_t submissions = 0, presents = 0, successes = 0;
+        int64_t dispatchTime = -1, presentTime = -1;
+        int backWidth = frame.backWidth, backHeight = frame.backHeight;
+        Event const* main = nullptr;
+        for (size_t n = frame.begin; n < frame.end; ++n)
+        {
+            auto const& event = collector.events[n];
+            auto const name = std::string_view(event.name);
+            if (name == "main" && event.identity == graph) main = &event;
+        }
+        for (size_t n = frame.begin; n < frame.end; ++n)
+        {
+            auto const& event = collector.events[n];
+            auto const name = std::string_view(event.name);
+            if (name == "dispatch")
+            {
+                ++submissions;
+                if (main && event.start >= main->start && event.end <= main->end)
+                    dispatchTime = event.start;
+            }
+            else if (name == "presentRequest")
+            {
+                ++presents;
+                presentTime = event.start;
+            }
+            else if (name == "presentSuccess") ++successes;
+            else if (name == "backbufferExtent")
+            {
+                backWidth = static_cast<int>(event.identity >> 32);
+                backHeight = static_cast<int>(event.identity & UINT32_MAX);
+            }
+            else if (name == "backendContext")
+                output << "[viewport-context] frame=" << i << " index=" << (event.identity - 1) << '\n';
+            auto const label = name == "main" && event.identity != graph ? "initialization" : event.name;
+            output << "[cpu-event] " << i << ',' << GetCurrentThreadId() << ',' << label
+                   << ',' << event.start << ',' << event.end << '\n';
+        }
+        output << "[cpu-event] " << i << ',' << GetCurrentThreadId() << ',' << frame.phase
+               << ',' << frame.start << ',' << frame.finish << '\n';
+        unsigned width = 0, height = 0;
+        check(std::sscanf(reading->Get("size").c_str(), "%ux%u", &width, &height) == 2,
+              "invalid H3 target extent");
+        bool const resized = std::string_view(frame.phase) == "resize" || std::string_view(frame.phase) == "settle";
+        check(width == (resized ? 240u : 320u) && height == 240, "H3 viewport used a stale resize extent");
+        check(!window || (backWidth == static_cast<int>(width) && backHeight == static_cast<int>(height)),
+            "H3 presented a backbuffer at the wrong extent");
+        check(submissions > 0 && presents == size_t(window) && successes == size_t(window),
+            "H3 native submission or present count mismatch");
+        check(window ? presentTime >= frame.input : dispatchTime >= frame.input, "unmatched H3 input request");
+        output << "[viewport-frame] frame=" << i << " phase=" << frame.phase
+               << " tickNs=" << frame.finish - frame.start
+               << " intervalNs=" << (i ? frame.start - frames[i - 1].start : -1)
+               << " inputPresentNs=" << (presentTime >= frame.input ? presentTime - frame.input : -1)
+               << " inputSubmitNs=" << (dispatchTime >= frame.input ? dispatchTime - frame.input : -1)
+               << " vramBytes=" << frame.vram << " submissions=" << submissions
+               << " present=" << presents << " presentSuccess=" << successes
+               << " slot=" << get("slot") << " depth=" << get("depth") << " pending=" << get("pending")
+               << " hostWaitNs=" << get("waitNs") << " serial=" << get("serial")
+               << " width=" << width << " height=" << height << " backWidth=" << backWidth
+               << " backHeight=" << backHeight << " hash=" << frame.hash << '\n';
+    }
+    std::cout << output.str() << std::flush;
+}
+
+
 // Opt-in extension of TestViewportGraphs. Keep file I/O and pixel verification
 // outside the sampled ticks. The host owns the actual game window.
 void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)

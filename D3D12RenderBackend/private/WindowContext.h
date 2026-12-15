@@ -32,6 +32,7 @@ namespace graphics_backend
 			m_Semaphore.release();
 		}
 	private:
+		void UpdateBackBufferExtent();
 		struct BackbufferData
 		{
 			ComPtr<ID3D12Resource> backbufferResource;

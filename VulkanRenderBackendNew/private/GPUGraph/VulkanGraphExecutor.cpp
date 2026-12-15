@@ -3254,7 +3254,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			++m_Submission.presentAttempts;
 			auto const presented = window->Present(device.getQueue(presentFamily, 0), window->GetPresentSemaphore());
 			if (presented == vk::Result::eSuccess || presented == vk::Result::eSuboptimalKHR)
+			{
+				graph_probe::Span success("presentSuccess");
 				++m_Submission.presentSuccesses;
+			}
 			else if (presented == vk::Result::eErrorDeviceLost)
 			{
 				m_Submission.Fail(GraphError::DeviceLost);

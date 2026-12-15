@@ -640,3 +640,24 @@ try {
 将第二张图的纹理上传跳过、让第一次绘制读取覆写后的顶点、移除 D3D12 跨队列等待或在排空后保留一个资源强引用，均会触发对应断言。提交耗时与是否实际处于 Pending 取决于硬件。没有通过人为暂停物理队列制造长尾。
 
 同一传输测试另用两个句柄局部覆写同一缓冲，在两条 CPU 线程发出 32 次提交，按实际完成点核验共享和独立纹理的读回。Debug 独立进程设置 `CASCADED_TEST_FAIL_GRAPH_HANDOFF=1` 后单跑 `TestDeferredGraphQueues`，在 Vulkan 跨队列族 release 后中断或在 D3D12 模拟尾信号失败，验证只有已发布的前缀可查且后续图被拒。该故障用例要求独立计算队列。单独设置 `CASCADED_TEST_DISABLE_TIMELINE=1` 可验证 Vulkan 退回图形队列同步提交，不能与前述故障选项混用。
+
+### H3 视口逻辑帧回收
+
+用 `build.bat --config RelWithDebInfo --render-fixtures` 构建后，在桌面会话从仓库根目录运行。默认矩阵包含 Clear、TwoPass2D、Mesh3D，两套后端和两种表面。每个组合按相反的先后顺序交错运行同步与双帧模式，每种模式各启动三个独立进程，共 72 个进程。采集固定关闭 H1 跳过等待的开关。
+
+```powershell
+python -B -X utf8 Tools/check_viewport_lifecycle.py --frames 2 --build out/build/x64-relWithDebugInfo --results tmp/h3-lifecycle
+python -B -X utf8 Tools/measure_viewport_frames.py --output tmp/h3-viewport-frames --resume
+python -B -X utf8 Tools/measure_viewport_frames.py --output tmp/h3-viewport-frames --summarize-only
+python -B -X utf8 Tools/measure_viewport_frames.py --backend vulkan --project Clear --surface window --output tmp/h3-clear --resume
+```
+
+`--resume` 根据构建指纹重用通过校验的进程样本，重新采集缺失或失败的进程。更换构建后请使用新的输出目录。使用筛选项采集的目录可用相同筛选项离线复算，也可以用完整矩阵命令补齐。
+
+`environment.json` 记录命令和构建指纹，`samples/` 与 `raw.jsonl.gz` 保留逐帧数据和 CPU 事件，`logs/` 保存原始测试器日志及失败信息。`overview.csv` 每行汇总一个组合，`summary.json` 按启动、稳定、resize、恢复及验色阶段记录 P50/P95、各进程中位数、等待迁移、显存和在途峰值。采样在渲染主线程建立输入标记，窗口计时止于对应帧的呈现请求，离屏计时止于对应帧的提交请求。
+
+首个带标记的回调在提交前测试旧借用是否已失效，并延迟 UI 预约，检查另一槽可独立回收。稳定轮包含 31 帧。另做一次原画读回及六帧整屏变色校验，每次截图都在读回后归还预约。进程的本地显存取 DXGI 逐帧采样最大值。输入标记是进程内的注入时刻，未涵盖物理设备、显示合成和扫描。
+
+Debug 构建下设置 `CASCADED_VIEWPORT_FRAMES=2`，分别运行两后端的 `TestEmptyGPUGraph`。用例交替安排两扇窗口，检查 12 张图共成功呈现 24 次。Vulkan 还会在第一次取图前注入过期结果，检查没有提交、呈现或完成点，随后重建交换链继续。
+
+逐帧核对验色序列及呈现次数，另看主图与呈现提交和逻辑帧槽的计数。把任一验色帧改成另一帧的值、令帧序号跳过一项或重复一次呈现，离线复算应失败。缺少实测重叠、整帧收益方向不一致、P95 或输入响应恶化时，摘要保留同步默认。

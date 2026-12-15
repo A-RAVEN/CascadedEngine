@@ -1,0 +1,142 @@
+{
+  "provenance": {
+    "protocol": 1,
+    "phases": [
+      "first",
+      "warmup",
+      "warmup",
+      "warmup",
+      "warmup",
+      "warmup",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "steady",
+      "capture",
+      "resize",
+      "settle",
+      "recovery",
+      "verify",
+      "verify",
+      "verify",
+      "verify",
+      "verify",
+      "verify"
+    ],
+    "sha256": {
+      "bin/GPUBackendTester.exe": "8cd9cded0a057fac6a8a55b9c769705847b22aab535706b5109e47d1deac78c3",
+      "bin/VulkanRenderBackend.dll": "273d82ba6bfb91190a2e12df51b798a0238adf51afdb2608ac7222a42fc55a89",
+      "bin/D3D12RenderBackend.dll": "168ff6a2bed03fef14d7524087a31953b764f331f15b0357cf0b503e7010fd06",
+      "bin/Scripting.Managed.dll": "d87933a283adfc2f315e0a4f63f1f6416b722af9b7cb5ed211f70a6eec7b793a",
+      "bin/CSharpHost.dll": "56ffeae95e90f020ccccd4b6e48f0c9adb87922329bba61baf57bffdaa82f1e4",
+      "render-fixtures/Clear/GameScripts.dll": "7019e52d9f5d795b135dae48df34d4b883aec87093e6f18a6dfb0882a099a709",
+      "render-fixtures/TwoPass2D/GameScripts.dll": "e77afcdcbb65bd88a2ba6840685e83ff29096ccbb5fba0256c6d54030c1c9590",
+      "render-fixtures/Mesh3D/GameScripts.dll": "fa7be11ac0444b5ddf01f49d894f2b5bd040e83573758176e836c2f49d77b14a"
+    },
+    "h1": "synchronous",
+    "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+    "os": "Windows-10-10.0.26300-SP0"
+  },
+  "invocations": [
+    {
+      "command": [
+        "C:\\Users\\76956\\AppData\\Local\\Programs\\Python\\Python310\\python.exe",
+        "Tools/measure_viewport_frames.py",
+        "--output",
+        "tmp/h3-matrix",
+        "--resume"
+      ],
+      "scenarios": [
+        [
+          "vulkan",
+          "Clear",
+          "offscreen"
+        ],
+        [
+          "vulkan",
+          "Clear",
+          "window"
+        ],
+        [
+          "vulkan",
+          "TwoPass2D",
+          "offscreen"
+        ],
+        [
+          "vulkan",
+          "TwoPass2D",
+          "window"
+        ],
+        [
+          "vulkan",
+          "Mesh3D",
+          "offscreen"
+        ],
+        [
+          "vulkan",
+          "Mesh3D",
+          "window"
+        ],
+        [
+          "d3d12",
+          "Clear",
+          "offscreen"
+        ],
+        [
+          "d3d12",
+          "Clear",
+          "window"
+        ],
+        [
+          "d3d12",
+          "TwoPass2D",
+          "offscreen"
+        ],
+        [
+          "d3d12",
+          "TwoPass2D",
+          "window"
+        ],
+        [
+          "d3d12",
+          "Mesh3D",
+          "offscreen"
+        ],
+        [
+          "d3d12",
+          "Mesh3D",
+          "window"
+        ]
+      ],
+      "runs": 3,
+      "started_ns": 1797317510065657200
+    }
+  ]
+}

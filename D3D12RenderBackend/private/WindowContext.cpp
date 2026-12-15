@@ -1,21 +1,26 @@
 ﻿#include "WindowContext.h"
+#include <GraphSubmissionProbe.h>
 #include "D3D12Debug.h"
 #include "RenderBackend_D3D12.h"
 
 namespace graphics_backend
 {
+    namespace
+    {
+        constexpr UINT kSwapchainBufferCount = 3;
+    }
+
 	WindowContext::WindowContext(RenderBackend_D3D12* app, castl::shared_ptr<cawindow::IWindow> windowHandle)
         : D3D12SubobjectBase(app), m_Semaphore(1)
 	{
 		m_WindowHandle = windowHandle;
 
-        UINT32 FrameCount = 3;
         HWND winHandle = *static_cast<HWND*>(m_WindowHandle->GetNativeWindowHandle());
         HINSTANCE winInstHandle = *static_cast<HINSTANCE*>(m_WindowHandle->GetWindowSystem()->GetSystemNativeHandle());
         int width, height;
         m_WindowHandle->GetWindowSize(width, height);
         DXGI_SWAP_CHAIN_DESC1 swapChainDesc = {};
-        swapChainDesc.BufferCount = FrameCount;
+        swapChainDesc.BufferCount = kSwapchainBufferCount;
         swapChainDesc.Width = width;
         swapChainDesc.Height = height;
         swapChainDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -39,49 +44,54 @@ namespace graphics_backend
         ThrowIfFailed(swapChain.As(&m_Swapchain));
         m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
 
-        for (UINT32 bufferID = 0; bufferID < FrameCount; ++bufferID)
+        for (UINT32 bufferID = 0; bufferID < kSwapchainBufferCount; ++bufferID)
         {
             ComPtr<ID3D12Resource> backBuffer;
-            swapChain->GetBuffer(bufferID, IID_PPV_ARGS(&backBuffer));
-            m_BackBuffers.push_back({ backBuffer, TextureResourceViews{}, ResourceState::InitializedState()});
+            ThrowIfFailed(swapChain->GetBuffer(bufferID, IID_PPV_ARGS(&backBuffer)));
+            m_BackBuffers.push_back({ backBuffer, TextureResourceViews{}, ResourceState::PresentState()});
         }
+        UpdateBackBufferExtent();
 	}
+
+    void WindowContext::UpdateBackBufferExtent()
+    {
+        auto const actual = GetCurrentBackBufferResource()->GetDesc();
+        m_BackBufferDesc.width = static_cast<uint32_t>(actual.Width);
+        m_BackBufferDesc.height = actual.Height;
+    }
 
     uint2 WindowContext::GetSizeSafe() const
     {
-        uint2 result;
-        m_Swapchain->GetSourceSize(&result.x, &result.y);
-        return result;
+        int width = 0, height = 0;
+        m_WindowHandle->GetWindowSize(width, height);
+        HWND const hwnd = *static_cast<HWND*>(m_WindowHandle->GetNativeWindowHandle());
+        if (IsIconic(hwnd) || width <= 0 || height <= 0) return {0, 0};
+        return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
     }
     bool WindowContext::NeedResize()
     {
-        int2 targetSize;
-        m_WindowHandle->GetWindowSize(targetSize.x, targetSize.y);
-        uint2 currentSize = GetSizeSafe();
-        if (currentSize.x == targetSize.x && currentSize.y == targetSize.y)
-            return false;
-        return true;
+        auto const target = GetSizeSafe();
+        return target.x != 0 && target.y != 0
+            && (target.x != m_BackBufferDesc.width || target.y != m_BackBufferDesc.height);
     }
 
     void WindowContext::CheckResize()
     {
-        UINT32 FrameCount = 3;
-        int2 targetSize;
-        m_WindowHandle->GetWindowSize(targetSize.x, targetSize.y);
-		uint2 currentSize = GetSizeSafe();
-        if (currentSize.x == targetSize.x && currentSize.y == targetSize.y)
+        auto const targetSize = GetSizeSafe();
+        if (targetSize.x == 0 || targetSize.y == 0
+            || (targetSize.x == m_BackBufferDesc.width && targetSize.y == m_BackBufferDesc.height))
             return;
-        m_BackBufferDesc.width = targetSize.x;
-        m_BackBufferDesc.height = targetSize.y;
+
         m_BackBuffers.clear();
-        ThrowIfFailed(m_Swapchain->ResizeBuffers(FrameCount, targetSize.x, targetSize.y, DXGI_FORMAT_R8G8B8A8_UNORM, 0));
+        ThrowIfFailed(m_Swapchain->ResizeBuffers(kSwapchainBufferCount, targetSize.x, targetSize.y, DXGI_FORMAT_R8G8B8A8_UNORM, 0));
         m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
-        for (UINT32 bufferID = 0; bufferID < FrameCount; ++bufferID)
+        for (UINT32 bufferID = 0; bufferID < kSwapchainBufferCount; ++bufferID)
         {
             ComPtr<ID3D12Resource> backBuffer;
-            m_Swapchain->GetBuffer(bufferID, IID_PPV_ARGS(&backBuffer));
-            m_BackBuffers.push_back({ backBuffer, TextureResourceViews{}, ResourceState::InitializedState() });
+            ThrowIfFailed(m_Swapchain->GetBuffer(bufferID, IID_PPV_ARGS(&backBuffer)));
+            m_BackBuffers.push_back({ backBuffer, TextureResourceViews{}, ResourceState::PresentState() });
         }
+        UpdateBackBufferExtent();
     }
     GPUTextureDescriptor const& WindowContext::GetBackbufferDescriptor() const
     {
@@ -108,7 +118,18 @@ namespace graphics_backend
     }
     HRESULT WindowContext::Present()
     {
-        HRESULT const hr = m_Swapchain->Present(0, 0);
+        if (graph_probe::sink)
+        {
+            auto const extent = (static_cast<uintptr_t>(m_BackBufferDesc.width) << 32) | m_BackBufferDesc.height;
+            graph_probe::Span observed("backbufferExtent", reinterpret_cast<void*>(extent));
+        }
+        HRESULT hr;
+        {
+            graph_probe::Span request("presentRequest");
+            hr = m_Swapchain->Present(0, 0);
+        }
+        if (hr == S_OK)
+            graph_probe::Span accepted("presentSuccess");
         if (SUCCEEDED(hr))
             m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
         return hr;

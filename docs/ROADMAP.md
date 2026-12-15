@@ -201,9 +201,9 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | H0 | P0 | `define-gpu-graph-completion` | 已归档（2026-12-15）。双后端报告实际提交、信号和完成状态，保留默认同步。 |
 | H1 | P1 | `measure-vulkan-main-graph-idle` | 已归档（2026-12-15）。单窗口试验中 Mesh3D 整帧 P50 下降 8.27%，普通宿主保留同步。 |
 | H2 | P1 | `synchronize-gpu-graphs-by-fence-point` | 已归档（2026-12-15）。双后端已按实际队列完成点推导跨图依赖并延迟回收。 |
-| H3 | P1 | `retire-viewport-graphs-on-completion` | 已立项，沿用原 H。依赖 H2，验证窗口和预览最多两帧在途的正确性、延迟及资源成本。 |
+| H3 | P1 | `retire-viewport-graphs-on-completion` | 已归档（2026-12-15）。视口按最后读者回收，双帧试验覆盖 72 个进程，保留默认同步。 |
 
-G5 已复核呈现图内的合并收益。[视口同步审计](../openspec/changes/retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)记录了当前两后端的等待位置和资源生命周期。H0 → H1 → H2 → H3 依次推进。跨图同步由后端负责，Vulkan 使用 Timeline Semaphore，D3D12 使用 Fence。视口单独控制在途深度，工程沿用现有 GPUGraph 录制接口。双帧试验通过正确性和性能验收前保留同步默认。
+G5 已复核呈现图内的合并收益。[视口同步审计](../openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)保留了优化前两后端的等待位置和资源生命周期。H0 至 H3 已完成。跨图同步由后端负责，Vulkan 使用 Timeline Semaphore，D3D12 使用 Fence。视口单独控制在途深度，工程沿用现有 GPUGraph 录制接口。双帧实测 12 组正确性通过，7 组达到性能门槛。D3D12 清屏窗口的输入标记到呈现请求 P95 上升，默认保留同步。优先检查该场景的槽位复用等待，再评估是否扩大启用范围。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 

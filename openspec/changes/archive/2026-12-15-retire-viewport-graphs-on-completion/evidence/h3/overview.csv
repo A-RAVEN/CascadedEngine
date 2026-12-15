@@ -1,0 +1,13 @@
+backend,project,surface,sync_p50_ns,candidate_p50_ns,sync_p95_ns,candidate_p95_ns,paired_ci_low_ns,paired_ci_high_ns,candidate_overlap_frames,sync_peak_vram_bytes,candidate_peak_vram_bytes,decision,reasons
+vulkan,Clear,offscreen,326700,140400,603500,190300,-188900,-184600,9,41242624,41242624,keep_synchronous,overlap_not_observed_in_every_candidate_process
+vulkan,Clear,window,907300,576800,2099300,937100,-409500,-253200,6,45109248,45109248,keep_synchronous,overlap_not_observed_in_every_candidate_process
+vulkan,TwoPass2D,offscreen,541700,311400,947200,561200,-242400,-222300,84,43339776,43339776,passed_measured_gates,
+vulkan,TwoPass2D,window,1204100,727800,2506100,1169300,-499800,-471200,16,45109248,45109248,passed_measured_gates,
+vulkan,Mesh3D,offscreen,1086900,723400,1630600,1060800,-432500,-211600,71,43339776,43339776,passed_measured_gates,
+vulkan,Mesh3D,window,1581700,1234500,2640700,1773900,-521000,-222300,10,45109248,45109248,passed_measured_gates,
+d3d12,Clear,offscreen,243400,206000,1086100,430700,-57900,-6900,6,191709184,191709184,keep_synchronous,overlap_not_observed_in_every_candidate_process
+d3d12,Clear,window,912700,806600,3184500,2893100,-163700,-80900,14,192692224,192700416,keep_synchronous,input_to_present_p95_increased
+d3d12,TwoPass2D,offscreen,665200,522600,1204500,804700,-122900,-64900,15,191782912,191782912,passed_measured_gates,
+d3d12,TwoPass2D,window,1421400,1275900,2504300,2061900,-146700,-58300,9,192765952,192774144,passed_measured_gates,
+d3d12,Mesh3D,offscreen,1180500,1013900,1668200,1450500,-355400,71100,13,191864832,192012288,keep_synchronous,tick_speedup_not_consistent
+d3d12,Mesh3D,window,1941400,1562600,2884100,2597300,-352200,-80000,3,192847872,192905216,passed_measured_gates,

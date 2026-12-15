@@ -140,6 +140,7 @@ namespace graphics_backend
 		vk::RenderPass GetOrCreateRenderPass(RenderPassCacheKey const& key);
 		vk::Framebuffer GetOrCreateFramebuffer(vk::RenderPass renderPass, castl::vector<vk::ImageView> const& attachments, uint32_t width, uint32_t height);
 		void ClearFramebufferCache();
+		bool HasPresentFences() const { return m_PresentFencesSupported; }
 
 		VulkanGPUFrameManager& GetGPUFrameManager() { return m_GPUFrameManager; }
 	VulkanSamplerManager& GetSamplerManager() { return m_SamplerManager; }
@@ -246,11 +247,11 @@ namespace graphics_backend
 			castl::shared_ptr<GPUGraph> graph;
 			GPUCompletionSet points;
 		};
-		static constexpr size_t GraphSlotCount = 2;
-		std::array<DeferredGraph, GraphSlotCount> m_DeferredGraphs;
+		std::vector<DeferredGraph> m_DeferredGraphs;
 		std::array<QueueTimeline, 2> m_GraphTimelines;
 		uint64_t m_GraphGeneration = 0;
 		uint64_t m_MaxTimelineDifference = 0;
+		bool m_PresentFencesSupported = false;
 		std::mutex m_GraphExecutionMutex;
 		std::unique_ptr<VulkanGraphExecutor> m_QuarantinedExecutor;
 		std::unique_ptr<VulkanGPUTiming> m_QuarantinedTiming;

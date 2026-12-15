@@ -24,6 +24,18 @@ extern "C" __declspec(dllexport) void InstallGraphSubmissionProbe(graph_probe::S
 {
 	graph_probe::sink = sink;
 }
+extern "C" __declspec(dllexport) bool QueryViewportLocalMemory(graphics_backend::CRenderBackend* backend,
+	uint64_t* bytes)
+{
+	auto* native = static_cast<graphics_backend::RenderBackend_D3D12*>(backend);
+	Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+	if (!native || !bytes || FAILED(native->GetAdapter().As(&adapter))) return false;
+	DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+	if (FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return false;
+	*bytes = info.CurrentUsage;
+	return true;
+}
+
 #endif
 
 namespace graphics_backend

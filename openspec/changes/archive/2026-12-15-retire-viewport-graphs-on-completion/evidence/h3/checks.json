@@ -1,0 +1,356 @@
+{
+  "h3-debug-lc": {
+    "d3d12-automatic-offscreen": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 366,
+      "exit_code": 0
+    },
+    "d3d12-automatic-window": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 518,
+      "exit_code": 0
+    },
+    "d3d12-editor": {
+      "name": "TestEditorAgentControl",
+      "status": "pass",
+      "duration_ms": 16162,
+      "exit_code": 0
+    },
+    "d3d12-explicit-offscreen": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 59,
+      "exit_code": 0
+    },
+    "d3d12-explicit-window": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 149,
+      "exit_code": 0
+    },
+    "vulkan-automatic-offscreen": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 418,
+      "exit_code": 0
+    },
+    "vulkan-automatic-window": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 710,
+      "exit_code": 0
+    },
+    "vulkan-editor": {
+      "name": "TestEditorAgentControl",
+      "status": "pass",
+      "duration_ms": 18234,
+      "exit_code": 0
+    },
+    "vulkan-explicit-offscreen": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 54,
+      "exit_code": 0
+    },
+    "vulkan-explicit-window": {
+      "name": "TestViewportGraphLifecycle",
+      "status": "pass",
+      "duration_ms": 198,
+      "exit_code": 0
+    }
+  },
+  "h3-check-1": {
+    "d3d12-Clear-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 69,
+      "exit_code": 0
+    },
+    "d3d12-Clear-game-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 69,
+      "exit_code": 0
+    },
+    "d3d12-Clear-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 68,
+      "exit_code": 0
+    },
+    "d3d12-Clear-preview-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 68,
+      "exit_code": 0
+    },
+    "d3d12-Empty-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 87,
+      "exit_code": 0
+    },
+    "d3d12-Empty-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 71,
+      "exit_code": 0
+    },
+    "d3d12-Mesh3D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 351,
+      "exit_code": 0
+    },
+    "d3d12-Mesh3D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 332,
+      "exit_code": 0
+    },
+    "d3d12-TestProjectRenderPipelines": {
+      "name": "TestProjectRenderPipelines",
+      "status": "pass",
+      "duration_ms": 120,
+      "exit_code": 0
+    },
+    "d3d12-TestReferencedSceneMeshes": {
+      "name": "TestReferencedSceneMeshes",
+      "status": "pass",
+      "duration_ms": 1074,
+      "exit_code": 0
+    },
+    "d3d12-TwoPass2D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 67,
+      "exit_code": 0
+    },
+    "d3d12-TwoPass2D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 74,
+      "exit_code": 0
+    },
+    "vulkan-Clear-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 60,
+      "exit_code": 0
+    },
+    "vulkan-Clear-game-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 73,
+      "exit_code": 0
+    },
+    "vulkan-Clear-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 61,
+      "exit_code": 0
+    },
+    "vulkan-Clear-preview-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 84,
+      "exit_code": 0
+    },
+    "vulkan-Empty-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 67,
+      "exit_code": 0
+    },
+    "vulkan-Empty-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 82,
+      "exit_code": 0
+    },
+    "vulkan-Mesh3D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 335,
+      "exit_code": 0
+    },
+    "vulkan-Mesh3D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 357,
+      "exit_code": 0
+    },
+    "vulkan-TestProjectRenderPipelines": {
+      "name": "TestProjectRenderPipelines",
+      "status": "pass",
+      "duration_ms": 112,
+      "exit_code": 0
+    },
+    "vulkan-TestReferencedSceneMeshes": {
+      "name": "TestReferencedSceneMeshes",
+      "status": "pass",
+      "duration_ms": 522,
+      "exit_code": 0
+    },
+    "vulkan-TwoPass2D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 84,
+      "exit_code": 0
+    },
+    "vulkan-TwoPass2D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 79,
+      "exit_code": 0
+    }
+  },
+  "h3-check-2": {
+    "d3d12-Clear-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 75,
+      "exit_code": 0
+    },
+    "d3d12-Clear-game-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 82,
+      "exit_code": 0
+    },
+    "d3d12-Clear-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 92,
+      "exit_code": 0
+    },
+    "d3d12-Clear-preview-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 98,
+      "exit_code": 0
+    },
+    "d3d12-Empty-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 58,
+      "exit_code": 0
+    },
+    "d3d12-Empty-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 67,
+      "exit_code": 0
+    },
+    "d3d12-Mesh3D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 262,
+      "exit_code": 0
+    },
+    "d3d12-Mesh3D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 320,
+      "exit_code": 0
+    },
+    "d3d12-TestProjectRenderPipelines": {
+      "name": "TestProjectRenderPipelines",
+      "status": "pass",
+      "duration_ms": 111,
+      "exit_code": 0
+    },
+    "d3d12-TestReferencedSceneMeshes": {
+      "name": "TestReferencedSceneMeshes",
+      "status": "pass",
+      "duration_ms": 547,
+      "exit_code": 0
+    },
+    "d3d12-TwoPass2D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 136,
+      "exit_code": 0
+    },
+    "d3d12-TwoPass2D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 117,
+      "exit_code": 0
+    },
+    "vulkan-Clear-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 112,
+      "exit_code": 0
+    },
+    "vulkan-Clear-game-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 88,
+      "exit_code": 0
+    },
+    "vulkan-Clear-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 78,
+      "exit_code": 0
+    },
+    "vulkan-Clear-preview-legacy": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 106,
+      "exit_code": 0
+    },
+    "vulkan-Empty-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 92,
+      "exit_code": 0
+    },
+    "vulkan-Empty-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 71,
+      "exit_code": 0
+    },
+    "vulkan-Mesh3D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 332,
+      "exit_code": 0
+    },
+    "vulkan-Mesh3D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 383,
+      "exit_code": 0
+    },
+    "vulkan-TestProjectRenderPipelines": {
+      "name": "TestProjectRenderPipelines",
+      "status": "pass",
+      "duration_ms": 129,
+      "exit_code": 0
+    },
+    "vulkan-TestReferencedSceneMeshes": {
+      "name": "TestReferencedSceneMeshes",
+      "status": "pass",
+      "duration_ms": 677,
+      "exit_code": 0
+    },
+    "vulkan-TwoPass2D-game-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 113,
+      "exit_code": 0
+    },
+    "vulkan-TwoPass2D-preview-current": {
+      "name": "TestViewportGraphs",
+      "status": "pass",
+      "duration_ms": 177,
+      "exit_code": 0
+    }
+  }
+}

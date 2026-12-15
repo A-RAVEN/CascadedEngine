@@ -20,6 +20,8 @@
 #include "CefWebView/VulkanCefFrameSink.h"
 
 #include <windows.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
 #include <filesystem>
 
 #define CA_IMPLEMENT_MODULE 1
@@ -37,6 +39,59 @@ static std::atomic<MainGraphObserver> mainGraphObserver{};
 extern "C" __declspec(dllexport) void InstallMainGraphObserver(MainGraphObserver observer)
 {
 	mainGraphObserver.store(observer);
+}
+
+extern "C" __declspec(dllexport) bool QueryViewportLocalMemory(
+	graphics_backend::CRenderBackend* backend, uint64_t* bytes)
+{
+	// A fresh DXGI factory between ticks would itself delay the next frame.
+	// The tester clears this per-thread cache before releasing the backend.
+	static thread_local std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> library(nullptr, &FreeLibrary);
+	static thread_local Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+	static thread_local vk::PhysicalDevice cached;
+	if (!backend || !bytes)
+	{
+		adapter.Reset();
+		library.reset();
+		cached = nullptr;
+		return false;
+	}
+	try
+	{
+		auto const device = static_cast<graphics_backend::RenderBackend_Vulkan*>(backend)->GetVulkanPhysicalDevice();
+		if (!device) return false;
+		if (!adapter || cached != device)
+		{
+			adapter.Reset();
+			vk::PhysicalDeviceIDProperties id{};
+			vk::PhysicalDeviceProperties2 properties{};
+			properties.pNext = &id;
+			device.getProperties2(&properties);
+			if (!id.deviceLUIDValid) return false;
+
+			LUID luid{};
+			static_assert(sizeof(luid) == VK_LUID_SIZE);
+			std::memcpy(&luid, id.deviceLUID.data(), sizeof(luid));
+			library.reset(LoadLibraryW(L"dxgi.dll"));
+			if (!library) return false;
+			auto createFactory = reinterpret_cast<decltype(&CreateDXGIFactory2)>(
+				GetProcAddress(library.get(), "CreateDXGIFactory2"));
+			if (!createFactory) return false;
+
+			Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
+			if (FAILED(createFactory(0, IID_PPV_ARGS(factory.GetAddressOf())))) return false;
+			if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(adapter.GetAddressOf())))) return false;
+			cached = device;
+		}
+		DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
+		if (FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage))) return false;
+		*bytes = usage.CurrentUsage;
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
 }
 
 // Global validation log file + setter (exported for GetProcAddress in Main.cpp)
@@ -249,6 +304,21 @@ namespace graphics_backend
 #endif
 
 		auto extensions = GetInstanceExtensionNames();
+		char const* maintenanceExtension = nullptr;
+		auto const instanceExtensions = vk::enumerateInstanceExtensionProperties();
+		auto enableSurfaceMaintenance = [&](char const* name)
+		{
+			for (auto const& extension : instanceExtensions)
+			{
+				if (std::strcmp(extension.extensionName, name) != 0) continue;
+				extensions.push_back(name);
+				return true;
+			}
+			return false;
+		};
+		bool const surfaceCapabilities = enableSurfaceMaintenance(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+		bool const surfaceMaintenanceKHR = surfaceCapabilities && enableSurfaceMaintenance(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+		bool const surfaceMaintenanceEXT = surfaceCapabilities && enableSurfaceMaintenance(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
 #ifndef NDEBUG
 		vk::InstanceCreateInfo instance_info({}, &application_info, g_validationLayers, extensions);
 
@@ -333,10 +403,17 @@ namespace graphics_backend
 		// (extension support implies feature support per spec Feature Requirements) — the
 		// query is kept defensively and gates m_PipelineLibrarySupported. Feature-unsupported
 		// devices fall back to the monolithic pipeline path (m_PipelineLibrarySupported=false).
+		if (surfaceMaintenanceKHR && DeviceHasExtension(m_PhysicalDevice, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+			maintenanceExtension = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+		else if (surfaceMaintenanceEXT && DeviceHasExtension(m_PhysicalDevice, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+			maintenanceExtension = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+
+		vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenanceFeatures{};
 		vk::PhysicalDeviceFeatures deviceFeatures{};
 		// The constant-color vertex shader declares SPIR-V DrawParameters.
 		// Carry only this queried Vulkan 1.1 feature into device creation.
 		vk::PhysicalDeviceShaderDrawParametersFeatures drawParameters{};
+		if (maintenanceExtension) drawParameters.pNext = &maintenanceFeatures;
 		vk::PhysicalDeviceVulkan13Features vulkan13Features{};
 		vk::PhysicalDeviceTimelineSemaphoreFeatures timelineFeatures{};
 		timelineFeatures.pNext = &drawParameters;
@@ -355,6 +432,13 @@ namespace graphics_backend
 				static_cast<bool>(gplFeatures.graphicsPipelineLibrary),
 				static_cast<bool>(vulkan13Features.dynamicRendering));
 		}
+
+		m_PresentFencesSupported = maintenanceExtension && maintenanceFeatures.swapchainMaintenance1;
+		if (m_PresentFencesSupported)
+			deviceExts.push_back(maintenanceExtension);
+		else
+			drawParameters.pNext = nullptr;
+		CA_LOG_INFO("RenderBackend_Vulkan: present fences {}", m_PresentFencesSupported ? maintenanceExtension : "unavailable");
 
 		if (auto const* disabled = std::getenv("CASCADED_TEST_DISABLE_TIMELINE");
 			disabled && std::strcmp(disabled, "1") == 0)
@@ -454,7 +538,10 @@ namespace graphics_backend
 
 		// Init GPU Frame Manager
 		InitSubObj(&m_GPUFrameManager);
-		m_GPUFrameManager.Init(GraphSlotCount);
+		auto const* viewportFrames = std::getenv("CASCADED_VIEWPORT_FRAMES");
+		size_t const graphSlots = viewportFrames && std::strcmp(viewportFrames, "2") == 0 ? 4 : 2;
+		m_DeferredGraphs.resize(graphSlots);
+		m_GPUFrameManager.Init(graphSlots);
 		}
 		catch (vk::SystemError const& e)
 		{
@@ -538,7 +625,10 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
-		return ExecuteGraphImpl(graph, lock, HasGraphTimeline());
+		// On older WSI implementations retain the synchronous presentation
+		// path. A queue timeline cannot prove presentation-engine completion.
+		bool const present = graph && !graph->GetFinalizePass().m_PresentBackBuffers.empty();
+		return ExecuteGraphImpl(graph, lock, HasGraphTimeline() && (!present || HasPresentFences()));
 	}
 
 	GPUFencePoint RenderBackend_Vulkan::SubmitGraphBatch(vk::Queue queue, EGPUQueueType type,
@@ -726,6 +816,7 @@ namespace graphics_backend
 		{
 			phase.Next("slot");
 			auto frameContext = m_GPUFrameManager.AquireFrameContext();
+			{ graph_probe::Span acquired("backendContext", reinterpret_cast<void*>(slot + 1)); }
 			phase.Next("executor");
 			executor->CompileAndExecute(graph, std::move(frameContext));
 		}

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Scripting.Generated.Graph;
+using GraphPass = Scripting.Generated.Graph.RenderPass;
+using GraphAttachment = Scripting.Generated.Graph.AttachmentConfig;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.GraphicsBackend;
 using System.Runtime.InteropServices;
@@ -84,6 +87,7 @@ public sealed class RenderPipelines
         {
             try
             {
+                viewport.Drain();
                 Host.BoundRenderBackend?.WaitIdle();
                 viewport.ReleaseGraph(this);
                 pipeline.Dispose();
@@ -110,7 +114,9 @@ public sealed class ViewportFrame
     private readonly Func<SceneModel> snapshot;
     internal bool Submitted;
     internal bool Failed;
-    internal bool Live => ReferenceEquals(RenderViewport.ActiveFrame, this);
+    private bool returned;
+    internal bool Live => !returned && ReferenceEquals(RenderViewport.ActiveFrame, this);
+    internal void Revoke() => returned = true;
     public long Id { get; }
     public ViewportPurpose Purpose { get; }
     public uint Width { get; }
@@ -144,7 +150,7 @@ public sealed class ViewportFrame
 
     internal InvalidOperationException Rejected(string reason)
     {
-        if (RenderViewport.ActiveFrame is {} current)
+        if (RenderViewport.ActiveFrame is { Live: true } current)
         {
             current.Failed = true;
             current.Diagnostic ??= reason;
@@ -218,11 +224,79 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     internal uint LastPassCount;
     internal int DrawnFrames;
     internal ScriptRenderTarget Capture;
-    private ScriptRenderTarget staging;
-    private ScriptRenderTarget window;
-    private ScriptRenderGraph presentation;
-    private ScriptShaderStruct source;
-    private ScriptRenderGraph emptyPresentation;
+    private readonly ViewportSlot[] slots = { new(), new() };
+    private int nextSlot, index, epoch;
+    private bool deferred;
+    private ScriptRenderTarget surface;
+    private RenderPipelines registry;
+    private ViewportSlot Current => slots[index];
+    private ScriptRenderTarget staging => Current.Staging;
+    private static readonly bool Probe = Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_FRAME_PROBE") == "1";
+    private long serial, waitNs;
+    private int pending, depth;
+    private string marker;
+
+    internal string FrameProbe => !Probe ? string.Empty :
+        $" serial={serial} slot={index} depth={depth} pending={pending} waitNs={waitNs} inputMarker={marker}";
+
+    internal void Drain()
+    {
+        foreach (var slot in slots) slot.Release();
+        surface = Capture = null;
+        registry = null;
+        nextSlot = index = 0;
+        PresentationGraphSelf = 0;
+        deferred = false;
+    }
+
+    private ScriptRenderTarget Begin(ScriptRenderTarget target, uint width, uint height, int generation)
+    {
+        var owner = GameAssembly.Rendering;
+        bool candidate = owner?.Has(Purpose) == true && owner.Automatic(Purpose) &&
+            Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_FRAMES") == "2";
+        if (surface != target || epoch != generation || owner != registry || candidate != deferred ||
+            (staging != null && (staging.Width != width || staging.Height != height)))
+        {
+            Drain();
+            surface = target;
+            registry = owner;
+            epoch = generation;
+            deferred = candidate;
+        }
+        if (Probe)
+        {
+            marker = Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_INPUT_MARKER");
+            pending = deferred && slots[1 - nextSlot].Pending ? 1 : 0;
+            depth = 0;
+            // Mesh import can tick the host before the first marked input.
+            if (!string.IsNullOrEmpty(marker)) ++serial;
+        }
+        index = nextSlot;
+        waitNs = Current.Retire();
+        if (target.IsBackbuffer() || deferred)
+        {
+            var backend = ScriptRenderBackend.Current;
+            Current.Staging ??= backend.CreateCaptureTarget(width, height) ??
+                throw new InvalidOperationException(backend.GetLastError());
+            target = staging;
+        }
+        if (deferred)
+        {
+            Current.Begin();
+            nextSlot ^= 1;
+        }
+        return Capture = target;
+    }
+
+    internal void RegisterUI()
+    {
+        if (!deferred) return;
+        Current.Reserve();
+        Current.Seal();
+        ViewportTicket ui = null;
+        try { ui = ViewportTicket.ReserveUI(); }
+        finally { Current.Resolve(ui); }
+    }
     internal ulong PresentationGraphSelf { get; private set; }
     private ScriptRenderGraph retainedGraph;
     private RenderPipelines graphOwner;
@@ -263,14 +337,28 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         try
         {
             frame.Borrow(owned, backend.Native);
-            if (!pipeline.Render(frame) || frame.Failed) return false;
+            var checkBorrow = Probe && serial == 1 ? ViewportLifetimeProbe.Retain(frame) : null;
+            bool completed;
+            try { completed = pipeline.Render(frame); }
+            finally { frame.Revoke(); }
+            checkBorrow?.Invoke();
+            if (checkBorrow != null && deferred) ViewportLifetimeProbe.DelayReaders();
+            if (!completed || frame.Failed) return false;
             if (owned.HasPresentation() || !owned.StoresExternalColor(frame.Target.Image))
                 throw frame.Rejected("Viewport graph must write and store frame.Color without presenting");
+            if (Probe && Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_VERIFY_COLOR") is string rgb)
+            {
+                var c = rgb.Split(',');
+                var clear = GraphicsClearValue.ClearColor(byte.Parse(c[0]) / 255f, byte.Parse(c[1]) / 255f,
+                    byte.Parse(c[2]) / 255f, 1);
+                owned.Rast(GraphPass.New(frame.Target.Image, GraphAttachment.Clear(clear)));
+            }
             var count = (uint)owned.GetPassIndices().Length;
-            backend.Native.ExecuteGraph(owned);
+            if (deferred) Current.Produce(owned);
+            else backend.Native.ExecuteGraph(owned);
             ++backend.ExecuteGraphCount;
             ++Executions;
-            if (!stableWindow || !MainIdleTrial.Skip(owned))
+            if (!deferred && (!stableWindow || !MainIdleTrial.Skip(owned)))
             {
                 backend.Native.WaitIdle();
                 ++backend.WaitIdleCount;
@@ -328,21 +416,9 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             if (width == 0 || height == 0 || target == null) return false;
             LastGraphSelf = LastGraphToken = LastPassCount = 0;
             Executions = LastPresentCount = 0;
-            bool stableWindow = false;
-            if (target.IsBackbuffer())
-            {
-                if (window != target || staging?.Width != width || staging.Height != height)
-                {
-                    var backend = ScriptRenderBackend.Current;
-                    backend.WaitIdle();
-                    ReleasePresentation();
-                    staging = backend.CreateCaptureTarget(width, height) ?? throw new InvalidOperationException(backend.GetLastError());
-                    window = target;
-                }
-                else stableWindow = Purpose == ViewportPurpose.Game && DrawnFrames > 0 && ActiveFrame == null;
-                target = staging;
-            }
-            Capture = target;
+            bool stableWindow = surface == target && target.IsBackbuffer() && staging?.Width == width &&
+                staging.Height == height && Purpose == ViewportPurpose.Game && DrawnFrames > 0 && ActiveFrame == null;
+            target = Begin(target, width, height, generation);
             var previous = ActiveFrame;
             try
             {
@@ -366,17 +442,48 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
                 lastFailure = error;
                 return false;
             }
-            finally { ActiveFrame = previous; }
+            finally
+            {
+                if (deferred && ActiveFrame?.Submitted != true) Current.Seal();
+                ActiveFrame = previous;
+            }
         }
     }
 
     internal void Finish(ScriptRenderBackend device, ScriptRenderTarget target, bool drawn)
     {
-        if (!target.IsBackbuffer())
+        bool copy = deferred && drawn && target.IsBackbuffer();
+        bool screenshot = deferred && drawn && Probe &&
+            Environment.GetEnvironmentVariable("CASCADED_VIEWPORT_SCREENSHOT") == "1";
+        ViewportTicket capture = null;
+        if (copy) Current.Reserve();
+        if (screenshot) Current.Reserve();
+        Current.Seal();
+        try
         {
-            if (!drawn) WindowOutput.Clear(device, target);
-            return;
+            if (target.IsBackbuffer()) Present(device, target, drawn, copy);
+            else if (!drawn) WindowOutput.Clear(device, Capture);
+            // The readback owner blocks on its token before handing control back
+            // for the next Tick. Keep this version in the slot across the handoff.
+            if (screenshot)
+            {
+                Current.WaitForCapture();
+                capture = ViewportTicket.ReserveCapture();
+            }
         }
+        finally
+        {
+            if (copy) Current.Resolve(null);
+            if (screenshot) Current.Resolve(capture);
+        }
+        if (Probe && deferred) depth = (slots[0].Pending ? 1 : 0) + (slots[1].Pending ? 1 : 0);
+    }
+
+    private void Present(ScriptRenderBackend device, ScriptRenderTarget target, bool drawn, bool copy)
+    {
+        ref var presentation = ref Current.Presentation;
+        ref var emptyPresentation = ref Current.EmptyPresentation;
+        ref var source = ref Current.Source;
         if (!drawn)
         {
             emptyPresentation ??= WindowOutput.CreateClearGraph(device, target);
@@ -408,22 +515,10 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             }
             catch { graph.Dispose(); source?.Dispose(); source = null; throw; }
         }
-        if (device.SubmitGraph(presentation) != 0) throw new InvalidOperationException(device.GetLastError());
-        device.WaitIdle();
+        if (device.SubmitGraphCore(presentation, copy ? Current : null) != 0)
+            throw new InvalidOperationException(device.GetLastError());
+        if (!copy) device.WaitIdle();
         PresentationGraphSelf = presentation.NativeSelf;
-    }
-
-    private void ReleasePresentation()
-    {
-        PresentationGraphSelf = 0;
-        emptyPresentation?.Dispose();
-        emptyPresentation = null;
-        presentation?.Dispose();
-        presentation = null;
-        source?.Dispose();
-        source = null;
-        staging?.Dispose();
-        staging = window = null;
     }
 
     public void Dispose()
@@ -434,7 +529,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             ReleaseAutomatic();
             retainedGraph?.ReleaseReference();
             retainedGraph = null;
-            ReleasePresentation();
+            Drain();
             Capture = null;
             LastGraphSelf = LastGraphToken = LastPassCount = 0;
         }

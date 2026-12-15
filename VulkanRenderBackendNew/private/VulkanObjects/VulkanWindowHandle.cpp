@@ -1,3 +1,4 @@
+#include <GraphSubmissionProbe.h>
 #include <VulkanObjects/VulkanWindowHandle.h>
 #include <RenderBackend_Vulkan.h>
 #include <VulkanQueue/QueueContext.h>
@@ -48,11 +49,12 @@ namespace graphics_backend
 	void VulkanWindowHandle::Release()
 	{
 		if (m_Released) return;
-		if (m_PresentAttempted)
+		if (m_Swapchain)
 		{
 			try
 			{
 				GetDevice().waitIdle();
+				WaitForPresentFences();
 			}
 			catch (vk::DeviceLostError const&)
 			{
@@ -196,6 +198,13 @@ namespace graphics_backend
 		m_PresentSemaphores.resize(m_SwapchainImages.size());
 		for (auto& semaphore : m_PresentSemaphores)
 			semaphore = device.createSemaphore(vk::SemaphoreCreateInfo{});
+		if (GetApp()->HasPresentFences())
+		{
+			m_PresentFences.resize(m_SwapchainImages.size());
+			m_PresentPending.resize(m_SwapchainImages.size());
+			for (auto& fence : m_PresentFences)
+				fence = device.createFence(vk::FenceCreateInfo{});
+		}
 
 		// Initialize per-swapchain-image backbuffer resource states.
 		// editor-imgui-shell 交互验收（白窗）：重建交换链时**新 image 的实际布局一律是 UNDEFINED**，
@@ -264,7 +273,10 @@ namespace graphics_backend
 		for (auto semaphore : m_PresentSemaphores)
 			if (semaphore) device.destroySemaphore(semaphore);
 		m_PresentSemaphores.clear();
-		m_PresentAttempted = false;
+		for (auto fence : m_PresentFences)
+			if (fence) device.destroyFence(fence);
+		m_PresentFences.clear();
+		m_PresentPending.clear();
 
 		if (m_Swapchain)
 		{
@@ -314,6 +326,15 @@ namespace graphics_backend
 
 	vk::Result VulkanWindowHandle::AcquireNextImage(vk::Semaphore semaphore, vk::Fence fence)
 	{
+#ifndef NDEBUG
+		// Exercise the same pre-submit failure path without invalidating a real surface.
+		if (::GetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_ACQUIRE_FAILURE", nullptr, 0))
+		{
+			m_AcquireFailed = true;
+			m_SwapchainOutdated = true;
+			return vk::Result::eErrorOutOfDateKHR;
+		}
+#endif
 		// throwing-mode vulkan.hpp: the result-check whitelist for acquireNextImageKHR is
 		// {eSuccess, eTimeout, eNotReady, eSuboptimalKHR} — OUT_OF_DATE / SURFACE_LOST /
 		// DEVICE_LOST throw instead of returning, so they must be caught here or the
@@ -322,7 +343,12 @@ namespace graphics_backend
 		{
 			auto result = GetDevice().acquireNextImageKHR(m_Swapchain, 5000000000ULL, semaphore, fence);
 			m_AcquireFailed = result.result != vk::Result::eSuccess && result.result != vk::Result::eSuboptimalKHR;
-			if (!m_AcquireFailed) m_CurrentImageIndex = result.value;
+			if (!m_AcquireFailed)
+			{
+				m_CurrentImageIndex = result.value;
+				auto const extent = static_cast<uintptr_t>((uint64_t{m_Extent.width} << 32) | m_Extent.height);
+				graph_probe::Span backbuffer("backbufferExtent", reinterpret_cast<void*>(extent));
+			}
 			return result.result;
 		}
 		catch (vk::OutOfDateKHRError const&)
@@ -351,10 +377,39 @@ namespace graphics_backend
 		}
 	}
 
+	void VulkanWindowHandle::WaitForPresentFence(uint32_t imageIndex)
+	{
+		if (m_PresentPending.empty() || !m_PresentPending[imageIndex]) return;
+		graph_probe::Span wait("presentFenceWait");
+		auto device = GetDevice();
+		auto const fence = m_PresentFences[imageIndex];
+		if (device.waitForFences(fence, VK_TRUE, 5000000000ULL) != vk::Result::eSuccess)
+			throw std::runtime_error("Vulkan presentation fence wait timed out");
+		device.resetFences(fence);
+		m_PresentPending[imageIndex] = false;
+	}
+
+	void VulkanWindowHandle::WaitForPresentFences()
+	{
+		for (uint32_t i = 0; i < m_PresentFences.size(); ++i)
+			WaitForPresentFence(i);
+	}
+
 	vk::Result VulkanWindowHandle::Present(vk::Queue queue, vk::Semaphore waitSemaphore)
 	{
-		m_PresentAttempted = true;
+		WaitForPresentFence(m_CurrentImageIndex);
+		vk::SwapchainPresentFenceInfoEXT fenceInfo{};
 		vk::PresentInfoKHR presentInfo{};
+		if (!m_PresentFences.empty())
+		{
+			fenceInfo.swapchainCount = 1;
+			fenceInfo.pFences = &m_PresentFences[m_CurrentImageIndex];
+			presentInfo.pNext = &fenceInfo;
+		}
+		auto markEnqueued = [&]
+		{
+			if (!m_PresentPending.empty()) m_PresentPending[m_CurrentImageIndex] = true;
+		};
 		presentInfo.waitSemaphoreCount = 1;
 		presentInfo.pWaitSemaphores = &waitSemaphore;
 		presentInfo.swapchainCount = 1;
@@ -366,7 +421,10 @@ namespace graphics_backend
 		// instead of returning, so they must be caught here or the rebuild path is dead code.
 		try
 		{
-			return queue.presentKHR(presentInfo);
+			graph_probe::Span request("presentRequest");
+			auto result = queue.presentKHR(presentInfo);
+			markEnqueued();
+			return result;
 		}
 		catch (vk::OutOfDateKHRError const&)
 		{
@@ -375,6 +433,7 @@ namespace graphics_backend
 			// 21.9 REVERTED (scope audit): m_AcquireFailed not set here — redundant;
 			// the next frame's acquire fails the same way and sets it itself.
 			m_SwapchainOutdated = true;
+			markEnqueued();
 			return vk::Result::eErrorOutOfDateKHR;
 		}
 		catch (vk::DeviceLostError const& e)
@@ -387,6 +446,7 @@ namespace graphics_backend
 		{
 			CA_LOG_ERR("VulkanWindowHandle: presentKHR surface lost: {}", e.what());
 			m_SwapchainOutdated = true;
+			markEnqueued();
 			return vk::Result::eErrorSurfaceLostKHR;
 		}
 	}
@@ -412,6 +472,7 @@ namespace graphics_backend
 	void VulkanWindowHandle::RecreateSwapchain()
 	{
 		GetDevice().waitIdle();
+		WaitForPresentFences();
 		GetApp()->ClearFramebufferCache();
 		CleanupSwapchain();
 		CreateSwapchain();

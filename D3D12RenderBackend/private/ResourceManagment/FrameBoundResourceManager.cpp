@@ -76,6 +76,7 @@ namespace graphics_backend
 			return PFrameContext(nullptr, [](FrameContext*) {});
 		}
 		++m_NextSyncContext;
+		graph_probe::Span selected("backendContext", reinterpret_cast<void*>(1 + (m_NextSyncContext - 1) % m_FrameContexts.size()));
 		return Acquire(context);
 	}
 
@@ -90,6 +91,7 @@ namespace graphics_backend
 			if (context.IsIdle())
 			{
 				m_NextDeferredContext = (index + 1) % m_DeferredContexts.size();
+				graph_probe::Span selected("backendContext", reinterpret_cast<void*>(m_FrameContexts.size() + index + 1));
 				return Acquire(context);
 			}
 		}

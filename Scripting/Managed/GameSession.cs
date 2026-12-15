@@ -36,16 +36,17 @@ namespace Scripting.Managed
             if (surface != null)
             {
                 var (width, height) = surface.GetWindowSize();
-                if (width <= 0 || height <= 0) return;
+                if (width <= 0 || height <= 0) { Viewport.Drain(); return; }
                 if (windowTarget?.GetWidth() != width || windowTarget.GetHeight() != height)
                 {
+                    Viewport.Drain();
                     backend.WaitIdle();
                     windowTarget?.Dispose();
                     windowTarget = backend.GetWindowTarget(surface) ?? throw new SceneRenderException(backend.GetLastError());
                 }
                 target = windowTarget;
             }
-            if (target == null || target.GetWidth() == 0 || target.GetHeight() == 0) return;
+            if (target == null || target.GetWidth() == 0 || target.GetHeight() == 0) { Viewport.Drain(); return; }
             bool drawn = Viewport.Draw(target, target.GetWidth(), target.GetHeight(), out string error,
                 SceneRuntime.Snapshot, SceneRuntime.Generation);
             Viewport.Finish(backend, target, drawn);

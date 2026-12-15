@@ -89,7 +89,10 @@ namespace graphics_backend
 
 		castl::vector<vk::Image> m_SwapchainImages;
 		castl::vector<vk::Semaphore> m_PresentSemaphores;
-		bool m_PresentAttempted = false;
+		castl::vector<vk::Fence> m_PresentFences;
+		castl::vector<uint8_t> m_PresentPending;
+		void WaitForPresentFence(uint32_t imageIndex);
+		void WaitForPresentFences();
 		castl::vector<vk::ImageView> m_SwapchainImageViews;
 		uint32_t m_CurrentImageIndex = 0;
 
