@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一帧为什么等四次？ · CascadedEngine 视口同步审计 H</title>
+<style>
+*{box-sizing:border-box}html{scroll-padding-top:24px}body{margin:0;color:#1c3038;background:#f4f6f5;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif;overflow-wrap:anywhere}main,header>div,nav{width:min(1040px,92%);margin:auto}header{background:#112c35;color:#fff;border-top:5px solid #43d6b3;padding:38px 0 42px}header p{max-width:800px;color:#dce8ed;margin:0}small,.note,figcaption{font-size:14px;color:#50666f}header small,.label{color:#67e5c8;letter-spacing:.08em;font-weight:700}h1,h2,h3{line-height:1.35}h1{font-size:clamp(30px,5vw,48px);margin:18px 0}h2{margin:0 0 20px;font-size:26px}h2 span{color:#087568;font:600 18px monospace;margin-right:14px}h3{font-size:18px;margin:1.3em 0 .5em}a{color:#06675f;text-underline-offset:4px}nav{display:flex;gap:8px 22px;flex-wrap:wrap;padding:18px 0;font-size:15px;font-weight:600}nav a{text-decoration:none}a:hover{text-decoration:underline}section{background:white;padding:clamp(16px,3.6vw,38px);margin-bottom:22px;border:1px solid #dde4e5;border-radius:14px}p{margin:.6em 0 1em}section>:last-child,article>:last-child{margin-bottom:0}.grid,.stats,.flow{display:grid;grid-template-columns:1fr 1fr;gap:14px}.stats{grid-template-columns:repeat(3,1fr);margin-top:28px}.stats div{border-left:2px solid #477077;padding:0 16px;color:#d3e4e6;font-size:14px}.stats b{display:block;font-size:28px;line-height:1.4;color:white;font-variant-numeric:tabular-nums}article,.callout{background:#eff6f5;padding:16px 19px;border-radius:8px}article h3{margin-top:0}.callout{border-left:4px solid #128477;margin-top:20px}.warn{background:#fff5e5;border-color:#b86b15}table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid #dbe3e5}th{background:#eaf0f2;font-size:14px}td:first-child{font-weight:600}tr.mark{background:#fff4df}.num td:nth-last-child(-n+2),.num th:nth-last-child(-n+2){text-align:right;white-space:nowrap}code,pre{font: .92em/1.6 Consolas,monospace}code{color:#235572}pre{background:#18343f;color:white;padding:16px;white-space:pre-wrap;word-break:break-word;border-radius:6px}li{margin-bottom:10px}ul,ol{padding-left:21px}.flow{grid-template-columns:repeat(4,1fr);gap:24px;margin:18px 0}.flow div{background:#edf2f7;padding:14px;position:relative;font-size:14px}.flow b{display:block;font-size:16px}.flow div:not(:last-child):after{content:'→';position:absolute;right:-20px;top:calc(50% - 14px);color:#47717a}.flow .amber{background:#fff2d9}.flow .mint{background:#e0f5ef}
+figure{margin:15px 0}.plot{background:#f2f5f7;padding:14px;border-radius:8px}.lane{display:grid;grid-template-columns:72px 1fr;align-items:center;font:14px/2.8 system-ui}.rail{background:repeating-linear-gradient(to right,#d6dfe3 0 1px,transparent 1px 25%);height:30px;position:relative;border-right:1px solid #d6dfe3}.bar{position:absolute;height:72%;top:14%;background:var(--c);min-width:2px;border-radius:2px}.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}.key span:before{display:inline-block;content:'';background:var(--c);height:10px;width:10px;margin-right:5px}.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}button{padding:9px 15px;cursor:pointer;border-radius:6px;border:1px solid #9eb8b7;color:#125855;background:white;font:inherit;font-size:14px}button[aria-pressed=true]{background:#076961;color:#fff}figcaption{margin:8px 0}summary{cursor:pointer;color:#076961;font-weight:600}footer{text-align:center;padding:12px 0 38px;color:#536872;font-size:14px}
+@media(max-width:720px){.stats,.flow,.grid{grid-template-columns:1fr}.stats b{font-size:23px}.flow div:not(:last-child):after{content:'↓';top:auto;bottom:-24px;right:50%}td,th{padding:8px 4px;font-size:13px}.lane{grid-template-columns:55px 1fr;font-size:12px}.plot{padding:9px}.num td:nth-last-child(-n+2),.num th:nth-last-child(-n+2){white-space:normal}h2{font-size:22px}nav{gap:6px 16px}}
+@media print{section{border:0;padding:6px}body{font-size:11pt;background:white}nav,.tabs{display:none}figure[hidden]{display:block}tr,figure,article{break-inside:avoid}*{print-color-adjust:exact}}
+</style></head><body>
+<header><div><small>CASCADED ENGINE　 /　 H · 视口同步审计　 /　 2026-12-14</small>
+<h1>一帧为什么等四次？</h1>
+<p>Mesh3D 窗口路径每帧先画场景，再把结果复制到窗口。Vulkan 每张图提交后，原生执行器先等本批任务完成，宿主随后又等整个设备空闲。建议先单独测主图后的第二层等待，保留其余同步。</p>
+<div class="stats"><div>主图后的设备等待 · P50<b>0.169 ms</b>第一个实验候选</div><div>两次设备等待合计 · P50<b>0.350 ms</b>每帧先合计再取中位数</div><div>两次等待占 Tick 的比例 · P50<b>14.3%</b>采集时的 CPU 调用耗时占比</div></div>
+</div></header>
+<nav aria-label="页内目录"><a href="#frame">一帧怎么画</a><a href="#timing">实测时间线</a><a href="#compare">双后端</a><a href="#life">资源归属</a><a href="#wait">其他等待</a><a href="#origin">演变与规范</a><a href="#plan">试验顺序</a><a href="#method">复跑</a></nav>
+<main><section id="frame"><h2><span>01</span>从一次 Draw 到窗口显示</h2>
+<p>这里讨论自动提交的游戏视口。项目回调只负责在 GPUGraph 中声明渲染工作并写出颜色。宿主负责把结果交给窗口或编辑器。图描述了要做什么，后端把它编译成命令并向 GPU 队列提交。</p>
+<div class="flow"><div><b>① 项目画场景</b>回调写入宿主提供的中间颜色纹理。</div><div class="amber"><b>② 主图完成</b>等主图围栏，再等设备空闲 #1。</div><div><b>③ 宿主画窗口</b>获取交换链图像，呈现图采样中间纹理并写入窗口。</div><div class="amber"><b>④ 交给显示系统</b>等呈现图围栏，调用 Present，再等设备空闲 #2。</div></div>
+<p class="note">上图按 Vulkan 的 CPU 调用顺序排列。围栏用于让 CPU 确认指定的 GPU 提交已经完成。Present 将图像交给呈现系统，显示器实际扫描到该帧还要经过后续步骤。</p>
+<h3>每层具体做什么</h3>
+<ul><li><code>GameSession.Render → RenderViewport.Draw</code> 检查目标尺寸，零尺寸跳过绘制。Draw 在渲染锁内准备目标。窗口路径缓存一张名为 <code>staging</code> 的中间颜色纹理，呈现图的 <code>ViewportCopy</code> 参数一直绑定它，直到尺寸改变。</li>
+<li><code>RenderAutomatic</code> 创建宿主拥有的主图，把借用视图交给项目。回调结束后检查颜色已保存且没有自行呈现，再调用 <code>ExecuteGraph</code> 和第一次 <code>WaitIdle</code>。宿主仅保留最近一张自动图，替换时释放旧图。</li>
+<li><code>RenderViewport.Finish</code> 在窗口路径提交缓存的呈现图，再做第二次等待。成功的离屏路径没有这一步。空输出可走清屏兜底，清屏本身也有提交与等待。</li>
+<li>旧版显式管线在回调中自己调 <code>ScriptRenderBackend.SubmitGraph</code>。此方法记录提交并保留图，其内部没有额外调用 <code>WaitIdle</code>。不能把自动管线的计数直接套用到旧接口。</li></ul>
+<div class="callout"><b>审计范围</b>　以提交 <code>123efc2</code> 为基线，复用已有构建。H 仍处于审计阶段。本页记录同步行为和下一步实验设计，尚未关闭任何等待，也没有测出可兑现的加速比。</div>
+</section>
+<section id="timing"><h2><span>02</span>CPU 在哪里等，GPU 什么时候开始</h2>
+<p>下面是两帧真实采样。每行共用该帧的时间轴，横向每格占整帧的四分之一。切换样本时总时长随之变化。GPU 行仅显示与两次提交分别关联的首个命令缓冲区，空白处可能仍有其他工作。</p><div class="tabs"><button aria-controls="fresh" aria-pressed="true">本轮 · 接近中位数</button><button aria-controls="slow" aria-pressed="false">G4 · 慢帧</button></div><figure id="fresh"><div class="plot"><div class="key"><span style="--c:#3478bc">提交</span><span style="--c:#7c55aa">等围栏</span><span style="--c:#d87a12">等设备</span><span style="--c:#567680">取图</span><span style="--c:#b14c66">呈现</span><span style="--c:#068578">GPU 命令</span></div><div class="lane">CPU<div class="rail"><span class="bar" title="提交　0.8144 至 0.8536 ms" style="--c:#3478bc;left:33.55461550917218%;width:1.6136348934743046%"></span><span class="bar" title="等围栏　0.8578 至 1.0007 ms" style="--c:#7c55aa;left:35.34492455296866%;width:5.8861168645117745%"></span><span class="bar" title="等设备　1.2115 至 1.3687 ms" style="--c:#d87a12;left:49.91596853321313%;width:6.477695094531795%"></span><span class="bar" title="取图　1.5447 至 1.5456 ms" style="--c:#567680;left:63.6465742396069%;width:0.0338680390776192%"></span><span class="bar" title="提交　1.6435 至 1.6826 ms" style="--c:#3478bc;left:67.71683682403494%;width:1.6111627738336025%"></span><span class="bar" title="等围栏　1.6883 至 1.7613 ms" style="--c:#7c55aa;left:69.56120288397477%;width:3.009764460560833%"></span><span class="bar" title="呈现　1.7742 至 2.0782 ms" style="--c:#b14c66;left:73.09934171574167%;width:12.526395027413747%"></span><span class="bar" title="等设备　2.1358 至 2.3953 ms" style="--c:#d87a12;left:87.997282316475%;width:10.69414235371335%"></span></div></div><div class="lane">GPU<div class="rail"><span class="bar" title="GPU 命令　0.9523 至 0.9571 ms" style="--c:#068578;left:39.23554644350568%;width:0.19912923705855667%"></span><span class="bar" title="GPU 命令　1.6796 至 1.6836 ms" style="--c:#068578;left:69.20447601982146%;width:0.16221225042407153%"></span></div></div><div class="lane">Tick<div style="display:flex;justify-content:space-between"><span>0 ms</span><span>1.214</span><span>2.427 ms</span></div></div></div><figcaption>本轮稳定帧索引 331，Tick 2.427 ms。主图提交入口到 GPU 开始相隔 137.88 µs，首个命令缓冲执行 4.83 µs。两次设备等待分别为 157.22 和 259.55 µs。</figcaption></figure><figure id="slow"><div class="plot"><div class="key"><span style="--c:#3478bc">提交</span><span style="--c:#7c55aa">等围栏</span><span style="--c:#d87a12">等设备</span><span style="--c:#567680">取图</span><span style="--c:#b14c66">呈现</span><span style="--c:#068578">GPU 命令</span></div><div class="lane">CPU<div class="rail"><span class="bar" title="提交　1.2398 至 1.3235 ms" style="--c:#3478bc;left:12.83271818573914%;width:0.8665336903152525%"></span><span class="bar" title="等围栏　1.3351 至 7.2332 ms" style="--c:#7c55aa;left:13.818914031523697%;width:61.04814153111045%"></span><span class="bar" title="等设备　8.0918 至 8.3718 ms" style="--c:#d87a12;left:83.75403811903637%;width:2.8986684803506586%"></span><span class="bar" title="取图　8.6600 至 8.6624 ms" style="--c:#567680;left:89.63566956932699%;width:0.024478937607897516%"></span><span class="bar" title="提交　8.8179 至 8.8768 ms" style="--c:#3478bc;left:91.27000350985529%;width:0.6096549277136455%"></span><span class="bar" title="等围栏　8.8856 至 8.9856 ms" style="--c:#7c55aa;left:91.9702977849822%;width:1.0353607310435469%"></span><span class="bar" title="呈现　9.0097 至 9.3816 ms" style="--c:#b14c66;left:93.25444318593838%;width:3.8496001652768186%"></span><span class="bar" title="等设备　9.4541 至 9.6327 ms" style="--c:#d87a12;left:97.85463071633652%;width:1.8487859947769296%"></span></div></div><div class="lane">GPU<div class="rail"><span class="bar" title="GPU 命令　7.1485 至 7.1624 ms" style="--c:#068578;left:73.99019207116343%;width:0.14375812449728906%"></span><span class="bar" title="GPU 命令　8.8759 至 8.8864 ms" style="--c:#068578;left:91.86969090398905%;width:0.10864922117128974%"></span></div></div><div class="lane">Tick<div style="display:flex;justify-content:space-between"><span>0 ms</span><span>4.831</span><span>9.661 ms</span></div></div></div><figcaption>G4 稳定帧索引 316，Tick 9.661 ms。主图提交入口到 GPU 开始相隔 5.909 ms，首个命令缓冲执行 13.89 µs。CPU 等主图围栏 5.898 ms，与这段间隔高度重叠。</figcaption></figure><script>
+const buttons=document.querySelectorAll('.tabs button')
+function show(sample){for(const b of buttons){const selected=b===sample;b.setAttribute('aria-pressed',selected);document.getElementById(b.getAttribute('aria-controls')).hidden=!selected}}
+for(const b of buttons)b.addEventListener('click',()=>show(b))
+show(buttons[0])
+</script>
+<p class="note">窄于 2 像素的事件放大到 2 像素。悬停可读起止时间。CPU 行筛选了下表的调用，省略了图编译、命令录制、资源管理等工作。</p>
+<h3>本轮 1,000 个稳定帧均按以下顺序调用</h3>
+<table class="num"><thead><tr><th>阶段</th><th>Vulkan 调用</th><th>P50 / µs</th><th>P95 / µs</th></tr></thead><tbody><tr><td>主图提交</td><td><code>vkQueueSubmit</code></td><td>48.19</td><td>107.63</td></tr><tr><td>主图围栏</td><td><code>vkWaitForFences</code></td><td>154.43</td><td>639.09</td></tr><tr class="mark"><td>设备等待 #1</td><td><code>vkDeviceWaitIdle</code></td><td>169.27</td><td>299.39</td></tr><tr><td>获取窗口图像</td><td><code>vkAcquireNextImageKHR</code></td><td>0.84</td><td>1.77</td></tr><tr><td>呈现图提交</td><td><code>vkQueueSubmit</code></td><td>39.67</td><td>67.87</td></tr><tr><td>呈现图围栏</td><td><code>vkWaitForFences</code></td><td>71.72</td><td>426.17</td></tr><tr><td>窗口呈现</td><td><code>vkQueuePresentKHR</code></td><td>191.16</td><td>560.34</td></tr><tr class="mark"><td>设备等待 #2</td><td><code>vkDeviceWaitIdle</code></td><td>166.06</td><td>386.27</td></tr><tr><td>每帧合计</td><td><code>设备等待 #1 + #2</code></td><td>349.81</td><td>630.61</td></tr></tbody></table>
+<p>Host.Tick 中位数为 2.427 ms。14.3% 来自逐帧计算两次设备等待合计除以当帧 Tick，再取中位数。API 内的墙钟时间包含驱动调用、线程调度和可能的阻塞。取消一次等待也可能让下一处等待变长。</p>
+<h3>G4 的长尾能复现吗？</h3>
+<p>G4 的合并提交路径中，两次设备等待合计 P50 为 395.82 µs，P95 为 804.59 µs。另有 57 帧等主图围栏超过 5 ms，整帧最慢的 50 帧中有 31 帧属于这组。本轮没有出现同等级的主图围栏长尾。</p>
+<table class="num"><thead><tr><th>主图样本分组</th><th>提交入口至 GPU 开始<br>P50 / µs</th><th>首个命令缓冲执行<br>P50 / µs</th></tr></thead><tbody>
+<tr><td>G4 · 围栏超过 5 ms，57 帧</td><td>5,905.30</td><td>14.27</td></tr>
+<tr><td>G4 · 其余 943 帧</td><td>210.10</td><td>13.38</td></tr>
+<tr><td>本轮 · 1,000 帧</td><td>157.76</td><td>4.96</td></tr></tbody></table>
+<div class="callout warn">长尾先出现在 GPU 开始执行之前，随后才轮到设备等待 #1。现有追踪没有 CPU 调度事件，无法区分线程停顿、驱动排队和其他队列竞争。下次若复现，应在同一采集中关联 CPU 线程调度、GPU 队列和提交时间戳，单独验证这条线索。</div>
+</section>
+<section id="compare"><h2><span>03</span>同一个 ExecuteGraph，返回时保证了什么</h2>
+<div class="grid"><article><h3>Vulkan · 当前按批等完</h3>本例两张图各形成一次提交。<code>SubmitBatches</code> 在 CPU 上等围栏成功后再重置。混合队列可有多批，每次实际提交都等，队列间还要有信号量与资源所有权转移。超时路径另有队列排空。</article>
+<article><h3>D3D12 · 复用槽位时检查</h3>图形、计算队列之间通过队列 Wait 建立依赖。提交后给两条队列发全局围栏信号，随后更新外部资源状态并呈现。执行器归还 CPU 租约，命令分配器、堆和临时资源由槽位继续持有，复用前再检查完成值。</article></div>
+<h3>为什么把槽位数改成 2 仍然不够</h3>
+<ul><li><b>Vulkan</b> 默认两个上下文，每执行一张占用槽位的图就前进一步。主图和呈现图已经用完两个位置，上传等额外图也会推动索引。<code>VulkanFrameContext::Aquire</code> 的二元信号量控制 CPU 租约。复用时会重置描述符池、命令资源和上传区，当前没有另等 GPU。</li>
+<li><b>D3D12</b> 默认一个槽位。若单独去掉 #1，呈现图马上会在 <code>Acquire</code> 检查同一槽的围栏。<code>WaitIdle</code> 还会再次推进帧索引并发出新的双队列信号。若仍然每图调用一次，两个槽可能按步长 2 反复命中同一槽。呈现前的提交信号也覆盖不到之后的 Present。</li></ul>
+<h3>D3D12 的等待可能搬到哪里</h3>
+<p>3 轮各 31 个稳定帧都依次经过主图、等待、呈现图、等待。186 次外层等待中，第一处 93 次、第二处 22 次记录到了内部等待。槽位复用处未记录到 <code>slotWait</code>。</p>
+<table class="num"><thead><tr><th>D3D12 探针区间</th><th>P50 / µs</th><th>P95 / µs</th></tr></thead><tbody>
+<tr><td>设备等待 #1</td><td>74.1</td><td>737.8</td></tr><tr><td>其中的内部等待</td><td>55.4</td><td>718.3</td></tr>
+<tr><td>设备等待 #2</td><td>13.0</td><td>981.9</td></tr><tr><td>其中的内部等待</td><td>0.0</td><td>944.0</td></tr>
+<tr class="mark"><td>每帧两次外层等待合计</td><td>94.7</td><td>1,684.3</td></tr></tbody></table>
+<p class="note">内部等待是外层区间的子集，缺失计零。G1 归档样本相同口径为 222.2 / 1,531.8 µs。两次采集都有波动。Vulkan 取自驱动 API，D3D12 取自引擎探针，两列绝对时间不用于后端排名。</p></section><section id="life"><h2><span>04</span>一张纹理要活到什么时候</h2>
+<p>把场景颜色纹理叫作 A。主图围栏完成只表明写入已经结束。如果此时下一帧覆盖 A，仍在采样 A 的窗口或编辑器可能读到下一帧的内容。</p>
+<div class="flow"><div><b>回调借用</b>脚本填写图和参数。回调结束即应撤销公开借用。</div><div><b>主图写 A</b>提交完成后可以回收主图独占的临时资源。</div><div class="amber"><b>后续图读 A</b>窗口复制、编辑器合成、截图各自登记最后读取。</div><div class="mint"><b>归还 A</b>所有读者完成，且不会再登记新读者，下一帧方可复用。</div></div>
+<table><thead><tr><th>对象</th><th>目前的保护方式</th><th>允许异步前需要补齐</th></tr></thead><tbody>
+<tr><td>脚本借用</td><td><code>ViewportFrame.Live</code> 对照线程上的活动帧，Draw 的 finally 在内部提交后清理。</td><td>回调刚返回就让公开凭据失效。宿主用自己持有的对象完成提交，禁止把借用视图放进在途队列。</td></tr>
+<tr><td>命令和临时资源</td><td>Vulkan 等批完成后更新外部状态、呈现、释放描述符引用。Reset 释放局部视图、缓冲、图像与别名资源，清空常量和当前图。</td><td>槽位保留命令池、描述符、临时资源、上传数据、可变参数快照和图，等实际使用的队列完成后再重置。记录计划中的资源状态与跨队列依赖。</td></tr>
+<tr><td>窗口输出</td><td>单张中间纹理与缓存的呈现图、采样参数长期绑定。</td><td>每个视口、尺寸代际、槽位各自保存输出与对应绑定。主图和复制图共用一次视口帧的资源归属，避免 B 误读 A。</td></tr>
+<tr><td>编辑器预览</td><td><code>ImGuiEditorShell</code> 先将场景画进 <code>DockingSceneTarget.Texture</code>，SceneView 交给稍后的 UI 绘制。原生 <code>PrepareDrawData</code> 才绑定外部纹理。</td><td>UI 图必须回传读取完成的信号。窗口关闭、合成取消、截图和多个读者都要有明确的释放路径。预览与游戏分开管理。</td></tr>
+<tr><td>交换链</td><td>获取信号量按窗口位置取用，呈现信号量还依赖槽位与图像索引。窗口顺序或交换链重建可能改变对应关系。</td><td>绑定稳定的窗口身份、交换链代际和图像。单独证明呈现已消费信号量，再复用或回收旧代对象。获取失败时跳过未取得图像的呈现。</td></tr>
+</tbody></table>
+<p class="note">Vulkan 要求重置命令池时没有待执行的命令缓冲区，详见 <a href="https://docs.vulkan.org/refpages/latest/refpages/source/vkResetCommandPool.html">Khronos 命令池重置规则</a>。提交围栏不能证明呈现引擎已用完等待信号量。对同一交换链图像，可在重新获取并等待获取完成后复用相应信号量。旧交换链退出还需独立处理，例如使用受支持的呈现围栏，详见 <a href="https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html">Khronos 呈现信号量复用指南</a>。</p>
+<h3>失败时，宿主凭什么判断可以回收</h3>
+<p>两个后端的 <code>ExecuteGraph</code> 都返回 void，空图或校验失败可以提前退出。宿主记录过一次调用，仍然无法据此判断实际提交了几条队列。建议先补一个内部提交结果，项目脚本无需管理 GPU 围栏。</p>
+<ul><li><b>没有提交</b>　取消尚未使用的资源和读者预约，不等未发出的信号。把正常跳过、校验失败和零尺寸区分开。</li>
+<li><b>全部或部分提交成功</b>　逐条记录已成功提交且有完成信号的队列与值。后续提交失败时保留前面已提交的资源，等它们安全退出。没有后续消费者时明确取消预约。</li>
+<li><b>已提交但信号失败、等待失败或设备丢失</b>　隔离槽位、停发新工作，转入后端排空或设备退出流程。结果未知时禁止重置资源或无限等待。D3D12 已有 <code>m_Submitting</code> 保护部分失败，还需检查系统等待返回值，并按 <a href="https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue">Microsoft 围栏完成值约定</a> 处理设备移除返回的 UINT64_MAX。</li></ul>
+<p class="note">以上为代码审查发现的风险，本轮没有进行故障注入。</p></section>
+<section id="wait"><h2><span>05</span>哪些等待先保留</h2>
+<table><thead><tr><th>等待位置</th><th>所保护的工作</th><th>首轮处理</th></tr></thead><tbody>
+<tr class="mark"><td>自动主图之后 #1</td><td>覆盖整个设备，范围超过本例主图围栏。</td><td>仅对已证明成功的 Vulkan 单队列窗口路径做开关对照。</td></tr>
+<tr><td>原生批次与槽位</td><td>Vulkan 临时资源立即释放，D3D12 分配器复用，跨队列执行顺序。</td><td>保留批次围栏、槽位检查与 GPU 队列依赖，分别计时。</td></tr>
+<tr><td>呈现与兜底</td><td>交换链取图、Present、设备等待 #2，以及空输出清屏。</td><td>保留。单列取图和呈现阻塞，失败或跳帧时保护旧输出。</td></tr>
+<tr><td>独立上传与读回</td><td>纹理、缓冲上传，截图前同步与复制，读回对象销毁，GPU 时间戳解析。</td><td>保留。与普通稳定帧分组，避免把调试读回计入常态。</td></tr>
+<tr><td>尺寸与退出</td><td>目标替换、交换链重建、窗口关闭、停止试玩、脚本热切换、管线释放。</td><td>先停止新借用，再排空旧代的生产者与消费者。无回调时不新增提交。</td></tr>
+<tr><td>独立示例</td><td>CEF 与 WebRenderSpike 有独立的生命周期和等待。</td><td>排除在本轮视口试验之外。</td></tr>
+</tbody></table></section>
+<section id="origin"><h2><span>06</span>这些等待是怎样叠起来的</h2>
+<p>历史中，原生执行器和托管宿主先后为不同的生命周期问题加了等待。提交记录能说明变化顺序，无法可靠判定某段实现由人或 AI 编写。</p>
+<table><thead><tr><th>时间 / 提交</th><th>当时发生的变化</th></tr></thead><tbody>
+<tr><td>2025-10-13<br><code>44eaa38</code></td><td>早期 D3D12 已在槽位复用前等完成，默认一个槽。后续 <code>574d65c</code> 的管理器调用沿用默认值。</td></tr>
+<tr><td>2026-05-03<br><code>56c8797</code></td><td>Vulkan 尝试推迟到获取上下文时等待。提交循环共用图形围栏，获取时还会等可能没有提交的计算队列，原样恢复有死锁风险。</td></tr>
+<tr><td>05-10 至 07-29<br><code>fc39f63</code><br><code>7fae11a</code></td><td>跨队列支持引入了提交侧等待与重置。之后移除获取侧的重复等待，修复第三帧再次等待已重置围栏导致的死锁。</td></tr>
+<tr><td>12-12 至 12-13<br><code>0adaade</code><br><code>d25e60d</code></td><td>托管视口先在 Finish 添加外层等待，自动回调路径又在主图后增加一次。</td></tr>
+<tr><td>G2 至 G5<br><code>36b6be1</code><br><code>123efc2</code></td><td>G2 将本例呈现图从三次提交合并为一次，主图仍为一次。G5 已复核合并收益。本次沿用合并路径，H 的增量收益仍待测量。</td></tr>
+</tbody></table>
+<div class="callout warn"><b>规范有冲突。</b>　<code>vulkan-frame-manager</code> 要求提交后立即返回、复用槽位时等待。<code>batch-vulkan-graphics-submissions</code> 要求整张图完成后才返回。当前 Vulkan 合并路径遵循后者。H 草案只修改 <code>project-render-pipelines</code>，还需明确原生同步与试验路径各自的完成承诺，并保留 <code>csharp-rendering</code> 对旧接口引用和显式提交的约束。</div></section><section id="plan"><h2><span>07</span>建议按四步验证 H</h2>
+<p>以下是建议的试验顺序，尚未立项拆分。先验证最小改动，只有整帧数据支持时再扩大范围。</p>
+<ol><li><b>H0　统一完成语义。</b> 默认路径维持当前行为。区分回调返回、原生调用返回、GPU 工作完成和呈现消费完成。为延迟、跨队列、无提交、部分失败和丢失设备提供可控测试。</li>
+<li><b>H1　只切换主图后的设备等待。</b> 限定单游戏窗口、自动主图、Vulkan 单图形队列、无其他并行工作。后端先给出成功且本批已完成的明确结果。保留原生围栏与 #2。跳过、兜底、上传、旧管线、预览、未知状态均沿用原路径。此步只能验证重复等待成本，CPU 与 GPU 仍在每批同步。</li>
+<li><b>H2　建立可回收的提交记录。</b> 把完成信号与所用资源一并交给槽位管理。先保持同步，检查每次成功、失败及取消能否正确收回资源。D3D12 同时记录槽位索引、队列信号、复用等待与 Present，确认等待有无转移。</li>
+<li><b>H3　试验每视口最多两帧在途。</b> 每帧包含多张图，按实际读者登记。先让上一帧使用 A、下一帧使用 B，第三帧只等即将复用的 A。验证窗口、预览合成、并发读者与旧代退出后，再决定是否默认启用。</li></ol>
+<h3>什么结果值得合入</h3>
+<ul><li>两后端分别覆盖 Clear、TwoPass2D、Mesh3D 的窗口与离屏路径。相同构建交替运行同步与候选路径，每组至少 3 个独立进程，每进程预热后至少 31 帧。把首帧、调整尺寸、稳定帧拆开统计。</li>
+<li>对照各进程中位数、合并样本的 P50 / P95、整帧间隔、各等待点、提交次数、在途峰值、显存和输入响应。让探针关闭时的整帧结果决定收益。若等待转移、收益方向不一致、尾延迟或输入延迟恶化，保留同步默认并调查。</li>
+<li>同一后端逐帧验证颜色、动态参数和读回。强制延迟读者，交错游戏与预览，多窗口重排、零尺寸恢复、热切换和关停。错帧、提前释放、无限等待或验证层报错均阻止启用。</li></ul>
+</section>
+<section id="method"><h2><span>08</span>采集环境与复跑方法</h2>
+<p>本机 Ryzen 9 7945HX、RTX 4070 Laptop、驱动 621.47，Windows 11。使用已有 x64 RelWithDebInfo 和托管 Release。Vulkan 采集中的测试程序、后端、托管宿主及项目脚本 SHA-256 均与 G5 配对实验相同。初始窗口 320 × 240。</p>
+<p>从仓库根目录运行下列命令。首条用于需要重建时，本次复用现有二进制。后两条写入独立的复跑目录。</p>
+<pre>./build.bat --config RelWithDebInfo --render-fixtures
+
+python Tools/trace_vulkan.py --output tmp/h-replay-vk --kind systems --project Mesh3D --surface window --path merged
+
+python Tools/profile_graph_submission.py --output tmp/h-replay-dx --backend d3d12 --project Mesh3D --surface window --runs 3</pre>
+<h3>从原始样本得到本页数字</h3>
+<p><b>Vulkan</b>　Nsight Systems 2026.6.1，启用 Vulkan、标注与 NVTX，关闭 CPU 采样与上下文切换。一个进程预热 300 帧，取 1,000 个 steady 区间。只选起止都在区间内、线程与区间一致的八次指定调用。按时间拆分同名调用，用提交的 correlationId 对应 GPU 工作记录。两次设备等待相加后逐帧与汇总时间线核对，G4 与本轮各 1,000 帧全部相符。</p>
+<p><b>D3D12</b>　每轮分探针开关两种模式，排除首帧和 5 帧预热，按稳定帧内的主图与呈现图顺序拆分两次等待。关闭与开启探针的 Tick 中位数分别为 3.563 和 2.659 ms，足以说明采集条件影响判断。两组都保留了等待。</p>
+<p><b>统计</b>　原始单位为纳秒，P50 为中位数，P95 取升序第 ⌈0.95 × 样本数⌉ 项。每帧各项先合计再取分位数。时间线索引从 0 开始。不同进程和采集工具之间的差异不能当成优化收益。</p>
+<p><b>画面检查</b>　两次采集均通过。Vulkan 像素摘要为 <code>5200292676298989267</code>，D3D12 为 <code>8892672478210364947</code>。按后端独立留作基线。尺寸切换时 Vulkan 首帧已为 240 × 240，D3D12 首帧仍报 320 × 240，随后稳定到 240 × 240。后续需分别对齐切换帧与稳定帧。</p>
+<p class="note">同目录保留两轮 Vulkan 的逐帧拆分、当前采集汇总与 D3D12 探针样本。网页内已包含解读、判据与复跑步骤。当前数据仅支持同步基线审计，尚未覆盖完整性能验收矩阵。</p></section>
+<footer>CascadedEngine　·　H / 视口同步审计　·　<a href="#frame">返回流程图</a></footer>
+</main></body></html>

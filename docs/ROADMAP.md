@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-14
+**最后更新**：2026-12-15
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -198,9 +198,12 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | G3 | P1 | `benchmark-vulkan-submission-pairs` | 已归档（2026-12-13）。同一二进制交错测量，保留原始帧和配对区间。窗口与单批离屏对照均受跨进程波动影响。 |
 | G4 | P1 | `trace-vulkan-with-nsight` | 已归档（2026-12-14）。支持 NVTX 阶段、GPU Pass 标记、Systems 时间线与 Graphics 计数器采集。 |
 | G5 | P1 | `investigate-vulkan-submission-regression` | 已归档（2026-12-14）。Mesh3D 窗口同进程交错两轮 P50 分别降低 7.62% 和 8.26%，保留合并和帧尾同步。 |
-| H | 后续 | `retire-viewport-graphs-on-completion` | 暂缓。先确认外层等待可重叠，并证明最后使用信号涵盖呈现和预览合成。保留同步默认。 |
+| H0 | P0 | `define-gpu-graph-completion` | 已立项，下一步。统一两后端的提交结果、完成证明与失败处理，保留现有默认行为。 |
+| H1 | P1 | `measure-vulkan-main-graph-idle` | 已立项。依赖 H0，单独测量省去 Vulkan 主图后第一次设备等待的整帧收益。 |
+| H2 | P1 | `synchronize-gpu-graphs-by-fence-point` | 已立项。依赖 H0，排在 H1 后。用 GPUFencePoint 和资源读写记录自动推导跨图依赖，按最后使用回收资源。 |
+| H3 | P1 | `retire-viewport-graphs-on-completion` | 已立项，沿用原 H。依赖 H2，验证窗口和预览最多两帧在途的正确性、延迟及资源成本。 |
 
-E0、E1、E2、F、G、G1、G2、G3、G4、G5 已归档，各项独立测量。G 的窗口样本中，Vulkan 每帧有 4–6 次批次围栏等待与重置。D3D12 稳定帧没有触发帧槽围栏等待，分配器重置和局部围栏重建耗时明显。两项优化均保留帧尾同步。G5 只确认呈现图内合并收益，H 仍需证明帧尾等待可安全重叠。另需跟踪 D3D12 窗口尺寸变化时渲染目标晚一帧更新。
+G5 已复核呈现图内的合并收益。[视口同步审计](../openspec/changes/retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)记录了当前两后端的等待位置和资源生命周期。H0 → H1 → H2 → H3 依次推进。跨图同步由后端负责，Vulkan 使用 Timeline Semaphore，D3D12 使用 Fence。视口单独控制在途深度，工程沿用现有 GPUGraph 录制接口。双帧试验通过正确性和性能验收前保留同步默认。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 
