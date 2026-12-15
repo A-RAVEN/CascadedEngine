@@ -466,6 +466,7 @@ namespace graphics_backend
 	void VulkanWindowHandle::RecreateSwapchain()
 	{
 		GetDevice().waitIdle();
+		GetApp()->ReleaseCompletedGraphContexts();
 		WaitForPresentFences();
 		GetApp()->ClearFramebufferCache();
 		CleanupSwapchain();

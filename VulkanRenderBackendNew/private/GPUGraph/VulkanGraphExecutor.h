@@ -388,6 +388,9 @@ namespace graphics_backend
 		void RecordTransferPass(VulkanGPUExecutionBatch& batch, uint32_t transferPassID, GPUGraph const& graph);
 		void SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined);
 		void ApplyExternalResourceStates();
+		bool RetainRecordingOwners();
+		castl::vector<castl::shared_ptr<void>> m_RecordingOwners;
+		castl::vector<vk::Framebuffer> m_RecordedFramebuffers;
 		void TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
 			VulkanResourceUsageRangeData const& range);
 		struct ExternalAccess

@@ -74,12 +74,12 @@ namespace graphics_backend
 		void Init(uint64_t maxFrameCount = 2);
 		virtual void Release() override;
 
-		PFrameContext AquireFrameContext();
-		uint64_t NextContextIndex() const { return m_FrameIndex % m_MaxFrameContexts; }
+		PFrameContext AquireFrameContext(uint64_t contextIndex);
+		uint64_t NextContextIndex() const { return m_NextContextIndex; }
 		void WaitIdle();
 
 	private:
-		uint64_t m_FrameIndex = 0;
+		uint64_t m_NextContextIndex = 0;
 		uint64_t m_MaxFrameContexts = 2;
 		castl::vector<castl::unique_ptr<VulkanFrameContext>> m_FrameContexts;
 	};

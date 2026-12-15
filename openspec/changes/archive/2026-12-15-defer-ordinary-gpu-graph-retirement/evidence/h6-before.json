@@ -1,0 +1,38 @@
+{
+  "binary": {
+    "GPUBackendTester.exe": "36f2cd51970b8a770f73c3a4ce5e7f6604a7eecc3c96da64456e95c3dba7b977",
+    "VulkanRenderBackend.dll": "4a716c399de91e55d72ad4307910fc6c018d2c718ed458de3b578027d27f1e0b",
+    "D3D12RenderBackend.dll": "2951d0e4ef6c36c66145bf2a53cda017180a03b66d324cb2b35adf4f11de84e3"
+  },
+  "cases": [
+    {
+      "backend": "vulkan",
+      "test": "TestOrdinaryGraphRetirement",
+      "status": "fail",
+      "error": "[{'name': 'TestOrdinaryGraphRetirement', 'status': 'fail', 'duration_ms': 860, 'exit_code': 1, 'error': 'Deferred graphs: ordinary queue did not fill its bounded pool before selecting a context wait'}]",
+      "events": [
+        "[ordinary] warmup-upload index=0 context=1 contextWait=0 batchWait=1 deferredSubmit=0 status=3 count=1 direct=1 deferred=0 query=0",
+        "[ordinary] warmup-draw index=0 context=2 contextWait=0 batchWait=1 deferredSubmit=0 status=3 count=1 direct=2 deferred=0 query=0",
+        "[ordinary] empty index=0 context=0 contextWait=0 batchWait=0 deferredSubmit=0 status=1 count=0 direct=0 deferred=0 query=3",
+        "[ordinary] rejected index=0 context=0 contextWait=0 batchWait=0 deferredSubmit=0 status=2 count=0 direct=0 deferred=0 query=3",
+        "[ordinary] gated-independent index=0 context=1 contextWait=0 batchWait=1 deferredSubmit=0 status=3 count=1 direct=3 deferred=0 query=0",
+        "[ordinary] pressure used=1 expectedSlots=2 releaseReason=2 released=1"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestOrdinaryGraphRetirement",
+      "status": "fail",
+      "error": "[{'name': 'TestOrdinaryGraphRetirement', 'status': 'fail', 'duration_ms': 20, 'exit_code': 1, 'error': 'Deferred graphs: ordinary queue did not fill its bounded pool before selecting a context wait'}]",
+      "events": [
+        "[ordinary] warmup-upload index=0 context=1 contextWait=0 batchWait=0 deferredSubmit=0 status=3 count=1 direct=1 deferred=0 query=0",
+        "[ordinary] warmup-draw index=0 context=1 contextWait=0 batchWait=0 deferredSubmit=0 status=3 count=1 direct=2 deferred=0 query=0",
+        "[ordinary] empty index=0 context=0 contextWait=0 batchWait=0 deferredSubmit=0 status=1 count=0 direct=0 deferred=0 query=3",
+        "[ordinary] rejected index=0 context=0 contextWait=0 batchWait=0 deferredSubmit=0 status=2 count=0 direct=0 deferred=0 query=3",
+        "[ordinary] gated-independent index=0 context=1 contextWait=0 batchWait=0 deferredSubmit=0 status=3 count=1 direct=3 deferred=0 query=1",
+        "[ordinary] gated-independent index=1 context=1 contextWait=1 batchWait=0 deferredSubmit=0 status=3 count=1 direct=4 deferred=0 query=0",
+        "[ordinary] pressure used=2 expectedSlots=4 releaseReason=1 released=1"
+      ]
+    }
+  ]
+}

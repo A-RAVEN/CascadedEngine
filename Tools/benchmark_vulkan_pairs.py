@@ -86,15 +86,16 @@ def measure(build, logs, project, surface, trial, path):
         if kind == 'steady':
             samples.append(times['tick'])
         if calls:
-            checks.add((counts['dispatch'], counts['batchWait'], counts['present'], counts['idle']))
+            checks.add((counts['dispatch'], counts['batchWait'], counts['present'], counts['idle'],
+                        counts['deferredDispatch']))
     if len(samples) != 1000 or len(checks) != 1:
         raise ValueError(f'inconsistent samples or audits {checks}')
-    submits, waits, presents, idle = checks.pop()
-    if submits != waits or presents != int(surface == 'window') or not idle:
+    submits, waits, presents, idle, deferred = checks.pop()
+    if submits != waits + deferred or presents != int(surface == 'window') or not idle:
         raise ValueError('invalid wait or presentation count')
     ordered = sorted(samples)
     return dict(trial=trial, path=path, start_ns=start, end_ns=time.time_ns(), pixels=pixels,
-                resize=resize, submits=submits, waits=waits, presents=presents, idle=idle,
+                resize=resize, submits=submits, waits=waits, deferredDispatch=deferred, presents=presents, idle=idle,
                 **{f'p{q}': quantile(ordered, q) for q in QUANTILES}), samples
 
 
@@ -127,7 +128,9 @@ def replay(folder):
                 raise ValueError('unbalanced order')
             for key in ('submits', 'waits', 'presents', 'idle'):
                 row[key] = int(row[key])
-            if (row['submits'] != row['waits'] or row['presents'] != int(result['surface'] == 'window')
+            deferred = int(row.get('deferredDispatch', 0))  # pre-H6 samples are synchronous
+            if (min(row['waits'], deferred) < 0 or row['submits'] != row['waits'] + deferred
+                    or row['presents'] != int(result['surface'] == 'window')
                     or not row['idle']):
                 raise ValueError('incorrect audit')
             ticks = []

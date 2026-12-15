@@ -80,12 +80,14 @@ namespace graphics_backend
 	}
 	void PooledCommandAllocator::Release()
 	{
-		ThrowIfFailed(m_Allocator->Reset());
+		// Frame teardown has already drained the queues or confirmed device
+		// removal. Recycling the native allocator is unnecessary here.
 		m_InUseCount = 0;
 		for (auto& cmd : m_CommandLists)
 		{
 			cmd->Release();
 		}
 		m_CommandLists.clear();
+		m_Allocator.Reset();
 	}
 }

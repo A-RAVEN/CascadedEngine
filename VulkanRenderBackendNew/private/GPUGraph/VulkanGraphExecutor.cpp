@@ -508,11 +508,39 @@ namespace graphics_backend
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
 			if (instance) instance->Release();
 		m_ShaderResourceInstances.clear();
+		for (auto framebuffer : m_RecordedFramebuffers)
+			GetDevice().destroyFramebuffer(framebuffer);
+		m_RecordedFramebuffers.clear();
 		if (m_LocalResourceManager.GetApp())
 			m_LocalResourceManager.Release();
 		m_ConstantBufferManager.Release();
 		m_CurrentFrameContext.reset();
 		CA_LOG_INFO("VulkanGraphExecutor released");
+	}
+
+	bool VulkanGraphExecutor::RetainRecordingOwners()
+	{
+		auto retain = [&](auto* resource)
+		{
+			if (!resource) return false;
+			auto owner = resource->RecordingOwner();
+			if (!owner) return false;
+			m_RecordingOwners.push_back(std::move(owner));
+			return true;
+		};
+		for (auto const& [image, usage] : m_ImageLifetimes)
+		{
+			if (image.GetType() == ImageHandle::ImageType::External &&
+				!retain(image.GetTexturePtr<VulkanTexture>())) return false;
+			if (image.GetType() == ImageHandle::ImageType::Backbuffer &&
+				!retain(image.GetWindowPtr<VulkanWindowHandle>())) return false;
+		}
+		for (auto const& [buffer, usage] : m_BufferLifetimes)
+		{
+			if (buffer.GetType() == BufferHandle::BufferType::External &&
+				!retain(buffer.GetBufferPtr<VulkanBuffer>())) return false;
+		}
+		return true;
 	}
 
 	// Task 3.1: New signature — accepts PFrameContext&& for per-frame resources.
@@ -637,6 +665,17 @@ namespace graphics_backend
 
 		// Phase 3: Build resource usage ranges
 		BuildResourceUsageRanges();
+
+		if (m_Submission.deferred)
+		{
+			// Resource handles in a facade may have non-owning deleters.
+			// Retain the backend's real owners before recording descriptors or
+			// submitting work. Bindings and upload bytes are copied to the
+			// slot while recording and are independent of later graph edits.
+			m_Submission.deferred = RetainRecordingOwners();
+			if (m_Submission.deferred)
+				m_RecordedFramebuffers.reserve(graph->GetRenderPasses().size());
+		}
 
 		// D-B: extend graph-resource lifetimes from real use (head/end of states) so aliasing no
 		// longer hardcodes batch 0. Must run AFTER BuildResourceUsageRanges (states populated) and
@@ -2488,9 +2527,20 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			attachmentViews.push_back(view);
 		}
 
-		vk::Framebuffer framebuffer = GetApp()->GetOrCreateFramebuffer(renderPass, attachmentViews,
-			firstAttachmentDesc.width, firstAttachmentDesc.height);
-		if (!framebuffer) return;
+		vk::Framebuffer framebuffer;
+		if (m_Submission.deferred)
+		{
+			vk::FramebufferCreateInfo info({}, renderPass, attachmentViews,
+				firstAttachmentDesc.width, firstAttachmentDesc.height, 1);
+			framebuffer = GetDevice().createFramebuffer(info);
+			m_RecordedFramebuffers.push_back(framebuffer);
+		}
+		else
+		{
+			framebuffer = GetApp()->GetOrCreateFramebuffer(renderPass, attachmentViews,
+				firstAttachmentDesc.width, firstAttachmentDesc.height);
+			if (!framebuffer) return;
+		}
 
 		castl::vector<vk::ClearValue> clearValues;
 		for (size_t i = 0; i < attachments.size(); ++i)

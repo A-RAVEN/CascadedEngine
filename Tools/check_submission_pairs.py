@@ -26,6 +26,10 @@ class PairTest(unittest.TestCase):
         self.assertEqual(order(0)[:4], ['batch', 'merged', 'merged', 'batch'])
         self.assertEqual(order(1)[:4], ['merged', 'batch', 'batch', 'merged'])
         check_block('window', 1, 0, 'merged', (2, 2, 1, 2))
+        check_block('window', 1, 0, 'merged', (2, 0, 1, 2), deferred=2)
+        check_block('window', 0, 0, 'batch', (4, 3, 1, 2), deferred=1)
+        with self.assertRaises(ValueError):
+            check_block('window', 1, 0, 'merged', (2, 1, 1, 2), deferred=2)
         check_block('offscreen', 1, 1, 'batch', (1, 1, 0, 1))
         with self.assertRaises(ValueError):
             check_block('window', 0, 1, 'batch', (4, 4, 1, 2))

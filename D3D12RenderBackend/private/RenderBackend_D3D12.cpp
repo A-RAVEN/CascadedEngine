@@ -25,9 +25,62 @@ extern "C" __declspec(dllexport) void InstallGraphSubmissionProbe(graph_probe::S
 {
 	graph_probe::sink = sink;
 }
+extern "C" __declspec(dllexport) void InstallGraphAnnotations(graph_probe::Annotate annotate)
+{
+	graph_probe::annotate = annotate;
+}
 #endif
 
 GRAPH_DEPENDENCY_PROBE_EXPORT()
+
+#ifndef NDEBUG
+namespace
+{
+	thread_local graphics_backend::GraphSubmissionResult g_OrdinaryGraphResult;
+	std::mutex g_TestGraphGateMutex;
+	graphics_backend::CRenderBackend* g_TestGraphGateOwner = nullptr;
+	Microsoft::WRL::ComPtr<ID3D12Fence> g_TestGraphGateFence;
+}
+
+extern "C" __declspec(dllexport) void TestOrdinaryGraphResult(graphics_backend::GraphSubmissionResult* out) noexcept
+{
+	if (out) *out = g_OrdinaryGraphResult;
+}
+
+extern "C" __declspec(dllexport) bool TestGraphQueueGate(graphics_backend::CRenderBackend* backend, int action) noexcept
+{
+	try
+	{
+		std::lock_guard lock(g_TestGraphGateMutex);
+		if (action == 0)
+		{
+			if (!backend || g_TestGraphGateFence) return false;
+			auto* native = static_cast<graphics_backend::RenderBackend_D3D12*>(backend);
+			auto const device = native->GetDevice();
+			auto const queue = native->GetDirectQueue();
+			Microsoft::WRL::ComPtr<ID3D12Fence> fence;
+			if (!device || !queue || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))
+				|| FAILED(queue->Wait(fence.Get(), 1)))
+				return false;
+			g_TestGraphGateOwner = backend;
+			g_TestGraphGateFence = std::move(fence);
+			return true;
+		}
+		if (backend != g_TestGraphGateOwner || !g_TestGraphGateFence) return false;
+		if (action == 1) return SUCCEEDED(g_TestGraphGateFence->Signal(1));
+		if (action == 2)
+		{
+			// The test drains the backend before releasing the queue's gate fence.
+			if (g_TestGraphGateFence->GetCompletedValue() == 0) return false;
+			g_TestGraphGateFence.Reset();
+			g_TestGraphGateOwner = nullptr;
+			return true;
+		}
+	}
+	catch (...) {}
+	return false;
+}
+#endif
 
 namespace graphics_backend
 {
@@ -417,7 +470,12 @@ namespace graphics_backend
 	void RenderBackend_D3D12::ExecuteGraph(TaskScheduler* scheduler
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
-		auto const result = ExecuteGraphTracked(scheduler, graph);
+		// The compiled graph and its upload/descriptor storage belong to the
+		// acquired frame context until all submitted queues retire.
+		auto const result = ExecuteGraphInternal(scheduler, graph, true);
+#ifndef NDEBUG
+		g_OrdinaryGraphResult = result;
+#endif
 		if (result.Failed() && result.status != GraphStatus::Rejected)
 			CA_LOG_ERR("D3D12 graph failed with error {}", static_cast<unsigned>(result.error));
 	}
@@ -475,6 +533,7 @@ namespace graphics_backend
 			gate.unlock();
 			GPUWaitStatus status;
 			{
+				graph_probe::Span contextWait("contextWait");
 				graph_probe::Span wait("slotWait");
 				status = GPUFrameManager::WaitPoints(target, static_cast<uint64_t>(remaining));
 			}
@@ -484,6 +543,7 @@ namespace graphics_backend
 			if (status != GPUWaitStatus::Complete || !m_Device || m_GraphGeneration != generation
 				|| m_GraphSubmissionFailed || m_GraphClosing)
 				ThrowIfFailed(E_FAIL);
+			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
 		}
 	}
 
@@ -562,7 +622,11 @@ namespace graphics_backend
 		}
 
 		if (!result.Failed())
+		{
 			result.status = GraphStatus::Success;
+			if (result.deferred && !result.points.Empty() && result.submittedMask == result.signaledMask)
+				graph_probe::Span submitted("deferredSubmit");
+		}
 		else if (operation == GraphError::Submit && result.error != GraphError::Present
 			&& (result.submissions != 0 || result.error == GraphError::Signal || result.error == GraphError::Wait))
 			m_GraphSubmissionFailed = true;
@@ -686,6 +750,7 @@ namespace graphics_backend
 		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT);
 		result->SetDescriptor(inDescriptor);
 		result->SetGPUResource(castl::move(resource));
+		result->SetSubmissionOwner(result);
 		return result;
 	}
 

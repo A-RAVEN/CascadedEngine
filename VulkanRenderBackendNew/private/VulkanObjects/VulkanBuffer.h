@@ -49,7 +49,10 @@ namespace graphics_backend
 		VulkanResourceState const& GetResourceState() const { return m_LastResourceState; }
 		GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
 
+		castl::shared_ptr<GPUBuffer> RecordingOwner() const { return m_RecordingOwner.lock(); }
 	private:
+		friend class RenderBackend_Vulkan;
+		castl::weak_ptr<GPUBuffer> m_RecordingOwner;
 		vk::Buffer m_Buffer;
 		VmaAllocation m_Allocation = VK_NULL_HANDLE;
 		VmaAllocationInfo m_AllocationInfo{};

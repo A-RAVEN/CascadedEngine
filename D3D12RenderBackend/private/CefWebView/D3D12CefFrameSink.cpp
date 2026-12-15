@@ -177,7 +177,7 @@ namespace graphics_backend
 		return true;
 	}
 
-	bool D3D12CefFrameSink::SubmitAndWait(std::string& error)
+	bool D3D12CefFrameSink::SubmitAndWait(ID3D12Resource* source, std::string& error)
 	{
 		const HRESULT closeResult = m_CommandList->Close();
 		if (FAILED(closeResult))
@@ -186,6 +186,7 @@ namespace graphics_backend
 			return false;
 		}
 		ID3D12CommandList* lists[] = {m_CommandList.Get()};
+		m_UnconfirmedSource = source;
 		m_Queue->ExecuteCommandLists(1, lists);
 		++m_FenceValue;
 		HRESULT hr = m_Queue->Signal(m_Fence.Get(), m_FenceValue);
@@ -209,6 +210,13 @@ namespace graphics_backend
 				return false;
 			}
 		}
+		auto const deviceStatus = m_Backend->GetDevice()->GetDeviceRemovedReason();
+		if (FAILED(deviceStatus) || m_Fence->GetCompletedValue() == UINT64_MAX)
+		{
+			error = "CEF copy device was removed: " + HResultText(deviceStatus);
+			return false;
+		}
+		m_UnconfirmedSource.Reset();
 		return true;
 	}
 
@@ -221,6 +229,19 @@ namespace graphics_backend
 		{
 			CopyError(error, errorCapacity, "共享句柄为空");
 			return Fail("共享句柄为空");
+		}
+		if (!m_Backend)
+		{
+			CopyError(error, errorCapacity, "D3D12 backend unavailable");
+			return Fail("D3D12 backend unavailable");
+		}
+		// The CEF queue is separate. Serialize this synchronous write with
+		// native graph admission so no graph can acquire a new sampled use.
+		std::lock_guard gate(m_Backend->m_GraphSubmissionMutex);
+		if (m_Backend->m_GraphClosing || m_Backend->m_GraphSubmissionFailed || !m_Backend->GetDevice())
+		{
+			CopyError(error, errorCapacity, "D3D12 graph submissions are closed");
+			return Fail("D3D12 graph submissions are closed");
 		}
 		std::string setupError;
 		if (!EnsureCommandObjects(setupError))
@@ -299,6 +320,20 @@ namespace graphics_backend
 			return Fail(failure);
 		}
 
+		auto const prior = image->GraphAccess().Dependencies(true);
+		if (m_Backend->WaitGraphPoints(prior, 10'000'000'000ull) != GPUWaitStatus::Complete)
+		{
+			CopyError(error, errorCapacity, "CEF target still has pending graph use");
+			return Fail("CEF target still has pending graph use");
+		}
+		auto const state = image->GetResourceState();
+		auto const before = DetermineResourceBarrierUsageStates(state);
+		if (state.isComputeQueueLocal() && before.queueLocalLayoutState != before.layoutState)
+		{
+			CopyError(error, errorCapacity, "CEF target has a compute-queue-only layout");
+			return Fail("CEF target has a compute-queue-only layout");
+		}
+
 		hr = m_Allocator->Reset();
 		if (FAILED(hr))
 		{
@@ -313,26 +348,43 @@ namespace graphics_backend
 			CopyError(error, errorCapacity, failure);
 			return Fail(failure);
 		}
-		// 屏障改用 legacy ResourceBarrier（与 spike 实测通过的 d3d12_copy.cpp 逐行对齐）：
-		// 目标由本类独占、状态自记；源带 ALLOW_SIMULTANEOUS_ACCESS、全程 COMMON，不做源转换。
+		// A graph may leave the texture in SHADER_RESOURCE instead of
+		// COMMON. Use the known graph layout before the legacy CEF copy.
+		if (!state.isUndefined())
+		{
+			D3D12_TEXTURE_BARRIER handoff{};
+			handoff.SyncBefore = before.barrierSync;
+			handoff.SyncAfter = D3D12_BARRIER_SYNC_COPY;
+			handoff.AccessBefore = before.accessState;
+			handoff.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+			handoff.LayoutBefore = before.queueLocalLayoutState;
+			handoff.LayoutAfter = D3D12_BARRIER_LAYOUT_COMMON;
+			handoff.pResource = target;
+			handoff.Subresources = CD3DX12_BARRIER_SUBRESOURCE_RANGE(UINT_MAX);
+			CD3DX12_BARRIER_GROUP group(1, &handoff);
+			m_CommandList->Barrier(1, &group);
+		}
+		// The shared D3D11 source remains in COMMON; preserve the legacy
+		// CEF copy path for the target after the handoff.
 		D3D12_RESOURCE_BARRIER barrier = {};
 		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 		barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
 		barrier.Transition.pResource = target;
 		barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		barrier.Transition.StateBefore = m_TargetState;
+		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
 		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
 		m_CommandList->ResourceBarrier(1, &barrier);
 		m_CommandList->CopyResource(target, source.Get());
 		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
 		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
 		m_CommandList->ResourceBarrier(1, &barrier);
-		if (!SubmitAndWait(failure))
+		if (!SubmitAndWait(source.Get(), failure))
 		{
+			if (m_UnconfirmedSource) m_Backend->m_GraphSubmissionFailed = true;
 			CopyError(error, errorCapacity, failure);
 			return Fail(failure);
 		}
-		m_TargetState = D3D12_RESOURCE_STATE_COMMON;
+		image->GraphAccess().Clear();
 		// 内容已被本类整帧覆盖：把引擎记录的状态重置成 InitializedState（UNDEFINED 起跳），
 		// 下一次引擎为采样发屏障时不会拿旧 layout 与实际 COMMON 对不上。
 		image->ApplyResourceState(ResourceState::InitializedState());
@@ -346,6 +398,23 @@ namespace graphics_backend
 
 	void D3D12CefFrameSink::Release()
 	{
+		if (m_UnconfirmedSource)
+		{
+			auto const device = m_Backend->GetDevice();
+			if (device && SUCCEEDED(device->GetDeviceRemovedReason()))
+			{
+				try
+				{
+					ThrowIfFailed(m_Queue->Signal(m_Fence.Get(), ++m_FenceValue));
+					WaitForGraphFence(device.Get(), m_Fence.Get(), m_FenceValue);
+				}
+				catch (...)
+				{
+					if (SUCCEEDED(device->GetDeviceRemovedReason())) throw;
+				}
+			}
+			m_UnconfirmedSource.Reset();
+		}
 		ReleaseTarget();
 		if (m_FenceEvent != nullptr)
 		{

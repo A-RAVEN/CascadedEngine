@@ -3,15 +3,19 @@
 约束帧管理这一层：多帧上下文的轮转、单帧资源的生命周期、每帧可复用资源的管理、staging 的线性分配、图执行的异步提交，以及 CBuffer staging 走线性分配。
 ## Requirements
 ### Requirement: VulkanGPUFrameManager 管理多帧上下文
-系统 SHALL 提供 `VulkanGPUFrameManager` 类，管理 N 个 `VulkanFrameContext` 的轮转调度，N 由 `maxFrameCount` 参数指定（默认 2，最小 1）。
+系统 SHALL 提供 `VulkanGPUFrameManager` 类，按图执行管理 N 个 `VulkanFrameContext`，优先轮转选择可用上下文，N 由 `maxFrameCount` 参数指定（默认 2，最小 1）。
 
 #### Scenario: 双缓冲轮转
-- **WHEN** 连续调用 `AquireFrameContext()` 两次
+- **WHEN** N 至少为 2 且所有上下文初始空闲，连续调用 `AquireFrameContext()` 两次
 - **THEN** 第一次返回 FrameContext[0] 的 PFrameContext，第二次返回 FrameContext[1] 的 PFrameContext
 
 #### Scenario: 三帧轮转后回到第一个
-- **WHEN** `maxFrameCount=2` 且连续调用 `AquireFrameContext()` 三次
+- **WHEN** `maxFrameCount=2` 且连续调用 `AquireFrameContext()` 三次，第三次取得时第一个上下文已可用
 - **THEN** 第三次调用确认 FrameContext[0] 实际提交的 GPU 工作都已完成后返回该上下文，已确认完成则无需重复等待
+
+#### Scenario: 首选上下文仍忙
+- **WHEN** 按轮转顺序选中的上下文仍有 GPU 工作，池中另有已确认完成且没有 CPU 租约的上下文
+- **THEN** 优先取得后者，实际租约、执行器保活与回收记录指向同一索引，不等待仍忙的首选项
 
 #### Scenario: maxFrameCount 边界检查
 - **WHEN** 构造 `VulkanGPUFrameManager` 时 `maxFrameCount=0`
@@ -26,7 +30,7 @@
 - **THEN** 对每个 FrameContext 调用 `Release()`（内含 取得 CPU 租约、确认 GPU 与呈现安全、销毁资源），然后清空 context 容器
 
 ### Requirement: VulkanFrameContext 管理单帧资源生命周期
-系统 SHALL 提供 `VulkanFrameContext` 类，封装一帧内所有资源的生命周期，包括 CPU 互斥量、GPU 完成记录、acquire semaphore 和 `VulkanFrameBoundResourceManager`。
+系统 SHALL 提供 `VulkanFrameContext` 类，封装一次 GPUGraph 执行中所需资源的生命周期，包括 CPU 互斥量、GPU 完成记录、acquire semaphore 和 `VulkanFrameBoundResourceManager`。
 
 #### Scenario: Aquire 等待上一帧 GPU 完成
 - **WHEN** FrameContext 被 `Aquire()` 且上一轮已有成功完成证明
@@ -96,19 +100,19 @@
 
 ### Requirement: ExecuteGraph 异步提交
 
-普通 Vulkan ExecuteGraph MUST 保持同步完成语义。只有显式选择且支持延迟回收的内部路径才允许异步返回，调用者必须得到可验证的实际提交记录。
+普通 Vulkan ExecuteGraph 在具备可靠时间线、资源保活和所需呈现安全条件时 MUST 使用可延迟回收的路径。内部记录实际提交结果，调用返回不证明整图完成。条件不足时必须在提交前选用安全的同步兼容路径。
 
 #### Scenario: 默认合并提交
 - **WHEN** 普通调用执行纯图形队列合并图
-- **THEN** 成功返回前确认该图完成，遵循单次提交与单次等待要求
+- **THEN** 无额外交接时只提交一次，异步路径内部保留有效完成证明和执行资源，同步兼容路径只等待一次整图完成
 
 #### Scenario: 提交后 CPU 继续
-- **WHEN** 后端具备延迟回收能力且内部调用显式选择异步模式
+- **WHEN** 后端具备延迟回收能力且使用普通入口或内部显式异步入口
 - **THEN** 提交后可在 GPU 完成前返回，相关资源保留至实际最后使用完成，无此能力时回到同步路径
 
 #### Scenario: 帧完成由下一轮 Aquire 保证
-- **WHEN** 再次取得的上下文仍有未完成的已提交工作
-- **THEN** 必须先确认这些工作完成再重置，不等待未参与队列或已确认完成并复位的围栏
+- **WHEN** 所有可用上下文均有未完成的已提交工作，需要复用其中之一
+- **THEN** 根据可验证的完成点等待并重新检查，确认所选上下文全部使用完成后再重置，不等未参与队列、未发布值或已复位的围栏
 
 ### Requirement: VulkanGraphExecutor 接受 FrameContext 参数
 `VulkanGraphExecutor::CompileAndExecute` SHALL 为每次执行创建并在安全时销毁，接受 `VulkanGPUFrameManager::PFrameContext&&` 参数，从中获取 CommandBuffer、DescriptorPool 和 StagingMemoryManager。跨帧缓存（ShaderModule、PipelineLayout、DescriptorSetLayout、RenderPass、Framebuffer）由 `RenderBackend_Vulkan` 作为持久成员持有，executor 通过 `GetApp()` 访问。

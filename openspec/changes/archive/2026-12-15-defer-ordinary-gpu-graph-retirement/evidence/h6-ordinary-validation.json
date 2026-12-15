@@ -1,0 +1,50 @@
+{
+  "binary": {
+    "GPUBackendTester.exe": "34229d7949e7fc7f3ee75ff55cd17eb008721acc9085761c628aef97c817271e",
+    "VulkanRenderBackend.dll": "7ca0e919237f94fe21aa2b28b15fc03a24e07032ff12c4e5a63472166ce1fc39",
+    "D3D12RenderBackend.dll": "83cc0c2efce7f268b1ed9f69ccfc3fa9efe9db7ecfa4a10b3fb2c2d72d6b8f6e"
+  },
+  "cases": [
+    {
+      "backend": "vulkan",
+      "test": "TestOrdinaryGraphRetirement",
+      "status": "pass",
+      "events": [
+        "[ordinary] warmup-upload index=0 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=1 deferred=1 query=1",
+        "[ordinary] warmup-draw index=0 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=2 deferred=1 query=1",
+        "[ordinary] empty index=0 context=0 contextWait=0 batchWait=0 deferredSubmit=0 status=1 count=0 direct=0 deferred=0 query=3",
+        "[ordinary] rejected index=0 context=0 contextWait=0 batchWait=0 deferredSubmit=0 status=2 count=0 direct=0 deferred=0 query=3",
+        "[ordinary] gated-independent index=0 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=3 deferred=1 query=1",
+        "[ordinary] gated-independent index=1 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=4 deferred=1 query=1",
+        "[ordinary] gated-independent index=2 context=1 contextWait=1 batchWait=0 deferredSubmit=1 status=3 count=1 direct=5 deferred=1 query=1",
+        "[ordinary] pressure used=3 expectedSlots=2 releaseReason=1 released=1",
+        "[ordinary] gated-upload-read index=0 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=6 deferred=1 query=1",
+        "[ordinary] upload index=0 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=7 deferred=1 query=1",
+        "[ordinary] sample index=0 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=8 deferred=1 query=1",
+        "[ordinary] upload index=1 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=9 deferred=1 query=1",
+        "[ordinary] sample index=1 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=10 deferred=1 query=1",
+        "[ordinary] upload index=2 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=11 deferred=1 query=1",
+        "[ordinary] sample index=2 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=12 deferred=1 query=1",
+        "[ordinary] upload index=3 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=13 deferred=1 query=1",
+        "[ordinary] sample index=3 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=14 deferred=1 query=1",
+        "[ordinary] upload index=4 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=15 deferred=1 query=1",
+        "[ordinary] sample index=4 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=16 deferred=1 query=1",
+        "[ordinary] upload index=5 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=17 deferred=1 query=1",
+        "[ordinary] sample index=5 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=18 deferred=1 query=1",
+        "[ordinary] upload index=6 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=19 deferred=1 query=1",
+        "[ordinary] sample index=6 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=20 deferred=1 query=1",
+        "[ordinary] upload index=7 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=21 deferred=1 query=1",
+        "[ordinary] sample index=7 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=22 deferred=1 query=1",
+        "[ordinary] upload index=8 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=23 deferred=1 query=1",
+        "[ordinary] sample index=8 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=24 deferred=1 query=1",
+        "[ordinary] upload index=9 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=25 deferred=1 query=1",
+        "[ordinary] sample index=9 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=26 deferred=1 query=1",
+        "[ordinary] upload index=10 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=27 deferred=1 query=1",
+        "[ordinary] sample index=10 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=28 deferred=1 query=1",
+        "[ordinary] upload index=11 context=1 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=29 deferred=1 query=1",
+        "[ordinary] sample index=11 context=2 contextWait=0 batchWait=0 deferredSubmit=1 status=3 count=1 direct=30 deferred=1 query=1",
+        "[ordinary] all 12 snapshots and retired texture references verified"
+      ]
+    }
+  ]
+}

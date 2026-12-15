@@ -7,7 +7,7 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（27 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **56** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **57** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Windows 无人值守回归
@@ -107,7 +107,7 @@ Debug 构建中的同一测试还交替排列两个窗口，核对 12 张图的 
 python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBackendTester.exe','--backend','vulkan','--test','TestGraphSubmissionFixture','--headless','1'],timeout=60,check=True)"
 ```
 
-`TestSimpleTriangle` / `TestTriangleWithConstantColor` / `TestTriangleWithStructuredBufferColor` / `TestTriangleWithImageBuffer` / `TestDoublePass` / `TestComputeBuffer` / `TestReadback` / `TestIMGUI` / `TestScriptHost` / `TestCSharpWindow` / `TestCSharpTriangle` / `TestCSharpScene` / `TestCSharpWindowCallbacks` / `TestGPUTiming` / `TestCSharpConstantColor` / `TestCSharpStructuredBuffer` / `TestCSharpTextureSampling` / `TestEditorWindowPanel` / `TestIOErrorChannel` / `TestCSharpResourceFactory` / `TestCSharpImporter` / `TestCSharpAssets` / `TestEditorAssetBrowser` / `TestWebRenderSpike` / `TestSourceImporters` / `TestCodeSourceDisplay` / `TestUnifiedContentModel` / `TestImGuiBinding` / `TestImGuiDockingFrame` / `TestImGuiDockingLayout` / `TestImGuiSceneViewSpike` / `TestImGuiDockingSceneView` / `TestImGuiMultiViewport` / `TestImGuiWebViewPanel` / `TestImGuiAssetBrowser` / `TestEditorImGuiShell` / `TestEditorAgentControl` / `TestCefWebPanel` / `TestDockDropRetarget` / `TestEmptyGPUGraph` / `TestReverseVoidCallback` / `TestGeneratedAssetCodecs` / `TestReferencedSceneMeshes`。
+`TestSimpleTriangle` / `TestTriangleWithConstantColor` / `TestTriangleWithStructuredBufferColor` / `TestTriangleWithImageBuffer` / `TestDoublePass` / `TestComputeBuffer` / `TestReadback` / `TestShaderLibraryMounts` / `TestIMGUI` / `TestScriptHost` / `TestCSharpWindow` / `TestCSharpTriangle` / `TestGPUTiming` / `TestCSharpConstantColor` / `TestCSharpStructuredBuffer` / `TestCSharpTextureSampling` / `TestEditorWindowPanel` / `TestIOErrorChannel` / `TestCSharpScene` / `TestCSharpResourceFactory` / `TestCSharpImporter` / `TestCSharpAssets` / `TestCSharpWindowCallbacks` / `TestReverseVoidCallback` / `TestEmptyGPUGraph` / `TestGraphSubmissionFixture` / `TestGraphRecording` / `TestGraphKernels` / `TestGraphTransfers` / `TestDeferredGraphTransfers` / `TestDeferredGraphQueues` / `TestOrdinaryGraphRetirement` / `TestGeneratedGraph` / `TestGraphBindings` / `TestImGuiBinding` / `TestImGuiDockingFrame` / `TestImGuiDockingLayout` / `TestImGuiSceneViewSpike` / `TestImGuiDockingSceneView` / `TestImGuiMultiViewport` / `TestImGuiWebViewPanel` / `TestImGuiAssetBrowser` / `TestEditorImGuiShell` / `TestEditorAgentControl` / `TestCefWebPanel` / `TestDockDropRetarget` / `TestViewportGraphLifecycle` / `TestProjectRenderPipelines` / `TestViewportGraphs` / `TestReferencedSceneMeshes` / `TestGeneratedAssetCodecs` / `TestScopedScriptTasks` / `TestEditorAssetBrowser` / `TestWebRenderSpike` / `TestSourceImporters` / `TestCodeSourceDisplay` / `TestUnifiedContentModel`。
 
 `TestCSharpImporter` 由 `resource-importer-refactor` 加入（**第 21 条，`--list` 里最后一行，全量里必须排在 `TestCSharpWindowCallbacks` 之前**，因为它依赖 C# 运行时；同时它会在 Vulkan 上重导入一次着色器库，之后只剩那条关运行时的用例）。两段判据：① **导入器级字节对拍** —— 启动时那一次 `ScanSourceDirectory` 已把 `<后端>ShaderLibrary.shLib` 写到资源根，测试算它的 SHA-256 并与**改动前**（2026-11-22 20:02 的 tester 运行，存档 `openspec/changes/resource-importer-refactor/evidence/2.2-改前字节.txt`）逐字节比：Vulkan `7a3d7d0c…7c81`、D3D12 `5d9551ca…93f3`；② **C# 导入器端到端** —— `Scripting/Managed/ResourceImporterProbe.cs` 按 `CASCADED_CSHARP_IMPORTER_PHASE` 阶段机真跑"造 C# 导入器 / 第一次扫描 / 第二次扫描（源目录不存在）/ 报序列化计数"，把句柄、保活计数、Produce 次数写进 `CASCADED_CSHARP_IMPORTER_READINGS`；C++ 侧经 `GetInterfaceApiForTest(11/12)` 取 **CSharpHost 的**两张反向函数表，`ResolveImpl` 后 `AddImporter`，再跑两次 `ScanSourceDirectory` 并断言：同一导入器实例一次 `Produce()` 产两条（两条路径 `HasResource` 真、`GetResource` 是同一实例、不是同一个对象）、写字节钉死 `{C5,01}` / `{C5,02}` 且落盘字节相同、`CreateProxy` 之后保活 1、第二次扫描（传入不存在的源目录）**不早退**且重导入**换掉旧对象**（两个旧借用句柄都按代际失效 = 重复释放 1001、C# 侧 `ReferenceEquals` 判新；**不用旧句柄的保活读数**——`ReverseKeepAliveCount` 只按槽位下标查表，旧槽位可能被第二轮新代理复用，实测旧 A 会读到 1）、C++ 对照导入器（声明自己的源根）的产出在两轮里都注册且落盘、C++ 对照资源释放后 `GetOrLoadResource` 真读盘回读成功、C# 资源 `Deserialize` 抛 1013 且不动批、`ReleaseResource` 后保活 1→0。**怎么把它弄红**：把管线改回 `get_or_create` 式注册 ⇒ `E_IMPORTER_REPLACE`；把 `SerializeAll` 挪回早退之后 ⇒ 第二次扫描后对照资源不再落盘 ⇒ `E_IMPORTER_CONTRAST_FILE_2`；让 C# 的 `NextResource` 复用同一对象 ⇒ `E_IMPORTER_ONE_RESOURCE` / `E_IMPORTER_NEW_OBJECTS`；把着色器导入器的清集合或 `output` 交出的对象改错 ⇒ `E_IMPORTER_SHLIB_BYTES`；把 `kBindingPolicies` 的 11/12 行删掉 ⇒ 阶段一就 `E_IMPORTER_TABLE`。
 
@@ -577,6 +577,37 @@ python Tools/profile_graph_submission.py --backend d3d12 --output tmp/g1-after
 
 正常输出包含 verified 105 uploads 与 queue dependencies 24。checks.csv 应无局部围栏重建，历史采样的 fenceRebuild 字段仍可解析。
 
+## 普通图提交与延迟回收
+
+用两套后端分别执行。每条命令都启动独立进程，故障注入仅在 Debug 下生效。
+
+```powershell
+$tester = 'out/build/x64-debug/bin/GPUBackendTester.exe'
+foreach ($api in 'vulkan','d3d12') {
+    & $tester --backend $api --test TestOrdinaryGraphRetirement --headless 1
+    try {
+        $env:CASCADED_TEST_FAIL_GRAPH_HANDOFF = '1'
+        $env:CASCADED_TEST_ORDINARY_HANDOFF = '1'
+        & $tester --backend $api --test TestDeferredGraphQueues --headless 1
+    } finally {
+        Remove-Item Env:CASCADED_TEST_FAIL_GRAPH_HANDOFF,Env:CASCADED_TEST_ORDINARY_HANDOFF
+    }
+}
+try {
+    $env:CASCADED_TEST_DISABLE_TIMELINE = '1'
+    & $tester --backend vulkan --test TestOrdinaryGraphRetirement --headless 1
+} finally {
+    Remove-Item Env:CASCADED_TEST_DISABLE_TIMELINE
+}
+python Tools/check_gpu_timing.py
+python Tools/check_submission_pairs.py
+python Tools/profile_graph_submission.py --self-test
+```
+
+Debug 用独立信号暂时阻塞真实图形队列，进入池满等待时由另一线程放行，750 毫秒后强制放行防止卡死。正常路径要求 `[ordinary]` 前两次 Vulkan 或前四次 D3D12 返回时完成查询仍为 Pending（query=1），所用上下文各不相同，下一次才出现 contextWait。超时放行不能算通过。禁用时间线后改查每张纯图形图一次同步等待。返回后立刻改写借用的上传字节，随后重复录制同一个图并切换采样视图，核验 12 组像素和 WaitIdle 后最后引用释放。故障测试要求普通入口不重播已提交前缀，后续提交被拒绝。
+
+`TestCefWebPanel` 与 `TestEditorAgentControl` 使用同一编辑器监听地址。验证面板图外复制与编辑器生命周期时依次运行，避免端口冲突。
+
 ## Vulkan 提交合并和同步回归
 
 ```powershell
@@ -585,9 +616,9 @@ python Tools/profile_graph_submission.py --backend vulkan --verify-merged --outp
 python Tools/check_viewport_lifecycle.py --backend vulkan --build out/build/x64-relWithDebugInfo --results tmp/g2-views
 ```
 
-check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，需要安装 Vulkan SDK 的验证层。该检查与正式计时分开。TestDoublePass 将已知颜色经过五张临时图像传递到外部目标，连续八轮验证全部像素并要求实际发生别名复用，每张图只有一次提交和一次围栏等待。另跑异步计算、上传、GPU 计时、采样纹理和常量颜色。即便测试程序返回成功，VUID、同步错误或未确认验证层启用也会失败。使用 --backend d3d12 可单独执行 G1 回归。
+check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，需要安装 Vulkan SDK 的验证层。该检查与正式计时分开。TestDoublePass 将已知颜色经过五张临时图像传递到外部目标，连续八轮验证全部像素并要求实际发生别名复用，每张图只提交一次。同步路径等待一次，延迟路径须保留完成点且没有批次 CPU 等待。另跑异步计算、上传、GPU 计时、采样纹理和常量颜色。即便测试程序返回成功，VUID、同步错误或未确认验证层启用也会失败。使用 --backend d3d12 可单独执行 G1 回归。
 
---verify-merged 仅用于三个已知纯图形队列样例，核对有诊断事件的每一帧。带独立计算命令的其他图仍按原队列依赖提交。
+--verify-merged 仅用于三个已知纯图形队列样例，逐次核对有诊断事件的图。deferredSubmit 在可靠信号和资源保活建立后标记，contextWait 表示等待回收执行上下文，batchWait 表示同步等待批次。旧样本仍按原有等待计数复算。带独立计算命令的其他图仍按原队列依赖提交。
 
 ### G3 Vulkan 提交对照
 

@@ -10,7 +10,7 @@
   2 = 判据自身失效（找不到被检查的文件或函数体）—— 此时退出码 1 没有意义
 
 做法：读取源文件 → 剥注释 → 定位 `void <类>::ExecuteGraph(` 的签名 → 用花括号配平取出函数体
-→ 在函数体里查禁用标记。禁用标记按"后端 + 通用"分两组，命中任意一个即判违反。
+→ 沿普通入口追踪至执行器并查禁用标记。禁用标记按"后端 + 通用"分两组，命中任意一个即判违反。
 """
 
 import re
@@ -91,17 +91,32 @@ def main() -> int:
         if not path.is_file():
             print(f"找不到 {backend} 的后端源文件：{relative_path} —— 判据自身失效", file=sys.stderr)
             return 2
-        body = extract_function_body(strip_comments(path.read_text(encoding="utf-8", errors="replace")), signature)
+        source = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+        owner = signature.split("::")[0].split()[-1]
+        body = extract_function_body(source, signature)
         if body is None:
-            print(f"{backend}: 在 {relative_path} 里找不到普通 ExecuteGraph 的函数体 —— 判据自身失效",
-                  file=sys.stderr)
+            print(f"{backend}: 找不到普通入口", file=sys.stderr)
             return 2
-        # 非空判据：普通 ExecuteGraph 的真实函数体一定会把图交给执行器（`CompileAndExecute`）。
-        # 没有它说明取到的不是那段代码（例如签名匹配到了别处），此时"干净"没有意义。
-        if "CompileAndExecute" not in body:
-            print(f"{backend}: 取到的 ExecuteGraph 函数体里没有 CompileAndExecute，判据不可信 —— 判据自身失效",
-                  file=sys.stderr)
+        # 允许普通入口把提交委托给共享实现。调用链断开时，不能用空壳通过检查。
+        shared_name = "ExecuteGraphImpl" if backend == "vulkan" else "ExecuteGraphInternal"
+        if re.search(r"\bExecuteGraphDeferred\s*\(", body):
+            deferred = extract_function_body(source, owner + "::ExecuteGraphDeferred(")
+            if deferred is None:
+                return 2
+            body += "\n" + deferred
+        shared = extract_function_body(source, owner + "::" + shared_name + "(")
+        if not shared or "CompileAndExecute" not in shared or shared_name + "(" not in body:
+            print(f"{backend}: 无法追踪普通入口到 CompileAndExecute", file=sys.stderr)
             return 2
+        if backend == "vulkan":
+            # 普通入口必须省略计时参数或传空指针。只有显式计时才允许挂记录器。
+            calls = re.findall(r"ExecuteGraphImpl\(([^;]+)\)\s*;", body)
+            if not calls or any(len(c.split(",")) > 3 and c.split(",")[3].strip() != "nullptr"
+                                for c in calls):
+                problems.append("Vulkan 普通执行路径无法证明计时参数为空")
+            shared = re.sub(r"if\s*\(timing\)\s*executor->SetTimingRecorder\(timing->get\(\)\);",
+                            "", shared)
+        body += "\n" + shared
         checked += 1
 
         hits = [token for token in FORBIDDEN if token in body]

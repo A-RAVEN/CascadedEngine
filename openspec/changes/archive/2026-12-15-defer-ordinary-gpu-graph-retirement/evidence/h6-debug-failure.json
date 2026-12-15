@@ -1,0 +1,28 @@
+{
+  "binary": {
+    "GPUBackendTester.exe": "36f2cd51970b8a770f73c3a4ce5e7f6604a7eecc3c96da64456e95c3dba7b977",
+    "VulkanRenderBackend.dll": "7ca0e919237f94fe21aa2b28b15fc03a24e07032ff12c4e5a63472166ce1fc39",
+    "D3D12RenderBackend.dll": "83cc0c2efce7f268b1ed9f69ccfc3fa9efe9db7ecfa4a10b3fb2c2d72d6b8f6e"
+  },
+  "cases": [
+    {
+      "backend": "vulkan",
+      "test": "TestDeferredGraphQueues",
+      "status": "pass",
+      "events": [
+        "[graph-fence] compute write status=3 error=0 submitted=2 count=1 deferred=1 direct=0 compute=1 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] injected handoff failure isolated; submitted=2 signaled=2"
+      ]
+    },
+    {
+      "backend": "d3d12",
+      "test": "TestDeferredGraphQueues",
+      "status": "pass",
+      "events": [
+        "[graph-use] compatibleReadWait=3 overwriteWait=7",
+        "[graph-fence] compute write status=3 error=0 submitted=2 count=1 deferred=1 direct=0 compute=1 copy=0 queueWaits=0 batchWaits=0",
+        "[graph-fence] injected handoff failure isolated; submitted=3 signaled=2"
+      ]
+    }
+  ]
+}

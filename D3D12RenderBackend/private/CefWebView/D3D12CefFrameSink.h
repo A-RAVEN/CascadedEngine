@@ -10,7 +10,7 @@
 //   * CopyResource + 自有 fence CPU 等（回调内完成）。
 //
 // 屏障：用 **legacy `ResourceBarrier`**（与 spike 实测通过的 `Test/CefOsrSpike/d3d12_copy.cpp` 逐行对齐）：
-// 目标由本类独占、状态自记（COMMON ↔ COPY_DEST），源带 ALLOW_SIMULTANEOUS_ACCESS、全程 COMMON 不做转换；
+// 复用目标前确认图读取完成并移交到 COMMON，之后仍走 COMMON ↔ COPY_DEST 的拷贝。源全程 COMMON；
 // 拷完把引擎对该纹理的记录状态重置成 `InitializedState()`，下一次引擎使用时从 UNDEFINED 起跳。
 // （初版用增强屏障 `ID3D12GraphicsCommandList7::Barrier`，实测首帧 Close 返回 0x80070057、命令列表卡在
 //  未关闭状态导致后续 Reset 连环失败 —— 该通路不可用，见 evidence/1.1-2.1-红态-拷贝失败.txt。）
@@ -44,7 +44,7 @@ namespace graphics_backend
 	private:
 		bool EnsureCommandObjects(std::string& error);
 		bool EnsureTarget(uint32_t width, uint32_t height, uint32_t dxgiFormat, std::string& error);
-		bool SubmitAndWait(std::string& error);
+		bool SubmitAndWait(ID3D12Resource* source, std::string& error);
 		bool Fail(std::string message) { m_LastError = std::move(message); return false; }
 		void ReleaseTarget();
 
@@ -63,7 +63,7 @@ namespace graphics_backend
 		uint32_t m_TargetWidth = 0;
 		uint32_t m_TargetHeight = 0;
 		uint32_t m_TargetFormat = 0;
-		D3D12_RESOURCE_STATES m_TargetState = D3D12_RESOURCE_STATE_COMMON;
+		Microsoft::WRL::ComPtr<ID3D12Resource> m_UnconfirmedSource;
 		bool m_SourceFlagLogged = false;
 	};
 

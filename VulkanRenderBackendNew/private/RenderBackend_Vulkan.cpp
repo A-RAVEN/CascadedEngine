@@ -32,6 +32,21 @@ namespace vk::detail {
 
 GRAPH_DEPENDENCY_PROBE_EXPORT()
 
+#ifndef NDEBUG
+static thread_local graphics_backend::GraphSubmissionResult lastOrdinaryGraphResult;
+extern "C" __declspec(dllexport) void TestOrdinaryGraphResult(
+	graphics_backend::GraphSubmissionResult* out) noexcept
+{
+	if (out) *out = lastOrdinaryGraphResult;
+}
+
+extern "C" __declspec(dllexport) bool TestGraphQueueGate(
+	graphics_backend::CRenderBackend* backend, int action) noexcept
+{
+	return backend && static_cast<graphics_backend::RenderBackend_Vulkan*>(backend)->TestQueueGate(action);
+}
+#endif
+
 // Global validation log file + setter (exported for GetProcAddress in Main.cpp)
 static FILE* g_ValidationLogFile = nullptr;
 
@@ -534,9 +549,91 @@ namespace graphics_backend
 
 		CA_LOG_INFO("VulkanRenderBackend initialized successfully");
 	}
+#ifndef NDEBUG
+	bool RenderBackend_Vulkan::TestQueueGate(int action) noexcept
+	{
+		try
+		{
+			if (action == 0)
+			{
+				std::lock_guard submissionLock(m_GraphExecutionMutex);
+				std::lock_guard gateLock(m_TestGateMutex);
+				if (!m_Device || !HasGraphTimeline() || m_TestGateSemaphore) return false;
+
+				vk::SemaphoreTypeCreateInfo type(vk::SemaphoreType::eTimeline, 0);
+				vk::SemaphoreCreateInfo createInfo{};
+				createInfo.pNext = &type;
+				vk::Semaphore semaphore;
+				vk::Fence fence;
+				try
+				{
+					semaphore = m_Device.createSemaphore(createInfo);
+					fence = m_Device.createFence(vk::FenceCreateInfo{});
+					uint64_t const value = 1;
+					vk::TimelineSemaphoreSubmitInfo values(1, &value, 0, nullptr);
+					vk::PipelineStageFlags stage = vk::PipelineStageFlagBits::eAllCommands;
+					vk::SubmitInfo submit{};
+					submit.pNext = &values;
+					submit.waitSemaphoreCount = 1;
+					submit.pWaitSemaphores = &semaphore;
+					submit.pWaitDstStageMask = &stage;
+					m_Device.getQueue(m_QueueContext.GetGraphicsQueueFamily(), 0).submit(submit, fence);
+				}
+				catch (...)
+				{
+					if (fence) m_Device.destroyFence(fence);
+					if (semaphore) m_Device.destroySemaphore(semaphore);
+					throw;
+				}
+				m_TestGateSemaphore = semaphore;
+				m_TestGateFence = fence;
+				m_TestGateSignaled = false;
+				return true;
+			}
+
+			// The watchdog must be able to open the gate while a synchronous
+			// submission holds the graph mutex and is waiting for completion.
+			std::lock_guard gateLock(m_TestGateMutex);
+			if (!m_TestGateSemaphore) return false;
+			if (action == 1)
+			{
+				if (!m_TestGateSignaled)
+				{
+					m_Device.signalSemaphore(vk::SemaphoreSignalInfo(m_TestGateSemaphore, 1));
+					m_TestGateSignaled = true;
+				}
+				return true;
+			}
+			if (action == 2)
+			{
+				try
+				{
+					if (m_Device.getFenceStatus(m_TestGateFence) != vk::Result::eSuccess) return false;
+				}
+				catch (vk::DeviceLostError const&) {}
+				m_Device.destroyFence(m_TestGateFence);
+				m_Device.destroySemaphore(m_TestGateSemaphore);
+				m_TestGateFence = nullptr;
+				m_TestGateSemaphore = nullptr;
+				return true;
+			}
+		}
+		catch (...) {}
+		return false;
+	}
+#endif
+
 	void RenderBackend_Vulkan::ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
 	{
-		ExecuteGraphTracked(scheduler, graph);
+		(void)scheduler;
+		std::unique_lock lock(m_GraphExecutionMutex);
+		auto const result = ExecuteGraphImpl(graph, lock, CanDeferGraph(graph), nullptr, true);
+		if (result.Failed())
+			CA_LOG_WARN("Vulkan ordinary graph failed: status={}, error={}, accepted={}",
+				static_cast<int>(result.status), static_cast<int>(result.error), result.submissions);
+#ifndef NDEBUG
+		lastOrdinaryGraphResult = result;
+#endif
 	}
 
 	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphTracked(
@@ -552,10 +649,14 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
-		// On older WSI implementations retain the synchronous presentation
-		// path. A queue timeline cannot prove presentation-engine completion.
-		bool const present = graph && !graph->GetFinalizePass().m_PresentBackBuffers.empty();
-		return ExecuteGraphImpl(graph, lock, HasGraphTimeline() && (!present || HasPresentFences()));
+		return ExecuteGraphImpl(graph, lock, CanDeferGraph(graph));
+	}
+
+	bool RenderBackend_Vulkan::CanDeferGraph(castl::shared_ptr<GPUGraph> const& graph) const
+	{
+		// GPU completion cannot establish that an unextended swapchain's
+		// presentation engine has released its images or semaphores.
+		return graph && HasGraphTimeline() && (!graph->HasPresentation() || HasPresentFences());
 	}
 
 	GPUFencePoint RenderBackend_Vulkan::SubmitGraphBatch(vk::Queue queue, EGPUQueueType type,
@@ -628,6 +729,8 @@ namespace graphics_backend
 	GPUWaitStatus RenderBackend_Vulkan::WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs)
 	{
 		if (points.Empty()) return GPUWaitStatus::Complete;
+		std::shared_lock lifetime(m_GraphDeviceLifetime);
+		if (!m_Device || m_Released) return GPUWaitStatus::Invalid;
 		if (points.owner != reinterpret_cast<uintptr_t>(this) ||
 			points.generation != m_GraphGeneration || points.Value(EGPUQueueType::eCopy))
 			return GPUWaitStatus::Invalid;
@@ -667,31 +770,75 @@ namespace graphics_backend
 		}
 	}
 
-	GPUWaitStatus RenderBackend_Vulkan::RetireDeferred(std::unique_lock<std::mutex>& lock, bool drain)
+	namespace
 	{
+		template<size_t SlotCount>
+		constexpr size_t PreferredAvailableContext(std::array<bool, SlotCount> const& available, size_t preferred)
+		{
+			for (size_t offset = 0; offset < SlotCount; ++offset)
+			{
+				auto const slot = (preferred + offset) % SlotCount;
+				if (available[slot]) return slot;
+			}
+			return SlotCount;
+		}
+
+		static_assert(PreferredAvailableContext(std::array{false, true}, 0) == 1);
+		static_assert(PreferredAvailableContext(std::array{true, false}, 1) == 0);
+		static_assert(PreferredAvailableContext(std::array{true, true}, 1) == 1);
+		static_assert(PreferredAvailableContext(std::array{false, false}, 0) == 2);
+	}
+
+	GPUWaitStatus RenderBackend_Vulkan::RetireDeferred(
+		std::unique_lock<std::mutex>& lock, bool drain, size_t* selected)
+	{
+		auto const generation = m_GraphGeneration;
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		for (;;)
 		{
-			GPUCompletionSet waitFor;
-			auto const next = m_GPUFrameManager.NextContextIndex();
-			for (size_t i = 0; i < m_DeferredGraphs.size(); ++i)
-			{
-				auto& frame = m_DeferredGraphs[i];
-				if (!frame.executor) continue;
-				auto const state = WaitGraphPoints(frame.points, 0);
-				if (state == GPUWaitStatus::Complete)
-				{
-					frame.executor->Release();
-					frame = {};
-				}
-				else if (state != GPUWaitStatus::Pending)
-					return state;
-				else if (drain || i == next)
-					waitFor.Merge(frame.points);
-			}
-			if (waitFor.Empty()) return GPUWaitStatus::Complete;
+			if (!m_Device || m_Released || m_GraphGeneration != generation)
+				return GPUWaitStatus::Invalid;
+			if (m_GraphExecutionFailure != GraphError::None)
+				return m_GraphExecutionFailure == GraphError::DeviceLost ? GPUWaitStatus::DeviceLost : GPUWaitStatus::Failed;
 
+			GPUCompletionSet waitFor;
+			auto const preferred = m_GPUFrameManager.NextContextIndex();
+			std::array<bool, GraphSlotCount> available{};
+			for (size_t offset = 0; offset < m_DeferredGraphs.size(); ++offset)
+			{
+				auto const slot = (preferred + offset) % m_DeferredGraphs.size();
+				auto& frame = m_DeferredGraphs[slot];
+				if (frame.executor)
+				{
+					auto const state = WaitGraphPoints(frame.points, 0);
+					if (state == GPUWaitStatus::Complete)
+					{
+						frame.executor->Release();
+						frame = {};
+					}
+					else if (state != GPUWaitStatus::Pending)
+						return state;
+					else if (drain || waitFor.Empty())
+						waitFor.Merge(frame.points);
+				}
+				available[slot] = !frame.executor;
+			}
+			auto const freeSlot = PreferredAvailableContext(available, preferred);
+			if ((!drain && freeSlot != m_DeferredGraphs.size()) || waitFor.Empty())
+			{
+				if (selected) *selected = freeSlot;
+				return GPUWaitStatus::Complete;
+			}
+
+			auto const remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(
+				deadline - std::chrono::steady_clock::now()).count();
+			if (remaining <= 0) return GPUWaitStatus::Timeout;
 			lock.unlock();
-			auto status = WaitGraphPoints(waitFor, 5000000000ULL);
+			GPUWaitStatus status;
+			{
+				graph_probe::Span wait(drain ? "drainWait" : "contextWait");
+				status = WaitGraphPoints(waitFor, static_cast<uint64_t>(remaining));
+			}
 			lock.lock();
 			if (status != GPUWaitStatus::Complete) return status;
 		}
@@ -706,7 +853,7 @@ namespace graphics_backend
 
 	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphImpl(
 		castl::shared_ptr<GPUGraph> const& graph, std::unique_lock<std::mutex>& lock, bool deferred,
-		std::unique_ptr<VulkanGPUTiming>* timing)
+		std::unique_ptr<VulkanGPUTiming>* timing, bool ordinary)
 	{
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase("validate");
@@ -721,19 +868,19 @@ namespace graphics_backend
 			result.status = GraphStatus::Empty;
 			return result;
 		}
-		auto const retired = RetireDeferred(lock, !deferred);
+		size_t slot = 0;
+		auto const retired = RetireDeferred(lock, !deferred, &slot);
 		if (retired != GPUWaitStatus::Complete)
 		{
-			result.Fail(retired == GPUWaitStatus::Timeout ? GraphError::Timeout :
-				retired == GPUWaitStatus::DeviceLost ? GraphError::DeviceLost : GraphError::Wait);
-			return result;
-		}
-		if (m_GraphExecutionFailure != GraphError::None)
-		{
-			if (m_GraphExecutionFailure == GraphError::DeviceLost)
+			if (retired == GPUWaitStatus::DeviceLost)
+			{
+				m_GraphExecutionFailure = GraphError::DeviceLost;
 				result.Fail(GraphError::DeviceLost);
-			else
+			}
+			else if (m_GraphExecutionFailure != GraphError::None)
 				result.status = GraphStatus::Rejected;
+			else
+				result.Fail(retired == GPUWaitStatus::Timeout ? GraphError::Timeout : GraphError::Wait);
 			return result;
 		}
 
@@ -743,13 +890,12 @@ namespace graphics_backend
 		executor->Submission().points.owner = reinterpret_cast<uintptr_t>(this);
 		executor->Submission().points.generation = m_GraphGeneration;
 		executor->Submission().deferred = deferred;
-		auto const slot = m_GPUFrameManager.NextContextIndex();
 		if (timing)
 			executor->SetTimingRecorder(timing->get());
 		try
 		{
 			phase.Next("slot");
-			auto frameContext = m_GPUFrameManager.AquireFrameContext();
+			auto frameContext = m_GPUFrameManager.AquireFrameContext(slot);
 			{ graph_probe::Span acquired("backendContext", reinterpret_cast<void*>(slot + 1)); }
 			phase.Next("executor");
 			executor->CompileAndExecute(graph, std::move(frameContext));
@@ -777,13 +923,18 @@ namespace graphics_backend
 			if (timing)
 				m_QuarantinedTiming = std::move(*timing);
 		}
-		else if (deferred && !result.points.Empty())
+		else if (result.deferred && !result.points.Empty())
 		{
 			m_DeferredGraphs[slot] = {std::move(executor), graph, result.points};
 		}
 		else
 		{
 			executor->Release();
+		}
+		if (ordinary && result.deferred && result.status == GraphStatus::Success &&
+			!result.Failed() && !result.points.Empty() && result.signaledMask == result.submittedMask)
+		{
+			graph_probe::Span submitted("deferredSubmit");
 		}
 		return result;
 	}
@@ -883,7 +1034,12 @@ namespace graphics_backend
 		// critically, prevents the WaitIdle() at the top from null-derefing an un-initialized GPU
 		// frame manager (GetDevice() = pApp->GetVulkanDevice() with pApp unset) on the Init-fail
 		// path.
+		std::unique_lock submissionLock(m_GraphExecutionMutex);
 		if (m_Released) return;
+#ifndef NDEBUG
+		TestQueueGate(1);
+#endif
+		std::unique_lock deviceLifetime(m_GraphDeviceLifetime);
 		m_Released = true;
 
 		// editor-web-render-spike 5.2：先注销/销毁非绑定面 Vulkan 适配器（它持有自己的 VkDevice；
@@ -932,6 +1088,9 @@ namespace graphics_backend
 			}
 		}
 
+#ifndef NDEBUG
+		TestQueueGate(2);
+#endif
 		for (auto& frame : m_DeferredGraphs)
 		{
 			if (frame.executor) frame.executor->Release();
@@ -1103,14 +1262,18 @@ namespace graphics_backend
 		VulkanBuffer* raw = new VulkanBuffer();
 		InitSubObj(raw);
 		raw->Init(descriptor, usageFlags);
-		return castl::shared_ptr<GPUBuffer>(raw, [](VulkanBuffer* p) { p->Release(); delete p; });
+		auto owned = castl::shared_ptr<GPUBuffer>(raw, [](VulkanBuffer* p) { p->Release(); delete p; });
+		raw->m_RecordingOwner = owned;
+		return owned;
 	}
 	castl::shared_ptr<GPUTexture> RenderBackend_Vulkan::CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType)
 	{
 		VulkanTexture* raw = new VulkanTexture();
 		InitSubObj(raw);
 		raw->Init(inDescriptor, accessType);
-		return castl::shared_ptr<GPUTexture>(raw, [](VulkanTexture* p) { p->Release(); delete p; });
+		auto owned = castl::shared_ptr<GPUTexture>(raw, [](VulkanTexture* p) { p->Release(); delete p; });
+		raw->m_RecordingOwner = owned;
+		return owned;
 	}
 	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStruct(cacore::NameHash const& structType)
 	{
@@ -1171,6 +1334,7 @@ namespace graphics_backend
 		auto windowHandle = castl::make_shared<VulkanWindowHandle>();
 		InitSubObj(windowHandle.get());
 		windowHandle->Init(window);
+		windowHandle->m_RecordingOwner = windowHandle;
 
 		m_WindowHandles[window.get()] = windowHandle;
 		return windowHandle;
@@ -1180,12 +1344,19 @@ namespace graphics_backend
 		graph_probe::Span idle("idle");
 		std::unique_lock lock(m_GraphExecutionMutex);
 		m_Device.waitIdle();
+		ReleaseCompletedGraphContexts();
+	}
+
+	// The caller holds the submission lock and has already waited for the device.
+	void RenderBackend_Vulkan::ReleaseCompletedGraphContexts()
+	{
 		for (auto& frame : m_DeferredGraphs)
 		{
 			if (frame.executor) frame.executor->Release();
 			frame = {};
 		}
 	}
+
 	bool RenderBackend_Vulkan::AnyWindowRunning()
 	{
 		for (auto it = m_WindowHandles.begin(); it != m_WindowHandles.end(); )

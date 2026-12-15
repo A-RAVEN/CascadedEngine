@@ -24,12 +24,12 @@ def plan(trial):
     return SCHEDULE[:WARMUP_END] + ticks + SCHEDULE[SCHEDULE.index('capture'):]
 
 
-def check_block(surface, trial, block, path, counts):
+def check_block(surface, trial, block, path, counts, deferred=0):
     if order(trial)[block] != path:
         raise ValueError(f'wrong path at {trial}/{block}')
     window = int(surface == 'window')
     expected = (4 if path == 'batch' else 2) if window else 1
-    if counts != (expected, expected, window, 1 + window):
+    if not 0 <= deferred <= expected or counts != (expected, expected - deferred, window, 1 + window):
         raise ValueError(f'{surface} {trial}/{block}: {path} got {counts}')
 
 
@@ -41,7 +41,7 @@ def collect(build, folder, processes):
     with telemetry(folder), gzip.open(folder / 'blocks.csv.gz', 'wt', newline='') as f:
         writer = csv.writer(f, lineterminator='\n')
         writer.writerow(['surface', 'trial', 'block', 'path', 'dispatch', 'batchWait', 'present', 'idle',
-                         'pixels', 'resize', 'processStartNs', *[f'tick{i}Ns' for i in range(LENGTH)]])
+                         'deferredDispatch', 'pixels', 'resize', 'processStartNs', *[f'tick{i}Ns' for i in range(LENGTH)]])
         for trial in range(processes):
             for surface in (SURFACES if trial % 2 == 0 else SURFACES[::-1]):
                 start = time.time_ns()
@@ -52,9 +52,10 @@ def collect(build, folder, processes):
                     i = WARMUP_END + block * (1 + LENGTH)
                     audit = frames[i][2]
                     counts = tuple(audit[key] for key in ('dispatch', 'batchWait', 'present', 'idle'))
-                    check_block(surface, trial, block, path, counts)
+                    deferred = audit['deferredDispatch']
+                    check_block(surface, trial, block, path, counts, deferred)
                     durations = [frame[1]['tick'] for frame in frames[i+1:i+1+LENGTH]]
-                    writer.writerow([surface, trial, block, path, *counts, pixels, resize, start, *durations])
+                    writer.writerow([surface, trial, block, path, *counts, deferred, pixels, resize, start, *durations])
                 f.flush()
                 if fingerprint(build, 'Mesh3D') != hashes:
                     raise ValueError('binaries changed')
@@ -82,7 +83,7 @@ def summarize(folder):
             if pixels.setdefault(surface, row['pixels']) != row['pixels']:
                 raise ValueError('pixel mismatch across starting paths')
             counts = tuple(int(row[k]) for k in ('dispatch', 'batchWait', 'present', 'idle'))
-            check_block(surface, trial, block, path, counts)
+            check_block(surface, trial, block, path, counts, int(row.get('deferredDispatch', 0)))
             values = [int(row[f'tick{i}Ns']) for i in range(LENGTH)]
             if min(values) <= 0:
                 raise ValueError('invalid tick')

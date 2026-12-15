@@ -49,5 +49,5 @@ dl{margin:0}dt{margin-top:1em}dd{margin:0}footer{margin-top:2.6em;padding-top:14
 <dt>H5　收窄跨图等待</dt><dd>用 X 与 Y 的例子验证无关工作可以继续，并用读后覆写验证必要等待没有漏掉。整图回收仍须覆盖所有实际使用。</dd>
 <dt>H6　单独评审普通调用的返回语义</dt><dd>先确认哪些调用者在返回后立刻改写内存、读回或释放资源。具备完整保活条件后才允许普通入口提前返回，条件不足时保留同步路径。</dd>
 </dl>
-<footer>审计基线为 123efc2 至 be92e6b。结论来自代码、现行规范及已归档试验。H4–H6 均为提案，尚未改变运行行为。</footer>
+<footer>审计基线为 123efc2 至 be92e6b。结论来自代码、现行规范及已归档试验。以上为改动前的判断。2026 年 12 月 15 日，H4–H6 已归档。视口试验已移除，跨图等待按资源计算，普通提交可在 GPU 完成前返回。<a href="design.html#graph-sync">查看现行调用规则</a>。</footer>
 </main></body></html>

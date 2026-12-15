@@ -683,8 +683,11 @@ namespace graphics_backend
 
 				D3D2ShaderStruct const* pStruct = cbufferData.second;
 				ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(pStruct->GetCBufferSize());
-				UINT8* mappedStagingData;
-				stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData));
+				UINT8* mappedStagingData = nullptr;
+				ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
+				// A recycled upload page may contain uniforms from a previous
+				// graph. Unset members start at zero in this graph's snapshot.
+				memset(mappedStagingData, 0, pStruct->GetCBufferSize());
 				pStruct->ComputeMaxChildrenVersion();
 				pStruct->UpdateUniformBuffer(0, mappedStagingData, pStruct->GetCBufferSize(), 0);
 				stagingBuffer->Unmap(0, nullptr);
@@ -2230,16 +2233,14 @@ namespace graphics_backend
 					{
 						size_t rowPitch;
 						size_t slicePitch;
-						DirectX::ComputePitch(resourceDesc.Format, resourceDesc.Width, resourceDesc.Height
-							, rowPitch, slicePitch, DirectX::CP_FLAGS_NONE);
+						ThrowIfFailed(DirectX::ComputePitch(resourceDesc.Format, resourceDesc.Width, resourceDesc.Height
+							, rowPitch, slicePitch, DirectX::CP_FLAGS_NONE));
 						subresourceData.RowPitch = rowPitch;
 						subresourceData.SlicePitch = slicePitch;
 					}
-					//ThrowIfFailed(UpdateSubresources(pCommand, pImageResource, stagingBuffer, 0, 0, 1, &subresourceData));
-					ThrowIfFailed(UpdateSubresources(pCommand
-						, pImageResource, stagingBuffer
-						, 0
-						, subresourceNum, totalBytes, &layouts, &numRows, &rowSizeInBytes, &subresourceData));
+					if (UpdateSubresources(pCommand, pImageResource, stagingBuffer, 0,
+						subresourceNum, totalBytes, &layouts, &numRows, &rowSizeInBytes, &subresourceData) == 0)
+						ThrowIfFailed(E_FAIL);
 				}
 				for (auto& bufferUploads : transferPass.m_BufferDataUploads)
 				{
@@ -2247,8 +2248,8 @@ namespace graphics_backend
 					auto pBufferResource = resourceManager.GetBufferD3D12Resource(targetBufferHandle);
 
 					ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(dataRef.dataSize);
-					UINT8* mappedStagingData;
-					stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData));
+					UINT8* mappedStagingData = nullptr;
+					ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
 					auto pData = dataRef.copied ? dataHolder.GetPtr(dataRef.dataIndex) : dataRef.pData;
 					memcpy(mappedStagingData, pData, dataRef.dataSize);
 					stagingBuffer->Unmap(0, nullptr);
@@ -2510,7 +2511,17 @@ namespace graphics_backend
 		// Snapshot independent strong references, since a recorded shader
 		// structure can subsequently be rebound to another resource.
 		for (auto const& item : imageLifeTimes)
-			if (!item.first.IsIntternal()) m_CurrentFrameContext->RetainImage(item.first);
+		{
+			auto const& image = item.first;
+			if (image.GetType() == ImageHandle::ImageType::External)
+			{
+				// CEF exposes a borrowed texture handle. Pin the native owner,
+				// since pinning the borrowed handle does not hold the allocation.
+				auto owner = image.GetTexturePtr<D3DImageObject>()->SubmissionOwner();
+				m_CurrentFrameContext->RetainImage(owner ? ImageHandle(owner) : image);
+			}
+			else if (!image.IsIntternal()) m_CurrentFrameContext->RetainImage(image);
+		}
 		for (auto const& item : bufferLifeTimes)
 			if (!item.first.IsIntternal()) m_CurrentFrameContext->RetainBuffer(item.first);
 

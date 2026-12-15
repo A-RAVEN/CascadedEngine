@@ -156,13 +156,7 @@ namespace graphics_backend
 		{
 			return true;
 		}
-		// 面板内容区尺寸变化 ⇒ 重建 pooled 目标（3.3 的尺寸跟随路径）。旧目标可能仍被上一帧的
-		// ImGui 采样图引用，先等 GPU 空闲再释放；Vulkan 在设备仍引用 VkImage 时销毁它是未定义行为
-		//（`DockingSceneTarget.EnsureSize` 对同一个“帧间重建外部纹理”问题用同一处置）。
-		if (m_Target != nullptr && m_Backend != nullptr)
-		{
-			m_Backend->WaitIdle();
-		}
+		// CopyFrame has already drained graph readers under the submission lock.
 		m_Target.reset();
 		m_TargetRaw = nullptr;
 		m_TargetTexture = nullptr;
@@ -257,6 +251,13 @@ namespace graphics_backend
 		if (sharedHandle == 0)
 		{
 			const std::string text = "E_CEF_VULKAN_HANDLE：共享句柄为空";
+			CopyError(error, errorCapacity, text);
+			return Fail(text);
+		}
+		std::unique_lock lock(m_Backend->m_GraphExecutionMutex);
+		if (!m_Backend->PrepareImmediateAccess(lock))
+		{
+			const std::string text = "E_CEF_VULKAN_TARGET: graph work did not retire before the external copy";
 			CopyError(error, errorCapacity, text);
 			return Fail(text);
 		}
@@ -415,6 +416,13 @@ namespace graphics_backend
 			CopyError(error, errorCapacity, setupError);
 			return Fail(setupError);
 		}
+		if (m_TargetTexture && m_TargetTexture->GetResourceState().queueType != EGPUQueueType::eDirect)
+		{
+			DestroySource(sourceImage, sourceMemory);
+			const std::string text = "E_CEF_VULKAN_TARGET: copy requires graphics queue ownership";
+			CopyError(error, errorCapacity, text);
+			return Fail(text);
+		}
 		try
 		{
 			m_CommandBuffer.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
@@ -436,18 +444,18 @@ namespace graphics_backend
 			                                {}, acquire);
 
 			const vk::Image targetImage = m_TargetTexture->GetImage();
+			auto const targetState = m_TargetTexture->GetResourceState();
 			vk::ImageMemoryBarrier toCopyDest;
-			toCopyDest.srcAccessMask = vk::AccessFlags{};
+			toCopyDest.srcAccessMask = targetState.accessFlags;
 			toCopyDest.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
-			toCopyDest.oldLayout = m_TargetTexture->GetCurrentLayout();
+			toCopyDest.oldLayout = targetState.imageLayout;
 			toCopyDest.newLayout = vk::ImageLayout::eTransferDstOptimal;
 			toCopyDest.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			toCopyDest.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			toCopyDest.image = targetImage;
 			toCopyDest.subresourceRange = ColorRange();
-			m_CommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
-			                                vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlags{}, {},
-			                                {}, toCopyDest);
+			m_CommandBuffer.pipelineBarrier(targetState.stageFlags, vk::PipelineStageFlagBits::eTransfer,
+			                                vk::DependencyFlags{}, {}, {}, toCopyDest);
 
 			vk::ImageCopy copyRegion;
 			copyRegion.srcSubresource = vk::ImageSubresourceLayers{}
@@ -507,12 +515,9 @@ namespace graphics_backend
 		// 4) 把引擎对这张纹理的 layout / 资源状态记录同步到实际状态（graph 下一次为采样发屏障时
 		//    必须从 SHADER_READ_ONLY_OPTIMAL 起跳，否则验证层报 oldLayout 与实际不符）。
 		m_TargetTexture->SetCurrentLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
-		m_TargetTexture->SetResourceState(VulkanResourceState{vk::AccessFlagBits::eShaderRead,
-		                                                      vk::PipelineStageFlagBits::eFragmentShader |
-		                                                          vk::PipelineStageFlagBits::eVertexShader |
-		                                                          vk::PipelineStageFlagBits::eComputeShader,
-		                                                      vk::ImageLayout::eShaderReadOnlyOptimal,
-		                                                      EGPUQueueType::eDirect, true});
+		m_TargetTexture->SetResourceState(VulkanResourceState{vk::AccessFlagBits::eTransferWrite,
+			vk::PipelineStageFlagBits::eTransfer, vk::ImageLayout::eShaderReadOnlyOptimal, EGPUQueueType::eDirect, true});
+		m_TargetTexture->GraphAccess().Clear();
 		return true;
 	}
 

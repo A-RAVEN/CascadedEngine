@@ -227,7 +227,7 @@ namespace graphics_backend
 	{
 		CA_ASSERT_BREAK(maxFrameCount > 0, "maxFrameCount must be > 0");
 		m_MaxFrameContexts = maxFrameCount;
-		m_FrameIndex = 0;
+		m_NextContextIndex = 0;
 
 		auto pApp = GetApp();
 		for (uint64_t i = 0; i < m_MaxFrameContexts; ++i)
@@ -239,13 +239,11 @@ namespace graphics_backend
 		}
 	}
 
-	VulkanGPUFrameManager::PFrameContext VulkanGPUFrameManager::AquireFrameContext()
+	VulkanGPUFrameManager::PFrameContext VulkanGPUFrameManager::AquireFrameContext(uint64_t contextIndex)
 	{
-		uint64_t currentFrame = m_FrameIndex;
-		++m_FrameIndex;
-		uint64_t contextID = currentFrame % m_MaxFrameContexts;
-		VulkanFrameContext& context = *m_FrameContexts[contextID];
+		VulkanFrameContext& context = *m_FrameContexts[contextIndex];
 		context.Aquire();
+		m_NextContextIndex = (contextIndex + 1) % m_MaxFrameContexts;
 
 		return PFrameContext(&context, [](VulkanFrameContext* pContext)
 		{

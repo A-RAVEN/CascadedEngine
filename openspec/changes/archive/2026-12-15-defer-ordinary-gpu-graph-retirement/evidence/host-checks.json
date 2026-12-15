@@ -1,0 +1,378 @@
+{
+  "lifecycle": {
+    "d3d12-automatic-offscreen": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "d3d12-automatic-window": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "d3d12-editor": {
+      "test": "TestEditorAgentControl",
+      "status": "pass"
+    },
+    "d3d12-explicit-offscreen": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "d3d12-explicit-window": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "vulkan-automatic-offscreen": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "vulkan-automatic-window": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "vulkan-editor": {
+      "test": "TestEditorAgentControl",
+      "status": "pass"
+    },
+    "vulkan-explicit-offscreen": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    },
+    "vulkan-explicit-window": {
+      "test": "TestViewportGraphLifecycle",
+      "status": "pass"
+    }
+  },
+  "viewport": {
+    "d3d12-Clear-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Clear-game-legacy": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Clear-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Clear-preview-legacy": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Empty-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Empty-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Mesh3D-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-Mesh3D-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-TestProjectRenderPipelines": {
+      "test": "TestProjectRenderPipelines",
+      "status": "pass"
+    },
+    "d3d12-TestReferencedSceneMeshes": {
+      "test": "TestReferencedSceneMeshes",
+      "status": "pass"
+    },
+    "d3d12-TwoPass2D-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "d3d12-TwoPass2D-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Clear-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Clear-game-legacy": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Clear-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Clear-preview-legacy": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Empty-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Empty-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Mesh3D-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-Mesh3D-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-TestProjectRenderPipelines": {
+      "test": "TestProjectRenderPipelines",
+      "status": "pass"
+    },
+    "vulkan-TestReferencedSceneMeshes": {
+      "test": "TestReferencedSceneMeshes",
+      "status": "pass"
+    },
+    "vulkan-TwoPass2D-game-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    },
+    "vulkan-TwoPass2D-preview-current": {
+      "test": "TestViewportGraphs",
+      "status": "pass"
+    }
+  },
+  "frame": {
+    "d3d12-TestComputeBuffer": {
+      "test": "TestComputeBuffer",
+      "status": "pass"
+    },
+    "d3d12-TestDoublePass": {
+      "test": "TestDoublePass",
+      "status": "pass"
+    },
+    "d3d12-TestGPUTiming": {
+      "test": "TestGPUTiming",
+      "status": "pass"
+    },
+    "d3d12-TestTriangleWithConstantColor": {
+      "test": "TestTriangleWithConstantColor",
+      "status": "pass"
+    },
+    "d3d12-TestTriangleWithImageBuffer": {
+      "test": "TestTriangleWithImageBuffer",
+      "status": "pass"
+    },
+    "vulkan-TestComputeBuffer": {
+      "test": "TestComputeBuffer",
+      "status": "pass",
+      "syncValidation": true
+    },
+    "vulkan-TestDoublePass": {
+      "test": "TestDoublePass",
+      "status": "pass",
+      "syncValidation": true,
+      "merged": [
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1",
+        "[merged] submits=1 waits=0 aliases=23 deferred=1"
+      ]
+    },
+    "vulkan-TestGPUTiming": {
+      "test": "TestGPUTiming",
+      "status": "pass",
+      "syncValidation": true
+    },
+    "vulkan-TestTriangleWithConstantColor": {
+      "test": "TestTriangleWithConstantColor",
+      "status": "pass",
+      "syncValidation": true
+    },
+    "vulkan-TestTriangleWithImageBuffer": {
+      "test": "TestTriangleWithImageBuffer",
+      "status": "pass",
+      "syncValidation": true
+    }
+  },
+  "cef": {
+    "d3d12-TestCefWebPanel": [
+      "TestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1492 ≤ 预热基线 1835、CEF 子进程 0）"
+    ],
+    "vulkan-TestCefWebPanel": [
+      "TestCefWebPanel 4.4：CefShutdown 后取点通过（handles 1438 ≤ 预热基线 1743、CEF 子进程 0）"
+    ]
+  },
+  "lifecycleNote": "Vulkan editor rerun in isolation after listener port conflict with concurrent CEF test.",
+  "debugProfile": [
+    {
+      "backend": "vulkan",
+      "project": "Mesh3D",
+      "surface": "window",
+      "trial": "0",
+      "mode": "off",
+      "pixels": "5200292676298989267",
+      "resize": "240x240",
+      "acquireImage": "1",
+      "aliasBoundary": "0",
+      "allocatorReset": "0",
+      "backendContext": "2",
+      "batchWait": "0",
+      "compile": "4",
+      "contextWait": "0",
+      "deferredSubmit": "2",
+      "dispatch": "2",
+      "drainWait": "0",
+      "executor": "2",
+      "fenceRebuild": "0",
+      "gpuQuery": "0",
+      "idle": "2",
+      "idleWait": "0",
+      "initialization": "0",
+      "main": "1",
+      "present": "1",
+      "presentFenceWait": "1",
+      "presentGraph": "1",
+      "queueWait": "0",
+      "record": "2",
+      "release": "2",
+      "resizeWait": "0",
+      "resources": "4",
+      "retire": "2",
+      "setup": "2",
+      "slot": "2",
+      "slotAcquire": "2",
+      "slotWait": "0",
+      "submit": "2",
+      "upload": "0",
+      "validate": "2"
+    },
+    {
+      "backend": "vulkan",
+      "project": "Mesh3D",
+      "surface": "window",
+      "trial": "0",
+      "mode": "on",
+      "pixels": "5200292676298989267",
+      "resize": "240x240",
+      "acquireImage": "1",
+      "aliasBoundary": "0",
+      "allocatorReset": "0",
+      "backendContext": "2",
+      "batchWait": "0",
+      "compile": "4",
+      "contextWait": "0",
+      "deferredSubmit": "2",
+      "dispatch": "2",
+      "drainWait": "0",
+      "executor": "2",
+      "fenceRebuild": "0",
+      "gpuQuery": "0",
+      "idle": "2",
+      "idleWait": "0",
+      "initialization": "0",
+      "main": "1",
+      "present": "1",
+      "presentFenceWait": "1",
+      "presentGraph": "1",
+      "queueWait": "0",
+      "record": "2",
+      "release": "2",
+      "resizeWait": "0",
+      "resources": "4",
+      "retire": "2",
+      "setup": "2",
+      "slot": "2",
+      "slotAcquire": "2",
+      "slotWait": "0",
+      "submit": "2",
+      "upload": "0",
+      "validate": "2"
+    },
+    {
+      "backend": "d3d12",
+      "project": "Mesh3D",
+      "surface": "window",
+      "trial": "0",
+      "mode": "off",
+      "pixels": "8892672478210364947",
+      "resize": "240x240",
+      "acquireImage": "0",
+      "aliasBoundary": "0",
+      "allocatorReset": "2",
+      "backendContext": "2",
+      "batchWait": "0",
+      "compile": "4",
+      "contextWait": "0",
+      "deferredSubmit": "2",
+      "dispatch": "2",
+      "drainWait": "0",
+      "executor": "2",
+      "fenceRebuild": "0",
+      "gpuQuery": "0",
+      "idle": "2",
+      "idleWait": "2",
+      "initialization": "0",
+      "main": "1",
+      "present": "1",
+      "presentFenceWait": "0",
+      "presentGraph": "1",
+      "queueWait": "0",
+      "record": "2",
+      "release": "2",
+      "resizeWait": "0",
+      "resources": "4",
+      "retire": "2",
+      "setup": "2",
+      "slot": "2",
+      "slotAcquire": "2",
+      "slotWait": "0",
+      "submit": "4",
+      "upload": "0",
+      "validate": "2"
+    },
+    {
+      "backend": "d3d12",
+      "project": "Mesh3D",
+      "surface": "window",
+      "trial": "0",
+      "mode": "on",
+      "pixels": "8892672478210364947",
+      "resize": "240x240",
+      "acquireImage": "0",
+      "aliasBoundary": "0",
+      "allocatorReset": "2",
+      "backendContext": "2",
+      "batchWait": "0",
+      "compile": "4",
+      "contextWait": "0",
+      "deferredSubmit": "2",
+      "dispatch": "2",
+      "drainWait": "0",
+      "executor": "2",
+      "fenceRebuild": "0",
+      "gpuQuery": "0",
+      "idle": "2",
+      "idleWait": "2",
+      "initialization": "0",
+      "main": "1",
+      "present": "1",
+      "presentFenceWait": "0",
+      "presentGraph": "1",
+      "queueWait": "0",
+      "record": "2",
+      "release": "2",
+      "resizeWait": "0",
+      "resources": "4",
+      "retire": "2",
+      "setup": "2",
+      "slot": "2",
+      "slotAcquire": "2",
+      "slotWait": "0",
+      "submit": "4",
+      "upload": "0",
+      "validate": "2"
+    }
+  ]
+}

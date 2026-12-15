@@ -30,8 +30,11 @@ namespace graphics_backend
 		DescriptorAllocation const& EnsureRTV(GPUTextureView const& textureView);
 		DescriptorAllocation const& EnsureDSV(GPUTextureView const& textureView);
 	GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
+		void SetSubmissionOwner(castl::shared_ptr<GPUTexture> const& owner) { m_SubmissionOwner = owner; }
+		castl::shared_ptr<GPUTexture> SubmissionOwner() const { return m_SubmissionOwner.lock(); }
 	private:
 		GPUResourceAccess m_GraphAccess;
+		castl::weak_ptr<GPUTexture> m_SubmissionOwner;
 		mutable castl::shared_mutex m_SharedMutex;
 		GPUResource m_Resource;
 		GPUTextureDescriptor m_Descriptor{};

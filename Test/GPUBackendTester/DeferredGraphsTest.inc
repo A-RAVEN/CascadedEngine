@@ -245,6 +245,290 @@
 		std::cout << "[graph-fence] parallel admissions=" << unique.size() << " latest=" << latest << std::endl;
 	}
 
+	void TestOrdinaryGraphRetirement(TestContext& ctx)
+	{
+		constexpr uint32_t size = 64;
+		constexpr size_t frames = 12;
+		auto const require = DeferredGraphTest::Require;
+		auto& backend = *ctx.pGPUBackend;
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		bool const vulkan = ctx.backendName == "vulkan";
+		auto module = GetModuleHandleA(vulkan ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+		auto install = reinterpret_cast<graph_probe::Install>(GetProcAddress(module, "InstallGraphSubmissionProbe"));
+		require(install != nullptr, "missing ordinary submission probe");
+
+		struct Observation
+		{
+			GraphSubmissionResult result;
+			GPUWaitStatus query = GPUWaitStatus::Invalid;
+			uintptr_t context = 0;
+			uint32_t contextWaits = 0;
+			uint32_t batchWaits = 0;
+			uint32_t deferredSubmits = 0;
+		};
+		static thread_local Observation* active = nullptr;
+		struct Uninstall
+		{
+			graph_probe::Install install;
+			~Uninstall() { install(nullptr); active = nullptr; }
+		} uninstall{install};
+		install([](char const* stage, int64_t, int64_t, void const* identity) noexcept {
+			if (!active) return;
+			std::string_view const name(stage);
+			if (name == "backendContext") active->context = reinterpret_cast<uintptr_t>(identity);
+			if (name == "contextWait") ++active->contextWaits;
+			if (name == "batchWait") ++active->batchWaits;
+			if (name == "deferredSubmit") ++active->deferredSubmits;
+		});
+#ifndef NDEBUG
+		auto lastResult = reinterpret_cast<void (*)(GraphSubmissionResult*) noexcept>(
+			GetProcAddress(module, "TestOrdinaryGraphResult"));
+		require(lastResult != nullptr, "missing Debug ordinary submission result");
+#endif
+
+		auto submit = [&](castl::shared_ptr<GPUGraph> const& graph, char const* phase, size_t index) {
+			Observation observation;
+			active = &observation;
+			backend.ExecuteGraph(scheduler.get(), graph);
+			active = nullptr;
+#ifndef NDEBUG
+			lastResult(&observation.result);
+			if (!observation.result.points.Empty())
+				observation.query = WaitGraphPoints(backend, observation.result.points, 0);
+#endif
+			std::cout << "[ordinary] " << phase << " index=" << index << " context=" << observation.context
+				<< " contextWait=" << observation.contextWaits << " batchWait=" << observation.batchWaits
+				<< " deferredSubmit=" << observation.deferredSubmits
+#ifndef NDEBUG
+				<< " status=" << static_cast<int>(observation.result.status)
+				<< " count=" << observation.result.submissions
+				<< " direct=" << observation.result.points.Value(EGPUQueueType::eDirect)
+				<< " deferred=" << observation.result.deferred
+				<< " query=" << static_cast<int>(observation.query)
+#endif
+				<< std::endl;
+			return observation;
+		};
+
+		auto texture = backend.CreateGPUTexture(GPUTextureDescriptor::Create(size, size, ETextureFormat::E_R8G8B8A8_UNORM),
+			ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
+		auto sample = backend.CreateShaderStruct(CANAME("SamplingTextureData"));
+		require(texture && sample, "missing ordinary upload texture or parameters");
+		castl::weak_ptr<GPUTexture> textureWitness(texture);
+		sample->SetSampler(CANAME("testSampler"), TextureSamplerDescriptor::LinearClamp());
+		struct Vertex { float xyz[3]; float uv[2]; };
+		auto layout = VertexInputsDescriptor::Create(sizeof(Vertex), {
+			VertexAttribute::Create(0, VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
+			VertexAttribute::Create(offsetof(Vertex, uv), VertexInputFormat::eR32G32_SFloat, CANAME("TEXCOORD")) }, false);
+		std::array<Vertex, 3> vertices{{
+			{{-0.5f,-0.5f,0.5f},{0,0}}, {{0.5f,-0.5f,0.5f},{0,0}}, {{0,0.5f,0.5f},{0,0}}
+		}};
+		BufferHandle vertexBuffer(CANAME("OrdinaryTextureVertices"));
+		auto draw = castl::make_shared<GPUGraph>();
+		draw->AllocAndUploadBuffer(vertexBuffer, vertices);
+		auto makePass = [&](ImageHandle const& target) {
+			return RenderPass::New(target, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,1,0,1)))
+				.SetShaderInfo({ CAPATH("Shaders/Test/TestTriangleWithTextureSampling") })
+				.SetParam(CANAME("textureData"), sample)
+				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
+					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertexBuffer).Draw(3)));
+		};
+		std::array<ImageHandle, frames> output;
+		for (auto& image : output) image = CreateCaptureRT(ctx, size, size);
+		draw->Rast(makePass(output[0]));
+		std::vector<uint8_t> source(size * size * 4, 17);
+		auto writeTexture = [&] {
+			auto graph = castl::make_shared<GPUGraph>();
+			graph->ScheduleData(ImageHandle(texture), source.data(), source.size(), 0, false);
+			return graph;
+		};
+		auto bindView = [&](bool red) {
+			auto swizzle = red ? GPUTextureSwizzle::SingleChannel(EColorChannel::eR) : GPUTextureSwizzle::Create();
+			sample->SetImage(CANAME("testTexture"), ImageHandle(texture),
+				GPUTextureView::CreateDefaultForSampling(ETextureFormat::E_R8G8B8A8_UNORM, swizzle));
+		};
+		bindView(false);
+		submit(writeTexture(), "warmup-upload", 0);
+		submit(draw, "warmup-draw", 0);
+		backend.WaitIdle();
+
+		auto empty = submit(castl::make_shared<GPUGraph>(), "empty", 0);
+		auto invalid = castl::make_shared<GPUGraph>();
+		invalid->Rast(RenderPass::New(output[0], AttachmentConfig::Clear())
+			.SetShaderInfo({ CAPATH("Shaders/Test/H6MissingShader") })
+			.Batch(DrawCallBatch::New().DrawCall(DrawCall::New().Draw(3))));
+		auto rejected = submit(invalid, "rejected", 0);
+		require(!empty.context && !rejected.context, "empty or rejected ordinary graph acquired a context");
+#ifndef NDEBUG
+		require(empty.result.status == GraphStatus::Empty && rejected.result.status == GraphStatus::Rejected
+			&& !empty.result.submissions && !rejected.result.submissions, "ordinary empty or rejected graph submitted work");
+
+		using GateAction = bool (*)(CRenderBackend*, int) noexcept;
+		auto gateAction = reinterpret_cast<GateAction>(GetProcAddress(module, "TestGraphQueueGate"));
+		auto attach = reinterpret_cast<graph_probe::InstallAnnotations>(GetProcAddress(module, "InstallGraphAnnotations"));
+		require(gateAction != nullptr, "missing Debug ordinary queue gate");
+		struct QueueGate
+		{
+			CRenderBackend& backend;
+			GateAction action;
+			std::atomic<int> request{0}; // 1 = context wait, 2 = deadline, 3 = cleanup.
+			std::atomic<bool> signaled{false};
+			std::thread watchdog;
+			bool started = false;
+
+			void Start()
+			{
+				watchdog = std::thread([this] {
+					auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
+					while (!request.load() && std::chrono::steady_clock::now() < limit)
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					int open = 0;
+					request.compare_exchange_strong(open, 2);
+					signaled.store(action(&backend, 1));
+				});
+				started = true;
+			}
+
+			~QueueGate()
+			{
+				int open = 0;
+				request.compare_exchange_strong(open, 3);
+				if (watchdog.joinable()) watchdog.join();
+				if (!started) signaled.store(action(&backend, 1));
+				if (!signaled.load()) return;
+				try { backend.WaitIdle(); action(&backend, 2); }
+				catch (...) {}
+			}
+		};
+		static thread_local QueueGate* activeGate = nullptr;
+		constexpr size_t pressureLimit = 8;
+		std::array<Observation, pressureLimit> pressure;
+		std::array<castl::shared_ptr<GPUGraph>, pressureLimit> independent;
+		std::array<ImageHandle, pressureLimit> independentTargets;
+		for (size_t i = 1; i < independent.size(); ++i)
+		{
+			independentTargets[i] = CreateCaptureRT(ctx, size, size);
+			independent[i] = castl::make_shared<GPUGraph>();
+			independent[i]->Rast(RenderPass::New(independentTargets[i],
+				AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 1, 1))));
+		}
+		std::fill(source.begin(), source.end(), 113);
+		bool const gateAvailable = gateAction(&backend, 0);
+		if (gateAvailable)
+		{
+			int releaseReason = 0;
+			bool released = false;
+			size_t used = 0;
+			{
+				QueueGate gate{backend, gateAction};
+				independent[0] = writeTexture();
+				activeGate = &gate;
+				struct Detach
+				{
+					graph_probe::InstallAnnotations attach;
+					~Detach() { if (attach) attach(nullptr); activeGate = nullptr; }
+				} detach{attach};
+				if (attach) attach([](char const* stage) noexcept {
+					if (stage && activeGate && std::string_view(stage) == "contextWait")
+					{
+						int open = 0;
+						activeGate->request.compare_exchange_strong(open, 1);
+					}
+				});
+				gate.Start();
+				while (used < pressure.size() && !gate.request.load())
+				{
+					pressure[used] = submit(independent[used], "gated-independent", used);
+					if (used == 0)
+					{
+						independent[0].reset();
+						std::fill(source.begin(), source.end(), 0xFA);
+					}
+					++used;
+				}
+				int open = 0;
+				gate.request.compare_exchange_strong(open, 3);
+				gate.watchdog.join();
+				releaseReason = gate.request.load();
+				released = gate.signaled.load();
+			}
+			auto const capacity = vulkan ? size_t{2} : size_t{4};
+			std::cout << "[ordinary] pressure used=" << used << " expectedSlots=" << capacity
+				<< " releaseReason=" << releaseReason << " released=" << released << std::endl;
+			require(released && releaseReason == 1 && used == capacity + 1,
+				"ordinary queue did not fill its bounded pool before selecting a context wait");
+			for (size_t i = 0; i < capacity; ++i)
+			{
+				auto const& record = pressure[i];
+				require(record.result.status == GraphStatus::Success && record.result.submissions == 1
+					&& record.result.deferred && record.result.points.Value(EGPUQueueType::eDirect)
+					&& record.query == GPUWaitStatus::Pending && record.context && !record.contextWaits
+					&& !record.batchWaits, "ordinary submission did not return genuinely pending before pool pressure");
+				for (size_t earlier = 0; earlier < i; ++earlier)
+					require(record.context != pressure[earlier].context, "ordinary graph reused a still-pending context");
+			}
+			require(pressure[capacity].contextWaits && !pressure[capacity].batchWaits
+				&& pressure[capacity].result.status == GraphStatus::Success,
+				"pool-full ordinary submission did not resume through a context wait");
+			bool independentRead = false;
+			auto clearPixels = ReadbackRGBA(ctx, independentTargets[1], size, size, &independentRead);
+			require(independentRead && CenterPixelRGBA(clearPixels, size, size) == std::array<uint8_t, 4>{255,0,255,255},
+				"ordinary independent graph did not retain its own color output");
+			submit(draw, "gated-upload-read", 0);
+			bool uploadRead = false;
+			auto pixels = ReadbackRGBA(ctx, output[0], size, size, &uploadRead);
+			require(uploadRead && CenterPixelRGBA(pixels, size, size) == std::array<uint8_t, 4>{0,0,113,255},
+				"gated upload read changed source bytes after ordinary ExecuteGraph returned");
+		}
+		else
+		{
+			std::cout << "[ordinary] graphics queue gate unavailable; exercising compatibility path" << std::endl;
+			require(vulkan, "D3D12 queue gate could not be armed");
+		}
+#endif
+
+		std::array<uint8_t, frames> expected{};
+		for (size_t i = 0; i < frames; ++i)
+		{
+			uint8_t const alpha = static_cast<uint8_t>(17 + 19 * i);
+			uint8_t const red = static_cast<uint8_t>(231 - 13 * i);
+			std::fill(source.begin(), source.end(), alpha);
+			for (size_t j = 0; j < source.size(); j += 4) source[j] = red;
+			auto uploaded = submit(writeTexture(), "upload", i);
+			std::fill(source.begin(), source.end(), 0xFA);
+			bool useRed = i % 2 != 0;
+			bindView(useRed);
+			draw->GetRenderPassForWrite(0) = makePass(output[i]);
+			auto rendered = submit(draw, "sample", i);
+			expected[i] = useRed ? red : alpha;
+			for (auto const* record : {&uploaded, &rendered})
+			{
+				require(record->context && record->deferredSubmits + record->batchWaits == 1,
+					"ordinary texture graph needs exactly one completion mode");
+#ifndef NDEBUG
+				require(record->result.status == GraphStatus::Success
+					&& (gateAvailable ? record->result.deferred && !record->batchWaits
+						: record->result.IsComplete() && record->batchWaits == 1),
+					"ordinary texture graph had unexpected submission or wait behavior");
+#endif
+			}
+		}
+		draw.reset();
+		sample.reset();
+		texture.reset();
+		std::vector<uint8_t>().swap(source);
+		backend.WaitIdle();
+		require(textureWitness.expired(), "ordinary texture remained retained after WaitIdle");
+		for (size_t i = 0; i < frames; ++i)
+		{
+			bool ok = false;
+			auto pixels = ReadbackRGBA(ctx, output[i], size, size, &ok);
+			require(ok && CenterPixelRGBA(pixels, size, size) == std::array<uint8_t, 4>{0,0,expected[i],255},
+				"ordinary texture readback mismatch for frame " + std::to_string(i));
+		}
+		std::cout << "[ordinary] all " << frames << " snapshots and retired texture references verified" << std::endl;
+	}
+
 	void TestDeferredResourceUses(TestContext& ctx, TaskScheduler* scheduler)
 	{
 		using Kind = graph_dependency::Kind;
@@ -451,6 +735,8 @@
 	void TestDeferredGraphQueues(TestContext& ctx)
 	{
 #ifndef NDEBUG
+		bool const injectHandoff = EnvTextA("CASCADED_TEST_FAIL_GRAPH_HANDOFF") == "1";
+		bool const useOrdinaryFault = injectHandoff && EnvTextA("CASCADED_TEST_ORDINARY_HANDOFF") == "1";
 		std::array<uint64_t, 2> plannerWaits{};
 		if (ctx.backendName == "d3d12")
 		{
@@ -475,6 +761,22 @@
 		castl::weak_ptr<GPUBuffer> witness(buffer);
 		std::array<ImageHandle, 2> targets{ CreateCaptureRT(ctx, size, size), CreateCaptureRT(ctx, size, size) };
 		DeferredGraphTest test{ctx};
+#ifndef NDEBUG
+		auto executeFaultGraph = [&](castl::shared_ptr<GPUGraph> const& graph) {
+			if (!useOrdinaryFault) return ExecuteGraphDeferred(backend, scheduler.get(), graph);
+			auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+			auto resultProbe = reinterpret_cast<void (*)(GraphSubmissionResult*) noexcept>(
+				GetProcAddress(module, "TestOrdinaryGraphResult"));
+			DeferredGraphTest::Require(resultProbe != nullptr, "missing ordinary failure result probe");
+			backend.ExecuteGraph(scheduler.get(), graph);
+			GraphSubmissionResult result;
+			resultProbe(&result);
+			std::cout << "[ordinary] handoff status=" << static_cast<int>(result.status)
+				<< " error=" << static_cast<int>(result.error) << " count=" << result.submissions
+				<< " submitted=" << result.submittedMask << " signaled=" << result.signaledMask << std::endl;
+			return result;
+		};
+#endif
 		for (size_t i = 0; i < targets.size(); ++i)
 		{
 			auto compute = castl::make_shared<GPUGraph>();
@@ -484,7 +786,11 @@
 			blocks[CANAME("kernelParams")] = params;
 			batch.Dispatch({ CAPATH("Shaders/Test/TestGraphKernels") }, i ? "rightKernel" : "leftKernel", 3, 1, 1, blocks);
 			compute->Comp(batch);
-			auto write = test.Submit(scheduler.get(), compute, i ? "compute overwrite" : "compute write");
+			auto write =
+#ifndef NDEBUG
+				useOrdinaryFault ? executeFaultGraph(compute) :
+#endif
+				test.Submit(scheduler.get(), compute, i ? "compute overwrite" : "compute write");
 			if (write.deferred)
 				DeferredGraphTest::Require(write.points.Value(EGPUQueueType::eCompute) ||
 					(ctx.backendName == "vulkan" && write.points.Value(EGPUQueueType::eDirect)),
@@ -498,7 +804,7 @@
 				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
 					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), buffer).Draw(3))));
 #ifndef NDEBUG
-			if (i == 0 && EnvTextA("CASCADED_TEST_FAIL_GRAPH_HANDOFF") == "1")
+			if (i == 0 && injectHandoff)
 			{
 				bool const vk = ctx.backendName == "vulkan";
 				auto module = GetModuleHandleA(vk ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
@@ -506,7 +812,7 @@
 				DeferredGraphTest::Require(arm && write.deferred && write.points.Value(EGPUQueueType::eCompute),
 					"failure case requires separate compute queue");
 				arm();
-				auto failed = ExecuteGraphDeferred(backend, scheduler.get(), draw);
+				auto failed = executeFaultGraph(draw);
 				DeferredGraphTest::Require(failed.status == GraphStatus::Partial &&
 					failed.error == (vk ? GraphError::Submit : GraphError::Signal),
 					"failed graph did not retain the successful prefix");
@@ -515,7 +821,7 @@
 						&& !failed.points.Value(EGPUQueueType::eDirect)
 					: (failed.submittedMask & ~failed.signaledMask) != 0,
 					"partial graph fabricated a completion signal");
-				auto retry = ExecuteGraphDeferred(backend, scheduler.get(), draw);
+				auto retry = executeFaultGraph(draw);
 				DeferredGraphTest::Require(retry.Failed() && !retry.submissions && retry.points.Empty(),
 					"backend reused quarantined work");
 				std::cout << "[graph-fence] injected handoff failure isolated; submitted=" << failed.submittedMask

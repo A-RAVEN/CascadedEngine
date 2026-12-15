@@ -68,7 +68,10 @@ namespace graphics_backend
 		static vk::Format ConvertFormat(ETextureFormat format);
 		static vk::ImageType ConvertTextureType(ETextureType type);
 		static vk::SampleCountFlagBits ConvertSampleCount(EMultiSampleCount samples);
+		castl::shared_ptr<GPUTexture> RecordingOwner() const { return m_RecordingOwner.lock(); }
 	private:
+		friend class RenderBackend_Vulkan;
+		castl::weak_ptr<GPUTexture> m_RecordingOwner;
 
 		vk::Image m_Image;
 		vk::ImageView m_ImageView;

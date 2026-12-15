@@ -26,6 +26,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -53,6 +54,9 @@ namespace graphics_backend
 		RenderBackend_Vulkan() : ShaderLibraryMounts("vulkan") {}
 		~RenderBackend_Vulkan();
 		void Init(cacore::IModuleManager* pModuleManager);
+#ifndef NDEBUG
+		bool TestQueueGate(int action) noexcept;
+#endif
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) override;
 		GraphSubmissionResult ExecuteGraphTracked(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) override;
 		// vulkan-gpu-queries（能力 `gpu-graph-timing`）：1.2 阶段先补 override，能力报假、计时入口返回空；
@@ -225,11 +229,13 @@ namespace graphics_backend
 		GPUWaitStatus WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs) override;
 		GraphSubmissionResult ExecuteGraphImpl(castl::shared_ptr<GPUGraph> const& graph,
 			std::unique_lock<std::mutex>& lock, bool deferred,
-			std::unique_ptr<VulkanGPUTiming>* timing = nullptr);
+			std::unique_ptr<VulkanGPUTiming>* timing = nullptr, bool ordinary = false);
 
 		friend class VulkanGraphExecutor;
 		friend class VulkanBuffer;
 		friend class VulkanTexture;
+		friend class VulkanCefFrameSink;
+		friend class VulkanWindowHandle;
 		bool PrepareImmediateAccess(std::unique_lock<std::mutex>& lock);
 		struct QueueTimeline
 		{
@@ -240,7 +246,9 @@ namespace graphics_backend
 		GPUFencePoint SubmitGraphBatch(vk::Queue queue, EGPUQueueType type, vk::SubmitInfo const& info,
 			vk::Fence fence, GPUCompletionSet const& waits);
 		bool HasGraphTimeline() const { return static_cast<bool>(m_GraphTimelines[0].semaphore); }
-		GPUWaitStatus RetireDeferred(std::unique_lock<std::mutex>& lock, bool drain);
+		GPUWaitStatus RetireDeferred(std::unique_lock<std::mutex>& lock, bool drain, size_t* selected = nullptr);
+		bool CanDeferGraph(castl::shared_ptr<GPUGraph> const& graph) const;
+		void ReleaseCompletedGraphContexts();
 		struct DeferredGraph
 		{
 			std::unique_ptr<VulkanGraphExecutor> executor;
@@ -253,7 +261,14 @@ namespace graphics_backend
 		uint64_t m_GraphGeneration = 0;
 		uint64_t m_MaxTimelineDifference = 0;
 		bool m_PresentFencesSupported = false;
+#ifndef NDEBUG
+		std::mutex m_TestGateMutex;
+		vk::Semaphore m_TestGateSemaphore;
+		vk::Fence m_TestGateFence;
+		bool m_TestGateSignaled = false;
+#endif
 		std::mutex m_GraphExecutionMutex;
+		std::shared_mutex m_GraphDeviceLifetime;
 		std::unique_ptr<VulkanGraphExecutor> m_QuarantinedExecutor;
 		std::unique_ptr<VulkanGPUTiming> m_QuarantinedTiming;
 		castl::shared_ptr<GPUGraph> m_QuarantinedGraph;

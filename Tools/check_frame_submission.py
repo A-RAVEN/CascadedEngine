@@ -32,7 +32,8 @@ def verify(build, output, api):
             if api == "d3d12" and "[frame-reuse] queue dependencies " not in log:
                 raise ValueError("missing cross-queue dependency count")
         if case == "TestDoublePass" and api == "vulkan":
-            if len(re.findall(r"\[merged\] submits=1 waits=1 aliases=[1-9]\d*", log)) != 8:
+            merged = re.findall(r"\[merged\] submits=1 waits=(\d+) aliases=[1-9]\d* deferred=(\d+)", log)
+            if len(merged) != 8 or any(int(w) + int(d) != 1 for w, d in merged):
                 raise ValueError("incomplete alias chain regression")
         print("PASS", api, case, flush=True)
 

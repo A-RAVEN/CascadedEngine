@@ -213,6 +213,7 @@ namespace graphics_backend
 		}
 	private:
 		friend class D3D12GPUGraphExecutor;
+		friend class D3D12CefFrameSink;
 		GraphSubmissionResult ExecuteGraphDeferred(TaskScheduler* scheduler,
 			castl::shared_ptr<GPUGraph> const& graph) override;
 		GPUWaitStatus WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs) override;

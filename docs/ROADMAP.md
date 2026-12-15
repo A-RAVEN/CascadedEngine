@@ -204,11 +204,11 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | H3 | P1 | `retire-viewport-graphs-on-completion` | 已归档（2026-12-15）。视口按最后读者回收，双帧试验覆盖 72 个进程，保留默认同步。 |
 | H4 | P0 | `retire-viewport-submission-experiments` | 已归档（2026-12-15）。已移除在线双槽、等待试验与专用桥，保留安全修复及离线复算。 |
 | H5 | P0 | `scope-graph-dependencies-to-resource-uses` | 已归档（2026-12-15）。两后端按实际冲突安排等待，资源完成点与整图回收集合分开维护。 |
-| H6 | P1 | `defer-ordinary-gpu-graph-retirement` | 已立项，下一步。核对兼容性后让普通 ExecuteGraph 支持安全延迟回收。 |
+| H6 | P1 | `defer-ordinary-gpu-graph-retirement` | 已归档（2026-12-15）。普通 ExecuteGraph 可在 GPU 完成前返回，按图执行保活和回收。显式等待、计时与能力不足时的兼容路径保留。 |
 
-H0 至 H3 已归档。[原始视口审计](../openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)保留同步基线。H3 联合试验的 12 组正确性通过，7 组达到性能门槛，结果不能单独归因于纹理轮换。
+H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 至 H6 为准。[原始视口审计](../openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)保留同步基线。H3 联合试验的 12 组正确性通过，7 组达到性能门槛，结果不能单独归因于纹理轮换。
 
-[H 系列范围审计](graph-sync-audit.html)将后续方向收敛到 GPUGraph 之间的资源同步。一次图执行使用一个 FrameContext，后端按实际资源访问和队列完成点安排依赖与回收。工程显式组织资源。视口逻辑帧、隐式多缓冲和呈现节流不属于 H 系列目标。
+[H 系列范围审计](graph-sync-audit.html)将范围收敛到 GPUGraph 之间的资源同步。[现行调用规则](design.html#graph-sync)说明了普通 ExecuteGraph 返回后的资源复用和 CPU 读回边界。一次图执行使用一个 FrameContext，后端按实际资源访问和队列完成点安排依赖与回收。工程显式组织资源。视口逻辑帧、隐式多缓冲和呈现节流不属于 H 系列目标。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 

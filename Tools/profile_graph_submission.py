@@ -22,7 +22,7 @@ PAIRS = ['pairedOn', 'pairedOff', 'pairedOff', 'pairedOn'] * 16
 FRAMES = ['first'] + ['warmup'] * 5 + ['steady'] * 31 + ['capture', 'audit'] + PAIRS + ['resize', 'settle']
 REQUIRED = {'validate', 'slot', 'slotAcquire', 'setup', 'executor', 'compile',
             'resources', 'record', 'submit', 'dispatch', 'retire', 'release'}
-OPTIONAL = {'backendContext', 'presentFenceWait', 'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
+OPTIONAL = {'backendContext', 'deferredSubmit', 'contextWait', 'drainWait', 'presentFenceWait', 'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
 
 
 def capture(build, results, backend, project, surface, mode, trial, *, path=None, interleave=False):
@@ -83,7 +83,12 @@ def check_stages(role, backend, names):
         if backend == 'vulkan':
             required.add('acquireImage')
     if backend == 'vulkan' and role != 'idle':
-        required.add('batchWait')
+        if 'deferredSubmit' in names:
+            required.add('backendContext')
+            if 'batchWait' in names:
+                raise ValueError(f'{role}: deferred graph waited on a batch')
+        else:
+            required.add('batchWait')
     if backend == 'd3d12' and role != 'idle':
         required.add('allocatorReset')
     missing = required - names
@@ -91,7 +96,24 @@ def check_stages(role, backend, names):
         raise ValueError(f'{role}: missing {sorted(missing)}, unknown {sorted(names - REQUIRED - OPTIONAL)}')
 
 
+def check_merged(role, counts):
+    # Old traces have only batchWait. New traces prove retention in the backend
+    # after submission and explicit sync remains valid on fallback devices.
+    if counts['dispatch'] != 1 or counts['batchWait'] + counts['deferredSubmit'] != 1:
+        raise ValueError(f'{role}: expected one dispatch and one completion mode, got {counts}')
+
+
 def self_test():
+    for mode in ('batchWait', 'deferredSubmit'):
+        check_merged('main', Counter(dispatch=1, **{mode: 1}))
+        check_stages('main', 'vulkan', REQUIRED | {mode, 'backendContext'})
+    for bad in (Counter(dispatch=1), Counter(dispatch=1, batchWait=1, deferredSubmit=1),
+                Counter(dispatch=2, deferredSubmit=1)):
+        try:
+            check_merged('main', bad)
+        except ValueError:
+            continue
+        raise AssertionError(f'invalid merged graph accepted: {bad}')
     mixed = [(1, 'record', 0, 8), (1, 'slotWait', 2, 5), (2, 'upload', 1, 9), (3, 'record', 3, 7)]
     values = exclusive(0, 10, 1, mixed)
     if values != dict(record=5, slotWait=3, unclassified=2, workerWork=12, workerWall=8):
@@ -132,7 +154,7 @@ def startup_roles(spans):
         spans[index] = (tid, 'initialization', a, b)
 
 
-def analyze(events, backend, surface, mode, schedule=FRAMES):
+def analyze(events, backend, surface, mode, schedule=FRAMES, verify_merged=False):
     frames = defaultdict(list)
     for frame, thread, name, a, b in events:
         frames[int(frame)].append((int(thread), name, int(a), int(b)))
@@ -159,11 +181,17 @@ def analyze(events, backend, surface, mode, schedule=FRAMES):
             cursor = b
             names = Counter(event[1] for event in pending)
             check_stages(role, backend, set(names))
+            if verify_merged and backend == 'vulkan' and role != 'idle':
+                check_merged(role, names)
             parts = exclusive(a, b, tid, pending)
             if role == 'idle':
                 parts['idleOther'] = parts.pop('unclassified', 0)
             counts[role] += 1
             counts.update(names)
+            if names['deferredSubmit']:
+                if names['deferredSubmit'] != 1 or not names['dispatch'] or names['batchWait']:
+                    raise ValueError(f'{role}: inconsistent deferred completion {names}')
+                counts['deferredDispatch'] += names['dispatch']
             values[role] += b - a
             values['backendWall'] += b - a
             for key, duration in parts.items():
@@ -203,14 +231,7 @@ def profile(args):
                 for mode in (('on', 'off') if i % 2 else ('off', 'on')):
                     pixels, resize, events = capture(args.build, results, *scenario, mode, i)
                     writer.writerows([*scenario, i, mode, pixels, resize, *event] for event in events)
-                    frames = list(analyze(events, scenario[0], scenario[2], mode))
-                    if args.verify_merged and scenario[0] == 'vulkan':
-                        for kind, _, counts, calls in frames:
-                            if not calls:
-                                continue
-                            expected = sum(counts[key] for key in ROLES if key != 'idle')
-                            if counts['dispatch'] != expected or counts['batchWait'] != expected:
-                                raise ValueError(f'{scenario} {kind}: expected one submit and wait per graph, got {counts}')
+                    list(analyze(events, scenario[0], scenario[2], mode, verify_merged=args.verify_merged))
 
 
 def summarize(folder, runs):
@@ -238,7 +259,7 @@ def summarize(folder, runs):
                               'call', 'role', 'start', 'end', *stages])
         out = csv.writer(dest, lineterminator='\n')
         columns = sorted(REQUIRED | OPTIONAL | set(ROLES) | {'gpuQuery'})
-        fixed_columns = [col for col in columns if col not in ('idleWait', 'slotWait', 'aliasBoundary', 'presentFenceWait')]
+        fixed_columns = [col for col in columns if col not in ('idleWait', 'slotWait', 'contextWait', 'drainWait', 'aliasBoundary', 'presentFenceWait')]
         out.writerow(['backend', 'project', 'surface', 'trial', 'mode', 'pixels', 'resize', *columns])
         for (backend, project, surface, trial, mode, pixels, resize), events in groups.items():
             scenario = (backend, project, surface)
@@ -300,7 +321,7 @@ if __name__ == '__main__':
     parser.add_argument('--runs', type=int, default=3)
     parser.add_argument('--summarize-only', action='store_true')
     parser.add_argument('--verify-merged', action='store_true',
-                        help='Require one Vulkan dispatch and completion wait per single-queue fixture graph')
+                        help='Require one Vulkan dispatch with deferred completion or one synchronous wait per graph')
     parser.add_argument('--self-test', action='store_true')
     options = parser.parse_args()
     self_test()

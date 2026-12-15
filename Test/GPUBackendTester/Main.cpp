@@ -1003,7 +1003,7 @@ void TestDoublePass(TestContext& ctx)
 		auto install = reinterpret_cast<graph_probe::Install>(GetProcAddress(
 			GetModuleHandleA("VulkanRenderBackend.dll"), "InstallGraphSubmissionProbe"));
 		if (!install) throw std::runtime_error("Missing graph probe");
-		static thread_local int submits, waits, aliases;
+		static thread_local int submits, waits, aliases, deferred;
 		auto target = CreateCaptureRT(ctx, 64, 64);
 		std::array<ImageHandle, 5> images{ ImageHandle(CANAME("Chain0")), ImageHandle(CANAME("Chain1")),
 			ImageHandle(CANAME("Chain2")), ImageHandle(CANAME("Chain3")), ImageHandle(CANAME("Chain4")) };
@@ -1023,19 +1023,20 @@ void TestDoublePass(TestContext& ctx)
 					.SetParam(CANAME("textureData"), texture));
 			}
 			auto scheduler = ctx.pThreadManager->NewScheduler();
-			submits = waits = aliases = 0;
+			submits = waits = aliases = deferred = 0;
 			{
 				struct ResetProbe { graph_probe::Install set; ~ResetProbe() { set(nullptr); } } reset{install};
 				install([](const char* stage, int64_t, int64_t, const void*) noexcept {
 					std::string_view name(stage);
 					if (name == "dispatch") ++submits;
 					if (name == "batchWait") ++waits;
+					if (name == "deferredSubmit") ++deferred;
 					if (name == "aliasBoundary") ++aliases;
 				});
 				ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
 			}
-			std::cout << "[merged] submits=" << submits << " waits=" << waits << " aliases=" << aliases << std::endl;
-			if (submits != 1 || waits != 1 || aliases == 0)
+			std::cout << "[merged] submits=" << submits << " waits=" << waits << " aliases=" << aliases << " deferred=" << deferred << std::endl;
+			if (submits != 1 || waits + deferred != 1 || aliases == 0)
 				throw std::runtime_error("Expected one submission with aliased intermediate images");
 			std::vector<uint8_t> bytes(64 * 64 * 4);
 			auto token = ctx.pGPUBackend->Readback(target, bytes);
@@ -24724,7 +24725,7 @@ int main(int argc, char* argv[])
             shaders / "TestNaiveTriangle.slang", std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestDeferredGraphQueues")
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithTextureSampling.slang",
-            shaders / "TestTriangleWithTextureSampling.slang", std::filesystem::copy_options::overwrite_existing);
+                shaders / "TestTriangleWithTextureSampling.slang", std::filesystem::copy_options::overwrite_existing);
         std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphKernels.slang",
             shaders / "TestGraphKernels.slang", std::filesystem::copy_options::overwrite_existing);
         ctx.assetPath = (work / "assets").string();

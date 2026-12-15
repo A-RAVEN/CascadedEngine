@@ -69,7 +69,10 @@ namespace graphics_backend
 		void ApplyCurrentBackBufferResourceState(VulkanResourceState const& state);
 		VulkanResourceState const& GetCurrentBackBufferResourceState() const;
 
+		castl::shared_ptr<WindowHandle> RecordingOwner() const { return m_RecordingOwner.lock(); }
 	private:
+		friend class RenderBackend_Vulkan;
+		castl::weak_ptr<WindowHandle> m_RecordingOwner;
 		void CreateSurface();
 		void CreateSwapchain();
 		void CreateImageViews();
