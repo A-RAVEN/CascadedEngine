@@ -1,6 +1,17 @@
 #include <GraphSubmissionProbe.h>
+
+#ifndef NDEBUG
+// One-shot fault at the boundary between publication and resource retirement.
+// Only the isolated native regression executable arms this on its issuing thread.
+static thread_local bool failGraphHandoff = false;
+extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
+{
+	failGraphHandoff = true;
+}
+#endif
 #include "FrameBoundResourceManager.h"
 #include <RenderBackend_D3D12.h>
+#include <chrono>
 
 namespace graphics_backend
 {
@@ -24,29 +35,115 @@ namespace graphics_backend
 		CA_ASSERT_BREAK(maxFrameCount > 0, "Max Frame Contexts Must Be Greater Than 0");
 		app->OnDeviceInit([this]()
 		{
-			GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameCounterFence));
-			GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_ComputeCounterFence));
+			ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameCounterFence)));
+			ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_ComputeCounterFence)));
 			m_FrameCounterFence->SetName(L"GlobalDirectFrameCounterFence");
 			m_ComputeCounterFence->SetName(L"GlobalComputeFrameCounterFence");
+			ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_DirectDrainFence)));
+			ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_ComputeDrainFence)));
 			m_FrameContexts.reserve(m_MaxFrameContexts);
 			for (int i = 0; i < m_MaxFrameContexts; ++i)
 			{
 				m_FrameContexts.emplace_back(GetApp(), m_FrameCounterFence.Get(), m_ComputeCounterFence.Get());
 			}
+			constexpr size_t deferredSlotCount = 4;
+			m_DeferredContexts.reserve(deferredSlotCount);
+			for (size_t i = 0; i < deferredSlotCount; ++i)
+			{
+				m_DeferredContexts.emplace_back(GetApp(), m_FrameCounterFence.Get(), m_ComputeCounterFence.Get());
+			}
+
 		});
 	}
 
-	GPUFrameManager::PFrameContext GPUFrameManager::AquireFrameContext()
+	GPUFrameManager::PFrameContext GPUFrameManager::Acquire(FrameContext& context)
 	{
-		uint64_t currentFrame = m_FrameIndex;
-		++m_FrameIndex;
-		uint64_t contextID = currentFrame % m_MaxFrameContexts;
-		FrameContext& context = m_FrameContexts[contextID];
-		context.Aquire(currentFrame);
-		return PFrameContext(&context, [this](FrameContext* pContext)
+		if (m_DirectValue >= UINT64_MAX - 1 || m_ComputeValue >= UINT64_MAX - 1)
+			throw std::overflow_error("D3D12 queue timeline exhausted");
+		context.Aquire();
+		return PFrameContext(&context, [](FrameContext* pContext)
 		{
 			pContext->Reset();
 		});
+	}
+
+	GPUFrameManager::PFrameContext GPUFrameManager::TryAcquireSync(D3D12FenceWait& oldest)
+	{
+		auto& context = m_FrameContexts[m_NextSyncContext % m_FrameContexts.size()];
+		if (!context.IsIdle())
+		{
+			oldest = context.RetirementWait();
+			return PFrameContext(nullptr, [](FrameContext*) {});
+		}
+		++m_NextSyncContext;
+		return Acquire(context);
+	}
+
+	GPUFrameManager::PFrameContext GPUFrameManager::TryAcquireDeferred(D3D12FenceWait& oldest)
+	{
+		// The submission lock protects CPU leases. The GPU independently owns
+		// a slot through its last queue signals.
+		for (size_t offset = 0; offset < m_DeferredContexts.size(); ++offset)
+		{
+			size_t const index = (m_NextDeferredContext + offset) % m_DeferredContexts.size();
+			auto& context = m_DeferredContexts[index];
+			if (context.IsIdle())
+			{
+				m_NextDeferredContext = (index + 1) % m_DeferredContexts.size();
+				return Acquire(context);
+			}
+		}
+		oldest = m_DeferredContexts[m_NextDeferredContext].RetirementWait();
+		return PFrameContext(nullptr, [](FrameContext*) {});
+	}
+
+	HRESULT GPUFrameManager::QueueWait(EGPUQueueType consumer, EGPUQueueType producer, uint64_t value)
+	{
+		if (consumer == producer || value == 0) return S_OK;
+		auto const& queue = consumer == EGPUQueueType::eDirect ? GetApp()->GetDirectQueue() : GetApp()->GetComputeQueue();
+		auto const& fence = producer == EGPUQueueType::eDirect ? m_FrameCounterFence : m_ComputeCounterFence;
+		graph_probe::Span wait("queueWait");
+		return queue->Wait(fence.Get(), value);
+	}
+
+	D3D12FenceWait GPUFrameManager::Snapshot(GPUCompletionSet const& points) const
+	{
+		return { GetDevice(), m_FrameCounterFence, m_ComputeCounterFence, points };
+	}
+
+	GPUWaitStatus GPUFrameManager::WaitPoints(D3D12FenceWait const& wait, uint64_t timeoutNs)
+	{
+		using namespace std::chrono;
+		auto const start = steady_clock::now();
+		for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+		{
+			auto const point = wait.points.Value(queue);
+			if (point == 0) continue;
+			auto* fence = (queue == EGPUQueueType::eDirect ? wait.direct : wait.compute).Get();
+			auto const completed = fence->GetCompletedValue();
+			if (completed == UINT64_MAX || FAILED(wait.device->GetDeviceRemovedReason()))
+				return GPUWaitStatus::DeviceLost;
+			if (completed >= point) continue;
+			if (timeoutNs == 0) return GPUWaitStatus::Pending;
+			auto const elapsed = static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - start).count());
+			if (elapsed >= timeoutNs) return GPUWaitStatus::Timeout;
+			auto const remaining = timeoutNs - elapsed;
+			// Win32 waits are millisecond-based. Round up without overflowing.
+			DWORD const timeout = static_cast<DWORD>((std::min)(remaining / 1000000 + (remaining % 1000000 != 0),
+				static_cast<uint64_t>(INFINITE - 1)));
+			HANDLE eventHandle = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+			if (!eventHandle) return GPUWaitStatus::Failed;
+			auto const hr = fence->SetEventOnCompletion(point, eventHandle);
+			auto const waitResult = SUCCEEDED(hr) ? WaitForSingleObject(eventHandle, timeout) : WAIT_FAILED;
+			CloseHandle(eventHandle);
+			auto const after = fence->GetCompletedValue();
+			if (after == UINT64_MAX || FAILED(wait.device->GetDeviceRemovedReason()))
+				return GPUWaitStatus::DeviceLost;
+			if (after >= point) continue;
+			if (waitResult == WAIT_TIMEOUT) return GPUWaitStatus::Timeout;
+			return GPUWaitStatus::Failed;
+		}
+		return GPUWaitStatus::Complete;
 	}
 
 	static void WaitForGraphFenceImpl(ID3D12Device* device, ID3D12Fence* fence, uint64_t value, char const* stage)
@@ -87,45 +184,129 @@ namespace graphics_backend
 
 	void FrameContext::GPUWaitIdle()
 	{
-		WaitForGraphFenceImpl(GetDevice().Get(), pFence, m_DirectFenceID, "slotWait");
-		WaitForGraphFenceImpl(GetDevice().Get(), pComputeFence, m_ComputeFenceID, "slotWait");
+		WaitForGraphFenceImpl(GetDevice().Get(), m_DirectRetirementFence.Get(), m_DirectFenceID, "slotWait");
+		WaitForGraphFenceImpl(GetDevice().Get(), m_ComputeRetirementFence.Get(), m_ComputeFenceID, "slotWait");
+	}
+
+	bool FrameContext::IsIdle() const
+	{
+		auto const direct = m_DirectRetirementFence ? m_DirectRetirementFence->GetCompletedValue() : 0;
+		auto const compute = m_ComputeRetirementFence ? m_ComputeRetirementFence->GetCompletedValue() : 0;
+		ThrowIfFailed(GetDevice()->GetDeviceRemovedReason());
+		if (direct == UINT64_MAX || compute == UINT64_MAX) ThrowIfFailed(DXGI_ERROR_DEVICE_REMOVED);
+		return m_TouchedQueues == 0 && direct >= m_DirectFenceID && compute >= m_ComputeFenceID;
+	}
+
+	D3D12FenceWait FrameContext::RetirementWait() const
+	{
+		GPUCompletionSet points;
+		points.Add({ EGPUQueueType::eDirect, m_DirectFenceID });
+		points.Add({ EGPUQueueType::eCompute, m_ComputeFenceID });
+		return { GetDevice(), m_DirectRetirementFence, m_ComputeRetirementFence, points };
 	}
 
 	void FrameContext::Signal(ComPtr<ID3D12CommandQueue> const& directQueue,
-		ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result)
+		ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result,
+		uint64_t& directValue, uint64_t& computeValue)
 	{
-		auto signal = [&](EGPUQueueType type, ID3D12CommandQueue* queue, ID3D12Fence* fence, uint64_t& fenceID)
+		auto& local = m_ResourceManager.GetFrameLocalFences();
+		auto signal = [&](EGPUQueueType type, ID3D12CommandQueue* queue,
+			ID3D12Fence* timelineFence, uint64_t& timeline, ID3D12Fence* localFence, uint64_t& localValue,
+			ComPtr<ID3D12Fence>& retirementFence, uint64_t& retirementValue)
 		{
 			uint32_t const bit = static_cast<uint32_t>(type);
 			if ((m_TouchedQueues & bit) == 0) return;
-			HRESULT const hr = queue->Signal(fence, m_NextFenceID);
+			bool const submitted = (result.submittedMask & bit) != 0;
+			// Synchronization-only work can hold slot references, but must
+			// not reserve a hole on the publicly queryable graph timeline.
+			auto* fence = submitted ? timelineFence : localFence;
+			auto& value = submitted ? timeline : localValue;
+#ifndef NDEBUG
+			if (failGraphHandoff && result.deferred && submitted)
+			{
+				failGraphHandoff = false;
+				result.Fail(GraphError::Signal);
+				return;
+			}
+#endif
+			if (value >= UINT64_MAX - 1)
+			{
+				result.Fail(GraphError::Signal);
+				return;
+			}
+			HRESULT const hr = queue->Signal(fence, value + 1);
 			if (FAILED(hr))
 			{
 				result.Fail(GraphError::Signal);
 				return;
 			}
 
-			fenceID = m_NextFenceID;
+			retirementFence = fence;
+			retirementValue = ++value;
 			m_TouchedQueues &= ~bit;
-			result.Signaled(type);
+			if (submitted)
+			{
+				result.Signaled(type);
+				result.points.Add({ type, retirementValue });
+			}
 			uint64_t const completed = fence->GetCompletedValue();
 			if (completed == UINT64_MAX || FAILED(GetDevice()->GetDeviceRemovedReason()))
 				result.Fail(GraphError::DeviceLost);
-			else if (completed >= fenceID)
+			else if (submitted && completed >= retirementValue)
 				result.Completed(type);
 		};
 
-		signal(EGPUQueueType::eDirect, directQueue.Get(), pFence, m_DirectFenceID);
-		signal(EGPUQueueType::eCompute, computeQueue.Get(), pComputeFence, m_ComputeFenceID);
+		signal(EGPUQueueType::eDirect, directQueue.Get(), pFence, directValue,
+			local.m_DirectQueueFence.Get(), local.directValue, m_DirectRetirementFence, m_DirectFenceID);
+		signal(EGPUQueueType::eCompute, computeQueue.Get(), pComputeFence, computeValue,
+			local.m_ComputeQueueFence.Get(), local.computeValue, m_ComputeRetirementFence, m_ComputeFenceID);
+	}
+
+	void GPUFrameManager::Signal(FrameContext& frame, GraphSubmissionResult& result)
+	{
+		frame.Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue(), result, m_DirectValue, m_ComputeValue);
+	}
+
+	bool GPUFrameManager::Contains(GPUCompletionSet const& points) const
+	{
+		return points.Value(EGPUQueueType::eCopy) == 0
+			&& points.Value(EGPUQueueType::eDirect) <= m_DirectValue
+			&& points.Value(EGPUQueueType::eCompute) <= m_ComputeValue;
+	}
+
+	void GPUFrameManager::Collect()
+	{
+		for (auto& frame : m_FrameContexts)
+			if (frame.IsIdle()) frame.Collect();
+		for (auto& frame : m_DeferredContexts)
+			if (frame.IsIdle()) frame.Collect();
+	}
+
+	D3D12FenceWait GPUFrameManager::SubmitDrain()
+	{
+		// Separate markers also cover presents and failed submissions whose
+		// graph timeline signal was never established.
+		if (m_DrainValue >= UINT64_MAX - 1)
+			throw std::overflow_error("D3D12 drain timeline exhausted");
+		++m_DrainValue;
+		ThrowIfFailed(GetApp()->GetDirectQueue()->Signal(m_DirectDrainFence.Get(), m_DrainValue));
+		ThrowIfFailed(GetApp()->GetComputeQueue()->Signal(m_ComputeDrainFence.Get(), m_DrainValue));
+		GPUCompletionSet points;
+		points.Add({ EGPUQueueType::eDirect, m_DrainValue });
+		points.Add({ EGPUQueueType::eCompute, m_DrainValue });
+		return { GetDevice(), m_DirectDrainFence, m_ComputeDrainFence, points };
+	}
+
+	void GPUFrameManager::WaitDrain(D3D12FenceWait const& wait)
+	{
+		WaitForGraphFenceImpl(wait.device.Get(), wait.direct.Get(), wait.points.Value(EGPUQueueType::eDirect), "idleWait");
+		WaitForGraphFenceImpl(wait.device.Get(), wait.compute.Get(), wait.points.Value(EGPUQueueType::eCompute), "idleWait");
 	}
 
 	void GPUFrameManager::WaitIdle()
 	{
-		++m_FrameIndex;
-		ThrowIfFailed(GetApp()->GetDirectQueue()->Signal(m_FrameCounterFence.Get(), m_FrameIndex));
-		ThrowIfFailed(GetApp()->GetComputeQueue()->Signal(m_ComputeCounterFence.Get(), m_FrameIndex));
-		WaitForGraphFenceImpl(GetDevice().Get(), m_FrameCounterFence.Get(), m_FrameIndex, "idleWait");
-		WaitForGraphFenceImpl(GetDevice().Get(), m_ComputeCounterFence.Get(), m_FrameIndex, "idleWait");
+		WaitDrain(SubmitDrain());
+		Collect();
 	}
 
 	void GPUFrameManager::Release()
@@ -135,8 +316,15 @@ namespace graphics_backend
 			context.Release();
 		}
 		m_FrameContexts.clear();
+		for (auto& context : m_DeferredContexts) context.Release();
+		m_DeferredContexts.clear();
+		m_DirectValue = 0;
+		m_ComputeValue = 0;
 		m_FrameCounterFence.Reset();
 		m_ComputeCounterFence.Reset();
+		m_DirectDrainFence.Reset();
+		m_ComputeDrainFence.Reset();
+		m_DrainValue = 0;
 	}
 
 }

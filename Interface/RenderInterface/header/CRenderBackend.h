@@ -71,6 +71,13 @@ namespace graphics_backend
 	public:
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) = 0;
 	private:
+		friend GraphSubmissionResult ExecuteGraphDeferred(CRenderBackend&, TaskScheduler*, castl::shared_ptr<GPUGraph> const&);
+		friend GPUWaitStatus WaitGraphPoints(CRenderBackend&, GPUCompletionSet const&, uint64_t);
+		virtual GraphSubmissionResult ExecuteGraphDeferred(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
+		{
+			return ExecuteGraphTracked(scheduler, graph);
+		}
+		virtual GPUWaitStatus WaitGraphPoints(GPUCompletionSet const&, uint64_t) { return GPUWaitStatus::Invalid; }
 		friend GraphSubmissionResult ExecuteGraphTracked(CRenderBackend&, TaskScheduler*, castl::shared_ptr<GPUGraph> const&);
 		// Backends without tracking still execute exactly once and supply no completion proof.
 		virtual GraphSubmissionResult ExecuteGraphTracked(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
@@ -144,6 +151,17 @@ namespace graphics_backend
 		virtual std::unique_ptr<IReadbackToken> Readback(ImageHandle const& image, std::span<uint8_t> dst) = 0;
 		virtual std::unique_ptr<IReadbackToken> Readback(BufferHandle const& buffer, std::span<uint8_t> dst) = 0;
 	};
+	inline GraphSubmissionResult ExecuteGraphDeferred(CRenderBackend& backend, TaskScheduler* scheduler,
+		castl::shared_ptr<GPUGraph> const& graph)
+	{
+		return backend.ExecuteGraphDeferred(scheduler, graph);
+	}
+
+	inline GPUWaitStatus WaitGraphPoints(CRenderBackend& backend, GPUCompletionSet const& points, uint64_t timeoutNs)
+	{
+		return backend.WaitGraphPoints(points, timeoutNs);
+	}
+
 	inline GraphSubmissionResult ExecuteGraphTracked(CRenderBackend& backend, TaskScheduler* scheduler,
 		castl::shared_ptr<GPUGraph> const& graph)
 	{

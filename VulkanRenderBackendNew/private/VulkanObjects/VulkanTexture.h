@@ -3,6 +3,7 @@
 #include <CASTL/CAUnorderedMap.h>
 #include <Utils/VulkanSubobjectBase.h>
 #include <GPUGraph/VulkanResourceState.h>
+#include <GraphSubmission.h>
 #include <vk_mem_alloc.h>
 
 namespace graphics_backend
@@ -48,6 +49,7 @@ namespace graphics_backend
 		// Resource state accessors (aligned with D3D12 D3DImageObject)
 		void SetResourceState(VulkanResourceState const& state) { m_LastResourceState = state; }
 		VulkanResourceState const& GetResourceState() const { return m_LastResourceState; }
+		GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
 
 		// Transition image layout
 		void TransitionLayout(vk::CommandBuffer cmdBuf, vk::ImageLayout newLayout
@@ -77,6 +79,7 @@ namespace graphics_backend
 		ETextureAccessTypeFlags m_AccessType{};
 		castl::string m_Name;
 		vk::ImageLayout m_CurrentLayout = vk::ImageLayout::eUndefined;
+		GPUResourceAccess m_GraphAccess;
 		VulkanResourceState m_LastResourceState = { vk::AccessFlagBits::eNone, vk::PipelineStageFlagBits::eTopOfPipe,
 			vk::ImageLayout::eUndefined, EGPUQueueType::eDirect, true };
 	};

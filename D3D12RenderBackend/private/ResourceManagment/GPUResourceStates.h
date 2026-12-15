@@ -1,4 +1,5 @@
 #pragma once
+#include <GraphSubmission.h>
 #include "D3D12Includes.h"
 #include <Utils/D3D12SubobjectBase.h>
 #include <Common.h>
@@ -53,7 +54,7 @@ namespace graphics_backend
 
 		EResourceUsageFlags resourceUsage;
 		EGPUQueueTypeFlags queueTypes;
-		bool isImage;
+		bool isImage = false;
 
 		bool operator==(const ResourceState& other) const
 		{
@@ -580,6 +581,11 @@ namespace graphics_backend
 			, result.layoutState
 			, result.queueLocalLayoutState
 		);
+		// Shader-resource layout is legal on both queues. Independently
+		// scheduled compatible readers can share this layout.
+		if (resourceState.isImage && resourceState.ReadOnly()
+			&& resourceState.resourceUsage == EResourceUsage::eShaderResource)
+			result.queueLocalLayoutState = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
 		result.barrierSync = resultSync;
 		result.queueTypes = resourceState.queueTypes;
 		//if (barrierAccess & D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ)

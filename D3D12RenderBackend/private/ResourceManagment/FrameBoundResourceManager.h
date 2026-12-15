@@ -15,6 +15,14 @@
 namespace graphics_backend
 {
 	void WaitForGraphFence(ID3D12Device* device, ID3D12Fence* fence, uint64_t value);
+	struct D3D12FenceWait
+	{
+		ComPtr<ID3D12Device> device;
+		ComPtr<ID3D12Fence> direct;
+		ComPtr<ID3D12Fence> compute;
+		GPUCompletionSet points;
+	};
+
 	struct FrameLocalFences
 	{
 		ComPtr<ID3D12Fence> m_DirectQueueFence;
@@ -81,11 +89,14 @@ namespace graphics_backend
 			, m_Semaphore(1)
 			, pFence(std::move(other.pFence))
 			, pComputeFence(std::move(other.pComputeFence))
+			, m_DirectRetirementFence(std::move(other.m_DirectRetirementFence))
+			, m_ComputeRetirementFence(std::move(other.m_ComputeRetirementFence))
 			, m_DirectFenceID(other.m_DirectFenceID)
 			, m_ComputeFenceID(other.m_ComputeFenceID)
-			, m_NextFenceID(other.m_NextFenceID)
 			, m_TouchedQueues(other.m_TouchedQueues)
 			, m_Graph(std::move(other.m_Graph))
+			, m_Images(std::move(other.m_Images))
+			, m_Buffers(std::move(other.m_Buffers))
 			, m_ResourceManager(std::move(other.m_ResourceManager))
 		{
 		}
@@ -98,7 +109,9 @@ namespace graphics_backend
 		{
 		}
 		void GPUWaitIdle();
-		void Aquire(uint64_t frameID)
+		bool IsIdle() const;
+		D3D12FenceWait RetirementWait() const;
+		void Aquire()
 		{
 			{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
 			try
@@ -107,9 +120,8 @@ namespace graphics_backend
 				// both completion signals. Only backend teardown may drain it.
 				if (m_TouchedQueues != 0) throw std::runtime_error("D3D12 slot has an incomplete submission");
 				GPUWaitIdle();
-				m_Graph = nullptr;
+				Collect();
 				m_ResourceManager.Reset();
-				m_NextFenceID = frameID + 1;
 			}
 			catch (...)
 			{
@@ -124,25 +136,37 @@ namespace graphics_backend
 		void Release() override
 		{
 			m_Semaphore.acquire();
-			m_Graph = nullptr;
+			Collect();
 			m_ResourceManager.Release();
 			m_Semaphore.release();
 		}
 
+		void Collect()
+		{
+			m_Images.clear();
+			m_Buffers.clear();
+			m_Graph = nullptr;
+		}
+		void RetainImage(ImageHandle const& image) { m_Images.push_back(image); }
+		void RetainBuffer(BufferHandle const& buffer) { m_Buffers.push_back(buffer); }
 		void RetainGraph(castl::shared_ptr<GPUGraph> const& graph) { m_Graph = graph; }
 		void BeginSubmission(EGPUQueueType queue) { m_TouchedQueues |= static_cast<uint32_t>(queue); }
 		void Signal(ComPtr<ID3D12CommandQueue> const& directQueue,
-			ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result);
+			ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result,
+			uint64_t& directValue, uint64_t& computeValue);
 		FrameBoundResourceManager& GetResourceManager() { return m_ResourceManager; }
 	private:
 		std::binary_semaphore m_Semaphore;
 		ID3D12Fence* pFence;
 		ID3D12Fence* pComputeFence;
+		ComPtr<ID3D12Fence> m_DirectRetirementFence;
+		ComPtr<ID3D12Fence> m_ComputeRetirementFence;
 		uint64_t m_DirectFenceID = 0;
 		uint64_t m_ComputeFenceID = 0;
-		uint64_t m_NextFenceID = 0;
 		uint32_t m_TouchedQueues = 0;
 		castl::shared_ptr<GPUGraph> m_Graph;
+		castl::vector<ImageHandle> m_Images;
+		castl::vector<BufferHandle> m_Buffers;
 		FrameBoundResourceManager m_ResourceManager;
 	};
 
@@ -151,14 +175,32 @@ namespace graphics_backend
 	public:
 		using PFrameContext = castl::unique_ptr<FrameContext, castl::function<void(FrameContext*)>>;
 		GPUFrameManager(RenderBackend_D3D12* app, uint64_t maxFrameCount = 1);
-		PFrameContext AquireFrameContext();
+		PFrameContext TryAcquireSync(D3D12FenceWait& oldest);
+		PFrameContext TryAcquireDeferred(D3D12FenceWait& oldest);
+		HRESULT QueueWait(EGPUQueueType consumer, EGPUQueueType producer, uint64_t value);
+
+		D3D12FenceWait Snapshot(GPUCompletionSet const& points) const;
+		static GPUWaitStatus WaitPoints(D3D12FenceWait const& wait, uint64_t timeoutNs);
+		D3D12FenceWait SubmitDrain();
+		static void WaitDrain(D3D12FenceWait const& wait);
+		void Signal(FrameContext& frame, GraphSubmissionResult& result);
+		bool Contains(GPUCompletionSet const& points) const;
+		void Collect();
 		void WaitIdle();
 		void Release() override;
 	private:
-		uint64_t m_FrameIndex = 0;
+		PFrameContext Acquire(FrameContext& context);
+		uint64_t m_DirectValue = 0;
+		uint64_t m_ComputeValue = 0;
+		uint64_t m_NextSyncContext = 0;
+		size_t m_NextDeferredContext = 0;
 		uint64_t m_MaxFrameContexts;
 		castl::vector<FrameContext> m_FrameContexts;
+		castl::vector<FrameContext> m_DeferredContexts;
 		ComPtr<ID3D12Fence> m_FrameCounterFence;
 		ComPtr<ID3D12Fence> m_ComputeCounterFence;
+		ComPtr<ID3D12Fence> m_DirectDrainFence;
+		ComPtr<ID3D12Fence> m_ComputeDrainFence;
+		uint64_t m_DrainValue = 0;
 	};
 }

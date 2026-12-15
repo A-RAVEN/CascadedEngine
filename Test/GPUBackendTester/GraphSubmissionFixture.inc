@@ -67,6 +67,38 @@
 			if (!ok) throw std::runtime_error(std::string("TestGraphSubmissionFixture: ") + expectation);
 		};
 
+		GPUCompletionSet write{1, NextGraphGeneration()};
+		write.Add({ compute, 42 });
+		auto read = GPUCompletionSet{write.owner, write.generation};
+		read.Add({ direct, 107 });
+		read.Add({ direct, 105 });
+		read.Add({ EGPUQueueType::eCopy, 0 });
+		GPUResourceAccess shared;
+		shared.Publish(true, write);
+		shared.Publish(false, read);
+		auto beforeRead = shared.Dependencies(false);
+		require(beforeRead.Value(compute) == 42 && !beforeRead.Value(direct), "compatible reads depend only on producer");
+		auto second = GPUCompletionSet{write.owner, write.generation};
+		second.Add({ compute, 43 });
+		shared.Publish(false, second);
+		auto overwrite = shared.Dependencies(true);
+		require(overwrite.Value(compute) == 43 && overwrite.Value(direct) == 107 &&
+			!overwrite.Value(EGPUQueueType::eCopy), "write must join every reader on its own timeline");
+		auto next = GPUCompletionSet{write.owner, write.generation};
+		next.Add({ compute, 44 });
+		shared.Publish(true, next);
+		require(shared.Dependencies(true).Value(direct) == 0, "ordered write supersedes prior readers");
+		auto wrong = next;
+		wrong.generation = NextGraphGeneration();
+		bool rejectedGeneration = false;
+		try { next.Merge(wrong); } catch (std::invalid_argument const&) { rejectedGeneration = true; }
+		require(rejectedGeneration, "different device generations must not merge");
+		bool rejectedOverflow = false;
+		try { next.Add({direct, UINT64_MAX}); } catch (std::overflow_error const&) { rejectedOverflow = true; }
+		require(rejectedOverflow, "reserved value must never become a completion point");
+		shared.Clear();
+		require(shared.Dependencies(true).Empty(), "resource reuse must start without stale state");
+
 		GraphSubmissionFixture paused;
 		paused.Pause(compute);
 		paused.Submit(direct);

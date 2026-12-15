@@ -1,8 +1,100 @@
 #pragma once
 #include "Common.h"
+#include <atomic>
+#include <stdexcept>
 
 namespace graphics_backend
 {
+	enum class GPUWaitStatus : uint8_t { Complete, Pending, Timeout, Invalid, DeviceLost, Failed };
+
+	inline uint64_t NextGraphGeneration()
+	{
+		// Each backend owns a generation namespace, additionally scoped by owner.
+		static std::atomic<uint64_t> next{1};
+		auto value = next.load(std::memory_order_relaxed);
+		for (;;)
+		{
+			if (value == UINT64_MAX) throw std::overflow_error("GPU generation exhausted");
+			if (next.compare_exchange_weak(value, value + 1, std::memory_order_relaxed)) return value;
+		}
+	}
+
+	struct GPUFencePoint
+	{
+		EGPUQueueType queue;
+		uint64_t value;
+	};
+
+	// One maximum per physical queue. Never take a maximum across queues.
+	struct GPUCompletionSet
+	{
+		uintptr_t owner = 0;
+		uint64_t generation = 0;
+		uint64_t values[3]{};
+
+		static constexpr size_t Index(EGPUQueueType queue)
+		{
+			switch (queue)
+			{
+			case EGPUQueueType::eDirect: return 0;
+			case EGPUQueueType::eCompute: return 1;
+			case EGPUQueueType::eCopy: return 2;
+			default: throw std::invalid_argument("Invalid GPU timeline");
+			}
+		}
+		uint64_t Value(EGPUQueueType queue) const { return values[Index(queue)]; }
+		bool Empty() const { return !(values[0] || values[1] || values[2]); }
+
+		void Add(GPUFencePoint point)
+		{
+			if (!point.value) return;
+			if (point.value == UINT64_MAX) throw std::overflow_error("GPU fence exhausted");
+			auto& value = values[Index(point.queue)];
+			if (point.value > value) value = point.value;
+		}
+
+		void Merge(GPUCompletionSet const& other)
+		{
+			if (other.Empty()) return;
+			if (!other.owner || !other.generation || (owner && owner != other.owner)
+				|| (generation && generation != other.generation))
+				throw std::invalid_argument("Incompatible GPU timelines");
+			owner = other.owner;
+			generation = other.generation;
+			for (size_t i = 0; i < 3; ++i)
+				if (other.values[i] > values[i]) values[i] = other.values[i];
+		}
+	};
+
+	// Owned by the underlying allocation, never by a transient handle or view.
+	// Access is serialized with queue admission. Publish only after signal success.
+	class GPUResourceAccess
+	{
+		GPUCompletionSet writer;
+		GPUCompletionSet readers;
+	public:
+		GPUCompletionSet Dependencies(bool writeOrTransition) const
+		{
+			auto required = writer;
+			if (writeOrTransition) required.Merge(readers);
+			return required;
+		}
+
+		void Publish(bool writeOrTransition, GPUCompletionSet const& use)
+		{
+			if (use.Empty()) return;
+			if (writeOrTransition)
+			{
+				// This use must already depend on the old writer and all readers.
+				writer = use;
+				readers = {};
+			}
+			else readers.Merge(use);
+		}
+
+		void Clear() { *this = {}; }
+	};
+
 	enum class GraphStatus : uint8_t
 	{
 		Unknown, Empty, Rejected, Success, Partial, Failed, DeviceLost
@@ -17,6 +109,8 @@ namespace graphics_backend
 	// Presentation and resources with later readers have separate lifetimes.
 	struct GraphSubmissionResult
 	{
+		GPUCompletionSet points;
+		bool deferred = false;
 		GraphStatus status = GraphStatus::Unknown;
 		GraphError error = GraphError::None;
 		uint32_t submissions = 0;

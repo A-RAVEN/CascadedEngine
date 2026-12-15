@@ -2,6 +2,7 @@
 #include <GPUBuffer.h>
 #include <Utils/VulkanSubobjectBase.h>
 #include <GPUGraph/VulkanResourceState.h>
+#include <GraphSubmission.h>
 #include <vk_mem_alloc.h>
 
 namespace graphics_backend
@@ -46,6 +47,7 @@ namespace graphics_backend
 		// Resource state accessors (aligned with D3D12 D3DBufferObject)
 		void SetResourceState(VulkanResourceState const& state) { m_LastResourceState = state; }
 		VulkanResourceState const& GetResourceState() const { return m_LastResourceState; }
+		GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
 
 	private:
 		vk::Buffer m_Buffer;
@@ -58,6 +60,7 @@ namespace graphics_backend
 		vk::PipelineStageFlags m_PipelineStageFlags = vk::PipelineStageFlagBits::eTopOfPipe;
 		vk::AccessFlags m_AccessFlags = vk::AccessFlagBits::eNone;
 		void* m_MappedPtr = nullptr;
+		GPUResourceAccess m_GraphAccess;
 		VulkanResourceState m_LastResourceState = { vk::AccessFlagBits::eNone, vk::PipelineStageFlagBits::eTopOfPipe,
 			vk::ImageLayout::eUndefined, EGPUQueueType::eDirect, false };
 	};

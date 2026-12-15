@@ -1,6 +1,16 @@
 #include <algorithm>
 #include <stdexcept>
 #include <GraphSubmissionProbe.h>
+
+#ifndef NDEBUG
+// One-shot fault at the boundary between publication and resource retirement.
+// Only the isolated native regression executable arms this on its issuing thread.
+static thread_local bool failGraphHandoff = false;
+extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
+{
+	failGraphHandoff = true;
+}
+#endif
 #include <GPUGraph/VulkanGraphExecutor.h>
 #include <GPUGraph/VulkanGPUTiming.h>
 #include <RenderBackend_Vulkan.h>
@@ -529,6 +539,8 @@ namespace graphics_backend
 			auto const& queueContext = GetApp()->GetQueueContext();
 			m_GraphicsQueueFamily = queueContext.GetGraphicsQueueFamily();
 			m_ComputeQueueFamily = queueContext.GetComputeQueueFamily();
+			if (m_ComputeQueueFamily == m_GraphicsQueueFamily || !GetApp()->HasGraphTimeline())
+				m_ComputeQueueFamily = static_cast<int>(vk::QueueFamilyIgnored);
 		}
 
 		// Task 1.4: Validate compute queue availability for asyncCompute
@@ -719,6 +731,8 @@ namespace graphics_backend
 		// Apply external resource states
 		phase.Next("retire");
 		ApplyExternalResourceStates();
+		for (auto const& [access, writeOrTransition] : m_ExternalAccesses)
+			access->Publish(writeOrTransition, m_Submission.points);
 
 		// Present windows — only when there is at least one present backbuffer. A graph
 		// whose finalize pass has image usages but no present backbuffer (e.g. a plain
@@ -736,6 +750,8 @@ namespace graphics_backend
 		m_Quarantine = false;
 		if (!m_Submission.Failed())
 			m_Submission.status = m_Submission.submissions ? GraphStatus::Success : GraphStatus::Empty;
+		if (m_Submission.deferred && !m_Submission.points.Empty())
+			return;
 
 		// Task 3.8: Clear descriptor set references (pool will be reset on next Aquire)
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
@@ -1425,6 +1441,22 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		return m_LocalResourceManager.AllocateAliasedResources();
 	}
 
+	void VulkanGraphExecutor::TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
+		VulkanResourceUsageRangeData const& range)
+	{
+		bool writeOrTransition = false;
+		for (auto const& use : range.states)
+		{
+			auto const& next = use.state;
+			writeOrTransition |= next.Write() || state.queueType != next.queueType ||
+				state.imageLayout != next.imageLayout || state.accessFlags != next.accessFlags;
+			state = next;
+		}
+
+		m_GraphDependencies.Merge(access.Dependencies(writeOrTransition));
+		m_ExternalAccesses.emplace_back(&access, writeOrTransition);
+	}
+
 	void VulkanGraphExecutor::PrepareBatchResourceBarriers(GPUGraph const& graph)
 	{
 		// D-C cross-alias: insert vkMemoryBarrier dependencies at each aliased-resource transition
@@ -1451,6 +1483,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			}
 
 			VulkanResourceUsageRangeData const& usageRanges = pair.second;
+			if (image.GetType() == ImageHandle::ImageType::External)
+				TrackExternalAccess(image.GetTexturePtr<VulkanTexture>()->GraphAccess(), cachedState, usageRanges);
+			else if (image.GetType() == ImageHandle::ImageType::Backbuffer)
+				TrackExternalAccess(image.GetWindowPtr<VulkanWindowHandle>()->CurrentImageAccess(), cachedState, usageRanges);
 
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
 			{
@@ -1463,9 +1499,11 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				bool stateHaveGap = isFirstState ? false : ((currentBatchID - lastBatchID) > 1);
 				VulkanResourceState const& lastState = isFirstState ? cachedState : usageRanges.states[bid - 1].state;
 
-				bool qfotNeeded = (lastState.queueType != currentState.queueType);
+				bool qfotNeeded = GetQueueFamilyIndex(lastState.queueType) != GetQueueFamilyIndex(currentState.queueType);
+				if (isFirstState && cachedState.imageLayout == vk::ImageLayout::eUndefined)
+					qfotNeeded = false;
 
-				// Task 3.5 + Task 12.1: Cross-frame QFOT -- only acquire, no release. Skip Internal
+				// The preceding graph has already been recorded. Append its release separately.
 				if (qfotNeeded && isFirstState && image.GetType() != ImageHandle::ImageType::Internal)
 				{
 					int srcFamily = GetQueueFamilyIndex(lastState.queueType);
@@ -1490,6 +1528,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					acquireBarrier.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
 					acquireBarrier.subresourceRange.baseArrayLayer = 0;
 					acquireBarrier.subresourceRange.layerCount = VK_REMAINING_ARRAY_LAYERS;
+					auto releaseBarrier = acquireBarrier;
+					releaseBarrier.srcAccessMask = lastState.accessFlags;
+					releaseBarrier.dstAccessMask = {};
+					ReleaseBarriers(lastState.queueType).images.push_back(releaseBarrier);
 					acquireContainer.AddImageBarrier(image, acquireBarrier);
 				}
 
@@ -1554,7 +1596,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					continue;
 
 				if (lastState.accessFlags == currentState.accessFlags &&
-					lastState.imageLayout == currentState.imageLayout)
+					lastState.imageLayout == currentState.imageLayout && !lastState.Write())
 					continue;
 
 				auto& currentBatch = m_ExecutionBatches[currentBatchID];
@@ -1599,7 +1641,11 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 			// Task 2.2: Read back cachedState for External buffers
 			if (buffer.GetType() == BufferHandle::BufferType::External)
-				cachedState = buffer.GetBufferPtr<VulkanBuffer>()->GetResourceState();
+			{
+				auto* native = buffer.GetBufferPtr<VulkanBuffer>();
+				cachedState = native->GetResourceState();
+				TrackExternalAccess(native->GraphAccess(), cachedState, usageRanges);
+			}
 
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
 			{
@@ -1612,9 +1658,11 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				bool stateHaveGap = isFirstState ? false : ((currentBatchID - lastBatchID) > 1);
 				VulkanResourceState const& lastState = isFirstState ? cachedState : usageRanges.states[bid - 1].state;
 
-				bool qfotNeeded = (lastState.queueType != currentState.queueType);
+				bool qfotNeeded = GetQueueFamilyIndex(lastState.queueType) != GetQueueFamilyIndex(currentState.queueType);
+				if (isFirstState && !cachedState.accessFlags)
+					qfotNeeded = false;
 
-				// Task 3.5 + Task 12.2: Cross-frame QFOT for buffers -- only acquire, no release. Skip non-External
+				// Append the release on the last owner before the destination acquires.
 				if (qfotNeeded && isFirstState && buffer.GetType() == BufferHandle::BufferType::External)
 				{
 					int srcFamily = GetQueueFamilyIndex(lastState.queueType);
@@ -1634,6 +1682,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					if (!acquireBarrier.buffer) continue;
 					acquireBarrier.offset = 0;
 					acquireBarrier.size = VK_WHOLE_SIZE;
+					auto releaseBarrier = acquireBarrier;
+					releaseBarrier.srcAccessMask = lastState.accessFlags;
+					releaseBarrier.dstAccessMask = {};
+					ReleaseBarriers(lastState.queueType).buffers.push_back(releaseBarrier);
 					acquireContainer.AddBufferBarrier(buffer, acquireBarrier);
 				}
 
@@ -1686,7 +1738,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (qfotNeeded && (!isFirstState || buffer.GetType() == BufferHandle::BufferType::External))
 					continue;
 
-				if (lastState.accessFlags == currentState.accessFlags)
+				if (lastState.accessFlags == currentState.accessFlags && !lastState.Write())
 					continue;
 
 				auto& currentBatch = m_ExecutionBatches[currentBatchID];
@@ -2351,6 +2403,14 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			}
 			batch.computeCommandBuffer.end();
 		}
+		// The command pool still owns the buffer, but an empty graphics recording
+		// does not constitute a second queue of work for a compute-only batch.
+		if (needsComputeCmdBuf && !batch.hasFinalizePass && batch.rasterPassRefs.empty() &&
+			batch.transferPassRefs.empty() && !batch.aquireBarriers.AnyBarrier() &&
+			!batch.releaseBarriers.AnyBarrier() && !batch.cbufferBarriers.AnyBarrier() &&
+			std::all_of(batch.computePassRefs.begin(), batch.computePassRefs.end(),
+				[&](uint32_t pass) { return graph.GetComputePasses()[pass].asyncCompute; }))
+			batch.directCommandBuffer = nullptr;
 	}
 
 		void VulkanGraphExecutor::RecordRenderPass(VulkanGPUExecutionBatch& batch,
@@ -2897,10 +2957,17 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			try
 			{
 				graph_probe::Span dispatch("dispatch");
-				queue.submit(info, fence);
+				if (type == EGPUQueueType::eCompute && m_ComputeQueueFamily == m_GraphicsQueueFamily)
+					type = EGPUQueueType::eDirect;
+				auto dependencies = m_GraphDependencies;
+				if (m_Submission.deferred)
+					dependencies.Merge(m_Submission.points);
+				auto point = GetApp()->SubmitGraphBatch(queue, type, info,
+					m_Submission.deferred ? vk::Fence{} : fence, dependencies);
 				m_Quarantine = true;
 				m_Submission.Submitted(type);
 				m_Submission.Signaled(type);
+				m_Submission.points.Add(point);
 				return true;
 			}
 			catch (vk::DeviceLostError const&)
@@ -2912,12 +2979,20 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				CA_LOG_ERR("VulkanGraphExecutor: queue submit failed: {}", error.what());
 				m_Submission.Fail(GraphError::Submit);
 			}
+			catch (std::exception const& error)
+			{
+				CA_LOG_ERR("VulkanGraphExecutor: timeline admission failed: {}", error.what());
+				m_Submission.Fail(GraphError::Submit);
+			}
 			m_SubmitFailed = true;
 			return false;
 		};
 
 		auto complete = [&](EGPUQueueType type, vk::Fence fence)
 		{
+			if (m_Submission.deferred) return;
+			if (type == EGPUQueueType::eCompute && m_ComputeQueueFamily == m_GraphicsQueueFamily)
+				type = EGPUQueueType::eDirect;
 			bool fenceCompleted = false;
 			try
 			{
@@ -2944,6 +3019,46 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			m_SubmitFailed = true;
 			m_Quarantine = true;
 		};
+
+		// A release is a real submission on the old owner. The destination
+		// waits for its published timeline point before running the paired barrier.
+		for (auto type : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
+		{
+			auto& barriers = ReleaseBarriers(type);
+			if (barriers.buffers.empty() && barriers.images.empty()) continue;
+			if (!GetApp()->HasGraphTimeline())
+			{
+				m_Submission.Fail(GraphError::Validation);
+				m_SubmitFailed = true;
+				return;
+			}
+
+			auto& commands = resourceManager.GetCommandListManager();
+			auto command = type == EGPUQueueType::eDirect ? commands.GraphicsCommand() : commands.ComputeCommand();
+			commands.BeginCommandBuffer(command);
+			command.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eBottomOfPipe,
+				{}, {}, barriers.buffers, barriers.images);
+			commands.EndCommandBuffer(command);
+			auto queue = device.getQueue(GetQueueFamilyIndex(type), 0);
+			auto fence = type == EGPUQueueType::eDirect ? resourceManager.GetDirectFence() : resourceManager.GetComputeFence();
+			vk::SubmitInfo release{};
+			release.commandBufferCount = 1;
+			release.pCommandBuffers = &command;
+			if (!submitQueue(queue, type, release, fence)) return;
+#ifndef NDEBUG
+			if (failGraphHandoff && m_Submission.deferred)
+			{
+				failGraphHandoff = false;
+				m_Submission.Fail(GraphError::Submit);
+				m_SubmitFailed = true;
+				m_Quarantine = true;
+				return;
+			}
+#endif
+			m_GraphDependencies.Merge(m_Submission.points);
+			complete(type, fence);
+			if (m_SubmitFailed) return;
+		}
 
 		if (!combined.empty())
 		{

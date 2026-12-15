@@ -29,7 +29,9 @@ namespace graphics_backend
 		DescriptorAllocation const& EnsureUAV(GPUTextureView const& textureView);
 		DescriptorAllocation const& EnsureRTV(GPUTextureView const& textureView);
 		DescriptorAllocation const& EnsureDSV(GPUTextureView const& textureView);
+	GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
 	private:
+		GPUResourceAccess m_GraphAccess;
 		mutable castl::shared_mutex m_SharedMutex;
 		GPUResource m_Resource;
 		GPUTextureDescriptor m_Descriptor{};

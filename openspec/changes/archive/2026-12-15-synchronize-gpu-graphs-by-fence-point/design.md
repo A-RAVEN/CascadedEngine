@@ -17,13 +17,13 @@ US1 用队列时间线表示完成。US2 从已有 GPUGraph 描述自动推导�
 | Vulkan | 每条实际队列持有 Timeline Semaphore，提交携带 signal / wait 值与覆盖首次访问的阶段 | vkGetSemaphoreCounterValue / vkWaitSemaphores |
 | D3D12 | 每条实际队列持有 ID3D12Fence，队列 Signal / Wait | GetCompletedValue / SetEventOnCompletion 并检查等待结果 |
 
-Vulkan 创建设备前检查并启用 timelineSemaphore，遵守设备计数差限制。能力不足时选已验证的同步路径。D3D12 复用能覆盖提交的全局队列时间线，保留槽内局部围栏。值接近上限时排空并更换代际，不允许回绕。实现依据见 [Khronos 队列时间线](https://docs.vulkan.org/samples/latest/samples/extensions/timeline_semaphore/README.html) 和 [Microsoft 多队列同步](https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization)。
+Vulkan 创建设备前检查并启用 timelineSemaphore，遵守设备计数差限制。能力不足时选已验证的同步路径。D3D12 复用能覆盖提交的全局队列时间线，保留槽内局部围栏。值耗尽前拒绝继续发号，按设备退出流程排空，重建设备时更换代际，禁止回绕。实现依据见 [Khronos 队列时间线](https://docs.vulkan.org/samples/latest/samples/extensions/timeline_semaphore/README.html) 和 [Microsoft 多队列同步](https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization)。
 
 一张图可返回多个点。同一时间线只保留最大值，跨队列全部满足才算完成。只有显式依赖汇聚到一个覆盖所有工作的后继信号才允许压缩。查询、CPU 限时等待和 GPU 依赖分开实现。
 
 ### 2. 跨图的外部资源访问
 
-在后端设备范围内共享状态表。键为资源身份与代际，窗口另含交换链代际和图像索引。视图归一到底层资源，重叠别名按底层内存冲突处理。首版允许保守串行化整资源的访问，但图像布局和所有权仍按真实子资源范围保存。无法证明覆盖的路径先安全排空或拒绝。内部临时资源仍走图内生命周期。
+在后端设备范围内共享状态表。键为资源身份与代际，窗口另含交换链代际和图像索引。视图归一到底层资源，重叠别名按底层内存冲突处理。现有外部资源以整图像、整缓冲或单个交换链图像为同步范围。所有视图归一到所属分配，局部写也覆盖该分配的完整依赖。图像按现有屏障覆盖整图，不引入同一图像各 mip 独立布局的 API。无法证明覆盖的路径先安全排空或拒绝。内部临时资源仍走图内生命周期。
 
 每项记录已提交末态、所有者、LastWriter 和每条实际队列的 LastReaders。读写一体按写处理。整资源保守追踪时，局部写不得丢掉未覆盖范围的历史。仅在后继信号确实覆盖全部前驱时才可合并。
 
@@ -44,6 +44,10 @@ Vulkan 创建设备前检查并启用 timelineSemaphore，遵守设备计数差�
 每批记录持有命令分配器、描述符、临时视图、上传页、参数与可变缓冲快照、资源强引用。CPU 修改必须分配新版本或等旧读者完成。图的工作完成只释放它独占的对象，共享输出随读者继续保活。资源销毁清除对应代际记录，限制在途资源总量，压力下只等待需要回收的记录。
 
 若 release 已入队而 acquire 失败，保留转移中状态并隔离，完成配对恢复后才可复用。已执行但 Signal 失败的资源不得由更大值自动解锁。保留成功前缀、隔离未知部分、停止依赖提交，进入可验证的排空或设备退出。
+
+### 审查修订（2026-12-15）
+
+沿用 H0 的私有虚方法和友元入口。内部 ExecuteGraphDeferred 明确请求延迟回收，结果标明是否实际采用。每设备跟踪的读写记录可直接挂在原生资源对象及交换链图像上，跟随对象生灭。统一完成集合按实际队列保存值，宿主不得通过轮转号推算完成。先实现双后端真实队列信号、跨图访问和回收，验证异步路径及已知限制后再由 H3 接入。无法验证访问或状态转换时，显式选择保守同步或拒绝，记录覆盖边界。
 
 ## Risks / Trade-offs
 

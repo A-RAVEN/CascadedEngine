@@ -357,6 +357,20 @@ namespace graphics_backend
 		void RecordTransferPass(VulkanGPUExecutionBatch& batch, uint32_t transferPassID, GPUGraph const& graph);
 		void SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined);
 		void ApplyExternalResourceStates();
+		void TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
+			VulkanResourceUsageRangeData const& range);
+		struct OwnershipRelease
+		{
+			castl::vector<vk::ImageMemoryBarrier> images;
+			castl::vector<vk::BufferMemoryBarrier> buffers;
+		};
+		OwnershipRelease& ReleaseBarriers(EGPUQueueType queue)
+		{
+			return m_OwnershipReleases[queue == EGPUQueueType::eCompute ? 1 : 0];
+		}
+		OwnershipRelease m_OwnershipReleases[2];
+		GPUCompletionSet m_GraphDependencies;
+		castl::vector<castl::pair<GPUResourceAccess*, bool>> m_ExternalAccesses;
 		void PresentWindows(GPUGraph const& graph);
 		void Reset();
 

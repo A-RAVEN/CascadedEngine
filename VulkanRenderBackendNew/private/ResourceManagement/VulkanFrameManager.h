@@ -78,6 +78,7 @@ namespace graphics_backend
 		virtual void Release() override;
 
 		PFrameContext AquireFrameContext();
+		uint64_t NextContextIndex() const { return m_FrameIndex % m_MaxFrameContexts; }
 		void WaitIdle();
 
 	private:

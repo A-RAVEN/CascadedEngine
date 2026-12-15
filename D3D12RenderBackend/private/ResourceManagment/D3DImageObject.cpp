@@ -38,6 +38,8 @@ namespace graphics_backend
 
 	void D3DImageObject::SetGPUResource(GPUResource&& resource)
 	{
+		m_GraphAccess.Clear();
+		m_LastResourceState = ResourceState::InitializedState();
 		m_Resource = std::move(resource);
 	}
 

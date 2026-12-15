@@ -1,6 +1,7 @@
 #include <GraphSubmissionProbe.h>
 #include <GraphSubmission.h>
 #include <atomic>
+#include <set>
 #include <process.h>
 #include <ShaderLibraryMount.h>
 // editor-window-panel 3.1：进程内最小 WebSocket 客户端（Winsock 手写 RFC6455 客户端握手 + 掩码文本帧，
@@ -14833,6 +14834,7 @@ namespace
 	}
 
 #include "GraphSubmissionFixture.inc"
+#include "DeferredGraphsTest.inc"
 
 	uint64_t Fnv1aBytes(std::vector<uint8_t> const& bytes)
 	{
@@ -24715,7 +24717,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (testName == "TestGraphKernels")
+    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));

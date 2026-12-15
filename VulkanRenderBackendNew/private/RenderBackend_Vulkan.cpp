@@ -338,7 +338,9 @@ namespace graphics_backend
 		// Carry only this queried Vulkan 1.1 feature into device creation.
 		vk::PhysicalDeviceShaderDrawParametersFeatures drawParameters{};
 		vk::PhysicalDeviceVulkan13Features vulkan13Features{};
-		vulkan13Features.pNext = &drawParameters;
+		vk::PhysicalDeviceTimelineSemaphoreFeatures timelineFeatures{};
+		timelineFeatures.pNext = &drawParameters;
+		vulkan13Features.pNext = &timelineFeatures;
 		vk::PhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gplFeatures{};
 		gplFeatures.pNext = &vulkan13Features;
 		{
@@ -354,6 +356,10 @@ namespace graphics_backend
 				static_cast<bool>(vulkan13Features.dynamicRendering));
 		}
 
+		if (auto const* disabled = std::getenv("CASCADED_TEST_DISABLE_TIMELINE");
+			disabled && std::strcmp(disabled, "1") == 0)
+			timelineFeatures.timelineSemaphore = VK_FALSE;
+
 		vk::DeviceCreateInfo deviceCreateInfo({}, queueCreationInfo.queueCreateInfoList, {}, deviceExts);
 		deviceCreateInfo.pNext = &gplFeatures;
 		deviceCreateInfo.pEnabledFeatures = &deviceFeatures;
@@ -362,6 +368,22 @@ namespace graphics_backend
 		{
 		m_Device = m_PhysicalDevice.createDevice(deviceCreateInfo);
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(m_Device);
+		m_GraphGeneration = NextGraphGeneration();
+		if (timelineFeatures.timelineSemaphore)
+		{
+			vk::PhysicalDeviceTimelineSemaphoreProperties timelineProperties{};
+			vk::PhysicalDeviceProperties2 properties{};
+			properties.pNext = &timelineProperties;
+			m_PhysicalDevice.getProperties2(&properties);
+			m_MaxTimelineDifference = timelineProperties.maxTimelineSemaphoreValueDifference;
+			vk::SemaphoreTypeCreateInfo type(vk::SemaphoreType::eTimeline, 0);
+			vk::SemaphoreCreateInfo info{};
+			info.pNext = &type;
+			Timeline(EGPUQueueType::eDirect).semaphore = m_Device.createSemaphore(info);
+			if (m_QueueContext.GetComputeQueueFamily() >= 0 &&
+				m_QueueContext.GetComputeQueueFamily() != m_QueueContext.GetGraphicsQueueFamily())
+				Timeline(EGPUQueueType::eCompute).semaphore = m_Device.createSemaphore(info);
+		}
 
 		//Init Object Containers
 		InitSubObj(&m_DescriptorSetLayoutContainer);
@@ -432,7 +454,7 @@ namespace graphics_backend
 
 		// Init GPU Frame Manager
 		InitSubObj(&m_GPUFrameManager);
-		m_GPUFrameManager.Init();
+		m_GPUFrameManager.Init(GraphSlotCount);
 		}
 		catch (vk::SystemError const& e)
 		{
@@ -453,6 +475,11 @@ namespace graphics_backend
 			if (m_SamplerManager.GetApp()) m_SamplerManager.Release();
 			if (m_DescriptorSetLayoutContainer.GetApp()) m_DescriptorSetLayoutContainer.Release();
 			m_GPUFrameManager.Release();
+			for (auto& timeline : m_GraphTimelines)
+			{
+				if (timeline.semaphore) m_Device.destroySemaphore(timeline.semaphore);
+				timeline.semaphore = nullptr;
+			}
 			if (m_Device) { m_Device.destroy(); m_Device = nullptr; }
 			if (m_DebugMessenger) { m_VulkanInstance.destroyDebugUtilsMessengerEXT(m_DebugMessenger); m_DebugMessenger = nullptr; }
 			if (m_VulkanInstance) { m_VulkanInstance.destroy(); m_VulkanInstance = nullptr; }
@@ -494,8 +521,8 @@ namespace graphics_backend
 		TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		(void)scheduler;
-		std::lock_guard lock(m_GraphExecutionMutex);
-		auto result = ExecuteGraphImpl(graph);
+		std::unique_lock lock(m_GraphExecutionMutex);
+		auto result = ExecuteGraphImpl(graph, lock, false);
 		if (auto observe = mainGraphObserver.load())
 		{
 			size_t windows = 0;
@@ -506,13 +533,161 @@ namespace graphics_backend
 		return result;
 	}
 
+	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphDeferred(
+		TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
+	{
+		(void)scheduler;
+		std::unique_lock lock(m_GraphExecutionMutex);
+		return ExecuteGraphImpl(graph, lock, HasGraphTimeline());
+	}
+
+	GPUFencePoint RenderBackend_Vulkan::SubmitGraphBatch(vk::Queue queue, EGPUQueueType type,
+		vk::SubmitInfo const& source, vk::Fence fence, GPUCompletionSet const& dependencies)
+	{
+		if (!HasGraphTimeline())
+		{
+			queue.submit(source, fence);
+			return {};
+		}
+
+		auto& timeline = Timeline(type);
+		auto const published = timeline.value.load(std::memory_order_relaxed);
+		if (!timeline.semaphore || published >= UINT64_MAX - 1)
+			throw std::runtime_error("Vulkan graph timeline is unavailable or exhausted");
+		auto const next = published + 1;
+		if (next > m_MaxTimelineDifference &&
+			next - m_Device.getSemaphoreCounterValue(timeline.semaphore) > m_MaxTimelineDifference)
+			throw std::runtime_error("Vulkan graph timeline exceeds maxTimelineSemaphoreValueDifference");
+
+		castl::vector<vk::Semaphore> waitSemaphores, signalSemaphores;
+		castl::vector<vk::PipelineStageFlags> waitStages;
+		castl::vector<uint64_t> waitValues, signalValues;
+		for (uint32_t i = 0; i < source.waitSemaphoreCount; ++i)
+		{
+			waitSemaphores.push_back(source.pWaitSemaphores[i]);
+			waitStages.push_back(source.pWaitDstStageMask[i]);
+			waitValues.push_back(0);
+		}
+		for (auto other : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
+		{
+			auto const value = dependencies.Value(other);
+			if (!value || other == type) continue;
+			auto const& predecessor = Timeline(other);
+			if (dependencies.owner != reinterpret_cast<uintptr_t>(this) ||
+				dependencies.generation != m_GraphGeneration ||
+				!predecessor.semaphore || value > predecessor.value.load(std::memory_order_acquire) ||
+				(value > m_MaxTimelineDifference &&
+					value - std::min(value, m_Device.getSemaphoreCounterValue(predecessor.semaphore)) > m_MaxTimelineDifference))
+				throw std::runtime_error("Unpublished or stale Vulkan graph dependency");
+			graph_probe::Span queueWait("queueWait");
+			waitSemaphores.push_back(predecessor.semaphore);
+			waitStages.push_back(vk::PipelineStageFlagBits::eAllCommands);
+			waitValues.push_back(value);
+		}
+		for (uint32_t i = 0; i < source.signalSemaphoreCount; ++i)
+		{
+			signalSemaphores.push_back(source.pSignalSemaphores[i]);
+			signalValues.push_back(0);
+		}
+		signalSemaphores.push_back(timeline.semaphore);
+		signalValues.push_back(next);
+
+		vk::TimelineSemaphoreSubmitInfo values(waitValues, signalValues);
+		auto submission = source;
+		submission.pNext = &values;
+		submission.setWaitSemaphores(waitSemaphores).setWaitDstStageMask(waitStages).setSignalSemaphores(signalSemaphores);
+		queue.submit(submission, fence);
+		timeline.value.store(next, std::memory_order_release);
+		return {type, next};
+	}
+
+	GPUWaitStatus RenderBackend_Vulkan::WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs)
+	{
+		if (points.Empty()) return GPUWaitStatus::Complete;
+		if (points.owner != reinterpret_cast<uintptr_t>(this) ||
+			points.generation != m_GraphGeneration || points.Value(EGPUQueueType::eCopy))
+			return GPUWaitStatus::Invalid;
+
+		std::array<vk::Semaphore, 2> handles{};
+		std::array<uint64_t, 2> values{};
+		uint32_t count = 0;
+		for (auto queue : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
+		{
+			auto value = points.Value(queue);
+			if (!value) continue;
+			auto semaphore = Timeline(queue).semaphore;
+			if (!semaphore || value > Timeline(queue).value.load(std::memory_order_acquire))
+				return GPUWaitStatus::Invalid;
+			handles[count] = semaphore;
+			values[count++] = value;
+		}
+		try
+		{
+			if (!timeoutNs)
+			{
+				for (uint32_t i = 0; i < count; ++i)
+					if (m_Device.getSemaphoreCounterValue(handles[i]) < values[i]) return GPUWaitStatus::Pending;
+				return GPUWaitStatus::Complete;
+			}
+			vk::SemaphoreWaitInfo info({}, count, handles.data(), values.data());
+			auto const status = m_Device.waitSemaphores(info, timeoutNs);
+			return status == vk::Result::eSuccess ? GPUWaitStatus::Complete : GPUWaitStatus::Timeout;
+		}
+		catch (vk::DeviceLostError const&)
+		{
+			return GPUWaitStatus::DeviceLost;
+		}
+		catch (vk::SystemError const&)
+		{
+			return GPUWaitStatus::Failed;
+		}
+	}
+
+	GPUWaitStatus RenderBackend_Vulkan::RetireDeferred(std::unique_lock<std::mutex>& lock, bool drain)
+	{
+		for (;;)
+		{
+			GPUCompletionSet waitFor;
+			auto const next = m_GPUFrameManager.NextContextIndex();
+			for (size_t i = 0; i < m_DeferredGraphs.size(); ++i)
+			{
+				auto& frame = m_DeferredGraphs[i];
+				if (!frame.executor) continue;
+				auto const state = WaitGraphPoints(frame.points, 0);
+				if (state == GPUWaitStatus::Complete)
+				{
+					frame.executor->Release();
+					frame = {};
+				}
+				else if (state != GPUWaitStatus::Pending)
+					return state;
+				else if (drain || i == next)
+					waitFor.Merge(frame.points);
+			}
+			if (waitFor.Empty()) return GPUWaitStatus::Complete;
+
+			lock.unlock();
+			auto status = WaitGraphPoints(waitFor, 5000000000ULL);
+			lock.lock();
+			if (status != GPUWaitStatus::Complete) return status;
+		}
+	}
+
+	bool RenderBackend_Vulkan::PrepareImmediateAccess(std::unique_lock<std::mutex>& lock)
+	{
+		return m_GraphExecutionFailure == GraphError::None &&
+			RetireDeferred(lock, true) == GPUWaitStatus::Complete &&
+			m_GraphExecutionFailure == GraphError::None;
+	}
+
 	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphImpl(
-		castl::shared_ptr<GPUGraph> const& graph, std::unique_ptr<VulkanGPUTiming>* timing)
+		castl::shared_ptr<GPUGraph> const& graph, std::unique_lock<std::mutex>& lock, bool deferred,
+		std::unique_ptr<VulkanGPUTiming>* timing)
 	{
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase("validate");
 		GraphSubmissionResult result;
-		if (!graph || !ValidateShaderGraph(this, *graph))
+		if (!m_Device || m_Released || !graph || !ValidateShaderGraph(this, *graph))
 		{
 			result.Fail(GraphError::Validation);
 			return result;
@@ -520,6 +695,13 @@ namespace graphics_backend
 		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
 		{
 			result.status = GraphStatus::Empty;
+			return result;
+		}
+		auto const retired = RetireDeferred(lock, !deferred);
+		if (retired != GPUWaitStatus::Complete)
+		{
+			result.Fail(retired == GPUWaitStatus::Timeout ? GraphError::Timeout :
+				retired == GPUWaitStatus::DeviceLost ? GraphError::DeviceLost : GraphError::Wait);
 			return result;
 		}
 		if (m_GraphExecutionFailure != GraphError::None)
@@ -534,6 +716,10 @@ namespace graphics_backend
 		phase.Next("setup");
 		auto executor = std::make_unique<VulkanGraphExecutor>();
 		InitSubObj(executor.get());
+		executor->Submission().points.owner = reinterpret_cast<uintptr_t>(this);
+		executor->Submission().points.generation = m_GraphGeneration;
+		executor->Submission().deferred = deferred;
+		auto const slot = m_GPUFrameManager.NextContextIndex();
 		if (timing)
 			executor->SetTimingRecorder(timing->get());
 		try
@@ -566,6 +752,10 @@ namespace graphics_backend
 			if (timing)
 				m_QuarantinedTiming = std::move(*timing);
 		}
+		else if (deferred && !result.points.Empty())
+		{
+			m_DeferredGraphs[slot] = {std::move(executor), graph, result.points};
+		}
 		else
 		{
 			executor->Release();
@@ -585,6 +775,7 @@ namespace graphics_backend
 		}
 		else if (queue == EGPUQueueType::eCompute)
 		{
+			if (!HasGraphTimeline()) return GPUTimingCapabilities{};
 			int const computeFamily = m_QueueContext.GetComputeQueueFamily();
 			if (computeFamily < 0 || computeFamily == m_QueueContext.GetGraphicsQueueFamily())
 			{
@@ -615,13 +806,13 @@ namespace graphics_backend
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		(void)scheduler;
-		std::lock_guard lock(m_GraphExecutionMutex);
+		std::unique_lock lock(m_GraphExecutionMutex);
 		if (auto observe = mainGraphObserver.load()) observe(nullptr, {}, 0);
 		if (!graph || m_GraphExecutionFailure != GraphError::None || !ValidateShaderGraph(this, *graph))
 			return nullptr;
 
 		auto pTiming = VulkanGPUTiming::Create(this, *graph, ++m_TimingSubmissionCounter);
-		if (!pTiming || !ExecuteGraphImpl(graph, &pTiming).IsComplete())
+		if (!pTiming || !ExecuteGraphImpl(graph, lock, false, &pTiming).IsComplete())
 			return nullptr;
 
 		// SubmitBatches 已等待所提交的队列完成；Finish 里再显式 waitIdle + 失效映射内存后读回（design D10）。
@@ -715,6 +906,18 @@ namespace graphics_backend
 			{
 				CA_LOG_WARN("RenderBackend_Vulkan: Release() WaitIdle threw unknown; continuing");
 			}
+		}
+
+		for (auto& frame : m_DeferredGraphs)
+		{
+			if (frame.executor) frame.executor->Release();
+			frame = {};
+		}
+		for (auto& timeline : m_GraphTimelines)
+		{
+			if (timeline.semaphore) m_Device.destroySemaphore(timeline.semaphore);
+			timeline.semaphore = nullptr;
+			timeline.value.store(0, std::memory_order_release);
 		}
 
 		if (m_QuarantinedExecutor)
@@ -951,7 +1154,13 @@ namespace graphics_backend
 	void RenderBackend_Vulkan::WaitIdle()
 	{
 		graph_probe::Span idle("idle");
+		std::unique_lock lock(m_GraphExecutionMutex);
 		m_Device.waitIdle();
+		for (auto& frame : m_DeferredGraphs)
+		{
+			if (frame.executor) frame.executor->Release();
+			frame = {};
+		}
 	}
 	bool RenderBackend_Vulkan::AnyWindowRunning()
 	{
@@ -1607,6 +1816,8 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		{
 			return BeginBackbufferReadback(image, dst);
 		}
+		std::unique_lock lock(m_GraphExecutionMutex);
+		if (!PrepareImmediateAccess(lock)) return nullptr;
 		// readback is a pure copy; only caller-owned External resources are resolvable here.
 		// Internal (graph-local) resources die with the graph executor, and backbuffer readback is
 		// explicitly out of scope (non-portable / post-present). Both error out clearly.
@@ -1665,6 +1876,11 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		// A SceneView texture has both RT and sampled usage. The most recent graph
 		// determines its layout; the creation flags only describe allowed operations.
 		auto const state = texture->GetResourceState();
+		if (state.queueType != EGPUQueueType::eDirect)
+		{
+			CA_LOG_ERR("Vulkan image readback requires graphics queue ownership");
+			return nullptr;
+		}
 		bool const tracked = state.imageLayout != vk::ImageLayout::eUndefined;
 		auto const srcLayout = tracked ? state.imageLayout : texture->GetCurrentLayout();
 
@@ -1772,11 +1988,14 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			texture->SetResourceState({restAccess, restStage, restLayout, EGPUQueueType::eDirect, true});
 		auto token = std::make_unique<VulkanReadbackToken>(this, dst);
 		token->SetStaging(cmd, stagingBuffer, stagingAlloc, stagingInfo, fence, byteSize, width, height, rowPitch);
+		token->Wait();
 		return token;
 	}
 
 	std::unique_ptr<IReadbackToken> RenderBackend_Vulkan::Readback(BufferHandle const& buffer, std::span<uint8_t> dst)
 	{
+		std::unique_lock lock(m_GraphExecutionMutex);
+		if (!PrepareImmediateAccess(lock)) return nullptr;
 		if (buffer.GetType() != BufferHandle::BufferType::External)
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan: Readback(buffer) only supports External resources (got type {}); "
@@ -1806,6 +2025,12 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			vbuf->Unmap();
 			token->SetDirectCompleted(byteSize, 0, 0, 0);
 			return token;
+		}
+
+		if (vbuf->GetResourceState().queueType != EGPUQueueType::eDirect)
+		{
+			CA_LOG_ERR("Vulkan device-local buffer readback requires graphics queue ownership");
+			return nullptr;
 		}
 
 		// Device-local buffer: host staging (TRANSFER_DST) + vkCmdCopyBuffer + fence.
@@ -1842,7 +2067,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		// Make prior writes visible to the copy. Source = the writer stages (vertex/fragment/compute
 		// shader storage writes); consumer = transfer read. Recorded on graphics queue (valid there).
 		vk::BufferMemoryBarrier barrier{};
-		barrier.srcAccessMask = vk::AccessFlagBits::eShaderWrite | vk::AccessFlagBits::eShaderRead;
+		barrier.srcAccessMask = vbuf->GetResourceState().accessFlags;
 		barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
 		barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1850,7 +2075,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		barrier.offset = 0;
 		barrier.size = byteSize;
 		cmd.pipelineBarrier(
-			vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eVertexShader,
+			vk::PipelineStageFlagBits::eAllCommands,
 			vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlags{}, {}, barrier, {});
 
 		vk::BufferCopy copy{};
@@ -1874,6 +2099,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			return nullptr;
 		}
 		token->SetStaging(cmd, stagingBuffer, stagingAlloc, stagingInfo, fence, byteSize, 0, 0, 0);
+		token->Wait();
 		return token;
 	}
 

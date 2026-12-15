@@ -185,6 +185,9 @@ namespace graphics_backend
 		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
 		ThrowIfFailed(m_Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_ComputeQueue)));
 
+		m_GraphGeneration = NextGraphGeneration();
+		m_GraphSubmissionFailed = false;
+		m_GraphClosing = false;
 		AfterDeviceInit();
 
 		// editor-web-render-spike 2.1：把非绑定面的共享纹理适配器按实例名 "WebRenderSpike" 登记一次。
@@ -267,6 +270,10 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::Release()
 	{
+		{
+			std::lock_guard gate(m_GraphSubmissionMutex);
+			m_GraphClosing = true;
+		}
 		// editor-web-render-spike 2.1：先注销/销毁非绑定面适配器 —— 它持有的纹理助手持设备/队列的 COM
 		// 引用，必须早于下面把 m_Device / m_CommandQueue 置空；同时避免模块管理器的注册表里留悬空指针。
 		if (g_WebRenderSpikeModuleManager != nullptr)
@@ -299,6 +306,7 @@ namespace graphics_backend
 		{
 			if (SUCCEEDED(m_Device->GetDeviceRemovedReason())) throw;
 		}
+		std::lock_guard gate(m_GraphSubmissionMutex);
 		m_FailedGraphTiming.reset();
 		m_GPUFrameManager.Release();
 
@@ -325,13 +333,15 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::WaitIdle()
 	{
+		std::unique_lock gate(m_GraphSubmissionMutex);
+		if (!m_Device) return;
 		graph_probe::Span idle("idle");
-		// Real implementation: flush both queues (direct + compute) by signaling a fresh
-		// fence value and waiting for it. The fresh value is signaled AFTER the last Present
-		// is queued (GPUGraphExecutor.cpp:2241→2245), so waiting covers the render work that
-		// precedes the present — on return the GPU is idle, and local D3D12 resources may be
-		// destroyed without the debug layer complaining that GPU work still references them.
-		m_GPUFrameManager.WaitIdle();
+		auto const generation = m_GraphGeneration;
+		auto const wait = m_GPUFrameManager.SubmitDrain();
+		gate.unlock();
+		GPUFrameManager::WaitDrain(wait);
+		gate.lock();
+		if (m_Device && m_GraphGeneration == generation) m_GPUFrameManager.Collect();
 	}
 
 	RenderBackend_D3D12::~RenderBackend_D3D12()
@@ -412,6 +422,71 @@ namespace graphics_backend
 	GraphSubmissionResult RenderBackend_D3D12::ExecuteGraphTracked(TaskScheduler* scheduler
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
+		return ExecuteGraphInternal(scheduler, graph, false);
+	}
+
+	GraphSubmissionResult RenderBackend_D3D12::ExecuteGraphDeferred(TaskScheduler* scheduler
+		, castl::shared_ptr<GPUGraph> const& graph)
+	{
+		return ExecuteGraphInternal(scheduler, graph, true);
+	}
+
+	GPUWaitStatus RenderBackend_D3D12::WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs)
+	{
+		std::unique_lock gate(m_GraphSubmissionMutex);
+		if (points.Empty() && points.owner == 0 && points.generation == 0)
+			return GPUWaitStatus::Complete;
+		if (!m_Device || points.owner != reinterpret_cast<uintptr_t>(this)
+			|| points.generation != m_GraphGeneration || !m_GPUFrameManager.Contains(points))
+			return GPUWaitStatus::Invalid;
+		if (FAILED(m_Device->GetDeviceRemovedReason())) return GPUWaitStatus::DeviceLost;
+		auto const wait = m_GPUFrameManager.Snapshot(points);
+		gate.unlock();
+		return GPUFrameManager::WaitPoints(wait, timeoutNs);
+	}
+
+	HRESULT RenderBackend_D3D12::WaitGraphQueue(EGPUQueueType consumer, EGPUQueueType producer, uint64_t value)
+	{
+		return m_GPUFrameManager.QueueWait(consumer, producer, value);
+	}
+
+	void RenderBackend_D3D12::SignalGraphQueues(FrameContext& frame, GraphSubmissionResult& result)
+	{
+		m_GPUFrameManager.Signal(frame, result);
+	}
+
+	GPUFrameManager::PFrameContext RenderBackend_D3D12::AcquireGraphSlot(bool deferred,
+		std::unique_lock<std::recursive_mutex>& gate)
+	{
+		using namespace std::chrono;
+		auto const deadline = steady_clock::now() + seconds(10);
+		auto const generation = m_GraphGeneration;
+		for (;;)
+		{
+			D3D12FenceWait target;
+			auto context = deferred ? m_GPUFrameManager.TryAcquireDeferred(target)
+				: m_GPUFrameManager.TryAcquireSync(target);
+			if (context) return context;
+			auto const remaining = duration_cast<nanoseconds>(deadline - steady_clock::now()).count();
+			if (remaining <= 0) ThrowIfFailed(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+			gate.unlock();
+			GPUWaitStatus status;
+			{
+				graph_probe::Span wait("slotWait");
+				status = GPUFrameManager::WaitPoints(target, static_cast<uint64_t>(remaining));
+			}
+			gate.lock();
+			if (status == GPUWaitStatus::Timeout) ThrowIfFailed(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+			if (status == GPUWaitStatus::DeviceLost) ThrowIfFailed(DXGI_ERROR_DEVICE_REMOVED);
+			if (status != GPUWaitStatus::Complete || !m_Device || m_GraphGeneration != generation
+				|| m_GraphSubmissionFailed || m_GraphClosing)
+				ThrowIfFailed(E_FAIL);
+		}
+	}
+
+	GraphSubmissionResult RenderBackend_D3D12::ExecuteGraphInternal(TaskScheduler* scheduler
+		, castl::shared_ptr<GPUGraph> const& graph, bool deferred)
+	{
 		(void)scheduler;
 		GraphSubmissionResult result;
 		if (!graph)
@@ -420,6 +495,7 @@ namespace graphics_backend
 			return result;
 		}
 
+		std::unique_lock gate(m_GraphSubmissionMutex);
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase("validate");
 		GraphError operation = GraphError::Validation;
@@ -441,7 +517,7 @@ namespace graphics_backend
 				return result;
 			}
 			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
-			if (m_GraphSubmissionFailed)
+			if (m_GraphSubmissionFailed || m_GraphClosing)
 			{
 				result.Fail(GraphError::Unknown);
 				return result;
@@ -451,7 +527,10 @@ namespace graphics_backend
 			CleanupWindowHandles();
 			phase.Next("slot");
 			operation = GraphError::Wait;
-			auto frameContext = m_GPUFrameManager.AquireFrameContext();
+			auto frameContext = AcquireGraphSlot(deferred, gate);
+			result.points.owner = reinterpret_cast<uintptr_t>(this);
+			result.points.generation = m_GraphGeneration;
+			result.deferred = deferred;
 			operation = GraphError::Acquire;
 			frameContext->RetainGraph(graph);
 			phase.Next("setup");
@@ -523,13 +602,15 @@ namespace graphics_backend
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		(void)scheduler;
+		std::unique_lock gate(m_GraphSubmissionMutex);
 		if (!graph)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12::ExecuteGraphTimed: 图为空，无法计时");
 			return nullptr;
 		}
 
-		if (!m_Device || m_GraphSubmissionFailed || FAILED(m_Device->GetDeviceRemovedReason())) return nullptr;
+		if (!m_Device || m_GraphClosing || m_GraphSubmissionFailed
+			|| FAILED(m_Device->GetDeviceRemovedReason())) return nullptr;
 		if (!ValidateShaderGraph(this, *graph)) return nullptr;
 
 		// 结果对象自己持有查询堆 / 回读缓冲 / fence（design D5），执行器返回即析构也不影响它。
@@ -542,10 +623,12 @@ namespace graphics_backend
 
 		CleanupWindowHandles();
 
-		GPUFrameManager::PFrameContext frameContext = m_GPUFrameManager.AquireFrameContext();
+		auto frameContext = AcquireGraphSlot(false, gate);
 		D3D12GPUGraphExecutor executor(this);
 		executor.SetTimingRecorder(pTiming.get());
 		GraphSubmissionResult result;
+		result.points.owner = reinterpret_cast<uintptr_t>(this);
+		result.points.generation = m_GraphGeneration;
 		frameContext->RetainGraph(graph);
 		try
 		{
@@ -1101,6 +1184,9 @@ namespace graphics_backend
 
 	std::unique_ptr<IReadbackToken> RenderBackend_D3D12::Readback(ImageHandle const& image, std::span<uint8_t> dst)
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (m_GraphSubmissionFailed || m_GraphClosing) return nullptr;
+
 		// editor-window-panel（⑩ 展示证明）：窗口 backbuffer → 登记"Present 前捕获"，由 PresentWindows 执行。
 		if (image.GetType() == ImageHandle::ImageType::Backbuffer)
 		{
@@ -1118,6 +1204,7 @@ namespace graphics_backend
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(image) null D3DImageObject");
 			return nullptr;
 		}
+		if (!img->GraphAccess().Dependencies(true).Empty()) m_GPUFrameManager.WaitIdle();
 		auto const& desc = img->GetDescriptor();
 		uint32_t width = desc.width, height = desc.height;
 		// Carrier byte size = the single public source (Common.h). Non-zero means "size computable",
@@ -1171,12 +1258,16 @@ namespace graphics_backend
 			return nullptr;
 		}
 
+		ResourceState const& srcState = img->GetResourceState();
+		auto const commandType = srcState.isComputeQueueLocal() ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT;
+		auto const& queue = srcState.isComputeQueueLocal() ? m_ComputeQueue : m_CommandQueue;
+
 		// One-shot command allocator + graphics command list (infrequent capture) + signal fence.
 		ComPtr<ID3D12CommandAllocator> allocator;
 		ComPtr<ID3D12GraphicsCommandList7> cmdList;
 		ComPtr<ID3D12Fence> fence;
-		if (FAILED(m_Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)))
-			|| FAILED(m_Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&cmdList)))
+		if (FAILED(m_Device->CreateCommandAllocator(commandType, IID_PPV_ARGS(&allocator)))
+			|| FAILED(m_Device->CreateCommandList(0, commandType, allocator.Get(), nullptr, IID_PPV_ARGS(&cmdList)))
 			|| FAILED(m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(image) cmd allocator/list/fence creation failed");
@@ -1186,14 +1277,13 @@ namespace graphics_backend
 		uint64_t fenceValue = 1;
 
 		// Source → COPY_SOURCE (enhanced barrier, matching the engine's barrier model).
-		ResourceState const& srcState = img->GetResourceState();
 		ResourceBarrierUsageStates srcUsages = DetermineResourceBarrierUsageStates(srcState);
 		D3D12_TEXTURE_BARRIER toCopy{};
 		toCopy.AccessBefore = srcUsages.accessState;
 		toCopy.AccessAfter = D3D12_BARRIER_ACCESS_COPY_SOURCE;
 		toCopy.SyncBefore = srcUsages.barrierSync;
 		toCopy.SyncAfter = D3D12_BARRIER_SYNC_COPY;
-		toCopy.LayoutBefore = srcUsages.layoutState;
+		toCopy.LayoutBefore = srcUsages.queueLocalLayoutState;
 		toCopy.LayoutAfter = D3D12_BARRIER_LAYOUT_COPY_SOURCE;
 		toCopy.pResource = srcResource;
 		toCopy.Subresources = CD3DX12_BARRIER_SUBRESOURCE_RANGE(UINT_MAX);
@@ -1204,7 +1294,7 @@ namespace graphics_backend
 		rest.SyncBefore = D3D12_BARRIER_SYNC_COPY;
 		rest.SyncAfter = srcUsages.barrierSync;
 		rest.LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_SOURCE;
-		rest.LayoutAfter = srcUsages.layoutState;
+		rest.LayoutAfter = srcUsages.queueLocalLayoutState;
 		rest.pResource = srcResource;
 		rest.Subresources = CD3DX12_BARRIER_SUBRESOURCE_RANGE(UINT_MAX);
 
@@ -1227,8 +1317,8 @@ namespace graphics_backend
 		cmdList->Close();
 
 		ID3D12CommandList* cmdListRaw = cmdList.Get();
-		m_CommandQueue->ExecuteCommandLists(1, &cmdListRaw);
-		m_CommandQueue->Signal(fence.Get(), fenceValue);
+		queue->ExecuteCommandLists(1, &cmdListRaw);
+		queue->Signal(fence.Get(), fenceValue);
 
 		// Synchronous completion: wait the GPU copy, then copy compact bytes from the READBACK
 		// buffer (row-by-row to drop the footprint's pitch padding) into dst.
@@ -1257,6 +1347,9 @@ namespace graphics_backend
 
 	std::unique_ptr<IReadbackToken> RenderBackend_D3D12::Readback(BufferHandle const& buffer, std::span<uint8_t> dst)
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (m_GraphSubmissionFailed || m_GraphClosing) return nullptr;
+
 		if (buffer.GetType() != BufferHandle::BufferType::External)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) only supports External resources (got type {}); "
@@ -1269,6 +1362,7 @@ namespace graphics_backend
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) null D3DBufferObject");
 			return nullptr;
 		}
+		if (!buf->GraphAccess().Dependencies(true).Empty()) m_GPUFrameManager.WaitIdle();
 		uint64_t byteSize = buf->GetDescriptor().SizeInByte();
 		if (dst.size() < byteSize)
 		{

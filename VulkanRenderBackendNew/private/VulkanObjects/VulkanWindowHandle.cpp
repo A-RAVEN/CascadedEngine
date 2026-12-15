@@ -204,6 +204,8 @@ namespace graphics_backend
 		// 旧 layout 当 oldLayout（验证层：pSubmits[0] 期望 PRESENT_SRC、实际 UNDEFINED，三条
 		// VUID-vkCmdDraw-None-09600 紧随 `Swapchain recreated`），呈现内容因此不可信（白窗）。
 		// 所以必须先清空再按新数量填 UNDEFINED，数量相同也重置。
+		m_ImageAccess.clear();
+		m_ImageAccess.resize(m_SwapchainImages.size());
 		m_BackBufferResourceStates.clear();
 		m_BackBufferResourceStates.resize(m_SwapchainImages.size(),
 			{ vk::AccessFlagBits::eNone, vk::PipelineStageFlagBits::eTopOfPipe,

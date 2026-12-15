@@ -1,0 +1,5 @@
+backend,project,surface,trial,mode,pixels,resize,acquireImage,aliasBoundary,allocatorReset,batchWait,compile,dispatch,executor,fenceRebuild,gpuQuery,idle,idleWait,initialization,main,present,presentGraph,queueWait,record,release,resizeWait,resources,retire,setup,slot,slotAcquire,slotWait,submit,upload,validate
+vulkan,Mesh3D,window,0,off,5200292676298989267,240x240,1,0,0,2,4,2,2,0,0,2,0,0,1,1,1,0,2,2,0,4,2,2,2,2,0,2,0,2
+vulkan,Mesh3D,window,0,on,5200292676298989267,240x240,1,0,0,2,4,2,2,0,0,2,0,0,1,1,1,0,2,2,0,4,2,2,2,2,0,2,0,2
+d3d12,Mesh3D,window,0,off,8892672478210364947,320x240,0,0,2,0,4,2,2,0,0,2,1,0,1,1,1,0,2,2,0,4,2,2,2,2,0,4,0,2
+d3d12,Mesh3D,window,0,on,8892672478210364947,320x240,0,0,2,0,4,2,2,0,0,2,1,0,1,1,1,0,2,2,0,4,2,2,2,2,0,4,0,2

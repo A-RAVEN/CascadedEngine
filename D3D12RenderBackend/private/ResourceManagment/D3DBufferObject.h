@@ -25,7 +25,9 @@ namespace graphics_backend
 			return m_Resource;
 		}
 		DescriptorAllocation const& EnsureResourceView(EResourceViewType viewType);
+	GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
 	private:
+		GPUResourceAccess m_GraphAccess;
 		GPUResource m_Resource;
 		GPUBufferDescriptor m_Descriptor{};
 		castl::string m_Name = { "" };

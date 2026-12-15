@@ -205,12 +205,22 @@ namespace graphics_backend
 
 		ShaderSetData GetShaderCodes(ShaderInfo const& shaderInfo, castl::string_view kernel = {});
 
+		HRESULT WaitGraphQueue(EGPUQueueType consumer, EGPUQueueType producer, uint64_t value);
 		void OnDeviceInit(castl::function<void()>const& callback);
 
 		CPUDescriptorAllocatorSet& GetCommonDescriptorAllocatorSet() {
 			return m_DescriptorAllocatorSet;
 		}
 	private:
+		friend class D3D12GPUGraphExecutor;
+		GraphSubmissionResult ExecuteGraphDeferred(TaskScheduler* scheduler,
+			castl::shared_ptr<GPUGraph> const& graph) override;
+		GPUWaitStatus WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs) override;
+		GraphSubmissionResult ExecuteGraphInternal(TaskScheduler* scheduler,
+			castl::shared_ptr<GPUGraph> const& graph, bool deferred);
+		GPUFrameManager::PFrameContext AcquireGraphSlot(bool deferred,
+			std::unique_lock<std::recursive_mutex>& gate);
+		void SignalGraphQueues(FrameContext& frame, GraphSubmissionResult& result);
 		GraphSubmissionResult ExecuteGraphTracked(TaskScheduler* scheduler,
 			castl::shared_ptr<GPUGraph> const& graph) override;
 		void AfterDeviceInit();
@@ -247,6 +257,9 @@ namespace graphics_backend
 
 		GPUFrameManager m_GPUFrameManager;
 		bool m_GraphSubmissionFailed = false;
+		bool m_GraphClosing = false;
+		uint64_t m_GraphGeneration = 0;
+		std::recursive_mutex m_GraphSubmissionMutex;
 		std::unique_ptr<IGPUGraphTiming> m_FailedGraphTiming;
 
 		castl::atomic<uint64_t> m_ResourceVersion = 1;

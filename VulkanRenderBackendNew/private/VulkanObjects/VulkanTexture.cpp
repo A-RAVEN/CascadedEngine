@@ -341,18 +341,6 @@ namespace graphics_backend
 			}
 		}
 
-		// R5-3/4: when this barrier is recorded on the TRANSFER command buffer and the
-		// transfer family is a dedicated transfer-only family, graphics stages are
-		// unsupported (VUID-vkCmdPipelineBarrier-srcStageMask-06461 / dstStageMask-06462)
-		// and shader-access bits are not supported by TRANSFER. Degrade to TRANSFER stage
-		// + transfer-only access bits (cross-queue visibility is provided by the caller's
-		// host-side waitForFences serialization).
-		bool transferOnlyFamily = (GetQueueContext().GetTransferQueueFamily() != GetQueueContext().GetGraphicsQueueFamily());
-		if (transferOnlyFamily)
-		{
-			srcStage = vk::PipelineStageFlagBits::eTransfer;
-			dstStage = vk::PipelineStageFlagBits::eTransfer;
-		}
 
 		// Set access masks based on layout
 		switch (m_CurrentLayout)
@@ -364,7 +352,7 @@ namespace graphics_backend
 			barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
 			break;
 		case vk::ImageLayout::eShaderReadOnlyOptimal:
-			barrier.srcAccessMask = transferOnlyFamily ? vk::AccessFlagBits::eNone : vk::AccessFlagBits::eShaderRead;
+			barrier.srcAccessMask = vk::AccessFlagBits::eShaderRead;
 			break;
 		default:
 			barrier.srcAccessMask = vk::AccessFlagBits::eNone;
@@ -377,7 +365,7 @@ namespace graphics_backend
 			barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
 			break;
 		case vk::ImageLayout::eShaderReadOnlyOptimal:
-			barrier.dstAccessMask = transferOnlyFamily ? vk::AccessFlagBits::eNone : vk::AccessFlagBits::eShaderRead;
+			barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
 			break;
 		case vk::ImageLayout::eColorAttachmentOptimal:
 			barrier.dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite;
@@ -396,6 +384,16 @@ namespace graphics_backend
 
 	void VulkanTexture::UploadData(void const* pData, uint64_t size)
 	{
+		auto* app = GetApp();
+		std::unique_lock lock(app->m_GraphExecutionMutex);
+		if (!app->PrepareImmediateAccess(lock)) return;
+		if (m_LastResourceState.queueType != EGPUQueueType::eDirect)
+		{
+			CA_LOG_ERR("Vulkan texture upload requires graphics queue ownership");
+			return;
+		}
+		if (m_LastResourceState.imageLayout != vk::ImageLayout::eUndefined)
+			m_CurrentLayout = m_LastResourceState.imageLayout;
 		auto& memoryManager = GetApp()->GetMemoryManager();
 		auto& cmdListManager = GetApp()->GetCommandListManager();
 		auto& queueContext = const_cast<QueueContext&>(GetQueueContext());
@@ -487,26 +485,6 @@ namespace graphics_backend
 			}
 		}
 
-		// F14a: VUID-vkCmdCopyBufferToImage-commandBuffer-07739 — copy of a non-color
-		// aspect (depth / depth-stencil) requires the command pool's queue family to
-		// support VK_QUEUE_GRAPHICS_BIT. Checked BEFORE allocating the staging buffer to
-		// avoid leaking it on the failure path. Single-universal-family devices fall back
-		// transfer → graphics (QueueContext), which passes; a dedicated transfer family
-		// would not.
-		if (copyAspect != vk::ImageAspectFlagBits::eColor)
-		{
-			auto queueFamilyProperties = GetPhysicalDevice().getQueueFamilyProperties();
-			int transferFamily = queueContext.GetTransferQueueFamily();
-			bool graphicsCapable = (transferFamily >= 0 && transferFamily < static_cast<int>(queueFamilyProperties.size()))
-				&& ((queueFamilyProperties[transferFamily].queueFlags & vk::QueueFlagBits::eGraphics) != vk::QueueFlags{});
-			if (!graphicsCapable)
-			{
-				CA_LOG_ERR("VulkanTexture: UploadData of non-color aspect requires a graphics-capable queue family, "
-					"but transfer family {} does not support graphics; skipping upload", transferFamily);
-				return;
-			}
-		}
-
 		// Create staging buffer (HOST_VISIBLE + HOST_COHERENT)
 		vk::BufferCreateInfo stagingInfo{};
 		stagingInfo.size = bufferOffset;
@@ -531,7 +509,7 @@ namespace graphics_backend
 		}
 
 		// Record copy command
-		vk::CommandBuffer cmdBuf = cmdListManager.AllocateCommandBuffer(cmdListManager.GetTransferPool());
+		vk::CommandBuffer cmdBuf = cmdListManager.AllocateCommandBuffer(cmdListManager.GetGraphicsPool());
 		cmdListManager.BeginCommandBuffer(cmdBuf);
 
 		// Transition to TRANSFER_DST_OPTIMAL for copy destination
@@ -558,32 +536,32 @@ namespace graphics_backend
 
 		cmdListManager.EndCommandBuffer(cmdBuf);
 
-		// Submit and wait for completion (synchronous upload).
-		// R3-7: the copy runs on the transfer queue family — a barrier recorded here
-		// only synchronizes work WITHIN this queue; cross-queue visibility would
-		// require a semaphore signal/wait pair or queue-family ownership transfer.
-		// This upload is safe because waitForFences below serializes host-side before
-		// any consuming queue submits.
 		vk::Fence fence;
 		try { fence = device.createFence(vk::FenceCreateInfo{}); }
 		catch (vk::SystemError const& e) {
 			CA_LOG_ERR("VulkanTexture: Failed to create upload fence: {}", e.what());
-			cmdListManager.FreeCommandBuffer(cmdListManager.GetTransferPool(), cmdBuf);
+			cmdListManager.FreeCommandBuffer(cmdListManager.GetGraphicsPool(), cmdBuf);
 			memoryManager.FreeBuffer(stagingBuffer, stagingAlloc);
 			return;
 		}
 		queueContext.SubmitCommands(
-			queueContext.GetTransferQueueFamily(), 0,
+			queueContext.GetGraphicsQueueFamily(), 0,
 			cmdBuf,
 			fence);
 
 		vk::Result waitResult = device.waitForFences(fence, VK_TRUE, UINT64_MAX);
-		if (waitResult != vk::Result::eSuccess)
+		if (waitResult == vk::Result::eSuccess)
+		{
+			SetResourceState({vk::AccessFlagBits::eTransferWrite, vk::PipelineStageFlagBits::eTransfer,
+				m_CurrentLayout, EGPUQueueType::eDirect, true});
+			m_GraphAccess.Clear();
+		}
+		else
 			CA_LOG_ERR("VulkanTexture: waitForFences failed: {}", vk::to_string(waitResult));
 		device.destroyFence(fence);
 
 		// Cleanup
-		cmdListManager.FreeCommandBuffer(cmdListManager.GetTransferPool(), cmdBuf);
+		cmdListManager.FreeCommandBuffer(cmdListManager.GetGraphicsPool(), cmdBuf);
 		memoryManager.FreeBuffer(stagingBuffer, stagingAlloc);
 	}
 }

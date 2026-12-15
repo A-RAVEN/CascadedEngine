@@ -25,6 +25,8 @@ namespace graphics_backend
 
 	void D3DBufferObject::SetGPUResource(GPUResource&& resource)
 	{
+		m_GraphAccess.Clear();
+		m_LastResourceState = ResourceState::InitializedState();
 		m_Resource = castl::move(resource);
 	}
 

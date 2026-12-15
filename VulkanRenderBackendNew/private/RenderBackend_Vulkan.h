@@ -22,6 +22,7 @@
 #include <CASTL/CAUnorderedMap.h>
 #include <CASTL/CAVector.h>
 #include <HashKeys.h>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -219,8 +220,37 @@ namespace graphics_backend
 		std::unordered_map<VulkanWindowHandle*, std::shared_ptr<BackbufferReadbackState>> m_BackbufferReadbacks;
 
 		// GPU Frame Manager (multi-frame pipelining)
+		GraphSubmissionResult ExecuteGraphDeferred(TaskScheduler*, castl::shared_ptr<GPUGraph> const& graph) override;
+		GPUWaitStatus WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs) override;
 		GraphSubmissionResult ExecuteGraphImpl(castl::shared_ptr<GPUGraph> const& graph,
+			std::unique_lock<std::mutex>& lock, bool deferred,
 			std::unique_ptr<VulkanGPUTiming>* timing = nullptr);
+
+		friend class VulkanGraphExecutor;
+		friend class VulkanBuffer;
+		friend class VulkanTexture;
+		bool PrepareImmediateAccess(std::unique_lock<std::mutex>& lock);
+		struct QueueTimeline
+		{
+			vk::Semaphore semaphore;
+			std::atomic<uint64_t> value{0};
+		};
+		QueueTimeline& Timeline(EGPUQueueType queue) { return m_GraphTimelines[queue == EGPUQueueType::eCompute ? 1 : 0]; }
+		GPUFencePoint SubmitGraphBatch(vk::Queue queue, EGPUQueueType type, vk::SubmitInfo const& info,
+			vk::Fence fence, GPUCompletionSet const& waits);
+		bool HasGraphTimeline() const { return static_cast<bool>(m_GraphTimelines[0].semaphore); }
+		GPUWaitStatus RetireDeferred(std::unique_lock<std::mutex>& lock, bool drain);
+		struct DeferredGraph
+		{
+			std::unique_ptr<VulkanGraphExecutor> executor;
+			castl::shared_ptr<GPUGraph> graph;
+			GPUCompletionSet points;
+		};
+		static constexpr size_t GraphSlotCount = 2;
+		std::array<DeferredGraph, GraphSlotCount> m_DeferredGraphs;
+		std::array<QueueTimeline, 2> m_GraphTimelines;
+		uint64_t m_GraphGeneration = 0;
+		uint64_t m_MaxTimelineDifference = 0;
 		std::mutex m_GraphExecutionMutex;
 		std::unique_ptr<VulkanGraphExecutor> m_QuarantinedExecutor;
 		std::unique_ptr<VulkanGPUTiming> m_QuarantinedTiming;

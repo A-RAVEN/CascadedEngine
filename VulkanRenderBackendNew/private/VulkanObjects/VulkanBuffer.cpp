@@ -122,14 +122,23 @@ namespace graphics_backend
 
 	void VulkanBuffer::UploadData(void const* pData, uint64_t size, uint64_t offset)
 	{
+		auto* app = GetApp();
+		std::unique_lock lock(app->m_GraphExecutionMutex);
+		if (!app->PrepareImmediateAccess(lock)) return;
 		void* pMapped = Map();
 		if (pMapped)
 		{
 			memcpy(static_cast<char*>(pMapped) + offset, pData, size);
 			Unmap();
+			m_GraphAccess.Clear();
 		}
 		else
 		{
+			if (m_LastResourceState.queueType != EGPUQueueType::eDirect)
+			{
+				CA_LOG_ERR("Vulkan buffer upload requires graphics queue ownership");
+				return;
+			}
 			// Staging buffer upload for GPU-only (device-local) memory
 			auto& memoryManager = GetApp()->GetMemoryManager();
 			auto& cmdListManager = GetApp()->GetCommandListManager();
@@ -160,7 +169,7 @@ namespace graphics_backend
 			}
 
 			// Record copy command
-			vk::CommandBuffer cmdBuf = cmdListManager.AllocateCommandBuffer(cmdListManager.GetTransferPool());
+			vk::CommandBuffer cmdBuf = cmdListManager.AllocateCommandBuffer(cmdListManager.GetGraphicsPool());
 			cmdListManager.BeginCommandBuffer(cmdBuf);
 
 			vk::BufferCopy copyRegion{};
@@ -179,25 +188,7 @@ namespace graphics_backend
 			if (dstAccess == vk::AccessFlagBits::eNone)
 				dstAccess = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eVertexAttributeRead | vk::AccessFlagBits::eIndexRead;
 			if (dstStage == vk::PipelineStageFlagBits::eTopOfPipe)
-			{
-				// F12a/R5-5: this barrier is recorded on the TRANSFER command buffer — on a
-				// dedicated transfer-only queue family, graphics stages (VERTEX/FRAGMENT
-				// shader etc.) are unsupported AND ALL_COMMANDS expands to the queue's
-				// supported stages (={TRANSFER}), which rejects shader-access bits. Use the
-				// graphics stages only when transfer shares the universal graphics family;
-				// otherwise degrade both stage and access to transfer-only semantics
-				// (cross-queue visibility is provided by the host-side waitForFences below).
-				if (queueContext.GetTransferQueueFamily() == queueContext.GetGraphicsQueueFamily())
-				{
-					dstStage = vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eVertexInput
-						| vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader;
-				}
-				else
-				{
-					dstStage = vk::PipelineStageFlagBits::eTransfer;
-					dstAccess = vk::AccessFlagBits::eTransferRead;
-				}
-			}
+				dstStage = vk::PipelineStageFlagBits::eAllCommands;
 
 			vk::BufferMemoryBarrier barrier{};
 			barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
@@ -216,32 +207,32 @@ namespace graphics_backend
 
 			cmdListManager.EndCommandBuffer(cmdBuf);
 
-			// Submit and wait for completion (synchronous upload).
-		// R3-7: the copy runs on the transfer queue family — a barrier recorded here
-		// only synchronizes work WITHIN this queue; cross-queue visibility would
-		// require a semaphore signal/wait pair or queue-family ownership transfer.
-		// This upload is safe because waitForFences below serializes host-side before
-		// any consuming queue submits.
 			vk::Fence fence;
 			try { fence = device.createFence(vk::FenceCreateInfo{}); }
 			catch (vk::SystemError const& e) {
 				CA_LOG_ERR("VulkanBuffer: Failed to create upload fence: {}", e.what());
-				cmdListManager.FreeCommandBuffer(cmdListManager.GetTransferPool(), cmdBuf);
+				cmdListManager.FreeCommandBuffer(cmdListManager.GetGraphicsPool(), cmdBuf);
 				memoryManager.FreeBuffer(stagingBuffer, stagingAlloc);
 				return;
 			}
 			queueContext.SubmitCommands(
-				queueContext.GetTransferQueueFamily(), 0,
+				queueContext.GetGraphicsQueueFamily(), 0,
 				cmdBuf,
 				fence);
 
 			vk::Result waitResult = device.waitForFences(fence, VK_TRUE, UINT64_MAX);
-			if (waitResult != vk::Result::eSuccess)
+			if (waitResult == vk::Result::eSuccess)
+			{
+				SetResourceState({vk::AccessFlagBits::eTransferWrite, vk::PipelineStageFlagBits::eTransfer,
+					vk::ImageLayout::eUndefined, EGPUQueueType::eDirect, false});
+				m_GraphAccess.Clear();
+			}
+			else
 				CA_LOG_ERR("VulkanBuffer: waitForFences failed: {}", vk::to_string(waitResult));
 			device.destroyFence(fence);
 
 			// Cleanup
-			cmdListManager.FreeCommandBuffer(cmdListManager.GetTransferPool(), cmdBuf);
+			cmdListManager.FreeCommandBuffer(cmdListManager.GetGraphicsPool(), cmdBuf);
 			memoryManager.FreeBuffer(stagingBuffer, stagingAlloc);
 		}
 	}

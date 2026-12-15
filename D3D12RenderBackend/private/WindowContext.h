@@ -22,6 +22,7 @@ namespace graphics_backend
 		void CheckResize();
 		void ApplyCurrentBackBufferResourceState(ResourceState const& resourceState);
 		HRESULT Present();
+		GPUResourceAccess& GraphAccess() { return m_BackBuffers[m_BackBufferIndex].graphAccess; }
 		void Aquire()
 		{
 			m_Semaphore.acquire();
@@ -36,6 +37,7 @@ namespace graphics_backend
 			ComPtr<ID3D12Resource> backbufferResource;
 			TextureResourceViews resourceViews;
 			ResourceState resourceState;
+			GPUResourceAccess graphAccess;
 		};
 
 		mutable castl::binary_semaphore m_Semaphore;

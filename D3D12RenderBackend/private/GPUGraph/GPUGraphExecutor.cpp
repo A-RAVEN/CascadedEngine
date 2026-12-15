@@ -834,6 +834,8 @@ namespace graphics_backend
 		EGPUQueueTypeFlags bodyCommandsEmitFenceQueues = EGPUQueueType::eNone;
 		EGPUQueueTypeFlags releaseBarriersEmitFenceQueues = EGPUQueueType::eNone;
 
+		uint64_t directWaitComputePoint = 0;
+		uint64_t computeWaitDirectPoint = 0;
 		castl::set<uint32_t> computeWaitingDirectBatches;
 		castl::set<uint32_t> directWaitingComputeBatches;
 
@@ -1156,6 +1158,92 @@ namespace graphics_backend
 
 	}
 
+	struct ExternalGraphAccess
+	{
+		GPUResourceAccess* access;
+		bool writeOrTransition;
+		EGPUQueueTypeFlags queues;
+	};
+
+	static bool CompatibleExternalReads(ResourceState const& before, ResourceState const& after)
+	{
+		if (!before.ReadOnly() || !after.ReadOnly()) return false;
+		auto const oldBarrier = DetermineResourceBarrierUsageStates(before);
+		auto const newBarrier = DetermineResourceBarrierUsageStates(after);
+		return oldBarrier.accessState == newBarrier.accessState
+			&& oldBarrier.queueLocalLayoutState == newBarrier.queueLocalLayoutState;
+	}
+
+	static void WaitForExternalAccess(GPUExecutionBatch& batch, EGPUQueueTypeFlags queues,
+		GPUCompletionSet const& points)
+	{
+		if (queues & EGPUQueueType::eDirect)
+			batch.directWaitComputePoint = (std::max)(batch.directWaitComputePoint, points.Value(EGPUQueueType::eCompute));
+		if (queues & EGPUQueueType::eCompute)
+			batch.computeWaitDirectPoint = (std::max)(batch.computeWaitDirectPoint, points.Value(EGPUQueueType::eDirect));
+	}
+
+	static GPUCompletionSet TrackExternalAccess(GPUResourceAccess& access, ResourceState const& cachedState,
+		ResourceUsageRangeData const& uses, castl::vector<GPUExecutionBatch>& batches,
+		castl::vector<ExternalGraphAccess>& tracked)
+	{
+		EGPUQueueTypeFlags queues = EGPUQueueType::eNone;
+		bool writeOrTransition = false;
+		auto const* previous = &cachedState;
+		for (auto const& use : uses.states)
+		{
+			queues |= use.state.queueTypes;
+			writeOrTransition |= !CompatibleExternalReads(*previous, use.state);
+			previous = &use.state;
+		}
+		tracked.push_back({ &access, writeOrTransition, queues });
+		auto const dependencies = access.Dependencies(writeOrTransition);
+		// An independent queue can first access this resource in a later batch.
+		// Insert each queue's wait only at its first access.
+		EGPUQueueTypeFlags remaining = queues;
+		for (auto const& use : uses.states)
+		{
+			auto const first = remaining & use.state.queueTypes;
+			WaitForExternalAccess(batches[use.batchID], first, dependencies);
+			remaining &= ~first;
+		}
+		return dependencies;
+	}
+
+	static void PublishExternalAccess(castl::vector<ExternalGraphAccess> const& tracked, GPUCompletionSet const& points)
+	{
+		for (auto const& item : tracked)
+		{
+			GPUCompletionSet use;
+			use.owner = points.owner;
+			use.generation = points.generation;
+			for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+				if (item.queues & queue) use.Add({ queue, points.Value(queue) });
+			if (!use.Empty()) item.access->Publish(item.writeOrTransition, use);
+		}
+	}
+
+	static bool NeedsInitialQueueRelease(ResourceState const& before, ResourceState const& after)
+	{
+		return !before.isUndefined() && !CompatibleExternalReads(before, after)
+			&& ((before.hasComputeQueue() && after.hasDirectQueue())
+				|| (before.hasDirectQueue() && after.hasComputeQueue()));
+	}
+
+	static void ScheduleInitialQueueRelease(GPUExecutionBatch& release, GPUExecutionBatch& acquire,
+		ResourceState const& before, ResourceState const& after, GPUCompletionSet const& dependencies)
+	{
+		auto const source = before.isComputeQueueLocal() ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
+		WaitForExternalAccess(release, source, dependencies);
+		release.releaseBarriersEmitFenceQueues |= source;
+		if (source == EGPUQueueType::eDirect && after.hasComputeQueue())
+			acquire.computeWaitingDirectBatches.insert(0);
+		if (source == EGPUQueueType::eCompute && after.hasDirectQueue())
+			acquire.directWaitingComputeBatches.insert(0);
+		if (after.isSharedBetweenQueues())
+			acquire.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
+	}
+
 	void PrepareBatchResourceBarriers(GPUGraph const& owningGraph
 		//, GPUFinalizeBatch& finalizeBatch
 		, castl::vector<GPUExecutionBatch>& executionBatchs
@@ -1164,27 +1252,34 @@ namespace graphics_backend
 		, castl::unordered_map<D3D2ShaderStruct const*, CBufferUsageData> const& cbufferLifetimes
 		, GPUConstantBufferManager& constantBufferManager
 		, D3D12GraphLocalResourceManager& resourceManager
+		, castl::vector<ExternalGraphAccess>& trackedAccesses
 	)
 	{
 		for (auto& pair : imageLifetimes)
 		{
 			ImageHandle const& image = pair.first;
 			ResourceState cachedState;
+			GPUResourceAccess* graphAccess = nullptr;
 			if (image.IsIntternal())
 			{
 				cachedState = ResourceState::InitializedState();
 			}
 			else if (image.GetType() == ImageHandle::ImageType::External)
 			{
-				D3DImageObject const* pImage = static_cast<D3DImageObject const*>(image.GetExternalManagedTexture().get());
+				auto* pImage = image.GetTexturePtr<D3DImageObject>();
 				cachedState = pImage->GetResourceState();
+				graphAccess = &pImage->GraphAccess();
 			}
 			else if (image.GetType() == ImageHandle::ImageType::Backbuffer)
 			{
-				WindowContext const* pWindow = static_cast<WindowContext const*>(image.GetWindowHandle().get());
+				auto* pWindow = image.GetWindowPtr<WindowContext>();
 				cachedState = pWindow->GetCurrentBackBufferResourceState();
+				graphAccess = &pWindow->GraphAccess();
 			}
 			ResourceUsageRangeData const& usageRanges = pair.second;
+			GPUCompletionSet const dependencies = graphAccess
+				? TrackExternalAccess(*graphAccess, cachedState, usageRanges, executionBatchs, trackedAccesses)
+				: GPUCompletionSet{};
 
 			//Iterate Resource Ranges, Add barriers for each batch
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
@@ -1198,7 +1293,8 @@ namespace graphics_backend
 				bool stateHaveGap = isFirstState ? false : ((currentBatchID - lastBatchID) > 1);
 				ResourceState const& lastState = isFirstState ? cachedState : usageRanges.states[bid - 1].state;
 
-				if (lastState == currentState)
+				if ((lastState == currentState && !currentState.Write())
+					|| (isFirstState && CompatibleExternalReads(lastState, currentState)))
 				{
 					//No State Change, No Barrier Needed
 					continue;
@@ -1207,11 +1303,39 @@ namespace graphics_backend
 				ResourceBarrierUsageStates lastBarrierStates = DetermineResourceBarrierUsageStates(lastState);
 				ResourceBarrierUsageStates currentBarrierStates = DetermineResourceBarrierUsageStates(currentState);
 
+				if (isFirstState && NeedsInitialQueueRelease(lastState, currentState))
+				{
+					auto& release = executionBatchs.front();
+					auto& acquire = executionBatchs[currentBatchID];
+					ScheduleInitialQueueRelease(release, acquire, lastState, currentState, dependencies);
+					D3D12_TEXTURE_BARRIER barrier{};
+					barrier.pResource = resourceManager.GetImageD3D12Resource(image);
+					barrier.Subresources = CD3DX12_BARRIER_SUBRESOURCE_RANGE(UINT_MAX);
+					barrier.LayoutBefore = lastBarrierStates.queueLocalLayoutState;
+					barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_COMMON;
+					barrier.SyncBefore = lastBarrierStates.barrierSync;
+					barrier.AccessBefore = lastBarrierStates.accessState;
+					barrier.SyncAfter = D3D12_BARRIER_SYNC_NONE;
+					barrier.AccessAfter = D3D12_BARRIER_ACCESS_NO_ACCESS;
+					release.GetReleaseBarriers(lastState.queueTypes).AddImageBarrier(image, barrier);
+					barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_COMMON;
+					barrier.LayoutAfter = currentBarrierStates.queueLocalLayoutState;
+					barrier.SyncBefore = D3D12_BARRIER_SYNC_NONE;
+					barrier.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+					barrier.SyncAfter = currentBarrierStates.barrierSync;
+					barrier.AccessAfter = currentBarrierStates.accessState;
+					acquire.GetAquireBarriers(currentState.queueTypes).AddImageBarrier(image, barrier);
+					continue;
+				}
+
+				if (isFirstState && currentState.isSharedBetweenQueues())
+					executionBatchs[currentBatchID].aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
+
 				bool currentHasQueueLocalLayout = currentBarrierStates.HasQueueLocalState();
 				bool lastHasQueueLocalLayout = lastBarrierStates.HasQueueLocalState();
 				bool computeWaitDirect = currentState.hasComputeQueue() && lastState.hasDirectQueue();
 				bool directWaitCompute = currentState.hasDirectQueue() && lastState.hasComputeQueue();
-				bool anyCrossQueueWaiting = computeWaitDirect || directWaitCompute;
+				bool anyCrossQueueWaiting = !isFirstState && (computeWaitDirect || directWaitCompute);
 				bool asyncSplitQueueType = (currentHasQueueLocalLayout || lastHasQueueLocalLayout) && anyCrossQueueWaiting;
 
 				if (anyCrossQueueWaiting)
@@ -1322,14 +1446,16 @@ namespace graphics_backend
 			ResourceUsageRangeData const& usageRanges = pair.second;
 
 			ResourceState cachedState;
+			GPUCompletionSet dependencies;
 			if (buffer.IsIntternal())
 			{
 				cachedState = ResourceState::InitializedState();
 			}
 			else
 			{
-				D3DBufferObject const* pBuffer = static_cast<D3DBufferObject const*>(buffer.GetExternalManagedBuffer().get());
+				auto* pBuffer = buffer.GetBufferPtr<D3DBufferObject>();
 				cachedState = pBuffer->GetResourceState();
+				dependencies = TrackExternalAccess(pBuffer->GraphAccess(), cachedState, usageRanges, executionBatchs, trackedAccesses);
 			}
 			//Iterate Resource Ranges, Add barriers for each batch
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
@@ -1347,12 +1473,36 @@ namespace graphics_backend
 				ResourceBarrierUsageStates lastBarrierStates = DetermineResourceBarrierUsageStates(lastState);
 				ResourceBarrierUsageStates currentBarrierStates = DetermineResourceBarrierUsageStates(currentState);
 
+				if (isFirstState && CompatibleExternalReads(lastState, currentState)) continue;
+				if (isFirstState && NeedsInitialQueueRelease(lastState, currentState))
+				{
+					auto& release = executionBatchs.front();
+					auto& acquire = executionBatchs[currentBatchID];
+					ScheduleInitialQueueRelease(release, acquire, lastState, currentState, dependencies);
+					D3D12_BUFFER_BARRIER barrier{};
+					barrier.pResource = resourceManager.GetBufferD3D12Resource(buffer);
+					barrier.Size = ULLONG_MAX;
+					barrier.SyncBefore = lastBarrierStates.barrierSync;
+					barrier.AccessBefore = lastBarrierStates.accessState;
+					barrier.SyncAfter = D3D12_BARRIER_SYNC_NONE;
+					barrier.AccessAfter = D3D12_BARRIER_ACCESS_NO_ACCESS;
+					release.GetReleaseBarriers(lastState.queueTypes).AddBufferBarrier(buffer, barrier);
+					barrier.SyncBefore = D3D12_BARRIER_SYNC_NONE;
+					barrier.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+					barrier.SyncAfter = currentBarrierStates.barrierSync;
+					barrier.AccessAfter = currentBarrierStates.accessState;
+					acquire.GetAquireBarriers(currentState.queueTypes).AddBufferBarrier(buffer, barrier);
+					continue;
+				}
+				if (isFirstState && currentState.isSharedBetweenQueues())
+					executionBatchs[currentBatchID].aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
+
 				bool usageCompatible = ResourceUsageCompatible(lastState.resourceUsage, currentState.queueTypes)
 					&& ResourceUsageCompatible(currentState.resourceUsage, lastState.queueTypes);
 
 				bool computeWaitDirect = currentState.hasComputeQueue() && lastState.hasDirectQueue();
 				bool directWaitCompute = currentState.hasDirectQueue() && lastState.hasComputeQueue();
-				bool anyCrossQueueWaiting = computeWaitDirect || directWaitCompute;
+				bool anyCrossQueueWaiting = !isFirstState && (computeWaitDirect || directWaitCompute);
 
 				if (anyCrossQueueWaiting)
 				{
@@ -1378,7 +1528,7 @@ namespace graphics_backend
 						currentBatch.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
 					}
 				}
-				bool asyncSplitQueueType = !usageCompatible;
+				bool asyncSplitQueueType = !isFirstState && !usageCompatible;
 				if (asyncSplitQueueType)
 				{
 					auto& currentBatch = executionBatchs[currentBatchID];
@@ -1481,6 +1631,7 @@ namespace graphics_backend
 		{
 			castl::vector<ID3D12GraphicsCommandList7*> commands;
 			uint64_t waitingFenceID = 0;
+			uint64_t externalWaitPoint = 0;
 			uint64_t signalFenceID = 0;
 			void Signal(uint64_t fenceID)
 			{
@@ -1501,10 +1652,18 @@ namespace graphics_backend
 				return waitingFenceID != 0;
 			}
 			void Submit(ID3D12CommandQueue* queue, ID3D12Fence* fence, ID3D12Fence* waitFence,
-				EGPUQueueType queueType, FrameContext& frame, GraphSubmissionResult& result)
+				EGPUQueueType queueType, FrameContext& frame, GraphSubmissionResult& result,
+				RenderBackend_D3D12& backend)
 			{
-				if (waitingFenceID == 0 && commands.empty() && signalFenceID == 0) return;
+				if (waitingFenceID == 0 && externalWaitPoint == 0 && commands.empty() && signalFenceID == 0) return;
 				frame.BeginSubmission(queueType);
+				if (externalWaitPoint != 0)
+				{
+					auto const producer = queueType == EGPUQueueType::eDirect ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
+					HRESULT const hr = backend.WaitGraphQueue(queueType, producer, externalWaitPoint);
+					if (FAILED(hr)) result.Fail(GraphError::Wait);
+					ThrowIfFailed(hr);
+				}
 				if (waitingFenceID != 0)
 				{
 					graph_probe::Span dependency("queueWait");
@@ -1558,13 +1717,13 @@ namespace graphics_backend
 					auto queue = pBackend->GetComputeQueue().Get();
 					auto fence = fences.m_ComputeQueueFence.Get();
 					auto waitFence = fences.m_DirectQueueFence.Get();
-					computeQueueRange.Submit(queue, fence, waitFence, EGPUQueueType::eCompute, frame, result);
+					computeQueueRange.Submit(queue, fence, waitFence, EGPUQueueType::eCompute, frame, result, *pBackend);
 				}
 				{
 					auto queue = pBackend->GetDirectQueue().Get();
 					auto fence = fences.m_DirectQueueFence.Get();
 					auto waitFence = fences.m_ComputeQueueFence.Get();
-					directQueueRange.Submit(queue, fence, waitFence, EGPUQueueType::eDirect, frame, result);
+					directQueueRange.Submit(queue, fence, waitFence, EGPUQueueType::eDirect, frame, result, *pBackend);
 				}
 			}
 
@@ -2105,9 +2264,16 @@ namespace graphics_backend
 			}
 		}
 
-		void CollectCommands(BatchCommandExecutionRanges& ranges)
+		void CollectCommands(BatchCommandExecutionRanges& ranges, GPUExecutionBatch const& batch)
 		{
+			if (batch.directWaitComputePoint || batch.computeWaitDirectPoint)
+				ranges.ranges.emplace_back();
 			auto& aquireRange = ranges.EnsureNonSignaledRange();
+			if (batch.directWaitComputePoint || batch.computeWaitDirectPoint)
+			{
+				aquireRange.directQueueRange.externalWaitPoint = batch.directWaitComputePoint;
+				aquireRange.computeQueueRange.externalWaitPoint = batch.computeWaitDirectPoint;
+			}
 			waitSignals.Wait(aquireRange);
 			aquireCommands.CollectCommands(aquireRange);
 			aquireBarrierSignals.Signals(aquireRange);
@@ -2171,7 +2337,7 @@ namespace graphics_backend
 		FrameLocalFences& frameLocalFences = pFrameContext->GetResourceManager().GetFrameLocalFences();
 		// Each batch can signal at acquire, body and release. UINT64_MAX is
 		// reserved for device removal. Check before enqueueing any queue work.
-		const uint64_t limit = (UINT64_MAX - 1) - 3ull * executeBatchs.size();
+		const uint64_t limit = (UINT64_MAX - 2) - 3ull * executeBatchs.size();
 		if (frameLocalFences.directValue > limit || frameLocalFences.computeValue > limit)
 			throw std::overflow_error("D3D12 frame-local fence exhausted");
 		for (int executeBatchID = 0; executeBatchID < executeBatchs.size(); ++executeBatchID)
@@ -2192,7 +2358,7 @@ namespace graphics_backend
 		{
 			auto& executeBatch = executeBatchs[executeBatchID];
 			BatchExecutionContext& batchContext = contexts[executeBatchID];
-			batchContext.CollectCommands(executionRanges);
+			batchContext.CollectCommands(executionRanges, executeBatch);
 		}
 
 		for (auto& range : executionRanges.ranges)
@@ -2296,6 +2462,8 @@ namespace graphics_backend
 			, computePassGPUDataList);
 		//整理出多个连续的无依赖batch
 		castl::vector<GPUExecutionBatch> executionBatchs;
+		// Reserve a batch for release barriers on a previous graph's queue.
+		executionBatchs.emplace_back();
 		phase.Next("compile");
 		BuildDependencyFreeBatchs(owningGraph
 			, passRWStates
@@ -2310,6 +2478,12 @@ namespace graphics_backend
 		castl::unordered_map<BufferHandle, ResourceUsageRangeData> bufferLifeTimes;
 		castl::unordered_map<D3D2ShaderStruct const*, CBufferUsageData> cbufferLifeTimes;
 		BuildResourceUsageRanges(imageLifeTimes, bufferLifeTimes, cbufferLifeTimes, executionBatchs);
+		// Snapshot independent strong references, since a recorded shader
+		// structure can subsequently be rebound to another resource.
+		for (auto const& item : imageLifeTimes)
+			if (!item.first.IsIntternal()) m_CurrentFrameContext->RetainImage(item.first);
+		for (auto const& item : bufferLifeTimes)
+			if (!item.first.IsIntternal()) m_CurrentFrameContext->RetainBuffer(item.first);
 
 		//依据资源的生命周期实际分配资源
 		phase.Next("resources");
@@ -2330,6 +2504,7 @@ namespace graphics_backend
 		});
 
 		//创建PipelineBarriers, 目前确保在资源创建完毕后再调用
+		castl::vector<ExternalGraphAccess> trackedAccesses;
 		PrepareBatchResourceBarriers(owningGraph
 			//, finalizeBatch
 			, executionBatchs
@@ -2337,7 +2512,8 @@ namespace graphics_backend
 			, bufferLifeTimes
 			, cbufferLifeTimes
 			, m_ConstantBufferManager
-			, m_LocalResourceManager);
+			, m_LocalResourceManager
+			, trackedAccesses);
 
 		//创建PSO:TODO 并行化
 		BuildPipelineStates(GetApp()
@@ -2369,16 +2545,17 @@ namespace graphics_backend
 		catch (...)
 		{
 			result.Fail(GraphError::Submit);
-			m_CurrentFrameContext->Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue(), result);
+			GetApp()->SignalGraphQueues(*m_CurrentFrameContext, result);
 			throw;
 		}
 
 		phase.Next("submit");
-		m_CurrentFrameContext->Signal(GetApp()->GetDirectQueue(), GetApp()->GetComputeQueue(), result);
+		GetApp()->SignalGraphQueues(*m_CurrentFrameContext, result);
 		if (result.Failed()) return;
 
 		phase.Next("retire");
 		ApplyExternalResourceStates(owningGraph, imageLifeTimes, bufferLifeTimes);
+		PublishExternalAccess(trackedAccesses, result.points);
 
 		PresentWindows(owningGraph, GetApp(), result);
 

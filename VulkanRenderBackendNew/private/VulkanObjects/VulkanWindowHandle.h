@@ -1,5 +1,6 @@
 #pragma once
 #include <WindowHandle.h>
+#include <GraphSubmission.h>
 #include <Utils/VulkanSubobjectBase.h>
 #include <GPUGraph/VulkanResourceState.h>
 #include <CASTL/CAVector.h>
@@ -64,6 +65,7 @@ namespace graphics_backend
 		uint32_t GetSwapchainImageCount() const { return static_cast<uint32_t>(m_SwapchainImages.size()); }
 
 		// Per-swapchain-image backbuffer resource state (aligned with D3D12 WindowContext)
+		GPUResourceAccess& CurrentImageAccess() { return m_ImageAccess.at(m_CurrentImageIndex); }
 		void ApplyCurrentBackBufferResourceState(VulkanResourceState const& state);
 		VulkanResourceState const& GetCurrentBackBufferResourceState() const;
 
@@ -96,6 +98,7 @@ namespace graphics_backend
 		bool m_AcquireFailed = false;
 		bool m_Released = false;
 
+		castl::vector<GPUResourceAccess> m_ImageAccess;
 		castl::vector<VulkanResourceState> m_BackBufferResourceStates;
 		bool m_SupportsBackbufferTransferSrc = false;
 	};

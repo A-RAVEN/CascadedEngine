@@ -200,7 +200,7 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 | G5 | P1 | `investigate-vulkan-submission-regression` | 已归档（2026-12-14）。Mesh3D 窗口同进程交错两轮 P50 分别降低 7.62% 和 8.26%，保留合并和帧尾同步。 |
 | H0 | P0 | `define-gpu-graph-completion` | 已归档（2026-12-15）。双后端报告实际提交、信号和完成状态，保留默认同步。 |
 | H1 | P1 | `measure-vulkan-main-graph-idle` | 已归档（2026-12-15）。单窗口试验中 Mesh3D 整帧 P50 下降 8.27%，普通宿主保留同步。 |
-| H2 | P1 | `synchronize-gpu-graphs-by-fence-point` | 已立项，下一步。依赖 H0，排在 H1 后。用 GPUFencePoint 和资源读写记录自动推导跨图依赖，按最后使用回收资源。 |
+| H2 | P1 | `synchronize-gpu-graphs-by-fence-point` | 已归档（2026-12-15）。双后端已按实际队列完成点推导跨图依赖并延迟回收。 |
 | H3 | P1 | `retire-viewport-graphs-on-completion` | 已立项，沿用原 H。依赖 H2，验证窗口和预览最多两帧在途的正确性、延迟及资源成本。 |
 
 G5 已复核呈现图内的合并收益。[视口同步审计](../openspec/changes/retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)记录了当前两后端的等待位置和资源生命周期。H0 → H1 → H2 → H3 依次推进。跨图同步由后端负责，Vulkan 使用 Timeline Semaphore，D3D12 使用 Fence。视口单独控制在途深度，工程沿用现有 GPUGraph 录制接口。双帧试验通过正确性和性能验收前保留同步默认。

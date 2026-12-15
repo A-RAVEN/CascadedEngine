@@ -7,7 +7,7 @@
 | 层 | 载体 | 适合测什么 | 不适合测什么 |
 |---|---|---|---|
 | **① 纯逻辑** | `Test/CoreTests`（27 个 `.cpp`，`main` 在 `SerializerTest.cpp`） | 序列化字节、哈希值、反射与类型表、容器语义、绑定回调/嵌套镜像/公开值类型、原生五类表面的工厂与句柄往返、反向代理的结构（句柄 kind / releaseUser / 跳过方法 1013）、导入器退役/解耦（源码范围零命中 + 拉取式接口签名）这类**不碰模块、不开窗口、不需要 GPU**的判定 | 需要加载模块、需要真实后端、需要多进程或"启动即退出"的行为 |
-| **② 进程内行为** | `Test/GPUBackendTester`（当前 **54** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
+| **② 进程内行为** | `Test/GPUBackendTester`（当前 **56** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
 ## Windows 无人值守回归
@@ -610,3 +610,33 @@ python -B -X utf8 Tools/measure_main_idle.py --backend vulkan --project Mesh3D -
 每块开头使用带探针的预检帧，核对主图及呈现图的提交、围栏和 Present 调用，命中时 Idle 调用应恰好少一次。摘要按当前块和上一块的模式汇总预检帧，用于检查下一帧的取图、槽位等待、围栏及呈现耗时。其余稳定帧关闭阶段探针，用于整帧判断。首次、热身、读回、resize 与 settle 各自保留。离屏和 D3D12 作为负对照。
 
 区间触及零、两个起始顺序的收益方向不一致或候选 P95 升高时，摘要保留基线。删掉一次候选命中记录、改变像素哈希或给带探针的候选帧补回一次 Idle，离线重算都应失败。
+
+### H2 跨图完成点和延迟回收
+
+从仓库根目录运行 Debug 测试器。每个用例在单独进程内执行真实设备提交，采集日志时保留各自的结果目录。
+
+```powershell
+$env:CASCADED_TEST_OFFSCREEN = '1'
+try {
+    New-Item -ItemType Directory -Force tmp/h2-graphs | Out-Null
+    foreach ($gpu in 'vulkan','d3d12') {
+        foreach ($case in 'TestDeferredGraphTransfers','TestDeferredGraphQueues') {
+            $tag = "tmp/h2-graphs/$gpu-$case"
+            python -c "import subprocess,sys; subprocess.run(['out/build/x64-debug/bin/GPUBackendTester.exe','--backend',sys.argv[1],'--test',sys.argv[2],'--headless','1','--report',sys.argv[3]],timeout=90,check=True)" $gpu $case "$tag.json"
+            $result = $LASTEXITCODE
+            Copy-Item "test_output/$case.log" "$tag.log" -ErrorAction SilentlyContinue
+            if ($result -ne 0) { throw "$gpu $case failed" }
+        }
+    }
+} finally {
+    Remove-Item Env:CASCADED_TEST_OFFSCREEN
+}
+```
+
+`TestDeferredGraphTransfers` 连续发出 12 组上传图和采样绘制图。上传目标在各组之间共用，CPU 在每次提交后立刻覆盖原上传数据。等完成点后，12 张离屏图的中心像素须分别包含该组原始上传值。Vulkan 的每张纯图形图须只提交一次。
+
+`TestDeferredGraphQueues` 提交计算写、图形读取、计算覆写和再次图形读取。两张结果分别显示左、右三角形，D3D12 的每次跨队列交接还须记录 GPU 等待。两例记录实际队列完成值、提交数、CPU 批次等待及非阻塞查询命中。异步路径核对设备与代际，按 10 秒上限等待联合完成点，随后检查排空释放测试资源的最后引用。若设备过快而所有查询已完成，日志会显示零次 Pending。
+
+将第二张图的纹理上传跳过、让第一次绘制读取覆写后的顶点、移除 D3D12 跨队列等待或在排空后保留一个资源强引用，均会触发对应断言。提交耗时与是否实际处于 Pending 取决于硬件。没有通过人为暂停物理队列制造长尾。
+
+同一传输测试另用两个句柄局部覆写同一缓冲，在两条 CPU 线程发出 32 次提交，按实际完成点核验共享和独立纹理的读回。Debug 独立进程设置 `CASCADED_TEST_FAIL_GRAPH_HANDOFF=1` 后单跑 `TestDeferredGraphQueues`，在 Vulkan 跨队列族 release 后中断或在 D3D12 模拟尾信号失败，验证只有已发布的前缀可查且后续图被拒。该故障用例要求独立计算队列。单独设置 `CASCADED_TEST_DISABLE_TIMELINE=1` 可验证 Vulkan 退回图形队列同步提交，不能与前述故障选项混用。
