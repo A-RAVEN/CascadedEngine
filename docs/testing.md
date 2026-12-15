@@ -93,7 +93,11 @@ python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBacken
 python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBackendTester.exe','--backend','d3d12','--test','TestEmptyGPUGraph','--headless','1'],timeout=60,check=True)"
 ```
 
-用例从原生入口提交空图，再读回同一后端绘制的红色三角形。纯上传图需逐字节匹配已知纹理，纯呈现图需完成之前登记的后台缓冲捕获。呈现检查需要支持后台缓冲回读的窗口表面。 2026-12-05 的 Vulkan / D3D12 独立用例分别为 98 ms / 42 ms，两者均通过。[验收记录](../openspec/changes/archive/2026-12-06-fix-empty-gpu-graph/evidence/results.md)
+用例从原生入口提交空图，再读回同一后端绘制的红色三角形。纯上传图需逐字节匹配已知纹理，纯呈现图需完成之前登记的后台缓冲捕获。呈现检查需要支持后台缓冲回读的窗口表面。
+
+Debug 构建中的同一测试还交替排列两个窗口，核对 12 张图的 24 次成功呈现。Vulkan 在首次取图注入过期结果，核对零提交、零呈现和空完成点，随后重建交换链继续呈现。以上检查随常规测试运行。
+
+2026-12-05 的 Vulkan / D3D12 独立用例分别为 98 ms / 42 ms，两者均通过。[验收记录](../openspec/changes/archive/2026-12-06-fix-empty-gpu-graph/evidence/results.md)
 
 提交结果回归沿用 `TestEmptyGPUGraph`。空图与无效着色器图都应零提交，分别返回 Empty 和 Rejected。绘制、纯传输与仅 finalize 各检查实际提交次数，最后一项另外核对呈现尝试数与成功数。Vulkan 提交返回时应完成本图。把拒绝结果改成 Empty、漏记提交或将呈现计入提交次数，结果断言都会失败。
 
@@ -478,6 +482,8 @@ python -X utf8 Tools/check_project_viewports.py --backend d3d12
 
 前两个命令默认运行 Vulkan 和 D3D12，可传 `--backend` 选择一个。若有迁移前构建保存的 render-fixtures 目录，向第一项传 `--legacy-fixtures` 加该目录，比对每次读回的整图哈希。旧 Clear 和旧 TwoPass 生命周期工程单独编译，日常回归不需要历史构建。工程图执行次数与窗口呈现次数独立记录。
 
+自动登记用例在 Render 回调返回、宿主提交之前验证旧图、设备、颜色、深度和嵌套附件借用均已失效，再核对当帧工程图恰好提交一次。删去返回时的凭据撤销应触发 `viewport-return-guard` 断言。
+
 ## 生成的 GPUGraph 录制接口
 
 运行 Debug 构建后做命令匹配、独立原生基准、双后端逐字节对照和四档 CPU 录制测量。基准会启动多个独立进程，建议避开并行构建。
@@ -595,22 +601,6 @@ check_frame_submission.py 在测试进程中显式启用 Khronos 同步验证，
 
 第三层 `python Tools/check_submission_pairs.py` 验证 ABBA/BAAB、逐块提交等待和计时样本数，调换起始路径或破坏等待计数必须失败。完整命令 `python Tools/diagnose_vulkan_submission.py --output tmp/g5-pairs`，同一命令加 `--replay` 离线重算。丢失区块、尺寸或像素不一致、结果与摘要不符时必须失败。
 
-### H1 Vulkan 自动主图等待
-
-用 `build.bat --config RelWithDebInfo --render-fixtures` 构建后，在桌面会话的仓库根目录运行。每组默认启动四个独立进程，交替使用 ABBA 和 BAAB，同一进程内每种模式采集 64 个稳定帧。完整矩阵包括 Vulkan 和 D3D12、窗口与离屏，以及 Clear、TwoPass2D、Mesh3D。
-
-```powershell
-python -B -X utf8 Tools/measure_main_idle.py --output tmp/h1-main-idle
-python -B -X utf8 Tools/measure_main_idle.py --output tmp/h1-main-idle --summarize-only
-python -B -X utf8 Tools/measure_main_idle.py --backend vulkan --project Mesh3D --surface window --output tmp/h1-mesh
-```
-
-`environment.json` 保存命令和构建对象的 SHA-256，`raw.jsonl.gz` 保存原始事件、每帧命中原因和像素哈希。`frames.jsonl.gz` 保存逐帧耗时与计数，`summary.json` 汇总各阶段的 P50/P95、相邻稳定区块差值、进程中位数及配对差的 95% 区间。单位为纳秒。
-
-每块开头使用带探针的预检帧，核对主图及呈现图的提交、围栏和 Present 调用，命中时 Idle 调用应恰好少一次。摘要按当前块和上一块的模式汇总预检帧，用于检查下一帧的取图、槽位等待、围栏及呈现耗时。其余稳定帧关闭阶段探针，用于整帧判断。首次、热身、读回、resize 与 settle 各自保留。离屏和 D3D12 作为负对照。
-
-区间触及零、两个起始顺序的收益方向不一致或候选 P95 升高时，摘要保留基线。删掉一次候选命中记录、改变像素哈希或给带探针的候选帧补回一次 Idle，离线重算都应失败。
-
 ### H2 跨图完成点和延迟回收
 
 从仓库根目录运行 Debug 测试器。每个用例在单独进程内执行真实设备提交，采集日志时保留各自的结果目录。
@@ -641,23 +631,18 @@ try {
 
 同一传输测试另用两个句柄局部覆写同一缓冲，在两条 CPU 线程发出 32 次提交，按实际完成点核验共享和独立纹理的读回。Debug 独立进程设置 `CASCADED_TEST_FAIL_GRAPH_HANDOFF=1` 后单跑 `TestDeferredGraphQueues`，在 Vulkan 跨队列族 release 后中断或在 D3D12 模拟尾信号失败，验证只有已发布的前缀可查且后续图被拒。该故障用例要求独立计算队列。单独设置 `CASCADED_TEST_DISABLE_TIMELINE=1` 可验证 Vulkan 退回图形队列同步提交，不能与前述故障选项混用。
 
-### H3 视口逻辑帧回收
+### H1 与 H3 历史样本复算
 
-用 `build.bat --config RelWithDebInfo --render-fixtures` 构建后，在桌面会话从仓库根目录运行。默认矩阵包含 Clear、TwoPass2D、Mesh3D，两套后端和两种表面。每个组合按相反的先后顺序交错运行同步与双帧模式，每种模式各启动三个独立进程，共 72 个进程。采集固定关闭 H1 跳过等待的开关。
+H1 和 H3 的在线试验已退役。下列命令把归档输入复制到独立目录，再离线生成摘要。H1 检查逐块命中和图、围栏、呈现计数，H3 校验逐帧顺序、尺寸、呈现次数与像素哈希。历史记录分别见 [H1 验收](../openspec/changes/archive/2026-12-15-measure-vulkan-main-graph-idle/evidence/results.md) 和 [H3 验收](../openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/h3-results.md)。
 
 ```powershell
-python -B -X utf8 Tools/check_viewport_lifecycle.py --frames 2 --build out/build/x64-relWithDebugInfo --results tmp/h3-lifecycle
-python -B -X utf8 Tools/measure_viewport_frames.py --output tmp/h3-viewport-frames --resume
-python -B -X utf8 Tools/measure_viewport_frames.py --output tmp/h3-viewport-frames --summarize-only
-python -B -X utf8 Tools/measure_viewport_frames.py --backend vulkan --project Clear --surface window --output tmp/h3-clear --resume
+$h1 = 'openspec/changes/archive/2026-12-15-measure-vulkan-main-graph-idle/evidence'
+$h3 = 'openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/h3'
+New-Item -ItemType Directory -Force 'tmp/h4-h1-replay','tmp/h4-h3-replay' | Out-Null
+Copy-Item "$h1/environment.json","$h1/raw.jsonl.gz" 'tmp/h4-h1-replay'
+Copy-Item "$h3/environment.json","$h3/raw.jsonl.gz" 'tmp/h4-h3-replay'
+python -B -X utf8 Tools/measure_main_idle.py --summarize-only --output tmp/h4-h1-replay
+python -B -X utf8 Tools/measure_viewport_frames.py --summarize-only --output tmp/h4-h3-replay
 ```
 
-`--resume` 根据构建指纹重用通过校验的进程样本，重新采集缺失或失败的进程。更换构建后请使用新的输出目录。使用筛选项采集的目录可用相同筛选项离线复算，也可以用完整矩阵命令补齐。
-
-`environment.json` 记录命令和构建指纹，`samples/` 与 `raw.jsonl.gz` 保留逐帧数据和 CPU 事件，`logs/` 保存原始测试器日志及失败信息。`overview.csv` 每行汇总一个组合，`summary.json` 按启动、稳定、resize、恢复及验色阶段记录 P50/P95、各进程中位数、等待迁移、显存和在途峰值。采样在渲染主线程建立输入标记，窗口计时止于对应帧的呈现请求，离屏计时止于对应帧的提交请求。
-
-首个带标记的回调在提交前测试旧借用是否已失效，并延迟 UI 预约，检查另一槽可独立回收。稳定轮包含 31 帧。另做一次原画读回及六帧整屏变色校验，每次截图都在读回后归还预约。进程的本地显存取 DXGI 逐帧采样最大值。输入标记是进程内的注入时刻，未涵盖物理设备、显示合成和扫描。
-
-Debug 构建下设置 `CASCADED_VIEWPORT_FRAMES=2`，分别运行两后端的 `TestEmptyGPUGraph`。用例交替安排两扇窗口，检查 12 张图共成功呈现 24 次。Vulkan 还会在第一次取图前注入过期结果，检查没有提交、呈现或完成点，随后重建交换链继续。
-
-逐帧核对验色序列及呈现次数，另看主图与呈现提交和逻辑帧槽的计数。把任一验色帧改成另一帧的值、令帧序号跳过一项或重复一次呈现，离线复算应失败。缺少实测重叠、整帧收益方向不一致、P95 或输入响应恶化时，摘要保留同步默认。
+H1 输出 `summary.json` 和 `frames.jsonl.gz`。H3 输出 `summary.json` 和 `overview.csv`。三份摘要均可与归档文件逐字节比较，压缩的 JSON 先解压。

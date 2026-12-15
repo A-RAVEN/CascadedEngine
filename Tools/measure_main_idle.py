@@ -1,20 +1,14 @@
-"""Measure the Vulkan main-graph device wait with same-binary ABBA/BAAB trials."""
+"""Replay archived Vulkan main-graph device wait samples (H1)."""
 import argparse
 from collections import defaultdict
 import gzip
-import hashlib
-import itertools
 import json
 import math
-import os
 from pathlib import Path
-import platform
 import random
-import re
 import statistics
-import sys
 
-from profile_graph_submission import BACKENDS, FRAMES, PROJECTS, ROOT, SURFACES, analyze, run
+from profile_graph_submission import FRAMES, ROOT, analyze
 
 
 ORDERS = ('ABBA', 'BAAB')
@@ -23,33 +17,6 @@ SCHEDULE = ['first'] + ['warmup'] * 5 + (['blockAudit'] + ['steady'] * BLOCK_FRA
 SCHEDULE += FRAMES[FRAMES.index('capture'):]
 SEED = 381
 FIXED_COUNTS = ('main', 'presentGraph', 'upload', 'initialization', 'dispatch', 'batchWait', 'present')
-
-
-def exact_match(log, pattern, tag):
-    values = re.findall(pattern, log)
-    if len(values) != 1:
-        raise ValueError(f'{tag}: expected one match for {pattern}')
-    return values[0]
-
-
-def capture(build, logs, scenario, trial):
-    backend, project, surface = scenario
-    order = ORDERS[trial % len(ORDERS)]
-    tag = '-'.join((*scenario, str(trial), order))
-    env = {key: value for key, value in os.environ.items() if not key.startswith('CASCADED_')}
-    env.update(CASCADED_GAME_ASSEMBLY=str(build / 'render-fixtures' / project / 'GameScripts.dll'),
-               CASCADED_EDITOR='0', CASCADED_PIPELINE_PROBE='1', CASCADED_TEST_VIEWPORT_PROJECT=project,
-               CASCADED_TEST_VIEWPORT_PURPOSE='game', CASCADED_SUBMISSION_PROBE='off',
-               CASCADED_MAIN_IDLE_TRIAL=order)
-    env['CASCADED_SUBMISSION_WINDOW' if surface == 'window' else 'CASCADED_TEST_OFFSCREEN'] = '1'
-    log = run(build / 'bin/GPUBackendTester.exe', logs, tag, backend, 'TestViewportGraphs', env)
-    sample = dict(scenario=scenario, trial=trial, order=order,
-                  pixels=exact_match(log, r'\[cpu-pixels\] (\d+)', tag),
-                  resize=exact_match(log, r'\[cpu-resize\] (\d+x\d+) 240x240', tag),
-                  events=re.findall(r'\[cpu-event\] (\d+),(\d+),(\w+),(\d+),(\d+)', log),
-                  hits=re.findall(r'\[idle-trial\] (\d+),([01]),([\w-]+)', log))
-    print(tag, sample['pixels'], len(sample['events']), flush=True)
-    return sample
 
 
 def trials(folder):
@@ -206,51 +173,17 @@ def summarize(folder):
     (folder / 'summary.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
 
 
-def collect(args):
-    if args.runs < 3:
-        raise ValueError('at least three independent processes are required')
-    scenarios = list(itertools.product([args.backend] if args.backend else BACKENDS,
-                                       [args.project] if args.project else PROJECTS,
-                                       [args.surface] if args.surface else SURFACES))
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / 'logs').mkdir(exist_ok=True)
-    paths = [args.build / 'bin' / name for name in
-             ('GPUBackendTester.exe', 'VulkanRenderBackend.dll', 'D3D12RenderBackend.dll', 'Scripting.Managed.dll')]
-    paths.extend(args.build / 'render-fixtures' / project / 'GameScripts.dll' for project in {s[1] for s in scenarios})
-    def fingerprints():
-        return {str(path.relative_to(args.build)): hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in sorted(paths)}
-
-    metadata = dict(scenarios=scenarios, runs=args.runs, schedule=SCHEDULE, seed=SEED, units='ns',
-                    sha256=fingerprints(), build=str(args.build), processor=platform.processor(),
-                    os=platform.platform(), command=[sys.executable, *sys.argv])
-    (args.output / 'environment.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf8')
-    with gzip.open(args.output / 'raw.jsonl.gz', 'wt', encoding='utf8') as stream:
-        for trial in range(args.runs):
-            for scenario in scenarios:
-                sample = capture(args.build, args.output / 'logs', scenario, trial)
-                stream.write(json.dumps(sample) + '\n')
-                stream.flush()
-                list(observations(sample))
-    if fingerprints() != metadata['sha256']:
-        raise ValueError('build artifacts changed during capture')
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--build', type=Path, default=ROOT / 'out/build/x64-relWithDebugInfo')
-    parser.add_argument('--output', type=Path, default=ROOT / 'tmp/main-idle')
-    parser.add_argument('--backend', choices=BACKENDS)
-    parser.add_argument('--project', choices=PROJECTS)
-    parser.add_argument('--surface', choices=SURFACES)
-    parser.add_argument('--runs', type=int, default=4)
+    retired = ('H1 online capture is retired; use historical commit a788d7c for collection '
+               'or --summarize-only --output DIR to replay archived samples.')
+    parser = argparse.ArgumentParser(description=__doc__, epilog=retired)
+    parser.add_argument('--output', type=Path, default=ROOT / 'tmp/main-idle',
+                        help='directory containing environment.json and raw.jsonl.gz')
     parser.add_argument('--summarize-only', action='store_true')
-    args = parser.parse_args()
-    args.build = args.build.resolve()
-    args.output = args.output.resolve()
-    if not args.summarize_only:
-        collect(args)
-    summarize(args.output)
+    args, unsupported = parser.parse_known_args()
+    if unsupported or not args.summarize_only:
+        parser.error(retired)
+    summarize(args.output.resolve())
 
 
 if __name__ == '__main__':

@@ -559,10 +559,15 @@ namespace graphics_backend
 			for (auto& backBufferImage : graph->GetFinalizePass().m_PresentBackBuffers)
 			{
 				VulkanWindowHandle* pWindow = backBufferImage.GetWindowPtr<VulkanWindowHandle>();
-				if (pWindow != nullptr && pWindow->IsValid() && pWindow->NeedsRecreation())
-				{
+				if (!pWindow || !pWindow->IsValid()) continue;
+				// A retained handle can still acquire successfully after a resize.
+				// Rebuild before snapshotting the image states, even if WSI has
+				// not yet reported OUT_OF_DATE. Minimized windows have no extent.
+				auto const requested = pWindow->GetSizeSafe();
+				auto const current = pWindow->GetSwapchainExtent();
+				if (requested.x && requested.y && (pWindow->NeedsRecreation() ||
+					current.width != requested.x || current.height != requested.y))
 					pWindow->RecreateSwapchain();
-				}
 			}
 		}
 
@@ -3254,10 +3259,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			++m_Submission.presentAttempts;
 			auto const presented = window->Present(device.getQueue(presentFamily, 0), window->GetPresentSemaphore());
 			if (presented == vk::Result::eSuccess || presented == vk::Result::eSuboptimalKHR)
-			{
-				graph_probe::Span success("presentSuccess");
 				++m_Submission.presentSuccesses;
-			}
 			else if (presented == vk::Result::eErrorDeviceLost)
 			{
 				m_Submission.Fail(GraphError::DeviceLost);

@@ -247,7 +247,8 @@ namespace graphics_backend
 			castl::shared_ptr<GPUGraph> graph;
 			GPUCompletionSet points;
 		};
-		std::vector<DeferredGraph> m_DeferredGraphs;
+		static constexpr size_t GraphSlotCount = 2;
+		std::array<DeferredGraph, GraphSlotCount> m_DeferredGraphs;
 		std::array<QueueTimeline, 2> m_GraphTimelines;
 		uint64_t m_GraphGeneration = 0;
 		uint64_t m_MaxTimelineDifference = 0;

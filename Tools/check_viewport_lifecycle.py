@@ -50,6 +50,8 @@ def verify(case, text):
     if case.startswith("explicit"):
         expected = ["explicit"]
     else:
+        if "viewport-return-guard passed" not in text:
+            raise ValueError("missing pre-submission borrow revocation check")
         expected = ["draw", "multi", "skip", "partial", "empty", "unwritten", "discard", "draw",
                     "expired-color-rejected", "cached-pass-rejected", "expired-graph-rejected",
                     "expired-execute-rejected", "nested-rejected", "owned-capture-rejected",
@@ -69,7 +71,7 @@ def verify(case, text):
             raise ValueError(f"{observed}: inconsistent execution, presentation or pixels")
 
 
-def run(build, results, backend, case, frames=None):
+def run(build, results, backend, case):
     stem = results / f"{backend}-{case}"
     log, report = stem.with_suffix(".log"), stem.with_suffix(".json")
     report.unlink(missing_ok=True)
@@ -77,8 +79,6 @@ def run(build, results, backend, case, frames=None):
     with tempfile.TemporaryDirectory(prefix="lifecycle-", dir=results) as work:
         project = Path(work)
         env = {k: v for k, v in os.environ.items() if not k.startswith("CASCADED_")}
-        if frames:
-            env["CASCADED_VIEWPORT_FRAMES"] = str(frames)
         test = "TestViewportGraphLifecycle"
         if case == "editor":
             editor_project(project)
@@ -111,7 +111,6 @@ def run(build, results, backend, case, frames=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=BACKENDS)
-    parser.add_argument("--frames", type=int, choices=(1, 2), help="Force a viewport mode in isolated processes")
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--build", "--build-dir", type=Path, default=ROOT / "out/build/x64-debug")
     parser.add_argument("--results", type=Path, default=ROOT / "tmp/viewport-lifecycle")
@@ -122,7 +121,7 @@ def main():
     for backend in ([args.backend] if args.backend else BACKENDS):
         for case in args.case or CASES:
             try:
-                run(args.build.resolve(), results, backend, case, args.frames)
+                run(args.build.resolve(), results, backend, case)
             except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 print(f"FAIL {backend} {case}: {exc} (see {results / f'{backend}-{case}.log'})", flush=True)
                 failures += 1

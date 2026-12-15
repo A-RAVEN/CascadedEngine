@@ -172,7 +172,7 @@ namespace Scripting.Managed.Scene
                 $" captureSelf={output.Capture?.CaptureTextureSelf ?? 0}" +
                 $" size={output.Capture?.GetWidth() ?? 0}x{output.Capture?.GetHeight() ?? 0}" +
                 $" pass={output.LastPassCount} present={output.LastPresentCount}" +
-                $" execution={output.Executions} purpose={(int)output.Purpose} liveBorrowed={RenderViewport.LiveBorrowed}" + output.FrameProbe;
+                $" execution={output.Executions} purpose={(int)output.Purpose} liveBorrowed={RenderViewport.LiveBorrowed}";
             Host.LogFromScene(line);
         }
 

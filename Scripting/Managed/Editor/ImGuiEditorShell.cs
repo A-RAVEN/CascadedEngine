@@ -278,7 +278,6 @@ namespace Scripting.Managed.Editor
         {
             s_windowSceneView = 0;
             bool frameReady = false;
-            bool hasPreview = false;
             if (s_scene != null)
             {
                 int targetWidth = s_hasSceneRect ? (int)Math.Round(s_lastSceneRect.width) : s_scene.Width;
@@ -299,7 +298,6 @@ namespace Scripting.Managed.Editor
                     {
                         s_sceneError = renderError;
                         frameReady = true;
-                        hasPreview = true;
                         ++s_sceneRenders;
                     }
                 }
@@ -312,9 +310,8 @@ namespace Scripting.Managed.Editor
             }
             if (frameReady)
             {
-                if (hasPreview) preview.RegisterUI();
-                SceneViewRect rect = s_imgui.SceneView(SceneViewWindow, SceneViewSceneId,
-                    hasPreview ? preview.Capture.SampledImage.Native : s_scene.Texture);
+                SceneViewRect rect =
+                    s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
                 s_lastSceneRect = rect;
                 s_hasSceneRect = true;
                 s_windowSceneView = 1;

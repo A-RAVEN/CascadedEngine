@@ -74,6 +74,8 @@ void TestViewportGraphLifecycle(TestContext& ctx)
     // Queue the window readback before the next Present. For a quiet run the
     // offscreen capture can instead be read immediately after the callback.
     auto initial = tick("draw", legacy ? "explicit" : "draw", 1, ctx.quiet ? "64x64" : nullptr);
+    if (!legacy)
+        require(LogContains(log, "viewport-return-guard passed"), "Missing host-side return guard acknowledgement");
     auto windowImage = ResolveProbeObjects(initial).windowImage;
     require(ctx.quiet || windowImage.IsValid(), "Missing window image");
     auto check = [&](std::string action, int passes, std::string observed = {}, char const* size = "64x64") {
@@ -133,4 +135,26 @@ void TestViewportGraphLifecycle(TestContext& ctx)
     else check("parameter", 0, "parameter-rejected");
     check("owned", 1, "owned-2");
     check("draw", 1);
+    if (!ctx.quiet)
+    {
+        constexpr int width = 192, height = 144;
+        HWND game = FindInputTestGameWindow();
+        RECT outer{}, client{};
+        require(game && GetWindowRect(game, &outer) && GetClientRect(game, &client), "Missing viewport resize window");
+        require(SetWindowPos(game, nullptr, 0, 0, outer.right - outer.left - client.right + width,
+            outer.bottom - outer.top - client.bottom + height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0,
+            "Viewport window resize failed");
+        for (auto phase : {"first", "stable"})
+        {
+            ctx.pWindowSystem->UpdateSystem();
+            auto state = tick("draw", "draw", 1, nullptr);
+            require(state.Get("size") == "192x144", std::string(phase) + ": viewport target did not resize");
+            auto image = ResolveProbeObjects(state).windowImage;
+            require(image.IsValid(), std::string(phase) + ": missing resized backbuffer");
+            auto const& descriptor = image.GetWindowHandle()->GetBackbufferDescriptor();
+            require(descriptor.width == width && descriptor.height == height,
+                    std::string(phase) + ": actual backbuffer did not resize");
+            std::cout << "[viewport-resize] phase=" << phase << " size=" << state.Get("size") << '\n';
+        }
+    }
 }

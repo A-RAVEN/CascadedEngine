@@ -1,56 +1,32 @@
-"""Compare one and two logical viewport frames in isolated, paired processes."""
+"""Replay archived viewport frame comparisons (H3)."""
 import argparse
 from collections import defaultdict
 from contextlib import nullcontext
 import csv
 import gzip
-import hashlib
 import itertools
 import json
-import os
 from pathlib import Path
-import platform
 import random
-import re
 import statistics
-import subprocess
-import sys
-import time
 
 from measure_main_idle import distribution, percentile
-from profile_graph_submission import BACKENDS, PROJECTS, ROOT, SURFACES, exclusive, run
+from profile_graph_submission import BACKENDS, PROJECTS, ROOT, SURFACES, exclusive
 
 
 PROTOCOL = 1
 SEED = 943
 PHASES = ['first'] + ['warmup'] * 5 + ['steady'] * 31
 PHASES += ['capture', 'resize', 'settle', 'recovery'] + ['verify'] * 6
-FIELDS = set('frame phase tickNs intervalNs inputPresentNs inputSubmitNs vramBytes submissions present '
-             'presentSuccess slot depth pending hostWaitNs serial width height backWidth backHeight hash'.split())
 FIELDS_WITH_NA = {'intervalNs', 'inputPresentNs', 'inputSubmitNs', 'vramBytes', 'slot', 'depth',
                   'pending', 'hostWaitNs', 'backWidth', 'backHeight'}
 WAIT_STAGES = {'slotAcquire', 'slotWait', 'batchWait', 'queueWait', 'idle', 'idleWait',
                'acquireImage', 'present', 'presentRequest', 'presentFenceWait', 'resizeWait', 'allocatorReset'}
-TRACE = re.compile(r'\[cpu-event\] (\d+),(\d+),(\w+),(\d+),(\d+)')
-CONTEXT = re.compile(r'\[viewport-context\] frame=(\d+) index=(\d+)')
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def parse(log):
-    frames = []
-    for payload in re.findall(r'\[viewport-frame\] ([^\r\n]+)', log):
-        fields = [tuple(token.split('=', 1)) for token in payload.split()]
-        row = dict(fields)
-        require(len(row) == len(fields) and FIELDS <= row.keys(), f'incomplete frame reading {payload}')
-        frames.append({key: value if key == 'phase' else int(value) for key, value in row.items()})
-    events = [(int(frame), int(thread), name, int(start), int(end))
-              for frame, thread, name, start, end in TRACE.findall(log)]
-    contexts = [(int(frame), int(index)) for frame, index in CONTEXT.findall(log)]
-    return frames, events, contexts
 
 
 def validate(sample):
@@ -91,21 +67,6 @@ def validate(sample):
         pass
 
 
-def sha256(path):
-    checksum = hashlib.sha256()
-    with path.open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            checksum.update(block)
-    return checksum.hexdigest()
-
-
-def fingerprint(build):
-    paths = [build / 'bin' / name for name in ('GPUBackendTester.exe', 'VulkanRenderBackend.dll',
-             'D3D12RenderBackend.dll', 'Scripting.Managed.dll', 'CSharpHost.dll')]
-    paths.extend(build / 'render-fixtures' / project / 'GameScripts.dll' for project in PROJECTS)
-    return {path.relative_to(build).as_posix(): sha256(path) for path in paths}
-
-
 def write_json(path, value):
     partial = path.with_suffix(path.suffix + '.tmp')
     partial.write_text(json.dumps(value, indent=2) + '\n', encoding='utf8')
@@ -114,21 +75,6 @@ def write_json(path, value):
 
 def read_json(path):
     return json.loads(path.read_text(encoding='utf8'))
-
-
-def capture(build, logs, key, order):
-    backend, project, surface, trial, mode = key
-    env = {key: value for key, value in os.environ.items() if not key.startswith('CASCADED_')}
-    env.update(CASCADED_GAME_ASSEMBLY=str(build / 'render-fixtures' / project / 'GameScripts.dll'),
-               CASCADED_EDITOR='0', CASCADED_PIPELINE_PROBE='1', CASCADED_TEST_VIEWPORT_PROJECT=project,
-               CASCADED_TEST_VIEWPORT_PURPOSE='game', CASCADED_VIEWPORT_FRAME_PROBE='1',
-               CASCADED_VIEWPORT_FRAMES=str(mode))
-    env['CASCADED_SUBMISSION_WINDOW' if surface == 'window' else 'CASCADED_TEST_OFFSCREEN'] = '1'
-    log = run(build / 'bin/GPUBackendTester.exe', logs, tag(key), backend, 'TestViewportGraphs', env)
-    frames, events, contexts = parse(log)
-    sample = dict(scenario=key[:3], trial=trial, mode=mode, order=order, frames=frames, events=events, contexts=contexts)
-    validate(sample)
-    return sample
 
 
 def tag(key):
@@ -153,52 +99,6 @@ def fetch(folder, key, order, archive=None):
             and tuple(sample['order']) == order, f'{tag(key)}: sample does not match the collection plan')
     validate(sample)
     return sample
-
-
-def collect(args, scenarios):
-    folder = args.output
-    logs = folder / 'logs'
-    logs.mkdir(parents=True, exist_ok=True)
-    (folder / 'samples').mkdir(exist_ok=True)
-    path = folder / 'environment.json'
-    provenance = dict(protocol=PROTOCOL, phases=PHASES, sha256=fingerprint(args.build),
-                      h1='synchronous', processor=platform.processor(), os=platform.platform())
-    if path.exists() and args.resume:
-        saved = read_json(path)
-        require(saved['provenance'] == provenance, 'build or probe fingerprint changed; choose a new output directory')
-        require(not saved.get('buildChanged'), 'build changed during a previous capture; choose a new output directory')
-    else:
-        require(not any((folder / 'samples').glob('*.json')), 'sample directory already contains data; use --resume or a new output')
-        saved = dict(provenance=provenance, invocations=[])
-    saved['invocations'].append(dict(command=[sys.executable, *sys.argv], scenarios=scenarios,
-                                     runs=args.runs, started_ns=time.time_ns()))
-    write_json(path, saved)
-    for key, order in plan(scenarios, args.runs):
-        prefix = tag(key)
-        path = sample_path(folder, key)
-        if args.resume and path.exists():
-            try:
-                fetch(folder, key, order)
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                print(f'{prefix}: replacing unreadable sample ({error})', flush=True)
-            else:
-                print(f'{prefix}: cached', flush=True)
-                continue
-        try:
-            sample = capture(args.build, logs, key, order)
-        except (ValueError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-            print(f'{prefix}: {error}', file=sys.stderr, flush=True)
-            if path.exists():
-                path.unlink()
-            write_json(logs / f'{prefix}.failure.json', dict(error=str(error), time_ns=time.time_ns()))
-            continue
-        write_json(path, sample)
-        (logs / f'{prefix}.failure.json').unlink(missing_ok=True)
-        print(f'{prefix}: {len(sample["frames"])} frames', flush=True)
-    if fingerprint(args.build) != provenance['sha256']:
-        saved['buildChanged'] = True
-        write_json(folder / 'environment.json', saved)
-        raise ValueError('build artifacts changed during capture')
 
 
 def frame_metrics(sample):
@@ -346,25 +246,24 @@ def summarize(folder, scenarios, runs):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--build', type=Path, default=ROOT / 'out/build/x64-relWithDebugInfo')
+    retired = ('H3 online capture is retired; use historical commit be92e6b for collection '
+               'or --summarize-only --output DIR to replay archived samples.')
+    parser = argparse.ArgumentParser(description=__doc__, epilog=retired)
     parser.add_argument('--output', type=Path, default=ROOT / 'tmp/h3-viewport-frames')
     parser.add_argument('--backend', choices=BACKENDS)
     parser.add_argument('--project', choices=PROJECTS)
     parser.add_argument('--surface', choices=SURFACES)
     parser.add_argument('--runs', type=int, default=3, help='independent processes per mode and scenario')
-    parser.add_argument('--resume', action='store_true', help='reuse complete processes for the same build')
     parser.add_argument('--summarize-only', action='store_true')
-    args = parser.parse_args()
+    args, unsupported = parser.parse_known_args()
+    if unsupported or not args.summarize_only:
+        parser.error(retired)
     if args.runs < 3:
         parser.error('--runs must be at least 3')
-    args.build = args.build.resolve()
     args.output = args.output.resolve()
     scenarios = list(itertools.product([args.backend] if args.backend else BACKENDS,
                                        [args.project] if args.project else PROJECTS,
                                        [args.surface] if args.surface else SURFACES))
-    if not args.summarize_only:
-        collect(args, scenarios)
     summarize(args.output, scenarios, args.runs)
 
 

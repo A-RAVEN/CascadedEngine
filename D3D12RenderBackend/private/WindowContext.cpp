@@ -1,5 +1,4 @@
 ﻿#include "WindowContext.h"
-#include <GraphSubmissionProbe.h>
 #include "D3D12Debug.h"
 #include "RenderBackend_D3D12.h"
 
@@ -118,18 +117,7 @@ namespace graphics_backend
     }
     HRESULT WindowContext::Present()
     {
-        if (graph_probe::sink)
-        {
-            auto const extent = (static_cast<uintptr_t>(m_BackBufferDesc.width) << 32) | m_BackBufferDesc.height;
-            graph_probe::Span observed("backbufferExtent", reinterpret_cast<void*>(extent));
-        }
-        HRESULT hr;
-        {
-            graph_probe::Span request("presentRequest");
-            hr = m_Swapchain->Present(0, 0);
-        }
-        if (hr == S_OK)
-            graph_probe::Span accepted("presentSuccess");
+        HRESULT hr = m_Swapchain->Present(0, 0);
         if (SUCCEEDED(hr))
             m_BackBufferIndex = m_Swapchain->GetCurrentBackBufferIndex();
         return hr;

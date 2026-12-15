@@ -343,12 +343,7 @@ namespace graphics_backend
 		{
 			auto result = GetDevice().acquireNextImageKHR(m_Swapchain, 5000000000ULL, semaphore, fence);
 			m_AcquireFailed = result.result != vk::Result::eSuccess && result.result != vk::Result::eSuboptimalKHR;
-			if (!m_AcquireFailed)
-			{
-				m_CurrentImageIndex = result.value;
-				auto const extent = static_cast<uintptr_t>((uint64_t{m_Extent.width} << 32) | m_Extent.height);
-				graph_probe::Span backbuffer("backbufferExtent", reinterpret_cast<void*>(extent));
-			}
+			if (!m_AcquireFailed) m_CurrentImageIndex = result.value;
 			return result.result;
 		}
 		catch (vk::OutOfDateKHRError const&)
@@ -421,7 +416,6 @@ namespace graphics_backend
 		// instead of returning, so they must be caught here or the rebuild path is dead code.
 		try
 		{
-			graph_probe::Span request("presentRequest");
 			auto result = queue.presentKHR(presentInfo);
 			markEnqueued();
 			return result;

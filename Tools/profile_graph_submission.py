@@ -22,7 +22,7 @@ PAIRS = ['pairedOn', 'pairedOff', 'pairedOff', 'pairedOn'] * 16
 FRAMES = ['first'] + ['warmup'] * 5 + ['steady'] * 31 + ['capture', 'audit'] + PAIRS + ['resize', 'settle']
 REQUIRED = {'validate', 'slot', 'slotAcquire', 'setup', 'executor', 'compile',
             'resources', 'record', 'submit', 'dispatch', 'retire', 'release'}
-OPTIONAL = {'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
+OPTIONAL = {'backendContext', 'presentFenceWait', 'aliasBoundary', 'allocatorReset', 'fenceRebuild', 'resizeWait', 'slotWait', 'batchWait', 'acquireImage', 'present', 'queueWait', 'idleWait'}
 
 
 def capture(build, results, backend, project, surface, mode, trial, *, path=None, interleave=False):
@@ -238,7 +238,7 @@ def summarize(folder, runs):
                               'call', 'role', 'start', 'end', *stages])
         out = csv.writer(dest, lineterminator='\n')
         columns = sorted(REQUIRED | OPTIONAL | set(ROLES) | {'gpuQuery'})
-        fixed_columns = [col for col in columns if col not in ('idleWait', 'slotWait', 'aliasBoundary')]
+        fixed_columns = [col for col in columns if col not in ('idleWait', 'slotWait', 'aliasBoundary', 'presentFenceWait')]
         out.writerow(['backend', 'project', 'surface', 'trial', 'mode', 'pixels', 'resize', *columns])
         for (backend, project, surface, trial, mode, pixels, resize), events in groups.items():
             scenario = (backend, project, surface)

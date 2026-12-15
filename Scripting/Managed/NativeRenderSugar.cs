@@ -1714,7 +1714,7 @@ namespace Scripting.Managed
             return result;
         }
 
-        internal int SubmitGraphCore(ScriptRenderGraph graph, ViewportSlot copy = null)
+        private int SubmitGraphCore(ScriptRenderGraph graph)
         {
             if (graph == null)
             {
@@ -1826,8 +1826,7 @@ namespace Scripting.Managed
             try
             {
                 ++ExecuteGraphCount;
-                if (copy == null) m_Native.ExecuteGraph(graph.Native);
-                else copy.Produce(graph.Native);
+                m_Native.ExecuteGraph(graph.Native);
                 if (graph.Frame is {} frame)
                 {
                     frame.Submitted = true;

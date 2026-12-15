@@ -155,45 +155,6 @@ using namespace resource_management;
 using namespace library_loader;
 using namespace graphics_backend;
 
-namespace
-{
-	// Only the tester thread writes the candidate identity. Any extra callback
-	// before the decision, including one on another thread, invalidates it.
-	struct MainIdleTrial
-	{
-		inline static thread_local MainIdleTrial* active = nullptr;
-		inline static std::atomic<unsigned> observed{};
-		bool candidate = false;
-		char const* reason = "ineligible";
-		void const* eligible = nullptr;
-		bool consumed = false;
-		using Observer = void (*)(void const*, GraphSubmissionResult const&, size_t);
-		using Install = void (*)(Observer);
-
-		static void Observe(void const* graph, GraphSubmissionResult const& result, size_t windows)
-		{
-			if (++observed != 1 || !active) return;
-			if (windows == 1 && result.IsComplete() && result.submissions == 1 &&
-				result.submittedMask == static_cast<uint32_t>(EGPUQueueType::eDirect) &&
-				result.presentAttempts == 0)
-				active->eligible = graph;
-		}
-
-		bool Decide(void const* graph)
-		{
-			if (consumed || !graph || graph != eligible || observed != 1) return false;
-			consumed = true;
-			reason = candidate ? "skipped" : "baseline";
-			return candidate;
-		}
-	};
-}
-
-extern "C" __declspec(dllexport) int TrySkipMainGraphIdle(uintptr_t identity)
-{
-	auto* trial = MainIdleTrial::active;
-	return trial && trial->Decide(reinterpret_cast<void const*>(identity));
-}
 using namespace cawindow;
 using namespace catimer;
 using namespace ca_io;
@@ -2743,8 +2704,7 @@ namespace
 
 	// 从本次用例自己的日志里读最后一条 `probe=<名字>` 的读数行（stdout 已被
 	// runTestWithDiagnostics 重定向到 test_output/<用例名>.log）。
-	bool ReadHostProbeReadings(char const* logPath, char const* probe, HostProbeReadings* out,
-		std::vector<HostProbeReadings>* history = nullptr)
+	bool ReadHostProbeReadings(char const* logPath, char const* probe, HostProbeReadings* out)
 	{
 		regression_log::FlushApplication();
 		std::ifstream file(logPath);
@@ -2780,7 +2740,6 @@ namespace
 				}
 				out->values[token.substr(0, eq)] = token.substr(eq + 1);
 			}
-			if (history) history->push_back(*out);
 		}
 		if (out->found && out->U64("graphSelf") != 0 && (std::string_view(probe) == "referenced-mesh" ||
             std::string_view(probe) == "scene-state" || std::string_view(probe) == "script-task-scene"))
@@ -14834,7 +14793,6 @@ namespace
 		std::cout << "[empty-graph] transfer and finalize controls passed" << std::endl;
 		check("retained empty", empty, GraphStatus::Empty, 0, 0);
 #ifndef NDEBUG
-		if (EnvTextA("CASCADED_VIEWPORT_FRAMES") == "2")
 		{
 			auto secondWindow = ctx.pWindowSystem->NewWindow(size, size, "Reordered viewport").lock();
 			auto secondSurface = backend->GetWindowHandle(secondWindow);
@@ -14843,9 +14801,12 @@ namespace
 			ImageHandle other(secondSurface);
 			if (ctx.backendName == "vulkan")
 			{
+				struct AcquireFailureReset
+				{
+					~AcquireFailureReset() { SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_ACQUIRE_FAILURE", nullptr); }
+				} reset;
 				SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_ACQUIRE_FAILURE", "1");
 				auto failed = graphics_backend::ExecuteGraphDeferred(*backend, scheduler.get(), finalize);
-				SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_ACQUIRE_FAILURE", nullptr);
 				check("failed acquire", failed, GraphStatus::Failed, 0, 0, GraphError::Acquire);
 				if (!failed.points.Empty()) throw std::runtime_error("unpublished viewport point");
 			}
@@ -19586,28 +19547,12 @@ namespace
 			{
 				graph->Present(ImageHandle(surface));
 			}
-			// A preview may have handed a texture to OnFrame before this composite
-			// graph existed. Return its real H2 completion set, including cancellation.
-			using FinishUI = int (*)(GraphSubmissionResult const*);
-			auto finish = EnvTextA("CASCADED_VIEWPORT_FRAMES") == "2"
-				? reinterpret_cast<FinishUI>(GetProcAddress(GetModuleHandleA("CSharpHost.dll"), "FinishViewportUI"))
-				: nullptr;
 			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
 			{
-				if (finish)
-				{
-					auto result = graphics_backend::ExecuteGraphDeferred(*ctx->pGPUBackend, scheduler.get(), graph);
-					if (finish(&result) < 0 || result.Failed())
-						throw std::runtime_error("Editor composite submission failed");
-				}
-				else ctx->pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+				ctx->pGPUBackend->ExecuteGraph(scheduler.get(), graph);
 				++executedFrames;
 			}
-			else
-			{
-				if (finish) finish(nullptr);
-				++skippedGraphs;
-			}
+			else ++skippedGraphs;
 			WriteHostReadings();
 		}
 

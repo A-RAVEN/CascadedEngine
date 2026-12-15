@@ -9,7 +9,6 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
-#include <atomic>
 #include <VulkanObjects/VulkanBuffer.h>
 #include <VulkanObjects/VulkanTexture.h>
 #include <VulkanObjects/VulkanWindowHandle.h>
@@ -20,8 +19,6 @@
 #include "CefWebView/VulkanCefFrameSink.h"
 
 #include <windows.h>
-#include <dxgi1_4.h>
-#include <wrl/client.h>
 #include <filesystem>
 
 #define CA_IMPLEMENT_MODULE 1
@@ -30,68 +27,6 @@
 // SDK 1.4+: defaultDispatchLoaderDynamic moved to vk::detail:: namespace
 namespace vk::detail {
 	DispatchLoaderDynamic defaultDispatchLoaderDynamic;
-}
-
-// Only the single-owner viewport tester installs this observer, around one Tick.
-// Any second submission (including a worker upload) invalidates the proof.
-using MainGraphObserver = void (*)(void const*, graphics_backend::GraphSubmissionResult const&, size_t);
-static std::atomic<MainGraphObserver> mainGraphObserver{};
-extern "C" __declspec(dllexport) void InstallMainGraphObserver(MainGraphObserver observer)
-{
-	mainGraphObserver.store(observer);
-}
-
-extern "C" __declspec(dllexport) bool QueryViewportLocalMemory(
-	graphics_backend::CRenderBackend* backend, uint64_t* bytes)
-{
-	// A fresh DXGI factory between ticks would itself delay the next frame.
-	// The tester clears this per-thread cache before releasing the backend.
-	static thread_local std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> library(nullptr, &FreeLibrary);
-	static thread_local Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
-	static thread_local vk::PhysicalDevice cached;
-	if (!backend || !bytes)
-	{
-		adapter.Reset();
-		library.reset();
-		cached = nullptr;
-		return false;
-	}
-	try
-	{
-		auto const device = static_cast<graphics_backend::RenderBackend_Vulkan*>(backend)->GetVulkanPhysicalDevice();
-		if (!device) return false;
-		if (!adapter || cached != device)
-		{
-			adapter.Reset();
-			vk::PhysicalDeviceIDProperties id{};
-			vk::PhysicalDeviceProperties2 properties{};
-			properties.pNext = &id;
-			device.getProperties2(&properties);
-			if (!id.deviceLUIDValid) return false;
-
-			LUID luid{};
-			static_assert(sizeof(luid) == VK_LUID_SIZE);
-			std::memcpy(&luid, id.deviceLUID.data(), sizeof(luid));
-			library.reset(LoadLibraryW(L"dxgi.dll"));
-			if (!library) return false;
-			auto createFactory = reinterpret_cast<decltype(&CreateDXGIFactory2)>(
-				GetProcAddress(library.get(), "CreateDXGIFactory2"));
-			if (!createFactory) return false;
-
-			Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
-			if (FAILED(createFactory(0, IID_PPV_ARGS(factory.GetAddressOf())))) return false;
-			if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(adapter.GetAddressOf())))) return false;
-			cached = device;
-		}
-		DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
-		if (FAILED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage))) return false;
-		*bytes = usage.CurrentUsage;
-		return true;
-	}
-	catch (...)
-	{
-		return false;
-	}
 }
 
 // Global validation log file + setter (exported for GetProcAddress in Main.cpp)
@@ -538,10 +473,7 @@ namespace graphics_backend
 
 		// Init GPU Frame Manager
 		InitSubObj(&m_GPUFrameManager);
-		auto const* viewportFrames = std::getenv("CASCADED_VIEWPORT_FRAMES");
-		size_t const graphSlots = viewportFrames && std::strcmp(viewportFrames, "2") == 0 ? 4 : 2;
-		m_DeferredGraphs.resize(graphSlots);
-		m_GPUFrameManager.Init(graphSlots);
+		m_GPUFrameManager.Init(GraphSlotCount);
 		}
 		catch (vk::SystemError const& e)
 		{
@@ -609,15 +541,7 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
-		auto result = ExecuteGraphImpl(graph, lock, false);
-		if (auto observe = mainGraphObserver.load())
-		{
-			size_t windows = 0;
-			for (auto const& entry : m_WindowHandles)
-				if (entry.second.lock()) ++windows;
-			observe(graph.get(), result, windows);
-		}
-		return result;
+		return ExecuteGraphImpl(graph, lock, false);
 	}
 
 	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphDeferred(
@@ -898,7 +822,6 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
-		if (auto observe = mainGraphObserver.load()) observe(nullptr, {}, 0);
 		if (!graph || m_GraphExecutionFailure != GraphError::None || !ValidateShaderGraph(this, *graph))
 			return nullptr;
 
