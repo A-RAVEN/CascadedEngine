@@ -1,0 +1,11 @@
+2026-12-17 · I2
+
+先运行 build.bat --with-tracy --offline-fetch --no-configure --render-fixtures。构建成功。PowerShell 在独立会话设置 $env:CASCADED_AUDIT_SOURCE_RETIREMENT='1'，按 vulkan、d3d12 分别运行 GPUBackendTester.exe --test TestSourceImporters --backend <后端> --headless 10 --report <不同文件>。测试后读取 test_output/TestSourceImporters.log，在下一进程前保留结果。两端各通过一次（2608 / 1760 ms）。未设开关亦分开运行，各通过一次、无审计输出。
+两端共同读数
+[source-retirement] round4 png=3 obj=0 review=2 protected=8
+[source-retirement] stale texture+mesh registered=1 on_disk=1 external_edit_overwritten=1
+[source-retirement] disk_only recreated=1 release_only disk_remains=1
+[source-retirement] both_absent mesh_recreated=0 restored png=6 obj=1
+
+源输入在隔离工程同卷移出有效树。第四轮只产出 Rgb、Test3、Test4 三张纹理。原 Test 和 B 两项可复核。八项排除覆盖无历史、缺根、切根、未完成、大小写冲突、同尺寸改字节、同字节换登记和仍有源。有效根/对象/字节来自测试现场，缺历史、未完成和冲突按显式输入模拟。随后保持旧登记移走纹理文件、只解除网格登记，实际执行一次 SerializeAll。第五轮移走网格文件并重扫，第六轮复原所有源后重扫。原编辑器浏览、异常诊断、真实资产前后快照检查继续执行。
+审计结论只针对已知私有输入。生产协议只交目标路径与资源，源文件映射不通用，重扫失败可能已经替换部分登记。没有持久化所有权、发布代次和提交前的全量成功信号。建议后续先实现按有效根及导入器隔离的成功发布记录，在路径与登记同步范围内复核，未知或异常时保留。处理外部编辑必须早于 SerializeAll。代码未改变生产逻辑。

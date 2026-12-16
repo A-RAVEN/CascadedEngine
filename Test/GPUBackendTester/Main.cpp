@@ -11459,6 +11459,8 @@ void TestReferencedSceneMeshes(TestContext& ctx)
     RunReferencedSceneMeshes(ctx, nullptr);
 }
 
+#include "SourceOutputAudit.inc"
+
 void TestSourceImporters(TestContext& ctx)
 {
 	auto fail = [](char const* code, std::string const& detail) {
@@ -11972,6 +11974,10 @@ void TestSourceImporters(TestContext& ctx)
 		}
 		CA_LOG("[TestSourceImporters ④] 源变动重建：改源 PNG/OBJ 后重扫，② 产物重建为新源对应字节（与改前不同）");
 	}
+
+	char audit[2]{};
+	if (GetEnvironmentVariableA("CASCADED_AUDIT_SOURCE_RETIREMENT", audit, sizeof(audit)) == 1 && audit[0] == '1')
+		source_output_audit::run(ctx, sourceRoot, root, readings, pumpPhase);
 
 	// ---- ①b 起编辑器之前：把真实 ShaderLibrary 装回注册表 ----
 	// 本用例的前几轮扫描都拿临时源根当扫描根，那里没有着色器源，着色器导入器产的是**空库**并由管线

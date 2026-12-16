@@ -1186,6 +1186,25 @@ build.bat --config Debug --render-fixtures</code></pre>
 </tbody></table>
 <p>测试在两种后端分别重复保存 4 KiB 和 1 MiB 文件各 8 次，原有强制替换每次都重写，按内容保存均保留了原文件。减少写入不代表保存一定更快，尤其是大文件或远端存储。着色器库带独立发布清单，沿用自己的发布流程。删除源文件和清理旧产物也不属于这一步。</p>
 
+<h3 id="source-retirement">删掉源文件，为什么旧纹理又出现了？</h3>
+<p>例如导入 <code>Images/A/Test.png</code> 后，注册表持有 <code>Images/A/Test.tex</code> 对应的一个对象，磁盘上还有一份文件。下次扫描只会替换有新产出的登记。移走 PNG 后，导入器不再返回这张纹理，但原登记仍然参加 <code>SerializeAll()</code>。</p>
+<table><thead><tr><th>临时工程里的操作</th><th>下一次写盘或重扫的结果</th></tr></thead><tbody>
+<tr><td>移走 PNG 和 OBJ</td><td>两项都没有新产出，旧纹理和网格仍可从注册表取得，文件也还在。</td></tr>
+<tr><td>只移走旧纹理文件</td><td>下次保存时，注册表里的旧对象会重新写出文件。只改一个字节也会被覆盖。</td></tr>
+<tr><td>只释放网格登记</td><td>原网格文件仍在磁盘。再移走文件并重扫，缺少源的网格才没有重新出现。</td></tr>
+<tr><td>恢复所有源并重扫</td><td>重新产出六张纹理和一个网格。抽查的旧路径都换成新对象，字节与初始快照一致。</td></tr>
+</tbody></table>
+<p><strong>当前不会自动清理。</strong> 后续若要实现清理，需要记录上一次成功发布的来源、有效目录、登记身份和文件内容，在下一次写盘前保留证据。只有确认这次完整扫描成功、源确实缺失、路径没有其他生产者且登记与文件均未变，才进入复核范围。缺少根目录、导入失败、同名手工资源、同字节换对象、同长度改文件都应保留。跨进程还需要可持久验证的身份，不能存指针地址。</p>
+<p>在独立 PowerShell 会话运行下面的临时工程实验。两个后端依次执行，每次查看日志中四条 <code>[source-retirement]</code> 记录。第二次启动会清理上次的测试日志。</p>
+<pre><code>$env:CASCADED_AUDIT_SOURCE_RETIREMENT = '1'
+try {
+    foreach ($backend in 'vulkan','d3d12') {
+        &amp; .\out\build\x64-relWithDebugInfo\bin\GPUBackendTester.exe --test TestSourceImporters --backend $backend --headless 10
+        if ($LASTEXITCODE) { throw $backend }
+        Select-String -SimpleMatch '[source-retirement]' -Path test_output/TestSourceImporters.log
+    }
+} finally { Remove-Item Env:CASCADED_AUDIT_SOURCE_RETIREMENT }</code></pre>
+
 <h3>存盘与运行时身份</h3>
 <p>场景 UUID、资产路径和 GPU 句柄各有用途。资源移动与完整依赖追踪仍需后续设计。普通 C# 组件的持久化也需要单独验证，当前生成的结构化资源读写器已经有对应的测试。</p>
 </section>
