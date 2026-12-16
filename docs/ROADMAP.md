@@ -241,19 +241,35 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 
 第一批保留现有 TaskGraph 和 C# 公开接口。以四后台、1,024 个独立轻计算索引为例，两次五对复测中 ParallelFor 的配对耗时中位数分别下降 95.9% 和 96.6%。整图提交、单节点提交、唤醒和托管投递仍需独立取证。保留共享队列与合格成员唤醒机制，暂缓工作窃取。
 
-#### 第二批 · C++ 与 C# 异步接口（待立项）
+#### 第二批 · C++ 与 C# 异步接口（已立项，2026-12-17）
 
-T3、T4 可直接复用后台预算与队列权限、主线程有界推进、接纳后恰好一次的回调、作用域取消与关停排空。跨语言边界只传递操作、完成结果和执行位置。后续验证需覆盖零后台拒绝、主线程不推进时的等待、失败后无生产者的事件、重载中的续体所有权以及小批投递波动。跟踪 T1 相对 T0 的单后台整图成本。
+优先交付 T3a 至 T4b。T3a 是 T3b 和 T4a 共用的原生投递能力。T4b 依赖 T4a，C# 端无需启用 stdexec。继续复用 ThreadManager 的预算、队列和主线程推进机制，跨语言只传递操作标识、执行位置和完成结果。
 
-| 编号 | 候选 change | 方向与启动条件 |
-| --- | --- | --- |
-| T3 | `integrate-native-execution-schedulers` | 将异步网格原型的 NVIDIA stdexec 适配扩展为可选 C++ 模块。验证 Sender/Receiver 组合、主线程与具名队列切换、错误和取消，对照现有 TaskGraph。 |
-| T4 | `add-managed-execution-awaiters` | 在 scene.Tasks 上提供显式切换到主线程、后台 Worker 和串行执行器的 await 能力。验证续体执行位置、场景关闭和脚本热重载。 |
-| T5（可选） | `add-managed-execution-composition` | T4 完成后用多资源汇合或延迟启动用例评估。只有常规 async/await 仍无法清晰覆盖且成本可接受时，才为 C# 延迟组合单独立项。 |
+| 编号 | OpenSpec change | 预计 | 累计截止 | 验收重点 |
+| --- | --- | ---: | ---: | --- |
+| T3a | `add-native-execution-dispatch` | 35 分钟 | +0:35 | 三类目标的一步投递、拒绝回滚、接纳后恰好一次及关停排空。 |
+| T3b | `integrate-native-execution-schedulers` | 55 分钟 | +1:30 | 可选 NVIDIA stdexec 模块，复用引擎队列，验证组合、错误、停止与网格加载。 |
+| T4a | `add-managed-continuation-dispatch` | 45 分钟 | +2:15 | 跟踪托管续体归属，停帧后仍可完成主线程收尾，验证热重载。 |
+| T4b | `add-managed-execution-awaiters` | 45 分钟 | +3:00 | 在 scene.Tasks 上显式切换主线程、后台及串行执行器，验收玩法和渲染脚本。 |
+| T5 | `evaluate-managed-execution-composition` | 30 分钟 | +3:30 | 比较异步工厂、Task.WhenAll 与延迟组合原型，给出选型结论。 |
 
-#### 第三批 · 真实工作负载验证（待立项）
+T5 只做选型。记录可复现的表达缺口、生命周期正确性和成本证据后，再决定是否为公开组合接口另行立项。保留对零后台拒绝、关停时主线程推进、旧程序集释放、小批投递波动及 T1 单后台整图成本的回归检查。
 
-T3、T4 完成后推进 T6 `validate-engine-execution-workloads`。比较 ECS 实体分块更新、网格与纹理及材质联合加载、GPUGraph 的 CPU 准备工作。以串行计算校验结果，按负载对照 TaskGraph、ParallelFor、C++ execution 和 C# 异步接口。T5 若落地则参加对照，跳过不阻塞 T6。根据结果确定模块选型，正式迁移 Vulkan、D3D12 或其他业务模块另行立项。
+#### 第三批 · 真实工作负载验证（已立项，2026-12-17）
+
+T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论不阻塞它们。按可比工作量对照串行、TaskGraph、ParallelFor、C++ execution 和 C# 异步接口，区分计算、传输、汇合及提交成本。正式迁移 ECS、资源系统或渲染后端另行立项。
+
+| 编号 | OpenSpec change | 预计 | 累计截止 | 验收重点 |
+| --- | --- | ---: | ---: | --- |
+| T6a | `validate-ecs-execution-workloads` | 40 分钟 | +4:10 | 按真实 ECS 快照对比实体更新，验证失效批次零写入。 |
+| T6b | `validate-resource-execution-workloads` | 40 分钟 | +4:50 | 以网格、纹理和材质验证联合加载、失败处理与多消费者寿命。 |
+| T6c | `validate-gpugraph-execution-workloads` | 35 分钟 | +5:25 | 并行准备数据，单一构图者归并，验证 Vulkan 和 D3D12 读回及 CPU 成本。 |
+
+#### 六小时无人值守执行计划
+
+累计截止从实际开工起算，按表中顺序执行。每项预算包含工件审查修订、实现、验证、同步规范、归档及单独提交。预计合计 5 小时 25 分钟，留 35 分钟用于编译修复和异常复测。性能采样独占运行，避免与编译或其他压测重叠。
+
+优先保证前四项通过。若时间不足，先推迟 T6c，再顺延未启动的实验。独立项可在其前提满足后继续。缺少真实后端、样本或关键回归时记录阻塞与剩余任务，保留未完成 change。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 
