@@ -1,0 +1,6 @@
+2026-12-17 · Q1
+
+在根目录运行 python -B Tools/check_gpu_reports.py。脚本在 tmp 下生成带空格的独立工程，只带一个真实着色器，复用单测宿主和依赖。旧宿主对实际错误生成了不可解析的路径，Python json 报 Invalid \escape: line 2 column 258 (char 259)。
+修复后双端均按预期退出 1，成功读到 TestCSharpImporter / fail / exit_code=1、原始库绝对路径与 unexpected manifest SHA-256。MSVC /W4 /WX 独立编译同一写入器，覆盖空列表、混合三条、C0 全部 32 字符、双引号、中文、非 BMP 与截断 UTF-8。
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功。GPUBackendTester.exe --test TestCSharpImporter 或 TestGeneratedAssetCodecs --backend vulkan 或 d3d12 --headless 10 --report <独立文件>，四项分别退出 0，均由 ConvertFrom-Json 成功读取 pass。
+仅处理报告字符串，保留生成器原有的错误缓冲区、退出码和逐条 flush。写入中止或磁盘不可用仍可能没有完整报告。

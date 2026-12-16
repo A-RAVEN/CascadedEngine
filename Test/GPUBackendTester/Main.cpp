@@ -2342,46 +2342,9 @@ static int CleanupStaleLogs(char const* path)
 	return removed;
 }
 
-// `g_errorDetail`（失败细节的静态缓冲，理由见它自己的声明处）声明在 `TestIOErrorChannel` 之前，
-// 这里直接用；`appendJsonResult` 按 `char*` 把它写进结果文件。
-static void appendJsonResult(std::ofstream& jsonFile, bool& isFirst,
-	const char* testName, const char* status,
-	long long durationMs, int exitCode, const char* error)
-{
-	if (!jsonFile.is_open()) return;
-
-	if (isFirst)
-	{
-		jsonFile << "[\n";
-		isFirst = false;
-	}
-	else
-	{
-		jsonFile << ",\n";
-	}
-
-	jsonFile << "  {\"name\":\"" << testName
-		<< "\",\"status\":\"" << status
-		<< "\",\"duration_ms\":" << durationMs
-		<< ",\"exit_code\":" << exitCode;
-	if (error)
-	{
-		jsonFile << ",\"error\":\"" << error << "\"";
-	}
-	jsonFile << "}";
-	jsonFile.flush();
-}
-
-static void closeJsonArray(std::ofstream& jsonFile, bool isFirst)
-{
-	if (!jsonFile.is_open()) return;
-	if (isFirst)
-	{
-		jsonFile << "[\n";
-	}
-	jsonFile << "\n]\n";
-	jsonFile.close();
-}
+#include "JsonReport.h"
+using gpu_test::appendJsonResult;
+using gpu_test::closeJsonArray;
 
 // ---- Entry Point ----
 

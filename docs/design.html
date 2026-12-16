@@ -1383,6 +1383,17 @@ python -B Tools/test_check_roadmap.py</code></pre>
 <p>输出中的 <code>paths</code> 统计反引号中的具体路径，<code>stage2</code> 是核对归档日期与名称的行数，<code>stage3</code> 是核对任务完成数的行数，<code>archived</code> 则是按日期列出的工作顺序表中已归档的项目数。它不代表仓库内所有归档的总数。</p>
 <p>失败时按行号查对实际目录和任务清单。如果任务仍未完成，保留计划状态。模板里的尖括号和代码示例不会触发路径检查。工具不会替你修改任务、归档或提交。</p>
 
+<h3 id="gpu-report">怎样读 GPU 测试的失败报告？</h3>
+<p>在仓库根目录用 PowerShell 运行单项测试。先保存进程返回码，再读 UTF-8 文件。自动化应同时检查进程和记录，进程中断、文件缺失或没有目标记录都不能算通过。</p>
+<pre><code>$report = Join-Path $env:TEMP ("gpu-" + [guid]::NewGuid() + ".json")
+&amp; .\out\build\x64-relWithDebugInfo\bin\GPUBackendTester.exe --test TestCSharpImporter --backend vulkan --headless 10 --report $report
+$rc = $LASTEXITCODE
+$rows = @(Get-Content $report -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop)
+$rows | Format-List name,status,duration_ms,exit_code,error
+if ($rc -ne 0 -or $rows.Count -ne 1 -or $rows[0].name -ne 'TestCSharpImporter' -or $rows[0].status -ne 'pass') { throw 'GPU test failed' }</code></pre>
+<p>失败时直接读 <code>error</code>。解析器会还原路径里的反斜杠和引号，成功记录可以没有这个字段。若错误在多字节字符中间被截断，末尾会出现替换字符 �，仍需回到日志查完整信息。换成 <code>d3d12</code> 可用另一个后端复查。</p>
+<p>运行 <code>python -B Tools/check_gpu_reports.py</code> 可在临时工程里故意触发两个后端的导入失败。检查器要求子进程以 1 退出并读回准确路径，检查器自身通过后返回 0。它还用 MSVC 编译小测试，检查空数组、多条记录、控制字符与截断文本。</p>
+
 <h3>根据症状定位问题</h3>
 <table><thead><tr><th>症状</th><th>先检查什么</th></tr></thead><tbody>
 <tr><td>没有进入玩法</td><td>先确认脚本能编译，再看 <a href="#frame">更新顺序</a>。收到了 OnUpdate 但没有试玩标记时，先确认当前运行模式。</td></tr>
