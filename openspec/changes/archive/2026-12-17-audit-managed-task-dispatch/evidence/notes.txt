@@ -1,0 +1,4 @@
+2026-12-17 · T8c
+
+dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll> 零警告零错误。build.bat --with-tracy --offline-fetch --no-configure 成功。ThreadManagerProfilerTests、托管 continuation 与 awaiters 在 0、1、4、8 个后台线程下均通过。独立运行 ThreadManagedBench.dll WorkerTestHost.dll <0|1|4> dispatch <run|switch|map|loop>。0 后台、预取消和场景失效时用户工作为零，随后新作用域可使用。对四种方式注入 CA_DISPATCH_FAULT=missing/duplicate/affinity/result 的 16 个反例均拒绝。
+仓库根目录执行 python -B Tools/compare_execution_workloads.py <本 evidence 目录>，复测用其 repeat 子目录，加 --replay 可离线复算。两次独立采集各 80 进程、10 组、40 稳定批，共 64,000 批计时。每组比较 5 对同版基线与 5 对每项候选。四后台下只有一个任务处理 256 项重负载，两次 P50 都明显慢于逐项提交。ParallelMapAsync 在这档负载的 P50、P95 都有回退。当前按可用后台数切块，原因需独立实验，不能仅凭本次结果归因于分块数。

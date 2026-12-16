@@ -516,6 +516,30 @@ bool accepted = await start();</code></pre>
 <p>箭头两侧为各组总耗时 P50，百分比取五对变化率的中位数。需要解码两张或四张时，三种并行路径的 P50 和 P95 均降低。只用一个后台线程时，没有一组显示稳定收益。四张全部驻留时，两档线程预算下三种方式的 P50 和 P95 均上升。</p>
 <p>当四张都已驻留，保留顺序查找能省下分发与等待开销。还有多份独立的大块解码时，可以先让工作线程处理这些未命中项。这个实验没有测只缺一张的情形，也没有测正式资产管理器的缓存淘汰、磁盘冷启动或 GPU 上传。<a href="../openspec/changes/archive/2026-12-17-validate-multi-texture-loading/evidence/report.html">查看各缓存状态的用时与校验方法</a></p>
 
+<h3 id="managed-small-batches">C# 的小批任务怎样安排？</h3>
+<p>如果只需把一组很轻的独立计算移出当前线程，可以在一次 <code>RunAsync</code> 中循环。每项计算较重，或不同项耗时相差较大时，留出并行空间很重要。下面的做法要求 <code>snapshot</code> 在后台计算结束前保持不变，且 <code>Compute</code> 不访问可变场景。</p>
+<pre><code class="language-csharp">var tasks = scene.Tasks;
+var values = await tasks.RunAsync(token =&gt;
+{
+    var result = new float[snapshot.Length];
+    for (int i = 0; i &lt; result.Length; i++)
+    {
+        token.ThrowIfCancellationRequested();
+        result[i] = Compute(snapshot[i]);
+    }
+    return result;
+});
+await tasks.SwitchToMainThread();
+tasks.TryCommit(() =&gt; Apply(values));</code></pre>
+<p>轻计算每项执行一次整数混合，重计算重复 8,192 次。下表斜线左右是两轮独立测试的耗时变化。64 项轻计算逐项 RunAsync 的进程托管分配约 29.6 KB。较低的分配不能保证重计算更快。</p>
+<table><thead><tr><th>四后台线程，逐项 RunAsync 为基线</th><th>切到后台后逐项计算</th><th>ParallelMapAsync</th><th>一次 RunAsync 内循环</th></tr></thead><tbody>
+<tr><td>64 项轻计算，P50 变化</td><td>−29% / −20%</td><td>−80% / −82%</td><td>−92% / −92%</td></tr>
+<tr><td>64 项轻计算，每批进程分配</td><td>19,400 B</td><td>3,144 B</td><td>720 B</td></tr>
+<tr><td>64 项重计算，P50 变化</td><td>−17% / 不确定</td><td>不确定 / +36%</td><td>+225% / +218%</td></tr>
+<tr><td>256 项重计算，P50 变化</td><td>不确定 / 不确定</td><td>+37% / +14%</td><td>+237% / +216%</td></tr>
+</tbody></table>
+<p>本例测量的是取到结果数组的时间，不含回主线程和场景提交。<code>SwitchToWorker</code> 指定下一段代码的执行位置，<code>RunAsync</code> 则排入同步计算并返回任务。把二者当作同一接口替换前应核对取消、异常及后续执行位置。<a href="../openspec/changes/archive/2026-12-17-audit-managed-task-dispatch/evidence/report.html">查看发起、等待与托管分配的逐组对照</a></p>
+
 <h3 id="task-granularity">独立工作怎样选粒度？</h3>
 <p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
 <p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>

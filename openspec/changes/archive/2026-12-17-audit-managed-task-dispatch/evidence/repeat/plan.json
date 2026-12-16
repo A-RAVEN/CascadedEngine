@@ -1,0 +1,171 @@
+{
+  "title": "T8c · 小批 C# 后台任务的发起、等待与托管分配",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/Scripting.Managed.dll"
+  ],
+  "groups": [
+    {
+      "name": "场景任务 · 小批量投递",
+      "variants": [
+        "run",
+        "switch",
+        "map",
+        "loop"
+      ],
+      "cases": [
+        [
+          "light",
+          1
+        ],
+        [
+          "light",
+          4
+        ],
+        [
+          "light",
+          16
+        ],
+        [
+          "light",
+          64
+        ],
+        [
+          "light",
+          256
+        ],
+        [
+          "compute",
+          1
+        ],
+        [
+          "compute",
+          4
+        ],
+        [
+          "compute",
+          16
+        ],
+        [
+          "compute",
+          64
+        ],
+        [
+          "compute",
+          256
+        ]
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "dispatch",
+        "{variant}"
+      ],
+      "require": {
+        "worker_only": true,
+        "exact": true,
+        "expired": true,
+        "canceled": true,
+        "drained": true
+      },
+      "min_samples": 40,
+      "expected": {
+        "light/1": 606290980,
+        "light/4": 7316164370,
+        "light/16": 38801187944,
+        "light/64": 135990547360,
+        "light/256": 554362498688,
+        "compute/1": 1778076734,
+        "compute/4": 9093985611,
+        "compute/16": 32423616558,
+        "compute/64": 136613797259,
+        "compute/256": 536824572507
+      }
+    },
+    {
+      "name": "场景任务 · 小批量投递",
+      "variants": [
+        "run",
+        "switch",
+        "map",
+        "loop"
+      ],
+      "cases": [
+        [
+          "light",
+          1
+        ],
+        [
+          "light",
+          4
+        ],
+        [
+          "light",
+          16
+        ],
+        [
+          "light",
+          64
+        ],
+        [
+          "light",
+          256
+        ],
+        [
+          "compute",
+          1
+        ],
+        [
+          "compute",
+          4
+        ],
+        [
+          "compute",
+          16
+        ],
+        [
+          "compute",
+          64
+        ],
+        [
+          "compute",
+          256
+        ]
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "dispatch",
+        "{variant}"
+      ],
+      "require": {
+        "worker_only": true,
+        "exact": true,
+        "expired": true,
+        "canceled": true,
+        "drained": true
+      },
+      "min_samples": 40,
+      "expected": {
+        "light/1": 606290980,
+        "light/4": 7316164370,
+        "light/16": 38801187944,
+        "light/64": 135990547360,
+        "light/256": 554362498688,
+        "compute/1": 1778076734,
+        "compute/4": 9093985611,
+        "compute/16": 32423616558,
+        "compute/64": 136613797259,
+        "compute/256": 536824572507
+      }
+    }
+  ]
+}

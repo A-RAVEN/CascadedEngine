@@ -22,12 +22,12 @@ internal static class Program
     {
         string mode = args.Length > 2 ? args[2] : "";
         if (args.Length < 2 || !uint.TryParse(args[1], out uint requested) || requested > 64 ||
-            (mode is "export-ecs" or "resource-serial" or "resource-switch" ? args.Length != 4 : args.Length > 3) ||
+            (mode is "export-ecs" or "resource-serial" or "resource-switch" or "dispatch" ? args.Length != 4 : args.Length > 3) ||
             mode is not ("" or "missing" or "duplicate" or "affinity" or "continuation" or "awaiters"
                 or "factory" or "composition" or "batch" or "direct" or "map" or "switch" or "export-ecs" or "reject-ecs"
-                or "resource-serial" or "resource-switch"))
+                or "resource-serial" or "resource-switch" or "dispatch"))
         {
-            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition|batch|direct|map|switch|export-ecs <file>|reject-ecs|resource-serial <dll>|resource-switch <dll>]");
+            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition|batch|direct|map|switch|export-ecs <file>|reject-ecs|resource-serial <dll>|resource-switch <dll>|dispatch run|switch|map|loop]");
             return 2;
         }
 
@@ -38,6 +38,7 @@ internal static class Program
             bool awaiters = args.Length == 3 && args[2] == "awaiters";
             host.Start(continuationChecks: continuation || awaiters);
             Check(host.Count == requested && !host.IsCurrentWorker, "Unexpected worker capacity or owner thread.");
+            if (mode == "dispatch") { DispatchAudit.Run(host, args[3]); return 0; }
             if (mode == "export-ecs") { EcsInput.Export(args[3]); return 0; }
             if (mode is "resource-serial" or "resource-switch") { ResourceWorkload.Run(host, mode, args[3]); return 0; }
             if (mode == "reject-ecs") { EcsInput.Reject(host); return 0; }
