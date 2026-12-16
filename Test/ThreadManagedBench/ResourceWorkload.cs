@@ -10,9 +10,9 @@ namespace ThreadManagedBench;
 
 internal static class ResourceWorkload
 {
-    private const int Branches = 3;
     private const int Repeats = 24;
-    private const uint Expected = 0xa5f2048a;
+    private const uint BundleDigest = 0xa5f2048a;
+    private const uint TextureDigest = 0x37364386;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
 
     private readonly record struct Part(nint Handle, int Error, ulong Read, ulong Decode, long End, uint Thread);
@@ -28,8 +28,20 @@ internal static class ResourceWorkload
         };
         int workers = host.Count;
         Check(workers > 0, "The resource workload needs a background worker for its lifetime probe.");
+        int resident = Environment.GetEnvironmentVariable("CA_TEXTURE_RESIDENT") switch
+        {
+            null => -1,
+            "0" => 0,
+            "2" => 2,
+            "4" => 4,
+            _ => throw new InvalidOperationException("CA_TEXTURE_RESIDENT must be 0, 2 or 4 when set."),
+        };
+        bool multiTexture = resident >= 0;
+        uint digest = multiTexture ? TextureDigest : BundleDigest;
         uint main = GetCurrentThreadId();
-        using var fixture = new Fixture(dllPath);
+        using var fixture = new Fixture(dllPath, resident);
+        if (multiTexture)
+            Check(fixture.Live == 0 && fixture.Parts == fixture.IdleParts, "The texture cache did not preload the requested residents.");
         using var publication = new Publication();
         using var watchdog = new Timer(_ =>
         {
@@ -40,6 +52,7 @@ internal static class ResourceWorkload
         SceneRuntime.Register(scene);
         try
         {
+            int lastBatchHits = 0;
             var first = RunValid();
             for (int i = 0; i < 3; ++i) RunValid();
             var samples = new Series[Repeats];
@@ -52,7 +65,8 @@ internal static class ResourceWorkload
             Check(participants.Count > 0 && participants.Count <= (switched ? workers : 1), "Invalid resource compute participation.");
 
             int orderings = 0, faults = 0, failedBranchesExited = 0;
-            foreach (int[] requested in new[] { new[] { 0, 1, 2 }, new[] { 2, 1, 0 } })
+            foreach (int[] requested in new[] { Enumerable.Range(0, fixture.Branches).ToArray(),
+                         Enumerable.Range(0, fixture.Branches).Reverse().ToArray() })
             {
                 var order = new Order(requested);
                 RunValid(order, retain: true);
@@ -72,7 +86,7 @@ internal static class ResourceWorkload
                 }
                 catch (LoadFailure failure)
                 {
-                    Check((failure.Code, failure.Branch, failure.Stage) == expected && failure.Exited == Branches,
+                    Check((failure.Code, failure.Branch, failure.Stage) == expected && failure.Exited == fixture.Branches,
                         $"Unexpected resource failure {failure.Code}, {failure.Branch}, {failure.Stage}; exited={failure.Exited}.");
                     failedBranchesExited += failure.Exited;
                     ++faults;
@@ -83,15 +97,26 @@ internal static class ResourceWorkload
             }
 
             int failedPublications = publication.Deliveries - beforeFaults;
-            var consumers = VerifyConsumers(host, fixture, publication, scene.Tasks, main);
+            var consumers = VerifyConsumers(host, fixture, publication, scene.Tasks, main, digest);
+            fixture.DisableTextureCache();
             int remaining = fixture.Live, remainingParts = fixture.Parts;
             Check(remaining == 0 && remainingParts == 0, "The last resource holder did not release its bundle and branches.");
             WaitDrained(host);
 
+            var checks = new Dictionary<string, int>
+            {
+                ["verified"] = 1, ["remaining"] = remaining, ["remaining_parts"] = remainingParts,
+                ["orderings"] = orderings, ["faults"] = faults, ["failed_branches_exited"] = failedBranchesExited,
+                ["failed_publications"] = failedPublications, ["publications"] = publication.Deliveries,
+                ["consumers"] = consumers.Count, ["canceled_consumers"] = consumers.Canceled,
+                ["survivor_reads"] = consumers.SurvivorReads, ["stale_writes"] = consumers.StaleWrites,
+                ["thread_affinity"] = 1, ["delivery_on_main"] = 1,
+            };
+            if (multiTexture) checks["cache_hits_per_batch"] = lastBatchHits;
             Console.WriteLine("EXEC_RESULT " + JsonSerializer.Serialize(new
             {
-                @case = "bundle", variant, workers, participants = participants.Count,
-                main_participated = participants.Contains(main) ? 1 : 0, n = Branches, checksum = Expected.ToString("x8"),
+                @case = multiTexture ? "textures" : "bundle", variant, workers, participants = participants.Count,
+                main_participated = participants.Contains(main) ? 1 : 0, n = fixture.Branches, checksum = digest.ToString("x8"),
                 metrics = new
                 {
                     total_ns = samples.Select(static s => s.Total).ToArray(),
@@ -107,36 +132,36 @@ internal static class ResourceWorkload
                     first_resolve_ns = new[] { first.Resolve },
                     first_commit_ns = new[] { first.Commit },
                 },
-                checks = new
-                {
-                    verified = 1, remaining, remaining_parts = remainingParts, orderings, faults, failed_branches_exited = failedBranchesExited,
-                    failed_publications = failedPublications, publications = publication.Deliveries,
-                    consumers = consumers.Count, canceled_consumers = consumers.Canceled,
-                    survivor_reads = consumers.SurvivorReads, stale_writes = consumers.StaleWrites,
-                    thread_affinity = 1, delivery_on_main = 1,
-                },
+                checks,
                 threads = participants.Order().ToArray(),
             }));
 
             Series RunValid(Order? order = null, bool retain = false)
             {
                 int before = publication.Deliveries;
+                int hitsBefore = multiTexture ? fixture.CacheHits : 0;
                 var sample = AwaitWithPump(host, Load(host, fixture, publication, scene.Tasks, main, switched, fault: 0, order: order));
+                if (multiTexture)
+                {
+                    lastBatchHits = fixture.CacheHits - hitsBefore;
+                    Check(lastBatchHits == resident, $"Expected {resident} resident texture hits, saw {lastBatchHits}.");
+                }
                 Check(publication.Deliveries == before + 1, "A resource batch did not publish exactly once.");
                 VerifyPublished();
                 if (!retain)
                 {
                     publication.Dispose();
-                    Check(fixture.Live == 0 && fixture.Parts == 0, "A completed sample retained its bundle or input branches.");
+                    Check(fixture.Live == 0 && fixture.Parts == fixture.IdleParts,
+                        "A completed sample retained a bundle or nonresident input branch.");
                 }
                 return sample;
             }
 
             void VerifyPublished()
             {
-                Check(publication.Current != null && publication.Current.Digest() == Expected,
+                Check(publication.Current != null && publication.Current.Digest() == digest,
                     "The published bundle did not match the full decoded resource digest.");
-                Check(fixture.Live == 1 && fixture.Parts == Branches, "A resource batch retained partial or superseded results.");
+                Check(fixture.Live == 1 && fixture.Parts == fixture.Branches, "A resource batch retained partial or superseded results.");
             }
         }
         finally
@@ -150,16 +175,17 @@ internal static class ResourceWorkload
         ScriptTaskScope scope, uint main, bool switched, int fault, Order? order = null)
     {
         long start = Stopwatch.GetTimestamp();
-        var parts = new Part[Branches];
+        int branches = fixture.Branches;
+        var parts = new Part[branches];
         Bundle? next = null;
         Bundle? replaced = null;
         try
         {
             if (switched)
             {
-                var tasks = new Task[Branches];
+                var tasks = new Task[branches];
                 Task? predecessor = null;
-                for (int i = 0; i < Branches; ++i)
+                for (int i = 0; i < branches; ++i)
                 {
                     int branch = order?.Requested[i] ?? i;
                     tasks[branch] = OnWorker(branch, predecessor);
@@ -169,7 +195,7 @@ internal static class ResourceWorkload
             }
             else
             {
-                for (int i = 0; i < Branches; ++i) Read(order?.Requested[i] ?? i);
+                for (int i = 0; i < branches; ++i) Read(order?.Requested[i] ?? i);
             }
             long joined = Stopwatch.GetTimestamp();
             long last = 0;
@@ -182,7 +208,7 @@ internal static class ResourceWorkload
                 readNs += part.Read;
                 decodeNs += part.Decode;
             }
-            for (int branch = 0; branch < Branches; ++branch)
+            for (int branch = 0; branch < branches; ++branch)
             {
                 var part = parts[branch];
                 if (part.Error != 0 || part.Handle == 0)
@@ -192,7 +218,10 @@ internal static class ResourceWorkload
             if (switched) await scope.SwitchToMainThread();
             Check(GetCurrentThreadId() == main && !host.IsCurrentWorker, "A resource bundle reached delivery off the main owner.");
             long resolveStart = Stopwatch.GetTimestamp();
-            next = fixture.Join(parts[0].Handle, parts[1].Handle, parts[2].Handle, out int error);
+            int error;
+            next = branches == 3
+                ? fixture.Join(parts[0].Handle, parts[1].Handle, parts[2].Handle, out error)
+                : fixture.JoinMany(parts, out error);
             long resolved = Stopwatch.GetTimestamp();
             if (next == null || error != 0) throw new LoadFailure(error, 2, "resolve", exited);
 
@@ -211,7 +240,7 @@ internal static class ResourceWorkload
             if (!published) scope.Token.ThrowIfCancellationRequested();
             Check(published, "A valid resource bundle could not be delivered to the active scene.");
             return new Series(Ns(start, delivered), readNs, decodeNs, Ns(last, joined), Ns(resolveStart, resolved),
-                Ns(publishStart, delivered), new[] { parts[0].Thread, parts[1].Thread, parts[2].Thread });
+                Ns(publishStart, delivered), parts.Select(static part => part.Thread).ToArray());
         }
         finally
         {
@@ -238,7 +267,7 @@ internal static class ResourceWorkload
     }
 
     private static (int Count, int Canceled, int SurvivorReads, int StaleWrites) VerifyConsumers(WorkerHost host,
-        Fixture fixture, Publication publication, ScriptTaskScope oldScope, uint main)
+        Fixture fixture, Publication publication, ScriptTaskScope oldScope, uint main, uint expectedDigest)
     {
         using var canceled = new CancellationTokenSource();
         using var entered = new ManualResetEventSlim();
@@ -264,7 +293,7 @@ internal static class ResourceWorkload
             catch (OperationCanceledException) when (old.IsCanceled) { ++canceledConsumers; }
             Check(oldScope.Token.IsCancellationRequested && !oldScope.TryCommit(() => ++staleWrites) && staleWrites == 0,
                 "The replaced scene admitted a stale resource write.");
-            Check(!survivor.IsCompleted && fixture.Live == 1 && fixture.Parts == Branches,
+            Check(!survivor.IsCompleted && fixture.Live == 1 && fixture.Parts == fixture.Branches,
                 "Canceling one consumer freed the resources still owned by another.");
         }
         finally
@@ -273,14 +302,16 @@ internal static class ResourceWorkload
             survivor.WaitAsync(Limit).GetAwaiter().GetResult();
             survivorScope.Close();
         }
-        Check(survivorReads == 2 && fixture.Live == 0 && fixture.Parts == 0, "The last resource lease did not settle and release exactly once.");
+        Check(survivorReads == 2 && fixture.Live == 0 && fixture.Parts == fixture.IdleParts,
+            "The last resource lease did not settle and release exactly once.");
         return (oldReads + (survivorReads > 0 ? 1 : 0), canceledConsumers, survivorReads, staleWrites);
 
         async Task<int> ReadOnMain()
         {
             using (oldLease)
             {
-                Check(GetCurrentThreadId() == main && oldLease.Digest() == Expected, "The original consumer could not read its bundle on main.");
+                Check(GetCurrentThreadId() == main && oldLease.Digest() == expectedDigest,
+                    "The original consumer could not read its bundle on main.");
                 ++oldReads;
                 await oldScope.SwitchToMainThread(canceled.Token);
                 if (oldScope.TryCommit(() => ++staleWrites)) return staleWrites;
@@ -293,12 +324,12 @@ internal static class ResourceWorkload
             using (survivorLease)
             {
                 await survivorScope.SwitchToWorker();
-                Check(GetCurrentThreadId() != main && host.IsCurrentWorker && survivorLease.Digest() == Expected,
+                Check(GetCurrentThreadId() != main && host.IsCurrentWorker && survivorLease.Digest() == expectedDigest,
                     "The independent consumer did not read the shared bundle from a worker.");
                 Interlocked.Increment(ref survivorReads);
                 entered.Set();
                 Check(release.Wait(Limit), "The independent resource consumer was not released.");
-                Check(!survivorScope.Token.IsCancellationRequested && host.IsCurrentWorker && survivorLease.Digest() == Expected,
+                Check(!survivorScope.Token.IsCancellationRequested && host.IsCurrentWorker && survivorLease.Digest() == expectedDigest,
                     "The remaining worker consumer lost its resource after cancellation and scene replacement.");
                 Interlocked.Increment(ref survivorReads);
             }
@@ -322,7 +353,7 @@ internal static class ResourceWorkload
     {
         private int count;
         internal readonly int[] Requested = requested;
-        internal readonly int[] Actual = new int[Branches];
+        internal readonly int[] Actual = new int[requested.Length];
         internal void Record(int branch) => Actual[Interlocked.Increment(ref count) - 1] = branch;
     }
 
@@ -370,13 +401,19 @@ internal static class ResourceWorkload
         private readonly nint library;
         private readonly delegate* unmanaged[Cdecl]<int, int, ulong*, ulong*, int*, nint> load;
         private readonly delegate* unmanaged[Cdecl]<nint, nint, nint, int*, nint> join;
+        private readonly delegate* unmanaged[Cdecl]<nint*, int, int*, nint> joinMany;
+        private readonly delegate* unmanaged[Cdecl]<int, int> configureTextures;
+        private readonly delegate* unmanaged[Cdecl]<int> cacheHits;
         private readonly delegate* unmanaged[Cdecl]<nint, uint> digest;
         private readonly delegate* unmanaged[Cdecl]<nint, void> release;
         private readonly delegate* unmanaged[Cdecl]<int> live;
         private readonly delegate* unmanaged[Cdecl]<int> parts;
+        private bool textureCacheActive;
 
-        internal Fixture(string path)
+        internal Fixture(string path, int resident)
         {
+            Branches = resident < 0 ? 3 : 6;
+            IdleParts = Math.Max(0, resident);
             library = NativeLibrary.Load(Path.GetFullPath(path));
             try
             {
@@ -386,6 +423,14 @@ internal static class ResourceWorkload
                 release = (delegate* unmanaged[Cdecl]<nint, void>)Export("ResourceRelease");
                 live = (delegate* unmanaged[Cdecl]<int>)Export("ResourceLive");
                 parts = (delegate* unmanaged[Cdecl]<int>)Export("ResourceParts");
+                if (resident >= 0)
+                {
+                    joinMany = (delegate* unmanaged[Cdecl]<nint*, int, int*, nint>)Export("ResourceJoinMany");
+                    configureTextures = (delegate* unmanaged[Cdecl]<int, int>)Export("ResourceConfigureTextures");
+                    cacheHits = (delegate* unmanaged[Cdecl]<int>)Export("ResourceCacheHits");
+                    Check(configureTextures(resident) == 1, "Could not configure the test texture cache.");
+                    textureCacheActive = true;
+                }
             }
             catch
             {
@@ -394,8 +439,11 @@ internal static class ResourceWorkload
             }
         }
 
+        internal int Branches { get; }
+        internal int IdleParts { get; }
         internal int Live => live();
         internal int Parts => parts();
+        internal int CacheHits => cacheHits();
         private nint Export(string name) => NativeLibrary.GetExport(library, name);
 
         internal Part Load(int branch, int fault, uint thread)
@@ -414,11 +462,33 @@ internal static class ResourceWorkload
             return handle == 0 ? null : new Bundle(this, handle);
         }
 
+        internal Bundle? JoinMany(Part[] input, out int error)
+        {
+            nint* handles = stackalloc nint[input.Length];
+            for (int i = 0; i < input.Length; ++i) handles[i] = input[i].Handle;
+            int result = 0;
+            nint handle = joinMany(handles, input.Length, &result);
+            error = result;
+            return handle == 0 ? null : new Bundle(this, handle);
+        }
+
+        internal void DisableTextureCache()
+        {
+            if (!textureCacheActive) return;
+            Check(configureTextures(-1) == 1, "Could not disable the texture cache after releasing the last consumer.");
+            textureCacheActive = false;
+        }
+
         internal uint Digest(nint bundle) => digest(bundle);
         internal void Release(nint handle) { if (handle != 0) release(handle); }
 
         // A failed test with outstanding handles must leave their native finalizer code loaded until process exit.
-        public void Dispose() { if (Live == 0 && Parts == 0) NativeLibrary.Free(library); }
+        public void Dispose()
+        {
+            if (textureCacheActive && Live == 0 && Parts == IdleParts && configureTextures(-1) == 1)
+                textureCacheActive = false;
+            if (Live == 0 && Parts == 0) NativeLibrary.Free(library);
+        }
     }
 
     private static T AwaitWithPump<T>(WorkerHost host, Task<T> task)

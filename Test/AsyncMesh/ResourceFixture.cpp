@@ -4,6 +4,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <shared_mutex>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -55,10 +57,17 @@ namespace
     };
 
     using Input = std::shared_ptr<const Part>;
-    using Bundle = std::array<Input, 3>;
+    using Bundle = std::array<Input, 6>;
     using Handle = std::variant<Input, Bundle>;
 
-    Part::Value DecodePart(int branch, const Path& path, const Bytes& bytes)
+    // No replacement policy. Each process measures one fixed set of pinned immutable inputs.
+    constexpr std::array<int, 4> textures{1, 3, 4, 5};
+    std::shared_mutex configuration;
+    bool multi = false;
+    Bundle residentInputs{};
+    std::atomic<int> hits{};
+
+    Part::Value DecodePart(int branch, const Path& path, const Bytes& bytes, bool large)
     {
         if (branch == 0) return Decode(path, bytes);
         if (branch == 2) return Parse(bytes);
@@ -67,33 +76,83 @@ namespace
         std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
             stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 4),
             stbi_image_free);
-        if (!pixels || width != 1300 || height != 500) throw std::runtime_error("Unexpected PNG");
+        if (!pixels || width != (large ? 1024 : 1300) || height != (large ? 1024 : 500))
+            throw std::runtime_error("Unexpected PNG");
         return Bytes(pixels.get(), pixels.get() + width * height * 4);
     }
+
+    Input LoadInput(int branch, int fault, bool large, uint64_t& read, uint64_t& decode)
+    {
+        Path path;
+        if (branch == 0)
+            path = fault == 2 ? "Test/AsyncMesh/fixtures/truncated.mesh" : "Test/AsyncMesh/fixtures/triangle.mesh";
+        else if (branch == 1 && fault == 1)
+            path = "Test/AsyncMesh/fixtures/absent.png";
+        else if (large)
+        {
+            constexpr const char* names[]{"", "plane0.png", "all.material", "plane1.png", "plane2.png", "plane3.png"};
+            path = Path("tmp/async-mesh-textures") / (branch == 2 && fault == 3 ? "missing.material" : names[branch]);
+        }
+        else if (branch == 2)
+            path = fault == 3 ? "Test/AsyncMesh/fixtures/missing-reference.material" : "Test/AsyncMesh/fixtures/triangle.material";
+        else
+            path = "CAResources/Images/vulkanlogo.png";
+
+        auto start = Clock::now();
+        auto bytes = ReadFile(path);
+        read = Elapsed(start);
+        start = Clock::now();
+        auto value = DecodePart(branch, path, bytes, large);
+        auto result = std::make_shared<const Part>(path.filename().string(), std::move(value));
+        decode = Elapsed(start);
+        return result;
+    }
 }
+
+int ResourceConfigureTextures(int resident) noexcept
+{
+    if (resident != -1 && resident != 0 && resident != 2 && resident != 4) return 0;
+    try
+    {
+        std::unique_lock lock(configuration);
+        int pinned = 0;
+        for (const auto& input : residentInputs)
+        {
+            if (!input) continue;
+            if (input.use_count() != 1) return 0;
+            ++pinned;
+        }
+        if (live.load() || parts.load() != pinned) return 0;
+        Bundle next{};
+        for (int i = 0; i < resident; ++i)
+        {
+            uint64_t read{}, decode{};
+            next[textures[i]] = LoadInput(textures[i], 0, true, read, decode);
+        }
+        residentInputs.swap(next);
+        multi = resident >= 0;
+        hits = 0;
+        return 1;
+    }
+    catch (...) { return 0; }
+}
+
+int ResourceCacheHits() noexcept { return hits.load(); }
 
 void* ResourceLoad(int branch, int fault, uint64_t* readNs, uint64_t* decodeNs, int* error) noexcept
 {
     if (!error || !readNs || !decodeNs) return nullptr;
     *error = -1;
     *readNs = *decodeNs = 0;
-    if (branch < 0 || branch >= 3 || fault < 0 || fault > 3) return nullptr;
+    if (branch < 0 || fault < 0 || fault > 3) return nullptr;
     try
     {
-        const Path dir = "Test/AsyncMesh/fixtures";
-        const std::array<Path, 3> files{
-            dir / (fault == 2 ? "truncated.mesh" : "triangle.mesh"),
-            fault == 1 ? "Test/AsyncMesh/fixtures/absent.png" : "CAResources/Images/vulkanlogo.png",
-            dir / (fault == 3 ? "missing-reference.material" : "triangle.material")
-        };
-        const auto& path = files[branch];
-        auto start = Clock::now();
-        auto bytes = ReadFile(path);
-        *readNs = Elapsed(start);
-        start = Clock::now();
-        auto value = DecodePart(branch, path, bytes);
-        auto handle = new Handle(std::make_shared<const Part>(path.filename().string(), std::move(value)));
-        *decodeNs = Elapsed(start);
+        std::shared_lock lock(configuration);
+        if (branch >= (multi ? 6 : 3)) return nullptr;
+        const auto& cached = residentInputs[branch];
+        bool hit = cached && !(branch == 1 && fault == 1);
+        auto handle = new Handle(hit ? cached : LoadInput(branch, fault, multi, *readNs, *decodeNs));
+        if (hit) ++hits;
         *error = 0;
         return handle;
     }
@@ -108,16 +167,29 @@ void* ResourceLoad(int branch, int fault, uint64_t* readNs, uint64_t* decodeNs, 
 
 void* ResourceJoin(void* mesh, void* texture, void* material, int* error) noexcept
 {
+    void* handles[]{mesh, texture, material};
+    return ResourceJoinMany(handles, 3, error);
+}
+
+void* ResourceJoinMany(void* const* handles, int count, int* error) noexcept
+{
     if (!error) return nullptr;
     *error = -1;
-    if (!mesh || !texture || !material) return nullptr;
+    if (!handles) return nullptr;
     try
     {
-        Bundle inputs{std::get<Input>(*static_cast<Handle*>(mesh)),
-                      std::get<Input>(*static_cast<Handle*>(texture)),
-                      std::get<Input>(*static_cast<Handle*>(material))};
+        std::shared_lock lock(configuration);
+        if (count != (multi ? 6 : 3)) return nullptr;
+        Bundle inputs{};
+        for (int i = 0; i < count; ++i)
+        {
+            if (!handles[i]) return nullptr;
+            inputs[i] = std::get<Input>(*static_cast<Handle*>(handles[i]));
+        }
         const auto& refs = std::get<Material>(inputs[2]->data);
-        if (refs.mesh != inputs[0]->id || refs.texture != inputs[1]->id)
+        std::string ids = inputs[1]->id;
+        for (int i = 3; i < count; ++i) ids += "," + inputs[i]->id;
+        if (refs.mesh != inputs[0]->id || refs.texture != ids)
         {
             *error = 3;
             return nullptr;
@@ -143,7 +215,8 @@ uint32_t ResourceDigest(void* bundle) noexcept
     };
     mix(mesh.vertices);
     mix(mesh.indices);
-    mix(std::get<Bytes>((*inputs)[1]->data));
+    for (int index : textures)
+        if (const auto& texture = (*inputs)[index]) mix(std::get<Bytes>(texture->data));
     const auto& m = std::get<Material>((*inputs)[2]->data);
     mix(std::string_view("mesh=")); mix(m.mesh);
     mix(std::string_view("\ntexture=")); mix(m.texture);

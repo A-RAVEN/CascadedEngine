@@ -1,0 +1,5 @@
+2026-12-17 · T10
+
+启用 stdexec fc5937a544db908edbde37c9aa67b8d308e6a788，构建 ResourceExecution、ResourceFixture、AsyncMeshStdexecTests、AsyncMeshTests、WorkerTestHost。build.bat --with-tracy --offline-fetch --no-configure 成功，原生模块注册保留原有 C5056 警告。dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll> 无错误或警告。
+仓库根目录执行 python -B Test/AsyncMesh/texture_inputs.py --generate --dll out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll。生成文件位于 tmp/async-mesh-textures，不进入源仓库。独立按 CAMH 负载、四份原始 RGBA 字节及规范化材质文本计算 FNV-1a，得到 37364386。解码库通过 0/2/4 驻留、顺序颠倒、重复绑定、不完整包、持有时禁止重置以及最终释放检查。CA_TEXTURE_RESIDENT 缺省时复测 T6b 全五路径，仍为 a5f2048a。python -B Test/AsyncMesh/check.py --bin out/build/x64-relWithDebugInfo/bin --repeat 6 两路径共 12 轮通过。
+python -B Tools/compare_execution_workloads.py <本 evidence 目录>，--replay 使用原始样本复算。300 个独立进程，每次首批、3 次预热、24 次稳定访问，共 7,200 批稳定样本。每轮成功访问均核对实际命中计数与发布、内容和寿命，错误模拟和双持有者测试单独执行。合成纹理用于控制体量与压缩比，未清空操作系统文件缓存。
