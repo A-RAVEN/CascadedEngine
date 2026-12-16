@@ -705,29 +705,66 @@ namespace thread_management
 
     }
 
+    // Eight chunks per eligible worker leave room to rebalance clustered work.
+    // Widen before computing the ceiling and the (possibly truncated) tail.
+    static constexpr uint64_t ParallelGrain(uint64_t count, uint64_t capacity)
+    {
+        const uint64_t limit = capacity * 8;
+        return (count + limit - 1) / limit;
+    }
+    static_assert(ParallelGrain(UINT32_MAX, 2) == 268435456);
+    static_assert(ParallelGrain(UINT32_MAX, UINT32_MAX) == 1);
+
     void TaskParallelFor_Impl::Execute_Internal()
     {
         CA_PROFILE_SCHEDULED_TASK(ParallelFor, "Parallel for");
-        if (m_JobCount > 0 && m_Functor != nullptr)
-        {
-            TaskScheduler_Impl taskScheduler(this, m_OwningManager, m_Allocator);
-            try
+        const uint64_t count = m_JobCount.load();
+        if (!count || !m_Functor) return;
+
+        TaskScheduler_Impl children(this, m_OwningManager, m_Allocator);
+        // FinishNested joins all readers before this frame and the prototype retire.
+        const auto run = [&](uint64_t begin, uint64_t end) {
+            for (auto i = begin; i < end && !Skipped(); ++i)
             {
-                for (uint32_t taskId = 0; taskId < m_JobCount; ++taskId)
+                try
                 {
-                    taskScheduler.NewTask()
-                        ->Name("Parallel For Task")
-                        ->Functor([functor = m_Functor, taskId]() { functor(taskId); });
+                    auto item = m_Functor; // Each index owns its mutable captures.
+                    item(static_cast<uint32_t>(i));
+                }
+                catch (...)
+                {
+                    children.RecordFailure(std::current_exception());
                 }
             }
-            catch (...)
-            {
-                taskScheduler.CloseAndWait();
-                throw;
-            }
-            taskScheduler.FinishNested(*this);
+        };
+        const uint64_t capacity = uint64_t(m_OwningManager->BackgroundWorkerCount()) + 1;
+        if (count <= 32 || capacity == 1)
+        {
+            run(0, count);
+            children.RethrowIfFailed();
+            return;
         }
 
+        const uint64_t grain = ParallelGrain(count, capacity);
+        std::atomic<uint64_t> cursor{0};
+        try
+        {
+            for (uint64_t lane = 0; lane < (std::min)(capacity, count); ++lane)
+                children.NewTask()->Name("Parallel For Task")->Functor([&] {
+                    while (!Skipped())
+                    {
+                        const auto first = cursor.fetch_add(grain, std::memory_order_relaxed);
+                        if (first >= count) break;
+                        run(first, (std::min)(first + grain, count));
+                    }
+                });
+        }
+        catch (...)
+        {
+            children.CloseAndWait();
+            throw;
+        }
+        children.FinishNested(*this);
     }
     TaskNodeAllocator::TaskNodeAllocator(ThreadManager_Impl* owningManager) :  
         m_OwningManager(owningManager)

@@ -110,6 +110,8 @@ def collect(args):
     if args.trace:
         record_trace(args.bin, out, args.trace.resolve())
         return
+    if args.distribution:
+        args.modes = ["throughput"]
     if args.controls:
         controls(args.bin)
     output = out / "samples.jsonl.gz"
@@ -134,6 +136,8 @@ def collect(args):
                 for workers in args.workers:
                     for order, side in enumerate("ab" if pair % 2 == 0 else "ba"):
                         cmd = [locations[side] / TARGETS[mode], str(workers)]
+                        if args.distribution:
+                            cmd.append("distribution")
                         if mode == "managed":
                             cmd[:0] = ["dotnet", assemblies[side] / "ThreadManagedBench.dll"]
                         rows = invoke(cmd, args.timeout)
@@ -158,5 +162,7 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=45)
     parser.add_argument("--controls", action="store_true")
+    parser.add_argument("--distribution", action="store_true",
+                        help="only measure ParallelFor with periodic, clustered and single hot items")
     parser.add_argument("--trace", type=Path, help="Tracy tools directory; run only the isolated diagnostic")
     collect(parser.parse_args())

@@ -14,14 +14,16 @@ using Clock = std::chrono::steady_clock;
 namespace
 {
     enum class Method { Direct, Whole, Partial, Parallel, Blocks };
-    enum class Load { Empty, Light, Skew };
+    enum class Load { Empty, Light, Skew, Cluster, Spike };
     constexpr const char* methods[] = {"direct", "graph", "partial", "parallel", "blocks"};
-    constexpr const char* loads[] = {"empty", "light", "skew"};
+    constexpr const char* loads[] = {"empty", "light", "skew", "cluster", "spike"};
 
     __declspec(noinline) unsigned compute(unsigned i, Load kind)
     {
         auto x = i ^ 0x24681357u;
-        const unsigned steps = kind == Load::Empty ? 0 : (kind == Load::Skew && i % 16 == 0 ? 2048 : 48);
+        unsigned steps = kind == Load::Empty ? 0 : (kind == Load::Skew && i % 16 == 0 ? 2048 : 48);
+        if (kind == Load::Cluster && i < 64) steps = 2048;
+        if (kind == Load::Spike && i == 0) steps += 64 * (2048 - 48);
         for (unsigned k = 0; k < steps; ++k)
             x = (x ^ (x >> 13)) * 0x9e3779b1u + k;
         return x;
@@ -140,6 +142,13 @@ int main(int argc, char** argv)
     }
     ThreadManager_Impl pool;
     pool.InitializeThreadCount(caprof::Get(), workers + 1);
+    if (mode == "distribution")
+    {
+        // Hold the total work fixed and move all extra steps to the front.
+        for (auto load : {Load::Skew, Load::Cluster, Load::Spike})
+            if (!run(pool, Method::Parallel, load, 1024, mode)) return 6;
+        return 0;
+    }
     if (mode == "trace")
     {
         bool ok = trace(pool);

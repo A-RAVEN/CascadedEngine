@@ -145,6 +145,35 @@ namespace
 
     struct ExpectedError {};
 
+    void VerifyParallelBudget(CThreadManager& manager, Recorder& recorder)
+    {
+        constexpr unsigned jobs = 1027;
+        constexpr unsigned capacity = workerCount + 1;
+        constexpr unsigned grain = (jobs + capacity * 8 - 1) / (capacity * 8);
+        std::vector<std::thread::id> owners(jobs);
+        auto scheduler = manager.NewScheduler();
+        const auto before = recorder.Completed("Parallel For Task");
+        scheduler->NewTaskParallelFor()->Name("Small range")->JobCount(31)->Functor([](uint32_t) {});
+        scheduler->WaitAll();
+        REQUIRE(recorder.Completed("Parallel For Task") == before);
+        scheduler->NewTaskParallelFor()->Name("Large range")->JobCount(jobs)->Functor([&](uint32_t i) {
+            owners.at(i) = std::this_thread::get_id();
+        });
+        scheduler->WaitAll();
+        scheduler->RethrowIfFailed();
+        const auto children = recorder.Completed("Parallel For Task") - before;
+        REQUIRE(children == capacity);
+        unsigned blocks = 0;
+        for (unsigned i = 0; i < jobs; ++i)
+        {
+            REQUIRE(owners[i] != std::thread::id{});
+            if (i % grain == 0) ++blocks;
+            else REQUIRE(owners[i] == owners[i - 1]);
+        }
+        std::fprintf(stderr, "ParallelFor jobs=%u grain=%u blocks=%u child_nodes=%u\n",
+            jobs, grain, blocks, children);
+    }
+
     void RunProfiledTasks(CThreadManager& manager)
     {
         std::atomic<unsigned> mask{0};
@@ -207,6 +236,7 @@ int main()
 
         caprof::Bind(runtime);
         RunProfiledTasks(*pool);
+        VerifyParallelBudget(*pool, first);
         RunManyNames(*pool);
         first.WaitForSleepingWorkers();
         REQUIRE(first.Completed("Scheduler graph") == 1 && first.Completed("Scheduler parallel for") == 1);

@@ -231,19 +231,19 @@ P3 后续修复 `fix-tracy-source-query-shutdown` 已归档（2026-12-16）。�
 
 ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作、依赖和数据访问权限，有线程亲和性要求的操作才指定执行位置。主线程也能参与通用任务，不预设固定的逻辑、渲染或物理线程。GPU 资源依赖与完成点仍由 GPUGraph 和后端管理。
 
-#### 第一批 · 原生调度器（已立项，2026-12-16）
+#### 第一批 · 原生调度器（已完成，2026-12-16）
 
 | 顺序 | OpenSpec change | 交付目标 |
 | --- | --- | --- |
 | T0 | `audit-thread-manager-performance` | 已归档（2026-12-16）。[调度基准与复跑说明](../openspec/changes/archive/2026-12-16-audit-thread-manager-performance/evidence/report.html) 覆盖 90 个进程。优先验证原生并行迭代分块，其次排查小批提交与队列通知。 |
 | T1 | `harden-thread-manager-lifecycle` | 已归档（2026-12-16）。后台预算、队列校验、主线程推进、失败与取消传播、关停排空已接入。编辑器热重载和双后端脚本任务已验证。 |
-| T2 | `optimize-thread-manager-scheduling` | 以 T1 为直接对照，验证分块 ParallelFor、提交和唤醒优化。按实测决定是否采用工作窃取，交付性能对照与网页设计文档。 |
+| T2 | `optimize-thread-manager-scheduling` | 已归档（2026-12-16）。[线程管理与使用示例](design.html#thread-management) 覆盖就绪后串行和按容量动态领块。[T1 与 T2 配对对照](../openspec/changes/archive/2026-12-16-optimize-thread-manager-scheduling/evidence/report.html) 记录采用与撤回的策略。 |
 
-按 T0 → T1 → T2 顺序审查、执行、归档。T0 归档后按测量结果复核 T1、T2 工件。第一批保留现有 TaskGraph 和 C# 公开接口，不引入 stdexec 依赖，不改造渲染后端。
+第一批保留现有 TaskGraph 和 C# 公开接口。以四后台、1,024 个独立轻计算索引为例，两次五对复测中 ParallelFor 的配对耗时中位数分别下降 95.9% 和 96.6%。整图提交、单节点提交、唤醒和托管投递仍需独立取证。保留共享队列与合格成员唤醒机制，暂缓工作窃取。
 
 #### 第二批 · C++ 与 C# 异步接口（待立项）
 
-T2 归档后，T3、T4 可分别复用同一组 Worker、队列与生命周期约定。跨语言边界只传递操作、完成结果和执行位置。
+T3、T4 可直接复用后台预算与队列权限、主线程有界推进、接纳后恰好一次的回调、作用域取消与关停排空。跨语言边界只传递操作、完成结果和执行位置。后续验证需覆盖零后台拒绝、主线程不推进时的等待、失败后无生产者的事件、重载中的续体所有权以及小批投递波动。跟踪 T1 相对 T0 的单后台整图成本。
 
 | 编号 | 候选 change | 方向与启动条件 |
 | --- | --- | --- |

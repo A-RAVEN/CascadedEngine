@@ -3,16 +3,19 @@
 #include <NativeWorkerScope.h>
 #include <WorkerDispatcher.h>
 
+#include <array>
 #include <atomic>
 #include <barrier>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <future>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 using namespace thread_management;
 using namespace std::chrono_literals;
@@ -54,6 +57,15 @@ namespace
         }
     }
 
+    void AwaitWithPump(ThreadManager_Impl& pool, std::future<void>& wait, const char* failure)
+    {
+        WaitUntil([&] {
+            pool.PumpMainThread(4);
+            return wait.wait_for(0s) == std::future_status::ready;
+        }, failure);
+        wait.get();
+    }
+
     template<class Exception, class F>
     void Expect(F run, const char* failure)
     {
@@ -76,6 +88,50 @@ namespace
             return;
         }
         Require(false, "did not expose callback error");
+    }
+
+    uint32_t IndexWork(uint32_t i, bool skew)
+    {
+        uint32_t value = i ^ 0x24681357u;
+        const uint32_t rounds = skew && (i == 17 || i % 1024 >= 1016) ? 512 : 19;
+        for (uint32_t round = 0; round < rounds; ++round)
+            value = (value ^ (value >> 13)) * 0x9e3779b1u + round;
+        return value;
+    }
+
+    void ParallelCoverage(ThreadManager_Impl& pool, uint32_t n, bool skew = false)
+    {
+        const DWORD owner = GetCurrentThreadId();
+        std::vector<std::atomic_uint> seen(n);
+        std::vector<uint32_t> results(n);
+        std::vector<DWORD> threads(n);
+        auto scheduler = pool.NewScheduler();
+        scheduler->NewTaskParallelFor()->JobCount(n)->Functor([&, calls = 0u](uint32_t i) mutable {
+            // A regression sharing this callback among indices must still have a defined counter access.
+            Require(std::atomic_ref<unsigned>(calls).fetch_add(1) == 0,
+                "parallel indices shared a mutable callback copy");
+            Require(i < n, "parallel iteration ran outside its index range");
+            Require(seen[i].fetch_add(1) == 0, "parallel iteration ran twice");
+            threads[i] = GetCurrentThreadId();
+            Require(threads[i] == owner ? !pool.IsCurrentWorker() : pool.IsCurrentWorker(),
+                "parallel index ran on an ineligible thread");
+            results[i] = IndexWork(i, skew);
+        });
+        scheduler->WaitAll();
+        scheduler->RethrowIfFailed();
+
+        std::map<DWORD, unsigned> counts;
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            Require(seen[i] == 1 && results[i] == IndexWork(i, skew), "parallel coverage or serial comparison failed");
+            ++counts[threads[i]];
+        }
+        const auto workers = pool.BackgroundWorkerCount();
+        Require(counts.size() <= workers + 1, "parallel run exceeded the participating thread budget");
+        std::fprintf(stderr, "parallel workers=%u indices=%u skew=%d", workers, n, skew);
+        for (const auto& [thread, count] : counts)
+            std::fprintf(stderr, " thread=%lu%s:%u", thread, thread == owner ? "(main)" : "", count);
+        std::fputc('\n', stderr);
     }
 
     void CapacityAndPump(unsigned workers)
@@ -128,6 +184,10 @@ namespace
         Require(pool.PumpMainThread(2) == 0, "empty pump reported work");
         scheduler->WaitAll();
         scheduler->RethrowIfFailed();
+
+        for (uint32_t size : {0u, 1u, 3u, 37u, 4099u})
+            ParallelCoverage(pool, size);
+        ParallelCoverage(pool, 4099, true);
     }
 
     void QueueValidation(ThreadManager_Impl& pool)
@@ -151,11 +211,15 @@ namespace
             auto* dependent = scheduler->NewTask()->MainThread()->DependsOn(valid)->Functor(rejected);
             scheduler->NewTask()->MainThread()->Functor([&] { ++successful; });
             payload.reset();
-            scheduler->Execute({valid, unknown, dependent}, false);
-            scheduler->WaitAll();
+            scheduler->Execute({valid, unknown, dependent, valid}, true);
             Expect<std::invalid_argument>([&] { scheduler->RethrowIfFailed(); }, "unknown queue error was not reported");
+            Require(successful == 0, "rejected selection consumed an unselected task");
+            auto* retry = scheduler->NewTask()->MainThread()->Functor([&] { ++successful; });
+            scheduler->Execute({retry, retry}, true);
+            Require(successful == 1, "same scheduler could not accept a new task after rejection");
+            scheduler->WaitAll();
         }
-        Require(successful == 1 && released.expired(), "rejected batch retained work or blocked unselected tasks");
+        Require(successful == 2 && released.expired(), "rejected batch retained work or blocked unselected tasks");
 
         // A failed lookup must not reserve a queue ID or alter previous membership.
         pool.AddTaskQueue("LifecycleUnknown", {0});
@@ -172,7 +236,59 @@ namespace
         scheduler->NewTask()->Thread("LifecycleUnknown")->Functor([&] { ++successful; });
         scheduler->WaitAll();
         scheduler->RethrowIfFailed();
-        Require(dedicated == 1 && successful == 2, "valid queues stopped working after rejected registration or submission");
+        Require(dedicated == 1 && successful == 3, "valid queues stopped working after rejected registration or submission");
+    }
+
+    void PartialBusy(ThreadManager_Impl& pool)
+    {
+        const DWORD owner = GetCurrentThreadId();
+        auto scheduler = pool.NewScheduler();
+        std::promise<DWORD> firstEntered, secondFinished;
+        std::promise<void> release;
+        auto firstStarted = firstEntered.get_future();
+        auto secondDone = secondFinished.get_future();
+        auto gate = release.get_future();
+        std::atomic<unsigned> first = 0, second = 0;
+        std::atomic<bool> firstDone = false;
+        unsigned unselected = 0, joined = 0;
+        auto* a = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName())->Functor([&] {
+            Require(pool.IsCurrentWorker() && ++first == 1, "first partial selection lost affinity or ran twice");
+            firstEntered.set_value(GetCurrentThreadId());
+            Await(gate, "first partial selection was not released");
+            firstDone = true;
+        });
+        auto* b = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName())->Functor([&] {
+            Require(pool.IsCurrentWorker() && ++second == 1, "second partial selection lost affinity or ran twice");
+            secondFinished.set_value(GetCurrentThreadId());
+        });
+        scheduler->NewTask()->MainThread()->Functor([&] {
+            Require(GetCurrentThreadId() == owner, "unselected main task ran on an ineligible thread");
+            ++unselected;
+        });
+        scheduler->NewTask()->MainThread()->DependsOn(a)->DependsOn(b)->Functor([&] {
+            Require(firstDone && second == 1, "cross-batch join preceded a prerequisite");
+            ++joined;
+        });
+
+        scheduler->Execute({a, a}, false);
+        const DWORD firstThread = Await(firstStarted, "first partial selection did not occupy a shared worker");
+        scheduler->Execute({b, b}, false);
+        const DWORD secondThread = Await(secondDone, "an idle eligible worker did not consume the second selection");
+        Require(firstThread != secondThread && !firstDone && pool.PumpMainThread(4) == 0,
+            "partial selection repeated a worker or released unselected main work");
+        Require(unselected == 0 && joined == 0, "partial selection consumed an unselected task");
+
+        auto waiting = std::async(std::launch::async, [&] { scheduler->WaitAll(); });
+        WaitUntil([&] {
+            pool.PumpMainThread(4);
+            return unselected == 1;
+        }, "WaitAll did not submit the unselected main task");
+        Require(joined == 0 && waiting.wait_for(30ms) == std::future_status::timeout,
+            "cross-batch wait returned before the held selection finished");
+        release.set_value();
+        AwaitWithPump(pool, waiting, "cross-batch wait did not finish");
+        scheduler->RethrowIfFailed();
+        Require(first == 1 && second == 1 && joined == 1 && unselected == 1, "partial work did not settle exactly once");
     }
 
     void TaskFailure(ThreadManager_Impl& pool)
@@ -231,30 +347,156 @@ namespace
         });
         Require(wait.wait_for(30ms) == std::future_status::timeout, "outer wait returned while graph child was held");
         release.set_value();
-        WaitUntil([&] {
-            pool.PumpMainThread(4);
-            return wait.wait_for(0s) == std::future_status::ready;
-        }, "outer wait did not settle its graph and dependent");
-        Await(wait, "outer wait did not finish after graph child exited");
+        AwaitWithPump(pool, wait, "outer wait did not settle its graph and dependent");
         ExpectFailure(*scheduler, "graph construction");
     }
 
+    void ParallelReadiness(ThreadManager_Impl& pool, uint32_t n, bool signalFirst)
+    {
+        char begin[48], end[48];
+        std::snprintf(begin, sizeof begin, "LifecycleParallelStart%u-%d", n, signalFirst);
+        std::snprintf(end, sizeof end, "LifecycleParallelFinish%u-%d", n, signalFirst);
+        auto scheduler = pool.NewScheduler();
+        auto signaling = pool.NewScheduler();
+        const DWORD owner = GetCurrentThreadId();
+        std::atomic<bool> dependencyReady = false, signaled = false, tailDone = false;
+        std::atomic<unsigned> calls = 0;
+        unsigned dependents = 0, completions = 0;
+        std::promise<void> dependencyEntered, tailEntered, release;
+        auto dependencyStarted = dependencyEntered.get_future();
+        auto tailStarted = tailEntered.get_future();
+        auto gate = release.get_future();
+
+        auto* prerequisite = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName())->Functor([&] {
+            dependencyReady = true;
+            dependencyEntered.set_value();
+        });
+        auto* signal = signaling->NewTask()->Thread(CThreadManager::WorkerQueueName())->SignalEvent(begin)->Functor([&] {
+            signaled = true;
+        });
+        auto* parallel = scheduler->NewTaskParallelFor()->JobCount(n)->DependsOn(prerequisite)
+            ->WaitOnEvent(begin)->SignalEvent(end)->Functor([&](uint32_t i) {
+                Require(dependencyReady && signaled, "parallel iteration bypassed a dependency or start event");
+                Require(GetCurrentThreadId() == owner || pool.IsCurrentWorker(), "external waiter executed a parallel index");
+                Require(i < n, "parallel index exceeded the ready range");
+                ++calls;
+                if (i == n - 1)
+                {
+                    tailEntered.set_value();
+                    Await(gate, "last parallel index was not released");
+                    tailDone = true;
+                }
+            });
+        auto afterTail = [&] {
+            Require(tailDone && calls == n, "parallel completion became visible before every index exited");
+        };
+        auto* dependent = scheduler->NewTask()->MainThread()->DependsOn(parallel)->Functor([&] { afterTail(); ++dependents; });
+        auto* completed = scheduler->NewTask()->MainThread()->WaitOnEvent(end)->Functor([&] { afterTail(); ++completions; });
+        scheduler->Execute({parallel, dependent, completed}, false);
+        Require(calls == 0, "unready batch started parallel work");
+        if (signalFirst)
+        {
+            signaling->Execute({signal}, true);
+            Require(calls == 0, "start event alone released the parallel batch");
+            scheduler->Execute({prerequisite}, false);
+        }
+        else
+        {
+            scheduler->Execute({prerequisite}, false);
+            Await(dependencyStarted, "parallel prerequisite did not run");
+            Require(calls == 0, "prerequisite alone released the parallel batch");
+            signaling->Execute({signal}, false);
+        }
+
+        auto waiting = std::async(std::launch::async, [&] { scheduler->WaitAll(); });
+        Await(tailStarted, "ready parallel batch did not reach its last index");
+        pool.PumpMainThread(4);
+        Require(dependents == 0 && completions == 0 && waiting.wait_for(30ms) == std::future_status::timeout,
+            "parallel batch completed while the last index was held");
+        release.set_value();
+        AwaitWithPump(pool, waiting, "parallel batch did not finish after the last index was released");
+        scheduler->RethrowIfFailed();
+        signaling->WaitAll();
+        signaling->RethrowIfFailed();
+        Require(dependents == 1 && completions == 1, "successful parallel batch did not release exactly one dependent and event");
+    }
+
+    template<uint32_t n>
     void ParallelFailure(ThreadManager_Impl& pool)
     {
         auto scheduler = pool.NewScheduler();
-        std::atomic<unsigned> seen = 0;
-        auto* parallel = scheduler->NewTaskParallelFor()->JobCount(4)->Functor([&](uint32_t i) {
-            Require(i < 4, "parallel iteration index out of range");
-            const unsigned bit = 1u << i;
-            Require((seen.fetch_or(bit) & bit) == 0, "parallel iteration ran twice");
-            if (i == 0) throw CallbackError("parallel iteration 0");
+        auto observer = pool.NewScheduler();
+        std::array<std::atomic_uint, n> seen{};
+        std::promise<void> tailEntered, release;
+        auto tailStarted = tailEntered.get_future();
+        auto gate = release.get_future();
+        auto* observed = observer->NewTask()->MainThread()->WaitOnEvent("LifecycleParallelFailed")->Functor([] {
+            Require(false, "parallel failure emitted a success event");
         });
-        scheduler->NewTask()->DependsOn(parallel)->Functor([] {
+        observer->Execute({observed}, false);
+        auto* parallel = scheduler->NewTaskParallelFor()->JobCount(n)->SignalEvent("LifecycleParallelFailed")->Functor([&](uint32_t i) {
+            Require(i < n && seen[i].fetch_add(1) == 0, "parallel failure produced an invalid or repeated index");
+            if (i == 0) throw CallbackError("parallel iteration 0");
+            if (i == n - 1)
+            {
+                tailEntered.set_value();
+                Await(gate, "last index in the failing batch was not released");
+            }
+        });
+        auto* dependent = scheduler->NewTask()->MainThread()->DependsOn(parallel)->Functor([] {
             Require(false, "parallel failure allowed a dependent to run");
         });
-        scheduler->WaitAll();
-        Require(seen == 15, "parallel failure suppressed independent iterations");
+        scheduler->Execute({parallel, dependent}, false);
+        auto waiting = std::async(std::launch::async, [&] { scheduler->WaitAll(); });
+        Await(tailStarted, "parallel failure suppressed the final independent index");
+        pool.PumpMainThread(4);
+        Require(waiting.wait_for(30ms) == std::future_status::timeout, "failed parallel batch returned before the last index exited");
+        release.set_value();
+        AwaitWithPump(pool, waiting, "failed parallel batch did not settle");
         ExpectFailure(*scheduler, "parallel iteration 0");
+        for (const auto& count : seen) Require(count == 1, "parallel failure suppressed an independent index");
+        pool.PumpMainThread(4);
+        observer->RequestCancel();
+        observer->WaitAll();
+    }
+
+    void ParallelCancellation()
+    {
+        ThreadManager_Impl pool;
+        pool.InitializeThreadCount(nullptr, 2);
+        auto scheduler = pool.NewScheduler();
+        auto observer = pool.NewScheduler();
+        std::promise<void> entered, release;
+        auto started = entered.get_future();
+        auto gate = release.get_future();
+        std::atomic<unsigned> calls = 0;
+        auto* observed = observer->NewTask()->MainThread()->WaitOnEvent("LifecycleParallelCanceled")->Functor([] {
+            Require(false, "canceled parallel batch emitted a success event");
+        });
+        observer->Execute({observed}, false);
+        auto* parallel = scheduler->NewTaskParallelFor()->JobCount(37)->SignalEvent("LifecycleParallelCanceled")
+            ->Functor([&](uint32_t i) {
+                Require(i < 37 && calls.fetch_add(1) == 0, "an index started after cancellation");
+                entered.set_value();
+                Await(gate, "in-flight canceled index was not released");
+                Require(scheduler->CancellationRequested(), "in-flight index could not observe cancellation");
+            });
+        auto* dependent = scheduler->NewTask()->MainThread()->DependsOn(parallel)->Functor([] {
+            Require(false, "canceled parallel batch allowed a dependent to run");
+        });
+        scheduler->Execute({parallel, dependent}, false);
+        auto waiting = std::async(std::launch::async, [&] { scheduler->WaitAll(); });
+        Await(started, "parallel batch did not begin before cancellation");
+        scheduler->RequestCancel();
+        pool.PumpMainThread(4);
+        Require(waiting.wait_for(30ms) == std::future_status::timeout, "wait returned while a canceled index was still held");
+        release.set_value();
+        AwaitWithPump(pool, waiting, "canceled parallel batch did not settle");
+        scheduler->RethrowIfFailed();
+        Require(calls == 1, "canceled parallel batch invoked a queued index");
+        pool.PumpMainThread(4);
+        observer->RequestCancel();
+        observer->WaitAll();
     }
 
     void SignalAndCancel(ThreadManager_Impl& pool, const char* event, bool signalFirst, bool concurrent)
@@ -456,12 +698,21 @@ int main()
             pool.InitializeThreadCount(nullptr, 3);
             Stage("queue registration and rejected batch");
             QueueValidation(pool);
+            Stage("partial selection with busy and idle shared workers");
+            PartialBusy(pool);
             Stage("task failure, dependencies and events");
             TaskFailure(pool);
             Stage("graph construction failure with in-flight child");
             GraphFailure(pool);
+            Stage("parallel dependencies, events and last-index completion");
+            for (uint32_t size : {1u, 37u})
+            {
+                ParallelReadiness(pool, size, false);
+                ParallelReadiness(pool, size, true);
+            }
             Stage("parallel iteration failure");
-            ParallelFailure(pool);
+            ParallelFailure<4>(pool);
+            ParallelFailure<37>(pool);
             Stage("event signal and cancellation ordering");
             SignalAndCancel(pool, "LifecycleSignalFirst", true, false);
             SignalAndCancel(pool, "LifecycleCancelFirst", false, false);
@@ -478,6 +729,8 @@ int main()
             Stage("self wait and legitimate nested wait");
             SelfWait(pool);
         }
+        Stage("parallel cancellation with an in-flight index");
+        ParallelCancellation();
         Stage("closing with in-flight and queued work");
         CloseAndJoin();
     }

@@ -28,6 +28,7 @@
     <a href="#modules">模块与生命周期</a>
     <a href="#scene">场景与编辑器</a>
     <a href="#ecs">ECS 与组件存储</a>
+    <a href="#thread-management">线程管理</a>
     <a href="#jobs">任务与物理</a>
     <b>图形与内容</b>
     <a href="#render">渲染管线</a>
@@ -84,6 +85,7 @@
 <tr><td>改变停止试玩时的行为</td><td><a href="#modules">游戏会话</a></td><td>会话决定实例何时创建和释放。</td></tr>
 <tr><td>给场景预览加一遍绘制</td><td><a href="#render">Preview 管线</a></td><td>预览和游戏窗口各自持有管线实例。</td></tr>
 <tr><td>排查两种后端的画面差异</td><td><a href="#graph">图提交与后端</a></td><td>先核对图和资源，再对照像素读回。</td></tr>
+<tr><td>安排一批原生计算与主线程写回</td><td><a href="#thread-management">线程管理</a></td><td>在同一调度作用域内设置依赖、执行权限和收尾时机。</td></tr>
 <tr><td>给原生任务或脚本加性能事件</td><td><a href="#profiler">C++ 与 C# 性能采集</a></td><td>业务只依赖通用插桩接口，由宿主选择采集后端。</td></tr>
 </tbody></table>
 </section>
@@ -193,9 +195,85 @@ readonly record struct Velocity(float X);</code></pre>
 <h3>从世界回到场景</h3>
 <p>移动示例按 UUID 把试玩副本的位置导入 World，再给其中一个同名对象赋速度。它从 x = 1 出发，速度为每秒 2 个单位，半秒后 x = 2。另一个对象仍在 −1。<code>SceneProjection.Apply</code> 把结果投影到试玩副本，当前仍有一次显式复制。</p>
 </section>
+<section id="thread-management">
+<h2>线程管理</h2>
+<p class="lead"><code>CThreadManager</code> 管理原生 CPU 任务的线程池和队列。用 <code>NewScheduler()</code> 为一组相关工作建立作用域，在提交前声明执行顺序与队列权限，最后由作用域拥有者等待任务结束并处理结果。</p>
+<h3 id="task-dependencies">怎样安排准备、并行计算和主线程归并？</h3>
+<ol class="flow">
+<li><strong>准备输入</strong> 用 <code>NewTask()</code> 创建一次性任务，为本批准备共享的只读数据。</li>
+<li><strong>按索引计算</strong> 用 <code>NewTaskParallelFor()</code> 指定项数和逐索引回调。通过 <code>DependsOn()</code> 让它等到准备任务成功，再让每次调用写自己的结果位置。</li>
+<li><strong>归并并交付</strong> 将归并任务标为 <code>MainThread()</code>，并让它依赖整个并行循环。只有成功汇合后，它才会读取各索引的结果。</li>
+</ol>
+<p>下面从初始化线程调用。第一批提交准备与计算，第二批提交归并。函数等待作用域内的工作退出，检查调度异常后返回总和。输入 11 个值为 2 的元素时，结果应为 11。</p>
+<pre><code>#include &lt;ThreadManager.h&gt;
+#include &lt;array&gt;
+#include &lt;numeric&gt;
+
+double SquareSum(thread_management::CThreadManager&amp; threads,
+                 const std::array&lt;double, 11&gt;&amp; input)
+{
+    std::array&lt;double, 11&gt; squared{};
+    double scale = 0.0;
+    double total = 0.0;
+    auto scope = threads.NewScheduler();
+
+    auto* prepare = scope-&gt;NewTask()-&gt;Name("Prepare scale")
+        -&gt;Functor([&amp;] { scale = 0.5; });
+    auto* compute = scope-&gt;NewTaskParallelFor()-&gt;Name("Square values")
+        -&gt;JobCount(static_cast&lt;uint32_t&gt;(input.size()))-&gt;DependsOn(prepare)
+        -&gt;Functor([&amp;](uint32_t i) {
+            const double value = input[i] * scale;
+            squared[i] = value * value;
+        });
+    auto* merge = scope-&gt;NewTask()-&gt;Name("Merge values")
+        -&gt;MainThread()-&gt;DependsOn(compute)
+        -&gt;Functor([&amp;] { total = std::accumulate(squared.begin(), squared.end(), 0.0); });
+
+    scope-&gt;Execute({prepare, compute}, false);
+    scope-&gt;Execute({merge}, false);
+    scope-&gt;WaitAll();
+    scope-&gt;RethrowIfFailed();
+    return total;
+}</code></pre>
+<p><code>DependsOn()</code> 连接同一作用域里的节点，可横跨提交批次。先连好依赖和事件，再提交相关节点。发布后，节点可能随回调结束立即回收，业务代码应另行保存所需结果。<code>NewTaskGraph()</code> 则在图就绪后调用 <code>Func()</code>，把子调度器交给构图回调。子作用域里的工作退出后，父图才交付终态。</p>
+<p>跨作用域协调可使用具名帧事件。例如，生产任务用 <code>SignalEvent("InputsReady")</code> 在成功后发出信号，消费任务用 <code>WaitOnEvent("InputsReady")</code> 等到所属帧或之后的同名信号。事件与局部依赖同时配置时，两项条件都要满足。为同帧内互相独立的交接使用不同名称，避免消费任务继承同名事件已发出的信号。</p>
+
+<h3 id="task-affinity">哪些线程可以领取任务？</h3>
+<p>宿主启动时用 <code>CASCADED_WORKERS</code> 指定后台工作线程数，默认 4。初始化线程是主线程，编号为 0。后台线程使用编号 1 到 <code>BackgroundWorkerCount()</code> 的返回值。直接调用 <code>InitializeThreadCount()</code> 时，传入含主线程的总数。</p>
+<table><thead><tr><th scope="col">队列</th><th scope="col">谁可领取</th><th scope="col">怎样使用</th></tr></thead><tbody>
+<tr><th scope="row"><code>CommonTask</code></th><td>主线程和所有后台工作线程</td><td>普通任务、任务图和并行循环的默认队列。适合独立 CPU 计算。</td></tr>
+<tr><th scope="row"><code>MainThread</code></th><td>初始化主线程</td><td>用 <code>MainThread()</code> 标记普通任务或任务图。把需在主线程完成的写入放进这里。</td></tr>
+<tr><th scope="row"><code>EngineWorkers</code></th><td>后台工作线程</td><td>普通任务或任务图可指定 <code>WorkerQueueName()</code>。<code>TryPostWorker()</code> 也使用这条队列。后台数量为 0 时，使用可由主线程执行的路径，后台投递会被拒绝。</td></tr>
+<tr><th scope="row">具名队列</th><td><code>AddTaskQueue()</code> 登记的线程集合</td><td>先登记唯一且非空的名称，以及非空且无重复的有效线程编号，再用 <code>Thread(name)</code> 选择。无效登记抛出 <code>std::invalid_argument</code>。批次里出现未知队列时，整个批次被拒绝，可在等待后观察异常。</td></tr>
+</tbody></table>
+<p>已登记的调度线程在等待时可协作领取有权访问的队列。外部线程等待完成通知。持续驱动调度器的宿主可用 <code>Run()</code>。手动驱动帧的宿主在窗口更新后、脚本 <code>Tick()</code> 前调用 <code>PumpMainThread(64)</code>，从主线程队列最多领取 64 个顶层任务，并返回实际数量。空队列或零预算返回 0。其他线程调用时抛出 <code>std::logic_error</code>。任务中的显式等待仍按原有权限协作，单个回调的耗时由业务控制。</p>
+
+<h3 id="task-scope">怎样等待、取消和收尾？</h3>
+<table><thead><tr><th scope="col">操作</th><th scope="col">作用</th></tr></thead><tbody>
+<tr><th scope="row"><code>Execute(nodes, false)</code></th><td>提交选中的已准备节点。剩余节点留给之后的提交。传入 <code>true</code> 时也等待已经提交的各批工作。</td></tr>
+<tr><th scope="row"><code>WaitAll()</code></th><td>提交剩余已准备节点，等待该作用域内已接纳的工作全部退出。</td></tr>
+<tr><th scope="row"><code>RethrowIfFailed()</code></th><td>在等待后由调用方显式取得记录的首个异常。独立分支继续执行。失败分支的依赖后继跳过，成功事件只在成功时发出。</td></tr>
+<tr><th scope="row"><code>RequestCancel()</code></th><td>请求协作取消并解除可取消节点的事件等待。尚未开始的普通工作跳过。在途工作在合适的检查点读取 <code>CancellationRequested()</code>，完成清理后退出。</td></tr>
+<tr><th scope="row"><code>CloseAndWait()</code></th><td>停止接纳新工作，请求取消并等待真实退出。结束编辑裸节点后，由拥有者调用。等待后仍可观察记录的失败。</td></tr>
+</tbody></table>
+<p>关停场景或模块时，先让构图代码停止编辑节点，再调用 <code>CloseAndWait()</code>。在任务退出后调用 <code>RethrowIfFailed()</code>，之后才释放回调引用的数据。对可能一直等不到信号的作用域使用显式关闭。释放最后一个作用域引用通常也会提交并等待剩余节点，因此需要为正常收尾保留事件来源。外部线程负责关闭时，初始化线程仍须推进主线程队列。回调中同步等待包含自己的作用域会得到 <code>std::logic_error</code>。</p>
+<div class="note"><strong>后台回调的接纳边界</strong><code>TryPostWorker()</code> 返回 <code>true</code> 即承诺调用一次，回调可能在投递返回前结束，关闭时也会等它执行完。返回 <code>false</code> 时，回调调用次数为零，由调用方处理拒绝。通过原生 ABI 投递的回调应正常返回，并由宿主安排数据的所有权。</div>
+
+<h3 id="task-granularity">独立工作怎样选粒度？</h3>
+<p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
+<p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>
+<p>把输入扩大到 1,027 项，假设有 4 个后台线程，加上能协助的主线程，容量为 5。调度器创建 5 个子任务，共享一个原子游标。目标是每个执行者约 8 块，因此块长取 <code>ceil(1027 / (5 × 8)) = 26</code>。每次领取一块，做完继续领取，直到全部 40 块用尽。最后一块只处理 13 项。下表中的区间包含左端点，排除右端点。</p>
+<table><thead><tr><th scope="col">执行块</th><th scope="col">区间</th><th scope="col">传给回调的索引</th></tr></thead><tbody>
+<tr><th scope="row">第一块</th><td><code>[0, 26)</code></td><td>0 至 25</td></tr>
+<tr><th scope="row">第二块</th><td><code>[26, 52)</code></td><td>26 至 51</td></tr>
+<tr><th scope="row">尾块</th><td><code>[1014, 1027)</code></td><td>1,014 至 1,026</td></tr>
+</tbody></table>
+<p>每个索引使用自己的回调对象副本。按引用捕获的数据仍然共享，应保持只读、按索引隔离或显式同步。并行循环等所有已开始的调用退出后交付终态。某项抛异常时记录首错，其他独立索引继续执行。收到协作取消信号后停止领取尚未开始的工作，在途回调先安全退出。工作区可能留有部分结果，应通过成功后继交付整批输出。</p>
+<p>为大量均匀计算提供独立索引，让调度器按容量分配工作。对只有少量简单运算的批次，测量一次提交与等待的总开销。成本集中在少数索引时，检查最后一块完成时间和各线程完成项数，再决定是否调整业务拆分。用相同输入校验结果和覆盖范围，并记录批次用时、队列等待与执行块数。以这些数据判断粒度是否适合当前工作量。</p>
+</section>
 <section id="jobs">
 <h2>任务与物理</h2>
-<p>这两条路径共享引擎的线程池，但有各自的生命周期。场景任务的有效期跟随一次场景激活。Jolt 的原生任务则由物理运行时和 worker 作用域管理。</p>
+<p>这两条路径共享引擎的<a href="#thread-management">线程池</a>，各自的拥有者负责收尾。场景任务的有效期跟随一次场景激活。Jolt 的原生任务由物理运行时和 worker 作用域管理。</p>
 <h3>为什么分块任务完成后还要检查一次？</h3>
 <ol class="flow">
 <li><strong>捕获输入</strong> 世界拥有者复制句柄、位置和速度，并记录当前修订号。每个世界最多保留一步待提交的移动计算。</li>
@@ -762,6 +840,7 @@ dotnet run --project Test/EcsGame -c Release</code></pre>
 <tr><td>代码改动没有生效</td><td>停止试玩，再看 Console 是否接受候选版本。<a href="#scene">热重载</a>失败时旧版本会继续运行。</td></tr>
 <tr><td>画面黑屏</td><td>按 <a href="#render">清屏示例</a>隔离场景和着色器，先确认提交，再恢复绘制。</td></tr>
 <tr><td>并行计算没有写回</td><td>核对<a href="#jobs">场景激活和世界修订号</a>。任务成功完成后，输入仍可能已经过期。</td></tr>
+<tr><td>原生任务迟迟未完成</td><td>核对<a href="#task-dependencies">前置任务和帧事件</a>，再确认具备<a href="#task-affinity">队列权限</a>的线程正在推进。关闭时检查是否还有<a href="#task-scope">在途回调</a>。</td></tr>
 <tr><td>移动变慢</td><td>在<a href="#measure">移动基准</a>选择匹配比例相近的负载，分开记录查询、任务提交和场景投影的耗时。</td></tr>
 </tbody></table>
 <p class="links"><a href="#overview">返回架构总览 ↑</a></p>
