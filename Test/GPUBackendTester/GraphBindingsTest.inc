@@ -1,4 +1,5 @@
 // Included after GeneratedGraphTest.inc. No managed host or external assets required.
+#include "BindingReadProbe.inc"
 namespace graph_fixture
 {
     void CheckBindingGrowth(castl::shared_ptr<ShaderStruct> const& first,
@@ -44,6 +45,7 @@ namespace graph_fixture
         batchTint->SetValue(CANAME("gain"), 1.f);
         auto refs = batchTint.use_count();
         CheckBindingGrowth(passTint, batchTint);
+        binding_read::Probe(passTint, batchTint);
         Require(batchTint.use_count() == refs, "binding table leaked shader references");
 
         auto batch = DrawCallBatch::New();

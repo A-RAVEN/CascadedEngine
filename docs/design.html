@@ -840,6 +840,17 @@ public:
     Probe&amp; Other() { static Probe other; return other; }
 };</code></pre>
 <p>给原生对象生成链式方法时，标注表达“返回当前对象”这个契约。普通 <code>T&amp;</code> 还可能表示其他实例或借用子对象。后两种情况需要明确所有者和有效期。当前无法表达时，生成失败比悄悄改变语义更容易排查。</p>
+<h3 id="binding-reads">DrawCallBatch 的几张表怎么用？</h3>
+<p>想画两个网格，顶点格式相同，位置和颜色存放在各自的缓冲里。可在一个批次声明两条流的格式，逐个 DrawCall 指定自己的缓冲。材质两次绘制通用时放在批次里，整趟通用的相机参数放在 Pass 里。</p>
+<table><thead><tr><th>调用</th><th>保存的数据</th><th>谁读取它</th></tr></thead><tbody>
+<tr><td><code>batch.VertexStream</code></td><td>流名对应的步幅、属性格式与偏移</td><td>后端建立管线输入布局。D3D12 按管线槽位一起查描述和缓冲。</td></tr>
+<tr><td><code>draw.SetVertexBuffer</code></td><td>本次绘制中每条流使用的缓冲</td><td>执行器收集资源依赖，再绑定到槽位。Vulkan 在已知顺序中保留空缺，额外流按表的遍历顺序追加。</td></tr>
+<tr><td><code>batch.SetParam</code> 和 <code>pass.SetParam</code></td><td>参数名对应的 ShaderStruct</td><td>后端先查批次，再查 Pass。相同名称在当前层再次写入会替换旧值。</td></tr>
+</tbody></table>
+<p>例如管线指定位置、法线、颜色依次用 0、1、2 槽。缺法线时颜色仍在 2 槽。额外流的遍历顺序没有跨平台保证，必需输入请显式声明并绑定。</p>
+<p>C++ 的 <code>GetVertexBuffers()</code> 返回当前 DrawCall 内部表的常量引用。拥有者存活且位置稳定时，持有表引用再覆盖键仍能读到新值。扩容后重新查找，别保留迭代器或并发修改。<code>batch.DrawCall(draw)</code> 追加的是当时的副本，之后修改原来的 draw 不影响已追加的那次绘制。</p>
+<p>C# 端按名字录制操作，由生成的重放代码填充原生绑定。参数字典的编解码也要识别原生字典类型。改动底层容器会同时影响原生调用、后端和生成器。试验在同一张图上比较直接访问和只读函数。4,096 次双流绘制的 CPU 读取中位耗时两轮均上升约 25%，其他规模未复现一致的变化。保留现有接口。<a href="../openspec/changes/archive/2026-12-17-audit-graph-binding-read-access/evidence/report.html">查看读取对照及复测</a></p>
+
 <h3>怎样确认原生图录制正确？</h3>
 <p>下列问题已修复。Vulkan 和 D3D12 分别通过了记录检查、双内核、交错上传、空图及计算缓冲五个用例。</p>
 <ul>

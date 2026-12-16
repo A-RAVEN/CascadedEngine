@@ -1,0 +1,70 @@
+{
+  "title": "绘制绑定读取 · 直接查表与只读函数",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+    "Test/GPUBackendTester/BindingReadProbe.inc",
+    "Interface/RenderInterface/header/GPUGraph.h"
+  ],
+  "groups": [
+    {
+      "name": "栅格绑定读取 · 每批八次绘制",
+      "workers": 0,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestGraphBindings",
+        "--backend",
+        "vulkan",
+        "--headless",
+        "1"
+      ],
+      "env": {
+        "CASCADED_BINDING_READ": "{variant}"
+      },
+      "variants": [
+        "direct",
+        "borrow"
+      ],
+      "cases": [
+        [
+          "streams0",
+          256
+        ],
+        [
+          "streams1",
+          256
+        ],
+        [
+          "streams2",
+          256
+        ],
+        [
+          "streams8",
+          256
+        ],
+        [
+          "streams0",
+          4096
+        ],
+        [
+          "streams1",
+          4096
+        ],
+        [
+          "streams2",
+          4096
+        ],
+        [
+          "streams8",
+          4096
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "slots": true,
+        "borrow": true
+      }
+    }
+  ]
+}

@@ -296,7 +296,10 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | M1 | `decouple-array-ref-from-vulkan` | 05:20 | 已归档。公共头脱离图形宏，独立编译、原生调度及双后端构图回归通过。 |
 | T9b | `measure-compact-visibility-results` | 06:10 | 已归档。交付字节在大场景减少 99.5%，总耗时中位数 12/24 组改善，尾部 7/24 组改善。 |
 | T10b | `measure-cache-aware-resource-loading` | 06:50 | 已归档。只缺一张时减少后台投递没有确定收益。全命中时合并文件工作使四后台线程三条路径 P95 均回退。 |
-| E0b | `audit-graph-binding-read-access` | 07:30 | 复核只读绑定访问与容器耦合，保护公开兼容性与两端绘制结果。 |
+| E0b | `audit-graph-binding-read-access` | 07:30 | 已归档。双后端回读通过。4,096 次双流绘制采用只读包装后读取 P50 两轮上升约 25%，维持现有公开表与后端路径。 |
+| T8d | `evaluate-managed-map-granularity` | 05:40 | 对比同一托管分块实现的块数和负载偏斜，分开评估调度、分配与结果顺序。 |
+| S5 | `generate-project-shader-parameters` | 06:25 | 让任意工程能显式声明多个着色器并一次生成或检查 C# 绑定，保护已有文件。 |
+| R1 | `add-managed-render-gallery` | 07:30 | 补齐按需运行的 C# 绘制示例，验证三角形、纹理与材质，保留默认静默回归。 |
 
 ### 游戏运行时与编辑器的后续方向
 

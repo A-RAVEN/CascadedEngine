@@ -1,0 +1,167 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>绘制绑定读取 · 直接查表与只读函数</title>
+
+<style>
+body{max-width:1160px;margin:3rem auto;padding:0 4%;font:16px/1.7 system-ui;color:#19384a;background:#f6f9fa}
+h1,h2,h3{line-height:1.35}h2{margin-top:2em;color:#006860}div,pre{overflow:auto;background:white;border-radius:10px}
+table{border-collapse:collapse;width:100%;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
+td,th{text-align:right;white-space:nowrap;padding:7px 10px;border-bottom:1px solid #dfebed}
+th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first-child{text-align:left}
+pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
+</style>
+<h1>绘制绑定读取 · 直接查表与只读函数</h1>
+
+<h2>怎样读表</h2>
+<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。表中两列绝对值为各进程 P50 的中位数，变化列为逐对相对差的中位数。至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>
+<p>2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · Windows-10-10.0.26300-SP0 · 基准提交 bcf21a9a3d</p>
+<h2>栅格绑定读取 · 每批八次绘制 · 后台预算 0 · 基线 direct</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>streams0</td><td>256</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>1,900.00</td><td>2,300.00</td><td>+10.53%</td><td>+27.27%</td><td>不确定</td></tr><tr><td>streams1</td><td>256</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>8,100.00</td><td>9,900.00</td><td>+10.96%</td><td>+25.51%</td><td>不确定</td></tr><tr><td>streams2</td><td>256</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>15,100.00</td><td>19,400.00</td><td>+17.52%</td><td>+23.37%</td><td>不确定</td></tr><tr><td>streams8</td><td>256</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>89,700.00</td><td>109,300.00</td><td>+11.30%</td><td>+22.54%</td><td>不确定</td></tr><tr><td>streams0</td><td>4096</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>39,600.00</td><td>47,800.00</td><td>+18.68%</td><td>+33.98%</td><td>不确定</td></tr><tr><td>streams1</td><td>4096</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>172,900.00</td><td>214,800.00</td><td>+23.49%</td><td>+34.88%</td><td>不确定</td></tr><tr><td>streams2</td><td>4096</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>301,400.00</td><td>375,800.00</td><td>+24.82%</td><td>+9.77%</td><td>回退</td></tr><tr><td>streams8</td><td>4096</td><td>borrow</td><td>total_ns</td><td>1–1</td><td>32</td><td>1,651,700.00</td><td>1,905,900.00</td><td>+1.16%</td><td>+196.07%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>streams0</td><td>256</td><td>borrow</td><td>total_ns</td><td>10695409296923178113</td><td>+5.88%</td><td>+9.52%</td><td>+36.84%</td><td>+38.89%</td><td>+10.53%</td></tr><tr><td>streams1</td><td>256</td><td>borrow</td><td>total_ns</td><td>150338903674385729</td><td>+10.96%</td><td>+7.61%</td><td>+37.50%</td><td>+34.57%</td><td>+9.76%</td></tr><tr><td>streams2</td><td>256</td><td>borrow</td><td>total_ns</td><td>10087750721180336449</td><td>+17.52%</td><td>+15.48%</td><td>+42.00%</td><td>+37.75%</td><td>+11.61%</td></tr><tr><td>streams8</td><td>256</td><td>borrow</td><td>total_ns</td><td>15149527428188129601</td><td>+8.02%</td><td>+11.30%</td><td>+32.73%</td><td>+25.75%</td><td>+3.46%</td></tr><tr><td>streams0</td><td>4096</td><td>borrow</td><td>total_ns</td><td>5611892936304576513</td><td>+5.46%</td><td>+18.68%</td><td>+25.89%</td><td>+20.71%</td><td>+0.96%</td></tr><tr><td>streams1</td><td>4096</td><td>borrow</td><td>total_ns</td><td>222486247117706241</td><td>+10.19%</td><td>+23.49%</td><td>+28.15%</td><td>+24.23%</td><td>+3.45%</td></tr><tr><td>streams2</td><td>4096</td><td>borrow</td><td>total_ns</td><td>15405831098518017025</td><td>+10.99%</td><td>+24.82%</td><td>+25.02%</td><td>+25.05%</td><td>+4.27%</td></tr><tr><td>streams8</td><td>4096</td><td>borrow</td><td>total_ns</td><td>11668169078967211009</td><td>-9.75%</td><td>-8.68%</td><td>+15.67%</td><td>+32.24%</td><td>+1.16%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;direct&quot;: [
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    }
+  ],
+  &quot;borrow&quot;: [
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    },
+    {
+      &quot;slots&quot;: true,
+      &quot;borrow&quot;: true
+    }
+  ]
+}</pre></details>
+<details><summary>复测参数与输入 SHA-256</summary><pre>[
+  {
+    &quot;title&quot;: &quot;绘制绑定读取 · 直接查表与只读函数&quot;,
+    &quot;config&quot;: &quot;2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接&quot;,
+    &quot;files&quot;: [
+      &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+      &quot;Test/GPUBackendTester/BindingReadProbe.inc&quot;,
+      &quot;Interface/RenderInterface/header/GPUGraph.h&quot;
+    ],
+    &quot;groups&quot;: [
+      {
+        &quot;name&quot;: &quot;栅格绑定读取 · 每批八次绘制&quot;,
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestGraphBindings&quot;,
+          &quot;--backend&quot;,
+          &quot;vulkan&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;
+        ],
+        &quot;env&quot;: {
+          &quot;CASCADED_BINDING_READ&quot;: &quot;{variant}&quot;
+        },
+        &quot;variants&quot;: [
+          &quot;direct&quot;,
+          &quot;borrow&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;streams0&quot;,
+            256
+          ],
+          [
+            &quot;streams1&quot;,
+            256
+          ],
+          [
+            &quot;streams2&quot;,
+            256
+          ],
+          [
+            &quot;streams8&quot;,
+            256
+          ],
+          [
+            &quot;streams0&quot;,
+            4096
+          ],
+          [
+            &quot;streams1&quot;,
+            4096
+          ],
+          [
+            &quot;streams2&quot;,
+            4096
+          ],
+          [
+            &quot;streams8&quot;,
+            4096
+          ]
+        ],
+        &quot;min_samples&quot;: 32,
+        &quot;require&quot;: {
+          &quot;slots&quot;: true,
+          &quot;borrow&quot;: true
+        }
+      }
+    ]
+  },
+  {
+    &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;: &quot;d45d9cc853be1f39d95701b7fad687eab54cff56e95866d7c513cc1c54fa96af&quot;,
+    &quot;Test/GPUBackendTester/BindingReadProbe.inc&quot;: &quot;182906038173bf085a09a93a1e8afd987dafafbcc1059909cc94922d6168824f&quot;,
+    &quot;Interface/RenderInterface/header/GPUGraph.h&quot;: &quot;8445c1ca42e5a7636f479cda20f167c0a39d19e743905c6f04e1ddffc49710e6&quot;
+  }
+]</pre></details></html>

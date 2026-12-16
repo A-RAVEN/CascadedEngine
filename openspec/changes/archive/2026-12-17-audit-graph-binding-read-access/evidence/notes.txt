@@ -1,0 +1,6 @@
+2026-12-17 · E0b
+
+构建 .\build.bat --with-tracy --offline-fetch --no-configure --render-fixtures，默认未启用 stdexec，CodeGen 与托管夹具检查通过。
+从仓库根目录运行 python -B Tools/compare_execution_workloads.py <本目录>。对 repeat 子目录重复。加 --replay 可直接复算。测试入口 TestGraphBindings，环境 CASCADED_BINDING_READ 取 direct 或 borrow，其他值报错。每进程各格预热 8 次、记录 32 次，20 × 8 × 32 × 2 = 10,240 个稳定样本。真实图形回读在计时之外。复测仅 4096 个双流绘制的 P50 再次回退，首轮 335000 到 418400 ns，第二轮 301400 到 375800 ns。百分比为逐对变化的中位数。P95 没有两轮一致的变化。只测一个编译器构建下该函数写法，无法据此判定容器替换或整帧收益。
+复核 DrawCall 的公开表引用、DrawCallBatch 的两张表、RenderPass 的参数表、D3D12 输入装配与 Vulkan 显式槽和回退流、两端参数层级、CodeGen 的 graph_records 与 GraphReplay 字典解码。直接读与模板借用均访问同一表。未更改公开类型、生成器与运行时。
+GPUBackendTester.exe --test <用例> --backend <后端> --headless 1 --report <独立路径>。Vulkan 和 D3D12 分别通过 TestGraphRecording、TestGraphBindings、TestScopedScriptTasks。缺口与附加流是 CPU 访问契约测试，像素验证使用完整的双流输入。
