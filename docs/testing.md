@@ -43,6 +43,19 @@ Python 入口为每个后端共用 240 秒与 64 MiB 日志预算，支持 `--ti
 
 检查项包括空闲专用 worker 的唤醒、外部线程创建或接手调度器时的主线程归属、帧事件与前置任务、两批重叠提交、显式与隐式提交、重复等待及嵌套 `ParallelFor`。两批用例让第二批先完成，核对第一批完成后等待才返回以及两个执行计数都为一。常规 GPU 回归另覆盖文件 I/O 批处理的隐式等待和 C# 渲染宿主提供调度器的路径。
 
+## 跨模块性能插桩（原生与第三层）
+
+RelWithDebInfo 构建后在仓库根运行。ProfilerTests 验证宏裁剪、停用路径零分配与零后端访问、并发注册、容量、重入、异步活动、旧令牌和两个 DLL 统一及分裂实例。故意传入未知和冲突名字会打印诊断。ProfilerRestart 要求四个写入线程跨 100 次切换后每个后端的首尾计数相等。任一检查失败返回非零。
+
+```powershell
+out/build/x64-relWithDebugInfo/bin/ProfilerTests.exe
+out/build/x64-relWithDebugInfo/bin/ProfilerRestart.exe
+python Tools/check_profiler_cost.py --capture tmp/profiler.json --pairs 12 --summary tmp/profiler-cost.json
+python Tools/check_profiler_cost.py --replay openspec/changes/archive/2026-12-16-add-modular-profiler-runtime/evidence/samples.json
+```
+
+基准比较裁剪、停用与计数后端，区分直接双层作用域和四线程短任务。核验事件配对、任务校验和与二进制身份。P1 采集与离线复算均输出 PASS 72 processes, 12 pairs。运行耗时受机器负载影响。
+
 ## 旧计时器开销与事件保留（第三层）
 
 在仓库根目录用 `.\build.bat --config RelWithDebInfo` 构建，再运行以下命令。第一条使用原生 TimerAudit.exe 和真实 ThreadManager.dll。第二条只需要 Python 3.10 以上版本。数据和判据见[离线审计报告](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)。

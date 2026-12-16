@@ -1,0 +1,3 @@
+add_library(Profiler INTERFACE)
+target_include_directories(Profiler INTERFACE header)
+target_compile_features(Profiler INTERFACE cxx_std_20)

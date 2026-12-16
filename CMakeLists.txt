@@ -70,6 +70,8 @@ add_subdirectory ("Interface/ScriptHost")
 add_subdirectory ("IMGUIContext")
 # Interface modules (core abstractions)
 add_subdirectory ("Interface/TimerSystem")
+add_subdirectory ("Interface/Profiler")
+add_subdirectory ("ProfilerRuntime")
 add_subdirectory ("Interface/IOManager")
 add_subdirectory ("Interface/RenderInterface")
 add_subdirectory ("Interface/ShaderCompiler")
@@ -124,6 +126,7 @@ add_host_shaders(Editor "${editor_shader_root}" "${editor_shader_root}/Shaders/I
 add_host_shaders(Presentation "${present_shader_root}" "${present_shader_root}/Shaders/ViewportCopy.slang")
 add_subdirectory ("Test/CoreTests")
 add_subdirectory ("Test/TaskSchedulerTests")
+add_subdirectory ("Test/ProfilerTests")
 add_subdirectory ("Test/AsyncMesh")
 
 # cef-accelerated-osr-spike 1.1：CEF OSR 探针默认不进构建（option 默认 OFF，仅 ON 时登记子目录）。

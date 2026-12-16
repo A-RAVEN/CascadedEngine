@@ -35,6 +35,7 @@
     <a href="#codegen">CodeGen 审计与重构</a>
     <a href="#assets">资源与导入</a>
     <b>工程实践</b>
+    <a href="#profiler">原生性能采集</a>
     <a href="#measure">性能与取舍</a>
     <a href="#sources">验证与排障</a>
   </nav>
@@ -83,6 +84,7 @@
 <tr><td>改变停止试玩时的行为</td><td><a href="#modules">游戏会话</a></td><td>会话决定实例何时创建和释放。</td></tr>
 <tr><td>给场景预览加一遍绘制</td><td><a href="#render">Preview 管线</a></td><td>预览和游戏窗口各自持有管线实例。</td></tr>
 <tr><td>排查两种后端的画面差异</td><td><a href="#graph">图提交与后端</a></td><td>先核对图和资源，再对照像素读回。</td></tr>
+<tr><td>给原生任务加性能事件</td><td><a href="#profiler">原生性能采集</a></td><td>业务只依赖通用插桩接口，由宿主选择采集后端。</td></tr>
 </tbody></table>
 </section>
 <section id="frame">
@@ -568,6 +570,89 @@ build.bat --config Debug --render-fixtures</code></pre>
 <h3>存盘与运行时身份</h3>
 <p>场景 UUID、资产路径和 GPU 句柄各有用途。资源移动与完整依赖追踪仍需后续设计。普通 C# 组件的持久化也需要单独验证，当前生成的结构化资源读写器已经有对应的测试。</p>
 </section>
+<section id="profiler">
+<h2>原生性能采集</h2>
+<p>P1 提供通用的原生插桩接口和可选的 <code>ProfilerRuntime</code>。宿主选定一个后端，主程序与各 DLL 绑定同一个 <code>caprof::IRuntime</code> 实例。Tracy 接入和旧计时调用点迁移归入 P2。</p>
+<p class="links"><a href="#profiler-instrument">写插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
+<h3 id="profiler-instrument">在任务里写插桩</h3>
+<p>业务目标链接 CMake 接口库 <code>Profiler</code>。函数和词法作用域结束时，宏创建的对象自动结束区间。下面的 <code>UpdateVisibility(42)</code> 会产生两个嵌套区间、一条瞬时标记及一条计数器样本，具体发送的事件取决于后端能力。</p>
+<pre><code>#include &lt;Profiler/Profiler.h&gt;
+
+void UpdateVisibility(int visibleCount)
+{
+    CA_PROFILE_FUNCTION();
+    {
+        CA_PROFILE_SCOPE("Build visibility list");
+        // 在这里构建可见列表。
+    }
+    CA_PROFILE_MARK("Visibility ready");
+    CA_PROFILE_COUNTER("Visible objects", visibleCount);
+}</code></pre>
+<p>工作线程可用 <code>CA_PROFILE_THREAD("Render worker")</code> 给自己命名。若需要分组，可在仿真循环使用 <code>CA_PROFILE_FRAME("Simulation frame")</code>。事件配对和排空可独立完成。目标定义 <code>CA_PROFILE_ENABLED=0</code> 时宏被裁剪。编译裁剪、模块未绑定或采集停用时，宏都跳过参数求值、注册、分配和后端调用，也不读时钟。</p>
+<p>同一宏位置在每代缓存一个采样点 ID，宏标签宜使用稳定字符串。动态名称走 <code>RegisterMarker({name, category, function, file, line})</code>，运行时复制这四个文本字段，并连同行号按完整描述去重。每代最多 8192 个不同采样点，每个字段最多 1024 字节，文本总计最多 1 MiB（含 NUL 终止字节）。空名称、超限或后端拒绝时返回 <code>0</code>。重启后需重新注册显式 ID，宏缓存会自动更新。</p>
+<h3 id="profiler-backend">实现一个记录后端</h3>
+<p>后端实现 <code>caprof::IBackend</code>，提供稳定的选择名和能力位。它负责时间戳，也要处理不同工作线程同时上报事件。下例只记录同步区间和瞬时标记，可在标准错误流中观察嵌套顺序。运行时会按能力位跳过计数器事件。</p>
+<pre><code>#include &lt;Profiler/Backend.h&gt;
+#include &lt;cstdio&gt;
+
+class EventLog final : public caprof::IBackend
+{
+public:
+    std::string_view Name() const noexcept override { return "EventLog"; }
+    uint32_t Capabilities() const noexcept override { return caprof::Zones | caprof::Marks; }
+    bool Register(caprof::MarkerId id, const caprof::Marker&amp; marker) noexcept override
+    {
+        std::fprintf(stderr, "register %llu %s\n", static_cast&lt;unsigned long long&gt;(id), marker.name);
+        return true;
+    }
+    bool Begin(caprof::MarkerId id) noexcept override
+    {
+        std::fprintf(stderr, "begin %llu\n", static_cast&lt;unsigned long long&gt;(id));
+        return true;
+    }
+    void End() noexcept override { std::fputs("end\n", stderr); }
+    void Mark(caprof::MarkerId id) noexcept override
+    {
+        std::fprintf(stderr, "mark %llu\n", static_cast&lt;unsigned long long&gt;(id));
+    }
+};</code></pre>
+<p>后端回调声明为 <code>noexcept</code>。运行时持有成功注册的文本，后端可在当前代使用，另行保存时自行复制。从 <code>BeginScope</code> 取得的非零令牌须由原线程按后进先出顺序交给 <code>EndScope</code>。重复、乱序或跨线程结束会被拒绝。跨线程活动由后端声明 <code>caprof::Async</code>，用 <code>BeginAsync</code> 取得非零令牌后交给另一线程调用 <code>EndAsync</code>。</p>
+<h3 id="profiler-binding">从宿主绑定到每个 DLL</h3>
+<p>将下面的装配代码与前两段示例放进同一个 <code>main.cpp</code>，在引擎 CMake 工程中添加目标 <code>add_executable(ProfileDemo main.cpp)</code> 并链接 <code>target_link_libraries(ProfileDemo PRIVATE ProfilerRuntime)</code>，即可运行单线程演示。</p>
+<p>有多个模块时，先准备后端候选，再登记运行时，最后登记业务和线程模块。业务模块每个链接映像都在自己的初始化入口中调用 <code>caprof::Bind(runtime)</code>，然后才启动调用线程。模块内的绑定指针借用宿主持有的实例。</p>
+<pre><code>#include &lt;CACore/CAModuleManager.h&gt;
+
+int main()
+{
+    EventLog backend;
+    cacore::CAModuleManager modules;
+    cacore::IModuleManager* registry = &amp;modules;
+    CA_ADD_MODULE(registry, ProfilerRuntime);
+    registry-&gt;LinkModules();
+
+    auto* runtime = registry-&gt;GetInstance&lt;caprof::IRuntime&gt;();
+    caprof::IBackend* choices[] = {&amp;backend};
+    if (runtime &amp;&amp; runtime-&gt;Start("EventLog", choices))
+        caprof::Bind(runtime);
+    UpdateVisibility(42);
+
+    if (runtime) {
+        runtime-&gt;Stop();
+        while (runtime-&gt;Drain(1000) != 0)
+            std::fputs("Waiting for active profile events\n", stderr);
+    }
+    caprof::Bind(nullptr);
+}</code></pre>
+<p>忽略注册输出，<code>ProfileDemo</code> 依次记录函数区间开始、内层区间开始、内层结束、瞬时标记、函数区间结束。</p>
+<p>传空的后端选择名可保持停用。传非空名称时，必须在候选集合中恰好命中一个后端。找不到或有多个同名候选时，<code>Start</code> 返回 <code>false</code> 并输出诊断，业务继续运行。</p>
+<h3 id="profiler-stop">安全停止和重启</h3>
+<ol class="flow">
+<li><strong>关闭新入口</strong> 宿主调用 <code>Stop()</code>，允许已开启的区间和异步活动继续结束，暂时保留运行时与后端。</li>
+<li><strong>结束调用线程</strong> 让作用域正常退出，并安排异步活动交回令牌，再加入退出的工作线程。</li>
+<li><strong>确认排空</strong> 由控制线程调用 <code>Drain(timeoutMs)</code>，避免在活动作用域中等待自己。返回非零时保留运行时、后端和相关模块，等结束路径完成后重试。只停采且已排空时可用 <code>Start</code> 开启新代际。</li>
+<li><strong>解除绑定并销毁</strong> 排空后在宿主和每个 DLL 中分别调用 <code>caprof::Bind(nullptr)</code>，解除已注册的状态观察者，再按模块注册逆序销毁，使运行时先于后端释放。</li>
+</ol>
+</section>
 <section id="measure">
 <h2>性能与取舍</h2>
 <p>移动系统每个实体只做三组乘加。对这项负载，减少查表和数据搬运比增加工作线程更有效。下面是同一台机器上三条执行路径的中位数。</p>
@@ -601,6 +686,7 @@ dotnet run --project Test/EcsGame -c Release</code></pre>
 <table><thead><tr><th>症状</th><th>先检查什么</th></tr></thead><tbody>
 <tr><td>没有进入玩法</td><td>先确认脚本能编译，再看 <a href="#frame">更新顺序</a>。收到了 OnUpdate 但没有试玩标记时，先确认当前运行模式。</td></tr>
 <tr><td>启动时取不到模块</td><td>检查 <a href="#modules">登记的类型和依赖</a>。若只在编辑器空闲时取不到，确认游戏会话是否存在。</td></tr>
+<tr><td>原生任务没有采集事件</td><td>核对<a href="#profiler-binding">后端名称和各 DLL 的绑定</a>，再检查目标的编译定义与后端能力位。</td></tr>
 <tr><td>代码改动没有生效</td><td>停止试玩，再看 Console 是否接受候选版本。<a href="#scene">热重载</a>失败时旧版本会继续运行。</td></tr>
 <tr><td>画面黑屏</td><td>按 <a href="#render">清屏示例</a>隔离场景和着色器，先确认提交，再恢复绘制。</td></tr>
 <tr><td>并行计算没有写回</td><td>核对<a href="#jobs">场景激活和世界修订号</a>。任务成功完成后，输入仍可能已经过期。</td></tr>

@@ -26,6 +26,8 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | ThreadManager | 库 | 通用 | 已启用 | 线程管理接口 |
 | TimerSystem | 库 | 通用 | 已启用 | 计时器系统接口 |
 | TimerSystem_Impl | 库 | 通用 | 已启用 | 计时器系统实现 |
+| Profiler (`Interface/Profiler`) | 接口库 | 通用 | P1 | 原生插桩宏、采样点、运行时和采集后端契约 |
+| ProfilerRuntime | 原生模块 | 通用 | P1，可选 | 宿主创建，集中管理后端选择、采样点注册与停止排空 |
 | GeneralResources | 库 | 通用 | 已启用 | 通用资源系统（注册表 + 导入管线） |
 | ExternalLib | 库 | 通用 | 已启用 | 外部库集成 |
 
@@ -95,6 +97,7 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | [`Tools/CodeGen/README.md`](../Tools/CodeGen/README.md) | 绑定生成器能力边界、参数、退出码、示例 |
 | [`CSharpHost/README.md`](../CSharpHost/README.md) | 接口编号表、环境变量表 |
 | [`EditorWeb/README.md`](../EditorWeb/README.md) | 编辑器前端构建与协议 |
+| [`ProfilerRuntime/README.md`](../ProfilerRuntime/README.md) | 原生插桩、后端接入和宿主停止顺序 |
 | [`Scripting/Managed/Editor/PROTOCOL.md`](../Scripting/Managed/Editor/PROTOCOL.md) | 编辑器服务协议（C#/TS 两侧唯一事实源） |
 | [`docs/vulkan-api-docs/README.md`](vulkan-api-docs/README.md) | Vulkan API 参考 |
 
@@ -110,6 +113,14 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 - 统一生命周期管理（逆序 teardown）
 
 **模块导出宏**: `CA_MODULE_INSTANCE(interface_type, implementation_type, instance_name)`
+
+#### 原生性能采集
+
+业务模块链接 `Profiler` 接口库。原生宿主用 `CA_ADD_MODULE(registry, ProfilerRuntime)` 登记唯一运行时，从模块管理器取得 `caprof::IRuntime`，并传入后端候选集合及所选名称。宿主和参与采集的 DLL 各自在本模块内绑定同一运行时。模块内指针只借用实例，运行时与后端都由宿主保持存活。
+
+采样点按完整来源描述去重，运行时复制文本并分配带代际的 ID。同步作用域在原线程按后进先出结束，跨线程活动走独立的可选异步令牌。后端负责时间戳，帧标记只提供分组信息。应用可以通过编译定义裁剪插桩，也可以省略运行时、保留模块未绑定状态，或使用空的后端选择停用采集。指定的后端不存在或出现多个同名候选时，启动失败并给出诊断。
+
+关停顺序为停止接纳、让已接纳工作完成并退出调用线程、确认排空、清除每个模块的绑定，再按注册逆序销毁。若排空超时，宿主保留运行时、后端和它们的模块，待活动结束后重试。P1 交付原生框架与验证用后端。Tracy 接入与旧计时调用点迁移归入 P2。
 
 ### 2. 渲染图架构 (Render Graph Architecture)
 
@@ -152,9 +163,10 @@ CascadedEngine/
 ├── openspec/                   # 规范与变更（specs / changes / archive）
 ├── docs/                       # 项目文档（架构/方向/测试/调试/台账）
 ├── TODO/                       # 设计笔记（001…008，不构成要求）
-├── Interface/                  # 接口模块（RenderInterface/ShaderCompiler/IOManager/TimerSystem）
+├── Interface/                  # 接口模块（RenderInterface/ShaderCompiler/IOManager/TimerSystem/Profiler）
 ├── Test/                       # 测试项目（CoreTests/GPUBackendTester/各后端 Tester）
 ├── CACore/                     # 核心模块
+├── ProfilerRuntime/            # 可选的原生采集运行时
 ├── Tools/CodeGen/              # 绑定生成器（构建期 sidecar）
 ├── CSharpHost/                 # C# 宿主
 ├── CefWebView/                 # CEF 实时网页面板宿主（CEF 158.0.6 加速离屏）
