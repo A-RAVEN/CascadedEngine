@@ -75,6 +75,7 @@ CODEGEN_ANNOTATED = [
     # 8.7 的 TResource 对拍夹具：这个头 include `CAResource/IResource.h`，所以它依赖 CoreTests 那条
     # `CAGeneralReourceSystem_Interface`（给 Test/CoreTests 的环境带来 `GeneralResources/header`）。
     ("Tools/CodeGen/TestResource.h", "NewRes", "Test/CoreTests"),
+    ("Tools/CodeGen/TestResource.h", "SequenceRes", "Test/CoreTests"),
     # csharp-render-binding-foundations 任务 1.1：`HashObj<T>` 的正向夹具。`RenderHashable`
     # 带 `CA_REFLECT(serializable)`，消费头 `BindableShapes.RenderFoundation.h` include 生成的
     # `RenderHashable.codegen.h`（显式哈希来源必须在消费翻译单元里可见）。

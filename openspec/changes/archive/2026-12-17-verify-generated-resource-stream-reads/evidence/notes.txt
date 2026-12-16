@@ -1,0 +1,6 @@
+2026-12-17 · I4
+
+变长测试类型 SequenceRes 由 build.py 调用已有 CodeGen 生成。旧读者在先读 8 字节容器长度、再读后续字段之间未提交。拒绝第二个未完成请求的探针在 CoreTests.exe 报 SequenceRes failed after 0 submits，进程退出 1；即时内存替身对同一份 24 字节有效内容已成功。修复后 5 次提交分别获得长度、3 个元素和尾字段，原有字段与截短诊断保留，CoreTests.exe 退出 0。
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 通过，78 个反射目标及 53 个绑定接口。cmake --build out/build/x64-relWithDebugInfo --target SyncIOTests 后在 bin 运行 SyncIOTests.exe standalone、CASCADED_WORKERS=0 和 4 各运行 verify。三个配置都验证含 16,384 个元素的记录、后接空数组、非零起点、先有待读字段、每记录只计一次顺序读、移走文件后失败、替换后读回新值、文件截短的两种时机和恢复重试。保持旧的并发写和普通批重试测试。
+GPUBackendTester.exe --headless 10 双端各通过 TestIOErrorChannel、TestCSharpResourceFactory、TestCSharpImporter、TestGeneratedAssetCodecs、TestSourceImporters（启用移除实验）、TestGraphRecording、TestGraphBindings、TestScopedScriptTasks。额外的 TestShaderLibraryMounts 发现旧反例沿用 shLib-v2 vulkan x，Vulkan 进入摘要错误，D3D12 进入目标错误，归入独立 S4c。该挂载走自身字节缓冲解析，不经过 TResource 的文件顺序读取。
+ISequentialBatch 是可选的派生接口，不改 IOBatch 原虚表。与 TResource 模板一同重新编译。无顺序能力的批逐字段提交，异常后丢弃失败的资源和批。不要将原始延迟批直接传给 CodeGenSerializer 的底层流式模板，使用 TResource 或立即填值的读者。

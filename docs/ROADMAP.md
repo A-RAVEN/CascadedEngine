@@ -310,7 +310,8 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | Q1 | `escape-gpu-regression-reports` | 07:41 | 已归档。修复报告字符串转义，双端真实失败可读回路径与退出码，空数组、混合记录、截断字符和正常通过均已复验。 |
 | I2 | `audit-source-output-retirement` | 07:54 | 已归档。双端均复现旧登记重建文件、覆盖编辑与仅释放登记仍留文件。复核 2 项候选和 8 种保留情况，不启用自动清理。 |
 | I3 | `streamline-synchronous-io-batches` | 07:48 | 已归档。同步文件批改由调用线程执行。80 个进程，四后台 4 KiB 单读 P50 两轮下降 45.4% 和 37.9%，完整替换 P95 上升 1.3% 和 5.3%。 |
-| I4 | `verify-generated-resource-stream-reads` | 07:51 | 验证变长字段使用真实文件批的读取顺序与读侧复用边界，处理生成代码与延迟填充的语义差异。 |
+| I4 | `verify-generated-resource-stream-reads` | 07:51 | 已归档。修正 TResource 读取变长字段时的就绪顺序。单条记录复用文件流，已验证 16,384 个元素、空记录和文件替换，普通批仍延迟填充。 |
+| S4c | `verify-shader-mount-version-errors` | 07:53 | 修订旧挂载拒绝样例，把未知版本、后端与摘要错误分开复核，验证日常静默回归。 |
 | N2 | `reconcile-engine-delivery-records` | 07:59 | 用独立回归复核本轮交付记录，校准路线图中已过时的待办和网页索引，区分生产改动与实验。 |
 
 ### 游戏运行时与编辑器的后续方向

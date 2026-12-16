@@ -23,4 +23,11 @@ namespace codegen_resource
         float  b = 0.0f;
         double c = 0.0;
     };
+
+    CA_REFLECT(serializable)
+    struct SequenceRes : resource_management::TResource<SequenceRes>
+    {
+        castl::vector<uint32_t> values;
+        uint32_t tail = 0;
+    };
 } // namespace codegen_resource

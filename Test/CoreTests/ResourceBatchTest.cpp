@@ -13,6 +13,7 @@
 #include "TestResource.h"
 
 #include "NewRes.codegen.h"
+#include "SequenceRes.codegen.h"
 
 #include <CodeGenSerialization.h>
 #include <cstdio>
@@ -108,8 +109,68 @@ namespace
     };
 } // namespace
 
+namespace
+{
+    // Deliberately permit only one outstanding field. Reject a second read before
+    // submission instead of writing to a serializer temporary after its lifetime.
+    class DeferredField final : public ca_io::IOBatch
+    {
+    public:
+        castl::vector<unsigned char> bytes;
+        bool Read(uint64_t size, void* dest) override
+        {
+            if (pending || cursor > bytes.size() || size > bytes.size() - cursor) return false;
+            pending = dest;
+            length = size;
+            return true;
+        }
+        void SubmitAndWait() override
+        {
+            if (!pending) return;
+            std::memcpy(pending, bytes.data() + cursor, length);
+            cursor += length;
+            pending = nullptr;
+            ++submits;
+        }
+        void Seek(uint64_t offset) override { cursor = offset; }
+        uint32_t SubmitCount() const override { return submits; }
+        castl::string const& SourcePath() const override { return name; }
+    private:
+        castl::string name = "DeferredField";
+        uint64_t cursor = 0, length = 0;
+        uint32_t submits = 0;
+        void* pending = nullptr;
+    };
+
+    bool variableFields()
+    {
+        using T = codegen_resource::SequenceRes;
+        T original;
+        original.values = {17, 24, 31};
+        original.tail = 12345;
+        DeferredField source;
+        cacore::codegen::CodeGenSerializer<T>::serialize(original, source.bytes);
+        if (source.bytes.size() != 24) return false;
+        T immediate, delayed;
+        ReadBatchStub stub(source.bytes);
+        try
+        {
+            immediate.Deserialize(&stub);
+            delayed.Deserialize(&source);
+        }
+        catch (ca_io::io_error const& error)
+        {
+            std::printf("SequenceRes failed after %u submits: %s\n", source.SubmitCount(), error.what());
+            return false;
+        }
+        return source.SubmitCount() == 5 && immediate.values == original.values && immediate.tail == original.tail
+            && delayed.values == original.values && delayed.tail == original.tail;
+    }
+}
+
 bool RunResourceBatchTest()
 {
+    if (!variableFields()) return false;
     constexpr int    A = 42;
     constexpr float  B = 1.5f;
     constexpr double C = 2.25;

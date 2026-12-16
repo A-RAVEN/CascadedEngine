@@ -1,5 +1,8 @@
 #include <CACore/CAModuleManager.h>
 #include <IOManager/IOManager.h>
+#include "TestResource.h"
+#include "NewRes.codegen.h"
+#include "SequenceRes.codegen.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -60,8 +63,74 @@ namespace
         throw std::runtime_error("missing io_error");
     }
 
+    void generatedResource(IOManager& io, fs::path const& root)
+    {
+        using Record = codegen_resource::SequenceRes;
+        auto path = (root / "sequence.bin").generic_string();
+        Record full, empty;
+        for (uint32_t i = 0; i < 16384; ++i) full.values.push_back(3 * i + 1);
+        full.tail = 42;
+        empty.tail = 99;
+        unsigned char const prefix = 0xC7;
+        auto write = io.WriteBatch(path, WriteMode::ReplaceContents);
+        require(write->Write(prefix), "prefix");
+        full.Serialize(write.get());
+        empty.Serialize(write.get());
+        auto bytes = readBack(path);
+        require(bytes.size() == 1 + 2 * 12 + 4 * full.values.size(), "serialized length");
+        Record memory;
+        size_t cursor = 1;
+        require(cacore::codegen::CodeGenSerializer<Record>::deserialize(memory, bytes, cursor)
+            && memory.values == full.values && memory.tail == full.tail && cursor == bytes.size() - 12,
+            "reference decode");
+        auto batch = io.Batch(path);
+        unsigned char marker = 0;
+        require(batch->Read(marker) && marker == 0 && batch->SubmitCount() == 0, "ordinary read became eager");
+        Record loaded;
+        loaded.Deserialize(batch.get());
+        require(marker == prefix && loaded.values == full.values && loaded.tail == full.tail
+            && batch->SubmitCount() == 2, "pending prefix and one decode");
+        loaded.Deserialize(batch.get());
+        require(loaded.values.empty() && loaded.tail == empty.tail && batch->SubmitCount() == 3,
+            "empty record after first");
+
+        auto expectError = [&](IOBatch& input) {
+            try { loaded.Deserialize(&input); }
+            catch (io_error const& e)
+            {
+                require(std::string_view(e.what()).find(path) != std::string_view::npos, "missing failure path");
+                return;
+            }
+            throw std::runtime_error("accepted missing or incomplete record");
+        };
+        auto saved = root / "old.bin";
+        fs::rename(path, saved);
+        batch->Seek(cursor);
+        expectError(*batch);
+        auto replacement = bytes;
+        replacement[cursor + 8] = 77; // low byte of the final uint32 field
+        seed(path, replacement);
+        batch->Seek(cursor);
+        loaded.Deserialize(batch.get());
+        require(loaded.values.empty() && loaded.tail == 77, "reused an old file handle");
+        replacement.pop_back();
+        seed(path, replacement);
+        batch->Seek(cursor);
+        expectError(*batch); // short read after Batch() probed the original size
+        auto truncated = io.Batch(path);
+        truncated->Seek(cursor);
+        expectError(*truncated); // bounded read rejected before the final field
+        fs::rename(path, root / "partial.bin");
+        fs::rename(saved, path);
+        batch->Seek(1);
+        loaded.Deserialize(batch.get());
+        require(loaded.values == full.values && loaded.tail == full.tail, "retry after restoring file");
+        std::puts("PASS generated resource: 16384 elements, empty, cursor, replacement, truncation, retry");
+    }
+
     void verify(IOManager& io, fs::path const& root)
     {
+        generatedResource(io, root);
         auto input = (root / "data").generic_string();
         Bytes const payload{11, 12, 13, 14};
         seed(input, payload);

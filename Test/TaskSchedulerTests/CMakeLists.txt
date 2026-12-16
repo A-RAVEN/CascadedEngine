@@ -4,7 +4,8 @@ add_dependencies(TaskSchedulerTests ThreadManager)
 
 # Same CPU-only host for paired file-backend measurements and contract checks.
 add_executable(SyncIOTests EXCLUDE_FROM_ALL SyncIO.cpp)
-target_link_libraries(SyncIOTests PRIVATE IOManager)
+target_link_libraries(SyncIOTests PRIVATE IOManager CAGeneralReourceSystem_Interface)
+target_include_directories(SyncIOTests PRIVATE ${CMAKE_SOURCE_DIR}/Tools/CodeGen ${CMAKE_BINARY_DIR}/codegen/Test_CoreTests)
 add_dependencies(SyncIOTests ThreadManager IOManager_FS)
 
 add_executable(ThreadManagerProfilerTests Profiler.cpp)

@@ -47,9 +47,26 @@ namespace resource_management
 
 		virtual void Deserialize(ca_io::IOBatch* inReader) override
 		{
-			std::size_t position = 0;   // 流式读对象只做计数；"读到多少算越界"由来源决定
-			const bool deserialized =
-				cacore::codegen::CodeGenSerializer<TRes>::deserialize(*static_cast<TRes*>(this), *inReader, position);
+			// A length or a local element must be available before the generated
+			// decoder proceeds. Never defer its fill until after deserialize returns.
+			auto decode = [this](ca_io::ISequentialBatch::Reader& source) {
+				std::size_t position = 0;
+				return cacore::codegen::CodeGenSerializer<TRes>::deserialize(
+					*static_cast<TRes*>(this), source, position);
+			};
+			struct SubmittedReader final : ca_io::ISequentialBatch::Reader
+			{
+				ca_io::IOBatch& batch;
+				explicit SubmittedReader(ca_io::IOBatch& input) : batch(input) {}
+				bool Read(uint64_t size, void* dest) override
+				{
+					if (!batch.Read(size, dest)) return false;
+					batch.SubmitAndWait();
+					return true;
+				}
+			} fallback(*inReader);
+			auto* stream = dynamic_cast<ca_io::ISequentialBatch*>(inReader);
+			bool const deserialized = stream ? stream->ReadSequential(decode) : decode(fallback);
 			if (!deserialized)
 			{
 				// design D5：反序列化失败必须显式抛出，不再把未定义数据静默灌进资源对象。
@@ -62,7 +79,6 @@ namespace resource_management
 				message += "）";
 				throw ca_io::io_error(message);
 			}
-			inReader->SubmitAndWait();
 		}
 	};
 

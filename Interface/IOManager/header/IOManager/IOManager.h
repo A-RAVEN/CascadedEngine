@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <CASTL/CASharedPtr.h>
@@ -35,6 +36,21 @@ namespace ca_io
 		{
 			return Read(sizeof(T), &destination);
 		}
+	};
+
+	// Optional capability for decoders that must inspect a field before asking
+	// for the next one. The borrowed reader is valid only during the callback.
+	// Ordinary IOBatch::Read still queues a destination until SubmitAndWait.
+	class ISequentialBatch : public IOBatch
+	{
+	public:
+		struct Reader
+		{
+			virtual bool Read(uint64_t size, void* destination) = 0;
+		protected:
+			~Reader() = default;
+		};
+		virtual bool ReadSequential(std::function<bool(Reader&)> const& decode) = 0;
 	};
 
 	class WBatch

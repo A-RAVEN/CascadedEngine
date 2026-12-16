@@ -202,12 +202,13 @@ namespace ca_io
 		cacore::PathHash m_FilePath;
 	};
 
-	class IOBatchImpl : public IOBatch
+	class IOBatchImpl : public ISequentialBatch
 	{
 	public:
 
 		IOBatchImpl(castl::string_view filePath, uint64_t fileSize);
 		virtual bool Read(uint64_t readSize, void* destination) override;
+		bool ReadSequential(std::function<bool(Reader&)> const& decode) override;
 		virtual void Seek(uint64_t offset) override;
 		virtual void SubmitAndWait() override;
 		virtual uint32_t SubmitCount() const override;
@@ -287,7 +288,8 @@ namespace ca_io
 	{
 		// design D3：越界返回 false 且**不推进**批内读位置 —— 目标内存保持原样，
 		// 上层的读对象据此把自己的失败位置起来。旧实现是静默 `return`，调用方看不见。
-		if (m_Batchs.GetCurrentPos() + readSize > m_FileSize)
+		auto const pos = m_Batchs.GetCurrentPos();
+		if (pos > m_FileSize || readSize > m_FileSize - pos)
 			return false;
 		m_Batchs.AppendRange(readSize, destination);
 		return true;
@@ -331,6 +333,38 @@ namespace ca_io
 				memcpy(read.destination, stageBuffer.data() + (read.offset - range.offset), read.size);
 		}
 		m_Batchs.Clear();
+	}
+
+	bool IOBatchImpl::ReadSequential(std::function<bool(Reader&)> const& decode)
+	{
+		SubmitAndWait(); // Finish ordinary queued reads before borrowing the cursor.
+		++m_SubmitCount;
+		struct FileReader final : Reader
+		{
+			IOBatchImpl& batch;
+			std::ifstream file;
+			explicit FileReader(IOBatchImpl& owner)
+				: batch(owner), file(owner.m_SourcePath, std::ios::binary)
+			{
+				if (!file)
+					throw io_error(MakeIoErrorMessage("顺序读失败", batch.m_SourcePath, "打不开源文件"));
+				file.seekg(batch.m_Batchs.GetCurrentPos(), std::ios::beg);
+				if (!file)
+					throw io_error(MakeIoErrorMessage("顺序读失败", batch.m_SourcePath, "无法定位"));
+			}
+			bool Read(uint64_t size, void* dest) override
+			{
+				auto const pos = batch.m_Batchs.GetCurrentPos();
+				if (pos > batch.m_FileSize || size > batch.m_FileSize - pos) return false;
+				if (!size) return true;
+				file.read(static_cast<char*>(dest), static_cast<std::streamsize>(size));
+				if (!file || static_cast<uint64_t>(file.gcount()) != size)
+					throw io_error(MakeIoErrorMessage("顺序读失败", batch.m_SourcePath, "源文件读不足"));
+				batch.m_Batchs.Seek(pos + size);
+				return true;
+			}
+		} reader(*this);
+		return decode(reader);
 	}
 
 	// Caller holds the path lock. A failed probe is not proof of equality: let
