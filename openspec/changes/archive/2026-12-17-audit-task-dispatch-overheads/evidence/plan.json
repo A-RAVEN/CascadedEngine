@@ -1,0 +1,103 @@
+{
+  "title": "T8 · 预建任务的提交与回收",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe"
+  ],
+  "groups": [
+    {
+      "name": "预建任务逐项与整批显式发布",
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe",
+        "1",
+        "{variant}"
+      ],
+      "variants": [
+        "single",
+        "batch"
+      ],
+      "cases": [
+        [
+          "prepared",
+          1
+        ],
+        [
+          "prepared",
+          8
+        ],
+        [
+          "prepared",
+          32
+        ],
+        [
+          "prepared",
+          128
+        ],
+        [
+          "prepared",
+          512
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "exact": true,
+        "worker_only": true
+      },
+      "expected": {
+        "prepared/1": 1,
+        "prepared/8": 36,
+        "prepared/32": 528,
+        "prepared/128": 8256,
+        "prepared/512": 131328
+      }
+    },
+    {
+      "name": "预建任务逐项与整批显式发布",
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe",
+        "4",
+        "{variant}"
+      ],
+      "variants": [
+        "single",
+        "batch"
+      ],
+      "cases": [
+        [
+          "prepared",
+          1
+        ],
+        [
+          "prepared",
+          8
+        ],
+        [
+          "prepared",
+          32
+        ],
+        [
+          "prepared",
+          128
+        ],
+        [
+          "prepared",
+          512
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "exact": true,
+        "worker_only": true
+      },
+      "expected": {
+        "prepared/1": 1,
+        "prepared/8": 36,
+        "prepared/32": 528,
+        "prepared/128": 8256,
+        "prepared/512": 131328
+      }
+    }
+  ]
+}

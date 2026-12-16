@@ -1,0 +1,10 @@
+2026-12-17 · T8
+
+构建
+.\build.bat --with-tracy --offline-fetch --no-configure
+在匹配构建环境编译 TaskDispatch、TaskDispatchAlloc 与 TaskLatency 目标。默认 RelWithDebInfo，未连接 Tracy。
+python -B Tools/compare_execution_workloads.py <本目录> --replay
+python -B Tools/audit_dispatch_costs.py <本目录> --replay
+重新执行用新目录，复制 plan.json 后去掉 --replay。诊断采集使用 audit_dispatch_costs.collect，按 CLI 离线重放。计时组每后台预算各 20 个独立进程，含同版噪声 5 对和交替候选 5 对，总计 6400 个稳定批次，各批次总时长与五个区间和完全匹配。两个程序用 4 batch missing、duplicate、affinity、checksum 各注入校验数据，8 个负例全为预期退出码 6。构建成功，网页 77 个锚点、76 个链接有效。
+分配组 12 个进程，普通与对齐 new 仅统计提交者，单独的时延组 10 个进程，保留共享空闲、专用空闲和四生产者每程 24 轮。1/4 后台的 512 节点逐项发布稳定分配均为 133816 次、7437376 B，整批 517 次、25830 B。四后台此规模总耗时 P50 配对中位下降约 96%，同版噪声界 5.43%，P95 也通过。8 个任务在四后台差异不确定，1 项两组均不确定。
+建议下一步优化显式单项和与准备序列一致的整批分支，不改变任意子集选择、去重、提交顺序或重入规则，单独验证 A/B。暂不改唤醒策略。此对照刻意先准备全部节点，不代表边建立边提交或 TryPost 调用。
