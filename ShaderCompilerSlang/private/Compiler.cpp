@@ -14,6 +14,7 @@
 #include <DebugUtils.h>
 //#include <LibraryExportCommon.h>
 #include "TestPrint.h"
+#include "ParameterLayout.h"
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 
@@ -117,6 +118,17 @@ namespace ShaderCompilerSlang
 		virtual void Compile() override
 		{
 			DoCompile();
+		}
+
+		// Tool-only reflection uses the same session, link and code generation as the library importer.
+		std::string CompileLayout()
+		{
+			if (m_TargetDescs.size() != 1) throw std::runtime_error("Expected one reflection target");
+			std::string json;
+			DoCompile(&json);
+			if (HasError()) throw std::runtime_error(GetDiagnostics().c_str());
+			if (json.empty()) throw std::runtime_error("No parameter layout");
+			return json;
 		}
 
 		virtual void const* GetOutputData(int entryPointID, uint64_t& dataSize) const override
@@ -1317,7 +1329,7 @@ namespace ShaderCompilerSlang
 			}
 		}
 
-		void DoCompile()
+		void DoCompile(std::string* parameterLayout = nullptr)
 		{
 			std::vector<const char*> searchPaths;
 			searchPaths.resize(m_SearchPaths.size());
@@ -1456,6 +1468,7 @@ namespace ShaderCompilerSlang
 						m_ErrorList.emplace_back("Slang produced no entry-point code");
 						return;
 					}
+					if (parameterLayout) continue;
 					ShaderProgramData outProgramData = {};
 					auto metadataStatus = linkedProgram->getEntryPointMetadata(
 						entryPointIndex,
@@ -1565,6 +1578,13 @@ namespace ShaderCompilerSlang
 					}
 				}
 
+
+				if (parameterLayout)
+				{
+					if (!entryPointCount) throw std::runtime_error("No shader entry points");
+					*parameterLayout = parameter_layout::Reflect(layout);
+					return;
+				}
 
 				BindingData bindingData;
 				SpaceAndBindingOffset bindingAndOffsets = {};
@@ -1678,6 +1698,23 @@ namespace ShaderCompilerSlang
 		castl::vector<Compiler_Impl> m_Compilers;
 	};
 	//CA_LIBRARY_INSTANCE_LOADING_FUNCTIONS(IShaderCompilerManager, ShaderCompilerManager);
+
+	// Keep this private extension out of the public vtable and serialized library.
+	extern "C" __declspec(dllexport) bool ExportParameterLayout(
+		IShaderCompiler* compiler, void* context, void (*receive)(void*, const char*)) noexcept
+	{
+		auto* instance = dynamic_cast<Compiler_Impl*>(compiler);
+		if (!instance || !receive) return false;
+		try
+		{
+			auto layout = instance->CompileLayout();
+			receive(context, layout.c_str());
+			return true;
+		}
+		catch (const std::exception& error) { receive(context, error.what()); }
+		catch (...) { receive(context, "Unknown layout error"); }
+		return false;
+	}
 }
 
 CA_MODULE_INSTANCE(ShaderCompilerSlang::IShaderCompilerManager, ShaderCompilerSlang::ShaderCompilerManager, ShaderCompilerManager_Slang);

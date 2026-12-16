@@ -1,0 +1,5 @@
+2026-12-17 · S1
+
+RelWithDebInfo 默认关闭 stdexec。build.bat --with-tracy --offline-fetch --no-configure 成功，python -B Tools/check_shader_layouts.py 两目标通过。
+两次导出逐字节一致。Mesh3D camera、objectData 分别是 64 和 80 字节，矩阵均行主序，tint 偏移 64。SPIR-V 的 descriptorTableSlot 与 DXIL 的 shaderResource 空间均为 0，槽为 0、1。LayoutProbe 的固定数组偏移 80，步长 8。axes、pair 和元素步长分别为 SPIR-V 112/144/160 和 DXIL 104/128/140。
+验证了缺文件、无入口、无效源码、错误目标、绝对路径、根外输入、非 JSON 输出均不覆盖有效产物。旧库入口重新生成两份库及清单。网页内链与离线依赖检查通过。
