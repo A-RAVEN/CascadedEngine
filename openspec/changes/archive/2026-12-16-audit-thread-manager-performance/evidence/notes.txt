@@ -1,0 +1,17 @@
+T0 · 2026-12-16　同版噪声基线
+90 个独立进程共 127,260 条记录。后台线程预算 1、4、8，另有主线程。A 与 B 为同一二进制。每对交换启动顺序，以下概览合并四后台配置下十个进程的稳定样本，配对判定则逐进程进行。版本字段为编译时已暂存的基准源码树，具体二进制以摘要为准。
+
+优先级 1 · 并行迭代粒度
+每批 1,024 项轻计算，120 个稳定样本的墙钟中位数为直接计算 48.60 µs，原生逐项 ParallelFor 952.60 µs，显式分块 33.95 µs。偏斜输入分别为 210.10、748.25、69.80 µs。手工分块使用至多 4 ×（后台容量 + 1）块，这是原型对照。T2 优先验证自动分块和小批串行，保留尾块、独立回调和父任务结算。
+
+优先级 2 · 小批提交与唤醒
+同样的 1,024 项轻计算，整批建图 807.25 µs，逐项 Execute 1,503.20 µs。后者每次只准备一个节点，不能据此归因到大量待提交节点的哈希扫描。四生产者共享队列的逐任务排队 P50 为 15.2 µs，P95 为 39.0 µs。空闲共享队列唤醒的排队 P50 为 5.7 µs。优先检查提交与通知次数，尚无证据要求工作窃取。未采集硬件锁冲突计数。
+
+托管与收尾
+四后台、1,024 项轻计算时，C# 逐项 RunAsync 的整批中位数为 1,326.65 µs，ParallelMapAsync 为 50.80 µs，直接计算为 46.55 µs。桥接样本覆盖脚本作用域和原生串行队列，未计入实际场景渲染。受控关闭每轮接纳 18 项（1 成功、1 故障、16 取消），关闭后拒绝 1 项，保留引用和旧场景写入均为零。T1 优先验证原生异常、未知队列、事件取消和手动推进主线程，区别于这些已经通过的脚本路径。
+
+测量边界
+首轮指各组首次计时，原生覆盖验证先于计时。直接计算少于 64 项时按 256 次重复归一化，保留原始 elapsed_ns 和 loops。checked_threads 来自独立校验批次。诊断构建在队列锁内取得实际入队时间，执行入口查找采样编号产生额外成本。独立 Tracy 录制的 12 批包含 1,440 次轻工作、96 次重工作，后台线程各完成 482、423、381、250 次。首批注册和采集会干扰耗时，不参与无采集对照。原始轨迹留在本机 tmp/thread-review/tracy，以 trace.json 的 SHA-256 命名。
+
+复跑
+在根目录用 build.bat --with-tracy --offline-fetch "TaskThroughput TaskLatency WorkerTestHost" 构建原生入口（本地需可用 Tracy 依赖）。无采集时可去掉 --with-tracy。用 dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径到同版本 Scripting.Managed.dll> 构建脚本入口。执行 python Tools/run_task_bench.py tmp/scheduler-baseline --controls 和 python Tools/task_bench_report.py tmp/scheduler-baseline。诊断单独执行 python Tools/run_task_bench.py tmp/scheduler-trace --trace tmp/tracy/bin。离线复算只需将 samples.jsonl.gz 和本说明放在同一目录后执行报告命令。

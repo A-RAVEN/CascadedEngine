@@ -235,7 +235,7 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 
 | 顺序 | OpenSpec change | 交付目标 |
 | --- | --- | --- |
-| T0 | `audit-thread-manager-performance` | 建立原生及 C# 可复算基准，用 Tracy 解释排队、执行、等待和关停开销。给出优化优先级。 |
+| T0 | `audit-thread-manager-performance` | 已归档（2026-12-16）。[调度基准与复跑说明](../openspec/changes/archive/2026-12-16-audit-thread-manager-performance/evidence/report.html) 覆盖 90 个进程。优先验证原生并行迭代分块，其次排查小批提交与队列通知。 |
 | T1 | `harden-thread-manager-lifecycle` | 完善线程预算、队列校验、主线程推进、失败与取消传播，验证在途任务和宿主关停。 |
 | T2 | `optimize-thread-manager-scheduling` | 以 T1 为直接对照，验证分块 ParallelFor、提交和唤醒优化。按实测决定是否采用工作窃取，交付性能对照与网页设计文档。 |
 

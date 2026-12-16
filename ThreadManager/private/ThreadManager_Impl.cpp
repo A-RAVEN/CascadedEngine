@@ -16,6 +16,26 @@ namespace thread_management
     thread_local static ThreadLocalData g_ThreadLocalData;
     constexpr uint32_t MAIN_WORKER_ID = 0;
 
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+    namespace task_latency
+    {
+        struct Sample;
+        Sample* Find(const cacore::NameHash& name) noexcept;
+        void Submitted(Sample* sample) noexcept;
+        void Enqueued(Sample* sample) noexcept;
+        void Started(Sample* sample, uint32_t thread) noexcept;
+        void CallbackEnded(Sample* sample) noexcept;
+        void Ended(Sample* sample) noexcept;
+        void WorkerIdle(uint32_t thread, bool idle) noexcept;
+        const cacore::NameHash* PostedTaskName() noexcept;
+        void AfterPost() noexcept;
+
+        // EnqueueReadyNode is the sole caller of EnqueueTaskNodes. Resolve the
+        // sample outside the queue lock and timestamp the insertion inside it.
+        static thread_local Sample* publishingSample = nullptr;
+    }
+#endif
+
 #if CA_PROFILE_ENABLED
     namespace
     {
@@ -188,15 +208,25 @@ namespace thread_management
     }
     void TaskGraph_Impl1::Execute_Internal()
     {
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+        auto* sample = task_latency::Find(m_Name);
+        task_latency::Started(sample, g_ThreadLocalData.threadIndex);
+#endif
         {
             CA_PROFILE_SCHEDULED_TASK(Graph, "Task graph");
             if (m_ScheduleFunctor != nullptr)
             {
                 TaskScheduler_Impl taskScheduler(this, m_OwningManager, m_Allocator);
                 m_ScheduleFunctor(&taskScheduler);
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+                task_latency::CallbackEnded(sample);
+#endif
                 taskScheduler.Finalize();
             }
         }
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+        task_latency::Ended(sample);
+#endif
         FinalizeExecution_Internal();
     }
 
@@ -264,12 +294,19 @@ namespace thread_management
 
     void CTask_Impl1::Execute_Internal()
     {
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+        auto* sample = task_latency::Find(m_Name);
+        task_latency::Started(sample, g_ThreadLocalData.threadIndex);
+#endif
         //castl::lock_guard<castl::mutex> guard(m_Mutex);
         if (m_Functor != nullptr)
         {
             CA_PROFILE_SCHEDULED_TASK(Task, "Task");
             m_Functor();
         }
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+        task_latency::Ended(sample);
+#endif
         FinalizeExecution_Internal();
     }
 
@@ -451,6 +488,9 @@ namespace thread_management
 
     void ThreadManager_Impl::EnqueueReadyNode(TaskNode* node)
     {
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+        task_latency::publishingSample = task_latency::Find(node->m_Name);
+#endif
         castl::shared_lock guard(m_Mutex);
         auto queueID = m_DedicateThreadMap.GetThreadIndex(node->m_ThreadKey);
         m_SharedTaskQueues[queueID].EnqueueTaskNodes({node});
@@ -793,6 +833,10 @@ namespace thread_management
             castl::unique_lock lock(m_Mutex);
             task = m_Allocator->NewTask(this);
             task->Thread(CThreadManager::WorkerQueueName())->Functor(std::move(work));
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+            if (const auto* name = task_latency::PostedTaskName())
+                task->Name(*name);
+#endif
             task->m_Running.store(TaskNodeState::ePending);
             ++m_PendingTaskCount;
             try
@@ -801,6 +845,9 @@ namespace thread_management
                 if (rejectBeforePublish) throw std::bad_alloc();
 #endif
                 // One deque insertion commits the task. Notifications are noexcept.
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+                task_latency::Submitted(task_latency::Find(task->m_Name));
+#endif
                 m_OwningManager->EnqueueReadyNode(task);
             }
             catch (...)
@@ -816,6 +863,9 @@ namespace thread_management
         }
 #ifdef CA_WORKER_TESTS
         if (afterPublish) afterPublish();
+#endif
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+        task_latency::AfterPost();
 #endif
         return true;
     }
@@ -846,6 +896,9 @@ namespace thread_management
         {
             auto* node = dynamic_cast<TaskNode*>(item);
             node->m_Running.store(TaskNodeState::ePending);
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+            task_latency::Submitted(task_latency::Find(node->m_Name));
+#endif
             node->SatisfyPrerequisite();
         }
     }
@@ -1007,8 +1060,17 @@ namespace thread_management
                         auto index = m_NextQueue;
                         m_NextQueue = (index + 1) % m_Queues.size();
                         if (m_Queues[index]->TryDeque(node))
+                        {
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+                            task_latency::WorkerIdle(g_ThreadLocalData.threadIndex, false);
+#endif
                             return true;
+                        }
                     }
+#if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
+                    if (!scheduler)
+                        task_latency::WorkerIdle(g_ThreadLocalData.threadIndex, true);
+#endif
                     return false;
                 });
             }
@@ -1067,7 +1129,12 @@ namespace thread_management
             castl::unique_lock lock(m_QueueMutex);
             wasEmpty = m_Queue.empty();
             for (auto* node : nodeDeque)
+            {
                 m_Queue.push_back(node);
+#if CA_TASK_LATENCY
+                task_latency::Enqueued(task_latency::publishingSample);
+#endif
+            }
         }
         // A particular member may be busy in another task. Wake the eligible
         // group on the first insertion; further insertions share that wakeup.

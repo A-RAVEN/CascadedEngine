@@ -9,8 +9,27 @@ add_dependencies(ThreadManagerProfilerTests ThreadManager)
 # CPU-only fixture with controllable pool sizes and publication fault injection.
 add_library(WorkerTestHost SHARED EXCLUDE_FROM_ALL
     WorkerTestHost.cpp
+    ../ThreadManagedBench/ThreadManagedBenchHost.cpp
     ../../ThreadManager/private/ThreadManager_Impl.cpp
     ../../ThreadManager/private/TaskNode.cpp)
 target_include_directories(WorkerTestHost PRIVATE ../.. ../../ThreadManager/private)
 target_link_libraries(WorkerTestHost PRIVATE ThreadManager_Interface Profiler)
 target_compile_definitions(WorkerTestHost PRIVATE CA_WORKER_TESTS)
+
+# Use the production scheduler with a caller-selected CPU budget. The latency
+# target alone will timestamp queue publication under the lock.
+function(add_scheduler_bench target source)
+    add_executable(${target} EXCLUDE_FROM_ALL ${source}
+        ../../ThreadManager/private/ThreadManager_Impl.cpp
+        ../../ThreadManager/private/TaskNode.cpp)
+    target_include_directories(${target} PRIVATE ../.. ../../ThreadManager/private)
+    target_link_libraries(${target} PRIVATE ThreadManager_Interface ProfilerRuntime)
+endfunction()
+
+add_scheduler_bench(TaskThroughput Throughput.cpp)
+add_scheduler_bench(TaskLatency Latency.cpp)
+target_compile_definitions(TaskLatency PRIVATE CA_TASK_LATENCY=1)
+if(CA_WITH_TRACY)
+    target_link_libraries(TaskThroughput PRIVATE Profiler_Tracy)
+    target_compile_definitions(TaskThroughput PRIVATE CA_WITH_TRACY=1)
+endif()
