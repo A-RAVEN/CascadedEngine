@@ -19,7 +19,9 @@ public sealed class TextureExample : IViewportPipeline
                 format = ETextureFormat.E_R8G8B8A8_UNORM, textureType = ETextureType.e2D,
                 width = 16, height = 16, layers = 1, mipLevels = 1, samples = EMultiSampleCount.e1
             }, ETextureAccessType.eTransferDst | ETextureAccessType.eSampled);
-            frame.Graph.ScheduleData(Gfx.ImageHandle.FromGPUTexture(texture), PixelArt(), 0, true);
+            Span<byte> pixels = stackalloc byte[16 * 16 * 4];
+            PixelArt(pixels);
+            frame.Graph.ScheduleData(Gfx.ImageHandle.FromGPUTexture(texture), pixels, 0);
         }
 
         float radius = .8f * Math.Min(frame.Width, frame.Height);
@@ -35,7 +37,7 @@ public sealed class TextureExample : IViewportPipeline
         } };
         var buffer = Gfx.BufferHandle.FromName("vertices");
         frame.Graph.AllocBuffer(buffer, new Gfx.GPUBufferDescriptor { count = 6, stride = 16 })
-            .ScheduleData(buffer, MemoryMarshal.AsBytes(vertices.AsSpan()).ToArray(), 0, true);
+            .ScheduleData(buffer, MemoryMarshal.AsBytes(vertices.AsSpan()), 0);
 
         using var sprite = new Shaders.Sprite.SpriteResources { Image = texture }.Create(frame.Device, "Project");
         var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(.04f, .07f, .13f, 1));
@@ -48,7 +50,7 @@ public sealed class TextureExample : IViewportPipeline
     }
 
     // A tiny RGBA texture that needs no asset importer.
-    private static byte[] PixelArt()
+    private static void PixelArt(Span<byte> pixels)
     {
         string[] rows = {
             "................",
@@ -68,7 +70,6 @@ public sealed class TextureExample : IViewportPipeline
             "....tt....tt....",
             "................"
         };
-        var pixels = new byte[16 * 16 * 4];
         int i = 0;
         foreach (var row in rows)
         foreach (char key in row)
@@ -82,7 +83,6 @@ public sealed class TextureExample : IViewportPipeline
             pixels[i++] = (byte)b;
             pixels[i++] = 255;
         }
-        return pixels;
     }
 
     public void Dispose() => texture?.Dispose();

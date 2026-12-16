@@ -26,9 +26,84 @@ internal static class GraphBuilderProbe
         record(device.Native, graphs.ToArray(), targets.Select(target => target.Image).ToArray());
         VerifyRejectedRecords(graphs[2]);
         VerifyRecorder(device.Native, targets[0].Image);
+        VerifyUploads();
+        MeasureUploads();
         EngineLog.Write("[graph-recorder] verified rollback, ownership and collection");
         EngineLog.Write($"[托管 读数] probe=generated-graph graphSelf={graphs[0].NativeSelf} " +
-            $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf}");
+            $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf} uploadSelf={uploads.NativeSelf}");
+    }
+
+    private static GPUGraph uploads;
+
+    // This graph is inspected after Tick and never submitted. Large offsets exercise the 64-bit ABI.
+    private static void VerifyUploads()
+    {
+        var image = ImageHandle.FromName("image");
+        var buffer = BufferHandle.FromName("buffer");
+        using (var disposed = GPUGraph.Create())
+        {
+            disposed.Dispose();
+            Expect<ObjectDisposedException>(() => disposed.ScheduleData(image, new byte[] { 1 }.AsSpan(), 0));
+            Expect<ObjectDisposedException>(() => disposed.ScheduleData(buffer, new byte[] { 1 }.AsSpan(), 0));
+        }
+        uploads = GPUGraph.Create();
+        Expect<ArgumentException>(() => uploads.ScheduleData(image, ReadOnlySpan<byte>.Empty, 0));
+        Expect<ArgumentException>(() => uploads.ScheduleData(buffer, ReadOnlySpan<byte>.Empty, 0));
+        Expect<ArgumentNullException>(() => uploads.ScheduleData(image, null, 0, true));
+        Expect<ArgumentNullException>(() => uploads.ScheduleData(buffer, null, 0, true));
+        Expect<ArgumentException>(() => uploads.ScheduleData(image, new byte[] { 1 }, 0, false));
+        Expect<ArgumentException>(() => uploads.ScheduleData(buffer, new byte[] { 1 }, 0, false));
+
+        Span<byte> pixels = stackalloc byte[] { 0, 7, 11, 13, 17, 0 };
+        byte[] data = { 0, 0, 19, 23, 29, 31, 0 };
+        const ulong offset = 1UL << 33;
+        if (uploads.ScheduleData(image, pixels[1..5], offset + 12)
+                   .ScheduleData(buffer, data.AsSpan(2, 4), offset + 24) != uploads)
+            throw new InvalidOperationException("Non-fluent span upload");
+        pixels.Clear();
+        Array.Clear(data);
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+        static void Expect<T>(Action action) where T : Exception
+        {
+            try { action(); }
+            catch (T ex) when (ex.GetType() == typeof(T)) { return; }
+            throw new InvalidOperationException($"Missing {typeof(T).Name} on rejected upload");
+        }
+    }
+
+    // Count only caller allocations between recording calls. Each variant writes to a fresh real graph.
+    private static void MeasureUploads()
+    {
+        var handle = BufferHandle.FromName("upload");
+        const int count = 64;
+        foreach (int size in new[] { 64, 1024, 16384 })
+        {
+            var input = new byte[size + 2];
+            long Measure(bool array)
+            {
+                using var graph = GPUGraph.Create();
+                ReadOnlySpan<byte> source = input.AsSpan(1, size);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < count; ++i)
+                {
+                    if (array) graph.ScheduleData(handle, source.ToArray(), 0, true);
+                    else graph.ScheduleData(handle, source, 0);
+                }
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            Measure(false);
+            Measure(true);
+            for (int pair = 0; pair < 5; ++pair)
+            {
+                bool arrayFirst = pair % 2 == 0;
+                long first = Measure(arrayFirst), second = Measure(!arrayFirst);
+                long array = arrayFirst ? first : second, span = arrayFirst ? second : first;
+                if (array - span < size * count)
+                    throw new InvalidOperationException("Unexpected managed copy during span upload");
+                EngineLog.Write($"[graph-upload] size={size} count={count} pair={pair} array={array} span={span}");
+            }
+        }
     }
 
     private static GPUBuffer Allocate(CRenderBackend device) =>
@@ -179,6 +254,8 @@ internal static class GraphBuilderProbe
 
     internal static void Release()
     {
+        uploads?.Dispose();
+        uploads = null;
         foreach (var graph in graphs) graph?.Dispose();
         foreach (var target in targets) target?.Dispose();
         Array.Clear(graphs);

@@ -705,7 +705,7 @@ var layout = new VertexInputsDescriptor {
 var vertices = Gfx.BufferHandle.FromName("vertices");
 var graph = frame.Graph;
 graph.AllocBuffer(vertices, new Gfx.GPUBufferDescriptor { count = 3, stride = 8 })
-    .ScheduleData(vertices, MemoryMarshal.AsBytes(xy.AsSpan()).ToArray(), 0, true);
+    .ScheduleData(vertices, MemoryMarshal.AsBytes(xy.AsSpan()), 0);
 var black = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(0, 0, 0, 1));
 graph.Rast(RenderPass.New(frame.Color, black)
     .SetShaderInfo(new ShaderInfo { path = "Shaders/Fill" })
@@ -713,6 +713,21 @@ graph.Rast(RenderPass.New(frame.Color, black)
         .DrawCall(DrawCall.New().SetVertexBuffer("xy", vertices).Draw(3))));
 return true;</code></pre>
 <p>每个顶点取两个 4 字节的浮点数，所以步长是 8 字节。<code>xy</code> 给布局命名，<code>vertices</code> 给数据命名。最后一行把两者交给同一次绘制，黑色是三角形外的背景。这里每帧上传 24 字节。静态网格可以在管线创建时上传一次并复用。</p>
+<h3 id="span-upload">上传栈数据或数组中的一段</h3>
+<p>目标缓冲或图像已经分配时，把可读的字节范围和目标字节偏移直接交给图。这里上传源数组中从 8 开始的 16 字节，目标从 0 开始。第二次调用上传一个 1×1 的 RGBA8 纹素。</p>
+<pre><code>ReadOnlySpan&lt;byte&gt; part = source.AsSpan(8, 16);
+graph.ScheduleData(buffer, part, 0);
+Span&lt;byte&gt; pixel = stackalloc byte[] { 40, 238, 208, 255 };
+graph.ScheduleData(image, pixel, 0);</code></pre>
+<p>三个参数的调用只接受非空数据。返回时原生图已经完成复制，源内存可以立即复用。偏移是 <code>ulong</code>，请自行确认目标范围和像素格式。原来的 <code>ScheduleData(buffer, bytes, 0, true)</code> 仍然有效。两种入口都没有把源指针保留给 GPU。</p>
+<p>只有声明必须复制的单个字节范围才会得到新的重载。下表是每批 64 次上传到具名缓冲时，发起线程的托管分配。两后端各做五对，结果相同。左列路径从现有切片创建临时数组，已经持有完整字节数组的调用不需要这次转换。</p>
+<table><thead><tr><th>单次大小</th><th>先转数组再上传</th><th>直接上传切片</th></tr></thead><tbody>
+<tr><td>64 B</td><td>7,680 B</td><td>2,048 B</td></tr>
+<tr><td>1 KiB</td><td>69,120 B</td><td>2,048 B</td></tr>
+<tr><td>16 KiB</td><td>1,052,160 B</td><td>2,048 B</td></tr>
+</tbody></table>
+<p>这里统计托管分配，不含原生图自己的存储和 GPU 传输时间。一次调用仍包括资源句柄的传递。图像、缓冲两条路径都使用相同的原生函数表。</p>
+
 <h3 id="render-gallery">用 C# 跑三个可以看见结果的例子</h3>
 <p>以下图片来自引擎的 Vulkan 离屏回读。三个例子都只用一个 RenderPass。先看每张图多用了哪一类输入，再选一个运行。</p>
 <div class="gallery">
@@ -936,7 +951,7 @@ foreach ($target in "spirv", "dxil") {
 <p>将生成文件纳入引用了引擎托管程序集的 .NET 8 工程。这里用 <code>model</code> 表示 CPU 行向量约定的模型矩阵，<code>tint</code> 表示四通道颜色。构造函数式的 <code>Create</code> 负责矩阵转换，直接访问字段看到的是 GPU 存储值。</p>
 <pre><code>var item = Demo.SceneColor.SceneObject.Create(model, tint);
 var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref item, 1));
-upload.ScheduleData(objectBuffer, bytes.ToArray(), 0, true);
+upload.ScheduleData(objectBuffer, bytes, 0);
 
 var resources = new Demo.SceneColor.SceneParameters {
     Camera = cameraBuffer,

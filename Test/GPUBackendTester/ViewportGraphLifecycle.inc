@@ -121,7 +121,7 @@ void TestViewportGraphLifecycle(TestContext& ctx)
     check("multi", 2);
     for (auto action : {"skip", "partial", "empty", "unwritten", "discard"}) check(action, 0);
     check("draw", 1);
-    for (auto action : {"expired-color", "cached-pass", "expired-graph", "expired-execute", "nested",
+    for (auto action : {"expired-color", "cached-pass", "expired-graph", "expired-upload", "expired-execute", "nested",
                         "owned-capture", "fields", "fields-rast", "dispose", "dispose-device", "expired-device",
                         "present", "caught-present", "execute", "clear", "mix"})
         check(action, 0, std::string(action) + "-rejected");

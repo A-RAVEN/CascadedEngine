@@ -361,6 +361,21 @@ void TestGeneratedGraph(TestContext& ctx)
         Require(ptr != nullptr, std::string("missing graph ") + key);
         return Graph(ptr, [](GPUGraph*) {});
     };
+    // Never submit this probe. Its destination offsets deliberately exceed 32 bits.
+    auto uploads = borrow("uploadSelf");
+    Require(uploads->GetDataTransfers().size() == 1, "unexpected upload group count");
+    auto const& group = uploads->GetDataTransfers().front();
+    auto const& bytes = uploads->GetUploadDataHolder().m_Data;
+    auto copied = [&](auto const& records, uint64_t offset, Pixel expected) {
+        if (records.size() != 1) return false;
+        auto const& ref = records.front().second;
+        return ref.copied && !ref.pData && ref.dstOffset == offset && ref.dataSize == expected.size() &&
+            ref.dataIndex <= bytes.size() && expected.size() <= bytes.size() - ref.dataIndex &&
+            std::equal(expected.begin(), expected.end(), bytes.data() + ref.dataIndex);
+    };
+    Require(bytes.size() == 8 && copied(group.m_ImageDataUploads, (1ULL << 33) + 12, {7,11,13,17}) &&
+        copied(group.m_BufferDataUploads, (1ULL << 33) + 24, {19,23,29,31}), "span upload content or offset changed");
+    std::cout << "[graph-upload] verified span copies after GC" << std::endl;
     for (int run = 0; run < 2; ++run)
     {
         Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");

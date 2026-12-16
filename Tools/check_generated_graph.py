@@ -55,6 +55,14 @@ def run(backend, build, results, native_only):
         raise RuntimeError("缺少托管录制器回滚、资源保活和回收结果")
     if not native_only and "verified snapshot and three byte-identical images" not in text:
         raise RuntimeError("缺少托管快照及三份像素对照结果")
+    if not native_only:
+        if "[graph-upload] verified span copies after GC" not in text:
+            raise RuntimeError("缺少跨度复制与 64 位偏移的图内验证")
+        samples = re.findall(r"\[graph-upload\] size=(\d+) count=(\d+) pair=(\d+) array=(\d+) span=(\d+)", text)
+        if (len(samples) != 15 or {(int(s), int(p)) for s, _, p, _, _ in samples} !=
+                {(s, p) for s in (64, 1024, 16384) for p in range(5)} or
+                any(int(n) != 64 or int(a) - int(b) < int(s) * int(n) for s, n, _, a, b in samples)):
+            raise RuntimeError("跨度上传的托管分配对照不完整或存在额外复制")
     if re.search(r"VUID-|D3D12 ERROR|Validation Error:", text):
         raise RuntimeError("图形 API 诊断，请检查日志")
 

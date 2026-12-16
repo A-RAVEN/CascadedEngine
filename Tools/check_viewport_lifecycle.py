@@ -54,7 +54,7 @@ def verify(case, text):
             raise ValueError("missing pre-submission borrow revocation check")
         expected = ["draw", "multi", "skip", "partial", "empty", "unwritten", "discard", "draw",
                     "expired-color-rejected", "cached-pass-rejected", "expired-graph-rejected",
-                    "expired-execute-rejected", "nested-rejected", "owned-capture-rejected",
+                    "expired-upload-rejected", "expired-execute-rejected", "nested-rejected", "owned-capture-rejected",
                     "fields-rejected", "fields-rast-rejected", "dispose-rejected", "dispose-device-rejected",
                     "expired-device-rejected", "present-rejected", "caught-present-rejected",
                     "execute-rejected", "clear-rejected", "mix-rejected", "owned-1",

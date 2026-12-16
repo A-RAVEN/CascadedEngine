@@ -1,0 +1,5 @@
+2026-12-17 · R2
+
+首轮构建在 check_bindings 的 C++ 方法与 C# 表面一一计数处失败。修订为按 binding-model 的 copy、require-true 声明检查唯一旧数组入口、同一槽位、固定范围、长度、强制复制与跨度签名，保留其余方法原有核对。随后 .\build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 通过，53 个接口。仓库根目录运行 python -B <本目录>/check_projection.py 复核正常投影和 8 个故障版本。生成前后原生 GPUGraph.Bindings.cpp 的 SHA-256 均为 84F0B2D3879D2D159E848661489653FF254B0E48F55BE0DA61FE6745DEAB82DC，binding-model.json 均为 75363831C8246E370A6F148252AD18DF395E29F895C7318CDEB37A437B4B4B1B。未修改槽位账本。
+python -B Tools/check_generated_graph.py --build out/build/x64-relWithDebugInfo，Vulkan、D3D12 各运行一个独立进程。在不执行的图上核对恰好一个图像和一个缓冲记录，非借用，栈切片和数组切片被改写并强制回收后仍按 2^33+12 与 2^33+24 保存原字节。空跨度、空指针数组、旧接口 false、已释放图均拒绝。发起线程每次在空图上录制 64 个具名缓冲上传，每个大小预热两法各一批，再交替 5 对，见 allocations.txt。分配统计在创建与销毁图之间，未测耗时或 GPU 传输性能。
+python -B Tools/check_render_gallery.py 使用新签名后所有 12 组与 R1 哈希一致。使用 Tools/check_viewport_lifecycle.py --build out/build/x64-relWithDebugInfo --case automatic-offscreen --case explicit-offscreen 验证两后端过期访问与原有分支。额外执行 --case editor 时 Vulkan 成功，D3D12 四次有两次等待 red renderer activation 超时，两次通过。失败时脚本已替换而两版游戏 DLL 大小相同。R2b 独立调查增量编译与激活，未以提高超时上限规避。

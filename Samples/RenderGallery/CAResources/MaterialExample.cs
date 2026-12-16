@@ -19,7 +19,7 @@ public sealed class MaterialExample : IViewportPipeline
         } };
         var mesh = Gfx.BufferHandle.FromName("quad");
         frame.Graph.AllocBuffer(mesh, new Gfx.GPUBufferDescriptor { count = 6, stride = 8 })
-            .ScheduleData(mesh, MemoryMarshal.AsBytes(Quad.AsSpan()).ToArray(), 0, true);
+            .ScheduleData(mesh, MemoryMarshal.AsBytes(Quad.AsSpan()), 0);
 
         var draw = DrawCall.New().SetVertexBuffer("mesh", mesh).Draw(6);
         using var matte = Surface(frame, "matte", -1, new Vector4(1, .30f, .10f, 0));
@@ -41,7 +41,7 @@ public sealed class MaterialExample : IViewportPipeline
         var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1));
         var buffer = Gfx.BufferHandle.FromName(name);
         frame.Graph.AllocBuffer(buffer, new Gfx.GPUBufferDescriptor { count = 1, stride = (uint)bytes.Length })
-            .ScheduleData(buffer, bytes.ToArray(), 0, true);
+            .ScheduleData(buffer, bytes, 0);
         return new Shaders.Material.SurfaceResources { Data = buffer }.Create(frame.Device, "Project");
     }
 

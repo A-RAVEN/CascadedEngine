@@ -12272,8 +12272,20 @@ namespace bindemit
                     else surfaceClass += "        public void Dispose() { m_lease.Dispose(); }\n";
                 }
 
-                for (SurfaceMethod const& surface : surfaceMethods)
+                // Project the same native slot twice only when a single byte window
+                // has an explicit copy obligation. Never infer lifetime from a name.
+                struct ManagedOverload { SurfaceMethod const* source; bool copiedSpan; };
+                std::vector<ManagedOverload> overloads;
+                for (auto const& source : surfaceMethods)
                 {
+                    overloads.push_back({ &source, false });
+                    auto const& m = *source.method;
+                    if (!source.isCallback && !m.requiredCopyParam.empty() && m.windowLengthByPointer.size() == 1)
+                        overloads.push_back({ &source, true });
+                }
+                for (auto const& [source, copiedSpan] : overloads)
+                {
+                    SurfaceMethod const& surface = *source;
                     MethodSignature const& method = *surface.method;
                     const std::string abiName = method.abiName;
                     std::size_t callbackIndex = static_cast<std::size_t>(-1);
@@ -12379,6 +12391,7 @@ namespace bindemit
                         bool isEnum = false;
                         bool isFlags = false;
                         bool isBytes = false;
+                        bool isSpan = false;
                         bool isHashObj = false;
                         bool isWrapperName = false;
                         bool isWrapperPath = false;
@@ -12412,7 +12425,8 @@ namespace bindemit
                         if (method.windowLengthByPointer.count(paramIndex) > 0)
                         {
                             SurfaceParam windowParam;
-                            windowParam.type = "byte[]";
+                            windowParam.type = copiedSpan ? "global::System.ReadOnlySpan<byte>" : "byte[]";
+                            windowParam.isSpan = copiedSpan;
                             windowParam.name = parameter.second;
                             windowParam.isBytes = true;
                             surfaceParams.push_back(windowParam);
@@ -12719,7 +12733,7 @@ namespace bindemit
                     std::string surfaceSignature = method.name + "(";
                     for (std::size_t i = 0; i < surfaceParams.size(); ++i)
                     {
-                        if (surfaceParams[i].isOut)
+                        if (surfaceParams[i].isOut || (copiedSpan && surfaceParams[i].name == method.requiredCopyParam))
                         {
                             continue;
                         }
@@ -12734,7 +12748,7 @@ namespace bindemit
                     // 已释放的表面对象：调用 MUST 在托管侧被挡下（ObjectDisposedException），不得进入 thunk。
                     cs += "            if (lease.Disposed) { throw new ObjectDisposedException(\"" + shape.name +
                           "\"); }\n";
-                    if (!method.requiredCopyParam.empty())
+                    if (!copiedSpan && !method.requiredCopyParam.empty())
                     {
                         const auto& flag = method.requiredCopyParam;
                         cs += "            if (!" + flag + ") throw new ArgumentException(\"Managed byte uploads require a copy\", nameof(" + flag + "));\n";
@@ -12757,6 +12771,10 @@ namespace bindemit
                         {
                             cs += "            byte[] " + param.name + "Bytes = System.Text.Encoding.UTF8.GetBytes(" +
                                   param.name + ");\n";
+                        }
+                        else if (param.isSpan)
+                        {
+                            cs += "            if (" + param.name + ".IsEmpty) throw new ArgumentException(\"Empty byte upload\", nameof(" + param.name + "));\n";
                         }
                         else if (param.isBytes)
                         {
@@ -12850,7 +12868,10 @@ namespace bindemit
                             abiArgs += ", (void*)" + param.name;
                             continue;
                         }
-                        abiArgs += ", " + (param.isBool ? "(" + param.name + " ? 1 : 0)" : param.name);
+                        if (copiedSpan && param.name == method.requiredCopyParam)
+                            abiArgs += ", 1";
+                        else
+                            abiArgs += ", " + (param.isBool ? "(" + param.name + " ? 1 : 0)" : param.name);
                     }
 
                     std::string callBody;
@@ -13035,7 +13056,7 @@ namespace bindemit
                                     method.name + "(m_lease";
                     for (SurfaceParam const& param : surfaceParams)
                     {
-                        if (!param.isOut)
+                        if (!param.isOut && !(copiedSpan && param.name == method.requiredCopyParam))
                         {
                             surfaceClass += ", " + param.name;
                         }

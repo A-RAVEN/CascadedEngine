@@ -300,7 +300,9 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | T8d | `evaluate-managed-map-granularity` | 05:40 | 已归档。两轮 115,200 批。四后台 256 项从 4 切到 32 块，集中重项 P50 下降 64% 至 66%，均匀轻项上升 124% 至 136%，保持默认策略。 |
 | S5 | `generate-project-shader-parameters` | 06:25 | 已归档。清单统一生成或只读检查同库多个模块，保护手改文件和失败前快照，Mesh3D 保留原命令，双后端 22 个编辑器场景通过。 |
 | R1 | `add-managed-render-gallery` | 07:30 | 已归档。独立 C# 示例含渐变三角形、像素画纹理和双材质。12 组离屏回读与既有视口通过，显式窗口入口尚未人工观察。 |
-| R2 | `generate-span-graph-uploads` | 07:46 | 审计并生成 GPUGraph 的 ReadOnlySpan<byte> 上传入口，保留数组调用与同步复制约束，实测分配和回读。 |
+| R2 | `generate-span-graph-uploads` | 07:46 | 已归档。生成只读跨度三参重载，原生槽位未变。64 次 16 KiB 具名上传的调用线程分配从 1,052,160 B 降至 2,048 B，12 组像素保持一致。 |
+| R2b | `verify-viewport-script-activation` | 06:35 | 追查编辑器切换渲染脚本偶发超时，区分编译版本、待生效与实际切换，验收停止试玩后的新画面。 |
+| R3a | `audit-managed-handle-encoding` | 07:15 | 定位图上传和资源句柄名称的剩余托管分配，区分无名句柄、短名、长名和多字节输入。 |
 
 ### 游戏运行时与编辑器的后续方向
 

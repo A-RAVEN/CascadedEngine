@@ -1,0 +1,34 @@
+vulkan
+[托管侧] [graph-upload] size=64 count=64 pair=0 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=1 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=2 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=3 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=4 array=7680 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=0 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=1 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=2 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=3 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=4 array=69120 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=0 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=1 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=2 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=3 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=4 array=1052160 span=2048
+[graph-upload] verified span copies after GC
+d3d12
+[托管侧] [graph-upload] size=64 count=64 pair=0 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=1 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=2 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=3 array=7680 span=2048
+[托管侧] [graph-upload] size=64 count=64 pair=4 array=7680 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=0 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=1 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=2 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=3 array=69120 span=2048
+[托管侧] [graph-upload] size=1024 count=64 pair=4 array=69120 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=0 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=1 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=2 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=3 array=1052160 span=2048
+[托管侧] [graph-upload] size=16384 count=64 pair=4 array=1052160 span=2048
+[graph-upload] verified span copies after GC

@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -1010,6 +1011,8 @@ def check_native_shapes(product_dir: Path) -> list[str]:
             problems.append(f"  IBindNativeShape：内存窗托管表面里没有 `{line}`")
     # 裸指针不进托管表面：这条形状的托管签名里不许出现 `IntPtr` / `void*`。
     for line in re.findall(r"public void UploadWindow\([^)]*\)", cs):
+        if "Span<" in line:
+            problems.append("  IBindNativeShape：未声明强制复制的 UploadWindow 不能公开 Span")
         if "IntPtr" in line or "void*" in line:
             problems.append(f"  IBindNativeShape：内存窗的托管签名把裸指针暴露出来了：`{line}`")
     # 1.2：记录两段式投影（design D8）—— C ABI 两个伴生（Len / Copy），托管表面收记录副本，
@@ -1492,6 +1495,50 @@ def is_companion(name: str) -> bool:
     return name.startswith(COMPANION_PREFIXES) or name.endswith(COMPANION_SUFFIXES)
 
 
+def check_copy_overloads(product_dir, interface, cs, surface, slots, members, problems):
+    """Account for one additional managed overload per proven, single, copied byte window."""
+    model = product_dir / f"{interface}.binding-model.json"
+    span = "global::System.ReadOnlySpan<byte>"
+    expected = []
+    if model.is_file():
+        methods = json.loads(model.read_bytes())["methods"]
+        for method in methods:
+            params = method.get("parameters", [])
+            windows = [p["name"] for p in params if p["passing"] == "copy"]
+            flags = [p["name"] for p in params if p["passing"] == "require-true"]
+            if len(windows) != 1 or len(flags) != 1:
+                continue
+            slot = method["slot"]
+            name = method["signature"].split("(", 1)[0].split("::")[-1]
+            data, flag = windows[0], flags[0]
+            # Start from the actual array wrapper for this ABI slot, including all handle expansion.
+            calls = re.findall(r"^        public static \S+ " + re.escape(name) +
+                               r"\(([^\n]*)\)\n        \{\n(.*?)^        \}", cs, re.M | re.S)
+            marker = f"Bindings.{slot}(lease.Self"
+            arrays = [(args, body) for args, body in calls if f"byte[] {data}" in args and marker in body]
+            if slot not in slots or len(arrays) != 1:
+                problems.append(f"  {interface}.{slot}: missing unique array binding for copied byte window")
+                continue
+            args, body = arrays[0]
+            span_args = args.replace(f"byte[] {data}", f"{span} {data}").replace(f", bool {flag}", "")
+            legacy_call = next(line.strip() for line in body.splitlines() if marker in line)
+            literal = f"({flag} ? 1 : 0)"
+            wanted = legacy_call.replace(literal, "1")
+            variants = [b for a, b in calls if a == span_args]
+            if (literal not in legacy_call or len(variants) != 1 or wanted not in variants[0] or
+                    f"fixed (byte* {data}Ptr = {data})" not in variants[0] or
+                    f"{data}Ptr, (ulong){data}.Length" not in wanted or
+                    f"if ({data}.IsEmpty)" not in variants[0]):
+                problems.append(f"  {interface}.{slot}: incorrect span pointer, length or copy policy")
+            expected.append((name, span_args.split(", ", 1)[1]))
+            if name in members:
+                members.remove(name)  # The original array overload is still required by normal alignment.
+    actual = [(name, args) for name, args in re.findall(r"^        public \S+ (\w+)\((.*)\)$", surface, re.M)
+              if "ReadOnlySpan<byte>" in args]
+    if sorted(actual) != sorted(expected):
+        problems.append(f"  {interface}: copied span projections differ: {actual} expected {expected}")
+
+
 def check_alignment(product_dir: Path) -> list[str]:
     """C++ 侧与 C# 侧的对齐，分两层判（任务 1.3 + 5.1）。
 
@@ -1607,7 +1654,8 @@ def check_alignment(product_dir: Path) -> list[str]:
         if not path.is_file():
             problems.append(f"  {interface}（表面层）：缺 {interface}.Bindings.cs")
             continue
-        blocks = type_blocks(path.read_text(encoding="utf-8", errors="replace"))
+        cs = path.read_text(encoding="utf-8", errors="replace")
+        blocks = type_blocks(cs)
         surfaces = [block for block in blocks
                     if block["visibility"] == "public" and block["kind"] == "class"
                     and "IDisposable" in block["rest"]]
@@ -1625,6 +1673,7 @@ def check_alignment(product_dir: Path) -> list[str]:
         skip = two_step_bases.get(interface, set())
         members = [name for name in members if name not in skip]
         expected = cpp_pairs.get(interface, [])
+        check_copy_overloads(product_dir, interface, cs, surface["body"], expected, members, problems)
         if short in NATIVE_INTERFACES:
             # 原生四类的函数表名带重载后缀（`SetImage_2`）与实例化形态（`SetValue_float3`）：
             # 都归一到表面里的同名成员再比**多重集**（重载/实例化的顺序不是契约，个数是）。

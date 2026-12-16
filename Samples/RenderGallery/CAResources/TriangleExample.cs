@@ -26,7 +26,7 @@ public sealed class TriangleExample : IViewportPipeline
 
         var buffer = Gfx.BufferHandle.FromName("vertices");
         frame.Graph.AllocBuffer(buffer, new Gfx.GPUBufferDescriptor { count = 3, stride = 20 })
-            .ScheduleData(buffer, MemoryMarshal.AsBytes(vertices.AsSpan()).ToArray(), 0, true);
+            .ScheduleData(buffer, MemoryMarshal.AsBytes(vertices.AsSpan()), 0);
         var draw = DrawCall.New().SetVertexBuffer("mesh", buffer).Draw(3);
         var batch = DrawCallBatch.New().VertexStream("mesh", layout).DrawCall(draw);
         var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(.04f, .07f, .13f, 1));

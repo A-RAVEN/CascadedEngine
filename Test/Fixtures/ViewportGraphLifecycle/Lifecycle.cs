@@ -195,6 +195,9 @@ public sealed class Lifecycle : IGameScript, IProjectRendering
                         Reject(action, () => frame.Clear(other, Vector4.One));
                     break;
                 case "expired-graph": Reject(action, () => expired.Rast(pass)); break;
+                case "expired-upload":
+                    Reject(action, () => expired.ScheduleData(BufferHandle.FromName("expired"), new byte[] { 1 }.AsSpan(), 0));
+                    break;
                 case "expired-execute": Reject(action, () => frame.Device.ExecuteGraph(expired)); break;
                 case "caught-expired":
                     // The intervening successful owned-1 frame retired this graph's native lease.
