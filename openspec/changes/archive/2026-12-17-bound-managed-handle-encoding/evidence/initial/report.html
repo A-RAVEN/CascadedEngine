@@ -1,0 +1,850 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>资源名称直接编码 · 顺序、倒序与单项图录制</title>
+
+<style>
+body{max-width:1160px;margin:3rem auto;padding:0 4%;font:16px/1.7 system-ui;color:#19384a;background:#f6f9fa}
+h1,h2,h3{line-height:1.35}h2{margin-top:2em;color:#006860}div,pre{overflow:auto;background:white;border-radius:10px}
+table{border-collapse:collapse;width:100%;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
+td,th{text-align:right;white-space:nowrap;padding:7px 10px;border-bottom:1px solid #dfebed}
+th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first-child{text-align:left}
+pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
+</style>
+<h1>资源名称直接编码 · 顺序、倒序与单项图录制</h1>
+<p><strong>早期实现，已修订。</strong> 第一版有界转换的跨进程测量。该版本直接尝试写入不超过 256 字节的临时空间，超出后转为原来的数组。固定顺序、倒序和单项间波动明显，部分输入退化。保留本次记录供复核。</p>
+
+<h2>怎样读表</h2>
+<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。主表使用 P50，展开尾部耗时可查总耗时 P95。两列绝对值为各进程对应分位数的中位数，变化列为逐对相对差的中位数。至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>
+<p>2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · 禁用分层编译 · Tracy 未连接 · Windows-10-10.0.26300-SP0 · 基准提交 2895824a73</p>
+<h2>vulkan · 预建句柄连续上传四字节 · 后台预算 0 · 基线 array</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>42,000.00</td><td>54,400.00</td><td>+29.52%</td><td>+32.24%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>43,100.00</td><td>56,000.00</td><td>+29.93%</td><td>+31.26%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>43,800.00</td><td>56,900.00</td><td>+29.91%</td><td>+28.39%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,500.00</td><td>60,700.00</td><td>+27.79%</td><td>+23.41%</td><td>回退</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>48,000.00</td><td>60,800.00</td><td>+26.67%</td><td>+31.29%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,900.00</td><td>64,300.00</td><td>+26.33%</td><td>+27.71%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>260,200.00</td><td>309,100.00</td><td>+18.79%</td><td>+27.03%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>264,600.00</td><td>305,300.00</td><td>+15.38%</td><td>+26.08%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>258,700.00</td><td>315,600.00</td><td>+21.99%</td><td>+23.06%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>265,400.00</td><td>323,400.00</td><td>+22.59%</td><td>+20.49%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,365,200.00</td><td>2,800,100.00</td><td>+7.42%</td><td>+11.63%</td><td>不确定</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,554,000.00</td><td>2,698,600.00</td><td>+6.06%</td><td>+83.67%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开尾部耗时 P95</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>45,400.00</td><td>56,300.00</td><td>+30.02%</td><td>+29.32%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,600.00</td><td>58,700.00</td><td>+32.51%</td><td>+43.98%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>48,700.00</td><td>58,700.00</td><td>+30.16%</td><td>+24.95%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>52,600.00</td><td>64,200.00</td><td>+32.64%</td><td>+27.36%</td><td>回退</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,300.00</td><td>64,700.00</td><td>+29.14%</td><td>+31.23%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>55,000.00</td><td>66,000.00</td><td>+22.45%</td><td>+29.83%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>265,000.00</td><td>318,700.00</td><td>+20.26%</td><td>+26.38%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>270,200.00</td><td>313,900.00</td><td>+16.17%</td><td>+30.73%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>267,000.00</td><td>322,600.00</td><td>+21.32%</td><td>+25.45%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>277,600.00</td><td>330,000.00</td><td>+23.46%</td><td>+16.26%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,434,300.00</td><td>3,042,600.00</td><td>+26.92%</td><td>+11.83%</td><td>回退</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,622,600.00</td><td>2,825,300.00</td><td>+7.48%</td><td>+92.91%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+3.00%</td><td>-2.70%</td><td>+75.43%</td><td>+45.83%</td><td>+29.52%</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-3.52%</td><td>-9.69%</td><td>+95.20%</td><td>+49.00%</td><td>+30.02%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+3.74%</td><td>-2.13%</td><td>+81.50%</td><td>+47.19%</td><td>+29.93%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-0.39%</td><td>-10.50%</td><td>+195.63%</td><td>+51.84%</td><td>+32.51%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-0.20%</td><td>-5.08%</td><td>+78.48%</td><td>+44.44%</td><td>+29.91%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-1.74%</td><td>-10.68%</td><td>+171.69%</td><td>+39.37%</td><td>+30.16%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+1.69%</td><td>-5.16%</td><td>+75.21%</td><td>+44.24%</td><td>+27.79%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+5.24%</td><td>-14.26%</td><td>+198.59%</td><td>+47.20%</td><td>+32.64%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+0.19%</td><td>-6.44%</td><td>+75.08%</td><td>+43.91%</td><td>+26.67%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+1.24%</td><td>-9.34%</td><td>+70.85%</td><td>+44.30%</td><td>+29.14%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+2.53%</td><td>-6.59%</td><td>+71.01%</td><td>+41.88%</td><td>+26.33%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+1.40%</td><td>-10.36%</td><td>+85.84%</td><td>+33.85%</td><td>+22.45%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-2.95%</td><td>-9.47%</td><td>+64.08%</td><td>+40.87%</td><td>+18.79%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-4.28%</td><td>-11.04%</td><td>+118.50%</td><td>+42.74%</td><td>+20.26%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-6.57%</td><td>-11.36%</td><td>+62.35%</td><td>+37.05%</td><td>+15.38%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-6.79%</td><td>-11.36%</td><td>+102.65%</td><td>+39.76%</td><td>+16.17%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-2.85%</td><td>-4.62%</td><td>+87.08%</td><td>+44.52%</td><td>+21.99%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-0.67%</td><td>-7.27%</td><td>+137.29%</td><td>+59.88%</td><td>+21.32%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-5.14%</td><td>-6.37%</td><td>+72.77%</td><td>+47.21%</td><td>+22.59%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-4.54%</td><td>-8.14%</td><td>+82.45%</td><td>+74.57%</td><td>+23.46%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-1.13%</td><td>-7.17%</td><td>+67.56%</td><td>+60.31%</td><td>+7.42%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+1.72%</td><td>-2.42%</td><td>+80.60%</td><td>+68.26%</td><td>+26.92%</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+5.66%</td><td>+2.24%</td><td>+49.40%</td><td>+39.94%</td><td>+6.06%</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+6.47%</td><td>+3.70%</td><td>+50.78%</td><td>+44.24%</td><td>+7.48%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;array&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ],
+  &quot;bounded&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ]
+}</pre></details>
+<h2>d3d12 · 预建句柄连续上传四字节 · 后台预算 0 · 基线 array</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,000.00</td><td>49,100.00</td><td>+7.57%</td><td>+110.47%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>49,100.00</td><td>50,600.00</td><td>+10.85%</td><td>+107.88%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,400.00</td><td>51,600.00</td><td>+7.06%</td><td>+105.05%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>54,100.00</td><td>55,500.00</td><td>+6.77%</td><td>+98.19%</td><td>不确定</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>54,500.00</td><td>55,600.00</td><td>+6.69%</td><td>+96.20%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>58,500.00</td><td>59,700.00</td><td>+8.84%</td><td>+99.25%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>296,600.00</td><td>292,700.00</td><td>+8.43%</td><td>+97.88%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>302,300.00</td><td>297,100.00</td><td>+6.42%</td><td>+100.25%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>289,700.00</td><td>312,900.00</td><td>+16.74%</td><td>+108.50%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>289,400.00</td><td>323,100.00</td><td>+19.62%</td><td>+100.33%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,559,800.00</td><td>2,812,800.00</td><td>+12.08%</td><td>+119.33%</td><td>不确定</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,489,100.00</td><td>2,692,700.00</td><td>+8.18%</td><td>+124.95%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开尾部耗时 P95</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>58,000.00</td><td>56,300.00</td><td>-7.93%</td><td>+119.86%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>52,000.00</td><td>54,400.00</td><td>+10.57%</td><td>+273.16%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>53,800.00</td><td>53,700.00</td><td>+6.61%</td><td>+276.97%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>56,700.00</td><td>61,200.00</td><td>+5.72%</td><td>+226.95%</td><td>不确定</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>58,000.00</td><td>60,400.00</td><td>+12.93%</td><td>+118.09%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>62,300.00</td><td>63,100.00</td><td>+11.08%</td><td>+164.86%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>305,000.00</td><td>301,000.00</td><td>+7.50%</td><td>+115.58%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>309,100.00</td><td>308,300.00</td><td>+8.55%</td><td>+137.90%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>301,600.00</td><td>345,100.00</td><td>+17.27%</td><td>+190.48%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>298,700.00</td><td>337,200.00</td><td>+14.73%</td><td>+193.92%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,637,000.00</td><td>3,179,800.00</td><td>+31.50%</td><td>+132.96%</td><td>不确定</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,719,400.00</td><td>2,776,600.00</td><td>+0.69%</td><td>+132.37%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+20.64%</td><td>-9.16%</td><td>+7.57%</td><td>-39.59%</td><td>+16.08%</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-25.80%</td><td>-7.93%</td><td>-3.91%</td><td>-44.81%</td><td>+30.63%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+20.16%</td><td>-7.71%</td><td>+10.85%</td><td>-51.19%</td><td>+16.06%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+21.54%</td><td>-13.17%</td><td>+13.23%</td><td>-66.93%</td><td>+10.57%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+15.87%</td><td>-9.54%</td><td>+7.06%</td><td>-52.56%</td><td>+15.70%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+10.41%</td><td>-33.46%</td><td>+6.61%</td><td>-67.83%</td><td>+16.74%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+15.71%</td><td>-7.67%</td><td>+6.77%</td><td>-44.22%</td><td>+17.09%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+16.93%</td><td>-9.63%</td><td>+5.72%</td><td>-62.32%</td><td>+17.88%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+13.03%</td><td>-6.24%</td><td>+6.69%</td><td>-46.22%</td><td>+16.46%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+12.93%</td><td>-5.48%</td><td>+40.73%</td><td>-71.65%</td><td>+17.45%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+11.97%</td><td>-4.48%</td><td>+8.84%</td><td>-44.57%</td><td>+16.21%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+11.08%</td><td>-8.68%</td><td>+15.84%</td><td>-61.46%</td><td>+15.71%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+8.43%</td><td>+1.12%</td><td>+9.96%</td><td>-57.30%</td><td>+9.92%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+7.77%</td><td>+1.84%</td><td>+8.40%</td><td>-66.32%</td><td>+7.50%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+6.42%</td><td>+5.47%</td><td>+10.44%</td><td>-50.97%</td><td>+11.20%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+8.22%</td><td>+47.73%</td><td>+8.55%</td><td>-65.05%</td><td>+11.54%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+14.53%</td><td>+32.53%</td><td>+16.74%</td><td>-49.30%</td><td>+17.45%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+14.42%</td><td>+91.63%</td><td>+29.53%</td><td>-58.73%</td><td>+17.27%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+13.41%</td><td>+33.48%</td><td>+22.21%</td><td>-48.05%</td><td>+19.62%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+14.73%</td><td>+73.16%</td><td>+35.46%</td><td>-63.15%</td><td>+11.28%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+12.08%</td><td>+70.29%</td><td>+9.56%</td><td>-53.76%</td><td>+17.08%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+19.92%</td><td>+68.05%</td><td>+34.26%</td><td>-49.86%</td><td>+31.50%</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+14.39%</td><td>+114.60%</td><td>+1.37%</td><td>-37.16%</td><td>+8.18%</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+12.98%</td><td>+115.23%</td><td>+0.69%</td><td>-42.24%</td><td>-17.92%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;array&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ],
+  &quot;bounded&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ]
+}</pre></details>
+<h2>vulkan · 预建句柄连续上传四字节 · 倒序 · 后台预算 0 · 基线 array</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,410,200.00</td><td>2,616,900.00</td><td>+10.69%</td><td>+18.04%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,379,400.00</td><td>2,846,300.00</td><td>+19.90%</td><td>+9.29%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>287,300.00</td><td>318,600.00</td><td>+11.55%</td><td>+16.49%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>283,300.00</td><td>303,900.00</td><td>+9.11%</td><td>+18.79%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>289,000.00</td><td>282,300.00</td><td>-0.78%</td><td>+18.99%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>284,500.00</td><td>274,600.00</td><td>-0.11%</td><td>+16.35%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>53,400.00</td><td>56,700.00</td><td>+6.18%</td><td>+17.09%</td><td>不确定</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,500.00</td><td>54,200.00</td><td>+7.33%</td><td>+17.17%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,200.00</td><td>54,000.00</td><td>+7.57%</td><td>+21.17%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,000.00</td><td>50,600.00</td><td>+7.66%</td><td>+18.16%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>45,900.00</td><td>50,600.00</td><td>+10.24%</td><td>+19.72%</td><td>不确定</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>43,300.00</td><td>49,000.00</td><td>+13.16%</td><td>+18.54%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开尾部耗时 P95</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,607,500.00</td><td>2,967,500.00</td><td>+13.81%</td><td>+44.50%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,561,000.00</td><td>3,021,700.00</td><td>+17.22%</td><td>+8.96%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>292,400.00</td><td>333,000.00</td><td>+18.06%</td><td>+16.13%</td><td>回退</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>287,800.00</td><td>309,700.00</td><td>+11.43%</td><td>+18.68%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>303,000.00</td><td>291,200.00</td><td>-4.62%</td><td>+18.68%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>287,600.00</td><td>280,600.00</td><td>+1.15%</td><td>+15.31%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>56,800.00</td><td>58,700.00</td><td>+3.35%</td><td>+23.71%</td><td>不确定</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>51,600.00</td><td>57,800.00</td><td>+12.02%</td><td>+18.56%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>54,800.00</td><td>60,100.00</td><td>+9.67%</td><td>+25.62%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>49,200.00</td><td>53,500.00</td><td>+8.74%</td><td>+22.10%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,400.00</td><td>55,500.00</td><td>+17.09%</td><td>+76.77%</td><td>不确定</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>44,900.00</td><td>52,500.00</td><td>+16.93%</td><td>+18.91%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+10.69%</td><td>+20.54%</td><td>+52.22%</td><td>+1.64%</td><td>-1.88%</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+13.81%</td><td>+30.45%</td><td>+56.17%</td><td>+7.50%</td><td>+2.14%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+26.86%</td><td>+19.90%</td><td>+48.52%</td><td>-7.24%</td><td>-3.93%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+28.08%</td><td>+17.22%</td><td>+51.22%</td><td>-5.86%</td><td>-8.70%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+28.20%</td><td>+11.55%</td><td>+53.77%</td><td>+0.95%</td><td>-9.61%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+31.86%</td><td>+18.06%</td><td>+58.18%</td><td>+3.00%</td><td>-9.34%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+27.16%</td><td>+9.11%</td><td>+62.04%</td><td>+1.57%</td><td>-8.40%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+27.34%</td><td>+11.43%</td><td>+59.88%</td><td>-0.58%</td><td>-7.40%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+15.85%</td><td>-2.32%</td><td>+50.46%</td><td>-0.78%</td><td>-15.81%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+16.29%</td><td>-4.62%</td><td>+50.51%</td><td>-8.19%</td><td>-14.55%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+15.49%</td><td>-10.11%</td><td>+46.21%</td><td>-0.11%</td><td>-15.08%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+17.18%</td><td>-14.29%</td><td>+43.88%</td><td>+1.15%</td><td>-12.16%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+19.82%</td><td>-3.05%</td><td>+46.81%</td><td>+6.18%</td><td>-11.94%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+17.21%</td><td>-3.77%</td><td>+38.26%</td><td>+3.35%</td><td>-17.08%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+18.91%</td><td>-2.07%</td><td>+47.93%</td><td>+7.33%</td><td>-12.78%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+22.65%</td><td>-5.60%</td><td>+55.82%</td><td>+12.02%</td><td>-13.96%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+17.84%</td><td>-6.57%</td><td>+46.74%</td><td>+7.57%</td><td>-9.54%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+27.82%</td><td>-18.17%</td><td>+53.12%</td><td>+9.67%</td><td>-9.20%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+18.64%</td><td>-5.82%</td><td>+44.63%</td><td>+7.66%</td><td>-10.12%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+25.12%</td><td>-5.76%</td><td>+47.83%</td><td>+8.74%</td><td>-18.77%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+23.38%</td><td>-5.85%</td><td>+46.06%</td><td>+10.24%</td><td>-5.20%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+31.98%</td><td>-6.27%</td><td>+52.05%</td><td>+17.09%</td><td>-9.75%</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+19.25%</td><td>-8.06%</td><td>+44.12%</td><td>+13.16%</td><td>-5.41%</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+20.89%</td><td>-19.60%</td><td>+49.64%</td><td>+16.93%</td><td>-6.25%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;array&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ],
+  &quot;bounded&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ]
+}</pre></details>
+<h2>d3d12 · 预建句柄连续上传四字节 · 倒序 · 后台预算 0 · 基线 array</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,932,400.00</td><td>2,590,000.00</td><td>-3.12%</td><td>+100.50%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,886,300.00</td><td>2,583,300.00</td><td>-9.75%</td><td>+117.51%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>320,700.00</td><td>268,100.00</td><td>+0.61%</td><td>+113.60%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>307,400.00</td><td>263,400.00</td><td>-0.04%</td><td>+107.11%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>304,600.00</td><td>248,300.00</td><td>-6.21%</td><td>+105.82%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>293,300.00</td><td>243,100.00</td><td>-6.09%</td><td>+121.24%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>56,700.00</td><td>49,200.00</td><td>-3.87%</td><td>+116.63%</td><td>不确定</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>53,400.00</td><td>45,500.00</td><td>-3.81%</td><td>+115.68%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>54,600.00</td><td>45,700.00</td><td>-4.70%</td><td>+116.18%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,400.00</td><td>42,500.00</td><td>-3.20%</td><td>+286.49%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>50,000.00</td><td>42,700.00</td><td>-1.62%</td><td>+120.92%</td><td>不确定</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,100.00</td><td>41,000.00</td><td>-0.49%</td><td>+105.94%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开尾部耗时 P95</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>3,219,900.00</td><td>2,887,500.00</td><td>+0.29%</td><td>+103.85%</td><td>不确定</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>2,967,500.00</td><td>2,744,100.00</td><td>-7.53%</td><td>+129.65%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>333,300.00</td><td>274,800.00</td><td>+1.56%</td><td>+193.64%</td><td>不确定</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>313,800.00</td><td>269,700.00</td><td>+0.00%</td><td>+209.12%</td><td>不确定</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>318,200.00</td><td>253,100.00</td><td>-8.32%</td><td>+119.19%</td><td>不确定</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>299,300.00</td><td>248,500.00</td><td>-7.55%</td><td>+218.82%</td><td>不确定</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>60,600.00</td><td>51,300.00</td><td>-5.31%</td><td>+279.69%</td><td>不确定</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>58,500.00</td><td>53,800.00</td><td>-7.69%</td><td>+118.99%</td><td>不确定</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>58,300.00</td><td>49,300.00</td><td>-8.56%</td><td>+241.55%</td><td>不确定</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>51,800.00</td><td>44,100.00</td><td>-5.58%</td><td>+309.87%</td><td>不确定</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>51,400.00</td><td>46,500.00</td><td>-3.90%</td><td>+321.59%</td><td>不确定</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>47,900.00</td><td>44,800.00</td><td>-6.70%</td><td>+116.11%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-3.12%</td><td>-11.68%</td><td>-52.38%</td><td>-0.55%</td><td>+65.03%</td></tr><tr><td>image-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+0.29%</td><td>-10.32%</td><td>-50.96%</td><td>+5.54%</td><td>+85.92%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-12.81%</td><td>-9.75%</td><td>-53.00%</td><td>+0.86%</td><td>+27.82%</td></tr><tr><td>buffer-long</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-9.38%</td><td>-7.53%</td><td>-53.91%</td><td>+1.14%</td><td>+24.81%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-18.34%</td><td>+4.93%</td><td>-51.96%</td><td>+0.61%</td><td>+23.45%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-19.11%</td><td>+3.27%</td><td>-65.96%</td><td>+1.56%</td><td>+23.25%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-17.35%</td><td>+5.99%</td><td>-54.71%</td><td>-0.04%</td><td>+20.98%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-17.37%</td><td>+4.35%</td><td>-69.66%</td><td>+0.00%</td><td>+21.41%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-22.98%</td><td>-1.84%</td><td>-57.88%</td><td>-6.21%</td><td>+11.10%</td></tr><tr><td>image-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-23.77%</td><td>-1.94%</td><td>-64.23%</td><td>-8.32%</td><td>+9.77%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-24.71%</td><td>-4.28%</td><td>-58.18%</td><td>-6.09%</td><td>+9.34%</td></tr><tr><td>buffer-n256</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-24.21%</td><td>-3.28%</td><td>-69.98%</td><td>-7.55%</td><td>+9.42%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-24.57%</td><td>-3.87%</td><td>-56.20%</td><td>-1.99%</td><td>+9.52%</td></tr><tr><td>image-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-25.72%</td><td>-5.31%</td><td>-62.22%</td><td>-5.18%</td><td>+3.63%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-24.58%</td><td>-3.75%</td><td>-55.70%</td><td>-3.81%</td><td>+7.87%</td></tr><tr><td>buffer-unicode</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-25.08%</td><td>-1.65%</td><td>-53.63%</td><td>-7.69%</td><td>-0.34%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-24.87%</td><td>-4.70%</td><td>-54.71%</td><td>-2.97%</td><td>+7.14%</td></tr><tr><td>image-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-20.87%</td><td>-5.14%</td><td>-66.47%</td><td>-8.56%</td><td>+7.89%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-22.91%</td><td>-3.20%</td><td>-54.40%</td><td>-2.53%</td><td>+5.36%</td></tr><tr><td>buffer-ascii</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-24.26%</td><td>-5.58%</td><td>-58.82%</td><td>-2.47%</td><td>+11.00%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-21.22%</td><td>+0.00%</td><td>-53.78%</td><td>-1.62%</td><td>+11.40%</td></tr><tr><td>image-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-21.05%</td><td>-3.90%</td><td>-68.17%</td><td>-1.13%</td><td>+13.81%</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-21.35%</td><td>+0.70%</td><td>-53.42%</td><td>-0.49%</td><td>+8.92%</td></tr><tr><td>buffer-external</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>-17.65%</td><td>+0.65%</td><td>-56.76%</td><td>-6.70%</td><td>+16.08%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;array&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ],
+  &quot;bounded&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ]
+}</pre></details>
+<h2>vulkan · 预建句柄连续上传四字节 · 单独运行 257 字节 · 后台预算 0 · 基线 array</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>245,300.00</td><td>252,900.00</td><td>+1.88%</td><td>+48.57%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>250,500.00</td><td>254,100.00</td><td>+0.49%</td><td>+50.93%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开尾部耗时 P95</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>253,000.00</td><td>268,400.00</td><td>+3.20%</td><td>+62.97%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>257,100.00</td><td>258,000.00</td><td>+0.44%</td><td>+65.97%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+1.88%</td><td>+3.10%</td><td>+11.96%</td><td>-11.57%</td><td>-56.82%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+9.69%</td><td>+3.20%</td><td>+14.64%</td><td>-12.06%</td><td>-69.19%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+0.49%</td><td>+1.93%</td><td>+9.30%</td><td>-9.20%</td><td>-53.09%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+0.44%</td><td>+1.10%</td><td>+9.14%</td><td>-10.62%</td><td>-54.23%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;array&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ],
+  &quot;bounded&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ]
+}</pre></details>
+<h2>d3d12 · 预建句柄连续上传四字节 · 单独运行 257 字节 · 后台预算 0 · 基线 array</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>278,400.00</td><td>386,400.00</td><td>+36.97%</td><td>+52.90%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>284,300.00</td><td>535,100.00</td><td>+85.86%</td><td>+46.18%</td><td>回退</td></tr></tbody></table></div>
+<details><summary>展开尾部耗时 P95</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>285,300.00</td><td>395,300.00</td><td>+37.83%</td><td>+65.89%</td><td>不确定</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>1–1</td><td>32</td><td>293,100.00</td><td>662,300.00</td><td>+125.96%</td><td>+52.87%</td><td>回退</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+78.23%</td><td>+7.35%</td><td>+110.88%</td><td>+0.15%</td><td>+36.97%</td></tr><tr><td>buffer-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+126.48%</td><td>+8.17%</td><td>+206.83%</td><td>+1.50%</td><td>+37.83%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+85.86%</td><td>+6.49%</td><td>+151.92%</td><td>+1.07%</td><td>+86.77%</td></tr><tr><td>image-n257</td><td>256</td><td>bounded</td><td>total_ns P95</td><td>14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066</td><td>+163.40%</td><td>+16.20%</td><td>+214.04%</td><td>+1.35%</td><td>+125.96%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;array&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ],
+  &quot;bounded&quot;: [
+    {
+      &quot;verified&quot;: true
+    },
+    {
+      &quot;verified&quot;: true
+    }
+  ]
+}</pre></details>
+<details><summary>复测参数与输入 SHA-256</summary><pre>[
+  {
+    &quot;title&quot;: &quot;资源名称直接编码 · 顺序、倒序与单项图录制&quot;,
+    &quot;config&quot;: &quot;2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · 禁用分层编译 · Tracy 未连接&quot;,
+    &quot;files&quot;: [
+      &quot;tmp/thread-review/handle-comparison/array/bin/GPUBackendTester.exe&quot;,
+      &quot;tmp/thread-review/handle-comparison/array/bin/Scripting.Managed.dll&quot;,
+      &quot;tmp/thread-review/handle-comparison/array/render-fixtures/GraphBuilders/GameScripts.dll&quot;,
+      &quot;tmp/thread-review/handle-comparison/array/bin/CSharpHost.dll&quot;,
+      &quot;tmp/thread-review/handle-comparison/bounded/bin/GPUBackendTester.exe&quot;,
+      &quot;tmp/thread-review/handle-comparison/bounded/bin/Scripting.Managed.dll&quot;,
+      &quot;tmp/thread-review/handle-comparison/bounded/render-fixtures/GraphBuilders/GameScripts.dll&quot;,
+      &quot;tmp/thread-review/handle-comparison/bounded/bin/CSharpHost.dll&quot;,
+      &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+      &quot;Tools/check_generated_graph.py&quot;
+    ],
+    &quot;groups&quot;: [
+      {
+        &quot;name&quot;: &quot;vulkan · 预建句柄连续上传四字节&quot;,
+        &quot;variants&quot;: [
+          &quot;array&quot;,
+          &quot;bounded&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;buffer-external&quot;,
+            256
+          ],
+          [
+            &quot;buffer-ascii&quot;,
+            256
+          ],
+          [
+            &quot;buffer-unicode&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n256&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n257&quot;,
+            256
+          ],
+          [
+            &quot;buffer-long&quot;,
+            256
+          ],
+          [
+            &quot;image-external&quot;,
+            256
+          ],
+          [
+            &quot;image-ascii&quot;,
+            256
+          ],
+          [
+            &quot;image-unicode&quot;,
+            256
+          ],
+          [
+            &quot;image-n256&quot;,
+            256
+          ],
+          [
+            &quot;image-n257&quot;,
+            256
+          ],
+          [
+            &quot;image-long&quot;,
+            256
+          ]
+        ],
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;python&quot;,
+          &quot;-B&quot;,
+          &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+          &quot;{variant}&quot;,
+          &quot;vulkan&quot;
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: true
+        },
+        &quot;min_samples&quot;: 32,
+        &quot;expected&quot;: {
+          &quot;buffer-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;d3d12 · 预建句柄连续上传四字节&quot;,
+        &quot;variants&quot;: [
+          &quot;array&quot;,
+          &quot;bounded&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;buffer-external&quot;,
+            256
+          ],
+          [
+            &quot;buffer-ascii&quot;,
+            256
+          ],
+          [
+            &quot;buffer-unicode&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n256&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n257&quot;,
+            256
+          ],
+          [
+            &quot;buffer-long&quot;,
+            256
+          ],
+          [
+            &quot;image-external&quot;,
+            256
+          ],
+          [
+            &quot;image-ascii&quot;,
+            256
+          ],
+          [
+            &quot;image-unicode&quot;,
+            256
+          ],
+          [
+            &quot;image-n256&quot;,
+            256
+          ],
+          [
+            &quot;image-n257&quot;,
+            256
+          ],
+          [
+            &quot;image-long&quot;,
+            256
+          ]
+        ],
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;python&quot;,
+          &quot;-B&quot;,
+          &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+          &quot;{variant}&quot;,
+          &quot;d3d12&quot;
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: true
+        },
+        &quot;min_samples&quot;: 32,
+        &quot;expected&quot;: {
+          &quot;buffer-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;vulkan · 预建句柄连续上传四字节 · 倒序&quot;,
+        &quot;variants&quot;: [
+          &quot;array&quot;,
+          &quot;bounded&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;buffer-external&quot;,
+            256
+          ],
+          [
+            &quot;buffer-ascii&quot;,
+            256
+          ],
+          [
+            &quot;buffer-unicode&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n256&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n257&quot;,
+            256
+          ],
+          [
+            &quot;buffer-long&quot;,
+            256
+          ],
+          [
+            &quot;image-external&quot;,
+            256
+          ],
+          [
+            &quot;image-ascii&quot;,
+            256
+          ],
+          [
+            &quot;image-unicode&quot;,
+            256
+          ],
+          [
+            &quot;image-n256&quot;,
+            256
+          ],
+          [
+            &quot;image-n257&quot;,
+            256
+          ],
+          [
+            &quot;image-long&quot;,
+            256
+          ]
+        ],
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;python&quot;,
+          &quot;-B&quot;,
+          &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+          &quot;{variant}&quot;,
+          &quot;vulkan&quot;,
+          &quot;--order&quot;,
+          &quot;reverse&quot;
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: true
+        },
+        &quot;min_samples&quot;: 32,
+        &quot;expected&quot;: {
+          &quot;buffer-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;d3d12 · 预建句柄连续上传四字节 · 倒序&quot;,
+        &quot;variants&quot;: [
+          &quot;array&quot;,
+          &quot;bounded&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;buffer-external&quot;,
+            256
+          ],
+          [
+            &quot;buffer-ascii&quot;,
+            256
+          ],
+          [
+            &quot;buffer-unicode&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n256&quot;,
+            256
+          ],
+          [
+            &quot;buffer-n257&quot;,
+            256
+          ],
+          [
+            &quot;buffer-long&quot;,
+            256
+          ],
+          [
+            &quot;image-external&quot;,
+            256
+          ],
+          [
+            &quot;image-ascii&quot;,
+            256
+          ],
+          [
+            &quot;image-unicode&quot;,
+            256
+          ],
+          [
+            &quot;image-n256&quot;,
+            256
+          ],
+          [
+            &quot;image-n257&quot;,
+            256
+          ],
+          [
+            &quot;image-long&quot;,
+            256
+          ]
+        ],
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;python&quot;,
+          &quot;-B&quot;,
+          &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+          &quot;{variant}&quot;,
+          &quot;d3d12&quot;,
+          &quot;--order&quot;,
+          &quot;reverse&quot;
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: true
+        },
+        &quot;min_samples&quot;: 32,
+        &quot;expected&quot;: {
+          &quot;buffer-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;buffer-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-external/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-ascii/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-unicode/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n256/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-long/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;vulkan · 预建句柄连续上传四字节 · 单独运行 257 字节&quot;,
+        &quot;variants&quot;: [
+          &quot;array&quot;,
+          &quot;bounded&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;buffer-n257&quot;,
+            256
+          ],
+          [
+            &quot;image-n257&quot;,
+            256
+          ]
+        ],
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;python&quot;,
+          &quot;-B&quot;,
+          &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+          &quot;{variant}&quot;,
+          &quot;vulkan&quot;,
+          &quot;--order&quot;,
+          &quot;n257&quot;
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: true
+        },
+        &quot;min_samples&quot;: 32,
+        &quot;expected&quot;: {
+          &quot;buffer-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;d3d12 · 预建句柄连续上传四字节 · 单独运行 257 字节&quot;,
+        &quot;variants&quot;: [
+          &quot;array&quot;,
+          &quot;bounded&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;buffer-n257&quot;,
+            256
+          ],
+          [
+            &quot;image-n257&quot;,
+            256
+          ]
+        ],
+        &quot;workers&quot;: 0,
+        &quot;cmd&quot;: [
+          &quot;python&quot;,
+          &quot;-B&quot;,
+          &quot;Test/GPUBackendTester/measure_handle_names.py&quot;,
+          &quot;{variant}&quot;,
+          &quot;d3d12&quot;,
+          &quot;--order&quot;,
+          &quot;n257&quot;
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: true
+        },
+        &quot;min_samples&quot;: 32,
+        &quot;expected&quot;: {
+          &quot;buffer-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;,
+          &quot;image-n257/256&quot;: &quot;14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066/14061280222994987139/11945961081603640707/15508103095635496795/6562281195290104066&quot;
+        }
+      }
+    ]
+  },
+  {
+    &quot;tmp/thread-review/handle-comparison/array/bin/GPUBackendTester.exe&quot;: &quot;a3c13717aed4f6ea9b5b8fda73ff64a1bcdc4a61d4eacd1e87afeb6731aa93d0&quot;,
+    &quot;tmp/thread-review/handle-comparison/array/bin/Scripting.Managed.dll&quot;: &quot;1ef1ef69c00cc029909266e4335a902aecd7d83c32e2ee4011187b4ad6e8b597&quot;,
+    &quot;tmp/thread-review/handle-comparison/array/render-fixtures/GraphBuilders/GameScripts.dll&quot;: &quot;a6cdb0b89a76939f9dfeadffaea05226bc38393a40df93051a61939fefc7ea8a&quot;,
+    &quot;tmp/thread-review/handle-comparison/array/bin/CSharpHost.dll&quot;: &quot;e30b644cfd43d1167d5eabb5620bc54d3d346a6cb21499daee30f759e4393bf0&quot;,
+    &quot;tmp/thread-review/handle-comparison/bounded/bin/GPUBackendTester.exe&quot;: &quot;a3c13717aed4f6ea9b5b8fda73ff64a1bcdc4a61d4eacd1e87afeb6731aa93d0&quot;,
+    &quot;tmp/thread-review/handle-comparison/bounded/bin/Scripting.Managed.dll&quot;: &quot;a71c5017cceb8e80610f51e254c8bb111deadc18fa3a46091603c5af7e34957b&quot;,
+    &quot;tmp/thread-review/handle-comparison/bounded/render-fixtures/GraphBuilders/GameScripts.dll&quot;: &quot;a6cdb0b89a76939f9dfeadffaea05226bc38393a40df93051a61939fefc7ea8a&quot;,
+    &quot;tmp/thread-review/handle-comparison/bounded/bin/CSharpHost.dll&quot;: &quot;e30b644cfd43d1167d5eabb5620bc54d3d346a6cb21499daee30f759e4393bf0&quot;,
+    &quot;Test/GPUBackendTester/measure_handle_names.py&quot;: &quot;31dff3d07ee474f06be73caee15c0fd644009ee969fa3b5596a234ce0a07a400&quot;,
+    &quot;Tools/check_generated_graph.py&quot;: &quot;ce86faa99d02a5e60b1c504dc5d1f7004b2a7cf61cb50a52b05942e14acb61da&quot;
+  }
+]</pre></details></html>

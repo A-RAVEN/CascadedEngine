@@ -14,7 +14,7 @@ TEST = "TestGeneratedGraph"
 BACKENDS = ("vulkan", "d3d12")
 
 
-def check_handle_names(text):
+def check_handle_names(text, *, bounded=True):
     if "[graph-name] verified external owners and UTF-8 bytes after GC" not in text:
         raise RuntimeError("缺少原生句柄类型与 UTF-8 名称回读")
     lengths = {"external": 0, "ascii": 6, "unicode": 10, "zero": 3, "surrogate": 3,
@@ -28,12 +28,16 @@ def check_handle_names(text):
         if (key not in pending or size != lengths[case] or count != 64 or create <= 0 or
                 encode < size * count or record > encode):
             raise RuntimeError(f"句柄分配样本异常 {row[0]}")
+        if bounded and size <= 256 and case != "surrogate" and record:
+            raise RuntimeError(f"短名称仍有临时分配 {row[0]}")
+        if not bounded and record != encode:
+            raise RuntimeError(f"旧版分配对照不匹配 {row[0]}")
         pending.remove(key)
     if pending:
         raise RuntimeError(f"缺少句柄分配样本 {sorted(pending)}")
 
 
-def run(backend, build, results, native_only):
+def run(backend, build, results, native_only, *, bounded=True):
     mode = "native" if native_only else "combined"
     stem = results / f"{mode}-{backend}"
     report = stem.with_suffix(".json")
@@ -75,7 +79,7 @@ def run(backend, build, results, native_only):
     if not native_only and "verified snapshot and three byte-identical images" not in text:
         raise RuntimeError("缺少托管快照及三份像素对照结果")
     if not native_only:
-        check_handle_names(text)
+        check_handle_names(text, bounded=bounded)
         if "[graph-upload] verified span copies after GC" not in text:
             raise RuntimeError("缺少跨度复制与 64 位偏移的图内验证")
         samples = re.findall(r"\[graph-upload\] size=(\d+) count=(\d+) pair=(\d+) array=(\d+) span=(\d+)", text)

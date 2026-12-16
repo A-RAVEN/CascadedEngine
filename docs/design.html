@@ -720,25 +720,31 @@ graph.ScheduleData(buffer, part, 0);
 Span&lt;byte&gt; pixel = stackalloc byte[] { 40, 238, 208, 255 };
 graph.ScheduleData(image, pixel, 0);</code></pre>
 <p>三个参数的调用只接受非空数据。返回时原生图已经完成复制，源内存可以立即复用。偏移是 <code>ulong</code>，请自行确认目标范围和像素格式。原来的 <code>ScheduleData(buffer, bytes, 0, true)</code> 仍然有效。两种入口都没有把源指针保留给 GPU。</p>
-<p>只有声明必须复制的单个字节范围才会得到新的重载。下表是每批 64 次上传到具名缓冲时，发起线程的托管分配。两后端各做五对，结果相同。左列路径从现有切片创建临时数组，已经持有完整字节数组的调用不需要这次转换。</p>
+<p>只有声明必须复制的单个字节范围才会得到新的重载。下表是每批 64 次上传到名为 <code>upload</code> 的缓冲时，发起线程的托管分配。两后端各做五对，结果相同。左列路径从现有切片创建临时数组，已经持有完整字节数组的调用不需要这次转换。</p>
 <table><thead><tr><th>单次大小</th><th>先转数组再上传</th><th>直接上传切片</th></tr></thead><tbody>
-<tr><td>64 B</td><td>7,680 B</td><td>2,048 B</td></tr>
-<tr><td>1 KiB</td><td>69,120 B</td><td>2,048 B</td></tr>
-<tr><td>16 KiB</td><td>1,052,160 B</td><td>2,048 B</td></tr>
+<tr><td>64 B</td><td>5,632 B</td><td>0 B</td></tr>
+<tr><td>1 KiB</td><td>67,072 B</td><td>0 B</td></tr>
+<tr><td>16 KiB</td><td>1,050,112 B</td><td>0 B</td></tr>
 </tbody></table>
 <p>这里统计托管分配，不含原生图自己的存储和 GPU 传输时间。一次调用仍包括资源句柄的传递。图像、缓冲两条路径都使用相同的原生函数表。</p>
 
 <h3 id="handle-cost">上传时还有哪些分配？</h3>
 <p>创建一个 <code>BufferHandle.FromName("upload")</code> 对象和把它传给原生图是两个步骤。若每次绘制用的都是同一个内部名字，可以把句柄保存在管线实例里。外部纹理、缓冲和视口目标受各自的所有者与帧生命周期约束，不能照此跨帧保存。</p>
-<p>上表中的 2,048 B 来自当时的名称编码。我们固定四字节载荷，先创建句柄，再分别测量单独编码和直接录制。每种输入在两端各跑五轮，每轮 64 次。创建一个缓冲句柄花 48 B，图像句柄花 56 B。下表只列复用句柄后的单次分配，取自本机 64 位 .NET 运行时。</p>
-<table><thead><tr><th>输入</th><th>UTF-8 长度</th><th>单独转成数组</th><th>初次测量的图录制</th></tr></thead><tbody>
-<tr><td>外部纹理或缓冲</td><td>0 B</td><td>0 B</td><td>0 B</td></tr>
-<tr><td><code>upload</code></td><td>6 B</td><td>32 B</td><td>32 B</td></tr>
-<tr><td><code>纹理🌏</code></td><td>10 B</td><td>40 B</td><td>40 B</td></tr>
-<tr><td>以表情结尾的名称</td><td>255 / 256 / 257 B</td><td>280 / 280 / 288 B</td><td>280 / 280 / 288 B</td></tr>
-<tr><td>长名称</td><td>4,096 B</td><td>4,120 B</td><td>4,120 B</td></tr>
+<p>早期版本每 64 次调用还要为 <code>upload</code> 的名称编码分配 2,048 B。我们固定四字节载荷，先创建句柄，再分别测量单独编码和直接录制。每种输入在两端各跑五轮，每轮 64 次。创建一个缓冲句柄花 48 B，图像句柄花 56 B。下表只列复用句柄后的单次分配，取自本机 64 位 .NET 运行时。</p>
+<table><thead><tr><th>输入</th><th>UTF-8 长度</th><th>单独转成数组</th><th>早期图录制</th><th>当前图录制</th></tr></thead><tbody>
+<tr><td>外部纹理或缓冲</td><td>0 B</td><td>0 B</td><td>0 B</td><td>0 B</td></tr>
+<tr><td><code>upload</code></td><td>6 B</td><td>32 B</td><td>32 B</td><td>0 B</td></tr>
+<tr><td><code>纹理🌏</code></td><td>10 B</td><td>40 B</td><td>40 B</td><td>0 B</td></tr>
+<tr><td>以表情结尾的名称</td><td>255 / 256 / 257 B</td><td>280 / 280 / 288 B</td><td>280 / 280 / 288 B</td><td>0 / 0 / 288 B</td></tr>
+<tr><td>长名称</td><td>4,096 B</td><td>4,120 B</td><td>4,120 B</td><td>4,120 B</td></tr>
 </tbody></table>
 <p>名称长度按 UTF-8 字节计。原生桥收到指针和长度后复制名称，图持有自己的资源键。测试会在回收托管内存后检查名称，包括中间的零字节和不成对代理项转换成的替换字符。这里没有测量驱动、原生堆或 GPU 的耗时。</p>
+
+<h4>边界和代价</h4>
+<p>直接调用把名称写进临时栈空间，单个入口的名称合计最多 256 B，多个参数会平分预算。空名跳过编码。放不下的名称仍完整转换为数组，长度不会截断。这里的结果适用于 <code>ScheduleData</code> 等直接调用，批次录制、普通字符串和资源序列化有各自的实现。</p>
+<p>在同一个线程轮流调用新旧方法，每批 256 次，每次上传 4 B。Vulkan、D3D12 两个宿主下，缓冲和图像的外部句柄、短名与 256 B 名称共 16 组，批次中位耗时下降约 0.7%–3.2%。257 B 名称需要再走数组路径，四组中位耗时增加 1.3%–1.5%。4 KiB 名称在 Vulkan 图像一组增加约 1.1%，其余三组无法确定方向。多数尾部耗时变化都小于试验波动。</p>
+<p>这是图录制的 CPU 时间。场景中名称长度、句柄复用率和每帧调用次数都会影响实际效果。跨进程的结果对运行条件更敏感，以下两份报告分开列出。</p>
+<p class="links"><a href="../openspec/changes/archive/2026-12-17-bound-managed-handle-encoding/evidence/paired/report.html">同线程交替录制数据</a><a href="../openspec/changes/archive/2026-12-17-bound-managed-handle-encoding/evidence/report.html">独立进程的顺序与边界对照</a></p>
 
 <h3 id="render-gallery">用 C# 跑三个可以看见结果的例子</h3>
 <p>以下图片来自引擎的 Vulkan 离屏回读。三个例子都只用一个 RenderPass。先看每张图多用了哪一类输入，再选一个运行。</p>

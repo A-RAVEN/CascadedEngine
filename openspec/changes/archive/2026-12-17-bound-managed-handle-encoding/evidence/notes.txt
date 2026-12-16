@@ -1,0 +1,22 @@
+2026-12-17 · R3b
+
+构建和正确性
+1. 保留旧版生成目录的顶层文件、模型和 .bindings.stamp.json 到 tmp/thread-review/handle-comparison/models。基线使用 2895824 对应的生成器，两个版本均编译本次测量源码。基线也可由同一版本生成器预先构建后复制绑定目录。
+2. build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+3. 仓库根目录运行 python -B <本目录>/verify_products.py 和 python -B <本目录>/check_utf8.py。按产物清单检查 301 个文件，只有 GPUGraph 九处、ShaderStruct 两处和 NativeResourceRef 的调用样例一处改变。原生 ABI、C# 其他接口、方法模型、访问控制与所有权一致。在临时 .NET 8 工程里提取实际生成的缓冲句柄转换逻辑，逐字节对照 UTF8.GetBytes，66,403 项相同。
+4. python -B Tools/check_generated_graph.py --build out/build/x64-relWithDebugInfo --results tmp/thread-review/r3bgraph
+两端 180 行原始分配见 allocations.csv，含创建句柄、独立编码和复用句柄直接录制，每轮 64 次，单位字节。外部引用、ASCII、中文和表情、嵌入零字节、孤立高代理项以及 255/256 字节均为每次录制零分配。257/4096 回退保持 288/4120 B。保留真实 GPU 资源和原生记录回读，并重复执行与 C++ 逐字节对照。分配只测托管调用线程。
+5. python -B Test/GPUBackendTester/measure_handle_names.py array prepare
+   python -B Test/GPUBackendTester/measure_handle_names.py bounded prepare
+   python -B Tools/compare_execution_workloads.py <本目录>
+   python -B Tools/compare_execution_workloads.py <本目录> --replay
+两端均在独立目录，使用相同 GPUBackendTester、CSharpHost、后端和 runtimeconfig，.NET 关闭分层编译。每个进程核验数组或有界版的分配和八个图像校验值。原生复制后的四字节上传不提交 GPU，每轮 256 次，只计时托管调用和原生录制，排除建图、销毁与日志。验证用的另外三张图真实执行。每种分组先测五对 A/A 再测五对 A/B，交替先后。8 轮热身、32 轮稳定值。
+试验调整
+第一次先 GetByteCount 再用 GetBytes 写入，遇到孤立代理项时有两次回退，录制分配反而从每次 144 增至 224 B，未通过原有分配校验。临时工程改用一次有界 Utf8.FromUtf16，先试了超出 85 个 UTF-16 单元再精确计数的版本，按每种输入分配采集后立刻计时。trial 子目录完整保留这轮 40 进程预试，可用 --replay 复算。Vulkan 图像名 257 B 中位数回退 16.2%，D3D12 噪声过大。改变运行顺序可影响结果。未把原因指认为编码器或垃圾回收器。
+最终生成器跳过空名。若 UTF-16 长度小于等于单参数栈预算的三分之一，则最多三倍的编码结果一定容得下。若长度本身大于预算则直接采用原数组入口。仅在中间区间预先算字节数。栈转换完整成功时使用实际写入的范围，超出预算或转换未完成时整串交给原始数组入口。各值类参数平分 256 B，当前入口均为单值类。正式测量先结束全部分配验证与 GC，再按正序、倒序、只测 257 三种方式对照。与预试存在实现和测量安排两项差别，不能跨轮次推断单个因素的因果。
+正式结果
+最早的 trial 之后，initial 保存不做空名和边界判断的首次 120 个独立进程对照，paired-initial 为同进程对照，fastpath 为插入两类判断的临时试验。每组均保留原始样本和可复算报告。出现过同版差异超过 100% 的情况，不用不同进程的一次耗时变化指代生成器影响。
+最终的跨进程对照在本目录中，共 120 个进程、33,280 批采样（52 输入组合 × 20 进程 × 32 批）。52 组 P50、P95 均无法确定方向。另做同一线程相邻交替测试，见 paired 子目录。运行 python -B <本目录>/paired/measure.py 构造私有 .NET 工程，仅将旧方法命名为 ScheduleDataArray，指向同一组原生槽位。正式计时前丢弃 16 对，保留 64 对，进程间交替起始顺序和输入次序。两个后端共 20 进程、30,720 批。初次尝试时报告器拒绝了进程序号与起始侧次序不符的记录，修正后重采。每个报告目录均可直接使用 python -B Tools/compare_execution_workloads.py <目录> --replay 复算。
+同线程的外部、短名、256 B 共 16 组 P50 降低约 0.7% 至 3.2%。257 B 四组增加 1.3% 至 1.5%。4096 B 仅 Vulkan 图像有约 1.1% 的可观察回退。多数 P95 变化不确定。保留有界编码，因其去除常见的短名称数组、改善外部及短名录制，长名称频繁上传仍有轻微代价。未引入永久缓存或公开名字借用接口。
+两端运行 TestGraphRecording、TestGraphBindings、TestScopedScriptTasks，检查图与脚本所有权。
+另运行 python -B Tools/check_render_gallery.py 和 python -B Tools/check_viewport_lifecycle.py --build out/build/x64-relWithDebugInfo --case automatic-offscreen --case explicit-offscreen --case editor。三例双端及两尺寸读回结果与 R1 相符，六项视口验收均通过。

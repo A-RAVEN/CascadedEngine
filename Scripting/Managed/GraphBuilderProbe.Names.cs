@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 using Scripting.Generated.Bindings.GraphicsBackend;
 
@@ -21,6 +23,7 @@ internal static partial class GraphBuilderProbe
             ("n255", new string('x', 251) + "🌏"), ("n256", new string('x', 252) + "🌏"),
             ("n257", new string('x', 253) + "🌏"), ("long", new string('x', 4096))
         };
+        var timings = new List<(string name, Action run)>();
         foreach (var (id, text) in cases)
         {
             BufferHandle Buffer() => text == null ? BufferHandle.FromGPUBuffer(owner) : BufferHandle.FromName(text);
@@ -30,8 +33,21 @@ internal static partial class GraphBuilderProbe
             names.ScheduleData(buffer, data.AsSpan(), 0).ScheduleData(image, data.AsSpan(), 0);
             Measure("buffer", id, buffer.Name, Buffer, graph => graph.ScheduleData(buffer, data.AsSpan(), 0));
             Measure("image", id, image.Name, Image, graph => graph.ScheduleData(image, data.AsSpan(), 0));
+            if (id is "external" or "ascii" or "unicode" or "n256" or "n257" or "long")
+            {
+                timings.Add((id, () => Time("buffer", id, graph => graph.ScheduleData(buffer, data.AsSpan(), 0))));
+                timings.Add((id, () => Time("image", id, graph => graph.ScheduleData(image, data.AsSpan(), 0))));
+            }
         }
         GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        switch (Environment.GetEnvironmentVariable("CASCADED_MEASURE_HANDLE_NAMES"))
+        {
+            case "reverse": timings.Reverse(); break;
+            case "n257": timings.RemoveAll(test => test.name != "n257"); break;
+            case "1": break;
+            default: return;
+        }
+        foreach (var test in timings) test.run();
     }
 
     private static void Measure(string kind, string id, string text, Func<object> create, Action<GPUGraph> record)
@@ -51,5 +67,21 @@ internal static partial class GraphBuilderProbe
             EngineLog.Write($"[graph-name] kind={kind} case={id} bytes={Encoding.UTF8.GetByteCount(text)} " +
                 $"round={round} count={count} create={constructed-start} encode={encoded-constructed} record={recorded-encoded}");
         }
+    }
+
+    private static void Time(string kind, string id, Action<GPUGraph> record)
+    {
+        // Measure only recording. Graph creation, destruction and formatting are outside the interval.
+        const int batch = 256;
+        var samples = new long[32];
+        for (int round = -8; round < samples.Length; ++round)
+        {
+            using var graph = GPUGraph.Create();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < batch; ++i) record(graph);
+            long elapsed = Stopwatch.GetTimestamp() - start;
+            if (round >= 0) samples[round] = elapsed * 1_000_000_000L / Stopwatch.Frequency;
+        }
+        EngineLog.Write($"[graph-name-time] kind={kind} case={id} count={batch} ns={string.Join(',', samples)}");
     }
 }

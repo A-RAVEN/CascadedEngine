@@ -12760,6 +12760,11 @@ namespace bindemit
                         cs += "                throw new " + shape.name +
                               "Exception(1001, \"回调借用对象已在回调返回后失效\");\n            }\n";
                     }
+                    // The synchronous bridge copies each value name. Bound the combined temporary
+                    // UTF-8 payload per method even when more than one handle is accepted.
+                    auto const nameCount = std::count_if(surfaceParams.begin(), surfaceParams.end(),
+                        [](SurfaceParam const& p) { return p.isValueClass && !p.isOut; });
+                    auto const nameBudget = nameCount ? 256 / nameCount : 0;
                     // 出参 / 字符串 / 字节 / 记录 / HashObj / 目标表面对象的调用前准备
                     for (SurfaceParam const& param : surfaceParams)
                     {
@@ -12784,9 +12789,23 @@ namespace bindemit
                         }
                         else if (param.isValueClass)
                         {
-                            // 资源引用值类：名称部分按 UTF-8 走 `byte[]`，调原生时用 fixed 固定。
-                            cs += "            byte[] " + param.name + "NameBytes = System.Text.Encoding.UTF8.GetBytes(" +
-                                  param.name + ".Name ?? string.Empty);\n";
+                            auto const name = param.name + "Name";
+                            cs += "            string " + name + "Text = " + param.name + ".Name ?? string.Empty;\n";
+                            cs += "            global::System.Span<byte> " + name + "Bytes = stackalloc byte[" +
+                                  std::to_string(nameBudget) + "];\n";
+                            // External handles carry no name. A UTF-16 unit needs at most three bytes,
+                            // so only borderline lengths need a count before choosing the fallback.
+                            cs += "            if (" + name + "Text.Length == 0)\n";
+                            cs += "                " + name + "Bytes = default;\n";
+                            cs += "            else if (" + name + "Text.Length <= " + name + "Bytes.Length &&\n";
+                            cs += "                (" + name + "Text.Length <= " + std::to_string(nameBudget / 3) +
+                                  " || global::System.Text.Encoding.UTF8.GetByteCount(" + name + "Text) <= " +
+                                  name + "Bytes.Length) &&\n";
+                            cs += "                global::System.Text.Unicode.Utf8.FromUtf16(" + name + "Text, " +
+                                  name + "Bytes, out _, out int " + name + "Written) == global::System.Buffers.OperationStatus.Done)\n";
+                            cs += "                " + name + "Bytes = " + name + "Bytes.Slice(0, " + name + "Written);\n";
+                            cs += "            else\n";
+                            cs += "                " + name + "Bytes = global::System.Text.Encoding.UTF8.GetBytes(" + name + "Text);\n";
                         }
                         else if (param.isSerialized)
                         {
