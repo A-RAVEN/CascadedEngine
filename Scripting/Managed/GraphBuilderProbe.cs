@@ -10,7 +10,7 @@ namespace Scripting.Managed;
 
 // Native tests inspect and execute the recorded graphs after Tick returns.
 // Keep test-only handles and malformed payloads out of the public game API.
-internal static class GraphBuilderProbe
+internal static partial class GraphBuilderProbe
 {
     private static readonly GPUGraph[] graphs = new GPUGraph[3];
     private static readonly ScriptRenderTarget[] targets = new ScriptRenderTarget[3];
@@ -28,9 +28,11 @@ internal static class GraphBuilderProbe
         VerifyRecorder(device.Native, targets[0].Image);
         VerifyUploads();
         MeasureUploads();
+        MeasureHandleNames(device.Native, targets[0].Image);
         EngineLog.Write("[graph-recorder] verified rollback, ownership and collection");
         EngineLog.Write($"[托管 读数] probe=generated-graph graphSelf={graphs[0].NativeSelf} " +
-            $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf} uploadSelf={uploads.NativeSelf}");
+            $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf} " +
+            $"uploadSelf={uploads.NativeSelf} namesSelf={names.NativeSelf}");
     }
 
     private static GPUGraph uploads;
@@ -254,6 +256,8 @@ internal static class GraphBuilderProbe
 
     internal static void Release()
     {
+        names?.Dispose();
+        names = null;
         uploads?.Dispose();
         uploads = null;
         foreach (var graph in graphs) graph?.Dispose();

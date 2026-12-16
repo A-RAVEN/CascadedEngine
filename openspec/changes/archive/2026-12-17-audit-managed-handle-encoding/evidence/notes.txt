@@ -1,0 +1,7 @@
+2026-12-17 · R3a
+
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+python -B Tools/check_generated_graph.py --build out/build/x64-relWithDebugInfo --results tmp/thread-review/r3agraph
+两个后端均通过原生图对照、三份像素对照、重复快照、GC 与名称读回。allocations.csv 为逐轮数据。bytes 是 UTF-8 字节数，create / encode / record 分别是同一线程发起 64 次构造、单独编码及预建句柄调用的托管字节数。第一轮预热已丢弃，数据切片固定为 4 字节。另从每个日志逐项修改原生验收标记、重复案例、轮次调用数、名称长度、样本缺失、录制开销增加这六类内容，验证器均拒绝。
+180 行均为 record == encode。外部对象没有名称编码分配。单个句柄对象另有 48 B（缓冲）或 56 B（图像）。每次 upload 的 32 B 和 纹理🌏 的 40 B 均与独立编码结果匹配。孤立代理项编码成三个替换字节时有回退开销，共 144 B，不能承诺所有输入零分配。
+原生生成入口用显式长度构造 castl::string 后进入拥有存储的 NameHash。原生图的具名上传向量和外部引用在调用返回后保持内容。适合独立评估生成的直接入口，以受限栈空间消除常见名称的短数组，并严格保持长名称、内嵌零字节、替换行为、原生 ABI 与所有权。暂不动序列化和反向绑定。该审计不推断帧时间。

@@ -728,6 +728,18 @@ graph.ScheduleData(image, pixel, 0);</code></pre>
 </tbody></table>
 <p>这里统计托管分配，不含原生图自己的存储和 GPU 传输时间。一次调用仍包括资源句柄的传递。图像、缓冲两条路径都使用相同的原生函数表。</p>
 
+<h3 id="handle-cost">上传时还有哪些分配？</h3>
+<p>创建一个 <code>BufferHandle.FromName("upload")</code> 对象和把它传给原生图是两个步骤。若每次绘制用的都是同一个内部名字，可以把句柄保存在管线实例里。外部纹理、缓冲和视口目标受各自的所有者与帧生命周期约束，不能照此跨帧保存。</p>
+<p>上表中的 2,048 B 来自当时的名称编码。我们固定四字节载荷，先创建句柄，再分别测量单独编码和直接录制。每种输入在两端各跑五轮，每轮 64 次。创建一个缓冲句柄花 48 B，图像句柄花 56 B。下表只列复用句柄后的单次分配，取自本机 64 位 .NET 运行时。</p>
+<table><thead><tr><th>输入</th><th>UTF-8 长度</th><th>单独转成数组</th><th>初次测量的图录制</th></tr></thead><tbody>
+<tr><td>外部纹理或缓冲</td><td>0 B</td><td>0 B</td><td>0 B</td></tr>
+<tr><td><code>upload</code></td><td>6 B</td><td>32 B</td><td>32 B</td></tr>
+<tr><td><code>纹理🌏</code></td><td>10 B</td><td>40 B</td><td>40 B</td></tr>
+<tr><td>以表情结尾的名称</td><td>255 / 256 / 257 B</td><td>280 / 280 / 288 B</td><td>280 / 280 / 288 B</td></tr>
+<tr><td>长名称</td><td>4,096 B</td><td>4,120 B</td><td>4,120 B</td></tr>
+</tbody></table>
+<p>名称长度按 UTF-8 字节计。原生桥收到指针和长度后复制名称，图持有自己的资源键。测试会在回收托管内存后检查名称，包括中间的零字节和不成对代理项转换成的替换字符。这里没有测量驱动、原生堆或 GPU 的耗时。</p>
+
 <h3 id="render-gallery">用 C# 跑三个可以看见结果的例子</h3>
 <p>以下图片来自引擎的 Vulkan 离屏回读。三个例子都只用一个 RenderPass。先看每张图多用了哪一类输入，再选一个运行。</p>
 <div class="gallery">

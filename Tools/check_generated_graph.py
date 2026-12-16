@@ -14,6 +14,25 @@ TEST = "TestGeneratedGraph"
 BACKENDS = ("vulkan", "d3d12")
 
 
+def check_handle_names(text):
+    if "[graph-name] verified external owners and UTF-8 bytes after GC" not in text:
+        raise RuntimeError("缺少原生句柄类型与 UTF-8 名称回读")
+    lengths = {"external": 0, "ascii": 6, "unicode": 10, "zero": 3, "surrogate": 3,
+               "n255": 255, "n256": 256, "n257": 257, "long": 4096}
+    pending = {(kind, case, i) for kind in ("image", "buffer") for case in lengths for i in range(5)}
+    for row in re.finditer(r"\[graph-name\] kind=(\w+) case=(\w+) bytes=(\d+) round=(\d+) "
+                           r"count=(\d+) create=(\d+) encode=(\d+) record=(\d+)", text):
+        kind, case = row[1], row[2]
+        size, index, count, create, encode, record = map(int, row.groups()[2:])
+        key = kind, case, index
+        if (key not in pending or size != lengths[case] or count != 64 or create <= 0 or
+                encode < size * count or record > encode):
+            raise RuntimeError(f"句柄分配样本异常 {row[0]}")
+        pending.remove(key)
+    if pending:
+        raise RuntimeError(f"缺少句柄分配样本 {sorted(pending)}")
+
+
 def run(backend, build, results, native_only):
     mode = "native" if native_only else "combined"
     stem = results / f"{mode}-{backend}"
@@ -56,6 +75,7 @@ def run(backend, build, results, native_only):
     if not native_only and "verified snapshot and three byte-identical images" not in text:
         raise RuntimeError("缺少托管快照及三份像素对照结果")
     if not native_only:
+        check_handle_names(text)
         if "[graph-upload] verified span copies after GC" not in text:
             raise RuntimeError("缺少跨度复制与 64 位偏移的图内验证")
         samples = re.findall(r"\[graph-upload\] size=(\d+) count=(\d+) pair=(\d+) array=(\d+) span=(\d+)", text)

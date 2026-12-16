@@ -13,6 +13,38 @@ namespace graph_fixture
         if (!ok) throw std::runtime_error("Generated graph: " + message);
     }
 
+    void CheckHandleNames(GPUGraph const& graph)
+    {
+        Require(graph.GetDataTransfers().size() == 1, "name probe group count");
+        auto const& group = graph.GetDataTransfers().front();
+        auto const& images = group.m_ImageDataUploads;
+        auto const& buffers = group.m_BufferDataUploads;
+        std::string const globe = "\xf0\x9f\x8c\x8f";
+        std::vector<std::string> const expected = {
+            "upload", "\xe7\xba\xb9\xe7\x90\x86" + globe, std::string("a\0b", 3), "\xef\xbf\xbd",
+            std::string(251, 'x') + globe, std::string(252, 'x') + globe, std::string(253, 'x') + globe,
+            std::string(4096, 'x')
+        };
+        Require(images.size() == expected.size() + 1 && buffers.size() == images.size(), "name probe count");
+        Require(images[0].first.GetType() == ImageHandle::ImageType::External &&
+            images[0].first.GetExternalManagedTexture() &&
+            buffers[0].first.GetType() == BufferHandle::BufferType::External &&
+            buffers[0].first.GetExternalManagedBuffer(), "lost external owner");
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            auto const& image = images[i + 1].first;
+            auto const& buffer = buffers[i + 1].first;
+            auto matches = [&](auto const& name) {
+                return name.size() == expected[i].size() &&
+                    std::equal(name.begin(), name.end(), expected[i].begin());
+            };
+            Require(image.GetType() == ImageHandle::ImageType::Internal && matches(image.GetName()) &&
+                buffer.GetType() == BufferHandle::BufferType::Internal && matches(buffer.GetName()),
+                "UTF-8 handle mismatch at index " + std::to_string(i));
+        }
+        std::cout << "[graph-name] verified external owners and UTF-8 bytes after GC" << std::endl;
+    }
+
     VertexInputsDescriptor Layout(bool colors)
     {
         auto layout = VertexInputsDescriptor::Create(colors ? 24 : 12, {
@@ -376,6 +408,7 @@ void TestGeneratedGraph(TestContext& ctx)
     Require(bytes.size() == 8 && copied(group.m_ImageDataUploads, (1ULL << 33) + 12, {7,11,13,17}) &&
         copied(group.m_BufferDataUploads, (1ULL << 33) + 24, {19,23,29,31}), "span upload content or offset changed");
     std::cout << "[graph-upload] verified span copies after GC" << std::endl;
+    CheckHandleNames(*borrow("namesSelf"));
     for (int run = 0; run < 2; ++run)
     {
         Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");
