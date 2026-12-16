@@ -145,7 +145,7 @@ th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first
 pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
 </style>""", f"<h1>{title}</h1>", intro, "<h2>怎样读表</h2>",
             "<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。"
-            "表中两列绝对值为各进程 P50 的中位数，变化列为逐对相对差的中位数。"
+            "主表使用 P50，展开尾部耗时可查总耗时 P95。两列绝对值为各进程对应分位数的中位数，变化列为逐对相对差的中位数。"
             "至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。"
             "耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。"
             "不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>",
@@ -153,7 +153,7 @@ pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px
     for group, runs in zip(plan["groups"], data["runs"], strict=True):
         base = group["variants"][0]
         page.append(f"<h2>{escape(group['name'])} · 后台预算 {group['workers']} · 基线 {escape(base)}</h2>")
-        overview, stages, details = [], [], []
+        overview, tails, stages, details = [], [], [], []
         for (case, n), v, m, checksum, workers, stat in compare(group, runs):
             delta = stat["change_pct"]["p50"]
             key = [case, n, v, m]
@@ -163,9 +163,18 @@ pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px
             (overview if m in ("total_ns", "allocated_bytes") else stages).append(row)
             details.append(key + [checksum] + [percent(p["change_pct"]["p50"]) for p in stat["pairs"]])
             if m == "total_ns":
+                if row[5] >= 20 and all(stat[s]["p95"] is not None for s in ("a", "b")):
+                    tail = stat["change_pct"]["p95"]
+                    tails.append(row[:6] + [*(f"{stat[s]['p95']:,.2f}" for s in ("a", "b")),
+                                           percent(tail["median"]), percent(tail["noise_p95"]),
+                                           DECISIONS[tail["decision"]]])
+                    details.append(key[:3] + ["total_ns P95", checksum] +
+                                   [percent(p["change_pct"]["p95"]) for p in stat["pairs"]])
                 print(group["name"], *key, *row[-5:], flush=True)
         headers = ["输入", "规模", "候选", "指标", "线程", "样本", "基线", "候选", "变化", "噪声", "结果"]
         page.append(table(headers, overview))
+        if tails:
+            page.extend(["<details><summary>展开尾部耗时 P95</summary>", table(headers, tails), "</details>"])
         if stages:
             page.extend(["<details><summary>展开阶段成本</summary>", table(headers, stages), "</details>"])
         page.extend(["<details><summary>逐对变化与校验值</summary>",

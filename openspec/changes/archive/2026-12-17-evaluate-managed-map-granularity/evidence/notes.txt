@@ -1,0 +1,6 @@
+2026-12-17 · T8d
+
+构建 .\build.bat --with-tracy --offline-fetch --no-configure。托管测试使用 dotnet build Test/ThreadManagedBench/ThreadManagedBench.csproj -c Release -p:GameHostAssembly=<绝对 bin 目录>/Scripting.Managed.dll。运行 python -B Tools/compare_execution_workloads.py <本目录>，第二轮传 repeat 子目录。加 --replay 复算并输出网页。
+每轮 3 组各 40 个进程，分别 5 对同版、三个候选各 5 对。每进程 12 格，每格预热 5 批，稳定 40 批。两轮共 115,200 批。独立核对输入无符号 32 位混合摘要，每格探测与所有计时批都按输入位置比较串行结果。测试宿主只对独立的空闲分发器设置因子，未改运行时接口。额外探测轮通过每块独立令牌和线程 ID 检查边界，逐进程复核参与人数与块数。每轮报告各 108 行 P95。页面 8 种分布切换与原有 24 帧可见性图验证通过。
+后台数 0 下八种投递模式均拒绝后台任务，已过期和已取消场景未执行用户工作。四后台 map4 注入 CA_DISPATCH_FAULT=missing、duplicate、affinity、result、boundary 逐项失败。普通 run、loop、switch、map 回归通过。ThreadManagerProfilerTests、0/1/4/8 后台的 continuation 与 awaiters 通过。
+四后台 256 项均匀重计算，map8 相比 map1 的 P50 分别 −19.3%、+8.8%（复测未超过噪声），P95 分别 −27.6%、−12.8%。集中的重项受益更稳定，均匀轻任务额外开销大。没有足够证据修改生产默认值。测试结果不包含回场景线程及提交成本，不能据此自动推断真实玩法的工作分布。

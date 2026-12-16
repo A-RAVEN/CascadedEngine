@@ -56,6 +56,12 @@ internal sealed unsafe class WorkerHost : IDisposable
     }
 
     internal int Count => ScriptTaskBridge.Capacity;
+
+    internal void SetMapFactor(int factor)
+    {
+        var set = (delegate* unmanaged<nint, int, int>)Export("ManagedBenchSetMapFactor");
+        Program.Check(set(dispatcher, factor) == 1, "Invalid map factor or busy test dispatcher.");
+    }
     internal bool IsCurrentWorker => isCurrentWorker(pool) != 0;
     private nint Export(string name) => NativeLibrary.GetExport(library, name);
 

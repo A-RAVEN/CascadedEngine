@@ -13,7 +13,18 @@ internal static class DispatchAudit
 
     internal static void Run(WorkerHost host, string variant)
     {
-        Check(variant is "run" or "switch" or "map" or "loop", "Unknown dispatch variant.");
+        int workers = host.Count;
+        int factor = variant switch
+        {
+            "run" or "switch" or "map" or "loop" => 0,
+            "map1" or "map2" or "map4" or "map8" => variant[^1] - '0',
+            _ => throw new ArgumentException("Unknown dispatch variant.")
+        };
+        if (factor != 0)
+        {
+            host.SetMapFactor(factor);
+            Check(host.Count == workers * factor, "Incorrect test partition budget.");
+        }
         using var watchdog = new Timer(_ =>
         {
             Console.Error.WriteLine("Timed out during dispatch audit.");
@@ -43,9 +54,17 @@ internal static class DispatchAudit
                 return;
             }
 
-            foreach (int iterations in new[] { 1, 8192 })
-                foreach (int n in new[] { 1, 4, 16, 64, 256 })
-                    Measure(host, scene.Tasks, variant, n, iterations);
+            if (factor != 0)
+            {
+                CheckFailure(scene.Tasks);
+                foreach (var load in new[] { "light", "compute", "cluster", "striped" })
+                    foreach (int n in new[] { 64, 256, 1024 })
+                        Measure(host, scene.Tasks, variant, n, load, workers, factor);
+            }
+            else
+                foreach (var load in new[] { "light", "compute" })
+                    foreach (int n in new[] { 1, 4, 16, 64, 256 })
+                        Measure(host, scene.Tasks, variant, n, load, workers, factor);
 
             void Reject(ScriptTaskScope scope, CancellationToken token, bool zero)
             {
@@ -67,7 +86,7 @@ internal static class DispatchAudit
         Func<int, CancellationToken, uint> work, CancellationToken token)
         => variant switch
         {
-            "map" => scope.ParallelMapAsync(input, work, token),
+            "map" or "map1" or "map2" or "map4" or "map8" => scope.ParallelMapAsync(input, work, token),
             "loop" => Loop(scope, input, work, token),
             "run" => RunItems(scope, input, work, token),
             "switch" => SwitchItems(scope, input, work, token),
@@ -106,14 +125,50 @@ internal static class DispatchAudit
         }
     }
 
-    private static void Measure(WorkerHost host, ScriptTaskScope scope, string variant, int n, int iterations)
+    private static void CheckFailure(ScriptTaskScope scope)
+    {
+        var failure = new ApplicationException("map sentinel");
+        var job = scope.ParallelMapAsync(Enumerable.Range(0, 257).ToArray(),
+            (i, _) => i == 0 ? throw failure : i);
+        try { job.GetAwaiter().GetResult(); }
+        catch (ApplicationException ex) when (ex == failure && job.IsFaulted) { Drain(); return; }
+        throw new InvalidOperationException("Map fault was lost.");
+    }
+
+    private static int VerifyBlocks(int[] input, CancellationToken[] tokens, uint[] threads, int budget)
+    {
+        int size = 1 + (input.Length - 1) / Math.Min(input.Length, budget);
+        var blocks = new HashSet<CancellationToken>();
+        for (int i = 0; i < input.Length; ++i)
+        {
+            int first = input[i - i % size];
+            var token = tokens[input[i]];
+            Check(token.CanBeCanceled && token == tokens[first] && threads[input[i]] == threads[first] &&
+                (i % size != 0 || blocks.Add(token)), "Unexpected map block boundary.");
+        }
+        return blocks.Count;
+    }
+
+    private static void Measure(WorkerHost host, ScriptTaskScope scope, string variant, int n, string load,
+        int workers, int factor)
     {
         int[] input = Enumerable.Range(0, n).ToArray();
+        if (load == "striped")
+        {
+            // Identical values and per-value cost as cluster, one expensive item per eight inputs.
+            int light = n / 8;
+            for (int i = 0; i < n; ++i) input[i] = i % 8 == 0 ? i / 8 : light++;
+        }
+        int iterations = load == "light" ? 1 : 8192;
+        bool skew = load is "cluster" or "striped";
         uint owner = GetCurrentThreadId();
-        Func<int, CancellationToken, uint> work = (i, _) => Compute(i, iterations);
-        var expected = input.Select(i => Compute(i, iterations)).ToArray();
+        Func<int, CancellationToken, uint> work = skew
+            ? (i, _) => Compute(i, i < n / 8 ? 8192 : 1)
+            : (i, _) => Compute(i, iterations);
+        var expected = input.Select(i => Compute(i, skew && i >= n / 8 ? 1 : iterations)).ToArray();
         var visits = new int[n];
         var threads = new uint[n];
+        var tokens = new CancellationToken[n];
         var dispatch = new long[Rounds];
         var wait = new long[Rounds];
         var total = new long[Rounds];
@@ -124,6 +179,7 @@ internal static class DispatchAudit
         var probe = Start(variant, scope, input, (i, ct) =>
         {
             Check(host.IsCurrentWorker, "Ineligible worker.");
+            tokens[i] = ct;
             threads[i] = GetCurrentThreadId();
             Interlocked.Increment(ref visits[i]);
             return work(i, ct);
@@ -136,12 +192,14 @@ internal static class DispatchAudit
             case "missing": visits[0]--; break;
             case "affinity": threads[0] = owner; break;
             case "result": probe[0] ^= 1; break;
+            case "boundary" when factor != 0: tokens[0] = default; break;
             default: throw new ArgumentException("Unknown audit fault.");
         }
         Check(visits.All(v => v == 1) && threads.All(t => t != 0 && t != owner) &&
             probe.AsSpan().SequenceEqual(expected), "Dispatch probe result, affinity or coverage failed.");
         int participants = threads.Distinct().Count();
-        Check(participants <= host.Count && (variant != "loop" || participants == 1), "Wrong participant count.");
+        Check(participants <= workers && (variant != "loop" || participants == 1), "Wrong participant count.");
+        int blocks = factor == 0 ? 0 : VerifyBlocks(input, tokens, threads, workers * factor);
 
         for (int round = -Warmup; round < Rounds; ++round)
         {
@@ -165,9 +223,11 @@ internal static class DispatchAudit
         }
         Console.WriteLine("EXEC_RESULT " + JsonSerializer.Serialize(new
         {
-            @case = iterations == 1 ? "light" : "compute", n, workers = host.Count, variant, participants,
+            @case = load, n, workers, variant, participants,
             checksum = expected.Sum(v => (long)v),
-            checks = new { worker_only = true, exact = true, expired = true, canceled = true, drained = true, iterations },
+            checks = new { worker_only = true, exact = true, expired = true, canceled = true, drained = true,
+                iterations, heavy_items = skew ? n / 8 : iterations == 1 ? 0 : n,
+                boundaries = factor != 0, blocks, factor },
             metrics = new { dispatch_ns = dispatch, wait_ns = wait, total_ns = total,
                 owner_bytes = ownerBytes, process_bytes = processBytes }
         }));

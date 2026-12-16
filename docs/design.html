@@ -577,6 +577,25 @@ tasks.TryCommit(() =&gt; Apply(values));</code></pre>
 </tbody></table>
 <p>本例测量的是取到结果数组的时间，不含回主线程和场景提交。<code>SwitchToWorker</code> 指定下一段代码的执行位置，<code>RunAsync</code> 则排入同步计算并返回任务。把二者当作同一接口替换前应核对取消、异常及后续执行位置。<a href="../openspec/changes/archive/2026-12-17-audit-managed-task-dispatch/evidence/report.html">查看发起、等待与托管分配的逐组对照</a></p>
 
+<h3 id="map-skew">同样 32 项重计算，为什么完成时间不同？</h3>
+<p>假设 256 个输入交给 4 个后台线程。按顺序切成 4 块，最前面的 32 个重项就会集中在一块里。即使其他线程很快空闲，也得等那一块完成。试着换一种输入顺序，再比较增加块数的效果。</p>
+<figure class="demo">
+<div class="demohead"><strong>固定 4 个后台线程</strong>
+<label>输入排列 <select id="map-order"><option value="cluster">重项都在开头</option><option value="striped">每八项一个重项</option></select></label>
+<label>分块数 <select id="map-blocks"><option>4</option><option>8</option><option>16</option><option>32</option></select></label></div>
+<svg viewBox="0 0 662 160" width="100%" role="img" aria-labelledby="map-legend map-summary"><g id="map-grid"></g></svg>
+<figcaption id="map-legend">从左到右逐行读取。橙色圆角标记为重项，蓝色方块为轻项，较宽的间隔分隔相邻块。</figcaption>
+<p id="map-summary" aria-live="polite"></p>
+</figure>
+<p>上图只说明输入如何切分。每块交给哪个线程由运行时决定。<code>ParallelMapAsync</code> 当前按后台容量切分，每个块都需要一个任务和取消状态。下面用测试宿主把 4 块改为 32 块，后台仍是 4 个线程。表中列出两轮相对于各自 4 块基线的变化。</p>
+<table><thead><tr><th>256 项的分布</th><th>整批耗时 P50</th><th>整批耗时 P95</th></tr></thead><tbody>
+<tr><td>全部为轻项</td><td>+136% / +124%</td><td>只在第二轮确认变慢</td></tr>
+<tr><td>全部为重项</td><td>两轮未确认同向变化</td><td>−28% / −13%</td></tr>
+<tr><td>重项在开头</td><td>−64% / −66%</td><td>只在第二轮确认变快</td></tr>
+<tr><td>重项均匀穿插</td><td>两轮未确认同向变化</td><td>−30% / −21%</td></tr>
+</tbody></table>
+<p>增加块数对集中的重项最有帮助。把规模增加到 1,024 项，128 个重项都在开头，耗时 P50 分别下降 66% 和 68%，P95 下降 55% 和 59%。首轮发起线程托管分配从每批 7,264 字节增至 22,496 字节。轻任务容易被新增开销拖慢，运行时保留默认策略。<a href="../openspec/changes/archive/2026-12-17-evaluate-managed-map-granularity/evidence/report.html">查阅各个线程数下的时间与分配</a></p>
+
 <h3 id="task-granularity">独立工作怎样选粒度？</h3>
 <p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
 <p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>

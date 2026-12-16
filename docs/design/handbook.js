@@ -111,6 +111,34 @@ function compareDraws() {
 $('#draw-count').onchange = compareDraws;
 compareDraws();
 
+// Block assignment only. The worker pool can dequeue these blocks in any order.
+function showMapBlocks() {
+  const blocks = Number($('#map-blocks').value);
+  const striped = $('#map-order').value === 'striped';
+  const size = 256 / blocks;
+  const costs = Array(blocks).fill(0);
+  const tiles = [];
+  for (let i = 0; i < 256; i++) {
+    const block = Math.floor(i / size);
+    const heavy = striped ? i % 8 === 0 : i < 32;
+    if (heavy) costs[block]++;
+    const tile = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    const x = i % 32, y = Math.floor(i / 32);
+    tile.setAttribute('x', 2 + 20*x + Math.floor(x / size)*6);
+    tile.setAttribute('y', 2 + 15*y + Math.floor(y / Math.max(1, size/32))*5);
+    tile.setAttribute('width', 18);
+    tile.setAttribute('height', 13);
+    tile.setAttribute('rx', heavy ? 6 : 2);
+    tile.setAttribute('fill', heavy ? '#d46018' : block%2 ? '#8bbac7' : '#b6d7df');
+    tiles.push(tile);
+  }
+  $('#map-grid').replaceChildren(...tiles);
+  $('#map-summary').textContent = `每块 ${size} 项。${costs.filter(n => n > 0).length} 个块含有重项，单块最多 ${Math.max(...costs)} 个重项。`;
+}
+$('#map-blocks').onchange = showMapBlocks;
+$('#map-order').onchange = showMapBlocks;
+showMapBlocks();
+
 // Orthographic visibility diagram. The four illustrative centers use world coordinates.
 function showVisibility() {
   const frame = Number($('#camera-frame').value);

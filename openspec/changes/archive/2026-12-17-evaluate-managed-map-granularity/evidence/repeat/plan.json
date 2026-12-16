@@ -1,0 +1,284 @@
+{
+  "title": "ParallelMapAsync · 均匀与偏斜负载的分块成本",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/Scripting.Managed.dll"
+  ],
+  "groups": [
+    {
+      "name": "托管分块 · 固定后台人数",
+      "variants": [
+        "map1",
+        "map2",
+        "map4",
+        "map8"
+      ],
+      "cases": [
+        [
+          "light",
+          64
+        ],
+        [
+          "light",
+          256
+        ],
+        [
+          "light",
+          1024
+        ],
+        [
+          "compute",
+          64
+        ],
+        [
+          "compute",
+          256
+        ],
+        [
+          "compute",
+          1024
+        ],
+        [
+          "cluster",
+          64
+        ],
+        [
+          "cluster",
+          256
+        ],
+        [
+          "cluster",
+          1024
+        ],
+        [
+          "striped",
+          64
+        ],
+        [
+          "striped",
+          256
+        ],
+        [
+          "striped",
+          1024
+        ]
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "dispatch",
+        "{variant}"
+      ],
+      "require": {
+        "worker_only": true,
+        "exact": true,
+        "expired": true,
+        "canceled": true,
+        "drained": true,
+        "boundaries": true
+      },
+      "min_samples": 40,
+      "expected": {
+        "light/64": 135990547360,
+        "light/256": 554362498688,
+        "light/1024": 2194876381696,
+        "compute/64": 136613797259,
+        "compute/256": 536824572507,
+        "compute/1024": 2133553801298,
+        "cluster/64": 131499395690,
+        "cluster/256": 552329990581,
+        "cluster/1024": 2182139582629,
+        "striped/64": 131499395690,
+        "striped/256": 552329990581,
+        "striped/1024": 2182139582629
+      }
+    },
+    {
+      "name": "托管分块 · 固定后台人数",
+      "variants": [
+        "map1",
+        "map2",
+        "map4",
+        "map8"
+      ],
+      "cases": [
+        [
+          "light",
+          64
+        ],
+        [
+          "light",
+          256
+        ],
+        [
+          "light",
+          1024
+        ],
+        [
+          "compute",
+          64
+        ],
+        [
+          "compute",
+          256
+        ],
+        [
+          "compute",
+          1024
+        ],
+        [
+          "cluster",
+          64
+        ],
+        [
+          "cluster",
+          256
+        ],
+        [
+          "cluster",
+          1024
+        ],
+        [
+          "striped",
+          64
+        ],
+        [
+          "striped",
+          256
+        ],
+        [
+          "striped",
+          1024
+        ]
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "dispatch",
+        "{variant}"
+      ],
+      "require": {
+        "worker_only": true,
+        "exact": true,
+        "expired": true,
+        "canceled": true,
+        "drained": true,
+        "boundaries": true
+      },
+      "min_samples": 40,
+      "expected": {
+        "light/64": 135990547360,
+        "light/256": 554362498688,
+        "light/1024": 2194876381696,
+        "compute/64": 136613797259,
+        "compute/256": 536824572507,
+        "compute/1024": 2133553801298,
+        "cluster/64": 131499395690,
+        "cluster/256": 552329990581,
+        "cluster/1024": 2182139582629,
+        "striped/64": 131499395690,
+        "striped/256": 552329990581,
+        "striped/1024": 2182139582629
+      }
+    },
+    {
+      "name": "托管分块 · 固定后台人数",
+      "variants": [
+        "map1",
+        "map2",
+        "map4",
+        "map8"
+      ],
+      "cases": [
+        [
+          "light",
+          64
+        ],
+        [
+          "light",
+          256
+        ],
+        [
+          "light",
+          1024
+        ],
+        [
+          "compute",
+          64
+        ],
+        [
+          "compute",
+          256
+        ],
+        [
+          "compute",
+          1024
+        ],
+        [
+          "cluster",
+          64
+        ],
+        [
+          "cluster",
+          256
+        ],
+        [
+          "cluster",
+          1024
+        ],
+        [
+          "striped",
+          64
+        ],
+        [
+          "striped",
+          256
+        ],
+        [
+          "striped",
+          1024
+        ]
+      ],
+      "workers": 8,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "8",
+        "dispatch",
+        "{variant}"
+      ],
+      "require": {
+        "worker_only": true,
+        "exact": true,
+        "expired": true,
+        "canceled": true,
+        "drained": true,
+        "boundaries": true
+      },
+      "min_samples": 40,
+      "expected": {
+        "light/64": 135990547360,
+        "light/256": 554362498688,
+        "light/1024": 2194876381696,
+        "compute/64": 136613797259,
+        "compute/256": 536824572507,
+        "compute/1024": 2133553801298,
+        "cluster/64": 131499395690,
+        "cluster/256": 552329990581,
+        "cluster/1024": 2182139582629,
+        "striped/64": 131499395690,
+        "striped/256": 552329990581,
+        "striped/1024": 2182139582629
+      }
+    }
+  ]
+}

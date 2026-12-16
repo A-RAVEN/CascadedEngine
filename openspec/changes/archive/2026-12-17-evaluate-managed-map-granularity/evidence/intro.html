@@ -1,0 +1,2 @@
+<p>后台预算表示真实线程数，map1、map2、map4、map8 分别让同一个 ParallelMapAsync 按实际人数的 1、2、4、8 倍切块。仅在独立测试宿主中改变划分预算。1 倍为当前默认。light 每项一次混合，compute 每项 8192 次，cluster 与 striped 分别把相同的 1/8 重项集中放在开头、每八项放一个。每个位置以串行计算核对，额外一轮使用各块独立令牌核对连续区间。</p>
+<p>dispatch 为返回任务前的发起时间，wait 为拿到任务后到结果可用，total 为两段合计。每批的 owner_bytes 与 process_bytes 分别统计发起线程和整个进程的托管分配，后者包含其他运行时活动。点击“展开尾部耗时 P95”查看较慢批次。<a href="repeat/report.html">查看第二次独立测量</a>。</p>

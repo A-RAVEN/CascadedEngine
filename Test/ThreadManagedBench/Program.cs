@@ -27,7 +27,7 @@ internal static class Program
                 or "factory" or "composition" or "batch" or "direct" or "map" or "switch" or "export-ecs" or "reject-ecs"
                 or "resource-serial" or "resource-switch" or "resource-packed" or "dispatch"))
         {
-            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition|batch|direct|map|switch|export-ecs <file>|reject-ecs|resource-serial <dll>|resource-switch <dll>|resource-packed <dll>|dispatch run|switch|map|loop]");
+            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition|batch|direct|map|switch|export-ecs <file>|reject-ecs|resource-serial <dll>|resource-switch <dll>|resource-packed <dll>|dispatch run|switch|map|loop|map1|map2|map4|map8]");
             return 2;
         }
 
