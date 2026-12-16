@@ -382,6 +382,20 @@ cef_webview::ICefPanelCallback	reverse	0	live	OnFrameReady	OnFrameReady	cef_webv
 cef_webview::ICefPanelCallback	reverse	8	live	OnLoadEnd	OnLoadEnd	cef_webview::ICefPanelCallback::OnLoadEnd(int) -> void
 cef_webview::ICefPanelCallback	reverse	16	live	OnConsoleMessage	OnConsoleMessage	cef_webview::ICefPanelCallback::OnConsoleMessage() -> void
 cef_webview::ICefPanelCallback	reverse	24	live	TakeLastError	TakeLastError	@TakeLastError
+cs_script::IProfilerApi	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
+cs_script::IProfilerApi	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
+cs_script::IProfilerApi	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
+cs_script::IProfilerApi	forward	32	live	ReleaseHandle	ReleaseHandle	@ReleaseHandle
+cs_script::IProfilerApi	forward	40	live	RegisterMarker	RegisterMarker	cs_script::IProfilerApi::RegisterMarker(const std::basic_string<char> &,const std::basic_string<char> &,const std::basic_string<char> &,const std::basic_string<char> &,unsigned int) -> unsigned long long
+cs_script::IProfilerApi	forward	48	live	BeginScope	BeginScope	cs_script::IProfilerApi::BeginScope(unsigned long long) -> unsigned long long
+cs_script::IProfilerApi	forward	56	live	EndScope	EndScope	cs_script::IProfilerApi::EndScope(unsigned long long) -> bool
+cs_script::IProfilerApi	forward	64	live	Mark	Mark	cs_script::IProfilerApi::Mark(unsigned long long) -> void
+cs_script::IProfilerApi	forward	72	live	Counter	Counter	cs_script::IProfilerApi::Counter(unsigned long long,double) -> void
+cs_script::IProfilerApi	forward	80	live	Capabilities	Capabilities	cs_script::IProfilerApi::Capabilities() -> unsigned int
+cs_script::IProfilerApi	forward	88	live	BeginAsync	BeginAsync	cs_script::IProfilerApi::BeginAsync(unsigned long long) -> unsigned long long
+cs_script::IProfilerApi	forward	96	live	EndAsync	EndAsync	cs_script::IProfilerApi::EndAsync(unsigned long long) -> bool
+cs_script::IProfilerApi	forward	104	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
+cs_script::IProfilerApi	forward	112	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 cs_script::IResourceRegistry	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 cs_script::IResourceRegistry	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 cs_script::IResourceRegistry	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

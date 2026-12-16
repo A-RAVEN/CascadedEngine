@@ -50,8 +50,26 @@ namespace Scripting.Managed
         }
         private static List<IGameScript> s_scripts => current.Scripts;
         [ThreadStatic] private static GameScriptVersion initializing;
+        [ThreadStatic] private static bool retiringProfiler;
         internal static ScriptWorkGroup InitializingWork => initializing?.Work;
         internal static ScriptWorkGroup WorkGroup => (initializing ?? current)?.Work;
+        internal static ProfilerMarkerCache ProfilerMarkers => (initializing ?? current)?.ProfilerMarkers;
+        internal static bool ProfilerAdmissionClosed => retiringProfiler || initializing?.ProfilerMarkers.IsRetired == true;
+
+        internal static VersionInitialization EnterVersionInitialization(GameScriptVersion version) => new(version);
+
+        internal readonly ref struct VersionInitialization
+        {
+            private readonly GameScriptVersion previous;
+
+            internal VersionInitialization(GameScriptVersion version)
+            {
+                previous = initializing;
+                initializing = version;
+            }
+
+            public void Dispose() => initializing = previous;
+        }
         internal static Dictionary<string, Assets.GeneratedAssetCodec> OwnedCodecs(System.Reflection.Assembly assembly)
         {
             var owner = initializing ?? current;
@@ -119,7 +137,7 @@ namespace Scripting.Managed
             }
             catch (Exception ex)
             {
-                initializing?.Retire();
+                Retire(initializing);
                 error = $"加载游戏程序集失败 {path}：{ex.GetBaseException().Message}";
                 return false;
             }
@@ -243,14 +261,14 @@ namespace Scripting.Managed
                 var scene = Scene.SceneRuntime.Active;
                 if (scene != null && candidate != null && scene.Activation?.WorkGroup == candidate.Work)
                     Scene.SceneRuntime.Unregister(scene);
-                candidate?.Retire();
+                Retire(candidate);
                 string detail = ex.Message;
                 var cause = ex.GetBaseException();
                 if (!detail.Contains(cause.Message, StringComparison.Ordinal)) detail += " " + cause.Message;
                 throw new InvalidOperationException($"{phase}失败：{detail}", ex);
             }
             finally { initializing = null; }
-            previous.Retire();
+            Retire(previous);
             s_assemblyPath = path;
             s_typeCount = current.TypeCount;
             s_engineTypes = current.EngineTypes;
@@ -266,10 +284,19 @@ namespace Scripting.Managed
         {
             if (current == null) return;
             if (current.Context.IsCollectible) Assets.GeneratedAssetCodec.Activate(null);
-            current.Retire();
+            Retire(current);
             current = null;
             s_loaded = false;
             s_readyCalls = s_startCalls = s_updateCalls = 0;
+        }
+
+        private static void Retire(GameScriptVersion version)
+        {
+            if (version == null) return;
+            bool alreadyRetiring = retiringProfiler;
+            retiringProfiler = true;
+            try { version.Retire(); }
+            finally { retiringProfiler = alreadyRetiring; }
         }
 
         // ---- 读数文件（测试用；不设环境变量时什么都不写）----

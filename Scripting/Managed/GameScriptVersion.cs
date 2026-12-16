@@ -69,6 +69,7 @@ internal sealed class GameScriptVersion
     internal readonly GameModules Modules = new();
     internal readonly ScriptWorkGroup Work = new();
     internal readonly NativeWorkers Workers = new();
+    internal readonly ProfilerMarkerCache ProfilerMarkers = new();
     internal readonly AssemblyLoadContext Context;
     internal int TypeCount, EngineTypes;
 
@@ -81,6 +82,7 @@ internal sealed class GameScriptVersion
 
     internal Type[] Discover(string path)
     {
+        using var initialization = GameAssembly.EnterVersionInitialization(this);
         Assembly assembly;
         if (Context.IsCollectible)
         {
@@ -125,6 +127,7 @@ internal sealed class GameScriptVersion
 
     internal void Retire()
     {
+        ProfilerMarkers.Retire();
         Modules.Retire();
         Pipelines.Retire();
         MeshAuthoring = null;

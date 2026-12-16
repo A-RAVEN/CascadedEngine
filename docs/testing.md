@@ -74,6 +74,23 @@ python Tools/check_tracy.py --replay openspec/changes/archive/2026-12-16-integra
 
 线程测试覆盖休眠、任务异常传播、动态名称上限、唤醒及退出。阶段测试覆盖原有探针、注释、通用插桩三者的八种组合和中途停采。采集脚本默认交替测六轮，可用 `--pairs` 选择 3 到 20 轮，`--tools` 和 `--plain` 分别指定工具和未编入客户端的测试程序。缺少预期区间、连接状态错误、像素或提交数变化时返回非零。实测输出 `PASS CPU trace, disconnect, 2 offscreen backends and 6 cost pairs`。原始文件以 SHA-256 命名，保存在 `tmp/tracy/results`，可能含本地路径，不入库。CSV 以外的线程名与帧标记还可用归档 evidence/check_names.py 读取本次同版轨迹的首块，参数为结果目录，需要 zstandard 0.23.0。
 
+## C# 与原生性能区间
+
+在仓库根运行。编译对照使用支持 C# 13 的 SDK，检查 `ProfilerScope` 在挂起前结束可编译，跨过 await 再 Dispose 必须报告 CS4007。宿主测试使用 Vulkan 和同一份 ProfilerGame 脚本夹具。
+
+```powershell
+python -B Tools/CodeGen/test_scalar_returns.py
+.\build.bat --config RelWithDebInfo --render-fixtures --check-profiler-await
+python -B Tools/check_managed_profiler.py --no-tracy --output tmp/profiler-plain
+.\build.bat --config RelWithDebInfo --render-fixtures --with-tracy
+python -B Tools/check_managed_profiler.py --tools tmp/tracy/bin
+python -B Tools/check_managed_profiler.py --replay openspec/changes/archive/2026-12-16-generate-managed-profiler-bindings/evidence/tracy.json.gz --output tmp/profiler-replay
+```
+
+普通构建覆盖采集关闭、无服务、测试记录后端、回调中途停采四组，Tracy 构建增加真实连接。每次额外启动一个错版宿主，要求 Boot 报布局错误并在业务代码前退出。核对程序集摘要、渲染像素与资源字节数、异常错误码、同线程栈、跨线程令牌、版本回收和新旧来源。记录后端按事件写日志，耗时含 I/O。初次注册单列。预热组执行 1024 次作用域和计数器更新，分别核对操作数及读取错误码次数。额外分配对照必须检测到至少 256 字节，正常组每线程托管增量分配必须为零。原始轨迹和进程日志只保留在本机。
+
+归档 evidence 中的 pairs.py 和 editor.py 在仓库根目录运行可分别复算六轮耗时与编辑器重载区间。加 `--collect` 可采集新样本。编辑器用例设置 100 秒采集上限，验证 15 次模块初始化、13 次脚本启动、6 次命令执行和最终只存活一个上下文。无时限版本出现过退出等待。
+
 ## 旧计时器开销与事件保留（第三层）
 
 P2 已移除旧计时器和 TimerAudit.exe。原始采集命令只适用于 P0 提交 0c6f1c9。当前仓库可用 Python 3.10 以上版本离线复算，数据和判据见[离线审计报告](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)。新测量使用上一节的 ProfilerBench。

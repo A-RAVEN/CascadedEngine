@@ -124,6 +124,8 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 
 带 `--with-tracy` 构建才会引入 `Profiler_Tracy`。支持该后端的宿主读取 `CASCADED_PROFILER=Tracy` 后启动本机按需客户端。清除此变量即可恢复停采，省略构建参数即可回到无 Tracy 依赖的构建。
 
+C# 通过 CodeGen 生成的 IProfilerApi 使用同一运行时。宿主接收代际和能力通知，关闭时新采样不跨界。脚本版本独立持有简写缓存，静态 ProfilerMarker 只在首次启用或切换代际时注册文本。同步 ProfilerScope 采用 ref struct，跨线程活动使用单独的可选 ID。
+
 关停先停止接纳，随后完成已接纳的工作、加入调用线程并确认排空，再清除模块绑定和按注册逆序销毁。所得排空计数非零时，宿主保留运行时、后端与相关模块，待活动结束后重试。Tracy 进程客户端在模块销毁后关闭，采样点元数据保留到客户端完全停止。
 
 ### 2. 渲染图架构 (Render Graph Architecture)

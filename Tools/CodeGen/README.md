@@ -1406,3 +1406,9 @@ CodeGen: 拒绝 IBindRowOverloadReject::Set 与 Set —— ③ 依赖隐式转�
 ### 反向 void 回调异常
 
 注册线程上的托管 void 覆写抛出异常时，生成桥接住托管异常；原生代理在同一次调用内向 C++ 调用者抛出 `ReverseBindingError`。错误码为 1012，消息含接口方法名和托管异常文本。成功调用不会重报旧错误。行为用例为 `TestReverseVoidCallback`，运行方法见 [测试规范](../../docs/testing.md)。
+
+## 定宽标量返回与指针返回
+
+`cs_script::IProfilerApi` 使用普通 CA_BIND 正向表，接口号为 18。注册时字符串按 UTF-8 传递，之后传定宽 ID、令牌和 double 数值。原生 `uint64_t` 生成 C# `ulong`，原生 `void*` 生成 `IntPtr`。二者在 C ABI 使用相同宽度，生成返回语句时必须按公开投影类型区分。错误检查沿用生成的 LastErrorCode。宿主的状态通知走常驻生命周期入口。
+
+表面检查只允许原生接口自身同名虚方法全部明确返回 `uint64_t` 时公开该标量，混合重载保守拒绝。运行 `python -B Tools/CodeGen/test_scalar_returns.py` 覆盖标量、对象、混合重载、跨类型和句柄参数。完整构建同时编译已有 void* 夹具及真实的标量返回调用。

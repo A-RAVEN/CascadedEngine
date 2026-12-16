@@ -212,18 +212,20 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 ### 通用性能插桩
 
-**目标是让同一份 C++ 和 C# 插桩能在不同后端上使用。** 宿主在启动时选用一个采集后端，也可以不加载。业务模块不依赖分析器、编辑器或图形设备。先用 Tracy 验证真实工作负载，再用内置后端支持自动化回归和离线阅读。
+**目标是让同一份 C++ 和 C# 插桩能在不同后端上使用。** 宿主在启动时选用一个采集后端，也可以不加载。业务模块不依赖分析器、编辑器或图形设备。优先使用 Tracy 验证真实工作负载。内置后端与 GPU 计时关联暂缓。
 
 | 顺序 | 优先级 | OpenSpec change | 状态与交付目标 |
 |---|---|---|---|
 | P0 | 高 | `audit-legacy-timer-overhead` | 已归档（2026-12-16）。[旧计时器审计](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)复现工作线程事件积累，建立可离线复算的开销基线。 |
 | P1 | 高 | `add-modular-profiler-runtime` | 已归档（2026-12-16）。通用原生插桩、可选后端、跨 DLL 嵌套与停采排空已验证。 |
 | P2 | 高 | `integrate-tracy-profiler` | 已归档（2026-12-16）。可选 Tracy 0.12.2 接管任务及双后端 CPU 区间。旧 Timer 已移除，原提交诊断与 NVTX 仍可独立使用。 |
-| P3 | 高 | `generate-managed-profiler-bindings` | 已立项，下一步。通过 CodeGen 提供 C# 插桩，验证跨语言嵌套、热重载和稳定路径零托管分配。 |
-| P4 | 中 | `add-builtin-profiler-capture` | 已立项。内置后端提供有界采集、离线文件、命令行统计和自包含网页时间线。 |
-| P5 | 中 | `correlate-gpu-graph-timings` | 已立项。按图执行关联 CPU 与双后端显式 GPU 计时，区分提交、等待和实际 Pass 耗时。 |
+| P3 | 高 | `generate-managed-profiler-bindings` | 已归档（2026-12-16）。通过 CodeGen 接入 C#，验证停采零跨界、热路径零托管分配、跨语言异常与脚本重载。 |
+| P4 | 中 | `add-builtin-profiler-capture` | 暂缓。内置后端提供有界采集、离线文件、命令行统计和自包含网页时间线。 |
+| P5 | 中 | `correlate-gpu-graph-timings` | 暂缓。按图执行关联 CPU 与双后端显式 GPU 计时，区分提交、等待和实际 Pass 耗时。 |
 
-按 P0 至 P5 顺序验收。P2、P3 和 P4 都以 P1 为基础，托管工程和内置采集不要求安装 Tracy。P5 扩展 P4 的报告，普通 ExecuteGraph 保持 H6 的回收策略，不增加 GPU 计时查询或等待。帧标记只用于分析分组。
+P0 至 P3 已交付。P2、P3 和 P4 都以 P1 为基础，托管工程和内置采集不要求安装 Tracy。P5 扩展 P4 的报告，普通 ExecuteGraph 保持 H6 的回收策略，不增加 GPU 计时查询或等待。帧标记只用于分析分组。
+
+建议下一步定位编辑器长录制的 Tracy 关闭等待，复现与验收口径见待办清单。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 

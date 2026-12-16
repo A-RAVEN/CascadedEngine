@@ -6,6 +6,8 @@
 #include <CACore/CAModuleManager.h>
 #include <ScriptHost/IScriptHost.h>
 #include <ScriptHost/IResourceRegistry.h>
+#include <ScriptHost/IProfilerApi.h>
+#include <Profiler/Profiler.h>
 // csharp-resource-asset-foundation 1.3（design D7）：门面实现委托资源注册表，需要它的抽象类型。
 #include <CAResource/ResourceManagingSystem.h>
 // 生成的绑定产物（render-interface-merge 任务 3.1）：跨接口登记表把逐接口产物一起带进来 ——
@@ -25,10 +27,12 @@
 #include <CACore/CAModuleImplementation.h>
 
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -42,6 +46,7 @@
 
 namespace cs_script
 {
+#include "ProfilerBindingProbe.inc"
 	// Worker services are available even when the host has no render backend.
 	static thread_management::CThreadManager* s_threadManager = nullptr;
 	// EngineApi 的字段、版本与大小断言都在生成的 `BindingRegistry.Bindings.h` 里（同一次生成发出
@@ -96,6 +101,7 @@ namespace cs_script
 		// link 阶段 `SetInterfaceInstance` 登记）+ 反向事件回调（C# 实现，目标类型表）。
 		{ kBindingInterfaceIdcef_webview__ICefPanel, true },
 		{ kBindingInterfaceIdcef_webview__ICefPanelCallback, false },
+		{ kBindingInterfaceIdcs_script__IProfilerApi, true },
 	};
 	// 接口实例登记表的一项：键是 **(接口编号, 实例名)**（任务 5.4 / design D10）。
 	// 以前是一张 `void* s_interfaceInstances[8]`（下标就是编号），同一个接口登记第二份实现会
@@ -240,6 +246,7 @@ namespace cs_script
 			}
 			try
 			{
+				CA_PROFILE_SCOPE("Native.CreateResource");
 				// 同路径守卫（design D2）：注册表 get_or_create 会留旧弃新；门面 void 返回若静默放行，
 				// 新对象当场析构而 C# 工厂队列拿到孤儿。替换正路是先 ReleaseResource 再新建。
 				if (m_registry->HasResource(path))
@@ -411,6 +418,73 @@ namespace cs_script
 		resource_management::ResourceManagingSystem* m_registry = nullptr;
 	};
 
+	class ProfilerApiFacade final : public IProfilerApi
+	{
+	public:
+		uint64_t RegisterMarker(castl::string const& name, castl::string const& category,
+			castl::string const& function, castl::string const& file, uint32_t line) override
+		{
+			auto* runtime = caprof::Active();
+			if (!runtime) return 0;
+			try
+			{
+				return runtime->RegisterMarker({name.c_str(), category.c_str(), function.c_str(), file.c_str(), line});
+			}
+			catch (std::bad_alloc const&)
+			{
+				return 0;
+			}
+		}
+
+		uint64_t BeginScope(uint64_t marker) override
+		{
+			auto* runtime = caprof::Get();
+			return runtime ? runtime->BeginScope(marker) : 0;
+		}
+
+		bool EndScope(uint64_t token) override
+		{
+			// A nonzero token still needs an end after admission closes.
+			auto* runtime = caprof::Get();
+			return runtime && runtime->EndScope(token);
+		}
+
+		void Mark(uint64_t marker) override
+		{
+			if (auto* runtime = caprof::Get()) runtime->Mark(marker);
+		}
+
+		void Counter(uint64_t marker, double value) override
+		{
+			if (auto* runtime = caprof::Get()) runtime->Counter(marker, value);
+		}
+
+		uint32_t Capabilities() override
+		{
+			auto* runtime = caprof::Get();
+			return runtime ? runtime->Capabilities() : 0;
+		}
+
+		uint64_t BeginAsync(uint64_t marker) override
+		{
+			auto* runtime = caprof::Get();
+			if (!runtime) return 0;
+			try
+			{
+				return runtime->BeginAsync(marker);
+			}
+			catch (std::bad_alloc const&)
+			{
+				return 0;
+			}
+		}
+
+		bool EndAsync(uint64_t token) override
+		{
+			auto* runtime = caprof::Get();
+			return runtime && runtime->EndAsync(token);
+		}
+	};
 
 	class CSharpHost final : public IScriptHost
 	{
@@ -484,6 +558,7 @@ namespace cs_script
 			Shutdown();
 			// 门面对象随宿主即将析构：先把实例登记表里那份非所有者指针清掉，避免留悬空读数。
 			SetInterfaceInstance(kBindingInterfaceIdcs_script__IResourceRegistry, nullptr, nullptr);
+			SetInterfaceInstance(kBindingInterfaceIdcs_script__IProfilerApi, nullptr, nullptr);
 			if (s_instance == this)
 			{
 				s_instance = nullptr;
@@ -588,6 +663,10 @@ namespace cs_script
 			// 这里只把模块管理器留下来给钩子用。
 			m_moduleManager = pModuleManager;
 			s_threadManager = pModuleManager ? pModuleManager->GetInstance<thread_management::CThreadManager>() : nullptr;
+			m_profilerRuntime = pModuleManager ? pModuleManager->GetInstance<caprof::IRuntime>() : nullptr;
+			caprof::Bind(m_profilerRuntime);
+			SetInterfaceInstance(kBindingInterfaceIdcs_script__IProfilerApi, nullptr,
+				static_cast<IProfilerApi*>(&m_profilerApi));
 			// csharp-resource-asset-foundation 1.3（design D7）：门面的实例登记 MUST 在
 			// `CreateRenderAdapter` 的渲染后端缺失 early-return **之前** —— 无渲染后端的宿主也要能
 			// 取门面。这里在 LoadRuntime（FillEngineApi → CreateRenderAdapter）之前完成。
@@ -685,6 +764,15 @@ namespace cs_script
 		void Shutdown() override
 		{
 #ifdef CASCADED_HAS_NETHOST
+			if (m_observingProfiler)
+			{
+				m_profilerRuntime->Observe(nullptr, nullptr);
+				m_observingProfiler = false;
+			}
+			if (m_bootSucceeded && std::getenv("CASCADED_MANAGED_PROFILE_TEST"))
+				std::fprintf(stderr, "[profile-crossings] %u %u\n", profiler_probe::operations.load(), profiler_probe::checks.load());
+			if (m_bootSucceeded) NotifyProfilerState(0, 0);
+			m_profilerStateChanged = nullptr;
 			// 关闭阶段托管侧还可能回调过来（实测 hostfxr_close 期间 coreclr 会再调一次 log），
 			// 那时进程里的日志设施已经/正在销毁，再走 CA_LOG 会崩在 CA_LOG 里。
 			// 所以先把开关立起来，让回调改走 stderr。
@@ -725,6 +813,8 @@ namespace cs_script
 				fflush(stderr);
 			}
 #endif
+			if (caprof::Get() == m_profilerRuntime) caprof::Bind(nullptr);
+			m_profilerRuntime = nullptr;
 			m_bootSucceeded = false;
 			m_tick = nullptr;
 		}
@@ -765,6 +855,38 @@ namespace cs_script
 		// 资源注册表门面（csharp-resource-asset-foundation 1.3）：对象随宿主存活，实例登记表只持
 		// 非所有者指针（与表里其它实例同口径：不悬空、不泄漏）。
 		std::unique_ptr<ResourceRegistryFacade> m_resourceRegistry;
+		ProfilerApiFacade m_profilerApi;
+		caprof::IRuntime* m_profilerRuntime = nullptr;
+		bool m_observingProfiler = false;
+
+		void NotifyProfilerState(uint32_t generation, uint32_t capabilities) noexcept
+		{
+			if (!m_profilerStateChanged) return;
+			const int32_t result = m_profilerStateChanged(generation, capabilities);
+			if (result != 0)
+			{
+				std::fprintf(stderr, "[CSharpHost] ProfilerStateChanged failed (%d)\n", result);
+				if (generation != 0) m_profilerStateChanged(0, 0);
+			}
+		}
+
+		static void ForwardProfilerState(void* context, uint32_t generation, uint32_t capabilities) noexcept
+		{
+			static_cast<CSharpHost*>(context)->NotifyProfilerState(generation, capabilities);
+		}
+
+		void ObserveProfiler()
+		{
+			// Observe synchronously publishes the current snapshot under the runtime's
+			// control lock, including a capture started before managed Boot.
+			if (m_profilerRuntime)
+			{
+				m_observingProfiler = m_profilerRuntime->Observe(&ForwardProfilerState, this);
+				if (m_observingProfiler) return;
+				std::fputs("[CSharpHost] ProfilerRuntime refused the managed state observer\n", stderr);
+			}
+			NotifyProfilerState(0, 0);
+		}
 
 		// 用模块管理器里的真实后端与线程管理器登记**原生**渲染后端（编号 = 生成的 CRenderBackend
 		// 常量，默认实例）。5.1：桥退役后宿主直持原生对象，不再 new 适配器。
@@ -826,6 +948,11 @@ namespace cs_script
 			// 装配（render-interface-merge 任务 3.1）：由生成的登记表填字段 —— 包括按固定名字回调
 			// 宿主的默认实例工厂、按宿主角色登记表区分默认实例/目标类型表、填入两侧同源的编号常量。
 			ca_bind_registry::FillEngineApi(api);
+			if (std::getenv("CASCADED_MANAGED_PROFILE_TEST"))
+			{
+				profiler_probe::operations = profiler_probe::checks = 0;
+				api.get_interface_api = &profiler_probe::Fetch;
+			}
 #if defined(_DEBUG)
 			// 自检开关（只在 Debug 生效）：让层 ③ 的失败路径测试不必临时改源码就能构造"ABI 不符"。
 			// 用法见 CSharpHost/README.md 的环境变量表。
@@ -880,6 +1007,7 @@ namespace cs_script
 			}
 
 			m_bootSucceeded = true;
+			ObserveProfiler();
 			if (!m_shutdown || m_installTasks(this, &PostScriptTask, s_threadManager,
 				WorkerScope::Api(), &WorkerScope::Create, &WorkerScope::Destroy) != 0)
 				Fatal("Script worker bridge v2 requires a managed dispatcher and shutdown entry");
@@ -992,6 +1120,13 @@ namespace cs_script
 			if (rc != 0 || !m_installTasks)
 			{
 				Fail("Unable to resolve managed InstallScriptTasksV2");
+				return false;
+			}
+			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"ProfilerStateChanged",
+				UNMANAGEDCALLERSONLY_METHOD, nullptr, reinterpret_cast<void**>(&m_profilerStateChanged));
+			if (rc != 0 || m_profilerStateChanged == nullptr)
+			{
+				Fail("解析托管入口 ProfilerStateChanged 失败，返回 " + std::to_string(rc));
 				return false;
 			}
 
@@ -1215,6 +1350,7 @@ namespace cs_script
 
 		using BootFn = int32_t (*)(EngineApi*);
 		using TickFn = int32_t (*)(double);
+		using ProfilerStateChangedFn = int32_t (*)(uint32_t, uint32_t);
 		// 把托管侧的失败原因拷出来（0 = 没有错误，正数 = 写入的字节数）
 		using LastErrorFn = int32_t (*)(char*, int32_t);
 		// 托管关闭入口（本 change 任务 4.1）：释放窗口系统表面对象并注销仍存活的回调。
@@ -1223,6 +1359,7 @@ namespace cs_script
 		bool m_bootSucceeded = false;
 		BootFn m_boot = nullptr;
 		TickFn m_tick = nullptr;
+		ProfilerStateChangedFn m_profilerStateChanged = nullptr;
 		ShutdownFn m_shutdown = nullptr;
 		LastErrorFn m_lastErrorFn = nullptr;
 		int32_t m_expectedTick = 0;

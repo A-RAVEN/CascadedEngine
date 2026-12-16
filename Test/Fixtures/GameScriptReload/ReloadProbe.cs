@@ -16,6 +16,7 @@ public sealed partial class ReloadSettings { public int Value; }
 public sealed partial class ReloadProbe : IGameScript
 {
     private const string AssetPath = "reload-settings.json";
+    private static readonly ProfilerMarker Startup = new("Reload.Start");
     private ReloadSettings settings;
     private int speed = 1;
     static partial void Configure(ref int speed);
@@ -25,6 +26,7 @@ public sealed partial class ReloadProbe : IGameScript
     [ModuleInitializer]
     internal static void RecordVersions()
     {
+        using var init = Profiler.Scope("Reload.Module");
         var contexts = (List<WeakReference>)AppContext.GetData("reload.contexts") ?? new();
         foreach (var context in AssemblyLoadContext.All)
             if (context.IsCollectible && context.Assemblies.Any(a => a.GetName().Name == "GameScripts") &&
@@ -36,6 +38,7 @@ public sealed partial class ReloadProbe : IGameScript
     public void OnStart()
     {
         var db = AssetDatabase.Current;
+        using var startup = Startup.Auto();
         if (db.Registry.HasResource(AssetPath))
         {
             settings = (ReloadSettings)db.GetLoadedGameResource(AssetPath);
@@ -63,6 +66,7 @@ public sealed partial class ReloadProbe : IGameScript
     {
         string command = Environment.GetEnvironmentVariable("RELOAD_COMMAND");
         if (command == null) return;
+        using var action = Profiler.Scope("Reload.Command");
         Result("COMMAND", null);
         if (command == "move")
         {

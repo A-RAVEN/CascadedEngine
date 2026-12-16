@@ -46,6 +46,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/CefWebView/header/CefWebView)
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
 target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost)
+target_link_libraries(${PROJECT_NAME} PRIVATE Profiler)
 # 5.1：桥退役后宿主直持原生后端（Rendering 的 `CRenderBackend` 实例），登记为编号 3。
 # `CRenderBackend.h` 的 include 链还需要下面两个接口目录。
 target_link_libraries(${PROJECT_NAME} PRIVATE Rendering)

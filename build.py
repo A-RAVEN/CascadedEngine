@@ -1011,6 +1011,35 @@ def _dotnet_build(dotnet: str, csproj: Path, out_dir: Path, configuration: str, 
         raise RuntimeError(f"dotnet build 失败（{csproj.name}），退出码 {completed.returncode}")
 
 
+def check_profiler_await(dotnet: str, assembly: Path) -> None:
+    """Compile the same consumer with and without a live scope across await."""
+    directory = BUILD_DIR / "profiler-await"
+    directory.mkdir(exist_ok=True)
+    project = directory / "AwaitProbe.csproj"
+    project.write_text("""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><LangVersion>13.0</LangVersion></PropertyGroup>
+  <ItemGroup><Reference Include="Scripting.Managed"><HintPath>Scripting.Managed.dll</HintPath></Reference></ItemGroup>
+</Project>""", encoding="utf-8")
+    shutil.copy2(assembly, directory / assembly.name)
+    source = directory / "AwaitProbe.cs"
+    for valid in (True, False):
+        body = "scope.Dispose(); await Task.Yield();" if valid else "await Task.Yield(); scope.Dispose();"
+        source.write_text("""using System.Threading.Tasks;
+using Scripting.Managed;
+class Probe {
+    public static async Task Work() {
+        var scope = Profiler.Scope("Test");
+        """ + body + """
+    }
+}
+""", encoding="utf-8")
+        result = subprocess.run([dotnet, "build", str(project), "--no-incremental", "-p:NuGetAudit=false"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if (valid and result.returncode) or (not valid and (not result.returncode or b"CS4007" not in result.stdout)):
+            raise RuntimeError(result.stdout.decode("utf-8", errors="replace"))
+    print("[Profiler] Dispose before await passed, live scope across await rejected (CS4007)")
+
+
 def build_managed(with_render_fixtures: bool = False) -> None:
     """编托管侧（C# 手写壳）+ 游戏程序集，并把产物拷到 bin 目录 —— 与 CSharpHost.dll 同目录，
     hostfxr 按路径找程序集、游戏程序集也按同一个 exe 目录被 Assembly.LoadFrom 找到。
@@ -1058,6 +1087,7 @@ def build_managed(with_render_fixtures: bool = False) -> None:
             ("Clear", PROJECT_DIR / "Samples/Clear/Scripting/Game/Cascaded.Game.csproj"),
             ("ViewportGraphLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportGraphLifecycle/ViewportGraphLifecycle.csproj"),
             ("GraphBuilders", PROJECT_DIR / "Test/Fixtures/GraphBuilders/GraphBuilders.csproj"),
+            ("ProfilerGame", PROJECT_DIR / "Test/Fixtures/ProfilerGame/ProfilerGame.csproj"),
             ("Mesh3D", PROJECT_DIR / "Test/Fixtures/MeshRenderGame/MeshRenderGame.csproj"),
             ("ViewportLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportLifecycle/ViewportLifecycle.csproj"),
             ("WebViewTriangle", PROJECT_DIR / "Test/Fixtures/WebViewTriangle/WebViewTriangle.csproj"),
@@ -1256,6 +1286,8 @@ CODEGEN_BINDINGS = [
     # 编号由 `python build.py --config Debug --update-ids` 发（host 段 16/17，既有行不动）。
     ("CefWebView/header/CefWebView/ICefPanel.h", "CEF 面板门面",
      ["cef_webview__ICefPanel", "cef_webview__ICefPanelCallback"]),
+    ("Interface/ScriptHost/header/ScriptHost/IProfilerApi.h", "C# 性能采集门面",
+     ["cs_script__IProfilerApi"]),
 ]
 
 
@@ -1310,6 +1342,7 @@ CODEGEN_REGISTRIES = [
         # cef-realtime-web-panel 3.1（design D3）：CEF 面板（正向，默认实例由 CefWebView 模块登记）与
         # 事件回调（反向，C# 实现）都进主登记表。编号由 --update-ids 发（host 段 16/17，既有行不动）。
         ("CefWebView/header/CefWebView/ICefPanel.h", "cef-webview"),
+        ("Interface/ScriptHost/header/ScriptHost/IProfilerApi.h", "cs-script-profiler-api"),
     ]),
     # 夹具登记表（只做编号 / 拒绝 / 确定性与编号对账）：夹具专用号段 8/9。
     ("fixture", "fixture", [
@@ -1499,7 +1532,7 @@ def _binding_inputs(tool: Path, includes: dict, dependencies: set[str]) -> dict:
     codegen_dir = PROJECT_DIR / "Tools" / "CodeGen"
     changes = PROJECT_DIR / "openspec" / "changes"
     files = {tool, tool.with_name("libclang.dll"), Path(__file__).resolve(),
-             codegen_dir / "check_bindable_audit.py", INTERFACE_ID_LOCK,
+             codegen_dir / "check_bindable_audit.py", codegen_dir / "check_bindings.py", INTERFACE_ID_LOCK,
              codegen_dir / "graph_records.py", codegen_dir / "GraphRecord.cs.in", codegen_dir / "GraphReplay.h.in",
              codegen_dir / "binding_fingerprint.py", codegen_dir / "binding_slots.py",
              *codegen_dir.glob("*.lock"),
@@ -1953,6 +1986,8 @@ def main() -> None:
     else:
         try:
             build_managed("--render-fixtures" in args)
+            if "--check-profiler-await" in args:
+                check_profiler_await(shutil.which("dotnet"), BUILD_DIR / "managed" / "Scripting.Managed.dll")
         except Exception as exc:  # noqa: BLE001 — 托管侧任何失败都要报成"构建失败"，不是裸 traceback
             print()
             print("=" * 60)

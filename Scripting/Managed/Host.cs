@@ -150,6 +150,12 @@ namespace Scripting.Managed
                     return ErrLayout;
                 }
 
+                if (!BindProfiler(api))
+                {
+                    LogVia(api, s_lastError);
+                    return ErrLayout;
+                }
+
                 s_api = api;
                 s_lastError = string.Empty;
 
@@ -162,6 +168,7 @@ namespace Scripting.Managed
                 {
                     s_lastError = gameAssemblyError;
                     LogLine("[游戏] " + gameAssemblyError);
+                    Profiler.Unbind();
                     return ErrGameAssembly;
                 }
                 s_lastEcho = api->Echo(42);
@@ -170,9 +177,55 @@ namespace Scripting.Managed
             }
             catch (Exception ex)
             {
+                Profiler.Unbind();
                 s_lastError = "Boot 抛异常：" + ex.GetType().Name + ": " + ex.Message;
                 return ErrException;
             }
+        }
+
+        private static bool BindProfiler(EngineApiMirror* api)
+        {
+            const uint id = EngineApiBindings.CsScript__ProfilerApiInterfaceId;
+            const uint expectedSize = IProfilerApiBindings.IProfilerApiApi_v2_Size;
+            uint size = api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, 0, null, null);
+            if (size == 0)
+                return true;
+            if (size != expectedSize)
+            {
+                s_lastError = $"Profiler 函数表大小不符：引擎 {size} 字节，托管侧期望 {expectedSize} 字节";
+                return false;
+            }
+            if (!VerifyBindingLayout(api, id, IProfilerApiBindings.LayoutManifest))
+                return false;
+
+            byte* table = stackalloc byte[(int)expectedSize];
+            new Span<byte>(table, (int)expectedSize).Clear();
+            void* instance = null;
+            uint written = api->GetInterfaceApi(id, null, EngineApiBindings.TableVersion, size, table, &instance);
+            if (written != expectedSize || *(uint*)table != EngineApiBindings.TableVersion ||
+                *(uint*)(table + sizeof(uint)) != expectedSize)
+            {
+                s_lastError = "Profiler 函数表的版本、大小或写入长度不符";
+                return false;
+            }
+            for (int offset = IProfilerApiBindings.IProfilerApiApi_v2_LastErrorCode;
+                 offset < (int)expectedSize; offset += sizeof(nint))
+            {
+                if (*(nint*)(table + offset) == 0)
+                {
+                    s_lastError = $"Profiler 函数表偏移 {offset} 处的入口为空";
+                    return false;
+                }
+            }
+            IProfilerApiBindings.Bind(table);
+            Profiler.Bind(instance);
+            return true;
+        }
+
+        [UnmanagedCallersOnly]
+        public static int ProfilerStateChanged(uint generation, uint capabilities)
+        {
+            return Profiler.PublishState(generation, capabilities) ? Ok : ErrAbiNull;
         }
 
         /// <summary>
@@ -291,6 +344,7 @@ namespace Scripting.Managed
         [UnmanagedCallersOnly]
         public static int Shutdown()
         {
+            Profiler.PublishState(0, 0);
             try
             {
                 ScriptTaskBridge.StopAdmission();
@@ -368,6 +422,10 @@ namespace Scripting.Managed
                 s_lastError = "Shutdown 抛异常：" + ex.GetType().Name + ": " + ex.Message;
                 return ErrException;
             }
+            finally
+            {
+                Profiler.Unbind();
+            }
         }
 
         [UnmanagedCallersOnly]
@@ -380,6 +438,8 @@ namespace Scripting.Managed
                     s_lastError = "Tick 在 Boot 之前被调用";
                     return ErrAbiNull;
                 }
+
+                ManagedProfilerProbe.Run();
 
 #if DEBUG
                 // 自检开关（只在 Debug 生效）：让层 ③ 的失败路径测试不必临时改源码就能构造"托管抛异常"。
@@ -1390,7 +1450,7 @@ namespace Scripting.Managed
             foreach (var table in EngineApiBindings.Tables)
             {
                 if (table.Id == s_api->WindowInterfaceId || table.Id == s_api->WindowSystemInterfaceId ||
-                    table.Id == backendId)
+                    table.Id == backendId || table.Id == EngineApiBindings.CsScript__ProfilerApiInterfaceId)
                 {
                     continue;
                 }

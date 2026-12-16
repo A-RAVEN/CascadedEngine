@@ -27,7 +27,8 @@
 15	IImGuiUI	imgui_display::IImGuiUI	IMGUIContext/header/IMGUIContext/IImGuiUI.h
 16	ICefPanelCallback	cef_webview::ICefPanelCallback	CefWebView/header/CefWebView/ICefPanel.h
 17	ICefPanel	cef_webview::ICefPanel	CefWebView/header/CefWebView/ICefPanel.h
-# high water 17
+18	IProfilerApi	cs_script::IProfilerApi	Interface/ScriptHost/header/ScriptHost/IProfilerApi.h
+# high water 18
 # scope fixture
 8	IBindRegistry8	ca_bind_fixture::IBindRegistry8	Tools/CodeGen/BindableShapes.RenderRegistry.h
 9	IBindRegistry9	ca_bind_fixture::IBindRegistry9	Tools/CodeGen/BindableShapes.RenderRegistry.h

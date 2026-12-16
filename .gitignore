@@ -41,6 +41,8 @@ vc140.pdb
 /Test/Jolt/**/obj/
 /Test/Fixtures/MeshRenderGame/obj/
 /Test/Fixtures/MeshRenderGame/bin/
+/Test/Fixtures/ProfilerGame/obj/
+/Test/Fixtures/ProfilerGame/bin/
 /Test/Fixtures/ViewportLifecycle/obj/
 /Test/Fixtures/ViewportLifecycle/bin/
 /Test/Fixtures/WebViewTriangle/obj/

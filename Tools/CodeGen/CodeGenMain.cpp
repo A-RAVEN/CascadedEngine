@@ -12944,9 +12944,9 @@ namespace bindemit
                         callBody += "            return (" + (info != nullptr ? info->shortName : std::string("int")) +
                                     ")result;\n";
                     }
-                    else if (surface.returnType == "uint64_t")
+                    else if (surface.returnType == "uint64_t" && surfaceReturn == "IntPtr")
                     {
-                        // `void*` → 不透明令牌 → IntPtr
+                        // Only void* maps to IntPtr. Literal uint64_t uses the scalar path below.
                         callBody += "            ulong value = " + bindingsName + "." + abiName + "(" + abiArgs +
                                     ");\n";
                         callBody += throwLine;

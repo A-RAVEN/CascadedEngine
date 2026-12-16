@@ -79,7 +79,7 @@ def finish(process):
         process.wait()
 
 
-def linked_host(command, work, env, tools, *, disconnect=False):
+def linked_host(command, work, env, tools, *, disconnect=False, capture_seconds=None):
     port = local_port()
     trace = work / "capture.tracy"
     env.update(CASCADED_PROFILER="Tracy", CASCADED_TRACY_WAIT="1", TRACY_PORT=str(port))
@@ -87,13 +87,16 @@ def linked_host(command, work, env, tools, *, disconnect=False):
     if disconnect:
         env["CASCADED_TRACY_DISCONNECT"] = "1"
         capture_cmd.extend(["-s", "1"])
+    elif capture_seconds is not None:
+        require(capture_seconds > 0, "capture duration must be positive")
+        capture_cmd.extend(["-s", str(capture_seconds)])
     host_log, capture_log = work / "host.log", work / "capture.log"
     host = capture = None
     with host_log.open("wb") as host_out, capture_log.open("wb") as capture_out:
         try:
             host = subprocess.Popen(command, cwd=work, env=env, stdout=host_out, stderr=subprocess.STDOUT)
             capture = subprocess.Popen(capture_cmd, cwd=work, stdout=capture_out, stderr=subprocess.STDOUT)
-            host_rc = host.wait(timeout=TIMEOUT)
+            host_rc = host.wait(timeout=TIMEOUT + (capture_seconds or 0))
             require(host_rc == 0, f"host exit {host_rc}")
             capture_rc = capture.wait(timeout=15)
             require(capture_rc == 0, f"Tracy capture exit {capture_rc}")

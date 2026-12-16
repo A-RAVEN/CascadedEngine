@@ -636,3 +636,11 @@ Remove-Item Env:\CASCADED_CSHARP_SCENE_SELFTEST
 - 阻塞调用（`WaitIdle`、回读的 `Wait`）会卡住引擎主线程：渲染探针的 `WaitIdle` 就是这样同步提交的；窗口路径不碰这些。
 - 托管侧只在主线程被调用；线程拓扑、多脚本、热重载都不在本 change 的范围。
 - `nethost` 找不到时构建不失败、运行期报错 —— 这是有意的（让缺 .NET 的机器也能编引擎），但意味着"构建成功"不等于"C# 可用"。
+
+## C# 性能插桩
+
+应用只需要引用 `Scripting.Managed`。声明 `static readonly ProfilerMarker Tick = new("AI.Tick");`，在同步方法里写 `using var sample = Tick.Auto();`。零散调用可写 `using var sample = Profiler.Scope("Visibility");`、`Profiler.Mark("Ready");` 和 `Profiler.Counter("Visible", count);`。同名不同位置在注册时区分，热路径用静态字段复用 ID。名称保持稳定，动态值走计数器。
+
+同步区间必须在原线程按逆序结束。不能把 `ProfilerScope` 保留到 await 之后。异步场景用 `ulong id = Tick.BeginAsync();`，在 finally 中对非零 ID 调用 `Profiler.EndAsync(id);`。停采后仍要结束已开启的区间。无服务、未启用或后端不支持时返回 0。当前 Tracy 适配器未提供跨线程活动。
+
+宿主先发布 IProfilerApi 的默认实例。Boot 验证生成表和布局后绑定，随后由常驻宿主接收代际和能力快照。未加载运行时时快照保持关闭。手写 API 仅负责缓存、状态快照和作用域，实际操作和错误查询经过 CodeGen 表。脚本版本退役会清除简写缓存。宿主关闭时先解除状态观察，排空业务调用后再解绑。

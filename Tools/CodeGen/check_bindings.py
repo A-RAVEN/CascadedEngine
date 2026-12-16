@@ -1733,18 +1733,26 @@ def type_blocks(text: str) -> list[dict]:
 
 
 HANDLE_NAME_RE = re.compile(r"(?i)(handle|token|lease|self|registration)$")
-RETURN_ULONG_RE = re.compile(r"\bpublic\b[^()]*\bulong\s+\w+\s*\(")
+RETURN_ULONG_RE = re.compile(r"\bpublic\b[^()]*\bulong\s+(\w+)\s*\(")
+
+
+def scalar_returns(body: str) -> set[str]:
+    """Only allow literal uint64_t on all virtual overloads of this name."""
+    methods = VIRTUAL_RE.findall(body)
+    return ({name for ret, name in methods if ret.strip() == "uint64_t"}
+            - {name for ret, name in methods if ret.strip() != "uint64_t"})
 
 
 def public_ulong_problems(interface: str, block: dict,
-                          scalar_uint64_params: set[str] | None = None) -> list[str]:
+                          scalar_uint64_params: set[str] | None = None,
+                          scalar_uint64_returns: set[str] | None = None) -> list[str]:
     """public 类型体里的 `ulong` 判据（口径细化：只挡句柄，不挡真标量）。
 
     原口径是"public 类型体里出现 `ulong` 即失败"（句柄必须包成表面对象）。绑定面换到原生接口后，
     `uint64_t` 的真标量参数（`GPUGraph::ScheduleData` 的 offset、`CreateGPUBuffer` 的长度）
     也会投影成 `ulong` —— 一刀切会把合法标量判红。句柄在生成物里有固定命名：参数叫
     `<名>Handle`（弱/强/借用解析出来的）或 `<名>Token`，租约字段叫 `<X>Lease`，
-    返回值位置直接是句柄。这里按这两个位置判，句柄仍然过不去。
+    返回值仅在接口自身的同名声明全部显式返回 uint64_t 时放行，混合重载保守拒绝。
     `scalar_uint64_params`：接口头里**字面拼写就是 `uint64_t` 的参数名**集合 —— 这些参数是显式标量
     转移（本批 `IResourceRegistry::RegisterFactory` 的反向工厂强句柄就是这种），不是被投影层包成
     `ulong` 的原生句柄；它们的 C++ 形态不是 `shared_ptr`，没有"句柄泄漏成标量"的问题。
@@ -1755,9 +1763,10 @@ def public_ulong_problems(interface: str, block: dict,
         if "ulong" not in line:
             continue
         stripped = line.strip()
-        if RETURN_ULONG_RE.search(stripped):
-            problems.append(f"  {interface}：public 类型 `{block['name']}` 的返回值里出现了 `ulong`（句柄）")
-            continue
+        if result := RETURN_ULONG_RE.search(stripped):
+            if block["name"] != interface or result[1] not in (scalar_uint64_returns or ()):
+                problems.append(f"  {interface}：{block['name']}.{result[1]} 的返回值里出现了 ulong（句柄）")
+            stripped = stripped[result.end():]
         for name in re.findall(r"\bulong\s+(\w+)", stripped):
             if HANDLE_NAME_RE.search(name) and name not in allowed:
                 problems.append(
@@ -1793,14 +1802,15 @@ def check_surface(product_dir: Path) -> list[str]:
         # `uint64_t <名>` 的参数是显式标量转移，不是投影层发出来的原生句柄。只在**该接口自己的头**
         # 里找，不跨接口放行；句柄形态（`shared_ptr` 参数）没有这个字面拼写，照旧判红。
         scalar_uint64_params: set[str] = set()
+        returns: set[str] = set()
         product_for_header = path.with_name(f"{linear}.Bindings.cpp")
         if product_for_header.is_file():
             header_for_exemption = resolve_interface_header(
                 product_for_header.read_text(encoding="utf-8", errors="replace"))
             if header_for_exemption is not None:
-                scalar_uint64_params = set(re.findall(
-                    r"\buint64_t\s+(\w+)\s*[,)]",
-                    strip_comments(header_for_exemption.read_text(encoding="utf-8", errors="replace"))))
+                source = strip_comments(header_for_exemption.read_text(encoding="utf-8", errors="replace"))
+                scalar_uint64_params = set(re.findall(r"\buint64_t\s+(\w+)\s*[,)]", source))
+                returns = scalar_returns(class_body(source, interface) or "")
         blocks = type_blocks(text)
         public_blocks = [block for block in blocks if block["visibility"] == "public"]
         if not public_blocks:
@@ -1818,7 +1828,7 @@ def check_surface(product_dir: Path) -> list[str]:
             for token in ("delegate*", "void*"):
                 if token in block["body"]:
                     problems.append(f"  {interface}：public 类型 `{block['name']}` 里出现了 `{token}`")
-            problems.extend(public_ulong_problems(interface, block, scalar_uint64_params))
+            problems.extend(public_ulong_problems(interface, block, scalar_uint64_params, returns))
         exceptions = [block for block in public_blocks if block["name"] == f"{interface}Exception"]
         if not exceptions:
             problems.append(f"  {interface}：没有 `public sealed class {interface}Exception`")

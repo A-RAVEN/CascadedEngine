@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.CsScript;
 using Scripting.Generated.Bindings.GraphicsBackend;
@@ -280,6 +281,79 @@ namespace Scripting.Managed.Assets
             Write("has_mesh_factory", s_registry.HasFactory(MeshFactory.TypeName) ? 1 : 0);
             Write("facade_root", s_registry.GetResourceRootPath());
             Write("pending_count", AssetFactoryBase.PendingCount);
+            if (ManagedProfilerProbe.Enabled) ProfileResourceCallback();
+        }
+
+        private const string ProfileFactoryType = "ProfilerCallbackProbe";
+        private const string ProfileFactoryPath = "Assets/ProfilerCallbackProbe.res";
+        private const string ProfileFactoryError = "Managed profiler probe: deliberate resource factory failure";
+
+        private static void ProfileResourceCallback()
+        {
+            bool stopRequested = ManagedProfilerProbe.StopRequested;
+            bool enabledBefore = Profiler.Enabled;
+            ManagedProfilerProbe.Require(!stopRequested || enabledBefore, "Stop probe requires an active profiler");
+            var factory = new ProfilingResourceFactory(stopRequested);
+            ulong handle = IResourceFactoryBindings.Create(factory);
+            try { s_registry.RegisterFactory(ProfileFactoryType, handle); }
+            catch { IResourceFactoryBindings.Release(handle); throw; }
+
+            int errorCode = 0;
+            string errorMessage = string.Empty;
+            bool hasResource;
+            try
+            {
+                try
+                {
+                    using var scope = Profiler.Scope("Managed.Outer");
+                    s_registry.CreateResource(ProfileFactoryType, ProfileFactoryPath);
+                }
+                catch (IResourceRegistryException error)
+                {
+                    errorCode = error.Code;
+                    errorMessage = error.Message;
+                }
+
+                using (Profiler.Scope("Managed.AfterCallback"))
+                    hasResource = s_registry.HasResource(ProfileFactoryPath);
+                if (hasResource) s_registry.ReleaseResource(ProfileFactoryPath);
+            }
+            finally
+            {
+                ManagedProfilerProbe.Require(s_registry.UnregisterFactory(ProfileFactoryType),
+                                             "Unable to unregister the resource callback probe factory");
+            }
+
+            bool errorTextPreserved = errorMessage.Contains(ProfileFactoryError, StringComparison.Ordinal);
+            bool enabledAfter = Profiler.Enabled;
+            ManagedProfilerProbe.Report(new
+            {
+                kind = "resourceCallback", totalCalls = Profiler.Calls, errorCode, errorTextPreserved, callbackCount = factory.CallbackCount,
+                hasResource, enabledBefore, enabledInCallback = factory.EnabledInCallback, enabledAfter, stopRequested,
+            });
+            ManagedProfilerProbe.Require(errorCode == 1014 && errorTextPreserved && factory.CallbackCount == 1 && !hasResource,
+                                         "Factory failure was not preserved by the resource registry");
+            ManagedProfilerProbe.Require(enabledAfter == (enabledBefore && !stopRequested)
+                    && factory.EnabledInCallback == enabledAfter, "Unexpected profiler state during factory failure");
+        }
+
+        private sealed class ProfilingResourceFactory(bool waitForStop) : ResourceFactoryBase
+        {
+            internal int CallbackCount { get; private set; }
+            internal bool EnabledInCallback { get; private set; }
+
+            public override string GetResourceType() => ProfileFactoryType;
+
+            public override ResourceBase Create()
+            {
+                using var scope = Profiler.Scope("Managed.Callback");
+                ++CallbackCount;
+                if (waitForStop)
+                    ManagedProfilerProbe.Require(SpinWait.SpinUntil(() => !Profiler.Enabled, TimeSpan.FromSeconds(5)),
+                                                 "Profiler did not stop during the factory callback");
+                EnabledInCallback = Profiler.Enabled;
+                throw new InvalidOperationException(ProfileFactoryError);
+            }
         }
 
         private static void CreateAndSave()
