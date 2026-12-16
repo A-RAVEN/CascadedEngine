@@ -227,6 +227,34 @@ P0 至 P3 已交付。P2、P3 和 P4 都以 P1 为基础，托管工程和内置
 
 P3 后续修复 `fix-tracy-source-query-shutdown` 已归档（2026-12-16）。录制热重载脚本时，源文件更新或缺失不再阻塞退出。
 
+### 多线程与任务调度
+
+ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作、依赖和数据访问权限，有线程亲和性要求的操作才指定执行位置。主线程也能参与通用任务，不预设固定的逻辑、渲染或物理线程。GPU 资源依赖与完成点仍由 GPUGraph 和后端管理。
+
+#### 第一批 · 原生调度器（已立项，2026-12-16）
+
+| 顺序 | OpenSpec change | 交付目标 |
+| --- | --- | --- |
+| T0 | `audit-thread-manager-performance` | 建立原生及 C# 可复算基准，用 Tracy 解释排队、执行、等待和关停开销。给出优化优先级。 |
+| T1 | `harden-thread-manager-lifecycle` | 完善线程预算、队列校验、主线程推进、失败与取消传播，验证在途任务和宿主关停。 |
+| T2 | `optimize-thread-manager-scheduling` | 以 T1 为直接对照，验证分块 ParallelFor、提交和唤醒优化。按实测决定是否采用工作窃取，交付性能对照与网页设计文档。 |
+
+按 T0 → T1 → T2 顺序审查、执行、归档。T0 归档后按测量结果复核 T1、T2 工件。第一批保留现有 TaskGraph 和 C# 公开接口，不引入 stdexec 依赖，不改造渲染后端。
+
+#### 第二批 · C++ 与 C# 异步接口（待立项）
+
+T2 归档后，T3、T4 可分别复用同一组 Worker、队列与生命周期约定。跨语言边界只传递操作、完成结果和执行位置。
+
+| 编号 | 候选 change | 方向与启动条件 |
+| --- | --- | --- |
+| T3 | `integrate-native-execution-schedulers` | 将异步网格原型的 NVIDIA stdexec 适配扩展为可选 C++ 模块。验证 Sender/Receiver 组合、主线程与具名队列切换、错误和取消，对照现有 TaskGraph。 |
+| T4 | `add-managed-execution-awaiters` | 在 scene.Tasks 上提供显式切换到主线程、后台 Worker 和串行执行器的 await 能力。验证续体执行位置、场景关闭和脚本热重载。 |
+| T5（可选） | `add-managed-execution-composition` | T4 完成后用多资源汇合或延迟启动用例评估。只有常规 async/await 仍无法清晰覆盖且成本可接受时，才为 C# 延迟组合单独立项。 |
+
+#### 第三批 · 真实工作负载验证（待立项）
+
+T3、T4 完成后推进 T6 `validate-engine-execution-workloads`。比较 ECS 实体分块更新、网格与纹理及材质联合加载、GPUGraph 的 CPU 准备工作。以串行计算校验结果，按负载对照 TaskGraph、ParallelFor、C++ execution 和 C# 异步接口。T5 若落地则参加对照，跳过不阻塞 T6。根据结果确定模块选型，正式迁移 Vulkan、D3D12 或其他业务模块另行立项。
+
 ### Shader 反射与 C# 参数生成（后续探索）
 
 后续单独评估从 Slang 反射结果通过 CodeGen 生成强类型 C# 参数结构及资源绑定代码。先用 Mesh3D 的一组参数验证字段偏移、矩阵布局、数组步长和资源类型，在 Vulkan 与 D3D12 对照现有按名绑定结果。再评估着色器变体、重载后布局失配诊断和预解析绑定槽位。此方向暂未立项，E0 不依赖反射改造。
