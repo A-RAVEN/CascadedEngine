@@ -12,6 +12,9 @@
 #include <DebugUtils.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
+#ifdef CA_TIMER_AUDIT
+#include "TimerAudit.h"
+#endif
 namespace catimer
 {
 	struct TimerFrameHistories;
@@ -23,8 +26,16 @@ namespace catimer
 	{
 		struct ThreadFrameHistories
 		{
+#ifdef CA_TIMER_AUDIT
+			size_t submissions = 0;
+			size_t submittedEvents = 0;
+#endif
 			void PushFrameData(uint32_t frameID, uint32_t preserveFrameCount, FrameData const& frameData)
 			{
+#ifdef CA_TIMER_AUDIT
+				++submissions;
+				submittedEvents += frameData.m_EventRecords.size();
+#endif
 				m_FrameData.push_back(castl::make_pair(frameID, frameData));
 				uint32_t firstFrame = frameID - (castl::min)(preserveFrameCount, frameID);
 				while ((!m_FrameData.empty()) && m_FrameData.front().first < firstFrame)
@@ -119,6 +130,11 @@ namespace catimer
 
 	class ThreadLocalStorage
 	{
+#ifdef CA_TIMER_AUDIT
+		friend struct TimerAuditProbe;
+		// First member is destroyed after the stack and event vector.
+		struct Exit { ~Exit() { ++audit::destroyed; } } onExit;
+#endif
 	public:
 		static ThreadLocalStorage& Get()
 		{
@@ -234,6 +250,9 @@ namespace catimer
 
 	class TimerSystem_Impl : public TimerSystem, public TimerSystem_Editor
 	{
+#ifdef CA_TIMER_AUDIT
+		friend struct TimerAuditProbe;
+#endif
 	public:
 		// D5': null the global pointer when the instance gCPUTimer actually points at is
 		// destroyed. Two instances exist (static g_TimerSystem_Impl below + the factory
@@ -310,3 +329,6 @@ namespace catimer
 }
 
 CA_MODULE_INSTANCE(catimer::TimerSystem, catimer::TimerSystem_Impl, CATimer);
+#ifdef CA_TIMER_AUDIT
+#include "TimerAuditProbe.inl"
+#endif

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P0 · 旧计时器的记录保留与成本</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1d3342;background:#f8faf9;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:920px;margin:auto;padding:42px 5% 70px}header{border-top:4px solid #146957;padding:20px 0}
+h1,h2{line-height:1.35;letter-spacing:-.02em}h1{font-size:clamp(28px,4vw,43px);margin:.4em 0}
+h2{margin:2em 0 .8em;border-top:1px solid #cddad8;padding-top:1em;font-size:23px}
+b,small,summary{color:#126654}small{font-size:14px;letter-spacing:.06em}
+p,li{overflow-wrap:anywhere}li{margin:10px 0}ul{padding-left:22px}
+figure{margin:22px 0;background:white;padding:18px;border:1px solid #dae4e2;border-radius:10px}
+figcaption{font-weight:bold;margin-bottom:14px}
+.row{display:grid;grid-template-columns:5em 1fr 4em;align-items:center;gap:6px;font-variant-numeric:tabular-nums;font-size:14px}
+.row span{text-align:right}.bar{background:#eef2f5}.bar i{display:block;background:#ae5024;width:var(--w);height:11px}
+.alt i{background:#147461} .alt{margin-bottom:.8em} .note{font-size:14px;color:#48606d}
+.scroll,pre{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;background:white}
+td,th{padding:8px;text-align:right;border-bottom:1px solid #d9e3e0}th{background:#e7f1ee}td:first-child,th:first-child{text-align:left}
+summary{cursor:pointer;font-weight:600}pre{padding:16px;background:#173448;color:#f7faf9;border-radius:6px;font-size:13px}
+@media print{main{padding:0}figure,table{break-inside:avoid}pre{white-space:pre-wrap;overflow-wrap:anywhere}}
+</style>
+<main>
+<header>
+<small>CascadedEngine　/　性能插桩 P0　/　2026-12-16</small>
+<h1>旧计时器把事件留在工作线程里</h1>
+<p>在四个工作线程上提交 32,768 个短任务后，默认路径保留了 <b>98,332 条活跃记录</b>，历史发布次数为零。工作线程退出时，四个线程的本地容器都已析构。证据指向运行期间的积累，尚无证据说明退出后有泄漏。</p>
+</header>
+<figure>
+<figcaption>工作线程本地的活跃记录合计</figcaption>
+<p class="note"><strong style="color:#ae5024">■ 默认运行</strong>　<b>■ 每 1,024 个任务推进一次历史</b>　横轴从零开始，共用同一比例。</p>
+<div class="row">8,192 任务<div class="bar"><i style="--w:25%"></i></div><span>24,580</span></div>
+<div class="row alt"><span></span><div class="bar"><i style="--w:3.128%"></i></div><span>3,076</span></div>
+<div class="row">16,384<div class="bar"><i style="--w:50%"></i></div><span>49,168</span></div>
+<div class="row alt"><span></span><div class="bar"><i style="--w:3.128%"></i></div><span>3,076</span></div>
+<div class="row">32,768<div class="bar"><i style="--w:100%"></i></div><span>98,332</span></div>
+<div class="row alt"><span></span><div class="bar"><i style="--w:3.128%"></i></div><span>3,076</span></div>
+<p class="note">包含工作循环、等待和探针产生的事件。主线程另计。关闭组各检查点均为零。主动推进只用于排查原因，没有给引擎新增帧定义。</p>
+</figure>
+<h2>历史窗口为什么没能限制内存</h2>
+<p>线程在结束作用域时才检查序号。序号不变，记录就一直追加到本线程的向量。只有下一次结束作用域时发现序号前进，才会复制历史、清空向量并写入新事件。因此，历史窗口管不到未提交的记录。采样点名称另有一张表。</p>
+<div class="scroll"><table>
+<thead><tr><th>32,768 个任务</th><th>活跃记录</th><th>向量容量</th><th>历史留存</th><th>名称数</th><th>私有 MiB</th></tr></thead>
+<tbody>
+<tr><td>四线程 · 关闭</td><td>0</td><td>0</td><td>0</td><td>0</td><td>1.51</td></tr>
+<tr><td>四线程 · 默认</td><td>98,332</td><td>109,240</td><td>0</td><td>5</td><td>6.84</td></tr>
+<tr><td>四线程 · 推进</td><td>3,076</td><td>4,264</td><td>33,792</td><td>5</td><td>3.88</td></tr>
+<tr><td>直接嵌套 · 默认</td><td>65,536</td><td>92,170</td><td>0</td><td>2</td><td>6.77</td></tr>
+<tr><td>直接嵌套 · 推进</td><td>2,048</td><td>2,398</td><td>22,528</td><td>2</td><td>1.87</td></tr>
+<tr><td>每次换名 · 推进</td><td>2,048</td><td>2,398</td><td>22,528</td><td>32,769</td><td>6.60</td></tr>
+</tbody></table></div>
+<p class="note">容量按事件槽位计。历史留存只算当前窗口。四线程数据排除主线程，名称数与私有内存按整个进程统计。私有字节包含分配器保留的空间，无法据此推算单条事件大小。</p>
+<ul>
+<li><b>能够复现</b>　固定名称下，工作线程每批增加约 3,072 条事件。总任务量翻倍时活跃长度也接近翻倍。单线程改用每次不同的内层名，即使定期推进，名称表仍从 8,193 增至 32,769。</li>
+<li><b>未复现</b>　定期推进组没有同样的活跃记录增长。四个工作线程共提交 128 次，发布过 95,256 条，窗口里只剩 33,792 条。默认组空闲一秒后唤醒，四个探针又增加 12 条，未出现自动清空。</li>
+<li><b>证据边界</b>　默认组工作线程退出、模块销毁后，进程私有内存从 6.84 降至 1.53 MiB。此时主线程还在运行。仅验证工作线程容器析构和宿主解绑，未判断主线程退出后、长时间运行或任意插件卸载后的泄漏情况。</li>
+</ul>
+<h2>直接作用域和调度任务分别花了多久</h2>
+<div class="scroll"><table>
+<thead><tr><th>组别</th><th>首次嵌套 ns</th><th>稳态 p50</th><th>稳态 p95</th><th>百万任务 / 秒</th></tr></thead>
+<tbody>
+<tr><td>直接 · 无插桩</td><td>100</td><td>2.73</td><td>4.20</td><td>351.18</td></tr>
+<tr><td>直接 · 关闭</td><td>100</td><td>7.62</td><td>7.71</td><td>129.50</td></tr>
+<tr><td>直接 · 默认</td><td>7,250</td><td>224.76</td><td>712.01</td><td>3.56</td></tr>
+<tr><td>直接 · 推进</td><td>6,500</td><td>230.71</td><td>245.21</td><td>4.39</td></tr>
+<tr><td>四线程 · 关闭</td><td>—</td><td>300.00</td><td>521.00</td><td>3.22</td></tr>
+<tr><td>四线程 · 默认</td><td>—</td><td>634.52</td><td>930.86</td><td>1.55</td></tr>
+<tr><td>四线程 · 推进</td><td>—</td><td>605.76</td><td>877.34</td><td>1.62</td></tr>
+</tbody></table></div>
+<p class="note">稳态列为整批总耗时除以 1,024，单位为纳秒每任务。首次列是两层嵌套连同计算和首次初始化的中位数，关闭和无插桩组为相同计算的对照。采样粒度约 100 ns。吞吐按每个进程的全部测时批次计算后取中位数。</p>
+<p>六轮配对中，直接路径每个作用域在关闭时比无插桩多 <b>2.45 ns</b>，启用后比关闭多 <b>108.48 ns</b>。四线程默认组每个任务比关闭组多 <b>333.47 ns</b>，六轮均变慢。主动推进相对默认有快有慢，不能断言能提高吞吐。这些短任务有意放大调度开销，不能据此推算游戏帧率。</p>
+<h2>给后续实现的约束</h2>
+<p><b>P1 · 通用接口</b>　建议将同机同构建下每个停用作用域配对中位增量 3 ns 作为首轮复查线。依据为旧路径的 2.45 ns 加上测量余量。其他机器重新校准。编译裁剪不求值，运行时停用零读钟、零分配、零注册、零后端调用应通过计数器独立验证。测试同一代码块内连续两个宏、嵌套、无帧标记、名称上限、跨模块解绑和未结束的作用域。</p>
+<p><b>P2 · 迁移</b>　先迁移任务图、任务、并行循环和等待等六处，区分工作与空闲。把宿主、调度器和后端绑定到同一服务，核对采集者与读取者身份，处理旧编辑器入口。停采时先停止新事件并排空旧令牌，再释放服务。保留提交诊断与 NVTX。复跑两个负载，另测真实渲染阶段。</p>
+<details><summary>模块与事件的完整路径</summary><ul>
+<li>GPUBackendTester 在 Main.cpp 先注册 TimerSystem_Impl，再注册 ThreadManager。LinkModules 建立工厂实例（下文编号 1）。ThreadManager 的 Init 在启动四个工作线程前安装实例，TryLink 再安装一次。宿主链接结束后设置自己的指针。AsyncMesh 与 TaskSchedulerTests 也按这个次序注册两者。</li>
+<li>TimerSystem 静态链接，EXE、ThreadManager.dll 和 D3D12 后端各自持有指针。D3D12 初始化会设指针，未发现活跃的 CPU 作用域。ThreadManager_Impl.cpp 有六处，覆盖任务图、普通任务、并行循环、内联调度、工作循环和 Idle。工作循环复用 Inline WorkLoop 或 Task WorkLoop 名称。关闭组省略工厂，模块查找返回空。</li>
+<li>TimerSystem_Impl 中另有静态对象（编号 2），编辑器经 GetTimerSystemEditor 查询它。InitTimerSystem 才会把此对象设为全局并首次推进。历史测试器 VulkanRendererBackendTester 在 3dd3585 移除前调用过初始化和 TIMER_NEWFRAME。现有宿主没有找到对应推进点。两个对象的历史、名字表独立，同一线程的 ThreadLocalStorage 由实现所在二进制共享，实验不对同线程轮换实例。</li>
+<li>EndEvent 看到新序号才把上一批复制到该线程的历史，清空本地向量并追加刚结束的事件。历史按序号差大于 10 淘汰，连续提交可留下 11 批。单独调用 NewFrame 不会立即清空，空闲线程要等下一次 EndEvent。QueryHistories 在空时间表时有无符号减一风险，读写历史同用共享锁。探针不走此查询路径。</li>
+<li>模块管理器按创建逆序销毁实例。ThreadManager 先清空本 DLL 的指针，再 Stop 和 join，工厂计时器析构时只清空本 EXE 仍指向自己的指针。原始指针在启动和退出时的并发读写、跨停止边界的配对均未被证明安全。</li>
+</ul></details>
+<h2>复现实验</h2>
+<p>Windows x64，32 个逻辑处理器，MSVC 19.44.35222，RelWithDebInfo。默认 6 轮交替正序和逆序，共 42 个测时进程与 9 个内存进程。每进程限 15 秒和 512 MiB 提交内存。直接负载在主线程执行，任务组使用原有 ThreadManager.dll 和四条专用队列。两者都用种子 1729，逐批核对任务数和校验和。</p>
+<p>用 steady_clock 记录纳秒。测时预热四批，取后续 32 批。直接路径每次计算用两个嵌套作用域，调度路径从创建调度器到等待和析构完成。推进组每批开始时调用 NewFrame。仅测试副本统计提交次数、发布条数与线程退出，推进组每次发布含两个计数更新。详细线程快照和名称统计都在计时区间外。测时组只在最后核对各线程，内存组在第 8、16、32 批和空闲一秒后采样。</p>
+<p>p50 用中位数，p95 用向上取整的秩。配对差值先求每进程批次中位数，再逐轮相减并取中位数。直接路径除以二得到单作用域增量。三次活跃长度严格递增且末值至少是初值两倍记为增长，极差不超过最大值的 2% 或一个槽位记为稳定，其他情形证据不足。容量和历史单独记录。峰值为已采样检查点的最大值。</p>
+<p>在仓库根目录用 PowerShell 离线复算，无需引擎二进制。原始样本第一行含环境和两份二进制的 SHA-256。其余行每个进程一条，lane 0 为主线程，1 至 4 为固定队列。batch 33 表示唤醒探针。检查器拒绝缺组、任务量变化、校验和不符、采集状态异常和中断。</p>
+<pre>$dir = "openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence"
+python Tools/check_timer_overhead.py --replay "$dir/samples.jsonl" --self-test --summary tmp/replay.json
+# PASS 51 processes, 6 pairs</pre>
+<p>重新测量需要带测试夹具的构建。原始样本和复算摘要分开保存。</p>
+<pre>.\build.bat --config RelWithDebInfo
+python Tools/check_timer_overhead.py --capture tmp/fresh.jsonl --summary tmp/fresh.json</pre>
+</main>
+</html>

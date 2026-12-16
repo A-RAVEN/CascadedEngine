@@ -1,0 +1,410 @@
+{
+  "pairs": 6,
+  "memory": {
+    "0/direct/off/memory": {
+      "live": [
+        "stable"
+      ],
+      "peakLive": [
+        0
+      ],
+      "peakCapacity": [
+        0
+      ],
+      "names": "stable",
+      "privateBytes": [
+        724992,
+        724992,
+        724992,
+        724992,
+        724992,
+        724992
+      ]
+    },
+    "0/direct/off/unique": {
+      "live": [
+        "stable"
+      ],
+      "peakLive": [
+        0
+      ],
+      "peakCapacity": [
+        0
+      ],
+      "names": "stable",
+      "privateBytes": [
+        745472,
+        745472,
+        745472,
+        745472,
+        745472,
+        745472
+      ]
+    },
+    "0/direct/default/memory": {
+      "live": [
+        "growing"
+      ],
+      "peakLive": [
+        65536
+      ],
+      "peakCapacity": [
+        92170
+      ],
+      "names": "stable",
+      "privateBytes": [
+        729088,
+        2662400,
+        4640768,
+        7102464,
+        7102464,
+        7102464
+      ]
+    },
+    "0/direct/default/unique": {
+      "live": [
+        "growing"
+      ],
+      "peakLive": [
+        65536
+      ],
+      "peakCapacity": [
+        92170
+      ],
+      "names": "growing",
+      "privateBytes": [
+        733184,
+        3399680,
+        5910528,
+        11010048,
+        11010048,
+        5541888
+      ]
+    },
+    "0/direct/advance/memory": {
+      "live": [
+        "stable"
+      ],
+      "peakLive": [
+        2048
+      ],
+      "peakCapacity": [
+        2398
+      ],
+      "names": "stable",
+      "privateBytes": [
+        741376,
+        1572864,
+        1957888,
+        1957888,
+        1957888,
+        1380352
+      ]
+    },
+    "0/direct/advance/unique": {
+      "live": [
+        "stable"
+      ],
+      "peakLive": [
+        2048
+      ],
+      "peakCapacity": [
+        2398
+      ],
+      "names": "growing",
+      "privateBytes": [
+        729088,
+        2985984,
+        4431872,
+        6922240,
+        6922240,
+        1224704
+      ]
+    },
+    "0/pool/off/memory": {
+      "live": [
+        "stable",
+        "stable",
+        "stable",
+        "stable",
+        "stable"
+      ],
+      "peakLive": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "peakCapacity": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "names": "stable",
+      "privateBytes": [
+        901120,
+        1585152,
+        1585152,
+        1585152,
+        1585152,
+        991232
+      ]
+    },
+    "0/pool/default/memory": {
+      "live": [
+        "growing",
+        "growing",
+        "growing",
+        "growing",
+        "growing"
+      ],
+      "peakLive": [
+        72,
+        24586,
+        24586,
+        24586,
+        24586
+      ],
+      "peakCapacity": [
+        94,
+        27310,
+        27310,
+        27310,
+        27310
+      ],
+      "names": "stable",
+      "privateBytes": [
+        897024,
+        3407872,
+        5963776,
+        7172096,
+        7172096,
+        1605632
+      ]
+    },
+    "0/pool/advance/memory": {
+      "live": [
+        "stable",
+        "stable",
+        "stable",
+        "stable",
+        "stable"
+      ],
+      "peakLive": [
+        6,
+        772,
+        772,
+        772,
+        772
+      ],
+      "peakCapacity": [
+        6,
+        1066,
+        1066,
+        1066,
+        1066
+      ],
+      "names": "stable",
+      "privateBytes": [
+        929792,
+        3325952,
+        4026368,
+        4067328,
+        4067328,
+        2265088
+      ]
+    }
+  },
+  "timing": {
+    "direct": {
+      "bare": {
+        "batchNsPerTask": {
+          "p50": 2.734375,
+          "p95": 4.19921875
+        },
+        "tasksPerSecond": {
+          "p50": 351176269.34177685,
+          "p95": 360087912.0879121
+        },
+        "coldPairNs": {
+          "p50": 100.0,
+          "p95": 200
+        },
+        "batchNsPerSlot": {
+          "p50": 1.3671875,
+          "p95": 2.099609375
+        }
+      },
+      "off": {
+        "batchNsPerTask": {
+          "p50": 7.6171875,
+          "p95": 7.71484375
+        },
+        "tasksPerSecond": {
+          "p50": 129496447.10005279,
+          "p95": 131757137.11298753
+        },
+        "coldPairNs": {
+          "p50": 100.0,
+          "p95": 200
+        },
+        "batchNsPerSlot": {
+          "p50": 3.80859375,
+          "p95": 3.857421875
+        }
+      },
+      "default": {
+        "batchNsPerTask": {
+          "p50": 224.755859375,
+          "p95": 712.01171875
+        },
+        "tasksPerSecond": {
+          "p50": 3557048.1970124487,
+          "p95": 3722071.401796972
+        },
+        "coldPairNs": {
+          "p50": 7250.0,
+          "p95": 7900
+        },
+        "batchNsPerSlot": {
+          "p50": 112.3779296875,
+          "p95": 356.005859375
+        }
+      },
+      "advance": {
+        "batchNsPerTask": {
+          "p50": 230.712890625,
+          "p95": 245.21484375
+        },
+        "tasksPerSecond": {
+          "p50": 4394756.030837696,
+          "p95": 4590062.894843743
+        },
+        "coldPairNs": {
+          "p50": 6500.0,
+          "p95": 7600
+        },
+        "batchNsPerSlot": {
+          "p50": 115.3564453125,
+          "p95": 122.607421875
+        }
+      },
+      "default-off": {
+        "nsPerTask": [
+          218.408203125,
+          219.140625,
+          215.966796875,
+          216.50390625,
+          217.431640625,
+          215.91796875
+        ],
+        "medianNsPerTask": 216.9677734375,
+        "medianNsPerScope": 108.48388671875
+      },
+      "advance-off": {
+        "nsPerTask": [
+          228.759765625,
+          205.46875,
+          229.00390625,
+          230.517578125,
+          206.640625,
+          208.251953125
+        ],
+        "medianNsPerTask": 218.505859375,
+        "medianNsPerScope": 109.2529296875
+      },
+      "advance-default": {
+        "nsPerTask": [
+          10.3515625,
+          -13.671875,
+          13.037109375,
+          14.013671875,
+          -10.791015625,
+          -7.666015625
+        ],
+        "medianNsPerTask": 1.3427734375,
+        "medianNsPerScope": 0.67138671875
+      },
+      "off-bare": {
+        "nsPerTask": [
+          4.98046875,
+          4.98046875,
+          4.8828125,
+          4.8828125,
+          4.8828125,
+          4.931640625
+        ],
+        "medianNsPerTask": 4.9072265625,
+        "medianNsPerScope": 2.45361328125
+      }
+    },
+    "pool": {
+      "off": {
+        "batchNsPerTask": {
+          "p50": 300.0,
+          "p95": 520.99609375
+        },
+        "tasksPerSecond": {
+          "p50": 3221588.964163787,
+          "p95": 3465386.3237378118
+        }
+      },
+      "default": {
+        "batchNsPerTask": {
+          "p50": 634.521484375,
+          "p95": 930.859375
+        },
+        "tasksPerSecond": {
+          "p50": 1546576.7572021927,
+          "p95": 1593262.8630886972
+        }
+      },
+      "advance": {
+        "batchNsPerTask": {
+          "p50": 605.76171875,
+          "p95": 877.34375
+        },
+        "tasksPerSecond": {
+          "p50": 1623087.4774712678,
+          "p95": 1825281.4402611365
+        }
+      },
+      "default-off": {
+        "nsPerTask": [
+          327.197265625,
+          366.2109375,
+          339.74609375,
+          292.7734375,
+          311.1328125,
+          348.14453125
+        ],
+        "medianNsPerTask": 333.4716796875
+      },
+      "advance-off": {
+        "nsPerTask": [
+          195.21484375,
+          309.47265625,
+          326.806640625,
+          341.9921875,
+          318.505859375,
+          201.904296875
+        ],
+        "medianNsPerTask": 313.9892578125
+      },
+      "advance-default": {
+        "nsPerTask": [
+          -131.982421875,
+          -56.73828125,
+          -12.939453125,
+          49.21875,
+          7.373046875,
+          -146.240234375
+        ],
+        "medianNsPerTask": -34.8388671875
+      }
+    }
+  }
+}

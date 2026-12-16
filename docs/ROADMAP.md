@@ -216,8 +216,8 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 | 顺序 | 优先级 | OpenSpec change | 状态与交付目标 |
 |---|---|---|---|
-| P0 | 高 | `audit-legacy-timer-overhead` | 已立项，下一步。确认旧 TimerSystem 的事件保留与调用成本，建立可复算基线。 |
-| P1 | 高 | `add-modular-profiler-runtime` | 已立项。统一宿主服务和原生插桩接口，验证停用开销与跨模块生命周期。 |
+| P0 | 高 | `audit-legacy-timer-overhead` | 已归档（2026-12-16）。[旧计时器审计](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)复现工作线程事件积累，建立可离线复算的开销基线。 |
+| P1 | 高 | `add-modular-profiler-runtime` | 已立项，下一步。统一宿主服务和原生插桩接口，验证停用开销与跨模块生命周期。 |
 | P2 | 高 | `integrate-tracy-profiler` | 已立项。接入首个可选后端 Tracy，迁移任务与渲染阶段，保留既有提交诊断和 NVTX。 |
 | P3 | 高 | `generate-managed-profiler-bindings` | 已立项。通过 CodeGen 提供 C# 插桩，验证跨语言嵌套、热重载和稳定路径零托管分配。 |
 | P4 | 中 | `add-builtin-profiler-capture` | 已立项。内置后端提供有界采集、离线文件、命令行统计和自包含网页时间线。 |

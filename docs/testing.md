@@ -43,6 +43,17 @@ Python 入口为每个后端共用 240 秒与 64 MiB 日志预算，支持 `--ti
 
 检查项包括空闲专用 worker 的唤醒、外部线程创建或接手调度器时的主线程归属、帧事件与前置任务、两批重叠提交、显式与隐式提交、重复等待及嵌套 `ParallelFor`。两批用例让第二批先完成，核对第一批完成后等待才返回以及两个执行计数都为一。常规 GPU 回归另覆盖文件 I/O 批处理的隐式等待和 C# 渲染宿主提供调度器的路径。
 
+## 旧计时器开销与事件保留（第三层）
+
+在仓库根目录用 `.\build.bat --config RelWithDebInfo` 构建，再运行以下命令。第一条使用原生 TimerAudit.exe 和真实 ThreadManager.dll。第二条只需要 Python 3.10 以上版本。数据和判据见[离线审计报告](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)。
+
+```powershell
+python Tools/check_timer_overhead.py --capture tmp/timer.jsonl --pairs 6 --summary tmp/timer.json
+python Tools/check_timer_overhead.py --replay openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/samples.jsonl --self-test
+```
+
+`--capture` 写新样本，`--pairs` 可取 5 到 100，默认 6。每进程限 15 秒与 512 MiB。`--replay` 校验原始记录并输出统计，`--summary` 可将统计写到指定文件。`--self-test` 追加只写不清空、容量保留、接收线程缺失和工作量扰动等对照。归档样本实测输出 `PASS 51 processes, 6 pairs`。核验通过返回 0，超时、中断、工作量不匹配、事件状态错误或样本损坏返回 1，命令参数解析失败返回 2。复现旧计时器积累属于有效测量。
+
 ## 统一约定
 
 1. **命名**：①层 `<主题>Test.cpp` 里一个函数一个用例；②层 `Test<主题>`（会成为 `--list` 里的一行）；③层 `check_<主题>.py`。
