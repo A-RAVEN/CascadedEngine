@@ -1,0 +1,7 @@
+2026-12-17 · S5
+
+入口 python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParameters.json [--check]。生成器按清单位置解析路径，无需依赖调用者当前目录。原 Mesh3D 命令沿用同一实现。原始单模块 JSON 生成器仍可用。一个清单对应一个库和一个输出文件。项目编译 C# 后仍须独立导入着色器。
+构建 .\build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功，Mesh3D 的独立项目以 Release 引用当前 Scripting.Managed.dll 编译成功。示例参数文件相对原版只有一行完整性标记变化。
+python -B Tools/check_project_shader_parameters.py 验证两真实模块、.NET 8 编译执行、必填资源、路径含空格、换目录、清单顺序、幂等、CRLF、缺失及过期检查、最后一个模块语法失败、同库同名不同布局、目标差异、非法路径、重复项、手改文件和旧命令。用 Windows 目录联接把输出父目录指向资源根外，解析拒绝。SHA-256 仅检测意外改写，使用时请避免并发编辑同一目标。
+另外运行 Tools/check_shader_parameters.py、Tools/check_shader_layouts.py、Tools/check_shader_compatibility.py，既有生成、反射、库发布与冲突保护均通过。
+Tools/check_shader_editor.py --backend vulkan 或 d3d12，--legacy-dir 指向 S4 保留的同后端 v1 库。两端均通过缺库、编译失败、红色输出、旧库回退、文件损坏、绿色更新、混合内容、自定义块、布局漂移、第三方模块和 v1 加载检查。

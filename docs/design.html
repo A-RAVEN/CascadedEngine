@@ -927,6 +927,26 @@ batch.SetParam(Demo.SceneColor.SceneParameters.Name, parameters);</code></pre>
 <p>示例里的两个缓冲是已分配的 <code>BufferHandle</code>。上传图须在绘制读取前提交，参数对象要活到绘制图执行结束。创建时漏写任一必填成员会触发 C# 编译错误。两者都是缓冲句柄，编译器无法识别把相机和物体传反的错误。内部仍按资源名调用设备接口。</p>
 <p>支持显式布局的嵌套结构、32 位浮点和有符号或无符号整数、浮点向量、4×4 浮点矩阵和定长数组。数组通过 <code>data.Samples[2].Value</code> 访问打包值。矩阵字段用 <code>Create</code> 写入时，行主序转置一次，列主序直接复制。资源支持只读结构化缓冲、二维纹理和采样器。目标间的寄存器编号允许不同。上例中若 <code>axes.offset</code> 不同，生成会失败并保留旧文件，调用方应停止构建。</p>
 
+<h3 id="shader-project">怎样给自己的工程生成参数？</h3>
+<p>假设你的工程叫 Demo，两个绘制程序都放在同一个着色器库中。它们各有一个 Slang 模块，每个模块至少有一个支持的参数块。在工程目录中创建 <code>ShaderParameters.json</code>。示例里的模块名应换成你自己工程中的名字。</p>
+<pre><code>{
+  "version": 1,
+  "root": "CAResources",
+  "namespace": "Demo.Shaders",
+  "output": "Game/ShaderParameters.g.cs",
+  "shaders": [
+    { "module": "Shaders/SceneColor.slang", "class": "SceneColor" },
+    { "module": "Shaders/Textured.slang", "class": "Textured" }
+  ]
+}</code></pre>
+<p><code>root</code> 相对于清单所在的目录，<code>module</code> 和 <code>output</code> 都相对于这个资源目录。路径用正斜线。一个清单只描述一个库，多个模块若声明同名参数块，需要保持布局相同。不同库使用不同清单和不同输出路径。</p>
+<p>从引擎根目录运行以下命令。第一行生成，第二行只检查，适合放在持续集成的游戏脚本编译之前。下方第三行用内置工程验证工具是否可用。若使用其他构建目录，追加 <code>--bin</code> 指向包含 ShaderLibraryCompiler 的目录。</p>
+<pre><code>python -B Tools/generate_shader_parameters.py Demo/ShaderParameters.json
+python -B Tools/generate_shader_parameters.py Demo/ShaderParameters.json --check
+python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParameters.json --check</code></pre>
+<p>工具会分别编译每个模块的两个目标，校验通过后一次写入完整的 C# 文件。把输出加入引用了引擎程序集的游戏工程。若工程已经编译资源目录内所有 C# 文件，无需再次添加。上例的参数类为 <code>Demo.Shaders.SceneColor</code> 和 <code>Demo.Shaders.Textured</code>。生成参数后仍要导入着色器资源，并重新编译游戏脚本。</p>
+<p>增加或移除模块后重新生成。工具不会扫描目录或自动删除旧文件，变更输出路径时请一并检查旧的编译项。发现人工改动会停止写入，先把需要保留的代码移出生成文件，再将旧文件移到编译范围外，重新生成。原始布局不兼容时，修正报错中的字段或块名后重试。</p>
+
 <h3 id="mesh3d-parameters">改了 Mesh3D 的着色器，接下来做什么？</h3>
 <p>修改参数时，在仓库根目录执行第一条命令更新示例的生成文件，再运行第二条核对。两条命令都从当前着色器重新编译 SPIR-V 和 DXIL。更新时两个目标都通过才替换文件，检查时只报告差异。默认使用 RelWithDebInfo 的工具，调试版加 <code>--bin out/build/x64-debug/bin</code>。</p>
 <pre><code>python -B Tools/generate_mesh3d_parameters.py
