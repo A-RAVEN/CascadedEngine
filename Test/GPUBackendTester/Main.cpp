@@ -21588,6 +21588,8 @@ void TestEditorAgentControl(TestContext& ctx)
 		for (auto const& entry : std::filesystem::directory_iterator(realProjectRoot / "Samples/Mesh3D/CAResources/Game"))
             if (entry.path().extension() == ".cs") std::filesystem::copy_file(entry.path(), game / entry.path().filename());
         std::filesystem::copy_file(realProjectRoot / "Test/Fixtures/GameScriptReload/ReloadProbe.cs", game / "ReloadProbe.cs");
+        // Simulate a script edited after the host was built, independent of checkout timestamps.
+        std::filesystem::last_write_time(game / "ReloadProbe.cs", std::filesystem::file_time_type::clock::now());
 	}
 	std::ofstream(content / "Models/Diamond.obj") << "v 0 .32 0\nv .32 0 0\nv 0 -.32 0\nv -.32 0 0\nf 4 3 1\nf 3 2 1\n";
 	const auto previousRoot = ctx.pResourceManagingSystem->GetResourceRootPath();

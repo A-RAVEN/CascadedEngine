@@ -1,0 +1,56 @@
+{
+  "original": {
+    "older": {
+      "zones": 17412,
+      "events": [
+        "0.438 app small block 103b",
+        "0.438 collector query 0"
+      ],
+      "closedByWatchdog": false
+    },
+    "missing": {
+      "zones": 17412,
+      "events": [
+        "0.437 collector query 13",
+        "0.453 app small block 103b"
+      ],
+      "closedByWatchdog": true
+    },
+    "newer": {
+      "zones": 17412,
+      "events": [
+        "0.422 collector query 13",
+        "0.438 app small block 103b"
+      ],
+      "closedByWatchdog": true
+    }
+  },
+  "fixed": {
+    "older": {
+      "zones": 17412,
+      "events": [
+        "0.594 app small block 103b",
+        "0.594 collector query 0"
+      ],
+      "closedByWatchdog": false
+    },
+    "missing": {
+      "zones": 17412,
+      "events": [
+        "0.438 collector query 13",
+        "0.578 app small block 103b",
+        "0.578 collector query 0"
+      ],
+      "closedByWatchdog": false
+    },
+    "newer": {
+      "zones": 17412,
+      "events": [
+        "0.422 collector query 13",
+        "0.532 app small block 103b",
+        "0.532 collector query 0"
+      ],
+      "closedByWatchdog": false
+    }
+  }
+}

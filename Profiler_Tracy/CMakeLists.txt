@@ -27,6 +27,38 @@ FetchContent_Declare(tracy
 )
 FetchContent_MakeAvailable(tracy)
 
+# Tracy 0.12.2 sends source queries even when code transfer is disabled.
+# Without call stacks there is no symbol worker to consume them. Reply from
+# the connection thread so the collector can finish its shutdown handshake.
+function(ca_tracy_source_reply)
+    set(public_dir "${tracy_SOURCE_DIR}/public")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/tracy-client")
+    set(profiler "${public_dir}/client/TracyProfiler.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${profiler}")
+    file(READ "${profiler}" source)
+    set(enqueue "    m_symbolQueue.emplace( SymbolQueueItem { SymbolQueueItemType::SourceCode, uint64_t( m_queryData ), uint64_t( m_queryImage ), id } );")
+    string(FIND "${source}" "${enqueue}" position)
+    if(position EQUAL -1)
+        message(FATAL_ERROR "Review Tracy's QueueSourceCodeQuery before upgrading the client")
+    endif()
+    set(reply [=[
+    QueueItem reply{};
+    MemWrite( &reply.hdr.type, QueueType::AckSourceCodeNotAvailable );
+    MemWrite( &reply.sourceCodeNotAvailable.id, id );
+    AppendData( &reply, QueueDataSize[(int)QueueType::AckSourceCodeNotAvailable] );
+    tracy_free( m_queryData );
+    tracy_free( m_queryImage );
+    m_queryDataPtr = nullptr;]=])
+    string(REPLACE "${enqueue}" "#ifdef TRACY_HAS_CALLSTACK\n${enqueue}\n#else\n${reply}\n#endif" source "${source}")
+
+    # Only shadow the affected translation unit. Keep FetchContent's source tree intact.
+    configure_file("${public_dir}/TracyClient.cpp" "${output}/TracyClient.cpp" COPYONLY)
+    file(GENERATE OUTPUT "${output}/client/TracyProfiler.cpp" CONTENT "${source}")
+    target_include_directories(TracyClient PRIVATE "${public_dir}/client")
+    set_property(TARGET TracyClient PROPERTY SOURCES "${output}/TracyClient.cpp")
+endfunction()
+ca_tracy_source_reply()
+
 add_library(Profiler_Tracy STATIC Tracy.cpp)
 target_include_directories(Profiler_Tracy PUBLIC header)
 target_link_libraries(Profiler_Tracy PRIVATE Profiler CACore Tracy::TracyClient)

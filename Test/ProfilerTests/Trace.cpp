@@ -47,6 +47,10 @@ int main()
         worker.join();
         CA_PROFILE_FRAME("Trace.Frame");
     }
+    if (const char* path = std::getenv("CASCADED_TRACY_TEST_SOURCE"))
+    {
+        caprof::Scope probe(runtime, runtime->RegisterMarker({"Trace.Source", "test", "Probe", path, 42}));
+    }
     unsigned result = 0;
     for (int batch = 0; batch <= 16; ++batch)
     {

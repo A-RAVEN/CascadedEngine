@@ -79,7 +79,7 @@ def finish(process):
         process.wait()
 
 
-def linked_host(command, work, env, tools, *, disconnect=False, capture_seconds=None):
+def linked_host(command, work, env, tools, *, disconnect=False, capture_seconds=None, timeout=TIMEOUT):
     port = local_port()
     trace = work / "capture.tracy"
     env.update(CASCADED_PROFILER="Tracy", CASCADED_TRACY_WAIT="1", TRACY_PORT=str(port))
@@ -96,7 +96,7 @@ def linked_host(command, work, env, tools, *, disconnect=False, capture_seconds=
         try:
             host = subprocess.Popen(command, cwd=work, env=env, stdout=host_out, stderr=subprocess.STDOUT)
             capture = subprocess.Popen(capture_cmd, cwd=work, stdout=capture_out, stderr=subprocess.STDOUT)
-            host_rc = host.wait(timeout=TIMEOUT + (capture_seconds or 0))
+            host_rc = host.wait(timeout=timeout + (capture_seconds or 0))
             require(host_rc == 0, f"host exit {host_rc}")
             capture_rc = capture.wait(timeout=15)
             require(capture_rc == 0, f"Tracy capture exit {capture_rc}")

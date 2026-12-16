@@ -64,3 +64,9 @@ $env:CASCADED_SUBMISSION_PROBE = 'on'
 宿主链接静态目标 `Profiler_Tracy` 与 `ProfilerRuntime`，并包含 `<Profiler/Tracy.h>`。选择 `Tracy` 时，在启动插桩线程前调用 `caprof::StartTracy()`。先用 `CA_ADD_MODULE(registry, Profiler_Tracy)` 注册 Tracy 工厂，再注册运行时和依赖模块。链接模块后，用 `GetInstance<caprof::IBackend>("Tracy")` 取得候选，并向取得的 `caprof::IRuntime` 调用 `Start("Tracy", candidates)`。各参与模块按通用运行时协议绑定。`caprof::TracyConnected()` 可查询采集器连接。
 
 停采时先调用运行时的 `Stop()`，完成活动并加入工作线程，确认 `Drain(timeoutMs)` 返回零后释放模块。最后调用 `caprof::StopTracy()`，它等待客户端线程停止后再释放已缓存的源位置。收集器可在客户端存活期间重连，运行时也可在排空后开启新代际。`StopTracy()` 结束该进程的 Tracy 客户端生命周期。
+
+## 源文件更新与自然退出
+
+Tracy 0.12.2 的采集器可能请求缺失或晚于宿主构建时间的源文件。当前配置关闭调用栈，没有线程消费符号队列。构建时仅为此配置生成客户端兼容修改，连接线程直接按请求 ID 回复 `AckSourceCodeNotAvailable` 并释放查询缓冲。客户端不读取或传送被请求的文件。采集器仍可在自己的机器上缓存有效旧文件，分享轨迹前应检查内容。
+
+运行 `python -B Tools/check_tracy_shutdown.py --editor`，预期依次得到 `PASS older`、`PASS missing`、`PASS newer`、`PASS editor` 和各组耗时。无需设置采集结束时间。升级依赖时先检查上游 QueueSourceCodeQuery 的处理逻辑，再用这四组复测，确认上游可以独立处理后移除构建补丁。

@@ -8,12 +8,6 @@
 
 # 待办（未解决 / 需后续处理）
 
-## [2026-12-16] 编辑器热重载长录制结束时 Tracy 可能一直等待（Profiler_Tracy）
-
-**待定位。** Windows RelWithDebInfo、Tracy 0.12.2、Vulkan 的 TestEditorAgentControl 启用重载验收后，曾在第 82 秒报告成功，至 240 秒仍未退出。托管 Shutdown 已返回 0，Tracy Profiler 线程持续占用 CPU。原轨迹中 210,574 个 CPU 区间都有结束时间。尚未确认等待发生在哪个收尾条件。短负载未复现。
-
-**复现与验收。** 参照 generate-managed-profiler-bindings 的 evidence/editor.py，在隔离目录复跑，比较不设采集时长与设置 100 秒两组。限时组连续两次正常退出。下一步检查采集端待回复的请求和客户端关闭握手。要求不限时也能由宿主主动结束并写出可读轨迹，保留模块初始化 15 次、启动 13 次、命令 6 次和旧上下文回收见证。不可在采集线程退出前释放采样点文本。
-
 ## [2026-11-30] 资产浏览器无文件选中交互（页面没有，要加需前端另立批）｜editor-asset-browser / imgui-asset-browser（跨 change）
 
 **状态**：待做（`imgui-asset-browser` 对抗审查首轮认定为页面事实：`EditorWeb/src/assets.ts` 全文无 `selected`、唯一 `addEventListener` 是刷新按钮；本批按「前端零改动」边界删掉文件选中判据，ImGui 移植只覆盖折叠/刷新/滚动）。**问题**：点资产条目行没有高亮、没有当前选中项、没有详情区，也没有任何读数能观测「哪一条被选中」，键盘选择同样没有。**为何**：选择语义不是移植能补的——单选还是多选、选中后显示什么、与对象检查器如何联动、选中是否进撤销栈，都要先在前端与协议里定；ImGui 侧点击经 CDP 转发后自然继承页面行为，不需要单独实现。**改法**：`assets.html`/`assets.ts` 加行选中态（样式类 + 状态变量），协议 v1 视需要加 selection 事件（`PROTOCOL.md` 两侧逐字段镜像），ImGui 侧不改转发链。**验收口径**：点文件行后 oracle 能读到选中路径且该行有选中样式、点空白处清除；红态＝今天点文件行后页面与 ImGui 窗两边都没有任何选中读数。**相关**：`EditorWeb/src/assets.ts`、`EditorWeb/assets.html`、`Scripting/Managed/Editor/PROTOCOL.md`、`openspec/changes/archive/2026-11-30-imgui-asset-browser/tasks.md` 修订记录第 1 条。

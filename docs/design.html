@@ -616,7 +616,7 @@ void UpdateVisibility(int visibleCount)
 }</code></pre>
 <p>工作线程可用 <code>CA_PROFILE_THREAD("Render worker")</code> 给自己命名。若需要分组，可在仿真循环使用 <code>CA_PROFILE_FRAME("Simulation frame")</code>。事件配对和排空可独立完成。目标定义 <code>CA_PROFILE_ENABLED=0</code> 时宏被裁剪。编译裁剪、模块未绑定或采集停用时，宏都跳过参数求值、注册、分配和后端调用，也不读时钟。</p>
 <p>同一宏位置在每代缓存一个采样点 ID，宏标签宜使用稳定字符串。动态名称走 <code>RegisterMarker({name, category, function, file, line})</code>，运行时复制这四个文本字段，并连同行号按完整描述去重。每代最多 8192 个不同采样点，每个字段最多 1024 字节，文本总计最多 1 MiB（含 NUL 终止字节）。空名称、超限或后端拒绝时返回 <code>0</code>。重启后需重新注册显式 ID，宏缓存会自动更新。</p>
-<p>录制编辑器热重载时，建议在 <code>tracy-capture.exe</code> 的参数中加入 <code>-s 100</code>，限定采集 100 秒。可按机器速度调整。一次未设限的长录制在宿主测试完成后仍等待退出，具体原因待查。采集器断开后，未完成的工作不会再进入本次文件。</p>
+<p>录制编辑器热重载时，正常关闭应用即可结束录制。脚本文件在运行中更新或移除后，轨迹仍保留文件名和行号。采集器可读取本机有效的旧文件。若采集器向引擎请求源码，引擎会回复源码不可用，不传送文件内容。可运行 <code>python -B Tools/check_tracy_shutdown.py --editor</code> 验证三种文件状态和真实重载。</p>
 <h3 id="profiler-managed">给 C# 游戏代码加采样点</h3>
 <p>游戏项目引用引擎托管程序集，导入 <code>Scripting.Managed</code>。宿主负责选择和启动后端。下面是一段完整的调用示例。调用 <code>Visibility.Update(42)</code> 后，时间线上会有外层 <code>Visibility</code>、内层 <code>Cull</code>、一个值为 42 的计数器和结束标记。</p>
 <pre><code>using Scripting.Managed;
