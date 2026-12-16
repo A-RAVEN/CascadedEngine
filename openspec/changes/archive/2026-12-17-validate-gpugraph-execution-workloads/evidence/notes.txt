@@ -1,0 +1,6 @@
+2026-12-17 · T6c
+
+原生使用 RelWithDebInfo，提供 nethost，CASCADED_STDEXEC_SOURCE 指向 fc5937a544db908edbde37c9aa67b8d308e6a788 版本。构建 GPUBackendTester 与 WorkerTestHost。dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll>。借用 GPUBackendTester 的 CThreadManager，托管实验关闭时不释放原生线程池。仅测试入口使用 80 B 的非托管记录。
+在仓库根目录运行 python -B Tools/compare_execution_workloads.py <本 evidence 目录>，工具会设置各组进程顺序与环境变量。加 --replay 可使用 samples.json.gz 离线复算。实际采样只使用一条进程序列。每个后端 120 进程，每进程 3 个规模，每规模 20 次稳定样本。总计 14,400 批，所有候选与本进程的串行基线逐字节相同。0 / 17 / 257 次绘制对应读回摘要 6890142387133186947 / 545909499881123651 / 17060608885443862499。反向绘制负例改变了 17 次绘制的读回。每进程注入失败和取消各一次，输出缓冲不变，未提交，之后恢复成功。
+采样后发现固定回归清单解析器不接受条件编译项，将可选用例移到该清单之外单独注册。报告指纹保留采样时版本。未改变测量代码、着色器或线程参数。重建后在 4 个后台线程下对两个后端各复跑六条路径，12 个进程均通过且逐组像素摘要一致。原有回归清单可正常解析 16 个静默和 18 个桌面用例。
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 启用与禁用 stdexec 均成功。已恢复默认禁用，原有 TestScopedScriptTasks、TestGraphBindings 和 TestGraphRecording 分别在 Vulkan 和 D3D12 通过。未修改正式图构建线程边界、图形后端或 GPU 同步策略。

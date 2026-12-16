@@ -585,6 +585,15 @@ public bool Render(ViewportFrame frame)
 </tbody></table>
 <p>按每个物体一次绘制推算的录制结构。旧路径第二遍起需要保留之前的颜色。这里没有做实例化，也没有测量 GPU 耗时。</p>
 </figure>
+<h3 id="parallel-draw-preparation">多个线程怎样参与准备同一幅画面？</h3>
+<p>先冻结本次输入。给每个物体一个原始序号，让每个任务负责一段互不重叠的记录。任务只产生顶点、排序键和资源标识。持有这些资源的对象必须活到汇合和构图结束。属于某个图的上传数据还要满足该图的复制或借用约定。</p>
+<ol class="flow">
+<li><strong>分块准备</strong> 假设一共有 17 个物体，每块最多处理 8 个。即使最后一块最先完成，它也只填第 16 号记录。其他两块分别写 0 至 7、8 至 15。</li>
+<li><strong>等全部结束</strong> 任一任务失败，或本批被取消，就放弃整批。等已启动的任务退出后释放输入。成功时按原序号拼接。透明物体按业务指定的深度顺序排列，同键保留原有先后。</li>
+<li><strong>由一个位置录制</strong> 回到有权访问图的线程，创建 RenderPass、设置公共参数、添加 Batch 和 DrawCall。批次可以覆盖 pass 参数。最后通过已有图接口提交，设备完成由后端跟踪。</li>
+</ol>
+<p>实验把相同的 17 个半透明三角形按相反顺序完成准备，两个后端的离屏结果都与各自串行基线一致。故意反转实际绘制顺序则改变了像素。完成顺序可以变化，录制顺序必须由输入决定。这里没有开放多个线程同时修改一个 GPUGraph 的能力。</p>
+
 <h3>什么时候换 Draw、Batch 或 Pass？</h3>
 <table><thead><tr><th>发生的变化</th><th>如何录制</th></tr></thead><tbody>
 <tr><td>换网格</td><td>继续向当前 Batch 添加 DrawCall。索引绘制用 <code>SetIndexBuffer(EIndexBufferType.e32, ib)</code> 和 <code>DrawIndexed(count)</code>。实例数和偏移沿用 C++ 参数顺序。</td></tr>

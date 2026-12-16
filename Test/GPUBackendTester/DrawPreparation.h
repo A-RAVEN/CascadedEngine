@@ -1,0 +1,40 @@
+#pragma once
+#include <cstdint>
+#include <string_view>
+
+namespace thread_management { class CThreadManager; }
+
+namespace draw_preparation
+{
+    struct Packet
+    {
+        uint32_t ordinal, key;
+        float positions[9], colors[9];
+        bool operator==(const Packet&) const = default;
+    };
+    static_assert(sizeof(Packet) == 80);
+
+    struct Stats
+    {
+        uint64_t prepareNs{}, joinNs{}, participants{};
+    };
+
+    // 0 normal, 1 force reverse completion, 2 controlled failure, 3 cancellation.
+    // Interruption returns false without publishing any packets.
+    bool PrepareNative(thread_management::CThreadManager& pool, std::string_view variant,
+        uint32_t count, int mode, Packet* output, Stats& stats);
+
+    class Managed
+    {
+    public:
+        explicit Managed(thread_management::CThreadManager& pool);
+        ~Managed();
+        Managed(const Managed&) = delete;
+        Managed& operator=(const Managed&) = delete;
+        bool Prepare(bool parallel, uint32_t count, int mode, Packet* output, Stats& stats) const;
+        void Close();
+    private:
+        using Entry = int (*)(int, void*, int, int, Packet*, Stats*);
+        Entry entry = nullptr;
+    };
+}

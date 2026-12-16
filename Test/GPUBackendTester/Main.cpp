@@ -37,6 +37,9 @@
 #include <windows.graphics.directx.direct3d11.interop.h>
 #pragma comment(lib, "windowsapp.lib")
 #include<mimalloc.h>
+#if CA_DRAW_PREPARATION
+#include "DrawPreparation.h"
+#endif
 #include <ScriptHost/IScriptHost.h>
 #include <CACore/CAKeyCodes.h>
 #include <CAWindow/WindowInput.h>
@@ -15050,6 +15053,9 @@ namespace
 
 #include "GeneratedGraphTest.inc"
 #include "GraphBindingsTest.inc"
+#if CA_DRAW_PREPARATION
+#include "DrawPreparation.inc"
+#endif
 #include "SubmissionProfile.inc"
 #include "ViewportGraphsTest.inc"
 
@@ -24412,6 +24418,10 @@ struct TestEntry
 static constexpr TestEntry testEntries[] = {
 #define CASE(name, legacy, quiet, desktop) {#name, name, legacy, quiet, desktop},
 #include "TestSuites.inc"
+#if CA_DRAW_PREPARATION
+// Optional benchmark, outside the fixed regression manifest consumed by Python.
+CASE(TestDrawPreparation, false, false, false)
+#endif
 #undef CASE
 };
 
@@ -24712,7 +24722,7 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
-    if (testName == "TestGeneratedGraph" || testName == "TestGraphBindings")
+    if (testName == "TestGeneratedGraph" || testName == "TestGraphBindings" || testName == "TestDrawPreparation")
     {
         auto work = cacore::CascadedTemp::Root() / ("graph-builders-" + std::to_string(GetCurrentProcessId()));
         shaderSource = work / "content";
@@ -24721,7 +24731,8 @@ int main(int argc, char* argv[])
         for (auto name : { "TestSimpleTriangle.slang", "TestComputeVertexBuffer.slang" })
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / name,
                 shaders / name, std::filesystem::copy_options::overwrite_existing);
-        auto fixture = testName == "TestGraphBindings" ? "TestGraphBindings.slang" : "TestGraphMrt.slang";
+        auto fixture = testName == "TestDrawPreparation" ? "TestPreparedDraw.slang" :
+            testName == "TestGraphBindings" ? "TestGraphBindings.slang" : "TestGraphMrt.slang";
         std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / fixture,
             shaders / fixture, std::filesystem::copy_options::overwrite_existing);
         ctx.assetPath = (work / "assets").string();

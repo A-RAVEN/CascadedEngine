@@ -1,0 +1,1128 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T6c · GPUGraph 并行准备与双后端读回</title>
+
+<style>
+body{max-width:1160px;margin:3rem auto;padding:0 4%;font:16px/1.7 system-ui;color:#19384a;background:#f6f9fa}
+h1,h2,h3{line-height:1.35}h2{margin-top:2em;color:#006860}div,pre{overflow:auto;background:white;border-radius:10px}
+table{border-collapse:collapse;width:100%;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
+td,th{text-align:right;white-space:nowrap;padding:7px 10px;border-bottom:1px solid #dfebed}
+th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first-child{text-align:left}
+pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
+</style>
+<h1>T6c · GPUGraph 并行准备与双后端读回</h1>
+<p><strong>这种轻量准备继续用串行。</strong> 240 个独立进程共测量 14,400 批，Vulkan 和 D3D12 的图记录与读回全部通过。按两种后端、两档线程预算、两种非空规模和四种候选计算，共 32 组对照。完整 CPU 准备时间在 32 组中都出现回退。端到端有 3 组回退，29 组方向不确定。</p>
+<h2>257 次绘制，四个后台线程</h2>
+<p>下面只看从发起到准备返回的 CPU 时间，单位为微秒。每个候选分别与自己的串行进程配对。前两列是 Vulkan，后两列是 D3D12。更完整的逐对变化见下方分项。</p>
+<div><table><thead><tr><th>路径</th><th>串行</th><th>Vulkan 候选</th><th>串行</th><th>D3D12 候选</th></tr></thead>
+<tbody><tr><td>TaskGraph</td><td>7.3</td><td>78.1</td><td>6.6</td><td>60.5</td></tr>
+<tr><td>ParallelFor</td><td>6.7</td><td>43.8</td><td>6.8</td><td>42.9</td></tr>
+<tr><td>C++ execution</td><td>6.6</td><td>49.2</td><td>6.7</td><td>44.1</td></tr>
+<tr><td>C# 显式切换</td><td>35.0</td><td>93.0</td><td>35.0</td><td>92.9</td></tr></tbody></table></div>
+<p>单后台的 Vulkan 组有 3 项总耗时回退，涉及 17 次绘制的 ParallelFor、257 次绘制的 TaskGraph 和 ParallelFor。多组基线波动很大，绝对值列与配对百分比可能方向不同。没有证据支持迁移正式管线。若要继续研究，应换成真实可见性剔除、材质筛选和更粗的分块，再测连续帧。</p>
+<h2>比较的是什么？</h2>
+<p>每次在同一块 64 × 64 的 RGBA8 离屏目标上绘制。相机和输入不变，三角形分布在四个区域，颜色在红、绿、蓝之间轮换，透明度 0.5。空输入只清屏，17 次和 257 次绘制分别需要 3 块与 33 块。每块最多负责 8 条记录。</p>
+<ol><li>原生串行、TaskGraph、ParallelFor 和 execution 分别生成位置、颜色及排序键。原生并行允许主线程协助。另一组用同一进程里的托管串行和 SwitchToWorker 对照，借用同一个 ThreadManager，计算后显式回主线程。跨语言只传测试数据，后台代码拿不到图和图形后端句柄。</li>
+<li>唯一构图者按原始序号收集结果，使用 (序号 / 2 的整数部分) % 7 为键稳定排序。同键时保持原序号。两个顶点流复制进图，一次传输后跟一个渲染 pass，一个批次包含全部 draws。批次的增益 1 覆盖 pass 的 0，并覆盖旧的位置缓冲绑定。</li>
+<li>逐项检查图里的传输、附件、绑定、顶点偏移和顶点数据，等待本次图提交的完成点。与同一后端独立串行参考比较全部 16,384 个字节。非空参考必须出现可见区域，刻意反转 17 次透明绘制的顺序必须改变图像。两个后端分别验收。</li></ol>
+<h2>异常能到达渲染设备吗？</h2>
+<p>先让部分块成功，再让末块失败或取消。两种情况都要求输出缓冲不变、没有新增提交，所有已开始工作退出。后续强制逆序完成的有效批次要能正常读回。测试最后等待设备空闲，核对两个着色器参数都只剩所有者的一份引用。重复采样没有强制依赖。</p>
+<h2>计时边界</h2>
+<p>每组包含独立的串行参考、一次受控验证、3 次预热和 20 批稳定测量。测试时逐个进程启动，先 Vulkan 后 D3D12。每个进程都重新验证图记录和像素。线程列为各进程稳定批次中实际参与准备的线程数峰值。读回、验证和进程初始化都在总耗时之外。</p>
+<ul><li>prepare_ns 从内部开始到最后一块结束。join_ns 包括后续收尾及复制输出。cpu_ns 是从外部发起到准备返回的完整区间，包含分配、跨语言调用及计数，不能与前两项相加。</li>
+<li>merge_ns 包括拼接顶点流与稳定排序，record_ns 包括分配图、批次和绘制记录。submit_ns 计后端接受提交的时间，wait_ns 是 CPU 等待完成点的时间，不能解释为 GPU 纯执行时间。</li>
+<li>total_ns 从开始准备至完成点返回。每一批都要等待和读回，这个结果适用于隔离实验。编辑器连续提交时的帧吞吐和交互延迟需要单独验证。</li></ul>
+
+<h2>怎样读表</h2>
+<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。表中两列绝对值为各进程 P50 的中位数，变化列为逐对相对差的中位数。至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>
+<p>2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5 · Windows-10-10.0.26300-SP0 · 基准提交 bc686ee80b</p>
+<h2>Vulkan · 原生准备 · 后台预算 1 · 基线 serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>graph</td><td>total_ns</td><td>0–0</td><td>20</td><td>124,300.00</td><td>127,600.00</td><td>+2.65%</td><td>+20.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>total_ns</td><td>0–0</td><td>20</td><td>232,100.00</td><td>234,500.00</td><td>+6.84%</td><td>+20.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>total_ns</td><td>0–0</td><td>20</td><td>180,600.00</td><td>150,000.00</td><td>-13.03%</td><td>+20.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>total_ns</td><td>2–2</td><td>20</td><td>285,200.00</td><td>331,300.00</td><td>+10.95%</td><td>+11.47%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>total_ns</td><td>1–1</td><td>20</td><td>533,900.00</td><td>543,000.00</td><td>+14.93%</td><td>+11.47%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>total_ns</td><td>2–2</td><td>20</td><td>399,100.00</td><td>407,100.00</td><td>+2.00%</td><td>+11.47%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>total_ns</td><td>2–2</td><td>20</td><td>1,490,200.00</td><td>1,736,600.00</td><td>+11.02%</td><td>+7.79%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>total_ns</td><td>2–2</td><td>20</td><td>2,675,600.00</td><td>3,322,000.00</td><td>+23.79%</td><td>+7.79%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>total_ns</td><td>2–2</td><td>20</td><td>2,043,000.00</td><td>1,891,500.00</td><td>+6.81%</td><td>+7.79%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>graph</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>100.00</td><td>200.00</td><td>+100.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,400.00</td><td>11,200.00</td><td>+7.69%</td><td>+14.04%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>submit_ns</td><td>0–0</td><td>20</td><td>70,900.00</td><td>73,600.00</td><td>+7.45%</td><td>+19.38%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>wait_ns</td><td>0–0</td><td>20</td><td>42,000.00</td><td>43,500.00</td><td>-7.05%</td><td>+32.37%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>merge_ns</td><td>0–0</td><td>20</td><td>600.00</td><td>600.00</td><td>+16.67%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>record_ns</td><td>0–0</td><td>20</td><td>20,100.00</td><td>18,500.00</td><td>-2.86%</td><td>+14.04%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>submit_ns</td><td>0–0</td><td>20</td><td>159,300.00</td><td>132,200.00</td><td>-15.63%</td><td>+19.38%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>wait_ns</td><td>0–0</td><td>20</td><td>48,100.00</td><td>50,800.00</td><td>+33.33%</td><td>+32.37%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>merge_ns</td><td>0–0</td><td>20</td><td>500.00</td><td>400.00</td><td>-20.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>record_ns</td><td>0–0</td><td>20</td><td>15,400.00</td><td>13,800.00</td><td>-8.44%</td><td>+14.04%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>submit_ns</td><td>0–0</td><td>20</td><td>101,600.00</td><td>90,600.00</td><td>-5.41%</td><td>+19.38%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>wait_ns</td><td>0–0</td><td>20</td><td>42,600.00</td><td>40,500.00</td><td>-14.56%</td><td>+32.37%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>1,000.00</td><td>14,500.00</td><td>+1350.00%</td><td>+11.11%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>join_ns</td><td>2–2</td><td>20</td><td>200.00</td><td>2,600.00</td><td>+1150.00%</td><td>+50.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>2,200.00</td><td>18,700.00</td><td>+733.33%</td><td>+14.29%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>merge_ns</td><td>2–2</td><td>20</td><td>1,400.00</td><td>1,600.00</td><td>+15.38%</td><td>+14.29%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>record_ns</td><td>2–2</td><td>20</td><td>67,900.00</td><td>74,900.00</td><td>+10.15%</td><td>+7.32%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>submit_ns</td><td>2–2</td><td>20</td><td>154,300.00</td><td>170,500.00</td><td>+9.47%</td><td>+9.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>wait_ns</td><td>2–2</td><td>20</td><td>55,900.00</td><td>61,500.00</td><td>+7.73%</td><td>+13.70%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>2,000.00</td><td>16,900.00</td><td>+809.52%</td><td>+11.11%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>join_ns</td><td>1–1</td><td>20</td><td>400.00</td><td>2,700.00</td><td>+650.00%</td><td>+50.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>4,600.00</td><td>22,300.00</td><td>+439.58%</td><td>+14.29%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>merge_ns</td><td>1–1</td><td>20</td><td>2,800.00</td><td>2,700.00</td><td>+21.05%</td><td>+14.29%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>record_ns</td><td>1–1</td><td>20</td><td>127,000.00</td><td>122,000.00</td><td>+4.04%</td><td>+7.32%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>submit_ns</td><td>1–1</td><td>20</td><td>315,200.00</td><td>309,100.00</td><td>+4.60%</td><td>+9.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>wait_ns</td><td>1–1</td><td>20</td><td>76,200.00</td><td>73,500.00</td><td>-1.34%</td><td>+13.70%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>1,200.00</td><td>14,800.00</td><td>+1105.88%</td><td>+11.11%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>join_ns</td><td>2–2</td><td>20</td><td>300.00</td><td>2,700.00</td><td>+633.33%</td><td>+50.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>3,000.00</td><td>20,500.00</td><td>+583.33%</td><td>+14.29%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>merge_ns</td><td>2–2</td><td>20</td><td>1,900.00</td><td>1,900.00</td><td>+0.00%</td><td>+14.29%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>record_ns</td><td>2–2</td><td>20</td><td>93,500.00</td><td>89,600.00</td><td>-4.17%</td><td>+7.32%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>submit_ns</td><td>2–2</td><td>20</td><td>212,500.00</td><td>206,100.00</td><td>-3.01%</td><td>+9.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>wait_ns</td><td>2–2</td><td>20</td><td>59,200.00</td><td>65,100.00</td><td>-5.61%</td><td>+13.70%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>4,400.00</td><td>39,500.00</td><td>+750.00%</td><td>+10.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>join_ns</td><td>2–2</td><td>20</td><td>500.00</td><td>2,800.00</td><td>+440.00%</td><td>+20.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>6,600.00</td><td>45,900.00</td><td>+549.21%</td><td>+9.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>merge_ns</td><td>2–2</td><td>20</td><td>12,200.00</td><td>14,500.00</td><td>+18.85%</td><td>+8.70%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>record_ns</td><td>2–2</td><td>20</td><td>614,700.00</td><td>689,300.00</td><td>+10.68%</td><td>+6.59%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>submit_ns</td><td>2–2</td><td>20</td><td>782,100.00</td><td>869,000.00</td><td>+7.83%</td><td>+8.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>wait_ns</td><td>2–2</td><td>20</td><td>72,600.00</td><td>80,400.00</td><td>+0.00%</td><td>+12.86%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>8,000.00</td><td>39,500.00</td><td>+351.96%</td><td>+10.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>join_ns</td><td>2–2</td><td>20</td><td>900.00</td><td>8,700.00</td><td>+928.57%</td><td>+20.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>12,000.00</td><td>58,000.00</td><td>+363.46%</td><td>+9.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>merge_ns</td><td>2–2</td><td>20</td><td>22,800.00</td><td>29,200.00</td><td>+23.98%</td><td>+8.70%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>record_ns</td><td>2–2</td><td>20</td><td>1,077,800.00</td><td>1,438,700.00</td><td>+22.70%</td><td>+6.59%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>submit_ns</td><td>2–2</td><td>20</td><td>1,394,900.00</td><td>1,656,400.00</td><td>+20.89%</td><td>+8.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>wait_ns</td><td>2–2</td><td>20</td><td>101,500.00</td><td>106,000.00</td><td>+5.16%</td><td>+12.86%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>6,200.00</td><td>31,900.00</td><td>+484.44%</td><td>+10.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>join_ns</td><td>2–2</td><td>20</td><td>700.00</td><td>3,800.00</td><td>+581.82%</td><td>+20.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>9,500.00</td><td>39,600.00</td><td>+384.85%</td><td>+9.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>merge_ns</td><td>2–2</td><td>20</td><td>18,300.00</td><td>15,000.00</td><td>+5.93%</td><td>+8.70%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>record_ns</td><td>2–2</td><td>20</td><td>836,900.00</td><td>758,000.00</td><td>+2.31%</td><td>+6.59%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>submit_ns</td><td>2–2</td><td>20</td><td>1,059,100.00</td><td>963,200.00</td><td>+2.64%</td><td>+8.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>wait_ns</td><td>2–2</td><td>20</td><td>98,900.00</td><td>80,400.00</td><td>-8.62%</td><td>+12.86%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>graph</td><td>total_ns</td><td>6890142387133186947</td><td>+20.85%</td><td>-0.16%</td><td>-22.46%</td><td>+2.65%</td><td>+8.56%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>cpu_ns</td><td>6890142387133186947</td><td>+100.00%</td><td>+100.00%</td><td>-50.00%</td><td>+100.00%</td><td>+50.00%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>merge_ns</td><td>6890142387133186947</td><td>+33.33%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+20.00%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>record_ns</td><td>6890142387133186947</td><td>+21.43%</td><td>+5.00%</td><td>-5.77%</td><td>+7.69%</td><td>+16.35%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>submit_ns</td><td>6890142387133186947</td><td>+36.25%</td><td>-6.63%</td><td>-22.01%</td><td>+7.45%</td><td>+10.00%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>wait_ns</td><td>6890142387133186947</td><td>+2.38%</td><td>+5.06%</td><td>-7.05%</td><td>-8.40%</td><td>-10.75%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>total_ns</td><td>6890142387133186947</td><td>+45.69%</td><td>+6.84%</td><td>-29.51%</td><td>+87.36%</td><td>-12.95%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+0.00%</td><td>-33.33%</td><td>+50.00%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>merge_ns</td><td>6890142387133186947</td><td>+50.00%</td><td>-14.29%</td><td>-33.33%</td><td>+33.33%</td><td>+16.67%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>record_ns</td><td>6890142387133186947</td><td>+38.17%</td><td>-7.96%</td><td>-29.53%</td><td>+45.42%</td><td>-2.86%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>submit_ns</td><td>6890142387133186947</td><td>+53.35%</td><td>-15.63%</td><td>-45.39%</td><td>+28.07%</td><td>-20.06%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>wait_ns</td><td>6890142387133186947</td><td>+38.53%</td><td>+33.33%</td><td>-3.33%</td><td>+157.59%</td><td>-6.10%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>total_ns</td><td>6890142387133186947</td><td>+11.20%</td><td>-16.94%</td><td>-26.66%</td><td>+0.70%</td><td>-13.03%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>cpu_ns</td><td>6890142387133186947</td><td>+50.00%</td><td>+0.00%</td><td>-33.33%</td><td>+0.00%</td><td>+100.00%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>merge_ns</td><td>6890142387133186947</td><td>+16.67%</td><td>-20.00%</td><td>-33.33%</td><td>+0.00%</td><td>-25.00%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>record_ns</td><td>6890142387133186947</td><td>+10.27%</td><td>-8.44%</td><td>-24.18%</td><td>+1.01%</td><td>-12.39%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>submit_ns</td><td>6890142387133186947</td><td>+27.20%</td><td>-5.41%</td><td>-33.77%</td><td>+5.69%</td><td>-16.46%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>wait_ns</td><td>6890142387133186947</td><td>-7.04%</td><td>-1.70%</td><td>-34.48%</td><td>-14.56%</td><td>-17.61%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>total_ns</td><td>545909499881123651</td><td>+10.95%</td><td>+8.88%</td><td>+1.77%</td><td>+23.11%</td><td>+30.21%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>prepare_ns</td><td>545909499881123651</td><td>+1350.00%</td><td>+1280.00%</td><td>+1266.67%</td><td>+1400.00%</td><td>+1538.46%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>join_ns</td><td>545909499881123651</td><td>+900.00%</td><td>+1150.00%</td><td>+1000.00%</td><td>+1200.00%</td><td>+1300.00%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>cpu_ns</td><td>545909499881123651</td><td>+679.17%</td><td>+733.33%</td><td>+645.45%</td><td>+763.64%</td><td>+843.33%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>merge_ns</td><td>545909499881123651</td><td>+15.38%</td><td>+30.77%</td><td>+0.00%</td><td>+14.29%</td><td>+21.05%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>record_ns</td><td>545909499881123651</td><td>+10.15%</td><td>+7.21%</td><td>-1.98%</td><td>+12.22%</td><td>+13.13%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>submit_ns</td><td>545909499881123651</td><td>-2.24%</td><td>+9.47%</td><td>+1.99%</td><td>+13.35%</td><td>+23.81%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>wait_ns</td><td>545909499881123651</td><td>+25.00%</td><td>-2.15%</td><td>-7.25%</td><td>+25.88%</td><td>+7.73%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>total_ns</td><td>545909499881123651</td><td>+28.57%</td><td>+2.57%</td><td>-14.46%</td><td>+98.74%</td><td>+14.93%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>545909499881123651</td><td>+1191.67%</td><td>+704.76%</td><td>+738.89%</td><td>+1625.00%</td><td>+809.52%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>join_ns</td><td>545909499881123651</td><td>+766.67%</td><td>+575.00%</td><td>+500.00%</td><td>+960.00%</td><td>+650.00%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>545909499881123651</td><td>+593.33%</td><td>+384.78%</td><td>+362.79%</td><td>+900.00%</td><td>+439.58%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>merge_ns</td><td>545909499881123651</td><td>+21.05%</td><td>-3.57%</td><td>-12.00%</td><td>+82.76%</td><td>+28.57%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>record_ns</td><td>545909499881123651</td><td>+23.03%</td><td>-3.94%</td><td>-13.01%</td><td>+78.89%</td><td>+4.04%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>submit_ns</td><td>545909499881123651</td><td>+39.41%</td><td>-2.28%</td><td>-18.93%</td><td>+121.41%</td><td>+4.60%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>wait_ns</td><td>545909499881123651</td><td>-4.97%</td><td>-1.34%</td><td>-4.33%</td><td>+39.35%</td><td>+24.24%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>total_ns</td><td>545909499881123651</td><td>+21.30%</td><td>+2.00%</td><td>-4.27%</td><td>-3.64%</td><td>+5.00%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>prepare_ns</td><td>545909499881123651</td><td>+1105.88%</td><td>+1133.33%</td><td>+904.55%</td><td>+1044.44%</td><td>+1111.11%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>join_ns</td><td>545909499881123651</td><td>+625.00%</td><td>+633.33%</td><td>+440.00%</td><td>+1350.00%</td><td>+950.00%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>cpu_ns</td><td>545909499881123651</td><td>+602.50%</td><td>+583.33%</td><td>+579.59%</td><td>+577.27%</td><td>+609.52%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>merge_ns</td><td>545909499881123651</td><td>+27.27%</td><td>+0.00%</td><td>-18.18%</td><td>-7.14%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>record_ns</td><td>545909499881123651</td><td>+10.66%</td><td>-4.17%</td><td>-18.52%</td><td>-5.47%</td><td>+1.51%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>submit_ns</td><td>545909499881123651</td><td>+21.97%</td><td>-3.01%</td><td>-11.16%</td><td>-6.20%</td><td>+5.12%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>wait_ns</td><td>545909499881123651</td><td>-6.68%</td><td>+9.97%</td><td>-5.61%</td><td>-6.39%</td><td>+6.68%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>total_ns</td><td>17060608885443862499</td><td>+21.98%</td><td>+11.02%</td><td>+1.37%</td><td>+15.24%</td><td>+9.14%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>prepare_ns</td><td>17060608885443862499</td><td>+845.45%</td><td>+750.00%</td><td>+665.91%</td><td>+777.78%</td><td>+716.67%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>join_ns</td><td>17060608885443862499</td><td>+466.67%</td><td>+460.00%</td><td>+440.00%</td><td>+400.00%</td><td>+428.57%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>cpu_ns</td><td>17060608885443862499</td><td>+627.27%</td><td>+549.21%</td><td>+481.82%</td><td>+565.22%</td><td>+514.44%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>merge_ns</td><td>17060608885443862499</td><td>+18.85%</td><td>+21.93%</td><td>+6.09%</td><td>+21.31%</td><td>+12.43%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>record_ns</td><td>17060608885443862499</td><td>+17.49%</td><td>+10.68%</td><td>-0.59%</td><td>+11.09%</td><td>+5.83%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>submit_ns</td><td>17060608885443862499</td><td>+16.69%</td><td>+11.38%</td><td>-1.14%</td><td>+7.83%</td><td>+4.67%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>wait_ns</td><td>17060608885443862499</td><td>+26.89%</td><td>-3.17%</td><td>-6.76%</td><td>+24.07%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>total_ns</td><td>17060608885443862499</td><td>+19.59%</td><td>+29.05%</td><td>-13.20%</td><td>+23.79%</td><td>+25.96%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>17060608885443862499</td><td>+346.03%</td><td>+393.75%</td><td>+246.84%</td><td>+391.00%</td><td>+351.96%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>join_ns</td><td>17060608885443862499</td><td>+928.57%</td><td>+866.67%</td><td>+622.22%</td><td>+1000.00%</td><td>+970.00%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>17060608885443862499</td><td>+327.37%</td><td>+383.33%</td><td>+223.53%</td><td>+378.29%</td><td>+363.46%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>merge_ns</td><td>17060608885443862499</td><td>+23.98%</td><td>+28.07%</td><td>-14.10%</td><td>+19.79%</td><td>+33.99%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>record_ns</td><td>17060608885443862499</td><td>+16.43%</td><td>+38.40%</td><td>-12.41%</td><td>+22.70%</td><td>+26.49%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>submit_ns</td><td>17060608885443862499</td><td>+16.82%</td><td>+26.98%</td><td>-16.47%</td><td>+24.54%</td><td>+20.89%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>wait_ns</td><td>17060608885443862499</td><td>+5.16%</td><td>+5.12%</td><td>-31.93%</td><td>+37.98%</td><td>+5.26%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>total_ns</td><td>17060608885443862499</td><td>+7.87%</td><td>-7.42%</td><td>+9.26%</td><td>-3.58%</td><td>+6.81%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>prepare_ns</td><td>17060608885443862499</td><td>+621.25%</td><td>+414.52%</td><td>+620.00%</td><td>+436.36%</td><td>+484.44%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>join_ns</td><td>17060608885443862499</td><td>+611.11%</td><td>+442.86%</td><td>+581.82%</td><td>+500.00%</td><td>+600.00%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>cpu_ns</td><td>17060608885443862499</td><td>+478.81%</td><td>+316.84%</td><td>+399.44%</td><td>+338.46%</td><td>+384.85%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>merge_ns</td><td>17060608885443862499</td><td>+14.47%</td><td>-18.03%</td><td>+14.13%</td><td>+3.51%</td><td>+5.93%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>record_ns</td><td>17060608885443862499</td><td>+11.44%</td><td>-9.43%</td><td>+14.45%</td><td>-3.95%</td><td>+2.31%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>submit_ns</td><td>17060608885443862499</td><td>+9.76%</td><td>-9.05%</td><td>+4.70%</td><td>-2.69%</td><td>+2.64%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>wait_ns</td><td>17060608885443862499</td><td>-8.62%</td><td>-22.95%</td><td>+17.81%</td><td>-16.17%</td><td>+24.07%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;graph&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;parallel&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;execution&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>Vulkan · 托管准备 · 后台预算 1 · 基线 managed-serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>0–0</td><td>20</td><td>238,900.00</td><td>262,200.00</td><td>+14.73%</td><td>+41.07%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>1–1</td><td>20</td><td>675,000.00</td><td>657,200.00</td><td>-6.50%</td><td>+41.94%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>1–1</td><td>20</td><td>3,708,600.00</td><td>3,405,600.00</td><td>-34.82%</td><td>+36.60%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>500.00</td><td>1,500.00</td><td>+166.67%</td><td>+66.67%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>0–0</td><td>20</td><td>800.00</td><td>13,700.00</td><td>+1812.50%</td><td>+40.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>5,600.00</td><td>18,900.00</td><td>+276.79%</td><td>+38.24%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>0–0</td><td>20</td><td>600.00</td><td>700.00</td><td>+33.33%</td><td>+25.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>0–0</td><td>20</td><td>22,200.00</td><td>22,800.00</td><td>+16.22%</td><td>+27.50%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>0–0</td><td>20</td><td>146,700.00</td><td>123,400.00</td><td>+8.11%</td><td>+76.79%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>0–0</td><td>20</td><td>69,200.00</td><td>66,200.00</td><td>-8.44%</td><td>+85.67%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>3,300.00</td><td>40,700.00</td><td>+931.03%</td><td>+47.62%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>1–1</td><td>20</td><td>3,300.00</td><td>14,100.00</td><td>+283.78%</td><td>+18.18%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>16,600.00</td><td>62,500.00</td><td>+256.02%</td><td>+39.42%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>1–1</td><td>20</td><td>3,400.00</td><td>3,500.00</td><td>-2.94%</td><td>+25.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>1–1</td><td>20</td><td>163,300.00</td><td>152,700.00</td><td>-21.45%</td><td>+28.27%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>1–1</td><td>20</td><td>347,100.00</td><td>337,800.00</td><td>-13.74%</td><td>+21.78%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>1–1</td><td>20</td><td>101,500.00</td><td>87,000.00</td><td>-14.29%</td><td>+511.99%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>46,300.00</td><td>143,200.00</td><td>+200.94%</td><td>+32.50%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>1–1</td><td>20</td><td>8,300.00</td><td>18,800.00</td><td>+91.84%</td><td>+30.77%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>69,100.00</td><td>176,900.00</td><td>+158.34%</td><td>+38.42%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>1–1</td><td>20</td><td>29,500.00</td><td>29,900.00</td><td>-1.64%</td><td>+40.46%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>1–1</td><td>20</td><td>1,517,700.00</td><td>1,336,700.00</td><td>-22.75%</td><td>+33.02%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>1–1</td><td>20</td><td>1,912,200.00</td><td>1,599,700.00</td><td>-37.97%</td><td>+34.28%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>1–1</td><td>20</td><td>145,700.00</td><td>136,200.00</td><td>-23.70%</td><td>+66.37%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>6890142387133186947</td><td>+14.73%</td><td>-20.97%</td><td>+26.48%</td><td>+26.81%</td><td>-16.45%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>6890142387133186947</td><td>+260.00%</td><td>+100.00%</td><td>+275.00%</td><td>+166.67%</td><td>+140.00%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>6890142387133186947</td><td>+1925.00%</td><td>+1066.67%</td><td>+2183.33%</td><td>+1812.50%</td><td>+1200.00%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>6890142387133186947</td><td>+335.29%</td><td>+149.15%</td><td>+360.98%</td><td>+276.79%</td><td>+189.47%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>6890142387133186947</td><td>+33.33%</td><td>-14.29%</td><td>+40.00%</td><td>+33.33%</td><td>-25.00%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>6890142387133186947</td><td>+16.22%</td><td>-37.13%</td><td>+29.55%</td><td>+27.27%</td><td>-29.32%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>6890142387133186947</td><td>+8.11%</td><td>-32.34%</td><td>+16.75%</td><td>+19.82%</td><td>-21.65%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>6890142387133186947</td><td>+0.72%</td><td>-29.44%</td><td>-8.44%</td><td>+10.15%</td><td>-23.22%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>545909499881123651</td><td>+31.56%</td><td>-26.87%</td><td>-3.62%</td><td>-9.10%</td><td>-6.50%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>545909499881123651</td><td>+1808.00%</td><td>+931.03%</td><td>+1236.36%</td><td>+905.41%</td><td>+892.68%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>545909499881123651</td><td>+386.21%</td><td>+216.13%</td><td>+400.00%</td><td>+175.68%</td><td>+283.78%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>545909499881123651</td><td>+481.82%</td><td>+246.43%</td><td>+296.11%</td><td>+256.02%</td><td>+249.16%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>545909499881123651</td><td>+33.33%</td><td>-6.25%</td><td>-2.94%</td><td>+2.86%</td><td>-16.67%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>545909499881123651</td><td>+9.74%</td><td>-39.08%</td><td>-4.01%</td><td>-34.72%</td><td>-21.45%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>545909499881123651</td><td>+25.17%</td><td>-28.57%</td><td>-4.98%</td><td>-13.74%</td><td>-15.49%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>545909499881123651</td><td>+26.80%</td><td>-27.48%</td><td>-26.58%</td><td>+9.45%</td><td>-14.29%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>17060608885443862499</td><td>+16.39%</td><td>-45.32%</td><td>+12.10%</td><td>-34.82%</td><td>-48.17%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>17060608885443862499</td><td>+200.94%</td><td>+99.78%</td><td>+264.15%</td><td>+229.12%</td><td>+123.05%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>17060608885443862499</td><td>+175.34%</td><td>+32.47%</td><td>+198.80%</td><td>+91.84%</td><td>+28.77%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>17060608885443862499</td><td>+164.54%</td><td>+61.03%</td><td>+204.78%</td><td>+158.34%</td><td>+55.58%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>17060608885443862499</td><td>+13.86%</td><td>-40.00%</td><td>+2.37%</td><td>-1.64%</td><td>-47.03%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>17060608885443862499</td><td>+14.32%</td><td>-49.83%</td><td>-2.26%</td><td>-22.75%</td><td>-50.35%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>17060608885443862499</td><td>+20.48%</td><td>-47.87%</td><td>+4.76%</td><td>-37.97%</td><td>-53.74%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>17060608885443862499</td><td>+18.54%</td><td>-23.70%</td><td>+213.11%</td><td>-70.75%</td><td>-46.16%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;managed-serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;managed-switch&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>Vulkan · 原生准备 · 后台预算 4 · 基线 serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>graph</td><td>total_ns</td><td>0–0</td><td>20</td><td>142,900.00</td><td>141,300.00</td><td>+13.22%</td><td>+44.97%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>total_ns</td><td>0–0</td><td>20</td><td>117,000.00</td><td>147,100.00</td><td>+27.09%</td><td>+44.97%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>total_ns</td><td>0–0</td><td>20</td><td>119,500.00</td><td>114,000.00</td><td>+1.54%</td><td>+44.97%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>total_ns</td><td>3–3</td><td>20</td><td>347,500.00</td><td>403,200.00</td><td>+5.84%</td><td>+45.78%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>total_ns</td><td>1–1</td><td>20</td><td>294,300.00</td><td>324,400.00</td><td>+12.54%</td><td>+45.78%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>total_ns</td><td>3–3</td><td>20</td><td>279,100.00</td><td>317,400.00</td><td>+8.40%</td><td>+45.78%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>total_ns</td><td>5–5</td><td>20</td><td>1,670,100.00</td><td>1,932,900.00</td><td>+6.14%</td><td>+49.76%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>total_ns</td><td>5–5</td><td>20</td><td>1,477,900.00</td><td>1,728,600.00</td><td>+11.85%</td><td>+49.76%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>total_ns</td><td>5–5</td><td>20</td><td>1,447,000.00</td><td>1,544,200.00</td><td>+6.32%</td><td>+49.76%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>graph</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>merge_ns</td><td>0–0</td><td>20</td><td>400.00</td><td>400.00</td><td>+0.00%</td><td>+50.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>record_ns</td><td>0–0</td><td>20</td><td>12,800.00</td><td>13,100.00</td><td>-10.16%</td><td>+50.47%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>submit_ns</td><td>0–0</td><td>20</td><td>79,100.00</td><td>83,400.00</td><td>+10.03%</td><td>+49.88%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>wait_ns</td><td>0–0</td><td>20</td><td>43,200.00</td><td>44,200.00</td><td>+1.96%</td><td>+35.59%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>100.00</td><td>200.00</td><td>+100.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>400.00</td><td>+33.33%</td><td>+50.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,100.00</td><td>11,200.00</td><td>+11.65%</td><td>+50.47%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>submit_ns</td><td>0–0</td><td>20</td><td>62,700.00</td><td>76,000.00</td><td>+24.74%</td><td>+49.88%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>wait_ns</td><td>0–0</td><td>20</td><td>40,000.00</td><td>42,600.00</td><td>+4.32%</td><td>+35.59%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>100.00</td><td>200.00</td><td>+100.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+50.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>record_ns</td><td>0–0</td><td>20</td><td>9,800.00</td><td>10,300.00</td><td>+3.12%</td><td>+50.47%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>submit_ns</td><td>0–0</td><td>20</td><td>65,600.00</td><td>70,400.00</td><td>+17.10%</td><td>+49.88%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>wait_ns</td><td>0–0</td><td>20</td><td>43,200.00</td><td>39,200.00</td><td>-9.26%</td><td>+35.59%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>prepare_ns</td><td>3–3</td><td>20</td><td>1,100.00</td><td>29,000.00</td><td>+2900.00%</td><td>+52.63%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>join_ns</td><td>3–3</td><td>20</td><td>300.00</td><td>6,100.00</td><td>+2633.33%</td><td>+33.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>cpu_ns</td><td>3–3</td><td>20</td><td>2,600.00</td><td>37,800.00</td><td>+1475.61%</td><td>+43.59%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>merge_ns</td><td>3–3</td><td>20</td><td>1,700.00</td><td>1,900.00</td><td>+0.00%</td><td>+62.86%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>record_ns</td><td>3–3</td><td>20</td><td>80,800.00</td><td>84,000.00</td><td>-4.49%</td><td>+59.54%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>submit_ns</td><td>3–3</td><td>20</td><td>191,100.00</td><td>194,100.00</td><td>-6.07%</td><td>+47.87%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>wait_ns</td><td>3–3</td><td>20</td><td>63,000.00</td><td>58,600.00</td><td>-6.98%</td><td>+24.53%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>900.00</td><td>15,000.00</td><td>+1410.00%</td><td>+52.63%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>join_ns</td><td>1–1</td><td>20</td><td>200.00</td><td>3,200.00</td><td>+1500.00%</td><td>+33.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>2,100.00</td><td>20,200.00</td><td>+750.00%</td><td>+43.59%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>merge_ns</td><td>1–1</td><td>20</td><td>1,400.00</td><td>1,600.00</td><td>+14.29%</td><td>+62.86%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>record_ns</td><td>1–1</td><td>20</td><td>66,700.00</td><td>75,700.00</td><td>+10.98%</td><td>+59.54%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>submit_ns</td><td>1–1</td><td>20</td><td>152,400.00</td><td>164,000.00</td><td>+10.62%</td><td>+47.87%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>wait_ns</td><td>1–1</td><td>20</td><td>59,100.00</td><td>51,100.00</td><td>-11.90%</td><td>+24.53%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>prepare_ns</td><td>3–3</td><td>20</td><td>900.00</td><td>15,800.00</td><td>+1588.89%</td><td>+52.63%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>join_ns</td><td>3–3</td><td>20</td><td>200.00</td><td>3,600.00</td><td>+1550.00%</td><td>+33.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>cpu_ns</td><td>3–3</td><td>20</td><td>2,100.00</td><td>21,300.00</td><td>+861.90%</td><td>+43.59%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>merge_ns</td><td>3–3</td><td>20</td><td>1,400.00</td><td>1,400.00</td><td>+7.69%</td><td>+62.86%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>record_ns</td><td>3–3</td><td>20</td><td>65,900.00</td><td>68,300.00</td><td>+1.24%</td><td>+59.54%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>submit_ns</td><td>3–3</td><td>20</td><td>148,800.00</td><td>155,000.00</td><td>+2.77%</td><td>+47.87%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>wait_ns</td><td>3–3</td><td>20</td><td>57,200.00</td><td>59,400.00</td><td>-0.17%</td><td>+24.53%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>prepare_ns</td><td>5–5</td><td>20</td><td>4,900.00</td><td>65,200.00</td><td>+1070.37%</td><td>+46.99%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>join_ns</td><td>5–5</td><td>20</td><td>600.00</td><td>6,300.00</td><td>+916.67%</td><td>+50.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>cpu_ns</td><td>5–5</td><td>20</td><td>7,300.00</td><td>78,100.00</td><td>+845.00%</td><td>+48.44%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>merge_ns</td><td>5–5</td><td>20</td><td>13,500.00</td><td>16,300.00</td><td>+8.89%</td><td>+53.96%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>record_ns</td><td>5–5</td><td>20</td><td>674,400.00</td><td>746,200.00</td><td>+0.74%</td><td>+54.54%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>submit_ns</td><td>5–5</td><td>20</td><td>874,500.00</td><td>928,100.00</td><td>-0.31%</td><td>+47.42%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>wait_ns</td><td>5–5</td><td>20</td><td>75,900.00</td><td>81,800.00</td><td>+7.77%</td><td>+30.72%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>5–5</td><td>20</td><td>4,400.00</td><td>30,700.00</td><td>+595.45%</td><td>+46.99%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>join_ns</td><td>5–5</td><td>20</td><td>500.00</td><td>10,100.00</td><td>+1583.33%</td><td>+50.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>5–5</td><td>20</td><td>6,700.00</td><td>43,800.00</td><td>+563.64%</td><td>+48.44%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>merge_ns</td><td>5–5</td><td>20</td><td>11,800.00</td><td>13,700.00</td><td>+12.50%</td><td>+53.96%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>record_ns</td><td>5–5</td><td>20</td><td>606,300.00</td><td>683,800.00</td><td>+7.69%</td><td>+54.54%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>submit_ns</td><td>5–5</td><td>20</td><td>767,800.00</td><td>871,300.00</td><td>+7.85%</td><td>+47.42%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>wait_ns</td><td>5–5</td><td>20</td><td>72,500.00</td><td>77,800.00</td><td>+14.84%</td><td>+30.72%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>prepare_ns</td><td>5–5</td><td>20</td><td>4,600.00</td><td>39,700.00</td><td>+815.91%</td><td>+46.99%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>join_ns</td><td>5–5</td><td>20</td><td>500.00</td><td>6,500.00</td><td>+1200.00%</td><td>+50.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>cpu_ns</td><td>5–5</td><td>20</td><td>6,600.00</td><td>49,200.00</td><td>+656.92%</td><td>+48.44%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>merge_ns</td><td>5–5</td><td>20</td><td>11,800.00</td><td>12,300.00</td><td>+4.24%</td><td>+53.96%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>record_ns</td><td>5–5</td><td>20</td><td>585,900.00</td><td>610,200.00</td><td>+3.07%</td><td>+54.54%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>submit_ns</td><td>5–5</td><td>20</td><td>752,300.00</td><td>786,400.00</td><td>+4.53%</td><td>+47.42%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>wait_ns</td><td>5–5</td><td>20</td><td>72,000.00</td><td>72,500.00</td><td>-0.13%</td><td>+30.72%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>graph</td><td>total_ns</td><td>6890142387133186947</td><td>+13.22%</td><td>+15.54%</td><td>+35.35%</td><td>-15.26%</td><td>-9.52%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>cpu_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+100.00%</td><td>+0.00%</td><td>-50.00%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+33.33%</td><td>+66.67%</td><td>-20.00%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>record_ns</td><td>6890142387133186947</td><td>-12.17%</td><td>+14.91%</td><td>+40.40%</td><td>-17.36%</td><td>-10.16%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>submit_ns</td><td>6890142387133186947</td><td>+16.67%</td><td>+10.03%</td><td>+50.99%</td><td>-16.77%</td><td>-5.18%</td></tr><tr><td>vulkan</td><td>0</td><td>graph</td><td>wait_ns</td><td>6890142387133186947</td><td>+1.96%</td><td>+6.34%</td><td>-13.19%</td><td>-3.75%</td><td>+9.68%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>total_ns</td><td>6890142387133186947</td><td>+32.63%</td><td>+1.23%</td><td>+13.60%</td><td>+27.09%</td><td>+27.36%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>6890142387133186947</td><td>+100.00%</td><td>+0.00%</td><td>+100.00%</td><td>+100.00%</td><td>+100.00%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>merge_ns</td><td>6890142387133186947</td><td>+66.67%</td><td>+33.33%</td><td>+0.00%</td><td>+33.33%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>record_ns</td><td>6890142387133186947</td><td>+41.58%</td><td>+3.85%</td><td>+16.67%</td><td>+11.65%</td><td>+2.97%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>submit_ns</td><td>6890142387133186947</td><td>+43.17%</td><td>+6.86%</td><td>+24.74%</td><td>+13.43%</td><td>+36.86%</td></tr><tr><td>vulkan</td><td>0</td><td>parallel</td><td>wait_ns</td><td>6890142387133186947</td><td>+4.32%</td><td>-11.78%</td><td>-33.40%</td><td>+31.89%</td><td>+9.00%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>total_ns</td><td>6890142387133186947</td><td>+1.54%</td><td>-15.80%</td><td>+31.71%</td><td>-4.60%</td><td>+22.54%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>cpu_ns</td><td>6890142387133186947</td><td>+100.00%</td><td>+0.00%</td><td>+100.00%</td><td>+100.00%</td><td>+100.00%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+0.00%</td><td>+33.33%</td><td>-25.00%</td><td>+66.67%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>record_ns</td><td>6890142387133186947</td><td>+3.12%</td><td>-1.02%</td><td>+20.21%</td><td>-7.21%</td><td>+26.79%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>submit_ns</td><td>6890142387133186947</td><td>+17.10%</td><td>-13.53%</td><td>+51.70%</td><td>+7.32%</td><td>+20.77%</td></tr><tr><td>vulkan</td><td>0</td><td>execution</td><td>wait_ns</td><td>6890142387133186947</td><td>-26.95%</td><td>+3.12%</td><td>-9.26%</td><td>-24.23%</td><td>+18.36%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>total_ns</td><td>545909499881123651</td><td>-6.11%</td><td>+43.88%</td><td>+42.62%</td><td>+5.84%</td><td>-4.55%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>prepare_ns</td><td>545909499881123651</td><td>+2900.00%</td><td>+3090.00%</td><td>+3122.22%</td><td>+1790.91%</td><td>+1661.54%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>join_ns</td><td>545909499881123651</td><td>+2633.33%</td><td>+2950.00%</td><td>+3800.00%</td><td>+1466.67%</td><td>+1833.33%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>cpu_ns</td><td>545909499881123651</td><td>+1475.61%</td><td>+1982.61%</td><td>+1700.00%</td><td>+953.85%</td><td>+1093.10%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>merge_ns</td><td>545909499881123651</td><td>+0.00%</td><td>+26.67%</td><td>+35.71%</td><td>-5.88%</td><td>-5.88%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>record_ns</td><td>545909499881123651</td><td>-28.01%</td><td>+23.13%</td><td>+28.44%</td><td>-4.49%</td><td>-5.94%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>submit_ns</td><td>545909499881123651</td><td>-15.48%</td><td>+23.69%</td><td>+29.92%</td><td>-6.07%</td><td>-13.20%</td></tr><tr><td>vulkan</td><td>17</td><td>graph</td><td>wait_ns</td><td>545909499881123651</td><td>-7.60%</td><td>+22.92%</td><td>-6.98%</td><td>-4.30%</td><td>-22.27%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>total_ns</td><td>545909499881123651</td><td>+35.22%</td><td>+3.02%</td><td>+20.37%</td><td>+12.54%</td><td>-3.59%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>545909499881123651</td><td>+2055.56%</td><td>+1400.00%</td><td>+1566.67%</td><td>+1410.00%</td><td>+1255.56%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>join_ns</td><td>545909499881123651</td><td>+1850.00%</td><td>+1450.00%</td><td>+1500.00%</td><td>+1550.00%</td><td>+1350.00%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>545909499881123651</td><td>+1128.57%</td><td>+718.18%</td><td>+861.90%</td><td>+750.00%</td><td>+725.00%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>merge_ns</td><td>545909499881123651</td><td>+42.86%</td><td>+21.43%</td><td>+14.29%</td><td>+7.14%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>record_ns</td><td>545909499881123651</td><td>+37.52%</td><td>+4.50%</td><td>+17.73%</td><td>+10.98%</td><td>-3.74%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>submit_ns</td><td>545909499881123651</td><td>+35.81%</td><td>-1.53%</td><td>+15.66%</td><td>+10.62%</td><td>-5.25%</td></tr><tr><td>vulkan</td><td>17</td><td>parallel</td><td>wait_ns</td><td>545909499881123651</td><td>+0.00%</td><td>-21.83%</td><td>-11.90%</td><td>+0.50%</td><td>-18.10%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>total_ns</td><td>545909499881123651</td><td>+8.40%</td><td>+4.16%</td><td>+23.08%</td><td>-3.00%</td><td>+44.88%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>prepare_ns</td><td>545909499881123651</td><td>+1588.89%</td><td>+1577.78%</td><td>+1811.11%</td><td>+1480.00%</td><td>+2220.00%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>join_ns</td><td>545909499881123651</td><td>+1550.00%</td><td>+1500.00%</td><td>+1800.00%</td><td>+1100.00%</td><td>+2100.00%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>cpu_ns</td><td>545909499881123651</td><td>+842.86%</td><td>+861.90%</td><td>+985.71%</td><td>+752.00%</td><td>+1260.87%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>merge_ns</td><td>545909499881123651</td><td>-7.14%</td><td>+7.69%</td><td>+7.69%</td><td>-6.25%</td><td>+40.00%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>record_ns</td><td>545909499881123651</td><td>+0.91%</td><td>+1.24%</td><td>+12.52%</td><td>-7.83%</td><td>+33.33%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>submit_ns</td><td>545909499881123651</td><td>+2.77%</td><td>+0.68%</td><td>+13.58%</td><td>-8.61%</td><td>+39.23%</td></tr><tr><td>vulkan</td><td>17</td><td>execution</td><td>wait_ns</td><td>545909499881123651</td><td>-7.30%</td><td>-20.53%</td><td>+5.77%</td><td>+13.92%</td><td>-0.17%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>total_ns</td><td>17060608885443862499</td><td>-23.57%</td><td>+27.06%</td><td>+32.26%</td><td>+5.20%</td><td>+6.14%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>prepare_ns</td><td>17060608885443862499</td><td>+912.35%</td><td>+1348.89%</td><td>+1460.47%</td><td>+1070.37%</td><td>+1022.45%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>join_ns</td><td>17060608885443862499</td><td>+472.73%</td><td>+1200.00%</td><td>+1320.00%</td><td>+916.67%</td><td>+916.67%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>cpu_ns</td><td>17060608885443862499</td><td>+683.59%</td><td>+1065.67%</td><td>+1240.00%</td><td>+845.00%</td><td>+821.92%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>merge_ns</td><td>17060608885443862499</td><td>-22.76%</td><td>+30.16%</td><td>+31.45%</td><td>+0.67%</td><td>+8.89%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>record_ns</td><td>17060608885443862499</td><td>-24.71%</td><td>+22.78%</td><td>+25.56%</td><td>-0.44%</td><td>+0.74%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>submit_ns</td><td>17060608885443862499</td><td>-29.10%</td><td>+22.32%</td><td>+21.78%</td><td>-0.35%</td><td>-0.31%</td></tr><tr><td>vulkan</td><td>257</td><td>graph</td><td>wait_ns</td><td>17060608885443862499</td><td>-26.93%</td><td>+14.81%</td><td>+6.18%</td><td>+10.63%</td><td>+7.77%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>total_ns</td><td>17060608885443862499</td><td>+60.43%</td><td>+11.85%</td><td>+23.83%</td><td>+8.46%</td><td>-3.41%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>17060608885443862499</td><td>+975.56%</td><td>+595.45%</td><td>+602.27%</td><td>+567.39%</td><td>+475.00%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>join_ns</td><td>17060608885443862499</td><td>+3260.00%</td><td>+1560.00%</td><td>+2460.00%</td><td>+1583.33%</td><td>+1260.00%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>17060608885443862499</td><td>+1026.47%</td><td>+563.64%</td><td>+610.77%</td><td>+533.33%</td><td>+492.54%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>merge_ns</td><td>17060608885443862499</td><td>+69.83%</td><td>+12.50%</td><td>+25.86%</td><td>+7.03%</td><td>+2.54%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>record_ns</td><td>17060608885443862499</td><td>+49.07%</td><td>+3.91%</td><td>+19.48%</td><td>+7.69%</td><td>+0.35%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>submit_ns</td><td>17060608885443862499</td><td>+55.07%</td><td>+7.85%</td><td>+17.76%</td><td>+4.61%</td><td>-0.10%</td></tr><tr><td>vulkan</td><td>257</td><td>parallel</td><td>wait_ns</td><td>17060608885443862499</td><td>+32.83%</td><td>+7.67%</td><td>+0.27%</td><td>+14.84%</td><td>+20.62%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>total_ns</td><td>17060608885443862499</td><td>+6.32%</td><td>+4.00%</td><td>+17.38%</td><td>-4.25%</td><td>+44.21%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>prepare_ns</td><td>17060608885443862499</td><td>+815.91%</td><td>+691.30%</td><td>+823.26%</td><td>+725.00%</td><td>+1234.04%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>join_ns</td><td>17060608885443862499</td><td>+1380.00%</td><td>+900.00%</td><td>+1200.00%</td><td>+750.00%</td><td>+1360.00%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>cpu_ns</td><td>17060608885443862499</td><td>+809.09%</td><td>+569.23%</td><td>+656.92%</td><td>+545.21%</td><td>+943.66%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>merge_ns</td><td>17060608885443862499</td><td>+4.24%</td><td>+1.71%</td><td>+16.96%</td><td>-8.40%</td><td>+44.27%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>record_ns</td><td>17060608885443862499</td><td>+3.07%</td><td>+1.96%</td><td>+11.11%</td><td>-6.60%</td><td>+42.10%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>submit_ns</td><td>17060608885443862499</td><td>+4.53%</td><td>+1.17%</td><td>+10.16%</td><td>-6.56%</td><td>+42.68%</td></tr><tr><td>vulkan</td><td>257</td><td>execution</td><td>wait_ns</td><td>17060608885443862499</td><td>-10.01%</td><td>-9.17%</td><td>+11.71%</td><td>-0.13%</td><td>+29.57%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;graph&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;parallel&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;execution&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>Vulkan · 托管准备 · 后台预算 4 · 基线 managed-serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>0–0</td><td>20</td><td>122,600.00</td><td>130,600.00</td><td>+5.20%</td><td>+34.29%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>3–3</td><td>20</td><td>297,200.00</td><td>320,100.00</td><td>+13.27%</td><td>+28.91%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>4–4</td><td>20</td><td>1,496,700.00</td><td>1,579,900.00</td><td>+5.31%</td><td>+13.29%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>800.00</td><td>+166.67%</td><td>+33.33%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>0–0</td><td>20</td><td>400.00</td><td>7,500.00</td><td>+1750.00%</td><td>+25.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>2,900.00</td><td>10,200.00</td><td>+241.38%</td><td>+28.57%</td><td>回退</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,500.00</td><td>10,100.00</td><td>-3.81%</td><td>+30.00%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>0–0</td><td>20</td><td>70,000.00</td><td>63,200.00</td><td>-8.00%</td><td>+34.69%</td><td>不确定</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>0–0</td><td>20</td><td>34,500.00</td><td>42,900.00</td><td>+13.49%</td><td>+24.58%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>3–3</td><td>20</td><td>1,400.00</td><td>22,100.00</td><td>+1478.57%</td><td>+20.00%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>3–3</td><td>20</td><td>1,900.00</td><td>9,900.00</td><td>+421.05%</td><td>+21.05%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>3–3</td><td>20</td><td>7,300.00</td><td>37,700.00</td><td>+416.44%</td><td>+16.88%</td><td>回退</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>3–3</td><td>20</td><td>1,600.00</td><td>1,600.00</td><td>-6.25%</td><td>+28.57%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>3–3</td><td>20</td><td>65,700.00</td><td>67,000.00</td><td>+1.98%</td><td>+21.47%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>3–3</td><td>20</td><td>152,100.00</td><td>151,900.00</td><td>+0.40%</td><td>+31.99%</td><td>不确定</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>3–3</td><td>20</td><td>56,900.00</td><td>53,700.00</td><td>-6.28%</td><td>+34.62%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>4–4</td><td>20</td><td>24,900.00</td><td>74,600.00</td><td>+199.60%</td><td>+21.79%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>4–4</td><td>20</td><td>3,700.00</td><td>13,700.00</td><td>+228.57%</td><td>+13.51%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>4–4</td><td>20</td><td>35,000.00</td><td>93,000.00</td><td>+171.66%</td><td>+17.88%</td><td>回退</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>4–4</td><td>20</td><td>12,500.00</td><td>12,500.00</td><td>-0.84%</td><td>+18.83%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>4–4</td><td>20</td><td>595,300.00</td><td>598,900.00</td><td>-0.02%</td><td>+12.52%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>4–4</td><td>20</td><td>769,400.00</td><td>760,500.00</td><td>-1.52%</td><td>+11.48%</td><td>不确定</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>4–4</td><td>20</td><td>69,900.00</td><td>70,600.00</td><td>+4.58%</td><td>+28.57%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>6890142387133186947</td><td>+3.27%</td><td>+9.02%</td><td>-6.47%</td><td>+15.99%</td><td>+5.20%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>6890142387133186947</td><td>+200.00%</td><td>+166.67%</td><td>+166.67%</td><td>+200.00%</td><td>+166.67%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>6890142387133186947</td><td>+1400.00%</td><td>+1750.00%</td><td>+1320.00%</td><td>+1825.00%</td><td>+1825.00%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>6890142387133186947</td><td>+229.03%</td><td>+241.38%</td><td>+172.22%</td><td>+268.97%</td><td>+282.14%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+0.00%</td><td>-25.00%</td><td>+33.33%</td><td>+0.00%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>6890142387133186947</td><td>-12.07%</td><td>-3.81%</td><td>-20.33%</td><td>+1.96%</td><td>-0.99%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>6890142387133186947</td><td>-11.48%</td><td>-4.76%</td><td>-14.09%</td><td>-8.00%</td><td>+1.62%</td></tr><tr><td>vulkan</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>6890142387133186947</td><td>+13.49%</td><td>+54.64%</td><td>+9.72%</td><td>-10.14%</td><td>+29.01%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>545909499881123651</td><td>+15.58%</td><td>+13.27%</td><td>-1.68%</td><td>+15.84%</td><td>+6.06%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>545909499881123651</td><td>+1478.57%</td><td>+1650.00%</td><td>+1147.06%</td><td>+1557.14%</td><td>+1286.67%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>545909499881123651</td><td>+426.32%</td><td>+421.05%</td><td>+333.33%</td><td>+426.32%</td><td>+373.68%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>545909499881123651</td><td>+416.44%</td><td>+484.06%</td><td>+312.94%</td><td>+417.81%</td><td>+361.64%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>545909499881123651</td><td>+13.33%</td><td>-11.76%</td><td>-11.11%</td><td>-6.25%</td><td>+14.29%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>545909499881123651</td><td>+3.09%</td><td>-0.46%</td><td>-14.29%</td><td>+5.02%</td><td>+1.98%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>545909499881123651</td><td>+4.61%</td><td>+0.40%</td><td>-13.35%</td><td>+7.81%</td><td>-1.64%</td></tr><tr><td>vulkan</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>545909499881123651</td><td>-6.28%</td><td>-2.87%</td><td>-6.68%</td><td>-18.81%</td><td>-4.22%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>17060608885443862499</td><td>+5.31%</td><td>+4.12%</td><td>-9.48%</td><td>+7.01%</td><td>+5.56%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>17060608885443862499</td><td>+199.60%</td><td>+208.18%</td><td>+192.09%</td><td>+228.95%</td><td>+197.68%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>17060608885443862499</td><td>+210.81%</td><td>+217.14%</td><td>+228.57%</td><td>+280.56%</td><td>+308.11%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>17060608885443862499</td><td>+177.71%</td><td>+171.66%</td><td>+153.41%</td><td>+185.23%</td><td>+168.16%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>17060608885443862499</td><td>+0.00%</td><td>-0.84%</td><td>-11.43%</td><td>-2.33%</td><td>+3.28%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>17060608885443862499</td><td>+3.53%</td><td>-0.92%</td><td>-12.37%</td><td>+0.74%</td><td>-0.02%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>17060608885443862499</td><td>+2.04%</td><td>-1.52%</td><td>-12.21%</td><td>-1.72%</td><td>-0.52%</td></tr><tr><td>vulkan</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>17060608885443862499</td><td>+13.79%</td><td>+15.41%</td><td>+0.57%</td><td>+0.14%</td><td>+4.58%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;managed-serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;managed-switch&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>D3D12 · 原生准备 · 后台预算 1 · 基线 serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>graph</td><td>total_ns</td><td>0–0</td><td>20</td><td>188,000.00</td><td>188,400.00</td><td>-2.50%</td><td>+11.44%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>total_ns</td><td>0–0</td><td>20</td><td>192,200.00</td><td>196,100.00</td><td>+3.73%</td><td>+11.44%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>total_ns</td><td>0–0</td><td>20</td><td>301,700.00</td><td>283,200.00</td><td>+26.94%</td><td>+11.44%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>total_ns</td><td>2–2</td><td>20</td><td>591,000.00</td><td>596,600.00</td><td>+4.97%</td><td>+18.51%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>total_ns</td><td>1–1</td><td>20</td><td>601,700.00</td><td>627,800.00</td><td>+1.09%</td><td>+18.51%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>total_ns</td><td>2–2</td><td>20</td><td>1,012,900.00</td><td>860,400.00</td><td>+6.26%</td><td>+18.51%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>total_ns</td><td>2–2</td><td>20</td><td>1,880,600.00</td><td>1,928,800.00</td><td>+1.39%</td><td>+7.37%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>total_ns</td><td>2–2</td><td>20</td><td>1,924,100.00</td><td>2,026,400.00</td><td>+6.64%</td><td>+7.37%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>total_ns</td><td>2–2</td><td>20</td><td>3,132,000.00</td><td>2,705,000.00</td><td>+12.91%</td><td>+7.37%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>graph</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,400.00</td><td>10,400.00</td><td>+0.95%</td><td>+14.42%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>submit_ns</td><td>0–0</td><td>20</td><td>133,900.00</td><td>137,400.00</td><td>+2.12%</td><td>+14.96%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>wait_ns</td><td>0–0</td><td>20</td><td>40,700.00</td><td>40,500.00</td><td>+5.79%</td><td>+24.29%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>merge_ns</td><td>0–0</td><td>20</td><td>400.00</td><td>400.00</td><td>+0.00%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>record_ns</td><td>0–0</td><td>20</td><td>11,000.00</td><td>11,200.00</td><td>+0.94%</td><td>+14.42%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>submit_ns</td><td>0–0</td><td>20</td><td>142,500.00</td><td>147,100.00</td><td>+1.31%</td><td>+14.96%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>wait_ns</td><td>0–0</td><td>20</td><td>38,900.00</td><td>40,900.00</td><td>+1.01%</td><td>+24.29%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+50.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>merge_ns</td><td>0–0</td><td>20</td><td>600.00</td><td>500.00</td><td>+33.33%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>record_ns</td><td>0–0</td><td>20</td><td>16,900.00</td><td>14,700.00</td><td>+22.39%</td><td>+14.42%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>submit_ns</td><td>0–0</td><td>20</td><td>233,400.00</td><td>201,000.00</td><td>+27.41%</td><td>+14.96%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>wait_ns</td><td>0–0</td><td>20</td><td>48,500.00</td><td>54,400.00</td><td>+29.83%</td><td>+24.29%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>900.00</td><td>13,300.00</td><td>+1377.78%</td><td>+26.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>join_ns</td><td>2–2</td><td>20</td><td>300.00</td><td>2,800.00</td><td>+833.33%</td><td>+25.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>2,400.00</td><td>17,600.00</td><td>+665.22%</td><td>+21.74%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>merge_ns</td><td>2–2</td><td>20</td><td>1,300.00</td><td>1,300.00</td><td>+0.00%</td><td>+23.08%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>record_ns</td><td>2–2</td><td>20</td><td>65,700.00</td><td>64,900.00</td><td>-0.62%</td><td>+15.47%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>submit_ns</td><td>2–2</td><td>20</td><td>468,900.00</td><td>464,600.00</td><td>+2.46%</td><td>+20.99%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>wait_ns</td><td>2–2</td><td>20</td><td>52,100.00</td><td>48,100.00</td><td>-7.68%</td><td>+20.43%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>1,000.00</td><td>9,800.00</td><td>+890.00%</td><td>+26.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>join_ns</td><td>1–1</td><td>20</td><td>300.00</td><td>1,600.00</td><td>+433.33%</td><td>+25.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>2,400.00</td><td>13,000.00</td><td>+434.78%</td><td>+21.74%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>merge_ns</td><td>1–1</td><td>20</td><td>1,400.00</td><td>1,400.00</td><td>+0.00%</td><td>+23.08%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>record_ns</td><td>1–1</td><td>20</td><td>67,300.00</td><td>68,500.00</td><td>+2.97%</td><td>+15.47%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>submit_ns</td><td>1–1</td><td>20</td><td>475,500.00</td><td>497,300.00</td><td>+0.67%</td><td>+20.99%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>wait_ns</td><td>1–1</td><td>20</td><td>49,100.00</td><td>44,400.00</td><td>-9.57%</td><td>+20.43%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>1,600.00</td><td>15,400.00</td><td>+1064.29%</td><td>+26.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>join_ns</td><td>2–2</td><td>20</td><td>500.00</td><td>4,200.00</td><td>+740.00%</td><td>+25.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>4,000.00</td><td>21,300.00</td><td>+585.29%</td><td>+21.74%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>merge_ns</td><td>2–2</td><td>20</td><td>2,000.00</td><td>1,800.00</td><td>+5.26%</td><td>+23.08%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>record_ns</td><td>2–2</td><td>20</td><td>107,500.00</td><td>91,700.00</td><td>+3.60%</td><td>+15.47%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>submit_ns</td><td>2–2</td><td>20</td><td>801,500.00</td><td>649,100.00</td><td>+5.75%</td><td>+20.99%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>wait_ns</td><td>2–2</td><td>20</td><td>64,200.00</td><td>63,100.00</td><td>-1.71%</td><td>+20.43%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>4,300.00</td><td>33,800.00</td><td>+681.40%</td><td>+9.52%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>join_ns</td><td>2–2</td><td>20</td><td>600.00</td><td>2,500.00</td><td>+316.67%</td><td>+0.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>6,600.00</td><td>38,500.00</td><td>+486.36%</td><td>+9.38%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>merge_ns</td><td>2–2</td><td>20</td><td>12,500.00</td><td>12,900.00</td><td>+3.20%</td><td>+10.92%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>record_ns</td><td>2–2</td><td>20</td><td>583,900.00</td><td>587,000.00</td><td>+0.53%</td><td>+7.45%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>submit_ns</td><td>2–2</td><td>20</td><td>1,210,800.00</td><td>1,221,100.00</td><td>-0.16%</td><td>+7.64%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>wait_ns</td><td>2–2</td><td>20</td><td>54,400.00</td><td>55,200.00</td><td>-8.83%</td><td>+41.65%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>4,500.00</td><td>18,100.00</td><td>+300.00%</td><td>+9.52%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>join_ns</td><td>2–2</td><td>20</td><td>600.00</td><td>4,700.00</td><td>+650.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>6,900.00</td><td>25,300.00</td><td>+269.57%</td><td>+9.38%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>merge_ns</td><td>2–2</td><td>20</td><td>13,000.00</td><td>13,800.00</td><td>+5.65%</td><td>+10.92%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>record_ns</td><td>2–2</td><td>20</td><td>598,100.00</td><td>618,200.00</td><td>+5.18%</td><td>+7.45%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>submit_ns</td><td>2–2</td><td>20</td><td>1,256,700.00</td><td>1,303,700.00</td><td>+4.93%</td><td>+7.64%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>wait_ns</td><td>2–2</td><td>20</td><td>54,700.00</td><td>55,300.00</td><td>+5.30%</td><td>+41.65%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>prepare_ns</td><td>2–2</td><td>20</td><td>7,500.00</td><td>43,600.00</td><td>+601.41%</td><td>+9.52%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>join_ns</td><td>2–2</td><td>20</td><td>900.00</td><td>4,800.00</td><td>+625.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>cpu_ns</td><td>2–2</td><td>20</td><td>11,300.00</td><td>52,400.00</td><td>+489.52%</td><td>+9.38%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>merge_ns</td><td>2–2</td><td>20</td><td>20,300.00</td><td>17,300.00</td><td>+18.75%</td><td>+10.92%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>record_ns</td><td>2–2</td><td>20</td><td>937,900.00</td><td>811,300.00</td><td>+11.14%</td><td>+7.45%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>submit_ns</td><td>2–2</td><td>20</td><td>2,002,000.00</td><td>1,672,800.00</td><td>+14.01%</td><td>+7.64%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>wait_ns</td><td>2–2</td><td>20</td><td>65,700.00</td><td>60,200.00</td><td>-10.55%</td><td>+41.65%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>graph</td><td>total_ns</td><td>6890142387133186947</td><td>+4.48%</td><td>-4.27%</td><td>-6.09%</td><td>+6.32%</td><td>-2.50%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>cpu_ns</td><td>6890142387133186947</td><td>+100.00%</td><td>+0.00%</td><td>-50.00%</td><td>-50.00%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>-25.00%</td><td>+33.33%</td><td>+33.33%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>record_ns</td><td>6890142387133186947</td><td>+1.96%</td><td>-3.64%</td><td>-0.96%</td><td>+0.95%</td><td>+1.98%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>submit_ns</td><td>6890142387133186947</td><td>+4.17%</td><td>-4.36%</td><td>+0.07%</td><td>+2.35%</td><td>+2.12%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>wait_ns</td><td>6890142387133186947</td><td>+18.82%</td><td>+5.79%</td><td>-28.36%</td><td>+15.23%</td><td>-7.53%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>total_ns</td><td>6890142387133186947</td><td>+3.51%</td><td>+3.73%</td><td>+5.25%</td><td>-25.30%</td><td>+4.67%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+100.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>merge_ns</td><td>6890142387133186947</td><td>+33.33%</td><td>+0.00%</td><td>+0.00%</td><td>-40.00%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>record_ns</td><td>6890142387133186947</td><td>+0.94%</td><td>-0.95%</td><td>+1.80%</td><td>-22.22%</td><td>+5.45%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>submit_ns</td><td>6890142387133186947</td><td>+1.31%</td><td>-2.26%</td><td>+3.51%</td><td>-22.42%</td><td>+4.27%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>wait_ns</td><td>6890142387133186947</td><td>+5.14%</td><td>+29.19%</td><td>+1.01%</td><td>-21.11%</td><td>-9.74%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>total_ns</td><td>6890142387133186947</td><td>+47.42%</td><td>-34.29%</td><td>-37.82%</td><td>+26.94%</td><td>+55.55%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>cpu_ns</td><td>6890142387133186947</td><td>+50.00%</td><td>-50.00%</td><td>-33.33%</td><td>+50.00%</td><td>+66.67%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>merge_ns</td><td>6890142387133186947</td><td>+33.33%</td><td>-37.50%</td><td>-42.86%</td><td>+50.00%</td><td>+33.33%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>record_ns</td><td>6890142387133186947</td><td>+42.72%</td><td>-29.70%</td><td>-34.83%</td><td>+22.39%</td><td>+45.56%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>submit_ns</td><td>6890142387133186947</td><td>+48.23%</td><td>-34.65%</td><td>-39.06%</td><td>+27.41%</td><td>+51.16%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>wait_ns</td><td>6890142387133186947</td><td>+36.50%</td><td>-28.94%</td><td>-20.74%</td><td>+29.83%</td><td>+32.78%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>total_ns</td><td>545909499881123651</td><td>+5.59%</td><td>+0.03%</td><td>-2.11%</td><td>+10.24%</td><td>+4.97%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>prepare_ns</td><td>545909499881123651</td><td>+1377.78%</td><td>+1355.56%</td><td>+1230.00%</td><td>+1466.67%</td><td>+1444.44%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>join_ns</td><td>545909499881123651</td><td>+933.33%</td><td>+666.67%</td><td>+833.33%</td><td>+1033.33%</td><td>+766.67%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>cpu_ns</td><td>545909499881123651</td><td>+665.22%</td><td>+625.00%</td><td>+633.33%</td><td>+691.67%</td><td>+682.61%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>merge_ns</td><td>545909499881123651</td><td>+0.00%</td><td>-7.14%</td><td>+7.69%</td><td>+7.69%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>record_ns</td><td>545909499881123651</td><td>-0.62%</td><td>-1.52%</td><td>-1.67%</td><td>+2.13%</td><td>+2.18%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>submit_ns</td><td>545909499881123651</td><td>+2.46%</td><td>-0.92%</td><td>-3.49%</td><td>+5.80%</td><td>+5.06%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>wait_ns</td><td>545909499881123651</td><td>+19.48%</td><td>-7.68%</td><td>-25.00%</td><td>+21.98%</td><td>-12.00%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>total_ns</td><td>545909499881123651</td><td>+1.09%</td><td>+9.22%</td><td>+9.46%</td><td>-19.73%</td><td>+0.14%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>545909499881123651</td><td>+911.11%</td><td>+933.33%</td><td>+890.00%</td><td>+653.85%</td><td>+880.00%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>join_ns</td><td>545909499881123651</td><td>+433.33%</td><td>+433.33%</td><td>+466.67%</td><td>+300.00%</td><td>+433.33%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>545909499881123651</td><td>+434.78%</td><td>+447.83%</td><td>+458.33%</td><td>+306.25%</td><td>+420.00%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>merge_ns</td><td>545909499881123651</td><td>+0.00%</td><td>+7.14%</td><td>+7.14%</td><td>-22.22%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>record_ns</td><td>545909499881123651</td><td>+2.97%</td><td>+3.37%</td><td>+7.13%</td><td>-21.36%</td><td>-0.15%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>submit_ns</td><td>545909499881123651</td><td>+0.30%</td><td>+6.72%</td><td>+9.46%</td><td>-21.44%</td><td>+0.67%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>wait_ns</td><td>545909499881123651</td><td>+24.71%</td><td>-9.57%</td><td>-14.68%</td><td>-5.94%</td><td>-16.50%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>total_ns</td><td>545909499881123651</td><td>+48.24%</td><td>-36.29%</td><td>-32.78%</td><td>+6.26%</td><td>+130.13%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>prepare_ns</td><td>545909499881123651</td><td>+1611.11%</td><td>+508.70%</td><td>+545.45%</td><td>+1064.29%</td><td>+2693.75%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>join_ns</td><td>545909499881123651</td><td>+533.33%</td><td>+583.33%</td><td>+740.00%</td><td>+975.00%</td><td>+900.00%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>cpu_ns</td><td>545909499881123651</td><td>+826.09%</td><td>+310.00%</td><td>+292.31%</td><td>+585.29%</td><td>+1307.50%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>merge_ns</td><td>545909499881123651</td><td>+38.46%</td><td>-43.33%</td><td>-40.74%</td><td>+5.26%</td><td>+150.00%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>record_ns</td><td>545909499881123651</td><td>+39.15%</td><td>-38.71%</td><td>-33.36%</td><td>+3.60%</td><td>+110.23%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>submit_ns</td><td>545909499881123651</td><td>+40.10%</td><td>-39.69%</td><td>-31.13%</td><td>+5.75%</td><td>+129.63%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>wait_ns</td><td>545909499881123651</td><td>+26.07%</td><td>-10.24%</td><td>-24.74%</td><td>-1.71%</td><td>+40.46%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>total_ns</td><td>17060608885443862499</td><td>+4.41%</td><td>+0.97%</td><td>+0.73%</td><td>+1.39%</td><td>+5.15%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>prepare_ns</td><td>17060608885443862499</td><td>+681.40%</td><td>+686.05%</td><td>+672.09%</td><td>+675.00%</td><td>+690.70%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>join_ns</td><td>17060608885443862499</td><td>+300.00%</td><td>+300.00%</td><td>+350.00%</td><td>+350.00%</td><td>+316.67%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>cpu_ns</td><td>17060608885443862499</td><td>+492.31%</td><td>+492.31%</td><td>+468.66%</td><td>+476.47%</td><td>+486.36%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>merge_ns</td><td>17060608885443862499</td><td>+5.83%</td><td>+3.20%</td><td>-0.79%</td><td>+2.33%</td><td>+4.03%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>record_ns</td><td>17060608885443862499</td><td>+2.34%</td><td>+0.53%</td><td>-1.92%</td><td>-0.13%</td><td>+2.79%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>submit_ns</td><td>17060608885443862499</td><td>+2.36%</td><td>-0.21%</td><td>-0.84%</td><td>-0.16%</td><td>+5.91%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>wait_ns</td><td>17060608885443862499</td><td>+16.73%</td><td>-8.83%</td><td>-14.31%</td><td>+27.41%</td><td>-16.49%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>total_ns</td><td>17060608885443862499</td><td>+6.64%</td><td>+9.39%</td><td>+6.83%</td><td>-12.90%</td><td>-5.00%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>17060608885443862499</td><td>+300.00%</td><td>+304.44%</td><td>+318.18%</td><td>+212.07%</td><td>+273.33%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>join_ns</td><td>17060608885443862499</td><td>+650.00%</td><td>+683.33%</td><td>+700.00%</td><td>+571.43%</td><td>+616.67%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>17060608885443862499</td><td>+275.00%</td><td>+269.57%</td><td>+282.09%</td><td>+194.19%</td><td>+233.33%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>merge_ns</td><td>17060608885443862499</td><td>+5.65%</td><td>+11.90%</td><td>+8.46%</td><td>-10.39%</td><td>-2.27%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>record_ns</td><td>17060608885443862499</td><td>+5.18%</td><td>+6.15%</td><td>+7.06%</td><td>-11.99%</td><td>-6.14%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>submit_ns</td><td>17060608885443862499</td><td>+4.93%</td><td>+8.23%</td><td>+5.90%</td><td>-12.28%</td><td>-5.85%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>wait_ns</td><td>17060608885443862499</td><td>-6.59%</td><td>+11.52%</td><td>+9.23%</td><td>+5.30%</td><td>-4.32%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>total_ns</td><td>17060608885443862499</td><td>+48.98%</td><td>-40.20%</td><td>-17.91%</td><td>+12.91%</td><td>+129.89%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>prepare_ns</td><td>17060608885443862499</td><td>+913.95%</td><td>+219.80%</td><td>+393.33%</td><td>+601.41%</td><td>+1513.58%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>join_ns</td><td>17060608885443862499</td><td>+700.00%</td><td>+200.00%</td><td>+366.67%</td><td>+625.00%</td><td>+1411.11%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>cpu_ns</td><td>17060608885443862499</td><td>+706.15%</td><td>+153.59%</td><td>+326.55%</td><td>+489.52%</td><td>+1139.20%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>merge_ns</td><td>17060608885443862499</td><td>+41.80%</td><td>-43.07%</td><td>-15.27%</td><td>+18.75%</td><td>+91.86%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>record_ns</td><td>17060608885443862499</td><td>+43.62%</td><td>-41.90%</td><td>-17.72%</td><td>+11.14%</td><td>+120.55%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>submit_ns</td><td>17060608885443862499</td><td>+43.18%</td><td>-39.24%</td><td>-19.64%</td><td>+14.01%</td><td>+146.19%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>wait_ns</td><td>17060608885443862499</td><td>-16.24%</td><td>-27.51%</td><td>+12.39%</td><td>-10.55%</td><td>+65.30%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;graph&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;parallel&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;execution&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>D3D12 · 托管准备 · 后台预算 1 · 基线 managed-serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>0–0</td><td>20</td><td>193,000.00</td><td>202,700.00</td><td>+4.40%</td><td>+42.74%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>1–1</td><td>20</td><td>594,200.00</td><td>643,400.00</td><td>+12.40%</td><td>+24.43%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>1–1</td><td>20</td><td>1,939,500.00</td><td>2,010,400.00</td><td>+7.24%</td><td>+27.72%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>900.00</td><td>+200.00%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>0–0</td><td>20</td><td>500.00</td><td>8,200.00</td><td>+1540.00%</td><td>+40.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>3,000.00</td><td>11,400.00</td><td>+270.00%</td><td>+38.71%</td><td>回退</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>400.00</td><td>+33.33%</td><td>+42.86%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,400.00</td><td>10,700.00</td><td>+0.98%</td><td>+38.53%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>0–0</td><td>20</td><td>136,300.00</td><td>144,000.00</td><td>+2.77%</td><td>+41.71%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>0–0</td><td>20</td><td>41,500.00</td><td>38,700.00</td><td>-11.95%</td><td>+40.69%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>1,500.00</td><td>20,800.00</td><td>+1385.71%</td><td>+23.53%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>1–1</td><td>20</td><td>1,900.00</td><td>8,000.00</td><td>+344.44%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>7,500.00</td><td>36,600.00</td><td>+388.00%</td><td>+55.17%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>1–1</td><td>20</td><td>1,600.00</td><td>1,800.00</td><td>+12.50%</td><td>+35.29%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>1–1</td><td>20</td><td>65,400.00</td><td>66,900.00</td><td>+3.95%</td><td>+27.22%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>1–1</td><td>20</td><td>472,000.00</td><td>490,000.00</td><td>+7.06%</td><td>+25.83%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>1–1</td><td>20</td><td>45,600.00</td><td>47,900.00</td><td>+9.27%</td><td>+13.76%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>22,200.00</td><td>64,400.00</td><td>+192.63%</td><td>+30.65%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>1–1</td><td>20</td><td>3,700.00</td><td>10,100.00</td><td>+188.57%</td><td>+75.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>32,300.00</td><td>80,500.00</td><td>+156.77%</td><td>+43.92%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>1–1</td><td>20</td><td>12,900.00</td><td>13,300.00</td><td>+6.02%</td><td>+30.07%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>1–1</td><td>20</td><td>593,500.00</td><td>600,700.00</td><td>+3.53%</td><td>+31.10%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>1–1</td><td>20</td><td>1,238,700.00</td><td>1,247,900.00</td><td>+4.69%</td><td>+28.69%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>1–1</td><td>20</td><td>52,400.00</td><td>59,100.00</td><td>+13.55%</td><td>+20.24%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>6890142387133186947</td><td>+3.70%</td><td>+1.47%</td><td>+16.91%</td><td>+8.45%</td><td>+4.40%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>6890142387133186947</td><td>+233.33%</td><td>+200.00%</td><td>+233.33%</td><td>+200.00%</td><td>+200.00%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>6890142387133186947</td><td>+1560.00%</td><td>+1500.00%</td><td>+1660.00%</td><td>+1500.00%</td><td>+1540.00%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>6890142387133186947</td><td>+259.38%</td><td>+270.00%</td><td>+300.00%</td><td>+270.00%</td><td>+280.00%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+33.33%</td><td>+33.33%</td><td>+33.33%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>6890142387133186947</td><td>-1.83%</td><td>-2.86%</td><td>+6.73%</td><td>+0.98%</td><td>+2.88%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>6890142387133186947</td><td>+2.77%</td><td>-1.32%</td><td>+10.39%</td><td>+1.25%</td><td>+3.97%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>6890142387133186947</td><td>-11.95%</td><td>-11.96%</td><td>-3.49%</td><td>+19.62%</td><td>-19.28%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>545909499881123651</td><td>+12.78%</td><td>+3.85%</td><td>+13.85%</td><td>+12.40%</td><td>+5.76%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>545909499881123651</td><td>+1426.67%</td><td>+1162.50%</td><td>+1393.33%</td><td>+1385.71%</td><td>+1280.00%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>545909499881123651</td><td>+347.37%</td><td>+294.74%</td><td>+361.11%</td><td>+344.44%</td><td>+310.53%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>545909499881123651</td><td>+388.00%</td><td>+328.95%</td><td>+406.67%</td><td>+401.37%</td><td>+343.84%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>545909499881123651</td><td>-5.88%</td><td>+12.50%</td><td>+0.00%</td><td>+20.00%</td><td>+20.00%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>545909499881123651</td><td>+3.95%</td><td>-1.08%</td><td>+7.19%</td><td>+6.02%</td><td>+0.61%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>545909499881123651</td><td>+7.58%</td><td>-0.54%</td><td>+7.80%</td><td>+7.06%</td><td>+1.25%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>545909499881123651</td><td>-8.24%</td><td>-6.64%</td><td>+16.45%</td><td>+17.00%</td><td>+9.27%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>17060608885443862499</td><td>+7.24%</td><td>+1.40%</td><td>+14.47%</td><td>+9.75%</td><td>+6.47%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>17060608885443862499</td><td>+171.49%</td><td>+181.39%</td><td>+210.36%</td><td>+192.63%</td><td>+196.77%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>17060608885443862499</td><td>+178.38%</td><td>+148.72%</td><td>+194.59%</td><td>+191.18%</td><td>+188.57%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>17060608885443862499</td><td>+140.36%</td><td>+133.33%</td><td>+169.66%</td><td>+156.77%</td><td>+161.27%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>17060608885443862499</td><td>+7.69%</td><td>-0.78%</td><td>+6.02%</td><td>+8.13%</td><td>+2.38%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>17060608885443862499</td><td>+3.53%</td><td>-0.69%</td><td>+10.49%</td><td>+5.95%</td><td>+3.30%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>17060608885443862499</td><td>+3.38%</td><td>-1.44%</td><td>+11.15%</td><td>+7.17%</td><td>+4.69%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>17060608885443862499</td><td>+15.20%</td><td>+4.35%</td><td>-9.35%</td><td>+26.07%</td><td>+13.55%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;managed-serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;managed-switch&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>D3D12 · 原生准备 · 后台预算 4 · 基线 serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>graph</td><td>total_ns</td><td>0–0</td><td>20</td><td>186,700.00</td><td>190,100.00</td><td>+2.24%</td><td>+8.61%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>total_ns</td><td>0–0</td><td>20</td><td>193,100.00</td><td>190,300.00</td><td>-2.31%</td><td>+8.61%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>total_ns</td><td>0–0</td><td>20</td><td>190,000.00</td><td>194,400.00</td><td>+4.26%</td><td>+8.61%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>total_ns</td><td>3–3</td><td>20</td><td>588,900.00</td><td>623,500.00</td><td>+7.70%</td><td>+17.89%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>total_ns</td><td>1–1</td><td>20</td><td>604,300.00</td><td>613,400.00</td><td>-0.28%</td><td>+17.89%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>total_ns</td><td>3–3</td><td>20</td><td>589,200.00</td><td>623,600.00</td><td>+5.57%</td><td>+17.89%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>total_ns</td><td>5–5</td><td>20</td><td>1,875,100.00</td><td>1,946,200.00</td><td>+3.79%</td><td>+15.77%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>total_ns</td><td>5–5</td><td>20</td><td>1,948,100.00</td><td>1,982,900.00</td><td>-0.40%</td><td>+15.77%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>total_ns</td><td>5–5</td><td>20</td><td>1,853,000.00</td><td>1,943,800.00</td><td>+3.62%</td><td>+15.77%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>graph</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,400.00</td><td>10,300.00</td><td>+0.97%</td><td>+9.52%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>submit_ns</td><td>0–0</td><td>20</td><td>137,200.00</td><td>135,700.00</td><td>-0.51%</td><td>+14.69%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>wait_ns</td><td>0–0</td><td>20</td><td>38,800.00</td><td>46,200.00</td><td>+18.77%</td><td>+32.57%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>merge_ns</td><td>0–0</td><td>20</td><td>400.00</td><td>300.00</td><td>-25.00%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,500.00</td><td>10,500.00</td><td>-3.81%</td><td>+9.52%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>submit_ns</td><td>0–0</td><td>20</td><td>140,600.00</td><td>136,800.00</td><td>-6.13%</td><td>+14.69%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>wait_ns</td><td>0–0</td><td>20</td><td>42,600.00</td><td>36,300.00</td><td>-7.81%</td><td>+32.57%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>join_ns</td><td>0–0</td><td>20</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>100.00</td><td>200.00</td><td>+100.00%</td><td>+100.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>merge_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>400.00</td><td>+33.33%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,500.00</td><td>10,600.00</td><td>+3.92%</td><td>+9.52%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>submit_ns</td><td>0–0</td><td>20</td><td>137,500.00</td><td>140,200.00</td><td>+2.19%</td><td>+14.69%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>wait_ns</td><td>0–0</td><td>20</td><td>40,700.00</td><td>40,400.00</td><td>-1.72%</td><td>+32.57%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>prepare_ns</td><td>3–3</td><td>20</td><td>1,000.00</td><td>21,500.00</td><td>+1972.73%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>join_ns</td><td>3–3</td><td>20</td><td>300.00</td><td>5,400.00</td><td>+1700.00%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>cpu_ns</td><td>3–3</td><td>20</td><td>2,400.00</td><td>32,200.00</td><td>+1241.67%</td><td>+19.05%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>merge_ns</td><td>3–3</td><td>20</td><td>1,300.00</td><td>1,400.00</td><td>+7.69%</td><td>+30.77%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>record_ns</td><td>3–3</td><td>20</td><td>65,200.00</td><td>66,100.00</td><td>+1.38%</td><td>+23.61%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>submit_ns</td><td>3–3</td><td>20</td><td>468,300.00</td><td>473,800.00</td><td>+2.07%</td><td>+18.75%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>wait_ns</td><td>3–3</td><td>20</td><td>50,100.00</td><td>48,400.00</td><td>-3.20%</td><td>+26.39%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>1–1</td><td>20</td><td>1,000.00</td><td>13,600.00</td><td>+1220.00%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>join_ns</td><td>1–1</td><td>20</td><td>300.00</td><td>3,000.00</td><td>+900.00%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>1–1</td><td>20</td><td>2,400.00</td><td>18,100.00</td><td>+641.67%</td><td>+19.05%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>merge_ns</td><td>1–1</td><td>20</td><td>1,400.00</td><td>1,400.00</td><td>+0.00%</td><td>+30.77%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>record_ns</td><td>1–1</td><td>20</td><td>66,300.00</td><td>65,100.00</td><td>-2.56%</td><td>+23.61%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>submit_ns</td><td>1–1</td><td>20</td><td>477,800.00</td><td>468,600.00</td><td>-1.93%</td><td>+18.75%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>wait_ns</td><td>1–1</td><td>20</td><td>51,100.00</td><td>46,100.00</td><td>-9.78%</td><td>+26.39%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>prepare_ns</td><td>3–3</td><td>20</td><td>900.00</td><td>16,100.00</td><td>+1688.89%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>join_ns</td><td>3–3</td><td>20</td><td>300.00</td><td>3,500.00</td><td>+1066.67%</td><td>+33.33%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>cpu_ns</td><td>3–3</td><td>20</td><td>2,300.00</td><td>21,200.00</td><td>+870.83%</td><td>+19.05%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>merge_ns</td><td>3–3</td><td>20</td><td>1,300.00</td><td>1,300.00</td><td>+0.00%</td><td>+30.77%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>record_ns</td><td>3–3</td><td>20</td><td>65,400.00</td><td>66,700.00</td><td>+2.78%</td><td>+23.61%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>submit_ns</td><td>3–3</td><td>20</td><td>465,100.00</td><td>484,900.00</td><td>+4.47%</td><td>+18.75%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>wait_ns</td><td>3–3</td><td>20</td><td>50,900.00</td><td>47,700.00</td><td>-10.02%</td><td>+26.39%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>prepare_ns</td><td>5–5</td><td>20</td><td>4,400.00</td><td>48,600.00</td><td>+990.70%</td><td>+15.56%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>join_ns</td><td>5–5</td><td>20</td><td>600.00</td><td>5,900.00</td><td>+883.33%</td><td>+16.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>cpu_ns</td><td>5–5</td><td>20</td><td>6,600.00</td><td>60,500.00</td><td>+802.99%</td><td>+13.24%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>merge_ns</td><td>5–5</td><td>20</td><td>12,400.00</td><td>13,000.00</td><td>+4.84%</td><td>+19.20%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>record_ns</td><td>5–5</td><td>20</td><td>580,200.00</td><td>587,200.00</td><td>+0.62%</td><td>+17.68%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>submit_ns</td><td>5–5</td><td>20</td><td>1,206,400.00</td><td>1,222,400.00</td><td>+0.39%</td><td>+15.64%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>wait_ns</td><td>5–5</td><td>20</td><td>56,600.00</td><td>66,200.00</td><td>+15.73%</td><td>+13.43%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>5–5</td><td>20</td><td>4,500.00</td><td>24,600.00</td><td>+446.67%</td><td>+15.56%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>join_ns</td><td>5–5</td><td>20</td><td>600.00</td><td>9,200.00</td><td>+1433.33%</td><td>+16.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>5–5</td><td>20</td><td>6,800.00</td><td>42,900.00</td><td>+512.86%</td><td>+13.24%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>merge_ns</td><td>5–5</td><td>20</td><td>13,000.00</td><td>12,700.00</td><td>-3.85%</td><td>+19.20%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>record_ns</td><td>5–5</td><td>20</td><td>610,000.00</td><td>594,100.00</td><td>-3.23%</td><td>+17.68%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>submit_ns</td><td>5–5</td><td>20</td><td>1,257,300.00</td><td>1,260,300.00</td><td>-1.01%</td><td>+15.64%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>wait_ns</td><td>5–5</td><td>20</td><td>57,100.00</td><td>60,300.00</td><td>+5.43%</td><td>+13.43%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>prepare_ns</td><td>5–5</td><td>20</td><td>4,500.00</td><td>35,900.00</td><td>+697.78%</td><td>+15.56%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>join_ns</td><td>5–5</td><td>20</td><td>600.00</td><td>5,100.00</td><td>+750.00%</td><td>+16.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>cpu_ns</td><td>5–5</td><td>20</td><td>6,700.00</td><td>44,100.00</td><td>+561.54%</td><td>+13.24%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>merge_ns</td><td>5–5</td><td>20</td><td>12,400.00</td><td>12,900.00</td><td>+4.88%</td><td>+19.20%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>record_ns</td><td>5–5</td><td>20</td><td>582,800.00</td><td>589,100.00</td><td>+1.52%</td><td>+17.68%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>submit_ns</td><td>5–5</td><td>20</td><td>1,195,700.00</td><td>1,227,900.00</td><td>+1.00%</td><td>+15.64%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>wait_ns</td><td>5–5</td><td>20</td><td>58,500.00</td><td>54,900.00</td><td>-2.66%</td><td>+13.43%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>graph</td><td>total_ns</td><td>6890142387133186947</td><td>+0.32%</td><td>+2.25%</td><td>+3.95%</td><td>+2.24%</td><td>+0.48%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>cpu_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>-50.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+0.00%</td><td>+33.33%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>record_ns</td><td>6890142387133186947</td><td>-4.76%</td><td>-0.96%</td><td>+1.92%</td><td>+1.98%</td><td>+0.97%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>submit_ns</td><td>6890142387133186947</td><td>-4.24%</td><td>-3.58%</td><td>+3.35%</td><td>+2.96%</td><td>-0.51%</td></tr><tr><td>d3d12</td><td>0</td><td>graph</td><td>wait_ns</td><td>6890142387133186947</td><td>+20.36%</td><td>+34.68%</td><td>+18.77%</td><td>+8.38%</td><td>-5.66%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>total_ns</td><td>6890142387133186947</td><td>+10.67%</td><td>-2.31%</td><td>-8.16%</td><td>+4.65%</td><td>-43.48%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>cpu_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>-33.33%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>merge_ns</td><td>6890142387133186947</td><td>+33.33%</td><td>-25.00%</td><td>-25.00%</td><td>+33.33%</td><td>-40.00%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>record_ns</td><td>6890142387133186947</td><td>+14.42%</td><td>-3.81%</td><td>-7.89%</td><td>+5.71%</td><td>-36.65%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>submit_ns</td><td>6890142387133186947</td><td>+10.74%</td><td>-6.13%</td><td>-7.32%</td><td>+6.23%</td><td>-43.08%</td></tr><tr><td>d3d12</td><td>0</td><td>parallel</td><td>wait_ns</td><td>6890142387133186947</td><td>+0.94%</td><td>+7.51%</td><td>-7.81%</td><td>-18.29%</td><td>-28.82%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>total_ns</td><td>6890142387133186947</td><td>+4.26%</td><td>-11.09%</td><td>+5.39%</td><td>+8.12%</td><td>-4.56%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>prepare_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>join_ns</td><td>6890142387133186947</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>cpu_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+0.00%</td><td>+100.00%</td><td>+100.00%</td><td>+100.00%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>merge_ns</td><td>6890142387133186947</td><td>+33.33%</td><td>+0.00%</td><td>+33.33%</td><td>+33.33%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>record_ns</td><td>6890142387133186947</td><td>+5.71%</td><td>-5.66%</td><td>+5.88%</td><td>+3.92%</td><td>-0.94%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>submit_ns</td><td>6890142387133186947</td><td>+4.22%</td><td>-4.57%</td><td>+2.19%</td><td>+5.12%</td><td>-2.72%</td></tr><tr><td>d3d12</td><td>0</td><td>execution</td><td>wait_ns</td><td>6890142387133186947</td><td>-5.39%</td><td>-1.72%</td><td>+14.09%</td><td>+16.21%</td><td>-11.03%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>total_ns</td><td>545909499881123651</td><td>+8.52%</td><td>+5.40%</td><td>+15.73%</td><td>+7.70%</td><td>+3.86%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>prepare_ns</td><td>545909499881123651</td><td>+1972.73%</td><td>+1950.00%</td><td>+2250.00%</td><td>+1870.00%</td><td>+2288.89%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>join_ns</td><td>545909499881123651</td><td>+3233.33%</td><td>+1700.00%</td><td>+2833.33%</td><td>+1400.00%</td><td>+1566.67%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>cpu_ns</td><td>545909499881123651</td><td>+1292.31%</td><td>+1241.67%</td><td>+1379.17%</td><td>+979.17%</td><td>+1108.33%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>merge_ns</td><td>545909499881123651</td><td>+0.00%</td><td>+7.69%</td><td>+0.00%</td><td>+7.69%</td><td>+7.69%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>record_ns</td><td>545909499881123651</td><td>+1.48%</td><td>+1.38%</td><td>+10.90%</td><td>-0.62%</td><td>+0.92%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>submit_ns</td><td>545909499881123651</td><td>+2.07%</td><td>+0.15%</td><td>+11.53%</td><td>+3.03%</td><td>+1.37%</td></tr><tr><td>d3d12</td><td>17</td><td>graph</td><td>wait_ns</td><td>545909499881123651</td><td>-11.00%</td><td>-3.20%</td><td>+13.58%</td><td>+2.64%</td><td>-8.58%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>total_ns</td><td>545909499881123651</td><td>+11.52%</td><td>-0.28%</td><td>-6.66%</td><td>+11.01%</td><td>-36.97%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>prepare_ns</td><td>545909499881123651</td><td>+1600.00%</td><td>+1220.00%</td><td>+1136.36%</td><td>+1340.00%</td><td>+786.67%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>join_ns</td><td>545909499881123651</td><td>+1000.00%</td><td>+900.00%</td><td>+866.67%</td><td>+966.67%</td><td>+650.00%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>cpu_ns</td><td>545909499881123651</td><td>+737.50%</td><td>+641.67%</td><td>+570.37%</td><td>+708.33%</td><td>+386.49%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>merge_ns</td><td>545909499881123651</td><td>+7.69%</td><td>-7.14%</td><td>+0.00%</td><td>+7.69%</td><td>-38.10%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>record_ns</td><td>545909499881123651</td><td>+9.52%</td><td>-2.56%</td><td>-9.58%</td><td>+7.59%</td><td>-35.31%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>submit_ns</td><td>545909499881123651</td><td>+10.46%</td><td>-1.93%</td><td>-11.08%</td><td>+8.65%</td><td>-38.39%</td></tr><tr><td>d3d12</td><td>17</td><td>parallel</td><td>wait_ns</td><td>545909499881123651</td><td>-23.29%</td><td>-1.02%</td><td>-9.78%</td><td>+3.76%</td><td>-27.86%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>total_ns</td><td>545909499881123651</td><td>+5.57%</td><td>+3.86%</td><td>+14.42%</td><td>+8.00%</td><td>+4.57%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>prepare_ns</td><td>545909499881123651</td><td>+1688.89%</td><td>+1633.33%</td><td>+1866.67%</td><td>+1862.50%</td><td>+1560.00%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>join_ns</td><td>545909499881123651</td><td>+1033.33%</td><td>+1000.00%</td><td>+1200.00%</td><td>+1100.00%</td><td>+1066.67%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>cpu_ns</td><td>545909499881123651</td><td>+821.74%</td><td>+766.67%</td><td>+870.83%</td><td>+1015.79%</td><td>+909.09%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>merge_ns</td><td>545909499881123651</td><td>+0.00%</td><td>+0.00%</td><td>+15.38%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>record_ns</td><td>545909499881123651</td><td>+2.78%</td><td>-0.46%</td><td>+9.32%</td><td>+2.93%</td><td>-0.60%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>submit_ns</td><td>545909499881123651</td><td>+4.47%</td><td>+2.60%</td><td>+9.82%</td><td>+4.47%</td><td>+2.15%</td></tr><tr><td>d3d12</td><td>17</td><td>execution</td><td>wait_ns</td><td>545909499881123651</td><td>-24.16%</td><td>-12.03%</td><td>+29.74%</td><td>+16.06%</td><td>-10.02%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>total_ns</td><td>17060608885443862499</td><td>+0.55%</td><td>+1.82%</td><td>+9.64%</td><td>+3.79%</td><td>+3.87%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>prepare_ns</td><td>17060608885443862499</td><td>+934.04%</td><td>+943.18%</td><td>+1018.18%</td><td>+990.70%</td><td>+1037.21%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>join_ns</td><td>17060608885443862499</td><td>+900.00%</td><td>+800.00%</td><td>+883.33%</td><td>+983.33%</td><td>+866.67%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>cpu_ns</td><td>17060608885443862499</td><td>+741.43%</td><td>+739.39%</td><td>+802.99%</td><td>+860.00%</td><td>+847.69%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>merge_ns</td><td>17060608885443862499</td><td>+0.77%</td><td>+4.84%</td><td>+7.26%</td><td>+2.42%</td><td>+4.84%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>record_ns</td><td>17060608885443862499</td><td>+0.02%</td><td>-1.46%</td><td>+4.00%</td><td>+1.89%</td><td>+0.62%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>submit_ns</td><td>17060608885443862499</td><td>-2.91%</td><td>-0.47%</td><td>+4.34%</td><td>+2.32%</td><td>+0.39%</td></tr><tr><td>d3d12</td><td>257</td><td>graph</td><td>wait_ns</td><td>17060608885443862499</td><td>+15.73%</td><td>+36.14%</td><td>+41.87%</td><td>-23.35%</td><td>+0.78%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>total_ns</td><td>17060608885443862499</td><td>+6.86%</td><td>-1.84%</td><td>-0.40%</td><td>+9.78%</td><td>-12.88%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>prepare_ns</td><td>17060608885443862499</td><td>+493.48%</td><td>+446.67%</td><td>+436.36%</td><td>+638.64%</td><td>+353.85%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>join_ns</td><td>17060608885443862499</td><td>+1433.33%</td><td>+1316.67%</td><td>+1066.67%</td><td>+2200.00%</td><td>+1433.33%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>cpu_ns</td><td>17060608885443862499</td><td>+512.86%</td><td>+592.65%</td><td>+413.24%</td><td>+658.21%</td><td>+378.21%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>merge_ns</td><td>17060608885443862499</td><td>+6.15%</td><td>-3.85%</td><td>-4.51%</td><td>+11.38%</td><td>-14.19%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>record_ns</td><td>17060608885443862499</td><td>+5.52%</td><td>-3.23%</td><td>-3.88%</td><td>+10.01%</td><td>-13.69%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>submit_ns</td><td>17060608885443862499</td><td>+6.48%</td><td>-3.49%</td><td>-1.01%</td><td>+7.08%</td><td>-13.44%</td></tr><tr><td>d3d12</td><td>257</td><td>parallel</td><td>wait_ns</td><td>17060608885443862499</td><td>-10.86%</td><td>+23.90%</td><td>-5.49%</td><td>+5.43%</td><td>+8.49%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>total_ns</td><td>17060608885443862499</td><td>+7.23%</td><td>+2.79%</td><td>+4.70%</td><td>+3.62%</td><td>+3.04%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>prepare_ns</td><td>17060608885443862499</td><td>+697.78%</td><td>+659.57%</td><td>+755.81%</td><td>+674.42%</td><td>+764.44%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>join_ns</td><td>17060608885443862499</td><td>+750.00%</td><td>+700.00%</td><td>+783.33%</td><td>+716.67%</td><td>+766.67%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>cpu_ns</td><td>17060608885443862499</td><td>+558.21%</td><td>+524.64%</td><td>+613.64%</td><td>+561.54%</td><td>+592.54%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>merge_ns</td><td>17060608885443862499</td><td>+4.92%</td><td>+4.88%</td><td>+2.36%</td><td>+1.61%</td><td>+5.60%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>record_ns</td><td>17060608885443862499</td><td>+3.90%</td><td>+0.72%</td><td>+1.36%</td><td>+1.52%</td><td>+2.75%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>submit_ns</td><td>17060608885443862499</td><td>+6.62%</td><td>+1.00%</td><td>+1.23%</td><td>+0.03%</td><td>-0.07%</td></tr><tr><td>d3d12</td><td>257</td><td>execution</td><td>wait_ns</td><td>17060608885443862499</td><td>+1.37%</td><td>-18.01%</td><td>+29.36%</td><td>-13.98%</td><td>-2.66%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;graph&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;parallel&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;execution&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<h2>D3D12 · 托管准备 · 后台预算 4 · 基线 managed-serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>0–0</td><td>20</td><td>192,800.00</td><td>206,900.00</td><td>+7.36%</td><td>+9.60%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>3–3</td><td>20</td><td>614,300.00</td><td>634,200.00</td><td>+5.18%</td><td>+10.62%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>4–4</td><td>20</td><td>1,898,900.00</td><td>2,014,300.00</td><td>+4.93%</td><td>+14.98%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>0–0</td><td>20</td><td>300.00</td><td>1,000.00</td><td>+233.33%</td><td>+0.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>0–0</td><td>20</td><td>500.00</td><td>8,300.00</td><td>+1560.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>0–0</td><td>20</td><td>3,200.00</td><td>11,500.00</td><td>+264.52%</td><td>+8.57%</td><td>回退</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>0–0</td><td>20</td><td>400.00</td><td>400.00</td><td>+0.00%</td><td>+25.00%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>0–0</td><td>20</td><td>10,700.00</td><td>10,600.00</td><td>+0.00%</td><td>+11.02%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>0–0</td><td>20</td><td>139,600.00</td><td>142,000.00</td><td>+1.21%</td><td>+11.72%</td><td>不确定</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>0–0</td><td>20</td><td>38,700.00</td><td>38,500.00</td><td>+7.84%</td><td>+37.65%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>3–3</td><td>20</td><td>1,500.00</td><td>23,100.00</td><td>+1526.67%</td><td>+12.50%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>3–3</td><td>20</td><td>1,900.00</td><td>10,000.00</td><td>+436.84%</td><td>+10.00%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>3–3</td><td>20</td><td>7,500.00</td><td>39,400.00</td><td>+439.73%</td><td>+7.32%</td><td>回退</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>3–3</td><td>20</td><td>1,600.00</td><td>1,500.00</td><td>+0.00%</td><td>+6.67%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>3–3</td><td>20</td><td>66,800.00</td><td>66,800.00</td><td>+0.78%</td><td>+9.07%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>3–3</td><td>20</td><td>478,600.00</td><td>477,400.00</td><td>-0.97%</td><td>+9.19%</td><td>不确定</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>3–3</td><td>20</td><td>48,600.00</td><td>48,200.00</td><td>-2.89%</td><td>+21.34%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>4–4</td><td>20</td><td>24,500.00</td><td>70,700.00</td><td>+193.80%</td><td>+16.60%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>4–4</td><td>20</td><td>3,600.00</td><td>13,900.00</td><td>+272.97%</td><td>+17.02%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>4–4</td><td>20</td><td>35,000.00</td><td>92,900.00</td><td>+165.43%</td><td>+13.67%</td><td>回退</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>4–4</td><td>20</td><td>12,800.00</td><td>13,200.00</td><td>+2.33%</td><td>+14.19%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>4–4</td><td>20</td><td>589,800.00</td><td>592,000.00</td><td>+1.61%</td><td>+14.30%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>4–4</td><td>20</td><td>1,205,000.00</td><td>1,220,800.00</td><td>+0.85%</td><td>+14.20%</td><td>不确定</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>4–4</td><td>20</td><td>58,500.00</td><td>71,200.00</td><td>+18.94%</td><td>+5.53%</td><td>回退</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>total_ns</td><td>6890142387133186947</td><td>+7.31%</td><td>+9.97%</td><td>+7.78%</td><td>+5.06%</td><td>+7.36%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>prepare_ns</td><td>6890142387133186947</td><td>+200.00%</td><td>+233.33%</td><td>+233.33%</td><td>+233.33%</td><td>+200.00%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>join_ns</td><td>6890142387133186947</td><td>+1540.00%</td><td>+1580.00%</td><td>+1700.00%</td><td>+1520.00%</td><td>+1560.00%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>cpu_ns</td><td>6890142387133186947</td><td>+264.52%</td><td>+274.19%</td><td>+275.76%</td><td>+250.00%</td><td>+259.38%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>merge_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+33.33%</td><td>+0.00%</td><td>-25.00%</td><td>+33.33%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>record_ns</td><td>6890142387133186947</td><td>+0.00%</td><td>+3.85%</td><td>+2.70%</td><td>-1.85%</td><td>-1.87%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>submit_ns</td><td>6890142387133186947</td><td>+1.17%</td><td>+5.69%</td><td>+3.42%</td><td>+1.21%</td><td>-0.43%</td></tr><tr><td>d3d12</td><td>0</td><td>managed-switch</td><td>wait_ns</td><td>6890142387133186947</td><td>+10.23%</td><td>+7.84%</td><td>-6.52%</td><td>+3.59%</td><td>+8.01%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>total_ns</td><td>545909499881123651</td><td>+5.18%</td><td>+10.41%</td><td>+14.68%</td><td>+3.24%</td><td>-1.59%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>prepare_ns</td><td>545909499881123651</td><td>+1421.43%</td><td>+1550.00%</td><td>+1746.67%</td><td>+1526.67%</td><td>+1325.00%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>join_ns</td><td>545909499881123651</td><td>+438.89%</td><td>+426.32%</td><td>+531.58%</td><td>+436.84%</td><td>+395.00%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>cpu_ns</td><td>545909499881123651</td><td>+388.73%</td><td>+439.73%</td><td>+556.00%</td><td>+442.67%</td><td>+386.25%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>merge_ns</td><td>545909499881123651</td><td>+13.33%</td><td>+0.00%</td><td>+0.00%</td><td>-6.25%</td><td>-6.25%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>record_ns</td><td>545909499881123651</td><td>+0.78%</td><td>+3.03%</td><td>+9.43%</td><td>-2.34%</td><td>-4.07%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>submit_ns</td><td>545909499881123651</td><td>-1.17%</td><td>+6.40%</td><td>+11.12%</td><td>-0.97%</td><td>-6.46%</td></tr><tr><td>d3d12</td><td>17</td><td>managed-switch</td><td>wait_ns</td><td>545909499881123651</td><td>+2.06%</td><td>-2.89%</td><td>-11.53%</td><td>+4.59%</td><td>-15.44%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>total_ns</td><td>17060608885443862499</td><td>+4.93%</td><td>+7.89%</td><td>+17.27%</td><td>-1.40%</td><td>+1.58%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>prepare_ns</td><td>17060608885443862499</td><td>+220.37%</td><td>+181.22%</td><td>+208.47%</td><td>+181.67%</td><td>+193.80%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>join_ns</td><td>17060608885443862499</td><td>+297.14%</td><td>+227.78%</td><td>+294.44%</td><td>+271.05%</td><td>+272.97%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>cpu_ns</td><td>17060608885443862499</td><td>+201.60%</td><td>+158.40%</td><td>+188.27%</td><td>+160.34%</td><td>+165.43%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>merge_ns</td><td>17060608885443862499</td><td>+0.78%</td><td>+6.30%</td><td>+11.20%</td><td>-5.15%</td><td>+2.33%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>record_ns</td><td>17060608885443862499</td><td>+1.61%</td><td>+2.45%</td><td>+12.13%</td><td>-4.02%</td><td>-0.54%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>submit_ns</td><td>17060608885443862499</td><td>+0.85%</td><td>+5.96%</td><td>+11.46%</td><td>-5.11%</td><td>-0.96%</td></tr><tr><td>d3d12</td><td>257</td><td>managed-switch</td><td>wait_ns</td><td>17060608885443862499</td><td>+18.94%</td><td>+13.92%</td><td>+50.43%</td><td>+54.03%</td><td>+17.27%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;managed-serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ],
+  &quot;managed-switch&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 0,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 0,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 2,
+      &quot;stale_submissions&quot;: 0
+    },
+    {
+      &quot;verified&quot;: 1,
+      &quot;pixels&quot;: 1152,
+      &quot;stable&quot;: 20,
+      &quot;reversed&quot;: 1,
+      &quot;interrupted&quot;: 0,
+      &quot;stale_submissions&quot;: 0
+    }
+  ]
+}</pre></details>
+<details><summary>复测参数与输入 SHA-256</summary><pre>[
+  {
+    &quot;title&quot;: &quot;T6c · GPUGraph 并行准备与双后端读回&quot;,
+    &quot;config&quot;: &quot;2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5&quot;,
+    &quot;files&quot;: [
+      &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/ThreadManager.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+      &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/VulkanRenderBackend.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/D3D12RenderBackend.dll&quot;,
+      &quot;Test/GPUBackendTester/GraphBuilderFixture/TestPreparedDraw.slang&quot;
+    ],
+    &quot;groups&quot;: [
+      {
+        &quot;name&quot;: &quot;Vulkan · 原生准备&quot;,
+        &quot;variants&quot;: [
+          &quot;serial&quot;,
+          &quot;graph&quot;,
+          &quot;parallel&quot;,
+          &quot;execution&quot;
+        ],
+        &quot;workers&quot;: 1,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;1&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;vulkan&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;vulkan&quot;,
+            0
+          ],
+          [
+            &quot;vulkan&quot;,
+            17
+          ],
+          [
+            &quot;vulkan&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;Vulkan · 托管准备&quot;,
+        &quot;variants&quot;: [
+          &quot;managed-serial&quot;,
+          &quot;managed-switch&quot;
+        ],
+        &quot;workers&quot;: 1,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;1&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;vulkan&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;vulkan&quot;,
+            0
+          ],
+          [
+            &quot;vulkan&quot;,
+            17
+          ],
+          [
+            &quot;vulkan&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;Vulkan · 原生准备&quot;,
+        &quot;variants&quot;: [
+          &quot;serial&quot;,
+          &quot;graph&quot;,
+          &quot;parallel&quot;,
+          &quot;execution&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;4&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;vulkan&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;vulkan&quot;,
+            0
+          ],
+          [
+            &quot;vulkan&quot;,
+            17
+          ],
+          [
+            &quot;vulkan&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;Vulkan · 托管准备&quot;,
+        &quot;variants&quot;: [
+          &quot;managed-serial&quot;,
+          &quot;managed-switch&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;4&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;vulkan&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;vulkan&quot;,
+            0
+          ],
+          [
+            &quot;vulkan&quot;,
+            17
+          ],
+          [
+            &quot;vulkan&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;D3D12 · 原生准备&quot;,
+        &quot;variants&quot;: [
+          &quot;serial&quot;,
+          &quot;graph&quot;,
+          &quot;parallel&quot;,
+          &quot;execution&quot;
+        ],
+        &quot;workers&quot;: 1,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;1&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;d3d12&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;d3d12&quot;,
+            0
+          ],
+          [
+            &quot;d3d12&quot;,
+            17
+          ],
+          [
+            &quot;d3d12&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;D3D12 · 托管准备&quot;,
+        &quot;variants&quot;: [
+          &quot;managed-serial&quot;,
+          &quot;managed-switch&quot;
+        ],
+        &quot;workers&quot;: 1,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;1&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;d3d12&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;d3d12&quot;,
+            0
+          ],
+          [
+            &quot;d3d12&quot;,
+            17
+          ],
+          [
+            &quot;d3d12&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;D3D12 · 原生准备&quot;,
+        &quot;variants&quot;: [
+          &quot;serial&quot;,
+          &quot;graph&quot;,
+          &quot;parallel&quot;,
+          &quot;execution&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;4&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;d3d12&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;d3d12&quot;,
+            0
+          ],
+          [
+            &quot;d3d12&quot;,
+            17
+          ],
+          [
+            &quot;d3d12&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      },
+      {
+        &quot;name&quot;: &quot;D3D12 · 托管准备&quot;,
+        &quot;variants&quot;: [
+          &quot;managed-serial&quot;,
+          &quot;managed-switch&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;env&quot;: {
+          &quot;CA_DRAW_VARIANT&quot;: &quot;{variant}&quot;,
+          &quot;CASCADED_WORKERS&quot;: &quot;4&quot;,
+          &quot;CA_DRAW_ASSEMBLY&quot;: &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;
+        },
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;,
+          &quot;--test&quot;,
+          &quot;TestDrawPreparation&quot;,
+          &quot;--backend&quot;,
+          &quot;d3d12&quot;,
+          &quot;--headless&quot;,
+          &quot;1&quot;,
+          &quot;--report&quot;,
+          &quot;test_output/TestDrawPreparation_result.json&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;d3d12&quot;,
+            0
+          ],
+          [
+            &quot;d3d12&quot;,
+            17
+          ],
+          [
+            &quot;d3d12&quot;,
+            257
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;stable&quot;: 20,
+          &quot;stale_submissions&quot;: 0
+        },
+        &quot;min_samples&quot;: 20
+      }
+    ]
+  },
+  {
+    &quot;out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe&quot;: &quot;4fde3dbcd6f7f39f583e82a428a998bedcd81e9ca98003358a0b56aaa3d9c2ca&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/ThreadManager.dll&quot;: &quot;311d4b2866d87e14c0ac188b20f06e43fe4468e2286f7ba022ee15a969cca905&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;: &quot;5fd741101e6916bb74bebd7ec263e04a48f78b6803a4ad649ddf9718ea0dcb06&quot;,
+    &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;: &quot;4dd4d7da7a227434befc254811fea90f7da7d46967e6ff12f239c3de2df2348a&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll&quot;: &quot;375f4e25bc05b495cdb8b5b0f5ca58fb354ea99ce1dd89ea073731eaccc44766&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/VulkanRenderBackend.dll&quot;: &quot;fdaffa50e86a88095674a76a2d17c4488a5c5ce86c64f49c5473ba4d717138e4&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/D3D12RenderBackend.dll&quot;: &quot;08bf7758a8ec3274ef8ee329439d991f384459704a73e62b753a7f83504b97ff&quot;,
+    &quot;Test/GPUBackendTester/GraphBuilderFixture/TestPreparedDraw.slang&quot;: &quot;d7db23c70b45d76b41006632568c4ee57baeea12f3f47e15554b12f92ab99075&quot;
+  }
+]</pre></details></html>

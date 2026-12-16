@@ -13,6 +13,14 @@ set(Header_List
 )
 
 add_executable(${PROJECT_NAME} ${Header_List} ${Source_List})
+if(TARGET ThreadManager_Execution AND TARGET nethost)
+    # Keep stdexec headers and compiler flags out of the integration translation unit.
+    add_library(DrawPreparation STATIC DrawPreparation.cpp ManagedPreparation.cpp)
+    target_link_libraries(DrawPreparation PRIVATE ThreadManager_Execution nethost)
+    target_link_libraries(${PROJECT_NAME} PRIVATE DrawPreparation)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE CA_DRAW_PREPARATION=1)
+    add_dependencies(${PROJECT_NAME} WorkerTestHost)
+endif()
 # NVTX 3 is header-only. Keep the toolkit off the engine and public include paths.
 find_path(CA_NVTX_INCLUDE_DIR nvtx3/nvToolsExt.h HINTS "$ENV{CUDA_PATH}/include")
 if(CA_NVTX_INCLUDE_DIR)

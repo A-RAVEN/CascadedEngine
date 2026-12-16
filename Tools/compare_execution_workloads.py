@@ -40,16 +40,18 @@ def collect(plan):
         runs = []
         for variant, pair, side, actual in schedule(group):
             cmd = [arg.replace("{variant}", actual) for arg in group["cmd"]]
-            proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=90)
+            env = {key: value.replace("{variant}", actual) for key, value in group.get("env", {}).items()}
+            proc = subprocess.run(cmd, cwd=ROOT, env={**os.environ, **env}, capture_output=True, timeout=90)
             # Native module registration can leave an ANSI reset before the first record.
-            lines = re.sub(r"\x1b\[[0-9;]*m", "", proc.stdout.decode("utf8", "replace")).splitlines()
+            output = proc.stdout + b"\n" + proc.stderr
+            lines = re.sub(r"\x1b\[[0-9;]*m", "", output.decode("utf8", "replace")).splitlines()
             rows = [json.loads(line[len(PREFIX):]) for line in lines if line.startswith(PREFIX)]
             if proc.returncode or not rows:
                 raise RuntimeError(f"{cmd} failed ({proc.returncode})\n{lines[-4:]}\n"
                                    + proc.stderr.decode("utf8", "replace")[-1500:])
             index_run(group, rows, actual)
             runs.append([variant, pair, side, actual, rows])
-        print(group["name"], len(runs), "processes", flush=True)
+        print(group["name"], group["workers"], "workers", len(runs), "processes", flush=True)
         data["runs"].append(runs)
     require(before == fingerprint(plan["files"]), "inputs changed during measurement")
     return data

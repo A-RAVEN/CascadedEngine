@@ -11,6 +11,7 @@ internal sealed unsafe class WorkerHost : IDisposable
 
     private readonly nint library;
     private readonly nint pool;
+    private readonly bool ownsPool;
     private readonly delegate* unmanaged<nint, void> closePool;
     private readonly delegate* unmanaged<nint, nint> openDispatcher;
     private readonly delegate* unmanaged<nint, void> closeDispatcher;
@@ -25,8 +26,13 @@ internal sealed unsafe class WorkerHost : IDisposable
     private Action? beforeWorkerReturn;
     private ExceptionDispatchInfo? workerHookFailure;
 
-    internal WorkerHost(string path, uint workers)
+    internal WorkerHost(string path, uint workers) : this(path, workers, null) { }
+
+    internal WorkerHost(string path, nint pool) : this(path, 0, pool) { }
+
+    private WorkerHost(string path, uint workers, nint? borrowedPool)
     {
+        ownsPool = !borrowedPool.HasValue;
         library = NativeLibrary.Load(Path.GetFullPath(path));
         try
         {
@@ -39,8 +45,8 @@ internal sealed unsafe class WorkerHost : IDisposable
             api = ((delegate* unmanaged<nint>)Export("Workers"))();
             createScope = Export("OpenScope");
             destroyScope = Export("CloseScope");
-            pool = ((delegate* unmanaged<uint, nint>)Export("OpenPool"))(workers);
-            Program.Check(pool != 0, "Could not open worker pool.");
+            pool = borrowedPool ?? ((delegate* unmanaged<uint, nint>)Export("OpenPool"))(workers);
+            Program.Check(pool != 0, "Could not acquire worker pool.");
         }
         catch
         {
@@ -145,7 +151,7 @@ internal sealed unsafe class WorkerHost : IDisposable
             BeginClose();
             EndClose();
         }
-        closePool(pool);
+        if (ownsPool) closePool(pool);
         NativeLibrary.Free(library);
     }
 }
