@@ -1,0 +1,12 @@
+2026-12-17 · R2b
+
+复现用同一临时工程、等长常量和同一历史时间戳。原版第二次激活仍为 blue，SHA-256 与第一次完全相同。使用 --no-incremental 后，依次得到 blue、ruby、语法错误（保持 ruby）、cyan。哈希只比较同一临时工程内的结果。原始 D3D12 超时没有保存程序集哈希，不将这个复现推断为所有超时的唯一原因。
+在现有按需触发的脚本编译中关闭增量跳过。代价是可能多编译部分输入。保持原来的去抖、旧结果过滤、退出处理、试玩边界和 60000 ms 的阶段超时。
+构建与复跑（仓库根目录）
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+dotnet build Test/GameInputTests/GameInputTests.csproj -c Release "-p:CascadedBindingDir=$((Resolve-Path out/build/x64-relWithDebugInfo/codegen/bindings).Path)" -p:NuGetAudit=false
+dotnet run --project Test/GameInputTests -c Release --no-build -- --script-compiler
+在 Windows 上请使用项目的 apphost。直接以 dotnet <dll> 运行时，新加的程序集测试成功，但已有的缺失 SDK 用例即使清空 PATH 也可能从宿主目录找到 dotnet，继而遇到其他工具缺失并超时。上述项目命令全部通过，包括重叠保存、缺失 SDK、重命名、删除和关闭。单独编译测试项目仍有已有 WindowsBase 引用版本警告。
+python -B Tools/check_viewport_lifecycle.py --build out/build/x64-relWithDebugInfo --case automatic-offscreen --case explicit-offscreen --case editor
+重复 editor 用例，保留两端历史时间戳下蓝色、红色、拒绝重复工厂后仍为红色、无渲染器清屏的状态序列。首轮另从日志逐项删除四个阶段，两个后端的校验都拒绝了这四种残缺的记录。
+两端各 4 次 editor 验收全部通过。额外运行 python -B Tools/check_project_viewports.py --build-dir out/build/x64-relWithDebugInfo --backend vulkan 以及 d3d12，空工程、WebView 和 2D 共 6 项通过。

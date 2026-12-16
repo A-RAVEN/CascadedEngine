@@ -105,8 +105,10 @@ internal sealed class GameScriptCompiler : IDisposable
         var configuration = engine.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
         var start = new ProcessStartInfo("dotnet") { WorkingDirectory = Path.GetDirectoryName(project),
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        // A superseded build may finish writing intermediates after the next edit.
+        // A fresh output directory alone does not force MSBuild to compile the new inputs.
         foreach (string arg in new[] { "build", project, "-c", configuration, "--nologo", "-v:q",
-            "--disable-build-servers", "--artifacts-path", Path.Combine(work, "cache"), "-o", output,
+            "--disable-build-servers", "--no-incremental", "--artifacts-path", Path.Combine(work, "cache"), "-o", output,
             "-p:GameHostAssembly=" + engine.Location, "-p:NuGetAudit=false" }) start.ArgumentList.Add(arg);
         using var process = Process.Start(start);
         using var cancel = token.Register(() =>

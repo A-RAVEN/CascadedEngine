@@ -21905,6 +21905,19 @@ void TestEditorAgentControl(TestContext& ctx)
     if (shaderCase == "viewport-empty" || shaderCase == "viewport-2d")
     {
         bool const empty = shaderCase == "viewport-empty";
+        bool const checkFreshness = !empty && EnvTextA("CASCADED_VIEWPORT_RELOAD") == "1";
+        auto waitScript = [&](auto ready, char const* phase) {
+            std::string lastStatus;
+            pumpUntil([&] {
+                auto status = readText("script_compile_status");
+                if (lastStatus != status)
+                {
+                    std::cout << "[viewport-script] " << phase << " " << status << std::endl;
+                    lastStatus = status;
+                }
+                return ready(status);
+            }, 60000, phase);
+        };
         SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
         const std::array<uint8_t,4> blank{0,0,0,255}, blue{0,0,255,255}, red{255,0,0,255};
         auto verify = [&](char const* action, std::array<uint8_t,4> expected) {
@@ -21922,6 +21935,9 @@ void TestEditorAgentControl(TestContext& ctx)
             if (pixel != expected) fail("E_VIEWPORT_UI", DescribeRGBA(pixel));
             if (empty && readInt("shell_scene_renders") != 0) fail("E_VIEWPORT_EMPTY", "unexpected project drawing");
         };
+        if (checkFreshness)
+            waitScript([](auto const& status) { return status.find("已生效") != std::string::npos; },
+                "baseline renderer");
         verify(nullptr, empty ? blank : blue); // no document or active game scene
         if (!empty)
         {
@@ -21993,8 +22009,14 @@ public sealed class Switch : IGameScript, IProjectRendering, IViewportPipeline {
     public void OnUpdate(GameUpdateContext update) {}
     public void Dispose() {}
 })cs";
-            pumpUntil([&] { return readText("script_compile_status").find("停止试玩后生效") != std::string::npos; },
-                      60000, "pending renderer generation");
+            if (checkFreshness)
+            {
+                // Simulate a new save older than a superseded compilation's output.
+                auto old = std::filesystem::file_time_type::clock::now() - std::chrono::minutes(10);
+                std::filesystem::last_write_time(content / "Game.cs", old);
+            }
+            waitScript([](auto const& status) { return status.find("停止试玩后生效") != std::string::npos; },
+                "pending renderer generation");
             verify(nullptr, blue);
         }
         click(14);
@@ -22002,7 +22024,7 @@ public sealed class Switch : IGameScript, IProjectRendering, IViewportPipeline {
         SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
         if (!empty)
         {
-            pumpUntil([&] { return EnvTextA("CASCADED_SWITCHED") == "red"; }, 60000, "red renderer activation");
+            waitScript([](auto const&) { return EnvTextA("CASCADED_SWITCHED") == "red"; }, "red renderer activation");
             verify(nullptr, red);
             std::ofstream(content / "Rejected.cs") << R"cs(
 using System;
@@ -22012,7 +22034,7 @@ public sealed class ZRejected : IGameScript, IProjectRendering, IDisposable {
     public void Dispose() { Environment.SetEnvironmentVariable("CASCADED_CANDIDATE_DISPOSED", "1"); }
     public void OnEngineReady() {} public void OnStart() {} public void OnUpdate(GameUpdateContext update) {}
 })cs";
-            pumpUntil([&] { return EnvTextA("CASCADED_CANDIDATE_DISPOSED") == "1"; }, 60000, "registration rollback");
+            waitScript([](auto const&) { return EnvTextA("CASCADED_CANDIDATE_DISPOSED") == "1"; }, "registration rollback");
             verify(nullptr, red);
             std::filesystem::remove(content / "Rejected.cs");
             std::ofstream(content / "Game.cs") << R"cs(
@@ -22022,7 +22044,7 @@ public sealed class Empty : IGameScript {
     public void OnEngineReady() {} public void OnStart() { Environment.SetEnvironmentVariable("CASCADED_SWITCHED", "empty"); }
     public void OnUpdate(GameUpdateContext update) {}
 })cs";
-            pumpUntil([&] { return EnvTextA("CASCADED_SWITCHED") == "empty"; }, 60000, "removed render registration");
+            waitScript([](auto const&) { return EnvTextA("CASCADED_SWITCHED") == "empty"; }, "removed render registration");
             verify(nullptr, blank);
         }
         auto tab = sendCommand(891, agentCommandJson(891, "ui-action", R"({"target":"Console"})"));

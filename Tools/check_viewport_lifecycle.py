@@ -44,6 +44,18 @@ def verify(case, text):
         counts = re.findall(r"viewport-retired liveBorrowed=(\d+)", after)
         if not counts or counts[0] != "0" or counts[-1] != "0":
             raise ValueError(f"borrowed graphs survived retirement: {counts}")
+        # File system notifications can skip version numbers. Check the actual
+        # pending version against the one that drew red and survived rollback.
+        pending = re.search(r"\[viewport-script\] pending renderer generation .*?"
+                            r"当前版本 (\d+) 版本 (\d+) 已编译，停止试玩后生效", text)
+        if not pending or int(pending[1]) >= int(pending[2]):
+            raise ValueError("missing newer renderer pending at play stop")
+        old, new = pending.groups()
+        for phase, status in (("baseline renderer", f"当前版本 {old} 已生效"),
+                              ("red renderer activation", f"当前版本 {new} 已生效"),
+                              ("registration rollback", rf"当前版本 {new} 版本 \d+ 加载失败")):
+            if not re.search(rf"\[viewport-script\] {phase} .*?{status}", text):
+                raise ValueError(f"missing renderer status during {phase}: {status}")
         return
     rows = re.findall(r"\[viewport-lifecycle\] action=([\w-]+) observed=([\w-]+) "
                       r"execution=(\d+) present=(\d+) size=(\d+x\d+) pixels=(blue|black)", text)

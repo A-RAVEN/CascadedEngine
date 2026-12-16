@@ -1,0 +1,119 @@
+before
+activation=1 color=blue sha256=7167496D27D5C9CCD6A99FBC9E139F402A59EB9B505F36BE030C1462D8B4E732
+activation=2 color=blue sha256=7167496D27D5C9CCD6A99FBC9E139F402A59EB9B505F36BE030C1462D8B4E732
+exe
+activation=1 color=blue sha256=EC034C6596DAADF2897BD51609B8CB4C902C2ECE23ACB8BC816255B08E70037D
+activation=2 color=ruby sha256=0FADDF30DE21ABAF58250A17F0B3F166E4B9B762AEBEAB1B6A01FC2B6DA31B2F
+activation=3 color=cyan sha256=FA89E4F22045995BA6E3D99AD2B2976F20C3BEE0146A886BC11B750BE66C6895
+loop 1 vulkan
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 1 d3d12
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 2 vulkan
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 2 d3d12
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 3 vulkan
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 3 d3d12
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 4 vulkan
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
+loop 4 d3d12
+baseline renderer 游戏脚本 · 当前版本 启动版本 正在编译版本 1
+baseline renderer 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 已生效
+pending renderer generation 游戏脚本 · 当前版本 1 正在编译版本 4
+pending renderer generation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 1 版本 4 已编译，停止试玩后生效
+red renderer activation 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 已生效
+registration rollback 游戏脚本 · 当前版本 4 正在编译版本 6
+registration rollback 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 版本 6 加载失败：创建脚本实例失败：Cannot register viewport pipeline for Game
+removed render registration 游戏脚本 · 当前版本 4 正在编译版本 9
+removed render registration 游戏脚本 · 当前版本 9 已生效
