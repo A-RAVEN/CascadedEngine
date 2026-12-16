@@ -295,7 +295,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | T8c | `audit-managed-task-dispatch` | 08:00 | 已归档。两轮 64,000 批。四后台 64 项轻计算合并为一次投递 P50 降约 92%，重计算需保留并行。 |
 | M1 | `decouple-array-ref-from-vulkan` | 05:20 | 已归档。公共头脱离图形宏，独立编译、原生调度及双后端构图回归通过。 |
 | T9b | `measure-compact-visibility-results` | 06:10 | 已归档。交付字节在大场景减少 99.5%，总耗时中位数 12/24 组改善，尾部 7/24 组改善。 |
-| T10b | `measure-cache-aware-resource-loading` | 06:50 | 补一张纹理未命中的边界，验证先查驻留状态、只分发重任务的策略。 |
+| T10b | `measure-cache-aware-resource-loading` | 06:50 | 已归档。只缺一张时减少后台投递没有确定收益。全命中时合并文件工作使四后台线程三条路径 P95 均回退。 |
 | E0b | `audit-graph-binding-read-access` | 07:30 | 复核只读绑定访问与容器耦合，保护公开兼容性与两端绘制结果。 |
 
 ### 游戏运行时与编辑器的后续方向

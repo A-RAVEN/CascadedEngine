@@ -541,6 +541,18 @@ int sum = sumEnds(input);  // 26</code></pre>
 <p>箭头两侧为各组总耗时 P50，百分比取五对变化率的中位数。需要解码两张或四张时，三种并行路径的 P50 和 P95 均降低。只用一个后台线程时，没有一组显示稳定收益。四张全部驻留时，两档线程预算下三种方式的 P50 和 P95 均上升。</p>
 <p>当四张都已驻留，保留顺序查找能省下分发与等待开销。还有多份独立的大块解码时，可以先让工作线程处理这些未命中项。这个实验没有测只缺一张的情形，也没有测正式资产管理器的缓存淘汰、磁盘冷启动或 GPU 上传。<a href="../openspec/changes/archive/2026-12-17-validate-multi-texture-loading/evidence/report.html">查看各缓存状态的用时与校验方法</a></p>
 
+<h4 id="texture-job-count">少投递几次就会更快吗？</h4>
+<p>进一步用同一份缓存和后台接口对照两种安排。原方案始终投递六个任务。分组方案把每张待解码纹理分到一个后台任务，最多用满后台预算，所有命中引用、网格和材质都交给第一项任务。即使全命中也保留一项后台工作。</p>
+<table><thead><tr><th>四后台线程</th><th>每批后台任务数</th><th>TaskGraph</th><th>stdexec</th><th>C# 切换</th></tr></thead><tbody>
+<tr><td>0 / 4 驻留</td><td>6 → 4</td><td>+2.3%</td><td>不确定</td><td>不确定</td></tr>
+<tr><td>2 / 4 驻留</td><td>6 → 2</td><td>不确定</td><td>不确定</td><td>−1.3%</td></tr>
+<tr><td>3 / 4 驻留</td><td>6 → 1</td><td>不确定</td><td>不确定</td><td>不确定</td></tr>
+<tr><td>4 / 4 驻留</td><td>6 → 1</td><td>+34.3%</td><td>不确定</td><td>+30.6%</td></tr>
+</tbody></table>
+<p>表中是分组相对逐项投递的总耗时 P50 变化。四张纹理都驻留时，三条路径的 P95 分别上升 61.8%、53.4% 和 41.5%。TaskGraph 的中位数由 298 μs 变成 421 μs。虽然不用再解码纹理，网格和材质文件仍需读取。把两次读取放进同一任务会失去两者的并行机会。</p>
+<p>只缺一张时，分组与逐项投递的差别都未过噪声门槛。与调用者同步加载相比，四后台线程下三条分组路径的 P50 增加 3.1% 至 4.4%。这里度量的是完整交付时间，同步读取还会占用调用线程。保留测试方案，不改变正式加载策略。</p>
+<p><a href="../openspec/changes/archive/2026-12-17-measure-cache-aware-resource-loading/evidence/report.html">查看 580 个进程的投递数、读取和交付对照</a></p>
+
 <h3 id="managed-small-batches">C# 的小批任务怎样安排？</h3>
 <p>如果只需把一组很轻的独立计算移出当前线程，可以在一次 <code>RunAsync</code> 中循环。每项计算较重，或不同项耗时相差较大时，留出并行空间很重要。下面的做法要求 <code>snapshot</code> 在后台计算结束前保持不变，且 <code>Compute</code> 不访问可变场景。</p>
 <pre><code class="language-csharp">var tasks = scene.Tasks;

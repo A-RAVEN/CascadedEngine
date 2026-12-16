@@ -1,0 +1,5 @@
+2026-12-17 · T10b
+
+启用 stdexec fc5937a5。构建 ResourceFixture、ResourceExecution、AsyncMeshTests、AsyncMeshStdexecTests、WorkerTestHost，build.bat --with-tracy --offline-fetch --no-configure 成功。ThreadManagedBench Release 零警告零错误。python -B Test/AsyncMesh/texture_inputs.py --generate --dll out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll 检查独立内容摘要和 0 至 4 个驻留项乘五种预算的 25 组计划。无效预算、空地址和容量不足均被拒绝。复测 T6b 五条路径和 T10 逐项对照，摘要 a5f2048a、37364386 维持一致。
+python -B Tools/compare_execution_workloads.py <本 evidence 目录>。长任务用同一工具 collect 按 plan 顺序逐组保存，以基准版本、二进制和输入指纹、系统及 CPU 完全一致为合并条件。--replay 从合并后的 samples.json.gz 复算。28 组共 580 个进程，13,920 批稳定样本。逐行核对 jobs_per_batch，串行 0，原后台路径 6，分组按 max(1, min(后台预算, 4 - 驻留数))。故障、强制正反序完成、消费者取消和释放验证均通过。
+绝对耗时和每对相对变化为独立中位数。四后台线程全驻留时 TaskGraph 逐项总 P50 298 μs、累计读取 370 μs，分组后相应为 421 μs 与 351 μs。两个文件同组时读取必定串行；未单独隔离文件内核缓存、任务唤醒和调度噪声。结论仅供选择后续实验，不采用按未命中数合并全部文件任务的通用策略。

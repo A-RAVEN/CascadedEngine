@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Scripting.Managed;
@@ -14,16 +15,18 @@ internal static class ResourceWorkload
     private const uint BundleDigest = 0xa5f2048a;
     private const uint TextureDigest = 0x37364386;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
+    private enum LoadingMode { Serial, Individual, Packed }
 
     private readonly record struct Part(nint Handle, int Error, ulong Read, ulong Decode, long End, uint Thread);
-    private readonly record struct Series(long Total, ulong Read, ulong Decode, long Join, long Resolve, long Commit, uint[] Threads);
+    private readonly record struct Series(long Total, ulong Read, ulong Decode, long Join, long Resolve, long Commit, uint[] Threads, int Jobs);
 
     internal static void Run(WorkerHost host, string variant, string dllPath)
     {
-        bool switched = variant switch
+        LoadingMode loading = variant switch
         {
-            "resource-serial" => false,
-            "resource-switch" => true,
+            "resource-serial" => LoadingMode.Serial,
+            "resource-switch" => LoadingMode.Individual,
+            "resource-packed" => LoadingMode.Packed,
             _ => throw new ArgumentException("Unknown managed resource workload variant.", nameof(variant)),
         };
         int workers = host.Count;
@@ -33,13 +36,15 @@ internal static class ResourceWorkload
             null => -1,
             "0" => 0,
             "2" => 2,
+            "3" => 3,
             "4" => 4,
-            _ => throw new InvalidOperationException("CA_TEXTURE_RESIDENT must be 0, 2 or 4 when set."),
+            _ => throw new InvalidOperationException("CA_TEXTURE_RESIDENT must be 0, 2, 3 or 4 when set."),
         };
         bool multiTexture = resident >= 0;
+        Check(loading != LoadingMode.Packed || multiTexture, "Packed loading requires a six-branch texture fixture.");
         uint digest = multiTexture ? TextureDigest : BundleDigest;
         uint main = GetCurrentThreadId();
-        using var fixture = new Fixture(dllPath, resident);
+        using var fixture = new Fixture(dllPath, resident, loading == LoadingMode.Packed);
         if (multiTexture)
             Check(fixture.Live == 0 && fixture.Parts == fixture.IdleParts, "The texture cache did not preload the requested residents.");
         using var publication = new Publication();
@@ -62,7 +67,8 @@ internal static class ResourceWorkload
                 samples[i] = RunValid();
                 participants.UnionWith(samples[i].Threads);
             }
-            Check(participants.Count > 0 && participants.Count <= (switched ? workers : 1), "Invalid resource compute participation.");
+            Check(participants.Count > 0 && participants.Count <= (loading == LoadingMode.Serial ? 1 : workers),
+                "Invalid resource compute participation.");
 
             int orderings = 0, faults = 0, failedBranchesExited = 0;
             foreach (int[] requested in new[] { Enumerable.Range(0, fixture.Branches).ToArray(),
@@ -81,7 +87,7 @@ internal static class ResourceWorkload
             {
                 try
                 {
-                    AwaitWithPump(host, Load(host, fixture, publication, scene.Tasks, main, switched, expected.Code));
+                    AwaitWithPump(host, Load(host, fixture, publication, scene.Tasks, main, workers, loading, expected.Code));
                     throw new InvalidOperationException("A broken resource dependency was published.");
                 }
                 catch (LoadFailure failure)
@@ -110,7 +116,7 @@ internal static class ResourceWorkload
                 ["failed_publications"] = failedPublications, ["publications"] = publication.Deliveries,
                 ["consumers"] = consumers.Count, ["canceled_consumers"] = consumers.Canceled,
                 ["survivor_reads"] = consumers.SurvivorReads, ["stale_writes"] = consumers.StaleWrites,
-                ["thread_affinity"] = 1, ["delivery_on_main"] = 1,
+                ["thread_affinity"] = 1, ["delivery_on_main"] = 1, ["jobs_per_batch"] = samples[0].Jobs,
             };
             if (multiTexture) checks["cache_hits_per_batch"] = lastBatchHits;
             Console.WriteLine("EXEC_RESULT " + JsonSerializer.Serialize(new
@@ -140,7 +146,7 @@ internal static class ResourceWorkload
             {
                 int before = publication.Deliveries;
                 int hitsBefore = multiTexture ? fixture.CacheHits : 0;
-                var sample = AwaitWithPump(host, Load(host, fixture, publication, scene.Tasks, main, switched, fault: 0, order: order));
+                var sample = AwaitWithPump(host, Load(host, fixture, publication, scene.Tasks, main, workers, loading, fault: 0, order: order));
                 if (multiTexture)
                 {
                     lastBatchHits = fixture.CacheHits - hitsBefore;
@@ -172,16 +178,39 @@ internal static class ResourceWorkload
     }
 
     private static async Task<Series> Load(WorkerHost host, Fixture fixture, Publication publication,
-        ScriptTaskScope scope, uint main, bool switched, int fault, Order? order = null)
+        ScriptTaskScope scope, uint main, int workers, LoadingMode loading, int fault, Order? order = null)
     {
         long start = Stopwatch.GetTimestamp();
         int branches = fixture.Branches;
+        bool switched = loading != LoadingMode.Serial;
+        bool packed = loading == LoadingMode.Packed && order == null;
+        int expectedJobs = packed ? Math.Max(1, Math.Min(workers, 4 - fixture.IdleParts)) : switched ? branches : 0;
+        int jobs = 0;
         var parts = new Part[branches];
         Bundle? next = null;
         Bundle? replaced = null;
         try
         {
-            if (switched)
+            if (packed)
+            {
+                const uint allBranches = 63;
+                var masks = new uint[6];
+                int count = fixture.Plan(workers, masks);
+                Check(count == expectedJobs && count > 0 && count <= masks.Length, "Unexpected packed resource job count.");
+                uint seen = 0;
+                for (int i = 0; i < count; ++i)
+                {
+                    uint mask = masks[i];
+                    Check(mask != 0 && (mask & ~allBranches) == 0 && (mask & seen) == 0,
+                        "Packed resource jobs must be nonempty, in bounds and disjoint.");
+                    seen |= mask;
+                }
+                Check(seen == allBranches, "Packed resource jobs did not cover all six branches.");
+                var tasks = new Task[count];
+                for (int i = 0; i < tasks.Length; ++i) tasks[i] = OnWorkerGroup(masks[i]);
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+            else if (switched)
             {
                 var tasks = new Task[branches];
                 Task? predecessor = null;
@@ -198,6 +227,7 @@ internal static class ResourceWorkload
                 for (int i = 0; i < branches; ++i) Read(order?.Requested[i] ?? i);
             }
             long joined = Stopwatch.GetTimestamp();
+            Check(jobs == expectedJobs, "A resource batch executed an unexpected number of scheduled jobs.");
             long last = 0;
             ulong readNs = 0, decodeNs = 0;
             int exited = 0;
@@ -240,7 +270,7 @@ internal static class ResourceWorkload
             if (!published) scope.Token.ThrowIfCancellationRequested();
             Check(published, "A valid resource bundle could not be delivered to the active scene.");
             return new Series(Ns(start, delivered), readNs, decodeNs, Ns(last, joined), Ns(resolveStart, resolved),
-                Ns(publishStart, delivered), parts.Select(static part => part.Thread).ToArray());
+                Ns(publishStart, delivered), parts.Select(static part => part.Thread).ToArray(), jobs);
         }
         finally
         {
@@ -253,7 +283,16 @@ internal static class ResourceWorkload
         {
             if (predecessor != null) await predecessor.ConfigureAwait(false);
             await scope.SwitchToWorker();
+            Interlocked.Increment(ref jobs);
             Read(branch);
+        }
+
+        async Task OnWorkerGroup(uint mask)
+        {
+            await scope.SwitchToWorker();
+            Interlocked.Increment(ref jobs);
+            // Native load failures are recorded per part. Continue the rest of the job before joining.
+            for (; mask != 0; mask &= mask - 1) Read(BitOperations.TrailingZeroCount(mask));
         }
 
         void Read(int branch)
@@ -402,6 +441,7 @@ internal static class ResourceWorkload
         private readonly delegate* unmanaged[Cdecl]<int, int, ulong*, ulong*, int*, nint> load;
         private readonly delegate* unmanaged[Cdecl]<nint, nint, nint, int*, nint> join;
         private readonly delegate* unmanaged[Cdecl]<nint*, int, int*, nint> joinMany;
+        private readonly delegate* unmanaged[Cdecl]<int, uint*, int, int> plan;
         private readonly delegate* unmanaged[Cdecl]<int, int> configureTextures;
         private readonly delegate* unmanaged[Cdecl]<int> cacheHits;
         private readonly delegate* unmanaged[Cdecl]<nint, uint> digest;
@@ -410,7 +450,7 @@ internal static class ResourceWorkload
         private readonly delegate* unmanaged[Cdecl]<int> parts;
         private bool textureCacheActive;
 
-        internal Fixture(string path, int resident)
+        internal Fixture(string path, int resident, bool packed)
         {
             Branches = resident < 0 ? 3 : 6;
             IdleParts = Math.Max(0, resident);
@@ -428,6 +468,8 @@ internal static class ResourceWorkload
                     joinMany = (delegate* unmanaged[Cdecl]<nint*, int, int*, nint>)Export("ResourceJoinMany");
                     configureTextures = (delegate* unmanaged[Cdecl]<int, int>)Export("ResourceConfigureTextures");
                     cacheHits = (delegate* unmanaged[Cdecl]<int>)Export("ResourceCacheHits");
+                    if (packed)
+                        plan = (delegate* unmanaged[Cdecl]<int, uint*, int, int>)Export("ResourcePlan");
                     Check(configureTextures(resident) == 1, "Could not configure the test texture cache.");
                     textureCacheActive = true;
                 }
@@ -445,6 +487,11 @@ internal static class ResourceWorkload
         internal int Parts => parts();
         internal int CacheHits => cacheHits();
         private nint Export(string name) => NativeLibrary.GetExport(library, name);
+
+        internal int Plan(int workers, uint[] masks)
+        {
+            fixed (uint* output = masks) return plan(workers, output, masks.Length);
+        }
 
         internal Part Load(int branch, int fault, uint thread)
         {

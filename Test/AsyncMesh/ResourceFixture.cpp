@@ -1,6 +1,7 @@
 #include "ResourceFixture.h"
 #include "MeshLoading.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -111,7 +112,7 @@ namespace
 
 int ResourceConfigureTextures(int resident) noexcept
 {
-    if (resident != -1 && resident != 0 && resident != 2 && resident != 4) return 0;
+    if (resident < -1 || resident > static_cast<int>(textures.size())) return 0;
     try
     {
         std::unique_lock lock(configuration);
@@ -138,6 +139,29 @@ int ResourceConfigureTextures(int resident) noexcept
 }
 
 int ResourceCacheHits() noexcept { return hits.load(); }
+
+int ResourcePlan(int workers, uint32_t* masks, int capacity) noexcept
+{
+    if (workers < 1 || !masks || capacity < 1) return 0;
+    try
+    {
+        std::shared_lock lock(configuration);
+        if (!multi) return 0;
+        std::array<uint32_t, textures.size()> groups{};
+        groups[0] = (1u << 0) | (1u << 2); // Keep mesh and material I/O off the caller too.
+        int missing = 0;
+        for (int index : textures)
+        {
+            int group = residentInputs[index] ? 0 : missing++ % workers;
+            groups[group] |= 1u << index;
+        }
+        int jobs = (std::max)(1, (std::min)(workers, missing));
+        if (capacity < jobs) return 0;
+        std::copy_n(groups.begin(), jobs, masks);
+        return jobs;
+    }
+    catch (...) { return 0; }
+}
 
 void* ResourceLoad(int branch, int fault, uint64_t* readNs, uint64_t* decodeNs, int* error) noexcept
 {

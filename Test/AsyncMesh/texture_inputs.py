@@ -75,13 +75,33 @@ def check_dll(path):
     dll.ResourceRelease.restype = None
     dll.ResourceDigest.argtypes = [pointer]
     dll.ResourceDigest.restype = c.c_uint32
+    dll.ResourcePlan.argtypes = [integer, c.POINTER(c.c_uint32), integer]
 
     def require(condition, stage):
         if not condition:
             raise RuntimeError(stage)
 
+    def check_plan(resident):
+        marker = 0xfeed
+        masks = (c.c_uint32 * 6)(*[marker] * 6)
+        require(dll.ResourcePlan(0, masks, 6) == 0 and dll.ResourcePlan(4, None, 6) == 0, "invalid plan inputs")
+        for workers in (1, 2, 3, 4, 8):
+            jobs = max(1, min(workers, 4 - resident))
+            masks[:] = [marker] * 6
+            require(dll.ResourcePlan(workers, masks, jobs - 1) == 0 and list(masks) == [marker] * 6,
+                    "undersized output changed")
+            require(dll.ResourcePlan(workers, masks, 6) == jobs, "wrong number of jobs")
+            require(list(masks[jobs:]) == [marker] * (6 - jobs), "plan wrote beyond job count")
+            bits = [1 << i for i in (1, 3, 4, 5)]
+            expected = [0] * jobs
+            expected[0] = 5 + sum(bits[:resident])
+            for j, bit in enumerate(bits[resident:]):
+                expected[j % jobs] += bit
+            require(masks[:jobs] == expected, "job masks differ from independent partition")
+
     def exercise(resident):
         require(dll.ResourceConfigureTextures(resident) == 1, "set cache")
+        check_plan(resident)
         require(dll.ResourceParts() == resident and dll.ResourceCacheHits() == 0, "initial cache")
         inputs = (pointer * 6)()
         bundle = None
@@ -114,10 +134,11 @@ def check_dll(path):
         require(dll.ResourceParts() == resident and dll.ResourceLive() == 0, "unexpected live resources")
         require(dll.ResourceConfigureTextures(-1) == 1 and dll.ResourceParts() == 0, "cache shutdown")
 
-    require(dll.ResourceConfigureTextures(3) == 0, "invalid cache size")
-    for resident in (0, 2, 4):
+    require(dll.ResourceConfigureTextures(5) == 0, "invalid cache size")
+    require(dll.ResourcePlan(4, (c.c_uint32 * 6)(), 6) == 0, "legacy fixture cannot plan a texture workload")
+    for resident in range(5):
         exercise(resident)
-    print("validated 0/2/4 hits, invalid order, duplicate, prefix, active ownership and release")
+    print("validated 0-4 hits, 25 plans, invalid order, duplicate, prefix, active ownership and release")
 
 
 if __name__ == "__main__":

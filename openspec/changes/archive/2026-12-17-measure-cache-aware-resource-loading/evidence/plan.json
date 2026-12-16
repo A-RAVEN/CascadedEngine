@@ -1,0 +1,1063 @@
+{
+  "title": "T10b · 按驻留状态合并后台加载",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5",
+  "files": [
+    "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+    "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll",
+    "out/build/x64-relWithDebugInfo/bin/ThreadManager.dll",
+    "Test/AsyncMesh/fixtures/triangle.mesh",
+    "Test/AsyncMesh/fixtures/truncated.mesh",
+    "Test/AsyncMesh/texture_inputs.py",
+    "tmp/async-mesh-textures/all.material",
+    "tmp/async-mesh-textures/missing.material",
+    "tmp/async-mesh-textures/plane0.png",
+    "tmp/async-mesh-textures/plane1.png",
+    "tmp/async-mesh-textures/plane2.png",
+    "tmp/async-mesh-textures/plane3.png"
+  ],
+  "groups": [
+    {
+      "name": "原生联合加载 · 0/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "0"
+      }
+    },
+    {
+      "name": "原生联合加载 · 0/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "0"
+      }
+    },
+    {
+      "name": "托管场景交付 · 0/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "0"
+      }
+    },
+    {
+      "name": "原生联合加载 · 0/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "0"
+      }
+    },
+    {
+      "name": "原生联合加载 · 0/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "0"
+      }
+    },
+    {
+      "name": "托管场景交付 · 0/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "0"
+      }
+    },
+    {
+      "name": "原生联合加载 · 2/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 2
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "2"
+      }
+    },
+    {
+      "name": "原生联合加载 · 2/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 2
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "2"
+      }
+    },
+    {
+      "name": "托管场景交付 · 2/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 2
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "2"
+      }
+    },
+    {
+      "name": "原生联合加载 · 2/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 2
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "2"
+      }
+    },
+    {
+      "name": "原生联合加载 · 2/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 2
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "2"
+      }
+    },
+    {
+      "name": "托管场景交付 · 2/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 2
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "2"
+      }
+    },
+    {
+      "name": "原生联合加载 · 3/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "原生联合加载 · 3/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "原生联合加载 · 3/4 纹理驻留 · serial",
+      "variants": [
+        "serial",
+        "packed-graph",
+        "packed-execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "托管场景交付 · 3/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "托管场景交付 · 3/4 纹理驻留 · resource-serial",
+      "variants": [
+        "resource-serial",
+        "resource-packed"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "原生联合加载 · 3/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "原生联合加载 · 3/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "原生联合加载 · 3/4 纹理驻留 · serial",
+      "variants": [
+        "serial",
+        "packed-graph",
+        "packed-execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "托管场景交付 · 3/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "托管场景交付 · 3/4 纹理驻留 · resource-serial",
+      "variants": [
+        "resource-serial",
+        "resource-packed"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "3"
+      }
+    },
+    {
+      "name": "原生联合加载 · 4/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 4
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "4"
+      }
+    },
+    {
+      "name": "原生联合加载 · 4/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 4
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "4"
+      }
+    },
+    {
+      "name": "托管场景交付 · 4/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 4
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "4"
+      }
+    },
+    {
+      "name": "原生联合加载 · 4/4 纹理驻留 · graph",
+      "variants": [
+        "graph",
+        "packed-graph"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 4
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "4"
+      }
+    },
+    {
+      "name": "原生联合加载 · 4/4 纹理驻留 · execution",
+      "variants": [
+        "execution",
+        "packed-execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 4
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "4"
+      }
+    },
+    {
+      "name": "托管场景交付 · 4/4 纹理驻留 · resource-switch",
+      "variants": [
+        "resource-switch",
+        "resource-packed"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "textures",
+          6
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0,
+        "stale_writes": 0,
+        "consumers": 2,
+        "orderings": 2,
+        "faults": 3,
+        "remaining_parts": 0,
+        "cache_hits_per_batch": 4
+      },
+      "min_samples": 24,
+      "expected": {
+        "textures/6": "37364386"
+      },
+      "env": {
+        "CA_TEXTURE_RESIDENT": "4"
+      }
+    }
+  ]
+}

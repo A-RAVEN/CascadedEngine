@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <iomanip>
@@ -17,6 +18,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace ex = stdexec;
 using namespace thread_management;
@@ -44,8 +46,8 @@ namespace
         }
     };
 
-    enum class Method { Serial, Graph, Execution };
-    constexpr std::array<std::string_view, 3> methods{"serial", "graph", "execution"};
+    enum class Method { Serial, Graph, Execution, PackedGraph, PackedExecution };
+    constexpr std::array<std::string_view, 5> methods{"serial", "graph", "execution", "packed-graph", "packed-execution"};
     enum Metric { Total, Read, Decode, Join, Resolve, Commit, MetricCount };
     constexpr std::array<std::string_view, MetricCount> metrics{
         "total_ns", "read_ns", "decode_ns", "join_ns", "resolve_ns", "commit_ns"};
@@ -69,9 +71,14 @@ namespace
         auto length = GetEnvironmentVariableA("CA_TEXTURE_RESIDENT", resident, sizeof(resident));
         if (!length && GetLastError() == ERROR_ENVVAR_NOT_FOUND) return {};
         const std::string_view value = length == 1 ? resident : "";
-        if (value != "0" && value != "2" && value != "4")
-            throw std::invalid_argument("CA_TEXTURE_RESIDENT must be 0, 2, or 4");
+        if (value != "0" && value != "2" && value != "3" && value != "4")
+            throw std::invalid_argument("CA_TEXTURE_RESIDENT must be 0, 2, 3, or 4");
         return {value.front() - '0'};
+    }
+
+    bool IsPacked(Method method)
+    {
+        return method == Method::PackedGraph || method == Method::PackedExecution;
     }
 
     std::uint64_t Elapsed(Clock::time_point begin, Clock::time_point end)
@@ -120,28 +127,35 @@ namespace
         std::array<std::uint64_t, MetricCount> times{};
         int resolutionError = 0;
         int cacheHits = 0;
+        int jobs = 0;
         bool resolved = false;
         bool published = false;
     };
 
     template<class Work>
-    void LoadBranches(CThreadManager& manager, Method method, Work load, std::span<const int> order, bool ordered)
+    std::array<bool, textureBranchCount> LoadJobs(CThreadManager& manager, Method method,
+        Work load, std::span<const int> order, bool ordered)
     {
+        std::array<bool, textureBranchCount> completed{};
         if (method == Method::Serial)
         {
             for (int branch : order) load(branch);
-            return;
+            return completed;
         }
 
         auto scope = manager.NewScheduler();
-        if (method == Method::Graph)
+        const auto run = [load, &completed](int index) {
+            load(index);
+            completed[index] = true;
+        };
+        if (method == Method::Graph || method == Method::PackedGraph)
         {
-            scope->NewTaskGraph()->Name("Resource bundle")->Func([load, order, ordered](TaskScheduler* graph) {
+            scope->NewTaskGraph()->Name("Resource bundle")->Func([run, order, ordered](TaskScheduler* graph) {
                 CTask* previous = nullptr;
-                for (int branch : order)
+                for (int job : order)
                 {
                     auto* task = graph->NewTask()->Name("Load resource branch")
-                        ->Thread(CThreadManager::WorkerQueueName())->Functor([load, branch] { load(branch); });
+                        ->Thread(CThreadManager::WorkerQueueName())->Functor([run, job] { run(job); });
                     if (ordered && previous) task->DependsOn(previous);
                     previous = task;
                 }
@@ -150,23 +164,50 @@ namespace
         else
         {
             const ExecutionScheduler worker{scope, ExecutionTarget::Worker()};
-            const auto branch = [&](int index) {
-                return ex::schedule(worker) | ex::then([load, index] { load(index); });
+            const auto job = [&](int index) {
+                return ex::schedule(worker) | ex::then([run, index] { run(index); });
             };
             if (ordered)
             {
                 for (int index : order)
-                    Require(ex::sync_wait(branch(index)).has_value(), "Ordered resource branch stopped");
+                    Require(ex::sync_wait(job(index)).has_value(), "Ordered resource branch stopped");
             }
-            else if (order.size() == textureBranchCount)
-                Require(ex::sync_wait(ex::when_all(branch(0), branch(1), branch(2), branch(3), branch(4), branch(5))).has_value(),
-                    "Resource sender join stopped");
             else
-                Require(ex::sync_wait(ex::when_all(branch(0), branch(1), branch(2))).has_value(),
-                    "Resource sender join stopped");
+            {
+                const auto wait = [](auto sender) {
+                    Require(ex::sync_wait(std::move(sender)).has_value(), "Resource sender join stopped");
+                };
+                switch (order.size())
+                {
+                case 1: wait(job(0)); break;
+                case 2: wait(ex::when_all(job(0), job(1))); break;
+                case 3: wait(ex::when_all(job(0), job(1), job(2))); break;
+                case 4: wait(ex::when_all(job(0), job(1), job(2), job(3))); break;
+                case 6: wait(ex::when_all(job(0), job(1), job(2), job(3), job(4), job(5))); break;
+                default: throw std::runtime_error("Unsupported resource sender job count");
+                }
+            }
         }
         scope->WaitAll();
         scope->RethrowIfFailed();
+        return completed;
+    }
+
+    int PlanJobs(int workers, int expectedJobs, std::array<std::uint32_t, textureBranchCount>& masks)
+    {
+        const int count = ResourcePlan(workers, masks.data(), textureBranchCount);
+        Require(count == expectedJobs, "Resource plan returned the wrong job count");
+        constexpr std::uint32_t allBranches = (std::uint32_t{1} << textureBranchCount) - 1;
+        std::uint32_t covered = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto mask = masks[i];
+            Require(mask != 0 && (mask & ~allBranches) == 0 && (mask & covered) == 0,
+                "Resource plan contains empty, overlapping, or out-of-range jobs");
+            covered |= mask;
+        }
+        Require(covered == allBranches, "Resource plan did not cover all branches");
+        return count;
     }
 
     Batch LoadAndPublish(CThreadManager& manager, Method method, const Workload& workload, SceneSlot& scene,
@@ -178,8 +219,12 @@ namespace
         std::array<std::atomic<bool>, textureBranchCount> entered{};
         const auto generation = scene.generation;
         const int hitsBefore = workload.MultiTexture() ? ResourceCacheHits() : 0;
+        const bool packed = IsPacked(method) && forcedOrder.empty();
+        const auto workers = static_cast<int>(manager.BackgroundWorkerCount());
+        const auto expectedJobs = packed ? (std::max)(1, (std::min)(workers, 4 - workload.resident))
+            : method == Method::Serial ? 0 : workload.BranchCount();
         const auto begin = Clock::now();
-        LoadBranches(manager, method, [&](int index) {
+        const auto load = [&](int index) {
             Require(!entered[index].exchange(true, std::memory_order_relaxed), "Resource branch ran twice");
             auto& sample = batch.branches[index];
             sample.thread = GetCurrentThreadId();
@@ -188,7 +233,20 @@ namespace
             parts[index].reset(ResourceLoad(index, fault, &sample.readNs, &sample.decodeNs, &sample.error));
             sample.loaded = bool(parts[index]);
             sample.finished = Clock::now();
-        }, forcedOrder.empty() ? workload.Order() : forcedOrder, !forcedOrder.empty());
+        };
+        std::array<bool, textureBranchCount> completed;
+        if (packed)
+        {
+            std::array<std::uint32_t, textureBranchCount> masks{};
+            const int count = PlanJobs(workers, expectedJobs, masks);
+            completed = LoadJobs(manager, method, [&](int job) {
+                for (auto remaining = masks[job]; remaining; remaining &= remaining - 1)
+                    load(std::countr_zero(remaining));
+            }, std::span(forward).first(count), false);
+        }
+        else
+            completed = LoadJobs(manager, method, load,
+                forcedOrder.empty() ? workload.Order() : forcedOrder, !forcedOrder.empty());
         const auto joined = Clock::now();
 
         Clock::time_point lastFinished = begin;
@@ -222,6 +280,8 @@ namespace
         batch.times[Join] = Elapsed(lastFinished, joined);
         batch.times[Resolve] = Elapsed(resolveBegin, resolved);
         batch.times[Commit] = Elapsed(resolved, end);
+        batch.jobs = static_cast<int>(std::count(completed.begin(), completed.end(), true));
+        Require(batch.jobs == expectedJobs, "Unexpected number of resource jobs completed");
         if (workload.MultiTexture()) batch.cacheHits = ResourceCacheHits() - hitsBefore;
         return batch;
     }
@@ -431,7 +491,7 @@ namespace
         }
         std::cout << "},\"checks\":{\"verified\":1,\"remaining\":" << ResourceLive()
                   << ",\"remaining_parts\":" << ResourceParts() << ",\"orderings\":2,\"faults\":3"
-                  << ",\"stale_writes\":0,\"consumers\":2,\"thread_affinity\":1";
+                  << ",\"stale_writes\":0,\"consumers\":2,\"thread_affinity\":1,\"jobs_per_batch\":" << first.jobs;
         if (workload.MultiTexture())
             std::cout << ",\"cache_hits_per_batch\":" << first.cacheHits << ",\"published_parts\":" << workload.BranchCount();
         std::cout << "},\"threads\":[";
@@ -449,7 +509,7 @@ int main(int argc, char** argv)
 {
     if (argc != 3)
     {
-        std::cerr << "Usage: ResourceExecution <1|4> <serial|graph|execution>\n";
+        std::cerr << "Usage: ResourceExecution <1|4> <serial|graph|execution|packed-graph|packed-execution>\n";
         return 2;
     }
     const std::string_view budget = argv[1];
@@ -464,6 +524,8 @@ int main(int argc, char** argv)
     try
     {
         const auto workload = ConfiguredWorkload();
+        const auto path = static_cast<Method>(method - methods.begin());
+        Require(!IsPacked(path) || workload.MultiTexture(), "Packed resource loading requires CA_TEXTURE_RESIDENT");
         Require(SetEnvironmentVariableA("CASCADED_WORKERS", argv[1]), "Could not set resource worker budget");
         cacore::CAModuleManager modules;
         cacore::IModuleManager* registry = &modules;
@@ -472,7 +534,7 @@ int main(int argc, char** argv)
         auto* manager = registry->GetInstance<CThreadManager>();
         Require(manager && manager->BackgroundWorkerCount() == (budget == "1" ? 1u : 4u),
             "ThreadManager did not provide the requested background budget");
-        Benchmark(*manager, static_cast<Method>(method - methods.begin()), workload);
+        Benchmark(*manager, path, workload);
     }
     catch (const std::exception& error)
     {
