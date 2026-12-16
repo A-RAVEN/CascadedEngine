@@ -291,7 +291,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | T9 | `validate-scene-visibility-preparation` | 06:35 | 已归档。两后端 11,520 个计时帧逐帧匹配。32 组总耗时中位数均无确定收益，维持原策略。 |
 | T10 | `validate-multi-texture-loading` | 07:05 | 已归档。四后台线程下，2 或 4 张需解码时联合加载 P50 下降约 42% 至 69%。全部驻留时串行更快。 |
 | T8b | `optimize-explicit-task-submission` | 07:25 | 已归档。单节点和同序整批不再重建集合。512 项逐个提交总耗时 P50 下降约 93% 至 97%，发布阶段分配中位数为零。 |
-| T7c | `evaluate-selective-scene-projection` | 07:45 | 按需投影，与完整投影对照低匹配负载、场景重排与外部编辑。 |
+| T7c | `evaluate-selective-scene-projection` | 07:45 | 已归档。新增可复用的选择投影。65,536 项选 1/16 时移动加投影 P50 降 96%，每帧重排时降 49%。全量入口保留。 |
 | T8c | `audit-managed-task-dispatch` | 08:00 | 拆分托管小批投递与分配，保留零后台和作用域失效检查。 |
 | M1 | `decouple-array-ref-from-vulkan` | 05:20 | 消除通用数组视图首尾访问对 Vulkan 宏和预编译头的依赖。 |
 | T9b | `measure-compact-visibility-results` | 06:10 | 按块仅交回可见项，复用 T9 的输入与像素判据，比较总耗时。 |

@@ -1,0 +1,111 @@
+{
+  "title": "T7c · 选择场景位置投影对象",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "Test/EcsBenchmark/bin/Release/net8.0/Cascaded.Ecs.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/Movement.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/Scripting.Managed.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll"
+  ],
+  "groups": [
+    {
+      "name": "明确指定由模拟写入的场景对象",
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "--projection",
+        "{variant}"
+      ],
+      "variants": [
+        "full",
+        "selected"
+      ],
+      "cases": [
+        [
+          "none",
+          0
+        ],
+        [
+          "none",
+          1025
+        ],
+        [
+          "one",
+          1025
+        ],
+        [
+          "sparse",
+          1025
+        ],
+        [
+          "dense",
+          1025
+        ],
+        [
+          "reorder-sparse",
+          1025
+        ],
+        [
+          "reorder-dense",
+          1025
+        ],
+        [
+          "none",
+          16384
+        ],
+        [
+          "one",
+          16384
+        ],
+        [
+          "sparse",
+          16384
+        ],
+        [
+          "dense",
+          16384
+        ],
+        [
+          "reorder-sparse",
+          16384
+        ],
+        [
+          "reorder-dense",
+          16384
+        ],
+        [
+          "none",
+          65536
+        ],
+        [
+          "one",
+          65536
+        ],
+        [
+          "sparse",
+          65536
+        ],
+        [
+          "dense",
+          65536
+        ],
+        [
+          "reorder-sparse",
+          65536
+        ],
+        [
+          "reorder-dense",
+          65536
+        ]
+      ],
+      "min_samples": 30,
+      "require": {
+        "verified": true,
+        "frames": 30
+      }
+    }
+  ]
+}

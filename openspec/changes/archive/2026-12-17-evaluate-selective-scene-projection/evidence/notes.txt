@@ -1,0 +1,4 @@
+2026-12-17 · T7c
+
+dotnet build Test/EcsBenchmark -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll> 成功。--verify-only、EcsCore 四组、EcsGame 选择与会话回归、Tools/check_ecs_optional.py 和 Tools/check_game_modules.py --ecs 通过，Vulkan 与 D3D12 各通过五轮独立世界测试。build.bat --with-tracy --offline-fetch --no-configure 成功。保留原有 WebView2 相关 MSB3277 警告。
+初次试跑发现串行可写查询的修订增量为 1（包括空查询），与异步整批写回每行加 1 的约定不同。修正试验断言后才采样。命令 python -B Tools/compare_execution_workloads.py <本 evidence 目录>，加 --replay 离线复算。first 子目录保留首轮对照，其全量路径计入了一次无实际工作的计时器区间，首次选择时间的相对值无意义。正式轮将无需选择的建立成本直接记为零，稳定帧计时区间不变。两轮各 20 进程 × 19 组 × 30 帧，共 22,800 个稳定帧。两轮稀疏 65,536 项的总耗时 P50 变化中位数 −96.1% / −96.2%，每帧重排时 −49.1% / −49.0%。首轮 1,025 和 16,384 的全选重排分别慢 6.5% 与 2.6%，第二轮两项不确定。保留全量调用方式，选择仅由需要独立控制范围的工程按需创建。

@@ -1,0 +1,393 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T7c · 选择场景位置投影对象</title>
+
+<style>
+body{max-width:1160px;margin:3rem auto;padding:0 4%;font:16px/1.7 system-ui;color:#19384a;background:#f6f9fa}
+h1,h2,h3{line-height:1.35}h2{margin-top:2em;color:#006860}div,pre{overflow:auto;background:white;border-radius:10px}
+table{border-collapse:collapse;width:100%;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
+td,th{text-align:right;white-space:nowrap;padding:7px 10px;border-bottom:1px solid #dfebed}
+th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first-child{text-align:left}
+pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
+</style>
+<h1>T7c · 选择场景位置投影对象</h1>
+<h2>全量与按明确名单投影</h2>
+<p>每帧由世界所有者调用一次 MovementSystem.Step，再把位置写入场景。两条路径使用相同的运动实体、初值和时间步。必须满足每个场景对象和对应 ECS 实体的三个坐标都等于解析值，投影不能更改世界修订号。场景中没有无关的外部编辑，所以完整投影和选择投影应得到完全相同的结果。外部编辑与删除、替换、处置另有行为测试。</p>
+<table><thead><tr><th>负载</th><th>由模拟控制的对象</th><th>场景列表</th></tr></thead><tbody>
+<tr><td>none / one</td><td>无 / 仅第一个</td><td>不变</td></tr>
+<tr><td>sparse / dense</td><td>每 16 个中选一个 / 全部</td><td>不变</td></tr>
+<tr><td>reorder-sparse / reorder-dense</td><td>稀疏 / 全部</td><td>每帧反转，查找原索引失效后重建</td></tr>
+</tbody></table>
+<p>full 每次按当前场景 UUID 查找全部实体。selected 在创建时复制已有 ID 名单并保存世界句柄和场景索引，随后只读取选中实体并验证目标 ID，索引失配时每次投影至多重建一次。名单定义了允许由模拟覆盖的位置，游戏自行决定何时重建。</p>
+<p>首次选择的时间和所有者线程分配由 first_select_ns 与 first_select_bytes 单独记录。全量路径无需建立名单，记为零。共同的世界构造、准备 ID、反转列表和逐帧验算均在计时外。total_ns 是 movement_ns 与 projection_ns 两段合计，owner_bytes 为这两段的当前线程分配。即使后台预算为 4，此处也只测所有者一个线程。五次预热，三十次稳定访问。接近时钟精度的结果不宜换算加速倍数。</p>
+<table><thead><tr><th>65,536 个对象</th><th>全量 P50</th><th>选择 P50</th><th>五对变化中位数</th></tr></thead><tbody>
+<tr><td>每 16 个选一个</td><td>2.757 ms</td><td>0.106 ms</td><td>−96.2%</td></tr>
+<tr><td>全部选中</td><td>2.943 ms</td><td>1.333 ms</td><td>−54.8%</td></tr>
+<tr><td>每帧反转，每 16 个选一个</td><td>2.734 ms</td><td>1.381 ms</td><td>−49.0%</td></tr>
+<tr><td>每帧反转，全部选中</td><td>2.916 ms</td><td>2.966 ms</td><td>不确定</td></tr>
+</tbody></table>
+<p>按需投影的收益来自复用名单和场景索引。65,536 个对象中选 4,096 个，建立名单的中位数为 1.57 ms，分配 267,376 字节。全选时约 5.38 ms 和 4,209,416 字节。如果每帧都要重建名单，应把这笔成本加回来。每帧重排且全选的三个规模都没有稳定收益。</p>
+
+<h2>怎样读表</h2>
+<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。表中两列绝对值为各进程 P50 的中位数，变化列为逐对相对差的中位数。至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>
+<p>2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · Windows-10-10.0.26300-SP0 · 基准提交 e744adc92b</p>
+<h2>明确指定由模拟写入的场景对象 · 后台预算 4 · 基线 full</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>none</td><td>0</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>27,200.00</td><td>100.00</td><td>-99.63%</td><td>+9.65%</td><td>证据不足</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>27,900.00</td><td>100.00</td><td>-99.64%</td><td>+9.41%</td><td>收益</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>28,400.00</td><td>1,400.00</td><td>-95.05%</td><td>+9.93%</td><td>收益</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>32,300.00</td><td>20,300.00</td><td>-36.83%</td><td>+10.37%</td><td>收益</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>29,300.00</td><td>11,300.00</td><td>-61.43%</td><td>+10.48%</td><td>收益</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>32,400.00</td><td>34,100.00</td><td>+5.25%</td><td>+19.83%</td><td>不确定</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>588,800.00</td><td>100.00</td><td>-99.98%</td><td>+8.51%</td><td>收益</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>605,300.00</td><td>100.00</td><td>-99.98%</td><td>+17.91%</td><td>收益</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>600,800.00</td><td>24,400.00</td><td>-95.94%</td><td>+12.23%</td><td>收益</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>658,500.00</td><td>329,900.00</td><td>-49.70%</td><td>+10.06%</td><td>收益</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>611,200.00</td><td>323,300.00</td><td>-46.66%</td><td>+4.66%</td><td>收益</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>657,800.00</td><td>675,100.00</td><td>+1.89%</td><td>+8.05%</td><td>不确定</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>2,688,000.00</td><td>200.00</td><td>-99.99%</td><td>+123.83%</td><td>不确定</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>2,765,700.00</td><td>200.00</td><td>-99.99%</td><td>+69.66%</td><td>收益</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>2,757,400.00</td><td>106,000.00</td><td>-96.16%</td><td>+11.35%</td><td>收益</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>2,942,700.00</td><td>1,333,400.00</td><td>-54.77%</td><td>+24.36%</td><td>收益</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>2,734,300.00</td><td>1,381,100.00</td><td>-48.97%</td><td>+19.14%</td><td>收益</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>total_ns</td><td>1–1</td><td>30</td><td>2,916,100.00</td><td>2,966,000.00</td><td>+0.87%</td><td>+14.90%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>none</td><td>0</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>503,000.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>144.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>700.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>144.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>0.00</td><td>0.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>27,100.00</td><td>0.00</td><td>—</td><td>+9.65%</td><td>证据不足</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>345,200.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>312.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>0.00</td><td>100.00</td><td>+0.00%</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>27,800.00</td><td>0.00</td><td>—</td><td>+9.43%</td><td>证据不足</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>21,400.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>4,264.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+20.00%</td><td>不确定</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>28,100.00</td><td>1,100.00</td><td>-96.06%</td><td>+9.81%</td><td>收益</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>68,600.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>63,880.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>3,600.00</td><td>3,500.00</td><td>-2.78%</td><td>+25.76%</td><td>不确定</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>28,700.00</td><td>16,400.00</td><td>-41.43%</td><td>+8.91%</td><td>收益</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>19,100.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>4,264.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+33.33%</td><td>不确定</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>29,000.00</td><td>11,000.00</td><td>-62.07%</td><td>+10.37%</td><td>收益</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>72,600.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>63,880.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>3,600.00</td><td>3,900.00</td><td>-2.78%</td><td>+25.76%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>28,600.00</td><td>30,100.00</td><td>+6.29%</td><td>+20.31%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>200.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>144.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>100.00</td><td>100.00</td><td>+0.00%</td><td>+0.00%</td><td>证据不足</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>588,800.00</td><td>0.00</td><td>—</td><td>+8.49%</td><td>证据不足</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>197,000.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>312.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>100.00</td><td>100.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>605,200.00</td><td>0.00</td><td>-99.98%</td><td>+17.92%</td><td>证据不足</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>352,800.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>63,848.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>4,600.00</td><td>4,600.00</td><td>+2.17%</td><td>+10.00%</td><td>不确定</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>596,200.00</td><td>19,900.00</td><td>-96.65%</td><td>+12.25%</td><td>收益</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>1,690,500.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>1,015,016.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>57,000.00</td><td>56,900.00</td><td>+0.18%</td><td>+8.47%</td><td>不确定</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>601,500.00</td><td>272,300.00</td><td>-54.49%</td><td>+10.26%</td><td>收益</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>359,300.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>63,848.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>4,500.00</td><td>4,600.00</td><td>+2.22%</td><td>+5.66%</td><td>不确定</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>606,600.00</td><td>318,800.00</td><td>-47.08%</td><td>+4.70%</td><td>收益</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>1,095,700.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>1,015,016.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>57,000.00</td><td>57,000.00</td><td>+0.00%</td><td>+8.18%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>600,700.00</td><td>617,400.00</td><td>+2.08%</td><td>+8.10%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>1,800.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>144.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>200.00</td><td>100.00</td><td>+0.00%</td><td>+300.00%</td><td>不确定</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>2,687,900.00</td><td>0.00</td><td>—</td><td>+123.82%</td><td>证据不足</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>734,300.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>312.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>200.00</td><td>100.00</td><td>+0.00%</td><td>+300.00%</td><td>不确定</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>2,765,600.00</td><td>100.00</td><td>-100.00%</td><td>+69.66%</td><td>收益</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>1,570,800.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>267,376.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>19,300.00</td><td>18,700.00</td><td>-5.70%</td><td>+19.07%</td><td>不确定</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>2,732,000.00</td><td>87,000.00</td><td>-96.82%</td><td>+11.54%</td><td>收益</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>5,380,100.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>4,209,416.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>228,500.00</td><td>228,300.00</td><td>+0.26%</td><td>+26.48%</td><td>不确定</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>2,710,100.00</td><td>1,103,200.00</td><td>-59.40%</td><td>+24.08%</td><td>收益</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>1,582,000.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>267,376.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>19,500.00</td><td>18,600.00</td><td>-2.13%</td><td>+31.94%</td><td>不确定</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>2,713,600.00</td><td>1,359,300.00</td><td>-49.36%</td><td>+18.80%</td><td>收益</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1–1</td><td>1</td><td>0.00</td><td>4,990,100.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1–1</td><td>1</td><td>0.00</td><td>4,209,416.00</td><td>—</td><td>—</td><td>证据不足</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1–1</td><td>30</td><td>226,700.00</td><td>227,800.00</td><td>+0.53%</td><td>+15.31%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1–1</td><td>30</td><td>2,689,800.00</td><td>2,739,000.00</td><td>+0.92%</td><td>+14.80%</td><td>不确定</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1–1</td><td>30</td><td>88.00</td><td>88.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>none</td><td>0</td><td>selected</td><td>first_select_ns</td><td>0/811c9dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>first_select_bytes</td><td>0/811c9dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>total_ns</td><td>0/811c9dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>movement_ns</td><td>0/811c9dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>projection_ns</td><td>0/811c9dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>0</td><td>selected</td><td>owner_bytes</td><td>0/811c9dc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>0/c984747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>0/c984747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>total_ns</td><td>0/c984747f</td><td>-99.63%</td><td>-99.65%</td><td>—</td><td>-99.62%</td><td>—</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>movement_ns</td><td>0/c984747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>projection_ns</td><td>0/c984747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>0/c984747f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1/786e747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1/786e747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>total_ns</td><td>1/786e747f</td><td>-99.64%</td><td>-99.67%</td><td>-99.68%</td><td>-99.63%</td><td>-99.64%</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1/786e747f</td><td>—</td><td>—</td><td>—</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1/786e747f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1/786e747f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>65/521ac47f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>65/521ac47f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>total_ns</td><td>65/521ac47f</td><td>-95.02%</td><td>-94.22%</td><td>-95.67%</td><td>-95.05%</td><td>-95.42%</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>movement_ns</td><td>65/521ac47f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>-25.00%</td><td>+0.00%</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>projection_ns</td><td>65/521ac47f</td><td>-96.04%</td><td>-95.19%</td><td>-96.56%</td><td>-96.06%</td><td>-96.09%</td></tr><tr><td>sparse</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>65/521ac47f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1025/8826647f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1025/8826647f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>total_ns</td><td>1025/8826647f</td><td>-37.15%</td><td>-27.35%</td><td>-43.59%</td><td>-34.59%</td><td>-36.83%</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1025/8826647f</td><td>+19.44%</td><td>-2.78%</td><td>-18.60%</td><td>-11.36%</td><td>-2.78%</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1025/8826647f</td><td>-44.25%</td><td>-30.36%</td><td>-46.91%</td><td>-38.32%</td><td>-41.43%</td></tr><tr><td>dense</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1025/8826647f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>65/521ac47f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>65/521ac47f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>total_ns</td><td>65/521ac47f</td><td>-61.30%</td><td>-62.70%</td><td>-67.44%</td><td>-60.21%</td><td>-61.43%</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>movement_ns</td><td>65/521ac47f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>projection_ns</td><td>65/521ac47f</td><td>-61.94%</td><td>-63.31%</td><td>-68.02%</td><td>-60.84%</td><td>-62.07%</td></tr><tr><td>reorder-sparse</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>65/521ac47f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>first_select_ns</td><td>1025/8826647f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>first_select_bytes</td><td>1025/8826647f</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>total_ns</td><td>1025/8826647f</td><td>+8.72%</td><td>+8.70%</td><td>-2.33%</td><td>+5.25%</td><td>+3.12%</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>movement_ns</td><td>1025/8826647f</td><td>+28.57%</td><td>-2.78%</td><td>+11.43%</td><td>-9.09%</td><td>-2.78%</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>projection_ns</td><td>1025/8826647f</td><td>+6.29%</td><td>+10.39%</td><td>-3.88%</td><td>+7.50%</td><td>+3.52%</td></tr><tr><td>reorder-dense</td><td>1025</td><td>selected</td><td>owner_bytes</td><td>1025/8826647f</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>0/203a5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>0/203a5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>total_ns</td><td>0/203a5dc5</td><td>-99.98%</td><td>-99.98%</td><td>-99.98%</td><td>-99.98%</td><td>-99.98%</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>movement_ns</td><td>0/203a5dc5</td><td>—</td><td>—</td><td>—</td><td>+0.00%</td><td>—</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>projection_ns</td><td>0/203a5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>0/203a5dc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1/12e45dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1/12e45dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>total_ns</td><td>1/12e45dc5</td><td>-99.98%</td><td>-99.98%</td><td>-99.99%</td><td>-99.98%</td><td>-99.98%</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1/12e45dc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1/12e45dc5</td><td>—</td><td>—</td><td>-99.99%</td><td>-99.98%</td><td>—</td></tr><tr><td>one</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1/12e45dc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1024/572ad5c5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1024/572ad5c5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>total_ns</td><td>1024/572ad5c5</td><td>-95.96%</td><td>-95.37%</td><td>-96.24%</td><td>-95.35%</td><td>-95.94%</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1024/572ad5c5</td><td>+2.17%</td><td>-4.35%</td><td>+2.22%</td><td>+2.17%</td><td>-2.17%</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1024/572ad5c5</td><td>-96.71%</td><td>-96.06%</td><td>-96.91%</td><td>-96.12%</td><td>-96.65%</td></tr><tr><td>sparse</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1024/572ad5c5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>16384/00f1eac5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>16384/00f1eac5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>total_ns</td><td>16384/00f1eac5</td><td>-50.54%</td><td>-42.81%</td><td>-54.18%</td><td>-48.92%</td><td>-49.70%</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>movement_ns</td><td>16384/00f1eac5</td><td>+0.18%</td><td>-1.23%</td><td>+0.35%</td><td>-5.17%</td><td>+0.18%</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>projection_ns</td><td>16384/00f1eac5</td><td>-55.31%</td><td>-46.73%</td><td>-58.82%</td><td>-53.38%</td><td>-54.49%</td></tr><tr><td>dense</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>16384/00f1eac5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>1024/572ad5c5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>1024/572ad5c5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>total_ns</td><td>1024/572ad5c5</td><td>-47.47%</td><td>-45.69%</td><td>-49.74%</td><td>-45.98%</td><td>-46.66%</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>movement_ns</td><td>1024/572ad5c5</td><td>+0.00%</td><td>+4.55%</td><td>+2.22%</td><td>+4.55%</td><td>-2.17%</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>projection_ns</td><td>1024/572ad5c5</td><td>-47.82%</td><td>-46.05%</td><td>-50.09%</td><td>-46.34%</td><td>-47.08%</td></tr><tr><td>reorder-sparse</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>1024/572ad5c5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>first_select_ns</td><td>16384/00f1eac5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>first_select_bytes</td><td>16384/00f1eac5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>total_ns</td><td>16384/00f1eac5</td><td>+0.61%</td><td>+8.36%</td><td>-4.04%</td><td>+3.12%</td><td>+1.89%</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>movement_ns</td><td>16384/00f1eac5</td><td>-1.23%</td><td>+0.00%</td><td>+1.23%</td><td>+1.75%</td><td>-0.18%</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>projection_ns</td><td>16384/00f1eac5</td><td>+0.90%</td><td>+9.17%</td><td>-4.53%</td><td>+3.51%</td><td>+2.08%</td></tr><tr><td>reorder-dense</td><td>16384</td><td>selected</td><td>owner_bytes</td><td>16384/00f1eac5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>0/68ab5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>0/68ab5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>total_ns</td><td>0/68ab5dc5</td><td>-100.00%</td><td>-99.99%</td><td>-100.00%</td><td>-99.99%</td><td>-99.99%</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>movement_ns</td><td>0/68ab5dc5</td><td>-50.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>-50.00%</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>projection_ns</td><td>0/68ab5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>none</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>0/68ab5dc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>1/c90d5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>1/c90d5dc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>total_ns</td><td>1/c90d5dc5</td><td>-99.99%</td><td>-99.99%</td><td>-99.99%</td><td>-99.99%</td><td>-99.99%</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>movement_ns</td><td>1/c90d5dc5</td><td>+0.00%</td><td>+0.00%</td><td>-50.00%</td><td>-66.67%</td><td>+0.00%</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>projection_ns</td><td>1/c90d5dc5</td><td>-100.00%</td><td>-100.00%</td><td>-100.00%</td><td>-100.00%</td><td>-100.00%</td></tr><tr><td>one</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>1/c90d5dc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>4096/bca04fc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>4096/bca04fc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>total_ns</td><td>4096/bca04fc5</td><td>-95.88%</td><td>-95.49%</td><td>-96.67%</td><td>-96.16%</td><td>-96.29%</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>movement_ns</td><td>4096/bca04fc5</td><td>-1.04%</td><td>-3.17%</td><td>-7.43%</td><td>-10.43%</td><td>-5.70%</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>projection_ns</td><td>4096/bca04fc5</td><td>-96.61%</td><td>-96.13%</td><td>-97.25%</td><td>-96.82%</td><td>-96.92%</td></tr><tr><td>sparse</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>4096/bca04fc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>65536/b1ffbb05</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>65536/b1ffbb05</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>total_ns</td><td>65536/b1ffbb05</td><td>-54.77%</td><td>-46.85%</td><td>-58.05%</td><td>-54.48%</td><td>-56.23%</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>movement_ns</td><td>65536/b1ffbb05</td><td>+0.26%</td><td>+0.26%</td><td>+0.93%</td><td>-0.31%</td><td>-0.35%</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>projection_ns</td><td>65536/b1ffbb05</td><td>-59.40%</td><td>-50.88%</td><td>-62.65%</td><td>-59.07%</td><td>-60.96%</td></tr><tr><td>dense</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>65536/b1ffbb05</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>4096/bca04fc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>4096/bca04fc5</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>total_ns</td><td>4096/bca04fc5</td><td>-50.46%</td><td>-48.97%</td><td>-53.70%</td><td>-48.85%</td><td>-48.91%</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>movement_ns</td><td>4096/bca04fc5</td><td>-3.59%</td><td>-1.59%</td><td>-8.37%</td><td>-2.13%</td><td>+0.00%</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>projection_ns</td><td>4096/bca04fc5</td><td>-50.80%</td><td>-49.27%</td><td>-53.90%</td><td>-49.25%</td><td>-49.36%</td></tr><tr><td>reorder-sparse</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>4096/bca04fc5</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>first_select_ns</td><td>65536/b1ffbb05</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>first_select_bytes</td><td>65536/b1ffbb05</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>total_ns</td><td>65536/b1ffbb05</td><td>+1.71%</td><td>+12.12%</td><td>-6.31%</td><td>+0.87%</td><td>+0.02%</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>movement_ns</td><td>65536/b1ffbb05</td><td>+0.18%</td><td>-0.48%</td><td>+0.62%</td><td>+0.53%</td><td>+0.84%</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>projection_ns</td><td>65536/b1ffbb05</td><td>+1.83%</td><td>+13.48%</td><td>-6.89%</td><td>+0.92%</td><td>-0.02%</td></tr><tr><td>reorder-dense</td><td>65536</td><td>selected</td><td>owner_bytes</td><td>65536/b1ffbb05</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;full&quot;: [
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1025,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1025,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1024,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 16384,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1024,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 16384,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 4096,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65536,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 4096,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65536,
+      &quot;reverse&quot;: true
+    }
+  ],
+  &quot;selected&quot;: [
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1025,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1025,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1024,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 16384,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1024,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 16384,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 0,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 1,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 4096,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65536,
+      &quot;reverse&quot;: false
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 4096,
+      &quot;reverse&quot;: true
+    },
+    {
+      &quot;verified&quot;: true,
+      &quot;frames&quot;: 30,
+      &quot;matches&quot;: 65536,
+      &quot;reverse&quot;: true
+    }
+  ]
+}</pre></details>
+<details><summary>复测参数与输入 SHA-256</summary><pre>[
+  {
+    &quot;title&quot;: &quot;T7c · 选择场景位置投影对象&quot;,
+    &quot;config&quot;: &quot;2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接&quot;,
+    &quot;files&quot;: [
+      &quot;Test/EcsBenchmark/bin/Release/net8.0/Cascaded.Ecs.dll&quot;,
+      &quot;Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll&quot;,
+      &quot;Test/EcsBenchmark/bin/Release/net8.0/Movement.dll&quot;,
+      &quot;Test/EcsBenchmark/bin/Release/net8.0/Scripting.Managed.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;
+    ],
+    &quot;groups&quot;: [
+      {
+        &quot;name&quot;: &quot;明确指定由模拟写入的场景对象&quot;,
+        &quot;workers&quot;: 4,
+        &quot;cmd&quot;: [
+          &quot;dotnet&quot;,
+          &quot;Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll&quot;,
+          &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+          &quot;--projection&quot;,
+          &quot;{variant}&quot;
+        ],
+        &quot;variants&quot;: [
+          &quot;full&quot;,
+          &quot;selected&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;none&quot;,
+            0
+          ],
+          [
+            &quot;none&quot;,
+            1025
+          ],
+          [
+            &quot;one&quot;,
+            1025
+          ],
+          [
+            &quot;sparse&quot;,
+            1025
+          ],
+          [
+            &quot;dense&quot;,
+            1025
+          ],
+          [
+            &quot;reorder-sparse&quot;,
+            1025
+          ],
+          [
+            &quot;reorder-dense&quot;,
+            1025
+          ],
+          [
+            &quot;none&quot;,
+            16384
+          ],
+          [
+            &quot;one&quot;,
+            16384
+          ],
+          [
+            &quot;sparse&quot;,
+            16384
+          ],
+          [
+            &quot;dense&quot;,
+            16384
+          ],
+          [
+            &quot;reorder-sparse&quot;,
+            16384
+          ],
+          [
+            &quot;reorder-dense&quot;,
+            16384
+          ],
+          [
+            &quot;none&quot;,
+            65536
+          ],
+          [
+            &quot;one&quot;,
+            65536
+          ],
+          [
+            &quot;sparse&quot;,
+            65536
+          ],
+          [
+            &quot;dense&quot;,
+            65536
+          ],
+          [
+            &quot;reorder-sparse&quot;,
+            65536
+          ],
+          [
+            &quot;reorder-dense&quot;,
+            65536
+          ]
+        ],
+        &quot;min_samples&quot;: 30,
+        &quot;require&quot;: {
+          &quot;verified&quot;: true,
+          &quot;frames&quot;: 30
+        }
+      }
+    ]
+  },
+  {
+    &quot;Test/EcsBenchmark/bin/Release/net8.0/Cascaded.Ecs.dll&quot;: &quot;df46dd61d4346c01d56ac02f2c2a7537898260307b63d1961ac2818a4dfe8d91&quot;,
+    &quot;Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll&quot;: &quot;9da6021b9e36c6b1879af7d42630335dbaf851788b7ffe3d5aad8333b58e2fdb&quot;,
+    &quot;Test/EcsBenchmark/bin/Release/net8.0/Movement.dll&quot;: &quot;fa4405907fa5657de6b350a071ec7ee808fbfcf12d7b6e78b37f83619ace6733&quot;,
+    &quot;Test/EcsBenchmark/bin/Release/net8.0/Scripting.Managed.dll&quot;: &quot;fb9ace6ee8ee4a3a9c2117d906c691033907ba4ae4e2ff332aca5b5367caaa54&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;: &quot;dd1d751b7220b9b721bd0718ff808b4d4af10da2083294693f5bf481f7a263be&quot;
+  }
+]</pre></details></html>
