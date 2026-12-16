@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-15
+**最后更新**：2026-12-16
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -209,6 +209,21 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 至 H6 为准。[原始视口审计](../openspec/changes/archive/2026-12-15-retire-viewport-graphs-on-completion/evidence/viewport-sync-audit.html)保留同步基线。H3 联合试验的 12 组正确性通过，7 组达到性能门槛，结果不能单独归因于纹理轮换。
 
 [H 系列范围审计](graph-sync-audit.html)将范围收敛到 GPUGraph 之间的资源同步。[现行调用规则](design.html#graph-sync)说明了普通 ExecuteGraph 返回后的资源复用和 CPU 读回边界。一次图执行使用一个 FrameContext，后端按实际资源访问和队列完成点安排依赖与回收。工程显式组织资源。视口逻辑帧、隐式多缓冲和呈现节流不属于 H 系列目标。
+
+### 通用性能插桩
+
+**目标是让同一份 C++ 和 C# 插桩能在不同后端上使用。** 宿主在启动时选用一个采集后端，也可以不加载。业务模块不依赖分析器、编辑器或图形设备。先用 Tracy 验证真实工作负载，再用内置后端支持自动化回归和离线阅读。
+
+| 顺序 | 优先级 | OpenSpec change | 状态与交付目标 |
+|---|---|---|---|
+| P0 | 高 | `audit-legacy-timer-overhead` | 已立项，下一步。确认旧 TimerSystem 的事件保留与调用成本，建立可复算基线。 |
+| P1 | 高 | `add-modular-profiler-runtime` | 已立项。统一宿主服务和原生插桩接口，验证停用开销与跨模块生命周期。 |
+| P2 | 高 | `integrate-tracy-profiler` | 已立项。接入首个可选后端 Tracy，迁移任务与渲染阶段，保留既有提交诊断和 NVTX。 |
+| P3 | 高 | `generate-managed-profiler-bindings` | 已立项。通过 CodeGen 提供 C# 插桩，验证跨语言嵌套、热重载和稳定路径零托管分配。 |
+| P4 | 中 | `add-builtin-profiler-capture` | 已立项。内置后端提供有界采集、离线文件、命令行统计和自包含网页时间线。 |
+| P5 | 中 | `correlate-gpu-graph-timings` | 已立项。按图执行关联 CPU 与双后端显式 GPU 计时，区分提交、等待和实际 Pass 耗时。 |
+
+按 P0 至 P5 顺序验收。P2、P3 和 P4 都以 P1 为基础，托管工程和内置采集不要求安装 Tracy。P5 扩展 P4 的报告，普通 ExecuteGraph 保持 H6 的回收策略，不增加 GPU 计时查询或等待。帧标记只用于分析分组。
 
 ### Shader 反射与 C# 参数生成（后续探索）
 
