@@ -1,0 +1,4 @@
+2026-12-17 · M1
+
+旧头以首包含方式独立编译，复现 C2039（std::size_t 与 std::initializer_list 等缺失）。T8b 的实际线程调度器实例化还复现 C3861（VULKAN_HPP_ASSERT）。修复后在 MSVC 环境运行 cl /nologo /std:c++20 /permissive- /EHsc /Y- /W4 /WX /DCA_ARRAY_REF_STANDALONE /ICACore/header /Fotmp/thread-review/m1-checked.obj /Fetmp/thread-review/m1-checked.exe Test/CoreTests/ArrayRefTest.cpp，执行返回 0。另用 /DNDEBUG /O2 更换输出路径再编译执行，返回 0。验证非拥有语义、常量首尾引用、空视图、临时列表即时使用、指针元素及变更可见性。
+启用本地 stdexec fc5937a5。build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功。CoreTests 含 ArrayRefTest、TaskExecution、python -B Tools/check_task_scheduler.py --exe out/build/x64-relWithDebugInfo/bin/TaskSchedulerTests.exe --lifecycle 共 19 组调度回归全部通过。GPUBackendTester --headless 1 两后端各运行 TestGraphRecording、TestGraphBindings、TestScopedScriptTasks，6 个均通过。

@@ -1,7 +1,14 @@
 #pragma once
 
+#include <cassert>
+#include <cstddef>
+#include <initializer_list>
+#include <type_traits>
+#include <utility>
+
 namespace castl
 {
+    // Non-owning view. The storage must outlive every use of this object.
     template <typename T>
     class array_ref
     {
@@ -24,7 +31,7 @@ namespace castl
         {
         }
 
-        array_ref(size_t count, T const* ptr) noexcept
+        array_ref(std::size_t count, T const* ptr) noexcept
             : m_count(count)
             , m_ptr(ptr)
         {
@@ -43,14 +50,14 @@ namespace castl
 #  endif
 
         array_ref(std::initializer_list<T> const& list) noexcept
-            : m_count(static_cast<size_t>(list.size()))
+            : m_count(list.size())
             , m_ptr(list.begin())
         {
         }
 
         template <typename B = T, typename std::enable_if<std::is_const<B>::value, int>::type = 0>
         array_ref(std::initializer_list<typename std::remove_const<T>::type> const& list) noexcept
-            : m_count(static_cast<size_t>(list.size()))
+            : m_count(list.size())
             , m_ptr(list.begin())
         {
         }
@@ -65,7 +72,7 @@ namespace castl
             typename std::enable_if<std::is_convertible<decltype(std::declval<V>().data()), T*>::value&&
             std::is_convertible<decltype(std::declval<V>().size()), std::size_t>::value>::type* = nullptr>
         array_ref(V const& v) noexcept
-            : m_count(static_cast<size_t>(v.size()))
+            : m_count(static_cast<std::size_t>(v.size()))
             , m_ptr(v.data())
         {
         }
@@ -82,13 +89,13 @@ namespace castl
 
         const T& front() const noexcept
         {
-            VULKAN_HPP_ASSERT(m_count && m_ptr);
+            assert(m_count && m_ptr);
             return *m_ptr;
         }
 
         const T& back() const noexcept
         {
-            VULKAN_HPP_ASSERT(m_count && m_ptr);
+            assert(m_count && m_ptr);
             return *(m_ptr + m_count - 1);
         }
 
@@ -97,7 +104,7 @@ namespace castl
             return (m_count == 0);
         }
 
-        size_t size() const noexcept
+        std::size_t size() const noexcept
         {
             return m_count;
         }
@@ -108,7 +115,7 @@ namespace castl
         }
 
     private:
-        size_t  m_count;
+        std::size_t m_count;
         T const* m_ptr;
     };
 }

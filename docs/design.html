@@ -466,6 +466,20 @@ bool accepted = await start();</code></pre>
 <p>四后台线程下，观察到空闲后向共享后台队列投递，入队至开始 P50 为 1.8 μs、P95 为 5.4 μs。四个生产者同时投递时相应为 15.6 和 35.3 μs。这段延迟还包括排队、锁竞争和操作系统调度。单个任务的对照无法确定差异。</p>
 <p>如果任务需要分批解锁不同依赖，请遵守原来的发布顺序。<a href="../openspec/changes/archive/2026-12-17-audit-task-dispatch-overheads/evidence/report.html">查看分段计时与分配诊断</a>。</p>
 
+<h3 id="borrowed-array-view">怎样把一段数组传给原生模块？</h3>
+<p>接收方只在调用期间读取时，可用 <code>castl::array_ref&lt;T&gt;</code>。这个视图只借用一段连续存储，记录长度和起始地址。普通 CPU 模块直接包含下面的头就能使用。</p>
+<pre><code class="language-cpp">#include &lt;CASTL/CAArrayRef.h&gt;
+
+int sumEnds(castl::array_ref&lt;int&gt; values)
+{
+    if (values.empty()) return 0;
+    return values.front() + values.back();
+}
+
+int input[] = { 7, 11, 19 };
+int sum = sumEnds(input);  // 26</code></pre>
+<p>数组内容改变后，同一个视图会读到新值。临时列表可以在一次调用中直接传入，不能让返回后的回调继续使用它。若工作需要稍后执行，请在原始存储有效时复制需要的数据。对指针数组而言，复制数组只复制指针，对象的生命周期仍需单独保证。空视图必须先判空再访问首尾。</p>
+
 <h3 id="explicit-dispatch">选择一部分任务提交时，调度器会做什么？</h3>
 <p>先准备 512 个独立的工作线程任务。过去每次显式提交都要在调度器锁内为尚未发布的节点建一张散列表。现在单个节点只在待提交列表中查找、按序移除，用一个局部指针保存。整批顺序完全吻合时可以直接移交数组。其它选择继续处理重复、错序和外部节点。</p>
 <p><code>Execute({}, true)</code> 会等此前已发布的任务，未选择的节点仍留在列表。<code>WaitAll()</code> 会提交剩余节点并等待。选择子集时可用 <code>Execute({b, a}, false)</code> 先发布 b、a，依赖关系仍然生效。节点运行结束后可能立刻回收，不能用旧地址再次发起选择。</p>

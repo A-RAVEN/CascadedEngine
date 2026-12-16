@@ -1034,7 +1034,7 @@ namespace thread_management
             if (m_SubTasks.empty()) return;
             if (!submitAll && nodes.size() == 1)
             {
-                auto it = std::find(m_SubTasks.begin(), m_SubTasks.end(), *nodes.begin());
+                auto it = std::find(m_SubTasks.begin(), m_SubTasks.end(), nodes.front());
                 if (it == m_SubTasks.end()) return;
                 single = *it;
                 m_SubTasks.erase(it);
