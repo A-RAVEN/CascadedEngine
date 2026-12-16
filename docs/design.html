@@ -363,6 +363,31 @@ public sealed class SceneScores
 </ol>
 <p>宿主与原生线程池应由同一主线程初始化并按逆序关闭。等待期间不要持有回调需要的锁。引擎只能等待已登记的工作，外部 I/O 和脚本自己的后台操作仍需显式取消与收尾。</p>
 
+<h3 id="task-composition">能先描述一批工作，等需要时再启动吗？</h3>
+<p>可以。把输入快照保存在一个异步工厂里。下例中，<code>Plan</code> 只创建委托。调用 <code>start()</code> 才开始计算两个平方，最终在主线程把 25 交给调用方。每次调用都会重算。如果只想计算一次，就保存第一次返回的 Task，多个消费者等待同一个 Task。</p>
+<pre><code>static Func&lt;Task&lt;bool&gt;&gt; Plan(ScriptTaskScope scope, int a, int b,
+                             Action&lt;int&gt; publish, CancellationToken token)
+{
+    async Task&lt;int&gt; Compute(int x)
+    {
+        await scope.SwitchToWorker(token);
+        return x * x;
+    }
+
+    return async () =&gt;
+    {
+        token.ThrowIfCancellationRequested();
+        int[] parts = await Task.WhenAll(Compute(a), Compute(b));
+        await scope.SwitchToMainThread(token);
+        return scope.TryCommit(() =&gt; publish(parts[0] + parts[1]));
+    };
+}
+
+// 在异步调用方中构造后可直接放弃，也可重复调用
+var start = Plan(scene.Tasks, 3, 4, value =&gt; result = value, token);
+bool accepted = await start();</code></pre>
+<p><code>Task.WhenAll</code> 等两支都结束才完成。一支失败不会自动取消另一支。需要提前结束时主动传入共享令牌，把每支拥有的资源放在各自的 <code>finally</code> 中释放。汇合失败会跳过提交。即便汇合成功也要重新切回主线程，检查 <code>TryCommit</code> 返回值。取消可能在切换处抛出异常，调用方仍需等待并处理它。</p>
+
 <h3 id="task-granularity">独立工作怎样选粒度？</h3>
 <p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
 <p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>

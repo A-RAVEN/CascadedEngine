@@ -16,14 +16,14 @@ internal static class Program
     private readonly record struct Sample(long ElapsedNs, long CallerBytes, long ProcessBytes, int Gen0, int Gen1, int Gen2);
 
     [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
+    internal static extern uint GetCurrentThreadId();
 
     private static int Main(string[] args)
     {
         if (args.Length is < 2 or > 3 || !uint.TryParse(args[1], out uint requested) || requested > 64 ||
-            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity" or "continuation" or "awaiters")))
+            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity" or "continuation" or "awaiters" or "factory" or "composition")))
         {
-            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters]");
+            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition]");
             return 2;
         }
 
@@ -42,6 +42,11 @@ internal static class Program
             if (awaiters)
             {
                 AwaiterChecks.Run(host);
+                return 0;
+            }
+            if (args.Length == 3 && args[2] is "factory" or "composition")
+            {
+                CompositionChecks.Run(host, args[2]);
                 return 0;
             }
             SceneRuntime.Register(SceneModel.Create("thread throughput"));

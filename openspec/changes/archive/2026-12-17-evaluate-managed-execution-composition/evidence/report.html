@@ -1,0 +1,201 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T5 · 什么时候需要单独的 C# 组合接口？</title>
+
+<style>
+body{max-width:1160px;margin:3rem auto;padding:0 4%;font:16px/1.7 system-ui;color:#19384a;background:#f6f9fa}
+h1,h2,h3{line-height:1.35}h2{margin-top:2em;color:#006860}div,pre{overflow:auto;background:white;border-radius:10px}
+table{border-collapse:collapse;width:100%;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
+td,th{text-align:right;white-space:nowrap;padding:7px 10px;border-bottom:1px solid #dfebed}
+th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first-child{text-align:left}
+pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
+</style>
+<h1>T5 · 什么时候需要单独的 C# 组合接口？</h1>
+<p><strong>沿用异步工厂、Task.WhenAll 和显式切换。</strong> 在这组用例里没有发现需要新公开类型的表达缺口。原型每批多分配 144 B。耗时差异没有超过同版波动，无法判定谁更快。</p>
+<h2>调用方需要记住什么？</h2>
+<p>下面用两个平方的和展示完整的调用关系。实测将平方替换为每支 48 步无符号整数变换，合并使用乘法和异或，两个输入固定为 0x13579bdf 和 0x2468ace1。两种写法都在每次调用时重算。需要共享一次计算时应当保存返回的 Task。</p>
+<h3>工厂只保存输入与一个启动委托</h3>
+<pre>static Func&lt;Task&lt;bool&gt;&gt; Plan(ScriptTaskScope scope, int a, int b,
+                             Action&lt;int&gt; publish, CancellationToken token)
+{
+    async Task&lt;int&gt; Compute(int x)
+    {
+        await scope.SwitchToWorker(token);
+        return x * x;
+    }
+
+    return async () =&gt;
+    {
+        token.ThrowIfCancellationRequested();
+        int[] parts = await Task.WhenAll(Compute(a), Compute(b));
+        await scope.SwitchToMainThread(token);
+        return scope.TryCommit(() =&gt; publish(parts[0] + parts[1]));
+    };
+}
+
+// 在异步调用方中构造后可直接放弃，也可重复调用
+var start = Plan(scene.Tasks, 3, 4, value =&gt; result = value, token);
+bool accepted = await start();</pre>
+<h3>测试原型保存两个分支和一个后继</h3>
+<pre>readonly record struct DeferredJoin(
+    Func&lt;CancellationToken, Task&lt;int&gt;&gt; First,
+    Func&lt;CancellationToken, Task&lt;int&gt;&gt; Second,
+    Func&lt;int, int, CancellationToken, Task&lt;bool&gt;&gt; Finish)
+{
+    public async Task&lt;bool&gt; Start(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        int[] parts = await Task.WhenAll(First(token), Second(token));
+        return await Finish(parts[0], parts[1], token);
+    }
+}
+
+static DeferredJoin Describe(ScriptTaskScope scope, int a, int b, Action&lt;int&gt; publish)
+{
+    async Task&lt;int&gt; Compute(int x, CancellationToken ct)
+    {
+        await scope.SwitchToWorker(ct);
+        return x * x;
+    }
+    async Task&lt;bool&gt; Commit(int x, int y, CancellationToken ct)
+    {
+        await scope.SwitchToMainThread(ct);
+        return scope.TryCommit(() =&gt; publish(x + y));
+    }
+    return new(ct =&gt; Compute(a, ct), ct =&gt; Compute(b, ct), Commit);
+}
+
+var plan = Describe(scene.Tasks, 3, 4, value =&gt; result = value);
+bool accepted = await plan.Start(token);</pre>
+<p>原型给依赖取了名字，也把等待和错误传播移入 Start。两种调用方都要保存输入快照，显式选择主线程提交，等待结果并在各自分支释放资源。分支是异步方法，错误通过 Task 返回。这里没有验证任意同步抛错的委托、并发复用同一可写目标或更大依赖图。</p>
+<h2>失败时哪个动作先发生？</h2>
+<ol><li>只构造后丢弃，分支与提交均为零。同一描述顺序启动两次，产生四次计算和两次主线程提交。预取消启动保留原令牌，零业务回调。</li>
+<li>一支租用数组并等待，另一支抛出 FormatException。保持数组在用直至失败回调已退出，此时汇合仍未完成。</li>
+<li>关闭场景，拒绝新提交。放行持有者，它读到原始数据，观察取消并在 finally 中归还数组一次。汇合传回原异常，失败批次零提交，五项在途计数归零。</li></ol>
+<p>每个进程先验收上述行为，再热身 48 批。每批包括构造、两次 Worker 切换和一次主线程切换，至 TryCommit 返回。主线程主动推进队列。每进程另外记录一个分配值，取 256 批期间全部线程 GC 分配增量除以批数，包含测试计数开销。它无法单独归因到具体对象。独立进程的首次运行与测试宿主初始化均不纳入稳定耗时。</p>
+
+<h2>怎样读表</h2>
+<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。表中两列绝对值为各进程 P50 的中位数，变化列为逐对相对差的中位数。至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>
+<p>2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · Windows-10-10.0.26300-SP0 · 基准提交 717be36ab3</p>
+<h2>两个独立结果汇合 · 后台预算 4 · 基线 factory</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>join</td><td>2</td><td>composition</td><td>total_ns</td><td>4–4</td><td>256</td><td>4,500.00</td><td>4,100.00</td><td>-6.98%</td><td>+68.92%</td><td>不确定</td></tr><tr><td>join</td><td>2</td><td>composition</td><td>allocated_bytes</td><td>4–4</td><td>1</td><td>1,528.00</td><td>1,672.00</td><td>+9.42%</td><td>+0.00%</td><td>回退</td></tr></tbody></table></div>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>join</td><td>2</td><td>composition</td><td>total_ns</td><td>8f0760fb</td><td>-16.33%</td><td>-6.98%</td><td>-15.56%</td><td>-4.26%</td><td>+11.63%</td></tr><tr><td>join</td><td>2</td><td>composition</td><td>allocated_bytes</td><td>8f0760fb</td><td>+9.42%</td><td>+9.42%</td><td>+9.42%</td><td>+9.42%</td><td>+9.42%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;factory&quot;: [
+    {
+      &quot;discarded_branches&quot;: 0,
+      &quot;discarded_commits&quot;: 0,
+      &quot;starts&quot;: 4,
+      &quot;successes&quot;: 2,
+      &quot;success_branches&quot;: 4,
+      &quot;success_commits&quot;: 2,
+      &quot;precanceled&quot;: 1,
+      &quot;precanceled_branches&quot;: 0,
+      &quot;precanceled_commits&quot;: 0,
+      &quot;faulted&quot;: 1,
+      &quot;failed_batch_branches&quot;: 2,
+      &quot;failed_branches&quot;: 1,
+      &quot;canceled_branches&quot;: 1,
+      &quot;failed_commits&quot;: 0,
+      &quot;resources_acquired&quot;: 1,
+      &quot;resources_released&quot;: 1,
+      &quot;held_during_close&quot;: 1,
+      &quot;release_after_close&quot;: 1,
+      &quot;owners_remaining&quot;: 0,
+      &quot;callbacks_remaining&quot;: 0,
+      &quot;running_remaining&quot;: 0,
+      &quot;managed_operations_remaining&quot;: 0,
+      &quot;publishing_remaining&quot;: 0,
+      &quot;stable_branches&quot;: 512,
+      &quot;stable_commits&quot;: 256
+    }
+  ],
+  &quot;composition&quot;: [
+    {
+      &quot;discarded_branches&quot;: 0,
+      &quot;discarded_commits&quot;: 0,
+      &quot;starts&quot;: 4,
+      &quot;successes&quot;: 2,
+      &quot;success_branches&quot;: 4,
+      &quot;success_commits&quot;: 2,
+      &quot;precanceled&quot;: 1,
+      &quot;precanceled_branches&quot;: 0,
+      &quot;precanceled_commits&quot;: 0,
+      &quot;faulted&quot;: 1,
+      &quot;failed_batch_branches&quot;: 2,
+      &quot;failed_branches&quot;: 1,
+      &quot;canceled_branches&quot;: 1,
+      &quot;failed_commits&quot;: 0,
+      &quot;resources_acquired&quot;: 1,
+      &quot;resources_released&quot;: 1,
+      &quot;held_during_close&quot;: 1,
+      &quot;release_after_close&quot;: 1,
+      &quot;owners_remaining&quot;: 0,
+      &quot;callbacks_remaining&quot;: 0,
+      &quot;running_remaining&quot;: 0,
+      &quot;managed_operations_remaining&quot;: 0,
+      &quot;publishing_remaining&quot;: 0,
+      &quot;stable_branches&quot;: 512,
+      &quot;stable_commits&quot;: 256
+    }
+  ]
+}</pre></details>
+<details><summary>复测参数与输入 SHA-256</summary><pre>[
+  {
+    &quot;title&quot;: &quot;T5 · 什么时候需要单独的 C# 组合接口？&quot;,
+    &quot;config&quot;: &quot;2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接&quot;,
+    &quot;files&quot;: [
+      &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll&quot;
+    ],
+    &quot;groups&quot;: [
+      {
+        &quot;name&quot;: &quot;两个独立结果汇合&quot;,
+        &quot;variants&quot;: [
+          &quot;factory&quot;,
+          &quot;composition&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;min_samples&quot;: 256,
+        &quot;require&quot;: {
+          &quot;successes&quot;: 2,
+          &quot;success_branches&quot;: 4,
+          &quot;success_commits&quot;: 2,
+          &quot;precanceled_branches&quot;: 0,
+          &quot;discarded_branches&quot;: 0,
+          &quot;failed_commits&quot;: 0,
+          &quot;failed_branches&quot;: 1,
+          &quot;canceled_branches&quot;: 1,
+          &quot;held_during_close&quot;: 1,
+          &quot;release_after_close&quot;: 1,
+          &quot;owners_remaining&quot;: 0,
+          &quot;callbacks_remaining&quot;: 0,
+          &quot;publishing_remaining&quot;: 0,
+          &quot;managed_operations_remaining&quot;: 0,
+          &quot;running_remaining&quot;: 0,
+          &quot;stable_branches&quot;: 512,
+          &quot;stable_commits&quot;: 256
+        },
+        &quot;cmd&quot;: [
+          &quot;dotnet&quot;,
+          &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;,
+          &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+          &quot;4&quot;,
+          &quot;{variant}&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;join&quot;,
+            2
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;: &quot;ef4e2b455c8260b704ab20c80b671637c23a133debfb603ae8167be3cbfb6b0b&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;: &quot;5fd741101e6916bb74bebd7ec263e04a48f78b6803a4ad649ddf9718ea0dcb06&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll&quot;: &quot;0f6c3d20b891e568fb762c5717f72c76c93c93711925dfac51e510f45624675b&quot;
+  }
+]</pre></details></html>

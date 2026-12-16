@@ -1,0 +1,5 @@
+2026-12-17 · T5
+
+使用 Release 的 ThreadManagedBench，原生宿主 RelWithDebInfo，关闭采集。先运行 build.bat --with-tracy --offline-fetch --no-configure，随后 dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll>。两者均成功。
+python -B Tools/test_compare_execution_workloads.py 通过四项检查。python -B Tools/compare_execution_workloads.py <本 evidence 目录> 独占采样，加 --replay 可直接用归档样本复算。原始记录含进程顺序、镜像摘要、线程、检查结果与逐批耗时。工作区的测试增量随归档提交，base 标识测试前的引擎版本。
+全部 20 个进程四名后台线程参与稳定段。共 5120 批，各提交一次。失败、预取消、重用和释放均符合预期。原型每批多分配 144 B，耗时不确定，未改生产 API。

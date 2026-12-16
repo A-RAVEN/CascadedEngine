@@ -1,0 +1,41 @@
+{
+  "title": "T5 · 什么时候需要单独的 C# 组合接口？",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll"
+  ],
+  "groups": [
+    {
+      "name": "两个独立结果汇合",
+      "variants": [
+        "factory",
+        "composition"
+      ],
+      "workers": 4,
+      "min_samples": 256,
+      "require": {
+        "successes": 2, "success_branches": 4, "success_commits": 2,
+        "precanceled_branches": 0, "discarded_branches": 0, "failed_commits": 0,
+        "failed_branches": 1, "canceled_branches": 1, "held_during_close": 1, "release_after_close": 1,
+        "owners_remaining": 0, "callbacks_remaining": 0, "publishing_remaining": 0,
+        "managed_operations_remaining": 0, "running_remaining": 0,
+        "stable_branches": 512, "stable_commits": 256
+      },
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "join",
+          2
+        ]
+      ]
+    }
+  ]
+}

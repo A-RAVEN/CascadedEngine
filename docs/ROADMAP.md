@@ -241,9 +241,9 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 
 第一批保留现有 TaskGraph 和 C# 公开接口。以四后台、1,024 个独立轻计算索引为例，两次五对复测中 ParallelFor 的配对耗时中位数分别下降 95.9% 和 96.6%。整图提交、单节点提交、唤醒和托管投递仍需独立取证。保留共享队列与合格成员唤醒机制，暂缓工作窃取。
 
-#### 第二批 · C++ 与 C# 异步接口（已立项，2026-12-17）
+#### 第二批 · C++ 与 C# 异步接口（已完成，2026-12-17）
 
-优先交付 T3a 至 T4b。T3a 是 T3b 和 T4a 共用的原生投递能力。T4b 依赖 T4a，C# 端无需启用 stdexec。继续复用 ThreadManager 的预算、队列和主线程推进机制，跨语言只传递操作标识、执行位置和完成结果。
+已交付 T3a 至 T4b。T3a 是 T3b 和 T4a 共用的原生投递能力。T4b 依赖 T4a，C# 端无需启用 stdexec。继续复用 ThreadManager 的预算、队列和主线程推进机制，跨语言只传递操作标识、执行位置和完成结果。
 
 | 编号 | OpenSpec change | 预计 | 累计截止 | 验收重点 |
 | --- | --- | ---: | ---: | --- |
@@ -251,9 +251,9 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 | T3b | `integrate-native-execution-schedulers` | 55 分钟 | +1:30 | 已归档。可选 ThreadManager_Execution 已通过调度组合、停止、同步销毁和双路径网格加载对照。 |
 | T4a | `add-managed-continuation-dispatch` | 45 分钟 | +2:15 | 已归档。V3 桥接覆盖主线程推进、后台与串行投递，已验证停帧排空和旧程序集释放。 |
 | T4b | `add-managed-execution-awaiters` | 45 分钟 | +3:00 | 已归档。scene.Tasks 已支持三种显式切换，真实玩法与渲染脚本通过双后端像素和关停校验。 |
-| T5 | `evaluate-managed-execution-composition` | 30 分钟 | +3:30 | 比较异步工厂、Task.WhenAll 与延迟组合原型，给出选型结论。 |
+| T5 | `evaluate-managed-execution-composition` | 30 分钟 | +3:30 | 已归档。沿用 Task.WhenAll。测试原型每批多分配 144 B，耗时差异不确定。[离线报告](../openspec/changes/archive/2026-12-17-evaluate-managed-execution-composition/evidence/report.html) |
 
-T5 只做选型。记录可复现的表达缺口、生命周期正确性和成本证据后，再决定是否为公开组合接口另行立项。保留对零后台拒绝、关停时主线程推进、旧程序集释放、小批投递波动及 T1 单后台整图成本的回归检查。
+T5 沿用异步工厂与 Task.WhenAll。仅在出现无法表达的具体用例且原型通过寿命和成本对照后，才另行考虑公开组合类型。保留对零后台拒绝、关停时主线程推进、旧程序集释放、小批投递波动及 T1 单后台整图成本的回归检查。
 
 #### 第三批 · 真实工作负载验证（已立项，2026-12-17）
 
