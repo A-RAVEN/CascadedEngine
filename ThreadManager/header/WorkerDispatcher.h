@@ -21,14 +21,17 @@ public:
         if (closed) return false;
         if (lane == 0)
         {
-            Submit(std::move(work));
-            return true;
+            return scheduler->TryPostWorker(std::move(work));
         }
         auto [entry, first] = lanes.try_emplace(lane);
         try
         {
             entry->second.push_back(std::move(work));
-            if (first) Submit([this, lane] { Drain(lane); });
+            if (first && !scheduler->TryPostWorker([this, lane] { Drain(lane); }))
+            {
+                lanes.erase(entry);
+                return false;
+            }
         }
         catch (...)
         {
@@ -48,13 +51,6 @@ public:
     }
 
 private:
-    void Submit(castl::function<void()> work)
-    {
-        auto* task = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName());
-        task->Functor(std::move(work));
-        scheduler->Execute({task}, false);
-    }
-
     void Drain(uint64_t lane)
     {
         for (;;)

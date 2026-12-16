@@ -8,6 +8,7 @@ namespace thread_management
 	class ThreadManager_Impl;
 	class TaskNodeAllocator;
 	class TaskNode;
+	class TaskScheduler_Impl;
 
 	enum class TaskNodeState : uint8_t
 	{
@@ -28,9 +29,10 @@ namespace thread_management
 	{
 	public:
 		TaskNode(ThreadManager_Impl* owningManager, TaskNodeAllocator* allocator);
-		void SetOwner(TaskBaseObject* owner) { 
-			m_Owner = owner;
-			m_CurrentFrame = owner->GetCurrentFrame(); }
+		void SetOwner(TaskBaseObject* owner);
+		void Run();
+		static bool WaitingOnSelf(const TaskScheduler_Impl* scope);
+		bool Skipped() const noexcept;
 		bool Valid() const { return m_Owner != nullptr; }
 		virtual bool RunOnMainThread() const;
 		virtual void NotifyChildNodeFinish(TaskNode* childNode) override {}
@@ -44,7 +46,7 @@ namespace thread_management
 		}
 		void Release_Internal();
 		void SetThreadKey_Internal(cacore::NameHash const& key) { m_ThreadKey = key; }
-		castl::string const& GetName() const { return castl::string(m_Name.Get()); }
+		castl::string GetName() const { return castl::string(m_Name.Get()); }
 		TaskNodeState GetState() const { return m_Running.load(); }
 	protected:
 		void SatisfyPrerequisite();
@@ -52,7 +54,9 @@ namespace thread_management
 		void WaitEvent_Internal(const cacore::NameHash& name);
 		void SignalEvent_Internal(const cacore::NameHash& name);
 		void DependsOn_Internal(TaskNode* dependsOnNode);
-		void FinalizeExecution_Internal();
+		TaskScheduler_Impl* m_Scope = nullptr;
+		bool m_MustRun = false;
+		castl::atomic_bool m_Blocked{false};
 	protected:
 		ThreadManager_Impl* m_OwningManager;
 		TaskNodeAllocator* m_Allocator;

@@ -238,7 +238,14 @@ int main(int argc, char** argv)
     std::string_view name(argv[1]);
     std::printf("case=%s entry\n", argv[1]);
     bool ok;
-    if (name == "common" || name == "dedicated") ok = queueCase(*manager, name == "dedicated");
+    if (name == "budget")
+    {
+        const auto* configured = std::getenv("CASCADED_WORKERS");
+        const unsigned expected = configured ? std::strtoul(configured, nullptr, 10) : 4;
+        std::printf("background workers = %u\n", manager->BackgroundWorkerCount());
+        ok = manager->BackgroundWorkerCount() == expected;
+    }
+    else if (name == "common" || name == "dedicated") ok = queueCase(*manager, name == "dedicated");
     else if (name == "external" || name == "handoff") ok = affinity(*manager, name == "handoff");
     else if (name == "event-late") ok = lateSignal(*manager);
     else if (name == "event-early") ok = earlySignal(*manager);

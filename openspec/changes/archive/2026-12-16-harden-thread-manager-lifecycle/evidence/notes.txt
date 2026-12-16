@@ -1,0 +1,11 @@
+T1 · 2026-12-16　生命周期与调度开销
+
+验证环境沿用 T0 的 x64-relWithDebugInfo。执行 build.bat --with-tracy --offline-fetch --no-configure 成功，保留已有 MSB3277 警告。Tools/check_task_scheduler.py --lifecycle 指向该配置下的 TaskSchedulerTests.exe，连续 12 轮每轮 18 项通过，涵盖主线程身份、受限队列、嵌套失败、竞态和最后一个引用的释放。独立 WorkerTestHost.CheckWorkers(4 后台) 返回 0。ThreadManagerProfilerTests 通过。GPUBackendTester 的 TestScopedScriptTasks 在 Vulkan 和 D3D12 通过，Tools/check_game_modules.py --backend vulkan --build-dir out/build/x64-relWithDebugInfo 验证真实编辑器停止、关窗、加载失败回滚、恢复和热重载。未见在途回调残留。全量编译并发时一次托管预检超时，已排除，正式采样在编译和编辑器均退出后独立执行。
+
+A 为 T0，B 为 T1。原始记录含命令、构建树、二进制摘要和配置，B 的代码树为 0a11d7f1ff8f7d5cb9d321d80efd2df9678466c2（封存前暂存的源码）。每档 1、4、8 后台各 5 对交替启动。将两次归档的 evidence 目录分别复制到 tmp/T0 和 tmp/T1，在仓库根执行
+python Tools/task_bench_report.py tmp/T0
+python Tools/task_bench_report.py tmp/T1 --noise tmp/T0/summary.json
+
+4 后台 × 1024 项轻计算，稳定样本合并 P50 从逐项 ParallelFor 650.8 µs 到 813.3 µs，显式分块 27.9 到 29.1 µs，逐项 Execute 1822.4 到 1873.2 µs。按进程配对中位数分别为 +13.9%、−4.5%、−1.8%，均在本次 T0 同版噪声内。合并值与配对统计衡量不同，不用前者代替方向判定。
+
+稳定主指标 P50 共 378 组，9 组报回退、3 组改善、366 组不确定。1 后台 graph-light(1024) 五对均变慢，中位差 +23.2%，热路径新增队列合法性、取消和终态检查，需要单独拆解。另有 8 后台 blocks-empty(7) 合并 P50 4.9 到 76 µs、空闲与先发信号延迟、极小托管和单项并行等警报。它们涉及短任务唤醒和多线程抢占，尚不能定位到单个改动。T2 重新测 T1 同版噪声并保留这些组，优先减少节点和小批提交开销。不得为压低开销移除接纳或结算检查。

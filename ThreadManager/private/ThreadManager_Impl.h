@@ -16,6 +16,7 @@ void* operator new[](size_t size, size_t alignment, size_t alignmentOffset, cons
 #include <array>
 #include <optional>
 #include <thread>
+#include <exception>
 
 namespace thread_management
 {
@@ -46,6 +47,14 @@ namespace thread_management
 		virtual CTaskGraph* NewTaskGraph() override;
 		virtual void WaitAll() override;
 		bool TryPostWorker(castl::function<void()> work) noexcept override;
+		void RequestCancel() override;
+		bool CancellationRequested() const noexcept override;
+		void CloseAndWait() override;
+		void RethrowIfFailed() const override;
+		void RecordFailure(std::exception_ptr failure);
+		void FinishNested(TaskNode& parent);
+		void ReleaseOwner();
+		bool Includes(const TaskScheduler_Impl* scope) const noexcept;
 #ifdef CA_WORKER_TESTS
         inline static thread_local bool rejectBeforePublish = false;
         inline static thread_local void (*afterPublish)() = nullptr;
@@ -55,10 +64,17 @@ namespace thread_management
 	private:
 		void Submit(castl::array_ref<TaskBase*> nodes, bool submitAll);
 		void WaitForCompletion();
+		template<class T> T* Prepare(T* task);
 		TaskBaseObject* m_Owner;
+		// Parent stays alive while it joins its nested scheduler.
+		TaskScheduler_Impl* m_Parent = nullptr;
+		castl::atomic_bool m_Canceled{false};
+		bool m_Closed = false;
+		bool m_RetireWhenIdle = false;
+		std::exception_ptr m_Failure;
 		ThreadManager_Impl* m_OwningManager;
 		TaskNodeAllocator* m_Allocator;
-		castl::mutex m_Mutex;
+		mutable castl::mutex m_Mutex;
 		castl::condition_variable m_Completed;
 		castl::vector<GeneralTaskWorker*> m_WaitingWorkers;
 		castl::atomic<int32_t> m_PendingTaskCount = 0;
@@ -163,27 +179,6 @@ namespace thread_management
 		ThreadManager_Impl* m_OwningManager;
 	};
 
-	//class DedicateTaskQueue
-	//{
-	//public:
-	//	DedicateTaskQueue() = default;
-	//	DedicateTaskQueue(DedicateTaskQueue&& other) noexcept : DedicateTaskQueue(){}
-	//	void Stop();
-	//	void NotifyAll();
-	//	void Reset();
-	//	//void InlineWorkLoop(TaskGraph_Impl1* taskGraph);
-	//	void InlineWorkLoop(TaskScheduler_Impl* taskScheduler);
-	//	void WorkLoop(ThreadLocalData const& threadLocalData);
-	//	void EnqueueTaskNodes(castl::array_ref<TaskNode*> const& nodeDeque);
-	//private:
-	//	void EnqueueTaskNodes_NoLock(castl::array_ref<TaskNode*> const& nodeDeque);
-	//	castl::mutex m_Mutex;
-	//	castl::atomic<bool> m_Stop = false;
-	//	castl::deque<TaskNode*> m_Queue;
-	//	castl::condition_variable m_ConditionalVariable;
-	//};
-
-
 	class SharedTaskQueue
 	{
 	public:
@@ -214,6 +209,7 @@ namespace thread_management
 		void WorkLoopWithThreadLocalData(ThreadLocalData const& threadLocalData);
 		void WorkLoop();
 		void InlineWorkLoop(TaskScheduler_Impl* taskScheduler);
+		void ReserveQueueSlot();
 		void AddQueue(SharedTaskQueue& queue);
 	private:
 		castl::mutex m_WorkerMutex;
@@ -227,25 +223,22 @@ namespace thread_management
 	class DedicateThreadMap
 	{
 	public:
-		uint32_t GetThreadIndex(cacore::NameHash const& name)
+		std::optional<size_t> FindQueue(cacore::NameHash const& name) const
 		{
-			castl::lock_guard<castl::mutex> lock(m_Mutex);
+			castl::lock_guard lock(m_Mutex);
 			auto found = m_DedicateThreadMapping.find(name);
 			if (found == m_DedicateThreadMapping.end())
-			{
-				uint32_t newID = m_DedicateThreadMapping.size();
-				found = m_DedicateThreadMapping.insert(castl::make_pair(name, newID)).first;
-			}
+				return std::nullopt;
 			return found->second;
 		}
-		void SetThreadIndex(cacore::NameHash const& name, uint32_t index)
+		void RegisterQueue(cacore::NameHash const& name, size_t index)
 		{
-			castl::lock_guard<castl::mutex> lock(m_Mutex);
-			m_DedicateThreadMapping[name] = index;
+			castl::lock_guard lock(m_Mutex);
+			m_DedicateThreadMapping.emplace(name, index);
 		}
 	private:
-		castl::mutex m_Mutex;
-		castl::unordered_map<cacore::NameHash, uint32_t> m_DedicateThreadMapping;
+		mutable castl::mutex m_Mutex;
+		castl::unordered_map<cacore::NameHash, size_t> m_DedicateThreadMapping;
 	};
 
 	class TaskNodeEventManager
@@ -261,6 +254,7 @@ namespace thread_management
 	public:
 		void SignalEvent(ThreadManager_Impl& threadManager, cacore::NameHash const& eventKey, uint64_t signalFrame);
 		bool WaitEventDone(TaskNode* node);
+		void CancelWaits(ThreadManager_Impl& manager);
 	};
 
 
@@ -276,6 +270,7 @@ namespace thread_management
 		uint32_t BackgroundWorkerCount() const override { return static_cast<uint32_t>(m_WorkerThreads.size()); }
 		bool IsCurrentWorker() const override;
 		void AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs) override;
+		bool HasQueue(cacore::NameHash const& name) const;
 		CTask_Impl1* NewTask();
 		TaskParallelFor_Impl* NewTaskParallelFor();
 		TaskGraph_Impl1* NewTaskGraph();
@@ -284,12 +279,11 @@ namespace thread_management
 		virtual void LoopFunction(castl::function<void(TaskScheduler*)> functor, cacore::NameHash const& waitingEvent) override;
 		virtual castl::shared_ptr<TaskScheduler> NewScheduler() override;
 		virtual void Run() override;
+		uint32_t PumpMainThread(uint32_t limit) override;
 		void Stop();
 		void WakeAll();
 		bool IsRunning() noexcept;
 		constexpr GeneralTaskWorker& GetTaskWorker(size_t workerID) { return m_TaskWorkers[workerID]; }
-
-		//DedicateTaskQueue& GetDedicateTaskQueue(uint32_t queueIndex) { return m_DedicateTaskQueues[queueIndex]; }
 	public:
 		ThreadManager_Impl();
 		~ThreadManager_Impl();
@@ -299,15 +293,12 @@ namespace thread_management
 		void EnqueueSetupTask();
 		void EnqueueTaskNode(TaskNode* node);
 		void EnqueueReadyNode(TaskNode* node);
-		//void EnqueueTaskNodes_GeneralThread(castl::array_ref<TaskNode*> nodes);
-		//void EnqueueTaskNode_GeneralThread(TaskNode* node);
-		//void EnqueueTaskNode_DedicateThread(TaskNode* node);
+		void CancelWaits() { m_EventManager.CancelWaits(*this); }
 
 		virtual void NotifyChildNodeFinish(TaskNode* childNode) override;
 
 		constexpr castl::shared_mutex& GetMutex() { return m_Mutex; }
 	private:
-		//void ProcessingWorks(uint32_t threadID);
 		void ResetMainThread();
 		void StopMainThread();
 		void ProcessingWorksMainThread();
@@ -325,8 +316,7 @@ namespace thread_management
 		uint32_t m_ProfileGeneration = 0;
 		size_t m_ProfileMarkerCount = 0;
 #endif
-		//castl::vector<DedicateTaskQueue> m_DedicateTaskQueues;
-		castl::shared_mutex m_Mutex;
+		mutable castl::shared_mutex m_Mutex;
 		castl::atomic<uint64_t> m_Frames = 0u;
 		castl::atomic_bool m_Running = true;
 
@@ -336,6 +326,8 @@ namespace thread_management
 
 		castl::vector<GeneralTaskWorker> m_TaskWorkers;
 		castl::deque<SharedTaskQueue> m_SharedTaskQueues; // worker queue references remain stable
+		std::thread::id m_MainThread;
+		SharedTaskQueue* m_MainQueue = nullptr;
 
 		castl::atomic<bool> m_WaitingIdle = false;
 		castl::atomic<uint32_t> m_PendingTaskCount = 0;

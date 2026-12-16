@@ -19525,6 +19525,7 @@ namespace
 			++frames;
 			PublishInjection();
 			ctx->pWindowSystem->UpdateSystem();
+			ctx->pThreadManager->PumpMainThread(64);
 			++pumps;
 			ImGuiIO& io = ImGui::GetIO();
 			// 测试进程的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。

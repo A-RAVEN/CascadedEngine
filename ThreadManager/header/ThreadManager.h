@@ -41,6 +41,14 @@ namespace thread_management
 		// can service their own queues while waiting. Other callers only wait.
 		virtual void WaitAll() = 0;
 		virtual bool TryPostWorker(castl::function<void()> work) noexcept = 0;
+		// One scheduler is one cancellation/failure scope. Wire raw nodes before
+		// publication, and stop editing them before closing. Posted callbacks
+		// retain their exactly-once guarantee even during cancellation.
+		virtual void RequestCancel() = 0;
+		virtual bool CancellationRequested() const noexcept = 0;
+		virtual void CloseAndWait() = 0;
+		// After joining, rethrow the first exception captured in this scope.
+		virtual void RethrowIfFailed() const = 0;
 	};
 
 	class CTask : public TaskBase
@@ -114,6 +122,7 @@ namespace thread_management
 		{
 			return CANAME("CommonTask");
 		}
+		// threadNum includes the initializing main thread.
 		virtual void InitializeThreadCount(caprof::IRuntime* profiler, uint32_t threadNum) = 0;
 		virtual void AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIndices) = 0;
 		virtual void LoopFunction(castl::function<void(TaskScheduler*)> functor, cacore::NameHash const& waitingEvent) = 0;
@@ -123,5 +132,8 @@ namespace thread_management
 		static cacore::NameHash const& WorkerQueueName() { return CANAME("EngineWorkers"); }
 		virtual uint32_t BackgroundWorkerCount() const = 0;
 		virtual bool IsCurrentWorker() const = 0;
+		// The initializing thread may claim up to limit tasks from its main-thread queue.
+		// Explicit waits inside those tasks retain normal scheduler cooperation.
+		virtual uint32_t PumpMainThread(uint32_t limit) = 0;
 	};
 }

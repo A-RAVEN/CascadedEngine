@@ -5,8 +5,12 @@
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
+#include <limits>
+#include <stdexcept>
 #include <unordered_set>
+#include <stdexcept>
 #include <iostream>   // 旧头删掉之后要自己带（本文件用了 castl::cout / std::cerr）
 
 namespace thread_management
@@ -217,17 +221,21 @@ namespace thread_management
             if (m_ScheduleFunctor != nullptr)
             {
                 TaskScheduler_Impl taskScheduler(this, m_OwningManager, m_Allocator);
-                m_ScheduleFunctor(&taskScheduler);
+                try { m_ScheduleFunctor(&taskScheduler); }
+                catch (...)
+                {
+                    taskScheduler.CloseAndWait();
+                    throw;
+                }
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
                 task_latency::CallbackEnded(sample);
 #endif
-                taskScheduler.Finalize();
+                taskScheduler.FinishNested(*this);
             }
         }
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
         task_latency::Ended(sample);
 #endif
-        FinalizeExecution_Internal();
     }
 
     
@@ -307,7 +315,6 @@ namespace thread_management
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
         task_latency::Ended(sample);
 #endif
-        FinalizeExecution_Internal();
     }
 
     ThreadManager_Impl::ThreadManager_Impl() : 
@@ -346,13 +353,30 @@ namespace thread_management
 
     void ThreadManager_Impl::Init(cacore::IModuleManager* pManager)
     {
-		InitializeThreadCount(
-			pManager->GetInstance<caprof::IRuntime>(),
-			castl::max(1u, 5u));
+        constexpr uint32_t defaultWorkers = 4;
+        char configured[16];
+        SetLastError(ERROR_SUCCESS);
+        const auto length = GetEnvironmentVariableA("CASCADED_WORKERS", configured, sizeof(configured));
+        uint32_t backgroundWorkers = defaultWorkers;
+        if (length != 0 || GetLastError() != ERROR_ENVVAR_NOT_FOUND)
+        {
+            if (length == 0 || length >= sizeof(configured))
+                throw std::invalid_argument("CASCADED_WORKERS must be a nonnegative background worker count");
+            const auto* end = configured + length;
+            const auto [parsed, error] = std::from_chars(configured, end, backgroundWorkers);
+            if (error != std::errc{} || parsed != end || backgroundWorkers == (std::numeric_limits<uint32_t>::max)())
+                throw std::invalid_argument("CASCADED_WORKERS must be a nonnegative background worker count");
+        }
+        InitializeThreadCount(pManager->GetInstance<caprof::IRuntime>(), backgroundWorkers + 1);
     }
 
     void ThreadManager_Impl::InitializeThreadCount(caprof::IRuntime* profiler, uint32_t threadNum)
     {
+        if (threadNum == 0)
+            throw std::invalid_argument("Thread count must include the main thread");
+        if (!m_TaskWorkers.empty())
+            throw std::logic_error("Thread manager is already initialized");
+
         m_Profiler = profiler;
         if (profiler)
             caprof::Bind(profiler);
@@ -363,19 +387,6 @@ namespace thread_management
         for (uint32_t i = 0; i < threadNum; ++i)
         {
             m_TaskWorkers.emplace_back(this);
-        }
-        for (uint32_t threadIndex = 1; threadIndex < threadNum; ++threadIndex)
-        {
-            ThreadLocalData threadLocalData;
-            threadLocalData.threadName = L"General Thread " + castl::to_wstring(threadIndex);
-            threadLocalData.threadIndex = threadIndex;
-            m_WorkerThreads.emplace_back(&GeneralTaskWorker::WorkLoopWithThreadLocalData, &m_TaskWorkers[threadIndex], threadLocalData);
-        }
-        {
-            ThreadLocalData threadLocalData;
-            threadLocalData.threadName = L"Main Thread";
-            threadLocalData.threadIndex = 0;
-            m_TaskWorkers[0].SetThreadLocalData(threadLocalData);
         }
 
 		castl::vector <uint32_t> generalThreadIDs;
@@ -391,15 +402,74 @@ namespace thread_management
             castl::vector<uint32_t> background(generalThreadIDs.begin() + 1, generalThreadIDs.end());
             AddTaskQueue(CThreadManager::WorkerQueueName(), background);
         }
+
+        try
+        {
+            for (uint32_t threadIndex = 1; threadIndex < threadNum; ++threadIndex)
+            {
+                ThreadLocalData threadLocalData;
+                threadLocalData.threadName = L"General Thread " + castl::to_wstring(threadIndex);
+                threadLocalData.threadIndex = threadIndex;
+                m_WorkerThreads.emplace_back(&GeneralTaskWorker::WorkLoopWithThreadLocalData,
+                    &m_TaskWorkers[threadIndex], threadLocalData);
+            }
+        }
+        catch (...)
+        {
+            Stop();
+            throw;
+        }
+        ThreadLocalData mainThreadData;
+        mainThreadData.threadName = L"Main Thread";
+        mainThreadData.threadIndex = MAIN_WORKER_ID;
+        m_TaskWorkers[MAIN_WORKER_ID].SetThreadLocalData(mainThreadData);
+        m_MainThread = std::this_thread::get_id();
     }
     void ThreadManager_Impl::AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs)
     {
+        if (!name.Valid() || name.Get().empty())
+            throw std::invalid_argument("Task queue must have a name");
+        if (threadIDs.empty())
+            throw std::invalid_argument("Task queue must have an eligible worker");
+
         castl::unique_lock guard(m_Mutex);
+        if (m_DedicateThreadMap.FindQueue(name))
+            throw std::invalid_argument(std::string("Task queue name is already registered: ") + name.c_str());
+        std::unordered_set<uint32_t> members;
+        for (auto id : threadIDs)
+        {
+            if (id >= m_TaskWorkers.size())
+                throw std::invalid_argument("Task queue contains an out-of-range worker index: " + std::to_string(id));
+            if (!members.insert(id).second)
+                throw std::invalid_argument("Task queue contains a duplicate worker index: " + std::to_string(id));
+        }
+
+        // Finish allocations before handing out references to the new queue.
+        for (auto id : threadIDs)
+            m_TaskWorkers[id].ReserveQueueSlot();
         const auto queueID = m_SharedTaskQueues.size();
         auto& queue = m_SharedTaskQueues.emplace_back(this, threadIDs);
+        try
+        {
+            m_DedicateThreadMap.RegisterQueue(name, queueID);
+        }
+        catch (...)
+        {
+            m_SharedTaskQueues.pop_back();
+            throw;
+        }
         for (auto id : threadIDs)
             m_TaskWorkers[id].AddQueue(queue);
-        m_DedicateThreadMap.SetThreadIndex(name, queueID);
+        if (name == CThreadManager::MainThreadName())
+            m_MainQueue = &queue;
+    }
+
+    bool ThreadManager_Impl::HasQueue(cacore::NameHash const& name) const
+    {
+        if (!name.Valid())
+            return false;
+        castl::shared_lock guard(m_Mutex);
+        return m_DedicateThreadMap.FindQueue(name).has_value();
     }
     CTask_Impl1* ThreadManager_Impl::NewTask()
     {
@@ -433,8 +503,7 @@ namespace thread_management
         TaskScheduler_Impl* newScheduler = new TaskScheduler_Impl(this, this, &m_TaskNodeAllocator);
         return castl::shared_ptr<TaskScheduler>(newScheduler, [](TaskScheduler* pScheduler)
             {
-                pScheduler->WaitAll();
-                delete pScheduler;
+                static_cast<TaskScheduler_Impl*>(pScheduler)->ReleaseOwner();
             });
     }
 
@@ -444,6 +513,43 @@ namespace thread_management
         ResetMainThread();
         EnqueueSetupTask();
         ProcessingWorksMainThread();
+    }
+
+    uint32_t ThreadManager_Impl::PumpMainThread(uint32_t limit)
+    {
+        if (std::this_thread::get_id() != m_MainThread)
+            throw std::logic_error("PumpMainThread requires the initializing thread");
+        if (limit == 0)
+            return 0;
+
+        struct RestoreThreadData
+        {
+            std::optional<ThreadLocalData> previous;
+            ~RestoreThreadData()
+            {
+                if (previous)
+                    g_ThreadLocalData = std::move(*previous);
+            }
+        } binding;
+        if (g_ThreadLocalData.manager != this)
+        {
+            binding.previous.emplace(std::move(g_ThreadLocalData));
+            g_ThreadLocalData = {};
+            g_ThreadLocalData.manager = this;
+        }
+
+        uint32_t processed = 0;
+        TaskNode* node = nullptr;
+        while (processed < limit && m_Running && m_MainQueue->TryDeque(node))
+        {
+#if CA_PROFILE_ENABLED
+            ProfileWorkerName();
+#endif
+            CA_PROFILE_SCOPE("Worker execute");
+            node->Run();
+            ++processed;
+        }
+        return processed;
     }
 
     void ThreadManager_Impl::Stop()
@@ -492,8 +598,10 @@ namespace thread_management
         task_latency::publishingSample = task_latency::Find(node->m_Name);
 #endif
         castl::shared_lock guard(m_Mutex);
-        auto queueID = m_DedicateThreadMap.GetThreadIndex(node->m_ThreadKey);
-        m_SharedTaskQueues[queueID].EnqueueTaskNodes({node});
+        const auto queueID = m_DedicateThreadMap.FindQueue(node->m_ThreadKey);
+        if (!node->m_ThreadKey.Valid() || !queueID)
+            throw std::invalid_argument("Task queue is not registered");
+        m_SharedTaskQueues[*queueID].EnqueueTaskNodes({node});
     }
 
     void ThreadManager_Impl::SignalEvent(cacore::NameHash const& eventName, uint64_t signalFrame)
@@ -588,7 +696,7 @@ namespace thread_management
     void TaskParallelFor_Impl::Release()
     {
         m_JobCount.store(0, castl::memory_order_seq_cst);
-        //m_TaskList.clear();
+        m_Functor = nullptr;
         Release_Internal();
     }
 
@@ -603,18 +711,22 @@ namespace thread_management
         if (m_JobCount > 0 && m_Functor != nullptr)
         {
             TaskScheduler_Impl taskScheduler(this, m_OwningManager, m_Allocator);
-            for (uint32_t taskId = 0; taskId < m_JobCount; ++taskId)
+            try
             {
-                taskScheduler.NewTask()
-                    ->Name("Parallal For Task")
-                    ->Functor([functor = m_Functor, taskId]()
-                    {
-                        functor(taskId);
-                    });
+                for (uint32_t taskId = 0; taskId < m_JobCount; ++taskId)
+                {
+                    taskScheduler.NewTask()
+                        ->Name("Parallel For Task")
+                        ->Functor([functor = m_Functor, taskId]() { functor(taskId); });
+                }
             }
-            taskScheduler.Finalize();
+            catch (...)
+            {
+                taskScheduler.CloseAndWait();
+                throw;
+            }
+            taskScheduler.FinishNested(*this);
         }
-        FinalizeExecution_Internal();
 
     }
     TaskNodeAllocator::TaskNodeAllocator(ThreadManager_Impl* owningManager) :  
@@ -686,107 +798,6 @@ namespace thread_management
         std::cout << "taskGraphs: " << m_TaskGraphPool.GetPoolSize() << ";  " << m_TaskGraphPool.GetEmptySpaceSize() << std::endl;
     }
 
-    /*void DedicateTaskQueue::Stop()
-    {
-        {
-            castl::lock_guard<castl::mutex> guard(m_Mutex);
-            m_Stop = true;
-            m_ConditionalVariable.notify_all();
-        }
-    }
-    void DedicateTaskQueue::NotifyAll()
-    {
-        castl::lock_guard<castl::mutex> guard(m_Mutex);
-        m_ConditionalVariable.notify_all();
-    }
-    void DedicateTaskQueue::Reset()
-    {
-        castl::lock_guard<castl::mutex> guard(m_Mutex);
-		m_Stop = false;
-    }
-    void DedicateTaskQueue::InlineWorkLoop(TaskScheduler_Impl* taskScheduler)
-    {
-        castl::atomic_thread_fence(castl::memory_order_acq_rel);
-        while (!(m_Stop || taskScheduler->IsFinished()))
-        {
-            TaskNode* pNode = nullptr;
-            {
-                castl::unique_lock<castl::mutex> lock(m_Mutex);
-                m_ConditionalVariable.wait_for(lock, std::chrono::seconds(3), [this, taskScheduler]()
-                    {
-                        if (m_Stop)
-                            return true;
-                        if (!m_Queue.empty())
-                            return true;
-                        if (taskScheduler->IsFinished())
-                            return true;
-                        else
-                            return false;
-                    });
-                if (m_Stop || taskScheduler->IsFinished())
-                {
-                    return;
-                }
-                if (m_Queue.empty())
-                    continue;
-                pNode = m_Queue.front();
-                m_Queue.pop_front();
-            }
-            if (pNode)
-            {
-                pNode->Execute_Internal();
-                pNode->ReleaseSelf();
-            }
-        }
-    }
-    void DedicateTaskQueue::WorkLoop(ThreadLocalData const& threadLocalData)
-    {
-        g_ThreadLocalData = threadLocalData;
-
-        HRESULT r;
-        r = SetThreadDescription(
-            GetCurrentThread(),
-            g_ThreadLocalData.threadName.c_str()
-        );
-
-        while (!m_Stop)
-        {
-            TaskNode* pNode = nullptr;
-            {
-                castl::unique_lock<castl::mutex> lock(m_Mutex);
-                m_ConditionalVariable.wait(lock, [this]()
-                    {
-                        return m_Stop || !m_Queue.empty();
-                    });
-                if (m_Queue.empty() || m_Stop)
-                {
-                    continue;
-                }
-                pNode = m_Queue.front();
-                m_Queue.pop_front();
-            }
-            if (pNode)
-            {
-                pNode->Execute_Internal();
-                pNode->ReleaseSelf();
-            }
-        }
-    }*/
-    //void DedicateTaskQueue::EnqueueTaskNodes(castl::array_ref<TaskNode*> const& nodeDeque)
-    //{
-    //    {
-    //        castl::lock_guard<castl::mutex> guard(m_Mutex);
-    //        EnqueueTaskNodes_NoLock(nodeDeque);
-    //        m_ConditionalVariable.notify_all();
-    //    }
-    //}
-    //void DedicateTaskQueue::EnqueueTaskNodes_NoLock(castl::array_ref<TaskNode*> const& nodeDeque)
-    //{
-    //    for (TaskNode* itrNode : nodeDeque)
-    //    {
-    //        m_Queue.push_back(itrNode);
-    //    }
-    //}
     void TaskNodeEventManager::SignalEvent(ThreadManager_Impl& threadManager, cacore::NameHash const& eventKey, uint64_t signalFrame)
     {
         castl::vector<TaskNode*> ready;
@@ -811,6 +822,7 @@ namespace thread_management
         if (!node->m_EventName.Valid())
             return true;
         castl::lock_guard guard(m_Mutex);
+        if (node->Skipped()) return true;
         auto& event = m_Events[node->m_EventName];
         if (event.hasSignal && event.signaledFrame >= node->GetCurrentFrame())
             return true;
@@ -818,9 +830,91 @@ namespace thread_management
         return false;
     }
 
+    void TaskNodeEventManager::CancelWaits(ThreadManager_Impl& manager)
+    {
+        // Claim a waiter under the same lock as SignalEvent. Never run callbacks
+        // or notify workers while holding the event lock.
+        castl::vector<TaskNode*> removed;
+        {
+            castl::lock_guard lock(m_Mutex);
+            for (auto& [name, event] : m_Events)
+                std::erase_if(event.waiting, [&](TaskNode* node) {
+                    if (!node->Skipped()) return false;
+                    removed.push_back(node);
+                    return true;
+                });
+        }
+        for (auto* node : removed) manager.EnqueueReadyNode(node);
+    }
+
     TaskScheduler_Impl::TaskScheduler_Impl(TaskBaseObject* owner, ThreadManager_Impl* owningManager, TaskNodeAllocator* allocator)
         : m_Owner(owner), m_OwningManager(owningManager), m_Allocator(allocator)
     {
+        if (auto* graph = dynamic_cast<TaskNode*>(owner)) m_Parent = graph->m_Scope;
+    }
+
+    bool TaskScheduler_Impl::Includes(const TaskScheduler_Impl* scope) const noexcept
+    {
+        for (auto* s = this; s; s = s->m_Parent)
+            if (s == scope) return true;
+        return false;
+    }
+
+    bool TaskScheduler_Impl::CancellationRequested() const noexcept
+    {
+        for (auto* s = this; s; s = s->m_Parent)
+            if (s->m_Canceled.load()) return true;
+        return false;
+    }
+
+    void TaskScheduler_Impl::RequestCancel()
+    {
+        if (!m_Canceled.exchange(true)) m_OwningManager->CancelWaits();
+    }
+
+    void TaskScheduler_Impl::CloseAndWait()
+    {
+        if (TaskNode::WaitingOnSelf(this)) throw std::logic_error("Cannot close the current task scope");
+        {
+            castl::lock_guard guard(m_Mutex);
+            m_Closed = true;
+        }
+        RequestCancel();
+        Finalize();
+    }
+
+    void TaskScheduler_Impl::RecordFailure(std::exception_ptr failure)
+    {
+        castl::lock_guard guard(m_Mutex);
+        if (!m_Failure) m_Failure = std::move(failure);
+    }
+
+    void TaskScheduler_Impl::RethrowIfFailed() const
+    {
+        castl::lock_guard guard(m_Mutex);
+        if (m_Failure) std::rethrow_exception(m_Failure);
+    }
+
+    void TaskScheduler_Impl::FinishNested(TaskNode& parent)
+    {
+        Finalize();
+        if (CancellationRequested()) parent.m_Blocked = true;
+        RethrowIfFailed();
+    }
+
+    void TaskScheduler_Impl::ReleaseOwner()
+    {
+        if (TaskNode::WaitingOnSelf(this))
+        {
+            // A published callback may hold the last shared reference. The
+            // active node keeps the count nonzero until after this returns.
+            Submit({}, true);
+            castl::lock_guard guard(m_Mutex);
+            m_RetireWhenIdle = true;
+            return;
+        }
+        Finalize();
+        delete this;
     }
 
     bool TaskScheduler_Impl::TryPostWorker(castl::function<void()> work) noexcept
@@ -831,7 +925,9 @@ namespace thread_management
         try
         {
             castl::unique_lock lock(m_Mutex);
+            if (m_Closed) return false;
             task = m_Allocator->NewTask(this);
+            task->m_MustRun = true;
             task->Thread(CThreadManager::WorkerQueueName())->Functor(std::move(work));
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
             if (const auto* name = task_latency::PostedTaskName())
@@ -895,6 +991,23 @@ namespace thread_management
         for (auto* item : batch)
         {
             auto* node = dynamic_cast<TaskNode*>(item);
+            if (m_OwningManager->HasQueue(node->m_ThreadKey)) continue;
+            RecordFailure(std::make_exception_ptr(std::invalid_argument(
+                std::string("Unregistered task queue: ") +
+                (node->m_ThreadKey.Valid() ? node->m_ThreadKey.c_str() : "<invalid>"))));
+            // Retire the whole rejected batch through the normal dependency
+            // path. These nodes have no user code or success signals to run.
+            for (auto* rejected : batch)
+            {
+                auto* skip = dynamic_cast<TaskNode*>(rejected);
+                skip->m_Blocked = true;
+                skip->m_ThreadKey = CThreadManager::CommonTaskName();
+            }
+            break;
+        }
+        for (auto* item : batch)
+        {
+            auto* node = dynamic_cast<TaskNode*>(item);
             node->m_Running.store(TaskNodeState::ePending);
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
             task_latency::Submitted(task_latency::Find(node->m_Name));
@@ -923,6 +1036,7 @@ namespace thread_management
 
     void TaskScheduler_Impl::WaitForCompletion()
     {
+        if (TaskNode::WaitingOnSelf(this)) throw std::logic_error("Cannot wait on the current task scope");
         castl::unique_lock lock(m_Mutex);
         if (IsFinished())
             return;
@@ -944,41 +1058,46 @@ namespace thread_management
 
     void TaskScheduler_Impl::NotifyChildNodeFinish(TaskNode*)
     {
-        castl::lock_guard lock(m_Mutex);
+        castl::unique_lock lock(m_Mutex);
         if (--m_PendingTaskCount == 0)
         {
             m_Completed.notify_all();
             for (auto* worker : m_WaitingWorkers)
                 worker->Notify();
+            if (m_RetireWhenIdle)
+            {
+                lock.unlock();
+                delete this;
+            }
         }
     }
 
-    CTask* TaskScheduler_Impl::NewTask()
+    template<class T> T* TaskScheduler_Impl::Prepare(T* task)
     {
-        auto result = m_Allocator->NewTask(this);
+        try
         {
             castl::unique_lock guard(m_Mutex);
-            m_SubTasks.push_back(result);
+            if (m_Closed) throw std::logic_error("Task scope is closed");
+            m_SubTasks.push_back(task);
+            return task;
         }
-        return result;
+        catch (...)
+        {
+            task->ReleaseSelf();
+            throw;
+        }
+    }
+    CTask* TaskScheduler_Impl::NewTask()
+    {
+        return Prepare(m_Allocator->NewTask(this));
     }
     TaskParallelFor* TaskScheduler_Impl::NewTaskParallelFor()
     {
-        auto result = m_Allocator->NewTaskParallelFor(this);
-        {
-            castl::unique_lock guard(m_Mutex);
-            m_SubTasks.push_back(result);
-        }
-        return result;
+        return Prepare(m_Allocator->NewTaskParallelFor(this));
     }
     CTaskGraph* TaskScheduler_Impl::NewTaskGraph()
     {
-        auto result = m_Allocator->NewTaskGraph(this);
-        {
-            castl::unique_lock guard(m_Mutex);
-            m_SubTasks.push_back(result);
-        }
-        return result;
+        return Prepare(m_Allocator->NewTaskGraph(this));
     }
     void TaskScheduler_Impl::WaitAll()
     {
@@ -1080,9 +1199,15 @@ namespace thread_management
             ProfileWorkerName();
 #endif
             CA_PROFILE_SCOPE("Worker execute");
-            node->Execute_Internal();
-            node->ReleaseSelf();
+            node->Run();
         }
+    }
+
+    void GeneralTaskWorker::ReserveQueueSlot()
+    {
+        castl::lock_guard lock(m_WorkerMutex);
+        if (m_Queues.size() == m_Queues.capacity())
+            m_Queues.reserve(m_Queues.empty() ? 1 : 2 * m_Queues.size());
     }
 
     void GeneralTaskWorker::AddQueue(SharedTaskQueue& queue)
