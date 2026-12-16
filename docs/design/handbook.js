@@ -111,6 +111,49 @@ function compareDraws() {
 $('#draw-count').onchange = compareDraws;
 compareDraws();
 
+// Orthographic visibility diagram. The four illustrative centers use world coordinates.
+function showVisibility() {
+  const frame = Number($('#camera-frame').value);
+  const cx = (frame - 12) / 32, cy = (frame * 3 % 17 - 8) / 32;
+  const filtered = Math.floor(frame / 4) % 3;
+  const reverse = $('#tie-order').getAttribute('aria-pressed') === 'true';
+  const items = [
+    {id:'A', x:-.08, y:0, z:3, material:1, color:'#19cfb6'},
+    {id:'B', x:.08, y:0, z:3, material:1, color:'#ff963d'},
+    {id:'C', x:-1.22, y:-.36, z:6, material:2, color:'#7989eb'},
+    {id:'D', x:1.15, y:.28, z:5, material:0, color:'#e05e98'}
+  ];
+  const visible = items.filter(p => p.material !== filtered &&
+    Math.abs(p.x - cx) <= 1.25 && p.y - cy >= -1.5 && p.y - cy <= 1.25);
+  if (reverse) visible.reverse();
+  visible.sort((a,b) => b.z - a.z);
+  function triangle(p, x, y, scale, opacity) {
+    const shape = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    shape.setAttribute('points', '-.25,.25 .25,.25 0,-.5');
+    shape.setAttribute('transform', `translate(${x} ${y}) scale(${scale})`);
+    shape.setAttribute('fill', p.color);
+    shape.setAttribute('opacity', opacity);
+    return shape;
+  }
+  $('#camera-box').setAttribute('transform', `translate(${58+cx*66} ${52-cy*66})`);
+  $('#world-items').replaceChildren(...items.map(p =>
+    triangle(p,124+p.x*66,118-p.y*66,66,visible.includes(p) ? .84 : .25)));
+  $('#screen-items').replaceChildren(...visible.map(p =>
+    triangle(p,378+(p.x-cx)*96,118-(p.y-cy)*96,96,.65)));
+  $('#frame-number').textContent = frame;
+  const order = visible.map(p => p.id).join(' → ') || '无';
+  $('#visibility-order').textContent = `过滤材质 ${filtered}，绘制顺序为 ${order}。`;
+}
+$('#tie-order').onclick = () => {
+  const button = $('#tie-order');
+  const reversed = button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-pressed', String(reversed));
+  button.textContent = reversed ? '恢复稳定顺序' : '颠倒同深度顺序';
+  showVisibility();
+};
+$('#camera-frame').oninput = showVisibility;
+showVisibility();
+
 // Both halves of the example belong in the same compilation unit.
 const copyPipeline = document.createElement('button');
 copyPipeline.textContent = '复制完整 Game.cs';

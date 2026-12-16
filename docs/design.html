@@ -439,6 +439,33 @@ bool accepted = await start();</code></pre>
 <p>四后台线程下，观察到空闲后向共享后台队列投递，入队至开始 P50 为 1.8 μs、P95 为 5.4 μs。四个生产者同时投递时相应为 15.6 和 35.3 μs。这段延迟还包括排队、锁竞争和操作系统调度。优先处理重复构造集合。单个任务的对照无法确定差异。</p>
 <p>如果任务需要分批解锁不同依赖，请遵守原来的发布顺序。<a href="../openspec/changes/archive/2026-12-17-audit-task-dispatch-overheads/evidence/report.html">查看分段计时与分配诊断</a>。</p>
 
+<h3 id="visibility-demo">相机移动时，工作线程该交回什么？</h3>
+<p>把顶点和材质编号复制到只读输入。每个工作线程负责连续的一段实例，交回通过筛选的顶点、颜色、深度和原始编号。只有所有分块都成功，构图者才按原始编号合并，再按深度从远到近稳定排序。这样同深度的三角形始终按场景顺序叠加。</p>
+<div class="demo">
+<div class="demohead"><strong>四个实例的正交视口示意</strong><button type="button" id="tie-order" aria-pressed="false">颠倒同深度顺序</button></div>
+<svg viewBox="0 0 504 254" width="100%" role="img" aria-label="左侧为场景与移动视口，右侧为裁剪后的透明叠加效果">
+<defs><clipPath id="viewport-clip"><rect x="282" y="22" width="192" height="192"/></clipPath></defs>
+<rect x="282" y="22" width="192" height="192" fill="#172838"/>
+<g id="world-items"></g>
+<rect id="camera-box" x="0" y="0" width="132" height="132" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="5 3"/>
+<g id="screen-items" clip-path="url(#viewport-clip)"></g>
+<g fill="currentColor" font-size="14" text-anchor="middle"><text x="124" y="240">场景与视口边界</text><text x="378" y="240">半透明叠加</text></g>
+</svg>
+<label for="camera-frame">拖动相机到第 <output id="frame-number" for="camera-frame">0</output> 帧</label>
+<input type="range" min="0" max="23" value="0" step="1" id="camera-frame">
+<p id="visibility-order" aria-live="polite"></p>
+<p>青色 A 和橙色 B 处于同一深度。先在第 0 帧切换顺序，观察交叠部分。再拖到第 4 帧，此时材质 1 被过滤，两者同时消失。虚线框外的三角形只有在三个顶点全部越过同一平面时才会被剔除。</p>
+</div>
+
+<h4>什么时候值得分块？</h4>
+<p>从 Mesh3D 的单个三角形扩展出两档可控场景。相机连续移动，每四帧更换材质掩码。每 1,024 项一块，以各实例原始编号校验结果。两后端共 240 个进程、11,520 个计时帧，所有候选都通过独立参考和逐帧读回。故意反转同深度顺序时像素发生变化。</p>
+<table><thead><tr><th>实例数</th><th>每帧保留</th><th>测试中值得关注的成本</th></tr></thead><tbody>
+<tr><td>4,097</td><td>126 至 166</td><td>仅 5 个分块，其中尾块只有一项。任务投递和汇合可能比筛选耗时更长。</td></tr>
+<tr><td>32,769</td><td>127 至 178</td><td>按原始索引为每个实例预留 80 字节。仅一份输出约 2.5 MiB，汇合时还要复制。</td></tr>
+</tbody></table>
+<p>32 组配对中，总耗时中位数均未达到判定门槛。D3D12 四后台线程处理 32,769 个实例时，execution 的准备中位数降低 31.2%，P95 降低 33.4%。同一后端单后台线程的托管组在该规模下准备 P95 增加 25.8%，总耗时 P95 增加 22.7%。Vulkan 四后台线程下，4,097 项 ParallelFor 的准备 P95 增加 99.4%。保留工程现有执行策略。</p>
+<p>计时从创建输出数组到图的 GPU 完成点，逐帧读回另计。没有交换链和编辑器界面。可以优先尝试让分块只交回可见项，再测压紧和合并成本。<a href="../openspec/changes/archive/2026-12-17-validate-scene-visibility-preparation/evidence/report.html">查看移动视口的逐组数据和测量边界</a></p>
+
 <h3 id="task-granularity">独立工作怎样选粒度？</h3>
 <p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
 <p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>

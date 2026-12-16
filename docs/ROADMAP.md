@@ -288,7 +288,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | T7a | `audit-ecs-writeback-cost` | 04:40 | 已归档。20 进程 6000 帧。16,384 实体全动时校验 588 μs、写入 327 μs，稀疏组投影 610 μs。 |
 | T7b | `optimize-ecs-batch-writeback` | 05:10 | 已归档。异步移动示例按交集比例选择写回方式，两稠密组合计耗时 P50 分别降约 50% 和 46%。 |
 | T8 | `audit-task-dispatch-overheads` | 05:45 | 已归档。确认预建任务逐项发布时重复建表，512 项稳定申请约 7.44 MB，后续单独优化。 |
-| T9 | `validate-scene-visibility-preparation` | 06:35 | 真实场景下的剔除、排序及连续帧。 |
+| T9 | `validate-scene-visibility-preparation` | 06:35 | 已归档。两后端 11,520 个计时帧逐帧匹配。32 组总耗时中位数均无确定收益，维持原策略。 |
 | T10 | `validate-multi-texture-loading` | 07:05 | 大型多纹理联合加载与缓存状态。 |
 | T8b | `optimize-explicit-task-submission` | 07:25 | 优化显式提交重复建表，保护部分提交、重复输入和原有顺序。 |
 | T7c | `evaluate-selective-scene-projection` | 07:45 | 按需投影，与完整投影对照低匹配负载、场景重排与外部编辑。 |

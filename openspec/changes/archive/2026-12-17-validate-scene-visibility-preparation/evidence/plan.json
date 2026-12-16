@@ -1,0 +1,401 @@
+{
+  "title": "T9 · 连续视口的剔除、稳定排序和绘制",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5",
+  "files": [
+    "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+    "out/build/x64-relWithDebugInfo/bin/ThreadManager.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll",
+    "out/build/x64-relWithDebugInfo/bin/VulkanRenderBackend.dll",
+    "out/build/x64-relWithDebugInfo/bin/D3D12RenderBackend.dll",
+    "Test/GPUBackendTester/GraphBuilderFixture/TestPreparedDraw.slang",
+    "Samples/Mesh3D/CAResources/Triangle.scene"
+  ],
+  "groups": [
+    {
+      "name": "Vulkan · 原生可见性",
+      "variants": [
+        "serial",
+        "graph",
+        "parallel",
+        "execution"
+      ],
+      "workers": 1,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "1",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "vulkan",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "vulkan",
+          4097
+        ],
+        [
+          "vulkan",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "vulkan/4097": "2256358172868764532",
+        "vulkan/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "Vulkan · 托管可见性",
+      "variants": [
+        "managed-serial",
+        "managed-switch"
+      ],
+      "workers": 1,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "1",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "vulkan",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "vulkan",
+          4097
+        ],
+        [
+          "vulkan",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "vulkan/4097": "2256358172868764532",
+        "vulkan/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "Vulkan · 原生可见性",
+      "variants": [
+        "serial",
+        "graph",
+        "parallel",
+        "execution"
+      ],
+      "workers": 4,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "4",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "vulkan",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "vulkan",
+          4097
+        ],
+        [
+          "vulkan",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "vulkan/4097": "2256358172868764532",
+        "vulkan/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "Vulkan · 托管可见性",
+      "variants": [
+        "managed-serial",
+        "managed-switch"
+      ],
+      "workers": 4,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "4",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "vulkan",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "vulkan",
+          4097
+        ],
+        [
+          "vulkan",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "vulkan/4097": "2256358172868764532",
+        "vulkan/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "D3D12 · 原生可见性",
+      "variants": [
+        "serial",
+        "graph",
+        "parallel",
+        "execution"
+      ],
+      "workers": 1,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "1",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "d3d12",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "d3d12",
+          4097
+        ],
+        [
+          "d3d12",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "d3d12/4097": "2256358172868764532",
+        "d3d12/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "D3D12 · 托管可见性",
+      "variants": [
+        "managed-serial",
+        "managed-switch"
+      ],
+      "workers": 1,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "1",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "d3d12",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "d3d12",
+          4097
+        ],
+        [
+          "d3d12",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "d3d12/4097": "2256358172868764532",
+        "d3d12/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "D3D12 · 原生可见性",
+      "variants": [
+        "serial",
+        "graph",
+        "parallel",
+        "execution"
+      ],
+      "workers": 4,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "4",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "d3d12",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "d3d12",
+          4097
+        ],
+        [
+          "d3d12",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "d3d12/4097": "2256358172868764532",
+        "d3d12/32769": "14086995032769754496"
+      }
+    },
+    {
+      "name": "D3D12 · 托管可见性",
+      "variants": [
+        "managed-serial",
+        "managed-switch"
+      ],
+      "workers": 4,
+      "env": {
+        "CA_DRAW_VARIANT": "{variant}",
+        "CASCADED_WORKERS": "4",
+        "CA_DRAW_ASSEMBLY": "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "CA_VISIBILITY_SCENE": "Samples/Mesh3D/CAResources/Triangle.scene"
+      },
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe",
+        "--test",
+        "TestDrawPreparation",
+        "--backend",
+        "d3d12",
+        "--headless",
+        "1",
+        "--report",
+        "test_output/TestDrawPreparation_result.json"
+      ],
+      "cases": [
+        [
+          "d3d12",
+          4097
+        ],
+        [
+          "d3d12",
+          32769
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "stable": 24,
+        "reversed_ties": 1,
+        "interrupted": 2,
+        "stale_submissions": 0
+      },
+      "min_samples": 24,
+      "expected": {
+        "d3d12/4097": "2256358172868764532",
+        "d3d12/32769": "14086995032769754496"
+      }
+    }
+  ]
+}

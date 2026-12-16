@@ -1,0 +1,5 @@
+2026-12-17 · T9
+
+与 T6c 一致，CASCADED_STDEXEC_SOURCE 指向 fc5937a544db908edbde37c9aa67b8d308e6a788。build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功。dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll>，修复测试场景浮点元组推断后 0 警告 0 错误。执行前另用四个后台线程各运行两后端六路径，旧 T6c 三组读回摘要未变。
+仓库根目录运行 python -B Tools/compare_execution_workloads.py <本 evidence 目录>。--replay 从 samples.json.gz 离线复算。输入、构建和采样参数见 plan.json，原始证据中记录二进制和输入指纹。每组交替顺序、五对同版噪声与每个候选五对实测。两后端包含 240 个独立进程，11,520 帧正式样本。4,097 / 32,769 实例对应原始序号与像素联合摘要 2256358172868764532 / 14086995032769754496。跨后端相同。每帧读回均与对应的独立串行参考逐字节一致。960 次注入未提交或发布部分结果，后续逆序准备正常。
+手册交互独立示意 4 项。node --check 验证脚本，模拟节点覆盖 24 个相机位置与 48 次切换。同深度隐藏帧切换不影响可见输出。

@@ -21,7 +21,6 @@ namespace draw_preparation
     namespace
     {
         using Clock = std::chrono::steady_clock;
-        constexpr uint32_t blockSize = 8;
 
         enum class Method { Serial, Graph, Parallel, Execution };
         enum class Outcome { Pending, Value, Failed, Canceled };
@@ -83,6 +82,28 @@ namespace draw_preparation
             return {ordinal, (ordinal / 2) % 7,
                 {x - 0.375f, y - 0.375f, 0.5f, x + 0.375f, y - 0.375f, 0.5f, x, y + 0.375f, 0.5f},
                 {r, g, b, r, g, b, r, g, b}};
+        }
+
+        Packet VisiblePacket(const Instance& item, uint32_t ordinal, int frame)
+        {
+            constexpr Packet hidden{0, UINT32_MAX, {}, {}};
+            if (item.material >= 3 || item.material == static_cast<uint32_t>((frame / 4) % 3)) return hidden;
+
+            Packet p{};
+            unsigned outside = 63;
+            for (int i = 0; i < 9; i += 3)
+            {
+                float x = p.positions[i] = item.positions[i] - (frame - 12) / 32.f;
+                float y = p.positions[i + 1] = item.positions[i + 1] - (frame * 3 % 17 - 8) / 32.f;
+                float z = p.positions[i + 2] = item.positions[i + 2];
+                outside &= (x < -1) | ((x > 1) << 1) | ((y < -1) << 2) |
+                    ((y > 1) << 3) | ((z < 0) << 4) | ((z > 1) << 5);
+            }
+            if (outside) return hidden;
+            p.ordinal = ordinal;
+            p.key = 7 - static_cast<uint32_t>(p.positions[2] * 8);
+            for (int i = 0; i < 9; ++i) p.colors[i] = item.colors[i % 3];
+            return p;
         }
 
         uint64_t Elapsed(Clock::time_point begin, Clock::time_point end)
@@ -188,8 +209,9 @@ namespace draw_preparation
     }
 
     bool PrepareNative(CThreadManager& pool, std::string_view variant, uint32_t count,
-        int mode, Packet* output, Stats& stats)
+        int mode, Packet* output, Stats& stats, const Instance* scene, int frame)
     {
+        const uint32_t blockSize = scene ? 1024 : 8;
         const auto method = ParseMethod(variant);
         if (mode < 0 || mode > 3 || (count && !output))
             throw std::invalid_argument("Invalid draw preparation arguments");
@@ -227,7 +249,8 @@ namespace draw_preparation
             }
             const auto first = i * blockSize;
             const auto end = first + (std::min)(blockSize, count - first);
-            for (auto ordinal = first; ordinal < end; ++ordinal) packets[ordinal] = MakePacket(ordinal);
+            for (auto ordinal = first; ordinal < end; ++ordinal)
+                packets[ordinal] = scene ? VisiblePacket(scene[ordinal], ordinal, frame) : MakePacket(ordinal);
             block.finished = Clock::now();
             block.outcome.store(Outcome::Value, std::memory_order_release);
             if (mode == 1 && reverseRemaining.fetch_sub(1, std::memory_order_relaxed) != i + 1)

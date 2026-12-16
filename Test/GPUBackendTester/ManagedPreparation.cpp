@@ -65,6 +65,20 @@ namespace draw_preparation
         return result == 1;
     }
 
+    void Managed::LoadVisibility(Instance* output, uint32_t count) const
+    {
+        if (entry(4, output, static_cast<int>(count), sizeof(Instance), nullptr, nullptr) != 1)
+            throw std::runtime_error("Failed to load the visibility scene");
+    }
+
+    bool Managed::PrepareVisibility(bool parallel, int frame, uint32_t count, int mode, Packet* output, Stats& stats) const
+    {
+        auto result = entry(parallel ? 6 : 5, reinterpret_cast<void*>(static_cast<uintptr_t>(frame)),
+            static_cast<int>(count), mode, output, &stats);
+        if (result < 0) throw std::runtime_error("Managed visibility preparation failed");
+        return result == 1;
+    }
+
     void Managed::Close()
     {
         auto run = entry;

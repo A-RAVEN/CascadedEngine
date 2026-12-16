@@ -178,7 +178,26 @@ namespace prepared_test
                     Ns(prepared, merged), Ns(merged, built), Ns(built, issued), Ns(issued, end)};
         }
     };
+
+    template<size_t N>
+    void WriteMetrics(std::ostream& out, const TestContext& ctx, std::string_view variant,
+        uint32_t workers, uint64_t peak, uint32_t count, uint64_t checksum,
+        const std::array<Owner::Times, N>& timings)
+    {
+        out << "EXEC_RESULT {\"case\":\"" << ctx.backendName.c_str() << "\",\"variant\":\"" << variant
+            << "\",\"workers\":" << workers << ",\"participants\":" << peak << ",\"n\":" << count
+            << ",\"checksum\":\"" << checksum << "\",\"metrics\":{";
+        const char* names[]{"total_ns","prepare_ns","join_ns","cpu_ns","merge_ns","record_ns","submit_ns","wait_ns"};
+        for (size_t m = 0; m < std::size(names); ++m)
+        {
+            out << (m ? ",\"" : "\"") << names[m] << "\":[";
+            for (size_t i = 0; i < N; ++i) out << (i ? "," : "") << timings[i][m];
+            out << ']';
+        }
+    }
 }
+
+#include "VisibilityPreparation.inc"
 
 void TestDrawPreparation(TestContext& ctx)
 {
@@ -193,6 +212,8 @@ void TestDrawPreparation(TestContext& ctx)
     auto& pool = *ctx.pThreadManager;
     auto workers = pool.BackgroundWorkerCount();
     Require(workers > 0, "draw test needs workers");
+    if (GetEnvironmentVariableW(L"CA_VISIBILITY_SCENE", nullptr, 0))
+        return TestVisibility(ctx, variant, managed);
     std::unique_ptr<Managed> bridge;
     if (managed) bridge = std::make_unique<Managed>(pool);
     Owner owner(ctx);
@@ -261,16 +282,7 @@ void TestDrawPreparation(TestContext& ctx)
         }
 
         std::ostringstream out;
-        out << "EXEC_RESULT {\"case\":\"" << ctx.backendName.c_str() << "\",\"variant\":\"" << variant
-            << "\",\"workers\":" << workers << ",\"participants\":" << peak << ",\"n\":" << n
-            << ",\"checksum\":\"" << Fnv1aBytes(pixels) << "\",\"metrics\":{";
-        const char* names[]{"total_ns","prepare_ns","join_ns","cpu_ns","merge_ns","record_ns","submit_ns","wait_ns"};
-        for (size_t m = 0; m < std::size(names); ++m)
-        {
-            out << (m ? ",\"" : "\"") << names[m] << "\":[";
-            for (int i = 0; i < samples; ++i) out << (i ? "," : "") << timings[i][m];
-            out << ']';
-        }
+        WriteMetrics(out, ctx, variant, workers, peak, n, Fnv1aBytes(pixels), timings);
         out << "},\"checks\":{\"verified\":1,\"pixels\":" << visible
             << ",\"stable\":" << samples << ",\"reversed\":" << (n ? 1 : 0)
             << ",\"interrupted\":" << (n == 17 ? 2 : 0) << ",\"stale_submissions\":0}}";

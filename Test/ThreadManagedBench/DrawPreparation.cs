@@ -7,7 +7,7 @@ using static ThreadManagedBench.Program;
 
 namespace ThreadManagedBench;
 
-public static class DrawPreparation
+public static partial class DrawPreparation
 {
     private const int BlockSize = 8;
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
@@ -35,6 +35,9 @@ public static class DrawPreparation
                 1 => Prepare(count, mode, output, stats, parallel: false),
                 2 => Prepare(count, mode, output, stats, parallel: true),
                 3 => Close(),
+                4 => ExportVisibility(pool, count, mode, output, stats),
+                5 => PrepareVisibility(pool, count, mode, output, stats, parallel: false),
+                6 => PrepareVisibility(pool, count, mode, output, stats, parallel: true),
                 _ => throw new ArgumentOutOfRangeException(nameof(op)),
             };
         }
@@ -85,6 +88,7 @@ public static class DrawPreparation
         finally
         {
             active.Dispose();
+            ClearVisibility();
             scene = null;
             host = null;
             owner = 0;
@@ -94,17 +98,18 @@ public static class DrawPreparation
         return 1;
     }
 
-    private static int Prepare(int count, int mode, nint output, nint stats, bool parallel)
+    private static int Prepare(int count, int mode, nint output, nint stats, bool parallel, VisibilityFrame? visibility = null)
     {
         var active = GetOwner();
         var scope = scene!.Tasks;
         Check(count >= 0 && mode is >= 0 and <= 3 && stats != 0 && (count == 0 || output != 0),
             "Invalid draw preparation arguments.");
-        Check(mode < 2 || count > BlockSize, "An interrupted batch needs a successful sibling block.");
+        int blockSize = visibility == null ? BlockSize : VisibilityBlockSize;
+        Check(mode < 2 || count > blockSize, "An interrupted batch needs a successful sibling block.");
         WriteStats(stats, 0, 0, 0);
         using var cancel = mode == 3 ? new CancellationTokenSource() : null;
         long start = Stopwatch.GetTimestamp();
-        var batch = new Batch(active, owner, count, mode, parallel, cancel);
+        var batch = new Batch(active, owner, count, mode, parallel, cancel, blockSize, visibility);
         try
         {
             if (parallel) AwaitWithPump(active, PrepareParallel(scope, batch));
@@ -248,6 +253,8 @@ public static class DrawPreparation
         private readonly uint main;
         private readonly bool parallel;
         private readonly CancellationTokenSource? cancel;
+        private readonly int blockSize;
+        private readonly VisibilityFrame? visibility;
         private readonly uint[] threads;
         private readonly long[] finished;
         private readonly int[]? order;
@@ -257,15 +264,18 @@ public static class DrawPreparation
         internal readonly int Count;
         internal readonly int Mode;
 
-        internal Batch(WorkerHost workerHost, uint main, int count, int mode, bool parallel, CancellationTokenSource? cancel)
+        internal Batch(WorkerHost workerHost, uint main, int count, int mode, bool parallel,
+            CancellationTokenSource? cancel, int blockSize, VisibilityFrame? visibility)
         {
             this.workerHost = workerHost;
             this.main = main;
             this.parallel = parallel;
             this.cancel = cancel;
+            this.blockSize = blockSize;
+            this.visibility = visibility;
             Count = count;
             Mode = mode;
-            int blocks = count == 0 ? 0 : 1 + (count - 1) / BlockSize;
+            int blocks = count == 0 ? 0 : 1 + (count - 1) / blockSize;
             Blocks = new Packet[blocks][];
             threads = new uint[blocks];
             finished = new long[blocks];
@@ -283,9 +293,13 @@ public static class DrawPreparation
             threads[index] = thread;
             try
             {
-                int begin = index * BlockSize;
-                var packets = new Packet[Math.Min(BlockSize, Count - begin)];
-                for (int i = 0; i < packets.Length; ++i) packets[i] = CreatePacket(begin + i);
+                int begin = index * blockSize;
+                var packets = new Packet[Math.Min(blockSize, Count - begin)];
+                if (visibility == null)
+                {
+                    for (int i = 0; i < packets.Length; ++i) packets[i] = CreatePacket(begin + i);
+                }
+                else visibility.Fill(packets, begin);
                 if (index == Blocks.Length - 1)
                 {
                     if (Mode == 2) throw new ControlledFailure();
@@ -306,7 +320,7 @@ public static class DrawPreparation
             if (order != null) Check(orderCount == order.Length, "Missing reverse draw completion.");
             for (int index = 0; index < Blocks.Length; ++index)
             {
-                Check(Blocks[index]?.Length == Math.Min(BlockSize, Count - index * BlockSize) && finished[index] != 0,
+                Check(Blocks[index]?.Length == Math.Min(blockSize, Count - index * blockSize) && finished[index] != 0,
                     "Draw preparation missed an assigned block.");
                 if (order != null) Check(order[index] == Blocks.Length - 1 - index, "Draw blocks did not complete in reverse order.");
             }
