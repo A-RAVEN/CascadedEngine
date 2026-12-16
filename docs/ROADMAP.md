@@ -283,7 +283,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | --- | --- | ---: | --- |
 | S1 | `export-slang-parameter-layouts` | 02:36 | 已归档。已链接程序导出两目标字段布局、资源和入口，覆盖实测 160 与 140 字节差异。 |
 | S2 | `generate-managed-shader-parameters` | 03:10 | 已归档。生成显式记录、定长数组与必填绑定，.NET 字节读回、遗漏资源与目标漂移测试通过。 |
-| S3 | `integrate-mesh3d-shader-parameters` | 03:55 | 用实际 Mesh3D 画面核对双后端。 |
+| S3 | `integrate-mesh3d-shader-parameters` | 03:55 | 已归档。场景上传与绑定改用生成代码，双后端 12 帧哈希一致，18 个编辑器用例通过。 |
 | S4 | `guard-shader-layout-compatibility` | 04:25 | 校验变体、布局漂移和绑定槽位。 |
 | T7a | `audit-ecs-writeback-cost` | 04:40 | 拆分查询、校验、提交与投影成本。 |
 | T7b | `optimize-ecs-batch-writeback` | 05:10 | 在失效整批丢弃的前提下验证批量写回。 |

@@ -7,6 +7,7 @@ using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.Shadercompilerslang;
 using Scripting.Generated.Graph;
 using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
+using SceneColor = Cascaded.Samples.Mesh3D.Shaders.SceneColor;
 using Scripting.Managed.Assets;
 
 using Scripting.Managed;
@@ -176,10 +177,12 @@ namespace Cascaded.Samples.Mesh3D
                 writes.Add((entry, bytes.ToArray(), usage == EBufferUsage.eVertexBuffer));
             }
 
-            Matrix4x4 matrix = Matrix4x4.Transpose(viewProjection);
             if (draws.Count > 0)
-                UpdateBuffer(CameraBuffer, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref matrix, 1)), 64, EBufferUsage.eStructuredBuffer);
-            Span<float> objectValues = stackalloc float[20];
+            {
+                var data = SceneColor.CameraData.Create(viewProjection);
+                UpdateBuffer(CameraBuffer, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
+                    SceneColor.CameraData.Stride, EBufferUsage.eStructuredBuffer);
+            }
             foreach (var draw in draws)
             {
                 if (buffers.TryGetValue(draw.Geometry, out var cached) && ReferenceEquals(cached.ImmutableMesh, draw.Vertices))
@@ -192,10 +195,9 @@ namespace Cascaded.Samples.Mesh3D
                     UpdateBuffer(draw.Geometry, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), Mesh.VertexStride, EBufferUsage.eVertexBuffer);
                     UpdateBuffer("indices:" + draw.Geometry, MemoryMarshal.AsBytes(draw.Indices.AsSpan()), sizeof(uint), EBufferUsage.eIndexBuffer);
                 }
-                var model = Matrix4x4.Transpose(draw.Model);
-                MemoryMarshal.Write(MemoryMarshal.AsBytes(objectValues), in model);
-                draw.Tint.CopyTo(objectValues[16..]);
-                UpdateBuffer("object:" + draw.Id, MemoryMarshal.AsBytes(objectValues), 80, EBufferUsage.eStructuredBuffer);
+                var data = SceneColor.SceneObject.Create(draw.Model, draw.Tint);
+                UpdateBuffer("object:" + draw.Id, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
+                    SceneColor.SceneObject.Stride, EBufferUsage.eStructuredBuffer);
             }
             if (writes.Count > 0)
             {
@@ -257,22 +259,26 @@ namespace Cascaded.Samples.Mesh3D
                 foreach (var group in draws.GroupBy(d => d.Shader))
                 {
                     var root = shaderRoots[group.Key];
-                    var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == "sceneParams") ?? default;
+                    const string blockName = SceneColor.SceneParameters.Name;
+                    var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == blockName) ?? default;
                     if (string.IsNullOrEmpty(block.m_StructTypeName))
-                        throw new SceneRenderException($"Entity {group.First().Name} ({group.First().Id}), shader '{group.Key}': missing sceneParams");
-                    string type = new ShaderReference(ShaderReference.Parse(group.Key).Library, block.m_StructTypeName).ToString();
+                        throw new SceneRenderException($"Entity {group.First().Name} ({group.First().Id}), shader '{group.Key}': missing {blockName}");
+                    var type = new ShaderReference(ShaderReference.Parse(group.Key).Library, block.m_StructTypeName);
                     foreach (var draw in group)
                     {
-                        var param = frame.Device.CreateShaderStruct(type);
+                        var resources = new SceneColor.SceneParameters
+                        {
+                            Camera = Buffer(CameraBuffer),
+                            ObjectData = Buffer("object:" + draw.Id)
+                        };
+                        var param = resources.CreateForType(frame.Device, type);
                         parameters.Add(param);
-                        param.SetBuffer("camera", Buffer(CameraBuffer), 0)
-                            .SetBuffer("objectData", Buffer("object:" + draw.Id), 0);
                         var call = DrawCall.New().SetVertexBuffer("vertices", Buffer(draw.Geometry))
                             .SetIndexBuffer(EIndexBufferType.e32, Buffer("indices:" + draw.Geometry))
                             .DrawIndexed((uint)draw.Indices.Length);
                         pass.Batch(DrawCallBatch.New().SetPipelineState(states)
                             .SetShaderInfo(new ShaderInfo { path = group.Key })
-                            .SetParam("sceneParams", param).VertexStream("vertices", layout).DrawCall(call));
+                            .SetParam(blockName, param).VertexStream("vertices", layout).DrawCall(call));
                     }
                 }
                 graph.Rast(pass);

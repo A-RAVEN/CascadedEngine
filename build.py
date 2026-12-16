@@ -1081,6 +1081,8 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     _dotnet_build(dotnet, game_csproj, game_out_dir, configuration, binding_dir)
 
     if with_render_fixtures:
+        subprocess.run([sys.executable, "-B", PROJECT_DIR / "Tools/generate_mesh3d_parameters.py",
+                        "--bin", BUILD_DIR / "bin", "--check"], cwd=PROJECT_DIR, check=True)
         # Test hosts select one isolated project DLL before boot. These do not enter bin/.
         for fixture, project in (
             ("ClearLegacy", PROJECT_DIR / "Test/Fixtures/ClearLegacy/ClearLegacy.csproj"),

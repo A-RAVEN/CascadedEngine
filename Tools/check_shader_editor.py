@@ -35,20 +35,21 @@ def exercise(backend):
               "rotation": [0, 0, 0], "scale": [1, 1, 1]}, "meshRenderer": {
               "color": [1, 1, 1], "meshPath": "Models/Diamond.mesh", "shaderPath": "Shaders/SceneColor"}}
 
-    def run(case, entities):
+    def run(case, entities, label=None):
+        label = label or case
         scene = {"formatVersion": 2, "scene": {"name": "Shaders", "entities": entities}}
         (content / "Level.scene").write_text(json.dumps(scene), encoding="utf-8")
         (products / "Level.scene").unlink(missing_ok=True)
-        report = workspace / (case + ".json")
+        report = workspace / (label + ".json")
         env = dict(os.environ, CASCADED_EDITOR_PROJECT_ROOT=str(workspace), CASCADED_EDITOR_ASSET_ROOT=str(products),
                    CASCADED_SHADER_EDITOR_CASE=case, CASCADED_REQUIRE_PROJECT_SHADERS="1",
                    CASCADED_GAME_ASSEMBLY=str(BIN.parent / "render-fixtures/Mesh3D/GameScripts.dll"))
-        with (workspace / (case + ".log")).open("wb") as log:
+        with (workspace / (label + ".log")).open("wb") as log:
             result = subprocess.run([BIN / "GPUBackendTester.exe", "--backend", backend, "--test",
                 "TestEditorAgentControl", "--headless", "3", "--report", report],
                 cwd=workspace, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
         if result.returncode or [item["status"] for item in json.loads(report.read_text(encoding="utf-8"))] != ["pass"]:
-            raise RuntimeError(f"{backend} {case}: exit={result.returncode}, see {workspace}")
+            raise RuntimeError(f"{backend} {label}: exit={result.returncode}, see {workspace}")
         saved = json.loads((products / "Level.scene").read_text(encoding="utf-8-sig"))
         original = [(row["id"], row["meshRenderer"]) for row in entities]
         actual = [(row["id"], row["meshRenderer"]) for row in saved["scene"]["entities"]]
@@ -59,7 +60,7 @@ def exercise(backend):
             if not any(line.startswith("project_shader_console=") and digest(library) in line
                        for line in readings.splitlines()):
                 raise RuntimeError(f"Console did not identify the mounted fallback: {workspace}")
-        print(f"{backend} {case}: exit=0, scene verified ({report})", flush=True)
+        print(f"{backend} {label}: exit=0, scene verified ({report})", flush=True)
 
     def color(rgb):
         return scene_shader.replace("float4(vertex.color, 1)", f"float4(vertex.color * float3({rgb}), 1)")
@@ -87,6 +88,10 @@ def exercise(backend):
         raise RuntimeError("Repaired project did not publish the new shader")
     missing = dict(entity, id="missing", meshRenderer=dict(entity["meshRenderer"], shaderPath="Missing::Shaders/SceneColor"))
     run("mixed", [entity, missing])
+    # The block variable and resource layout stay fixed. A project can name the type itself.
+    target.write_text(color("0,1,0").replace("SceneParameters", "CustomParameters"), encoding="utf-8")
+    run("green", [entity], "custom-block")
+    target.write_text(color("0,1,0"), encoding="utf-8")
     package = workspace / "ExamplePackage"
     dll = BIN / ("VulkanRenderBackend.dll" if backend == "vulkan" else "D3D12RenderBackend.dll")
     with (workspace / "package-build.log").open("wb") as log:
@@ -100,4 +105,7 @@ def exercise(backend):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", choices=["vulkan", "d3d12"], required=True)
-    exercise(parser.parse_args().backend)
+    parser.add_argument("--bin", type=Path, default=BIN)
+    args = parser.parse_args()
+    BIN = args.bin.resolve()
+    exercise(args.backend)

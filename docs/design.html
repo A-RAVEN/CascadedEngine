@@ -712,6 +712,13 @@ batch.SetParam(Demo.SceneColor.SceneParameters.Name, parameters);</code></pre>
 <p>示例里的两个缓冲是已分配的 <code>BufferHandle</code>。上传图须在绘制读取前提交，参数对象要活到绘制图执行结束。创建时漏写任一必填成员会触发 C# 编译错误。两者都是缓冲句柄，编译器无法识别把相机和物体传反的错误。内部仍按资源名调用设备接口。</p>
 <p>支持显式布局的嵌套结构、32 位浮点和有符号或无符号整数、浮点向量、4×4 浮点矩阵和定长数组。数组通过 <code>data.Samples[2].Value</code> 访问打包值。矩阵字段用 <code>Create</code> 写入时，行主序转置一次，列主序直接复制。资源支持只读结构化缓冲、二维纹理和采样器。目标间的寄存器编号允许不同。上例中若 <code>axes.offset</code> 不同，生成会失败并保留旧文件，调用方应停止构建。</p>
 
+<h3 id="mesh3d-parameters">改了 Mesh3D 的着色器，接下来做什么？</h3>
+<p>修改参数时，在仓库根目录执行第一条命令更新示例的生成文件，再运行第二条核对。两条命令都从当前着色器重新编译 SPIR-V 和 DXIL。更新时两个目标都通过才替换文件，检查时只报告差异。默认使用 RelWithDebInfo 的工具，调试版加 <code>--bin out/build/x64-debug/bin</code>。</p>
+<pre><code>python -B Tools/generate_mesh3d_parameters.py
+python -B Tools/generate_mesh3d_parameters.py --check</code></pre>
+<p>生成文件随示例提交，普通游戏脚本构建可以直接使用。<code>build.bat --render-fixtures</code> 会在编译渲染用例前核对快照。若新增必需资源，编译器会告诉你需要在哪个初始化表达式补上句柄。</p>
+<p>Mesh3D 每次更新用 <code>CameraData.Create</code> 和 <code>SceneObject.Create</code> 打包，从记录的 <code>Stride</code> 取步长。静态几何仍共用缓冲。绘制时依据着色器引用找到所属库和实际参数块类型，<code>CreateForType</code> 允许项目选用其他兼容类型名。一个物体一个参数对象，所有绘制共享同一次颜色及深度清除。</p>
+
 <h3 id="cg-builders">怎样生成 New、Batch 和 DrawCall？</h3>
 <p>关键选择是“谁执行原来的 C++ 方法”。例如 DrawIndexed 会同时修改索引计数、偏移、实例数、绘制模式等字段。函数签名没有描述这些赋值。为每个方法手写一份 C# 实现，很容易在原生行为变化时失去同步。</p>
 <p>生成器为 C# 生成同名方法，记录方法编号、参数与子记录。在 <code>Rast</code> 或 <code>Comp</code> 时一次传入整个 Pass。原生端先还原临时对象，调用真实的 C++ 工厂与成员，完整成功后才加入图。</p>

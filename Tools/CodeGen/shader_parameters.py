@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 
 
@@ -200,14 +201,16 @@ class Generator:
                  f'        public const string TypeName = "{name}";']
         calls = []
         fields = items(node, "fields", raw)
-        for field, member in member_names(fields, name, ("Name", "TypeName", "Create")):
+        for field, member in member_names(fields, name, ("Name", "TypeName", "Create", "CreateForType")):
             field_name = field["name"]
             cs, setter = self.resource(field["type"], f"{raw}.{field_name}")
             lines.append(f"        public required Gfx.{cs} @{member} {{ get; init; }}")
             calls.append(f'                value.{setter}("{field_name}", this.@{member}, 0);')
-        lines += ["", "        public Gfx.ShaderStruct Create(Gfx.CRenderBackend device, string library)",
+        lines += ["", "        public Gfx.ShaderStruct Create(Gfx.CRenderBackend device, string library) =>",
+                  "            CreateForType(device, new ShaderReference(library, TypeName));",
+                  "", "        public Gfx.ShaderStruct CreateForType(Gfx.CRenderBackend device, ShaderReference type)",
                   "        {",
-                  "            var value = device.CreateShaderStruct(new ShaderReference(library, TypeName).ToString());",
+                  "            var value = device.CreateShaderStruct(type.ToString());",
                   "            try", "            {", *calls, "                return value;",
                   "            }", "            catch", "            {", "                value.Dispose();",
                   "                throw;", "            }", "        }", "    }"]
@@ -232,6 +235,21 @@ def generate(spirv, dxil, namespace, class_name):
         "using Gfx = global::Scripting.Generated.Bindings.GraphicsBackend;",
         "", f"namespace {ns};", "", f"internal static class @{class_name}", "{",
         "\n\n".join(generator.declarations.values()), "}", ""))
+
+
+def reflect_pair(compiler, root, module):
+    """Compile both targets from source. An interrupted compile cannot reuse an old document."""
+    compiler = compiler.resolve()
+    with tempfile.TemporaryDirectory(prefix="shader-codegen-") as work:
+        documents = []
+        for target in ("spirv", "dxil"):
+            path = Path(work) / (target + ".json")
+            subprocess.run([compiler, "--reflect", target, root.resolve(), module, path],
+                           cwd=compiler.parent, check=True, timeout=90)
+            doc = json.loads(path.read_bytes())
+            require(isinstance(doc, dict) and doc.get("module") == module, target, "unexpected module")
+            documents.append(doc)
+        return documents
 
 
 def write_if_changed(output, content):

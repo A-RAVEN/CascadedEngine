@@ -1,0 +1,23 @@
+2026-12-17 · S3
+
+复现
+python -B Tools/generate_mesh3d_parameters.py --check
+python -B Tools/check_shader_parameters.py
+.\build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+python -B Tools/check_viewport_graphs.py --project Mesh3D --build out/build/x64-relWithDebugInfo
+python -B Tools/check_shader_editor.py --bin out/build/x64-relWithDebugInfo/bin --backend vulkan
+python -B Tools/check_shader_editor.py --bin out/build/x64-relWithDebugInfo/bin --backend d3d12
+
+基准 ce7c30e 先编译 Test/Fixtures/MeshRenderGame，使用当前图形测试路径，不开启 legacy。再更新源码、重建同一夹具并对照。迁移前后 GameScripts.dll SHA-256 分别为
+1EAF94EB684891BB3A2AF78049319481A5D19E79C1F4A459C39A3BE0462A28D0
+AD12EE29EFBA30F04E5AE035C40CA01F0FFF6DC9E07FEA0B1C218C2A7317D2F3
+
+两后端各用途分别对照，以下值在迁移前后完全一致。
+后端 用途 320×240 240×240 恢复320×240
+Vulkan preview 4808192812169888431 4049307611125120967 4808192812169888431
+Vulkan game 8892672478210364947 1576378931916050171 8892672478210364947
+D3D12 preview 4808192812169888431 4049307611125120967 4808192812169888431
+D3D12 game 8892672478210364947 1576378931916050171 8892672478210364947
+
+每个非空帧 1 次执行、1 个光栅 Pass、3 个索引绘制、1 个深度附件。中间 0×0 不执行。独立样例工程引用构建目录内的 Scripting.Managed.dll 编译通过，无警告。过期快照通过 --output 指向临时文件进行 --check，非零退出并保留文件哈希；随后两次生成不改时间戳，检查通过。整库 BUILD SUCCESSFUL。网页检查 72 个唯一锚点、73 个链接通过。
+双后端各九个真实编辑器用例通过，覆盖无工程库、编译错误、红色、沿用上次成功库、损坏、绿色、缺失引用混合、仅重命名参数块类型，以及包内同名绿色程序与工程红色程序。核对场景保存和重开，颜色用例读取实际预览与运行目标。该测试不声称性能提升。
