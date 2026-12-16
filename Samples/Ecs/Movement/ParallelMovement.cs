@@ -1,7 +1,9 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Cascaded.Ecs;
 using Scripting.Managed;
 using SceneModel = Scripting.Managed.Scene.Scene;
+using Input = Cascaded.Ecs.QueryRow<EcsGame.Position, EcsGame.Velocity>;
 
 [assembly: InternalsVisibleTo("EcsBenchmark")]
 
@@ -20,8 +22,13 @@ public sealed class ParallelMovement
 {
     private static readonly ConditionalWeakTable<World, ParallelMovement> Instances = new();
 
-    internal readonly record struct Input(Entity Entity, Position Position, Velocity Velocity);
-    internal sealed record Snapshot(ulong Revision, IReadOnlyList<Input> Rows);
+    internal sealed class Snapshot(ulong revision, List<Input> rows, int candidateCount)
+    {
+        internal ulong Revision { get; } = revision;
+        internal int CandidateCount { get; } = candidateCount;
+        internal IReadOnlyList<Input> Rows => rows;
+        internal ReadOnlySpan<Input> AsSpan() => CollectionsMarshal.AsSpan(rows);
+    }
 
     private sealed record PendingBatch(SceneModel Scene, ScriptTaskScope Scope, Snapshot Snapshot,
         Task<Position[]> Computation, CancellationToken Token);
@@ -42,14 +49,15 @@ public sealed class ParallelMovement
     }
 
     internal Task<Position[]> Schedule(SceneModel scene, Snapshot snapshot, float dt, CancellationToken token = default) =>
-        Schedule(scene, snapshot, (row, _) => MovementSystem.Integrate(row.Position, row.Velocity, dt), token);
+        Schedule(scene, snapshot, (row, _) => MovementSystem.Integrate(row.First, row.Second, dt), token);
 
     internal Snapshot Capture()
     {
-        var rows = new List<Input>(Math.Min(world.Count<Position>(), world.Count<Velocity>()));
+        int candidates = Math.Min(world.Count<Position>(), world.Count<Velocity>());
+        var rows = new List<Input>(candidates);
         world.Read<Position, Velocity>((Entity entity, in Position position, in Velocity velocity) =>
             rows.Add(new Input(entity, position, velocity)));
-        return new Snapshot(world.Revision, rows);
+        return new Snapshot(world.Revision, rows, candidates);
     }
 
     internal Task<Position[]> Schedule(SceneModel scene, Snapshot snapshot,
@@ -75,24 +83,28 @@ public sealed class ParallelMovement
         if (!ReferenceEquals(batch.Scene, scene)) return MovementBatchStatus.Discarded;
 
         bool applied = false;
-        batch.Scope.TryCommit(() =>
-        {
-            if (batch.Token.IsCancellationRequested || world.IsDisposed || world.Revision != batch.Snapshot.Revision)
-                return;
-
-            var rows = batch.Snapshot.Rows;
-            if (positions.Length != rows.Count) throw new InvalidOperationException("Incomplete movement result.");
-            if ((ulong)rows.Count > ulong.MaxValue - world.Revision) return;
-            // The scope returns one position per input in input order. Validate all handles before writing.
-            foreach (var row in rows)
-                if (!world.IsAlive(row.Entity) || !world.Has<Position>(row.Entity) || !world.Has<Velocity>(row.Entity))
-                    return;
-
-            if (batch.Token.IsCancellationRequested) return;
-            for (int i = 0; i < rows.Count; ++i)
-                world.Set(rows[i].Entity, positions[i]);
-            applied = true;
-        });
+        batch.Scope.TryCommit(() => applied = ApplyResults(batch.Snapshot, positions, batch.Token));
         return applied ? MovementBatchStatus.Applied : MovementBatchStatus.Discarded;
+    }
+
+    // Called only by the owner inside TryCommit. Capture supplies the complete intersection.
+    internal bool ApplyResults(Snapshot snapshot, Position[] positions, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || world.IsDisposed || world.Revision != snapshot.Revision)
+            return false;
+        var rows = snapshot.AsSpan();
+        if (positions.Length != rows.Length) throw new InvalidOperationException("Incomplete movement result.");
+        // Scanning a second time costs more for nearly disjoint pools. Keep that policy in the sample.
+        if (32L * rows.Length >= snapshot.CandidateCount)
+            return world.TryApplyQueryResults<Position, Velocity>(snapshot.Revision, rows, positions, token);
+
+        if ((ulong)rows.Length > ulong.MaxValue - world.Revision) return false;
+        foreach (ref readonly var row in rows)
+            if (!world.IsAlive(row.Entity) || !world.Has<Position>(row.Entity) || !world.Has<Velocity>(row.Entity))
+                return false;
+        if (token.IsCancellationRequested) return false;
+        for (int i = 0; i < rows.Length; ++i)
+            world.Set(rows[i].Entity, positions[i]);
+        return true;
     }
 }

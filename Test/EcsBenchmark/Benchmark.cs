@@ -152,7 +152,7 @@ internal static class Benchmark
                     capture += MillisecondsSince(phase);
                     phase = Stopwatch.GetTimestamp();
                     var task = path == Path.EmptyMap
-                        ? scene.Tasks.ParallelMapAsync(snapshot.Rows, static (row, _) => row.Position)
+                        ? scene.Tasks.ParallelMapAsync(snapshot.Rows, static (row, _) => row.First)
                         : parallel.Schedule(scene, snapshot, Dt);
                     // This CPU-only harness waits on its own thread. Owner updates poll TryCommit instead.
                     _ = task.GetAwaiter().GetResult();

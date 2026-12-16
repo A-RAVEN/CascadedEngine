@@ -1,0 +1,17 @@
+2026-12-17 · T7b
+
+从仓库根目录用 RelWithDebInfo 宿主及 Release 基准复现。
+.\build.bat --with-tracy --offline-fetch --no-configure
+$bin=(Resolve-Path out/build/x64-relWithDebugInfo/bin).Path
+dotnet build Test/EcsBenchmark/EcsBenchmark.csproj -c Release "-p:GameHostAssembly=$bin/Scripting.Managed.dll" -p:NuGetAudit=false
+dotnet Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll --verify-only
+python -B Tools/compare_execution_workloads.py <本目录> --replay
+去掉 --replay 会重新采样并更新原始样本。重新采样建议先在临时目录复制 plan.json 和 intro.html，按新结果修订文字。
+
+复核
+首轮 first 子目录保留全批量候选的 20 进程、6600 帧原始证据和配对报告，可加 --replay 重放。不使用首轮计划重采修改后扩展了边界组的基准。第二轮固定相同门槛，20 进程 7800 帧。核对每个实体位置、速度、版本与投影，结合计时舍入逐帧校验阶段和，核对进程之间校验和与产物哈希。两轮离线重放成功。
+首轮稠密 16,384 与 65,536 实体含投影 P50 配对降 47.27% 与 44.36%，单行交集提交由约 500 ns 增至 107,300 ns，模拟阶段回退。依据实测成本在玩法样例使用 1/32 比例，保留调用方完整快照的逐行退路，不放宽公开入口。第二轮调用实际 ApplyResults，两稠密组总 P50 各降 49.93%、46.04%，P95 同向过门槛。进程分配中位数均减少 72 B，P95 差异不确定。单行交集回到约 200 ns，1/64 与 1/32 组的总耗时不确定。1,025 空交集总 P50 增 0.5 μs，投影同增 0.5 μs，投影前两组都为 0.4 μs。完整表保留未改善项与误差。没有据此更改默认串行移动。
+批量 API 拒绝读写同类型。交换移除左池、右池及平局、尾部缺项、跨世界、当前修订下旧代、过期、取消、查询回调重入、精确到上限及溢出均通过。异步作用域的失效、异常、取消和后续场景正常。EcsCore、EcsGame 通过。整库 BUILD SUCCESSFUL。网页 76 锚点、75 链接通过。
+python -B Tools/check_ecs_optional.py --build-dir out/build/x64-relWithDebugInfo --backend vulkan
+python -B Tools/check_game_modules.py --build-dir out/build/x64-relWithDebugInfo --backend <vulkan 或 d3d12> --ecs
+空项目无 ECS 依赖，两个后端各完成五个世界的编辑器模块切换、初始位置、移动、过期句柄和未改变场景文件检查。

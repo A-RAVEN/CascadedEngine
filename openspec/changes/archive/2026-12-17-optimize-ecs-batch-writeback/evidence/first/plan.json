@@ -1,0 +1,81 @@
+{
+  "title": "T7b · 验证后一次提交 ECS 查询结果",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/Cascaded.Ecs.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/Movement.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/Scripting.Managed.dll",
+    "Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.runtimeconfig.json",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll"
+  ],
+  "groups": [
+    {
+      "name": "逐行与批量写回",
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "--writeback",
+        "{variant}"
+      ],
+      "variants": [
+        "row",
+        "batch"
+      ],
+      "cases": [
+        [
+          "none",
+          0
+        ],
+        [
+          "dense",
+          1025
+        ],
+        [
+          "sparse",
+          1025
+        ],
+        [
+          "none",
+          1025
+        ],
+        [
+          "dense",
+          16384
+        ],
+        [
+          "sparse",
+          16384
+        ],
+        [
+          "none",
+          16384
+        ],
+        [
+          "dense",
+          65536
+        ],
+        [
+          "sparse",
+          65536
+        ],
+        [
+          "none",
+          65536
+        ],
+        [
+          "disjoint",
+          65536
+        ]
+      ],
+      "min_samples": 30,
+      "require": {
+        "frames": 30,
+        "ordered": true,
+        "verified": true
+      }
+    }
+  ]
+}

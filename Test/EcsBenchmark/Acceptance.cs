@@ -16,6 +16,7 @@ internal static class Acceptance
     {
         Check(pool.Count >= 2, "Need two native workers to control independent blocks.");
         Check(!pool.IsCurrentWorker, "The benchmark must own the world outside the worker pool.");
+        BatchChecks.Run();
         VerifySuccessfulStep();
         Reject(pool, "velocity rewrite", static (_, world, entities, _) =>
             world.Set(entities[0], new Velocity(8, 0, 0)));
@@ -99,7 +100,7 @@ internal static class Acceptance
             var fault = new InvalidOperationException("injected worker exception");
             var task = movement.Schedule(scene, snapshot, (row, _) =>
             {
-                var result = MovementSystem.Integrate(row.Position, row.Velocity, Dt);
+                var result = MovementSystem.Integrate(row.First, row.Second, Dt);
                 if (row.Entity == first)
                 {
                     Check(pool.IsCurrentWorker, "The movement map was not running on a native worker.");

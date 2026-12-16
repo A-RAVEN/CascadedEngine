@@ -12,6 +12,11 @@ public delegate void ReadQuery<TFirst, TSecond>(Entity entity, in TFirst first, 
     where TFirst : unmanaged
     where TSecond : unmanaged;
 
+/// <summary>One immutable input copied in Read order. The entity identifies the output destination.</summary>
+public readonly record struct QueryRow<TFirst, TSecond>(Entity Entity, TFirst First, TSecond Second)
+    where TFirst : unmanaged
+    where TSecond : unmanaged;
+
 /// <summary>Owns entities and component storage. Access a world from one caller at a time.</summary>
 public sealed class World : IDisposable
 {
@@ -253,6 +258,48 @@ public sealed class World : IDisposable
         {
             _queryDepth--;
         }
+    }
+
+    /// <summary>
+    /// Apply one result per row of a complete Read query at the captured revision.
+    /// Preserve Read order (including after swap removal) and keep both spans stable for the call.
+    /// The world owner must serialize all access. Cancellation after admission finishes the batch.
+    /// </summary>
+    public bool TryApplyQueryResults<TWrite, TRead>(ulong revision, ReadOnlySpan<QueryRow<TWrite, TRead>> rows,
+        ReadOnlySpan<TWrite> values, CancellationToken cancellationToken = default)
+        where TWrite : unmanaged
+        where TRead : unmanaged
+    {
+        EnsureOutsideQuery();
+        if (typeof(TWrite) == typeof(TRead))
+            throw new ArgumentException("A writable query requires two distinct component types.", nameof(rows));
+        if (IsDisposed || Revision != revision || rows.Length != values.Length ||
+            (ulong)rows.Length > ulong.MaxValue - revision || cancellationToken.IsCancellationRequested)
+            return false;
+
+        var write = FindPool<TWrite>();
+        var read = FindPool<TRead>();
+        if (write is null || read is null) return rows.IsEmpty;
+
+        // Use exactly Read's traversal and tie break. Identity includes world and generation.
+        // Matching the entire sequence rejects duplicate, omitted and reordered handles.
+        bool first = write.Count <= read.Count;
+        int count = Math.Min(write.Count, read.Count);
+        int matched = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            int slot = first ? write.SlotAt(i) : read.SlotAt(i);
+            if ((first ? read.FindIndex(slot) : write.FindIndex(slot)) < 0) continue;
+            if (matched >= rows.Length || rows[matched].Entity != EntityAt(slot)) return false;
+            ++matched;
+        }
+
+        if (matched != rows.Length || cancellationToken.IsCancellationRequested) return false;
+        // No user callbacks, allocations or further cancellation checks after this point.
+        for (int i = 0; i < rows.Length; ++i)
+            write.ValueAt(write.FindIndex(rows[i].Entity.Slot)) = values[i];
+        Revision += (ulong)matched;
+        return true;
     }
 
     public void Dispose()

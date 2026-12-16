@@ -286,7 +286,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S3 | `integrate-mesh3d-shader-parameters` | 03:55 | 已归档。场景上传与绑定改用生成代码，双后端 12 帧哈希一致，18 个编辑器用例通过。 |
 | S4 | `guard-shader-layout-compatibility` | 04:25 | 已归档。v2 库校验布局，v1 可按名查询，强类型路径提示重导入。变体实测支持保留各后端槽位解析。 |
 | T7a | `audit-ecs-writeback-cost` | 04:40 | 已归档。20 进程 6000 帧。16,384 实体全动时校验 588 μs、写入 327 μs，稀疏组投影 610 μs。 |
-| T7b | `optimize-ecs-batch-writeback` | 05:10 | 在失效整批丢弃的前提下验证批量写回。 |
+| T7b | `optimize-ecs-batch-writeback` | 05:10 | 已归档。异步移动示例按交集比例选择写回方式，两稠密组合计耗时 P50 分别降约 50% 和 46%。 |
 | T8 | `audit-task-dispatch-overheads` | 05:45 | 定位创建、投递、唤醒和分配成本。 |
 | T9 | `validate-scene-visibility-preparation` | 06:35 | 真实场景下的剔除、排序及连续帧。 |
 | T10 | `validate-multi-texture-loading` | 07:05 | 大型多纹理联合加载与缓存状态。 |

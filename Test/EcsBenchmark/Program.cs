@@ -10,7 +10,7 @@ internal static class Program
         bool writeback = args.Length == 3 && args[1] == "--writeback";
         if (!writeback && (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--verify-only")))
         {
-            Console.Error.WriteLine("Usage: EcsBenchmark <WorkerTestHost.dll> [--verify-only | --writeback scan|lookup]");
+            Console.Error.WriteLine("Usage: EcsBenchmark <WorkerTestHost.dll> [--verify-only | --writeback scan|lookup|row|batch|adaptive]");
             return 2;
         }
 
