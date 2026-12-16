@@ -20,10 +20,31 @@ namespace Scripting.Managed
         private readonly object admission = new();
         private readonly CancellationTokenSource lifetime = new();
         internal readonly object DataGate;
-        internal readonly ScriptWorkGroup WorkGroup = GameAssembly.WorkGroup;
-        internal ScriptTaskScope(object dataGate) { DataGate = dataGate; }
+        internal readonly ScriptWorkGroup WorkGroup;
+        internal ScriptTaskScope(object dataGate) : this(dataGate, GameAssembly.WorkGroup) { }
+        internal ScriptTaskScope(object dataGate, ScriptWorkGroup owner)
+        {
+            DataGate = dataGate;
+            WorkGroup = owner;
+        }
         public CancellationToken Token => lifetime.Token;
         public ScriptExecutor CreateSerialExecutor() => new(this);
+
+        // Registration is serialized with Close. Publishing and invoking the
+        // continuation must not require the activation or admission lock.
+        internal void PostContinuation(bool main, ScriptExecutor executor, Action resume)
+        {
+            ArgumentNullException.ThrowIfNull(resume);
+            if (executor != null && (main || executor.Owner != this))
+                throw new ArgumentException("Expected a serial executor from this activation.", nameof(executor));
+            ScriptTaskBridge.Submission submission;
+            lock (admission)
+            {
+                Token.ThrowIfCancellationRequested();
+                submission = ScriptTaskBridge.Register(main, executor?.Lane ?? 0, resume, WorkGroup);
+            }
+            submission.Publish();
+        }
 
         internal void Close()
         {

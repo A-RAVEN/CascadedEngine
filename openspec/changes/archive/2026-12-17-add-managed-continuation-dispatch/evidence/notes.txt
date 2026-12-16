@@ -1,0 +1,5 @@
+2026-12-17 · T4a
+
+build.bat --with-tracy --offline-fetch --no-configure 全量编译成功，另行构建 WorkerTestHost 及 Test/ThreadManagedBench，GameHostAssembly 指向同一配置的 Scripting.Managed.dll。用 dotnet ThreadManagedBench.dll WorkerTestHost.dll <后台数> continuation 运行 0、1、4 后台各 12 个独立进程，单次上限 45 秒，全部通过。刻意触发的受控异常记录在托管侧，后续任务可继续。检查发布拒绝、早于 ABI 返回完成、同通道互斥、作用域隔离、关闭后恢复清理、最后 Tick 后排空、重启及零残留。非零后台额外加载可回收程序集，在回调被阻塞时请求退役，验证回调退出前不卸载，之后恰好一次卸载且弱引用最终释放。原有 CPU 基准在 1、4、8 后台通过工作量及生命周期检查。
+
+GPUBackendTester 的 TestScopedScriptTasks 在 Vulkan 和 D3D12 均通过。Tools/check_game_modules.py --backend vulkan --build-dir out/build/x64-relWithDebugInfo 通过停止播放、关窗、候选失败回滚、恢复与脚本重载。此项验证真实宿主兼容性，受控回调和程序集回收在 CPU 测试宿主验证。公开脚本切换由 T4b 接入。

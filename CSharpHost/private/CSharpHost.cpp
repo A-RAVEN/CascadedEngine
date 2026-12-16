@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -788,6 +789,7 @@ namespace cs_script
 				fflush(stderr);
 			}
 			// Managed shutdown closes admission and waits for dispatched callbacks first.
+			m_scriptMainScheduler.reset();
 			m_scriptDispatcher.reset();
 			// The scheduler deleter lives in ThreadManager. Drop every submission
 			// thread's last scheduler while the manager and its DLL are still alive.
@@ -825,6 +827,8 @@ namespace cs_script
 		// Scripting.Managed.Host.Tick，退出码 0xC0000005）。改成成员。
 		EngineApi m_api{};
 		std::unique_ptr<thread_management::WorkerDispatcher> m_scriptDispatcher;
+		// Created before installing the bridge and retained through managed drain.
+		castl::shared_ptr<thread_management::TaskScheduler> m_scriptMainScheduler;
 		std::mutex m_dispatchMutex;
 		std::mutex m_renderSchedulerMutex;
 		std::unordered_map<std::thread::id, castl::shared_ptr<thread_management::TaskScheduler>> m_renderSchedulers;
@@ -845,9 +849,29 @@ namespace cs_script
 			}
 			catch (...) { return 0; }
 		}
+		static int32_t PostScriptMain(void* context, uint64_t id, ScriptCallback run) noexcept
+		{
+			const int32_t failure = run ? 0 : -1;
+			try
+			{
+				auto* host = static_cast<CSharpHost*>(context);
+				auto* manager = s_threadManager;
+				if (!host || !manager || !host->m_scriptMainScheduler) return failure;
+				// A pump can reenter the managed bridge, so it runs outside dispatch locks.
+				if (!run)
+				{
+					if (id > static_cast<uint64_t>((std::numeric_limits<int32_t>::max)())) return failure;
+					return static_cast<int32_t>(manager->PumpMainThread(static_cast<uint32_t>(id)));
+				}
+				return host->m_scriptMainScheduler->TryPost(thread_management::ExecutionTarget::Main(),
+					[run, id] { run(id); }) == thread_management::PostResult::Accepted ? 1 : 0;
+			}
+			catch (...) { return failure; }
+		}
 		using WorkerScope = thread_management::NativeWorkerScope;
 		using InstallTasksFn = int32_t (*)(CSharpHost*, decltype(&PostScriptTask),
-			thread_management::CThreadManager*, const CaWorkerApi*, decltype(&WorkerScope::Create), decltype(&WorkerScope::Destroy));
+			thread_management::CThreadManager*, const CaWorkerApi*, decltype(&WorkerScope::Create),
+			decltype(&WorkerScope::Destroy), decltype(&PostScriptMain));
 		InstallTasksFn m_installTasks = nullptr;
 		// 模块管理器（render-interface-merge 任务 3.1）：生成的装配代码通过固定名工厂钩子回到
 		// 这里，钩子需要一个稳定的管理器指针。
@@ -1008,9 +1032,10 @@ namespace cs_script
 
 			m_bootSucceeded = true;
 			ObserveProfiler();
+			if (s_threadManager) m_scriptMainScheduler = s_threadManager->NewScheduler();
 			if (!m_shutdown || m_installTasks(this, &PostScriptTask, s_threadManager,
-				WorkerScope::Api(), &WorkerScope::Create, &WorkerScope::Destroy) != 0)
-				Fatal("Script worker bridge v2 requires a managed dispatcher and shutdown entry");
+				WorkerScope::Api(), &WorkerScope::Create, &WorkerScope::Destroy, &PostScriptMain) != 0)
+				Fatal("Script worker bridge v3 requires a managed dispatcher and shutdown entry");
 			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - started).count();
 			CA_LOG("CSharpHost：托管运行时已就绪（加载耗时 = {} ms；函数表 {} 字节，ABI v{}）",
@@ -1115,11 +1140,11 @@ namespace cs_script
 				Fail("解析托管入口 Tick 失败，返回 " + std::to_string(rc));
 				return false;
 			}
-			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"InstallScriptTasksV2",
+			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"InstallScriptTasksV3",
 				UNMANAGEDCALLERSONLY_METHOD, nullptr, reinterpret_cast<void**>(&m_installTasks));
 			if (rc != 0 || !m_installTasks)
 			{
-				Fail("Unable to resolve managed InstallScriptTasksV2");
+				Fail("Unable to resolve managed InstallScriptTasksV3");
 				return false;
 			}
 			rc = m_loadAssembly(assemblyPath.c_str(), typeName.c_str(), L"ProfilerStateChanged",

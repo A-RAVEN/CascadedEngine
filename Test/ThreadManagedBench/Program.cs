@@ -21,17 +21,23 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Length is < 2 or > 3 || !uint.TryParse(args[1], out uint requested) || requested > 64 ||
-            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity")))
+            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity" or "continuation")))
         {
-            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity]");
+            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation]");
             return 2;
         }
 
         try
         {
             using var host = new WorkerHost(args[0], requested);
-            host.Start();
+            bool continuation = args.Length == 3 && args[2] == "continuation";
+            host.Start(continuationChecks: continuation);
             Check(host.Count == requested && !host.IsCurrentWorker, "Unexpected worker capacity or owner thread.");
+            if (continuation)
+            {
+                ContinuationChecks.Run(host);
+                return 0;
+            }
             SceneRuntime.Register(SceneModel.Create("thread throughput"));
             var scope = SceneRuntime.Active.Tasks;
             int workers = host.Count;

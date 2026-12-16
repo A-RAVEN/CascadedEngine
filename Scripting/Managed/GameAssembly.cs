@@ -290,9 +290,34 @@ namespace Scripting.Managed
             s_readyCalls = s_startCalls = s_updateCalls = 0;
         }
 
+        // A failed candidate can have already posted work. Waiting from
+        // ReloadCore would block the owner thread while it holds RenderGate.
+        private static readonly List<GameScriptVersion> pendingRetirement = new();
+
+        internal static void CollectRetired()
+        {
+            while (true)
+            {
+                GameScriptVersion version;
+                lock (pendingRetirement)
+                {
+                    int index = pendingRetirement.FindIndex(v => v.Work.Idle);
+                    if (index < 0) return;
+                    version = pendingRetirement[index];
+                    pendingRetirement.RemoveAt(index);
+                }
+                Retire(version);
+            }
+        }
+
         private static void Retire(GameScriptVersion version)
         {
             if (version == null) return;
+            if (!version.Work.Idle)
+            {
+                lock (pendingRetirement) pendingRetirement.Add(version);
+                return;
+            }
             bool alreadyRetiring = retiringProfiler;
             retiringProfiler = true;
             try { version.Retire(); }

@@ -23,14 +23,27 @@ namespace Scripting.Managed
     {
         [UnmanagedCallersOnly]
         public static int InstallScriptTasksV2(IntPtr context, IntPtr post, nint manager, nint api, nint create, nint destroy)
+            => InstallTasks(context, post, manager, api, create, destroy, 0);
+
+        [UnmanagedCallersOnly]
+        public static int InstallScriptTasksV3(IntPtr context, IntPtr post, nint manager, nint api, nint create, nint destroy, nint main)
+            => main == 0 ? -1 : InstallTasks(context, post, manager, api, create, destroy, main);
+
+        private static int InstallTasks(nint context, nint post, nint manager, nint api, nint create, nint destroy, nint main)
         {
-            int result = ScriptTaskBridge.Install(context, post);
-            if (result == 0)
+            try
             {
+                int result = ScriptTaskBridge.Install(context, post, main);
+                if (result != 0) return result;
                 NativeWorkers.Install(manager, api, create, destroy);
                 SceneNS.SceneRuntime.StartTasks();
+                return 0;
             }
-            return result;
+            catch (Exception ex)
+            {
+                s_lastError = ex.Message;
+                return -1;
+            }
         }
         // ABI 版本 / 函数表大小 / 表版本 / 七个接口编号全部来自生成物（render-interface-merge：
         // 两侧同一次生成；手写 EngineApi.cs 与三个手写常量已退役）。
@@ -350,6 +363,7 @@ namespace Scripting.Managed
                 ScriptTaskBridge.StopAdmission();
                 SceneNS.SceneRuntime.StopTasks();
                 ScriptTaskBridge.Drain();
+                GameAssembly.CollectRetired();
                 if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
                     Console.Error.WriteLine("ScopedTasks drained " + ScriptTaskBridge.Counts());
                 // editor-window-panel 1.2（D1）：编辑器服务必须在释放任何表面对象之前关闭 ——
@@ -439,6 +453,7 @@ namespace Scripting.Managed
                     return ErrAbiNull;
                 }
 
+                GameAssembly.CollectRetired();
                 ManagedProfilerProbe.Run();
 
 #if DEBUG

@@ -57,6 +57,7 @@
     <InternalsVisibleTo Include="GameInputTests" />
     <InternalsVisibleTo Include="GameModuleTests" />
     <InternalsVisibleTo Include="EcsBenchmark" />
+    <InternalsVisibleTo Include="ThreadManagedBench" />
     <InternalsVisibleTo Include="EcsGameTests" />
     <InternalsVisibleTo Include="NativeModuleTests" />
   </ItemGroup>
