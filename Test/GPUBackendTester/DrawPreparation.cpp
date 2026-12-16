@@ -209,11 +209,11 @@ namespace draw_preparation
     }
 
     bool PrepareNative(CThreadManager& pool, std::string_view variant, uint32_t count,
-        int mode, Packet* output, Stats& stats, const Instance* scene, int frame)
+        int mode, std::vector<Packet>& output, Stats& stats, const Instance* scene, int frame, bool compact)
     {
         const uint32_t blockSize = scene ? 1024 : 8;
         const auto method = ParseMethod(variant);
-        if (mode < 0 || mode > 3 || (count && !output))
+        if (mode < 0 || mode > 3 || (compact ? !scene : output.size() != count))
             throw std::invalid_argument("Invalid draw preparation arguments");
         stats = {};
         if (!count) return mode < 2;
@@ -221,7 +221,8 @@ namespace draw_preparation
         const auto owner = std::this_thread::get_id();
         const auto begin = Clock::now();
         const auto blockCount = static_cast<uint32_t>((uint64_t(count) + blockSize - 1) / blockSize);
-        std::vector<Packet> packets(count);
+        std::vector<Packet> packets(compact ? 0 : count);
+        std::vector<std::vector<Packet>> visible(compact ? blockCount : 0);
         std::vector<Block> blocks(blockCount);
         std::atomic<uint32_t> reverseRemaining{blockCount};
         bool serialCanceled = false;
@@ -249,8 +250,20 @@ namespace draw_preparation
             }
             const auto first = i * blockSize;
             const auto end = first + (std::min)(blockSize, count - first);
-            for (auto ordinal = first; ordinal < end; ++ordinal)
-                packets[ordinal] = scene ? VisiblePacket(scene[ordinal], ordinal, frame) : MakePacket(ordinal);
+            if (compact)
+            {
+                auto& result = visible[i];
+                for (auto ordinal = first; ordinal < end; ++ordinal)
+                {
+                    auto packet = VisiblePacket(scene[ordinal], ordinal, frame);
+                    if (packet.key != UINT32_MAX) result.push_back(packet);
+                }
+            }
+            else
+            {
+                for (auto ordinal = first; ordinal < end; ++ordinal)
+                    packets[ordinal] = scene ? VisiblePacket(scene[ordinal], ordinal, frame) : MakePacket(ordinal);
+            }
             block.finished = Clock::now();
             block.outcome.store(Outcome::Value, std::memory_order_release);
             if (mode == 1 && reverseRemaining.fetch_sub(1, std::memory_order_relaxed) != i + 1)
@@ -297,7 +310,15 @@ namespace draw_preparation
                 throw std::logic_error("Draw preparation ran outside the permitted threads");
             lastFinished = (std::max)(lastFinished, block.finished);
         }
-        if (mode < 2) std::copy(packets.begin(), packets.end(), output);
+        if (mode < 2 && compact)
+        {
+            size_t total = 0;
+            for (auto const& block : visible) total += block.size();
+            packets.reserve(total);
+            for (auto const& block : visible) packets.insert(packets.end(), block.begin(), block.end());
+            output.swap(packets);
+        }
+        else if (mode < 2) std::copy(packets.begin(), packets.end(), output.begin());
         const auto transferred = Clock::now();
         stats.prepareNs = Elapsed(begin, lastFinished);
         stats.joinNs = mode < 2 ? Elapsed(lastFinished, transferred) : 0;

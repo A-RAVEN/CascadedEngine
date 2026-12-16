@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace thread_management { class CThreadManager; }
 
@@ -29,8 +30,8 @@ namespace draw_preparation
     // 0 normal, 1 force reverse completion, 2 controlled failure, 3 cancellation.
     // Interruption returns false without publishing any packets.
     bool PrepareNative(thread_management::CThreadManager& pool, std::string_view variant,
-        uint32_t count, int mode, Packet* output, Stats& stats,
-        const Instance* scene = nullptr, int frame = 0);
+        uint32_t count, int mode, std::vector<Packet>& output, Stats& stats,
+        const Instance* scene = nullptr, int frame = 0, bool compact = false);
 
     class Managed
     {
@@ -41,10 +42,11 @@ namespace draw_preparation
         Managed& operator=(const Managed&) = delete;
         bool Prepare(bool parallel, uint32_t count, int mode, Packet* output, Stats& stats) const;
         void LoadVisibility(Instance* output, uint32_t count) const;
-        bool PrepareVisibility(bool parallel, int frame, uint32_t count, int mode, Packet* output, Stats& stats) const;
+        bool PrepareVisibility(bool parallel, int frame, uint32_t count, int mode,
+            std::vector<Packet>& output, Stats& stats, bool compact) const;
         void Close();
     private:
-        using Entry = int (*)(int, void*, int, int, Packet*, Stats*);
+        using Entry = int (*)(int, void*, int, int, void*, Stats*);
         Entry entry = nullptr;
     };
 }

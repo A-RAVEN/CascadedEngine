@@ -40,14 +40,14 @@ namespace prepared_test
     {
         std::vector<float> positions, colors;
         std::vector<uint32_t> order;
-        explicit Streams(const Packets& packets)
+        explicit Streams(const Packets& packets, bool sourceOrdinals = false)
         {
             order.reserve(packets.size());
             positions.reserve(9 * packets.size());
             colors.reserve(9 * packets.size());
             for (auto const& p : packets)
             {
-                order.push_back(p.ordinal);
+                order.push_back(sourceOrdinals ? static_cast<uint32_t>(order.size()) : p.ordinal);
                 positions.insert(positions.end(), p.positions, p.positions + 9);
                 colors.insert(colors.end(), p.colors, p.colors + 9);
             }
@@ -206,6 +206,9 @@ void TestDrawPreparation(TestContext& ctx)
     auto length = GetEnvironmentVariableA("CA_DRAW_VARIANT", requested, sizeof(requested));
     Require(length < sizeof(requested), "invalid preparation variant length");
     std::string_view variant = length ? requested : "serial";
+    const auto reported = variant;
+    const bool compact = variant.starts_with("compact-");
+    if (compact) variant.remove_prefix(8);
     const bool managed = variant == "managed-serial" || variant == "managed-switch";
     Require(managed || variant == "serial" || variant == "graph" || variant == "parallel" || variant == "execution",
             "unrecognized preparation variant");
@@ -213,7 +216,8 @@ void TestDrawPreparation(TestContext& ctx)
     auto workers = pool.BackgroundWorkerCount();
     Require(workers > 0, "draw test needs workers");
     if (GetEnvironmentVariableW(L"CA_VISIBILITY_SCENE", nullptr, 0))
-        return TestVisibility(ctx, variant, managed);
+        return TestVisibility(ctx, variant, managed, compact, reported);
+    Require(!compact, "compact preparation requires a scene");
     std::unique_ptr<Managed> bridge;
     if (managed) bridge = std::make_unique<Managed>(pool);
     Owner owner(ctx);
@@ -221,7 +225,7 @@ void TestDrawPreparation(TestContext& ctx)
     auto prepare = [&](Packets& packets, int mode, Stats& stats) {
         const auto count = static_cast<uint32_t>(packets.size());
         if (bridge) return bridge->Prepare(variant == "managed-switch", count, mode, packets.data(), stats);
-        return PrepareNative(pool, variant, count, mode, packets.data(), stats);
+        return PrepareNative(pool, variant, count, mode, packets, stats);
     };
 
     for (uint32_t n : {0u, 17u, 257u})

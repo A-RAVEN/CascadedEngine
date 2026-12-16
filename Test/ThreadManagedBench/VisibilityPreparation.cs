@@ -10,8 +10,12 @@ public static partial class DrawPreparation
     private const int VisibilityBlockSize = 1024;
     private const int SmallVisibilityCount = 4097;
     private const int LargeVisibilityCount = 32769;
+    private const int AllVisibleCount = 4098;
+    private const int AllRejectedCount = 4099;
     private static Instance[]? smallVisibility;
     private static Instance[]? largeVisibility;
+    private static Instance[]? allVisible;
+    private static Instance[]? allRejected;
     private static Triangle? visibilitySource;
 
     private readonly record struct Triangle(Vector3 A, Vector3 B, Vector3 C, Vector3 Color);
@@ -33,32 +37,48 @@ public static partial class DrawPreparation
             "Invalid visibility instance destination or layout.");
         Instance[] instances = count switch
         {
-            SmallVisibilityCount => smallVisibility ??= ExpandVisibility(count, 288),
+            SmallVisibilityCount => SmallVisibility(),
             LargeVisibilityCount => largeVisibility ??= ExpandVisibility(count, 768),
+            AllVisibleCount => allVisible ??= RepeatVisibility(count, SmallVisibility()[1]),
+            AllRejectedCount => allRejected ??= RepeatVisibility(count, SmallVisibility()[0]),
             _ => throw new ArgumentOutOfRangeException(nameof(count)),
         };
         instances.AsSpan().CopyTo(new Span<Instance>((void*)destination, count));
         return 1;
     }
 
-    private static int PrepareVisibility(nint frame, int count, int mode, nint output, nint stats, bool parallel)
+    private static int PrepareVisibility(nint frame, int count, int mode, nint output, nint stats, bool parallel, bool compact = false)
     {
         Check(frame is >= 0 and < 24, "Visibility frame index is outside the 24-frame plan.");
         Instance[]? instances = count switch
         {
+            0 => Array.Empty<Instance>(),
             SmallVisibilityCount => smallVisibility,
             LargeVisibilityCount => largeVisibility,
+            AllVisibleCount => allVisible,
+            AllRejectedCount => allRejected,
             _ => throw new ArgumentOutOfRangeException(nameof(count)),
         };
         var input = new VisibilityFrame(instances ?? throw new InvalidOperationException("Export visibility instances before preparing a frame."),
-            (int)frame);
+            (int)frame, compact);
         return Prepare(count, mode, output, stats, parallel, input);
+    }
+
+    private static Instance[] SmallVisibility() => smallVisibility ??= ExpandVisibility(SmallVisibilityCount, 288);
+
+    private static Instance[] RepeatVisibility(int count, Instance instance)
+    {
+        var repeated = new Instance[count];
+        Array.Fill(repeated, instance);
+        return repeated;
     }
 
     private static void ClearVisibility()
     {
         smallVisibility = null;
         largeVisibility = null;
+        allVisible = null;
+        allRejected = null;
         visibilitySource = null;
     }
 
@@ -140,14 +160,27 @@ public static partial class DrawPreparation
         return value ^ (value >> 16);
     }
 
-    private sealed class VisibilityFrame(Instance[] instances, int frame)
+    private sealed class VisibilityFrame(Instance[] instances, int frame, bool compact)
     {
         private readonly Vector3 camera = new((frame - 12) / 32f, ((frame * 3) % 17 - 8) / 32f, 0);
         private readonly uint hiddenMaterial = (uint)((frame / 4) % 3);
+        internal bool Compact { get; } = compact;
 
         internal void Fill(Span<Packet> packets, int begin)
         {
             for (int i = 0; i < packets.Length; ++i) packets[i] = Cull(begin + i);
+        }
+
+        internal List<Packet> Collect(int begin, int length)
+        {
+            // Default capacity keeps an all-rejected block free of packet storage.
+            var visible = new List<Packet>();
+            for (int index = begin; index < begin + length; ++index)
+            {
+                Packet packet = Cull(index);
+                if (packet.Key != uint.MaxValue) visible.Add(packet);
+            }
+            return visible;
         }
 
         private unsafe Packet Cull(int index)

@@ -24,6 +24,13 @@ public static partial class DrawPreparation
         internal fixed float Colors[9];
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct CompactOutput
+    {
+        internal nint Context;
+        internal delegate* unmanaged[Cdecl]<nint, int, nint> Resize;
+    }
+
     [UnmanagedCallersOnly]
     public static int Invoke(int op, nint pool, int count, int mode, nint output, nint stats)
     {
@@ -38,6 +45,8 @@ public static partial class DrawPreparation
                 4 => ExportVisibility(pool, count, mode, output, stats),
                 5 => PrepareVisibility(pool, count, mode, output, stats, parallel: false),
                 6 => PrepareVisibility(pool, count, mode, output, stats, parallel: true),
+                7 => PrepareVisibility(pool, count, mode, output, stats, parallel: false, compact: true),
+                8 => PrepareVisibility(pool, count, mode, output, stats, parallel: true, compact: true),
                 _ => throw new ArgumentOutOfRangeException(nameof(op)),
             };
         }
@@ -102,7 +111,8 @@ public static partial class DrawPreparation
     {
         var active = GetOwner();
         var scope = scene!.Tasks;
-        Check(count >= 0 && mode is >= 0 and <= 3 && stats != 0 && (count == 0 || output != 0),
+        bool compact = visibility?.Compact == true;
+        Check(count >= 0 && mode is >= 0 and <= 3 && stats != 0 && (output != 0 || (!compact && count == 0)),
             "Invalid draw preparation arguments.");
         int blockSize = visibility == null ? BlockSize : VisibilityBlockSize;
         Check(mode < 2 || count > blockSize, "An interrupted batch needs a successful sibling block.");
@@ -126,9 +136,9 @@ public static partial class DrawPreparation
 
         Check(mode < 2 && ReferenceEquals(SceneRuntime.Active, scene) && !scope.Token.IsCancellationRequested,
             "An interrupted or stale plan reached draw publication.");
-        long last = batch.ValidateComplete();
+        long last = batch.ValidateComplete(out int records);
         Check(GetCurrentThreadId() == owner && !active.IsCurrentWorker, "Draw packets were merged away from the main owner.");
-        Publish(batch, output);
+        Publish(batch, output, records);
         long transferred = Stopwatch.GetTimestamp();
         WriteStats(stats, Ns(start, last), Ns(last, transferred), batch.ParticipantCount());
         if (mode == 1) WaitDrained();
@@ -147,14 +157,14 @@ public static partial class DrawPreparation
 
     private static void PrepareSerial(Batch batch)
     {
-        if (batch.Blocks.Length == 0) batch.FinishEmpty();
-        for (int i = 0; i < batch.Blocks.Length; ++i)
-            batch.Prepare(batch.Mode == 1 ? batch.Blocks.Length - 1 - i : i);
+        if (batch.BlockCount == 0) batch.FinishEmpty();
+        for (int i = 0; i < batch.BlockCount; ++i)
+            batch.Prepare(batch.Mode == 1 ? batch.BlockCount - 1 - i : i);
     }
 
     private static async Task PrepareParallel(ScriptTaskScope scope, Batch batch)
     {
-        int count = batch.Blocks.Length;
+        int count = batch.BlockCount;
         if (batch.Mode >= 2)
         {
             var siblings = new Task[count - 1];
@@ -202,14 +212,22 @@ public static partial class DrawPreparation
     private static void WaitDrained() => Check(SpinWait.SpinUntil(() =>
         WorkerHost.Pending() == (0, 0, 0) && WorkerHost.Publishing == 0, Limit), "Managed draw preparation retained callbacks.");
 
-    private static unsafe void Publish(Batch batch, nint output)
+    private static unsafe void Publish(Batch batch, nint output, int count)
     {
-        var destination = new Span<Packet>((void*)output, batch.Count);
-        int offset = 0;
-        foreach (Packet[]? block in batch.Blocks)
+        nint address = output;
+        if (batch.Compact)
         {
-            Packet[] records = block!;
-            records.AsSpan().CopyTo(destination[offset..]);
+            var destinationOwner = (CompactOutput*)output;
+            Check(destinationOwner->Resize != null, "The compact destination has no resize callback.");
+            address = destinationOwner->Resize(destinationOwner->Context, count);
+            Check(count == 0 || address != 0, "The compact destination rejected the result size.");
+        }
+        var destination = new Span<Packet>((void*)address, count);
+        int offset = 0;
+        for (int block = 0; block < batch.BlockCount; ++block)
+        {
+            ReadOnlySpan<Packet> records = batch.Records(block);
+            records.CopyTo(destination[offset..]);
             offset += records.Length;
         }
     }
@@ -258,9 +276,10 @@ public static partial class DrawPreparation
         private readonly uint[] threads;
         private readonly long[] finished;
         private readonly int[]? order;
+        private readonly Packet[]?[]? denseBlocks;
+        private readonly List<Packet>?[]? compactBlocks;
         private int orderCount;
         private long empty;
-        internal readonly Packet[]?[] Blocks;
         internal readonly int Count;
         internal readonly int Mode;
 
@@ -276,14 +295,19 @@ public static partial class DrawPreparation
             Count = count;
             Mode = mode;
             int blocks = count == 0 ? 0 : 1 + (count - 1) / blockSize;
-            Blocks = new Packet[blocks][];
+            if (visibility?.Compact == true) compactBlocks = new List<Packet>?[blocks];
+            else denseBlocks = new Packet[blocks][];
             threads = new uint[blocks];
             finished = new long[blocks];
             order = mode == 1 ? new int[blocks] : null;
         }
 
+        internal int BlockCount => finished.Length;
+        internal bool Compact => compactBlocks != null;
         internal CancellationToken Token => cancel?.Token ?? default;
         internal void FinishEmpty() => empty = Stopwatch.GetTimestamp();
+        internal ReadOnlySpan<Packet> Records(int block) => compactBlocks == null
+            ? denseBlocks![block].AsSpan() : CollectionsMarshal.AsSpan(compactBlocks[block]);
 
         internal void Prepare(int index)
         {
@@ -294,13 +318,23 @@ public static partial class DrawPreparation
             try
             {
                 int begin = index * blockSize;
-                var packets = new Packet[Math.Min(blockSize, Count - begin)];
-                if (visibility == null)
+                int length = Math.Min(blockSize, Count - begin);
+                Packet[]? dense = null;
+                List<Packet>? compact = null;
+                if (Compact)
                 {
-                    for (int i = 0; i < packets.Length; ++i) packets[i] = CreatePacket(begin + i);
+                    compact = visibility!.Collect(begin, length);
                 }
-                else visibility.Fill(packets, begin);
-                if (index == Blocks.Length - 1)
+                else
+                {
+                    dense = new Packet[length];
+                    if (visibility == null)
+                    {
+                        for (int i = 0; i < dense.Length; ++i) dense[i] = CreatePacket(begin + i);
+                    }
+                    else visibility.Fill(dense, begin);
+                }
+                if (index == BlockCount - 1)
                 {
                     if (Mode == 2) throw new ControlledFailure();
                     if (Mode == 3)
@@ -309,34 +343,51 @@ public static partial class DrawPreparation
                         Token.ThrowIfCancellationRequested();
                     }
                 }
-                Blocks[index] = packets;
+                if (compactBlocks != null) compactBlocks[index] = compact;
+                else denseBlocks![index] = dense;
                 if (order != null) order[Interlocked.Increment(ref orderCount) - 1] = index;
             }
             finally { finished[index] = Stopwatch.GetTimestamp(); }
         }
 
-        internal long ValidateComplete()
+        internal long ValidateComplete(out int count)
         {
+            count = 0;
             if (order != null) Check(orderCount == order.Length, "Missing reverse draw completion.");
-            for (int index = 0; index < Blocks.Length; ++index)
+            for (int index = 0; index < BlockCount; ++index)
             {
-                Check(Blocks[index]?.Length == Math.Min(blockSize, Count - index * blockSize) && finished[index] != 0,
-                    "Draw preparation missed an assigned block.");
-                if (order != null) Check(order[index] == Blocks.Length - 1 - index, "Draw blocks did not complete in reverse order.");
+                int begin = index * blockSize;
+                int length = Math.Min(blockSize, Count - begin);
+                var records = Records(index);
+                Check(HasResult(index) && finished[index] != 0 &&
+                    (Compact ? records.Length <= length : records.Length == length), "Draw preparation missed an assigned block.");
+                if (Compact)
+                {
+                    int next = begin;
+                    foreach (ref readonly var packet in records)
+                    {
+                        Check(packet.Key != uint.MaxValue && packet.Ordinal >= (uint)next && packet.Ordinal < (uint)(begin + length),
+                            "A compact block lost visible-only source order.");
+                        next = (int)packet.Ordinal + 1;
+                    }
+                }
+                count += records.Length;
+                if (order != null) Check(order[index] == BlockCount - 1 - index, "Draw blocks did not complete in reverse order.");
             }
             return finished.Length == 0 ? empty : finished.Max();
         }
 
         internal long ValidateInterrupted()
         {
-            int last = Blocks.Length - 1;
-            Check(Blocks[last] == null && finished[last] != 0, "The injected block did not interrupt before producing its result.");
+            int last = BlockCount - 1;
+            Check(!HasResult(last) && finished[last] != 0, "The injected block did not interrupt before producing its result.");
             for (int i = 0; i < last; ++i)
-                Check(Blocks[i] != null && finished[i] > 0 && finished[i] <= finished[last],
+                Check(HasResult(i) && finished[i] > 0 && finished[i] <= finished[last],
                     "An interrupted draw batch did not preserve successful sibling completion.");
             return finished[last];
         }
 
+        private bool HasResult(int index) => compactBlocks == null ? denseBlocks![index] != null : compactBlocks[index] != null;
         internal ulong ParticipantCount() => (ulong)threads.Where(static thread => thread != 0).Distinct().Count();
     }
 }

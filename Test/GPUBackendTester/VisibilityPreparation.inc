@@ -81,22 +81,47 @@ namespace prepared_test
         Require(next == reference.ids.size(), "lost visible instance");
     }
 
-    void TestVisibility(TestContext& ctx, std::string_view variant, bool managed)
+    void ValidateCompact(const Packets& packets, const FrameReference& reference)
+    {
+        Require(packets.size() == reference.ids.size(), "wrong compact result length");
+        for (size_t i = 0; i < packets.size(); ++i)
+        {
+            auto expected = reference.compact[i];
+            expected.ordinal = reference.ids[i];
+            Require(packets[i] == expected, "lost instance identity or unstable compact merge");
+        }
+    }
+
+    void TestVisibility(TestContext& ctx, std::string_view variant, bool managed, bool compact,
+                        std::string_view reported)
     {
         constexpr int frames = 24;
         auto& pool = *ctx.pThreadManager;
         auto workers = pool.BackgroundWorkerCount();
         Managed bridge(pool);
         Owner owner(ctx);
-        for (uint32_t count : {4097u, 32769u})
+        for (uint32_t count : {4098u, 4099u, 4097u, 32769u})
         {
             std::vector<Instance> scene(count);
             bridge.LoadVisibility(scene.data(), count);
             auto prepare = [&](Packets& slots, int frame, int mode, Stats& stats) {
                 if (managed)
-                    return bridge.PrepareVisibility(variant == "managed-switch", frame, count, mode, slots.data(), stats);
-                return PrepareNative(pool, variant, count, mode, slots.data(), stats, scene.data(), frame);
+                    return bridge.PrepareVisibility(variant == "managed-switch", frame, count, mode, slots, stats, compact);
+                return PrepareNative(pool, variant, count, mode, slots, stats, scene.data(), frame, compact);
             };
+
+            // Exercise growth and a fully empty publication without submitting thousands of draws.
+            if (count == 4098 || count == 4099)
+            {
+                auto ref = VisibilityReference(scene, 0);
+                Require(ref.ids.size() == (count == 4098 ? count : 0), "invalid visibility stress input");
+                Packets slots(compact ? 1 : count);
+                Stats stats;
+                Require(prepare(slots, 0, 1, stats), "extreme visibility failed");
+                if (compact) ValidateCompact(slots, ref);
+                else ValidateVisibility(slots, ref);
+                continue;
+            }
 
             std::array<FrameReference, frames> expected;
             Pixels checksum;
@@ -123,7 +148,7 @@ namespace prepared_test
             for (int mode : {2, 3})
             {
                 auto before = owner.submitted;
-                Packets sentinel(count);
+                Packets sentinel(compact ? 1 : count);
                 sentinel.front().ordinal = 999;
                 auto untouched = sentinel;
                 Stats stats;
@@ -133,43 +158,54 @@ namespace prepared_test
 
             std::array<Owner::Times, frames> timings;
             uint64_t peak = 0;
+            size_t published = 0;
             for (int i = -4; i < frames; ++i)
             {
                 const int frame = i < 0 ? frames + i : i;
                 Stats stats;
                 auto begin = Clock::now();
-                Packets slots(count);
+                Packets slots(compact ? 0 : count);
                 bool complete = prepare(slots, frame, i == -4 ? 1 : 0, stats);
                 auto prepared = Clock::now();
                 Require(complete, "visibility preparation interrupted");
-                Packets compact;
-                for (const auto& p : slots)
+                Packets filtered;
+                if (!compact)
                 {
-                    if (p.key == UINT32_MAX) continue;
-                    compact.push_back(p);
-                    compact.back().ordinal = static_cast<uint32_t>(compact.size() - 1);
+                    for (const auto& p : slots)
+                    {
+                        if (p.key == UINT32_MAX) continue;
+                        filtered.push_back(p);
+                        filtered.back().ordinal = static_cast<uint32_t>(filtered.size() - 1);
+                    }
                 }
-                Streams data(compact);
+                Streams data(compact ? slots : filtered, compact);
                 auto merged = Clock::now();
                 auto graph = owner.Record(data);
                 auto measured = owner.Submit(graph, begin, prepared, merged, stats);
                 const auto& ref = expected[frame];
                 Require(stats.participants && stats.participants <= workers + 1, "unexpected visibility worker count");
-                ValidateVisibility(slots, ref);
-                Require(compact == ref.compact, "unstable visible packet merge");
+                if (compact) ValidateCompact(slots, ref);
+                else
+                {
+                    ValidateVisibility(slots, ref);
+                    Require(filtered == ref.compact, "unstable visible packet merge");
+                }
                 owner.Validate(*graph, ref.compact);
                 Require(owner.Read() == ref.rgba, "moving draw readback differs from reference");
                 if (i >= 0)
                 {
                     timings[i] = measured;
+                    published += slots.size();
                     peak = (std::max)(peak, stats.participants);
                 }
             }
 
             std::ostringstream out;
-            WriteMetrics(out, ctx, variant, workers, peak, count, Fnv1aBytes(checksum), timings);
+            Require(published == (compact ? draws : count * frames), "unexpected published volume");
+            WriteMetrics(out, ctx, reported, workers, peak, count, Fnv1aBytes(checksum), timings);
             out << "},\"checks\":{\"verified\":1,\"stable\":" << frames << ",\"draws\":" << draws
                 << ",\"min_visible\":" << fewest << ",\"max_visible\":" << most
+                << ",\"extremes\":2,\"published_bytes\":" << published * sizeof(Packet)
                 << ",\"reversed_ties\":1,\"interrupted\":2,\"stale_submissions\":0}}";
             std::cerr << '\n' << out.str() << std::endl;
         }

@@ -1,0 +1,4 @@
+2026-12-17 · T9b
+
+原生启用 stdexec fc5937a5，build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功。dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll> 零警告零错误。先在两后端、4 后台分别回归 T6c 6 条路径和 T9 两种方式各 6 条路径，共 36 个进程，原有摘要一致。
+仓库根目录运行 python -B Tools/compare_execution_workloads.py <本 evidence 目录>，--replay 从 samples.json.gz 复算。为避免长任务中断，本次使用同一脚本 collect 按 plan 顺序逐组保存样本，合并时逐组比对可执行文件、运行时和场景指纹、基准版本、系统及处理器。共 24 组 480 个进程、23,040 个计时帧。核对所有行的 published_bytes 等于单条记录 80 字节乘以输入总数或可见项总数。4,097 与 32,769 项分别保留 T9 原始序号和读回联合摘要 2256358172868764532 / 14086995032769754496。每个进程额外执行全剔除、全可见和中断验证，反序完成与正常提交均通过。没有更改正式图形后端或编辑器选路。

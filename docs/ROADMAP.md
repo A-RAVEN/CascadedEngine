@@ -294,7 +294,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | T7c | `evaluate-selective-scene-projection` | 07:45 | 已归档。新增可复用的选择投影。65,536 项选 1/16 时移动加投影 P50 降 96%，每帧重排时降 49%。全量入口保留。 |
 | T8c | `audit-managed-task-dispatch` | 08:00 | 已归档。两轮 64,000 批。四后台 64 项轻计算合并为一次投递 P50 降约 92%，重计算需保留并行。 |
 | M1 | `decouple-array-ref-from-vulkan` | 05:20 | 已归档。公共头脱离图形宏，独立编译、原生调度及双后端构图回归通过。 |
-| T9b | `measure-compact-visibility-results` | 06:10 | 按块仅交回可见项，复用 T9 的输入与像素判据，比较总耗时。 |
+| T9b | `measure-compact-visibility-results` | 06:10 | 已归档。交付字节在大场景减少 99.5%，总耗时中位数 12/24 组改善，尾部 7/24 组改善。 |
 | T10b | `measure-cache-aware-resource-loading` | 06:50 | 补一张纹理未命中的边界，验证先查驻留状态、只分发重任务的策略。 |
 | E0b | `audit-graph-binding-read-access` | 07:30 | 复核只读绑定访问与容器耦合，保护公开兼容性与两端绘制结果。 |
 

@@ -71,11 +71,39 @@ namespace draw_preparation
             throw std::runtime_error("Failed to load the visibility scene");
     }
 
-    bool Managed::PrepareVisibility(bool parallel, int frame, uint32_t count, int mode, Packet* output, Stats& stats) const
+    bool Managed::PrepareVisibility(bool parallel, int frame, uint32_t count, int mode,
+        std::vector<Packet>& output, Stats& stats, bool compact) const
     {
-        auto result = entry(parallel ? 6 : 5, reinterpret_cast<void*>(static_cast<uintptr_t>(frame)),
-            static_cast<int>(count), mode, output, &stats);
-        if (result < 0) throw std::runtime_error("Managed visibility preparation failed");
+        // The test bridge borrows the owner only for this synchronous call. Never
+        // expose the vector itself to managed code or resize the caller on failure.
+        struct Request
+        {
+            DWORD owner;
+            uint32_t limit;
+            int calls = 0;
+            std::vector<Packet> result;
+        } request{GetCurrentThreadId(), count};
+        struct Sink
+        {
+            Request* context;
+            Packet* (*resize)(Request*, int) noexcept;
+        } sink{&request, [](Request* self, int size) noexcept -> Packet* {
+            if (GetCurrentThreadId() != self->owner || ++self->calls != 1 ||
+                size < 0 || static_cast<uint32_t>(size) > self->limit) return nullptr;
+            try
+            {
+                self->result.resize(size);
+                return self->result.data();
+            }
+            catch (...) { return nullptr; }
+        }};
+        if (!compact && output.size() != count) throw std::invalid_argument("Invalid visibility output length");
+        int op = (compact ? 7 : 5) + (parallel ? 1 : 0);
+        auto result = entry(op, reinterpret_cast<void*>(static_cast<uintptr_t>(frame)),
+            static_cast<int>(count), mode, compact ? static_cast<void*>(&sink) : output.data(), &stats);
+        if (result < 0 || (compact && request.calls != result))
+            throw std::runtime_error("Managed visibility preparation failed");
+        if (compact && result == 1) output.swap(request.result);
         return result == 1;
     }
 
