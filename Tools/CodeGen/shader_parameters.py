@@ -196,24 +196,45 @@ class Generator:
         require(block.get("kind") == "parameterBlock" and isinstance(node, dict)
                 and node.get("kind") == "struct", raw, "expected ParameterBlock of struct")
         name = identifier(node.get("name"), raw)
+        key = block.get("layoutKey")
+        require(type(key) is int and 0 < key < 2**64, raw, "missing or invalid layoutKey, re-export both targets")
         lines = [f"    public readonly struct @{name}", "    {",
                  f'        public const string Name = "{raw}";',
-                 f'        public const string TypeName = "{name}";']
+                 f'        public const string TypeName = "{name}";',
+                 f'        public const ulong LayoutKey = 0x{key:016x}UL;']
         calls = []
         fields = items(node, "fields", raw)
-        for field, member in member_names(fields, name, ("Name", "TypeName", "Create", "CreateForType")):
+        reserved = ("Name", "TypeName", "Create", "CreateForType", "LayoutKey", "Binding", "ValidateLayout")
+        require(name not in reserved, name, "reserved block name")
+        for field, member in member_names(fields, name, reserved):
             field_name = field["name"]
             cs, setter = self.resource(field["type"], f"{raw}.{field_name}")
             lines.append(f"        public required Gfx.{cs} @{member} {{ get; init; }}")
-            calls.append(f'                value.{setter}("{field_name}", this.@{member}, 0);')
+            calls.append(f'                    value.{setter}("{field_name}", resources.@{member}, 0);')
         lines += ["", "        public Gfx.ShaderStruct Create(Gfx.CRenderBackend device, string library) =>",
                   "            CreateForType(device, new ShaderReference(library, TypeName));",
-                  "", "        public Gfx.ShaderStruct CreateForType(Gfx.CRenderBackend device, ShaderReference type)",
+                  "", "        public Gfx.ShaderStruct CreateForType(Gfx.CRenderBackend device, ShaderReference type) =>",
+                  "            new Binding(device, type).Create(this);",
+                  "", "        public static void ValidateLayout(ShaderReference type, ulong actual)",
                   "        {",
-                  "            var value = device.CreateShaderStruct(type.ToString());",
-                  "            try", "            {", *calls, "                return value;",
-                  "            }", "            catch", "            {", "                value.Dispose();",
-                  "                throw;", "            }", "        }", "    }"]
+                  "            if (actual == LayoutKey) return;",
+                  '            var action = actual == 0 ? "Reimport the shader library." : "Regenerate shader parameters.";',
+                  '            throw new global::System.InvalidOperationException(',
+                  '                $"Shader layout mismatch {type} ({Name}): expected {LayoutKey:x16}, actual {actual:x16}. {action}");',
+                  "        }", "",
+                  "        public sealed class Binding", "        {",
+                  "            private readonly Gfx.CRenderBackend device;",
+                  "            private readonly string qualifiedName;", "",
+                  "            public Binding(Gfx.CRenderBackend device, ShaderReference type)",
+                  "            {", "                this.device = device;",
+                  "                qualifiedName = type.ToString();",
+                  "                ValidateLayout(type, device.FindShaderStructData(qualifiedName)?.m_ParameterLayoutKey ?? 0);",
+                  "            }", "",
+                  f"            public Gfx.ShaderStruct Create(in @{name} resources)",
+                  "            {", "                var value = device.CreateShaderStruct(qualifiedName);",
+                  "                try", "                {", *calls, "                    return value;",
+                  "                }", "                catch", "                {", "                    value.Dispose();",
+                  "                    throw;", "                }", "            }", "        }", "    }"]
         self.declare(name, lines)
 
 

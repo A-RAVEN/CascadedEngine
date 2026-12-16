@@ -17,7 +17,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def exercise(backend):
+def exercise(backend, legacy_dir=None):
     (ROOT / "tmp").mkdir(exist_ok=True)
     workspace = Path(tempfile.mkdtemp(prefix=f"shader-editor-{backend}-", dir=ROOT / "tmp"))
     content = workspace / "CAResources"
@@ -91,6 +91,9 @@ def exercise(backend):
     # The block variable and resource layout stay fixed. A project can name the type itself.
     target.write_text(color("0,1,0").replace("SceneParameters", "CustomParameters"), encoding="utf-8")
     run("green", [entity], "custom-block")
+    # Same field names and total byte count, different matrix interpretation.
+    target.write_text(color("0,1,0").replace("float4x4 model", "column_major float4x4 model"), encoding="utf-8")
+    run("layout-drift", [entity])
     target.write_text(color("0,1,0"), encoding="utf-8")
     package = workspace / "ExamplePackage"
     dll = BIN / ("VulkanRenderBackend.dll" if backend == "vulkan" else "D3D12RenderBackend.dll")
@@ -100,12 +103,21 @@ def exercise(backend):
     target.write_text(color("1,0,0"), encoding="utf-8")
     external = dict(entity, meshRenderer=dict(entity["meshRenderer"], shaderPath="Example::Shaders/SceneColor"))
     run("third", [external])
+    if legacy_dir:
+        legacy = legacy_dir / filename
+        metadata = legacy_dir.with_name(legacy_dir.name + ".shader-manifests") / (filename + ".manifest")
+        if metadata.read_text(encoding="utf-8").split()[0] != "shLib-v1":
+            raise RuntimeError("Expected an original v1 manifest for the legacy test")
+        shutil.copyfile(legacy, package / filename)
+        shutil.copyfile(metadata, workspace / "ExamplePackage.shader-manifests" / metadata.name)
+        run("legacy-layout", [external])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", choices=["vulkan", "d3d12"], required=True)
     parser.add_argument("--bin", type=Path, default=BIN)
+    parser.add_argument("--legacy-dir", type=Path, help="Directory containing a pre-v2 Mesh3D shader library")
     args = parser.parse_args()
     BIN = args.bin.resolve()
-    exercise(args.backend)
+    exercise(args.backend, args.legacy_dir)

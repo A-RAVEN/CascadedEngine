@@ -1,0 +1,24 @@
+2026-12-17 · S4
+
+构建和验收
+先在 efdbf16，用 ShaderLibraryCompiler.exe <后端 RenderBackend.dll> Samples/Mesh3D/CAResources tmp/thread-review/s4v1/<Vulkan 或 D3D12> 留存真实 v1 库。
+Vulkan SHA-256 463b7b6cce6cbcd1e59f1f05606fed20501d75ee5512dd5d009776ed78c6ebbf
+D3D12 SHA-256 19ce0b8d472767673cff7bd85ad4c6b4ca93ed16260f4589179620c652210737
+新版本编译后执行
+.\build.bat --with-tracy --offline-fetch --no-configure
+python -B Tools/generate_mesh3d_parameters.py
+.\build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+out/build/x64-relWithDebugInfo/bin/CoreTests.exe
+python -B Tools/check_shader_layouts.py
+python -B Tools/check_shader_parameters.py
+python -B Tools/check_shader_compatibility.py
+python -B Tools/check_viewport_graphs.py --project Mesh3D --build out/build/x64-relWithDebugInfo
+python -B Tools/check_shader_editor.py --bin out/build/x64-relWithDebugInfo/bin --backend vulkan --legacy-dir tmp/thread-review/s4v1/Vulkan
+python -B Tools/check_shader_editor.py --bin out/build/x64-relWithDebugInfo/bin --backend d3d12 --legacy-dir tmp/thread-review/s4v1/D3D12
+
+实测与修订
+起初序列化块的 Clang 规范类型 unsigned long long 未被标量白名单识别。改为按 Clang kind 区分合法标量并使用实际目标宽度，同时覆盖字段、顺序容器和映射值。原生和托管均往返 0xfedcba9876543210。CoreTests 通过，历史无程序样本在两个固定偏移各加 8 B 后 520 B 逐字节匹配，带程序 611 B，另有 12 B blob 差异保留。
+实际 v1 的文件表内部还有旧反射副本，兼容读取也按旧顺序处理这层。新旧版本按清单选择且先校验摘要。实际场景在上传前按本次快照的着色器分组创建短寿命绑定，不能将设备别名跨帧缓存。初次诊断断言漏掉探针将空格编码成下划线的约定，修订断言后复验。
+两目标 SceneColor 布局 93ceed961c6312d8，改外层块名或仅改颜色保持不变，列主序 1277b40d3744a172，字段变化 184c29b89fe906ed。相同布局可发布，同名冲突两目标均报两条来源和布局键，原库及清单字节不变。
+Compatible 原顺序/交换纹理和采样器的标识为 8bfdea7b52102ffd / 81c294d5b9be4e41。按 objects、albedo、linearSampler 顺序列举，SPIR-V 为 binding 0/1/2 和 0/2/1，DXIL 均为 t0/t1/s0。所有空间为 0，数量为 1。两个后端的 SetBufferInternal 均查询 m_NameToBufferHandles。仍沿按名通路，若要优化须由设备产生限定生命周期的句柄，不能跨目标直接写死整数。此轮未测性能。
+完整构建及渲染夹具 BUILD SUCCESSFUL。两后端各 11 个编辑器用例全部通过，含自定义块名、同尺寸矩阵漂移、不同库同名和 v1 兼容。v1 查询到两个缓冲且布局为零，实际视口拒绝绑定并要求重导入。双后端两用途 12 个非空帧与 S3 迁移前的读回哈希、图与绘制计数完全相同。网页 74 个锚点、73 个链接通过。

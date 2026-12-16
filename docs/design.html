@@ -719,6 +719,37 @@ python -B Tools/generate_mesh3d_parameters.py --check</code></pre>
 <p>生成文件随示例提交，普通游戏脚本构建可以直接使用。<code>build.bat --render-fixtures</code> 会在编译渲染用例前核对快照。若新增必需资源，编译器会告诉你需要在哪个初始化表达式补上句柄。</p>
 <p>Mesh3D 每次更新用 <code>CameraData.Create</code> 和 <code>SceneObject.Create</code> 打包，从记录的 <code>Stride</code> 取步长。静态几何仍共用缓冲。绘制时依据着色器引用找到所属库和实际参数块类型，<code>CreateForType</code> 允许项目选用其他兼容类型名。一个物体一个参数对象，所有绘制共享同一次颜色及深度清除。</p>
 
+<h3 id="shader-compatibility">为什么同名的着色器也要再检查一次？</h3>
+<p>设想一个物体的模型矩阵从行主序改为列主序。它仍占 64 字节，颜色仍从第 64 字节开始，缓冲名字也没变。旧代码上传的旋转和位移却会被按另一种方式解释。只查名字和长度就会漏掉这个错误。</p>
+<p>Slang 在导出布局和编译实际库时，用同一个过程计算参数块的布局标识。标识包含字段名、顺序、偏移、矩阵主序、资源种类、访问方式和数组步长。外层块的类型名、物理寄存器和对齐值不参与计算。每个库分别检查同名块，如果两个已知布局冲突，导入会在发布前停止。标识用于发现意外变化，整个库的文件完整性仍由 SHA-256 校验。</p>
+<p>在同一视口快照中，多个物体使用同一着色器时只要查一次。用着色器所在库和根结构返回的类型名构造 <code>Binding</code>。构造成功后再准备上传，循环内用它创建每个物体的参数对象。它持有当前视口借出的设备，不能留到下个视口复用。</p>
+<pre><code>var type = new ShaderReference(shader.Library, block.m_StructTypeName);
+var binding = new SceneColor.SceneParameters.Binding(device, type);
+
+// 每个物体有自己的 objectBuffer
+var data = new SceneColor.SceneParameters {
+    Camera = cameraBuffer,
+    ObjectData = objectBuffer
+};
+using var param = binding.Create(data);
+batch.SetParam(SceneColor.SceneParameters.Name, param);</code></pre>
+<table><thead><tr><th>看到的提示</th><th>意味着什么</th><th>怎样处理</th></tr></thead><tbody>
+<tr><td>Reimport</td><td>没有可核对的布局标识。旧版 v1 库仍支持原来的按名查询。</td><td>用当前编译器重新导入项目或包，确认加载到含标识的 v2 库。</td></tr>
+<tr><td>Regenerate</td><td>库中实际布局与 C# 的期望值不同。</td><td>先确认引用了正确的库和变体，再生成并重新编译匹配的 C#。只改着色逻辑可以沿用原结构。</td></tr>
+<tr><td>layout conflict</td><td>同一库中不同程序为同名参数块声明了不同布局。</td><td>统一声明，或为不同布局使用独立类型名并配套生成各自的调用代码。</td></tr>
+</tbody></table>
+<p>每次挂载的库在设备生命周期内只读。更换库后，通过下一次设备启动和场景快照验证新布局。旧版引擎无法读取新版清单，部署时应配套更新引擎和着色器资产。</p>
+
+<h3 id="shader-slots">能把绑定槽号直接写进 C# 吗？</h3>
+<p>下面是同一个缓冲、纹理、采样器探针的实测结果。第二个变体交换了纹理和采样器的声明顺序。每个目标的空间号都是 0，表中保留了寄存器类型。</p>
+<table><thead><tr><th>目标与变体</th><th>objects</th><th>albedo</th><th>linearSampler</th></tr></thead><tbody>
+<tr><td>SPIR-V 原顺序</td><td>binding 0</td><td>binding 1</td><td>binding 2</td></tr>
+<tr><td>SPIR-V 交换后</td><td>binding 0</td><td>binding 2</td><td>binding 1</td></tr>
+<tr><td>DXIL 原顺序</td><td>t0</td><td>t1</td><td>s0</td></tr>
+<tr><td>DXIL 交换后</td><td>t0</td><td>t1</td><td>s0</td></tr>
+</tbody></table>
+<p>同一个采样器既可能对应 binding 2、binding 1，也可能对应 s0。生成代码保留语义名称，后端负责把资源放进对应位置。目前两后端的缓冲设置仍会查名称表。若后续实测查找开销足够高，可以让设备解析并返回绑定句柄，将它限定在同一个库、布局和设备生命周期内。上面的数据只验证映射差异，不能据此估算耗时收益。</p>
+
 <h3 id="cg-builders">怎样生成 New、Batch 和 DrawCall？</h3>
 <p>关键选择是“谁执行原来的 C++ 方法”。例如 DrawIndexed 会同时修改索引计数、偏移、实例数、绘制模式等字段。函数签名没有描述这些赋值。为每个方法手写一份 C# 实现，很容易在原生行为变化时失去同步。</p>
 <p>生成器为 C# 生成同名方法，记录方法编号、参数与子记录。在 <code>Rast</code> 或 <code>Comp</code> 时一次传入整个 Pass。原生端先还原临时对象，调用真实的 C++ 工厂与成员，完整成功后才加入图。</p>

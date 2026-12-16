@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <set>
@@ -153,6 +154,20 @@ namespace ShaderCompilerSlang::parameter_layout
         class Writer
         {
         public:
+            // Hash the same byte contract that we export. This is a compatibility
+            // marker, independent of the SHA-256 integrity check on the whole library.
+            static std::uint64_t LayoutKey(Type* element)
+            {
+                Writer contract;
+                contract.logical = true;
+                contract.output = "parameter-v1:";
+                contract.WriteType(element, "parameter", 0);
+                std::uint64_t key = 14695981039346656037ull;
+                for (unsigned char byte : contract.output)
+                    key = (key ^ byte) * 1099511628211ull;
+                return key ? key : 1;
+            }
+
             std::string Program(slang::ProgramLayout* layout)
             {
                 if (!layout) Fail("program", "missing linked layout");
@@ -192,6 +207,7 @@ namespace ShaderCompilerSlang::parameter_layout
 
         private:
             std::string output;
+            bool logical = false;
 
             void Quote(std::string_view text)
             {
@@ -287,7 +303,7 @@ namespace ShaderCompilerSlang::parameter_layout
 
             void Bindings(std::string_view key, Variable* value, std::string_view path)
             {
-                if (!value || !value->getTypeLayout()) return;
+                if (logical || !value || !value->getTypeLayout()) return;
                 auto* type = value->getTypeLayout();
                 bool first = true;
                 for (unsigned i = 0; i < type->getCategoryCount(); ++i)
@@ -338,7 +354,8 @@ namespace ShaderCompilerSlang::parameter_layout
                 const auto kind = type->getKind();
                 output += "{\"kind\":";
                 Quote(KindName(kind, path));
-                if (const auto* name = type->getName(); name && *name) Text("name", name);
+                if (const auto* name = type->getName(); name && *name && (!logical || depth != 0))
+                    Text("name", name);
                 const auto bytes = Finite(type->getSize(Category::Uniform), path, "byte size");
                 if (bytes)
                 {
@@ -346,7 +363,7 @@ namespace ShaderCompilerSlang::parameter_layout
                     const auto stride = Finite(type->getStride(Category::Uniform), path, "byte stride");
                     if (alignment <= 0 || stride < bytes) Fail(path, "invalid byte alignment or stride");
                     Number("size", bytes);
-                    Number("alignment", alignment);
+                    if (!logical) Number("alignment", alignment);
                     Number("stride", stride);
                 }
                 else
@@ -386,6 +403,8 @@ namespace ShaderCompilerSlang::parameter_layout
                 {
                     auto* element = type->getElementVarLayout();
                     auto* elementType = Layout(element, path);
+                    if (!logical && kind == Kind::ParameterBlock)
+                        Number("layoutKey", LayoutKey(elementType));
                     Bindings("containerBindings", type->getContainerVarLayout(), path);
                     Bindings("elementBindings", element, path);
                     if (elementType->getSize(Category::Uniform))
@@ -463,5 +482,11 @@ namespace ShaderCompilerSlang::parameter_layout
     inline std::string Reflect(slang::ProgramLayout* layout)
     {
         return detail::Writer{}.Program(layout);
+    }
+
+    inline std::uint64_t TryLayoutKey(slang::TypeLayoutReflection* element)
+    {
+        try { return detail::Writer::LayoutKey(element); }
+        catch (const std::runtime_error&) { return 0; } // Generic shaders may use unsupported types.
     }
 }

@@ -1007,6 +1007,7 @@ namespace ShaderCompilerSlang
 			auto categories = UnwrapCategories(targetVariable);
 			auto& parentStruct = reflectionData.EnsureStruct(parentTypeName);
 			uint32_t elementCount = GetArrayElementCount(variable->getTypeLayout());
+			const bool isParameterBlock = kind == slang::TypeReflection::Kind::ParameterBlock;
 
 			//Binding Done! Now Reflect By Kind
 
@@ -1024,6 +1025,8 @@ namespace ShaderCompilerSlang
 			{
 				//第一次追踪Struct类型中的Uniform成员时，创建UniformGroup
 				auto& shaderStruct = reflectionData.EnsureStruct(typeName);
+				if (isParameterBlock)
+					shaderStruct.m_ParameterLayoutKey = parameter_layout::TryLayoutKey(typeLayout);
 				uint32_t strideInBytes = typeLayout->getStride(SLANG_PARAMETER_CATEGORY_UNIFORM);
 				uint32_t sizeInBytes = typeLayout->getSize(SLANG_PARAMETER_CATEGORY_UNIFORM);
 				uint32_t offsetInBytes = targetVariable->getOffset(SLANG_PARAMETER_CATEGORY_UNIFORM);

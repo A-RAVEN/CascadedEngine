@@ -4,7 +4,6 @@ using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
-using Scripting.Generated.Bindings.Shadercompilerslang;
 using Scripting.Generated.Graph;
 using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
 using SceneColor = Cascaded.Samples.Mesh3D.Shaders.SceneColor;
@@ -25,7 +24,7 @@ namespace Cascaded.Samples.Mesh3D
         private Vector3 m_ClearColor;
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
-            Matrix4x4 Model, Vector4 Tint);
+            Matrix4x4 Model, Vector4 Tint, SceneColor.SceneParameters.Binding Binding);
 
         private sealed class BufferEntry : IDisposable
         {
@@ -104,11 +103,28 @@ namespace Cascaded.Samples.Mesh3D
             return true;
         }
 
-        private readonly Dictionary<string, ShaderStructData> shaderRoots = new(StringComparer.Ordinal);
+        private static (SceneColor.SceneParameters.Binding Binding, string Error) Resolve(
+            Gfx.CRenderBackend device, ShaderReference reference)
+        {
+            try
+            {
+                var root = device.FindShaderRootStructData(reference.ToString());
+                if (root == null) return (null, "着色器路径没有登记");
+                const string name = SceneColor.SceneParameters.Name;
+                var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == name) ?? default;
+                if (string.IsNullOrEmpty(block.m_StructTypeName)) return (null, $"missing {name}");
+                var type = new ShaderReference(reference.Library, block.m_StructTypeName);
+                return (new SceneColor.SceneParameters.Binding(device, type), null);
+            }
+            catch (Gfx.CRenderBackendException) { return (null, "着色器路径没有登记"); }
+            catch (InvalidOperationException error) { return (null, error.Message); }
+        }
 
         private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, out string diagnostics)
         {
             List<Draw> draws = new();
+            // The binding borrows this viewport's device. Share it only within this snapshot.
+            var bindings = new Dictionary<string, (SceneColor.SceneParameters.Binding Binding, string Error)>(StringComparer.Ordinal);
             var missing = new HashSet<string>(StringComparer.Ordinal);
             diagnostics = string.Empty;
             if (scene == null) return draws;
@@ -142,19 +158,16 @@ namespace Cascaded.Samples.Mesh3D
                 if (reference is { Library: "Project", Entry: "Shaders/Test/TestSimpleTriangle" })
                     reference = new("Project", "Shaders/SceneColor");
                 string shader = reference.ToString();
-                if (!shaderRoots.TryGetValue(shader, out var root))
+                if (!bindings.TryGetValue(shader, out var resolved))
+                    bindings[shader] = resolved = Resolve(device, reference);
+                if (resolved.Binding == null)
                 {
-                    try { root = device.FindShaderRootStructData(shader); }
-                    catch (Gfx.CRenderBackendException) { root = null; }
-                    shaderRoots[shader] = root;
-                }
-                if (root == null)
-                {
-                    missing.Add($"Entity {entity.Name} ({entity.Id}), shader '{reference.Library}::{reference.Entry}': 着色器路径没有登记");
+                    missing.Add($"Entity {entity.Name} ({entity.Id}), shader '{reference.Library}::{reference.Entry}': {resolved.Error}");
                     continue;
                 }
                 draws.Add(new(entity.Id, entity.Name, shader, source == null ? "inline:" + entity.Id : "mesh:" + source,
-                    mesh.Vertices, mesh.Indices, SceneView.Model(entity.Transform ?? Transform.Identity()), new Vector4(tint, 1)));
+                    mesh.Vertices, mesh.Indices, SceneView.Model(entity.Transform ?? Transform.Identity()), new Vector4(tint, 1),
+                    resolved.Binding));
             }
             diagnostics = string.Join("\n", missing);
             return draws;
@@ -258,12 +271,7 @@ namespace Cascaded.Samples.Mesh3D
             {
                 foreach (var group in draws.GroupBy(d => d.Shader))
                 {
-                    var root = shaderRoots[group.Key];
                     const string blockName = SceneColor.SceneParameters.Name;
-                    var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == blockName) ?? default;
-                    if (string.IsNullOrEmpty(block.m_StructTypeName))
-                        throw new SceneRenderException($"Entity {group.First().Name} ({group.First().Id}), shader '{group.Key}': missing {blockName}");
-                    var type = new ShaderReference(ShaderReference.Parse(group.Key).Library, block.m_StructTypeName);
                     foreach (var draw in group)
                     {
                         var resources = new SceneColor.SceneParameters
@@ -271,7 +279,7 @@ namespace Cascaded.Samples.Mesh3D
                             Camera = Buffer(CameraBuffer),
                             ObjectData = Buffer("object:" + draw.Id)
                         };
-                        var param = resources.CreateForType(frame.Device, type);
+                        var param = draw.Binding.Create(resources);
                         parameters.Add(param);
                         var call = DrawCall.New().SetVertexBuffer("vertices", Buffer(draw.Geometry))
                             .SetIndexBuffer(EIndexBufferType.e32, Buffer("indices:" + draw.Geometry))
@@ -302,7 +310,6 @@ namespace Cascaded.Samples.Mesh3D
         {
             ReleaseUnused(new());
             meshCache.Clear();
-            shaderRoots.Clear();
         }
     }
 }

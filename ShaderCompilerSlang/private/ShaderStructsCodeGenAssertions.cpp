@@ -104,14 +104,15 @@ namespace
     CA_OFFSET(ShaderCompilerSlang::SubStructReference, m_ElementMemorySize);
     CA_OFFSET(ShaderCompilerSlang::SubStructReference, m_Stride);
 
-    static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderStructData>::fieldCount == 6,
-                  "ShaderStructData 的字段表条数不是 6");
+    static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderStructData>::fieldCount == 7,
+                  "ShaderStructData 的字段表条数不是 7");
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_TypeName);
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_StructUniforms);
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_Textures);
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_TextureSamplers);
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_Buffers);
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_SubStructReferences);
+    CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_ParameterLayoutKey);
 
     static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderResourceBinding>::fieldCount == 8,
                   "ShaderResourceBinding 的字段表条数不是 8");

@@ -321,6 +321,7 @@ namespace graphics_backend
 			shaderLibrary->m_ShaderFiles.clear();
 			shaderLibrary->m_ShaderStructs.clear();
 			shaderLibrary->m_ShaderRootStructs.clear();
+			shader_library_detail::LayoutMerge namedLayouts, rootLayouts;
 
 			// Task 4.4: Directory traversal using recursive_directory_iterator
 			bool foundSource = false;
@@ -358,12 +359,25 @@ namespace graphics_backend
 							// Task 4.7: PathHash for shader file lookup
 							cacore::PathHash shaderPathHash = shaderpath;
 							auto compileResults = pCompiler->GetResults();
+							pCompiler->EndCompileTask();
 
 							for (auto& result : compileResults)
 							{
 								// Task 4.5: Only process SPIR-V results
 								if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eSpirV)
 								{
+									const auto sourceName = p.path().generic_string();
+									for (const auto& [name, shaderStruct] : result.m_ReflectionData.m_ShaderStructs)
+									{
+										if (name == CANAME("__Root"))
+										{
+											if (rootLayouts.Add(shaderLibrary->m_ShaderRootStructs, shaderPathHash, shaderStruct, sourceName))
+												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
+										}
+										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName))
+											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
+									}
+
 									// Task 4.7: Populate m_ShaderFiles[pathHash]
 									auto& shaderInfo = shaderLibrary->m_ShaderFiles[shaderPathHash];
 									shaderInfo.path = shaderPathHash;
@@ -372,7 +386,7 @@ namespace graphics_backend
 
 									// Task 4.10: Call ConstructShaderDescriptorInfo to generate bindingInfo
 									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(
-										p.path().generic_string().c_str(),
+										sourceName.c_str(),
 										shaderInfo.reflectionData);
 
 									// Task 4.8: Populate m_ShaderPrograms[shaHash]
@@ -412,31 +426,9 @@ namespace graphics_backend
 										programInfo.shaderType = program.shaderType;
 										shaderInfo.entryPointToShaderProgram.push_back(programInfo);
 									}
-
-									// Task 4.9: Populate m_ShaderStructs and m_ShaderRootStructs
-									for (auto& pairs : result.m_ReflectionData.m_ShaderStructs)
-									{
-										auto& name = pairs.first;
-										auto& shaderStruct = pairs.second;
-
-										if (name == CANAME("__Root"))
-										{
-											// Root struct is keyed by path hash
-											shaderLibrary->m_ShaderRootStructs.insert(
-												castl::make_pair(shaderpath, shaderStruct));
-											castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
-										}
-										else if (shaderLibrary->m_ShaderStructs.find(name) == shaderLibrary->m_ShaderStructs.end())
-										{
-											// Named structs are keyed by name hash
-											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
-											shaderLibrary->m_ShaderStructs.insert(castl::make_pair(name, shaderStruct));
-										}
-									}
 								}
 							}
 						}
-						pCompiler->EndCompileTask();
 					}
 				}
 			}

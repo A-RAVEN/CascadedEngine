@@ -130,6 +130,10 @@ def check_rejections(layouts, drift, output, scratch):
     reject("version mismatch", rewrite("version", lambda doc: doc.update(version=2)))
     reject("different source modules", rewrite("module", lambda doc: doc.update(module="Shaders/Different.slang")))
     reject("duplicate targets", (layouts[0], layouts[0]))
+    for key in (0, -1, 2**64, True, None):
+        def bad_key(doc):
+            doc["layout"]["parameters"][0]["type"]["layoutKey"] = key
+        reject("invalid key", rewrite("layout-key", bad_key, both=True), "layoutKey")
     reject("missing target", (layouts[0], scratch / "absent.json"))
     broken = scratch / "broken.json"
     broken.write_text("{invalid json", encoding="utf8")

@@ -136,6 +136,8 @@ namespace ShaderCompilerSlang
 		castl::vector<cacore::NameHash> m_TextureSamplers;
 		castl::vector<BufferData> m_Buffers;
 		castl::vector<SubStructReference> m_SubStructReferences;
+		// Zero for older libraries and types without a generated parameter contract.
+		uint64_t m_ParameterLayoutKey = 0;
 
 		void Init(cacore::NameHash const& typeName)
 		{

@@ -358,6 +358,7 @@ namespace graphics_backend
 			struct PublishedLibrary final : ShaderLibrary, resource_management::IPublishedResource {};
 			auto shaderLibrary = std::make_unique<PublishedLibrary>();
 			shaderLibrary->m_ShaderPrograms.clear();
+			shader_library_detail::LayoutMerge namedLayouts, rootLayouts;
 
 			bool foundSource = false;
 			for (auto& p : cafs::recursive_directory_iterator(sourcePath))
@@ -389,14 +390,27 @@ namespace graphics_backend
 						{
 							cacore::PathHash shaderPathHash = shaderpath;
 							auto compileResults = pCompiler->GetResults();
+							pCompiler->EndCompileTask();
 							for (auto& result : compileResults)
 							{
 								if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eDXIL)
 								{
+									const auto sourceName = p.path().generic_string();
+									for (const auto& [name, shaderStruct] : result.m_ReflectionData.m_ShaderStructs)
+									{
+										if (name == CANAME("__Root"))
+										{
+											if (rootLayouts.Add(shaderLibrary->m_ShaderRootStructs, shaderPathHash, shaderStruct, sourceName))
+												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
+										}
+										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName))
+											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
+									}
+
 									auto& shaderInfo = shaderLibrary->m_ShaderFiles[shaderPathHash];
 									shaderInfo.entryPointToShaderProgram.clear();
 									shaderInfo.reflectionData = result.m_ReflectionData;
-									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(p.path().generic_string().c_str(), shaderInfo.reflectionData);
+									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(sourceName.c_str(), shaderInfo.reflectionData);
 									for (auto& program : result.programs)
 									{
 										auto shaHash = cahash::getHash<cahash::sha256_hash>(program.data.data(), program.data.size());
@@ -413,34 +427,9 @@ namespace graphics_backend
 										shaderInfo.entryPointToShaderProgram.push_back({ entryPointName, shaHash, program.shaderType });
 										found->second.sourceKeys.insert(ShaderSourceKey{ shaderPathHash, entryPointName });
 									}
-
-
-									///RegisterStructsInfo
-									{
-										for (auto& pairs : result.m_ReflectionData.m_ShaderStructs)
-										{
-											auto& name = pairs.first;
-											auto& shaderStruct = pairs.second;
-											if (name == CANAME("__Root"))
-											{
-
-												shaderLibrary->m_ShaderRootStructs.insert(castl::make_pair(shaderpath, shaderStruct));
-												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
-											}
-											else if (shaderLibrary->m_ShaderStructs.find(name) == shaderLibrary->m_ShaderStructs.end())
-											{
-												castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
-												shaderLibrary->m_ShaderStructs.insert(castl::make_pair(name, shaderStruct));
-											}
-											else
-											{
-											}
-										}
-									}
 								}
 							}
 						}
-						pCompiler->EndCompileTask();
 					}
 				}
 			}

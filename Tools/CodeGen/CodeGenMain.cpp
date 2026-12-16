@@ -4643,6 +4643,33 @@ namespace bindemit
         return hash;
     }
 
+    // libclang expands typedefs (including uint64_t) in serialized record fields.
+    // Match the actual canonical kind; normalizedScalarType obtains the target width.
+    bool isSerializedScalar(CXType canonical)
+    {
+        switch (canonical.kind)
+        {
+        case CXType_Bool:
+        case CXType_Float:
+        case CXType_Double:
+        case CXType_Char_S:
+        case CXType_Char_U:
+        case CXType_SChar:
+        case CXType_UChar:
+        case CXType_Short:
+        case CXType_UShort:
+        case CXType_Int:
+        case CXType_UInt:
+        case CXType_Long:
+        case CXType_ULong:
+        case CXType_LongLong:
+        case CXType_ULongLong:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     std::string normalizedScalarType(CXType type)
     {
         const CXType canonical = clang_getCanonicalType(type);
@@ -4722,7 +4749,7 @@ namespace bindemit
             static_cast<uint64_t>(clang_Type_getOffsetOf(clang_getCursorType(recordCursor),
                                                          field->name.c_str()) / 8);
         const std::string bare = bareType(field->cppType);
-        if (isScalarType(bare))
+        if (isSerializedScalar(canonical))
         {
             field->kind = 0;
             field->widthType = normalizedScalarType(canonical);
@@ -4842,7 +4869,7 @@ namespace bindemit
             }
             const CXType elementCanonical = clang_getCanonicalType(elementType);
             const std::string elementSpelling = bareType(toStd(clang_getTypeSpelling(elementCanonical)));
-            if (isScalarType(elementSpelling))
+            if (isSerializedScalar(elementCanonical))
             {
                 field->elementKind = 0;
                 field->elementWidthType = normalizedScalarType(elementCanonical);
@@ -5066,7 +5093,7 @@ namespace bindemit
             field->kind = 5;
             const CXType valueCanonical = clang_getCanonicalType(valueType);
             const std::string valueSpelling = bareType(toStd(clang_getTypeSpelling(valueCanonical)));
-            if (isScalarType(valueSpelling))
+            if (isSerializedScalar(valueCanonical))
             {
                 field->mapValueKind = 0;
                 field->mapValueWidthType = normalizedScalarType(valueCanonical);

@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
+using ShaderTypes = Scripting.Generated.Bindings.Shadercompilerslang;
 
 namespace Checks;
 
@@ -25,6 +26,7 @@ internal static class Program
         Mesh3D();
         CompatibleProbe();
         Bindings();
+        LayoutValidation();
         Console.WriteLine("PASS shader parameter storage, matrices, fixed arrays, nested values and resource signatures");
     }
 
@@ -97,6 +99,39 @@ internal static class Program
         const BindingFlags nested = BindingFlags.Public | BindingFlags.NonPublic;
         Check(typeof(SceneColor).GetNestedType("VertexInput", nested) == null &&
             typeof(SceneColor).GetNestedType("ColoredVertex", nested) == null, "stage interfaces escaped into parameter declarations");
+    }
+
+    private static void LayoutValidation()
+    {
+        var type = new Scripting.Managed.ShaderReference("Package", "CustomParameters");
+        const ulong key = SceneColor.SceneParameters.LayoutKey;
+        SceneColor.SceneParameters.ValidateLayout(type, key);
+        foreach (var actual in new[] { 0UL, key ^ 1UL })
+        {
+            try
+            {
+                SceneColor.SceneParameters.ValidateLayout(type, actual);
+                throw new Exception("Invalid layout accepted");
+            }
+            catch (InvalidOperationException error)
+            {
+                Check(error.Message.Contains("Package::CustomParameters") &&
+                      error.Message.Contains(actual == 0 ? "Reimport" : "Regenerate") &&
+                      error.Message.Contains($"{key:x16}") && error.Message.Contains($"{actual:x16}"),
+                      "Incomplete shader layout diagnostic");
+            }
+        }
+
+        // Exercise the generated codec using a non-trivial high bit, regardless of the fixture hash.
+        var data = new ShaderTypes.ShaderStructData
+        {
+            m_StructUniforms = new ShaderTypes.ShaderStructUniforms(),
+            m_ParameterLayoutKey = 0xfedcba9876543210UL
+        };
+        var codec = data.GetType().Assembly.GetType(data.GetType().FullName + "Codec", throwOnError: true)!;
+        var encoded = (byte[])codec.GetMethod("Serialize")!.Invoke(null, [data])!;
+        var decoded = (ShaderTypes.ShaderStructData)codec.GetMethod("Deserialize")!.Invoke(null, [encoded])!;
+        Check(data.m_ParameterLayoutKey == decoded.m_ParameterLayoutKey, "64-bit binding codec lost layout key bits");
     }
 
     private static void Required<T>(string name, Type type)

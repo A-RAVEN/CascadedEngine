@@ -7,9 +7,9 @@
 // 已经从这个类型上删掉了，下面两串十六进制就是那一次量到的老字节。
 //
 // 四个读数：
-//   ① 不含程序的对象：新写出的字节与老字节**逐字节相同**（504 B）；
+//   ① 不含程序的对象：在历史 504 字节上只新增两个 8 字节块布局标识；
 //   ② 含一个程序（4 字节 blob）的对象：老的一侧把 `ComPtr<ID3DBlob>` 整个跳过（旧运行时先判托管指针，
-//      指针成员一个字节都不写），新的一侧按内容写 —— 两串字节只差**插入的那 12 字节**（`uint64 4` + `"ABCD"`），
+//      指针成员一个字节都不写），除两个布局标识外只差插入的 12 字节（`uint64 4` + `"ABCD"`），
 //      插入点之前与之后都逐字节对齐，插入段就是 blob 本身；
 //   ③ 往返：新写出的字节读回来，结构体那一半字段一致，blob 那一半字节数与内容都不丢；再写一遍字节不变；
 //   ④ 反向对照：blob 内容换成同样长度的 `"WXYZ"`，长度不变、只有那 4 个字节变。
@@ -96,6 +96,7 @@ namespace
     {
         ShaderCompilerSlang::ShaderStructData sd{};
         sd.m_TypeName = cacore::NameHash("TestStruct");
+        sd.m_ParameterLayoutKey = 0xfedcba9876543210ull;
         sd.m_StructUniforms.SetSize(64u, 16u);
         ShaderCompilerSlang::UniformElement element{};
         element.Init(cacore::NameHash("float4x4"), cacore::NameHash("m_Model"), 0u, 64u, 64u, 1u);
@@ -167,8 +168,16 @@ bool RunShaderLibraryBytesTest()
     const auto libNoProgram = makeObject(nullptr);
     const auto libWithProgram = makeObject("ABCD");
 
-    const castl::vector<unsigned char> oldNoProgram = hexToBytes(kOldNoProgramHex);
-    const castl::vector<unsigned char> oldWithProgram = hexToBytes(kOldWithProgramHex);
+    // Extend the frozen fixtures independently of CodeGen. Each has one named
+    // record immediately before the root table and one root record at EOF.
+    auto withLayoutKeys = [](auto bytes, size_t rootTable) {
+        const unsigned char key[] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe};
+        bytes.insert(bytes.begin() + rootTable, key, key + sizeof(key));
+        bytes.insert(bytes.end(), key, key + sizeof(key));
+        return bytes;
+    };
+    const auto oldNoProgram = withLayoutKeys(hexToBytes(kOldNoProgramHex), 257);
+    const auto oldWithProgram = withLayoutKeys(hexToBytes(kOldWithProgramHex), 336);
     const castl::vector<unsigned char> writtenNoProgram = newBytes(libNoProgram);
     const castl::vector<unsigned char> writtenWithProgram = newBytes(libWithProgram);
 
@@ -196,6 +205,7 @@ bool RunShaderLibraryBytesTest()
     const auto structIt = readBack.m_ShaderStructs.find(cacore::NameHash("TestStruct"));
     const bool structHalfOk = readOk && readBack.m_ShaderStructs.size() == 1 &&
                               structIt != readBack.m_ShaderStructs.end() &&
+                              structIt->second.m_ParameterLayoutKey == 0xfedcba9876543210ull &&
                               structIt->second.m_StructUniforms.m_MemorySize == 64u &&
                               structIt->second.m_StructUniforms.m_Elements.size() == 1 &&
                               structIt->second.m_Textures.size() == 1 &&
@@ -237,8 +247,8 @@ bool RunShaderLibraryBytesTest()
                              nullBlobIt->second.data != nullptr && nullBlobIt->second.data->GetBufferSize() == 0 &&
                              sameBytes(newBytes(nullBlobReadBack), nullBlobBytes);
 
-    std::printf("ShaderLibrary(D3D12) 对拍：无程序逐字节相同 = %d（新=%zu / 老=%zu），"
-                "有程序只差插入的 blob = %d（新=%zu / 老=%zu，差在 %zu），"
+    std::printf("ShaderLibrary(D3D12) 布局标识对拍，无程序逐字节相同 = %d（新=%zu / 预期=%zu），"
+                "有程序只差插入的 blob = %d（新=%zu / 预期=%zu，差在 %zu），"
                 "读回结构体 = %d、blob = %d、重写不变 = %d，反向对照 = %d，空 blob 不崩且往返 = %d（%zu 字节）\n",
                 sameAsOldNoProgram ? 1 : 0, writtenNoProgram.size(), oldNoProgram.size(),
                 blobIsTheOnlyDifference ? 1 : 0, writtenWithProgram.size(), oldWithProgram.size(), diffAt,

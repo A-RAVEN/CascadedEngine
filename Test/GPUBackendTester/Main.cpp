@@ -22037,11 +22037,19 @@ public sealed class Empty : IGameScript {
 	if (!shaderCase.empty())
 	{
 		SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
-		if (shaderCase == "third")
+		bool const legacyLayout = shaderCase == "legacy-layout";
+		bool const badLayout = legacyLayout || shaderCase == "layout-drift";
+		if (shaderCase == "third" || legacyLayout)
 		{
 			auto file = project / "ExamplePackage" / (ctx.backendName == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
 			auto mounted = dynamic_cast<IShaderLibraryMounts&>(*ctx.pGPUBackend).MountShaderLibrary("Example", file, ShaderManifestPath(file));
 			if (!mounted) fail("E_SHADER_PACKAGE", mounted.error);
+			if (legacyLayout)
+			{
+				auto* data = ctx.pGPUBackend->FindShaderStructData("Example::SceneParameters");
+				if (!data || data->m_Buffers.size() != 2 || data->m_ParameterLayoutKey != 0)
+					fail("E_SHADER_LEGACY_METADATA", "v1 named lookup must return two buffers and no layout key");
+			}
 		}
 		auto open = [&]() {
 			auto result = sendCommand(900, agentCommandJson(900, "scene-asset-action", R"({"action":"open","path":"Level.scene"})"));
@@ -22058,15 +22066,21 @@ public sealed class Empty : IGameScript {
 		bool const unavailable = shaderCase == "absent" || shaderCase == "corrupt" || shaderCase == "compile-error";
 		bool const mixed = shaderCase == "mixed";
 		auto diagnostics = readText("shell_scene_error");
-		if ((unavailable || mixed) == (diagnostics == "-") || readInt("scene_entities") != (mixed ? 2 : 1))
+		if ((unavailable || mixed || badLayout) == (diagnostics == "-") || readInt("scene_entities") != (mixed ? 2 : 1))
 			fail("E_SHADER_SCENE_DOCUMENT", diagnostics);
+		if (badLayout)
+		{
+			for (auto part : {"shader-mesh", "Shaders/SceneColor", "Shader_layout_mismatch", "sceneParams",
+				"expected", "actual", legacyLayout ? "Reimport" : "Regenerate"})
+				if (diagnostics.find(part) == diagnostics.npos) fail("E_SHADER_LAYOUT", diagnostics);
+		}
 		auto target = CreateCaptureRT(ctx, frameHost.width, frameHost.height);
 		frameHost.RunFrame(target);
 		bool ok = false;
 		auto ui = ReadbackRGBA(ctx, target, frameHost.width, frameHost.height, &ok);
 		if (!ok || std::count_if(ui.begin(), ui.end(), [](uint8_t n) { return n > 128 && n < 255; }) < 200)
 			fail("E_SHADER_SCENE_UI", "UI capture has no controls");
-		if (!unavailable)
+		if (!unavailable && !badLayout)
 		{
 			bool matched = false;
 			cacore::Rect<float> rect{};

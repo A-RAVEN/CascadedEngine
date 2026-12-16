@@ -40,25 +40,50 @@ internal static class @SceneColor
     {
         public const string Name = "sceneParams";
         public const string TypeName = "SceneParameters";
+        public const ulong LayoutKey = 0x93ceed961c6312d8UL;
         public required Gfx.BufferHandle @Camera { get; init; }
         public required Gfx.BufferHandle @ObjectData { get; init; }
 
         public Gfx.ShaderStruct Create(Gfx.CRenderBackend device, string library) =>
             CreateForType(device, new ShaderReference(library, TypeName));
 
-        public Gfx.ShaderStruct CreateForType(Gfx.CRenderBackend device, ShaderReference type)
+        public Gfx.ShaderStruct CreateForType(Gfx.CRenderBackend device, ShaderReference type) =>
+            new Binding(device, type).Create(this);
+
+        public static void ValidateLayout(ShaderReference type, ulong actual)
         {
-            var value = device.CreateShaderStruct(type.ToString());
-            try
+            if (actual == LayoutKey) return;
+            var action = actual == 0 ? "Reimport the shader library." : "Regenerate shader parameters.";
+            throw new global::System.InvalidOperationException(
+                $"Shader layout mismatch {type} ({Name}): expected {LayoutKey:x16}, actual {actual:x16}. {action}");
+        }
+
+        public sealed class Binding
+        {
+            private readonly Gfx.CRenderBackend device;
+            private readonly string qualifiedName;
+
+            public Binding(Gfx.CRenderBackend device, ShaderReference type)
             {
-                value.SetBuffer("camera", this.@Camera, 0);
-                value.SetBuffer("objectData", this.@ObjectData, 0);
-                return value;
+                this.device = device;
+                qualifiedName = type.ToString();
+                ValidateLayout(type, device.FindShaderStructData(qualifiedName)?.m_ParameterLayoutKey ?? 0);
             }
-            catch
+
+            public Gfx.ShaderStruct Create(in @SceneParameters resources)
             {
-                value.Dispose();
-                throw;
+                var value = device.CreateShaderStruct(qualifiedName);
+                try
+                {
+                    value.SetBuffer("camera", resources.@Camera, 0);
+                    value.SetBuffer("objectData", resources.@ObjectData, 0);
+                    return value;
+                }
+                catch
+                {
+                    value.Dispose();
+                    throw;
+                }
             }
         }
     }
