@@ -1,0 +1,271 @@
+"""Generate C# shader records from two linked Slang reflection documents (schema v1)."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+
+def require(condition, path, message):
+    if not condition:
+        raise ValueError(f"{path}: {message}")
+
+
+def identifier(name, path):
+    require(isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name),
+            path, f"invalid identifier {name!r}")
+    return name
+
+
+def integer(obj, key, path, low=1):
+    value = obj.get(key)
+    require(type(value) is int and low <= value <= 0x3fffff, path, f"invalid {key} {value!r}")
+    return value
+
+
+def items(obj, key, path):
+    values = obj.get(key)
+    require(isinstance(values, list) and values, path, f"missing or empty {key}")
+    used = set()
+    for value in values:
+        require(isinstance(value, dict) and isinstance(value.get("type"), dict), path, "missing type")
+        name = identifier(value.get("name"), path)
+        require(name not in used, path, f"duplicate {name}")
+        used.add(name)
+        yield value
+
+
+def parameters(doc, target):
+    require(isinstance(doc, dict) and type(doc.get("version")) is int and doc["version"] == 1,
+            target, "unsupported layout version")
+    require(doc.get("target") == target, target, "wrong target")
+    module = doc.get("module")
+    require(isinstance(module, str) and module.endswith(".slang"), target, "invalid module")
+    layout = doc.get("layout")
+    require(isinstance(layout, dict), target, "missing layout")
+    result = list(items(layout, "parameters", module))
+    for parameter in result:
+        block = parameter["type"].get("element")
+        require(isinstance(block, dict), parameter["name"], "missing block element")
+        occupied = set()
+        for field in items(block, "fields", parameter["name"]):
+            path = parameter["name"] + "." + field["name"]
+            slots = field.get("bindings")
+            require(isinstance(slots, list) and len(slots) == 1 and isinstance(slots[0], dict),
+                    path, "expected a single resource binding")
+            slot = slots[0]
+            category = "descriptorTableSlot" if target == "spirv" else (
+                "samplerState" if field["type"].get("kind") == "sampler" else "shaderResource")
+            require(slot.get("category") == category and integer(slot, "count", path) == 1,
+                    path, f"expected one {category}")
+            location = (category, integer(slot, "space", path, 0), integer(slot, "slot", path, 0))
+            require(location not in occupied, path, f"duplicate binding {location}")
+            occupied.add(location)
+    return result
+
+
+# Report the first *field* difference before enclosing struct sizes. Physical register
+# mappings belong to their own backend and aren't embedded in the generated class.
+def compare(a, b, path):
+    if type(a) is type(b) is dict:
+        ignore = {"alignment", "bindings", "containerBindings", "elementBindings"}
+        order = ("name", "kind", "offset", "fields", "type", "element")
+        keys = (a.keys() | b.keys()) - ignore
+        for key in [k for k in order if k in keys] + sorted(keys.difference(order)):
+            require(key in a and key in b, path, f"missing {key} on one target")
+            compare(a[key], b[key], f"{path}.{key}")
+    elif type(a) is type(b) is list:
+        require(len(a) == len(b), path, "different counts")
+        for i, (left, right) in enumerate(zip(a, b)):
+            label = left.get("name", i) if isinstance(left, dict) else i
+            compare(left, right, f"{path}.{label}")
+    else:
+        require(type(a) is type(b) and a == b, path, f"spirv={a!r} dxil={b!r}")
+
+
+def member_names(fields, owner, reserved):
+    used = {owner, *reserved}
+    for field in fields:
+        name = field["name"]
+        member = name[0].upper() + name[1:]
+        require(member not in used, owner, f"conflicting member {member}")
+        used.add(member)
+        yield field, member
+
+
+class Generator:
+    def __init__(self, class_name):
+        self.declarations = {}
+        self.names = {"Gfx", "Matrix4x4", "Vector2", "Vector3", "Vector4",
+                      "StructLayout", "LayoutKind", "FieldOffset", "InlineArray", "ShaderReference"}
+        require(class_name not in self.names, class_name, "reserved class name")
+        self.names.add(class_name)
+
+    def declare(self, name, body):
+        require(name not in self.names, name, "reserved type name")
+        text = "\n".join(body)
+        require(name not in self.declarations or self.declarations[name] == text,
+                name, "conflicting type declarations")
+        self.declarations[name] = text
+
+    def value(self, node, path, prefix):
+        require(isinstance(node, dict), path, "missing data type")
+        kind = node.get("kind")
+        size = integer(node, "size", path)
+        stride = integer(node, "stride", path)
+        require(size % 4 == 0 and stride >= size and stride % 4 == 0, path, "invalid size/stride")
+        if kind == "struct":
+            return self.record(node, path), size
+        if kind == "array":
+            count = integer(node, "length", path)
+            step = integer(node, "elementStride", path)
+            element, width = self.value(node.get("element"), path + "[]", prefix + "Item")
+            require(step >= width and step % 4 == 0 and count * step == size, path, "invalid array stride")
+            name = prefix + "Array"
+            self.declare(name + "Item", [
+                f"    [StructLayout(LayoutKind.Explicit, Size = {step})]",
+                f"    public struct @{name}Item", "    {",
+                f"        [FieldOffset(0)] public {element} Value;", "    }"])
+            self.declare(name, [
+                f"    [InlineArray({count})]", f"    public struct @{name}", "    {",
+                f"        private @{name}Item _first;", "    }"])
+            return "@" + name, size
+
+        scalar = node.get("scalar")
+        rows, columns = integer(node, "rows", path), integer(node, "columns", path)
+        require(size == rows * columns * 4, path, "incorrect scalar/vector/matrix size")
+        if kind == "scalar" and rows == columns == 1:
+            names = {"float32": "float", "int32": "int", "uint32": "uint"}
+            require(scalar in names, path, f"unsupported scalar {scalar}")
+            return names[scalar], size
+        if kind == "vector" and scalar == "float32" and rows == 1 and 2 <= columns <= 4:
+            return f"Vector{columns}", size
+        if kind == "matrix" and scalar == "float32" and rows == columns == 4:
+            require(node.get("major") in ("row", "column"), path, "invalid matrix major")
+            return "Matrix4x4", size
+        raise ValueError(f"{path}: unsupported {kind} ({scalar}, {rows}x{columns})")
+
+    def record(self, node, path):
+        name = identifier(node.get("name"), path)
+        size = node["size"]
+        fields = items(node, "fields", path)
+        lines = [f"    [StructLayout(LayoutKind.Explicit, Size = {size})]",
+                 f"    public struct @{name}", "    {", f"        public const int Stride = {size};"]
+        arguments, assignments = [], []
+        end = 0
+        for field, member in member_names(fields, name, ("Create", "Stride")):
+            raw = field["name"]
+            where = f"{path}.{raw}"
+            offset = integer(field, "offset", where, 0)
+            data = field["type"]
+            cs, width = self.value(data, where, name + member)
+            require(offset % 4 == 0 and end <= offset <= size - width, where, "overlap or invalid offset")
+            end = offset + width
+            lines.append(f"        [FieldOffset({offset})] public {cs} @{member};")
+            arguments.append(f"{cs} @{raw}")
+            expr = f"@{raw}"
+            if data["kind"] == "matrix" and data["major"] == "row":
+                expr = f"global::System.Numerics.Matrix4x4.Transpose({expr})"
+            assignments.append(f"            @{member} = {expr},")
+        lines += ["", f"        public static @{name} Create({', '.join(arguments)}) => new()",
+                  "        {", *assignments, "        };", "    }"]
+        self.declare(name, lines)
+        return "@" + name
+
+    def resource(self, node, path):
+        if node.get("kind") == "sampler" and node.get("access") == "none":
+            return "TextureSamplerDescriptor", "SetSampler"
+        require(node.get("kind") == "resource" and node.get("access") == "read",
+                path, "expected read-only resource")
+        if node.get("resource") == "texture" and node.get("dimension") == "2d":
+            return "GPUTexture", "SetImage"
+        require(node.get("resource") == "structuredBuffer", path, "unsupported resource")
+        element = node.get("element")
+        require(isinstance(element, dict) and element.get("kind") == "struct", path, "expected struct element")
+        _, size = self.value(element, path, "")
+        require(integer(node, "elementStride", path) == element["stride"] == size,
+                path, "elementStride differs from record size")
+        return "BufferHandle", "SetBuffer"
+
+    def block(self, parameter):
+        raw = parameter["name"]
+        block = parameter["type"]
+        node = block.get("element")
+        require(block.get("kind") == "parameterBlock" and isinstance(node, dict)
+                and node.get("kind") == "struct", raw, "expected ParameterBlock of struct")
+        name = identifier(node.get("name"), raw)
+        lines = [f"    public readonly struct @{name}", "    {",
+                 f'        public const string Name = "{raw}";',
+                 f'        public const string TypeName = "{name}";']
+        calls = []
+        fields = items(node, "fields", raw)
+        for field, member in member_names(fields, name, ("Name", "TypeName", "Create")):
+            field_name = field["name"]
+            cs, setter = self.resource(field["type"], f"{raw}.{field_name}")
+            lines.append(f"        public required Gfx.{cs} @{member} {{ get; init; }}")
+            calls.append(f'                value.{setter}("{field_name}", this.@{member}, 0);')
+        lines += ["", "        public Gfx.ShaderStruct Create(Gfx.CRenderBackend device, string library)",
+                  "        {",
+                  "            var value = device.CreateShaderStruct(new ShaderReference(library, TypeName).ToString());",
+                  "            try", "            {", *calls, "                return value;",
+                  "            }", "            catch", "            {", "                value.Dispose();",
+                  "                throw;", "            }", "        }", "    }"]
+        self.declare(name, lines)
+
+
+def generate(spirv, dxil, namespace, class_name):
+    first = parameters(spirv, "spirv")
+    second = parameters(dxil, "dxil")
+    compare(spirv["module"], dxil["module"], "module")
+    compare(first, second, spirv["module"])
+    ns = ".".join("@" + identifier(part, "namespace") for part in namespace.split("."))
+    generator = Generator(identifier(class_name, "class"))
+    for parameter in first:
+        generator.block(parameter)
+    return "\n".join((
+        "// <auto-generated />", "#nullable enable",
+        "using global::System.Numerics;",
+        "using global::System.Runtime.CompilerServices;",
+        "using global::System.Runtime.InteropServices;",
+        "using global::Scripting.Managed;",
+        "using Gfx = global::Scripting.Generated.Bindings.GraphicsBackend;",
+        "", f"namespace {ns};", "", f"internal static class @{class_name}", "{",
+        "\n\n".join(generator.declarations.values()), "}", ""))
+
+
+def write_if_changed(output, content):
+    data = content.encode("utf-8")
+    if output.exists() and output.read_bytes() == data:
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    file = tempfile.NamedTemporaryFile(dir=output.parent, delete=False)
+    temp = Path(file.name)
+    try:
+        with file:
+            file.write(data)
+        os.replace(temp, output)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--spirv", required=True, type=Path)
+    parser.add_argument("--dxil", required=True, type=Path)
+    parser.add_argument("--namespace", required=True)
+    parser.add_argument("--class-name", required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        inputs = (args.spirv, args.dxil)
+        require(all(args.output.resolve() != p.resolve() for p in inputs), args.output, "would overwrite input")
+        docs = [json.loads(p.read_bytes()) for p in inputs]
+        content = generate(*docs, args.namespace, args.class_name)
+        write_if_changed(args.output, content)
+    except (ValueError, OSError, TypeError, RecursionError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+2026-12-17 · S2
+
+复现
+.\build.bat --with-tracy --offline-fetch --no-configure
+python -B Tools/check_shader_parameters.py
+
+RelWithDebInfo 整库 BUILD SUCCESSFUL。网页检查 71 个唯一锚点、73 个链接通过。独立检查器使用真实双目标编译器和 .NET 8，重复生成相同字节，兼容矩阵探针尺寸 128，数组步长 16，嵌套结构从 48 开始。相机 64、物体 80，非对称矩阵在 row 和 column 下分别验证转置和原值，偏移、资源方法签名及双库名称通过。
+首次脚本将库名拼接限定为手写字符串，修正为允许使用现有 ShaderReference，并实际验证库限定名。缺少 ObjectData 和 LinearSampler 各触发 CS9035。真实异构布局报告 axes.offset，错版、错目标、不同模块、重复槽、无效计数、声明冲突、错类型、无效数组、输入与输出重名都未覆盖有效文件。
+生成器只输出参数块和其引用的值类型。数组元素的 Value 是存储值。仍需工程创建及持有正确的设备资源，生成器不提供纹理创建或缓冲用途推断。

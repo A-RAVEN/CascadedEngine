@@ -1,0 +1,215 @@
+"""Reflect both targets, compile and run generated parameters, and check rejection preserves output."""
+
+import argparse
+import copy
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from xml.sax.saxutils import escape
+
+from check_shader_layouts import MODULE, PROBE, ROOT, SCENE, check, fields, reflect
+
+
+GENERATOR = ROOT / "Tools/CodeGen/shader_parameters.py"
+FIXTURE = ROOT / "Test/ShaderParameters/Program.cs"
+TARGETS = ("spirv", "dxil")
+
+
+def command(args, cwd, success=True):
+    proc = subprocess.run(args, cwd=cwd, capture_output=True, timeout=90)
+    message = (proc.stdout + proc.stderr).decode("utf8", "replace")
+    check((proc.returncode == 0) == success, f"{args} exit={proc.returncode}\n{message[-4000:]}")
+    return message
+
+
+def reflect_pair(binary, folder, shader, output):
+    output.mkdir()
+    paths = tuple(output / f"{target}.json" for target in TARGETS)
+    for target, path in zip(TARGETS, paths, strict=True):
+        reflect(binary, target, folder, shader, path)
+    return paths
+
+
+def generate(layouts, class_name, output, success=True):
+    spirv, dxil = layouts
+    return command([sys.executable, "-B", GENERATOR, "--spirv", spirv, "--dxil", dxil,
+                    "--namespace", "Checks", "--class-name", class_name, "--output", output], ROOT, success)
+
+
+def deterministic_source(layouts, class_name, output):
+    generate(layouts, class_name, output)
+    before = output.read_bytes()
+    generate(layouts, class_name, output)
+    check(before and output.read_bytes() == before, f"{class_name}: rerun changed generated C#")
+    check(str(ROOT).encode() not in before and ROOT.as_posix().encode() not in before,
+          f"{class_name}: workspace path in generated C#")
+
+    source = before.decode("utf8")
+    check(re.search(r'\bShaderReference\s*\(\s*library\s*,\s*TypeName\b|\{\s*library\s*\}::|\blibrary\s*\+\s*"::"', source),
+          f"{class_name}: native resource creation is missing the library-qualified type name")
+
+
+def compatible_type(document):
+    params = fields(document["layout"]["parameters"])
+    resources = fields(params["probe"]["type"]["element"]["fields"])
+    return resources["objects"]["type"]
+
+
+def moved_field(document):
+    buffer = compatible_type(document)
+    element = buffer["element"]
+    fields(element["fields"])["nested"]["offset"] = 64
+    # This remains a valid layout. It has one additional padding slot before nested.
+    element["size"] = element["stride"] = buffer["elementStride"] = 144
+
+
+def changed_major(document):
+    element = compatible_type(document)["element"]
+    nested = fields(element["fields"])["nested"]["type"]
+    fields(nested["fields"])["basis"]["type"]["major"] = "row"
+
+
+def conflicting_names(document):
+    element = compatible_type(document)["element"]
+    nested = fields(element["fields"])["nested"]["type"]
+    # These differ in Slang, but both would become Tint in the generated struct.
+    fields(nested["fields"])["basis"]["name"] = "Tint"
+
+
+def duplicate_name(document):
+    element = compatible_type(document)["element"]
+    fields(element["fields"])["nested"]["name"] = "samples"
+
+
+def unsupported_scalar(document):
+    element = compatible_type(document)["element"]
+    fields(element["fields"])["samples"]["type"]["element"]["scalar"] = "float16"
+
+
+def invalid_array(document):
+    element = compatible_type(document)["element"]
+    fields(element["fields"])["samples"]["type"]["length"] = 0
+
+
+def multiple_bound_resources(document):
+    params = fields(document["layout"]["parameters"])
+    resources = fields(params["probe"]["type"]["element"]["fields"])
+    resources["albedo"]["bindings"][0]["count"] = 2
+
+
+def check_rejections(layouts, drift, output, scratch):
+    scratch.mkdir()
+    original = tuple(json.loads(path.read_bytes()) for path in layouts)
+    previous = output.read_bytes()
+    prior_paths = set(output.parent.iterdir())
+
+    def rewrite(label, mutate, both=False):
+        docs = copy.deepcopy(original)
+        targets = range(2) if both else (1,)
+        rewritten = list(layouts)
+        for index in targets:
+            mutate(docs[index])
+            rewritten[index] = scratch / f"{label}-{TARGETS[index]}.json"
+            rewritten[index].write_text(json.dumps(docs[index]), encoding="utf8")
+        return rewritten
+
+    def reject(label, pair, *diagnostic):
+        message = generate(pair, "Compatible", output, success=False)
+        check(all(part.casefold() in message.casefold() for part in diagnostic),
+              f"{label}: diagnostic did not identify {diagnostic}\n{message[-2000:]}")
+        check(output.read_bytes() == previous, f"{label}: rejection changed the prior C# file")
+        check(set(output.parent.iterdir()) == prior_paths, f"{label}: rejection left additional outputs")
+
+    reject("changed field offset", rewrite("offset", moved_field), "nested", "offset")
+    reject("changed matrix major", rewrite("major", changed_major), "basis", "major")
+    reject("real LayoutProbe drift", drift, "axes", "offset")
+    reject("version mismatch", rewrite("version", lambda doc: doc.update(version=2)))
+    reject("different source modules", rewrite("module", lambda doc: doc.update(module="Shaders/Different.slang")))
+    reject("duplicate targets", (layouts[0], layouts[0]))
+    reject("missing target", (layouts[0], scratch / "absent.json"))
+    broken = scratch / "broken.json"
+    broken.write_text("{invalid json", encoding="utf8")
+    reject("malformed JSON", (layouts[0], broken))
+    reject("duplicate reflected field", rewrite("duplicate", duplicate_name, both=True))
+    reject("generated identifier collision", rewrite("collision", conflicting_names, both=True))
+    reject("unsupported scalar", rewrite("scalar", unsupported_scalar, both=True))
+    reject("zero-length array", rewrite("array", invalid_array, both=True))
+    reject("unsupported binding range", rewrite("resource-count", multiple_bound_resources, both=True), "albedo")
+    def duplicate_slot(document):
+        resources = document["layout"]["parameters"][0]["type"]["element"]["fields"]
+        fields(resources)["albedo"]["bindings"][0]["slot"] = 0
+    reject("overlapping resource slots", rewrite("slot", duplicate_slot), "albedo", "duplicate binding")
+    fresh = output.parent / "Missing.g.cs"
+    generate((layouts[0], broken), "Compatible", fresh, success=False)
+    check(not fresh.exists() and set(output.parent.iterdir()) == prior_paths, "invalid input left new output")
+    input_bytes = layouts[0].read_bytes()
+    generate(layouts, "Compatible", layouts[0], success=False)
+    check(layouts[0].read_bytes() == input_bytes, "generator overwrote its input layout")
+
+
+def check_managed(project, assembly):
+    (project / "Checks.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Scripting.Managed">
+      <HintPath>{escape(str(assembly))}</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
+""", encoding="utf8")
+    shutil.copyfile(FIXTURE, project / "Program.cs")
+    build = ["dotnet", "build", "Checks.csproj", "-c", "Release", "--nologo", "-v:q"]
+    command(build, project)
+    result = command(["dotnet", project / "bin/Release/net8.0/Checks.dll"], project)
+    check("PASS shader parameter storage" in result, result)
+    print(result.strip())
+
+    (project / "MissingResources.cs").write_text("""namespace Checks;
+internal static class MissingResources
+{
+    internal static SceneColor.SceneParameters Scene() => new() { Camera = default };
+    internal static Compatible.ProbeParameters Probe() => new() { Objects = default, Albedo = null! };
+}
+""", encoding="utf8")
+    message = command(build + ["--no-restore"], project, success=False)
+    check("CS9035" in message and "ObjectData" in message and "LinearSampler" in message,
+          f"The compiler did not reject both omitted resource members.\n{message}")
+
+
+def run(bin_dir):
+    bin_dir = bin_dir.resolve()
+    binary = bin_dir / "ShaderLibraryCompiler.exe"
+    assembly = bin_dir / "Scripting.Managed.dll"
+    check(binary.is_file() and assembly.is_file(), f"Build ShaderLibraryCompiler and Scripting.Managed before checking {bin_dir}")
+    check(GENERATOR.is_file(), f"Shader parameter generator is missing: {GENERATOR}")
+    with tempfile.TemporaryDirectory(prefix="shader parameters ") as work:
+        base = Path(work)
+        scene = reflect_pair(binary, SCENE, MODULE, base / "scene-layouts")
+        compatible = reflect_pair(binary, PROBE, "Shaders/Compatible.slang", base / "compatible-layouts")
+        drift = reflect_pair(binary, PROBE, "Shaders/LayoutProbe.slang", base / "drifting-layouts")
+        project = base / "managed"
+        project.mkdir()
+        scene_cs = project / "SceneColor.g.cs"
+        compatible_cs = project / "Compatible.g.cs"
+        deterministic_source(scene, "SceneColor", scene_cs)
+        deterministic_source(compatible, "Compatible", compatible_cs)
+        check_rejections(compatible, drift, compatible_cs, base / "rejections")
+        check_managed(project, assembly)
+        print("PASS dual-target compatibility, required resources, deterministic generation and preserved output")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=ROOT / "out/build/x64-relWithDebugInfo/bin")
+    run(parser.parse_args().bin)

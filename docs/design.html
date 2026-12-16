@@ -695,6 +695,23 @@ foreach ($target in "spirv", "dxil") {
 <tr><td>整条记录步长</td><td>160</td><td>140</td></tr>
 </tbody></table>
 
+<h3 id="shader-csharp">怎样把参数交给 C#？</h3>
+<p>先用上面的命令导出同一模块的两份布局。CodeGen 的着色器生成器直接使用这些结果。原有 C++ 头文件生成器仍负责设备、句柄和图形方法。头文件里没有 Slang 在目标设备上的字段偏移，不能从 C++ 声明推断它们。</p>
+<pre><code>python -B Tools/CodeGen/shader_parameters.py --spirv tmp/SceneColor.spirv.json --dxil tmp/SceneColor.dxil.json --namespace Demo --class-name SceneColor --output tmp/SceneColor.g.cs</code></pre>
+<p>将生成文件纳入引用了引擎托管程序集的 .NET 8 工程。这里用 <code>model</code> 表示 CPU 行向量约定的模型矩阵，<code>tint</code> 表示四通道颜色。构造函数式的 <code>Create</code> 负责矩阵转换，直接访问字段看到的是 GPU 存储值。</p>
+<pre><code>var item = Demo.SceneColor.SceneObject.Create(model, tint);
+var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref item, 1));
+upload.ScheduleData(objectBuffer, bytes, 0, true);
+
+var resources = new Demo.SceneColor.SceneParameters {
+    Camera = cameraBuffer,
+    ObjectData = objectBuffer
+};
+using var parameters = resources.Create(device, "Project");
+batch.SetParam(Demo.SceneColor.SceneParameters.Name, parameters);</code></pre>
+<p>示例里的两个缓冲是已分配的 <code>BufferHandle</code>。上传图须在绘制读取前提交，参数对象要活到绘制图执行结束。创建时漏写任一必填成员会触发 C# 编译错误。两者都是缓冲句柄，编译器无法识别把相机和物体传反的错误。内部仍按资源名调用设备接口。</p>
+<p>支持显式布局的嵌套结构、32 位浮点和有符号或无符号整数、浮点向量、4×4 浮点矩阵和定长数组。数组通过 <code>data.Samples[2].Value</code> 访问打包值。矩阵字段用 <code>Create</code> 写入时，行主序转置一次，列主序直接复制。资源支持只读结构化缓冲、二维纹理和采样器。目标间的寄存器编号允许不同。上例中若 <code>axes.offset</code> 不同，生成会失败并保留旧文件，调用方应停止构建。</p>
+
 <h3 id="cg-builders">怎样生成 New、Batch 和 DrawCall？</h3>
 <p>关键选择是“谁执行原来的 C++ 方法”。例如 DrawIndexed 会同时修改索引计数、偏移、实例数、绘制模式等字段。函数签名没有描述这些赋值。为每个方法手写一份 C# 实现，很容易在原生行为变化时失去同步。</p>
 <p>生成器为 C# 生成同名方法，记录方法编号、参数与子记录。在 <code>Rast</code> 或 <code>Comp</code> 时一次传入整个 Pass。原生端先还原临时对象，调用真实的 C++ 工厂与成员，完整成功后才加入图。</p>
