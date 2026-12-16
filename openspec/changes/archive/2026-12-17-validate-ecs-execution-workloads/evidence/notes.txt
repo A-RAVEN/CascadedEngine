@@ -1,0 +1,6 @@
+2026-12-17 · T6a
+
+复测环境和输入摘要见 plan.json 与 samples.json.gz，独立阅读见 report.html。160 个进程，4 组输入，每个进程每组 24 批稳定样本。进程顺序、逐项成本和校验值可用 python -B Tools/compare_execution_workloads.py <本 evidence 目录> --replay 复算。
+构建用 CASCADED_STDEXEC_SOURCE 指向 fc5937a544db908edbde37c9aa67b8d308e6a788 源码，RelWithDebInfo，构建 EcsExecution、WorkerTestHost 和 TaskExecution。build.bat --with-tracy --offline-fetch --no-configure 返回 BUILD SUCCESSFUL。dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll> 成功。
+在仓库根目录创建 tmp/thread-review 目录，运行 dotnet Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll 4 export-ecs tmp/thread-review/ecs.bin，再运行上述 Python 命令去掉 --replay 重新采集。文件中包含本次编码时间，导出文件 SHA 会变化。参考值按一步计算独立校验。截断文件、重复槽及改动最后一行参考值均被拒绝。
+同一托管程序分别用 1 和 4 个 Worker，第三参数 reject-ecs，每组 10 轮 5 项，全部 100 项 writes=0 recovery=17。EcsCore、EcsGame 和 EcsBenchmark --verify-only 均通过。EcsGame 初次用旧 Debug 绑定找不到 IProfilerApiLease，指定 CascadedBindingDir 为本次 RelWithDebInfo 的 codegen/bindings 后通过。首次采样中原生终端的 ANSI 复位字符遮住首条记录，工具拒绝不完整数据。修正后重新采集全部样本。没有改动正式组件存储、调度和脚本 ABI。

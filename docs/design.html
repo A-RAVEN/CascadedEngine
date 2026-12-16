@@ -192,6 +192,10 @@ readonly record struct Velocity(float X);</code></pre>
 <p>查询选择较小的池，按槽位检查另一个池是否有值。遍历顺序会因填洞改变，业务逻辑不能把行号当成持久身份。</p>
 
 <p><code>ref</code> 允许写位置，<code>in</code> 限定只读速度。回调中不能增删组件、销毁实体或另行调用 Set。需要删除时，先记下句柄，等查询完成后处理。回调异常会解除访问限制，之前完成的写入仍保留。</p>
+<h3 id="ecs-execution">后台算完后，怎样安全写回？</h3>
+<p>在世界所属线程保存当前场景作用域、世界的 <code>Revision</code>，再把实体句柄、位置和速度复制进只读快照。每块只写自己的结果。等待所有块完成，切回主线程，在一次 <code>TryCommit</code> 中检查场景仍有效、世界版本未变、每个句柄仍存活且组件齐全。先检查完全部结果，再写第一行。复用实体槽、改速或取消都要丢弃整批。</p>
+<p>一次位置更新很便宜，校验与写回往往更贵。一次四后台线程实验中，16,385 行里每 16 行有一行做 128 个子步，计算从约 239 微秒降到 169 微秒，写回却仍花约 899 微秒。总耗时没有稳定改善。普通移动优先用批量查询。只有在实际业务的计算足够重时，才值得再测分块。</p>
+
 <h3>从世界回到场景</h3>
 <p>移动示例按 UUID 把试玩副本的位置导入 World，再给其中一个同名对象赋速度。它从 x = 1 出发，速度为每秒 2 个单位，半秒后 x = 2。另一个对象仍在 −1。<code>SceneProjection.Apply</code> 把结果投影到试玩副本，当前仍有一次显式复制。</p>
 </section>
@@ -960,6 +964,9 @@ int main()
 <pre><code>.\build.bat --config Debug --render-fixtures
 dotnet run --project Test/EcsCore -c Release
 dotnet run --project Test/EcsGame -c Release</code></pre>
+<p>如果最近构建的是 RelWithDebInfo，测试工程默认读取的 Debug 绑定可能已经过期。可以显式选择刚生成的接口，避免把缺少类型误判成 ECS 故障。</p>
+<pre><code>$bindings = (Resolve-Path out/build/x64-relWithDebugInfo/codegen/bindings).Path
+dotnet run --project Test/EcsGame -c Release "-p:CascadedBindingDir=$bindings"</code></pre>
 <p>已有构建产物时，用 <code>python Tools/check_game_modules.py --backend vulkan --ecs</code> 检查真实编辑器试玩。换成 <code>d3d12</code> 可在另一后端复验。编辑器测试共用端口，按顺序运行。</p>
 <h3>根据症状定位问题</h3>
 <table><thead><tr><th>症状</th><th>先检查什么</th></tr></thead><tbody>

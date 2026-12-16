@@ -20,10 +20,13 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args.Length is < 2 or > 3 || !uint.TryParse(args[1], out uint requested) || requested > 64 ||
-            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity" or "continuation" or "awaiters" or "factory" or "composition")))
+        string mode = args.Length > 2 ? args[2] : "";
+        if (args.Length < 2 || !uint.TryParse(args[1], out uint requested) || requested > 64 ||
+            (mode == "export-ecs" ? args.Length != 4 : args.Length > 3) ||
+            mode is not ("" or "missing" or "duplicate" or "affinity" or "continuation" or "awaiters"
+                or "factory" or "composition" or "batch" or "direct" or "map" or "switch" or "export-ecs" or "reject-ecs"))
         {
-            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition]");
+            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters|factory|composition|batch|direct|map|switch|export-ecs <file>|reject-ecs]");
             return 2;
         }
 
@@ -34,6 +37,9 @@ internal static class Program
             bool awaiters = args.Length == 3 && args[2] == "awaiters";
             host.Start(continuationChecks: continuation || awaiters);
             Check(host.Count == requested && !host.IsCurrentWorker, "Unexpected worker capacity or owner thread.");
+            if (mode == "export-ecs") { EcsInput.Export(args[3]); return 0; }
+            if (mode == "reject-ecs") { EcsInput.Reject(host); return 0; }
+            if (mode is "batch" or "direct" or "map" or "switch") { EcsWorkload.Run(host, mode); return 0; }
             if (continuation)
             {
                 ContinuationChecks.Run(host);

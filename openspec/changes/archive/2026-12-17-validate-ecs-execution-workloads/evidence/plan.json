@@ -1,0 +1,193 @@
+{
+  "title": "T6a · ECS 快照更新应当在哪一步分块？",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5",
+  "files": [
+    "out/build/x64-relWithDebugInfo/bin/EcsExecution.exe",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/Movement.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/Cascaded.Ecs.dll",
+    "tmp/thread-review/ecs.bin"
+  ],
+  "groups": [
+    {
+      "name": "托管世界更新",
+      "variants": [
+        "batch",
+        "direct",
+        "map",
+        "switch"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "uniform",
+          0
+        ],
+        [
+          "uniform",
+          1025
+        ],
+        [
+          "uniform",
+          16384
+        ],
+        [
+          "skew",
+          16385
+        ]
+      ],
+      "require": {
+        "verified": 1
+      },
+      "min_samples": 24,
+      "expected": {
+        "uniform/0": "811c9dc5",
+        "uniform/1025": "a59bb915",
+        "uniform/16384": "f868fdc5",
+        "skew/16385": "4a76d515"
+      }
+    },
+    {
+      "name": "原生快照数组",
+      "variants": [
+        "serial",
+        "graph",
+        "parallel",
+        "execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/EcsExecution.exe",
+        "1",
+        "{variant}",
+        "tmp/thread-review/ecs.bin"
+      ],
+      "cases": [
+        [
+          "uniform",
+          0
+        ],
+        [
+          "uniform",
+          1025
+        ],
+        [
+          "uniform",
+          16384
+        ],
+        [
+          "skew",
+          16385
+        ]
+      ],
+      "require": {
+        "verified": 1
+      },
+      "min_samples": 24,
+      "expected": {
+        "uniform/0": "811c9dc5",
+        "uniform/1025": "a59bb915",
+        "uniform/16384": "f868fdc5",
+        "skew/16385": "4a76d515"
+      }
+    },
+    {
+      "name": "托管世界更新",
+      "variants": [
+        "batch",
+        "direct",
+        "map",
+        "switch"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "uniform",
+          0
+        ],
+        [
+          "uniform",
+          1025
+        ],
+        [
+          "uniform",
+          16384
+        ],
+        [
+          "skew",
+          16385
+        ]
+      ],
+      "require": {
+        "verified": 1
+      },
+      "min_samples": 24,
+      "expected": {
+        "uniform/0": "811c9dc5",
+        "uniform/1025": "a59bb915",
+        "uniform/16384": "f868fdc5",
+        "skew/16385": "4a76d515"
+      }
+    },
+    {
+      "name": "原生快照数组",
+      "variants": [
+        "serial",
+        "graph",
+        "parallel",
+        "execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/EcsExecution.exe",
+        "4",
+        "{variant}",
+        "tmp/thread-review/ecs.bin"
+      ],
+      "cases": [
+        [
+          "uniform",
+          0
+        ],
+        [
+          "uniform",
+          1025
+        ],
+        [
+          "uniform",
+          16384
+        ],
+        [
+          "skew",
+          16385
+        ]
+      ],
+      "require": {
+        "verified": 1
+      },
+      "min_samples": 24,
+      "expected": {
+        "uniform/0": "811c9dc5",
+        "uniform/1025": "a59bb915",
+        "uniform/16384": "f868fdc5",
+        "skew/16385": "4a76d515"
+      }
+    }
+  ]
+}

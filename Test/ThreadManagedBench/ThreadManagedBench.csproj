@@ -9,6 +9,7 @@
     <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Samples/Ecs/Movement/Movement.csproj" />
     <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" Condition="'$(GameHostAssembly)' == ''" />
     <Reference Include="Scripting.Managed" Condition="'$(GameHostAssembly)' != ''" HintPath="$(GameHostAssembly)" />
   </ItemGroup>

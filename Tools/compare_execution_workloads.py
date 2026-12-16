@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 
@@ -40,11 +41,13 @@ def collect(plan):
         for variant, pair, side, actual in schedule(group):
             cmd = [arg.replace("{variant}", actual) for arg in group["cmd"]]
             proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=90)
-            lines = proc.stdout.decode("utf8", "replace").splitlines()
+            # Native module registration can leave an ANSI reset before the first record.
+            lines = re.sub(r"\x1b\[[0-9;]*m", "", proc.stdout.decode("utf8", "replace")).splitlines()
             rows = [json.loads(line[len(PREFIX):]) for line in lines if line.startswith(PREFIX)]
             if proc.returncode or not rows:
                 raise RuntimeError(f"{cmd} failed ({proc.returncode})\n{lines[-4:]}\n"
                                    + proc.stderr.decode("utf8", "replace")[-1500:])
+            index_run(group, rows, actual)
             runs.append([variant, pair, side, actual, rows])
         print(group["name"], len(runs), "processes", flush=True)
         data["runs"].append(runs)
@@ -61,6 +64,8 @@ def index_run(group, rows, actual):
         key = row["case"], row["n"]
         require(key not in result and row["n"] >= 0 and type(row["checksum"]) in (int, str)
                 and row["checksum"] != "", "bad case")
+        if "expected" in group:
+            require(row["checksum"] == group["expected"][f"{key[0]}/{key[1]}"], "reference checksum mismatch")
         require(isinstance(row["checks"], dict) and row["checks"], "missing correctness evidence")
         for field, expected in group.get("require", {}).items():
             require(row["checks"].get(field) == expected, f"{actual}: unexpected {field}")
