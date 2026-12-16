@@ -264,6 +264,8 @@ def main():
     parser.add_argument("--timeout", type=float, default=240, help="seconds per backend")
     parser.add_argument("--log-bytes", type=int, default=64 << 20, help="combined log budget per backend")
     parser.add_argument("--suite", choices=("quiet", "desktop"), default="quiet")
+    parser.add_argument("--exe", type=Path, default=ROOT / "out/build/x64-debug/bin/GPUBackendTester.exe",
+                        help="tester executable for the build to verify (default: x64-debug)")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.log_bytes <= 0:
         parser.error("limits must be positive and finite")
@@ -271,7 +273,7 @@ def main():
     root.mkdir(exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="gpu-regression-", dir=root))
     print(f"Results: {run}", flush=True)
-    exe = ROOT / "out/build/x64-debug/bin/GPUBackendTester.exe"
+    exe = args.exe.resolve()
     failed = False
     for backend in ("vulkan", "d3d12"):
         folder = run / backend

@@ -47,14 +47,29 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 			throw std::runtime_error("Unexpected mount result for " + name + ": " + result.error);
 	};
 	auto red = product("Red");
-	mount("Twin", red);
+	auto const digest = mount("Twin", red);
 	auto manifest = ShaderManifestPath(red);
 	reject("Red", red, manifest, "Duplicate");
 	reject("Absent", root / "missing", manifest, "Missing");
 	reject("NoManifest", red, root / "missing", "Reimport");
 	auto bad = root / "bad.manifest";
-	std::ofstream(bad) << "shLib-v2 vulkan x";
-	reject("Version", red, bad, "Invalid shader manifest");
+	auto rejectHeader = [&](std::string const& name, std::string const& header, std::string_view reason) {
+		std::ofstream file(bad);
+		file << header << '\n';
+		file.close();
+		if (!file.good()) throw std::runtime_error("Failed to create test manifest");
+		reject(name, red, bad, reason);
+	};
+	if (digest.size() != 64) throw std::runtime_error("Missing mounted SHA-256");
+	auto const target = std::string(ctx.backendName.c_str());
+	auto const headerPrefix = "shLib-v2 " + target + " ";
+	auto changed = digest;
+	changed[0] = changed[0] == '0' ? '1' : '0';
+	rejectHeader("Version", "shLib-unknown " + target + " " + digest, "Invalid shader manifest");
+	rejectHeader("ShortHeader", headerPrefix, "Invalid shader manifest");
+	rejectHeader("LongHeader", headerPrefix + digest + " extra", "Invalid shader manifest");
+	rejectHeader("Target", (vulkan ? "shLib-v2 d3d12 " : "shLib-v2 vulkan ") + digest, "Manifest targets");
+	rejectHeader("Digest", headerPrefix + changed, "SHA-256 mismatch");
 	wchar_t executable[MAX_PATH]{};
 	GetModuleFileNameW(nullptr, executable, MAX_PATH);
 	auto foreign = fs::path(executable).parent_path() / "EditorShaders" /

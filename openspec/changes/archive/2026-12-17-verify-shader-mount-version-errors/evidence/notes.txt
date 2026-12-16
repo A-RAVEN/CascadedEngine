@@ -1,0 +1,5 @@
+2026-12-17 · S4c
+
+旧版 TestShaderLibraryMounts 的 Version 用例在 Vulkan 报 Shader library SHA-256 mismatch，在 D3D12 报 Manifest targets vulkan。现在五个反例分别改变版本、缺字段、多字段、目标和摘要，保留外来文件、交换、损坏重编译与图形计算读回。build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功，另重新构建 GPUBackendTester。
+GPUBackendTester.exe --test TestShaderLibraryMounts --backend vulkan 或 d3d12 --headless 10，各运行一次默认和 CASCADED_TEST_REVERSE_MOUNTS=1，共 4/4 通过。
+python -B Tools/run_gpu_regression.py --suite quiet --exe out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe。双端前 15 项含挂载均通过，最后一项 TestReferencedSceneMeshes 均失败。报告保留前一次 index.mesh 字样，实际日志已经执行到后续故意切换错误着色器的阶段，另立 S4d，不修改挂载器以掩盖这个独立问题。

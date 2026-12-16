@@ -1046,6 +1046,20 @@ batch.SetParam(SceneColor.SceneParameters.Name, param);</code></pre>
 </tbody></table>
 <p>这些数字只对应这个工程。自己的工程增删着色器或变更编译选项后，应按自己的输入重新导入。切勿把测试工程的摘要写进自己的清单。</p>
 
+<h3 id="shader-mount-errors">挂载着色器库失败时，先检查什么？</h3>
+<p>挂载器依次检查清单、目标后端、库文件摘要和实际内容。每次先解决最早报出的错误。清单只有三个字段，当前编译器写出的顺序如下。</p>
+<pre><code>shLib-v2
+vulkan
+此处应为对应库文件的完整 SHA-256</code></pre>
+<table><thead><tr><th>诊断</th><th>含义与处理</th></tr></thead><tbody>
+<tr><td>Invalid shader manifest</td><td>未知版本，或字段有缺失、多余。挂载器接受 v1 与 v2。用对应的编译器重新生成一对文件。</td></tr>
+<tr><td>Manifest targets</td><td>比较当前后端和清单第二个字段，检查有没有混用 Vulkan 与 D3D12 的产物。</td></tr>
+<tr><td>SHA-256 mismatch</td><td>清单与库内容没有配对。核对发布目录并重新导入，手改目标名或摘要无法转换库格式。</td></tr>
+<tr><td>Invalid serialized shader library</td><td>字节校验通过但解码失败。检查写入端的格式版本，重新构建并成对发布。</td></tr>
+</tbody></table>
+<p>要检查本次构建，可在仓库根目录运行下面的静默回归。省略 <code>--exe</code> 时默认使用 Debug。报告会显示每个后端的用例数、可见窗口和前台激活情况。</p>
+<pre><code>python -B Tools/run_gpu_regression.py --suite quiet --exe out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe</code></pre>
+
 <h3 id="shader-slots">能把绑定槽号直接写进 C# 吗？</h3>
 <p>下面是同一个缓冲、纹理、采样器探针的实测结果。第二个变体交换了纹理和采样器的声明顺序。每个目标的空间号都是 0，表中保留了寄存器类型。</p>
 <table><thead><tr><th>目标与变体</th><th>objects</th><th>albedo</th><th>linearSampler</th></tr></thead><tbody>
