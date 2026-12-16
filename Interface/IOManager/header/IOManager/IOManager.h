@@ -57,7 +57,9 @@ namespace ca_io
 		}
 	};
 
-	enum class WriteMode { Update, ReplaceContents };
+	// Replacement modes apply to the first successful submission only.
+	// ReplaceIfChanged may elide a complete identical write, never an offset update.
+	enum class WriteMode { Update, ReplaceContents, ReplaceIfChanged };
 
 	class IOManager
 	{

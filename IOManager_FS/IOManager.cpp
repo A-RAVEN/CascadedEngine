@@ -3,6 +3,8 @@
 #include <CASTL/CAVector.h>
 #include <CASTL/CAList.h>
 #include <ThreadManager.h>
+#include <array>
+#include <cstring>
 #include <fstream>
 //#include <LibraryExportCommon.h>
 #define CA_IMPLEMENT_MODULE 1
@@ -365,9 +367,51 @@ namespace ca_io
 		}
 	}
 
+	// Caller holds the path lock. A failed probe is not proof of equality: let
+	// the normal replacement path handle missing files and report write errors.
+	static bool MatchesCompleteFile(castl::string const& path, BatchCache const& batch)
+	{
+		if (batch.m_Chunks.size() > 1)
+			return false;
+		auto const* chunk = batch.IsEmpty() ? nullptr : &batch.m_Chunks.front();
+		if (chunk && chunk->m_ChunkRange.offset != 0)
+			return false;
+
+		// Request write access as well: a read-only target must not turn an
+		// otherwise failing save into a successful no-op. Never truncate to probe.
+		std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary | std::ios::ate);
+		if (!file)
+			return false;
+		std::streamoff const length = file.tellg();
+		if (length < 0 || static_cast<uint64_t>(length) != (chunk ? chunk->m_ChunkRange.size : 0))
+			return false;
+		if (!chunk)
+			return true;
+		file.seekg(0, std::ios::beg);
+		std::array<char, 16 * 1024> buffer;
+		uint64_t cursor = 0;
+		for (auto const& part : chunk->m_Reads)
+		{
+			// Sparse, out-of-order or overlapping writes keep their original semantics.
+			if (part.offset != cursor || part.size > chunk->m_ChunkRange.size - cursor)
+				return false;
+			auto const* bytes = static_cast<char const*>(part.destination);
+			for (uint64_t offset = 0; offset < part.size;)
+			{
+				auto const size = castl::min<uint64_t>(buffer.size(), part.size - offset);
+				if (!file.read(buffer.data(), static_cast<std::streamsize>(size)) ||
+					std::memcmp(buffer.data(), bytes + offset, size) != 0)
+					return false;
+				offset += size;
+			}
+			cursor += part.size;
+		}
+		return cursor == chunk->m_ChunkRange.size;
+	}
+
 	void WriteBatchImpl::SubmitAndWait()
 	{
-		const bool replace = m_Mode == WriteMode::ReplaceContents;
+		const bool replace = m_Mode != WriteMode::Update;
 		if (m_Batchs.IsEmpty() && !replace)
 			return;
 		auto scheduler = m_OwningManager->pThreadManager->NewScheduler();
@@ -380,6 +424,11 @@ namespace ca_io
 				{
 					auto mutex = m_OwningManager->GetWriteMutex(m_Batchs.m_FilePath);
 					castl::lock_guard lock(*mutex);
+					if (m_Mode == WriteMode::ReplaceIfChanged && MatchesCompleteFile(m_SourcePath, m_Batchs))
+					{
+						m_Batchs.Clear();
+						return;
+					}
 					// Keep the path lock across the write, release the OS handle when the batch finishes.
 					std::ofstream file_src;
 					if (replace)

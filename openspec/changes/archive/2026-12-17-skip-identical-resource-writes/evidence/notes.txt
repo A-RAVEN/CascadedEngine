@@ -1,0 +1,10 @@
+2026-12-17 · I1
+
+修复前先用原生模块构建增加了时间戳断言的 C# 资源测试。TestGeneratedAssetCodecs 在 Vulkan 上返回 1，报 Asset codec: unchanged resource rewritten。保存前特意将时间设置为两小时前并读取文件系统实际存下的值，避免计时精度造成误判。
+构建和验证
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --test TestGeneratedAssetCodecs --backend vulkan --headless 10 --report tmp/i1.json
+用 d3d12 重复，另逐项运行 TestIOErrorChannel、TestCSharpAssets、TestCSharpResourceFactory、TestSourceImporters、TestScopedScriptTasks，共 12 项通过。见 checks.txt。所有测试在独立进程执行。
+本次只对资源注册表的首次完整提交启用 ReplaceIfChanged。普通 ReplaceContents、默认 Update、后续更新、从未写入的 FlushPending、零长度和重叠范围均有对照。读写方式打开但不截断，无法证明相同时回到原有替换写入并照常上报写失败。注册表和文件模块必须一起重编。文件锁的粒度与旧版一致，不保证外部程序同时写入的隔离。
+每个后端，4 KiB 和 1 MiB 各八次普通替换的修改时间全部改变，条件替换均未变。相同内容合计对照 8,421,376 字节，读取缓冲上限 16 KiB。逻辑比较量与本次避免提交的载荷相等，不是硬盘的实际流量，也未测出总用时一定下降。144 B 的真实 C# 资产保留文件时间，等长原地修改、时间戳不变的外部替换、文件丢失也能正确保存。
+另发现 TestCSharpImporter 在两个后端的第一步就拒绝了 shLib 摘要。两端 PublishedLibrary 均实现 IPublishedResource，SerializeAll 明确跳过，未进入此次写入路径。另立 S4b 核对字节来源，不移除原校验。错误摘要中含反斜杠时 JSON 无法解析，另由 Q1 处理。

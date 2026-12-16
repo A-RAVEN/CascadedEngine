@@ -1,0 +1,18 @@
+vulkan TestGeneratedAssetCodecs pass
+[resource-save] size=4096 rounds=8 rewrites=8 skipped=8 compared_bytes=32768
+[resource-save] size=1048576 rounds=8 rewrites=8 skipped=8 compared_bytes=8388608
+[0m[38;2;128;128;128m[托管侧] [asset-save] verified unchanged, same length, external edit and missing file size=144
+vulkan TestIOErrorChannel pass
+vulkan TestCSharpAssets pass
+vulkan TestCSharpResourceFactory pass
+vulkan TestSourceImporters pass
+vulkan TestScopedScriptTasks pass
+d3d12 TestGeneratedAssetCodecs pass
+[resource-save] size=4096 rounds=8 rewrites=8 skipped=8 compared_bytes=32768
+[resource-save] size=1048576 rounds=8 rewrites=8 skipped=8 compared_bytes=8388608
+[0m[38;2;128;128;128m[托管侧] [asset-save] verified unchanged, same length, external edit and missing file size=144
+d3d12 TestIOErrorChannel pass
+d3d12 TestCSharpAssets pass
+d3d12 TestCSharpResourceFactory pass
+d3d12 TestSourceImporters pass
+d3d12 TestScopedScriptTasks pass

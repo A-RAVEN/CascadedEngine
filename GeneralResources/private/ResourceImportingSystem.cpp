@@ -121,7 +121,9 @@ namespace resource_management
 				if (dynamic_cast<IPublishedResource*>(val.get())) return;
 				castl::filesystem::path destPath = m_AssetRootPath / key.Get();
 				castl::filesystem::create_directories(destPath.parent_path());
-				auto batch = pIOManager->WriteBatch(destPath.generic_string(), ca_io::WriteMode::ReplaceContents);
+				// Entries can mutate in place. Always serialize and let the file backend
+				// compare the actual output under the same lock that protects replacement.
+				auto batch = pIOManager->WriteBatch(destPath.generic_string(), ca_io::WriteMode::ReplaceIfChanged);
 				val->Serialize(batch.get());
 				batch->FlushPending();
 			});

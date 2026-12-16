@@ -8487,6 +8487,8 @@ void TestWebRenderSpike(TestContext& ctx)
 //   · 坏着色器路径被静默跳过 → Tick 回值照常递增、LastError 里没有那个路径；
 //   · Rotation 应用顺序错或丢失会改变第一顶点读数。
 // Standalone because the last phase explicitly shuts down the script host.
+#include "ResourceWritebackTest.inc"
+
 // Isolated process: changing the resource root affects SerializeAll for the entire registry.
 void TestGeneratedAssetCodecs(TestContext& ctx)
 {
@@ -8501,6 +8503,7 @@ void TestGeneratedAssetCodecs(TestContext& ctx)
     // Full saves truncate once. Offset updates and later submits preserve other ranges.
     auto io = ctx.pModuleManager->GetInstance<ca_io::IOManager>();
     auto path = (root / "ranges.bin").generic_string();
+    CheckResourceWriteback(*io, root);
     auto full = io->WriteBatch(path, ca_io::WriteMode::ReplaceContents);
     full->Write(3, "abc");
     full->SubmitAndWait();

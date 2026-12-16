@@ -78,6 +78,31 @@ internal static class AssetCodecAcceptance
             restored.Tags.Single() == "tree", "registered disk roundtrip");
 
         var fullPath = db.Registry.GetResourceFullPath(Path);
+        // Use an old timestamp to detect a rewrite even on a coarse filesystem.
+        // Equality is judged by content, including edits with an unchanged timestamp.
+        byte[] original = File.ReadAllBytes(fullPath);
+        File.SetLastWriteTimeUtc(fullPath, DateTime.UtcNow.AddHours(-2));
+        DateTime marker = File.GetLastWriteTimeUtc(fullPath);
+        db.SaveAll();
+        Check(File.GetLastWriteTimeUtc(fullPath) == marker && original.SequenceEqual(File.ReadAllBytes(fullPath)),
+            "unchanged resource rewritten");
+        restored.MeshPath = "Models/elm.mesh";
+        db.SaveAll();
+        var edited = File.ReadAllBytes(fullPath);
+        Check(edited.Length == original.Length && !edited.SequenceEqual(original) &&
+            Encoding.UTF8.GetString(edited).Contains("Models/elm.mesh"), "same length in-place edit");
+        restored.MeshPath = "Models/oak.mesh";
+        db.SaveAll();
+        Check(original.SequenceEqual(File.ReadAllBytes(fullPath)), "restored contents");
+        var stamp = File.GetLastWriteTimeUtc(fullPath);
+        Put(fullPath, edited);
+        File.SetLastWriteTimeUtc(fullPath, stamp);
+        db.SaveAll();
+        Check(original.SequenceEqual(File.ReadAllBytes(fullPath)), "external edit with same timestamp");
+        File.Delete(fullPath);
+        db.SaveAll();
+        Check(original.SequenceEqual(File.ReadAllBytes(fullPath)), "missing file not rebuilt");
+        EngineLog.Write($"[asset-save] verified unchanged, same length, external edit and missing file size={original.Length}");
         foreach (string broken in new[] { Fixture.Replace(Id, "unknown"), Fixture.Replace("\"version\":1", "\"version\":2"),
             Fixture.Replace("\"Mode\":1", "\"Mode\":1,\"Mode\":1"), Fixture[..^1], Fixture + "!",
             Fixture.Replace("true", "123"), Fixture.Replace("\"Visible\":true,", "") })
