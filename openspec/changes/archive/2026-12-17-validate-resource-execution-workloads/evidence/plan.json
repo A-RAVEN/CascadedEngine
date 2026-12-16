@@ -1,0 +1,135 @@
+{
+  "title": "T6b · 三种资源并行加载能省下多少时间？",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5",
+  "files": [
+    "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+    "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll",
+    "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+    "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+    "out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll",
+    "out/build/x64-relWithDebugInfo/bin/ThreadManager.dll",
+    "CAResources/Images/vulkanlogo.png",
+    "Test/AsyncMesh/fixtures/triangle.mesh",
+    "Test/AsyncMesh/fixtures/truncated.mesh",
+    "Test/AsyncMesh/fixtures/triangle.material",
+    "Test/AsyncMesh/fixtures/missing-reference.material"
+  ],
+  "groups": [
+    {
+      "name": "原生联合加载",
+      "variants": [
+        "serial",
+        "graph",
+        "execution"
+      ],
+      "workers": 1,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "1",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "bundle",
+          3
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0, "stale_writes": 0, "consumers": 2, "orderings": 2, "faults": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "bundle/3": "a5f2048a"
+      }
+    },
+    {
+      "name": "托管场景交付",
+      "variants": [
+        "resource-serial",
+        "resource-switch"
+      ],
+      "workers": 1,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "1",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "bundle",
+          3
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0, "stale_writes": 0, "consumers": 2, "orderings": 2, "faults": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "bundle/3": "a5f2048a"
+      }
+    },
+    {
+      "name": "原生联合加载",
+      "variants": [
+        "serial",
+        "graph",
+        "execution"
+      ],
+      "workers": 4,
+      "cmd": [
+        "out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe",
+        "4",
+        "{variant}"
+      ],
+      "cases": [
+        [
+          "bundle",
+          3
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0, "stale_writes": 0, "consumers": 2, "orderings": 2, "faults": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "bundle/3": "a5f2048a"
+      }
+    },
+    {
+      "name": "托管场景交付",
+      "variants": [
+        "resource-serial",
+        "resource-switch"
+      ],
+      "workers": 4,
+      "cmd": [
+        "dotnet",
+        "Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll",
+        "out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll",
+        "4",
+        "{variant}",
+        "out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll"
+      ],
+      "cases": [
+        [
+          "bundle",
+          3
+        ]
+      ],
+      "require": {
+        "verified": 1,
+        "remaining": 0, "stale_writes": 0, "consumers": 2, "orderings": 2, "faults": 3
+      },
+      "min_samples": 24,
+      "expected": {
+        "bundle/3": "a5f2048a"
+      }
+    }
+  ]
+}

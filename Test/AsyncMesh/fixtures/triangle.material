@@ -1,0 +1,3 @@
+mesh=triangle.mesh
+texture=vulkanlogo.png
+tint=FFFFFFFF

@@ -262,7 +262,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | 编号 | OpenSpec change | 预计 | 累计截止 | 验收重点 |
 | --- | --- | ---: | ---: | --- |
 | T6a | `validate-ecs-execution-workloads` | 40 分钟 | +4:10 | 已归档。100 次失效均零写入。约 1.6 万行的偏斜计算在原生数组上受益，托管整体无稳定改善，保留批量串行。[离线报告](../openspec/changes/archive/2026-12-17-validate-ecs-execution-workloads/evidence/report.html) |
-| T6b | `validate-resource-execution-workloads` | 40 分钟 | +4:50 | 以网格、纹理和材质验证联合加载、失败处理与多消费者寿命。 |
+| T6b | `validate-resource-execution-workloads` | 40 分钟 | +4:50 | 已归档。三种资源联合加载通过顺序、失败和双消费者检查。四后台未见稳定收益，单后台托管切换慢约 12%。[离线报告](../openspec/changes/archive/2026-12-17-validate-resource-execution-workloads/evidence/report.html) |
 | T6c | `validate-gpugraph-execution-workloads` | 35 分钟 | +5:25 | 并行准备数据，单一构图者归并，验证 Vulkan 和 D3D12 读回及 CPU 成本。 |
 
 #### 六小时无人值守执行计划

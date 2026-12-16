@@ -1,0 +1,5 @@
+2026-12-17 · T6b
+
+RelWithDebInfo 开启 stdexec fc5937a544db908edbde37c9aa67b8d308e6a788，构建 ResourceExecution、AsyncMeshTests、AsyncMeshStdexecTests、WorkerTestHost。build.bat --with-tracy --offline-fetch --no-configure 成功。模板宏 CA_ADD_MODULE 有 C5056 数组比较弃用警告。dotnet build Test/ThreadManagedBench -c Release -p:GameHostAssembly=<绝对路径至 bin/Scripting.Managed.dll> 最终零错误、零警告。
+Python 独立读取 CAMH 负载、PNG 的 RGBA 数据和规范化材质引用，参考摘要 a5f2048a。独立调用测试 DLL 验证正常交付及三个失败阶段。python Test/AsyncMesh/check.py --bin out/build/x64-relWithDebugInfo/bin --repeat 12，两路径共 24 轮通过。
+仓库根目录执行 python -B Tools/compare_execution_workloads.py <本 evidence 目录>，加 --replay 可从 samples.json.gz 离线复算。100 个独立进程共 2400 批稳定样本，每进程另计首次、预热与单独的正反完成顺序、3 项故障、双持有者取消和恢复读取验证。全部符合预期。仅测试层共享解码，未改正式资产管理器或图形后端。

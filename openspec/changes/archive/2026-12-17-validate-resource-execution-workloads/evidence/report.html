@@ -1,0 +1,380 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T6b · 三种资源并行加载能省下多少时间？</title>
+
+<style>
+body{max-width:1160px;margin:3rem auto;padding:0 4%;font:16px/1.7 system-ui;color:#19384a;background:#f6f9fa}
+h1,h2,h3{line-height:1.35}h2{margin-top:2em;color:#006860}div,pre{overflow:auto;background:white;border-radius:10px}
+table{border-collapse:collapse;width:100%;font:14px/1.5 system-ui;font-variant-numeric:tabular-nums}
+td,th{text-align:right;white-space:nowrap;padding:7px 10px;border-bottom:1px solid #dfebed}
+th{background:#14384b;color:white}tr:nth-child(even){background:#ecf4f4}td:first-child{text-align:left}
+pre{padding:1em;font-size:14px}summary{cursor:pointer;color:#03645f;padding:10px 0}
+</style>
+<h1>T6b · 三种资源并行加载能省下多少时间？</h1>
+<p><strong>保留当前加载路径。</strong> 单后台线程下，托管显式切换相对串行的配对中位耗时增加 12.11%，超过同版波动 11.14%。这一差距接近门槛，适合复测。原生两种路径的差异都在波动内。</p>
+<p>四后台线程下，TaskGraph、T3b 和托管显式切换的变化分别是 +0.18%、+5.42% 和 +2.41%，均不确定。以托管串行基线为例，约 2.51 毫秒总耗时中，三支解码合计约 2.19 毫秒。输入包含一张大图和两个很小的文件。还需要多张相近体量的纹理、不同缓存状态和真实场景响应时间，才能判断迁移价值。</p>
+<h2>一批加载的顺序</h2>
+<ol><li>网格、纹理和材质可以独立读取。网格是引擎 CAMH 文件，含三个顶点和三个索引。PNG 解码到 1,300 × 500 个 RGBA8 像素。材质是本实验的三字段格式。</li>
+<li>所有已启动的分支都结束后，校验材质引用的网格和纹理标识。组合对象持有三个只读结果，释放分支句柄不会使它们失效。</li>
+<li>主线程只发布一次完整组合。测试在计时外逐字节检查顶点、索引、全部纹理像素和规范化材质。独立解码计算的 FNV-1a 参考值是 a5f2048a。</li></ol>
+<pre>mesh=triangle.mesh
+texture=vulkanlogo.png
+tint=FFFFFFFF</pre>
+<p>两个语言路径在同一个测试动态库中执行文件读取、CAMH 解码、PNG 解码和材质解析。原生使用直接调用、TaskGraph 或 T3b 调度器。托管串行路径与显式切换路径都经过互操作和场景提交。配对仅发生在同一语言、相同线程预算内。此实验没有测试缓存命中、真实素材库吞吐、GPU 上传或正式材质编译。</p>
+<h2>如何读分项成本</h2>
+<p>进程第一次加载用 first_ 标识，系统文件缓存没有清空。再预热 3 批，每个进程重复加载 24 批。total_ns 从发起到发布，read_ns 和 decode_ns 分别累加三支读取与解码耗时，可能重叠。join_ns 从最慢分支结束算到观察到汇合。resolve_ns 计引用解析与组合，commit_ns 计发布。调度、切回主线程和跨语言调用也会影响总耗时。</p>
+<h2>失败时旧资源还能用吗？</h2>
+<p>受控验收用顺序依赖使三支按正序和反序完成。两种顺序都校验同一摘要，发布一次。实际采样取消这些顺序约束。失败测试依次缺失纹理、截断网格和给出不存在的材质引用，分别在读取、解码和解析引用时失败。三支都要退出。原有组合仍然可读，没有半成品进入场景。</p>
+<p>原生测试在计时外另起两个受控消费者，撤销其中一个并替换场景代次。托管测试让旧场景等待的主线程交付取消，同时替换活动场景，后台的独立持有者继续读取。在最后一名消费者退出前，仍有一份组合与三份输入存活。最后释放后两项都为零。表中线程数只统计稳定批次的加载分支。</p>
+
+<h2>怎样读表</h2>
+<p>同一组内每次只启动一个进程。先用基线跑 5 对，再将每个候选与基线交替顺序各跑 5 对。表中两列绝对值为各进程 P50 的中位数，变化列为逐对相对差的中位数。至少 4 对同向且幅度严格超过同版绝对差的 P95 才标方向。首轮只描述，零基数不判方向。耗时为 ns，分配为 B，均以较小为优。线程列是候选实际参与数范围，样本数按每进程计。不同组之间不排名，分项有重叠时不能相加。展开可查每对变化与实测校验记录。</p>
+<p>2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5 · Windows-10-10.0.26300-SP0 · 基准提交 2d66997832</p>
+<h2>原生联合加载 · 后台预算 1 · 基线 serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>graph</td><td>total_ns</td><td>1–1</td><td>24</td><td>2,613,200.00</td><td>2,656,200.00</td><td>+7.18%</td><td>+7.99%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>total_ns</td><td>1–1</td><td>24</td><td>2,473,800.00</td><td>2,701,100.00</td><td>+7.98%</td><td>+7.99%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>graph</td><td>first_total_ns</td><td>1–1</td><td>1</td><td>3,151,900.00</td><td>3,430,700.00</td><td>+12.03%</td><td>+15.86%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>read_ns</td><td>1–1</td><td>24</td><td>301,400.00</td><td>371,300.00</td><td>+25.56%</td><td>+12.30%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_read_ns</td><td>1–1</td><td>1</td><td>571,300.00</td><td>497,100.00</td><td>-12.99%</td><td>+40.07%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>decode_ns</td><td>1–1</td><td>24</td><td>2,283,800.00</td><td>2,199,700.00</td><td>+1.21%</td><td>+7.56%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_decode_ns</td><td>1–1</td><td>1</td><td>2,667,800.00</td><td>2,311,300.00</td><td>-3.04%</td><td>+17.97%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>join_ns</td><td>1–1</td><td>24</td><td>100.00</td><td>22,800.00</td><td>+22700.00%</td><td>+50.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_join_ns</td><td>1–1</td><td>1</td><td>100.00</td><td>37,400.00</td><td>+25100.00%</td><td>+100.00%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>resolve_ns</td><td>1–1</td><td>24</td><td>300.00</td><td>1,700.00</td><td>+466.67%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_resolve_ns</td><td>1–1</td><td>1</td><td>1,700.00</td><td>4,200.00</td><td>+100.00%</td><td>+11.76%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>commit_ns</td><td>1–1</td><td>24</td><td>200.00</td><td>400.00</td><td>+100.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_commit_ns</td><td>1–1</td><td>1</td><td>200.00</td><td>300.00</td><td>+33.33%</td><td>+0.00%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_total_ns</td><td>1–1</td><td>1</td><td>2,800,200.00</td><td>3,320,500.00</td><td>+20.05%</td><td>+15.86%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>read_ns</td><td>1–1</td><td>24</td><td>302,300.00</td><td>371,600.00</td><td>+20.95%</td><td>+12.30%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_read_ns</td><td>1–1</td><td>1</td><td>462,500.00</td><td>444,100.00</td><td>-2.35%</td><td>+40.07%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>decode_ns</td><td>1–1</td><td>24</td><td>2,174,300.00</td><td>2,211,200.00</td><td>+1.36%</td><td>+7.56%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_decode_ns</td><td>1–1</td><td>1</td><td>2,301,600.00</td><td>2,339,000.00</td><td>+3.19%</td><td>+17.97%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>join_ns</td><td>1–1</td><td>24</td><td>100.00</td><td>13,200.00</td><td>+13100.00%</td><td>+50.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_join_ns</td><td>1–1</td><td>1</td><td>100.00</td><td>29,200.00</td><td>+29100.00%</td><td>+100.00%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>resolve_ns</td><td>1–1</td><td>24</td><td>300.00</td><td>1,200.00</td><td>+266.67%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_resolve_ns</td><td>1–1</td><td>1</td><td>1,700.00</td><td>2,700.00</td><td>+73.33%</td><td>+11.76%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>commit_ns</td><td>1–1</td><td>24</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_commit_ns</td><td>1–1</td><td>1</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+0.00%</td><td>描述</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>graph</td><td>total_ns</td><td>a5f2048a</td><td>-19.91%</td><td>+8.47%</td><td>+7.18%</td><td>-25.46%</td><td>+7.56%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_total_ns</td><td>a5f2048a</td><td>+12.03%</td><td>+27.41%</td><td>+25.13%</td><td>-10.41%</td><td>+4.72%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>read_ns</td><td>a5f2048a</td><td>-17.35%</td><td>+25.56%</td><td>+29.92%</td><td>-20.18%</td><td>+30.46%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_read_ns</td><td>a5f2048a</td><td>-24.51%</td><td>-3.09%</td><td>+39.99%</td><td>-12.99%</td><td>-38.43%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>decode_ns</td><td>a5f2048a</td><td>-23.78%</td><td>+3.12%</td><td>+1.58%</td><td>-29.68%</td><td>+1.21%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_decode_ns</td><td>a5f2048a</td><td>-3.04%</td><td>+4.36%</td><td>+1.12%</td><td>-25.91%</td><td>-5.43%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>join_ns</td><td>a5f2048a</td><td>+8350.00%</td><td>+24900.00%</td><td>+23200.00%</td><td>+10100.00%</td><td>+22700.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_join_ns</td><td>a5f2048a</td><td>+26400.00%</td><td>+38400.00%</td><td>+22350.00%</td><td>+18600.00%</td><td>+25100.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>resolve_ns</td><td>a5f2048a</td><td>+180.00%</td><td>+500.00%</td><td>+533.33%</td><td>+180.00%</td><td>+466.67%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_resolve_ns</td><td>a5f2048a</td><td>+0.00%</td><td>+162.50%</td><td>+181.25%</td><td>+100.00%</td><td>+47.06%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>commit_ns</td><td>a5f2048a</td><td>+0.00%</td><td>+100.00%</td><td>+100.00%</td><td>-25.00%</td><td>+100.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_commit_ns</td><td>a5f2048a</td><td>-50.00%</td><td>+200.00%</td><td>+50.00%</td><td>+33.33%</td><td>-33.33%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>total_ns</td><td>a5f2048a</td><td>+9.19%</td><td>+7.98%</td><td>+4.98%</td><td>+11.60%</td><td>-4.42%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_total_ns</td><td>a5f2048a</td><td>+20.05%</td><td>+39.90%</td><td>+26.56%</td><td>+10.04%</td><td>+17.53%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>read_ns</td><td>a5f2048a</td><td>+27.92%</td><td>+17.57%</td><td>+20.95%</td><td>+22.79%</td><td>+7.67%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_read_ns</td><td>a5f2048a</td><td>-0.27%</td><td>+8.03%</td><td>-2.35%</td><td>-11.01%</td><td>-6.21%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>decode_ns</td><td>a5f2048a</td><td>+5.94%</td><td>+1.36%</td><td>-0.76%</td><td>+4.16%</td><td>-12.24%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_decode_ns</td><td>a5f2048a</td><td>+4.71%</td><td>+13.45%</td><td>+3.19%</td><td>-7.54%</td><td>+2.68%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>join_ns</td><td>a5f2048a</td><td>+11100.00%</td><td>+13100.00%</td><td>+17200.00%</td><td>+15200.00%</td><td>+12800.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_join_ns</td><td>a5f2048a</td><td>+29100.00%</td><td>+40600.00%</td><td>+25400.00%</td><td>+39400.00%</td><td>+26100.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>resolve_ns</td><td>a5f2048a</td><td>+266.67%</td><td>+266.67%</td><td>+533.33%</td><td>+300.00%</td><td>+200.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_resolve_ns</td><td>a5f2048a</td><td>+50.00%</td><td>+257.14%</td><td>+73.33%</td><td>+158.82%</td><td>+36.84%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>commit_ns</td><td>a5f2048a</td><td>+0.00%</td><td>+0.00%</td><td>+50.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_commit_ns</td><td>a5f2048a</td><td>+0.00%</td><td>+100.00%</td><td>-50.00%</td><td>+50.00%</td><td>-50.00%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;stale_writes&quot;: 0,
+      &quot;consumers&quot;: 2,
+      &quot;thread_affinity&quot;: 1
+    }
+  ],
+  &quot;graph&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;stale_writes&quot;: 0,
+      &quot;consumers&quot;: 2,
+      &quot;thread_affinity&quot;: 1
+    }
+  ],
+  &quot;execution&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;stale_writes&quot;: 0,
+      &quot;consumers&quot;: 2,
+      &quot;thread_affinity&quot;: 1
+    }
+  ]
+}</pre></details>
+<h2>托管场景交付 · 后台预算 1 · 基线 resource-serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>total_ns</td><td>1–1</td><td>24</td><td>2,599,000.00</td><td>2,913,700.00</td><td>+12.11%</td><td>+11.14%</td><td>回退</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>read_ns</td><td>1–1</td><td>24</td><td>322,400.00</td><td>394,800.00</td><td>+30.51%</td><td>+11.76%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>decode_ns</td><td>1–1</td><td>24</td><td>2,254,100.00</td><td>2,394,700.00</td><td>+6.24%</td><td>+9.61%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>join_ns</td><td>1–1</td><td>24</td><td>200.00</td><td>1,900.00</td><td>+850.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>resolve_ns</td><td>1–1</td><td>24</td><td>700.00</td><td>600.00</td><td>-14.29%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>commit_ns</td><td>1–1</td><td>24</td><td>5,400.00</td><td>2,000.00</td><td>-68.00%</td><td>+51.06%</td><td>收益</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_total_ns</td><td>1–1</td><td>1</td><td>4,332,100.00</td><td>11,167,700.00</td><td>+166.13%</td><td>+15.89%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_read_ns</td><td>1–1</td><td>1</td><td>442,500.00</td><td>527,000.00</td><td>+9.53%</td><td>+23.83%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_decode_ns</td><td>1–1</td><td>1</td><td>2,350,200.00</td><td>2,711,000.00</td><td>+9.52%</td><td>+12.99%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_join_ns</td><td>1–1</td><td>1</td><td>200.00</td><td>550,300.00</td><td>+275050.00%</td><td>+50.00%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_resolve_ns</td><td>1–1</td><td>1</td><td>185,000.00</td><td>184,100.00</td><td>+3.78%</td><td>+39.82%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_commit_ns</td><td>1–1</td><td>1</td><td>672,100.00</td><td>663,000.00</td><td>-1.20%</td><td>+19.25%</td><td>描述</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>total_ns</td><td>a5f2048a</td><td>+29.63%</td><td>+16.53%</td><td>+9.01%</td><td>+6.64%</td><td>+12.11%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>read_ns</td><td>a5f2048a</td><td>+60.13%</td><td>+34.00%</td><td>+17.59%</td><td>+30.51%</td><td>+16.56%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>decode_ns</td><td>a5f2048a</td><td>+22.97%</td><td>+8.78%</td><td>+3.88%</td><td>-0.12%</td><td>+6.24%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>join_ns</td><td>a5f2048a</td><td>+1350.00%</td><td>+950.00%</td><td>+850.00%</td><td>+800.00%</td><td>+850.00%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>resolve_ns</td><td>a5f2048a</td><td>+57.14%</td><td>-25.00%</td><td>-14.29%</td><td>+0.00%</td><td>-14.29%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>commit_ns</td><td>a5f2048a</td><td>-22.00%</td><td>-68.00%</td><td>-68.63%</td><td>-62.96%</td><td>-73.21%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_total_ns</td><td>a5f2048a</td><td>+166.13%</td><td>+185.56%</td><td>+174.19%</td><td>+152.85%</td><td>+146.34%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_read_ns</td><td>a5f2048a</td><td>+1.89%</td><td>+23.03%</td><td>+9.53%</td><td>+23.94%</td><td>+2.78%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_decode_ns</td><td>a5f2048a</td><td>+23.14%</td><td>+9.52%</td><td>+30.42%</td><td>-0.20%</td><td>-0.03%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_join_ns</td><td>a5f2048a</td><td>+289250.00%</td><td>+321650.00%</td><td>+275050.00%</td><td>+267050.00%</td><td>+261850.00%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_resolve_ns</td><td>a5f2048a</td><td>+9.27%</td><td>+25.30%</td><td>+3.78%</td><td>-17.90%</td><td>-1.03%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_commit_ns</td><td>a5f2048a</td><td>-1.20%</td><td>+11.46%</td><td>+5.44%</td><td>-6.99%</td><td>-6.34%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;resource-serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;failed_branches_exited&quot;: 9,
+      &quot;failed_publications&quot;: 0,
+      &quot;publications&quot;: 30,
+      &quot;consumers&quot;: 2,
+      &quot;canceled_consumers&quot;: 1,
+      &quot;survivor_reads&quot;: 2,
+      &quot;stale_writes&quot;: 0,
+      &quot;thread_affinity&quot;: 1,
+      &quot;delivery_on_main&quot;: 1
+    }
+  ],
+  &quot;resource-switch&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;failed_branches_exited&quot;: 9,
+      &quot;failed_publications&quot;: 0,
+      &quot;publications&quot;: 30,
+      &quot;consumers&quot;: 2,
+      &quot;canceled_consumers&quot;: 1,
+      &quot;survivor_reads&quot;: 2,
+      &quot;stale_writes&quot;: 0,
+      &quot;thread_affinity&quot;: 1,
+      &quot;delivery_on_main&quot;: 1
+    }
+  ]
+}</pre></details>
+<h2>原生联合加载 · 后台预算 4 · 基线 serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>graph</td><td>total_ns</td><td>4–4</td><td>24</td><td>3,019,800.00</td><td>3,056,300.00</td><td>+0.18%</td><td>+9.68%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>total_ns</td><td>4–4</td><td>24</td><td>2,629,700.00</td><td>2,849,400.00</td><td>+5.42%</td><td>+9.68%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>graph</td><td>first_total_ns</td><td>4–4</td><td>1</td><td>3,383,700.00</td><td>4,308,800.00</td><td>+30.10%</td><td>+14.46%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>read_ns</td><td>4–4</td><td>24</td><td>378,000.00</td><td>759,200.00</td><td>+98.03%</td><td>+10.17%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_read_ns</td><td>4–4</td><td>1</td><td>572,200.00</td><td>957,800.00</td><td>+80.57%</td><td>+27.60%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>decode_ns</td><td>4–4</td><td>24</td><td>2,624,600.00</td><td>2,718,100.00</td><td>+5.00%</td><td>+6.83%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_decode_ns</td><td>4–4</td><td>1</td><td>2,834,300.00</td><td>3,222,400.00</td><td>+13.69%</td><td>+14.24%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>join_ns</td><td>4–4</td><td>24</td><td>200.00</td><td>25,700.00</td><td>+14550.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_join_ns</td><td>4–4</td><td>1</td><td>100.00</td><td>46,300.00</td><td>+31100.00%</td><td>+66.67%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>resolve_ns</td><td>4–4</td><td>24</td><td>400.00</td><td>1,100.00</td><td>+180.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_resolve_ns</td><td>4–4</td><td>1</td><td>2,100.00</td><td>5,000.00</td><td>+138.10%</td><td>+26.32%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>commit_ns</td><td>4–4</td><td>24</td><td>300.00</td><td>200.00</td><td>-33.33%</td><td>+0.00%</td><td>收益</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_commit_ns</td><td>4–4</td><td>1</td><td>300.00</td><td>300.00</td><td>+0.00%</td><td>+50.00%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_total_ns</td><td>4–4</td><td>1</td><td>2,912,400.00</td><td>3,141,600.00</td><td>+20.38%</td><td>+14.46%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>read_ns</td><td>4–4</td><td>24</td><td>315,600.00</td><td>665,700.00</td><td>+125.87%</td><td>+10.17%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_read_ns</td><td>4–4</td><td>1</td><td>478,400.00</td><td>742,900.00</td><td>+47.33%</td><td>+27.60%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>decode_ns</td><td>4–4</td><td>24</td><td>2,309,100.00</td><td>2,543,600.00</td><td>+7.96%</td><td>+6.83%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_decode_ns</td><td>4–4</td><td>1</td><td>2,405,000.00</td><td>2,406,800.00</td><td>+5.34%</td><td>+14.24%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>join_ns</td><td>4–4</td><td>24</td><td>100.00</td><td>14,200.00</td><td>+12400.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_join_ns</td><td>4–4</td><td>1</td><td>200.00</td><td>27,100.00</td><td>+13450.00%</td><td>+66.67%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>resolve_ns</td><td>4–4</td><td>24</td><td>300.00</td><td>1,200.00</td><td>+250.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_resolve_ns</td><td>4–4</td><td>1</td><td>1,900.00</td><td>2,800.00</td><td>+62.50%</td><td>+26.32%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>commit_ns</td><td>4–4</td><td>24</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+0.00%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_commit_ns</td><td>4–4</td><td>1</td><td>200.00</td><td>200.00</td><td>+0.00%</td><td>+50.00%</td><td>描述</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>graph</td><td>total_ns</td><td>a5f2048a</td><td>+0.18%</td><td>+10.37%</td><td>-6.76%</td><td>-5.62%</td><td>+9.99%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_total_ns</td><td>a5f2048a</td><td>+30.10%</td><td>-0.61%</td><td>+14.02%</td><td>+38.66%</td><td>+33.77%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>read_ns</td><td>a5f2048a</td><td>+93.26%</td><td>+125.35%</td><td>+98.03%</td><td>+69.63%</td><td>+121.75%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_read_ns</td><td>a5f2048a</td><td>+80.57%</td><td>+94.36%</td><td>+37.99%</td><td>+63.27%</td><td>+114.18%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>decode_ns</td><td>a5f2048a</td><td>+5.00%</td><td>+12.45%</td><td>-1.32%</td><td>-2.03%</td><td>+15.13%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_decode_ns</td><td>a5f2048a</td><td>+13.69%</td><td>-12.43%</td><td>-0.38%</td><td>+36.88%</td><td>+26.44%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>join_ns</td><td>a5f2048a</td><td>+14550.00%</td><td>+21600.00%</td><td>+12400.00%</td><td>+12750.00%</td><td>+28400.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_join_ns</td><td>a5f2048a</td><td>+23050.00%</td><td>+40400.00%</td><td>+25400.00%</td><td>+31100.00%</td><td>+54700.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>resolve_ns</td><td>a5f2048a</td><td>+180.00%</td><td>+233.33%</td><td>+150.00%</td><td>+175.00%</td><td>+300.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_resolve_ns</td><td>a5f2048a</td><td>+155.00%</td><td>+115.79%</td><td>+138.10%</td><td>+64.00%</td><td>+268.18%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>commit_ns</td><td>a5f2048a</td><td>-33.33%</td><td>-33.33%</td><td>-33.33%</td><td>-33.33%</td><td>+0.00%</td></tr><tr><td>bundle</td><td>3</td><td>graph</td><td>first_commit_ns</td><td>a5f2048a</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td><td>+50.00%</td><td>+166.67%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>total_ns</td><td>a5f2048a</td><td>+9.18%</td><td>+1.95%</td><td>+8.35%</td><td>+5.42%</td><td>+3.73%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_total_ns</td><td>a5f2048a</td><td>+35.39%</td><td>+22.29%</td><td>+7.36%</td><td>+20.38%</td><td>+10.26%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>read_ns</td><td>a5f2048a</td><td>+125.90%</td><td>+125.87%</td><td>+105.13%</td><td>+111.17%</td><td>+132.93%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_read_ns</td><td>a5f2048a</td><td>+47.33%</td><td>+56.68%</td><td>+46.63%</td><td>+65.86%</td><td>+41.12%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>decode_ns</td><td>a5f2048a</td><td>+11.21%</td><td>+6.45%</td><td>+12.29%</td><td>+7.96%</td><td>+4.03%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_decode_ns</td><td>a5f2048a</td><td>+10.30%</td><td>+5.34%</td><td>-6.91%</td><td>+12.71%</td><td>-0.92%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>join_ns</td><td>a5f2048a</td><td>+7450.00%</td><td>+15900.00%</td><td>+11800.00%</td><td>+12400.00%</td><td>+14100.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_join_ns</td><td>a5f2048a</td><td>+16200.00%</td><td>+51200.00%</td><td>+13300.00%</td><td>+13450.00%</td><td>+11400.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>resolve_ns</td><td>a5f2048a</td><td>+200.00%</td><td>+250.00%</td><td>+233.33%</td><td>+266.67%</td><td>+300.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_resolve_ns</td><td>a5f2048a</td><td>+85.00%</td><td>+268.42%</td><td>+40.00%</td><td>+62.50%</td><td>+23.53%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>commit_ns</td><td>a5f2048a</td><td>+0.00%</td><td>+50.00%</td><td>+0.00%</td><td>+0.00%</td><td>+0.00%</td></tr><tr><td>bundle</td><td>3</td><td>execution</td><td>first_commit_ns</td><td>a5f2048a</td><td>-33.33%</td><td>+50.00%</td><td>-50.00%</td><td>+0.00%</td><td>+0.00%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;stale_writes&quot;: 0,
+      &quot;consumers&quot;: 2,
+      &quot;thread_affinity&quot;: 1
+    }
+  ],
+  &quot;graph&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;stale_writes&quot;: 0,
+      &quot;consumers&quot;: 2,
+      &quot;thread_affinity&quot;: 1
+    }
+  ],
+  &quot;execution&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;stale_writes&quot;: 0,
+      &quot;consumers&quot;: 2,
+      &quot;thread_affinity&quot;: 1
+    }
+  ]
+}</pre></details>
+<h2>托管场景交付 · 后台预算 4 · 基线 resource-serial</h2>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>total_ns</td><td>4–4</td><td>24</td><td>2,512,800.00</td><td>2,761,700.00</td><td>+2.41%</td><td>+7.96%</td><td>不确定</td></tr></tbody></table></div>
+<details><summary>展开阶段成本</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>线程</th><th>样本</th><th>基线</th><th>候选</th><th>变化</th><th>噪声</th><th>结果</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>read_ns</td><td>4–4</td><td>24</td><td>285,500.00</td><td>687,100.00</td><td>+122.31%</td><td>+16.79%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>decode_ns</td><td>4–4</td><td>24</td><td>2,191,100.00</td><td>2,531,500.00</td><td>+7.61%</td><td>+7.31%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>join_ns</td><td>4–4</td><td>24</td><td>200.00</td><td>2,300.00</td><td>+1050.00%</td><td>+0.00%</td><td>回退</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>resolve_ns</td><td>4–4</td><td>24</td><td>700.00</td><td>600.00</td><td>-14.29%</td><td>+16.67%</td><td>不确定</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>commit_ns</td><td>4–4</td><td>24</td><td>4,700.00</td><td>1,600.00</td><td>-65.12%</td><td>+27.27%</td><td>收益</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_total_ns</td><td>4–4</td><td>1</td><td>4,936,200.00</td><td>10,279,600.00</td><td>+132.15%</td><td>+3.88%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_read_ns</td><td>4–4</td><td>1</td><td>489,400.00</td><td>714,000.00</td><td>+63.18%</td><td>+24.56%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_decode_ns</td><td>4–4</td><td>1</td><td>2,607,600.00</td><td>2,362,000.00</td><td>-9.42%</td><td>+1.51%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_join_ns</td><td>4–4</td><td>1</td><td>200.00</td><td>513,700.00</td><td>+254050.00%</td><td>+50.00%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_resolve_ns</td><td>4–4</td><td>1</td><td>194,200.00</td><td>178,500.00</td><td>-3.96%</td><td>+3.95%</td><td>描述</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_commit_ns</td><td>4–4</td><td>1</td><td>694,800.00</td><td>620,400.00</td><td>-4.71%</td><td>+6.58%</td><td>描述</td></tr></tbody></table></div>
+</details>
+<details><summary>逐对变化与校验值</summary>
+<div><table><thead><tr><th>输入</th><th>规模</th><th>候选</th><th>指标</th><th>校验值</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr></thead><tbody><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>total_ns</td><td>a5f2048a</td><td>-3.04%</td><td>-12.29%</td><td>+2.41%</td><td>+6.54%</td><td>+13.97%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>read_ns</td><td>a5f2048a</td><td>+105.78%</td><td>+59.75%</td><td>+122.31%</td><td>+141.72%</td><td>+152.45%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>decode_ns</td><td>a5f2048a</td><td>+3.07%</td><td>-4.45%</td><td>+7.61%</td><td>+9.94%</td><td>+18.76%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>join_ns</td><td>a5f2048a</td><td>+950.00%</td><td>+600.00%</td><td>+1400.00%</td><td>+1050.00%</td><td>+1050.00%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>resolve_ns</td><td>a5f2048a</td><td>-14.29%</td><td>-54.55%</td><td>+0.00%</td><td>+33.33%</td><td>-16.67%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>commit_ns</td><td>a5f2048a</td><td>-65.12%</td><td>-87.40%</td><td>-55.07%</td><td>-55.81%</td><td>-65.96%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_total_ns</td><td>a5f2048a</td><td>+153.75%</td><td>+98.64%</td><td>+138.66%</td><td>+132.15%</td><td>+104.17%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_read_ns</td><td>a5f2048a</td><td>+74.15%</td><td>-12.57%</td><td>+58.75%</td><td>+78.55%</td><td>+63.18%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_decode_ns</td><td>a5f2048a</td><td>-0.04%</td><td>-20.83%</td><td>+2.03%</td><td>-9.42%</td><td>-19.49%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_join_ns</td><td>a5f2048a</td><td>+249050.00%</td><td>+254050.00%</td><td>+312950.00%</td><td>+184400.00%</td><td>+256750.00%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_resolve_ns</td><td>a5f2048a</td><td>+0.98%</td><td>-29.18%</td><td>-3.96%</td><td>+1.67%</td><td>-8.08%</td></tr><tr><td>bundle</td><td>3</td><td>resource-switch</td><td>first_commit_ns</td><td>a5f2048a</td><td>-4.71%</td><td>-31.61%</td><td>-2.85%</td><td>-2.53%</td><td>-10.20%</td></tr></tbody></table></div>
+</details>
+<details><summary>每种方法的最后一次自检</summary><pre>{
+  &quot;resource-serial&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;failed_branches_exited&quot;: 9,
+      &quot;failed_publications&quot;: 0,
+      &quot;publications&quot;: 30,
+      &quot;consumers&quot;: 2,
+      &quot;canceled_consumers&quot;: 1,
+      &quot;survivor_reads&quot;: 2,
+      &quot;stale_writes&quot;: 0,
+      &quot;thread_affinity&quot;: 1,
+      &quot;delivery_on_main&quot;: 1
+    }
+  ],
+  &quot;resource-switch&quot;: [
+    {
+      &quot;verified&quot;: 1,
+      &quot;remaining&quot;: 0,
+      &quot;remaining_parts&quot;: 0,
+      &quot;orderings&quot;: 2,
+      &quot;faults&quot;: 3,
+      &quot;failed_branches_exited&quot;: 9,
+      &quot;failed_publications&quot;: 0,
+      &quot;publications&quot;: 30,
+      &quot;consumers&quot;: 2,
+      &quot;canceled_consumers&quot;: 1,
+      &quot;survivor_reads&quot;: 2,
+      &quot;stale_writes&quot;: 0,
+      &quot;thread_affinity&quot;: 1,
+      &quot;delivery_on_main&quot;: 1
+    }
+  ]
+}</pre></details>
+<details><summary>复测参数与输入 SHA-256</summary><pre>[
+  {
+    &quot;title&quot;: &quot;T6b · 三种资源并行加载能省下多少时间？&quot;,
+    &quot;config&quot;: &quot;2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接 · stdexec fc5937a5&quot;,
+    &quot;files&quot;: [
+      &quot;out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+      &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll&quot;,
+      &quot;out/build/x64-relWithDebugInfo/bin/ThreadManager.dll&quot;,
+      &quot;CAResources/Images/vulkanlogo.png&quot;,
+      &quot;Test/AsyncMesh/fixtures/triangle.mesh&quot;,
+      &quot;Test/AsyncMesh/fixtures/truncated.mesh&quot;,
+      &quot;Test/AsyncMesh/fixtures/triangle.material&quot;,
+      &quot;Test/AsyncMesh/fixtures/missing-reference.material&quot;
+    ],
+    &quot;groups&quot;: [
+      {
+        &quot;name&quot;: &quot;原生联合加载&quot;,
+        &quot;variants&quot;: [
+          &quot;serial&quot;,
+          &quot;graph&quot;,
+          &quot;execution&quot;
+        ],
+        &quot;workers&quot;: 1,
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe&quot;,
+          &quot;1&quot;,
+          &quot;{variant}&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;bundle&quot;,
+            3
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;remaining&quot;: 0,
+          &quot;stale_writes&quot;: 0,
+          &quot;consumers&quot;: 2,
+          &quot;orderings&quot;: 2,
+          &quot;faults&quot;: 3
+        },
+        &quot;min_samples&quot;: 24,
+        &quot;expected&quot;: {
+          &quot;bundle/3&quot;: &quot;a5f2048a&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;托管场景交付&quot;,
+        &quot;variants&quot;: [
+          &quot;resource-serial&quot;,
+          &quot;resource-switch&quot;
+        ],
+        &quot;workers&quot;: 1,
+        &quot;cmd&quot;: [
+          &quot;dotnet&quot;,
+          &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;,
+          &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+          &quot;1&quot;,
+          &quot;{variant}&quot;,
+          &quot;out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;bundle&quot;,
+            3
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;remaining&quot;: 0,
+          &quot;stale_writes&quot;: 0,
+          &quot;consumers&quot;: 2,
+          &quot;orderings&quot;: 2,
+          &quot;faults&quot;: 3
+        },
+        &quot;min_samples&quot;: 24,
+        &quot;expected&quot;: {
+          &quot;bundle/3&quot;: &quot;a5f2048a&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;原生联合加载&quot;,
+        &quot;variants&quot;: [
+          &quot;serial&quot;,
+          &quot;graph&quot;,
+          &quot;execution&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;cmd&quot;: [
+          &quot;out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe&quot;,
+          &quot;4&quot;,
+          &quot;{variant}&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;bundle&quot;,
+            3
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;remaining&quot;: 0,
+          &quot;stale_writes&quot;: 0,
+          &quot;consumers&quot;: 2,
+          &quot;orderings&quot;: 2,
+          &quot;faults&quot;: 3
+        },
+        &quot;min_samples&quot;: 24,
+        &quot;expected&quot;: {
+          &quot;bundle/3&quot;: &quot;a5f2048a&quot;
+        }
+      },
+      {
+        &quot;name&quot;: &quot;托管场景交付&quot;,
+        &quot;variants&quot;: [
+          &quot;resource-serial&quot;,
+          &quot;resource-switch&quot;
+        ],
+        &quot;workers&quot;: 4,
+        &quot;cmd&quot;: [
+          &quot;dotnet&quot;,
+          &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;,
+          &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;,
+          &quot;4&quot;,
+          &quot;{variant}&quot;,
+          &quot;out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll&quot;
+        ],
+        &quot;cases&quot;: [
+          [
+            &quot;bundle&quot;,
+            3
+          ]
+        ],
+        &quot;require&quot;: {
+          &quot;verified&quot;: 1,
+          &quot;remaining&quot;: 0,
+          &quot;stale_writes&quot;: 0,
+          &quot;consumers&quot;: 2,
+          &quot;orderings&quot;: 2,
+          &quot;faults&quot;: 3
+        },
+        &quot;min_samples&quot;: 24,
+        &quot;expected&quot;: {
+          &quot;bundle/3&quot;: &quot;a5f2048a&quot;
+        }
+      }
+    ]
+  },
+  {
+    &quot;out/build/x64-relWithDebugInfo/bin/ResourceExecution.exe&quot;: &quot;9e7294cfcb7c4f8afc84d0d28505dfc03c0c3be59c9ce96633cc687fa9e59e83&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/ResourceFixture.dll&quot;: &quot;b1ed5d47d21d881b1631f0b511dc3d3bb89c5f7a4571302e8d979aad2d50dcbc&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll&quot;: &quot;5fd741101e6916bb74bebd7ec263e04a48f78b6803a4ad649ddf9718ea0dcb06&quot;,
+    &quot;Test/ThreadManagedBench/bin/Release/net8.0/ThreadManagedBench.dll&quot;: &quot;8fd3a14eca486335c563cdf9ba13d26ceec70b5fe59a330632a95dd185c865c9&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/Scripting.Managed.dll&quot;: &quot;375f4e25bc05b495cdb8b5b0f5ca58fb354ea99ce1dd89ea073731eaccc44766&quot;,
+    &quot;out/build/x64-relWithDebugInfo/bin/ThreadManager.dll&quot;: &quot;311d4b2866d87e14c0ac188b20f06e43fe4468e2286f7ba022ee15a969cca905&quot;,
+    &quot;CAResources/Images/vulkanlogo.png&quot;: &quot;68c9389ec815acb3ffeb3281553e0393c9ed61a7844ed941a4a6c90ff42cc025&quot;,
+    &quot;Test/AsyncMesh/fixtures/triangle.mesh&quot;: &quot;54ec195b9be2805f7fc429463dd5533356d4504a15622f61199e792a32cf93a7&quot;,
+    &quot;Test/AsyncMesh/fixtures/truncated.mesh&quot;: &quot;e68f51cf7e96d7063f58c59253911fa3791e865e9e819720f9bd83fa0465d01d&quot;,
+    &quot;Test/AsyncMesh/fixtures/triangle.material&quot;: &quot;f30d762af2dd78b0d6dbec13fc15e92f5d1c80605bd5242045c031bd2ab38845&quot;,
+    &quot;Test/AsyncMesh/fixtures/missing-reference.material&quot;: &quot;9467261fbc0d5b430d255524c0b1dc0c66b57a75527e95a06d978a2ba718909f&quot;
+  }
+]</pre></details></html>
