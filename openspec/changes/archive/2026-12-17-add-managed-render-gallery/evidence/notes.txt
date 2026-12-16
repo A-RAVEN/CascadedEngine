@@ -1,0 +1,13 @@
+2026-12-17 · R1
+
+使用 .\build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 构建 RelWithDebInfo，参数清单通过生成校验。独立样例以 Release 引用宿主编译，零警告零错误。最初尝试直接传 Span 无法通过现有数组绑定，示例和手册已用 ToArray，后续 R2 单独审查。
+python -B Tools/run_render_gallery.py 默认 Vulkan 游戏视口，--backend d3d12 切换后端，--purpose preview 选择预览工厂。每次生成独立输出目录。图形验证未报告错误。手册中三张图片直接取自 Vulkan 游戏视口回读。
+python -B Tools/check_render_gallery.py 使用 Pillow，逐个测试 3 例 × 2 后端 × 2 视口。每个进程核对单次提交、无窗口、图结构和关键像素，零尺寸不提交，方形重建与首次宽屏均导出 PNG，最后恢复宽屏并逐字节核对。相同后端两个工厂必须字节一致。两端纹理要求完全一致，其他例子逐通道容许 1 的量化差。非法选项与无选择时的窗口启动请求均拒绝。明确 --window 分支只做命令与编译核验，无人值守不打开桌面窗口。
+python -B Tools/check_viewport_graphs.py 对原有 Clear、TwoPass2D、Mesh3D、Empty 两种视口、历史 Clear、TestProjectRenderPipelines 与 TestReferencedSceneMeshes 双后端均通过。没有新增默认套件成员。
+以下依次为模式、尺寸、最大通道差、差异通道总数、Vulkan 与 D3D12 的 RGBA SHA-256。
+PASS triangle 640x400 peak=0 changedChannels=0 25d67983f404b001ad92b24d77c4c35a65ec3b55717a4339db5bce76bd47d720 25d67983f404b001ad92b24d77c4c35a65ec3b55717a4339db5bce76bd47d720
+PASS triangle 400x400 peak=0 changedChannels=0 2bbc0edbb862d80ed594088f106b05895b26f87d54a18c76523a92c330890d9d 2bbc0edbb862d80ed594088f106b05895b26f87d54a18c76523a92c330890d9d
+PASS texture 640x400 peak=0 changedChannels=0 ad6cefbfba524a87007bc4dc1e09b32adfbe9dd92dd538ba78ab812fe66e6621 ad6cefbfba524a87007bc4dc1e09b32adfbe9dd92dd538ba78ab812fe66e6621
+PASS texture 400x400 peak=0 changedChannels=0 db6d833c0a16801e9810d10a8dbaa9eabc1f61e050c824edc2c29c6a439f483b db6d833c0a16801e9810d10a8dbaa9eabc1f61e050c824edc2c29c6a439f483b
+PASS material 640x400 peak=1 changedChannels=1 c7aa562c8f519466db44ecf26580380b1ab780b8ca735f1850067645f5c4d3ca cbd45985ce783af33425411d787f7089e139b8201c3e68b8cfa17539ddfd43ff
+PASS material 400x400 peak=1 changedChannels=1 209785c5d58599f8861a9cd87c3c2734b7b58e80c0c1195dac8779371020614a f72520c0be44b0de7c8a5405de6a9ae26aa3da1237e99fe931d9022d56984338

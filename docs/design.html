@@ -713,6 +713,26 @@ graph.Rast(RenderPass.New(frame.Color, black)
         .DrawCall(DrawCall.New().SetVertexBuffer("xy", vertices).Draw(3))));
 return true;</code></pre>
 <p>每个顶点取两个 4 字节的浮点数，所以步长是 8 字节。<code>xy</code> 给布局命名，<code>vertices</code> 给数据命名。最后一行把两者交给同一次绘制，黑色是三角形外的背景。这里每帧上传 24 字节。静态网格可以在管线创建时上传一次并复用。</p>
+<h3 id="render-gallery">用 C# 跑三个可以看见结果的例子</h3>
+<p>以下图片来自引擎的 Vulkan 离屏回读。三个例子都只用一个 RenderPass。先看每张图多用了哪一类输入，再选一个运行。</p>
+<div class="gallery">
+<figure><img src="design/triangle.png" width="640" height="400" alt="深蓝背景上由粉红、青绿和紫色三个顶点插值出的三角形"><figcaption><strong>triangle · 顶点颜色</strong>三个顶点各有位置和颜色。一次 Draw(3) 后，片元着色器收到插值后的颜色。</figcaption></figure>
+<figure><img src="design/texture.png" width="640" height="400" alt="一张像素画纹理，机器人头顶有橙色天线"><figcaption><strong>texture · 纹理</strong>把 16×16 的像素画上传一次。给两个三角形的顶点附上 UV，按纹素坐标读取颜色。</figcaption></figure>
+<figure><img src="design/material.png" width="640" height="400" alt="左边橙色漫反射球与右边带高光的青蓝球"><figcaption><strong>material · 两个批次</strong>共用一个四边形和同一组着色器。两批参数控制位置、颜色和光泽，片元着色器在四边形内计算球面法线。</figcaption></figure>
+</div>
+<p>在仓库根目录执行第一行构建。第二行在后台画出三个例子，打印本次图片所在的目录。第三行只跑材质预览。最后一行会打开游戏窗口，关窗结束。</p>
+<pre><code>.\build.bat --config RelWithDebInfo --render-fixtures
+python -B Tools/run_render_gallery.py
+python -B Tools/run_render_gallery.py --backend d3d12 --example material --purpose preview
+python -B Tools/run_render_gallery.py --example texture --window</code></pre>
+<p>每个例子都由 <code>RegisterGraph</code> 注册给游戏和预览视口。每次调用 <code>Render</code> 只填写这一帧的图。纹理例子在管线中持有纹理，释放管线时销毁它。材质例子把生成的参数放在 Batch 中，同一条绘制命令就能复用。</p>
+<pre><code>const string name = Shaders.Material.SurfaceResources.Name;
+frame.Graph.Rast(RenderPass.New(frame.Color, clear)
+    .SetShaderInfo(new ShaderInfo { path = "Shaders/Material" })
+    .Batch(DrawCallBatch.New().VertexStream("mesh", layout).SetParam(name, matte).DrawCall(draw))
+    .Batch(DrawCallBatch.New().VertexStream("mesh", layout).SetParam(name, gloss).DrawCall(draw)));</code></pre>
+<p>这里的 <code>matte</code> 和 <code>gloss</code> 各引用一个结构化缓冲。<a href="#shader-project">生成工程参数</a>会按 Slang 结构建立 C# 类型。离屏检查会把 640×400 的视口暂停，再以 400×400 重建，最后恢复初始大小并逐字节核对图像。安装 Pillow 后，运行 <code>python -B Tools/check_render_gallery.py</code> 可对照两个图形后端与两种视口。</p>
+
 <h3>为什么有的例子要画两遍？</h3>
 <p>如果要给整张画面换色，第一遍可以把三角形画进自建纹理，再用 <code>ShaderStruct.SetImage</code> 把这张纹理绑定给第二遍的着色器。第二遍用覆盖全屏的三角形采样、换色并写入 frame。只有第一遍能完成需求时，直接画到 frame 即可。引入中间纹理后，还要在视口尺寸改变时重建它和对应的采样绑定。</p>
 <h3 id="graph">引擎内部如何接手这张图？</h3>
@@ -916,7 +936,7 @@ foreach ($target in "spirv", "dxil") {
 <p>将生成文件纳入引用了引擎托管程序集的 .NET 8 工程。这里用 <code>model</code> 表示 CPU 行向量约定的模型矩阵，<code>tint</code> 表示四通道颜色。构造函数式的 <code>Create</code> 负责矩阵转换，直接访问字段看到的是 GPU 存储值。</p>
 <pre><code>var item = Demo.SceneColor.SceneObject.Create(model, tint);
 var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref item, 1));
-upload.ScheduleData(objectBuffer, bytes, 0, true);
+upload.ScheduleData(objectBuffer, bytes.ToArray(), 0, true);
 
 var resources = new Demo.SceneColor.SceneParameters {
     Camera = cameraBuffer,
@@ -924,7 +944,7 @@ var resources = new Demo.SceneColor.SceneParameters {
 };
 using var parameters = resources.Create(device, "Project");
 batch.SetParam(Demo.SceneColor.SceneParameters.Name, parameters);</code></pre>
-<p>示例里的两个缓冲是已分配的 <code>BufferHandle</code>。上传图须在绘制读取前提交，参数对象要活到绘制图执行结束。创建时漏写任一必填成员会触发 C# 编译错误。两者都是缓冲句柄，编译器无法识别把相机和物体传反的错误。内部仍按资源名调用设备接口。</p>
+<p>示例里的两个缓冲是已分配的 <code>BufferHandle</code>。独立上传图须在绘制读取前提交。调用 <code>SetParam</code> 后保持托管参数对象有效，直到 <code>graph.Rast(pass)</code> 成功返回。此时原生图已持有参数引用，可以释放托管包装。创建时漏写任一必填成员会触发 C# 编译错误。两者都是缓冲句柄，编译器无法识别把相机和物体传反的错误。内部仍按资源名调用设备接口。</p>
 <p>支持显式布局的嵌套结构、32 位浮点和有符号或无符号整数、浮点向量、4×4 浮点矩阵和定长数组。数组通过 <code>data.Samples[2].Value</code> 访问打包值。矩阵字段用 <code>Create</code> 写入时，行主序转置一次，列主序直接复制。资源支持只读结构化缓冲、二维纹理和采样器。目标间的寄存器编号允许不同。上例中若 <code>axes.offset</code> 不同，生成会失败并保留旧文件，调用方应停止构建。</p>
 
 <h3 id="shader-project">怎样给自己的工程生成参数？</h3>

@@ -1083,6 +1083,9 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     if with_render_fixtures:
         subprocess.run([sys.executable, "-B", PROJECT_DIR / "Tools/generate_mesh3d_parameters.py",
                         "--bin", BUILD_DIR / "bin", "--check"], cwd=PROJECT_DIR, check=True)
+        subprocess.run([sys.executable, "-B", PROJECT_DIR / "Tools/generate_shader_parameters.py",
+                        PROJECT_DIR / "Samples/RenderGallery/ShaderParameters.json",
+                        "--bin", BUILD_DIR / "bin", "--check"], cwd=PROJECT_DIR, check=True)
         # Test hosts select one isolated project DLL before boot. These do not enter bin/.
         for fixture, project in (
             ("ClearLegacy", PROJECT_DIR / "Test/Fixtures/ClearLegacy/ClearLegacy.csproj"),
@@ -1094,6 +1097,7 @@ def build_managed(with_render_fixtures: bool = False) -> None:
             ("ViewportLifecycle", PROJECT_DIR / "Test/Fixtures/ViewportLifecycle/ViewportLifecycle.csproj"),
             ("WebViewTriangle", PROJECT_DIR / "Test/Fixtures/WebViewTriangle/WebViewTriangle.csproj"),
             ("TwoPass2D", PROJECT_DIR / "Samples/TwoPass2D/Scripting/Game/Cascaded.Game.csproj"),
+            ("RenderGallery", PROJECT_DIR / "Samples/RenderGallery/Scripting/Game/Cascaded.Game.csproj"),
             ("Empty", PROJECT_DIR / "Samples/Empty/Scripting/Game/Cascaded.Game.csproj"),
         ):
             _dotnet_build(dotnet, project, BUILD_DIR / "render-fixtures" / fixture, configuration, binding_dir)

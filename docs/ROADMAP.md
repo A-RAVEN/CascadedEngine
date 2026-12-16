@@ -299,7 +299,8 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | E0b | `audit-graph-binding-read-access` | 07:30 | 已归档。双后端回读通过。4,096 次双流绘制采用只读包装后读取 P50 两轮上升约 25%，维持现有公开表与后端路径。 |
 | T8d | `evaluate-managed-map-granularity` | 05:40 | 已归档。两轮 115,200 批。四后台 256 项从 4 切到 32 块，集中重项 P50 下降 64% 至 66%，均匀轻项上升 124% 至 136%，保持默认策略。 |
 | S5 | `generate-project-shader-parameters` | 06:25 | 已归档。清单统一生成或只读检查同库多个模块，保护手改文件和失败前快照，Mesh3D 保留原命令，双后端 22 个编辑器场景通过。 |
-| R1 | `add-managed-render-gallery` | 07:30 | 补齐按需运行的 C# 绘制示例，验证三角形、纹理与材质，保留默认静默回归。 |
+| R1 | `add-managed-render-gallery` | 07:30 | 已归档。独立 C# 示例含渐变三角形、像素画纹理和双材质。12 组离屏回读与既有视口通过，显式窗口入口尚未人工观察。 |
+| R2 | `generate-span-graph-uploads` | 07:46 | 审计并生成 GPUGraph 的 ReadOnlySpan<byte> 上传入口，保留数组调用与同步复制约束，实测分配和回读。 |
 
 ### 游戏运行时与编辑器的后续方向
 

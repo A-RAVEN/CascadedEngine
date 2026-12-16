@@ -48,6 +48,11 @@ h3,#overview h2{font-size:22px;margin:33px 0 13px}
 p{margin:14px 0}
 .lead{font-size:17px;line-height:1.9;margin:15px 0 26px}
 figure{margin:23px 0 0}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,208px),1fr));gap:16px}
+.gallery figure{margin:0;min-width:0}
+.gallery img{display:block;width:100%;height:auto;border-radius:10px}
+.gallery figcaption{font-size:14px;line-height:1.6;color:var(--weak)}
+.gallery strong{display:block;margin:9px 0 3px;color:var(--fg)}
 .stack{border-radius:14px;display:flex;align-items:center;justify-content:center;background-color:#0e2937;background-image:radial-gradient(#53788655 .85px,transparent .95px),radial-gradient(ellipse at 25% 45%,#154654,#0b2232 73%);background-size:16px 16px,auto;overflow:hidden;padding:22px 4%;gap:2%}
 .plate{width:50%;max-width:332px}
 .plate svg{width:100%;display:block}

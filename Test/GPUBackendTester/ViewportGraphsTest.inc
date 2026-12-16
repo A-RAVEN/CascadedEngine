@@ -1,4 +1,5 @@
 // Isolated host, selected game DLL and offscreen targets. Mesh3D shares the real OBJ import.
+#include "RenderGallery.inc"
 void CheckViewportFrames(TestContext& ctx)
 {
     auto const sample = EnvTextA("CASCADED_TEST_VIEWPORT_PROJECT");
@@ -10,15 +11,26 @@ void CheckViewportFrames(TestContext& ctx)
         std::snprintf(g_errorDetail, sizeof(g_errorDetail), "%s: %s", sample.c_str(), detail.c_str());
         throw std::runtime_error(g_errorDetail);
     };
-    check(mesh || composite || empty || sample == "Clear", "unknown viewport project");
+    bool const showGallery = sample == "RenderGallery";
+    auto const example = EnvTextA("CASCADED_GALLERY_EXAMPLE");
+    check(mesh || composite || empty || sample == "Clear" || showGallery, "unknown viewport project");
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     check(host && host->IsAvailable(), "managed host unavailable");
+    if (showGallery)
+    {
+        check(example == "triangle" || example == "texture" || example == "material", "unknown gallery example");
+        if (ctx.headlessFrames == 0) return gallery::Window(ctx, host);
+        check(EnvTextA("CASCADED_TEST_OFFSCREEN") == "1", "gallery requires offscreen mode");
+    }
 
     if (!EnvTextA("CASCADED_SUBMISSION_PROBE").empty())
         return ProfileViewport(ctx, host, mesh);
 
     int64_t frames = -1;
-    for (auto size : {"320x240", "0x0", "240x240", "320x240"})
+    std::vector<uint8_t> original;
+    const std::array<char const*, 4> normalSizes{ "320x240", "0x0", "240x240", "320x240" };
+    const std::array<char const*, 4> gallerySizes{ "640x400", "0x0", "400x400", "640x400" };
+    for (auto size : (showGallery ? gallerySizes : normalSizes))
     {
         SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", size);
         if (mesh) SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", frames < 0 ? "create" : "cached");
@@ -56,7 +68,8 @@ void CheckViewportFrames(TestContext& ctx)
             }
             check(objects.graph->GetFinalizePass().m_PresentBackBuffers.empty(), "project queued present");
             check(passes == (mesh && legacy ? 3 : composite ? 2 : 1), "raster pass count");
-            check(draws == (mesh ? 3 : composite ? 2 : 0), "draw count");
+            if (showGallery) gallery::CheckPass(objects.graph->GetRenderPasses().front(), example);
+            else check(draws == (mesh ? 3 : composite ? 2 : 0), "draw count");
             check(indexed == (mesh && !legacy ? 3 : composite ? 1 : 0), "indexed draw count");
             check(depth == (mesh ? passes : 0), "depth attachment count");
         }
@@ -67,6 +80,22 @@ void CheckViewportFrames(TestContext& ctx)
         bool ok = false;
         auto pixels = ReadbackRGBA(ctx, image, desc.width, desc.height, &ok);
         check(ok && pixels.size() == size_t(desc.width) * desc.height * 4, "readback failed");
+        if (showGallery)
+        {
+            check(desc.height == 400 && desc.width == (*size == '6' ? 640 : 400), "unexpected gallery size");
+            gallery::CheckImage(example, pixels, desc.width, desc.height);
+            if (desc.width == 640 && !original.empty())
+                check(pixels == original, "restored image changed after resize");
+            else
+            {
+                if (desc.width == 640) original = pixels;
+                auto path = std::string("test_output/") + example + "-" + size + ".png";
+                check(stbi_write_png(path.c_str(), desc.width, desc.height, 4, pixels.data(), desc.width * 4) != 0,
+                    "could not write gallery output");
+            }
+            std::cout << "[gallery] size=" << size << " draws=" << draws << " hash=" << Fnv1aBytes(pixels) << std::endl;
+            continue;
+        }
         using Pixel = std::array<uint8_t,4>;
         constexpr Pixel blue{0,0,255,255}, red{255,0,0,255}, green{0,255,0,255}, black{0,0,0,255}, gray{59,65,69,255};
         Pixel const bg = empty ? black : composite ? green : mesh && preview ? gray : blue;

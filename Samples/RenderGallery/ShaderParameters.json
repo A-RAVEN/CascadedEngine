@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "root": "CAResources",
+  "namespace": "Gallery.Shaders",
+  "output": "ShaderParameters.g.cs",
+  "shaders": [
+    { "module": "Shaders/Sprite.slang", "class": "Sprite" },
+    { "module": "Shaders/Material.slang", "class": "Material" }
+  ]
+}
