@@ -1,0 +1,11 @@
+2026-12-17 · S4b
+
+I1 相邻测试 TestCSharpImporter 在两端进入托管阶段前均报 E_IMPORTER_SHLIB_BYTES。旧摘要分别为 offsets.txt 的 v1 行，新输出为 v2 行。shLib 发布路径独立于资源回写。
+复验（Windows x64，MSVC，仓库根）
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+用下列两条命令产生通用工程的 15 模块库
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend vulkan --test TestCSharpImporter --headless 10 --report tmp/s4b-vulkan.json
+out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe --backend d3d12 --test TestCSharpImporter --headless 10 --report tmp/s4b-d3d12.json
+python -B <本目录>/check_legacy.py
+在 tmp 下生成独立程序。用各自后端的编译选项，在读取完成结构记录时观察精确偏移，不改工程头或当前产物。从 CAResources 独立发布两轮，与宿主启动库逐字节相同。各有 63 个新字段，精确删除这些字段后长度各少 504 字节，完整旧摘要一致。首次构建临时探针少链接 HashLib，现已明确列为依赖。
+当前测试严格核对 shLib-v2、后端、清单摘要、文件 SHA-256 和固定期望。每个后端额外拒绝 7 类输入（缺清单、多余字段、旧格式目标、错误后端、清单摘要不符、载荷摘要不符、两者同时错误）。这条检查专门验证当前格式的发布，运行时仍按 S4 兼容 v1 读取。实际导入器继续执行到旧资源释放、重扫及异常处理。

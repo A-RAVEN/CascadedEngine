@@ -1,0 +1,4 @@
+[38;2;128;128;128m导入器级字节对拍通过（vulkan）：VulkanShaderLibrary.shLib = b4e9423c8704fa454d31aec7d0251c14d4894e3b1a8f6a7a2f43274bb1f29329（shLib-v2，七项反例通过）
+[0m[38;2;128;128;128mTestCSharpImporter 通过，完整库与固定摘要匹配（vulkan，shLib-v2）→ C# 导入器经 CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0
+[38;2;128;128;128m导入器级字节对拍通过（d3d12）：D3D12ShaderLibrary.shLib = 44c2c2654b08522638cd565f290b57f202ad7837a583685437eeaf2f27ce2a56（shLib-v2，七项反例通过）
+[0m[38;2;128;128;128mTestCSharpImporter 通过，完整库与固定摘要匹配（d3d12，shLib-v2）→ C# 导入器经 CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0

@@ -9621,8 +9621,7 @@ void TestCSharpResourceFactory(TestContext& ctx)
 // ---- TestCSharpImporter（resource-importer-refactor 4.2，第 21 用例）----
 // 导入器（**拉取式**）的消费方验收：C# 实现 `ResourceImporter` + `ResourceImporterProductions`，
 // 管线 `ScanSourceDirectory` 逐条拉取产出 → 包 `shared_ptr(ptr, delete)` → 先 `ReleaseResource`
-// 再 `RegisterResource`（重导入替换）→ `SerializeAll` 无条件落盘；外加**导入器级字节对拍**：
-// 着色器导入器产出的 `ShaderLibrary` 序列化字节与改动前（2026-11-22 20:02 的 tester 运行）逐字节相同。
+// 再 `RegisterResource`（重导入替换）→ 每轮调用 `SerializeAll`，验证文件内容与独立发布的着色器库。
 //
 // 侧别（design D8）：C# 资源的 `Deserialize` 是 `CA_BIND_SKIP`（代理抛 1013），所以这里只验
 // "写 + 注册 + GetResource 同一实例"；**加载回读只对 C++ 对照资源**（ContrastResource 手写
@@ -9694,11 +9693,24 @@ namespace
 		}
 	};
 
-	// 通用测试工程的 15 个模块。网格示例的两个模块只在显式选择样例时导入。
+	// shLib-v2, 15 modules. Dropping the 63 layout keys at parsed record boundaries
+	// recovers both locked v1 digests (verify-shader-importer-goldens).
 	constexpr char const* kVulkanShaderLibrarySha256 =
-		"0f83c8a6bc1c003d48374a92269275336a0327cb4d84eab91a3e7ea63e0ea26b";
+		"b4e9423c8704fa454d31aec7d0251c14d4894e3b1a8f6a7a2f43274bb1f29329";
 	constexpr char const* kD3D12ShaderLibrarySha256 =
-		"82469d12393a73f16f7aaadaca12b44908f9cbc77ba861bb81d8e9a47823b647";
+		"44c2c2654b08522638cd565f290b57f202ad7837a583685437eeaf2f27ce2a56";
+
+	std::string ImporterMismatch(std::istream& manifest, std::string const& backend,
+		std::string const& expected, std::string const& actual)
+	{
+		std::string version, target, digest, extra;
+		if (!(manifest >> version >> target >> digest) || manifest >> extra) return "missing or malformed manifest";
+		if (version != "shLib-v2") return "unexpected shader library version " + version;
+		if (target != backend) return "unexpected shader target " + target;
+		if (digest != expected) return "unexpected manifest SHA-256 " + digest + ", expected " + expected;
+		if (actual != expected) return "unexpected payload SHA-256 " + actual + ", expected " + expected;
+		return {};
+	}
 
 	bool ReadWholeFileBytes(std::filesystem::path const& path, std::vector<unsigned char>* bytes)
 	{
@@ -9766,13 +9778,30 @@ void TestCSharpImporter(TestContext& ctx)
 			     "着色器库文件不存在或为空：" + shaderLibraryPath.string() +
 			         "（导入器没有产出 / 没有落盘）");
 		}
-		if (actual != expected)
+		auto const manifestPath = ShaderManifestPath(shaderLibraryPath);
+		std::ifstream manifest(manifestPath);
+		std::string const backend = vulkan ? "vulkan" : "d3d12";
+		auto const mismatch = ImporterMismatch(manifest, backend, expected, actual);
+		if (!mismatch.empty())
 		{
-			fail("E_IMPORTER_SHLIB_BYTES",
-			     "导入器产出的 ShaderLibrary 序列化字节与改动前不一致：实际 " + actual + "，期望 " +
-			         expected + "（文件 " + shaderLibraryPath.string() + "）");
+			fail("E_IMPORTER_SHLIB_BYTES", mismatch + " (" + shaderLibraryPath.string() + ")");
 		}
-		CA_LOG("导入器级字节对拍通过（{}）：{} = {}（与改动前逐字节相同）", ctx.backendName,
+		auto reject = [&](std::string const& header, std::string const& payloadDigest) {
+			std::istringstream input(header);
+			if (ImporterMismatch(input, backend, expected, payloadDigest).empty())
+				fail("E_IMPORTER_NEGATIVE", "importer accepted mismatched library or manifest");
+		};
+		auto const good = "shLib-v2 " + backend + " " + expected;
+		auto wrong = expected;
+		wrong[0] = wrong[0] == '0' ? '1' : '0';
+		reject("", actual);
+		reject(good + " extra", actual);
+		reject("shLib-v1 " + backend + " " + expected, actual);
+		reject("shLib-v2 other " + expected, actual);
+		reject("shLib-v2 " + backend + " " + wrong, actual);
+		reject(good, wrong);
+		reject("shLib-v2 " + backend + " " + wrong, wrong);
+		CA_LOG("导入器级字节对拍通过（{}）：{} = {}（shLib-v2，七项反例通过）", ctx.backendName,
 		       shaderLibraryPath.filename().string(), actual);
 	}
 
@@ -10048,7 +10077,7 @@ void TestCSharpImporter(TestContext& ctx)
 	if (readInt("round2_serialize_a") < 1)
 	{
 		fail("E_IMPORTER_SERIALIZE", "第二次扫描没有写过 C# 资源（Serialize 计数 " +
-			read("round2_serialize_a") + "，期望至少 1 —— SerializeAll 无条件落盘）");
+			read("round2_serialize_a") + "，期望至少 1，SerializeAll 每轮都要执行序列化）");
 	}
 	{
 		ReverseRecordingReader reader;
@@ -10087,7 +10116,7 @@ void TestCSharpImporter(TestContext& ctx)
 		fail("E_IMPORTER_RELEASE_HAS", "ReleaseResource 之后 HasResource 仍为真");
 	}
 	ctx.pResourceManagingSystem->ReleaseResource(pathB);
-	CA_LOG("TestCSharpImporter 通过：导入器级字节对拍（{}，与改动前逐字节相同）→ C# 导入器经 "
+	CA_LOG("TestCSharpImporter 通过，完整库与固定摘要匹配（{}，shLib-v2）→ C# 导入器经 "
 	       "CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 "
 	       "与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ "
 	       "C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0",
