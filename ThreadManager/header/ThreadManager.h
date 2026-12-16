@@ -28,6 +28,20 @@ namespace thread_management
 		virtual TaskNodeType GetType() const = 0;
 	};
 
+	// A named queue retains its registered membership, which may include main.
+	struct ExecutionTarget
+	{
+		enum class Kind { Main, Worker, Named };
+		Kind kind;
+		cacore::NameHash name;
+
+		static ExecutionTarget Main() { return {Kind::Main, {}}; }
+		static ExecutionTarget Worker() { return {Kind::Worker, {}}; }
+		static ExecutionTarget Named(const cacore::NameHash& name) { return {Kind::Named, name}; }
+	};
+
+	enum class PostResult { Accepted, InvalidTarget, NoWorkers, Closed, PublishFailed, EmptyCallback };
+
 	class TaskScheduler
 	{
 	public:
@@ -40,7 +54,13 @@ namespace thread_management
 		// Submit remaining prepared nodes and join outstanding batches. Registered workers
 		// can service their own queues while waiting. Other callers only wait.
 		virtual void WaitAll() = 0;
-		virtual bool TryPostWorker(castl::function<void()> work) noexcept = 0;
+		// On Accepted the callback runs once, possibly before TryPost returns.
+		// Otherwise the scheduler neither invokes nor retains it.
+		virtual PostResult TryPost(const ExecutionTarget& target, castl::function<void()> work) noexcept = 0;
+		bool TryPostWorker(castl::function<void()> work) noexcept
+		{
+			return TryPost(ExecutionTarget::Worker(), std::move(work)) == PostResult::Accepted;
+		}
 		// One scheduler is one cancellation/failure scope. Wire raw nodes before
 		// publication, and stop editing them before closing. Posted callbacks
 		// retain their exactly-once guarantee even during cancellation.

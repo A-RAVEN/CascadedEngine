@@ -286,7 +286,7 @@ namespace thread_management
 
     CTask* CTask_Impl1::Functor(castl::function<void()>&& functor)
     {
-        m_Functor = functor;
+        m_Functor = std::move(functor);
         return this;
     }
     CTask_Impl1::CTask_Impl1(ThreadManager_Impl* owningManager, TaskNodeAllocator* allocator) :
@@ -954,18 +954,35 @@ namespace thread_management
         delete this;
     }
 
-    bool TaskScheduler_Impl::TryPostWorker(castl::function<void()> work) noexcept
+    PostResult TaskScheduler_Impl::TryPost(const ExecutionTarget& target, castl::function<void()> work) noexcept
     {
-        if (!work || !m_OwningManager->BackgroundWorkerCount()) return false;
+        if (!work) return PostResult::EmptyCallback;
         // Never register this node in m_SubTasks: Finalize cannot retry a rejected post.
         CTask_Impl1* task = nullptr;
         try
         {
             castl::unique_lock lock(m_Mutex);
-            if (m_Closed) return false;
+            if (m_Closed) return PostResult::Closed;
+            const cacore::NameHash* queue = nullptr;
+            switch (target.kind)
+            {
+            case ExecutionTarget::Kind::Main:
+                queue = &CThreadManager::MainThreadName();
+                break;
+            case ExecutionTarget::Kind::Worker:
+                if (!m_OwningManager->BackgroundWorkerCount()) return PostResult::NoWorkers;
+                queue = &CThreadManager::WorkerQueueName();
+                break;
+            case ExecutionTarget::Kind::Named:
+                if (!m_OwningManager->HasQueue(target.name)) return PostResult::InvalidTarget;
+                queue = &target.name;
+                break;
+            default:
+                return PostResult::InvalidTarget;
+            }
             task = m_Allocator->NewTask(this);
             task->m_MustRun = true;
-            task->Thread(CThreadManager::WorkerQueueName())->Functor(std::move(work));
+            task->Thread(*queue)->Functor(std::move(work));
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
             if (const auto* name = task_latency::PostedTaskName())
                 task->Name(*name);
@@ -992,7 +1009,7 @@ namespace thread_management
         catch (...)
         {
             if (task) task->ReleaseSelf();
-            return false;
+            return PostResult::PublishFailed;
         }
 #ifdef CA_WORKER_TESTS
         if (afterPublish) afterPublish();
@@ -1000,7 +1017,7 @@ namespace thread_management
 #if defined(CA_TASK_LATENCY) && CA_TASK_LATENCY
         task_latency::AfterPost();
 #endif
-        return true;
+        return PostResult::Accepted;
     }
 
     void TaskScheduler_Impl::Submit(castl::array_ref<TaskBase*> nodes, bool submitAll)

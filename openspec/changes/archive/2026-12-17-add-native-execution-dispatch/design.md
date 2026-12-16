@@ -8,6 +8,10 @@ T3a，T1、T2 已归档。TryPostWorker 只覆盖后台投递。现有 NewTask �
 
 ## Decisions
 
+### 执行前复核（2026-12-17）
+
+当前唯一实现为 TaskScheduler_Impl。公开 ExecutionTarget::Main()、Worker()、Named(name) 与 PostResult。TryPostWorker 保留原签名并转发。空回调单独拒绝。关闭后停接，单纯 RequestCancel 不撤销必须交付的通知。接纳只承诺触发一次，错误由 RethrowIfFailed 观察。核对 WorkerDispatcher、NativeWorkerScope、延迟注入及测试替身。构造回调参数时可能发生的异常仍由调用方处理。
+
 ### 选择目标和接纳点
 
 为 TaskScheduler 增加 TryPost(target, callback) 一类的一步式操作。用目标种类区分初始化主线程、纯后台和注册名，具名队列继承其成员表。CommonTask 允许主线程协助，不能代替纯后台。保留 TryPostWorker 并共用发布逻辑。拒绝原因至少区分目标无效、无容量、作用域关闭和发布失败，供上层选择错误或停止。

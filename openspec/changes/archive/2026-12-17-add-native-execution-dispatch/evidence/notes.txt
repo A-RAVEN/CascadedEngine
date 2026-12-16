@@ -1,0 +1,7 @@
+2026-12-17 · T3a
+
+x64-relWithDebugInfo，build.bat --with-tracy --offline-fetch --no-configure 全量编译成功。另行构建 TaskLifecycle、TaskLatency、WorkerTestHost、TaskSchedulerTests、ThreadManagerProfilerTests。
+
+python Tools/check_task_scheduler.py --lifecycle --exe out/build/x64-relWithDebugInfo/bin/TaskSchedulerTests.exe 连续 12 轮，每轮 18 项通过，未超时。TaskLifecycle 覆盖 0、1、4 后台预算，外部线程投递、主线程两次限额推进、具名线程和无 Tick 后台进展。验证拒绝时回调零调用且不残留，发布失败触发捕获析构重入，再投递成功。关闭与取消两种时序中，接纳和退出次数相等，等待覆盖最后一次回调，异常可观察，无未结算工作。
+
+独立 WorkerTestHost.CheckWorkers(4 后台) 返回 0。ThreadManagerProfilerTests 通过。TaskLatency 以 1、4、8 后台分别运行，每档 8 个用例和 2471 条记录，做兼容验证，不用于宣称性能改进。网页内部锚点和离线依赖检查通过。

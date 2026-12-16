@@ -259,6 +259,31 @@ double SquareSum(thread_management::CThreadManager&amp; threads,
 <p>关停场景或模块时，先让构图代码停止编辑节点，再调用 <code>CloseAndWait()</code>。在任务退出后调用 <code>RethrowIfFailed()</code>，之后才释放回调引用的数据。对可能一直等不到信号的作用域使用显式关闭。释放最后一个作用域引用通常也会提交并等待剩余节点，因此需要为正常收尾保留事件来源。外部线程负责关闭时，初始化线程仍须推进主线程队列。回调中同步等待包含自己的作用域会得到 <code>std::logic_error</code>。</p>
 <div class="note"><strong>后台回调的接纳边界</strong><code>TryPostWorker()</code> 返回 <code>true</code> 即承诺调用一次，回调可能在投递返回前结束，关闭时也会等它执行完。返回 <code>false</code> 时，回调调用次数为零，由调用方处理拒绝。通过原生 ABI 投递的回调应正常返回，并由宿主安排数据的所有权。</div>
 
+<h3 id="task-dispatch">怎样投递一次必须执行的回调？</h3>
+<p>用 <code>TryPost</code> 一次完成投递并取得结果。主线程目标只由初始化线程消费，后台目标要求至少一个后台 Worker。具名目标沿用注册时的成员表。下面的例子在初始化线程调用，假设宿主已经登记了 <code>AssetDecode</code> 队列。三个回调彼此独立。</p>
+<pre><code>#include &lt;ThreadManager.h&gt;
+#include &lt;atomic&gt;
+
+void CheckDispatch(thread_management::CThreadManager&amp; threads)
+{
+    using namespace thread_management;
+    std::atomic&lt;unsigned&gt; finished{0};
+    unsigned accepted = 0;
+    auto scope = threads.NewScheduler();
+    for (auto target : {ExecutionTarget::Main(), ExecutionTarget::Worker(),
+                        ExecutionTarget::Named("AssetDecode")})
+    {
+        auto result = scope-&gt;TryPost(target, [&amp;] { ++finished; });
+        if (result == PostResult::Accepted) ++accepted;
+        // 其他结果均未接纳，调用方仍负责本项的收尾。
+    }
+    scope-&gt;CloseAndWait();
+    scope-&gt;RethrowIfFailed();
+    // 此时 finished.load() 与 accepted 相等。
+}</code></pre>
+<p>未注册的名称返回 <code>InvalidTarget</code>，没有后台容量返回 <code>NoWorkers</code>，停接后返回 <code>Closed</code>，空回调返回 <code>EmptyCallback</code>，发布失败返回 <code>PublishFailed</code>。拒绝后调度器不保留回调。构造参数本身抛出的异常由调用方处理。</p>
+<p>接纳的回调可能先于投递返回而完成。先准备好捕获的状态，投递后不要假设对象仍在等待。<code>RequestCancel()</code> 不会跳过这类回调。需要停止业务处理时，在回调里检查取消并交付停止结果。宿主退出时先停止外部生产者，由所属线程执行关闭并协助收尾，待所有回调退出再释放数据和线程池。若外部线程负责等待，主线程须继续推进。</p>
+
 <h3 id="task-granularity">独立工作怎样选粒度？</h3>
 <p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
 <p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>

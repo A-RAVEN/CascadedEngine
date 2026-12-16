@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -88,6 +89,114 @@ namespace
             return;
         }
         Require(false, "did not expose callback error");
+    }
+
+    bool CurrentThreadNamed(std::wstring_view expected)
+    {
+        PWSTR name = nullptr;
+        Require(SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)) && name, "worker name unavailable");
+        const bool matches = std::wstring_view(name) == expected;
+        LocalFree(name);
+        return matches;
+    }
+
+    void RequireRejectedPost(TaskScheduler& scheduler, const ExecutionTarget& target, PostResult expected)
+    {
+        auto payload = std::make_shared<int>(1);
+        std::weak_ptr<int> retained = payload;
+        auto result = scheduler.TryPost(target, [keep = std::move(payload)] {
+            Require(false, "rejected post invoked its callback");
+        });
+        Require(result == expected, "post returned an incorrect rejection reason");
+        Require(retained.expired(), "rejected post retained its callback");
+    }
+
+    void DispatchTargets(ThreadManager_Impl& pool, unsigned workers)
+    {
+        const auto owner = GetCurrentThreadId();
+        const auto workerName = L"General Thread " + std::to_wstring(workers);
+        if (workers) pool.AddTaskQueue("LifecycleDispatchDedicated", {workers});
+        auto scheduler = pool.NewScheduler();
+        std::array<unsigned, 3> mainCalls{};
+        unsigned pumped = 0;
+        std::atomic<unsigned> workerCalls = 0, namedCalls = 0;
+        std::promise<void> submitted, workerRan, namedRan;
+        auto submission = submitted.get_future();
+        auto workerDone = workerRan.get_future();
+        auto namedDone = namedRan.get_future();
+        auto waiting = std::async(std::launch::async, [&] {
+            Require(!pool.IsCurrentWorker() && GetCurrentThreadId() != owner, "dispatch was not submitted externally");
+            for (unsigned i = 0; i < mainCalls.size(); ++i)
+            {
+                const auto target = !workers && i == 2 ? ExecutionTarget::Named(CThreadManager::MainThreadName()) :
+                    ExecutionTarget::Main();
+                Require(scheduler->TryPost(target, [&, i] {
+                    Require(GetCurrentThreadId() == owner && !pool.IsCurrentWorker(), "main post ran off the owner thread");
+                    Require(++mainCalls[i] == 1, "main post ran twice");
+                    ++pumped;
+                }) == PostResult::Accepted, "main post was rejected");
+            }
+            if (workers)
+            {
+                Require(scheduler->TryPost(ExecutionTarget::Worker(), [&] {
+                    Require(pool.IsCurrentWorker() && GetCurrentThreadId() != owner && ++workerCalls == 1,
+                        "worker post lost affinity or ran twice");
+                    workerRan.set_value();
+                }) == PostResult::Accepted, "worker post was rejected");
+                Require(scheduler->TryPost(ExecutionTarget::Named("LifecycleDispatchDedicated"), [&] {
+                    Require(pool.IsCurrentWorker() && CurrentThreadNamed(workerName) && ++namedCalls == 1,
+                        "named post violated queue membership or ran twice");
+                    namedRan.set_value();
+                }) == PostResult::Accepted, "registered named post was rejected");
+            }
+            else
+                RequireRejectedPost(*scheduler, ExecutionTarget::Worker(), PostResult::NoWorkers);
+            submitted.set_value();
+            scheduler->WaitAll();
+        });
+        Await(submission, "external thread did not finish posting");
+        if (workers)
+        {
+            Await(workerDone, "worker post depended on a main-thread pump");
+            Await(namedDone, "dedicated named post depended on a main-thread pump");
+        }
+        Require(waiting.wait_for(30ms) == std::future_status::timeout, "external wait did not cover pending main posts");
+        Require(pool.PumpMainThread(0) == 0 && pumped == 0, "zero budget executed a main post");
+        Require(pool.PumpMainThread(2) == 2 && pumped == 2, "first pump missed its main post budget");
+        Require(pool.PumpMainThread(2) == 1 && pumped == 3, "second pump missed the remaining main post");
+        Await(waiting, "external wait did not settle after the main pump");
+        scheduler->RethrowIfFailed();
+        Require(pool.PumpMainThread(2) == 0 && workerCalls == unsigned(workers > 0) && namedCalls == unsigned(workers > 0),
+            "dispatch did not settle each accepted callback once");
+    }
+
+    void DispatchRejection(ThreadManager_Impl& pool)
+    {
+        auto scheduler = pool.NewScheduler();
+        const cacore::NameHash retryQueue("LifecycleDispatchRetry");
+        Require(scheduler->TryPost(ExecutionTarget::Main(), {}) == PostResult::EmptyCallback, "empty post was not rejected");
+        RequireRejectedPost(*scheduler, ExecutionTarget::Named(cacore::NameHash{}), PostResult::InvalidTarget);
+        RequireRejectedPost(*scheduler, ExecutionTarget::Named(retryQueue), PostResult::InvalidTarget);
+        pool.AddTaskQueue(retryQueue, {0});
+
+        // Re-enter from the rejected capture's deleter. Rollback must release it outside the admission lock.
+        unsigned retried = 0;
+        auto payload = std::shared_ptr<int>(new int(1), [&](int* value) {
+            delete value;
+            TaskScheduler_Impl::rejectBeforePublish = false;
+            Require(scheduler->TryPost(ExecutionTarget::Named(retryQueue), [&] { ++retried; }) == PostResult::Accepted,
+                "rollback prevented a new post on the same scope");
+        });
+        std::weak_ptr<int> retained = payload;
+        TaskScheduler_Impl::rejectBeforePublish = true;
+        auto result = scheduler->TryPost(ExecutionTarget::Main(), [keep = std::move(payload)] {
+            Require(false, "unpublished callback ran");
+        });
+        TaskScheduler_Impl::rejectBeforePublish = false;
+        Require(result == PostResult::PublishFailed && retained.expired(), "publish failure did not release its callback");
+        scheduler->WaitAll();
+        scheduler->RethrowIfFailed();
+        Require(retried == 1, "rollback did not settle the retry exactly once");
     }
 
     uint32_t IndexWork(uint32_t i, bool skew)
@@ -185,6 +294,7 @@ namespace
         scheduler->WaitAll();
         scheduler->RethrowIfFailed();
 
+        DispatchTargets(pool, workers);
         for (uint32_t size : {0u, 1u, 3u, 37u, 4099u})
             ParallelCoverage(pool, size);
         ParallelCoverage(pool, 4099, true);
@@ -226,11 +336,7 @@ namespace
         auto scheduler = pool.NewScheduler();
         std::atomic<unsigned> dedicated = 0;
         scheduler->NewTask()->Thread("LifecycleDedicated")->Functor([&] {
-            PWSTR name = nullptr;
-            Require(SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)), "worker name unavailable");
-            const bool matches = std::wstring_view(name) == L"General Thread 2";
-            LocalFree(name);
-            Require(matches, "queue registration changed dedicated worker membership");
+            Require(CurrentThreadNamed(L"General Thread 2"), "queue registration changed dedicated worker membership");
             ++dedicated;
         });
         scheduler->NewTask()->Thread("LifecycleUnknown")->Functor([&] { ++successful; });
@@ -558,15 +664,22 @@ namespace
         TaskScheduler_Impl::rejectBeforePublish = false;
         Require(!accepted && retained.expired() && invoked == 0, "rejection retained or invoked a worker callback");
 
+        std::atomic<unsigned> nested = 0;
         posted = scheduler.get();
         TaskScheduler_Impl::afterPublish = AwaitCallback;
-        accepted = scheduler->TryPostWorker([&] {
+        auto result = scheduler->TryPost(ExecutionTarget::Worker(), [&] {
             Require(pool.IsCurrentWorker() && ++invoked == 1, "accepted callback lost affinity or ran twice");
+            Expect<std::logic_error>([&] { scheduler->WaitAll(); }, "dispatch callback could wait on itself");
+            Require(scheduler->TryPost(ExecutionTarget::Worker(), [&] {
+                Require(pool.IsCurrentWorker() && ++nested == 1, "reentrant callback lost affinity or ran twice");
+            }) == PostResult::Accepted, "reentrant post was rejected");
         });
         TaskScheduler_Impl::afterPublish = nullptr;
         posted = nullptr;
-        Require(accepted && invoked == 1, "accepted callback did not complete before the submitter returned");
+        Require(result == PostResult::Accepted && invoked == 1 && nested == 1,
+            "accepted and reentrant callbacks did not finish before the submitter returned");
         scheduler->WaitAll();
+        scheduler->RethrowIfFailed();
     }
 
     void WorkerWrappers(ThreadManager_Impl& pool)
@@ -608,43 +721,88 @@ namespace
         Require(lane == 3 && !dispatcher.Post(0, unexpected), "dispatcher lost accepted work or reopened");
     }
 
-    void CloseAndJoin()
+    void CloseAndJoin(bool cancelFirst)
     {
         ThreadManager_Impl pool;
         pool.InitializeThreadCount(nullptr, 2);
+        const DWORD owner = GetCurrentThreadId();
         auto scheduler = pool.NewScheduler();
         std::promise<void> entered, release;
         auto started = entered.get_future();
         auto gate = release.get_future();
-        auto* running = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName())->Functor([&] {
+        std::atomic<unsigned> running = 0;
+        auto hold = [&] {
+            Require(pool.IsCurrentWorker() && ++running == 1, "held callback lost affinity or ran twice");
             entered.set_value();
             WaitUntil([&] { return scheduler->CancellationRequested(); }, "running task could not observe cancellation");
             Await(gate, "running task was not released");
             throw CallbackError("in-flight failure during close");
-        });
-        scheduler->Execute({running}, false);
-        Await(started, "ordinary task did not start before closing");
+        };
+        if (cancelFirst)
+            Require(scheduler->TryPost(ExecutionTarget::Worker(), hold) == PostResult::Accepted,
+                "held worker post was rejected");
+        else
+        {
+            auto* task = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName())->Functor(hold);
+            scheduler->Execute({task}, false);
+        }
+        Await(started, "held work did not start before closing");
 
         auto unexpected = [] { Require(false, "canceled ordinary work was invoked"); };
         auto* queued = scheduler->NewTask()->Thread(CThreadManager::WorkerQueueName())->Functor(unexpected);
         auto* waiting = scheduler->NewTask()->WaitOnEvent("LifecycleNoSignal")->Functor(unexpected);
         scheduler->Execute({queued, waiting}, false);
         scheduler->NewTask()->Functor(unexpected);
+        if (cancelFirst) scheduler->RequestCancel();
+
         auto payload = std::make_shared<int>(7);
         std::weak_ptr<int> retained = payload;
         std::atomic<unsigned> calls = 0;
-        Require(scheduler->TryPostWorker([p = std::move(payload), &calls] { ++calls; }),
-            "must-run callback rejected before close");
+        Require(scheduler->TryPost(ExecutionTarget::Worker(), [p = std::move(payload), &calls, &pool] {
+            Require(pool.IsCurrentWorker() && ++calls == 1, "queued worker post lost affinity or ran twice");
+        }) == PostResult::Accepted, "cancellation rejected a worker post before close");
 
-        auto closing = std::async(std::launch::async, [&] { scheduler->CloseAndWait(); });
-        WaitUntil([&] { return scheduler->CancellationRequested(); }, "close did not request cancellation");
+        unsigned acceptedMain = 1, mainCalls = 0;
+        auto mainWork = [&] {
+            Require(GetCurrentThreadId() == owner, "external closer executed a main post");
+            ++mainCalls;
+        };
+        Require(scheduler->TryPost(ExecutionTarget::Main(), mainWork) == PostResult::Accepted,
+            "cancellation rejected a main post before close");
+
+        std::barrier startClose(2);
+        auto closing = std::async(std::launch::async, [&] {
+            startClose.arrive_and_wait();
+            scheduler->CloseAndWait();
+        });
+        startClose.arrive_and_wait();
+        WaitUntil([&] {
+            auto once = std::make_shared<bool>(false);
+            std::weak_ptr<bool> remaining = once;
+            auto result = scheduler->TryPost(ExecutionTarget::Main(), [once = std::move(once), &mainWork] {
+                mainWork();
+                Require(!*once, "post racing with close was invoked twice");
+                *once = true;
+            });
+            if (result == PostResult::Closed)
+            {
+                Require(remaining.expired(), "closed scope retained rejected work");
+                return true;
+            }
+            Require(result == PostResult::Accepted, "post racing with close returned an unexpected result");
+            ++acceptedMain;
+            std::this_thread::sleep_for(1ms);
+            return false;
+        }, "close never stopped admission");
+        RequireRejectedPost(*scheduler, ExecutionTarget::Worker(), PostResult::Closed);
         Require(!scheduler->TryPostWorker(unexpected), "close admitted a new callback");
-        Require(!retained.expired() && calls == 0 && closing.wait_for(0s) == std::future_status::timeout,
+        Require(pool.PumpMainThread(1) == 1 && mainCalls == 1, "main post could not progress during close");
+        Require(!retained.expired() && calls == 0 && closing.wait_for(30ms) == std::future_status::timeout,
             "close returned before held work exited or dropped an accepted callback");
         release.set_value();
-        Await(closing, "close did not finish after releasing the held task");
-        Require(calls == 1, "already accepted callback did not run exactly once");
-        WaitUntil([&] { return retained.expired(); }, "close retained a completed callback");
+        AwaitWithPump(pool, closing, "close did not finish after releasing the held callback");
+        Require(running == 1 && calls == 1 && mainCalls == acceptedMain, "close did not settle all accepted posts exactly once");
+        Require(retained.expired(), "close retained a completed callback");
         Expect<std::logic_error>([&] { scheduler->NewTask(); }, "closed scheduler allowed new ordinary work");
         scheduler->WaitAll();
         ExpectFailure(*scheduler, "in-flight failure during close");
@@ -668,10 +826,9 @@ namespace
         // The main queue only advances after the submitting handle is gone.
         // The final reference therefore belongs to the executing callback.
         auto last = pool.NewScheduler();
-        auto* holder = last->NewTask()->MainThread()->Functor([keep = last, &nested] {
+        Require(last->TryPost(ExecutionTarget::Main(), [keep = last, &nested] {
             ++nested;
-        });
-        last->Execute({holder}, false);
+        }) == PostResult::Accepted, "callback holding the final scope reference was rejected");
         last.reset();
         Require(pool.PumpMainThread(1) == 1 && nested == 2, "last callback reference could not retire");
     }
@@ -722,7 +879,9 @@ int main()
                 std::snprintf(event, sizeof event, "LifecycleEventRace%d", i);
                 SignalAndCancel(pool, event, false, true);
             }
-            Stage("worker post rejection and early completion");
+            Stage("dispatch rejection reasons and rollback reentry");
+            DispatchRejection(pool);
+            Stage("worker post early completion and callback reentry");
             WorkerPost(pool);
             Stage("native scope and serial dispatcher admission");
             WorkerWrappers(pool);
@@ -732,7 +891,9 @@ int main()
         Stage("parallel cancellation with an in-flight index");
         ParallelCancellation();
         Stage("closing with in-flight and queued work");
-        CloseAndJoin();
+        CloseAndJoin(false);
+        Stage("posting after cancellation and racing close");
+        CloseAndJoin(true);
     }
     catch (const std::exception& failure) { Require(false, failure.what()); }
     catch (...) { Require(false, "unexpected non-standard exception"); }

@@ -46,7 +46,7 @@ namespace thread_management
 		virtual TaskParallelFor* NewTaskParallelFor() override;
 		virtual CTaskGraph* NewTaskGraph() override;
 		virtual void WaitAll() override;
-		bool TryPostWorker(castl::function<void()> work) noexcept override;
+		PostResult TryPost(const ExecutionTarget& target, castl::function<void()> work) noexcept override;
 		void RequestCancel() override;
 		bool CancellationRequested() const noexcept override;
 		void CloseAndWait() override;
