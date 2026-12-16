@@ -284,6 +284,31 @@ void CheckDispatch(thread_management::CThreadManager&amp; threads)
 <p>未注册的名称返回 <code>InvalidTarget</code>，没有后台容量返回 <code>NoWorkers</code>，停接后返回 <code>Closed</code>，空回调返回 <code>EmptyCallback</code>，发布失败返回 <code>PublishFailed</code>。拒绝后调度器不保留回调。构造参数本身抛出的异常由调用方处理。</p>
 <p>接纳的回调可能先于投递返回而完成。先准备好捕获的状态，投递后不要假设对象仍在等待。<code>RequestCancel()</code> 不会跳过这类回调。需要停止业务处理时，在回调里检查取消并交付停止结果。宿主退出时先停止外部生产者，由所属线程执行关闭并协助收尾，待所有回调退出再释放数据和线程池。若外部线程负责等待，主线程须继续推进。</p>
 
+<h3 id="native-execution">如何用 C++ Sender 组合两个后台计算？</h3>
+<p>可选目标 <code>ThreadManager_Execution</code> 为同一个原生任务作用域提供调度器。默认配置无需 stdexec。要启用它，准备 NVIDIA/stdexec v0.11.0 的本地 Git 检出，提交号为 <code>fc5937a544db908edbde37c9aa67b8d308e6a788</code>。在 PowerShell 设置下列变量并强制重新配置。替换示例中的路径，消费方的 CMake 目标链接 <code>ThreadManager_Execution</code>。清除变量并重新配置即可关闭。</p>
+<pre><code>$env:CASCADED_STDEXEC_SOURCE = (Resolve-Path out/stdexec-mesh).Path
+.\build.bat --configure --offline-fetch --with-tracy</code></pre>
+<p>下面的函数由线程池外的调用者执行。两个分支都只需要后台线程。创建 sender 和连接 receiver 不会启动计算，<code>sync_wait</code> 会连接、启动并阻塞当前调用者。</p>
+<pre><code>#include &lt;ExecutionScheduler.h&gt;
+#include &lt;optional&gt;
+#include &lt;tuple&gt;
+
+std::optional&lt;int&gt; Combine(thread_management::CThreadManager&amp; threads)
+{
+    using namespace thread_management;
+    namespace ex = stdexec;
+    auto scope = threads.NewScheduler();
+    ExecutionScheduler worker{scope, ExecutionTarget::Worker()};
+    auto a = ex::schedule(worker) | ex::then([] { return 20; });
+    auto b = ex::schedule(worker) | ex::then([] { return 22; });
+    auto result = ex::sync_wait(ex::when_all(std::move(a), std::move(b))
+        | ex::then([](int x, int y) { return x + y; }));
+    if (!result) return std::nullopt;
+    return std::get&lt;0&gt;(*result);
+}</code></pre>
+<p>要切换执行位置，用同一作用域构造目标调度器，例如 <code>ExecutionScheduler main{scope, ExecutionTarget::Main()}</code>，在汇合后接 <code>| ex::continues_on(main)</code>。具名目标使用 <code>ExecutionTarget::Named("AssetDecode")</code>。若后续步骤依赖主线程，须保留主线程推进能力。不要在它上面阻塞等待自身。手动连接时，操作状态要存活到唯一终态，且线程池要比作用域活得更久。</p>
+<p>成功时执行目标处的下一步。启动前或实际执行前观察到停止请求、作用域取消或停接时，调度操作交付停止结果。已开始的计算自行协作取消。无后台容量、目标无效或发布失败会交付 <code>DispatchError</code>，可读其 <code>result</code>。业务步骤抛出的错误保留原异常。错误和停止的处理代码不能假定已到达目标队列。</p>
+
 <h3 id="task-granularity">独立工作怎样选粒度？</h3>
 <p>用 <code>JobCount(N)</code> 表达逻辑项数。逐索引回调处理 <code>[0, N)</code>，一次成功的运行覆盖每个索引一次。T2 的粒度策略在前置条件满足、节点就绪且当前执行者具备权限之后，为小批选择一个执行者串行运行，为大批按有效消费容量分块。实际选择取决于容量和输入规模。零项可以直接成功汇合，单项只调用一次。</p>
 <p>上例的 11 项在当前实现中由拿到父任务的执行者顺序处理。当前阈值是 32 项。没有后台线程时也走这条路径。索引之间不能互相等待，线程池没有承诺同时运行多少项。</p>

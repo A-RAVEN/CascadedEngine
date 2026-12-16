@@ -1,5 +1,5 @@
 #include "MeshLoading.h"
-#include <exec/create.hpp>
+#include <ExecutionScheduler.h>
 #include <exec/start_detached.hpp>
 #include <exec/variant_sender.hpp>
 
@@ -8,26 +8,10 @@ namespace async_mesh
 namespace ex = stdexec;
 const char* BackendName() { return "stdexec"; }
 
-// Bridge one engine queue submission to the sender completion protocol.
-// The connected operation owns the receiver through its single terminal signal.
 static auto Schedule(EngineQueues& queues, Lane lane, std::stop_token token = {})
 {
-    return exec::create<ex::set_value_t(), ex::set_stopped_t(), ex::set_error_t(std::exception_ptr)>(
-        [&queues, lane, token](auto& context) noexcept {
-            try
-            {
-                queues.Post(lane, [&context, token] {
-                    if (token.stop_requested())
-                        ex::set_stopped(std::move(context.receiver));
-                    else
-                        ex::set_value(std::move(context.receiver));
-                });
-            }
-            catch (...)
-            {
-                ex::set_error(std::move(context.receiver), std::current_exception());
-            }
-        });
+    return ex::schedule(queues.Scheduler(lane))
+        | ex::write_env(ex::prop{ex::get_stop_token, token});
 }
 
 template<class T>

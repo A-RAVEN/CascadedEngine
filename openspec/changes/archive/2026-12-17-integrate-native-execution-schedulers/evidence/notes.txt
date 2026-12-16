@@ -1,0 +1,7 @@
+2026-12-17 · T3b
+
+在 x64-relWithDebugInfo 使用 CASCADED_STDEXEC_SOURCE 指向本地 out/stdexec-mesh（fc5937a544db908edbde37c9aa67b8d308e6a788），以离线选项重新配置，构建 TaskExecution、AsyncMeshTests 和 AsyncMeshStdexecTests。错误版本在 CMake 配置阶段拒绝并给出锁定版本。兼容入口 CASCADED_MESH_STDEXEC_SOURCE 也通过重新配置和最新源码构建。
+
+TaskExecution.exe 最终版本 24 个独立进程均通过。验证 scheduler 身份与惰性、when_all 后切至具名 Worker 和主线程、三类停止、拒绝与发布错误、业务异常、早于 start 返回完成且终态内销毁操作。python Test/AsyncMesh/check.py --bin out/build/x64-relWithDebugInfo/bin --repeat 12 覆盖两条加载路径各 12 次。读错误、解码错误、读取中关闭和消费前后关闭均符合预期。
+
+清空两个入口后运行 build.bat --configure --with-tracy --offline-fetch 成功，compile_commands.json 无 stdexec 路径和 TaskExecution、AsyncMeshStdexecTests 可选目标。最终恢复默认配置。设计手册线程章节三个 C++ 示例以同一测试目标的 MSVC 参数执行 /Zs 语法检查通过。

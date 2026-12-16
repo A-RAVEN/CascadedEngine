@@ -11,7 +11,7 @@
 #include <variant>
 #include <vector>
 
-namespace thread_management { class CThreadManager; }
+namespace thread_management { class CThreadManager; class ExecutionScheduler; }
 
 namespace async_mesh
 {
@@ -51,6 +51,9 @@ public:
     explicit EngineQueues(thread_management::CThreadManager& manager);
     ~EngineQueues();
     void Post(Lane lane, std::function<void()> work);
+#if CA_MESH_STDEXEC
+    thread_management::ExecutionScheduler Scheduler(Lane lane) const;
+#endif
     // Join after producers finish submitting. Workers continue independently until then.
     void Join();
 private:

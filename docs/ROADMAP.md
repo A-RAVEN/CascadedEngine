@@ -248,7 +248,7 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 | 编号 | OpenSpec change | 预计 | 累计截止 | 验收重点 |
 | --- | --- | ---: | ---: | --- |
 | T3a | `add-native-execution-dispatch` | 35 分钟 | +0:35 | 已归档。主线程、纯后台和具名队列共用 TryPost，已验证拒绝回滚、回调重入及关停排空。 |
-| T3b | `integrate-native-execution-schedulers` | 55 分钟 | +1:30 | 可选 NVIDIA stdexec 模块，复用引擎队列，验证组合、错误、停止与网格加载。 |
+| T3b | `integrate-native-execution-schedulers` | 55 分钟 | +1:30 | 已归档。可选 ThreadManager_Execution 已通过调度组合、停止、同步销毁和双路径网格加载对照。 |
 | T4a | `add-managed-continuation-dispatch` | 45 分钟 | +2:15 | 跟踪托管续体归属，停帧后仍可完成主线程收尾，验证热重载。 |
 | T4b | `add-managed-execution-awaiters` | 45 分钟 | +3:00 | 在 scene.Tasks 上显式切换主线程、后台及串行执行器，验收玩法和渲染脚本。 |
 | T5 | `evaluate-managed-execution-composition` | 30 分钟 | +3:30 | 比较异步工厂、Task.WhenAll 与延迟组合原型，给出选型结论。 |

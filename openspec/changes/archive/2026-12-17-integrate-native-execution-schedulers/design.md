@@ -8,6 +8,10 @@ T3b，依赖 T3a。AsyncMesh 的 Schedule 只包装原型队列。引擎模块�
 
 ## Decisions
 
+### 执行前复核（2026-12-17）
+
+已核对本地 out/stdexec-mesh 与锁定版本一致。抽出独立的 ThreadManager_Execution 接口目标，显式设置 CASCADED_STDEXEC_SOURCE 时启用，兼容原 CASCADED_MESH_STDEXEC_SOURCE。ExecutionScheduler 持有 T3a 作用域和目标，发出成功时才保证目标线程。无后台容量和无效队列走带 PostResult 的错误通道，关闭和取消走 stopped。用测试专用构建注入发布失败和回调早完成，避免用真实内存耗尽触发验证。
+
 ### 可选依赖与队列身份
 
 沿用 AsyncMesh 锁定的 fc5937a544db908edbde37c9aa67b8d308e6a788 与本地头文件入口。用可选 CMake 目标隔离模板和编译选项，未启用时无需网络。scheduler 值携带作用域寿命及目标身份，比较时区分实例与队列。单独的 static_thread_pool 会绕过既有线程预算。
