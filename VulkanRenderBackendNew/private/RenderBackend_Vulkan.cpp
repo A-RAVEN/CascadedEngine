@@ -212,6 +212,7 @@ namespace graphics_backend
 
 	void RenderBackend_Vulkan::Init(cacore::IModuleManager* pModuleManager)
 	{
+		caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
 		p_ResourceManager = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
 
 		// Register shader importer (compiles .slang → SPIR-V into VulkanShaderLibrary.shLib)
@@ -697,7 +698,7 @@ namespace graphics_backend
 				(value > m_MaxTimelineDifference &&
 					value - std::min(value, m_Device.getSemaphoreCounterValue(predecessor.semaphore)) > m_MaxTimelineDifference))
 				throw std::runtime_error("Unpublished or stale Vulkan graph dependency");
-			graph_probe::Span queueWait("queueWait");
+			graph_probe::Span queueWait(CA_GRAPH_STAGE("queueWait"));
 			waitSemaphores.push_back(predecessor.semaphore);
 			waitStages.push_back(vk::PipelineStageFlagBits::eAllCommands);
 			waitValues.push_back(value);
@@ -836,7 +837,7 @@ namespace graphics_backend
 			lock.unlock();
 			GPUWaitStatus status;
 			{
-				graph_probe::Span wait(drain ? "drainWait" : "contextWait");
+				graph_probe::Span wait(drain ? CA_GRAPH_STAGE("drainWait") : CA_GRAPH_STAGE("contextWait"));
 				status = WaitGraphPoints(waitFor, static_cast<uint64_t>(remaining));
 			}
 			lock.lock();
@@ -856,7 +857,7 @@ namespace graphics_backend
 		std::unique_ptr<VulkanGPUTiming>* timing, bool ordinary)
 	{
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
-		graph_probe::Span phase("validate");
+		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
 		GraphSubmissionResult result;
 		if (!m_Device || m_Released || !graph || !ValidateShaderGraph(this, *graph))
 		{
@@ -884,7 +885,7 @@ namespace graphics_backend
 			return result;
 		}
 
-		phase.Next("setup");
+		phase.Next(CA_GRAPH_STAGE("setup"));
 		auto executor = std::make_unique<VulkanGraphExecutor>();
 		InitSubObj(executor.get());
 		executor->Submission().points.owner = reinterpret_cast<uintptr_t>(this);
@@ -894,10 +895,10 @@ namespace graphics_backend
 			executor->SetTimingRecorder(timing->get());
 		try
 		{
-			phase.Next("slot");
+			phase.Next(CA_GRAPH_STAGE("slot"));
 			auto frameContext = m_GPUFrameManager.AquireFrameContext(slot);
-			{ graph_probe::Span acquired("backendContext", reinterpret_cast<void*>(slot + 1)); }
-			phase.Next("executor");
+			{ graph_probe::Span acquired(CA_GRAPH_STAGE("backendContext"), reinterpret_cast<void*>(slot + 1)); }
+			phase.Next(CA_GRAPH_STAGE("executor"));
 			executor->CompileAndExecute(graph, std::move(frameContext));
 		}
 		catch (vk::DeviceLostError const&)
@@ -913,7 +914,7 @@ namespace graphics_backend
 		{
 			executor->Submission().Fail(GraphError::Unknown);
 		}
-		phase.Next("release");
+		phase.Next(CA_GRAPH_STAGE("release"));
 		result = executor->Submission();
 		if (executor->NeedsQuarantine() || result.status == GraphStatus::DeviceLost)
 		{
@@ -934,7 +935,7 @@ namespace graphics_backend
 		if (ordinary && result.deferred && result.status == GraphStatus::Success &&
 			!result.Failed() && !result.points.Empty() && result.signaledMask == result.submittedMask)
 		{
-			graph_probe::Span submitted("deferredSubmit");
+			graph_probe::Span submitted(CA_GRAPH_STAGE("deferredSubmit"));
 		}
 		return result;
 	}
@@ -1025,6 +1026,7 @@ namespace graphics_backend
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan::~RenderBackend_Vulkan: Release() threw an unknown exception during teardown");
 		}
+		caprof::Bind(nullptr);
 	}
 
 	void RenderBackend_Vulkan::Release()
@@ -1341,7 +1343,7 @@ namespace graphics_backend
 	}
 	void RenderBackend_Vulkan::WaitIdle()
 	{
-		graph_probe::Span idle("idle");
+		graph_probe::Span idle(CA_GRAPH_STAGE("idle"));
 		std::unique_lock lock(m_GraphExecutionMutex);
 		m_Device.waitIdle();
 		ReleaseCompletedGraphContexts();

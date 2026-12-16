@@ -24,10 +24,9 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | **Tools/CodeGen** | 构建期工具 | 通用 | 已启用 | **C# 绑定唯一来源**：`CA_BIND` 接口 → C ABI 函数表 + C# `[LibraryImport]` 包装；反射/序列化/哈希同源（libclang parser → 类型表 → 多发射器）。详见 [`Tools/CodeGen/README.md`](../Tools/CodeGen/README.md) |
 | CSharpHost | 库 | 通用 | 已启用 | C# 宿主：hostfxr 拉起 .NET、函数表双向调用、登记表路由。详见 [`CSharpHost/README.md`](../CSharpHost/README.md) |
 | ThreadManager | 库 | 通用 | 已启用 | 线程管理接口 |
-| TimerSystem | 库 | 通用 | 已启用 | 计时器系统接口 |
-| TimerSystem_Impl | 库 | 通用 | 已启用 | 计时器系统实现 |
-| Profiler (`Interface/Profiler`) | 接口库 | 通用 | P1 | 原生插桩宏、采样点、运行时和采集后端契约 |
-| ProfilerRuntime | 原生模块 | 通用 | P1，可选 | 宿主创建，集中管理后端选择、采样点注册与停止排空 |
+| Profiler (`Interface/Profiler`) | 接口库 | 通用 | 已启用 | 原生插桩宏、采样点、运行时和采集后端契约 |
+| ProfilerRuntime | 原生模块 | 通用 | 可选 | 宿主创建，集中管理后端选择、采样点注册与停止排空 |
+| Profiler_Tracy | 原生静态模块 | CPU 采集 | 默认关闭 | Tracy v0.12.2 按需客户端，宿主按名称选择 `Tracy` |
 | GeneralResources | 库 | 通用 | 已启用 | 通用资源系统（注册表 + 导入管线） |
 | ExternalLib | 库 | 通用 | 已启用 | 外部库集成 |
 
@@ -98,6 +97,7 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | [`CSharpHost/README.md`](../CSharpHost/README.md) | 接口编号表、环境变量表 |
 | [`EditorWeb/README.md`](../EditorWeb/README.md) | 编辑器前端构建与协议 |
 | [`ProfilerRuntime/README.md`](../ProfilerRuntime/README.md) | 原生插桩、后端接入和宿主停止顺序 |
+| [`Profiler_Tracy/README.md`](../Profiler_Tracy/README.md) | 可选构建、连接本地采集器和导出轨迹 |
 | [`Scripting/Managed/Editor/PROTOCOL.md`](../Scripting/Managed/Editor/PROTOCOL.md) | 编辑器服务协议（C#/TS 两侧唯一事实源） |
 | [`docs/vulkan-api-docs/README.md`](vulkan-api-docs/README.md) | Vulkan API 参考 |
 
@@ -120,7 +120,11 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 
 采样点按完整来源描述去重，运行时复制文本并分配带代际的 ID。同步作用域在原线程按后进先出结束，跨线程活动走独立的可选异步令牌。后端负责时间戳，帧标记只提供分组信息。应用可以通过编译定义裁剪插桩，也可以省略运行时、保留模块未绑定状态，或使用空的后端选择停用采集。指定的后端不存在或出现多个同名候选时，启动失败并给出诊断。
 
-关停顺序为停止接纳、让已接纳工作完成并退出调用线程、确认排空、清除每个模块的绑定，再按注册逆序销毁。若排空超时，宿主保留运行时、后端和它们的模块，待活动结束后重试。P1 交付原生框架与验证用后端。Tracy 接入与旧计时调用点迁移归入 P2。
+线程调度器通过同一接口分别记录任务执行、任务完成等待和工作线程队列等待。D3D12 与 Vulkan 的图执行阶段通过 `graph_probe` 转发 CPU 区间，既有提交探针和 Vulkan NVTX 注释可独立启停。这些路径共用阶段边界和既有图执行顺序。
+
+带 `--with-tracy` 构建才会引入 `Profiler_Tracy`。支持该后端的宿主读取 `CASCADED_PROFILER=Tracy` 后启动本机按需客户端。清除此变量即可恢复停采，省略构建参数即可回到无 Tracy 依赖的构建。
+
+关停先停止接纳，随后完成已接纳的工作、加入调用线程并确认排空，再清除模块绑定和按注册逆序销毁。所得排空计数非零时，宿主保留运行时、后端与相关模块，待活动结束后重试。Tracy 进程客户端在模块销毁后关闭，采样点元数据保留到客户端完全停止。
 
 ### 2. 渲染图架构 (Render Graph Architecture)
 
@@ -163,10 +167,11 @@ CascadedEngine/
 ├── openspec/                   # 规范与变更（specs / changes / archive）
 ├── docs/                       # 项目文档（架构/方向/测试/调试/台账）
 ├── TODO/                       # 设计笔记（001…008，不构成要求）
-├── Interface/                  # 接口模块（RenderInterface/ShaderCompiler/IOManager/TimerSystem/Profiler）
+├── Interface/                  # 接口模块（RenderInterface/ShaderCompiler/IOManager/Profiler）
 ├── Test/                       # 测试项目（CoreTests/GPUBackendTester/各后端 Tester）
 ├── CACore/                     # 核心模块
 ├── ProfilerRuntime/            # 可选的原生采集运行时
+├── Profiler_Tracy/             # 默认关闭的 Tracy CPU 采集适配器
 ├── Tools/CodeGen/              # 绑定生成器（构建期 sidecar）
 ├── CSharpHost/                 # C# 宿主
 ├── CefWebView/                 # CEF 实时网页面板宿主（CEF 158.0.6 加速离屏）
@@ -214,7 +219,7 @@ CascadedEngine/
 │                         CACore                              │
 │  (ModuleManager, Reflection, Serialization, Logging)        │
 ├─────────────────────────────────────────────────────────────┤
-│              ThreadManager / TimerSystem / IO               │
+│              ThreadManager / Profiler / IO                  │
 └─────────────────────────────────────────────────────────────┘
 ```
 

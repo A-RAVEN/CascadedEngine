@@ -71,6 +71,9 @@ void ProfileViewport(TestContext& ctx, cs_script::IScriptHost* host, bool mesh)
         active->events.push_back({active->frame, GetCurrentThreadId(), name, start, end, reinterpret_cast<uintptr_t>(graph)});
     };
     auto tick = [&](const char* kind, bool attached) {
+        CA_PROFILE_SCOPE("Viewport.Tick");
+        CA_PROFILE_COUNTER("Viewport.Frame", buffer.frame);
+        CA_PROFILE_FRAME("Viewport");
         if (mesh) SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", buffer.frame ? "cached" : "create");
         if (window) ctx.pWindowSystem->UpdateSystem();
         install(attached ? collect : nullptr);

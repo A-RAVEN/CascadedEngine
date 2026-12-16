@@ -230,7 +230,6 @@ int main(int argc, char** argv)
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     cacore::CAModuleManager modules;
     cacore::IModuleManager* registry = &modules;
-    CA_ADD_MODULE(registry, TimerSystem_Impl);
     CA_ADD_MODULE(registry, ThreadManager);
     registry->LinkModules();
     auto* manager = registry->GetInstance<CThreadManager>();

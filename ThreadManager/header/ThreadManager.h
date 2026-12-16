@@ -2,8 +2,10 @@
 #include <CASTL/CAString.h>
 #include <CASTL/CAArrayRef.h>
 #include <CASTL/CAFunctional.h>
+#include <CASTL/CASharedPtr.h>
 #include <HashKeys.h>
-#include <CATimer/Timer.h>
+
+namespace caprof { struct IRuntime; }
 
 namespace thread_management
 {
@@ -112,7 +114,7 @@ namespace thread_management
 		{
 			return CANAME("CommonTask");
 		}
-		virtual void InitializeThreadCount(catimer::TimerSystem* timer, uint32_t threadNum) = 0;
+		virtual void InitializeThreadCount(caprof::IRuntime* profiler, uint32_t threadNum) = 0;
 		virtual void AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIndices) = 0;
 		virtual void LoopFunction(castl::function<void(TaskScheduler*)> functor, cacore::NameHash const& waitingEvent) = 0;
 		virtual castl::shared_ptr<TaskScheduler> NewScheduler() = 0;

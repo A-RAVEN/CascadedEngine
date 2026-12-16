@@ -9,8 +9,6 @@
 #include <new>
 #include <string_view>
 
-namespace catimer { class TimerSystem; }
-
 namespace
 {
     struct Probe
@@ -182,12 +180,7 @@ namespace
     void run(CThreadManager* manager)
     {
         std::array<unsigned, batchSize> results{};
-        if (manager)
-        {
-            for (unsigned i = 0; i < workers; ++i)
-                manager->AddTaskQueue(queues[i], {i + 1});
-        }
-        else
+        if (!manager)
         {
             const auto start = Clock::now();
             auto value = compute(0);
@@ -224,6 +217,17 @@ namespace
             std::printf("P1 work batch=%d count=%u sum=%llu ns=%lld\n", batch, count, sum, ns);
         }
     }
+
+    void releaseWorkerWaits(CThreadManager* manager)
+    {
+        if (!manager)
+            return;
+        // The pool stays alive between captures. Satisfy each sleeping worker's queue predicate.
+        auto scheduler = manager->NewScheduler();
+        for (const char* queue : queues)
+            scheduler->NewTask()->Thread(queue)->Functor([] {});
+        scheduler->WaitAll();
+    }
 }
 
 int main(int argc, char** argv)
@@ -245,8 +249,10 @@ int main(int argc, char** argv)
     auto* runtime = registry->GetInstance<caprof::IRuntime>();
     auto* manager = registry->GetInstance<CThreadManager>();
     if (!runtime || pool != (manager != nullptr) || (manager && manager->BackgroundWorkerCount() != workers)) return 3;
-    if (registry->GetInstance<catimer::TimerSystem>()) return 3;
     caprof::Bind(runtime);
+    if (manager)
+        for (unsigned i = 0; i < workers; ++i)
+            manager->AddTaskQueue(queues[i], {i + 1});
 
     caprof::IBackend* candidates[] = {&probeBackend};
     if (!runtime->Start(probeBackend.Name(), candidates)) return 3;
@@ -257,6 +263,7 @@ int main(int argc, char** argv)
     exerciseProbe(probe);
     currentProbe = nullptr;
     runtime->Stop();
+    releaseWorkerWaits(manager);
     if (runtime->Drain(1000) || probeBackend.malformed.load()) return 4;
 
     candidates[0] = &timedBackend;
@@ -267,6 +274,7 @@ int main(int argc, char** argv)
         probeActive, probe.evaluations, probe.allocations, probe.registers, probe.callbacks, probe.clockReads);
     run(manager);
     runtime->Stop();
+    releaseWorkerWaits(manager);
     const auto remaining = runtime->Drain(1000);
     caprof::Bind(nullptr);
     std::printf("P1 events registers=%u outerBegins=%u innerBegins=%u outerEnds=%u innerEnds=%u malformed=%u remaining=%u\n",

@@ -1698,14 +1698,14 @@ namespace graphics_backend
 				}
 				if (waitingFenceID != 0)
 				{
-					graph_probe::Span dependency("queueWait");
+					graph_probe::Span dependency(CA_GRAPH_STAGE("queueWait"));
 					HRESULT const hr = queue->Wait(waitFence, waitingFenceID);
 					if (FAILED(hr)) result.Fail(GraphError::Wait);
 					ThrowIfFailed(hr);
 				}
 				if (!commands.empty())
 				{
-					graph_probe::Span dispatch("dispatch");
+					graph_probe::Span dispatch(CA_GRAPH_STAGE("dispatch"));
 					queue->ExecuteCommandLists(static_cast<UINT>(commands.size()), (ID3D12CommandList *const*)commands.data());
 					result.Submitted(queueType);
 				}
@@ -2393,7 +2393,7 @@ namespace graphics_backend
 
 		for (auto& range : executionRanges.ranges)
 		{
-			graph_probe::Span submit("submit");
+			graph_probe::Span submit(CA_GRAPH_STAGE("submit"));
 			range.Submit(pBackend, frameLocalFences, *pFrameContext, result);
 		}
 
@@ -2407,7 +2407,7 @@ namespace graphics_backend
 			// editor-window-panel（⑩ 展示证明）：若该窗口登记了 backbuffer 呈现前捕获
 			//（Readback(Backbuffer) 登记），在 IDXGISwapChain::Present 之前把已渲染的 backbuffer 拷走。
 			backend->CaptureRequestedBackbuffer(pWindow);
-			graph_probe::Span present("present");
+			graph_probe::Span present(CA_GRAPH_STAGE("present"));
 			++result.presentAttempts;
 			HRESULT const hr = pWindow->Present();
 			if (FAILED(hr))
@@ -2453,7 +2453,7 @@ namespace graphics_backend
 	void D3D12GPUGraphExecutor::CompileAndExecute(GPUGraph const& owningGraph, GPUFrameManager::PFrameContext&& frameContext,
 		GraphSubmissionResult& result)
 	{
-		graph_probe::Span phase("compile");
+		graph_probe::Span phase(CA_GRAPH_STAGE("compile"));
 		//Setup Frame Context
 		m_CurrentFrameContext = castl::move(frameContext);
 
@@ -2481,7 +2481,7 @@ namespace graphics_backend
 			, passRWStates, computePassRWStates, transferPassRWStates
 			, rasterPassGPUDataList, computePassGPUDataList
 		);
-		phase.Next("resources");
+		phase.Next(CA_GRAPH_STAGE("resources"));
 		Prepare(owningGraph
 			, GetApp()
 			, m_LocalResourceManager
@@ -2494,7 +2494,7 @@ namespace graphics_backend
 		castl::vector<GPUExecutionBatch> executionBatchs;
 		// Reserve a batch for release barriers on a previous graph's queue.
 		executionBatchs.emplace_back();
-		phase.Next("compile");
+		phase.Next(CA_GRAPH_STAGE("compile"));
 		BuildDependencyFreeBatchs(owningGraph
 			, passRWStates
 			, computePassRWStates
@@ -2526,7 +2526,7 @@ namespace graphics_backend
 			if (!item.first.IsIntternal()) m_CurrentFrameContext->RetainBuffer(item.first);
 
 		//依据资源的生命周期实际分配资源
-		phase.Next("resources");
+		phase.Next(CA_GRAPH_STAGE("resources"));
 		m_LocalResourceManager.AllocateAliasedResources(executionBatchs.size(), imageLifeTimes, bufferLifeTimes
 			, cbufferLifeTimes, m_ConstantBufferManager);
 		m_LocalResourceManager.CommitAliasedResources();
@@ -2563,7 +2563,7 @@ namespace graphics_backend
 			, computePassGPUDataList);
 
 
-		phase.Next("record");
+		phase.Next(CA_GRAPH_STAGE("record"));
 		try
 		{
 			Execute(GetApp()
@@ -2589,11 +2589,11 @@ namespace graphics_backend
 			throw;
 		}
 
-		phase.Next("submit");
+		phase.Next(CA_GRAPH_STAGE("submit"));
 		GetApp()->SignalGraphQueues(*m_CurrentFrameContext, result);
 		if (result.Failed()) return;
 
-		phase.Next("retire");
+		phase.Next(CA_GRAPH_STAGE("retire"));
 		ApplyExternalResourceStates(owningGraph, imageLifeTimes, bufferLifeTimes);
 		PublishExternalAccess(trackedAccesses, result.points);
 
@@ -2763,7 +2763,7 @@ namespace graphics_backend
 		GPUGraph const& graph,
 		uint64_t submissionID)
 	{
-		graph_probe::Span query("gpuQuery");
+		graph_probe::Span query(CA_GRAPH_STAGE("gpuQuery"));
 		if (pBackend == nullptr || !pBackend->DeviceInited())
 		{
 			CA_LOG_ERR("D3D12GPUTiming: 后端未初始化，无法计时");

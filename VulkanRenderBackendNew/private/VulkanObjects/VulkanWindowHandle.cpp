@@ -375,7 +375,7 @@ namespace graphics_backend
 	void VulkanWindowHandle::WaitForPresentFence(uint32_t imageIndex)
 	{
 		if (m_PresentPending.empty() || !m_PresentPending[imageIndex]) return;
-		graph_probe::Span wait("presentFenceWait");
+		graph_probe::Span wait(CA_GRAPH_STAGE("presentFenceWait"));
 		auto device = GetDevice();
 		auto const fence = m_PresentFences[imageIndex];
 		if (device.waitForFences(fence, VK_TRUE, 5000000000ULL) != vk::Result::eSuccess)

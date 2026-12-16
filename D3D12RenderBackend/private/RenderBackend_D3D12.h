@@ -47,13 +47,6 @@ namespace graphics_backend
 
 		void Init(cacore::IModuleManager* pModuleManager);
 
-		//void Initialize(catimer::TimerSystem* timer
-		//	, ca_io::IOManager* ioManager
-		//	, resource_management::ResourceManagingSystem* resourceManager
-		//	, resource_management::ResourceImportingSystem* resourceImporter
-		//	, castl::shared_ptr <ShaderCompilerSlang::IShaderCompilerManager> shaderCompiler
-		//	, castl::string const& appName
-		//	, castl::string const& engineName) override;
 		void Release() override;
 		void WaitIdle() override;
 		~RenderBackend_D3D12();

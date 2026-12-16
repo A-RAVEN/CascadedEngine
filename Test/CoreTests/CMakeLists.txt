@@ -30,7 +30,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE RenderThreadData)
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/Interface/IOManager/header
     ${CMAKE_SOURCE_DIR}/ThreadManager/header
-    ${CMAKE_SOURCE_DIR}/TimerSystem/header
     ${CMAKE_SOURCE_DIR}/GeneralResources/header)
 
 # 非法嵌套用例要起一次 `CodeGen.exe` 证明"生成期拒绝"（任务 1.1）：夹具头与审计脚本按源码根定位，

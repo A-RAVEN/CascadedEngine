@@ -12,6 +12,10 @@ void* operator new[](size_t size, size_t alignment, size_t alignmentOffset, cons
 #include <CACore/header/ThreadSafePool.h>
 #include "TaskNode.h"
 #include <CACore/CAModuleManager.h>
+#include <Profiler/Profiler.h>
+#include <array>
+#include <optional>
+#include <thread>
 
 namespace thread_management
 {
@@ -22,8 +26,11 @@ namespace thread_management
 	{
 		castl::wstring threadName;
 		uint32_t threadIndex{};
+		uint32_t namedProfileGeneration{};
 		ThreadManager_Impl* manager = nullptr;
 	};
+
+	enum class TaskProfileKind { Task, Graph, ParallelFor, Count };
 
 	class TaskScheduler_Impl : public TaskScheduler, public TaskBaseObject
 	{
@@ -261,7 +268,11 @@ namespace thread_management
 	{
 	public:
 		void Init(cacore::IModuleManager* pManager);
-		virtual void InitializeThreadCount(catimer::TimerSystem* timer, uint32_t threadNum) override;
+		virtual void InitializeThreadCount(caprof::IRuntime* profiler, uint32_t threadNum) override;
+#if CA_PROFILE_ENABLED
+		caprof::MarkerId ProfileTaskMarker(caprof::IRuntime& profiler, const cacore::NameHash& name,
+			TaskProfileKind kind, const caprof::Marker& source);
+#endif
 		uint32_t BackgroundWorkerCount() const override { return static_cast<uint32_t>(m_WorkerThreads.size()); }
 		bool IsCurrentWorker() const override;
 		void AddTaskQueue(cacore::NameHash const& name, castl::array_ref<uint32_t> threadIDs) override;
@@ -306,6 +317,14 @@ namespace thread_management
 		cacore::NameHash m_SetupEventName;
 
 		castl::vector<std::thread> m_WorkerThreads;
+		caprof::IRuntime* m_Profiler = nullptr;
+#if CA_PROFILE_ENABLED
+		castl::mutex m_ProfileMarkerMutex;
+		using ProfileMarkerCache = castl::unordered_map<cacore::NameHash, std::optional<caprof::MarkerId>>;
+		std::array<ProfileMarkerCache, static_cast<size_t>(TaskProfileKind::Count)> m_ProfileMarkers;
+		uint32_t m_ProfileGeneration = 0;
+		size_t m_ProfileMarkerCount = 0;
+#endif
 		//castl::vector<DedicateTaskQueue> m_DedicateTaskQueues;
 		castl::shared_mutex m_Mutex;
 		castl::atomic<uint64_t> m_Frames = 0u;

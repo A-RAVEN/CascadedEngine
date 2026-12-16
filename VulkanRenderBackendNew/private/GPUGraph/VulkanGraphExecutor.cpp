@@ -25,7 +25,6 @@ extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 #include <GPUGraph/VulkanResourceBindingInstance.h>
 #include <ShaderLibrary/ShaderImporter_Vulkan.h>
 #include <Compiler.h>
-#include <CATimer/Timer.h>
 #include <HashKeys.h>
 #include <chrono>
 
@@ -549,7 +548,7 @@ namespace graphics_backend
 	void VulkanGraphExecutor::CompileAndExecute(castl::shared_ptr<GPUGraph> const& graph,
 		VulkanGPUFrameManager::PFrameContext&& frameContext)
 	{
-		graph_probe::Span phase("compile");
+		graph_probe::Span phase(CA_GRAPH_STAGE("compile"));
 		CA_LOG_INFO("VulkanGraphExecutor: CompileAndExecute entry");
 		if (!graph)
 		{
@@ -600,7 +599,7 @@ namespace graphics_backend
 			}
 		}
 
-		phase.Next("resources");
+		phase.Next(CA_GRAPH_STAGE("resources"));
 		auto prepareStart = std::chrono::high_resolution_clock::now();
 
 		// Phase 1: Prepare
@@ -660,7 +659,7 @@ namespace graphics_backend
 			std::chrono::high_resolution_clock::now() - prepareStart).count();
 
 		// Phase 2: Build dependency-free batches
-		phase.Next("compile");
+		phase.Next(CA_GRAPH_STAGE("compile"));
 		BuildDependencyFreeBatches(*graph);
 
 		// Phase 3: Build resource usage ranges
@@ -686,7 +685,7 @@ namespace graphics_backend
 		RegisterCBufferForAliasing(*graph);
 
 		// Phase 4.5: Allocate aliased resources
-		phase.Next("resources");
+		phase.Next(CA_GRAPH_STAGE("resources"));
 		if (!AllocateAliasedResources())
 		{
 			CA_LOG_ERR("VulkanGraphExecutor: AllocateAliasedResources failed, aborting frame");
@@ -711,7 +710,7 @@ namespace graphics_backend
 
 					// Acquire semaphore is per-window (reusable after graph completion).
 					vk::Semaphore acquireSem = m_CurrentFrameContext->GetAcquireSync(windowIdx);
-					graph_probe::Span image("acquireImage");
+					graph_probe::Span image(CA_GRAPH_STAGE("acquireImage"));
 					auto const acquired = pWindow->AcquireNextImage(acquireSem);
 					if (acquired == vk::Result::eErrorDeviceLost)
 					{
@@ -764,7 +763,7 @@ namespace graphics_backend
 		}
 
 		// Phase 7: Execute
-		phase.Next("record");
+		phase.Next(CA_GRAPH_STAGE("record"));
 		auto executeStart = std::chrono::high_resolution_clock::now();
 		CA_LOG_INFO("VulkanGraphExecutor: Execute entry, batches={}", m_ExecutionBatches.size());
 		Execute(*graph);
@@ -774,7 +773,7 @@ namespace graphics_backend
 		if (m_SubmitFailed) return;
 
 		// Apply external resource states
-		phase.Next("retire");
+		phase.Next(CA_GRAPH_STAGE("retire"));
 		ApplyExternalResourceStates();
 		for (auto const& access : m_ExternalAccesses)
 		{
@@ -791,7 +790,7 @@ namespace graphics_backend
 		// it did NOT protect the [0] access on an empty m_PresentBackBuffers (OOB read).
 		if (!graph->GetFinalizePass().m_PresentBackBuffers.empty())
 		{
-			graph_probe::Span present("present");
+			graph_probe::Span present(CA_GRAPH_STAGE("present"));
 			PresentWindows(*graph);
 		}
 
@@ -975,7 +974,7 @@ namespace graphics_backend
 
 				// Aliasing currently tracks a batch lifetime, so preserve the predecessor
 				// prefixes on both queues that may have used the previous allocation.
-				graph_probe::Span alias("aliasBoundary");
+				graph_probe::Span alias(CA_GRAPH_STAGE("aliasBoundary"));
 				auto& batch = m_ExecutionBatches[newUse.firstBatch];
 				vk::MemoryBarrier memory(vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
 					vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
@@ -2963,7 +2962,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 	void VulkanGraphExecutor::SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined)
 	{
-		graph_probe::Span submit("submit");
+		graph_probe::Span submit(CA_GRAPH_STAGE("submit"));
 		auto device = GetDevice();
 		auto const& queueContext = GetApp()->GetQueueContext();
 		auto graphicsQueue = device.getQueue(queueContext.GetGraphicsQueueFamily(), 0);
@@ -3047,7 +3046,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		{
 			try
 			{
-				graph_probe::Span dispatch("dispatch");
+				graph_probe::Span dispatch(CA_GRAPH_STAGE("dispatch"));
 				auto const producer = type == EGPUQueueType::eDirect ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
 				auto& admitted = admittedWaits[type == EGPUQueueType::eDirect ? 0 : 1];
 				auto const required = waits.Value(producer);
@@ -3096,7 +3095,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			bool fenceCompleted = false;
 			try
 			{
-				graph_probe::Span wait("batchWait");
+				graph_probe::Span wait(CA_GRAPH_STAGE("batchWait"));
 				auto const result = device.waitForFences(fence, VK_TRUE, 5000000000ULL);
 				if (result == vk::Result::eSuccess)
 				{
@@ -3504,7 +3503,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		GPUGraph const& graph,
 		uint64_t submissionID)
 	{
-		graph_probe::Span query("gpuQuery");
+		graph_probe::Span query(CA_GRAPH_STAGE("gpuQuery"));
 		if (pBackend == nullptr)
 		{
 			CA_LOG_ERR("VulkanGPUTiming: 后端为空，无法计时");

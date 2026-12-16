@@ -6,7 +6,6 @@
 #include "RenderBackend_D3D12.h"
 #include "WebRenderSpike/D3D12WebRenderSpike.h"
 #include "CefWebView/D3D12CefFrameSink.h"
-#include <CATimer/Timer.h>
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
 #include <ResourceManagment/GPUResourceStates.h>
@@ -198,7 +197,7 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::Init(cacore::IModuleManager* pModuleManager)
 	{
-		catimer::SetGlobalTimerSystem(pModuleManager->GetInstance<catimer::TimerSystem>());
+		caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
 		m_ShaderResourceImporter.SetCompiler(pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>());
 		p_IOManager = pModuleManager->GetInstance<ca_io::IOManager>();
 		p_ResourceManager = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
@@ -270,60 +269,6 @@ namespace graphics_backend
 
 	}
 
-//	void RenderBackend_D3D12::Initialize(catimer::TimerSystem* timer
-//		, ca_io::IOManager* ioManager
-//		, resource_management::ResourceManagingSystem* resourceManager
-//		, resource_management::ResourceImportingSystem* resourceImporter
-//		, castl::shared_ptr <ShaderCompilerSlang::IShaderCompilerManager> shaderCompiler
-//		, castl::string const& appName
-//		, castl::string const& engineName)
-//	{
-//		catimer::SetGlobalTimerSystem(timer);
-//		m_ShaderResourceImporter.SetCompiler(shaderCompiler.get());
-//		p_IOManager = ioManager;
-//		p_ResourceManager = resourceManager;
-//		p_ResourceImporter = resourceImporter;
-//		p_ResourceImporter->AddImporter(&m_ShaderResourceImporter);
-//
-//		UINT dxgiFactoryFlags = 0;
-//
-//#if D3D12_RENDER_BACKEND_DEBUG
-//		// Enable the debug layer (requires the Graphics Tools "optional feature").
-//		// NOTE: Enabling the debug layer after device creation will invalidate the active device.
-//		{
-//			ComPtr<ID3D12Debug> debugController;
-//			if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))))
-//			{
-//				debugController->EnableDebugLayer();
-//
-//				// Enable additional debug layers.
-//				dxgiFactoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
-//			}
-//		}
-//#endif
-//
-//		//ComPtr<IDXGIFactory4> factory;
-//		ThrowIfFailed(CreateDXGIFactory2(dxgiFactoryFlags, IID_PPV_ARGS(&m_Factory)));
-//
-//		GetHardwareAdapter(m_Factory.Get(), &m_Adapter);
-//
-//		ThrowIfFailed(D3D12CreateDevice(
-//			m_Adapter.Get(),
-//			D3D_FEATURE_LEVEL_11_0,
-//			IID_PPV_ARGS(&m_Device)
-//		));
-//
-//		D3D12_COMMAND_QUEUE_DESC queueDesc = {};
-//		queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-//		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-//		ThrowIfFailed(m_Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_CommandQueue)));
-//
-//		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
-//		ThrowIfFailed(m_Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_ComputeQueue)));
-//
-//		AfterDeviceInit();
-//	}
-
 	void RenderBackend_D3D12::Release()
 	{
 		{
@@ -391,7 +336,7 @@ namespace graphics_backend
 	{
 		std::unique_lock gate(m_GraphSubmissionMutex);
 		if (!m_Device) return;
-		graph_probe::Span idle("idle");
+		graph_probe::Span idle(CA_GRAPH_STAGE("idle"));
 		auto const generation = m_GraphGeneration;
 		auto const wait = m_GPUFrameManager.SubmitDrain();
 		gate.unlock();
@@ -403,6 +348,7 @@ namespace graphics_backend
 	RenderBackend_D3D12::~RenderBackend_D3D12()
 	{
 		Release();
+		caprof::Bind(nullptr);
 	}
 
 	castl::shared_ptr<WindowHandle> RenderBackend_D3D12::GetWindowHandle(castl::shared_ptr<cawindow::IWindow> window)
@@ -439,7 +385,7 @@ namespace graphics_backend
 		}
 
 		{
-			graph_probe::Span wait("resizeWait");
+			graph_probe::Span wait(CA_GRAPH_STAGE("resizeWait"));
 			m_GPUFrameManager.WaitIdle();
 		}
 		auto itr = m_WindowContexts.begin();
@@ -533,8 +479,8 @@ namespace graphics_backend
 			gate.unlock();
 			GPUWaitStatus status;
 			{
-				graph_probe::Span contextWait("contextWait");
-				graph_probe::Span wait("slotWait");
+				graph_probe::Span contextWait(CA_GRAPH_STAGE("contextWait"));
+				graph_probe::Span wait(CA_GRAPH_STAGE("slotWait"));
 				status = GPUFrameManager::WaitPoints(target, static_cast<uint64_t>(remaining));
 			}
 			gate.lock();
@@ -560,7 +506,7 @@ namespace graphics_backend
 
 		std::unique_lock gate(m_GraphSubmissionMutex);
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
-		graph_probe::Span phase("validate");
+		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
 		GraphError operation = GraphError::Validation;
 		try
 		{
@@ -588,7 +534,7 @@ namespace graphics_backend
 
 			operation = GraphError::Acquire;
 			CleanupWindowHandles();
-			phase.Next("slot");
+			phase.Next(CA_GRAPH_STAGE("slot"));
 			operation = GraphError::Wait;
 			auto frameContext = AcquireGraphSlot(deferred, gate);
 			result.points.owner = reinterpret_cast<uintptr_t>(this);
@@ -596,12 +542,12 @@ namespace graphics_backend
 			result.deferred = deferred;
 			operation = GraphError::Acquire;
 			frameContext->RetainGraph(graph);
-			phase.Next("setup");
+			phase.Next(CA_GRAPH_STAGE("setup"));
 			D3D12GPUGraphExecutor executor(this);
 			operation = GraphError::Submit;
-			phase.Next("executor");
+			phase.Next(CA_GRAPH_STAGE("executor"));
 			executor.CompileAndExecute(*graph, std::move(frameContext), result);
-			phase.Next("release");
+			phase.Next(CA_GRAPH_STAGE("release"));
 			executor.Release();
 			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
 		}
@@ -625,7 +571,7 @@ namespace graphics_backend
 		{
 			result.status = GraphStatus::Success;
 			if (result.deferred && !result.points.Empty() && result.submittedMask == result.signaledMask)
-				graph_probe::Span submitted("deferredSubmit");
+				graph_probe::Span submitted(CA_GRAPH_STAGE("deferredSubmit"));
 		}
 		else if (operation == GraphError::Submit && result.error != GraphError::Present
 			&& (result.submissions != 0 || result.error == GraphError::Signal || result.error == GraphError::Wait))

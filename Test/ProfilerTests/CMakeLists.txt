@@ -14,3 +14,14 @@ include(Bench.cmake)
 
 add_executable(ProfilerRestart Restart.cpp)
 target_link_libraries(ProfilerRestart PRIVATE ProfilerRuntime)
+
+add_executable(ProfilerGraphProbe GraphProbe.cpp)
+target_include_directories(ProfilerGraphProbe PRIVATE ../../Interface/RenderInterface/header)
+target_link_libraries(ProfilerGraphProbe PRIVATE ProfilerRuntime)
+
+add_executable(ProfilerTrace Trace.cpp)
+target_link_libraries(ProfilerTrace PRIVATE ProfilerRuntime Psapi)
+if(CA_WITH_TRACY)
+    target_link_libraries(ProfilerTrace PRIVATE Profiler_Tracy)
+    target_compile_definitions(ProfilerTrace PRIVATE CA_WITH_TRACY=1)
+endif()

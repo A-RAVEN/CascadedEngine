@@ -218,8 +218,8 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 |---|---|---|---|
 | P0 | 高 | `audit-legacy-timer-overhead` | 已归档（2026-12-16）。[旧计时器审计](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)复现工作线程事件积累，建立可离线复算的开销基线。 |
 | P1 | 高 | `add-modular-profiler-runtime` | 已归档（2026-12-16）。通用原生插桩、可选后端、跨 DLL 嵌套与停采排空已验证。 |
-| P2 | 高 | `integrate-tracy-profiler` | 已立项，下一步。接入首个可选后端 Tracy，迁移任务与渲染阶段，保留既有提交诊断和 NVTX。 |
-| P3 | 高 | `generate-managed-profiler-bindings` | 已立项。通过 CodeGen 提供 C# 插桩，验证跨语言嵌套、热重载和稳定路径零托管分配。 |
+| P2 | 高 | `integrate-tracy-profiler` | 已归档（2026-12-16）。可选 Tracy 0.12.2 接管任务及双后端 CPU 区间。旧 Timer 已移除，原提交诊断与 NVTX 仍可独立使用。 |
+| P3 | 高 | `generate-managed-profiler-bindings` | 已立项，下一步。通过 CodeGen 提供 C# 插桩，验证跨语言嵌套、热重载和稳定路径零托管分配。 |
 | P4 | 中 | `add-builtin-profiler-capture` | 已立项。内置后端提供有界采集、离线文件、命令行统计和自包含网页时间线。 |
 | P5 | 中 | `correlate-gpu-graph-timings` | 已立项。按图执行关联 CPU 与双后端显式 GPU 计时，区分提交、等待和实际 Pass 耗时。 |
 

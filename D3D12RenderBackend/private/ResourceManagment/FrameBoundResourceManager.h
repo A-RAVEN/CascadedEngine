@@ -63,7 +63,7 @@ namespace graphics_backend
 		}
 		void Reset()
 		{
-			graph_probe::Span reset("allocatorReset");
+			graph_probe::Span reset(CA_GRAPH_STAGE("allocatorReset"));
 			m_DescriptorAllocatorSet.Reset();
 			m_ResourceGPUHeap.Reset();
 			m_SamplerGPUHeap.Reset();
@@ -113,7 +113,7 @@ namespace graphics_backend
 		D3D12FenceWait RetirementWait() const;
 		void Aquire()
 		{
-			{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
+			{ graph_probe::Span wait(CA_GRAPH_STAGE("slotAcquire")); m_Semaphore.acquire(); }
 			try
 			{
 				// A failed queue operation may have left work in flight without

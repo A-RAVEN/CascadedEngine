@@ -30,8 +30,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC header)
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_BINARY_DIR}/codegen/Interface_RenderInterface)
 target_link_libraries(${PROJECT_NAME} PUBLIC WindowSystem_Interface)
 target_link_libraries(${PROJECT_NAME} PUBLIC ShaderCompiler)
-#TODO: Move To System Manager
-target_link_libraries(${PROJECT_NAME} PUBLIC TimerSystem)
+target_link_libraries(${PROJECT_NAME} PUBLIC Profiler)
 #TODO: Move To System Manager
 target_link_libraries(${PROJECT_NAME} PUBLIC IOManager)
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)

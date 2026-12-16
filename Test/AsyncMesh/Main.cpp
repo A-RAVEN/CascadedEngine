@@ -241,7 +241,6 @@ int main(int argc, char** argv)
     Mesh expected = Expected(root);
     cacore::CAModuleManager modules;
     cacore::IModuleManager* registry = &modules;
-    CA_ADD_MODULE(registry, TimerSystem_Impl);
     CA_ADD_MODULE(registry, ThreadManager);
     registry->LinkModules();
     auto manager = registry->GetInstance<thread_management::CThreadManager>();

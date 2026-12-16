@@ -3,13 +3,11 @@
 #include <CefWebView/ICefWindowInput.h>
 #include <glm/mat4x4.hpp>
 #include "IMGUIContext.h"
-// imgui-docking-sceneview 3.1 / design D2：DockBuilder* 与窗口矩形读数都在内部头里
-// （TimerSystem_Editor 也 include 它，本批的版本耦合面不变）。
+// DockBuilder* 与窗口矩形读数都在内部头里。
 #include <imgui_internal.h>
 #include <CaCore/CAKeyCodes.h>
 #include <CASTL/CAString.h>
 #include <CAWindow/WindowSystem.h>
-#include <TimerSystemEditor/TimerSystem_Editor.h>
 // editor-agent-control 1.2 / 2.1：agent 三命令的 C++ 侧通道与 WIC PNG 编码（详见两个头文件的注释）。
 #include "IMGUIContext/AgentControl.h"
 #include "IMGUIContext/PngWic.h"
@@ -1134,7 +1132,7 @@ namespace imgui_display
 		c[ImGuiCol_ScrollbarGrabHovered] = c[ImGuiCol_ScrollbarGrabActive] = hover;
 	}
 
-	void IMGUIContext::Initialize(castl::string const& editorConfigPath
+	void IMGUIContext::Initialize(castl::string const&
 		, castl::shared_ptr<IWindow> const& mainWindowHandle
 		, GPUGraph* initializeGraph, ShaderInfo const& uiShader
 	)
@@ -1167,8 +1165,6 @@ namespace imgui_display
 			fallback.SizePixels = fontSize;
 			io.Fonts->AddFontDefault(&fallback);
 		}
-
-		catimer::SetupFonts(editorConfigPath);
 
 		// 编辑器始终合并中文字体。其它宿主可以用 CASCADED_IMGUI_CJK_FONT 显式启用。
 		// 取值语义：
@@ -1426,7 +1422,6 @@ namespace imgui_display
 		//ImGui::ShowDemoWindow();
 		DrawView(0);
 
-		catimer::DrawTimerSystemEditor();
 		//DrawProfilerHUD();
 		//DrawFrame(0);
 		//DrawFrame(1);

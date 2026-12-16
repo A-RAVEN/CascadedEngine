@@ -1,5 +1,5 @@
 add_executable(AsyncMeshTests Main.cpp MeshLoading.cpp EngineQueues.cpp NativeLoader.cpp)
-target_link_libraries(AsyncMeshTests PRIVATE ThreadManager_Interface TimerSystem_Impl)
+target_link_libraries(AsyncMeshTests PRIVATE ThreadManager_Interface)
 add_dependencies(AsyncMeshTests ThreadManager)
 
 # The comparison uses only the pinned header tree. Default builds never fetch stdexec.
@@ -16,6 +16,6 @@ if(DEFINED ENV{CASCADED_MESH_STDEXEC_SOURCE} AND NOT "$ENV{CASCADED_MESH_STDEXEC
     target_include_directories(AsyncMeshStdexecTests SYSTEM PRIVATE "${stdexec_source}/include")
     target_compile_options(AsyncMeshStdexecTests PRIVATE
         "$<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus;/Zc:preprocessor;/Zc:externConstexpr;/bigobj>")
-    target_link_libraries(AsyncMeshStdexecTests PRIVATE ThreadManager_Interface TimerSystem_Impl)
+    target_link_libraries(AsyncMeshStdexecTests PRIVATE ThreadManager_Interface)
     add_dependencies(AsyncMeshStdexecTests ThreadManager)
 endif()

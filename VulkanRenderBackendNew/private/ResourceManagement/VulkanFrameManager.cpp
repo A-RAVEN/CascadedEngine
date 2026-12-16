@@ -166,7 +166,7 @@ namespace graphics_backend
 
 	void VulkanFrameContext::Aquire()
 	{
-		{ graph_probe::Span wait("slotAcquire"); m_Semaphore.acquire(); }
+		{ graph_probe::Span wait(CA_GRAPH_STAGE("slotAcquire")); m_Semaphore.acquire(); }
 
 		try
 		{

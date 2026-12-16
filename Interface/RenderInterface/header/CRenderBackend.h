@@ -6,7 +6,6 @@
 #include <CASTL/CASharedPtr.h>
 #include <CASTL/CAString.h>
 #include <CAWindow/WindowSystem.h>
-#include <CATimer/Timer.h>
 #include "Common.h"
 #include "GPUBuffer.h"
 #include "CNativeRenderPassInfo.h"

@@ -24,7 +24,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_BINARY_DIR}/codegen/bindings)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header)
 target_link_libraries(${PROJECT_NAME} PRIVATE glm)
-target_link_libraries(${PROJECT_NAME} PRIVATE TimerSystem_Impl)
 target_link_libraries(${PROJECT_NAME} PRIVATE stb)
 # editor-agent-control 1.2：WIC PNG 编码/解码（`windowscodecs` + `shlwapi` 的 SHCreateStreamOnFileEx，
 # 与 Test/CefOsrSpike/png_wic.cpp 先例同一组库）+ COM 初始化（ole32）。

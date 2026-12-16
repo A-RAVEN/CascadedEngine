@@ -1,0 +1,29 @@
+{
+  "cpu": {
+    "frames": {
+      "Trace.Frame": 1
+    },
+    "threads": [
+      "Main thread",
+      "Trace Worker"
+    ]
+  },
+  "vulkan": {
+    "frames": {
+      "Viewport": 105
+    },
+    "threads": [
+      "General Thread 1",
+      "Main thread"
+    ]
+  },
+  "d3d12": {
+    "frames": {
+      "Viewport": 105
+    },
+    "threads": [
+      "General Thread 1",
+      "Main thread"
+    ]
+  }
+}

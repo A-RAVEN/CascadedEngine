@@ -5,6 +5,7 @@
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 #include <algorithm>
+#include <cstdio>
 #include <unordered_set>
 #include <iostream>   // 旧头删掉之后要自己带（本文件用了 castl::cout / std::cerr）
 
@@ -14,6 +15,98 @@ namespace thread_management
 
     thread_local static ThreadLocalData g_ThreadLocalData;
     constexpr uint32_t MAIN_WORKER_ID = 0;
+
+#if CA_PROFILE_ENABLED
+    namespace
+    {
+        caprof::Scope ProfileTask(ThreadManager_Impl& manager, const cacore::NameHash& name,
+            TaskProfileKind kind, caprof::Site& fallback, const caprof::Marker& source)
+        {
+            auto* profiler = caprof::Active();
+            if (!profiler || !(profiler->Capabilities() & caprof::Zones))
+                return {};
+            const auto id = manager.ProfileTaskMarker(*profiler, name, kind, source);
+            return {profiler, id ? id : fallback.Resolve(*profiler, [&] { return source; })};
+        }
+
+        void ProfileWorkerName()
+        {
+            auto* profiler = caprof::Get();
+            const auto generation = profiler ? profiler->Generation() : 0;
+            if (!generation || g_ThreadLocalData.namedProfileGeneration == generation ||
+                !(profiler->Capabilities() & caprof::Threads))
+                return;
+            g_ThreadLocalData.namedProfileGeneration = generation;
+            char name[40];
+            if (g_ThreadLocalData.threadIndex == MAIN_WORKER_ID)
+                profiler->ThreadName("Main Thread");
+            else
+            {
+                std::snprintf(name, sizeof(name), "General Thread %u", g_ThreadLocalData.threadIndex);
+                profiler->ThreadName(name);
+            }
+        }
+    }
+
+    caprof::MarkerId ThreadManager_Impl::ProfileTaskMarker(caprof::IRuntime& profiler, const cacore::NameHash& name,
+        TaskProfileKind kind, const caprof::Marker& source)
+    {
+        constexpr size_t maxNamedTaskBytes = 128;
+        constexpr size_t maxNamedTaskMarkers = 128;
+        const auto text = name.Get();
+        if (text.empty() || text.size() > maxNamedTaskBytes || text == castl::string_view{"None"})
+            return 0;
+
+        auto& markers = m_ProfileMarkers[static_cast<size_t>(kind)];
+        uint32_t generation;
+        {
+            castl::lock_guard lock(m_ProfileMarkerMutex);
+            generation = profiler.Generation();
+            if (!generation)
+                return 0;
+            if (generation != m_ProfileGeneration)
+            {
+                for (auto& cache : m_ProfileMarkers)
+                    cache.clear();
+                m_ProfileMarkerCount = 0;
+                m_ProfileGeneration = generation;
+            }
+            if (auto found = markers.find(name); found != markers.end())
+            {
+                if (found->second.has_value())
+                    return *found->second;
+            }
+            else
+            {
+                if (m_ProfileMarkerCount == maxNamedTaskMarkers)
+                    return 0;
+                markers.emplace(name, std::nullopt);
+                ++m_ProfileMarkerCount;
+            }
+        }
+
+        auto description = source;
+        description.name = name.c_str();
+        const auto id = profiler.RegisterMarker(description);
+        if (id && uint32_t(id >> 32) != generation)
+            return 0;
+        castl::lock_guard lock(m_ProfileMarkerMutex);
+        if (m_ProfileGeneration == generation)
+        {
+            auto& cached = markers.find(name)->second;
+            if (id || !cached.has_value())
+                cached = id;
+        }
+        return id;
+    }
+
+#define CA_PROFILE_SCHEDULED_TASK(kind, title) \
+    static caprof::Site fallback; \
+    const auto profileScope = ProfileTask(*m_OwningManager, m_Name, TaskProfileKind::kind, fallback, \
+        {title, "Scheduler", __FUNCTION__, __FILE__, __LINE__})
+#else
+#define CA_PROFILE_SCHEDULED_TASK(kind, title) ((void)0)
+#endif
 
     CTaskGraph* TaskGraph_Impl1::Name(cacore::NameHash name)
     {
@@ -96,7 +189,7 @@ namespace thread_management
     void TaskGraph_Impl1::Execute_Internal()
     {
         {
-            CPUTIMER_SCOPE(m_Name.Get().data());
+            CA_PROFILE_SCHEDULED_TASK(Graph, "Task graph");
             if (m_ScheduleFunctor != nullptr)
             {
                 TaskScheduler_Impl taskScheduler(this, m_OwningManager, m_Allocator);
@@ -174,7 +267,7 @@ namespace thread_management
         //castl::lock_guard<castl::mutex> guard(m_Mutex);
         if (m_Functor != nullptr)
         {
-            CPUTIMER_SCOPE(m_Name.c_str());
+            CA_PROFILE_SCHEDULED_TASK(Task, "Task");
             m_Functor();
         }
         FinalizeExecution_Internal();
@@ -187,13 +280,6 @@ namespace thread_management
 
     ThreadManager_Impl::~ThreadManager_Impl()
     {
-        // D5': TimerSystem is a STATIC lib — Set/GetGlobalTimerSystem/gCPUTimer are
-        // duplicated per module, so ~TimerSystem_Impl (in TimerSystem_Impl.DLL) only
-        // nulls ITS OWN copy and cannot see this DLL's. Null OUR copy before stopping
-        // workers: otherwise their CPUTimerScope("Idle") dtor reads a dangling pointer
-        // (set during Init/TryLink to the freed TimerSystem heap instance) and
-        // virtual-calls into freed memory (ThreadManager.DLL RVA ~0x3405C).
-        catimer::SetGlobalTimerSystem(nullptr);
         Stop();
         if (g_ThreadLocalData.manager == this)
             g_ThreadLocalData = {};
@@ -223,15 +309,16 @@ namespace thread_management
 
     void ThreadManager_Impl::Init(cacore::IModuleManager* pManager)
     {
-        //catimer::SetGlobalTimerSystem(pManager->GetInstance<catimer::TimerSystem>());
 		InitializeThreadCount(
-			pManager->GetInstance<catimer::TimerSystem>(),
+			pManager->GetInstance<caprof::IRuntime>(),
 			castl::max(1u, 5u));
     }
 
-    void ThreadManager_Impl::InitializeThreadCount(catimer::TimerSystem* timer, uint32_t threadNum)
+    void ThreadManager_Impl::InitializeThreadCount(caprof::IRuntime* profiler, uint32_t threadNum)
     {
-        catimer::SetGlobalTimerSystem(timer);
+        m_Profiler = profiler;
+        if (profiler)
+            caprof::Bind(profiler);
 
         m_TaskWorkers.reserve(threadNum);
         m_WorkerThreads.reserve(threadNum);
@@ -334,8 +421,12 @@ namespace thread_management
         }
         for (std::thread& itrThread : m_WorkerThreads)
         {
-            itrThread.join();
+            if (itrThread.joinable())
+                itrThread.join();
         }
+        if (m_Profiler && caprof::Get() == m_Profiler)
+            caprof::Bind(nullptr);
+        m_Profiler = nullptr;
     }
 
     void ThreadManager_Impl::WakeAll()
@@ -468,7 +559,7 @@ namespace thread_management
 
     void TaskParallelFor_Impl::Execute_Internal()
     {
-        CPUTIMER_SCOPE(m_Name.c_str());
+        CA_PROFILE_SCHEDULED_TASK(ParallelFor, "Parallel for");
         if (m_JobCount > 0 && m_Functor != nullptr)
         {
             TaskScheduler_Impl taskScheduler(this, m_OwningManager, m_Allocator);
@@ -575,7 +666,6 @@ namespace thread_management
     }
     void DedicateTaskQueue::InlineWorkLoop(TaskScheduler_Impl* taskScheduler)
     {
-        CPUTIMER_SCOPE("Inline WorkLoop");
         castl::atomic_thread_fence(castl::memory_order_acq_rel);
         while (!(m_Stop || taskScheduler->IsFinished()))
         {
@@ -785,6 +875,7 @@ namespace thread_management
             return;
         if (g_ThreadLocalData.manager != m_OwningManager)
         {
+            CA_PROFILE_SCOPE("Task completion wait");
             m_Completed.wait(lock, [this] { return IsFinished(); });
             return;
         }
@@ -900,10 +991,12 @@ namespace thread_management
     {
         for (;;)
         {
-            CPUTIMER_SCOPE(scheduler ? "Inline WorkLoop" : "Task WorkLoop");
+#if CA_PROFILE_ENABLED
+            ProfileWorkerName();
+#endif
             TaskNode* node = nullptr;
             {
-                CPUTIMER_SCOPE("Idle");
+                CA_PROFILE_SCOPE("Worker queue wait");
                 castl::unique_lock lock(m_WorkerMutex);
                 m_WorkerConditionalVariable.wait(lock, [&] {
                     if (!m_OwningManager->IsRunning() ||
@@ -921,6 +1014,10 @@ namespace thread_management
             }
             if (!node)
                 return;
+#if CA_PROFILE_ENABLED
+            ProfileWorkerName();
+#endif
+            CA_PROFILE_SCOPE("Worker execute");
             node->Execute_Internal();
             node->ReleaseSelf();
         }
@@ -982,12 +1079,3 @@ namespace thread_management
     }
 }
 CA_MODULE_INSTANCE(thread_management::CThreadManager, thread_management::ThreadManager_Impl, ThreadManager);
-
-extern "C"
-{
-    CA_MODULE_API void TryLink(void* pManager)
-    {
-		cacore::IModuleManager* pMgr = static_cast<cacore::IModuleManager*>(pManager);
-        catimer::SetGlobalTimerSystem(pMgr->GetInstance<catimer::TimerSystem>());
-    };
-}

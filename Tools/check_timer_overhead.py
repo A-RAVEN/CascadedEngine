@@ -1,22 +1,16 @@
 """Bounded P0 timer experiment. Replay uses only Python's standard library."""
 import argparse
 import copy
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
-import platform
 import statistics
-import subprocess
 import sys
 from functools import lru_cache
 
-BIN = Path(__file__).resolve().parents[1] / "out/build/x64-relWithDebugInfo/bin"
 FILES = ("TimerAudit.exe", "ThreadManager.dll")
 BATCH = 1024
 SEED = 1729
-TIMEOUT = 15
 MODES = {"direct": ["bare", "off", "default", "advance"], "pool": ["off", "default", "advance"]}
 
 
@@ -36,51 +30,6 @@ def cases(pairs):
         for path, modes in MODES.items():
             for mode in modes if pair % 2 else reversed(modes):
                 yield pair, path, mode, "time"
-
-
-def fingerprints():
-    return {f: hashlib.sha256((BIN / f).read_bytes()).hexdigest() for f in FILES}
-
-
-def capture(case):
-    pair, path, mode, phase = case
-    row = dict(pair=pair, path=path, mode=mode, phase=phase)
-    try:
-        p = subprocess.run([BIN / FILES[0], mode, path, phase], cwd=BIN,
-                           capture_output=True, timeout=TIMEOUT)
-        data = p.stdout
-        row["status"] = "complete" if not p.returncode else f"exit {p.returncode}"
-    except subprocess.TimeoutExpired as exc:
-        data = exc.stdout or b""
-        row["status"] = "timeout"
-    # Ignore module logs, including their raw addresses and ANSI escapes.
-    for line in data.decode(errors="replace").splitlines():
-        if "P0 " not in line:
-            continue
-        kind, *fields = line.split("P0 ", 1)[1].split()
-        try:
-            values = {k: int(v) for k, v in (field.split("=") for field in fields)}
-        except ValueError:
-            row["status"] = "truncated"
-            break
-        row.setdefault(kind, []).append(values)
-    return row
-
-
-def collect(file, pairs):
-    require(5 <= pairs <= 100, "expected 5..100 pairs")
-    meta = dict(format=1, pairs=pairs, config="RelWithDebInfo", clock="steady_clock/ns",
-                system=platform.platform(), cpu=platform.processor(), logical=os.cpu_count(),
-                timeoutSeconds=TIMEOUT, sha256=fingerprints())
-    file.parent.mkdir(exist_ok=True, parents=True)
-    with file.open("w", encoding="utf-8", newline="\n") as out:
-        print(json.dumps(meta), file=out)
-        for case in cases(pairs):
-            row = capture(case)
-            print(json.dumps(row, separators=(",", ":")), file=out, flush=True)
-            if row["status"] != "complete":
-                break
-        require(meta["sha256"] == fingerprints(), "binaries changed during capture")
 
 
 def work(i):
@@ -245,17 +194,12 @@ def self_test(meta, runs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--capture", type=Path, help="write fresh JSONL samples")
-    source.add_argument("--replay", type=Path, help="verify saved JSONL samples")
-    parser.add_argument("--pairs", type=int, default=6)
+    parser.add_argument("--replay", type=Path, required=True, help="verify archived P0 JSONL samples")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
-    file = args.capture or args.replay
+    file = args.replay
     require(not args.summary or args.summary.resolve() != file.resolve(), "summary would overwrite input")
-    if args.capture:
-        collect(file, args.pairs)
     with file.open(encoding="utf-8") as stream:
         meta = json.loads(stream.readline())
         rows = []

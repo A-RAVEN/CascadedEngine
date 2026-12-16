@@ -11,7 +11,6 @@
 #include <CASTL/CASet.h>
 #include <CASTL/CADeque.h>
 #include <GPUGraph.h>
-#include <CATimer/Timer.h>
 #include <ResourceManagement/VulkanFrameManager.h>
 
 namespace graphics_backend

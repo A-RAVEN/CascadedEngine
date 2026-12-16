@@ -1,6 +1,6 @@
 # ProfilerRuntime 接入指南
 
-P1 提供可选的原生插桩框架。宿主选择并持有采集后端，运行时负责采样点注册、事件转发和停止排空。Tracy 接入与旧计时调用点迁移归入 P2。需要同时了解其它运行时模块时可查阅 [引擎设计手册](../docs/design.html#profiler)。
+宿主选择并持有采集后端，运行时负责采样点注册、事件转发和停止排空。线程调度器和两套图形后端使用这套原生接口。下文用最小日志后端演示通用接口。正式采集可使用默认关闭的 [Tracy 后端](../Profiler_Tracy/README.md)，也可查阅 [引擎设计手册](../docs/design.html#profiler)。
 
 ## 在业务代码里插桩
 
@@ -24,6 +24,8 @@ void UpdateVisibility(int visibleCount)
 `CA_PROFILE_THREAD("Render worker")` 由工作线程给自己命名。`CA_PROFILE_FRAME("Simulation frame")` 可标记分组边界，事件配对和排空可独立完成。在关闭或未绑定时，宏跳过参数求值、注册、分配和后端调用，也不读时钟。使用 `target_compile_definitions(MyTarget PRIVATE CA_PROFILE_ENABLED=0)` 可裁剪该目标的插桩，宏参数不会求值。
 
 同一宏位置在每个采集代际缓存一个 `MarkerId`，名称宜使用稳定的字符串。动态名称应显式调用 `RegisterMarker({name, category, function, file, line})`，运行时按这五项的完整内容去重。注册会复制文本，调用期间输入须为有效的 C 字符串。每代最多接受 8192 个不同采样点，每个文本字段最多 1024 字节，四个字段累计最多 1 MiB（含各字段的 NUL）。空或空指针的 `name`、超过上限以及后端拒绝的注册均返回 `0`。新的采集代际须重新注册，宏缓存自动处理这一变化。
+
+自行使用 `caprof::Site` 时，把描述放进延迟工厂，例如 `site.Resolve(*runtime, [&] { return caprof::Marker{name, "Scheduler", function, file, line}; })`。调用方先检查采集已启用。每个 `Site` 每代只缓存一个 ID，因此会变化的名称要走显式注册。
 
 ## 实现采集后端
 

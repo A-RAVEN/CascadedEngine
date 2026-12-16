@@ -77,7 +77,7 @@ namespace graphics_backend
 			return PFrameContext(nullptr, [](FrameContext*) {});
 		}
 		++m_NextSyncContext;
-		graph_probe::Span selected("backendContext", reinterpret_cast<void*>(1 + (m_NextSyncContext - 1) % m_FrameContexts.size()));
+		graph_probe::Span selected(CA_GRAPH_STAGE("backendContext"), reinterpret_cast<void*>(1 + (m_NextSyncContext - 1) % m_FrameContexts.size()));
 		return Acquire(context);
 	}
 
@@ -92,7 +92,7 @@ namespace graphics_backend
 			if (context.IsIdle())
 			{
 				m_NextDeferredContext = (index + 1) % m_DeferredContexts.size();
-				graph_probe::Span selected("backendContext", reinterpret_cast<void*>(m_FrameContexts.size() + index + 1));
+				graph_probe::Span selected(CA_GRAPH_STAGE("backendContext"), reinterpret_cast<void*>(m_FrameContexts.size() + index + 1));
 				return Acquire(context);
 			}
 		}
@@ -105,7 +105,7 @@ namespace graphics_backend
 		if (consumer == producer || value == 0) return S_OK;
 		auto const& queue = consumer == EGPUQueueType::eDirect ? GetApp()->GetDirectQueue() : GetApp()->GetComputeQueue();
 		auto const& fence = producer == EGPUQueueType::eDirect ? m_FrameCounterFence : m_ComputeCounterFence;
-		graph_probe::Span wait("queueWait");
+		graph_probe::Span wait(CA_GRAPH_STAGE("queueWait"));
 		HRESULT const hr = queue->Wait(fence.Get(), value);
 		if (SUCCEEDED(hr)) graph_dependency::Wait(consumer, producer, value);
 		return hr;
@@ -151,7 +151,7 @@ namespace graphics_backend
 		return GPUWaitStatus::Complete;
 	}
 
-	static void WaitForGraphFenceImpl(ID3D12Device* device, ID3D12Fence* fence, uint64_t value, char const* stage)
+	static void WaitForGraphFenceImpl(ID3D12Device* device, ID3D12Fence* fence, uint64_t value, graph_probe::Stage stage)
 	{
 		if (value == 0) return;
 		auto readCompletion = [&]()
@@ -184,13 +184,14 @@ namespace graphics_backend
 
 	void WaitForGraphFence(ID3D12Device* device, ID3D12Fence* fence, uint64_t value)
 	{
-		WaitForGraphFenceImpl(device, fence, value, "gpuQuery");
+		WaitForGraphFenceImpl(device, fence, value, CA_GRAPH_STAGE("gpuQuery"));
 	}
 
 	void FrameContext::GPUWaitIdle()
 	{
-		WaitForGraphFenceImpl(GetDevice().Get(), m_DirectRetirementFence.Get(), m_DirectFenceID, "slotWait");
-		WaitForGraphFenceImpl(GetDevice().Get(), m_ComputeRetirementFence.Get(), m_ComputeFenceID, "slotWait");
+		const auto stage = CA_GRAPH_STAGE("slotWait");
+		WaitForGraphFenceImpl(GetDevice().Get(), m_DirectRetirementFence.Get(), m_DirectFenceID, stage);
+		WaitForGraphFenceImpl(GetDevice().Get(), m_ComputeRetirementFence.Get(), m_ComputeFenceID, stage);
 	}
 
 	bool FrameContext::IsIdle() const
@@ -305,8 +306,8 @@ namespace graphics_backend
 
 	void GPUFrameManager::WaitDrain(D3D12FenceWait const& wait)
 	{
-		WaitForGraphFenceImpl(wait.device.Get(), wait.direct.Get(), wait.points.Value(EGPUQueueType::eDirect), "idleWait");
-		WaitForGraphFenceImpl(wait.device.Get(), wait.compute.Get(), wait.points.Value(EGPUQueueType::eCompute), "idleWait");
+		WaitForGraphFenceImpl(wait.device.Get(), wait.direct.Get(), wait.points.Value(EGPUQueueType::eDirect), CA_GRAPH_STAGE("idleWait"));
+		WaitForGraphFenceImpl(wait.device.Get(), wait.compute.Get(), wait.points.Value(EGPUQueueType::eCompute), CA_GRAPH_STAGE("idleWait"));
 	}
 
 	void GPUFrameManager::WaitIdle()

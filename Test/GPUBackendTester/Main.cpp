@@ -87,8 +87,8 @@
 #include <GPUTiming.h>
 #include <TextureSampler.h>
 #include <CAWindow/WindowSystem.h>
-#include <CATimer/Timer.h>
-#include <TimerSystemEditor/TimerSystem_Impl.h>
+#include "../ProfilerTests/HostProfiler.h"
+
 #include <IOManager/IOManager.h>
 #include <filesystem>
 #include <system_error>
@@ -157,7 +157,7 @@ using namespace library_loader;
 using namespace graphics_backend;
 
 using namespace cawindow;
-using namespace catimer;
+
 using namespace ca_io;
 
 // ---- CRT assert / error auto-dismiss hook ----
@@ -24648,7 +24648,9 @@ int main(int argc, char* argv[])
 	}
 
 	// ---- Initialize TestContext ----
+	HostProfiler profiler;
 	TestContext ctx;
+	HostProfiler::StopBeforeModules stopProfiler;
 	ctx.quiet = quiet;
 	ctx.headlessFrames = headlessFrames;
 	ctx.captureFrame = captureFrame;
@@ -24786,7 +24788,7 @@ int main(int argc, char* argv[])
 		SetEnvironmentVariableA("CASCADED_EDITOR", "1");
 	ctx.pModuleManager = &ctx.moduleManager;
 
-	CA_ADD_MODULE(ctx.pModuleManager, TimerSystem_Impl);
+	if (!profiler.Prepare(ctx.pModuleManager)) return EXIT_FAILURE;
 	CA_ADD_MODULE(ctx.pModuleManager, ThreadManager);
 
 	if (strcmp(backendName.c_str(), "d3d12") == 0)
@@ -24814,6 +24816,7 @@ int main(int argc, char* argv[])
 	CA_ADD_MODULE(ctx.pModuleManager, CefWebView);
 
 	ctx.pModuleManager->LinkModules();
+	if (!profiler.Connect(ctx.pModuleManager)) return EXIT_FAILURE;
 
 	// C# 宿主模块：先打一行"能不能取到 IScriptHost"（csharp-hostfxr-bootstrap 任务 1.2 的验收读数）。
 	// 跨边界调用的真正断言在 TestScriptHost 里（docs/testing.md 的第 ② 层），这里不再自己调 Tick ——
@@ -24844,7 +24847,6 @@ int main(int argc, char* argv[])
 	}
 
 	// ---- Initialize Systems ----
-	SetGlobalTimerSystem(ctx.pModuleManager->GetInstance<catimer::TimerSystem>());
 
 	ctx.pWindowSystem = ctx.pModuleManager->GetInstance<IWindowSystem>();
 	ctx.pThreadManager = ctx.pModuleManager->GetInstance<CThreadManager>();

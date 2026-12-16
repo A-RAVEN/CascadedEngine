@@ -56,16 +56,33 @@ python Tools/check_profiler_cost.py --replay openspec/changes/archive/2026-12-16
 
 基准比较裁剪、停用与计数后端，区分直接双层作用域和四线程短任务。核验事件配对、任务校验和与二进制身份。P1 采集与离线复算均输出 PASS 72 processes, 12 pairs。运行耗时受机器负载影响。
 
-## 旧计时器开销与事件保留（第三层）
+## Tracy 客户端与双后端采集（第二、三层）
 
-在仓库根目录用 `.\build.bat --config RelWithDebInfo` 构建，再运行以下命令。第一条使用原生 TimerAudit.exe 和真实 ThreadManager.dll。第二条只需要 Python 3.10 以上版本。数据和判据见[离线审计报告](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)。
+在仓库根运行。先将 Tracy 0.12.2 的 Windows 发行包解压到 `tmp/tracy/bin`，来源与用法见 [Tracy 接入说明](../Profiler_Tracy/README.md)。脚本校验采集与导出工具摘要。只复算仓库证据时可以直接运行最后一条。
 
 ```powershell
-python Tools/check_timer_overhead.py --capture tmp/timer.jsonl --pairs 6 --summary tmp/timer.json
+.\build.bat --config RelWithDebInfo --render-fixtures
+$bin = 'out/build/x64-relWithDebugInfo/bin'
+& "$bin/ThreadManagerProfilerTests.exe"
+& "$bin/ProfilerGraphProbe.exe"
+Copy-Item "$bin/ProfilerTrace.exe" tmp/tracy/plain.exe
+.\build.bat --config RelWithDebInfo --with-tracy --render-fixtures
+python Tools/check_frame_submission.py
+python Tools/check_tracy.py
+python Tools/check_tracy.py --replay openspec/changes/archive/2026-12-16-integrate-tracy-profiler/evidence/samples.json.gz --output tmp/tracy/replayed
+```
+
+线程测试覆盖休眠、任务异常传播、动态名称上限、唤醒及退出。阶段测试覆盖原有探针、注释、通用插桩三者的八种组合和中途停采。采集脚本默认交替测六轮，可用 `--pairs` 选择 3 到 20 轮，`--tools` 和 `--plain` 分别指定工具和未编入客户端的测试程序。缺少预期区间、连接状态错误、像素或提交数变化时返回非零。实测输出 `PASS CPU trace, disconnect, 2 offscreen backends and 6 cost pairs`。原始文件以 SHA-256 命名，保存在 `tmp/tracy/results`，可能含本地路径，不入库。CSV 以外的线程名与帧标记还可用归档 evidence/check_names.py 读取本次同版轨迹的首块，参数为结果目录，需要 zstandard 0.23.0。
+
+## 旧计时器开销与事件保留（第三层）
+
+P2 已移除旧计时器和 TimerAudit.exe。原始采集命令只适用于 P0 提交 0c6f1c9。当前仓库可用 Python 3.10 以上版本离线复算，数据和判据见[离线审计报告](../openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/audit.html)。新测量使用上一节的 ProfilerBench。
+
+```powershell
 python Tools/check_timer_overhead.py --replay openspec/changes/archive/2026-12-16-audit-legacy-timer-overhead/evidence/samples.jsonl --self-test
 ```
 
-`--capture` 写新样本，`--pairs` 可取 5 到 100，默认 6。每进程限 15 秒与 512 MiB。`--replay` 校验原始记录并输出统计，`--summary` 可将统计写到指定文件。`--self-test` 追加只写不清空、容量保留、接收线程缺失和工作量扰动等对照。归档样本实测输出 `PASS 51 processes, 6 pairs`。核验通过返回 0，超时、中断、工作量不匹配、事件状态错误或样本损坏返回 1，命令参数解析失败返回 2。复现旧计时器积累属于有效测量。
+`--replay` 校验原始记录并输出统计，`--summary` 可将统计写到指定文件。`--self-test` 追加只写不清空、容量保留、接收线程缺失和工作量扰动等对照。归档样本实测输出 `PASS 51 processes, 6 pairs`。核验通过返回 0，超时、中断、工作量不匹配、事件状态错误或样本损坏返回 1，命令参数解析失败返回 2。复现旧计时器积累属于有效测量。
 
 ## 统一约定
 

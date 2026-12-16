@@ -572,8 +572,34 @@ build.bat --config Debug --render-fixtures</code></pre>
 </section>
 <section id="profiler">
 <h2>原生性能采集</h2>
-<p>P1 提供通用的原生插桩接口和可选的 <code>ProfilerRuntime</code>。宿主选定一个后端，主程序与各 DLL 绑定同一个 <code>caprof::IRuntime</code> 实例。Tracy 接入和旧计时调用点迁移归入 P2。</p>
-<p class="links"><a href="#profiler-instrument">写插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
+<p>原生业务使用通用插桩接口。主程序与各 DLL 绑定宿主的同一个 <code>caprof::IRuntime</code> 实例，由宿主决定是否采集。线程调度器和两套图形后端已经接入，Tracy 可作为本地按需采集后端。</p>
+<p class="links"><a href="#profiler-tracy">采集并读取 Tracy 轨迹</a><a href="#profiler-instrument">写插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
+<h3 id="profiler-tracy">捕获一条 Tracy 轨迹</h3>
+<p>从仓库根目录运行下面的可选构建。缺省构建省略 <code>--with-tracy</code>，即可构建无 Tracy 依赖的版本。已编入 Tracy 的测试程序仍需显式设置 <code>CASCADED_PROFILER=Tracy</code> 才会启动客户端。</p>
+<pre><code>.\build.bat --config RelWithDebInfo --with-tracy --render-fixtures</code></pre>
+<p>把 <code>wolfpld/tracy</code> v0.12.2 的 Windows 发布包 <code>windows-0.12.2.zip</code> 解压到 <code>tmp/tracy/bin</code>。该归档的 SHA256 为 <code>2c08cc57752007824c1b83e274d2a075d6f1ab4e1184c6ffb265c695aae1618f</code>。按需客户端接受本机连接，采集端使用同版工具。</p>
+<ol class="flow">
+<li><strong>在第一个 PowerShell 终端启动负载</strong> 设置等待后，短负载会等采集器连接再运行，最长等待 15 秒。
+<pre><code>$env:CASCADED_PROFILER = 'Tracy'
+$env:CASCADED_TRACY_WAIT = '1'
+$env:TRACY_PORT = '8086'
+.\out\build\x64-relWithDebugInfo\bin\ProfilerTrace.exe</code></pre></li>
+<li><strong>在第二个终端连接并保存</strong> 两个终端均从仓库根目录运行。采集进程写出轨迹后再打开它，重跑时换一个输出文件名。
+<pre><code>.\tmp\tracy\bin\tracy-capture.exe -a 127.0.0.1 -p 8086 -o .\tmp\tracy\cpu-demo.tracy</code></pre></li>
+<li><strong>读区间、消息和数值</strong> 命令分别导出逐次区间、数值曲线和消息。也可以在 Tracy GUI 中打开同一轨迹查看线程和帧轨道。
+<pre><code>.\tmp\tracy\bin\tracy-csvexport.exe -u .\tmp\tracy\cpu-demo.tracy
+.\tmp\tracy\bin\tracy-csvexport.exe -u -p .\tmp\tracy\cpu-demo.tracy
+.\tmp\tracy\bin\tracy-csvexport.exe -m .\tmp\tracy\cpu-demo.tracy
+.\tmp\tracy\bin\tracy-profiler.exe .\tmp\tracy\cpu-demo.tracy</code></pre></li>
+</ol>
+<p>查看主线程的 <code>Trace.Root</code>、<code>Trace.Message</code>、值为 42 的 <code>Trace.Count</code> 和 <code>Trace.Frame</code>。在 <code>Trace Worker</code> 线程里，<code>Trace.Child</code> 应在 <code>Trace.Worker</code> 内。要比较停采状态，在原终端清除 <code>CASCADED_PROFILER</code> 和 <code>CASCADED_TRACY_WAIT</code> 再运行。若连接超时，先核对监听端口、工具版本和是否已有采集器占用连接。</p>
+<h3 id="profiler-engine">从任务和图提交中找区间</h3>
+<p>在线程调度器中，<code>Worker execute</code> 表示执行任务，<code>Worker queue wait</code> 表示等队列，<code>Task completion wait</code> 表示等待任务完成。同步区间属于实际执行的线程。任务、并行循环和任务图具备可注册的名称时会显示这些名称，超过动态名称上限后使用固定区间名。</p>
+<p>用 Mesh3D 查看图编译、资源、录制和提交的 CPU 区间。保留上例的 Tracy 变量，分别用 <code>vulkan</code> 和 <code>d3d12</code> 启动下面的用例，并按同样方式捕获到不同文件。</p>
+<pre><code>$env:CASCADED_TEST_VIEWPORT_PROJECT = 'Mesh3D'
+$env:CASCADED_SUBMISSION_PROBE = 'on'
+.\out\build\x64-relWithDebugInfo\bin\GPUBackendTester.exe --test TestViewportGraphs --backend vulkan</code></pre>
+<p>图提交的通用采集、测试探针和 Vulkan NVTX 注释从同一阶段边界各自接收事件。这里开启的提交探针还会输出阶段数据和像素校验。设置 <code>CASCADED_SUBMISSION_WINDOW=1</code> 可改走真实窗口路径并观察呈现阶段。支持 NVTX 的测试构建可用 <code>CASCADED_NSIGHT=1</code> 开启注释。Tracy 所显示的区间是 CPU 耗时。</p>
 <h3 id="profiler-instrument">在任务里写插桩</h3>
 <p>业务目标链接 CMake 接口库 <code>Profiler</code>。函数和词法作用域结束时，宏创建的对象自动结束区间。下面的 <code>UpdateVisibility(42)</code> 会产生两个嵌套区间、一条瞬时标记及一条计数器样本，具体发送的事件取决于后端能力。</p>
 <pre><code>#include &lt;Profiler/Profiler.h&gt;
@@ -645,12 +671,14 @@ int main()
 }</code></pre>
 <p>忽略注册输出，<code>ProfileDemo</code> 依次记录函数区间开始、内层区间开始、内层结束、瞬时标记、函数区间结束。</p>
 <p>传空的后端选择名可保持停用。传非空名称时，必须在候选集合中恰好命中一个后端。找不到或有多个同名候选时，<code>Start</code> 返回 <code>false</code> 并输出诊断，业务继续运行。</p>
+<p>接入 Tracy 的宿主另外链接 <code>Profiler_Tracy</code>。选择该后端时，先调用 <code>caprof::StartTracy()</code>，再用 <code>CA_ADD_MODULE(registry, Profiler_Tracy)</code> 注册工厂。运行时和业务模块随后注册。链接后以 <code>GetInstance&lt;caprof::IBackend&gt;("Tracy")</code> 取得候选，调用运行时的 <code>Start("Tracy", candidates)</code>。可用 <code>caprof::TracyConnected()</code> 查询连接。未选择该后端的宿主无需启动客户端。</p>
 <h3 id="profiler-stop">安全停止和重启</h3>
 <ol class="flow">
 <li><strong>关闭新入口</strong> 宿主调用 <code>Stop()</code>，允许已开启的区间和异步活动继续结束，暂时保留运行时与后端。</li>
 <li><strong>结束调用线程</strong> 让作用域正常退出，并安排异步活动交回令牌，再加入退出的工作线程。</li>
 <li><strong>确认排空</strong> 由控制线程调用 <code>Drain(timeoutMs)</code>，避免在活动作用域中等待自己。返回非零时保留运行时、后端和相关模块，等结束路径完成后重试。只停采且已排空时可用 <code>Start</code> 开启新代际。</li>
 <li><strong>解除绑定并销毁</strong> 排空后在宿主和每个 DLL 中分别调用 <code>caprof::Bind(nullptr)</code>，解除已注册的状态观察者，再按模块注册逆序销毁，使运行时先于后端释放。</li>
+<li><strong>关闭 Tracy 客户端</strong> 若宿主启动过 Tracy，则在模块销毁后调用 <code>caprof::StopTracy()</code>。客户端完全停止后才释放源位置文本。只需停采或更换采集器时，进程可继续持有 Tracy 客户端。</li>
 </ol>
 </section>
 <section id="measure">
