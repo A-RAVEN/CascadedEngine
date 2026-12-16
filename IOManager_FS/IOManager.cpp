@@ -2,7 +2,6 @@
 #include <CASTL/CASet.h>
 #include <CASTL/CAVector.h>
 #include <CASTL/CAList.h>
-#include <ThreadManager.h>
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -185,6 +184,13 @@ namespace ca_io
 		{
 			return m_Chunks.empty();
 		}
+		uint64_t MaxChunkSize() const
+		{
+			uint64_t size = 0;
+			for (auto const& chunk : m_Chunks)
+				size = castl::max(size, chunk.m_ChunkRange.size);
+			return size;
+		}
 		void Clear()
 		{
 			m_Chunks.clear();
@@ -200,7 +206,7 @@ namespace ca_io
 	{
 	public:
 
-		IOBatchImpl(IOManagerImpl* owningManager, castl::string_view filePath, uint64_t fileSize);
+		IOBatchImpl(castl::string_view filePath, uint64_t fileSize);
 		virtual bool Read(uint64_t readSize, void* destination) override;
 		virtual void Seek(uint64_t offset) override;
 		virtual void SubmitAndWait() override;
@@ -208,9 +214,8 @@ namespace ca_io
 		virtual castl::string const& SourcePath() const override { return m_SourcePath; }
 
 		BatchCache m_Batchs;
-		uint64_t m_SubmitCount = 0;
+		uint32_t m_SubmitCount = 0;
 		uint64_t m_FileSize = 0;
-		IOManagerImpl* m_OwningManager;
 		castl::string m_SourcePath;
 	};
 
@@ -233,33 +238,29 @@ namespace ca_io
 		virtual castl::string const& SourcePath() const override { return m_SourcePath; }
 
 		BatchCache m_Batchs;
-		uint64_t m_SubmitCount = 0;
+		uint32_t m_SubmitCount = 0;
 		IOManagerImpl* m_OwningManager;
 		castl::string m_SourcePath;
 		WriteMode m_Mode;
 		bool m_HasWrites = false;
+	private:
+		void WriteToFile(bool replace);
 	};
 
 	class IOManagerImpl : public IOManager
 	{
 	public:
 
-		void Init(cacore::IModuleManager* pModuleManager)
-		{
-			pThreadManager = pModuleManager->GetInstance<thread_management::CThreadManager>();
-		}
-
-		virtual void Initialize(thread_management::CThreadManager* threadManager) override
-		{
-			pThreadManager = threadManager;
-		}
+		// Keep the interface for existing callers. Synchronous batches run on
+		// their caller, which may already be an engine task.
+		void Initialize(thread_management::CThreadManager*) override {}
 
 		virtual castl::shared_ptr<IOBatch> Batch(castl::string_view filePath) override
 		{
 			// design D4：尺寸在批创建时探测一次，探测结果交给批（`Read` 的越界判断用它）；
 			// 探测失败在这里就点名路径抛 `io_error`，不拖到 Submit。
 			const uint64_t fileSize = ProbeSourceFileSize(filePath);
-			return castl::shared_ptr<IOBatch>(new IOBatchImpl(this, filePath, fileSize));
+			return castl::shared_ptr<IOBatch>(new IOBatchImpl(filePath, fileSize));
 		}
 
 		virtual castl::shared_ptr<WBatch> WriteBatch(castl::string_view filePath, WriteMode mode) override
@@ -274,12 +275,11 @@ namespace ca_io
 			})->second;
 		}
 
-		thread_management::CThreadManager* pThreadManager;
 		castl::shared_dic<cacore::PathHash, castl::shared_ptr<castl::mutex>> m_WriteLocks;
 	};
 
-	IOBatchImpl::IOBatchImpl(IOManagerImpl* owningManager, castl::string_view filePath, uint64_t fileSize)
-		: m_Batchs(filePath), m_FileSize(fileSize), m_OwningManager(owningManager), m_SourcePath(filePath)
+	IOBatchImpl::IOBatchImpl(castl::string_view filePath, uint64_t fileSize)
+		: m_Batchs(filePath), m_FileSize(fileSize), m_SourcePath(filePath)
 	{
 	}
 
@@ -306,65 +306,31 @@ namespace ca_io
 	{
 		if (m_Batchs.IsEmpty())
 			return;
-		auto scheduler = m_OwningManager->pThreadManager->NewScheduler();
-		// design D2：任务体内**不抛异常**，失败按值收进 `failureReason`；`WaitAll()` 之后在调用线程统一抛。
-		// 失败时不 `Clear()`：没被填充的读还在队里，清掉等于把"哪些读没做成"也一起丢了。
-		castl::string failureReason;
-		scheduler->NewTask()
-			->Name("IOBatch")
-			->Functor([&]()
-				{
-					std::ifstream file_src(m_Batchs.m_FilePath.string(), std::ios::in | std::ios::binary);
-
-					uint64_t maxChunkSize = 0;
-					for (auto& chunkState : m_Batchs.m_Chunks)
-					{
-						maxChunkSize = castl::max(maxChunkSize, chunkState.m_ChunkRange.size);
-					}
-
-					castl::vector<uint8_t> stageBuffer;
-					stageBuffer.resize(maxChunkSize);
-					if (!file_src.is_open())
-					{
-						// 设计上的 TOCTOU 双保险：创建批之后源文件被删/改权限，这里逮到，
-						// 旧实现是"什么都没读、也不报错"。
-						failureReason = "打不开源文件";
-						return;
-					}
-					file_src.seekg(0, std::ios::beg);
-					for (auto& chunkState : m_Batchs.m_Chunks)
-					{
-						file_src.seekg(chunkState.m_ChunkRange.offset, std::ios::beg);
-						file_src.read(reinterpret_cast<char*>(stageBuffer.data()), chunkState.m_ChunkRange.size);
-						// design D2 的读写中途检查：`gcount()` 不等于这一块的请求尺寸就是短读
-						// （创建批之后源文件被截短的 TOCTOU）。旧实现会把 stage 里的残渣静默抄进目标内存。
-						const uint64_t bytesRead = static_cast<uint64_t>(file_src.gcount());
-						if (bytesRead != chunkState.m_ChunkRange.size)
-						{
-							failureReason = "源文件读不足（偏移 ";
-							failureReason += std::to_string(chunkState.m_ChunkRange.offset);
-							failureReason += "、请求 ";
-							failureReason += std::to_string(chunkState.m_ChunkRange.size);
-							failureReason += " 字节、实际读到 ";
-							failureReason += std::to_string(bytesRead);
-							failureReason += " 字节；创建批之后源文件被截短？）";
-							return;
-						}
-						for (auto& read : chunkState.m_Reads)
-						{
-							size_t localOffset = read.offset - chunkState.m_ChunkRange.offset;
-							memcpy(read.destination, stageBuffer.data() + localOffset, read.size);
-						}
-					}
-					file_src.close();
-					m_Batchs.Clear();
-				});
-		scheduler->WaitAll();
 		++m_SubmitCount;
-		if (!failureReason.empty())
+		// Reopen at submission time. A file may have disappeared or changed
+		// since Batch() probed its size. Keep the queue intact on failure.
+		std::ifstream file_src(m_SourcePath, std::ios::binary);
+		if (!file_src.is_open())
+			throw io_error(MakeIoErrorMessage("批读提交失败", m_SourcePath, "打不开源文件"));
+
+		castl::vector<uint8_t> stageBuffer(m_Batchs.MaxChunkSize());
+		for (auto const& chunk : m_Batchs.m_Chunks)
 		{
-			throw io_error(MakeIoErrorMessage("批读提交失败", m_SourcePath, failureReason));
+			auto const& range = chunk.m_ChunkRange;
+			file_src.seekg(range.offset, std::ios::beg);
+			file_src.read(reinterpret_cast<char*>(stageBuffer.data()), range.size);
+			const uint64_t bytesRead = static_cast<uint64_t>(file_src.gcount());
+			if (bytesRead != range.size)
+			{
+				auto reason = "源文件读不足（偏移 " + std::to_string(range.offset)
+					+ "、请求 " + std::to_string(range.size) + " 字节、实际读到 "
+					+ std::to_string(bytesRead) + " 字节；创建批之后源文件被截短？）";
+				throw io_error(MakeIoErrorMessage("批读提交失败", m_SourcePath, reason));
+			}
+			for (auto const& read : chunk.m_Reads)
+				memcpy(read.destination, stageBuffer.data() + (read.offset - range.offset), read.size);
 		}
+		m_Batchs.Clear();
 	}
 
 	// Caller holds the path lock. A failed probe is not proof of equality: let
@@ -409,87 +375,54 @@ namespace ca_io
 		return cursor == chunk->m_ChunkRange.size;
 	}
 
+	void WriteBatchImpl::WriteToFile(bool replace)
+	{
+		std::ofstream file_src;
+		if (replace)
+			file_src.open(m_SourcePath, std::ios::binary | std::ios::trunc);
+		else
+		{
+			// app creates a missing file without truncating existing bytes.
+			std::ofstream create(m_SourcePath, std::ios::binary | std::ios::app);
+			create.close();
+			file_src.open(m_SourcePath, std::ios::binary | std::ios::in | std::ios::out);
+		}
+		if (!file_src.is_open())
+			throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, "打不开写目标"));
+
+		castl::vector<uint8_t> stageBuffer(m_Batchs.MaxChunkSize());
+		for (auto const& chunk : m_Batchs.m_Chunks)
+		{
+			auto const& range = chunk.m_ChunkRange;
+			file_src.seekp(range.offset, std::ios::beg);
+			for (auto const& part : chunk.m_Reads)
+				memcpy(stageBuffer.data() + (part.offset - range.offset), part.destination, part.size);
+			file_src.write(reinterpret_cast<char*>(stageBuffer.data()), range.size);
+			if (!file_src.good())
+			{
+				auto reason = "写失败（偏移 " + std::to_string(range.offset)
+					+ "、请求 " + std::to_string(range.size) + " 字节之后流状态变坏）";
+				throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, reason));
+			}
+		}
+		file_src.flush();
+		if (!file_src.good())
+			throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, "flush 之后流状态变坏"));
+	}
+
 	void WriteBatchImpl::SubmitAndWait()
 	{
 		const bool replace = m_Mode != WriteMode::Update;
 		if (m_Batchs.IsEmpty() && !replace)
 			return;
-		auto scheduler = m_OwningManager->pThreadManager->NewScheduler();
-		// design D2/D4 的写侧：目标打不开、`write()` / `flush()` 之后流状态失败，都在任务体内按值收下，
-		// `WaitAll()` 之后在调用线程抛 `io_error` 点名路径。旧实现两种失败都是静默丢弃已排队的写。
-		castl::string failureReason;
-		scheduler->NewTask()
-			->Name("IOBatch")
-			->Functor([&]()
-				{
-					auto mutex = m_OwningManager->GetWriteMutex(m_Batchs.m_FilePath);
-					castl::lock_guard lock(*mutex);
-					if (m_Mode == WriteMode::ReplaceIfChanged && MatchesCompleteFile(m_SourcePath, m_Batchs))
-					{
-						m_Batchs.Clear();
-						return;
-					}
-					// Keep the path lock across the write, release the OS handle when the batch finishes.
-					std::ofstream file_src;
-					if (replace)
-						file_src.open(m_SourcePath, std::ios::binary | std::ios::trunc);
-					else
-					{
-						// app creates a missing file without truncating existing bytes.
-						std::ofstream create(m_SourcePath, std::ios::binary | std::ios::app);
-						create.close();
-						file_src.open(m_SourcePath, std::ios::binary | std::ios::in | std::ios::out);
-					}
-
-					uint64_t maxChunkSize = 0;
-					for (auto& chunkState : m_Batchs.m_Chunks)
-					{
-						maxChunkSize = castl::max(maxChunkSize, chunkState.m_ChunkRange.size);
-					}
-
-					castl::vector<uint8_t> stageBuffer;
-					stageBuffer.resize(maxChunkSize);
-					if (!file_src.is_open())
-					{
-						// 父目录不存在、路径是目录、没有写权限：`ofstream` 打开就失败。
-						failureReason = "打不开写目标";
-						return;
-					}
-					file_src.seekp(0, std::ios::beg);
-					for (auto& chunkState : m_Batchs.m_Chunks)
-					{
-						file_src.seekp(chunkState.m_ChunkRange.offset, std::ios::beg);
-						for (auto& read : chunkState.m_Reads)
-						{
-							size_t localOffset = read.offset - chunkState.m_ChunkRange.offset;
-							memcpy(stageBuffer.data() + localOffset, read.destination, read.size);
-						}
-						file_src.write(reinterpret_cast<char*>(stageBuffer.data()), chunkState.m_ChunkRange.size);
-						if (!file_src.good())
-						{
-							failureReason = "写失败（偏移 ";
-							failureReason += std::to_string(chunkState.m_ChunkRange.offset);
-							failureReason += "、请求 ";
-							failureReason += std::to_string(chunkState.m_ChunkRange.size);
-							failureReason += " 字节之后流状态变坏）";
-							return;
-						}
-					}
-					file_src.flush();
-					if (!file_src.good())
-					{
-						failureReason = "flush 之后流状态变坏";
-						return;
-					}
-					m_Batchs.Clear();
-				});
-		scheduler->WaitAll();
 		++m_SubmitCount;
-		if (!failureReason.empty())
-		{
-			throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, failureReason));
-		}
-		// Later submits on this batch may append more ranges, including an empty final flush.
+		auto mutex = m_OwningManager->GetWriteMutex(m_Batchs.m_FilePath);
+		castl::lock_guard lock(*mutex);
+		if (m_Mode != WriteMode::ReplaceIfChanged || !MatchesCompleteFile(m_SourcePath, m_Batchs))
+			WriteToFile(replace);
+
+		// Consume pending ranges and replacement mode only after a successful flush.
+		m_Batchs.Clear();
 		m_Mode = WriteMode::Update;
 		m_HasWrites = false;
 	}

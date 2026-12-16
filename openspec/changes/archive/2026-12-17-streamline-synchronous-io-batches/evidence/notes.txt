@@ -1,0 +1,12 @@
+2026-12-17 · I3
+
+编译 cmake --build out/build/x64-relWithDebugInfo --target SyncIOTests。旧 IOManager_FS.dll 来自 8563ab6，SHA-256 136ac52283fa1e7e33f5346b099f770d0db68355fae00ae37ada57ada3e0071d，本机新模块 dcc20a2ac05fa1e836867b7d11386753843ff86b2c1151926f5b768a042f63c6。两版只切换 DLL，未提交二进制。由项目根执行本目录 measure.py <旧模块路径> <尚不存在的结果文件>，两次各 10 对 × 2 个后台数。保存 round1.csv 和 round2.csv。
+工作集为同一路径反复读写。建批、输入准备、结果逐字节检查不计时。每个进程每组先热身 12 次，再测 4 KiB 各 256 个、1 MiB 各 64 个样本。共 80 进程，102400 个计时样本，four 每样本包含同一个批内四次连续提交。按每对进程的 P50、P95 分别计算新/旧减一，报告配对中位数。
+四后台下两轮 4 KiB 的 P50 / P95 变化
+read    -45.36% / -49.21%   -37.92% / -35.46%
+four    -42.67% / -52.22%   -41.15% / -46.52%
+equal   -46.84% / -55.83%   -47.57% / -53.44%
+replace -10.19% /  +1.26%    -8.69% /  +5.29%
+四后台 1 MiB 的分四次读 P50 -14.95% 与 -22.18%，完整替换 -7.43% 与 +0.61%。零后台 4 KiB 单次读 -13.79% 与 -1.44%，1 MiB 完整替换 -4.59% 与 +4.75%。认为四后台小批有稳定收益，采用同步直调。无后台和大文件写入没有全面收益，特别保留完整替换 P95 反向读数。没有测冷盘、真实帧率和其他排队任务的机会成本。
+从 bin 运行 SyncIOTests.exe standalone，只加载 IOManager_FS。CASCADED_WORKERS=0 或 4 各运行 verify。三次均通过短读和失败后同批重试、计数、空替换、偏移写和 8 轮四写者；后两次各 32 个独立外层任务完成。
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 通过。开启 CASCADED_AUDIT_SOURCE_RETIREMENT，GPUBackendTester.exe --backend vulkan 或 d3d12 --headless 10 分别运行 TestIOErrorChannel、TestCSharpResourceFactory、TestCSharpImporter、TestGeneratedAssetCodecs、TestSourceImporters 共 10 次均 pass。

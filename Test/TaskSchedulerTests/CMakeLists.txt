@@ -2,6 +2,11 @@ add_executable(TaskSchedulerTests Main.cpp)
 target_link_libraries(TaskSchedulerTests PRIVATE ThreadManager_Interface)
 add_dependencies(TaskSchedulerTests ThreadManager)
 
+# Same CPU-only host for paired file-backend measurements and contract checks.
+add_executable(SyncIOTests EXCLUDE_FROM_ALL SyncIO.cpp)
+target_link_libraries(SyncIOTests PRIVATE IOManager)
+add_dependencies(SyncIOTests ThreadManager IOManager_FS)
+
 add_executable(ThreadManagerProfilerTests Profiler.cpp)
 target_link_libraries(ThreadManagerProfilerTests PRIVATE ThreadManager_Interface ProfilerRuntime)
 add_dependencies(ThreadManagerProfilerTests ThreadManager)
