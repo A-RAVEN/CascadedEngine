@@ -8,6 +8,10 @@ T4b，依赖 T4a。RunAsync 与 ParallelMapAsync 已能交付结果，普通 Tas
 
 ## Decisions
 
+### 执行前复核（2026-12-17）
+
+T4a 的 PostContinuation 将接纳与回调退出分开计数。每次 GetAwaiter 创建独立等待状态，成功时总是入队，已取消的请求可直接在 GetResult 观察取消。拒绝时由等待状态保存异常并恢复失败路径，禁止从 OnCompleted 抛出普通投递异常。实际游戏程序集验证使用 TestScopedScriptTasks 的准备和应用两个阶段，在两次 Tick 之间由原生测试宿主显式限量推进主队列，避免主线程同步阻塞自身。
+
 ### 显式切换语义
 
 建议在 scene.Tasks 上提供 SwitchToMainThread、SwitchToWorker、SwitchTo(executor)，支持 CancellationToken。使用自定义 awaitable 将状态机续体直接交给 T4a。仅完成 TaskCompletionSource 会让恢复位置受外部上下文影响。首版即使同目标也排队，保证串行通道 FIFO，并避免内联递归。串行意味着互斥，连续两次可能由不同 Worker 执行。

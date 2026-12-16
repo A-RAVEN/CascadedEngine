@@ -21,9 +21,9 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Length is < 2 or > 3 || !uint.TryParse(args[1], out uint requested) || requested > 64 ||
-            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity" or "continuation")))
+            (args.Length == 3 && args[2] is not ("missing" or "duplicate" or "affinity" or "continuation" or "awaiters")))
         {
-            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation]");
+            Console.Error.WriteLine("Usage: ThreadManagedBench <WorkerTestHost.dll> <workers> [missing|duplicate|affinity|continuation|awaiters]");
             return 2;
         }
 
@@ -31,11 +31,17 @@ internal static class Program
         {
             using var host = new WorkerHost(args[0], requested);
             bool continuation = args.Length == 3 && args[2] == "continuation";
-            host.Start(continuationChecks: continuation);
+            bool awaiters = args.Length == 3 && args[2] == "awaiters";
+            host.Start(continuationChecks: continuation || awaiters);
             Check(host.Count == requested && !host.IsCurrentWorker, "Unexpected worker capacity or owner thread.");
             if (continuation)
             {
                 ContinuationChecks.Run(host);
+                return 0;
+            }
+            if (awaiters)
+            {
+                AwaiterChecks.Run(host);
                 return 0;
             }
             SceneRuntime.Register(SceneModel.Create("thread throughput"));

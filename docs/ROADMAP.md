@@ -250,7 +250,7 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 | T3a | `add-native-execution-dispatch` | 35 分钟 | +0:35 | 已归档。主线程、纯后台和具名队列共用 TryPost，已验证拒绝回滚、回调重入及关停排空。 |
 | T3b | `integrate-native-execution-schedulers` | 55 分钟 | +1:30 | 已归档。可选 ThreadManager_Execution 已通过调度组合、停止、同步销毁和双路径网格加载对照。 |
 | T4a | `add-managed-continuation-dispatch` | 45 分钟 | +2:15 | 已归档。V3 桥接覆盖主线程推进、后台与串行投递，已验证停帧排空和旧程序集释放。 |
-| T4b | `add-managed-execution-awaiters` | 45 分钟 | +3:00 | 在 scene.Tasks 上显式切换主线程、后台及串行执行器，验收玩法和渲染脚本。 |
+| T4b | `add-managed-execution-awaiters` | 45 分钟 | +3:00 | 已归档。scene.Tasks 已支持三种显式切换，真实玩法与渲染脚本通过双后端像素和关停校验。 |
 | T5 | `evaluate-managed-execution-composition` | 30 分钟 | +3:30 | 比较异步工厂、Task.WhenAll 与延迟组合原型，给出选型结论。 |
 
 T5 只做选型。记录可复现的表达缺口、生命周期正确性和成本证据后，再决定是否为公开组合接口另行立项。保留对零后台拒绝、关停时主线程推进、旧程序集释放、小批投递波动及 T1 单后台整图成本的回归检查。

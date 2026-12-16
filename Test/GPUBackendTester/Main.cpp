@@ -8558,7 +8558,7 @@ void TestScopedScriptTasks(TestContext& ctx)
             if (!handle) throw std::runtime_error("script task test event");
         }
         ~Event() { CloseHandle(handle); }
-    } ready("Ready"), stopped("Stopped"), release("Release");
+    } ready("Ready"), applied("Applied"), stopped("Stopped"), release("Release");
     struct Cleanup
     {
         ~Cleanup()
@@ -8596,6 +8596,14 @@ void TestScopedScriptTasks(TestContext& ctx)
     {
         tick(green ? "prepare-green" : "prepare-red");
         require(WaitForSingleObject(ready.handle, 10000) == WAIT_OBJECT_0, "no completion between frames");
+        // The CPU work must progress without Tick. Only the final script
+        // continuation needs the same bounded pump the editor uses.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (WaitForSingleObject(applied.handle, 1) != WAIT_OBJECT_0)
+        {
+            require(std::chrono::steady_clock::now() < deadline, "main script continuation timed out");
+            ctx.pThreadManager->PumpMainThread(64);
+        }
         tick(green ? "apply-green" : "apply-red");
         pixels(green);
     }

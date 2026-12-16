@@ -309,6 +309,50 @@ std::optional&lt;int&gt; Combine(thread_management::CThreadManager&amp; threads)
 <p>要切换执行位置，用同一作用域构造目标调度器，例如 <code>ExecutionScheduler main{scope, ExecutionTarget::Main()}</code>，在汇合后接 <code>| ex::continues_on(main)</code>。具名目标使用 <code>ExecutionTarget::Named("AssetDecode")</code>。若后续步骤依赖主线程，须保留主线程推进能力。不要在它上面阻塞等待自身。手动连接时，操作状态要存活到唯一终态，且线程池要比作用域活得更久。</p>
 <p>成功时执行目标处的下一步。启动前或实际执行前观察到停止请求、作用域取消或停接时，调度操作交付停止结果。已开始的计算自行协作取消。无后台容量、目标无效或发布失败会交付 <code>DispatchError</code>，可读其 <code>result</code>。业务步骤抛出的错误保留原异常。错误和停止的处理代码不能假定已到达目标队列。</p>
 
+<h3 id="managed-await">C# 脚本怎样切换到后台、串行通道和主线程？</h3>
+<p>下面的例子由场景拥有者创建一次。每次调用传入独立的输入快照和一个同步提交动作。计算在引擎后台 Worker 上进行。所有共享缓存的调用都经过同一个串行执行器，最后切回主线程，检查场景仍有效才写入。</p>
+<pre><code>using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Scripting.Managed;
+using Scripting.Managed.Scene;
+
+public sealed class SceneScores
+{
+    private readonly ScriptTaskScope tasks;
+    private readonly ScriptExecutor serial;
+    private readonly Dictionary&lt;string, int&gt; scores = new();
+
+    public SceneScores(Scene scene)
+    {
+        tasks = scene.Tasks;
+        serial = tasks.CreateSerialExecutor();
+    }
+
+    public async Task&lt;bool&gt; UpdateAsync(string id, int[] snapshot,
+        Action&lt;int&gt; apply, CancellationToken token = default)
+    {
+        await tasks.SwitchToWorker(token);
+        int sum = 0;
+        foreach (int value in snapshot)
+        {
+            token.ThrowIfCancellationRequested();
+            tasks.Token.ThrowIfCancellationRequested();
+            sum = checked(sum + value);
+        }
+
+        await tasks.SwitchTo(serial, token);
+        scores[id] = sum;
+        int count = scores.Count;
+
+        await tasks.SwitchToMainThread(token);
+        return tasks.TryCommit(() =&gt; apply(count));
+    }
+}</code></pre>
+<p>等待返回的 Task 并处理失败。不要在需要推进主线程队列的线程上调用 <code>Wait()</code> 或 <code>.Result</code>。同目标切换也会排队。串行通道保证一个同步片段结束后才进入下一段，物理线程可能变化。普通 <code>await</code> 会结束当前片段，下一段如有位置要求，须再次显式切换。</p>
+<p>跨场景执行器引发 <code>ArgumentException</code>。没有后台容量时请求 Worker 会观察到 <code>InvalidOperationException</code>。令牌或场景在切换前、排队时被取消，等待处会抛出 <code>OperationCanceledException</code>，可在 <code>finally</code> 中清理。异常路径不保证目标线程。执行位置与场景访问权限独立，游戏脚本仍需遵守提交和资源寿命规则。</p>
+
 <h3 id="managed-dispatch">脚本停止后，谁来恢复正在等待的代码？</h3>
 <p>每次场景激活有自己的 <code>ScriptTaskScope</code>。同一程序集产生的操作还共同计入一个工作组。后台计算可独立推进，主线程恢复依靠宿主处理主队列。串行执行器只保证同一通道内回调依次执行。</p>
 <ol class="flow">

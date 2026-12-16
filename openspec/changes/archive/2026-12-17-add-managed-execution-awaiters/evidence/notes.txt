@@ -1,0 +1,7 @@
+2026-12-17 · T4b
+
+x64-relWithDebugInfo。首次仅运行常规 build.bat，宿主选取的 render-fixtures/Mesh3D/GameScripts.dll 仍为旧版本，不会发出 Applied 信号，Vulkan 超时。已使用 build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 重新编译全部夹具并确认产物时间。变更该程序集的用例时必须重新构建此夹具。
+
+GPUBackendTester --test TestScopedScriptTasks --backend vulkan 或 d3d12 --headless 10，两个后端均通过。工作线程无 Tick 完成，串行整理后主线程恢复，位置与可见性通过串行校验，读回为预期红、绿及失败后绿色。关停时 queued、running、retained、groups、publishing 全部为零。Tools/check_game_modules.py --backend vulkan --build-dir out/build/x64-relWithDebugInfo 的真实编辑器停止、关窗、回滚、恢复和重载通过。
+
+ThreadManagedBench.dll WorkerTestHost.dll <后台数> awaiters 在 0、1、4 后台各 15 个进程通过，包括取消、拒绝后复用、跨代、普通 await 及串行 FIFO。相同配置下 continuation 各 2 次通过，原有吞吐基准 1、4、8 后台通过。网页中的 SceneScores 示例单独提取并引用本次 Scripting.Managed.dll 编译，零错误零警告。

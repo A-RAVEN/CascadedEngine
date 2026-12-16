@@ -30,6 +30,23 @@ namespace Scripting.Managed
         public CancellationToken Token => lifetime.Token;
         public ScriptExecutor CreateSerialExecutor() => new(this);
 
+        /// <summary>Queue the next synchronous segment on the host's main thread.</summary>
+        public ScriptSwitch SwitchToMainThread(CancellationToken token = default)
+            => new(this, true, null, token);
+
+        /// <summary>Queue the next synchronous segment on any engine background worker.</summary>
+        public ScriptSwitch SwitchToWorker(CancellationToken token = default)
+            => new(this, false, null, token);
+
+        /// <summary>Queue the next synchronous segment on this activation's serial executor.</summary>
+        public ScriptSwitch SwitchTo(ScriptExecutor executor, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(executor);
+            if (executor.Owner != this)
+                throw new ArgumentException("Executor belongs to another scene activation.", nameof(executor));
+            return new(this, false, executor, token);
+        }
+
         // Registration is serialized with Close. Publishing and invoking the
         // continuation must not require the activation or admission lock.
         internal void PostContinuation(bool main, ScriptExecutor executor, Action resume)

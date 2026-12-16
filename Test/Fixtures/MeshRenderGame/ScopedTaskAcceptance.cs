@@ -163,14 +163,32 @@ namespace CascadedGame
 
         private static async Task<Draw[]> Prepare(ScriptTaskScope scope, Input[] snapshot, bool green)
         {
+            int owner = Environment.CurrentManagedThreadId;
+            await scope.SwitchToWorker();
+            Worker();
             var positions = scope.ParallelMapAsync(snapshot, (v, ct) => v.X + 1);
             var visible = scope.ParallelMapAsync(snapshot, (v, ct) => green ? !v.Visible : v.Visible);
             await Task.WhenAll(positions, visible).ConfigureAwait(false);
-            return await scope.RunAsync(ct =>
+            await scope.SwitchTo(scope.CreateSerialExecutor());
+            Worker();
+            var draws = snapshot.Select((v, i) => new Draw(v.Id, positions.Result[i], visible.Result[i], green)).ToArray();
+            using (var ready = Event("Ready")) ready.Set();
+            await scope.SwitchToMainThread();
+            Check(Environment.CurrentManagedThreadId == owner, "scene continuation resumed off the host thread");
+            Check(scope.TryCommit(() =>
             {
-                Worker();
-                return snapshot.Select((v, i) => new Draw(v.Id, positions.Result[i], visible.Result[i], green)).ToArray();
-            }, scope.CreateSerialExecutor()).ConfigureAwait(false);
+                for (int i = 0; i < draws.Length; ++i)
+                {
+                    var entity = scene.Entities[i];
+                    var draw = draws[i];
+                    Check(entity.Id == draw.Id && draw.X == (int)entity.Transform.Rotation.z + 1,
+                          "serial gameplay oracle");
+                    entity.Transform.Rotation.z = draw.X;
+                    entity.MeshRenderer = draw.Visible ? Cascaded.Samples.Mesh3D.MeshPrimitives.Triangle("Shaders/Test/TestSimpleTriangle",
+                        SceneValues.Vec(draw.Green ? 0 : 1, draw.Green ? 1 : 0, 0)) : null;
+                }
+            }), "apply to live scene");
+            return draws;
         }
 
         private static EventWaitHandle Event(string suffix) => EventWaitHandle.OpenExisting(
@@ -193,7 +211,12 @@ namespace CascadedGame
             {
                 var input = scene.Entities.Select((e, i) => new Input(e.Id, (int)e.Transform.Rotation.z, i == 0)).ToArray();
                 pending = Prepare(scene.Tasks, input, phase == "prepare-green");
-                pending.ContinueWith(_ => { using var ready = Event("Ready"); ready.Set(); }, TaskScheduler.Default);
+                pending.ContinueWith(result =>
+                {
+                    if (!result.IsCompletedSuccessfully) { using var ready = Event("Ready"); ready.Set(); }
+                    using var applied = Event("Applied");
+                    applied.Set();
+                }, TaskScheduler.Default);
             }
             else if (phase == "apply-red" || phase == "apply-green")
             {
@@ -201,20 +224,6 @@ namespace CascadedGame
                 Draw[] draws = pending.GetAwaiter().GetResult();
                 string visible = draws.Single(d => d.Visible).Id;
                 Check(visible == scene.Entities[phase == "apply-red" ? 0 : 1].Id, "visibility oracle");
-                Check(scene.Tasks.TryCommit(() =>
-                {
-                    for (int i = 0; i < draws.Length; ++i)
-                    {
-                        var entity = scene.Entities[i];
-                        var draw = draws[i];
-                        Check(entity.Id == draw.Id && draw.X == (int)entity.Transform.Rotation.z + 1,
-                              "serial gameplay oracle");
-                        // Keep the test triangles at z=0, store gameplay state in rotation.
-                        entity.Transform.Rotation.z = draw.X;
-                        entity.MeshRenderer = draw.Visible ? Cascaded.Samples.Mesh3D.MeshPrimitives.Triangle("Shaders/Test/TestSimpleTriangle",
-                            SceneValues.Vec(draw.Green ? 0 : 1, draw.Green ? 1 : 0, 0)) : null;
-                    }
-                }), "apply to live scene");
                 EngineLog.Write("ScopedTasks " + phase + " visible=" + visible);
             }
             else if (phase == "stale" || phase == "fault")
