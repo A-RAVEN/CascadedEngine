@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Samples/Ecs/Movement/Movement.csproj" />
+    <Reference Include="Scripting.Managed" Condition="'$(GameHostAssembly)' != ''" HintPath="$(GameHostAssembly)" />
   </ItemGroup>
 </Project>

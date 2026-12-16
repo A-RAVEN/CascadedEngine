@@ -1,0 +1,13 @@
+2026-12-17 · T7a
+
+从仓库根目录用 RelWithDebInfo 宿主及 Release 基准复现。
+.\build.bat --with-tracy --offline-fetch --no-configure
+$bin=(Resolve-Path out/build/x64-relWithDebugInfo/bin).Path
+dotnet build Test/EcsBenchmark/EcsBenchmark.csproj -c Release "-p:GameHostAssembly=$bin/Scripting.Managed.dll" -p:NuGetAudit=false
+dotnet Test/EcsBenchmark/bin/Release/net8.0/EcsBenchmark.dll out/build/x64-relWithDebugInfo/bin/WorkerTestHost.dll --verify-only
+python -B Tools/compare_execution_workloads.py <本目录> --replay
+去掉 --replay 会重新采样并更新原始样本。重新采样建议先在临时目录复制 plan.json 和 intro.html，按新结果修订文字。
+
+整库 BUILD SUCCESSFUL，EcsBenchmark 编译零错误，原有异步成功、取消、作用域结束、实体复用、速度改动及随后激活通过。T7a 仅测所有者工作，用真实快照、场景作用域和投影，分段实现逐项失效校验与 World.Set，数值计算在所有者线程执行。每组 5 次预热、30 次稳定单步。每次在计时之外独立检查精确位置、速度、修订增量和映射。20 个进程共 6000 帧，逐帧核对各阶段总额，整数纳秒舍入差不超过 5 ns，计划、校验和与测前测后产物哈希一致。报告离线重放通过。
+16,384 实体稠密组，逐项查找相较批量查询总时长 P50 增 24.39%，P95 增 33.29%，P95 噪声界 16.12%，5 对同向。稀疏组 P50 增 39.99%，P95 增 41.26%，P95 噪声界 3.97%。65,536 稠密及稀疏组 P95 无定论。
+下一步仅变更写回，保持输入、投影、修订语义及每个实体的正确性验证。先要求 16,384 和 65,536 稠密组的含投影总耗时 P50 越过同版噪声且至少 4/5 同向，审查 P95、分配及稀疏组，再决定是否用于示例。另行评估按需投影。
