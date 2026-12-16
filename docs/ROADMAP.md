@@ -290,9 +290,13 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | T8 | `audit-task-dispatch-overheads` | 05:45 | 已归档。确认预建任务逐项发布时重复建表，512 项稳定申请约 7.44 MB，后续单独优化。 |
 | T9 | `validate-scene-visibility-preparation` | 06:35 | 已归档。两后端 11,520 个计时帧逐帧匹配。32 组总耗时中位数均无确定收益，维持原策略。 |
 | T10 | `validate-multi-texture-loading` | 07:05 | 已归档。四后台线程下，2 或 4 张需解码时联合加载 P50 下降约 42% 至 69%。全部驻留时串行更快。 |
-| T8b | `optimize-explicit-task-submission` | 07:25 | 优化显式提交重复建表，保护部分提交、重复输入和原有顺序。 |
+| T8b | `optimize-explicit-task-submission` | 07:25 | 已归档。单节点和同序整批不再重建集合。512 项逐个提交总耗时 P50 下降约 93% 至 97%，发布阶段分配中位数为零。 |
 | T7c | `evaluate-selective-scene-projection` | 07:45 | 按需投影，与完整投影对照低匹配负载、场景重排与外部编辑。 |
 | T8c | `audit-managed-task-dispatch` | 08:00 | 拆分托管小批投递与分配，保留零后台和作用域失效检查。 |
+| M1 | `decouple-array-ref-from-vulkan` | 05:20 | 消除通用数组视图首尾访问对 Vulkan 宏和预编译头的依赖。 |
+| T9b | `measure-compact-visibility-results` | 06:10 | 按块仅交回可见项，复用 T9 的输入与像素判据，比较总耗时。 |
+| T10b | `measure-cache-aware-resource-loading` | 06:50 | 补一张纹理未命中的边界，验证先查驻留状态、只分发重任务的策略。 |
+| E0b | `audit-graph-binding-read-access` | 07:30 | 复核只读绑定访问与容器耦合，保护公开兼容性与两端绘制结果。 |
 
 ### 游戏运行时与编辑器的后续方向
 

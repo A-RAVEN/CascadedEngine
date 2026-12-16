@@ -40,6 +40,12 @@ def collect(plan):
         runs = []
         for variant, pair, side, actual in schedule(group):
             cmd = [arg.replace("{variant}", actual) for arg in group["cmd"]]
+            # Compare two builds of the same workload without changing its timing code.
+            if "executables" in group:
+                require(cmd[0] == "{binary}" and set(group["executables"]) == set(group["variants"]),
+                        "need one binary per version")
+                cmd[0] = group["executables"][actual]
+                require(cmd[0] in before, "versioned binary missing from fingerprints")
             env = {key: value.replace("{variant}", actual) for key, value in group.get("env", {}).items()}
             proc = subprocess.run(cmd, cwd=ROOT, env={**os.environ, **env}, capture_output=True, timeout=90)
             # Native module registration can leave an ANSI reset before the first record.
@@ -49,6 +55,9 @@ def collect(plan):
             if proc.returncode or not rows:
                 raise RuntimeError(f"{cmd} failed ({proc.returncode})\n{lines[-4:]}\n"
                                    + proc.stderr.decode("utf8", "replace")[-1500:])
+            if "executables" in group:
+                for row in rows:
+                    row["workload"], row["variant"] = row["variant"], actual
             index_run(group, rows, actual)
             runs.append([variant, pair, side, actual, rows])
         print(group["name"], group["workers"], "workers", len(runs), "processes", flush=True)
@@ -61,6 +70,8 @@ def index_run(group, rows, actual):
     result = {}
     for row in rows:
         require(row["workers"] == group["workers"] and row["variant"] == actual, "identity mismatch")
+        if "executables" in group:
+            require(row["workload"] == group["workload"], "different workload between binaries")
         require(type(row["participants"]) is int and 0 <= row["participants"] <= row["workers"] + 1,
                 "invalid participant count")
         key = row["case"], row["n"]

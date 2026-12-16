@@ -1,0 +1,220 @@
+{
+  "title": "T8b · 显式提交改动前后",
+  "config": "2026-12-17 · Ryzen 9 7945HX · Windows x64 · RelWithDebInfo · .NET 8 Release · Tracy 未连接",
+  "files": [
+    "tmp/thread-review/t8baseline/TaskDispatch.exe",
+    "tmp/thread-review/t8baseline/fmt.dll",
+    "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe",
+    "out/build/x64-relWithDebugInfo/bin/fmt.dll"
+  ],
+  "groups": [
+    {
+      "name": "显式提交 · 逐个",
+      "workers": 1,
+      "cmd": [
+        "{binary}",
+        "1",
+        "single"
+      ],
+      "variants": [
+        "before",
+        "after"
+      ],
+      "cases": [
+        [
+          "prepared",
+          1
+        ],
+        [
+          "prepared",
+          8
+        ],
+        [
+          "prepared",
+          32
+        ],
+        [
+          "prepared",
+          128
+        ],
+        [
+          "prepared",
+          512
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "exact": true,
+        "worker_only": true
+      },
+      "expected": {
+        "prepared/1": 1,
+        "prepared/8": 36,
+        "prepared/32": 528,
+        "prepared/128": 8256,
+        "prepared/512": 131328
+      },
+      "executables": {
+        "before": "tmp/thread-review/t8baseline/TaskDispatch.exe",
+        "after": "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe"
+      },
+      "workload": "single"
+    },
+    {
+      "name": "显式提交 · 同序整批",
+      "workers": 1,
+      "cmd": [
+        "{binary}",
+        "1",
+        "batch"
+      ],
+      "variants": [
+        "before",
+        "after"
+      ],
+      "cases": [
+        [
+          "prepared",
+          1
+        ],
+        [
+          "prepared",
+          8
+        ],
+        [
+          "prepared",
+          32
+        ],
+        [
+          "prepared",
+          128
+        ],
+        [
+          "prepared",
+          512
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "exact": true,
+        "worker_only": true
+      },
+      "expected": {
+        "prepared/1": 1,
+        "prepared/8": 36,
+        "prepared/32": 528,
+        "prepared/128": 8256,
+        "prepared/512": 131328
+      },
+      "executables": {
+        "before": "tmp/thread-review/t8baseline/TaskDispatch.exe",
+        "after": "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe"
+      },
+      "workload": "batch"
+    },
+    {
+      "name": "显式提交 · 逐个",
+      "workers": 4,
+      "cmd": [
+        "{binary}",
+        "4",
+        "single"
+      ],
+      "variants": [
+        "before",
+        "after"
+      ],
+      "cases": [
+        [
+          "prepared",
+          1
+        ],
+        [
+          "prepared",
+          8
+        ],
+        [
+          "prepared",
+          32
+        ],
+        [
+          "prepared",
+          128
+        ],
+        [
+          "prepared",
+          512
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "exact": true,
+        "worker_only": true
+      },
+      "expected": {
+        "prepared/1": 1,
+        "prepared/8": 36,
+        "prepared/32": 528,
+        "prepared/128": 8256,
+        "prepared/512": 131328
+      },
+      "executables": {
+        "before": "tmp/thread-review/t8baseline/TaskDispatch.exe",
+        "after": "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe"
+      },
+      "workload": "single"
+    },
+    {
+      "name": "显式提交 · 同序整批",
+      "workers": 4,
+      "cmd": [
+        "{binary}",
+        "4",
+        "batch"
+      ],
+      "variants": [
+        "before",
+        "after"
+      ],
+      "cases": [
+        [
+          "prepared",
+          1
+        ],
+        [
+          "prepared",
+          8
+        ],
+        [
+          "prepared",
+          32
+        ],
+        [
+          "prepared",
+          128
+        ],
+        [
+          "prepared",
+          512
+        ]
+      ],
+      "min_samples": 32,
+      "require": {
+        "exact": true,
+        "worker_only": true
+      },
+      "expected": {
+        "prepared/1": 1,
+        "prepared/8": 36,
+        "prepared/32": 528,
+        "prepared/128": 8256,
+        "prepared/512": 131328
+      },
+      "executables": {
+        "before": "tmp/thread-review/t8baseline/TaskDispatch.exe",
+        "after": "out/build/x64-relWithDebugInfo/bin/TaskDispatch.exe"
+      },
+      "workload": "batch"
+    }
+  ]
+}

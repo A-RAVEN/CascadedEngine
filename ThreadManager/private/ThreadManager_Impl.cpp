@@ -8,9 +8,9 @@
 #include <charconv>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <unordered_set>
-#include <stdexcept>
 #include <iostream>   // 旧头删掉之后要自己带（本文件用了 castl::cout / std::cerr）
 
 namespace thread_management
@@ -1022,23 +1022,42 @@ namespace thread_management
 
     void TaskScheduler_Impl::Submit(castl::array_ref<TaskBase*> nodes, bool submitAll)
     {
-        castl::vector<TaskBase*> batch;
+        if (!submitAll && nodes.size() == 0) return;
+
+        // Detach before publishing. Workers may recycle a node immediately after it
+        // runs, so the two publication loops must not borrow either input array.
+        TaskBase* single = nullptr;
+        castl::vector<TaskBase*> detached;
+        std::span<TaskBase* const> batch;
         {
             castl::unique_lock guard(m_Mutex);
-            if (submitAll)
-                batch.swap(m_SubTasks);
+            if (m_SubTasks.empty()) return;
+            if (!submitAll && nodes.size() == 1)
+            {
+                auto it = std::find(m_SubTasks.begin(), m_SubTasks.end(), *nodes.begin());
+                if (it == m_SubTasks.end()) return;
+                single = *it;
+                m_SubTasks.erase(it);
+                batch = {&single, 1};
+            }
+            else if (submitAll || (nodes.size() == m_SubTasks.size() &&
+                     std::equal(nodes.begin(), nodes.end(), m_SubTasks.begin())))
+            {
+                detached.swap(m_SubTasks);
+                batch = detached;
+            }
             else
             {
-                // Remove prepared nodes before publishing: a worker can recycle
-                // them as soon as its functor completes.
+                // Arbitrary subsets may reorder, repeat or include unrelated nodes.
                 std::unordered_set<TaskBase*> remaining(m_SubTasks.begin(), m_SubTasks.end());
-                batch.reserve(nodes.size());
+                detached.reserve((std::min)(nodes.size(), m_SubTasks.size()));
                 for (auto* node : nodes)
                 {
                     if (remaining.erase(node))
-                        batch.push_back(node);
+                        detached.push_back(node);
                 }
                 std::erase_if(m_SubTasks, [&](TaskBase* node) { return !remaining.contains(node); });
+                batch = detached;
             }
             m_PendingTaskCount += static_cast<int32_t>(batch.size());
         }

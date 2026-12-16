@@ -192,6 +192,54 @@ namespace
         return first == 1 && implicit == 1;
     }
 
+    bool selection(CThreadManager& manager)
+    {
+        // Only main-queue work so the observed order is also the publication order.
+        int sequence = 0;
+        auto scheduler = manager.NewScheduler();
+        auto other = manager.NewScheduler();
+        auto record = [&](int id) { return [&, id] { sequence = sequence * 10 + id; }; };
+        auto* foreign = other->NewTask()->MainThread()->Functor(record(9));
+        auto* a = scheduler->NewTask()->MainThread()->Functor(record(1));
+        auto* b = scheduler->NewTask()->MainThread()->Functor(record(2));
+        auto* c = scheduler->NewTask()->MainThread()->Functor(record(3));
+        auto* d = scheduler->NewTask()->MainThread()->Functor(record(4));
+        scheduler->Execute({foreign}, true);
+        scheduler->Execute({nullptr}, true);
+        if (sequence) return false;
+        scheduler->Execute({b}, false);
+        scheduler->Execute({}, true);
+        if (sequence != 2) return false;
+        // Same length as the remaining list, but duplicates must not consume c.
+        scheduler->Execute({d, d, a}, true);
+        if (sequence != 241) return false;
+        scheduler->Execute({nullptr, foreign, c, c}, true);
+        other->WaitAll();
+        if (sequence != 24139) return false;
+
+        sequence = 0;
+        a = scheduler->NewTask()->MainThread()->Functor(record(1));
+        b = scheduler->NewTask()->MainThread()->Functor(record(2));
+        c = scheduler->NewTask()->MainThread()->Functor(record(3));
+        scheduler->Execute({c, a, b}, true);
+        if (sequence != 312) return false;
+        sequence = 0;
+        a = scheduler->NewTask()->MainThread()->Functor(record(1));
+        b = scheduler->NewTask()->MainThread()->Functor(record(2));
+        c = scheduler->NewTask()->MainThread()->DependsOn(a)->Functor(record(3));
+        scheduler->Execute({c}, false);
+        scheduler->Execute({a, b}, true);
+        if (sequence != 123) return false;
+
+        sequence = 0;
+        scheduler->NewTask()->MainThread()->Functor(record(1));
+        b = scheduler->NewTask()->MainThread()->Functor(record(2));
+        scheduler->NewTask()->MainThread()->Functor(record(3));
+        scheduler->Execute({b}, true);
+        scheduler->WaitAll();
+        return sequence == 213;
+    }
+
     bool nested(CThreadManager& manager)
     {
         auto scheduler = manager.NewScheduler();
@@ -252,6 +300,7 @@ int main(int argc, char** argv)
     else if (name == "event-frame") ok = crossFrame(*manager);
     else if (name == "batches") ok = batches(*manager);
     else if (name == "mixed") ok = mixed(*manager);
+    else if (name == "selection") ok = selection(*manager);
     else if (name == "nested") ok = nested(*manager);
     else if (name == "split-dependency") ok = splitDependency(*manager);
     else if (name == "executors") ok = executors(*manager);

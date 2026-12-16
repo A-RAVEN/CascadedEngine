@@ -1,0 +1,5 @@
+2026-12-17 · T8b
+
+RelWithDebInfo，stdexec 关闭，Tracy 未连接。基线为 15e3b0f 加 selection 回归，先构建 TaskSchedulerTests TaskLifecycle TaskDispatch TaskDispatchAlloc TaskLatency。保存后三个程序及 fmt.dll 到 tmp/thread-review/t8baseline，确认可独立运行。候选复用选项并重建 WorkerTestHost、ThreadManagerProfilerTests。通用 array_ref::front 在无 Vulkan 宏的线程管理器中无法实例化，因此在已验证长度为 1 的分支使用 *begin()。公共头的模块耦合另行修复。
+python -B Tools/check_task_scheduler.py --exe out/build/x64-relWithDebugInfo/bin/TaskSchedulerTests.exe --lifecycle，在两个版本均通过 19 组检查。TaskDispatch 及 TaskDispatchAlloc 的 missing、duplicate、affinity、checksum 八项反例返回 6。ThreadManagerProfilerTests 和 ThreadManagedBench 的 continuation、awaiters 在 0、1、4、8 后台预算均通过。build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功。
+python -B Tools/compare_execution_workloads.py <本 evidence 目录> 对照 80 个进程共 12,800 批稳定样本。每版本另跑 python -B Tools/audit_dispatch_costs.py <本 evidence 目录>/before --bin tmp/thread-review/t8baseline 以及 <本 evidence 目录>/after --bin out/build/x64-relWithDebugInfo/bin，共 44 个诊断进程。上述报告均可加 --replay 复算。512 项的提交线程发布阶段分配为零的批数，单后台逐项 93/96、整批 96/96，四后台逐项 93/96、整批 94/96。未承诺零分配，逐项仍有线性查找与删除成本。
