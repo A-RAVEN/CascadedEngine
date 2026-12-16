@@ -57,7 +57,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 
 | 文档 | 职责（写什么 / 不写什么） | 必须更新的时候 | 过期怎么发现 |
 |---|---|---|---|
-| `docs/ROADMAP.md` | 只写阶段与方向。**不写任务、不写欠账、不写改动细节** | 一个 change 归档时；阶段状态变化时；下一阶段立项时 | `python Tools/check_roadmap.py`（规格见该文件第五节，**脚本尚未实现**） |
+| `docs/ROADMAP.md` | 只写阶段与方向。**不写任务、不写欠账、不写改动细节** | 一个 change 归档时，阶段状态变化时，下一阶段立项时 | `python -B Tools/check_roadmap.py`（检查范围见该文件第五节） |
 | `openspec/changes/<change>/tasks.md` | 唯一进度事实源 | 每做完一条，当轮就勾 | `openspec instructions apply --change <名字> --json` 的 remaining |
 | `docs/backlog.md` | 只放跨 change 的账。**不抄改法与验收**（那是 `tasks.md` 的事） | 发现跨 change 未修项时；修好即删该条 | 每条「相关」点名的路径能 `Test-Path` |
 | `TODO/<序号>-<kebab>.md` 与 `TODO/README.md` | 设计笔记，不构成要求 | 新增 / 升级 / 废弃一篇时，同步索引与状态栏 | 索引里列出的文件名都存在 |

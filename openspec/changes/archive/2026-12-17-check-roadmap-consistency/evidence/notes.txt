@@ -1,0 +1,10 @@
+2026-12-17 · N1
+
+原版检测到第 94 行 render-interface-merge 旧路径和维护节的文字示例 docs/....md。已核对实际归档为 2026-11-06，并将两处示例显式改写成尖括号模板。同步实际成果和更新时间，保留独立的 3D 方向改动。
+python -B Tools/check_roadmap.py
+在仓库根、子目录、单独的暂存路线图副本检查，均得到 paths=54 stage2=6 stage3=1 archived=23 errors=0（归档前）。工作区原文件检查前后字节一致。
+python -B Tools/test_check_roadmap.py
+python -B -m unittest Tools.test_check_roadmap
+两种入口各九组通过。初次按模块运行缺少相对导入，已兼容。包括模板、代码段、跨仓库路径、缺失归档、错误日期或近似名称、缺表、勾选和总数错误、空任务、未完成与缺少近期归档的负例。
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures
+BUILD SUCCESSFUL。网页手册的站内锚点及资源均存在。
