@@ -1,0 +1,5 @@
+2026-12-17 · N2
+
+08:30 复核。前 32 个独立提交对应 32 份主规范，逐项 openspec validate --type spec --strict --no-interactive 通过。build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功。独立校验 S4d 的两份 results.json，各有 16 个不同名称，全部 pass 且退出码为零。未开启桌面套件。
+python -B Tools/check_roadmap.py 输出 paths=54 stage2=6 stage3=1 archived=32 errors=0，python -B Tools/test_check_roadmap.py 共 9 项通过。手册 115 个唯一目标与 114 个链接核对通过，包括页内锚点和本地资源，不链接源码或 Markdown。
+路线图仅校准本轮已验收的历史待办及本轮表。未暂存并行 3D 编辑。原时间窗 02:01 至 08:01。读取到的系统时钟从 07:52 跳到 08:25，最后两项为逾期收尾。

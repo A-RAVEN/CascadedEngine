@@ -113,7 +113,7 @@
 
 **场景首切片已落地（2026-11-22）**：change `csharp-scene-foundation` 14/14 完成并归档到 `openspec/changes/archive/2026-11-22-csharp-scene-foundation/`（提交 `664d664`）——C# 场景框架（`Scripting/Managed/Scene/`）：Scene/Entity/Transform/MeshRenderer 模型（实体持久 uuid）、手写 System.Text.Json 序列化（formatVersion=1，Load 只验格式、资源存在性渲染期校验、按名持久化不存句柄）、SceneRuntime 生命周期（UserScript.OnStart/OnUpdate + Host.Tick 下传 dt）、每帧场景→图翻译（Transform+内联三角形，按 ShaderPath 分组）。新主规范 `openspec/specs/csharp-scene/spec.md`（5 要求/12 场景）+ `csharp-script` RENAMED+MODIFIED（入口扩生命周期，原 5 场景保留+4 新）。验收：两后端 19/19、序列化往返 54 字段零差异、两档红态可失败、截图视觉验收（交互窗口蓝底红三角）、既有 18 与基线零差异、绑定基线 0/0/0、codegen 77 份逐字节不变；顺带修 editor 批 1.11 遗留静态页判据 CWD bug。**定位（2026-11-22 与用户厘清）**：场景不是引擎核心概念，是叠在核心（渲染图/实体组件/资源身份）之上的"可编辑可存盘对象集合"包装层；首切片把它做成显式 Scene 容器是偏重选择，后续可弱化为"实体集合快照"。本切片只做最小（无父子层级/相机/任意网格/材质/真 ECS），那些是阶段 5 后续。
 
-排期后续方向（用户 2026-11-11 指示记入）：**I/O 与资源管理层的正确性基础**。现状三层（`Interface/IOManager` 批式读写接口 → `IOManager_FS` 实现 → `GeneralResources` 资源注册表与导入）有两类地基级缺陷：其一，读越界与文件打不开被静默吞掉（`IOBatchImpl::Read` 越界直接 `return`、读任务打不开文件无错误通道）；其二，流式反序列化无边界检查（`CodeGenSerialization.h` 读对象流式分支无条件返回成功，`TResource::Deserialize` 又忽略 `deserialize` 的返回值——截短或损坏的资产文件会静默把垃圾灌进 `ShaderLibrary`）。切法从小到大、各自独立可验：先做 I/O 错误通道与资源反序列化边界检查——**已兑现（2026-11-17）**：change `io-error-channel` 14/14 完成并归档到 `openspec/changes/archive/2026-11-17-io-error-channel/`，新主规范 `openspec/specs/io-error-channel/spec.md`（三要求八场景）生效；六条失败判据红绿闭环、两后端全量各 17/17、生成物逐字节不变。第二项 `CACore/header/FileLoader.h` 同族静默失败修复**已兑现（2026-11-21）**：随合并批 `failure-visibility-hygiene`（14/14，归档 `openspec/changes/archive/2026-11-21-failure-visibility-hygiene/`）完成——三函数失败抛 `cacore::file_error` 点名路径（零活跃调用方，语义由 CoreTests 钉死），新主规范 `openspec/specs/fileloader-error-channel/spec.md` 生效；同批另完成 tester 输出卫生（test_output 跑前清日志保留 json/png、capture 误用/越界警告，主规范 `openspec/specs/tester-output-hygiene/spec.md`）、绑定产物闸门精确文件名（`csharp-bindings` 主规范同步）、spin_check 按 change 定位与过期文档路径修复。其后依次为 `SerializeAll` 增量回写与源删除清产物、假异步清理与读侧句柄缓存（纯性能，可缓）、资源身份重设计（内容哈希/依赖记录，编辑器与热重载需要时再做）。定位：I/O 批处理与导入器属引擎核心，留在 C++；"哪些资产存在、谁引用谁"的登记策略未来可按本阶段口径澄清的同原则坐 C#；若 C# 脚本需加载贴图/网格，`ResourceManagingSystem` 是后续绑定接口的候选——这是该模块与阶段 5 的真实接口点。
+排期后续方向（用户 2026-11-11 指示记入）：**I/O 与资源管理层的正确性基础**。现状三层（`Interface/IOManager` 批式读写接口 → `IOManager_FS` 实现 → `GeneralResources` 资源注册表与导入）有两类地基级缺陷：其一，读越界与文件打不开被静默吞掉（`IOBatchImpl::Read` 越界直接 `return`、读任务打不开文件无错误通道）；其二，流式反序列化无边界检查（`CodeGenSerialization.h` 读对象流式分支无条件返回成功，`TResource::Deserialize` 又忽略 `deserialize` 的返回值——截短或损坏的资产文件会静默把垃圾灌进 `ShaderLibrary`）。切法从小到大、各自独立可验：先做 I/O 错误通道与资源反序列化边界检查——**已兑现（2026-11-17）**：change `io-error-channel` 14/14 完成并归档到 `openspec/changes/archive/2026-11-17-io-error-channel/`，新主规范 `openspec/specs/io-error-channel/spec.md`（三要求八场景）生效；六条失败判据红绿闭环、两后端全量各 17/17、生成物逐字节不变。第二项 `CACore/header/FileLoader.h` 同族静默失败修复**已兑现（2026-11-21）**：随合并批 `failure-visibility-hygiene`（14/14，归档 `openspec/changes/archive/2026-11-21-failure-visibility-hygiene/`）完成——三函数失败抛 `cacore::file_error` 点名路径（零活跃调用方，语义由 CoreTests 钉死），新主规范 `openspec/specs/fileloader-error-channel/spec.md` 生效；同批另完成 tester 输出卫生（test_output 跑前清日志保留 json/png、capture 误用/越界警告，主规范 `openspec/specs/tester-output-hygiene/spec.md`）、绑定产物闸门精确文件名（`csharp-bindings` 主规范同步）、spin_check 按 change 定位与过期文档路径修复。2026-12-17 的 I1、I3、I4 已实现相同内容免重写、文件批同步直调和单次解码内复用文件流。I2 证明单独移走文件会被旧登记重建。自动清理仍需先解决来源记录、发布代次和外部编辑保护。资源身份与依赖记录另行设计。定位：I/O 批处理与导入器属引擎核心，留在 C++；"哪些资产存在、谁引用谁"的登记策略未来可按本阶段口径澄清的同原则坐 C#；若 C# 脚本需加载贴图/网格，`ResourceManagingSystem` 是后续绑定接口的候选——这是该模块与阶段 5 的真实接口点。
 
 排期后续方向（用户 2026-11-23 裁定「按你建议的来」，已立 change `csharp-resource-asset-foundation`）：**C# 资源资产层地基**。前两批（`csharp-reverse-interface-binding`、`resource-importer-refactor`）把机制做完（对称工厂 + 拉取式导入器 + 反向绑定），但真实资产仍只有 ShaderLibrary——贴图/网格进不来、C# 脚本加载不了资产。本批方向：① 宿主层加一个 C# 可调的**注册表窄面**（工厂注册/资源新建/查询/释放/落盘/路径查询；资源注册表本体与所有权规矩不动，GeneralResources 核心零改动——窄面坐宿主层，因为跨模块句柄解析能力本来就在那里）；② C# 定义贴图/网格资源类型（继承反向基类 ResourceBase、持字节数据、自定义序列化格式）与工厂；③ **C# 自读加载**（读文件→解析→经工厂新建→填数据；替换语义与导入器管线同构），不走引擎 Deserialize 路径。渲染消费走现有正向绑定（CreateGPUTexture + 图内缓冲绑定）。明确不做：反向 Deserialize（IOBatch 问不到剩余长度，另立批）、C++ 贴图/网格类型、PNG/OBJ 等源文件导入器（机制已就绪，另立批）、内容哈希身份/异步加载/热重载。**已兑现（2026-11-23）**：change `csharp-resource-asset-foundation` 22/22 完成并归档到 `openspec/changes/archive/2026-11-23-csharp-resource-asset-foundation/`——宿主层门面 `cs_script::IResourceRegistry`（九方法、错误通道 1001/1014、同路径守卫）+ C# Texture2D/Mesh 资产（CATX/CAMH 格式）与自读加载（先解析后释放，失败不毁旧资产）+ 渲染消费两后端真实像素过；生成器两处受控扩展（1014 作用域错误码、字符串两段式返回带参，既有产物逐字节不变）；新主规范 `csharp-resource-registry`（6 要求/18 场景）+ `csharp-asset-layer`（6 要求/13 场景）；基线 218→221，各接口产物逐字节不变、聚合差异逐处指认。
 
@@ -188,7 +188,7 @@ Clear、TwoPass2D 和 Mesh3D 通过 RegisterGraph 录制，宿主只在输出有
 
 | 顺序 | 优先级 | OpenSpec 变更 | 目标与先后关系 |
 | --- | --- | --- | --- |
-| E0 | P0 | `optimize-gpu-graph-binding-containers` | 已归档（2026-12-13）。内联表减少分配但改变公开类型，兼容写入方案收益不稳定。保留原表和分表、全图基准，后续单独评审只读访问接口。 |
+| E0 | P0 | `optimize-gpu-graph-binding-containers` | 已归档（2026-12-13）。内联表减少分配但改变公开类型，兼容写入方案收益不稳定。保留原表和分表、全图基准。E0b 已评估只读访问接口，保留直接读取。 |
 | E1 | P0 | `reserve-gpu-graph-draws` | 已归档（2026-12-13）。原生可选预留，字段按数量、GPR2 按预扫描有界预留。单批万条的原生、字段和回放中位数下降约 29% 至 37%。 |
 | E2 | P0 | `reduce-gpu-graph-copies` | 已归档（2026-12-13）。生成解码器转移独占记录，公开接口保留快照。相对 E1，万条绘制的字段解码中位数再降 48% 至 54%，GPR2 回放再降 41% 至 47%。修复 D3D12 索引缓冲字节偏移。 |
 | F | P1 | `reduce-graph-recorder-allocations` | 已归档（2026-12-13）。生成录制器内联短记录、分段保存大批次，保留快照和资源检查。万条共享名称绑定的托管分配下降约 67%，原生提交另由 G 分析。 |
@@ -239,7 +239,7 @@ ThreadManager 统一管理 CPU 线程预算和执行队列。模块描述工作�
 | T1 | `harden-thread-manager-lifecycle` | 已归档（2026-12-16）。后台预算、队列校验、主线程推进、失败与取消传播、关停排空已接入。编辑器热重载和双后端脚本任务已验证。 |
 | T2 | `optimize-thread-manager-scheduling` | 已归档（2026-12-16）。[线程管理与使用示例](design.html#thread-management) 覆盖就绪后串行和按容量动态领块。[T1 与 T2 配对对照](../openspec/changes/archive/2026-12-16-optimize-thread-manager-scheduling/evidence/report.html) 记录采用与撤回的策略。 |
 
-第一批保留现有 TaskGraph 和 C# 公开接口。以四后台、1,024 个独立轻计算索引为例，两次五对复测中 ParallelFor 的配对耗时中位数分别下降 95.9% 和 96.6%。整图提交、单节点提交、唤醒和托管投递仍需独立取证。保留共享队列与合格成员唤醒机制，暂缓工作窃取。
+第一批保留现有 TaskGraph 和 C# 公开接口。以四后台、1,024 个独立轻计算索引为例，两次五对复测中 ParallelFor 的配对耗时中位数分别下降 95.9% 和 96.6%。整图、单节点、唤醒和托管投递已在 T8 系列对照。T8b 优化显式提交，托管粒度仍由负载决定。保留共享队列与合格成员唤醒机制，暂缓工作窃取。
 
 #### 第二批 · C++ 与 C# 异步接口（已完成，2026-12-17）
 
@@ -313,12 +313,12 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | I4 | `verify-generated-resource-stream-reads` | 07:51 | 已归档。修正 TResource 读取变长字段时的就绪顺序。单条记录复用文件流，已验证 16,384 个元素、空记录和文件替换，普通批仍延迟填充。 |
 | S4c | `verify-shader-mount-version-errors` | 07:53 | 已归档。挂载双端正反顺序 4/4 通过，版本、字段数、目标和摘要独立验收。静默套件另发现网格诊断异常，转 S4d。 |
 | S4d | `verify-mesh-shader-failure-routing` | 07:57 | 已归档。08:28 收尾。按帧核对缺参、三项有效绘制和背景像素，双端静默回归 32/32 通过，无窗口或前台激活。 |
-| N2 | `reconcile-engine-delivery-records` | 07:59 | 用独立回归复核本轮交付记录，校准路线图中已过时的待办和网页索引，区分生产改动与实验。 |
+| N2 | `reconcile-engine-delivery-records` | 07:59 | 已归档。08:30 收尾。复核 32 项前序规范、双端 32 项静默记录和网页导航，校准旧待办。原计划结束时间 08:01，最后两项逾期。 |
 
 ### 游戏运行时与编辑器的后续方向
 
 1. **托管游戏模块已归档（2026-12-12）。** 工程按脚本版本登记能力，按游戏会话创建实例。跨包依赖、停止试玩、重载失败回退和旧版本释放已在编辑器验证。[接入示例](game-modules.md) · [验收记录](../openspec/changes/archive/2026-12-12-add-managed-game-modules/evidence/verification.md)
-2. **可选 ECS 原型已归档（2026-12-12）。** 独立玩法包提供速度和移动系统，按 UUID 将位置投影到试玩副本。简单移动默认用串行批量查询。后续优先评估按需投影和减少分块写回成本，再决定是否扩展并行接口。[验收与基准](../openspec/changes/archive/2026-12-12-add-managed-ecs-prototype/evidence/verification.md)
+2. **可选 ECS 原型已归档（2026-12-12）。** 独立玩法包提供速度和移动系统，按 UUID 将位置投影到试玩副本。简单移动默认用串行批量查询。T7b 已实现完整查询批量校验和写回，T7c 可指定参与投影的实体，默认移动仍为串行。[验收与基准](../openspec/changes/archive/2026-12-12-add-managed-ecs-prototype/evidence/verification.md)
 3. **让组件进入编辑和存盘流程。** 复用现有 C# 生成读写代码，验证自定义组件在 Inspector 编辑、场景保存重开、试玩副本和脚本重载中的一致性。随后按内容需要扩展 Prefab、引用和包自带的编辑器面板。
 4. **用验证游戏检验模块组合。** 玩法可以提前选定。用真实场景验证物理、渲染与玩法系统的数据交换，按测量结果推进并行与存储优化，最终在阶段 7 验证独立发布。
 
@@ -332,13 +332,13 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 引擎的资源、组件、场景与脚本接口均按数据依赖和访问权限组织并发。执行任务的线程可由调度器选择；需要排序的操作只在它们共享的数据上协调。
 
-1. **异步资源加载原型已验证。** `ThreadManager` 和 NVIDIA `stdexec` 在同一组引擎 worker 上各通过 12 轮 CAMH 加载、跨线程消费和场景关闭验收。当前这条资源链建议沿用 `ThreadManager`，以后用多资源依赖汇合的真实工作量复评 sender 组合。帧内短任务仍单独用分块 `ParallelFor` 比较帧耗时。[选型与复跑记录](../openspec/changes/archive/2026-12-06-prototype-async-resource-loading/evidence/results.md)
+1. **异步资源加载原型已验证。** `ThreadManager` 和 NVIDIA `stdexec` 在同一组引擎 worker 上各通过 12 轮 CAMH 加载、跨线程消费和场景关闭验收。当前这条资源链建议沿用 `ThreadManager`，T6b、T10 与 T10b 已对照依赖汇合与驻留情况，尚未切换默认加载策略。帧内短任务仍单独用分块 `ParallelFor` 比较帧耗时。[选型与复跑记录](../openspec/changes/archive/2026-12-06-prototype-async-resource-loading/evidence/results.md)
 2. **C# 场景脚本任务接口已通过验收。** 脚本通过 `scene.Tasks` 提交计算、分块并行处理数据、组合依赖，并按需选择串行执行器。调用方能取得结果、异常或取消状态。场景关闭时取消所属任务，待运行中的托管回调结束后释放其引用。
 
    真实玩法脚本在四个引擎 worker 上分块计算，按实体 ID 核对的结果与串行计算一致。渲染脚本切换可见实例后，Vulkan 和 D3D12 均读回了预期像素。计算失败和旧场景关闭后的写入次数均为零。[任务接口规范](../openspec/specs/scoped-script-tasks/spec.md) · [验收与复跑记录](../openspec/changes/archive/2026-12-06-add-scoped-script-tasks/evidence/results.md)
 
 3. **C# 结构化资源的编译期序列化已通过验收。** 游戏程序集中的模型显示配置由 Roslyn 生成强类型读写、工厂和登记代码；改名后可读旧文件，字段不支持时在构建阶段定位。Vulkan 和 D3D12 均验证了实际落盘、损坏文件保留旧资源，以及 CATX/CAMH 历史字节兼容。[验收与复跑记录](../openspec/changes/archive/2026-12-06-generate-csharp-asset-codecs/evidence/results.md)
-4. **双后端日常 GPU 回归已通过静默验收。** 原生绘制与 C# 场景网格均可离屏读回，窗口呈现和交互验证走显式桌面入口。供人观察的三角形、纹理与材质演示后续可整理为按需启动的 C# 示例合集。[回归入口与复跑方法](testing.md)
+4. **双后端日常 GPU 回归已通过静默验收。** 原生绘制与 C# 场景网格均可离屏读回，窗口呈现和交互验证走显式桌面入口。三角形、纹理与材质示例已收录在 [C# 渲染示例](design.html#render-gallery)，离屏回归通过，交互窗口仍需人工观察。[回归入口与复跑方法](testing.md)
 5. **让一个真实对象走完场景编辑流程（已归档）。** 游戏和编辑器可以从同一个 SceneAsset 创建独立场景实例。CEF 资产浏览器支持打开场景和放入已导入的 OBJ，Inspector 可按实体 UUID 编辑 Position 并保存。Vulkan 和 D3D12 均已验证两个同名实体的独立移动、保存失败重试及关闭重开后的画面。[编辑器场景验收](../openspec/changes/archive/2026-12-07-edit-scene-meshes-in-editor/evidence/verification.md) · [运行时网格验收](../openspec/changes/archive/2026-12-07-render-referenced-scene-meshes/evidence/results.md)
 6. **基础 3D 绘制与相机已迁入 Mesh3D 示例。** C# 游戏按实体 UUID 选取透视相机，SceneView 独立绕转、平移和缩放。两者复用局部网格与不透明绘制路径，支持完整模型变换及跨着色器的深度遮挡。[相机验收](../openspec/changes/archive/2026-12-07-add-scene-camera-rendering/evidence/verification.md)
 7. **统一窗口输入与编辑器文本输入（已归档）。** 编辑器的中文资产搜索、视口拖拽和玩法焦点隔离已验收。玩法通过游戏会话的更新上下文读取动作。设备来源、玩家分配和接收目标分别表达；跨场景持有、失焦释放及无窗口来源均已验收。后续接手柄时验证模拟轴与断连，接触屏时验证多指独立捕获。[输入验收](../openspec/changes/archive/2026-12-08-route-window-input/evidence/README.md) · [设备接入设计](../openspec/changes/archive/2026-12-08-route-window-input/design.md)

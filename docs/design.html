@@ -79,6 +79,15 @@
 </figure>
 <p class="caption">图 01 &nbsp;·&nbsp; 职责分层。点击层名进入章节。纯 C# 的 ECS 库可以独立使用。</p>
 <p>第一次写工程时，先选一个可观察的结果。要看到颜色，可以直接<a href="#render">搭建清屏管线</a>。只想验证玩法，可以先<a href="#ecs">让一个实体移动半秒</a>，这条路径不需要 GPU。</p>
+<h3 id="development-guide">按开发任务查找</h3>
+<table><thead><tr><th>想做什么</th><th>上手步骤</th><th>验证方法和限制</th></tr></thead><tbody>
+<tr><td>给工程增加材质</td><td><a href="#shader-project">按工程生成参数</a>，再看<a href="#mesh3d-parameters">如何接入 Mesh3D</a>。</td><td><a href="#shader-compatibility">布局兼容</a>、<a href="#shader-mount-errors">库挂载</a>和<a href="#mesh-diagnostic">单个物体缺参</a></td></tr>
+<tr><td>写一个视口管线</td><td><a href="#render-gallery">运行三个 C# 示例</a>，再尝试<a href="#span-upload">上传局部数据</a>。</td><td><a href="#renderer-reload">确认热重载实际生效</a>，<a href="#gpu-report">检查测试报告</a></td></tr>
+<tr><td>更新大量物体</td><td><a href="#ecs-batch">整批校验后写回</a>，<a href="#ecs-selected-projection">选择参与投影的对象</a>。</td><td><a href="#task-submission">提交任务的代价</a>与<a href="#task-granularity">分块选择</a></td></tr>
+<tr><td>读取或保存资源</td><td><a href="#sync-io">文件批</a>、<a href="#resource-decoding">变长字段</a>、<a href="#resource-writeback">重复保存</a></td><td><a href="#source-retirement">移走源文件的实验</a>。当前没有自动清理。</td></tr>
+</tbody></table>
+<p>评估并行化时可直接对照<a href="#compact-visibility">可见项交付实验</a>和<a href="#texture-loading">纹理加载实验</a>。两种实验都保留原有默认路径。</p>
+
 <h2>改动应该放在哪里？</h2>
 <table><thead><tr><th>如果你要…</th><th>从这里开始</th><th>原因</th></tr></thead><tbody>
 <tr><td>增加一种移动规则</td><td><a href="#ecs">玩法包</a></td><td>系统和组件可以随工程一起替换。</td></tr>
