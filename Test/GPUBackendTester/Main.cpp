@@ -195,6 +195,12 @@ static int __cdecl AutoDismissAssertHook(int reportType, char* message, int* /*r
 
 struct TestContext
 {
+	~TestContext()
+	{
+		// Release input and viewport references while the CEF and window modules are still linked.
+		if (pIMGUIContext) pIMGUIContext->Release();
+	}
+
 	cacore::CAModuleManager moduleManager;
 	cacore::IModuleManager* pModuleManager = nullptr;
 	CThreadManager* pThreadManager = nullptr;

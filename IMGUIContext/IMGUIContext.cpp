@@ -1145,7 +1145,9 @@ namespace imgui_display
 			!GetRenderBackend()->FindShaderStructData(m_UiParams) || !GetRenderBackend()->FindShaderStructData(m_TextureParams))
 			throw std::runtime_error("Incomplete ImGui shader: " + uiShader.path.string());
 		//p_WindowSystem = windowSystem;
-		ImGui::CreateContext();
+		if (m_OwnedContext) Release();
+		m_OwnedContext = ImGui::CreateContext();
+		ImGui::SetCurrentContext(m_OwnedContext);
 		ImGuiIO& io = ImGui::GetIO();
 		io.BackendPlatformUserData = this;
 		io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
@@ -1246,7 +1248,8 @@ namespace imgui_display
 
 		initializeGraph->ScheduleData(m_Fontimage, fontData, texWidth * texHeight * 4);
 		initializeGraph->Finalize(m_Fontimage, ETextureAccessType::eSampled);
-		IM_FREE(fontData);
+		// ScheduleData copies the pixels. The atlas still owns the original allocation.
+		io.Fonts->ClearTexData();
 
 		InitImGUIPlatformFunctors();
 
@@ -1255,7 +1258,8 @@ namespace imgui_display
 		PrepareInitViewportContext(main_viewport, mainWindowHandle, true);
 
 		//Register Callbacks
-		if (!dynamic_cast<WindowInputEndpoint*>(mainWindowHandle.get()))
+		m_LegacyInputCallbacks = !dynamic_cast<WindowInputEndpoint*>(mainWindowHandle.get());
+		if (m_LegacyInputCallbacks)
 		{
 			p_WindowSystem->SetWindowFocusCallback(ImGui_ImplGlfw_WindowFocusCallback);
 			p_WindowSystem->SetCursorEnterCallback(ImGui_ImplGlfw_CursorEnterCallback);
@@ -1285,7 +1289,8 @@ namespace imgui_display
 
 	void ImGui_Impl_DestroyWindow(ImGuiViewport* viewport)
 	{
-		GetIMGUIContext()->ReleaseViewportContext(viewport);
+		if (auto* data = static_cast<IMGUIViewportContext*>(viewport->PlatformUserData))
+			data->pContext->ReleaseViewportContext(viewport);
 	}
 	void ImGui_Impl_ShowWindow(ImGuiViewport* viewport)
 	{
@@ -1382,8 +1387,27 @@ namespace imgui_display
 
 	void IMGUIContext::Release()
 	{
+		if (!m_OwnedContext) return;
+		auto* previous = ImGui::GetCurrentContext();
+		auto* owned = m_OwnedContext;
+		m_OwnedContext = nullptr;
+		ImGui::SetCurrentContext(owned);
+		m_FrameCallback = nullptr;
 		CancelWebInput();
-		m_WebInput = nullptr;
+		if (m_LegacyInputCallbacks)
+		{
+			p_WindowSystem->SetWindowFocusCallback({});
+			p_WindowSystem->SetCursorEnterCallback({});
+			p_WindowSystem->SetCursorPosCallback({});
+			p_WindowSystem->SetMouseButtonCallback({});
+			p_WindowSystem->SetScrollCallback({});
+			p_WindowSystem->SetKeyCallback({});
+			p_WindowSystem->SetCharCallback({});
+			m_LegacyInputCallbacks = false;
+		}
+		p_WindowSystem->SetWindowCloseCallback({});
+		p_WindowSystem->SetWindowPosCallback({});
+		p_WindowSystem->SetWindowSizeCallback({});
 		for (auto* viewport : ImGui::GetPlatformIO().Viewports)
 		{
 			auto* data = static_cast<IMGUIViewportContext*>(viewport->PlatformUserData);
@@ -1391,7 +1415,13 @@ namespace imgui_display
 				if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(data->pWindowHandle.get())) endpoint->inputSink = nullptr;
 		}
 		m_Fontimage = {};
-		ImGui::DestroyContext();
+		m_TextureViewContexts.clear();
+		m_WindowHandles.clear();
+		ImGui::GetIO().BackendPlatformUserData = nullptr;
+		// DestroyContext dispatches Platform_DestroyWindow, including the main viewport.
+		ImGui::DestroyContext(owned);
+		if (previous != owned) ImGui::SetCurrentContext(previous);
+		CA_ASSERT(m_ViewportContextPool.IsEmpty(), "ImGui viewport pool still in use after shutdown");
 	}
 
 	void IMGUIContext::UpdateIMGUI()
@@ -1866,10 +1896,11 @@ namespace imgui_display
 
 	void IMGUIContext::PrepareInitViewportContext(ImGuiViewport* viewport, castl::shared_ptr<IWindow> const& pWindow, bool mainWindow)
 	{
+		auto surface = p_RenderBackend->GetWindowHandle(pWindow);
 		auto viewportContext = m_ViewportContextPool.Alloc();
 		viewportContext->pWindowHandle = pWindow;
 		if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(pWindow.get())) endpoint->inputSink = this;
-		viewportContext->pWindowSurface = p_RenderBackend->GetWindowHandle(pWindow);
+		viewportContext->pWindowSurface = surface;
 		viewportContext->pContext = this;
 		viewport->PlatformUserData = viewportContext;
 		viewport->PlatformHandle = viewportContext;
@@ -1889,6 +1920,7 @@ namespace imgui_display
 		viewportContext->pWindowHandle->CloseWindow();
 		m_ViewportContextPool.Release(viewportContext);
 		viewport->PlatformUserData = nullptr;
+		viewport->PlatformHandle = nullptr;
 	}
 
 	// ========================================================================================

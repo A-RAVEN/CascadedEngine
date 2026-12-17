@@ -89,6 +89,8 @@ namespace imgui_display
 	public:
 		IMGUIContext();
 	private:
+		ImGuiContext* m_OwnedContext = nullptr;
+		bool m_LegacyInputCallbacks = false;
 		ShaderInfo m_UiShader;
 		cacore::NameHash m_UiParams, m_TextureParams;
 	public:
