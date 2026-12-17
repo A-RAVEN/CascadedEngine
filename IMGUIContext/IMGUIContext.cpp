@@ -1394,6 +1394,7 @@ namespace imgui_display
 		ImGui::SetCurrentContext(owned);
 		m_FrameCallback = nullptr;
 		CancelWebInput();
+		m_WebInput = nullptr;
 		if (m_LegacyInputCallbacks)
 		{
 			p_WindowSystem->SetWindowFocusCallback({});

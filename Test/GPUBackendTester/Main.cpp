@@ -19571,6 +19571,15 @@ namespace
 		std::chrono::steady_clock::time_point lastInteractiveTick{};
 		void RunFrame(ImageHandle captureTarget = ImageHandle())
 		{
+			// A close message can destroy the HWND during UpdateSystem. Never
+			// start another frame (or DXGI Present) once that happens.
+			bool const interactive = lastInteractiveTick != std::chrono::steady_clock::time_point{};
+			if (interactive)
+			{
+				CA_PROFILE_SCOPE("Editor.WindowEvents");
+				ctx->pWindowSystem->UpdateSystem();
+				if (window->WindowShouldClose()) return;
+			}
 			CA_PROFILE_FRAME("Editor.Frame");
 			CA_PROFILE_SCOPE("Editor.RunFrame");
 			++frames;
@@ -19580,6 +19589,7 @@ namespace
 				CA_PROFILE_SCOPE("Editor.PublishInjection");
 				PublishInjection();
 			}
+			if (!interactive)
 			{
 				CA_PROFILE_SCOPE("Editor.WindowEvents");
 				ctx->pWindowSystem->UpdateSystem();
@@ -20290,7 +20300,13 @@ void TestEditorImGuiShell(TestContext& ctx)
 				fail("E_EDITORSHELL_SHUTDOWN", "20 秒内没有关停读数 shell_shutdown=1（shell_error=" +
 					readText("shell_error") + "）—— CEF 面板的关停落点没挂上");
 			}
-			runFrames(1);
+			if (ctx.headlessFrames == 0 && frameHost.window->WindowShouldClose())
+			{
+				// The managed service still needs a tick to consume EDITOR_STOP.
+				ctx.pThreadManager->PumpMainThread(64);
+				(void)host->Tick(0.016);
+			}
+			else runFrames(1);
 		}
 		::SetEnvironmentVariableA("CASCADED_EDITOR_STOP", nullptr);
 		std::string const cleanup = readText("shell_udf_cleanup");
@@ -20323,11 +20339,13 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       frameHost.hwnd != nullptr && ::IsIconic(frameHost.hwnd) ? 1 : 0,
 		       frameHost.hwnd != nullptr && ::GetForegroundWindow() == frameHost.hwnd ? 1 : 0);
 		long long holdFrames = 0;
+		std::fprintf(stderr, "[editor-session] ready hwnd=%p\n", static_cast<void*>(frameHost.hwnd));
 		frameHost.lastInteractiveTick = std::chrono::steady_clock::now();
 		auto nextProof = frameHost.lastInteractiveTick + std::chrono::seconds(5);
 		while (!frameHost.window->WindowShouldClose())
 		{
 			frameHost.RunFrame(ImageHandle());
+			if (frameHost.window->WindowShouldClose()) break;
 			++holdFrames;
 			// 每 ~5 秒（以及开场第 30 帧）做一次「Present 前窗口 backbuffer 回读」呈现证明并打印计数：
 			// present/executed/skipped 与 proof 一起，直接区分「没渲染」与「渲染了抓不到」。
@@ -20348,6 +20366,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 		CA_LOG("TestEditorImGuiShell 交互停留结束：窗口已关");
 		if (!frameDiagnostics) frameHost.WriteHostReadings();
 		shutdownShell();
+		std::fprintf(stderr, "[editor-session] closed\n");
 		return;
 	}
 

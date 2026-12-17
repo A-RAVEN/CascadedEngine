@@ -133,6 +133,19 @@ internal sealed class GameScriptCompiler : IDisposable
         shutdown.Cancel();
         try { build?.GetAwaiter().GetResult(); } catch (Exception) { /* session is closing */ }
         shutdown.Dispose();
-        if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
+        // A cancelled dotnet build can exit before its child compiler releases
+        // the analyzer DLL on Windows. Only retry this session's private tree.
+        for (int attempt = 0; Directory.Exists(work); ++attempt)
+        {
+            try
+            {
+                Directory.Delete(work, recursive: true);
+                break;
+            }
+            catch (Exception ex) when (attempt < 6 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(20 << attempt);
+            }
+        }
     }
 }
