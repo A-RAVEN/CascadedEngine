@@ -312,7 +312,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | I3 | `streamline-synchronous-io-batches` | 07:48 | 已归档。同步文件批改由调用线程执行。80 个进程，四后台 4 KiB 单读 P50 两轮下降 45.4% 和 37.9%，完整替换 P95 上升 1.3% 和 5.3%。 |
 | I4 | `verify-generated-resource-stream-reads` | 07:51 | 已归档。修正 TResource 读取变长字段时的就绪顺序。单条记录复用文件流，已验证 16,384 个元素、空记录和文件替换，普通批仍延迟填充。 |
 | S4c | `verify-shader-mount-version-errors` | 07:53 | 已归档。挂载双端正反顺序 4/4 通过，版本、字段数、目标和摘要独立验收。静默套件另发现网格诊断异常，转 S4d。 |
-| S4d | `verify-mesh-shader-failure-routing` | 07:57 | 调查静默回归最后一项的旧错误残留，核对 Mesh3D 缺失参数的诊断、提交与恢复。 |
+| S4d | `verify-mesh-shader-failure-routing` | 07:57 | 已归档。08:28 收尾。按帧核对缺参、三项有效绘制和背景像素，双端静默回归 32/32 通过，无窗口或前台激活。 |
 | N2 | `reconcile-engine-delivery-records` | 07:59 | 用独立回归复核本轮交付记录，校准路线图中已过时的待办和网页索引，区分生产改动与实验。 |
 
 ### 游戏运行时与编辑器的后续方向

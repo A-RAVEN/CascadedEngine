@@ -1,0 +1,4 @@
+2026-12-17 · S4d
+
+旧静默回归的第 16 项两端都报告上一条 index.mesh 索引失败。真实日志中 bad mesh 已恢复，后置相机的 missingBlock 帧有 Game viewport 提示，点名 foreground 与缺少的 sceneParams，仍提交了三项有效绘制。修订测试按本帧日志范围校验诊断、三项绘制、仅一次提交、背景物体和清屏像素，仍执行此前坏网格检查与之后的 empty 和 reactivate。
+build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 通过。python -B Tools/run_gpu_regression.py --suite quiet --exe out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe 于 08:28:19 完成，两端各 16/16 全通过，均 0 visible windows / 0 foreground activations。没有运行桌面交互套件。原定 07:57，时钟跳变后逾期收尾。

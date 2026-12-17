@@ -11396,9 +11396,23 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
     cameraFrame("restoreNear", {{0,.1f,red}});
     cameraFrame("moveCamera", {{-.7f,.45f,red},{.25f,.1f,green},{.48f,.1f,blue}});
     cameraFrame("backCamera", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}});
-    tick("missingBlock");
-    check(std::string(host->LastError()).find("sceneParams") != std::string::npos &&
-          std::string(host->LastError()).find("foreground") != std::string::npos, host->LastError());
+    // A rejected material reports a viewport diagnostic. Other valid draws
+    // still submit, so LastError() may refer to the earlier bad mesh instead.
+    auto const beforeMissing = state().I64("renderFrames");
+    constexpr auto probeLog = "test_output/TestReferencedSceneMeshes.log";
+    auto const start = std::filesystem::file_size(probeLog);
+    cameraFrame("missingBlock", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}});
+    check(state().I64("renderFrames") == beforeMissing + 1, "missingBlock did not submit exactly once");
+    std::ifstream diagnostics(probeLog, std::ios::binary);
+    diagnostics.seekg(static_cast<std::streamoff>(start));
+    bool sawDiagnostic = false, sawThreeDraws = false;
+    for (std::string line; std::getline(diagnostics, line); ) {
+        if (line.find("Game viewport ") != line.npos && line.find("Entity foreground (") != line.npos &&
+            line.find("TestTriangleWithConstantColor") != line.npos &&
+            line.find("missing sceneParams") != line.npos) sawDiagnostic = true;
+        if (line.find("probe=mesh-sample rendered=3 ") != line.npos) sawThreeDraws = true;
+    }
+    check(sawDiagnostic && sawThreeDraws, "missingBlock expected current foreground diagnostic and three draws");
     cameraFrame("empty", {{-.4f,.2f,blue},{0,.1f,blue},{.48f,.1f,blue}});
     cameraFrame("reactivate", {{-.2f,.1f,blue},{.2f,.1f,blue}});
     tick("close");
