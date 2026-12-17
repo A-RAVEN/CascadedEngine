@@ -40,7 +40,7 @@
     <a href="#measure">性能与取舍</a>
     <a href="#sources">验证与排障</a>
   </nav>
-  <footer>工作区快照 · 2026.12.12</footer>
+  <footer>工作区快照 · 2026.12.17</footer>
 </aside>
 <main>
 <section id="overview">
@@ -152,19 +152,86 @@ public sealed class Game : IGameScript, IProjectModules
 </section>
 <section id="scene">
 <h2>场景与编辑器</h2>
-<p>编辑器需要稳定的内容身份，运行时需要能随时销毁的实例。选中对象、保存、试玩和渲染分别使用不同的数据边界。</p>
+<p class="lead">截至 2026 年 12 月 17 日，可以在编辑器里打开已有场景、添加已导入的网格、调整对象位置、保存并试玩。当前交互入口由测试宿主提供，预览和游戏画面由工程自己的渲染管线绘制。</p>
+<p><strong>空场景平均每帧 1.01 ms，P95 为 1.68 ms。</strong>本机 Vulkan 交互窗口开启 Tracy，关闭逐帧诊断，跳过前 60 次提交后统计了 24,015 个 CPU 侧 Present 间隔。最慢一次为 238 ms，其中 235 ms 用于处理 CEF 消息。该测量不包含示例场景负载，也无法反映显示器实际刷新率。</p>
+<p class="editor-jump"><a href="#editor-launch">启动 Mesh3D</a> · <a href="#editor-first-edit">第一次编辑</a> · <a href="#editor-play">运行与保存</a> · <a href="#editor-limits">能力边界</a> · <a href="#editor-errors">排查问题</a></p>
+<figure class="editor-overview">
+  <div class="editor-map">
+    <img src="design/editor-workspace.png" width="720" height="480" alt="Vulkan 编辑器实拍。左侧 Hierarchy 中有两个 Diamond，选中第一个。右侧 Inspector 的 X 为 -0.550。中间 SceneView 显示两个白色网格，下方资产浏览器选中 Level.scene，与 Console 共用标签区。">
+    <a class="editor-tree" href="#editor-selection" aria-label="Hierarchy，如何区分同名对象" title="Hierarchy · 选择对象"></a>
+    <a class="editor-view" href="#editor-camera" aria-label="SceneView，如何移动预览相机" title="SceneView · 操作预览相机"></a>
+    <a class="editor-inspector" href="#editor-play" aria-label="Inspector，如何保存和试玩" title="Inspector · 保存与试玩"></a>
+    <a class="editor-assets" href="#editor-assets" aria-label="资产浏览器，如何打开场景和添加网格" title="资产浏览器 · 选取内容"></a>
+    <a class="editor-console" href="#editor-reload" aria-label="Console，如何确认热重载状态" title="Console · 查看编译和渲染诊断"></a>
+  </div>
+  <figcaption class="caption">点击图中面板跳到操作说明。图为 Vulkan 验收工程的 Level.scene，两个 Diamond 和 Game camera 属于这个测试场景。下方入门使用仓库自带的 Triangle.scene。</figcaption>
+</figure>
+<h3 id="editor-launch">怎样启动可以操作的编辑器？</h3>
+<p>在 Windows 的新 PowerShell 窗口进入仓库根目录。首次构建或示例程序集过期时运行第一条命令。以下使用默认的 RelWithDebInfo 配置，已有对应产物可从第二行开始。</p>
+<pre><code>.\build.bat --render-fixtures
+$build = (Resolve-Path .\out\build\x64-relWithDebugInfo).Path
+$env:CASCADED_EDITOR_PROJECT_ROOT = (Resolve-Path .\Samples\Mesh3D).Path
+$env:CASCADED_GAME_ASSEMBLY = (Resolve-Path "$build\render-fixtures\Mesh3D\GameScripts.dll").Path
+&amp; "$build\bin\GPUBackendTester.exe" --test TestEditorImGuiShell --backend vulkan</code></pre>
+<p>等标题为 <strong>Cascaded Editor</strong> 的窗口出现。换用 D3D12 时关闭窗口，将最后一行的 <code>vulkan</code> 改成 <code>d3d12</code>。这个入口占用本机端口 <code>18491</code>，不加 <code>--headless</code> 才会停留供人操作。结束后关闭这个 PowerShell 窗口，避免后续测试沿用示例环境变量。</p>
+<p>普通交互模式约每秒记录一次窗口、视口和消息泵状态。要检查每帧读数、网页内容和定时截图，在启动前设置 <code>$env:CASCADED_EDITOR_FRAME_DIAGNOSTICS = '1'</code>。诊断模式会同步查询网页，测帧耗时前请先关闭。自动化测试自行启用完整读数。</p>
+<p>工程根决定浏览哪些源文件，游戏程序集决定加载哪些脚本和视口管线。两者都指向 Mesh3D，才能按下面的步骤预览三角形。切换工程时要一起换。想了解工程如何提供画面，可看<a href="#render">搭建视口管线</a>。</p>
+<h3 id="editor-first-edit">第一次编辑，怎样确认改动去了哪里？</h3>
+<ol class="flow">
+<li><strong>打开场景</strong>在资产浏览器搜索 <code>Triangle.scene</code>，单击结果，再点详情中的「打开场景」。Hierarchy 应列出 Triangle，SceneView 应显示一个浅蓝色三角形。</li>
+<li><strong>移动对象</strong>在 Hierarchy 选中 Triangle。在 Inspector 的「位置」中把 X 从 <code>0</code> 改为 <code>0.1</code>，按回车。检查预览中的移动以及场景名旁的 <code>*</code>。先别保存。</li>
+<li><strong>试一次未保存的场景</strong>点「运行」，观察单独的游戏窗口。点「停止」或关闭游戏窗口，回到编辑器后 X 仍为 <code>0.1</code>，星号也还在。示例没有自动移动逻辑。</li>
+<li><strong>选择是否留下改动</strong>只想体验时点「关闭」并选「放弃修改」，再打开应恢复为 <code>0</code>。想验证持久化时点「保存」，关闭场景后重新打开并选中 Triangle，X 应为 <code>0.1</code>。保存会修改示例工程里的场景文件。</li>
+</ol>
+<h3 id="editor-assets">资产浏览器里能做什么？</h3>
+<p>展开目录或按相对路径搜索。搜索忽略大小写，会显示命中项的上级目录。单击文件查看路径、类型、大小和修改时间。刷新会重新拉取列表。着色器库节点可以展开查看模块。选中一个文件只改变资产详情，对场景中的操作还要点对应按钮。</p>
+<p>要放入模型，先打开场景，再选一个<strong>已经导入</strong>的 OBJ，点「添加网格」。例如 <code>Models/Diamond.obj</code> 需要资源根下对应的 <code>Models/Diamond.mesh</code>，工程还要通过 <code>IMeshAuthoring</code> 提供网格的绘制设置。每次添加都会创建并选中一个新实体。Mesh3D 自带的三角形用内嵌顶点，可以跳过这一步。</p>
+<div class="note"><strong>看得到 OBJ 却添加失败？</strong>刷新只会更新列表。检查对应网格是否已经成功导入、文件能否读取，以及 Console 或资产详情中的错误。场景保存的是网格资源键，移动或删除源文件前先了解<a href="#source-retirement">旧产物的处理方式</a>。</div>
+<h3 id="editor-selection">Hierarchy 与 Inspector 如何配合？</h3>
+<p>Hierarchy 是当前场景的实体列表。选中行后，右侧 Inspector 显示该对象的位置。上图两个对象都叫 Diamond，编辑器用 UUID 区分它们。选中第一行并修改 X，另一行的位置保持原值。选中资产文件和选中场景实体是两个独立操作。</p>
+<p>位置的 X、Y、Z 只接受有限数值。场景名旁的星号表示当前文档有未保存的修改。已有的旋转、缩放和相机数据可以参与绘制，当前面板只能改位置。</p>
+<h3 id="editor-camera">SceneView 怎样看场景？</h3>
+<p>下面是 Mesh3D 的预览相机操作。打开场景时相机会按模型范围取景。把指针移入 SceneView 后操作，资产列表里的滚轮用于滚动列表。</p>
+<table><thead><tr><th>操作</th><th>预览中的变化</th></tr></thead><tbody>
+<tr><td>按住右键拖动</td><td>绕观察中心旋转，查看模型侧面。</td></tr>
+<tr><td>按住中键拖动</td><td>平移观察中心，调整构图。</td></tr>
+<tr><td>滚轮</td><td>拉近或拉远相机，物体自身的缩放保持不变。</td></tr>
+</tbody></table>
+<p>这些动作只改变编辑器视角，不会修改对象的 Transform 或保存成游戏相机。游戏使用工程选择的相机或默认视角。可拖动面板标签调整停靠布局。找不到 Console 时，先看资产浏览器旁的标签页。</p>
+<h3 id="editor-play">保存、切换场景和试玩各自影响什么？</h3>
+<table><thead><tr><th>操作</th><th>结果</th></tr></thead><tbody>
+<tr><td>打开场景</td><td>从内容根 <code>CAResources</code> 读取场景。默认情况下，同一路径的 <code>CAAssets</code> 产物缺失或不一致时会同步更新。打开也可能需要写权限。</td></tr>
+<tr><td>保存</td><td>按当前场景键更新源文件和产物，成功后星号消失。写入失败时检查 Inspector，解除文件占用或修正权限后重试。</td></tr>
+<tr><td>关闭或切换</td><td>有未保存修改时，到 Inspector 选择「保存并继续」「放弃修改」或「留在当前场景」。这里的「关闭」指关闭文档。退出主窗口前请先保存需要保留的修改。</td></tr>
+<tr><td>运行</td><td>用当前内存文档创建试玩副本，包括未保存的位置。试玩期间暂停编辑，需先停止才能添加网格或切换文档。</td></tr>
+<tr><td>停止</td><td>销毁试玩副本，释放游戏窗口和会话资源。玩法在副本中做的改动不会写回编辑文档。</td></tr>
+</tbody></table>
+<h3 id="editor-reload">Console 中的脚本版本何时生效？</h3>
+<p>编辑器监听工程内容目录和游戏工程中的 C# 文件变化。连续保存会合并，后台编译期间仍可使用旧版本。Console 顶部显示当前版本，下面显示编译、等待或加载结果。出现「停止试玩后生效」就先停止，出现「等待脚本任务结束」就等旧回调结束。看到「已生效」后再验证新行为。</p>
+<p>编译或加载失败时保留上一个可用版本。先检查 Console 中的脚本错误、Project 着色器状态和视口诊断。修改 Slang 后要单独处理<a href="#mesh3d-parameters">参数生成与导入</a>。C# 编译成功不代表着色器布局已经匹配。</p>
+<h3 id="editor-limits">当前能力边界</h3>
+<table><thead><tr><th>需求</th><th>目前可用的路径</th></tr></thead><tbody>
+<tr><td>制作场景</td><td>可以打开、编辑、保存已有场景。没有通用的新建场景、另存为、任意实体增删改名或场景级撤销重做入口。</td></tr>
+<tr><td>选择和变换</td><td>从 Hierarchy 选中实体，在 Inspector 输入位置。视口点击拾取、变换手柄、父子空间层级和旋转缩放编辑尚未接入。</td></tr>
+<tr><td>自定义组件</td><td>工程可以用 C# 编写玩法。通用组件的场景存盘、添加移除和自动属性面板尚未交付。</td></tr>
+<tr><td>管理资源</td><td>可浏览、搜索、查看详情并执行场景和网格操作。没有通用的导入、重命名、删除、引用迁移或预制体编辑工作流。</td></tr>
+</tbody></table>
+<h3 id="editor-errors">遇到问题先查哪里？</h3>
+<table><thead><tr><th>现象</th><th>检查顺序</th></tr></thead><tbody>
+<tr><td>面板空白或断线</td><td>查看资产页连接状态与启动日志，确认端口 18491 未被另一实例占用，构建目录内网页和 CEF 运行文件完整。修复后重新启动。</td></tr>
+<tr><td>树里没有场景</td><td>清空过滤条件并刷新，核对工程根下的 <code>CAResources</code>。只把文件放进 <code>CAAssets</code> 不会产生源条目。</td></tr>
+<tr><td>能编辑但没有画面</td><td>先确认已打开场景，再检查游戏程序集与工程根是否配套、是否登记 Preview 管线、Console 中有没有<a href="#shader-mount-errors">挂载失败</a>。只有某个物体缺失时检查<a href="#mesh-diagnostic">材质诊断</a>。</td></tr>
+<tr><td>试玩与预览构图不同</td><td>比较工程的 Game 和 Preview 管线、游戏相机和窗口宽高比。先用 Inspector 的数值确认文档修改有没有保留。</td></tr>
+</tbody></table>
+<h3 id="editor-architecture">编辑器各部分如何协作？</h3>
+<p>当前工作区使用 ImGui 停靠布局。原生宿主创建窗口、转发输入并合成最终画面。托管层管理编辑文档、选择、属性和试玩。资产浏览器由 CEF 离屏渲染，通过本机 WebSocket 向编辑器服务请求数据。场景操作在主线程更新时处理，网页收到结果后再更新状态。仓库还保留 WebView2 窗口面板和独立渲染实验。</p>
+<p>自动验收可用 <code>ui-query</code> 查询状态、<code>ui-action</code> 执行操作、<code>ui-screenshot</code> 截图。这些命令默认关闭。<code>TestEditorAgentControl</code> 用隔离工程验证面板交互、位置编辑、保存重开和画面。<a href="#gpu-report">日常静默 GPU 回归</a>主要验证离屏渲染，不能替代编辑器界面验收。</p>
 <h3>同一个对象，三份用途不同的数据</h3>
 <ol class="flow">
 <li><strong>编辑文档</strong> 保存对象的 UUID、名字、Transform 和可选的相机或网格数据。Inspector 用 UUID 区分同名对象。</li>
 <li><strong>试玩副本</strong> 点击运行时，<code>EditorScenePlay.Request</code> 对当前内存文档编码再解码。尚未保存的修改也进入副本。停止时注销副本，编辑文档不接收玩法改动。</li>
 <li><strong>绘制快照</strong> 工程的视口管线按需取得一份场景快照。预览视角和游戏相机可以不同，绘制代码无需保存编辑器文档指针。</li>
 </ol>
-<h3>如何确认试玩没有改动原文档？</h3>
-<p>在 Inspector 中把一个对象的 X 改为 1，先不保存。开始试玩，让玩法把它移到 2，再停止试玩。此时 Inspector 应显示 1。若重开文档后数值又变了，先检查刚才有没有保存。停止试玩会丢弃运行时副本，保存才会更新磁盘上的文档。</p>
-<h3>编辑器由哪些部分组成？</h3>
-<p>在 ImGui 路径中，原生层管理停靠与窗口，托管层组织视口、属性检查器和试玩操作。CEF 把网页资产面板的离屏帧交给原生渲染，网页通过编辑器协议请求资产与场景操作。仓库也保留 WebView2 路径。</p>
-<h3>热重载何时生效？</h3>
-<p>保存 C# 文件触发候选构建。正在试玩时保持原脚本版本，停止后等待相关任务结束，再尝试切换代码、资源登记和视口状态。编译成功只说明程序集已生成，登记或资源迁移仍可能失败。排查时先看 Console 的版本状态。</p>
 </section>
 <section id="ecs">
 <h2>ECS 与组件存储</h2>
@@ -779,7 +846,7 @@ frame.Graph.Rast(RenderPass.New(frame.Color, clear)
 <p>如果要给整张画面换色，第一遍可以把三角形画进自建纹理，再用 <code>ShaderStruct.SetImage</code> 把这张纹理绑定给第二遍的着色器。第二遍用覆盖全屏的三角形采样、换色并写入 frame。只有第一遍能完成需求时，直接画到 frame 即可。引入中间纹理后，还要在视口尺寸改变时重建它和对应的采样绑定。</p>
 <h3 id="graph">引擎内部如何接手这张图？</h3>
 <p>工程实现的接口是 <code>IViewportPipeline</code>。引擎内部的 <code>RenderViewport</code> 负责选择实例、发放本帧输出、检查提交结果和安排呈现。把这些规则放在宿主里，才能在工程提交后又抛错时丢弃这次结果，避免将半成品送上屏幕。</p>
-<p>生成的 C# 方法在追加子记录时保存快照。每次 Rast 将完整的 Pass 交给原生层，依次调用 C++ 工厂和成员函数。原生 GPUGraph 保存绘制、计算、传输和最终处理等阶段。宿主用 <code>StoresExternalColor</code> 检查最后一次写入与存储，确认没有工程呈现请求后才调用 <code>ExecuteGraph</code>。当前实现用 WaitIdle 等待 GPU 完成，下一次成功录制后释放上一张留作诊断的图。</p>
+<p>生成的 C# 方法在追加子记录时保存快照。每次 Rast 将完整的 Pass 交给原生层，依次调用 C++ 工厂和成员函数。原生 GPUGraph 保存绘制、计算、传输和最终处理等阶段。宿主用 <code>StoresExternalColor</code> 检查最后一次写入与存储，确认没有工程呈现请求后才调用 <code>ExecuteGraph</code>。自动视口提交后，后端跟踪在途资源和后续采样的依赖。SceneView 清屏或绘制后接着提交界面图，无需逐图调用 <code>WaitIdle()</code>。下一次成功提交后，宿主释放上一张留作诊断的图。</p>
 <p>游戏窗口先接收一张临时纹理，回调成功后宿主将它复制到交换链并呈现。编辑器直接把预览纹理合成进 SceneView。两个视口可以用不同的相机，也可以像本例一样完全跳过场景读取。</p>
 <h3 id="graph-sync">两张图共用纹理时，谁等谁？</h3>
 <p>假设计算图 A 写入一张纹理，图形图 B 采样它，计算图 C 再次覆写。工程照常声明资源用途。后端从这些访问计算依赖，在 GPU 上安排等待和资源屏障。</p>
@@ -1026,6 +1093,7 @@ python -B Tools/generate_mesh3d_parameters.py --check</code></pre>
 <p>Mesh3D 每次更新用 <code>CameraData.Create</code> 和 <code>SceneObject.Create</code> 打包，从记录的 <code>Stride</code> 取步长。静态几何仍共用缓冲。绘制时依据着色器引用找到所属库和实际参数块类型，<code>CreateForType</code> 允许项目选用其他兼容类型名。一个物体一个参数对象，所有绘制共享同一次颜色及深度清除。</p>
 
 <h3 id="shader-compatibility">为什么同名的着色器也要再检查一次？</h3>
+<p><code>Texture2D&lt;float4&gt;</code>、<code>Texture2D&lt;uint4&gt;</code> 和 <code>Texture2D&lt;float&gt;</code> 的读取结果不同，现在各有独立的布局标识。旧版 shLib-v2 库未记录这种区别。<strong>工程用过非 float4 纹理时，请重新导入着色器并重新生成 C# 参数。</strong>仅使用 float4 的工程保持原有标识。若直接输入旧反射文件，也要先重新导出 SPIR-V 和 DXIL 两份布局。</p>
 <p>设想一个物体的模型矩阵从行主序改为列主序。它仍占 64 字节，颜色仍从第 64 字节开始，缓冲名字也没变。旧代码上传的旋转和位移却会被按另一种方式解释。只查名字和长度就会漏掉这个错误。</p>
 <p>Slang 在导出布局和编译实际库时，用同一个过程计算参数块的布局标识。标识包含字段名、顺序、偏移、矩阵主序、资源种类、访问方式和数组步长。外层块的类型名、物理寄存器和对齐值不参与计算。每个库分别检查同名块，如果两个已知布局冲突，导入会在发布前停止。标识用于发现意外变化，整个库的文件完整性仍由 SHA-256 校验。</p>
 <p>在同一视口快照中，多个物体使用同一着色器时只要查一次。用着色器所在库和根结构返回的类型名构造 <code>Binding</code>。构造成功后再准备上传，循环内用它创建每个物体的参数对象。它持有当前视口借出的设备，不能留到下个视口复用。</p>
@@ -1191,14 +1259,14 @@ build.bat --config Debug --render-fixtures</code></pre>
 <p>引擎把源内容、编辑器可用资产和面向发布平台的产物分开考虑。前两者已有具体实现，独立游戏的完整打包流程仍在路线图中。</p>
 <table><thead><tr><th>阶段</th><th>例子</th><th>负责的工作</th></tr></thead><tbody>
 <tr><td>源内容</td><td><code>CAResources</code></td><td>模型、贴图、C# 与着色器源码。工程决定内容根。</td></tr>
-<tr><td>编辑器资产</td><td><code>CAAssets</code></td><td>导入后的纹理、网格等。资产浏览器按类型提供展示方式。</td></tr>
+<tr><td>编辑器资产</td><td><code>CAAssets</code></td><td>导入后的纹理、网格等。<a href="#editor-assets">资产浏览器</a>按源文件组织内容，默认隐藏 .tex 和 .mesh 产物。</td></tr>
 <tr><td>发布产物</td><td><span class="tag">规划</span></td><td>按目标平台准备运行时资产、依赖与托管运行环境。</td></tr>
 </tbody></table>
 <h3>一份 OBJ 怎样进入场景？</h3>
 <p>启用源导入器后，导入管线读取 OBJ，C# 导入器负责解析并产生网格，管线负责注册与落盘。场景对象持有网格资源引用。运行时解析引用并准备 GPU 资源，场景文件不保存设备句柄。</p>
 <p>脚本和 shader 另有编译路径。游戏代码生成程序集，工程 shader 生成对应的 ShaderLibrary。设备可以挂载多份库，使编辑器自身的绘制不必依赖工程 shader 能否编译成功。</p>
 <h3>模型导入了，为什么仍看不见？</h3>
-<p>先在资产浏览器确认生成了网格。只有源文件时，检查导入器是否启用和解析诊断。已有网格时，检查对象引用的资产路径，再确认当前视口管线读取了场景快照并发出了网格绘制。清屏管线忽略所有场景对象，因此导入成功后仍会显示纯蓝色。</p>
+<p>先在资源根下核对网格文件。例如源文件为 <code>CAResources/Models/Diamond.obj</code>，默认产物应在 <code>CAAssets/Models/Diamond.mesh</code>。只有源文件时，检查导入器是否启用和解析诊断。已有网格时，检查对象引用的资产路径，再确认当前视口管线读取了场景快照并发出了网格绘制。清屏管线忽略所有场景对象，因此导入成功后仍会显示纯蓝色。</p>
 <h3 id="resource-join">同时加载网格、纹理和材质时，谁负责发布？</h3>
 <p>联合加载实验把三支工作分开。网格读取顶点和索引，纹理解码像素，材质先解析引用。无论哪支先完成，都要等三支结束，核对材质里的名称与实际结果，再由主线程一次替换原组合。任何一支失败都要保留旧值。例如纹理文件缺失是读取错误，网格截断是解码错误，材质指向其他纹理是汇合时的引用错误。</p>
 <p>每个消费者只拥有自己的发布权限。假设场景 A 已关闭，场景 B 还在后台使用同一批只读数据。取消 A 的交付后，B 必须仍能读到完整像素。最后一个使用者退出后才能释放组合和它引用的三份数据。这个实验覆盖 CPU 端寿命，上传到 GPU 后还要满足设备的完成条件。</p>

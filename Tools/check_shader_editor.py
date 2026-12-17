@@ -48,6 +48,11 @@ def exercise(backend, legacy_dir=None):
             result = subprocess.run([BIN / "GPUBackendTester.exe", "--backend", backend, "--test",
                 "TestEditorAgentControl", "--headless", "3", "--report", report],
                 cwd=workspace, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180)
+        # The next tester process clears test_output. Preserve each case's pixel evidence and counters.
+        for suffix in (".log", "_editor.txt", "_validation.log"):
+            evidence = workspace / "test_output" / ("TestEditorAgentControl" + suffix)
+            if evidence.is_file():
+                shutil.copyfile(evidence, workspace / (label + "-host" + suffix))
         if result.returncode or [item["status"] for item in json.loads(report.read_text(encoding="utf-8"))] != ["pass"]:
             raise RuntimeError(f"{backend} {label}: exit={result.returncode}, see {workspace}")
         saved = json.loads((products / "Level.scene").read_text(encoding="utf-8-sig"))

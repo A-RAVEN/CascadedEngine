@@ -48,6 +48,18 @@ h3,#overview h2{font-size:22px;margin:33px 0 13px}
 p{margin:14px 0}
 .lead{font-size:17px;line-height:1.9;margin:15px 0 26px}
 figure{margin:23px 0 0}
+.editor-jump{font-size:15px;line-height:2.1;color:var(--weak)}
+.editor-jump a{white-space:nowrap}
+.editor-overview{max-width:720px}
+.editor-map{position:relative;background:#202527;border-radius:10px;overflow:hidden}
+.editor-map img{display:block;width:100%;height:auto}
+.editor-map a{position:absolute;display:block;border-radius:4px}
+.editor-map a:is(:hover,:focus-visible){outline:3px solid #65edd7;outline-offset:-3px;background:#48ecce22}
+.editor-tree{inset:0 75% 0 0}
+.editor-view{inset:0 25% 55% 25%}
+.editor-inspector{inset:0 0 0 75%}
+.editor-assets{inset:45% 25% 0 25%}
+.editor-console{inset:45% 51% 49% 39%;min-height:24px}
 .gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,208px),1fr));gap:16px}
 .gallery figure{margin:0;min-width:0}
 .gallery img{display:block;width:100%;height:auto;border-radius:10px}

@@ -285,6 +285,7 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
+            using var scope = Profiler.Scope("Editor.CefTick");
             ++s_tick;
             try
             {
@@ -300,12 +301,16 @@ namespace Scripting.Managed.Editor
                     Write("cef_url=" + s_url);
                     Host.LogFromEditor("[CEF 面板] 页面切换：" + s_url);
                 }
-                s_panel.Pump();
-                PumpInjectedPointer();
-                PumpEvaluation();
-                bool oracleDue = (s_tick % OraclePollInterval) == 0 || s_waitingForReflect;
-                if (oracleDue)
+                using (Profiler.Scope("Editor.CefPump"))
+                    s_panel.Pump();
+                using (Profiler.Scope("Editor.CefInput"))
                 {
+                    PumpInjectedPointer();
+                    if (EditorService.FrameDiagnostics) PumpEvaluation();
+                }
+                if (EditorService.FrameDiagnostics && ((s_tick % OraclePollInterval) == 0 || s_waitingForReflect))
+                {
+                    using var poll = Profiler.Scope("Editor.CefOracle");
                     PollOracle();
                 }
                 if (s_waitingForReflect && s_tick - s_waitingSinceTick > InputReflectTimeoutFrames)
@@ -318,8 +323,10 @@ namespace Scripting.Managed.Editor
             {
                 s_error = "E_CEF_PANEL_TICK：" + ex.GetType().Name + ":" + ex.Message;
             }
+            if (!EditorService.FrameReadingsDue) return;
             try
             {
+                using var readings = Profiler.Scope("Editor.CefReadings");
                 WriteBlock();
             }
             catch (Exception ex)
@@ -369,7 +376,9 @@ namespace Scripting.Managed.Editor
                 DrawErrorState(s_error.Length != 0 ? s_error : "CEF 面板纹理尚未就绪");
                 return false;
             }
-            SceneViewRect rect = s_imgui.SceneView(WindowTitle, SceneId, texture);
+            // LatestTexture returns a new strong handle. SceneView retains its own native reference.
+            using var textureLease = texture;
+            SceneViewRect rect = s_imgui.SceneView(WindowTitle, SceneId, textureLease);
             s_lastRect = rect;
             s_hasLastRect = true;
             // 1.3 / D4：`visible` 来自 C++ 侧 `ImGui::Begin` 的返回值（页签是不是选中的那一个）。
@@ -627,7 +636,9 @@ namespace Scripting.Managed.Editor
                 s_oracleError = "E_CEF_ORACLE_CDP：" + s_cdpError;
                 return;
             }
-            string text = s_cdp.Evaluate(AssetBrowserProbe.AssetTreeScript, 3000);
+            string text;
+            using (Profiler.Scope("Editor.CefAssetTree"))
+                text = s_cdp.Evaluate(AssetBrowserProbe.AssetTreeScript, 3000);
             ++s_oraclePolls;
             if (string.IsNullOrEmpty(text))
             {
@@ -649,7 +660,9 @@ namespace Scripting.Managed.Editor
             }
             // 视图跟随判据的 oracle（3.3）：window.innerWidth/innerHeight。与资产树分开求值，因为
             // AssetTreeScript 在没有 #asset-tree 的页（D1a）里直接返回 "none"、拿不到视口尺寸。
-            string pageSize = s_cdp.Evaluate(PageSizeScript, 3000);
+            string pageSize;
+            using (Profiler.Scope("Editor.CefPageSize"))
+                pageSize = s_cdp.Evaluate(PageSizeScript, 3000);
             if (!ApplyPageSize(pageSize))
             {
                 s_pageSize = "-";

@@ -472,6 +472,19 @@ namespace ShaderCompilerSlang::parameter_layout
                 if (shape & SLANG_TEXTURE_FEEDBACK_FLAG) Fail(path, "unsupported feedback resource");
                 Text("resource", "texture");
                 Text("dimension", dimension);
+                auto* result = type->getResourceResultType();
+                if (!result || (result->getKind() != Kind::Scalar && result->getKind() != Kind::Vector))
+                    Fail(path, "unsupported texture result type");
+                auto const scalar = ScalarName(result->getScalarType(), path);
+                auto const columns = result->getColumnCount();
+                if (!columns) Fail(path, "unknown texture result width");
+                // parameter-v1 originally encoded the engine's float4 textures
+                // implicitly. Preserve that key, but never alias other texel types.
+                if (!logical || scalar != "float32" || columns != 4)
+                {
+                    Text("resultScalar", scalar);
+                    Number("resultColumns", columns);
+                }
                 if (shape & SLANG_TEXTURE_ARRAY_FLAG) output += ",\"arrayed\":true";
                 if (shape & SLANG_TEXTURE_MULTISAMPLE_FLAG) output += ",\"multisampled\":true";
                 if (shape & SLANG_TEXTURE_SHADOW_FLAG) output += ",\"shadow\":true";

@@ -19436,6 +19436,15 @@ namespace
 		HWND hwnd = nullptr;
 		bool callbackSet = false;
 		bool allowCallback = true;
+		bool frameDiagnostics = true;
+		std::chrono::steady_clock::time_point nextHostSnapshot{};
+		std::string const previousDiagnostics = EnvTextA("CASCADED_EDITOR_FRAME_DIAGNOSTICS");
+
+		~EditorImGuiFrameHost()
+		{
+			::SetEnvironmentVariableA("CASCADED_EDITOR_FRAME_DIAGNOSTICS",
+			                          previousDiagnostics.empty() ? nullptr : previousDiagnostics.c_str());
+		}
 		// editor-imgui-shell 交互验收反馈（白窗定位）：每帧的呈现/执行计数与「Present 前 backbuffer 回读」证明。
 		// 用来区分「根本没渲染」与「渲染了但 PrintWindow 抓不到」（flip 内容抓取限制）。
 		int presentItems = 0;
@@ -19458,6 +19467,8 @@ namespace
 				*error = "上下文 / IScriptHost / IMGUIContext 取不到";
 				return false;
 			}
+			// Agent and CEF tests need the managed readings regardless of the parent environment.
+			::SetEnvironmentVariableA("CASCADED_EDITOR_FRAME_DIAGNOSTICS", frameDiagnostics ? "1" : "0");
 			// design D1：UI=imgui 必须同时开门控 docking 帧路径（否则 UpdateIMGUI 走后摇的 demo 路径、
 			// OnFrame 永不被调）。测试已显式设过，这里再钉一次，防调用顺序变化漏设。
 			if (EnvTextA("CASCADED_EDITOR_UI") == "imgui")
@@ -19549,43 +19560,87 @@ namespace
 			return true;
 		}
 
+		// Interactive playback follows wall time, including diagnostic readback frames.
+		// Scripted tests retain their deterministic step.
+		std::chrono::steady_clock::time_point lastInteractiveTick{};
 		void RunFrame(ImageHandle captureTarget = ImageHandle())
 		{
+			CA_PROFILE_FRAME("Editor.Frame");
+			CA_PROFILE_SCOPE("Editor.RunFrame");
 			++frames;
-			PublishInjection();
-			ctx->pWindowSystem->UpdateSystem();
-			ctx->pThreadManager->PumpMainThread(64);
-			++pumps;
-			ImGuiIO& io = ImGui::GetIO();
-			// 测试进程的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
-			io.AddFocusEvent(true);
-			if (syntheticMouse)
+			// Clear inherited synthetic input once. Only test hosts inject it thereafter.
+			if (frames == 1 || frameDiagnostics || syntheticMouse)
 			{
-				io.AddMousePosEvent(mouseX, mouseY);
-				io.AddMouseButtonEvent(0, mouseDown);
+				CA_PROFILE_SCOPE("Editor.PublishInjection");
+				PublishInjection();
 			}
-			(void)host->Tick(0.016);
+			{
+				CA_PROFILE_SCOPE("Editor.WindowEvents");
+				ctx->pWindowSystem->UpdateSystem();
+			}
+			{
+				CA_PROFILE_SCOPE("Editor.MainThreadPump");
+				ctx->pThreadManager->PumpMainThread(64);
+				++pumps;
+			}
+			{
+				CA_PROFILE_SCOPE("Editor.Input");
+				ImGuiIO& io = ImGui::GetIO();
+				// 测试进程的窗口可能没有真实前台焦点；每帧补一个"获得焦点"事件，注入的输入才算数。
+				io.AddFocusEvent(true);
+				if (syntheticMouse)
+				{
+					io.AddMousePosEvent(mouseX, mouseY);
+					io.AddMouseButtonEvent(0, mouseDown);
+				}
+			}
+			{
+				CA_PROFILE_SCOPE("Editor.ManagedTick");
+				double dt = 0.016;
+				if (lastInteractiveTick != std::chrono::steady_clock::time_point{})
+				{
+					auto const now = std::chrono::steady_clock::now();
+					dt = std::chrono::duration<double>(now - lastInteractiveTick).count();
+					lastInteractiveTick = now;
+				}
+				(void)host->Tick(dt);
+			}
 			if (!callbackSet && allowCallback)
 			{
 				(void)TrySetFrameCallback();
 			}
-			ctx->pIMGUIContext->UpdateIMGUI();
+			{
+				CA_PROFILE_SCOPE("Editor.UpdateImGui");
+				ctx->pIMGUIContext->UpdateIMGUI();
+			}
 			auto scheduler = ctx->pThreadManager->NewScheduler();
 			castl::shared_ptr<GPUGraph> graph = castl::make_shared<GPUGraph>();
-			ctx->pIMGUIContext->PrepareDrawData(graph.get());
-			ctx->pIMGUIContext->Draw(graph.get(), captureTarget);
-			presentItems = static_cast<int>(ctx->pIMGUIContext->GetWindowHandles().size());
-			for (auto& surface : ctx->pIMGUIContext->GetWindowHandles())
 			{
-				graph->Present(ImageHandle(surface));
+				CA_PROFILE_SCOPE("Editor.PrepareDrawData");
+				ctx->pIMGUIContext->PrepareDrawData(graph.get());
+			}
+			{
+				CA_PROFILE_SCOPE("Editor.BuildPresentGraph");
+				ctx->pIMGUIContext->Draw(graph.get(), captureTarget);
+				presentItems = static_cast<int>(ctx->pIMGUIContext->GetWindowHandles().size());
+				for (auto& surface : ctx->pIMGUIContext->GetWindowHandles())
+				{
+					graph->Present(ImageHandle(surface));
+				}
 			}
 			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
 			{
+				CA_PROFILE_SCOPE("Editor.ExecutePresentGraph");
 				ctx->pGPUBackend->ExecuteGraph(scheduler.get(), graph);
 				++executedFrames;
 			}
 			else ++skippedGraphs;
-			WriteHostReadings();
+			if (frameDiagnostics || std::chrono::steady_clock::now() >= nextHostSnapshot)
+			{
+				CA_PROFILE_SCOPE("Editor.HostReadings");
+				WriteHostReadings();
+				if (!frameDiagnostics) nextHostSnapshot = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+			}
 		}
 
 		// 呈现证明（交互诊断）：按既有编辑器用例同一机制，登记「下一帧 Present 前捕获」窗口 backbuffer，
@@ -19594,6 +19649,7 @@ namespace
 		// 若没有可呈现的窗口句柄、Readback 被拒绝或 3 秒内捕获不到，都写成显式原因（不静默、不无限等）。
 		void CaptureWindowPresentProof()
 		{
+			CA_PROFILE_SCOPE("Editor.PresentProof");
 			if (ctx == nullptr || window == nullptr || ctx->pIMGUIContext == nullptr)
 			{
 				presentProof = "no-context";
@@ -19949,6 +20005,11 @@ void TestEditorImGuiShell(TestContext& ctx)
 	std::string const presetPanelUrl = EnvTextA("CASCADED_CEF_PANEL_URL");
 	bool const cefScreenshotHold =
 		ctx.headlessFrames == 0 && (!presetPanelUrl.empty() || !cefGate.empty());
+	// Headless checks, fault injection and explicit UI probes consume per-frame readings.
+	// The interactive shell publishes periodic snapshots between startup and shutdown.
+	bool const frameDiagnostics = ctx.headlessFrames > 0 || !selftest.empty() || cefScreenshotHold ||
+		EnvTextA("CASCADED_EDITOR_FRAME_DIAGNOSTICS") == "1" || EnvTextA("CASCADED_EDITOR_AGENT") == "1" ||
+		!EnvTextA("CASCADED_CEF_PANEL_EVAL").empty();
 	std::string d1aUrl;
 	if (ctx.headlessFrames > 0)
 	{
@@ -19992,6 +20053,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 	frameHost.ctx = &ctx;
 	frameHost.host = host;
 	frameHost.readings = readingsPath;
+	frameHost.frameDiagnostics = frameDiagnostics;
 	frameHost.syntheticMouse = ctx.headlessFrames > 0;
 	frameHost.allowCallback = !noFrameHost;
 	if (ctx.headlessFrames == 0) frameHost.windowTitle = "Cascaded Editor";
@@ -20255,15 +20317,17 @@ void TestEditorImGuiShell(TestContext& ctx)
 		       frameHost.hwnd != nullptr && ::IsIconic(frameHost.hwnd) ? 1 : 0,
 		       frameHost.hwnd != nullptr && ::GetForegroundWindow() == frameHost.hwnd ? 1 : 0);
 		long long holdFrames = 0;
+		frameHost.lastInteractiveTick = std::chrono::steady_clock::now();
+		auto nextProof = frameHost.lastInteractiveTick + std::chrono::seconds(5);
 		while (!frameHost.window->WindowShouldClose())
 		{
 			frameHost.RunFrame(ImageHandle());
-			std::this_thread::sleep_for(std::chrono::milliseconds(16));
 			++holdFrames;
 			// 每 ~5 秒（以及开场第 30 帧）做一次「Present 前窗口 backbuffer 回读」呈现证明并打印计数：
 			// present/executed/skipped 与 proof 一起，直接区分「没渲染」与「渲染了抓不到」。
-			if ((holdFrames % 300) == 0 || holdFrames == 30)
+			if (frameDiagnostics && (holdFrames == 30 || std::chrono::steady_clock::now() >= nextProof))
 			{
+				nextProof = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 				// 视口几何（stderr）：minimized / draw / imguisize / windowsize / backbuffer 逐项对照，
 				// 交换链没跟着 resize 时这里直接能看到 backbuffer 与 windowsize 不等。
 				ctx.pIMGUIContext->LogViewports();
@@ -20276,6 +20340,7 @@ void TestEditorImGuiShell(TestContext& ctx)
 			}
 		}
 		CA_LOG("TestEditorImGuiShell 交互停留结束：窗口已关");
+		if (!frameDiagnostics) frameHost.WriteHostReadings();
 		shutdownShell();
 		return;
 	}
@@ -22111,13 +22176,22 @@ public sealed class Empty : IGameScript {
 				"expected", "actual", legacyLayout ? "Reimport" : "Regenerate"})
 				if (diagnostics.find(part) == diagnostics.npos) fail("E_SHADER_LAYOUT", diagnostics);
 		}
+		auto const renderedBeforeCapture = readInt("shell_scene_renders");
+		auto const callbackBeforeCapture = readInt("shell_onframe");
+		if (badLayout && (readText("shell_scene_renders").empty() || callbackBeforeCapture <= 0))
+			fail("E_SHADER_LAYOUT_READING", "missing render or callback counter before capture");
 		auto target = CreateCaptureRT(ctx, frameHost.width, frameHost.height);
 		frameHost.RunFrame(target);
+		if (badLayout && (readText("shell_scene_renders").empty() ||
+		                  readInt("shell_onframe") != callbackBeforeCapture + 1 ||
+		                  renderedBeforeCapture != readInt("shell_scene_renders") ||
+		                  diagnostics != readText("shell_scene_error")))
+			fail("E_SHADER_LAYOUT_RENDERED", "incompatible material must remain rejected on the capture frame");
 		bool ok = false;
 		auto ui = ReadbackRGBA(ctx, target, frameHost.width, frameHost.height, &ok);
 		if (!ok || std::count_if(ui.begin(), ui.end(), [](uint8_t n) { return n > 128 && n < 255; }) < 200)
 			fail("E_SHADER_SCENE_UI", "UI capture has no controls");
-		if (!unavailable && !badLayout)
+		if (!unavailable)
 		{
 			bool matched = false;
 			cacore::Rect<float> rect{};
@@ -22132,6 +22206,11 @@ public sealed class Empty : IGameScript {
 				auto display = PixelAtRGBA(ui, frameHost.width, frameHost.height, rect.x + rect.width/2, rect.y + rect.height/2);
 				int channel = shaderCase == "green" || shaderCase == "mixed" || shaderCase == "third" ? 1 : 0;
 				matched = color[channel] >= 250 && color[1-channel] <= 5 && display[channel] >= 250 && display[1-channel] <= 5;
+				if (badLayout)
+				{
+					constexpr std::array<uint8_t, 4> black{0, 0, 0, 255};
+					matched = color == black && display == black;
+				}
 				CA_LOG("Editor shader case {} RT={} UI={}", shaderCase, DescribeRGBA(color), DescribeRGBA(display));
 			}
 			if (!matched) fail("E_SHADER_SCENE_PIXEL", shaderCase);
@@ -24408,11 +24487,11 @@ void TestCefWebPanel(TestContext& ctx)
 		       finalHandles, baselineHandles);
 	}
 
-	CA_LOG("TestCefWebPanel 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、"
-	       "assets.html oracle 69 条（35 + 34 模块）+ 顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
+	CA_LOG("TestCefWebPanel {} 通过：CEF 158.0.6 + 帧率锚 60 + 两侧适配器一致、D1a 条纹 120 帧前进、"
+	       "assets.html 与 list-assets 数量一致、顶层目录、选中+详情（CEF 原生点击，后端读数对照）、"
 	       "过滤收窄（独立计算命中数）+ 无命中 + 刷新重放、模块子行数 == asset_modules_*、过期丢弃（MutationObserver）、"
 	       "CEF 原生点击（帧号差 ≤2）与滚轮、回调内 p95 ≤16.667ms、"
-	       "两后端、关停挂 CefShutdown 且无句柄净增长/无子进程残留");
+	       "关停挂 CefShutdown 且无句柄净增长/无子进程残留", ctx.backendName);
 }
 
 // cef-realtime-web-panel 1.1 / design D1（影响面 003）：CEF 子进程分派 MUST 在 `main` 最前、

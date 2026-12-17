@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>引擎交付复审 · 2026-12-17</title>
+<style>
+body{max-width:54rem;margin:auto;padding:5vw 6vw 8vw;color:#172c3a;background:#fafbf8;font:16px/1.75 system-ui,"Microsoft YaHei",sans-serif}
+h1,h2{line-height:1.35}h2{margin-top:2em;font-size:1.3rem}small{color:#426456;letter-spacing:.08em}
+section{padding:.4rem 1.3rem;border-left:4px solid #197264;background:#ecf4ee}
+article{padding:.8rem 0;border-bottom:1px solid #cedbd3}article p{margin:.3rem 0}
+code{font-size:.94em;overflow-wrap:anywhere}strong{color:#12594b}
+</style>
+<main>
+<small>Cascaded Engine　/　2026 年 12 月 17 日</small>
+<h1>无人值守交付复审</h1>
+<section><p><strong>原验收有遗漏。</strong>24 份视口报告来自旧 Debug 构建，图库窗口只检查过启动参数，资源归属和错误材质的检查也没有覆盖关键时点。以下结论采用补验结果，原始记录保留。</p></section>
+<p>范围为 <code>3aef6b1..40b9b75</code> 的 33 个提交和 177 个已勾选任务，另查当前编辑器的帧循环改动。三名复审者分别核查验收、实现和编辑器。26 份性能基准使用对应版本的工具复算，未重新采集全部历史工作负载。原定 08:01 结束，S4d 和 N2 分别晚 27 和 29 分钟。</p>
+<h2>复现了什么，怎样确认修复</h2>
+<article><strong>R1　旧构建掩盖了验证范围，窗口模式首帧失败</strong>
+<p>明确指定 RelWithDebInfo 后，双后端 24 项视口测试通过。三个示例的游戏和预览工厂、两种尺寸、两种后端共 24 张图，逐张与归档哈希相符。纹理逐字节一致，其他示例逐通道最大差为 1。</p>
+<p>真实窗口模式下，脚本探针额外创建了一个窗口。隔离探针后，两端都能持续更新并响应 WM_CLOSE 正常退出。默认回归继续保持无窗口。</p></article>
+<article><strong>I2 / I4　写回顺序和文件读取</strong>
+<p>把来源、归属和修改前字节的核查放到实际写回之前，写回后再次检查。两端均识别 2 个待审产物和 8 项保护条件。这里没有启用自动删除。现有写回流程仍会覆盖测试中的外部编辑。</p>
+<p>同一批次重读更长的替换文件曾失败，损坏的元素计数还会触发异常预分配。修复后能读回 16,384 个元素，损坏输入经带路径的 IO 错误返回。独立模式、0 和 4 个工作线程、Core 与调度器 13 项通过。</p></article>
+<article><strong>S2 / S4 / S5　生成契约和实际画面</strong>
+<p>生成器拒绝与 Create、Stride 冲突的记录名，并重新核对布局标识。两个目标一起改动矩阵主序也会被拦截。真实 SPIR-V 和 DXIL 的四种纹理读取结果逐一对应，各类型的标识互异。</p>
+<p>两端各 11 个编辑器场景通过。布局漂移和历史库用例在捕获帧都多执行一次回调，绘制数不变，诊断保留，渲染目标和界面中心均为不透明黑色。每个用例单独保存读数与像素日志。</p>
+<p><strong>迁移限制</strong>　为保留已有 float4 工程的标识，旧 shLib-v2 中使用其他纹理类型的工程需重新导入并生成参数。旧反射文件需要重新导出。</p></article>
+<article><strong>编辑器　探针、纹理句柄与帧间隔</strong>
+<p>新增插桩曾改变非编辑器的调用计数。限定作用域后，五种托管性能模式全部通过。自动化用例在父进程关闭逐帧诊断时仍采集完整读数。CEF 测试改为报告本次真实后端，两个后端的回调 P95 分别为 1.736 和 2.827 ms，原上限 16.667 ms。</p>
+<p>普通交互模式下释放每帧取出的纹理句柄，保留约每秒一次的状态快照。资产面板在前、中、后各 1,000 帧的耗时中位数分别为 8.66、5.07、5.21 微秒，本次未复现随时间持续增长。</p></article>
+<h2>最终构建的集成验证</h2>
+<p>Vulkan 和 D3D12 各 16 项静默回归均通过，未出现可见窗口或前台激活。两端还分别注入了一次导入失败，核对进程退出码、JSON 错误内容及实际路径。路线图检查识别 33 个归档，报错 0 项，检查器的 9 个测试通过。</p>
+<p>使用 <code>--with-tracy --offline-fetch --render-fixtures</code> 构建。复跑视口时，给 <code>check_viewport_graphs.py</code> 明确指定 <code>--build out/build/x64-relWithDebugInfo</code>。用 <code>check_render_gallery.py --window</code> 同时验证离屏图像与实际开关窗。检查旧库时，给 <code>check_shader_editor.py</code> 显式传入本次构建的 <code>--bin</code> 及相应后端的 v1 库目录 <code>--legacy-dir</code>。</p>
+<h2>仍需跟踪</h2>
+<p>本机 Vulkan，720 × 480 交互窗口，空场景，Tracy 记录 24,076 次帧回调和呈现。去掉前 60 次后，24,015 个 CPU 侧 Present 间隔平均 1.008 ms，P95 为 1.676 ms，P99 为 2.396 ms。稳态未记录全局等待、自动网页轮询或呈现截图。该结果不能推算 GPU 耗时或显示器实际帧率。</p>
+<p>最慢间隔达到 238 ms。CEF 消息泵、脚本检查和呈现图资源处理分别出现 235、128 和 101 ms 的尖峰。</p>
+<p>关窗时仍可看到旧样本也有的 ImGui 视口池未清空断言。模块卸载跳过了上下文清理。修复时要在 CEF 和窗口模块仍存活时归还视口，并先解决字体缓冲可能被重复释放的问题。该断言本身不能证明每帧都在泄漏。</p>
+</main></html>

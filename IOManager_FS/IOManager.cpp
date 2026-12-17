@@ -343,11 +343,17 @@ namespace ca_io
 		{
 			IOBatchImpl& batch;
 			std::ifstream file;
+			uint64_t length = 0;
 			explicit FileReader(IOBatchImpl& owner)
-				: batch(owner), file(owner.m_SourcePath, std::ios::binary)
+				: batch(owner), file(owner.m_SourcePath, std::ios::binary | std::ios::ate)
 			{
 				if (!file)
 					throw io_error(MakeIoErrorMessage("顺序读失败", batch.m_SourcePath, "打不开源文件"));
+				// A replacement may differ in size. Keep the original probe for queued reads only.
+				std::streamoff const end = file.tellg();
+				if (end < 0)
+					throw io_error(MakeIoErrorMessage("顺序读失败", batch.m_SourcePath, "无法获取长度"));
+				length = static_cast<uint64_t>(end);
 				file.seekg(batch.m_Batchs.GetCurrentPos(), std::ios::beg);
 				if (!file)
 					throw io_error(MakeIoErrorMessage("顺序读失败", batch.m_SourcePath, "无法定位"));
@@ -355,7 +361,7 @@ namespace ca_io
 			bool Read(uint64_t size, void* dest) override
 			{
 				auto const pos = batch.m_Batchs.GetCurrentPos();
-				if (pos > batch.m_FileSize || size > batch.m_FileSize - pos) return false;
+				if (pos > length || size > length - pos) return false;
 				if (!size) return true;
 				file.read(static_cast<char*>(dest), static_cast<std::streamsize>(size));
 				if (!file || static_cast<uint64_t>(file.gcount()) != size)

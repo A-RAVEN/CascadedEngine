@@ -50,6 +50,7 @@ namespace Scripting.Managed.Editor
                 m_pump?.Invoke();
                 if (!task.IsCompleted)
                 {
+                    using var sleep = Profiler.Scope("Editor.CdpSleep");
                     Thread.Sleep(1);
                 }
             }
@@ -183,6 +184,7 @@ namespace Scripting.Managed.Editor
 
         private string ReceiveForId(int id, int timeoutMs)
         {
+            using var scope = Profiler.Scope("Editor.CdpReceive");
             byte[] buffer = new byte[16 * 1024];
             while (true)
             {

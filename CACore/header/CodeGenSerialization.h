@@ -336,7 +336,14 @@ namespace cacore::codegen
         unsigned long long n = 0;
         if (!r.read(n)) return false;
         if constexpr (hasClear<C>::value) c.clear();
-        if constexpr (hasReserve<C>::value) c.reserve(static_cast<std::size_t>(n));
+        if constexpr (hasReserve<C>::value)
+        {
+            // A stream length prefix is not evidence that the payload exists.
+            // Only preallocate when the source buffer can cover the allocation.
+            // Streaming readers grow as elements are successfully decoded.
+            if (r.offset() <= r.size() && n <= (r.size() - r.offset()) / sizeof(typename C::value_type))
+                c.reserve(static_cast<std::size_t>(n));
+        }
 
         if constexpr (hasPushBack<C>::value)
         {

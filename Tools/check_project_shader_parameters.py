@@ -79,6 +79,11 @@ def exercise(base, binary):
 
     # The alphabetically last module fails after successful reflection of the first.
     (content / "Shaders/Broken.slang").write_text("invalid shader;\n", encoding="utf8")
+    for name in ("Stride", "Create"):
+        module = f"Shaders/{name}.slang"
+        conflict = (PROBE / COMPATIBLE).read_text(encoding="utf8").replace("ProbeData", name)
+        (content / module).write_text(conflict, encoding="utf8")
+        reject(f"reserved record name {name}", dict(config, shaders=[a, dict(b, module=module)]))
     for module, message in [("Broken", "Broken.slang"), ("FieldDrift", "conflicting layout"),
                             ("LayoutProbe", "spirv=")]:
         last = {"module": f"Shaders/{module}.slang", "class": "ZLast"}

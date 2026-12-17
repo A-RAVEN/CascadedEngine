@@ -67,6 +67,29 @@ def check_resource_order(binary, workspace):
         check(original["layoutKey"] != changed["layoutKey"], f"{target}: resource reordering kept the layout key")
 
 
+def check_texture_results(binary, workspace):
+    source = (ROOT / "Samples/RenderGallery/CAResources/Shaders/Sprite.slang").read_text(encoding="utf-8")
+    content = workspace / "textures"
+    keys = {}
+    for token, scalar, width in (("float4", "float32", 4), ("uint4", "uint32", 4),
+                                 ("int4", "int32", 4), ("float", "float32", 1)):
+        module = f"Shaders/Sprite{token}.slang"
+        variant = replace_once(source, "Texture2D<float4>", f"Texture2D<{token}>")
+        if width == 1:
+            variant = replace_once(variant, "return sprite.image.Load(int3(texel, 0));",
+                                   "return float4(sprite.image.Load(int3(texel, 0)), 0, 0, 1);")
+        write_shader(content, module, variant)
+        for target, _ in TARGETS:
+            block = parameter_block(binary, target, content, module, workspace / "reflection", "sprite")
+            texture = fields(block["element"]["fields"])["image"]["type"]
+            check((texture.get("resultScalar"), texture.get("resultColumns")) == (scalar, width),
+                  f"{target} {token}: unexpected texture result {texture}")
+            check(keys.setdefault(token, block["layoutKey"]) == block["layoutKey"],
+                  f"{token}: texture keys differ across targets")
+    check(len(set(keys.values())) == len(keys), f"Texture layouts aliased: {keys}")
+    print(f"SPIR-V and DXIL texture result keys: {keys}")
+
+
 def scene_variants():
     source = (SCENE / MODULE).read_text(encoding="utf-8")
     check(source.count("SceneParameters") == 2, "Expected SceneParameters declaration and reference")
@@ -155,6 +178,7 @@ def run(bin_dir):
     with tempfile.TemporaryDirectory(prefix="shader compatibility ") as work:
         workspace = Path(work)
         check_resource_order(binary, workspace)
+        check_texture_results(binary, workspace)
         variants = scene_variants()
         check_scene_keys(binary, workspace, variants)
         check_publication(binary, workspace, variants)

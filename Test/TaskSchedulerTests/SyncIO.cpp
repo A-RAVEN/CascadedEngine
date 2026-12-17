@@ -125,7 +125,19 @@ namespace
         batch->Seek(1);
         loaded.Deserialize(batch.get());
         require(loaded.values == full.values && loaded.tail == full.tail, "retry after restoring file");
-        std::puts("PASS generated resource: 16384 elements, empty, cursor, replacement, truncation, retry");
+        seed(path, Bytes(bytes.begin() + cursor, bytes.end()));
+        auto small = io.Batch(path);
+        loaded.Deserialize(small.get());
+        require(loaded.values.empty() && loaded.tail == empty.tail, "initial short record");
+        seed(path, Bytes(bytes.begin() + 1, bytes.begin() + cursor));
+        small->Seek(0);
+        loaded.Deserialize(small.get());
+        require(loaded.values == full.values && loaded.tail == full.tail, "larger replacement was not visible");
+        small->Seek(12);
+        require(!small->Read(marker), "ordinary bounds changed after sequential replacement");
+        seed(path, Bytes(8, 0xff));
+        expectError(*io.Batch(path));
+        std::puts("PASS generated resource: 16384 elements, empty, cursor, larger replacement, invalid count, truncation, retry");
     }
 
     void verify(IOManager& io, fs::path const& root)

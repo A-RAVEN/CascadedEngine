@@ -95,6 +95,33 @@ def member_names(fields, owner, reserved):
         yield field, member
 
 
+def logical_layout_key(element):
+    """Mirror ParameterLayout::Writer's parameter-v1 logical field order, even for reordered JSON."""
+    order = ("kind", "name", "size", "stride", "offset", "semantic", "semanticIndex", "type",
+             "scalar", "rows", "columns", "major", "fields", "length", "access", "resource",
+             "dimension", "resultScalar", "resultColumns", "arrayed", "multisampled", "shadow",
+             "elementStride", "element")
+
+    def logical(value):
+        if isinstance(value, list):
+            return [logical(item) for item in value]
+        if isinstance(value, dict):
+            result = {key: logical(value[key]) for key in order if key in value}
+            if (value.get("resource") == "texture" and value.get("resultScalar") == "float32"
+                    and value.get("resultColumns") == 4):
+                del result["resultScalar"], result["resultColumns"]  # parameter-v1 default
+            return result
+        return value
+
+    contract = logical(element)
+    del contract["name"]  # A top-level block may be renamed without changing its layout.
+    encoded = "parameter-v1:" + json.dumps(contract, ensure_ascii=False, separators=(",", ":"))
+    key = 14695981039346656037
+    for byte in encoded.encode("utf8"):
+        key = ((key ^ byte) * 1099511628211) & 0xffffffffffffffff
+    return key or 1
+
+
 class Generator:
     def __init__(self, class_name):
         self.declarations = {}
@@ -150,6 +177,7 @@ class Generator:
 
     def record(self, node, path):
         name = identifier(node.get("name"), path)
+        require(name not in ("Create", "Stride"), path, f"reserved record name {name}")
         size = node["size"]
         fields = items(node, "fields", path)
         lines = [f"    [StructLayout(LayoutKind.Explicit, Size = {size})]",
@@ -181,6 +209,8 @@ class Generator:
         require(node.get("kind") == "resource" and node.get("access") == "read",
                 path, "expected read-only resource")
         if node.get("resource") == "texture" and node.get("dimension") == "2d":
+            require(isinstance(node.get("resultScalar"), str) and 1 <= integer(node, "resultColumns", path) <= 4,
+                    path, "missing or invalid texture result type, re-export both targets")
             return "GPUTexture", "SetImage"
         require(node.get("resource") == "structuredBuffer", path, "unsupported resource")
         element = node.get("element")
@@ -236,6 +266,7 @@ class Generator:
                   "                try", "                {", *calls, "                    return value;",
                   "                }", "                catch", "                {", "                    value.Dispose();",
                   "                    throw;", "                }", "            }", "        }", "    }"]
+        require(key == logical_layout_key(node), raw, "layoutKey disagrees with the reflected fields, re-export both targets")
         self.declare(name, lines)
 
 

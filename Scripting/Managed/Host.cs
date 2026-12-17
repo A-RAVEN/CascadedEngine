@@ -466,7 +466,9 @@ namespace Scripting.Managed
 #endif
 
                 s_tickCount++;
-                LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
+                bool profileEditor = Editor.EditorService.Enabled;
+                using (profileEditor ? Profiler.Scope("Host.TickLog") : default)
+                    LogLine($"Tick #{s_tickCount}：dt = {deltaSeconds:F3} 秒");
                 bool offscreen = Environment.GetEnvironmentVariable("CASCADED_TEST_OFFSCREEN") == "1";
                 if (offscreen)
                 {
@@ -474,7 +476,10 @@ namespace Scripting.Managed
                     NotifyGameReady();
                 }
                 else
+                {
+                    using var binding = profileEditor ? Profiler.Scope("Host.EnsureBound") : default;
                     EnsureBound();
+                }
                 // imgui-editor-framework 2.1：IImGui 绑定探针。门控是读数文件环境变量
                 // `CASCADED_IMGUI_BINDING_READINGS`（不设时 Tick 立即返回、零行为）；设了时本帧经
                 // 生成的 IImGui 表面画窗并把返回值写进读数文件，C++ 的 TestImGuiBinding 在帧循环里读。
@@ -495,13 +500,23 @@ namespace Scripting.Managed
                 // unified-content-resource-model 1.2：游戏层的每帧钩子。`EnsureBound` 里已经调过
                 // OnEngineReady / OnStart；这里只在引擎就绪之后才把 dt 转给游戏（不会让游戏看到半绑定态）。
                 if (offscreen) s_gameSession.CloseWindow();
-                bool waitingForScripts = Editor.EditorService.AdvanceScripts();
-                var play = waitingForScripts ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
+                bool waitingForScripts;
+                using (profileEditor ? Profiler.Scope("Editor.AdvanceScripts") : default)
+                    waitingForScripts = Editor.EditorService.AdvanceScripts();
+                GameSession play;
+                using (profileEditor ? Profiler.Scope("Editor.AdvancePlay") : default)
+                    play = waitingForScripts ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
                 var session = play ?? s_gameSession;
                 if (!waitingForScripts && play == null && !Editor.EditorService.Enabled)
                     session.StartModules(GameAssembly.Modules);
-                var update = session.BeginUpdate(deltaSeconds) with { Play = play?.Lifetime };
-                if (!waitingForScripts) GameAssembly.Update(update);
+                GameUpdateContext update;
+                using (profileEditor ? Profiler.Scope("Host.BeginUpdate") : default)
+                    update = session.BeginUpdate(deltaSeconds) with { Play = play?.Lifetime };
+                if (!waitingForScripts)
+                {
+                    using var gameUpdate = profileEditor ? Profiler.Scope("Host.GameUpdate") : default;
+                    GameAssembly.Update(update);
+                }
                 if (s_tickCount == 1)
                 {
                     bool recordGraph = Environment.GetEnvironmentVariable("CASCADED_GRAPH_PROBE") == "1";
@@ -519,6 +534,7 @@ namespace Scripting.Managed
                 // 引擎调用只在这里（主线程）发生，监听线程只碰网络（D1）。
                 if (s_system != null)
                 {
+                    using var editorTick = profileEditor ? Profiler.Scope("Editor.ServiceTick") : default;
                     Editor.EditorService.Tick(s_system, s_renderBackend, s_renderTablesBound);
                 }
                 // 渲染探针有独立的调用标记与开关（csharp-render-backend-triangle 任务 3.2）：
@@ -580,7 +596,8 @@ namespace Scripting.Managed
                 //   无活动场景时 Tick 立即返回：不调钩子、不建图、不提交、不打日志（默认关零行为）。
                 //   位置在 `EditorService.Tick` 之后 —— 探针先注册、同一帧就能翻译成图。
                 RunSceneProbe();
-                SceneNS.SceneRuntime.Tick(update);
+                using (profileEditor ? Profiler.Scope("Host.SceneTick") : default)
+                    SceneNS.SceneRuntime.Tick(update);
                 bool gameView = !waitingForScripts && (
                     (Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" &&
                      !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE"))) ||
@@ -1003,7 +1020,7 @@ namespace Scripting.Managed
             }
             s_targetDisposeProbed = true;
             // The dispose probe can create a temporary window when no script window exists.
-            if (Editor.EditorService.Enabled) return;
+            if (Editor.EditorService.Enabled || GalleryWindow) return;
             int ownerCountBefore = s_system.GetWindowCount();
             IWindow borrowed = UserScript.LastCreated;
             if (borrowed == null || borrowed.Disposed)
@@ -1086,6 +1103,9 @@ namespace Scripting.Managed
                 s_engineWindowClosed = true;
             }
         }
+
+        private static bool GalleryWindow => Environment.GetEnvironmentVariable("CASCADED_GALLERY_WINDOW") == "1"
+            && Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PROJECT") == "RenderGallery";
 
         /// <summary>
         /// 每帧对一次"当前默认实例是谁"：引擎换窗口（或第一次登记）时在这里**重新绑定**。
@@ -1176,7 +1196,7 @@ namespace Scripting.Managed
             // 任务 2.2：两张表都绑定成功之后调一次用户脚本，整个进程只调一次。
             // 先置标志再调用：脚本抛异常时由 `Tick` 的 catch 转成非零返回码 + `s_lastError`，
             // 且不会因为下一帧重试而反复抛。
-            if (!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled)
+            if (!s_userScriptCalled && s_system != null && !Editor.EditorService.Enabled && !GalleryWindow)
             {
                 s_userScriptCalled = true;
                 UserScript.OnEngineReady(s_system);

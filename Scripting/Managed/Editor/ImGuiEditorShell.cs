@@ -69,6 +69,7 @@ namespace Scripting.Managed.Editor
 
         private static bool RenderDocument(out string error)
         {
+            using var scope = Profiler.Scope("Editor.RenderDocument");
             Scene.Scene Snapshot() => Document.Instance?.Snapshot();
             preview ??= new RenderViewport(ViewportPurpose.Preview);
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
@@ -96,6 +97,7 @@ namespace Scripting.Managed.Editor
         {
             public override void OnFrame()
             {
+                using var scope = Profiler.Scope("Editor.OnFrame");
                 ++s_frame;
                 try
                 {
@@ -106,8 +108,10 @@ namespace Scripting.Managed.Editor
                     // OnFrame 是反向代理回调：托管异常穿到 C++ 未捕获会终止进程（与既有探针同一原则）。
                     s_error = "E_EDITOR_SHELL_ONFRAME：OnFrame 异常：" + ex.GetType().Name + ":" + ex.Message;
                 }
+                if (!EditorService.FrameReadingsDue) return;
                 try
                 {
+                    using var readings = Profiler.Scope("Editor.ShellReadings");
                     WriteBlock();
                 }
                 catch (Exception ex)
@@ -240,8 +244,11 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
-            lock (Document) DrawSceneView();
-            DrawAssetBrowser();
+            using (Profiler.Scope("Editor.SceneView"))
+                lock (Document) DrawSceneView();
+            using (Profiler.Scope("Editor.AssetBrowser"))
+                DrawAssetBrowser();
+            using var panels = Profiler.Scope("Editor.Panels");
             if (s_imgui.Begin(HierarchyWindow, 0))
             {
                 lock (Document) Document.DrawHierarchy(s_imgui);
@@ -310,6 +317,7 @@ namespace Scripting.Managed.Editor
             }
             if (frameReady)
             {
+                using var scope = Profiler.Scope("Editor.SceneImage");
                 SceneViewRect rect =
                     s_imgui.SceneView(SceneViewWindow, SceneViewSceneId, s_scene.Texture);
                 s_lastSceneRect = rect;

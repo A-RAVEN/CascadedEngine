@@ -261,8 +261,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             backend.Native.ExecuteGraph(owned);
             ++backend.ExecuteGraphCount;
             ++Executions;
-            backend.Native.WaitIdle();
-            ++backend.WaitIdleCount;
+            // The backend retains in-flight resources and tracks subsequent reads of the target.
             ReleaseAutomatic();
             graphOwner = GameAssembly.Rendering;
             retainedAutomatic = owned;
@@ -431,9 +430,9 @@ internal static class WindowOutput
 {
     internal static void Clear(ScriptRenderBackend backend, ScriptRenderTarget target)
     {
+        using var scope = Profiler.Scope("Viewport.Clear");
         using var graph = CreateClearGraph(backend, target);
         if (backend.SubmitGraph(graph) != 0) throw new InvalidOperationException(backend.GetLastError());
-        backend.WaitIdle();
     }
 
     internal static ScriptRenderGraph CreateClearGraph(ScriptRenderBackend backend, ScriptRenderTarget target)

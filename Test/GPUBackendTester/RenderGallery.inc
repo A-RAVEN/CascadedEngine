@@ -20,10 +20,19 @@ namespace gallery
         };
         tick();
         Require(system->GetWindowCount() == 2, "missing game window");
+        // The swapchain can still own a closed window until shutdown. Observe the
+        // user's close request directly instead of waiting for its destruction.
+        bool closing = false;
+        system->SetWindowCloseCallback([&closing](cawindow::IWindow*) { closing = true; });
+        struct CloseGuard
+        {
+            cawindow::IWindowSystem* system;
+            ~CloseGuard() { system->SetWindowCloseCallback({}); }
+        } guard{system};
         while (true)
         {
             system->UpdateSystem();
-            if (system->GetWindowCount() < 2 || anchor->WindowShouldClose()) break;
+            if (closing || system->GetWindowCount() < 2 || anchor->WindowShouldClose()) break;
             tick();
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }

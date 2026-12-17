@@ -126,6 +126,16 @@ def check_rejections(layouts, drift, output, scratch):
 
     reject("changed field offset", rewrite("offset", moved_field), "nested", "offset")
     reject("changed matrix major", rewrite("major", changed_major), "basis", "major")
+    reject("stale layout key", rewrite("both-major", changed_major, both=True), "layoutKey", "fields")
+    def legacy_texture(doc):
+        block = fields(doc["layout"]["parameters"])["probe"]["type"]["element"]
+        image = fields(block["fields"])["albedo"]["type"]
+        del image["resultScalar"], image["resultColumns"]
+    reject("untyped texture", rewrite("untyped", legacy_texture, both=True), "albedo", "re-export")
+    for reserved in ("Stride", "Create"):
+        def rename_record(doc):
+            compatible_type(doc)["element"]["name"] = reserved
+        reject(reserved, rewrite(reserved, rename_record, both=True), "reserved record name", reserved)
     reject("real LayoutProbe drift", drift, "axes", "offset")
     reject("version mismatch", rewrite("version", lambda doc: doc.update(version=2)))
     reject("different source modules", rewrite("module", lambda doc: doc.update(module="Shaders/Different.slang")))

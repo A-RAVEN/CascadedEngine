@@ -41,6 +41,27 @@ namespace source_output_audit
 
     enum class Finding { Unknown, WrongRoot, Incomplete, SourceExists, Claimed, Replaced, Edited, Review };
 
+    // Registered last in this isolated fixture. Produce runs after both source
+    // importers have published their paths and before the pipeline calls SerializeAll.
+    struct BeforeWriteback final : resource_management::ResourceImporter
+    {
+        std::function<void()> inspect;
+        castl::string GetTags() const override { return "source-retirement-audit"; }
+        castl::string GetSourceDirectory() const override { return {}; }
+        castl::string GetDestDirectory() const override { return {}; }
+        resource_management::ResourceImporterProductions* Produce() override
+        {
+            struct Empty final : resource_management::ResourceImporterProductions
+            {
+                bool HasNext() override { return false; }
+                castl::string NextPath() override { return {}; }
+                resource_management::IResource* NextResource() override { return nullptr; }
+            };
+            if (inspect) inspect();
+            return new Empty;
+        }
+    };
+
     Finding classify(History const* history, BeforeScan const& before, bool complete,
                      std::vector<std::string> const& produced)
     {
@@ -100,25 +121,44 @@ namespace source_output_audit
         auto missingRoot = snapshot(texture, held / "missing");
         auto otherRoot = snapshot(texture, held);
 
-        ctx.pImportingSystem->ScanSourceDirectory(source.generic_string());
-        reportRound("report-round-4");
-        require(read("png_round4_count") == "3" && read("obj_round4_count") == "0"
-            && read("png_error_count") == "0" && read("obj_error_count") == "0", "round 4 count");
-        std::vector<std::string> produced;
-        for (int i = 0; i < 3; ++i) produced.push_back(read("png_round4_path_" + std::to_string(i)));
-        require(produced == std::vector<std::string>{"Images/A/Rgb.tex", retained.output, "Images/A/Test4.tex"},
-            "unexpected residual paths");
+        auto verifyClaims = [&] {
+            require(read("png_round4_count") == "3" && read("obj_round4_count") == "0"
+                && read("png_error_count") == "0" && read("obj_error_count") == "0", "round 4 count");
+            std::vector<std::string> produced;
+            for (int i = 0; i < 3; ++i) produced.push_back(read("png_round4_path_" + std::to_string(i)));
+            require(produced == std::vector<std::string>{"Images/A/Rgb.tex", retained.output, "Images/A/Test4.tex"},
+                "unexpected residual paths");
 
-        require(classify(&texture, texBefore, true, produced) == Finding::Review, "texture evidence");
-        require(classify(&mesh, meshBefore, true, produced) == Finding::Review, "mesh evidence");
-        require(classify(nullptr, texBefore, true, produced) == Finding::Unknown, "manual file");
-        require(classify(&texture, missingRoot, true, produced) == Finding::WrongRoot, "missing root");
-        require(classify(&texture, otherRoot, true, produced) == Finding::WrongRoot, "changed root");
-        require(classify(&texture, texBefore, false, produced) == Finding::Incomplete, "partial scan");
-        require(classify(&texture, texBefore, true, {"images/A/test.tex"}) == Finding::Claimed, "name in use");
-        require(classify(&edited, editedBefore, true, produced) == Finding::Edited, "same-size edit");
-        require(classify(&replaced, replacedBefore, true, produced) == Finding::Replaced, "same-byte replacement");
-        require(classify(&retained, retainedBefore, true, produced) == Finding::SourceExists, "live input");
+            require(classify(&texture, texBefore, true, produced) == Finding::Review, "texture evidence");
+            require(classify(&mesh, meshBefore, true, produced) == Finding::Review, "mesh evidence");
+            require(classify(nullptr, texBefore, true, produced) == Finding::Unknown, "manual file");
+            require(classify(&texture, missingRoot, true, produced) == Finding::WrongRoot, "missing root");
+            require(classify(&texture, otherRoot, true, produced) == Finding::WrongRoot, "changed root");
+            require(classify(&texture, texBefore, false, produced) == Finding::Incomplete, "partial scan");
+            require(classify(&texture, texBefore, true, {"images/A/test.tex"}) == Finding::Claimed, "name in use");
+            require(classify(&edited, editedBefore, true, produced) == Finding::Edited, "same-size edit");
+            require(classify(&replaced, replacedBefore, true, produced) == Finding::Replaced, "same-byte replacement");
+            require(classify(&retained, retainedBefore, true, produced) == Finding::SourceExists, "live input");
+        };
+        // The pipeline borrows importer pointers for its lifetime. Disarm the
+        // one-shot callback on every exit before any captured locals disappear.
+        static BeforeWriteback observer;
+        bool inspected = false;
+        {
+            struct Disarm { BeforeWriteback& observer; ~Disarm() { observer.inspect = {}; } } disarm{observer};
+            observer.inspect = [&] {
+                require(!inspected && contents(root / edited.output) == altered, "expected pre-writeback bytes");
+                require(fs::equivalent(source, observer.GetScanSourceDirectory()) &&
+                        fs::equivalent(root, observer.GetScanDestDirectory()), "wrong effective root");
+                verifyClaims();
+                inspected = true;
+            };
+            ctx.pImportingSystem->AddImporter(&observer);
+            ctx.pImportingSystem->ScanSourceDirectory(source.generic_string());
+        }
+        require(inspected, "missed pre-writeback audit");
+        reportRound("report-round-4");
+        verifyClaims();
         CA_LOG("[source-retirement] round4 png=3 obj=0 review=2 protected=8");
 
         auto stillRegistered = [&](History const& entry) {
