@@ -153,7 +153,7 @@ public sealed class Game : IGameScript, IProjectModules
 <section id="scene">
 <h2>场景与编辑器</h2>
 <p class="lead">截至 2026 年 12 月 17 日，可以在编辑器里打开已有场景、添加已导入的网格、调整对象位置、保存并试玩。当前交互入口由测试宿主提供，预览和游戏画面由工程自己的渲染管线绘制。</p>
-<p><strong>空场景平均每帧 1.01 ms，P95 为 1.68 ms。</strong>本机 Vulkan 交互窗口开启 Tracy，关闭逐帧诊断，跳过前 60 次提交后统计了 24,015 个 CPU 侧 Present 间隔。最慢一次为 238 ms，其中 235 ms 用于处理 CEF 消息。该测量不包含示例场景负载，也无法反映显示器实际刷新率。</p>
+<p><strong>空场景平均每帧约 1 ms。</strong>本机 Vulkan 两次均值为 0.99 和 0.95 ms，P95 为 1.72 和 1.66 ms。D3D12 一次均值为 1.26 ms，P95 为 2.37 ms。最慢一帧 294 ms，其中 290 ms 落在 CEF 消息处理区间。三次均为 720 × 480 交互窗口，开启 Tracy、关闭逐帧诊断，各录制 30 秒，跳过前 60 次呈现后统计 CPU 侧 Present 间隔。示例工程负载和 GPU 耗时另计。<a href="#profiler-cli">自己测一次</a></p>
 <p class="editor-jump"><a href="#editor-launch">启动 Mesh3D</a> · <a href="#editor-first-edit">第一次编辑</a> · <a href="#editor-play">运行与保存</a> · <a href="#editor-limits">能力边界</a> · <a href="#editor-errors">排查问题</a></p>
 <figure class="editor-overview">
   <div class="editor-map">
@@ -1332,7 +1332,22 @@ try {
 <section id="profiler">
 <h2>C++ 与 C# 性能采集</h2>
 <p>原生业务使用通用插桩接口。主程序与各 DLL 绑定宿主的同一个 <code>caprof::IRuntime</code> 实例，由宿主决定是否采集。线程调度器和两套图形后端已经接入，Tracy 可作为本地按需采集后端。</p>
-<p class="links"><a href="#profiler-tracy">采集并读取 Tracy 轨迹</a><a href="#profiler-instrument">写插桩</a><a href="#profiler-managed">在 C# 中插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
+<p class="links"><a href="#profiler-cli">测编辑器帧耗时</a><a href="#profiler-tracy">手动采集 Tracy 轨迹</a><a href="#profiler-instrument">写插桩</a><a href="#profiler-managed">在 C# 中插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
+<h3 id="profiler-cli">一帧要多久，慢在哪儿？</h3>
+<p>在 Windows 交互桌面上从仓库根目录运行。先用 <code>.\build.bat --with-tracy --render-fixtures</code> 构建，再把 <a href="#profiler-tracy">Tracy 0.12.2 命令行工具</a>放进 <code>tmp/tracy/bin</code>。使用 Python 3.10 或更新版本。脚本会启动真实的空场景编辑器、连接采集器、等待就绪并在计时结束后自动关窗。整个过程无需操作 Tracy 界面。</p>
+<pre><code>python Tools/profile.py capture --editor --backend vulkan --duration 30 --output tmp/run-a
+python Tools/profile.py report tmp/run-a/capture.tracy
+python Tools/profile.py spikes tmp/run-a/capture.tracy --threshold 16.67 --json</code></pre>
+<p>每次使用新的输出目录。可换成 <code>--backend d3d12</code>，录制时间为 1 至 120 秒。离线分析只需轨迹和兼容的 <code>tracy-csvexport.exe</code>。保留同目录的 <code>manifest.json</code> 以核对轨迹摘要和录制条件。旧轨迹缺清单时仍可查看统计。</p>
+<ol class="flow">
+<li><strong>先读 report 的 afterWarmup</strong>　帧间隔取同一编辑器线程相邻两帧里各自唯一 Present 的开始时间差，单位为毫秒，包含两次回调之间的消息处理。它衡量 CPU 提交节奏，无法推断 GPU 执行时长。默认跳过前 60 次呈现，可用 <code>--warmup</code> 调整。对照全量 <code>all</code> 看启动开销。遇到缺失或重复呈现时不跨缺口计算。区间按线程、名称和来源分组，独占时间扣除嵌套区间。</li>
+<li><strong>再用 spikes 找长帧</strong>　严格筛选大于阈值的间隔，包含预热段。沿同线程查看上一帧尾部、回调间隙和下一帧开头。未覆盖时间表示缺少插桩证据。其他线程的重叠只供排查，不能再加进帧耗时。</li>
+</ol>
+<p>交互循环现在先单独测量 <code>Editor.WindowEvents</code>，确认窗口仍打开后才进入 <code>Editor.RunFrame</code>。旧版本把窗口消息处理算在回调内。查看新旧轨迹的帧节奏时，请比较 Present 间隔。</p>
+<p>修改代码并重新构建后，在相同条件下将第二次录制保存到 <code>tmp/run-b</code>。下面的命令允许预热后 P95 增加 5%。省略预算参数时只显示差异。</p>
+<pre><code>python Tools/profile.py capture --editor --backend vulkan --duration 30 --output tmp/run-b
+python Tools/profile.py compare tmp/run-a/capture.tracy tmp/run-b/capture.tracy --max-p95-increase-pct 5 --json</code></pre>
+<p>四条命令都支持 <code>--json</code>，标准输出只写一个带版本的对象。退出码 0 表示命令成功，1 表示采集、工具或数据失败，2 表示参数错误，3 表示超预算，4 表示证据不足以判定预算。先看 <code>host.log</code> 中的关窗和断言，再看 <code>capture.log</code> 是否写完轨迹。可读轨迹仍可能来自异常退出的宿主。只有两端健康、条件匹配、无缺口、各有至少 100 个预热后间隔且基线 P95 大于零时才判定预算。跨后端比较只能用来观察差异。</p>
 <h3 id="profiler-tracy">捕获一条 Tracy 轨迹</h3>
 <p>从仓库根目录运行下面的可选构建。缺省构建省略 <code>--with-tracy</code>，即可构建无 Tracy 依赖的版本。已编入 Tracy 的测试程序仍需显式设置 <code>CASCADED_PROFILER=Tracy</code> 才会启动客户端。</p>
 <pre><code>.\build.bat --config RelWithDebInfo --with-tracy --render-fixtures</code></pre>

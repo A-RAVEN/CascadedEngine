@@ -1,0 +1,67 @@
+P3a 验收记录　2026-12-17
+
+采集口径
+Windows 交互桌面，RelWithDebInfo，Tracy 0.12.2，720 × 480 空场景。
+每次开启新宿主，逐帧诊断关闭。记录就绪后至少 30 秒，使用 WM_CLOSE 退出。
+按 CPU 侧相邻 Present 开始时刻计算，排除前 60 次呈现后，单位为毫秒。
+
+样本     总帧数  有效间隔   均值     P95      P99      最大值     >16.67  >100
+vk1      29962    29901    0.993    1.722    2.609    294.069       5      3
+dx       23747    23686    1.258    2.367    3.524    136.331       5      2
+vk2      31748    31687    0.946    1.655    2.573    180.313       6      2
+
+含启动共 19 个超过 16.67 ms 的间隔。vk1 第 139 帧到第 140 帧之间，
+Editor.CefPump 占 290.38 ms。vk2 第 4455 帧到第 4456 帧之间，
+Editor.AdvanceScripts 占 177.42 ms。这两个区间值得进一步拆分。
+同一版本重复采集的差异不代表优化收益。没有测量 GPU 执行时长。
+
+复核方式
+在仓库根目录运行 python -B <此目录>/verify.py，使用标准库即可。
+samples.csv.gz 保存相对首个 Present 的纳秒时间和每帧 RunFrame 独占纳秒数。
+summary.json 保存样本摘要、轨迹及模块摘要、运行条件、计数及长帧分解。
+无参数复核可以重算分布、尖峰排序、各帧分解总和及独占总量。
+原始轨迹和日志含本地信息，仅留在采集机器。要核对每个来源的贡献，
+需从本地原始轨迹另行导出。以下命令中 ROOT 表示新目录，CASE 依次为
+vk1、dx、vk2，API 分别为 vulkan、d3d12、vulkan。
+
+python -B Tools/profile.py capture --editor --backend API --duration 30 --output ROOT/CASE --json
+python -B Tools/profile.py spikes ROOT/CASE/capture.tracy --threshold 16.67 --json > ROOT/CASE.spikes.json
+python -B Tools/profile.py report ROOT/vk1/capture.tracy --json
+python -B Tools/profile.py compare ROOT/vk1/capture.tracy ROOT/vk2/capture.tracy --max-p95-increase-pct 5 --json
+python -B Tools/profile.py compare ROOT/vk1/capture.tracy ROOT/dx/capture.tracy --max-p95-increase-pct 5 --json
+python -B <此目录>/verify.py --collect ROOT
+
+最后一步会重新生成此目录的脱敏文件，复验时可在临时副本中运行。
+--collect 使用制表符另行导出，逐名核对调用次数，用后代区间并集复算
+RunFrame 独占时间，再按区间端点切片并核对每个长帧各名称的贡献。
+三份实测数据全部通过。修正游离 Present 后三份 spikes JSON 与修正前逐字节一致。
+同端对比 P95 变化 -3.89%，退出 0。跨端对比因后端不同退出 4。
+固定样本 10 到 10.5 ms 恰好满足 5% 预算，10 到 10.6 ms 返回 3。
+
+故障与修复
+旧交互日志中有 ImGui 视口池断言。修正视口、输入和字体对象的销毁顺序。
+早期 D3D12 关窗后仍执行 Present 导致 0x80070005。现在先处理窗口消息，
+关闭后跳过整帧。Editor.WindowEvents 在交互模式下移出 Editor.RunFrame。
+另一次退出遇到脚本编译器仍占用分析器 DLL。仅关停阶段对本会话目录有界重试。
+最终三次均无上述错误，宿主和采集器退出码均为 0，关窗、CEF 关闭标记齐全。
+独立子视口、初始化中断和句柄计数仍在编辑器待办中。
+
+构建与回归
+build.bat --offline-fetch --render-fixtures 和追加 --with-tracy 的构建均成功。
+最后补齐 m_WebInput 置空后，又以 --with-tracy --no-configure 增量构建成功。
+python -B Tools/test_tracy_cli.py 通过 16 项，含 Windows Job 回收和异常输入。
+python -B Tools/check_tracy.py 通过 6 组开销对照、断开及双端离屏图检查。
+python -B Tools/check_tracy_shutdown.py --editor 通过三个兼容性用例和编辑器热重载。
+python -B Tools/check_managed_profiler.py 通过 5 个托管模式。
+原 Tracy 格式 1 的样本重放与归档 summary.json 逐字节一致。
+格式 2 扣除每次自动图末尾已删除的等待，仍逐帧校验显式等待的确切次数。
+G3、G5 各两份历史样本均按原规则重放通过。
+网页手册核对 126 个唯一锚点、135 处链接与资源、五行命令参数。
+python -B Tools/check_roadmap.py 及 Tools/test_check_roadmap.py 通过。
+GPUBackendTester --headless 10 在 Vulkan 通过 TestEditorAgentControl，
+在双后端通过 TestEditorImGuiShell 和 TestCefWebPanel，逐帧诊断均关闭。
+python -B Tools/profile_graph_submission.py --runs 1 覆盖 24 组、2520 帧。
+另用当前程序跑 Vulkan Mesh3D 的 G3 离屏及窗口各一对 batch、merged，
+G5 两种表面各 80 个交替区块。这里只验证路径和计数，不据此推断性能变化。
+两名复审者分别复核实现与验收。根据反馈修正中断时的进程回收、游离呈现、
+缺帧时的预热序号和不健康清单判定，并复跑相应用例。

@@ -169,7 +169,7 @@
 
 ### 近期开发顺序
 
-**[复审遗留问题](#复审遗留问题)** 先修编辑器退出清理，再处理旧着色器库的兼容性，随后定位空场景卡顿。已有 3D 工作按原计划推进。
+**[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。已有 3D 工作按原计划推进。
 
 2026-12-13 已完成原生 GPUGraph 录制接口与视口接入。工程通过 CodeGen 生成的 API 组合 Pass、Batch 和 Draw，宿主管理视口借用与呈现。[网页接口方案](design.html#render-api) · [CodeGen 审计](design.html#codegen)
 
@@ -222,7 +222,7 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 | P1 | 高 | `add-modular-profiler-runtime` | 已归档（2026-12-16）。通用原生插桩、可选后端、跨 DLL 嵌套与停采排空已验证。 |
 | P2 | 高 | `integrate-tracy-profiler` | 已归档（2026-12-16）。可选 Tracy 0.12.2 接管任务及双后端 CPU 区间。旧 Timer 已移除，原提交诊断与 NVTX 仍可独立使用。 |
 | P3 | 高 | `generate-managed-profiler-bindings` | 已归档（2026-12-16）。通过 CodeGen 接入 C#，验证停采零跨界、热路径零托管分配、跨语言异常与脚本重载。 |
-| P3a | 高 | `add-tracy-profile-cli` | 已立项，待实施。用现有 Tracy 工具录制双后端编辑器，离线统计 CPU 区间、定位长帧、比较前后结果，提供 JSON 与可选回归判定。 |
+| P3a | 高 | `add-tracy-profile-cli` | 已归档。通过命令行录制 Vulkan 和 D3D12 空场景，离线统计 CPU 帧间隔、定位长帧、对比两份轨迹。支持 JSON 和可选的 P95 预算，详见[网页手册](design.html#profiler-cli)。 |
 | P4 | 中 | `add-builtin-profiler-capture` | 暂缓。内置后端提供有界采集、离线文件、命令行统计和自包含网页时间线。 |
 | P5 | 中 | `correlate-gpu-graph-timings` | 暂缓。按图执行关联 CPU 与双后端显式 GPU 计时，区分提交、等待和实际 Pass 耗时。 |
 
@@ -320,11 +320,11 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 ### 复审遗留问题
 
-2026-12-17 的[交付复审](../openspec/changes/archive/2026-12-17-reconcile-engine-delivery-records/evidence/review.html)留下三个方向。建议按下表顺序推进，具体复现和验收条件见[待办](backlog.md#review-20261217)。长帧调查前先交付 [P3a 命令行工具](#通用性能插桩)。离线分析可先开发，真实采集的正常退出验收需先解决第 1 项断言。
+2026-12-17 的[交付复审](../openspec/changes/archive/2026-12-17-reconcile-engine-delivery-records/evidence/review.html)留下三个方向。具体复现和验收条件见[待办](backlog.md#review-20261217)。[P3a 命令行工具](#通用性能插桩)已可用于长帧调查。
 
 | 顺序 | 方向 | 交付目标 |
 |---|---|---|
-| 1 | ImGui 退出清理 | 在 CEF 和窗口模块仍可用时归还全部视口，解决字体缓冲所有权问题。双后端关窗无断言、无重复释放。 |
+| 1 | ImGui 退出清理 | 已修复视口和字体位图释放，双后端主窗口正常关窗。补测独立子视口、初始化失败、重复释放及句柄回收。 |
 | 2 | 旧 shLib-v2 纹理布局迁移 | 旧库缺失纹理返回类型，不能只凭旧标识认定兼容。让工程能发现需重导的库，阻止错误绑定，并保留可验证的兼容路径。 |
 | 3 | 编辑器长帧定位 | 分开测启动、持续空闲和脚本重载，逐项解释 CEF 消息泵、脚本检查和呈现图资源处理的百毫秒尖峰，再按复现频率与影响决定优化顺序。 |
 
