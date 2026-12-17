@@ -154,7 +154,7 @@ def startup_roles(spans):
         spans[index] = (tid, 'initialization', a, b)
 
 
-def analyze(events, backend, surface, mode, schedule=FRAMES, verify_merged=False):
+def analyze(events, backend, surface, mode, schedule=FRAMES, verify_merged=False, *, automatic_idle=True):
     frames = defaultdict(list)
     for frame, thread, name, a, b in events:
         frames[int(frame)].append((int(thread), name, int(a), int(b)))
@@ -202,7 +202,17 @@ def analyze(events, backend, surface, mode, schedule=FRAMES, verify_merged=False
         if pending:
             raise ValueError(f'frame {frame}: unfinished submission')
         if kind in ('pairedOn', 'audit', 'blockAudit') or (mode == 'on' and kind != 'pairedOff'):
-            if counts['main'] != 1 or counts['presentGraph'] != int(surface == 'window') or not counts['idle']:
+            # Historical captures waited after each automatic graph. New captures
+            # wait only for setup, resizing and the explicit presentation path.
+            window = surface == 'window'
+            expected_idle = int(window)
+            if kind == 'first':
+                # Only the 2D window paths allocate a separate staging target.
+                expected_idle += 1 + counts['upload'] + int(window and not counts['initialization'])
+            elif kind == 'resize':
+                expected_idle += 1 + int(window)
+            valid_idle = counts['idle'] > 0 if automatic_idle else counts['idle'] == expected_idle
+            if counts['main'] != 1 or counts['presentGraph'] != int(window) or not valid_idle:
                 raise ValueError(f'frame {frame}: unexpected graph counts {counts}')
             values['outsideBackend'] = values['tick'] - values['backendWall']
         elif calls:
@@ -218,7 +228,7 @@ def profile(args):
     hashes = {name: hashlib.sha256((binary / name).read_bytes()).hexdigest() for name in
               ('GPUBackendTester.exe', 'VulkanRenderBackend.dll', 'D3D12RenderBackend.dll', 'Scripting.Managed.dll')}
     metadata = dict(cpu=platform.processor(), os=platform.platform(), configuration=args.build.name,
-                    sha256=hashes, viewport='Game', units='ns', gpuTiming=None, frames=FRAMES)
+                    sha256=hashes, viewport='Game', units='ns', gpuTiming=None, frames=FRAMES, automaticIdle=False)
     (args.output / 'environment.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf8')
     with gzip.open(args.output / 'raw.csv.gz', 'wt', newline='') as dest:
         writer = csv.writer(dest, lineterminator='\n')
@@ -231,10 +241,12 @@ def profile(args):
                 for mode in (('on', 'off') if i % 2 else ('off', 'on')):
                     pixels, resize, events = capture(args.build, results, *scenario, mode, i)
                     writer.writerows([*scenario, i, mode, pixels, resize, *event] for event in events)
-                    list(analyze(events, scenario[0], scenario[2], mode, verify_merged=args.verify_merged))
+                    list(analyze(events, scenario[0], scenario[2], mode, verify_merged=args.verify_merged,
+                                 automatic_idle=False))
 
 
 def summarize(folder, runs):
+    metadata = json.loads((folder / 'environment.json').read_text(encoding='utf8'))
     groups = defaultdict(list)
     with gzip.open(folder / 'raw.csv.gz', 'rt', newline='') as src:
         reader = csv.reader(src)
@@ -263,7 +275,7 @@ def summarize(folder, runs):
         out.writerow(['backend', 'project', 'surface', 'trial', 'mode', 'pixels', 'resize', *columns])
         for (backend, project, surface, trial, mode, pixels, resize), events in groups.items():
             scenario = (backend, project, surface)
-            frames = list(analyze(events, backend, surface, mode))
+            frames = list(analyze(events, backend, surface, mode, automatic_idle=metadata.get('automaticIdle', True)))
             controls = [(kind, values['tick']) for kind, values, _, _ in frames if kind in PAIRS]
             for i in range(0, len(controls), 2):
                 pair = dict(controls[i:i+2])

@@ -24,12 +24,12 @@ def plan(trial):
     return SCHEDULE[:WARMUP_END] + ticks + SCHEDULE[SCHEDULE.index('capture'):]
 
 
-def check_block(surface, trial, block, path, counts, deferred=0):
+def check_block(surface, trial, block, path, counts, deferred=0, *, automatic_idle=True):
     if order(trial)[block] != path:
         raise ValueError(f'wrong path at {trial}/{block}')
     window = int(surface == 'window')
     expected = (4 if path == 'batch' else 2) if window else 1
-    if not 0 <= deferred <= expected or counts != (expected, expected - deferred, window, 1 + window):
+    if not 0 <= deferred <= expected or counts != (expected, expected - deferred, window, int(automatic_idle) + window):
         raise ValueError(f'{surface} {trial}/{block}: {path} got {counts}')
 
 
@@ -47,20 +47,20 @@ def collect(build, folder, processes):
                 start = time.time_ns()
                 pixels, resize, events = capture(build, logs, 'vulkan', 'Mesh3D', surface, 'off', trial,
                                                   path=order(trial)[0], interleave=True)
-                frames = list(analyze(events, 'vulkan', surface, 'off', plan(trial)))
+                frames = list(analyze(events, 'vulkan', surface, 'off', plan(trial), automatic_idle=False))
                 for block, path in enumerate(order(trial)):
                     i = WARMUP_END + block * (1 + LENGTH)
                     audit = frames[i][2]
                     counts = tuple(audit[key] for key in ('dispatch', 'batchWait', 'present', 'idle'))
                     deferred = audit['deferredDispatch']
-                    check_block(surface, trial, block, path, counts, deferred)
+                    check_block(surface, trial, block, path, counts, deferred, automatic_idle=False)
                     durations = [frame[1]['tick'] for frame in frames[i+1:i+1+LENGTH]]
                     writer.writerow([surface, trial, block, path, *counts, deferred, pixels, resize, start, *durations])
                 f.flush()
                 if fingerprint(build, 'Mesh3D') != hashes:
                     raise ValueError('binaries changed')
     (folder / 'environment.json').write_text(json.dumps(dict(sha256=hashes, processes=processes,
-        project='Mesh3D', block_length=LENGTH, blocks=BLOCKS, units='ns'), indent=2) + '\n')
+        project='Mesh3D', block_length=LENGTH, blocks=BLOCKS, units='ns', automaticIdle=False), indent=2) + '\n')
 
 
 def summarize(folder):
@@ -83,7 +83,8 @@ def summarize(folder):
             if pixels.setdefault(surface, row['pixels']) != row['pixels']:
                 raise ValueError('pixel mismatch across starting paths')
             counts = tuple(int(row[k]) for k in ('dispatch', 'batchWait', 'present', 'idle'))
-            check_block(surface, trial, block, path, counts, int(row.get('deferredDispatch', 0)))
+            check_block(surface, trial, block, path, counts, int(row.get('deferredDispatch', 0)),
+                        automatic_idle=env.get('automaticIdle', True))
             values = [int(row[f'tick{i}Ns']) for i in range(LENGTH)]
             if min(values) <= 0:
                 raise ValueError('invalid tick')

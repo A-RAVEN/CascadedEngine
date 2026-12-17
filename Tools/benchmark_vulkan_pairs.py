@@ -82,7 +82,7 @@ def measure(build, logs, project, surface, trial, path):
     start = time.time_ns()
     pixels, resize, events = capture(build, logs, 'vulkan', project, surface, 'off', trial, path=path)
     samples, checks = [], set()
-    for kind, times, counts, calls in analyze(events, 'vulkan', surface, 'off', SCHEDULE):
+    for kind, times, counts, calls in analyze(events, 'vulkan', surface, 'off', SCHEDULE, automatic_idle=False):
         if kind == 'steady':
             samples.append(times['tick'])
         if calls:
@@ -91,7 +91,7 @@ def measure(build, logs, project, surface, trial, path):
     if len(samples) != 1000 or len(checks) != 1:
         raise ValueError(f'inconsistent samples or audits {checks}')
     submits, waits, presents, idle, deferred = checks.pop()
-    if submits != waits + deferred or presents != int(surface == 'window') or not idle:
+    if submits != waits + deferred or presents != int(surface == 'window') or idle != presents:
         raise ValueError('invalid wait or presentation count')
     ordered = sorted(samples)
     return dict(trial=trial, path=path, start_ns=start, end_ns=time.time_ns(), pixels=pixels,
@@ -131,7 +131,7 @@ def replay(folder):
             deferred = int(row.get('deferredDispatch', 0))  # pre-H6 samples are synchronous
             if (min(row['waits'], deferred) < 0 or row['submits'] != row['waits'] + deferred
                     or row['presents'] != int(result['surface'] == 'window')
-                    or not row['idle']):
+                    or (not row['idle'] if result.get('automaticIdle', True) else row['idle'] != row['presents'])):
                 raise ValueError('incorrect audit')
             ticks = []
             for frame in range(1000):
@@ -176,7 +176,7 @@ def benchmark(args):
         audit = csv.DictWriter(f, list(rows[0]), lineterminator='\n')
         audit.writeheader()
         audit.writerows(rows)
-    result = dict(project=args.project, surface=args.surface, pairs=args.pairs, warmup=300, frames=1000,
+    result = dict(project=args.project, surface=args.surface, pairs=args.pairs, warmup=300, frames=1000, automaticIdle=False,
                   os=platform.platform(), cpu=platform.processor(), sha256=hashes,
                   cpu_samples=(folder / 'cpu.csv').is_file(), gpu_samples=(folder / 'gpu.csv').stat().st_size > 0)
     for q in QUANTILES:

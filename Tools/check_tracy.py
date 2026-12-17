@@ -258,8 +258,8 @@ def legacy_sample(text):
     return dict(pixels=pixels[0], resize=resize[0], events=events)
 
 
-def check_legacy(legacy, baseline, backend):
-    analyzed = list(submission.analyze(legacy["events"], backend, "offscreen", "on"))
+def check_legacy(legacy, baseline, backend, automatic_idle):
+    analyzed = list(submission.analyze(legacy["events"], backend, "offscreen", "on", automatic_idle=automatic_idle))
     counts = Counter()
     for kind, _, stages, _ in analyzed:
         counts[kind] += 1
@@ -268,15 +268,18 @@ def check_legacy(legacy, baseline, backend):
     require(legacy["resize"] in ("320x240", "240x240"), f"{backend}: resize result changed")
     # The baseline stores raw dispatch and deferredSubmit counts. analyze also computes this derivative.
     fixed = (set(counts) | set(baseline["counts"])) - VARIABLE_COUNTS - {"deferredDispatch"}
-    mismatches = {key: [baseline["counts"].get(key, 0), counts[key]] for key in fixed
-                  if baseline["counts"].get(key, 0) != counts[key]}
+    expected = dict(baseline["counts"])
+    if not automatic_idle:
+        expected["idle"] -= expected["main"]  # remove exactly one wait per instrumented automatic graph
+    mismatches = {key: [expected.get(key, 0), counts[key]] for key in fixed
+                  if expected.get(key, 0) != counts[key]}
     require(not mismatches, f"{backend}: changed legacy stage counts {mismatches}")
     return counts
 
 
-def check_graph(evidence, baseline, backend):
+def check_graph(evidence, baseline, backend, *, automatic_idle=False):
     check_trace_identity(evidence)
-    counts = check_legacy(evidence["legacy"], baseline, backend)
+    counts = check_legacy(evidence["legacy"], baseline, backend, automatic_idle)
     require(evidence["messages"] and [row[0] for row in evidence["messages"]] == ["Cascaded.Start"],
             f"{backend}: missing startup message")
     zones = evidence["zones"]
@@ -375,13 +378,14 @@ def cost_summary(rows, pairs):
 
 def analyze(samples):
     meta = samples["meta"]
-    require(meta["format"] == 1 and meta["tools"] == TOOL_HASHES and 3 <= meta["pairs"] <= 20,
+    require(meta["format"] in (1, 2) and meta["tools"] == TOOL_HASHES and 3 <= meta["pairs"] <= 20,
             "unsupported format, tool identity or pair count")
     require(set(samples["graphs"]) == set(submission.BACKENDS), "missing or extra Mesh3D backend")
     check_state(samples["disconnect"]["result"], "connected", disconnect=True)
     return dict(tools=meta["tools"], sha256=meta["sha256"], cpu=check_cpu(samples["cpu"]),
                 disconnect=dict(**check_cpu(samples["disconnect"]["trace"]), hostExitedAfterDrain=True),
-                graphs={backend: check_graph(evidence, samples["baseline"][backend], backend)
+                graphs={backend: check_graph(evidence, samples["baseline"][backend], backend,
+                                             automatic_idle=meta["format"] == 1)
                         for backend, evidence in samples["graphs"].items()},
                 timing=cost_summary(samples["cost"], meta["pairs"]),
                 exportCoverage=dict(threadIds="Tracy-local aliases", namedThreadAndFrameEvents="not exported by v0.12.2 CLI"))
@@ -402,7 +406,7 @@ def collect(args):
               "baseline.json": args.baseline}
     identities = {name: sha256(path) for name, path in inputs.items()}
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-    samples = dict(meta=dict(format=1, pairs=args.pairs, tools=tools, sha256=identities,
+    samples = dict(meta=dict(format=2, pairs=args.pairs, tools=tools, sha256=identities,
                              system=platform.system(), architecture=platform.machine(), logicalCpus=os.cpu_count()),
                    baseline=baseline, cost=[], graphs={})
     for pair in range(1, args.pairs + 1):
