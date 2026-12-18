@@ -8,14 +8,16 @@ namespace graphics_backend
 	{
 	public:
 		GPUResource(RenderBackend_D3D12* app);
+		~GPUResource() { GPUResource::Release(); }
 		GPUResource(D3D12SubobjectBase* parent);
 		GPUResource(GPUResource&& other) noexcept;
-		GPUResource& operator=(GPUResource&& other) noexcept = default;
-		void SetAllocation(D3D12MA::Allocation* allocation);
+		GPUResource& operator=(GPUResource&& other) noexcept;
+		void SetAllocation(D3D12MA::Allocation* allocation, D3D12MA::Allocator* owner);
 		void Release() override;
 		D3D12MA::Allocation* GetAllocation() const;
 		ID3D12Resource* GetResource() const;
 	private:
-		D3D12MA::Allocation* m_Allocation;
+		ComPtr<D3D12MA::Allocator> m_AllocationOwner;
+		ComPtr<D3D12MA::Allocation> m_Allocation;
 	};
 }

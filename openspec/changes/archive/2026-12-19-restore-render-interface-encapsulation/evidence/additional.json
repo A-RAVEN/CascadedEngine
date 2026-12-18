@@ -1,0 +1,20 @@
+{
+  "core": {
+    "passed": 26,
+    "sha256": "5e1f59987008ca825da2487046ff3dc5c91e3798fd4550efca84cd9daddafe7f"
+  },
+  "reports": {
+    "d3d12-TestDeferredGraphTransfers": "f6555a076b4c8e4dcd3c907f327eec7a373a4b1c197d9bed9a259fb279a8c444",
+    "d3d12-TestGeneratedGraph": "f02c3544ac27d4d278390f55d5560364ee24ab1f25410e1a4c56b55b33c51b15",
+    "d3d12-TestGPUTiming": "0f1f2cceb487010566de71914e87a343f8db1b7553c1dd0ecb9a06dbb7419d3f",
+    "d3d12-TestGraphRecording": "8f85b4dec8ec2be0716e316d9da065e434a6c76752a8d9818879911178cb0822",
+    "d3d12-TestGraphSubmissionFixture": "6b4b6a7eea04038a1936dc48529ec03a127b401008544e6fc01993250e410720",
+    "d3d12-TestReadback": "f798197b381c7a0574479a026a3297ffe36f38d65209235f4e7659e14d0b4330",
+    "vulkan-TestDeferredGraphTransfers": "b76e37ae488747859f83c9f9135a159e366a9d6b3036d77b7b910cf6a7d47f4a",
+    "vulkan-TestGeneratedGraph": "e303c290a71837f84d64a3e6d3558321ec4eddaff8d4840853b05d10f8aac50c",
+    "vulkan-TestGPUTiming": "c6bd56ff69fbc065781ef38180a7cc7e7c300fbed9c2d50d0fc32b529b91aa5b",
+    "vulkan-TestGraphRecording": "8f85b4dec8ec2be0716e316d9da065e434a6c76752a8d9818879911178cb0822",
+    "vulkan-TestGraphSubmissionFixture": "6b4b6a7eea04038a1936dc48529ec03a127b401008544e6fc01993250e410720",
+    "vulkan-TestReadback": "60a4f7e42f53263c3a8b7dcf91d7d6de2c086d5f05ac7f77c78c6b8bb21800ca"
+  }
+}

@@ -16,6 +16,9 @@ extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 
 namespace graphics_backend
 {
+#ifndef NDEBUG
+	thread_local bool g_FailNextBorrowedGraphWait = false;
+#endif
 	FrameBoundResourceManager::FrameBoundResourceManager(RenderBackend_D3D12* app) : D3D12SubobjectBase(app)
 		, m_StagingMemoryManager(app) 
 		, m_ResourceGPUHeap(app, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
@@ -228,7 +231,7 @@ namespace graphics_backend
 			auto* fence = submitted ? timelineFence : localFence;
 			auto& value = submitted ? timeline : localValue;
 #ifndef NDEBUG
-			if (failGraphHandoff && result.deferred && submitted)
+			if (failGraphHandoff && submitted)
 			{
 				failGraphHandoff = false;
 				result.Fail(GraphError::Signal);

@@ -53,6 +53,7 @@ namespace graphics_backend
 		uint32_t passID;
 		GPUGraph::EGraphStageType passType;
 		uint32_t predecessorCount = 0;
+		bool ordersTransfers = false;
 		uint32_t batchIndex = 0;
 		EGPUQueueType queue = EGPUQueueType::eDirect;
 		castl::vector<VulkanPassDependency*> successors;
@@ -316,6 +317,11 @@ namespace graphics_backend
 		virtual void Release() override;
 
 		// Main entry point (new signature with PFrameContext&&)
+#ifndef NDEBUG
+		void InjectGraphWaitFailure(bool enabled) { m_FailGraphWait = enabled; }
+#endif
+		void ReleaseExternalTextures() { m_ImportedTextures.clear(); }
+		GPUWaitStatus WaitBorrowedGraphicsFence();
 		void CompileAndExecute(castl::shared_ptr<GPUGraph> const& graph,
 			VulkanGPUFrameManager::PFrameContext&& frameContext);
 
@@ -384,6 +390,24 @@ namespace graphics_backend
 		void RecordBatchCommands(VulkanGPUExecutionBatch& batch, GPUGraph const& graph, bool afterDirectBatch);
 		void RecordRenderPass(VulkanGPUExecutionBatch& batch, uint32_t rasterPassID, GPUGraph const& graph);
 		void RecordComputePass(VulkanGPUExecutionBatch& batch, uint32_t computePassID, GPUGraph const& graph, bool asyncCompute);
+#ifndef NDEBUG
+		bool m_FailGraphWait = false;
+#endif
+		struct ImportedTexture
+		{
+			vk::Image target;
+			vk::Extent3D extent;
+			vk::UniqueDeviceMemory memory;
+			vk::UniqueImage image;
+			vk::UniqueDeviceMemory readbackMemory;
+			vk::UniqueBuffer readbackBuffer;
+			castl::shared_ptr<TextureRegionReadback> readback;
+		};
+		castl::vector<ImportedTexture> m_ImportedTextures;
+		castl::vector<size_t> m_ImportedTextureOffsets;
+		void PrepareExternalTextureTransfers(GPUGraph const& graph);
+		void RecordExternalTextureTransfers(vk::CommandBuffer commands, uint32_t passIndex);
+		void FinishExternalTextureReadbacks();
 		void RecordTransferPass(VulkanGPUExecutionBatch& batch, uint32_t transferPassID, GPUGraph const& graph);
 		void SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined);
 		void ApplyExternalResourceStates();

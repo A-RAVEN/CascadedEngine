@@ -11,6 +11,7 @@ import subprocess
 FAULTS = {
     "stale-frame": ("E_CEF_FRAME_FAILURE_RED", r"callback_#(\d+):.*E_CEF_STALE_FRAME.*barcode_rows_differ"),
     "fail-frame": ("E_CEF_FRAME_FAILURE_RED", r"callback_#45:.*E_CEF_INJECTED_COPY"),
+    "fail-resize": ("E_CEF_RESIZE_FAILURE_RED", r"callback_#\d+:.*E_CEF_COPY:.*graph_status=2_error=8$"),
     "close-pending": ("E_CEF_EARLY_CLOSE_RED", r"E_CEF_EARLY_CLOSE:.*confirmed_OnBeforeClose"),
     "no-cef-init": ("E_CEF_GATE_NO_INIT_RED", "E_CEF_GATE_NO_INIT"),
     "no-vulkan-ext": ("E_CEF_GATE_NO_VULKAN_EXT_RED", "cef_external_memory=0.*E_CEF_NO_EXTERNAL_MEMORY.*VK_KHR_external_memory_win32"),
@@ -38,7 +39,11 @@ def run_case(binary, folder, api, case):
     report, = json.loads(status.read_text("utf-8-sig"))
     require(report["name"] == test and proc.returncode == report["exit_code"], report)
     files = folder / "test_output"
-    logs = "\n".join(p.read_text("utf8", errors="replace") for p in folder.rglob("*.log"))
+    raw = [p.read_bytes() for p in folder.rglob("*.log")]
+    logs = b"\n".join(raw).decode("utf8", errors="replace")
+    # CEF writes immediately while stdout is buffered. A [CEF] line can land
+    # even between two bytes of a native assertion. Keep full logs for errors.
+    native = b"\n".join(re.sub(rb"\[CEF\][^\n]*\n", b"", data) for data in raw).decode("utf8", errors="replace")
     issue = re.search(r"VK_ERROR_EXTENSION_NOT_PRESENT|VUID-[A-Za-z0-9_-]+|Pointer Pool Is Not Released|D3D12 ERROR:|Validation Error:", logs)
     require(not issue, issue and issue.group())
     if case in FAULTS:
@@ -50,6 +55,8 @@ def run_case(binary, folder, api, case):
             number = int(re.search(r"callback_#(\d+):", error)[1])
             require(number >= 45 and f"callback #{number}:" in logs, report)
             return {"expected_failure": code, "error": error, "callback": number}
+        if case == "fail-resize":
+            require("CEF resize failure preserved previous texture and descriptor" in logs, report)
         if case == "close-pending":
             require("OnBeforeClose browser_id=" in logs, "missing OnBeforeClose")
         return {"expected_failure": code}
@@ -65,13 +72,21 @@ def run_case(binary, folder, api, case):
             and metrics["cef_cpu_paint_count"] == metrics["cef_fallback"] == 0
             and all(metrics[k] == 1 for k in ("cef_browser_closed", "cef_closed", "shell_shutdown", "shell_asset_display")),
             metrics)
-    adapters = re.findall("CEF descriptor device create adapter=([0-9]+)", logs)
+    adapters = re.findall("External texture descriptor device create adapter=([0-9]+)", native)
     require((not adapters if api == "d3d12" else adapters and len(set(adapters)) == len(adapters)), adapters)
     metrics["descriptor_device_attempts"] = len(adapters)
     if case == "live":
-        require("CEF verified 120 consecutive source/target rows" in logs and metrics["cef_frame_count"] >= 120
-                and "120 个回调帧读回" in logs and "CefShutdown 后取点通过" in logs, "missing copy/lifecycle evidence")
+        require("CEF verified 120 consecutive source/target rows" in native and metrics["cef_frame_count"] >= 120
+                and "120 个回调帧读回" in native and "CefShutdown 后取点通过" in native, "missing copy/lifecycle evidence")
         metrics["verified_consecutive_rows_min"] = 120
+        perf = re.search(r"回调内 p95=(\d+) us", native)
+        motion = re.search(r"120 个回调帧读回.*?前进 (\d+)，重复 (\d+) 次、倒退 (\d+) 次", native)
+        click = re.search(r"输入帧 \d+ → 反映帧 \d+，差 (\d+)", native)
+        require(perf and motion and click, "missing performance, progress or input evidence")
+        metrics.update(test_assertion_p95_us=int(perf[1]), progress=int(motion[1]), repeats=int(motion[2]),
+                       reversals=int(motion[3]), input_lag=int(click[1]))
+        require(metrics["test_assertion_p95_us"] <= 16667 and metrics["progress"] >= 100
+                and metrics["reversals"] == 0 and metrics["input_lag"] <= 2, metrics)
     return metrics
 
 
@@ -87,7 +102,7 @@ def main():
                           for name in (binary.name, "CefWebView.dll", "Scripting.Managed.dll",
                                        "D3D12RenderBackend.dll", "VulkanRenderBackend.dll")}, "cases": {}}
     success = True
-    for case in ("live", "stale-frame", "fail-frame", "close-pending", "shell", "no-cef-init",
+    for case in ("live", "stale-frame", "fail-frame", "fail-resize", "close-pending", "shell", "no-cef-init",
                  "no-vulkan-ext", "snapshot-fallback", "no-view-follow"):
         for api in ("d3d12", "vulkan"):
             if case == "no-vulkan-ext" and api != "vulkan":

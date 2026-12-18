@@ -16,28 +16,35 @@ namespace graphics_backend
 	{
 
 	}
-	GPUResource::GPUResource(GPUResource&& other) noexcept : m_Allocation(other.m_Allocation), D3D12SubobjectBase(castl::move(other))
+	GPUResource::GPUResource(GPUResource&& other) noexcept = default;
+	GPUResource& GPUResource::operator=(GPUResource&& other) noexcept
 	{
+		if (this != &other)
+		{
+			Release();
+			D3D12SubobjectBase::operator=(std::move(other));
+			m_AllocationOwner = std::move(other.m_AllocationOwner);
+			m_Allocation = std::move(other.m_Allocation);
+		}
+		return *this;
 	}
-	//GPUResource& GPUResource::operator=(GPUResource&& other) noexcept
-	//{
-	//	m_Allocation = other.m_Allocation;
-	//}
-	void GPUResource::SetAllocation(D3D12MA::Allocation* allocation)
+	void GPUResource::SetAllocation(D3D12MA::Allocation* allocation, D3D12MA::Allocator* owner)
 	{
-		m_Allocation = allocation;
+		Release();
+		m_AllocationOwner = owner;
+		m_Allocation.Attach(allocation);
 	}
 	void GPUResource::Release()
 	{
-		if (m_Allocation) m_Allocation->Release();
-		m_Allocation = nullptr;
+		m_Allocation.Reset();
+		m_AllocationOwner.Reset();
 	}
 	D3D12MA::Allocation* GPUResource::GetAllocation() const
 	{
-		return m_Allocation;
+		return m_Allocation.Get();
 	}
 	ID3D12Resource* GPUResource::GetResource() const
 	{
-		return m_Allocation->GetResource();
+		return m_Allocation ? m_Allocation->GetResource() : nullptr;
 	}
 }

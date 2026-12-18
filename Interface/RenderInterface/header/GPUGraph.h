@@ -1,5 +1,6 @@
 #pragma once
 #include "Common.h"
+#include "ExternalTexture.h"
 #include "CCommandList.h"
 #include "ShaderArgList.h"
 #include "CPipelineStateObject.h"
@@ -532,6 +533,44 @@ namespace graphics_backend
 //	};
 //#pragma endregion
 
+	struct ExternalTextureTransfer
+	{
+		ExternalTextureSource source;
+		ImageHandle target;
+		castl::shared_ptr<TextureRegionReadback> readback;
+
+		ExternalTextureTransfer(ExternalTextureBorrow const& borrow, ImageHandle const& destination,
+		                        castl::shared_ptr<TextureRegionReadback> region)
+		    : source(borrow.m_Source), target(destination), readback(std::move(region)), lease(borrow.m_State) {}
+
+		bool Claim() const
+		{
+			auto state = lease.lock();
+			if (!state || state->owner != std::this_thread::get_id() || state->submitted)
+				return false;
+			state->submitted = true;
+			if (!source.handle || source.kind != ExternalTextureHandleKind::D3D11TextureNT ||
+			    !source.width || !source.height ||
+			    (source.format != ETextureFormat::E_R8G8B8A8_UNORM && source.format != ETextureFormat::E_B8G8R8A8_UNORM))
+				return false;
+
+			if (target.IsValid())
+			{
+				auto image = target.GetExternalManagedTexture();
+				if (!image || image->GetDescriptor() != GPUTextureDescriptor::Create(source.width, source.height, source.format))
+					return false;
+			}
+			else if (!readback) return false;
+
+			return !readback || (!readback->ready && readback->width && readback->x < source.width &&
+			       readback->width <= source.width - readback->x && readback->y < source.height &&
+			       readback->bytes.size() == uint64_t(readback->width) * 4);
+		}
+
+	private:
+		castl::weak_ptr<ExternalTextureBorrow::State> lease;
+	};
+
 	struct GPUDataTransfers
 	{
 		struct DataReference
@@ -547,6 +586,7 @@ namespace graphics_backend
 				return result;
 			}
 		};
+		castl::vector<ExternalTextureTransfer> m_ExternalTextureTransfers;
 		castl::vector<castl::pair<ImageHandle, DataReference>> m_ImageDataUploads;
 		castl::vector<castl::pair<BufferHandle, DataReference>> m_BufferDataUploads;
 	};
@@ -727,9 +767,12 @@ namespace graphics_backend
 		//Compute Passes
 		castl::deque<ComputeBatch> m_ComputePasses;
 		//Data Syncs
+		friend GPUGraph& CopyExternalTexture(GPUGraph&, ExternalTextureBorrow const&, ImageHandle const&,
+		                                     castl::shared_ptr<TextureRegionReadback>);
 		GPUDataTransfers& CurrentTransfer()
 		{
-			if (m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass)
+			if (m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass ||
+			    !m_DataTransfers.back().m_ExternalTextureTransfers.empty())
 			{
 				m_StageTypes.push_back(EGraphStageType::eTransferPass);
 				m_PassIndices.push_back(static_cast<uint32_t>(m_DataTransfers.size()));
@@ -767,6 +810,44 @@ namespace graphics_backend
 	// 两段式进表（Count + Copy），前者仍排除 —— 它的消费点（3.1 对账）没有"数 pass"的需求，
 	// 而 D13 只给标量容器开了通道，枚举容器要另立形状批（点名留档，不静默降级）。
 	CA_BIND_SKIP(GetGraphStages, "本轮未实现：返回位置的**枚举**容器（D13 只开标量容器两段式；枚举容器另立形状批）")
+
+	// A native borrow cannot be marshalled or replayed. Keep this operation in
+	// its own transfer stage so surrounding uploads retain their exact ordering.
+	inline bool HasBorrowedTextures(GPUGraph const& graph)
+	{
+		for (auto const& pass : graph.GetDataTransfers())
+			if (!pass.m_ExternalTextureTransfers.empty()) return true;
+		return false;
+	}
+	inline bool ClaimBorrowedTextures(GPUGraph const& graph)
+	{
+		for (auto const& pass : graph.GetDataTransfers())
+			for (auto const& transfer : pass.m_ExternalTextureTransfers)
+				if (!transfer.Claim()) return false;
+		return true;
+	}
+
+	inline GPUGraph& CopyExternalTexture(GPUGraph& graph, ExternalTextureBorrow const& source,
+	                                     ImageHandle const& target,
+	                                     castl::shared_ptr<TextureRegionReadback> readback = {})
+	{
+		GPUDataTransfers pass;
+		pass.m_ExternalTextureTransfers.emplace_back(source, target, std::move(readback));
+		auto const oldSize = graph.m_PassIndices.size();
+		graph.m_StageTypes.push_back(GPUGraph::EGraphStageType::eTransferPass);
+		try
+		{
+			graph.m_PassIndices.push_back(static_cast<uint32_t>(graph.m_DataTransfers.size()));
+			graph.m_DataTransfers.push_back(std::move(pass));
+		}
+		catch (...)
+		{
+			if (graph.m_PassIndices.size() != oldSize) graph.m_PassIndices.pop_back();
+			graph.m_StageTypes.pop_back();
+			throw;
+		}
+		return graph;
+	}
 
 	inline bool GPUGraph::StoresExternalColor(ImageHandle const& target) const
 	{

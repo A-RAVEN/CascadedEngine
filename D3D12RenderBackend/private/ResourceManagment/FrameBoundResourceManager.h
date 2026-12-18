@@ -14,6 +14,9 @@
 #include <stdexcept>
 namespace graphics_backend
 {
+#ifndef NDEBUG
+	extern thread_local bool g_FailNextBorrowedGraphWait;
+#endif
 	void WaitForGraphFence(ID3D12Device* device, ID3D12Fence* fence, uint64_t value);
 	struct D3D12FenceWait
 	{
@@ -110,6 +113,7 @@ namespace graphics_backend
 		}
 		void GPUWaitIdle();
 		bool IsIdle() const;
+		bool HasUnconfirmedSubmission() const { return m_TouchedQueues != 0; }
 		D3D12FenceWait RetirementWait() const;
 		void Aquire()
 		{

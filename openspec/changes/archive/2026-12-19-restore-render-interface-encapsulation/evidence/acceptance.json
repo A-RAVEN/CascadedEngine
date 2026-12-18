@@ -1,0 +1,124 @@
+{
+  "modules": {
+    "GPUBackendTester.exe": "dd50a0e233345b7e5773c4f5cdf068d0617d629235037c80db0654d51245129c",
+    "CefWebView.dll": "816200a5a00ad57614e3436f5ad5724181477dc976d3be45d26e5752b9bf870b",
+    "Scripting.Managed.dll": "ebc18b571d0e5d7d483c770846499ed44d9cc1d40c7236568184114c1cfb61f3",
+    "D3D12RenderBackend.dll": "763bf20b2427ecba02c436b975e40f8dfe4974c8dd9d3db1c3d064729542ab84",
+    "VulkanRenderBackend.dll": "8a693fa3ce0caa95b6aa3b834e5c060156213db72db39252cb471191656f1206"
+  },
+  "cases": {
+    "d3d12-live": {
+      "cef_frame_count": 326,
+      "cef_callback_count": 326,
+      "cef_cpu_paint_count": 0,
+      "cef_fallback": 0,
+      "cef_browser_closed": 1,
+      "cef_closed": 1,
+      "shell_shutdown": 1,
+      "shell_asset_display": 1,
+      "cef_p95_us": 6902,
+      "descriptor_device_attempts": 0,
+      "verified_consecutive_rows_min": 120,
+      "test_assertion_p95_us": 6902,
+      "progress": 268,
+      "repeats": 0,
+      "reversals": 0,
+      "input_lag": 1
+    },
+    "vulkan-live": {
+      "cef_frame_count": 185,
+      "cef_callback_count": 185,
+      "cef_cpu_paint_count": 0,
+      "cef_fallback": 0,
+      "cef_browser_closed": 1,
+      "cef_closed": 1,
+      "shell_shutdown": 1,
+      "shell_asset_display": 1,
+      "cef_p95_us": 4355,
+      "descriptor_device_attempts": 1,
+      "verified_consecutive_rows_min": 120,
+      "test_assertion_p95_us": 3694,
+      "progress": 129,
+      "repeats": 0,
+      "reversals": 0,
+      "input_lag": 0
+    },
+    "d3d12-stale-frame": {
+      "expected_failure": "E_CEF_FRAME_FAILURE_RED",
+      "error": "E_CEF_FRAME_FAILURE_RED: callback_#45:_E_CEF_STALE_FRAME:_source_and_target_barcode_rows_differ",
+      "callback": 45
+    },
+    "vulkan-stale-frame": {
+      "expected_failure": "E_CEF_FRAME_FAILURE_RED",
+      "error": "E_CEF_FRAME_FAILURE_RED: callback_#45:_E_CEF_STALE_FRAME:_source_and_target_barcode_rows_differ",
+      "callback": 45
+    },
+    "d3d12-fail-frame": {
+      "expected_failure": "E_CEF_FRAME_FAILURE_RED",
+      "error": "E_CEF_FRAME_FAILURE_RED: callback_#45:_E_CEF_INJECTED_COPY",
+      "callback": 45
+    },
+    "vulkan-fail-frame": {
+      "expected_failure": "E_CEF_FRAME_FAILURE_RED",
+      "error": "E_CEF_FRAME_FAILURE_RED: callback_#45:_E_CEF_INJECTED_COPY",
+      "callback": 45
+    },
+    "d3d12-fail-resize": {
+      "expected_failure": "E_CEF_RESIZE_FAILURE_RED"
+    },
+    "vulkan-fail-resize": {
+      "expected_failure": "E_CEF_RESIZE_FAILURE_RED"
+    },
+    "d3d12-close-pending": {
+      "expected_failure": "E_CEF_EARLY_CLOSE_RED"
+    },
+    "vulkan-close-pending": {
+      "expected_failure": "E_CEF_EARLY_CLOSE_RED"
+    },
+    "d3d12-shell": {
+      "cef_frame_count": 206,
+      "cef_callback_count": 206,
+      "cef_cpu_paint_count": 0,
+      "cef_fallback": 0,
+      "cef_browser_closed": 1,
+      "cef_closed": 1,
+      "shell_shutdown": 1,
+      "shell_asset_display": 1,
+      "cef_p95_us": 3064,
+      "descriptor_device_attempts": 0
+    },
+    "vulkan-shell": {
+      "cef_frame_count": 185,
+      "cef_callback_count": 185,
+      "cef_cpu_paint_count": 0,
+      "cef_fallback": 0,
+      "cef_browser_closed": 1,
+      "cef_closed": 1,
+      "shell_shutdown": 1,
+      "shell_asset_display": 1,
+      "cef_p95_us": 1906,
+      "descriptor_device_attempts": 1
+    },
+    "d3d12-no-cef-init": {
+      "expected_failure": "E_CEF_GATE_NO_INIT_RED"
+    },
+    "vulkan-no-cef-init": {
+      "expected_failure": "E_CEF_GATE_NO_INIT_RED"
+    },
+    "vulkan-no-vulkan-ext": {
+      "expected_failure": "E_CEF_GATE_NO_VULKAN_EXT_RED"
+    },
+    "d3d12-snapshot-fallback": {
+      "expected_failure": "E_CEF_GATE_SNAPSHOT_RED"
+    },
+    "vulkan-snapshot-fallback": {
+      "expected_failure": "E_CEF_GATE_SNAPSHOT_RED"
+    },
+    "d3d12-no-view-follow": {
+      "expected_failure": "E_CEFWEBPANEL_VIEW_MATCH"
+    },
+    "vulkan-no-view-follow": {
+      "expected_failure": "E_CEFWEBPANEL_VIEW_MATCH"
+    }
+  }
+}

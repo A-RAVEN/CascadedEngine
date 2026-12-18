@@ -8,6 +8,7 @@
 #include <CAWindow/WindowSystem.h>
 #include "Common.h"
 #include "GPUBuffer.h"
+#include "ExternalTexture.h"
 #include "CNativeRenderPassInfo.h"
 #include "WindowHandle.h"
 #include "ShaderBindingBuilder.h"
@@ -72,6 +73,9 @@ namespace graphics_backend
 		// CPU 读回须等待读回令牌，直接复用外部存储前须显式确认完成（例如 WaitIdle）。
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) = 0;
 	private:
+		// Native platform interoperability, outside the managed rendering ABI.
+		friend ExternalTextureCapabilities QueryExternalTextures(CRenderBackend const&);
+		virtual ExternalTextureCapabilities QueryExternalTextures() const { return {}; }
 		friend GraphSubmissionResult ExecuteGraphDeferred(CRenderBackend&, TaskScheduler*, castl::shared_ptr<GPUGraph> const&);
 		friend GPUWaitStatus WaitGraphPoints(CRenderBackend&, GPUCompletionSet const&, uint64_t);
 		virtual GraphSubmissionResult ExecuteGraphDeferred(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
@@ -152,6 +156,11 @@ namespace graphics_backend
 		virtual std::unique_ptr<IReadbackToken> Readback(ImageHandle const& image, std::span<uint8_t> dst) = 0;
 		virtual std::unique_ptr<IReadbackToken> Readback(BufferHandle const& buffer, std::span<uint8_t> dst) = 0;
 	};
+	inline ExternalTextureCapabilities QueryExternalTextures(CRenderBackend const& backend)
+	{
+		return backend.QueryExternalTextures();
+	}
+
 	inline GraphSubmissionResult ExecuteGraphDeferred(CRenderBackend& backend, TaskScheduler* scheduler,
 		castl::shared_ptr<GPUGraph> const& graph)
 	{

@@ -1,0 +1,162 @@
+{
+  "vulkan": {
+    "sha256": "9b9e9b6a902cdb77ca2faa37a2d3ae0abbd915a35896e6a87a57940a31f64952",
+    "modules": {
+      "GPUBackendTester.exe": "dd50a0e233345b7e5773c4f5cdf068d0617d629235037c80db0654d51245129c",
+      "Scripting.Managed.dll": "ab8d5d100463d401aef8b2f7d0b3a7a0a4081b53ba6d52bc9796f3eb4e346fa0",
+      "CefWebView.dll": "816200a5a00ad57614e3436f5ad5724181477dc976d3be45d26e5752b9bf870b",
+      "VulkanRenderBackend.dll": "8a693fa3ce0caa95b6aa3b834e5c060156213db72db39252cb471191656f1206"
+    },
+    "frames": 10105,
+    "devices": 1,
+    "visible": [
+      "0",
+      "1"
+    ],
+    "timings": [
+      {
+        "width": 364,
+        "copy": 5,
+        "run": 1630,
+        "pumpMs": 1.5171,
+        "presentMs": 4.8554
+      },
+      {
+        "width": 372,
+        "copy": 8,
+        "run": 1660,
+        "pumpMs": 1.5064,
+        "presentMs": 3.4097
+      },
+      {
+        "width": 380,
+        "copy": 10,
+        "run": 1674,
+        "pumpMs": 1.7223,
+        "presentMs": 4.5122
+      },
+      {
+        "width": 388,
+        "copy": 12,
+        "run": 1729,
+        "pumpMs": 1.2837,
+        "presentMs": 3.1985
+      },
+      {
+        "width": 396,
+        "copy": 15,
+        "run": 1753,
+        "pumpMs": 1.4133,
+        "presentMs": 3.5634
+      },
+      {
+        "width": 404,
+        "copy": 17,
+        "run": 1765,
+        "pumpMs": 2.0848,
+        "presentMs": 4.4959
+      },
+      {
+        "width": 412,
+        "copy": 19,
+        "run": 1796,
+        "pumpMs": 1.2627,
+        "presentMs": 3.0456
+      },
+      {
+        "width": 420,
+        "copy": 21,
+        "run": 1803,
+        "pumpMs": 1.3352,
+        "presentMs": 3.0336
+      },
+      {
+        "width": 356,
+        "copy": 22,
+        "run": 1810,
+        "pumpMs": 1.4341,
+        "presentMs": 3.5093
+      }
+    ]
+  },
+  "d3d12": {
+    "sha256": "c53128ce91a193bd29f6266ec2cbd06bbbcc17e745a9f8fe4d2e862674ed4378",
+    "modules": {
+      "GPUBackendTester.exe": "dd50a0e233345b7e5773c4f5cdf068d0617d629235037c80db0654d51245129c",
+      "Scripting.Managed.dll": "ab8d5d100463d401aef8b2f7d0b3a7a0a4081b53ba6d52bc9796f3eb4e346fa0",
+      "CefWebView.dll": "816200a5a00ad57614e3436f5ad5724181477dc976d3be45d26e5752b9bf870b",
+      "D3D12RenderBackend.dll": "763bf20b2427ecba02c436b975e40f8dfe4974c8dd9d3db1c3d064729542ab84"
+    },
+    "frames": 8082,
+    "devices": 0,
+    "visible": [
+      "0",
+      "1"
+    ],
+    "timings": [
+      {
+        "width": 364,
+        "copy": 8,
+        "run": 1400,
+        "pumpMs": 1.2268,
+        "presentMs": 4.1374
+      },
+      {
+        "width": 372,
+        "copy": 9,
+        "run": 1416,
+        "pumpMs": 1.5358,
+        "presentMs": 3.3574
+      },
+      {
+        "width": 380,
+        "copy": 11,
+        "run": 1447,
+        "pumpMs": 1.7964,
+        "presentMs": 3.7647
+      },
+      {
+        "width": 388,
+        "copy": 13,
+        "run": 1463,
+        "pumpMs": 1.9309,
+        "presentMs": 4.1349
+      },
+      {
+        "width": 396,
+        "copy": 16,
+        "run": 1489,
+        "pumpMs": 1.5837,
+        "presentMs": 4.3137
+      },
+      {
+        "width": 404,
+        "copy": 18,
+        "run": 1498,
+        "pumpMs": 1.941,
+        "presentMs": 4.7655
+      },
+      {
+        "width": 412,
+        "copy": 20,
+        "run": 1528,
+        "pumpMs": 1.6449,
+        "presentMs": 4.039
+      },
+      {
+        "width": 420,
+        "copy": 22,
+        "run": 1534,
+        "pumpMs": 1.9328,
+        "presentMs": 4.6076
+      },
+      {
+        "width": 356,
+        "copy": 23,
+        "run": 1563,
+        "pumpMs": 2.6334,
+        "presentMs": 5.7392
+      }
+    ]
+  }
+}

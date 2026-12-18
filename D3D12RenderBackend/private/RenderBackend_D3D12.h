@@ -28,6 +28,7 @@
 
 namespace graphics_backend
 {
+	class D3DImageObject;
 	// editor-window-panel（⑩ 展示证明，D3D12）：窗口 backbuffer 呈现前捕获的共享状态。
 	// `Readback(Backbuffer)` 登记它并返回 token；拷贝在 `PresentWindows` 调 `CaptureRequestedBackbuffer`
 	//（`IDXGISwapChain::Present` 之前）时完成。
@@ -202,11 +203,12 @@ namespace graphics_backend
 		void OnDeviceInit(castl::function<void()>const& callback);
 
 		CPUDescriptorAllocatorSet& GetCommonDescriptorAllocatorSet() {
-			return m_DescriptorAllocatorSet;
+			return *m_DescriptorAllocatorSet;
 		}
 	private:
 		friend class D3D12GPUGraphExecutor;
-		friend class D3D12CefFrameSink;
+		ExternalTextureCapabilities QueryExternalTextures() const override;
+		bool ClaimExternalTextures(GPUGraph const& graph) const;
 		GraphSubmissionResult ExecuteGraphDeferred(TaskScheduler* scheduler,
 			castl::shared_ptr<GPUGraph> const& graph) override;
 		GPUWaitStatus WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs) override;
@@ -247,13 +249,14 @@ namespace graphics_backend
 		GPUPipelineManager m_PipelineManager;
 		GPUComputePipelineManager m_ComputePipelineManager;
 
-		CPUDescriptorAllocatorSet m_DescriptorAllocatorSet;
+		std::shared_ptr<CPUDescriptorAllocatorSet> m_DescriptorAllocatorSet;
 
 		GPUFrameManager m_GPUFrameManager;
 		bool m_GraphSubmissionFailed = false;
 		bool m_GraphClosing = false;
 		uint64_t m_GraphGeneration = 0;
 		std::recursive_mutex m_GraphSubmissionMutex;
+		std::vector<castl::weak_ptr<D3DImageObject>> m_LiveTextures;
 		std::unique_ptr<IGPUGraphTiming> m_FailedGraphTiming;
 
 		castl::atomic<uint64_t> m_ResourceVersion = 1;

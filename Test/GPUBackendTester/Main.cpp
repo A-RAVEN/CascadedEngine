@@ -70,6 +70,7 @@
 #include <WebRenderSpike/IWebRenderSpike.h>
 // cef-realtime-web-panel 4.1：CEF 面板的门面（用例经模块实例 "CefPanel" 直接读帧/回调读数）。
 #include <CefWebView/ICefPanel.h>
+#include <CefWebView/ICefFrameRecorder.h>
 #include <RenderInterfaceManager.h>
 #include <CNativeRenderPassInfo.h>
 #include <CCommandList.h>
@@ -14867,6 +14868,7 @@ namespace
 
 #include "GraphSubmissionFixture.inc"
 #include "DeferredGraphsTest.inc"
+#include "ExternalTextureTest.inc"
 
 	uint64_t Fnv1aBytes(std::vector<uint8_t> const& bytes)
 	{
@@ -23357,6 +23359,8 @@ public sealed class Empty : IGameScript {
 	CA_LOG("TestEditorAgentControl 全部断言通过：三命令 + 五红态（门控关 / wrong-src / no-inject / stale-query / 最小化）");
 }
 
+#include "CefFrameVerification.inc"
+
 void TestCefWebPanel(TestContext& ctx)
 {
 	auto fail = [](char const* code, std::string const& detail) {
@@ -23366,6 +23370,7 @@ void TestCefWebPanel(TestContext& ctx)
 	};
 
 	CefPanelEnvGuard envGuard;
+	VerifyPanelFrames verifyFrames(ctx);
 
 	cs_script::IScriptHost* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
 	if (host == nullptr || !host->IsAvailable())
@@ -23394,7 +23399,7 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 	std::string const assetsUrl = "http://localhost:" + std::to_string(port) + "/assets.html";
 	std::string const gate = EnvTextA("CASCADED_CEF_GATE");
-	bool const frameFault = gate == "stale-frame" || gate == "fail-frame";
+	bool const frameFault = gate == "stale-frame" || gate == "fail-frame" || gate == "fail-resize";
 	// asset-browser-v2 3.1 的三条前端红态门控（PROTOCOL.md §5 握手字段 assetV2）：走资产页 URL 查询串，
 	// 不是 CASCADED_CEF_GATE（那个是 CEF 面板本身的门控）。只认三个写死取值，其它值判红。
 	std::string const assetGate = EnvTextA("CASCADED_CEF_ASSET_GATE");
@@ -23566,6 +23571,14 @@ void TestCefWebPanel(TestContext& ctx)
 		if (!panel->BrowserClosed() || readError().find("E_CEF_EARLY_CLOSE") == std::string::npos)
 			fail("E_CEF_CLOSE_NOT_CONFIRMED", readError());
 		fail("E_CEF_EARLY_CLOSE_RED", readError());
+	}
+	else if (gate == "fail-resize")
+	{
+		waitFor([&]() { return verifyFrames.ResizePreserved() && readError().find("E_CEF_COPY") != std::string::npos; }, 30000);
+		if (!verifyFrames.ResizePreserved() || readError().find("E_CEF_COPY") == std::string::npos ||
+		    panel->CallbackCount() != panel->FrameCount() + 1)
+			fail("E_CEF_RESIZE_NOT_DETECTED", readError());
+		fail("E_CEF_RESIZE_FAILURE_RED", readError());
 	}
 	else if (frameFault)
 	{
@@ -24613,6 +24626,11 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	// Map this integration fixture to a generic device capability override
+	// before the engine chooses extensions. Subprocess dispatch stays first.
+	if (EnvTextA("CASCADED_CEF_GATE") == "no-vulkan-ext")
+		_putenv_s("CASCADED_DISABLE_EXTERNAL_TEXTURE_IMPORT", "1");
+
 	// Task 1.7 + 3.4: Must be first line BEFORE any I/O
 	std::ios::sync_with_stdio(false);
 
@@ -25011,7 +25029,11 @@ int main(int argc, char* argv[])
 	CA_ADD_MODULE(ctx.pModuleManager, CSharpHost);
 	// cef-realtime-web-panel 1.1：CEF 面板模块。必须在 CSharpHost 之后登记 —— 它的模块 link 阶段
 	// 要把 ICefPanel 默认实例登记给 IScriptHost，而 CSharpHost 先 link 才有 IScriptHost 实例。
-	CA_ADD_MODULE(ctx.pModuleManager, CefWebView);
+	// Standalone external texture tests must run without the browser module.
+	if (testName != "TestExternalTextureTransfer")
+	{
+		CA_ADD_MODULE(ctx.pModuleManager, CefWebView);
+	}
 
 	ctx.pModuleManager->LinkModules();
 	if (!profiler.Connect(ctx.pModuleManager)) return EXIT_FAILURE;

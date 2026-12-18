@@ -44,13 +44,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     "${CEF_ROOT}"
     # 生成的绑定产物：接口编号常量与 EngineApi 布局（只含常量/声明，不含状态）。
     ${CMAKE_BINARY_DIR}/codegen/bindings
-    # `IScriptHost.h` / `ICefFrameSink.h` 的 include 根（与既有模块同一条规则）。
+    # ScriptHost 与公开渲染接口的 include 根。
     ${CMAKE_SOURCE_DIR}/Interface/ScriptHost/header/ScriptHost
     ${CMAKE_SOURCE_DIR}/Interface/RenderInterface/header)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE CACore)
 target_link_libraries(${PROJECT_NAME} PRIVATE ScriptHost WindowSystem_Interface imm32)
-target_link_libraries(${PROJECT_NAME} PRIVATE Rendering)
+target_link_libraries(${PROJECT_NAME} PRIVATE Rendering ThreadManager_Interface CAGeneralReourceSystem_Interface)
 target_link_libraries(${PROJECT_NAME} PRIVATE libcef_dll_wrapper)
 if (DEFINED CEF_LIB_DEBUG AND DEFINED CEF_LIB_RELEASE)
   target_link_libraries(${PROJECT_NAME} PRIVATE debug "${CEF_LIB_DEBUG}" optimized "${CEF_LIB_RELEASE}")
@@ -60,7 +60,7 @@ endif()
 if (DEFINED CEF_STANDARD_LIBS)
   target_link_libraries(${PROJECT_NAME} PRIVATE ${CEF_STANDARD_LIBS})
 endif()
-target_link_libraries(${PROJECT_NAME} PRIVATE d3d11 dxgi dxguid ole32 oleaut32 uuid version user32 gdi32 shell32 advapi32)
+target_link_libraries(${PROJECT_NAME} PRIVATE ole32 oleaut32 uuid version user32 gdi32 shell32 advapi32)
 
 # 运行库：Debug=/MDd，其它=/MD（与 CEF wrapper 一致，防 LINK2038）。
 set_property(TARGET ${PROJECT_NAME} PROPERTY MSVC_RUNTIME_LIBRARY

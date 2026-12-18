@@ -5,7 +5,6 @@
 #include "D3D12Debug.h"
 #include "RenderBackend_D3D12.h"
 #include "WebRenderSpike/D3D12WebRenderSpike.h"
-#include "CefWebView/D3D12CefFrameSink.h"
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
 #include <ResourceManagment/GPUResourceStates.h>
@@ -50,13 +49,19 @@ extern "C" __declspec(dllexport) bool TestGraphQueueGate(graphics_backend::CRend
 {
 	try
 	{
+		if (action == 4)
+		{
+			if (!backend) return false;
+			graphics_backend::g_FailNextBorrowedGraphWait = true;
+			return true;
+		}
 		std::lock_guard lock(g_TestGraphGateMutex);
-		if (action == 0)
+		if (action == 0 || action == 3)
 		{
 			if (!backend || g_TestGraphGateFence) return false;
 			auto* native = static_cast<graphics_backend::RenderBackend_D3D12*>(backend);
 			auto const device = native->GetDevice();
-			auto const queue = native->GetDirectQueue();
+			auto const queue = action == 3 ? native->GetComputeQueue() : native->GetDirectQueue();
 			Microsoft::WRL::ComPtr<ID3D12Fence> fence;
 			if (!device || !queue || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))
 				|| FAILED(queue->Wait(fence.Get(), 1)))
@@ -92,10 +97,7 @@ namespace graphics_backend
 		std::unique_ptr<D3D12WebRenderSpikeProvider> g_WebRenderSpikeProvider;
 		cacore::IModuleManager* g_WebRenderSpikeModuleManager = nullptr;
 
-		// cef-realtime-web-panel 2.1：CEF 帧落点的非绑定面实例（实例名 "CefFrameSink"）。
-		// 与上面的 WebRenderSpike 同形：登记状态放文件作用域静态量，不改被 CodeGen 解析的头。
-		std::unique_ptr<D3D12CefFrameSinkProvider> g_CefFrameSinkProvider;
-		cacore::IModuleManager* g_CefFrameSinkModuleManager = nullptr;
+
 	}
 
 	void GetHardwareAdapter(
@@ -187,7 +189,7 @@ namespace graphics_backend
 		, m_RootSignatureManager(this)
 		, m_PipelineManager(this)
 		, m_ComputePipelineManager(this)
-		, m_DescriptorAllocatorSet(this)
+		, m_DescriptorAllocatorSet(std::make_shared<CPUDescriptorAllocatorSet>(this))
 		, p_IOManager(nullptr)
 		, p_ResourceImporter(nullptr)
 		, p_ResourceManager(nullptr)
@@ -197,6 +199,7 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::Init(cacore::IModuleManager* pModuleManager)
 	{
+		if (!m_DescriptorAllocatorSet) m_DescriptorAllocatorSet = std::make_shared<CPUDescriptorAllocatorSet>(this);
 		caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
 		m_ShaderResourceImporter.SetCompiler(pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>());
 		p_IOManager = pModuleManager->GetInstance<ca_io::IOManager>();
@@ -257,15 +260,6 @@ namespace graphics_backend
 				g_WebRenderSpikeProvider.get());
 		}
 
-		// cef-realtime-web-panel 2.1：CEF 帧落点按实例名 "CefFrameSink" 登记（CefWebView 模块按名取）。
-		// 登记只发生在本 .cpp；被 CodeGen 解析的 RenderBackend_D3D12.h 不含新接口的 include/继承。
-		g_CefFrameSinkModuleManager = pModuleManager;
-		g_CefFrameSinkProvider = std::make_unique<D3D12CefFrameSinkProvider>(this);
-		if (pModuleManager != nullptr)
-		{
-			pModuleManager->AddInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"),
-				g_CefFrameSinkProvider.get());
-		}
 
 	}
 
@@ -283,13 +277,7 @@ namespace graphics_backend
 			g_WebRenderSpikeModuleManager = nullptr;
 		}
 		g_WebRenderSpikeProvider.reset();
-		// cef-realtime-web-panel 2.1：注销并销毁 CEF 帧落点 —— 它的 pooled 目标纹理与命令对象持设备
-		// 引用，必须早于下面把 m_Device / m_CommandQueue 置空。
-		if (g_CefFrameSinkModuleManager != nullptr)
-		{
-			g_CefFrameSinkModuleManager->RemoveInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"));
-			g_CefFrameSinkModuleManager = nullptr;
-		}
+
 		// D7: flush both queues (signal + wait) BEFORE releasing frame contexts and
 		// swapchains. The last Present is queued AFTER the frame's Signal
 		// (GPUGraphExecutor.cpp:2241→2245), so FrameContext::GPUWaitIdle (which waits the
@@ -299,7 +287,6 @@ namespace graphics_backend
 		// signals a fresh value after the present and waits for it.
 		if (!m_Device)
 		{
-			g_CefFrameSinkProvider.reset();
 			return;
 		}
 		try
@@ -313,7 +300,9 @@ namespace graphics_backend
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		m_FailedGraphTiming.reset();
 		m_GPUFrameManager.Release();
-		g_CefFrameSinkProvider.reset();
+		for (auto const& texture : m_LiveTextures)
+			if (auto live = texture.lock()) live->Release();
+		m_LiveTextures.clear();
 
 		// D7: release window contexts (swapchain + backbuffers) while the device and the
 		// descriptor-allocator heaps are still alive — safe now that the queues (incl. the
@@ -326,7 +315,7 @@ namespace graphics_backend
 		m_RootSignatureManager.Release();
 		m_PipelineManager.Release();
 		m_ComputePipelineManager.Release();
-		m_DescriptorAllocatorSet.Release();
+		m_DescriptorAllocatorSet.reset();
 		m_MemoryManager.Release();
 
 		m_CommandQueue = nullptr;
@@ -466,6 +455,23 @@ namespace graphics_backend
 		m_GPUFrameManager.Signal(frame, result);
 	}
 
+	bool RenderBackend_D3D12::ClaimExternalTextures(GPUGraph const& graph) const
+	{
+		if (!ClaimBorrowedTextures(graph)) return false;
+		for (auto const& pass : graph.GetDataTransfers())
+			for (auto const& transfer : pass.m_ExternalTextureTransfers)
+			{
+				if (!transfer.source.adapterLuid) return false;
+				if (!transfer.target.IsValid()) continue;
+				auto texture = transfer.target.GetExternalManagedTexture();
+				if (!std::any_of(m_LiveTextures.begin(), m_LiveTextures.end(), [&](auto const& weak) {
+					auto native = weak.lock();
+					return native && native.get() == texture.get() && native->CanReceiveTransfer() && native->GetGPUResource().GetResource();
+				})) return false;
+			}
+		return true;
+	}
+
 	GPUFrameManager::PFrameContext RenderBackend_D3D12::AcquireGraphSlot(bool deferred,
 		std::unique_lock<std::recursive_mutex>& gate)
 	{
@@ -536,14 +542,30 @@ namespace graphics_backend
 				return result;
 			}
 
+			bool const borrowed = HasBorrowedTextures(*graph);
+			if (borrowed && !ClaimExternalTextures(*graph))
+			{
+				result.Fail(GraphError::Validation);
+				return result;
+			}
+
 			operation = GraphError::Acquire;
-			CleanupWindowHandles();
+			// A transfer-only borrow has no swapchain interaction. Avoid a
+			// device-wide resize drain on behalf of an unrelated window.
+			if (!borrowed || graph->HasPresentation() || std::any_of(graph->GetRenderPasses().begin(),
+				graph->GetRenderPasses().end(), [](RenderPass const& pass) {
+					auto const& attachments = pass.GetAttachments();
+					return std::any_of(attachments.begin(), attachments.end(), [](ImageHandle const& image) {
+						return image.GetType() == ImageHandle::ImageType::Backbuffer;
+					});
+				}))
+				CleanupWindowHandles();
 			phase.Next(CA_GRAPH_STAGE("slot"));
 			operation = GraphError::Wait;
-			auto frameContext = AcquireGraphSlot(deferred, gate);
+			auto frameContext = AcquireGraphSlot(deferred || borrowed, gate);
 			result.points.owner = reinterpret_cast<uintptr_t>(this);
 			result.points.generation = m_GraphGeneration;
-			result.deferred = deferred;
+			result.deferred = deferred && !borrowed;
 			operation = GraphError::Acquire;
 			frameContext->RetainGraph(graph);
 			phase.Next(CA_GRAPH_STAGE("setup"));
@@ -638,9 +660,12 @@ namespace graphics_backend
 			return nullptr;
 		}
 
+		bool const borrowed = HasBorrowedTextures(*graph);
+		if (borrowed && !ClaimExternalTextures(*graph)) return nullptr;
+
 		CleanupWindowHandles();
 
-		auto frameContext = AcquireGraphSlot(false, gate);
+		auto frameContext = AcquireGraphSlot(borrowed, gate);
 		D3D12GPUGraphExecutor executor(this);
 		executor.SetTimingRecorder(pTiming.get());
 		GraphSubmissionResult result;
@@ -654,14 +679,16 @@ namespace graphics_backend
 		}
 		catch (...)
 		{
-			m_GraphSubmissionFailed = true;
-			m_FailedGraphTiming = std::move(pTiming);
-			return nullptr;
+			result.Fail(GraphError::Submit);
 		}
 		if (result.Failed())
 		{
-			m_GraphSubmissionFailed = true;
-			m_FailedGraphTiming = std::move(pTiming);
+			if (result.submissions || result.error == GraphError::DeviceLost
+				|| result.error == GraphError::Signal || result.error == GraphError::Wait)
+			{
+				m_GraphSubmissionFailed = true;
+				m_FailedGraphTiming = std::move(pTiming);
+			}
 			return nullptr;
 		}
 
@@ -693,14 +720,27 @@ namespace graphics_backend
 
 
 
+	ExternalTextureCapabilities RenderBackend_D3D12::QueryExternalTextures() const
+	{
+		DXGI_ADAPTER_DESC1 adapter{};
+		if (!m_Device || !m_Adapter || FAILED(m_Adapter->GetDesc1(&adapter))) return {};
+		auto const luid = m_Device->GetAdapterLuid();
+		return { true, adapter.VendorId, adapter.DeviceId,
+			(uint64_t(uint32_t(luid.HighPart)) << 32) | luid.LowPart };
+	}
+
 	castl::shared_ptr<GPUTexture> RenderBackend_D3D12::CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType)
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (!m_Device || m_GraphClosing) return nullptr;
 		castl::shared_ptr<D3DImageObject> result = castl::make_shared<D3DImageObject>(this);
 		D3D12_RESOURCE_DESC resourceDesc = GetResourceDescFromTextureDescriptor(inDescriptor, accessType);
 		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT);
 		result->SetDescriptor(inDescriptor);
 		result->SetGPUResource(castl::move(resource));
-		result->SetSubmissionOwner(result);
+		result->SetSubmissionOwner(result, m_DescriptorAllocatorSet, accessType);
+		std::erase_if(m_LiveTextures, [](auto const& weak) { return weak.expired(); });
+		m_LiveTextures.emplace_back(result);
 		return result;
 	}
 
@@ -1135,7 +1175,7 @@ namespace graphics_backend
 				IID_PPV_ARGS(&cmdList)))
 			|| FAILED(m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
 		{
-			readbackAlloc->Release();
+			readback.Release();
 			fail("命令分配器/命令列表/围栏创建失败");
 			return;
 		}
@@ -1193,7 +1233,7 @@ namespace graphics_backend
 		cmdList.Reset();
 		allocator.Reset();
 		fence.Reset();
-		readbackAlloc->Release();
+		readback.Release();
 		window->ApplyCurrentBackBufferResourceState(srcState);
 		state->Ready = true;
 		CA_LOG_INFO("RenderBackend_D3D12: backbuffer 呈现前捕获完成（{}x{}，{} 字节）", desc.width, desc.height,
@@ -1356,7 +1396,7 @@ namespace graphics_backend
 		cmdList.Reset();
 		allocator.Reset();
 		fence.Reset();
-		readbackAlloc->Release();
+		readback.Release();
 
 		auto token = std::make_unique<D3D12ReadbackToken>(this, dst);
 		token->SetCompleted(byteSize, true, width, height, rowPitch);
@@ -1471,7 +1511,7 @@ namespace graphics_backend
 		if (FAILED(readbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) || !pData)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) could not map staging buffer");
-			readbackAlloc->Release();
+			readback.Release();
 			return nullptr;
 		}
 		memcpy(dst.data(), pData, static_cast<size_t>(byteSize));
@@ -1479,7 +1519,7 @@ namespace graphics_backend
 		cmdList.Reset();
 		allocator.Reset();
 		fence.Reset();
-		readbackAlloc->Release();
+		readback.Release();
 
 		token->SetCompleted(byteSize, false, 0, 0, 0);
 		return token;

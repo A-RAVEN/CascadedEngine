@@ -20,6 +20,7 @@ namespace graphics_backend
 			data.uav.Release();
 		}
 		m_CachedResourceViews.resourceViews.clear();
+		m_DescriptorOwner.reset();
 		m_Resource.Release();
 	}
 

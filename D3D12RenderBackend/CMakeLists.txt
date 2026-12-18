@@ -21,8 +21,8 @@ CPMAddPackage(
   EXCLUDE_FROM_ALL TRUE
 )
 
-file(GLOB_RECURSE Source_List "*.cpp")
-file(GLOB_RECURSE Header_List "*.h")
+file(GLOB_RECURSE Source_List CONFIGURE_DEPENDS "*.cpp")
+file(GLOB_RECURSE Header_List CONFIGURE_DEPENDS "*.h")
 
 add_library(${PROJECT_NAME} MODULE ${Header_List} ${Source_List})
 target_link_libraries(${PROJECT_NAME} PRIVATE d3d12.lib dxgi dxguid d3dcompiler)

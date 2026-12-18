@@ -91,7 +91,7 @@ namespace graphics_backend
 			castl::vector<ResourceInfo> m_Resources;
 			uint64_t m_MaxAlignment = 0;
 			uint64_t m_MaxSize = 0;
-			D3D12MA::Allocation* p_BlockAllocation;
+			D3D12MA::Allocation* p_BlockAllocation = nullptr;
 			//ComPtr<ID3D12Heap> m_Heap;
 			castl::vector<ComPtr<ID3D12Resource>> m_BlockPlacedResources;
 		};

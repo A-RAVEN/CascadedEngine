@@ -10,6 +10,7 @@ namespace graphics_backend
 	{
 	public:
 		D3DImageObject(RenderBackend_D3D12* app);
+		~D3DImageObject() { Release(); }
 		void Release();
 		D3DImageObject& operator=(D3DImageObject&& other) noexcept = default;
 
@@ -30,11 +31,20 @@ namespace graphics_backend
 		DescriptorAllocation const& EnsureRTV(GPUTextureView const& textureView);
 		DescriptorAllocation const& EnsureDSV(GPUTextureView const& textureView);
 	GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
-		void SetSubmissionOwner(castl::shared_ptr<GPUTexture> const& owner) { m_SubmissionOwner = owner; }
+		void SetSubmissionOwner(castl::shared_ptr<GPUTexture> const& owner,
+			std::shared_ptr<CPUDescriptorAllocatorSet> const& descriptorOwner, ETextureAccessTypeFlags usage)
+		{
+			m_SubmissionOwner = owner;
+			m_DescriptorOwner = descriptorOwner;
+			m_Usage = usage;
+		}
 		castl::shared_ptr<GPUTexture> SubmissionOwner() const { return m_SubmissionOwner.lock(); }
+		bool CanReceiveTransfer() const { return bool(m_Usage & ETextureAccessTypeFlags(ETextureAccessType::eTransferDst)); }
 	private:
+		ETextureAccessTypeFlags m_Usage{};
 		GPUResourceAccess m_GraphAccess;
 		castl::weak_ptr<GPUTexture> m_SubmissionOwner;
+		std::shared_ptr<CPUDescriptorAllocatorSet> m_DescriptorOwner;
 		mutable castl::shared_mutex m_SharedMutex;
 		GPUResource m_Resource;
 		GPUTextureDescriptor m_Descriptor{};

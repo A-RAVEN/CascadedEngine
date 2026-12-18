@@ -36,6 +36,7 @@
     <a href="#codegen">CodeGen 审计与重构</a>
     <a href="#assets">资源与导入</a>
     <b>工程实践</b>
+    <a href="#encapsulation">接口封装规范</a>
     <a href="#profiler">C++ 与 C# 性能采集</a>
     <a href="#measure">性能与取舍</a>
     <a href="#sources">验证与排障</a>
@@ -90,6 +91,7 @@
 
 <h2>改动应该放在哪里？</h2>
 <table><thead><tr><th>如果你要…</th><th>从这里开始</th><th>原因</th></tr></thead><tbody>
+<tr><td>接入现有接口无法表达的能力</td><td><a href="#encapsulation">接口封装规范</a></td><td>先确定哪个模块拥有这项能力，再完善它的公开契约。</td></tr>
 <tr><td>增加一种移动规则</td><td><a href="#ecs">玩法包</a></td><td>系统和组件可以随工程一起替换。</td></tr>
 <tr><td>改变停止试玩时的行为</td><td><a href="#modules">游戏会话</a></td><td>会话决定实例何时创建和释放。</td></tr>
 <tr><td>给场景预览加一遍绘制</td><td><a href="#render">Preview 管线</a></td><td>预览和游戏窗口各自持有管线实例。</td></tr>
@@ -1328,6 +1330,30 @@ try {
 
 <h3>存盘与运行时身份</h3>
 <p>场景 UUID、资产路径和 GPU 句柄各有用途。资源移动与完整依赖追踪仍需后续设计。普通 C# 组件的持久化也需要单独验证，当前生成的结构化资源读写器已经有对应的测试。</p>
+</section>
+<section id="encapsulation">
+<h2>接口封装规范</h2>
+<div class="note"><strong>严禁破坏接口封装。</strong>设计或代码评审发现越界，必须退回修正。功能正常、性能达标、测试通过或仓库已有类似实现，都不能作为放行理由。</div>
+<h3>评审时检查三个问题</h3>
+<table><thead><tr><th>检查项</th><th>必须退回的做法</th><th>应当怎么做</th></tr></thead><tbody>
+<tr><td>谁依赖谁？</td><td>调用方包含其他模块的私有头文件，把接口指针转成具体实现，或通过 <code>friend</code> 越权访问内部成员。</td><td>跨模块只依赖公开契约。具体 API 和私有数据留在实现模块内。</td></tr>
+<tr><td>接口描述谁的能力？</td><td>让通用接口认识特定面板、第三方 SDK 的回调类型或某个测试的漏拷开关。</td><td>把业务语义留在接入模块，把故障注入留在测试设施中。替换调用方后，通用接口应当仍然成立。</td></tr>
+<tr><td>谁能修改资源状态？</td><td>专用适配器自行提交 GPU 命令，再手动清空图的依赖记录。</td><td>由渲染系统统一处理提交、同步和状态追踪。后端在契约内负责原生 API 调用。</td></tr>
+</tbody></table>
+<h3>现有接口不够用时，以 CEF 纹理为例</h3>
+<p>浏览器只允许在绘制回调内读取共享纹理。接入模块必须明确告知渲染系统，返回回调前需要确认源纹理已读完。仅把复制命令放入队列无法满足这个条件。</p>
+<p>原来的 <code>ICefFrameSink</code> 和 <code>CefFrameCopyProbe</code> 让浏览器和测试逻辑进入渲染接口，还绕过了图的提交和资源追踪。两者已删除。现在外部纹理的生产者只需提供已完成写入的共享纹理、设备身份和描述。</p>
+<h3>怎样把外部纹理交给图</h3>
+<p>以 Windows 的加速网页帧为例。面板先用 <code>QueryExternalTextures(backend)</code> 查询能力，在同一适配器上准备同尺寸、同格式的单层二维目标。Vulkan 后端复用一个 D3D11 查询设备，每次导入都核实来源描述，D3D12 可以直接检查共享资源。网页格式转换和回调寿命由面板负责。</p>
+<pre><code>// source 包含借用句柄、适配器 LUID、尺寸和纹理格式
+ExternalTextureBorrow borrow(source);
+auto graph = castl::make_shared&lt;GPUGraph&gt;();
+CopyExternalTexture(*graph, borrow, ImageHandle(candidate));
+auto result = ExecuteGraphTracked(backend, scheduler, graph);
+if (result.IsComplete())
+    current = candidate;</code></pre>
+<p>复制占用一个有序传输阶段。执行器负责原生导入、屏障、等待前序读者和发布目标写入状态。回调返回前必须确认 GPU 已结束对来源的访问。借用只允许在创建线程提交一次，保存图不能延长句柄寿命。尺寸切换失败时，面板保留上次成功的纹理和尺寸。C# 只拿到引擎持有的纹理。</p>
+<p>正确的设计顺序是先在渲染层定义外部纹理导入、复制、完成确认和失败时的归还规则，再由各后端实现。CEF 只解释浏览器回调与借用期限。评审时应能说明，换成视频解码器后，哪些代码需要改变，以及谁保证 GPU 读完前不会归还源纹理。</p>
 </section>
 <section id="profiler">
 <h2>C++ 与 C# 性能采集</h2>

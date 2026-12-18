@@ -1,4 +1,6 @@
 #pragma once
+#include <d3d11_1.h>
+#include <wrl/client.h>
 #include <Utils/TypeTraits.h>
 #include <CRenderBackend.h>
 #include <ShaderLibraryArtifact.h>
@@ -234,7 +236,10 @@ namespace graphics_backend
 		friend class VulkanGraphExecutor;
 		friend class VulkanBuffer;
 		friend class VulkanTexture;
-		friend class VulkanCefFrameSink;
+		ExternalTextureCapabilities QueryExternalTextures() const override;
+		bool m_ExternalTextureImportEnabled = false;
+		Microsoft::WRL::ComPtr<ID3D11Device1> m_ExternalDescriptorDevice;
+		bool ValidateExternalTextureDescription(ExternalTextureSource const& source);
 		friend class VulkanWindowHandle;
 		bool PrepareImmediateAccess(std::unique_lock<std::mutex>& lock);
 		struct QueueTimeline
@@ -266,6 +271,7 @@ namespace graphics_backend
 		vk::Semaphore m_TestGateSemaphore;
 		vk::Fence m_TestGateFence;
 		bool m_TestGateSignaled = false;
+		bool m_TestFailNextGraphWait = false;
 #endif
 		std::mutex m_GraphExecutionMutex;
 		std::shared_mutex m_GraphDeviceLifetime;

@@ -6,7 +6,7 @@
 //
 // 每帧路径（主线程）：
 //   C# OnFrame → ICefPanel::Pump() → CefDoMessageLoopWork → CEF 回调（OnAcceleratedPaint）
-//     → FrameConsumer（D3D11 描述校验）→ 后端 sink（引擎设备上 OpenSharedHandle/导入 + 拷贝 + fence 等）
+//     → FrameConsumer 校验来源并通过 GPUGraph 复制到面板目标，确认本图完成
 //     → 记事件 → Pump 末尾把事件分派给 ICefPanelCallback（C#）
 //
 // 门控：CASCADED_CEF_GATE=no-cef-init 时 `Create` 必须失败并写点名错误（面板显式错误态，非黑图）。
@@ -97,7 +97,7 @@ namespace cef_webview
 
 	private:
 		void SetError(std::string const& error);
-		bool ResolveSink(std::string& error);
+		bool ResolveRenderer(std::string& error);
 		void DispatchEvents();
 		ICefPanelCallback* ResolveCallback() const;
 
@@ -109,7 +109,6 @@ namespace cef_webview
 		};
 
 		cacore::IModuleManager* moduleManager_ = nullptr;
-		graphics_backend::ICefFrameSink* sink_ = nullptr;
 		// CEF 侧以引用计数持有本对象（CefApp / GetBrowserProcessHandler 都把 this 交给 CEF）：
 		// 必须用 CefRefPtr 而不是 unique_ptr，否则 CEF 在 CefShutdown 里把计数降到 0 时 `delete this`，
 		// 宿主再 delete 一次 = 双重释放（实测崩溃：~CefHost 里写 vtable 就 AV，
@@ -121,7 +120,7 @@ namespace cef_webview
 		std::vector<Event> events_;
 		std::string error_;
 		std::string firstFrameError_;
-		graphics_backend::CefFrameTextureDesc publishedDescriptor_{};
+		FrameDescriptor publishedDescriptor_{};
 		std::string lastConsoleMessage_;
 		castl::shared_ptr<graphics_backend::GPUTexture> texture_;
 		bool registered_ = false;

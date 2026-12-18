@@ -4,6 +4,8 @@
 #include <CASTL/CARange.h>
 #include <CASTL/CADeque.h>
 #include <TextureSampler.h>
+#include <memory>
+#include <mutex>
 #include <CASTL/CAUnorderedMap.h>
 
 namespace graphics_backend
@@ -45,6 +47,7 @@ namespace graphics_backend
 	private:
 		ComPtr<ID3D12DescriptorHeap> m_DescriptorHeap;
 		castl::list<castl::range<uint32_t>> m_FreeList;
+		std::unique_ptr<std::mutex> m_FreeListMutex = std::make_unique<std::mutex>();
 	};
 
 	class CPUPagedDescriptorAllocator : D3D12SubobjectBase

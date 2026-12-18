@@ -42,12 +42,14 @@ namespace graphics_backend
 
 	void DescriptorHeapAllocator::Reset()
 	{
+		std::lock_guard lock(*m_FreeListMutex);
 		m_FreeList.clear();
 		m_FreeList.push_back({ 0, m_DescriptorHeap->GetDesc().NumDescriptors });
 	}
 
 	bool DescriptorHeapAllocator::CanAllocate(uint32_t descCount) const
 	{
+		std::lock_guard lock(*m_FreeListMutex);
 		for (auto it = m_FreeList.begin(); it != m_FreeList.end(); ++it)
 		{
 			if (it->size() >= descCount)
@@ -60,6 +62,7 @@ namespace graphics_backend
 
 	DescriptorAllocation DescriptorHeapAllocator::AllocDescriptors(uint32_t descCount)
 	{
+		std::lock_guard lock(*m_FreeListMutex);
 		for (auto it = m_FreeList.begin(); it != m_FreeList.end(); ++it)
 		{
 			if (it->size() >= descCount)
@@ -96,6 +99,7 @@ namespace graphics_backend
 	}
 	void DescriptorHeapAllocator::FreeDescriptors(castl::range<uint32_t> range)
 	{
+		std::lock_guard lock(*m_FreeListMutex);
 		if (range.size() == 0)
 			return;
 		// A resized view can be released before adjacent, still-live descriptors.

@@ -14,16 +14,14 @@ Windows 系统候选窗使用所属平台窗口的客户区坐标。测试通过
 |---|---|
 | `header/CefWebView/ICefPanel.h` | 绑定门面：`ICefPanel`（C++ 实现、C# 调）+ `ICefPanelCallback`（C# 实现、引擎调）。编号 17 / 16（`Tools/CodeGen/interface-ids.lock` host 段） |
 | `private/CefHost.*` | CEF 进程宿主：`CefInitialize`/`CefShutdown`、浏览器创建、窗口无、帧回调、加载/console 事件 |
-| `private/FrameConsumer.*` | 用 D3D11 打开 CEF 共享句柄读真实描述（格式/尺寸/misc/适配器）、校验、交给后端 sink、统计 p95 |
+| `private/FrameConsumer.*` | 查询通用能力、验证来源、复用目标、记录外部纹理复制图并确认完成，统计 P95 |
 | `private/CefPanel.*` | `ICefPanel` 实现：懒初始化、每帧 `Pump`、事件分派、键鼠及 Windows IME 适配、读数 |
 | `private/CefCommon.*` | 路径 / DLL 搜索序列 / 门控 |
-| `Interface/RenderInterface/header/CefWebView/ICefFrameSink.h` | **非绑定面**后端接口：各后端在自己的设备上 `OpenSharedHandle`/导入并拷贝 |
+| `header/CefWebView/ICefFrameRecorder.h` | 测试宿主可选的记录和验证入口，正常编辑器不注册 |
 | `stage-cef-runtime.ps1` | 构建后把 CEF 运行时落 `<bin>/cef`（排除两个会劫持产品加载器的 DLL） |
 | `fetch-cef.ps1` | 下载并解包 CEF 158.0.6 标准分发包（sha1 校验） |
 
-后端侧实现：`D3D12RenderBackend/private/CefWebView/D3D12CefFrameSink.*`（以及 Vulkan 对应的
-`VulkanRenderBackendNew/private/CefWebView/VulkanCefFrameSink.*`，见该目录注释）。它们按实例名
-`CefFrameSink` 登记，CefWebView 经模块管理器按名取。
+面板使用 `QueryExternalTextures` 核对适配器。Vulkan 后端复用一个 D3D11 查询设备，每次导入前核实共享纹理描述，D3D12 直接打开共享资源，无需辅助设备。每次回调创建一次 `ExternalTextureBorrow`，用 `CopyExternalTexture` 记录传输并通过 `ExecuteGraphTracked` 执行。图执行器负责同步和归还。只有确认完成后，面板才更新纹理、尺寸和帧号。
 
 ## 运行时落位
 

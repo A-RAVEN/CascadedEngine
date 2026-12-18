@@ -1,0 +1,456 @@
+{
+  "builds": {
+    "finalbuild.log": "036228a5a381ddd626521a70355c3751fac0bc7191e5e21f2674f4c1bd23f078",
+    "dbg2.log": "dd533b07304cdca9d5c46a0e8ec4613a22231824f19595d695be7156ee15ee94",
+    "dbg-increment.log": "8a5823e3be345dbe9e034b4ce7cacf4dab90ad3e0b5002adbfabaedd7cbee925"
+  },
+  "reports": {
+    "cef": {
+      "d3d12-close-pending": "bafab27c42f83af3702da66321cfd3c2c30b7f2225d206f74f11d0fbe67d81bc",
+      "d3d12-fail-frame": "eb673201855bf37a30787cc7a8713877b2e93f80b0685dc4840a206f6e519462",
+      "d3d12-fail-resize": "536c8bdda887137c67fde76592763a3ef3ab5408c1a287813671345db5140bf0",
+      "d3d12-live": "0ab0677542686608fc7965b14c8ca248758d710394543dee2188ac5c86e3998b",
+      "d3d12-no-cef-init": "3070dcef1fc3ea2900f42b5d803e18948b2ff033d1b3efa64291d6cdcc7fdaee",
+      "d3d12-no-view-follow": "903fce96c11e38f0f7160201e400075d539b31ac4f4d1e0daa529da8ea6d55cf",
+      "d3d12-shell": "7ad3e028f828b514f0db67b10b0f5e2384f9c9db3b039796e2d9f92bc0ac41c6",
+      "d3d12-snapshot-fallback": "07eae378ca9cd477478da425c9121e3dac69a8bc4168502acf336d35c019ed3e",
+      "d3d12-stale-frame": "413c721b19bee0088465bc37da5ff07b2bdbc83a85e59530cb8c6a76ccffa61a",
+      "vulkan-close-pending": "f044620004f03290555f014e4ea122c2ee4dae003f9ef8e2adb54781745f935f",
+      "vulkan-fail-frame": "9d30f93eda22d6f1ba258381c4fd419f3f0527e02ea2ca4499c8dbcbf04e9db1",
+      "vulkan-fail-resize": "98cfe3a8c4c6d98d11b3b172a1e9716944b6e465aaa4fae12ddc0f6ad1dd3995",
+      "vulkan-live": "8c8df7210acbc025fb449e1826045b8123a7e5327ac7c9ee0913be96bdec9cfb",
+      "vulkan-no-cef-init": "3daa89716459d4a3a3a3fa5af21ba7acabc3e7934baa0108031cf319b16d20be",
+      "vulkan-no-view-follow": "e7cf6d36cc608e6265a7bb489e3bdeed7e818ca3f7240849035e581fedff11d9",
+      "vulkan-no-vulkan-ext": "afd57f5cd2e7ba2941cf2690da99411e5ea1c811dd65ff3af78843ff8b9ded17",
+      "vulkan-shell": "202373d3eaed63fb319ead1afb135914eb1bdde5eb943f0cc5c4fc8637f191f4",
+      "vulkan-snapshot-fallback": "88ae4ecb7695436b3369d7ede28420dfd6f9c07edc2c07653c1c4f7c0a7fa053",
+      "vulkan-stale-frame": "7dbf10b972ef9a1c5967addbd99ca6e06cfbfb71a86d12196aad963f388a7fb2"
+    },
+    "x64-relWithDebugInfo": {
+      "d3d12-TestDeferredGraphQueues": "cbd6184ad175633a862079c37fe410e1896f0b62d53907784fe1bf693df1071f",
+      "d3d12-TestExternalTextureTransfer": "90e54a1111c35323c6b2c596935e44939c333b0a3970b5f83095e741220b76f4",
+      "d3d12-TestGraphTransfers": "aaabc3f1349d21b430ab1473101f5746235f274c16e087788bf978f00497f2d6",
+      "d3d12-TestOrdinaryGraphRetirement": "51819e7fcced3c8d7ffc0852c7083e840ce5ac874a09643192a86bc789d532d9",
+      "vulkan-TestDeferredGraphQueues": "cc5826fea05bd15c80b66389b786603f5e6ce85fc8d2a5dd6f447c652fd3f2a2",
+      "vulkan-TestExternalTextureTransfer": "e6cde0074581bbb236f13544bc90e00463f8cf2e1ea915339052040b790f14f9",
+      "vulkan-TestGraphTransfers": "9863a11b9758507c856eee0402bde40f2496c7e1a17d73c051d37e0bbd5c9e76",
+      "vulkan-TestOrdinaryGraphRetirement": "c1385e0da6a2af85e23c61ef4e0aa6f3ad3d4561f504d48f3a7fe7e976b9d071"
+    },
+    "x64-debug": {
+      "d3d12-TestDeferredGraphQueues": "eca1f2733686d58f326285d3a7889079c5e03c1ad7caf744097c8c5e90120b64",
+      "d3d12-TestExternalTextureTransfer": "39f191730f6ab313ac422b29a8ebcda0ad3b31831e84c853465dcd916b4da972",
+      "d3d12-TestExternalTextureTransfer-partial": "07d6f5ef7fe6ca19d5e56f2667558c18d904ac60064f8d26f79410d85eb12ac3",
+      "d3d12-TestExternalTextureTransfer-wait": "e4de851c3223dc7473cc65e1f904c7e963b3295171fbb11475eb57afb4476d26",
+      "d3d12-TestGraphTransfers": "1ae3082bd2581ad4db7c4e645afd021cbd63fa8c9363c56e92f3bb1ac5711ecf",
+      "d3d12-TestOrdinaryGraphRetirement": "82ec87c2b2c39affcacfe4582f1c80f55dbd6ba608e7407e432ec1204c8a078c",
+      "vulkan-TestDeferredGraphQueues": "6d19a94779597ba3f6f05158ffaa229ae9dec9f3356d3f8aeceefe73201ca9c3",
+      "vulkan-TestExternalTextureTransfer": "5982ddd39a7a9063c4c88764c04cb011934fe2b890531ffdd0019b4fa723a8e7",
+      "vulkan-TestExternalTextureTransfer-partial": "7c14b004afbc88236473a1c95e5f1fc2a4fa4114fe38a65f91a7b544f06eb9e6",
+      "vulkan-TestExternalTextureTransfer-wait": "70ea82538b6371987e4e5308fe5c391fe19fd812459c799735c09a35f1d43300",
+      "vulkan-TestGraphTransfers": "e357a05fb36cf08bcecdd6ef88e70ff046a7aac01877746fbc4ef6d0e1e7dd90",
+      "vulkan-TestOrdinaryGraphRetirement": "314345792fa2e48d4225e8ad0457164358efb7edd23c55d0e8bdeb9381f9c4c7"
+    }
+  },
+  "baseline": {
+    "acceptance.json": "0f75936a0119635a3487e01686719fd3593f67a6973b1b9b141844183b1efda2",
+    "resize.json": "3a26cbf24e9607cc84b4381bb2d475efca5c74bdb97392bf578c978a9d2a6333",
+    "prepare.py": "7dd4c2037b629edc97e222c3f3af04e2b502e39b339708d9f7cff941d61f9e50",
+    "measure.py": "787111062963f9059f38a95cf3d52a4a3bcac208857527a98fff61245ccf8b17"
+  },
+  "x64-relWithDebugInfo": {
+    "modules": {
+      "GPUBackendTester.exe": "dd50a0e233345b7e5773c4f5cdf068d0617d629235037c80db0654d51245129c",
+      "D3D12RenderBackend.dll": "763bf20b2427ecba02c436b975e40f8dfe4974c8dd9d3db1c3d064729542ab84",
+      "VulkanRenderBackend.dll": "8a693fa3ce0caa95b6aa3b834e5c060156213db72db39252cb471191656f1206"
+    },
+    "vulkan": {
+      "TestExternalTextureTransfer": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 487,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "\u001b[0m[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      },
+      "TestGraphTransfers": {
+        "report": {
+          "name": "TestGraphTransfers",
+          "status": "pass",
+          "duration_ms": 16,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestDeferredGraphQueues": {
+        "report": {
+          "name": "TestDeferredGraphQueues",
+          "status": "pass",
+          "duration_ms": 80,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestOrdinaryGraphRetirement": {
+        "report": {
+          "name": "TestOrdinaryGraphRetirement",
+          "status": "pass",
+          "duration_ms": 23,
+          "exit_code": 0
+        },
+        "details": []
+      }
+    },
+    "d3d12": {
+      "TestExternalTextureTransfer": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 177,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      },
+      "TestGraphTransfers": {
+        "report": {
+          "name": "TestGraphTransfers",
+          "status": "pass",
+          "duration_ms": 10,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestDeferredGraphQueues": {
+        "report": {
+          "name": "TestDeferredGraphQueues",
+          "status": "pass",
+          "duration_ms": 88,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestOrdinaryGraphRetirement": {
+        "report": {
+          "name": "TestOrdinaryGraphRetirement",
+          "status": "pass",
+          "duration_ms": 38,
+          "exit_code": 0
+        },
+        "details": []
+      }
+    }
+  },
+  "x64-debug": {
+    "modules": {
+      "GPUBackendTester.exe": "9bd17b368c07d46a8848f0cd406daead2ed5feb6e7d35f5ca7d52374dad5696e",
+      "D3D12RenderBackend.dll": "582544971d5fa6e125b7adcc4de7642d206796b777aa4437a1233ca37fa333c9",
+      "VulkanRenderBackend.dll": "52dae5c94a188579c20f318587a3a55e50a99893e56f513b55dfb2edbf42ab63"
+    },
+    "vulkan": {
+      "TestExternalTextureTransfer": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 944,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "\u001b[0m[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] prior reader gate=1",
+          "\u001b[0m[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] copy alongside held compute status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] independent gate still held=1 computeQuery=1",
+          "\u001b[0m[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      },
+      "TestGraphTransfers": {
+        "report": {
+          "name": "TestGraphTransfers",
+          "status": "pass",
+          "duration_ms": 18,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestDeferredGraphQueues": {
+        "report": {
+          "name": "TestDeferredGraphQueues",
+          "status": "pass",
+          "duration_ms": 76,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestOrdinaryGraphRetirement": {
+        "report": {
+          "name": "TestOrdinaryGraphRetirement",
+          "status": "pass",
+          "duration_ms": 202,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "partial": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 1169,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "\u001b[0m[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] prior reader gate=1",
+          "\u001b[0m[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] copy alongside held compute status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] independent gate still held=1 computeQuery=1",
+          "\u001b[0m[external-texture] borrowed graph after injected Vulkan ownership handoff status=4 error=1 submitted=2 queues=3 completed=3",
+          "[external-texture] fresh borrow after incomplete ownership handoff status=2 error=0 submitted=0 queues=0 completed=0",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      },
+      "wait": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 1245,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "\u001b[0m[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "\u001b[0m[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] prior reader gate=1",
+          "\u001b[0m[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "\u001b[0m[external-texture] copy alongside held compute status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] independent gate still held=1 computeQuery=1",
+          "\u001b[0m[external-texture] copy after real dispatch with injected wait failure status=4 error=3 submitted=1 queues=1 completed=1",
+          "[external-texture] fresh borrow after wait failure status=2 error=0 submitted=0 queues=0 completed=0",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      }
+    },
+    "d3d12": {
+      "TestExternalTextureTransfer": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 1112,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] prior reader gate=1",
+          "[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] copy alongside held compute status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] independent gate still held=1 computeQuery=1",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      },
+      "TestGraphTransfers": {
+        "report": {
+          "name": "TestGraphTransfers",
+          "status": "pass",
+          "duration_ms": 31,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestDeferredGraphQueues": {
+        "report": {
+          "name": "TestDeferredGraphQueues",
+          "status": "pass",
+          "duration_ms": 246,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "TestOrdinaryGraphRetirement": {
+        "report": {
+          "name": "TestOrdinaryGraphRetirement",
+          "status": "pass",
+          "duration_ms": 116,
+          "exit_code": 0
+        },
+        "details": []
+      },
+      "partial": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 1031,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] prior reader gate=1",
+          "[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] copy alongside held compute status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] independent gate still held=1 computeQuery=1",
+          "[external-texture] copy after real dispatch with injected signal failure status=4 error=2 submitted=1 queues=1 completed=0",
+          "[external-texture] fresh borrow after signal failure status=5 error=9 submitted=0 queues=0 completed=0",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      },
+      "wait": {
+        "report": {
+          "name": "TestExternalTextureTransfer",
+          "status": "pass",
+          "duration_ms": 1042,
+          "exit_code": 0
+        },
+        "details": [
+          "[external-texture] browser modules absent",
+          "[external-texture] supported=1 vendor=4318 device=10336 luid=99855",
+          "[external-texture] pure copy status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] duplicate live borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] replay after return status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] never submitted expired borrow status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid source description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] missing transfer destination usage status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual width mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] actual format mismatch status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] invalid readback-only description status=2 error=8 submitted=0 queues=0 completed=0",
+          "[external-texture] upload draw copy draw upload draw status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] same handle new borrow status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] prior reader gate=1",
+          "[external-texture] last target reference status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] copy alongside held compute status=3 error=0 submitted=1 queues=1 completed=1",
+          "[external-texture] independent gate still held=1 computeQuery=1",
+          "[external-texture] copy after real dispatch with injected wait failure status=4 error=3 submitted=1 queues=1 completed=1",
+          "[external-texture] fresh borrow after wait failure status=5 error=9 submitted=0 queues=0 completed=0",
+          "[external-texture] pixels, scoped borrows, and graph ordering verified"
+        ]
+      }
+    }
+  }
+}

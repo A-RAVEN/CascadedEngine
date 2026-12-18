@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <bit>
+#include <cstring>
 #include <stdexcept>
 #include <GraphSubmissionProbe.h>
 #include <GraphDependencyProbe.h>
@@ -393,7 +395,7 @@ namespace graphics_backend
 
 	void VulkanPassDependency::CheckAddSuccessor(VulkanPassDependency* successor)
 	{
-		if (rwState.Depends(successor->rwState))
+		if (ordersTransfers || successor->ordersTransfers || rwState.Depends(successor->rwState))
 		{
 			successors.push_back(successor);
 			successor->predecessorCount++;
@@ -510,11 +512,24 @@ namespace graphics_backend
 		for (auto framebuffer : m_RecordedFramebuffers)
 			GetDevice().destroyFramebuffer(framebuffer);
 		m_RecordedFramebuffers.clear();
+		m_ImportedTextures.clear();
 		if (m_LocalResourceManager.GetApp())
 			m_LocalResourceManager.Release();
 		m_ConstantBufferManager.Release();
 		m_CurrentFrameContext.reset();
 		CA_LOG_INFO("VulkanGraphExecutor released");
+	}
+
+	GPUWaitStatus VulkanGraphExecutor::WaitBorrowedGraphicsFence()
+	{
+		try
+		{
+			auto const fence = m_CurrentFrameContext->GetResourceManager().GetDirectFence();
+			auto const result = GetDevice().waitForFences(fence, VK_TRUE, 5000000000ULL);
+			return result == vk::Result::eSuccess ? GPUWaitStatus::Complete : GPUWaitStatus::Timeout;
+		}
+		catch (vk::DeviceLostError const&) { return GPUWaitStatus::DeviceLost; }
+		catch (...) { return GPUWaitStatus::Failed; }
 	}
 
 	bool VulkanGraphExecutor::RetainRecordingOwners()
@@ -576,6 +591,9 @@ namespace graphics_backend
 		{
 			CA_LOG_WARN("VulkanGraphExecutor: No dedicated compute queue family available; asyncCompute will be degraded to synchronous");
 		}
+
+		if (HasBorrowedTextures(*graph))
+			PrepareExternalTextureTransfers(*graph);
 
 		// editor-imgui-shell 交互验收（白窗）：交换链重建若发生在 `Prepare` 之后（原位置在 Phase 4.5
 		// 的 acquire 循环里），`Prepare` 阶段读到的交换链 image 状态就还是旧图的快照，重建帧的布局
@@ -795,6 +813,8 @@ namespace graphics_backend
 		}
 
 		if (m_SubmitFailed || m_Submission.status == GraphStatus::DeviceLost) return;
+		if (!m_Submission.Failed())
+			FinishExternalTextureReadbacks();
 		m_Quarantine = false;
 		if (!m_Submission.Failed())
 			m_Submission.status = m_Submission.submissions ? GraphStatus::Success : GraphStatus::Empty;
@@ -1172,6 +1192,13 @@ uint64_t resourceId = 						m_LocalResourceManager.RegisterTemporaryBuffer(
 			auto& transferPass = graph.GetDataTransfers()[passID];
 			auto& passRWState = m_TransferPassRWStates[passID];
 
+			for (auto const& copy : transferPass.m_ExternalTextureTransfers)
+			{
+				if (copy.target.IsValid())
+					passRWState.SetImageRWState(copy.target, vk::PipelineStageFlagBits::eTransfer,
+						vk::AccessFlagBits::eTransferWrite, vk::ImageLayout::eTransferDstOptimal, EGPUQueueType::eDirect);
+			}
+
 			for (auto& bufferWrites : transferPass.m_BufferDataUploads)
 			{
 				auto& uploadBuffer = bufferWrites.first;
@@ -1385,6 +1412,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				break;
 			case EGraphStageType::eTransferPass:
 				passDeps.emplace_back(m_TransferPassRWStates[passID], passID, stage);
+				passDeps.back().ordersTransfers = !graph.GetDataTransfers()[passID].m_ExternalTextureTransfers.empty();
 				break;
 			}
 			pendingDependencies.push_back(&passDeps.back());
@@ -2823,11 +2851,162 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		}
 	}
 
+	void VulkanGraphExecutor::PrepareExternalTextureTransfers(GPUGraph const& graph)
+	{
+		auto const device = GetDevice();
+		for (auto const& pass : graph.GetDataTransfers())
+		{
+			m_ImportedTextureOffsets.push_back(m_ImportedTextures.size());
+			for (auto const& transfer : pass.m_ExternalTextureTransfers)
+			{
+				auto const& source = transfer.source;
+				if (!source.handle ||
+					source.kind != ExternalTextureHandleKind::D3D11TextureNT || !source.width || !source.height ||
+					(source.format != ETextureFormat::E_B8G8R8A8_UNORM && source.format != ETextureFormat::E_R8G8B8A8_UNORM))
+					throw std::invalid_argument("Invalid external texture source");
+				if (!GetApp()->ValidateExternalTextureDescription(source))
+					throw std::invalid_argument("External texture description validation failed");
+
+				vk::Image target;
+				if (transfer.target.IsValid())
+				{
+					auto owned = transfer.target.GetExternalManagedTexture();
+					auto* texture = dynamic_cast<VulkanTexture*>(owned.get());
+					if (!texture || texture->GetApp() != GetApp() || !texture->GetImage() || !texture->GetImageView() ||
+						!(texture->GetAccessType() & ETextureAccessTypeFlags(ETextureAccessType::eTransferDst)))
+						throw std::invalid_argument("External texture copy requires a local transfer destination");
+					auto const& desc = texture->GetDescriptor();
+					if (desc != GPUTextureDescriptor::Create(source.width, source.height, source.format))
+						throw std::invalid_argument("External texture destination description differs from source");
+					target = texture->GetImage();
+				}
+				auto const& readback = transfer.readback;
+				if (readback) readback->ready = false;
+				if ((!target && !readback) || (readback && (!readback->width || readback->x >= source.width ||
+					readback->y >= source.height || readback->width > source.width - readback->x ||
+					readback->bytes.size() != uint64_t{readback->width} * 4)))
+					throw std::invalid_argument("Invalid external texture readback region");
+
+				auto const handleType = vk::ExternalMemoryHandleTypeFlagBits::eD3D11Texture;
+				auto const format = VulkanTexture::ConvertFormat(source.format);
+				vk::PhysicalDeviceExternalImageFormatInfo externalFormat(handleType);
+				vk::PhysicalDeviceImageFormatInfo2 formatInfo(format, vk::ImageType::e2D, vk::ImageTiling::eOptimal,
+					vk::ImageUsageFlagBits::eTransferSrc, {}, &externalFormat);
+				vk::ExternalImageFormatProperties externalProperties{};
+				vk::ImageFormatProperties2 formatProperties{};
+				formatProperties.pNext = &externalProperties;
+				auto const formatResult = GetPhysicalDevice().getImageFormatProperties2(&formatInfo, &formatProperties);
+				auto const maxExtent = formatProperties.imageFormatProperties.maxExtent;
+				if (formatResult != vk::Result::eSuccess || maxExtent.width < source.width || maxExtent.height < source.height ||
+					!(externalProperties.externalMemoryProperties.externalMemoryFeatures & vk::ExternalMemoryFeatureFlagBits::eImportable))
+					throw std::invalid_argument("Unsupported external image format or extent");
+
+				ImportedTexture imported;
+				vk::ExternalMemoryImageCreateInfo externalImage(handleType);
+				vk::Extent3D const extent(source.width, source.height, 1);
+				vk::ImageCreateInfo imageInfo({}, vk::ImageType::e2D, format, extent, 1, 1, vk::SampleCountFlagBits::e1,
+					vk::ImageTiling::eOptimal, vk::ImageUsageFlagBits::eTransferSrc, vk::SharingMode::eExclusive);
+				imageInfo.pNext = &externalImage;
+				imported.image = device.createImageUnique(imageInfo);
+				auto const requirements = device.getImageMemoryRequirements(*imported.image);
+				auto const handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(source.handle));
+				vk::MemoryWin32HandlePropertiesKHR handleProperties{};
+				if (device.getMemoryWin32HandlePropertiesKHR(handleType, handle, &handleProperties) != vk::Result::eSuccess)
+					throw std::invalid_argument("Cannot query external texture handle properties");
+				auto const memoryTypes = requirements.memoryTypeBits & handleProperties.memoryTypeBits;
+				if (!memoryTypes) throw std::invalid_argument("No compatible memory type for external texture");
+				vk::MemoryDedicatedAllocateInfo dedicated(*imported.image);
+				vk::ImportMemoryWin32HandleInfoKHR importInfo(handleType, handle, nullptr, &dedicated);
+				vk::MemoryAllocateInfo allocation(requirements.size, static_cast<uint32_t>(std::countr_zero(memoryTypes)), &importInfo);
+				imported.memory = device.allocateMemoryUnique(allocation);
+				device.bindImageMemory(*imported.image, *imported.memory, 0);
+				imported.target = target;
+				imported.extent = extent;
+				if (readback)
+				{
+					imported.readback = readback;
+					imported.readbackBuffer = device.createBufferUnique(
+						vk::BufferCreateInfo({}, readback->bytes.size(), vk::BufferUsageFlagBits::eTransferDst));
+					auto const req = device.getBufferMemoryRequirements(*imported.readbackBuffer);
+					auto const properties = GetPhysicalDevice().getMemoryProperties();
+					auto const flags = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
+					uint32_t index = 0;
+					for (; index < properties.memoryTypeCount; ++index)
+						if ((req.memoryTypeBits & (1u << index)) && (properties.memoryTypes[index].propertyFlags & flags) == flags)
+							break;
+					if (index == properties.memoryTypeCount)
+						throw std::runtime_error("No coherent readback memory for external texture");
+					imported.readbackMemory = device.allocateMemoryUnique(vk::MemoryAllocateInfo(req.size, index));
+					device.bindBufferMemory(*imported.readbackBuffer, *imported.readbackMemory, 0);
+				}
+				m_ImportedTextures.push_back(std::move(imported));
+			}
+		}
+		m_ImportedTextureOffsets.push_back(m_ImportedTextures.size());
+	}
+
+	void VulkanGraphExecutor::RecordExternalTextureTransfers(vk::CommandBuffer commands, uint32_t passIndex)
+	{
+		for (auto i = m_ImportedTextureOffsets[passIndex]; i < m_ImportedTextureOffsets[passIndex + 1]; ++i)
+		{
+			auto const& imported = m_ImportedTextures[i];
+			auto const& readback = imported.readback;
+			vk::ImageMemoryBarrier acquire({}, vk::AccessFlagBits::eTransferRead, vk::ImageLayout::eGeneral,
+				vk::ImageLayout::eTransferSrcOptimal, VK_QUEUE_FAMILY_EXTERNAL,
+				static_cast<uint32_t>(m_GraphicsQueueFamily), *imported.image,
+				vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1));
+			commands.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
+				{}, {}, {}, acquire);
+
+			vk::ImageSubresourceLayers const layers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
+			if (imported.target)
+			{
+				vk::ImageCopy region(layers, {}, layers, {}, imported.extent);
+				commands.copyImage(*imported.image, acquire.newLayout, imported.target, vk::ImageLayout::eTransferDstOptimal, region);
+			}
+			if (readback)
+			{
+				vk::BufferImageCopy region(0, 0, 0, layers,
+					vk::Offset3D(static_cast<int32_t>(readback->x), static_cast<int32_t>(readback->y), 0),
+					vk::Extent3D(readback->width, 1, 1));
+				commands.copyImageToBuffer(*imported.image, acquire.newLayout, *imported.readbackBuffer, region);
+				vk::MemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead);
+				commands.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, host, {}, {});
+			}
+
+			auto release = acquire;
+			release.srcAccessMask = vk::AccessFlagBits::eTransferRead;
+			release.dstAccessMask = {};
+			release.oldLayout = acquire.newLayout;
+			release.newLayout = acquire.oldLayout;
+			std::swap(release.srcQueueFamilyIndex, release.dstQueueFamilyIndex);
+			commands.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eBottomOfPipe,
+				{}, {}, {}, release);
+		}
+	}
+
+	void VulkanGraphExecutor::FinishExternalTextureReadbacks()
+	{
+		auto const device = GetDevice();
+		for (auto const& imported : m_ImportedTextures)
+		{
+			if (!imported.readback) continue;
+			auto& bytes = imported.readback->bytes;
+			auto const* mapped = device.mapMemory(*imported.readbackMemory, 0, bytes.size());
+			std::memcpy(bytes.data(), mapped, bytes.size());
+			device.unmapMemory(*imported.readbackMemory);
+		}
+		for (auto const& imported : m_ImportedTextures)
+			if (imported.readback) imported.readback->ready = true;
+	}
+
 		void VulkanGraphExecutor::RecordTransferPass(VulkanGPUExecutionBatch& batch,
 		uint32_t transferPassID, GPUGraph const& graph)
 	{
 		auto& transferPass = graph.GetDataTransfers()[transferPassID];
 		auto cmdBuf = batch.directCommandBuffer;
+		if (!transferPass.m_ExternalTextureTransfers.empty())
+			RecordExternalTextureTransfers(cmdBuf, transferPassID);
 		auto device = GetDevice();
 		PassLabel label(device, cmdBuf, [] { return castl::string("transfer"); });
 		auto const& uploadDataHolder = graph.GetUploadDataHolder();
@@ -3092,6 +3271,16 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		auto complete = [&](EGPUQueueType type, vk::Fence fence)
 		{
 			if (m_Submission.deferred) return;
+#ifndef NDEBUG
+			if (m_FailGraphWait)
+			{
+				m_FailGraphWait = false;
+				m_Submission.Fail(GraphError::Wait);
+				m_SubmitFailed = true;
+				m_Quarantine = true;
+				return;
+			}
+#endif
 			bool fenceCompleted = false;
 			try
 			{
@@ -3159,7 +3348,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (!submitQueue(queueHandle(source), source, release, queueFence(source), releaseWaits, releasePoint))
 					return false;
 #ifndef NDEBUG
-				if (failGraphHandoff && m_Submission.deferred)
+				if (failGraphHandoff)
 				{
 					failGraphHandoff = false;
 					m_Submission.Fail(GraphError::Submit);

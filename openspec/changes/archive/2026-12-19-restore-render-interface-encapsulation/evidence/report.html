@@ -1,0 +1,30 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>外部纹理图传输 · 验收记录</title>
+<style>body{max-width:980px;margin:auto;padding:5vw;color:#243345;font:16px/1.7 system-ui,sans-serif}h1,h2{line-height:1.25;color:#122635}h2{margin-top:2em}small{color:#217259}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:.5em;text-align:right;border-bottom:1px solid #cdd9e0}td:first-child,th:first-child{text-align:left}th{background:#eaf4f4}pre{padding:1rem;background:#eff3f6;white-space:pre-wrap;overflow-wrap:anywhere}.table{overflow:auto}</style>
+<small>CascadedEngine · 2026-12-19 · 对照版本 2543e5c</small>
+<h1>从外部纹理到 GPUGraph</h1>
+<p>浏览器面板只准备来源和目标，复制与同步由图执行器完成。两端的独立测试进程均未加载 CefWebView.dll 或 libcef.dll。静态规则对旧树的 181 个文件报出 15 处违规，修订后的 178 个文件为零。规则检查本次 CEF 依赖方向，不覆盖无关的旧 WebRenderSpike 实验。</p>
+<h2>真实编辑器与动态测试页</h2>
+<p>正式构建运行 4 个正常用例和 15 个预期失败用例。表中 P95 取动态测试页的断言点，单位为毫秒。该路径在回调里额外读回源区域和整张目标纹理，比较条纹行。旧版只读回两行，两版测试开销有差异。正常编辑器不注册测试记录器。回调耗时不能代表整帧耗时。</p>
+<div class="table"><table><tr><th>后端</th><th>成功回调</th><th>条纹前进</th><th>倒退</th><th>输入间隔</th><th>原 P95</th><th>本次 P95</th></tr><tr><td>vulkan</td><td>185/185</td><td>129</td><td>0</td><td>0</td><td>1.919</td><td>3.694</td></tr><tr><td>d3d12</td><td>326/326</td><td>268</td><td>0</td><td>1</td><td>2.748</td><td>6.902</td></tr></table></div>
+<p>两端均连续核验至少 120 次源与目标条纹行，另保留 120 次目标读回。条纹前进至少 100，倒退为零，点击反映不超过 2 次回调，回调 P95 不超过 16.667 毫秒。核验 CPU 绘制、快照回退均为零，关闭后子进程清零且句柄不超过预热基线。</p>
+<p>负例分别覆盖漏拷、显式失败、改变尺寸时复制失败、创建期间关闭、禁用初始化、回退快照、视图不跟随。Vulkan 另覆盖关闭外部内存能力。缺扩展结论来自设备扩展入列条件的代码检查和实际错误报告，未动态抓取原生请求列表。</p>
+<p>普通编辑器外壳用例不注册条纹比对。其关停前最后一份回调 P95 为 Vulkan 1.906 毫秒、D3D12 3.064 毫秒，分别成功交付 185 和 206 个回调。上次相同外壳用例为 Vulkan 1.548 毫秒、D3D12 2.425 毫秒，两端本次均升高。该读数只覆盖回调。单次观测无法确定波动范围或归因。</p>
+<h2>受控尺寸切换与 Tracy 采集</h2>
+<p>每端采集 13 秒，从 356 × 240 开始，宽度每次增加 8 到 420，最后回到 356。仅托管副本加入控制和计时点，原生模块与正式测试逐一核对。每次等待新尺寸对应的新帧，测量交付帧与前一帧的 Present 起点间隔，并记录该帧的 CEF 消息泵耗时。仅反映这 9 个交付样本，不能代表所有编辑器帧。</p>
+<div class="table"><table><tr><th>后端</th><th>记录帧</th><th>辅助设备</th><th>原中位数 / 最大值</th><th>本次中位数 / 最大值</th><th>泵耗时最大值</th></tr><tr><td>vulkan</td><td>10105</td><td>1</td><td>3.547 / 4.700</td><td>3.509 / 4.855</td><td>2.085</td></tr><tr><td>d3d12</td><td>8082</td><td>0</td><td>4.557 / 6.158</td><td>4.137 / 5.739</td><td>2.633</td></tr></table></div><p>单位均为毫秒。确认隐藏与恢复通知，未开启远程调试端口。两端每次都核验实际共享资源的描述，Vulkan 复用查询设备，D3D12 直接打开共享资源。</p><h2>借用与故障路径</h2><p>正式版每端运行外部纹理、图传输、延迟图队列和普通图回收四个用例。Debug 重跑并另开进程注入提交或信号失败，以及等待失败。Vulkan 部分提交反例单独强制分批。默认合并提交会先执行所有权交接，无法构造复制已提交后再交接失败的顺序。核验旧读者在写入前完成、独立计算队列仍被阻塞时复制可完成、过期和重放被拒绝、错误来源与匹配的错误目标不能绕过实际校验。等待失败后确认已提交的 GPU 工作完成，保持失败状态并隔离后续提交。未制造真实设备丢失或驱动挂起，不覆盖跨适配器传输、长时间显存曲线或每次显示器最终像素。</p><h2>额外回归</h2><p>最终正式构建通过 26 项 CoreTests。Vulkan 和 D3D12 各补跑图提交夹具、录制、延迟传输、GPU 计时、生成绑定和纹理读回，共 12 项。上述用例独立于主要的 20 组图测试。尺寸失败反例在收紧判据后又分别复测一次，要求图被拒绝且返回校验错误。</p>
+<h2>复现命令</h2><p>在仓库根目录的 PowerShell 中执行，输出目录须为新目录。此处沿用上次尺寸探针，测量程序仅更新了查询设备日志的匹配名称。</p><pre>
+$e = 'openspec/changes/archive/2026-12-19-restore-render-interface-encapsulation/evidence'
+$b = 'openspec/changes/archive/2026-12-19-repair-cef-editor-integration/evidence'
+$r = 'tmp/encapsulation-replay'
+python -B Tools/check_render_encapsulation.py --revision 2543e5c
+python -B Tools/check_render_encapsulation.py
+python -B Tools/CodeGen/check_bindable_audit.py
+.\build.bat --offline-fetch --with-tracy --render-fixtures
+.\build.bat --offline-fetch --config Debug --with-tracy --render-fixtures
+python -B Tools/check_external_texture_graphs.py --output "$r/graphs"
+python -B Tools/check_external_texture_graphs.py --debug-faults --output "$r/debug"
+python -B Tools/check_cef_integration.py --output "$r/check"
+python -B "$b/prepare.py" "$r/size"
+python -B "$e/measure.py" "$r/size"
+</pre></html>

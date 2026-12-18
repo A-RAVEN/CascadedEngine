@@ -345,6 +345,7 @@ namespace graphics_backend
 		uint32_t passID;
 		GPUGraph::EGraphStageType passType;
 		uint32_t predecessorCount;
+		bool orderedTransfer = false;
 		castl::vector<PassDependency*> successors;
 
 		PassDependency(PassRWState const& rwState, uint32_t passID, GPUGraph::EGraphStageType passType)
@@ -366,7 +367,7 @@ namespace graphics_backend
 
 		void CheckAddSuccessor(PassDependency* successor)
 		{
-			if (rwState.Depends(successor->rwState))
+			if (orderedTransfer || successor->orderedTransfer || rwState.Depends(successor->rwState))
 			{
 				successors.push_back(successor);
 				successor->predecessorCount++;
@@ -569,6 +570,14 @@ namespace graphics_backend
 					, ShaderCompilerSlang::EShaderResourceAccess::eWriteOnly
 					, EGPUQueueType::eDirect
 				);
+			}
+			for (auto const& copy : transferPass.m_ExternalTextureTransfers)
+			{
+				if (!copy.target.IsValid()) continue;
+				resourceManager.AddTexture(copy.target, GetDescriptor(owningGraph, copy.target));
+				passRWState.SetImageRWStateNoView(copy.target, EShaderTypeMask::eNone,
+					EResourceUsage::eCopy, ShaderCompilerSlang::EShaderResourceAccess::eWriteOnly,
+					EGPUQueueType::eDirect);
 			}
 		}
 		if (!owningGraph.GetFinalizePass().isEmpty())
@@ -832,6 +841,7 @@ namespace graphics_backend
 
 		PassRWState batchRWStates;
 		bool anyComputeQueueOperations;
+		bool orderedTransfer = false;
 
 		//QueueFenceSyncPoint
 		EGPUQueueTypeFlags aquireBarriersEmitFenceQueues = EGPUQueueType::eNone;
@@ -909,6 +919,7 @@ namespace graphics_backend
 				break;
 			case EGraphStageType::eTransferPass:
 				passDeps.emplace_back(transferPassRWStates[passID], passID, stage);
+				passDeps.back().orderedTransfer = !owningGraph.GetDataTransfers()[passID].m_ExternalTextureTransfers.empty();
 				break;
 			}
 			pendingDependencies.push_back(&passDeps.back());
@@ -955,6 +966,7 @@ namespace graphics_backend
 						break;
 					case EGraphStageType::eTransferPass:
 						newBatch.transferPassRefs.push_back(dep->passID);
+						newBatch.orderedTransfer |= dep->orderedTransfer;
 						break;
 					case EGraphStageType::eFinalPass:
 						newBatch.hasFinalizePass = true;
@@ -1906,6 +1918,113 @@ namespace graphics_backend
 		
 	};
 
+	struct ExternalTextureCopy
+	{
+		ComPtr<ID3D12Resource> source;
+		ID3D12Resource* target = nullptr;
+		ComPtr<ID3D12Resource> readback;
+		castl::shared_ptr<TextureRegionReadback> output;
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+	};
+
+	using ExternalTextureCopies = castl::vector<castl::vector<ExternalTextureCopy>>;
+
+	static bool PrepareExternalTextureCopies(RenderBackend_D3D12& backend, GPUGraph const& graph,
+		D3D12GraphLocalResourceManager& resources, ExternalTextureCopies& passes)
+	{
+		auto const device = backend.GetDevice();
+		auto const adapter = device->GetAdapterLuid();
+		for (size_t i = 0; i < graph.GetDataTransfers().size(); ++i)
+		{
+			for (auto const& transfer : graph.GetDataTransfers()[i].m_ExternalTextureTransfers)
+			{
+				auto const& source = transfer.source;
+				if (!source.handle || source.kind != ExternalTextureHandleKind::D3D11TextureNT
+					|| (!transfer.target.IsValid() && !transfer.readback)) return false;
+
+				LUID actualAdapter{};
+				HANDLE const handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(source.handle));
+				HRESULT const adapterStatus = backend.GetFactory()->GetSharedResourceAdapterLuid(handle, &actualAdapter);
+				auto const actualLuid = (uint64_t(uint32_t(actualAdapter.HighPart)) << 32) | actualAdapter.LowPart;
+				if (FAILED(adapterStatus) || actualAdapter.HighPart != adapter.HighPart
+					|| actualAdapter.LowPart != adapter.LowPart
+					|| (source.adapterLuid && source.adapterLuid != actualLuid)) return false;
+
+				auto& copy = passes[i].emplace_back();
+				if (FAILED(device->OpenSharedHandle(handle, IID_PPV_ARGS(&copy.source))))
+				{
+					ThrowIfFailed(device->GetDeviceRemovedReason());
+					return false;
+				}
+				auto const desc = copy.source->GetDesc();
+				if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !desc.Width || desc.Width > UINT32_MAX
+					|| !desc.Height || desc.DepthOrArraySize != 1 || desc.MipLevels != 1 || desc.SampleDesc.Count != 1
+					|| (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
+					|| (source.width && source.width != desc.Width) || (source.height && source.height != desc.Height)
+					|| (source.width && ETextureFormatToDXGIFotmat(source.format) != desc.Format)) return false;
+
+				if (transfer.target.IsValid())
+				{
+					copy.target = resources.GetImageD3D12Resource(transfer.target);
+					if (!copy.target || copy.target == copy.source.Get()) return false;
+					auto const targetDesc = copy.target->GetDesc();
+					if (targetDesc.Dimension != desc.Dimension || targetDesc.Width != desc.Width
+						|| targetDesc.Height != desc.Height || targetDesc.DepthOrArraySize != 1
+						|| targetDesc.MipLevels != 1 || targetDesc.SampleDesc.Count != 1
+						|| targetDesc.Format != desc.Format) return false;
+				}
+
+				if (!transfer.readback) continue;
+				copy.output = transfer.readback;
+				auto const& output = *copy.output;
+				if (!output.width || output.x >= desc.Width || output.width > desc.Width - output.x
+					|| output.y >= desc.Height || output.bytes.size() != uint64_t(output.width) * 4) return false;
+
+				const UINT64 rowSize = uint64_t(output.width) * 4;
+				const UINT64 rowPitch = (rowSize + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1)
+					& ~(uint64_t(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT) - 1);
+				if (rowPitch > UINT32_MAX) return false;
+				copy.footprint = { 0, { desc.Format, output.width, 1, 1, static_cast<UINT>(rowPitch) } };
+				const auto heap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+				const auto buffer = CD3DX12_RESOURCE_DESC::Buffer(rowPitch);
+				ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+					D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&copy.readback)));
+			}
+		}
+		return true;
+	}
+
+	static void RecordExternalTextureCopy(ID3D12GraphicsCommandList7& list, ExternalTextureCopy const& copy)
+	{
+		// The shared source stays in COMMON. Target layout and hazards
+		// are provided by the graph's ordinary transfer-write barriers.
+		if (copy.target) list.CopyResource(copy.target, copy.source.Get());
+		if (!copy.output) return;
+		auto const& region = *copy.output;
+		const CD3DX12_TEXTURE_COPY_LOCATION target(copy.readback.Get(), copy.footprint);
+		const CD3DX12_TEXTURE_COPY_LOCATION source(copy.source.Get(), 0u);
+		const D3D12_BOX box{ region.x, region.y, 0, region.x + region.width, region.y + 1, 1 };
+		list.CopyTextureRegion(&target, 0, 0, 0, &source, &box);
+	}
+
+	static void ReadExternalTextureResults(ExternalTextureCopies const& passes)
+	{
+		for (auto const& copies : passes)
+			for (auto const& copy : copies)
+			{
+				if (!copy.output) continue;
+				void* pixels = nullptr;
+				const D3D12_RANGE range{ 0, copy.output->bytes.size() };
+				ThrowIfFailed(copy.readback->Map(0, &range, &pixels));
+				memcpy(copy.output->bytes.data(), pixels, range.End);
+				const D3D12_RANGE written{ 0, 0 };
+				copy.readback->Unmap(0, &written);
+			}
+		for (auto const& copies : passes)
+			for (auto const& copy : copies)
+				if (copy.output) copy.output->ready = true;
+	}
+
 	class BatchExecutionContext
 	{
 	public:
@@ -1938,6 +2057,7 @@ namespace graphics_backend
 			, castl::vector<RenderPassGPUData> const& rasterPassGPUData
 			, castl::vector<ComputePassGPUData> const& computePassGPUData
 			, GPUFrameManager::PFrameContext& pFrameContext
+			, ExternalTextureCopies const& externalCopies
 			, D3D12GPUTiming* pTiming
 		)
 		{
@@ -2210,6 +2330,8 @@ namespace graphics_backend
 				auto& dataHolder = owningGraph.GetUploadDataHolder();
 				auto pCommand = getDirectCmd();
 				GPUDataTransfers const& transferPass = owningGraph.GetDataTransfers()[transferPassID];
+				if (!externalCopies.empty())
+					for (auto const& copy : externalCopies[transferPassID]) RecordExternalTextureCopy(*pCommand, copy);
 				for (auto& imageUploads : transferPass.m_ImageDataUploads)
 				{
 					auto&& [targetImageHandle, dataRef] = imageUploads;
@@ -2340,6 +2462,7 @@ namespace graphics_backend
 		, castl::vector<RenderPassGPUData> const& rasterPassGPUData
 		, castl::vector<ComputePassGPUData> const& computePassGPUData
 		, GPUFrameManager::PFrameContext& pFrameContext
+		, ExternalTextureCopies const& externalCopies
 		, D3D12GPUTiming* pTiming
 		, GraphSubmissionResult& result
 	)
@@ -2361,6 +2484,7 @@ namespace graphics_backend
 				, rasterPassGPUData
 				, computePassGPUData
 				, pFrameContext
+				, externalCopies
 				, pTiming);
 		}
 
@@ -2515,8 +2639,7 @@ namespace graphics_backend
 			auto const& image = item.first;
 			if (image.GetType() == ImageHandle::ImageType::External)
 			{
-				// CEF exposes a borrowed texture handle. Pin the native owner,
-				// since pinning the borrowed handle does not hold the allocation.
+				// Pin the native owner even when this binding is a non-owning view.
 				auto owner = image.GetTexturePtr<D3DImageObject>()->SubmissionOwner();
 				m_CurrentFrameContext->RetainImage(owner ? ImageHandle(owner) : image);
 			}
@@ -2563,6 +2686,85 @@ namespace graphics_backend
 			, computePassGPUDataList);
 
 
+		ExternalTextureCopies externalCopies;
+		if (HasBorrowedTextures(owningGraph))
+		{
+			externalCopies.resize(owningGraph.GetDataTransfers().size());
+			if (!PrepareExternalTextureCopies(*GetApp(), owningGraph, m_LocalResourceManager, externalCopies))
+			{
+				result.Fail(GraphError::Validation);
+				return;
+			}
+
+			// Preserve declaration order across actual queues around an
+			// external transfer, including a readback-only stage.
+			for (size_t i = 0; i < executionBatchs.size(); ++i)
+			{
+				auto& transfer = executionBatchs[i];
+				if (!transfer.orderedTransfer) continue;
+				for (size_t j = 0; j < executionBatchs.size(); ++j)
+				{
+					auto& compute = executionBatchs[j];
+					if (!compute.anyComputeQueueOperations) continue;
+					if (j < i)
+					{
+						compute.releaseBarriersEmitFenceQueues |= EGPUQueueType::eCompute;
+						transfer.directWaitingComputeBatches.insert(static_cast<uint32_t>(j));
+					}
+					else if (j > i)
+					{
+						transfer.releaseBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
+						compute.computeWaitingDirectBatches.insert(static_cast<uint32_t>(i));
+					}
+				}
+			}
+		}
+		auto finishBorrow = [&]()
+		{
+			if (externalCopies.empty()) return;
+			auto waitForSubmission = [&]()
+			{
+				if (m_CurrentFrameContext->HasUnconfirmedSubmission())
+					ThrowIfFailed(E_FAIL);
+				m_CurrentFrameContext->GPUWaitIdle();
+			};
+			try
+			{
+#ifndef NDEBUG
+				if (g_FailNextBorrowedGraphWait && !result.points.Empty())
+				{
+					g_FailNextBorrowedGraphWait = false;
+					ThrowIfFailed(E_FAIL);
+				}
+#endif
+				waitForSubmission();
+			}
+			catch (...)
+			{
+				if (SUCCEEDED(GetDevice()->GetDeviceRemovedReason()))
+				{
+					try
+					{
+						if (m_CurrentFrameContext->HasUnconfirmedSubmission()) GetApp()->WaitIdle();
+						else
+						{
+							try { waitForSubmission(); }
+							catch (...) { GetApp()->WaitIdle(); }
+						}
+					}
+					catch (...)
+					{
+						if (SUCCEEDED(GetDevice()->GetDeviceRemovedReason())) std::terminate();
+					}
+				}
+				result.Fail(FAILED(GetDevice()->GetDeviceRemovedReason())
+					? GraphError::DeviceLost : GraphError::Wait);
+			}
+			if (result.error == GraphError::DeviceLost) return;
+			for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+				if (result.points.Value(queue)) result.Completed(queue);
+		};
+
 		phase.Next(CA_GRAPH_STAGE("record"));
 		try
 		{
@@ -2579,6 +2781,7 @@ namespace graphics_backend
 				, rasterPassGPUDataList
 				, computePassGPUDataList
 				, m_CurrentFrameContext
+				, externalCopies
 				, m_pTiming
 				, result);
 		}
@@ -2586,11 +2789,13 @@ namespace graphics_backend
 		{
 			result.Fail(GraphError::Submit);
 			GetApp()->SignalGraphQueues(*m_CurrentFrameContext, result);
+			finishBorrow();
 			throw;
 		}
 
 		phase.Next(CA_GRAPH_STAGE("submit"));
 		GetApp()->SignalGraphQueues(*m_CurrentFrameContext, result);
+		finishBorrow();
 		if (result.Failed()) return;
 
 		phase.Next(CA_GRAPH_STAGE("retire"));
@@ -2598,6 +2803,15 @@ namespace graphics_backend
 		PublishExternalAccess(trackedAccesses, result.points);
 
 		PresentWindows(owningGraph, GetApp(), result);
+		if (!result.Failed() && !externalCopies.empty())
+		{
+			try { ReadExternalTextureResults(externalCopies); }
+			catch (HrException const&)
+			{
+				result.Fail(FAILED(GetDevice()->GetDeviceRemovedReason())
+					? GraphError::DeviceLost : GraphError::Wait);
+			}
+		}
 
 		Reset();
 	}

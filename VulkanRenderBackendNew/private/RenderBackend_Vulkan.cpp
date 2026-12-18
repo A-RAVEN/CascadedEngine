@@ -16,10 +16,10 @@
 #include <VulkanObjects/VulkanShaderStruct.h>
 // editor-web-render-spike 5.2：非绑定面的 Vulkan 共享图像适配器（不进 CodeGen、不改后端头/绑定面）。
 #include "WebRenderSpike/VulkanWebRenderSpike.h"
-// cef-realtime-web-panel 2.2: CEF frame sink (non-bindable; registered as instance "CefFrameSink").
-#include "CefWebView/VulkanCefFrameSink.h"
+
 
 #include <windows.h>
+#include <dxgi1_2.h>
 #include <filesystem>
 
 #define CA_IMPLEMENT_MODULE 1
@@ -71,9 +71,7 @@ namespace graphics_backend
 		// `RenderBackend_Vulkan.h`**，也不改后端渲染/分配路径。
 		std::unique_ptr<VulkanWebRenderSpikeProvider> g_WebRenderSpikeProvider;
 		cacore::IModuleManager* g_WebRenderSpikeModuleManager = nullptr;
-		// cef-realtime-web-panel 2.2: CEF frame sink registered by instance name "CefFrameSink".
-		std::unique_ptr<VulkanCefFrameSinkProvider> g_CefFrameSinkProvider;
-		cacore::IModuleManager* g_CefFrameSinkModuleManager = nullptr;
+
 	}
 
 	static castl::vector<const char*> GetInstanceExtensionNames()
@@ -325,27 +323,13 @@ namespace graphics_backend
 		}
 		// F1b: only request GPL extensions on devices that expose them.
 		bool gplExtensionAvailable = DeviceHasExtension(m_PhysicalDevice, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
-		// cef-realtime-web-panel 2.2 / design D2: probe VK_KHR_external_memory_win32 BEFORE requesting it.
-		// Requesting an absent extension makes vkCreateDevice return VK_ERROR_EXTENSION_NOT_PRESENT and the
-		// whole Vulkan backend fails to start (same failure mode the GPL probe above fixes). Gate
-		// `no-vulkan-ext` forces the probe to "absent" so the CEF panel shows its explicit error state while
-		// every other Vulkan test stays green.
-		bool cefExternalMemory = DeviceHasExtension(m_PhysicalDevice, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
-		char const* cefGate = std::getenv("CASCADED_CEF_GATE");
-		bool const gateNoVulkanExt = (cefGate != nullptr && std::strcmp(cefGate, "no-vulkan-ext") == 0);
-		if (gateNoVulkanExt)
-		{
-			cefExternalMemory = false;
-		}
+		auto const* disabledImport = std::getenv("CASCADED_DISABLE_EXTERNAL_TEXTURE_IMPORT");
+		m_ExternalTextureImportEnabled = (!disabledImport || std::strcmp(disabledImport, "1") != 0)
+			&& DeviceHasExtension(m_PhysicalDevice, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
 		InitSubObj(&m_QueueContext);
 		auto deviceExts = GetDeviceExtensionNames(gplExtensionAvailable);
-		if (cefExternalMemory)
-		{
+		if (m_ExternalTextureImportEnabled)
 			deviceExts.push_back(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
-		}
-		CA_LOG_INFO("RenderBackend_Vulkan: VK_KHR_external_memory_win32 探测={} 请求={}（门控 no-vulkan-ext={}）",
-			!gateNoVulkanExt && DeviceHasExtension(m_PhysicalDevice, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME) ? 1 : 0,
-			cefExternalMemory ? 1 : 0, gateNoVulkanExt ? 1 : 0);
 		QueueContext::QueueCreationInfo queueCreationInfo{};
 		m_QueueContext.InitQueueCreationInfo(m_PhysicalDevice, queueCreationInfo);
 
@@ -537,17 +521,6 @@ namespace graphics_backend
 				g_WebRenderSpikeProvider.get());
 		}
 
-		// cef-realtime-web-panel 2.2: device really came up with (or without) the external-memory extension —
-		// publish the single source of truth the CEF frame sink reads, then register the sink provider.
-		SetVulkanCefExternalMemoryRequested(cefExternalMemory);
-		g_CefFrameSinkModuleManager = pModuleManager;
-		g_CefFrameSinkProvider = std::make_unique<VulkanCefFrameSinkProvider>(this);
-		if (pModuleManager != nullptr)
-		{
-			pModuleManager->AddInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"),
-				g_CefFrameSinkProvider.get());
-		}
-
 		CA_LOG_INFO("VulkanRenderBackend initialized successfully");
 	}
 #ifndef NDEBUG
@@ -555,11 +528,22 @@ namespace graphics_backend
 	{
 		try
 		{
-			if (action == 0)
+			if (action == 4)
+			{
+				std::lock_guard lock(m_GraphExecutionMutex);
+				if (!m_Device || !HasGraphTimeline()) return false;
+				m_TestFailNextGraphWait = true;
+				return true;
+			}
+			if (action == 0 || action == 3)
 			{
 				std::lock_guard submissionLock(m_GraphExecutionMutex);
 				std::lock_guard gateLock(m_TestGateMutex);
 				if (!m_Device || !HasGraphTimeline() || m_TestGateSemaphore) return false;
+				auto const graphics = m_QueueContext.GetGraphicsQueueFamily();
+				auto const family = action == 3 ? m_QueueContext.GetComputeQueueFamily() : graphics;
+				if (family < 0 || (action == 3 && (family == graphics || !Timeline(EGPUQueueType::eCompute).semaphore)))
+					return false;
 
 				vk::SemaphoreTypeCreateInfo type(vk::SemaphoreType::eTimeline, 0);
 				vk::SemaphoreCreateInfo createInfo{};
@@ -578,7 +562,7 @@ namespace graphics_backend
 					submit.waitSemaphoreCount = 1;
 					submit.pWaitSemaphores = &semaphore;
 					submit.pWaitDstStageMask = &stage;
-					m_Device.getQueue(m_QueueContext.GetGraphicsQueueFamily(), 0).submit(submit, fence);
+					m_Device.getQueue(family, 0).submit(submit, fence);
 				}
 				catch (...)
 				{
@@ -651,6 +635,65 @@ namespace graphics_backend
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
 		return ExecuteGraphImpl(graph, lock, CanDeferGraph(graph));
+	}
+
+	ExternalTextureCapabilities RenderBackend_Vulkan::QueryExternalTextures() const
+	{
+		ExternalTextureCapabilities caps{};
+		if (!m_Device || !m_PhysicalDevice) return caps;
+		vk::PhysicalDeviceIDProperties id{};
+		vk::PhysicalDeviceProperties2 properties{};
+		properties.pNext = &id;
+		m_PhysicalDevice.getProperties2(&properties);
+		caps.vendorId = properties.properties.vendorID;
+		caps.deviceId = properties.properties.deviceID;
+		static_assert(sizeof(caps.adapterLuid) == VK_LUID_SIZE);
+		if (id.deviceLUIDValid)
+			std::memcpy(&caps.adapterLuid, id.deviceLUID.data(), sizeof(caps.adapterLuid));
+		caps.supported = m_ExternalTextureImportEnabled && caps.adapterLuid != 0;
+		return caps;
+	}
+
+	bool RenderBackend_Vulkan::ValidateExternalTextureDescription(ExternalTextureSource const& source)
+	{
+		using Microsoft::WRL::ComPtr;
+		auto const caps = QueryExternalTextures();
+		if (!caps.supported || source.adapterLuid != caps.adapterLuid)
+			return false;
+		if (!m_ExternalDescriptorDevice)
+		{
+			ComPtr<IDXGIFactory1> factory;
+			if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) return false;
+			for (UINT index = 0; ; ++index)
+			{
+				ComPtr<IDXGIAdapter1> adapter;
+				if (FAILED(factory->EnumAdapters1(index, adapter.GetAddressOf()))) return false;
+				DXGI_ADAPTER_DESC1 desc{};
+				uint64_t luid{};
+				if (FAILED(adapter->GetDesc1(&desc))) continue;
+				std::memcpy(&luid, &desc.AdapterLuid, sizeof(luid));
+				if (luid != caps.adapterLuid) continue;
+
+				ComPtr<ID3D11Device> device;
+				CA_LOG("External texture descriptor device create adapter={}", index);
+				if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+					D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr)) ||
+					FAILED(device.As(&m_ExternalDescriptorDevice)))
+					return false;
+				break;
+			}
+		}
+
+		ComPtr<ID3D11Texture2D> texture;
+		auto const handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(source.handle));
+		if (FAILED(m_ExternalDescriptorDevice->OpenSharedResource1(handle, IID_PPV_ARGS(texture.GetAddressOf()))))
+			return false;
+		D3D11_TEXTURE2D_DESC desc{};
+		texture->GetDesc(&desc);
+		auto const format = source.format == ETextureFormat::E_B8G8R8A8_UNORM
+			? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+		return desc.Width == source.width && desc.Height == source.height && desc.Format == format &&
+			desc.MipLevels == 1 && desc.ArraySize == 1 && desc.SampleDesc.Count == 1 && desc.SampleDesc.Quality == 0;
 	}
 
 	bool RenderBackend_Vulkan::CanDeferGraph(castl::shared_ptr<GPUGraph> const& graph) const
@@ -869,8 +912,18 @@ namespace graphics_backend
 			result.status = GraphStatus::Empty;
 			return result;
 		}
+		bool const borrowed = HasBorrowedTextures(*graph);
+		if (borrowed)
+		{
+			if (!ClaimBorrowedTextures(*graph) || !QueryExternalTextures().supported)
+			{
+				result.Fail(GraphError::Validation);
+				return result;
+			}
+			deferred = false;
+		}
 		size_t slot = 0;
-		auto const retired = RetireDeferred(lock, !deferred, &slot);
+		auto const retired = RetireDeferred(lock, !deferred && !borrowed, &slot);
 		if (retired != GPUWaitStatus::Complete)
 		{
 			if (retired == GPUWaitStatus::DeviceLost)
@@ -891,6 +944,13 @@ namespace graphics_backend
 		executor->Submission().points.owner = reinterpret_cast<uintptr_t>(this);
 		executor->Submission().points.generation = m_GraphGeneration;
 		executor->Submission().deferred = deferred;
+#ifndef NDEBUG
+		if (!deferred)
+		{
+			executor->InjectGraphWaitFailure(m_TestFailNextGraphWait);
+			m_TestFailNextGraphWait = false;
+		}
+#endif
 		if (timing)
 			executor->SetTimingRecorder(timing->get());
 		try
@@ -905,6 +965,11 @@ namespace graphics_backend
 		{
 			executor->Submission().Fail(GraphError::DeviceLost);
 		}
+		catch (std::invalid_argument const& error)
+		{
+			CA_LOG_ERR("Vulkan graph execution rejected: {}", error.what());
+			executor->Submission().Fail(borrowed ? GraphError::Validation : GraphError::Unknown);
+		}
 		catch (std::exception const& error)
 		{
 			CA_LOG_ERR("Vulkan graph execution failed: {}", error.what());
@@ -916,6 +981,21 @@ namespace graphics_backend
 		}
 		phase.Next(CA_GRAPH_STAGE("release"));
 		result = executor->Submission();
+		if (borrowed && result.submittedMask != result.completedMask && result.status != GraphStatus::DeviceLost)
+		{
+			// A callback cannot return a live borrow. Recover completion of the
+			// accepted prefix before releasing imports or reporting an error.
+			auto const status = result.points.Empty()
+				? executor->WaitBorrowedGraphicsFence() : WaitGraphPoints(result.points, 5000000000ULL);
+			if (status == GPUWaitStatus::DeviceLost)
+				result.Fail(GraphError::DeviceLost);
+			else if (status == GPUWaitStatus::Complete)
+				result.completedMask = result.submittedMask;
+			else
+				std::terminate();
+		}
+		if (borrowed)
+			executor->ReleaseExternalTextures();
 		if (executor->NeedsQuarantine() || result.status == GraphStatus::DeviceLost)
 		{
 			m_GraphExecutionFailure = result.error;
@@ -1043,6 +1123,7 @@ namespace graphics_backend
 #endif
 		std::unique_lock deviceLifetime(m_GraphDeviceLifetime);
 		m_Released = true;
+		m_ExternalDescriptorDevice.Reset();
 
 		// editor-web-render-spike 5.2：先注销/销毁非绑定面 Vulkan 适配器（它持有自己的 VkDevice；
 		// 其对象早于后端设备/实例销毁，避免注册表留悬空指针）。
@@ -1052,16 +1133,6 @@ namespace graphics_backend
 			g_WebRenderSpikeModuleManager = nullptr;
 		}
 		g_WebRenderSpikeProvider.reset();
-
-		// cef-realtime-web-panel 2.2: unregister and destroy the CEF frame sink while the device is still
-		// alive — its pooled target texture and command objects hold device references.
-		if (g_CefFrameSinkModuleManager != nullptr)
-		{
-			g_CefFrameSinkModuleManager->RemoveInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"));
-			g_CefFrameSinkModuleManager = nullptr;
-		}
-		g_CefFrameSinkProvider.reset();
-		SetVulkanCefExternalMemoryRequested(false);
 
 		// D1: GPU idle BEFORE any device-object destruction — in-flight present/acquire
 		// referencing swapchain imageViews (destroyed by window CleanupSwapchain) or
@@ -1270,11 +1341,11 @@ namespace graphics_backend
 	}
 	castl::shared_ptr<GPUTexture> RenderBackend_Vulkan::CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType)
 	{
-		VulkanTexture* raw = new VulkanTexture();
-		InitSubObj(raw);
-		raw->Init(inDescriptor, accessType);
-		auto owned = castl::shared_ptr<GPUTexture>(raw, [](VulkanTexture* p) { p->Release(); delete p; });
-		raw->m_RecordingOwner = owned;
+		auto owned = castl::shared_ptr<VulkanTexture>(new VulkanTexture(), [](VulkanTexture* p) { p->Release(); delete p; });
+		InitSubObj(owned.get());
+		owned->Init(inDescriptor, accessType);
+		if (!owned->GetImage() || !owned->GetImageView()) return nullptr;
+		owned->m_RecordingOwner = owned;
 		return owned;
 	}
 	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStruct(cacore::NameHash const& structType)
@@ -2144,6 +2215,10 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		region.imageOffset = vk::Offset3D{ 0, 0, 0 };
 		region.imageExtent = vk::Extent3D(width, height, 1);
 		cmd.copyImageToBuffer(srcImage, vk::ImageLayout::eTransferSrcOptimal, stagingBuffer, region);
+		vk::BufferMemoryBarrier host(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead,
+			VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, stagingBuffer, 0, VK_WHOLE_SIZE);
+		cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost,
+			{}, {}, host, {});
 
 		// Restore the original layout so the engine's layout registry stays consistent with the GPU
 		// state (VUID-vkCmdPipelineBarrier-oldLayout-01197/-01189 — a later barrier must not assume an

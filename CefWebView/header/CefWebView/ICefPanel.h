@@ -97,7 +97,7 @@ namespace cef_webview
 		virtual int32_t LastHttpStatus() = 0;
 		virtual uint32_t AdapterVendorId() = 0;
 		virtual uint32_t AdapterDeviceId() = 0;
-		/// CEF 纹理**实际**落的那张适配器（由 D3D11 打开共享句柄读出；与上面两个应相等 —— spec 场景）。
+		/// CEF 纹理**实际**落的那张适配器（由图执行器核验真实共享资源；与上面两个应相等 —— spec 场景）。
 		virtual uint32_t TextureAdapterVendorId() = 0;
 		virtual uint32_t TextureAdapterDeviceId() = 0;
 		virtual bool HasExternalMemorySupport() = 0;

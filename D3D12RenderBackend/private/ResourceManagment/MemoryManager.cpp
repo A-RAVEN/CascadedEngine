@@ -18,9 +18,7 @@ namespace graphics_backend
 			allocatorDesc.Flags = D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED |
 				D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
 
-			D3D12MA::Allocator* allocator;
-			ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, &allocator));
-			m_Allocator = allocator;
+			ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, m_Allocator.ReleaseAndGetAddressOf()));
 		});
 	}
 
@@ -55,7 +53,7 @@ namespace graphics_backend
 
 		ThrowIfFailed(hr);
 		GPUResource result(this);
-		result.SetAllocation(allocation);
+		result.SetAllocation(allocation, m_Allocator.Get());
 		return result;
 	}
 
@@ -65,17 +63,17 @@ namespace graphics_backend
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_UPLOAD;
 
-		D3D12MA::Allocation* allocation;
-		HRESULT hr = m_Allocator->CreateResource(
+		D3D12MA::Allocation* allocation = nullptr;
+		ThrowIfFailed(m_Allocator->CreateResource(
 			&allocationDesc,
 			&resourceDesc,
 			D3D12_RESOURCE_STATE_COMMON,
 			NULL,
 			&allocation,
-			IID_NULL, NULL);
+			IID_NULL, NULL));
 
 		GPUResource result(this);
-		result.SetAllocation(allocation);
+		result.SetAllocation(allocation, m_Allocator.Get());
 		return result;
 	}
 
@@ -85,17 +83,17 @@ namespace graphics_backend
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_READBACK;
 
-		D3D12MA::Allocation* allocation;
-		HRESULT hr = m_Allocator->CreateResource(
+		D3D12MA::Allocation* allocation = nullptr;
+		ThrowIfFailed(m_Allocator->CreateResource(
 			&allocationDesc,
 			&resourceDesc,
 			D3D12_RESOURCE_STATE_COPY_DEST,
 			NULL,
 			&allocation,
-			IID_NULL, NULL);
+			IID_NULL, NULL));
 
 		GPUResource result(this);
-		result.SetAllocation(allocation);
+		result.SetAllocation(allocation, m_Allocator.Get());
 		return result;
 	}
 
@@ -110,9 +108,7 @@ namespace graphics_backend
 			allocatorDesc.Flags = D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED |
 				D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
 
-			D3D12MA::Allocator* allocator;
-			ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, &allocator));
-			m_Allocator = allocator;
+			ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, m_Allocator.ReleaseAndGetAddressOf()));
 		});
 	}
 

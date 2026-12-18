@@ -1,4 +1,6 @@
 #include "CefPanel.h"
+#include <CRenderBackend.h>
+#include <ThreadManager.h>
 
 #include <BindingRegistry.Bindings.h>
 #include <ScriptHost/IScriptHost.h>
@@ -112,7 +114,7 @@ namespace cef_webview
 
 	bool CefPanel::HasExternalMemorySupport()
 	{
-		return sink_ != nullptr && sink_->HasExternalMemorySupport();
+		return consumer_.capabilities().supported;
 	}
 
 	void CefPanel::RegisterWithScriptHost()
@@ -153,31 +155,22 @@ namespace cef_webview
 		Log("ICefPanel 默认实例登记已撤销（模块释放）");
 	}
 
-	bool CefPanel::ResolveSink(std::string& error)
+	bool CefPanel::ResolveRenderer(std::string& error)
 	{
-		if (sink_ != nullptr)
+		if (!moduleManager_)
 		{
-			return true;
-		}
-		if (moduleManager_ == nullptr)
-		{
-			error = "E_CEF_NO_MODULE_MANAGER：CefWebView 模块没有拿到模块管理器";
+			error = "E_CEF_NO_MODULE_MANAGER";
 			return false;
 		}
-		auto* provider = moduleManager_->GetInstance<graphics_backend::ICefFrameSinkProvider>(CANAME("CefFrameSink"));
-		if (provider == nullptr)
+		auto* backend = moduleManager_->GetInstance<graphics_backend::CRenderBackend>();
+		auto* threads = moduleManager_->GetInstance<thread_management::CThreadManager>();
+		if (!backend || !threads || !consumer_.Initialize(backend, threads->NewScheduler()))
 		{
-			error = "E_CEF_NO_SINK_PROVIDER：当前渲染后端没有登记 CefFrameSink（实例名 \"CefFrameSink\"）";
+			error = "E_CEF_NO_RENDERER: render backend or scheduler unavailable";
 			return false;
 		}
-		sink_ = provider->GetCefFrameSink();
-		if (sink_ == nullptr)
-		{
-			error = "E_CEF_NO_SINK：后端帧落点创建失败（设备未初始化？）";
-			return false;
-		}
-		consumer_.SetSink(sink_);
-		sink_->GetAdapterIds(&adapterVendorId_, &adapterDeviceId_);
+		adapterVendorId_ = consumer_.capabilities().vendorId;
+		adapterDeviceId_ = consumer_.capabilities().deviceId;
 		return true;
 	}
 
@@ -203,13 +196,13 @@ namespace cef_webview
 		viewWidth_ = width;
 		viewHeight_ = height;
 
-		std::string sinkError;
-		if (!ResolveSink(sinkError))
+		std::string renderError;
+		if (!ResolveRenderer(renderError))
 		{
-			SetError(sinkError);
+			SetError(renderError);
 			return false;
 		}
-		if (!sink_->HasExternalMemorySupport())
+		if (!HasExternalMemorySupport())
 		{
 			SetError("E_CEF_NO_EXTERNAL_MEMORY：后端不支持外部内存导入，CEF 实时纹理不可用（Vulkan 缺 "
 			         "VK_KHR_external_memory_win32）");
@@ -410,12 +403,7 @@ namespace cef_webview
 		    host_->browser_created() ? 1 : 0);
 		browserClosed_ = host_->closed();
 		host_ = nullptr;
-		if (sink_ != nullptr)
-		{
-			consumer_.SetSink(nullptr);
-			sink_->Release();
-			sink_ = nullptr;
-		}
+		consumer_.Release();
 		texture_.reset();
 		Log("CefWebView 进程级关闭完成");
 		return true;
@@ -607,23 +595,24 @@ namespace cef_webview
 
 	bool CefPanel::GetAdapterIds(uint32_t* vendorId, uint32_t* deviceId)
 	{
-		if (sink_ == nullptr)
-		{
-			return false;
-		}
-		return sink_->GetAdapterIds(vendorId, deviceId);
+		if (vendorId) *vendorId = adapterVendorId_;
+		if (deviceId) *deviceId = adapterDeviceId_;
+		return adapterVendorId_ != 0;
 	}
 
 	void CefPanel::OnHostAcceleratedPaint(int cefFormat, HANDLE sharedHandle, uint32_t codedWidth,
 	                                      uint32_t codedHeight)
 	{
 		std::string error;
-		auto const before = sink_ ? sink_->CompletedCopies() : 0;
-		bool copied = consumer_.OnAcceleratedPaint(cefFormat, sharedHandle, codedWidth, codedHeight, error);
-		if (copied && (!sink_ || sink_->CompletedCopies() != before + 1 || !sink_->TargetTexture()))
+		bool copied = false;
+		try
 		{
-			error = "E_CEF_STALE_FRAME: missing completed copy";
-			copied = false;
+			auto* recorder = moduleManager_->GetInstance<ICefFrameRecorder>(CANAME("FrameRecorder"));
+			copied = consumer_.OnAcceleratedPaint(cefFormat, sharedHandle, codedWidth, codedHeight, recorder, error);
+		}
+		catch (std::exception const& ex)
+		{
+			error = std::string("E_CEF_TRANSFER: ") + ex.what();
 		}
 		if (!copied)
 		{
@@ -638,7 +627,7 @@ namespace cef_webview
 		}
 		{
 			std::lock_guard<std::mutex> guard(mutex_);
-			texture_ = sink_->TargetTexture();
+			texture_ = consumer_.target();
 			publishedDescriptor_ = consumer_.descriptor();
 			events_.push_back(Event{kEventFrameReady, ++publishedFrames_, std::string()});
 		}

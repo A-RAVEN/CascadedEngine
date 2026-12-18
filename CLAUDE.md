@@ -103,6 +103,8 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 
 C++（CMake 构建）：遵循标准 C++ 约定。
 
+**严禁破坏接口封装。** 跨模块只能依赖公开契约。禁止访问其他模块的私有实现、将调用方专用类型或测试逻辑写入通用接口、绕过所有者自行提交或改写资源状态。能力不足时先完善所属模块的通用契约。违反封装必须退回修正，功能或性能测试通过不能豁免。详见[接口封装规范](docs/design.html#encapsulation)。
+
 ## Recent Changes
 
 变更记录以 OpenSpec 为准：已归档见 `openspec/changes/archive/`，进行中见 `openspec/changes/`。
