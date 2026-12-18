@@ -21382,7 +21382,7 @@ namespace
 				"CASCADED_IMGUI_DOCKING_FRAME", "CASCADED_IMGUI_CJK_FONT", "CASCADED_CEF_GATE",
 				"CASCADED_CEF_PANEL_URL", "CASCADED_CEF_CDP_PORT", "CASCADED_CEF_PANEL_MOUSE",
 				"CASCADED_CEF_PANEL_MOUSE_BUTTON", "CASCADED_CEF_PANEL_MOUSE_WHEEL",
-				"CASCADED_CEF_PANEL_EVAL", "CASCADED_CEF_ASSET_GATE",
+				"CASCADED_CEF_PANEL_EVAL", "CASCADED_CEF_ASSET_GATE", "CASCADED_CEF_VERIFY_COPY",
 				"CASCADED_EDITOR_PANEL_CAPTURE_INTERVAL" })
 			{
 				::SetEnvironmentVariableA(name, nullptr);
@@ -23394,6 +23394,7 @@ void TestCefWebPanel(TestContext& ctx)
 	}
 	std::string const assetsUrl = "http://localhost:" + std::to_string(port) + "/assets.html";
 	std::string const gate = EnvTextA("CASCADED_CEF_GATE");
+	bool const frameFault = gate == "stale-frame" || gate == "fail-frame";
 	// asset-browser-v2 3.1 的三条前端红态门控（PROTOCOL.md §5 握手字段 assetV2）：走资产页 URL 查询串，
 	// 不是 CASCADED_CEF_GATE（那个是 CEF 面板本身的门控）。只认三个写死取值，其它值判红。
 	std::string const assetGate = EnvTextA("CASCADED_CEF_ASSET_GATE");
@@ -23417,10 +23418,11 @@ void TestCefWebPanel(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_FRAME", "1");
 	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
 	::SetEnvironmentVariableA("CASCADED_CEF_CDP_PORT", "18395");
+	::SetEnvironmentVariableA("CASCADED_CEF_VERIFY_COPY", "1");
 	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE", nullptr);
 	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_BUTTON", nullptr);
 	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_MOUSE_WHEEL", nullptr);
-	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", gate.empty() ? testPageUrl.c_str() : assetsUrl.c_str());
+	::SetEnvironmentVariableA("CASCADED_CEF_PANEL_URL", (gate.empty() || frameFault) ? testPageUrl.c_str() : assetsUrl.c_str());
 	::SetEnvironmentVariableA("CASCADED_CEF_GATE", gate.empty() ? nullptr : gate.c_str());
 
 	EditorImGuiFrameHost frameHost;
@@ -23558,7 +23560,26 @@ void TestCefWebPanel(TestContext& ctx)
 	// 先等 40 秒正常启动会把门控的 20 秒预算白吃掉（实测会误报"无信号"）。
 	// 3.3 的 `no-view-follow` 是第四条（视图不跟随内容区）：面板正常建、正常出帧，只是不做 Resize，
 	// 所以它不进这段"提前判红"，而是走正常路径由尺寸判据判红（E_CEFWEBPANEL_VIEW_MATCH）。
-	if (gate == "no-view-follow")
+	if (gate == "close-pending")
+	{
+		waitFor([&]() { return readError().find("E_CEF_EARLY_CLOSE") != std::string::npos; }, 10000);
+		if (!panel->BrowserClosed() || readError().find("E_CEF_EARLY_CLOSE") == std::string::npos)
+			fail("E_CEF_CLOSE_NOT_CONFIRMED", readError());
+		fail("E_CEF_EARLY_CLOSE_RED", readError());
+	}
+	else if (frameFault)
+	{
+		auto const expected = gate == "stale-frame" ? "E_CEF_STALE_FRAME" : "E_CEF_INJECTED_COPY";
+		waitFor([&]() { return readError().find(expected) != std::string::npos; }, 30000);
+		auto const detail = readError();
+		if (detail.find(expected) == std::string::npos || detail.find("callback_#") == std::string::npos ||
+		    (gate == "fail-frame" && detail.find("callback_#45:") == std::string::npos) ||
+		    (gate == "stale-frame" && detail.find("barcode_rows_differ") == std::string::npos) ||
+		    panel->CallbackCount() != panel->FrameCount() + 1)
+			fail("E_CEF_FAULT_NOT_DETECTED", detail);
+		fail("E_CEF_FRAME_FAILURE_RED", detail);
+	}
+	else if (gate == "no-view-follow")
 	{
 		CA_LOG("TestCefWebPanel 门控 no-view-follow：视图不跟随面板内容区（红态构造）—— 尺寸判据必须判红");
 	}
@@ -23602,8 +23623,8 @@ void TestCefWebPanel(TestContext& ctx)
 		}
 		if (gate == "no-vulkan-ext")
 		{
-			if (frames == 0 && (error.find("E_CEF_NO_EXTERNAL_MEMORY") != std::string::npos ||
-				readInt("cef_external_memory") == 0))
+			if (frames == 0 && error.find("E_CEF_NO_EXTERNAL_MEMORY") != std::string::npos &&
+				error.find("VK_KHR_external_memory_win32") != std::string::npos && readInt("cef_external_memory") == 0)
 			{
 				fail("E_CEF_GATE_NO_VULKAN_EXT_RED",
 					"红态构造通过（缺扩展：cef_external_memory=0、cef_error=" + error + "、frames=0）—— "

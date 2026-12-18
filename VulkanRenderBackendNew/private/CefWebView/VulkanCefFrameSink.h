@@ -40,9 +40,10 @@ namespace graphics_backend
 		~VulkanCefFrameSink() override;
 
 		bool GetAdapterIds(uint32_t* vendorId, uint32_t* deviceId) override;
-		bool CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc const& desc, char* error,
+		bool CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc& desc, CefFrameCopyProbe* probe,
+	                                  char* error,
 		               uint32_t errorCapacity) override;
-		GPUTexture* TargetTexture() override;
+		castl::shared_ptr<GPUTexture> TargetTexture() const override { return m_Target; }
 		bool HasExternalMemorySupport() const override { return m_ExternalMemorySupported; }
 		void Release() override;
 		char const* LastError() const override { return m_LastError.c_str(); }
@@ -56,7 +57,6 @@ namespace graphics_backend
 			m_LastError = std::move(message);
 			return false;
 		}
-		void DestroySource(vk::Image image, vk::DeviceMemory memory);
 
 		RenderBackend_Vulkan* m_Backend = nullptr;
 		std::string m_LastError;

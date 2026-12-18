@@ -172,6 +172,7 @@ namespace graphics_backend
 		// owner=this: register the allocation with this object as owner, so the L3a teardown
 		// sweep can call owner->Release() and clear this object's m_Allocation (design D5).
 		m_Allocation = memoryManager.AllocateImage(imageInfo, allocInfo, vkImage, nullptr, this);
+		if (!m_Allocation || !vkImage) return;
 		m_Image = vkImage;
 
 		// Create image view

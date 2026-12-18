@@ -1,6 +1,8 @@
 #include "D3D12CefFrameSink.h"
 
 #include <RenderBackend_D3D12.h>
+#include <Utils/InterfaceTranslation.h>
+#include <algorithm>
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/GPUResourceStates.h>
 
@@ -11,6 +13,15 @@ namespace graphics_backend
 {
 	namespace
 	{
+		// CEF targets can outlive a resize through a graph or a managed texture lease.
+		// Keep ownership on the same control block used by SubmissionOwner().
+		class CefFrameTarget final : public D3DImageObject
+		{
+		public:
+			using D3DImageObject::D3DImageObject;
+			~CefFrameTarget() { Release(); }
+		};
+
 		std::string HResultText(HRESULT value)
 		{
 			char buffer[24] = {};
@@ -35,6 +46,10 @@ namespace graphics_backend
 	D3D12CefFrameSink::~D3D12CefFrameSink()
 	{
 		Release();
+		// Device shutdown has drained the graph queues. Invalidate any remaining
+		// leases before the descriptor pages and D3D12MA allocator disappear.
+		for (auto const& weak : m_LiveTargets)
+			if (auto image = weak.lock()) static_cast<CefFrameTarget*>(image.get())->Release();
 	}
 
 	bool D3D12CefFrameSink::GetAdapterIds(uint32_t* vendorId, uint32_t* deviceId)
@@ -75,13 +90,7 @@ namespace graphics_backend
 		{
 			return true;
 		}
-		// 面板内容区尺寸变化 ⇒ 重建 pooled 目标（3.3 的尺寸跟随路径）。旧目标可能仍被上一帧的
-		// ImGui 采样图引用，先等 GPU 空闲再释放；不等会在 GPU 还读它时把内存还掉
-		// （`DockingSceneTarget.EnsureSize` 对同一个“帧间重建外部纹理”问题用同一处置）。
-		if (m_Target != nullptr && m_Backend != nullptr)
-		{
-			m_Backend->WaitIdle();
-		}
+		// CopyFrame has checked all dependencies on the previous target.
 		ReleaseTarget();
 		ETextureFormat format = ETextureFormat::E_B8G8R8A8_UNORM;
 		if (dxgiFormat == static_cast<uint32_t>(DXGI_FORMAT_B8G8R8A8_UNORM))
@@ -99,12 +108,22 @@ namespace graphics_backend
 		}
 		// pooled 目标：只在尺寸/格式变化时重建；eSampled 让后端能把它当 SRV 采样，
 		// eTransferDst 是本类写它所需的用途。**不带** ALLOW_SIMULTANEOUS_ACCESS（spec MUST）。
-		m_Target = m_Backend->CreateGPUTexture(
-			GPUTextureDescriptor::Create(width, height, format),
-			ETextureAccessType::eSampled | ETextureAccessType::eTransferDst);
-		if (m_Target == nullptr)
+		try
 		{
-			error = "CreateGPUTexture 返回空（" + std::to_string(width) + "x" + std::to_string(height) + "）";
+			auto const desc = GPUTextureDescriptor::Create(width, height, format);
+			auto const native = GetResourceDescFromTextureDescriptor(desc,
+				ETextureAccessType::eSampled | ETextureAccessType::eTransferDst);
+			auto image = castl::make_shared<CefFrameTarget>(m_Backend);
+			image->SetDescriptor(desc);
+			image->SetGPUResource(m_Backend->GetMemoryManager().AllocGPUResource(native, D3D12_HEAP_TYPE_DEFAULT));
+			image->SetSubmissionOwner(image);
+			std::erase_if(m_LiveTargets, [](auto const& weak) { return weak.expired(); });
+			m_LiveTargets.emplace_back(image);
+			m_Target = std::move(image);
+		}
+		catch (HrException const& e)
+		{
+			error = "E_CEF_TARGET_ALLOC: " + HResultText(e.Error());
 			return false;
 		}
 		m_TargetRaw = m_Target.get();
@@ -117,7 +136,7 @@ namespace graphics_backend
 
 	bool D3D12CefFrameSink::EnsureCommandObjects(std::string& error)
 	{
-		if (m_Queue != nullptr && m_CommandList != nullptr && m_Fence != nullptr)
+		if (m_Queue && m_Allocator && m_CommandList && m_Fence && m_FenceEvent)
 		{
 			return true;
 		}
@@ -127,53 +146,63 @@ namespace graphics_backend
 			return false;
 		}
 		ID3D12Device* device = m_Backend->GetDevice().Get();
+		decltype(m_Queue) queue{};
+		decltype(m_Allocator) allocator{};
+		decltype(m_CommandList) commandlist{};
+		decltype(m_Fence) fence{};
+		decltype(m_FenceEvent) fenceevent{};
 		D3D12_COMMAND_QUEUE_DESC queueDesc = {};
 		queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
 		queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-		HRESULT hr = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_Queue));
-		if (FAILED(hr) || m_Queue == nullptr)
+		HRESULT hr = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue));
+		if (FAILED(hr) || queue == nullptr)
 		{
 			error = "CreateCommandQueue 失败：" + HResultText(hr);
 			return false;
 		}
-		hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_Allocator));
-		if (FAILED(hr) || m_Allocator == nullptr)
+		hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+		if (FAILED(hr) || allocator == nullptr)
 		{
 			error = "CreateCommandAllocator 失败：" + HResultText(hr);
 			return false;
 		}
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> commandList;
-		hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_Allocator.Get(), nullptr,
+		hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
 		                               IID_PPV_ARGS(&commandList));
 		if (FAILED(hr) || commandList == nullptr)
 		{
 			error = "CreateCommandList 失败：" + HResultText(hr);
 			return false;
 		}
-		hr = commandList.As(&m_CommandList);
-		if (FAILED(hr) || m_CommandList == nullptr)
+		hr = commandList.As(&commandlist);
+		if (FAILED(hr) || commandlist == nullptr)
 		{
 			error = "ID3D12GraphicsCommandList7 取不到（增强屏障不可用）：" + HResultText(hr);
 			return false;
 		}
-		hr = m_CommandList->Close();
+		hr = commandlist->Close();
 		if (FAILED(hr))
 		{
 			error = "首次 Close 失败：" + HResultText(hr);
 			return false;
 		}
-		hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_Fence));
-		if (FAILED(hr) || m_Fence == nullptr)
+		hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+		if (FAILED(hr) || fence == nullptr)
 		{
 			error = "CreateFence 失败：" + HResultText(hr);
 			return false;
 		}
-		m_FenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-		if (m_FenceEvent == nullptr)
+		fenceevent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+		if (fenceevent == nullptr)
 		{
 			error = "CreateEventW 失败";
 			return false;
 		}
+		m_Queue = std::move(queue);
+		m_Allocator = std::move(allocator);
+		m_CommandList = std::move(commandlist);
+		m_Fence = std::move(fence);
+		m_FenceEvent = std::move(fenceevent);
 		return true;
 	}
 
@@ -220,7 +249,8 @@ namespace graphics_backend
 		return true;
 	}
 
-	bool D3D12CefFrameSink::CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc const& desc, char* error,
+	bool D3D12CefFrameSink::CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc& desc, CefFrameCopyProbe* probe,
+	                                  char* error,
 	                                  uint32_t errorCapacity)
 	{
 		m_LastError.clear();
@@ -266,20 +296,35 @@ namespace graphics_backend
 			CopyError(error, errorCapacity, failure);
 			return Fail(failure);
 		}
-		if (sourceDesc.Width != desc.width || sourceDesc.Height != desc.height)
+		if ((desc.width && sourceDesc.Width != desc.width) || (desc.height && sourceDesc.Height != desc.height) ||
+		    sourceDesc.Width == 0 || sourceDesc.Width > UINT32_MAX || !sourceDesc.Height ||
+		    sourceDesc.MipLevels != 1 || sourceDesc.DepthOrArraySize != 1 || sourceDesc.SampleDesc.Count != 1)
 		{
-			failure = "D3D12 源尺寸 " + std::to_string(sourceDesc.Width) + "x" +
-			          std::to_string(sourceDesc.Height) + " 与 D3D11 描述 " + std::to_string(desc.width) + "x" +
-			          std::to_string(desc.height) + " 不符";
+			failure = "E_CEF_TEXTURE_DESC: incompatible D3D12 source";
 			CopyError(error, errorCapacity, failure);
 			return Fail(failure);
 		}
-		if (sourceDesc.Format != static_cast<DXGI_FORMAT>(desc.dxgiFormat))
+		desc.width = static_cast<uint32_t>(sourceDesc.Width);
+		desc.height = sourceDesc.Height;
+		desc.dxgiFormat = static_cast<int32_t>(sourceDesc.Format);
+		desc.mipLevels = desc.arraySize = desc.sampleCount = 1;
+		LUID luid{};
+		auto const expected = device->GetAdapterLuid();
+		Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
+		hr = m_Backend->GetAdapter()->GetParent(IID_PPV_ARGS(&factory));
+		if (SUCCEEDED(hr))
+			hr = factory->GetSharedResourceAdapterLuid(reinterpret_cast<HANDLE>(sharedHandle), &luid);
+		if (FAILED(hr) || luid.HighPart != expected.HighPart || luid.LowPart != expected.LowPart)
 		{
-			failure = "D3D12 源格式 " + std::to_string(static_cast<int>(sourceDesc.Format)) + " 与 D3D11 格式 " +
-			          std::to_string(desc.dxgiFormat) + " 不符";
+			failure = "E_CEF_ADAPTER_MISMATCH: shared handle LUID check " + HResultText(hr);
 			CopyError(error, errorCapacity, failure);
 			return Fail(failure);
+		}
+		desc.adapterLuid = (uint64_t(uint32_t(luid.HighPart)) << 32) | luid.LowPart;
+		if (!GetAdapterIds(&desc.adapterVendorId, &desc.adapterDeviceId))
+		{
+			CopyError(error, errorCapacity, "E_CEF_ADAPTER: D3D12 device unavailable");
+			return Fail("E_CEF_ADAPTER: D3D12 device unavailable");
 		}
 		// 源纹理是 D3D11 共享纹理互操作：平台会标 ALLOW_SIMULTANEOUS_ACCESS，按同时可访问处理、
 		// 全程保持 COMMON（不做源屏障）。这里只记录一次（spec：记录源状态）。
@@ -293,6 +338,15 @@ namespace graphics_backend
 			m_SourceFlagLogged = true;
 		}
 
+		if (m_TargetRaw)
+		{
+			auto const prior = static_cast<D3DImageObject*>(m_TargetRaw)->GraphAccess().Dependencies(true);
+			if (m_Backend->WaitGraphPoints(prior, 10'000'000'000ull) != GPUWaitStatus::Complete)
+			{
+				CopyError(error, errorCapacity, "CEF target still has pending graph use");
+				return Fail("CEF target still has pending graph use");
+			}
+		}
 		if (!EnsureTarget(desc.width, desc.height, static_cast<uint32_t>(sourceDesc.Format), setupError))
 		{
 			CopyError(error, errorCapacity, setupError);
@@ -320,12 +374,6 @@ namespace graphics_backend
 			return Fail(failure);
 		}
 
-		auto const prior = image->GraphAccess().Dependencies(true);
-		if (m_Backend->WaitGraphPoints(prior, 10'000'000'000ull) != GPUWaitStatus::Complete)
-		{
-			CopyError(error, errorCapacity, "CEF target still has pending graph use");
-			return Fail("CEF target still has pending graph use");
-		}
 		auto const state = image->GetResourceState();
 		auto const before = DetermineResourceBarrierUsageStates(state);
 		if (state.isComputeQueueLocal() && before.queueLocalLayoutState != before.layoutState)
@@ -334,6 +382,22 @@ namespace graphics_backend
 			return Fail("CEF target has a compute-queue-only layout");
 		}
 
+		Microsoft::WRL::ComPtr<ID3D12Resource> rows;
+		const UINT rowPitch = (desc.width * 4u + 255u) & ~255u;
+		const UINT stride = (rowPitch + 511u) & ~511u;
+		if (probe)
+		{
+			auto heap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+			auto buffer = CD3DX12_RESOURCE_DESC::Buffer(stride * 2ull);
+			hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+				D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rows));
+			if (FAILED(hr))
+			{
+				failure = "E_CEF_PROBE_ALLOC: " + HResultText(hr);
+				CopyError(error, errorCapacity, failure);
+				return Fail(failure);
+			}
+		}
 		hr = m_Allocator->Reset();
 		if (FAILED(hr))
 		{
@@ -374,26 +438,85 @@ namespace graphics_backend
 		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
 		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
 		m_CommandList->ResourceBarrier(1, &barrier);
-		m_CommandList->CopyResource(target, source.Get());
+		if (!probe || !probe->omitCopy) m_CommandList->CopyResource(target, source.Get());
 		barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+		if (probe)
+		{
+			barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+			m_CommandList->ResourceBarrier(1, &barrier);
+			barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+			const UINT y = probe->Row(desc.height);
+			const D3D12_BOX box{0, y, 0, desc.width, y + 1, 1};
+			for (UINT i = 0; i < 2; ++i)
+			{
+				const D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{
+					i * stride, {sourceDesc.Format, desc.width, 1, 1, rowPitch}};
+				const CD3DX12_TEXTURE_COPY_LOCATION dest(rows.Get(), footprint);
+				const CD3DX12_TEXTURE_COPY_LOCATION src(i ? target : source.Get(), 0u);
+				m_CommandList->CopyTextureRegion(&dest, 0, 0, 0, &src, &box);
+			}
+		}
 		barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
 		m_CommandList->ResourceBarrier(1, &barrier);
+		// Publish an explicit shader-readable layout. UNDEFINED would discard
+		// the freshly copied pixels on a graph transition or direct readback.
+		D3D12_TEXTURE_BARRIER sampled{};
+		sampled.SyncBefore = D3D12_BARRIER_SYNC_COPY;
+		sampled.SyncAfter = D3D12_BARRIER_SYNC_PIXEL_SHADING;
+		sampled.AccessBefore = D3D12_BARRIER_ACCESS_COMMON;
+		sampled.AccessAfter = D3D12_BARRIER_ACCESS_SHADER_RESOURCE;
+		sampled.LayoutBefore = D3D12_BARRIER_LAYOUT_COMMON;
+		sampled.LayoutAfter = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
+		sampled.pResource = target;
+		sampled.Subresources = CD3DX12_BARRIER_SUBRESOURCE_RANGE(UINT_MAX);
+		CD3DX12_BARRIER_GROUP sampledGroup(1, &sampled);
+		m_CommandList->Barrier(1, &sampledGroup);
 		if (!SubmitAndWait(source.Get(), failure))
 		{
-			if (m_UnconfirmedSource) m_Backend->m_GraphSubmissionFailed = true;
+			if (m_UnconfirmedSource)
+			{
+				// The external frame cannot be returned to CEF while the GPU can read it.
+				m_Backend->m_GraphSubmissionFailed = true;
+				if (SUCCEEDED(device->GetDeviceRemovedReason()))
+				{
+					try
+					{
+						ThrowIfFailed(m_Queue->Signal(m_Fence.Get(), ++m_FenceValue));
+						WaitForGraphFence(device, m_Fence.Get(), m_FenceValue);
+					}
+					catch (...)
+					{
+						if (SUCCEEDED(device->GetDeviceRemovedReason())) std::terminate();
+					}
+				}
+				m_UnconfirmedSource.Reset();
+			}
 			CopyError(error, errorCapacity, failure);
 			return Fail(failure);
 		}
 		image->GraphAccess().Clear();
-		// 内容已被本类整帧覆盖：把引擎记录的状态重置成 InitializedState（UNDEFINED 起跳），
-		// 下一次引擎为采样发屏障时不会拿旧 layout 与实际 COMMON 对不上。
-		image->ApplyResourceState(ResourceState::InitializedState());
+		ResourceState sampledState{};
+		sampledState.isImage = true;
+		sampledState.shaderStages = EShaderTypeMask::eFrag;
+		sampledState.resourceAccess = ShaderCompilerSlang::EShaderResourceAccess::eReadOnly;
+		sampledState.resourceUsage = EResourceUsage::eShaderResource;
+		sampledState.queueTypes = EGPUQueueType::eDirect;
+		image->ApplyResourceState(sampledState);
+		++completedCopies_;
+		if (probe)
+		{
+			void* mapped = nullptr;
+			hr = rows->Map(0, nullptr, &mapped);
+			if (FAILED(hr))
+			{
+				failure = "E_CEF_PROBE_MAP: " + HResultText(hr);
+				CopyError(error, errorCapacity, failure);
+				return Fail(failure);
+			}
+			probe->matched = std::memcmp(mapped, static_cast<char*>(mapped) + stride, desc.width * 4u) == 0;
+			rows->Unmap(0, nullptr);
+		}
 		return true;
-	}
-
-	GPUTexture* D3D12CefFrameSink::TargetTexture()
-	{
-		return m_TargetRaw;
 	}
 
 	void D3D12CefFrameSink::Release()

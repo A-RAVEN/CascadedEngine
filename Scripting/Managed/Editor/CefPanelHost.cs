@@ -305,8 +305,11 @@ namespace Scripting.Managed.Editor
                     s_panel.Pump();
                 using (Profiler.Scope("Editor.CefInput"))
                 {
-                    PumpInjectedPointer();
-                    if (EditorService.FrameDiagnostics) PumpEvaluation();
+                    if (EditorService.FrameDiagnostics)
+                    {
+                        PumpInjectedPointer();
+                        PumpEvaluation();
+                    }
                 }
                 if (EditorService.FrameDiagnostics && ((s_tick % OraclePollInterval) == 0 || s_waitingForReflect))
                 {
@@ -397,7 +400,7 @@ namespace Scripting.Managed.Editor
         /// </summary>
         private static void ApplyViewSize(SceneViewRect rect)
         {
-            if (!s_started || s_panel == null || s_viewFollowOff)
+            if (!s_started || s_panel == null || !rect.visible || s_viewFollowOff)
             {
                 return;
             }
@@ -474,11 +477,22 @@ namespace Scripting.Managed.Editor
                 try
                 {
                     s_panel.Destroy();
-                    Write("cef_browser_closed=" + (s_panel.BrowserClosed() ? "1" : "0"));
+                    bool closed = s_panel.BrowserClosed();
+                    Write("cef_browser_closed=" + (closed ? "1" : "0"));
+                    if (!closed && (s_started || s_panel.LastError().Contains("E_CEF_CLOSE_TIMEOUT")))
+                    {
+                        s_error = s_panel.LastError();
+                        Write("cef_closed=0");
+                        WriteBlock();
+                        return;
+                    }
                 }
                 catch (Exception ex)
                 {
                     s_error = "E_CEF_PANEL_DESTROY：" + ex.GetType().Name + ":" + ex.Message;
+                    Write("cef_closed=0");
+                    WriteBlock();
+                    return;
                 }
             }
             Write("cef_closed=1");
@@ -967,6 +981,8 @@ namespace Scripting.Managed.Editor
                 s_panel == null ? 0u : s_panel.TextureAdapterDeviceId());
             Append(block, "cef_external_memory", s_panel == null ? 0 : (s_panel.HasExternalMemorySupport() ? 1 : 0));
             Append(block, "cef_version", s_panel == null ? "-" : s_panel.CefVersion());
+            if (s_panel != null && s_panel.CallbackCount() != s_panel.FrameCount())
+                s_error = s_panel.LastError();
             Append(block, "cef_error", s_error.Length == 0 ? "-" : Sanitize(s_error));
             Append(block, "cef_oracle_error", s_oracleError.Length == 0 ? "-" : Sanitize(s_oracleError));
             Append(block, "cef_oracle_polls", s_oraclePolls);

@@ -44,7 +44,7 @@ namespace graphics_backend
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_DEFAULT;
 
-		D3D12MA::Allocation* allocation;
+		D3D12MA::Allocation* allocation = nullptr;
 		HRESULT hr = m_Allocator->CreateResource(
 			&allocationDesc,
 			&resourceDesc,
@@ -53,6 +53,7 @@ namespace graphics_backend
 			&allocation,
 			IID_NULL, NULL);
 
+		ThrowIfFailed(hr);
 		GPUResource result(this);
 		result.SetAllocation(allocation);
 		return result;

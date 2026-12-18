@@ -74,7 +74,13 @@ namespace cef_webview
 		// 用例内就关停过壳体，走不到这条路径）。撤销后 GetInterfaceApi 回 0，
 		// C# 侧按「模块已先释放」跳过 Destroy 并写 cef_browser_closed=module-unloaded。
 		UnregisterFromScriptHost();
-		ShutdownCef();
+		// The host holds a reference to this panel. Unloading the callback code while
+		// OnBeforeClose is outstanding would leave a dangling browser client.
+		if (!ShutdownCef())
+		{
+			Log("E_CEF_CLOSE_TIMEOUT: cannot unload a live browser client");
+			std::terminate();
+		}
 		if (g_activePanel == this)
 		{
 			g_activePanel = nullptr;
@@ -90,7 +96,7 @@ namespace cef_webview
 	castl::string CefPanel::LastError()
 	{
 		std::lock_guard<std::mutex> guard(mutex_);
-		return castl::string(error_.c_str());
+		return castl::string((firstFrameError_.empty() ? error_ : firstFrameError_).c_str());
 	}
 
 	castl::string CefPanel::CefVersion()
@@ -121,6 +127,7 @@ namespace cef_webview
 			return;
 		}
 		scriptHost->SetInterfaceInstance(kBindingInterfaceIdcef_webview__ICefPanel, nullptr, this);
+		moduleManager_->AddInstance<cawindow::IEmbeddedViewInput>(CANAME("EditorPanel"), this);
 		registered_ = true;
 		g_activePanel = this;
 		Log("ICefPanel 已登记成默认实例（编号 %u）", kBindingInterfaceIdcef_webview__ICefPanel);
@@ -128,6 +135,8 @@ namespace cef_webview
 
 	void CefPanel::UnregisterFromScriptHost()
 	{
+		if (registered_ && moduleManager_)
+			moduleManager_->RemoveInstance<cawindow::IEmbeddedViewInput>(CANAME("EditorPanel"));
 		if (!registered_ || moduleManager_ == nullptr)
 		{
 			return;
@@ -232,6 +241,12 @@ namespace cef_webview
 			return false;
 		}
 		destroyed_ = false;
+		if (EnvText("CASCADED_CEF_VERIFY_COPY") == "1" && EnvText(kGateVariable) == "close-pending")
+		{
+			Destroy();
+			if (browserClosed_) SetError("E_CEF_EARLY_CLOSE: confirmed OnBeforeClose");
+			return false;
+		}
 		loaded_ = false;
 		loadEnded_ = false;
 		browserClosed_ = false;
@@ -274,22 +289,6 @@ namespace cef_webview
 
 	castl::shared_ptr<graphics_backend::GPUTexture> CefPanel::LatestTexture()
 	{
-		if (sink_ == nullptr)
-		{
-			return nullptr;
-		}
-		graphics_backend::GPUTexture* texture = sink_->TargetTexture();
-		if (texture == nullptr)
-		{
-			return nullptr;
-		}
-		if (texture != textureRaw_)
-		{
-			textureRaw_ = texture;
-			// 目标纹理由后端持有；这里给 C# 一个**借用**的强句柄（空 deleter，不参与生命周期）。
-			texture_ = castl::shared_ptr<graphics_backend::GPUTexture>(texture,
-			                                                           [](graphics_backend::GPUTexture*) {});
-		}
 		return texture_;
 	}
 
@@ -365,9 +364,11 @@ namespace cef_webview
 		{
 			return;
 		}
+		SetInputFocus(nullptr);
 		host_->CloseBrowser();
 		browserClosed_ = host_->closed();
-		destroyed_ = true;
+		if (!browserClosed_) SetError("E_CEF_CLOSE_TIMEOUT: OnBeforeClose not received");
+		destroyed_ = browserClosed_;
 		Log("面板已关闭（browser_closed=%d）", browserClosed_ ? 1 : 0);
 	}
 
@@ -391,27 +392,43 @@ namespace cef_webview
 		Log("Navigate：%s", url.c_str());
 	}
 
-	void CefPanel::ShutdownCef()
+	bool CefPanel::ShutdownCef()
 	{
 		if (host_ == nullptr)
 		{
-			return;
+			return true;
 		}
 		Log("ShutdownCef 入口：initialized=%d shutdown=%d browser=%d closed=%d", host_->initialized() ? 1 : 0,
 		    host_->shutdown_requested() ? 1 : 0, host_->browser_created() ? 1 : 0, host_->closed() ? 1 : 0);
 		host_->Shutdown();
+		if (host_->initialized())
+		{
+			SetError("E_CEF_CLOSE_TIMEOUT: OnBeforeClose not received");
+			return false;
+		}
 		Log("ShutdownCef：Shutdown 返回后 initialized=%d browser=%d", host_->initialized() ? 1 : 0,
 		    host_->browser_created() ? 1 : 0);
 		browserClosed_ = host_->closed();
 		host_ = nullptr;
 		if (sink_ != nullptr)
 		{
+			consumer_.SetSink(nullptr);
 			sink_->Release();
 			sink_ = nullptr;
 		}
 		texture_.reset();
-		textureRaw_ = nullptr;
 		Log("CefWebView 进程级关闭完成");
+		return true;
+	}
+
+	void CefPanel::SetViewVisible(bool visible)
+	{
+		if (visible_ == visible || destroyed_ || !host_ || !host_->browser()) return;
+		auto browser = host_->browser()->GetHost();
+		visible_ = visible;
+		browser->WasHidden(!visible);
+		Log("CEF view visible=%d", visible ? 1 : 0);
+		if (visible) browser->Invalidate(PET_VIEW);
 	}
 
 	void CefPanel::SetInputFocus(void* hwnd)
@@ -601,15 +618,19 @@ namespace cef_webview
 	                                      uint32_t codedHeight)
 	{
 		std::string error;
-		if (!consumer_.OnAcceleratedPaint(cefFormat, sharedHandle, codedWidth, codedHeight, error))
+		auto const before = sink_ ? sink_->CompletedCopies() : 0;
+		bool copied = consumer_.OnAcceleratedPaint(cefFormat, sharedHandle, codedWidth, codedHeight, error);
+		if (copied && (!sink_ || sink_->CompletedCopies() != before + 1 || !sink_->TargetTexture()))
+		{
+			error = "E_CEF_STALE_FRAME: missing completed copy";
+			copied = false;
+		}
+		if (!copied)
 		{
 			{
 				std::lock_guard<std::mutex> guard(mutex_);
-				lastFrameError_ = error;
-				if (error_.empty())
-				{
-					error_ = error;
-				}
+				error = "callback #" + std::to_string(consumer_.callback_count()) + ": " + error;
+				if (firstFrameError_.empty()) firstFrameError_ = error;
 			}
 			// 任一帧失败必须报原始错误码 + 帧号（spec）；这里带帧号。
 			Log("帧失败（回调 #%d）：%s", consumer_.callback_count(), error.c_str());
@@ -617,8 +638,9 @@ namespace cef_webview
 		}
 		{
 			std::lock_guard<std::mutex> guard(mutex_);
-			lastFrameError_.clear();
-			events_.push_back(Event{kEventFrameReady, consumer_.frame_count(), std::string()});
+			texture_ = sink_->TargetTexture();
+			publishedDescriptor_ = consumer_.descriptor();
+			events_.push_back(Event{kEventFrameReady, ++publishedFrames_, std::string()});
 		}
 	}
 
@@ -671,8 +693,7 @@ extern "C" __declspec(dllexport) int CefWebViewShutdownCef()
 	{
 		return 0;
 	}
-	cef_webview::g_activePanel->ShutdownCef();
-	return 1;
+	return cef_webview::g_activePanel->ShutdownCef() ? 1 : 0;
 }
 
 extern "C" __declspec(dllexport) int CefWebViewLifecycleSnapshot(unsigned long* handles, int* children)

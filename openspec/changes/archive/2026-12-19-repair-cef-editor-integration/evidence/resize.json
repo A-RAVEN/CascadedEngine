@@ -1,0 +1,208 @@
+{
+  "vulkan": {
+    "sha256": "3ee5c5dbba872ea47fa08a080b60b7ef6beecad60097ef60ede781eefc10fefd",
+    "modules": {
+      "GPUBackendTester.exe": "dad9419b8b080bee16578117b319c09c80a02c6bf98af7358b7b383d6b28f5eb",
+      "Scripting.Managed.dll": "ba3364b0b74407d85404ac27e961e7f0f1992bd53d37a920b4b3b1803bfba1f7",
+      "CefWebView.dll": "c2c1be1c97aaf0007d450b36648570efa41c670a762165304a463fa9f8169a25",
+      "VulkanRenderBackend.dll": "dff0051ec2fb798dd485f5954b24c24956f72a0e0fe3f4e891e15c54ad16e55b"
+    },
+    "frames": 8793,
+    "devices": 1,
+    "visible": [
+      "0",
+      "1"
+    ],
+    "timings": [
+      {
+        "width": 364,
+        "copy": 5,
+        "run": 1869,
+        "pumpMs": 1.2144,
+        "presentMs": 4.7004
+      },
+      {
+        "width": 372,
+        "copy": 8,
+        "run": 1897,
+        "pumpMs": 1.4778,
+        "presentMs": 3.673
+      },
+      {
+        "width": 380,
+        "copy": 11,
+        "run": 1942,
+        "pumpMs": 1.795,
+        "presentMs": 3.6988
+      },
+      {
+        "width": 388,
+        "copy": 14,
+        "run": 1969,
+        "pumpMs": 1.2641,
+        "presentMs": 3.179
+      },
+      {
+        "width": 396,
+        "copy": 16,
+        "run": 1975,
+        "pumpMs": 1.1443,
+        "presentMs": 3.1965
+      },
+      {
+        "width": 404,
+        "copy": 17,
+        "run": 1991,
+        "pumpMs": 1.3464,
+        "presentMs": 3.547
+      },
+      {
+        "width": 412,
+        "copy": 20,
+        "run": 2028,
+        "pumpMs": 1.9603,
+        "presentMs": 3.9394
+      },
+      {
+        "width": 420,
+        "copy": 23,
+        "run": 2070,
+        "pumpMs": 1.5757,
+        "presentMs": 3.3947
+      },
+      {
+        "width": 356,
+        "copy": 26,
+        "run": 2106,
+        "pumpMs": 1.2685,
+        "presentMs": 3.2107
+      }
+    ],
+    "previousAudit": {
+      "sha256": "b2b38479796a0b27535eef51573d18c15621149f04abfc7cf054f8c578036f84",
+      "presentMs": [
+        106.1605,
+        106.2776,
+        96.1757,
+        90.6463,
+        94.7255,
+        101.0556,
+        115.9601,
+        93.453,
+        86.5505
+      ]
+    },
+    "shutdown": {
+      "cef_callback_count": 28,
+      "cef_frame_count": 28,
+      "cef_cpu_paint_count": 0,
+      "cef_fallback": 0,
+      "cef_closed": 1,
+      "cef_browser_closed": 1,
+      "shell_shutdown": 1
+    }
+  },
+  "d3d12": {
+    "sha256": "775aa292f868356f4b91a46e5201371ee85439fcfb408d964d41a581c8713a86",
+    "modules": {
+      "GPUBackendTester.exe": "dad9419b8b080bee16578117b319c09c80a02c6bf98af7358b7b383d6b28f5eb",
+      "Scripting.Managed.dll": "ba3364b0b74407d85404ac27e961e7f0f1992bd53d37a920b4b3b1803bfba1f7",
+      "CefWebView.dll": "c2c1be1c97aaf0007d450b36648570efa41c670a762165304a463fa9f8169a25",
+      "D3D12RenderBackend.dll": "cea75826c41c5b9eaed8f36b97da4f26a6e36d43f297ab1bad941aaf165993d7"
+    },
+    "frames": 8464,
+    "devices": 0,
+    "visible": [
+      "0",
+      "1"
+    ],
+    "timings": [
+      {
+        "width": 364,
+        "copy": 9,
+        "run": 1495,
+        "pumpMs": 1.0732,
+        "presentMs": 4.0122
+      },
+      {
+        "width": 372,
+        "copy": 10,
+        "run": 1507,
+        "pumpMs": 1.0808,
+        "presentMs": 2.9095
+      },
+      {
+        "width": 380,
+        "copy": 11,
+        "run": 1514,
+        "pumpMs": 1.2781,
+        "presentMs": 3.282
+      },
+      {
+        "width": 388,
+        "copy": 13,
+        "run": 1539,
+        "pumpMs": 1.6149,
+        "presentMs": 4.5571
+      },
+      {
+        "width": 396,
+        "copy": 15,
+        "run": 1543,
+        "pumpMs": 1.6499,
+        "presentMs": 4.5687
+      },
+      {
+        "width": 404,
+        "copy": 17,
+        "run": 1572,
+        "pumpMs": 1.7516,
+        "presentMs": 4.6271
+      },
+      {
+        "width": 412,
+        "copy": 19,
+        "run": 1577,
+        "pumpMs": 2.1425,
+        "presentMs": 5.0953
+      },
+      {
+        "width": 420,
+        "copy": 20,
+        "run": 1584,
+        "pumpMs": 1.3588,
+        "presentMs": 3.9829
+      },
+      {
+        "width": 356,
+        "copy": 22,
+        "run": 1603,
+        "pumpMs": 1.83,
+        "presentMs": 6.1579
+      }
+    ],
+    "previousAudit": {
+      "sha256": "b4bc4990d064bbb71bb79f949303583fa8b206f2dddd43f238a93de7835b9419",
+      "presentMs": [
+        60.7477,
+        53.048,
+        52.1892,
+        55.0294,
+        50.7463,
+        48.4321,
+        47.6121,
+        59.1377,
+        60.2844
+      ]
+    },
+    "shutdown": {
+      "cef_callback_count": 24,
+      "cef_frame_count": 24,
+      "cef_cpu_paint_count": 0,
+      "cef_fallback": 0,
+      "cef_closed": 1,
+      "cef_browser_closed": 1,
+      "shell_shutdown": 1
+    }
+  }
+}

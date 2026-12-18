@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CEF 面板 · 改变尺寸时的帧耗时</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1000px;padding:36px 5vw 80px;color:#182837;background:#fafbf8;font:16px/1.75 system-ui,"Microsoft YaHei",sans-serif}header{border-top:5px solid #0d705d;padding-top:18px}
+small,b{color:#116d59}h1,h2{line-height:1.35;letter-spacing:-.02em}h1{font-size:clamp(28px,4vw,44px);margin:16px 0}
+h2{margin-top:40px;font-size:23px}p{margin:12px 0}aside,details{background:white;border:1px solid #cfdcd7;border-radius:8px;padding:16px;margin-top:18px}
+section{overflow:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{text-align:right;padding:9px 12px;border-bottom:1px solid #dce4e0}th{font-size:14px;color:#48605a}td:first-child,th:first-child{text-align:left}
+summary{cursor:pointer;font-weight:bold}pre{font:13px/1.6 Consolas,monospace;overflow:auto;background:#142c35;color:#edf5ef;padding:14px}
+.muted{font-size:14px;color:#50646a}li+li{margin-top:7px}em{font-style:normal;font-weight:700;color:#146452}
+</style>
+<header><small>CascadedEngine　/　编辑器实测　/　2026-12-19</small>
+<h1>CEF 面板改变尺寸时，一帧要多久？</h1>
+<p>两端各测 9 次。新纹理交付所在帧的最长间隔为 <b>6.16 ms</b>。超过 16.67 ms 的次数从上次审计的 18 次降到本次的 0 次。</p></header>
+<section><table><thead><tr><th>渲染后端</th><th>修复前中位数</th><th>修复后中位数</th><th>修复后最慢</th><th>CEF 泵中位数</th></tr></thead>
+<tbody><tr><td>Vulkan</td><td>96.18 ms</td><td><b>3.55 ms</b></td><td>4.70 ms</td><td>1.35 ms</td></tr>
+<tr><td>D3D12</td><td>53.05 ms</td><td><b>4.56 ms</b></td><td>6.16 ms</td><td>1.61 ms</td></tr></tbody></table></section>
+<p class="muted">每次取同一帧的 Present 开始时刻与上次 Present 开始时刻之差。这里没有计算从请求调整到网页完成重排的总延迟，也没有统计整个编辑器的所有帧。</p>
+<h2>消除了什么开销？</h2>
+<p>CEF 通过共享纹理交付网页。旧通路在纹理尺寸改变时重新创建 D3D11 设备来查询描述。现在 D3D12 直接读取已打开的资源，并核对共享句柄的适配器。Vulkan 保留一次查询设备创建，本次九次改尺寸均复用同一设备。</p>
+<p>编辑器仍在消息泵回调内读取共享源并等待复制完成。目标使用引擎自己的纹理，图执行和托管侧都可持有它。切换尺寸时，旧目标等最后一个引用释放后回收。</p>
+<details><summary>逐次数据 · 单位为毫秒</summary>
+<p>从 356 × 240 开始，仅改变宽度。纹理尺寸吻合且成功帧编号递增后才开始下一次变化。下表从第一个实际变化开始，剔除启动和初始布局两次分配。</p>
+<section><table><thead><tr><th>目标宽度</th><th>Vulkan 旧</th><th>Vulkan 新</th><th>D3D12 旧</th><th>D3D12 新</th></tr></thead><tbody><tr><td>364 px</td><td>106.16</td><td><b>4.70</b></td><td>60.75</td><td><b>4.01</b></td></tr><tr><td>372 px</td><td>106.28</td><td><b>3.67</b></td><td>53.05</td><td><b>2.91</b></td></tr><tr><td>380 px</td><td>96.18</td><td><b>3.70</b></td><td>52.19</td><td><b>3.28</b></td></tr><tr><td>388 px</td><td>90.65</td><td><b>3.18</b></td><td>55.03</td><td><b>4.56</b></td></tr><tr><td>396 px</td><td>94.73</td><td><b>3.20</b></td><td>50.75</td><td><b>4.57</b></td></tr><tr><td>404 px</td><td>101.06</td><td><b>3.55</b></td><td>48.43</td><td><b>4.63</b></td></tr><tr><td>412 px</td><td>115.96</td><td><b>3.94</b></td><td>47.61</td><td><b>5.10</b></td></tr><tr><td>420 px</td><td>93.45</td><td><b>3.39</b></td><td>59.14</td><td><b>3.98</b></td></tr><tr><td>356 px</td><td>86.55</td><td><b>3.21</b></td><td>60.28</td><td><b>6.16</b></td></tr></tbody></table></section></details>
+<h2>怎样确认网页真的更新了？</h2>
+<aside>测试模式在同一次 GPU 提交内读取共享源和目标的条纹行，逐字节比较。两端各连续验证至少 120 次，并保留原有的 120 次目标纹理读回。第 45 次回调故意跳过实际复制时，完成计数照常递增，像素差异仍触发了失败。</aside>
+<ul><li>TestCefWebPanel 性能断言点的回调耗时 P95 为 Vulkan 1.919 ms、D3D12 2.748 ms。统计包含动态页、资产页和测试读回，阈值仍为 16.667 ms。</li>
+<li>该用例最终成功帧数与加速回调数相等。Vulkan 为 186，D3D12 为 310。CPU 绘制和快照回退均为零。</li>
+<li>双端正式测试分别覆盖动态页和编辑器壳。注入漏拷、显式失败、创建期间关窗、禁止初始化、快照回退、禁止尺寸跟随，另在 Vulkan 模拟缺少外部内存扩展。异常用例要求对应错误码和退出码，崩溃不能算作通过。</li></ul>
+<h2>数据适用范围</h2>
+<p>两端各采集 13 秒本机空场景。尺寸试验在独立副本内为托管层加入尺寸序列和 Tracy 标记，原生组件与正式回归版本哈希一致。修复前数字取自先前的同尺寸审计，两轮插桩不同。此表仅说明本机受控场景下的差异。</p>
+<p>实测确认面板收到隐藏、恢复通知，普通交互采集未开启远程调试。未验证实体键盘、中文输入法、真实 GPU 挂起、跨显卡切换或长时间显存曲线。浏览器首帧、脚本编译和其他编辑器卡顿仍需单独分析。</p>
+<h2>独立复审</h2>
+<p>执行与验收复审逐项核对了构建记录、17 份原始报告和模块哈希，并从两份 Tracy 轨迹独立复算 18 次交付。实现与回归复审覆盖全部变更，确认提前关窗崩溃、旧帧漏检、目标回收、描述符区间合并、D3D12 布局跟踪和 Vulkan 主机读屏障均已修订。描述符测试逐次检查了 262,144 次释放后的空闲集合。</p>
+<p>两份复审均无剩余阻断项。未做全引擎回归、后台线程并发卸载或逐回调最终窗口截图比对。隐藏测试用临时停止提交面板模拟，未独立测量隐藏期间停绘和恢复焦点。</p>
+<details><summary>如何重跑验收</summary><p>在仓库根目录运行，输出目录应当是新目录。先完成构建再串行执行各项测试。将本次归档证据中的三个实验脚本复制到临时目录后，可复测范围归还和受控尺寸变化。</p>
+<pre>.\build.bat --offline-fetch --with-tracy --render-fixtures
+python -B Tools/check_cef_integration.py --output tmp/cef-check
+$env:PYTHONPATH = "$PWD"
+python -B tmp/cef-probes/descriptor.py
+python -B tmp/cef-probes/prepare.py tmp/cef-sizes
+python -B tmp/cef-probes/measure.py tmp/cef-sizes</pre>
+<p>测量脚本依赖本机 Tracy 命令行工具。正式回归使用原始托管程序集，受控尺寸试验只修改临时副本。</p></details>
+</html>

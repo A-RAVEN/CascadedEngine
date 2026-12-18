@@ -13,7 +13,7 @@
 #include <CAUtils.h>
 #include <CAWindow/WindowSystem.h>
 #include <CAWindow/WindowInput.h>
-namespace cef_webview { class ICefWindowInput; }
+namespace cawindow { class IEmbeddedViewInput; }
 #include <CACore/CAModuleManager.h>
 #include <IMGUIContext/ImGuiBinding.h>
 // 反向帧回调接口（imgui-docking-sceneview 2.1 / design D1）：C# 实现、门控新帧路径每帧调一次。
@@ -232,7 +232,8 @@ namespace imgui_display
 		ImGuiID m_DockSpaceId = 0;
 		bool m_EditorShell = false;
 		cacore::IModuleManager* m_Modules{};
-		cef_webview::ICefWindowInput* m_WebInput{};
+		cawindow::IEmbeddedViewInput* m_WebInput{};
+		ImGuiID m_WebWindowId{};
 		IWindow* m_WebWindow{};
 		ImVec2 m_WebMin{}, m_WebSize{};
 		PanelInputRoute m_WebRoute;

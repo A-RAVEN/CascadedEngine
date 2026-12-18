@@ -8,16 +8,15 @@
 // 谁实现：各渲染后端模块（`graphics_backend::RenderBackend_D3D12` / `RenderBackend_Vulkan`）。
 //   拷贝必须发生在**引擎自己的设备与队列**上，目标纹理才是后端能采样的 GPUTexture（design D2）。
 // 谁使用：`CefWebView` 模块的 `FrameConsumer`（每帧 OnAcceleratedPaint 里调）。
-// 跨 DLL 安全：只有纯虚函数 + POD 参数 + `GPUTexture*`（引擎跨 DLL 到处传的同一种接口指针），
-// 错误文本走调用方提供的缓冲区（不用 STL 过界）。
+// 与 RenderInterface 的 CreateGPUTexture 一样，目标引用使用同一个引擎控制块。
 #include <GPUTexture.h>
+#include <CASTL/CASharedPtr.h>
 
 #include <cstdint>
 
 namespace graphics_backend
 {
-	// 一帧 CEF 共享纹理的形态（由 CefWebView 用 D3D11 打开句柄读出的**真实**描述，不是猜的）。
-	// 字段与 spike 的 TextureDescInfo 同源（Test/CefOsrSpike/probe_common.h）。
+	// Vulkan 由查询设备填入；D3D12 直接用已打开的源资源返回实际形态。
 	struct CefFrameTextureDesc
 	{
 		uint32_t width = 0;
@@ -33,6 +32,14 @@ namespace graphics_backend
 		int32_t cefColorType = -1;
 	};
 
+	// TestCefWebPanel only. Compare the scaled barcode row on the same submission.
+	struct CefFrameCopyProbe
+	{
+		bool omitCopy = false;
+		bool matched = false;
+		static uint32_t Row(uint32_t height) { return (height + 9u) / 18u; }
+	};
+
 	class ICefFrameSink
 	{
 	public:
@@ -45,11 +52,15 @@ namespace graphics_backend
 		 * 契约：每帧重开句柄（绝不按句柄缓存）；D3D12 用 OpenSharedHandle 直开、源全程 COMMON；
 		 * Vulkan 用 D3D11_TEXTURE 导入 + dedicated 分配；两条路都在回调内等到 GPU 完成。
 		 */
-		virtual bool CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc const& desc, char* error,
+		virtual bool CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc& desc, CefFrameCopyProbe* probe,
+	                                  char* error,
 		                       uint32_t errorCapacity) = 0;
 
 		/** 最近一次成功拷贝的目标纹理（后端持有；未成功过返回空）。 */
-		virtual GPUTexture* TargetTexture() = 0;
+		virtual castl::shared_ptr<GPUTexture> TargetTexture() const = 0;
+		virtual bool ReadsSourceDescriptor() const { return false; }
+		// Updated only after the backend confirms the copy fence.
+		uint64_t CompletedCopies() const { return completedCopies_; }
 
 		/** 后端设备是否支持外部内存导入（D3D12 恒真；Vulkan 看 VK_KHR_external_memory_win32）。 */
 		virtual bool HasExternalMemorySupport() const = 0;
@@ -62,6 +73,7 @@ namespace graphics_backend
 
 	protected:
 		virtual ~ICefFrameSink() = default;
+		uint64_t completedCopies_{};
 	};
 
 	class ICefFrameSinkProvider

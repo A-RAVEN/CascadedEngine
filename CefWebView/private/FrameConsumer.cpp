@@ -40,8 +40,19 @@ namespace cef_webview
 		};
 
 		// 逐个适配器试 OpenSharedResource1：成功的那张卡就是 CEF 纹理真正落的位置。
-		bool OpenD3D11SharedTexture(HANDLE handle, D3D11OpenResult& out, std::string& error)
+		bool OpenD3D11SharedTexture(HANDLE handle, D3D11OpenResult& out, std::string& error,
+		                            ComPtr<ID3D11Device1>& cached, DXGI_ADAPTER_DESC1& adapterDesc)
 		{
+			if (cached)
+			{
+				if (SUCCEEDED(cached->OpenSharedResource1(handle, IID_PPV_ARGS(&out.texture))))
+				{
+					out.adapterDesc = adapterDesc;
+					out.hasAdapter = true;
+					return true;
+				}
+				cached.Reset();
+			}
 			ComPtr<IDXGIFactory1> factory;
 			HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&factory));
 			if (FAILED(hr))
@@ -64,6 +75,7 @@ namespace cef_webview
 				ComPtr<ID3D11Device> device;
 				ComPtr<ID3D11DeviceContext> context;
 				UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+				Log("CEF descriptor device create adapter=%u", index);
 				hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, nullptr, 0,
 				                       D3D11_SDK_VERSION, &device, nullptr, &context);
 				if (FAILED(hr) || device == nullptr)
@@ -89,6 +101,8 @@ namespace cef_webview
 				DXGI_ADAPTER_DESC1 desc{};
 				if (SUCCEEDED(adapter->GetDesc1(&desc)))
 				{
+					adapterDesc = desc;
+					cached = device1;
 					out.adapterDesc = desc;
 					out.hasAdapter = true;
 				}
@@ -104,7 +118,7 @@ namespace cef_webview
 	                                     std::string& error)
 	{
 		D3D11OpenResult opened;
-		if (!OpenD3D11SharedTexture(sharedHandle, opened, error))
+		if (!OpenD3D11SharedTexture(sharedHandle, opened, error, queryDevice_, queryAdapter_))
 		{
 			return false;
 		}
@@ -128,7 +142,7 @@ namespace cef_webview
 			descriptor_.adapterLuid = (static_cast<uint64_t>(opened.adapterDesc.AdapterLuid.HighPart) << 32) |
 			                          opened.adapterDesc.AdapterLuid.LowPart;
 		}
-		hasDescriptor_ = true;
+		hasDescriptor_ = false;
 
 		Log("首帧共享纹理：ID3D11Texture2D::GetDesc() width=%u height=%u format=%d mipLevels=%u arraySize=%u "
 		    "sampleCount=%u miscFlags=0x%08X",
@@ -169,6 +183,11 @@ namespace cef_webview
 		{
 			error = "E_CEF_TEXTURE_DESC：纹理高 " + std::to_string(desc.Height) + " 与 coded_size.height " +
 			        std::to_string(codedHeight) + " 不符";
+			return false;
+		}
+		if (!opened.hasAdapter)
+		{
+			error = "E_CEF_ADAPTER: failed to identify source";
 			return false;
 		}
 		if (!Validate(error))
@@ -215,7 +234,18 @@ namespace cef_webview
 	                                       uint32_t codedHeight, std::string& error)
 	{
 		++callbackCount_;
-		const int32_t frameIndex = callbackCount_;
+		if (callbackCount_ == 1)
+			verifyCopies_ = EnvText("CASCADED_CEF_VERIFY_COPY") == "1";
+		if (verifyCopies_ && callbackCount_ == 45)
+		{
+			auto const gate = EnvText(kGateVariable);
+			omitCopy_ = gate == "stale-frame";
+			if (gate == "fail-frame")
+			{
+				error = lastError_ = "E_CEF_INJECTED_COPY";
+				return false;
+			}
+		}
 		const double start = NowMicroseconds();
 		if (sink_ == nullptr)
 		{
@@ -237,7 +267,14 @@ namespace cef_webview
 		const bool codedSizeChanged =
 			(codedWidth != 0 && descriptor_.width != codedWidth) ||
 			(codedHeight != 0 && descriptor_.height != codedHeight);
-		if (!hasDescriptor_ || codedSizeChanged || descriptor_.cefColorType != cefFormat)
+		if (sink_->ReadsSourceDescriptor())
+		{
+			descriptor_ = {};
+			descriptor_.width = codedWidth;
+			descriptor_.height = codedHeight;
+			descriptor_.cefColorType = cefFormat;
+		}
+		else if (!hasDescriptor_ || codedSizeChanged || descriptor_.cefColorType != cefFormat)
 		{
 			const uint32_t previousWidth = descriptor_.width;
 			const uint32_t previousHeight = descriptor_.height;
@@ -256,18 +293,30 @@ namespace cef_webview
 				    descriptor_.width, descriptor_.height, descriptor_.cefColorType);
 			}
 		}
+		graphics_backend::CefFrameCopyProbe probe{omitCopy_};
 		char sinkError[1024] = {};
-		if (!sink_->CopyFrame(reinterpret_cast<uint64_t>(sharedHandle), descriptor_, sinkError,
+		if (!sink_->CopyFrame(reinterpret_cast<uint64_t>(sharedHandle), descriptor_, verifyCopies_ ? &probe : nullptr, sinkError,
 		                      static_cast<uint32_t>(sizeof(sinkError))))
 		{
 			error = std::string("E_CEF_COPY：") + (sinkError[0] != '\0' ? sinkError : "后端未给原因");
 			lastError_ = error;
 			return false;
 		}
+		if (verifyCopies_ && !probe.matched)
+		{
+			omitCopy_ = false;
+			error = "E_CEF_STALE_FRAME: source and target barcode rows differ";
+			lastError_ = error;
+			return false;
+		}
+		if (verifyCopies_ && callbackCount_ == 120 && lastError_.empty()) Log("CEF verified 120 consecutive source/target rows");
+		hasDescriptor_ = true;
 		const double elapsed = NowMicroseconds() - start;
-		pathMicroseconds_.push_back(elapsed);
-		++frameCount_;
-		lastFrameIndex_ = frameIndex;
+		if (pathMicroseconds_.size() < sampleCapacity)
+			pathMicroseconds_.push_back(elapsed);
+		else
+			pathMicroseconds_[nextSample_] = elapsed;
+		nextSample_ = (nextSample_ + 1) % sampleCapacity;
 		return true;
 	}
 
@@ -283,9 +332,9 @@ namespace cef_webview
 			return 0;
 		}
 		std::vector<double> values = pathMicroseconds_;
-		std::sort(values.begin(), values.end());
+
 		size_t index = static_cast<size_t>(std::ceil(0.95 * static_cast<double>(values.size()))) - 1;
-		index = (std::min)(index, values.size() - 1);
+		std::nth_element(values.begin(), values.begin() + index, values.end());
 		return static_cast<uint64_t>(values[index]);
 	}
 }  // namespace cef_webview

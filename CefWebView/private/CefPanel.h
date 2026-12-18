@@ -55,6 +55,8 @@ namespace cef_webview
 		void Pump() override;
 		castl::shared_ptr<graphics_backend::GPUTexture> LatestTexture() override;
 		void SetCallback(uint64_t callbackHandle) override;
+		int32_t ViewId() const override { return 1; } // CefPanelHost.SceneId
+		void SetViewVisible(bool visible) override;
 		void SetInputFocus(void* hwnd) override;
 		void SetInputBounds(float x, float y, float width, float height) override;
 		void SendWindowInput(cawindow::WindowEvent const& event) override;
@@ -62,19 +64,19 @@ namespace cef_webview
 		void SendMouseMove(float x, float y) override;
 		void SendMouseClick(float x, float y, int32_t button, bool down) override;
 		void SendMouseWheel(float x, float y, int32_t deltaY) override;
-		int32_t FrameCount() override { return consumer_.frame_count(); }
+		int32_t FrameCount() override { return publishedFrames_; }
 		int32_t CallbackCount() override { return consumer_.callback_count(); }
 		int32_t CpuPaintCount() override { return consumer_.cpu_paint_count(); }
 		int32_t CallbackP95Microseconds() override { return static_cast<int32_t>(consumer_.p95_microseconds()); }
 		int32_t WindowlessFrameRate() override { return kWindowlessFrameRate; }
-		int32_t TextureWidth() override { return static_cast<int32_t>(consumer_.descriptor().width); }
-		int32_t TextureHeight() override { return static_cast<int32_t>(consumer_.descriptor().height); }
+		int32_t TextureWidth() override { return static_cast<int32_t>(publishedDescriptor_.width); }
+		int32_t TextureHeight() override { return static_cast<int32_t>(publishedDescriptor_.height); }
 		bool Loaded() override { return loaded_; }
 		int32_t LastHttpStatus() override { return lastHttpStatus_; }
 		uint32_t AdapterVendorId() override { return adapterVendorId_; }
 		uint32_t AdapterDeviceId() override { return adapterDeviceId_; }
-		uint32_t TextureAdapterVendorId() override { return consumer_.descriptor().adapterVendorId; }
-		uint32_t TextureAdapterDeviceId() override { return consumer_.descriptor().adapterDeviceId; }
+		uint32_t TextureAdapterVendorId() override { return publishedDescriptor_.adapterVendorId; }
+		uint32_t TextureAdapterDeviceId() override { return publishedDescriptor_.adapterDeviceId; }
 		bool HasExternalMemorySupport() override;
 		bool BrowserClosed() override { return browserClosed_; }
 		castl::string CefVersion() override;
@@ -91,7 +93,7 @@ namespace cef_webview
 		bool GetAdapterIds(uint32_t* vendorId, uint32_t* deviceId);
 
 		/// 模块释放时调用（挂 CefShutdown；幂等）。
-		void ShutdownCef();
+		bool ShutdownCef();
 
 	private:
 		void SetError(std::string const& error);
@@ -118,15 +120,16 @@ namespace cef_webview
 		mutable std::mutex mutex_;
 		std::vector<Event> events_;
 		std::string error_;
-		std::string lastFrameError_;
+		std::string firstFrameError_;
+		graphics_backend::CefFrameTextureDesc publishedDescriptor_{};
 		std::string lastConsoleMessage_;
 		castl::shared_ptr<graphics_backend::GPUTexture> texture_;
-		graphics_backend::GPUTexture* textureRaw_ = nullptr;
 		bool registered_ = false;
 		bool destroyed_ = false;
 		bool loadEnded_ = false;
 		bool loaded_ = false;
 		bool browserClosed_ = false;
+		int32_t publishedFrames_ = 0;
 		int32_t lastHttpStatus_ = -1;
 		uint32_t adapterVendorId_ = 0;
 		uint32_t adapterDeviceId_ = 0;
@@ -134,6 +137,7 @@ namespace cef_webview
 		float inputX_{}, inputY_{}, inputWidth_{1}, inputHeight_{1};
 		uint32_t mouseFlags_{};
 		bool composing_{};
+		bool visible_ = true;
 		int32_t viewWidth_ = 1;
 		int32_t viewHeight_ = 1;
 	};

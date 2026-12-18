@@ -29,7 +29,8 @@ namespace graphics_backend
 	}
 	void GPUResource::Release()
 	{
-		m_Allocation->Release();
+		if (m_Allocation) m_Allocation->Release();
+		m_Allocation = nullptr;
 	}
 	D3D12MA::Allocation* GPUResource::GetAllocation() const
 	{

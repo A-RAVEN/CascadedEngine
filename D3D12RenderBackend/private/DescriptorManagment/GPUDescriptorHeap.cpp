@@ -98,22 +98,11 @@ namespace graphics_backend
 	{
 		if (range.size() == 0)
 			return;
+		// A resized view can be released before adjacent, still-live descriptors.
+		// Insert the exact returned interval; never expand across an occupied gap.
 		auto itr = m_FreeList.begin();
-		while (itr != m_FreeList.end())
-		{
-			if (itr->head() <= range.head())
-			{
-				break;
-			}
-			++itr;
-		}
-		if (itr == m_FreeList.end())
-		{
-			m_FreeList.push_back(range);
-			itr = m_FreeList.end();
-			--itr;
-		}
-		itr->expand(range);
+		while (itr != m_FreeList.end() && itr->head() < range.head()) ++itr;
+		itr = m_FreeList.insert(itr, range);
 		if (itr != m_FreeList.begin())
 		{
 			auto prev = itr;

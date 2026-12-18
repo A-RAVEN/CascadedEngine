@@ -29,12 +29,12 @@ namespace cef_webview
 
 	CefHost::~CefHost()
 	{
-		Log("~CefHostï¼šinitialized=%d browser=%dï¼ˆéžç©ºæ—¶æ‰éœ€è¦æ”¾å¼•ç”¨ï¼‰", initialized_ ? 1 : 0,
+		Log("~CefHost：initialized=%d browser=%d（非空时才需要放引用）", initialized_ ? 1 : 0,
 		    browser_ != nullptr ? 1 : 0);
-		// èµ°åˆ°è¿™é‡Œè¿˜å¸¦æ´»å¼•ç”¨ = è°ƒç”¨æ–¹æ²¡èµ° Shutdown()ï¼ˆæ­¤æ—¶ CEF ä¸Šä¸‹æ–‡ä»æœ‰æ•ˆï¼ŒRelease æ˜¯å®‰å…¨çš„ï¼‰ã€‚
-		// Shutdown() å·²ç»åœ¨ CefShutdown **ä¹‹å‰**æŠŠå®ƒç½®ç©ºï¼›ç»ä¸èƒ½åœ¨å·² CefShutdown ä¹‹åŽç¢°è¿™ä¸ªå¼•ç”¨ â€”â€”
-		// libcef çš„å¯¹è±¡å·²é”€æ¯ï¼ŒRelease æ˜¯ use-after-freeï¼ˆå®žæµ‹å´©æºƒï¼šcrash_20261202_172346.dmpï¼Œ
-		// æ ˆ = CefPanel::~CefPanel â†’ ShutdownCef â†’ ~CefHost â†’ scoped_refptr<CefBrowser>::Releaseï¼‰ã€‚
+		// 走到这里还带活引用 = 调用方没走 Shutdown()（此时 CEF 上下文仍有效，Release 是安全的）。
+		// Shutdown() 已经在 CefShutdown **之前**把它置空；绝不能在已 CefShutdown 之后碰这个引用 ——
+		// libcef 的对象已销毁，Release 是 use-after-free（实测崩溃：crash_20261202_172346.dmp，
+		// 栈 = CefPanel::~CefPanel → ShutdownCef → ~CefHost → scoped_refptr<CefBrowser>::Release）。
 		if (initialized_)
 		{
 			browser_ = nullptr;
@@ -54,7 +54,7 @@ namespace cef_webview
 		const std::wstring logFile = JoinPath(cefDir, L"cef.log");
 		if (!EnsureDirectory(cacheDir))
 		{
-			error = "E_CEF_CACHE_DIRï¼šæ— æ³•åˆ›å»º CEF ç¼“å­˜ç›®å½•ï¼š" + WideToUtf8(cacheDir);
+			error = "E_CEF_CACHE_DIR：无法创建 CEF 缓存目录：" + WideToUtf8(cacheDir);
 			return false;
 		}
 
@@ -69,8 +69,8 @@ namespace cef_webview
 		settings.log_severity = LOGSEVERITY_INFO;
 		settings.background_color = CefColorSetARGB(255, 0, 0, 255);
 
-		// CEF 158 çš„ resource bundle å®žé™…æŒ‰æ¨¡å—ç›®å½•ï¼ˆlibcef.dll æ‰€åœ¨ç›®å½•ï¼‰æ‰¾ *.pakï¼›stage è„šæœ¬
-		// å·²æŠŠ pak ä¸Ž icudtl.dat æ”¾åˆ° bin/cef æ ¹ï¼ˆè§ stage-cef-runtime.ps1ï¼‰ã€‚
+		// CEF 158 的 resource bundle 实际按模块目录（libcef.dll 所在目录）找 *.pak；stage 脚本
+		// 已把 pak 与 icudtl.dat 放到 bin/cef 根（见 stage-cef-runtime.ps1）。
 		const std::string resourcesText = WideToUtf8(resourcesDir);
 		const std::string localesText = WideToUtf8(localesDir);
 		const std::string cacheText = WideToUtf8(cacheDir);
@@ -82,31 +82,33 @@ namespace cef_webview
 		CefString(&settings.locale).FromString("zh-CN");
 		CefString(&settings.accept_language_list).FromString("zh-CN,zh,en-US,en");
 
-		Log("ç‰ˆæœ¬=%sï¼ˆCEF_VERSION_MAJOR/MINOR/PATCHï¼‰", VersionText().c_str());
+		Log("版本=%s（CEF_VERSION_MAJOR/MINOR/PATCH）", VersionText().c_str());
 		Log("resources_dir_path=%s", resourcesText.c_str());
 		Log("locales_dir_path=%s", localesText.c_str());
 		Log("root_cache_path=%s", cacheText.c_str());
 		Log("cef.log=%s", logText.c_str());
 		Log("windowless_rendering_enabled=1 shared_texture_enabled=1 windowless_frame_rate=%d", kWindowlessFrameRate);
 
-		// spec MUSTï¼šCEF åˆå§‹åŒ–å‰ä¸»çº¿ç¨‹æ˜¯ STAï¼ˆå­è¿›ç¨‹å·²åœ¨ CefExecuteProcess é‡Œè¿”å›žï¼Œä¸ç¢° COMï¼‰ã€‚
+		// spec MUST：CEF 初始化前主线程是 STA（子进程已在 CefExecuteProcess 里返回，不碰 COM）。
 		const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-		if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE && comResult != S_FALSE)
+		ownsCom_ = SUCCEEDED(comResult);
+		if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE)
 		{
-			error = "E_CEF_COMï¼šCoInitializeEx(STA) å¤±è´¥ï¼ŒHRESULT=0x" + std::to_string(static_cast<unsigned>(comResult));
+			error = "E_CEF_COM：CoInitializeEx(STA) 失败，HRESULT=0x" + std::to_string(static_cast<unsigned>(comResult));
 			return false;
 		}
-		Log("CoInitializeEx(STA)=0x%08Xï¼ˆRPC_E_CHANGED_MODE è¡¨ç¤ºå¥—é—´å·²è¢«åˆ«å¤„è®¾æˆ MTAï¼Œç»§ç»­å¹¶è®°å½•ï¼‰",
+		Log("CoInitializeEx(STA)=0x%08X（RPC_E_CHANGED_MODE 表示套间已被别处设成 MTA，继续并记录）",
 		    static_cast<unsigned>(comResult));
 
 		CefRefPtr<CefApp> app(static_cast<CefApp*>(this));
 		if (!CefInitialize(mainArgs, settings, app.get(), nullptr))
 		{
-			error = "E_CEF_INITï¼šCefInitialize å¤±è´¥ï¼Œé€€å‡ºç =" + std::to_string(CefGetExitCode());
+			if (ownsCom_) { CoUninitialize(); ownsCom_ = false; }
+			error = "E_CEF_INIT：CefInitialize 失败，退出码=" + std::to_string(CefGetExitCode());
 			return false;
 		}
 		initialized_ = true;
-		Log("CefInitialize æˆåŠŸï¼ˆcontext_initialized=%dï¼‰", contextInitialized_ ? 1 : 0);
+		Log("CefInitialize 成功（context_initialized=%d）", contextInitialized_ ? 1 : 0);
 		return true;
 	}
 
@@ -129,15 +131,18 @@ namespace cef_webview
 				command_line->AppendSwitchWithValue("gpu-device-id", ToCefString(std::to_string(deviceId)));
 			}
 		}
-		// oracle èµ° CDPï¼ˆdesign D4ï¼‰ï¼šCEF å¼€è¿œç¨‹è°ƒè¯•ç«¯å£ï¼ŒC# è¿·ä½ å®¢æˆ·ç«¯è¿žå®ƒã€‚
-		if (!command_line->HasSwitch("remote-debugging-port"))
+		// oracle 走 CDP（design D4）：CEF 开远程调试端口，C# 迷你客户端连它。
+		if (EnvText("CASCADED_EDITOR_FRAME_DIAGNOSTICS") == "1" || !EnvText(kCdpPortVariable).empty())
 		{
-			const int port = EnvInt(kCdpPortVariable, kDefaultCdpPort);
-			command_line->AppendSwitchWithValue("remote-debugging-port", ToCefString(std::to_string(port)));
-		}
-		if (!command_line->HasSwitch("remote-allow-origins"))
-		{
-			command_line->AppendSwitchWithValue("remote-allow-origins", ToCefString("*"));
+			if (!command_line->HasSwitch("remote-debugging-port"))
+			{
+				const int port = EnvInt(kCdpPortVariable, kDefaultCdpPort);
+				command_line->AppendSwitchWithValue("remote-debugging-port", ToCefString(std::to_string(port)));
+			}
+			if (!command_line->HasSwitch("remote-allow-origins"))
+			{
+				command_line->AppendSwitchWithValue("remote-allow-origins", ToCefString("*"));
+			}
 		}
 		if (!command_line->HasSwitch("force-color-profile"))
 		{
@@ -163,7 +168,7 @@ namespace cef_webview
 		AppendGpuSwitches(command_line);
 		if (command_line != nullptr)
 		{
-			Log("å‘½ä»¤è¡Œè¿›ç¨‹ç±»åž‹=%s gpu-vendor-id=%s gpu-device-id=%s remote-debugging-port=%s",
+			Log("命令行进程类型=%s gpu-vendor-id=%s gpu-device-id=%s remote-debugging-port=%s",
 			    process_type.ToString().c_str(), command_line->GetSwitchValue("gpu-vendor-id").ToString().c_str(),
 			    command_line->GetSwitchValue("gpu-device-id").ToString().c_str(),
 			    command_line->GetSwitchValue("remote-debugging-port").ToString().c_str());
@@ -190,12 +195,12 @@ namespace cef_webview
 	{
 		if (!initialized_)
 		{
-			error = "E_CEF_NOT_INITIALIZEDï¼šåˆ›å»ºæµè§ˆå™¨å‰ CEF å°šæœªåˆå§‹åŒ–";
+			error = "E_CEF_NOT_INITIALIZED：创建浏览器前 CEF 尚未初始化";
 			return false;
 		}
 		if (browser_ != nullptr)
 		{
-			error = "E_CEF_BROWSER_EXISTSï¼šå·²ç»æœ‰æµè§ˆå™¨å®žä¾‹ï¼ˆv1 åªå…è®¸ä¸€ä¸ª CEF é¢æ¿ï¼‰";
+			error = "E_CEF_BROWSER_EXISTS：已经有浏览器实例（v1 只允许一个 CEF 面板）";
 			return false;
 		}
 		loaded_ = false;
@@ -207,19 +212,23 @@ namespace cef_webview
 		windowInfo.shared_texture_enabled = 1;
 
 		CefBrowserSettings browserSettings;
-		// spec MUSTï¼šæ˜¾å¼ 60ï¼ˆCEF é»˜è®¤ 30ï¼‰ã€‚
+		// spec MUST：显式 60（CEF 默认 30）。
 		browserSettings.windowless_frame_rate = kWindowlessFrameRate;
 		browserSettings.background_color = CefColorSetARGB(255, 0, 0, 255);
 
 		CefRefPtr<CefClient> client(this);
+		closing_ = false;
+		closeSent_ = false;
+		creating_ = true;
 		const bool created = CefBrowserHost::CreateBrowser(windowInfo, client, CefString(url), browserSettings,
 		                                                   nullptr, nullptr);
 		if (!created)
 		{
-			error = "E_CEF_CREATE_BROWSERï¼šCefBrowserHost::CreateBrowser è¿”å›ž false";
+			creating_ = false;
+			error = "E_CEF_CREATE_BROWSER：CefBrowserHost::CreateBrowser 返回 false";
 			return false;
 		}
-		Log("CreateBrowser å·²æäº¤ï¼šurl=%s shared_texture=1 windowless_frame_rate=%d", WideToUtf8(url).c_str(),
+		Log("CreateBrowser 已提交：url=%s shared_texture=1 windowless_frame_rate=%d", WideToUtf8(url).c_str(),
 		    kWindowlessFrameRate);
 		return true;
 	}
@@ -299,7 +308,10 @@ namespace cef_webview
 
 	void CefHost::OnAfterCreated(CefRefPtr<CefBrowser> browser)
 	{
+		creating_ = false;
 		browser_ = browser;
+		// Let Chromium finish the creation stack before initiating a close.
+		if (closing_) return;
 		closed_ = false;
 		Log("OnAfterCreated browser_id=%d", browser != nullptr ? browser->GetIdentifier() : -1);
 		if (browser_ != nullptr)
@@ -307,8 +319,8 @@ namespace cef_webview
 			CefRefPtr<CefBrowserHost> host = browser_->GetHost();
 			if (host != nullptr)
 			{
-				// OSR æµè§ˆå™¨åˆ›å»ºåŽé»˜è®¤æŒ‰ hidden å¤„ç†ï¼›ä¸æ˜¾å¼ WasHidden(false) æ—¶é¡µé¢è„šæœ¬/åˆæˆ
-				// å¯èƒ½åªæäº¤å¯¼èˆªåº•è‰²ï¼ˆspike å®žæµ‹ï¼‰ã€‚
+				// OSR 浏览器创建后默认按 hidden 处理；不显式 WasHidden(false) 时页面脚本/合成
+				// 可能只提交导航底色（spike 实测）。
 				host->WasHidden(false);
 				host->SetWindowlessFrameRate(kWindowlessFrameRate);
 				host->WasResized();
@@ -320,7 +332,7 @@ namespace cef_webview
 
 	bool CefHost::DoClose(CefRefPtr<CefBrowser> browser)
 	{
-		// è¿”å›ž falseï¼šå…è®¸å…³é—­ï¼›çœŸæ­£å®Œæˆåœ¨ OnBeforeCloseã€‚
+		// 返回 false：允许关闭；真正完成在 OnBeforeClose。
 		return false;
 	}
 
@@ -336,11 +348,11 @@ namespace cef_webview
 		if (frame != nullptr && frame->IsMain())
 		{
 			loaded_ = true;
-			Log("ä¸»æ¡†æž¶ OnLoadEnd http_status=%d", httpStatusCode);
+			Log("主框架 OnLoadEnd http_status=%d", httpStatusCode);
 			panel_.OnHostLoadEnd(httpStatusCode);
 			if (browser_ != nullptr && browser_->GetHost() != nullptr)
 			{
-				// é™æ€é¡µåŠ è½½å®ŒæˆåŽå¯èƒ½æ²¡æœ‰æ–°çš„ rAF å¸§ï¼›ä¸»åŠ¨è¯·æ±‚ä¸€æ¬¡é‡ç»˜ã€‚
+				// 静态页加载完成后可能没有新的 rAF 帧；主动请求一次重绘。
 				browser_->GetHost()->Invalidate(PET_VIEW);
 			}
 		}
@@ -379,6 +391,13 @@ namespace cef_webview
 		const ULONGLONG deadline = GetTickCount64() + timeoutMilliseconds;
 		while (!closed_ && GetTickCount64() < deadline)
 		{
+			if (browser_ && !closeSent_)
+			{
+				closeSent_ = true;
+				auto host = browser_->GetHost();
+				host->CloseBrowser(true);
+				if (closed_) break;
+			}
 			CefDoMessageLoopWork();
 			Sleep(1);
 		}
@@ -387,51 +406,38 @@ namespace cef_webview
 
 	void CefHost::CloseBrowser(uint32_t timeoutMilliseconds)
 	{
-		if (browser_ == nullptr)
-		{
-			closed_ = true;
-			return;
-		}
-		browser_->GetHost()->CloseBrowser(true);
+		if (closed_ || (!creating_ && !browser_)) return;
+		closing_ = true;
+		// An outstanding asynchronous create must reach OnBeforeClose too.
 		if (!PumpUntilClosed(timeoutMilliseconds))
 		{
-			Log("è­¦å‘Šï¼šCloseBrowser åŽ %u ms å†…æ²¡æœ‰æ”¶åˆ° OnBeforeClose", timeoutMilliseconds);
+			Log("警告：CloseBrowser 后 %u ms 内没有收到 OnBeforeClose", timeoutMilliseconds);
 		}
 	}
 
 	void CefHost::Shutdown()
 	{
-		Log("CefHost::Shutdown å…¥å£ï¼šinitialized=%d shutdown=%d browser=%d closed=%d", initialized_ ? 1 : 0,
+		Log("CefHost::Shutdown 入口：initialized=%d shutdown=%d browser=%d closed=%d", initialized_ ? 1 : 0,
 		    shutdown_ ? 1 : 0, browser_ != nullptr ? 1 : 0, closed_ ? 1 : 0);
 		if (shutdown_ || !initialized_)
 		{
 			return;
 		}
-		if (browser_ == nullptr && !closed_)
-		{
-			// æµè§ˆå™¨åˆ›å»ºå·²æäº¤ä½† OnAfterCreated è¿˜æ²¡åˆ°ï¼ˆå…¸åž‹ï¼šæµ‹è¯•åœ¨é¦–å¸§ä¹‹å‰å°±å¤±è´¥æ”¶å°¾ï¼‰ï¼š
-			// ç›´æŽ¥ CefShutdown ä¼šåœ¨ libcef é‡Œè§¦å‘ "context not valid" DCHECKã€‚å…ˆæ³µä¸€å°æ®µç­‰å®ƒè½åœ°ã€‚
-			const ULONGLONG deadline = GetTickCount64() + 2000;
-			while (browser_ == nullptr && !closed_ && GetTickCount64() < deadline)
-			{
-				CefDoMessageLoopWork();
-				Sleep(1);
-			}
-		}
-		if (browser_ != nullptr)
+		if (creating_ || browser_)
 		{
 			CloseBrowser();
+			if (!closed_)
+			{
+				Log("E_CEF_CLOSE_TIMEOUT: cannot shut down while a browser remains live");
+				return;
+			}
 		}
-		// CefShutdown ä¹‹å‰å¿…é¡»æ”¾æŽ‰æµè§ˆå™¨å¼ºå¼•ç”¨ï¼šCefShutdown ä¼šé”€æ¯åº•å±‚ CefBrowser å¯¹è±¡ï¼Œ
-		// ä¹‹åŽå† Releaseï¼ˆä¾‹å¦‚ ~CefHost é‡Œçš„æˆå‘˜æžæž„ï¼‰å°±æ˜¯ use-after-freeï¼ˆå®žæµ‹å´©æºƒï¼Œ
-		// è§ crash_20261202_172346.dmp çš„è°ƒç”¨æ ˆï¼‰ã€‚CloseBrowser è¶…æ—¶æ²¡ç­‰åˆ° OnBeforeClose æ—¶
-		// browser_ ä»éžç©ºï¼Œè¿™é‡Œå¿…é¡»æ˜¾å¼ç½®ç©ºã€‚
-		browser_ = nullptr;
 		shutdown_ = true;
-		Log("CefShutdown è°ƒç”¨å‰ï¼šæµè§ˆå™¨å¼•ç”¨å·²æ”¾æŽ‰ï¼ˆinitialized=%dï¼‰", initialized_ ? 1 : 0);
+		Log("CefShutdown 调用前：浏览器引用已放掉（initialized=%d）", initialized_ ? 1 : 0);
 		CefShutdown();
 		initialized_ = false;
-		Log("CefShutdown å®Œæˆ");
+		if (ownsCom_) { CoUninitialize(); ownsCom_ = false; }
+		Log("CefShutdown 完成");
 	}
 }  // namespace cef_webview
 

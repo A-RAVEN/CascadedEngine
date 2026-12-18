@@ -290,7 +290,6 @@ namespace graphics_backend
 			g_CefFrameSinkModuleManager->RemoveInstance<ICefFrameSinkProvider>(CANAME("CefFrameSink"));
 			g_CefFrameSinkModuleManager = nullptr;
 		}
-		g_CefFrameSinkProvider.reset();
 		// D7: flush both queues (signal + wait) BEFORE releasing frame contexts and
 		// swapchains. The last Present is queued AFTER the frame's Signal
 		// (GPUGraphExecutor.cpp:2241→2245), so FrameContext::GPUWaitIdle (which waits the
@@ -298,7 +297,11 @@ namespace graphics_backend
 		// is still in flight makes the D3D12 debug layer report that a resource was destroyed
 		// while GPU work still references it. WaitIdle
 		// signals a fresh value after the present and waits for it.
-		if (!m_Device) return;
+		if (!m_Device)
+		{
+			g_CefFrameSinkProvider.reset();
+			return;
+		}
 		try
 		{
 			WaitIdle();
@@ -310,6 +313,7 @@ namespace graphics_backend
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		m_FailedGraphTiming.reset();
 		m_GPUFrameManager.Release();
+		g_CefFrameSinkProvider.reset();
 
 		// D7: release window contexts (swapchain + backbuffers) while the device and the
 		// descriptor-allocator heaps are still alive — safe now that the queues (incl. the

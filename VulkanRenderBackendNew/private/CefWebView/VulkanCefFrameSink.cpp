@@ -99,7 +99,7 @@ namespace graphics_backend
 
 	bool VulkanCefFrameSink::EnsureDeviceObjects(std::string& error)
 	{
-		if (m_CommandPool && m_CommandBuffer && m_Fence)
+		if (m_CommandPool && m_CommandBuffer && m_Fence && m_GetMemoryWin32HandleProperties)
 		{
 			return true;
 		}
@@ -118,6 +118,13 @@ namespace graphics_backend
 		m_QueueFamily = static_cast<uint32_t>(family);
 		try
 		{
+			m_GetMemoryWin32HandleProperties = reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(
+				device.getProcAddr("vkGetMemoryWin32HandlePropertiesKHR"));
+			if (!m_GetMemoryWin32HandleProperties)
+			{
+				error = "E_CEF_VULKAN_NO_PROC: vkGetMemoryWin32HandlePropertiesKHR";
+				return false;
+			}
 			vk::CommandPoolCreateInfo poolInfo;
 			poolInfo.queueFamilyIndex = m_QueueFamily;
 			poolInfo.flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer;
@@ -129,16 +136,11 @@ namespace graphics_backend
 			m_CommandBuffer = device.allocateCommandBuffers(allocateInfo).front();
 			vk::FenceCreateInfo fenceInfo;
 			m_Fence = device.createFence(fenceInfo);
-			m_GetMemoryWin32HandleProperties = reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(
-				device.getProcAddr("vkGetMemoryWin32HandlePropertiesKHR"));
-			if (m_GetMemoryWin32HandleProperties == nullptr)
-			{
-				error = "E_CEF_VULKAN_NO_PROC：取不到 vkGetMemoryWin32HandlePropertiesKHR（扩展未启用）";
-				return false;
-			}
+
 		}
 		catch (vk::SystemError const& e)
 		{
+			Release();
 			error = std::string("E_CEF_VULKAN_SETUP：创建设备对象失败：") + e.what();
 			return false;
 		}
@@ -151,12 +153,12 @@ namespace graphics_backend
 		const int32_t dxgiFormat = static_cast<int32_t>(format == vk::Format::eB8G8R8A8Unorm
 			? DXGI_FORMAT_B8G8R8A8_UNORM
 			: DXGI_FORMAT_R8G8B8A8_UNORM);
-		if (m_Target != nullptr && m_TargetWidth == width && m_TargetHeight == height &&
+		if (m_TargetTexture && m_TargetTexture->GetImage() && m_TargetTexture->GetImageView() && m_TargetWidth == width && m_TargetHeight == height &&
 		    m_TargetFormat == dxgiFormat)
 		{
 			return true;
 		}
-		// CopyFrame has already drained graph readers under the submission lock.
+		// CopyFrame has confirmed completion of readers of this specific target.
 		m_Target.reset();
 		m_TargetRaw = nullptr;
 		m_TargetTexture = nullptr;
@@ -178,7 +180,7 @@ namespace graphics_backend
 		}
 		m_TargetRaw = m_Target.get();
 		m_TargetTexture = dynamic_cast<VulkanTexture*>(m_TargetRaw);
-		if (m_TargetTexture == nullptr)
+		if (!m_TargetTexture || !m_TargetTexture->GetImage() || !m_TargetTexture->GetImageView())
 		{
 			error = "E_CEF_VULKAN_TARGET：目标纹理不是 VulkanTexture";
 			return false;
@@ -200,16 +202,36 @@ namespace graphics_backend
 			submitInfo.commandBufferCount = 1;
 			submitInfo.pCommandBuffers = &m_CommandBuffer;
 			vk::Queue queue = device.getQueue(m_QueueFamily, 0);
-			queue.submit(1, &submitInfo, m_Fence);
+			auto const submitted = queue.submit(1, &submitInfo, m_Fence);
+			if (submitted != vk::Result::eSuccess)
+			{
+				m_Backend->m_GraphExecutionFailure = GraphError::Unknown;
+				error = "E_CEF_VULKAN_SUBMIT: " + vk::to_string(submitted);
+				return false;
+			}
 			const uint64_t timeout = 10ull * 1000ull * 1000ull * 1000ull;  // 10 秒（与 D3D12 侧同口径）
 			const vk::Result waitResult = device.waitForFences(1, &m_Fence, VK_TRUE, timeout);
 			if (waitResult != vk::Result::eSuccess)
 			{
+				// A timeout is not proof that CEF can reclaim its source. Drain this
+				// queue before unwinding the import and reject any further submissions.
+				m_Backend->m_GraphExecutionFailure = GraphError::Wait;
+				if (waitResult != vk::Result::eErrorDeviceLost)
+				{
+					auto const drained = VULKAN_HPP_DEFAULT_DISPATCHER.vkQueueWaitIdle(static_cast<VkQueue>(queue));
+					if (drained != VK_SUCCESS && drained != VK_ERROR_DEVICE_LOST)
+						std::terminate(); // no safe return to the external producer
+				}
 				error = "E_CEF_VULKAN_WAIT：等待 GPU 完成失败（" + VkResultText(static_cast<VkResult>(waitResult)) +
 				        "）";
 				return false;
 			}
-			device.resetFences(1, &m_Fence);
+			if (device.resetFences(1, &m_Fence) != vk::Result::eSuccess)
+			{
+				m_Backend->m_GraphExecutionFailure = GraphError::Wait;
+				error = "E_CEF_VULKAN_WAIT: reset fence failed";
+				return false;
+			}
 		}
 		catch (vk::SystemError const& e)
 		{
@@ -219,24 +241,8 @@ namespace graphics_backend
 		return true;
 	}
 
-	void VulkanCefFrameSink::DestroySource(vk::Image image, vk::DeviceMemory memory)
-	{
-		if (m_Backend == nullptr || !m_Backend->GetVulkanDevice())
-		{
-			return;
-		}
-		vk::Device const device = m_Backend->GetVulkanDevice();
-		if (image)
-		{
-			device.destroyImage(image);
-		}
-		if (memory)
-		{
-			device.freeMemory(memory);
-		}
-	}
-
-	bool VulkanCefFrameSink::CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc const& desc, char* error,
+	bool VulkanCefFrameSink::CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc& desc, CefFrameCopyProbe* probe,
+	                                  char* error,
 	                                   uint32_t errorCapacity)
 	{
 		m_LastError.clear();
@@ -255,7 +261,10 @@ namespace graphics_backend
 			return Fail(text);
 		}
 		std::unique_lock lock(m_Backend->m_GraphExecutionMutex);
-		if (!m_Backend->PrepareImmediateAccess(lock))
+		if (m_Backend->m_Released || !m_Backend->GetVulkanDevice() ||
+		    m_Backend->m_GraphExecutionFailure != GraphError::None ||
+		    (m_TargetTexture && m_Backend->WaitGraphPoints(m_TargetTexture->GraphAccess().Dependencies(true),
+		                                                    5'000'000'000ull) != GPUWaitStatus::Complete))
 		{
 			const std::string text = "E_CEF_VULKAN_TARGET: graph work did not retire before the external copy";
 			CopyError(error, errorCapacity, text);
@@ -329,8 +338,20 @@ namespace graphics_backend
 		}
 
 		// 2) 建源镜像（外部句柄类型 = D3D11_TEXTURE）+ 导入内存（dedicated）。
-		vk::Image sourceImage;
-		vk::DeviceMemory sourceMemory;
+		// Import may fail after either allocation. Destroy the image first on every exit.
+		struct ImportedFrame
+		{
+			vk::Device device;
+			vk::Image image{};
+			vk::DeviceMemory memory{};
+			~ImportedFrame()
+			{
+				if (image) device.destroyImage(image);
+				if (memory) device.freeMemory(memory);
+			}
+		} imported{device};
+		auto& sourceImage = imported.image;
+		auto& sourceMemory = imported.memory;
 		try
 		{
 			vk::ExternalMemoryImageCreateInfo externalImageInfo;
@@ -358,7 +379,6 @@ namespace graphics_backend
 				handle, &handleProperties);
 			if (handleResult != VK_SUCCESS)
 			{
-				device.destroyImage(sourceImage);
 				const std::string text = "E_CEF_VULKAN_IMPORT：vkGetMemoryWin32HandlePropertiesKHR 失败（" +
 				                         VkResultText(handleResult) + "）";
 				CopyError(error, errorCapacity, text);
@@ -367,7 +387,6 @@ namespace graphics_backend
 			const uint32_t intersection = requirements.memoryTypeBits & handleProperties.memoryTypeBits;
 			if (intersection == 0)
 			{
-				device.destroyImage(sourceImage);
 				char buffer[256] = {};
 				std::snprintf(buffer, sizeof(buffer),
 				              "E_CEF_VULKAN_MEMTYPE：内存类型位交集为空（镜像 0x%08X，句柄 0x%08X）",
@@ -412,19 +431,53 @@ namespace graphics_backend
 		// 3) pooled 目标 + 命令缓冲。
 		if (!EnsureTarget(desc.width, desc.height, format, setupError))
 		{
-			DestroySource(sourceImage, sourceMemory);
 			CopyError(error, errorCapacity, setupError);
 			return Fail(setupError);
 		}
 		if (m_TargetTexture && m_TargetTexture->GetResourceState().queueType != EGPUQueueType::eDirect)
 		{
-			DestroySource(sourceImage, sourceMemory);
 			const std::string text = "E_CEF_VULKAN_TARGET: copy requires graphics queue ownership";
 			CopyError(error, errorCapacity, text);
 			return Fail(text);
 		}
+		struct ProbeRows
+		{
+			vk::Device device;
+			vk::Buffer buffer{};
+			vk::DeviceMemory memory{};
+			void* mapped{};
+			~ProbeRows()
+			{
+				if (mapped) device.unmapMemory(memory);
+				if (buffer) device.destroyBuffer(buffer);
+				if (memory) device.freeMemory(memory);
+			}
+		} rows{device};
+		const vk::DeviceSize rowBytes = desc.width * 4ull;
 		try
 		{
+			if (probe)
+			{
+				vk::BufferCreateInfo bufferInfo;
+				bufferInfo.size = 2 * rowBytes;
+				bufferInfo.usage = vk::BufferUsageFlagBits::eTransferDst;
+				rows.buffer = device.createBuffer(bufferInfo);
+				auto const req = device.getBufferMemoryRequirements(rows.buffer);
+				auto const props = physical.getMemoryProperties();
+				auto const flags = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
+				uint32_t index = 0;
+				for (; index < props.memoryTypeCount; ++index)
+					if ((req.memoryTypeBits & (1u << index)) &&
+					    (props.memoryTypes[index].propertyFlags & flags) == flags) break;
+				if (index == props.memoryTypeCount)
+				{
+					CopyError(error, errorCapacity, "E_CEF_PROBE_MEMORY");
+					return Fail("E_CEF_PROBE_MEMORY");
+				}
+				rows.memory = device.allocateMemory(vk::MemoryAllocateInfo{req.size, index});
+				device.bindBufferMemory(rows.buffer, rows.memory, 0);
+				rows.mapped = device.mapMemory(rows.memory, 0, 2 * rowBytes);
+			}
 			m_CommandBuffer.reset(vk::CommandBufferResetFlagBits::eReleaseResources);
 			vk::CommandBufferBeginInfo beginInfo;
 			beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
@@ -465,8 +518,29 @@ namespace graphics_backend
 			                                .setLayerCount(1);
 			copyRegion.dstSubresource = copyRegion.srcSubresource;
 			copyRegion.extent = vk::Extent3D{desc.width, desc.height, 1};
-			m_CommandBuffer.copyImage(sourceImage, vk::ImageLayout::eTransferSrcOptimal, targetImage,
-			                          vk::ImageLayout::eTransferDstOptimal, copyRegion);
+			if (!probe || !probe->omitCopy)
+				m_CommandBuffer.copyImage(sourceImage, vk::ImageLayout::eTransferSrcOptimal, targetImage,
+				                          vk::ImageLayout::eTransferDstOptimal, copyRegion);
+			if (probe)
+			{
+				auto toRead = toCopyDest;
+				toRead.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+				toRead.dstAccessMask = vk::AccessFlagBits::eTransferRead;
+				toRead.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+				toRead.newLayout = vk::ImageLayout::eTransferSrcOptimal;
+				m_CommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+					vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, toRead);
+				vk::BufferImageCopy row;
+				row.imageSubresource = copyRegion.srcSubresource;
+				row.imageOffset.y = static_cast<int32_t>(probe->Row(desc.height));
+				row.imageExtent = vk::Extent3D{desc.width, 1, 1};
+				m_CommandBuffer.copyImageToBuffer(sourceImage, toRead.newLayout, rows.buffer, row);
+				row.bufferOffset = rowBytes;
+				m_CommandBuffer.copyImageToBuffer(targetImage, toRead.newLayout, rows.buffer, row);
+				vk::MemoryBarrier toHost{vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eHostRead};
+				m_CommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+					vk::PipelineStageFlagBits::eHost, {}, toHost, {}, {});
+			}
 
 			vk::ImageMemoryBarrier release;
 			release.srcAccessMask = vk::AccessFlagBits::eTransferRead;
@@ -482,9 +556,9 @@ namespace graphics_backend
 			                                {}, {}, release);
 
 			vk::ImageMemoryBarrier toSampled;
-			toSampled.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+			toSampled.srcAccessMask = probe ? vk::AccessFlagBits::eTransferRead : vk::AccessFlagBits::eTransferWrite;
 			toSampled.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-			toSampled.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+			toSampled.oldLayout = probe ? vk::ImageLayout::eTransferSrcOptimal : vk::ImageLayout::eTransferDstOptimal;
 			toSampled.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
 			toSampled.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			toSampled.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -498,7 +572,6 @@ namespace graphics_backend
 		}
 		catch (vk::SystemError const& e)
 		{
-			DestroySource(sourceImage, sourceMemory);
 			const std::string text = std::string("E_CEF_VULKAN_RECORD：记录拷贝命令失败：") + e.what();
 			CopyError(error, errorCapacity, text);
 			return Fail(text);
@@ -506,11 +579,9 @@ namespace graphics_backend
 
 		if (!SubmitAndWait(setupError))
 		{
-			DestroySource(sourceImage, sourceMemory);
 			CopyError(error, errorCapacity, setupError);
 			return Fail(setupError);
 		}
-		DestroySource(sourceImage, sourceMemory);
 
 		// 4) 把引擎对这张纹理的 layout / 资源状态记录同步到实际状态（graph 下一次为采样发屏障时
 		//    必须从 SHADER_READ_ONLY_OPTIMAL 起跳，否则验证层报 oldLayout 与实际不符）。
@@ -518,12 +589,10 @@ namespace graphics_backend
 		m_TargetTexture->SetResourceState(VulkanResourceState{vk::AccessFlagBits::eTransferWrite,
 			vk::PipelineStageFlagBits::eTransfer, vk::ImageLayout::eShaderReadOnlyOptimal, EGPUQueueType::eDirect, true});
 		m_TargetTexture->GraphAccess().Clear();
+		++completedCopies_;
+		if (probe)
+			probe->matched = std::memcmp(rows.mapped, static_cast<char*>(rows.mapped) + rowBytes, rowBytes) == 0;
 		return true;
-	}
-
-	GPUTexture* VulkanCefFrameSink::TargetTexture()
-	{
-		return m_TargetRaw;
 	}
 
 	void VulkanCefFrameSink::Release()

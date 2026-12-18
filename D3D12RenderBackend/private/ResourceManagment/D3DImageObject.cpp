@@ -19,6 +19,8 @@ namespace graphics_backend
 			data.srv.Release();
 			data.uav.Release();
 		}
+		m_CachedResourceViews.resourceViews.clear();
+		m_Resource.Release();
 	}
 
 	GPUTextureDescriptor const& D3DImageObject::GetDescriptor() const

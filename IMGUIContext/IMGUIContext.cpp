@@ -1,6 +1,5 @@
 #include <GPUTexture.h>
-#include <CefWebView/ICefPanel.h>
-#include <CefWebView/ICefWindowInput.h>
+#include <CAWindow/IEmbeddedViewInput.h>
 #include <glm/mat4x4.hpp>
 #include "IMGUIContext.h"
 // DockBuilder* 与窗口矩形读数都在内部头里。
@@ -621,13 +620,18 @@ namespace imgui_display
 			if (m_FrameCallback != nullptr)
 			{
 				m_FrameCallback->OnFrame();
-				if (m_WebWindow && m_WebFrame != ImGui::GetFrameCount()) CancelWebInput();
 			}
 			else if (!m_NoFrameCallbackLogged)
 			{
 				// 空态（spec：未注册回调 MUST 不崩）：只打一行日志，本帧照样 Render/Draw。
 				CA_LOG_ERR("IMGUIContext：门控新帧路径没有注册 IImGuiUI 回调（空态：本帧不画 C# 内容，继续 Render）");
 				m_NoFrameCallbackLogged = true;
+			}
+			if (m_WebInput && m_WebFrame >= 0 && m_WebFrame != ImGui::GetFrameCount())
+			{
+				CancelWebInput();
+				m_WebInput->SetViewVisible(false);
+				m_WebFrame = -1;
 			}
 			TraceFramePhase("onframe-end", callIndex);
 		};
@@ -872,16 +876,23 @@ namespace imgui_display
 		if (m_EditorShell) ImGui::PopStyleVar();
 		SceneViewRect rect = DrawExternalTextureInCurrentWindow(texture, id);
 		rect.visible = windowVisible;
-		if (m_EditorShell && title == kAssetBrowserWindow)
+		auto* input = m_EditorShell && m_Modules ? m_Modules->GetInstance<cawindow::IEmbeddedViewInput>() : nullptr;
+		if (input && id == input->ViewId())
 		{
 			auto* data = static_cast<IMGUIViewportContext*>(ImGui::GetWindowViewport()->PlatformUserData);
 			auto* owner = data ? data->pWindowHandle.get() : nullptr;
-			if (!windowVisible || !owner || rect.width <= 0 || rect.height <= 0) CancelWebInput();
-			else
+			m_WebInput = input;
+			bool const visible = windowVisible && owner && rect.width > 0 && rect.height > 0;
+			if (!visible)
+			{
+				CancelWebInput();
+				m_WebFrame = -1;
+			}
+			input->SetViewVisible(visible);
+			if (visible)
 			{
 				if (owner != m_WebWindow) CancelWebInput();
-				if (!m_WebInput) m_WebInput = dynamic_cast<cef_webview::ICefWindowInput*>(
-					m_Modules->GetInstance<cef_webview::ICefPanel>(CANAME("CefPanel")));
+				m_WebWindowId = ImGui::GetCurrentWindow()->ID;
 				m_WebWindow = owner;
 				m_WebFrame = ImGui::GetFrameCount();
 				int ox, oy; owner->GetWindowPos(ox, oy);
@@ -1840,7 +1851,7 @@ namespace imgui_display
 			event.y >= m_WebMin.y && event.y < m_WebMin.y + m_WebSize.y;
 		if (hit)
 		{
-			auto* window = ImGui::FindWindowByName(kAssetBrowserWindow);
+			auto* window = ImGui::FindWindowByID(m_WebWindowId);
 			auto& g = *ImGui::GetCurrentContext();
 			int x, y; source->GetWindowPos(x, y);
 			ImGuiWindow* top = nullptr;

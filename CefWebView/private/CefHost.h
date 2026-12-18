@@ -111,6 +111,10 @@ namespace cef_webview
 
 		CefPanel& panel_;
 		CefRefPtr<CefBrowser> browser_;
+		bool ownsCom_ = false;
+		bool creating_ = false;
+		bool closing_ = false;
+		bool closeSent_ = false;
 		bool initialized_ = false;
 		bool contextInitialized_ = false;
 		bool loaded_ = false;

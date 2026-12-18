@@ -9,11 +9,7 @@
 //   * 目标 pooled 复用（尺寸/格式不变就不重建），目标**不带** ALLOW_SIMULTANEOUS_ACCESS；
 //   * CopyResource + 自有 fence CPU 等（回调内完成）。
 //
-// 屏障：用 **legacy `ResourceBarrier`**（与 spike 实测通过的 `Test/CefOsrSpike/d3d12_copy.cpp` 逐行对齐）：
-// 复用目标前确认图读取完成并移交到 COMMON，之后仍走 COMMON ↔ COPY_DEST 的拷贝。源全程 COMMON；
-// 拷完把引擎对该纹理的记录状态重置成 `InitializedState()`，下一次引擎使用时从 UNDEFINED 起跳。
-// （初版用增强屏障 `ID3D12GraphicsCommandList7::Barrier`，实测首帧 Close 返回 0x80070057、命令列表卡在
-//  未关闭状态导致后续 Reset 连环失败 —— 该通路不可用，见 evidence/1.1-2.1-红态-拷贝失败.txt。）
+// 图读取结束后将目标移交到 COMMON，用 legacy 屏障执行复制，再显式转到 SHADER_RESOURCE。
 #include <CefWebView/ICefFrameSink.h>
 
 #include <CASTL/CASharedPtr.h>
@@ -21,6 +17,7 @@
 #include <wrl/client.h>
 
 #include <memory>
+#include <vector>
 #include <string>
 
 namespace graphics_backend
@@ -34,9 +31,11 @@ namespace graphics_backend
 		~D3D12CefFrameSink() override;
 
 		bool GetAdapterIds(uint32_t* vendorId, uint32_t* deviceId) override;
-		bool CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc const& desc, char* error,
+		bool CopyFrame(uint64_t sharedHandle, CefFrameTextureDesc& desc, CefFrameCopyProbe* probe,
+	                                  char* error,
 		               uint32_t errorCapacity) override;
-		GPUTexture* TargetTexture() override;
+		castl::shared_ptr<GPUTexture> TargetTexture() const override { return m_Target; }
+		bool ReadsSourceDescriptor() const override { return true; }
 		bool HasExternalMemorySupport() const override { return true; }
 		void Release() override;
 		char const* LastError() const override { return m_LastError.c_str(); }
@@ -59,6 +58,7 @@ namespace graphics_backend
 		uint64_t m_FenceValue = 0;
 
 		castl::shared_ptr<GPUTexture> m_Target;
+		std::vector<castl::weak_ptr<GPUTexture>> m_LiveTargets;
 		GPUTexture* m_TargetRaw = nullptr;
 		uint32_t m_TargetWidth = 0;
 		uint32_t m_TargetHeight = 0;
