@@ -647,7 +647,11 @@ void TestTriangleWithStructuredBufferColor(TestContext& ctx)
 	castl::shared_ptr<ShaderStruct> pStructuredColor = ctx.pGPUBackend->CreateShaderStruct(CANAME("StructuredColor"));
 	pStructuredColor->SetBuffer(CANAME("colorStructuredBuffer"), structuredColorBuffer);
 
-	glm::vec3 testColor = glm::vec3(1.0f, 0.0f, 1.0f);
+	// StructuredBuffer<float3> has a 12-byte DXIL record and a padded 16-byte SPIR-V record.
+	auto colorStride = pStructuredColor->GetBufferStride(CANAME("colorStructuredBuffer"));
+	std::array<float, 4> testColor{1.0f, 0.0f, 1.0f, 0.0f};
+	if (colorStride != (ctx.backendName == "vulkan" ? 16u : 12u))
+		throw std::runtime_error("Unexpected float3 structured buffer stride");
 
 	auto const& windowBackBuffer = output.image;
 	BufferHandle vbuffer(CANAME("TestVertBuffer"));
@@ -678,8 +682,8 @@ void TestTriangleWithStructuredBufferColor(TestContext& ctx)
 	if (output.window) newGraph->Present(windowBackBuffer);
 	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(testBuffer.size(), sizeof(testBuffer[0])))
 		.ScheduleData(vbuffer, testBuffer.data(), testBuffer.size() * sizeof(testBuffer[0]))
-		.AllocBuffer(structuredColorBuffer, GPUBufferDescriptor::Create(1, sizeof(glm::vec3)))
-		.ScheduleData(structuredColorBuffer, &testColor, sizeof(testColor))
+		.AllocBuffer(structuredColorBuffer, GPUBufferDescriptor::Create(1, colorStride))
+		.ScheduleData(structuredColorBuffer, testColor.data(), colorStride)
 		.Rast(renderContent(windowBackBuffer));
 	if (ctx.captureFrame >= 0)
 		newGraph->Rast(renderContent(captureRT));
@@ -1259,8 +1263,8 @@ void TestComputeBuffer(TestContext& ctx)
 	};
 	castl::shared_ptr<GPUGraph> newGraph = castl::make_shared<GPUGraph>();
 	if (output.window) newGraph->Present(windowBackBuffer);
-	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
-		.AllocBuffer(vbuffer1, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
+	newGraph->AllocBuffer(vbuffer, GPUBufferDescriptor::Create(12, sizeof(float)))
+		.AllocBuffer(vbuffer1, GPUBufferDescriptor::Create(12, sizeof(float)))
 		.Comp(ComputeBatch::New(true)
 			.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
 				.SetParam(CANAME("computeParams"), computeParams))
@@ -14129,7 +14133,7 @@ void TestGPUTiming(TestContext& ctx)
 		graph->Present(windowBackBuffer)
 			.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(vertices.size(), sizeof(vertices[0])))
 			.ScheduleData(vbuffer, vertices.data(), vertices.size() * sizeof(vertices[0]))
-			.AllocBuffer(computeBuffer, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
+			.AllocBuffer(computeBuffer, GPUBufferDescriptor::Create(12, sizeof(float)))
 			.Comp(ComputeBatch::New(asyncCompute)
 				.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
 					.SetParam(CANAME("computeParams"), computeParams))
@@ -14261,7 +14265,7 @@ void TestGPUTiming(TestContext& ctx)
 		graph->Present(windowBackBuffer)
 			.AllocBuffer(vbuffer, GPUBufferDescriptor::Create(vertices.size(), sizeof(vertices[0])))
 			.ScheduleData(vbuffer, vertices.data(), vertices.size() * sizeof(vertices[0]))
-			.AllocBuffer(computeBuffer, GPUBufferDescriptor::Create(4, sizeof(float) * 3))
+			.AllocBuffer(computeBuffer, GPUBufferDescriptor::Create(12, sizeof(float)))
 			.Comp(ComputeBatch::New(false)
 				.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
 					.SetParam(CANAME("computeParams"), computeParams))
@@ -14670,20 +14674,54 @@ namespace
 			if (!params) throw std::runtime_error("Missing GraphKernelParams");
 			params->SetBuffer(CANAME("outputVertices"), buffers[i]);
 			params->SetValue(CANAME("shift"), i ? 0.25f : -0.25f);
-			graph->AllocBuffer(buffers[i], GPUBufferDescriptor::Create(3, 12));
+			graph->AllocBuffer(buffers[i], GPUBufferDescriptor::Create(9, sizeof(float)));
 			ShaderStructDic blocks;
 			blocks[CANAME("kernelParams")] = params;
 			batch.Dispatch(shader, i ? "rightKernel" : "leftKernel", 3, 1, 1, blocks);
 		}
 		if (batch.dispatchs[0].shaderStructs.empty()) throw std::runtime_error("Missing dispatch parameters");
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		auto submit = [&](castl::shared_ptr<GPUGraph> const& candidate) {
+			return graphics_backend::ExecuteGraphTracked(*ctx.pGPUBackend, scheduler.get(), candidate);
+		};
+		// Reuse both parameter objects. The good graph's "right" must never
+		// satisfy a missing allocation or override the candidate's own stride.
+		auto const* right = batch.dispatchs[1].shaderStructs.at(CANAME("kernelParams"))->Parameters();
+		if (!right) throw std::runtime_error("Missing kernel resource layout");
+		for (bool wrongStride : {false, true})
+		{
+			auto candidate = castl::make_shared<GPUGraph>();
+			candidate->AllocBuffer(buffers[0], GPUBufferDescriptor::Create(9, sizeof(float)));
+			if (wrongStride) candidate->AllocBuffer(buffers[1], GPUBufferDescriptor::Create(3, 12));
+			candidate->Comp(batch);
+			try
+			{
+				right->ValidateResources(*candidate);
+				throw std::runtime_error("Invalid kernel resource passed layout validation");
+			}
+			catch (std::invalid_argument const& e)
+			{
+				std::string_view message(e.what());
+				if (message.find("outputVertices") == message.npos || message.find("right") == message.npos ||
+					message.find(wrongStride ? "stride" : "missing") == message.npos) throw;
+				std::cout << "[graph-kernels] " << message << std::endl;
+			}
+			auto result = submit(candidate);
+			if (result.status != GraphStatus::Rejected || result.error != GraphError::Validation ||
+				result.submissions || result.submittedMask || result.signaledMask || result.completedMask ||
+				!result.points.Empty() || result.presentAttempts || result.presentSuccesses)
+				throw std::runtime_error("Invalid kernel graph was not rejected before submission");
+			std::cout << "[graph-kernels] rejected submissions=" << result.submissions << std::endl;
+		}
 		graph->Comp(batch);
 		for (int i = 0; i < 2; ++i)
 			graph->Rast(RenderPass::New(targets[i], AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,0,1,1)))
 				.SetShaderInfo({ CAPATH("Shaders/Test/TestNaiveTriangle") })
 				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
 					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), buffers[i]).Draw(3))));
-		auto scheduler = ctx.pThreadManager->NewScheduler();
-		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
+		auto result = submit(graph);
+		if (result.status != GraphStatus::Success || result.error != GraphError::None || !result.submissions)
+			throw std::runtime_error("Good kernel graph failed after validation errors");
 		ctx.pGPUBackend->WaitIdle();
 		for (int i = 0; i < 2; ++i)
 		{
@@ -24605,6 +24643,8 @@ namespace
 }
 
 #include "ShaderLibraryTests.inc"
+#include "ShaderParameterCursorTests.inc"
+#include "ShaderObjectTests.inc"
 
 struct TestEntry
 {
@@ -25016,13 +25056,18 @@ int main(int argc, char* argv[])
 	if (!profiler.Prepare(ctx.pModuleManager)) return EXIT_FAILURE;
 	CA_ADD_MODULE(ctx.pModuleManager, ThreadManager);
 
+	// Only this standalone case needs two devices. Keep the normal host's
+	// default-backend consumers and project import out of that process.
+	const bool dualBackend = testName == "TestShaderObjects";
 	if (strcmp(backendName.c_str(), "d3d12") == 0)
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, D3D12RenderBackend);
+		if (dualBackend) CA_ADD_MODULE(ctx.pModuleManager, VulkanRenderBackend);
 	}
 	else if (strcmp(backendName.c_str(), "vulkan") == 0)
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, VulkanRenderBackend);
+		if (dualBackend) CA_ADD_MODULE(ctx.pModuleManager, D3D12RenderBackend);
 	}
 	else
 	{
@@ -25034,12 +25079,15 @@ int main(int argc, char* argv[])
 	CA_ADD_MODULE(ctx.pModuleManager, WindowSystem);
 	CA_ADD_MODULE(ctx.pModuleManager, IOManager_FS);
 	CA_ADD_MODULE(ctx.pModuleManager, CAGeneralReourceSystem);
-	CA_ADD_MODULE(ctx.pModuleManager, IMGUIContext);
-	CA_ADD_MODULE(ctx.pModuleManager, CSharpHost);
+	if (!dualBackend)
+	{
+		CA_ADD_MODULE(ctx.pModuleManager, IMGUIContext);
+		CA_ADD_MODULE(ctx.pModuleManager, CSharpHost);
+	}
 	// cef-realtime-web-panel 1.1：CEF 面板模块。必须在 CSharpHost 之后登记 —— 它的模块 link 阶段
 	// 要把 ICefPanel 默认实例登记给 IScriptHost，而 CSharpHost 先 link 才有 IScriptHost 实例。
 	// Standalone external texture tests must run without the browser module.
-	if (testName != "TestExternalTextureTransfer")
+	if (!dualBackend && testName != "TestExternalTextureTransfer")
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, CefWebView);
 	}
@@ -25066,7 +25114,7 @@ int main(int argc, char* argv[])
 	// Task 4.4: Get SetValidationLogFile function pointer from Vulkan DLL
 	using SetValidationLogFileFn = void(*)(FILE*);
 	SetValidationLogFileFn SetValidationLogFilePtr = nullptr;
-	if (strcmp(backendName.c_str(), "vulkan") == 0)
+	if (dualBackend || strcmp(backendName.c_str(), "vulkan") == 0)
 	{
 		HMODULE hVulkanDll = GetModuleHandleA("VulkanRenderBackend.dll");
 		if (hVulkanDll)
@@ -25086,7 +25134,8 @@ int main(int argc, char* argv[])
 
 	ctx.pImportingSystem = ctx.pModuleManager->GetInstance<ResourceImportingSystem>();
 
-	ctx.pGPUBackend = ctx.pModuleManager->GetInstance<CRenderBackend>();
+	ctx.pGPUBackend = dualBackend ? ShaderObjectBackend(ctx, backendName == "vulkan")
+		: ctx.pModuleManager->GetInstance<CRenderBackend>();
 
 	// Null checks
 	if (!ctx.pGPUBackend)
@@ -25104,7 +25153,7 @@ int main(int argc, char* argv[])
 	if (!mounts) return 1;
 	std::string filename = backendName == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib";
 	ctx.uiLibrary = testName == "TestIMGUI" ? "DemoUI" : "Editor";
-	if (!quiet && !editorHost)
+	if (!dualBackend && !quiet && !editorHost)
 	{
 		wchar_t exe[MAX_PATH]{};
 		GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -25118,7 +25167,7 @@ int main(int argc, char* argv[])
 		catch (std::exception const& error) { std::cerr << error.what() << '\n'; return 1; }
 	}
 
-	if (testName != "TestIMGUI")
+	if (!dualBackend && testName != "TestIMGUI")
 	{
 		ctx.pImportingSystem->ScanSourceDirectory(shaderSource.generic_string());
 		auto file = std::filesystem::path(ctx.assetPath) / filename;

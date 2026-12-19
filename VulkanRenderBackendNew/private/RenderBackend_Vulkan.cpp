@@ -1337,6 +1337,7 @@ namespace graphics_backend
 		raw->Init(descriptor, usageFlags);
 		auto owned = castl::shared_ptr<GPUBuffer>(raw, [](VulkanBuffer* p) { p->Release(); delete p; });
 		raw->m_RecordingOwner = owned;
+		RegisterResource(*raw, usageFlags);
 		return owned;
 	}
 	castl::shared_ptr<GPUTexture> RenderBackend_Vulkan::CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType)
@@ -1346,16 +1347,39 @@ namespace graphics_backend
 		owned->Init(inDescriptor, accessType);
 		if (!owned->GetImage() || !owned->GetImageView()) return nullptr;
 		owned->m_RecordingOwner = owned;
+		RegisterResource(*owned, accessType);
 		return owned;
 	}
 	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStruct(cacore::NameHash const& structType)
 	{
+		auto ref = ShaderReference::Parse(structType.Get());
+		auto layout = ResolveShaderLayout(ref.library, ref.entry);
+		if (layout) return CreateShaderStructAt(layout);
 		auto const* pData = FindShaderStructData(structType);
 		if (!pData) return nullptr;
 		auto shaderStruct = castl::make_shared<VulkanShaderStruct>();
 		InitSubObj(shaderStruct.get());
 		shaderStruct->Init(pData);
-		shaderStruct->SetShaderOwner(this, ShaderReference::Parse(structType.Get()).library);
+		AttachLayout(*shaderStruct, this, ref.library, {});
+		return shaderStruct;
+	}
+
+	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStructAt(ShaderLayoutRef const& layout)
+	{
+		if (!IsCurrent(layout)) throw std::invalid_argument(layout.library + "::" + layout.module + " stale or foreign shader layout");
+		auto const& node = layout.Root();
+		if (node.kind != "struct" || node.path.starts_with("entries."))
+			throw std::invalid_argument(node.path + " not a parameter type");
+		auto const* library = FindLibrary(layout.library);
+		auto module = std::filesystem::path(layout.module).replace_extension();
+		auto const& structs = library->m_ShaderFiles.at(module).reflectionData.m_ShaderStructs;
+		auto found = structs.find(node.typeName.c_str());
+		if (found == structs.end()) throw std::invalid_argument(node.path + " is not a published shader block");
+		auto const* pData = &found->second;
+		auto shaderStruct = castl::make_shared<VulkanShaderStruct>();
+		InitSubObj(shaderStruct.get());
+		shaderStruct->Init(pData);
+		AttachLayout(*shaderStruct, this, layout.library, layout);
 		return shaderStruct;
 	}
 
@@ -1408,6 +1432,7 @@ namespace graphics_backend
 		InitSubObj(windowHandle.get());
 		windowHandle->Init(window);
 		windowHandle->m_RecordingOwner = windowHandle;
+		RegisterResource(*windowHandle, ETextureAccessTypeFlags(ETextureAccessType::eRT));
 
 		m_WindowHandles[window.get()] = windowHandle;
 		return windowHandle;

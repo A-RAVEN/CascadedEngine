@@ -70,6 +70,7 @@ namespace graphics_backend
 		virtual void Release() override;
 		virtual castl::shared_ptr<GPUBuffer> CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags) override;
 		virtual castl::shared_ptr<GPUTexture> CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType) override;
+		castl::shared_ptr<ShaderStruct> CreateShaderStructAt(ShaderLayoutRef const& layout) override;
 		virtual castl::shared_ptr<ShaderStruct> CreateShaderStruct(cacore::NameHash const& structType) override;
 		// csharp-render-shader-constants 任务 1.1：直读 `ShaderLibrary` 公开段的两张结构表。
 		// **不复用** `ShaderLibrary::GetShaderStruct` / `GetShaderRootStruct` —— 它们未命中先执行

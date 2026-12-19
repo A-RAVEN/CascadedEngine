@@ -1,4 +1,5 @@
 #pragma once
+#include "GPUResourceOwnership.h"
 // 绑定标注宏（CA_BIND）：这个头自己也进绑定面（2.2）。
 #include <CodeGenMeta.h>
 #include <CASTL/CAAlgorithm.h>
@@ -155,6 +156,13 @@ namespace graphics_backend
 		virtual GPUTextureDescriptor const& GetDescriptor() const = 0;
 		virtual void SetName(castl::string const& name) = 0;
 		virtual castl::string const& GetName() const = 0;
+		friend GPUResourceOwnership<ETextureAccessTypeFlags> const& ResourceOwnership(GPUTexture const& resource)
+		{
+			return resource.m_ResourceOwnership;
+		}
+	private:
+		friend class CRenderBackend;
+		GPUResourceOwnership<ETextureAccessTypeFlags> m_ResourceOwnership;
 	};
 }
 

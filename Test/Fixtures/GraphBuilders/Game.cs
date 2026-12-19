@@ -91,7 +91,7 @@ public sealed class Game : IGameScript, IProjectModules
         var ib = BufferHandle.FromName("ib");
         var depth = ImageHandle.FromName("depth");
         uint[] indices = { 0, 0, 1, 2, 2, 3, 0 };
-        graph.AllocBuffer(quad, new GPUBufferDescriptor { count = 4, stride = 12 })
+        graph.AllocBuffer(quad, new GPUBufferDescriptor { count = 12, stride = 4 })
             .AllocBuffer(ib, new GPUBufferDescriptor { count = 7, stride = 4 })
             .ScheduleData(ib, MemoryMarshal.AsBytes(indices.AsSpan()).ToArray(), 0, true)
             .AllocImage(depth, new GPUTextureDescriptor {
@@ -101,6 +101,7 @@ public sealed class Game : IGameScript, IProjectModules
 
         // Drop the managed parameter handle before execution. The graph must keep its references alive.
         using var parameters = device.CreateShaderStruct("TestComputeBufferParams");
+        CheckShaderValueType(parameters);
         parameters.SetBuffer("RWVertexBuffer", quad, 0).SetValue("time", 0f, 0);
         var compute = new ShaderInfo { path = "Shaders/Test/TestComputeVertexBuffer" };
         graph.Comp(ComputeBatch.New().Dispatch(ComputeDispatch.Create(compute, 1, 1, 1)
@@ -116,6 +117,27 @@ public sealed class Game : IGameScript, IProjectModules
             .SetDepthAttachmentConfig(AttachmentConfig.ClearDepthStencil())
             .SetShaderInfo(new ShaderInfo { path = "Shaders/Test/TestGraphMrt" })
             .Batch(Half(1)).Batch(Half(4)));
+    }
+
+    private static void CheckShaderValueType(ShaderStruct parameters)
+    {
+        const float original = 1.25f;
+        parameters.SetValue("time", original, 0);
+        if (parameters.ReadFloat("time", 0) != original)
+            throw new InvalidOperationException("Float write did not reach time");
+
+        // A method group requires a matching uint overload. A plain call could silently widen to float.
+        Func<string, uint, uint, ShaderStruct> setUInt = parameters.SetValue;
+        try { setUInt("time", 0x40400000u, 0); }
+        catch (ShaderStructException ex) when (ex.Code == 1015 && ex.Message.Contains("time") &&
+            ex.Message.Contains("float32") && ex.Message.Contains("uint32"))
+        {
+            if (parameters.ReadFloat("time", 0) != original)
+                throw new InvalidOperationException("Rejected uint32 write changed time", ex);
+            EngineLog.Write($"[graph-fixture] uint32 rejected, time preserved at 1.25. {ex.Message}");
+            return;
+        }
+        throw new InvalidOperationException("ShaderStruct accepted uint32 for float32 time");
     }
 
     private static void CheckRejectedAppend(CRenderBackend device, GPUGraph graph, ImageHandle target)

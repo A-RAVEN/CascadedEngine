@@ -1,4 +1,5 @@
 #pragma once
+#include "GPUResourceOwnership.h"
 #include <CASTL/CAString.h>
 #include "Common.h"
 // The CodeGen marker macro must be a REAL macro invocation here: the code generator decides which
@@ -35,5 +36,12 @@ namespace graphics_backend
 		virtual GPUBufferDescriptor const& GetDescriptor() const = 0;
 		virtual void SetName(castl::string const& name) = 0;
 		virtual castl::string const& GetName() const = 0;
+		friend GPUResourceOwnership<EBufferUsageFlags> const& ResourceOwnership(GPUBuffer const& resource)
+		{
+			return resource.m_ResourceOwnership;
+		}
+	private:
+		friend class CRenderBackend;
+		GPUResourceOwnership<EBufferUsageFlags> m_ResourceOwnership;
 	};
 }

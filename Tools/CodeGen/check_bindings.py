@@ -179,6 +179,14 @@ def reverse_base_name(short: str) -> str:
 NAME_BEFORE_PAREN_RE = re.compile(r"([A-Za-z_]\w*)\s*\(")
 
 
+def strip_inline_bodies(inner: str) -> str:
+    # Inline methods may contain nested blocks before internal calls.
+    while True:
+        inner, removed = re.subn(r"\{[^{}]*\}", ";", inner)
+        if not removed:
+            return inner
+
+
 def reverse_bound_method_names(header: Path, interface: str) -> list[str]:
     """反向接口里"被绑定虚方法"的名字（按声明顺序，跳过 CA_BIND_SKIP）。
 
@@ -195,7 +203,7 @@ def reverse_bound_method_names(header: Path, interface: str) -> list[str]:
     if inner.endswith("}"):
         inner = inner[:-1]
     # 成员函数体（`{}`）先换成 `;`，否则 `virtual ~X() {} virtual void F();` 会被当成一条声明。
-    inner = re.sub(r"\{[^{}]*\}", ";", inner)
+    inner = strip_inline_bodies(inner)
     names: list[str] = []
     for segment in inner.split(";"):
         decl = segment.strip()
@@ -1942,7 +1950,7 @@ def native_header_method_names(interface: str, body: str) -> set[str]:
         inner = inner[1:]
     if inner.endswith("}"):
         inner = inner[:-1]
-    inner = re.sub(r"\{[^{}]*\}", ";", inner)
+    inner = strip_inline_bodies(inner)
     names: set[str] = set()
     visibility = "private"
     for segment in re.split(r"\b(public|private|protected)\s*:", inner):
@@ -2014,7 +2022,9 @@ ERROR_CODE_TABLE = {1001: "STALE_HANDLE", 1002: "NULL_POINTER",
                     1012: "REVERSE_EXCEPTION", 1013: "REVERSE_READ_UNSUPPORTED",
                     # csharp-resource-asset-foundation 1.7：宿主门面专用（门面实现自行 catch 后写入；
                     # 只发射进 `cs_script__IResourceRegistry` 产物，既有正向产物不含它）。三处同步同上。
-                    1014: "RESOURCE_OPERATION_REJECTED"}
+                    1014: "RESOURCE_OPERATION_REJECTED",
+                    1015: "SHADER_PARAMETER_REJECTED",
+                    1016: "RENDER_OPERATION_REJECTED"}
 ERROR_CONST_RE = re.compile(r"static const int32_t (\w+?)_ERROR_(\w+) = (\d+);")
 SET_ERROR_RE = re.compile(r"\w+_setError\(\s*[^,]+,\s*([A-Za-z_]\w*|\d+)\s*,")
 

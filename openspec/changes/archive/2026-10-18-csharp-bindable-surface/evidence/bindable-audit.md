@@ -2,14 +2,14 @@
 
 **口径（csharp-native-direct-binding 任务 2.1 换面）**：审计面 = **进入绑定面的公开方法**——`CA_BIND` 接口里的公开成员函数（含非纯虚 virtual 与非虚公开方法；构造 / 析构 / 运算符不算），逐条取类体按访问标号切段后**只数 public 段**；模板方法只在同文件写了 `CA_BIND_INSTANTIATE(方法名, …)` 时计一次（生成器按声明展开具体槽，审计按方法名一行）。`CA_BIND_SKIP` 的方法仍要有行（结论写"不可绑 + 本轮未实现/理由"）。解析实现见 `Tools/CodeGen/check_bindable_audit.py` 的 `header_methods`。
 
-**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **163** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
+**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **165** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
 | `graphics_backend::CRenderBackend` | 16 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::IReadbackToken` | 3 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::GPUGraph` | 22 | `Interface/RenderInterface/header/GPUGraph.h` |
-| `graphics_backend::ShaderStruct` | 7 | `Interface/RenderInterface/header/ShaderStruct.h` |
+| `graphics_backend::ShaderStruct` | 9 | `Interface/RenderInterface/header/ShaderStruct.h` |
 | `graphics_backend::GPUTexture` | 3 | `Interface/RenderInterface/header/GPUTexture.h` |
 | `graphics_backend::WindowHandle` | 3 | `Interface/RenderInterface/header/WindowHandle.h` |
 | `graphics_backend::GPUBuffer` | 3 | `Interface/RenderInterface/header/GPUBuffer.h` |
@@ -24,7 +24,7 @@
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **163** | |
+| **合计** | **165** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -53,7 +53,7 @@
 | `graphics_backend::CRenderBackend::CreateGPUBuffer` | `GPUBufferDescriptor const&`（两个 `uint64_t` 公开记录）+ `EBufferUsageFlags` | 描述符按 blittable 指针传；返回 `GPUBuffer` 表面对象（已绑定接口按对象登记，句柄给目标类型表） | 无 | 投影层句柄 | 可绑 | 7.1（用户 2026-11-10 裁定）：`GPUBuffer` 已进绑定面；返回 `shared_ptr<GPUBuffer>` 走"已绑定接口按对象登记"，托管侧 `Dispose` 只放托管引用，原生对象由 `shared_ptr` 保活——生命周期跟随后端、跨图复用不需要重分配 | 返回 0 + 错误码 |
 | `graphics_backend::CRenderBackend::CreateGPUBuffer` | `EBufferUsageFlags, uint64_t, uint64_t`（非纯虚便利重载） | 同上（同名重载第 2 槽 `_2`） | 无 | 投影层句柄 | 可绑 | 7.1：同上，重载两条各占一行 | 返回 0 + 错误码 |
 | `graphics_backend::CRenderBackend::CreateGPUTexture` | `GPUTextureDescriptor const&` + `ETextureAccessTypeFlags` | 描述符按 blittable 指针传；返回句柄 | 无 | 投影层句柄 | 可绑 | 同 CreateGPUBuffer | 返回 0 + 错误码 |
-| `graphics_backend::CRenderBackend::CreateShaderStruct` | `cacore::NameHash const&` → `castl::shared_ptr<ShaderStruct>` | 名称走 UTF-8 两段；返回 `ShaderStruct` 句柄（目标类型表） | 一次（名称） | 投影层句柄 | 可绑 | 未知类型名的拒绝在托管前置校验（D6）里做，原生入口不接空元数据 | 返回 0 + 错误码 |
+| `graphics_backend::CRenderBackend::CreateShaderStruct` | `cacore::NameHash const&` → `castl::shared_ptr<ShaderStruct>` | 名称走 UTF-8 两段；返回 `ShaderStruct` 句柄（目标类型表） | 一次（名称） | 投影层句柄 | 可绑 | 按名创建时原生端检查歧义，失败时保留诊断 | 返回 0 + 错误码（原生异常 1016） |
 | `graphics_backend::CRenderBackend::FindShaderStructData` | `cacore::NameHash const&` → `ShaderCompilerSlang::ShaderStructData const*` | 记录两段式：`uint64 <M>Len(...)` + `Copy<M>(...)`，托管得序列化只读副本；空命中 `null` | 一次（整记录序列化） | 调用方给缓冲区 | 可绑 | ② 的返回位置**唯一例外**（design D8）；原 ② 结论按两段式通道重新归类 | 错误码（块头/载荷不符） |
 | `graphics_backend::CRenderBackend::FindShaderRootStructData` | `cacore::PathHash const&` → 同上 | 同 `FindShaderStructData` | 一次 | 调用方给缓冲区 | 可绑 | 同上（按着色器路径查根结构） | 错误码 |
 | `graphics_backend::CRenderBackend::GetWindowHandle` | `castl::shared_ptr<cawindow::IWindow>` → `castl::shared_ptr<WindowHandle>` | 入参是已绑定接口 ⇒ 窗口对象句柄；返回 `WindowHandle` 是已绑定接口 ⇒ 按对象登记发句柄 | 无 | 投影层句柄 | 可绑 | 2.4（D12）改判：`WindowHandle` 进表后两条 `shared_ptr` 都走既有机制（参数按句柄、返回按对象登记），解 SKIP | 返回 0 + 错误码 |
@@ -87,7 +87,9 @@
 | `graphics_backend::GPUGraph::GetImageManager` | 返回 `GraphResourceManager<GPUTextureDescriptor> const&` | `—（不暴露）` | — | — | **不可绑** | 本轮未实现：模板化的内部资源管理器记录，无绑定形状。`CA_BIND_SKIP` | 不暴露（无入口） |
 | `graphics_backend::GPUGraph::GetBufferManager` | 返回 `GraphResourceManager<GPUBufferDescriptor> const&` | `—（不暴露）` | — | — | **不可绑** | 同 `GetImageManager` | 不暴露（无入口） |
 | `graphics_backend::GPUGraph::GetFinalizePass` | 返回 `FinalizePass const&` | `—（不暴露）` | — | — | **不可绑** | 本轮未实现：记录含 `map<ImageHandle, ETextureAccessType>`（键非 NameHash，D11 的 MUST NOT）。`CA_BIND_SKIP` | 不暴露（无入口） |
-| `graphics_backend::ShaderStruct::SetValue` | `template<typename T> SetValue(NameHash const&, T const&, uint32_t)`；本批声明 `float3` / `float` 两形态 | 显式实例化声明（D9）：`ShaderStruct_SetValue_float3` / `_float` 两个槽；名称两段 + 值 + `uint32`；托管出同名重载 | 一次（名称） | — | 可绑（实例化声明） | ① 的唯一通道：`CA_BIND_INSTANTIATE(SetValue, float3, float)`；未声明形态不进任何表面 | 错误码 |
+| `graphics_backend::ShaderStruct::SetValue` | `template<typename T> SetValue(NameHash const&, T const&, uint32_t)` | 显式实例化 `SetValue_float3` / `SetValue_float` / `SetValue_uint32_t`，托管出同名重载 | 一次（名称） | — | 可绑（实例化声明） | `CA_BIND_INSTANTIATE(SetValue, float3, float, uint32_t)` 保留数值语义，原生端按字段类型验证 | 错误码（原生异常 1015） |
+| `graphics_backend::ShaderStruct::ReadFloat` | `NameHash const&, uint32_t` → `float` | 名称两段 + 索引，返回浮点标量 | 一次（名称） | — | 可绑 | 原生端验证字段类型和索引 | 错误码（原生异常 1015） |
+| `graphics_backend::ShaderStruct::GetBufferStride` | `NameHash const&` → `uint32_t` | 名称两段，返回无符号标量 | 一次（名称） | — | 可绑 | 读取结构化缓冲字段的元素步长 | 错误码（原生异常 1015） |
 | `graphics_backend::ShaderStruct::SetImage` | `NameHash const&, ImageHandle const&, GPUTextureView const&, uint32_t` → 链式自返回 | 名称两段 + 值类句柄 + 视图记录（纯标量）+ `uint32` | 一次（名称） | — | 可绑 | 纹理字段绑定 | 错误码 |
 | `graphics_backend::ShaderStruct::SetImage` | `NameHash const&, castl::shared_ptr<GPUTexture> const&, uint32_t`（便利重载） | 名称两段 + 纹理对象句柄 + `uint32` | 一次 | 投影层句柄 | 可绑 | 指向已绑定接口 `GPUTexture` 的智能指针 ⇒ 句柄 | 错误码 |
 | `graphics_backend::ShaderStruct::SetBuffer` | `NameHash const&, BufferHandle const&, uint32_t` → 链式自返回 | 名称两段 + 值类句柄 + `uint32` | 一次 | — | 可绑 | 缓冲字段绑定 | 错误码 |

@@ -355,7 +355,7 @@
 		BufferHandle scratch(CANAME("ExternalTextureGateScratch"));
 		computeParams->SetBuffer(CANAME("RWVertexBuffer"), scratch);
 		computeParams->SetValue(CANAME("time"), 0.0f);
-		unrelated->AllocBuffer(scratch, GPUBufferDescriptor::Create(4, 12))
+		unrelated->AllocBuffer(scratch, GPUBufferDescriptor::Create(12, sizeof(float)))
 			.Comp(ComputeBatch::New(true)
 				.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
 					.SetParam(CANAME("computeParams"), computeParams)));

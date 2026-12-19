@@ -1352,6 +1352,7 @@ namespace bindemit
         char const* name;
         int32_t value;
         const char* owner = nullptr;
+        bool captureForwardExceptions = false;
     };
 
     BindErrorCode const kBindErrorCodes[] = {
@@ -1380,6 +1381,8 @@ namespace bindemit
         // 照 1012/1013 的作用域先例只发射进门面产物，既有正向产物逐字节不变（5.1 硬判据）。
         // 三处同步：这里 / check_bindings.py 的 ERROR_CODE_TABLE / README 的错误码表。
         { "RESOURCE_OPERATION_REJECTED", 1014, "cs_script::IResourceRegistry" },
+        { "SHADER_PARAMETER_REJECTED", 1015, "graphics_backend::ShaderStruct", true },
+        { "RENDER_OPERATION_REJECTED", 1016, "graphics_backend::CRenderBackend", true },
     };
 
     // 反向专属错误码（1012/1013）只发射进**反向**产物：正向产物（含既有 8 接口、夹具、窗口/渲染）
@@ -9988,6 +9991,12 @@ namespace bindemit
             std::string cpp;
             // 本接口的限定名线形（D2/D6）：C ABI 槽名、产物文件名与文件内 C++ 辅助标识符统一用它作前缀。
             const std::string linear = qualifiedLinearName(shape.qualifiedName);
+            // A domain can opt its direct forward calls into exception translation.
+            // Both the function table and the exported C entry points use the same thunk.
+            std::string exceptionCode;
+            for (auto const& code : kBindErrorCodes)
+                if (code.captureForwardExceptions && code.owner && code.owner == shape.qualifiedName)
+                    exceptionCode = linear + "_ERROR_" + code.name;
             // 序列化块或强制复制的内存窗使用 BAD_BLOCK_PAYLOAD。
             // 序列化块四条错误码只在"确实用了序列化块"的接口产物里出现：既有接口的产物
             // 因此逐字节不变（本批的回归硬锚），而用了块的接口仍能逐项点名。
@@ -10855,6 +10864,7 @@ namespace bindemit
                 // 每个 thunk 入口先清一次（任务 5.10）：读到 0 只可能表示"这次调用没出错"。
                 // 上一次失败留下的码不会粘在这里 —— D8 的误抛就是粘出来的。
                 thunkDefs += "    " + linear + "_clearError(self);\n";
+                if (!exceptionCode.empty()) thunkDefs += "    try\n    {\n";
                 if (!method.requiredCopyParam.empty())
                 {
                     thunkDefs += "    if (!" + method.requiredCopyParam + ") { " + linear +
@@ -11551,6 +11561,14 @@ namespace bindemit
                 {
                     // 未映射的组合不应该出现在产物里：projectMethod 已经在写产物前拒绝它。
                     thunkDefs += "    /* 未支持的形状组合（projectMethod 本应拒绝） */\n" + zeroReturn;
+                }
+                if (!exceptionCode.empty())
+                {
+                    thunkDefs += "    }\n    catch (std::exception const& error)\n    {\n";
+                    thunkDefs += "        " + linear + "_setError(self, " + exceptionCode + ", error.what());\n    }\n";
+                    thunkDefs += "    catch (...)\n    {\n";
+                    thunkDefs += "        " + linear + "_setError(self, " + exceptionCode +
+                                 ", \"Unknown native exception in " + method.name + "\");\n    }\n" + zeroReturn;
                 }
                 thunkDefs += "}\n\n";
 

@@ -488,6 +488,9 @@ graphics_backend::ShaderStruct	forward	80	live	SetValue_float3	SetValue_float3	g
 graphics_backend::ShaderStruct	forward	88	live	SetValue_float	SetValue_float	graphics_backend::ShaderStruct::SetValue<float>(const cacore::NameHash &,const type-parameter-0-0 &,unsigned int) -> graphics_backend::ShaderStruct &
 graphics_backend::ShaderStruct	forward	96	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 graphics_backend::ShaderStruct	forward	104	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+graphics_backend::ShaderStruct	forward	112	live	ReadFloat	ReadFloat	graphics_backend::ShaderStruct::ReadFloat(const cacore::NameHash &,unsigned int) const -> float
+graphics_backend::ShaderStruct	forward	120	live	GetBufferStride	GetBufferStride	graphics_backend::ShaderStruct::GetBufferStride(const cacore::NameHash &) const -> unsigned int
+graphics_backend::ShaderStruct	forward	128	live	SetValue_uint32_t	SetValue_uint32_t	graphics_backend::ShaderStruct::SetValue<uint32_t>(const cacore::NameHash &,const type-parameter-0-0 &,unsigned int) -> graphics_backend::ShaderStruct &
 graphics_backend::WindowHandle	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::WindowHandle	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::WindowHandle	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

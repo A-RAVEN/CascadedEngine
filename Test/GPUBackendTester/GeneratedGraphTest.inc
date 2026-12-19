@@ -173,7 +173,7 @@ namespace graph_fixture
         params->SetValue(CANAME("time"), 0.f);
         // Skip a prefix index. Each batch addresses a different half of the computed quad.
         constexpr std::array<uint32_t, 7> indices{0, 0, 1, 2, 2, 3, 0};
-        graph->AllocBuffer(quad, GPUBufferDescriptor::Create(4, 12))
+        graph->AllocBuffer(quad, GPUBufferDescriptor::Create(12, sizeof(float)))
             .AllocBuffer(ib, GPUBufferDescriptor::Create(indices.size(), 4))
             .AllocImage(depth, GPUTextureDescriptor::Create(size, size, ETextureFormat::E_D32_SFLOAT))
             .ScheduleData(ib, indices)

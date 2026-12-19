@@ -116,11 +116,14 @@ namespace Scripting.Managed
             Func<GPUTextureDescriptor> backbufferDescriptor =
                 () => NoNativeWindow.GetBackbufferDescriptor();
             Func<bool> windowValid = () => NoNativeWindow.IsValid();
-            // `ShaderStruct`：模板实例化的两种形态 + 四类资源/子结构写入，全部链式自返回。
+            // ShaderStruct 的 uint 重载必须精确匹配，直接调用会允许隐式转为 float。
             Func<string, float3, uint, ShaderStruct> setValueFloat3 =
                 (name, value, index) => NoNativeStruct.SetValue(name, value, index);
             Func<string, float, uint, ShaderStruct> setValueFloat =
                 (name, value, index) => NoNativeStruct.SetValue(name, value, index);
+            Func<ShaderStruct, Func<string, uint, uint, ShaderStruct>> setValueUInt = block => block.SetValue;
+            Func<string, uint, float> readFloat = (name, index) => NoNativeStruct.ReadFloat(name, index);
+            Func<string, uint> bufferStride = name => NoNativeStruct.GetBufferStride(name);
             Func<string, BufferHandle, uint, ShaderStruct> setBuffer =
                 (name, handle, index) => NoNativeStruct.SetBuffer(name, handle, index);
             Func<string, GPUTexture, uint, ShaderStruct> setImage =
@@ -196,6 +199,7 @@ namespace Scripting.Managed
                 graphCreate, addPass, scheduleImage, scheduleBuffer, allocBuffer, presentImage, passIndices,
                 getWindowHandle, createTexture, createShaderStruct, findStruct, findRootStruct, executeGraph,
                 waitIdle, windowSize, backbufferDescriptor, windowValid, setValueFloat3, setValueFloat,
+                setValueUInt, readFloat, bufferStride,
                 setBuffer, setImage, setSampler, setStruct, textureDescriptor, imageFromTexture,
                 imageFromWindow, bufferFromName, structData,
                 sugarWindowTarget, sugarCaptureTarget, sugarCreateGraph, sugarCreateTexture,

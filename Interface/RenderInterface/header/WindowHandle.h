@@ -1,4 +1,5 @@
 #pragma once
+#include "GPUResourceOwnership.h"
 // 绑定标注宏（CA_BIND）：这个头从 csharp-native-direct-binding 2.4 起进绑定面（design D12）。
 #include <CodeGenMeta.h>
 #include <CASTL/CAString.h>
@@ -28,5 +29,12 @@ namespace graphics_backend
 		virtual uint2 GetSizeSafe() const = 0;
 		virtual GPUTextureDescriptor const& GetBackbufferDescriptor() const = 0;
 		virtual bool IsValid() const { return true; }
+		friend GPUResourceOwnership<ETextureAccessTypeFlags> const& ResourceOwnership(WindowHandle const& resource)
+		{
+			return resource.m_ResourceOwnership;
+		}
+	private:
+		friend class CRenderBackend;
+		GPUResourceOwnership<ETextureAccessTypeFlags> m_ResourceOwnership;
 	};
 }

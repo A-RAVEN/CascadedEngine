@@ -352,6 +352,7 @@ namespace graphics_backend
 			return found->second;
 		}
 		castl::shared_ptr<WindowContext> newHandle = castl::make_shared<WindowContext>(this, window);
+		RegisterResource(*newHandle, ETextureAccessTypeFlags(ETextureAccessType::eRT));
 		m_WindowContexts.insert(castl::make_pair(window, newHandle));
 		return newHandle;
 	}
@@ -715,6 +716,7 @@ namespace graphics_backend
 		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT);
 		result->SetDescriptor(descriptor);
 		result->SetGPUResource(castl::move(resource));
+		RegisterResource(*result, usageFlags);
 		return result;
 	}
 
@@ -739,6 +741,7 @@ namespace graphics_backend
 		result->SetDescriptor(inDescriptor);
 		result->SetGPUResource(castl::move(resource));
 		result->SetSubmissionOwner(result, m_DescriptorAllocatorSet, accessType);
+		RegisterResource(*result, accessType);
 		std::erase_if(m_LiveTextures, [](auto const& weak) { return weak.expired(); });
 		m_LiveTextures.emplace_back(result);
 		return result;
@@ -746,10 +749,30 @@ namespace graphics_backend
 
 	castl::shared_ptr<ShaderStruct> RenderBackend_D3D12::CreateShaderStruct(cacore::NameHash const& structType)
 	{
+		auto ref = ShaderReference::Parse(structType.Get());
+		auto layout = ResolveShaderLayout(ref.library, ref.entry);
+		if (layout) return CreateShaderStructAt(layout);
 		auto const* pData = FindShaderStructData(structType);
 		if (!pData) return nullptr;
 		auto shaderStruct = NewSubObject_Shared<D3D2ShaderStruct>(pData);
-		shaderStruct->SetShaderOwner(this, ShaderReference::Parse(structType.Get()).library);
+		AttachLayout(*shaderStruct, this, ref.library, {});
+		return shaderStruct;
+	}
+
+	castl::shared_ptr<ShaderStruct> RenderBackend_D3D12::CreateShaderStructAt(ShaderLayoutRef const& layout)
+	{
+		if (!IsCurrent(layout)) throw std::invalid_argument(layout.library + "::" + layout.module + " stale or foreign shader layout");
+		auto const& node = layout.Root();
+		if (node.kind != "struct" || node.path.starts_with("entries."))
+			throw std::invalid_argument(node.path + " not a parameter type");
+		auto const* library = FindLibrary(layout.library);
+		auto module = std::filesystem::path(layout.module).replace_extension();
+		auto const& structs = library->m_ShaderFiles.at(module).reflectionData.m_ShaderStructs;
+		auto found = structs.find(node.typeName.c_str());
+		if (found == structs.end()) throw std::invalid_argument(node.path + " is not a published shader block");
+		auto const* pData = &found->second;
+		auto shaderStruct = NewSubObject_Shared<D3D2ShaderStruct>(pData);
+		AttachLayout(*shaderStruct, this, layout.library, layout);
 		return shaderStruct;
 	}
 

@@ -1078,7 +1078,7 @@ blittable 标量与递归纯标量记录、`T const* + 数量`（视图）、不
 | `castl::weak_ptr<T>` | `uint64` **弱句柄**（句柄表存弱引用，不抬高 `use_count`；对象析构后旧句柄按 1001 判失效） | 无 | 生成器（只观察） |
 | `T const&` / `T&` 出参 | `TC const*` / `TC*` | 视 T | — |
 | `castl::function<Ret(Args...)>` 回调 | 真实签名的函数指针 + `void* user`、内部注册号、注销伴生；回调期间借用的接口对象 | 无 | 生成器（注册表 + 托管 GCHandle） |
-| 会抛异常的方法 | **thunk 不自动捕获**（实测：普通正向方法的 thunk 直接调实现）；会抛异常的实现必须自行 catch 并写错误通道——本批 `cs_script::IResourceRegistry` 的 1014 就是这一形态 | — | — |
+| 会抛异常的方法 | 在 `kBindErrorCodes` 中为接口登记领域码并启用 `captureForwardExceptions` 后，普通正向方法的 thunk 捕获 C++ 异常，保留 `std::exception::what()`（最多 255 字节），由托管端检查错误通道并抛出对应接口异常。两段式伴生与未启用该选项的接口仍须自行处理异常 | — | — |
 | 公开数据记录（平坦 / 嵌套 / `bool` / 窄枚举 / 记录级 `EnumFlags`） | `<T>C` 按值返回、`<T>C const*` 入参；字段按真实 `sizeof` / `offsetof` 镜像，附标准布局、默认可构造与 CLR 布局自检 | 无 | 调用方（入参）/ 生成器（返回临时量） |
 | 方法级普通枚举 | 仍按 `int32_t` 投影；公开 C# 用生成的枚举类型 | 无 | — |
 | 方法级 `uenum::EnumFlags<T>` | 按 `MaskType` 的定宽整数（如 `uint16_t`）；公开 C# 用带 `[Flags]` 的 `T` | 无 | — |
@@ -1301,6 +1301,8 @@ conformance 夹具，判据在 `Tools/CodeGen/check_bindings.py` 的 `check_surf
 | 1012 | `<线形>_ERROR_REVERSE_EXCEPTION` | 反向接口的 C# 实现抛异常 / 返回长度或拷贝失败 / `Create` 返回空：代理中止并落槽，**下一次注册线程调用**抛 `cascaded_reverse::ReverseBindingError`（含码与原始文本） |
 | 1013 | `<线形>_ERROR_REVERSE_READ_UNSUPPORTED` | 调了被 `CA_BIND_SKIP` 排除的反向方法（本批只有 `IResource::Deserialize`）：代理直接抛 `ReverseBindingError(1013)`，不进实现 |
 | 1014 | `<线形>_ERROR_RESOURCE_OPERATION_REJECTED` | 仅 `cs_script__IResourceRegistry` 产物（csharp-resource-asset-foundation 1.7）：门面实现自行捕获委托异常（`resource_creation_error` / `io_error` / `ReverseBindingError`）后写入；句柄类失败用既有 1001，其余操作失败用 1014 |
+| 1015 | `<线形>_ERROR_SHADER_PARAMETER_REJECTED` | `graphics_backend::ShaderStruct` 的原生读写抛出异常。托管端收到 `ShaderStructException`，可读取字段路径与类型诊断 |
+| 1016 | `<线形>_ERROR_RENDER_OPERATION_REJECTED` | `graphics_backend::CRenderBackend` 的普通正向调用抛出异常。托管端收到 `CRenderBackendException`，可读取创建参数对象时的名称歧义诊断 |
 
 生成物里**不许出现裸字面量**；`check_bindings.py` 的 `check_error_codes()` 把产物里所有
 `<线形>_ERROR_*` 常量与所有 `_setError` 的码逐个对这张表，对不上即红。新增错误标识时，

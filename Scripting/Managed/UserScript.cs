@@ -550,15 +550,25 @@ namespace Scripting.Managed
             CheckStatus(StructuredBufferGraph.AddBuffer(CSharpStructuredBufferProbe.VertexBufferName,
                 vertexDescriptor, vertexBytes), StructuredBufferGraph, "AddBuffer(顶点)");
 
-            // 结构化缓冲：1 元素 × 12 字节。正常模式是 magenta (1,0,1)；
+            StructuredBufferParams = backend.CreateShaderStruct(CSharpStructuredBufferProbe.StructTypeName);
+            if (StructuredBufferParams == null)
+            {
+                throw new InvalidOperationException(
+                    $"结构化缓冲探针：CreateShaderStruct 返回空：{backend.GetLastError()}");
+            }
+
+            // float3 有 12 字节有效载荷。按目标布局给 SPIR-V 记录补齐尾部填充。
+            uint colorStride = StructuredBufferParams.Native.GetBufferStride(CSharpStructuredBufferProbe.FieldName);
+            if (colorStride != 12 && colorStride != 16)
+                throw new InvalidOperationException($"Unexpected float3 structured buffer stride {colorStride}");
             // bad-buffer-color 写 (0,0,1)（既非清除色也非 magenta，供原生侧精确断言中心）。
             float[] color = CSharpStructuredBufferProbe.BuildBufferColor(badBufferColor);
-            byte[] colorBytes = new byte[color.Length * sizeof(float)];
-            Buffer.BlockCopy(color, 0, colorBytes, 0, colorBytes.Length);
+            byte[] colorBytes = new byte[colorStride];
+            Buffer.BlockCopy(color, 0, colorBytes, 0, color.Length * sizeof(float));
             var colorDescriptor = new GPUBufferDescriptor
             {
                 count = CSharpStructuredBufferProbe.BufferElementCount,
-                stride = CSharpStructuredBufferProbe.BufferElementStride,
+                stride = colorStride,
             };
             CheckStatus(StructuredBufferGraph.AddBuffer(CSharpStructuredBufferProbe.BufferName,
                 colorDescriptor, colorBytes), StructuredBufferGraph, "AddBuffer(sbColors)");
@@ -566,12 +576,6 @@ namespace Scripting.Managed
                 CSharpStructuredBufferProbe.VertexStride, CSharpStructuredBufferProbe.PositionOffset),
                 StructuredBufferGraph, "SetPositionStream");
 
-            StructuredBufferParams = backend.CreateShaderStruct(CSharpStructuredBufferProbe.StructTypeName);
-            if (StructuredBufferParams == null)
-            {
-                throw new InvalidOperationException(
-                    $"结构化缓冲探针：CreateShaderStruct 返回空：{backend.GetLastError()}");
-            }
             if (!unboundField)
             {
                 // 正常与 bad-buffer-name 走这里；unbound-field 刻意不写，让提交检查点名缺失字段。
@@ -1417,7 +1421,6 @@ namespace Scripting.Managed
         internal const string BufferName = "sbColors";
         internal const string MissingBufferName = "sbColorsMissing";
         internal const uint BufferElementCount = 1;
-        internal const uint BufferElementStride = 12;
         internal const string ShaderPath = "Shaders/Test/TestTriangleWithStructuredBufferColor";
         internal const string StructTypeName = "StructuredColor";
         internal const string FieldName = "colorStructuredBuffer";

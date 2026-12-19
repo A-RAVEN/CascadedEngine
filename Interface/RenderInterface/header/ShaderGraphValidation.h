@@ -37,6 +37,17 @@ namespace graphics_backend
 				if (!block->CheckOwner(device, ref.library, required.m_Name.Get())) return false;
 				if (block->GetStructTypeName() != required.m_TypeName)
 					throw std::invalid_argument("Unexpected block layout: " + ref.Qualify(required.m_Name.Get()));
+				if (auto const* parameters = block->Parameters())
+				{
+					auto const& selected = parameters->Layout();
+					auto module = ref.entry + ".slang";
+					auto path = std::string(required.m_Name.c_str()) + "->";
+					if (!device->IsCurrent(selected))
+						throw std::invalid_argument(ref.Qualify(path) + " stale or foreign shader layout");
+					if (selected.module != module || selected.Root().path != path)
+						parameters->CheckUse(device->ResolveShaderLayout(ref.library, required.m_TypeName.c_str(), module, path));
+					parameters->ValidateResources(graph);
+				}
 			}
 			return true;
 		};

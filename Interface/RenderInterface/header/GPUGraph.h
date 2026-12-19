@@ -632,17 +632,22 @@ namespace graphics_backend
 			return &m_Descriptors[index];
 		}
 
-		DescriptorType const* GetDescriptor(ResourceHandleKey const& handleKey) const
+		// A missing allocation is a validation result. The caller can report
+		// both the shader field and the resource in a single diagnostic.
+		DescriptorType const* FindDescriptor(ResourceHandleKey const& handleKey) const
 		{
 			if (!handleKey.Valid())
 				return nullptr;
 			auto find = m_HandleNameToDesc.find(handleKey);
-			if (find == m_HandleNameToDesc.end())
-			{
+			return find == m_HandleNameToDesc.end() ? nullptr : &m_Descriptors[find->second];
+		}
+
+		DescriptorType const* GetDescriptor(ResourceHandleKey const& handleKey) const
+		{
+			auto* result = FindDescriptor(handleKey);
+			if (!result && handleKey.Valid())
 				CA_LOG_ERR("handle {} not found!", handleKey->name.Get());
-				return nullptr;
-			};
-			return &m_Descriptors[find->second];
+			return result;
 		}
 
 		castl::unordered_map<ResourceHandleKey, int32_t> const& GetHandleNameToDesc() const

@@ -146,7 +146,16 @@ namespace graphics_backend
 		if (found != m_NameToSamplerDescriptors.end())
 		{
 			auto& samplerList = found->second;
-			CA_ASSERT(samplerList.size() > elementIndex, "");
+			// Legacy reflection records sampler names only. The v3 cursor
+			// checked the index and carries the complete array extent.
+			if (elementIndex >= samplerList.size())
+			{
+				if (!Parameters()) throw std::invalid_argument("No sampler array layout");
+				auto const& type = Parameters()->Root().Field(name.Get()).Type();
+				if (type.kind != "array" || elementIndex >= type.length)
+					throw std::invalid_argument(type.path + " invalid sampler element");
+				samplerList.resize(type.length);
+			}
 			samplerList[elementIndex] = samplerDesc;
 		}
 		UpdateVersion();

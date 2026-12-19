@@ -155,6 +155,22 @@ namespace graphics_backend
 		// and unsupported formats are rejected with a null token.
 		virtual std::unique_ptr<IReadbackToken> Readback(ImageHandle const& image, std::span<uint8_t> dst) = 0;
 		virtual std::unique_ptr<IReadbackToken> Readback(BufferHandle const& buffer, std::span<uint8_t> dst) = 0;
+	protected:
+		CRenderBackend() = default;
+		CRenderBackend(CRenderBackend const&) = delete;
+		CRenderBackend& operator=(CRenderBackend const&) = delete;
+
+		template<class Resource, class Flags>
+		void RegisterResource(Resource& resource, Flags usage)
+		{
+			auto& ownership = resource.m_ResourceOwnership;
+			if (!ownership.owner_.expired()) throw std::logic_error("Resource already registered");
+			ownership.owner_ = m_ResourceIdentity;
+			ownership.usage_ = usage;
+		}
+	private:
+		// Alias this backend without retaining it. This control block ends with the instance.
+		std::shared_ptr<void const> const m_ResourceIdentity{ std::make_shared<char>(), this };
 	};
 	inline ExternalTextureCapabilities QueryExternalTextures(CRenderBackend const& backend)
 	{

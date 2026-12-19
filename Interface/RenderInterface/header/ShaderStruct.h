@@ -4,6 +4,7 @@
 #include <BindingContracts.h>
 #include <iostream>
 #include <ShaderLibraryMount.h>
+#include "ShaderParameters.h"
 #include "ShaderResourceHandle.h"
 #include "ShaderBindingBuilder.h"
 #include "TextureSampler.h"
@@ -25,8 +26,24 @@ namespace graphics_backend
 
 	class ShaderBlockOwner
 	{
+		template<class> friend class ShaderLibraryMounts;
+	protected:
+		ShaderBlockOwner() = default;
+		ShaderBlockOwner(ShaderBlockOwner const&) = delete;
+		ShaderBlockOwner& operator=(ShaderBlockOwner const&) = delete;
+		ShaderBlockOwner(ShaderBlockOwner&&) = delete;
+		ShaderBlockOwner& operator=(ShaderBlockOwner&&) = delete;
+		std::unique_ptr<ShaderParameters> parameters_;
+	private:
+		void SetShaderOwner(void const* device, std::string library, ShaderLayoutRef layout)
+		{
+			device_ = device;
+			library_ = std::move(library);
+			if (layout) parameters_ = std::make_unique<ShaderParameters>(device, std::move(layout));
+		}
 	public:
-		void SetShaderOwner(void const* device, std::string library) { device_ = device; library_ = std::move(library); }
+		ShaderParameters* Parameters() { return parameters_.get(); }
+		ShaderParameters const* Parameters() const { return parameters_.get(); }
 		bool CheckOwner(void const* device, std::string const& library, std::string_view block) const
 		{
 			if (device == device_ && library == library_) return true;
@@ -72,6 +89,7 @@ namespace graphics_backend
 			static_assert(!std::is_same_v<T, ImageHandle>);
 			static_assert(!std::is_same_v<T, BufferHandle>);
 			static_assert(!std::is_same_v<T, TextureSamplerDescriptor>);
+			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).Set(value);
 			SetValueInternal(name, &value, sizeof(T), elementIndex);
 			return *this;
 		}
@@ -80,6 +98,7 @@ namespace graphics_backend
 			, ImageHandle const& imageHandle, GPUTextureView const& view
 			, uint32_t elementIndex = 0)
 		{
+			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetImage(imageHandle, view);
 			SetImageInternal(name, imageHandle, view, elementIndex);
 			return *this;
 		}
@@ -88,6 +107,7 @@ namespace graphics_backend
 			, castl::shared_ptr<GPUTexture> const& pImage
 			, uint32_t elementIndex = 0)
 		{
+			if (!pImage) throw std::invalid_argument(std::string(name.c_str()) + " null image");
 			return SetImage(name, pImage, GPUTextureView::CreateDefaultForSampling(pImage->GetDescriptor().format), elementIndex);
 		}
 
@@ -95,6 +115,7 @@ namespace graphics_backend
 			, BufferHandle const& bufferHandle
 			, uint32_t elementIndex = 0)
 		{
+			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetBuffer(bufferHandle);
 			SetBufferInternal(name, bufferHandle, elementIndex);
 			return *this;
 		}
@@ -103,6 +124,7 @@ namespace graphics_backend
 			, TextureSamplerDescriptor const& samplerDesc
 			, uint32_t elementIndex = 0)
 		{
+			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetSampler(samplerDesc);
 			SetSamplerInternal(name, samplerDesc, elementIndex);
 			return *this;
 		}
@@ -111,16 +133,43 @@ namespace graphics_backend
 			, castl::shared_ptr<ShaderStruct> const& subStruct
 			, uint32_t elementIndex = 0)
 		{
-			if (subStruct && !subStruct->CheckOwner(device_, library_, name.Get())) return *this;
+			if (!subStruct || !subStruct->CheckOwner(device_, library_, name.Get()))
+				throw std::invalid_argument(std::string(name.c_str()) + " null or foreign shader object");
+			if (auto* p = Parameters())
+			{
+				auto dest = p->Field(name.Get(), elementIndex);
+				auto const& type = dest.Type();
+				auto* child = subStruct->Parameters();
+				if (type.kind != "struct" || !child || type.typeName != subStruct->GetStructTypeName().c_str())
+					throw std::invalid_argument(type.path + " incompatible subobject");
+				auto ref = p->Layout();
+				ref.node = size_t(&type - ref.layout->nodes.data());
+				child->CheckUse(ref);
+				p->SetChild(dest, subStruct);
+			}
 			SetStructInternal(name, subStruct, elementIndex);
 			return *this;
 		}
 
+		float ReadFloat(cacore::NameHash const& name, uint32_t elementIndex = 0) const
+		{
+			if (!Parameters()) throw std::invalid_argument("Missing shader layout. Reimport the shader library.");
+			return parameters_->Field(name.Get(), elementIndex).Read<float>();
+		}
+
+		uint32_t GetBufferStride(cacore::NameHash const& name) const
+		{
+			if (!Parameters()) throw std::invalid_argument("Missing shader layout. Reimport the shader library.");
+			auto const& n = parameters_->Field(name.Get()).Type();
+			if (n.resource != "structuredBuffer" || n.elementStride > UINT32_MAX)
+				throw std::invalid_argument(n.path + " invalid structured buffer stride");
+			return static_cast<uint32_t>(n.elementStride);
+		}
+
 		virtual cacore::NameHash const& GetStructTypeName() const = 0;
 	};
-	// 模板参写的显式实例化声明（design D9）：只绑 `float3`（12 字节着色器 float3 字段）与 `float`
-	// （标量字段）两个形态；其它形态不进任何表面。C++ 侧不新增函数、不改签名。
-	CA_BIND_INSTANTIATE(SetValue, float3, float)
+	// uint32_t must cross the bridge without implicit conversion to float.
+	CA_BIND_INSTANTIATE(SetValue, float3, float, uint32_t)
 	// 返回位置的包装值（`NameHash const&`）本批只定义入参方向 ⇒ 显式排除（诊断用，脚本不需要）。
 	CA_BIND_SKIP(GetStructTypeName, "本轮未实现：返回位置的包装值（NameHash const&）只定义入参方向")
 }

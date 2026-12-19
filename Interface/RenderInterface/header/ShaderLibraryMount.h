@@ -1,5 +1,7 @@
 #pragma once
 #include <filesystem>
+#include <memory>
+#include <CASTL/CASharedPtr.h>
 #include <ShaderTargetLayout.h>
 #include <stdexcept>
 #include <string>
@@ -36,11 +38,27 @@ namespace graphics_backend
 		explicit operator bool() const { return error.empty(); }
 	};
 
+	class ShaderStruct;
+	struct ShaderLibraryGeneration final {};
+	struct ShaderLayoutRef
+	{
+		std::string library, module;
+		std::shared_ptr<ShaderCompilerSlang::target_layout::Layout const> layout;
+		uint64_t node = ShaderCompilerSlang::target_layout::missing;
+		std::shared_ptr<ShaderLibraryGeneration const> generation;
+		explicit operator bool() const { return layout && node < layout->nodes.size(); }
+		auto const& Root() const { return layout->nodes.at(node); }
+	};
+
 	// Native host configuration. Mounted libraries live until the device is destroyed.
 	class IShaderLibraryMounts
 	{
 	public:
 		virtual ~IShaderLibraryMounts() = default;
+		virtual ShaderLayoutRef ResolveShaderLayout(std::string const& library, std::string const& type,
+			std::string const& module = {}, std::string const& path = {}) const = 0;
+		virtual castl::shared_ptr<ShaderStruct> CreateShaderStructAt(ShaderLayoutRef const& layout) = 0;
+		virtual bool IsCurrent(ShaderLayoutRef const& layout) const = 0;
 		virtual ShaderMountResult MountShaderLibrary(std::string const& name, std::filesystem::path const& file,
 			std::filesystem::path const& manifest) = 0;
 		// Missing on historical libraries. The module is relative to the content root with .slang extension.

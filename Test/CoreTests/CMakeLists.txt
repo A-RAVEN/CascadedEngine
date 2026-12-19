@@ -26,7 +26,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Tools/Cod
 # （`BindingsNativeSurfaceTest.cpp` 等），所以下面这几个接口目录保留。`RenderThreadData` 提供
 # `ResourceHandleKeyData::Create` 用到的 `ThreadID::Get` / `ThreadLocalID::Get`（桥静态库删除后
 # 这两个符号要在测试目标里显式链接，否则 LNK2019）。
-target_link_libraries(${PROJECT_NAME} PRIVATE RenderThreadData)
+# Generated ShaderStruct calls now exercise Rendering's shared parameter validation.
+target_link_libraries(${PROJECT_NAME} PRIVATE Rendering)
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/Interface/IOManager/header
     ${CMAKE_SOURCE_DIR}/ThreadManager/header

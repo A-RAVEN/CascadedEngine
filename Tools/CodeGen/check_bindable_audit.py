@@ -149,7 +149,12 @@ def header_methods(repo: Path, interface: str):
         inner = inner[1:]
     if inner.endswith("}"):
         inner = inner[:-1]
-    inner = re.sub(r"\{[^{}]*\}", ";", inner)
+    # Strip complete inline bodies, including nested control flow. Otherwise calls
+    # following an inner block are misidentified as public declarations.
+    while True:
+        inner, removed = re.subn(r"\{[^{}]*\}", ";", inner)
+        if not removed:
+            break
     names = []
     decls = []
     visibility = "private"  # class 默认私有；access 标号之前的声明都按默认访问级算

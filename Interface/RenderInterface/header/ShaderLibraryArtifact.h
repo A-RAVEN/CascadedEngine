@@ -312,7 +312,7 @@ namespace graphics_backend
 				if (libraries_.contains(name)) throw std::runtime_error("Duplicate library name");
 				std::string digest;
 				Mounted mounted;
-				mounted.library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, &mounted.layouts);
+				mounted.library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, mounted.layouts.get());
 				libraries_.emplace(name, std::move(mounted));
 				return { std::move(digest), {} };
 			}
@@ -321,16 +321,66 @@ namespace graphics_backend
 				return { {}, name + " [" + backend_ + "] " + file.string() + ": " + ex.what() };
 			}
 		}
+		bool IsCurrent(ShaderLayoutRef const& ref) const override
+		{
+			auto found = libraries_.find(ref.library);
+			return ref && found != libraries_.end() && ref.generation == found->second.generation &&
+				ref.layout.get() == FindTargetLayout(ref.library, ref.module);
+		}
+
+		ShaderLayoutRef ResolveShaderLayout(std::string const& name, std::string const& type,
+			std::string const& module = {}, std::string const& path = {}) const override
+		{
+			namespace tl = ShaderCompilerSlang::target_layout;
+			auto found = libraries_.find(name);
+			if (found == libraries_.end()) return {};
+			auto const& mounted = found->second;
+			ShaderLayoutRef result;
+			tl::Contract first;
+			std::string candidates;
+			bool ambiguous = false;
+			for (auto const& [key, layout] : *mounted.layouts)
+			{
+				if (!module.empty() && key != module) continue;
+				for (size_t i = 0; i < layout.nodes.size(); ++i)
+				{
+					auto const& n = layout.nodes[i];
+					if (n.kind != "struct" || n.typeName != type || n.path.starts_with("entries.") ||
+						(!path.empty() && n.path != path)) continue;
+					candidates += " " + key + ":" + n.path;
+					auto contract = tl::Describe(layout, i);
+					// Registers belong to the shader using this object. Its ordinary
+					// bytes and its logical field/range shape must be interchangeable.
+					if (!result)
+					{
+						first = std::move(contract);
+						result = {name, key, {mounted.layouts, &layout}, i, mounted.generation};
+					}
+					else if (first.logical != contract.logical || first.physical != contract.physical)
+						ambiguous = true;
+				}
+			}
+			if (ambiguous) throw std::invalid_argument(name + "::" + type + " ambiguous shader layout:" + candidates);
+			if (!result && (!module.empty() || !path.empty()))
+				throw std::invalid_argument(name + "::" + type + " missing shader layout " + module + ":" + path);
+			return result;
+		}
+
 		ShaderCompilerSlang::target_layout::Layout const* FindTargetLayout(
 			std::string const& library, std::string const& module) const override
 		{
 			auto entry = libraries_.find(library);
 			if (entry == libraries_.end()) return nullptr;
-			auto const& layouts = entry->second.layouts;
+			auto const& layouts = *entry->second.layouts;
 			auto it = layouts.find(module);
 			return it == layouts.end() ? nullptr : &it->second;
 		}
 	protected:
+		template<class Block>
+		static void AttachLayout(Block& block, void const* owner, std::string const& library, ShaderLayoutRef layout)
+		{
+			block.SetShaderOwner(owner, library, std::move(layout));
+		}
 		Library const* FindLibrary(std::string const& name) const
 		{
 			auto it = libraries_.find(name);
@@ -341,7 +391,9 @@ namespace graphics_backend
 		struct Mounted
 		{
 			std::shared_ptr<Library> library;
-			ShaderCompilerSlang::target_layout::Modules layouts;
+			std::shared_ptr<ShaderCompilerSlang::target_layout::Modules> layouts =
+				std::make_shared<ShaderCompilerSlang::target_layout::Modules>();
+			std::shared_ptr<ShaderLibraryGeneration const> generation = std::make_shared<ShaderLibraryGeneration>();
 		};
 		std::map<std::string, Mounted> libraries_;
 	};
