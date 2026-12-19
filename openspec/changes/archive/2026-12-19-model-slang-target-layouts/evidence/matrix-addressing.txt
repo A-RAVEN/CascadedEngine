@@ -1,0 +1,272 @@
+data.dxil.asm
+;               row_major float2x3 basis_0;           ; Offset:   64
+;   } scene_constants_0;                              ; Offset:    0 Size:   260
+;           row_major float2x3 basis_0;               ; Offset:   40
+;   } $Element;                                       ; Offset:    0 Size:   200
+  %RawBufferLoad11 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 0, i8 1, i32 4), !dbg !128 ; line:54 col:18  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %RawBufferLoad = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 196, i8 1, i32 4), !dbg !128 ; line:54 col:18  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %16 = mul i32 %6, 64, !dbg !154 ; line:55 col:50
+  %17 = add i32 0, %16, !dbg !154 ; line:55 col:50
+  %18 = add i32 %17, 4, !dbg !154 ; line:55 col:50
+  %19 = mul i32 %10, 16, !dbg !154 ; line:55 col:50
+  %20 = add i32 %18, %19, !dbg !154 ; line:55 col:50
+  %21 = add i32 %20, 4, !dbg !154 ; line:55 col:50
+  %22 = add i32 %21, 4, !dbg !154 ; line:55 col:50
+  %RawBufferLoad1 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %22, i8 7, i32 4), !dbg !154 ; line:55 col:50  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %26 = mul i32 %6, 64, !dbg !155 ; line:55 col:73
+  %27 = add i32 0, %26, !dbg !155 ; line:55 col:73
+  %28 = add i32 %27, 36, !dbg !155 ; line:55 col:73
+  %29 = add i32 %28, 4, !dbg !155 ; line:55 col:73
+  %30 = add i32 %29, 0, !dbg !156 ; line:55 col:56
+  %31 = add i32 %29, 4, !dbg !156 ; line:55 col:56
+  %32 = add i32 %29, 8, !dbg !156 ; line:55 col:56
+  %RawBufferLoad2 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %30, i8 1, i32 4), !dbg !156 ; line:55 col:56  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %RawBufferLoad3 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %31, i8 1, i32 4), !dbg !156 ; line:55 col:56  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %RawBufferLoad4 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %32, i8 1, i32 4), !dbg !156 ; line:55 col:56  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %36 = mul i32 %6, 64, !dbg !158 ; line:55 col:108
+  %37 = add i32 0, %36, !dbg !158 ; line:55 col:108
+  %38 = add i32 %37, 36, !dbg !158 ; line:55 col:108
+  %39 = add i32 %38, 4, !dbg !158 ; line:55 col:108
+  %40 = add i32 %39, 12, !dbg !159 ; line:55 col:91
+  %41 = add i32 %39, 16, !dbg !159 ; line:55 col:91
+  %42 = add i32 %39, 20, !dbg !159 ; line:55 col:91
+  %RawBufferLoad5 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %40, i8 1, i32 4), !dbg !159 ; line:55 col:91  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %RawBufferLoad6 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %41, i8 1, i32 4), !dbg !159 ; line:55 col:91  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %RawBufferLoad7 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %42, i8 1, i32 4), !dbg !159 ; line:55 col:91  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %46 = mul i32 %6, 64, !dbg !161 ; line:55 col:152
+  %47 = add i32 0, %46, !dbg !161 ; line:55 col:152
+  %48 = add i32 %47, 4, !dbg !161 ; line:55 col:152
+  %49 = mul i32 %10, 16, !dbg !161 ; line:55 col:152
+  %50 = add i32 %48, %49, !dbg !161 ; line:55 col:152
+  %51 = add i32 %50, 4, !dbg !161 ; line:55 col:152
+  %RawBufferLoad8 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %51, i8 1, i32 4), !dbg !161 ; line:55 col:152  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %54 = mul i32 %6, 64, !dbg !163 ; line:55 col:190
+  %55 = add i32 0, %54, !dbg !163 ; line:55 col:190
+  %56 = add i32 %55, 4, !dbg !163 ; line:55 col:190
+  %RawBufferLoad9 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %56, i8 1, i32 4), !dbg !163 ; line:55 col:190  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %59 = mul i32 %6, 64, !dbg !165 ; line:55 col:216
+  %60 = add i32 0, %59, !dbg !165 ; line:55 col:216
+  %61 = add i32 %60, 60, !dbg !165 ; line:55 col:216
+  %62 = add i32 %61, 4, !dbg !165 ; line:55 col:216
+  %RawBufferLoad10 = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %scene_items_0_texture_structbuf, i32 %10, i32 %62, i8 1, i32 4), !dbg !165 ; line:55 col:216  ; RawBufferLoad(srv,index,elementOffset,mask,alignment)
+  %69 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 0), !dbg !179 ; line:64 col:35  ; CBufferLoadLegacy(handle,regIndex)
+  %73 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 16), !dbg !183 ; line:70 col:35  ; CBufferLoadLegacy(handle,regIndex)
+  %79 = mul i32 %6, 5, !dbg !188 ; line:76 col:42
+  %80 = add i32 1, %79, !dbg !188 ; line:76 col:42
+  %81 = add i32 %80, 1, !dbg !188 ; line:76 col:42
+  %82 = mul i32 %10, 1, !dbg !188 ; line:76 col:42
+  %83 = add i32 %81, %82, !dbg !188 ; line:76 col:42
+  %84 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 %83), !dbg !188 ; line:76 col:42  ; CBufferLoadLegacy(handle,regIndex)
+  %88 = mul i32 %6, 5, !dbg !189 ; line:76 col:57
+  %89 = add i32 1, %88, !dbg !189 ; line:76 col:57
+  %90 = add i32 %89, 3, !dbg !189 ; line:76 col:57
+  %91 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 %90), !dbg !190 ; line:76 col:48  ; CBufferLoadLegacy(handle,regIndex)
+  %95 = mul i32 %6, 5, !dbg !192 ; line:76 col:84
+  %96 = add i32 1, %95, !dbg !192 ; line:76 col:84
+  %97 = add i32 %96, 3, !dbg !192 ; line:76 col:84
+  %98 = add i32 %97, 1, !dbg !193 ; line:76 col:75
+  %99 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 %98), !dbg !193 ; line:76 col:75  ; CBufferLoadLegacy(handle,regIndex)
+  %103 = mul i32 %6, 5, !dbg !195 ; line:76 col:120
+  %104 = add i32 1, %103, !dbg !195 ; line:76 col:120
+  %105 = add i32 %104, 1, !dbg !195 ; line:76 col:120
+  %106 = mul i32 %10, 1, !dbg !195 ; line:76 col:120
+  %107 = add i32 %105, %106, !dbg !195 ; line:76 col:120
+  %108 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 %107), !dbg !195 ; line:76 col:120  ; CBufferLoadLegacy(handle,regIndex)
+  %111 = mul i32 %6, 5, !dbg !197 ; line:76 col:141
+  %112 = add i32 1, %111, !dbg !197 ; line:76 col:141
+  %113 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 %112), !dbg !197 ; line:76 col:141  ; CBufferLoadLegacy(handle,regIndex)
+  %116 = mul i32 %6, 5, !dbg !199 ; line:76 col:159
+  %117 = add i32 1, %116, !dbg !199 ; line:76 col:159
+  %118 = add i32 %117, 4, !dbg !199 ; line:76 col:159
+  %119 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %scene_constants_0_cbuffer, i32 %118), !dbg !199 ; line:76 col:159  ; CBufferLoadLegacy(handle,regIndex)
+declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32, %dx.types.Handle, i32, i32, i8, i32) #2
+declare %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32, %dx.types.Handle, i32) #2
+data.spirv.asm
+               OpMemberDecorate %Leaf_std430 0 Offset 0
+               OpMemberDecorate %Leaf_std430 1 Offset 16
+               OpDecorate %_arr_Leaf_std430_int_2 ArrayStride 32
+               OpMemberDecorate %_Array_std430_Leaf2 0 Offset 0
+               OpMemberDecorate %Node_std430 0 Offset 0
+               OpMemberDecorate %Node_std430 1 Offset 16
+               OpMemberDecorate %Node_std430 2 Offset 80
+               OpMemberDecorate %Node_std430 2 ColMajor
+               OpMemberDecorate %Node_std430 2 MatrixStride 16
+               OpMemberDecorate %Node_std430 3 Offset 112
+               OpDecorate %_arr_Node_std430_int_3 ArrayStride 128
+               OpMemberDecorate %_Array_std430_Node3 0 Offset 0
+               OpMemberDecorate %Tree_std430 0 Offset 0
+               OpMemberDecorate %Tree_std430 1 Offset 16
+               OpMemberDecorate %Tree_std430 2 Offset 400
+               OpDecorate %_runtimearr_Tree_std430 ArrayStride 416
+               OpMemberDecorate %StructuredBuffer 0 Offset 0
+               OpMemberDecorate %Leaf_std140 0 Offset 0
+               OpMemberDecorate %Leaf_std140 1 Offset 16
+               OpDecorate %_arr_Leaf_std140_int_2 ArrayStride 32
+               OpMemberDecorate %_Array_std140_Leaf2 0 Offset 0
+               OpMemberDecorate %Node_std140 0 Offset 0
+               OpMemberDecorate %Node_std140 1 Offset 16
+               OpMemberDecorate %Node_std140 2 Offset 80
+               OpMemberDecorate %Node_std140 2 ColMajor
+               OpMemberDecorate %Node_std140 2 MatrixStride 16
+               OpMemberDecorate %Node_std140 3 Offset 112
+               OpDecorate %_arr_Node_std140_int_3 ArrayStride 128
+               OpMemberDecorate %_Array_std140_Node3 0 Offset 0
+               OpMemberDecorate %Tree_std140 0 Offset 0
+               OpMemberDecorate %Tree_std140 1 Offset 16
+               OpMemberDecorate %Tree_std140 2 Offset 400
+        %184 = OpAccessChain %_ptr_Uniform_Tree_std430 %scene_items %int_0 %91
+        %221 = OpAccessChain %_ptr_Uniform_float %184 %int_0
+        %223 = OpAccessChain %_ptr_Function_float %107 %int_0
+        %227 = OpAccessChain %_ptr_Uniform__Array_std430_Node3 %184 %int_1
+        %229 = OpAccessChain %_ptr_Function__Array_std430_Node_logical3 %107 %int_1
+        %231 = OpAccessChain %_ptr_Uniform__arr_Node_std430_int_3 %227 %int_0
+        %232 = OpAccessChain %_ptr_Function__arr_Node_std430_logical_int_3 %229 %int_0
+        %234 = OpAccessChain %_ptr_Uniform_Node_std430 %231 %int_0
+        %236 = OpAccessChain %_ptr_Function_Node_std430_logical %232 %int_0
+        %237 = OpAccessChain %_ptr_Uniform_float %234 %int_0
+        %238 = OpAccessChain %_ptr_Function_float %236 %int_0
+        %242 = OpAccessChain %_ptr_Uniform__Array_std430_Leaf2 %234 %int_1
+        %244 = OpAccessChain %_ptr_Function__Array_std430_Leaf_logical2 %236 %int_1
+        %246 = OpAccessChain %_ptr_Uniform__arr_Leaf_std430_int_2 %242 %int_0
+        %247 = OpAccessChain %_ptr_Function__arr_Leaf_std430_logical_int_2 %244 %int_0
+        %249 = OpAccessChain %_ptr_Uniform_Leaf_std430 %246 %int_0
+        %251 = OpAccessChain %_ptr_Function_Leaf_std430_logical %247 %int_0
+        %252 = OpAccessChain %_ptr_Uniform_float %249 %int_0
+        %253 = OpAccessChain %_ptr_Function_float %251 %int_0
+        %257 = OpAccessChain %_ptr_Uniform_v3float %249 %int_1
+        %259 = OpAccessChain %_ptr_Function_v3float %251 %int_1
+        %262 = OpAccessChain %_ptr_Uniform_Leaf_std430 %246 %int_1
+        %263 = OpAccessChain %_ptr_Function_Leaf_std430_logical %247 %int_1
+        %264 = OpAccessChain %_ptr_Uniform_float %262 %int_0
+        %265 = OpAccessChain %_ptr_Function_float %263 %int_0
+        %268 = OpAccessChain %_ptr_Uniform_v3float %262 %int_1
+        %269 = OpAccessChain %_ptr_Function_v3float %263 %int_1
+        %273 = OpAccessChain %_ptr_Uniform_mat2v3float %234 %int_2
+        %275 = OpAccessChain %_ptr_Function_mat2v3float %236 %int_2
+        %278 = OpAccessChain %_ptr_Uniform_float %234 %int_3
+        %279 = OpAccessChain %_ptr_Function_float %236 %int_3
+        %282 = OpAccessChain %_ptr_Uniform_Node_std430 %231 %int_1
+        %283 = OpAccessChain %_ptr_Function_Node_std430_logical %232 %int_1
+        %284 = OpAccessChain %_ptr_Uniform_float %282 %int_0
+        %285 = OpAccessChain %_ptr_Function_float %283 %int_0
+        %288 = OpAccessChain %_ptr_Uniform__Array_std430_Leaf2 %282 %int_1
+        %289 = OpAccessChain %_ptr_Function__Array_std430_Leaf_logical2 %283 %int_1
+        %290 = OpAccessChain %_ptr_Uniform__arr_Leaf_std430_int_2 %288 %int_0
+        %291 = OpAccessChain %_ptr_Function__arr_Leaf_std430_logical_int_2 %289 %int_0
+        %292 = OpAccessChain %_ptr_Uniform_Leaf_std430 %290 %int_0
+        %293 = OpAccessChain %_ptr_Function_Leaf_std430_logical %291 %int_0
+        %294 = OpAccessChain %_ptr_Uniform_float %292 %int_0
+        %295 = OpAccessChain %_ptr_Function_float %293 %int_0
+        %298 = OpAccessChain %_ptr_Uniform_v3float %292 %int_1
+        %299 = OpAccessChain %_ptr_Function_v3float %293 %int_1
+        %302 = OpAccessChain %_ptr_Uniform_Leaf_std430 %290 %int_1
+        %303 = OpAccessChain %_ptr_Function_Leaf_std430_logical %291 %int_1
+        %304 = OpAccessChain %_ptr_Uniform_float %302 %int_0
+        %305 = OpAccessChain %_ptr_Function_float %303 %int_0
+        %308 = OpAccessChain %_ptr_Uniform_v3float %302 %int_1
+        %309 = OpAccessChain %_ptr_Function_v3float %303 %int_1
+        %312 = OpAccessChain %_ptr_Uniform_mat2v3float %282 %int_2
+        %313 = OpAccessChain %_ptr_Function_mat2v3float %283 %int_2
+        %316 = OpAccessChain %_ptr_Uniform_float %282 %int_3
+        %317 = OpAccessChain %_ptr_Function_float %283 %int_3
+        %320 = OpAccessChain %_ptr_Uniform_Node_std430 %231 %int_2
+        %321 = OpAccessChain %_ptr_Function_Node_std430_logical %232 %int_2
+        %322 = OpAccessChain %_ptr_Uniform_float %320 %int_0
+        %323 = OpAccessChain %_ptr_Function_float %321 %int_0
+        %326 = OpAccessChain %_ptr_Uniform__Array_std430_Leaf2 %320 %int_1
+        %327 = OpAccessChain %_ptr_Function__Array_std430_Leaf_logical2 %321 %int_1
+        %328 = OpAccessChain %_ptr_Uniform__arr_Leaf_std430_int_2 %326 %int_0
+        %329 = OpAccessChain %_ptr_Function__arr_Leaf_std430_logical_int_2 %327 %int_0
+        %330 = OpAccessChain %_ptr_Uniform_Leaf_std430 %328 %int_0
+        %331 = OpAccessChain %_ptr_Function_Leaf_std430_logical %329 %int_0
+        %332 = OpAccessChain %_ptr_Uniform_float %330 %int_0
+        %333 = OpAccessChain %_ptr_Function_float %331 %int_0
+        %336 = OpAccessChain %_ptr_Uniform_v3float %330 %int_1
+        %337 = OpAccessChain %_ptr_Function_v3float %331 %int_1
+        %340 = OpAccessChain %_ptr_Uniform_Leaf_std430 %328 %int_1
+        %341 = OpAccessChain %_ptr_Function_Leaf_std430_logical %329 %int_1
+        %342 = OpAccessChain %_ptr_Uniform_float %340 %int_0
+        %343 = OpAccessChain %_ptr_Function_float %341 %int_0
+        %346 = OpAccessChain %_ptr_Uniform_v3float %340 %int_1
+        %347 = OpAccessChain %_ptr_Function_v3float %341 %int_1
+        %350 = OpAccessChain %_ptr_Uniform_mat2v3float %320 %int_2
+        %351 = OpAccessChain %_ptr_Function_mat2v3float %321 %int_2
+        %354 = OpAccessChain %_ptr_Uniform_float %320 %int_3
+        %355 = OpAccessChain %_ptr_Function_float %321 %int_3
+        %358 = OpAccessChain %_ptr_Uniform_float %184 %int_2
+        %359 = OpAccessChain %_ptr_Function_float %107 %int_2
+        %400 = OpAccessChain %_ptr_Function_float %_dbgvar_t %int_0
+        %404 = OpAccessChain %_ptr_Function__arr_Node_int_3 %_dbgvar_t %int_1
+        %407 = OpAccessChain %_ptr_Function_float %_dbgvar_t %int_2
+        %426 = OpAccessChain %_ptr_Function_Node_std430_logical %120 %92
+        %443 = OpAccessChain %_ptr_Function_float %_dbgvar_n %int_0
+        %447 = OpAccessChain %_ptr_Function__arr_Leaf_int_2 %_dbgvar_n %int_1
+        %450 = OpAccessChain %_ptr_Function_mat2v3float %_dbgvar_n %int_2
+        %453 = OpAccessChain %_ptr_Function_float %_dbgvar_n %int_3
+        %462 = OpAccessChain %_ptr_Function_Leaf_std430_logical %122 %93
+        %466 = OpAccessChain %_ptr_Function_float %_dbgvar_l %int_0
+        %469 = OpAccessChain %_ptr_Function_v3float %_dbgvar_l %int_1
+        %534 = OpAccessChain %_ptr_Uniform_float %scene_constants %int_0
+        %537 = OpAccessChain %_ptr_Uniform__Array_std140_Node3 %scene_constants %int_1
+        %539 = OpAccessChain %_ptr_Uniform__arr_Node_std140_int_3 %537 %int_0
+        %541 = OpAccessChain %_ptr_Uniform_Node_std140 %539 %int_0
+        %542 = OpAccessChain %_ptr_Uniform_float %541 %int_0
+        %545 = OpAccessChain %_ptr_Uniform__Array_std140_Leaf2 %541 %int_1
+        %547 = OpAccessChain %_ptr_Uniform__arr_Leaf_std140_int_2 %545 %int_0
+        %549 = OpAccessChain %_ptr_Uniform_Leaf_std140 %547 %int_0
+        %550 = OpAccessChain %_ptr_Uniform_float %549 %int_0
+        %552 = OpAccessChain %_ptr_Uniform_v3float %549 %int_1
+        %555 = OpAccessChain %_ptr_Uniform_Leaf_std140 %547 %int_1
+        %556 = OpAccessChain %_ptr_Uniform_float %555 %int_0
+        %558 = OpAccessChain %_ptr_Uniform_v3float %555 %int_1
+        %562 = OpAccessChain %_ptr_Uniform_mat2v3float %541 %int_2
+        %564 = OpAccessChain %_ptr_Uniform_float %541 %int_3
+        %567 = OpAccessChain %_ptr_Uniform_Node_std140 %539 %int_1
+        %568 = OpAccessChain %_ptr_Uniform_float %567 %int_0
+        %570 = OpAccessChain %_ptr_Uniform__Array_std140_Leaf2 %567 %int_1
+        %571 = OpAccessChain %_ptr_Uniform__arr_Leaf_std140_int_2 %570 %int_0
+        %572 = OpAccessChain %_ptr_Uniform_Leaf_std140 %571 %int_0
+        %573 = OpAccessChain %_ptr_Uniform_float %572 %int_0
+        %575 = OpAccessChain %_ptr_Uniform_v3float %572 %int_1
+        %578 = OpAccessChain %_ptr_Uniform_Leaf_std140 %571 %int_1
+        %579 = OpAccessChain %_ptr_Uniform_float %578 %int_0
+        %581 = OpAccessChain %_ptr_Uniform_v3float %578 %int_1
+        %585 = OpAccessChain %_ptr_Uniform_mat2v3float %567 %int_2
+        %587 = OpAccessChain %_ptr_Uniform_float %567 %int_3
+        %590 = OpAccessChain %_ptr_Uniform_Node_std140 %539 %int_2
+        %591 = OpAccessChain %_ptr_Uniform_float %590 %int_0
+        %593 = OpAccessChain %_ptr_Uniform__Array_std140_Leaf2 %590 %int_1
+        %594 = OpAccessChain %_ptr_Uniform__arr_Leaf_std140_int_2 %593 %int_0
+        %595 = OpAccessChain %_ptr_Uniform_Leaf_std140 %594 %int_0
+        %596 = OpAccessChain %_ptr_Uniform_float %595 %int_0
+        %598 = OpAccessChain %_ptr_Uniform_v3float %595 %int_1
+        %601 = OpAccessChain %_ptr_Uniform_Leaf_std140 %594 %int_1
+        %602 = OpAccessChain %_ptr_Uniform_float %601 %int_0
+        %604 = OpAccessChain %_ptr_Uniform_v3float %601 %int_1
+        %608 = OpAccessChain %_ptr_Uniform_mat2v3float %590 %int_2
+        %610 = OpAccessChain %_ptr_Uniform_float %590 %int_3
+        %614 = OpAccessChain %_ptr_Uniform_float %scene_constants %int_2
+        %622 = OpAccessChain %_ptr_Function_float %_dbgvar_t_0 %int_0
+        %625 = OpAccessChain %_ptr_Function__arr_Node_int_3 %_dbgvar_t_0 %int_1
+        %628 = OpAccessChain %_ptr_Function_float %_dbgvar_t_0 %int_2
+        %641 = OpAccessChain %_ptr_Uniform_Node_std140 %539 %488
+        %642 = OpAccessChain %_ptr_Uniform_float %641 %int_0
+        %644 = OpAccessChain %_ptr_Uniform__Array_std140_Leaf2 %641 %int_1
+        %645 = OpAccessChain %_ptr_Uniform__arr_Leaf_std140_int_2 %644 %int_0
+        %646 = OpAccessChain %_ptr_Uniform_Leaf_std140 %645 %int_0
+        %647 = OpAccessChain %_ptr_Uniform_float %646 %int_0
+        %649 = OpAccessChain %_ptr_Uniform_v3float %646 %int_1
+        %652 = OpAccessChain %_ptr_Uniform_Leaf_std140 %645 %int_1
+        %653 = OpAccessChain %_ptr_Uniform_float %652 %int_0
+        %655 = OpAccessChain %_ptr_Uniform_v3float %652 %int_1
+        %659 = OpAccessChain %_ptr_Uniform_mat2v3float %641 %int_2
+        %661 = OpAccessChain %_ptr_Uniform_float %641 %int_3
+        %663 = OpAccessChain %_ptr_Function_float %_dbgvar_n_0 %int_0
+        %666 = OpAccessChain %_ptr_Function__arr_Leaf_int_2 %_dbgvar_n_0 %int_1
+        %669 = OpAccessChain %_ptr_Function_mat2v3float %_dbgvar_n_0 %int_2
+        %672 = OpAccessChain %_ptr_Function_float %_dbgvar_n_0 %int_3
+        %678 = OpAccessChain %_ptr_Uniform_Leaf_std140 %645 %489
+        %679 = OpAccessChain %_ptr_Uniform_float %678 %int_0
+        %681 = OpAccessChain %_ptr_Uniform_v3float %678 %int_1
+        %683 = OpAccessChain %_ptr_Function_float %_dbgvar_l_0 %int_0
+        %686 = OpAccessChain %_ptr_Function_v3float %_dbgvar_l_0 %int_1

@@ -15,6 +15,7 @@
 //#include <LibraryExportCommon.h>
 #include "TestPrint.h"
 #include "ParameterLayout.h"
+#include "LinkedTargetLayout.h"
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 
@@ -117,11 +118,17 @@ namespace ShaderCompilerSlang
 
 		virtual void Compile() override
 		{
-			DoCompile();
+			try { DoCompile(); }
+			catch (std::exception const& error) { m_ErrorList.emplace_back(error.what()); }
 		}
 
 		// Tool-only reflection uses the same session, link and code generation as the library importer.
-		std::string CompileLayout()
+		target_layout::Layout const& GetTargetLayout(EShaderTargetType target) const override
+		{
+			return m_TargetLayouts.at(target);
+		}
+
+		std::string CompileLayout() override
 		{
 			if (m_TargetDescs.size() != 1) throw std::runtime_error("Expected one reflection target");
 			std::string json;
@@ -170,6 +177,7 @@ namespace ShaderCompilerSlang
 		castl::map<castl::string, castl::string> m_Macros;
 		castl::vector<castl::string> m_ModuleNames;
 		castl::vector<castl::string> m_ErrorList;
+		std::map<EShaderTargetType, target_layout::Layout> m_TargetLayouts;
 		castl::vector<ShaderCompileTargetResult> m_CompileResults;
 		castl::vector<CompilerOptionEntry> m_CompilerOptionEntries = { 
 			CompilerOptionEntry{ CompilerOptionName::VulkanUseEntryPointName , CompilerOptionValue{ CompilerOptionValueKind::Int, 1 }} ,
@@ -1420,6 +1428,7 @@ namespace ShaderCompilerSlang
 			if (!checkStage(SLANG_SUCCEEDED(linkStatus) && linkedProgram, "Slang could not link the shader program"))
 				return;
 			m_CompileResults.clear();
+			m_TargetLayouts.clear();
 			m_CompileResults.reserve(m_TargetDescs.size());
 			for (int targetIndex = 0; targetIndex < m_TargetDescs.size(); ++targetIndex)
 			{
@@ -1562,6 +1571,12 @@ namespace ShaderCompilerSlang
 				}
 
 
+				if (outputTargetResult.targetType != EShaderTargetType::eHLSL)
+				{
+					auto target = outputTargetResult.targetType;
+					m_TargetLayouts.emplace(target, target_layout::Build(layout,
+						target == EShaderTargetType::eSpirV ? "spirv" : "dxil"));
+				}
 				if (parameterLayout)
 				{
 					if (!entryPointCount) throw std::runtime_error("No shader entry points");
@@ -1616,6 +1631,7 @@ namespace ShaderCompilerSlang
 			m_Macros.clear();
 			m_ModuleNames.clear();
 			m_ErrorList.clear();
+			m_TargetLayouts.clear();
 			m_CompileResults.clear();
 		}
 
@@ -1682,7 +1698,7 @@ namespace ShaderCompilerSlang
 	};
 	//CA_LIBRARY_INSTANCE_LOADING_FUNCTIONS(IShaderCompilerManager, ShaderCompilerManager);
 
-	// Keep this private extension out of the public vtable and serialized library.
+	// Backwards-compatible export for standalone v1 reflection clients.
 	extern "C" __declspec(dllexport) bool ExportParameterLayout(
 		IShaderCompiler* compiler, void* context, void (*receive)(void*, const char*)) noexcept
 	{

@@ -1,16 +1,16 @@
 """Verify linked Slang layout keys, binding maps and atomic shader library publication."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
 import tempfile
 
-from check_shader_layouts import MODULE, PROBE, ROOT, SCENE, check, fields, invoke, reflect
+from check_shader_layouts import MODULE, PROBE, fields, reflect
+from shader_target_layouts import (DEFAULT_BIN, ROOT, SCENE, TARGETS, artifact, check, check_scene_nodes,
+                                   decode_library, invoke, reflect_document)
 
 
-TARGETS = (("spirv", "Vulkan"), ("dxil", "D3D12"))
 COMPATIBLE = "Shaders/Compatible.slang"
 
 
@@ -130,17 +130,8 @@ def check_scene_keys(binary, workspace, variants):
     check(base_keys["spirv"] == base_keys["dxil"], f"SceneColor layout keys differ across targets: {base_keys}")
 
 
-def artifact(library, manifest, backend):
-    payload = library.read_bytes()
-    metadata = manifest.read_bytes()
-    digest = hashlib.sha256(payload).hexdigest().encode("ascii")
-    expected = [b"shLib-v2", backend.lower().encode("ascii"), digest]
-    check(payload and metadata.split() == expected, f"{backend}: invalid v2 library or manifest {manifest}")
-    return payload, metadata
-
-
 def check_publication(binary, workspace, variants):
-    for _, backend in TARGETS:
+    for target, backend in TARGETS:
         project = workspace / backend
         content = project / "CAResources"
         assets = project / "CAAssets"
@@ -152,21 +143,90 @@ def check_publication(binary, workspace, variants):
 
         write_scene(content, {MODULE: variants[MODULE]})
         invoke(binary, *command)
-        single_library, _ = artifact(library, manifest, backend)
+        single_library, _ = artifact(assets, backend)
 
-        second = write_shader(content, "Shaders/AlternateScene.slang", variants["Shaders/ColorOnly.slang"])
+        alternate = "Shaders/AlternateScene.slang"
+        second = write_shader(content, alternate, variants["Shaders/ColorOnly.slang"])
         invoke(binary, *command)
-        previous = artifact(library, manifest, backend)
-        check(previous[0] != single_library, f"{backend}: adding a same-layout module did not publish a new library")
+        compatible = artifact(assets, backend)
+        check(compatible[0] != single_library, f"{backend}: adding a same-layout module did not publish a new library")
+        _, modules = decode_library(compatible[0], target)
+        check(set(modules) == {MODULE, alternate}, f"{backend}: compatible module missing")
 
-        second.write_text(variants["Shaders/FieldDrift.slang"], encoding="utf-8")
+        def check_drift(previous, changed):
+            message = invoke(binary, *command, success=False)
+            conflict = [line.strip() for line in message.splitlines() if "layout conflict" in line.casefold()]
+            check(conflict, f"{backend}: missing layout conflict diagnostic\n{message[-1800:]}")
+            detail = " ".join(conflict)
+            check(Path(changed).stem in detail and any(Path(name).stem in detail for name in modules if name != changed)
+                  and ("sceneParams" in detail or "SceneParameters" in detail),
+                  f"{backend}: conflict missing module or block path: {detail}")
+            check((library.read_bytes(), manifest.read_bytes()) == previous,
+                  f"{backend}: rejected import replaced its prior library or manifest")
+            print(f"{backend}: prior library and manifest preserved on rejection")
+            print("\n".join(conflict))
+
+        drift = "Shaders/FieldDrift.slang"
+        second.write_text(variants[drift], encoding="utf-8")
+        check_drift(compatible, alternate)
+        second.write_text(variants["Shaders/ColorOnly.slang"], encoding="utf-8")
+        column = "Shaders/ColumnMajor.slang"
+        write_shader(content, column, variants[column])
+        invoke(binary, *command)
+        previous = artifact(assets, backend)
+        _, modules = decode_library(previous[0], target)
+        check(set(modules) == {MODULE, alternate, column}, f"{backend}: missing matrix variant")
+        for name, layout in modules.items():
+            check_scene_nodes(layout, "column" if name == column else "row")
+            reflected = reflect_document(binary, target, content, name, project / "layout.json")
+            check(layout == reflected["targetLayout"], f"{backend} {name}: lost per-module layout")
+        print(f"{backend}: same-layout and column-major variants published together")
+
+        write_shader(content, drift, variants[drift])
+        check_drift(previous, drift)
+
+
+def check_unknown_between_variants(binary, workspace):
+    # ConstantBuffer does not get the legacy ParameterBlock layoutKey.
+    # A known A and an unkeyed instance of the same type must not hide a
+    # third declaration that changes field semantics without changing size.
+    source = """struct Payload {{ {scalar} marker; }};
+{container}<Payload> params;
+[shader("fragment")] float4 frag() : SV_Target {{ return float4(params.marker, 0, 0, 1); }}
+"""
+    for target, backend in TARGETS:
+        project = workspace / ("merge-" + backend)
+        content = project / "Content"
+        assets = project / "assets"
+        command = (binary.parent / f"{backend}RenderBackend.dll", content, assets)
+        for name, container in (("A", "ParameterBlock"), ("Middle", "ConstantBuffer"), ("Z", "ParameterBlock")):
+            shader = f"Shaders/{name}.slang"
+            write_shader(content, shader, source.format(scalar="float", container=container))
+            doc = reflect_document(binary, target, content, shader, project / "check.json")
+            ty = doc["layout"]["parameters"][0]["type"]
+            check(ty["kind"] == container[0].lower() + container[1:], ty)
+            check(bool(ty.get("layoutKey")) == (name != "Middle"), ty)
+        invoke(binary, *command)
+        previous = artifact(assets, backend)
+        write_shader(content, "Shaders/Z.slang", source.format(scalar="int", container="ParameterBlock"))
         message = invoke(binary, *command, success=False)
-        conflict = [line.strip() for line in message.splitlines() if "layout conflict" in line.casefold()]
-        check(conflict, f"{backend}: missing layout conflict diagnostic\n{message[-1800:]}")
-        check((library.read_bytes(), manifest.read_bytes()) == previous,
-              f"{backend}: rejected import replaced its prior library or manifest")
-        print(f"{backend}: same-layout module published, prior library and manifest preserved on rejection")
-        print("\n".join(conflict))
+        check("layout conflict" in message and "Payload" in message, message[-1300:])
+        check(previous == artifact(assets, backend), f"{backend}: unkeyed merge replaced valid output")
+        print(backend, "known / unkeyed / incompatible declaration rejected without publication")
+        # A by-value struct is publicly queryable even without its own legacy key.
+        nested = """struct Payload { float marker; };
+struct Outer { Payload child; };
+ParameterBlock<Outer> params;
+[shader("fragment")] float4 frag() : SV_Target { return float4(params.child.marker, 0, 0, 1); }
+"""
+        write_shader(content, "Shaders/Z.slang", nested)
+        invoke(binary, *command)
+        previous = artifact(assets, backend)
+        write_shader(content, "Shaders/Z.slang", nested.replace("float marker", "int marker"))
+        message = invoke(binary, *command, success=False)
+        check("layout conflict" in message and "Payload" in message and "Z.slang" in message, message[-1300:])
+        check(previous == artifact(assets, backend), f"{backend}: nested conflict replaced valid output")
+        print(backend, "conflicting nested public declaration rejected without publication")
 
 
 def run(bin_dir):
@@ -182,9 +242,10 @@ def run(bin_dir):
         variants = scene_variants()
         check_scene_keys(binary, workspace, variants)
         check_publication(binary, workspace, variants)
+        check_unknown_between_variants(binary, workspace)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin", type=Path, default=ROOT / "out/build/x64-relWithDebugInfo/bin")
+    parser.add_argument("--bin", type=Path, default=DEFAULT_BIN)
     run(parser.parse_args().bin)

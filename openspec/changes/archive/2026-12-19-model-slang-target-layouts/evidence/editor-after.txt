@@ -1,0 +1,82 @@
+shader-editor-vulkan-0thiv2vy/absent.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1842, "exit_code": 0}]
+shader-editor-vulkan-0thiv2vy/compile-error.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1874, "exit_code": 0}]
+shader-editor-vulkan-0thiv2vy/red.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1983, "exit_code": 0}]
+Editor shader case red RT=(255,0,0,255) UI=(255,0,0,255)
+shader-editor-vulkan-0thiv2vy/fallback.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1917, "exit_code": 0}]
+Editor shader case fallback RT=(255,0,0,255) UI=(255,0,0,255)
+shader-editor-vulkan-0thiv2vy/corrupt.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1970, "exit_code": 0}]
+shader-editor-vulkan-0thiv2vy/green.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2078, "exit_code": 0}]
+Editor shader case green RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-vulkan-0thiv2vy/mixed.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1958, "exit_code": 0}]
+Editor shader case mixed RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-vulkan-0thiv2vy/custom-block.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2062, "exit_code": 0}]
+Editor shader case green RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-vulkan-0thiv2vy/layout-drift.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1963, "exit_code": 0}]
+Editor shader case layout-drift RT=(0,0,0,255) UI=(0,0,0,255)
+shell_scene_error=Preview_viewport_2:_Entity_Mesh_(shader-mesh),_shader_'Project::Shaders/SceneColor':_Shader_layout_mismatch_SceneParameters_(sceneParams):_expected_93ceed961c6312d8,_actual_1277b40d3744a172._Regenerate_shader_parameters.
+shader-editor-vulkan-0thiv2vy/third.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2124, "exit_code": 0}]
+Editor shader case third RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-vulkan-0thiv2vy/v2-layout.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2043, "exit_code": 0}]
+Editor shader case third RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-vulkan-0thiv2vy/v2-drift.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1967, "exit_code": 0}]
+Editor shader case v2-drift RT=(0,0,0,255) UI=(0,0,0,255)
+shell_scene_error=Preview_viewport_2:_Entity_Mesh_(shader-mesh),_shader_'Example::Shaders/SceneColor':_Shader_layout_mismatch_Example::SceneParameters_(sceneParams):_expected_1277b40d3744a172,_actual_93ceed961c6312d8._Regenerate_shader_parameters.
+column-major GameScripts.dll 36c171f5a769ddd4d0bc0f16a2dfb4d02b52f66d7c56472083d118bc2d5000d1
+column-major SceneColor.g.cs 2330af11826eb43f44a6ea90c6df9f14ca63afc606a33ff958f1f2ab15b50505
+shader-editor-vulkan-0thiv2vy/legacy-layout.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 1922, "exit_code": 0}]
+Editor shader case legacy-layout RT=(0,0,0,255) UI=(0,0,0,255)
+shell_scene_error=Preview_viewport_2:_Entity_Mesh_(shader-mesh),_shader_'Example::Shaders/SceneColor':_Shader_layout_mismatch_Example::SceneParameters_(sceneParams):_expected_93ceed961c6312d8,_actual_0000000000000000._Reimport_the_shader_library.
+shader-editor-d3d12-viaxb_ki/absent.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2300, "exit_code": 0}]
+shader-editor-d3d12-viaxb_ki/compile-error.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2360, "exit_code": 0}]
+shader-editor-d3d12-viaxb_ki/red.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2478, "exit_code": 0}]
+Editor shader case red RT=(255,0,0,255) UI=(255,0,0,255)
+shader-editor-d3d12-viaxb_ki/fallback.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2316, "exit_code": 0}]
+Editor shader case fallback RT=(255,0,0,255) UI=(255,0,0,255)
+shader-editor-d3d12-viaxb_ki/corrupt.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2342, "exit_code": 0}]
+shader-editor-d3d12-viaxb_ki/green.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2735, "exit_code": 0}]
+Editor shader case green RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-d3d12-viaxb_ki/mixed.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2390, "exit_code": 0}]
+Editor shader case mixed RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-d3d12-viaxb_ki/custom-block.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2676, "exit_code": 0}]
+Editor shader case green RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-d3d12-viaxb_ki/layout-drift.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2379, "exit_code": 0}]
+Editor shader case layout-drift RT=(0,0,0,255) UI=(0,0,0,255)
+shell_scene_error=Preview_viewport_2:_Entity_Mesh_(shader-mesh),_shader_'Project::Shaders/SceneColor':_Shader_layout_mismatch_SceneParameters_(sceneParams):_expected_93ceed961c6312d8,_actual_1277b40d3744a172._Regenerate_shader_parameters.
+shader-editor-d3d12-viaxb_ki/third.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2578, "exit_code": 0}]
+Editor shader case third RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-d3d12-viaxb_ki/v2-layout.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2687, "exit_code": 0}]
+Editor shader case third RT=(0,255,0,255) UI=(0,255,0,255)
+shader-editor-d3d12-viaxb_ki/v2-drift.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2464, "exit_code": 0}]
+Editor shader case v2-drift RT=(0,0,0,255) UI=(0,0,0,255)
+shell_scene_error=Preview_viewport_2:_Entity_Mesh_(shader-mesh),_shader_'Example::Shaders/SceneColor':_Shader_layout_mismatch_Example::SceneParameters_(sceneParams):_expected_1277b40d3744a172,_actual_93ceed961c6312d8._Regenerate_shader_parameters.
+column-major GameScripts.dll 2ea89511e184e4f05a8c6437048b0375048a3b86673c8387dbbec2b273a33e51
+column-major SceneColor.g.cs 2330af11826eb43f44a6ea90c6df9f14ca63afc606a33ff958f1f2ab15b50505
+shader-editor-d3d12-viaxb_ki/legacy-layout.json
+[{"name": "TestEditorAgentControl", "status": "pass", "duration_ms": 2391, "exit_code": 0}]
+Editor shader case legacy-layout RT=(0,0,0,255) UI=(0,0,0,255)
+shell_scene_error=Preview_viewport_2:_Entity_Mesh_(shader-mesh),_shader_'Example::Shaders/SceneColor':_Shader_layout_mismatch_Example::SceneParameters_(sceneParams):_expected_93ceed961c6312d8,_actual_0000000000000000._Reimport_the_shader_library.

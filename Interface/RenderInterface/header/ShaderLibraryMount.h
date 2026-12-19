@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <ShaderTargetLayout.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -42,6 +43,15 @@ namespace graphics_backend
 		virtual ~IShaderLibraryMounts() = default;
 		virtual ShaderMountResult MountShaderLibrary(std::string const& name, std::filesystem::path const& file,
 			std::filesystem::path const& manifest) = 0;
+		// Missing on historical libraries. The module is relative to the content root with .slang extension.
+		virtual ShaderCompilerSlang::target_layout::Layout const* FindTargetLayout(
+			std::string const& library, std::string const& module) const = 0;
+		ShaderCompilerSlang::target_layout::Layout const& RequireTargetLayout(
+			std::string const& library, std::string const& module) const
+		{
+			if (auto result = FindTargetLayout(library, module)) return *result;
+			throw std::runtime_error(library + "::" + module + ": missing target layout. Reimport the shader library.");
+		}
 		virtual std::string ProjectImportError() const = 0;
 	};
 

@@ -1,5 +1,7 @@
 #pragma once
 #include "ShaderLibraryMount.h"
+#include "Common.h"
+#include <ShaderLayoutContract.h>
 #include <CACore/CAHash.h>
 #include <CodeGenSerialization.h>
 #include <cstdint>
@@ -14,6 +16,70 @@ namespace graphics_backend
 {
 	namespace shader_library_detail
 	{
+		namespace tl = ShaderCompilerSlang::target_layout;
+
+		inline std::string StageName(ECompileShaderType stage)
+		{
+			using enum ECompileShaderType;
+			switch (stage)
+			{
+			case eVert: return "vertex";
+			case eTessCtr: return "hull";
+			case eTessEvl: return "domain";
+			case eGeom: return "geometry";
+			case eFrag: return "fragment";
+			case eComp: return "compute";
+			case eMesh: return "mesh";
+			case eRaygen: return "rayGeneration";
+			case eAnyhit: return "anyHit";
+			case eClosehit: return "closestHit";
+			case eMiss: return "miss";
+			case eIntersect: return "intersection";
+			case eCallable: return "callable";
+			case eTask: case eAmplification: return "amplification";
+			default: throw std::runtime_error("Invalid shader program stage");
+			}
+		}
+
+		// The public block type, not the file name or binding slot, identifies
+		// a declaration shared by multiple modules in this library.
+		class Declarations
+		{
+			struct Record
+			{
+				tl::Contract contract;
+				std::string module;
+			};
+			std::map<std::string, Record> names_;
+		public:
+			template<class Table>
+			void Check(std::string const& module, tl::Layout const& layout, Table const& published)
+			{
+				tl::Validate(layout, module);
+				std::set<std::string> required;
+				for (auto const& [name, data] : published)
+					if (std::string_view(name.c_str()) != "__Root") required.emplace(name.c_str());
+				std::set<std::string> found;
+				for (size_t i = 0; i < layout.nodes.size(); ++i)
+				{
+					auto const& n = layout.nodes[i];
+					// ReflectTypeLayouts publishes nested by-value structs as well as blocks.
+					if (n.kind != "struct" || !required.contains(n.typeName) || n.path.starts_with("entries.") ||
+						n.path.find("[record]") != std::string::npos) continue;
+					found.emplace(n.typeName);
+					auto contract = tl::Describe(layout, i);
+					auto it = names_.find(n.typeName);
+					if (it == names_.end())
+						names_.emplace(n.typeName, Record{std::move(contract), module});
+					else if (it->second.contract.logical != contract.logical)
+						throw std::runtime_error(module + ": " + n.path + ": layout conflict for " +
+							n.typeName + " with " + it->second.module);
+				}
+				for (auto const& name : required)
+					if (!found.contains(name)) throw std::runtime_error(module + ": missing public layout " + name);
+			}
+		};
+
 		// A zero key preserves the legacy lookup but cannot prove compatibility.
 		// Track known keys independently so an unknown variant cannot mask a conflict.
 		class LayoutMerge
@@ -21,7 +87,7 @@ namespace graphics_backend
 		public:
 			template<class Map>
 			bool Add(Map& table, typename Map::key_type const& name, typename Map::mapped_type const& data,
-				std::string_view shader)
+				std::string_view shader, bool verifiedDeclaration = false)
 			{
 				const auto key = data.m_ParameterLayoutKey;
 				if (key != 0)
@@ -29,9 +95,16 @@ namespace graphics_backend
 					const auto* lookupName = name.c_str();
 					if (!lookupName || !*lookupName)
 						throw std::runtime_error(std::string(shader) + ": keyed shader layout has no name");
-					auto [where, added] = known_.try_emplace(lookupName, key, shader);
+					auto [where, added] = known_.try_emplace(lookupName, key, shader, verifiedDeclaration);
 					if (!added && where->second.key != key)
 					{
+						// Only a fully compared v3 declaration allows physical variants.
+						// Do not advertise the first variant's legacy key for the whole name.
+						if (verifiedDeclaration && where->second.verified)
+						{
+							table.at(name).m_ParameterLayoutKey = 0;
+							return false;
+						}
 						const auto* typeName = data.m_TypeName.c_str();
 						throw std::runtime_error(std::string(shader) + ": layout conflict for " +
 							(typeName && *typeName ? typeName : lookupName) +
@@ -52,9 +125,10 @@ namespace graphics_backend
 		private:
 			struct KnownLayout
 			{
-				KnownLayout(std::uint64_t key, std::string_view shader) : key(key), shader(shader) {}
+				KnownLayout(std::uint64_t key, std::string_view shader, bool verified) : key(key), shader(shader), verified(verified) {}
 				std::uint64_t key;
 				std::string shader;
+				bool verified;
 			};
 			std::map<std::string, KnownLayout> known_;
 		};
@@ -63,14 +137,15 @@ namespace graphics_backend
 	template<class Library>
 	struct ShaderLibraryArtifact
 	{
+		using Modules = ShaderCompilerSlang::target_layout::Modules;
 		static std::shared_ptr<Library> Read(std::filesystem::path const& file,
-			std::filesystem::path const& manifest, std::string_view backend, std::string& digest)
+			std::filesystem::path const& manifest, std::string_view backend, std::string& digest, Modules* descriptions = nullptr)
 		{
 			std::ifstream header(manifest);
 			if (!header) throw std::runtime_error("Missing manifest " + manifest.string() + ". Reimport shader sources.");
 			std::string version, target, expected, extra;
 			if (!(header >> version >> target >> expected) ||
-				(version != "shLib-v1" && version != "shLib-v2") || header >> extra)
+				(version != "shLib-v1" && version != "shLib-v2" && version != "shLib-v3") || header >> extra)
 				throw std::runtime_error("Invalid shader manifest: " + manifest.string());
 			if (target != backend) throw std::runtime_error("Manifest targets " + target);
 			std::ifstream input(file, std::ios::binary | std::ios::ate);
@@ -85,15 +160,47 @@ namespace graphics_backend
 			auto lib = std::make_shared<Library>();
 			size_t pos = 0;
 			Reader reader(bytes, pos);
-			if (!ReadTables(reader, *lib, version == "shLib-v1") || !reader.ok() || pos != bytes.size())
+			if (!ReadTables(reader, *lib, version == "shLib-v1") || !reader.ok() || pos > bytes.size())
 				throw std::runtime_error("Invalid serialized shader library");
+			Modules layouts;
+			if (version == "shLib-v3")
+			{
+				layouts = ShaderCompilerSlang::target_layout::DecodeLayouts(
+					std::span<unsigned char const>(bytes).subspan(pos));
+				if (layouts.size() != lib->m_ShaderFiles.size())
+					throw std::runtime_error("Shader layout module count mismatch");
+				shader_library_detail::Declarations declarations;
+				for (auto const& [name, layout] : layouts)
+				{
+					std::filesystem::path module(name);
+					if (module.has_root_path() || module.extension() != ".slang" ||
+						module.lexically_normal().generic_string() != name || *module.begin() == ".." ||
+						layout.target != (backend == "vulkan" ? "spirv" : "dxil"))
+						throw std::runtime_error("Invalid shader layout module or target: " + name);
+					module.replace_extension();
+					auto file = lib->m_ShaderFiles.find(module);
+					if (file == lib->m_ShaderFiles.end() ||
+						layout.entries.size() != file->second.entryPointToShaderProgram.size())
+						throw std::runtime_error("Invalid shader layout entries for " + name);
+					for (auto const& entry : file->second.entryPointToShaderProgram)
+					{
+						auto expectedEntry = shader_library_detail::StageName(entry.shaderType) + ":" + entry.entryPointName.c_str();
+						if (std::find(layout.entries.begin(), layout.entries.end(), expectedEntry) == layout.entries.end())
+							throw std::runtime_error("Missing shader layout entry in " + name + ": " + expectedEntry);
+					}
+					declarations.Check(name, layout, file->second.reflectionData.m_ShaderStructs);
+				}
+			}
+			else if (pos != bytes.size()) throw std::runtime_error("Trailing shader library data");
+			if (descriptions) *descriptions = std::move(layouts);
 			return lib;
 		}
 
-		static void Publish(Library const& library, std::filesystem::path const& file, std::string const& backend)
+		static void Publish(Library const& library, std::filesystem::path const& file, std::string const& backend, Modules const& descriptions)
 		{
 			std::vector<unsigned char> bytes;
 			cacore::codegen::CodeGenSerializer<Library>::serialize(library, bytes);
+			ShaderCompilerSlang::target_layout::AppendLayouts(bytes, descriptions);
 			const auto digest = cahash::getHash<cahash::sha256_hash>(bytes.data(), bytes.size()).toString();
 			const auto manifest = ShaderManifestPath(file);
 			std::filesystem::create_directories(file.parent_path());
@@ -114,7 +221,7 @@ namespace graphics_backend
 				out.close();
 				std::ofstream meta(metadata);
 				meta.exceptions(std::ios::badbit | std::ios::failbit);
-				meta << "shLib-v2\n" << backend << '\n' << digest << '\n';
+				meta << "shLib-v3\n" << backend << '\n' << digest << '\n';
 				meta.close();
 			}
 			std::string verified;
@@ -204,8 +311,9 @@ namespace graphics_backend
 				if (name.empty() || name.find("::") != name.npos) throw std::runtime_error("Invalid library name");
 				if (libraries_.contains(name)) throw std::runtime_error("Duplicate library name");
 				std::string digest;
-				auto lib = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest);
-				libraries_.emplace(name, std::move(lib));
+				Mounted mounted;
+				mounted.library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, &mounted.layouts);
+				libraries_.emplace(name, std::move(mounted));
 				return { std::move(digest), {} };
 			}
 			catch (std::exception const& ex)
@@ -213,14 +321,28 @@ namespace graphics_backend
 				return { {}, name + " [" + backend_ + "] " + file.string() + ": " + ex.what() };
 			}
 		}
+		ShaderCompilerSlang::target_layout::Layout const* FindTargetLayout(
+			std::string const& library, std::string const& module) const override
+		{
+			auto entry = libraries_.find(library);
+			if (entry == libraries_.end()) return nullptr;
+			auto const& layouts = entry->second.layouts;
+			auto it = layouts.find(module);
+			return it == layouts.end() ? nullptr : &it->second;
+		}
 	protected:
 		Library const* FindLibrary(std::string const& name) const
 		{
 			auto it = libraries_.find(name);
-			return it == libraries_.end() ? nullptr : it->second.get();
+			return it == libraries_.end() ? nullptr : it->second.library.get();
 		}
 	private:
 		std::string backend_;
-		std::map<std::string, std::shared_ptr<Library>> libraries_;
+		struct Mounted
+		{
+			std::shared_ptr<Library> library;
+			ShaderCompilerSlang::target_layout::Modules layouts;
+		};
+		std::map<std::string, Mounted> libraries_;
 	};
 }

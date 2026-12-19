@@ -359,6 +359,8 @@ namespace graphics_backend
 			auto shaderLibrary = std::make_unique<PublishedLibrary>();
 			shaderLibrary->m_ShaderPrograms.clear();
 			shader_library_detail::LayoutMerge namedLayouts, rootLayouts;
+			shader_library_detail::Declarations declarations;
+			ShaderCompilerSlang::target_layout::Modules descriptions;
 
 			bool foundSource = false;
 			for (auto& p : cafs::recursive_directory_iterator(sourcePath))
@@ -390,12 +392,16 @@ namespace graphics_backend
 						{
 							cacore::PathHash shaderPathHash = shaderpath;
 							auto compileResults = pCompiler->GetResults();
+							auto description = pCompiler->GetTargetLayout(ShaderCompilerSlang::EShaderTargetType::eDXIL);
 							pCompiler->EndCompileTask();
 							for (auto& result : compileResults)
 							{
 								if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eDXIL)
 								{
-									const auto sourceName = p.path().generic_string();
+									const auto sourceName = relative_path.generic_string();
+									declarations.Check(sourceName, description, result.m_ReflectionData.m_ShaderStructs);
+									const bool inserted = descriptions.emplace(sourceName, std::move(description)).second;
+									if (!inserted) throw std::runtime_error("Duplicate shader module: " + sourceName);
 									for (const auto& [name, shaderStruct] : result.m_ReflectionData.m_ShaderStructs)
 									{
 										if (name == CANAME("__Root"))
@@ -403,7 +409,7 @@ namespace graphics_backend
 											if (rootLayouts.Add(shaderLibrary->m_ShaderRootStructs, shaderPathHash, shaderStruct, sourceName))
 												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
 										}
-										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName))
+										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName, true))
 											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
 									}
 
@@ -439,7 +445,7 @@ namespace graphics_backend
 			if (shaderLibrary->m_ShaderFiles.empty())
 				throw std::runtime_error("No shader modules in " + GetScanSourceDirectory());
 			const auto path = std::filesystem::path(GetScanDestDirectory()) / "D3D12ShaderLibrary.shLib";
-			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "d3d12");
+			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "d3d12", descriptions);
 			return new resource_management::SingleResourceProductions("D3D12ShaderLibrary.shLib", shaderLibrary.release());
 		}
 		catch (std::exception const& error)

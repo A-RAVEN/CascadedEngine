@@ -1123,22 +1123,34 @@ batch.SetParam(SceneColor.SceneParameters.Name, param);</code></pre>
 
 <h3 id="shader-library-check">库摘要变了，怎么判断改动是否符合预期？</h3>
 <p>先看库旁边的发布清单。它记录格式版本、目标后端和库文件的 SHA-256。开发时先确认加载的是本次导入的库，检查目标与设备是否一致。清单和文件相符只说明两者对应，固定测试工程还要和事先核准的摘要核对。</p>
-<p>一次实际的格式升级把布局标识写进了反射结构。通用测试工程含 15 个着色器模块，同一个结构还可能出现在文件内的反射表和库级表里。两端各新增 63 个八字节字段。按读取顺序取出这些字段后，剩余字节与升级前的两个 SHA-256 均匹配。</p>
-<table><thead><tr><th>通用工程</th><th>旧库字节数</th><th>当前库字节数</th><th>差值</th></tr></thead><tbody>
-<tr><td>Vulkan</td><td>133,564</td><td>134,068</td><td>504 B</td></tr>
-<tr><td>D3D12</td><td>269,514</td><td>270,018</td><td>504 B</td></tr>
+<p>以 Slang 2026.24.2 编译同一份 15 模块工程，v3 保留 v2 的四张表和程序字节，追加按模块保存的目标布局。先核对这段旧内容是否逐字节相同，再从反射结果独立重建追加的部分。换过 SDK 后，旧程序本身也可能发生变化，需要用相同版本重新对照。</p>
+<table><thead><tr><th>通用工程</th><th>v2 字节数</th><th>v3 字节数</th><th>新增描述及结尾</th></tr></thead><tbody>
+<tr><td>Vulkan</td><td>181,152</td><td>259,041</td><td>77,889 B</td></tr>
+<tr><td>D3D12</td><td>267,886</td><td>345,437</td><td>77,551 B</td></tr>
 </tbody></table>
 <p>这些数字只对应这个工程。自己的工程增删着色器或变更编译选项后，应按自己的输入重新导入。切勿把测试工程的摘要写进自己的清单。</p>
 
+<h3 id="shader-layout-inspect">同一结构放进不同缓冲，怎样查实际布局？</h3>
+<p>先选目标和模块。以下命令在仓库根运行，分别查看 Mesh3D 的两份已链接反射。不会改动已经挂载的库。</p>
+<pre><code>$tool = "./out/build/x64-relWithDebugInfo/bin/ShaderLibraryCompiler.exe"
+foreach ($target in "spirv","dxil") {
+    &amp; $tool --reflect $target Samples/Mesh3D/CAResources Shaders/SceneColor.slang "scene-$target.json"
+    $doc = Get-Content "scene-$target.json" -Raw | ConvertFrom-Json
+    $doc.targetLayout.nodes | Select-Object path, kind, size, stride, elementStride, matrixStride
+}</code></pre>
+<p>沿 <code>path</code> 看具体用法。<code>sceneParams-&gt;.objectData</code> 的 <code>elementStride</code> 为 80，相邻两条物体记录间隔 80 字节。展开 <code>[record].model</code> 可以看到矩阵主序和向量间距。<code>offsets</code> 中的坐标相对父节点，<code>null</code> 代表没有该坐标，零表示从原点开始。</p>
+<p>例如同一份 <code>Tree</code> 在 DXIL 的结构化缓冲里占 200 字节，在常量缓冲里占 260 字节，后者的步长为 272。看数组要逐层检查元素步长。看资源要从字段的 <code>fieldRange</code> 找到绑定范围，再检查它覆盖的描述符和子对象。更多示例见<a href="slang-layout-audit.html">嵌套布局与绑定审计</a>。</p>
+
 <h3 id="shader-mount-errors">挂载着色器库失败时，先检查什么？</h3>
 <p>挂载器依次检查清单、目标后端、库文件摘要和实际内容。每次先解决最早报出的错误。清单只有三个字段，当前编译器写出的顺序如下。</p>
-<pre><code>shLib-v2
+<pre><code>shLib-v3
 vulkan
 此处应为对应库文件的完整 SHA-256</code></pre>
 <table><thead><tr><th>诊断</th><th>含义与处理</th></tr></thead><tbody>
-<tr><td>Invalid shader manifest</td><td>未知版本，或字段有缺失、多余。挂载器接受 v1 与 v2。用对应的编译器重新生成一对文件。</td></tr>
+<tr><td>Invalid shader manifest</td><td>未知版本，或字段有缺失、多余。挂载器接受 v1、v2 和 v3。用对应的编译器重新生成一对文件。</td></tr>
 <tr><td>Manifest targets</td><td>比较当前后端和清单第二个字段，检查有没有混用 Vulkan 与 D3D12 的产物。</td></tr>
 <tr><td>SHA-256 mismatch</td><td>清单与库内容没有配对。核对发布目录并重新导入，手改目标名或摘要无法转换库格式。</td></tr>
+<tr><td>missing target layout</td><td>确认模块路径含 <code>.slang</code>，并核对库名。v1 保留按名查询，v2 还支持原有强类型布局键。需要逐位置布局时，请重新导入为 v3。</td></tr>
 <tr><td>Invalid serialized shader library</td><td>字节校验通过但解码失败。检查写入端的格式版本，重新构建并成对发布。</td></tr>
 </tbody></table>
 <p>要检查本次构建，可在仓库根目录运行下面的静默回归。省略 <code>--exe</code> 时默认使用 Debug。报告会显示每个后端的用例数、可见窗口和前台激活情况。</p>

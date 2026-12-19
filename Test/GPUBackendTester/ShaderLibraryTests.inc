@@ -1,3 +1,36 @@
+static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::string_view expected)
+{
+	std::ifstream manifest(ShaderManifestPath(file));
+	std::string version;
+	if (!(manifest >> version) || version != expected)
+		throw std::runtime_error("Expected " + std::string(expected) + " manifest for " + file.string());
+}
+
+static void CheckMeshTargetLayout(ShaderCompilerSlang::target_layout::Layout const& layout, bool vulkan)
+{
+	std::set<std::string> entries(layout.entries.begin(), layout.entries.end());
+	if (layout.version != 1 || layout.target != (vulkan ? "spirv" : "dxil") ||
+		layout.entries.size() != 2 || entries != std::set<std::string>{"vertex:vert", "fragment:frag"})
+		throw std::runtime_error("Wrong MeshV3 layout version, target or entry points");
+
+	auto node = [&](std::string const& path) -> ShaderCompilerSlang::target_layout::Node const& {
+		for (auto const& item : layout.nodes)
+			if (item.path == path) return item;
+		throw std::runtime_error("Missing MeshV3 node " + path);
+	};
+	auto checkBuffer = [&](std::string const& path, char const* type, std::uint64_t stride, char const* field) {
+		auto const& buffer = node(path);
+		auto const& record = node(path + "[record]");
+		auto const& matrix = node(path + "[record]." + field);
+		if (buffer.resource != "structuredBuffer" || buffer.access != "read" || buffer.elementStride != stride ||
+			record.typeName != type || record.size != stride || matrix.rows != 4 || matrix.columns != 4 ||
+			matrix.major != "row" || matrix.matrixStride != 16)
+			throw std::runtime_error("Wrong MeshV3 buffer or matrix layout at " + path);
+	};
+	checkBuffer("sceneParams->.camera", "CameraData", 64, "viewProjMatrix");
+	checkBuffer("sceneParams->.objectData", "SceneObject", 80, "model");
+}
+
 static void TestShaderLibraryMounts(TestContext& ctx)
 {
 	namespace fs = std::filesystem;
@@ -62,13 +95,14 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 	};
 	if (digest.size() != 64) throw std::runtime_error("Missing mounted SHA-256");
 	auto const target = std::string(ctx.backendName.c_str());
-	auto const headerPrefix = "shLib-v2 " + target + " ";
+	auto const headerPrefix = "shLib-v3 " + target + " ";
+	CheckShaderLibraryVersion(red, "shLib-v3");
 	auto changed = digest;
 	changed[0] = changed[0] == '0' ? '1' : '0';
 	rejectHeader("Version", "shLib-unknown " + target + " " + digest, "Invalid shader manifest");
 	rejectHeader("ShortHeader", headerPrefix, "Invalid shader manifest");
 	rejectHeader("LongHeader", headerPrefix + digest + " extra", "Invalid shader manifest");
-	rejectHeader("Target", (vulkan ? "shLib-v2 d3d12 " : "shLib-v2 vulkan ") + digest, "Manifest targets");
+	rejectHeader("Target", (vulkan ? "shLib-v3 d3d12 " : "shLib-v3 vulkan ") + digest, "Manifest targets");
 	rejectHeader("Digest", headerPrefix + changed, "SHA-256 mismatch");
 	wchar_t executable[MAX_PATH]{};
 	GetModuleFileNameW(nullptr, executable, MAX_PATH);
@@ -85,6 +119,146 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 	std::ofstream(root / "Red/src/Broken.slang") << "this module is broken";
 	if (build("Red") || HashFileHex(red) != previous || HashFileHex(manifest) != previousManifest)
 		throw std::runtime_error("Failed compilation modified a published artifact");
+
+	if (auto const* fixtures = std::getenv("CASCADED_LAYOUT_FIXTURES"))
+	{
+		// SceneColor.g.cs in the original Mesh3D sample supplies the v2 contract.
+		constexpr std::uint64_t meshKey = 0x93ceed961c6312d8ULL;
+		std::string const scene = "Shaders/SceneColor.slang";
+		auto checkParameters = [&](std::string const& library, std::uint64_t key) {
+			auto const* data = backend->FindShaderStructData((library + "::SceneParameters").c_str());
+			if (!data || data->m_Buffers.size() != 2 || data->m_ParameterLayoutKey != key)
+				throw std::runtime_error(library + ": unexpected SceneParameters metadata");
+			std::set<std::string> names;
+			for (auto const& buffer : data->m_Buffers) names.emplace(buffer.m_Name.c_str());
+			if (names != std::set<std::string>{"camera", "objectData"})
+				throw std::runtime_error(library + ": missing camera or objectData");
+		};
+		auto mountMesh = [&](std::string const& library, char const* folder, char const* version, std::uint64_t key) {
+			auto file = fs::path(fixtures) / folder / "assets" / fileName;
+			CheckShaderLibraryVersion(file, version);
+			auto const sha = mount(library, file);
+			checkParameters(library, key);
+			CA_LOG("[TestShaderLibraryMounts] {} {} {} SHA-256 {}", library, version, target, sha);
+			return file;
+		};
+		mountMesh("MeshV1", "v1", "shLib-v1", 0);
+		mountMesh("MeshV2", "v2mesh", "shLib-v2", meshKey);
+		auto mesh = mountMesh("MeshV3", "v3mesh", "shLib-v3", meshKey);
+		for (std::string const library : {"MeshV1", "MeshV2"})
+		{
+			if (mounts.FindTargetLayout(library, scene))
+				throw std::runtime_error(library + ": historical library fabricated target layout data");
+			try { (void)mounts.RequireTargetLayout(library, scene); }
+			catch (std::runtime_error const& error)
+			{
+				if (std::string_view(error.what()).find("Reimport") == std::string_view::npos) throw;
+				CA_LOG("[TestShaderLibraryMounts] {}", error.what());
+				continue;
+			}
+			throw std::runtime_error(library + ": missing layout did not require reimport");
+		}
+		CheckMeshTargetLayout(mounts.RequireTargetLayout("MeshV3", scene), vulkan);
+
+		// Damage the extension only. Rehash each copy so a
+		// checksum failure cannot stand in for a structural rejection.
+		std::vector<unsigned char> bytes;
+		if (!ReadWholeFileBytes(mesh, &bytes) || bytes.size() < 24 ||
+			std::memcmp(bytes.data() + bytes.size() - 8, "CALT0001", 8) != 0)
+			throw std::runtime_error("Missing MeshV3 layout footer");
+		auto const footer = bytes.size() - 16;
+		std::uint64_t length = 0;
+		for (int i = 0; i < 8; ++i) length |= std::uint64_t(bytes[footer + i]) << (8 * i);
+		if (length < 8 || length >= footer) throw std::runtime_error("Invalid MeshV3 layout length");
+		auto rejectCopy = [&](std::string const& name, std::string_view reason) {
+			auto file = product(name);
+			auto meta = ShaderManifestPath(file);
+			fs::create_directories(file.parent_path());
+			fs::create_directories(meta.parent_path());
+			std::ofstream out(file, std::ios::binary);
+			out.exceptions(std::ios::failbit | std::ios::badbit);
+			out.write(reinterpret_cast<char const*>(bytes.data()), bytes.size());
+			out.close();
+			std::ofstream metadata(meta);
+			metadata.exceptions(std::ios::failbit | std::ios::badbit);
+			metadata << "shLib-v3\n" << target << '\n' << HashFileHex(file) << '\n';
+			metadata.close();
+			reject(name, file, meta, reason);
+			if (mounts.FindTargetLayout(name, scene) || backend->FindShaderStructData((name + "::SceneParameters").c_str()))
+				throw std::runtime_error(name + ": failed mount left a partial library");
+		};
+		// Contradict an existing physical location, without touching the v2 prefix.
+		auto const original = bytes;
+		auto const offset = footer - length;
+		auto modules = ShaderCompilerSlang::target_layout::DecodeLayouts(
+			std::span<unsigned char const>(bytes).subspan(offset));
+		auto& nodes = modules.at(scene).nodes;
+		auto rejectMutation = [&](auto name, auto reason) {
+			bytes.resize(offset);
+			ShaderCompilerSlang::target_layout::AppendLayouts(bytes, modules);
+			rejectCopy(name, reason);
+			bytes = original;
+		};
+		auto const saved = nodes;
+		auto matrix = std::find_if(nodes.begin(), nodes.end(), [](auto const& n) {
+			return n.path == "sceneParams->.camera[record].viewProjMatrix";
+		});
+		if (matrix == nodes.end() || matrix->offsets.empty()) throw std::runtime_error("Missing matrix fixture");
+		matrix->matrixStride = 4;
+		rejectMutation("ShortRows", "invalid matrix vector spacing");
+		matrix->matrixStride = 16;
+		auto duplicate = matrix->offsets.front();
+		duplicate.index = 4;
+		matrix->offsets.push_back(duplicate);
+		rejectMutation("AmbiguousOffset", "invalid or duplicate offset category");
+		matrix->offsets.pop_back();
+		auto findNode = [&](std::string_view path) -> auto& {
+			auto found = std::find_if(nodes.begin(), nodes.end(), [&](auto const& n) { return n.path == path; });
+			if (found == nodes.end()) throw std::runtime_error("Missing resource fixture");
+			return *found;
+		};
+		auto& field = findNode("sceneParams->.objectData");
+		field.fieldRange = 0;
+		rejectMutation("FieldAlias", "overlapping field ranges");
+		field.fieldRange = 1;
+		auto& rootLayout = findNode("sceneParams->");
+		auto& secondRange = rootLayout.ranges.at(1);
+		secondRange.first = 0;
+		rejectMutation("RangeAlias", "duplicate descriptor mapping");
+		secondRange.first = 1;
+		auto& descriptors = rootLayout.descriptors;
+		descriptors.at(1).slot = descriptors.at(0).slot;
+		rejectMutation("SlotAlias", "overlapping or invalid descriptor slots");
+		descriptors.at(1).slot = 2;
+		rejectMutation("SlotDrift", "inconsistent field mapping");
+		descriptors.at(1).slot = 1;
+		rootLayout.subobjects.at(1).offsets.at(0).index = 2;
+		rejectMutation("SubobjectDrift", "inconsistent field mapping");
+		nodes.clear();
+		rejectMutation("MissingPublicLayout", "missing public layout");
+		nodes = saved;
+		auto conflict = nodes.front();
+		conflict.stride = 256;
+		nodes.push_back(conflict);
+		rejectMutation("DuplicatePosition", "duplicate or missing layout path");
+		nodes.pop_back();
+		auto& entry = modules.at(scene).entries.front();
+		entry = "compute" + entry.substr(entry.find(':'));
+		rejectMutation("WrongStage", "Missing shader layout entry");
+		modules.erase(scene);
+		bytes.resize(offset);
+		ShaderCompilerSlang::target_layout::AppendLayouts(bytes, modules);
+		rejectCopy("MissingLayout", "module count mismatch");
+		bytes = original;
+		bytes[footer] ^= 1;
+		rejectCopy("BadLength", "Invalid shader layout length");
+		bytes[footer] ^= 1;
+		std::fill_n(bytes.data() + (footer - length), 8, 0xff);
+		rejectCopy("BadCount", "Invalid layout count");
+		checkParameters("MeshV3", meshKey);
+		CheckMeshTargetLayout(mounts.RequireTargetLayout("MeshV3", scene), vulkan);
+		CA_LOG("[TestShaderLibraryMounts] MeshV3 {} passed after rejecting overlapping matrix rows, duplicate offset, overlapping field ranges and slots, duplicate descriptor mapping, field slot and subobject drift, missing layout, duplicate path, wrong stage, missing module, bad length and count", target);
+	}
 
 	auto scheduler = ctx.pThreadManager->NewScheduler();
 	auto graph = castl::make_shared<GPUGraph>();

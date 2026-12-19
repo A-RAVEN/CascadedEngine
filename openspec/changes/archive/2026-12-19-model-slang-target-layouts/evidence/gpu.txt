@@ -1,0 +1,30 @@
+build.bat
+  [耗时] configure 0.0s / codegen 1.5s / 编译 93.4s / 托管侧 8.2s / 前端 2.4s / 合计 119.9s
+
+============================================================
+BUILD SUCCESSFUL
+============================================================
+TestShaderLibraryMounts-vulkan-r8
+[{"name": "TestShaderLibraryMounts", "status": "pass", "duration_ms": 258, "exit_code": 0}]
+[TestShaderLibraryMounts] MeshV1 shLib-v1 vulkan SHA-256 463b7b6cce6cbcd1e59f1f05606fed20501d75ee5512dd5d009776ed78c6ebbf
+[TestShaderLibraryMounts] MeshV2 shLib-v2 vulkan SHA-256 700deb685eea191bea90a07644cb97b0bef64779ff661f87241ac285d6f6bacf
+[TestShaderLibraryMounts] MeshV3 shLib-v3 vulkan SHA-256 dba330cf425188046ad942d0de1ba1fe1b80c150e9896c1a532a8f85f358871d
+[TestShaderLibraryMounts] MeshV1::Shaders/SceneColor.slang: missing target layout. Reimport the shader library.
+[TestShaderLibraryMounts] MeshV2::Shaders/SceneColor.slang: missing target layout. Reimport the shader library.
+[TestShaderLibraryMounts] MeshV3 vulkan passed after rejecting overlapping matrix rows, duplicate offset, overlapping field ranges and slots, duplicate descriptor mapping, field slot and subobject drift, missing layout, duplicate path, wrong stage, missing module, bad length and count
+TestShaderLibraryMounts-d3d12-r8
+[{"name": "TestShaderLibraryMounts", "status": "pass", "duration_ms": 280, "exit_code": 0}]
+[TestShaderLibraryMounts] MeshV1 shLib-v1 d3d12 SHA-256 1e873d8cc1cab2084a72da04831dcfb51a528fe197f783f3fa6fe1b41a52d56e
+[TestShaderLibraryMounts] MeshV2 shLib-v2 d3d12 SHA-256 cc97094a77ebde190097e64b70fdc590ac153b7c603642f344824ee56de822f3
+[TestShaderLibraryMounts] MeshV3 shLib-v3 d3d12 SHA-256 a0def45081182c04394acafc52ad2f0f6006e08f597753aeb742a562e9d53fd6
+[TestShaderLibraryMounts] MeshV1::Shaders/SceneColor.slang: missing target layout. Reimport the shader library.
+[TestShaderLibraryMounts] MeshV2::Shaders/SceneColor.slang: missing target layout. Reimport the shader library.
+[TestShaderLibraryMounts] MeshV3 d3d12 passed after rejecting overlapping matrix rows, duplicate offset, overlapping field ranges and slots, duplicate descriptor mapping, field slot and subobject drift, missing layout, duplicate path, wrong stage, missing module, bad length and count
+TestCSharpImporter-vulkan-r8
+[{"name": "TestCSharpImporter", "status": "pass", "duration_ms": 228, "exit_code": 0}]
+导入器级字节对拍通过（vulkan）：VulkanShaderLibrary.shLib = 357bd3c6304383272af44534fef83f2f2dabd23e5166de8804496d54e74669f5（shLib-v3，七项原反例与 v2 版本反例通过）
+TestCSharpImporter 通过，完整库与固定摘要匹配（vulkan，shLib-v3）→ C# 导入器经 CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0
+TestCSharpImporter-d3d12-r8
+[{"name": "TestCSharpImporter", "status": "pass", "duration_ms": 262, "exit_code": 0}]
+导入器级字节对拍通过（d3d12）：D3D12ShaderLibrary.shLib = 9573ddd2300b673503c2eb3ba58b6e86b8554a4bd7b59640ca72696df4833b57（shLib-v3，七项原反例与 v2 版本反例通过）
+TestCSharpImporter 通过，完整库与固定摘要匹配（d3d12，shLib-v3）→ C# 导入器经 CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0

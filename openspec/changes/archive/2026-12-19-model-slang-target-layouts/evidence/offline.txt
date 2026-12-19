@@ -1,0 +1,52 @@
+shader_target_layouts
+Vulkan E:\Projects\CascadedEngine\CAResources modules=15 v2=181152 v3=259041 reconstructed sha256=357bd3c6304383272af44534fef83f2f2dabd23e5166de8804496d54e74669f5
+D3D12 E:\Projects\CascadedEngine\CAResources modules=15 v2=267886 v3=345437 reconstructed sha256=9573ddd2300b673503c2eb3ba58b6e86b8554a4bd7b59640ca72696df4833b57
+Vulkan E:\Projects\CascadedEngine\Samples\Mesh3D\CAResources modules=2 v2=29971 v3=43804 reconstructed sha256=dba330cf425188046ad942d0de1ba1fe1b80c150e9896c1a532a8f85f358871d
+D3D12 E:\Projects\CascadedEngine\Samples\Mesh3D\CAResources modules=2 v2=23450 v3=37149 reconstructed sha256=a0def45081182c04394acafc52ad2f0f6006e08f597753aeb742a562e9d53fd6
+check_shader_compatibility
+spirv Compatible original key=8bfdea7b52102ffd bindings={"albedo": [{"category": "descriptorTableSlot", "count": 1, "slot": 1, "space": 0}], "linearSampler": [{"category": "descriptorTableSlot", "count": 1, "slot": 2, "space": 0}], "objects": [{"category": "descriptorTableSlot", "count": 1, "slot": 0, "space": 0}]}
+spirv Compatible reordered key=81c294d5b9be4e41 bindings={"albedo": [{"category": "descriptorTableSlot", "count": 1, "slot": 2, "space": 0}], "linearSampler": [{"category": "descriptorTableSlot", "count": 1, "slot": 1, "space": 0}], "objects": [{"category": "descriptorTableSlot", "count": 1, "slot": 0, "space": 0}]}
+dxil Compatible original key=8bfdea7b52102ffd bindings={"albedo": [{"category": "shaderResource", "count": 1, "slot": 1, "space": 0}], "linearSampler": [{"category": "samplerState", "count": 1, "slot": 0, "space": 0}], "objects": [{"category": "shaderResource", "count": 1, "slot": 0, "space": 0}]}
+dxil Compatible reordered key=81c294d5b9be4e41 bindings={"albedo": [{"category": "shaderResource", "count": 1, "slot": 1, "space": 0}], "linearSampler": [{"category": "samplerState", "count": 1, "slot": 0, "space": 0}], "objects": [{"category": "shaderResource", "count": 1, "slot": 0, "space": 0}]}
+SPIR-V and DXIL texture result keys: {'float4': 13040063768002698084, 'uint4': 17285184199867134318, 'int4': 2702363431416825127, 'float': 3807500513951195113}
+spirv SceneColor SceneColor=93ceed961c6312d8 Renamed=93ceed961c6312d8 ColorOnly=93ceed961c6312d8 ColumnMajor=1277b40d3744a172 FieldDrift=184c29b89fe906ed
+dxil SceneColor SceneColor=93ceed961c6312d8 Renamed=93ceed961c6312d8 ColorOnly=93ceed961c6312d8 ColumnMajor=1277b40d3744a172 FieldDrift=184c29b89fe906ed
+Vulkan: prior library and manifest preserved on rejection
+Shader import failed: <temp>/shader compatibility pf303us_\Vulkan\CAResources: Shaders/SceneColor.slang: sceneParams->: layout conflict for SceneParameters with Shaders/AlternateScene.slang
+Vulkan: same-layout and column-major variants published together
+Vulkan: prior library and manifest preserved on rejection
+Shader import failed: <temp>/shader compatibility pf303us_\Vulkan\CAResources: Shaders/FieldDrift.slang: sceneParams->: layout conflict for SceneParameters with Shaders/AlternateScene.slang
+D3D12: prior library and manifest preserved on rejection
+Shader import failed: <temp>/shader compatibility pf303us_\D3D12\CAResources: Shaders/SceneColor.slang: sceneParams->: layout conflict for SceneParameters with Shaders/AlternateScene.slang
+D3D12: same-layout and column-major variants published together
+D3D12: prior library and manifest preserved on rejection
+Shader import failed: <temp>/shader compatibility pf303us_\D3D12\CAResources: Shaders/FieldDrift.slang: sceneParams->: layout conflict for SceneParameters with Shaders/AlternateScene.slang
+Vulkan known / unkeyed / incompatible declaration rejected without publication
+Vulkan conflicting nested public declaration rejected without publication
+D3D12 known / unkeyed / incompatible declaration rejected without publication
+D3D12 conflicting nested public declaration rejected without publication
+check_shader_layouts
+spirv Boundary reflection and published layouts verified
+spirv data reflection and published layouts verified
+spirv single reflection and published layouts verified
+spirv flat reflection and published layouts verified
+spirv resources reflection and published layouts verified
+spirv multi reflection only, array dimensions and ranges verified
+spirv mixed reflection only, array dimensions and ranges verified
+Probe stride 160 axes 112 pair 144
+spirv layout, deterministic output, failures and legacy build passed
+dxil Boundary reflection and published layouts verified
+dxil data reflection and published layouts verified
+dxil single reflection and published layouts verified
+dxil flat reflection and published layouts verified
+dxil resources reflection and published layouts verified
+dxil multi reflection only, array dimensions and ranges verified
+dxil mixed reflection only, array dimensions and ranges verified
+Probe stride 140 axes 104 pair 128
+dxil layout, deterministic output, failures and legacy build passed
+check_shader_parameters
+PASS shader parameter storage, matrices, fixed arrays, nested values and resource signatures
+PASS dual-target compatibility, required resources, deterministic generation and preserved output
+check_project_shader_parameters
+PASS shader parameter storage, matrices, fixed arrays, nested values and resource signatures
+PASS multi-module C# generation, stale checks, diagnostics, path guards and output preservation

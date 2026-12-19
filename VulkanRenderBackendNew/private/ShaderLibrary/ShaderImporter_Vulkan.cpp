@@ -322,6 +322,8 @@ namespace graphics_backend
 			shaderLibrary->m_ShaderStructs.clear();
 			shaderLibrary->m_ShaderRootStructs.clear();
 			shader_library_detail::LayoutMerge namedLayouts, rootLayouts;
+			shader_library_detail::Declarations declarations;
+			ShaderCompilerSlang::target_layout::Modules descriptions;
 
 			// Task 4.4: Directory traversal using recursive_directory_iterator
 			bool foundSource = false;
@@ -359,6 +361,7 @@ namespace graphics_backend
 							// Task 4.7: PathHash for shader file lookup
 							cacore::PathHash shaderPathHash = shaderpath;
 							auto compileResults = pCompiler->GetResults();
+							auto description = pCompiler->GetTargetLayout(ShaderCompilerSlang::EShaderTargetType::eSpirV);
 							pCompiler->EndCompileTask();
 
 							for (auto& result : compileResults)
@@ -366,7 +369,10 @@ namespace graphics_backend
 								// Task 4.5: Only process SPIR-V results
 								if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eSpirV)
 								{
-									const auto sourceName = p.path().generic_string();
+									const auto sourceName = relative_path.generic_string();
+									declarations.Check(sourceName, description, result.m_ReflectionData.m_ShaderStructs);
+									const bool inserted = descriptions.emplace(sourceName, std::move(description)).second;
+									if (!inserted) throw std::runtime_error("Duplicate shader module: " + sourceName);
 									for (const auto& [name, shaderStruct] : result.m_ReflectionData.m_ShaderStructs)
 									{
 										if (name == CANAME("__Root"))
@@ -374,7 +380,7 @@ namespace graphics_backend
 											if (rootLayouts.Add(shaderLibrary->m_ShaderRootStructs, shaderPathHash, shaderStruct, sourceName))
 												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
 										}
-										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName))
+										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName, true))
 											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
 									}
 
@@ -444,7 +450,7 @@ namespace graphics_backend
 			if (shaderLibrary->m_ShaderFiles.empty())
 				throw std::runtime_error("No shader modules in " + GetScanSourceDirectory());
 			const auto path = std::filesystem::path(GetScanDestDirectory()) / "VulkanShaderLibrary.shLib";
-			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "vulkan");
+			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "vulkan", descriptions);
 			return new resource_management::SingleResourceProductions("VulkanShaderLibrary.shLib", shaderLibrary.release());
 		}
 		catch (std::exception const& error)

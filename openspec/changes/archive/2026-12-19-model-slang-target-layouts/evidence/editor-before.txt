@@ -1,0 +1,14 @@
+shader-editor-vulkan-048_643g
+[
+  {"name":"TestEditorAgentControl","status":"fail","duration_ms":40562,"exit_code":1,"error":"E_AGENTCONTROL_TIMEOUT: CEF 面板出帧 + 资产树有行：等 40000 ms 仍未满足"}
+]
+cef_tree_summary=内容根不可用
+[0,34322) ['Shaders/Imgui', 'Shaders/SceneColor']
+[34322,48608) ['Shaders/Imgui.slang', 'Shaders/SceneColor.slang']
+shader-editor-d3d12-wsktdjth
+[
+  {"name":"TestEditorAgentControl","status":"fail","duration_ms":40418,"exit_code":1,"error":"E_AGENTCONTROL_TIMEOUT: CEF 面板出帧 + 资产树有行：等 40000 ms 仍未满足"}
+]
+cef_tree_summary=内容根不可用
+[0,44029) ['Shaders/Imgui', 'Shaders/SceneColor']
+[44029,58175) ['Shaders/Imgui.slang', 'Shaders/SceneColor.slang']

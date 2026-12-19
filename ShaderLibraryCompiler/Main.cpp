@@ -1,5 +1,6 @@
 #include <CACore/CAModuleManager.h>
 #include <Compiler.h>
+#include "TargetLayoutJson.h"
 #include <Windows.h>
 #include <filesystem>
 #include <iostream>
@@ -43,25 +44,18 @@ namespace
 		auto module = relative.generic_u8string();
 		// Generic Windows file names cannot contain quotes, backslashes or control characters.
 		std::string id(module.begin(), module.end());
-		using Export = bool (*)(IShaderCompiler*, void*, void (*)(void*, const char*));
-		auto reflect = reinterpret_cast<Export>(GetProcAddress(GetModuleHandleW(L"ShaderCompilerSlang.dll"),
-			"ExportParameterLayout"));
-		if (!reflect) throw std::runtime_error("No ExportParameterLayout in ShaderCompilerSlang");
 		auto compiler = manager.AquireShaderCompilerShared();
 		compiler->BeginCompileTask();
 		struct End { IShaderCompiler* compiler; ~End() { compiler->EndCompileTask(); } } end{compiler.get()};
 		compiler->AddInlcudePath(root.generic_string().c_str());
 		compiler->AddSourceFile(file.generic_string().c_str());
 		compiler->EnableDebugInfo();
-		compiler->SetTarget(target == "spirv" ? EShaderTargetType::eSpirV : EShaderTargetType::eDXIL);
-		std::string json;
-		bool ok = reflect(compiler.get(), &json, [](void* dst, const char* data) noexcept {
-			try { *static_cast<std::string*>(dst) = data; }
-			catch (...) { static_cast<std::string*>(dst)->clear(); }
-		});
-		if (!ok || json.empty()) throw std::runtime_error(json.empty() ? "Missing reflection result" : json);
+		auto type = target == "spirv" ? EShaderTargetType::eSpirV : EShaderTargetType::eDXIL;
+		compiler->SetTarget(type);
+		auto json = compiler->CompileLayout();
+		auto description = layout_json::Writer{}.Encode(compiler->GetTargetLayout(type));
 		Publish(fs::absolute(argv[5]), "{\"version\":1,\"module\":\"" + id +
-			"\",\"target\":\"" + target + "\",\"layout\":" + json + "}\n");
+			"\",\"target\":\"" + target + "\",\"layout\":" + json + ",\"targetLayout\":" + description + "}\n");
 	}
 }
 

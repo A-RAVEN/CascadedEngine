@@ -1,0 +1,604 @@
+SDK 2026.24.2 boundary dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#2
+  container b@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 s@0/space0 b@1/space0 subspace@1/space0 byte@0/space0 | size=24 stride=32 align=16 t#2 s#2 b#1 subspace#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  range 2 CB count=1 setIndex=0 first=2 ranges=3
+  range 3 PB count=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 s@0 sampler count=1
+  descriptor 0.2 space=0 b@0 CB count=1
+  descriptor 0.3 space=0 t@1 texture count=1
+  descriptor 0.4 space=0 s@1 sampler count=1
+  child range=2 space=0 b@0/space0 t@1/space0 s@1/space0
+  child range=3 space=0 subspace@0/space0
+scene->.lead float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.value Child fieldRange=0 t@0/space0 s@0/space0 byte@16/space0 | size=4 stride=16 align=16 t#1 s#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.value.scale float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.value.tex _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.value.samp SamplerState fieldRange=1 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+scene->.cb ConstantBuffer fieldRange=2 CB b@0/space0 t@1/space0 s@1/space0 | size=0 stride=0 align=1 b#1 t#1 s#1
+  container b@0/space0
+  range 0 CB count=1 setIndex=0 first=0 ranges=3
+  descriptor 0.0 space=0 b@0 CB count=1
+  descriptor 0.1 space=0 t@0 texture count=1
+  descriptor 0.2 space=0 s@0 sampler count=1
+  child range=0 space=0 b@0/space0 t@0/space0 s@0/space0
+scene->.cb-> Child t@0/space0 s@0/space0 byte@0/space0 | size=4 stride=16 align=16 t#1 s#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.cb->.scale float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.cb->.tex _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.cb->.samp SamplerState fieldRange=1 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+scene->.nested ParameterBlock fieldRange=3 PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container b@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene->.nested-> Child t@0/space0 s@0/space0 byte@0/space0 | size=4 stride=16 align=16 t#1 s#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.nested->.scale float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.nested->.tex _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.nested->.samp SamplerState fieldRange=1 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+scene->.end float fieldRange=4 byte@20/space0 | size=4 stride=4 align=4
+reflection complete
+warning[E31106]: Parameter group type includes some members with types which cannot be included in the same binding. These types will be moved into another parameter binding slot.
+ --> cases/boundary.slang:7:58
+  |
+7 | + scene.cb.tex.Sample(scene.cb.samp,uv) * scene.cb.scale
+  |                                                 ^^
+--'
+warning[E31107]: This member cannot be included in the same binding as some other parts of this struct, and will be moved into another parameter binding slot.
+ --> cases/boundary.slang:1:47
+  |
+1 | struct Child { float scale; Texture2D<float4> tex; SamplerState samp; };
+  |                                               ^^^ This member will leak into a separate binding slot.
+--'
+warning[E31107]: This member cannot be included in the same binding as some other parts of this struct, and will be moved into another parameter binding slot.
+ --> cases/boundary.slang:1:65
+  |
+1 | struct Child { float scale; Texture2D<float4> tex; SamplerState samp; };
+  |                                                                 ^^^^ This member will leak into a separate binding slot.
+--'
+
+binary 11472
+SDK 2026.24.2 boundary spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#2
+  container binding@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@1/space0 subspace@1/space0 byte@0/space0 | size=48 stride=48 align=16 binding#5 subspace#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  range 2 CB count=1 setIndex=0 first=2 ranges=3
+  range 3 PB count=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 sampler count=1
+  descriptor 0.2 space=0 binding@2 CB count=1
+  descriptor 0.3 space=0 binding@3 texture count=1
+  descriptor 0.4 space=0 binding@4 sampler count=1
+  child range=2 space=0 binding@2/space0
+  child range=3 space=0 subspace@0/space0
+scene->.lead float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.value Child fieldRange=0 binding@0/space0 byte@16/space0 | size=16 stride=16 align=16 binding#2
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.value.scale float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.value.tex _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.value.samp SamplerState fieldRange=1 binding@1/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+scene->.cb ConstantBuffer fieldRange=2 CB binding@2/space0 | size=0 stride=0 align=1 binding#3
+  container binding@0/space0
+  range 0 CB count=1 setIndex=0 first=0 ranges=3
+  descriptor 0.0 space=0 binding@0 CB count=1
+  descriptor 0.1 space=0 binding@1 texture count=1
+  descriptor 0.2 space=0 binding@2 sampler count=1
+  child range=0 space=0 binding@0/space0
+scene->.cb-> Child binding@1/space0 byte@0/space0 | size=16 stride=16 align=16 binding#2
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.cb->.scale float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.cb->.tex _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.cb->.samp SamplerState fieldRange=1 binding@1/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+scene->.nested ParameterBlock fieldRange=3 PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container binding@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene->.nested-> Child binding@1/space0 byte@0/space0 | size=16 stride=16 align=16 binding#2
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.nested->.scale float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.nested->.tex _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.nested->.samp SamplerState fieldRange=1 binding@1/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+scene->.end float fieldRange=4 byte@32/space0 | size=4 stride=4 align=4
+reflection complete
+warning[E31106]: Parameter group type includes some members with types which cannot be included in the same binding. These types will be moved into another parameter binding slot.
+ --> cases/boundary.slang:7:58
+  |
+7 | + scene.cb.tex.Sample(scene.cb.samp,uv) * scene.cb.scale
+  |                                                 ^^
+--'
+warning[E31107]: This member cannot be included in the same binding as some other parts of this struct, and will be moved into another parameter binding slot.
+ --> cases/boundary.slang:1:47
+  |
+1 | struct Child { float scale; Texture2D<float4> tex; SamplerState samp; };
+  |                                               ^^^ This member will leak into a separate binding slot.
+--'
+warning[E31107]: This member cannot be included in the same binding as some other parts of this struct, and will be moved into another parameter binding slot.
+ --> cases/boundary.slang:1:65
+  |
+1 | struct Child { float scale; Texture2D<float4> tex; SamplerState samp; };
+  |                                                                 ^^^^ This member will leak into a separate binding slot.
+--'
+
+binary 6132
+SDK 2026.24.2 data dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 b@0/space0 | size=0 stride=0 align=16 t#1 b#1
+  range 0 raw count=1 setIndex=0 first=0 ranges=1
+  range 1 CB count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 raw count=1
+  descriptor 0.1 space=0 b@0 CB count=1
+  child range=0 space=0 t@0/space0
+  child range=1 space=0 b@0/space0
+scene->.items StructuredBuffer fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 raw count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 raw count=1
+  child range=0 space=0 t@0/space0
+scene->.items[record] Tree | size=200 stride=200 align=4
+scene->.items[record].prefix float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.items[record].nodes Array fieldRange=0 array=3 byte@4/space0 | size=192 stride=192 align=4 step(byte)=64
+scene->.items[record].nodes[] Node | size=64 stride=64 align=4
+scene->.items[record].nodes[].head float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.items[record].nodes[].leaves Array fieldRange=0 array=2 byte@4/space0 | size=32 stride=32 align=4 step(byte)=16
+scene->.items[record].nodes[].leaves[] Leaf | size=16 stride=16 align=4
+scene->.items[record].nodes[].leaves[].a float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.items[record].nodes[].leaves[].b vector fieldRange=0 byte@4/space0 | size=12 stride=12 align=4
+scene->.items[record].nodes[].basis matrix fieldRange=0 matrix=2x3 major=row byte@36/space0 | size=24 stride=24 align=4
+scene->.items[record].nodes[].tail float fieldRange=0 byte@60/space0 | size=4 stride=4 align=4
+scene->.items[record].end float fieldRange=0 byte@196/space0 | size=4 stride=4 align=4
+scene->.constants ConstantBuffer fieldRange=1 CB b@0/space0 | size=0 stride=0 align=1 b#1
+  container b@0/space0
+  range 0 CB count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 b@0 CB count=1
+  child range=0 space=0 b@0/space0
+scene->.constants-> Tree byte@0/space0 | size=260 stride=272 align=16
+scene->.constants->.prefix float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.constants->.nodes Array fieldRange=0 array=3 byte@16/space0 | size=240 stride=240 align=16 step(byte)=80
+scene->.constants->.nodes[] Node | size=80 stride=80 align=16
+scene->.constants->.nodes[].head float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.constants->.nodes[].leaves Array fieldRange=0 array=2 byte@16/space0 | size=32 stride=32 align=16 step(byte)=16
+scene->.constants->.nodes[].leaves[] Leaf | size=16 stride=16 align=16
+scene->.constants->.nodes[].leaves[].a float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.constants->.nodes[].leaves[].b vector fieldRange=0 byte@4/space0 | size=12 stride=12 align=4
+scene->.constants->.nodes[].basis matrix fieldRange=0 matrix=2x3 major=row byte@48/space0 | size=28 stride=32 align=16
+scene->.constants->.nodes[].tail float fieldRange=0 byte@76/space0 | size=4 stride=4 align=4
+scene->.constants->.end float fieldRange=0 byte@256/space0 | size=4 stride=4 align=4
+reflection complete
+binary 13628
+SDK 2026.24.2 data spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@0/space0 | size=0 stride=0 align=16 binding#2
+  range 0 raw count=1 setIndex=0 first=0 ranges=1
+  range 1 CB count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 raw count=1
+  descriptor 0.1 space=0 binding@1 CB count=1
+  child range=0 space=0 binding@0/space0
+  child range=1 space=0 binding@1/space0
+scene->.items StructuredBuffer fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 raw count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 raw count=1
+  child range=0 space=0 binding@0/space0
+scene->.items[record] Tree | size=416 stride=416 align=16
+scene->.items[record].prefix float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.items[record].nodes Array fieldRange=0 array=3 byte@16/space0 | size=384 stride=384 align=16 step(byte)=128
+scene->.items[record].nodes[] Node | size=128 stride=128 align=16
+scene->.items[record].nodes[].head float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.items[record].nodes[].leaves Array fieldRange=0 array=2 byte@16/space0 | size=64 stride=64 align=16 step(byte)=32
+scene->.items[record].nodes[].leaves[] Leaf | size=32 stride=32 align=16
+scene->.items[record].nodes[].leaves[].a float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.items[record].nodes[].leaves[].b vector fieldRange=0 byte@16/space0 | size=12 stride=16 align=16
+scene->.items[record].nodes[].basis matrix fieldRange=0 matrix=2x3 major=row byte@80/space0 | size=32 stride=32 align=16
+scene->.items[record].nodes[].tail float fieldRange=0 byte@112/space0 | size=4 stride=4 align=4
+scene->.items[record].end float fieldRange=0 byte@400/space0 | size=4 stride=4 align=4
+scene->.constants ConstantBuffer fieldRange=1 CB binding@1/space0 | size=0 stride=0 align=1 binding#1
+  container binding@0/space0
+  range 0 CB count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 CB count=1
+  child range=0 space=0 binding@0/space0
+scene->.constants-> Tree byte@0/space0 | size=416 stride=416 align=16
+scene->.constants->.prefix float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.constants->.nodes Array fieldRange=0 array=3 byte@16/space0 | size=384 stride=384 align=16 step(byte)=128
+scene->.constants->.nodes[] Node | size=128 stride=128 align=16
+scene->.constants->.nodes[].head float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.constants->.nodes[].leaves Array fieldRange=0 array=2 byte@16/space0 | size=64 stride=64 align=16 step(byte)=32
+scene->.constants->.nodes[].leaves[] Leaf | size=32 stride=32 align=16
+scene->.constants->.nodes[].leaves[].a float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.constants->.nodes[].leaves[].b vector fieldRange=0 byte@16/space0 | size=12 stride=16 align=16
+scene->.constants->.nodes[].basis matrix fieldRange=0 matrix=2x3 major=row byte@80/space0 | size=32 stride=32 align=16
+scene->.constants->.nodes[].tail float fieldRange=0 byte@112/space0 | size=4 stride=4 align=4
+scene->.constants->.end float fieldRange=0 byte@400/space0 | size=4 stride=4 align=4
+reflection complete
+binary 19792
+SDK 2026.24.2 flat dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 s@0/space0 | size=0 stride=0 align=16 t#14 s#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 texture count=12 setIndex=0 first=1 ranges=1
+  range 2 texture count=1 setIndex=0 first=2 ranges=1
+  range 3 sampler count=1 setIndex=0 first=3 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 t@1 texture count=12
+  descriptor 0.2 space=0 t@13 texture count=1
+  descriptor 0.3 space=0 s@0 sampler count=1
+scene->.first _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.tex Array fieldRange=1 array=12 t@1/space0 | size=0 stride=0 align=1 t#12 step(t)=1
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=12
+scene->.tex[] _Texture | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.last _Texture fieldRange=2 t@13/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.samp SamplerState fieldRange=3 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+reflection complete
+binary 8580
+SDK 2026.24.2 flat spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@0/space0 | size=0 stride=0 align=16 binding#4
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 texture count=12 setIndex=0 first=1 ranges=1
+  range 2 texture count=1 setIndex=0 first=2 ranges=1
+  range 3 sampler count=1 setIndex=0 first=3 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 texture count=12
+  descriptor 0.2 space=0 binding@2 texture count=1
+  descriptor 0.3 space=0 binding@3 sampler count=1
+scene->.first _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.tex Array fieldRange=1 array=12 binding@1/space0 | size=0 stride=0 align=1 binding#1 step(binding)=0
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=12
+scene->.tex[] _Texture | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.last _Texture fieldRange=2 binding@2/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.samp SamplerState fieldRange=3 binding@3/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+reflection complete
+binary 3772
+SDK 2026.24.2 mixed dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container b@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 s@0/space0 byte@0/space0 | size=104 stride=112 align=16 t#12 s#3
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  range 1 sampler count=3 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=12
+  descriptor 0.1 space=0 s@0 sampler count=3
+scene->.lead float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.mats Array fieldRange=0 array=3 byte@16/space0 t@0/space0 s@0/space0 | size=84 stride=96 align=16 step(byte)=32 t#12 step(t)=4 s#3 step(s)=1
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  range 1 sampler count=3 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=12
+  descriptor 0.1 space=0 s@0 sampler count=3
+scene->.mats[] Mat | size=20 stride=32 align=16 t#4 s#1
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=4
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.mats[].tint vector fieldRange=0 byte@0/space0 | size=16 stride=16 align=4
+scene->.mats[].rough float fieldRange=0 byte@16/space0 | size=4 stride=4 align=4
+scene->.mats[].tex Array fieldRange=0 array=4 t@0/space0 | size=0 stride=0 align=1 t#4 step(t)=1
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=4
+scene->.mats[].tex[] _Texture | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.mats[].samp SamplerState fieldRange=1 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+scene->.end float fieldRange=2 byte@100/space0 | size=4 stride=4 align=4
+reflection complete
+binary 9648
+SDK 2026.24.2 mixed spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container binding@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@1/space0 byte@0/space0 | size=128 stride=128 align=16 binding#2
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  range 1 sampler count=3 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=12
+  descriptor 0.1 space=0 binding@1 sampler count=3
+scene->.lead float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.mats Array fieldRange=0 array=3 byte@16/space0 binding@0/space0 | size=96 stride=96 align=16 step(byte)=32 binding#2 step(binding)=0
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  range 1 sampler count=3 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=12
+  descriptor 0.1 space=0 binding@1 sampler count=3
+scene->.mats[] Mat | size=32 stride=32 align=16 binding#2
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=4
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.mats[].tint vector fieldRange=0 byte@0/space0 | size=16 stride=16 align=16
+scene->.mats[].rough float fieldRange=0 byte@16/space0 | size=4 stride=4 align=4
+scene->.mats[].tex Array fieldRange=0 array=4 binding@0/space0 | size=0 stride=0 align=1 binding#1 step(binding)=0
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=4
+scene->.mats[].tex[] _Texture | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.mats[].samp SamplerState fieldRange=1 binding@1/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+scene->.end float fieldRange=2 byte@112/space0 | size=4 stride=4 align=4
+reflection complete
+binary 5324
+SDK 2026.24.2 multi dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 s@0/space0 | size=0 stride=0 align=16 t#14 s#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 texture count=12 setIndex=0 first=1 ranges=1
+  range 2 texture count=1 setIndex=0 first=2 ranges=1
+  range 3 sampler count=1 setIndex=0 first=3 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 t@1 texture count=12
+  descriptor 0.2 space=0 t@13 texture count=1
+  descriptor 0.3 space=0 s@0 sampler count=1
+scene->.first _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.tex Array fieldRange=1 array=3 t@1/space0 | size=0 stride=0 align=16 t#12 step(t)=4
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=12
+scene->.tex[] Array array=4 | size=0 stride=0 align=1 t#4 step(t)=1
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=4
+scene->.tex[][] _Texture | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.last _Texture fieldRange=2 t@13/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.samp SamplerState fieldRange=3 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+reflection complete
+binary 8620
+SDK 2026.24.2 multi spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@0/space0 | size=0 stride=0 align=16 binding#4
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 texture count=12 setIndex=0 first=1 ranges=1
+  range 2 texture count=1 setIndex=0 first=2 ranges=1
+  range 3 sampler count=1 setIndex=0 first=3 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 texture count=12
+  descriptor 0.2 space=0 binding@2 texture count=1
+  descriptor 0.3 space=0 binding@3 sampler count=1
+scene->.first _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.tex Array fieldRange=1 array=3 binding@1/space0 | size=0 stride=0 align=16 binding#1 step(binding)=0
+  range 0 texture count=12 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=12
+scene->.tex[] Array array=4 | size=0 stride=0 align=1 binding#1 step(binding)=0
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=4
+scene->.tex[][] _Texture | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.last _Texture fieldRange=2 binding@2/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.samp SamplerState fieldRange=3 binding@3/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+reflection complete
+binary 3896
+SDK 2026.24.2 resources dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 s@0/space0 | size=0 stride=0 align=16 t#5 s#3
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 texture count=3 setIndex=0 first=1 ranges=1
+  range 2 sampler count=3 setIndex=0 first=2 ranges=1
+  range 3 texture count=1 setIndex=0 first=3 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 t@1 texture count=3
+  descriptor 0.2 space=0 s@0 sampler count=3
+  descriptor 0.3 space=0 t@4 texture count=1
+scene->.first _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.mats Array fieldRange=1 array=3 t@1/space0 s@0/space0 | size=0 stride=0 align=16 t#3 step(t)=1 s#3 step(s)=1
+  range 0 texture count=3 setIndex=0 first=0 ranges=1
+  range 1 sampler count=3 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=3
+  descriptor 0.1 space=0 s@0 sampler count=3
+scene->.mats[] Mat | size=0 stride=0 align=16 t#1 s#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.mats[].tex _Texture fieldRange=0 t@0/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.mats[].samp SamplerState fieldRange=1 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+scene->.last _Texture fieldRange=3 t@4/space0 | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+reflection complete
+binary 8864
+SDK 2026.24.2 resources spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@0/space0 | size=0 stride=0 align=16 binding#4
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 texture count=3 setIndex=0 first=1 ranges=1
+  range 2 sampler count=3 setIndex=0 first=2 ranges=1
+  range 3 texture count=1 setIndex=0 first=3 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 texture count=3
+  descriptor 0.2 space=0 binding@2 sampler count=3
+  descriptor 0.3 space=0 binding@3 texture count=1
+scene->.first _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.mats Array fieldRange=1 array=3 binding@1/space0 | size=0 stride=0 align=16 binding#2 step(binding)=0
+  range 0 texture count=3 setIndex=0 first=0 ranges=1
+  range 1 sampler count=3 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=3
+  descriptor 0.1 space=0 binding@1 sampler count=3
+scene->.mats[] Mat | size=0 stride=0 align=16 binding#2
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.mats[].tex _Texture fieldRange=0 binding@0/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.mats[].samp SamplerState fieldRange=1 binding@1/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+scene->.last _Texture fieldRange=3 binding@3/space0 | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+reflection complete
+binary 3964
+SDK 2026.24.2 single dxil
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container b@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root t@0/space0 s@0/space0 byte@0/space0 | size=40 stride=48 align=16 t#4 s#1
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=4
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.lead float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.item Mat fieldRange=0 t@0/space0 s@0/space0 byte@16/space0 | size=20 stride=32 align=16 t#4 s#1
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=4
+  descriptor 0.1 space=0 s@0 sampler count=1
+scene->.item.tint vector fieldRange=0 byte@0/space0 | size=16 stride=16 align=4
+scene->.item.rough float fieldRange=0 byte@16/space0 | size=4 stride=4 align=4
+scene->.item.tex Array fieldRange=0 array=4 t@0/space0 | size=0 stride=0 align=1 t#4 step(t)=1
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=4
+scene->.item.tex[] _Texture | size=0 stride=0 align=1 t#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 t@0 texture count=1
+scene->.item.samp SamplerState fieldRange=1 s@0/space0 | size=0 stride=0 align=1 s#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 s@0 sampler count=1
+scene->.end float fieldRange=2 byte@36/space0 | size=4 stride=4 align=4
+reflection complete
+binary 9460
+SDK 2026.24.2 single spirv
+scene ParameterBlock PB subspace@0/space0 | size=0 stride=0 align=1 subspace#1
+  container binding@0/space0 subspace@0/space0
+  range 0 PB count=1
+  child range=0 space=0 subspace@0/space0
+scene-> Root binding@1/space0 byte@0/space0 | size=64 stride=64 align=16 binding#2
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=4
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.lead float fieldRange=0 byte@0/space0 | size=4 stride=4 align=4
+scene->.item Mat fieldRange=0 binding@0/space0 byte@16/space0 | size=32 stride=32 align=16 binding#2
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  range 1 sampler count=1 setIndex=0 first=1 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=4
+  descriptor 0.1 space=0 binding@1 sampler count=1
+scene->.item.tint vector fieldRange=0 byte@0/space0 | size=16 stride=16 align=16
+scene->.item.rough float fieldRange=0 byte@16/space0 | size=4 stride=4 align=4
+scene->.item.tex Array fieldRange=0 array=4 binding@0/space0 | size=0 stride=0 align=1 binding#1 step(binding)=0
+  range 0 texture count=4 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=4
+scene->.item.tex[] _Texture | size=0 stride=0 align=1 binding#1
+  range 0 texture count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 texture count=1
+scene->.item.samp SamplerState fieldRange=1 binding@1/space0 | size=0 stride=0 align=1 binding#1
+  range 0 sampler count=1 setIndex=0 first=0 ranges=1
+  descriptor 0.0 space=0 binding@0 sampler count=1
+scene->.end float fieldRange=2 byte@48/space0 | size=4 stride=4 align=4
+reflection complete
+binary 4696

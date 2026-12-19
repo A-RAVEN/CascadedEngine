@@ -5,6 +5,8 @@
 #include <set>
 #include <process.h>
 #include <ShaderLibraryMount.h>
+#include <ShaderTargetLayoutCodec.h>
+static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::string_view expected);
 // editor-window-panel 3.1：进程内最小 WebSocket 客户端（Winsock 手写 RFC6455 客户端握手 + 掩码文本帧，
 // 零新依赖）。`winsock2.h` 必须先于 `windows.h`，否则 windows.h 会先拉进 winsock1 的声明、两边冲突；
 // 链接用 `#pragma comment` 补齐（0.1⑤ 实测 CMakeLists/build.ninja 里没有 ws2_32）。
@@ -9663,19 +9665,19 @@ namespace
 		}
 	};
 
-	// shLib-v2, 15 modules. Dropping the 63 layout keys at parsed record boundaries
-	// recovers both locked v1 digests (verify-shader-importer-goldens).
+	// shLib-v3, 15 modules. Independent v2 prefix and per-module encoding
+	// verified in Tools/shader_target_layouts.py, including program bytes.
 	constexpr char const* kVulkanShaderLibrarySha256 =
-		"b4e9423c8704fa454d31aec7d0251c14d4894e3b1a8f6a7a2f43274bb1f29329";
+		"357bd3c6304383272af44534fef83f2f2dabd23e5166de8804496d54e74669f5";
 	constexpr char const* kD3D12ShaderLibrarySha256 =
-		"44c2c2654b08522638cd565f290b57f202ad7837a583685437eeaf2f27ce2a56";
+		"9573ddd2300b673503c2eb3ba58b6e86b8554a4bd7b59640ca72696df4833b57";
 
 	std::string ImporterMismatch(std::istream& manifest, std::string const& backend,
 		std::string const& expected, std::string const& actual)
 	{
 		std::string version, target, digest, extra;
 		if (!(manifest >> version >> target >> digest) || manifest >> extra) return "missing or malformed manifest";
-		if (version != "shLib-v2") return "unexpected shader library version " + version;
+		if (version != "shLib-v3") return "unexpected shader library version " + version;
 		if (target != backend) return "unexpected shader target " + target;
 		if (digest != expected) return "unexpected manifest SHA-256 " + digest + ", expected " + expected;
 		if (actual != expected) return "unexpected payload SHA-256 " + actual + ", expected " + expected;
@@ -9761,17 +9763,18 @@ void TestCSharpImporter(TestContext& ctx)
 			if (ImporterMismatch(input, backend, expected, payloadDigest).empty())
 				fail("E_IMPORTER_NEGATIVE", "importer accepted mismatched library or manifest");
 		};
-		auto const good = "shLib-v2 " + backend + " " + expected;
+		auto const good = "shLib-v3 " + backend + " " + expected;
 		auto wrong = expected;
 		wrong[0] = wrong[0] == '0' ? '1' : '0';
 		reject("", actual);
 		reject(good + " extra", actual);
 		reject("shLib-v1 " + backend + " " + expected, actual);
-		reject("shLib-v2 other " + expected, actual);
-		reject("shLib-v2 " + backend + " " + wrong, actual);
+		reject("shLib-v2 " + backend + " " + expected, actual);
+		reject("shLib-v3 other " + expected, actual);
+		reject("shLib-v3 " + backend + " " + wrong, actual);
 		reject(good, wrong);
-		reject("shLib-v2 " + backend + " " + wrong, wrong);
-		CA_LOG("导入器级字节对拍通过（{}）：{} = {}（shLib-v2，七项反例通过）", ctx.backendName,
+		reject("shLib-v3 " + backend + " " + wrong, wrong);
+		CA_LOG("导入器级字节对拍通过（{}）：{} = {}（shLib-v3，七项原反例与 v2 版本反例通过）", ctx.backendName,
 		       shaderLibraryPath.filename().string(), actual);
 	}
 
@@ -10086,7 +10089,7 @@ void TestCSharpImporter(TestContext& ctx)
 		fail("E_IMPORTER_RELEASE_HAS", "ReleaseResource 之后 HasResource 仍为真");
 	}
 	ctx.pResourceManagingSystem->ReleaseResource(pathB);
-	CA_LOG("TestCSharpImporter 通过，完整库与固定摘要匹配（{}，shLib-v2）→ C# 导入器经 "
+	CA_LOG("TestCSharpImporter 通过，完整库与固定摘要匹配（{}，shLib-v3）→ C# 导入器经 "
 	       "CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 "
 	       "与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ "
 	       "C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0",
@@ -22167,12 +22170,14 @@ public sealed class Empty : IGameScript {
 	{
 		SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
 		bool const legacyLayout = shaderCase == "legacy-layout";
-		bool const badLayout = legacyLayout || shaderCase == "layout-drift";
-		if (shaderCase == "third" || legacyLayout)
+		bool const v2Drift = shaderCase == "v2-drift";
+		bool const badLayout = legacyLayout || v2Drift || shaderCase == "layout-drift";
+		if (shaderCase == "third" || legacyLayout || v2Drift)
 		{
 			auto file = project / "ExamplePackage" / (ctx.backendName == "vulkan" ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
 			auto mounted = dynamic_cast<IShaderLibraryMounts&>(*ctx.pGPUBackend).MountShaderLibrary("Example", file, ShaderManifestPath(file));
 			if (!mounted) fail("E_SHADER_PACKAGE", mounted.error);
+			if (v2Drift) CheckShaderLibraryVersion(file, "shLib-v2");
 			if (legacyLayout)
 			{
 				auto* data = ctx.pGPUBackend->FindShaderStructData("Example::SceneParameters");
@@ -22202,6 +22207,10 @@ public sealed class Empty : IGameScript {
 			for (auto part : {"shader-mesh", "Shaders/SceneColor", "Shader_layout_mismatch", "sceneParams",
 				"expected", "actual", legacyLayout ? "Reimport" : "Regenerate"})
 				if (diagnostics.find(part) == diagnostics.npos) fail("E_SHADER_LAYOUT", diagnostics);
+			if (v2Drift && (diagnostics.find("Example::SceneParameters") == diagnostics.npos ||
+				diagnostics.find("expected_1277b40d3744a172") == diagnostics.npos ||
+				diagnostics.find("actual_93ceed961c6312d8") == diagnostics.npos))
+				fail("E_SHADER_V2_DRIFT", diagnostics);
 		}
 		auto const renderedBeforeCapture = readInt("shell_scene_renders");
 		auto const callbackBeforeCapture = readInt("shell_onframe");

@@ -1,5 +1,6 @@
 #pragma once
 #include <Common.h>
+#include <ShaderTargetLayout.h>
 #include <CASTL/CASharedPtr.h>
 #include <CASTL/CAUnorderedMap.h>
 #include <CodeGenMeta.h>   // CA_REFLECT 标记宏
@@ -634,6 +635,10 @@ namespace ShaderCompilerSlang
 		virtual castl::string GetDiagnostics() const = 0;
 		virtual void const* GetOutputData(int entryPointID, uint64_t& dataSize) const = 0;
 		virtual castl::vector<ShaderCompileTargetResult> GetResults() const = 0;
+		// Owned by this compile task. The layout is independent of the legacy
+		// reflection tables and remains valid until EndCompileTask.
+		virtual target_layout::Layout const& GetTargetLayout(EShaderTargetType target) const = 0;
+		virtual std::string CompileLayout() = 0;
 	};
 
 	class IShaderCompilerManager
