@@ -215,7 +215,7 @@ namespace Scripting.Managed
         // 资源绑定的托管侧登记：提交前置校验要逐字段核对"写过没有 / 缓冲在不在本图"。
         private readonly Dictionary<string, string> m_BoundBuffers = new Dictionary<string, string>();
         // 7.1：以 `ScriptBuffer` 绑定的外部缓冲 —— 不在图内分配表里，提交校验跳过 `HasBuffer`。
-        private readonly HashSet<string> m_ExternalBufferFields = new HashSet<string>();
+        private readonly Dictionary<string, ScriptBuffer> m_ExternalBuffers = new();
         private readonly Dictionary<string, ScriptTexture> m_BoundImages =
             new Dictionary<string, ScriptTexture>();
         private readonly Dictionary<string, TextureSamplerDescriptor> m_BoundSamplers =
@@ -235,6 +235,23 @@ namespace Scripting.Managed
         internal ShaderStruct Native => m_Native;
 
         internal ShaderStructData Data => m_Data;
+
+        // The layout metadata is a private, read-only copy from the compiler.
+        // Copy the binding tables as well so preflight sees the same version as AddPass.
+        private ScriptShaderStruct(ScriptShaderStruct source)
+        {
+            m_Data = source.m_Data;
+            TypeName = source.TypeName;
+            Library = source.Library;
+            m_Backend = source.m_Backend;
+            m_BoundBuffers = new(source.m_BoundBuffers);
+            m_ExternalBuffers = new(source.m_ExternalBuffers);
+            m_BoundImages = new(source.m_BoundImages);
+            m_BoundSamplers = new(source.m_BoundSamplers);
+            m_Native = source.m_Native.Snapshot();
+        }
+
+        internal ScriptShaderStruct Snapshot() => new(this);
 
         public string GetLastError()
         {
@@ -404,6 +421,7 @@ namespace Scripting.Managed
                 return Fail("field", ex.Message);
             }
             m_BoundBuffers[field] = bufferName;
+            m_ExternalBuffers.Remove(field);
             ++m_Backend.SetBufferCount;
             return ClearError();
         }
@@ -461,13 +479,14 @@ namespace Scripting.Managed
                 return Fail("field", ex.Message);
             }
             m_BoundBuffers[field] = $"external:{field}";
-            m_ExternalBufferFields.Add(field);
+            m_ExternalBuffers[field] = buffer;
             ++m_Backend.SetBufferCount;
             return ClearError();
         }
 
         /// <summary>该字段是否以外部 `ScriptBuffer` 绑定（提交校验据此跳过图内分配表）。</summary>
-        internal bool IsExternalBuffer(string field) => m_ExternalBufferFields.Contains(field);
+        internal bool TryGetExternalBuffer(string field, out ScriptBuffer buffer) =>
+            m_ExternalBuffers.TryGetValue(field, out buffer);
 
         /// <summary>把后端发行的纹理按字段名绑到本结构的纹理字段。</summary>
         public int SetTargetImage(string field, ScriptRenderTarget target) => SetImage(field, target?.SampledImage);
@@ -643,6 +662,7 @@ namespace Scripting.Managed
         private sealed class PassPlan
         {
             public RenderPass Record;
+            public ShaderStructData Root;
             public Dictionary<string, ScriptShaderStruct> Params =
                 new Dictionary<string, ScriptShaderStruct>();
         }
@@ -657,6 +677,7 @@ namespace Scripting.Managed
         private readonly List<ImageHandle> m_Presents = new List<ImageHandle>();
         private int m_PresentCount;
         private bool m_Materialized;
+        private bool m_MaterializationStarted;
         private string m_LastError = string.Empty;
 
         internal ScriptRenderGraph(GPUGraph graph, ScriptRenderBackend backend)
@@ -1062,7 +1083,10 @@ namespace Scripting.Managed
             batch.pipelineStateDesc = pipeline;
             record.m_DrawCallBatches[0] = batch;
             plan.Record = record;
-            return parameterBlock == null ? ClearError() : SetPassParam((uint)m_Passes.Count - 1, parameterBlock, parameters);
+            if (parameterBlock == null) return ClearError();
+            int result = SetPassParam((uint)m_Passes.Count - 1, parameterBlock, parameters);
+            if (result != 0) m_Passes.RemoveAt(m_Passes.Count - 1);
+            return result;
         }
 
         public static CPipelineStateObject CreatePipelineStates() =>
@@ -1215,10 +1239,14 @@ namespace Scripting.Managed
         /// </summary>
         public int SetPassParam(uint passIndex, string blockName, ScriptShaderStruct parameters)
         {
+            if (disposed || m_MaterializationStarted)
+                return Fail("graph", "图已释放或已开始提交，不能改写参数");
             if (parameters == null)
             {
                 return Fail("params", "参数结构不能为空");
             }
+            if (parameters.Disposed)
+                return Fail("params", $"参数块 {blockName} 已释放");
             if (passIndex >= (uint)m_Passes.Count)
             {
                 return Fail("passIndex",
@@ -1255,7 +1283,19 @@ namespace Scripting.Managed
                 return Fail("params",
                     $"参数块类型不符：期望 {reference.Value.m_StructTypeName}，实际 {parameters.TypeName}");
             }
-            plan.Params[blockName] = parameters;
+            plan.Params.TryGetValue(blockName, out var previous);
+            ScriptShaderStruct frozen = null;
+            try
+            {
+                frozen = parameters.Snapshot();
+                plan.Params[blockName] = frozen;
+            }
+            catch (Exception ex)
+            {
+                frozen?.Dispose();
+                return Fail("params", $"参数块 {blockName} 捕获失败：{ex.Message}");
+            }
+            previous?.Dispose();
             ++m_Backend.SetPassParamCount;
             return ClearError();
         }
@@ -1337,10 +1377,12 @@ namespace Scripting.Managed
         /// </summary>
         internal int Materialize()
         {
-            if (m_Materialized)
+            if (disposed || m_MaterializationStarted)
             {
-                return Fail("graph", "图已经提交过，不能重复提交");
+                return Fail("graph", "图已释放或已开始提交，不能重复提交");
             }
+            // A failure may have already appended a prefix. Never append it again.
+            m_MaterializationStarted = true;
             try
             {
                 for (int i = 0; i < m_Passes.Count; ++i)
@@ -1358,17 +1400,25 @@ namespace Scripting.Managed
             {
                 return Fail("graph", ex.Message);
             }
+            finally
+            {
+                // Native passes now own their immutable references. Keep only
+                // the managed checks for subsequent executions of the same graph.
+                ReleaseParameterLeases();
+            }
             m_Materialized = true;
             return ClearError();
         }
 
         /// <summary>提交前置校验的访问口：每个 pass 的着色器路径、参数表、以及计划里的缓冲登记表。</summary>
-        internal IReadOnlyList<(string ShaderPath, Dictionary<string, ScriptShaderStruct> Params)> PassPlans()
+        internal IReadOnlyList<(string ShaderPath, ShaderStructData Root, Dictionary<string, ScriptShaderStruct> Params)> PassPlans()
         {
-            var result = new List<(string, Dictionary<string, ScriptShaderStruct>)>(m_Passes.Count);
+            var result = new List<(string, ShaderStructData, Dictionary<string, ScriptShaderStruct>)>(m_Passes.Count);
             foreach (PassPlan plan in m_Passes)
             {
-                result.Add((plan.Record.m_PipelineStates.m_ShaderInfo.path, plan.Params));
+                if (!m_Materialized)
+                    plan.Root = m_Backend.FindRootStructData(plan.Record.m_PipelineStates.m_ShaderInfo.path);
+                result.Add((plan.Record.m_PipelineStates.m_ShaderInfo.path, plan.Root, plan.Params));
             }
             return result;
         }
@@ -1378,12 +1428,24 @@ namespace Scripting.Managed
 
         internal bool HasBuffer(string name) => m_Buffers.ContainsKey(name);
 
+        private void ReleaseParameterLeases()
+        {
+            foreach (var plan in m_Passes)
+            {
+                plan.Record.shaderStructs.Clear();
+                foreach (var block in plan.Params.Values) block.Dispose();
+            }
+        }
+
         private int references = 1;
         private bool disposed;
         internal void RetainReference() => ++references;
         internal void ReleaseReference()
         {
-            if (--references == 0) m_Graph.Dispose();
+            if (--references != 0) return;
+            ReleaseParameterLeases();
+            m_Passes.Clear();
+            m_Graph.Dispose();
         }
 
         public void Dispose()
@@ -1526,12 +1588,12 @@ namespace Scripting.Managed
             }
         }
 
-        /// <summary>新建一张图：原生 `GPUGraph` 的隐式公开默认构造（生成的 `GPUGraph.Create`）。</summary>
+        /// <summary>从所属后端取得带程序录制上下文的图。</summary>
         public ScriptRenderGraph CreateGraph()
         {
             try
             {
-                ScriptRenderGraph graph = new ScriptRenderGraph(GPUGraph.Create(), this);
+                ScriptRenderGraph graph = new ScriptRenderGraph(m_Native.CreateRecordingGraph(), this);
                 ClearError();
                 return graph;
             }
@@ -1594,7 +1656,7 @@ namespace Scripting.Managed
                     return null;
                 }
                 // 内部上传图：不进脚本的图登记表、不含任何渲染 pass。
-                using (GPUGraph uploadGraph = GPUGraph.Create())
+                using (GPUGraph uploadGraph = m_Native.CreateRecordingGraph())
                 {
                     ImageHandle image = ImageHandle.FromGPUTexture(texture);
                     ScriptUpload.ScheduleData(uploadGraph, image, rgba);
@@ -1624,7 +1686,7 @@ namespace Scripting.Managed
             if (buffer == null || buffer.Disposed || bytes == null ||
                 (ulong)bytes.Length != buffer.Descriptor.count * buffer.Descriptor.stride)
                 throw new ArgumentException("Buffer upload size does not match the allocation");
-            using var graph = GPUGraph.Create();
+            using var graph = m_Native.CreateRecordingGraph();
             ScriptUpload.ScheduleData(graph, buffer.Handle, bytes);
             m_Native.ExecuteGraph(graph);
             m_Native.WaitIdle();
@@ -1730,21 +1792,12 @@ namespace Scripting.Managed
             {
                 return Fail("graph", "空图不能提交（至少需要一个 render pass）");
             }
-            if (!graph.Materialized)
-            {
-                int materialize = graph.Materialize();
-                if (materialize != 0)
-                {
-                    return Fail("graph", graph.GetLastError());
-                }
-            }
             // 必需参数块：按每个 pass 的着色器根结构核对，必须在进入执行之前完成
             // （两后端在空参数表下执行会触发 CA_ASSERT_BREAK）。
-            IReadOnlyList<(string ShaderPath, Dictionary<string, ScriptShaderStruct> Params)> plans =
-                graph.PassPlans();
+            var plans = graph.PassPlans();
             for (int passIndex = 0; passIndex < plans.Count; ++passIndex)
             {
-                ShaderStructData rootStruct = FindRootStructData(plans[passIndex].ShaderPath);
+                ShaderStructData rootStruct = plans[passIndex].Root;
                 if (rootStruct == null && !string.IsNullOrEmpty(plans[passIndex].ShaderPath))
                     return Fail("shaderPath", $"Unknown shader: {plans[passIndex].ShaderPath}");
                 if (rootStruct == null || rootStruct.m_SubStructReferences == null)
@@ -1781,7 +1834,12 @@ namespace Scripting.Managed
                         string bufferName = pair.Value.GetBoundBufferName(buffer.m_Name);
                         // 7.1：外部缓冲（`ScriptBuffer`）不在本图分配表里，它的生命周期跟随后端，
                         // 跨图复用正是本入口的目的；只对图内按名分配的缓冲要求 HasBuffer。
-                        if (!pair.Value.IsExternalBuffer(buffer.m_Name) && !graph.HasBuffer(bufferName))
+                        if (pair.Value.TryGetExternalBuffer(buffer.m_Name, out var external))
+                        {
+                            if (external.Disposed || external.Native.Disposed)
+                                return Fail("buffer", $"pass {passIndex} 的块 {pair.Key} 的缓冲 {buffer.m_Name} 已释放");
+                        }
+                        else if (!graph.HasBuffer(bufferName))
                         {
                             return Fail("bufferName",
                                 $"pass {passIndex} 的字段 {buffer.m_Name} 引用了本图未登记的缓冲：{(bufferName.Length == 0 ? "(空)" : bufferName)}");
@@ -1808,6 +1866,9 @@ namespace Scripting.Managed
                                 return Fail("field",
                                     $"pass {passIndex} 的块 {pair.Key} 没有为纹理字段 {texture.m_Name} 调 SetImage");
                             }
+                            var image = pair.Value.GetBoundImage(texture.m_Name);
+                            if (image.Disposed || image.Native.Disposed)
+                                return Fail("field", $"pass {passIndex} 的块 {pair.Key} 的纹理 {texture.m_Name} 已释放");
                         }
                     }
                     if (data.m_TextureSamplers != null)
@@ -1821,6 +1882,16 @@ namespace Scripting.Managed
                             }
                         }
                     }
+                }
+            }
+            // Diagnose the precise pass, block and field before the public
+            // mirror validates its credentials and before appending any pass.
+            if (!graph.Materialized)
+            {
+                int materialize = graph.Materialize();
+                if (materialize != 0)
+                {
+                    return Fail("graph", graph.GetLastError());
                 }
             }
             try

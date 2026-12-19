@@ -24,6 +24,7 @@ internal static partial class GraphBuilderProbe
             targets[i] = device.CreateCaptureTarget(64, 64) ?? throw new InvalidOperationException(device.GetLastError());
         }
         record(device.Native, graphs.ToArray(), targets.Select(target => target.Image).ToArray());
+        RecordParameterGraph(modules, device.Native);
         VerifyRejectedRecords(graphs[2]);
         VerifyRecorder(device.Native, targets[0].Image);
         VerifyUploads();
@@ -32,7 +33,7 @@ internal static partial class GraphBuilderProbe
         EngineLog.Write("[graph-recorder] verified rollback, ownership and collection");
         EngineLog.Write($"[托管 读数] probe=generated-graph graphSelf={graphs[0].NativeSelf} " +
             $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf} " +
-            $"uploadSelf={uploads.NativeSelf} namesSelf={names.NativeSelf}");
+            $"uploadSelf={uploads.NativeSelf} namesSelf={names.NativeSelf} parameterSelf={parameterGraph.NativeSelf}");
     }
 
     private static GPUGraph uploads;
@@ -256,6 +257,10 @@ internal static partial class GraphBuilderProbe
 
     internal static void Release()
     {
+        parameterGraph?.Dispose();
+        parameterGraph = null;
+        foreach (var output in parameterOutputs) output?.Dispose();
+        Array.Clear(parameterOutputs);
         names?.Dispose();
         names = null;
         uploads?.Dispose();

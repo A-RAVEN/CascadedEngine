@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
@@ -15,8 +16,11 @@ using RenderPass = Scripting.Generated.Graph.RenderPass;
 // This assembly references only the public SDK. The test host owns execution and readback.
 public sealed class Game : IGameScript, IProjectModules
 {
-    public void RegisterModules(GameModules modules) =>
+    public void RegisterModules(GameModules modules)
+    {
         modules.Add<Action<CRenderBackend, GPUGraph[], ImageHandle[]>>(() => Record);
+        modules.Add<Action<CRenderBackend, GPUGraph, BufferHandle[]>>(() => RecordParameters);
+    }
 
     public void OnEngineReady() { }
     public void OnStart() { }
@@ -28,6 +32,73 @@ public sealed class Game : IGameScript, IProjectModules
         ComputeAndDraw(device, graphs[1], colors[1], colors[2]);
         CheckRejectedAppend(device, graphs[2], colors[0]);
         CheckSharedBuffers(device, colors[0]);
+    }
+
+    private static void RecordParameters(CRenderBackend device, GPUGraph graph, BufferHandle[] outputs)
+    {
+        var shader = new ShaderInfo { path = "Shaders/Test/TestSnapshot" };
+        BufferHandle Green(string name, byte channel)
+        {
+            var input = BufferHandle.FromName(name);
+            graph.AllocBuffer(input, new GPUBufferDescriptor { count = 1, stride = 4 })
+                .ScheduleData(input, new byte[] { channel, 0, 0, 0 }, 0, true);
+            return input;
+        }
+        var a = Green("greenA", 37);
+        var b = Green("greenB", 103);
+        var c = Green("greenC", 211);
+        using var tint = device.CreateShaderStruct("ManagedTint");
+        using var source = device.CreateShaderStruct("ManagedInput").SetStruct("tint", tint, 0);
+        using var destination = device.CreateShaderStruct("ManagedOutput");
+        void Select(uint color, BufferHandle green, int index)
+        {
+            tint.SetValue("color", color, 0).SetBuffer("green", green, 0);
+            destination.SetBuffer("result", outputs[index], 0);
+        }
+
+        // The first call inherits both parameters. The second overrides both.
+        // Delay even the child append until after the source has been released.
+        Select(255u, a, 0);
+        var setters = ComputeBatch.New().SetParam("source", source).SetParam("destination", destination);
+        Select(0xff0000u, b, 1);
+        var second = ComputeDispatch.New().SetParam("source", source).SetParam("destination", destination)
+            .SetShader(shader).Dispatch(1, 1, 1);
+
+        var dictionary = ComputeBatch.New();
+        var entries = new Dictionary<string, ShaderStruct> { ["source"] = source, ["destination"] = destination };
+        Select(255u, a, 2);
+        dictionary.Dispatch(shader, "computeMain", 1, 1, 1, entries);
+        Select(0xff0000u, b, 3);
+        entries["destination"] = null;
+        try
+        {
+            dictionary.Dispatch(shader, "computeMain", 1, 1, 1, entries);
+            throw new InvalidOperationException("Invalid second dictionary entry accepted");
+        }
+        catch (ArgumentNullException) { }
+        entries["destination"] = destination;
+        dictionary.Dispatch(shader, "computeMain", 1, 1, 1, entries);
+        entries.Clear();
+        Select(0x990055u, c, 0);
+        tint.Dispose();
+        source.Dispose();
+        destination.Dispose();
+        try
+        {
+            setters.SetParam("source", source);
+            throw new InvalidOperationException("Disposed source accepted for a new SetParam");
+        }
+        catch (ObjectDisposedException) { }
+        try
+        {
+            entries["source"] = source;
+            dictionary.Dispatch(shader, "computeMain", 1, 1, 1, entries);
+            throw new InvalidOperationException("Disposed source accepted for a new dictionary dispatch");
+        }
+        catch (ObjectDisposedException) { }
+        setters.Dispatch(ComputeDispatch.Create(shader, 1, 1, 1)).Dispatch(second);
+        graph.Comp(setters).Comp(dictionary);
+        EngineLog.Write("[graph-params] delayed SetParam and dictionary retry after release, new writes rejected");
     }
 
     private static VertexAttribute Attribute(string name, uint offset) => new()

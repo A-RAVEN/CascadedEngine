@@ -4,6 +4,21 @@
 
 namespace graphics_backend
 {
+	castl::shared_ptr<ShaderStruct> D3D2ShaderStruct::CloneBlock(ShaderChildSnapshot const& capture) const
+	{
+		auto result = castl::make_shared<D3D2ShaderStruct>(GetApp(), p_StructData);
+		result->m_Version = m_Version;
+		result->m_StructLocalUniformStagingBuffer = m_StructLocalUniformStagingBuffer;
+		result->m_NameToImageHandles = m_NameToImageHandles;
+		result->m_NameToBufferHandles = m_NameToBufferHandles;
+		result->m_NameToSamplerDescriptors = m_NameToSamplerDescriptors;
+		result->m_NameToSubStructs = m_NameToSubStructs;
+		for (auto& [name, children] : result->m_NameToSubStructs)
+			for (auto& child : children)
+				if (child) child = castl::static_pointer_cast<D3D2ShaderStruct>(capture(child));
+		return result;
+	}
+
 	D3D2ShaderStruct::D3D2ShaderStruct(RenderBackend_D3D12* app, ShaderCompilerSlang::ShaderStructData const* pStructData)
 		: D3D12SubobjectBase(app)
 		, p_StructData(pStructData)
@@ -112,18 +127,11 @@ namespace graphics_backend
 	}
 	uint64_t D3D2ShaderStruct::ComputeMaxChildrenVersion() const
 	{
-		m_MaxChildrenVersion = 0;
-		for (auto pair : m_NameToSubStructs)
-		{
-			for (auto pStruct : pair.second)
-			{
-				if (pStruct)
-				{
-					m_MaxChildrenVersion = castl::max(m_MaxChildrenVersion, pStruct->ComputeMaxChildrenVersion());
-				}
-			}
-		}
-		return castl::max(m_Version, m_MaxChildrenVersion);
+		auto latest = m_Version;
+		for (auto const& pair : m_NameToSubStructs)
+			for (auto const& child : pair.second)
+				if (child) latest = castl::max(latest, child->ComputeMaxChildrenVersion());
+		return latest;
 	}
 	void D3D2ShaderStruct::UpdateUniformBuffer(uint64_t uniformBufferVersion, void* pOutBuffer, uint32_t bufferSize, uint32_t offset) const
 	{
@@ -146,7 +154,7 @@ namespace graphics_backend
 		}
 
 		//Update Child Structs
-		if (m_MaxChildrenVersion > uniformBufferVersion)
+		if (!m_NameToSubStructs.empty())
 		{
 			for (auto& structRef : p_StructData->m_SubStructReferences)
 			{
@@ -180,7 +188,6 @@ namespace graphics_backend
 	{
 		// A recycled staging allocation can contain values from a previous graph.
 		std::fill(destination.begin(), destination.end(), 0);
-		ComputeMaxChildrenVersion();
 		UpdateUniformBuffer(0, destination.data(), static_cast<uint32_t>(destination.size()), 0);
 	}
 	uint64_t D3D2ShaderStruct::GetCBufferSize() const

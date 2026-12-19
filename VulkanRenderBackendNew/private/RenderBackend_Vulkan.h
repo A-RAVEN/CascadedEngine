@@ -262,7 +262,6 @@ namespace graphics_backend
 		struct DeferredGraph
 		{
 			std::unique_ptr<VulkanGraphExecutor> executor;
-			castl::shared_ptr<GPUGraph> graph;
 			GPUCompletionSet points;
 		};
 		static constexpr size_t GraphSlotCount = 2;
@@ -284,7 +283,6 @@ namespace graphics_backend
 		std::shared_mutex m_GraphDeviceLifetime;
 		std::unique_ptr<VulkanGraphExecutor> m_QuarantinedExecutor;
 		std::unique_ptr<VulkanGPUTiming> m_QuarantinedTiming;
-		castl::shared_ptr<GPUGraph> m_QuarantinedGraph;
 		GraphError m_GraphExecutionFailure = GraphError::None;
 		VulkanGPUFrameManager m_GPUFrameManager;
 

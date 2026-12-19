@@ -2,10 +2,39 @@
 #include <ShaderLayoutContract.h>
 #include <ShaderResourceValidation.h>
 #include <algorithm>
+#include <map>
 
 namespace graphics_backend
 {
     namespace tl = ShaderCompilerSlang::target_layout;
+
+    castl::shared_ptr<ShaderStruct> ShaderStruct::Snapshot() const
+    {
+        // A child may occur in several array elements and in both reflection
+        // representations. Preserve that identity within this capture only.
+        std::map<ShaderStruct const*, castl::shared_ptr<ShaderStruct>> copies;
+        auto clone = [&](auto&& self, ShaderStruct const& source) -> castl::shared_ptr<ShaderStruct> {
+            auto [it, inserted] = copies.try_emplace(&source);
+            if (!inserted)
+            {
+                if (!it->second) throw std::invalid_argument("Cyclic shader block reference");
+                return it->second;
+            }
+            ShaderChildSnapshot capture = [&](castl::shared_ptr<ShaderStruct> const& child) {
+                if (!child || child->IsFrozen()) return child;
+                return self(self, *child);
+            };
+            auto result = source.CloneBlock(capture);
+            result->device_ = source.device_;
+            result->library_ = source.library_;
+            result->version_ = source.version_;
+            if (source.parameters_) result->parameters_ = source.parameters_->Snapshot(capture);
+            result->frozen_ = true;
+            it->second = result;
+            return result;
+        };
+        return clone(clone, *this);
+    }
 
     ShaderParameters::Storage::Storage(Node const& root)
     {
@@ -20,6 +49,60 @@ namespace graphics_backend
         auto const& nodes = layout_.layout->nodes;
         for (size_t i = 0; i < nodes.size(); ++i)
             if (nodes[i].parent != tl::missing) children_.at(nodes[i].parent).push_back(i);
+    }
+
+    std::unique_ptr<ShaderParameters> ShaderParameters::Snapshot(ShaderChildSnapshot const& capture) const
+    {
+        auto result = std::make_unique<ShaderParameters>(owner_, layout_);
+        // Copy every storage origin before refreshing any embedded ordinary
+        // data. Calling Bytes() on the source would mutate the caller's cache.
+        auto copyStorage = [&](auto&& self, Storage const& src, Storage& dst) -> void {
+            dst = src;
+            for (auto& range : dst.ranges)
+                for (auto& slot : range)
+                    if (auto child = std::get_if<std::shared_ptr<Storage>>(&slot.value))
+                    {
+                        auto copy = std::make_shared<Storage>(layout_.layout->nodes.at(children_.at(slot.node).at(0)));
+                        self(self, **child, *copy);
+                        *child = std::move(copy);
+                    }
+            for (auto const& link : links_)
+                if (link.store == &src)
+                {
+                    auto block = capture(link.block);
+                    auto bytes = block->Parameters()->Root().Bytes();
+                    if (link.offset > dst.bytes.size() || bytes.size() > dst.bytes.size() - link.offset)
+                        throw std::invalid_argument("Linked shader data outside parent storage");
+                    if (!bytes.empty()) std::memcpy(dst.bytes.data() + link.offset, bytes.data(), bytes.size());
+                    result->links_.push_back({&dst, link.node, link.offset, link.index, std::move(block)});
+                }
+        };
+        copyStorage(copyStorage, storage_, result->storage_);
+
+        // Descend normally creates missing CB/PB storage on first use.
+        // Complete that work before sharing the snapshot between readers.
+        auto prepare = [&](auto&& self, Cursor const& cursor) -> void {
+            auto const& n = cursor.Type();
+            if (cursor.object != result.get() || n.ranges.empty()) return;
+            if (n.kind == "array")
+            {
+                for (Number i = 0; i < n.length; ++i) self(self, cursor.Element(i));
+            }
+            else if (n.kind == "struct")
+            {
+                auto const& fields = children_.at(cursor.node);
+                for (size_t i = 0; i < fields.size(); ++i)
+                    if (!layout_.layout->nodes.at(fields[i]).ranges.empty()) self(self, cursor.FieldAt(i));
+            }
+        };
+        prepare(prepare, result->Root());
+        result->frozen_ = true;
+        return result;
+    }
+
+    void ShaderParameters::RequireMutable() const
+    {
+        if (frozen_) throw std::invalid_argument("Cannot modify a shader snapshot");
     }
 
     ShaderParameters::Cursor::Cursor(ShaderParameters* object, Storage* store, Number node,
@@ -59,6 +142,7 @@ namespace graphics_backend
         auto& slot = Resource();
         if (!slot.value.index())
         {
+            object->RequireMutable();
             slot.value = std::make_shared<Storage>(object->layout_.layout->nodes.at(child));
             slot.node = node;
         }
@@ -129,6 +213,7 @@ namespace graphics_backend
 
     void ShaderParameters::Cursor::Write(ShaderValueType type, void const* data, size_t size) const
     {
+        object->RequireMutable();
         Check(type, size);
         std::memcpy(store->bytes.data() + offset, data, size);
     }
@@ -136,6 +221,7 @@ namespace graphics_backend
     std::span<unsigned char const> ShaderParameters::Cursor::Bytes() const
     {
         auto size = Type().size;
+        if (object->frozen_) return std::span<unsigned char const>(store->bytes).subspan(offset, size);
         // Materialize by-value children at their parent offsets. CB/PB children
         // have separate storage and are only refreshed at their own origins.
         for (auto const& link : object->links_)
@@ -149,6 +235,7 @@ namespace graphics_backend
 
     void ShaderParameters::Cursor::SetBuffer(BufferHandle const& buffer) const
     {
+        object->RequireMutable();
         ValidateShaderBuffer(object->owner_, Type(), buffer, nullptr);
         auto& slot = Resource();
         slot.value = buffer;
@@ -157,6 +244,7 @@ namespace graphics_backend
 
     void ShaderParameters::Cursor::SetImage(ImageHandle const& image, GPUTextureView const& view) const
     {
+        object->RequireMutable();
         ValidateShaderImage(object->owner_, Type(), image, view, nullptr);
         auto& slot = Resource();
         slot.value = ImageBinding{image, view};
@@ -165,6 +253,7 @@ namespace graphics_backend
 
     void ShaderParameters::Cursor::SetSampler(TextureSamplerDescriptor const& sampler) const
     {
+        object->RequireMutable();
         if (Type().kind != "sampler") Fail("not a sampler");
         auto& slot = Resource();
         slot.value = sampler;
@@ -179,6 +268,7 @@ namespace graphics_backend
 
     void ShaderParameters::SetChild(Cursor const& dest, std::shared_ptr<ShaderStruct> const& block)
     {
+        RequireMutable();
         auto const& type = dest.Type();
         for (auto& entry : links_)
             if (entry.store == dest.store && entry.node == dest.node && entry.index == dest.index)

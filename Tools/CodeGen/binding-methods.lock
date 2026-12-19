@@ -434,6 +434,7 @@ graphics_backend::CRenderBackend	forward	128	live	AnyWindowRunning	AnyWindowRunn
 graphics_backend::CRenderBackend	forward	136	live	WaitIdle	WaitIdle	graphics_backend::CRenderBackend::WaitIdle() -> void
 graphics_backend::CRenderBackend	forward	144	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 graphics_backend::CRenderBackend	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+graphics_backend::CRenderBackend	forward	160	live	CreateRecordingGraph	CreateRecordingGraph	graphics_backend::CRenderBackend::CreateRecordingGraph() -> std::shared_ptr<graphics_backend::GPUGraph>
 graphics_backend::GPUBuffer	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUBuffer	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUBuffer	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -491,6 +492,7 @@ graphics_backend::ShaderStruct	forward	104	live	ReleaseTargetHandle	ReleaseTarge
 graphics_backend::ShaderStruct	forward	112	live	ReadFloat	ReadFloat	graphics_backend::ShaderStruct::ReadFloat(const cacore::NameHash &,unsigned int) const -> float
 graphics_backend::ShaderStruct	forward	120	live	GetBufferStride	GetBufferStride	graphics_backend::ShaderStruct::GetBufferStride(const cacore::NameHash &) const -> unsigned int
 graphics_backend::ShaderStruct	forward	128	live	SetValue_uint32_t	SetValue_uint32_t	graphics_backend::ShaderStruct::SetValue<uint32_t>(const cacore::NameHash &,const type-parameter-0-0 &,unsigned int) -> graphics_backend::ShaderStruct &
+graphics_backend::ShaderStruct	forward	136	live	Snapshot	Snapshot	graphics_backend::ShaderStruct::Snapshot() const -> std::shared_ptr<graphics_backend::ShaderStruct>
 graphics_backend::WindowHandle	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::WindowHandle	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::WindowHandle	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

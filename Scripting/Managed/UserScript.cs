@@ -244,6 +244,8 @@ namespace Scripting.Managed
         internal static ScriptRenderTarget ConstantColorWindowTarget;
         internal static ScriptRenderTarget ConstantColorCaptureTarget;
         internal static ScriptRenderGraph ConstantColorGraph;
+        private static ScriptRenderGraph snapshotGraph;
+        private static ScriptRenderTarget snapshotTarget;
         internal static ScriptShaderStruct ConstantColorParams;
         internal static ScriptShaderStruct[] ConstantColorSubStructs = new ScriptShaderStruct[3];
 
@@ -445,6 +447,49 @@ namespace Scripting.Managed
                 ConstantColorCaptureTarget, ConstantColorWindowTarget, submitStatus, submitError, preExec,
                 preCapture, preStruct, preAddBuffer, preCreateTexture, preUpload, preImage, preSampler,
                 preWait, preSetFloat3, preSetStruct, preSetPassParam, preSetBuffer, negatives);
+            if (mode.Length == 0)
+            {
+                // 独立图、独立离屏附件，保留主探针的精确计数和像素。原生侧在同一次读回检查两张图。
+                snapshotGraph = backend.CreateGraph() ?? throw new InvalidOperationException(backend.GetLastError());
+                snapshotTarget = backend.CreateCaptureTarget(CSharpConstantColorProbe.WindowWidth,
+                    CSharpConstantColorProbe.WindowHeight) ?? throw new InvalidOperationException(backend.GetLastError());
+                CheckStatus(snapshotGraph.AddBuffer(CSharpConstantColorProbe.BufferName, descriptor, vertexBytes),
+                    snapshotGraph, "snapshot.AddBuffer");
+                CheckStatus(snapshotGraph.SetPositionStream(CSharpConstantColorProbe.BufferName,
+                    CSharpConstantColorProbe.VertexStride, CSharpConstantColorProbe.PositionOffset),
+                    snapshotGraph, "snapshot.SetPositionStream");
+                CheckStatus(snapshotGraph.AddTrianglePass(snapshotTarget, CSharpConstantColorProbe.ShaderPath,
+                    CSharpConstantColorProbe.BufferName, CSharpConstantColorProbe.BufferName,
+                    CSharpConstantColorProbe.VertexCount, 0, 0, 1, 1), snapshotGraph, "snapshot.AddTrianglePass");
+                using var source = backend.CreateShaderStruct(CSharpConstantColorProbe.StructTypeName)
+                    ?? throw new InvalidOperationException(backend.GetLastError());
+                void WriteColor(float red, float green)
+                {
+                    for (int i = 0; i < ConstantColorSubStructs.Length; ++i)
+                    {
+                        var child = ConstantColorSubStructs[i];
+                        if (child.SetFloat3(CSharpConstantColorProbe.ColorField, red, green, 0) != 0 ||
+                            source.SetStruct(CSharpConstantColorProbe.SubStructField, child, (uint)i) != 0)
+                            throw new InvalidOperationException(child.GetLastError() + source.GetLastError());
+                    }
+                }
+                WriteColor(0, 1);
+                CheckStatus(snapshotGraph.SetPassParam(0, CSharpConstantColorProbe.BlockName, source),
+                    snapshotGraph, "snapshot.SetPassParam");
+                WriteColor(1, 0);
+                foreach (var child in ConstantColorSubStructs) child.Dispose();
+                source.Dispose();
+                int recorded = backend.SetPassParamCount;
+                int retry = snapshotGraph.SetPassParam(0, CSharpConstantColorProbe.BlockName, source);
+                string error = snapshotGraph.GetLastError();
+                if (retry == 0 || recorded != backend.SetPassParamCount || !error.Contains("已释放") ||
+                    !error.Contains(CSharpConstantColorProbe.BlockName))
+                    throw new InvalidOperationException($"释放后的来源重新录制结果异常：{retry} {error}");
+                int executed = backend.ExecuteGraphCount;
+                CheckStatus(backend.SubmitGraph(snapshotGraph), backend, "snapshot.SubmitGraph");
+                LastConstantColorReadings += $" snapshotGraphSelf={snapshotGraph.NativeSelf}" +
+                    $" snapshotExec={backend.ExecuteGraphCount - executed} snapshotRetry={error.Replace(' ', '_')}";
+            }
         }
 
         private static void AddConstantColorPass(ScriptRenderTarget target)
@@ -697,7 +742,9 @@ namespace Scripting.Managed
             };
             int submits = 0;
             string error = string.Empty;
-            for (int graphIndex = 0; graphIndex < 2 && error.Length == 0; ++graphIndex)
+            string expiredBuffer = string.Empty;
+            // 仍由前两张图验证跨图复用，第三张图在录制后释放实际缓冲，必须在提交前被拒绝。
+            for (int graphIndex = 0; graphIndex < (fallback ? 2 : 3) && error.Length == 0; ++graphIndex)
             {
                 using (ScriptRenderGraph graph = backend.CreateGraph())
                 {
@@ -733,7 +780,7 @@ namespace Scripting.Managed
                         // 只在这里上传一次：数据写在**后端缓冲对象**上，不是图内分配。
                         graph.Native.ScheduleData(buffer.Handle, colorBytes, 0UL, true);
                     }
-                    ScriptShaderStruct parameters = backend.CreateShaderStruct(
+                    using ScriptShaderStruct parameters = backend.CreateShaderStruct(
                         CSharpStructuredBufferProbe.StructTypeName);
                     if (parameters == null)
                     {
@@ -765,9 +812,28 @@ namespace Scripting.Managed
                         error = "param:" + graph.GetLastError();
                         break;
                     }
+                    if (!fallback)
+                    {
+                        // 破坏来源的绑定表。提交前校验和原生图都必须继续使用刚才的外部缓冲。
+                        if (parameters.SetBuffer(CSharpStructuredBufferProbe.FieldName,
+                                CSharpStructuredBufferProbe.MissingBufferName) != 0)
+                            throw new InvalidOperationException(parameters.GetLastError());
+                        parameters.Dispose();
+                    }
                     if (graph.Present(StructuredBufferWindowTarget) != 0)
                     {
                         error = "present:" + graph.GetLastError();
+                        break;
+                    }
+                    if (graphIndex == 2)
+                    {
+                        // Exercise expiry after encoding as well as the texture
+                        // case that expires before the first native append.
+                        graph.PassPlans();
+                        CheckStatus(graph.Materialize(), graph, "snapshot.Materialize");
+                        buffer.Dispose();
+                        expiredBuffer = CheckExpiredBinding(backend, graph, CSharpStructuredBufferProbe.BlockName,
+                            CSharpStructuredBufferProbe.FieldName, expectedMaterialized: true);
                         break;
                     }
                     if (backend.SubmitGraph(graph) != 0)
@@ -784,7 +850,20 @@ namespace Scripting.Managed
             return $"bufferReuse={(submits == 2 && !fallback ? 1 : 0)} bufferSubmits={submits} " +
                    $"bufferToken={token} bufferFallback={(fallback ? 1 : 0)} " +
                    $"bufferAfterDispose={(buffer != null && buffer.Disposed ? 1 : 0)} " +
-                   $"bufferCreateCount={backend.CreateBufferCount}{suffix}";
+                   $"bufferCreateCount={backend.CreateBufferCount} expiredBuffer={expiredBuffer}{suffix}";
+        }
+
+        private static string CheckExpiredBinding(ScriptRenderBackend backend, ScriptRenderGraph graph,
+            string block, string field, bool expectedMaterialized)
+        {
+            int before = backend.ExecuteGraphCount;
+            int status = backend.SubmitGraph(graph);
+            string error = backend.GetLastError();
+            if (status == 0 || graph.Materialized != expectedMaterialized || backend.ExecuteGraphCount != before ||
+                !error.Contains("pass 0") || !error.Contains(block) || !error.Contains(field) ||
+                !error.Contains("已释放"))
+                throw new InvalidOperationException($"失效资源未在提交前准确定位：{status} {error}");
+            return error.Replace(' ', '_');
         }
 
         private static void AddStructuredBufferPass(ScriptRenderTarget target)
@@ -1076,6 +1155,31 @@ namespace Scripting.Managed
                 TextureWindowTarget, submitStatus, submitError, preExec, preCapture, preStruct, preAddBuffer,
                 preCreateTexture, preUpload, preImage, preSampler, preWait, preSetFloat3, preSetStruct,
                 preSetPassParam, preSetBuffer, negatives + extras);
+            if (mode.Length == 0)
+            {
+                using var graph = backend.CreateGraph() ?? throw new InvalidOperationException(backend.GetLastError());
+                using var image = backend.CreateCaptureTarget(2, 2)
+                    ?? throw new InvalidOperationException(backend.GetLastError());
+                Buffer.BlockCopy(vertices, 0, vertexBytes, 0, vertexBytes.Length);
+                CheckStatus(graph.AddBuffer(CSharpTextureProbe.VertexBufferName, vertexDescriptor, vertexBytes),
+                    graph, "snapshot.AddBuffer");
+                CheckStatus(graph.SetPositionTextureStream(CSharpTextureProbe.VertexBufferName,
+                    CSharpTextureProbe.VertexStride, CSharpTextureProbe.PositionOffset,
+                    CSharpTextureProbe.TexcoordOffset), graph, "snapshot.SetPositionTextureStream");
+                CheckStatus(graph.AddTrianglePass(TextureWindowTarget, CSharpTextureProbe.ShaderPath,
+                    CSharpTextureProbe.VertexBufferName, CSharpTextureProbe.VertexBufferName,
+                    CSharpTextureProbe.VertexCount, 0, 0, 1, 1), graph, "snapshot.AddTrianglePass");
+                if (TextureParams.SetTargetImage(CSharpTextureProbe.TextureField, image) != 0)
+                    throw new InvalidOperationException(TextureParams.GetLastError());
+                CheckStatus(graph.SetPassParam(0, CSharpTextureProbe.BlockName, TextureParams),
+                    graph, "snapshot.SetPassParam");
+                if (TextureParams.SetTargetImage(CSharpTextureProbe.TextureField, TextureCaptureTarget) != 0)
+                    throw new InvalidOperationException(TextureParams.GetLastError());
+                TextureParams.Dispose();
+                image.Dispose();
+                LastTextureReadings += " expiredImage=" + CheckExpiredBinding(backend, graph,
+                    CSharpTextureProbe.BlockName, CSharpTextureProbe.TextureField, expectedMaterialized: false);
+            }
         }
 
         private static void AddTexturePass(ScriptRenderTarget target)
@@ -1152,6 +1256,10 @@ namespace Scripting.Managed
                 ConstantColorGraph.Dispose();
                 ConstantColorGraph = null;
             }
+            snapshotGraph?.Dispose();
+            snapshotGraph = null;
+            snapshotTarget?.Dispose();
+            snapshotTarget = null;
             // csharp-render-structured-buffer 任务 3.1：结构化缓冲探针的图与两个目标。
             if (StructuredBufferGraph != null)
             {

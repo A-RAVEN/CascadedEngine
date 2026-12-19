@@ -3,6 +3,13 @@
 #include <cstring>
 #include <stdexcept>
 #include <GraphSubmissionProbe.h>
+#ifdef CA_SHADER_LIFETIME_PROBES
+static thread_local bool failAfterShaderSubmission = false;
+extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
+{
+	failAfterShaderSubmission = true;
+}
+#endif
 #include <GraphDependencyProbe.h>
 
 #ifndef NDEBUG
@@ -507,11 +514,20 @@ namespace graphics_backend
 
 	// Task 3.7: Release() now only releases frame-level resources (LocalResourceManager, CBufferManager, ShaderResourceInstances).
 	// Cross-frame caches lifecycle managed by RenderBackend_Vulkan. FrameContext reference released on exit.
-	void VulkanGraphExecutor::Release()
+	void VulkanGraphExecutor::FinishRecording() noexcept
 	{
+		// Descriptor sets are owned by the slot pool. Drop the CPU lookup
+		// keys and their generation references after recording, including
+		// when a later queue submission fails and the slot is quarantined.
+		m_SubmittedShaders.DropUnsubmitted();
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
 			if (instance) instance->Release();
 		m_ShaderResourceInstances.clear();
+	}
+
+	void VulkanGraphExecutor::Release()
+	{
+		FinishRecording();
 		for (auto framebuffer : m_RecordedFramebuffers)
 			GetDevice().destroyFramebuffer(framebuffer);
 		m_RecordedFramebuffers.clear();
@@ -537,6 +553,7 @@ namespace graphics_backend
 
 	bool VulkanGraphExecutor::RetainRecordingOwners()
 	{
+		bool complete = true;
 		auto retain = [&](auto* resource)
 		{
 			if (!resource) return false;
@@ -548,16 +565,16 @@ namespace graphics_backend
 		for (auto const& [image, usage] : m_ImageLifetimes)
 		{
 			if (image.GetType() == ImageHandle::ImageType::External &&
-				!retain(image.GetTexturePtr<VulkanTexture>())) return false;
+				!retain(image.GetTexturePtr<VulkanTexture>())) complete = false;
 			if (image.GetType() == ImageHandle::ImageType::Backbuffer &&
-				!retain(image.GetWindowPtr<VulkanWindowHandle>())) return false;
+				!retain(image.GetWindowPtr<VulkanWindowHandle>())) complete = false;
 		}
 		for (auto const& [buffer, usage] : m_BufferLifetimes)
 		{
 			if (buffer.GetType() == BufferHandle::BufferType::External &&
-				!retain(buffer.GetBufferPtr<VulkanBuffer>())) return false;
+				!retain(buffer.GetBufferPtr<VulkanBuffer>())) complete = false;
 		}
-		return true;
+		return complete;
 	}
 
 	// Task 3.1: New signature — accepts PFrameContext&& for per-frame resources.
@@ -691,16 +708,13 @@ namespace graphics_backend
 		// Phase 3: Build resource usage ranges
 		BuildResourceUsageRanges();
 
+		// A synchronous failure can also leave pending work in quarantine.
+		// The lifetime maps own the handles, and facades additionally need
+		// the registered backing owners when they are available.
+		bool const owners = RetainRecordingOwners();
+		m_Submission.deferred = m_Submission.deferred && owners;
 		if (m_Submission.deferred)
-		{
-			// Resource handles in a facade may have non-owning deleters.
-			// Retain the backend's real owners before recording descriptors or
-			// submitting work. Bindings and upload bytes are copied to the
-			// slot while recording and are independent of later graph edits.
-			m_Submission.deferred = RetainRecordingOwners();
-			if (m_Submission.deferred)
-				m_RecordedFramebuffers.reserve(graph->GetRenderPasses().size());
-		}
+			m_RecordedFramebuffers.reserve(graph->GetRenderPasses().size());
 
 		// D-B: extend graph-resource lifetimes from real use (head/end of states) so aliasing no
 		// longer hardcodes batch 0. Must run AFTER BuildResourceUsageRanges (states populated) and
@@ -1318,13 +1332,13 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (!shaderInfo.isValid()) continue;
 
 				castl::vector<ShaderStructDic const*> shaderStructs;
-				if (!batch.shaderStructs.empty())
-					shaderStructs.push_back(&batch.shaderStructs);
-				if (!renderPass.GetShaderStructs().empty())
-					shaderStructs.push_back(&renderPass.GetShaderStructs());
+				if (!batch.FrozenParameters().empty())
+					shaderStructs.push_back(&batch.FrozenParameters());
+				if (!renderPass.FrozenParameters().empty())
+					shaderStructs.push_back(&renderPass.FrozenParameters());
 
 				VulkanShaderResourceSet resourceSet;
-				resourceSet.Init(GetApp(), shaderInfo, graph.ShaderVersion(shaderInfo), shaderStructs);
+				resourceSet.Init(GetApp(), shaderInfo, graph.ShaderVersion(shaderInfo, batch), shaderStructs);
 				batchData.pResourceBindingInstance = createOrGetBindingInstance(resourceSet);
 			}
 		}
@@ -1343,13 +1357,13 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (!shaderInfo.isValid()) continue;
 
 				castl::vector<ShaderStructDic const*> shaderStructs;
-				if (!dispatch.shaderStructs.empty())
-					shaderStructs.push_back(&dispatch.shaderStructs);
-				if (!computePass.shaderStructs.empty())
-					shaderStructs.push_back(&computePass.shaderStructs);
+				if (!dispatch.FrozenParameters().empty())
+					shaderStructs.push_back(&dispatch.FrozenParameters());
+				if (!computePass.FrozenParameters().empty())
+					shaderStructs.push_back(&computePass.FrozenParameters());
 
 				VulkanShaderResourceSet resourceSet;
-				resourceSet.Init(GetApp(), shaderInfo, graph.ShaderVersion(shaderInfo), shaderStructs);
+				resourceSet.Init(GetApp(), shaderInfo, graph.ShaderVersion(shaderInfo, dispatch), shaderStructs);
 				dispatchData.pResourceBindingInstance = createOrGetBindingInstance(resourceSet);
 			}
 		}
@@ -1962,7 +1976,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				ShaderInfo const& shaderInfo = pipelineData.m_ShaderInfo;
 				if (!shaderInfo.isValid()) continue;
 
-				auto const version = graph.ShaderVersion(shaderInfo);
+				auto const version = graph.ShaderVersion(shaderInfo, batch);
 				VulkanShaderFileInfo const* pFileInfo = pApp->GetShaderFileInfo(shaderInfo, version);
 				if (pFileInfo == nullptr) continue;
 
@@ -2293,7 +2307,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				ShaderInfo const& shaderInfo = dispatch.m_ShaderInfo;
 				if (!shaderInfo.isValid()) continue;
 
-				auto const version = graph.ShaderVersion(shaderInfo);
+				auto const version = graph.ShaderVersion(shaderInfo, dispatch);
 				VulkanShaderFileInfo const* pFileInfo = pApp->GetShaderFileInfo(shaderInfo, version);
 				if (pFileInfo == nullptr) continue;
 
@@ -3142,6 +3156,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 	void VulkanGraphExecutor::SubmitBatches(GPUGraph const& graph, castl::vector<vk::CommandBuffer> const& combined)
 	{
 		graph_probe::Span submit(CA_GRAPH_STAGE("submit"));
+		m_SubmittedShaders.Prepare(graph);
 		auto device = GetDevice();
 		auto const& queueContext = GetApp()->GetQueueContext();
 		auto graphicsQueue = device.getQueue(queueContext.GetGraphicsQueueFamily(), 0);
@@ -3417,7 +3432,10 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			if (submitQueue(graphicsQueue, EGPUQueueType::eDirect, info, fence, dependencies, point))
 			{
 				for (auto const& batch : m_ExecutionBatches)
+				{
+					m_SubmittedShaders.Accept(graph, batch, false, false);
 					recordUses(batch.directPlan, point);
+				}
 				complete(EGPUQueueType::eDirect, fence);
 			}
 			return;
@@ -3446,7 +3464,20 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				auto const fence = queueFence(type);
 				if (!submitQueue(queueHandle(type), type, info, fence, dependencies, plan.point))
 					return;
+				auto accepted = m_SubmittedShaders.Accept(graph, batch, type == EGPUQueueType::eCompute,
+					static_cast<bool>(batch.computeCommandBuffer));
 				recordUses(plan, plan.point);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				if (accepted && std::exchange(failAfterShaderSubmission, false))
+				{
+					m_Submission.Fail(GraphError::Submit);
+					m_SubmitFailed = true;
+					m_Quarantine = true;
+					return;
+				}
+#else
+				(void)accepted;
+#endif
 				// Synchronous submissions may need this fence for the next
 				// ownership release in the same batch.
 				complete(type, fence);

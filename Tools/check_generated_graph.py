@@ -37,6 +37,29 @@ def check_handle_names(text, *, bounded=True):
         raise RuntimeError(f"缺少句柄分配样本 {sorted(pending)}")
 
 
+def check_parameters(text):
+    for marker in ("delayed SetParam and dictionary retry after release, new writes rejected",
+                   "verified rollback bytes and owners, disposed GPUBuffer at Dispatch[1] and Dispatch[0]"):
+        if f"[graph-params] {marker}" not in text:
+            raise RuntimeError(f"缺少托管参数录制证据 {marker}")
+    apis = ("setter", "dictionary")
+    expected = {(api, str(run), str(index), rgba) for api in apis for run in range(2)
+                for index, rgba in enumerate(("255,37,0,255", "0,103,255,255"))}
+    actual = re.findall(r"\[graph-params\] api=(\w+) run=(\d+) output=(\d+) rgba=([\d,]+)", text)
+    if len(actual) != len(expected) or set(actual) != expected:
+        raise RuntimeError(f"两次托管参数读回不匹配 {actual}")
+    pending = {(api, i, flag) for api in apis for i in range(5) for flag in (0, 1)}
+    for row in re.finditer(r"\[graph-params\] api=(\w+) round=(\d+) params=(\d+) count=(\d+) "
+                           r"build=(\d+) encode=(\d+) payload=(\d+)", text):
+        index, flag, count, build, encode, payload = map(int, row.groups()[1:])
+        key = row[1], index, flag
+        if key not in pending or count != 64 or not build or not payload or encode < payload:
+            raise RuntimeError(f"托管参数构造、打包或载荷样本异常 {row[0]}")
+        pending.remove(key)
+    if pending:
+        raise RuntimeError(f"缺少托管参数对照样本 {sorted(pending)}")
+
+
 def run(backend, build, results, native_only, *, bounded=True):
     mode = "native" if native_only else "combined"
     stem = results / f"{mode}-{backend}"
@@ -51,18 +74,21 @@ def run(backend, build, results, native_only, *, bounded=True):
         env.update(CASCADED_GRAPH_PROBE="1", CASCADED_GAME_ASSEMBLY=str(game.resolve(strict=True)))
     cmd = [build / "bin/GPUBackendTester.exe", "--backend", backend, "--test", TEST,
            "--headless", "1", "--report", report]
+    extras = [ROOT / "test_output" / (TEST + suffix) for suffix in (".log", "_validation.log")]
+    for extra in extras:
+        extra.unlink(missing_ok=True)
     with log.open("wb") as output:
         child = subprocess.run(cmd, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=120)
     text = log.read_text(encoding="utf-8", errors="replace")
-    for suffix in (".log", "_validation.log"):
-        extra = ROOT / "test_output" / (TEST + suffix)
+    for extra in extras:
         if extra.exists():
             text += "\n" + extra.read_text(encoding="utf-8", errors="replace")
     log.write_text(text, encoding="utf-8")
     print(f"{backend} {mode} {log}")
     for line in text.splitlines():
-        if "[graph-fixture]" in line:
-            print(line[line.index("[graph-fixture]"):])
+        for marker in ("[graph-fixture]", "[graph-params]"):
+            if marker in line:
+                print(line[line.index(marker):])
     cases = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
     if child.returncode or len(cases) != 1 or cases[0]["name"] != TEST or cases[0]["status"] != "pass":
         raise RuntimeError(f"exit={child.returncode}, report={cases}")
@@ -82,6 +108,7 @@ def run(backend, build, results, native_only, *, bounded=True):
         raise RuntimeError("缺少托管快照及三份像素对照结果")
     if not native_only:
         check_handle_names(text, bounded=bounded)
+        check_parameters(text)
         if "[graph-upload] verified span copies after GC" not in text:
             raise RuntimeError("缺少跨度复制与 64 位偏移的图内验证")
         samples = re.findall(r"\[graph-upload\] size=(\d+) count=(\d+) pair=(\d+) array=(\d+) span=(\d+)", text)

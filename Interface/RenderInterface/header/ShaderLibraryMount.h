@@ -1,6 +1,9 @@
 #pragma once
 #include <filesystem>
 #include <memory>
+#include <shared_mutex>
+#include <map>
+#include <set>
 #include <CASTL/CASharedPtr.h>
 #include <ShaderTargetLayout.h>
 #include <stdexcept>
@@ -41,21 +44,58 @@ namespace graphics_backend
 	class ShaderStruct;
 	// Immutable, instance-scoped program selection. Neither the device nor
 	// a backend's library type crosses the host contract.
+	class ShaderLibraryGeneration;
+	using ShaderLibraryVersion = std::shared_ptr<ShaderLibraryGeneration const>;
+
+	// A recording context observes publications without owning a backend or
+	// pinning unrelated libraries for the lifetime of a recorded graph.
+	class ShaderLibrarySelection final
+	{
+		template<class> friend class ShaderLibraryMounts;
+		mutable std::shared_mutex mutex_;
+		std::map<std::string, ShaderLibraryVersion> libraries_;
+	public:
+		ShaderLibraryVersion Find(std::string const& name) const
+		{
+			std::shared_lock lock(mutex_);
+			auto it = libraries_.find(name);
+			return it == libraries_.end() ? nullptr : it->second;
+		}
+	};
+	using ShaderRecordingContext = std::weak_ptr<ShaderLibrarySelection const>;
+
 	class ShaderLibraryGeneration final
 	{
 		template<class> friend class ShaderLibraryMounts;
 		std::shared_ptr<void const> owner_, state_;
-		ShaderLibraryGeneration(std::shared_ptr<void const> owner, std::shared_ptr<void const> state,
-			std::string library, std::string hash, uint64_t generation)
-			: owner_(std::move(owner)), state_(std::move(state)), name(std::move(library)),
+		ShaderRecordingContext context_;
+		using Requirements = std::map<std::string, std::set<std::string, std::less<>>>;
+		Requirements requirements_;
+		ShaderLibraryGeneration(ShaderRecordingContext context, std::shared_ptr<void const> owner, std::shared_ptr<void const> state,
+			std::string library, std::string hash, uint64_t generation, Requirements requirements)
+			: owner_(std::move(owner)), state_(std::move(state)), context_(std::move(context)),
+			  requirements_(std::move(requirements)), name(std::move(library)),
 			  digest(std::move(hash)), id(generation) {}
 	public:
 		ShaderLibraryGeneration(ShaderLibraryGeneration const&) = delete;
 		ShaderLibraryGeneration& operator=(ShaderLibraryGeneration const&) = delete;
 		std::string const name, digest;
 		uint64_t const id;
+		bool BelongsTo(ShaderRecordingContext const& source) const
+		{
+			return !context_.owner_before(source) && !source.owner_before(context_);
+		}
+		bool UsesBlock(std::string const& module, std::string_view block) const
+		{
+			auto it = requirements_.find(module);
+			return it != requirements_.end() && it->second.contains(block);
+		}
+		bool Current() const
+		{
+			auto source = context_.lock();
+			return source && source->Find(name).get() == this;
+		}
 	};
-	using ShaderLibraryVersion = std::shared_ptr<ShaderLibraryGeneration const>;
 	struct ShaderLayoutRef
 	{
 		std::string library, module;
@@ -71,6 +111,7 @@ namespace graphics_backend
 	{
 	public:
 		virtual ~IShaderLibraryMounts() = default;
+		virtual ShaderRecordingContext RecordingContext() const = 0;
 		virtual ShaderLibraryVersion AcquireShaderLibrary(std::string const& name) const = 0;
 		virtual bool OwnsShaderLibrary(ShaderLibraryVersion const& version) const = 0;
 		virtual ShaderMountResult ReplaceShaderLibrary(std::string const& name, ShaderLibraryVersion const& expected,

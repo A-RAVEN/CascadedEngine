@@ -71,6 +71,15 @@ namespace graphics_backend
 	public:
 		// 普通调用在提交后即可返回，GPU 可能仍在执行。后端接管本次录制使用的资源。
 		// CPU 读回须等待读回令牌，直接复用外部存储前须显式确认完成（例如 WaitIdle）。
+		castl::shared_ptr<GPUGraph> CreateRecordingGraph()
+		{
+			auto* mounts = dynamic_cast<IShaderLibraryMounts*>(this);
+			if (!mounts) throw std::logic_error("Backend does not support shader recording");
+			auto graph = castl::make_shared<GPUGraph>();
+			graph->BeginRecording(mounts->RecordingContext());
+			return graph;
+		}
+
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) = 0;
 	private:
 		// Native platform interoperability, outside the managed rendering ABI.

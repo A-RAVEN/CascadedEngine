@@ -19,12 +19,81 @@
 #include <utility>
 #include <mutex>
 #include <map>
+#include <algorithm>
 
 namespace graphics_backend
 {
 	namespace detail { struct GraphRecordTransfer; }
 	//using VertexInputBufferMap = castl::unordered_map<cacore::HashObj<VertexInputsDescriptor>, BufferHandle>;
 	using ShaderStructDic = castl::unordered_map<cacore::NameHash, castl::shared_ptr<ShaderStruct>>;
+
+	// Keep the public source dictionary for record inspection and for the
+	// field-based decoder. Consumers must use the immutable execution table.
+	class RecordedParameters
+	{
+		using Name = cacore::NameHash;
+		using Block = castl::shared_ptr<ShaderStruct>;
+		struct Capture
+		{
+			ShaderStructDic values;
+			castl::unordered_map<Name, castl::weak_ptr<ShaderStruct>> sources;
+			bool Matches(Name const& name, Block const& block) const
+			{
+				auto it = sources.find(name);
+				return block && it != sources.end() && it->second.lock() == block;
+			}
+			void Put(Name const& name, Block const& block)
+			{
+				if (!block) throw std::invalid_argument("Null shader parameter");
+				values[name] = block->IsFrozen() ? block : block->Snapshot();
+				sources[name] = block;
+			}
+		};
+		std::shared_ptr<Capture const> captured_;
+		ShaderLibraryVersion program_;
+		friend class ShaderSubmission;
+		friend class GPUGraph;
+		friend class RenderPass;
+		friend class ComputeBatch;
+		friend struct detail::GraphRecordTransfer;
+
+		// Copies of a child propagate its immutable table. Reconcile only
+		// direct writes to public dictionaries at the first append boundary.
+		void CaptureDirect(ShaderStructDic const& sources)
+		{
+			if (sources.empty()) { captured_.reset(); return; }
+			if (captured_ && sources.size() == captured_->values.size() &&
+				std::all_of(sources.begin(), sources.end(), [&](auto const& item) {
+					return captured_->Matches(item.first, item.second);
+				})) return;
+			auto next = std::make_shared<Capture>();
+			for (auto const& [name, block] : sources)
+			{
+				if (captured_ && captured_->Matches(name, block))
+				{
+					next->values[name] = captured_->values.at(name);
+					next->sources[name] = block;
+				}
+				else next->Put(name, block);
+			}
+			captured_ = std::move(next);
+		}
+	protected:
+		void CaptureParameter(ShaderStructDic& sources, Name const& name, Block const& block)
+		{
+			auto next = captured_ ? std::make_shared<Capture>(*captured_) : std::make_shared<Capture>();
+			next->Put(name, block);
+			sources[name] = block;
+			captured_ = std::move(next);
+		}
+	public:
+		ShaderStructDic const& FrozenParameters() const
+		{
+			static ShaderStructDic const empty;
+			return captured_ ? captured_->values : empty;
+		}
+		ShaderLibraryVersion const& RecordedProgram() const { return program_; }
+	};
 #pragma region Upload Data Holder
 	struct UploadDataHolder
 	{
@@ -176,7 +245,7 @@ namespace graphics_backend
 		cacore::HashObj<ViewRectData> m_Sissor;
 	};
 
-	class DrawCallBatch
+	class DrawCallBatch : public RecordedParameters
 	{
 		CA_CODEGEN_FRIEND(DrawCallBatch);
 
@@ -233,11 +302,7 @@ namespace graphics_backend
 
 		inline DrawCallBatch& SetParam(cacore::NameHash const& name, castl::shared_ptr<ShaderStruct> const& shaderStruct)
 		{
-			// `fmt` 没有 `cacore::NameHash` 的格式化器 —— 这里原来直接把 `name` 传给格式串，只在
-			// 这个内联成员函数**被实例化**的编译单元里才会炸（`fmt/base.h` 的
-			// `type_is_unformattable_for<const cacore::NameHash, char>`）。传它能格式化的文本。
-			CA_ASSERT_BREAK(shaderStruct != nullptr, "Shader Struct Is Null When Setting Param:{}", name.string());
-			shaderStructs[name] = shaderStruct;
+			CaptureParameter(shaderStructs, name, shaderStruct);
 			return *this;
 		}
 
@@ -287,7 +352,7 @@ namespace graphics_backend
 		}
 	};
 
-	class RenderPass
+	class RenderPass : public RecordedParameters
 	{
 		CA_CODEGEN_FRIEND(RenderPass);
 		friend struct detail::GraphRecordTransfer;
@@ -397,7 +462,7 @@ namespace graphics_backend
 #pragma region Compute Shader
 
 
-	struct ComputeDispatch
+	struct ComputeDispatch : public RecordedParameters
 	{
 		ShaderInfo m_ShaderInfo;
 		castl::string kernelName;
@@ -437,14 +502,14 @@ namespace graphics_backend
 
 		ComputeDispatch& SetParam(cacore::NameHash const& name, castl::shared_ptr<ShaderStruct> const& shaderStruct)
 		{
-			shaderStructs[name] = shaderStruct;
+			CaptureParameter(shaderStructs, name, shaderStruct);
 			return *this;
 		}
 
 	};
 
 
-	class ComputeBatch
+	class ComputeBatch : public RecordedParameters
 	{
 		CA_CODEGEN_FRIEND(ComputeBatch);
 
@@ -469,13 +534,15 @@ namespace graphics_backend
 
 		ComputeBatch& SetParam(cacore::NameHash const& name, castl::shared_ptr<ShaderStruct> const& shaderStruct)
 		{
-			shaderStructs[name] = shaderStruct;
+			CaptureParameter(shaderStructs, name, shaderStruct);
 			return *this;
 		}
 
 		ComputeBatch& Dispatch(ComputeDispatch const& dispatch)
 		{
-			dispatchs.push_back(dispatch);
+			auto record = dispatch;
+			record.CaptureDirect(record.shaderStructs);
+			dispatchs.push_back(std::move(record));
 			return *this;
 		}
 
@@ -489,6 +556,7 @@ namespace graphics_backend
 				auto dispatch = ComputeDispatch::Create(shaderSet, x, y, z);
 				dispatch.kernelName.assign(kernelName.data(), kernelName.size());
 				dispatch.shaderStructs = shaderStructs;
+				dispatch.CaptureDirect(dispatch.shaderStructs);
 				dispatchs.push_back(castl::move(dispatch));
 			}
 			return *this;
@@ -675,18 +743,58 @@ namespace graphics_backend
 	{
 		mutable std::mutex mutex_;
 		mutable std::map<std::string, ShaderLibraryVersion> selected_;
+		friend class CRenderBackend;
+		ShaderRecordingContext source_;
+		bool associated_ = false;
+		void BeginRecording(ShaderRecordingContext source)
+		{
+			source_ = std::move(source);
+			associated_ = true;
+		}
+	protected:
+		ShaderLibraryVersion CaptureProgram(ShaderInfo const& info, RecordedParameters const& local,
+			RecordedParameters const& inherited) const
+		{
+			if (!info.isValid()) return {};
+			auto ref = ShaderReference::Parse(info.path.Get());
+			auto const& library = ref.library;
+			std::lock_guard lock(mutex_);
+			if (auto it = selected_.find(library); it != selected_.end()) return it->second;
+			if (associated_)
+			{
+				auto lookup = source_.lock();
+				auto version = lookup ? lookup->Find(library) : nullptr;
+				if (!version) throw std::invalid_argument("Missing shader library " + library);
+				return version;
+			}
+			// A stale block alone cannot authorize recording new work with an
+			// old program. Legacy graphs can still pin an explicit generation.
+			for (auto* scope : { &local, &inherited })
+				for (auto const& [key, block] : scope->FrozenParameters())
+				{
+					if (scope != &local && local.FrozenParameters().count(key)) continue;
+					auto const& version = block->Version();
+					if (version && version->name == library && version->Current() &&
+						version->UsesBlock(ref.entry, key.Get())) return version;
+				}
+			return {};
+		}
 	public:
 		GraphShaderVersions() = default;
 		GraphShaderVersions(GraphShaderVersions const& rhs)
 		{
 			std::lock_guard lock(rhs.mutex_);
 			selected_ = rhs.selected_;
+			source_ = rhs.source_;
+			associated_ = rhs.associated_;
 		}
 		GraphShaderVersions& operator=(GraphShaderVersions const& rhs)
 		{
 			if (this == &rhs) return *this;
 			std::scoped_lock lock(mutex_, rhs.mutex_);
 			selected_ = rhs.selected_;
+			source_ = rhs.source_;
+			associated_ = rhs.associated_;
 			return *this;
 		}
 
@@ -694,6 +802,8 @@ namespace graphics_backend
 		{
 			if (!version) throw std::invalid_argument("Missing shader library version");
 			std::lock_guard lock(mutex_);
+			if (associated_ && !version->BelongsTo(source_))
+				throw std::invalid_argument(version->name + " foreign recording context");
 			auto [it, added] = selected_.try_emplace(version->name, version);
 			if (!added && it->second != version)
 				throw std::invalid_argument(version->name + " conflicting shader library versions");
@@ -706,16 +816,24 @@ namespace graphics_backend
 			for (auto const& [name, version] : selected_) versions.push_back(version);
 			return versions;
 		}
-		ShaderLibraryVersion ShaderVersion(ShaderInfo const& info) const
+		ShaderLibraryVersion ShaderVersion(ShaderInfo const& info, RecordedParameters const& call) const
 		{
+			if (call.RecordedProgram()) return call.RecordedProgram();
 			auto ref = ShaderReference::Parse(info.path.Get());
 			std::lock_guard lock(mutex_);
 			auto it = selected_.find(ref.library);
 			if (it == selected_.end()) throw std::invalid_argument(ref.library + " unresolved shader version");
 			return it->second;
 		}
-		ShaderLibraryVersion ResolveShaderVersion(IShaderLibraryMounts const& owner, std::string const& name) const
+		ShaderLibraryVersion ResolveShaderVersion(IShaderLibraryMounts const& owner, std::string const& name,
+			RecordedParameters const& call) const
 		{
+			if (auto const& version = call.RecordedProgram())
+			{
+				if (version->name != name || !owner.OwnsShaderLibrary(version))
+					throw std::invalid_argument(name + " foreign shader version");
+				return version;
+			}
 			std::lock_guard lock(mutex_);
 			auto it = selected_.find(name);
 			if (it != selected_.end())
@@ -815,12 +933,27 @@ namespace graphics_backend
 		template<class Pass>
 		void AppendRaster(Pass&& pass)
 		{
+			RenderPass record(std::forward<Pass>(pass));
+			record.CaptureDirect(record.shaderStructs);
+			for (auto& batch : record.m_DrawCallBatches)
+			{
+				batch.CaptureDirect(batch.shaderStructs);
+				auto const& shader = batch.pipelineStateDesc.m_ShaderInfo;
+				batch.program_ = CaptureProgram(shader.isValid() ? shader : record.GetPipelineStates().m_ShaderInfo,
+					batch, record);
+			}
+			AppendStage(EGraphStageType::eRenderPass, m_RenderPasses, std::move(record));
+		}
+
+		template<class Records, class Pass>
+		void AppendStage(EGraphStageType stage, Records& records, Pass&& pass)
+		{
 			auto const oldSize = m_PassIndices.size();
-			m_StageTypes.push_back(EGraphStageType::eRenderPass);
+			m_StageTypes.push_back(stage);
 			try
 			{
-				m_PassIndices.push_back(static_cast<uint32_t>(m_RenderPasses.size()));
-				m_RenderPasses.push_back(std::forward<Pass>(pass));
+				m_PassIndices.push_back(static_cast<uint32_t>(records.size()));
+				records.push_back(std::forward<Pass>(pass));
 			}
 			catch (...)
 			{
@@ -997,7 +1130,7 @@ namespace graphics_backend
 
 	inline RenderPass& RenderPass::SetParam(cacore::NameHash const& name, castl::shared_ptr<ShaderStruct> const& shaderStruct)
 	{
-		shaderStructs[name] = shaderStruct;
+		CaptureParameter(shaderStructs, name, shaderStruct);
 		return *this;
 	}
 
@@ -1015,13 +1148,15 @@ namespace graphics_backend
 
 	RenderPass& RenderPass::DrawCall(DrawCallBatch const& drawcall)
 	{
-		m_DrawCallBatches.push_back(drawcall);
+		Batch(drawcall);
 		return *this;
 	}
 
 	RenderPass& RenderPass::Batch(DrawCallBatch const& drawcall)
 	{
-		m_DrawCallBatches.push_back(drawcall);
+		auto record = drawcall;
+		record.CaptureDirect(record.shaderStructs);
+		m_DrawCallBatches.push_back(std::move(record));
 		return *this;
 	}
 
@@ -1035,6 +1170,7 @@ namespace graphics_backend
 		}
 		static void Append(RenderPass& pass, DrawCallBatch&& batch)
 		{
+			batch.CaptureDirect(batch.shaderStructs);
 			pass.m_DrawCallBatches.push_back(std::move(batch));
 		}
 		static GPUGraph& Append(GPUGraph& graph, RenderPass&& pass)
@@ -1058,17 +1194,20 @@ namespace graphics_backend
 
 	GPUGraph& GPUGraph::AddPass(ComputeBatch const& computePass)
 	{
-		m_StageTypes.push_back(EGraphStageType::eComputePass);
-		m_PassIndices.push_back(m_ComputePasses.size());
-		m_ComputePasses.push_back(computePass);
+		auto record = computePass;
+		record.CaptureDirect(record.shaderStructs);
+		for (auto& dispatch : record.dispatchs)
+		{
+			dispatch.CaptureDirect(dispatch.shaderStructs);
+			dispatch.program_ = CaptureProgram(dispatch.m_ShaderInfo, dispatch, record);
+		}
+		AppendStage(EGraphStageType::eComputePass, m_ComputePasses, std::move(record));
 		return *this;
 	}
 
 	GPUGraph& GPUGraph::Comp(ComputeBatch const& computePass)
 	{
-		m_StageTypes.push_back(EGraphStageType::eComputePass);
-		m_PassIndices.push_back(m_ComputePasses.size());
-		m_ComputePasses.push_back(computePass);
+		AddPass(computePass);
 		return *this;
 	}
 

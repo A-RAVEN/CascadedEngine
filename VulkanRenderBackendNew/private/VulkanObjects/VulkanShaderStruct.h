@@ -20,6 +20,9 @@ namespace graphics_backend
 		virtual void Release() override;
 
 		// ShaderStruct interface
+	private:
+		castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const& capture) const override;
+
 		virtual void SetValueInternal(cacore::NameHash const& name
 			, void const* pValue
 			, uint32_t sizeInBytes
@@ -41,6 +44,7 @@ namespace graphics_backend
 			, castl::shared_ptr<ShaderStruct> const& subStruct
 			, uint32_t elementIndex) override;
 
+	public:
 		virtual cacore::NameHash const& GetStructTypeName() const override { return m_StructTypeName; }
 
 		// Vulkan-specific methods
@@ -73,7 +77,6 @@ namespace graphics_backend
 	private:
 		// Version control
 		uint64_t m_Version = 0;
-		mutable uint64_t m_MaxChildrenVersion = 0;
 		void UpdateVersion();
 		cacore::NameHash m_StructTypeName;
 

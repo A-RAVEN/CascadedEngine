@@ -6,6 +6,176 @@ using System.Text;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.GraphicsBackend;
 
+namespace Scripting.Generated.Bindings.GraphicsBackend
+{
+    public sealed partial class ShaderStruct
+    {
+        // SetStruct links a live child. Keep its binding table, not its wrapper
+        // or token. Only Snapshot flattens the reachable resource credentials.
+        private sealed class BindingsByField
+        {
+            internal readonly Dictionary<(string Field, uint Index), object> Values = new();
+
+            internal void Collect(HashSet<object> resources, HashSet<BindingsByField> visited)
+            {
+                if (!visited.Add(this)) return;
+                foreach (object value in Values.Values)
+                {
+                    if (value is BindingsByField child) child.Collect(resources, visited);
+                    else if (value is object[] frozen) resources.UnionWith(frozen);
+                    else resources.Add(value);
+                }
+            }
+        }
+
+        private BindingsByField bindings;
+        private object[] frozenResources;
+
+        partial void Released()
+        {
+            // A linked parent retains its own reference to the table.
+            bindings = null;
+            frozenResources = null;
+        }
+
+        partial void Bound(string field, uint index, object resource)
+        {
+            object credential = resource switch
+            {
+                ShaderStruct child => (object)child.frozenResources ?? (child.bindings ??= new()),
+                BufferHandle buffer => buffer.Owner,
+                ImageHandle image => image.Access != null ? image : image.Owner,
+                _ => resource
+            };
+            if (credential == null) bindings?.Values.Remove((field, index));
+            else (bindings ??= new()).Values[(field, index)] = credential;
+        }
+
+        partial void Captured(ShaderStruct snapshot) => snapshot.frozenResources = CaptureResources();
+
+        internal object[] CaptureResources()
+        {
+            if (bindings == null || bindings.Values.Count == 0)
+                return frozenResources ?? Array.Empty<object>();
+            var resources = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            bindings.Collect(resources, new());
+            var result = new object[resources.Count];
+            resources.CopyTo(result);
+            return result;
+        }
+
+        internal sealed class RecordedParameter
+        {
+            // A child and any number of parents may replay the same recorded
+            // token. The finalizer must not retain the managed credentials.
+            private sealed class Lifetime(ShaderStructLease lease)
+            {
+                ~Lifetime() => lease.ReleaseAbandonedSnapshot();
+                internal void Discard()
+                {
+                    lease.Dispose();
+                    GC.SuppressFinalize(this);
+                }
+            }
+
+            private readonly Lifetime lifetime;
+            internal readonly string Name;
+            internal readonly object[] Resources;
+
+            internal RecordedParameter(string name, ShaderStruct snapshot)
+            {
+                Name = name;
+                Resources = snapshot.frozenResources;
+                lifetime = new(snapshot.m_lease);
+            }
+
+            internal void Discard() => lifetime.Discard();
+        }
+    }
+
+    public sealed partial class GPUGraph
+    {
+        // The legacy mirror is mutable up to AddPass/Rast/Comp. Resolve each
+        // effective scope at that boundary, before any bytes reach native code.
+        partial void ValidateParameters(object pass)
+        {
+            if (pass is RenderPass raster)
+            {
+                var batches = raster.m_DrawCallBatches;
+                if (batches == null || batches.Length == 0)
+                    Check(raster.shaderStructs, null, "RenderPass", -1);
+                else
+                    for (int i = 0; i < batches.Length; ++i)
+                        Check(raster.shaderStructs, batches[i].shaderStructs, "Batch", i);
+            }
+            else if (pass is ComputeBatch compute)
+            {
+                var dispatches = compute.dispatchs;
+                if (dispatches == null || dispatches.Length == 0)
+                    Check(compute.shaderStructs, null, "ComputeBatch", -1);
+                else
+                    for (int i = 0; i < dispatches.Length; ++i)
+                        Check(compute.shaderStructs, dispatches[i].shaderStructs, "Dispatch", i);
+            }
+
+            void Check(Dictionary<string, ShaderStruct> inherited, Dictionary<string, ShaderStruct> local,
+                string scope, int index)
+            {
+                if (local != null)
+                    foreach (var pair in local) CheckBlock(pair);
+                if (inherited != null)
+                    foreach (var pair in inherited)
+                        if (!Overrides(pair.Key)) CheckBlock(pair);
+
+                bool Overrides(string name)
+                {
+                    // The wire carries exact keys, not a caller's custom comparer.
+                    if (local != null)
+                        foreach (string key in local.Keys)
+                            if (key == name) return true;
+                    return false;
+                }
+
+                void CheckBlock(KeyValuePair<string, ShaderStruct> pair)
+                {
+                    // Leave null and expired block tokens to the ABI's existing
+                    // handle diagnostics. Resources require managed credentials.
+                    if (pair.Value == null || pair.Value.Disposed) return;
+                    foreach (object resource in pair.Value.CaptureResources())
+                    {
+                        CheckDestination(resource);
+                        if (DisposedOwner(resource) is not object owner) continue;
+                        string site = index < 0 ? scope : $"{scope}[{index}]";
+                        throw new InvalidOperationException(
+                            $"{site} parameter {pair.Key} references a disposed {owner.GetType().Name}");
+                    }
+                }
+            }
+        }
+
+        internal void CheckDestination(object resource)
+        {
+            if (resource is ImageHandle image && image.Access != null)
+            {
+                image.Access("Record");
+                if (image.Access != Access) image.Access("Export");
+            }
+        }
+
+        internal static object DisposedOwner(object resource)
+        {
+            object target = resource is ImageHandle image ? image.Owner : resource;
+            return target switch
+            {
+                GPUBuffer b when b.Disposed => b,
+                GPUTexture t when t.Disposed => t,
+                WindowHandle w when w.Disposed => w,
+                _ => null
+            };
+        }
+    }
+}
+
 namespace Scripting.Generated.Graph
 {
     // Embedded in each generated builder. Mutate by ref only. Bytes before the
@@ -187,18 +357,48 @@ namespace Scripting.Generated.Graph
             Put(buffer.Name ?? string.Empty);
             if (buffer.Owner != null) Retain(buffer.Owner);
         }
-        internal void Put(ShaderStruct shader)
+        internal void Parameter(string name, ShaderStruct shader, int dispatch = -1)
         {
             ArgumentNullException.ThrowIfNull(shader);
-            Token((ulong)shader.Token);
-            Retain(shader);
+            Put(name);
+            var snapshot = shader.Snapshot();
+            ShaderStruct.RecordedParameter binding = null;
+            try
+            {
+                Token((ulong)snapshot.Token);
+                binding = new ShaderStruct.RecordedParameter(name, snapshot);
+                foreach (object resource in binding.Resources)
+                    if (resource is ImageHandle image) image.Access?.Invoke("Record");
+                Retain(binding, draw: dispatch);
+            }
+            catch
+            {
+                if (binding == null) snapshot.Dispose();
+                else binding.Discard();
+                throw;
+            }
         }
         internal void Put(IReadOnlyDictionary<string, ShaderStruct> parameters)
         {
             ArgumentNullException.ThrowIfNull(parameters);
             Put(parameters.Count);
-            foreach (var pair in parameters) { Put(pair.Key); Put(pair.Value); }
+            int previous = Unique;
+            try
+            {
+                foreach (var pair in parameters) Parameter(pair.Key, pair.Value, draws);
+            }
+            catch
+            {
+                // These leases were created by this command only. Restoring a
+                // child append must never dispose leases still owned by the child.
+                for (int i = previous; i < Unique; ++i)
+                    if (Owner(i).Target is ShaderStruct.RecordedParameter lease) lease.Discard();
+                throw;
+            }
         }
+
+        // Draw and dispatch indices are local to disjoint record types.
+        internal void FinishDispatch() => ++draws;
 
         internal void Child(in RecordBuffer child, bool batch, bool draw)
         {
@@ -230,29 +430,58 @@ namespace Scripting.Generated.Graph
             ArgumentNullException.ThrowIfNull(graph);
             graph.Access?.Invoke("Record");
             for (int i = 0; i < Unique; ++i)
-                if (Owner(i).Target is ImageHandle image && image.Access != null)
+            {
+                object target = Owner(i).Target;
+                if (target is ShaderStruct.RecordedParameter parameter)
                 {
-                    image.Access("Record");
-                    if (image.Access != graph.Access) image.Access("Export");
+                    foreach (object resource in parameter.Resources) graph.CheckDestination(resource);
                 }
+                else graph.CheckDestination(target);
+            }
         }
 
-        internal byte[] Encode(uint root)
+        // Replay needs every token. Only an effective binding requires a live
+        // resource. Reconstruct the scopes on the error path, never per draw.
+        private readonly void CheckDisposed(ShaderStruct.RecordedParameter parameter, object owner, bool compute)
+        {
+            int children = compute ? draws : batches;
+            ShaderStruct.RecordedParameter inherited = null;
+            var local = new Dictionary<int, ShaderStruct.RecordedParameter>();
+            for (int i = 0; i < Resources; ++i)
+            {
+                var site = At(i);
+                if (site.Target is not ShaderStruct.RecordedParameter other || other.Name != parameter.Name) continue;
+                int scope = compute ? site.Draw : site.Batch;
+                if (scope < 0) inherited = other;
+                else local[scope] = other;
+            }
+            for (int i = 0; i < Math.Max(children, 1); ++i)
+            {
+                if (local.GetValueOrDefault(i, inherited) != parameter) continue;
+                string location = children == 0 ? (compute ? "ComputeBatch" : "RenderPass")
+                    : (compute ? $"Dispatch[{i}]" : $"Batch[{i}]");
+                throw new InvalidOperationException(
+                    $"{location} parameter {parameter.Name} references a disposed {owner.GetType().Name}");
+            }
+        }
+
+        internal byte[] Encode(uint root, bool compute)
         {
             for (int index = 0; index < Unique; ++index)
             {
                 var r = Owner(index);
-                object target = r.Target is ImageHandle image ? image.Owner : r.Target;
-                bool stale = target switch
+                if (r.Target is ShaderStruct.RecordedParameter parameter)
                 {
-                    GPUBuffer b => b.Disposed,
-                    GPUTexture t => t.Disposed,
-                    WindowHandle w => w.Disposed,
-                    ShaderStruct s => s.Disposed,
-                    _ => false
-                };
-                if (stale) throw new InvalidOperationException(
-                    $"Batch[{r.Batch}] Draw[{r.Draw}] references a disposed {target.GetType().Name}");
+                    foreach (object resource in parameter.Resources)
+                        if (GPUGraph.DisposedOwner(resource) is object owner) CheckDisposed(parameter, owner, compute);
+                }
+                else if (GPUGraph.DisposedOwner(r.Target) is object target)
+                {
+                    string location = compute
+                        ? (r.Draw < 0 ? "ComputeBatch" : $"Dispatch[{r.Draw}]")
+                        : (r.Batch < 0 ? "RenderPass" : $"Batch[{r.Batch}] Draw[{r.Draw}]");
+                    throw new InvalidOperationException($"{location} references a disposed {target.GetType().Name}");
+                }
             }
             byte[] bytes = new byte[checked(12 + count)];
             BinaryPrimitives.WriteUInt32LittleEndian(bytes, 0x32525047u);

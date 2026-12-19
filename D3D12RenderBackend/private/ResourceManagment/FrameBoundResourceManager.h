@@ -1,7 +1,7 @@
 #pragma once
 #include <GraphSubmissionProbe.h>
 #include <GraphSubmission.h>
-#include <GPUGraph.h>
+#include <ShaderSubmission.h>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/MemoryManager.h>
 #include <ResourceManagment/CommandListManager.h>
@@ -99,7 +99,7 @@ namespace graphics_backend
 			, m_ComputeFenceID(other.m_ComputeFenceID)
 			, m_TouchedQueues(other.m_TouchedQueues)
 			, m_Graph(std::move(other.m_Graph))
-			, m_ShaderVersions(std::move(other.m_ShaderVersions))
+			, m_SubmittedShaders(std::move(other.m_SubmittedShaders))
 			, m_Images(std::move(other.m_Images))
 			, m_Buffers(std::move(other.m_Buffers))
 			, m_ResourceManager(std::move(other.m_ResourceManager))
@@ -152,7 +152,7 @@ namespace graphics_backend
 			m_Images.clear();
 			m_Buffers.clear();
 			m_Graph = nullptr;
-			m_ShaderVersions.clear();
+			m_SubmittedShaders.Clear();
 		}
 		void RetainImage(ImageHandle const& image) { m_Images.push_back(image); }
 		void RetainBuffer(BufferHandle const& buffer) { m_Buffers.push_back(buffer); }
@@ -160,8 +160,14 @@ namespace graphics_backend
 		{
 			// Keep the selection made for this submission even if the caller
 			// subsequently assigns a new graph to the same object.
-			m_ShaderVersions = graph->RetainedShaderVersions();
+			m_SubmittedShaders.Prepare(*graph);
 			m_Graph = graph;
+		}
+		void DropRecording() noexcept { m_SubmittedShaders.DropUnsubmitted(); m_Graph.reset(); }
+		template<class Batch>
+		bool RetainBatch(Batch const& batch, bool compute) noexcept
+		{
+			return m_SubmittedShaders.Accept(*m_Graph, batch, compute, true);
 		}
 		void BeginSubmission(EGPUQueueType queue) { m_TouchedQueues |= static_cast<uint32_t>(queue); }
 		void Signal(ComPtr<ID3D12CommandQueue> const& directQueue,
@@ -178,7 +184,7 @@ namespace graphics_backend
 		uint64_t m_ComputeFenceID = 0;
 		uint32_t m_TouchedQueues = 0;
 		castl::shared_ptr<GPUGraph> m_Graph;
-		std::vector<ShaderLibraryVersion> m_ShaderVersions;
+		ShaderSubmission m_SubmittedShaders;
 		castl::vector<ImageHandle> m_Images;
 		castl::vector<BufferHandle> m_Buffers;
 		FrameBoundResourceManager m_ResourceManager;

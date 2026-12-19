@@ -298,6 +298,56 @@ namespace graph_fixture
             dispatch.shaderStructs.at(CANAME("computeParams")) != nullptr, "compute entry or block");
     }
 
+    void CheckParameters(TestContext& ctx, Graph const& graph)
+    {
+        auto const& passes = graph->GetComputePasses();
+        Require(graph->GetDataTransfers().size() == 1 && passes.size() == 2 &&
+            passes[0].dispatchs.size() == 2 && passes[1].dispatchs.size() == 2,
+            "expected two setter and two dictionary dispatches");
+        auto const& uploads = graph->GetDataTransfers().front().m_BufferDataUploads;
+        Require(uploads.size() == 7, "expected four outputs and three green-channel inputs");
+        for (size_t i = 0; i < 4; ++i)
+        {
+            auto const& call = passes[i / 2].dispatchs[i % 2];
+            Require(uploads[i].first.GetExternalManagedBuffer() &&
+                call.m_ShaderInfo.path.Get() == "Shaders/Test/TestSnapshot" &&
+                call.x == 1 && call.y == 1 && call.z == 1 && (i < 2 || call.kernelName == "computeMain"),
+                "invalid managed snapshot output or kernel");
+        }
+        auto& backend = *ctx.pGPUBackend;
+        auto scheduler = ctx.pThreadManager->NewScheduler();
+        auto submit = [&](Graph const& work) {
+            auto result = graphics_backend::ExecuteGraphDeferred(backend, scheduler.get(), work);
+            Require(result.status == GraphStatus::Success && !result.Failed() && result.submissions &&
+                (result.IsComplete() || (result.deferred && !result.points.Empty() &&
+                    graphics_backend::WaitGraphPoints(backend, result.points, 10000000000ULL) == GPUWaitStatus::Complete)),
+                "managed parameter graph failed to submit or complete");
+        };
+        for (int run = 0; run < 2; ++run)
+        {
+            // Even a skipped replay cannot inherit the previous successful pixels.
+            auto poison = castl::make_shared<GPUGraph>();
+            for (size_t i = 0; i < 4; ++i)
+                poison->ScheduleData(uploads[i].first, Pixel{21, 23, 25, 27});
+            submit(poison);
+            submit(graph);
+            for (size_t i = 0; i < 4; ++i)
+            {
+                Pixel actual{};
+                auto readback = backend.Readback(uploads[i].first, actual);
+                Require(bool(readback), "missing managed snapshot readback");
+                readback->Wait();
+                auto expected = i % 2 ? Pixel{0, 103, 255, 255} : Pixel{255, 37, 0, 255};
+                std::string detail = std::string("api=") + (i < 2 ? "setter" : "dictionary") +
+                    " run=" + std::to_string(run) + " output=" + std::to_string(i % 2) +
+                    " rgba=" + std::to_string(actual[0]) + "," + std::to_string(actual[1]) +
+                    "," + std::to_string(actual[2]) + "," + std::to_string(actual[3]);
+                std::cout << "[graph-params] " << detail << std::endl;
+                Require(actual == expected, "wrong snapshot " + detail);
+            }
+        }
+    }
+
     Images Execute(TestContext& ctx, Graph const& graph, bool mixed, char const* origin, bool snapshot = false)
     {
         if (snapshot) CheckSnapshot(*graph);
@@ -409,6 +459,7 @@ void TestGeneratedGraph(TestContext& ctx)
         copied(group.m_BufferDataUploads, (1ULL << 33) + 24, {19,23,29,31}), "span upload content or offset changed");
     std::cout << "[graph-upload] verified span copies after GC" << std::endl;
     CheckHandleNames(*borrow("namesSelf"));
+    CheckParameters(ctx, borrow("parameterSelf"));
     for (int run = 0; run < 2; ++run)
     {
         Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");

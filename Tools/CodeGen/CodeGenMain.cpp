@@ -4388,6 +4388,21 @@ namespace bindemit
     bool findClassBodyTextNearCursor(CXCursor cursor, std::string const& className,
                                      std::string const& mainText, std::string* body)
     {
+        // A friend declaration, forward declaration or a longer class name
+        // can precede the definition. Inspect the actual record extent first,
+        // including when the definition was imported from a different header.
+        const auto range = clang_getCursorExtent(cursor);
+        CXFile first = nullptr, last = nullptr;
+        unsigned begin = 0, end = 0;
+        clang_getSpellingLocation(clang_getRangeStart(range), &first, nullptr, nullptr, &begin);
+        clang_getSpellingLocation(clang_getRangeEnd(range), &last, nullptr, nullptr, &end);
+        if (first && first == last && begin < end)
+        {
+            std::size_t size = 0;
+            auto data = clang_getFileContents(clang_Cursor_getTranslationUnit(cursor), first, &size);
+            if (data && end <= size && findClassBodyText(std::string(data + begin, end - begin), className, body))
+                return true;
+        }
         if (findClassBodyText(mainText, className, body))
         {
             return true;
@@ -9997,6 +10012,11 @@ namespace bindemit
             for (auto const& code : kBindErrorCodes)
                 if (code.captureForwardExceptions && code.owner && code.owner == shape.qualifiedName)
                     exceptionCode = linear + "_ERROR_" + code.name;
+            // A structurally valid record may still fail while freezing a block
+            // or resolving a shader library at append. Keep that diagnostic on
+            // the same ABI error channel as other invalid graph payloads.
+            if (shape.qualifiedName == "graphics_backend::GPUGraph")
+                exceptionCode = linear + "_ERROR_BAD_BLOCK_PAYLOAD";
             // 序列化块或强制复制的内存窗使用 BAD_BLOCK_PAYLOAD。
             // 序列化块四条错误码只在"确实用了序列化块"的接口产物里出现：既有接口的产物
             // 因此逐字节不变（本批的回归硬锚），而用了块的接口仍能逐项点名。
@@ -12024,6 +12044,7 @@ namespace bindemit
                 const std::string bindingsName = shape.name + "Bindings";
                 const std::string leaseName = shape.name + "Lease";
                 const std::string callsName = shape.name + "Calls";
+                const bool shaderParameters = shape.qualifiedName == "graphics_backend::ShaderStruct";
 
                 auto toSurface = [](std::string const& bare, bool pointer) -> std::string
                 {
@@ -12197,6 +12218,14 @@ namespace bindemit
                 }
                 cs += "        public delegate* unmanaged<void*, ulong, void> Release;\n";
                 cs += "        public bool Disposed;\n";
+                if (shaderParameters)
+                {
+                    // The recorder owns a private lease. The finalizer must not clear the
+                    // error slot of a mutable source which may already have been reused.
+                    cs += "        internal void ReleaseAbandonedSnapshot()\n        {\n";
+                    cs += "            if (Handle != 0UL && Release != null) Release(null, Handle);\n";
+                    cs += "        }\n";
+                }
                 cs += "        public void Dispose()\n        {\n";
                 cs += "            if (Disposed) { return; }\n";
                 // 公开租约释放必须检查错误通道（任务 3.3）：把合法释放错接成发行者入口时，
@@ -12242,7 +12271,19 @@ namespace bindemit
                     cs += "            }\n        }\n";
                 }
                 std::string surfaceClass;
-                surfaceClass += "    public sealed class " + shape.name + " : IDisposable\n    {\n";
+                const bool gpuGraph = shape.qualifiedName == "graphics_backend::GPUGraph";
+                surfaceClass += shaderParameters || gpuGraph ? "    public sealed partial class " : "    public sealed class ";
+                surfaceClass += shape.name + " : IDisposable\n    {\n";
+                if (gpuGraph)
+                    surfaceClass += "        partial void ValidateParameters(object pass);\n";
+                if (shaderParameters)
+                {
+                    // The graph template supplies the managed credential mirror. Only
+                    // successful setters update it, with the same field and array index.
+                    surfaceClass += "        partial void Bound(string field, uint index, object resource);\n";
+                    surfaceClass += "        partial void Captured(ShaderStruct snapshot);\n";
+                    surfaceClass += "        partial void Released();\n";
+                }
                 surfaceClass += "        internal " + shape.name + "(" + leaseName + " lease) { m_lease = lease; }\n";
                 surfaceClass += "        private readonly " + leaseName + " m_lease;\n";
                 // 回调期间借用的窗口对象需要把自己的 native 地址写进日志（两侧按指针值比身份）。
@@ -12287,6 +12328,7 @@ namespace bindemit
                 {
                     surfaceClass += "        /// <summary>释放这个对象持有的句柄（对应的 native 对象由实现决定是否销毁）</summary>\n";
                     if (guarded) surfaceClass += "        public void Dispose() { Access?.Invoke(\"Dispose\"); m_lease.Dispose(); }\n";
+                    else if (shaderParameters) surfaceClass += "        public void Dispose() { m_lease.Dispose(); Released(); }\n";
                     else surfaceClass += "        public void Dispose() { m_lease.Dispose(); }\n";
                 }
 
@@ -13089,7 +13131,16 @@ namespace bindemit
                             if (!param.isOut && param.isSurfaceObject)
                                 surfaceClass += "            CheckArgument?.Invoke(" + param.name + ");\n";
                     }
-                    surfaceClass += (callReturn == "void" ? "            " : "            return ") + callsName + "." +
+                    if (gpuGraph)
+                    {
+                        // Legacy mirror overloads bypass the command recorder. Check
+                        // their effective resource credentials before serialization.
+                        for (auto const& param : surfaceParams)
+                            if (param.isSerialized && (param.type == "RenderPass" || param.type == "ComputeBatch"))
+                                surfaceClass += "            if (!Disposed) ValidateParameters(" + param.name + ");\n";
+                    }
+                    const bool capture = shaderParameters && method.name == "Snapshot";
+                    surfaceClass += (capture ? "            var snapshot = " : callReturn == "void" ? "            " : "            return ") + callsName + "." +
                                     method.name + "(m_lease";
                     for (SurfaceParam const& param : surfaceParams)
                     {
@@ -13099,6 +13150,17 @@ namespace bindemit
                         }
                     }
                     surfaceClass += ");\n";
+                    if (capture)
+                    {
+                        surfaceClass += "            try { Captured(snapshot); return snapshot; }\n";
+                        surfaceClass += "            catch { snapshot.Dispose(); throw; }\n";
+                    }
+                    if (shaderParameters && (method.name == "SetStruct" || method.name == "SetImage" ||
+                                             method.name == "SetBuffer"))
+                    {
+                        surfaceClass += "            Bound(" + surfaceParams.at(0).name + ", " +
+                                        surfaceParams.back().name + ", " + surfaceParams.at(1).name + ");\n";
+                    }
                     if (method.returnsSelfRef)
                     {
                         surfaceClass += "            return this;\n";

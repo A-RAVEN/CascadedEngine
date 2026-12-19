@@ -4,6 +4,7 @@
 #include "TextureSampler.h"
 #include <array>
 #include <cstring>
+#include <functional>
 #include <span>
 #include <type_traits>
 #include <variant>
@@ -11,6 +12,7 @@
 namespace graphics_backend
 {
     class GPUGraph;
+    using ShaderChildSnapshot = std::function<castl::shared_ptr<ShaderStruct>(castl::shared_ptr<ShaderStruct> const&)>;
     struct float3;
     namespace shader_layout = ShaderCompilerSlang::target_layout;
 
@@ -114,6 +116,8 @@ namespace graphics_backend
     private:
         friend class ShaderStruct;
         friend class ShaderBindingPlanBuilder;
+        std::unique_ptr<ShaderParameters> Snapshot(ShaderChildSnapshot const& capture) const;
+        void RequireMutable() const;
         void SetChild(Cursor const& destination, std::shared_ptr<ShaderStruct> const& block);
         void const* owner_;
         ShaderLayoutRef layout_;
@@ -124,6 +128,7 @@ namespace graphics_backend
             std::shared_ptr<ShaderStruct> block;
         };
         Number revision_ = 0;
+        bool frozen_ = false;
         std::vector<Child> links_;
         Storage storage_;
         std::vector<std::vector<Number>> children_;

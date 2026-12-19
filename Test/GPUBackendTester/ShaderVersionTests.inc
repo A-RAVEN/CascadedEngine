@@ -38,6 +38,34 @@ namespace shader_version_tests
 			[shader("compute")][numthreads(1,1,1)] void main(){outputBlock.values[0]=)") +
 			(b ? "0xff00ffffu" : "0xffff0000u") + ";}\n");
 
+		write("Solid.slang", std::string(R"(
+			[shader("vertex")] float4 vert(uint id:SV_VertexID):SV_Position {
+				return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0.25, 1);
+			}
+			[shader("fragment")] float4 frag():SV_Target {return float4()") +
+			(b ? "0,1,1" : "1,1,0") + ",1);}\n");
+		// Red/blue encode the mutable child, green the selected resource,
+		// alpha the program generation. Each mismatch is independently visible.
+		write("SnapshotDraw.slang", std::string(R"(
+			struct DrawTint { float red; float blue; Texture2D<float4> tex; };
+			struct SnapshotPaint { DrawTint tint; };
+			ParameterBlock<SnapshotPaint> paint;
+			[shader("vertex")] float4 vert(uint id:SV_VertexID):SV_Position {
+				return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0.75, 1);
+			}
+			[shader("fragment")] float4 frag():SV_Target {
+				return float4(paint.tint.red, paint.tint.tex.Load(int3(0,0,0)).g, paint.tint.blue, )") +
+			(b ? "0.2" : "1.0") + ");}\n");
+		write("SnapshotCompute.slang", std::string(R"(
+			struct ComputeTint { uint color; StructuredBuffer<uint> green; };
+			struct SnapshotInput { ComputeTint tint; };
+			struct SnapshotOutput { RWStructuredBuffer<uint> result; };
+			ParameterBlock<SnapshotInput> source;
+			ParameterBlock<SnapshotOutput> destination;
+			[shader("compute")][numthreads(1,1,1)] void main() {
+				destination.result[0] = source.tint.color | (source.tint.green[0] << 8) | )") +
+			(b ? "0x33000000u" : "0xff000000u") + ";}\n");
+
 		// A separate module identifies the source of legacy raw pointers. Both
 		// executed programs keep exactly the same layout across the switch.
 		std::string tag = b ? "new" : "old";
@@ -334,6 +362,8 @@ namespace shader_version_tests
 		}
 	};
 
+	#include "ShaderSnapshotTests.inc"
+
 	void CheckOldBlocks(Device& d, ShaderLibraryVersion const& a, ShaderLibraryVersion const& b, Blocks const& old)
 	{
 		auto& mounts = d.mounts;
@@ -491,12 +521,20 @@ namespace shader_version_tests
 		auto id = old->id;
 		std::weak_ptr<ShaderLibraryGeneration const> lease(old);
 		d.Run(old, d.a);
+		Outputs unused(d.backend);
+		auto discard = [&] {
+			Blocks blocks(d.backend, mainLibrary);
+			blocks.paint->SetValue("value", 0.25f);
+			return Record(unused, blocks, mainLibrary);
+		}();
+		snapshots::Leases unsubmitted(discard);
 #ifdef CA_SHADER_LIFETIME_PROBES
 		using Mask = uint32_t (*)(CRenderBackend*, uint64_t) noexcept;
 		auto mask = reinterpret_cast<Mask>(GetProcAddress(d.module, "TestShaderPipelineMask"));
 		Require(mask && mask(&d.backend, id) == 3, d.target + " did not warm both pipelines");
 		Outputs out(d.backend);
 		auto graph = Record(out, Blocks(d.backend, mainLibrary), mainLibrary);
+		snapshots::Leases snapshotsInFlight(graph);
 		Gate gate{d.backend, reinterpret_cast<Gate::Action>(GetProcAddress(d.module, "TestGraphQueueGate"))};
 		gate.Arm();
 		auto points = d.Submit(graph);
@@ -504,10 +542,15 @@ namespace shader_version_tests
 #endif
 		auto current = d.Replace(old, d.b);
 		old.reset();
+		Require(unsubmitted.Held(), "discarded snapshots were missing before graph release");
+		discard.reset();
+		Require(unsubmitted.Released(), "unsubmitted graph retained snapshots");
+		CA_LOG("[TestShaderVersions] {} unsubmitted snapshots released after replacement", d.target);
 #ifdef CA_SHADER_LIFETIME_PROBES
 		auto pending = WaitGraphPoints(d.backend, points, 0);
 		auto held = mask(&d.backend, id);
 		auto alive = !lease.expired();
+		auto frozen = snapshotsInFlight.Held();
 		Require(gate.Open(), "failed to open queue gate");
 		Require(WaitGraphPoints(d.backend, points, timeoutNs) == GPUWaitStatus::Complete && gate.Release(),
 			"failed to drain gated submission");
@@ -516,6 +559,7 @@ namespace shader_version_tests
 			gate.timedOut.load());
 		Require(!gate.timedOut && pending == GPUWaitStatus::Pending && held == 3 && alive,
 			d.target + " old generation and GPU pipelines not held behind gate");
+		Require(frozen, d.target + " pending submission lost frozen draw or dispatch");
 		out.Read(d.backend, false, d.target + " gated A");
 #else
 		CA_LOG("[TestShaderVersions] {} queue gate and GPU pipeline lifetime unverified (CA_SHADER_LIFETIME_PROBES off)", d.target);
@@ -525,12 +569,14 @@ namespace shader_version_tests
 			d.Run(current, d.b);
 			if (lease.expired()
 #ifdef CA_SHADER_LIFETIME_PROBES
-				&& mask(&d.backend, id) == 0
+				&& mask(&d.backend, id) == 0 && snapshotsInFlight.Released()
 #endif
 			) break;
 		}
 #ifdef CA_SHADER_LIFETIME_PROBES
 		Require(mask(&d.backend, id) == 0, d.target + " retained retired pipelines");
+		Require(snapshotsInFlight.Released(), d.target + " retained completed snapshots");
+		CA_LOG("[TestShaderVersions] {} frozen draw and dispatch held pending, released after completion", d.target);
 		CA_LOG("[TestShaderVersions] {} id={} retired mask=0", d.target, id);
 #endif
 		Require(lease.expired(), d.target + " retained old generation");
@@ -546,6 +592,19 @@ namespace shader_version_tests
 		auto foreign = peer.Current(mainLibrary, peer.a);
 		auto foreignSide = peer.Current(sideLibrary, peer.a);
 		Require(!d.mounts.OwnsShaderLibrary(foreign), "accepted foreign owner");
+		auto owned = d.backend.CreateRecordingGraph();
+		try
+		{
+			owned->UseShaderLibrary(foreign);
+			throw std::runtime_error("accepted foreign recording version");
+		}
+		catch (std::invalid_argument const& ex)
+		{
+			Require(std::string_view(ex.what()).find("foreign recording context") != std::string_view::npos, ex.what());
+			CA_LOG("[TestShaderVersions] rejected {}", ex.what());
+		}
+		owned->UseShaderLibrary(a);
+		owned.reset();
 		auto controls = [&] {
 			d.Run(side, d.a);
 			peer.Run(foreign, peer.a);
@@ -589,7 +648,9 @@ namespace shader_version_tests
 		ShaderLibraryVersion winner;
 		{
 			Blocks retained(d.backend, mainLibrary);
+			snapshots::BeforeSwitch recorded(d);
 			auto b = d.Replace(a, d.b);
+			recorded.AfterSwitch(d);
 			d.Run(b, d.b);
 			controls();
 			CheckOldBlocks(d, a, b, retained);
@@ -599,6 +660,7 @@ namespace shader_version_tests
 			controls();
 
 			auto again = d.Replace(b, d.a);
+			recorded.late.Check(d, true, "unowned replay B after restoring A");
 			Require(again != a && again->id != a->id && again->digest == a->digest, "A-B-A reused old generation");
 			d.Rejected(d.mounts.ReplaceShaderLibrary(mainLibrary, a, file, manifest), mainLibrary, stale);
 			d.Run(again, d.a);

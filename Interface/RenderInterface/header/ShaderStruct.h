@@ -33,16 +33,25 @@ namespace graphics_backend
 		ShaderBlockOwner& operator=(ShaderBlockOwner const&) = delete;
 		ShaderBlockOwner(ShaderBlockOwner&&) = delete;
 		ShaderBlockOwner& operator=(ShaderBlockOwner&&) = delete;
+		virtual castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const& capture) const = 0;
+		void RequireMutable() const
+		{
+			if (frozen_) throw std::invalid_argument("Cannot modify a shader snapshot");
+		}
 		std::unique_ptr<ShaderParameters> parameters_;
 	private:
+		friend class ShaderStruct;
+		bool frozen_ = false;
 		void SetShaderOwner(void const* device, std::string library, ShaderLayoutRef layout, ShaderLibraryVersion version)
 		{
+			RequireMutable();
 			device_ = device;
 			library_ = std::move(library);
 			version_ = layout ? layout.generation : std::move(version);
 			if (layout) parameters_ = std::make_unique<ShaderParameters>(device, std::move(layout));
 		}
 	public:
+		bool IsFrozen() const { return frozen_; }
 		ShaderLibraryVersion const& Version() const { return version_; }
 		ShaderParameters* Parameters() { return parameters_.get(); }
 		ShaderParameters const* Parameters() const { return parameters_.get(); }
@@ -85,6 +94,10 @@ namespace graphics_backend
 
 
 	public:
+		// Capture ordinary data, views and resource ownership at the call site.
+		// The caller serializes writes to the source until capture returns.
+		castl::shared_ptr<ShaderStruct> Snapshot() const;
+
 		template<typename T>
 		ShaderStruct& SetValue(cacore::NameHash const& name, T const& value, uint32_t elementIndex = 0)
 			requires (!std::is_same_v<T, ImageHandle> && !std::is_same_v<T, BufferHandle> && !std::is_same_v<T, TextureSamplerDescriptor>)
@@ -92,6 +105,7 @@ namespace graphics_backend
 			static_assert(!std::is_same_v<T, ImageHandle>);
 			static_assert(!std::is_same_v<T, BufferHandle>);
 			static_assert(!std::is_same_v<T, TextureSamplerDescriptor>);
+			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).Set(value);
 			SetValueInternal(name, &value, sizeof(T), elementIndex);
 			return *this;
@@ -101,6 +115,7 @@ namespace graphics_backend
 			, ImageHandle const& imageHandle, GPUTextureView const& view
 			, uint32_t elementIndex = 0)
 		{
+			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetImage(imageHandle, view);
 			SetImageInternal(name, imageHandle, view, elementIndex);
 			return *this;
@@ -110,6 +125,7 @@ namespace graphics_backend
 			, castl::shared_ptr<GPUTexture> const& pImage
 			, uint32_t elementIndex = 0)
 		{
+			RequireMutable();
 			if (!pImage) throw std::invalid_argument(std::string(name.c_str()) + " null image");
 			return SetImage(name, pImage, GPUTextureView::CreateDefaultForSampling(pImage->GetDescriptor().format), elementIndex);
 		}
@@ -118,6 +134,7 @@ namespace graphics_backend
 			, BufferHandle const& bufferHandle
 			, uint32_t elementIndex = 0)
 		{
+			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetBuffer(bufferHandle);
 			SetBufferInternal(name, bufferHandle, elementIndex);
 			return *this;
@@ -127,6 +144,7 @@ namespace graphics_backend
 			, TextureSamplerDescriptor const& samplerDesc
 			, uint32_t elementIndex = 0)
 		{
+			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetSampler(samplerDesc);
 			SetSamplerInternal(name, samplerDesc, elementIndex);
 			return *this;
@@ -136,6 +154,7 @@ namespace graphics_backend
 			, castl::shared_ptr<ShaderStruct> const& subStruct
 			, uint32_t elementIndex = 0)
 		{
+			RequireMutable();
 			if (!subStruct || subStruct->Version() != Version() || !subStruct->CheckOwner(device_, library_, name.Get()))
 				throw std::invalid_argument(std::string(name.c_str()) + " null or foreign shader object");
 			if (auto* p = Parameters())

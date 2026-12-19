@@ -181,7 +181,7 @@ public sealed class ViewportFrame
 
     private void CheckDevice(string operation)
     {
-        if (!Live || operation is "Dispose" or "GetWindowHandle" or "Export")
+        if (!Live || operation is "Dispose" or "GetWindowHandle" or "CreateRecordingGraph" or "Export")
             throw Rejected($"Invalid viewport device operation ({operation})");
     }
 
@@ -244,7 +244,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     private bool RenderAutomatic(IViewportPipeline pipeline, ViewportFrame frame)
     {
         var backend = ScriptRenderBackend.Current;
-        var owned = GPUGraph.Create();
+        var owned = backend.Native.CreateRecordingGraph();
         Interlocked.Increment(ref LiveBorrowed);
         try
         {

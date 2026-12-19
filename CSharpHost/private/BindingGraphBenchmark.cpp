@@ -11,6 +11,10 @@ namespace
     {
         using Key = cacore::NameHash;
         Key type{"test"};
+        castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const&) const override
+        {
+            return castl::make_shared<EmptyBlock>();
+        }
         Key const& GetStructTypeName() const override { return type; }
         void SetValueInternal(Key const&, void const*, uint32_t, uint32_t) override {}
         void SetImageInternal(Key const&, ImageHandle const&, GPUTextureView const&, uint32_t) override {}

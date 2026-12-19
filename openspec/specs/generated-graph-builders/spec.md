@@ -1,7 +1,7 @@
 # generated-graph-builders Specification
 
 ## Purpose
-TBD - created by archiving change generate-gpu-graph-builders. Update Purpose after archive.
+规定如何从公开原生接口生成 C# 图录制器，以及命令回放、参数寿命、错误定位与分配对照的要求。确保脚本能够复用批次和参数来源，同时保留各次录制的独立结果。
 ## Requirements
 ### Requirement: 按原生声明生成可组合录制方法
 
@@ -37,8 +37,14 @@ CodeGen MUST 从显式选择的 C++ 录制类型生成同名工厂、链式方�
 
 ### Requirement: 保活引用与错误位置独立
 
-生成录制器 MUST 保留资源身份、凭据和使用位置。低分配策略须有可复跑的分配对照。
+生成录制器 MUST 在托管 SetParam 和参数字典分派成功时保留不可变参数版本，并保留资源身份、凭据和使用位置。低分配策略须有可复跑的分配对照。
 
 #### Scenario: 共享资源失效并回收
+
 - **WHEN** 多个批次复用资源后显式销毁资源，或跨回调重用旧颜色
 - **THEN** 提交前拒绝并定位失败的使用点，旧代退出后缓存不再持有失效对象，报告列出构造和打包分配及载荷字节
+
+#### Scenario: 来源包装对象与资源寿命分离
+
+- **WHEN** 成功记录后修改或释放参数来源包装对象，随后才编码并回放，所引用的实际资源与借用授权仍有效
+- **THEN** 使用记录时的参数快照，已释放来源不能用于新的录制，记录失败时恢复先前命令和引用集

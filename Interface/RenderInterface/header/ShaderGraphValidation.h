@@ -10,11 +10,11 @@ namespace graphics_backend
 	template<class Backend>
 	bool ValidateShaderGraph(Backend* device, GPUGraph const& graph)
 	{
-		auto validate = [&](ShaderInfo const& shader, ShaderStructDic const& local, ShaderStructDic const& inherited,
+		auto validate = [&](ShaderInfo const& shader, RecordedParameters const& call, ShaderStructDic const& inherited,
 			bool compute, castl::string_view kernel = {})
 		{
 			auto ref = ShaderReference::Parse(shader.path.Get());
-			auto version = graph.ResolveShaderVersion(*device, ref.library);
+			auto version = graph.ResolveShaderVersion(*device, ref.library, call);
 			auto const* file = device->GetShaderFileInfo(shader, version);
 			if (!file) throw std::invalid_argument("Unknown shader: " + shader.path.string());
 			if (std::none_of(file->entryPointToShaderProgram.begin(), file->entryPointToShaderProgram.end(),
@@ -33,7 +33,7 @@ namespace graphics_backend
 					auto it = blocks.find(required.m_Name);
 					return it == blocks.end() ? nullptr : it->second.get();
 				};
-				auto* block = get(local);
+				auto* block = get(call.FrozenParameters());
 				if (!block) block = get(inherited);
 				if (!block) throw std::invalid_argument("Missing shader block " + ref.Qualify(required.m_Name.Get()));
 				if (!block->CheckOwner(device, ref.library, required.m_Name.Get())) return false;
@@ -61,10 +61,10 @@ namespace graphics_backend
 			for (auto const& pass : graph.GetRenderPasses())
 				for (auto const& batch : pass.GetDrawCallBatches())
 					if (!validate(batch.pipelineStateDesc.m_ShaderInfo.isValid() ? batch.pipelineStateDesc.m_ShaderInfo :
-						pass.GetPipelineStates().m_ShaderInfo, batch.shaderStructs, pass.GetShaderStructs(), false)) return false;
+						pass.GetPipelineStates().m_ShaderInfo, batch, pass.FrozenParameters(), false)) return false;
 			for (auto const& pass : graph.GetComputePasses())
 				for (auto const& dispatch : pass.dispatchs)
-					if (!validate(dispatch.m_ShaderInfo, dispatch.shaderStructs, pass.shaderStructs, true,
+					if (!validate(dispatch.m_ShaderInfo, dispatch, pass.FrozenParameters(), true,
 						dispatch.kernelName)) return false;
 			return true;
 		}

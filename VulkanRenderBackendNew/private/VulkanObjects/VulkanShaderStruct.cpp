@@ -1,11 +1,33 @@
 #include <VulkanObjects/VulkanShaderStruct.h>
 #include <ShaderBindings.h>
 #include <RenderBackend_Vulkan.h>
+#include <algorithm>
 
 namespace graphics_backend
 {
+	castl::shared_ptr<ShaderStruct> VulkanShaderStruct::CloneBlock(ShaderChildSnapshot const& capture) const
+	{
+		auto result = castl::make_shared<VulkanShaderStruct>();
+		// Only copy CPU binding state. No new Vulkan objects are needed.
+		result->p_StructData = p_StructData;
+		result->m_StructTypeName = m_StructTypeName;
+		result->m_NameToUniformElementMetaID = m_NameToUniformElementMetaID;
+		result->m_UniformElementOffsetInStagingBuffer = m_UniformElementOffsetInStagingBuffer;
+		result->m_Version = m_Version;
+		result->m_StructLocalUniformStagingBuffer = m_StructLocalUniformStagingBuffer;
+		result->m_NameToImageHandles = m_NameToImageHandles;
+		result->m_NameToBufferHandles = m_NameToBufferHandles;
+		result->m_NameToSamplerDescriptors = m_NameToSamplerDescriptors;
+		result->m_NameToSubStructs = m_NameToSubStructs;
+		for (auto& [name, children] : result->m_NameToSubStructs)
+			for (auto& child : children)
+				if (child) child = castl::static_pointer_cast<VulkanShaderStruct>(capture(child));
+		return result;
+	}
+
 	void VulkanShaderStruct::Init(ShaderCompilerSlang::ShaderStructData const* pStructData)
 	{
+		RequireMutable();
 		p_StructData = pStructData;
 		if (p_StructData == nullptr)
 		{
@@ -57,6 +79,7 @@ namespace graphics_backend
 
 	void VulkanShaderStruct::Release()
 	{
+		if (IsFrozen()) return;
 		// GAP-C (design D5 / [AUDIT-10]): only touch GetDevice() when there is actually a Vulkan
 		// object to destroy. An unconditional GetDevice() derefs pApp and would access a dangling
 		// pApp if this object is released after the backend is torn down.
@@ -186,18 +209,11 @@ namespace graphics_backend
 
 	uint64_t VulkanShaderStruct::ComputeMaxChildrenVersion() const
 	{
-		m_MaxChildrenVersion = 0;
-		for (auto& pair : m_NameToSubStructs)
-		{
-			for (auto& pStruct : pair.second)
-			{
-				if (pStruct)
-				{
-					m_MaxChildrenVersion = castl::max(m_MaxChildrenVersion, pStruct->ComputeMaxChildrenVersion());
-				}
-			}
-		}
-		return castl::max(m_Version, m_MaxChildrenVersion);
+		auto latest = m_Version;
+		for (auto const& pair : m_NameToSubStructs)
+			for (auto const& child : pair.second)
+				if (child) latest = castl::max(latest, child->ComputeMaxChildrenVersion());
+		return latest;
 	}
 
 	// Phase 6.5: UpdateUniformBuffer implementation
@@ -226,7 +242,7 @@ namespace graphics_backend
 		}
 
 		// Update Child Structs
-		if (m_MaxChildrenVersion > uniformBufferVersion)
+		if (!m_NameToSubStructs.empty())
 		{
 			for (auto& structRef : p_StructData->m_SubStructReferences)
 			{
@@ -263,7 +279,9 @@ namespace graphics_backend
 		auto size = p_StructData->m_StructUniforms.m_MemorySize;
 		if (size > destination.size())
 			throw std::invalid_argument(std::string(m_StructTypeName.c_str()) + " short Vulkan uniform allocation");
-		ComputeMaxChildrenVersion();
+		// A never-written block (or an absent child) still has zero-valued
+		// ordinary data, even when the upload allocation is recycled.
+		std::fill(destination.begin(), destination.end(), 0);
 		UpdateUniformBuffer(0, destination.data(), size, 0);
 	}
 

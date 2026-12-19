@@ -1,5 +1,6 @@
 #pragma once
 #include <GraphSubmission.h>
+#include <ShaderSubmission.h>
 #include <Utils/VulkanSubobjectBase.h>
 #include <GPUGraph/VulkanResourceState.h>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
@@ -333,11 +334,13 @@ namespace graphics_backend
 		// 执行器因此完全不碰查询池（design D6）。
 		void SetTimingRecorder(VulkanGPUTiming* pTiming) { m_pTiming = pTiming; }
 
+		void FinishRecording() noexcept;
 		GraphSubmissionResult& Submission() { return m_Submission; }
 		bool NeedsQuarantine() const { return m_Quarantine; }
 
 	private:
 		GraphSubmissionResult m_Submission;
+		ShaderSubmission m_SubmittedShaders;
 		bool m_SubmitFailed = false;
 		bool m_Quarantine = false;
 

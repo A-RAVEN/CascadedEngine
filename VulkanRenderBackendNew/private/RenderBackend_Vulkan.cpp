@@ -997,6 +997,7 @@ namespace graphics_backend
 			executor->Submission().Fail(GraphError::Unknown);
 		}
 		phase.Next(CA_GRAPH_STAGE("release"));
+		executor->FinishRecording();
 		result = executor->Submission();
 		if (borrowed && result.submittedMask != result.completedMask && result.status != GraphStatus::DeviceLost)
 		{
@@ -1016,14 +1017,13 @@ namespace graphics_backend
 		if (executor->NeedsQuarantine() || result.status == GraphStatus::DeviceLost)
 		{
 			m_GraphExecutionFailure = result.error;
-			m_QuarantinedGraph = graph;
 			m_QuarantinedExecutor = std::move(executor);
 			if (timing)
 				m_QuarantinedTiming = std::move(*timing);
 		}
 		else if (result.deferred && !result.points.Empty())
 		{
-			m_DeferredGraphs[slot] = {std::move(executor), graph, result.points};
+			m_DeferredGraphs[slot] = {std::move(executor), result.points};
 		}
 		else
 		{
@@ -1198,7 +1198,6 @@ namespace graphics_backend
 			m_QuarantinedExecutor->Release();
 			m_QuarantinedExecutor.reset();
 			m_QuarantinedTiming.reset();
-			m_QuarantinedGraph.reset();
 		}
 
 		// Destroy framebuffers BEFORE window handles — framebuffers reference

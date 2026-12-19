@@ -21,7 +21,9 @@ struct ShaderInfo
 	auto operator<=>(ShaderInfo const& other) const = default;
 	constexpr bool isValid() const noexcept
 	{
-		return path.Valid();
+		// An empty path round-tripped through a managed field record
+		// can have a computed hash. It still inherits the parent program.
+		return path.Valid() && !path.Get().empty();
 	}
 };
 

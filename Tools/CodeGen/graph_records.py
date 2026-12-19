@@ -98,7 +98,7 @@ def parameter(arg, index, enums):
     expr = local
     if surface in RECORDS:
         batch = 'true' if surface == 'DrawCallBatch' else 'false'
-        draw = 'true' if surface == 'DrawCall' else 'false'
+        draw = 'true' if surface in ('DrawCall', 'ComputeDispatch') else 'false'
         put = f'w.Child({name}.Buffer, {batch}, {draw});'
         get = f'if (auto code = child<Policy>(r, {local})) return code;'
     elif surface in DESCRIPTORS:
@@ -181,6 +181,10 @@ def emit_method(owner, method, args, opcode, enums):
         writers.append('                ' + write)
         readers.append('                ' + read)
         expressions.append(expr)
+    if name == 'SetParam':
+        if len(args) != 2 or not parameters[0].startswith('string ') or not parameters[1].startswith('ShaderStruct '):
+            raise ValueError(f'unsupported recording parameter binding {method["signature"]}')
+        writers = [f'                w.Parameter(@{args[0][0]["name"]}, @{args[1][0]["name"]});']
     # Protect native preconditions before calling operators that index or assert.
     if name == 'SetAttachmentConfig':
         readers.append('                if (a0 >= result.GetAttachments().size()) return 4u;')
@@ -189,6 +193,9 @@ def emit_method(owner, method, args, opcode, enums):
             check = '!a0.m_ShaderInfo.isValid() || !a0.x || !a0.y || !a0.z'
         else:
             check = '!a0.isValid() || a1.empty() || !a2 || !a3 || !a4'
+            # The direct overload, including its no-dictionary variant, has
+            # no Child call to advance the diagnostic location.
+            writers.append('                w.FinishDispatch();')
         readers.append(f'                if ({check}) return 4u;')
     static = 'static ' if factory else ''
     target = 'new ' + owner + '()' if factory else 'this'
@@ -270,13 +277,14 @@ def generate(directory: Path):
                     scans[owner].append(scan_case(owner, method, args, opcode, not scans[owner]))
         if owner in ROOTS:
             root = tag(qualified(owner))
-            members.append(f'        internal byte[] Encode() => Buffer.Encode({root}u);')
+            compute = str(owner == "ComputeBatch").lower()
+            members.append(f'        internal byte[] Encode() => Buffer.Encode({root}u, {compute});')
             extensions.append(f'''        public static GPUGraph {ROOTS[owner]}(this GPUGraph graph, {owner} record)
         {{
             ArgumentNullException.ThrowIfNull(record);
             record.Buffer.ValidateDestination(graph);
-            SubmitRaw(graph, {str(owner == "ComputeBatch").lower()}, record.Encode());
-            GC.KeepAlive(record);
+            try {{ SubmitRaw(graph, {compute}, record.Encode()); }}
+            finally {{ GC.KeepAlive(record); }}
             return graph;
         }}''')
             roots.append(f'''    inline uint32_t DecodeGraphRecord({qualified(owner)}& result, const uint8_t* data,

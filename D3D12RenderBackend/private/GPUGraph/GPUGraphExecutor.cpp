@@ -1,3 +1,10 @@
+#ifdef CA_SHADER_LIFETIME_PROBES
+static thread_local bool failAfterShaderSubmission = false;
+extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
+{
+	failAfterShaderSubmission = true;
+}
+#endif
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
@@ -506,10 +513,10 @@ namespace graphics_backend
 				}
 				auto pipelineData = PipelineDescData::CombindDescData(renderPass.GetPipelineStates(), drawcallBatch.pipelineStateDesc);
 				castl::vector<ShaderStructDic const*> shaderStructs;
-				shaderStructs.push_back(&drawcallBatch.shaderStructs);
-				shaderStructs.push_back(&renderPass.GetShaderStructs());
+				shaderStructs.push_back(&drawcallBatch.FrozenParameters());
+				shaderStructs.push_back(&renderPass.FrozenParameters());
 				ShaderResourceSet resourceSet;
-				resourceSet.Init(pApp, pipelineData.m_ShaderInfo, owningGraph.ShaderVersion(pipelineData.m_ShaderInfo), shaderStructs);
+				resourceSet.Init(pApp, pipelineData.m_ShaderInfo, owningGraph.ShaderVersion(pipelineData.m_ShaderInfo, drawcallBatch), shaderStructs);
 				castl::shared_ptr<GPUResourceBindingInstance> resourceBindingInstance = shaderResourceInstances.get_or_create(resourceSet, [&](ShaderResourceSet const& resourceInstance) -> castl::shared_ptr<GPUResourceBindingInstance>
 				{
 					return pApp->NewSubObject_Shared<GPUResourceBindingInstance>(resourceInstance);
@@ -535,10 +542,10 @@ namespace graphics_backend
 				auto& dispatch = computePass.dispatchs[dispatchID];
 				auto& dispatchGPUData = computePassGPUData.dispatchs[dispatchID];
 				castl::vector<ShaderStructDic const*> shaderStructs;
-				shaderStructs.push_back(&dispatch.shaderStructs);
-				shaderStructs.push_back(&computePass.shaderStructs);
+				shaderStructs.push_back(&dispatch.FrozenParameters());
+				shaderStructs.push_back(&computePass.FrozenParameters());
 				ShaderResourceSet resourceSet;
-				resourceSet.Init(pApp, dispatch.m_ShaderInfo, owningGraph.ShaderVersion(dispatch.m_ShaderInfo), { shaderStructs });
+				resourceSet.Init(pApp, dispatch.m_ShaderInfo, owningGraph.ShaderVersion(dispatch.m_ShaderInfo, dispatch), { shaderStructs });
 				auto resourceBindingInstance = shaderResourceInstances.get_or_create(resourceSet, [&](ShaderResourceSet const& resourceInstance) -> castl::shared_ptr<GPUResourceBindingInstance>
 				{
 					return pApp->NewSubObject_Shared<GPUResourceBindingInstance>(resourceInstance);
@@ -1130,7 +1137,7 @@ namespace graphics_backend
 					PipelineDescData batchLevelDescData = PipelineDescData::CombindDescData(
 						rasterPass.GetPipelineStates()
 						, batch.GetPipelineStates());
-					auto version = owningGraph.ShaderVersion(batchLevelDescData.m_ShaderInfo);
+					auto version = owningGraph.ShaderVersion(batchLevelDescData.m_ShaderInfo, batch);
 					GPUPipelineStateKey pipelineStateKey;
 					pipelineStateKey.Init(app
 						, version
@@ -1178,7 +1185,7 @@ namespace graphics_backend
 					auto& dispatch = computePass.dispatchs[dispatchID];
 					auto& dispatchData = computePassData.dispatchs[dispatchID];
 
-					auto version = owningGraph.ShaderVersion(dispatch.m_ShaderInfo);
+					auto version = owningGraph.ShaderVersion(dispatch.m_ShaderInfo, dispatch);
 					dispatchData.pipelineInstances = app->GetComputePipeline(version, dispatch.m_ShaderInfo, dispatch.kernelName);
 				}
 			}
@@ -1686,6 +1693,7 @@ namespace graphics_backend
 		struct QueueExecutionRange
 		{
 			castl::vector<ID3D12GraphicsCommandList7*> commands;
+			std::vector<GPUExecutionBatch const*> bodies;
 			uint64_t waitingFenceID = 0;
 			uint64_t externalWaitPoint = 0;
 			uint64_t signalFenceID = 0;
@@ -1732,6 +1740,15 @@ namespace graphics_backend
 					graph_probe::Span dispatch(CA_GRAPH_STAGE("dispatch"));
 					queue->ExecuteCommandLists(static_cast<UINT>(commands.size()), (ID3D12CommandList *const*)commands.data());
 					result.Submitted(queueType);
+					bool accepted = false;
+					for (auto* body : bodies)
+						accepted |= frame.RetainBatch(*body, queueType == EGPUQueueType::eCompute);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					if (accepted && std::exchange(failAfterShaderSubmission, false))
+						throw std::runtime_error("Injected failure after shader submission");
+#else
+					(void)accepted;
+#endif
 				}
 				if (signalFenceID != 0)
 				{
@@ -2447,10 +2464,12 @@ namespace graphics_backend
 			if (pDirectCmd)
 			{
 				executionRange.directQueueRange.commands.push_back(pDirectCmd);
+				executionRange.directQueueRange.bodies.push_back(&batch);
 			}
 			if (pComputeCmd)
 			{
 				executionRange.computeQueueRange.commands.push_back(pComputeCmd);
+				executionRange.computeQueueRange.bodies.push_back(&batch);
 			}
 			bodySignals.Signals(executionRange);
 
@@ -2592,6 +2611,13 @@ namespace graphics_backend
 		graph_probe::Span phase(CA_GRAPH_STAGE("compile"));
 		//Setup Frame Context
 		m_CurrentFrameContext = castl::move(frameContext);
+		// Only the successful command ranges retain frozen records. Resource
+		// handles have their own frame ownership even on a partial submit.
+		struct RecordingScope
+		{
+			FrameContext& frame;
+			~RecordingScope() { frame.DropRecording(); }
+		} recording{ *m_CurrentFrameContext };
 
 		auto& frameBoundResourceManager = m_CurrentFrameContext->GetResourceManager();
 

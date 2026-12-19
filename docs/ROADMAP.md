@@ -276,7 +276,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 ### Shader 反射与 C# 参数生成
 
-#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S8.5）
+#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S9）
 
 沿用模块管理器与 `CRenderBackend`，不新增公开 Device 或全局当前后端。C++ 与 C# 共享 Shader 逻辑声明。每种语言按实际写入契约生成转换函数，同一契约复用，CPU 表示完全兼容时直接复制。目标缓冲决定写入方式，资源按所属实例、库和代际绑定。不同后端可以同时存在，不强制统一布局，不提高驱动特性要求。
 
@@ -290,7 +290,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S7 ✅ | `add-layout-aware-shader-objects` | S6 | 参数对象按使用位置和代际寻址。两端验证同名库隔离、子对象重绑、等宽误写保值，以及图内缺失和错误步长零提交。 |
 | S8 ✅ | `correct-nested-shader-bindings` | S6、S7 | 两端按实际位置绑定资源与常量。每端 79 个像素和跨队列纹理写后读通过，v3 字节基准保持一致。 |
 | S8.5 ✅ | `version-shader-library-mounts` | S7、S8 | 双端同名库按预期版本原子替换，缓存按代隔离。实测旧代管线保活至队列完成，回收后原查询仍可读。 |
-| S9 | `snapshot-graph-shader-parameters` | S7、S8、S8.5 | 覆盖原生、托管和字典入口。冻结参数与资源引用，按版本保活已录制的程序。 |
+| S9 ✅ | `snapshot-graph-shader-parameters` | S7、S8、S8.5 | 原生和 C# 在录制时冻结参数及资源。两端验证重复回放、同名库换代、实际提交前缀保活及未提交尾部回收。 |
 | S10 | `generate-native-and-managed-shader-objects` | S7、S9 | 生成可直接访问嵌套字段的强类型接口。纯 C# 工程独立构建和运行，C++ 按需启用。 |
 | S11 | `generate-layout-specific-buffer-writers` | S6、S10 | 生成布局写入函数，阻止旧模板绕过转换，验证矩阵语义及 160、140 字节步长。 |
 | S12 | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留多维资源语义，逐入口校验最终 SPIR-V，验证 multi、mixed 取样及非法发布保护。 |

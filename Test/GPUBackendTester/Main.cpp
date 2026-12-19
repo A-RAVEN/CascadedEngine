@@ -3454,6 +3454,30 @@ void TestCSharpConstantColor(TestContext& ctx)
 		              background[2], background[3], center[0], center[1], center[2], center[3]);
 		fail("E_CONSTCOLOR_PIXEL", detail);
 	}
+	if (mode.empty())
+	{
+		HostProbeReadings snapshot;
+		snapshot.values["graphSelf"] = readings.Get("snapshotGraphSelf");
+		const auto frozen = ResolveProbeObjects(snapshot);
+		const auto& retry = readings.Get("snapshotRetry");
+		if (!frozen.graph || frozen.graph == objects.graph || frozen.graph->GetRenderPasses().size() != 1 ||
+			!frozen.captureImage.IsValid() || frozen.captureImage == objects.captureImage ||
+			readings.I64("snapshotExec") != 1 || retry.find(kBlockName) == std::string::npos ||
+			retry.find("已释放") == std::string::npos)
+			fail("E_CONSTCOLOR_SNAPSHOT", "独立图提交或已释放来源重绑拒绝读数不符");
+		const auto& desc = frozen.captureImage.GetExternalManagedTexture()->GetDescriptor();
+		if (desc.width != width || desc.height != height || desc.format != captureDesc.format)
+			fail("E_CONSTCOLOR_SNAPSHOT", "快照离屏目标尺寸或格式不符");
+		std::vector<uint8_t> frozenPixels(pixels.size());
+		auto frozenToken = ctx.pGPUBackend->Readback(frozen.captureImage, frozenPixels);
+		if (!frozenToken) fail("E_CONSTCOLOR_SNAPSHOT", "快照图读回失败");
+		frozenToken->Wait();
+		constexpr std::array<uint8_t, 4> green{0, 255, 0, 255};
+		if (!std::equal(green.begin(), green.end(), frozenPixels.begin() + ((height / 2) * width + width / 2) * 4) ||
+			!std::equal(expectedBackground.begin(), expectedBackground.end(), frozenPixels.begin() + (width + 1) * 4))
+			fail("E_CONSTCOLOR_SNAPSHOT", "来源改红并释放后，独立图未保留录制时的绿色中心和蓝色背景");
+		CA_LOG("SetPassParam 快照读回绿色，重绑拒绝={}", retry.c_str());
+	}
 	CA_LOG("TestCSharpConstantColor 通过：{} 后端背景与中心像素精确匹配、两个 pass 各 1 条 {}", 
 	       ctx.backendName, kBlockName);
 
@@ -3587,6 +3611,11 @@ void TestCSharpStructuredBuffer(TestContext& ctx)
 			         " createCount=" + readings.Get("bufferCreateCount") +
 			         " err=" + readings.Get("bufferError"));
 		}
+		const auto& expired = readings.Get("expiredBuffer");
+		if (expired.find(kBlockName) == std::string::npos || expired.find(kFieldName) == std::string::npos ||
+			expired.find("已释放") == std::string::npos)
+			fail("E_SB_SNAPSHOT", "失效缓冲未定位到录制时的字段");
+		CA_LOG("SetPassParam 改写来源后外部缓冲跨图复用成功，释放缓冲后拒绝={}", expired.c_str());
 	}
 
 	ProbeNativeObjects objects = ResolveProbeObjects(readings);
@@ -3943,6 +3972,11 @@ void TestCSharpTextureSampling(TestContext& ctx)
 		if (!check(transfer.m_ImageDataUploads, 12) || !check(transfer.m_BufferDataUploads, 24))
 			fail("E_TEX_UPLOAD", "Copied upload bytes or destination offsets changed");
 		CA_LOG("ScheduleData copy=false rejected 4/4, image offset=12, buffer offset=24, copied bytes matched after GC");
+		const auto& expired = readings.Get("expiredImage");
+		if (expired.find(kBlockName) == std::string::npos || expired.find(kTextureField) == std::string::npos ||
+			expired.find("已释放") == std::string::npos)
+			fail("E_TEX_SNAPSHOT", "失效纹理未定位到录制时的字段");
+		CA_LOG("SetPassParam 改绑来源后，释放原纹理时拒绝={}", expired.c_str());
 	}
 
 	ProbeNativeObjects objects = ResolveProbeObjects(readings);
@@ -24651,6 +24685,7 @@ namespace
 #include "NestedShaderBindingsTest.inc"
 #include "ShaderImageDependencyTest.inc"
 #include "ShaderVersionTests.inc"
+#include "ShaderPartialTest.inc"
 
 struct TestEntry
 {
@@ -24662,6 +24697,9 @@ struct TestEntry
 static constexpr TestEntry testEntries[] = {
 #define CASE(name, legacy, quiet, desktop) {#name, name, legacy, quiet, desktop},
 #include "TestSuites.inc"
+#ifdef CA_SHADER_LIFETIME_PROBES
+CASE(TestShaderPartial, false, false, false)
+#endif
 #if CA_DRAW_PREPARATION
 // Optional benchmark, outside the fixed regression manifest consumed by Python.
 CASE(TestDrawPreparation, false, false, false)
@@ -24984,6 +25022,10 @@ int main(int argc, char* argv[])
             testName == "TestGraphBindings" ? "TestGraphBindings.slang" : "TestGraphMrt.slang";
         std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / fixture,
             shaders / fixture, std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestGeneratedGraph")
+            for (auto name : { "TestSnapshot.slang", "TestSnapshotRaster.slang" })
+                std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / name,
+                    shaders / name, std::filesystem::copy_options::overwrite_existing);
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
@@ -25000,7 +25042,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues")
+    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));

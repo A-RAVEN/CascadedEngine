@@ -23,6 +23,9 @@ namespace graphics_backend
 	public:
 		D3D2ShaderStruct(RenderBackend_D3D12* app, ShaderCompilerSlang::ShaderStructData const* pStructData);
 
+	private:
+		castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const& capture) const override;
+
 		virtual void SetValueInternal(cacore::NameHash const& name
 			, void const* pValue
 			, uint32_t sizeInBytes
@@ -44,6 +47,7 @@ namespace graphics_backend
 			, castl::shared_ptr<ShaderStruct> const& subStruct
 			, uint32_t elementIndex) override;
 
+	public:
 		virtual cacore::NameHash const& GetStructTypeName() const override
 		{
 			return p_StructData->m_TypeName;
@@ -79,6 +83,5 @@ namespace graphics_backend
 		castl::unordered_map<cacore::NameHash, castl::vector<TextureSamplerDescriptor>> m_NameToSamplerDescriptors;
 		castl::unordered_map<cacore::NameHash, castl::vector<BufferHandle>> m_NameToBufferHandles;
 		uint64_t m_Version = 0;
-		mutable uint64_t m_MaxChildrenVersion = 0;
 	};
 }
