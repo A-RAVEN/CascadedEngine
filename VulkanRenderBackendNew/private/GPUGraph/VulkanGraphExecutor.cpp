@@ -237,10 +237,11 @@ namespace graphics_backend
 	}
 
 	// VulkanShaderResourceSet implementation
-	void VulkanShaderResourceSet::Init(RenderBackend_Vulkan* pApp, ShaderInfo const& info
+	void VulkanShaderResourceSet::Init(RenderBackend_Vulkan* pApp, ShaderInfo const& info, ShaderLibraryVersion const& version
 		, castl::vector<ShaderStructDic const*> const& structs)
 	{
 		shaderInfo = info;
+		generation = version;
 		shaderStructs = structs;
 		resourceDic.clear();
 
@@ -258,7 +259,7 @@ namespace graphics_backend
 			return nullptr;
 		};
 
-		auto pShaderFileInfo = pApp->GetShaderFileInfo(info);
+		auto pShaderFileInfo = pApp->GetShaderFileInfo(info, generation);
 		if (pShaderFileInfo == nullptr)
 			return;
 
@@ -282,6 +283,7 @@ namespace graphics_backend
 		// order (which the design specifically guards against: two content-equal resource sets must
 		// not hash differently due to bucket layout).
 		hash = 0;
+		hash = cacore::hash_combine(hash, generation->id);
 		hash = cacore::hash_combine(hash, info.path.GetHash());
 		size_t structPairsHash = 0;
 		for (auto const& [name, structPtr] : resourceDic)
@@ -1322,7 +1324,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					shaderStructs.push_back(&renderPass.GetShaderStructs());
 
 				VulkanShaderResourceSet resourceSet;
-				resourceSet.Init(GetApp(), shaderInfo, shaderStructs);
+				resourceSet.Init(GetApp(), shaderInfo, graph.ShaderVersion(shaderInfo), shaderStructs);
 				batchData.pResourceBindingInstance = createOrGetBindingInstance(resourceSet);
 			}
 		}
@@ -1347,7 +1349,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					shaderStructs.push_back(&computePass.shaderStructs);
 
 				VulkanShaderResourceSet resourceSet;
-				resourceSet.Init(GetApp(), shaderInfo, shaderStructs);
+				resourceSet.Init(GetApp(), shaderInfo, graph.ShaderVersion(shaderInfo), shaderStructs);
 				dispatchData.pResourceBindingInstance = createOrGetBindingInstance(resourceSet);
 			}
 		}
@@ -1927,8 +1929,6 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 	void VulkanGraphExecutor::BuildPipelineStates(GPUGraph const& graph)
 	{
 		auto pApp = GetApp();
-		auto& pipelineLibrary = pApp->GetPipelineLibrary();
-		auto& pipelineLibraryCache = pApp->GetPipelineLibraryCache();
 		auto pipelineCache = pApp->GetPipelineCache();
 
 		// Helper to map StencilStates to VkStencilOpState
@@ -1962,7 +1962,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				ShaderInfo const& shaderInfo = pipelineData.m_ShaderInfo;
 				if (!shaderInfo.isValid()) continue;
 
-				VulkanShaderFileInfo const* pFileInfo = pApp->GetShaderFileInfo(shaderInfo);
+				auto const version = graph.ShaderVersion(shaderInfo);
+				VulkanShaderFileInfo const* pFileInfo = pApp->GetShaderFileInfo(shaderInfo, version);
 				if (pFileInfo == nullptr) continue;
 
 				cahash::sha256_hash::result_type vertexProgramHash{};
@@ -1994,15 +1995,15 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					continue;
 				}
 
-				vk::ShaderModule vertexShaderModule = pApp->GetOrCreateShaderModule(shaderInfo, vertexProgramHash);
-				vk::ShaderModule fragmentShaderModule = pApp->GetOrCreateShaderModule(shaderInfo, fragmentProgramHash);
+				vk::ShaderModule vertexShaderModule = pApp->GetOrCreateShaderModule(version, vertexProgramHash);
+				vk::ShaderModule fragmentShaderModule = pApp->GetOrCreateShaderModule(version, fragmentProgramHash);
 				if (!vertexShaderModule || !fragmentShaderModule)
 				{
 					CA_LOG_WARN("VulkanGraphExecutor: Failed to create shader module(s), skipping pipeline creation");
 					continue;
 				}
 
-				vk::PipelineLayout pipelineLayout = pApp->GetOrCreatePipelineLayout(pFileInfo->shaderBindingInfo);
+				vk::PipelineLayout pipelineLayout = pApp->GetOrCreatePipelineLayout(version, pFileInfo->shaderBindingInfo);
 				if (!pipelineLayout)
 				{
 					CA_LOG_WARN("VulkanGraphExecutor: Failed to create pipeline layout, skipping pipeline creation");
@@ -2207,7 +2208,9 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (hasFragment)
 					stateCombo.fragmentShaderHash = fragmentProgramHash;
 
-				size_t cacheKey = pipelineLibraryCache.GenerateHashKey(stateCombo);
+				auto& pipelineLibrary = pApp->GetPipelineLibrary(version);
+				auto& pipelineLibraryCache = pApp->GetPipelineLibraryCache(version);
+				size_t cacheKey = cacore::hash_combine(pipelineLibraryCache.GenerateHashKey(stateCombo), shaderInfo.path.GetHash());
 				batchData.pipeline = pipelineLibraryCache.TryGetCachedPipeline(cacheKey);
 
 				if (!batchData.pipeline)
@@ -2290,7 +2293,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				ShaderInfo const& shaderInfo = dispatch.m_ShaderInfo;
 				if (!shaderInfo.isValid()) continue;
 
-				VulkanShaderFileInfo const* pFileInfo = pApp->GetShaderFileInfo(shaderInfo);
+				auto const version = graph.ShaderVersion(shaderInfo);
+				VulkanShaderFileInfo const* pFileInfo = pApp->GetShaderFileInfo(shaderInfo, version);
 				if (pFileInfo == nullptr) continue;
 
 				cahash::sha256_hash::result_type computeProgramHash{};
@@ -2311,13 +2315,13 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 				if (!hasCompute) continue;
 
-				vk::ShaderModule computeShaderModule = pApp->GetOrCreateShaderModule(shaderInfo, computeProgramHash);
+				vk::ShaderModule computeShaderModule = pApp->GetOrCreateShaderModule(version, computeProgramHash);
 				if (!computeShaderModule)
 				{
 					CA_LOG_WARN("VulkanGraphExecutor: Failed to create compute shader module, skipping pipeline creation");
 					continue;
 				}
-				vk::PipelineLayout pipelineLayout = pApp->GetOrCreatePipelineLayout(pFileInfo->shaderBindingInfo);
+				vk::PipelineLayout pipelineLayout = pApp->GetOrCreatePipelineLayout(version, pFileInfo->shaderBindingInfo);
 				if (!pipelineLayout)
 				{
 					CA_LOG_WARN("VulkanGraphExecutor: Failed to create compute pipeline layout, skipping pipeline creation");
@@ -2333,18 +2337,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				createInfo.layout = pipelineLayout;
 				createInfo.stage = computeShaderStage;
 
-				auto device = GetDevice();
-				try
-				{
-					auto result = device.createComputePipeline(pipelineCache, createInfo);
-					if (result.result == vk::Result::eSuccess)
-						dispatchData.pipeline = result.value;
-				}
-				catch (vk::SystemError const& e)
-				{
-					CA_LOG_ERR("VulkanGraphExecutor: Failed to create compute pipeline: {}", e.what());
-				}
-
+				dispatchData.pipeline = pApp->GetOrCreateComputePipeline(version, shaderInfo.path, createInfo);
 				dispatchData.pipelineLayout = pipelineLayout;
 			}
 		}

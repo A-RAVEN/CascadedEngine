@@ -76,6 +76,9 @@ namespace graphics_backend
 
 		// Check if pipeline library extension is supported
 		bool IsSupported() const { return m_Supported; }
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		bool HasPipelines() const { return !m_CreatedPipelines.empty(); }
+#endif
 
 		// Create vertex input interface library
 		vk::Pipeline CreateVertexInputLibrary(

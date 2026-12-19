@@ -509,7 +509,7 @@ namespace graphics_backend
 				shaderStructs.push_back(&drawcallBatch.shaderStructs);
 				shaderStructs.push_back(&renderPass.GetShaderStructs());
 				ShaderResourceSet resourceSet;
-				resourceSet.Init(pApp, pipelineData.m_ShaderInfo, shaderStructs);
+				resourceSet.Init(pApp, pipelineData.m_ShaderInfo, owningGraph.ShaderVersion(pipelineData.m_ShaderInfo), shaderStructs);
 				castl::shared_ptr<GPUResourceBindingInstance> resourceBindingInstance = shaderResourceInstances.get_or_create(resourceSet, [&](ShaderResourceSet const& resourceInstance) -> castl::shared_ptr<GPUResourceBindingInstance>
 				{
 					return pApp->NewSubObject_Shared<GPUResourceBindingInstance>(resourceInstance);
@@ -538,7 +538,7 @@ namespace graphics_backend
 				shaderStructs.push_back(&dispatch.shaderStructs);
 				shaderStructs.push_back(&computePass.shaderStructs);
 				ShaderResourceSet resourceSet;
-				resourceSet.Init(pApp, dispatch.m_ShaderInfo, { shaderStructs });
+				resourceSet.Init(pApp, dispatch.m_ShaderInfo, owningGraph.ShaderVersion(dispatch.m_ShaderInfo), { shaderStructs });
 				auto resourceBindingInstance = shaderResourceInstances.get_or_create(resourceSet, [&](ShaderResourceSet const& resourceInstance) -> castl::shared_ptr<GPUResourceBindingInstance>
 				{
 					return pApp->NewSubObject_Shared<GPUResourceBindingInstance>(resourceInstance);
@@ -1130,15 +1130,17 @@ namespace graphics_backend
 					PipelineDescData batchLevelDescData = PipelineDescData::CombindDescData(
 						rasterPass.GetPipelineStates()
 						, batch.GetPipelineStates());
+					auto version = owningGraph.ShaderVersion(batchLevelDescData.m_ShaderInfo);
 					GPUPipelineStateKey pipelineStateKey;
 					pipelineStateKey.Init(app
+						, version
 						, batchLevelDescData
 						, attachments
 						, rasterPass.GetDepthAttachmentIndex()
 						, batch
 						, resourceManager);
 
-					batchData.pipelineInstances = app->GetRasterPipelineManager().GetPipelineState(pipelineStateKey);
+					batchData.pipelineInstances = app->GetRasterPipeline(version, pipelineStateKey);
 					batchData.topology = ETopologyToD3D12Topology(batchLevelDescData.m_InputAssemblyStates->topology);
 
 					CA_ASSERT_BREAK(batchData.drawcalls.size() == batch.m_DrawCalls.size(), "Drawcall Size Incompatible");
@@ -1176,8 +1178,8 @@ namespace graphics_backend
 					auto& dispatch = computePass.dispatchs[dispatchID];
 					auto& dispatchData = computePassData.dispatchs[dispatchID];
 
-					dispatchData.pipelineInstances = app->GetComputePipelineManager().GetPipelineState(
-						dispatch.m_ShaderInfo, dispatch.kernelName);
+					auto version = owningGraph.ShaderVersion(dispatch.m_ShaderInfo);
+					dispatchData.pipelineInstances = app->GetComputePipeline(version, dispatch.m_ShaderInfo, dispatch.kernelName);
 				}
 			}
 		}

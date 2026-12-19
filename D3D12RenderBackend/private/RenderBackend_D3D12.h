@@ -132,20 +132,13 @@ namespace graphics_backend
 			return m_SamplerManager;
 		}
 
-		RootSignatureManager& GetRootSignatureManager()
-		{
-			return m_RootSignatureManager;
-		}
-
-		GPUPipelineManager& GetRasterPipelineManager()
-		{
-			return m_PipelineManager;
-		}
-
-		GPUComputePipelineManager& GetComputePipelineManager()
-		{
-			return m_ComputePipelineManager;
-		}
+		ComPtr<ID3D12RootSignature> GetRootSignature(ShaderLibraryVersion const& version, ComPtr<ID3DBlob> const& blob);
+		GPUPipelineInstance const* GetRasterPipeline(ShaderLibraryVersion const& version, GPUPipelineStateKey const& key);
+		GPUComputePipelineInstance const* GetComputePipeline(ShaderLibraryVersion const& version,
+			ShaderInfo const& shader, castl::string const& kernel);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		uint32_t ShaderPipelineMask(uint64_t versionId);
+#endif
 
 		bool DeviceInited() const
 		{
@@ -196,9 +189,10 @@ namespace graphics_backend
 			}
 		};
 
-		ShaderFileInfo const* GetShaderFileInfo(ShaderInfo const& shaderInfo);
+		ShaderFileInfo const* GetShaderFileInfo(ShaderInfo const& shaderInfo, ShaderLibraryVersion const& version) const;
 
-		ShaderSetData GetShaderCodes(ShaderInfo const& shaderInfo, castl::string_view kernel = {});
+		ShaderSetData GetShaderCodes(ShaderInfo const& shaderInfo, ShaderLibraryVersion const& version,
+			castl::string_view kernel = {}) const;
 
 		HRESULT WaitGraphQueue(EGPUQueueType consumer, EGPUQueueType producer, uint64_t value);
 		void OnDeviceInit(castl::function<void()>const& callback);
@@ -246,9 +240,20 @@ namespace graphics_backend
 
 		D3D12ShaderResourceImporter m_ShaderResourceImporter;
 		SamplerManager m_SamplerManager;
-		RootSignatureManager m_RootSignatureManager;
-		GPUPipelineManager m_PipelineManager;
-		GPUComputePipelineManager m_ComputePipelineManager;
+		// Accessed under the graph submission lock. A mount id is unique to
+		// this backend across all library names, including A -> B -> A.
+		struct ShaderPipelines
+		{
+			ShaderPipelines(RenderBackend_D3D12* backend, ShaderLibraryVersion const& version)
+				: generation(version), roots(backend), raster(backend), compute(backend) {}
+			std::weak_ptr<ShaderLibraryGeneration const> generation;
+			RootSignatureManager roots;
+			GPUPipelineManager raster;
+			GPUComputePipelineManager compute;
+		};
+		std::unordered_map<uint64_t, ShaderPipelines> m_ShaderPipelines;
+		ShaderPipelines& GetShaderPipelines(ShaderLibraryVersion const& version);
+		void CollectShaderPipelines();
 
 		std::shared_ptr<CPUDescriptorAllocatorSet> m_DescriptorAllocatorSet;
 

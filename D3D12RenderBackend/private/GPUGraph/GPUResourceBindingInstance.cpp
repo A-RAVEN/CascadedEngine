@@ -62,6 +62,7 @@ namespace graphics_backend
 
 	void ShaderResourceSet::Init(RenderBackend_D3D12* app
 		, ShaderInfo const& shaderInfo
+		, ShaderLibraryVersion const& version
 		, castl::array_ref<ShaderStructDic const*> const& shaderStructs)
 	{
 
@@ -79,7 +80,8 @@ namespace graphics_backend
 			return static_cast<D3D2ShaderStruct const*>(nullptr);
 		};
 
-		auto& reflectionData = app->GetShaderFileInfo(shaderInfo)->reflectionData;
+		generation = version;
+		auto& reflectionData = app->GetShaderFileInfo(shaderInfo, generation)->reflectionData;
 		this->shaderInfo = shaderInfo;
 		resourceDic.clear();
 
@@ -269,9 +271,9 @@ namespace graphics_backend
 
 	void GPUResourceBindingInstance::Init(ShaderResourceSet const& resourceSet)
 	{
-		pShaderFileInfo = GetApp()->GetShaderFileInfo(resourceSet.shaderInfo);
+		pShaderFileInfo = GetApp()->GetShaderFileInfo(resourceSet.shaderInfo, resourceSet.generation);
 		auto ref = ShaderReference::Parse(resourceSet.shaderInfo.path.Get());
-		auto layout = GetApp()->FindTargetLayout(ref.library, ref.entry + ".slang");
+		auto layout = GetApp()->FindTargetLayoutAt(resourceSet.generation, ref.entry + ".slang");
 		if (layout && UsesShaderBindings(*layout))
 		{
 			auto plan = ResolveShaderBindings(*layout, [&](std::string const& block) -> ShaderParameters const* {

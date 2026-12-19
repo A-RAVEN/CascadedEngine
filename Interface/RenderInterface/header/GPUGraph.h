@@ -17,6 +17,8 @@
 #include <CASTL/CAStringView.h>
 #include <CVertexInputDescriptor.h>
 #include <utility>
+#include <mutex>
+#include <map>
 
 namespace graphics_backend
 {
@@ -667,9 +669,70 @@ namespace graphics_backend
 		castl::vector<DescriptorType> m_Descriptors;
 	};
 
+	// Versions are runtime ownership, not serialized fields of ShaderInfo.
+	// Once selected, a graph retains the same generation on every submission.
+	class GraphShaderVersions
+	{
+		mutable std::mutex mutex_;
+		mutable std::map<std::string, ShaderLibraryVersion> selected_;
+	public:
+		GraphShaderVersions() = default;
+		GraphShaderVersions(GraphShaderVersions const& rhs)
+		{
+			std::lock_guard lock(rhs.mutex_);
+			selected_ = rhs.selected_;
+		}
+		GraphShaderVersions& operator=(GraphShaderVersions const& rhs)
+		{
+			if (this == &rhs) return *this;
+			std::scoped_lock lock(mutex_, rhs.mutex_);
+			selected_ = rhs.selected_;
+			return *this;
+		}
+
+		void UseShaderLibrary(ShaderLibraryVersion const& version)
+		{
+			if (!version) throw std::invalid_argument("Missing shader library version");
+			std::lock_guard lock(mutex_);
+			auto [it, added] = selected_.try_emplace(version->name, version);
+			if (!added && it->second != version)
+				throw std::invalid_argument(version->name + " conflicting shader library versions");
+		}
+		std::vector<ShaderLibraryVersion> RetainedShaderVersions() const
+		{
+			std::lock_guard lock(mutex_);
+			std::vector<ShaderLibraryVersion> versions;
+			versions.reserve(selected_.size());
+			for (auto const& [name, version] : selected_) versions.push_back(version);
+			return versions;
+		}
+		ShaderLibraryVersion ShaderVersion(ShaderInfo const& info) const
+		{
+			auto ref = ShaderReference::Parse(info.path.Get());
+			std::lock_guard lock(mutex_);
+			auto it = selected_.find(ref.library);
+			if (it == selected_.end()) throw std::invalid_argument(ref.library + " unresolved shader version");
+			return it->second;
+		}
+		ShaderLibraryVersion ResolveShaderVersion(IShaderLibraryMounts const& owner, std::string const& name) const
+		{
+			std::lock_guard lock(mutex_);
+			auto it = selected_.find(name);
+			if (it != selected_.end())
+			{
+				if (!owner.OwnsShaderLibrary(it->second)) throw std::invalid_argument(name + " foreign shader version");
+				return it->second;
+			}
+			auto version = owner.AcquireShaderLibrary(name);
+			if (!version) throw std::invalid_argument("Missing shader library " + name);
+			selected_.emplace(name, version);
+			return version;
+		}
+	};
+
 	// 原生图进绑定面（csharp-native-direct-binding 2.2 / design D1）：链式构件在托管表面返回同一图对象。
 	CA_BIND()
-	class GPUGraph
+	class GPUGraph : public GraphShaderVersions
 	{
 	public:
 		enum class EGraphStageType

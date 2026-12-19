@@ -13,7 +13,9 @@ namespace graphics_backend
 		auto validate = [&](ShaderInfo const& shader, ShaderStructDic const& local, ShaderStructDic const& inherited,
 			bool compute, castl::string_view kernel = {})
 		{
-			auto const* file = device->GetShaderFileInfo(shader);
+			auto ref = ShaderReference::Parse(shader.path.Get());
+			auto version = graph.ResolveShaderVersion(*device, ref.library);
+			auto const* file = device->GetShaderFileInfo(shader, version);
 			if (!file) throw std::invalid_argument("Unknown shader: " + shader.path.string());
 			if (std::none_of(file->entryPointToShaderProgram.begin(), file->entryPointToShaderProgram.end(),
 				[compute, kernel](auto const& program) {
@@ -22,7 +24,6 @@ namespace graphics_backend
 						&& (kernel.empty() || program.entryPointName.Get() == kernel);
 				}))
 				throw std::invalid_argument("Missing shader entry point: " + shader.path.string() + " " + castl::string(kernel));
-			auto ref = ShaderReference::Parse(shader.path.Get());
 			auto const& binding = file->reflectionData.m_BindingInfo;
 			auto const& root = binding.m_BindingDataHierarchies.at(binding.m_RootHierarchyID);
 			for (auto index : root.m_SubBindingHierarchies)
@@ -36,6 +37,8 @@ namespace graphics_backend
 				if (!block) block = get(inherited);
 				if (!block) throw std::invalid_argument("Missing shader block " + ref.Qualify(required.m_Name.Get()));
 				if (!block->CheckOwner(device, ref.library, required.m_Name.Get())) return false;
+				if (block->Version() != version)
+					throw std::invalid_argument(ref.Qualify(required.m_Name.Get()) + " stale or foreign shader version");
 				if (block->GetStructTypeName() != required.m_TypeName)
 					throw std::invalid_argument("Unexpected block layout: " + ref.Qualify(required.m_Name.Get()));
 				if (auto const* parameters = block->Parameters())
@@ -43,10 +46,10 @@ namespace graphics_backend
 					auto const& selected = parameters->Layout();
 					auto module = ref.entry + ".slang";
 					auto path = std::string(required.m_Name.c_str()) + "->";
-					if (!device->IsCurrent(selected))
+					if (selected.generation != version)
 						throw std::invalid_argument(ref.Qualify(path) + " stale or foreign shader layout");
 					if (selected.module != module || selected.Root().path != path)
-						parameters->CheckUse(device->ResolveShaderLayout(ref.library, required.m_TypeName.c_str(), module, path));
+						parameters->CheckUse(device->ResolveShaderLayoutAt(version, required.m_TypeName.c_str(), module, path));
 					parameters->ValidateResources(graph);
 					if (UsesShaderBindings(*selected.layout)) ValidateShaderBindingElements(*parameters);
 				}

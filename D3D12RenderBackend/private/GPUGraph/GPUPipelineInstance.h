@@ -61,6 +61,7 @@ namespace graphics_backend
 	struct GPUPipelineStateKey
 	{
 		void Init(RenderBackend_D3D12* app
+			, ShaderLibraryVersion const& version
 			, PipelineDescData const& pipelineDesc
 			, castl::vector<ImageHandle> const& attachments
 			, uint32_t depthAttachmentIndex
@@ -117,7 +118,7 @@ namespace graphics_backend
 	class GPUPipelineInstance
 	{
 	public:
-		void Init(RenderBackend_D3D12* app, GPUPipelineStateKey const& pipelineStateKey);
+		void Init(RenderBackend_D3D12* app, GPUPipelineStateKey const& pipelineStateKey, ShaderLibraryVersion const& version);
 		ComPtr<ID3D12PipelineState> GetPipelineState() const
 		{
 			return m_PipelineState;
@@ -144,7 +145,10 @@ namespace graphics_backend
 	public:
 		GPUPipelineManager(RenderBackend_D3D12* app) : D3D12SubobjectBase(app) {}
 		void Release() override;
-		GPUPipelineInstance const* GetPipelineState(GPUPipelineStateKey const& stateKey);
+		GPUPipelineInstance const* GetPipelineState(GPUPipelineStateKey const& stateKey, ShaderLibraryVersion const& version);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		bool HasPipeline() const { return !m_SharedDic.empty(); }
+#endif
 	private:
 		castl::shared_dic<GPUPipelineStateKey, GPUPipelineInstance> m_SharedDic;
 	};

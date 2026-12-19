@@ -24650,6 +24650,7 @@ namespace
 #include "ShaderObjectTests.inc"
 #include "NestedShaderBindingsTest.inc"
 #include "ShaderImageDependencyTest.inc"
+#include "ShaderVersionTests.inc"
 
 struct TestEntry
 {
@@ -25076,7 +25077,7 @@ int main(int argc, char* argv[])
 
 	// Only this standalone case needs two devices. Keep the normal host's
 	// default-backend consumers and project import out of that process.
-	const bool dualBackend = testName == "TestShaderObjects";
+	const bool dualBackend = testName == "TestShaderObjects" || testName == "TestShaderVersions";
 	if (strcmp(backendName.c_str(), "d3d12") == 0)
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, D3D12RenderBackend);

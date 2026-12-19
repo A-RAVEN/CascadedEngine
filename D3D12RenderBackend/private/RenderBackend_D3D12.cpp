@@ -35,26 +35,34 @@ GRAPH_DEPENDENCY_PROBE_EXPORT()
 namespace
 {
 	thread_local graphics_backend::GraphSubmissionResult g_OrdinaryGraphResult;
-	std::mutex g_TestGraphGateMutex;
-	graphics_backend::CRenderBackend* g_TestGraphGateOwner = nullptr;
-	Microsoft::WRL::ComPtr<ID3D12Fence> g_TestGraphGateFence;
 }
 
 extern "C" __declspec(dllexport) void TestOrdinaryGraphResult(graphics_backend::GraphSubmissionResult* out) noexcept
 {
 	if (out) *out = g_OrdinaryGraphResult;
 }
+#endif
+
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
+namespace
+{
+	std::mutex g_TestGraphGateMutex;
+	graphics_backend::CRenderBackend* g_TestGraphGateOwner = nullptr;
+	Microsoft::WRL::ComPtr<ID3D12Fence> g_TestGraphGateFence;
+}
 
 extern "C" __declspec(dllexport) bool TestGraphQueueGate(graphics_backend::CRenderBackend* backend, int action) noexcept
 {
 	try
 	{
+#ifndef NDEBUG
 		if (action == 4)
 		{
 			if (!backend) return false;
 			graphics_backend::g_FailNextBorrowedGraphWait = true;
 			return true;
 		}
+#endif
 		std::lock_guard lock(g_TestGraphGateMutex);
 		if (action == 0 || action == 3)
 		{
@@ -83,6 +91,19 @@ extern "C" __declspec(dllexport) bool TestGraphQueueGate(graphics_backend::CRend
 	}
 	catch (...) {}
 	return false;
+}
+#endif
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+extern "C" __declspec(dllexport) uint32_t TestShaderPipelineMask(
+	graphics_backend::CRenderBackend* backend, uint64_t versionId) noexcept
+{
+	try
+	{
+		if (backend) return static_cast<graphics_backend::RenderBackend_D3D12*>(backend)->ShaderPipelineMask(versionId);
+	}
+	catch (...) {}
+	return UINT32_MAX;
 }
 #endif
 
@@ -186,9 +207,6 @@ namespace graphics_backend
 		ShaderLibraryMounts("d3d12"), m_PendingInitializeObjects()
 		, m_MemoryManager(this)
 		, m_SamplerManager(this)
-		, m_RootSignatureManager(this)
-		, m_PipelineManager(this)
-		, m_ComputePipelineManager(this)
 		, m_DescriptorAllocatorSet(std::make_shared<CPUDescriptorAllocatorSet>(this))
 		, p_IOManager(nullptr)
 		, p_ResourceImporter(nullptr)
@@ -312,9 +330,7 @@ namespace graphics_backend
 		m_WindowContexts.clear();
 
 		m_SamplerManager.Release();
-		m_RootSignatureManager.Release();
-		m_PipelineManager.Release();
-		m_ComputePipelineManager.Release();
+		m_ShaderPipelines.clear();
 		m_DescriptorAllocatorSet.reset();
 		m_MemoryManager.Release();
 
@@ -335,7 +351,11 @@ namespace graphics_backend
 		gate.unlock();
 		GPUFrameManager::WaitDrain(wait);
 		gate.lock();
-		if (m_Device && m_GraphGeneration == generation) m_GPUFrameManager.Collect();
+		if (m_Device && m_GraphGeneration == generation)
+		{
+			m_GPUFrameManager.Collect();
+			CollectShaderPipelines();
+		}
 	}
 
 	RenderBackend_D3D12::~RenderBackend_D3D12()
@@ -476,6 +496,13 @@ namespace graphics_backend
 	GPUFrameManager::PFrameContext RenderBackend_D3D12::AcquireGraphSlot(bool deferred,
 		std::unique_lock<std::recursive_mutex>& gate)
 	{
+		// Both pools can retain a previous generation, even if subsequent
+		// graphs all use the other pool. Collect only signaled slots.
+		if (!m_ShaderPipelines.empty())
+		{
+			m_GPUFrameManager.Collect();
+			CollectShaderPipelines();
+		}
 		using namespace std::chrono;
 		auto const deadline = steady_clock::now() + seconds(10);
 		auto const generation = m_GraphGeneration;
@@ -766,22 +793,27 @@ namespace graphics_backend
 	castl::shared_ptr<ShaderStruct> RenderBackend_D3D12::CreateShaderStruct(cacore::NameHash const& structType)
 	{
 		auto ref = ShaderReference::Parse(structType.Get());
-		auto layout = ResolveShaderLayout(ref.library, ref.entry);
+		auto version = AcquireShaderLibrary(ref.library);
+		if (!version) return nullptr;
+		auto layout = ResolveShaderLayoutAt(version, ref.entry);
 		if (layout) return CreateShaderStructAt(layout);
-		auto const* pData = FindShaderStructData(structType);
-		if (!pData) return nullptr;
-		auto shaderStruct = NewSubObject_Shared<D3D2ShaderStruct>(pData);
-		AttachLayout(*shaderStruct, this, ref.library, {});
+		auto const& structs = FindLibrary(version)->m_ShaderStructs;
+		auto found = structs.find(ref.entry);
+		if (found == structs.end()) return nullptr;
+		auto shaderStruct = NewSubObject_Shared<D3D2ShaderStruct>(&found->second);
+		AttachLayout(*shaderStruct, this, ref.library, {}, version);
 		return shaderStruct;
 	}
 
 	castl::shared_ptr<ShaderStruct> RenderBackend_D3D12::CreateShaderStructAt(ShaderLayoutRef const& layout)
 	{
-		if (!IsCurrent(layout)) throw std::invalid_argument(layout.library + "::" + layout.module + " stale or foreign shader layout");
+		if (!layout || !OwnsShaderLibrary(layout.generation) || layout.generation->name != layout.library ||
+			layout.layout.get() != FindTargetLayoutAt(layout.generation, layout.module))
+			throw std::invalid_argument(layout.library + "::" + layout.module + " stale or foreign shader layout");
 		auto const& node = layout.Root();
 		if (node.kind != "struct" || node.path.starts_with("entries."))
 			throw std::invalid_argument(node.path + " not a parameter type");
-		auto const* library = FindLibrary(layout.library);
+		auto const* library = FindLibrary(layout.generation);
 		auto module = std::filesystem::path(layout.module).replace_extension();
 		auto const& structs = library->m_ShaderFiles.at(module).reflectionData.m_ShaderStructs;
 		auto found = structs.find(node.typeName.c_str());
@@ -798,20 +830,22 @@ namespace graphics_backend
 		cacore::NameHash const& structType)
 	{
 		auto ref = ShaderReference::Parse(structType.Get());
-		auto* library = FindLibrary(ref.library);
+		auto version = AcquireShaderLibrary(ref.library);
+		auto* library = FindLibrary(version);
 		if (!library) return nullptr;
 		auto found = library->m_ShaderStructs.find(ref.entry);
-		return found == library->m_ShaderStructs.end() ? nullptr : &found->second;
+		return found == library->m_ShaderStructs.end() ? nullptr : StableStruct(version, &found->second);
 	}
 
 	ShaderCompilerSlang::ShaderStructData const* RenderBackend_D3D12::FindShaderRootStructData(
 		cacore::PathHash const& shaderPath)
 	{
 		auto ref = ShaderReference::Parse(shaderPath.Get());
-		auto* library = FindLibrary(ref.library);
+		auto version = AcquireShaderLibrary(ref.library);
+		auto* library = FindLibrary(version);
 		if (!library) return nullptr;
 		auto found = library->m_ShaderRootStructs.find(ref.entry);
-		return found == library->m_ShaderRootStructs.end() ? nullptr : &found->second;
+		return found == library->m_ShaderRootStructs.end() ? nullptr : StableStruct(version, &found->second);
 	}
 
 	void RenderBackend_D3D12::RunTestCode()
@@ -859,20 +893,63 @@ namespace graphics_backend
 	}
 
 
-	ShaderFileInfo const* RenderBackend_D3D12::GetShaderFileInfo(ShaderInfo const& shaderInfo)
+	RenderBackend_D3D12::ShaderPipelines& RenderBackend_D3D12::GetShaderPipelines(ShaderLibraryVersion const& version)
+	{
+		if (!OwnsShaderLibrary(version)) throw std::invalid_argument("Missing or foreign D3D12 shader version");
+		return m_ShaderPipelines.try_emplace(version->id, this, version).first->second;
+	}
+
+	ComPtr<ID3D12RootSignature> RenderBackend_D3D12::GetRootSignature(ShaderLibraryVersion const& version,
+		ComPtr<ID3DBlob> const& blob)
+	{
+		return GetShaderPipelines(version).roots.GetRootSignature(blob);
+	}
+
+	GPUPipelineInstance const* RenderBackend_D3D12::GetRasterPipeline(ShaderLibraryVersion const& version,
+		GPUPipelineStateKey const& key)
+	{
+		return GetShaderPipelines(version).raster.GetPipelineState(key, version);
+	}
+
+	GPUComputePipelineInstance const* RenderBackend_D3D12::GetComputePipeline(ShaderLibraryVersion const& version,
+		ShaderInfo const& shader, castl::string const& kernel)
+	{
+		return GetShaderPipelines(version).compute.GetPipelineState(shader, kernel, version);
+	}
+
+	void RenderBackend_D3D12::CollectShaderPipelines()
+	{
+		// A frame retains the graph and its selected versions until both
+		// queues retire. The cache itself must never prolong a generation.
+		std::erase_if(m_ShaderPipelines, [](auto const& entry) { return entry.second.generation.expired(); });
+	}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+	uint32_t RenderBackend_D3D12::ShaderPipelineMask(uint64_t versionId)
+	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		auto it = m_ShaderPipelines.find(versionId);
+		if (it == m_ShaderPipelines.end()) return 0;
+		return (it->second.raster.HasPipeline() ? 1u : 0u) | (it->second.compute.HasPipeline() ? 2u : 0u);
+	}
+#endif
+
+	ShaderFileInfo const* RenderBackend_D3D12::GetShaderFileInfo(ShaderInfo const& shaderInfo,
+		ShaderLibraryVersion const& version) const
 	{
 		auto ref = ShaderReference::Parse(shaderInfo.path.Get());
-		auto* library = FindLibrary(ref.library);
-		if (!library) return nullptr;
+		auto* library = FindLibrary(version);
+		if (!library || ref.library != version->name) return nullptr;
 		auto found = library->m_ShaderFiles.find(ref.entry);
 		return found == library->m_ShaderFiles.end() ? nullptr : &found->second;
 	}
 
-	ShaderSetData RenderBackend_D3D12::GetShaderCodes(ShaderInfo const& shaderInfo, castl::string_view kernel)
+	ShaderSetData RenderBackend_D3D12::GetShaderCodes(ShaderInfo const& shaderInfo,
+		ShaderLibraryVersion const& version, castl::string_view kernel) const
 	{
 		ShaderSetData result;
-		auto shaderLibrary = FindLibrary(ShaderReference::Parse(shaderInfo.path.Get()).library);
-		auto fileInfo = GetShaderFileInfo(shaderInfo);
+		auto shaderLibrary = FindLibrary(version);
+		auto fileInfo = GetShaderFileInfo(shaderInfo, version);
 		if (!fileInfo) throw std::runtime_error("Shader not found: " + shaderInfo.path.string());
 		result.reflectionData = &fileInfo->reflectionData;
 		for (auto& fileInfo : fileInfo->entryPointToShaderProgram)

@@ -2,11 +2,14 @@
 #include "ShaderLibraryMount.h"
 #include "Common.h"
 #include <ShaderLayoutContract.h>
+#include <Compiler.h>
 #include <CACore/CAHash.h>
 #include <CodeGenSerialization.h>
 #include <cstdint>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <shared_mutex>
 #include <memory>
 #include <sstream>
 #include <utility>
@@ -162,6 +165,22 @@ namespace graphics_backend
 			Reader reader(bytes, pos);
 			if (!ReadTables(reader, *lib, version == "shLib-v1") || !reader.ok() || pos > bytes.size())
 				throw std::runtime_error("Invalid serialized shader library");
+			for (auto const& [hash, code] : lib->m_ShaderPrograms)
+			{
+				auto data = code.Bytecode();
+				if (data.empty() || cahash::getHash<cahash::sha256_hash>(data.data(), data.size_bytes()) != hash)
+					throw std::runtime_error("Shader program content mismatch");
+			}
+			for (auto const& [path, module] : lib->m_ShaderFiles)
+				for (auto const& entry : module.entryPointToShaderProgram)
+				{
+					auto program = lib->m_ShaderPrograms.find(entry.programHash);
+					auto name = entry.entryPointName.c_str();
+					if (program == lib->m_ShaderPrograms.end())
+						throw std::runtime_error("Missing shader program for entry " + std::string(name ? name : "<unnamed>"));
+					if (program->second.shaderType != entry.shaderType)
+						throw std::runtime_error("Shader program stage mismatch for entry " + std::string(name ? name : "<unnamed>"));
+				}
 			Modules layouts;
 			if (version == "shLib-v3")
 			{
@@ -306,41 +325,49 @@ namespace graphics_backend
 	{
 	public:
 		explicit ShaderLibraryMounts(std::string backend) : backend_(std::move(backend)) {}
+		ShaderLibraryVersion AcquireShaderLibrary(std::string const& name) const override
+		{
+			std::shared_lock lock(mutex_);
+			auto it = libraries_.find(name);
+			return it == libraries_.end() ? nullptr : it->second;
+		}
+
+		bool OwnsShaderLibrary(ShaderLibraryVersion const& version) const override
+		{
+			return version && version->owner_ == owner_;
+		}
+
 		ShaderMountResult MountShaderLibrary(std::string const& name, std::filesystem::path const& file,
 			std::filesystem::path const& manifest) override
 		{
-			try
-			{
-				if (name.empty() || name.find("::") != name.npos) throw std::runtime_error("Invalid library name");
-				if (libraries_.contains(name)) throw std::runtime_error("Duplicate library name");
-				std::string digest;
-				Mounted mounted;
-				mounted.library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, mounted.layouts.get());
-				// Rebuild the backend's derived tables before publication. Cached v3
-				// artifacts may have been produced by an older binding planner.
-				if (!mounted.layouts->empty()) mounted.library->PrepareBindings(*mounted.layouts);
-				libraries_.emplace(name, std::move(mounted));
-				return { std::move(digest), {} };
-			}
-			catch (std::exception const& ex)
-			{
-				return { {}, name + " [" + backend_ + "] " + file.string() + ": " + ex.what() };
-			}
+			return Publish(name, nullptr, file, manifest);
 		}
+
+		ShaderMountResult ReplaceShaderLibrary(std::string const& name, ShaderLibraryVersion const& expected,
+			std::filesystem::path const& file, std::filesystem::path const& manifest) override
+		{
+			return Publish(name, &expected, file, manifest);
+		}
+
 		bool IsCurrent(ShaderLayoutRef const& ref) const override
 		{
-			auto found = libraries_.find(ref.library);
-			return ref && found != libraries_.end() && ref.generation == found->second.generation &&
-				ref.layout.get() == FindTargetLayout(ref.library, ref.module);
+			return ref && ref.generation && ref.generation == AcquireShaderLibrary(ref.library) &&
+				ref.layout.get() == FindTargetLayoutAt(ref.generation, ref.module);
 		}
 
 		ShaderLayoutRef ResolveShaderLayout(std::string const& name, std::string const& type,
 			std::string const& module = {}, std::string const& path = {}) const override
 		{
+			auto version = AcquireShaderLibrary(name);
+			return version ? ResolveShaderLayoutAt(version, type, module, path) : ShaderLayoutRef{};
+		}
+
+		ShaderLayoutRef ResolveShaderLayoutAt(ShaderLibraryVersion const& version, std::string const& type,
+			std::string const& module = {}, std::string const& path = {}) const override
+		{
 			namespace tl = ShaderCompilerSlang::target_layout;
-			auto found = libraries_.find(name);
-			if (found == libraries_.end()) return {};
-			auto const& mounted = found->second;
+			auto const& mounted = State(version);
+			auto const& name = version->name;
 			ShaderLayoutRef result;
 			tl::Contract first;
 			std::string candidates;
@@ -360,7 +387,7 @@ namespace graphics_backend
 					if (!result)
 					{
 						first = std::move(contract);
-						result = {name, key, {mounted.layouts, &layout}, i, mounted.generation};
+						result = {name, key, {mounted.layouts, &layout}, i, version};
 					}
 					else if (first.logical != contract.logical || first.physical != contract.physical)
 						ambiguous = true;
@@ -372,35 +399,112 @@ namespace graphics_backend
 			return result;
 		}
 
-		ShaderCompilerSlang::target_layout::Layout const* FindTargetLayout(
-			std::string const& library, std::string const& module) const override
+		ShaderCompilerSlang::target_layout::Layout const* FindTargetLayoutAt(
+			ShaderLibraryVersion const& version, std::string const& module) const override
 		{
-			auto entry = libraries_.find(library);
-			if (entry == libraries_.end()) return nullptr;
-			auto const& layouts = *entry->second.layouts;
+			auto const& layouts = *State(version).layouts;
 			auto it = layouts.find(module);
 			return it == layouts.end() ? nullptr : &it->second;
 		}
+
+		ShaderCompilerSlang::target_layout::Layout const* FindTargetLayout(
+			std::string const& library, std::string const& module) const override
+		{
+			auto version = AcquireShaderLibrary(library);
+			auto result = version ? FindTargetLayoutAt(version, module) : nullptr;
+			if (result)
+			{
+				std::lock_guard lock(metadataMutex_);
+				legacyLayouts_.try_emplace(version->id, State(version).layouts);
+			}
+			return result;
+		}
 	protected:
 		template<class Block>
-		static void AttachLayout(Block& block, void const* owner, std::string const& library, ShaderLayoutRef layout)
+		static void AttachLayout(Block& block, void const* owner, std::string const& library,
+			ShaderLayoutRef layout, ShaderLibraryVersion version = {})
 		{
-			block.SetShaderOwner(owner, library, std::move(layout));
+			block.SetShaderOwner(owner, library, std::move(layout), std::move(version));
 		}
-		Library const* FindLibrary(std::string const& name) const
+
+		Library const* FindLibrary(ShaderLibraryVersion const& version) const
 		{
-			auto it = libraries_.find(name);
-			return it == libraries_.end() ? nullptr : it->second.library.get();
+			return version ? State(version).library.get() : nullptr;
+		}
+
+		// Only metadata actually returned by a legacy raw query needs this
+		// lifetime. Never put shader programs, PSOs or version leases in here.
+		using StructData = ShaderCompilerSlang::ShaderStructData;
+		StructData const* StableStruct(ShaderLibraryVersion const& version, StructData const* data) const
+		{
+			if (!data) return nullptr;
+			std::lock_guard lock(metadataMutex_);
+			return &legacyStructs_[version->id].try_emplace(data, *data).first->second;
 		}
 	private:
-		std::string backend_;
+		using Modules = ShaderCompilerSlang::target_layout::Modules;
 		struct Mounted
 		{
 			std::shared_ptr<Library> library;
-			std::shared_ptr<ShaderCompilerSlang::target_layout::Modules> layouts =
-				std::make_shared<ShaderCompilerSlang::target_layout::Modules>();
-			std::shared_ptr<ShaderLibraryGeneration const> generation = std::make_shared<ShaderLibraryGeneration>();
+			std::shared_ptr<Modules> layouts = std::make_shared<Modules>();
 		};
-		std::map<std::string, Mounted> libraries_;
+
+		Mounted const& State(ShaderLibraryVersion const& version) const
+		{
+			if (!OwnsShaderLibrary(version)) throw std::invalid_argument("Missing or foreign shader version");
+			return *static_cast<Mounted const*>(version->state_.get());
+		}
+
+		void CheckExpected(std::string const& name, ShaderLibraryVersion const* expected) const
+		{
+			auto it = libraries_.find(name);
+			if (!expected)
+			{
+				if (it != libraries_.end()) throw std::runtime_error("Duplicate library name");
+				return;
+			}
+			if (it == libraries_.end()) throw std::runtime_error("Shader library not mounted");
+			if (!OwnsShaderLibrary(*expected) || *expected != it->second)
+				throw std::runtime_error("Stale or foreign expected shader version");
+		}
+
+		ShaderMountResult Publish(std::string const& name, ShaderLibraryVersion const* expected,
+			std::filesystem::path const& file, std::filesystem::path const& manifest)
+		{
+			try
+			{
+				if (name.empty() || name.find("::") != name.npos) throw std::runtime_error("Invalid library name");
+				{
+					std::shared_lock lock(mutex_);
+					CheckExpected(name, expected);
+				}
+				// File IO, validation and creation of all derived backend data
+				// happen before publication, outside the readers' critical section.
+				std::string digest;
+				auto candidate = std::make_shared<Mounted>();
+				candidate->library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, candidate->layouts.get());
+				if (!candidate->layouts->empty()) candidate->library->PrepareBindings(*candidate->layouts);
+
+				std::unique_lock lock(mutex_);
+				CheckExpected(name, expected);
+				if (!next_) throw std::overflow_error("Shader version limit reached");
+				ShaderLibraryVersion version(new ShaderLibraryGeneration(owner_, candidate, name, digest, next_++));
+				libraries_.insert_or_assign(name, std::move(version));
+				return { std::move(digest), {} };
+			}
+			catch (std::exception const& ex)
+			{
+				return { {}, name + " [" + backend_ + "] " + file.string() + ": " + ex.what() };
+			}
+		}
+
+		std::string backend_;
+		std::shared_ptr<void const> owner_ = std::make_shared<char>();
+		mutable std::shared_mutex mutex_;
+		uint64_t next_ = 1;
+		std::map<std::string, ShaderLibraryVersion> libraries_;
+		mutable std::mutex metadataMutex_;
+		mutable std::map<uint64_t, std::shared_ptr<Modules const>> legacyLayouts_;
+		mutable std::map<uint64_t, std::map<StructData const*, StructData>> legacyStructs_;
 	};
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <Utils/VulkanSubobjectBase.h>
 #include <ShaderStruct.h>
+#include <ShaderLibraryMount.h>
 #include <CASTL/CAUnorderedMap.h>
 #include <CASTL/CAVector.h>
 #include <ShaderLibrary/ShaderLibrary.h>
@@ -129,6 +130,7 @@ namespace graphics_backend
 		castl::vector<SamplerBindingElement> m_SamplerBindings;
 
 		// Shader file info used for reflection
+		ShaderLibraryVersion m_Generation;
 		VulkanShaderFileInfo const* p_ShaderFileInfo = nullptr;
 
 		// Descriptor sets per set index

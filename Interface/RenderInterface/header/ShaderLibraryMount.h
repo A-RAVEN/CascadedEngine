@@ -39,22 +39,46 @@ namespace graphics_backend
 	};
 
 	class ShaderStruct;
-	struct ShaderLibraryGeneration final {};
+	// Immutable, instance-scoped program selection. Neither the device nor
+	// a backend's library type crosses the host contract.
+	class ShaderLibraryGeneration final
+	{
+		template<class> friend class ShaderLibraryMounts;
+		std::shared_ptr<void const> owner_, state_;
+		ShaderLibraryGeneration(std::shared_ptr<void const> owner, std::shared_ptr<void const> state,
+			std::string library, std::string hash, uint64_t generation)
+			: owner_(std::move(owner)), state_(std::move(state)), name(std::move(library)),
+			  digest(std::move(hash)), id(generation) {}
+	public:
+		ShaderLibraryGeneration(ShaderLibraryGeneration const&) = delete;
+		ShaderLibraryGeneration& operator=(ShaderLibraryGeneration const&) = delete;
+		std::string const name, digest;
+		uint64_t const id;
+	};
+	using ShaderLibraryVersion = std::shared_ptr<ShaderLibraryGeneration const>;
 	struct ShaderLayoutRef
 	{
 		std::string library, module;
 		std::shared_ptr<ShaderCompilerSlang::target_layout::Layout const> layout;
 		uint64_t node = ShaderCompilerSlang::target_layout::missing;
-		std::shared_ptr<ShaderLibraryGeneration const> generation;
+		ShaderLibraryVersion generation;
 		explicit operator bool() const { return layout && node < layout->nodes.size(); }
 		auto const& Root() const { return layout->nodes.at(node); }
 	};
 
-	// Native host configuration. Mounted libraries live until the device is destroyed.
+	// Legacy metadata queries stay valid for the lifetime of the backend.
 	class IShaderLibraryMounts
 	{
 	public:
 		virtual ~IShaderLibraryMounts() = default;
+		virtual ShaderLibraryVersion AcquireShaderLibrary(std::string const& name) const = 0;
+		virtual bool OwnsShaderLibrary(ShaderLibraryVersion const& version) const = 0;
+		virtual ShaderMountResult ReplaceShaderLibrary(std::string const& name, ShaderLibraryVersion const& expected,
+			std::filesystem::path const& file, std::filesystem::path const& manifest) = 0;
+		virtual ShaderLayoutRef ResolveShaderLayoutAt(ShaderLibraryVersion const& version,
+			std::string const& type, std::string const& module = {}, std::string const& path = {}) const = 0;
+		virtual ShaderCompilerSlang::target_layout::Layout const* FindTargetLayoutAt(
+			ShaderLibraryVersion const& version, std::string const& module) const = 0;
 		virtual ShaderLayoutRef ResolveShaderLayout(std::string const& library, std::string const& type,
 			std::string const& module = {}, std::string const& path = {}) const = 0;
 		virtual castl::shared_ptr<ShaderStruct> CreateShaderStructAt(ShaderLayoutRef const& layout) = 0;

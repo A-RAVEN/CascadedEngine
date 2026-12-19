@@ -164,13 +164,14 @@ namespace graphics_backend
 	}
 
 	void GPUPipelineStateKey::Init(RenderBackend_D3D12* app
+		, ShaderLibraryVersion const& version
 		, PipelineDescData const& pipelineDesc
 		, castl::vector<ImageHandle> const& attachments
 		, uint32_t depthAttachmentIndex
 		, DrawCallBatch const& drawCallBatch
 		, D3D12GraphLocalResourceManager const& resourceManager)
 	{
-		ShaderFileInfo const* pshaderFileInfo = app->GetShaderFileInfo(pipelineDesc.m_ShaderInfo);
+		ShaderFileInfo const* pshaderFileInfo = app->GetShaderFileInfo(pipelineDesc.m_ShaderInfo, version);
 		auto& vertexAttributes = pshaderFileInfo->reflectionData.m_VertexAttributes;
 		auto& boundVertexBuffers = drawCallBatch.m_VertexInputDescs;
 		MakeVertexInputDescriptorsNew(vertexAttributes, boundVertexBuffers, m_VertexInputBindingData);
@@ -198,14 +199,15 @@ namespace graphics_backend
 		}
 	}
 
-	void GPUPipelineInstance::Init(RenderBackend_D3D12* app, GPUPipelineStateKey const& pipelineStateKey)
+	void GPUPipelineInstance::Init(RenderBackend_D3D12* app, GPUPipelineStateKey const& pipelineStateKey,
+		ShaderLibraryVersion const& version)
 	{
-		ShaderFileInfo const* pshaderFileInfo = app->GetShaderFileInfo(pipelineStateKey.m_ShaderInfo);
-		m_RootSignature = app->GetRootSignatureManager().GetRootSignature(pshaderFileInfo->shaderBindingInfo.serializedRootSignatureData);
+		ShaderFileInfo const* pshaderFileInfo = app->GetShaderFileInfo(pipelineStateKey.m_ShaderInfo, version);
+		m_RootSignature = app->GetRootSignature(version, pshaderFileInfo->shaderBindingInfo.serializedRootSignatureData);
 		m_ResourceHeapParamIndex = pshaderFileInfo->shaderBindingInfo.resourceHeapParamID;
 		m_SamplerHeapParamIndex = pshaderFileInfo->shaderBindingInfo.samplerHeapParamID;
 
-		ShaderSetData shaderSetData = app->GetShaderCodes(pipelineStateKey.m_ShaderInfo);
+		ShaderSetData shaderSetData = app->GetShaderCodes(pipelineStateKey.m_ShaderInfo, version);
 		VertexInputBindingData bindingData = pipelineStateKey.m_VertexInputBindingData;
 
 		D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
@@ -304,12 +306,13 @@ namespace graphics_backend
 		m_SharedDic.clear();
 	}
 
-	GPUPipelineInstance const* GPUPipelineManager::GetPipelineState(GPUPipelineStateKey const& stateKey)
+	GPUPipelineInstance const* GPUPipelineManager::GetPipelineState(GPUPipelineStateKey const& stateKey,
+		ShaderLibraryVersion const& version)
 	{
 		auto& inst = m_SharedDic.get_or_create(stateKey, [&](GPUPipelineStateKey const& stateKey) -> GPUPipelineInstance
 		{
 			GPUPipelineInstance newInstance;
-			newInstance.Init(GetApp(), stateKey);
+			newInstance.Init(GetApp(), stateKey, version);
 			return newInstance;
 		})->second;
 		return &inst;

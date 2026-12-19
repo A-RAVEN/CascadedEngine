@@ -39,7 +39,17 @@ extern "C" __declspec(dllexport) void TestOrdinaryGraphResult(
 {
 	if (out) *out = lastOrdinaryGraphResult;
 }
+#endif
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+extern "C" __declspec(dllexport) uint32_t TestShaderPipelineMask(
+	graphics_backend::CRenderBackend* backend, uint64_t versionId) noexcept
+{
+	return backend ? static_cast<graphics_backend::RenderBackend_Vulkan*>(backend)->ShaderPipelineMask(versionId) : 0;
+}
+#endif
+
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 extern "C" __declspec(dllexport) bool TestGraphQueueGate(
 	graphics_backend::CRenderBackend* backend, int action) noexcept
 {
@@ -426,14 +436,6 @@ namespace graphics_backend
 		// (graphicsPipelineLibrary feature query) — feature support, not extension
 		// presence, gates the GPL path.
 
-		// Init Pipeline Library
-		InitSubObj(&m_PipelineLibrary);
-		m_PipelineLibrary.Init();
-
-		// Init Pipeline Library Cache
-		InitSubObj(&m_PipelineLibraryCache);
-		m_PipelineLibraryCache.Init();
-
 		// Init Pipeline Cache (try to load from disk)
 		{
 			vk::PipelineCacheCreateInfo cacheInfo{};
@@ -487,12 +489,10 @@ namespace graphics_backend
 			// G2/REL-2 (design D2 补遗): guard each subobject's Release() by whether it was
 			// initialized (pApp set). On an early exception (e.g. vkCreateDevice throws) the later
 			// subobjects were never InitSubObj'ed, so pApp is null and Release() would null-deref
-			// via GetDevice() (see VulkanCommandListManager::Release / VulkanPipelineLibrary::Release).
+			// via GetDevice() (see VulkanCommandListManager::Release).
 			// GPU frame manager Release() is a safe no-op when m_FrameContexts is empty (never
 			// initialized), so no GetApp() guard is needed for it — but it was previously omitted
 			// entirely on this path, leaking the frame manager (REL-2).
-			if (m_PipelineLibraryCache.GetApp()) m_PipelineLibraryCache.Release();
-			if (m_PipelineLibrary.GetApp()) m_PipelineLibrary.Release();
 			if (m_CommandListManager.GetApp()) m_CommandListManager.Release();
 			if (m_MemoryManager.GetApp()) m_MemoryManager.Release();
 			if (m_SamplerManager.GetApp()) m_SamplerManager.Release();
@@ -524,11 +524,24 @@ namespace graphics_backend
 
 		CA_LOG_INFO("VulkanRenderBackend initialized successfully");
 	}
-#ifndef NDEBUG
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	uint32_t RenderBackend_Vulkan::ShaderPipelineMask(uint64_t versionId) noexcept
+	{
+		std::lock_guard lock(m_GraphExecutionMutex);
+		auto it = m_ShaderCaches.find(versionId);
+		if (it == m_ShaderCaches.end()) return 0;
+		auto const& cache = it->second;
+		return (cache.graphics.HasPipelines() && cache.graphicsCache.GetCacheSize() ? 1u : 0u)
+			| (cache.compute.empty() ? 0u : 2u);
+	}
+#endif
+
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 	bool RenderBackend_Vulkan::TestQueueGate(int action) noexcept
 	{
 		try
 		{
+#ifndef NDEBUG
 			if (action == 4)
 			{
 				std::lock_guard lock(m_GraphExecutionMutex);
@@ -536,6 +549,7 @@ namespace graphics_backend
 				m_TestFailNextGraphWait = true;
 				return true;
 			}
+#endif
 			if (action == 0 || action == 3)
 			{
 				std::lock_guard submissionLock(m_GraphExecutionMutex);
@@ -868,6 +882,7 @@ namespace graphics_backend
 				}
 				available[slot] = !frame.executor;
 			}
+			RetireShaderCaches();
 			auto const freeSlot = PreferredAvailableContext(available, preferred);
 			if ((!drain && freeSlot != m_DeferredGraphs.size()) || waitFor.Empty())
 			{
@@ -1120,7 +1135,7 @@ namespace graphics_backend
 		// path.
 		std::unique_lock submissionLock(m_GraphExecutionMutex);
 		if (m_Released) return;
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		TestQueueGate(1);
 #endif
 		std::unique_lock deviceLifetime(m_GraphDeviceLifetime);
@@ -1163,7 +1178,7 @@ namespace graphics_backend
 			}
 		}
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		TestQueueGate(2);
 #endif
 		for (auto& frame : m_DeferredGraphs)
@@ -1236,14 +1251,7 @@ namespace graphics_backend
 			}
 		}
 
-		// Release pipeline library cache
-		m_PipelineLibraryCache.Release();
-
-		// Release pipeline library
-		// D6: guard GetApp() — m_PipelineLibrary may never have been InitSubObj'ed on a
-		// pre-device Init-failure path (its Release() derefs pApp via GetDevice()).
-		if (m_PipelineLibrary.GetApp())
-			m_PipelineLibrary.Release();
+		m_ShaderCaches.clear();
 
 		// Cleanup cross-frame caches (framebuffers already destroyed above)
 		{
@@ -1253,21 +1261,6 @@ namespace graphics_backend
 				if (renderPass) device.destroyRenderPass(renderPass);
 			}
 			m_RenderPassCache.clear();
-			for (auto& [hash, shaderModule] : m_ShaderModuleCache)
-			{
-				if (shaderModule) device.destroyShaderModule(shaderModule);
-			}
-			m_ShaderModuleCache.clear();
-			for (auto& [hash, pipelineLayout] : m_PipelineLayoutCache)
-			{
-				if (pipelineLayout) device.destroyPipelineLayout(pipelineLayout);
-			}
-			m_PipelineLayoutCache.clear();
-			for (auto& [hash, setLayout] : m_DescriptorSetLayoutCache)
-			{
-				if (setLayout) device.destroyDescriptorSetLayout(setLayout);
-			}
-			m_DescriptorSetLayoutCache.clear();
 		}
 
 		// Release command list manager
@@ -1355,24 +1348,29 @@ namespace graphics_backend
 	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStruct(cacore::NameHash const& structType)
 	{
 		auto ref = ShaderReference::Parse(structType.Get());
-		auto layout = ResolveShaderLayout(ref.library, ref.entry);
+		auto version = AcquireShaderLibrary(ref.library);
+		if (!version) return nullptr;
+		auto layout = ResolveShaderLayoutAt(version, ref.entry);
 		if (layout) return CreateShaderStructAt(layout);
-		auto const* pData = FindShaderStructData(structType);
-		if (!pData) return nullptr;
+		auto const& structs = FindLibrary(version)->m_ShaderStructs;
+		auto found = structs.find(ref.entry);
+		if (found == structs.end()) return nullptr;
 		auto shaderStruct = castl::make_shared<VulkanShaderStruct>();
 		InitSubObj(shaderStruct.get());
-		shaderStruct->Init(pData);
-		AttachLayout(*shaderStruct, this, ref.library, {});
+		shaderStruct->Init(&found->second);
+		AttachLayout(*shaderStruct, this, ref.library, {}, version);
 		return shaderStruct;
 	}
 
 	castl::shared_ptr<ShaderStruct> RenderBackend_Vulkan::CreateShaderStructAt(ShaderLayoutRef const& layout)
 	{
-		if (!IsCurrent(layout)) throw std::invalid_argument(layout.library + "::" + layout.module + " stale or foreign shader layout");
+		if (!layout || !OwnsShaderLibrary(layout.generation) || layout.generation->name != layout.library ||
+			layout.layout.get() != FindTargetLayoutAt(layout.generation, layout.module))
+			throw std::invalid_argument(layout.library + "::" + layout.module + " stale or foreign shader layout");
 		auto const& node = layout.Root();
 		if (node.kind != "struct" || node.path.starts_with("entries."))
 			throw std::invalid_argument(node.path + " not a parameter type");
-		auto const* library = FindLibrary(layout.library);
+		auto const* library = FindLibrary(layout.generation);
 		auto module = std::filesystem::path(layout.module).replace_extension();
 		auto const& structs = library->m_ShaderFiles.at(module).reflectionData.m_ShaderStructs;
 		auto found = structs.find(node.typeName.c_str());
@@ -1391,26 +1389,30 @@ namespace graphics_backend
 		cacore::NameHash const& structType)
 	{
 		auto ref = ShaderReference::Parse(structType.Get());
-		auto* library = FindLibrary(ref.library);
+		auto version = AcquireShaderLibrary(ref.library);
+		auto* library = FindLibrary(version);
 		if (!library) return nullptr;
 		auto found = library->m_ShaderStructs.find(ref.entry);
-		return found == library->m_ShaderStructs.end() ? nullptr : &found->second;
+		return found == library->m_ShaderStructs.end() ? nullptr : StableStruct(version, &found->second);
 	}
 
 	ShaderCompilerSlang::ShaderStructData const* RenderBackend_Vulkan::FindShaderRootStructData(
 		cacore::PathHash const& shaderPath)
 	{
 		auto ref = ShaderReference::Parse(shaderPath.Get());
-		auto* library = FindLibrary(ref.library);
+		auto version = AcquireShaderLibrary(ref.library);
+		auto* library = FindLibrary(version);
 		if (!library) return nullptr;
 		auto found = library->m_ShaderRootStructs.find(ref.entry);
-		return found == library->m_ShaderRootStructs.end() ? nullptr : &found->second;
+		return found == library->m_ShaderRootStructs.end() ? nullptr : StableStruct(version, &found->second);
 	}
 
-	VulkanShaderFileInfo const* RenderBackend_Vulkan::GetShaderFileInfo(ShaderInfo const& shaderInfo)
+	VulkanShaderFileInfo const* RenderBackend_Vulkan::GetShaderFileInfo(
+		ShaderInfo const& shaderInfo, ShaderLibraryVersion const& version) const
 	{
 		auto ref = ShaderReference::Parse(shaderInfo.path.Get());
-		auto* library = FindLibrary(ref.library);
+		if (!version || ref.library != version->name) return nullptr;
+		auto* library = FindLibrary(version);
 		if (!library) return nullptr;
 		auto found = library->m_ShaderFiles.find(ref.entry);
 		return found == library->m_ShaderFiles.end() ? nullptr : &found->second;
@@ -1445,6 +1447,7 @@ namespace graphics_backend
 		std::unique_lock lock(m_GraphExecutionMutex);
 		m_Device.waitIdle();
 		ReleaseCompletedGraphContexts();
+		RetireShaderCaches();
 	}
 
 	// The caller holds the submission lock and has already waited for the device.
@@ -1485,16 +1488,58 @@ namespace graphics_backend
 namespace graphics_backend
 {
 
-vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(ShaderInfo const& info, cahash::sha256_hash::result_type const& programHash)
+RenderBackend_Vulkan::ShaderCache::ShaderCache(RenderBackend_Vulkan& backend, ShaderLibraryVersion const& version)
+	: generation(version)
 {
-	auto it = m_ShaderModuleCache.find(programHash);
-	if (it != m_ShaderModuleCache.end())
-		return it->second;
+	backend.InitSubObj(&graphics);
+	graphics.Init();
+	backend.InitSubObj(&graphicsCache);
+	graphicsCache.Init();
+}
+
+RenderBackend_Vulkan::ShaderCache::~ShaderCache()
+{
+	graphicsCache.Release();
+	graphics.Release();
+}
+
+RenderBackend_Vulkan::ShaderCache& RenderBackend_Vulkan::GetShaderCache(ShaderLibraryVersion const& version)
+{
+	if (!OwnsShaderLibrary(version)) throw std::invalid_argument("Missing or foreign Vulkan shader version");
+	return m_ShaderCaches.try_emplace(version->id, *this, version).first->second;
+}
+
+void RenderBackend_Vulkan::RetireShaderCaches()
+{
+	std::erase_if(m_ShaderCaches, [](auto const& pair) { return pair.second.generation.expired(); });
+}
+
+vk::Pipeline RenderBackend_Vulkan::GetOrCreateComputePipeline(ShaderLibraryVersion const& version,
+	cacore::PathHash const& path, vk::ComputePipelineCreateInfo const& createInfo)
+{
+	// Each immutable module maps an entry point to a single program and layout.
+	auto& compute = GetShaderCache(version).compute;
+	auto key = std::make_pair(std::string(path.Get()), std::string(createInfo.stage.pName));
+	auto it = compute.find(key);
+	if (it != compute.end()) return it->second.get();
+
+	auto result = m_Device.createComputePipelineUnique(m_PipelineCache, createInfo);
+	if (result.result != vk::Result::eSuccess || !result.value)
+		throw std::runtime_error("Vulkan compute pipeline creation failed");
+	return compute.emplace(std::move(key), std::move(result.value)).first->second.get();
+}
+
+vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(ShaderLibraryVersion const& version, cahash::sha256_hash::result_type const& programHash)
+{
+	auto& cache = GetShaderCache(version).modules;
+	auto it = cache.find(programHash);
+	if (it != cache.end())
+		return it->second.get();
 
 	if (p_ResourceManager == nullptr)
 		return vk::ShaderModule(nullptr);
 
-	auto shaderLibrary = FindLibrary(ShaderReference::Parse(info.path.Get()).library);
+	auto shaderLibrary = FindLibrary(version);
 	if (shaderLibrary == nullptr)
 		return vk::ShaderModule(nullptr);
 
@@ -1508,13 +1553,12 @@ vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(ShaderInfo const&
 
 	try
 	{
-		auto shaderModule = m_Device.createShaderModule(moduleInfo);
+		auto shaderModule = m_Device.createShaderModuleUnique(moduleInfo);
 #ifndef NDEBUG
-		std::string smName = "ShaderMod:" + std::to_string(reinterpret_cast<uintptr_t>(static_cast<VkShaderModule>(shaderModule)));
-		SetVKObjectDebugName(m_Device, shaderModule, smName.c_str());
+		std::string smName = "ShaderMod:" + std::to_string(reinterpret_cast<uintptr_t>(static_cast<VkShaderModule>(*shaderModule)));
+		SetVKObjectDebugName(m_Device, *shaderModule, smName.c_str());
 #endif
-		m_ShaderModuleCache[programHash] = shaderModule;
-		return shaderModule;
+		return cache.emplace(programHash, std::move(shaderModule)).first->second.get();
 	}
 	catch (vk::SystemError const& e)
 	{
@@ -1523,21 +1567,21 @@ vk::ShaderModule RenderBackend_Vulkan::GetOrCreateShaderModule(ShaderInfo const&
 	}
 }
 
-vk::DescriptorSetLayout RenderBackend_Vulkan::GetOrCreateDescriptorSetLayout(VulkanDescriptorSetLayoutInfo const& setLayoutInfo)
+vk::DescriptorSetLayout RenderBackend_Vulkan::GetOrCreateDescriptorSetLayout(ShaderLibraryVersion const& version, VulkanDescriptorSetLayoutInfo const& setLayoutInfo)
 {
 	size_t hash = setLayoutInfo.GetHash();
-	auto it = m_DescriptorSetLayoutCache.find(hash);
-	if (it != m_DescriptorSetLayoutCache.end())
-		return it->second;
+	auto& cache = GetShaderCache(version).setLayouts;
+	auto it = cache.find(hash);
+	if (it != cache.end())
+		return it->second.get();
 
 	castl::vector<vk::DescriptorSetLayoutBinding> vkBindings;
 	auto createInfo = setLayoutInfo.GetCreateInfo(vkBindings);
 
 	try
 	{
-		auto layout = m_Device.createDescriptorSetLayout(createInfo);
-		m_DescriptorSetLayoutCache[hash] = layout;
-		return layout;
+		auto layout = m_Device.createDescriptorSetLayoutUnique(createInfo);
+		return cache.emplace(hash, std::move(layout)).first->second.get();
 	}
 	catch (vk::SystemError const& e)
 	{
@@ -1546,7 +1590,7 @@ vk::DescriptorSetLayout RenderBackend_Vulkan::GetOrCreateDescriptorSetLayout(Vul
 	}
 }
 
-vk::PipelineLayout RenderBackend_Vulkan::GetOrCreatePipelineLayout(VulkanShaderResourceBindingInfo const& bindingInfo)
+vk::PipelineLayout RenderBackend_Vulkan::GetOrCreatePipelineLayout(ShaderLibraryVersion const& version, VulkanShaderResourceBindingInfo const& bindingInfo)
 {
 	size_t hash = 0;
 	for (auto const& setLayoutInfo : bindingInfo.setLayoutInfos)
@@ -1561,9 +1605,10 @@ vk::PipelineLayout RenderBackend_Vulkan::GetOrCreatePipelineLayout(VulkanShaderR
 		}
 	}
 
-	auto it = m_PipelineLayoutCache.find(hash);
-	if (it != m_PipelineLayoutCache.end())
-		return it->second;
+	auto& cache = GetShaderCache(version).pipelineLayouts;
+	auto it = cache.find(hash);
+	if (it != cache.end())
+		return it->second.get();
 
 	castl::vector<VulkanDescriptorSetLayoutInfo const*> sortedSetLayouts;
 	sortedSetLayouts.reserve(bindingInfo.setLayoutInfos.size());
@@ -1583,11 +1628,11 @@ vk::PipelineLayout RenderBackend_Vulkan::GetOrCreatePipelineLayout(VulkanShaderR
 			throw std::invalid_argument("Invalid Vulkan descriptor set index");
 		while (setLayouts.size() < pSetLayoutInfo->setIndex)
 		{
-			auto empty = GetOrCreateDescriptorSetLayout({});
+			auto empty = GetOrCreateDescriptorSetLayout(version, {});
 			if (!empty) return vk::PipelineLayout(nullptr);
 			setLayouts.push_back(empty);
 		}
-		auto layout = GetOrCreateDescriptorSetLayout(*pSetLayoutInfo);
+		auto layout = GetOrCreateDescriptorSetLayout(version, *pSetLayoutInfo);
 		if (!layout) return vk::PipelineLayout(nullptr);
 		setLayouts.push_back(layout);
 	}
@@ -1598,13 +1643,12 @@ vk::PipelineLayout RenderBackend_Vulkan::GetOrCreatePipelineLayout(VulkanShaderR
 
 	try
 	{
-		auto pipelineLayout = m_Device.createPipelineLayout(pipelineLayoutInfo);
+		auto pipelineLayout = m_Device.createPipelineLayoutUnique(pipelineLayoutInfo);
 #ifndef NDEBUG
 		std::string plName = "PipelineLayout:" + std::to_string(hash);
-		SetVKObjectDebugName(m_Device, pipelineLayout, plName.c_str());
+		SetVKObjectDebugName(m_Device, *pipelineLayout, plName.c_str());
 #endif
-		m_PipelineLayoutCache[hash] = pipelineLayout;
-		return pipelineLayout;
+		return cache.emplace(hash, std::move(pipelineLayout)).first->second.get();
 	}
 	catch (vk::SystemError const& e)
 	{

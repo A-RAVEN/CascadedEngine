@@ -1,4 +1,5 @@
 #pragma once
+#include <span>
 #include <CAResource/IResource.h>
 #include <HashKeys.h>
 #include <CodeGenMeta.h>
@@ -207,6 +208,7 @@ namespace graphics_backend
 	{
 		ECompileShaderType shaderType;
 		castl::vector<uint32_t> spirvCode;
+		std::span<uint32_t const> Bytecode() const { return {spirvCode.data(), spirvCode.size()}; }
 	};
 
 	// NOTE: ShaderLibrary internal maps (m_ShaderPrograms, m_ShaderFiles, m_ShaderStructs,

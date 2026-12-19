@@ -1,4 +1,5 @@
 #pragma once
+#include <span>
 #include <HashKeys.h>   // 必须在 CAUnorderedSet.h 之前：castl::unordered_set 的默认参数是 cacore::hash<Key>
 #include <CASTL/CAUnorderedSet.h>
 #include <CAResource/IResource.h>
@@ -145,6 +146,11 @@ namespace graphics_backend
 	{
 		ECompileShaderType shaderType;
 		ComPtr<ID3DBlob> data;
+		std::span<unsigned char const> Bytecode() const
+		{
+			if (!data) return {};
+			return {static_cast<unsigned char const*>(data->GetBufferPointer()), data->GetBufferSize()};
+		}
 		castl::unordered_set<ShaderSourceKey> sourceKeys;
 	};
 

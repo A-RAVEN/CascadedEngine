@@ -158,7 +158,8 @@ namespace graphics_backend
 		m_BufferBindings.clear();
 		m_SamplerBindings.clear();
 
-		p_ShaderFileInfo = GetApp()->GetShaderFileInfo(resourceSet.shaderInfo);
+		m_Generation = resourceSet.generation;
+		p_ShaderFileInfo = GetApp()->GetShaderFileInfo(resourceSet.shaderInfo, m_Generation);
 		if (p_ShaderFileInfo == nullptr)
 		{
 			CA_LOG_WARN("VulkanResourceBindingInstance::Init - shader file info not found for {}", resourceSet.shaderInfo.path.GetHash());
@@ -167,7 +168,7 @@ namespace graphics_backend
 
 		auto& shaderBindingInfo = p_ShaderFileInfo->shaderBindingInfo;
 		auto ref = ShaderReference::Parse(resourceSet.shaderInfo.path.Get());
-		auto layout = GetApp()->FindTargetLayout(ref.library, ref.entry + ".slang");
+		auto layout = GetApp()->FindTargetLayoutAt(m_Generation, ref.entry + ".slang");
 		if (layout && UsesShaderBindings(*layout))
 		{
 			auto plan = ResolveShaderBindings(*layout, [&](std::string const& name) -> ShaderParameters const*
@@ -352,6 +353,7 @@ namespace graphics_backend
 		m_BufferBindings.clear();
 		m_SamplerBindings.clear();
 		p_ShaderFileInfo = nullptr;
+		m_Generation.reset();
 	}
 
 	static vk::ShaderStageFlags ToShaderStageFlags(EShaderTypeFlags flags)
@@ -443,7 +445,7 @@ namespace graphics_backend
 		castl::vector<castl::pair<uint32_t, vk::DescriptorSetLayout>> setLayoutPairs;
 		for (auto& setLayoutInfo : shaderBindingInfo.setLayoutInfos)
 		{
-			vk::DescriptorSetLayout layout = GetApp()->GetOrCreateDescriptorSetLayout(setLayoutInfo);
+			vk::DescriptorSetLayout layout = GetApp()->GetOrCreateDescriptorSetLayout(m_Generation, setLayoutInfo);
 			if (!layout)
 				throw std::runtime_error("Vulkan descriptor set layout unavailable for set " + std::to_string(setLayoutInfo.setIndex));
 			setLayoutPairs.push_back({ setLayoutInfo.setIndex, layout });

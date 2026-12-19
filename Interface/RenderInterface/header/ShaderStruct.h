@@ -35,13 +35,15 @@ namespace graphics_backend
 		ShaderBlockOwner& operator=(ShaderBlockOwner&&) = delete;
 		std::unique_ptr<ShaderParameters> parameters_;
 	private:
-		void SetShaderOwner(void const* device, std::string library, ShaderLayoutRef layout)
+		void SetShaderOwner(void const* device, std::string library, ShaderLayoutRef layout, ShaderLibraryVersion version)
 		{
 			device_ = device;
 			library_ = std::move(library);
+			version_ = layout ? layout.generation : std::move(version);
 			if (layout) parameters_ = std::make_unique<ShaderParameters>(device, std::move(layout));
 		}
 	public:
+		ShaderLibraryVersion const& Version() const { return version_; }
 		ShaderParameters* Parameters() { return parameters_.get(); }
 		ShaderParameters const* Parameters() const { return parameters_.get(); }
 		bool CheckOwner(void const* device, std::string const& library, std::string_view block) const
@@ -53,6 +55,7 @@ namespace graphics_backend
 	protected:
 		void const* device_ = nullptr;
 		std::string library_;
+		ShaderLibraryVersion version_;
 	};
 	//Interface for setting shader arguments
 	CA_BIND()
@@ -133,7 +136,7 @@ namespace graphics_backend
 			, castl::shared_ptr<ShaderStruct> const& subStruct
 			, uint32_t elementIndex = 0)
 		{
-			if (!subStruct || !subStruct->CheckOwner(device_, library_, name.Get()))
+			if (!subStruct || subStruct->Version() != Version() || !subStruct->CheckOwner(device_, library_, name.Get()))
 				throw std::invalid_argument(std::string(name.c_str()) + " null or foreign shader object");
 			if (auto* p = Parameters())
 			{

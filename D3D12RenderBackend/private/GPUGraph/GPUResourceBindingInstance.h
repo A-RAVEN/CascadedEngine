@@ -27,8 +27,10 @@ namespace graphics_backend
 
 	struct ShaderResourceSet
 	{
-		void Init(RenderBackend_D3D12* app, ShaderInfo const& shaderInfo, castl::array_ref<ShaderStructDic const*> const& shaderStructs);
+		void Init(RenderBackend_D3D12* app, ShaderInfo const& shaderInfo, ShaderLibraryVersion const& version,
+			castl::array_ref<ShaderStructDic const*> const& shaderStructs);
 		ShaderInfo shaderInfo;
+		ShaderLibraryVersion generation;
 		castl::unordered_map<cacore::NameHash, D3D2ShaderStruct const*> resourceDic;
 		auto operator<=>(ShaderResourceSet const& other) const = default;
 	};
@@ -142,7 +144,7 @@ namespace graphics_backend
 
 // `ShaderResourceSet` 是哈希键（`shared_dic<ShaderResourceSet, …>`），但它**不能进生成表**：`resourceDic`
 // 是"名字 → 结构体指针"的映射，指针（哪怕只是容器的元素）是工具明令拒绝的形状。按设计给的第二条路
-// 手写一份哈希特化：算的是 shader 信息与**资源名集合**，指针地址不进哈希 —— 地址是进程内的东西，进了
+// 手写一份哈希特化：算的是 shader 信息、代际编号与**资源名集合**，指针地址不进哈希 —— 地址是进程内的东西，进了
 // 哈希只会让同一个资源集在不同进程算出不同的桶。名字的顺序不影响结果（每个名字单独算一遍再异或），
 // 所以"插入顺序不同"不会改变哈希，与生成代码对无序容器的口径一致。判等仍走 `operator<=>`（含指针），
 // 所以哈希相同不会把两个不同的资源集判成同一个。
@@ -154,6 +156,7 @@ namespace cacore::codegen
 		static void hash(graphics_backend::ShaderResourceSet const& obj, auto& hasher)
 		{
 			hasher.hash(obj.shaderInfo);
+			hasher.hash(obj.generation ? obj.generation->id : uint64_t{});
 			hasher.hash(static_cast<std::uint64_t>(obj.resourceDic.size()));
 			std::uint64_t nameHashXor = 0;
 			for (auto const& entry : obj.resourceDic)

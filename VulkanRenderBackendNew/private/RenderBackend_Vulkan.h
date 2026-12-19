@@ -27,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <shared_mutex>
 #include <span>
@@ -56,7 +57,10 @@ namespace graphics_backend
 		RenderBackend_Vulkan() : ShaderLibraryMounts("vulkan") {}
 		~RenderBackend_Vulkan();
 		void Init(cacore::IModuleManager* pModuleManager);
-#ifndef NDEBUG
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		uint32_t ShaderPipelineMask(uint64_t versionId) noexcept;
+#endif
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		bool TestQueueGate(int action) noexcept;
 #endif
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) override;
@@ -133,9 +137,9 @@ namespace graphics_backend
 		}
 
 		// Cross-frame cache accessors (moved from VulkanGraphExecutor)
-		vk::ShaderModule GetOrCreateShaderModule(ShaderInfo const& info, cahash::sha256_hash::result_type const& programHash);
-		vk::PipelineLayout GetOrCreatePipelineLayout(VulkanShaderResourceBindingInfo const& bindingInfo);
-		vk::DescriptorSetLayout GetOrCreateDescriptorSetLayout(VulkanDescriptorSetLayoutInfo const& setLayoutInfo);
+		vk::ShaderModule GetOrCreateShaderModule(ShaderLibraryVersion const& version, cahash::sha256_hash::result_type const& programHash);
+		vk::PipelineLayout GetOrCreatePipelineLayout(ShaderLibraryVersion const& version, VulkanShaderResourceBindingInfo const& bindingInfo);
+		vk::DescriptorSetLayout GetOrCreateDescriptorSetLayout(ShaderLibraryVersion const& version, VulkanDescriptorSetLayoutInfo const& setLayoutInfo);
 
 		struct RenderPassCacheKey
 		{
@@ -180,12 +184,12 @@ namespace graphics_backend
 		resource_management::ResourceManagingSystem* GetResourceManager() const { return p_ResourceManager; }
 
 		// Get shader file info from ShaderLibrary (references D3D12 pattern)
-		VulkanShaderFileInfo const* GetShaderFileInfo(ShaderInfo const& shaderInfo);
+		VulkanShaderFileInfo const* GetShaderFileInfo(ShaderInfo const& shaderInfo, ShaderLibraryVersion const& version) const;
 
-		VulkanPipelineLibrary& GetPipelineLibrary() { return m_PipelineLibrary; }
-		VulkanPipelineLibrary const& GetPipelineLibrary() const { return m_PipelineLibrary; }
-		PipelineLibraryCache& GetPipelineLibraryCache() { return m_PipelineLibraryCache; }
-		PipelineLibraryCache const& GetPipelineLibraryCache() const { return m_PipelineLibraryCache; }
+		VulkanPipelineLibrary& GetPipelineLibrary(ShaderLibraryVersion const& version) { return GetShaderCache(version).graphics; }
+		PipelineLibraryCache& GetPipelineLibraryCache(ShaderLibraryVersion const& version) { return GetShaderCache(version).graphicsCache; }
+		vk::Pipeline GetOrCreateComputePipeline(ShaderLibraryVersion const& version,
+			cacore::PathHash const& path, vk::ComputePipelineCreateInfo const& createInfo);
 
 		vk::PipelineCache const& GetPipelineCache() const { return m_PipelineCache; }
 
@@ -207,8 +211,6 @@ namespace graphics_backend
 		PipelineLayoutContainer m_PipelineLayoutContainer;
 		VulkanMemoryManager m_MemoryManager;
 		VulkanCommandListManager m_CommandListManager;
-		VulkanPipelineLibrary m_PipelineLibrary;
-		PipelineLibraryCache m_PipelineLibraryCache;
 		vk::PipelineCache m_PipelineCache;
 
 		resource_management::ResourceManagingSystem* p_ResourceManager = nullptr;
@@ -269,11 +271,13 @@ namespace graphics_backend
 		uint64_t m_GraphGeneration = 0;
 		uint64_t m_MaxTimelineDifference = 0;
 		bool m_PresentFencesSupported = false;
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		std::mutex m_TestGateMutex;
 		vk::Semaphore m_TestGateSemaphore;
 		vk::Fence m_TestGateFence;
 		bool m_TestGateSignaled = false;
+#endif
+#ifndef NDEBUG
 		bool m_TestFailNextGraphWait = false;
 #endif
 		std::mutex m_GraphExecutionMutex;
@@ -294,9 +298,23 @@ namespace graphics_backend
 		ShaderImporter_Vulkan m_ShaderImporter;
 
 		// Cross-frame caches (moved from VulkanGraphExecutor)
-		castl::unordered_map<cahash::sha256_hash::result_type, vk::ShaderModule> m_ShaderModuleCache;
-		castl::unordered_map<size_t, vk::PipelineLayout> m_PipelineLayoutCache;
-		castl::unordered_map<size_t, vk::DescriptorSetLayout> m_DescriptorSetLayoutCache;
+		// Accessed under m_GraphExecutionMutex. A retained graph owns the version
+		// until its last queue point completes. The cache must never pin it.
+		struct ShaderCache
+		{
+			ShaderCache(RenderBackend_Vulkan& backend, ShaderLibraryVersion const& version);
+			~ShaderCache();
+			std::weak_ptr<ShaderLibraryGeneration const> generation;
+			castl::unordered_map<cahash::sha256_hash::result_type, vk::UniqueShaderModule> modules;
+			std::unordered_map<size_t, vk::UniqueDescriptorSetLayout> setLayouts;
+			std::unordered_map<size_t, vk::UniquePipelineLayout> pipelineLayouts;
+			VulkanPipelineLibrary graphics;
+			PipelineLibraryCache graphicsCache;
+			std::map<std::pair<std::string, std::string>, vk::UniquePipeline> compute;
+		};
+		ShaderCache& GetShaderCache(ShaderLibraryVersion const& version);
+		void RetireShaderCaches();
+		std::unordered_map<uint64_t, ShaderCache> m_ShaderCaches;
 		castl::unordered_map<size_t, vk::RenderPass> m_RenderPassCache;
 		castl::unordered_map<size_t, vk::Framebuffer> m_FramebufferCache;
 	};

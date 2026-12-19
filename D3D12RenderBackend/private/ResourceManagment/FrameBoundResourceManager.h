@@ -6,6 +6,7 @@
 #include <ResourceManagment/MemoryManager.h>
 #include <ResourceManagment/CommandListManager.h>
 #include <DescriptorManagment/GPUDescriptorHeap.h>
+#include <vector>
 #include <semaphore>
 #include <CASTL/CASharedPtr.h>
 #include <DebugUtils.h>
@@ -98,6 +99,7 @@ namespace graphics_backend
 			, m_ComputeFenceID(other.m_ComputeFenceID)
 			, m_TouchedQueues(other.m_TouchedQueues)
 			, m_Graph(std::move(other.m_Graph))
+			, m_ShaderVersions(std::move(other.m_ShaderVersions))
 			, m_Images(std::move(other.m_Images))
 			, m_Buffers(std::move(other.m_Buffers))
 			, m_ResourceManager(std::move(other.m_ResourceManager))
@@ -150,10 +152,17 @@ namespace graphics_backend
 			m_Images.clear();
 			m_Buffers.clear();
 			m_Graph = nullptr;
+			m_ShaderVersions.clear();
 		}
 		void RetainImage(ImageHandle const& image) { m_Images.push_back(image); }
 		void RetainBuffer(BufferHandle const& buffer) { m_Buffers.push_back(buffer); }
-		void RetainGraph(castl::shared_ptr<GPUGraph> const& graph) { m_Graph = graph; }
+		void RetainGraph(castl::shared_ptr<GPUGraph> const& graph)
+		{
+			// Keep the selection made for this submission even if the caller
+			// subsequently assigns a new graph to the same object.
+			m_ShaderVersions = graph->RetainedShaderVersions();
+			m_Graph = graph;
+		}
 		void BeginSubmission(EGPUQueueType queue) { m_TouchedQueues |= static_cast<uint32_t>(queue); }
 		void Signal(ComPtr<ID3D12CommandQueue> const& directQueue,
 			ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result,
@@ -169,6 +178,7 @@ namespace graphics_backend
 		uint64_t m_ComputeFenceID = 0;
 		uint32_t m_TouchedQueues = 0;
 		castl::shared_ptr<GPUGraph> m_Graph;
+		std::vector<ShaderLibraryVersion> m_ShaderVersions;
 		castl::vector<ImageHandle> m_Images;
 		castl::vector<BufferHandle> m_Buffers;
 		FrameBoundResourceManager m_ResourceManager;

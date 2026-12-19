@@ -236,11 +236,12 @@ namespace graphics_backend
 	{
 	public:
 		ShaderInfo shaderInfo;
+		ShaderLibraryVersion generation;
 		castl::vector<ShaderStructDic const*> shaderStructs;
 		castl::unordered_map<cacore::NameHash, VulkanShaderStruct const*> resourceDic;
 		size_t hash = 0;
 
-		void Init(RenderBackend_Vulkan* pApp, ShaderInfo const& info,
+		void Init(RenderBackend_Vulkan* pApp, ShaderInfo const& info, ShaderLibraryVersion const& version,
 			castl::vector<ShaderStructDic const*> const& structs);
 
 		// Content-based equality: two resource sets are the same when they share the shader path
@@ -251,7 +252,7 @@ namespace graphics_backend
 		// instance (see createOrGetBindingInstance). Mirrors ShaderResourceSet in
 		// GPUResourceBindingInstance.h:27-33 (content key, includes per-viewport struct pointer).
 		bool operator==(VulkanShaderResourceSet const& other) const {
-			if (shaderInfo.path != other.shaderInfo.path)
+			if (generation != other.generation || shaderInfo.path != other.shaderInfo.path)
 				return false;
 			if (resourceDic.size() != other.resourceDic.size())
 				return false;
