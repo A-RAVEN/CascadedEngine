@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 
@@ -52,12 +53,18 @@ def parameters(doc, target):
         occupied = set()
         for field in items(block, "fields", parameter["name"]):
             path = parameter["name"] + "." + field["name"]
+            kind = field["type"].get("kind")
+            if kind not in ("resource", "sampler", "constantBuffer"):
+                # Ordinary data, nested blocks and resource arrays have no
+                # single legacy slot. Their logical paths come from targetLayout.
+                continue
             slots = field.get("bindings")
             require(isinstance(slots, list) and len(slots) == 1 and isinstance(slots[0], dict),
                     path, "expected a single resource binding")
             slot = slots[0]
             category = "descriptorTableSlot" if target == "spirv" else (
-                "samplerState" if field["type"].get("kind") == "sampler" else "shaderResource")
+                "samplerState" if kind == "sampler" else "constantBuffer" if kind == "constantBuffer"
+                else "unorderedAccess" if field["type"].get("access") != "read" else "shaderResource")
             require(slot.get("category") == category and integer(slot, "count", path) == 1,
                     path, f"expected one {category}")
             location = (category, integer(slot, "space", path, 0), integer(slot, "slot", path, 0))
@@ -100,7 +107,7 @@ def logical_layout_key(element):
     order = ("kind", "name", "size", "stride", "offset", "semantic", "semanticIndex", "type",
              "scalar", "rows", "columns", "major", "fields", "length", "access", "resource",
              "dimension", "resultScalar", "resultColumns", "arrayed", "multisampled", "shadow",
-             "elementStride", "element")
+             "elementStride", "elementOffset", "element")
 
     def logical(value):
         if isinstance(value, list):
@@ -286,8 +293,67 @@ def generate_class(spirv, dxil, class_name, layouts):
                       "\n\n".join(generator.declarations.values()), "}"))
 
 
+def legacy_value(node):
+    kind = node["kind"]
+    if kind == "struct":
+        return all(legacy_value(f["type"]) for f in node["fields"])
+    if kind == "array":
+        return (node["element"]["kind"] != "matrix" and node["elementStride"] * node["length"] == node["size"]
+                and legacy_value(node["element"]))
+    if kind == "scalar":
+        return node["scalar"] in ("float32", "int32", "uint32")
+    return node.get("scalar") == "float32" and (
+        kind == "vector" and 2 <= node["columns"] <= 4 or kind == "matrix" and node["rows"] == node["columns"] == 4)
+
+
+def legacy_binding(node):
+    if node["kind"] == "sampler":
+        return True
+    if node["kind"] != "resource" or node["access"] != "read":
+        return False
+    if node["resource"] == "texture":
+        return node["dimension"] == "2d"
+    data = node.get("element", {})
+    return (data.get("kind") == "struct" and data["size"] == data["stride"] == node["elementStride"]
+            and legacy_value(data))
+
+
 def generate_library(namespace, modules):
-    """One namespace and one set of named parameter layouts per shader library."""
+    """Keep the legacy factories for modules representable by one CLR layout."""
+    modules = list(modules)
+    legacy, translated = [], []
+    for name, spirv, dxil in modules:
+        first, second = parameters(spirv, "spirv"), parameters(dxil, "dxil")
+        compare(spirv["module"], dxil["module"], "module")
+        try:
+            compare(first, second, spirv["module"])
+        except ValueError as difference:
+            # A modified legacy projection is not proof of a real target difference.
+            for group in (first, second):
+                for p in group:
+                    desc = p["type"]
+                    if desc["kind"] == "parameterBlock":
+                        require(desc.get("layoutKey") == logical_layout_key(desc["element"]),
+                                p["name"], f"layoutKey disagrees with fields: {difference}")
+            translated.append((name, spirv, dxil))
+        else:
+            simple = all(p["type"]["kind"] == "parameterBlock" and
+                         all(legacy_binding(f["type"]) for f in p["type"]["element"]["fields"]) for p in first)
+            (legacy if simple else translated).append((name, spirv, dxil))
+    legacy_code = legacy_library(namespace, legacy) if legacy else ""
+    if not __package__:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from CodeGen import typed_cs, typed_model
+    typed_model.build(modules)  # Includes cross-module name and usage checks.
+    if not translated:
+        return legacy_code
+    contents = typed_cs.generate(namespace, typed_model.build(translated), [name for name, _, _ in legacy])
+    if not legacy:
+        return contents
+    return legacy_code + "\n" + contents.split(";\n", 1)[1]
+
+
+def legacy_library(namespace, modules):
     ns = ".".join("@" + identifier(part, "namespace") for part in namespace.split("."))
     layouts, classes = {}, {}
     for name, spirv, dxil in modules:
@@ -352,7 +418,7 @@ def main():
         docs = [json.loads(p.read_bytes()) for p in inputs]
         content = generate(*docs, args.namespace, args.class_name)
         write_if_changed(args.output, content)
-    except (ValueError, OSError, TypeError, RecursionError) as error:
+    except (ValueError, OSError, TypeError, RecursionError, KeyError, IndexError) as error:
         parser.error(str(error))
 
 

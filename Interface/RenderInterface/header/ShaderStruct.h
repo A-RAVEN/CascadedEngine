@@ -97,6 +97,7 @@ namespace graphics_backend
 		// Capture ordinary data, views and resource ownership at the call site.
 		// The caller serializes writes to the source until capture returns.
 		castl::shared_ptr<ShaderStruct> Snapshot() const;
+		bool MatchesBufferLayout(cacore::NameHash const& key, void const* contract, uint64_t size) const;
 
 		template<typename T>
 		ShaderStruct& SetValue(cacore::NameHash const& name, T const& value, uint32_t elementIndex = 0)
@@ -137,6 +138,8 @@ namespace graphics_backend
 		{
 			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetBuffer(bufferHandle);
+			else if (auto buffer = bufferHandle.GetExternalManagedBuffer(); buffer && buffer->ShaderStride())
+				throw std::invalid_argument("Missing shader layout for typed buffer");
 			if (Parameters() && name.Get().starts_with("#")) return *this;
 			SetBufferInternal(name, bufferHandle, elementIndex);
 			return *this;

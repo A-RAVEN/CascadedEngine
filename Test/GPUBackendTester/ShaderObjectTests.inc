@@ -1,6 +1,7 @@
 #include <ShaderParameters.h>
 #include <ShaderLayoutContract.h>
 #include "../ShaderParameters/Typed/Typed.g.h"
+#include <vector>
 
 static CRenderBackend* ShaderObjectBackend(TestContext& ctx, bool vulkan)
 {
@@ -11,6 +12,46 @@ static CRenderBackend* ShaderObjectBackend(TestContext& ctx, bool vulkan)
 namespace shader_object_tests
 {
 	namespace fs = std::filesystem;
+
+	using Probe = Tester::Drawing::Probe;
+	using Record = Tester::ProbeData;
+	using Target = decltype(Probe::CreateObjects(std::declval<CRenderBackend&>(), "Shared", 3));
+
+	template<class Buffer, class Data>
+	concept Schedules = requires(GPUGraph& graph, Buffer const& buffer, Data const& data) {
+		graph.ScheduleData(buffer, data);
+	};
+	template<class Buffer, class Data>
+	concept AllocatesAndUploads = requires(GPUGraph& graph, Buffer const& buffer, Data const& data) {
+		graph.AllocAndUploadBuffer(buffer, data);
+	};
+
+	template<class Data>
+	constexpr bool TypedOnly = Schedules<Target, Data> && !Schedules<BufferHandle, Data> &&
+		!AllocatesAndUploads<Target, Data> && !AllocatesAndUploads<BufferHandle, Data>;
+	static_assert(TypedOnly<Record[2]> && TypedOnly<std::array<Record, 2>> && TypedOnly<std::vector<Record>>);
+	static_assert(TypedOnly<std::span<Record>> && TypedOnly<std::span<Record const>>);
+	static_assert(!Schedules<Target, std::array<Tester::SamplePair, 2>>);
+	static_assert(!Schedules<Target, std::span<uint32_t const>>);
+	static_assert(!Schedules<ShaderBuffer<uint32_t>, std::vector<Record>>);
+	template<class T>
+	constexpr bool RejectErased = !Schedules<BufferHandle, T> && !AllocatesAndUploads<BufferHandle, T>;
+	static_assert(RejectErased<std::vector<std::array<Record, 2>>> && RejectErased<std::span<Record[2]>>);
+	using V4 = ShaderVector<float, 4>;
+	using M22 = ShaderMatrix<float, 2, 2>;
+	using M23 = ShaderMatrix<float, 2, 3>;
+	using M32 = ShaderMatrix<float, 3, 2>;
+	static_assert(TypedOnly<std::vector<Record>> && RejectErased<std::vector<M22>>);
+	static_assert(Schedules<ShaderBuffer<V4>, std::vector<V4>> && Schedules<ShaderBuffer<M23>, std::vector<M23>>);
+	static_assert(!Schedules<ShaderBuffer<V4>, std::vector<M22>> && !Schedules<ShaderBuffer<M22>, std::vector<V4>>);
+	static_assert(!Schedules<ShaderBuffer<M23>, std::vector<M32>> && !Schedules<ShaderBuffer<M32>, std::vector<M23>>);
+	struct Vertex { float x, y, z; };
+	static_assert(Schedules<BufferHandle, std::vector<std::array<Vertex, 2>>>);
+	static_assert(Schedules<BufferHandle, std::vector<Vertex>> &&
+		AllocatesAndUploads<BufferHandle, std::vector<Vertex>>);
+	static_assert(requires(GPUGraph& graph, BufferHandle const& buffer, Record const* records) {
+		graph.ScheduleData(buffer, records, 2 * sizeof(Record));
+	});
 
 	template<class Action>
 	void Reject(Action action, std::initializer_list<std::string_view> details)
@@ -54,6 +95,21 @@ namespace shader_object_tests
 				"ParameterBlock<Transform> " << major << "Block;\n"
 				"[shader(\"fragment\")] float4 frag(float4 p:SV_Position):SV_Target {"
 				"return mul(" << major << "Block.basis, p); }\n";
+			file.close();
+		}
+		// The three buffer element types have identical fields and stride.
+		// Change only the matrix orientation or only the record type name.
+		for (std::string variant : {"row", "column", "renamed"})
+		{
+			std::ofstream file(src / ("Buffer_" + variant + ".slang"));
+			file.exceptions(std::ios::failbit | std::ios::badbit);
+			auto name = variant == "renamed" ? "AnotherMatrix" : "MatrixRecord";
+			auto major = variant == "column" ? "column_major" : "row_major";
+			file << "struct " << name << " { " << major << " float4x4 basis; };\n"
+				"struct MatrixBindings { StructuredBuffer<" << name << "> source; StructuredBuffer<"
+				<< name << "> values; };\nParameterBlock<MatrixBindings> matrices;\n"
+				"[shader(\"fragment\")] float4 frag(float4 p:SV_Position):SV_Target {"
+				"return mul(matrices.source[0].basis, p) + mul(matrices.values[0].basis, p); }\n";
 			file.close();
 		}
 		for (std::string name : {"First", "Second"})
@@ -275,6 +331,193 @@ namespace shader_object_tests
 			}
 		}
 	};
+	void CheckBufferLayouts(Instance& device)
+	{
+		auto block = [&](std::string variant) {
+			auto layout = device.mounts.ResolveShaderLayout("Shared", "MatrixBindings",
+				"Buffer_" + variant + ".slang", "matrices->");
+			auto result = device.mounts.CreateShaderStructAt(layout);
+			if (!result || !result->Parameters()) throw std::runtime_error("Missing MatrixBindings");
+			auto ref = result->Parameters()->Field("values").Layout();
+			auto const& nodes = ref.layout->nodes;
+			if (ref.Root().elementStride != 64 ||
+				nodes.at(ref.node + 1).typeName != (variant == "renamed" ? "AnotherMatrix" : "MatrixRecord") ||
+				nodes.at(ref.node + 2).major != (variant == "column" ? "column" : "row"))
+				throw std::runtime_error("Unexpected matrix buffer control: " + variant);
+			return result;
+		};
+		auto row = block("row");
+		BufferHandle erased(device.backend.CreateShaderBuffer(row, "source", 3));
+		row->SetBuffer("values", erased);
+		for (auto variant : {"column", "renamed"})
+		{
+			auto other = block(variant);
+			auto original = device.backend.CreateShaderBuffer(other, "source", 3);
+			other->SetBuffer("values", BufferHandle(original));
+			Reject([&] { other->SetBuffer("values", erased); },
+				{"matrices->.values", "incompatible shader buffer element layout"});
+			if (other->Parameters()->Field("values").Buffer().GetExternalManagedBuffer() != original)
+				throw std::runtime_error("Rejected matrix buffer replaced the prior binding");
+			CA_LOG("[TestShaderObjects] {} rejected equal-stride {} buffer", device.layout.layout->target, variant);
+		}
+	}
+
+	constexpr std::array<unsigned char, 4> prefix{0x12, 0x34, 0x56, 0x78};
+
+	// Check the complete published record as well as the pending and copied data.
+	void CheckPrefix(GPUGraph const& graph, BufferHandle const& buffer)
+	{
+		auto const& uploads = graph.GetDataTransfers();
+		auto const& bytes = graph.GetUploadDataHolder().m_Data;
+		if (graph.PendingUploadBytes() || graph.GetGraphStages().size() != 1 ||
+			graph.GetGraphStages().front() != GPUGraph::EGraphStageType::eTransferPass ||
+			graph.GetPassIndices().size() != 1 || graph.GetPassIndices().front() != 0 ||
+			uploads.size() != 1 || uploads.front().m_BufferDataUploads.size() != 1 ||
+			!uploads.front().m_ImageDataUploads.empty() || !uploads.front().m_ExternalTextureTransfers.empty() ||
+			!graph.GetBufferManager().GetHandleNameToDesc().empty() ||
+			bytes.size() != prefix.size() || !std::equal(prefix.begin(), prefix.end(), bytes.data()))
+			throw std::runtime_error("Unexpected graph changes after empty or rejected upload");
+		auto const& [handle, data] = uploads.front().m_BufferDataUploads.front();
+		if (handle.GetExternalManagedBuffer() != buffer.GetExternalManagedBuffer() ||
+			data.dataIndex || data.dstOffset || !data.copied || data.pData || data.storage || data.dataSize != prefix.size())
+			throw std::runtime_error("Existing upload was modified");
+	}
+
+	void CheckWriterRollback(Instance& device)
+	{
+		struct Interrupted {};
+		static thread_local GPUGraph const* writing;
+		static thread_local unsigned calls;
+		auto writer = [](std::span<uint32_t const> records, std::span<unsigned char> bytes) {
+			if (records.size() != 2 || bytes.size() != records.size_bytes() ||
+				writing->PendingUploadBytes() != bytes.size())
+				throw std::runtime_error("Writer did not receive one complete pending batch");
+			std::memcpy(bytes.data(), records.data(), sizeof(uint32_t));
+			if (++calls == 1) throw Interrupted{};
+			std::memcpy(bytes.data() + sizeof(uint32_t), records.data() + 1, sizeof(uint32_t));
+		};
+		auto block = device.backend.CreateShaderStruct("Shared::TypedScene");
+		auto weights = ShaderBuffer<uint32_t>::Create(device.backend, block, "weights", 3, writer);
+		BufferHandle erased(weights.Resource());
+		auto graph = device.backend.CreateRecordingGraph();
+		graph->ScheduleData(erased, prefix.data(), prefix.size());
+		CheckPrefix(*graph, erased);
+		std::array<uint32_t, 2> values{0x81234567u, 0xfedcba98u};
+		Reject([&] { graph->ScheduleData(erased, values); }, {"typed shader buffer"});
+		CheckPrefix(*graph, erased);
+		Reject([&] { graph->AllocAndUploadBuffer(erased, values); }, {"typed shader buffer"});
+		CheckPrefix(*graph, erased);
+		writing = graph.get();
+		calls = 0;
+		try
+		{
+			graph->ScheduleData(weights, values, 1);
+			throw std::runtime_error("Writer exception was swallowed");
+		}
+		catch (Interrupted const&) {}
+		CheckPrefix(*graph, erased);
+		graph->ScheduleData(weights, values, 1);
+		writing = nullptr;
+		auto const& uploads = graph->GetDataTransfers().at(0).m_BufferDataUploads;
+		auto const& [handle, data] = uploads.at(1);
+		if (calls != 2 || graph->PendingUploadBytes() || graph->GetGraphStages().size() != 1 ||
+			uploads.size() != 2 || handle.GetExternalManagedBuffer() != weights.Resource() ||
+			!data.storage || data.pData != data.storage.get() || data.copied || data.dstOffset != 4 ||
+			data.dataSize != sizeof(values) || std::memcmp(data.pData, values.data(), sizeof(values)))
+			throw std::runtime_error("Writer retry did not publish exactly one complete owned batch");
+		CA_LOG("[TestShaderObjects] {} interrupted with 8 pending bytes, rolled back and retried",
+			device.layout.layout->target);
+	}
+
+	void CheckTypedUploads(Instance& device, Instance& other, fs::path const& root, bool vulkan)
+	{
+		CheckBufferLayouts(device);
+		CheckWriterRollback(device);
+
+		auto target = Probe::CreateObjects(device.backend, "Shared", 3);
+		auto foreign = Probe::CreateObjects(other.backend, "Shared", 3);
+		auto old = Probe::CreateObjects(device.backend, "Other", 3);
+		auto graph = device.backend.CreateRecordingGraph();
+		auto block = device.backend.CreateShaderStruct("Shared::ProbeParameters");
+		BufferHandle erased(target.Resource());
+		block->SetBuffer("objects", erased);
+		graph->ScheduleData(erased, prefix.data(), prefix.size());
+		auto unchanged = [&] {
+			CheckPrefix(*graph, erased);
+			if (block->Parameters()->Field("objects").Buffer().GetExternalManagedBuffer() != target.Resource())
+				throw std::runtime_error("Rejected buffer replaced the current probe");
+		};
+		auto reject = [&](auto action, std::initializer_list<std::string_view> details) {
+			Reject(action, details);
+			unchanged();
+		};
+		auto outside = [&](auto action) {
+			try { action(); }
+			catch (std::out_of_range const& error)
+			{
+				if (std::string_view(error.what()).find("capacity") == std::string_view::npos) throw;
+				unchanged();
+				return;
+			}
+			throw std::runtime_error("Out-of-range shader upload accepted");
+		};
+
+		std::array<Record, 2> records{};
+		for (int i = 0; i != 2; ++i)
+		{
+			records[i].axes[2] = 10.f + i;
+			records[i].axes[3] = 20.f + i;
+			records[i].samples[2][1] = 30.f + i;
+			records[i].pair.weight = 40.f + i;
+		}
+		std::span<Record const> empty;
+		unchanged();
+		graph->ScheduleData(target, empty, 3);
+		unchanged();
+		outside([&] { graph->ScheduleData(target, empty, 4); });
+		outside([&] { graph->ScheduleData(target, records, 2); });
+		outside([&] { graph->ScheduleData(target, records, UINT64_MAX); });
+		// Exercise excessive record counts without constructing an invalid span.
+		outside([&] { graph->ReserveShaderUpload(target.Resource(), UINT64_MAX, 1); });
+		for (uint64_t capacity : {uint64_t{0}, uint64_t{UINT32_MAX} + 1, uint64_t{UINT64_MAX}})
+			reject([&] { Probe::CreateObjects(device.backend, "Shared", capacity); },
+				{"probe->.objects", "invalid shader buffer capacity"});
+		reject([&] { graph->ReserveShaderUpload(device.values.GetExternalManagedBuffer(), 0, 0); },
+			{"shader buffer identity"});
+		reject([&] { graph->ScheduleData(foreign, empty); }, {"probe->.objects", "foreign shader buffer"});
+		reject([&] { graph->ScheduleData(foreign, records); }, {"probe->.objects", "foreign shader buffer"});
+		reject([&] { block->SetBuffer("objects", BufferHandle(foreign.Resource())); }, {"probe->.objects", "owner"});
+		reject([&] { block->SetBuffer("objects", BufferHandle(old.Resource())); },
+			{"probe->.objects", "shader buffer generation"});
+
+		// Republish the same bytes under the same name. Only the generation changes.
+		auto previous = device.mounts.AcquireShaderLibrary("Other");
+		auto file = root / "assets" / (vulkan ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
+		auto replacement = device.mounts.ReplaceShaderLibrary("Other", previous, file, ShaderManifestPath(file));
+		auto current = device.mounts.AcquireShaderLibrary("Other");
+		if (!replacement || !current || current == previous || current->digest != previous->digest)
+			throw std::runtime_error("Expected a new generation of identical bytes: " + replacement.error);
+		reject([&] { graph->ScheduleData(old, empty); }, {"probe->.objects", "stale"});
+		reject([&] { graph->ScheduleData(old, records); }, {"probe->.objects", "stale"});
+		auto updated = device.backend.CreateShaderStruct("Other::ProbeParameters");
+		auto fresh = Probe::CreateObjects(device.backend, "Other", 3);
+		updated->SetBuffer("objects", BufferHandle(fresh.Resource()));
+		reject([&] { updated->SetBuffer("objects", BufferHandle(old.Resource())); },
+			{"probe->.objects", "shader buffer generation"});
+		if (updated->Parameters()->Field("objects").Buffer().GetExternalManagedBuffer() != fresh.Resource())
+			throw std::runtime_error("Stale target replaced the new generation");
+		graph->ScheduleData(fresh, empty);
+		unchanged();
+
+		graph->ScheduleData(target, records, 1);
+		records = {};
+		constexpr std::array<unsigned char, 4> suffix{0x90, 0xab, 0xcd, 0xef};
+		graph->ScheduleData(erased, suffix.data(), suffix.size(), 4);
+		::shader_upload_tests::Check(*graph, vulkan);
+		CA_LOG("[TestShaderObjects] {} checked empty, overflow, owner and generation {} -> {}, stride={}",
+			device.layout.layout->target, previous->id, current->id, target.Stride());
+	}
+
 	void TypedObjects(Instance& vk, Instance& dx)
 	{
 		using Scene = Tester::Typed::Scene;
@@ -356,8 +599,7 @@ static void TestShaderObjects(TestContext& ctx)
 		"-" + std::to_string(GetTickCount64()));
 	WriteModules(root / "src");
 	fs::create_directories(root / "src/Shaders/Test");
-	fs::copy_file(fs::path(ctx.resourcePath).parent_path() / "Test/ShaderParameters/Typed/Shaders/Test/Typed.slang",
-		root / "src/Shaders/Test/Typed.slang");
+	fs::copy(fs::path(ctx.resourcePath).parent_path() / "Test/ShaderParameters/Typed/Shaders/Test", root / "src/Shaders/Test");
 	{
 		fs::create_directories(root / "drift/Shaders/Test");
 		std::ifstream input(root / "src/Shaders/Test/Typed.slang");
@@ -390,6 +632,8 @@ static void TestShaderObjects(TestContext& ctx)
 	dx.CheckVariants();
 	vk.CheckFailures(dx);
 	dx.CheckFailures(vk);
+	CheckTypedUploads(vk, dx, root, true);
+	CheckTypedUploads(dx, vk, root, false);
 	vk.block.reset();
 	dx.block->SetValue("gain", ++dx.gain);
 	dx.Verify();

@@ -12044,6 +12044,7 @@ namespace bindemit
                 const std::string bindingsName = shape.name + "Bindings";
                 const std::string leaseName = shape.name + "Lease";
                 const std::string callsName = shape.name + "Calls";
+                const bool gpuGraph = shape.qualifiedName == "graphics_backend::GPUGraph";
                 const bool shaderParameters = shape.qualifiedName == "graphics_backend::ShaderStruct";
 
                 auto toSurface = [](std::string const& bare, bool pointer) -> std::string
@@ -12218,6 +12219,7 @@ namespace bindemit
                 }
                 cs += "        public delegate* unmanaged<void*, ulong, void> Release;\n";
                 cs += "        public bool Disposed;\n";
+                if (gpuGraph) cs += "        internal bool WritingUpload;\n";
                 if (shaderParameters)
                 {
                     // The recorder owns a private lease. The finalizer must not clear the
@@ -12271,7 +12273,6 @@ namespace bindemit
                     cs += "            }\n        }\n";
                 }
                 std::string surfaceClass;
-                const bool gpuGraph = shape.qualifiedName == "graphics_backend::GPUGraph";
                 surfaceClass += shaderParameters || gpuGraph ? "    public sealed partial class " : "    public sealed class ";
                 surfaceClass += shape.name + " : IDisposable\n    {\n";
                 if (gpuGraph)
@@ -12327,7 +12328,9 @@ namespace bindemit
                 else
                 {
                     surfaceClass += "        /// <summary>释放这个对象持有的句柄（对应的 native 对象由实现决定是否销毁）</summary>\n";
-                    if (guarded) surfaceClass += "        public void Dispose() { Access?.Invoke(\"Dispose\"); m_lease.Dispose(); }\n";
+                    if (gpuGraph)
+                        surfaceClass += "        public void Dispose() { Access?.Invoke(\"Dispose\"); lock (m_lease) { if (m_lease.WritingUpload) throw new InvalidOperationException(\"Active graph upload\"); m_lease.Dispose(); } }\n";
+                    else if (guarded) surfaceClass += "        public void Dispose() { Access?.Invoke(\"Dispose\"); m_lease.Dispose(); }\n";
                     else if (shaderParameters) surfaceClass += "        public void Dispose() { m_lease.Dispose(); Released(); }\n";
                     else surfaceClass += "        public void Dispose() { m_lease.Dispose(); }\n";
                 }
@@ -13122,7 +13125,11 @@ namespace bindemit
 
                     // ---- 表面方法：一行转发（自返回方法转给 Calls 后返回 this）----
                     const std::string surfaceCallReturn = method.returnsSelfRef ? shape.name : callReturn;
-                    surfaceClass += "        public " + surfaceCallReturn + " " + surfaceSignature +
+                    // The managed API owns the reserve/write/finish scope. Never
+                    // export the transient pointer or its commit operation to scripts.
+                    const bool uploadBridge = gpuGraph &&
+                        (method.name == "ReserveShaderUpload" || method.name == "FinishShaderUpload");
+                    surfaceClass += (uploadBridge ? "        internal " : "        public ") + surfaceCallReturn + " " + surfaceSignature +
                                     "\n        {\n";
                     if (guarded)
                     {

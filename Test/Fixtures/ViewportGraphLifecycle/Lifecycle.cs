@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Scripting.Managed;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.GraphicsBackend;
@@ -106,10 +107,10 @@ public sealed class Lifecycle : IGameScript, IProjectRendering
             Observed("owned-" + ++ownedUses);
         }
 
-        private static void Reject(string action, Action attempt, bool swallow = false)
+        private static void Reject(string action, Action attempt, bool swallow = false, string reason = null)
         {
             try { attempt(); }
-            catch (InvalidOperationException ex)
+            catch (InvalidOperationException ex) when (reason == null || ex.Message == reason)
             {
                 Observed(action + "-rejected");
                 EngineLog.Write($"viewport-rejected {action}: {ex.Message}");
@@ -118,6 +119,31 @@ public sealed class Lifecycle : IGameScript, IProjectRendering
                 throw;
             }
             throw new Exception($"Forbidden operation succeeded: {action}");
+        }
+
+        private void CheckExpiredUpload(CRenderBackend device)
+        {
+            const string reason = "Expired viewport graph or color";
+            using var block = device.CreateShaderStruct("TestComputeBufferParams")
+                ?? throw new Exception("Missing TestComputeBufferParams");
+            int writes = 0;
+            float[] data = { 3.5f };
+            using var target = ShaderBuffer<float>.Create(device, block, "RWVertexBuffer", 1, (records, bytes) =>
+            {
+                ++writes;
+                MemoryMarshal.AsBytes(records).CopyTo(bytes);
+            });
+            using var active = GPUGraph.Create();
+            active.ScheduleData(target, data);
+            if (writes != 1 || active.PendingUploadBytes() != 0 || active.GetPassIndices().Length != 1)
+                throw new Exception("Live graph did not record a typed upload");
+
+            // Only the graph alias changes. Never inspect the expired graph's native storage.
+            Reject("expired-typed-upload", () => expired.ScheduleData(target, data), swallow: true, reason: reason);
+            if (writes != 1) throw new Exception("Expired graph entered the shader writer");
+            EngineLog.Write("viewport-typed-upload activeWrites=1 expiredWrites=0");
+            Reject("expired-upload", () => expired.ScheduleData(BufferHandle.FromName("expired"),
+                new byte[] { 1 }.AsSpan(), 0), reason: reason);
         }
 
         public bool Render(ViewportFrame frame)
@@ -195,9 +221,7 @@ public sealed class Lifecycle : IGameScript, IProjectRendering
                         Reject(action, () => frame.Clear(other, Vector4.One));
                     break;
                 case "expired-graph": Reject(action, () => expired.Rast(pass)); break;
-                case "expired-upload":
-                    Reject(action, () => expired.ScheduleData(BufferHandle.FromName("expired"), new byte[] { 1 }.AsSpan(), 0));
-                    break;
+                case "expired-upload": CheckExpiredUpload(frame.Device); break;
                 case "expired-execute": Reject(action, () => frame.Device.ExecuteGraph(expired)); break;
                 case "caught-expired":
                     // The intervening successful owned-1 frame retired this graph's native lease.

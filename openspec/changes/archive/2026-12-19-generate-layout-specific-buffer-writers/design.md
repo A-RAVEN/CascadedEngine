@@ -15,13 +15,15 @@ S11 · 按物理布局生成数据写入函数。LayoutProbe 同一份逻辑数�
 
 分离可直接放入数组、Span 和 ECS 的普通值类型与 S10 参数对象。CPU 值记录不附带后端、不要求特定 GPU 步长。以类型、字段语义、标量表示、内嵌顺序、转换规则和实际布局组成写入契约。两种语言各自为等价契约只生成一份实现，允许同一应用静态包含所有实现。不同逻辑类型即使字节数相同也不可误用。按目标或按 API 名单独分支都无法区分同一后端的多个容器。
 
-以下为拟新增的强类型重载，现有按字节 CreateGPUBuffer 和 ScheduleData 继续可用。
+缓冲创建入口放在生成的声明上，保留通用后端 API 与现有按字节 CreateGPUBuffer、ScheduleData。
 ```cpp
-auto a = vk->CreateGPUBuffer(Shader::Scene::Instances, count);
-auto b = dx->CreateGPUBuffer(Shader::Scene::Instances, count);
+auto a = Tester::Drawing::Probe::CreateObjects(*vk, "Shared", count);
+auto b = Tester::Drawing::Probe::CreateObjects(*dx, "Shared", count);
 vkGraph.ScheduleData(a, records);
 dxGraph.ScheduleData(b, records);
 ```
+C# 对应 `Tester.Drawing.Probe.CreateObjects(backend, "Shared", count)`。工厂验证声明和物理布局，缓冲实例保存批量写入委托，图只保留目标资源及写完的字节，未登记任何托管回调地址。手工提供的底层写入器须自行保证符合字段布局。
+
 声明携带逻辑元素类型、使用位置及库限定信息。后端按实际目标布局创建缓冲，保留元素大小、步长、实例和代际。上传时按目标缓冲已选的写入契约一次分派整个批次。缓存不得持有已卸载托管程序集的函数地址。绑定同一缓冲给另一槽时复核物理元素布局。不兼容时由同一份 CPU 数据分别创建，不默默重解释。
 
 连续复制要求 CPU 表示、字段语义、步长、主序与转换全部一致，填充字节可安全复制。否则生成按偏移、每层步长、矩阵间距和方向递归写入的代码，显式定义 bool、整数宽度、浮点和向量分量的目标表示。数学约定与存储主序独立，保留已有非对称矩阵的可见结果。批量写入图所拥有的上传区间并初始化所占填充，避免再复制完整转换数组。原始指针不得跨越调用方寿命。

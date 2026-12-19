@@ -41,7 +41,9 @@ def check_handle_names(text, *, bounded=True):
 
 
 def check_parameters(text):
-    for expected in ("verified shared child credential rejection",
+    for expected in ("verified legacy and typed matrix uploads",
+                     "verified ordered upload bytes and rollback stride=",
+                     "verified shared child credential rejection",
                      "managed rejected materials[2].albedo, index 3 and disposed child",
                      "managed snapshot textures=3,5,7 gain=0.375 weights=11"):
         if "[typed] " + expected not in text:
@@ -79,6 +81,7 @@ def managed_only_game(build, project):
     shutil.copytree(source / "Shaders", project / "Shaders")
     for game_file in (ROOT / "Test/Fixtures/GraphBuilders").glob("*.cs"):
         shutil.copyfile(game_file, project / game_file.name)
+    shutil.copyfile(source.parent / "Writers/LegacySceneColor.g.cs", project / "LegacySceneColor.g.cs")
     generate(manifest, build / "bin")
     generate(manifest, build / "bin", check=True)
     sdk = escape(str(build / "bin/Scripting.Managed.dll"))

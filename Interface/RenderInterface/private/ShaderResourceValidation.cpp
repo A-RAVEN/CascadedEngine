@@ -1,13 +1,24 @@
 #include "ShaderResourceValidation.h"
+#include <CRenderBackend.h>
 #include <GPUGraph.h>
-#include <ShaderTargetLayout.h>
+#include <ShaderLayoutContract.h>
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <stdexcept>
 #include <string_view>
 
 namespace graphics_backend
 {
+	namespace tl = ShaderCompilerSlang::target_layout;
+
+	struct GPUBuffer::ShaderLayout
+	{
+		ShaderLayoutRef field;
+		ShaderRecordingContext context;
+		CRenderBackend const* owner;
+	};
+
 	namespace
 	{
 		using ShaderCompilerSlang::target_layout::Node;
@@ -38,6 +49,35 @@ namespace graphics_backend
 				if (!ownership.Usage().HasAll(required)) Fail("incompatible resource usage");
 			}
 		};
+
+		ShaderLayoutRef BufferField(ShaderParameters* parameters, cacore::NameHash const& key)
+		{
+			if (!parameters) throw std::invalid_argument("Missing shader buffer layout");
+			auto field = parameters->Field(key.Get()).Layout();
+			auto const& n = field.Root();
+			auto const& nodes = field.layout->nodes;
+			if (n.kind != "resource" || n.resource != "structuredBuffer" ||
+				!n.elementStride || n.elementStride > UINT32_MAX ||
+				field.node + 1 >= nodes.size() || nodes[field.node + 1].parent != field.node ||
+				!nodes[field.node + 1].size || nodes[field.node + 1].size > n.elementStride)
+				throw std::invalid_argument(n.path + ": invalid structured buffer layout");
+			return field;
+		}
+
+		// Describe() omits nominal names for structural block compatibility.
+		// A typed buffer must also preserve the names of nested record types.
+		tl::Contract RecordContract(tl::Layout const& layout, uint64_t node)
+		{
+			auto result = tl::Describe(layout, node);
+			tl::wire::Encoder names{result.physical};
+			for (auto i = node; i < layout.nodes.size(); ++i)
+			{
+				auto const& n = layout.nodes[i];
+				if (i != node && (n.parent == tl::missing || n.parent < node)) break;
+				if (n.kind == "struct") names.Write(n.typeName);
+			}
+			return result;
+		}
 
 		// GPUTextureView uses zero and UINT32_MAX for all remaining subresources.
 		// Check before Sanitize(), which would clamp bad caller input to a valid range.
@@ -73,6 +113,142 @@ namespace graphics_backend
 			}
 			binding.Fail("invalid texture view shape");
 		}
+	}
+
+	bool ShaderStruct::MatchesBufferLayout(cacore::NameHash const& key, void const* contract, uint64_t size) const
+	{
+		if (!contract || size < 8) return false;
+		auto field = BufferField(parameters_.get(), key);
+		auto bytes = RecordContract(*field.layout, field.node + 1).physical;
+		tl::wire::Bytes prefix;
+		tl::wire::Encoder{prefix}.Write(field.Root().elementStride);
+		return size - 8 == bytes.size() && !std::memcmp(contract, prefix.data(), 8) &&
+			!std::memcmp(static_cast<unsigned char const*>(contract) + 8, bytes.data(), bytes.size());
+	}
+
+	uint32_t GPUBuffer::ShaderStride() const
+	{
+		return shaderLayout_ ? static_cast<uint32_t>(shaderLayout_->field.Root().elementStride) : 0;
+	}
+
+	void GPUGraph::CheckShaderUpload(GPUBuffer const& buffer) const
+	{
+		auto const& identity = buffer.shaderLayout_;
+		if (!identity || !ResourceOwnership(buffer).IsOwnedBy(identity->owner))
+			throw std::invalid_argument("Missing or expired shader buffer identity");
+		auto const& field = identity->field;
+		auto const& version = field.generation;
+		if (!version->Current() || (associated_ && !version->BelongsTo(source_)))
+			throw std::invalid_argument(field.Root().path + ": stale or foreign shader buffer");
+		for (auto const& [name, selected] : selected_)
+			if (!selected->BelongsTo(identity->context) || (name == field.library && selected != version))
+				throw std::invalid_argument(field.Root().path + ": conflicting recording context or version");
+		if (associated_) return;
+		// Legacy graphs can already contain captured programs without an
+		// explicit selection. Preserve old generations from the same instance.
+		auto checkOwner = [&](RecordedParameters const& record) {
+			auto const& program = record.RecordedProgram();
+			if (program && !program->BelongsTo(identity->context))
+				throw std::invalid_argument(field.Root().path + ": foreign recorded shader program");
+		};
+		for (auto const& pass : m_RenderPasses)
+			for (auto const& batch : pass.GetDrawCallBatches()) checkOwner(batch);
+		for (auto const& pass : m_ComputePasses)
+			for (auto const& dispatch : pass.dispatchs) checkOwner(dispatch);
+	}
+
+	void* GPUGraph::ReserveShaderUpload(castl::shared_ptr<GPUBuffer> const& buffer, uint64_t count, uint64_t first)
+	{
+		std::lock_guard lock(mutex_);
+		if (pending_.data) throw std::logic_error("A shader upload is already pending");
+		if (!buffer) throw std::invalid_argument("Missing shader buffer");
+		CheckShaderUpload(*buffer);
+		auto const& desc = buffer->GetDescriptor();
+		if (desc.stride != buffer->ShaderStride() || !desc.count || desc.count > SIZE_MAX / desc.stride ||
+			first > desc.count || count > desc.count - first)
+			throw std::out_of_range("Shader upload outside buffer capacity");
+		if (!count) return nullptr;
+		auto size = count * desc.stride;
+		pending_ = {buffer, std::make_shared<unsigned char[]>(size), first * desc.stride, size, std::this_thread::get_id()};
+		return pending_.data.get();
+	}
+
+	uint64_t GPUGraph::PendingUploadBytes() const
+	{
+		std::lock_guard lock(mutex_);
+		return pending_.size;
+	}
+
+	void GPUGraph::FinishShaderUpload(bool commit)
+	{
+		std::lock_guard lock(mutex_);
+		if (!pending_.data && !commit) return;
+		if (!pending_.data || pending_.thread != std::this_thread::get_id())
+			throw std::logic_error("No shader upload pending on this thread");
+		if (pending_.inWriter) throw std::logic_error("Cannot finish inside a shader writer");
+		// Take ownership before anything that may throw. Publication is either
+		// one insertion into an existing batch, or an entire new transfer stage.
+		auto upload = std::exchange(pending_, Reservation{});
+		if (!commit) return;
+		CheckShaderUpload(*upload.buffer);
+		auto ref = GPUDataTransfers::DataReference::Create(upload.data.get(), 0, upload.offset, upload.size, false);
+		ref.storage = std::move(upload.data);
+		auto entry = castl::make_pair(BufferHandle(upload.buffer), std::move(ref));
+		if (NeedsTransferStage())
+		{
+			GPUDataTransfers transfer;
+			transfer.m_BufferDataUploads.push_back(std::move(entry));
+			AppendStage(EGraphStageType::eTransferPass, m_DataTransfers, std::move(transfer));
+		}
+		else m_DataTransfers.back().m_BufferDataUploads.push_back(std::move(entry));
+		if (!associated_) BeginRecording(upload.buffer->shaderLayout_->context);
+	}
+
+	castl::shared_ptr<GPUBuffer> CRenderBackend::CreateShaderBuffer(castl::shared_ptr<ShaderStruct> const& block,
+		cacore::NameHash const& key, uint64_t count)
+	{
+		auto* mounts = dynamic_cast<IShaderLibraryMounts*>(this);
+		if (!mounts || !block || !block->Parameters() || !mounts->IsCurrent(block->Parameters()->Layout()))
+			throw std::invalid_argument("Missing, foreign or stale shader block");
+		auto field = BufferField(block->Parameters(), key);
+		auto const& n = field.Root();
+		Binding binding{n, key.Get()};
+		if (field.generation != block->Version() || !mounts->IsCurrent(field))
+			binding.Fail("foreign or stale shader layout");
+		if (!count || count > UINT32_MAX || count > SIZE_MAX / n.elementStride)
+			binding.Fail("invalid shader buffer capacity");
+		EBufferUsageFlags flags(EBufferUsage::eStructuredBuffer);
+		flags |= EBufferUsage::eDataDst;
+		if (binding.Writable()) flags |= EBufferUsage::eUnorderedAccess;
+		auto descriptor = GPUBufferDescriptor::Create(count, n.elementStride);
+		auto buffer = CreateGPUBuffer(descriptor, flags);
+		if (!buffer || buffer->GetDescriptor() != descriptor || !mounts->IsCurrent(field))
+			binding.Fail("shader buffer allocation failed or layout changed");
+		binding.CheckOwnership(*buffer, this, flags);
+		buffer->shaderLayout_ = std::make_shared<GPUBuffer::ShaderLayout>(
+			GPUBuffer::ShaderLayout{std::move(field), mounts->RecordingContext(), this});
+		return buffer;
+	}
+
+	void ValidateShaderBuffer(void const* owner, ShaderLayoutRef const& layout, uint64_t node,
+		BufferHandle const& buffer, GPUGraph const* graph)
+	{
+		auto const& n = layout.layout->nodes.at(node);
+		ValidateShaderBuffer(owner, n, buffer, graph);
+		auto external = buffer.GetExternalManagedBuffer();
+		if (!external || !external->shaderLayout_) return;
+		Binding binding{n, external->GetName()};
+		auto const& source = external->shaderLayout_->field;
+		// Frozen graphs may still execute their own generation after a reload.
+		if (source.generation != layout.generation || (!graph && !source.generation->Current()))
+			binding.Fail("stale or foreign shader buffer generation");
+		if (source.layout == layout.layout && source.node == node) return;
+		if (node + 1 >= layout.layout->nodes.size() || layout.layout->nodes[node + 1].parent != node)
+			binding.Fail("missing structured buffer element layout");
+		auto a = RecordContract(*source.layout, source.node + 1);
+		auto b = RecordContract(*layout.layout, node + 1);
+		if (a.logical != b.logical || a.physical != b.physical)
+			binding.Fail("incompatible shader buffer element layout");
 	}
 
 	void ValidateShaderBuffer(void const* owner, Node const& field, BufferHandle const& buffer, GPUGraph const* graph)

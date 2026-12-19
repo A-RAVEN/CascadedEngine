@@ -15151,6 +15151,7 @@ namespace
 		return rgba;
 	}
 
+#include "ShaderUploads.inc"
 #include "GeneratedGraphTest.inc"
 #include "GraphBindingsTest.inc"
 #if CA_DRAW_PREPARATION
@@ -25023,8 +25024,8 @@ int main(int argc, char* argv[])
         std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / fixture,
             shaders / fixture, std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestGeneratedGraph")
-            std::filesystem::copy_file(rootPath / "Test/ShaderParameters/Typed/Shaders/Test/Typed.slang",
-                shaders / "Typed.slang", std::filesystem::copy_options::overwrite_existing);
+            std::filesystem::copy(rootPath / "Test/ShaderParameters/Typed/Shaders/Test", shaders,
+                std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestGeneratedGraph")
             for (auto name : { "TestSnapshot.slang", "TestSnapshotRaster.slang" })
                 std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / name,
@@ -25098,6 +25099,17 @@ int main(int argc, char* argv[])
                 std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
             std::filesystem::copy(rootPath / "Samples/Mesh3D/CAResources/Shaders", shaderSource / "Shaders",
                 std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+        }
+        else if (graphLifecycle)
+        {
+            // Keep the existing viewport shaders and add a real structured buffer for the expired upload probe.
+            shaderSource = work / "content";
+            auto shaders = shaderSource / "Shaders";
+            std::filesystem::create_directories(shaders / "Test");
+            std::filesystem::copy(rootPath / "Samples/TwoPass2D/CAResources/Shaders", shaders,
+                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+            std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestComputeVertexBuffer.slang",
+                shaders / "Test/TestComputeVertexBuffer.slang", std::filesystem::copy_options::overwrite_existing);
         }
         else if (pipelineFixture) shaderSource = rootPath / "Samples/TwoPass2D/CAResources";
         else if (viewportFixture) shaderSource = rootPath / "Samples" / viewportProject / "CAResources";

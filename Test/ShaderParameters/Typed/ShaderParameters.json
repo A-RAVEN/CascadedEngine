@@ -5,6 +5,7 @@
   "output": "Typed.g.cs",
   "nativeOutput": "Typed.g.h",
   "shaders": [
+    { "module": "Shaders/Test/Probe.slang", "class": "Drawing" },
     { "module": "Shaders/Test/Typed.slang", "class": "Typed" }
   ]
 }

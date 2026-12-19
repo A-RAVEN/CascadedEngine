@@ -79,6 +79,7 @@ namespace graphics_backend
             [[noreturn]] void Fail(std::string const& reason) const;
         public:
             Node const& Type() const;
+            ShaderLayoutRef Layout() const;
             Number Offset() const { return offset; }
             Number Range() const { return range; }
             Number Index() const { return index; }

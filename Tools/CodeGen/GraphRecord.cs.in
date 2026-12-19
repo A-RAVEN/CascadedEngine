@@ -116,8 +116,68 @@ namespace Scripting.Generated.Bindings.GraphicsBackend
         }
     }
 
+    public delegate void ShaderWriter<T>(ReadOnlySpan<T> records, Span<byte> destination) where T : unmanaged;
+
+    // Writer and buffer share an explicit lifetime. There is no process-wide
+    // registry of delegates into a collectible project assembly.
+    public sealed class ShaderBuffer<T> : IDisposable where T : unmanaged
+    {
+        internal readonly ShaderWriter<T> Write;
+        public GPUBuffer Resource { get; }
+        public uint Stride { get; }
+        private ShaderBuffer(GPUBuffer resource, ShaderWriter<T> write)
+        {
+            Resource = resource;
+            Write = write;
+            Stride = resource.ShaderStride();
+        }
+
+        public static ShaderBuffer<T> Create(CRenderBackend device, ShaderStruct block, string key,
+            ulong count, ShaderWriter<T> writer)
+        {
+            ArgumentNullException.ThrowIfNull(writer);
+            var resource = device.CreateShaderBuffer(block, key, count);
+            try { return new ShaderBuffer<T>(resource, writer); }
+            catch { resource.Dispose(); throw; }
+        }
+
+        public static implicit operator GPUBuffer(ShaderBuffer<T> value) => value.Resource;
+        public void Dispose() => Resource.Dispose();
+    }
+
     public sealed partial class GPUGraph
     {
+        public unsafe GPUGraph ScheduleData<T>(ShaderBuffer<T> target, scoped ReadOnlySpan<T> records,
+                                                ulong first = 0) where T : unmanaged
+        {
+            Access?.Invoke("ScheduleData");
+            ArgumentNullException.ThrowIfNull(target);
+            int bytes = checked((int)(target.Stride * (ulong)records.Length));
+            lock (m_lease)
+            {
+                if (m_lease.WritingUpload) throw new InvalidOperationException("Active graph upload");
+                var destination = ReserveShaderUpload(target.Resource, (ulong)records.Length, first);
+                if (records.IsEmpty) return this;
+                if (destination == IntPtr.Zero) throw new InvalidOperationException("Missing graph upload storage");
+                m_lease.WritingUpload = true;
+                bool commit = false;
+                try
+                {
+                    target.Write(records, new Span<byte>((void*)destination, bytes));
+                    Access?.Invoke("ScheduleData");
+                    if (target.Resource.Disposed) throw new ObjectDisposedException(nameof(GPUBuffer));
+                    commit = true;
+                }
+                finally
+                {
+                    // Release even if the borrowed alias expires inside the writer.
+                    try { GPUGraphCalls.FinishShaderUpload(m_lease, commit); }
+                    finally { m_lease.WritingUpload = false; }
+                }
+            }
+            return this;
+        }
+
         // The legacy mirror is mutable up to AddPass/Rast/Comp. Resolve each
         // effective scope at that boundary, before any bytes reach native code.
         partial void ValidateParameters(object pass)

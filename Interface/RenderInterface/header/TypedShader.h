@@ -6,9 +6,55 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+
+namespace graphics_backend
+{
+    // Standalone numeric records keep their Slang shape, even for equally
+    // sized values. A field within a named record needs no additional tag.
+    template<class T, size_t N>
+    struct ShaderVector final : std::array<T, N> { using ShaderRecord = void; };
+
+    template<class T, size_t Rows, size_t Columns>
+    struct ShaderMatrix final : std::array<T, Rows * Columns> { using ShaderRecord = void; };
+
+    template<class T, size_t N>
+    struct ShaderArray final : std::array<T, N> { using ShaderRecord = void; };
+
+    // Generated factories select the writer from the declaration before
+    // allocation. An erased GPUBuffer cannot be wrapped back into a typed one.
+    template<class T>
+    class ShaderBuffer
+    {
+    public:
+        using Writer = void (*)(std::span<T const>, std::span<unsigned char>);
+
+        static ShaderBuffer Create(CRenderBackend& device, castl::shared_ptr<ShaderStruct> const& block,
+            char const* key, uint64_t count, Writer writer)
+        {
+            if (!key || !writer) throw std::invalid_argument("Missing shader buffer declaration or writer");
+            return ShaderBuffer(device.CreateShaderBuffer(block, key, count), writer);
+        }
+
+        castl::shared_ptr<GPUBuffer> Resource() const { return resource_; }
+        operator castl::shared_ptr<GPUBuffer>() const { return Resource(); }
+        uint32_t Stride() const { return resource_ ? resource_->ShaderStride() : 0; }
+
+    private:
+        friend class GPUGraph;
+        ShaderBuffer(castl::shared_ptr<GPUBuffer> resource, Writer writer)
+            : resource_(std::move(resource)), writer_(writer) {}
+        void Write(std::span<T const> records, std::span<unsigned char> destination) const
+        {
+            writer_(records, destination);
+        }
+        castl::shared_ptr<GPUBuffer> resource_;
+        Writer writer_;
+    };
+}
 
 namespace graphics_backend::typed_shader
 {

@@ -47,6 +47,15 @@ CPP = """#include "Library.g.h"
 using namespace graphics_backend;
 using namespace Tester;
 
+using Shape = Shapes::Shape;
+#define CHECK_SHAPE(Field, ...) static_assert(std::is_same_v<decltype(Shape::Create##Field( \\
+    std::declval<CRenderBackend&>(), "Project", 1)), ShaderBuffer<__VA_ARGS__>>)
+CHECK_SHAPE(V, ShaderVector<float, 4>);
+CHECK_SHAPE(A, ShaderMatrix<float, 2, 2>);
+CHECK_SHAPE(B, ShaderMatrix<float, 2, 3>);
+CHECK_SHAPE(C, ShaderMatrix<float, 3, 2>);
+#undef CHECK_SHAPE
+
 void Bind(CRenderBackend& device, DrawCallBatch& batch,
           castl::shared_ptr<GPUTexture> texture, castl::shared_ptr<GPUBuffer> buffer)
 {
@@ -210,6 +219,19 @@ def exercise_typed(project, binary):
                                 "struct TypedMaterial { Layer materials;")
             path.write_text(text, encoding="utf8")
         entries.append({"module": module, "class": path.stem})
+    (root / "Shaders/Shapes.slang").write_text("""
+struct ShapeInputs {
+    StructuredBuffer<float4> v;
+    StructuredBuffer<float2x2> a;
+    StructuredBuffer<float2x3> b;
+    StructuredBuffer<float3x2> c;
+};
+ParameterBlock<ShapeInputs> shape;
+[shader("fragment")] float4 frag() : SV_Target {
+    return shape.v[0] + shape.a[0][1][0] + shape.b[0][1][2] + shape.c[0][2][1];
+}
+""", encoding="utf8")
+    entries.append({"module": "Shaders/Shapes.slang", "class": "Shapes"})
     config = dict(version=2, root="Content", namespace="Tester", output="Game/Library.g.cs", shaders=entries)
     both = dict(config, nativeOutput="Native/Library.g.h")
     tool = [sys.executable, "-B", ROOT / "Tools/generate_shader_parameters.py", manifest, "--bin", binary]
@@ -226,6 +248,12 @@ def exercise_typed(project, binary):
         return message
 
     save(config)
+    reject("conflicting layout", tool)
+    # Independently authored samples both declared Root. Keep every array
+    # and member intact when combining them into this one positive project.
+    for module in ("Multi", "Mixed"):
+        path = root / f"Shaders/{module}.slang"
+        path.write_text(re.sub(r"\bRoot\b", module + "Root", path.read_text(encoding="utf8")), encoding="utf8")
     reject("missing or stale")
     check(not managed.parent.exists(), "--check created managed directory")
     command(tool, project)

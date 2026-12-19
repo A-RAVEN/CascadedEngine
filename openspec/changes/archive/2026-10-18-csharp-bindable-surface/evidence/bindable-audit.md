@@ -2,17 +2,17 @@
 
 **口径（csharp-native-direct-binding 任务 2.1 换面）**：审计面 = **进入绑定面的公开方法**——`CA_BIND` 接口里的公开成员函数（含非纯虚 virtual 与非虚公开方法；构造 / 析构 / 运算符不算），逐条取类体按访问标号切段后**只数 public 段**；模板方法只在同文件写了 `CA_BIND_INSTANTIATE(方法名, …)` 时计一次（生成器按声明展开具体槽，审计按方法名一行）。`CA_BIND_SKIP` 的方法仍要有行（结论写"不可绑 + 本轮未实现/理由"）。解析实现见 `Tools/CodeGen/check_bindable_audit.py` 的 `header_methods`。
 
-**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **171** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
+**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **177** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
-| `graphics_backend::CRenderBackend` | 18 | `Interface/RenderInterface/header/CRenderBackend.h` |
+| `graphics_backend::CRenderBackend` | 19 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::IReadbackToken` | 3 | `Interface/RenderInterface/header/CRenderBackend.h` |
-| `graphics_backend::GPUGraph` | 22 | `Interface/RenderInterface/header/GPUGraph.h` |
-| `graphics_backend::ShaderStruct` | 13 | `Interface/RenderInterface/header/ShaderStruct.h` |
+| `graphics_backend::GPUGraph` | 25 | `Interface/RenderInterface/header/GPUGraph.h` |
+| `graphics_backend::ShaderStruct` | 14 | `Interface/RenderInterface/header/ShaderStruct.h` |
 | `graphics_backend::GPUTexture` | 3 | `Interface/RenderInterface/header/GPUTexture.h` |
 | `graphics_backend::WindowHandle` | 3 | `Interface/RenderInterface/header/WindowHandle.h` |
-| `graphics_backend::GPUBuffer` | 3 | `Interface/RenderInterface/header/GPUBuffer.h` |
+| `graphics_backend::GPUBuffer` | 4 | `Interface/RenderInterface/header/GPUBuffer.h` |
 | `cawindow::IWindow` | 24 | `WindowSystem/header/CAWindow/WindowSystem.h` |
 | `cawindow::IWindowSystem` | 16 | `WindowSystem/header/CAWindow/WindowSystem.h` |
 | `resource_management::IResource` | 2 | `GeneralResources/header/CAResource/IResource.h` |
@@ -24,7 +24,7 @@
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **171** | |
+| **合计** | **177** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -55,6 +55,7 @@
 | `graphics_backend::CRenderBackend::CreateGPUTexture` | `GPUTextureDescriptor const&` + `ETextureAccessTypeFlags` | 描述符按 blittable 指针传；返回句柄 | 无 | 投影层句柄 | 可绑 | 同 CreateGPUBuffer | 返回 0 + 错误码 |
 | `graphics_backend::CRenderBackend::CreateRecordingGraph` | 无参数 → `castl::shared_ptr<GPUGraph>` | 目标实例的录制上下文，返回登记对象 | — | — | 可绑 | 追加时固定程序版本 | 错误码（原生异常） |
 | `graphics_backend::CRenderBackend::CreateDeclaredShaderStruct` | 三个 NameHash 与声明内存窗 | 限定类型、模块、使用位置和逻辑字段契约 | UTF-8 及调用期间固定的字节 | 投影层句柄 | 可绑 | 由目标实例选择版本并完整校验 | 错误码（原生异常 1016） |
+| `graphics_backend::CRenderBackend::CreateShaderBuffer` | ShaderStruct、字段路径及元素数 | 在指定实例上分配带版本和元素布局的缓冲 | 调用范围 | — | 可绑 | 强类型批量上传 | 1016 |
 | `graphics_backend::CRenderBackend::CreateShaderStruct` | `cacore::NameHash const&` → `castl::shared_ptr<ShaderStruct>` | 名称走 UTF-8 两段；返回 `ShaderStruct` 句柄（目标类型表） | 一次（名称） | 投影层句柄 | 可绑 | 按名创建时原生端检查歧义，失败时保留诊断 | 返回 0 + 错误码（原生异常 1016） |
 | `graphics_backend::CRenderBackend::FindShaderStructData` | `cacore::NameHash const&` → `ShaderCompilerSlang::ShaderStructData const*` | 记录两段式：`uint64 <M>Len(...)` + `Copy<M>(...)`，托管得序列化只读副本；空命中 `null` | 一次（整记录序列化） | 调用方给缓冲区 | 可绑 | ② 的返回位置**唯一例外**（design D8）；原 ② 结论按两段式通道重新归类 | 错误码（块头/载荷不符） |
 | `graphics_backend::CRenderBackend::FindShaderRootStructData` | `cacore::PathHash const&` → 同上 | 同 `FindShaderStructData` | 一次 | 调用方给缓冲区 | 可绑 | 同上（按着色器路径查根结构） | 错误码 |
@@ -68,6 +69,9 @@
 | `graphics_backend::IReadbackToken::IsReady` | `const`，返回 `bool` | `int32` | 无 | — | 可绑 | 布尔用 `int32` | 不失败 |
 | `graphics_backend::IReadbackToken::Reset` | 无参（幂等释放） | `void crb_token_reset(uint64)` | 无 | — | 可绑 | 幂等语义写进契约（重复调不报错） | 不失败 |
 | `graphics_backend::GPUGraph::AddPass` | `RenderPass const&`（记录：私有成员 + `vector<ImageHandle>` 值类容器、`ShaderStructDic` 映射、`vector<DrawCallBatch>`） → 链式自返回 | 记录走序列化块（D11 三类元素）；C ABI 是 `uint8_t const* + len`；托管表面返回同一图对象（链式） | 一次（整记录序列化） | 调用方给缓冲区 | 可绑 | D11：`AddPass(RenderPass const&)` 是四个渲染用例的**唯一建图入口**，SKIP 即功能回退；记录需要 `CA_CODEGEN_FRIEND(RenderPass)`（2.2 加，不改签名） | 错误码（块头/载荷/对象句柄） |
+| `graphics_backend::GPUGraph::ReserveShaderUpload` | GPUBuffer、元素数与首项 | 仅托管程序集内部接收临时写区指针，脚本使用受限 Span | 调用范围 | — | 可绑 | 强类型批量上传 | 1010 |
+| `graphics_backend::GPUGraph::FinishShaderUpload` | bool commit | 仅在托管桥内发布或回滚 | 调用范围 | — | 可绑 | 强类型批量上传 | 1010 |
+| `graphics_backend::GPUGraph::PendingUploadBytes` | 无参 | 查询未提交上传实际大小 | 调用范围 | — | 可绑 | 强类型批量上传 | 1010 |
 | `graphics_backend::GPUGraph::Rast` | 同 `AddPass(RenderPass const&)` | 同左 | 一次 | 调用方给缓冲区 | 可绑 | 同左（同一入口的别名） | 错误码 |
 | `graphics_backend::GPUGraph::AddPass` | `ComputeBatch const&`（记录：ShaderInfo + string + 三个 uint32 + vector<ComputeDispatch> + bool） → 链式自返回 | 记录走序列化块；托管返回同一图对象 | 一次 | 调用方给缓冲区 | 可绑 | 计算 pass 入口；记录字段若在生成期被判超界，本条改判并留修订记录（不在验收轮偷偷改） | 错误码 |
 | `graphics_backend::GPUGraph::Comp` | 同 `AddPass(ComputeBatch const&)` | 同左 | 一次 | 调用方给缓冲区 | 可绑 | 同左 | 错误码 |
@@ -92,6 +96,7 @@
 | `graphics_backend::ShaderStruct::SetValue` | `template<typename T> SetValue(NameHash const&, T const&, uint32_t)` | 显式实例化 `SetValue_float3` / `SetValue_float` / `SetValue_uint32_t`，托管出同名重载 | 一次（名称） | — | 可绑（实例化声明） | `CA_BIND_INSTANTIATE(SetValue, float3, float, uint32_t)` 保留数值语义，原生端按字段类型验证 | 错误码（原生异常 1015） |
 | `graphics_backend::ShaderStruct::ValidateComplete` | 无参 | 检查使用位置必填元素 | 无 | — | 可绑 | 提交前定位缺失元素 | 错误码（原生异常 1015） |
 | `graphics_backend::ShaderStruct::WriteLogical` | NameHash 路径、标量名及内存窗 | 紧密逻辑值 | 同步复制 | — | 可绑 | 校验坐标、类型、大小 | 错误码（原生异常 1015） |
+| `graphics_backend::ShaderStruct::MatchesBufferLayout` | 字段路径和物理契约内存窗 | 核对所属实例的结构化缓冲元素布局 | 调用范围 | — | 可绑 | 强类型批量上传 | 1015 |
 | `graphics_backend::ShaderStruct::ReadLogical` | NameHash 路径、标量名及分量序号 | 返回 uint64_t 位模式 | UTF-8 | — | 可绑 | 检查类型与下标 | 错误码（原生异常 1015） |
 | `graphics_backend::ShaderStruct::ReadFloat` | `NameHash const&, uint32_t` → `float` | 名称两段 + 索引，返回浮点标量 | 一次（名称） | — | 可绑 | 原生端验证字段类型和索引 | 错误码（原生异常 1015） |
 | `graphics_backend::ShaderStruct::Snapshot` | 无参数 → `castl::shared_ptr<ShaderStruct>` | 独立不可变版本，返回登记对象 | 一次（可达参数） | — | 可绑 | 托管录制时固定数据和资源 | 错误码（原生异常） |
@@ -108,6 +113,7 @@
 | `graphics_backend::WindowHandle::GetSizeSafe` | 返回 `uint2`（两个 `uint32_t` 的公开记录） | 记录镜像按值返回（`uint2C`） | 无 | — | 可绑 | 2.4（D12）：窗口尺寸从纯标量记录读，无句柄无容器 | 不失败 |
 | `graphics_backend::WindowHandle::GetBackbufferDescriptor` | 返回 `GPUTextureDescriptor const&` | 序列化只读副本（`Len` + `Copy`，与 D8 同族；`const&` 即非拥有别名） | 一次（整记录序列化） | 调用方给缓冲区 | 可绑 | 2.4（D12）：后台缓冲描述符，托管拿到副本 | 错误码（块头/载荷不符） |
 | `graphics_backend::WindowHandle::IsValid` | 非纯虚，返回 `bool` | `int32` | 无 | — | 可绑 | 2.4（D12）：非纯虚公开方法，批 A 既有形态 | 不失败 |
+| `graphics_backend::GPUBuffer::ShaderStride` | 无参 | 返回当前强类型缓冲的 uint32_t 步长，普通缓冲返回零 | 调用范围 | — | 可绑 | 强类型批量上传 | 无 |
 | `graphics_backend::GPUBuffer::GetDescriptor` | 返回 `GPUBufferDescriptor const&`（两个 `uint64_t` 公开记录） | 记录镜像按值返回（`GPUBufferDescriptorC`） | 无 | — | 可绑 | 7.1：缓冲描述符是非拥有只读别名，按公开记录镜像 | 不失败 |
 | `graphics_backend::GPUBuffer::SetName` | `castl::string const&` | 名称走 UTF-8 两段 | 一次（名称） | 调用方给缓冲区 | 可绑 | 7.1：与 GPUTexture 同名方法同形 | 错误码（空名/长度） |
 | `graphics_backend::GPUBuffer::GetName` | 返回 `castl::string const&` | 两段式 `<M>Len` + `Copy<M>` | 一次（名称） | 调用方给缓冲区 | 可绑 | 7.1：与 GPUTexture 同名方法同形 | 错误码 |

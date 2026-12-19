@@ -136,7 +136,23 @@ def check_rejections(layouts, drift, output, scratch):
         def rename_record(doc):
             compatible_type(doc)["element"]["name"] = reserved
         reject(reserved, rewrite(reserved, rename_record, both=True), "reserved record name", reserved)
-    reject("real LayoutProbe drift", drift, "axes", "offset")
+    def overlap(doc):
+        field = next(n for n in doc["targetLayout"]["nodes"] if n["path"].endswith(".nested"))
+        next(o for o in field["offsets"] if o["category"] == "byte")["index"] = 4
+
+    # Both old layouts may be identical while one authoritative use is corrupt.
+    reject("overlap in target layout", rewrite("overlap", overlap), "nested", "offset")
+    for key, value in (("alignment", 0), ("alignment", None), ("matrixStride", 13)):
+        def damage_axes(doc):
+            axes = next(n for n in doc["targetLayout"]["nodes"] if n["path"].endswith(".axes"))
+            if key == "matrixStride":
+                check(axes[key] == 12, "Unexpected DXIL matrix pitch before mutation")
+            axes[key] = value
+        probe = tuple(json.loads(path.read_bytes()) for path in drift)
+        damage_axes(probe[1])
+        changed = scratch / f"bad-{key}-{value}.json"
+        changed.write_text(json.dumps(probe[1]), encoding="utf8")
+        reject(f"damaged {key}", (drift[0], changed), "axes", "alignment" if key == "alignment" else "stride")
     reject("version mismatch", rewrite("version", lambda doc: doc.update(version=2)))
     reject("different source modules", rewrite("module", lambda doc: doc.update(module="Shaders/Different.slang")))
     reject("duplicate targets", (layouts[0], layouts[0]))
@@ -165,7 +181,7 @@ def check_rejections(layouts, drift, output, scratch):
     check(layouts[0].read_bytes() == input_bytes, "generator overwrote its input layout")
 
 
-def check_managed(project, assembly):
+def write_project(project, assembly):
     (project / "Checks.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -182,6 +198,43 @@ def check_managed(project, assembly):
   </ItemGroup>
 </Project>
 """, encoding="utf8")
+def check_translated(generated, bin_dir, project):
+    project.mkdir()
+    write_project(project, bin_dir / "Scripting.Managed.dll")
+    shutil.copyfile(generated, project / "Translated.g.cs")
+    (project / "Program.cs").write_text("""using System;
+using Checks;
+ProbeData[] records = new ProbeData[2];
+for (int i = 0; i < 2; ++i)
+{
+    records[i].Samples[2].Y = 4 + i;
+    records[i].Axes[2] = 7 + i;
+    records[i].Axes[3] = 10 + i;
+    records[i].Pair.Weight = 13 + i;
+}
+foreach (int stride in new[] {160, 140})
+{
+    var bytes = new byte[stride * 2];
+    if (stride == 160) ShaderWriters_LayoutProbe.Write0(records, bytes);
+    else ShaderWriters_LayoutProbe.Write1(records, bytes);
+    for (int i = 0; i < 2; ++i)
+    {
+        float Read(int offset) => BitConverter.ToSingle(bytes, i * stride + offset);
+        if (Read(100) != 4+i || Read(stride == 160 ? 120 : 112) != 7+i ||
+            Read(stride == 160 ? 128 : 116) != 10+i || Read(stride == 160 ? 152 : 136) != 13+i)
+            throw new Exception($"LayoutProbe offset error {stride} {i}");
+    }
+}
+Console.WriteLine("PASS LayoutProbe 160/140 two records");
+""", encoding="utf8")
+    command(["dotnet", "build", "Checks.csproj", "-c", "Release", "-p:Platform=AnyCPU", "--nologo", "-v:q"], project)
+    result = command(["dotnet", project / "bin/Release/net8.0/Checks.dll"], project)
+    check("PASS LayoutProbe 160/140 two records" in result, result)
+    print(result.strip())
+
+
+def check_managed(project, assembly):
+    write_project(project, assembly)
     shutil.copyfile(FIXTURE, project / "Program.cs")
     # vcvars64 sets Platform=x64, which otherwise adds an extra directory to the output path.
     build = ["dotnet", "build", "Checks.csproj", "-c", "Release", "-p:Platform=AnyCPU", "--nologo", "-v:q"]
@@ -219,6 +272,28 @@ def run(bin_dir):
         compatible_cs = project / "Compatible.g.cs"
         deterministic_source(scene, "SceneColor", scene_cs)
         deterministic_source(compatible, "Compatible", compatible_cs)
+        generated = base / "LayoutProbe.g.cs"
+        generate(drift, "LayoutProbe", generated)
+        check_translated(generated, bin_dir, base / "translated")
+        # A top-level ConstantBuffer has no parameter-v1 key, even when a
+        # sibling ParameterBlock has distinct per-target record layouts.
+        mixed = base / "mixed"
+        (mixed / "Shaders").mkdir(parents=True)
+        source = (PROBE / "Shaders/LayoutProbe.slang").read_text(encoding="utf8")
+        source = source.replace("ParameterBlock<ProbeParameters> probe;",
+            "ParameterBlock<ProbeParameters> probe;\nstruct Factor { float gain; }; ConstantBuffer<Factor> zFactor;")
+        source = source.replace("return probe.albedo", "return zFactor.gain * probe.albedo")
+        (mixed / "Shaders/LayoutProbe.slang").write_text(source, encoding="utf8")
+        pair = reflect_pair(binary, mixed, "Shaders/LayoutProbe.slang", base / "mixed-layouts")
+        for path in pair:
+            blocks = fields(json.loads(path.read_bytes())["layout"]["parameters"])
+            factor = blocks["zFactor"]["type"]
+            check(factor["kind"] == "constantBuffer" and "layoutKey" not in factor and
+                  blocks["probe"]["type"].get("layoutKey"), "missing mixed block fixture")
+        generate(pair, "LayoutProbe", generated)
+        check("class @ZFactor" in generated.read_text(encoding="utf8"), "omitted ConstantBuffer")
+        check_translated(generated, bin_dir, base / "combined")
+        print("PASS top-level ConstantBuffer with LayoutProbe")
         check_rejections(compatible, drift, compatible_cs, base / "rejections")
         check_managed(project, assembly)
         print("PASS dual-target compatibility, required resources, deterministic generation and preserved output")

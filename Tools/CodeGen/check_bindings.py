@@ -1677,7 +1677,7 @@ def check_alignment(product_dir: Path) -> list[str]:
             problems.append(f"  {interface}（表面层）：表面类不许是 static（它要有实例状态）")
         if "abstract" in modifiers:
             problems.append(f"  {interface}（表面层）：表面类不许是 abstract（空壳类不算通过）")
-        members = [name for name in PUBLIC_MEMBER_RE.findall(surface["body"]) if name != "Dispose"]
+        members = projected_members(short, surface, problems)
         skip = two_step_bases.get(interface, set())
         members = [name for name in members if name not in skip]
         expected = cpp_pairs.get(interface, [])
@@ -1763,6 +1763,18 @@ TYPE_DECL_RE = re.compile(
     r"[ \t]*\n?[ \t]*\{",
     re.M)
 PUBLIC_MEMBER_RE = re.compile(r"^[ \t]{8}public\s+[^=;{}]*?\b(\w+)\s*\(", re.M)
+
+
+def projected_members(interface, surface, problems):
+    members = [name for name in PUBLIC_MEMBER_RE.findall(surface["body"]) if name != "Dispose"]
+    if interface == "GPUGraph":
+        # These slots must exist but may only be used inside the scoped Span bridge.
+        for result, name in (("IntPtr", "ReserveShaderUpload"), ("void", "FinishShaderUpload")):
+            if name in members or len(re.findall(rf"\binternal {result} {name}\(", surface["body"])) != 1:
+                problems.append(f"  GPUGraph: expected one internal {result} {name}")
+            else:
+                members.append(name)
+    return members
 
 
 def class_body(text: str, class_name: str) -> str | None:
@@ -1906,7 +1918,7 @@ def check_surface(product_dir: Path) -> list[str]:
             problems.append(f"  {interface}：没有 `public sealed class {interface}Exception`")
         elif "Code" not in exceptions[0]["body"]:
             problems.append(f"  {interface}：{interface}Exception 里没有 `Code`")
-        members = [name for name in PUBLIC_MEMBER_RE.findall(surface["body"]) if name != "Dispose"]
+        members = projected_members(interface, surface, problems)
         # 成员数只在**真实接口**上判：夹具是「C++ → C ABI」那张表的 conformance 夹具，里面
         # 有一半形状（容器、镜像结构体、回调）本来就不在本轮的托管映射表里，生成器会打印
         # 「[托管表面] 跳过 …」并跳过它们（第二张矩阵的夹具由任务 5.7 另配）。
@@ -1951,7 +1963,7 @@ def check_surface(product_dir: Path) -> list[str]:
     return problems
 
 
-NATIVE_INTERFACES = {"CRenderBackend", "GPUGraph", "ShaderStruct", "GPUTexture"}
+NATIVE_INTERFACES = {"CRenderBackend", "GPUGraph", "ShaderStruct", "GPUTexture", "GPUBuffer"}
 NATIVE_METHOD_NAME_RE = re.compile(r"(\w+)\s*\(")
 
 

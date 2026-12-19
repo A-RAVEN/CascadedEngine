@@ -460,6 +460,8 @@ void TestGeneratedGraph(TestContext& ctx)
     std::cout << "[graph-upload] verified span copies after GC" << std::endl;
     CheckHandleNames(*borrow("namesSelf"));
     CheckParameters(ctx, borrow("parameterSelf"));
+    shader_upload_tests::CheckMatrices(*borrow("matricesSelf"), ctx.backendName == "vulkan");
+    shader_upload_tests::Check(*borrow("writerSelf"), ctx.backendName == "vulkan");
     {
         auto graph = borrow("typedSelf");
         Require(graph->GetRenderPasses().size() == 2, "missing managed shader scene");

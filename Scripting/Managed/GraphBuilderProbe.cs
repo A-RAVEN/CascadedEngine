@@ -26,6 +26,9 @@ internal static partial class GraphBuilderProbe
         record(device.Native, graphs.ToArray(), targets.Select(target => target.Image).ToArray());
         typed = device.Native.CreateRecordingGraph();
         modules.Get<Action<CRenderBackend, GPUGraph, ImageHandle>>()(device.Native, typed, targets[0].Image);
+        writer = device.Native.CreateRecordingGraph();
+        matrices = device.Native.CreateRecordingGraph();
+        modules.Get<Action<CRenderBackend, GPUGraph, GPUGraph>>()(device.Native, writer, matrices);
         RecordParameterGraph(modules, device.Native);
         VerifyRejectedRecords(graphs[2]);
         VerifyRecorder(device.Native, targets[0].Image);
@@ -35,10 +38,13 @@ internal static partial class GraphBuilderProbe
         EngineLog.Write("[graph-recorder] verified rollback, ownership and collection");
         EngineLog.Write($"[托管 读数] probe=generated-graph graphSelf={graphs[0].NativeSelf} " +
             $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf} " +
-            $"uploadSelf={uploads.NativeSelf} namesSelf={names.NativeSelf} parameterSelf={parameterGraph.NativeSelf} typedSelf={typed.NativeSelf}");
+            $"uploadSelf={uploads.NativeSelf} namesSelf={names.NativeSelf} parameterSelf={parameterGraph.NativeSelf} " +
+            $"typedSelf={typed.NativeSelf} writerSelf={writer.NativeSelf} matricesSelf={matrices.NativeSelf}");
     }
 
     private static GPUGraph typed;
+    private static GPUGraph writer;
+    private static GPUGraph matrices;
     private static GPUGraph uploads;
 
     // This graph is inspected after Tick and never submitted. Large offsets exercise the 64-bit ABI.
@@ -260,6 +266,10 @@ internal static partial class GraphBuilderProbe
 
     internal static void Release()
     {
+        matrices?.Dispose();
+        matrices = null;
+        writer?.Dispose();
+        writer = null;
         typed?.Dispose();
         typed = null;
         parameterGraph?.Dispose();

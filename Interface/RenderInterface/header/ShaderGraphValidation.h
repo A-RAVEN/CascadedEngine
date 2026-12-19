@@ -58,6 +58,17 @@ namespace graphics_backend
 		};
 		try
 		{
+			// Upload-only graphs have no program or parameter block whose
+			// validation could otherwise catch a foreign backend instance.
+			if (graph.PendingUploadBytes()) throw std::invalid_argument("Unfinished shader upload");
+			for (auto const& stage : graph.GetDataTransfers())
+				for (auto const& [handle, data] : stage.m_BufferDataUploads)
+					if (data.storage)
+					{
+						auto buffer = handle.GetExternalManagedBuffer();
+						if (!buffer || !ResourceOwnership(*buffer).IsOwnedBy(device))
+							throw std::invalid_argument("Foreign shader upload destination");
+					}
 			for (auto const& pass : graph.GetRenderPasses())
 				for (auto const& batch : pass.GetDrawCallBatches())
 					if (!validate(batch.pipelineStateDesc.m_ShaderInfo.isValid() ? batch.pipelineStateDesc.m_ShaderInfo :

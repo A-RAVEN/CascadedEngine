@@ -18,12 +18,40 @@
 #include <CVertexInputDescriptor.h>
 #include <utility>
 #include <mutex>
+#include <thread>
+#include <span>
+#include <type_traits>
 #include <map>
 #include <algorithm>
 
 namespace graphics_backend
 {
-	namespace detail { struct GraphRecordTransfer; }
+	template<class T> class ShaderBuffer;
+	namespace detail
+	{
+		struct GraphRecordTransfer;
+
+		template<class T>
+		consteval bool ContainsShaderRecord()
+		{
+			using U = std::remove_cvref_t<T>;
+			if constexpr (requires { typename U::ShaderRecord; }) return true;
+			else if constexpr (std::is_array_v<U>) return ContainsShaderRecord<std::remove_extent_t<U>>();
+			else if constexpr (requires { typename U::value_type; std::declval<U const&>().data(); })
+			{
+				if constexpr (!std::is_same_v<typename U::value_type, U>)
+					return ContainsShaderRecord<typename U::value_type>();
+			}
+			return false;
+		}
+
+		template<class T>
+		concept ByteUploadContainer = requires(T const& values) {
+			values.data();
+			values.size();
+			values[0];
+		} && (!ContainsShaderRecord<decltype(*std::declval<T const&>().data())>());
+	}
 	//using VertexInputBufferMap = castl::unordered_map<cacore::HashObj<VertexInputsDescriptor>, BufferHandle>;
 	using ShaderStructDic = castl::unordered_map<cacore::NameHash, castl::shared_ptr<ShaderStruct>>;
 
@@ -650,9 +678,11 @@ namespace graphics_backend
 			uint64_t dstOffset;
 			uint64_t dataSize;
 			bool copied;
+			// Graph-owned uploads keep their address across graph and stage copies.
+			std::shared_ptr<unsigned char const[]> storage;
 			static DataReference Create(void const* pData, uint64_t dataIndex, uint64_t dstOffset, uint64_t dataSize, bool copied)
 			{
-				DataReference result{ pData, dataIndex, dstOffset, dataSize, copied };
+				DataReference result{ pData, dataIndex, dstOffset, dataSize, copied, {} };
 				return result;
 			}
 		};
@@ -744,6 +774,17 @@ namespace graphics_backend
 		mutable std::mutex mutex_;
 		mutable std::map<std::string, ShaderLibraryVersion> selected_;
 		friend class CRenderBackend;
+		friend class GPUGraph;
+		// Hold the target and the uncommitted bytes separately from published
+		// stages. The same lock protects the recording context and reservation.
+		struct Reservation
+		{
+			castl::shared_ptr<GPUBuffer> buffer;
+			std::shared_ptr<unsigned char[]> data;
+			uint64_t offset = 0, size = 0;
+			std::thread::id thread;
+			bool inWriter = false;
+		} pending_;
 		ShaderRecordingContext source_;
 		bool associated_ = false;
 		void BeginRecording(ShaderRecordingContext source)
@@ -784,6 +825,7 @@ namespace graphics_backend
 		GraphShaderVersions(GraphShaderVersions const& rhs)
 		{
 			std::lock_guard lock(rhs.mutex_);
+			if (rhs.pending_.data) throw std::logic_error("Cannot copy a graph during a shader upload");
 			selected_ = rhs.selected_;
 			source_ = rhs.source_;
 			associated_ = rhs.associated_;
@@ -792,6 +834,7 @@ namespace graphics_backend
 		{
 			if (this == &rhs) return *this;
 			std::scoped_lock lock(mutex_, rhs.mutex_);
+			if (pending_.data || rhs.pending_.data) throw std::logic_error("Cannot assign a graph during a shader upload");
 			selected_ = rhs.selected_;
 			source_ = rhs.source_;
 			associated_ = rhs.associated_;
@@ -869,15 +912,44 @@ namespace graphics_backend
 		//Data Transition
 		inline GPUGraph& ScheduleData(ImageHandle const& imageHandle, void const* data, uint64_t size, uint64_t offset = 0, CA_BIND_REQUIRE_COPY bool copy = true);
 		inline GPUGraph& ScheduleData(BufferHandle const& bufferHandle, void const* data, uint64_t size, uint64_t offset = 0, CA_BIND_REQUIRE_COPY bool copy = true);
-		template<typename TVector>
+		// Non-empty reservations are exclusive until Finish on this same
+		// thread. Keep the graph alive and do not retain the pointer past Finish.
+		void* ReserveShaderUpload(castl::shared_ptr<GPUBuffer> const& buffer, uint64_t count, uint64_t first);
+		void FinishShaderUpload(bool commit);
+		uint64_t PendingUploadBytes() const;
+		template<class T>
+		GPUGraph& ScheduleData(ShaderBuffer<T> const& target, std::span<std::type_identity_t<T> const> records,
+			uint64_t first = 0)
+		{
+			auto* data = static_cast<unsigned char*>(ReserveShaderUpload(target.Resource(), records.size(), first));
+			if (!data) return *this;
+			// Only the reserving thread may access this flag. Reject a nested
+			// Finish from a writer before it can invalidate the active span.
+			pending_.inWriter = true;
+			try
+			{
+				target.Write(records, {data, records.size() * target.Stride()});
+			}
+			catch (...)
+			{
+				pending_.inWriter = false;
+				FinishShaderUpload(false);
+				throw;
+			}
+			pending_.inWriter = false;
+			FinishShaderUpload(true);
+			return *this;
+		}
+		template<detail::ByteUploadContainer TVector>
 		GPUGraph& ScheduleData(ImageHandle const& imageHandle, TVector const& imageVector)
 		{
 			ScheduleData(imageHandle, imageVector.data(), imageVector.size() * sizeof(imageVector[0]));
 			return *this;
 		}
-		template<typename TVector>
+		template<detail::ByteUploadContainer TVector>
 		GPUGraph& ScheduleData(BufferHandle const& bufferHandle, TVector const& bufferVector)
 		{
+			RequireByteUploadTarget(bufferHandle);
 			ScheduleData(bufferHandle, bufferVector.data(), bufferVector.size() * sizeof(bufferVector[0]));
 			return *this;
 		}
@@ -894,9 +966,10 @@ namespace graphics_backend
 			return *this;
 		}
 		inline GPUGraph& Finalize(ImageHandle const& imageHandle, ETextureAccessType textureUsage);
-		template<typename TVector>
+		template<detail::ByteUploadContainer TVector>
 		GPUGraph& AllocAndUploadBuffer(BufferHandle const& bufferHandle, TVector const& bufferVector)
 		{
+			RequireByteUploadTarget(bufferHandle);
 			AllocBuffer(bufferHandle, GPUBufferDescriptor::Create(bufferVector.size(), sizeof(bufferVector[0])));
 			ScheduleData(bufferHandle, bufferVector.data(), bufferVector.size() * sizeof(bufferVector[0]));
 			return *this;
@@ -928,6 +1001,14 @@ namespace graphics_backend
 		//castl::vector<ImageHandle> const& GetPresentBackBuffers() const { return m_PresentBackBuffers; }
 	private:
 		friend struct detail::GraphRecordTransfer;
+		void CheckShaderUpload(GPUBuffer const& buffer) const;
+		static void RequireByteUploadTarget(BufferHandle const& handle)
+		{
+			// Scalar records have no ShaderRecord tag. Erasing their target
+			// must not select the convenience overload based on sizeof.
+			if (auto buffer = handle.GetExternalManagedBuffer(); buffer && buffer->ShaderStride())
+				throw std::invalid_argument("Use a typed shader buffer or explicit bytes");
+		}
 		// Both native snapshots and decoded records publish the same three entries.
 		// Append the pass last so a failed insertion cannot leave a partial stage.
 		template<class Pass>
@@ -970,15 +1051,14 @@ namespace graphics_backend
 		//Data Syncs
 		friend GPUGraph& CopyExternalTexture(GPUGraph&, ExternalTextureBorrow const&, ImageHandle const&,
 		                                     castl::shared_ptr<TextureRegionReadback>);
+		bool NeedsTransferStage() const
+		{
+			return m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass ||
+			    !m_DataTransfers.back().m_ExternalTextureTransfers.empty();
+		}
 		GPUDataTransfers& CurrentTransfer()
 		{
-			if (m_StageTypes.empty() || m_StageTypes.back() != EGraphStageType::eTransferPass ||
-			    !m_DataTransfers.back().m_ExternalTextureTransfers.empty())
-			{
-				m_StageTypes.push_back(EGraphStageType::eTransferPass);
-				m_PassIndices.push_back(static_cast<uint32_t>(m_DataTransfers.size()));
-				m_DataTransfers.emplace_back();
-			}
+			if (NeedsTransferStage()) AppendStage(EGraphStageType::eTransferPass, m_DataTransfers, GPUDataTransfers{});
 			return m_DataTransfers.back();
 		}
 		castl::vector<GPUDataTransfers> m_DataTransfers;
@@ -996,7 +1076,7 @@ namespace graphics_backend
 		//castl::vector<ImageHandle> m_PresentBackBuffers;
 	};
 	// 模板形态与返回位置记录容器的排除（csharp-native-direct-binding 2.2）：每条带理由。
-	// `ScheduleData` 的两条模板便利形态**不写 SKIP**：按名字写的跳过会把同名的两条内存窗重载
+	// `ScheduleData` 的模板便利形态**不写 SKIP**：按名字写的跳过会把同名的两条内存窗重载
 	// （D2 的字节上传通道）一起排掉；模板形态由生成器的"同名已有可绑非模板实现 ⇒ 自动排除"处理。
 	CA_BIND_SKIP(AllocAndUploadBuffer, "① 模板方法：便利方法（AllocBuffer + ScheduleData 组合），本批不绑")
 	CA_BIND_SKIP(GetRenderPasses, "本轮未实现：返回位置的记录容器（D11 只定义记录输入方向）")

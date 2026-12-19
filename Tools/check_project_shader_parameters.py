@@ -8,7 +8,7 @@ import tempfile
 
 from check_shader_compatibility import COMPATIBLE, scene_variants, write_scene
 from check_shader_layouts import MODULE, PROBE, ROOT, check
-from check_shader_parameters import check_managed, command
+from check_shader_parameters import check_managed, check_translated, command
 from check_typed_project import exercise_typed
 from generate_shader_parameters import DEFAULT_BIN, owned
 
@@ -86,10 +86,21 @@ def exercise(base, binary):
         conflict = (PROBE / COMPATIBLE).read_text(encoding="utf8").replace("ProbeData", name)
         (content / module).write_text(conflict, encoding="utf8")
         reject(f"reserved record name {name}", dict(config, shaders=[a, dict(b, module=module)]))
-    for module, message in [("Broken", "Broken.slang"), ("FieldDrift", "conflicting layout"),
-                            ("LayoutProbe", "spirv=")]:
+    for module, message in [("Broken", "Broken.slang"), ("FieldDrift", "conflicting layout")]:
         last = {"module": f"Shaders/{module}.slang", "class": "ZLast"}
         reject(message, dict(config, shaders=[a, last]))
+    probe = {"module": "Shaders/LayoutProbe.slang", "class": "LayoutProbe"}
+    save(dict(config, shaders=[a, probe]))
+    command(tool, base)
+    command(verify, base)
+    check_translated(output, binary, base / "translated")
+    reject("conflicting layout for ProbeParameters", dict(config, shaders=[b, probe]))
+    reject("conflicting member ProbeData", dict(config, shaders=[{**a, "class": "ProbeData"}, probe]))
+    save(dict(config, version=2, shaders=[a, {"module": "Shaders/ColumnMajor.slang", "class": "Alternate"}]))
+    command(tool, base)
+    command(verify, base)
+    drift = {"module": "Shaders/FieldDrift.slang", "class": "ZLast"}
+    reject("conflicting layout", dict(config, version=2, shaders=[a, drift]))
     same = {"module": "Shaders/ColorOnly.slang", "class": "Alternate"}
     reject("missing or stale", dict(config, shaders=[a, same]), verify)
     command(tool, base)

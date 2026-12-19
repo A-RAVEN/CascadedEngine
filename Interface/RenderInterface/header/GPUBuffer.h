@@ -8,6 +8,10 @@
 
 namespace graphics_backend
 {
+	struct ShaderLayoutRef;
+	class GPUGraph;
+	class BufferHandle;
+
 	// Reflects this type into the generated metadata (reflection / serialization / hash). The marker
 	// binds to the FIRST file- or namespace-scope type that follows it.
 	CA_REFLECT(serializable)
@@ -34,6 +38,7 @@ namespace graphics_backend
 	{
 	public:
 		virtual GPUBufferDescriptor const& GetDescriptor() const = 0;
+		uint32_t ShaderStride() const;
 		virtual void SetName(castl::string const& name) = 0;
 		virtual castl::string const& GetName() const = 0;
 		friend GPUResourceOwnership<EBufferUsageFlags> const& ResourceOwnership(GPUBuffer const& resource)
@@ -42,6 +47,10 @@ namespace graphics_backend
 		}
 	private:
 		friend class CRenderBackend;
+		friend class GPUGraph;
+		friend void ValidateShaderBuffer(void const*, ShaderLayoutRef const&, uint64_t, BufferHandle const&, GPUGraph const*);
+		struct ShaderLayout;
+		std::shared_ptr<ShaderLayout const> shaderLayout_;
 		GPUResourceOwnership<EBufferUsageFlags> m_ResourceOwnership;
 	};
 }

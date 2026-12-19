@@ -436,6 +436,7 @@ graphics_backend::CRenderBackend	forward	144	live	ResolveTargetHandle	ResolveTar
 graphics_backend::CRenderBackend	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 graphics_backend::CRenderBackend	forward	160	live	CreateRecordingGraph	CreateRecordingGraph	graphics_backend::CRenderBackend::CreateRecordingGraph() -> std::shared_ptr<graphics_backend::GPUGraph>
 graphics_backend::CRenderBackend	forward	168	live	CreateDeclaredShaderStruct	CreateDeclaredShaderStruct	graphics_backend::CRenderBackend::CreateDeclaredShaderStruct(const cacore::NameHash &,const cacore::NameHash &,const cacore::NameHash &,const void *,unsigned long long) -> std::shared_ptr<graphics_backend::ShaderStruct>
+graphics_backend::CRenderBackend	forward	176	live	CreateShaderBuffer	CreateShaderBuffer	graphics_backend::CRenderBackend::CreateShaderBuffer(const std::shared_ptr<graphics_backend::ShaderStruct> &,const cacore::NameHash &,unsigned long long) -> std::shared_ptr<graphics_backend::GPUBuffer>
 graphics_backend::GPUBuffer	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUBuffer	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUBuffer	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -446,6 +447,7 @@ graphics_backend::GPUBuffer	forward	56	live	GetName	GetNameLen	graphics_backend:
 graphics_backend::GPUBuffer	forward	64	live	GetName	CopyGetName	graphics_backend::GPUBuffer::GetName() const -> const std::basic_string<char> &
 graphics_backend::GPUBuffer	forward	72	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 graphics_backend::GPUBuffer	forward	80	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+graphics_backend::GPUBuffer	forward	88	live	ShaderStride	ShaderStride	graphics_backend::GPUBuffer::ShaderStride() const -> unsigned int
 graphics_backend::GPUGraph	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUGraph	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUGraph	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -467,6 +469,9 @@ graphics_backend::GPUGraph	forward	144	live	ResolveTargetHandle	ResolveTargetHan
 graphics_backend::GPUGraph	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 graphics_backend::GPUGraph	forward	160	live	StoresExternalColor	StoresExternalColor	graphics_backend::GPUGraph::StoresExternalColor(const graphics_backend::ImageHandle &) const -> bool
 graphics_backend::GPUGraph	forward	168	live	HasPresentation	HasPresentation	graphics_backend::GPUGraph::HasPresentation() const -> bool
+graphics_backend::GPUGraph	forward	176	live	ReserveShaderUpload	ReserveShaderUpload	graphics_backend::GPUGraph::ReserveShaderUpload(const std::shared_ptr<graphics_backend::GPUBuffer> &,unsigned long long,unsigned long long) -> void *
+graphics_backend::GPUGraph	forward	184	live	FinishShaderUpload	FinishShaderUpload	graphics_backend::GPUGraph::FinishShaderUpload(bool) -> void
+graphics_backend::GPUGraph	forward	192	live	PendingUploadBytes	PendingUploadBytes	graphics_backend::GPUGraph::PendingUploadBytes() const -> unsigned long long
 graphics_backend::GPUTexture	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUTexture	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUTexture	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -497,6 +502,7 @@ graphics_backend::ShaderStruct	forward	136	live	Snapshot	Snapshot	graphics_backe
 graphics_backend::ShaderStruct	forward	144	live	ValidateComplete	ValidateComplete	graphics_backend::ShaderStruct::ValidateComplete() const -> void
 graphics_backend::ShaderStruct	forward	152	live	WriteLogical	WriteLogical	graphics_backend::ShaderStruct::WriteLogical(const cacore::NameHash &,const cacore::NameHash &,const void *,unsigned long long) -> void
 graphics_backend::ShaderStruct	forward	160	live	ReadLogical	ReadLogical	graphics_backend::ShaderStruct::ReadLogical(const cacore::NameHash &,const cacore::NameHash &,unsigned int) const -> unsigned long long
+graphics_backend::ShaderStruct	forward	168	live	MatchesBufferLayout	MatchesBufferLayout	graphics_backend::ShaderStruct::MatchesBufferLayout(const cacore::NameHash &,const void *,unsigned long long) const -> bool
 graphics_backend::WindowHandle	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::WindowHandle	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::WindowHandle	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

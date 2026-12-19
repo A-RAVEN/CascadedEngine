@@ -130,6 +130,7 @@ namespace graphics_backend
 		}
 		virtual void Release() = 0;
 		virtual castl::shared_ptr<GPUBuffer> CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags) = 0;
+		castl::shared_ptr<GPUBuffer> CreateShaderBuffer(castl::shared_ptr<ShaderStruct> const& block, cacore::NameHash const& key, uint64_t count);
 		castl::shared_ptr<GPUBuffer> CreateGPUBuffer(EBufferUsageFlags usageFlags
 			, uint64_t count
 			, uint64_t stride)

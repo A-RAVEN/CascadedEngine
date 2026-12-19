@@ -165,6 +165,14 @@ namespace graphics_backend
         return object->layout_.layout->nodes.at(node);
     }
 
+    ShaderLayoutRef ShaderParameters::Cursor::Layout() const
+    {
+        Type(); // Check the cursor revision before exposing its coordinate.
+        auto result = object->layout_;
+        result.node = node;
+        return result;
+    }
+
     void ShaderParameters::Cursor::Fail(std::string const& reason) const
     {
         throw std::invalid_argument(object->layout_.library + "::" + object->layout_.module +
@@ -351,7 +359,8 @@ namespace graphics_backend
     void ShaderParameters::Cursor::SetBuffer(BufferHandle const& buffer) const
     {
         object->RequireMutable();
-        ValidateShaderBuffer(object->owner_, Type(), buffer, nullptr);
+        Type();
+        ValidateShaderBuffer(object->owner_, object->layout_, node, buffer, nullptr);
         auto& slot = Resource();
         slot.value = buffer;
         slot.node = node;
@@ -420,7 +429,7 @@ namespace graphics_backend
                     if (slot.node == tl::missing) continue;
                     auto const& n = layout_.layout->nodes.at(slot.node);
                     if (auto b = std::get_if<BufferHandle>(&slot.value))
-                        ValidateShaderBuffer(owner_, n, *b, &graph);
+                        ValidateShaderBuffer(owner_, layout_, slot.node, *b, &graph);
                     else if (auto image = std::get_if<ImageBinding>(&slot.value))
                         ValidateShaderImage(owner_, n, image->image, image->view, &graph);
                     else if (auto child = std::get_if<std::shared_ptr<Storage>>(&slot.value))
@@ -440,5 +449,21 @@ namespace graphics_backend
         auto b = tl::Describe(*usage.layout, usage.node);
         if (a.logical != b.logical || a.physical != b.physical)
             throw std::invalid_argument(layout_.library + "::" + layout_.module + ": incompatible use " + usage.Root().path);
+
+        // The equal structural streams above establish one-to-one node
+        // coordinates. Reusing a block at another slot must also preserve
+        // nominal record types, including records nested inside an element.
+        auto const& nodes = layout_.layout->nodes;
+        auto buffer = tl::missing;
+        for (auto i = layout_.node; i < nodes.size(); ++i)
+        {
+            auto const& n = nodes[i];
+            if (i != layout_.node && (n.parent == tl::missing || n.parent < layout_.node)) break;
+            if (n.parent < buffer) buffer = tl::missing;
+            if (n.resource == "structuredBuffer") buffer = i;
+            if (buffer != tl::missing && n.kind == "struct" &&
+                n.typeName != usage.layout->nodes.at(usage.node + (i - layout_.node)).typeName)
+                throw std::invalid_argument(n.path + ": incompatible shader buffer element type");
+        }
     }
 }

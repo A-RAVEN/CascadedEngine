@@ -64,6 +64,11 @@ def verify(case, text):
     else:
         if "viewport-return-guard passed" not in text:
             raise ValueError("missing pre-submission borrow revocation check")
+        for marker in ("viewport-typed-upload activeWrites=1 expiredWrites=0",
+                       "viewport-rejected expired-typed-upload: Expired viewport graph or color",
+                       "viewport-rejected expired-upload: Expired viewport graph or color"):
+            if marker not in text:
+                raise ValueError(f"missing upload lifetime check {marker}")
         expected = ["draw", "multi", "skip", "partial", "empty", "unwritten", "discard", "draw",
                     "expired-color-rejected", "cached-pass-rejected", "expired-graph-rejected",
                     "expired-upload-rejected", "expired-execute-rejected", "nested-rejected", "owned-capture-rejected",

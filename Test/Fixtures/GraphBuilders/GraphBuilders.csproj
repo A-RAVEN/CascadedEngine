@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../ShaderParameters/Typed/Typed.g.cs" Link="Typed.g.cs" />
+    <Compile Include="../../ShaderParameters/Writers/LegacySceneColor.g.cs" Link="LegacySceneColor.g.cs" />
     <ProjectReference Include="../../../Scripting/Managed/Scripting.Managed.csproj" />
   </ItemGroup>
 </Project>

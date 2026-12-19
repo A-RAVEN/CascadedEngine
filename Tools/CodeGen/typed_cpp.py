@@ -1,43 +1,11 @@
 """C++20 field proxies for the shared logical shader declaration model."""
-import re
 from textwrap import indent
+
+from .writer_cpp import CppWriters, SCALARS, bytes_initializer, identifier, literal
 
 
 _API = "::graphics_backend::typed_shader::"
 _REF = _API + "Reference"
-_SCALARS = {
-    "bool": "bool", "float16": _API + "HalfBits", "float32": "float", "float64": "double",
-    **{f"{sign}int{width}": f"::std::{sign}int{width}_t"
-       for sign in ("", "u") for width in (8, 16, 32, 64)},
-}
-_KEYWORDS = frozenset("""
-    alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t
-    char16_t char32_t class compl concept const consteval constexpr constinit const_cast
-    continue co_await co_return co_yield decltype default delete do double dynamic_cast
-    else enum explicit export extern false float for friend goto if inline int long
-    mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected
-    public register reinterpret_cast requires return short signed sizeof static static_assert
-    static_cast struct switch template this thread_local throw true try typedef typeid
-    typename union unsigned using virtual void volatile wchar_t while xor xor_eq
-""".split())
-
-
-def _identifier(name, path, used):
-    if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) or name in _KEYWORDS
-            or "__" in name or re.match(r"_[A-Z]", name)):
-        raise ValueError(f"{path}: invalid C++ identifier {name!r}")
-    if name in used:
-        raise ValueError(f"{path}: conflicting C++ identifier {name!r}")
-    used.add(name)
-    return name
-
-
-def _literal(text):
-    # Keep UTF-8 bytes independent of the consumer's C++ execution character set.
-    if "\0" in text:
-        raise ValueError("NUL in shader declaration name")
-    return '"' + "".join(chr(b) if 32 <= b < 127 and b not in (34, 92)
-                         else f"\\{b:03o}" for b in text.encode("utf-8")) + '"'
 
 
 def _field_names(node):
@@ -81,14 +49,14 @@ class _Block:
             self.nested.append(f"struct {name} final\n{{\n{body}\n}};")
             return name
         if node.kind in ("scalar", "vector", "matrix"):
-            scalar = _SCALARS.get(node.scalar)
+            scalar = SCALARS.get(node.scalar)
             if not scalar or not (1 <= node.rows <= 4 and 1 <= node.columns <= 4):
                 raise ValueError(f"{node.path}: unsupported C++ value {node.scalar} {node.rows}x{node.columns}")
             return f'{_API}Value<{scalar}, "{node.scalar}", {node.rows}, {node.columns}>'
         if node.kind == "sampler":
             return _API + "Sampler"
         if node.kind == "resource":
-            args = f"{_literal(node.access)}, {node.shape}ULL"
+            args = f"{literal(node.access)}, {node.shape}ULL"
             if node.resource == "texture":
                 return f"{_API}Texture<{args}>"
             if node.resource == "structuredBuffer":
@@ -102,7 +70,7 @@ class _Block:
             used.update(("Create", "DeclarationId"))
             initializers.append(f"{self.owner}({self.ref})")
         for ordinal, field in enumerate(node.children):
-            member = _identifier(field.name, field.path, used)
+            member = identifier(field.name, field.path, used)
             members.append(f"{self.field_type(field)} {member};")
             initializers.append(f'{member}({self.ref}.Field({ordinal}, "{member}"))')
         # Disallow memberwise rebinding, even on structs containing only numbers.
@@ -112,30 +80,45 @@ class _Block:
             ctor += "\n    : " + ",\n      ".join(initializers)
         return ctor + " {}", members
 
-    def emit(self, module, block):
+    def emit(self, module, block, writers):
         name = self.name
+        public = {name, *(field.name for field in block.root.children)}
+        factories = []
+        for site in block.sites:
+            if site.buffer:
+                self.taken.add(identifier("Create" + site.name, site.node.path, public))
+                factories.append(site)
+        create_raw = self.fresh("CreateRaw")
         ctor, members = self.fields(name, block.root, root=True)
         private = [*self.nested, f"{_REF} {self.owner};", ctor]
-        lines = [f"class {name} final", "{", indent("\n".join(private), "    "), "public:",
-                 indent("\n".join(members), "    "),
-                 f"    static constexpr char DeclarationId[] = {_literal(block.id)};",
-                 f"    static {name} Create(::graphics_backend::CRenderBackend& device, ::std::string const& library)",
-                 "    {",
-                 "        static constexpr unsigned char declaration[] = {"]
-        for i in range(0, len(block.logical), 16):
-            lines.append("            " + ", ".join(f"0x{b:02x}" for b in block.logical[i:i+16]) + ",")
-        lines.extend([
+        lines = [
+            f"class {name} final", "{", indent("\n".join(private), "    "),
+            f"    static ::castl::shared_ptr<::graphics_backend::ShaderStruct> {create_raw}(",
+            "        ::graphics_backend::CRenderBackend& device, ::std::string const& library)",
+            "    {",
+            "        static constexpr unsigned char declaration[] = {",
+            indent(bytes_initializer(block.logical), "            "),
             "        };",
-            f"        return {name}({_REF}(device.CreateDeclaredShaderStruct(",
-            f"            (library + {_literal('::' + block.root.typeName)}).c_str(),",
-            f"            {_literal(module.path)}, {_literal(block.root.path)}, declaration, sizeof(declaration))));",
+            "        auto result = device.CreateDeclaredShaderStruct(",
+            f"            (library + {literal('::' + block.root.typeName)}).c_str(),",
+            f"            {literal(module.path)}, {literal(block.root.path)}, declaration, sizeof(declaration));",
+            '        if (!result) throw ::std::invalid_argument("Missing declared shader block");',
+            "        return result;",
             "    }",
+            "public:",
+            indent("\n".join(members), "    "),
+            f"    static constexpr char DeclarationId[] = {literal(block.id)};",
+            f"    static {name} Create(::graphics_backend::CRenderBackend& device, ::std::string const& library)",
+            "    {",
+            f"        return {name}({_REF}({create_raw}(device, library)));",
+            "    }",
+            *(indent(writers.factory(site, create_raw), "    ") for site in factories),
             "    operator ::castl::shared_ptr<::graphics_backend::ShaderStruct>() const",
             "    {",
             f"        return {self.owner}.Validated();",
             "    }",
             "};",
-        ])
+        ]
         return "\n".join(lines)
 
 
@@ -143,17 +126,20 @@ def generate(namespace, modules):
     parts = namespace.split(".")
     if parts[0] == "std" or parts[0].startswith("_"):
         raise ValueError(f"reserved C++ namespace {namespace!r}")
-    ns = "::".join(_identifier(part, namespace, set()) for part in parts)
+    ns = "::".join(identifier(part, namespace, set()) for part in parts)
+    modules = sorted(modules, key=lambda m: m.name)
     seen = set()
-    lines = ["// <auto-generated />", "#pragma once", "#include <TypedShader.h>"]
-    for module in sorted(modules, key=lambda m: m.name):
-        mod = _identifier(module.name, module.path, seen)
-        lines.extend(["", f"namespace {ns}::{mod}", "{"])
+    for module in modules:
+        identifier(module.name, module.path, seen)
+    writers = CppWriters(ns, modules, seen)
+    lines = ["// <auto-generated />", "#pragma once", "#include <TypedShader.h>", writers.emit()]
+    for module in modules:
+        lines.extend(["", f"namespace {ns}::{module.name}", "{"])
         classes = set()
         for block in sorted(module.blocks, key=lambda b: b.name):
-            name = _identifier(block.name[:1].upper() + block.name[1:], block.root.path, classes)
+            name = identifier(block.name[:1].upper() + block.name[1:], block.root.path, classes)
             if name in ("Create", "DeclarationId"):
                 raise ValueError(f"{block.root.path}: conflicting C++ class {name}")
-            lines.append(indent(_Block(name, block.root).emit(module, block), "    "))
+            lines.append(indent(_Block(name, block.root).emit(module, block, writers), "    "))
         lines.append("}")
     return "\n".join(lines) + "\n"

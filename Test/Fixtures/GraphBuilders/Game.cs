@@ -11,6 +11,8 @@ using ComputeBatch = Scripting.Generated.Graph.ComputeBatch;
 using ComputeDispatch = Scripting.Generated.Graph.ComputeDispatch;
 using DrawCall = Scripting.Generated.Graph.DrawCall;
 using DrawCallBatch = Scripting.Generated.Graph.DrawCallBatch;
+using SceneObject = Cascaded.Samples.Mesh3D.Shaders.SceneColor.SceneObject;
+using ProbeData = Tester.ProbeData;
 using RenderPass = Scripting.Generated.Graph.RenderPass;
 
 // This assembly references only the public SDK. The test host owns execution and readback.
@@ -21,11 +23,107 @@ public sealed class Game : IGameScript, IProjectModules
         modules.Add<Action<CRenderBackend, GPUGraph, ImageHandle>>(() => RecordTyped);
         modules.Add<Action<CRenderBackend, GPUGraph[], ImageHandle[]>>(() => Record);
         modules.Add<Action<CRenderBackend, GPUGraph, BufferHandle[]>>(() => RecordParameters);
+        modules.Add<Action<CRenderBackend, GPUGraph, GPUGraph>>(() => RecordUploads);
     }
 
     public void OnEngineReady() { }
     public void OnStart() { }
     public void OnUpdate(GameUpdateContext update) { }
+
+    private static void RecordUploads(CRenderBackend device, GPUGraph graph, GPUGraph matrices)
+    {
+        var a = new System.Numerics.Matrix4x4(2,3,4,0, 5,6,-7,0, 8,9,11,0, 13,-17,19,1);
+        var b = new System.Numerics.Matrix4x4(3,-4,5,0, -6,8,9,0, 11,12,15,0, 16,17,18,1);
+        Span<SceneObject> legacy = stackalloc SceneObject[] { SceneObject.Create(a, default), SceneObject.Create(b, default) };
+        using var oldBuffer = device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 2, SceneObject.Stride);
+        matrices.ScheduleData(BufferHandle.FromGPUBuffer(oldBuffer), MemoryMarshal.AsBytes(legacy), 0);
+        using var transforms = Tester.Drawing.Probe.CreateObjects(device, "Project", 2);
+        Span<ProbeData> logical = stackalloc ProbeData[] {
+            ProbeData.Create(a, default, default, default, default), new ProbeData { Transform = b }
+        };
+        matrices.ScheduleData(transforms, logical);
+        legacy.Clear();
+        logical.Clear();
+
+        using var target = Tester.Drawing.Probe.CreateObjects(device, "Project", 3);
+        var handle = BufferHandle.FromGPUBuffer(target.Resource);
+        Span<byte> prefix = stackalloc byte[] { 0x12, 0x34, 0x56, 0x78 };
+        graph.ScheduleData(handle, prefix, 0);
+        prefix.Clear();
+        var before = graph.GetPassIndices();
+        void CheckUnchanged()
+        {
+            if (graph.PendingUploadBytes() != 0 || !before.SequenceEqual(graph.GetPassIndices()))
+                throw new InvalidOperationException("Shader upload left pending storage or changed graph stages");
+        }
+        CheckUnchanged();
+
+        foreach (ulong capacity in new[] { 0UL, ulong.MaxValue })
+        {
+            try
+            {
+                using var invalid = Tester.Drawing.Probe.CreateObjects(device, "Project", capacity);
+                throw new InvalidOperationException($"Accepted shader buffer capacity {capacity}");
+            }
+            catch (CRenderBackendException ex) when (ex.Message.Contains("invalid shader buffer capacity")) { }
+            CheckUnchanged();
+        }
+
+        Span<ProbeData> storage = stackalloc ProbeData[4];
+        storage.Clear();
+        var records = storage[1..3];
+        for (int i = 0; i < records.Length; ++i)
+        {
+            records[i].Axes[2] = 10 + i;
+            records[i].Axes[3] = 20 + i;
+            records[i].Samples[2].Y = 30 + i;
+            records[i].Pair.Weight = 40 + i;
+        }
+        graph.ScheduleData(target, ReadOnlySpan<ProbeData>.Empty, 3);
+        CheckUnchanged();
+        foreach (var (length, first) in new[] { (0, 4UL), (2, 2UL), (2, ulong.MaxValue) })
+        {
+            try
+            {
+                graph.ScheduleData(target, records[..length], first);
+                throw new InvalidOperationException($"Accepted {length} records at {first}");
+            }
+            catch (GPUGraphException ex) when (ex.Message.Contains("Shader upload outside buffer capacity")) { }
+            CheckUnchanged();
+        }
+
+        // Inject a partial write through the public writer contract. The generated
+        // factory supplies the real writer for the retry on this same graph.
+        var failure = new InvalidOperationException("Injected shader writer failure");
+        ulong pending = 0;
+        void FailAfterOne(ReadOnlySpan<ProbeData> batch, Span<byte> destination)
+        {
+            pending = graph.PendingUploadBytes();
+            if (batch.Length != 2 || pending == 0 || pending != 2UL * target.Stride ||
+                pending != (ulong)destination.Length)
+                throw new InvalidOperationException("Expected a single owned reservation for two records");
+            destination[..(int)target.Stride].Fill(0xa5);
+            throw failure;
+        }
+        using var block = device.CreateShaderStruct("Project::ProbeParameters");
+        using var faulty = ShaderBuffer<ProbeData>.Create(device, block, "#0:objects", 3, FailAfterOne);
+        CheckUnchanged();
+        try
+        {
+            graph.ScheduleData(faulty, records, 1);
+            throw new InvalidOperationException("Shader writer failure was swallowed");
+        }
+        catch (InvalidOperationException ex) when (ReferenceEquals(ex, failure)) { }
+        CheckUnchanged();
+
+        graph.ScheduleData(target, records, 1);
+        storage.Clear();
+        Span<byte> suffix = stackalloc byte[] { 0x90, 0xab, 0xcd, 0xef };
+        graph.ScheduleData(handle, suffix, 4);
+        suffix.Clear();
+        CheckUnchanged();
+        EngineLog.Write($"[typed] managed shader upload pending=0/{pending}/0, empty and overflow checked, retry recorded");
+    }
 
     private static void Record(CRenderBackend device, GPUGraph[] graphs, ImageHandle[] colors)
     {
