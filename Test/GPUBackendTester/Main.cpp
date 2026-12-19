@@ -25023,6 +25023,9 @@ int main(int argc, char* argv[])
         std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / fixture,
             shaders / fixture, std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestGeneratedGraph")
+            std::filesystem::copy_file(rootPath / "Test/ShaderParameters/Typed/Shaders/Test/Typed.slang",
+                shaders / "Typed.slang", std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestGeneratedGraph")
             for (auto name : { "TestSnapshot.slang", "TestSnapshotRaster.slang" })
                 std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / name,
                     shaders / name, std::filesystem::copy_options::overwrite_existing);

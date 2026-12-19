@@ -435,6 +435,7 @@ graphics_backend::CRenderBackend	forward	136	live	WaitIdle	WaitIdle	graphics_bac
 graphics_backend::CRenderBackend	forward	144	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 graphics_backend::CRenderBackend	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 graphics_backend::CRenderBackend	forward	160	live	CreateRecordingGraph	CreateRecordingGraph	graphics_backend::CRenderBackend::CreateRecordingGraph() -> std::shared_ptr<graphics_backend::GPUGraph>
+graphics_backend::CRenderBackend	forward	168	live	CreateDeclaredShaderStruct	CreateDeclaredShaderStruct	graphics_backend::CRenderBackend::CreateDeclaredShaderStruct(const cacore::NameHash &,const cacore::NameHash &,const cacore::NameHash &,const void *,unsigned long long) -> std::shared_ptr<graphics_backend::ShaderStruct>
 graphics_backend::GPUBuffer	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUBuffer	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUBuffer	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -493,6 +494,9 @@ graphics_backend::ShaderStruct	forward	112	live	ReadFloat	ReadFloat	graphics_bac
 graphics_backend::ShaderStruct	forward	120	live	GetBufferStride	GetBufferStride	graphics_backend::ShaderStruct::GetBufferStride(const cacore::NameHash &) const -> unsigned int
 graphics_backend::ShaderStruct	forward	128	live	SetValue_uint32_t	SetValue_uint32_t	graphics_backend::ShaderStruct::SetValue<uint32_t>(const cacore::NameHash &,const type-parameter-0-0 &,unsigned int) -> graphics_backend::ShaderStruct &
 graphics_backend::ShaderStruct	forward	136	live	Snapshot	Snapshot	graphics_backend::ShaderStruct::Snapshot() const -> std::shared_ptr<graphics_backend::ShaderStruct>
+graphics_backend::ShaderStruct	forward	144	live	ValidateComplete	ValidateComplete	graphics_backend::ShaderStruct::ValidateComplete() const -> void
+graphics_backend::ShaderStruct	forward	152	live	WriteLogical	WriteLogical	graphics_backend::ShaderStruct::WriteLogical(const cacore::NameHash &,const cacore::NameHash &,const void *,unsigned long long) -> void
+graphics_backend::ShaderStruct	forward	160	live	ReadLogical	ReadLogical	graphics_backend::ShaderStruct::ReadLogical(const cacore::NameHash &,const cacore::NameHash &,unsigned int) const -> unsigned long long
 graphics_backend::WindowHandle	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::WindowHandle	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::WindowHandle	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

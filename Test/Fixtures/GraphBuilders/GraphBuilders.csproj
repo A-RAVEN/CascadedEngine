@@ -4,6 +4,7 @@
     <AssemblyName>GameScripts</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../ShaderParameters/Typed/Typed.g.cs" Link="Typed.g.cs" />
     <ProjectReference Include="../../../Scripting/Managed/Scripting.Managed.csproj" />
   </ItemGroup>
 </Project>

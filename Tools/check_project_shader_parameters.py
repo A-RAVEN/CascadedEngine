@@ -1,4 +1,4 @@
-"""Validate project generation using real Slang modules and a compiled .NET 8 consumer."""
+"""Validate v1 and v2 projects with real Slang modules, .NET 8 and MSVC."""
 import argparse
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ import tempfile
 from check_shader_compatibility import COMPATIBLE, scene_variants, write_scene
 from check_shader_layouts import MODULE, PROBE, ROOT, check
 from check_shader_parameters import check_managed, command
+from check_typed_project import exercise_typed
 from generate_shader_parameters import DEFAULT_BIN, owned
 
 
@@ -63,6 +64,7 @@ def exercise(base, binary):
 
     for field, value, message in [
             ("version", True, "manifest version"), ("unknown", 0, "expected version"),
+            ("nativeOutput", "Game/Library.g.h", "expected version"),
             ("namespace", "X..Y", "invalid identifier"), ("root", "..", "invalid relative"),
             ("output", "Game/Code.cs", "expected relative"), ("output", "/test.g.cs", "invalid relative"),
             ("output", "../outside.g.cs", "invalid relative"), ("output", "C:/x.g.cs", "invalid relative"),
@@ -115,5 +117,7 @@ def exercise(base, binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=DEFAULT_BIN)
+    binary = parser.parse_args().bin.resolve()
     with tempfile.TemporaryDirectory(prefix="shader project ") as directory:
-        exercise(Path(directory), parser.parse_args().bin.resolve())
+        exercise(Path(directory), binary)
+        exercise_typed(Path(directory) / "typed project", binary)

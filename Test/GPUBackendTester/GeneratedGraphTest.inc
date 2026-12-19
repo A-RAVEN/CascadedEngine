@@ -460,6 +460,26 @@ void TestGeneratedGraph(TestContext& ctx)
     std::cout << "[graph-upload] verified span copies after GC" << std::endl;
     CheckHandleNames(*borrow("namesSelf"));
     CheckParameters(ctx, borrow("parameterSelf"));
+    {
+        auto graph = borrow("typedSelf");
+        Require(graph->GetRenderPasses().size() == 2, "missing managed shader scene");
+        for (auto const& recorded : graph->GetRenderPasses())
+        {
+            auto const& scene = recorded.FrozenParameters().at(CANAME("scene"));
+            Require(scene && scene->IsFrozen() && scene->Parameters(), "missing managed shader snapshot");
+            auto root = scene->Parameters()->Root();
+            auto materials = root.Field("materials");
+            for (uint32_t i = 0; i < 3; ++i)
+            {
+                auto image = materials.Element(i).Field("albedo").Image().GetExternalManagedTexture();
+                Require(image && image->GetDescriptor().width == 3 + i * 2, "managed texture subscript or snapshot");
+            }
+            auto buffer = root.Field("weights").Buffer().GetExternalManagedBuffer();
+            Require(buffer && buffer->GetDescriptor().count == 11 &&
+                root.Field("light").Field("gain").Read<float>() == .375f, "managed nested value or weights");
+        }
+        std::cout << "[typed] managed snapshot textures=3,5,7 gain=0.375 weights=11" << std::endl;
+    }
     for (int run = 0; run < 2; ++run)
     {
         Require(Execute(ctx, borrow("graphSelf"), false, "generated") == pair, "pair image differs from C++");

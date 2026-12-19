@@ -1794,8 +1794,23 @@ RETURN_ULONG_RE = re.compile(r"\bpublic\b[^()]*\bulong\s+(\w+)\s*\(")
 
 
 def scalar_returns(body: str) -> set[str]:
-    """Only allow literal uint64_t on all virtual overloads of this name."""
-    methods = VIRTUAL_RE.findall(body)
+    """All overloads must return literal uint64_t, including nonvirtual methods."""
+    # Strip inline definitions and nested types, keeping their declarations.
+    while True:
+        body, count = re.subn(r"\{[^{}]*\}", ";", body)
+        if not count:
+            break
+    body = re.sub(r"\b(?:public|private|protected)\s*:", ";", body)
+    # An attribute argument list must not hide a later pointer overload.
+    body = re.sub(r"\[\[.*?\]\]", " ", body, flags=re.S)
+    methods = []
+    for declaration in body.split(";"):
+        prefix = declaration.partition("(")[0].strip()
+        if "(" in declaration and (match := re.fullmatch(r"(?:virtual\s+)?(.+?)(\w+)", prefix, re.S)):
+            methods.append(match.groups())
+            # Unrecognized function-like specifiers must never hide overloads.
+            for candidate in re.findall(r"\b(\w+)\s*\(", declaration.partition("(")[2]):
+                methods.append(("", candidate))
     return ({name for ret, name in methods if ret.strip() == "uint64_t"}
             - {name for ret, name in methods if ret.strip() != "uint64_t"})
 

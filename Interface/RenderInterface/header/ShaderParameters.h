@@ -72,6 +72,7 @@ namespace graphics_backend
 
             Cursor(ShaderParameters* object, Storage* store, Number node, Number offset, Number range, Number index);
             Cursor Descend() const;
+            std::pair<Number, Number> Component(std::string_view scalar, Number component) const;
             Slot& Resource() const;
             void Write(ShaderValueType type, void const* data, size_t size) const;
             void Check(ShaderValueType type, size_t size) const;
@@ -92,6 +93,8 @@ namespace graphics_backend
                 std::memcpy(&result, store->bytes.data() + offset, sizeof(T));
                 return result;
             }
+            void WriteLogical(std::string_view scalar, void const* data, Number size) const;
+            Number ReadLogical(std::string_view scalar, Number component) const;
             void SetBuffer(BufferHandle const& buffer) const;
             void SetImage(ImageHandle const& image, GPUTextureView const& view) const;
             void SetSampler(TextureSamplerDescriptor const& sampler) const;

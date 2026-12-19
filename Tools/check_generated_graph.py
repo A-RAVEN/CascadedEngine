@@ -7,6 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import shutil
+import tempfile
+from xml.sax.saxutils import escape
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +41,11 @@ def check_handle_names(text, *, bounded=True):
 
 
 def check_parameters(text):
+    for expected in ("verified shared child credential rejection",
+                     "managed rejected materials[2].albedo, index 3 and disposed child",
+                     "managed snapshot textures=3,5,7 gain=0.375 weights=11"):
+        if "[typed] " + expected not in text:
+            raise RuntimeError("缺少强类型参数证据 " + expected)
     for marker in ("delayed SetParam and dictionary retry after release, new writes rejected",
                    "verified rollback bytes and owners, disposed GPUBuffer at Dispatch[1] and Dispatch[0]"):
         if f"[graph-params] {marker}" not in text:
@@ -60,7 +68,36 @@ def check_parameters(text):
         raise RuntimeError(f"缺少托管参数对照样本 {sorted(pending)}")
 
 
-def run(backend, build, results, native_only, *, bounded=True):
+def managed_only_game(build, project):
+    """Compile a real game against the managed SDK without project-native output."""
+    from generate_shader_parameters import run as generate
+    source = ROOT / "Test/ShaderParameters/Typed"
+    manifest = project / "ShaderParameters.json"
+    data = json.loads((source / manifest.name).read_bytes())
+    data.pop("nativeOutput")
+    manifest.write_text(json.dumps(data), encoding="utf8")
+    shutil.copytree(source / "Shaders", project / "Shaders")
+    for game_file in (ROOT / "Test/Fixtures/GraphBuilders").glob("*.cs"):
+        shutil.copyfile(game_file, project / game_file.name)
+    generate(manifest, build / "bin")
+    generate(manifest, build / "bin", check=True)
+    sdk = escape(str(build / "bin/Scripting.Managed.dll"))
+    csproj = project / "GameScripts.csproj"
+    csproj.write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Scripting.Managed"><HintPath>{sdk}</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>""", encoding="utf8")
+    subprocess.run(["dotnet", "build", csproj, "-c", "Release", "-p:Platform=AnyCPU", "--nologo", "-v:q"],
+                   cwd=project, check=True, timeout=120)
+    if list(project.rglob("*.h")):
+        raise RuntimeError("托管项目出现原生头")
+    print("PASS managed-only generation, --check and GameScripts.dll without project native headers")
+    return project / "bin/Release/net8.0/GameScripts.dll"
+
+
+def run(backend, build, results, native_only, *, bounded=True, game=None):
     mode = "native" if native_only else "combined"
     stem = results / f"{mode}-{backend}"
     report = stem.with_suffix(".json")
@@ -70,7 +107,7 @@ def run(backend, build, results, native_only, *, bounded=True):
     env.pop("CASCADED_GRAPH_PROBE", None)
     env.pop("CASCADED_GAME_ASSEMBLY", None)
     if not native_only:
-        game = build / "render-fixtures/GraphBuilders/GameScripts.dll"
+        game = game or build / "render-fixtures/GraphBuilders/GameScripts.dll"
         env.update(CASCADED_GRAPH_PROBE="1", CASCADED_GAME_ASSEMBLY=str(game.resolve(strict=True)))
     cmd = [build / "bin/GPUBackendTester.exe", "--backend", backend, "--test", TEST,
            "--headless", "1", "--report", report]
@@ -86,7 +123,7 @@ def run(backend, build, results, native_only, *, bounded=True):
     log.write_text(text, encoding="utf-8")
     print(f"{backend} {mode} {log}")
     for line in text.splitlines():
-        for marker in ("[graph-fixture]", "[graph-params]"):
+        for marker in ("[graph-fixture]", "[graph-params]", "[typed]"):
             if marker in line:
                 print(line[line.index(marker):])
     cases = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
@@ -122,16 +159,24 @@ def run(backend, build, results, native_only, *, bounded=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--native-only", action="store_true", help="只运行原生基准")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--managed-only-project", action="store_true", help="在独立 C# 项目生成并运行参数夹具")
+    mode.add_argument("--native-only", action="store_true", help="只运行原生基准")
     parser.add_argument("--backend", choices=BACKENDS, help="默认依次验证 Vulkan 和 D3D12")
     parser.add_argument("--build", type=Path, default=ROOT / "out/build/x64-debug")
     parser.add_argument("--results", type=Path, default=ROOT / "tmp/graph-c-results")
     args = parser.parse_args()
     args.results.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix="shader-game-") as work:
+        game = managed_only_game(args.build.resolve(), Path(work)) if args.managed_only_project else None
+        return exercise(args, game)
+
+
+def exercise(args, game):
     failed = False
     for backend in (args.backend,) if args.backend else BACKENDS:
         try:
-            run(backend, args.build.resolve(), args.results.resolve(), args.native_only)
+            run(backend, args.build.resolve(), args.results.resolve(), args.native_only, game=game)
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
             print(f"{backend} failed: {exc}", file=sys.stderr)
             failed = True

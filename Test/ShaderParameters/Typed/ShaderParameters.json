@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "root": ".",
+  "namespace": "Tester",
+  "output": "Typed.g.cs",
+  "nativeOutput": "Typed.g.h",
+  "shaders": [
+    { "module": "Shaders/Test/Typed.slang", "class": "Typed" }
+  ]
+}

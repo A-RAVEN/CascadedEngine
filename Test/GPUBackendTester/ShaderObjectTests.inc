@@ -1,4 +1,6 @@
 #include <ShaderParameters.h>
+#include <ShaderLayoutContract.h>
+#include "../ShaderParameters/Typed/Typed.g.h"
 
 static CRenderBackend* ShaderObjectBackend(TestContext& ctx, bool vulkan)
 {
@@ -97,6 +99,21 @@ namespace shader_object_tests
 				if (!result) throw std::runtime_error(result.error);
 				CA_LOG("[TestShaderObjects] {} {} {}", library, file.string(), result.digest);
 			}
+			auto drift = root / "drift-assets";
+			if (!compile(compiler, (root / "drift").string().c_str(), drift.string().c_str()))
+				throw std::runtime_error("Failed to compile changed block container");
+			auto changed = drift / file.filename();
+			auto mounted = mounts.MountShaderLibrary("Drift", changed, ShaderManifestPath(changed));
+			if (!mounted) throw std::runtime_error(mounted.error);
+			auto original = mounts.ResolveShaderLayout("Shared", "TypedScene", "Shaders/Test/Typed.slang", "scene->");
+			auto updated = mounts.ResolveShaderLayout("Drift", "TypedScene", "Shaders/Test/Typed.slang", "scene->");
+			if (original.layout->nodes.at(original.Root().parent).kind != "parameterBlock" ||
+				updated.layout->nodes.at(updated.Root().parent).kind != "constantBuffer" ||
+				shader_layout::Describe(*original.layout, original.node).logical !=
+					shader_layout::Describe(*updated.layout, updated.node).logical)
+				throw std::runtime_error("Unexpected drift beyond block container");
+			Reject([&] { Tester::Typed::Scene::Create(device, "Drift"); },
+				{"Drift::Shaders/Test/Typed.slang", "scene->", "declaration mismatch"});
 			layout = mounts.ResolveShaderLayout("Shared", "Inputs");
 			if (!layout || !layout.generation || layout.layout->target != (vulkan ? "spirv" : "dxil"))
 				throw std::runtime_error("Wrong backend layout for Shared::Inputs");
@@ -258,6 +275,72 @@ namespace shader_object_tests
 			}
 		}
 	};
+	void TypedObjects(Instance& vk, Instance& dx)
+	{
+		using Scene = Tester::Typed::Scene;
+		auto create = [](Instance& d) {
+			auto source = Scene::Create(d.backend, "Shared");
+			auto saved = source.light;
+			Scene moved(std::move(source));
+			saved.gain = d.gain;
+			moved.weights = d.values.GetExternalManagedBuffer();
+			return std::pair{std::move(moved), saved};
+		};
+		auto [first, vkLight] = create(vk);
+		auto [second, dxLight] = create(dx);
+		vkLight.gain = vk.gain + 2;
+		dxLight.gain = dx.gain + 2;
+
+		auto test = [](Instance& d, Scene& scene, Instance& other) {
+			auto texture = d.pixels.GetExternalManagedTexture();
+			auto make = [&] { return d.backend.CreateGPUTexture(texture->GetDescriptor(),
+				ETextureAccessType::eSampled | ETextureAccessType::eTransferDst); };
+			auto a = make(), b = make();
+			scene.materials[0].albedo = a;
+			scene.materials[1].albedo = b;
+			auto batch = DrawCallBatch::New();
+			Reject([&] { batch.SetParam(CANAME("scene"), scene); }, {"materials[2].albedo"});
+			try
+			{
+				scene.materials[3].albedo = texture;
+				throw std::runtime_error("Typed array accepted element 3");
+			}
+			catch (std::out_of_range const&) {}
+			scene.materials[2].albedo = texture;
+			Reject([&] { scene.materials[2].albedo = other.pixels.GetExternalManagedTexture(); }, {"owner"});
+			castl::shared_ptr<ShaderStruct> direct = scene;
+			auto child = d.backend.CreateShaderStruct("Shared::TypedMaterial");
+			Reject([&] { direct->SetStruct("#0:materials/2", child); }, {"direct field name"});
+			batch.SetParam(CANAME("scene"), scene);
+			scene.light.gain = -1.f;
+			scene.materials[2].albedo = b;
+			auto const& block = batch.FrozenParameters().at(CANAME("scene"));
+			auto const& layout = block->Parameters()->Layout();
+			auto root = block->Parameters()->Root();
+			auto images = root.Field("materials");
+			if (!block->IsFrozen() || layout.generation != d.layout.generation || layout.module != "Shaders/Test/Typed.slang" ||
+				layout.Root().path != "scene->" || layout.layout->target != d.layout.layout->target ||
+				images.Element(0).Field("albedo").Image().GetExternalManagedTexture() != a ||
+				images.Element(1).Field("albedo").Image().GetExternalManagedTexture() != b ||
+				images.Element(2).Field("albedo").Image().GetExternalManagedTexture() != texture ||
+				root.Field("weights").Buffer().GetExternalManagedBuffer() != d.values.GetExternalManagedBuffer() ||
+				root.Field("light").Field("gain").Read<float>() != d.gain + 2 || scene.light.gain.Get() != -1.f)
+				throw std::runtime_error("Generated object and native snapshot disagree");
+			auto plan = ResolveShaderBindings(*layout.layout, [&](std::string const& name) {
+				return name == "scene" ? block->Parameters() : nullptr;
+			});
+			auto found = std::find_if(plan.begin(), plan.end(), [](auto const& r) { return r.kind == ShaderBindingKind::Image; });
+			if (found == plan.end() || found->count != 3 ||
+				found->elements.at(2).image.GetExternalManagedTexture() != texture)
+				throw std::runtime_error("Typed shader image plan mismatch");
+			CA_LOG("[TestShaderObjects] typed {} Shared::{} gain={} image slot={} elements=3", layout.layout->target,
+				layout.module, d.gain + 2, found->slot);
+		};
+		test(vk, first, dx);
+		test(dx, second, vk);
+		if (vkLight.gain.Get() != -1.f || dxLight.gain.Get() != -1.f)
+			throw std::runtime_error("Lost moved proxy");
+	}
 }
 
 static void TestShaderObjects(TestContext& ctx)
@@ -272,6 +355,20 @@ static void TestShaderObjects(TestContext& ctx)
 	auto root = cacore::CascadedTemp::Root() / ("shader-objects-" + std::to_string(GetCurrentProcessId()) +
 		"-" + std::to_string(GetTickCount64()));
 	WriteModules(root / "src");
+	fs::create_directories(root / "src/Shaders/Test");
+	fs::copy_file(fs::path(ctx.resourcePath).parent_path() / "Test/ShaderParameters/Typed/Shaders/Test/Typed.slang",
+		root / "src/Shaders/Test/Typed.slang");
+	{
+		fs::create_directories(root / "drift/Shaders/Test");
+		std::ifstream input(root / "src/Shaders/Test/Typed.slang");
+		std::string shader((std::istreambuf_iterator<char>(input)), {});
+		std::string pb = "ParameterBlock<TypedScene>";
+		shader.replace(shader.find(pb), pb.size(), "ConstantBuffer<TypedScene>");
+		std::ofstream output(root / "drift/Shaders/Test/Typed.slang");
+		output.exceptions(std::ios::failbit | std::ios::badbit);
+		output << shader;
+		output.close();
+	}
 	Instance vk(*vulkan, true, root, compiler);
 	vk.block->SetValue("gain", vk.gain);
 	Instance dx(*d3d12, false, root, compiler);
@@ -288,6 +385,7 @@ static void TestShaderObjects(TestContext& ctx)
 		vk.VerifyLinks();
 		dx.VerifyLinks();
 	}
+	TypedObjects(vk, dx);
 	vk.CheckVariants();
 	dx.CheckVariants();
 	vk.CheckFailures(dx);

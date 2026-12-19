@@ -138,6 +138,9 @@ namespace graphics_backend
 		}
 		virtual castl::shared_ptr<GPUTexture> CreateGPUTexture(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType) = 0;
 		virtual castl::shared_ptr<ShaderStruct> CreateShaderStruct(cacore::NameHash const& structType) = 0;
+		// Select one use in the owning instance and verify its complete logical declaration.
+		castl::shared_ptr<ShaderStruct> CreateDeclaredShaderStruct(cacore::NameHash const& qualifiedType,
+			cacore::NameHash const& module, cacore::NameHash const& path, void const* declaration, uint64_t size);
 		// csharp-render-shader-constants 任务 1.1：按类型名 / 按着色器路径查询结构元数据。
 		// 适配层用它们在做任何后端调用之前完成校验（`CreateShaderStruct` 对未知类型会解引用空元数据，
 		// 见 `D3D12RenderBackend/private/ShaderLibrary/D3D12ShaderStruct.cpp` 构造函数体内第一处实际使用）。

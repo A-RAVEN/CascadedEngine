@@ -47,8 +47,31 @@ namespace Scripting.Generated.Bindings.GraphicsBackend
                 ImageHandle image => image.Access != null ? image : image.Owner,
                 _ => resource
             };
-            if (credential == null) bindings?.Values.Remove((field, index));
-            else (bindings ??= new()).Values[(field, index)] = credential;
+            // Native code verified the labels, subscripts and ordinals before
+            // calling Bound. Reuse the same table when SetStruct links a child.
+            var table = bindings ??= new();
+            if (field.StartsWith('#'))
+            {
+                var coordinates = field[1..].Split('/');
+                for (int i = 0; i < coordinates.Length; ++i)
+                {
+                    var step = coordinates[i];
+                    int colon = step.IndexOf(':');
+                    field = colon < 0 ? "" : step[(colon + 1)..];
+                    index = 0;
+                    if (colon < 0 || (i + 1 < coordinates.Length && !coordinates[i + 1].Contains(':')))
+                    {
+                        if (colon >= 0) step = coordinates[++i];
+                        index = uint.Parse(step, System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                    if (i + 1 == coordinates.Length) break;
+                    if (!table.Values.TryGetValue((field, index), out var child))
+                        table.Values[(field, index)] = child = new BindingsByField();
+                    table = (BindingsByField)child;
+                }
+            }
+            if (credential == null) table.Values.Remove((field, index));
+            else table.Values[(field, index)] = credential;
         }
 
         partial void Captured(ShaderStruct snapshot) => snapshot.frozenResources = CaptureResources();

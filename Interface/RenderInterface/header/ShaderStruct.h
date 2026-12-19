@@ -117,6 +117,7 @@ namespace graphics_backend
 		{
 			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetImage(imageHandle, view);
+			if (Parameters() && name.Get().starts_with("#")) return *this;
 			SetImageInternal(name, imageHandle, view, elementIndex);
 			return *this;
 		}
@@ -136,6 +137,7 @@ namespace graphics_backend
 		{
 			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetBuffer(bufferHandle);
+			if (Parameters() && name.Get().starts_with("#")) return *this;
 			SetBufferInternal(name, bufferHandle, elementIndex);
 			return *this;
 		}
@@ -146,6 +148,7 @@ namespace graphics_backend
 		{
 			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetSampler(samplerDesc);
+			if (Parameters() && name.Get().starts_with("#")) return *this;
 			SetSamplerInternal(name, samplerDesc, elementIndex);
 			return *this;
 		}
@@ -155,6 +158,7 @@ namespace graphics_backend
 			, uint32_t elementIndex = 0)
 		{
 			RequireMutable();
+			if (name.Get().starts_with("#")) throw std::invalid_argument("SetStruct requires a direct field name");
 			if (!subStruct || subStruct->Version() != Version() || !subStruct->CheckOwner(device_, library_, name.Get()))
 				throw std::invalid_argument(std::string(name.c_str()) + " null or foreign shader object");
 			if (auto* p = Parameters())
@@ -172,6 +176,10 @@ namespace graphics_backend
 			SetStructInternal(name, subStruct, elementIndex);
 			return *this;
 		}
+
+		void ValidateComplete() const;
+		void WriteLogical(cacore::NameHash const& path, cacore::NameHash const& scalar, void const* data, uint64_t size);
+		uint64_t ReadLogical(cacore::NameHash const& path, cacore::NameHash const& scalar, uint32_t component) const;
 
 		float ReadFloat(cacore::NameHash const& name, uint32_t elementIndex = 0) const
 		{

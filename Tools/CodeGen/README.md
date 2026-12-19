@@ -1413,4 +1413,4 @@ CodeGen: 拒绝 IBindRowOverloadReject::Set 与 Set —— ③ 依赖隐式转�
 
 `cs_script::IProfilerApi` 使用普通 CA_BIND 正向表，接口号为 18。注册时字符串按 UTF-8 传递，之后传定宽 ID、令牌和 double 数值。原生 `uint64_t` 生成 C# `ulong`，原生 `void*` 生成 `IntPtr`。二者在 C ABI 使用相同宽度，生成返回语句时必须按公开投影类型区分。错误检查沿用生成的 LastErrorCode。宿主的状态通知走常驻生命周期入口。
 
-表面检查只允许原生接口自身同名虚方法全部明确返回 `uint64_t` 时公开该标量，混合重载保守拒绝。运行 `python -B Tools/CodeGen/test_scalar_returns.py` 覆盖标量、对象、混合重载、跨类型和句柄参数。完整构建同时编译已有 void* 夹具及真实的标量返回调用。
+表面检查只允许原生接口自身同名方法（含非虚方法）全部明确返回 `uint64_t` 时公开该标量，混合重载保守拒绝。运行 `python -B Tools/CodeGen/test_scalar_returns.py` 覆盖标量、对象、混合重载、跨类型和句柄参数。完整构建同时编译已有 void* 夹具及真实的标量返回调用。

@@ -100,7 +100,19 @@ namespace graphics_backend
                 if (kind != ShaderBindingKind::Constant)
                     for (size_t i = 0; i < sources.size(); ++i)
                         if (!sources[i].Assigned())
-                            throw std::invalid_argument(n.path + " missing descriptor element " + std::to_string(i));
+                        {
+                            auto path = n.path;
+                            auto flat = i;
+                            for (auto dim = dims.rbegin(); dim != dims.rend(); ++dim)
+                            {
+                                auto pos = path.rfind("[]");
+                                if (pos == std::string::npos || !*dim) break;
+                                path.replace(pos, 2, "[" + std::to_string(flat % *dim) + "]");
+                                flat /= *dim;
+                            }
+                            throw std::invalid_argument(n.path + " missing descriptor element " + std::to_string(i) +
+                                (path != n.path ? " at " + path : ""));
+                        }
                 return;
             }
             auto& r = plan.emplace_back();

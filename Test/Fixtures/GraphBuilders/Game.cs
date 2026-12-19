@@ -18,6 +18,7 @@ public sealed class Game : IGameScript, IProjectModules
 {
     public void RegisterModules(GameModules modules)
     {
+        modules.Add<Action<CRenderBackend, GPUGraph, ImageHandle>>(() => RecordTyped);
         modules.Add<Action<CRenderBackend, GPUGraph[], ImageHandle[]>>(() => Record);
         modules.Add<Action<CRenderBackend, GPUGraph, BufferHandle[]>>(() => RecordParameters);
     }
@@ -32,6 +33,95 @@ public sealed class Game : IGameScript, IProjectModules
         ComputeAndDraw(device, graphs[1], colors[1], colors[2]);
         CheckRejectedAppend(device, graphs[2], colors[0]);
         CheckSharedBuffers(device, colors[0]);
+    }
+
+    // Inspected through the native snapshot after all managed resources are released.
+    private static void RecordTyped(CRenderBackend device, GPUGraph graph, ImageHandle target)
+    {
+        GPUTexture Make(uint width) => device.CreateGPUTexture(new GPUTextureDescriptor {
+            width = width, height = 1, layers = 1, mipLevels = 1, samples = EMultiSampleCount.e1,
+            format = ETextureFormat.E_R8G8B8A8_UNORM, textureType = ETextureType.e2D
+        }, ETextureAccessType.eSampled | ETextureAccessType.eTransferDst);
+        using var a = Make(3);
+        using var b = Make(5);
+        using var c = Make(7);
+        using var weights = device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 11, 4);
+        using var scene = Tester.Typed.Scene.Create(device, "Project");
+        var light = scene.Light;
+        scene.Materials[0].Albedo = a;
+        scene.Materials[1].Albedo = b;
+        scene.Light.Gain = .375f;
+        scene.Weights = weights;
+        var pass = RenderPass.New(target, Blue()).SetShaderInfo(new ShaderInfo { path = "Shaders/Test/Typed" });
+        try
+        {
+            pass.SetParam("scene", scene);
+            throw new InvalidOperationException("Accepted incomplete scene");
+        }
+        catch (ShaderStructException ex) when (ex.Code == 1015 && ex.Message.Contains("materials[2].albedo")) {}
+        try
+        {
+            scene.Materials[3].Albedo = c;
+            throw new InvalidOperationException("Accepted invalid material index");
+        }
+        catch (ArgumentOutOfRangeException) {}
+        scene.Materials[2].Albedo = c;
+        if (light.Gain != .375f) throw new InvalidOperationException("Typed value lost");
+        ShaderStruct raw = scene;
+        GPUBuffer Storage() => device.CreateGPUBuffer(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst, 4, 4);
+        using (var old = Storage())
+        {
+            scene.Weights = old;
+            raw.SetBuffer("weights", BufferHandle.FromGPUBuffer(weights), 0);
+        }
+        graph.Rast(RenderPass.New(target, Blue()).SetShaderInfo(new ShaderInfo { path = "Shaders/Test/Typed" })
+            .SetParam("scene", scene).Batch(DrawCallBatch.New().DrawCall(DrawCall.New().Draw(3))));
+        using (var old = Storage())
+        {
+            raw.SetBuffer("weights", BufferHandle.FromGPUBuffer(old), 0);
+            scene.Weights = weights;
+        }
+        using var child = device.CreateShaderStruct("TypedMaterial");
+        child.SetImage("albedo", b, 0);
+        using (var old = Make(17))
+        {
+            scene.Materials[0].Albedo = old;
+            raw.SetStruct("materials", child, 0);
+        }
+        using var sibling = Tester.Typed.Scene.Create(device, "Project");
+        sibling.Materials[0].Albedo = a;
+        sibling.Materials[1].Albedo = b;
+        sibling.Materials[2].Albedo = c;
+        sibling.Weights = weights;
+        ((ShaderStruct)sibling).SetStruct("materials", child, 0);
+        using (var invalid = Make(19)) scene.Materials[0].Albedo = invalid;
+        try
+        {
+            graph.Rast(RenderPass.New(target, Blue()).SetShaderInfo(new ShaderInfo { path = "Shaders/Test/Typed" })
+                .SetParam("scene", sibling).Batch(DrawCallBatch.New().DrawCall(DrawCall.New().Draw(3))));
+            throw new InvalidOperationException("Linked sibling missed invalid image");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("Batch[0] parameter scene references a disposed GPUTexture")) {}
+        child.SetImage("albedo", a, 0);
+        Console.WriteLine("[typed] verified shared child credential rejection");
+
+        pass.SetParam("scene", scene);
+        light.Gain = 1f;
+        scene.Materials[2].Albedo = a;
+        scene.Dispose();
+        using var fresh = Tester.Typed.Scene.Create(device, "Project");
+        for (int i = 0; i < 2; ++i)
+        {
+            try
+            {
+                light.Gain = 77f;
+                throw new InvalidOperationException("Disposed parent accepted a child write");
+            }
+            catch (ObjectDisposedException) {}
+        }
+        if (fresh.Light.Gain != 0) throw new InvalidOperationException("Sibling object modified");
+        graph.Rast(pass.Batch(DrawCallBatch.New().DrawCall(DrawCall.New().Draw(3))));
+        Console.WriteLine("[typed] managed rejected materials[2].albedo, index 3 and disposed child");
     }
 
     private static void RecordParameters(CRenderBackend device, GPUGraph graph, BufferHandle[] outputs)

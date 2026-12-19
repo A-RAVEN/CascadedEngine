@@ -183,7 +183,8 @@ def check_managed(project, assembly):
 </Project>
 """, encoding="utf8")
     shutil.copyfile(FIXTURE, project / "Program.cs")
-    build = ["dotnet", "build", "Checks.csproj", "-c", "Release", "--nologo", "-v:q"]
+    # vcvars64 sets Platform=x64, which otherwise adds an extra directory to the output path.
+    build = ["dotnet", "build", "Checks.csproj", "-c", "Release", "-p:Platform=AnyCPU", "--nologo", "-v:q"]
     command(build, project)
     result = command(["dotnet", project / "bin/Release/net8.0/Checks.dll"], project)
     check("PASS shader parameter storage" in result, result)

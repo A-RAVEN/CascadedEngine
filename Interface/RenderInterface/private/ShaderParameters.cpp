@@ -1,3 +1,6 @@
+#include <CRenderBackend.h>
+#include <ShaderBindings.h>
+#include <charconv>
 #include <ShaderStruct.h>
 #include <ShaderLayoutContract.h>
 #include <ShaderResourceValidation.h>
@@ -7,6 +10,46 @@
 namespace graphics_backend
 {
     namespace tl = ShaderCompilerSlang::target_layout;
+
+    castl::shared_ptr<ShaderStruct> CRenderBackend::CreateDeclaredShaderStruct(cacore::NameHash const& qualifiedType,
+        cacore::NameHash const& module, cacore::NameHash const& path, void const* declaration, uint64_t size)
+    {
+        auto* mounts = dynamic_cast<IShaderLibraryMounts*>(this);
+        auto ref = ShaderReference::Parse(qualifiedType.Get());
+        if (!mounts || ref.entry.empty() || module.Get().empty() || path.Get().empty() || !size || !declaration)
+            throw std::invalid_argument("Incomplete shader declaration");
+        auto layout = mounts->ResolveShaderLayout(ref.library, ref.entry, module.c_str(), path.c_str());
+        if (!layout) throw std::invalid_argument(ref.Qualify(ref.entry) + " missing shader library or layout");
+        auto outer = layout.Root().parent;
+        if (outer == tl::missing || layout.layout->nodes.at(outer).parent != tl::missing)
+            throw std::invalid_argument("Expected a top-level shader block");
+        auto logical = tl::Describe(*layout.layout, outer).logical;
+        if (logical.size() != size || std::memcmp(logical.data(), declaration, logical.size()))
+            throw std::invalid_argument(ref.Qualify(layout.module) + ":" + layout.Root().path +
+                " shader declaration mismatch. Regenerate shader parameters.");
+        return mounts->CreateShaderStructAt(layout);
+    }
+
+    void ShaderStruct::ValidateComplete() const
+    {
+        if (!parameters_) throw std::invalid_argument("Missing shader layout. Reimport the shader library.");
+        ValidateShaderBindingElements(*parameters_);
+    }
+
+    void ShaderStruct::WriteLogical(cacore::NameHash const& path, cacore::NameHash const& scalar,
+        void const* data, uint64_t size)
+    {
+        RequireMutable();
+        if (!parameters_) throw std::invalid_argument("Missing shader layout. Reimport the shader library.");
+        parameters_->Field(path.Get()).WriteLogical(scalar.Get(), data, size);
+    }
+
+    uint64_t ShaderStruct::ReadLogical(cacore::NameHash const& path, cacore::NameHash const& scalar,
+        uint32_t component) const
+    {
+        if (!parameters_) throw std::invalid_argument("Missing shader layout. Reimport the shader library.");
+        return parameters_->Field(path.Get()).ReadLogical(scalar.Get(), component);
+    }
 
     castl::shared_ptr<ShaderStruct> ShaderStruct::Snapshot() const
     {
@@ -196,10 +239,82 @@ namespace graphics_backend
 
     ShaderParameters::Cursor ShaderParameters::Field(std::string_view name, Number index)
     {
+        // #0:materials/2/0:albedo resolves by ordinal. Verify each label so
+        // managed resource credentials and dynamic setters share one identity.
+        if (name.starts_with("#"))
+        {
+            auto c = Root();
+            if (index) c.Fail("unexpected trailing subscript");
+            do
+            {
+                name.remove_prefix(1);
+                Number ordinal = 0;
+                auto end = name.data() + name.size();
+                auto [next, error] = std::from_chars(name.data(), end, ordinal);
+                if (error != std::errc{}) c.Fail("invalid shader coordinate");
+                if (c.Type().kind == "array") c = c.Element(ordinal);
+                else
+                {
+                    auto const& fields = c.object->children_.at(c.node);
+                    if (ordinal >= fields.size() || next == end || *next++ != ':') c.Fail("invalid shader field");
+                    auto const& label = c.object->layout_.layout->nodes.at(fields[ordinal]).name;
+                    if (!std::string_view(next, end - next).starts_with(label)) c.Fail("shader field label mismatch");
+                    next += label.size();
+                    c = c.FieldAt(ordinal);
+                }
+                if (next != end && *next != '/') c.Fail("invalid shader coordinate");
+                name.remove_prefix(next - name.data());
+            } while (!name.empty());
+            return c;
+        }
         auto c = Root().Field(name);
         if (c.Type().kind == "array") return c.Element(index);
         if (index) c.Fail("not an array");
         return c;
+    }
+
+    std::pair<tl::Number, tl::Number> ShaderParameters::Cursor::Component(std::string_view scalar, Number component) const
+    {
+        auto const& n = Type();
+        const Number width = scalar == "bool" || scalar == "float32" || scalar == "int32" || scalar == "uint32" ? 4 :
+            scalar == "float16" || scalar == "int16" || scalar == "uint16" ? 2 :
+            scalar == "float64" || scalar == "int64" || scalar == "uint64" ? 8 :
+            scalar == "int8" || scalar == "uint8" ? 1 : 0;
+        if (n.scalar != scalar || !width || (n.kind != "scalar" && n.kind != "vector" && n.kind != "matrix") ||
+            !n.columns || !n.rows || n.columns > 4 || n.rows > 4 || component >= n.rows * n.columns)
+            Fail("invalid logical component for " + std::string(scalar));
+        auto byte = component * width;
+        if (n.kind == "matrix")
+        {
+            auto row = component / n.columns, col = component % n.columns;
+            if (n.major == "column") std::swap(row, col);
+            if (!n.matrixStride || n.matrixStride > n.size || row > n.size / n.matrixStride)
+                Fail("invalid matrix stride");
+            byte = row * n.matrixStride + col * width;
+        }
+        if (byte > n.size || width > n.size - byte) Fail("component outside ordinary data");
+        return {offset + byte, width};
+    }
+
+    void ShaderParameters::Cursor::WriteLogical(std::string_view scalar, void const* data, Number size) const
+    {
+        object->RequireMutable();
+        auto width = Component(scalar, 0).second;
+        auto count = Type().rows * Type().columns;
+        if (!data || size != count * width) Fail("invalid logical value size");
+        // Validate the entire destination before changing a component.
+        std::array<Number, 16> positions;
+        for (Number i = 0; i < count; ++i) positions[i] = Component(scalar, i).first;
+        for (Number i = 0; i < count; ++i)
+            std::memcpy(store->bytes.data() + positions[i], static_cast<unsigned char const*>(data) + width * i, width);
+    }
+
+    tl::Number ShaderParameters::Cursor::ReadLogical(std::string_view scalar, Number index) const
+    {
+        auto [byte, width] = Component(scalar, index);
+        Number bits = 0;
+        std::memcpy(&bits, store->bytes.data() + byte, width);
+        return bits;
     }
 
     void ShaderParameters::Cursor::Check(ShaderValueType type, size_t size) const

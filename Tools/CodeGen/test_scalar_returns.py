@@ -12,6 +12,15 @@ class ScalarReturns(unittest.TestCase):
     def test_numeric(self):
         self.assertFalse(self.check("virtual uint64_t Read() = 0;", "public ulong Read()"))
 
+    def test_nonvirtual(self):
+        self.assertFalse(self.check("public: uint64_t Read(int i) const;", "public ulong Read(int i)"))
+        self.assertFalse(self.check("virtual uint64_t Read(); uint64_t Read(int i);", "public ulong Read()"))
+        for declaration in ("Foo* Read();", "virtual Foo *Read() = 0;", "castl::shared_ptr<Foo> Read();",
+                            '[[deprecated("old")]] virtual Foo* Read() = 0;', 'API(spec) Foo *Read();'):
+            self.assertTrue(self.check(declaration + " uint64_t Read(int i) const;", "public ulong Read(int i)"))
+            self.assertTrue(self.check("uint64_t Read(int i) const; " + declaration, "public ulong Read()"))
+        self.assertTrue(self.check("class Other { public: uint64_t Read(); };", "public ulong Read()"))
+
     def test_reject_handles(self):
         for native in ("virtual castl::shared_ptr<Foo> Read() = 0;",
                        "virtual uint64_t Other() = 0;",
