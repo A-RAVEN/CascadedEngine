@@ -1027,6 +1027,7 @@ public:
 <tr><td>宿主手写</td><td>Preview 与 Game 的工厂选择、窗口呈现、热重载、帧凭据、提交失败回退、GPU 完成后回收。生成器可插入检查调用，但这些规则由宿主提供。通用绑定工具不应内置视口或三角形概念。</td></tr>
 </tbody></table>
 <h3 id="shader-parameters">怎样知道着色器里的一个物体占多少字节？</h3>
+<p>如果结构体里还包含资源数组，参见<a href="slang-layout-audit.html">Slang 嵌套布局与资源绑定实测</a>。页面可切换数组下标，对照 Slang 的寻址规则和两个后端当前的写入位置。</p>
 <p>先看 GPU 读取的数据。例如 Mesh3D 的 <code>sceneParams</code> 是一个参数块，里面有两份结构化缓冲引用。<code>camera</code> 指向相机记录，<code>objectData</code> 指向物体记录。名称用来找到资源，元素步长告诉设备从哪里读取下一条记录。</p>
 <table><thead><tr><th>记录</th><th>字段</th><th>起始字节</th><th>字段大小</th><th>记录步长</th></tr></thead><tbody>
 <tr><td>CameraData</td><td>viewProjMatrix</td><td>0</td><td>64</td><td>64</td></tr>

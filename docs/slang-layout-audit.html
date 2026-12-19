@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slang 嵌套布局与资源绑定实测 · Cascaded Engine</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f4;color:#193339;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif}
+main,header div{max-width:1030px;margin:auto;padding:24px clamp(14px,4vw,42px)}
+header{background:#113940;color:white}header a,nav a{color:#a4edda}header p{color:#e0f0ee}
+h1,h2,h3{line-height:1.4}h1{font-size:clamp(24px,4vw,36px)}h2{font-size:22px;margin:0 0 14px}
+nav{display:flex;flex-wrap:wrap;gap:5px 24px}section{background:white;border:1px solid #dbe3df;border-radius:10px;margin-bottom:24px;padding:clamp(15px,3vw,28px);overflow-wrap:anywhere}
+article{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:15px;min-width:565px}
+th,td{padding:9px 12px;border-bottom:1px solid #dee5e1;vertical-align:top}th{background:#ebf3ef}
+a,summary,.ok{color:#066753;text-underline-offset:4px}summary,select{cursor:pointer}
+pre,code,output{font:15px/1.6 Consolas,monospace}pre{background:#143941;color:#f4fffc;padding:15px;border-radius:6px;overflow:auto;max-height:60vh}
+code{background:#f0f4f3;padding:2px 4px}select{font:inherit;border:1px solid #86aeaa;background:white;border-radius:4px;padding:0 5px}
+.warn{color:#973706}.note{color:#435c64;font-size:14px}section p:last-child{margin-bottom:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:10px;margin-top:16px}
+.grid div{border-radius:6px;padding:14px;background:#ebf6f2}.grid div+div{background:#fff1e6}
+output{display:block;font-size:23px;font-weight:bold}details{margin:12px 0}
+</style>
+</head>
+<body>
+<header><div>
+<a href="design.html#shader-parameters">返回引擎设计手册</a>　 /　2026-12-19
+<h1>Slang 嵌套布局与资源绑定实测</h1>
+<p>从 2025.10 升到 2026.24.2 后，七组样本中通过 Vulkan 静态校验的从一组增至五组。两版导出的 14 份布局逐一相同，最终生成的指令却有重要变化。</p>
+<nav><a href="#tests">版本对照</a><a href="#index">纹理下标</a><a href="#object">官方参数系统</a><a href="#data">数据布局</a><a href="#audit">引擎审计</a><a href="#scope">证据范围</a></nav>
+</div></header>
+<main>
+<section id="tests">
+<h2>01　哪些变化来自编译器？</h2>
+<p>表中记录同一组源码在两版 SDK 下的 SPIR-V 校验结果。失败格显示校验器首先报告的问题。两版所有样本都能完成链接、取得反射、生成 SPIR-V 和 DXIL，并成功反汇编。</p>
+<article><table>
+<thead><tr><th>样本</th><th>2025.10</th><th>2026.24.2</th><th>新版的关键证据</th></tr></thead>
+<tbody>
+<tr><td>data · 嵌套数据</td><td class="ok">通过</td><td class="ok">通过</td><td>矩阵存储指令变化，字段位置保持一致。</td></tr>
+<tr><td>flat · 纹理 [12]</td><td>10684</td><td class="ok">通过</td><td>资源数组不再带旧版的 ArrayStride 8。下标为 9 和 3。</td></tr>
+<tr><td>resources · 资源结构体 [3]</td><td>10684</td><td class="ok">通过</td><td>纹理和采样器分成 binding 1、2，各三项。首尾纹理均使用采样器 1，中间取样分别配对 2 和 0。</td></tr>
+<tr><td>single · 单个混合结构</td><td>10684</td><td class="ok">通过</td><td>纹理数组取 1 和 3，分别乘 tint 和 rough。采样器另占一个 binding。</td></tr>
+<tr><td>boundary · 三种容器</td><td>Block 嵌套</td><td class="ok">通过</td><td>两个独立缓冲使用单独的 Block 类型，按值嵌入的 Child 不再带 Block。</td></tr>
+<tr><td>multi · 纹理 [3][4]</td><td>04655</td><td class="warn">04655</td><td>仍有两层 OpTypeArray，先访问 2 再访问 1，另一处为 0、3。</td></tr>
+<tr><td>mixed · 材质 [3] 含纹理 [4]</td><td>04655</td><td class="warn">04655</td><td>同一资源路径带来两层数组，校验器拒绝最终的 UniformConstant 类型。</td></tr>
+</tbody></table></article>
+<p>在 flat 和 multi 中，前置纹理占 t0，中间范围从 t1 开始，后置纹理位于 t13。两份 DXIL 对中间范围的读取索引均为 10 和 4，即相对索引 9 和 3。两份 SPIR-V 的反射均报告 binding 1 包含 12 项，只有一维版本通过校验。<a href="https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#VUID-StandaloneSpirv-UniformConstant-04655">Vulkan 对不透明资源变量类型的规定</a></p>
+<p class="note">10684 指向不允许的显式布局修饰。04655 指向 UniformConstant 变量类型。两处失败仅代表本次配置生成的产物，无法据此判定其他版本、选项或所有纹理数组的行为。</p>
+</section>
+<section id="index">
+<h2>02　为什么会写错纹理？</h2>
+<pre>struct Mat {
+    float4 tint;
+    float rough;
+    Texture2D&lt;float4&gt; tex[4];
+    SamplerState samp;
+};
+struct Root { float lead; Mat mats[3]; float end; };
+ParameterBlock&lt;Root&gt; scene;</pre>
+<p><strong>切换下标，对照 12 个纹理描述符范围内的位置。</strong> 假设每个 Mat 都提供了四张纹理，编号从 0 开始。下方展示相对索引，省略各自的表基址。</p>
+<code>scene.mats[<select id="outer" aria-label="材质下标"><option>0</option><option>1</option><option selected>2</option></select>].tex[<select id="inner" aria-label="纹理下标"><option>0</option><option selected>1</option><option>2</option><option>3</option></select>]</code>
+<div class="grid" aria-live="polite">
+<div>官方 ShaderCursor<output id="expected">2 × 4 + 1 = 9</output>跨过前面材质各自的四项</div>
+<div>当前 D3D12 写入<output id="dx">2 + 1 = 3</output>只加一次父下标</div>
+<div>当前 Vulkan 写入<output id="vk">1</output>每个材质都从局部下标 0 起写</div>
+</div>
+<p>DXIL 实际用 t9、s2 采样，再乘以 b0 中偏移 80 的 tint。另一处使用 t3、s0 和偏移 32 的 rough。<strong>这里的编译器读取位置有指令证据，两端的引擎写入位置由现有代码推导。</strong> mixed 的 SPIR-V 尚未通过校验，没有在设备上运行这个绘制。</p>
+<p>另看已通过校验的 resources。每个材质只有一张纹理和一个采样器。D3D12 的父下标恰好等于纹理范围内的索引，Vulkan 每次仍会写入第 0 项。因此即使解决二维数组产码，资源写入的问题仍独立存在。</p>
+</section>
+<section id="object">
+<h2>03　Slang 官方如何定位一个参数？</h2>
+<p>SDK 内的 gfx 和独立的 slang-rhi 都用 ShaderOffset 描述参数位置。ShaderCursor 保存当前对象、类型布局和位置。它沿着字段与数组下标移动，在遇到常量缓冲或参数块时可以进入子对象。<a href="https://docs.shader-slang.org/en/stable/shader-cursors.html">官方 Shader Cursor 说明</a></p>
+<article><table><thead><tr><th>坐标</th><th>进入字段</th><th>进入定长数组元素 i</th></tr></thead><tbody>
+<tr><td>uniformOffset</td><td>加字段相对字节偏移</td><td>加 i × 当前数组的普通数据元素步长</td></tr>
+<tr><td>bindingRangeIndex</td><td>加 getFieldBindingRangeOffset 的返回值</td><td>保持不变</td></tr>
+<tr><td>bindingArrayIndex</td><td>保留父级已经计算的数组下标</td><td>原值 × 当前维度长度 + i</td></tr>
+</tbody></table></article>
+<p>一个 ShaderObject 分别保存普通字节、资源槽和子对象引用。setData 按字节偏移复制调用者提供的数据。setBinding 先用范围索引查资源槽起点，再加上范围内的数组下标。getObject 通过子对象起点和数组下标找到目标。<strong>直接用 setData 写整个结构体时，调用者提供的字节仍需匹配目标布局。</strong></p>
+<p>Vulkan 后端从描述符范围读取 binding 和 descriptorCount，另行遍历子对象范围。D3D12 后端将范围映射到相应的寄存器与空间，分别建立普通资源表和采样器表。一个逻辑范围可对应多个描述符范围。下面的 cb 一个范围就包含了常量、纹理和采样器。</p>
+<pre>struct Child { float scale; Texture2D&lt;float4&gt; tex; SamplerState samp; };
+struct Root {
+    float lead; Child value; ConstantBuffer&lt;Child&gt; cb;
+    ParameterBlock&lt;Child&gt; nested; float end;
+};
+ParameterBlock&lt;Root&gt; scene;</pre>
+<article><table><thead><tr><th>路径</th><th>scale 所在位置</th><th>Vulkan · 缓冲、纹理、采样器</th><th>D3D12 · 缓冲、纹理、采样器</th></tr></thead><tbody>
+<tr><td>value</td><td>父缓冲 +16 B</td><td>set 0 · 0 / 1 / 2</td><td>space 0 · b0 / t0 / s0</td></tr>
+<tr><td>cb</td><td>新缓冲 +0 B</td><td>set 0 · 3 / 4 / 5</td><td>space 0 · b1 / t1 / s1</td></tr>
+<tr><td>nested</td><td>子块缓冲 +0 B</td><td>set 1 · 0 / 1 / 2</td><td>space 1 · b0 / t0 / s0</td></tr>
+</tbody></table></article>
+<p>父块普通数据占用隐式常量缓冲。cb 把普通数据移到新缓冲，纹理和采样器仍从父空间分配。nested 进入独立空间，局部索引重新计数。官方 RHI 中结构化缓冲的子对象还有后端差异，不能直接类比常量缓冲。<a href="https://docs.shader-slang.org/en/stable/parameter-blocks.html">官方参数块说明</a></p>
+</section>
+<section id="data">
+<h2>04　字节布局跟着容器变化</h2>
+<pre>struct Leaf { float a; float3 b; };
+struct Node { float head; Leaf leaves[2]; float2x3 basis; float tail; };
+struct Tree { float prefix; Node nodes[3]; float end; };</pre>
+<p>同一个 Tree 放入 StructuredBuffer（SB）和 ConstantBuffer（CB）。两版布局一致。下列数值单位为字节，字段起点相对直接父结构。</p>
+<article><table><thead><tr><th>反射或指令项</th><th>SPIR-V · SB 与 CB</th><th>DXIL · SB</th><th>DXIL · CB</th></tr></thead><tbody>
+<tr><td>Tree 大小 / 类型步长</td><td>416 / 416</td><td>200 / 200</td><td>260 / 272</td></tr>
+<tr><td>nodes 起点 / 元素步长</td><td>16 / 128</td><td>4 / 64</td><td>16 / 80</td></tr>
+<tr><td>leaves 起点 / 元素步长</td><td>16 / 32</td><td>4 / 16</td><td>16 / 16</td></tr>
+<tr><td>Leaf.b 起点</td><td>16</td><td>4</td><td>4</td></tr>
+<tr><td>basis 起点 / 逻辑行间距</td><td>80 / 16</td><td>36 / 12</td><td>48 / 16</td></tr>
+<tr><td>tail 起点</td><td>112</td><td>60</td><td>76</td></tr>
+<tr><td>nodes[2].leaves[1].b 在 Tree 内的位置</td><td>336</td><td>156</td><td>212</td></tr>
+</tbody></table></article>
+<p>旧 SPIR-V 用两个 float3 的数组保存矩阵。新版使用 OpTypeMatrix，包含两个三分量列向量，带 ColMajor 和 MatrixStride 16。Slang 反射仍为行主序 float2x3。两者的矩阵维度表述不同，单凭 ColMajor 标签无法判断是否需要转置。DXIL 的 SB 两行相差 12 字节，CB 两行相差一个 16 字节寄存器。</p>
+<p>mixed 中的 Mat 在 DXIL 上大小 20，数组元素步长 32。三个元素的起点为 16、48、80，最后一个元素结束于 100，后续 end 就在 100。SPIR-V 反射中 end 位于 112。仅用元素数量乘步长会算错 DXIL 的数组占用。</p>
+</section>
+<section id="audit">
+<h2>05　引擎现在哪些地方会丢信息？</h2>
+<p>以下是从公开契约、各自实现和数据流得到的静态审计结果。除明确标注的升级修复外，本轮没有调整绑定行为。</p>
+<article><table><thead><tr><th>位置</th><th>现有行为</th><th>影响</th></tr></thead><tbody>
+<tr><td>编译诊断<br><b class="ok">已修复</b></td><td>新版将 cb 内纹理和采样器拆到独立槽位时报告 E31106、E31107 警告。旧逻辑把任何诊断加入错误列表。</td><td>此前两端的 boundary 导出都失败。现在按阶段返回值和产物判断，保留警告，真实错误仍终止导出。</td></tr>
+<tr><td>布局导出</td><td>--reflect 取得入口代码后单独走 JSON 导出，递归保留固定数组、容器和字段。普通库导入另行生成类型与绑定层次。</td><td>JSON 没有直接导出完整的绑定范围到描述符范围及子对象范围映射。导出成功不能证明 .shLib 能绑定。</td></tr>
+<tr><td>类型和数组</td><td>普通库的 GetTypeLayoutNonArray 只剥一层数组。ReflectBindings 和 ReflectTypeLayouts 对剥完后仍为数组的节点没有继续按数组递归。EnsureStruct 用类型全名索引。</td><td>直接二维资源数组可能遗漏。按全名无法区分同类型的不同物理上下文。SB 元素与 CB 的差异由 data 说明，未断言该样本触发同名覆盖。</td></tr>
+<tr><td>资源统计</td><td>两个导入器会将嵌套结构体数量和成员数量相乘。ShaderStructData 的直接采样器成员仅保存名字，两端构造时都只分配一个元素。</td><td>直接声明的采样器数组缺少数量。与每个材质只含一个采样器的情形需要分别判断。</td></tr>
+<tr><td>图执行与描述符写入</td><td>层级遍历将已累计的子结构数量当作局部数量。Vulkan 的图像、缓冲和采样器写入只使用当前元素下标。D3D12 从表基址加父下标开始连续写入。</td><td>多层数组可能重复遍历。父数组里的资源可能写到相同位置。上方交互例子给出了具体位置。</td></tr>
+<tr><td>普通数据复制</td><td>UniformElement.GetFullSize 按数量乘步长，两后端的 UpdateUniformBuffer 用元素大小乘数量做边界检查，再按 GetFullSize 复制。</td><td>当元素大小小于步长时，检查长度可能小于复制长度。未用运行时用例证实越界。</td></tr>
+<tr><td>C# CodeGen</td><td>要求块内直接成员只有一个绑定且数量为 1。跨目标比较含物理偏移、大小与步长，矩阵限 float4x4，生成的资源赋值使用下标 0。</td><td>即使新版 SPIR-V 通过校验，复杂参数仍可能在生成阶段被拒绝。既有回归仍将布局不同视为拒绝用例。</td></tr>
+</tbody></table></article>
+</section>
+<section id="scope">
+<h2>06　如何理解这轮证据</h2>
+<p>旧版、新版分别使用匹配的 SDK 头文件、导入库与编译器 DLL，在独立目录重建探针。七份相同源码各有单个 frag 片元入口，按 glsl_450 直出 SPIR-V 和 sm_6_3 输出 DXIL，行主序，关闭优化，标准调试信息，PreserveParameters=0。</p>
+<p>每例独立检查链接反射、入口字节码、两端反汇编和工程 JSON。SPIRV-Tools v2026.2 使用 spirv-val --target-env vulkan1.3。DXIL 使用 Windows SDK 10.0.26100.0 的 dxc -dumpbin，仅确认可读并核对指令。未独立验证 DXIL，未在设备上执行，也未评估性能、动态纹理索引、无界数组或其他编译选项。</p>
+<p>工程离线回归覆盖反射和失败保护、C# 参数生成、布局兼容及旧库保留、多模块工程生成。四组均通过。编译器探针与库导出器是不同路径，静态校验针对前者产生的字节码。官方实现按 SDK 内 gfx 接口与 slang-rhi 快照 d29c45d3f4b9 阅读，没有运行官方 RHI 测试。</p>
+<p><a href="https://github.com/shader-slang/slang/releases/tag/v2026.24.2">Slang 2026.24.2 发布页</a> · <a href="https://docs.shader-slang.org/en/stable/external/slang/docs/user-guide/09-reflection.html">Slang 反射规则</a> · <a href="#tests">返回对照表</a></p>
+</section>
+</main>
+<script>
+const field = id => document.getElementById(id)
+function showOffsets() {
+  const i = Number(field('outer').value)
+  const j = Number(field('inner').value)
+  field('expected').value = i + ' × 4 + ' + j + ' = ' + (i * 4 + j)
+  field('dx').value = i + ' + ' + j + ' = ' + (i + j)
+  field('vk').value = String(j)
+}
+field('outer').onchange = field('inner').onchange = showOffsets
+showOffsets()
+</script>
+</body>
+</html>

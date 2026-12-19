@@ -1362,6 +1362,27 @@ namespace ShaderCompilerSlang
 			m_CompileSessionDesc.compilerOptionEntries = m_CompilerOptionEntries.data();
 
 			Slang::ComPtr<ISlangBlob> diagnostics;
+			// Slang also returns diagnostics on success, e.g. when it splits a
+			// resource out of a ConstantBuffer. Keep those warnings visible.
+			auto checkStage = [&](bool success, const char* failure)
+			{
+				if (diagnostics && diagnostics->getBufferSize())
+				{
+					auto text = static_cast<const char*>(diagnostics->getBufferPointer());
+					if (success)
+					{
+						CA_LOG_WARN("{}", text);
+					}
+					else
+					{
+						CA_LOG_ERR("{}", text);
+						m_ErrorList.emplace_back(text);
+					}
+				}
+				diagnostics.setNull();
+				if (!success) m_ErrorList.emplace_back(failure);
+				return success;
+			};
 			//Initialize Session
 			if (SLANG_FAILED(m_Session->createSession(m_CompileSessionDesc, m_CompileSession.writeRef())))
 			{
@@ -1373,47 +1394,31 @@ namespace ShaderCompilerSlang
 			for (auto& module : m_ModuleNames)
 			{
 				auto imodule = m_CompileSession->loadModule(module.c_str(), diagnostics.writeRef());
-				if (diagnostics)
-				{
-					CA_LOG_ERR((const char*)diagnostics->getBufferPointer());
-					m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
-					diagnostics.setNull();
-				}
-				if (!imodule)
-				{
-					m_ErrorList.emplace_back("Could not load shader module: " + module);
+				if (!checkStage(imodule != nullptr, ("Could not load shader module: " + module).c_str()))
 					return;
-				}
 				components.push_back(imodule);
 				int moduleEntryPointCount = imodule->getDefinedEntryPointCount();
 				for (int i = 0; i < moduleEntryPointCount; ++i)
 				{
 					Slang::ComPtr<IEntryPoint> itrEntryPoint;
-					imodule->getDefinedEntryPoint(i, itrEntryPoint.writeRef());
+					if (SLANG_FAILED(imodule->getDefinedEntryPoint(i, itrEntryPoint.writeRef())) || !itrEntryPoint)
+					{
+						m_ErrorList.emplace_back("Could not load shader entry point: " + module);
+						return;
+					}
 					components.push_back(itrEntryPoint.get());
 				}
 			}
 			Slang::ComPtr<IComponentType> program;
-			if (SLANG_FAILED(m_CompileSession->createCompositeComponentType(components.data(), components.size(), program.writeRef())))
-			{
-				m_ErrorList.emplace_back("Slang could not compose the shader program");
+			auto composeStatus = m_CompileSession->createCompositeComponentType(
+				components.data(), components.size(), program.writeRef(), diagnostics.writeRef());
+			if (!checkStage(SLANG_SUCCEEDED(composeStatus) && program, "Slang could not compose the shader program"))
 				return;
-			}
 
 			Slang::ComPtr<IComponentType> linkedProgram;
 			auto linkStatus = program->link(linkedProgram.writeRef(), diagnostics.writeRef());
-			if (diagnostics)
-			{
-				CA_LOG_ERR((const char*)diagnostics->getBufferPointer());
-				m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
-				diagnostics.setNull();
-			}
-
-			if (SLANG_FAILED(linkStatus) || !linkedProgram)
-			{
-				m_ErrorList.emplace_back("Slang could not link the shader program");
+			if (!checkStage(SLANG_SUCCEEDED(linkStatus) && linkedProgram, "Slang could not link the shader program"))
 				return;
-			}
 			m_CompileResults.clear();
 			m_CompileResults.reserve(m_TargetDescs.size());
 			for (int targetIndex = 0; targetIndex < m_TargetDescs.size(); ++targetIndex)
@@ -1438,17 +1443,8 @@ namespace ShaderCompilerSlang
 					}
 				}
 				slang::ProgramLayout* layout = linkedProgram->getLayout(targetIndex, diagnostics.writeRef());
-				if (diagnostics)
-				{
-					CA_LOG_ERR((const char*)diagnostics->getBufferPointer());
-					m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
-					diagnostics.setNull();
-				}
-				if (!layout)
-				{
-					m_ErrorList.emplace_back("Slang could not reflect the shader program");
+				if (!checkStage(layout != nullptr, "Slang could not reflect the shader program"))
 					return;
-				}
 				ShaderReflectionData reflectionData = {};
 
 				int entryPointCount = layout->getEntryPointCount();
@@ -1459,18 +1455,11 @@ namespace ShaderCompilerSlang
 				for (int entryPointIndex = 0; entryPointIndex < entryPointCount; ++entryPointIndex)
 				{
 					Slang::ComPtr<IBlob> kernelBlob;
-					linkedProgram->getEntryPointCode(entryPointIndex, targetIndex, kernelBlob.writeRef(), diagnostics.writeRef());
-					if (diagnostics)
-					{
-						CA_LOG_ERR((const char*)diagnostics->getBufferPointer());
-						m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
-						diagnostics.setNull();
-					}
-					if (!kernelBlob)
-					{
-						m_ErrorList.emplace_back("Slang produced no entry-point code");
+					auto codeStatus = linkedProgram->getEntryPointCode(
+						entryPointIndex, targetIndex, kernelBlob.writeRef(), diagnostics.writeRef());
+					if (!checkStage(SLANG_SUCCEEDED(codeStatus) && kernelBlob && kernelBlob->getBufferSize(),
+						"Slang produced no entry-point code"))
 						return;
-					}
 					if (parameterLayout) continue;
 					ShaderProgramData outProgramData = {};
 					auto metadataStatus = linkedProgram->getEntryPointMetadata(
@@ -1478,18 +1467,9 @@ namespace ShaderCompilerSlang
 						targetIndex,
 						&entryPointMetaDatas[entryPointIndex]
 						, diagnostics.writeRef());
-					if (diagnostics)
-					{
-						CA_LOG_ERR((const char*)diagnostics->getBufferPointer());
-						m_ErrorList.push_back((const char*)diagnostics->getBufferPointer());
-						diagnostics.setNull();
-					}
-
-					if (SLANG_FAILED(metadataStatus) || !entryPointMetaDatas[entryPointIndex])
-					{
-						m_ErrorList.emplace_back("Slang produced no entry-point metadata");
+					if (!checkStage(SLANG_SUCCEEDED(metadataStatus) && entryPointMetaDatas[entryPointIndex],
+						"Slang produced no entry-point metadata"))
 						return;
-					}
 					auto entryPointRef = layout->getEntryPointByIndex(entryPointIndex);
 					auto shaderStage = entryPointRef->getStage();
 					switch (shaderStage)

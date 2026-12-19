@@ -88,6 +88,27 @@ def check_probe(layout, target):
           "pair", members["pair"]["offset"])
 
 
+def check_boundary(layout, target):
+    # Slang can warn when it moves opaque fields out of a constant buffer.
+    # A successful compile still has a distinct layout for each use of Child.
+    check([entry["name"] for entry in layout["entries"]] == ["frag"], layout["entries"])
+    members = block(layout, "scene")
+    check(set(members) == {"lead", "value", "cb", "nested", "end"}, members)
+    check((members["lead"]["offset"], members["value"]["offset"], members["end"]["offset"])
+          == (0, 16, 32 if target == "spirv" else 20), members)
+    for name, kind in (("value", "struct"), ("cb", "constantBuffer"), ("nested", "parameterBlock")):
+        item = members[name]["type"]
+        check(item["kind"] == kind, item)
+        if kind != "struct":
+            check(item["elementOffset"] == 0, item)
+            item = item["element"]
+        check(item["kind"] == "struct" and item["name"] == "Child", item)
+        child = fields(item["fields"])
+        check(child["scale"]["offset"] == 0 and child["samp"]["type"]["kind"] == "sampler", child)
+        tex = child["tex"]["type"]
+        check(tex["resource"] == "texture" and tex["dimension"] == "2d", tex)
+
+
 def run(bin_dir):
     binary = bin_dir.resolve() / "ShaderLibraryCompiler.exe"
     with tempfile.TemporaryDirectory(prefix="shader layout ") as work:
@@ -95,6 +116,8 @@ def run(bin_dir):
         path = base / "generated/layout.json"
         for target, backend in (("spirv", "Vulkan"), ("dxil", "D3D12")):
             check_scene(reflect(binary, target, SCENE, MODULE, path), target)
+            boundary = base / "generated" / f"boundary.{target}.json"
+            check_boundary(reflect(binary, target, PROBE, "Shaders/Boundary.slang", boundary), target)
             check_probe(reflect(binary, target, PROBE, "Shaders/LayoutProbe.slang", path), target)
             before = path.read_bytes()
             invalid = base / "broken.slang"
