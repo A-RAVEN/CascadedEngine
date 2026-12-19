@@ -276,7 +276,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 ### Shader 反射与 C# 参数生成
 
-#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S7）
+#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S8）
 
 沿用模块管理器与 `CRenderBackend`，不新增公开 Device 或全局当前后端。C++ 与 C# 共享 Shader 逻辑声明。每种语言按实际写入契约生成转换函数，同一契约复用，CPU 表示完全兼容时直接复制。目标缓冲决定写入方式，资源按所属实例、库和代际绑定。不同后端可以同时存在，不强制统一布局，不提高驱动特性要求。
 
@@ -288,7 +288,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 |---|---|---|---|
 | S6 ✅ | `model-slang-target-layouts` | 现有 S1～S5 | 链接反射和 shLib-v3 共享逐位置布局。Vulkan 与 D3D12 完整库和 Mesh3D 均已独立重建，保留 v1 查询和 v2 强类型绘制。 |
 | S7 ✅ | `add-layout-aware-shader-objects` | S6 | 参数对象按使用位置和代际寻址。两端验证同名库隔离、子对象重绑、等宽误写保值，以及图内缺失和错误步长零提交。 |
-| S8 | `correct-nested-shader-bindings` | S6、S7 | 修正嵌套描述符与常量写入。逐项读回纹理、采样器、跨空间绑定及写后读结果。 |
+| S8 ✅ | `correct-nested-shader-bindings` | S6、S7 | 两端按实际位置绑定资源与常量。每端 79 个像素和跨队列纹理写后读通过，v3 字节基准保持一致。 |
 | S8.5 | `version-shader-library-mounts` | S7、S8 | 显式原子替换单实例 ShaderLibrary，隔离新旧程序与管线缓存，保留重复挂载拒绝及失败回滚。 |
 | S9 | `snapshot-graph-shader-parameters` | S7、S8、S8.5 | 覆盖原生、托管和字典入口。冻结参数与资源引用，按版本保活已录制的程序。 |
 | S10 | `generate-native-and-managed-shader-objects` | S7、S9 | 生成可直接访问嵌套字段的强类型接口。纯 C# 工程独立构建和运行，C++ 按需启用。 |

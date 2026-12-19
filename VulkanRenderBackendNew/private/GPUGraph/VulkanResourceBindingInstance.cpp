@@ -4,10 +4,58 @@
 #include <string>
 #include <GPUGraph/VulkanConstantBufferManager.h>
 #include <VulkanObjects/VulkanShaderStruct.h>
+#include <ShaderLibrary/VulkanBindingType.h>
 #include <RenderBackend_Vulkan.h>
 
 namespace graphics_backend
 {
+	namespace
+	{
+		class PackedConstants final : public VulkanConstantSource
+		{
+			std::string path;
+			std::vector<unsigned char> bytes;
+		public:
+			PackedConstants(ShaderBindingRange const& range, ShaderBindingValue&& value)
+				: path(range.path), bytes(std::move(value.bytes))
+			{
+				if (!range.byteSize || bytes.size() != range.byteSize)
+					throw std::invalid_argument(path + " invalid Vulkan uniform size");
+			}
+
+			uint64_t GetCBufferSize() const override
+			{
+				// Keep the transfer region word aligned without reading beyond the source.
+				return (bytes.size() + 3u) & ~uint64_t(3);
+			}
+
+			void UploadConstants(std::span<unsigned char> destination) const override
+			{
+				CopyShaderBytes(path, destination, bytes, 1, bytes.size(), bytes.size());
+			}
+		};
+
+		void CheckDescriptor(VulkanShaderResourceBindingInfo const& table,
+			ShaderBindingRange const& range, uint32_t first, uint32_t total)
+		{
+			for (auto const& set : table.setLayoutInfos)
+			{
+				if (set.setIndex != range.space) continue;
+				for (auto const& entry : set.bindings)
+				{
+					if (entry.binding != range.slot) continue;
+					if (entry.descriptorType != static_cast<uint32_t>(VulkanBindingType(range)))
+						throw std::invalid_argument(range.path + " unexpected Vulkan descriptor type");
+					CheckShaderBindingCapacity(range, first, entry.descriptorCount);
+					if (entry.descriptorCount != total)
+						throw std::invalid_argument(range.path + " inconsistent Vulkan descriptor count");
+					return;
+				}
+			}
+			throw std::invalid_argument(range.path + " missing Vulkan descriptor binding");
+		}
+	}
+
 	// ReflectResourceBindings: Walk the shader binding hierarchy (BFS) and invoke callback for each binding pair
 	// References D3D12 ReflectResourceBindings in GPUResourceBindingInstance.cpp
 	struct VulkanBindingPair
@@ -24,6 +72,8 @@ namespace graphics_backend
 		castl::deque<VulkanBindingPair> hierarchies;
 
 		// Start from root struct binding
+		if (bindingData.structBindingInfos.empty())
+			throw std::invalid_argument("Vulkan shader binding hierarchy unavailable");
 		auto& rootBinding = bindingData.structBindingInfos[0];
 		for (uint32_t id = 0; id < rootBinding.subStructCount; ++id)
 		{
@@ -34,8 +84,7 @@ namespace graphics_backend
 				{
 					return found->second;
 				}
-				CA_LOG_ERR_BREAK("Root Shader Struct [{}] Not Found", inName);
-				return nullptr;
+				throw std::invalid_argument(std::string(inName.c_str()) + " missing root shader struct");
 			};
 
 			uint32_t subBindingID = rootBinding.subStructOffset + id;
@@ -64,11 +113,8 @@ namespace graphics_backend
 					{
 						return &found->second;
 					}
-					CA_LOG_ERR_BREAK("Shader Struct [{}] Not Found in Parent Struct [{}][type {}]"
-						, inName
-						, itrHierarchy.structBindingName
-						, itrStruct.GetStructTypeName());
-					return nullptr;
+					throw std::invalid_argument(std::string(itrHierarchy.structBindingName.c_str()) +
+						"." + inName.c_str() + " missing shader struct");
 				};
 
 				for (uint32_t id = 0; id < itrHierarchy.subStructCount; ++id)
@@ -85,9 +131,14 @@ namespace graphics_backend
 							return nullptr;
 						return static_cast<VulkanShaderStruct const*>(structs[elementID].get());
 					};
-					for (uint32_t elementID = 0; elementID < subHierarchy.elementCount; ++elementID)
+					// Legacy files store a cumulative count for each hierarchy.
+					if (!itrHierarchy.elementCount || !subHierarchy.elementCount ||
+						subHierarchy.elementCount % itrHierarchy.elementCount)
+						throw std::invalid_argument(std::string(subHierarchy.structBindingName.c_str()) + " invalid struct array size");
+					auto const width = subHierarchy.elementCount / itrHierarchy.elementCount;
+					for (uint32_t elementID = 0; elementID < width; ++elementID)
 					{
-						uint32_t resolvedOffset = elementID + offset * subHierarchy.elementCount;
+						uint32_t resolvedOffset = elementID + offset * width;
 						VulkanShaderStruct const* itrSubStruct = tryGetpStruct(elementID);
 						hierarchies.push_back(VulkanBindingPair{ &subHierarchy, itrSubStruct, resolvedOffset });
 					}
@@ -115,15 +166,105 @@ namespace graphics_backend
 		}
 
 		auto& shaderBindingInfo = p_ShaderFileInfo->shaderBindingInfo;
+		auto ref = ShaderReference::Parse(resourceSet.shaderInfo.path.Get());
+		auto layout = GetApp()->FindTargetLayout(ref.library, ref.entry + ".slang");
+		if (layout && UsesShaderBindings(*layout))
+		{
+			auto plan = ResolveShaderBindings(*layout, [&](std::string const& name) -> ShaderParameters const*
+			{
+				auto it = resourceSet.resourceDic.find(name.c_str());
+				return it != resourceSet.resourceDic.end() && it->second ? it->second->Parameters() : nullptr;
+			});
+
+			// Validate the complete plan before registering any graph resources.
+			for (auto const& range : plan)
+			{
+				CheckDescriptor(shaderBindingInfo, range, 0, range.count);
+				if (range.space >= GetApp()->GetDeviceLimits().maxBoundDescriptorSets)
+					throw std::invalid_argument(range.path + " Vulkan descriptor set exceeds device limit");
+				if (range.elements.size() != range.count)
+					throw std::invalid_argument(range.path + " incomplete Vulkan binding");
+			}
+
+			using Type = ShaderCompilerSlang::EShaderResourceType;
+			using Access = ShaderCompilerSlang::EShaderResourceAccess;
+			for (auto& range : plan)
+			{
+				auto usage = range.writable ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
+				auto access = range.writable ? Access::eReadWrite : Access::eReadOnly;
+				auto name = range.path.c_str();
+				switch (range.kind)
+				{
+				case ShaderBindingKind::Constant:
+					for (uint32_t i = 0; i < range.count; ++i)
+					{
+						auto& cbuffer = m_CBufferBindings.emplace_back();
+						cbuffer.bindingInfo = {range.space, range.count, range.slot, UINT32_MAX, name};
+						cbuffer.offset = i;
+						cbuffer.ownedSource = castl::make_shared<PackedConstants>(range, std::move(range.elements[i]));
+						cbuffer.source = cbuffer.ownedSource.get();
+					}
+					break;
+				case ShaderBindingKind::Image:
+				{
+					auto& image = m_ImageBindings.emplace_back();
+					image.bindingInfo = {range.writable ? Type::eRWTexture : Type::eTexture, access,
+						range.space, range.count, range.slot, UINT32_MAX, name};
+					image.resourceUsages = usage;
+					image.bindings.reserve(range.count);
+					for (auto const& value : range.elements)
+						image.bindings.emplace_back(value.image, value.view);
+					break;
+				}
+				case ShaderBindingKind::Buffer:
+				{
+					auto& buffer = m_BufferBindings.emplace_back();
+					buffer.bindingInfo = {range.writable ? Type::eRWStructuredBuffer : Type::eStructuredBuffer, access,
+						range.space, range.count, range.slot, UINT32_MAX, name};
+					buffer.resourceUsages = usage;
+					buffer.bindings.reserve(range.count);
+					for (auto const& value : range.elements) buffer.bindings.push_back(value.buffer);
+					break;
+				}
+				case ShaderBindingKind::Sampler:
+				{
+					auto& sampler = m_SamplerBindings.emplace_back();
+					sampler.bindingInfo = {range.space, range.count, range.slot, UINT32_MAX, name};
+					sampler.samplerDescriptors.reserve(range.count);
+					for (auto const& value : range.elements) sampler.samplerDescriptors.push_back(value.sampler);
+					break;
+				}
+				}
+			}
+			return;
+		}
 
 		ReflectResourceBindings(shaderBindingInfo, resourceSet.resourceDic, [&](VulkanBindingPair const& hierarchyBound)
 		{
 			CA_ASSERT_BREAK(hierarchyBound.pBindingInfo != nullptr, "Invalid Hierarchy");
-			CA_ASSERT_BREAK(hierarchyBound.pStruct != nullptr, "Struct Not Bound {}", hierarchyBound.pBindingInfo->structBindingName);
+			if (!hierarchyBound.pStruct)
+				throw std::invalid_argument(std::string(hierarchyBound.pBindingInfo->structBindingName.c_str()) + " unbound shader struct");
 
 			auto& structBindingInfo = *hierarchyBound.pBindingInfo;
 			auto pStruct = hierarchyBound.pStruct;
 			uint32_t offset = hierarchyBound.bindingOffset;
+			auto firstElement = [&](auto const& info, cacore::NameHash const& name, ShaderBindingKind kind,
+				size_t width, bool writable = false)
+			{
+				ShaderBindingRange range{};
+				range.kind = kind;
+				range.space = info.spaceID;
+				range.slot = info.bindingID;
+				range.path = name.c_str();
+				range.writable = writable;
+				if (!width || width > UINT32_MAX || width * structBindingInfo.elementCount != info.elementCount ||
+					offset >= structBindingInfo.elementCount)
+					throw std::invalid_argument(range.path + " invalid legacy Vulkan descriptor extent");
+				range.count = static_cast<uint32_t>(width);
+				auto first = offset * range.count;
+				CheckDescriptor(shaderBindingInfo, range, first, info.elementCount);
+				return first;
+			};
 
 			// CBuffer bindings
 			for (auto cbufferID : structBindingInfo.cbufferRefs)
@@ -131,8 +272,8 @@ namespace graphics_backend
 				auto& bindingInfo = shaderBindingInfo.cbufferInfos[cbufferID];
 				CBufferBindingElement cbufferElement{};
 				cbufferElement.bindingInfo = bindingInfo;
-				cbufferElement.offset = offset;
-				cbufferElement.pCBufferStruct = pStruct;
+				cbufferElement.offset = firstElement(bindingInfo, bindingInfo.cbufferStructName, ShaderBindingKind::Constant, 1);
+				cbufferElement.source = pStruct;
 				m_CBufferBindings.push_back(cbufferElement);
 			}
 
@@ -142,11 +283,13 @@ namespace graphics_backend
 			{
 				auto& bindingInfo = shaderBindingInfo.imageInfos[imageID];
 				auto found = imageHandles.find(bindingInfo.imageBindingName);
-				CA_ASSERT_BREAK(found != imageHandles.end(), "Texture Not Found:{}", bindingInfo.imageBindingName);
+				if (found == imageHandles.end())
+					throw std::invalid_argument(std::string(bindingInfo.imageBindingName.c_str()) + " missing legacy image");
 				auto& imageList = found->second;
 				ImageBindingElement imageElement{};
 				imageElement.bindingInfo = bindingInfo;
-				imageElement.offset = offset;
+				imageElement.offset = firstElement(bindingInfo, bindingInfo.imageBindingName,
+					ShaderBindingKind::Image, imageList.size(), bindingInfo.isUAV());
 				imageElement.resourceUsages = bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				for (uint32_t imgID = 0; imgID < imageList.size(); ++imgID)
 				{
@@ -161,11 +304,13 @@ namespace graphics_backend
 			{
 				auto& bindingInfo = shaderBindingInfo.bufferInfos[bufferID];
 				auto found = bufferHandles.find(bindingInfo.bufferBindingName);
-				CA_ASSERT_BREAK(found != bufferHandles.end(), "Buffer Not Found:{}", bindingInfo.bufferBindingName);
+				if (found == bufferHandles.end())
+					throw std::invalid_argument(std::string(bindingInfo.bufferBindingName.c_str()) + " missing legacy buffer");
 				auto& bufferList = found->second;
 				BufferBindingElement bufferElement{};
 				bufferElement.bindingInfo = bindingInfo;
-				bufferElement.offset = offset;
+				bufferElement.offset = firstElement(bindingInfo, bindingInfo.bufferBindingName,
+					ShaderBindingKind::Buffer, bufferList.size(), bindingInfo.isUAV());
 				bufferElement.resourceUsages = bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				for (uint32_t bufID = 0; bufID < bufferList.size(); ++bufID)
 				{
@@ -180,11 +325,13 @@ namespace graphics_backend
 			{
 				auto& bindingInfo = shaderBindingInfo.samplerInfos[samplerID];
 				auto found = samplerDescs.find(bindingInfo.samplerBindingName);
-				CA_ASSERT_BREAK(found != samplerDescs.end(), "Sampler Not Found:{}", bindingInfo.samplerBindingName);
+				if (found == samplerDescs.end())
+					throw std::invalid_argument(std::string(bindingInfo.samplerBindingName.c_str()) + " missing legacy sampler");
 				auto& samplerList = found->second;
 				SamplerBindingElement samplerElement{};
 				samplerElement.bindingInfo = bindingInfo;
-				samplerElement.offset = offset;
+				samplerElement.offset = firstElement(bindingInfo, bindingInfo.samplerBindingName,
+					ShaderBindingKind::Sampler, samplerList.size());
 				for (uint32_t smpID = 0; smpID < samplerList.size(); ++smpID)
 				{
 					samplerElement.samplerDescriptors.push_back(samplerList[smpID]);
@@ -231,59 +378,21 @@ namespace graphics_backend
 		if (p_ShaderFileInfo == nullptr)
 			return;
 
-		auto& shaderBindingInfo = p_ShaderFileInfo->shaderBindingInfo;
-
 		// 3.2: Lookup CBuffer resource IDs (pre-registered in RegisterCBufferForAliasing)
 		for (auto& cbuffer : m_CBufferBindings)
 		{
-			if (cbuffer.pCBufferStruct == nullptr)
-				continue;
-
-			cbuffer.gpuBufferResourceId = cbufferManager.GetResourceId(cbuffer.pCBufferStruct);
+			cbuffer.gpuBufferResourceId = cbufferManager.GetResourceId(cbuffer.source);
+			if (!cbuffer.gpuBufferResourceId)
+				throw std::invalid_argument(std::string(cbuffer.bindingInfo.cbufferStructName.c_str()) + " missing uniform allocation");
 			cbuffer.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(cbuffer.bindingInfo.usageMask));
 		}
 
-		// 3.3: Resolve image bindings. After D-A/D-B/D-C/D1 every shader-bound graph (Internal)
-		// resource is pre-registered AND physically bound during AllocateAliasedResources (Phase
-		// 4.5), so GetTextureView already returns non-null. The old unconditional fallback —
-		// RegisterTemporaryTexture + RegisterTextureHandle — ran in Phase 5 and created a resource
-		// born at batch 0 AFTER aliasing planning, so it was never bound; the descriptor write still
-		// skipped (08114). D2: make it inert — do NOT create a Phase-5 dead resource. External
-		// handles resolve via GetTextureView's external fallback (non-null → continue), so the only
-		// way to reach here is a genuine pre-registration gap → record + explicitly skip.
+		// Check views when staging the writes below, after graph allocation
+		// and aliasing. Never allocate a fallback resource here.
 		for (auto& image : m_ImageBindings)
-		{
 			image.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(image.bindingInfo.usageMask));
-			for (auto& binding : image.bindings)
-			{
-				auto const& imageHandle = binding.first;
-				if (!imageHandle.IsValid())
-					continue;
-				if (resourceManager.GetTextureView(imageHandle))
-					continue;
-
-				CA_LOG_WARN("VulkanResourceBindingInstance: image handle not bound; skipping descriptor "
-					"(expected pre-bound by D1/D-A/D-B/D-C in Phase 4.5)");
-			}
-		}
-
-		// 3.4: Resolve buffer bindings — same D2 rationale as images: after the Phase 4.5 binding
-		// every shader-bound graph buffer is bound, so GetBuffer returns non-null. The old fallback
-		// registered a Phase-5 batch-0 resource that was never bound → 08114. Make it inert.
 		for (auto& buffer : m_BufferBindings)
-		{
 			buffer.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(buffer.bindingInfo.usageMask));
-			for (auto& bufferHandle : buffer.bindings)
-			{
-				if (!bufferHandle.IsValid())
-					continue;
-				if (resourceManager.GetBuffer(bufferHandle))
-					continue;
-
-				CA_LOG_WARN("VulkanResourceBindingInstance: buffer handle not bound; skipping descriptor "
-					"(expected pre-bound by D1/D-A/D-B/D-C in Phase 4.5)");
-			}
-		}
 
 		// 3.5: Set usingStages for sampler bindings
 		for (auto& sampler : m_SamplerBindings)
@@ -336,10 +445,7 @@ namespace graphics_backend
 		{
 			vk::DescriptorSetLayout layout = GetApp()->GetOrCreateDescriptorSetLayout(setLayoutInfo);
 			if (!layout)
-			{
-				CA_LOG_ERR("Failed to get or create descriptor set layout for set {}", setLayoutInfo.setIndex);
-				continue;
-			}
+				throw std::runtime_error("Vulkan descriptor set layout unavailable for set " + std::to_string(setLayoutInfo.setIndex));
 			setLayoutPairs.push_back({ setLayoutInfo.setIndex, layout });
 		}
 
@@ -351,20 +457,17 @@ namespace graphics_backend
 			[](auto const& a, auto const& b) { return a.first < b.first; });
 
 		if (!AllocateDescriptorSets(pool, setLayoutPairs))
-			return;
+			throw std::runtime_error("Failed to allocate Vulkan descriptor sets");
 
 		// 5.3: Write CBuffer descriptors
 		for (auto& cbuffer : m_CBufferBindings)
 		{
-			if (cbuffer.gpuBufferResourceId == 0)
-				continue;
-
 			vk::Buffer buffer = resourceManager.GetBuffer(cbuffer.gpuBufferResourceId);
 			if (!buffer)
-				continue;
+				throw std::invalid_argument(std::string(cbuffer.bindingInfo.cbufferStructName.c_str()) + " missing uniform buffer");
 
-			uint64_t range = cbuffer.pCBufferStruct ? cbuffer.pCBufferStruct->GetCBufferSize() : 256;
-			SetUniformBuffer(cbuffer.bindingInfo.spaceID, cbuffer.bindingInfo.bindingID, buffer, 0, range);
+			SetUniformBuffer(cbuffer.bindingInfo.spaceID, cbuffer.bindingInfo.bindingID, buffer, 0,
+				cbuffer.source->GetCBufferSize(), cbuffer.offset);
 		}
 
 		// 5.4: Write Image descriptors
@@ -386,7 +489,7 @@ namespace graphics_backend
 					? resourceManager.GetTextureView(image.bindings[elemIdx].first)
 					: resourceManager.GetTextureView(image.bindings[elemIdx].first, image.bindings[elemIdx].second);
 				if (!imageView)
-					continue;
+					throw std::invalid_argument(std::string(image.bindingInfo.imageBindingName.c_str()) + " missing Vulkan image view");
 
 				// R4-5: the descriptor's imageLayout MUST match the image's ACTUAL layout
 				// at sampling time (VUID-VkDescriptorImageInfo-imageLayout-00344). The
@@ -401,13 +504,11 @@ namespace graphics_backend
 
 				if (isUAV)
 				{
-					SetStorageImage(image.bindingInfo.spaceID, image.bindingInfo.bindingID, imageView, layout, elemIdx);
+					SetStorageImage(image.bindingInfo.spaceID, image.bindingInfo.bindingID, imageView, layout, image.offset + elemIdx);
 				}
 				else
 				{
-					if (shaderBindingInfo.samplerInfos.empty())
-						CA_LOG_WARN("SampledImage bound without corresponding SamplerBinding - configure sampler for correct behavior");
-					SetSampledImage(image.bindingInfo.spaceID, image.bindingInfo.bindingID, imageView, layout, elemIdx);
+					SetSampledImage(image.bindingInfo.spaceID, image.bindingInfo.bindingID, imageView, layout, image.offset + elemIdx);
 				}
 			}
 		}
@@ -423,9 +524,9 @@ namespace graphics_backend
 			{
 				vk::Buffer vkBuffer = resourceManager.GetBuffer(buffer.bindings[elemIdx]);
 				if (!vkBuffer)
-					continue;
+					throw std::invalid_argument(std::string(buffer.bindingInfo.bufferBindingName.c_str()) + " missing Vulkan storage buffer");
 
-				SetStorageBuffer(buffer.bindingInfo.spaceID, buffer.bindingInfo.bindingID, vkBuffer, 0, VK_WHOLE_SIZE, elemIdx);
+				SetStorageBuffer(buffer.bindingInfo.spaceID, buffer.bindingInfo.bindingID, vkBuffer, 0, VK_WHOLE_SIZE, buffer.offset + elemIdx);
 			}
 		}
 
@@ -440,7 +541,9 @@ namespace graphics_backend
 			{
 				auto const& samplerDesc = sampler.samplerDescriptors[elemIdx];
 				vk::Sampler vkSampler = GetApp()->GetSamplerManager().GetOrCreateSampler(samplerDesc);
-				SetSampler(sampler.bindingInfo.spaceID, sampler.bindingInfo.bindingID, vkSampler, elemIdx);
+				if (!vkSampler)
+					throw std::invalid_argument(std::string(sampler.bindingInfo.samplerBindingName.c_str()) + " missing Vulkan sampler");
+				SetSampler(sampler.bindingInfo.spaceID, sampler.bindingInfo.bindingID, vkSampler, sampler.offset + elemIdx);
 			}
 		}
 

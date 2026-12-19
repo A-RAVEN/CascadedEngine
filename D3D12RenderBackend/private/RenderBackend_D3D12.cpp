@@ -581,6 +581,7 @@ namespace graphics_backend
 		catch (HrException const& error)
 		{
 			HRESULT const hr = error.Error();
+			CA_LOG_ERR("D3D12 graph HRESULT {:#x}", static_cast<uint32_t>(hr));
 			if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET
 				|| (m_Device && FAILED(m_Device->GetDeviceRemovedReason())))
 				result.Fail(GraphError::DeviceLost);
@@ -588,6 +589,16 @@ namespace graphics_backend
 				result.Fail(GraphError::Timeout);
 			else
 				result.Fail(operation);
+		}
+		catch (std::invalid_argument const& error)
+		{
+			CA_LOG_ERR("D3D12 graph validation: {}", error.what());
+			result.Fail(result.submissions ? operation : GraphError::Validation);
+		}
+		catch (std::exception const& error)
+		{
+			CA_LOG_ERR("D3D12 graph execution: {}", error.what());
+			result.Fail(operation);
 		}
 		catch (...)
 		{
@@ -677,6 +688,11 @@ namespace graphics_backend
 		{
 			executor.CompileAndExecute(*graph, std::move(frameContext), result);
 			executor.Release();
+		}
+		catch (std::invalid_argument const& error)
+		{
+			CA_LOG_ERR("D3D12 timed graph validation: {}", error.what());
+			result.Fail(result.submissions ? GraphError::Submit : GraphError::Validation);
 		}
 		catch (...)
 		{

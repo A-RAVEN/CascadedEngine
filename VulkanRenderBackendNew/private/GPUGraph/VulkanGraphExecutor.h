@@ -31,7 +31,7 @@ namespace graphics_backend
 	public:
 		castl::unordered_map<ImageHandle, VulkanResourceState> imageRWStates;
 		castl::unordered_map<BufferHandle, VulkanResourceState> bufferRWStates;
-		castl::unordered_map<VulkanShaderStruct const*, EGPUQueueTypeFlags> cBufferUsageStates;
+		castl::unordered_map<VulkanConstantSource const*, EGPUQueueTypeFlags> cBufferUsageStates;
 		EGPUQueueTypeFlags batchResourceQueueTypes = EGPUQueueTypeFlags{};
 
 		bool Depends(VulkanExecutorRWState const& successor) const;
@@ -41,7 +41,7 @@ namespace graphics_backend
 			vk::AccessFlags access, vk::ImageLayout layout, EGPUQueueType queueType);
 		void SetBufferRWState(BufferHandle const& buffer, vk::PipelineStageFlags stages,
 			vk::AccessFlags access, EGPUQueueType queueType);
-		void SetCBufferUsageState(VulkanShaderStruct const* pCBufferStruct,
+		void SetCBufferUsageState(VulkanConstantSource const* source,
 			vk::PipelineStageFlags stages, EGPUQueueType queueType);
 	};
 
@@ -163,9 +163,9 @@ namespace graphics_backend
 	// CBuffer initialization barriers
 	struct VulkanCBufferInitializeBarriers
 	{
-		castl::vector<castl::pair<uint64_t, VulkanShaderStruct const*>> cbufferData;
+		castl::vector<castl::pair<uint64_t, VulkanConstantSource const*>> cbufferData;
 
-		void AddCBuffer(uint64_t resourceId, VulkanShaderStruct const* shaderStruct);
+		void AddCBuffer(uint64_t resourceId, VulkanConstantSource const* shaderStruct);
 		bool AnyBarrier() const { return !cbufferData.empty(); }
 	};
 
@@ -447,7 +447,7 @@ namespace graphics_backend
 		// Resource lifetimes
 		castl::unordered_map<ImageHandle, VulkanResourceUsageRangeData> m_ImageLifetimes;
 		castl::unordered_map<BufferHandle, VulkanResourceUsageRangeData> m_BufferLifetimes;
-		castl::unordered_map<VulkanShaderStruct const*, VulkanCBufferUsageData> m_CBufferLifetimes;
+		castl::unordered_map<VulkanConstantSource const*, VulkanCBufferUsageData> m_CBufferLifetimes;
 
 		// Shader resource instances, keyed by the per-pass shader resource set (content key that
 		// includes the per-pass shader-struct pointers). Keyed by VulkanShaderResourceSet rather than

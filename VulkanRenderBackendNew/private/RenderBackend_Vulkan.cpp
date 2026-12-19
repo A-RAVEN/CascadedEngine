@@ -390,6 +390,7 @@ namespace graphics_backend
 		{
 		m_Device = m_PhysicalDevice.createDevice(deviceCreateInfo);
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(m_Device);
+		m_DeviceLimits = m_PhysicalDevice.getProperties().limits;
 		m_GraphGeneration = NextGraphGeneration();
 		if (timelineFeatures.timelineSemaphore)
 		{
@@ -968,7 +969,8 @@ namespace graphics_backend
 		catch (std::invalid_argument const& error)
 		{
 			CA_LOG_ERR("Vulkan graph execution rejected: {}", error.what());
-			executor->Submission().Fail(borrowed ? GraphError::Validation : GraphError::Unknown);
+			auto& submission = executor->Submission();
+			submission.Fail(borrowed || !submission.submissions ? GraphError::Validation : GraphError::Unknown);
 		}
 		catch (std::exception const& error)
 		{
@@ -1574,6 +1576,17 @@ vk::PipelineLayout RenderBackend_Vulkan::GetOrCreatePipelineLayout(VulkanShaderR
 	castl::vector<vk::DescriptorSetLayout> setLayouts;
 	for (auto const* pSetLayoutInfo : sortedSetLayouts)
 	{
+		// pSetLayouts is indexed by descriptor set number. Empty spaces
+		// still need a layout even though there is no set to allocate/bind.
+		if (pSetLayoutInfo->setIndex >= m_DeviceLimits.maxBoundDescriptorSets ||
+			pSetLayoutInfo->setIndex < setLayouts.size())
+			throw std::invalid_argument("Invalid Vulkan descriptor set index");
+		while (setLayouts.size() < pSetLayoutInfo->setIndex)
+		{
+			auto empty = GetOrCreateDescriptorSetLayout({});
+			if (!empty) return vk::PipelineLayout(nullptr);
+			setLayouts.push_back(empty);
+		}
 		auto layout = GetOrCreateDescriptorSetLayout(*pSetLayoutInfo);
 		if (!layout) return vk::PipelineLayout(nullptr);
 		setLayouts.push_back(layout);

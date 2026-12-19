@@ -1,4 +1,5 @@
 #include <VulkanObjects/VulkanShaderStruct.h>
+#include <ShaderBindings.h>
 #include <RenderBackend_Vulkan.h>
 
 namespace graphics_backend
@@ -21,7 +22,11 @@ namespace graphics_backend
 			auto& elementMeta = pStructData->m_StructUniforms.m_Elements[i];
 			m_NameToUniformElementMetaID[elementMeta.m_Name] = i;
 			m_UniformElementOffsetInStagingBuffer[i] = offset;
-			offset += elementMeta.GetFullSize();
+			if (!elementMeta.m_ElementCount) continue;
+			uint64_t extent = uint64_t(elementMeta.m_ElementCount - 1) * elementMeta.m_Stride + elementMeta.m_ElementMemorySize;
+			if (extent > UINT32_MAX - offset)
+				throw std::invalid_argument(std::string(elementMeta.m_Name.c_str()) + " uniform staging size overflow");
+			offset += extent;
 		}
 		m_StructLocalUniformStagingBuffer.resize(offset);
 
@@ -100,12 +105,11 @@ namespace graphics_backend
 			uint32_t metaID = found->second;
 			auto& elementMeta = p_StructData->m_StructUniforms.m_Elements[metaID];
 			auto offset = m_UniformElementOffsetInStagingBuffer[metaID];
-			CA_ASSERT(elementMeta.m_ElementMemorySize == sizeInBytes, "Size of data does not match size of element in shader struct");
-			CA_ASSERT(elementMeta.m_ElementCount > elementIndex, "Element index out of range");
-			auto writingOffset = offset + elementMeta.m_Stride * elementIndex;
-			CA_ASSERT_BREAK(writingOffset + sizeInBytes <= m_StructLocalUniformStagingBuffer.size(), "Writing Data Exceeds Uniform Staging Buffer");
-
-			memcpy(&m_StructLocalUniformStagingBuffer[writingOffset], pValue, sizeInBytes);
+			if (elementMeta.m_ElementMemorySize != sizeInBytes || elementIndex >= elementMeta.m_ElementCount)
+				throw std::invalid_argument(std::string(name.c_str()) + " invalid uniform size or element");
+			auto writingOffset = offset + uint64_t(elementMeta.m_Stride) * elementIndex;
+			if (sizeInBytes)
+				memcpy(m_StructLocalUniformStagingBuffer.data() + writingOffset, pValue, sizeInBytes);
 		}
 		UpdateVersion();
 	}
@@ -209,11 +213,15 @@ namespace graphics_backend
 			{
 				auto& elementMeta = p_StructData->m_StructUniforms.m_Elements[metaID];
 				auto elementOffset = m_UniformElementOffsetInStagingBuffer[metaID];
-				auto writingOffset = offset + elementMeta.m_MemoryOffset;
-				CA_ASSERT_BREAK(writingOffset + elementMeta.m_ElementMemorySize * elementMeta.m_ElementCount <= bufferSize, "Writing Data Exceeds Uniform Buffer");
-				memcpy(static_cast<uint8_t*>(pOutBuffer) + writingOffset
-					, &m_StructLocalUniformStagingBuffer[elementOffset]
-					, elementMeta.GetFullSize());
+				if (!elementMeta.m_ElementCount || !elementMeta.m_ElementMemorySize) continue;
+				auto writingOffset = uint64_t(offset) + elementMeta.m_MemoryOffset;
+				auto path = std::string(m_StructTypeName.c_str()) + "." + elementMeta.m_Name.c_str();
+				if (writingOffset > bufferSize)
+					throw std::invalid_argument(path + " invalid uniform destination offset");
+				auto destination = std::span(static_cast<unsigned char*>(pOutBuffer), bufferSize);
+				auto source = std::span(m_StructLocalUniformStagingBuffer);
+				CopyShaderBytes(path, destination.subspan(writingOffset), source.subspan(elementOffset),
+					elementMeta.m_ElementCount, elementMeta.m_Stride, elementMeta.m_ElementMemorySize);
 			}
 		}
 
@@ -235,16 +243,28 @@ namespace graphics_backend
 							auto& pSubStruct = subStructList[elementID];
 							if (pSubStruct)
 							{
+								auto childOffset = uint64_t(offset) + structRef.m_MemoryOffset + uint64_t(structRef.m_Stride) * elementID;
+								if (childOffset > bufferSize)
+									throw std::invalid_argument(std::string(structRef.m_Name.c_str()) + " invalid uniform child offset");
 								pSubStruct->UpdateUniformBuffer(uniformBufferVersion
 									, pOutBuffer
 									, bufferSize
-									, offset + structRef.m_MemoryOffset + structRef.m_Stride * elementID);
+									, static_cast<uint32_t>(childOffset));
 							}
 						}
 					}
 				}
 			}
 		}
+	}
+
+	void VulkanShaderStruct::UploadConstants(std::span<unsigned char> destination) const
+	{
+		auto size = p_StructData->m_StructUniforms.m_MemorySize;
+		if (size > destination.size())
+			throw std::invalid_argument(std::string(m_StructTypeName.c_str()) + " short Vulkan uniform allocation");
+		ComputeMaxChildrenVersion();
+		UpdateUniformBuffer(0, destination.data(), size, 0);
 	}
 
 	uint64_t VulkanShaderStruct::GetCBufferSize() const

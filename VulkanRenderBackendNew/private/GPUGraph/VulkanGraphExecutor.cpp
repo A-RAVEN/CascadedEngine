@@ -270,7 +270,8 @@ namespace graphics_backend
 		{
 			auto& hierarchy = bindingInfo.m_BindingDataHierarchies[hierarchyID];
 			auto sourceStruct = findShaderStructOfName(hierarchy.m_Name);
-			CA_ASSERT_BREAK(sourceStruct != nullptr, "Root Struct [{}] Not Found", hierarchy.m_Name);
+			if (!sourceStruct)
+				throw std::invalid_argument(std::string(hierarchy.m_Name.c_str()) + " missing root shader struct");
 			resourceDic.insert(castl::make_pair(hierarchy.m_Name, sourceStruct));
 		}
 
@@ -375,14 +376,14 @@ namespace graphics_backend
 		batchResourceQueueTypes |= static_cast<EGPUQueueTypeFlags>(queueType);
 	}
 
-	void VulkanExecutorRWState::SetCBufferUsageState(VulkanShaderStruct const* pCBufferStruct,
+	void VulkanExecutorRWState::SetCBufferUsageState(VulkanConstantSource const* source,
 		vk::PipelineStageFlags stages, EGPUQueueType queueType)
 	{
-		auto found = cBufferUsageStates.find(pCBufferStruct);
+		auto found = cBufferUsageStates.find(source);
 		if (found != cBufferUsageStates.end())
 			found->second |= static_cast<EGPUQueueTypeFlags>(queueType);
 		else
-			cBufferUsageStates.insert(castl::make_pair(pCBufferStruct,
+			cBufferUsageStates.insert(castl::make_pair(source,
 				static_cast<EGPUQueueTypeFlags>(queueType)));
 	}
 
@@ -463,7 +464,7 @@ namespace graphics_backend
 
 	// VulkanCBufferInitializeBarriers implementation
 	void VulkanCBufferInitializeBarriers::AddCBuffer(uint64_t resourceId,
-		VulkanShaderStruct const* shaderStruct)
+		VulkanConstantSource const* shaderStruct)
 	{
 		cbufferData.push_back(castl::make_pair(resourceId, shaderStruct));
 	}
@@ -632,29 +633,32 @@ namespace graphics_backend
 			uint32_t storageImageCount = 0;
 			uint32_t samplerCount = 0;
 
+			auto add = [](uint32_t& total, size_t count)
+			{
+				if (count > UINT32_MAX - total)
+					throw std::invalid_argument("Vulkan descriptor pool size overflow");
+				total += static_cast<uint32_t>(count);
+			};
 			for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
 			{
 				if (!instance) continue;
 				auto* pFileInfo = instance->GetShaderFileInfo();
-				if (pFileInfo)
-					maxSets += static_cast<uint32_t>(pFileInfo->shaderBindingInfo.setLayoutInfos.size());
-
-				for (auto& cbuffer : instance->GetCBufferBindings())
-					if (cbuffer.pCBufferStruct) ++uniformBufferCount;
-
-				for (auto& image : instance->GetImageBindings())
+				if (!pFileInfo) continue;
+				auto const& sets = pFileInfo->shaderBindingInfo.setLayoutInfos;
+				add(maxSets, sets.size());
+				for (auto const& set : sets)
+				for (auto const& binding : set.bindings)
 				{
-					if (image.resourceUsages == EResourceUsage::eShaderUnorderedAccess)
-						++storageImageCount;
-					else
-						++sampledImageCount;
+					switch (static_cast<vk::DescriptorType>(binding.descriptorType))
+					{
+					case vk::DescriptorType::eUniformBuffer: add(uniformBufferCount, binding.descriptorCount); break;
+					case vk::DescriptorType::eSampledImage: add(sampledImageCount, binding.descriptorCount); break;
+					case vk::DescriptorType::eStorageImage: add(storageImageCount, binding.descriptorCount); break;
+					case vk::DescriptorType::eStorageBuffer: add(storageBufferCount, binding.descriptorCount); break;
+					case vk::DescriptorType::eSampler: add(samplerCount, binding.descriptorCount); break;
+					default: throw std::invalid_argument("Unsupported Vulkan descriptor pool type");
+					}
 				}
-
-				for (auto& buffer : instance->GetBufferBindings())
-					++storageBufferCount;
-
-				for (auto& sampler : instance->GetSamplerBindings())
-					++samplerCount;
 			}
 
 			castl::vector<vk::DescriptorPoolSize> poolSizes;
@@ -671,6 +675,8 @@ namespace graphics_backend
 
 			auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
 			resourceManager.EnsurePoolCapacity(maxSets, poolSizes);
+			if (maxSets && !resourceManager.GetDescriptorPool())
+				throw std::runtime_error("Vulkan descriptor pool unavailable");
 		}
 
 		m_PrepareTime = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1017,10 +1023,12 @@ namespace graphics_backend
 
 			for (auto& cbuffer : instance->GetCBufferBindings())
 			{
-				if (!cbuffer.pCBufferStruct) continue;
+				if (!cbuffer.source) continue;
 
-				VulkanShaderStruct const* pStruct = cbuffer.pCBufferStruct;
+				VulkanConstantSource const* pStruct = cbuffer.source;
 				uint64_t bufferSize = pStruct->GetCBufferSize();
+				if (!bufferSize || bufferSize > GetApp()->GetDeviceLimits().maxUniformBufferRange)
+					throw std::invalid_argument(std::string(cbuffer.bindingInfo.cbufferStructName.c_str()) + " invalid Vulkan uniform buffer range");
 				GPUBufferDescriptor desc = GPUBufferDescriptor::Create(1, static_cast<uint32_t>(bufferSize));
 
 				uint64_t resourceId = m_ConstantBufferManager.GetOrCreateResourceId(
@@ -1057,9 +1065,9 @@ namespace graphics_backend
 
 				for (auto& cbuffer : pBindingInstance->GetCBufferBindings())
 				{
-					if (!cbuffer.pCBufferStruct) continue;
+					if (!cbuffer.source) continue;
 					vk::PipelineStageFlags stages = vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader;
-					passRWState.SetCBufferUsageState(cbuffer.pCBufferStruct, stages, EGPUQueueType::eDirect);
+					passRWState.SetCBufferUsageState(cbuffer.source, stages, EGPUQueueType::eDirect);
 				}
 			}
 		}
@@ -1078,9 +1086,9 @@ namespace graphics_backend
 
 				for (auto& cbuffer : pBindingInstance->GetCBufferBindings())
 				{
-					if (!cbuffer.pCBufferStruct) continue;
+					if (!cbuffer.source) continue;
 					vk::PipelineStageFlags stages = vk::PipelineStageFlagBits::eComputeShader;
-					passRWState.SetCBufferUsageState(cbuffer.pCBufferStruct, stages, queueType);
+					passRWState.SetCBufferUsageState(cbuffer.source, stages, queueType);
 				}
 			}
 		}
@@ -1865,7 +1873,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			auto& cbufferUsage = pair.second;
 			if (cbufferUsage.lifeTime.empty()) continue;
 
-			VulkanShaderStruct const* pStruct = pair.first;
+			VulkanConstantSource const* pStruct = pair.first;
 			uint64_t resourceId = m_ConstantBufferManager.GetResourceId(pStruct);
 			if (resourceId == 0) continue;
 			int initialBatchID = *cbufferUsage.lifeTime.begin();
@@ -2392,10 +2400,9 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (bufferSize == 0) continue;
 
 				auto stagingAlloc = stagingManager.AllocUploadStagingBuffer(bufferSize, 256);
-				if (!stagingAlloc.mappedPtr) { CA_LOG_ERR("RecordBatchCommands: AllocUploadStagingBuffer failed for CBuffer"); continue; }
+				if (!stagingAlloc.mappedPtr) throw std::runtime_error("Vulkan uniform staging allocation failed");
 
-				pStruct->ComputeMaxChildrenVersion();
-				pStruct->UpdateUniformBuffer(0, stagingAlloc.mappedPtr, static_cast<uint32_t>(bufferSize), 0);
+				pStruct->UploadConstants({static_cast<unsigned char*>(stagingAlloc.mappedPtr), static_cast<size_t>(bufferSize)});
 
 				vk::BufferCopy copyRegion{};
 				copyRegion.srcOffset = stagingAlloc.offset;

@@ -1,5 +1,6 @@
 #pragma once
 #include <ShaderStruct.h>
+#include <VulkanObjects/VulkanConstantSource.h>
 #include <Utils/VulkanSubobjectBase.h>
 #include <CASTL/CAUnorderedMap.h>
 #include <CASTL/CAVector.h>
@@ -8,7 +9,7 @@
 
 namespace graphics_backend
 {
-	class VulkanShaderStruct : public ShaderStruct, public VulkanSubobjectBase
+	class VulkanShaderStruct : public ShaderStruct, public VulkanSubobjectBase, public VulkanConstantSource
 	{
 	public:
 		VulkanShaderStruct() = default;
@@ -58,7 +59,8 @@ namespace graphics_backend
 		// Uniform buffer access (Phase 6)
 		void UpdateUniformBuffer(uint64_t uniformBufferVersion, void* pOutBuffer, uint32_t bufferSize, uint32_t offset) const;
 		ShaderCompilerSlang::ShaderStructData const* GetStructData() const { return p_StructData; }
-		uint64_t GetCBufferSize() const;
+		uint64_t GetCBufferSize() const override;
+		void UploadConstants(std::span<unsigned char> destination) const override;
 
 		// Resource accessors (Phase 8)
 		castl::unordered_map<cacore::NameHash, castl::vector<castl::pair<ImageHandle, GPUTextureView>>> const& GetImageHandles() const { return m_NameToImageHandles; }

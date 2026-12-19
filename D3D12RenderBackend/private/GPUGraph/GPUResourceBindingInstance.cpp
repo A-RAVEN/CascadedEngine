@@ -2,12 +2,34 @@
 #include <Utils/InterfaceTranslation.h>
 #include "GPUResourceBindingInstance.h"
 #include <D3D12Debug.h>
+#include <ShaderBindings.h>
 namespace graphics_backend
 {
-
-	BufferHandle GPUConstantBufferManager::GetConstantBufferHandle(D3D2ShaderStruct const* pShaderStruct)
+	namespace
 	{
-		return m_ConstantBufferHandles.get_or_create(pShaderStruct, [&](D3D2ShaderStruct const* inKey) -> BufferHandle
+		class ConstantSnapshot final : public D3D12ConstantSource
+		{
+			cacore::NameHash path;
+			std::vector<unsigned char> bytes;
+		public:
+			ConstantSnapshot(ShaderBindingRange const& range, std::vector<unsigned char>&& value)
+				: path(range.path.c_str()), bytes(std::move(value))
+			{
+				if (bytes.size() != range.byteSize)
+					throw std::invalid_argument(range.path + " invalid DXIL constant size");
+			}
+			cacore::NameHash const& GetStructTypeName() const override { return path; }
+			uint64_t GetCBufferSize() const override { return bytes.size(); }
+			void Upload(std::span<unsigned char> destination) const override
+			{
+				CopyShaderBytes(path.string(), destination, bytes, 1, bytes.size(), bytes.size());
+			}
+		};
+	}
+
+	BufferHandle GPUConstantBufferManager::GetConstantBufferHandle(D3D12ConstantSource const* pShaderStruct)
+	{
+		return m_ConstantBufferHandles.get_or_create(pShaderStruct, [&](D3D12ConstantSource const* inKey) -> BufferHandle
 		{
 			return BufferHandle(inKey->GetStructTypeName(), true);
 		})->second;
@@ -15,17 +37,19 @@ namespace graphics_backend
 
 	void GPUConstantBufferManager::BuildResources(D3D12GraphLocalResourceManager& resourceManager)
 	{
-		m_ConstantBufferHandles.for_each_const([&](D3D2ShaderStruct const* inKey, BufferHandle const& inValue)
+		m_ConstantBufferHandles.for_each_const([&](D3D12ConstantSource const* inKey, BufferHandle const& inValue)
 		{
-			ShaderCompilerSlang::ShaderStructData const* pStructData = inKey->GetStructData();
-			GPUBufferDescriptor desc = GPUBufferDescriptor::Create(1, castl::alignto<uint32_t>(pStructData->m_StructUniforms.m_Stride, 256));
+			auto size = inKey->GetCBufferSize();
+			if (!size || size > D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16u)
+				throw std::invalid_argument(inKey->GetStructTypeName().string() + " invalid D3D12 constant buffer size");
+			auto desc = GPUBufferDescriptor::Create(1, castl::alignto<uint32_t>(static_cast<uint32_t>(size), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT));
 			resourceManager.AddBuffer(inValue, desc);
 		});
 	}
 
-	void GPUConstantBufferManager::IterateResources(castl::function<void(D3D2ShaderStruct const*, BufferHandle const&)> callback)
+	void GPUConstantBufferManager::IterateResources(castl::function<void(D3D12ConstantSource const*, BufferHandle const&)> callback)
 	{
-		m_ConstantBufferHandles.for_each_const([&](D3D2ShaderStruct const* inKey, BufferHandle const& inValue)
+		m_ConstantBufferHandles.for_each_const([&](D3D12ConstantSource const* inKey, BufferHandle const& inValue)
 		{
 			callback(inKey, inValue);
 		});
@@ -154,9 +178,13 @@ namespace graphics_backend
 							return nullptr;
 						return static_cast<D3D2ShaderStruct const*>(structs[id].get());
 					};
-					for (uint32_t id = 0; id < subHierarchy.elementCount; ++id)
+					// Legacy artifacts stored cumulative counts at every level.
+					if (!itrHierarchy.elementCount || subHierarchy.elementCount % itrHierarchy.elementCount)
+						throw std::invalid_argument(subHierarchy.structBindingName.string() + " invalid struct array extent");
+					auto width = subHierarchy.elementCount / itrHierarchy.elementCount;
+					for (uint32_t id = 0; id < width; ++id)
 					{
-						uint32_t resolvedOffset = id + offset * subHierarchy.elementCount;
+						uint32_t resolvedOffset = id + offset * width;
 						D3D2ShaderStruct const* itrSubStruct = tryGetpStruct(id);
 						hierarchies.push_back(BindingPair{ &subHierarchy , itrSubStruct, resolvedOffset });
 					}
@@ -165,9 +193,94 @@ namespace graphics_backend
 		}
 	}
 
+	static void BindNativeRanges(ShaderBindingPlan plan, ShaderFileInfo const& file,
+		GPUResourceBindingInstance::GPUResourceBindingInfos& result)
+	{
+		using namespace ShaderCompilerSlang;
+		auto const& info = file.shaderBindingInfo;
+		for (auto& range : plan)
+		{
+			if (range.elements.size() != range.count)
+				throw std::invalid_argument(range.path + " incomplete DXIL range");
+			// The same register number can identify a CBV, SRV, UAV or sampler.
+			// Match the typed table and space before obtaining its heap offset.
+			auto bind = [&](auto& element, auto const& table, EShaderResourceType type) {
+				for (auto const& entry : table)
+				{
+					if (entry.spaceID != range.space || entry.bindingID != range.slot) continue;
+					using Entry = std::remove_cvref_t<decltype(entry)>;
+					if constexpr (std::is_same_v<Entry, ImageBindingInfo> || std::is_same_v<Entry, BufferBindingInfo>)
+						if (entry.resourceType != type) continue;
+					if (entry.elementCount != range.count || entry.descTableID != range.tableOffset)
+						throw std::invalid_argument(range.path + " invalid DXIL descriptor count");
+					element.bindingInfo = entry;
+					element.usingStages = file.GetShaderStageUsage(entry.usageMask);
+					element.offset = 0;
+					return;
+				}
+				throw std::invalid_argument(range.path + " missing DXIL descriptor range");
+			};
+
+			switch (range.kind)
+			{
+			case ShaderBindingKind::Constant:
+				for (uint32_t i = 0; i < range.count; ++i)
+				{
+					auto& cb = result.cbufferBindings.emplace_back();
+					bind(cb, info.cbufferInfos, EShaderResourceType::eCBuffer);
+					cb.offset = i;
+					cb.snapshot = std::make_unique<ConstantSnapshot>(range, std::move(range.elements[i].bytes));
+					cb.pCBufferStruct = cb.snapshot.get();
+				}
+				break;
+			case ShaderBindingKind::Image:
+			{
+				auto& images = result.imageBindings.emplace_back();
+				bind(images, info.imageInfo, range.writable ? EShaderResourceType::eRWTexture : EShaderResourceType::eTexture);
+				images.resourceUsages = range.writable ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
+				if (images.usingStages == 0 || images.resourceUsages == 0)
+					throw std::invalid_argument(range.path + " missing DXIL image usage");
+				images.bindings.reserve(range.count);
+				for (auto& e : range.elements) images.bindings.push_back({ std::move(e.image), e.view });
+				break;
+			}
+			case ShaderBindingKind::Buffer:
+			{
+				auto& buffers = result.bufferBindings.emplace_back();
+				bind(buffers, info.bufferInfos, range.writable ? EShaderResourceType::eRWStructuredBuffer : EShaderResourceType::eStructuredBuffer);
+				buffers.resourceUsages = range.writable ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
+				if (buffers.usingStages == 0 || buffers.resourceUsages == 0)
+					throw std::invalid_argument(range.path + " missing DXIL buffer usage");
+				buffers.bindings.reserve(range.count);
+				for (auto& e : range.elements) buffers.bindings.push_back(std::move(e.buffer));
+				break;
+			}
+			case ShaderBindingKind::Sampler:
+			{
+				auto& samplers = result.samplerBindings.emplace_back();
+				bind(samplers, info.samplerInfos, EShaderResourceType::eSampler);
+				samplers.samplerDescriptors.reserve(range.count);
+				for (auto const& e : range.elements) samplers.samplerDescriptors.push_back(e.sampler);
+				break;
+			}
+			}
+		}
+	}
+
 	void GPUResourceBindingInstance::Init(ShaderResourceSet const& resourceSet)
 	{
 		pShaderFileInfo = GetApp()->GetShaderFileInfo(resourceSet.shaderInfo);
+		auto ref = ShaderReference::Parse(resourceSet.shaderInfo.path.Get());
+		auto layout = GetApp()->FindTargetLayout(ref.library, ref.entry + ".slang");
+		if (layout && UsesShaderBindings(*layout))
+		{
+			auto plan = ResolveShaderBindings(*layout, [&](std::string const& block) -> ShaderParameters const* {
+				auto found = resourceSet.resourceDic.find(block.c_str());
+				return found == resourceSet.resourceDic.end() || !found->second ? nullptr : found->second->Parameters();
+			});
+			BindNativeRanges(std::move(plan), *pShaderFileInfo, m_GPUResourceBindingInfos);
+			return;
+		}
 		auto& shaderBindingInfo = pShaderFileInfo->shaderBindingInfo;
 
 		auto& outCBufferBindings = m_GPUResourceBindingInfos.cbufferBindings;
@@ -178,11 +291,17 @@ namespace graphics_backend
 		ReflectResourceBindings(shaderBindingInfo, resourceSet.resourceDic, [&](BindingPair const& hierarchyBound)
 		{
 			CA_ASSERT_BREAK(hierarchyBound.pBindingInfo != nullptr, "Invalid Hierarchy");
-			CA_ASSERT_BREAK(hierarchyBound.pStruct != nullptr, "Struct Not Bound {}", hierarchyBound.pBindingInfo->structBindingName);
+			if (!hierarchyBound.pStruct)
+				throw std::invalid_argument(hierarchyBound.pBindingInfo->structBindingName.string() + " missing shader struct");
 
 			auto& structBindingInfo = *hierarchyBound.pBindingInfo;
 			auto pStruct = hierarchyBound.pStruct;
 			uint32_t offset = hierarchyBound.bindingOffset;
+			auto leafOffset = [&](uint32_t count, size_t width, cacore::NameHash const& path) {
+				if (!width || uint64_t(structBindingInfo.elementCount) * width != count)
+					throw std::invalid_argument(path.string() + " invalid descriptor array extent");
+				return offset * static_cast<uint32_t>(width);
+			};
 
 			for (auto cbufferID : structBindingInfo.cbufferRefs)
 			{
@@ -192,7 +311,7 @@ namespace graphics_backend
 				cbufferElement.offset = offset;
 				cbufferElement.pCBufferStruct = pStruct;
 				cbufferElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
-				outCBufferBindings.push_back(cbufferElement);
+				outCBufferBindings.push_back(std::move(cbufferElement));
 			}
 
 			auto& bufferHandles = pStruct->GetBufferHandles();
@@ -207,7 +326,7 @@ namespace graphics_backend
 				auto& imageList = found->second;
 				ImageBindingElement imageElement{};
 				imageElement.bindingInfo = bindingInfo;
-				imageElement.offset = offset;
+				imageElement.offset = leafOffset(bindingInfo.elementCount, imageList.size(), bindingInfo.imageBindingName);
 				imageElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
 				imageElement.resourceUsages = bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				for (uint32_t imgID = 0; imgID < imageList.size(); ++imgID)
@@ -228,7 +347,7 @@ namespace graphics_backend
 				auto& bufferList = found->second;
 				BufferBindingElement bufferElement{};
 				bufferElement.bindingInfo = bindingInfo;
-				bufferElement.offset = offset;
+				bufferElement.offset = leafOffset(bindingInfo.elementCount, bufferList.size(), bindingInfo.bufferBindingName);
 				bufferElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
 				bufferElement.resourceUsages = bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				for (uint32_t bufID = 0; bufID < bufferList.size(); ++bufID)
@@ -246,7 +365,7 @@ namespace graphics_backend
 				auto& samplerList = found->second;
 				SamplerBindingElement samplerElement{};
 				samplerElement.bindingInfo = bindingInfo;
-				samplerElement.offset = offset;
+				samplerElement.offset = leafOffset(bindingInfo.elementCount, samplerList.size(), bindingInfo.samplerBindingName);
 				samplerElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
 				for (uint32_t smpID = 0; smpID < samplerList.size(); ++smpID)
 				{
@@ -320,6 +439,26 @@ namespace graphics_backend
 		auto& shaderBindingInfo = pShaderFileInfo->shaderBindingInfo;
 		m_GPUResourceBindingInfos.descriptorAllocation = gpuDescriptorHeap.AllocDescriptorChunk(shaderBindingInfo.resourceDescCount);
 		m_GPUResourceBindingInfos.samplerAllocation = samplerDescriptorHeap.AllocDescriptorChunk(shaderBindingInfo.samplerDescCount);
+
+		// Validate every write before copying the first descriptor. An allocation
+		// can be empty on exhaustion even if the signature requested enough slots.
+		auto validate = [](auto const& element, cacore::NameHash const& path, size_t count, DescriptorAllocation const& allocation) {
+			ShaderBindingRange range;
+			range.path = path.string();
+			if (count > UINT32_MAX) throw std::invalid_argument(range.path + " oversized DXIL descriptor range");
+			range.count = static_cast<uint32_t>(count);
+			CheckShaderBindingCapacity(range, element.offset, element.bindingInfo.elementCount);
+			CheckShaderBindingCapacity(range, uint64_t(element.bindingInfo.descTableID) + element.offset, allocation.Capacity());
+		};
+		auto const& bindings = m_GPUResourceBindingInfos;
+		for (auto const& e : bindings.imageBindings)
+			validate(e, e.bindingInfo.imageBindingName, e.bindings.size(), bindings.descriptorAllocation);
+		for (auto const& e : bindings.bufferBindings)
+			validate(e, e.bindingInfo.bufferBindingName, e.bindings.size(), bindings.descriptorAllocation);
+		for (auto const& e : bindings.cbufferBindings)
+			validate(e, e.bindingInfo.cbufferStructName, 1, bindings.descriptorAllocation);
+		for (auto const& e : bindings.samplerBindings)
+			validate(e, e.bindingInfo.samplerBindingName, e.samplerDescriptors.size(), bindings.samplerAllocation);
 
 		for (auto& imageBinding : m_GPUResourceBindingInfos.imageBindings)
 		{

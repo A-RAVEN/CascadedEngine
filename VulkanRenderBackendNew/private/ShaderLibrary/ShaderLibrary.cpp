@@ -8,7 +8,7 @@ namespace graphics_backend
 		EShaderTypeFlags result = EShaderTypeMask::eNone;
 		for (uint32_t id = 0; id < entryPointToShaderProgram.size(); ++id)
 		{
-			if (usageMask & (1 << id))
+			if (usageMask == UINT32_MAX || (id < 32 && (usageMask & (1u << id))))
 			{
 				result |= ECompileShaderTypeToMask(entryPointToShaderProgram[id].shaderType);
 			}

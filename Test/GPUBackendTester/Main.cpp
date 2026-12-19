@@ -14721,7 +14721,9 @@ namespace
 					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), buffers[i]).Draw(3))));
 		auto result = submit(graph);
 		if (result.status != GraphStatus::Success || result.error != GraphError::None || !result.submissions)
-			throw std::runtime_error("Good kernel graph failed after validation errors");
+			throw std::runtime_error("Good kernel graph failed after validation errors status=" +
+				std::to_string(int(result.status)) + " error=" + std::to_string(int(result.error)) +
+				" submissions=" + std::to_string(result.submissions));
 		ctx.pGPUBackend->WaitIdle();
 		for (int i = 0; i < 2; ++i)
 		{
@@ -24643,8 +24645,11 @@ namespace
 }
 
 #include "ShaderLibraryTests.inc"
+#include <ShaderBindings.h>
 #include "ShaderParameterCursorTests.inc"
 #include "ShaderObjectTests.inc"
+#include "NestedShaderBindingsTest.inc"
+#include "ShaderImageDependencyTest.inc"
 
 struct TestEntry
 {
@@ -24978,6 +24983,19 @@ int main(int argc, char* argv[])
             testName == "TestGraphBindings" ? "TestGraphBindings.slang" : "TestGraphMrt.slang";
         std::filesystem::copy_file(rootPath / "Test/GPUBackendTester/GraphBuilderFixture" / fixture,
             shaders / fixture, std::filesystem::copy_options::overwrite_existing);
+        ctx.assetPath = (work / "assets").string();
+        std::filesystem::create_directories(ctx.assetPath);
+    }
+    if (testName == "TestNestedShaderBindings" || testName == "TestShaderImageDependency")
+    {
+        auto work = cacore::CascadedTemp::Root() / ("nested-bindings-" + std::to_string(GetCurrentProcessId()) +
+            "-" + std::to_string(GetTickCount64()));
+        shaderSource = work / "content";
+        auto shaders = shaderSource / "Shaders/Test";
+        std::filesystem::create_directories(shaders);
+        for (auto const& entry : std::filesystem::directory_iterator(rootPath / "Test/ShaderParameters/Draw"))
+            if (entry.path().extension() == ".slang")
+                std::filesystem::copy_file(entry.path(), shaders / entry.path().filename());
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }

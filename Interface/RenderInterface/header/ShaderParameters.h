@@ -58,6 +58,8 @@ namespace graphics_backend
         class Cursor
         {
             friend class ShaderParameters;
+            friend class ShaderBindingPlanBuilder;
+            Cursor FieldAt(size_t ordinal) const;
             ShaderParameters* object;
             Storage* store;
             Number node, offset, range, index;
@@ -111,6 +113,7 @@ namespace graphics_backend
         void CheckUse(ShaderLayoutRef const& usage) const;
     private:
         friend class ShaderStruct;
+        friend class ShaderBindingPlanBuilder;
         void SetChild(Cursor const& destination, std::shared_ptr<ShaderStruct> const& block);
         void const* owner_;
         ShaderLayoutRef layout_;

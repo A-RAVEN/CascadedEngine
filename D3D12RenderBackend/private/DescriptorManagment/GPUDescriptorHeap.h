@@ -21,6 +21,7 @@ namespace graphics_backend
 		CD3DX12_CPU_DESCRIPTOR_HANDLE CPUHandle() const;
 		CD3DX12_GPU_DESCRIPTOR_HANDLE GPUHandle() const;
 		bool IsValid() const;
+		uint32_t Capacity() const { return m_Range.size(); }
 		void Release();
 	private:
 		castl::range<uint32_t> m_Range;

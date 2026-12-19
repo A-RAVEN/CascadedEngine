@@ -11,7 +11,7 @@ namespace graphics_backend
 		, GPUTextureView const& textureView) const
 	{
 		auto views = resourceViews.find(textureView);
-		CA_ASSERT_BREAK(views != resourceViews.end(), "Resource View Not Found");
+		if (views == resourceViews.end()) throw std::invalid_argument("Texture view not found");
 		switch (viewType)
 		{
 		case EResourceViewType::eSRV:
@@ -23,8 +23,7 @@ namespace graphics_backend
 		case EResourceViewType::eDSV:
 			return views->second.dsv;
 		default:
-			CA_LOG_ERR_BREAK("Incompatible Resource View {} For Texture", (int)viewType);
-			return {};
+			throw std::invalid_argument("Incompatible texture view " + std::to_string(int(viewType)));
 		}
 	}
 	DescriptorAllocation const& TextureResourceViews::EnsureSRV_NoLock(RenderBackend_D3D12* app, CPUDescriptorAllocatorSet& allocatorSet, ID3D12Resource* pResource, GPUTextureDescriptor const& desc, GPUTextureView const& textureView)
@@ -197,7 +196,7 @@ namespace graphics_backend
 	void D3D12GraphLocalResourceManager::AllocateAliasedResources(uint32_t resourceBatchCount
 		, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 		, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
-		, castl::unordered_map<D3D2ShaderStruct const*, CBufferUsageData> const& cbufferLifetimes
+		, castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbufferLifetimes
 		, GPUConstantBufferManager& constantBufferManager
 	)
 	{
@@ -240,7 +239,7 @@ namespace graphics_backend
 
 		for (auto& cbufferPair : cbufferLifetimes)
 		{
-			D3D2ShaderStruct const* pStruct = cbufferPair.first;
+			D3D12ConstantSource const* pStruct = cbufferPair.first;
 			CBufferUsageData const& usageData = cbufferPair.second;
 			BufferHandle handle = constantBufferManager.GetConstantBufferHandle(pStruct);
 			auto& resource = bufferHandleToResource[handle];
@@ -347,13 +346,14 @@ namespace graphics_backend
 		bufferHandleToResource.clear();
 	}
 
-	DescriptorAllocation const& D3D12GraphLocalResourceManager::EnsureResourceView(ImageHandle const& imageHandle, EResourceViewType viewType, CPUDescriptorAllocatorSet& allocatorSet, GPUTextureView const& textureView)
+	DescriptorAllocation D3D12GraphLocalResourceManager::EnsureResourceView(ImageHandle const& imageHandle, EResourceViewType viewType, CPUDescriptorAllocatorSet& allocatorSet, GPUTextureView const& textureView)
 	{
 		switch (imageHandle.GetType())
 		{
 		case ImageHandle::ImageType::Internal:
 		{
 			TextureResourceAllocationInfo* imageResource = GetImageResource(imageHandle);
+			if (!imageResource) throw std::invalid_argument("Unknown internal image " + std::string(imageHandle.GetName()));
 			return imageResource->EnsureResourceView(viewType, GetApp(), allocatorSet, textureView);
 		}
 		case ImageHandle::ImageType::External:
@@ -361,29 +361,26 @@ namespace graphics_backend
 			auto* imageObject = imageHandle.GetTexturePtr<D3DImageObject>();
 			if (imageObject == nullptr)
 			{
-				CA_LOG_ERR_BREAK("Invalid Image Handle: {}", imageHandle.GetName());
-				return {};
+				throw std::invalid_argument("Invalid Image handle " + std::string(imageHandle.GetName()));
 			}
 			return imageObject->EnsureResourceView(viewType, textureView);
 		}
 		case ImageHandle::ImageType::Backbuffer:
 		{
-			CA_ASSERT_BREAK(viewType == EResourceViewType::eRTV, "Backbuffer Should Be RTV");
+			if (viewType != EResourceViewType::eRTV) throw std::invalid_argument("Backbuffer requires an RTV");
 			auto* windowContext = imageHandle.GetWindowPtr<WindowContext>();
 			if (windowContext == nullptr)
 			{
-				CA_LOG_ERR_BREAK("Invalid Backbuffer Handle: {}", imageHandle.GetName());
-				return {};
+				throw std::invalid_argument("Invalid Backbuffer handle " + std::string(imageHandle.GetName()));
 			}
 			return windowContext->EnsureCurrentBackBufferRTV();
 		}
 		default:
-			CA_LOG_ERR_BREAK("Invalid Image Handle Type: {}", (int)imageHandle.GetType());
-			return {};
+			throw std::invalid_argument("Invalid Image handle type");
 		}
 	}
 
-	DescriptorAllocation const& D3D12GraphLocalResourceManager::EnsureResourceView(BufferHandle const& bufferHandle, EResourceViewType viewType, CPUDescriptorAllocatorSet& allocatorSet)
+	DescriptorAllocation D3D12GraphLocalResourceManager::EnsureResourceView(BufferHandle const& bufferHandle, EResourceViewType viewType, CPUDescriptorAllocatorSet& allocatorSet)
 	{
 		switch (bufferHandle.GetType())
 		{
@@ -392,8 +389,7 @@ namespace graphics_backend
 			BufferResourceAllocationInfo* bufferResource = GetBufferResource(bufferHandle);
 			if (bufferResource == nullptr)
 			{
-				CA_LOG_ERR_BREAK("Invalid Buffer Handle: {}", bufferHandle.GetName());
-				return {};
+				throw std::invalid_argument("Invalid Buffer handle " + std::string(bufferHandle.GetName()));
 			}
 			return bufferResource->EnsureResourceView(viewType, GetApp(), allocatorSet);
 		}
@@ -402,14 +398,12 @@ namespace graphics_backend
 			auto* bufferObject = bufferHandle.GetBufferPtr<D3DBufferObject>();
 			if (bufferObject == nullptr)
 			{
-				CA_LOG_ERR_BREAK("Invalid Buffer Handle: {}", bufferHandle.GetName());
-				return {};
+				throw std::invalid_argument("Invalid Buffer handle " + std::string(bufferHandle.GetName()));
 			}
 			return bufferObject->EnsureResourceView(viewType);
 		}
 		default:
-			CA_LOG_ERR_BREAK("Invalid Buffer Handle Type: {}", (int)bufferHandle.GetType());
-			return {};
+			throw std::invalid_argument("Invalid Buffer handle type");
 		}
 	}
 
@@ -600,6 +594,8 @@ namespace graphics_backend
 			return textureResourceViews.EnsureRTV_NoLock(app, allocatorSet, pResource, resourceDesc, textureView);
 		case EResourceViewType::eDSV:
 			return textureResourceViews.EnsureDSV_NoLock(app, allocatorSet, pResource, resourceDesc, textureView);
+		default:
+			throw std::invalid_argument("Invalid internal texture view " + std::to_string(int(viewType)));
 		}
 	}
 
@@ -653,8 +649,7 @@ namespace graphics_backend
 		}
 		break;
 		default:
-			CA_LOG_ERR_BREAK("Unsupported Resource View Type {} For Buffer", (int)viewType);
-			return {};
+			throw std::invalid_argument("Incompatible buffer view " + std::to_string(int(viewType)));
 		}
 
 	}

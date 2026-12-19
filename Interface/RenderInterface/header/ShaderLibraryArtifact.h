@@ -196,11 +196,14 @@ namespace graphics_backend
 			return lib;
 		}
 
-		static void Publish(Library const& library, std::filesystem::path const& file, std::string const& backend, Modules const& descriptions)
+		static void Publish(Library& library, std::filesystem::path const& file, std::string const& backend, Modules const& descriptions)
 		{
 			std::vector<unsigned char> bytes;
 			cacore::codegen::CodeGenSerializer<Library>::serialize(library, bytes);
 			ShaderCompilerSlang::target_layout::AppendLayouts(bytes, descriptions);
+			// The v3 wire prefix is byte-compatible with v2. Replace its cached
+			// tables on the in-memory product before publishing either file.
+			library.PrepareBindings(descriptions);
 			const auto digest = cahash::getHash<cahash::sha256_hash>(bytes.data(), bytes.size()).toString();
 			const auto manifest = ShaderManifestPath(file);
 			std::filesystem::create_directories(file.parent_path());
@@ -313,6 +316,9 @@ namespace graphics_backend
 				std::string digest;
 				Mounted mounted;
 				mounted.library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, mounted.layouts.get());
+				// Rebuild the backend's derived tables before publication. Cached v3
+				// artifacts may have been produced by an older binding planner.
+				if (!mounted.layouts->empty()) mounted.library->PrepareBindings(*mounted.layouts);
 				libraries_.emplace(name, std::move(mounted));
 				return { std::move(digest), {} };
 			}

@@ -169,6 +169,7 @@ class ShaderLibrary : public resource_management::TResource<ShaderLibrary>
 		castl::unordered_map<cahash::sha256_hash::result_type, ShaderCode> m_ShaderPrograms;
 		castl::unordered_map<cacore::NameHash, ShaderCompilerSlang::ShaderStructData> m_ShaderStructs;
 		castl::unordered_map<cacore::PathHash, ShaderCompilerSlang::ShaderStructData> m_ShaderRootStructs;
+		void PrepareBindings(ShaderCompilerSlang::target_layout::Modules const& layouts);
 		ShaderFileInfo const* GetShaderFileInfo(cacore::PathHash const& path) const;
 		ShaderCode const* GetShaderCode(cahash::sha256_hash::result_type const& shaHash) const;
 	};

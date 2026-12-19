@@ -229,6 +229,7 @@ namespace graphics_backend
 		castl::unordered_map<cacore::NameHash, ShaderCompilerSlang::ShaderStructData> m_ShaderStructs;
 		castl::unordered_map<cacore::PathHash, ShaderCompilerSlang::ShaderStructData> m_ShaderRootStructs;
 
+		void PrepareBindings(ShaderCompilerSlang::target_layout::Modules const& layouts);
 		VulkanShaderFileInfo const* GetShaderFileInfo(cacore::PathHash const& pathHash) const;
 		VulkanShaderCode const* GetShaderCode(cahash::sha256_hash::result_type const& shaHash) const;
 		ShaderCompilerSlang::ShaderStructData const* GetShaderStruct(cacore::NameHash const& nameHash) const;

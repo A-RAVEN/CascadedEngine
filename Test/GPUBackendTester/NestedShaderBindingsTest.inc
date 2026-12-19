@@ -1,0 +1,229 @@
+namespace nested_draw
+{
+    using Pixel = std::array<uint8_t, 4>;
+    using Block = castl::shared_ptr<ShaderStruct>;
+    using Cursor = ShaderParameters::Cursor;
+    using Mode = ETextureSamplerAddressMode;
+    constexpr Mode repeat = Mode::eRepeat, mirror = Mode::eMirroredRepeat, clamp = Mode::eClampToEdge;
+    constexpr std::array<Mode, 3> primary{ repeat, mirror, clamp };
+    constexpr std::array<Mode, 3> secondary{ mirror, clamp, repeat };
+
+    // The shaders generate a full-screen triangle from SV_VertexID. This pass
+    // needs no vertex upload, including when it consumes the compute output.
+    void Draw(GPUGraph& graph, ImageHandle const& target, ShaderInfo const& shader, Block const& scene)
+    {
+        graph.Rast(RenderPass::New(target, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 1, 0)))
+            .SetShaderInfo(shader).SetParam(CANAME("scene"), scene)
+            .Batch(DrawCallBatch::New().DrawCall(DrawCall::New().Draw(3))));
+    }
+
+    struct Expected
+    {
+        char const* path;
+        Pixel rgba;
+    };
+
+    std::string Color(Pixel p)
+    {
+        return std::to_string(p[0]) + "," + std::to_string(p[1]) + "," +
+            std::to_string(p[2]) + "," + std::to_string(p[3]);
+    }
+
+    Pixel Scalar(uint8_t byte) { return { byte, 0, 0, 255 }; }
+
+    void BindSampler(Cursor field, Mode mode)
+    {
+        field.SetSampler(TextureSamplerDescriptor::Create(ETextureSamplerFilterMode::eNearest, mode));
+    }
+
+    struct Fixture
+    {
+        TestContext& ctx;
+        std::array<ImageHandle, 5> images;
+        std::array<std::array<Pixel, 4>, 5> texels;
+
+        void Submit(castl::shared_ptr<GPUGraph> const& graph, std::string const& name)
+        {
+            auto scheduler = ctx.pThreadManager->NewScheduler();
+            auto result = graphics_backend::ExecuteGraphDeferred(*ctx.pGPUBackend, scheduler.get(), graph);
+            if (result.status != GraphStatus::Success || result.error != GraphError::None || !result.submissions)
+                throw std::runtime_error(name + " failed submission, error=" + std::to_string(int(result.error)));
+            if (!result.IsComplete() && (!result.deferred ||
+                WaitGraphPoints(*ctx.pGPUBackend, result.points, 10000000000ull) != GPUWaitStatus::Complete))
+                throw std::runtime_error(name + " completion not observed");
+        }
+
+        explicit Fixture(TestContext& context) : ctx(context)
+        {
+            auto graph = castl::make_shared<GPUGraph>();
+            constexpr uint8_t reds[]{ 17, 63, 109, 155, 201 };
+            constexpr uint8_t greens[]{ 23, 81, 139, 197 };
+            for (size_t id = 0; id < images.size(); ++id)
+            {
+                auto texture = ctx.pGPUBackend->CreateGPUTexture(
+                    GPUTextureDescriptor::Create(4, 1, ETextureFormat::E_R8G8B8A8_UNORM),
+                    ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
+                if (!texture) throw std::runtime_error("Missing S8 texture " + std::to_string(id));
+                images[id] = ImageHandle(texture);
+                for (size_t x = 0; x < texels[id].size(); ++x)
+                    texels[id][x] = { reds[id], greens[x], 53, 255 };
+                graph->ScheduleData(images[id], texels[id]);
+            }
+            Submit(graph, "S8 texture upload");
+        }
+
+        Block Scene(cacore::NameHash const& type)
+        {
+            auto scene = ctx.pGPUBackend->CreateShaderStruct(type);
+            if (!scene || !scene->Parameters())
+                throw std::runtime_error(std::string("Missing S8 layout for ") + type.c_str());
+            return scene;
+        }
+
+        void BindImage(Cursor field, size_t id) const
+        {
+            field.SetImage(images[id], GPUTextureView::CreateDefaultForSampling(ETextureFormat::E_R8G8B8A8_UNORM));
+        }
+
+        // With u = 1.375, repeat gives .375, mirror .625, and clamp the last texel.
+        // Read only the input table here, independently of all binding cursors.
+        Pixel Sample(size_t id, Mode mode) const
+        {
+            return texels[id][mode == repeat ? 1 : mode == mirror ? 2 : 3];
+        }
+
+        void Check(std::string const& name, ShaderInfo const& shader, Block const& scene,
+            std::initializer_list<Expected> expected)
+        {
+            auto width = static_cast<uint32_t>(expected.size());
+            auto target = CreateCaptureRT(ctx, width, 1);
+            if (!target.GetExternalManagedTexture()) throw std::runtime_error(name + " missing target");
+            auto graph = castl::make_shared<GPUGraph>();
+            Draw(*graph, target, shader, scene);
+            Submit(graph, name);
+            bool ok = false;
+            auto pixels = ReadbackRGBA(ctx, target, width, 1, &ok);
+            if (!ok) throw std::runtime_error(name + " readback failed");
+            uint32_t x = 0;
+            std::string line = "[nested-draw] " + name;
+            for (auto const& item : expected)
+            {
+                auto actual = PixelAtRGBA(pixels, width, 1, float(x), 0);
+                if (actual != item.rgba)
+                    throw std::runtime_error(name + " x=" + std::to_string(x) + " " + item.path +
+                        " expected=" + Color(item.rgba) + " actual=" + Color(actual));
+                line += " " + std::string(item.path) + "=" + Color(actual);
+                ++x;
+            }
+            std::cout << line << std::endl;
+        }
+
+        void Resources(char const* name, std::array<size_t, 3> ids, std::array<Mode, 3> modes)
+        {
+            auto scene = Scene(CANAME("S8ResourcesRoot"));
+            auto root = scene->Parameters()->Root();
+            BindImage(root.Field("first"), 0);
+            BindImage(root.Field("last"), 4);
+            for (size_t i = 0; i < 3; ++i)
+            {
+                auto mat = root.Field("mats").Element(i);
+                BindImage(mat.Field("tex"), ids[i]);
+                BindSampler(mat.Field("samp"), modes[i]);
+            }
+            Check(name, { CAPATH("Shaders/Test/S8Resources") }, scene, {
+                { "first", Sample(0, modes[1]) },
+                { "mats[0]", Sample(ids[0], modes[0]) },
+                { "mats[1]", Sample(ids[1], modes[1]) },
+                { "mats[2]", Sample(ids[2], modes[2]) },
+                { "last", Sample(4, modes[1]) }
+            });
+        }
+
+        void Single(char const* name, std::array<size_t, 4> ids)
+        {
+            auto scene = Scene(CANAME("S8SingleRoot"));
+            auto root = scene->Parameters()->Root();
+            auto item = root.Field("item");
+            constexpr uint8_t lead = 35, rough = 123, end = 233;
+            constexpr Pixel tint{ 46, 97, 148, 199 };
+            root.Field("lead").Set(lead / 255.f);
+            root.Field("end").Set(end / 255.f);
+            item.Field("tint").Set(std::array<float, 4>{
+                tint[0] / 255.f, tint[1] / 255.f, tint[2] / 255.f, tint[3] / 255.f });
+            item.Field("rough").Set(rough / 255.f);
+            BindSampler(item.Field("samp"), mirror);
+            for (size_t i = 0; i < 4; ++i)
+                BindImage(item.Field("tex").Element(i), ids[i]);
+            Check(name, { CAPATH("Shaders/Test/S8Single") }, scene, {
+                { "lead", Scalar(lead) }, { "item.tint", tint }, { "item.rough", Scalar(rough) },
+                { "tex[0]", Sample(ids[0], mirror) }, { "tex[1]", Sample(ids[1], mirror) },
+                { "tex[2]", Sample(ids[2], mirror) }, { "tex[3]", Sample(ids[3], mirror) },
+                { "end", Scalar(end) }
+            });
+        }
+
+        void Boundary(char const* name, std::array<size_t, 3> ids, std::array<Mode, 3> modes)
+        {
+            auto scene = Scene(CANAME("S8BoundaryRoot"));
+            auto root = scene->Parameters()->Root();
+            constexpr uint8_t lead = 13, end = 241, scale[]{ 55, 113, 171 };
+            root.Field("lead").Set(lead / 255.f);
+            root.Field("end").Set(end / 255.f);
+            char const* paths[]{ "value", "cb", "nested" };
+            for (size_t i = 0; i < 3; ++i)
+            {
+                auto child = root.Field(paths[i]);
+                child.Field("scale").Set(scale[i] / 255.f);
+                BindImage(child.Field("tex"), ids[i]);
+                BindSampler(child.Field("samp"), modes[i]);
+            }
+            Check(name, { CAPATH("Shaders/Test/S8Boundary") }, scene, {
+                { "lead", Scalar(lead) },
+                { "value.scale", Scalar(scale[0]) }, { "value", Sample(ids[0], modes[0]) },
+                { "cb.scale", Scalar(scale[1]) }, { "cb", Sample(ids[1], modes[1]) },
+                { "nested.scale", Scalar(scale[2]) }, { "nested", Sample(ids[2], modes[2]) },
+                { "end", Scalar(end) }
+            });
+        }
+
+        void Samplers(char const* name, std::array<size_t, 2> ids,
+            std::array<Mode, 3> outer, std::array<Mode, 3> inner)
+        {
+            auto scene = Scene(CANAME("S8SamplersRoot"));
+            auto root = scene->Parameters()->Root();
+            auto nested = root.Field("nested");
+            BindImage(root.Field("tex"), ids[0]);
+            BindImage(nested.Field("tex"), ids[1]);
+            for (size_t i = 0; i < 3; ++i)
+            {
+                BindSampler(root.Field("samp").Element(i), outer[i]);
+                BindSampler(nested.Field("samp").Element(i), inner[i]);
+            }
+            Check(name, { CAPATH("Shaders/Test/S8Samplers") }, scene, {
+                { "samp[0]", Sample(ids[0], outer[0]) }, { "samp[1]", Sample(ids[0], outer[1]) },
+                { "samp[2]", Sample(ids[0], outer[2]) }, { "nested.samp[0]", Sample(ids[1], inner[0]) },
+                { "nested.samp[1]", Sample(ids[1], inner[1]) }, { "nested.samp[2]", Sample(ids[1], inner[2]) }
+            });
+        }
+    };
+}
+
+void TestNestedShaderBindings(TestContext& ctx)
+{
+    using namespace nested_draw;
+    Fixture test(ctx);
+    test.Resources("resources", { 1, 2, 3 }, primary);
+    test.Resources("resources/swap-textures", { 3, 2, 1 }, primary);
+    test.Resources("resources/swap-samplers", { 1, 2, 3 }, { clamp, mirror, repeat });
+    test.Single("single", { 0, 1, 2, 3 });
+    test.Single("single/swap-textures", { 3, 1, 2, 0 });
+    test.Boundary("Boundary", { 0, 1, 2 }, primary);
+    test.Boundary("Boundary/swap-textures", { 2, 1, 0 }, primary);
+    test.Boundary("Boundary/swap-samplers", { 0, 1, 2 }, { clamp, mirror, repeat });
+    test.Samplers("samplers", { 0, 1 }, primary, secondary);
+    test.Samplers("samplers/swap-textures", { 1, 0 }, primary, secondary);
+    // Swap 0 and 2 in one space at a time. Across these runs each of the six
+    // sampler slots has a distinct sequence of expected green values.
+    test.Samplers("samplers/swap-outer", { 0, 1 }, { clamp, mirror, repeat }, secondary);
+    test.Samplers("samplers/swap-inner", { 0, 1 }, primary, { repeat, clamp, mirror });
+}

@@ -1,5 +1,7 @@
 #include <ShaderLibraryArtifact.h>
 #include <ShaderLibrary/ShaderImporter_Vulkan.h>
+#include <ShaderLibrary/VulkanBindingType.h>
+#include <algorithm>
 #include <CAResource/ResourceManagingSystem.h>
 #include <CAResource/SingleResourceProductions.h>
 #include <CASTL/CAUnorderedSet.h>
@@ -264,6 +266,49 @@ namespace graphics_backend
 		return resourceBindingInfo;
 	}
 
+	// The file retains the original reflection (including the hierarchy used
+	// for shader object creation). Only the physical set layouts are needed
+	// here. The graph resolves the corresponding values from the same ranges.
+	static VulkanShaderResourceBindingInfo ConstructShaderDescriptorInfo(ShaderBindingPlan const& plan)
+	{
+		VulkanShaderResourceBindingInfo result{};
+		for (auto const& range : plan)
+		{
+			auto& total = range.kind == ShaderBindingKind::Sampler
+				? result.samplerDescriptorCount : result.totalDescriptorCount;
+			if (!range.count || range.count > UINT32_MAX - total)
+				throw std::invalid_argument(range.path + " invalid Vulkan descriptor count");
+			total += range.count;
+
+			auto& sets = result.setLayoutInfos;
+			auto set = std::find_if(sets.begin(), sets.end(),
+				[&](auto const& s) { return s.setIndex == range.space; });
+			if (set == sets.end())
+			{
+				sets.push_back({range.space, {}});
+				set = std::prev(sets.end());
+			}
+			for (auto const& binding : set->bindings)
+				if (binding.binding == range.slot)
+					throw std::invalid_argument(range.path + " duplicate Vulkan binding in set");
+			set->bindings.push_back({range.slot, static_cast<uint32_t>(VulkanBindingType(range)), range.count,
+				static_cast<uint32_t>(vk::ShaderStageFlagBits::eAllGraphics | vk::ShaderStageFlagBits::eCompute)});
+		}
+		return result;
+	}
+
+	// Older v3 files already contain target layouts, but their cached
+	// descriptor tables were derived from legacy reflection.
+	void ShaderLibrary::PrepareBindings(ShaderCompilerSlang::target_layout::Modules const& layouts)
+	{
+		for (auto const& [name, layout] : layouts)
+		{
+			if (!UsesShaderBindings(layout)) continue;
+			auto& file = m_ShaderFiles.at(std::filesystem::path(name).replace_extension());
+			file.shaderBindingInfo = ConstructShaderDescriptorInfo(DescribeShaderBindings(layout));
+		}
+	}
+
 	// SetCompiler method following D3D12ShaderResourceImporter pattern
 	void ShaderImporter_Vulkan::SetCompiler(ShaderCompilerSlang::IShaderCompilerManager* compiler)
 	{
@@ -391,9 +436,7 @@ namespace graphics_backend
 									shaderInfo.reflectionData = result.m_ReflectionData;
 
 									// Task 4.10: Call ConstructShaderDescriptorInfo to generate bindingInfo
-									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(
-										sourceName.c_str(),
-										shaderInfo.reflectionData);
+									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(sourceName.c_str(), shaderInfo.reflectionData);
 
 									// Task 4.8: Populate m_ShaderPrograms[shaHash]
 									for (auto& program : result.programs)

@@ -16,12 +16,12 @@ namespace graphics_backend
 	{
 	public:
 		GPUConstantBufferManager(RenderBackend_D3D12* app) : D3D12SubobjectBase(app) {}
-		BufferHandle GetConstantBufferHandle(D3D2ShaderStruct const* pShaderStruct);
+		BufferHandle GetConstantBufferHandle(D3D12ConstantSource const* pShaderStruct);
 		void BuildResources(D3D12GraphLocalResourceManager& resourceManager);
-		void IterateResources(castl::function<void(D3D2ShaderStruct const*, BufferHandle const&)> callback);
+		void IterateResources(castl::function<void(D3D12ConstantSource const*, BufferHandle const&)> callback);
 		void Clear();
 	private:
-		castl::shared_dic<D3D2ShaderStruct const*, BufferHandle> m_ConstantBufferHandles;
+		castl::shared_dic<D3D12ConstantSource const*, BufferHandle> m_ConstantBufferHandles;
 	};
 
 
@@ -66,8 +66,8 @@ namespace graphics_backend
 		{
 			uint32_t offset;
 			CBufferBindingInfo bindingInfo;
-			D3D2ShaderStruct const* pCBufferStruct;
-			//BufferHandle cbufferHandle;
+			std::unique_ptr<D3D12ConstantSource> snapshot;
+			D3D12ConstantSource const* pCBufferStruct;
 			EShaderTypeFlags usingStages;
 		};
 

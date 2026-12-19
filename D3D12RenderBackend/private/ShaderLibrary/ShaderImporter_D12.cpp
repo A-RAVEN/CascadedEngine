@@ -1,4 +1,5 @@
 #include <ShaderLibraryArtifact.h>
+#include <ShaderBindings.h>
 #include "ShaderImporter_D12.h"
 #include <CAResource/ResourceManagingSystem.h>
 #include <CAResource/SingleResourceProductions.h>
@@ -53,7 +54,74 @@ namespace graphics_backend
 	}
 
 
-	ShaderResourceBindingInfo ConstructShaderDescriptorInfo(const char* pathName, ShaderCompilerSlang::ShaderReflectionData const& shaderReflectionData)
+	// Register numbers are local to a space and register class. The table
+	// offsets, in contrast, are dense and shared across all spaces in a heap.
+	static void AppendNativeDescriptors(ShaderBindingLayout const& layout, ShaderResourceBindingInfo& info,
+		std::vector<D3D12_DESCRIPTOR_RANGE1>& resources, std::vector<D3D12_DESCRIPTOR_RANGE1>& samplers)
+	{
+		using namespace ShaderCompilerSlang;
+		for (auto const& binding : DescribeShaderBindings(layout))
+		{
+			bool sampler = binding.kind == ShaderBindingKind::Sampler;
+			auto& ranges = sampler ? samplers : resources;
+			auto& first = sampler ? info.samplerDescCount : info.resourceDescCount;
+			CheckShaderBindingCapacity(binding, first, UINT32_MAX);
+			if (binding.tableOffset != first) throw std::invalid_argument(binding.path + " inconsistent table offset");
+			auto type = sampler ? D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER :
+				binding.kind == ShaderBindingKind::Constant ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV :
+				binding.writable ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			for (auto const& other : ranges)
+			{
+				if (other.RegisterSpace == binding.space && other.RangeType == type &&
+					uint64_t(other.BaseShaderRegister) + other.NumDescriptors > binding.slot &&
+					uint64_t(binding.slot) + binding.count > other.BaseShaderRegister)
+					throw std::invalid_argument(binding.path + " overlapping DXIL registers");
+			}
+			CD3DX12_DESCRIPTOR_RANGE1 range;
+			range.Init(type, binding.count, binding.slot, binding.space, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, first);
+			ranges.push_back(range);
+			auto append = [&](auto& table) -> auto& {
+				auto& entry = table.emplace_back();
+				entry.spaceID = binding.space;
+				entry.bindingID = binding.slot;
+				entry.elementCount = binding.count;
+				entry.descTableID = first;
+				// The target layout describes all entry points of this module.
+				entry.usageMask = UINT32_MAX;
+				return entry;
+			};
+			auto access = binding.writable ? EShaderResourceAccess::eReadWrite : EShaderResourceAccess::eReadOnly;
+			switch (binding.kind)
+			{
+			case ShaderBindingKind::Constant:
+				append(info.cbufferInfos).cbufferStructName = binding.path.c_str();
+				break;
+			case ShaderBindingKind::Image:
+			{
+				auto& image = append(info.imageInfo);
+				image.imageBindingName = binding.path.c_str();
+				image.resourceType = binding.writable ? EShaderResourceType::eRWTexture : EShaderResourceType::eTexture;
+				image.accessType = access;
+				break;
+			}
+			case ShaderBindingKind::Buffer:
+			{
+				auto& buffer = append(info.bufferInfos);
+				buffer.bufferBindingName = binding.path.c_str();
+				buffer.resourceType = binding.writable ? EShaderResourceType::eRWStructuredBuffer : EShaderResourceType::eStructuredBuffer;
+				buffer.accessType = access;
+				break;
+			}
+			case ShaderBindingKind::Sampler:
+				append(info.samplerInfos).samplerBindingName = binding.path.c_str();
+				break;
+			}
+			first += binding.count;
+		}
+	}
+
+	ShaderResourceBindingInfo ConstructShaderDescriptorInfo(const char* pathName, ShaderCompilerSlang::ShaderReflectionData const& shaderReflectionData,
+		ShaderBindingLayout const* layout = nullptr)
 	{
 		auto& spaceInfos = shaderReflectionData.m_BindingInfo.m_SpaceInfos;
 		ShaderResourceBindingInfo resourceBindingInfo;
@@ -66,6 +134,9 @@ namespace graphics_backend
 		std::vector<D3D12_DESCRIPTOR_RANGE1> descriptorRanges;
 		std::vector<D3D12_DESCRIPTOR_RANGE1> samplerDescriptorRanges;
 
+		if (layout && UsesShaderBindings(*layout))
+			AppendNativeDescriptors(*layout, resourceBindingInfo, descriptorRanges, samplerDescriptorRanges);
+		else
 		{
 			castl::deque<int> hierarchyIDs;
 			hierarchyIDs.push_back(bindingInfo.m_RootHierarchyID);
@@ -313,6 +384,20 @@ namespace graphics_backend
 			}
 		}
 		return resourceBindingInfo;
+	}
+
+	void ShaderLibrary::PrepareBindings(ShaderCompilerSlang::target_layout::Modules const& layouts)
+	{
+		// Early v3 artifacts include the complete layout but still contain
+		// legacy tables. Rebuild both the signature and its offsets together.
+		for (auto const& [name, layout] : layouts)
+		{
+			if (!UsesShaderBindings(layout)) continue;
+			std::filesystem::path module(name);
+			module.replace_extension();
+			auto& file = m_ShaderFiles.at(module);
+			file.shaderBindingInfo = ConstructShaderDescriptorInfo(name.c_str(), file.reflectionData, &layout);
+		}
 	}
 
 	void D3D12ShaderResourceImporter::Test()

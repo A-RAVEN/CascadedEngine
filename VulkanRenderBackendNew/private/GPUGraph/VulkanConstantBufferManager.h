@@ -5,7 +5,7 @@
 
 namespace graphics_backend
 {
-	class VulkanShaderStruct;
+	class VulkanConstantSource;
 	class VulkanGraphLocalResourceManager;
 
 	class VulkanConstantBufferManager : public VulkanSubobjectBase
@@ -13,16 +13,16 @@ namespace graphics_backend
 	public:
 		VulkanConstantBufferManager() = default;
 
-		// Get or create a unique resource ID for a ShaderStruct's CBuffer.
-		// Uses shared_dic::get_or_create to guarantee one resource per struct.
+		// Get or create a unique resource ID for a constant source.
+		// Uses shared_dic::get_or_create to guarantee one resource per source.
 		// Internally calls RegisterTemporaryBuffer (not AddBuffer) so CBuffer
 		// participates in aliasing allocation.
-		uint64_t GetOrCreateResourceId(VulkanShaderStruct const* pShaderStruct,
+		uint64_t GetOrCreateResourceId(VulkanConstantSource const* source,
 			VulkanGraphLocalResourceManager& resourceManager,
 			GPUBufferDescriptor const& desc);
 
 		// Query existing resource ID. Returns 0 if not found.
-		uint64_t GetResourceId(VulkanShaderStruct const* pShaderStruct) const;
+		uint64_t GetResourceId(VulkanConstantSource const* source) const;
 
 		// Clear all mappings (per-frame reset)
 		void Clear();
@@ -31,6 +31,6 @@ namespace graphics_backend
 		void Release();
 
 	private:
-		castl::shared_dic<VulkanShaderStruct const*, uint64_t> m_CBufferResources;
+		castl::shared_dic<VulkanConstantSource const*, uint64_t> m_CBufferResources;
 	};
 }

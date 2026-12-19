@@ -1,4 +1,5 @@
 #include "D3D12ShaderStruct.h"
+#include <ShaderBindings.h>
 #include <RenderBackend_D3D12.h>
 
 namespace graphics_backend
@@ -15,7 +16,11 @@ namespace graphics_backend
 			auto& elementMeta = pStructData->m_StructUniforms.m_Elements[i];
 			m_NameToUniformElementMetaID[elementMeta.m_Name] = i;
 			m_UniformElementOffsetInStagingBuffer[i] = offset;
-			offset += elementMeta.GetFullSize();
+			uint64_t extent = elementMeta.m_ElementCount == 0 ? 0 :
+				uint64_t(elementMeta.m_ElementCount - 1) * elementMeta.m_Stride + elementMeta.m_ElementMemorySize;
+			if (extent > m_StructLocalUniformStagingBuffer.max_size() - offset)
+				throw std::invalid_argument(elementMeta.m_Name.string() + " uniform staging size overflow");
+			offset += extent;
 		}
 		m_StructLocalUniformStagingBuffer.resize(offset);
 		for (auto& subStruct : pStructData->m_SubStructReferences)
@@ -44,12 +49,10 @@ namespace graphics_backend
 			uint32_t metaID = found->second;
 			auto& elementMeta = p_StructData->m_StructUniforms.m_Elements[metaID];
 			auto offset = m_UniformElementOffsetInStagingBuffer[metaID];
-			CA_ASSERT(elementMeta.m_ElementMemorySize == sizeInBytes, "Size of data does not match size of element in shader struct");
-			CA_ASSERT(elementMeta.m_ElementCount > elementIndex, "");
-			auto writingOffset = offset + elementMeta.m_Stride * elementIndex;
-			CA_ASSERT_BREAK(writingOffset + sizeInBytes <= m_StructLocalUniformStagingBuffer.size(), "Writing Data Exceeds Uniform Staging Buffer");
-			
-			memcpy(&m_StructLocalUniformStagingBuffer[writingOffset], pValue, sizeInBytes);
+			if (elementMeta.m_ElementMemorySize != sizeInBytes || elementIndex >= elementMeta.m_ElementCount)
+				throw std::invalid_argument(name.string() + " invalid uniform size or index");
+			auto writingOffset = offset + uint64_t(elementMeta.m_Stride) * elementIndex;
+			if (sizeInBytes) memcpy(&m_StructLocalUniformStagingBuffer[writingOffset], pValue, sizeInBytes);
 		}
 		UpdateVersion();
 	}
@@ -131,11 +134,14 @@ namespace graphics_backend
 			{
 				auto& elementMeta = p_StructData->m_StructUniforms.m_Elements[metaID];
 				auto elementOffset = m_UniformElementOffsetInStagingBuffer[metaID];
-				auto writingOffset = offset + elementMeta.m_MemoryOffset;
-				CA_ASSERT_BREAK(writingOffset + elementMeta.m_ElementMemorySize * elementMeta.m_ElementCount <= bufferSize, "Writing Data Exceeds Uniform Buffer");
-				memcpy(static_cast<uint8_t*>(pOutBuffer) + writingOffset
-					, &m_StructLocalUniformStagingBuffer[elementOffset]
-					, elementMeta.GetFullSize());
+				if (!elementMeta.m_ElementCount || !elementMeta.m_ElementMemorySize) continue;
+				auto writingOffset = uint64_t(offset) + elementMeta.m_MemoryOffset;
+				if (writingOffset > bufferSize)
+					throw std::invalid_argument(elementMeta.m_Name.string() + " uniform offset exceeds capacity");
+				CopyShaderBytes(elementMeta.m_Name.string(),
+					std::span(static_cast<unsigned char*>(pOutBuffer), bufferSize).subspan(writingOffset),
+					std::span(m_StructLocalUniformStagingBuffer).subspan(elementOffset),
+					elementMeta.m_ElementCount, elementMeta.m_Stride, elementMeta.m_ElementMemorySize);
 			}
 		}
 
@@ -157,10 +163,11 @@ namespace graphics_backend
 							auto& pSubStruct = subStructList[elementID];
 							if (pSubStruct)
 							{
-								pSubStruct->UpdateUniformBuffer(uniformBufferVersion
-									, pOutBuffer
-									, bufferSize
-									, offset + structRef.m_MemoryOffset + structRef.m_Stride * elementID);
+								uint64_t childOffset = uint64_t(offset) + structRef.m_MemoryOffset + uint64_t(structRef.m_Stride) * elementID;
+								if (childOffset > bufferSize || structRef.m_ElementMemorySize > bufferSize - childOffset)
+									throw std::invalid_argument(structRef.m_Name.string() + " child uniform exceeds capacity");
+								pSubStruct->UpdateUniformBuffer(uniformBufferVersion, pOutBuffer,
+									static_cast<uint32_t>(childOffset + structRef.m_ElementMemorySize), static_cast<uint32_t>(childOffset));
 							}
 						}
 					}
@@ -168,6 +175,13 @@ namespace graphics_backend
 			}
 		}
 
+	}
+	void D3D2ShaderStruct::Upload(std::span<unsigned char> destination) const
+	{
+		// A recycled staging allocation can contain values from a previous graph.
+		std::fill(destination.begin(), destination.end(), 0);
+		ComputeMaxChildrenVersion();
+		UpdateUniformBuffer(0, destination.data(), static_cast<uint32_t>(destination.size()), 0);
 	}
 	uint64_t D3D2ShaderStruct::GetCBufferSize() const
 	{

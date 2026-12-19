@@ -1,23 +1,23 @@
 #include <GPUGraph/VulkanConstantBufferManager.h>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
-#include <VulkanObjects/VulkanShaderStruct.h>
+#include <VulkanObjects/VulkanConstantSource.h>
 
 namespace graphics_backend
 {
 	uint64_t VulkanConstantBufferManager::GetOrCreateResourceId(
-		VulkanShaderStruct const* pShaderStruct,
+		VulkanConstantSource const* source,
 		VulkanGraphLocalResourceManager& resourceManager,
 		GPUBufferDescriptor const& desc)
 	{
-		return m_CBufferResources.get_or_create(pShaderStruct, [&](VulkanShaderStruct const* inKey) -> uint64_t
+		return m_CBufferResources.get_or_create(source, [&](VulkanConstantSource const* inKey) -> uint64_t
 		{
 			return resourceManager.RegisterTemporaryBuffer(desc, EBufferUsage::eConstantBuffer, 0);
 		})->second;
 	}
 
-	uint64_t VulkanConstantBufferManager::GetResourceId(VulkanShaderStruct const* pShaderStruct) const
+	uint64_t VulkanConstantBufferManager::GetResourceId(VulkanConstantSource const* source) const
 	{
-		auto const* pValue = m_CBufferResources.try_get(pShaderStruct);
+		auto const* pValue = m_CBufferResources.try_get(source);
 		return pValue ? *pValue : 0;
 	}
 

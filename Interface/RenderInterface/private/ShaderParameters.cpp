@@ -75,24 +75,29 @@ namespace graphics_backend
     ShaderParameters::Cursor ShaderParameters::Cursor::Field(std::string_view name) const
     {
         if (Type().kind != "struct") Fail("expected struct before " + std::string(name));
+        auto const& fields = object->children_.at(node);
+        for (size_t i = 0; i < fields.size(); ++i)
+            if (object->layout_.layout->nodes[fields[i]].name == name) return FieldAt(i);
+        Fail("unknown field " + std::string(name));
+    }
+
+    ShaderParameters::Cursor ShaderParameters::Cursor::FieldAt(size_t ordinal) const
+    {
+        if (Type().kind != "struct") Fail("expected struct");
         for (auto const& link : object->links_)
             if (link.store == store && link.node == node && link.index == index)
             {
                 auto root = link.block->Parameters()->Root();
                 root.pinned = link.block;
-                return root.Field(name);
+                return root.FieldAt(ordinal);
             }
-        for (auto id : object->children_.at(node))
-        {
-            auto const& child = object->layout_.layout->nodes[id];
-            if (child.name != name) continue;
-            Number delta = 0;
-            for (auto const& o : child.offsets) if (o.category == "byte") delta = o.index;
-            if (delta > tl::missing - offset || child.fieldRange > tl::missing - range)
-                Fail("field coordinate overflow");
-            return Next(id, offset + delta, range + child.fieldRange, index);
-        }
-        Fail("unknown field " + std::string(name));
+        auto id = object->children_.at(node).at(ordinal);
+        auto const& child = object->layout_.layout->nodes[id];
+        Number delta = 0;
+        for (auto const& o : child.offsets) if (o.category == "byte") delta = o.index;
+        if (delta > tl::missing - offset || child.fieldRange > tl::missing - range)
+            Fail("field coordinate overflow");
+        return Next(id, offset + delta, range + child.fieldRange, index);
     }
 
     ShaderParameters::Cursor ShaderParameters::Cursor::Element(Number i) const

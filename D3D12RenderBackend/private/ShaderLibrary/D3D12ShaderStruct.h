@@ -2,11 +2,23 @@
 #include <ShaderStruct.h>
 #include <Compiler.h>
 #include <Utils/D3D12SubobjectBase.h>
+#include <span>
 
 namespace graphics_backend
 {
 
-	class D3D2ShaderStruct : public ShaderStruct, public D3D12SubobjectBase
+	// One identity per CBV. A native parameter block may contribute several
+	// distinct constant buffers, even when their types and sizes are identical.
+	class D3D12ConstantSource
+	{
+	public:
+		virtual ~D3D12ConstantSource() = default;
+		virtual cacore::NameHash const& GetStructTypeName() const = 0;
+		virtual uint64_t GetCBufferSize() const = 0;
+		virtual void Upload(std::span<unsigned char> destination) const = 0;
+	};
+
+	class D3D2ShaderStruct : public ShaderStruct, public D3D12SubobjectBase, public D3D12ConstantSource
 	{
 	public:
 		D3D2ShaderStruct(RenderBackend_D3D12* app, ShaderCompilerSlang::ShaderStructData const* pStructData);
@@ -41,7 +53,8 @@ namespace graphics_backend
 
 		void UpdateUniformBuffer(uint64_t uniformBufferVersion, void* pOutBuffer, uint32_t bufferSize, uint32_t offset) const;
 
-		uint64_t GetCBufferSize() const;
+		uint64_t GetCBufferSize() const override;
+		void Upload(std::span<unsigned char> destination) const override;
 
 	public:
 		castl::unordered_map<cacore::NameHash, castl::vector<castl::shared_ptr<D3D2ShaderStruct>>> const& GetSubStructs() const;

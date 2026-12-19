@@ -64,8 +64,7 @@ namespace graphics_backend
 		case EResourceViewType::eDSV:
 			return EnsureDSV(textureView);
 		default:
-			CA_LOG_ERR_BREAK("Incompatible Resource View {} For Texture", (int)viewType);
-			return {};
+			throw std::invalid_argument("Incompatible texture view " + std::to_string(int(viewType)));
 		}
 	}
 

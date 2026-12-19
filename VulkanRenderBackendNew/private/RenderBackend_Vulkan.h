@@ -105,6 +105,7 @@ namespace graphics_backend
 		{
 			return m_PhysicalDevice;
 		}
+		vk::PhysicalDeviceLimits const& GetDeviceLimits() const { return m_DeviceLimits; }
 
 		QueueContext const& GetQueueContext() const
 		{
@@ -198,6 +199,7 @@ namespace graphics_backend
 		vk::Instance m_VulkanInstance;
 		vk::DebugUtilsMessengerEXT m_DebugMessenger;
 		vk::PhysicalDevice m_PhysicalDevice;
+		vk::PhysicalDeviceLimits m_DeviceLimits{};
 		vk::Device m_Device;
 
 		QueueContext m_QueueContext;

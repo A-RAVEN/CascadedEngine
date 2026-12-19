@@ -1,6 +1,7 @@
 #pragma once
 #include <GPUGraph.h>
 #include "ShaderLibraryMount.h"
+#include "ShaderBindings.h"
 #include <algorithm>
 
 namespace graphics_backend
@@ -47,6 +48,7 @@ namespace graphics_backend
 					if (selected.module != module || selected.Root().path != path)
 						parameters->CheckUse(device->ResolveShaderLayout(ref.library, required.m_TypeName.c_str(), module, path));
 					parameters->ValidateResources(graph);
+					if (UsesShaderBindings(*selected.layout)) ValidateShaderBindingElements(*parameters);
 				}
 			}
 			return true;

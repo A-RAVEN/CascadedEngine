@@ -4,6 +4,7 @@
 #include <CASTL/CAUnorderedMap.h>
 #include <CASTL/CAVector.h>
 #include <ShaderLibrary/ShaderLibrary.h>
+#include <VulkanObjects/VulkanConstantSource.h>
 #include <Common.h>
 
 namespace graphics_backend
@@ -18,16 +19,17 @@ namespace graphics_backend
 	// Binding element types (references D3D12 GPUResourceBindingInstance pattern)
 	struct CBufferBindingElement
 	{
-		uint32_t offset;
+		uint32_t offset = 0;
 		VulkanCBufferBindingInfo bindingInfo;
-		VulkanShaderStruct const* pCBufferStruct = nullptr;
+		VulkanConstantSource const* source = nullptr;
+		castl::shared_ptr<VulkanConstantSource const> ownedSource;
 		uint64_t gpuBufferResourceId = 0;
 		vk::ShaderStageFlags usingStages;
 	};
 
 	struct ImageBindingElement
 	{
-		uint32_t offset;
+		uint32_t offset = 0;
 		VulkanImageBindingInfo bindingInfo;
 		castl::vector<castl::pair<ImageHandle, GPUTextureView>> bindings;
 		vk::ShaderStageFlags usingStages;
@@ -36,7 +38,7 @@ namespace graphics_backend
 
 	struct BufferBindingElement
 	{
-		uint32_t offset;
+		uint32_t offset = 0;
 		VulkanBufferBindingInfo bindingInfo;
 		castl::vector<BufferHandle> bindings;
 		vk::ShaderStageFlags usingStages;
@@ -45,7 +47,7 @@ namespace graphics_backend
 
 	struct SamplerBindingElement
 	{
-		uint32_t offset;
+		uint32_t offset = 0;
 		VulkanSamplerBindingInfo bindingInfo;
 		castl::vector<TextureSamplerDescriptor> samplerDescriptors;
 		vk::ShaderStageFlags usingStages;

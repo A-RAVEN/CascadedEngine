@@ -152,7 +152,7 @@ namespace graphics_backend
 	{
 		castl::unordered_map<ImageHandle, ResourceState> imageRWStates;
 		castl::unordered_map<BufferHandle, ResourceState> bufferRWStates;
-		castl::unordered_map<D3D2ShaderStruct const*, EGPUQueueTypeFlags> cBufferUsageStates;
+		castl::unordered_map<D3D12ConstantSource const*, EGPUQueueTypeFlags> cBufferUsageStates;
 		EGPUQueueTypeFlags batchResourceQueueTypes = 0;
 
 		bool Depends(PassRWState const& successor) const
@@ -320,7 +320,7 @@ namespace graphics_backend
 			}
 			batchResourceQueueTypes |= newResourceState.queueTypes;
 		}
-		void SetCBufferUsageState(D3D2ShaderStruct const* pCBufferStruct
+		void SetCBufferUsageState(D3D12ConstantSource const* pCBufferStruct
 			, EShaderTypeFlags stages
 			, EGPUQueueType queueType)
 		{
@@ -390,9 +390,14 @@ namespace graphics_backend
 	)
 	{
 		//将一个pass中所有资源的读写状态注册进PassRWState中，包括CBuffer
-		auto addPassShaderInstancesResourcesRWStates = [&](EGPUQueueType queueType, PassRWState& passRWState,
+		auto addPassShaderInstancesResourcesRWStates = [&](EGPUQueueType queueType, EShaderTypeFlags passStages, PassRWState& passRWState,
 			castl::unordered_map<ShaderResourceSet, castl::shared_ptr<GPUResourceBindingInstance>> const& passLocalBindingInstances)
 		{
+			// Native layouts cover the whole module. A compute queue cannot
+			// synchronize the graphics stages of a mixed-entry module.
+			auto stages = [&](auto const& element) {
+				return element.bindingInfo.usageMask == UINT32_MAX ? element.usingStages & passStages : element.usingStages;
+			};
 			for (auto pair : passLocalBindingInstances)
 			{
 				auto resourceBindingInstance = pair.second;
@@ -402,7 +407,7 @@ namespace graphics_backend
 					for (auto& img : imageInfo.bindings)
 					{
 						passRWState.SetImageRWState(img.image
-							, imageInfo.usingStages
+							, stages(imageInfo)
 							, imageInfo.resourceUsages
 							, imageInfo.bindingInfo.accessType
 							, queueType);
@@ -413,7 +418,7 @@ namespace graphics_backend
 					for (auto& buf : bufferInfo.bindings)
 					{
 						passRWState.SetBufferRWState(buf
-							, bufferInfo.usingStages
+							, stages(bufferInfo)
 							, bufferInfo.resourceUsages
 							, bufferInfo.bindingInfo.accessType
 							, queueType
@@ -423,7 +428,7 @@ namespace graphics_backend
 					[&](GPUResourceBindingInstance::CBufferBindingElement const& cbufferInfo)
 				{
 					passRWState.SetCBufferUsageState(cbufferInfo.pCBufferStruct
-						, cbufferInfo.usingStages
+						, stages(cbufferInfo)
 						, queueType);
 				});
 			}
@@ -514,7 +519,8 @@ namespace graphics_backend
 
 				passLocalBindingInstances.insert(castl::make_pair(resourceSet, resourceBindingInstance));
 			}
-			addPassShaderInstancesResourcesRWStates(EGPUQueueType::eDirect, passRWState, passLocalBindingInstances);
+			addPassShaderInstancesResourcesRWStates(EGPUQueueType::eDirect,
+				EShaderTypeFlags(EShaderTypeMask::eAllVertex) | EShaderTypeMask::eFrag, passRWState, passLocalBindingInstances);
 		}
 		CA_ASSERT_BREAK(computePassRWStates.size() == owningGraph.GetComputePasses().size(), "Compute Pass RW State Size Incompatible");
 		for (size_t passID = 0; passID < owningGraph.GetComputePasses().size(); ++passID)
@@ -540,7 +546,7 @@ namespace graphics_backend
 				dispatchGPUData.pResourceBindingInstance = resourceBindingInstance.get();
 				passLocalBindingInstances.insert(castl::make_pair(resourceSet, resourceBindingInstance));
 			}
-			addPassShaderInstancesResourcesRWStates(queueType, passRWState, passLocalBindingInstances);
+			addPassShaderInstancesResourcesRWStates(queueType, EShaderTypeMask::eComp, passRWState, passLocalBindingInstances);
 		}
 		CA_ASSERT_BREAK(transferPassRWStates.size() == owningGraph.GetDataTransfers().size(), "Transfer Pass RW State Size Incompatible");
 		for (size_t passID = 0; passID < owningGraph.GetDataTransfers().size(); ++passID)
@@ -635,8 +641,8 @@ namespace graphics_backend
 
 	struct CBufferInitializeBarriers
 	{
-		castl::vector<castl::pair<BufferHandle, D3D2ShaderStruct const*>> cbufferData;
-		void AddCBuffer(BufferHandle const& bufferHandle, D3D2ShaderStruct const* shaderStruct)
+		castl::vector<castl::pair<BufferHandle, D3D12ConstantSource const*>> cbufferData;
+		void AddCBuffer(BufferHandle const& bufferHandle, D3D12ConstantSource const* shaderStruct)
 		{
 			cbufferData.push_back(castl::make_pair(bufferHandle, shaderStruct));
 		}
@@ -690,15 +696,19 @@ namespace graphics_backend
 				BufferHandle const& bufferHandle = cbufferData.first;
 				ID3D12Resource* targetBuffer = resourceManager.GetBufferD3D12Resource(bufferHandle);
 
-				D3D2ShaderStruct const* pStruct = cbufferData.second;
+				D3D12ConstantSource const* pStruct = cbufferData.second;
 				ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(pStruct->GetCBufferSize());
 				UINT8* mappedStagingData = nullptr;
 				ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
-				// A recycled upload page may contain uniforms from a previous
-				// graph. Unset members start at zero in this graph's snapshot.
-				memset(mappedStagingData, 0, pStruct->GetCBufferSize());
-				pStruct->ComputeMaxChildrenVersion();
-				pStruct->UpdateUniformBuffer(0, mappedStagingData, pStruct->GetCBufferSize(), 0);
+				try
+				{
+					pStruct->Upload({ mappedStagingData, pStruct->GetCBufferSize() });
+				}
+				catch (...)
+				{
+					stagingBuffer->Unmap(0, nullptr);
+					throw;
+				}
 				stagingBuffer->Unmap(0, nullptr);
 				pCommandList->CopyBufferRegion(targetBuffer, 0, stagingBuffer, 0, pStruct->GetCBufferSize());
 			}
@@ -1060,7 +1070,7 @@ namespace graphics_backend
 
 	void BuildResourceUsageRanges(castl::unordered_map<ImageHandle, ResourceUsageRangeData>& imageRanges,
 		castl::unordered_map<BufferHandle, ResourceUsageRangeData>& bufferRanges,
-		castl::unordered_map<D3D2ShaderStruct const*, CBufferUsageData>& cbufferRanges,
+		castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData>& cbufferRanges,
 		castl::vector<GPUExecutionBatch> const& executionBatchs
 	)
 	{
@@ -1293,7 +1303,7 @@ namespace graphics_backend
 		, castl::vector<GPUExecutionBatch>& executionBatchs
 		, castl::unordered_map<ImageHandle, ResourceUsageRangeData>& imageLifetimes
 		, castl::unordered_map<BufferHandle, ResourceUsageRangeData>& bufferLifetimes
-		, castl::unordered_map<D3D2ShaderStruct const*, CBufferUsageData> const& cbufferLifetimes
+		, castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbufferLifetimes
 		, GPUConstantBufferManager& constantBufferManager
 		, D3D12GraphLocalResourceManager& resourceManager
 		, castl::vector<ExternalGraphAccess>& trackedAccesses
@@ -1656,7 +1666,7 @@ namespace graphics_backend
 			auto& cbufferUsage = pair.second;
 			if (cbufferUsage.lifeTime.empty())
 				continue;
-			D3D2ShaderStruct const* pStruct = pair.first;
+			D3D12ConstantSource const* pStruct = pair.first;
 			int initialBatchID = cbufferUsage.lifeTime.head();
 			auto& initialBatch = executionBatchs[initialBatchID];
 
@@ -2630,7 +2640,7 @@ namespace graphics_backend
 		//统计资源的生命周期
 		castl::unordered_map<ImageHandle, ResourceUsageRangeData> imageLifeTimes;
 		castl::unordered_map<BufferHandle, ResourceUsageRangeData> bufferLifeTimes;
-		castl::unordered_map<D3D2ShaderStruct const*, CBufferUsageData> cbufferLifeTimes;
+		castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> cbufferLifeTimes;
 		BuildResourceUsageRanges(imageLifeTimes, bufferLifeTimes, cbufferLifeTimes, executionBatchs);
 		// Snapshot independent strong references, since a recorded shader
 		// structure can subsequently be rebound to another resource.
