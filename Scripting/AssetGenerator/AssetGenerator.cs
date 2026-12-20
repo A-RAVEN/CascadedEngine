@@ -26,6 +26,7 @@ public sealed class AssetGenerator : IIncrementalGenerator
     {
         var used = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         var descriptors = new List<string>();
+        var menus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in roots.OrderBy(TypeName, StringComparer.Ordinal))
         {
             var attribute = root.GetAttributes().First(a => a.AttributeClass?.ToDisplayString() == Attribute);
@@ -54,9 +55,20 @@ public sealed class AssetGenerator : IIncrementalGenerator
                         throw new SchemaError(member, $"'{reserved}' is supplied by the asset generator.");
                 if (!root.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public))
                     throw new SchemaError(root, "Asset root requires a public parameterless constructor.");
+                string extension = attribute.NamedArguments.FirstOrDefault(k => k.Key == "Extension").Value.Value as string;
+                var menuAttribute = root.GetAttributes().FirstOrDefault(a =>
+                    a.AttributeClass?.ToDisplayString() == "Scripting.Managed.Assets.CreateAssetMenuAttribute");
+                string menu = menuAttribute?.ConstructorArguments.FirstOrDefault().Value as string;
+                string icon = menuAttribute?.NamedArguments.FirstOrDefault(k => k.Key == "Icon").Value.Value as string;
+                if (Cascaded.Contracts.AssetMenuContract.Error(extension, menu, icon, menuAttribute != null) is string message)
+                    throw new SchemaError(root, message);
+                if (menuAttribute != null)
+                {
+                    if (!menus.Add(menu)) throw new SchemaError(root, $"Duplicate menu '{menu}'.");
+                }
                 var schema = new Schema(root);
                 string name = root.ToDisplayString();
-                output.AddSource(name + ".Asset.g.cs", AssetEmitter.Emit(schema, id, version));
+                output.AddSource(name + ".Asset.g.cs", AssetEmitter.Emit(schema, id, version, extension, menu, icon));
                 descriptors.Add(TypeName(root) + ".GeneratedCodec");
             }
             catch (SchemaError e)

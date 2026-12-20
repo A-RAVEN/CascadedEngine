@@ -76,6 +76,9 @@ namespace Scripting.Managed.Editor
         /// <summary>`asset-details` 请求的条目路径与种类（PROTOCOL.md 2.7）。</summary>
         internal string DetailPath = string.Empty;
         internal string SceneAction;
+        internal string AssetAction, Generation, TypeId, Directory, LeafName, Gesture;
+        internal int Sequence;
+        internal readonly List<string> Paths = new();
         internal int SceneGeneration;
         internal string DetailKind = string.Empty;
         // ---- editor-agent-control（PROTOCOL.md 2.8）：agent 三命令的 args 扩展字段 ----
@@ -132,6 +135,7 @@ namespace Scripting.Managed.Editor
         // 门面底层抛错）。不用 E_INVALID_ARG 兜底：那个码的触发定义是 set-* 的参数非法（PROTOCOL.md 第 3 节）。
         internal const string ErrorAssetRoot = "E_ASSET_ROOT";
         // asset-browser-v2 1.1：详情请求无法回答（路径非法/不存在/内容根不可用/没有提供者能回答）。
+        internal const string ErrorAssetAuthoring = "E_ASSET_AUTHORING";
         internal const string ErrorSceneEdit = "E_SCENE_EDIT";
         internal const string ErrorAssetDetails = "E_ASSET_DETAILS";
         // editor-agent-control 1.1（PROTOCOL.md 2.8 / 第 3 节）：agent 门控关（或 C++ agent 侧未就绪 /
@@ -180,7 +184,7 @@ namespace Scripting.Managed.Editor
 
         private static readonly HashSet<string> s_knownCommands = new HashSet<string>
         {
-            "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details", "scene-asset-action",
+            "get-object", "list-objects", "set-title", "set-size", "undo", "list-assets", "asset-details", "scene-asset-action", "asset-authoring",
             // editor-agent-control：命令集 7 → 10（PROTOCOL.md 2.3 / 2.8）。
             "ui-screenshot", "ui-action", "ui-query",
         };
@@ -608,6 +612,34 @@ namespace Scripting.Managed.Editor
                         return false;
                     }
                 }
+                else if (command == "asset-authoring")
+                {
+                    string Text(string key) => argsElement.TryGetProperty(key, out var field) &&
+                        field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+                    parsed.AssetAction = Text("action");
+                    parsed.Generation = Text("generation");
+                    parsed.TypeId = Text("typeId");
+                    parsed.Directory = Text("directory");
+                    parsed.LeafName = Text("name");
+                    parsed.DetailPath = Text("path");
+                    parsed.Gesture = Text("gesture");
+                    bool valid = parsed.AssetAction switch
+                    {
+                        "catalog" => ReadPaths(argsElement, parsed.Paths),
+                        "create" => parsed.Generation != null && parsed.TypeId != null &&
+                            parsed.Directory != null && parsed.LeafName != null,
+                        "select" => parsed.Generation != null && parsed.DetailPath != null &&
+                            argsElement.TryGetProperty("sequence", out var seq) && seq.ValueKind == JsonValueKind.Number &&
+                            seq.TryGetInt32(out parsed.Sequence) && parsed.Sequence > 0,
+                        "drag" => parsed.DetailPath != null && parsed.Gesture != null,
+                        _ => false
+                    };
+                    if (!valid)
+                    {
+                        errorMessage = "asset-authoring 参数错误";
+                        return false;
+                    }
+                }
                 else if (command == "scene-asset-action")
                 {
                     if (!argsElement.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String ||
@@ -710,7 +742,7 @@ namespace Scripting.Managed.Editor
                     }
                 }
             }
-            else if (command == "set-title" || command == "set-size" || command == "asset-details" || command == "scene-asset-action" ||
+            else if (command == "set-title" || command == "set-size" || command == "asset-details" || command == "scene-asset-action" || command == "asset-authoring" ||
                      command == "ui-screenshot" || command == "ui-action")
             {
                 errorCode = ErrorBadMessage;
@@ -773,6 +805,21 @@ namespace Scripting.Managed.Editor
 
         // ---- 出站消息构造（形态见 PROTOCOL.md 第 2 节）----
 
+        private static bool ReadPaths(JsonElement args, List<string> paths)
+        {
+            if (!args.TryGetProperty("paths", out var list)) return true;
+            if (list.ValueKind != JsonValueKind.Array) return false;
+            foreach (var path in list.EnumerateArray())
+            {
+                if (path.ValueKind != JsonValueKind.String) return false;
+                paths.Add(path.GetString());
+            }
+            return true;
+        }
+
+        internal static string BuildAuthoringResult(int requestId, object value) =>
+            JsonSerializer.Serialize(new { type = "result", requestId, ok = true, value });
+
         internal static string BuildWelcome(IEnumerable<EditorObjectSnapshot> objects)
         {
             var list = new List<object>();
@@ -784,6 +831,7 @@ namespace Scripting.Managed.Editor
             {
                 ["type"] = "welcome",
                 ["sceneEditing"] = ImGuiEditorShell.Active,
+                ["assetAuthoring"] = ImGuiEditorShell.Active,
                 ["protocolVersion"] = Version,
                 ["objects"] = list,
             });

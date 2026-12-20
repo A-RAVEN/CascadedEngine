@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Linq;
 using Scripting.Generated.Bindings.ResourceManagement;
 
 namespace Scripting.Managed.Assets;
@@ -12,6 +13,14 @@ public sealed class AssetTypeAttribute : Attribute
     public AssetTypeAttribute(string id) { Id = id; }
     public string Id { get; }
     public int Version { get; set; } = 1;
+    public string Extension { get; set; }
+}
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class CreateAssetMenuAttribute(string path) : Attribute
+{
+    public string Path { get; } = path;
+    public string Icon { get; set; }
 }
 
 // Generated readers start on the value's first token and finish on its last token.
@@ -19,7 +28,17 @@ public delegate T AssetReader<T>(ref Utf8JsonReader reader);
 
 public abstract class GeneratedAssetCodec
 {
-    internal GeneratedAssetCodec(string id, int version) { Id = id; Version = version; }
+    internal GeneratedAssetCodec(string id, int version, string extension, string menu, string icon)
+    {
+        Id = id;
+        Version = version;
+        Extension = extension;
+        Menu = menu;
+        Icon = icon;
+    }
+    public string Extension { get; }
+    public string Menu { get; }
+    public string Icon { get; }
     public string Id { get; }
     public int Version { get; }
     internal abstract ResourceBase Read(ref Utf8JsonReader reader);
@@ -44,7 +63,22 @@ public abstract class GeneratedAssetCodec
 
     internal static void Activate(Dictionary<string, GeneratedAssetCodec> entries)
     {
-        lock (Catalog) active = entries;
+        lock (Catalog)
+        {
+            active = entries;
+            generation++;
+        }
+    }
+
+    private static long generation;
+    internal static (string Generation, GeneratedAssetCodec[] Items) MenuSnapshot()
+    {
+        lock (Catalog)
+        {
+            var all = active == null ? Catalog.Values.AsEnumerable() : Catalog.Values.Concat(active.Values);
+            return (generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                all.Where(c => c.Menu != null).OrderBy(c => c.Menu, StringComparer.Ordinal).ToArray());
+        }
     }
 
     public static void Register(params GeneratedAssetCodec[] codecs)
@@ -52,15 +86,29 @@ public abstract class GeneratedAssetCodec
         lock (Catalog)
         {
             var incoming = new HashSet<string>(StringComparer.Ordinal);
+            var menus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool publish = false;
             foreach (var codec in codecs)
             {
+                if (Cascaded.Contracts.AssetMenuContract.Error(codec.Extension, codec.Menu, codec.Icon,
+                    codec.Menu != null || codec.Icon != null) is string error)
+                    throw new InvalidOperationException($"Asset {codec.Id}: {error}");
                 bool shared = GameAssembly.OwnedCodecs(codec.ResourceAssembly) == null;
+                publish |= shared || (staged == null && active != null);
+                if (codec.Menu != null)
+                {
+                    bool Match(GeneratedAssetCodec item) => string.Equals(item.Menu, codec.Menu, StringComparison.OrdinalIgnoreCase);
+                    if (!menus.Add(codec.Menu) || Catalog.Values.Any(Match) || (staged ?? active)?.Values.Any(Match) == true ||
+                        (shared && active?.Values.Any(Match) == true))
+                        throw new InvalidOperationException($"Duplicate menu '{codec.Menu}' for '{codec.Id}'.");
+                }
                 if ((shared && active?.ContainsKey(codec.Id) == true) || !incoming.Add(codec.Id) || Find(codec.Id) != null || codec.Id == SceneAsset.TypeName ||
                     codec.Id == MeshFactory.TypeName || codec.Id == Texture2DFactory.TypeName)
                     throw new InvalidOperationException($"Duplicate asset type '{codec.Id}'.");
             }
             foreach (var codec in codecs)
                 (GameAssembly.OwnedCodecs(codec.ResourceAssembly) ?? Catalog).Add(codec.Id, codec);
+            if (publish) generation++;
         }
     }
 
@@ -71,7 +119,16 @@ public abstract class GeneratedAssetCodec
 
     public static ResourceBase Decode(ReadOnlySpan<byte> bytes, string path) => Decode(bytes, path, out _);
 
-    internal static ResourceBase Decode(ReadOnlySpan<byte> bytes, string path, out GeneratedAssetCodec codec)
+    internal static ResourceBase Decode(ReadOnlySpan<byte> bytes, string path, out GeneratedAssetCodec codec) =>
+        ReadEnvelope(bytes, path, out codec, true);
+
+    internal static GeneratedAssetCodec ReadHeader(ReadOnlySpan<byte> bytes, string path)
+    {
+        ReadEnvelope(bytes, path, out var codec, false);
+        return codec;
+    }
+
+    private static ResourceBase ReadEnvelope(ReadOnlySpan<byte> bytes, string path, out GeneratedAssetCodec codec, bool decode)
     {
         try
         {
@@ -106,6 +163,8 @@ public abstract class GeneratedAssetCodec
             codec = Find(id) ?? throw new JsonException($"Unknown asset type '{id}'.");
             if (codec.Version != version)
                 throw new JsonException($"Unsupported version {version} for '{id}', expected {codec.Version}.");
+            // Listing a directory must not invoke game constructors or setters.
+            if (!decode) return null;
             var data = new Utf8JsonReader(bytes[start..end]);
             data.Read();
             return codec.Read(ref data) ?? throw new JsonException("Null asset data.");
@@ -123,7 +182,11 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
     private readonly Action<Utf8JsonWriter, T> write;
 
     public GeneratedAssetCodec(string id, int version, AssetReader<T> read, Action<Utf8JsonWriter, T> write)
-        : base(id, version) { this.read = read; this.write = write; }
+        : this(id, version, read, write, null, null, null) { }
+
+    public GeneratedAssetCodec(string id, int version, AssetReader<T> read, Action<Utf8JsonWriter, T> write,
+        string extension, string menu, string icon)
+        : base(id, version, extension, menu, icon) { this.read = read; this.write = write; }
 
     public byte[] Encode(T value)
     {

@@ -19,6 +19,7 @@ internal static class Program
     private static void Main(string[] args)
     {
         if (Array.IndexOf(args, "--script-compiler") >= 0) GameScriptCompilerTests.Run();
+        AssetAuthoringTests.Run();
         EditorPlayTests.Run();
         const int device = 17;
         const int button = 3;

@@ -37,6 +37,12 @@
         font: inherit;
       }
       #asset-filter { flex: 1; }
+      #asset-create { position: fixed; max-height: 95vh; max-width: 95vw; overflow: auto; z-index: 3;
+        padding: 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bar);
+        box-shadow: 0 5px 18px #0006; }
+      #asset-create button { display: block; text-align: left; margin-top: 3px; width: 100%; }
+      #asset-create strong { display: block; color: var(--accent); }
+      #asset-notice { color: #ffbaa9; overflow-wrap: anywhere; padding-inline: 8px; }
       #asset-filter::placeholder { color: var(--muted); }
       button { cursor: pointer; }
       button:hover:not(:disabled) { background: #394141; }
@@ -86,19 +92,25 @@
       #connection-status.ok::before { background: var(--accent); }
       @media (max-width: 420px) {
         #asset-details { flex-basis: 42%; }
-        .workspace:has(#asset-details:not([data-state="empty"])) .file-kind { display: none; }
+        .workspace:has(#asset-details:not([data-state="empty"])) .tree-file:not(.declared) .file-kind { display: none; }
+        .tree-file.declared { flex-direction: column; gap: 0; }
+        .declared .file-kind { max-width: 100%; color: var(--accent); }
+        .declared .file-name { flex: none; max-width: 100%; }
       }
     </style>
   </head>
   <body>
-    <!-- 资产浏览器（底部通栏独立 dock，editor-asset-browser 3.1）：由第二个 WebView2 控制器加载，
-         与右侧对象检查器分离。只读：把内容根 CAResources 的源文件按 path 派生**可展开文件夹树**
+    <!-- 资产浏览器（底部通栏独立 dock，editor-asset-browser 3.1）：由 CEF 面板加载，
+         与右侧对象检查器分离。把内容根 CAResources 的源文件按 path 派生**可展开文件夹树**
          （目录是节点、源文件是叶子，产物按 kind 不渲染），条目只有 path+kind。 -->
     <div class="toolbar">
       <input id="asset-filter" type="search" placeholder="按路径过滤资产…" aria-label="按路径过滤资产" />
+      <button id="asset-new" hidden type="button">新建…</button>
       <button id="refresh-assets" type="button">刷新</button>
     </div>
 
+    <form id="asset-create" hidden></form>
+    <output id="asset-notice" role="status"></output>
     <p id="asset-empty">尚未加载资产列表。</p>
 
     <div class="workspace">

@@ -25,13 +25,53 @@ public struct Payload
     public double Weight;
     public string Name;
 }
+[AssetType("fixture.gold", Extension = ".mat", Version = 2)]
+[CreateAssetMenu("Material/Gold", Icon = "Au")]
+public sealed partial class Gold { public int Weight = 31; }
+[AssetType("fixture.grass", Extension = ".mat")]
+[CreateAssetMenu("Material/Grass", Icon = "Leaf")]
+public sealed partial class Grass { public int Height = 17; }
+[AssetType("fixture.config", Extension = ".config")]
+[CreateAssetMenu("Options/World", Icon = "Cfg")]
+public sealed partial class WorldOptions { public int Size = 64; }
 """
 PROGRAM = '''using System;
 using System.IO;
 using System.Text.Json;
 using Scripting.Managed.Assets;
 if (JsonSerializer.IsReflectionEnabledByDefault) throw new Exception("reflection enabled");
+void Check(byte[] bytes, string type, int version, string field, int expected)
+{
+    using var json = JsonDocument.Parse(bytes);
+    var root = json.RootElement;
+    if (root.GetProperty("type").GetString() != type || root.GetProperty("version").GetInt32() != version ||
+        root.GetProperty("data").GetProperty(field).GetInt32() != expected) throw new Exception(type);
+}
+Check(new Gold().Serialize(), "fixture.gold", 2, "Weight", 31);
+Check(new Grass().Serialize(), "fixture.grass", 1, "Height", 17);
+Check(new WorldOptions().Serialize(), "fixture.config", 1, "Size", 64);
+if (Gold.GeneratedCodec.Extension != ".mat" || Grass.GeneratedCodec.Menu != "Material/Grass" ||
+    WorldOptions.GeneratedCodec.Icon != "Cfg" || Sample.GeneratedCodec.Menu != null) throw new Exception("menu");
+foreach (var bad in new (string Ext, string Menu)[] {
+    (null, "Other/Null"), (".ScEnE", "Other/Scene"), ("../json", "Other/File"), (".mat", "Bad//Menu")
+})
+{
+    var codec = new GeneratedAssetCodec<Gold>("bad.menu", 1, null, null, bad.Ext, bad.Menu, null);
+    try { GeneratedAssetCodec.Register(codec); throw new Exception("accepted illegal menu"); }
+    catch (InvalidOperationException e) when (e.Message.Contains("Extension") && e.Message.Contains("bad.menu")) { }
+}
 const string file = "previous.asset";
+if (args[0] == "write")
+{
+    var package = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath("Conflict.dll"));
+    try { System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(package.ManifestModule.ModuleHandle); }
+    catch (TypeInitializationException ex) when (ex.ToString().Contains("Duplicate menu")) { package = null; }
+    if (package != null || new Gold().Serialize().Length == 0) throw new Exception("cross-package collision");
+    try {
+        GeneratedAssetCodec.Decode("""{"type":"other.first","version":1,"data":{}}"""u8, file);
+        throw new Exception("partial registration");
+    } catch (AssetFormatException e) when (e.Message.Contains("Unknown asset type")) { }
+}
 if (args[0] == "write")
 {
     var independent = (Sample)GeneratedAssetCodec.Decode(
@@ -54,6 +94,11 @@ else
 }
 '''
 CASES = {
+    "reserved": (MODEL.replace('".config"', '".ScEnE"'), "Extension", "WorldOptions"),
+    "path": (MODEL.replace('".config"', '"../dir"'), "Extension", "WorldOptions"),
+    "menu": (MODEL.replace('Material/Grass', 'material/gold'), "Duplicate menu", "Grass"),
+    "no-extension": (MODEL.replace(', Extension = ".config"', ''), "CreateAssetMenu", "WorldOptions"),
+    "invalid-menu": (MODEL.replace("Material/Gold", "Material//Gold"), "CreateAssetMenu", "Gold"),
     "duplicate": (MODEL + '[AssetType("fixture.value")] public sealed partial class Other {}', "Duplicate", "Other"),
     "version": (MODEL.replace("Version = 1", "Version = 0"), "Version", "Sample"),
     "constructor": (MODEL.replace("public Payload Data;", "private Sample() {} public Payload Data;"),
@@ -74,7 +119,31 @@ def command(args, folder, success=True):
     return result.stdout
 
 
+def check_protocol():
+    editor = ROOT / "Scripting/Managed/Editor"
+    doc = (editor / "PROTOCOL.md").read_text("utf-8")
+    host = (editor / "EditorProtocol.cs").read_text("utf-8")
+    web = (ROOT / "EditorWeb/src/protocol.ts").read_text("utf-8")
+    commands = set(re.findall(r"^\| `([a-z-]+)` \|", doc.split("### 2.5")[0], re.M))
+    codes = set(re.findall(r"^\| `(E_[A-Z_]+)` \|", doc.split("## 3. 错误码")[1].split("## 4.")[0], re.M))
+    events = {"object-changed", "object-invalidated", "assets-changed"}
+    assert len(commands) == 12 and len(codes) == 12, (commands, codes)
+    assert commands == set(re.findall(r'"([a-z-]+)"', host.split("s_knownCommands =")[1].split("};")[0]))
+    assert commands == set(re.findall(r"'([a-z-]+)'", web.split("type CommandName =")[1].split(";")[0]))
+    assert codes == set(re.findall(r'const string Error\w+ = "(E_\w+)"', host))
+    assert codes == set(re.findall(r"'(E_\w+)'", web.split('type ErrorCode =')[1].split(";")[0]))
+    assert events == set(re.findall(r'\["event"\] = "([a-z-]+)"', host))
+    assert events == set(re.findall(r"'([a-z-]+)'", web.split("event: ")[1].split(";")[0]))
+    assert "Version = 1;" in host and "PROTOCOL_VERSION = 1 " in web and '"protocolVersion":1' in doc.replace(" ", "")
+    assert re.findall(r"(\w+): string", web.split("interface AssetEntry {")[1].split("}")[0]) == ["path", "kind"]
+    cs = host + (editor / "AssetAuthoring.cs").read_text("utf-8")
+    for field in "assetAuthoring generation items labels typeId version extension icon menu directory name sequence gesture paths action path".split():
+        assert all(re.search(r"\b" + field + r"\b", s) for s in (web, cs, doc)), field
+    print("Protocol v1: 12 commands, 12 errors, 3 events, fields verified.")
+
+
 def run():
+    check_protocol()
     command(["dotnet", "build", str(GAME), "-v:q"], ROOT)
     project = f"""<Project Sdk="Microsoft.NET.Sdk">
       <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType>
@@ -88,6 +157,16 @@ def run():
     tmp.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="asset-codecs-", dir=tmp) as folder:
         folder = Path(folder)
+        package = folder / "obj/Package"
+        package.mkdir(parents=True)
+        (package / "Conflict.csproj").write_text(project.replace("<OutputType>Exe</OutputType>", ""), encoding="utf-8")
+        (package / "Types.cs").write_text('''using Scripting.Managed.Assets;
+[AssetType("other.first")] public sealed partial class First {}
+[AssetType("other.second", Extension = ".thing")]
+[CreateAssetMenu("material/GOLD")] public sealed partial class Second {}
+''', encoding="utf-8")
+        command(["dotnet", "build", "-v:q"], package)
+        (folder / "Conflict.dll").write_bytes((package / "bin/Debug/net8.0/Conflict.dll").read_bytes())
         (folder / "Fixture.csproj").write_text(project, encoding="utf-8")
         model = folder / "Data.cs"
         program = folder / "Program.cs"

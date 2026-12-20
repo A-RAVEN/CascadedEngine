@@ -7513,6 +7513,12 @@ void TestEditorAssetBrowser(TestContext& ctx)
 		{
 			fail("E_ASSETBROWSER_WELCOME", "welcome 形状不对：" + welcome);
 		}
+		if (welcome.find("\"assetAuthoring\":true") != welcome.npos) fail("E_AUTHORING_CAPABILITY", welcome);
+		sendText(R"({"type":"command","requestId":197,"command":"asset-authoring","args":{"action":"create","generation":"0","directory":"","name":"Gold","typeId":"fixture.gold"}})");
+		std::string denied;
+		waitResult(197, denied);
+		if (JsonErrorCode(denied) != "E_ASSET_AUTHORING" || std::filesystem::exists(contentRoot / "Gold.mat"))
+			fail("E_AUTHORING_DISABLED", denied);
 	}
 	CA_LOG("[资产浏览器 测试] 握手完成：welcome 的 protocolVersion=1");
 
@@ -21705,9 +21711,11 @@ namespace
 				out.push_back('\\');
 				out.push_back(c);
 			}
-			else if (c == '\n')
+			else if (static_cast<unsigned char>(c) < 0x20)
 			{
-				out += "\\n";
+				char escape[7];
+				std::snprintf(escape, sizeof(escape), "\\u%04x", static_cast<unsigned>(c));
+				out += escape;
 			}
 			else
 			{
@@ -21836,7 +21844,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		HHOOK hook{};
 		~WindowActivationGuard() { if (hook) UnhookWindowsHookEx(hook); }
 	} activationGuard;
-	if (moduleAcceptance) {
+	if (moduleAcceptance || (reloadAcceptance && ctx.headlessFrames > 0)) {
 		// Keep the real game HWND available for WM_CLOSE without taking desktop focus.
 		activationGuard.hook = SetWindowsHookExW(WH_CBT, [](int code, WPARAM w, LPARAM l) -> LRESULT {
 			return code == HCBT_ACTIVATE ? 1 : CallNextHookEx(nullptr, code, w, l);
@@ -22984,6 +22992,7 @@ public sealed class Empty : IGameScript {
 			if (EnvTextA("RELOAD_MOVE") != expected) fail("E_RELOAD_MOVE", EnvTextA("RELOAD_MOVE"));
 		};
 		waitSpeed(1);
+#include "AssetAuthoringTest.inc"
 		auto* factory = ctx.pResourceManagingSystem->GetFactory("reload.settings");
 		if (!factory) fail("E_RELOAD_FACTORY", "missing native factory");
 		std::vector<unsigned char> factoryStorage, resourceStorage;
@@ -23016,6 +23025,9 @@ public sealed class Empty : IGameScript {
 		if (EnvTextA("RELOAD_ACTIVE") != "1") fail("E_RELOAD_EARLY", "switched during play");
 		clickStop(); waitStatus("等待脚本任务结束");
 		SetEnvironmentVariableA("RELOAD_RELEASE", "1"); waitSpeed(3);
+		rejectAuthoring(createArgs("Stale"));
+		if (std::filesystem::exists(content / "Models/Stale.mat") || std::filesystem::exists(products / "Models/Stale.mat") ||
+			ctx.pResourceManagingSystem->GetResource("Models/Stale.mat")) fail("E_AUTHORING_STALE", "published");
 		if (EnvTextA("RELOAD_WORKER") != "cancelled") fail("E_RELOAD_WORKER", EnvTextA("RELOAD_WORKER"));
 		clickPlay(); move("-0.75,2.25,73"); clickStop();
 		std::ofstream(script) << "#error reload-compile-fixture"; waitStatus("reload-compile-fixture");
@@ -23066,7 +23078,8 @@ public sealed class Empty : IGameScript {
 		SetEnvironmentVariableA("RELOAD_COMMAND", "check"); runFrames(1);
 		if (EnvTextA("RELOAD_CHECK") != "15,1,73,False,0" || readText("scene_selection") != firstEntity ||
 			readInt("scene_dirty") != 1 || previewImage("reload-finished") != dirtyPreview)
-			fail("E_RELOAD_FINAL", EnvTextA("RELOAD_CHECK"));
+			fail("E_RELOAD_FINAL", EnvTextA("RELOAD_CHECK") + " selected=" + readText("scene_selection") +
+				" expected=" + firstEntity + " dirty=" + std::to_string(readInt("scene_dirty")));
 		CA_LOG("Script reload verified old contexts, resource callbacks, deferred activation and retained document: {}", EnvTextA("RELOAD_CHECK"));
 		if (EnvTextA("RELOAD_ASSET_SCOPES") != "shared,isolated,replaced,retired")
 			fail("E_RELOAD_HANDLE_SCOPES", EnvTextA("RELOAD_ASSET_SCOPES"));
@@ -23094,6 +23107,11 @@ public sealed class Empty : IGameScript {
 	clickConfirmation(1);
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", nullptr);
+	// The standalone input checks exercise actual foreground changes between both HWNDs.
+	if (reloadAcceptance && activationGuard.hook) {
+		if (!UnhookWindowsHookEx(activationGuard.hook)) fail("E_RELOAD_WINDOW", "cannot restore foreground activation");
+		activationGuard.hook = nullptr;
+	}
 	// Use the normal standalone game-window path while the editor is also open.
 	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", "input.begin");
 	runFrames(1);

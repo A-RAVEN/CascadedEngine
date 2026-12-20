@@ -22,6 +22,7 @@ export type CommandName =
   | 'list-assets'
   | 'asset-details'
   | 'scene-asset-action'
+  | 'asset-authoring'
   // editor-agent-control（PROTOCOL.md 2.8）：agent 控制命令，非对象作用域，受门控 CASCADED_EDITOR_AGENT 约束。
   | 'ui-screenshot'
   | 'ui-action'
@@ -76,6 +77,14 @@ export interface AssetEntry {
  * 文件类给 `sizeBytes` / `modifiedUtc`；`shader-module` 给 `library` / `sourcePath` / `sourceExists`
  *（虚拟路径不对应磁盘文件）。`exists` 对虚拟模块 = 其源文件是否存在。
  */
+export interface AssetMenuItem {
+  typeId: string;
+  version: number;
+  extension: string;
+  menu: string;
+  icon: string;
+}
+
 export interface AssetDetails {
   path: string;
   kind: string;
@@ -145,7 +154,14 @@ export interface CommandMessage {
     /** asset-details：条目在 list-assets 结果里的 path + kind（两者必带）。 */
     path?: string;
     kind?: string;
-    action?: 'open' | 'add-mesh';
+    action?: 'open' | 'add-mesh' | 'catalog' | 'create' | 'select' | 'drag';
+    generation?: string;
+    paths?: string[];
+    sequence?: number;
+    typeId?: string;
+    directory?: string;
+    name?: string;
+    gesture?: string;
     /**
      * agent 命令（PROTOCOL.md 2.8）：`ui-screenshot` 的 target = `window` / `panel:<窗口名>`；
      * `ui-action` 的 target = 要切换到的页签所属 ImGui 窗口名（select-tab）。
@@ -162,6 +178,7 @@ export interface CommandMessage {
 export interface WelcomeMessage {
   type: 'welcome';
   sceneEditing?: boolean;
+  assetAuthoring?: boolean;
   protocolVersion: number;
   objects: EditorObject[];
 }
@@ -176,6 +193,7 @@ export type ErrorCode =
   | 'E_ASSET_ROOT'
   | 'E_ASSET_DETAILS'
   | 'E_SCENE_EDIT'
+  | 'E_ASSET_AUTHORING'
   // editor-agent-control（PROTOCOL.md 2.8 / 第 3 节）：agent 门控关（或 C++ agent 侧未就绪 / 应答超时）；
   // ui-screenshot 时目标窗口最小化（捕获无内容，不回空图或旧图）。
   | 'E_AGENT_DISABLED'
@@ -194,6 +212,11 @@ export interface ResultOk {
     object?: EditorObject;
     objects?: EditorObject[];
     assets?: AssetEntry[];
+    generation?: string;
+    items?: AssetMenuItem[];
+    labels?: Record<string, string>;
+    typeId?: string;
+    sequence?: number;
     path?: string;
     kind?: string;
     exists?: boolean;

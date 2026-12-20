@@ -9,6 +9,16 @@ using Scripting.Managed;
 using Scripting.Managed.Assets;
 using Scripting.Managed.Scene;
 
+[AssetType("fixture.gold", Extension = ".mat", Version = 2)]
+[CreateAssetMenu("Material/Gold", Icon = "Au")]
+public sealed partial class Gold { public int Weight = 31; }
+[AssetType("fixture.grass", Extension = ".mat")]
+[CreateAssetMenu("Material/Grass", Icon = "Leaf")]
+public sealed partial class Grass { public int Height = 17; }
+[AssetType("fixture.config", Extension = ".config")]
+[CreateAssetMenu("Options/World", Icon = "Cfg")]
+public sealed partial class WorldOptions { public int Size = 64; }
+
 [AssetType("reload.settings")]
 public sealed partial class ReloadSettings { public int Value; }
 
@@ -140,6 +150,18 @@ public sealed partial class ReloadProbe : IGameScript
 
     public void OnUpdate(GameUpdateContext update)
     {
+        if (Environment.GetEnvironmentVariable("CHECK_CREATED_ASSETS") == "1")
+        {
+            Environment.SetEnvironmentVariable("CHECK_CREATED_ASSETS", null);
+            var db = AssetDatabase.Current;
+            const string key = "Models/Gold.mat";
+            Require(db.Registry.HasResource(key) && db.GetLoadedGameResource(key) is Gold { Weight: 31 } &&
+                db.GetLoadedGameResource("Models/Grass.mat") is Grass { Height: 17 } &&
+                db.GetLoadedGameResource("Models/World.config") is WorldOptions { Size: 64 }, "created registration");
+            CheckCurrent(73);
+            Require(db.Load(key) is Gold { Weight: 31 }, "load after registration");
+            Result("CREATED", "31,17,64,73,31");
+        }
         string command = Environment.GetEnvironmentVariable("RELOAD_COMMAND");
         if (command == null) return;
         using var action = Profiler.Scope("Reload.Command");

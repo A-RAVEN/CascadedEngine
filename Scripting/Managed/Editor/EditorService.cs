@@ -65,6 +65,7 @@ namespace Scripting.Managed.Editor
         internal readonly byte[] Buffer = new byte[8192];
         internal readonly MemoryStream ReceiveBuffer = new MemoryStream();
         internal bool Handshaken;
+        internal int AssetSequence;
         internal volatile bool CloseAfterSend;
         internal volatile bool Closed;
     }
@@ -1110,6 +1111,25 @@ namespace Scripting.Managed.Editor
                     return;
                 }
 
+                if (command.Name == "asset-authoring")
+                {
+                    try
+                    {
+                        if (!ImGuiEditorShell.Active) throw new InvalidOperationException("资产创作未启用");
+                        if (!TryResolveContentRoot(out _, out string root, out string problem))
+                            throw new InvalidOperationException(problem);
+                        if (command.Directory != null && (IsBuildArtifactPath(command.Directory + "/x") ||
+                            Array.Exists(command.Directory.Split('/'), part => part.EndsWith(".shlib", StringComparison.OrdinalIgnoreCase))))
+                            throw new InvalidOperationException("不能在构建或虚拟目录新建资产");
+                        var result = AssetAuthoring.Execute(client, command, root);
+                        Enqueue(client, EditorProtocol.BuildAuthoringResult(command.RequestId, result));
+                    }
+                    catch (Exception ex)
+                    {
+                        Enqueue(client, EditorProtocol.BuildError(command.RequestId, EditorProtocol.ErrorAssetAuthoring, ex.Message));
+                    }
+                    return;
+                }
                 if (command.Name == "scene-asset-action")
                 {
                     try

@@ -54,6 +54,7 @@
 
   <ItemGroup>
     <Compile Include="@(CascadedBindingFile)" />
+    <Compile Include="../AssetGenerator/AssetMenuContract.cs" Link="Contracts/AssetMenuContract.cs" />
     <InternalsVisibleTo Include="GameInputTests" />
     <InternalsVisibleTo Include="GameModuleTests" />
     <InternalsVisibleTo Include="EcsBenchmark" />

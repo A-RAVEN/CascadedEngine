@@ -1,7 +1,7 @@
 // Cascaded 资产浏览器（底部通栏独立 dock，editor-asset-browser 3.1；unified-content-resource-model 3.2）。
 //
-// 独立页面：由编辑器服务的**第二个 WebView2 控制器**加载（design D6 / D9），与右侧对象检查器页面
-// （index.html + main.ts）分离。只做资产浏览：连接后拉 `list-assets`、渲染**源文件夹树**、收到
+// 由 CEF 资产面板加载，与右侧对象检查器页面
+// （index.html + main.ts）分离。按宿主能力创建项目资产。连接后拉 `list-assets`、渲染**源文件夹树**、收到
 // `assets-changed` 重拉、空态与错误显示。协议类型全部来自 protocol.ts（唯一事实源是 PROTOCOL.md）。
 //
 // unified-content-resource-model D5 / D6：
@@ -27,6 +27,7 @@ import type {
   AssetChangedFields,
   AssetDetails,
   AssetEntry,
+  AssetMenuItem,
   CommandMessage,
   EventMessage,
   ResultMessage,
@@ -127,6 +128,8 @@ function buildTree(entries: AssetEntry[]): TreeNode {
 }
 
 function kindLabel(kind: string, path: string): string {
+  const type = catalog.find((c) => c.typeId === labels[path]);
+  if (type) return type.icon + ' ' + type.menu;
   if (kind === 'file' && /\.scene$/i.test(path)) return '场景资源';
   if (kind === 'file' && /\.obj$/i.test(path)) return 'OBJ 网格源';
   return KIND_LABELS[kind] ?? kind;
@@ -220,6 +223,11 @@ function renderFile(entry: AssetEntry, fullPath = false): HTMLLIElement {
   name.textContent = fullPath ? entry.path : segments[segments.length - 1];
   const kind = document.createElement('span');
   kind.className = 'file-kind';
+  const type = catalog.find((c) => c.typeId === labels[entry.path]);
+  if (type) {
+    item.classList.add('declared');
+    kind.title = type.icon + ' ' + type.menu;
+  }
   kind.textContent = kindLabel(entry.kind, entry.path);
   item.appendChild(name);
   item.appendChild(kind);
@@ -273,11 +281,13 @@ function renderTree(): void {
 /** 列表刷新：保留仍然存在的选中，路径不在了就清空选中与详情（design D1）。 */
 function renderAssets(nextAssets: AssetEntry[]): void {
   assets = nextAssets;
+  requestCatalog();
   const total = visibleAssets();
   if (selectedPath !== '' && !total.some((entry) => entry.path === selectedPath)) {
     clearSelection();
   }
   renderTree();
+  tree.querySelector('[data-selected="1"]')?.scrollIntoView({ block: 'nearest' });
 }
 
 function renderAssetError(code: string, message: string): void {
@@ -306,6 +316,8 @@ function requestAssets(): void {
 }
 
 function clearSelection(): void {
+  if (selectedPath) selectionSerial++;
+  selectRequest = 0;
   selectedPath = '';
   latestDetailsRequestId = 0;
   detailsEl.removeAttribute('data-path');
@@ -328,10 +340,16 @@ function selectEntry(path: string, kind: string): void {
   if (selectionDisabled || path.length === 0) {
     return;
   }
-  if (path === selectedPath) {
+  if (path === selectedPath && !notice.textContent) {
     return;
   }
   selectedPath = path;
+  selectionSerial++;
+  selectRequest = 0;
+  notice.textContent = '';
+  if (catalog.some((item) => path.toLowerCase().endsWith(item.extension.toLowerCase()))) {
+    selectRequest = author({ action: 'select', generation, path, sequence: selectionSerial });
+  }
   updateSelectionDom();
   requestDetails(path, kind);
 }
@@ -359,6 +377,136 @@ function requestDetails(path: string, kind: string): void {
 }
 
 let sceneEditing = false;
+const menu = document.querySelector<HTMLFormElement>('#asset-create')!;
+const rootNew = document.querySelector<HTMLButtonElement>('#asset-new')!;
+const notice = document.querySelector<HTMLOutputElement>('#asset-notice')!;
+let catalog: AssetMenuItem[] = [];
+let labels: Record<string, string> = {};
+let generation = '';
+let enabled = false;
+let catalogRequest = 0;
+let selectRequest = 0;
+let createRequest = 0;
+let selectionSerial = 0;
+let beforeCreate = 0;
+let openAt: { x: number; y: number; directory: string } | null = null;
+
+function author(args: CommandMessage['args']): number {
+  if (!enabled || socket?.readyState !== WebSocket.OPEN) return 0;
+  const requestId = nextRequestId++;
+  socket.send(JSON.stringify({ type: 'command', command: 'asset-authoring', requestId, args }));
+  return requestId;
+}
+
+function requestCatalog(): void {
+  catalogRequest = author({ action: 'catalog', paths: assets.filter(a => a.kind === 'file').map(a => a.path) });
+}
+
+function handleAuthoring(message: ResultMessage): boolean {
+  if (catalogRequest && message.requestId === catalogRequest) {
+    catalogRequest = 0;
+    if (!message.ok) { notice.textContent = message.error.message; return true; }
+    generation = message.value.generation!;
+    catalog = message.value.items!;
+    labels = message.value.labels!;
+    const label = detailsEl.querySelector<HTMLElement>('[data-asset-kind]');
+    if (label) label.textContent = kindLabel(label.dataset.assetKind!, selectedPath);
+    rootNew.hidden = catalog.length === 0;
+    renderTree();
+    if (openAt && catalog.length) showMenu(openAt);
+    openAt = null;
+    return true;
+  }
+  if (createRequest && message.requestId === createRequest) {
+    createRequest = 0;
+    if (!message.ok) {
+      notice.textContent = message.error.message;
+      requestCatalog();
+      return true;
+    }
+    if (selectionSerial === beforeCreate) {
+      const path = message.value.path!;
+      filterInput.value = filterText = '';
+      const parts = path.split('/');
+      for (let i = 1; i < parts.length; i++) explicitOpen.set(parts.slice(0, i).join('/'), true);
+      selectEntry(path, 'file');
+    }
+    requestAssets();
+    return true;
+  }
+  if (selectRequest && message.requestId === selectRequest) {
+    selectRequest = 0;
+    if (!message.ok) {
+      notice.textContent = message.error.message;
+      requestCatalog();
+    }
+    return true;
+  }
+  return false;
+}
+
+function showMenu({ x, y, directory }: { x: number; y: number; directory: string }): void {
+  menu.replaceChildren();
+  menu.onsubmit = e => e.preventDefault();
+  menu.hidden = false;
+  const version = generation;
+  const position = () => {
+    menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(0, Math.min(y, innerHeight - menu.offsetHeight - 4)) + 'px';
+  };
+  let previous = '';
+  for (const item of catalog) {
+    const parts = item.menu.split('/');
+    const title = parts.pop()!;
+    const group = parts.join(' / ') || '新建';
+    if (previous !== group) {
+      const header = document.createElement('strong');
+      header.textContent = group;
+      menu.append(header);
+      previous = group;
+    }
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.dataset.typeId = item.typeId;
+    pick.textContent = item.icon + ' ' + title + ' ' + item.extension;
+    pick.onclick = () => {
+      const input = document.createElement('input');
+      input.required = true;
+      input.placeholder = '文件名';
+      input.setAttribute('aria-label', '新资产名称');
+      const submit = document.createElement('button');
+      submit.textContent = '创建 ' + item.menu;
+      menu.replaceChildren((directory || 'CAResources') + ' / ', input, item.extension, submit);
+      menu.onsubmit = e => {
+        e.preventDefault();
+        if (createRequest) return;
+        beforeCreate = selectionSerial;
+        createRequest = author({ action: 'create', generation: version, directory, typeId: item.typeId, name: input.value });
+        menu.hidden = true;
+      };
+      position();
+      input.focus();
+    };
+    menu.append(pick);
+  }
+  position();
+}
+
+function askMenu(e: MouseEvent, directory: string): void {
+  if (!enabled || createRequest || directory.split('/').some(isLibraryDirectory)) return;
+  e.preventDefault();
+  openAt = { directory, x: e.clientX, y: e.clientY };
+  requestCatalog();
+}
+rootNew.onclick = e => askMenu(e, '');
+tree.addEventListener('contextmenu', e => {
+  const target = e.target as Element;
+  if (!target.closest('.tree-file')) askMenu(e, target.closest('details')?.dataset.path ?? '');
+});
+emptyEl.oncontextmenu = e => askMenu(e, '');
+function dismissMenu(): void { menu.hidden = true; openAt = null; }
+document.addEventListener('pointerdown', e => { if (!menu.contains(e.target as Node)) dismissMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') dismissMenu(); });
 let sceneRequest = 0;
 let sceneActionPath = '';
 
@@ -369,6 +517,7 @@ function renderDetails(details: AssetDetails): HTMLDListElement {
     term.textContent = label;
     const description = document.createElement('dd');
     description.textContent = value;
+    if (label === '类型') description.dataset.assetKind = details.kind;
     if (title) description.title = title;
     list.append(term, description);
   }
@@ -423,6 +572,7 @@ function handleDetailsResult(message: ResultMessage): void {
 }
 
 function handleResult(message: ResultMessage): void {
+  if (handleAuthoring(message)) return;
   if (sceneRequest && message.requestId === sceneRequest) {
     sceneRequest = 0;
     if (selectedPath === sceneActionPath) {
@@ -471,6 +621,7 @@ function handleMessage(raw: string): void {
   switch (parsed.type) {
     case 'welcome':
       sceneEditing = parsed.sceneEditing === true;
+      enabled = parsed.assetAuthoring === true;
       // 连接后立即拉一次资产列表（PROTOCOL.md §5）。
       requestAssets();
       break;
@@ -486,6 +637,11 @@ function handleMessage(raw: string): void {
 }
 
 function connect(): void {
+  enabled = false;
+  catalog = [];
+  catalogRequest = selectRequest = createRequest = 0;
+  rootNew.hidden = menu.hidden = true;
+  notice.textContent = '';
   sceneEditing = false;
   sceneRequest = 0;
   if (socket !== null) {
@@ -511,7 +667,7 @@ function connect(): void {
     ws.send(JSON.stringify({ type: 'hello', protocolVersion: PROTOCOL_VERSION }));
   };
   ws.onmessage = (event: MessageEvent<string>) => {
-    handleMessage(event.data);
+    if (ws === socket) handleMessage(event.data);
   };
   ws.onerror = () => {
     setStatus('连接错误', 'error');

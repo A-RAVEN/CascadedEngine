@@ -2,11 +2,11 @@
 
 ## Purpose
 
-编辑器只读资产浏览器：底部通栏独立 dock 浏览资源根下的 ② 阶段文件、list-assets/assets-changed 协议加法以 PROTOCOL.md 为唯一事实源且三处镜像、显示提供者按种类注册且核心资源接口不动、枚举守线程边界且失败显式可见、真实界面截图与 C++ 读回验收且回归零差异。
+编辑器使用独立的底部资产浏览器展示内容根中的源文件，按类型提供详情和受控的场景与项目资产操作。枚举保持只读，宿主管理新建与登记，协议定义与两端镜像一致，失败原因在界面可见。
 ## Requirements
 ### Requirement: 资产浏览器必须是底部通栏独立 dock 浏览资源根下的 ② 阶段文件
 
-编辑器 MUST 有**底部通栏独立资产浏览器 dock**（独立 WebView2 控制器 + 独立页面；三分区壳不变；**dock 高 MUST 可配 `CASCADED_EDITOR_DOCK_HEIGHT` 保留；MUST NOT 提供编辑/删除/重命名/导入 保留**）。浏览改**源文件文件夹树**（Unity Project 式）：**枚举根改内容根 CAResources**（不再 CAAssets），源文件按目录派生可展开树、文件叶子。**未知扩展名 MUST 落 file 种类（保留现有行为，不静默丢）**；.hdr/.fbx/.hlsl/.hslang/.txt 均显示。**产物按 kind 隐藏**（shader-library/script/texture/mesh 不进树），不按扩展名白名单丢弃。条目仍极简 path+kind（path 相对 CAResources）。刷新/空根空态/门面失败显式 E_ASSET_ROOT 保留。
+编辑器 MUST 有**底部通栏独立资产浏览器 dock**（沿用现有 CEF 面板与可配高度 `CASCADED_EDITOR_DOCK_HEIGHT`，保留原布局。MUST NOT 在树中直接编辑文件内容、删除、重命名或执行任意导入。仅在宿主显式开启项目资产创作能力时，MAY 通过受控命令新建已声明类型、将选择或拖动交给宿主）。浏览改**源文件文件夹树**（Unity Project 式）：**枚举根改内容根 CAResources**（不再 CAAssets），源文件按目录派生可展开树、文件叶子。**未知扩展名 MUST 落 file 种类（保留现有行为，不静默丢）**；.hdr/.fbx/.hlsl/.hslang/.txt 均显示。**产物按 kind 隐藏**（shader-library/script/texture/mesh 不进树），不按扩展名白名单丢弃。条目仍极简 path+kind（path 相对 CAResources）。刷新/空根空态/门面失败显式 E_ASSET_ROOT 保留。
 
 #### Scenario: 文件夹树派生与产物按 kind 隐藏
 
@@ -30,12 +30,12 @@
 
 ### Requirement: 协议加法必须以 PROTOCOL.md 为唯一事实源且三处镜像一致
 
-新增 MUST 仅为加法：命令 `list-assets`（非对象作用域）、事件 `assets-changed`（无 objectId，`fields: { added: number; removed: number }`）、类型 `AssetEntry`（**path/kind 两字段，极简**——用户裁定条目只有资源路径+资源类型）、错误码 `E_ASSET_ROOT`；asset-browser-v2 加：命令 `asset-details`、错误码 `E_ASSET_DETAILS`、握手测试门控字段 `assetV2`；editor-agent-control 加：命令 `ui-screenshot`/`ui-action`/`ui-query`（门控 `CASCADED_EDITOR_AGENT`，行为见 editor-agent-control 能力）、错误码 `E_AGENT_DISABLED` 与 `E_AGENT_MINIMIZED`、args 扩展字段 `target`/`expression`。MUST 先改 `Scripting/Managed/Editor/PROTOCOL.md`，再镜像 `EditorWeb/src/protocol.ts` 与 `EditorProtocol.cs`，字段名/错误码逐字一致。协议版本 MUST 保持 1。**路径基准只有一套**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；`source-omitted` 的 path 是取回目录（相对工程根）；`shader-module` 的 path 是虚拟路径（库文件名 + `/` + 内容根相对源路径），仅作树分组与 asset-details 查询键，不对应磁盘文件。既有命令/错误码的形状语义 MUST NOT 改动；本批增加非对象作用域命令 `scene-asset-action`（参数 action、path）和错误码 `E_SCENE_EDIT`。welcome 可加可选布尔能力字段 `sceneEditing`，仅为 true 时网页提供场景操作。命令集十一条、事件集三条、错误码十一条。
+新增 MUST 仅为加法：命令 `list-assets`（非对象作用域）、事件 `assets-changed`（无 objectId，`fields: { added: number; removed: number }`）、类型 `AssetEntry`（**path/kind 两字段，极简**——用户裁定条目只有资源路径+资源类型）、错误码 `E_ASSET_ROOT`；asset-browser-v2 加：命令 `asset-details`、错误码 `E_ASSET_DETAILS`、握手测试门控字段 `assetV2`；editor-agent-control 加：命令 `ui-screenshot`/`ui-action`/`ui-query`（门控 `CASCADED_EDITOR_AGENT`，行为见 editor-agent-control 能力）、错误码 `E_AGENT_DISABLED` 与 `E_AGENT_MINIMIZED`、args 扩展字段 `target`/`expression`。MUST 先改 `Scripting/Managed/Editor/PROTOCOL.md`，再镜像 `EditorWeb/src/protocol.ts` 与 `EditorProtocol.cs`，字段名/错误码逐字一致。协议版本 MUST 保持 1。**路径基准只有一套**（unified-content-resource-model D6）：所有条目 `path` 相对内容根 `CAResources`；`source-omitted` 的 path 是取回目录（相对工程根）；`shader-module` 的 path 是虚拟路径（库文件名 + `/` + 内容根相对源路径），仅作树分组与 asset-details 查询键，不对应磁盘文件。既有命令/错误码的形状语义 MUST NOT 改动；本批增加非对象作用域命令 `scene-asset-action`（参数 action、path）和错误码 `E_SCENE_EDIT`。welcome 可加可选布尔能力字段 `sceneEditing`，仅为 true 时网页提供场景操作。增加可选 welcome.assetAuthoring 和非对象作用域命令 `asset-authoring`，新增错误码 E_ASSET_AUTHORING。请求按 action 区分 catalog、create、select 和 drag。catalog 返回带版本的菜单和分类描述，create 提交声明版本、类型 ID、目录和叶名，select 传源路径与选择序号，drag 携带源键和短期手势标识。后续功能按能力协商启用，未启用操作须拒绝。创建只接受工程内已声明的资产，场景与通用文件操作继续使用原入口。命令集十二条、事件集三条、错误码十二条。
 
 #### Scenario: 三处镜像逐字一致
 
 - **WHEN** 按字段表逐一核对 PROTOCOL.md / protocol.ts / EditorProtocol.cs 的命令与错误码定义
-- **THEN** 字段名与错误码 MUST 逐字一致（字段表比对，非名字计数）；协议版本 MUST 均为 1；既有命令形状不变；命令集 MUST 为十一条、错误码 MUST 为十一条（含 E_ASSET_ROOT、E_ASSET_DETAILS、E_AGENT_DISABLED、E_AGENT_MINIMIZED）
+- **THEN** 字段名与错误码 MUST 逐字一致（字段表比对，非名字计数）；协议版本 MUST 均为 1；既有命令形状不变；命令集 MUST 为十二条、错误码 MUST 为十二条（含 E_ASSET_ROOT、E_ASSET_DETAILS、E_AGENT_DISABLED、E_AGENT_MINIMIZED）
 
 #### Scenario: 路径基准单一口径
 
@@ -46,6 +46,11 @@
 
 - **WHEN** ImGui 壳内选中场景文件并点击打开，或选中已导入 OBJ 并点击添加
 - **THEN** 网页 MUST 通过 scene-asset-action 传 open 或 add-mesh 和对应内容根相对 path，服务端根据 open 的相对 path 确定场景资源键，通过 AssetDatabase 实例化编辑文档；同一 requestId 收到操作结果。旧客户端可继续浏览；普通浏览、选中或展开节点本身不修改文档
+
+#### Scenario: 项目授权的资产操作
+
+- **WHEN** 旧客户端照常浏览，新客户端分别连接未启用和已启用资产创作的宿主
+- **THEN** 缺少能力时不显示新建入口且直发写请求被拒绝。启用时按当版菜单提交创建并以 requestId 对账，成功刷新选中，失败显示原因。选择或拖动本身不写文件或更改场景，过期选择不能覆盖当前目标
 
 ### Requirement: 显示提供者必须资产中心且按种类注册，核心资源接口不动
 
@@ -145,4 +150,3 @@ MUST 新增 tester 第 23 用例 `TestEditorAssetBrowser`（--list 22→23）：
 
 - **WHEN** 资产树中展开 `VulkanShaderLibrary.shLib` 目录节点
 - **THEN** 其子行数 == `asset_modules_vulkan` 读数（测试侧对账，非前端自报）；任一模块条目详情含所属库与源路径；**红态：门控 `assetV2=off-modules` 下无模块条目，断言子行数必须判红**
-
