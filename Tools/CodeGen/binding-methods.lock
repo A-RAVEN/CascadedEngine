@@ -503,6 +503,7 @@ graphics_backend::ShaderStruct	forward	144	live	ValidateComplete	ValidateComplet
 graphics_backend::ShaderStruct	forward	152	live	WriteLogical	WriteLogical	graphics_backend::ShaderStruct::WriteLogical(const cacore::NameHash &,const cacore::NameHash &,const void *,unsigned long long) -> void
 graphics_backend::ShaderStruct	forward	160	live	ReadLogical	ReadLogical	graphics_backend::ShaderStruct::ReadLogical(const cacore::NameHash &,const cacore::NameHash &,unsigned int) const -> unsigned long long
 graphics_backend::ShaderStruct	forward	168	live	MatchesBufferLayout	MatchesBufferLayout	graphics_backend::ShaderStruct::MatchesBufferLayout(const cacore::NameHash &,const void *,unsigned long long) const -> bool
+graphics_backend::ShaderStruct	forward	176	live	GetLayoutGeneration	GetLayoutGeneration	graphics_backend::ShaderStruct::GetLayoutGeneration() const -> unsigned long long
 graphics_backend::WindowHandle	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::WindowHandle	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::WindowHandle	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle

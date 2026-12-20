@@ -24,11 +24,72 @@ public sealed class Game : IGameScript, IProjectModules
         modules.Add<Action<CRenderBackend, GPUGraph[], ImageHandle[]>>(() => Record);
         modules.Add<Action<CRenderBackend, GPUGraph, BufferHandle[]>>(() => RecordParameters);
         modules.Add<Action<CRenderBackend, GPUGraph, GPUGraph>>(() => RecordUploads);
+        modules.Add<Func<CRenderBackend, GPUGraph, ImageHandle, GPUTexture, GPUTexture, ulong>>(() => RecordDual);
     }
 
     public void OnEngineReady() { }
     public void OnStart() { }
     public void OnUpdate(GameUpdateContext update) { }
+
+    private static ProbeData ProbeRecord(int a, int b, int weight, int u, int v, int blue, int other)
+    {
+        var value = new ProbeData
+        {
+            Tint = new(0, 0, blue / 255f, 1),
+            Pair = Tester.SamplePair.Create(new(u / 255f, v / 255f), weight / 255f)
+        };
+        value.Axes[0] = other / 255f;
+        value.Axes[1] = (other + 1) / 255f;
+        value.Axes[2] = a / 255f;
+        value.Axes[3] = b / 255f;
+        value.Axes[4] = (other + 2) / 255f;
+        value.Axes[5] = (other + 3) / 255f;
+        return value;
+    }
+
+    private static ulong RecordDual(CRenderBackend device, GPUGraph graph, ImageHandle target,
+        GPUTexture albedo, GPUTexture foreign)
+    {
+        Span<ProbeData> records = stackalloc ProbeData[] {
+            ProbeRecord(17, 29, 41, 53, 67, 79, 1),
+            ProbeRecord(97, 109, 127, 139, 151, 163, 5)
+        };
+        using var objects = Tester.Drawing.Probe.CreateObjects(device, "Shared", 2);
+        graph.ScheduleData(objects, records);
+        using var probe = Tester.Drawing.Probe.Create(device, "Shared");
+        probe.Objects = objects;
+        probe.LinearSampler = new TextureSamplerDescriptor
+        {
+            magFilterMode = ETextureSamplerFilterMode.eNearest,
+            minFilterMode = ETextureSamplerFilterMode.eNearest,
+            mipmapFilterMode = ETextureSamplerFilterMode.eNearest,
+            addressModeU = ETextureSamplerAddressMode.eClampToEdge,
+            addressModeV = ETextureSamplerAddressMode.eClampToEdge,
+            addressModeW = ETextureSamplerAddressMode.eClampToEdge
+        };
+        probe.Albedo = albedo;
+        if (foreign != null)
+        {
+            // First validate a complete block. Only the texture's owner changes.
+            _ = (ShaderStruct)probe;
+            try
+            {
+                probe.Albedo = foreign;
+                throw new InvalidOperationException("Accepted another backend's albedo");
+            }
+            catch (ShaderStructException ex) when (ex.Code == 1015 && ex.Message.Contains("albedo") &&
+                ex.Message.Contains("different or expired backend owner"))
+            {
+                EngineLog.Write($"[dual-owner] rejected {ex.Message}");
+            }
+            probe.Albedo = albedo;
+        }
+        graph.Rast(RenderPass.New(target, AttachmentConfig.Clear(GraphicsClearValue.ClearColor(1, 0, 1, 0)))
+            .SetShaderInfo(new ShaderInfo { path = "Shared::Shaders/Test/Probe" })
+            .SetParam("probe", probe)
+            .Batch(DrawCallBatch.New().DrawCall(DrawCall.New().Draw(3))));
+        return objects.Resource.GetDescriptor().stride;
+    }
 
     private static void RecordUploads(CRenderBackend device, GPUGraph graph, GPUGraph matrices)
     {

@@ -514,10 +514,11 @@ namespace graphics_backend
 		// 适配器在 `Create` 时才建自己的 VkDevice（同一物理设备、启用 external memory 扩展）；本后端设备
 		// 的创建参数与渲染/分配路径一律不动。测试用
 		// `GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"))` 取到它。
-		g_WebRenderSpikeModuleManager = pModuleManager;
-		g_WebRenderSpikeProvider = std::make_unique<VulkanWebRenderSpikeProvider>(this);
-		if (pModuleManager != nullptr)
+		// 两个模块共用这个历史入口，保留先注册的提供者。
+		if (pModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike")) == nullptr)
 		{
+			g_WebRenderSpikeProvider = std::make_unique<VulkanWebRenderSpikeProvider>(this);
+			g_WebRenderSpikeModuleManager = pModuleManager;
 			pModuleManager->AddInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"),
 				g_WebRenderSpikeProvider.get());
 		}
@@ -1146,7 +1147,9 @@ namespace graphics_backend
 		// 其对象早于后端设备/实例销毁，避免注册表留悬空指针）。
 		if (g_WebRenderSpikeModuleManager != nullptr)
 		{
-			g_WebRenderSpikeModuleManager->RemoveInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
+			auto* current = g_WebRenderSpikeModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
+			if (current == g_WebRenderSpikeProvider.get())
+				g_WebRenderSpikeModuleManager->RemoveInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
 			g_WebRenderSpikeModuleManager = nullptr;
 		}
 		g_WebRenderSpikeProvider.reset();

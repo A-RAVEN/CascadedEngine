@@ -276,7 +276,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 ### Shader 反射与 C# 参数生成
 
-#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S12）
+#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S13）
 
 沿用模块管理器与 `CRenderBackend`，不新增公开 Device 或全局当前后端。C++ 与 C# 共享 Shader 逻辑声明。每种语言按实际写入契约生成转换函数，同一契约复用，CPU 表示完全兼容时直接复制。目标缓冲决定写入方式，资源按所属实例、库和代际绑定。不同后端可以同时存在，不强制统一布局，不提高驱动特性要求。
 
@@ -294,7 +294,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S10 ✅ | `generate-native-and-managed-shader-objects` | S7、S9 | v2 清单默认生成 C#，按需增加 C++。两端验证嵌套参数和快照，原生同进程双实例及独立托管项目通过。 |
 | S11 ✅ | `generate-layout-specific-buffer-writers` | S6、S10 | 双语言按目标资源选择批量写入器，核对 160/140 步长、Tree 两种容器、矩阵和失败回滚。DXIL 8 位整数由当前编译器拒绝，仅验 SPIR-V 离线写入。 |
 | S12 ✅ | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留两层资源索引，规范化 Vulkan 定长资源数组。multi、mixed 两端各验证 88 个新增像素，逐入口拒绝非法字节、绑定及阶段错配。 |
-| S13 | `verify-multi-backend-shader-parameters` | S8.5、S9、S10、S11、S12 | 同进程双后端读回两条不同记录，验证单侧换代与隔离，迁移 Mesh3D 并对照深度、缺参与历史库。 |
+| S13 ✅ | `verify-multi-backend-shader-parameters` | S8.5、S9、S10、S11、S12 | C++ 与 C# 在同一进程按 160/140 步长绘制。换代与释放互相隔离，Mesh3D 迁移后两端图像一致，历史库和异路径项目继续可用。 |
 
 #### S1～S5 历史目标
 

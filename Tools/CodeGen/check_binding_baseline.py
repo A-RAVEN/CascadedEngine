@@ -22,12 +22,10 @@
   1 = 有缺失 / 内容不一致 / 未登记的多余文件
   2 = 判据自身失效（基线文件不存在、产物目录不存在、基线「条目数」与实际行数不符）
 
-**当前基线**：`openspec/changes/archive/2026-11-11-csharp-bindings-namespace-alignment/evidence/基线产物哈希.txt`（4.2 首锚；
-7.1 因 GPUBuffer 直绑 + ABI v12 又换锚一次，上一锚 200 条封存在同目录 `7.1-换锚前-基线产物哈希.txt`；
-4.2 的旧锚 191 条仍在 `openspec/changes/archive/2026-11-09-csharp-native-direct-binding/evidence/基线产物哈希.txt`，
-副本在 `evidence/4.2-旧锚封存-基线产物哈希.txt`）。换锚前后的逐文件差异见
-`openspec/changes/archive/2026-11-11-csharp-bindings-namespace-alignment/evidence/4.2-换锚前后对照.txt` 与
-`evidence/7.1-换锚前后对照.txt`。
+默认使用 verify-multi-backend-shader-parameters 的换锚清单。显式指定
+--baseline 时仍可审查旧格式清单。新锚另核验相邻封存件及其摘要。
+根目录 .bindings.stamp.json 含本地输入路径，属于构建缓存，范围与
+build.py 的绑定产物清单一致。
 
 `--self-test` 会在内存里删掉基线的一条数据行再算一遍：如果删掉之后判定结果没有变化
 （说明脚本根本没在逐行读基线），退出 2 并打印「判据自身失效」。这是防止「脚本写错还永远绿」
@@ -93,7 +91,7 @@ def sha256_of(path: Path) -> str:
 def product_files(product_dir: Path) -> dict[str, Path]:
     result: dict[str, Path] = {}
     for path in sorted(product_dir.rglob("*")):
-        if path.is_file():
+        if path.is_file() and path != product_dir / ".bindings.stamp.json":
             result[path.relative_to(product_dir).as_posix()] = path
     return result
 
@@ -140,9 +138,34 @@ def load_checked(path: Path, product_dir: Path) -> tuple[Baseline, list[str], li
     return baseline, missing, changed, extra
 
 
+def current_anchor() -> Path:
+    changes = Path(__file__).resolve().parents[2] / "openspec/changes"
+    name = "verify-multi-backend-shader-parameters"
+    active = changes / name
+    archived = changes / "archive" / ("2026-12-20-" + name)
+    return (active if active.is_dir() else archived) / "evidence/bindings.sha256"
+
+
+def check_archive(path: Path, *, required: bool) -> None:
+    markers = [line for line in path.read_text(encoding="utf-8-sig").splitlines()
+               if line.startswith("# previous ")]
+    if not markers and not required:
+        return  # Historical pre-chain baselines
+    old = path.with_name("bindings-before.sha256")
+    if not old.is_file():
+        raise ValueError("缺旧锚封存件，换锚不可审计")
+    if markers != ["# previous " + sha256_of(old)]:
+        raise ValueError("旧锚封存件摘要不匹配，换锚不可审计")
+    previous = read_baseline(old)
+    if not previous.entries or previous.declared_count != len(previous.entries):
+        raise ValueError("旧锚封存件不完整，换锚不可审计")
+    if previous.entries == read_baseline(path).entries:
+        raise ValueError("新旧清单相同，换锚不可审计")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="绑定产物逐字节基线对账")
-    parser.add_argument("--baseline", required=True, help="基线文件路径")
+    parser.add_argument("--baseline", type=Path, default=current_anchor(), help="基线文件路径")
     parser.add_argument("--product-dir", required=True, help="产物目录（codegen/bindings）")
     parser.add_argument("--self-test", action="store_true",
                         help="自检：在内存里删掉一条基线行，要求判定结果随之变化")
@@ -160,12 +183,16 @@ def main() -> int:
         print(f"产物目录不存在：{product_dir} —— 判据自身失效", file=sys.stderr)
         return 2
     try:
+        check_archive(baseline_path, required=baseline_path.name == "bindings.sha256")
         baseline, missing, changed, extra = load_checked(baseline_path.resolve(), product_dir)
     except ValueError as error:
         print(f"{error} —— 判据自身失效", file=sys.stderr)
         return 2
 
     if args.self_test:
+        if missing or changed or extra:
+            print_report(missing, changed, extra)
+            return 1
         if not baseline.entries:
             print("基线里一条数据行都没有，自检无从做起 —— 判据自身失效", file=sys.stderr)
             return 2

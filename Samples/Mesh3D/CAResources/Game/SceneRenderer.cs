@@ -7,6 +7,9 @@ using Scripting.Generated.Bindings;
 using Scripting.Generated.Graph;
 using Gfx = Scripting.Generated.Bindings.GraphicsBackend;
 using SceneColor = Cascaded.Samples.Mesh3D.Shaders.SceneColor;
+using SceneParams = Cascaded.Samples.Mesh3D.Shaders.SceneColorV2.SceneParams;
+using CameraData = Cascaded.Samples.Mesh3D.Shaders.CameraData;
+using SceneObject = Cascaded.Samples.Mesh3D.Shaders.SceneObject;
 using Scripting.Managed.Assets;
 
 using Scripting.Managed;
@@ -24,7 +27,16 @@ namespace Cascaded.Samples.Mesh3D
         private Vector3 m_ClearColor;
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
-            Matrix4x4 Model, Vector4 Tint, SceneColor.SceneParameters.Binding Binding);
+            Matrix4x4 Model, Vector4 Tint, Material Binding);
+
+        // This renderer belongs to a single viewport. Only parameters depend on a library generation.
+        private readonly record struct BufferKey(string Slot, ShaderReference Type = default, ulong Version = 0,
+            bool Typed = false);
+        private sealed record Material(ShaderReference Type, ulong Version, SceneColor.SceneParameters.Binding Legacy)
+        {
+            internal BufferKey Camera => new("view", Type, Version, Legacy == null);
+            internal BufferKey ObjectData(string id) => new("object:" + id, Type, Version, Legacy == null);
+        }
 
         private sealed class BufferEntry : IDisposable
         {
@@ -34,8 +46,16 @@ namespace Cascaded.Samples.Mesh3D
             public void Dispose() => Buffer?.Dispose();
         }
 
-        private readonly Dictionary<string, BufferEntry> buffers = new(StringComparer.Ordinal);
-        private const string CameraBuffer = "view";
+        private sealed class TypedEntry<T>(Gfx.ShaderBuffer<T> buffer) : IDisposable where T : unmanaged
+        {
+            internal readonly Gfx.ShaderBuffer<T> Buffer = buffer;
+            internal T? Uploaded;
+            public void Dispose() => Buffer.Dispose();
+        }
+
+        private readonly Dictionary<BufferKey, BufferEntry> buffers = new();
+        private readonly Dictionary<BufferKey, TypedEntry<CameraData>> cameras = new();
+        private readonly Dictionary<BufferKey, TypedEntry<SceneObject>> objects = new();
 
         public byte[] SaveViewportState()
         {
@@ -103,7 +123,7 @@ namespace Cascaded.Samples.Mesh3D
             return true;
         }
 
-        private static (SceneColor.SceneParameters.Binding Binding, string Error) Resolve(
+        private static (Material Binding, string Error) Resolve(
             Gfx.CRenderBackend device, ShaderReference reference)
         {
             try
@@ -114,9 +134,22 @@ namespace Cascaded.Samples.Mesh3D
                 var block = root.m_SubStructReferences?.FirstOrDefault(r => r.m_Name == name) ?? default;
                 if (string.IsNullOrEmpty(block.m_StructTypeName)) return (null, $"missing {name}");
                 var type = new ShaderReference(reference.Library, block.m_StructTypeName);
-                return (new SceneColor.SceneParameters.Binding(device, type), null);
+                // Keep the project's original key check, including its reimport and drift diagnostics.
+                var verified = new SceneColor.SceneParameters.Binding(device, type);
+                using var current = device.CreateShaderStruct(type.ToString());
+                ulong version = current.GetLayoutGeneration();
+                // The generated factory resolves one declared module. Other compatible
+                // shaders may use the same type name at an entirely different path.
+                if (version == 0 || reference.Entry != "Shaders/SceneColor" ||
+                    type.Entry != SceneColor.SceneParameters.TypeName)
+                    return (new Material(type, version, verified), null);
+
+                // Verify the generated declaration before including this shader in the snapshot.
+                using var blockCheck = SceneParams.Create(device, type.Library);
+                return (new Material(type, version, null), null);
             }
-            catch (Gfx.CRenderBackendException) { return (null, "着色器路径没有登记"); }
+            catch (Gfx.CRenderBackendException error) { return (null, error.Message); }
+            catch (Gfx.ShaderStructException error) { return (null, error.Message); }
             catch (InvalidOperationException error) { return (null, error.Message); }
         }
 
@@ -124,7 +157,7 @@ namespace Cascaded.Samples.Mesh3D
         {
             List<Draw> draws = new();
             // The binding borrows this viewport's device. Share it only within this snapshot.
-            var bindings = new Dictionary<string, (SceneColor.SceneParameters.Binding Binding, string Error)>(StringComparer.Ordinal);
+            var bindings = new Dictionary<string, (Material Binding, string Error)>(StringComparer.Ordinal);
             var missing = new HashSet<string>(StringComparer.Ordinal);
             diagnostics = string.Empty;
             if (scene == null) return draws;
@@ -175,9 +208,10 @@ namespace Cascaded.Samples.Mesh3D
 
         private void Update(ViewportFrame frame, List<Draw> draws, Matrix4x4 viewProjection)
         {
-            var used = new HashSet<string>();
+            var used = new HashSet<BufferKey>();
             var writes = new List<(BufferEntry Entry, byte[] Bytes, bool Geometry)>();
-            void UpdateBuffer(string key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
+            var typedWrites = new List<(Action<Gfx.GPUGraph> Schedule, Action Commit)>();
+            void UpdateBuffer(BufferKey key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
             {
                 if (!used.Add(key)) return;
                 if (!buffers.TryGetValue(key, out var entry) || entry.Buffer.GetDescriptor().count * stride != (ulong)bytes.Length)
@@ -190,36 +224,57 @@ namespace Cascaded.Samples.Mesh3D
                 writes.Add((entry, bytes.ToArray(), usage == EBufferUsage.eVertexBuffer));
             }
 
-            if (draws.Count > 0)
+            void UpdateTyped<T>(BufferKey key, Dictionary<BufferKey, TypedEntry<T>> cache, T value,
+                Func<Gfx.CRenderBackend, string, ulong, Gfx.ShaderBuffer<T>> create) where T : unmanaged
             {
-                var data = SceneColor.CameraData.Create(viewProjection);
-                UpdateBuffer(CameraBuffer, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
-                    SceneColor.CameraData.Stride, EBufferUsage.eStructuredBuffer);
+                if (!used.Add(key)) return;
+                if (!cache.TryGetValue(key, out var entry))
+                    cache[key] = entry = new TypedEntry<T>(create(frame.Device, key.Type.Library, 1));
+                if (entry.Uploaded is T previous && previous.Equals(value)) return;
+                typedWrites.Add((graph => graph.ScheduleData(entry.Buffer, [value]), () => entry.Uploaded = value));
             }
+
             foreach (var draw in draws)
             {
-                if (buffers.TryGetValue(draw.Geometry, out var cached) && ReferenceEquals(cached.ImmutableMesh, draw.Vertices))
+                var vertices = new BufferKey(draw.Geometry);
+                var indices = new BufferKey("indices:" + draw.Geometry);
+                if (buffers.TryGetValue(vertices, out var cached) && ReferenceEquals(cached.ImmutableMesh, draw.Vertices))
                 {
-                    used.Add(draw.Geometry);
-                    used.Add("indices:" + draw.Geometry);
+                    used.Add(vertices);
+                    used.Add(indices);
                 }
                 else
                 {
-                    UpdateBuffer(draw.Geometry, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), Mesh.VertexStride, EBufferUsage.eVertexBuffer);
-                    UpdateBuffer("indices:" + draw.Geometry, MemoryMarshal.AsBytes(draw.Indices.AsSpan()), sizeof(uint), EBufferUsage.eIndexBuffer);
+                    UpdateBuffer(vertices, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), Mesh.VertexStride, EBufferUsage.eVertexBuffer);
+                    UpdateBuffer(indices, MemoryMarshal.AsBytes(draw.Indices.AsSpan()), sizeof(uint), EBufferUsage.eIndexBuffer);
                 }
-                var data = SceneColor.SceneObject.Create(draw.Model, draw.Tint);
-                UpdateBuffer("object:" + draw.Id, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
-                    SceneColor.SceneObject.Stride, EBufferUsage.eStructuredBuffer);
+                var cameraKey = draw.Binding.Camera;
+                var objectKey = draw.Binding.ObjectData(draw.Id);
+                if (draw.Binding.Legacy == null)
+                {
+                    UpdateTyped(cameraKey, cameras, CameraData.Create(viewProjection), SceneParams.CreateCamera);
+                    UpdateTyped(objectKey, objects, SceneObject.Create(draw.Model, draw.Tint), SceneParams.CreateObjectData);
+                }
+                else
+                {
+                    var view = SceneColor.CameraData.Create(viewProjection);
+                    UpdateBuffer(cameraKey, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref view, 1)),
+                        SceneColor.CameraData.Stride, EBufferUsage.eStructuredBuffer);
+                    var data = SceneColor.SceneObject.Create(draw.Model, draw.Tint);
+                    UpdateBuffer(objectKey, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
+                        SceneColor.SceneObject.Stride, EBufferUsage.eStructuredBuffer);
+                }
             }
-            if (writes.Count > 0)
+            if (writes.Count > 0 || typedWrites.Count > 0)
             {
                 // Only cache data after the independent upload graph has completed.
                 using var upload = Gfx.GPUGraph.Create();
                 foreach (var write in writes)
                     upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(write.Entry.Buffer), write.Bytes, 0, true);
+                foreach (var write in typedWrites) write.Schedule(upload);
                 frame.Device.ExecuteGraph(upload);
                 frame.Device.WaitIdle();
+                foreach (var write in typedWrites) write.Commit();
                 foreach (var write in writes)
                 {
                     write.Entry.Bytes = write.Bytes;
@@ -228,17 +283,17 @@ namespace Cascaded.Samples.Mesh3D
                 foreach (var draw in draws)
                 {
                     if (!draw.Geometry.StartsWith("mesh:", StringComparison.Ordinal)) continue;
-                    var mesh = buffers[draw.Geometry];
+                    var mesh = buffers[new(draw.Geometry)];
                     mesh.ImmutableMesh = draw.Vertices;
                     mesh.Bytes = null;
-                    buffers["indices:" + draw.Geometry].Bytes = null;
+                    buffers[new("indices:" + draw.Geometry)].Bytes = null;
                 }
             }
-            AddView(frame, draws);
+            AddView(frame, draws, typedWrites.Count);
             ReleaseUnused(used);
         }
 
-        private void AddView(ViewportFrame frame, List<Draw> draws)
+        private void AddView(ViewportFrame frame, List<Draw> draws, int typedUploads)
         {
             var graph = frame.Graph;
             var clear = AttachmentConfig.Clear(GraphicsClearValue.ClearColor(m_ClearColor.X, m_ClearColor.Y, m_ClearColor.Z, 1));
@@ -263,10 +318,11 @@ namespace Cascaded.Samples.Mesh3D
                 new VertexAttribute { semanticName = "POSITION", format = VertexInputFormat.eR32G32B32_SFloat, offset = Mesh.PositionOffset },
                 new VertexAttribute { semanticName = "COLOR", format = VertexInputFormat.eR32G32B32_SFloat, offset = Mesh.ColorOffset }
             } };
-            Gfx.BufferHandle Buffer(string key) => Gfx.BufferHandle.FromGPUBuffer(buffers[key].Buffer);
+            Gfx.BufferHandle Buffer(BufferKey key) => Gfx.BufferHandle.FromGPUBuffer(buffers[key].Buffer);
 
             // Object parameters vary per batch. All batches share one color and depth clear.
-            var parameters = new List<Gfx.ShaderStruct>(draws.Count);
+            var parameters = new List<IDisposable>(draws.Count);
+            int typedDraws = 0;
             try
             {
                 foreach (var group in draws.GroupBy(d => d.Shader))
@@ -274,15 +330,30 @@ namespace Cascaded.Samples.Mesh3D
                     const string blockName = SceneColor.SceneParameters.Name;
                     foreach (var draw in group)
                     {
-                        var resources = new SceneColor.SceneParameters
+                        var binding = draw.Binding;
+                        Gfx.ShaderStruct param;
+                        if (binding.Legacy == null)
                         {
-                            Camera = Buffer(CameraBuffer),
-                            ObjectData = Buffer("object:" + draw.Id)
-                        };
-                        var param = draw.Binding.Create(resources);
-                        parameters.Add(param);
-                        var call = DrawCall.New().SetVertexBuffer("vertices", Buffer(draw.Geometry))
-                            .SetIndexBuffer(EIndexBufferType.e32, Buffer("indices:" + draw.Geometry))
+                            var scene = SceneParams.Create(frame.Device, binding.Type.Library);
+                            parameters.Add(scene);
+                            scene.Camera = cameras[binding.Camera].Buffer;
+                            scene.ObjectData = objects[binding.ObjectData(draw.Id)].Buffer;
+                            param = scene;
+                            ++typedDraws;
+                        }
+                        else
+                        {
+                            param = binding.Legacy.Create(new SceneColor.SceneParameters
+                            {
+                                Camera = Buffer(binding.Camera),
+                                ObjectData = Buffer(binding.ObjectData(draw.Id))
+                            });
+                            parameters.Add(param);
+                        }
+                        if (param.GetLayoutGeneration() != binding.Version)
+                            throw new SceneRenderException($"Shader {draw.Shader} changed during frame recording");
+                        var call = DrawCall.New().SetVertexBuffer("vertices", Buffer(new(draw.Geometry)))
+                            .SetIndexBuffer(EIndexBufferType.e32, Buffer(new("indices:" + draw.Geometry)))
                             .DrawIndexed((uint)draw.Indices.Length);
                         pass.Batch(DrawCallBatch.New().SetPipelineState(states)
                             .SetShaderInfo(new ShaderInfo { path = group.Key })
@@ -290,6 +361,14 @@ namespace Cascaded.Samples.Mesh3D
                     }
                 }
                 graph.Rast(pass);
+                if (Environment.GetEnvironmentVariable("CASCADED_PIPELINE_PROBE") == "1" ||
+                    Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
+                    Environment.GetEnvironmentVariable("CASCADED_SHADER_EDITOR_CASE") != null)
+                {
+                    var versions = draws.Select(d => $"{d.Binding.Type.Library}::{d.Binding.Type.Entry}@{d.Binding.Version}").Distinct();
+                    EngineLog.Write($"[托管 读数] probe=mesh-parameters viewport={frame.Id} versions={string.Join(",", versions)} " +
+                        $"typedUploads={typedUploads} typedDraws={typedDraws} legacyDraws={draws.Count - typedDraws}");
+                }
             }
             finally
             {
@@ -297,13 +376,19 @@ namespace Cascaded.Samples.Mesh3D
             }
         }
 
-        private void ReleaseUnused(HashSet<string> used)
+        private void ReleaseUnused(HashSet<BufferKey> used)
         {
-            foreach (string key in buffers.Keys.Where(k => !used.Contains(k)).ToArray())
+            void Prune<T>(Dictionary<BufferKey, T> cache) where T : IDisposable
             {
-                buffers[key].Dispose();
-                buffers.Remove(key);
+                foreach (var key in cache.Keys.Where(k => !used.Contains(k)).ToArray())
+                {
+                    cache[key].Dispose();
+                    cache.Remove(key);
+                }
             }
+            Prune(buffers);
+            Prune(cameras);
+            Prune(objects);
         }
 
         public void Dispose()

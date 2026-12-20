@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,9 @@ def run(exe, results, tag, backend, test, env, quiet=False, *, frames=1, capture
         with log.open("wb") as stream:
             child = subprocess.run(command, env=env, cwd=work, timeout=120, stdout=stream, stderr=subprocess.STDOUT)
         output = log.read_text(encoding="utf-8", errors="replace")
+        if test == "TestReferencedSceneMeshes":
+            for image in (Path(work) / "test_output").glob("scene-*.png"):
+                shutil.copyfile(image, results / image.name)
         for suffix in (".log", "_validation.log"):
             path = Path(work) / "test_output" / (test + suffix)
             if path.exists():

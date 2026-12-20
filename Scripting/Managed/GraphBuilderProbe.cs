@@ -266,6 +266,7 @@ internal static partial class GraphBuilderProbe
 
     internal static void Release()
     {
+        ReleaseDual();
         matrices?.Dispose();
         matrices = null;
         writer?.Dispose();

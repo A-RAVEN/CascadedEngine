@@ -24686,6 +24686,7 @@ namespace
 #include "NestedShaderBindingsTest.inc"
 #include "ShaderImageDependencyTest.inc"
 #include "ShaderVersionTests.inc"
+#include "MultiBackendParameters.inc"
 #include "ShaderPartialTest.inc"
 
 struct TestEntry
@@ -25134,7 +25135,8 @@ int main(int argc, char* argv[])
 
 	// Only this standalone case needs two devices. Keep the normal host's
 	// default-backend consumers and project import out of that process.
-	const bool dualBackend = testName == "TestShaderObjects" || testName == "TestShaderVersions";
+	const bool dualParameters = testName == "TestMultiBackendParameters";
+	const bool dualBackend = dualParameters || testName == "TestShaderObjects" || testName == "TestShaderVersions";
 	if (strcmp(backendName.c_str(), "d3d12") == 0)
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, D3D12RenderBackend);
@@ -25158,6 +25160,9 @@ int main(int argc, char* argv[])
 	if (!dualBackend)
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, IMGUIContext);
+	}
+	if (!dualBackend || dualParameters)
+	{
 		CA_ADD_MODULE(ctx.pModuleManager, CSharpHost);
 	}
 	// cef-realtime-web-panel 1.1：CEF 面板模块。必须在 CSharpHost 之后登记 —— 它的模块 link 阶段

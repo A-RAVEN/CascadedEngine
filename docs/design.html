@@ -1027,7 +1027,7 @@ public:
 <tr><td>宿主手写</td><td>Preview 与 Game 的工厂选择、窗口呈现、热重载、帧凭据、提交失败回退、GPU 完成后回收。生成器可插入检查调用，但这些规则由宿主提供。通用绑定工具不应内置视口或三角形概念。</td></tr>
 </tbody></table>
 <h3 id="shader-parameters">怎样知道着色器里的一个物体占多少字节？</h3>
-<p>如果结构体里还包含资源数组，参见<a href="slang-layout-audit.html">Slang 嵌套布局与资源绑定实测</a>。页面可切换数组下标，对照 Slang 的寻址规则和两个后端当前的写入位置。</p>
+<p>如果结构体里还包含资源数组，参见<a href="slang-layout-audit.html">Slang 嵌套布局与资源绑定实测</a>。页面保留了改造前的诊断和寻址过程。当前发布流程把 Vulkan 定长多维资源映射到单层数组，逐入口验证字节，DXIL 保留原生映射。</p>
 <p>先看 GPU 读取的数据。例如 Mesh3D 的 <code>sceneParams</code> 是一个参数块，里面有两份结构化缓冲引用。<code>camera</code> 指向相机记录，<code>objectData</code> 指向物体记录。名称用来找到资源，元素步长告诉设备从哪里读取下一条记录。</p>
 <table><thead><tr><th>记录</th><th>字段</th><th>起始字节</th><th>字段大小</th><th>记录步长</th></tr></thead><tbody>
 <tr><td>CameraData</td><td>viewProjMatrix</td><td>0</td><td>64</td><td>64</td></tr>
@@ -1051,27 +1051,137 @@ foreach ($target in "spirv", "dxil") {
 <tr><td>整条记录步长</td><td>160</td><td>140</td></tr>
 </tbody></table>
 
-<h3 id="shader-csharp">怎样把参数交给 C#？</h3>
-<p>先用上面的命令导出同一模块的两份布局。CodeGen 的着色器生成器直接使用这些结果。原有 C++ 头文件生成器仍负责设备、句柄和图形方法。头文件里没有 Slang 在目标设备上的字段偏移，不能从 C++ 声明推断它们。</p>
-<pre><code>python -B Tools/CodeGen/shader_parameters.py --spirv tmp/SceneColor.spirv.json --dxil tmp/SceneColor.dxil.json --namespace Demo --class-name SceneColor --output tmp/SceneColor.g.cs</code></pre>
-<p>将生成文件纳入引用了引擎托管程序集的 .NET 8 工程。这里用 <code>model</code> 表示 CPU 行向量约定的模型矩阵，<code>tint</code> 表示四通道颜色。构造函数式的 <code>Create</code> 负责矩阵转换，直接访问字段看到的是 GPU 存储值。</p>
-<pre><code>var item = Demo.SceneColor.SceneObject.Create(model, tint);
-var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref item, 1));
-upload.ScheduleData(objectBuffer, bytes, 0);
-
-var resources = new Demo.SceneColor.SceneParameters {
-    Camera = cameraBuffer,
-    ObjectData = objectBuffer
+<h3 id="shader-csharp">同一份数据怎样在两个后端上绘制？</h3>
+<p>先写 Slang 声明，再从工程清单生成类型。业务代码只填两条 <code>ProbeData</code>，把它们交给目标缓冲。以 Vulkan 后端创建缓冲时，第二条记录从字节 160 开始。换用 D3D12 实例调用同一个工厂，第二条从字节 140 开始。工厂从这个库里的字段布局选定写入函数，图在上传时批量转换。上表的偏移只用于核查。</p>
+<p>下面用一个四像素的离屏视口说明。着色器用顶点编号生成全屏三角形。像素 0 读取第一条记录的两个矩阵元素和权重，像素 1 读取同一条的 UV、颜色和纹理红通道。像素 2、3 对第二条重复这两步。只看第一个物体会漏掉步长错误。</p>
+<details><summary>完整的 Shaders/Test/Probe.slang</summary>
+<pre><code id="typed-example-slang">// A small data contract spanning a nested struct, array padding and non-square matrices.
+struct SamplePair
+{
+    float2 uv;
+    float weight;
 };
-using var parameters = resources.Create(device, "Project");
-batch.SetParam(Demo.SceneColor.SceneParameters.Name, parameters);</code></pre>
-<p>示例里的两个缓冲是已分配的 <code>BufferHandle</code>。独立上传图须在绘制读取前提交。调用 <code>SetParam</code> 后保持托管参数对象有效，直到 <code>graph.Rast(pass)</code> 成功返回。此时原生图已持有参数引用，可以释放托管包装。创建时漏写任一必填成员会触发 C# 编译错误。两者都是缓冲句柄，编译器无法识别把相机和物体传反的错误。内部仍按资源名调用设备接口。</p>
-<p>支持显式布局的嵌套结构、32 位浮点和有符号或无符号整数、浮点向量、4×4 浮点矩阵和定长数组。数组通过 <code>data.Samples[2].Value</code> 访问打包值。矩阵字段用 <code>Create</code> 写入时，行主序转置一次，列主序直接复制。资源支持只读结构化缓冲、二维纹理和采样器。目标间的寄存器编号允许不同。上例中若 <code>axes.offset</code> 不同，生成会失败并保留旧文件，调用方应停止构建。</p>
+
+struct ProbeData
+{
+    float4x4 transform;
+    float4 tint;
+    float2 samples[3];
+    float2x3 axes;
+    SamplePair pair;
+};
+
+struct ProbeParameters
+{
+    StructuredBuffer&lt;ProbeData&gt; objects;
+    Texture2D&lt;float4&gt; albedo;
+    SamplerState linearSampler;
+};
+
+ParameterBlock&lt;ProbeParameters&gt; probe;
+
+[shader("vertex")]
+float4 vert(uint id : SV_VertexID) : SV_Position
+{
+    return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.5, 1.0);
+}
+
+[shader("fragment")]
+float4 frag(float4 pos : SV_Position) : SV_Target
+{
+    uint x = uint(pos.x);
+    ProbeData v = probe.objects[x &lt; 2 ? 0 : 1];
+    if ((x &amp; 1) == 0)
+        return float4(v.axes[0][2], v.axes[1][0], v.pair.weight, 1);
+    return float4(v.pair.uv, v.tint.z, probe.albedo.SampleLevel(probe.linearSampler, float2(.5, .5), 0).r);
+}</code></pre></details>
+<p>在资源目录内放置如下清单。想同时编译下方两个示例，保留 <code>nativeOutput</code>。项目只有 C# 时去掉这一行即可。清单版本 2 描述生成方式，运行时的逐位置布局由 shLib-v3 库提供。</p>
+<pre><code id="typed-example-manifest">{
+  "version": 2,
+  "root": ".",
+  "namespace": "Tester",
+  "output": "Typed.g.cs",
+  "nativeOutput": "Typed.g.h",
+  "shaders": [
+    { "module": "Shaders/Test/Probe.slang", "class": "Drawing" }
+  ]
+}</code></pre>
+<p>从引擎根目录运行 <code>python -B Tools/generate_shader_parameters.py Demo/CAResources/ShaderParameters.json</code>。把生成文件加入相应工程。将同一内容目录的着色器分别编入两端的库，以 <code>Shared</code> 挂载到各自的后端。示例中的 <code>device</code> 就是宿主传入的 <code>CRenderBackend</code>。用它创建录制图、4×1 的 RGBA8 颜色附件和已填色的采样纹理。下方函数各录制一次上传和绘制，由调用方把图交回同一个后端执行。</p>
+<h4>C# 录制一次绘制</h4>
+<pre><code id="typed-example-cs">using System;
+using Scripting.Generated.Bindings;
+using Scripting.Generated.Bindings.GraphicsBackend;
+using Scripting.Generated.Graph;
+using Probe = Tester.Drawing.Probe;
+using Pass = Scripting.Generated.Graph.RenderPass;
+using Attachment = Scripting.Generated.Graph.AttachmentConfig;
+using Batch = Scripting.Generated.Graph.DrawCallBatch;
+using Call = Scripting.Generated.Graph.DrawCall;
+
+public static class Example
+{
+    public static void Record(CRenderBackend device, GPUGraph graph,
+        ImageHandle target, GPUTexture albedo, TextureSamplerDescriptor sampler,
+        ReadOnlySpan&lt;Tester.ProbeData&gt; records)
+    {
+        if (records.Length != 2) throw new ArgumentException(nameof(records));
+        using var objects = Probe.CreateObjects(device, "Shared", 2);
+        graph.ScheduleData(objects, records);
+
+        using var probe = Probe.Create(device, "Shared");
+        probe.Objects = objects;
+        probe.Albedo = albedo;
+        probe.LinearSampler = sampler;
+
+        graph.Rast(Pass.New(target, Attachment.Clear(
+                GraphicsClearValue.ClearColor(1, 0, 1, 0)))
+            .SetShaderInfo(new ShaderInfo { path = "Shared::Shaders/Test/Probe" })
+            .SetParam("probe", probe)
+            .Batch(Batch.New().DrawCall(Call.New().Draw(3))));
+    }
+}</code></pre>
+<p>例如，先用 <code>var records = new Tester.ProbeData[2];</code> 创建数组。用 <code>records[1].Axes[2] = 0.75f;</code> 写第二条记录的第 0 行第 2 列，用 <code>records[1].Pair.Weight = 0.5f;</code> 写嵌套字段。将这份数组和当前实例的资源传入 <code>Example.Record</code>。矩阵按逻辑行列填值，上传时由写入器处理目标排列。</p>
+<h4>C++ 使用相同的声明</h4>
+<pre><code id="typed-example-cpp">#include "Typed.g.h"
+#include &lt;GPUGraph.h&gt;
+using namespace graphics_backend;
+using Probe = Tester::Drawing::Probe;
+
+void Record(CRenderBackend&amp; device, GPUGraph&amp; graph,
+            ImageHandle target, castl::shared_ptr&lt;GPUTexture&gt; albedo,
+            TextureSamplerDescriptor sampler,
+            std::span&lt;Tester::ProbeData const, 2&gt; records)
+{
+    auto objects = Probe::CreateObjects(device, "Shared", 2);
+    graph.ScheduleData(objects, records);
+
+    auto probe = Probe::Create(device, "Shared");
+    probe.objects = objects;
+    probe.albedo = albedo;
+    probe.linearSampler = sampler;
+
+    graph.Rast(RenderPass::New(target, AttachmentConfig::Clear(
+            GraphicsClearValue::ClearColor(1, 0, 1, 0)))
+        .SetShaderInfo(ShaderInfo{"Shared::Shaders/Test/Probe"})
+        .SetParam(CANAME("probe"), probe)
+        .Batch(DrawCallBatch::New().DrawCall(DrawCall::New().Draw(3))));
+}</code></pre>
+<p>相应的 C++ 输入是 <code>std::array&lt;Tester::ProbeData, 2&gt; records{};</code>，字段写作 <code>records[1].axes[2]</code> 和 <code>records[1].pair.weight</code>。图在录制时保存上传数据，在 <code>Rast</code> 时冻结参数和已选的程序。录完之后可以继续修改 CPU 数组。只组装好托管绘制指令、尚未调用 <code>Rast</code> 时要保留参数对象。</p>
+<h4>两个实例之间能复用什么？</h4>
+<table><thead><tr><th>对象</th><th>使用规则</th></tr></thead><tbody>
+<tr><td>逻辑记录和生成代码</td><td>两个后端可以共享。定长数组和嵌套字段保留逻辑下标。例如 <code>scene.Mats[2].Tex[1]</code> 对应四列数组的第 9 项，起点从 0 算起。</td></tr>
+<tr><td>缓冲、纹理和参数对象</td><td>每个实例独立创建。宿主按 RenderBackend_Vulkan 和 RenderBackend_D3D12 取实例，再显式传入。跨实例纹理会在绑定时被拒绝。</td></tr>
+<tr><td>缓存与热重载</td><td>按实例、库、代际区分缓存。<code>GetLayoutGeneration()</code> 的值只在前两项相同时可比，零表示该块没有目标布局。已录制图仍用旧程序，新录制图使用新代。替换失败保留上一次成功版本。</td></tr>
+<tr><td>动态着色器</td><td>没有生成代码时可从 <code>device.CreateShaderStruct("Shared::ProbeParameters")</code> 开始，按名设置 objects、albedo 和 linearSampler。原始缓冲要符合实际步长。资源类型和所有者仍须匹配。</td></tr>
+</tbody></table>
+<h4>旧版单模块入口</h4>
+<p>清单版本 1 和旧工具生成固定存储布局，适用于同一记录在两个目标都能直接复用的工程。它无法处理上例的步长差异。新项目使用清单版本 2，旧版单模块检查命令保留如下。</p>
+<pre><code>python -B Tools/CodeGen/shader_parameters.py --spirv tmp/SceneColor.spirv.json --dxil tmp/SceneColor.dxil.json --namespace Demo --class-name SceneColor --output tmp/SceneColor.g.cs</code></pre>
 
 <h3 id="shader-project">怎样给自己的工程生成参数？</h3>
 <p>假设你的工程叫 Demo，两个绘制程序都放在同一个着色器库中。它们各有一个 Slang 模块，每个模块至少有一个支持的参数块。在工程目录中创建 <code>ShaderParameters.json</code>。示例里的模块名应换成你自己工程中的名字。</p>
 <pre><code>{
-  "version": 1,
+  "version": 2,
   "root": "CAResources",
   "namespace": "Demo.Shaders",
   "output": "Game/ShaderParameters.g.cs",
@@ -1089,17 +1199,18 @@ python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParameters.js
 <p>增加或移除模块后重新生成。工具不会扫描目录或自动删除旧文件，变更输出路径时请一并检查旧的编译项。发现人工改动会停止写入，先把需要保留的代码移出生成文件，再将旧文件移到编译范围外，重新生成。原始布局不兼容时，修正报错中的字段或块名后重试。</p>
 
 <h3 id="mesh3d-parameters">改了 Mesh3D 的着色器，接下来做什么？</h3>
-<p>修改参数时，在仓库根目录执行第一条命令更新示例的生成文件，再运行第二条核对。两条命令都从当前着色器重新编译 SPIR-V 和 DXIL。更新时两个目标都通过才替换文件，检查时只报告差异。默认使用 RelWithDebInfo 的工具，调试版加 <code>--bin out/build/x64-debug/bin</code>。</p>
-<pre><code>python -B Tools/generate_mesh3d_parameters.py
+<p>在引擎根目录更新当前绘制和历史兼容路径的两份代码，再用只读检查确认没有漂移。普通托管构建使用随示例提交的文件，<code>build.bat --render-fixtures</code> 会先核对它们。</p>
+<pre><code>python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParametersV2.json
+python -B Tools/generate_mesh3d_parameters.py
+python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParametersV2.json --check
 python -B Tools/generate_mesh3d_parameters.py --check</code></pre>
-<p>生成文件随示例提交，普通游戏脚本构建可以直接使用。<code>build.bat --render-fixtures</code> 会在编译渲染用例前核对快照。若新增必需资源，编译器会告诉你需要在哪个初始化表达式补上句柄。</p>
-<p>Mesh3D 每次更新用 <code>CameraData.Create</code> 和 <code>SceneObject.Create</code> 打包，从记录的 <code>Stride</code> 取步长。静态几何仍共用缓冲。绘制时依据着色器引用找到所属库和实际参数块类型，<code>CreateForType</code> 允许项目选用其他兼容类型名。一个物体一个参数对象，所有绘制共享同一次颜色及深度清除。</p>
+<p>常规路径用 <code>SceneColorV2.SceneParams.CreateCamera</code> 和 <code>CreateObjectData</code> 建立类型化缓冲，上传相机和物体记录，再给每个物体绑定 <code>Camera</code> 和 <code>ObjectData</code>。静态几何仍走原始上传。兼容旧库和自定义块名时先核对原有布局键。缺少 <code>sceneParams</code> 的绘制报告实体和原因，其余物体照常绘制。</p>
 
 <h3 id="shader-compatibility">为什么同名的着色器也要再检查一次？</h3>
 <p><code>Texture2D&lt;float4&gt;</code>、<code>Texture2D&lt;uint4&gt;</code> 和 <code>Texture2D&lt;float&gt;</code> 的读取结果不同，现在各有独立的布局标识。旧版 shLib-v2 库未记录这种区别。<strong>工程用过非 float4 纹理时，请重新导入着色器并重新生成 C# 参数。</strong>仅使用 float4 的工程保持原有标识。若直接输入旧反射文件，也要先重新导出 SPIR-V 和 DXIL 两份布局。</p>
 <p>设想一个物体的模型矩阵从行主序改为列主序。它仍占 64 字节，颜色仍从第 64 字节开始，缓冲名字也没变。旧代码上传的旋转和位移却会被按另一种方式解释。只查名字和长度就会漏掉这个错误。</p>
 <p>Slang 在导出布局和编译实际库时，用同一个过程计算参数块的布局标识。标识包含字段名、顺序、偏移、矩阵主序、资源种类、访问方式和数组步长。外层块的类型名、物理寄存器和对齐值不参与计算。每个库分别检查同名块，如果两个已知布局冲突，导入会在发布前停止。标识用于发现意外变化，整个库的文件完整性仍由 SHA-256 校验。</p>
-<p>在同一视口快照中，多个物体使用同一着色器时只要查一次。用着色器所在库和根结构返回的类型名构造 <code>Binding</code>。构造成功后再准备上传，循环内用它创建每个物体的参数对象。它持有当前视口借出的设备，不能留到下个视口复用。</p>
+<p>下面的 <code>Binding</code> 示例仅适用于 v1 参数清单生成的代码。在同一视口快照中，多个物体使用同一着色器时只要查一次。用着色器所在库和根结构返回的类型名构造 <code>Binding</code>。构造成功后再准备上传，循环内用它创建每个物体的参数对象。它持有当前视口借出的设备，不能留到下个视口复用。</p>
 <pre><code>var type = new ShaderReference(shader.Library, block.m_StructTypeName);
 var binding = new SceneColor.SceneParameters.Binding(device, type);
 
@@ -1111,11 +1222,11 @@ var data = new SceneColor.SceneParameters {
 using var param = binding.Create(data);
 batch.SetParam(SceneColor.SceneParameters.Name, param);</code></pre>
 <table><thead><tr><th>看到的提示</th><th>意味着什么</th><th>怎样处理</th></tr></thead><tbody>
-<tr><td>Reimport</td><td>没有可核对的布局标识。旧版 v1 库仍支持原来的按名查询。</td><td>用当前编译器重新导入项目或包，确认加载到含标识的 v2 库。</td></tr>
+<tr><td>Reimport</td><td>没有可核对的布局标识。旧版 v1 库仍支持原来的按名查询。</td><td>用当前编译器重新导入项目或包，确认重新导入的 v3 库含有目标布局。</td></tr>
 <tr><td>Regenerate</td><td>库中实际布局与 C# 的期望值不同。</td><td>先确认引用了正确的库和变体，再生成并重新编译匹配的 C#。只改着色逻辑可以沿用原结构。</td></tr>
 <tr><td>layout conflict</td><td>同一库中不同程序为同名参数块声明了不同布局。</td><td>统一声明，或为不同布局使用独立类型名并配套生成各自的调用代码。</td></tr>
 </tbody></table>
-<p>每次挂载的库在设备生命周期内只读。更换库后，通过下一次设备启动和场景快照验证新布局。旧版引擎无法读取新版清单，部署时应配套更新引擎和着色器资产。</p>
+<p>每次挂载产生一个只读的库版本。宿主可以在运行中显式调用 <code>IShaderLibraryMounts::ReplaceShaderLibrary</code>，成功后该后端的新查询会拿到新版本。已经记录的绘制保留原版本。使用编辑器常规导入流程时，重启后在新的场景快照中验证布局。旧版引擎无法读取新版清单，部署时应配套更新引擎和着色器资产。</p>
 
 <h3 id="mesh-diagnostic">为什么画面还在，前景物体却消失了？</h3>
 <p>在 Mesh3D 中，如果只有前景材质缺少 <code>sceneParams</code>，管线跳过这次绘制，继续提交有效物体。检查当前帧的 <code>Game viewport</code> 诊断，其中会点名实体、着色器和缺少的参数。连续重复同一诊断时只记录第一次。</p>

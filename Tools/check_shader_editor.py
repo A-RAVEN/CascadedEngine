@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -33,6 +34,11 @@ def column_major_game(workspace, content):
     run(sys.executable, "-B", ROOT / "Tools/CodeGen/shader_parameters.py",
         "--spirv", "spirv.json", "--dxil", "dxil.json", "--namespace", "Cascaded.Samples.Mesh3D.Shaders",
         "--class-name", "SceneColor", "--output", "SceneColor.g.cs")
+    # Build both APIs against this variant. Keep generated sources out of the editor's asset root.
+    manifest = ROOT / "Samples/Mesh3D/ShaderParametersV2.json"
+    shutil.copyfile(manifest, project / manifest.name)
+    shutil.copytree(content / "Shaders", project / "CAResources/Shaders")
+    run(sys.executable, "-B", ROOT / "Tools/generate_shader_parameters.py", manifest.name, "--bin", BIN)
     # Use the already built public SDK and generator to keep this test isolated.
     fixture = escape((BIN.parent / "render-fixtures/Mesh3D").as_posix())
     root = escape(ROOT.as_posix())
@@ -42,7 +48,7 @@ def column_major_game(workspace, content):
     <Compile Include="{root}/Test/Fixtures/MeshRenderGame/*.cs" />
     <Compile Include="{root}/CAResources/Game/*.cs" />
     <Compile Include="{root}/Samples/Mesh3D/CAResources/Game/*.cs"
-             Exclude="{root}/Samples/Mesh3D/CAResources/Game/SceneColor.g.cs" />
+             Exclude="{root}/Samples/Mesh3D/CAResources/Game/SceneColor.g.cs;{root}/Samples/Mesh3D/CAResources/Game/SceneColorV2.g.cs" />
     <Reference Include="Scripting.Managed"><HintPath>{fixture}/Scripting.Managed.dll</HintPath></Reference>
     <Analyzer Include="{fixture}/Cascaded.AssetGenerator.dll" />
   </ItemGroup>
@@ -144,6 +150,27 @@ def exercise(backend, legacy_dir=None, v2_dir=None):
     target.write_text(color("1,0,0"), encoding="utf-8")
     external = dict(entity, meshRenderer=dict(entity["meshRenderer"], shaderPath="Example::Shaders/SceneColor"))
     run("third", [external])
+    # Same declaration, different module. Do not let the original green
+    # SceneColor module or a previous build satisfy this lookup.
+    renamed = workspace / "alternate-content"
+    (renamed / "Shaders").mkdir(parents=True)
+    shutil.copyfile(shaders / "CameraData.hslang", renamed / "Shaders/CameraData.hslang")
+    (renamed / "Shaders/Alternate.slang").write_text(color("0,1,0"), encoding="utf-8")
+    alternate = workspace / "alternate-package"
+    with (workspace / "alternate-build.log").open("wb") as log:
+        subprocess.run([BIN / "ShaderLibraryCompiler.exe", dll, renamed, alternate], check=True,
+                       stdout=log, stderr=subprocess.STDOUT, timeout=90)
+    metadata = workspace / "alternate-package.shader-manifests" / (filename + ".manifest")
+    if metadata.read_text(encoding="utf-8").split() != ["shLib-v3", backend, digest(alternate / filename)]:
+        raise RuntimeError(f"Invalid alternate package: {workspace}")
+    shutil.copyfile(alternate / filename, package / filename)
+    shutil.copyfile(metadata, workspace / "ExamplePackage.shader-manifests" / metadata.name)
+    other = dict(entity, meshRenderer=dict(entity["meshRenderer"], shaderPath="Example::Shaders/Alternate"))
+    run("third", [other], "alternate")
+    evidence = (workspace / "alternate-host.log").read_text(encoding="utf-8", errors="replace")
+    if not re.search(r"probe=mesh-parameters .*versions=Example::SceneParameters@[1-9]\d* "
+                     r"typedUploads=0 typedDraws=0 legacyDraws=1\b", evidence):
+        raise RuntimeError(f"Missing alternate module binding evidence: {workspace}")
     for folder, version in ((v2_dir, "shLib-v2"), (legacy_dir, "shLib-v1")):
         if folder is None:
             continue

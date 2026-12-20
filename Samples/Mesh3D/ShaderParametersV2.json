@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "root": "CAResources",
+  "namespace": "Cascaded.Samples.Mesh3D.Shaders",
+  "output": "Game/SceneColorV2.g.cs",
+  "shaders": [
+    { "module": "Shaders/SceneColor.slang", "class": "SceneColorV2" }
+  ]
+}

@@ -65,7 +65,7 @@ namespace cs_script
 		{ kBindingInterfaceIdcawindow__IWindow, true },
 		{ kBindingInterfaceIdcawindow__IWindowSystem, true },
 		// csharp-native-direct-binding 2.4 / 4.1（design D12）：原生五类也要能从托管侧取表。
-		// `CRenderBackend` 是引擎里那**一个**真实后端（默认实例）；`GPUGraph` / `ShaderStruct` /
+		// `CRenderBackend` 按名解析真实后端，单端应用沿用默认实例。`GPUGraph` / `ShaderStruct` /
 		// `GPUTexture` / `WindowHandle` 是目标类型表（由工厂或句柄解析产出，允许空实例）。
 		{ kBindingInterfaceIdgraphics_backend__CRenderBackend, true },
 		{ kBindingInterfaceIdgraphics_backend__GPUGraph, false },
@@ -577,6 +577,17 @@ namespace cs_script
 			{
 				if (entry.id == interfaceId && entry.name == name)
 				{
+					// 后端的具名条目与默认入口可能借用同一对象。注销时在同一把锁下
+					// 清除该对象的默认别名，保留指向其他后端的默认入口。
+					if (interfaceId == kBindingInterfaceIdgraphics_backend__CRenderBackend &&
+					    !name.empty() && instance == nullptr && entry.instance != nullptr)
+					{
+						for (auto& alias : table)
+						{
+							if (alias.id == interfaceId && alias.name.empty() && alias.instance == entry.instance)
+								alias.instance = nullptr;
+						}
+					}
 					entry.instance = instance;
 					return;
 				}
@@ -588,10 +599,9 @@ namespace cs_script
 		{
 			std::lock_guard<std::mutex> guard(InterfaceInstanceMutex());
 			auto& table = InterfaceInstances();
-			// `instanceName == nullptr` = 该接口的**默认那一份**（最先登记的那一条）。
-			// 托管侧眼下只认默认那一份：它拿不到实例名（名字是引擎侧选的）。按名寻址是
-			// 引擎与测试的入口，也是"同一接口多份实现"能被分开取到的唯一办法。
-			if (instanceName == nullptr)
+			// 后端有显式的空名默认入口，注销后不能隐式选中另一端。
+			// 窗口等接口仍以最先登记的条目作为无名查询的结果。
+			if (instanceName == nullptr && interfaceId != kBindingInterfaceIdgraphics_backend__CRenderBackend)
 			{
 				for (auto const& entry : table)
 				{
@@ -815,6 +825,13 @@ namespace cs_script
 				fflush(stderr);
 			}
 #endif
+			// 登记表跨宿主生命周期存活。托管回调结束后清掉所有借用的后端指针。
+			{
+				std::lock_guard<std::mutex> guard(InterfaceInstanceMutex());
+				for (auto& entry : InterfaceInstances())
+					if (entry.id == kBindingInterfaceIdgraphics_backend__CRenderBackend)
+						entry.instance = nullptr;
+			}
 			if (caprof::Get() == m_profilerRuntime) caprof::Bind(nullptr);
 			m_profilerRuntime = nullptr;
 			m_bootSucceeded = false;
@@ -913,7 +930,7 @@ namespace cs_script
 		}
 
 		// 用模块管理器里的真实后端与线程管理器登记**原生**渲染后端（编号 = 生成的 CRenderBackend
-		// 常量，默认实例）。5.1：桥退役后宿主直持原生对象，不再 new 适配器。
+		// 常量）。无名入口保持模块管理器的原有选择，多后端调用按模块实例名解析。
 		// 缺少依赖时**不登记**编号，并把原因留在 m_lastError（不造空壳、不伪造成功）；
 		// 未启用渲染探针的窗口路径不受影响。
 		void CreateRenderAdapter(cacore::IModuleManager* pModuleManager)
@@ -932,6 +949,11 @@ namespace cs_script
 				return;
 			}
 			SetInterfaceInstance(kBindingInterfaceIdgraphics_backend__CRenderBackend, nullptr, backend);
+			for (char const* name : {"RenderBackend_Vulkan", "RenderBackend_D3D12"})
+			{
+				if (auto* named = pModuleManager->GetInstance<graphics_backend::CRenderBackend>(name))
+					SetInterfaceInstance(kBindingInterfaceIdgraphics_backend__CRenderBackend, name, named);
+			}
 			// 这行必须报**登记表的实际读数**：csharp-render-shader-constants 任务 3.1 的变异实验里
 			// 临时注释掉上面那行登记，日志却照样打"已登记"——文本在说谎，把缺口遮住了。现在直接把
 			// 查表结果打在后面，登记没发生时读数是 0，一眼可见。

@@ -190,6 +190,13 @@ namespace graphics_backend
 			return parameters_->Field(name.Get(), elementIndex).Read<float>();
 		}
 
+		// A generation is meaningful only within the same backend and library.
+		// Legacy blocks without a target layout have no typed writer.
+		uint64_t GetLayoutGeneration() const
+		{
+			return Parameters() && Version() ? Version()->id : 0;
+		}
+
 		uint32_t GetBufferStride(cacore::NameHash const& name) const
 		{
 			if (!Parameters()) throw std::invalid_argument("Missing shader layout. Reimport the shader library.");

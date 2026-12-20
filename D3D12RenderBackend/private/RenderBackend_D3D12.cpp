@@ -270,10 +270,11 @@ namespace graphics_backend
 		// 适配器持有本后端指针（转发到同一设备/队列），测试用
 		// `GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"))` 取到它。
 		// **登记只发生在本 .cpp**：被 CodeGen 解析的 `RenderBackend_D3D12.h` 不含新接口的 include/继承。
-		g_WebRenderSpikeModuleManager = pModuleManager;
-		g_WebRenderSpikeProvider = std::make_unique<D3D12WebRenderSpikeProvider>(this);
-		if (pModuleManager != nullptr)
+		// 两个模块共用这个历史入口，保留先注册的提供者。
+		if (pModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike")) == nullptr)
 		{
+			g_WebRenderSpikeProvider = std::make_unique<D3D12WebRenderSpikeProvider>(this);
+			g_WebRenderSpikeModuleManager = pModuleManager;
 			pModuleManager->AddInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"),
 				g_WebRenderSpikeProvider.get());
 		}
@@ -291,7 +292,9 @@ namespace graphics_backend
 		// 引用，必须早于下面把 m_Device / m_CommandQueue 置空；同时避免模块管理器的注册表里留悬空指针。
 		if (g_WebRenderSpikeModuleManager != nullptr)
 		{
-			g_WebRenderSpikeModuleManager->RemoveInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
+			auto* current = g_WebRenderSpikeModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
+			if (current == g_WebRenderSpikeProvider.get())
+				g_WebRenderSpikeModuleManager->RemoveInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
 			g_WebRenderSpikeModuleManager = nullptr;
 		}
 		g_WebRenderSpikeProvider.reset();

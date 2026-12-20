@@ -1,0 +1,294 @@
+// Each invocation owns both backends. --backend determines the first one,
+// which survives the other backend's hot reload and release.
+namespace multi_parameters
+{
+    namespace fs = std::filesystem;
+    using nested_draw::Pixel;
+    using shader_version_tests::Artifact;
+    using Probe = Tester::Drawing::Probe;
+    using Graph = castl::shared_ptr<GPUGraph>;
+    constexpr char library[] = "Shared";
+    constexpr char path[] = "Shaders/Test/Probe.slang";
+
+    void Check(bool condition, std::string const& message)
+    {
+        if (!condition) throw std::runtime_error("TestMultiBackendParameters: " + message);
+    }
+
+    void Sources(TestContext& ctx, fs::path const& root)
+    {
+        std::ifstream input(fs::path(ctx.resourcePath).parent_path() / "Test/ShaderParameters/Typed" / path);
+        std::string source((std::istreambuf_iterator<char>(input)), {});
+        for (auto version : {"A", "B"})
+        {
+            auto file = root / version / "src" / path;
+            fs::create_directories(file.parent_path());
+            if (*version == 'B')
+            {
+                constexpr std::string_view old = "v.pair.weight, 1)";
+                auto pos = source.find(old);
+                Check(pos != source.npos, "unexpected Probe source");
+                source.replace(pos, old.size(), "v.pair.weight, 0)");
+            }
+            std::ofstream output(file);
+            output.exceptions(std::ios::failbit | std::ios::badbit);
+            output << source;
+            output.close();
+        }
+    }
+
+    struct Side
+    {
+        bool vk;
+        CRenderBackend& backend;
+        IShaderLibraryMounts& mounts;
+        TaskScheduler* scheduler;
+        char const* name;
+        uint8_t marker;
+        Artifact a, b;
+        ShaderLibraryVersion old, current;
+
+        Side(TestContext& ctx, bool vulkan, TaskScheduler* tasks, fs::path const& root)
+            : vk(vulkan), backend(*ShaderObjectBackend(ctx, vk)), mounts(dynamic_cast<IShaderLibraryMounts&>(backend)),
+              scheduler(tasks), name(vk ? "RenderBackend_Vulkan" : "RenderBackend_D3D12"), marker(vk ? 193 : 223)
+        {
+            auto module = GetModuleHandleW(vk ? L"VulkanRenderBackend.dll" : L"D3D12RenderBackend.dll");
+            auto* compiler = ctx.pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>();
+            Check(module && compiler, "missing compiler or backend");
+            a = shader_version_tests::Compile(module, compiler, root, vk, false);
+            b = shader_version_tests::Compile(module, compiler, root, vk, true);
+            auto mounted = mounts.MountShaderLibrary(library, a.file, ShaderManifestPath(a.file));
+            Check(mounted && mounted.digest == a.digest && a.digest != b.digest, "mount " + mounted.error);
+            old = current = mounts.AcquireShaderLibrary(library);
+            Verify();
+        }
+
+        void Verify() const
+        {
+            auto actual = mounts.AcquireShaderLibrary(library);
+            Check(actual && actual == current && mounts.OwnsShaderLibrary(actual) &&
+                actual->digest == (current == old ? a : b).digest, "version changed on " + std::string(name));
+        }
+
+        void Replace(bool stale)
+        {
+            auto const& file = stale ? a.file : b.file;
+            auto result = mounts.ReplaceShaderLibrary(library, old, file, ShaderManifestPath(file));
+            if (stale)
+            {
+                // Request a different payload with the expired expectation.
+                Check(!result && result.error.find(shader_version_tests::stale) != std::string::npos,
+                    "stale update was not refused: " + result.error);
+                CA_LOG("[dual] refused {}", result.error);
+            }
+            else
+            {
+                Check(result && result.digest == b.digest, "replace " + result.error);
+                current = mounts.AcquireShaderLibrary(library);
+                Check(current && current != old && current->id != old->id, "generation did not advance");
+            }
+            Verify();
+        }
+
+        auto Texture() const
+        {
+            return backend.CreateGPUTexture(GPUTextureDescriptor::Create(1, 1, ETextureFormat::E_R8G8B8A8_UNORM),
+                ETextureAccessType::eSampled | ETextureAccessType::eTransferDst);
+        }
+    };
+
+    struct Frame
+    {
+        Graph graph;
+        ImageHandle target;
+        uint64_t stride;
+    };
+
+    Frame Record(Side const& side, Side const* foreign = nullptr)
+    {
+        auto& device = side.backend;
+        auto graph = device.CreateRecordingGraph();
+        auto objects = Probe::CreateObjects(device, library, 2);
+        auto block = Probe::Create(device, library);
+        std::array<Tester::ProbeData, 2> records{};
+        auto fill = [](Tester::ProbeData& v, float x, float y, float weight, float u, float w, float z, float k) {
+            v.axes = { k/255, (k+1)/255, x/255, y/255, (k+2)/255, (k+3)/255 };
+            v.pair = Tester::SamplePair::Create({u/255, w/255}, weight/255);
+            v.tint = {0, 0, z/255, 1};
+        };
+        fill(records[0], 17, 29, 41, 53, 67, 79, 1);
+        fill(records[1], 97, 109, 127, 139, 151, 163, 5);
+        auto texture = side.Texture();
+        block.objects = objects;
+        block.linearSampler = TextureSamplerDescriptor::Create(ETextureSamplerFilterMode::eNearest, nested_draw::clamp);
+        block.albedo = texture;
+        if (foreign)
+        {
+            auto other = foreign->Texture();
+            Check(bool(other), "missing foreign texture");
+            shader_object_tests::Reject([&] { block.albedo = other; }, {"owner"});
+            CA_LOG("[dual] C++ {} rejected foreign albedo owner before submission", side.name);
+            block.albedo = texture;
+        }
+        graph->ScheduleData(objects, records);
+        graph->ScheduleData(ImageHandle(texture), Pixel{side.marker, 0, 0, 255});
+        ImageHandle target(device.CreateGPUTexture(GPUTextureDescriptor::Create(4, 1, ETextureFormat::E_R8G8B8A8_UNORM),
+            ETextureAccessType::eRT | ETextureAccessType::eTransferSrc));
+        graph->Rast(RenderPass::New(target, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 1, 0)))
+            .SetShaderInfo(ShaderInfo{"Shared::Shaders/Test/Probe"}).SetParam(CANAME("probe"), block)
+            .Batch(DrawCallBatch::New().DrawCall(DrawCall::New().Draw(3))));
+        return {graph, target, objects.Stride()};
+    }
+
+    // The host borrows only from the managed fixture's live graph leases.
+    // It waits for every submission before the next Tick may release a lease.
+    Frame Borrow(HostProbeReadings const& values, bool first)
+    {
+        auto* graph = reinterpret_cast<GPUGraph*>(values.U64(first ? "firstGraph" : "secondGraph"));
+        auto* image = reinterpret_cast<GPUTexture*>(values.U64(first ? "firstTarget" : "secondTarget"));
+        Check(graph && image, "missing retained managed graph or image");
+        return {Graph(graph, [](GPUGraph*) {}), ImageHandle(castl::shared_ptr<GPUTexture>(image, [](GPUTexture*) {})),
+            values.U64(first ? "firstStride" : "secondStride")};
+    }
+
+    void Read(Side const& side, Frame const& frame, bool updated, char const* language, char const* phase)
+    {
+        side.Verify();
+        auto const& graph = *frame.graph;
+        auto const& pass = graph.GetRenderPasses().at(0);
+        auto const& block = pass.FrozenParameters().at("probe");
+        auto expectedVersion = updated ? side.current : side.old;
+        Check(block && block->Version() == expectedVersion && block->IsFrozen() &&
+            pass.GetDrawCallBatches().at(0).RecordedProgram() == expectedVersion, "wrong recorded version");
+        auto const& [handle, data] = graph.GetDataTransfers().at(0).m_BufferDataUploads.at(0);
+        auto buffer = handle.GetExternalManagedBuffer();
+        auto stride = side.vk ? 160u : 140u;
+        auto axes = side.vk ? 112u : 104u;
+        auto pair = side.vk ? 144u : 128u;
+        Check(buffer && buffer->GetDescriptor().stride == stride && buffer->ShaderStride() == stride &&
+            frame.stride == stride && buffer->GetDescriptor().count == 2 &&
+            block->Parameters()->Field("objects").Buffer().GetExternalManagedBuffer() == buffer &&
+            data.storage && data.dataSize == 2*stride && !data.dstOffset, "wrong buffer or stride");
+        std::array<Pixel, 4> expected{
+            Pixel{17,29,41,255}, Pixel{53,67,79,side.marker}, Pixel{97,109,127,255}, Pixel{139,151,163,side.marker}};
+        if (updated) expected[0][3] = expected[2][3] = 0;
+        for (unsigned i : {0u, 1u})
+        {
+            auto field = [&](size_t at, uint8_t value) {
+                float f;
+                std::memcpy(&f, data.storage.get() + stride*i + at, sizeof f);
+                Check(std::abs(f - value/255.f) < 1.e-6f, "wrong field at " + std::to_string(stride*i + at));
+            };
+            field(axes+8, expected[2*i][0]);
+            field(axes+(side.vk ? 16 : 12), expected[2*i][1]);
+            field(pair, expected[2*i+1][0]);
+            field(pair+4, expected[2*i+1][1]);
+            field(pair+8, expected[2*i][2]);
+        }
+        auto result = ExecuteGraphDeferred(side.backend, side.scheduler, frame.graph);
+        Check(result.status == GraphStatus::Success && !result.Failed() && result.submissions &&
+            result.points.Value(EGPUQueueType::eDirect) &&
+            WaitGraphPoints(side.backend, result.points, shader_version_tests::timeoutNs) == GPUWaitStatus::Complete,
+            "graph execution failed");
+        std::array<Pixel, 4> actual{};
+        std::array<uint8_t, 16> bytes{};
+        auto ticket = side.backend.Readback(frame.target, bytes);
+        Check(bool(ticket), "image readback failed");
+        ticket->Wait();
+        std::memcpy(actual.data(), bytes.data(), bytes.size());
+        CA_LOG("[dual] pid={} {} {} {} owner={} graph={} Shared id={} digest={} stride={} axes={} pair={} direct={}",
+            GetCurrentProcessId(), language, phase, side.name, static_cast<void*>(&side.backend),
+            static_cast<void*>(frame.graph.get()), expectedVersion->id, expectedVersion->digest,
+            buffer->ShaderStride(), axes, pair, result.points.Value(EGPUQueueType::eDirect));
+        for (size_t x = 0; x < actual.size(); ++x)
+            CA_LOG("[dual] x={} expected={} actual={}", x, nested_draw::Color(expected[x]), nested_draw::Color(actual[x]));
+        Check(actual == expected, "pixel mismatch");
+    }
+
+    HostProbeReadings Tick(cs_script::IScriptHost& host, char const* phase)
+    {
+        SetEnvironmentVariableA("CASCADED_DUAL_PHASE", phase);
+        auto rc = host.Tick(.016);
+        HostProbeReadings values;
+        auto probe = std::string("dual-") + phase;
+        Check(rc > 0 && ReadHostProbeReadings("test_output/TestMultiBackendParameters.log", probe.c_str(), &values),
+            probe + " missing readings: " + host.LastError());
+        return values;
+    }
+
+    void Exercise(Side const& first, Side& second, cs_script::IScriptHost& host)
+    {
+        auto a = Record(first, &second);
+        auto b = Record(second, &first);
+        auto warm = Tick(host, "warm");
+        auto ma = Borrow(warm, true);
+        auto mb = Borrow(warm, false);
+        auto control = [&] (char const* phase) {
+            Read(first, a, false, "C++", phase);
+            Read(first, ma, false, "C#", phase);
+        };
+        auto replay = [&](char const* phase) {
+            Read(second, b, false, "C++", phase);
+            Read(second, mb, false, "C#", phase);
+        };
+        control("warm");
+        replay("warm");
+        second.Replace(false);
+        auto next = Record(second);
+        auto managed = Borrow(Tick(host, "new"), false);
+        replay("old-A");
+        control("after-update");
+        Read(second, next, true, "C++", "new-B");
+        Read(second, managed, true, "C#", "new-B");
+        replay("replay-A");
+        second.Replace(true);
+        control("after-failure");
+        Read(second, Record(second), true, "C++", "retry-B");
+        Read(second, Borrow(Tick(host, "retry"), false), true, "C#", "retry-B");
+    }
+}
+
+static void TestMultiBackendParameters(TestContext& ctx)
+{
+    using namespace multi_parameters;
+    auto* modules = ctx.pModuleManager;
+    auto* host = modules->GetInstance<cs_script::IScriptHost>();
+    Check(host && host->IsAvailable(), "missing script host");
+    auto* vk = ShaderObjectBackend(ctx, true);
+    auto* dx = ShaderObjectBackend(ctx, false);
+    Check(vk && dx && vk != dx, "missing named backends");
+    bool firstVk = ctx.backendName == "vulkan";
+    SetEnvironmentVariableA("CASCADED_DUAL_FIRST", ctx.backendName.c_str());
+    auto root = cacore::CascadedTemp::Root() / ("dual-" + std::to_string(GetCurrentProcessId()) +
+        "-" + std::to_string(GetTickCount64()));
+    Sources(ctx, root);
+    auto scheduler = ctx.pThreadManager->NewScheduler();
+    Side first(ctx, firstVk, scheduler.get(), root);
+    Side second(ctx, !firstVk, scheduler.get(), root);
+    constexpr auto id = kBindingInterfaceIdgraphics_backend__CRenderBackend;
+    auto* provider = modules->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
+    Check(provider && host->GetInterfaceInstance(id, first.name) == &first.backend &&
+        host->GetInterfaceInstance(id, second.name) == &second.backend, "incorrect named registration");
+    // Deliberately warm the retiring alias. No consumer may retain it.
+    host->SetInterfaceInstance(id, nullptr, &second.backend);
+    Exercise(first, second, *host);
+    Tick(*host, "drop");
+    second.old.reset();
+    second.current.reset();
+    host->SetInterfaceInstance(id, second.name, nullptr);
+    modules->RemoveInstance<CRenderBackend>(second.name);
+    Check(Tick(*host, "invalidate").U64("oldDisposed") == 1, "managed default was not invalidated");
+    second.backend.Release();
+    auto* current = host->GetInterfaceInstance(id, nullptr);
+    Check(!ShaderObjectBackend(ctx, second.vk) && !host->GetInterfaceInstance(id, second.name) &&
+        (!current || current == &first.backend) && ShaderObjectBackend(ctx, first.vk) == &first.backend &&
+        host->GetInterfaceInstance(id, first.name) == &first.backend &&
+        modules->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike")) == provider,
+        "incorrect registry after release");
+    CA_LOG("[dual] released {} named=null retiredDefault=cleared surviving={}", second.name, first.name);
+    Read(first, Record(first), false, "C++", "survive");
+    Read(first, Borrow(Tick(*host, "survive"), true), false, "C#", "survive");
+    Tick(*host, "done");
+    SetEnvironmentVariableA("CASCADED_DUAL_PHASE", nullptr);
+    SetEnvironmentVariableA("CASCADED_DUAL_FIRST", nullptr);
+}

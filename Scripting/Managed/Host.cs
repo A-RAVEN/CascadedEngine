@@ -453,6 +453,7 @@ namespace Scripting.Managed
                     return ErrAbiNull;
                 }
 
+                RefreshRenderBackend();
                 GameAssembly.CollectRetired();
                 ManagedProfilerProbe.Run();
 
@@ -517,6 +518,8 @@ namespace Scripting.Managed
                     using var gameUpdate = profileEditor ? Profiler.Scope("Host.GameUpdate") : default;
                     GameAssembly.Update(update);
                 }
+                if (Environment.GetEnvironmentVariable("CASCADED_DUAL_PHASE") is { Length: > 0 } phase)
+                    GraphBuilderProbe.RecordDual(update.Modules, phase);
                 if (s_tickCount == 1)
                 {
                     bool recordGraph = Environment.GetEnvironmentVariable("CASCADED_GRAPH_PROBE") == "1";
@@ -1360,8 +1363,15 @@ namespace Scripting.Managed
         // 后端表有真实实例（编号以生成常量为准）；图 / 参数结构 / 纹理 / 窗口句柄是目标类型表。
         private static ScriptRenderBackend s_renderBackend;
         private static bool s_renderTablesBound;
-        internal static ScriptRenderBackend BoundRenderBackend => s_renderTablesBound ? s_renderBackend : null;
-        internal static ScriptRenderBackend CurrentRenderBackend => s_renderTablesBound ? s_renderBackend :
+        internal static ScriptRenderBackend BoundRenderBackend
+        {
+            get
+            {
+                RefreshRenderBackend();
+                return s_renderTablesBound ? s_renderBackend : null;
+            }
+        }
+        internal static ScriptRenderBackend CurrentRenderBackend => BoundRenderBackend ??
             throw new InvalidOperationException(string.IsNullOrEmpty(s_renderBindError)
                 ? "宿主渲染设备尚未就绪或已关闭" : s_renderBindError);
         /// <summary>
@@ -1441,6 +1451,58 @@ namespace Scripting.Managed
             return s_system;
         }
 
+        // The bindings share one dispatch table. Each lookup returns a distinct borrowed self.
+        private static void* LookupRenderBackend(string name, bool bind)
+        {
+            if (s_api == null) return null;
+            const int size = CRenderBackendBindings.CRenderBackendApi_v2_Size;
+            byte* table = stackalloc byte[size];
+            void* self = null;
+            fixed (byte* key = name == null ? null : System.Text.Encoding.UTF8.GetBytes(name + "\0"))
+            {
+                uint written = s_api->GetInterfaceApi(EngineApiBindings.GraphicsBackend__CRenderBackendInterfaceId,
+                    key, EngineApiBindings.TableVersion, size, table, &self);
+                if (written != size || self == null) return null;
+            }
+            if (bind) CRenderBackendBindings.Bind(table);
+            return self;
+        }
+
+        internal static CRenderBackend OpenNamedRenderBackend(string name)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(name);
+            void* self = LookupRenderBackend(name, bind: true);
+            if (self == null) return null;
+            if (!s_renderTablesBound && !BindRenderTargetTables())
+                throw new InvalidOperationException(s_renderBindError);
+            return new CRenderBackend(new CRenderBackendLease { Self = self });
+        }
+
+        // Registry changes are published between ticks, before the native owner is destroyed.
+        // Disposing this borrowed lease also makes previously returned Current wrappers unusable.
+        private static void RefreshRenderBackend()
+        {
+            if (!s_renderTablesBound) return;
+            void* current = LookupRenderBackend(null, bind: false);
+            if (current == s_renderBackend.Native.NativeSelf.ToPointer()) return;
+            var previous = s_renderBackend;
+            s_renderTablesBound = false;
+            s_renderBackend = null;
+            try
+            {
+                UserScript.ReleaseShaderStructSurfaces();
+                UserScript.ReleaseTextureSurfaces();
+                UserScript.ReleaseRenderSurfaces();
+                s_gameSession.ReleaseSurfaces();
+                ReleaseTestSceneTarget();
+            }
+            finally
+            {
+                previous.Dispose();
+            }
+            if (current != null) BindRenderInterfaces();
+        }
+
         /// <summary>
         /// 绑定渲染表（csharp-native-direct-binding 4.1）：后端表单独取（编号 = 生成的
         /// `CRenderBackendInterfaceId`，要求真实后端实例）；图 / 参数结构 / 纹理 / 窗口句柄是
@@ -1454,38 +1516,32 @@ namespace Scripting.Managed
             {
                 return;
             }
-            if (s_renderBackend != null)
+            void* backendInstance = LookupRenderBackend(null, bind: true);
+            if (backendInstance == null)
             {
-                s_renderBackend.Dispose();
-                s_renderBackend = null;
-            }
-            uint backendId = EngineApiBindings.GraphicsBackend__CRenderBackendInterfaceId;
-            uint backendSize = s_api->GetInterfaceApi(backendId, null, EngineApiBindings.TableVersion, 0, null, null);
-            if (backendSize == 0)
-            {
-                s_renderBindError = $"取 CRenderBackend 函数表失败：渲染后端未登记（编号 {backendId}）";
+                s_renderBindError = $"取 CRenderBackend 函数表失败：渲染后端未登记（编号 {EngineApiBindings.GraphicsBackend__CRenderBackendInterfaceId}）";
                 LogLine("[托管侧 渲染] " + s_renderBindError + "（渲染探针不会执行）");
                 return;
             }
-            byte* backendTable = stackalloc byte[(int)backendSize];
-            void* backendInstance = null;
-            uint backendWritten = s_api->GetInterfaceApi(backendId, null, EngineApiBindings.TableVersion, backendSize,
-                                                        backendTable, &backendInstance);
-            if (backendWritten != backendSize || backendInstance == null)
-            {
-                s_renderBindError = $"取 CRenderBackend 函数表失败：写入 {backendWritten} 字节、实例 {(long)backendInstance}";
-                LogLine("[托管侧 渲染] " + s_renderBindError);
-                return;
-            }
-            CRenderBackendBindings.Bind(backendTable);
+            if (!BindRenderTargetTables()) return;
             s_renderBackend = new ScriptRenderBackend(
                 new CRenderBackend(new CRenderBackendLease { Self = backendInstance }));
+            s_renderTablesBound = true;
+            s_renderBindError = string.Empty;
+            LogLine($"[托管侧 渲染] 后端 + 五张目标类型表已绑定（后端实例 {(long)backendInstance}）");
+        }
 
-            // 目标类型表：遍历生成清单（窗口两表由 EnsureBound 自己绑定；后端表上面已处理，跳过）。
+        private static bool BindRenderTargetTables()
+        {
+            // Only rendering targets belong here. Window, editor and resource owners bind
+            // their own tables, and an offscreen host may have no ImGui or CEF instance.
             foreach (var table in EngineApiBindings.Tables)
             {
-                if (table.Id == s_api->WindowInterfaceId || table.Id == s_api->WindowSystemInterfaceId ||
-                    table.Id == backendId || table.Id == EngineApiBindings.CsScript__ProfilerApiInterfaceId)
+                if (table.Id is not (EngineApiBindings.GraphicsBackend__GPUGraphInterfaceId or
+                    EngineApiBindings.GraphicsBackend__ShaderStructInterfaceId or
+                    EngineApiBindings.GraphicsBackend__GPUTextureInterfaceId or
+                    EngineApiBindings.GraphicsBackend__GPUBufferInterfaceId or
+                    EngineApiBindings.GraphicsBackend__WindowHandleInterfaceId))
                 {
                     continue;
                 }
@@ -1496,7 +1552,7 @@ namespace Scripting.Managed
                     s_renderBindError = s_lastError;
                     LogLine("[托管侧 渲染] " + s_lastError);
                     s_lastError = string.Empty;
-                    return;
+                    return false;
                 }
                 byte* tableBytes = stackalloc byte[(int)size];
                 uint written = s_api->GetInterfaceApi(table.Id, null, EngineApiBindings.TableVersion, size, tableBytes,
@@ -1507,13 +1563,11 @@ namespace Scripting.Managed
                     s_renderBindError = s_lastError;
                     LogLine("[托管侧 渲染] " + s_lastError);
                     s_lastError = string.Empty;
-                    return;
+                    return false;
                 }
                 table.Bind(tableBytes);
             }
-            s_renderTablesBound = true;
-            s_renderBindError = string.Empty;
-            LogLine($"[托管侧 渲染] 后端 + 五张目标类型表已绑定（后端实例 {(long)backendInstance}）");
+            return true;
         }
 
         // ---- 编辑器资产浏览的资源注册表门面（editor-asset-browser 2.1）----

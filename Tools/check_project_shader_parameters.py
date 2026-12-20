@@ -1,5 +1,6 @@
 """Validate v1 and v2 projects with real Slang modules, .NET 8 and MSVC."""
 import argparse
+from html import unescape
 import json
 from pathlib import Path
 import shutil
@@ -9,8 +10,28 @@ import tempfile
 from check_shader_compatibility import COMPATIBLE, scene_variants, write_scene
 from check_shader_layouts import MODULE, PROBE, ROOT, check
 from check_shader_parameters import check_managed, check_translated, command
-from check_typed_project import exercise_typed
-from generate_shader_parameters import DEFAULT_BIN, owned
+from check_typed_project import exercise_typed, check_managed as compile_cs, check_native as compile_cpp
+from generate_shader_parameters import DEFAULT_BIN, owned, run
+
+
+def handbook(project, binary):
+    """Compile the literal examples with just the module and manifest shown on the page."""
+    page = (ROOT / "docs/design.html").read_text(encoding="utf8")
+
+    def example(language):
+        marker = f'<code id="typed-example-{language}">'
+        check(page.count(marker) == 1, marker)
+        return unescape(page.split(marker)[1].split("</code>")[0])
+
+    shader = project / "Shaders/Test/Probe.slang"
+    shader.parent.mkdir(parents=True)
+    shader.write_text(example("slang"), encoding="utf8")
+    manifest = project / "ShaderParameters.json"
+    manifest.write_text(example("manifest"), encoding="utf8")
+    run(manifest, binary)
+    compile_cs(project, binary, False, example("cs"))
+    compile_cpp(project, binary, example("cpp"), negative=False)
+    print("PASS handbook ShaderParameters manifest, Slang, C# and C++")
 
 
 def snapshot(path):
@@ -132,3 +153,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="shader project ") as directory:
         exercise(Path(directory), binary)
         exercise_typed(Path(directory) / "typed project", binary)
+        handbook(Path(directory) / "handbook", binary)

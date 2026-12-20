@@ -1,0 +1,13 @@
+['~ BindingFingerprints.Bindings.cs', '~ BindingFingerprints.h', '~ fixture/BindingFingerprints.h', '~ graphics_backend__ShaderStruct.Bindings.cpp', '~ graphics_backend__ShaderStruct.Bindings.cs', '~ graphics_backend__ShaderStruct.binding-model.json']
+All previous ShaderStruct methods identical excluding source location. New method: {'graphics_backend::ShaderStruct::GetLayoutGeneration() const -> unsigned long long'}
+%USERPROFILE%\AppData\Local\Programs\Python\Python310\python.exe -B Tools/CodeGen/check_binding_baseline.py --product-dir out\s13\before-products --baseline openspec\changes\verify-multi-backend-shader-parameters\evidence\bindings-before.sha256 0 基线对账：缺失 0 / 不一致 0 / 多余 0
+
+%USERPROFILE%\AppData\Local\Programs\Python\Python310\python.exe -B Tools/CodeGen/check_binding_baseline.py --baseline out\s13\anchor-test\bindings.sha256 --product-dir out\build\x64-relWithDebugInfo\codegen\bindings 2 缺旧锚封存件，换锚不可审计 —— 判据自身失效
+
+%USERPROFILE%\AppData\Local\Programs\Python\Python310\python.exe -B Tools/CodeGen/check_binding_baseline.py --baseline out\s13\anchor-test\bindings.sha256 --product-dir out\build\x64-relWithDebugInfo\codegen\bindings 2 旧锚封存件摘要不匹配，换锚不可审计 —— 判据自身失效
+
+%USERPROFILE%\AppData\Local\Programs\Python\Python310\python.exe -B Tools/CodeGen/check_binding_baseline.py --baseline out\s13\anchor-test\bindings.sha256 --product-dir out\build\x64-relWithDebugInfo\codegen\bindings 0 基线对账：缺失 0 / 不一致 0 / 多余 0
+
+%USERPROFILE%\AppData\Local\Programs\Python\Python310\python.exe -B Tools/CodeGen/check_binding_baseline.py --product-dir out\build\x64-relWithDebugInfo\codegen\bindings 0 基线对账：缺失 0 / 不一致 0 / 多余 0
+
+%USERPROFILE%\AppData\Local\Programs\Python\Python310\python.exe -B Tools/CodeGen/check_binding_baseline.py --product-dir out\build\x64-relWithDebugInfo\codegen\bindings --self-test 0 自检通过：删掉基线行 BindingFingerprints.Bindings.cs 之后被点名（缺失或多余），脚本确实逐条对账
