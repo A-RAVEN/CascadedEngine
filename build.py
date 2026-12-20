@@ -1106,6 +1106,7 @@ def build_managed(with_render_fixtures: bool = False) -> None:
             ("WebViewTriangle", PROJECT_DIR / "Test/Fixtures/WebViewTriangle/WebViewTriangle.csproj"),
             ("TwoPass2D", PROJECT_DIR / "Samples/TwoPass2D/Scripting/Game/Cascaded.Game.csproj"),
             ("RenderGallery", PROJECT_DIR / "Samples/RenderGallery/Scripting/Game/Cascaded.Game.csproj"),
+            ("EcsMaterialGallery", PROJECT_DIR / "Test/Fixtures/EcsMaterialGallery/EcsMaterialGallery.csproj"),
             ("Empty", PROJECT_DIR / "Samples/Empty/Scripting/Game/Cascaded.Game.csproj"),
         ):
             _dotnet_build(dotnet, project, BUILD_DIR / "render-fixtures" / fixture, configuration, binding_dir)

@@ -10,15 +10,19 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "out/build/x64-relWithDebugInfo"
 EXAMPLES = ("triangle", "texture", "material")
+ECS_STATES = ("base", "small", "restored", "swap", "mark", "unmark", "reset", "shared", "tint", "clear", "stale")
 BACKENDS = ("vulkan", "d3d12")
 SIZES = ("640x400", "400x400")
 
 
 def invocation(build, backend, example, purpose, window):
-    if example not in EXAMPLES or backend not in BACKENDS or purpose not in ("game", "preview"):
+    if example not in (*EXAMPLES, "ecs") or backend not in BACKENDS or purpose not in ("game", "preview"):
         raise ValueError("Unknown gallery selection")
+    if example == "ecs" and window:
+        raise ValueError("The ECS sequence uses the offscreen fixture")
     binary = build.resolve() / "bin/GPUBackendTester.exe"
-    assembly = build.resolve() / "render-fixtures/RenderGallery/GameScripts.dll"
+    project = "EcsMaterialGallery" if example == "ecs" else "RenderGallery"
+    assembly = build.resolve() / "render-fixtures" / project / "GameScripts.dll"
     for path in (binary, assembly):
         if not path.is_file():
             raise FileNotFoundError(f"{path} is missing. Run build.bat --render-fixtures first.")
@@ -37,8 +41,10 @@ def invocation(build, backend, example, purpose, window):
     return args, env
 
 
-def run(build, backend, example, purpose, window, results):
+def run(build, backend, example, purpose, window, results, order="forward"):
     command, env = invocation(build, backend, example, purpose, window)
+    if example == "ecs":
+        env["CASCADED_GALLERY_ORDER"] = order
     folder = results / f"{backend}-{example}-{purpose}"
     folder.mkdir()
     log = folder / "host.log"
@@ -56,7 +62,7 @@ def run(build, backend, example, purpose, window, results):
     for file in (log, *output.glob("*.log")):
         if re.search(rb"VUID-|SYNC-HAZARD|D3D12 ERROR|Validation Error:", file.read_bytes()):
             raise RuntimeError(f"GPU diagnostic in {file}")
-    for size in SIZES:
+    for size in (ECS_STATES if example == "ecs" else SIZES):
         image = output / f"{example}-{size}.png"
         if not image.is_file() or not image.stat().st_size:
             raise RuntimeError(f"Missing capture: {image}")
@@ -67,11 +73,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=BUILD)
     parser.add_argument("--backend", choices=BACKENDS, default="vulkan")
-    parser.add_argument("--example", choices=(*EXAMPLES, "all"), default="all")
+    parser.add_argument("--example", choices=(*EXAMPLES, "ecs", "all"), default="all")
     parser.add_argument("--purpose", choices=("game", "preview"), default="game")
     parser.add_argument("--window", action="store_true", help="Show one example until you close its game window")
     args = parser.parse_args()
-    if args.window and (args.purpose != "game" or args.example == "all"):
+    if args.window and (args.purpose != "game" or args.example in ("all", "ecs")):
         parser.error("--window requires one --example and the game viewport")
     try:
         results = new_folder()

@@ -8,7 +8,7 @@ import time
 
 from PIL import Image, ImageChops
 
-from run_render_gallery import BACKENDS, BUILD, EXAMPLES, SIZES, invocation, new_folder, run
+from run_render_gallery import BACKENDS, BUILD, ECS_STATES, EXAMPLES, SIZES, invocation, new_folder, run
 
 
 def check_launch(build):
@@ -83,6 +83,77 @@ def capture(folder, backend, example, purpose, size):
         return image.copy()
 
 
+def check_ecs(folder, order):
+    rows = (folder / "ecs.txt").read_text(encoding="utf8").splitlines()
+    if [r.split("|")[0] for r in rows] != list(ECS_STATES):
+        raise RuntimeError(f"Missing, duplicate or out-of-order ECS frame: {folder}")
+    frames = {}
+    first_slot = rows[0].split("|")[2]
+    keys = list(map(str, range(1, 10)))
+    if order == "reverse":
+        keys.reverse()
+    for row in rows:
+        state, creation, slot, hits, draws, outlines, errors, rgb = row.split("|")
+        swapped = state in ("swap", "mark", "unmark")
+        changed = state in ("shared", "tint", "clear", "stale")
+        stale = state == "stale"
+        expected = ["standard:2", "standard:5", "standard:9", "foliage:3", "foliage:9", "inline:4",
+                    "foliage:1" if swapped else "standard:1"]
+        if (slot != first_slot or creation.split(",") != keys
+                or sorted(hits.split(",")) != sorted(expected)
+                or sorted(draws.split(",")) != (["1", "2", "4"] if stale else ["1", "2", "3", "4"])
+                or sorted(outlines.split(",")) != (["1", "2", "3"] if state == "mark" else ["2", "3"])
+                or sorted(errors.split(",")) != (["conflict:9", "stale-foliage:3"] if stale else ["conflict:9"])
+                or rgb != ("0,0,1" if changed else "1,0,0")):
+            raise RuntimeError(f"Unexpected ECS matches, multiplicity, diagnostics or shared value: {folder} {row}")
+
+        size = (400 if state == "small" else 640, 400)
+        with Image.open(folder / f"test_output/ecs-{state}.png") as image:
+            if image.mode != "RGBA" or image.size != size or image.getextrema()[3] != (255, 255):
+                raise RuntimeError(f"Bad image: {folder} {state}")
+            frames[state] = image.copy()
+        image = frames[state]
+        colors = ["G" if swapped else "B" if changed else "R",
+                  "B" if changed and state != "tint" else "R", "-" if stale else "G", "RG"]
+        background = image.getpixel((1, 1))
+        if max(abs(a-b) for a, b in zip(background, (10, 18, 33, 255))) > 1:
+            raise RuntimeError(f"Bad clear color: {folder} {state} {background}")
+        for i, channels in enumerate(colors):
+            x = (2 * i + 1) * size[0] // 8
+            pixel = image.getpixel((x, 200))
+            if channels == "-":
+                valid = pixel == background
+            else:
+                valid = all(v > 130 if c in channels else v < 40 for c, v in zip("RGB", pixel))
+            if not valid or any(image.getpixel((x, y)) != background for y in (80, 320)):
+                raise RuntimeError(f"Wrong surface or leaked control: {folder} {state} {i+1} {pixel}")
+    for before, after in (("base", "restored"), ("swap", "mark"), ("mark", "unmark"),
+                          ("base", "reset"), ("shared", "clear")):
+        if frames[before].tobytes() != frames[after].tobytes():
+            raise RuntimeError(f"Unexpected visual change: {folder} {before} -> {after}")
+    return frames
+
+
+def check_routes(build, folder):
+    reference = {}
+    for order in ("forward", "reverse"):
+        target = folder / order
+        target.mkdir()
+        for backend in BACKENDS:
+            for purpose in ("game", "preview"):
+                run(build, backend, "ecs", purpose, False, target, order)
+                frames = check_ecs(target / f"{backend}-ecs-{purpose}", order)
+                for state, pixels in frames.items():
+                    original = reference.setdefault((backend, state), pixels)
+                    if original.tobytes() != pixels.tobytes():
+                        raise RuntimeError(f"Order or viewport changed {backend} {state}")
+                print(f"PASS ECS {order} {backend} {purpose} {len(frames)} states", flush=True)
+    for state in ECS_STATES:
+        delta = ImageChops.difference(*(reference[b, state] for b in BACKENDS))
+        if max(high for _, high in delta.getextrema()) > 1:
+            raise RuntimeError(f"ECS backend mismatch: {state}")
+
+
 def check(build):
     check_launch(build)
     folder = new_folder()
@@ -106,6 +177,7 @@ def check(build):
                 raise RuntimeError(f"Backend mismatch: {example} {size}, maximum delta {peak}")
             hashes = [hashlib.sha256(img.tobytes()).hexdigest() for img in images]
             print(f"PASS {example} {size} peak={peak} changedChannels={changed}", *hashes, flush=True)
+    check_routes(build, folder)
 
 
 if __name__ == "__main__":

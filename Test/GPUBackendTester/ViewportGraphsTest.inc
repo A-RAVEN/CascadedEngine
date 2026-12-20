@@ -13,12 +13,14 @@ void CheckViewportFrames(TestContext& ctx)
     };
     bool const showGallery = sample == "RenderGallery";
     auto const example = EnvTextA("CASCADED_GALLERY_EXAMPLE");
+    bool const ecs = showGallery && example == "ecs";
     check(mesh || composite || empty || sample == "Clear" || showGallery, "unknown viewport project");
     auto* host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     check(host && host->IsAvailable(), "managed host unavailable");
     if (showGallery)
     {
-        check(example == "triangle" || example == "texture" || example == "material", "unknown gallery example");
+        check(example == "triangle" || example == "texture" || example == "material" || ecs, "unknown gallery example");
+        check(!ecs || ctx.headlessFrames > 0, "ECS fixture requires offscreen mode");
         if (ctx.headlessFrames == 0) return gallery::Window(ctx, host);
         check(EnvTextA("CASCADED_TEST_OFFSCREEN") == "1", "gallery requires offscreen mode");
     }
@@ -30,8 +32,13 @@ void CheckViewportFrames(TestContext& ctx)
     std::vector<uint8_t> original;
     const std::array<char const*, 4> normalSizes{ "320x240", "0x0", "240x240", "320x240" };
     const std::array<char const*, 4> gallerySizes{ "640x400", "0x0", "400x400", "640x400" };
-    for (auto size : (showGallery ? gallerySizes : normalSizes))
+    constexpr std::array states{"base", "zero", "small", "restored", "swap", "mark", "unmark",
+                                "reset", "shared", "tint", "clear", "stale"};
+    auto const& sizes = showGallery ? gallerySizes : normalSizes;
+    for (size_t step = 0; step < (ecs ? states.size() : sizes.size()); ++step)
     {
+        auto size = sizes[step < sizes.size() ? step : 0];
+        if (ecs) SetEnvironmentVariableA("CASCADED_GALLERY_STATE", states[step]);
         SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", size);
         if (mesh) SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", frames < 0 ? "create" : "cached");
         int rc = host->Tick(.016);
@@ -68,7 +75,22 @@ void CheckViewportFrames(TestContext& ctx)
             }
             check(objects.graph->GetFinalizePass().m_PresentBackBuffers.empty(), "project queued present");
             check(passes == (mesh && legacy ? 3 : composite ? 2 : 1), "raster pass count");
-            if (showGallery) gallery::CheckPass(objects.graph->GetRenderPasses().front(), example);
+            if (ecs)
+            {
+                auto const& pass = objects.graph->GetRenderPasses().front();
+                check(pass.GetPipelineStates().m_ShaderInfo.path.Get() == "Shaders/Material", "wrong surface shader");
+                check(draws == (step + 1 == states.size() ? 3 : 4), "ECS draw count");
+                for (auto const& batch : pass.GetDrawCallBatches())
+                {
+                    auto const& shader = batch.GetPipelineStates().m_ShaderInfo;
+                    check(!shader.isValid() || shader.path.Get() == "Shaders/Material", "surface shader override");
+                    check(batch.shaderStructs.contains(CANAME("surface")), "missing surface block");
+                    for (auto const& draw : batch.m_DrawCalls)
+                        check(draw.GetDrawInfo().vertexCount == 6 && draw.GetVertexBuffers().contains(CANAME("mesh")),
+                              "missing shared quad");
+                }
+            }
+            else if (showGallery) gallery::CheckPass(objects.graph->GetRenderPasses().front(), example);
             else check(draws == (mesh ? 3 : composite ? 2 : 0), "draw count");
             check(indexed == (mesh && !legacy ? 3 : composite ? 1 : 0), "indexed draw count");
             check(depth == (mesh ? passes : 0), "depth attachment count");
@@ -83,6 +105,16 @@ void CheckViewportFrames(TestContext& ctx)
         if (showGallery)
         {
             check(desc.height == 400 && desc.width == (*size == '6' ? 640 : 400), "unexpected gallery size");
+            if (ecs)
+            {
+                if (step == 0) original = pixels;
+                if (step == 3) check(original == pixels, "restored ECS image changed after resize");
+                auto path = std::string("test_output/ecs-") + states[step] + ".png";
+                check(stbi_write_png(path.c_str(), desc.width, desc.height, 4, pixels.data(), desc.width * 4) != 0,
+                      "could not write ECS gallery output");
+                std::cout << "[ecs] " << states[step] << " draws=" << draws << std::endl;
+                continue;
+            }
             gallery::CheckImage(example, pixels, desc.width, desc.height);
             if (desc.width == 640 && !original.empty())
                 check(pixels == original, "restored image changed after resize");

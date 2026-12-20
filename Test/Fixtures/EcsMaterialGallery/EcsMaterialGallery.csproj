@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>GameScripts</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Samples/RenderGallery/Ecs/*.cs" />
+    <Compile Include="../../../Samples/RenderGallery/CAResources/ShaderParameters.g.cs" />
+    <ProjectReference Include="../../../Packages/Ecs/Cascaded.Ecs.csproj" />
+    <ProjectReference Include="../../../Scripting/Managed/Scripting.Managed.csproj" />
+    <ProjectReference Include="../../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

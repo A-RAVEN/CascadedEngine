@@ -203,3 +203,8 @@ copyPipeline.onclick = async () => {
     field.select();
   }
 };
+const surfaceState = document.querySelector('#ecs-image-state');
+surfaceState?.addEventListener('change', () => {
+  document.querySelector('#ecs-frame').src = 'design/ecs-' + surfaceState.value + '.png';
+  document.querySelector('#ecs-note').textContent = surfaceState.selectedOptions[0].dataset.note;
+});

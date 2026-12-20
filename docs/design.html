@@ -844,6 +844,56 @@ frame.Graph.Rast(RenderPass.New(frame.Color, clear)
     .Batch(DrawCallBatch.New().VertexStream("mesh", layout).SetParam(name, gloss).DrawCall(draw)));</code></pre>
 <p>这里的 <code>matte</code> 和 <code>gloss</code> 各引用一个结构化缓冲。<a href="#shader-project">生成工程参数</a>会按 Slang 结构建立 C# 类型。离屏检查会把 640×400 的视口暂停，再以 400×400 重建，最后恢复初始大小并逐字节核对图像。安装 Pillow 后，运行 <code>python -B Tools/check_render_gallery.py</code> 可对照两个图形后端与两种视口。</p>
 
+<h3 id="ecs-surfaces">怎样按材质类型收集绘制对象？</h3>
+<figure class="demo">
+<div class="demohead"><strong>同一组几何和 Shader</strong>
+<label>查看实际画面 <select id="ecs-image-state">
+<option value="base" data-note="两个标准材质实体共享红色。第三个实体按植被规则绘制，第四个使用内联颜色。">初始状态</option>
+<option value="swap" data-note="只给第一个实体换成同值的植被材质，查询归属和颜色随之改变。">切换类型</option>
+<option value="shared" data-note="恢复初始类型，将共享资产改为蓝色，前两个球同时变化。">修改共享颜色</option>
+<option value="tint" data-note="第二个实体加上红色覆盖，第一个仍使用蓝色，资产值保持不变。">覆盖一个实体</option>
+<option value="stale" data-note="移除第二个实体的覆盖，释放并重建植被资产。第三个实体保留失效句柄，即使有局部颜色也跳过绘制。">引用失效</option>
+</select></label></div>
+<img id="ecs-frame" src="design/ecs-base.png" width="640" height="400" style="display:block;max-width:100%;height:auto;margin:16px auto" alt="Vulkan 离屏画廊中的四个表面位置">
+<figcaption id="ecs-note" aria-live="polite">两个标准材质实体共享红色。第三个实体按植被规则绘制，第四个使用内联颜色。</figcaption>
+</figure>
+<p>构建画廊后运行 <code>python -B Tools/run_render_gallery.py --example ecs</code>。打开输出目录里的 <code>ecs-base.png</code>。左边两个球共用一份标准材质，第三个球使用植被材质，最右边的黄色球直接使用组件颜色。这个离屏示例在视口里创建独立的 World，不启动场景试玩。</p>
+<p>先在项目里声明数据。两种资产的字段完全相同，项目可以给它们不同的绘制规则。<code>Pose</code> 保存位置，<code>Geometry</code> 的键用于区分示例里的对象。下例省略了命名空间。</p>
+<pre><code>[AssetType("gallery.standard")]
+public sealed partial class StandardMaterial { public float Red, Green, Blue; }
+[AssetType("gallery.foliage")]
+public sealed partial class FoliageMaterial { public float Red, Green, Blue; }
+
+readonly record struct Pose(float X, float Y);
+readonly record struct Geometry(int Key);
+readonly record struct Tint(Vector3 Color);
+readonly record struct Hidden;
+readonly record struct Outline;</code></pre>
+<p>在准备阶段<a href="#asset-handles">取得一份已登记的资产</a>。将同一份句柄加入两个已有位置和几何的实体。写入共享颜色后，每次收集都可以读到当前值。只给第二个实体添加 <code>Tint</code>，就可以在项目里单独指定它的颜色。</p>
+<pre><code>var red = assets.Acquire&lt;StandardMaterial&gt;("Red.mat");
+world.Add(first, red);
+world.Add(second, red);
+world.Add(second, new Tint(Vector3.UnitX));</code></pre>
+<p>收集时直接查询闭合句柄类型。下面假设每个实体只有一种表面，<code>colors</code> 是项目创建的 <code>Dictionary&lt;int, Vector3&gt;</code>，<code>outlines</code> 是另一个阶段使用的 <code>List&lt;int&gt;</code>。</p>
+<pre><code>world.Read&lt;Pose, Geometry, AssetHandle&lt;StandardMaterial&gt;&gt;(
+    (Entity e, in Pose pose, in Geometry mesh, in AssetHandle&lt;StandardMaterial&gt; h) =&gt;
+    {
+        if (world.Has&lt;Hidden&gt;(e)) return;
+        if (!assets.TryResolve(h, out var data))
+        {
+            Console.WriteLine($"对象 {mesh.Key} 的材质已失效");
+            return;
+        }
+        colors.Add(mesh.Key, world.TryGet&lt;Tint&gt;(e, out var tint)
+            ? tint.Color : new Vector3(data.Red, data.Green, data.Blue));
+    });
+world.Read&lt;Pose, Geometry, Outline&gt;(
+    (Entity e, in Pose pose, in Geometry mesh, in Outline tag) =&gt;
+    {
+        if (!world.Has&lt;Hidden&gt;(e)) outlines.Add(mesh.Key);
+    });</code></pre>
+<p>植被查询换用 <code>AssetHandle&lt;FoliageMaterial&gt;</code>，把 RGB 按蓝、红、绿的顺序送给同一个 Shader。打开 <code>ecs-swap.png</code> 可以看到第一个球由红变绿。独立标记只收集轮廓候选，本例没有绘制轮廓。冲突或失效的表面会留下对象诊断。项目把每个有效对象的颜色和位置填入 <code>Shaders.Material.Surface.Create</code>，按上面的批次用法录图，最后由宿主提交。</p>
+
 <h3>为什么有的例子要画两遍？</h3>
 <p>如果要给整张画面换色，第一遍可以把三角形画进自建纹理，再用 <code>ShaderStruct.SetImage</code> 把这张纹理绑定给第二遍的着色器。第二遍用覆盖全屏的三角形采样、换色并写入 frame。只有第一遍能完成需求时，直接画到 frame 即可。引入中间纹理后，还要在视口尺寸改变时重建它和对应的采样绑定。</p>
 <h3 id="graph">引擎内部如何接手这张图？</h3>
