@@ -40,3 +40,19 @@ r7 同一条持续会话与重启命令，见 logs/{live,restart}-<后端>-r7.lo
 最终 r8，真实两端持续会话、随后重启和 S16 回归命令同上，见 out/s18/logs/{live,restart}-<后端>-r8.log、live-<后端>-r8.summary.json、project_shader_parameters-r8.log。tmp/shader-live-d3d12-ds_eh949 PID 47440、1919 条，tmp/shader-live-vulkan-h70rmw72 PID 52404、3465 条。每端均 24 阶段、14 组配套版本，嵌套 tmp、工作区清理、错误诊断与重启均通过。验收覆盖单编辑器分别运行各 API、同一原生宿主两端项目库联合提交。未声称两个编辑器并行编辑同一工程或托管双端联合重启。保留已提交版本，未实现历史版本自动回收。
 
 独立交付复审 s18post 复核 r1.3、旧脚本 r7、最终 r8 每端 49 张图及逐帧组合、重启三件摘要、旧图和寿命证据。前三处阻断与追加清单问题均解除，支持归档。
+
+## 整批复审补充
+
+实现复审发现 RenderGallery 离线使用 Material 和 Sprite 参数生成，但缺少编辑器登记。核对 build.py、真实游戏工程、清单和调用点后确认。补充实验已由 s18a、s18b 独立前审通过。GameInputTests 只复制实际示例工程、配置和内容，用 GameScriptCompiler 两目标发布。首次成功后给材质新增实际读取的 float4 并同步修改 C# 调用，不手动生成或重扫。每次等待上限 90 秒。采纳两份意见，以 Publish 后活动版本和真实 DLL 的 Surface 字段、偏移、步长 32 到 48、构造参数、Sprite 保留及两库各自摘要和侧车为判据。仅验证构建发布，Vector4.One 不用于证明画面变化，原 Mesh3D 及原生双端宿主验收保持。
+
+运行 GameInputTests.exe --script-compiler，out/s18/logs/input-r9.log 证实 RenderGallery 两次发布，Surface 步长 32 → 48，保留 Sprite，两端库与生成程序集均已换代。
+
+整批原生编译器调整后用相同命令重新执行持续会话和重启。out/s18/logs/{live,restart}-<后端>-batch1.log 与 live-<后端>-batch1.summary.json。tmp/shader-live-d3d12-g1q2kekp PID 14684 共 1705 条，tmp/shader-live-vulkan-e5xj9ja0 PID 40476 共 3547 条。两端各 24 阶段、14 种组合，重启均使用原发布记录且工作目录已清理。
+
+整批复核发现回滚在检查与删除或覆盖之间还有空隙。改为先移走对象，再检查实际移走的文件，仅以无覆盖操作放回。s18a、s18b 补充前审通过。Python 独立目标，原有和缺失 × 回滚前和实际移空后原子保存。C# 真实 ProjectPublication 发布，原有和缺失两种 commit 内原子保存。区分初始、候选、用户三种内容，确认已安装，匹配指定异常实例、用户保存时的字节和修改时间、完整目录。移空注入只在 Python 运行，C# 无覆盖移动和 IO 错误保留副本为代码核对。
+
+out/s18/logs/input-batch2.log 提交前保存生成目标的两种初态均成功保留。锁定清单、RenderGallery 和原回归保持。build-batch2.log 成功。tmp/shader-live-d3d12-tdt58g7k PID 28788 共 1694 条及重启通过。Vulkan tmp/shader-live-vulkan-cqmej6o0 第 1432 帧未通过。此次 project/test_output/TestEditorAgentControl.log 明确记录 Editor readings frame 1432 文件被占用，面板读取到 1431。无法从日志断定占用者。将编辑器服务、CEF 和 ImGui 的同一文件追加共用互斥，外部共享冲突仅有限重试打开，不重放写操作。逐帧强制一致性判据不变。
+
+最终 batch3 使用 build.bat --with-tracy --offline-fetch --no-configure --render-fixtures，39.2 秒成功。按原命令执行持续会话和重启。out/s18/logs/{live,restart}-<后端>-batch3.log、live-<后端>-batch3.summary.json。tmp/shader-live-vulkan-uctx46aq PID 53600 共 3505 条，tmp/shader-live-d3d12-84d5qaz1 PID 46180 共 1610 条。各 24 阶段、14 组版本，逐帧判据未改，重启读回和关闭清理通过。互斥仅协调正常托管侧写入，不排除外部进程对诊断文件的竞争。
+
+整批执行验收和实现回归两名新复审者独立核对 5db14d9 起的五项交付，复核全部追加修订及最终实物后均通过，无遗留阻断。复算两端逐帧组合、每端 49 张会话图与 2 张重启图、实际重启 PID 31636 和 48812、发布摘要和清理。未发现削弱原断言或绕过模块所有者。S17 实际切换的编译器是 DXC，Slang 身份按代码与报告核查。原失败日志保留。

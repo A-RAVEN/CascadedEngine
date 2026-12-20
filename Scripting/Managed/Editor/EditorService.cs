@@ -24,6 +24,35 @@ using Scripting.Generated.Bindings.CsScript;
 
 namespace Scripting.Managed.Editor
 {
+    // Network markers, CEF and the frame callback share one diagnostics file.
+    // Keep a block intact and never replay a write that may already have started.
+    internal static class EditorReadings
+    {
+        private static readonly object Gate = new();
+
+        internal static void Append(string path, string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            lock (Gate)
+            {
+                FileStream file;
+                for (int attempt = 0; ; ++attempt)
+                {
+                    try
+                    {
+                        file = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+                        break;
+                    }
+                    catch (IOException ex) when ((ex.HResult & 0xffff) == 32 && attempt < 6)
+                    {
+                        Thread.Sleep(1 << attempt);
+                    }
+                }
+                using (file) file.Write(bytes);
+            }
+        }
+    }
+
     /// <summary>一个已升级的 WebSocket 客户端。发送队列由监听线程消费；主线程只入队。</summary>
     internal sealed class EditorClient
     {
@@ -597,7 +626,7 @@ namespace Scripting.Managed.Editor
             {
                 try
                 {
-                    File.AppendAllText(s_readingsPath, text + "\n");
+                    EditorReadings.Append(s_readingsPath, text + "\n");
                 }
                 catch (Exception)
                 {
@@ -2754,7 +2783,7 @@ namespace Scripting.Managed.Editor
             {
                 try
                 {
-                    File.AppendAllText(s_readingsPath, line + "\n");
+                    EditorReadings.Append(s_readingsPath, line + "\n");
                 }
                 catch (Exception)
                 {

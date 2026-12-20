@@ -1031,7 +1031,7 @@ namespace Scripting.Managed.Editor
             }
             try
             {
-                File.AppendAllText(path, block.ToString(), new UTF8Encoding(false));
+                EditorReadings.Append(path, block.ToString());
             }
             catch (Exception)
             {
@@ -1055,7 +1055,7 @@ namespace Scripting.Managed.Editor
             }
             try
             {
-                File.AppendAllText(path, line + "\n", new UTF8Encoding(false));
+                EditorReadings.Append(path, line + "\n");
             }
             catch (Exception)
             {

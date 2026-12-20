@@ -35,8 +35,130 @@ internal static class ProjectCompilerTests
         {
             VerifyDirectRead(project.CreateSubdirectory("direct"));
             Exercise(project);
+            VerifyRollback(project.CreateSubdirectory("rollback"));
+            VerifyGallery(project.CreateSubdirectory("gallery"));
         }
         finally { project.Delete(true); }
+    }
+
+    private static void VerifyRollback(DirectoryInfo project)
+    {
+        foreach (bool missing in new[] { false, true })
+        {
+            var root = project.CreateSubdirectory(missing.ToString());
+            string game = root.CreateSubdirectory("Scripting/Game").FullName;
+            string content = root.CreateSubdirectory("CAResources").FullName;
+            string path = Path.Combine(content, "Material.g.cs");
+            string candidate = Path.Combine(project.FullName, "candidate");
+            File.WriteAllText(candidate, "candidate");
+            if (!missing) File.WriteAllText(path, "initial");
+            var output = new ProjectOutput(path, candidate, ProjectInputs.Digest(path), ProjectInputs.Digest(candidate));
+            var inputs = new ProjectInputs(content, game, true);
+            inputs.Capture();
+            inputs.Expect(path, output.Previous);
+            var rejected = new InvalidOperationException("reject installed candidate");
+            DateTime? saved = null;
+            try
+            {
+                ProjectPublication.Publish(root.FullName, [output], inputs, () => { }, () =>
+                {
+                    Check(File.ReadAllText(path) == "candidate", "Missing installed candidate");
+                    string temp = Path.Combine(content, "user-save");
+                    File.WriteAllText(temp, "latest user edit");
+                    File.Move(temp, path, true);
+                    saved = File.GetLastWriteTimeUtc(path);
+                    throw rejected;
+                });
+                throw new Exception("Ignored publication rejection");
+            }
+            catch (InvalidOperationException ex) when (ReferenceEquals(ex, rejected)) { }
+            Check(saved == File.GetLastWriteTimeUtc(path) && File.ReadAllText(path) == "latest user edit" &&
+                Directory.EnumerateFileSystemEntries(content).Single() == path,
+                "Rollback lost a user save or left temporary files");
+            Console.WriteLine($"PASS: generated file save survived rollback missing={missing}");
+        }
+    }
+
+    private static void VerifyGallery(DirectoryInfo project)
+    {
+        var repo = new DirectoryInfo(typeof(IGameScript).Assembly.Location).Parent;
+        while (!File.Exists(Path.Combine(repo.FullName, "Tools", "build_project_shaders.py"))) repo = repo.Parent;
+        string sample = Path.Combine(repo.FullName, "Samples", "RenderGallery");
+        string root = project.FullName, content = Path.Combine(root, "CAResources");
+        foreach (string file in Directory.EnumerateFiles(sample, "Shader*.json")
+            .Concat(Directory.EnumerateFiles(Path.Combine(sample, "CAResources"), "*", SearchOption.AllDirectories))
+            .Append(Path.Combine(sample, "Scripting/Game/Cascaded.Game.csproj")))
+        {
+            string dest = Path.Combine(root, Path.GetRelativePath(sample, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            File.Copy(file, dest);
+        }
+        using var config = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, "ShaderProject.json")));
+        Check(config.RootElement.GetProperty("manifests").EnumerateArray()
+            .Any(m => m.GetString() == "ShaderParameters.json"), "RenderGallery missing editor manifest");
+        using var compiler = new GameScriptCompiler(content, ["vulkan", "d3d12"]);
+        string[] Publish(bool changed)
+        {
+            long previous = compiler.ActiveVersion, published = 0;
+            string dll = null;
+            var timer = Stopwatch.StartNew();
+            while (compiler.ActiveVersion == previous)
+            {
+                compiler.TickProject(false, true, build => build.Publish(() =>
+                {
+                    published = build.Version;
+                    dll = build.Assembly;
+                }));
+                if (timer.Elapsed.TotalSeconds > 90) throw new TimeoutException(compiler.Status);
+                Thread.Sleep(20);
+            }
+            Check(compiler.ActiveVersion == published && File.Exists(dll), "Gallery did not publish new scripts");
+            var context = new AssemblyLoadContext(null, true);
+            try
+            {
+                using var stream = File.OpenRead(dll);
+                var assembly = context.LoadFromStream(stream);
+                var surface = assembly.GetType("Gallery.Shaders.Material+Surface", true);
+                var tint = surface.GetField("GalleryTint");
+                var args = surface.GetMethod("Create").GetParameters();
+                int stride = (int)surface.GetField("Stride").GetRawConstantValue();
+                Check(stride == (changed ? 48 : 32) && args.Length == (changed ? 3 : 2) &&
+                    args.All(a => a.ParameterType == typeof(System.Numerics.Vector4)) &&
+                    (changed ? tint?.FieldType == typeof(System.Numerics.Vector4) &&
+                        System.Runtime.InteropServices.Marshal.OffsetOf(surface, tint.Name).ToInt32() == 32 : tint == null),
+                    "Wrong gallery layout");
+                assembly.GetType("Gallery.Shaders.Sprite+SpriteResources", true);
+                Console.WriteLine($"Gallery published={published} mvid={assembly.ManifestModule.ModuleVersionId} stride={stride}");
+            }
+            finally { context.Unload(); }
+            string generated = File.ReadAllText(Path.Combine(content, "ShaderParameters.g.cs"));
+            Check(generated.Contains("@GalleryTint") == changed && generated.Contains("@SpriteResources"),
+                "Gallery source and DLL disagree");
+            return new[] { "Vulkan", "D3D12" }.Select(backend =>
+            {
+                string name = backend + "ShaderLibrary.shLib";
+                string digest = ProjectInputs.Digest(Path.Combine(root, "CAAssets", name));
+                var meta = File.ReadAllLines(Path.Combine(root, "CAAssets.shader-manifests", name + ".manifest"));
+                Check(digest != null && meta.SequenceEqual(new[] { "shLib-v3", backend.ToLowerInvariant(), digest }),
+                    "Wrong library publication for " + backend);
+                Console.WriteLine($"Gallery {backend} {digest}");
+                return digest;
+            }).ToArray();
+        }
+        string[] initial = Publish(false);
+        string shader = Path.Combine(content, "Shaders/Material.slang");
+        string caller = Path.Combine(content, "MaterialExample.cs");
+        string updated = File.ReadAllText(shader).Replace("float4 scaleAndOffset;", "float4 scaleAndOffset; float4 galleryTint;")
+            .Replace("saturate(color)", "saturate(color * surface.data[0].galleryTint.xyz)");
+        string script = File.ReadAllText(caller).Replace("Surface.Create(colorAndGloss, place)",
+            "Surface.Create(colorAndGloss, place, Vector4.One)");
+        Check(updated.Contains("float4 galleryTint;") && updated.Contains("surface.data[0].galleryTint.xyz") &&
+            script.Contains("Surface.Create(colorAndGloss, place, Vector4.One)"), "Gallery fixture drift");
+        File.WriteAllText(shader, updated);
+        File.WriteAllText(caller, script);
+        string[] current = Publish(true);
+        Check(initial[0] != current[0] && initial[1] != current[1], "Stale gallery library");
+        Console.WriteLine("PASS: RenderGallery generated Material and retained Sprite on both targets");
     }
 
     private static void VerifyDirectRead(DirectoryInfo project)

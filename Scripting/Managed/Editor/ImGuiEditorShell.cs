@@ -427,25 +427,9 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
-            // The service and the embedded browser can append to this file
-            // concurrently. Retry a sharing violation opening the file only.
-            // A failed write must never be replayed as a second frame.
             try
             {
-                FileStream file;
-                for (int attempt = 0; ; ++attempt)
-                {
-                    try
-                    {
-                        file = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
-                        break;
-                    }
-                    catch (IOException ex) when ((ex.HResult & 0xffff) == 32 && attempt < 3)
-                    {
-                        System.Threading.Thread.Sleep(1);
-                    }
-                }
-                using (file) file.Write(Encoding.UTF8.GetBytes(block.ToString()));
+                EditorReadings.Append(path, block.ToString());
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -482,7 +466,7 @@ namespace Scripting.Managed.Editor
             }
             try
             {
-                File.AppendAllText(path, line + "\n", new UTF8Encoding(false));
+                EditorReadings.Append(path, line + "\n");
             }
             catch (Exception)
             {

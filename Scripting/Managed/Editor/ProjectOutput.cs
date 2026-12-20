@@ -92,20 +92,30 @@ internal static class ProjectPublication
             for (int i = installed.Count - 1; i >= 0; --i)
             {
                 var (product, backup) = installed[i];
+                string moved = product.Path + "." + Guid.NewGuid().ToString("N");
                 try
                 {
-                    // Never undo a later user save, even to a generated file.
-                    if (ProjectInputs.Digest(product.Path) == product.Sha256)
+                    // Check the actual file removed, then restore only into a
+                    // vacant name. An atomic save can occur at either boundary.
+                    if (backup != null) cleanup.Add(backup);
+                    try { File.Move(product.Path, moved); }
+                    catch (FileNotFoundException) { continue; } // A later deletion wins.
+                    string restore = new FileInfo(moved).LinkTarget == null &&
+                        ProjectInputs.Digest(moved) == product.Sha256 ? backup : moved;
+                    if (restore != null)
                     {
-                        if (backup == null) File.Delete(product.Path);
-                        else File.Move(backup, product.Path, overwrite: true);
+                        try { File.Move(restore, product.Path); }
+                        catch (IOException ex) when ((ex.HResult & 0xffff) is 80 or 183 && File.Exists(product.Path))
+                        {
+                            // ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS: a newer save owns the name.
+                        }
                     }
-                    else if (backup != null) cleanup.Add(backup);
+                    cleanup.Add(moved);
                 }
                 catch (Exception error)
                 {
                     if (backup != null) cleanup.Remove(backup);
-                    errors.Add(new IOException($"Rollback failed for {product.Path}, backup={backup}", error));
+                    errors.Add(new IOException($"Rollback failed for {product.Path}, backup={backup}, displaced={moved}", error));
                 }
             }
             foreach (var output in outputs) inputs.Restore(output);
