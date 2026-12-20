@@ -18,3 +18,11 @@ build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功�
 r3 统一在共享 Compile 整组返回前、Publish 安装前和安装后校验活动输入，CLI 不再各自验证。公开事件内带目标。共享入口也用实际源根拒绝其内部的缓存目录。ShaderBuildProbe.exe Test/ShaderParameters/Typed out/s17/probe-<模式>-r3 <模式> 在 vulkan、d3d12 和 both 下均成功。logs/probe-both-r3.log 两次明确拒绝 spirv Shaders/a/Z.slang 和 left 下完整路径。两个命中回调均核对目标和零链接，两套实际装配器在位，四个不同候选未替换旧版，恢复后重试匹配。原有两次锁第四件回滚均安装三件后触发。logs/integration-r3.log 与 integration-r3 再次验证工具链、过期输入和缓存删除后实际双端读回。
 
 复审者复核三项修订通过，源树内缓存拒绝属代码核查。最终 logs/cache-r3.log 和 test-r3 全部通过，logs/build-r3.log 为 BUILD SUCCESSFUL。双进程证据确认重叠及结果一致，不推断具体锁交错。
+
+## 整批复审补充
+
+原生全目录请求启动时枚举模块，整组复核时只检查已编译依赖，可能漏掉后来新增的独立模块。追加的 CheckLiveInputs 由 s18a、s18b 独立前审通过。针对左根全选且启用缓存，第二个目标回调新增实际模块，要求首目标点名左根成员变化。显式选择时在相同位置新增也只产原模块。第二端实际装配后新增，只改左根，要求旧四件均不变，四候选各自不同，去掉新增项后原请求重试匹配。保留既有三模式、源修改、回滚和离线装配。
+
+运行 MSVC 环境 cmake --build out/build/x64-relWithDebugInfo --parallel 12 --target ShaderBuildProbe D3D12RenderBackend VulkanRenderBackend ShaderLibraryCompiler，重跑原三模式命令输出至 out/s17/probe-<模式>-batch1。out/s17/logs/probe-both-batch1.log 两次 module set changed 均为 spirv 和 left，显式选择对照、双端原有依赖拒绝、两次回滚和重试均通过。build.bat --with-tracy --offline-fetch --no-configure --render-fixtures 成功，见 out/s17/logs/build-batch1.log。原缓存集成命令改输出目录 out/s17/integration-batch1，见 out/s17/logs/integration-batch1.log，外部头变更拒绝、删除缓存后两端加载和读回通过。
+
+整批两名独立复审者复核全选与显式选择对照、离线行为、早晚拒绝和回滚证据，确认原问题解除。

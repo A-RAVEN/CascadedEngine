@@ -49,6 +49,7 @@ namespace shader_build
         std::vector<Module> modules;
         // Cache/report builds follow live inputs. Standalone snapshots can be assembled offline.
         bool verifyInputs = false;
+        bool allModules = false;
     };
 
     // One library per requested target. No dependency on a device or an assembler.

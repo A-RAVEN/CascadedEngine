@@ -159,6 +159,15 @@ namespace shader_build
 
     void VerifyDependencies(Library const& library)
     {
+        // New independent modules have no entry in any compiler dependency trace.
+        if (library.allModules)
+        {
+            auto current = Discover(library.root, {});
+            if (!std::equal(current.begin(), current.end(), library.modules.begin(), library.modules.end(),
+                [](Path const& name, Module const& module) { return name.generic_string() == module.name; }))
+                throw std::runtime_error(std::string(Label(library.target)) + " " + library.root.generic_string() +
+                    ": input changed: module set changed");
+        }
         for (auto const& module : library.modules)
         {
             auto reason = cache::Changed(module.trace);
@@ -204,6 +213,7 @@ namespace shader_build
             }
             if (request.runtime && !lib.modules.empty()) Validate(lib, target);
             lib.verifyInputs = !request.cache.empty() || request.report;
+            lib.allModules = request.modules.empty();
             result.push_back(std::move(lib));
         }
         for (auto const& library : result)

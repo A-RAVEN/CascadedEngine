@@ -225,7 +225,52 @@ namespace
         });
         Require(assembled && Snapshot(output) == original, "Failed to preserve both live libraries");
         seed();
+        auto membershipOutput = work / "membership/assets";
+        fs::copy(output.parent_path(), membershipOutput.parent_path(), fs::copy_options::recursive);
+        Require(Snapshot(membershipOutput) == original, "Missing membership baseline");
         Require(Build(output, pair, vulkan, d3d12) == expected, "Live retry failed");
+        auto extra = Path("Shaders/Additional.slang");
+        auto add = [&] {
+            Require(!fs::exists(left / extra), "Extra module already exists");
+            WriteFixture(left, extra, fixtures / "Typed.slang");
+            Require(fs::is_regular_file(left / extra), "Did not add independent module");
+        };
+        auto membership = "spirv " + fs::canonical(left).generic_string() + ": input changed: module set changed";
+        request.root = left;
+        request.targets = {vk, dx};
+        request.modules.clear();
+        events = 0;
+        request.report = [&](Report const& event) {
+            Require(event.module == names[0].generic_string() && event.target == request.targets.at(events),
+                "Unexpected input or target before adding module");
+            if (++events == 2) add();
+        };
+        Reject(membership, [&] { Compile(manager, request); });
+        Require(events == 2 && fs::remove(left / extra), "Missing full selection edit");
+        events = 0;
+        request.modules = {names[0]};
+        auto selected = Compile(manager, request);
+        Require(events == 2 && selected.size() == 2 && selected[0].modules.size() == 1 &&
+            selected[1].modules.size() == 1 && fs::remove(left / extra), "Explicit selection included extra module");
+        request.report = {};
+        request.modules.clear();
+        request.targets = {vk};
+        auto complete = Compile(manager, request);
+        Require(complete.front().modules.size() == 1, "Expected one original module");
+        Batch live{complete.front(), other.front()};
+        Require(Build(work / "membership-expected/assets", live, vulkan, d3d12) == expected,
+            "Full and selected requests disagree");
+        assembled = false;
+        Reject(membership, [&] {
+            Publish({{live[0], membershipOutput / vkFile, vulkan}, {live[1], membershipOutput / dxFile, [&](auto const& lib, auto const& file) {
+                d3d12(lib, file);
+                assembled = true;
+                add();
+            }}});
+        });
+        Require(assembled && Snapshot(membershipOutput) == original && fs::remove(left / extra), "Published incomplete module set");
+        Require(Build(membershipOutput, live, vulkan, d3d12) == expected, "Live module set retry failed");
+        std::cout << "Directory additions rejected before return and publication, explicit selection preserved" << std::endl;
         std::cout << "Both hot reports verified, stale batch rejected before return and install, retry matched" << std::endl;
     }
 
