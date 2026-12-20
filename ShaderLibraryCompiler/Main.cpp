@@ -1,5 +1,5 @@
 #include <CACore/CAModuleManager.h>
-#include <Compiler.h>
+#include <ShaderBuild.h>
 #include "TargetLayoutJson.h"
 #include <Windows.h>
 #include <filesystem>
@@ -44,16 +44,13 @@ namespace
 		auto module = relative.generic_u8string();
 		// Generic Windows file names cannot contain quotes, backslashes or control characters.
 		std::string id(module.begin(), module.end());
-		auto compiler = manager.AquireShaderCompilerShared();
-		compiler->BeginCompileTask();
-		struct End { IShaderCompiler* compiler; ~End() { compiler->EndCompileTask(); } } end{compiler.get()};
-		compiler->AddInlcudePath(root.generic_string().c_str());
-		compiler->AddSourceFile(file.generic_string().c_str());
-		compiler->EnableDebugInfo();
 		auto type = target == "spirv" ? EShaderTargetType::eSpirV : EShaderTargetType::eDXIL;
-		compiler->SetTarget(type);
-		auto json = compiler->CompileLayout();
-		auto description = layout_json::Writer{}.Encode(compiler->GetTargetLayout(type));
+		shader_build::Request request{root, {type}, {relative}};
+		request.runtime = false;
+		auto results = shader_build::Compile(manager, request);
+		auto const& artifact = results.front().modules.front().artifact;
+		auto const& json = artifact.parameterLayout;
+		auto description = layout_json::Writer{}.Encode(artifact.layout);
 		Publish(fs::absolute(argv[5]), "{\"version\":1,\"module\":\"" + id +
 			"\",\"target\":\"" + target + "\",\"layout\":" + json + ",\"targetLayout\":" + description + "}\n");
 	}

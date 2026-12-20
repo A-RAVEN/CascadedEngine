@@ -1,3 +1,4 @@
+#include <ShaderBuild.h>
 #include <ShaderLibraryArtifact.h>
 #include <ShaderSpirv.h>
 #include <ShaderLibrary/ShaderImporter_Vulkan.h>
@@ -318,194 +319,113 @@ namespace graphics_backend
 		CA_LOG("ShaderImporter_Vulkan: Shader compiler manager set");
 	}
 
-	// Test method for debugging (following D3D12 pattern)
-	void ShaderImporter_Vulkan::Test()
+	namespace
 	{
-		castl::string sourcePath = "E:/Projects/CascadedEngine/CAResources/Shaders";
-		castl::string filePath = "E:/Projects/CascadedEngine/CAResources/Shaders/TestBindingShader.slang";
-		auto pCompiler = m_ShaderCompilerManager->AquireShaderCompilerShared();
-		pCompiler->BeginCompileTask();
-		pCompiler->AddInlcudePath(sourcePath.c_str());
-		pCompiler->AddSourceFile(filePath.c_str());
-		pCompiler->EnableDebugInfo();
-		pCompiler->SetTarget(ShaderCompilerSlang::EShaderTargetType::eSpirV);
-		pCompiler->Compile();
+		struct PublishedLibrary final : ShaderLibrary, resource_management::IPublishedResource {};
+		constexpr auto target = shader_build::Target::eSpirV;
+		constexpr auto filename = "VulkanShaderLibrary.shLib";
 
-		if (pCompiler->HasError())
+		std::unique_ptr<PublishedLibrary> AssembleLibrary(shader_build::Library const& input,
+			std::filesystem::path const& path)
 		{
-			CA_LOG_ERR("Shader compile failed");
-		}
-		else
-		{
-			auto compileResults = pCompiler->GetResults();
-			for (auto& result : compileResults)
+			shader_build::Validate(input, target);
+			auto shaderLibrary = std::make_unique<PublishedLibrary>();
+			shader_library_detail::LayoutMerge namedLayouts, rootLayouts;
+			shader_library_detail::Declarations declarations;
+			ShaderCompilerSlang::target_layout::Modules descriptions;
+			for (auto const& module : input.modules)
 			{
-				ConstructShaderDescriptorInfo(filePath.c_str(), result.m_ReflectionData);
+				auto const& sourceName = module.name;
+				auto shaderpath = std::filesystem::path(sourceName);
+				shaderpath.replace_extension();
+				cacore::PathHash shaderPathHash = shaderpath;
+				auto const& result = module.artifact.result;
+				auto const& description = module.artifact.layout;
+				declarations.Check(sourceName, description, result.m_ReflectionData.m_ShaderStructs);
+				const bool inserted = descriptions.emplace(sourceName, description).second;
+				if (!inserted) throw std::runtime_error("Duplicate shader module: " + sourceName);
+				for (const auto& [name, shaderStruct] : result.m_ReflectionData.m_ShaderStructs)
+				{
+					if (name == CANAME("__Root"))
+					{
+						if (rootLayouts.Add(shaderLibrary->m_ShaderRootStructs, shaderPathHash, shaderStruct, sourceName))
+							castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
+					}
+					else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName, true))
+						castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
+				}
+
+				auto& shaderInfo = shaderLibrary->m_ShaderFiles[shaderPathHash];
+				shaderInfo.path = shaderPathHash;
+				shaderInfo.entryPointToShaderProgram.clear();
+				shaderInfo.reflectionData = result.m_ReflectionData;
+
+				shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(sourceName.c_str(), shaderInfo.reflectionData);
+
+				auto const& layout = descriptions.at(sourceName);
+				if (result.programs.size() != layout.entries.size())
+					throw std::runtime_error(sourceName + ": SPIR-V entry count mismatch");
+				std::set<std::pair<ECompileShaderType, std::string>> seen;
+				for (auto const& program : result.programs)
+				{
+					try
+					{
+						if (!seen.emplace(program.shaderType, program.entryPointName.c_str()).second)
+							throw std::runtime_error("Duplicate SPIR-V entry");
+						shader_spirv::ValidateProgram({program.data.data(), program.data.size()},
+							program.entryPointName.c_str(), program.shaderType, layout);
+					}
+					catch (std::exception const& error)
+					{
+						throw std::runtime_error(sourceName + ": SPIR-V entry " +
+							program.entryPointName.c_str() + ": " + error.what());
+					}
+					auto shaHash = cahash::getHash<cahash::sha256_hash>(
+						program.data.data(),
+						program.data.size());
+
+					auto found = shaderLibrary->m_ShaderPrograms.find(shaHash);
+					if (found == shaderLibrary->m_ShaderPrograms.end())
+					{
+						VulkanShaderCode shaderCode;
+						shaderCode.shaderType = program.shaderType;
+
+						// Validation rejects partial words. Publish exactly the checked bytes.
+						shaderCode.spirvCode.resize(program.data.size() / sizeof(uint32_t));
+						memcpy(shaderCode.spirvCode.data(), program.data.data(), program.data.size());
+
+						found = shaderLibrary->m_ShaderPrograms.insert(
+							castl::make_pair(shaHash, castl::move(shaderCode))).first;
+					}
+
+					cacore::NameHash entryPointName = program.entryPointName;
+					VulkanShaderFileInfo::ProgramInfo programInfo{};
+					programInfo.entryPointName = entryPointName;
+					programInfo.programHash = shaHash;
+					programInfo.shaderType = program.shaderType;
+					shaderInfo.entryPointToShaderProgram.push_back(programInfo);
+				}
 			}
+			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "vulkan", descriptions);
+			return shaderLibrary;
 		}
-		pCompiler->EndCompileTask();
 	}
 
-	// 目录级导入（v3 拉取式）：扫源 → 编译 → 一条产出（VulkanShaderLibrary.shLib）。
-	// 只产对象、不注册：管线负责包 shared_ptr / 替换 / SerializeAll。
 	resource_management::ResourceImporterProductions* ShaderImporter_Vulkan::Produce()
 	{
 		m_LastError.clear();
 		try
 		{
-			// NOTE: ShaderLibrary internal maps (m_ShaderPrograms, m_ShaderFiles, etc.) are NOT thread-safe.
-			// Produce MUST only be called during single-threaded initialization (before rendering begins).
-			// Any future hot-reload or background-compilation feature must add synchronization.
-
-			// 源根来自本次导入配置。
-			cafs::path effectiveSourcePath(GetScanSourceDirectory(), cafs::path::format::generic_format);
-
-			// 新建库：导入器只产对象，注册交给管线（不再走资源系统的旧建库模板 —— 那会把旧库静默留下）。
-			struct PublishedLibrary final : ShaderLibrary, resource_management::IPublishedResource {};
-			auto shaderLibrary = std::make_unique<PublishedLibrary>();
-			// 每次导入都从干净的库开始（新对象本来就是空的；保留显式清理，语义与旧行为一致）。
-			shaderLibrary->m_ShaderPrograms.clear();
-			shaderLibrary->m_ShaderFiles.clear();
-			shaderLibrary->m_ShaderStructs.clear();
-			shaderLibrary->m_ShaderRootStructs.clear();
-			shader_library_detail::LayoutMerge namedLayouts, rootLayouts;
-			shader_library_detail::Declarations declarations;
-			ShaderCompilerSlang::target_layout::Modules descriptions;
-
-			// Task 4.4: Directory traversal using recursive_directory_iterator
-			bool foundSource = false;
-			for (auto& p : cafs::recursive_directory_iterator(effectiveSourcePath))
-			{
-				if (p.is_regular_file())
-				{
-					auto postfix = p.path().extension();
-					if (postfix == ".slang")
-					{
-						foundSource = true;
-						auto relative_path = cafs::relative(p.path(), effectiveSourcePath);
-						auto shaderpath = relative_path;
-						shaderpath.replace_extension("");
-
-						auto pCompiler = m_ShaderCompilerManager->AquireShaderCompilerShared();
-						pCompiler->BeginCompileTask();
-						pCompiler->AddInlcudePath(effectiveSourcePath.generic_string().c_str());
-						pCompiler->AddSourceFile(p.path().generic_string().c_str());
-						pCompiler->EnableDebugInfo();
-
-						// Task 4.5: Set compile target to SPIR-V (not eDXIL like D3D12)
-						pCompiler->SetTarget(ShaderCompilerSlang::EShaderTargetType::eSpirV);
-
-						pCompiler->Compile();
-
-						if (pCompiler->HasError())
-						{
-							auto error = p.path().string() + ": " + pCompiler->GetDiagnostics();
-							pCompiler->EndCompileTask();
-							throw std::runtime_error(error);
-						}
-						else
-						{
-							// Task 4.7: PathHash for shader file lookup
-							cacore::PathHash shaderPathHash = shaderpath;
-							auto compileResults = pCompiler->GetResults();
-							auto description = pCompiler->GetTargetLayout(ShaderCompilerSlang::EShaderTargetType::eSpirV);
-							pCompiler->EndCompileTask();
-
-							for (auto& result : compileResults)
-							{
-								// Task 4.5: Only process SPIR-V results
-								if (result.targetType == ShaderCompilerSlang::EShaderTargetType::eSpirV)
-								{
-									const auto sourceName = relative_path.generic_string();
-									declarations.Check(sourceName, description, result.m_ReflectionData.m_ShaderStructs);
-									const bool inserted = descriptions.emplace(sourceName, std::move(description)).second;
-									if (!inserted) throw std::runtime_error("Duplicate shader module: " + sourceName);
-									for (const auto& [name, shaderStruct] : result.m_ReflectionData.m_ShaderStructs)
-									{
-										if (name == CANAME("__Root"))
-										{
-											if (rootLayouts.Add(shaderLibrary->m_ShaderRootStructs, shaderPathHash, shaderStruct, sourceName))
-												castl::cout << "Root Struct For " << shaderpath.generic_string() << castl::endl;
-										}
-										else if (namedLayouts.Add(shaderLibrary->m_ShaderStructs, name, shaderStruct, sourceName, true))
-											castl::cout << "Add Shader Struct: " << name.Get() << castl::endl;
-									}
-
-									// Task 4.7: Populate m_ShaderFiles[pathHash]
-									auto& shaderInfo = shaderLibrary->m_ShaderFiles[shaderPathHash];
-									shaderInfo.path = shaderPathHash;
-									shaderInfo.entryPointToShaderProgram.clear();
-									shaderInfo.reflectionData = result.m_ReflectionData;
-
-									// Task 4.10: Call ConstructShaderDescriptorInfo to generate bindingInfo
-									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(sourceName.c_str(), shaderInfo.reflectionData);
-
-									// Task 4.8: Populate m_ShaderPrograms[shaHash]
-									auto const& layout = descriptions.at(sourceName);
-									if (result.programs.size() != layout.entries.size())
-										throw std::runtime_error(sourceName + ": SPIR-V entry count mismatch");
-									std::set<std::pair<ECompileShaderType, std::string>> seen;
-									for (auto& program : result.programs)
-									{
-										try
-										{
-											if (!seen.emplace(program.shaderType, program.entryPointName.c_str()).second)
-												throw std::runtime_error("Duplicate SPIR-V entry");
-											shader_spirv::ValidateProgram({program.data.data(), program.data.size()},
-												program.entryPointName.c_str(), program.shaderType, layout);
-										}
-										catch (std::exception const& error)
-										{
-											throw std::runtime_error(sourceName + ": SPIR-V entry " +
-												program.entryPointName.c_str() + ": " + error.what());
-										}
-										auto shaHash = cahash::getHash<cahash::sha256_hash>(
-											program.data.data(),
-											program.data.size());
-
-										auto found = shaderLibrary->m_ShaderPrograms.find(shaHash);
-										if (found == shaderLibrary->m_ShaderPrograms.end())
-										{
-											// Task 4.8: Create VulkanShaderCode with spirvCode and shaderType
-											VulkanShaderCode shaderCode;
-											shaderCode.shaderType = program.shaderType;
-
-											// Validation rejects partial words. Publish exactly the checked bytes.
-											shaderCode.spirvCode.resize(program.data.size() / sizeof(uint32_t));
-											memcpy(shaderCode.spirvCode.data(), program.data.data(), program.data.size());
-
-											found = shaderLibrary->m_ShaderPrograms.insert(
-												castl::make_pair(shaHash, castl::move(shaderCode))).first;
-										}
-
-										// Task 4.7: Add entry point mapping
-										cacore::NameHash entryPointName = program.entryPointName;
-										VulkanShaderFileInfo::ProgramInfo programInfo{};
-										programInfo.entryPointName = entryPointName;
-										programInfo.programHash = shaHash;
-										programInfo.shaderType = program.shaderType;
-										shaderInfo.entryPointToShaderProgram.push_back(programInfo);
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-
-			CA_LOG("ShaderImporter_Vulkan: Import complete. Files={}, Programs={}, Structs={}, RootStructs={}",
-				shaderLibrary->m_ShaderFiles.size(),
-				shaderLibrary->m_ShaderPrograms.size(),
-				shaderLibrary->m_ShaderStructs.size(),
-				shaderLibrary->m_ShaderRootStructs.size());
-
-			// 单条产出：注册键 / 落盘路径与旧行为逐字相同（消费者按同一个键取库）。
-			if (!foundSource) return new resource_management::SingleResourceProductions("", nullptr);
-			if (shaderLibrary->m_ShaderFiles.empty())
-				throw std::runtime_error("No shader modules in " + GetScanSourceDirectory());
-			const auto path = std::filesystem::path(GetScanDestDirectory()) / "VulkanShaderLibrary.shLib";
-			ShaderLibraryArtifact<ShaderLibrary>::Publish(*shaderLibrary, path, "vulkan", descriptions);
-			return new resource_management::SingleResourceProductions("VulkanShaderLibrary.shLib", shaderLibrary.release());
+			if (!m_ShaderCompilerManager) throw std::runtime_error("No shader compiler");
+			shader_build::Request request{GetScanSourceDirectory(), {target}};
+			auto batch = shader_build::Compile(*m_ShaderCompilerManager, request);
+			if (batch.front().modules.empty()) return new resource_management::SingleResourceProductions("", nullptr);
+			std::unique_ptr<PublishedLibrary> library;
+			auto file = std::filesystem::path(GetScanDestDirectory()) / filename;
+			shader_build::Publish({{batch.front(), file, [&](auto const& input, auto const& path) {
+				library = AssembleLibrary(input, path);
+			}}});
+			return new resource_management::SingleResourceProductions(filename, library.release());
 		}
 		catch (std::exception const& error)
 		{
@@ -514,6 +434,13 @@ namespace graphics_backend
 			return new resource_management::SingleResourceProductions("", nullptr);
 		}
 	}
+}
+
+extern "C" __declspec(dllexport) shader_build::Assemble GetShaderLibraryAssembler()
+{
+	return [](shader_build::Library const& input, shader_build::Path const& path) {
+		graphics_backend::AssembleLibrary(input, path);
+	};
 }
 
 extern "C" __declspec(dllexport) bool CompileShaderLibrary(ShaderCompilerSlang::IShaderCompilerManager* compiler,

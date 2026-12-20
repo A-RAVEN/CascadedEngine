@@ -1,6 +1,7 @@
 #pragma once
 #include "ShaderLibraryMount.h"
 #include "Common.h"
+#include "ShaderStageName.h"
 #include <ShaderLayoutContract.h>
 #include <Compiler.h>
 #include <CACore/CAHash.h>
@@ -20,29 +21,6 @@ namespace graphics_backend
 	namespace shader_library_detail
 	{
 		namespace tl = ShaderCompilerSlang::target_layout;
-
-		inline std::string StageName(ECompileShaderType stage)
-		{
-			using enum ECompileShaderType;
-			switch (stage)
-			{
-			case eVert: return "vertex";
-			case eTessCtr: return "hull";
-			case eTessEvl: return "domain";
-			case eGeom: return "geometry";
-			case eFrag: return "fragment";
-			case eComp: return "compute";
-			case eMesh: return "mesh";
-			case eRaygen: return "rayGeneration";
-			case eAnyhit: return "anyHit";
-			case eClosehit: return "closestHit";
-			case eMiss: return "miss";
-			case eIntersect: return "intersection";
-			case eCallable: return "callable";
-			case eTask: case eAmplification: return "amplification";
-			default: throw std::runtime_error("Invalid shader program stage");
-			}
-		}
 
 		// The public block type, not the file name or binding slot, identifies
 		// a declaration shared by multiple modules in this library.
@@ -203,7 +181,7 @@ namespace graphics_backend
 						throw std::runtime_error("Invalid shader layout entries for " + name);
 					for (auto const& entry : file->second.entryPointToShaderProgram)
 					{
-						auto expectedEntry = shader_library_detail::StageName(entry.shaderType) + ":" + entry.entryPointName.c_str();
+						auto expectedEntry = ShaderStageName(entry.shaderType) + ":" + entry.entryPointName.c_str();
 						if (std::find(layout.entries.begin(), layout.entries.end(), expectedEntry) == layout.entries.end())
 							throw std::runtime_error("Missing shader layout entry in " + name + ": " + expectedEntry);
 					}

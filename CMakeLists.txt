@@ -78,6 +78,9 @@ endif()
 add_subdirectory ("Interface/IOManager")
 add_subdirectory ("Interface/RenderInterface")
 add_subdirectory ("Interface/ShaderCompiler")
+add_library(ShaderBuild STATIC ShaderBuild/ShaderBuild.cpp)
+target_include_directories(ShaderBuild PUBLIC ShaderBuild)
+target_link_libraries(ShaderBuild PUBLIC Rendering ShaderCompiler)
 
 # Core implementations
 add_subdirectory ("ThreadManager")
@@ -108,7 +111,7 @@ if(CA_SHADER_LIFETIME_PROBES)
   endforeach()
 endif()
 add_executable(ShaderLibraryCompiler ShaderLibraryCompiler/Main.cpp)
-target_link_libraries(ShaderLibraryCompiler PRIVATE CACore Rendering)
+target_link_libraries(ShaderLibraryCompiler PRIVATE CACore Rendering ShaderBuild)
 add_dependencies(ShaderLibraryCompiler ShaderCompilerSlang)
 
 add_executable(ShaderSpirvProbe EXCLUDE_FROM_ALL Test/ShaderParameters/SpirvProbe.cpp)
@@ -117,6 +120,9 @@ add_dependencies(ShaderSpirvProbe ShaderCompilerSlang)
 add_executable(ShaderArtifactProbe EXCLUDE_FROM_ALL Test/ShaderParameters/ArtifactProbe.cpp)
 target_link_libraries(ShaderArtifactProbe PRIVATE CACore Rendering)
 add_dependencies(ShaderArtifactProbe ShaderCompilerSlang)
+add_executable(ShaderBuildProbe EXCLUDE_FROM_ALL Test/ShaderParameters/BuildProbe.cpp)
+target_link_libraries(ShaderBuildProbe PRIVATE CACore ShaderBuild)
+add_dependencies(ShaderBuildProbe ShaderCompilerSlang)
 # The editor also presents standalone game windows. Package its copy shader in
 # the Editor library so an empty editor project needs only that library.
 set(present_shader_root "${CMAKE_CURRENT_SOURCE_DIR}/Rendering/Resources")

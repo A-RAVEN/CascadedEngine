@@ -53,8 +53,6 @@ namespace graphics_backend
 		// Set compiler manager (following D3D12ShaderResourceImporter pattern)
 		void SetCompiler(ShaderCompilerSlang::IShaderCompilerManager* compiler);
 
-		// Debug/test method
-		void Test();
 		std::string const& LastError() const { return m_LastError; }
 
 	private:
