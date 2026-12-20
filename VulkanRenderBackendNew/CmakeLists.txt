@@ -13,6 +13,7 @@ list(APPEND Source_List "${CMAKE_CURRENT_SOURCE_DIR}/private/WebRenderSpike/Vulk
 list(REMOVE_DUPLICATES Source_List)
 
 add_library(${PROJECT_NAME} MODULE ${Header_List} ${Source_List})
+target_link_libraries(${PROJECT_NAME} PRIVATE ShaderSpirv)
 
 CPMAddPackage(
   NAME VulkanMemoryAllocator

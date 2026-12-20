@@ -276,7 +276,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 ### Shader 反射与 C# 参数生成
 
-#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S11）
+#### 2026-12-19 · Slang 原生布局与双语言参数模型（S6～S13，含 S8.5，共九项，已完成 S6～S12）
 
 沿用模块管理器与 `CRenderBackend`，不新增公开 Device 或全局当前后端。C++ 与 C# 共享 Shader 逻辑声明。每种语言按实际写入契约生成转换函数，同一契约复用，CPU 表示完全兼容时直接复制。目标缓冲决定写入方式，资源按所属实例、库和代际绑定。不同后端可以同时存在，不强制统一布局，不提高驱动特性要求。
 
@@ -293,7 +293,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S9 ✅ | `snapshot-graph-shader-parameters` | S7、S8、S8.5 | 原生和 C# 在录制时冻结参数及资源。两端验证重复回放、同名库换代、实际提交前缀保活及未提交尾部回收。 |
 | S10 ✅ | `generate-native-and-managed-shader-objects` | S7、S9 | v2 清单默认生成 C#，按需增加 C++。两端验证嵌套参数和快照，原生同进程双实例及独立托管项目通过。 |
 | S11 ✅ | `generate-layout-specific-buffer-writers` | S6、S10 | 双语言按目标资源选择批量写入器，核对 160/140 步长、Tree 两种容器、矩阵和失败回滚。DXIL 8 位整数由当前编译器拒绝，仅验 SPIR-V 离线写入。 |
-| S12 | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留多维资源语义，逐入口校验最终 SPIR-V，验证 multi、mixed 取样及非法发布保护。 |
+| S12 ✅ | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留两层资源索引，规范化 Vulkan 定长资源数组。multi、mixed 两端各验证 88 个新增像素，逐入口拒绝非法字节、绑定及阶段错配。 |
 | S13 | `verify-multi-backend-shader-parameters` | S8.5、S9、S10、S11、S12 | 同进程双后端读回两条不同记录，验证单侧换代与隔离，迁移 Mesh3D 并对照深度、缺参与历史库。 |
 
 #### S1～S5 历史目标

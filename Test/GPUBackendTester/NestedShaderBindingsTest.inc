@@ -7,6 +7,9 @@ namespace nested_draw
     constexpr Mode repeat = Mode::eRepeat, mirror = Mode::eMirroredRepeat, clamp = Mode::eClampToEdge;
     constexpr std::array<Mode, 3> primary{ repeat, mirror, clamp };
     constexpr std::array<Mode, 3> secondary{ mirror, clamp, repeat };
+    using TextureIds = std::array<size_t, 12>;
+    constexpr TextureIds ordered{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    constexpr TextureIds swapped{ 0, 1, 2, 9, 4, 5, 6, 7, 8, 3, 10, 11 };
 
     // The shaders generate a full-screen triangle from SV_VertexID. This pass
     // needs no vertex upload, including when it consumes the compute output.
@@ -39,8 +42,12 @@ namespace nested_draw
     struct Fixture
     {
         TestContext& ctx;
-        std::array<ImageHandle, 5> images;
-        std::array<std::array<Pixel, 4>, 5> texels;
+        // Keep the original five S8 colors. S12 uses IDs 0..11 for the array
+        // and two independent textures for the adjacent first and last fields.
+        static constexpr std::array<uint8_t, 14> reds{
+            17, 63, 109, 155, 201, 32, 78, 124, 170, 216, 47, 93, 139, 185 };
+        std::array<ImageHandle, reds.size()> images;
+        std::array<std::array<Pixel, 4>, reds.size()> texels;
 
         void Submit(castl::shared_ptr<GPUGraph> const& graph, std::string const& name)
         {
@@ -56,27 +63,26 @@ namespace nested_draw
         explicit Fixture(TestContext& context) : ctx(context)
         {
             auto graph = castl::make_shared<GPUGraph>();
-            constexpr uint8_t reds[]{ 17, 63, 109, 155, 201 };
             constexpr uint8_t greens[]{ 23, 81, 139, 197 };
             for (size_t id = 0; id < images.size(); ++id)
             {
                 auto texture = ctx.pGPUBackend->CreateGPUTexture(
                     GPUTextureDescriptor::Create(4, 1, ETextureFormat::E_R8G8B8A8_UNORM),
                     ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
-                if (!texture) throw std::runtime_error("Missing S8 texture " + std::to_string(id));
+                if (!texture) throw std::runtime_error("Missing nested texture " + std::to_string(id));
                 images[id] = ImageHandle(texture);
                 for (size_t x = 0; x < texels[id].size(); ++x)
                     texels[id][x] = { reds[id], greens[x], 53, 255 };
                 graph->ScheduleData(images[id], texels[id]);
             }
-            Submit(graph, "S8 texture upload");
+            Submit(graph, "Nested texture upload");
         }
 
         Block Scene(cacore::NameHash const& type)
         {
             auto scene = ctx.pGPUBackend->CreateShaderStruct(type);
             if (!scene || !scene->Parameters())
-                throw std::runtime_error(std::string("Missing S8 layout for ") + type.c_str());
+                throw std::runtime_error(std::string("Missing layout for ") + type.c_str());
             return scene;
         }
 
@@ -205,6 +211,62 @@ namespace nested_draw
                 { "nested.samp[1]", Sample(ids[1], inner[1]) }, { "nested.samp[2]", Sample(ids[1], inner[2]) }
             });
         }
+
+        void Multi(char const* name, TextureIds const& ids)
+        {
+            auto scene = Scene(CANAME("S12MultiRoot"));
+            auto root = scene->Parameters()->Root();
+            BindImage(root.Field("first"), 12);
+            BindImage(root.Field("last"), 13);
+            BindSampler(root.Field("samp"), mirror);
+            for (size_t i = 0; i < 3; ++i)
+                for (size_t j = 0; j < 4; ++j)
+                    BindImage(root.Field("tex").Element(i).Element(j), ids[4 * i + j]);
+            Check(name, { CAPATH("Shaders/Test/S12Multi") }, scene, {
+                { "first", Sample(12, mirror) },
+                { "tex[0][0]", Sample(ids[0], mirror) }, { "tex[0][1]", Sample(ids[1], mirror) },
+                { "tex[0][2]", Sample(ids[2], mirror) }, { "tex[0][3]", Sample(ids[3], mirror) },
+                { "tex[1][0]", Sample(ids[4], mirror) }, { "tex[1][1]", Sample(ids[5], mirror) },
+                { "tex[1][2]", Sample(ids[6], mirror) }, { "tex[1][3]", Sample(ids[7], mirror) },
+                { "tex[2][0]", Sample(ids[8], mirror) }, { "tex[2][1]", Sample(ids[9], mirror) },
+                { "tex[2][2]", Sample(ids[10], mirror) }, { "tex[2][3]", Sample(ids[11], mirror) },
+                { "last", Sample(13, mirror) }
+            });
+        }
+
+        void Mixed(char const* name, TextureIds const& ids, std::array<Mode, 3> modes)
+        {
+            auto scene = Scene(CANAME("S12MixedRoot"));
+            auto root = scene->Parameters()->Root();
+            constexpr uint8_t lead = 11, end = 245, rough[]{ 52, 116, 180 };
+            constexpr Pixel tint[]{ { 19, 37, 55, 73 }, { 85, 103, 121, 139 }, { 151, 169, 187, 205 } };
+            root.Field("lead").Set(lead / 255.f);
+            root.Field("end").Set(end / 255.f);
+            for (size_t i = 0; i < 3; ++i)
+            {
+                auto mat = root.Field("mats").Element(i);
+                auto t = tint[i];
+                mat.Field("tint").Set(std::array<float, 4>{
+                    t[0] / 255.f, t[1] / 255.f, t[2] / 255.f, t[3] / 255.f });
+                mat.Field("rough").Set(rough[i] / 255.f);
+                BindSampler(mat.Field("samp"), modes[i]);
+                for (size_t j = 0; j < 4; ++j)
+                    BindImage(mat.Field("tex").Element(j), ids[4 * i + j]);
+            }
+            Check(name, { CAPATH("Shaders/Test/S12Mixed") }, scene, {
+                { "lead", Scalar(lead) },
+                { "mats[0].tint", tint[0] }, { "mats[0].rough", Scalar(rough[0]) },
+                { "mats[0].tex[0]", Sample(ids[0], modes[0]) }, { "mats[0].tex[1]", Sample(ids[1], modes[0]) },
+                { "mats[0].tex[2]", Sample(ids[2], modes[0]) }, { "mats[0].tex[3]", Sample(ids[3], modes[0]) },
+                { "mats[1].tint", tint[1] }, { "mats[1].rough", Scalar(rough[1]) },
+                { "mats[1].tex[0]", Sample(ids[4], modes[1]) }, { "mats[1].tex[1]", Sample(ids[5], modes[1]) },
+                { "mats[1].tex[2]", Sample(ids[6], modes[1]) }, { "mats[1].tex[3]", Sample(ids[7], modes[1]) },
+                { "mats[2].tint", tint[2] }, { "mats[2].rough", Scalar(rough[2]) },
+                { "mats[2].tex[0]", Sample(ids[8], modes[2]) }, { "mats[2].tex[1]", Sample(ids[9], modes[2]) },
+                { "mats[2].tex[2]", Sample(ids[10], modes[2]) }, { "mats[2].tex[3]", Sample(ids[11], modes[2]) },
+                { "end", Scalar(end) }
+            });
+        }
     };
 }
 
@@ -226,4 +288,9 @@ void TestNestedShaderBindings(TestContext& ctx)
     // sampler slots has a distinct sequence of expected green values.
     test.Samplers("samplers/swap-outer", { 0, 1 }, { clamp, mirror, repeat }, secondary);
     test.Samplers("samplers/swap-inner", { 0, 1 }, primary, { repeat, clamp, mirror });
+    test.Multi("multi", ordered);
+    test.Multi("multi/swap-textures", swapped);
+    test.Mixed("mixed", ordered, primary);
+    test.Mixed("mixed/swap-textures", swapped, primary);
+    test.Mixed("mixed/swap-samplers", ordered, { clamp, mirror, repeat });
 }

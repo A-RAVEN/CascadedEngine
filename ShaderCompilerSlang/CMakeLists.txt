@@ -3,7 +3,17 @@ set(PROJECT_NAME ShaderCompilerSlang)
 file(GLOB_RECURSE Source_List "*.cpp")
 file(GLOB_RECURSE Header_List "*.h")
 
+# Standalone component shared by the compiler and the Vulkan import boundary.
+list(FILTER Source_List EXCLUDE REGEX "/Spirv/")
+find_path(CA_SPIRV_HEADERS spirv-tools/libspirv.hpp HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
+find_library(CA_SPIRV_TOOLS SPIRV-Tools HINTS "$ENV{VULKAN_SDK}/Lib" REQUIRED)
+find_library(CA_SPIRV_TOOLS_DEBUG SPIRV-Toolsd HINTS "$ENV{VULKAN_SDK}/Lib" REQUIRED)
+add_library(ShaderSpirv STATIC Spirv/ShaderSpirv.cpp Spirv/ProgramValidation.cpp)
+target_include_directories(ShaderSpirv PUBLIC Spirv PRIVATE "${CA_SPIRV_HEADERS}")
+target_link_libraries(ShaderSpirv PRIVATE Rendering optimized "${CA_SPIRV_TOOLS}" debug "${CA_SPIRV_TOOLS_DEBUG}")
+
 add_library(${PROJECT_NAME} MODULE ${Header_List} ${Source_List})
+target_link_libraries(${PROJECT_NAME} PRIVATE ShaderSpirv)
 
 set(SLANG_SDK_VERSION 2026.24.2)
 CPMAddPackage(

@@ -16,6 +16,7 @@
 #include "TestPrint.h"
 #include "ParameterLayout.h"
 #include "LinkedTargetLayout.h"
+#include <ShaderSpirv.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 
@@ -1456,6 +1457,12 @@ namespace ShaderCompilerSlang
 					return;
 				ShaderReflectionData reflectionData = {};
 
+				if (outputTargetResult.targetType != EShaderTargetType::eHLSL)
+				{
+					auto target = outputTargetResult.targetType;
+					m_TargetLayouts.emplace(target, target_layout::Build(layout,
+						target == EShaderTargetType::eSpirV ? "spirv" : "dxil"));
+				}
 				int entryPointCount = layout->getEntryPointCount();
 				outputTargetResult.programs.reserve(entryPointCount);
 				EShaderTypeFlags shaderTypeFlags = 0;
@@ -1469,17 +1476,8 @@ namespace ShaderCompilerSlang
 					if (!checkStage(SLANG_SUCCEEDED(codeStatus) && kernelBlob && kernelBlob->getBufferSize(),
 						"Slang produced no entry-point code"))
 						return;
-					if (parameterLayout) continue;
-					ShaderProgramData outProgramData = {};
-					auto metadataStatus = linkedProgram->getEntryPointMetadata(
-						entryPointIndex,
-						targetIndex,
-						&entryPointMetaDatas[entryPointIndex]
-						, diagnostics.writeRef());
-					if (!checkStage(SLANG_SUCCEEDED(metadataStatus) && entryPointMetaDatas[entryPointIndex],
-						"Slang produced no entry-point metadata"))
-						return;
 					auto entryPointRef = layout->getEntryPointByIndex(entryPointIndex);
+					ShaderProgramData outProgramData = {};
 					auto shaderStage = entryPointRef->getStage();
 					switch (shaderStage)
 					{
@@ -1546,14 +1544,35 @@ namespace ShaderCompilerSlang
 						outProgramData.shaderType = ECompileShaderType::eMax;
 						break;
 					}
-					
-
-
+					std::span<const uint8_t> bytes(static_cast<const uint8_t*>(kernelBlob->getBufferPointer()),
+						kernelBlob->getBufferSize());
+					std::vector<uint8_t> lowered;
+					if (outputTargetResult.targetType == EShaderTargetType::eSpirV)
+					{
+						try
+						{
+							lowered = shader_spirv::Lower(bytes);
+							bytes = lowered;
+							shader_spirv::ValidateProgram(bytes, entryPointRef->getName(),
+								outProgramData.shaderType, m_TargetLayouts.at(outputTargetResult.targetType));
+						}
+						catch (std::exception const& error)
+						{
+							throw std::runtime_error(std::string("SPIR-V entry ") + entryPointRef->getName() +
+								": " + error.what());
+						}
+					}
+					if (parameterLayout) continue;
+					auto metadataStatus = linkedProgram->getEntryPointMetadata(
+						entryPointIndex,
+						targetIndex,
+						&entryPointMetaDatas[entryPointIndex]
+						, diagnostics.writeRef());
+					if (!checkStage(SLANG_SUCCEEDED(metadataStatus) && entryPointMetaDatas[entryPointIndex],
+						"Slang produced no entry-point metadata"))
+						return;
 					outProgramData.entryPointName = entryPointRef->getName();
-					outProgramData.data.resize(kernelBlob->getBufferSize());
-					memcpy(outProgramData.data.data(), kernelBlob->getBufferPointer(), kernelBlob->getBufferSize());
-
-					//CA_LOG("Debug: {}\n", (char*)outProgramData.data.data());
+					outProgramData.data.assign(bytes.begin(), bytes.end());
 					outputTargetResult.programs.push_back(outProgramData);
 
 					if (outProgramData.shaderType == ECompileShaderType::eVert)
@@ -1571,12 +1590,6 @@ namespace ShaderCompilerSlang
 				}
 
 
-				if (outputTargetResult.targetType != EShaderTargetType::eHLSL)
-				{
-					auto target = outputTargetResult.targetType;
-					m_TargetLayouts.emplace(target, target_layout::Build(layout,
-						target == EShaderTargetType::eSpirV ? "spirv" : "dxil"));
-				}
 				if (parameterLayout)
 				{
 					if (!entryPointCount) throw std::runtime_error("No shader entry points");

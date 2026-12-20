@@ -984,7 +984,10 @@ def _compile_env_by_root(entries: list[dict]) -> dict[str, list[str]]:
         root = entry[2]
         if root in by_root:
             continue
-        env = _env_for_root(entries, root)
+        # ShaderSpirv is a separate static target under the same directory.
+        # Keep the generated include path stable and use only the plugin's TUs.
+        source_root = "ShaderCompilerSlang/private" if root == "ShaderCompilerSlang" else root
+        env = _env_for_root(entries, source_root)
         if env:
             by_root[root] = env
     return by_root

@@ -1,7 +1,9 @@
 #include <ShaderLibraryArtifact.h>
+#include <ShaderSpirv.h>
 #include <ShaderLibrary/ShaderImporter_Vulkan.h>
 #include <ShaderLibrary/VulkanBindingType.h>
 #include <algorithm>
+#include <set>
 #include <CAResource/ResourceManagingSystem.h>
 #include <CAResource/SingleResourceProductions.h>
 #include <CASTL/CAUnorderedSet.h>
@@ -439,8 +441,24 @@ namespace graphics_backend
 									shaderInfo.shaderBindingInfo = ConstructShaderDescriptorInfo(sourceName.c_str(), shaderInfo.reflectionData);
 
 									// Task 4.8: Populate m_ShaderPrograms[shaHash]
+									auto const& layout = descriptions.at(sourceName);
+									if (result.programs.size() != layout.entries.size())
+										throw std::runtime_error(sourceName + ": SPIR-V entry count mismatch");
+									std::set<std::pair<ECompileShaderType, std::string>> seen;
 									for (auto& program : result.programs)
 									{
+										try
+										{
+											if (!seen.emplace(program.shaderType, program.entryPointName.c_str()).second)
+												throw std::runtime_error("Duplicate SPIR-V entry");
+											shader_spirv::ValidateProgram({program.data.data(), program.data.size()},
+												program.entryPointName.c_str(), program.shaderType, layout);
+										}
+										catch (std::exception const& error)
+										{
+											throw std::runtime_error(sourceName + ": SPIR-V entry " +
+												program.entryPointName.c_str() + ": " + error.what());
+										}
 										auto shaHash = cahash::getHash<cahash::sha256_hash>(
 											program.data.data(),
 											program.data.size());
@@ -452,16 +470,9 @@ namespace graphics_backend
 											VulkanShaderCode shaderCode;
 											shaderCode.shaderType = program.shaderType;
 
-											// Convert SPIR-V data to uint32_t vector
-											// F44: vkCreateShaderModule requires codeSize to be a multiple of 4 —
-											// size the buffer up to the next 4-byte boundary and zero-pad.
-											// Copying dataSize bytes into a (dataSize/4)-element buffer would
-											// overflow when dataSize is not a multiple of 4.
-											size_t dataSize = program.data.size();
-											size_t codeBytes = (dataSize + 3u) & ~size_t(3u);
-											shaderCode.spirvCode.assign(codeBytes / sizeof(uint32_t), 0u);
-											if (dataSize > 0)
-												memcpy(shaderCode.spirvCode.data(), program.data.data(), dataSize);
+											// Validation rejects partial words. Publish exactly the checked bytes.
+											shaderCode.spirvCode.resize(program.data.size() / sizeof(uint32_t));
+											memcpy(shaderCode.spirvCode.data(), program.data.data(), program.data.size());
 
 											found = shaderLibrary->m_ShaderPrograms.insert(
 												castl::make_pair(shaHash, castl::move(shaderCode))).first;

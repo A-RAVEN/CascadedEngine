@@ -110,6 +110,10 @@ endif()
 add_executable(ShaderLibraryCompiler ShaderLibraryCompiler/Main.cpp)
 target_link_libraries(ShaderLibraryCompiler PRIVATE CACore Rendering)
 add_dependencies(ShaderLibraryCompiler ShaderCompilerSlang)
+
+add_executable(ShaderSpirvProbe EXCLUDE_FROM_ALL Test/ShaderParameters/SpirvProbe.cpp)
+target_link_libraries(ShaderSpirvProbe PRIVATE CACore Rendering ShaderSpirv)
+add_dependencies(ShaderSpirvProbe ShaderCompilerSlang)
 # The editor also presents standalone game windows. Package its copy shader in
 # the Editor library so an empty editor project needs only that library.
 set(present_shader_root "${CMAKE_CURRENT_SOURCE_DIR}/Rendering/Resources")

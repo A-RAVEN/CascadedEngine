@@ -275,9 +275,6 @@ def check_cases(binary, base, target, backend):
             check_boundary(doc["layout"], target)
         exported = doc["targetLayout"]
         check_case(name, exported)
-        if name in ("multi", "mixed"):
-            print(target, name, "reflection only, array dimensions and ranges verified")
-            continue
         assets = project / "assets"
         invoke(binary, binary.parent / (backend + "RenderBackend.dll"), content, assets)
         payload, _ = artifact(assets, backend)

@@ -103,7 +103,7 @@ def compile_consumer(source, text, args, negative=True):
             print(detail)
 
 
-def check_managed(folder, binary, negative):
+def check_managed(folder, binary, negative, consumer=CS):
     assembly = escape(str(binary / "Scripting.Managed.dll"))
     (folder / "Consumer.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -117,10 +117,10 @@ def check_managed(folder, binary, negative):
 </Project>
 """, encoding="utf8")
     build = ["dotnet", "build", "Consumer.csproj", "--no-incremental", "--nologo", "-v:q"]
-    compile_consumer(folder / "Consumer.cs", CS, build, negative)
+    compile_consumer(folder / "Consumer.cs", consumer, build, negative)
 
 
-def check_native(folder, binary):
+def check_native(folder, binary, consumer=CPP, negative=True):
     # Reuse the public dependency include directories, without tester sources,
     # precompiled headers, generated bindings, a project DLL or /clr.
     entries = json.loads((binary.parent / "compile_commands.json").read_bytes())
@@ -135,7 +135,7 @@ def check_native(folder, binary):
     args = ["cl.exe", "/nologo", "/c", "/std:c++20", "/EHsc", "/Zc:preprocessor", "/utf-8",
             "/bigobj", "/MD", "/DNOMINMAX=1", "/DUSING_EASTL=0", "/DFMT_SHARED",
             *includes, "Consumer.cpp"]
-    compile_consumer(folder / "Consumer.cpp", CPP, args)
+    compile_consumer(folder / "Consumer.cpp", consumer, args, negative)
 
 
 def snapshot(paths):
