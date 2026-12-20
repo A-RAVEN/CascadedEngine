@@ -619,6 +619,30 @@ namespace ShaderCompilerSlang
 		ShaderReflectionData m_ReflectionData;
 	};
 
+	// This envelope is a build artifact, not part of the shLib wire format.
+	enum class ShaderCompileMode { Runtime, Parameters, Combined };
+
+	struct ShaderCompileArtifact
+	{
+		ShaderCompileTargetResult result{};
+		target_layout::Layout layout;
+		std::string parameterLayout;
+		std::vector<std::string> modules;
+		std::map<std::string, std::string> macros;
+	};
+
+	struct ShaderTargetTrace
+	{
+		EShaderTargetType target;
+		uint32_t layoutCalls = 0;
+		std::vector<std::string> entryCalls;
+	};
+	struct ShaderCompileTrace
+	{
+		uint32_t links = 0;
+		std::vector<ShaderTargetTrace> targets;
+	};
+
 	class IShaderCompiler
 	{
 	public:
@@ -639,6 +663,9 @@ namespace ShaderCompilerSlang
 		// reflection tables and remains valid until EndCompileTask.
 		virtual target_layout::Layout const& GetTargetLayout(EShaderTargetType target) const = 0;
 		virtual std::string CompileLayout() = 0;
+		// All requested targets or none. Returned values outlive the compiler task.
+		virtual std::vector<ShaderCompileArtifact> CompileArtifacts(ShaderCompileMode mode) = 0;
+		virtual ShaderCompileTrace const& GetCompileTrace() const = 0;
 	};
 
 	class IShaderCompilerManager

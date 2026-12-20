@@ -117,26 +117,32 @@ namespace ShaderCompilerSlang
 		{
 		}
 
-		virtual void Compile() override
+		void Compile() override { Run(ShaderCompileMode::Runtime); }
+
+		std::vector<ShaderCompileArtifact> CompileArtifacts(ShaderCompileMode mode) override
 		{
-			try { DoCompile(); }
-			catch (std::exception const& error) { m_ErrorList.emplace_back(error.what()); }
+			Run(mode);
+			return m_Artifacts;
 		}
 
-		// Tool-only reflection uses the same session, link and code generation as the library importer.
+		ShaderCompileTrace const& GetCompileTrace() const override { return m_Trace; }
+
 		target_layout::Layout const& GetTargetLayout(EShaderTargetType target) const override
 		{
-			return m_TargetLayouts.at(target);
+			for (auto const& artifact : m_Artifacts)
+				if (artifact.result.targetType == target && !artifact.layout.target.empty())
+					{
+					m_LayoutBorrowed = true;
+					return artifact.layout;
+				}
+			throw std::out_of_range("No compiled layout for this target");
 		}
 
 		std::string CompileLayout() override
 		{
-			if (m_TargetDescs.size() != 1) throw std::runtime_error("Expected one reflection target");
-			std::string json;
-			DoCompile(&json);
+			Run(ShaderCompileMode::Parameters, true);
 			if (HasError()) throw std::runtime_error(GetDiagnostics().c_str());
-			if (json.empty()) throw std::runtime_error("No parameter layout");
-			return json;
+			return m_Artifacts.at(0).parameterLayout;
 		}
 
 		virtual void const* GetOutputData(int entryPointID, uint64_t& dataSize) const override
@@ -146,7 +152,10 @@ namespace ShaderCompilerSlang
 
 		virtual castl::vector<ShaderCompileTargetResult> GetResults() const override
 		{
-			return m_CompileResults;
+			castl::vector<ShaderCompileTargetResult> results;
+			for (auto const& artifact : m_Artifacts)
+				if (!artifact.result.programs.empty()) results.push_back(artifact.result);
+			return results;
 		}
 
 		virtual bool HasError() const override
@@ -178,8 +187,10 @@ namespace ShaderCompilerSlang
 		castl::map<castl::string, castl::string> m_Macros;
 		castl::vector<castl::string> m_ModuleNames;
 		castl::vector<castl::string> m_ErrorList;
-		std::map<EShaderTargetType, target_layout::Layout> m_TargetLayouts;
-		castl::vector<ShaderCompileTargetResult> m_CompileResults;
+		std::vector<ShaderCompileArtifact> m_Artifacts;
+		std::vector<std::vector<ShaderCompileArtifact>> m_BorrowedBatches;
+		mutable bool m_LayoutBorrowed = false;
+		ShaderCompileTrace m_Trace;
 		castl::vector<CompilerOptionEntry> m_CompilerOptionEntries = { 
 			CompilerOptionEntry{ CompilerOptionName::VulkanUseEntryPointName , CompilerOptionValue{ CompilerOptionValueKind::Int, 1 }} ,
 			CompilerOptionEntry{ CompilerOptionName::EmitSpirvDirectly , CompilerOptionValue{ CompilerOptionValueKind::Int, 1 }} ,
@@ -194,6 +205,8 @@ namespace ShaderCompilerSlang
 		void PushTarget(SlangCompileTarget targetType, const char* profileStr)
 		{
 			
+			for (auto const& existing : m_TargetDescs)
+				if (existing.format == targetType) return;
 			TargetDesc targetDesc = {};
 			targetDesc.format = targetType;
 			targetDesc.profile = m_Session->findProfile(profileStr);
@@ -1341,7 +1354,52 @@ namespace ShaderCompilerSlang
 			}
 		}
 
-		void DoCompile(std::string* parameterLayout = nullptr)
+		static char const* TargetName(SlangCompileTarget format)
+		{
+			switch (format)
+			{
+			case SLANG_SPIRV: return "spirv";
+			case SLANG_DXIL: return "dxil";
+			case SLANG_HLSL: return "hlsl";
+			default: return "unknown";
+			}
+		}
+
+		void Run(ShaderCompileMode mode, bool singleTarget = false)
+		{
+			// Existing layout references stay valid through EndCompileTask, including on failure.
+			if (m_LayoutBorrowed)
+			{
+				m_BorrowedBatches.push_back(std::move(m_Artifacts));
+				m_LayoutBorrowed = false;
+			}
+			m_Artifacts.clear();
+			m_ErrorList.clear();
+			m_Trace = {};
+			m_CompileSession.setNull();
+			std::vector<ShaderCompileArtifact> pending;
+			try
+			{
+				if (singleTarget && m_TargetDescs.size() != 1)
+					throw std::runtime_error("Expected one reflection target");
+				if (m_TargetDescs.empty()) throw std::invalid_argument("Missing compile target");
+				DoCompile(mode, pending);
+				if (!HasError() && pending.size() != m_TargetDescs.size())
+					throw std::runtime_error("Incomplete target results");
+			}
+			catch (std::exception const& error) { m_ErrorList.emplace_back(error.what()); }
+			if (!HasError())
+				m_Artifacts = std::move(pending);
+			else
+			{
+				castl::string context = "Shader compile request";
+				for (auto const& module : m_ModuleNames) context += " " + module;
+				for (auto const& target : m_TargetDescs) context += castl::string(" ") + TargetName(target.format);
+				m_ErrorList.push_back(std::move(context));
+			}
+		}
+
+		void DoCompile(ShaderCompileMode mode, std::vector<ShaderCompileArtifact>& pending)
 		{
 			std::vector<const char*> searchPaths;
 			searchPaths.resize(m_SearchPaths.size());
@@ -1425,15 +1483,18 @@ namespace ShaderCompilerSlang
 				return;
 
 			Slang::ComPtr<IComponentType> linkedProgram;
+			++m_Trace.links;
 			auto linkStatus = program->link(linkedProgram.writeRef(), diagnostics.writeRef());
 			if (!checkStage(SLANG_SUCCEEDED(linkStatus) && linkedProgram, "Slang could not link the shader program"))
 				return;
-			m_CompileResults.clear();
-			m_TargetLayouts.clear();
-			m_CompileResults.reserve(m_TargetDescs.size());
+			pending.reserve(m_TargetDescs.size());
 			for (int targetIndex = 0; targetIndex < m_TargetDescs.size(); ++targetIndex)
 			{
-				ShaderCompileTargetResult outputTargetResult = {};
+				auto& artifact = pending.emplace_back();
+				for (auto const& module : m_ModuleNames) artifact.modules.emplace_back(module.c_str());
+				for (auto const& [name, value] : m_Macros)
+					if (!value.empty()) artifact.macros.emplace(name.c_str(), value.c_str());
+				auto& outputTargetResult = artifact.result;
 				switch (m_TargetDescs[targetIndex].format)
 				{
 					case SlangCompileTarget::SLANG_SPIRV:
@@ -1452,6 +1513,8 @@ namespace ShaderCompilerSlang
 						break;
 					}
 				}
+				auto& trace = m_Trace.targets.emplace_back(ShaderTargetTrace{outputTargetResult.targetType});
+				++trace.layoutCalls;
 				slang::ProgramLayout* layout = linkedProgram->getLayout(targetIndex, diagnostics.writeRef());
 				if (!checkStage(layout != nullptr, "Slang could not reflect the shader program"))
 					return;
@@ -1460,23 +1523,27 @@ namespace ShaderCompilerSlang
 				if (outputTargetResult.targetType != EShaderTargetType::eHLSL)
 				{
 					auto target = outputTargetResult.targetType;
-					m_TargetLayouts.emplace(target, target_layout::Build(layout,
-						target == EShaderTargetType::eSpirV ? "spirv" : "dxil"));
+					artifact.layout = target_layout::Build(layout,
+						target == EShaderTargetType::eSpirV ? "spirv" : "dxil");
 				}
+				else if (mode == ShaderCompileMode::Combined)
+					throw std::runtime_error("hlsl has no target layout for a combined build");
 				int entryPointCount = layout->getEntryPointCount();
 				outputTargetResult.programs.reserve(entryPointCount);
 				EShaderTypeFlags shaderTypeFlags = 0;
+				std::vector<Slang::ComPtr<slang::IMetadata>> metadataOwners(entryPointCount);
 				castl::vector<slang::IMetadata*> entryPointMetaDatas;
 				entryPointMetaDatas.resize(entryPointCount);
 				for (int entryPointIndex = 0; entryPointIndex < entryPointCount; ++entryPointIndex)
 				{
 					Slang::ComPtr<IBlob> kernelBlob;
+					auto entryPointRef = layout->getEntryPointByIndex(entryPointIndex);
+					trace.entryCalls.emplace_back(entryPointRef->getName());
 					auto codeStatus = linkedProgram->getEntryPointCode(
 						entryPointIndex, targetIndex, kernelBlob.writeRef(), diagnostics.writeRef());
 					if (!checkStage(SLANG_SUCCEEDED(codeStatus) && kernelBlob && kernelBlob->getBufferSize(),
 						"Slang produced no entry-point code"))
 						return;
-					auto entryPointRef = layout->getEntryPointByIndex(entryPointIndex);
 					ShaderProgramData outProgramData = {};
 					auto shaderStage = entryPointRef->getStage();
 					switch (shaderStage)
@@ -1554,7 +1621,7 @@ namespace ShaderCompilerSlang
 							lowered = shader_spirv::Lower(bytes);
 							bytes = lowered;
 							shader_spirv::ValidateProgram(bytes, entryPointRef->getName(),
-								outProgramData.shaderType, m_TargetLayouts.at(outputTargetResult.targetType));
+								outProgramData.shaderType, artifact.layout);
 						}
 						catch (std::exception const& error)
 						{
@@ -1562,12 +1629,13 @@ namespace ShaderCompilerSlang
 								": " + error.what());
 						}
 					}
-					if (parameterLayout) continue;
+					if (mode == ShaderCompileMode::Parameters) continue;
 					auto metadataStatus = linkedProgram->getEntryPointMetadata(
 						entryPointIndex,
 						targetIndex,
-						&entryPointMetaDatas[entryPointIndex]
+						metadataOwners[entryPointIndex].writeRef()
 						, diagnostics.writeRef());
+					entryPointMetaDatas[entryPointIndex] = metadataOwners[entryPointIndex].get();
 					if (!checkStage(SLANG_SUCCEEDED(metadataStatus) && entryPointMetaDatas[entryPointIndex],
 						"Slang produced no entry-point metadata"))
 						return;
@@ -1590,11 +1658,12 @@ namespace ShaderCompilerSlang
 				}
 
 
-				if (parameterLayout)
+				if (mode != ShaderCompileMode::Runtime)
 				{
 					if (!entryPointCount) throw std::runtime_error("No shader entry points");
-					*parameterLayout = parameter_layout::Reflect(layout);
-					return;
+					artifact.parameterLayout = parameter_layout::Reflect(layout);
+					if (artifact.parameterLayout.empty()) throw std::runtime_error("No parameter layout");
+					if (mode == ShaderCompileMode::Parameters) continue;
 				}
 
 				BindingData bindingData;
@@ -1631,7 +1700,7 @@ namespace ShaderCompilerSlang
 				}
 				outputTargetResult.m_ReflectionData = reflectionData;
 				outputTargetResult.shaderTypeFlags = shaderTypeFlags;
-				m_CompileResults.push_back(outputTargetResult);
+
 			}
 		}
 
@@ -1644,8 +1713,10 @@ namespace ShaderCompilerSlang
 			m_Macros.clear();
 			m_ModuleNames.clear();
 			m_ErrorList.clear();
-			m_TargetLayouts.clear();
-			m_CompileResults.clear();
+			m_Artifacts.clear();
+			m_BorrowedBatches.clear();
+			m_LayoutBorrowed = false;
+			m_Trace = {};
 		}
 
 	};

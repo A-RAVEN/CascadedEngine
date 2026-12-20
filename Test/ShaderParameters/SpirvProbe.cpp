@@ -51,11 +51,25 @@ namespace
         target_layout::Layout const& GetTargetLayout(EShaderTargetType t) const override { return compiler->GetTargetLayout(t); }
         std::string CompileLayout() override { return compiler->CompileLayout(); }
 
+        std::vector<ShaderCompileArtifact> CompileArtifacts(ShaderCompileMode mode) override
+        {
+            auto items = compiler->CompileArtifacts(mode);
+            for (auto& item : items) CapturePrograms(item.result);
+            return items;
+        }
+        ShaderCompileTrace const& GetCompileTrace() const override { return compiler->GetCompileTrace(); }
+
         castl::vector<ShaderCompileTargetResult> GetResults() const override
         {
             auto result = compiler->GetResults();
             if (result.size() != 1 || result[0].programs.empty()) throw std::runtime_error("Missing entry programs");
-            auto& entries = result[0].programs;
+            CapturePrograms(result[0]);
+            return result;
+        }
+
+        void CapturePrograms(ShaderCompileTargetResult& item) const
+        {
+            auto& entries = item.programs;
             if (!replacement.empty() && (entries.size() != 2 ||
                 entries[0].entryPointName != "vert" || entries[1].entryPointName != "frag"))
                 throw std::runtime_error("Expected vert then frag");
@@ -71,7 +85,6 @@ namespace
                 Save(directory / name, {entry.data.data(), entry.data.size()});
                 std::cout << "candidate " << name << " bytes=" << entry.data.size() << std::endl;
             }
-            return result;
         }
     };
 

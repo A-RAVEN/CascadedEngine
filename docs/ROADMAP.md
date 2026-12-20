@@ -296,13 +296,13 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S12 ✅ | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留两层资源索引，规范化 Vulkan 定长资源数组。multi、mixed 两端各验证 88 个新增像素，逐入口拒绝非法字节、绑定及阶段错配。 |
 | S13 ✅ | `verify-multi-backend-shader-parameters` | S8.5、S9、S10、S11、S12 | C++ 与 C# 在同一进程按 160/140 步长绘制。换代与释放互相隔离，Mesh3D 迁移后两端图像一致，历史库和异路径项目继续可用。 |
 
-#### S14～S18 · Shader 编译、增量构建与编辑器重载（已立项，待实施）
+#### S14～S18 · Shader 编译、增量构建与编辑器重载（已完成 S14）
 
 本批按 S14 → S15 → S16 → S17 → S18 顺序推进。S16 完成单次构建内的编译复用，S17 让复用跨越多次构建，S18 以开发者保存文件后在同一编辑器会话看到画面更新为交付目标。
 
 | 编号 | OpenSpec change | 前置 | 交付目标 |
 | --- | --- | --- | --- |
-| S14 | [`unify-shader-compile-artifacts`](../openspec/changes/unify-shader-compile-artifacts/proposal.md) | S13 | 统一一次编译交付的入口字节码、运行时反射和参数布局。编译器归还后仍能使用结果。 |
+| S14 ✅ | [`unify-shader-compile-artifacts`](../openspec/changes/archive/2026-12-20-unify-shader-compile-artifacts/proposal.md) | S13 | 统一一次编译交付的入口字节码、运行时反射和参数布局。编译器归还后仍能使用结果。 |
 | S15 | [`centralize-shader-library-builds`](../openspec/changes/centralize-shader-library-builds/proposal.md) | S14 | 由 ShaderBuild 统一收集和编译模块，两端各自装配库，保留原命令、库格式和发布校验。 |
 | S16 | [`share-shader-artifacts-with-codegen`](../openspec/changes/share-shader-artifacts-with-codegen/proposal.md) | S15 | 让项目 CodeGen 和库装配复用同一批结果。Mesh3D 双清单与双库冷构建只需每个目标各编译一次 SceneColor。 |
 | S17 | [`cache-shader-build-dependencies`](../openspec/changes/cache-shader-build-dependencies/proposal.md) | S16 | 跨进程复用依赖与编译结果。无变化时零次 Slang 编译，改动传递依赖只重编受影响项。 |
