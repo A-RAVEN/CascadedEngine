@@ -27,7 +27,8 @@ public sealed class SceneComponentRegistry
     private readonly Dictionary<Type, SceneComponentCodec> types = new();
     private bool closed;
 
-    public static SceneComponentRegistry Current => GameAssembly.Components ??
+    public static SceneComponentRegistry Active => GameAssembly.Components;
+    public static SceneComponentRegistry Current => Active ??
         throw new InvalidOperationException("No active project components.");
     public IReadOnlyCollection<SceneComponentCodec> Items => ids.Values;
     public SceneComponentCodec Find(string id) => ids.GetValueOrDefault(id);
@@ -77,6 +78,7 @@ public abstract class SceneComponentCodec
     public int Version { get; }
     public string Provider { get; }
     public IReadOnlyList<FieldDescription> Fields { get; }
+    internal abstract bool Equivalent(JsonElement before, JsonElement after);
     public abstract byte[] DefaultData();
     public abstract void Validate(JsonElement data);
     public abstract byte[] WithField(JsonElement data, string field, JsonElement value);
@@ -106,6 +108,14 @@ public sealed class SceneComponentCodec<T> : SceneComponentCodec where T : struc
         return value;
     }
 
+    internal override bool Equivalent(JsonElement before, JsonElement after)
+    {
+        var left = Decode(before);
+        var right = Decode(after);
+        foreach (var field in fields.Values)
+            if (!field.Equivalent(left, right)) return false;
+        return true;
+    }
     public override byte[] DefaultData() => Encode(create());
     public override void Validate(JsonElement data) => Decode(data);
 
@@ -169,6 +179,7 @@ public abstract class ComponentField<T>
 {
     internal ComponentField(FieldDescription description) => Description = description;
     internal FieldDescription Description { get; }
+    internal abstract bool Equivalent(T left, T right);
     internal abstract T Read(T value, JsonElement json);
     internal abstract void Write(Utf8JsonWriter writer, T value);
 }
@@ -182,6 +193,7 @@ public sealed class ComponentField<T,V> : ComponentField<T>
     public ComponentField(string key, FieldFormat<V> format, Func<T,V> get, Func<T,V,T> set)
         : base(new(key, format.Kind, format.Options)) => (this.format, Get, Set) = (format, get, set);
 
+    internal override bool Equivalent(T left, T right) => EqualityComparer<V>.Default.Equals(Get(left), Get(right));
     internal override T Read(T value, JsonElement json) => Set(value, format.Read(json));
     internal override void Write(Utf8JsonWriter writer, T value) => format.Write(writer, Get(value));
 }

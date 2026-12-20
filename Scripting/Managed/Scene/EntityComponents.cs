@@ -45,6 +45,28 @@ public sealed partial class Entity
 
     internal SceneComponentData FindComponent(string id) => Components.FirstOrDefault(c => c.Id == id);
 
+    private static SceneComponentCodec Require(string id, SceneComponentRegistry registry) =>
+        (registry ?? SceneComponentRegistry.Current).Find(id) ??
+        throw new InvalidOperationException($"Unknown component '{id}'.");
+
+    public void AddDefaultComponent(string id, SceneComponentRegistry registry = null)
+    {
+        var codec = Require(id, registry);
+        if (FindComponent(id) != null) throw new InvalidOperationException($"{Id}: duplicate {id}.");
+        AddComponent(codec, codec.DefaultData());
+    }
+
+    public bool SetComponentField(string id, string key, JsonElement value, SceneComponentRegistry registry = null)
+    {
+        var codec = Require(id, registry);
+        var record = FindComponent(id);
+        if (record?.Version != codec.Version) throw new InvalidOperationException($"{Id}: incompatible {id}.");
+        return SetComponent(codec, codec.WithField(record.Data, key, value));
+    }
+
+    public bool RemoveComponent(string id, SceneComponentRegistry registry = null) =>
+        RemoveComponent(Require(id, registry));
+
     public void AddComponent<T>(T value, SceneComponentRegistry registry = null) where T : struct
     {
         var codec = (registry ?? SceneComponentRegistry.Current).Get<T>();
@@ -83,8 +105,7 @@ public sealed partial class Entity
         var previous = FindComponent(codec.Id);
         if (previous?.Version != codec.Version) throw new InvalidOperationException($"{Id}: incompatible {codec.Id}.");
         var record = SceneComponentData.Create(codec, bytes);
-        codec.Validate(record.Data);
-        if (previous.Data.GetRawText() == record.Data.GetRawText()) return false;
+        if (codec.Equivalent(previous.Data, record.Data)) return false;
         InitializeComponents(Components.Select(c => c == previous ? record : c));
         return true;
     }

@@ -13,7 +13,7 @@ public sealed class ComponentProbe : IGameScript, IProjectSceneComponents
     {
         var name = FixtureVersion.Name;
         if (name != "SceneBad") Cascaded.Generated.Fixture.Counter.SceneComponents.Register(registry);
-        if (name != "SceneA") Cascaded.Generated.Fixture.Sampler.SceneComponents.Register(registry);
+        if (name is not ("SceneA" or "SceneLost")) Cascaded.Generated.Fixture.Sampler.SceneComponents.Register(registry);
         Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
     }
     public void OnEngineReady() { }
@@ -29,6 +29,17 @@ public sealed class ComponentProbe : IGameScript, IProjectSceneComponents
             Environment.SetEnvironmentVariable("CA_SCENE_STORAGE", null);
             Storage();
             Environment.SetEnvironmentVariable("CA_SCENE_STORED", "v4,11,22,77,v3");
+        }
+        if (update.Play != null && Environment.GetEnvironmentVariable("CA_BODY_PLAY") is string id)
+        {
+            Environment.SetEnvironmentVariable("CA_BODY_PLAY", null);
+            var chosen = SceneRuntime.Active.Entities.Single(e => e.Id == id);
+            Body body = chosen.GetComponent<Body>();
+            int layer = body.Layer;
+            body.Layer = -64;
+            chosen.SetComponent(body);
+            Environment.SetEnvironmentVariable("CA_BODY_VALUE", FormattableString.Invariant(
+                $"{chosen.Id},{layer},{chosen.GetComponent<Body>().Layer},{chosen.GetComponent<B.BoxCollider>().Layer}"));
         }
         if (update.Play != null && Environment.GetEnvironmentVariable("CA_SCENE_PLAY") == "1")
         {

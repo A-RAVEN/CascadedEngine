@@ -88,5 +88,9 @@ namespace imgui_display
 		virtual bool Selectable(castl::string const& label, bool selected) = 0;
 		virtual void SameLine() = 0;
 		virtual void SeparatorText(castl::string const& label) = 0;
+
+		// Enter commits. Read the accepted UTF-8 text before the next InputTextOnEnter.
+		virtual bool InputTextOnEnter(castl::string const& label, castl::string const& value) = 0;
+		virtual castl::string AcceptedText() const = 0;
 	};
 }

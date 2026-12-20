@@ -57,18 +57,21 @@ public sealed class EditorModuleProbe : IGameScript
             Environment.SetEnvironmentVariable("CASCADED_GAME_MODULE_BAD_UPDATE", "failed play dispatched an update");
 
         if (Environment.GetEnvironmentVariable("CASCADED_GAME_MODULE_COLLECT") != "1" &&
-            Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") != "1") return;
+            Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") is not ("1" or "zone")) return;
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
         var versions = (Dictionary<string, List<WeakReference>>)AppContext.GetData(ContextKey);
         string Alive(string version) => versions.TryGetValue(version, out var references)
             ? references.Exists(reference => reference.IsAlive).ToString() : "missing";
-        if (Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") == "1")
+        if (Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") is "1" or "zone")
         {
             string scenes = $"{Alive("SceneA")},{Alive("SceneBad")},{Alive("SceneFixed")}";
             Environment.SetEnvironmentVariable("CA_SCENE_CONTEXTS", scenes);
-            if (scenes == "False,False,True") Environment.SetEnvironmentVariable("CA_SCENE_COLLECT", null);
+            Environment.SetEnvironmentVariable("CA_ZONE_CONTEXT", Alive("SceneLost"));
+            if (scenes == "False,False,True" &&
+                (Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") != "zone" || Alive("SceneLost") == "False"))
+                Environment.SetEnvironmentVariable("CA_SCENE_COLLECT", null);
             return;
         }
         string contexts = $"{Alive("A")},{Alive("Rejected")},{Alive("B")}";
@@ -82,7 +85,7 @@ public sealed class EditorModuleProbe : IGameScript
 """
 
 
-def verify_trace(trace, scene=False):
+def verify_trace(trace, scene=False, inspector=False):
     sections = {"initial-idle": []}
     phase = "initial-idle"
     for line in trace.read_text(encoding="utf-8").splitlines():
@@ -98,6 +101,8 @@ def verify_trace(trace, scene=False):
                 "throw", "null", "recovery", "publish", "switch", "final-idle"]
     if scene:
         expected.extend(["component-play", "component-rollback", "component-fixed"])
+    if inspector:
+        expected.extend(["component-preserved", "component-resumed", "body-play"])
     if list(sections) != expected:
         raise AssertionError(f"Unexpected phases: {list(sections)}")
     for phase in ("initial-idle", "rollback-idle", "publish", "final-idle"):
@@ -114,6 +119,9 @@ def verify_trace(trace, scene=False):
     if scene:
         plays.extend([("component-play", "SceneA", 1, 1), ("component-rollback", "SceneA", 2, 2),
                       ("component-fixed", "SceneFixed", 1, 1)])
+    if inspector:
+        plays.extend([("component-preserved", "SceneFixed", 2, 2), ("component-resumed", "SceneFixed", 3, 3),
+                      ("body-play", "SceneFixed", 4, 4)])
     for phase, version, counter, sampler in plays:
         lines = sections[phase]
         updates = lines[2:-2]
@@ -129,6 +137,31 @@ def verify_trace(trace, scene=False):
             if updates[offset:offset + 2] != expected:
                 raise AssertionError(f"{phase} update {count}: {updates[offset:offset + 2]}")
         print(f"{phase}: {version} counter {counter}, sampler {sampler}, {len(updates) // 2} updates", flush=True)
+
+
+def verify_inspector(project, left, right):
+    output = project / "test_output"
+    default_body = dict(type="fixture.body", version=1, data=dict(Awake=True, Layer=8, Mass=5.5, Mode="Dynamic"))
+    default_box = dict(type="fixture.box", version=2, data=dict(Extents=[1, 2, 3], Trigger=True))
+    body = dict(default_body, data=dict(Awake=False, Layer=16777217, Mass=7.25, Mode="Fixed"))
+    box = dict(default_box, data=dict(Extents=[9.5, 2, 3], Trigger=True))
+    for name, additions in (("defaults", [default_body, default_box]), ("edited", [body, box]), ("removed", [body])):
+        source = output / (name + ".scene")
+        data = json.loads(source.read_bytes())
+        assert data["formatVersion"] == 4 and data["scene"]["name"] == "Editing"
+        expected = [dict(left, components=additions + left["components"]),
+                    dict(right, components=[default_body, default_box] + right["components"])]
+        entities = data["scene"]["entities"]
+        assert len(entities) == 2
+        for e in expected:
+            actual = next(item for item in entities if item["id"] == e["id"])
+            assert actual["components"] == e["components"] and actual["transform"] == e["transform"], (name, actual)
+        print("Inspector", name, [item["type"] for item in additions], left["id"], "other entity unchanged")
+    assert source.read_bytes() == (project / "CAResources/Editing.scene").read_bytes() == (
+        project / "CAAssets/Editing.scene").read_bytes()
+    for shot in ("missing", "restored", "mismatch", "draft", "invalid", "edited", "playing", "removed"):
+        assert (output / f"component-{shot}.png").stat().st_size > 100
+    print("PASS: generated component controls, UUID isolation, play, reload and removal")
 
 
 def include_ecs(project):
@@ -152,7 +185,10 @@ def main():
     parser.add_argument("--ecs", action="store_true", help="also verify the optional ECS sample")
     parser.add_argument("--components", action="store_true", help="exercise generated scene components and candidate rollback")
     parser.add_argument("--scene-components", action="store_true", help="verify v4 scene reload in the editor")
+    parser.add_argument("--component-inspector", action="store_true", help="edit generated components via Inspector")
     args = parser.parse_args()
+    if args.component_inspector:
+        args.scene_components = True
     if args.scene_components:
         if args.ecs:
             parser.error("the movement and v4 fixtures use different scenes")
@@ -182,6 +218,13 @@ def main():
                   "transform": {"position": [1,2,3], "scale": [1,1,1], "rotation": [0,0,0]}}
         custom = content / "Custom.scene"
         custom.write_text(json.dumps({"formatVersion": 4, "scene": {"name": "Boxes", "entities": [entity]}}), encoding="utf-8")
+        if args.component_inspector:
+            left = dict(entity, components=[component_records[1]])
+            right = dict(entity, id="bd318ac9-93db-4f23-a322-1fcb7f2b0021",
+                         components=[dict(component_records[1], version=99)])
+            for name in ("Editing", "Other"):
+                data = {"formatVersion": 4, "scene": {"name": name, "entities": [left, right]}}
+                (content / (name + ".scene")).write_text(json.dumps(data), encoding="utf-8")
     bootstrap = workspace / "bootstrap"
     with (workspace / "bootstrap.log").open("wb") as log:
         subprocess.run(["dotnet", "build", project / "Scripting/Game/Cascaded.Game.csproj", "--nologo",
@@ -200,6 +243,7 @@ def main():
                 "CASCADED_GAME_MODULE_COLLECT", "CASCADED_GAME_MODULE_CONTEXTS", "CASCADED_GAME_MODULE_IDLE",
                 "CASCADED_GAME_MODULE_BAD_UPDATE"):
         env.pop(key, None)
+    env["CA_INSPECTOR_TEST"] = "1" if args.component_inspector else "0"
     env["CA_SCENE_TEST"] = "1" if args.scene_components else "0"
     env["CA_COMPONENT_TEST"] = "1" if args.components else "0"
     with (workspace / "editor.log").open("wb") as log:
@@ -208,13 +252,15 @@ def main():
             cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
     if result.returncode or [item["status"] for item in json.loads(report.read_text(encoding="utf-8"))] != ["pass"]:
         raise SystemExit(f"{args.backend} editor (exit {result.returncode}): {workspace}")
-    verify_trace(trace, args.scene_components)
+    verify_trace(trace, args.scene_components, args.component_inspector)
     if args.scene_components:
         actual = json.loads(custom.read_bytes())
         assert actual["formatVersion"] == 4 and custom.read_bytes() == (project / "CAAssets/Custom.scene").read_bytes()
         saved = actual["scene"]["entities"][0]
         assert saved["transform"]["position"] == [2.25,2,3] and saved["components"] == component_records, saved
         print("PASS: missing package, nested JSON and exact number, v4 save, play and deferred reload")
+    if args.component_inspector:
+        verify_inspector(project, left, right)
     if args.components:
         log = (project / "test_output/TestEditorAgentControl.log").read_text("utf-8", errors="replace")
         for marker in ("Components after collision: A,47,11,13,17,91", "Components after repair: B,57,11,13,17,91",

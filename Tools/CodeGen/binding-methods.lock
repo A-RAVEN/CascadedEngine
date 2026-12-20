@@ -530,6 +530,9 @@ imgui_display::IImGui	forward	104	live	SameLine	SameLine	imgui_display::IImGui::
 imgui_display::IImGui	forward	112	live	SeparatorText	SeparatorText	imgui_display::IImGui::SeparatorText(const std::basic_string<char> &) -> void
 imgui_display::IImGui	forward	120	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 imgui_display::IImGui	forward	128	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+imgui_display::IImGui	forward	136	live	InputTextOnEnter	InputTextOnEnter	imgui_display::IImGui::InputTextOnEnter(const std::basic_string<char> &,const std::basic_string<char> &) -> bool
+imgui_display::IImGui	forward	144	live	AcceptedText	AcceptedTextLen	imgui_display::IImGui::AcceptedText() const -> std::basic_string<char>
+imgui_display::IImGui	forward	152	live	AcceptedText	CopyAcceptedText	imgui_display::IImGui::AcceptedText() const -> std::basic_string<char>
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

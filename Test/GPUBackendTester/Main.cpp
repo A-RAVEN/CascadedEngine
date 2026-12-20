@@ -1606,15 +1606,14 @@ void TestImGuiBinding(TestContext& ctx)
 	ImGuiBindingEnvGuard envGuard;
 
 	// 字体门控必须在 Initialize 构建字形图集**之前**设好（它只在 Init 那一次读）。
-	// 值的语义是"开关"：设成非空（这里用 "1"）即可，IMGUIContext 自己去系统字体目录解析
-	// simhei.ttf / msyh.ttc / simsun.ttc；也接受直接给字体文件路径。这里先自查字体存在，
+	// 使用校准位置时的字体顺序，避免编辑器默认字体优先级改变控件宽度。先自查字体存在，
 	// 是为了在缺字体时给出 E_IMGUI_FONT 的明确错误，而不是让生成的字形图集悄悄退化。
 	std::string const fontPath = FindCjkFontPath();
 	if (fontPath.empty())
 	{
 		fail("E_IMGUI_FONT", "找不到中文字体（msyh.ttc / simhei.ttf / simsun.ttc 都不存在）—— 截图判据需要中文标签字形");
 	}
-	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", "1");
+	::SetEnvironmentVariableA("CASCADED_IMGUI_CJK_FONT", fontPath.c_str());
 
 	auto newWindow = ctx.pWindowSystem->NewWindow(720, 480, "ImGui Binding Test");
 	auto window = newWindow.lock();
@@ -22000,6 +21999,14 @@ void TestEditorAgentControl(TestContext& ctx)
 			command + "\",\"args\":" + argsJson + "}";
 	};
 
+	// Docked test panels start below their tab row, with the public style's content padding.
+	auto panelOrigin = [&](char const* title) {
+		cacore::Rect<float> rect{};
+		if (!ctx.pIMGUIContext->GetWindowRect(title, &rect) || rect.width <= 0 || rect.height <= 0)
+			fail("E_EDITOR_WINDOW", title);
+		auto const padding = ImGui::GetStyle().WindowPadding;
+		return ImVec2(rect.x + padding.x, rect.y + ImGui::GetFrameHeight() + padding.y);
+	};
 	if (moduleAcceptance) {
 		auto const trace = std::filesystem::path(EnvTextA("CASCADED_GAME_MODULE_READINGS"));
 		auto phase = [&](char const* name) {
@@ -22016,14 +22023,13 @@ void TestEditorAgentControl(TestContext& ctx)
 			if (!source) fail("E_MODULE_SOURCE", "could not save FixtureVersion.cs");
 		};
 		auto click = [&](bool play) {
-			auto inspector = ImGui::FindWindowByName("Inspector");
-			if (!inspector) fail("E_MODULE_INSPECTOR", "missing Inspector");
+			auto inspector = panelOrigin("Inspector");
 			auto const& style = ImGui::GetStyle();
 			float const line = ImGui::GetFontSize() + style.ItemSpacing.y;
 			float const button = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
 			frameHost.syntheticMouse = true;
-			frameHost.mouseX = inspector->DC.CursorStartPos.x + (play ? 2 * button + 12 : 14);
-			frameHost.mouseY = inspector->DC.CursorStartPos.y + line + (line + 2 * style.FramePadding.y) / 2;
+			frameHost.mouseX = inspector.x + (play ? 2 * button + 12 : 14);
+			frameHost.mouseY = inspector.y + line + (line + 2 * style.FramePadding.y) / 2;
 			frameHost.mouseDown = false; runFrames(2);
 			frameHost.mouseDown = true; runFrames(1);
 			frameHost.mouseDown = false; runFrames(3);
@@ -22184,12 +22190,12 @@ void TestEditorAgentControl(TestContext& ctx)
         auto open = sendCommand(890, agentCommandJson(890, "scene-asset-action", R"({"action":"open","path":"Level.scene"})"));
         if (open.find("\"ok\":true") == open.npos || readText("scene_document") != "Level.scene")
             fail("E_VIEWPORT_DOCUMENT", open);
-        auto inspector = ImGui::FindWindowByName("Inspector");
+        auto inspector = panelOrigin("Inspector");
         auto& style = ImGui::GetStyle();
         auto click = [&](float x) {
             frameHost.syntheticMouse = true;
-            frameHost.mouseX = inspector->DC.CursorStartPos.x + x;
-            frameHost.mouseY = inspector->DC.CursorStartPos.y + ImGui::GetFontSize() + style.ItemSpacing.y +
+            frameHost.mouseX = inspector.x + x;
+            frameHost.mouseY = inspector.y + ImGui::GetFontSize() + style.ItemSpacing.y +
                 (ImGui::GetFontSize() + style.ItemSpacing.y + 2*style.FramePadding.y)/2;
             frameHost.mouseDown = false; runFrames(2);
             frameHost.mouseDown = true; runFrames(1);
@@ -22392,12 +22398,12 @@ public sealed class Empty : IGameScript {
 			if (shaderCase == "fallback" && status.find("last_successful") == status.npos) fail("E_SHADER_CONSOLE_VERSION", status);
 		}
 		// Click the actual Save button, then reopen through the scene-asset command.
-		auto inspector = ImGui::FindWindowByName("Inspector");
+		auto inspector = panelOrigin("Inspector");
 		auto& style = ImGui::GetStyle();
 		auto clickInspector = [&](float x) {
 			frameHost.syntheticMouse = true;
-			frameHost.mouseX = inspector->DC.CursorStartPos.x + x;
-			frameHost.mouseY = inspector->DC.CursorStartPos.y + ImGui::GetFontSize() + style.ItemSpacing.y +
+			frameHost.mouseX = inspector.x + x;
+			frameHost.mouseY = inspector.y + ImGui::GetFontSize() + style.ItemSpacing.y +
 				(ImGui::GetFontSize() + style.ItemSpacing.y + 2*style.FramePadding.y)/2;
 			frameHost.mouseDown = false; runFrames(2);
 			frameHost.mouseDown = true; runFrames(1);
@@ -22917,9 +22923,9 @@ public sealed class Empty : IGameScript {
 	auto zoom = previewImage("zoom");
 	if (before == orbit || orbit == pan || pan == zoom) fail("E_EDITOR_NAVIGATION", "gesture left preview unchanged");
 	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
-	auto inspectorWindow = ImGui::FindWindowByName("Inspector");
-	frameHost.mouseX = inspectorWindow->DC.CursorStartPos.x + 44;
-	frameHost.mouseY = inspectorWindow->DC.CursorStartPos.y + 50;
+	auto inspectorWindow = panelOrigin("Inspector");
+	frameHost.mouseX = inspectorWindow.x + 44;
+	frameHost.mouseY = inspectorWindow.y + 50;
 	pointer(cawindow::InputKind::Move); runFrames(2);
 	pointer(cawindow::InputKind::Button, 1, 0); runFrames(2);
 	auto released = previewImage("released");
@@ -23128,11 +23134,11 @@ public sealed class Empty : IGameScript {
 	cawindow::WindowEvent w{cawindow::InputKind::Character}; w.key = 'w'; sendInput(w);
 	pumpUntil([&] { return fieldHas("w"); }, 8000, "typing W in editor while game is running");
 	expectGame("2,2,0"); backspace(); runFrames(2);
-	auto inspector = ImGui::FindWindowByName("Inspector");
+	auto inspector = panelOrigin("Inspector");
 	auto origin = ImGui::GetMainViewport()->Pos;
 	cawindow::WindowEvent activate{cawindow::InputKind::Button};
-	activate.x = inspector->DC.CursorStartPos.x + 44 - origin.x;
-	activate.y = inspector->DC.CursorStartPos.y + line + control + section + .5f * control - origin.y;
+	activate.x = inspector.x + 44 - origin.x;
+	activate.y = inspector.y + line + control + section + .5f * control - origin.y;
 	activate.action = 1; sendInput(activate); runFrames(1);
 	activate.action = 0; sendInput(activate); runFrames(2);
 	SendInputTestW(frameHost.hwnd, WM_KEYDOWN); sendInput(w); SendInputTestW(frameHost.hwnd, WM_KEYUP);

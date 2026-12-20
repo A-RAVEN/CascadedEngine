@@ -1,0 +1,144 @@
+using System;
+using System.Linq;
+using System.Text.Json;
+using Scripting.Generated.Bindings.ImguiDisplay;
+using Scripting.Managed.Scene;
+using static Scripting.Managed.Editor.InspectorFields;
+
+namespace Scripting.Managed.Editor;
+
+internal sealed class ComponentInspector
+{
+    private readonly InspectorFields fields = new();
+    private string expanded;
+    private bool adding;
+    private (int Document, string Entity, long Script)? target;
+    private long epoch;
+
+    internal void Reset()
+    {
+        target = null;
+        adding = false;
+        expanded = null;
+        fields.Reset();
+        ++epoch;
+    }
+
+    internal static string Unavailable(SceneComponentData record, SceneComponentRegistry registry)
+    {
+        var codec = registry?.Find(record.Id);
+        return codec == null ? $"缺少类型 · v{record.Version}" :
+            codec.Version != record.Version ? $"版本不符 · v{record.Version} / v{codec.Version}" : null;
+    }
+
+    internal static void DrawReadOnly(IImGui ui, Entity entity)
+    {
+        if (entity?.Components.Count is not > 0) return;
+        ui.Text("试玩中 · 组件只读");
+        foreach (var record in entity.Components)
+        {
+            ui.SeparatorText(Caption(record.Id));
+            string reason = Unavailable(record, SceneComponentRegistry.Active);
+            if (reason != null) ui.Text(reason);
+            else foreach (var field in record.Data.EnumerateObject())
+                ui.Text(field.Name + "  " + field.Value);
+        }
+    }
+
+    internal void Draw(IImGui ui, Entity entity, int document, ref bool dirty)
+    {
+        var registry = SceneComponentRegistry.Active;
+        var current = (document, entity.Id, GameAssembly.Instance);
+        if (target != current)
+        {
+            Reset();
+            target = current;
+        }
+        if (registry?.Items.Count is not > 0 && entity.Components.Count == 0) return;
+        string scope = $"##{epoch}:{document}:{current.Instance}:{Key(entity.Id)}:";
+        ui.SeparatorText("组件");
+        if (registry?.Items.Count > 0)
+        {
+            if (ui.Button((adding ? "取消添加" : "添加组件") + scope + "add")) adding = !adding;
+            if (adding)
+            {
+                bool any = false;
+                foreach (var option in registry.Items.OrderBy(c => c.Id, StringComparer.Ordinal))
+                {
+                    if (entity.Components.Any(r => r.Id == option.Id)) continue;
+                    any = true;
+                    if (!ui.Selectable(Caption(option.Id) + scope + "add:" + Key(option.Id), false)) continue;
+                    entity.AddDefaultComponent(option.Id, registry);
+                    dirty = true;
+                    adding = false;
+                    expanded = option.Id;
+                    fields.Reset();
+                    return;
+                }
+                if (!any) ui.Text("已全部添加");
+                return;
+            }
+        }
+        foreach (var record in entity.Components)
+        {
+            string reason = Unavailable(record, registry);
+            if (reason != null)
+            {
+                ui.Text(record.Id);
+                ui.Text(reason);
+                continue;
+            }
+            string id = scope + Key(record.Id);
+            if (ui.Button(Caption(record.Id) + id + ":toggle"))
+            {
+                expanded = expanded == record.Id ? null : record.Id;
+                fields.Reset();
+            }
+            if (expanded != record.Id) continue;
+            foreach (var field in registry.Find(record.Id).Fields)
+                dirty |= DrawField(ui, entity, registry, record, field, id + ":" + Key(field.Key));
+            if (ui.Button("移除" + id + ":remove"))
+            {
+                dirty |= entity.RemoveComponent(record.Id, registry);
+                expanded = null;
+                fields.Reset();
+                ++epoch;
+                return;
+            }
+        }
+    }
+
+    private bool DrawField(IImGui ui, Entity entity, SceneComponentRegistry registry, SceneComponentData record,
+        FieldDescription field, string id)
+    {
+        bool changed = false;
+        string name = field.Key;
+        var data = record.Data.GetProperty(name);
+        void Write(JsonElement value) => changed |= entity.SetComponentField(record.Id, name, value, registry);
+        switch (field.Kind)
+        {
+            case FieldKind.Boolean:
+                bool value = data.GetBoolean();
+                if (ui.Checkbox(name + id, value) != value) Write(JsonDocumentValue(value ? "false" : "true"));
+                break;
+            case FieldKind.Enum:
+                fields.Choice(ui, id, name, data.GetString(), field.Options, selected =>
+                    Write(JsonDocumentValue("\"" + JsonEncodedText.Encode(selected) + "\"")));
+                break;
+            case FieldKind.Int32:
+            case FieldKind.Single:
+                fields.Number(ui, id, name, data, field.Kind == FieldKind.Int32, Write);
+                break;
+            case FieldKind.Vector3:
+                for (int axis = 0; axis < 3; ++axis)
+                    fields.Number(ui, id + axis, name + "." + "XYZ"[axis], data[axis], false, number =>
+                    {
+                        string At(int i) => (i == axis ? number : data[i]).GetRawText();
+                        Write(JsonDocumentValue($"[{At(0)},{At(1)},{At(2)}]"));
+                    });
+                break;
+            default: throw new InvalidOperationException($"Unsupported field {name}.");
+        }
+        return changed;
+    }
+}

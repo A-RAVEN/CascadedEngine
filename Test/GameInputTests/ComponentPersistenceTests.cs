@@ -174,6 +174,7 @@ internal static class ComponentPersistenceTests
         Write(4, "[" + Payload.Replace("Size","Other") + "]");
         Reject<SceneFormatException>(() => SceneCodec.Load(path).ValidateComponents(registry), "Other");
         Reject<SceneFormatException>(() => SceneCodec.Load(path).ValidateComponents(registry, empty), "Other");
+        TestInspector(registry, empty, path);
         var weak = LoadAndExit(asset, out var loadedAsset, out var loadedScene);
         for (int i = 0; weak.IsAlive && i < 12; ++i) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
         Check(!weak.IsAlive, "script retained");
@@ -182,6 +183,45 @@ internal static class ComponentPersistenceTests
         Check(loadedAsset.Instantiate().Entities[0].GetComponent<TestBox>(registry).Size.X == 11 &&
             loadedScene.Entities[0].GetComponent<TestBox>(registry).Size.X == 11, "retained data after script shutdown");
         Console.WriteLine("PASS v1-v4, invalid records, component snapshots 11/22/33, downgrade, missing package, Shutdown GC");
+    }
+
+    private static void TestInspector(SceneComponentRegistry registry, SceneComponentRegistry missing, string path)
+    {
+        const string boxId = "example.box", bodyId = "example.body";
+        const string value = """{ "Size" : [ 11.000, 12e0, 13 ] }""";
+        string entity = EntityJson[..^1] + ",\"components\":[" +
+            Payload.Replace("""{"Size":[11,12,13]}""", value) + "]}";
+        File.WriteAllText(path, "{\"formatVersion\":4,\"scene\":{\"name\":\"Test\",\"entities\":[" + entity + "]}}");
+        var box = SceneCodec.Load(path).Entities.Single();
+        var initial = box.Components.Single();
+        Check(ComponentInspector.Unavailable(initial, missing).Contains("缺少类型"), "missing component");
+        var wrong = new SceneComponentRegistry();
+        wrong.Register(new SceneComponentCodec<TestBody>(boxId, 1, "v1", () => new TestBody()));
+        Check(ComponentInspector.Unavailable(initial, wrong).Contains("版本不符"), "version mismatch");
+        foreach (var dirty in new[] { false, true })
+        {
+            if (dirty) box.AddDefaultComponent(bodyId, registry);
+            var before = box.Components;
+            Check(!box.SetComponentField(boxId, "Size", InspectorFields.JsonDocumentValue("[11,12,13]"), registry),
+                "equivalent vector marked dirty");
+            Reject<InvalidOperationException>(() => box.AddDefaultComponent(boxId, registry), "duplicate");
+            Reject<InvalidOperationException>(() => box.AddDefaultComponent(boxId, wrong), "duplicate");
+            Reject<InvalidOperationException>(() => box.SetComponentField(boxId, "Speed", default, wrong), "incompatible");
+            Reject<InvalidDataException>(() => box.SetComponentField(boxId, "Size",
+                InspectorFields.JsonDocumentValue("[22,1e100,99]"), registry), "Size");
+            Check(!box.RemoveComponent(boxId, wrong) && before == box.Components && initial.Data.GetRawText() == value,
+                "invalid edit changed document");
+        }
+        Check(box.SetComponentField(boxId, "Size", InspectorFields.JsonDocumentValue("[0,0,0]"), registry) &&
+              !box.SetComponentField(boxId, "Size", InspectorFields.JsonDocumentValue("[-0,0.0,0e0]"), registry),
+              "negative zero marked dirty");
+        Check(box.SetComponentField(bodyId, "Speed", InspectorFields.ParseNumber("16777217", true), registry)
+            && box.GetComponent<TestBody>(registry).Speed == 16777217 && box.RemoveComponent(bodyId, registry), "int precision");
+        foreach (string text in new[] { "-", "1.5", "2147483648" })
+            Reject<FormatException>(() => InspectorFields.ParseNumber(text, true), "整数");
+        foreach (string text in new[] { "NaN", "1e100", "-Infinity" })
+            Reject<FormatException>(() => InspectorFields.ParseNumber(text, false), "有限");
+        Console.WriteLine("PASS inspector values: equivalent JSON, duplicate, mismatch, invalid vector, exact int");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

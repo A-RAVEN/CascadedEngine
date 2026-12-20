@@ -4,6 +4,32 @@ if (!editorInput) fail("E_SCENE_INPUT", "no window input endpoint");
 auto sendInput = [&](cawindow::WindowEvent e) { editorInput->QueueInput(std::move(e)); };
 #include "InspectorControls.inc"
 
+bool const inspect = EnvTextA("CA_INSPECTOR_TEST") == "1";
+int request = 3900;
+auto shot = [&](std::string const& name) {
+	runFrames(3);
+	int id = ++request;
+	auto result = sendCommand(id, agentCommandJson(id, "ui-screenshot", R"({"target":"panel:Inspector"})"));
+	auto png = JsonStringField(result, "path");
+	if (!std::filesystem::is_regular_file(png)) fail("E_COMPONENT_SHOT", result);
+	std::filesystem::copy_file(png, "test_output/component-" + name + ".png",
+		std::filesystem::copy_options::overwrite_existing);
+};
+const float componentTop = line + 4 * control + 2 * section;
+auto row = [&](int index, float x = 14) {
+	clickRow("Inspector", x, componentTop + (index + .5f) * control);
+};
+auto input = [&](int index, char const* value, bool enter = true) {
+	row(index, 105);
+	replaceInput(value, enter);
+};
+auto press = [&](int code) {
+	for (int action : {1,0}) {
+		cawindow::WindowEvent e{cawindow::InputKind::Key};
+		e.key = e.physicalKey = code; e.action = action;
+		sendInput(e); runFrames(2);
+	}
+};
 SetEnvironmentVariableA("CA_SCENE_STORAGE", "1");
 pumpUntil([&] { return EnvTextA("CA_SCENE_STORED") == "v4,11,22,77,v3"; }, 5000, "scene storage");
 CA_LOG("Component asset storage: {}", EnvTextA("CA_SCENE_STORED"));
@@ -41,6 +67,13 @@ if (JsonErrorCode(invalid) != "E_SCENE_EDIT" || invalid.find("Corrupt") == inval
 	ctx.pResourceManagingSystem->GetResource("Custom.scene") != registeredScene || bytesOf(registeredScene) != saved)
 	fail("E_COMPONENT_BAD_REOPEN", invalid);
 std::ofstream(file,std::ios::binary).write(reinterpret_cast<char const*>(saved.data()), saved.size());
+if (inspect) {
+	shot("missing");
+	row(1);
+	input(2, "11.00");
+	if (readInt("scene_dirty")) fail("E_COMPONENT_IDENTICAL", "unchanged vector marked dirty");
+	row(1);
+}
 setCoordinate(0,"2.25");
 if (!readInt("scene_dirty")) fail("E_COMPONENT_EDIT", readText("scene_edit_error"));
 clickSave();
@@ -71,8 +104,10 @@ CA_LOG("Document rejected candidate: {}", readText("script_compile_status"));
 verifyDocument("SceneA");
 playComponents("component-rollback", "SceneA,4.25,11,33,missing");
 stop();
+if (inspect) { row(1); input(2, "912", false); shot("before-reload"); }
 compile("SceneFixed", false);
 pumpUntil([&] { return EnvTextA("CA_SCENE_VERSION") == "SceneFixed"; }, 90000, "restore zone package");
+if (inspect) { runFrames(3); press(CA_KEY_ENTER); shot("restored"); }
 verifyDocument("SceneFixed");
 SetEnvironmentVariableA("CA_SCENE_COLLECT","1");
 pumpUntil([&] { return EnvTextA("CA_SCENE_CONTEXTS") == "False,False,True"; }, 10000, "scene script collection");
@@ -80,3 +115,7 @@ CA_LOG("Scene contexts: {}", EnvTextA("CA_SCENE_CONTEXTS"));
 playComponents("component-fixed", "SceneFixed,4.25,11,33,84");
 stop();
 verifyDocument("SceneFixed");
+
+if (inspect) {
+#include "ComponentInspectorTest.inc"
+}

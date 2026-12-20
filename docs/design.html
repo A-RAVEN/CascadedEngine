@@ -226,6 +226,14 @@ var sensor = codec.With(box, nameof(BoxCollider.Trigger), true);
 byte[] json = codec.Encode(sensor);
 // {"Extents":[1,2,3],"Trigger":true}。原来的 box.Trigger 仍为 false。</code></pre>
 <p>公开可写字段支持 bool、int、有限 float、Vector3 和以 int 为底层类型的普通枚举。向量按 XYZ 保存，枚举保存名称，不能用数字替代。字段缺失、重复或未声明会报告组件 ID 和字段名。持久字段变化时应更新版本。场景组件只描述数据，需要物理行为时由工程把参数交给物理模块。</p>
+<h3 id="component-inspector">怎样在 Inspector 中编辑自定义组件？</h3>
+<p>编译并启用上面的游戏脚本后，打开一个场景，在 Hierarchy 选中一个实体。找到 Inspector 中位置下方的「组件」，点「添加组件」，选择 <code>game.box</code>。它会按构造函数填入大小 (1, 2, 3)。列表自动排除已经添加的类型。另一个同名实体可以有自己的碰撞盒。</p>
+<ol>
+<li>点组件名展开或收起。把 <code>Extents.X</code> 改为 <code>4.5</code>，按 Enter 确认。Esc 或离开输入框会放弃未提交文本。非法输入会在字段下提示，已确认的数据保持不变。</li>
+<li>勾选 <code>Trigger</code> 即可提交开关。枚举字段点当前值再选目标项。整数和小数分别解析，小数点使用英文句点。</li>
+<li>场景名旁的星号表示有未保存修改。点「运行」时，游戏会收到已确认的编辑值。试玩期间组件只读，点「停止」后可以继续编辑。点「保存」才写回场景。</li>
+<li>展开目标组件点「移除」，再保存。操作只影响选中的实体。若看到「缺少类型」或「版本不符」，请检查脚本登记的组件 ID 和版本。恢复匹配的包后可在当前文档直接编辑。</li>
+</ol>
 <h3 id="component-storage">怎样给两个实体保存不同的碰撞盒？</h3>
 <p>在项目脚本中登记上例的 <code>BoxCollider</code> 后，可以用组件类型访问每个实体的值。下面的两个对象名称相同，场景用 UUID 区分它们。代码在游戏脚本的 <code>OnStart</code> 中执行。</p>
 <pre><code>var level = Scene.Create("Boxes");

@@ -3,7 +3,7 @@
 #include <IMGUIContext/IImGui.h>
 
 // IImGui 的引擎侧实现（imgui-editor-framework 1.2 / design D1）：逐个方法**直接转发** `ImGui::`，
-// 自己不留状态、不做缓存（唯一例外：`SceneView` 要回调 IMGUIContext 的显示侧，所以持有它的指针）。
+// 持有显示侧回调对象和最近一次文本输入的提交结果。
 // C# 经 CodeGen 生成的函数表（`imgui_display__IImGui.Bindings.cpp`）调到这里的虚方法；实例由
 // `IMGUIContext::Init` 经 `IScriptHost::SetInterfaceInstance` 登记，托管侧再用 `get_interface_api`
 // 按编号取表 + 取实例指针。
@@ -59,17 +59,7 @@ namespace imgui_display
 
 		float InputFloat(castl::string const& label, float value) override
 		{
-			// Align the property name before its editor. Keep the full label (including
-			// the entity ID suffix) as the ID scope when two visible names are identical.
-			ImGui::PushID(label.c_str());
-			auto const hidden = label.find("##");
-			if (hidden != 0 && !label.empty())
-			{
-				ImGui::AlignTextToFramePadding();
-				ImGui::TextUnformatted(label.c_str(), label.c_str() + (hidden == label.npos ? label.size() : hidden));
-				ImGui::SameLine();
-			}
-			ImGui::SetNextItemWidth(-1);
+			BeginInput(label);
 			ImGui::InputFloat("##value", &value);
 			ImGui::PopID();
 			return value;
@@ -83,7 +73,43 @@ namespace imgui_display
 		void SameLine() override { ImGui::SameLine(); }
 		void SeparatorText(castl::string const& label) override { ImGui::SeparatorText(label.c_str()); }
 
+		bool InputTextOnEnter(castl::string const& label, castl::string const& value) override
+		{
+			BeginInput(label);
+			m_AcceptedText = value;
+			auto resize = [](ImGuiInputTextCallbackData* data) {
+				auto& text = *static_cast<castl::string*>(data->UserData);
+				text.resize(data->BufTextLen);
+				data->Buf = text.data();
+				return 0;
+			};
+			bool accepted = ImGui::InputText("##text", m_AcceptedText.data(),
+				m_AcceptedText.capacity() + 1, ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_EnterReturnsTrue,
+				resize, &m_AcceptedText);
+			ImGui::PopID();
+			if (!accepted) m_AcceptedText.clear();
+			return accepted;
+		}
+
+		castl::string AcceptedText() const override { return m_AcceptedText; }
+
 	private:
+		static void BeginInput(castl::string const& label)
+		{
+			// Align the property name before its editor. Keep the full label (including
+			// the entity ID suffix) as the ID scope when two visible names are identical.
+			ImGui::PushID(label.c_str());
+			auto const hidden = label.find("##");
+			if (hidden != 0 && !label.empty())
+			{
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextUnformatted(label.c_str(), label.c_str() + (hidden == label.npos ? label.size() : hidden));
+				ImGui::SameLine();
+			}
+			ImGui::SetNextItemWidth(-1);
+		}
+
+		castl::string m_AcceptedText;
 		IMGUIContext* m_Context = nullptr;
 	};
 }

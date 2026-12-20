@@ -18,6 +18,7 @@ internal sealed class EditorSceneDocument
 {
     private string root, key, selection, error, nextRoot, nextKey;
     private bool dirty, pending;
+    private readonly ComponentInspector componentInspector = new();
     internal SceneModel Instance { get; private set; }
     internal string Key => key ?? "-";
     internal string Selection => selection ?? "-";
@@ -64,6 +65,7 @@ internal sealed class EditorSceneDocument
     private void Switch(string newRoot, string newKey)
     {
         var instance = newKey == null ? null : AssetDatabase.Current.OpenScene(newRoot, newKey).Instantiate();
+        componentInspector.Reset();
         Instance = instance;
         root = newRoot;
         key = newKey;
@@ -106,10 +108,12 @@ internal sealed class EditorSceneDocument
             if (Play.Busy)
             {
                 if (ui.Button("停止")) Play.RequestStop();
+                ComponentInspector.DrawReadOnly(ui, Instance.Entities.Find(e => e.Id == selection));
                 return;
             }
             if (pending)
             {
+                componentInspector.Reset();
                 ui.Text("当前场景有未保存的修改");
                 if (ui.Button("保存并继续")) ConfirmSwitch(true);
                 else if (ui.Button("放弃修改")) ConfirmSwitch(false);
@@ -139,8 +143,13 @@ internal sealed class EditorSceneDocument
                         dirty = true;
                         error = null;
                     }
+                    componentInspector.Draw(ui, selected, Generation, ref dirty);
                 }
-                if (run) Play.Request(Instance, Key);
+                if (run)
+                {
+                    componentInspector.Reset();
+                    Play.Request(Instance, Key);
+                }
             }
         }
         catch (Exception ex) { error = ex.Message; }
