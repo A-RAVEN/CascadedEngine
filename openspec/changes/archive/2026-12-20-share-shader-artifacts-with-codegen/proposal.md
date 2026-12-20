@@ -15,7 +15,7 @@ S16 · 工程启用双目标参数生成时，Python 逐模块启动 --reflect�
 
 ### Modified Capabilities
 
-无。沿用 project-shader-generation 和 typed-shader-objects。
+明确 shader-library-builds 的单目标纯库请求和额外参数投影的区别。沿用 project-shader-generation 和 typed-shader-objects。
 
 ## Non-goals
 

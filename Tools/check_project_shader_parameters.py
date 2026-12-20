@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from check_shader_compatibility import COMPATIBLE, scene_variants, write_scene
+from check_joint_shaders import exercise_joint
 from check_shader_layouts import MODULE, PROBE, ROOT, check
 from check_shader_parameters import check_managed, check_translated, command
 from check_typed_project import exercise_typed, check_managed as compile_cs, check_native as compile_cpp
@@ -154,3 +155,4 @@ if __name__ == "__main__":
         exercise(Path(directory), binary)
         exercise_typed(Path(directory) / "typed project", binary)
         handbook(Path(directory) / "handbook", binary)
+        exercise_joint(Path(directory) / "joint", binary)

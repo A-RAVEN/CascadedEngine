@@ -117,19 +117,27 @@ class Output:
         return None if previous == result else result
 
 
-def publish(changes):
+def publish(changes, verify=None):
     """Stage beside each destination, then undo completed replacements on failure."""
-    if len(changes) == 1:
+    if len(changes) == 1 and verify is None:
         output, result = changes[0]
         write_if_changed(output.path, result)
         return
 
-    def restore(backup, path):
+    def restore(backup, output, installed):
+        path = output.path
         try:
-            os.replace(backup, path)
+            # A concurrent writer owns any later change, even if it arrived after our rename.
+            if Output.capture(path) != Output(path, output.destination, installed):
+                return
+            if backup is None:
+                path.unlink()
+            else:
+                os.replace(backup, path)
         except OSError as error:
-            retained.add(backup.parent)
-            raise OSError(f"{path}: rollback failed, original retained in {backup}") from error
+            if backup is not None:
+                retained.add(backup.parent)
+            raise OSError(f"{path}: rollback failed, backup={backup}") from error
 
     def discard(directory):
         if directory not in retained:
@@ -145,22 +153,40 @@ def publish(changes):
             directory = Path(tempfile.mkdtemp(dir=path.parent, prefix=".shader-"))
             cleanup.callback(discard, directory)
             temp = directory / "new"
-            temp.write_bytes(result.encode("utf8"))
+            data = result if isinstance(result, bytes) else result.encode("utf8")
+            temp.write_bytes(data)
             backup = None
             if output.old is not None:
                 backup = directory / "original"
                 shutil.copy2(path, backup)
-            staged.append((output, temp, backup))
+            staged.append((output, temp, backup, data))
 
+        if verify is not None:
+            temporary = {path for _, temp, backup, _ in staged for path in (temp, backup) if path is not None}
+            verify(staged=temporary)
         with ExitStack() as rollback:
-            for output, temp, backup in staged:
+            for output, temp, backup, data in staged:
                 output.unchanged()
                 os.replace(temp, output.path)
-                if backup is None:
-                    rollback.callback(output.path.unlink)
-                else:
-                    rollback.callback(restore, backup, output.path)
+                rollback.callback(restore, backup, output, data)
+            if verify is not None:
+                verify(installed=True, staged=temporary)
             rollback.pop_all()
+
+
+def render(version, native, namespace, modules):
+    """Both standalone reflection and the project builder supply the same paired documents."""
+    if version == 1:
+        bodies = [generate_library(namespace, modules())]
+    else:
+        from CodeGen import typed_cs, typed_model
+        model = typed_model.build(modules())
+        bodies = [typed_cs.generate(namespace, model)]
+        if native is not None:
+            from CodeGen import typed_cpp
+            bodies.append(typed_cpp.generate(namespace, model))
+
+    return bodies
 
 
 def run(manifest, binary, check=False, output_override=None):
@@ -180,15 +206,7 @@ def run(manifest, binary, check=False, output_override=None):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 raise ValueError(f"{module}: {error}") from error
 
-    if version == 1:
-        bodies = [generate_library(namespace, modules())]
-    else:
-        from CodeGen import typed_cs, typed_model
-        model = typed_model.build(modules())
-        bodies = [typed_cs.generate(namespace, model)]
-        if native is not None:
-            from CodeGen import typed_cpp
-            bodies.append(typed_cpp.generate(namespace, model))
+    bodies = render(version, native, namespace, modules)
 
     changes = []
     for target, body in zip(outputs, bodies, strict=True):

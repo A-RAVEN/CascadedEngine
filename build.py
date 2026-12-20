@@ -1085,12 +1085,14 @@ def build_managed(with_render_fixtures: bool = False) -> None:
     _dotnet_build(dotnet, game_csproj, game_out_dir, configuration, binding_dir)
 
     if with_render_fixtures:
-        subprocess.run([sys.executable, "-B", PROJECT_DIR / "Tools/generate_mesh3d_parameters.py",
-                        "--bin", BUILD_DIR / "bin", "--check"], cwd=PROJECT_DIR, check=True)
-        for manifest in ("Mesh3D/ShaderParametersV2.json", "RenderGallery/ShaderParameters.json"):
-            subprocess.run([sys.executable, "-B", PROJECT_DIR / "Tools/generate_shader_parameters.py",
-                            PROJECT_DIR / "Samples" / manifest,
-                            "--bin", BUILD_DIR / "bin", "--check"], cwd=PROJECT_DIR, check=True)
+        for sample, manifests in (("Mesh3D", ["ShaderParameters.json", "ShaderParametersV2.json"]),
+                                  ("RenderGallery", ["ShaderParameters.json"])):
+            command = [sys.executable, "-B", PROJECT_DIR / "Tools/build_project_shaders.py",
+                       PROJECT_DIR / "Samples" / sample, "--bin", BUILD_DIR / "bin",
+                       "--backend", "vulkan", "--backend", "d3d12", "--check-generated"]
+            for manifest in manifests:
+                command.extend(["--manifest", manifest])
+            subprocess.run(command, cwd=PROJECT_DIR, check=True)
         # Test hosts select one isolated project DLL before boot. These do not enter bin/.
         for fixture, project in (
             ("ClearLegacy", PROJECT_DIR / "Test/Fixtures/ClearLegacy/ClearLegacy.csproj"),
