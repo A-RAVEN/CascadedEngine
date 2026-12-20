@@ -76,7 +76,7 @@ namespace Scripting.Managed.Editor
         /// <summary>`asset-details` 请求的条目路径与种类（PROTOCOL.md 2.7）。</summary>
         internal string DetailPath = string.Empty;
         internal string SceneAction;
-        internal string AssetAction, Generation, TypeId, Directory, LeafName, Gesture;
+        internal string AssetAction, Generation, TypeId, Directory, LeafName, Gesture, Ticket;
         internal int Sequence;
         internal readonly List<string> Paths = new();
         internal int SceneGeneration;
@@ -623,6 +623,7 @@ namespace Scripting.Managed.Editor
                     parsed.LeafName = Text("name");
                     parsed.DetailPath = Text("path");
                     parsed.Gesture = Text("gesture");
+                    parsed.Ticket = Text("ticket");
                     bool valid = parsed.AssetAction switch
                     {
                         "catalog" => ReadPaths(argsElement, parsed.Paths),
@@ -832,6 +833,7 @@ namespace Scripting.Managed.Editor
                 ["type"] = "welcome",
                 ["sceneEditing"] = ImGuiEditorShell.Active,
                 ["assetAuthoring"] = ImGuiEditorShell.Active,
+                ["assetDrag"] = ImGuiEditorShell.EmbeddedAssetPanel,
                 ["protocolVersion"] = Version,
                 ["objects"] = list,
             });

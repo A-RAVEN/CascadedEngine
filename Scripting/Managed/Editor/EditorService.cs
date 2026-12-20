@@ -66,6 +66,7 @@ namespace Scripting.Managed.Editor
         internal readonly MemoryStream ReceiveBuffer = new MemoryStream();
         internal bool Handshaken;
         internal int AssetSequence;
+        internal long LastGesture;
         internal volatile bool CloseAfterSend;
         internal volatile bool Closed;
     }

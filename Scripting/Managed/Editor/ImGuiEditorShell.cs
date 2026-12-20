@@ -58,6 +58,16 @@ namespace Scripting.Managed.Editor
         }
 
         private static readonly AssetInspector AssetsPanel = new();
+        internal static readonly ReferenceFields References = new();
+        internal static object Drag(EditorClient client, EditorCommand command, string root)
+        {
+            lock (Document)
+            {
+                string ticket = References.Drag.Request(client, root, command.DetailPath, command.Gesture, command.Ticket);
+                return new { ticket };
+            }
+        }
+
         internal static string InspectAsset(string root, string key)
         {
             lock (Document)
@@ -240,7 +250,7 @@ namespace Scripting.Managed.Editor
             s_active = false;
             s_shutdown = true;
             FinishPlay();
-            lock (Document) AssetsPanel.Shutdown();
+            lock (Document) { References.Begin(null, null, null); AssetsPanel.Shutdown(); }
             // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
             CefPanelHost.Shutdown();
             s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
@@ -290,9 +300,14 @@ namespace Scripting.Managed.Editor
             {
                 lock (Document)
                 {
+                    var root = AssetsPanel.Root ?? Document.Root;
+                    string target = Document.Play.Busy ? null :
+                        $"{GameAssembly.Instance}:{AssetsPanel.Epoch}:{Document.Generation}:{Document.Selection}";
+                    References.Begin(s_imgui, root, target);
                     if (!AssetsPanel.Draw(s_imgui, Document.Play)) Document.DrawInspector(s_imgui);
                 }
             }
+            else lock (Document) References.Begin(null, null, null);
             s_imgui.End();
             s_windowInspector = 1;
             s_draw = 1;
@@ -424,6 +439,12 @@ namespace Scripting.Managed.Editor
                 Append(block, "asset_dirty", AssetsPanel.Dirty ? 1 : 0);
                 Append(block, "asset_revision", AssetsPanel.Revision.ToString(CultureInfo.InvariantCulture));
                 Append(block, "asset_edit_error", AssetsPanel.Error);
+                Append(block, "reference_drag", References.Drag.Armed ? 1 : 0);
+                Append(block, "reference_hover", References.Hovered ? 1 : 0);
+                Append(block, "reference_changes", References.Changes.ToString(CultureInfo.InvariantCulture));
+                Append(block, "reference_key", References.LastValue ?? "-");
+                Append(block, "reference_error", References.Error ?? "-");
+                Append(block, "reference_status", References.Status ?? "-");
                 Append(block, "scene_document", Document.Key);
                 Append(block, "scene_entities", Document.Instance?.Entities.Count ?? 0);
                 Append(block, "scene_selection", Document.Selection);

@@ -16,14 +16,15 @@ public sealed class RangeAttribute(double minimum, double maximum) : Attribute
 
 public enum AssetFieldKind
 {
-    Boolean, Int32, Single, String, Enum, Vector2, Vector3, Vector4, Color3, Color4, Object, Collection, ReadOnly
+    Boolean, Int32, Single, String, Enum, Vector2, Vector3, Vector4, Color3, Color4, Object, Collection, ReadOnly, Reference
 }
 
 public sealed record AssetChoice(string Name, string Number);
 
-public sealed class AssetField(string key, AssetFieldKind kind, double? minimum, double? maximum, AssetChoice[] choices)
+public sealed class AssetField(string key, AssetFieldKind kind, double? minimum, double? maximum, AssetChoice[] choices, string referenceType = null)
 {
     public string Key { get; } = key;
+    public string ReferenceType { get; } = referenceType;
     public AssetFieldKind Kind { get; } = kind;
     public double? Minimum { get; } = minimum;
     public double? Maximum { get; } = maximum;

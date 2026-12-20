@@ -538,6 +538,8 @@ imgui_display::IImGui	forward	160	live	ColorEdit	ColorEdit	imgui_display::IImGui
 imgui_display::IImGui	forward	168	live	SliderFloat	SliderFloat	imgui_display::IImGui::SliderFloat(const std::basic_string<char> &,float,float,float) -> float
 imgui_display::IImGui	forward	176	live	SliderInt	SliderInt	imgui_display::IImGui::SliderInt(const std::basic_string<char> &,int,int,int) -> int
 imgui_display::IImGui	forward	184	live	TextWrapped	TextWrapped	imgui_display::IImGui::TextWrapped(const std::basic_string<char> &) -> void
+imgui_display::IImGui	forward	192	live	EmbeddedPress	EmbeddedPress	imgui_display::IImGui::EmbeddedPress() -> long long
+imgui_display::IImGui	forward	200	live	ItemHovered	ItemHovered	imgui_display::IImGui::ItemHovered() -> bool
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

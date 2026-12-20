@@ -253,7 +253,9 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 | catalog | 可选 paths 字符串数组，用于分类已列出的源 | generation 为当前声明代次的字符串。items 数组只列可创建类型，逐项提供 typeId、整数 version、extension、menu、icon。可选 extensions 数组列出所有可检查后缀，包含未声明菜单的类型，缺省回退至 items 的后缀。labels 按源 path 映射到文件头匹配的 typeId |
 | create | generation、typeId、directory（空串为内容根）、name（无后缀叶名） | path 为新建源的相对路径 |
 | select | generation、path、sequence（连接内递增的正整数） | path、typeId、sequence |
-| drag | path、gesture | 预留，未开启时返回 E_ASSET_AUTHORING |
+| drag | path、gesture、generation、可选 ticket | 仅 welcome.assetDrag 为 true 时启用。按下时提交本连接递增的十进制 gesture，宿主返回一次性 ticket，越过拖动阈值后相同手势带回 ticket 确认。未开启、非活跃按压、失效或重放返回 E_ASSET_AUTHORING |
+
+drag 的应答不提交文档。宿主将手势绑定到原连接、源键、声明和项目、目标以及嵌入视图当前按压。跨面板移动不触发文件单击，必须在同次按压的释放位置命中有效字段才提交。取消、失焦、切换目标或提前释放作废。
 
 所有源键均相对 CAResources，以 / 分段。菜单与文件类型由当版声明确定，禁止提交任意扩展名。创建后刷新列表，只有用户未改选时自动选中新资产。选择不写入磁盘、场景或资产登记。重复点击同一资产也向 Inspector 发送新的选择请求。未知类型、版本不符等错误保留原错误响应并在 Inspector 显示只读原因。迟到结果按请求和当前选择丢弃。
 

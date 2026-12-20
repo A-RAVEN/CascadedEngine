@@ -17,6 +17,13 @@ public sealed partial class AssetDatabase
             throw new ArgumentException($"非法文件名 {part}");
     }
 
+    internal static void CheckReferenceKey(string key)
+    {
+        if (key == null) return;
+        foreach (string segment in key.Split('/'))
+            CheckSegment(segment);
+    }
+
     internal static string AuthoringPath(string root, string key)
     {
         string path = Path.GetFullPath(root);

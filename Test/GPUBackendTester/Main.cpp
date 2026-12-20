@@ -21797,6 +21797,21 @@ void TestEditorAgentControl(TestContext& ctx)
 
 	bool const reloadAcceptance = EnvTextA("CASCADED_RELOAD_ACCEPTANCE") == "1";
 	if (reloadAcceptance) {
+		std::filesystem::create_directories(content / "Other");
+		std::filesystem::create_directories(products / "Other");
+		std::filesystem::create_directories(products / "Models");
+		std::filesystem::copy_file(content / "Level.scene", content / "Refs.scene");
+		for (auto dir : {"Models", "Other"}) {
+			bool first = std::string(dir) == "Models";
+			std::vector<unsigned char> rgba = first ? std::vector<unsigned char>{41,51,61,255} :
+				std::vector<unsigned char>{141,151,161,255};
+			if (!stbi_write_png((content / dir / "Tile.png").string().c_str(), 1, 1, 4, rgba.data(), 4))
+				fail("E_REFERENCE_PNG", dir);
+			for (auto const& root : {content, products})
+				std::ofstream(root / dir / "Ink.mat") << (first ?
+					R"({"type":"fixture.ink","version":1,"data":{"Map":null,"Order":1}})" :
+					R"({"type":"fixture.grass","version":1,"data":{"Height":17}})");
+		}
 		SetEnvironmentVariableA("CASCADED_RELOAD_PROBE_RESOURCE", "reload-settings.json");
 		auto const game = project / "Scripting/Game";
 		auto const generator = project / "Scripting/AssetGenerator";
@@ -21896,6 +21911,12 @@ void TestEditorAgentControl(TestContext& ctx)
 			kBindingInterfaceIdresource_management__ResourceImporter, storage);
 		auto importer = handle && table ? static_cast<resource_management::ResourceImporter*>(table->ResolveImpl(handle)) : nullptr;
 		if (!importer) fail("E_EDITOR_OBJ_IMPORT", "OBJ importer missing");
+		if (reloadAcceptance) {
+			auto png = std::strtoull(ReadProbeValue(importerReadings, "png_importer_handle").c_str(), nullptr, 10);
+			auto* source = static_cast<resource_management::ResourceImporter*>(table->ResolveImpl(png));
+			if (!png || !source) fail("E_REFERENCE_IMPORT", "PNG importer missing");
+			ctx.pImportingSystem->AddImporter(source);
+		}
 		const std::string shaderKey = std::string(ctx.backendName.c_str()) == "d3d12" ?
 			"D3D12ShaderLibrary.shLib" : "VulkanShaderLibrary.shLib";
 		auto shader = ctx.pResourceManagingSystem->GetResource(shaderKey);
@@ -22828,6 +22849,9 @@ public sealed class Empty : IGameScript {
 	SetEnvironmentVariableA("CASCADED_IMGUI_DOCKING_ZERO_SIZE", nullptr);
 	runFrames(4);
 	checkGeometry("restored-size", false, true, true);
+	if (reloadAcceptance) {
+#include "ReferenceTest.inc"
+	}
 	// Open the same v3 asset in the game and the editor. Only the window under the
 	// pointer may consume a gesture. Compare both GPU targets across each operation.
 	SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");

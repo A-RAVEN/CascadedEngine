@@ -21,6 +21,8 @@ internal sealed class AssetInspector
     private bool closing;
     private long epoch, script;
     internal string Selection => active?.Key ?? unavailable ?? "-";
+    internal string Root => active?.Root;
+    internal long Epoch => epoch;
     internal bool Dirty => active?.Dirty == true;
     internal long Revision => active?.Revision ?? 0;
     internal string Error => error ?? "-";
@@ -157,18 +159,21 @@ internal sealed class AssetInspector
         {
             if (ticket != epoch || active != document || script != GameAssembly.Instance)
                 throw new InvalidOperationException("资产选择已过期");
-            document.SetField(name, candidate);
+            if (document.SetField(name, candidate)) ImGuiEditorShell.References.Invalidate();
             error = null;
         }
         void Scalar(string json) => Set(JsonDocumentValue(json));
         string label = Caption(name) + "##" + id;
-        if (value.ValueKind == JsonValueKind.Null && field.Kind != AssetFieldKind.String)
+        if (value.ValueKind == JsonValueKind.Null && field.Kind is not (AssetFieldKind.String or AssetFieldKind.Reference))
         {
             ui.Text(name + "  ·  空");
             return;
         }
         switch (field.Kind)
         {
+            case AssetFieldKind.Reference:
+                ImGuiEditorShell.References.Draw(ui, id, name, field.ReferenceType, value, Set);
+                break;
             case AssetFieldKind.Boolean:
                 bool before = value.GetBoolean();
                 if (ui.Checkbox(label, before) != before) Scalar(before ? "false" : "true");

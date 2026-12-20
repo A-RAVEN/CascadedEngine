@@ -34,6 +34,14 @@ public sealed partial class Grass { public int Height = 17; }
 [AssetType("fixture.config", Extension = ".config")]
 [CreateAssetMenu("Options/World", Icon = "Cfg")]
 public sealed partial class WorldOptions { public int Size = 64; }
+[AssetType("fixture.link", Extension=".link")]
+public sealed partial class Link
+{
+    public AssetRef<Texture2D> Map;
+    public int Priority;
+}
+[Scripting.Managed.Scene.SceneComponent("fixture.assignment")]
+public struct Assignment { public AssetRef<Gold> Material; public int Layer; }
 public struct Side { public float Weight { get; set; } }
 public class Optional { public int Number; }
 public enum Flag { Off = -1, On = 7 }
@@ -78,6 +86,38 @@ foreach (var bad in new (string Ext, string Menu)[] {
     catch (InvalidOperationException e) when (e.Message.Contains("Extension") && e.Message.Contains("bad.menu")) { }
 }
 const string file = "previous.asset";
+var link = (Link)GeneratedAssetCodec.Decode("""{"type":"fixture.link","version":1,"data":{"Map":"lost/sky.png","Priority":3}}"""u8, file);
+var components = new Scripting.Managed.Scene.SceneComponentRegistry();
+Cascaded.Generated.Fixture.SceneComponents.Register(components);
+var assignment = components.Get<Assignment>();
+using var assignmentJson = JsonDocument.Parse("""{"Material":"lost/Gold.mat","Layer":14}""");
+var a = assignment.Decode(assignmentJson.RootElement);
+var copy = a;
+copy.Layer = 19;
+link.Priority = 4;
+using var encodedLink = JsonDocument.Parse(link.Serialize());
+using var encodedScene = JsonDocument.Parse(assignment.Encode(copy));
+if (a.Layer != 14 || encodedScene.RootElement.GetProperty("Layer").GetInt32() != 19 ||
+    encodedScene.RootElement.GetProperty("Material").GetString() != "lost/Gold.mat" ||
+    encodedLink.RootElement.GetProperty("data").GetProperty("Map").GetString() != "lost/sky.png" ||
+    encodedLink.RootElement.GetProperty("data").GetProperty("Priority").GetInt32() != 4 ||
+    Link.GeneratedCodec.Fields[0].ReferenceType != "Texture2D" ||
+    !System.Linq.Enumerable.Any(assignment.Fields, f => f.ReferenceType == "fixture.gold"))
+    throw new Exception("reference copy or target");
+using var empty = JsonDocument.Parse("null");
+using var cleared = JsonDocument.Parse(assignment.WithField(encodedScene.RootElement, "Material", empty.RootElement));
+using var clearedLink = JsonDocument.Parse(Link.GeneratedCodec.WithField(link.Serialize(), "Map", empty.RootElement));
+if (cleared.RootElement.GetProperty("Material").ValueKind != JsonValueKind.Null ||
+    clearedLink.RootElement.GetProperty("data").GetProperty("Map").ValueKind != JsonValueKind.Null ||
+    !assignment.Decode(cleared.RootElement).Material.IsEmpty) throw new Exception("reference null");
+foreach (string path in new[] {"", "C:/folder/a.png", "a/../b", "a//b", "/a", "a/CON.png", @"a\\b"})
+{
+    using var badKey = JsonDocument.Parse(((char)34) + JsonEncodedText.Encode(path).ToString() + ((char)34));
+    try { Link.GeneratedCodec.WithField(link.Serialize(), "Map", badKey.RootElement); throw new Exception("bad asset key " + path); }
+    catch (Exception ex) when (ex is AssetFormatException or JsonException) { }
+    try { assignment.WithField(assignmentJson.RootElement, "Material", badKey.RootElement); throw new Exception("bad scene key " + path); }
+    catch (InvalidDataException) { }
+}
 var codec2 = Surface.GeneratedCodec;
 var input = """{"type":"fixture.surface","version":1,"data":{"Left":{"Weight":1},"Right":{"Weight":2},"UV":[1,2],"Direction":[3,4,5],"Color":[6,7,8,9],"Plain":[4,3,2,1],"Roughness":0.75,"Child":null,"Tags":[null,"tag"],"Option":7}}""";
 byte[] original = System.Text.Encoding.UTF8.GetBytes(input);
@@ -144,6 +184,7 @@ else
 }
 '''
 CASES = {
+    "reference": (MODEL.replace("AssetRef<Texture2D>", "AssetRef<Mesh>"), "Unsupported AssetRef", "Link"),
     "color": (MODEL.replace("public System.Numerics.Vector2 UV;", "[Color] public System.Numerics.Vector2 UV;"), "Color", "UV"),
     "range": (MODEL.replace("Range(0,1)", "Range(2,1)"), "Range", "Roughness"),
     "nonfinite": (MODEL.replace("Range(0,1)", "Range(0,double.PositiveInfinity)"), "Range", "Roughness"),
@@ -191,7 +232,7 @@ def check_protocol():
     assert "Version = 1;" in host and "PROTOCOL_VERSION = 1 " in web and '"protocolVersion":1' in doc.replace(" ", "")
     assert re.findall(r"(\w+): string", web.split("interface AssetEntry {")[1].split("}")[0]) == ["path", "kind"]
     cs = host + (editor / "AssetAuthoring.cs").read_text("utf-8")
-    for field in "assetAuthoring generation items labels typeId version extension icon menu directory name sequence gesture paths action path".split():
+    for field in "assetAuthoring assetDrag ticket generation items labels typeId version extension icon menu directory name sequence gesture paths action path".split():
         assert all(re.search(r"\b" + field + r"\b", s) for s in (web, cs, doc)), field
     print("Protocol v1: 12 commands, 12 errors, 3 events, fields verified.")
 

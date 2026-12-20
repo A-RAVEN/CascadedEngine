@@ -60,9 +60,9 @@ public sealed class SceneComponentRegistry
     }
 }
 
-public enum FieldKind { Boolean, Int32, Single, Enum, Vector3 }
+public enum FieldKind { Boolean, Int32, Single, Enum, Vector3, Reference }
 
-public sealed record FieldDescription(string Key, FieldKind Kind, IReadOnlyList<string> Options);
+public sealed record FieldDescription(string Key, FieldKind Kind, IReadOnlyList<string> Options, string ReferenceType = null);
 
 public abstract class SceneComponentCodec
 {
@@ -191,7 +191,7 @@ public sealed class ComponentField<T,V> : ComponentField<T>
     private readonly FieldFormat<V> format;
 
     public ComponentField(string key, FieldFormat<V> format, Func<T,V> get, Func<T,V,T> set)
-        : base(new(key, format.Kind, format.Options)) => (this.format, Get, Set) = (format, get, set);
+        : base(new(key, format.Kind, format.Options, format.ReferenceType)) => (this.format, Get, Set) = (format, get, set);
 
     internal override bool Equivalent(T left, T right) => EqualityComparer<V>.Default.Equals(Get(left), Get(right));
     internal override T Read(T value, JsonElement json) => Set(value, format.Read(json));
@@ -200,6 +200,7 @@ public sealed class ComponentField<T,V> : ComponentField<T>
 
 public sealed class FieldFormat<V>
 {
+    internal string ReferenceType { get; init; }
     internal FieldKind Kind { get; }
     internal IReadOnlyList<string> Options { get; }
     internal Func<JsonElement,V> Read { get; }
@@ -210,6 +211,11 @@ public sealed class FieldFormat<V>
 
 public static class FieldFormats
 {
+    public static FieldFormat<Assets.AssetRef<T>> Reference<T>(string id)
+        where T : global::Scripting.Generated.Bindings.ResourceManagement.ResourceBase =>
+        new(FieldKind.Reference, j => Assets.AssetRef<T>.FromKey(j.GetString()), (w,v) => w.WriteStringValue(v.Key))
+        { ReferenceType = id };
+
     public static readonly FieldFormat<bool> Boolean = new(FieldKind.Boolean, j => j.GetBoolean(), (w,v) => w.WriteBooleanValue(v));
     public static readonly FieldFormat<int> Int32 = new(FieldKind.Int32, j => j.GetInt32(), (w,v) => w.WriteNumberValue(v));
     public static readonly FieldFormat<float> Single = new(FieldKind.Single, Finite, (w,v) => w.WriteNumberValue(v));

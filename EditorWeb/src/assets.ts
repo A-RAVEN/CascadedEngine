@@ -399,11 +399,49 @@ function author(args: CommandMessage['args']): number {
   return requestId;
 }
 
+let canDrag = false;
+let serial = 0;
+let suppressClick = false;
+let press: { x: number; y: number; path: string; gesture: string; request: number;
+  version: string; ticket?: string; moved: boolean; sent: boolean } | null = null;
+
+function confirmDrag(): void {
+  if (!press || !press.moved || !press.ticket || press.sent) return;
+  press.sent = true;
+  author({ action: 'drag', path: press.path, generation: press.version, gesture: press.gesture, ticket: press.ticket });
+}
+tree.addEventListener('mousedown', (e) => {
+  press = null;
+  suppressClick = false;
+  const row = (e.target as Element)?.closest<HTMLElement>('.tree-file');
+  const path = row?.dataset.path;
+  if (!canDrag || !generation || !path || e.button !== 0) return;
+  const gesture = String(++serial);
+  press = { x: e.clientX, y: e.clientY, path, gesture, version: generation, moved: false, sent: false,
+    request: author({ action: 'drag', generation, path, gesture }) };
+});
+tree.addEventListener('dragstart', (e) => e.preventDefault());
+window.addEventListener('mousemove', (e) => {
+  if (!press || !(e.buttons & 1)) return;
+  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
+  suppressClick = press.moved = true;
+  confirmDrag();
+});
+window.addEventListener('mouseup', () => { press = null; });
+window.addEventListener('blur', () => { press = null; });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && press) { press = null; suppressClick = true; }
+});
+
 function requestCatalog(): void {
   catalogRequest = author({ action: 'catalog', paths: assets.filter(a => a.kind === 'file').map(a => a.path) });
 }
 
 function handleAuthoring(message: ResultMessage): boolean {
+  if (press && press.request === message.requestId) {
+    if (message.ok) { press.ticket = message.value.ticket; confirmDrag(); }
+    return true;
+  }
   if (catalogRequest && message.requestId === catalogRequest) {
     catalogRequest = 0;
     if (!message.ok) { notice.textContent = message.error.message; return true; }
@@ -624,6 +662,7 @@ function handleMessage(raw: string): void {
     case 'welcome':
       sceneEditing = parsed.sceneEditing === true;
       enabled = parsed.assetAuthoring === true;
+      canDrag = enabled && parsed.assetDrag === true;
       // 连接后立即拉一次资产列表（PROTOCOL.md §5）。
       requestAssets();
       break;
@@ -640,6 +679,8 @@ function handleMessage(raw: string): void {
 
 function connect(): void {
   enabled = false;
+  canDrag = false;
+  press = null;
   catalog = [];
   extensions = [];
   catalogRequest = selectRequest = createRequest = 0;
@@ -697,6 +738,7 @@ filterInput.addEventListener('input', () => {
 
 // 选中：事件委托（目录 summary 的点击不命中 .tree-file，不会误选）。
 tree.addEventListener('click', (event) => {
+  if (suppressClick && event.detail !== 0) { suppressClick = false; return; }
   const target = event.target as Element | null;
   const row = target === null ? null : target.closest('.tree-file');
   if (row === null) {

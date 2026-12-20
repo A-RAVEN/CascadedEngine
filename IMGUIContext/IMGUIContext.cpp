@@ -633,6 +633,7 @@ namespace imgui_display
 				m_WebInput->SetViewVisible(false);
 				m_WebFrame = -1;
 			}
+			m_ImGuiBinding.EndInputFrame();
 			TraceFramePhase("onframe-end", callIndex);
 		};
 		if (callbackBeforeDockspace)
@@ -1816,6 +1817,7 @@ namespace imgui_display
 
 	void IMGUIContext::CancelWebInput(bool forgetWindow)
 	{
+		m_ImGuiBinding.CancelPress();
 		if (m_WebRoute.Cancel() && m_WebInput)
 		{
 			if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(m_WebWindow)) ++endpoint->textEpoch;
@@ -1871,11 +1873,24 @@ namespace imgui_display
 			if (!hit && m_WebHovered && !m_WebRoute.captured()) m_WebInput->SendWindowInput({InputKind::Enter});
 			m_WebHovered = hit;
 		}
+		if ((kind == InputKind::Key && event.action && event.key == CA_KEY_ESCAPE) ||
+			kind == InputKind::Cancel || (kind == InputKind::Button && event.action))
+			m_ImGuiBinding.CancelPress();
 		if (kind == InputKind::Button && !panel && event.action) CancelWebInput(false);
 		if (kind == InputKind::Button && panel)
 		{
 			bool focused = m_WebRoute.focused();
 			forward = m_WebRoute.Button(event.key, event.action != 0, hit);
+			if (event.key == 0 && forward)
+			{
+				if (hit && event.action) m_ImGuiBinding.StartPress();
+				else if (!event.action)
+				{
+					int ox = 0, oy = 0;
+					if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) source->GetWindowPos(ox, oy);
+					m_ImGuiBinding.ReleasePress({float(event.x + ox), float(event.y + oy)});
+				}
+			}
 			if (focused != m_WebRoute.focused() && m_WebInput)
 			{
 				if (auto* endpoint = dynamic_cast<WindowInputEndpoint*>(m_WebWindow)) ++endpoint->textEpoch;

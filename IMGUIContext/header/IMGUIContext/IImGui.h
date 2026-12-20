@@ -101,5 +101,9 @@ namespace imgui_display
 		virtual float SliderFloat(castl::string const& label, float value, float minimum, float maximum) = 0;
 		virtual int32_t SliderInt(castl::string const& label, int32_t value, int32_t minimum, int32_t maximum) = 0;
 		virtual void TextWrapped(castl::string const& text) = 0;
+
+		// Embedded primary press serial. Positive while held, negated for its release frame, zero on cancel.
+		virtual int64_t EmbeddedPress() = 0;
+		virtual bool ItemHovered() = 0;
 	};
 }

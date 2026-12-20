@@ -162,6 +162,7 @@ export interface CommandMessage {
     directory?: string;
     name?: string;
     gesture?: string;
+    ticket?: string;
     /**
      * agent 命令（PROTOCOL.md 2.8）：`ui-screenshot` 的 target = `window` / `panel:<窗口名>`；
      * `ui-action` 的 target = 要切换到的页签所属 ImGui 窗口名（select-tab）。
@@ -179,6 +180,7 @@ export interface WelcomeMessage {
   type: 'welcome';
   sceneEditing?: boolean;
   assetAuthoring?: boolean;
+  assetDrag?: boolean;
   protocolVersion: number;
   objects: EditorObject[];
 }
@@ -214,6 +216,7 @@ export interface ResultOk {
     assets?: AssetEntry[];
     generation?: string;
     items?: AssetMenuItem[];
+    ticket?: string;
     extensions?: string[];
     labels?: Record<string, string>;
     typeId?: string;

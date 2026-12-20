@@ -22,6 +22,20 @@ namespace imgui_display
 	public:
 		// 注入 IMGUIContext 指针（IMGUIContext::Init 里调一次）：只有 SceneView 需要它
 		// （其余五个方法都是无状态转发，不经过它）。
+		int64_t EmbeddedPress() override { return m_Press; }
+		bool ItemHovered() override
+		{
+			if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return false;
+			if (m_Press >= 0) return true;
+			// The cursor can move again before the UI draws the release frame.
+			auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+			return m_Release.x >= lo.x && m_Release.y >= lo.y && m_Release.x < hi.x && m_Release.y < hi.y;
+		}
+		void StartPress() { m_Press = ++m_Serial; }
+		void ReleasePress(ImVec2 point) { if (m_Press > 0) { m_Press = -m_Press; m_Release = point; } }
+		void CancelPress() { m_Press = 0; }
+		void EndInputFrame() { if (m_Press < 0) CancelPress(); }
+
 		void SetContext(IMGUIContext* context) { m_Context = context; }
 		bool Begin(castl::string const& name, int32_t flags) override
 		{
@@ -150,6 +164,8 @@ namespace imgui_display
 			ImGui::SetNextItemWidth(-1);
 		}
 
+		ImVec2 m_Release{};
+		int64_t m_Serial{}, m_Press{};
 		castl::string m_AcceptedText;
 		IMGUIContext* m_Context = nullptr;
 	};

@@ -104,6 +104,7 @@ internal sealed class Shape
     internal bool Array;
     internal bool Enum;
     internal int Vector;
+    internal string Reference;
     internal readonly List<AssetMember> Members = new();
 }
 
@@ -155,6 +156,18 @@ internal sealed class Schema
         Visit(root, root);
     }
 
+    internal static string ReferenceTarget(ITypeSymbol type, ISymbol source)
+    {
+        if (type is not INamedTypeSymbol symbol ||
+            symbol.OriginalDefinition.ToDisplayString() != "Scripting.Managed.Assets.AssetRef<T>") return null;
+        var target = symbol.TypeArguments[0];
+        if (target.ToDisplayString() == "Scripting.Managed.Assets.Texture2D") return "Texture2D";
+        var attr = target.GetAttributes().FirstOrDefault(a =>
+            a.AttributeClass?.ToDisplayString() == "Scripting.Managed.Assets.AssetTypeAttribute");
+        return attr?.ConstructorArguments.FirstOrDefault().Value as string ??
+            throw new SchemaError(source, $"Unsupported AssetRef target {target}.");
+    }
+
     private Shape Visit(ITypeSymbol type, ISymbol source)
     {
         if (active.Contains(type)) throw Error(source, "recursive data type");
@@ -163,7 +176,9 @@ internal sealed class Schema
         Shapes.Add(shape);
         known.Add(type, shape);
         active.Add(type);
-        if (type.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4")
+        if (ReferenceTarget(type, source) is { } target)
+            shape.Reference = target;
+        else if (type.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4")
             shape.Vector = type.Name[type.Name.Length - 1] - '0';
         else if (type.TypeKind == TypeKind.Enum)
         {

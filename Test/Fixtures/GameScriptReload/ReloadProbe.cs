@@ -19,6 +19,12 @@ public sealed partial class Grass { public int Height = 17; }
 [CreateAssetMenu("Options/World", Icon = "Cfg")]
 public sealed partial class WorldOptions { public int Size = 64; }
 
+[AssetType("fixture.ink", Extension = ".mat")]
+public sealed partial class Ink { public AssetRef<Texture2D> Map; public int Order; }
+
+[SceneComponent("fixture.coat")]
+public struct Coating { public int Layer; public AssetRef<Ink> Material; }
+
 [AssetType("fixture.no-menu", Extension = ".notes")]
 public sealed partial class ExistingNotes { public int Number = 33; }
 
@@ -45,8 +51,65 @@ public sealed partial class ReloadSettings { public int Value; }
 public sealed partial class OtherSettings { public int Value; }
 
 // Copied into an isolated game project by the editor acceptance test.
-public sealed partial class ReloadProbe : IGameScript
+public sealed partial class ReloadProbe : IGameScript, IProjectSceneComponents
 {
+    public void RegisterSceneComponents(SceneComponentRegistry registry) =>
+        Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
+
+    private void VerifyReferences(string mode)
+    {
+        var db = AssetDatabase.Current;
+        var root = Path.Combine(Environment.GetEnvironmentVariable("CASCADED_EDITOR_PROJECT_ROOT"), "CAResources");
+        var ink = new AssetRef<Ink>("Models/Ink.mat");
+        if (mode == "preview")
+        {
+            var h = assets.Acquire<Ink>(ink.Key);
+            Require(db.Prepare(root, ink).Map.Key == "Models/Tile.png" &&
+                assets.TryResolve(h, out var preview) && preview.Map.Key == "Models/Tile.png", "preview replaced");
+            Result("REF", "preview");
+            return;
+        }
+        if (mode != "read")
+        {
+            try
+            {
+                if (mode == "missing") db.Prepare(root, new AssetRef<Texture2D>("Models/Tile.png"));
+                else if (mode == "unimported") db.Prepare(root, new AssetRef<Texture2D>("Models/Tile.png"));
+                else db.Prepare(root, ink);
+            }
+            catch (Exception ex) when (ex.Message.Contains(mode switch
+            {
+                "missing" => "源文件缺失",
+                "unimported" => "纹理尚未导入",
+                _ => mode
+            })) { Result("REF", "rejected"); return; }
+            throw new Exception("expected invalid reference " + mode);
+        }
+        var scene = ((SceneAsset)db.Load("Refs.scene")).Instantiate();
+        var assignment = scene.Entities[0].GetComponent<Coating>();
+        Require(assignment.Material == ink && assignment.Layer == 77 && scene.Entities[1].Components.Count == 0, "scene reference");
+        var old = db.OpenScope();
+        db.Prepare(root, assignment.Material);
+        var before = old.Acquire<Ink>(ink.Key);
+        old.Dispose();
+        using var next = db.OpenScope();
+        var material = db.Prepare(root, assignment.Material);
+        var after = next.Acquire<Ink>(ink.Key);
+        Require(!old.TryResolve(before, out _) && !next.TryResolve(before, out _) &&
+            next.TryResolve(after, out var fresh) && ReferenceEquals(fresh, material), "scope isolation");
+        var cold = new AssetRef<Ink>("Models/Fresh.mat");
+        Require(!db.Registry.HasResource(cold.Key), "unexpected registration");
+        var loaded = db.Prepare(root, cold);
+        var original = next.Acquire<Ink>(cold.Key);
+        Require(loaded.Order == 63 && loaded.Map == material.Map &&
+            ReferenceEquals(db.Prepare(root, cold), loaded) && next.TryResolve(original, out var same) &&
+            ReferenceEquals(loaded, same), "cold prepare");
+        var image = db.Prepare(root, material.Map);
+        var other = db.Prepare(root, new AssetRef<Texture2D>("Other/Tile.png"));
+        Require(image.Pixels.SequenceEqual(new byte[]{ 41, 51, 61, 255 }) &&
+            other.Pixels.SequenceEqual(new byte[]{ 141, 151, 161, 255 }), "pixel mismatch");
+        Result("REF", assignment.Material.Key + "/" + material.Map.Key + "/41/141/retired");
+    }
     private const string AssetPath = "reload-settings.json";
     private static readonly ProfilerMarker Startup = new("Reload.Start");
     private ReloadSettings settings;
@@ -171,6 +234,11 @@ public sealed partial class ReloadProbe : IGameScript
 
     public void OnUpdate(GameUpdateContext update)
     {
+        if (Environment.GetEnvironmentVariable("RELOAD_REF_CHECK") is string mode)
+        {
+            Environment.SetEnvironmentVariable("RELOAD_REF_CHECK", null);
+            try { VerifyReferences(mode); } catch (Exception ex) { Result("REF", ex.ToString()); }
+        }
         if (Environment.GetEnvironmentVariable("CHECK_CREATED_ASSETS") == "1")
         {
             Environment.SetEnvironmentVariable("CHECK_CREATED_ASSETS", null);

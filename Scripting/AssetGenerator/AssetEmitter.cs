@@ -61,7 +61,9 @@ internal sealed partial class AssetEmitter
         Open($"internal static void Write{shape.Index}(Utf8JsonWriter writer, {type} value)");
         if (shape.Type.IsReferenceType)
             Line("if (value is null) { writer.WriteNullValue(); return; }");
-        if (shape.Vector > 0)
+        if (shape.Reference != null)
+            Line("writer.WriteStringValue(value.Key);");
+        else if (shape.Vector > 0)
         {
             Line("writer.WriteStartArray();");
             foreach (char axis in "XYZW".Take(shape.Vector)) Line($"writer.WriteNumberValue(value.{axis});");
@@ -101,7 +103,9 @@ internal sealed partial class AssetEmitter
         Open($"internal static {type} Read{shape.Index}(ref Utf8JsonReader reader)");
         if (shape.Type.IsReferenceType)
             Line("if (reader.TokenType == JsonTokenType.Null) return null;");
-        if (shape.Vector > 0)
+        if (shape.Reference != null)
+            Line($"return {type}.FromKey(reader.GetString());");
+        else if (shape.Vector > 0)
         {
             Line("if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException(\"Expected vector.\");");
             foreach (char axis in "XYZW".Take(shape.Vector))

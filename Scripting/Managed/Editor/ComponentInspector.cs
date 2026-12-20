@@ -92,6 +92,7 @@ internal sealed class ComponentInspector
             if (ui.Button(Caption(record.Id) + id + ":toggle"))
             {
                 expanded = expanded == record.Id ? null : record.Id;
+                ImGuiEditorShell.References.Invalidate();
                 fields.Reset();
             }
             if (expanded != record.Id) continue;
@@ -117,6 +118,9 @@ internal sealed class ComponentInspector
         void Write(JsonElement value) => changed |= entity.SetComponentField(record.Id, name, value, registry);
         switch (field.Kind)
         {
+            case FieldKind.Reference:
+                ImGuiEditorShell.References.Draw(ui, id, name, field.ReferenceType, data, Write);
+                break;
             case FieldKind.Boolean:
                 bool value = data.GetBoolean();
                 if (ui.Checkbox(name + id, value) != value) Write(JsonDocumentValue(value ? "false" : "true"));
@@ -139,6 +143,7 @@ internal sealed class ComponentInspector
                 break;
             default: throw new InvalidOperationException($"Unsupported field {name}.");
         }
+        if (changed) ImGuiEditorShell.References.Invalidate();
         return changed;
     }
 }

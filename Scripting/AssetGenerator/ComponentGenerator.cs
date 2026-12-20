@@ -94,6 +94,8 @@ public sealed class ComponentGenerator : IIncrementalGenerator
     private static string Format(IFieldSymbol field)
     {
         var type = field.Type;
+        if (Schema.ReferenceTarget(type, field) is { } id)
+            return $"Reference<{TypeName(((INamedTypeSymbol)type).TypeArguments[0])}>({Quote(id)})";
         string scalar = Schema.Scalar(type.SpecialType);
         if (scalar is "Boolean" or "Int32" or "Single") return scalar;
         if (TypeName(type) == "global::System.Numerics.Vector3") return "Vector3";

@@ -45,6 +45,18 @@ public abstract class GeneratedAssetCodec
     public abstract byte[] WithField(ReadOnlySpan<byte> bytes, string key, JsonElement input);
     internal abstract ResourceBase Read(ref Utf8JsonReader reader);
     internal abstract ResourceBase CreateValue();
+    internal abstract Type ValueType { get; }
+    internal static string IdFor(Type type)
+    {
+        lock (Catalog)
+        {
+            var all = staged ?? active;
+            var codec = all?.Values.FirstOrDefault(c => c.ValueType == type)
+                ?? Catalog.Values.FirstOrDefault(c => c.ValueType == type);
+            return codec?.Id ?? throw new InvalidOperationException($"未登记的引用类型 {type.Name}");
+        }
+    }
+
     internal abstract System.Reflection.Assembly ResourceAssembly { get; }
 
     private static readonly Dictionary<string, GeneratedAssetCodec> Catalog = new(StringComparer.Ordinal);
@@ -239,5 +251,6 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
 
     internal override ResourceBase Read(ref Utf8JsonReader reader) => read(ref reader);
     internal override ResourceBase CreateValue() => new T();
+    internal override Type ValueType => typeof(T);
     internal override System.Reflection.Assembly ResourceAssembly => typeof(T).Assembly;
 }

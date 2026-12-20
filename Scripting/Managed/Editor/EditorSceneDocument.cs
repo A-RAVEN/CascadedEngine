@@ -21,6 +21,7 @@ internal sealed class EditorSceneDocument
     private readonly ComponentInspector componentInspector = new();
     internal SceneModel Instance { get; private set; }
     internal string Key => key ?? "-";
+    internal string Root => root;
     internal string Selection => selection ?? "-";
     internal bool Dirty => dirty;
     internal string Error => error ?? "-";
@@ -84,6 +85,7 @@ internal sealed class EditorSceneDocument
     private void Save()
     {
         AssetDatabase.Current.SaveScene(key, Instance, root);
+        ImGuiEditorShell.References.Invalidate();
         dirty = false;
         error = null;
     }

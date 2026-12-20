@@ -23,6 +23,7 @@ internal sealed partial class AssetEmitter
     {
         var data = member.Data;
         if (data.Element != null) return "Collection";
+        if (data.Reference != null) return "Reference";
         if (data.Vector > 0) return (member.Color ? "Color" : "Vector") + data.Vector;
         if (data.Enum) return "Enum";
         return data.Scalar switch
@@ -60,7 +61,7 @@ internal sealed partial class AssetEmitter
         Visit(schema.Shapes[0]);
         Open($"internal static {Assets}AssetField[] Describe() => new {Assets}AssetField[]");
         foreach (var (key, member, _) in fields)
-            Line($"new({Literal(key)}, {Assets}AssetFieldKind.{Kind(member)}, {Number(member.Minimum)}, {Number(member.Maximum)}, {Choices(member.Data)}),");
+            Line($"new({Literal(key)}, {Assets}AssetFieldKind.{Kind(member)}, {Number(member.Minimum)}, {Number(member.Maximum)}, {Choices(member.Data)}, {(member.Data.Reference == null ? "null" : Literal(member.Data.Reference))}),");
         indent--;
         Line("};");
         Open($"internal static void Apply({TypeName(schema.Root)} root, string key, ref Utf8JsonReader reader)");

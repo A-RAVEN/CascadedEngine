@@ -36,6 +36,10 @@ internal static class AssetAuthoring
                 string created = AssetDatabase.Current.CreateDeclared(root, command.Directory, command.LeafName,
                     command.Generation, command.TypeId);
                 return new { path = created };
+            case "drag":
+                if (generation != command.Generation || !ImGuiEditorShell.EmbeddedAssetPanel)
+                    throw new InvalidOperationException("未启用或失效的拖动");
+                return ImGuiEditorShell.Drag(client, command, root);
             case "select":
                 if (command.Sequence <= client.AssetSequence || generation != command.Generation)
                     throw new InvalidOperationException("资产选择已过期");

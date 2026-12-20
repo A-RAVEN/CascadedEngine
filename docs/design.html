@@ -1604,6 +1604,44 @@ public sealed partial class Paint
 <li>如果产物被其他程序锁定，保存会报错。解除占用后重试即可，编辑值仍在。如果文件被外部修改，先把外部版本备份，再决定保留哪一版。放弃本地编辑可点「关闭」并选「放弃并关闭」。重新选中文件会从源文件读取。</li>
 </ol>
 <p>空子对象和集合在此面板只显示状态。类型未知或版本不匹配时先恢复相应脚本，再重新选择。试玩时只能查看和停止，结束后继续修改。</p>
+<h3 id="asset-references">怎样把图片拖给材质、把材质拖给实体？</h3>
+<p>在项目里声明两种数据。<code>Ink</code> 保存图片来源。<code>Coating</code> 是持久化的场景组件，保存实体使用的材质来源。在项目注册场景组件时加入生成的清单。</p>
+<pre><code>using Scripting.Managed.Assets;
+using Scripting.Managed.Scene;
+
+[AssetType("demo.ink", Extension = ".mat")]
+[CreateAssetMenu("Surface/Ink")]
+public sealed partial class Ink
+{
+    public AssetRef&lt;Texture2D&gt; Map;
+    public int Order;
+}
+
+[SceneComponent("demo.coat")]
+public struct Coating
+{
+    public AssetRef&lt;Ink&gt; Material;
+}</code></pre>
+<ol>
+<li>准备 <code>Models/Tile.png</code> 并经 PNG 导入生成纹理。新建 <code>Models/Ink.mat</code>，点「Map · 选择」，在类型筛选后的列表选图片。也可以从底部资产树按住图片行拖到该按钮，松开才会修改。Esc 取消，点「清空」写入空值。</li>
+<li>保存材质。在 Hierarchy 选中实体，添加 <code>demo.coat</code>，拖入 Ink.mat 到「Material · 选择」按钮。确认显示完整目录，再保存场景。同后缀的其他类型会显示期望和实际类型。</li>
+<li>重开场景时组件保存的是 <code>{"Material":"Models/Ink.mat"}</code>，材质的 Map 保存 <code>"Models/Tile.png"</code>。若文件缺失，原键仍在。还原源文件和产物后重选或重新打开选择器检查。移动文件要手动重新指定。</li>
+</ol>
+<p>在准备阶段，传入当前工程的 CAResources 目录和选中的实体。先处理空值，缺失或不兼容时捕获错误并保留原引用。域存活期间可反复解析材质。图片通过导入器映射读取现有 CATX 产物，按需准备 CPU 像素。</p>
+<pre><code>var db = AssetDatabase.Current;
+var key = entity.GetComponent&lt;Coating&gt;().Material;
+if (key.IsEmpty) return;
+var ink = db.Prepare(contentRoot, key);
+if (!ink.Map.IsEmpty)
+{
+    Texture2D map = db.Prepare(contentRoot, ink.Map);
+    // 使用 map.Width、map.Height 和 map.Pixels
+}
+using var scope = db.OpenScope();
+var handle = scope.Acquire&lt;Ink&gt;(key.Key);
+if (scope.TryResolve(handle, out var current))
+    System.Console.WriteLine(current.Order);</code></pre>
+<p>把句柄交给运行期 ECS 时要让域活到使用结束。含字符串的持久引用留在文档中。重新加载脚本后用新域重新准备，逐帧查询只用句柄。</p>
 <h3 id="asset-handles">怎样让多个实体共用一份游戏资产？</h3>
 <p>先在项目中声明一种数据资产。脚本编译时会生成读写和登记代码。下面用一个颜色值演示共享，实际项目可以声明多个字段。</p>
 <pre><code>using Scripting.Managed.Assets;

@@ -22,6 +22,7 @@ internal static class Program
     {
         if (Array.IndexOf(args, "--script-compiler") >= 0) GameScriptCompilerTests.Run();
         AssetAuthoringTests.Run();
+        ReferenceTests.Run();
         EditorPlayTests.Run();
         ComponentPersistenceTests.Run();
         const int device = 17;
