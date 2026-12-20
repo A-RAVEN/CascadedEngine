@@ -56,7 +56,8 @@ namespace Scripting.Managed.Editor
             {
                 long previousId = GameAssembly.Instance;
                 GameAssembly.Reload(assembly, publish,
-                    (previous, candidate) => Document.Instance?.ValidateComponents(candidate, previous));
+                    (previous, candidate) => Document.Instance?.ValidateComponents(candidate, previous),
+                    () => (Document.Instance?.Snapshot(), Document.Generation));
                 if (previousId != GameAssembly.Instance) EditorService.RefreshAssetDescriptions();
             }
         }

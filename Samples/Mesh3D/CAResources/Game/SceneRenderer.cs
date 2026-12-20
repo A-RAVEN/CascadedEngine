@@ -17,7 +17,10 @@ using Scripting.Managed.Scene;
 
 namespace Cascaded.Samples.Mesh3D
 {
-    internal sealed class SceneRenderer : IViewportPipeline, IViewportReloadState
+    internal readonly record struct MeshItem(Entity Source, Matrix4x4 Model, Vector3 Color);
+    internal delegate IEnumerable<MeshItem> MeshQuery(Scene snapshot, int generation);
+
+    internal sealed class SceneRenderer(MeshQuery query = null) : IViewportPipeline, IViewportReloadState
     {
         private readonly Dictionary<string, (float[] Vertices, uint[] Indices)> meshCache = new(StringComparer.Ordinal);
         private static readonly uint[] Triangle = { 0, 1, 2 };
@@ -153,6 +156,16 @@ namespace Cascaded.Samples.Mesh3D
             catch (InvalidOperationException error) { return (null, error.Message); }
         }
 
+        private static IEnumerable<MeshItem> Original(Scene scene)
+        {
+            foreach (var entity in scene.Entities)
+            {
+                if (entity == null) throw new SceneRenderException("Null scene entity");
+                if (entity.MeshRenderer is MeshRenderer renderer)
+                    yield return new(entity, SceneView.Model(entity.Transform ?? Transform.Identity()), SceneView.Vector(renderer.Color));
+            }
+        }
+
         private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, out string diagnostics)
         {
             List<Draw> draws = new();
@@ -160,11 +173,11 @@ namespace Cascaded.Samples.Mesh3D
             var bindings = new Dictionary<string, (Material Binding, string Error)>(StringComparer.Ordinal);
             var missing = new HashSet<string>(StringComparer.Ordinal);
             diagnostics = string.Empty;
-            if (scene == null) return draws;
-            foreach (Entity entity in scene.Entities)
+            var items = query != null ? query(scene, generation) : scene == null ? Array.Empty<MeshItem>() : Original(scene);
+            foreach (var item in items)
             {
-                if (entity == null) throw new SceneRenderException("Null scene entity");
-                if (entity.MeshRenderer is not MeshRenderer renderer) continue;
+                Entity entity = item.Source;
+                MeshRenderer renderer = entity.MeshRenderer;
                 string source = renderer.MeshPath;
                 if (renderer.GeometryError() is string invalid)
                     throw new SceneRenderException($"Entity {entity.Name} ({entity.Id}), mesh '{source}': {invalid}");
@@ -186,7 +199,7 @@ namespace Cascaded.Samples.Mesh3D
                     ++MeshReads;
                 }
                 if (mesh.Indices.Length == 0) continue;
-                var tint = Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_SELFTEST") == "bad-color" ? Vector3.UnitZ : SceneView.Vector(renderer.Color);
+                var tint = Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_SELFTEST") == "bad-color" ? Vector3.UnitZ : item.Color;
                 var reference = ShaderReference.Parse(renderer.ShaderPath);
                 if (reference is { Library: "Project", Entry: "Shaders/Test/TestSimpleTriangle" })
                     reference = new("Project", "Shaders/SceneColor");
@@ -199,7 +212,7 @@ namespace Cascaded.Samples.Mesh3D
                     continue;
                 }
                 draws.Add(new(entity.Id, entity.Name, shader, source == null ? "inline:" + entity.Id : "mesh:" + source,
-                    mesh.Vertices, mesh.Indices, SceneView.Model(entity.Transform ?? Transform.Identity()), new Vector4(tint, 1),
+                    mesh.Vertices, mesh.Indices, item.Model, new Vector4(tint, 1),
                     resolved.Binding));
             }
             diagnostics = string.Join("\n", missing);

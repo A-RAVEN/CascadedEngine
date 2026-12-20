@@ -219,13 +219,14 @@ namespace Scripting.Managed
         internal static void Reload(string path) => Reload(path, commit => commit());
 
         internal static void Reload(string path, Action<Action> publish,
-            Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate = null)
+            Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate = null,
+            Func<(Scene.Scene Snapshot, int Generation)> document = null)
         {
             if (current?.Context.IsCollectible != true)
                 throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
             lock (RenderGate)
             {
-                if (path != null) ReloadCore(path, publish, validate);
+                if (path != null) ReloadCore(path, publish, validate, document);
                 else Scene.SceneRuntime.CommitScriptReload(null, () =>
                 {
                     if (Scene.SceneRuntime.Active != null || !current.Work.Idle)
@@ -236,7 +237,8 @@ namespace Scripting.Managed
         }
 
         private static void ReloadCore(string path, Action<Action> publish,
-            Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate)
+            Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate,
+            Func<(Scene.Scene Snapshot, int Generation)> document)
         {
             var previous = current;
             GameScriptVersion candidate = null;
@@ -266,6 +268,14 @@ namespace Scripting.Managed
                         phase = script.GetType().FullName + ".OnStart";
                         script.OnStart();
                     }
+                if (document != null)
+                    foreach (var script in candidate.Scripts)
+                        if (script is IProjectScenePreview preview)
+                        {
+                            phase = script.GetType().FullName + ".PreparePreview";
+                            var (snapshot, generation) = document();
+                            if (snapshot != null) preview.PreparePreview(snapshot, generation);
+                        }
                 phase = "恢复工程视口状态";
                 candidate.Pipelines.PrepareViews(previous.Pipelines);
                 phase = "提交脚本与资源";

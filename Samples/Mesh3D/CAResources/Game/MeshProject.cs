@@ -3,12 +3,17 @@ using Scripting.Managed.Scene;
 
 namespace Cascaded.Samples.Mesh3D;
 
-public sealed class MeshProject : IGameScript, IProjectRendering, Scripting.Managed.Editor.IMeshAuthoring
+public sealed partial class MeshProject : IGameScript, IProjectRendering, Scripting.Managed.Editor.IMeshAuthoring
 {
+    partial void SelectViews(ref MeshQuery previewQuery, ref MeshQuery gameQuery);
+    partial void Simulate(GameUpdateContext update);
+
     public void RegisterPipelines(RenderPipelines pipelines)
     {
-        pipelines.RegisterGraph(ViewportPurpose.Preview, () => new SceneRenderer());
-        pipelines.RegisterGraph(ViewportPurpose.Game, () => new SceneRenderer());
+        MeshQuery preview = null, game = null;
+        SelectViews(ref preview, ref game);
+        pipelines.RegisterGraph(ViewportPurpose.Preview, () => new SceneRenderer(preview));
+        pipelines.RegisterGraph(ViewportPurpose.Game, () => new SceneRenderer(game));
     }
 
     public void OnEngineReady() { }
@@ -17,5 +22,5 @@ public sealed class MeshProject : IGameScript, IProjectRendering, Scripting.Mana
         MeshRenderer.FromMesh("Shaders/SceneColor", SceneValues.Vec(1, 1, 1), assetKey);
 
     public void OnStart() { }
-    public void OnUpdate(GameUpdateContext update) { }
+    public void OnUpdate(GameUpdateContext update) => Simulate(update);
 }

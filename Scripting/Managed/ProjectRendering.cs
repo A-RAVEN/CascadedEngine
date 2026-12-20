@@ -21,6 +21,13 @@ public interface IProjectRendering
     void RegisterPipelines(RenderPipelines pipelines);
 }
 
+/// <summary>Optional candidate preparation before publication. The editor supplies a detached
+/// copy of the current document. Throw to reject this script version.</summary>
+public interface IProjectScenePreview
+{
+    void PreparePreview(SceneModel snapshot, int documentGeneration);
+}
+
 public interface IViewportPipeline : IDisposable
 {
     bool Render(ViewportFrame frame);

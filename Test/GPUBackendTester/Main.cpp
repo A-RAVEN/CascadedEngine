@@ -21775,7 +21775,11 @@ void TestEditorAgentControl(TestContext& ctx)
 
 	const std::string shaderCase = EnvTextA("CASCADED_SHADER_EDITOR_CASE");
 	bool const moduleAcceptance = EnvTextA("CASCADED_GAME_MODULE_EDITOR") == "1";
-	const bool isolatedProject = moduleAcceptance || !shaderCase.empty();
+	bool const meshViews = !EnvTextA("CASCADED_MESH_VIEWS").empty();
+	if (meshViews && (EnvTextA("CASCADED_EDITOR_PROJECT_ROOT").empty() || moduleAcceptance || !shaderCase.empty() ||
+		!std::filesystem::is_regular_file(realProjectRoot / "CAResources/ViewVersion.cs")))
+		fail("E_VIEW_ROOT", "use check_mesh_views.py");
+	const bool isolatedProject = meshViews || moduleAcceptance || !shaderCase.empty();
 	const auto project = isolatedProject ? realProjectRoot : cacore::CascadedTemp::Root() / ("editor-scene-" + std::to_string(GetCurrentProcessId())
 		+ "-" + std::to_string(GetTickCount64()));
 	const auto content = project / "CAResources";
@@ -21876,7 +21880,7 @@ void TestEditorAgentControl(TestContext& ctx)
 		HHOOK hook{};
 		~WindowActivationGuard() { if (hook) UnhookWindowsHookEx(hook); }
 	} activationGuard;
-	if (moduleAcceptance || (reloadAcceptance && ctx.headlessFrames > 0)) {
+	if (moduleAcceptance || meshViews || (reloadAcceptance && ctx.headlessFrames > 0)) {
 		// Keep the real game HWND available for WM_CLOSE without taking desktop focus.
 		activationGuard.hook = SetWindowsHookExW(WH_CBT, [](int code, WPARAM w, LPARAM l) -> LRESULT {
 			return code == HCBT_ACTIVATE ? 1 : CallNextHookEx(nullptr, code, w, l);
@@ -22045,6 +22049,13 @@ void TestEditorAgentControl(TestContext& ctx)
 		auto const padding = ImGui::GetStyle().WindowPadding;
 		return ImVec2(rect.x + padding.x, rect.y + ImGui::GetFrameHeight() + padding.y);
 	};
+	if (meshViews) {
+#include "MeshViewsTest.inc"
+		client.Close();
+		SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
+		runFrames(3);
+		return;
+	}
 	if (moduleAcceptance) {
 		auto const trace = std::filesystem::path(EnvTextA("CASCADED_GAME_MODULE_READINGS"));
 		auto phase = [&](char const* name) {

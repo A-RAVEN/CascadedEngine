@@ -907,6 +907,25 @@ frame.Graph.Rast(RenderPass.New(frame.Color, clear)
     .Batch(DrawCallBatch.New().VertexStream("mesh", layout).SetParam(name, gloss).DrawCall(draw)));</code></pre>
 <p>这里的 <code>matte</code> 和 <code>gloss</code> 各引用一个结构化缓冲。<a href="#shader-project">生成工程参数</a>会按 Slang 结构建立 C# 类型。离屏检查会把 640×400 的视口暂停，再以 400×400 重建，最后恢复初始大小并逐字节核对图像。安装 Pillow 后，运行 <code>python -B Tools/check_render_gallery.py</code> 可对照两个图形后端与两种视口。</p>
 
+<h3 id="mesh-views">编辑中的对象怎样进入 ECS 和试玩？</h3>
+<p>在 Mesh3D 工程把 <code>MeshEcs</code> 设为 <code>true</code> 可选入场景投影、ECS 包和组件生成器。默认关闭时沿用普通 MeshRenderer。打开随附的 Triangle.scene，在 Hierarchy 选中三角形。在 Inspector 里改 X，点“添加组件”选择 <code>mesh.tint</code>，把 Color.Y 设为 0 并按回车。三角形原色为 (0.25, 0.72, 1)，此时变为 (0.25, 0, 1)。移除该组件后恢复原色。整个过程都可以不保存。</p>
+<p>举例来说，磁盘上的 X 为 −0.375。把 X 改到 0.375 后点击“运行”，项目可以用下面的方式取得本轮的实体。这里的 <code>sceneId</code> 是场景实体的持久 ID。编辑器每次开始试玩都会复制当前内存中的场景。</p>
+<pre><code>if (update.Play == null) return;
+var view = update.Modules.Get&lt;MeshProject.PlayMeshes&gt;().View;
+if (view.TryFind(sceneId, out var entity))
+{
+    var pose = view.World.Get&lt;Pose&gt;(entity);
+    var x = pose.Model.M41;  // 首次读到 0.375
+}</code></pre>
+<p>上例放在同一工程内、MeshProject 同步之后。玩法改变位置时写入试玩副本 <code>SceneRuntime.Active</code>，绘制前项目会从副本同步一次。只写入临时的 Pose 会在同步时被覆盖。</p>
+<table><thead><tr><th>操作</th><th>SceneView</th><th>试玩画面</th><th>磁盘 X</th></tr></thead><tbody>
+<tr><td>编辑 X，尚未保存</td><td>0.375</td><td>没有玩法会话</td><td>−0.375</td></tr>
+<tr><td>玩法把 X 改到 0</td><td>0.375</td><td>0</td><td>−0.375</td></tr>
+<tr><td>停止并再次运行</td><td>0.375</td><td>从 0.375 重新开始</td><td>−0.375</td></tr>
+</tbody></table>
+<p>预览使用独立的 World，按文档代次和实体 ID 查找。修改字段时文档代次不变，每次读取快照都要同步位姿、几何和已知组件。项目从 <code>World.Read&lt;Pose, Geometry&gt;</code> 收集绘制项，用 <code>Tint.Color</code> 乘以网格颜色。几何索引只对应这次快照，视口和 GPU 资源始终由渲染管线管理。换文档或结束试玩后，先前取得的实体句柄失效。</p>
+<p>脚本重编译时，项目可实现 <code>IProjectScenePreview.PreparePreview(snapshot, documentGeneration)</code>。编辑器在发布前传入当前文档的独立副本。项目先建立新映射，若试建抛出异常，原版本仍可继续编辑和绘制。没有打开文档时，项目在首次拿到快照后建立映射。</p>
+
 <h3 id="ecs-surfaces">怎样按材质类型收集绘制对象？</h3>
 <figure class="demo">
 <div class="demohead"><strong>同一组几何和 Shader</strong>
