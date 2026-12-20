@@ -19,6 +19,17 @@ public sealed partial class Grass { public int Height = 17; }
 [CreateAssetMenu("Options/World", Icon = "Cfg")]
 public sealed partial class WorldOptions { public int Size = 64; }
 
+[AssetType("fixture.tone", Extension = ".tune")]
+[CreateAssetMenu("Mix/Tone", Icon = "T")]
+public sealed partial class Tone
+{
+    [Range(0,100)] public int Gain = 25;
+    [Color] public System.Numerics.Vector4 Tint = new(0,1,0,1);
+}
+
+[AssetType("fixture.cold", Extension = ".cold")]
+public sealed partial class Unopened { public int Width = 2; }
+
 [AssetType("fixture.ink", Extension = ".mat")]
 public sealed partial class Ink { public AssetRef<Texture2D> Map; public int Order; }
 
@@ -117,6 +128,8 @@ public sealed partial class ReloadProbe : IGameScript, IProjectSceneComponents
     private AssetHandle<ReloadSettings> handle;
     private AssetHandle<Paint> firstPaint, secondPaint;
     private bool startedPaint;
+    private AssetHandle<Tone> leftTone, rightTone;
+    private bool observing;
     private static void Require(bool condition, string name)
     {
         if (!condition) throw new Exception($"Asset scope check failed: {name}");
@@ -214,6 +227,13 @@ public sealed partial class ReloadProbe : IGameScript, IProjectSceneComponents
         {
             Require(previous != null, "outgoing scope");
             AppContext.SetData("reload.failedScope", assets);
+            if (db.Registry.HasResource("Models/A.tune"))
+            {
+                var tone = (Tone)db.GetLoadedGameResource("Models/A.tune");
+                int prior = tone.Gain;
+                tone.Gain = 18;
+                Result("TONE_CANDIDATE", prior + "->" + tone.Gain);
+            }
             settings.Value = 101;
             CheckCurrent(101);
             db.Create("reload.settings", "rejected.json");
@@ -234,6 +254,29 @@ public sealed partial class ReloadProbe : IGameScript, IProjectSceneComponents
 
     public void OnUpdate(GameUpdateContext update)
     {
+        if (Environment.GetEnvironmentVariable("RELOAD_TONE_CHECK") is string inspect)
+        {
+            Result("TONE_CHECK", null);
+            if (inspect == "gc")
+            {
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                var contexts = (List<WeakReference>)AppContext.GetData("reload.contexts");
+                Result("TONE", contexts.Count + "," + contexts.Count(c => c.IsAlive));
+                return;
+            }
+            if (!observing)
+            {
+                leftTone = assets.Acquire<Tone>("Models/A.tune");
+                rightTone = assets.Acquire<Tone>("Models/B.tune");
+                observing = true;
+            }
+            Require(assets.TryResolve(leftTone, out var a), "left tone detached");
+            Require(assets.TryResolve(rightTone, out var b), "right tone detached");
+            if (inspect == "mutate") a.Gain = 53;
+            if (inspect == "restore") a.Gain = 44;
+            var limit = Tone.GeneratedCodec.Fields.Single(f => f.Key == "Gain").Maximum;
+            Result("TONE", FormattableString.Invariant($"{speed},{a.Gain},{b.Gain},{limit},{a.Tint.X},{a.Tint.Y}"));
+        }
         if (Environment.GetEnvironmentVariable("RELOAD_REF_CHECK") is string mode)
         {
             Environment.SetEnvironmentVariable("RELOAD_REF_CHECK", null);

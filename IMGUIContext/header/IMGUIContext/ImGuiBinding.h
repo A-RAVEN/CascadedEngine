@@ -34,7 +34,11 @@ namespace imgui_display
 		void StartPress() { m_Press = ++m_Serial; }
 		void ReleasePress(ImVec2 point) { if (m_Press > 0) { m_Press = -m_Press; m_Release = point; } }
 		void CancelPress() { m_Press = 0; }
-		void EndInputFrame() { if (m_Press < 0) CancelPress(); }
+		bool ItemActive() override { return ImGui::IsItemActive(); }
+		bool InteractionCancelled() override { return m_Cancelled || ImGui::IsKeyPressed(ImGuiKey_Escape, false); }
+		bool PrimaryDown() override { return ImGui::IsMouseDown(ImGuiMouseButton_Left); }
+		void CancelInteraction() { m_Cancelled = true; }
+		void EndInputFrame() { m_Cancelled = false; if (m_Press < 0) CancelPress(); }
 
 		void SetContext(IMGUIContext* context) { m_Context = context; }
 		bool Begin(castl::string const& name, int32_t flags) override
@@ -164,6 +168,7 @@ namespace imgui_display
 			ImGui::SetNextItemWidth(-1);
 		}
 
+		bool m_Cancelled{};
 		ImVec2 m_Release{};
 		int64_t m_Serial{}, m_Press{};
 		castl::string m_AcceptedText;

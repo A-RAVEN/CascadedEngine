@@ -146,6 +146,13 @@ internal static class AssetCodecAcceptance
         Check(doc.SetField("MeshPath", input.RootElement) && db.ContentRevision(key) == 3, "published revision");
         try { db.Load(key); throw new Exception("load replaced preview"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("编辑文档")) { }
+        Check(doc.UndoCount == 3 && doc.RedoCount == 0 && doc.Undo() && !doc.Dirty && doc.Redo(),
+            "restoration must be undoable");
+        using var second = JsonDocument.Parse("\"transient.mesh\"");
+        doc.PreviewField("MeshPath", second.RootElement);
+        doc.PreviewField("MeshPath", input.RootElement);
+        doc.EndContinuous(false);
+        Check(doc.UndoCount == 3 && doc.RedoCount == 0, "zero net adjustment");
         ordinary.MeshPath = "changed-ordinary.mesh";
         db.SaveAll();
         Check(scope.TryResolve(handle, out var preview) && preview.MeshPath == "changed.mesh" && doc.Dirty &&
@@ -157,7 +164,10 @@ internal static class AssetCodecAcceptance
             try { doc.Save(); throw new Exception("external conflict ignored"); }
             catch (IOException ex) when (ex.Message.Contains("外部")) { }
             db.SaveAll();
-            Check(doc.Dirty && File.ReadAllText(conflict) == "external", "external data lost");
+            Check(doc.Dirty && File.ReadAllText(conflict) == "external" && doc.UndoCount == 3 &&
+                doc.RedoCount == 0 && doc.Undo() && !doc.Dirty && doc.Redo() && doc.Dirty &&
+                scope.TryResolve(handle, out var pending) && pending.MeshPath == "changed.mesh" &&
+                File.ReadAllText(conflict) == "external", "external data or savepoint lost");
             Put(conflict, original);
         }
         doc.Save();

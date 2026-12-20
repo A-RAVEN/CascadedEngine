@@ -58,7 +58,7 @@ auto paintCheck = [&](std::string const& expected) {
             e.key = e.physicalKey = code; e.action = action; sendInput(e); runFrames(2);
         }
     };
-    const float top = line + control + section;
+    const float top = line + 2*control + section;
     auto cell = [&](int n, float x = 14) { clickRow("Inspector", x, top + (n + .5f)*control); };
     auto edit = [&](int n, char const* text, bool accept = true) { cell(n,116); replaceInput(text,accept); };
     auto commandButton = [&](int n) {
@@ -116,6 +116,7 @@ auto paintCheck = [&](std::string const& expected) {
     commandButton(2); assetShot("closing"); clickConfirmation(2);
     dirtyAsset(1);
     checkPair(a,originalPaint); checkPair(b,originalPaint);
+    auto const savedUndo = readInt("asset_undo");
     auto const product = products / "Models/First.mat";
     auto lock = CreateFileW(product.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -124,6 +125,7 @@ auto paintCheck = [&](std::string const& expected) {
     CloseHandle(lock);
     auto message = readText("asset_edit_error");
     CA_LOG("Inspector second destination rollback: {}", message);
+    if (readInt("asset_undo") != savedUndo || !savedUndo) fail("E_PAINT_UNDO", "rollback moved history");
     if (message.find("已回滚 1") == message.npos) fail("E_PAINT_ROLLBACK", message);
     assetShot("rollback");
     dirtyAsset(1); checkPair(a,originalPaint); checkPair(b,originalPaint);

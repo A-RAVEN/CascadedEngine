@@ -19,7 +19,9 @@ public sealed partial class AssetDatabase
             var value = GeneratedAssetCodec.Decode(source, key, out var codec);
             if (codec.Extension == null || !key.EndsWith(codec.Extension, StringComparison.OrdinalIgnoreCase))
                 throw new AssetFormatException(key, "文件后缀与类型不匹配");
-            return new AssetDocument(this, root, key, codec.Id, source, value.Serialize());
+            var document = new AssetDocument(this, root, key, codec.Id, source, value.Serialize());
+            OpenDocuments.Add(document, m_registry);
+            return document;
         }
     }
 
@@ -33,7 +35,7 @@ public sealed partial class AssetDatabase
 
     public long ContentRevision(string key) => RegisteredValue(key).Slot?.Revision ?? 0;
 
-    public sealed class AssetDocument
+    public sealed partial class AssetDocument
     {
         private readonly AssetDatabase db;
         private readonly string products;
@@ -74,14 +76,6 @@ public sealed partial class AssetDatabase
 
         public byte[] Snapshot() => (byte[])current.Clone();
 
-        internal void ValidateForReload()
-        {
-            GeneratedAssetCodec.Decode(current, Key, out var codec);
-            GeneratedAssetCodec.Decode(baseline, Key);
-            if (codec.Extension == null || !Key.EndsWith(codec.Extension, StringComparison.OrdinalIgnoreCase))
-                throw new AssetFormatException(Key, "候选版本的后缀不兼容");
-        }
-
         private GameResourceSlot CheckedSlot()
         {
             if (closed) throw new ObjectDisposedException(Key);
@@ -89,6 +83,10 @@ public sealed partial class AssetDatabase
             if (!string.Equals(products, Path.GetFullPath(db.m_registry.GetResourceRootPath()), StringComparison.Ordinal))
                 throw new InvalidOperationException("项目已切换");
             var (slot, id) = db.RegisteredValue(Key);
+            // A reader may have prepared a previously unregistered source while it was selected.
+            if (!ownsWrites && registration == 0 && slot != null && slot.Editor == null &&
+                slot.Payload.Serialize().AsSpan().SequenceEqual(current))
+                registration = id;
             if (id != registration || (id == 0 && db.m_registry.HasResource(Key)) ||
                 (slot?.Editor != null && slot.Editor != this) || (ownsWrites && slot?.Editor != this))
                 throw new InvalidOperationException($"登记已更改 {Key}");
@@ -97,12 +95,12 @@ public sealed partial class AssetDatabase
 
         public bool SetField(string field, JsonElement value)
         {
-            lock (SceneIO) return Publish(Codec.WithField(current, field, value));
+            lock (SceneIO) return Edit(field, Codec.WithField(current, field, value));
         }
 
         public bool Restore()
         {
-            lock (SceneIO) return Publish(baseline);
+            lock (SceneIO) return Edit(null, baseline);
         }
 
         private bool Publish(byte[] candidate)
@@ -141,6 +139,7 @@ public sealed partial class AssetDatabase
         {
             lock (SceneIO)
             {
+                RequireSettled();
                 var slot = CheckedSlot();
                 if (!Dirty) return;
                 if (slot == null || !slot.Payload.Serialize().AsSpan().SequenceEqual(current))
@@ -155,14 +154,17 @@ public sealed partial class AssetDatabase
             lock (SceneIO)
             {
                 if (closed) return;
+                if (drag != null && !discard) RequireSettled();
                 if (Dirty && !discard) throw new InvalidOperationException("资产有未保存的修改");
                 // A registration retired outside this document is no longer ours to restore.
                 if (ownsWrites && db.RegisteredValue(Key).Id != registration)
                 {
                     closed = true;
+                    OpenDocuments.Remove(this);
                     return;
                 }
-                if (Dirty) Restore();
+                if (drag != null) EndContinuous(true);
+                if (Dirty) Publish(baseline);
                 if (ownsWrites)
                 {
                     var slot = CheckedSlot();
@@ -171,6 +173,7 @@ public sealed partial class AssetDatabase
                     slot.Editor = null;
                 }
                 closed = true;
+                OpenDocuments.Remove(this);
             }
         }
     }

@@ -80,13 +80,17 @@ internal sealed class GameResourceReload : IDisposable
     internal void Prepare(Dictionary<string, GeneratedAssetCodec> previous, Dictionary<string, GeneratedAssetCodec> next)
     {
         AssetDatabase.ValidateFactories(registry, next.Keys);
+        foreach (var pair in AssetDatabase.OpenDocuments)
+            if (pair.Value == registry) pair.Key.ValidateForReload();
         foreach (var (slot, id) in GameResourceSlot.Types)
         {
             if (!previous.ContainsKey(id) || !AssetDatabase.IsRegistered(slot)) continue;
             var path = slot.Path ?? id;
             if (!next.ContainsKey(id)) throw new AssetFormatException(path, $"缺少资源类型 {id}");
-            slot.Editor?.ValidateForReload();
-            Prepared.Add(slot, GeneratedAssetCodec.Decode(slot.Payload.Serialize(), path));
+            var live = slot.Payload.Serialize();
+            slot.Editor?.CheckPreview(live);
+            var bytes = slot.Editor?.ReloadValue ?? live;
+            Prepared.Add(slot, GeneratedAssetCodec.Decode(bytes, path));
         }
         foreach (var id in previous.Keys)
             if (!next.ContainsKey(id)) AssetDatabase.RemoveGameFactories(id, this);
@@ -95,8 +99,14 @@ internal sealed class GameResourceReload : IDisposable
 
     internal void Commit()
     {
+        // OnStart has already run against the candidate values. It cannot take over a live preview.
+        foreach (var (slot, payload) in Prepared) slot.Editor?.CheckPrepared(slot, payload.Serialize());
         registry.EndScriptReload(true);
-        foreach (var (slot, payload) in Prepared) slot.Payload = payload;
+        foreach (var (slot, payload) in Prepared)
+        {
+            slot.Payload = payload;
+            slot.Editor?.OnPublished(slot);
+        }
         committed = true;
         undo.Clear();
     }

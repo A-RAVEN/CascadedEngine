@@ -648,6 +648,10 @@ function handleEvent(message: EventMessage): void {
   const fields = message.fields as AssetChangedFields;
   countEl.textContent = `资产变化：新增 ${fields.added}、移除 ${fields.removed} 条，重拉中…`;
   // 过滤串保留在输入框里；重拉后的 renderAssets → renderTree 会重放它并重算计数（design D2）。
+  if (fields.added === 0 && fields.removed === 0) {
+    dismissMenu();
+    press = null;
+  }
   requestAssets();
 }
 

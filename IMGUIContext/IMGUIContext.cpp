@@ -1833,6 +1833,7 @@ namespace imgui_display
 		auto kind = event.kind;
 		if (kind == InputKind::Focus)
 		{
+			if (!event.action) m_ImGuiBinding.CancelInteraction();
 			if (!event.action && source == m_WebWindow) CancelWebInput(false);
 			if (!event.action)
 			{
@@ -1873,6 +1874,8 @@ namespace imgui_display
 			if (!hit && m_WebHovered && !m_WebRoute.captured()) m_WebInput->SendWindowInput({InputKind::Enter});
 			m_WebHovered = hit;
 		}
+		if (kind == InputKind::Key && event.action && event.key == CA_KEY_ESCAPE)
+			m_ImGuiBinding.CancelInteraction();
 		if ((kind == InputKind::Key && event.action && event.key == CA_KEY_ESCAPE) ||
 			kind == InputKind::Cancel || (kind == InputKind::Button && event.action))
 			m_ImGuiBinding.CancelPress();

@@ -116,7 +116,7 @@
   `E_OBJECT_INVALIDATED`。
 - `assets-changed`：广播给所有已连接客户端，`fields` 为 `{ "added": <int>, "removed": <int> }` ——
   本次资产枚举相对**上一次枚举快照**的条目增删数（按 `path` 比对；首次枚举没有上一条快照，不发该
-  事件）。来源：某次 `list-assets` 枚举发现与上次快照有差异（v1 没有文件监听定时器，不主动轮询）。
+  事件）。某次 `list-assets` 枚举发现与上次快照有差异时发送。另在脚本资产描述成功换代后以 added 和 removed 同为 0 通知客户端重新取当版描述。无文件监听定时器。
   客户端收到后应重发 `list-assets` 重拉列表；`added` / `removed` 只用于提示"有变化"，不携带条目本体。
 
 ```json

@@ -23037,6 +23037,7 @@ public sealed class Empty : IGameScript {
 		waitSpeed(1);
 #include "AssetAuthoringTest.inc"
 #include "AssetInspectorTest.inc"
+#include "HistoryTest.inc"
 		auto* factory = ctx.pResourceManagingSystem->GetFactory("reload.settings");
 		if (!factory) fail("E_RELOAD_FACTORY", "missing native factory");
 		std::vector<unsigned char> factoryStorage, resourceStorage;
@@ -23065,6 +23066,7 @@ public sealed class Empty : IGameScript {
 		pickAsset("First.mat"); assetShot("playing");
 		if (!readInt("scene_play")) fail("E_PAINT_PLAY", "lost play session");
 		paintCheck("91,27,72,False,7,0.25,1,7,2");
+		if (historyTest) tonePlay();
 		SetEnvironmentVariableA("RELOAD_COMMAND", "worker"); runFrames(1);
 		pumpUntil([&] { return EnvTextA("RELOAD_WORKER") == "running"; }, 5000, "game worker");
 		speed(2); waitStatus("停止试玩后生效");
@@ -23072,6 +23074,7 @@ public sealed class Empty : IGameScript {
 		if (EnvTextA("RELOAD_ACTIVE") != "1") fail("E_RELOAD_EARLY", "switched during play");
 		clickStop(); waitStatus("等待脚本任务结束");
 		SetEnvironmentVariableA("RELOAD_RELEASE", "1"); waitSpeed(3);
+		if (historyTest) toneActive(3);
 		selectFirstEntity();
 		rejectAuthoring(createArgs("Stale"));
 		if (std::filesystem::exists(content / "Models/Stale.mat") || std::filesystem::exists(products / "Models/Stale.mat") ||
@@ -23105,8 +23108,32 @@ public sealed class Empty : IGameScript {
 		clickPlay(); move("-0.75,2.25,73"); clickStop();
 		if (EnvTextA("RELOAD_ASSET_ROLLBACK") != "73,restored")
 			fail("E_RELOAD_HANDLE_ROLLBACK", EnvTextA("RELOAD_ASSET_ROLLBACK"));
+		std::string historySource(original.begin(),original.end());
+		if (historyTest) {
+			if (EnvTextA("RELOAD_TONE_CANDIDATE") != "44->18")
+				fail("E_HISTORY_CANDIDATE",EnvTextA("RELOAD_TONE_CANDIDATE"));
+			toneActive(3);
+			historySource.replace(historySource.find("Range(0,100)"),12,"Range(0,120)");
+			historySource.replace(historySource.find("Mix/Tone"),8,"Mix/Revised");
+			pickAsset("A.tune"); editTone(49,false);
+			std::ofstream(source,std::ios::binary) << historySource;
+		}
+		std::string currentGeneration;
 		for (int version = 4; version <= 12; ++version) {
 			speed(version); waitSpeed(version); verifyResource();
+			if (historyTest && version == 4) {
+				runFrames(4);
+				cawindow::WindowEvent enter{cawindow::InputKind::Key};
+				enter.key=enter.physicalKey=CA_KEY_ENTER; enter.action=1; sendInput(enter); enter.action=0; sendInput(enter);
+				runFrames(2);
+				toneCheck(4,44,25,3,1,1);
+				toneActive(4);
+				pumpUntil([&]{return pageEval("document.querySelector('.tree-file[data-path=\"Models/A.tune\"]').textContent")
+					.find("Mix/Revised") != std::string::npos;},8000,"updated browser type");
+				pickAsset("A.tune"); editTone(111); toneCheck(4,111,25,4,0,1); assetShot("history-range");
+				undoTone(); editTone(48); undoTone(); toneCheck(4,44,25,3,1,1);
+				tonesOnDisk(); selectFirstEntity();
+			}
 			if (ctx.pResourceManagingSystem->GetFactory("reload.settings") != factory)
 				fail("E_RELOAD_FACTORY", "native factory replaced or duplicated");
 		}
@@ -23133,6 +23160,17 @@ public sealed class Empty : IGameScript {
 			fail("E_RELOAD_HANDLE_SCOPES", EnvTextA("RELOAD_ASSET_SCOPES"));
 		CA_LOG("Asset scopes: {} / {} / {}", EnvTextA("RELOAD_ASSET_CANDIDATE"),
 			EnvTextA("RELOAD_ASSET_ROLLBACK"), EnvTextA("RELOAD_ASSET_SCOPES"));
+		if (historyTest) {
+			currentGeneration = JsonStringField(authoring(R"({"action":"catalog"})"),"generation");
+#include "HistoryReloadTest.inc"
+			std::ofstream(source,std::ios::binary) << historySource;
+			waitStatus("正在编译");
+			pumpUntil([&] {
+				return JsonStringField(authoring(R"({"action":"catalog"})"),"generation") != currentGeneration;
+			},90000,"valid history recovery");
+			toneCheck(12,44,52,0,0,0);
+			tonesOnDisk();
+		}
 	}
 	for (int round = 0; round < 2; ++round) {
 		clickPlay();

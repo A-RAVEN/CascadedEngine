@@ -2628,6 +2628,9 @@ namespace Scripting.Managed.Editor
             client.SendQueue.Enqueue(message);
         }
 
+        internal static void RefreshAssetDescriptions() =>
+            Broadcast(EditorProtocol.BuildAssetsChangedEvent(0, 0));
+
         private static void Broadcast(string message)
         {
             EditorClient[] snapshot;

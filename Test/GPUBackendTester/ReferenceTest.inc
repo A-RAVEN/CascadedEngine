@@ -101,7 +101,7 @@ auto dragRef = [&](std::string const& key, float y, std::string const& mode = ""
     pointer(tx,ty,0); frameHost.syntheticMouse = false; runFrames(3);
     if (readInt("reference_drag")) fail("E_REF_RELEASE",key);
 };
-const float pickRow = line + control + section + control/2;
+const float pickRow = line + 2*control + section + control/2;
 auto refButton = [&](int n) {
     float width = ImGui::CalcTextSize("保存").x + style.FramePadding.x*2 + style.ItemSpacing.x;
     clickRow("Inspector",14 + n*width,line + control/2);
@@ -121,7 +121,10 @@ clickRow("Inspector", 26, pickRow + control/2 + line*1.5f);
 verifyRef(tile,1,1); checkInk("null"); probeRef("preview","preview");
 refButton(0); checkInk("\"Models/Tile.png\"");
 clickRow("Inspector",100,pickRow);
-verifyRef("-",2,1); refButton(0); checkInk("null");
+verifyRef("-",2,1);
+clickRow("Inspector",14,line + 1.5f*control); verifyRef(tile,2,0);
+clickRow("Inspector",60,line + 1.5f*control); verifyRef("-",2,1);
+refButton(0); checkInk("null");
 for (auto mode : {"outside","escape","focus","switch"}) {
     dragRef(tile,pickRow,mode);
     if (std::string(mode) == "switch") openInk();

@@ -105,5 +105,8 @@ namespace imgui_display
 		// Embedded primary press serial. Positive while held, negated for its release frame, zero on cancel.
 		virtual int64_t EmbeddedPress() = 0;
 		virtual bool ItemHovered() = 0;
+		virtual bool ItemActive() = 0;
+		virtual bool InteractionCancelled() = 0;
+		virtual bool PrimaryDown() = 0;
 	};
 }

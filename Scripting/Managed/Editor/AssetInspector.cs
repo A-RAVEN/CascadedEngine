@@ -18,7 +18,18 @@ internal sealed class AssetInspector
     private readonly InspectorFields fields = new();
     private AssetDocument active;
     private string unavailable, error;
-    private bool closing;
+    private bool closing, suppressContinuous;
+    internal int UndoCount => active?.UndoCount ?? 0;
+    internal int RedoCount => active?.RedoCount ?? 0;
+    internal string Adjusting => active?.ContinuousField ?? "-";
+
+    internal void CancelInteraction()
+    {
+        if (active?.ContinuousField == null) return;
+        active.EndContinuous(true);
+        suppressContinuous = true;
+        Reset();
+    }
     private long epoch, script;
     internal string Selection => active?.Key ?? unavailable ?? "-";
     internal string Root => active?.Root;
@@ -38,6 +49,7 @@ internal sealed class AssetInspector
 
     internal void Deselect()
     {
+        CancelInteraction();
         Reset();
         active = null;
         unavailable = null;
@@ -54,7 +66,7 @@ internal sealed class AssetInspector
                 document = AssetDatabase.Current.OpenDocument(root, key);
                 documents.Add(path, document);
             }
-            else if (!document.Dirty)
+            else if (!document.Dirty && document.UndoCount == 0 && document.RedoCount == 0)
             {
                 document.Close();
                 documents.Remove(path);
@@ -92,13 +104,20 @@ internal sealed class AssetInspector
     internal bool Draw(IImGui ui, EditorScenePlay play)
     {
         if (active == null && unavailable == null) return false;
-        if (active != null && script != GameAssembly.Instance) Reset();
+        if (active != null && script != GameAssembly.Instance)
+        {
+            suppressContinuous = ui.PrimaryDown();
+            Reset();
+        }
+        if (!ui.PrimaryDown()) suppressContinuous = false;
+        bool Command(string label) => ui.Button(label + "##asset:" + epoch);
         ui.Text(Path.GetFileName(Selection) + (Dirty ? " *" : ""));
         try
         {
+            if (play.Busy || ui.InteractionCancelled()) CancelInteraction();
             if (play.Busy)
             {
-                if (ui.Button("停止")) play.RequestStop();
+                if (Command("停止")) play.RequestStop();
                 ui.Text("试玩中 · 只读");
                 if (active != null)
                     foreach (var field in active.Codec.Fields)
@@ -109,27 +128,32 @@ internal sealed class AssetInspector
             else if (active == null)
             {
                 ui.Text("只读");
-                if (ui.Button("关闭")) Deselect();
+                if (Command("关闭")) Deselect();
             }
             else if (closing)
             {
                 ui.Text("未保存的修改");
-                if (ui.Button("保存并关闭")) { active.Save(); Close(false); }
-                else if (ui.Button("放弃并关闭")) Close(true);
-                else if (ui.Button("取消")) Reset();
+                if (Command("保存并关闭")) { active.Save(); Close(false); }
+                else if (Command("放弃并关闭")) Close(true);
+                else if (Command("取消")) Reset();
             }
             else
             {
-                if (ui.Button("保存")) { active.Save(); Reset(); }
+                if (Command("保存")) { active.Save(); Reset(); }
                 ui.SameLine();
-                if (ui.Button("恢复")) { active.Restore(); Reset(); }
+                if (Command("恢复")) { active.Restore(); Reset(); }
                 ui.SameLine();
-                if (ui.Button("关闭"))
+                if (Command("关闭"))
                 {
                     if (Dirty) closing = true;
                     else Close(false);
                     return true;
                 }
+                if (Command("撤销")) { active.Undo(); Reset(); }
+                ui.SameLine();
+                if (Command("重做")) { active.Redo(); Reset(); }
+                ui.SameLine();
+                ui.Text($"{UndoCount} / {RedoCount}");
                 if (error != null) ui.TextWrapped(error);
                 ui.SeparatorText(active.TypeId);
                 foreach (var field in active.Codec.Fields)
@@ -163,6 +187,19 @@ internal sealed class AssetInspector
             error = null;
         }
         void Scalar(string json) => Set(JsonDocumentValue(json));
+        void Adjust(string json)
+        {
+            if (suppressContinuous) return;
+            bool held = ui.ItemActive() && ui.PrimaryDown();
+            if (json != null)
+            {
+                if (ticket != epoch || active != document || script != GameAssembly.Instance)
+                    throw new InvalidOperationException("资产选择已过期");
+                document.PreviewField(name, JsonDocumentValue(json));
+                error = null;
+            }
+            if (!held && document.ContinuousField == name) document.EndContinuous(false);
+        }
         string label = Caption(name) + "##" + id;
         if (value.ValueKind == JsonValueKind.Null && field.Kind is not (AssetFieldKind.String or AssetFieldKind.Reference))
         {
@@ -197,13 +234,13 @@ internal sealed class AssetInspector
                     {
                         int n = value.GetInt32();
                         int result = ui.SliderInt(label, n, (int)min, (int)max);
-                        if (n != result) Scalar(result.ToString(CultureInfo.InvariantCulture));
+                        Adjust(n != result ? result.ToString(CultureInfo.InvariantCulture) : null);
                     }
                     else
                     {
                         float n = value.GetSingle();
                         float result = ui.SliderFloat(label, n, (float)min, (float)max);
-                        if (n != result) Scalar(Format(result));
+                        Adjust(n != result ? Format(result) : null);
                     }
                 }
                 fields.Number(ui, id, name, value, integer, input =>
@@ -228,8 +265,8 @@ internal sealed class AssetInspector
                     var initial = new ColorValue { r = value[0].GetSingle(), g = value[1].GetSingle(),
                         b = value[2].GetSingle(), a = count == 4 ? value[3].GetSingle() : 1 };
                     var next = ui.ColorEdit(label, initial, count == 4);
-                    if (next.r != initial.r || next.g != initial.g || next.b != initial.b || next.a != initial.a)
-                        Scalar("[" + string.Join(",", new[] { next.r, next.g, next.b, next.a }.Take(count).Select(Format)) + "]");
+                    Adjust(next.r != initial.r || next.g != initial.g || next.b != initial.b || next.a != initial.a
+                        ? "[" + string.Join(",", new[] { next.r, next.g, next.b, next.a }.Take(count).Select(Format)) + "]" : null);
                 }
                 for (int axis = 0; axis < count; ++axis)
                     fields.Number(ui, id + ":" + axis, name + "." + (color ? "RGBA" : "XYZW")[axis], value[axis], false,

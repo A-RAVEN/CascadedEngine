@@ -53,8 +53,12 @@ namespace Scripting.Managed.Editor
         {
             // Document access can enter the render gate. Keep this ordering on reload too.
             lock (Document)
+            {
+                long previousId = GameAssembly.Instance;
                 GameAssembly.Reload(assembly, publish,
                     (previous, candidate) => Document.Instance?.ValidateComponents(candidate, previous));
+                if (previousId != GameAssembly.Instance) EditorService.RefreshAssetDescriptions();
+            }
         }
 
         private static readonly AssetInspector AssetsPanel = new();
@@ -307,7 +311,7 @@ namespace Scripting.Managed.Editor
                     if (!AssetsPanel.Draw(s_imgui, Document.Play)) Document.DrawInspector(s_imgui);
                 }
             }
-            else lock (Document) References.Begin(null, null, null);
+            else lock (Document) { AssetsPanel.CancelInteraction(); References.Begin(null, null, null); }
             s_imgui.End();
             s_windowInspector = 1;
             s_draw = 1;
@@ -439,6 +443,9 @@ namespace Scripting.Managed.Editor
                 Append(block, "asset_dirty", AssetsPanel.Dirty ? 1 : 0);
                 Append(block, "asset_revision", AssetsPanel.Revision.ToString(CultureInfo.InvariantCulture));
                 Append(block, "asset_edit_error", AssetsPanel.Error);
+                Append(block, "asset_undo", AssetsPanel.UndoCount);
+                Append(block, "asset_redo", AssetsPanel.RedoCount);
+                Append(block, "asset_adjust", AssetsPanel.Adjusting);
                 Append(block, "reference_drag", References.Drag.Armed ? 1 : 0);
                 Append(block, "reference_hover", References.Hovered ? 1 : 0);
                 Append(block, "reference_changes", References.Changes.ToString(CultureInfo.InvariantCulture));
