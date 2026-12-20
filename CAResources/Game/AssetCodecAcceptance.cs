@@ -194,8 +194,73 @@ internal static class AssetCodecAcceptance
         single.Close();
         Check(scope.TryResolve(handle, out var same) && !same.Visible &&
             File.ReadAllBytes(product).SequenceEqual(same.Serialize()), "single root");
-        db.Registry.ReleaseResource(key);
+        Check(db.Registry.ReleaseResource(key), "release after single root");
+        AdoptExternal(db, root);
         EngineLog.Write("[asset-edit] registration stable, preview isolated, ordinary changed, source/product conflicts, single root");
+    }
+
+    private static void AdoptExternal(AssetDatabase db, string root)
+    {
+        const string key = "adopt.asset";
+        string source = System.IO.Path.Combine(root, key);
+        string product = db.Registry.GetResourceFullPath(key);
+        byte[] original = new ModelDisplay { MeshPath = "original.mesh" }.Serialize();
+        byte[] external = new ModelDisplay { MeshPath = "external.mesh" }.Serialize();
+        Put(source, original);
+        Put(product, original);
+        var doc = db.OpenDocument(root, key);
+        using var scope = db.OpenScope();
+        using var input = JsonDocument.Parse("\"draft.mesh\"");
+        Check(doc.SetField("MeshPath", input.RootElement), "draft");
+        var handle = scope.Acquire<ModelDisplay>(key);
+        long revision = db.ContentRevision(key);
+        var draft = doc.Snapshot();
+        Check(!db.Registry.ReleaseResource(key), "released a live preview");
+        db.SaveAll();
+        Check(scope.TryResolve(handle, out var live) && live.MeshPath == "draft.mesh" &&
+            original.SequenceEqual(File.ReadAllBytes(source)) && original.SequenceEqual(File.ReadAllBytes(product)),
+            "lost protected draft");
+        void Preserved(string expected, byte[] expectedProduct)
+        {
+            db.SaveAll();
+            Check(doc.Dirty && doc.UndoCount == 1 && doc.RedoCount == 0 && doc.Snapshot().SequenceEqual(draft) &&
+                db.ContentRevision(key) == revision && scope.TryResolve(handle, out var registered) &&
+                registered.MeshPath == expected && external.SequenceEqual(File.ReadAllBytes(source)) &&
+                expectedProduct.SequenceEqual(File.ReadAllBytes(product)), "conflict lost state " + expected);
+        }
+        Put(source, external);
+        Put(product, external);
+        try { doc.Save(); throw new Exception("saved over external"); }
+        catch (IOException ex) when (ex.Message.Contains("外部")) { }
+        Preserved("draft.mesh", external);
+        live.MeshPath = "other.mesh";
+        try { doc.Close(true); throw new Exception("overwrote other writer"); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("其他使用者")) { }
+        Preserved("other.mesh", external);
+        live.MeshPath = "draft.mesh";
+        Put(product, original);
+        try { doc.Close(true); throw new Exception("adopted split pair"); }
+        catch (IOException ex) when (ex.Message.Contains("源和产物不一致")) { }
+        Preserved("draft.mesh", original);
+        Put(product, external);
+        doc.Close(true);
+        Check(scope.TryResolve(handle, out var adopted) && adopted.MeshPath == "external.mesh" &&
+            db.ContentRevision(key) > revision, "old handle failed to adopt before reopen");
+        db.SaveAll();
+        Check(external.SequenceEqual(File.ReadAllBytes(product)) && external.SequenceEqual(File.ReadAllBytes(source)),
+            "bulk overwrote external");
+        var reopened = db.OpenDocument(root, key);
+        Check(!reopened.Dirty && reopened.Snapshot().SequenceEqual(external) &&
+            reopened.UndoCount == 0 && reopened.RedoCount == 0, "reopen external");
+        using var next = JsonDocument.Parse("\"next.mesh\"");
+        Check(reopened.SetField("MeshPath", next.RootElement) &&
+            scope.TryResolve(handle, out var edited) && edited.MeshPath == "next.mesh" &&
+            external.SequenceEqual(File.ReadAllBytes(product)) && external.SequenceEqual(File.ReadAllBytes(source)) &&
+            reopened.Undo() && scope.TryResolve(handle, out var undo) && undo.MeshPath == "external.mesh",
+            "edit after external");
+        reopened.Close();
+        Check(db.Registry.ReleaseResource(key), "release after adoption");
+        EngineLog.Write("[asset-edit] release blocked, other writer and split pair preserved, old handle adopted external before reopen, edit and undo");
     }
 
     private static void Legacy(AssetDatabase db, string path, string hex)

@@ -251,7 +251,7 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 | action | 其余 args | result.value |
 |---|---|---|
 | catalog | 可选 paths 字符串数组，用于分类已列出的源 | generation 为当前声明代次的字符串。items 数组只列可创建类型，逐项提供 typeId、整数 version、extension、menu、icon。可选 extensions 数组列出所有可检查后缀，包含未声明菜单的类型，缺省回退至 items 的后缀。labels 按源 path 映射到文件头匹配的 typeId |
-| create | generation、typeId、directory（空串为内容根）、name（无后缀叶名） | path 为新建源的相对路径 |
+| create | generation、typeId、directory（空串为内容根）、name（无后缀叶名） | path 为新建源的相对路径。试玩期间只读，新建返回 E_ASSET_AUTHORING，不写源、产物或登记 |
 | select | generation、path、sequence（连接内递增的正整数） | path、typeId、sequence |
 | drag | path、gesture、generation、可选 ticket | 仅 welcome.assetDrag 为 true 时启用。按下时提交本连接递增的十进制 gesture，宿主返回一次性 ticket，越过拖动阈值后相同手势带回 ticket 确认。未开启、非活跃按压、失效或重放返回 E_ASSET_AUTHORING |
 
@@ -271,7 +271,7 @@ drag 的应答不提交文档。宿主将手势绑定到原连接、源键、声
 | `E_BAD_MESSAGE` | 形状错误：不是 JSON 对象、缺 `type`、未知 `type`、缺 `requestId`、未知 `command`、缺必需 `objectId`、`args` 形状不符 | 否（零原生调用） |
 | `E_ASSET_ROOT` | 资产根 / 内容根不可用：资源注册表门面未绑定、资源根路径为空串、资源根目录不存在、工程根不可用、**内容根 `CAResources` 不存在**、枚举 IO 错误、门面底层抛错（错误码 1014）；或 shLib 源映射失败（字节提取条数与声明不符）。`message` 必须点名是哪一种原因 | 是（`list-assets` 的枚举在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
 | `E_ASSET_DETAILS` | `asset-details` 无法回答：`args` 里的 `path` / `kind` 缺失或不是非空字符串、路径非法（绝对路径 / 含 `..` 段）、路径不存在、内容根不可用、没有提供者能回答该条目。`message` 必须点名是哪一种原因 | 是（详情查询在引擎主线程命令执行内完成；错误在该 `requestId` 的结果里回） |
-| `E_ASSET_AUTHORING` | 未开放、声明已换代、选择过期、路径或内容不合法、提交失败 | 是 |
+| `E_ASSET_AUTHORING` | 未开放、试玩期间新建、声明已换代、选择过期、路径或内容不合法、提交失败 | 是 |
 | `E_SCENE_EDIT` | 场景编辑不可用、源或产物无效、文档已切换或操作失败 | 是（执行场景操作时按 requestId 返回） |
 | `E_AGENT_DISABLED` | agent 命令不可用：门控 `CASCADED_EDITOR_AGENT` 未开（`message` 点名门控名）；或该进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）；或请求在超时内没有应答。`message` 必须点名是哪一种原因。**关闭时三条 agent 命令零原生调用** | 否（门控判断在主线程命令执行前，零原生调用） |
 | `E_AGENT_MINIMIZED` | `ui-screenshot` 时目标窗口最小化：帧循环照跑但 ImGui 视口 `IsMinimized` 使绘制跳过、捕获 pass 无内容。`message` 点名「最小化」。MUST NOT 回空图或旧图 | 是（截图请求在主线程命令执行内受理；错误在该 `requestId` 的结果里回） |

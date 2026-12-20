@@ -143,11 +143,38 @@ auto tint = [&] {
 tint(); snapshot("tint");
 clickRow("Inspector",14,top+5.5f*control); snapshot("removed");
 tint(); snapshot("dual-dirty");
+const std::string playKey = "Models/PlayGuard.mat";
+auto generation = JsonStringField(command("asset-authoring",R"({"action":"catalog"})"),"generation");
+auto createRequest = R"({"action":"create","directory":"Models","typeId":"material.standard","generation":")"
+	+ generation + R"(","name":"PlayGuard"})";
+auto noCreation = [&] {
+	return !std::filesystem::exists(content/playKey) && !std::filesystem::exists(products/playKey) &&
+		!ctx.pResourceManagingSystem->HasResource(playKey.c_str());
+};
+requireState("before-play", !generation.empty() && noCreation());
 play(); snapshot("play",true);
+auto selection = readText("scene_selection");
+auto denied = command("asset-authoring",createRequest);
+auto reason = JsonStringField(denied,"message");
+requireState("play-create", JsonHas(denied, "\"ok\":false") && JsonErrorCode(denied) == "E_ASSET_AUTHORING" &&
+	reason.find("试玩") != reason.npos && reason.find("只读") != reason.npos && noCreation() &&
+	readInt("scene_play")==1 && readInt("scene_dirty")==1 && readText("scene_document")=="Level.scene" &&
+	readText("scene_selection")==selection && readText("asset_document")=="-");
 SetEnvironmentVariableA("CA_MAT_MUTATE","1"); snapshot("mutated",true);
 stop(); SetEnvironmentVariableA("CA_MAT_MUTATE",nullptr);
 snapshot("stopped");
 pickGold(); snapshot("retained");
+auto created = command("asset-authoring",createRequest);
+auto defaultPair = [&](std::string const& key) {
+	std::vector<unsigned char> src, dst;
+	return ReadWholeFileBytes(content/key,&src) && ReadWholeFileBytes(products/key,&dst) && src == dst &&
+		std::string(src.begin(),src.end()) == standard;
+};
+requireState("retry-create", JsonHas(created, "\"ok\":true") && JsonStringField(created,"path")==playKey &&
+	defaultPair(playKey) && ctx.pResourceManagingSystem->HasResource(playKey.c_str()) &&
+	readInt("scene_play")==0 && readInt("scene_dirty")==1 && readText("scene_selection")==selection &&
+	readText("asset_document")==gold && readInt("asset_dirty")==1 && readInt("asset_undo")==3 && defaultPair(gold));
+CA_LOG("Rejected {} during play ({}), identical request created defaults after stop",playKey,reason);
 compile("B"); waitVersion("B"); snapshot("reloaded");
 button(0); snapshot("asset-saved");
 button(2); select(1); clickSave(); snapshot("scene-saved");

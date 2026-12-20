@@ -73,6 +73,17 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        internal static string CreateAsset(string root, EditorCommand command)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("资产编辑器未启用");
+                if (Document.Play.Busy) throw new InvalidOperationException("试玩期间资产只读，不能新建");
+                return Assets.AssetDatabase.Current.CreateDeclared(root, command.Directory, command.LeafName,
+                    command.Generation, command.TypeId);
+            }
+        }
+
         internal static string InspectAsset(string root, string key)
         {
             lock (Document)

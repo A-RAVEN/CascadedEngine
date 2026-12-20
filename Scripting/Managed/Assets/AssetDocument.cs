@@ -149,6 +149,21 @@ public sealed partial class AssetDatabase
             }
         }
 
+        private byte[] ValueOnClose()
+        {
+            // A conflict must not put the old baseline back into a live handle or the next bulk save.
+            byte[] source = ReadAllBytes(Key, Source);
+            byte[] product = File.Exists(Product) ? ReadAllBytes(Key, Product) : null;
+            if (source.AsSpan().SequenceEqual(sourceBytes) && (product == null) == (productBytes == null) &&
+                product.AsSpan().SequenceEqual(productBytes) && !Directory.Exists(Product))
+                return baseline;
+
+            var value = GeneratedAssetCodec.Decode(source, Key, out var codec);
+            if (codec.Id != TypeId || product == null || !value.Serialize().AsSpan().SequenceEqual(product))
+                throw new IOException("外部源和产物不一致，请先恢复原文件或提供同一类型的配套版本");
+            return product;
+        }
+
         public void Close(bool discard = false)
         {
             lock (SceneIO)
@@ -156,18 +171,14 @@ public sealed partial class AssetDatabase
                 if (closed) return;
                 if (drag != null && !discard) RequireSettled();
                 if (Dirty && !discard) throw new InvalidOperationException("资产有未保存的修改");
-                // A registration retired outside this document is no longer ours to restore.
-                if (ownsWrites && db.RegisteredValue(Key).Id != registration)
-                {
-                    closed = true;
-                    OpenDocuments.Remove(this);
-                    return;
-                }
-                if (drag != null) EndContinuous(true);
-                if (Dirty) Publish(baseline);
                 if (ownsWrites)
                 {
                     var slot = CheckedSlot();
+                    if (!slot.Payload.Serialize().AsSpan().SequenceEqual(current))
+                        throw new InvalidOperationException("资产值已由其他使用者修改");
+                    var restored = ValueOnClose();
+                    Publish(restored);
+                    drag = null;
                     if (!db.m_registry.SetAutomaticSerialization(Key, registration, true))
                         throw new InvalidOperationException("无法归还写入权");
                     slot.Editor = null;

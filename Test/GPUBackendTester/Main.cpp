@@ -8551,6 +8551,31 @@ void TestGeneratedAssetCodecs(TestContext& ctx)
         constexpr auto key = "display.asset";
         auto saved = registry->GetResource(key);
         auto oldId = registry->ResourceRegistration(key, saved.get());
+        if (!saved || !oldId || !registry->SetAutomaticSerialization(key, oldId, false))
+            throw std::runtime_error("failed to take explicit ownership");
+        std::ofstream(root / key, std::ios::binary) << "protected";
+        auto ordinary = registry->GetResource("legacy.mesh");
+        auto ordinaryId = registry->ResourceRegistration("legacy.mesh", ordinary.get());
+        registry->BeginScriptReload();
+        bool released = registry->ReleaseResource(key);
+        bool returned = registry->SetAutomaticSerialization(key, oldId, true);
+        bool pinned = registry->SetAutomaticSerialization("legacy.mesh", ordinaryId, false);
+        registry->EndScriptReload(false);
+        if (!ordinaryId || released || returned || pinned || registry->ReleaseResource(key) ||
+            registry->ResourceRegistration(key, saved.get()) != oldId ||
+            registry->ResourceRegistration("legacy.mesh", ordinary.get()) != ordinaryId)
+            throw std::runtime_error("reload changed persistence ownership");
+        std::ofstream(root / "legacy.mesh", std::ios::binary) << "obsolete";
+        registry->SerializeAll();
+        {
+            std::ifstream input(root / key, std::ios::binary);
+            if (std::string(std::istreambuf_iterator<char>(input), {}) != "protected" ||
+                std::filesystem::file_size(root / "legacy.mesh") != 32)
+                throw std::runtime_error("bulk save after reload rollback");
+        }
+        if (!registry->SetAutomaticSerialization(key, oldId, true))
+            throw std::runtime_error("failed to return ownership");
+        CA_LOG("Protected display registration {} survived release and reload rollback, ordinary mesh written", oldId);
         if (!saved || !oldId || !registry->ReleaseResource(key)) throw std::runtime_error("missing display");
         registry->RegisterResource(key, saved);
         auto newId = registry->ResourceRegistration(key, saved.get());
@@ -9937,13 +9962,51 @@ void TestCSharpImporter(TestContext& ctx)
 	// 导入器列表在测试返回后仍持有这些指针：对照导入器放函数级 static（进程寿命），
 	// C# 导入器的强句柄在 CSharpHost 的句柄表里（本用例不释放它）。
 	static ContrastImporter s_contrastImporter;
-	ctx.pImportingSystem->AddImporter(csharpImporter);
 	ctx.pImportingSystem->AddImporter(&s_contrastImporter);
+	// Exercise a rejected reimport before registering the managed two-round probe.
+	auto* contrastRegistry = ctx.pResourceManagingSystem;
+	auto const contrastKey = ContrastProductions::kContrastPath;
+	auto heldContrast = castl::shared_ptr<ContrastResource>(new ContrastResource());
+	contrastRegistry->RegisterResource(contrastKey, heldContrast);
+	auto const heldId = contrastRegistry->ResourceRegistration(contrastKey, heldContrast.get());
+	if (!heldId || !contrastRegistry->SetAutomaticSerialization(contrastKey, heldId, false))
+		fail("E_IMPORTER_PROTECT", "cannot acquire contrast registration");
+	auto const protectedPath = std::filesystem::path(ctx.assetPath.c_str()) / contrastKey;
+	std::filesystem::create_directories(protectedPath.parent_path());
+	std::ofstream(protectedPath, std::ios::binary) << "manual";
+	bool protectedError = false;
+	try { ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath); }
+	catch (resource_management::resource_creation_error const& error)
+	{
+		std::string reason(error.what());
+		protectedError = reason.find(contrastKey) != reason.npos && reason.find("显式写入") != reason.npos;
+	}
+	{
+		std::ifstream file(protectedPath, std::ios::binary);
+		if (!protectedError || contrastRegistry->ResourceRegistration(contrastKey, heldContrast.get()) != heldId ||
+			std::string(std::istreambuf_iterator<char>(file), {}) != "manual")
+			fail("E_IMPORTER_PROTECTED", "protected registration or disk changed");
+	}
+	if (!contrastRegistry->SetAutomaticSerialization(contrastKey, heldId, true))
+		fail("E_IMPORTER_RETURN", "cannot return protected registration");
+	ctx.pImportingSystem->AddImporter(csharpImporter);
 
 	// ---- ② 第一次扫描：同一导入器实例产两条（非 1:1）----
 	const std::string pathA = "CSharpProbe/Imported_A.res";
 	const std::string pathB = "CSharpProbe/Imported_B.res";
 	ctx.pImportingSystem->ScanSourceDirectory(ctx.resourcePath);
+	auto replacementContrast = contrastRegistry->GetResource(contrastKey);
+	auto replacementId = contrastRegistry->ResourceRegistration(contrastKey, replacementContrast.get());
+	{
+		std::ifstream file(protectedPath, std::ios::binary);
+		int32_t value = 0;
+		if (!replacementId || replacementId == heldId || replacementContrast.get() == heldContrast.get() ||
+			!file.read(reinterpret_cast<char*>(&value), sizeof(value)) || value != ContrastResource::kValue)
+			fail("E_IMPORTER_RETRY", "returned registration did not allow reimport");
+	}
+	CA_LOG("Protected reimport rejected, then replaced registration {} -> {}", heldId, replacementId);
+	replacementContrast.reset();
+	heldContrast.reset();
 	tick("after-first-scan");
 	if (readInt("produce_count") != 1)
 	{

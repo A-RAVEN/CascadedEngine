@@ -19,3 +19,9 @@ a2post 首审暂缓归档。确认无菜单独立后缀未分派，协议先新�
 增量 build3 同上命令构建成功 93.1s，codecHost3 463 ms，原句柄重新解析后改两个登记并核对两产物和独立源，旧代 3 无法禁用新代 7，覆写哨兵后读出真实 ordinary-again.mesh。browser3、cef3 及 reload3 (142246 ms) 均通过，实际 CEF 无菜单选择 .notes，33→48，双根落盘，伪造新建拒绝且无残留。保留原有断言及 15,1,73,False,0。已看 inspect-no-menu 截图，手册说明退出与文档关闭差别。
 
 a2post 复核通过，已核对无菜单独立后缀的两根文件、拒绝创建无残留，以及接管、归还和跨代次写回和增量报告，支持归档。
+
+## 跨项复审补正
+
+整批复审及补测前审详见 MAT-05 同日记录。原生登记在显式接管期间于独占锁内拒绝释放，重导入报告具体路径，脚本事务期间不能转移写入权。归还后允许同对象重挂，代次照常递增。放弃编辑时若文件已变化，核对登记、内存、类型及源的序列化结果和产物，确认配套后发布外部值，再归还写入权。对内存或文件分歧保留现场。网页补充处理办法。
+
+使用 out/mat/9/logs/review-build.log 构建（build.bat --with-tracy --offline-fetch --no-configure --render-fixtures，304.5s，BUILD SUCCESSFUL），review-audit 对账 191 项无问题，review-input 为 GameInputTests --script-compiler 通过。GPUBackendTester --test 用 TestGeneratedAssetCodecs、TestCSharpImporter、TestCSharpAssets 各运行 --backend vulkan 和 d3d12，均 --headless 10 --report report.json。分别见 out/mat/9 下 codec、import、assets 加 -vulkan-r1 或 -d3d12-r1 的独立目录。耗时依次 368/282、465/613、210/201ms，六项通过。日志确认两端均保护登记 3，回滚后普通资产写出，归还后 3→8，重导入拒绝后恢复 2→5，草稿释放拒绝、内存分歧及合法双文件分歧保留，重开前原句柄取得外部值，重开后修改及撤销成功。

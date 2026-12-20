@@ -19,3 +19,11 @@ a4post 暂缓归档。确认命令未隔离选择代次及重载可能用文档�
 build3 全量入口成功，host3 TestGeneratedAssetCodecs 355ms 及 input3 通过。history3 同扩展命令 212337ms 通过，真实按住 B 跨目标释放未写盘。候选 17～19 命中各独立历史失败点，20 命中 A.tune 编辑预览外部修改。两次原句柄读回 53，复原 44，19,1 及后续重试全部通过。
 
 a4post 独立复核修复、截图、测试原始日志和隔离工程文件，通过。提交阶段二次冲突仅检查代码，实际外部冲突命中准备阶段。修复后 normal3 常规 21924ms、reload3 单独重载 163697ms 通过，核对原 15,1,73,False,0 和 101,detached / 73,restored / shared,isolated,replaced,retired。
+
+## 整批复审补测
+
+确认并修复试玩期间创建入口漏检，宿主在场景文档锁内检查 Play.Busy 并执行创建。保留 catalog 和 select 读取，协议和网页已同步。双端试玩拒绝与停止后成功的前审及结果见 MAT-05 整批记录。另见 ASSET-02 对放弃草稿、批量写回和登记的复审补正。
+
+使用同一最终构建在 out/mat/9 新目录运行 GPUBackendTester --backend vulkan --headless 10 --report report.json，TestEditorAgentControl 加 CASCADED_HISTORY_ACCEPTANCE=1、CASCADED_RELOAD_ACCEPTANCE=1（history-final）214775ms 通过。原始记录保留 15,1,73,False,0 及 101,detached / 73,restored / shared,isolated,replaced,retired。候选 17、18、19 命中 undo[0]、redo[0]、未登记的文档，18,1。候选 20 拒绝外部修改，前后原句柄 53，复原 44，19,1，选回 A 为 3/1 且脏。TestEditorAssetBrowser（browser-final）2257ms，TestCefWebPanel（cef-final）10026ms 和常规 TestEditorAgentControl（normal-final）22134ms 均通过。
+
+另用相同入口只设 CASCADED_RELOAD_ACCEPTANCE=1，reload-final 163121ms 通过，15,1,73,False,0 和 101,detached / 73,restored / shared,isolated,replaced,retired 均保留。

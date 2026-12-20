@@ -19,3 +19,15 @@ build2 86.3s BUILD SUCCESSFUL。按设计运行 python -B Tools/check_mesh_mater
 公开契约修正后 build3 完整构建 63.9s 成功。boot 实跑手册中环境变量及实际项目的 dotnet build，输出 GameScripts.dll 和 Cascaded.Ecs.dll，2 个既有分析器警告。未手动启动交互窗口。按相同命令再跑 vulkan4（tmp/mesh-materials-vulkan-k2hkb9rv，45646ms）及 d3d3（tmp/mesh-materials-d3d12-z1rnze7h，48054ms），两端各 28 阶段、30 PNG 通过，扫描无 VUID、同步危险或 D3D12 错误。CEF 有操作系统性能计数器告警。首帧按实际绘制输入检查，像素为稳定帧。全表面失效的清屏分支仅做代码复核。
 
 m5post 复核公开接口与启动步骤、boot 产物、双端 28 阶段及历史 19,1 通过，确认可归档。
+
+## 整批收尾复审
+
+12 项提交后，materials_batch_acceptance 核对 4603181..84cc7b7 与原任务、日志、报告及画面，发现网页仍称组件未交付及缺少四项查询示例，已更新。materials_batch_regression 复查相同范围，指出显式写入中可释放重挂、放弃改用外部版本时原句柄滞后、试玩时创建漏检。核实均成立。以下补充验收统一使用 out/mat/9，保留原验收与原日志。
+
+补测前审由 a4plan 独立核对场景，a4criteria 和 finalcriteria 核对判据，a4plan 和 finalcriteria 复核修订后方案通过。避免外部版本与草稿碰巧相同，使用四值及两份不同的合法资产。原句柄必须在重开前读到采用结果。保护接管登记时保留普通释放重挂检查，在注册 C# 探针前单独测试对照重导入，避免覆盖原两轮计数。同时验证候选双方均不能切换写入状态、回滚不动原登记。试玩前读取菜单代次，试玩中拒绝时检查具体原因、状态和三处无写入，停止后用同一请求内容和新请求号验证正常路径。
+
+完整构建及登记、外部版本和重导入补测结果见同期 ASSET-02 记录。网页静态检查 149 个标识、144 个 href 和 11 个 src，无重复标识、悬空引用或源码、Markdown 链接。两次 GameInputTests --script-compiler 分别留在 logs/integrated-compiler.log 和修订后的 logs/review-input.log，退出码均为 0。
+
+按 MAT-05 原命令再执行 vkfinal（tmp/mesh-materials-vulkan-od8v2hjr，50497ms）及 dxfinal（tmp/mesh-materials-d3d12-09hjwrrz，48036ms）。两端均保留 28 阶段、30 张画面，重挂 8→15。日志 Rejected Models/PlayGuard.mat 证明试玩拒绝并于停止后以原入参成功，检查两端默认内容、登记、选中状态、场景脏和 Gold 三步历史及未保存字节。未命中 VUID、SYNC-HAZARD、D3D12 ERROR、Validation Error。
+
+两位整批复审者已只读复核相关修订及双端日志。实现复审认可三条原问题已解决，未见新增封装越界。验收复审确认原断言保留，双端各 30 张画面和 222 份磁盘快照与上一轮一致，核对 history-final 及浏览器、面板与常规回归。原始重载单项 reload-final 由主执行者随后核对，详见 ASSET-04 记录。12 个归档共 106 个已勾任务，原 105 个任务保留。复审未将手动启动、色板弹层连续拖动、全部表面失效清屏及提交阶段二次冲突算作独立实测。

@@ -55,9 +55,15 @@ namespace castl
 		}
 		bool try_erase(TKey const& inKey)
 		{
-			castl::shared_lock lock(m_SharedMutex);
+			return try_erase_if(inKey, [](TValue const&) { return true; });
+		}
+
+		template<typename Predicate>
+		bool try_erase_if(TKey const& inKey, Predicate canErase)
+		{
+			castl::unique_lock write_lock(m_SharedMutex);
 			auto found = m_Map.find(inKey);
-			if (found != m_Map.end())
+			if (found != m_Map.end() && canErase(found->second))
 			{
 				m_Map.erase(found);
 				return true;

@@ -89,7 +89,9 @@ namespace resource_management
 						[](IResource* releasedObj) { delete releasedObj; });
 					// 重导入替换：先放掉同路径的旧条目再注册。MUST NOT 依赖 RegisterResource 的
 					// get_or_create —— 那会把旧对象静默留下来，重扫之后消费者仍拿到旧库。
-					m_ResourceManagingSystem->ReleaseResource(relativePath);
+					if (!m_ResourceManagingSystem->ReleaseResource(relativePath) &&
+						m_ResourceManagingSystem->HasResource(relativePath))
+						throw resource_creation_error("重导入失败，显式写入中 " + relativePath);
 					m_ResourceManagingSystem->RegisterResource(relativePath, resource);
 				}
 			}
@@ -355,7 +357,8 @@ namespace resource_management
 		}
 		bool SetAutomaticSerialization(castl::string const& path, uint64_t registration, bool enabled) override
 		{
-			SaveResourceBeforeChange(path);
+			// A candidate must neither take over an existing writer nor pin a transient entry.
+			if (m_reloadBusy.test()) return false;
 			return m_PathToResource.try_update(cacore::PathHash(path), [&](Registration& entry) {
 				if (!registration || entry.id != registration) return false;
 				entry.automatic = enabled;
@@ -365,7 +368,8 @@ namespace resource_management
 		bool ReleaseResource(castl::string const& path) override
 		{
 			SaveResourceBeforeChange(path);
-			return m_PathToResource.try_erase(cacore::PathHash(path));
+			return m_PathToResource.try_erase_if(cacore::PathHash(path),
+				[](Registration const& entry) { return entry.automatic; });
 		}
 		castl::shared_ptr<IResource> CreateResource(castl::string const& typeName,
 		                                            castl::string const& path) override

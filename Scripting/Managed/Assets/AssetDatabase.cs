@@ -220,7 +220,8 @@ namespace Scripting.Managed.Assets
             if (!m_registry.HasResource(path)) return;
             if (RegisteredValue(path).Slot?.Editor != null)
                 throw new InvalidOperationException($"资产由编辑文档管理 {path}");
-            m_registry.ReleaseResource(path);
+            if (!m_registry.ReleaseResource(path))
+                throw new InvalidOperationException($"无法替换被占用的资产 {path}");
         }
 
         private static byte[] ReadAllBytes(string path, string fullPath)

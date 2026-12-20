@@ -30,6 +30,11 @@ ResourceImporter MUST 为反向接口：GetTags/GetSourceDirectory/GetDestDirect
 ### Requirement: 管线必须拉取注册产出且重导入替换不静默丢
 ScanSourceDirectory MUST 对每导入器 Produce()→while HasNext() 拉 NextPath/NextResource→包 shared_ptr→先 ReleaseResource(path) 再 RegisterResource(path,shared_ptr)（重导入替换，MUST NOT get_or_create 静默留旧）→SerializeAll 无条件执行（源不存在早退 MUST NOT 跳过 SerializeAll，Free 回退导入也落盘）。源目录 importer->GetSourceDirectory() 空则用传入。
 
+#### Scenario: 重导入遇到显式写入保护
+
+- **WHEN** 重导入遇到已被显式写入方接管而无法释放的登记
+- **THEN** 管线 MUST 报错并指出路径，保留该登记和文件。归还写入权后重试 MUST 正常替换
+
 #### Scenario: 重导入消费者取到新库
 - **WHEN** 同一导入器第二次扫描产新资源
 - **THEN** 消费者 GetResource MUST 取到新实例（非旧库）；HasResource 真

@@ -46,7 +46,8 @@ namespace resource_management
 		virtual castl::shared_ptr<IResource> GetResource(castl::string const& path) const = 0;
 		// Zero for missing/mismatched objects. Release followed by insertion starts a new registration.
 		virtual uint64_t ResourceRegistration(castl::string const& path, IResource const* expected) const = 0;
-		// Only the current registration can transfer persistence to or from an explicit writer.
+		// Only the current registration can transfer persistence outside a script reload.
+		// While an explicit writer owns it, ReleaseResource returns false and the ID stays live.
 		virtual bool SetAutomaticSerialization(castl::string const& path, uint64_t registration, bool enabled) = 0;
 		// 从注册表释放一个资源（放掉唯一那份强引用；反向代理在这里析构）。
 		virtual bool ReleaseResource(castl::string const& path) = 0;

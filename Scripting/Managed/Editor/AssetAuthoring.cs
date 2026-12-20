@@ -33,8 +33,7 @@ internal static class AssetAuthoring
                     labels
                 };
             case "create":
-                string created = AssetDatabase.Current.CreateDeclared(root, command.Directory, command.LeafName,
-                    command.Generation, command.TypeId);
+                string created = ImGuiEditorShell.CreateAsset(root, command);
                 return new { path = created };
             case "drag":
                 if (generation != command.Generation || !ImGuiEditorShell.EmbeddedAssetPanel)
