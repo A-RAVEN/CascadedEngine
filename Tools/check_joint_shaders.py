@@ -10,6 +10,7 @@ import shutil
 import subprocess
 from unittest.mock import patch
 
+import generate_shader_parameters as generator
 from build_project_shaders import build
 from check_shader_compatibility import scene_variants
 from check_shader_layouts import MODULE, PROBE, SCENE, TARGETS, artifact, check, check_scene_nodes, decode_library
@@ -193,18 +194,18 @@ def exercise_publication(project, binary, hashes):
         path = project / name
         data = json.loads(path.read_bytes())
         path.write_text(json.dumps(dict(data, namespace="Changed")), encoding="utf8")
-    replace = os.replace
+    replace = generator.install
     outputs = {project / name for name in hashes}
     installed = []
 
-    def fail_last(source, destination):
+    def fail_last(source, destination, backup):
         dest = Path(destination)
         if dest not in outputs or dest in installed:
-            return replace(source, destination)
+            return replace(source, destination, backup)
         if len(installed) == len(outputs) - 1:
             check(all(path.read_bytes() != original[path][0] for path in installed), installed)
             raise PermissionError("forced last replacement")
-        replace(source, destination)
+        replace(source, destination, backup)
         installed.append(dest)
 
     for missing in (False, True):
@@ -213,7 +214,7 @@ def exercise_publication(project, binary, hashes):
             fresh.unlink()
         before = tree(project)
         installed.clear()
-        with patch.object(os, "replace", fail_last):
+        with patch.object(generator, "install", fail_last):
             try:
                 publish()
             except PermissionError as error:
@@ -227,28 +228,56 @@ def exercise_publication(project, binary, hashes):
         print(f"PASS rollback after {len(installed)} replacements, initially missing={fresh}")
 
     first, victim = installed[:2]
+    for missing in (False, True):
+        if missing:
+            victim.unlink()
+        before = tree(project)
+        saved = {}
 
-    def edit_next(source, destination):
-        replace(source, destination)
+        def save_at_install(source, destination, backup):
+            if destination == victim:
+                check(not saved, "duplicate save injection")
+                check(first.read_bytes() != before[first][0] and victim.exists() != missing, "wrong race setup")
+                check((backup is None) == missing, "wrong original state")
+                scratch = project.parent / "external-save"
+                scratch.write_bytes(b"user save between check and rename")
+                check(scratch.read_bytes() != source.read_bytes(), "edit matches candidate")
+                os.replace(scratch, victim)
+                saved[victim] = victim.read_bytes(), victim.stat().st_mtime_ns
+            replace(source, destination, backup)
+
+        with patch.object(generator, "install", save_at_install):
+            try:
+                publish()
+            except ValueError as error:
+                check(str(victim) in str(error) and "output changed" in str(error), error)
+            else:
+                raise AssertionError("overwrote simultaneous save")
+        check(saved and tree(project) == {**before, **saved}, "lost last-moment save or failed rollback")
+        print(f"PASS atomic user save before real install of {victim}, initially missing={missing}")
+        victim.write_bytes(original[victim][0])
+
+    def edit_next(source, destination, backup):
+        replace(source, destination, backup)
         if Path(destination) == first and first.read_bytes() != original[first][0]:
             with victim.open("ab") as stream:
                 stream.write(b"\n")
 
-    with patch.object(os, "replace", edit_next):
+    with patch.object(generator, "install", edit_next):
         reject(project, "output changed", publish, victim)
     print("PASS concurrent edit during installation retained and earlier publications rolled back")
     victim.write_bytes(original[victim][0])
     before = tree(project)
     edited = {}
 
-    def edit_installed(source, destination):
-        replace(source, destination)
+    def edit_installed(source, destination, backup):
+        replace(source, destination, backup)
         if Path(destination) == first and not edited:
             check(first.read_bytes() != original[first][0], "first replacement did not change content")
             first.write_bytes(first.read_bytes() + b"// edited after installation\n")
             edited[first] = first.read_bytes(), first.stat().st_mtime_ns
 
-    with patch.object(os, "replace", edit_installed):
+    with patch.object(generator, "install", edit_installed):
         try:
             publish()
         except ValueError as error:
@@ -386,7 +415,53 @@ def exercise_membership(project, binary):
         print("PASS detected edit", path.relative_to(root))
 
 
+def exercise_rollback_saves(folder):
+    rename = Path.rename
+    for missing in (False, True):
+        for after_move in (False, True):
+            root = folder / f"{missing}-{after_move}"
+            root.mkdir(parents=True)
+            path = root / "Material.g.cs"
+            if not missing:
+                path.write_bytes(b"initial")
+            before = tree(root)
+            saved = {}
+            failure = RuntimeError("reject installed candidate")
+
+            def save():
+                check(not saved, "duplicate rollback injection")
+                staging = root / "user-save"
+                staging.write_bytes(b"latest user edit")
+                os.replace(staging, path)
+                saved[path] = path.read_bytes(), path.stat().st_mtime_ns
+
+            def verify(installed=False, **_):
+                if installed:
+                    check(path.read_bytes() == b"candidate", "candidate not installed")
+                    if not after_move:
+                        save()
+                    raise failure
+
+            def move(source, dest):
+                actual = rename(source, dest)
+                if after_move and source == path:
+                    check(not path.exists() and actual.read_bytes() == b"candidate", "wrong rollback boundary")
+                    save()
+                return actual
+
+            with patch.object(Path, "rename", move):
+                try:
+                    generator.publish([(generator.Output.capture(path), b"candidate")], verify)
+                except RuntimeError as error:
+                    check(error is failure, "unexpected rollback error")
+                else:
+                    raise AssertionError("missed publication rejection")
+            check(saved and tree(root) == {**before, **saved}, "rollback lost latest save or left temporary files")
+            print(f"PASS rollback save missing={missing}, after_move={after_move}")
+
+
 def exercise_joint(base, binary):
+    exercise_rollback_saves(base / "rollback")
     exercise_membership(base / "membership", binary)
     exercise_index(base / "index", binary)
     project = base / "Mesh3D"

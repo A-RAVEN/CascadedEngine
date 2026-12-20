@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from CodeGen.shader_parameters import generate_library, identifier, reflect_pair, require, write_if_changed
+from CodeGen.shader_parameters import generate_library, identifier, reflect_pair, require
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BIN = ROOT / "out/build/x64-relWithDebugInfo/bin"
@@ -117,27 +117,62 @@ class Output:
         return None if previous == result else result
 
 
+def claim(source, path):
+    # Only fill a vacant name. A later save wins over rollback.
+    if os.name == "nt":
+        os.rename(source, path)
+    else:
+        os.link(source, path)
+
+
+def install(source, path, backup):
+    """Preserve the file displaced by this exact install, not an earlier copy."""
+    if backup is None:
+        try:
+            claim(source, path)
+        except FileExistsError as error:
+            raise ValueError(f"{path}: output changed during installation") from error
+    elif os.name == "nt":
+        import ctypes
+        replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+        replace.argtypes = [ctypes.c_wchar_p] * 3 + [ctypes.c_ulong, ctypes.c_void_p, ctypes.c_void_p]
+        replace.restype = ctypes.c_int
+        if not replace(str(path), str(source), str(backup), 0, None, None):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        # Preserve the displaced inode before claiming the vacant name exclusively.
+        path.rename(backup)
+        try:
+            os.link(source, path)
+        except FileExistsError as error:
+            raise ValueError(f"{path}: output changed during installation") from error
+
+
 def publish(changes, verify=None):
     """Stage beside each destination, then undo completed replacements on failure."""
-    if len(changes) == 1 and verify is None:
-        output, result = changes[0]
-        write_if_changed(output.path, result)
-        return
 
-    def restore(backup, output, installed):
+    def restore(directory, backup, output, installed):
         path = output.path
+        moved = directory / "displaced"
         try:
-            # A concurrent writer owns any later change, even if it arrived after our rename.
-            if Output.capture(path) != Output(path, output.destination, installed):
-                return
-            if backup is None:
-                path.unlink()
-            else:
-                os.replace(backup, path)
+            # Inspect the object actually removed. Checking the destination first
+            # could discard an atomic save between that check and the rename.
+            try:
+                path.rename(moved)
+            except FileNotFoundError:
+                if not path.exists() and directory.is_dir():
+                    return
+                raise
+            restore_file = backup if not moved.is_symlink() and moved.read_bytes() == installed else moved
+            if restore_file is not None:
+                try:
+                    claim(restore_file, path)
+                except FileExistsError:
+                    if not path.is_file():
+                        raise
         except OSError as error:
-            if backup is not None:
-                retained.add(backup.parent)
-            raise OSError(f"{path}: rollback failed, backup={backup}") from error
+            retained.add(directory)
+            raise OSError(f"{path}: rollback failed, recovery files in {directory}") from error
 
     def discard(directory):
         if directory not in retained:
@@ -155,10 +190,7 @@ def publish(changes, verify=None):
             temp = directory / "new"
             data = result if isinstance(result, bytes) else result.encode("utf8")
             temp.write_bytes(data)
-            backup = None
-            if output.old is not None:
-                backup = directory / "original"
-                shutil.copy2(path, backup)
+            backup = directory / "original" if output.old is not None else None
             staged.append((output, temp, backup, data))
 
         if verify is not None:
@@ -167,8 +199,21 @@ def publish(changes, verify=None):
         with ExitStack() as rollback:
             for output, temp, backup, data in staged:
                 output.unchanged()
-                os.replace(temp, output.path)
-                rollback.callback(restore, backup, output, data)
+                try:
+                    install(temp, output.path, backup)
+                except Exception:
+                    # A failed filesystem operation may already have displaced the
+                    # original. Never discard the only copy on a partial failure.
+                    if backup is not None and backup.exists():
+                        retained.add(backup.parent)
+                        if not output.path.exists():
+                            install(backup, output.path, None)
+                            retained.remove(backup.parent)
+                    raise
+                rollback.callback(restore, temp.parent, backup, output, data)
+                if backup is not None:
+                    require(not backup.is_symlink() and backup.read_bytes() == output.old,
+                            output.path, "output changed during installation")
             if verify is not None:
                 verify(installed=True, staged=temporary)
             rollback.pop_all()

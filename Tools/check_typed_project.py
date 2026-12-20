@@ -1,6 +1,5 @@
 """Compile v2 consumers and exercise project publication with isolated real shaders."""
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -12,6 +11,7 @@ from xml.sax.saxutils import escape
 from check_shader_compatibility import COMPATIBLE, replace_once
 from check_shader_layouts import CASES, PROBE, ROOT, check
 from check_shader_parameters import command
+import generate_shader_parameters as generator
 from generate_shader_parameters import owned, run
 
 
@@ -169,23 +169,23 @@ def check_failures(manifest, binary, managed, native):
             raise AssertionError("DXIL failure was ignored")
     check(snapshot(outputs) == before, "target failure changed generated files")
 
-    replace = os.replace
+    replace = generator.install
 
-    def fail_native(source, destination):
+    def fail_native(source, destination, backup):
         if destination == native:
             data = managed.read_bytes()
             check(owned(data.decode("utf8")) and b"Changed" in data
                   and (before[managed] is None or data != before[managed][0]),
                   "second publication fault did not follow a completed first publication")
             raise PermissionError("forced second publication failure")
-        return replace(source, destination)
+        return replace(source, destination, backup)
 
     for fresh in (False, True):
         if fresh:
             managed.unlink()
         before = snapshot(outputs)
         files = set(managed.parent.iterdir()) | set(native.parent.iterdir())
-        with patch.object(os, "replace", fail_native):
+        with patch.object(generator, "install", fail_native):
             try:
                 run(manifest, binary)
             except PermissionError as error:
