@@ -415,6 +415,20 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | 2 | 旧 shLib-v2 纹理布局迁移 | 旧库缺失纹理返回类型，不能只凭旧标识认定兼容。让工程能发现需重导的库，阻止错误绑定，并保留可验证的兼容路径。 |
 | 3 | 编辑器长帧定位 | 分开测启动、持续空闲和脚本重载，逐项解释 CEF 消息泵、脚本检查和呈现图资源处理的百毫秒尖峰，再按复现频率与影响决定优化顺序。 |
 
+### 3D 游戏与编辑器
+
+**近期验证目标是一个第三人称 3D 物理沙盒。** 在编辑器中摆放地面、斜坡、箱子和出生点，调整碰撞体与刚体参数，保存重开后直接试玩。玩家能移动、跳跃、推箱子，相机跟随角色。停止后回到原文档，再次试玩从相同初始状态开始。
+
+优先建设 3D 能力，仍由工程选择数学、空间变换、物理、ECS 和绘制包。场景保存可编辑数据，工程负责把它们实例化为运行时对象。编辑器分组、空间跟随和生命周期归属分别表达。工程继续拥有 Renderer，图形接口改动由图形开发线负责。
+
+#### 第一批已立项
+
+| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| --- | --- | --- | --- |
+| 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/generate-scene-component-codecs/proposal.md) | 可与 01 并行 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
+| 3D-03 | [`persist-custom-scene-components`](../openspec/changes/persist-custom-scene-components/proposal.md) | 02 | 自定义组件随实体保存，试玩隔离、重载回退和缺包保留成立，无扩展场景沿用 v1–v3。 |
+| 3D-04 | [`edit-custom-scene-components`](../openspec/changes/edit-custom-scene-components/proposal.md) | 03 | 从 Inspector 添加、编辑和移除组件，未保存参数可直接试玩，重开后值一致。 |
+
 ### 游戏运行时与编辑器的后续方向
 
 1. **托管游戏模块已归档（2026-12-12）。** 工程按脚本版本登记能力，按游戏会话创建实例。跨包依赖、停止试玩、重载失败回退和旧版本释放已在编辑器验证。[接入示例](game-modules.md) · [验收记录](../openspec/changes/archive/2026-12-12-add-managed-game-modules/evidence/verification.md)
