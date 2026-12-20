@@ -12,6 +12,19 @@ public delegate void ReadQuery<TFirst, TSecond>(Entity entity, in TFirst first, 
     where TFirst : unmanaged
     where TSecond : unmanaged;
 
+public delegate void ReadQuery<TFirst, TSecond, TThird>(
+    Entity entity, in TFirst first, in TSecond second, in TThird third)
+    where TFirst : unmanaged
+    where TSecond : unmanaged
+    where TThird : unmanaged;
+
+public delegate void ReadQuery<TFirst, TSecond, TThird, TFourth>(
+    Entity entity, in TFirst first, in TSecond second, in TThird third, in TFourth fourth)
+    where TFirst : unmanaged
+    where TSecond : unmanaged
+    where TThird : unmanaged
+    where TFourth : unmanaged;
+
 /// <summary>One immutable input copied in Read order. The entity identifies the output destination.</summary>
 public readonly record struct QueryRow<TFirst, TSecond>(Entity Entity, TFirst First, TSecond Second)
     where TFirst : unmanaged
@@ -252,6 +265,85 @@ public sealed class World : IDisposable
                     if (match >= 0)
                         callback(EntityAt(slot), in first.ValueAt(match), in second.ValueAt(index));
                 }
+            }
+        }
+        finally
+        {
+            _queryDepth--;
+        }
+    }
+
+    /// <summary>Visits the intersection synchronously. Row order is unspecified.</summary>
+    public void Read<TFirst, TSecond, TThird>(ReadQuery<TFirst, TSecond, TThird> callback)
+        where TFirst : unmanaged
+        where TSecond : unmanaged
+        where TThird : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        var first = FindPool<TFirst>();
+        var second = FindPool<TSecond>();
+        var third = FindPool<TThird>();
+        if (first is null || second is null || third is null)
+            return;
+
+        var slots = first.Slots;
+        if (second.Count < slots.Length) slots = second.Slots;
+        if (third.Count < slots.Length) slots = third.Slots;
+        _queryDepth++;
+        try
+        {
+            foreach (int slot in slots)
+            {
+                int a = first.FindIndex(slot);
+                if (a < 0) continue;
+                int b = second.FindIndex(slot);
+                if (b < 0) continue;
+                int c = third.FindIndex(slot);
+                if (c < 0) continue;
+                callback(EntityAt(slot), in first.ValueAt(a), in second.ValueAt(b), in third.ValueAt(c));
+            }
+        }
+        finally
+        {
+            _queryDepth--;
+        }
+    }
+
+    /// <summary>Visits the intersection synchronously. Row order is unspecified.</summary>
+    public void Read<TFirst, TSecond, TThird, TFourth>(ReadQuery<TFirst, TSecond, TThird, TFourth> callback)
+        where TFirst : unmanaged
+        where TSecond : unmanaged
+        where TThird : unmanaged
+        where TFourth : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        var first = FindPool<TFirst>();
+        var second = FindPool<TSecond>();
+        var third = FindPool<TThird>();
+        var fourth = FindPool<TFourth>();
+        if (first is null || second is null || third is null || fourth is null)
+            return;
+
+        var slots = first.Slots;
+        if (second.Count < slots.Length) slots = second.Slots;
+        if (third.Count < slots.Length) slots = third.Slots;
+        if (fourth.Count < slots.Length) slots = fourth.Slots;
+        _queryDepth++;
+        try
+        {
+            foreach (int slot in slots)
+            {
+                int a = first.FindIndex(slot);
+                if (a < 0) continue;
+                int b = second.FindIndex(slot);
+                if (b < 0) continue;
+                int c = third.FindIndex(slot);
+                if (c < 0) continue;
+                int d = fourth.FindIndex(slot);
+                if (d < 0) continue;
+                callback(EntityAt(slot), in first.ValueAt(a), in second.ValueAt(b), in third.ValueAt(c), in fourth.ValueAt(d));
             }
         }
         finally

@@ -16,6 +16,7 @@ internal sealed class ComponentPool<T> : IComponentPool where T : unmanaged
 
     public int Count { get; private set; }
     public int Capacity => _values.Length;
+    public ReadOnlySpan<int> Slots => _slots.AsSpan(0, Count);
 
     public int FindIndex(int slot) => slot < _sparse.Length ? _sparse[slot] - 1 : -1;
     public int SlotAt(int index) => _slots[index];

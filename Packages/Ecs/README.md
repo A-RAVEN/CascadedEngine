@@ -29,6 +29,37 @@ readonly record struct Velocity(float X);
 - `Query<A, B>` 在交集内提供可写 A 和只读 B，两种类型必须不同。`Read<A, B>` 同时只读。引用仅在同步回调内有效。删除时会用末行补位，不应依赖遍历顺序。
 - 查询中需要删除实体时，先收集句柄，退出查询后再销毁。回调抛错后访问限制解除，已完成的写入仍然保留。每次可写查询结束都会推进 `Revision`，包括空查询与抛错退出。
 
+## 收集多个必需组件
+
+下面的工程把位置、网格和表面设为必需项。隐藏标记只影响排除，颜色覆盖可缺省。将第四个标记加入泛型参数和回调，就能单独收集投影对象。
+
+```csharp
+void Collect(World world)
+{
+    world.Read<Position, Mesh, Surface>(
+        (Entity e, in Position p, in Mesh mesh, in Surface surface) =>
+        {
+            if (world.Has<Hidden>(e)) return;
+            uint color = world.TryGet<Tint>(e, out var tint) ? tint.Color : surface.Color;
+            System.Console.WriteLine($"{mesh.Id} at {p.X} uses {color:X8}");
+        });
+    world.Read<Position, Mesh, Surface, CastShadow>(
+        (Entity e, in Position p, in Mesh mesh, in Surface surface, in CastShadow tag) =>
+        {
+            if (!world.Has<Hidden>(e)) System.Console.WriteLine($"Shadow {mesh.Id}");
+        });
+}
+
+readonly record struct Position(float X);
+readonly record struct Mesh(int Id);
+readonly record struct Surface(uint Color);
+readonly record struct Tint(uint Color);
+readonly record struct Hidden;
+readonly record struct CastShadow;
+```
+
+`Read` 的二至四个位置均按声明顺序传入。重复类型指向同一份数据，每个匹配实体仍只访问一次。遍历顺序没有保证。可嵌套只读查询，引用只在同步回调期间有效。需要延后使用时复制所需的值。等最外层查询结束再写入或释放世界。正常返回或抛出异常都不会因只读查询改变 `Revision`。
+
 ## 工程接入
 
 示例工程在 `IProjectModules.RegisterModules` 中登记 World 和 MovementSystem。宿主每轮游戏创建一组实例，结束时释放世界。普通代码可用 `update.Modules.TryGet<World>(out var world)` 查询，编辑器空闲时取不到实例。

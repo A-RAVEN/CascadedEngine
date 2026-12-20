@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using Cascaded.Ecs;
 
-internal static class Program
+internal static partial class Program
 {
     private readonly record struct Position(int X);
     private readonly record struct Velocity(int X);
@@ -19,7 +19,9 @@ internal static class Program
         CompareRandomOperationsWithModel();
         QueryIntersection();
         QueryGuardsAndRevision();
-        Console.WriteLine("4 ECS core tests passed.");
+        MultiReadIntersections();
+        MultiReadGuards();
+        Console.WriteLine("6 ECS core tests passed.");
     }
 
     private static void HandlesAndComponents()
