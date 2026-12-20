@@ -250,12 +250,12 @@ S→C  {"type":"result","requestId":22,"ok":true,"value":{"action":"select-tab",
 
 | action | 其余 args | result.value |
 |---|---|---|
-| catalog | 可选 paths 字符串数组，用于分类已列出的源 | generation 为当前声明代次的字符串。items 数组逐项提供 typeId、整数 version、extension、menu、icon。labels 按源 path 映射到文件头匹配的 typeId |
+| catalog | 可选 paths 字符串数组，用于分类已列出的源 | generation 为当前声明代次的字符串。items 数组只列可创建类型，逐项提供 typeId、整数 version、extension、menu、icon。可选 extensions 数组列出所有可检查后缀，包含未声明菜单的类型，缺省回退至 items 的后缀。labels 按源 path 映射到文件头匹配的 typeId |
 | create | generation、typeId、directory（空串为内容根）、name（无后缀叶名） | path 为新建源的相对路径 |
 | select | generation、path、sequence（连接内递增的正整数） | path、typeId、sequence |
 | drag | path、gesture | 预留，未开启时返回 E_ASSET_AUTHORING |
 
-所有源键均相对 CAResources，以 / 分段。菜单与文件类型由当版声明确定，禁止提交任意扩展名。创建后刷新列表，只有用户未改选时自动选中新资产。选择不写入磁盘、场景或资产登记。迟到结果按请求和当前选择丢弃。
+所有源键均相对 CAResources，以 / 分段。菜单与文件类型由当版声明确定，禁止提交任意扩展名。创建后刷新列表，只有用户未改选时自动选中新资产。选择不写入磁盘、场景或资产登记。重复点击同一资产也向 Inspector 发送新的选择请求。未知类型、版本不符等错误保留原错误响应并在 Inspector 显示只读原因。迟到结果按请求和当前选择丢弃。
 
 ## 3. 错误码
 

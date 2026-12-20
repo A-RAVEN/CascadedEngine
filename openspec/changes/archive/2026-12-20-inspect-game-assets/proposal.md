@@ -20,7 +20,7 @@
 
 ### Modified Capabilities
 
-无。
+- `csharp-resource-registry` — 明确按登记代次接管持久化的例外，普通登记仍然全量写回。
 
 ## Impact
 

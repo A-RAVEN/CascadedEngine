@@ -340,14 +340,14 @@ function selectEntry(path: string, kind: string): void {
   if (selectionDisabled || path.length === 0) {
     return;
   }
-  if (path === selectedPath && !notice.textContent) {
-    return;
-  }
+  // A Hierarchy click or closing the Inspector may have changed the host's target.
+  const editable = extensions.some((suffix) => path.toLowerCase().endsWith(suffix.toLowerCase()));
+  if (path === selectedPath && !notice.textContent && !editable) return;
   selectedPath = path;
   selectionSerial++;
   selectRequest = 0;
   notice.textContent = '';
-  if (catalog.some((item) => path.toLowerCase().endsWith(item.extension.toLowerCase()))) {
+  if (editable) {
     selectRequest = author({ action: 'select', generation, path, sequence: selectionSerial });
   }
   updateSelectionDom();
@@ -381,6 +381,7 @@ const menu = document.querySelector<HTMLFormElement>('#asset-create')!;
 const rootNew = document.querySelector<HTMLButtonElement>('#asset-new')!;
 const notice = document.querySelector<HTMLOutputElement>('#asset-notice')!;
 let catalog: AssetMenuItem[] = [];
+let extensions: string[] = [];
 let labels: Record<string, string> = {};
 let generation = '';
 let enabled = false;
@@ -408,6 +409,7 @@ function handleAuthoring(message: ResultMessage): boolean {
     if (!message.ok) { notice.textContent = message.error.message; return true; }
     generation = message.value.generation!;
     catalog = message.value.items!;
+    extensions = message.value.extensions ?? catalog.map(item => item.extension);
     labels = message.value.labels!;
     const label = detailsEl.querySelector<HTMLElement>('[data-asset-kind]');
     if (label) label.textContent = kindLabel(label.dataset.assetKind!, selectedPath);
@@ -639,6 +641,7 @@ function handleMessage(raw: string): void {
 function connect(): void {
   enabled = false;
   catalog = [];
+  extensions = [];
   catalogRequest = selectRequest = createRequest = 0;
   rootNew.hidden = menu.hidden = true;
   notice.textContent = '';

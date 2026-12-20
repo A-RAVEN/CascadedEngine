@@ -117,11 +117,75 @@ internal static class AssetCodecAcceptance
             Check(saved.RootElement.GetProperty("data").GetProperty("MeshPath").GetString() == "Models/oak.mesh",
                 "old entry contents");
         }
+        Preview(db, restored);
         // Handwritten v1 binary fixtures: one RGBA8 texel and an empty mesh.
         Legacy(db, "legacy.texture", "4341545801000000010000000100000006000000040000000000000012345678");
         Legacy(db, "legacy.mesh", "43414D4801000000000000000000000000000000000000000000000000000000");
         Check(AssetFactoryBase.PendingCount == 0, "pending factory objects");
         EngineLog.Write("Asset codecs verified disk, worker, failure preservation and legacy bytes");
+    }
+
+    private static void Preview(AssetDatabase db, ModelDisplay ordinary)
+    {
+        const string key = "preview.asset";
+        string root = System.IO.Path.Combine(db.Registry.GetResourceRootPath(), "source");
+        Directory.CreateDirectory(root);
+        string source = System.IO.Path.Combine(root, key);
+        string product = db.Registry.GetResourceFullPath(key);
+        var original = new ModelDisplay { MeshPath = "start.mesh" }.Serialize();
+        Put(source, original);
+        Put(product, original);
+        var doc = db.OpenDocument(root, key);
+        Check(!db.Registry.HasResource(key), "selection wrote registration");
+        using var scope = db.OpenScope();
+        using var input = JsonDocument.Parse("\"changed.mesh\"");
+        Check(doc.SetField("MeshPath", input.RootElement), "initial preview");
+        var handle = scope.Acquire<ModelDisplay>(key);
+        Check(doc.Restore() && scope.TryResolve(handle, out var restored) && restored.MeshPath == "start.mesh",
+            "restored handle");
+        Check(doc.SetField("MeshPath", input.RootElement) && db.ContentRevision(key) == 3, "published revision");
+        try { db.Load(key); throw new Exception("load replaced preview"); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("编辑文档")) { }
+        ordinary.MeshPath = "changed-ordinary.mesh";
+        db.SaveAll();
+        Check(scope.TryResolve(handle, out var preview) && preview.MeshPath == "changed.mesh" && doc.Dirty &&
+            original.SequenceEqual(File.ReadAllBytes(source)) && original.SequenceEqual(File.ReadAllBytes(product)) &&
+            File.ReadAllBytes(db.Registry.GetResourceFullPath(Path)).SequenceEqual(ordinary.Serialize()), "bulk preview isolation");
+        foreach (string conflict in new[] { source, product })
+        {
+            Put(conflict, "external"u8.ToArray());
+            try { doc.Save(); throw new Exception("external conflict ignored"); }
+            catch (IOException ex) when (ex.Message.Contains("外部")) { }
+            db.SaveAll();
+            Check(doc.Dirty && File.ReadAllText(conflict) == "external", "external data lost");
+            Put(conflict, original);
+        }
+        doc.Save();
+        Check(!doc.Dirty && scope.TryResolve(handle, out var after) && after.MeshPath == "changed.mesh" &&
+            File.ReadAllBytes(source).SequenceEqual(after.Serialize()) && File.ReadAllBytes(product).SequenceEqual(after.Serialize()),
+            "save changed registration");
+        doc.Close();
+        Check(scope.TryResolve(handle, out var returned), "handle after release");
+        var saved = File.ReadAllBytes(source);
+        var previous = File.ReadAllBytes(db.Registry.GetResourceFullPath(Path));
+        returned.MeshPath = "after-release.mesh";
+        ordinary.MeshPath = "ordinary-again.mesh";
+        Check(File.ReadAllBytes(product).SequenceEqual(saved) && !saved.SequenceEqual(returned.Serialize()) &&
+            !previous.SequenceEqual(ordinary.Serialize()), "unchanged before bulk");
+        db.SaveAll();
+        Check(File.ReadAllBytes(product).SequenceEqual(returned.Serialize()) &&
+            File.ReadAllBytes(source).SequenceEqual(saved) &&
+            File.ReadAllBytes(db.Registry.GetResourceFullPath(Path)).SequenceEqual(ordinary.Serialize()), "bulk after release");
+        EngineLog.Write("[asset-edit] returned registration and ordinary asset both written, source unchanged");
+        var single = db.OpenDocument(db.Registry.GetResourceRootPath(), key);
+        using var hide = JsonDocument.Parse("false");
+        single.SetField("Visible", hide.RootElement);
+        single.Save();
+        single.Close();
+        Check(scope.TryResolve(handle, out var same) && !same.Visible &&
+            File.ReadAllBytes(product).SequenceEqual(same.Serialize()), "single root");
+        db.Registry.ReleaseResource(key);
+        EngineLog.Write("[asset-edit] registration stable, preview isolated, ordinary changed, source/product conflicts, single root");
     }
 
     private static void Legacy(AssetDatabase db, string path, string hex)

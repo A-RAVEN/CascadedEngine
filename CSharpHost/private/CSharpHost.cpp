@@ -310,6 +310,15 @@ namespace cs_script
 			return 0;
 		}
 
+		bool SetAutomaticSerialization(castl::string const& path, uint64_t registration, bool enabled) override
+		{
+			if (!EnsureRegistry("SetAutomaticSerialization")) return false;
+			try { return m_registry->SetAutomaticSerialization(path, registration, enabled); }
+			catch (std::exception const& error) { ReportRejected(error.what()); }
+			catch (...) { ReportRejected("SetAutomaticSerialization failed"); }
+			return false;
+		}
+
 		bool ReleaseResource(castl::string const& path) override
 		{
 			if (!EnsureRegistry("释放资源"))

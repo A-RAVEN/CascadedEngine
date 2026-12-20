@@ -1,5 +1,7 @@
 using System;
 using System.Text;
+using System.Globalization;
+using System.Linq;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -7,7 +9,7 @@ using static Cascaded.AssetGenerator.AssetGenerator;
 
 namespace Cascaded.AssetGenerator;
 
-internal sealed class AssetEmitter
+internal sealed partial class AssetEmitter
 {
     private readonly StringBuilder text = new();
     private int indent;
@@ -39,9 +41,10 @@ internal sealed class AssetEmitter
             Open($"partial {(owner.IsRecord ? "record " : "")}{kind} @{owner.Name}");
         }
         Open($"partial class @{root.Name} : global::Scripting.Generated.Bindings.ResourceManagement.ResourceBase");
-        Line($"public static global::Scripting.Managed.Assets.GeneratedAssetCodec<{TypeName(root)}> GeneratedCodec {{ get; }} = new({Literal(id)}, {version}, AssetFields.Read0, AssetFields.Write0, {metadata});");
+        Line($"public static global::Scripting.Managed.Assets.GeneratedAssetCodec<{TypeName(root)}> GeneratedCodec {{ get; }} = new({Literal(id)}, {version}, AssetFields.Read0, AssetFields.Write0, {metadata}, AssetFields.Describe(), AssetFields.Apply);");
         Line("public override byte[] Serialize() => GeneratedCodec.Encode(this);");
         Open("private static class AssetFields");
+        EmitFields(schema);
         foreach (var shape in schema.Shapes)
         {
             Write(shape);
@@ -58,7 +61,13 @@ internal sealed class AssetEmitter
         Open($"internal static void Write{shape.Index}(Utf8JsonWriter writer, {type} value)");
         if (shape.Type.IsReferenceType)
             Line("if (value is null) { writer.WriteNullValue(); return; }");
-        if (shape.Scalar != null)
+        if (shape.Vector > 0)
+        {
+            Line("writer.WriteStartArray();");
+            foreach (char axis in "XYZW".Take(shape.Vector)) Line($"writer.WriteNumberValue(value.{axis});");
+            Line("writer.WriteEndArray();");
+        }
+        else if (shape.Scalar != null)
         {
             string method = shape.Scalar switch { "Boolean" => "Boolean", "String" => "String", _ => "Number" };
             string value = shape.Enum ? $"(global::System.{shape.Scalar})value" : "value";
@@ -78,6 +87,7 @@ internal sealed class AssetEmitter
             foreach (var member in shape.Members)
             {
                 Line($"writer.WritePropertyName({Literal(member.Name)});");
+                CheckBounds(member);
                 Line($"Write{member.Data.Index}(writer, value.@{member.Name});");
             }
             Line("writer.WriteEndObject();");
@@ -91,7 +101,19 @@ internal sealed class AssetEmitter
         Open($"internal static {type} Read{shape.Index}(ref Utf8JsonReader reader)");
         if (shape.Type.IsReferenceType)
             Line("if (reader.TokenType == JsonTokenType.Null) return null;");
-        if (shape.Scalar != null)
+        if (shape.Vector > 0)
+        {
+            Line("if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException(\"Expected vector.\");");
+            foreach (char axis in "XYZW".Take(shape.Vector))
+            {
+                Line("if (!reader.Read() || reader.TokenType != JsonTokenType.Number) throw new JsonException(\"Missing vector axis.\");");
+                Line($"float {axis} = reader.GetSingle();");
+                Line($"if (!float.IsFinite({axis})) throw new JsonException(\"Non-finite vector axis.\");");
+            }
+            Line("if (!reader.Read() || reader.TokenType != JsonTokenType.EndArray) throw new JsonException(\"Extra vector axis.\");");
+            Line($"return new {type}({string.Join(", ", "XYZW".Take(shape.Vector))});");
+        }
+        else if (shape.Scalar != null)
         {
             Line($"var value = reader.Get{shape.Scalar}();");
             if (shape.Scalar == "Single" || shape.Scalar == "Double")
@@ -125,6 +147,7 @@ internal sealed class AssetEmitter
             var member = shape.Members[i];
             Line($"case {Literal(member.Name)} when !seen{i}:");
             Line($"    value.@{member.Name} = Read{member.Data.Index}(ref reader);");
+            CheckBounds(member);
             Line($"    seen{i} = true;");
             Line("    break;");
         }

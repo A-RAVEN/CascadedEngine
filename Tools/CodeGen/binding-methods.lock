@@ -416,6 +416,7 @@ cs_script::IResourceRegistry	forward	136	live	EndScriptReload	EndScriptReload	cs
 cs_script::IResourceRegistry	forward	144	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 cs_script::IResourceRegistry	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
 cs_script::IResourceRegistry	forward	160	live	ResourceRegistration	ResourceRegistration	cs_script::IResourceRegistry::ResourceRegistration(const std::basic_string<char> &,unsigned long long) const -> unsigned long long
+cs_script::IResourceRegistry	forward	168	live	SetAutomaticSerialization	SetAutomaticSerialization	cs_script::IResourceRegistry::SetAutomaticSerialization(const std::basic_string<char> &,unsigned long long,bool) -> bool
 graphics_backend::CRenderBackend	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::CRenderBackend	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::CRenderBackend	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
@@ -533,6 +534,10 @@ imgui_display::IImGui	forward	128	live	ReleaseTargetHandle	ReleaseTargetHandle	@
 imgui_display::IImGui	forward	136	live	InputTextOnEnter	InputTextOnEnter	imgui_display::IImGui::InputTextOnEnter(const std::basic_string<char> &,const std::basic_string<char> &) -> bool
 imgui_display::IImGui	forward	144	live	AcceptedText	AcceptedTextLen	imgui_display::IImGui::AcceptedText() const -> std::basic_string<char>
 imgui_display::IImGui	forward	152	live	AcceptedText	CopyAcceptedText	imgui_display::IImGui::AcceptedText() const -> std::basic_string<char>
+imgui_display::IImGui	forward	160	live	ColorEdit	ColorEdit	imgui_display::IImGui::ColorEdit(const std::basic_string<char> &,imgui_display::ColorValue,bool) -> imgui_display::ColorValue
+imgui_display::IImGui	forward	168	live	SliderFloat	SliderFloat	imgui_display::IImGui::SliderFloat(const std::basic_string<char> &,float,float,float) -> float
+imgui_display::IImGui	forward	176	live	SliderInt	SliderInt	imgui_display::IImGui::SliderInt(const std::basic_string<char> &,int,int,int) -> int
+imgui_display::IImGui	forward	184	live	TextWrapped	TextWrapped	imgui_display::IImGui::TextWrapped(const std::basic_string<char> &) -> void
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

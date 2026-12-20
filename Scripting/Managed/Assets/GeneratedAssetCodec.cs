@@ -41,6 +41,8 @@ public abstract class GeneratedAssetCodec
     public string Icon { get; }
     public string Id { get; }
     public int Version { get; }
+    public IReadOnlyList<AssetField> Fields { get; private protected init; } = Array.Empty<AssetField>();
+    public abstract byte[] WithField(ReadOnlySpan<byte> bytes, string key, JsonElement input);
     internal abstract ResourceBase Read(ref Utf8JsonReader reader);
     internal abstract ResourceBase CreateValue();
     internal abstract System.Reflection.Assembly ResourceAssembly { get; }
@@ -71,13 +73,15 @@ public abstract class GeneratedAssetCodec
     }
 
     private static long generation;
-    internal static (string Generation, GeneratedAssetCodec[] Items) MenuSnapshot()
+    internal static (string Generation, GeneratedAssetCodec[] Items, string[] Extensions) MenuSnapshot()
     {
         lock (Catalog)
         {
             var all = active == null ? Catalog.Values.AsEnumerable() : Catalog.Values.Concat(active.Values);
             return (generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                all.Where(c => c.Menu != null).OrderBy(c => c.Menu, StringComparer.Ordinal).ToArray());
+                all.Where(c => c.Menu != null).OrderBy(c => c.Menu, StringComparer.Ordinal).ToArray(),
+                all.Select(c => c.Extension).Where(e => e != null).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(e => e, StringComparer.Ordinal).ToArray());
         }
     }
 
@@ -187,6 +191,36 @@ public sealed class GeneratedAssetCodec<T> : GeneratedAssetCodec where T : Resou
     public GeneratedAssetCodec(string id, int version, AssetReader<T> read, Action<Utf8JsonWriter, T> write,
         string extension, string menu, string icon)
         : base(id, version, extension, menu, icon) { this.read = read; this.write = write; }
+
+    private readonly AssetSetter<T> apply;
+    public GeneratedAssetCodec(string id, int version, AssetReader<T> read, Action<Utf8JsonWriter, T> write,
+        string extension, string menu, string icon, AssetField[] fields, AssetSetter<T> setter)
+        : this(id, version, read, write, extension, menu, icon)
+    {
+        Fields = Array.AsReadOnly(fields);
+        apply = setter;
+    }
+
+    public override byte[] WithField(ReadOnlySpan<byte> bytes, string key, JsonElement input)
+    {
+        var root = Decode(bytes, key, out var actual);
+        if (actual != this || apply == null) throw new AssetFormatException(key, "Stale or read-only codec.");
+        var field = Fields.FirstOrDefault(f => f.Key == key) ?? throw new AssetFormatException(key, "Unknown field.");
+        try
+        {
+            if (field.Kind == AssetFieldKind.Enum && !field.Choices.Any(c => c.Number == input.GetRawText()))
+                throw new JsonException("Undefined enum value.");
+            var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(input.GetRawText()));
+            reader.Read();
+            apply((T)root, key, ref reader);
+            if (reader.Read()) throw new JsonException("Unexpected input.");
+            return Encode((T)root);
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or ArgumentException)
+        {
+            throw new AssetFormatException(key, ex.Message, ex);
+        }
+    }
 
     public byte[] Encode(T value)
     {

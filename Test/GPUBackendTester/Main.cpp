@@ -8547,6 +8547,23 @@ void TestGeneratedAssetCodecs(TestContext& ctx)
     auto error = std::string(host->LastError());
     SetEnvironmentVariableA("CASCADED_ASSET_CODEC_TEST", nullptr);
     bool complete = registry->HasResource("legacy.mesh") && std::filesystem::exists(root / "display.asset");
+    if (complete) {
+        constexpr auto key = "display.asset";
+        auto saved = registry->GetResource(key);
+        auto oldId = registry->ResourceRegistration(key, saved.get());
+        if (!saved || !oldId || !registry->ReleaseResource(key)) throw std::runtime_error("missing display");
+        registry->RegisterResource(key, saved);
+        auto newId = registry->ResourceRegistration(key, saved.get());
+        if (!newId || oldId == newId || registry->SetAutomaticSerialization(key, oldId, false))
+            throw std::runtime_error("stale serialization lease");
+        std::ofstream(root / key, std::ios::binary) << "obsolete";
+        registry->SerializeAll();
+        std::ifstream result(root / key, std::ios::binary);
+        std::string bytes(std::istreambuf_iterator<char>(result), {});
+        if (bytes.find(R"("MeshPath":"ordinary-again.mesh")") == bytes.npos)
+            throw std::runtime_error("new registration blocked by stale lease");
+        CA_LOG("Asset bulk write after stale lease rejected {} -> {}", oldId, newId);
+    }
     for (auto path : {"display.asset", "legacy.texture", "legacy.mesh"}) registry->ReleaseResource(path);
     for (auto type : {"game.model-display", "Mesh", "Texture2D"}) registry->UnregisterFactory(type);
     registry->SetResourceRootPath(previous);
@@ -22995,6 +23012,7 @@ public sealed class Empty : IGameScript {
 		};
 		waitSpeed(1);
 #include "AssetAuthoringTest.inc"
+#include "AssetInspectorTest.inc"
 		auto* factory = ctx.pResourceManagingSystem->GetFactory("reload.settings");
 		if (!factory) fail("E_RELOAD_FACTORY", "missing native factory");
 		std::vector<unsigned char> factoryStorage, resourceStorage;
@@ -23020,6 +23038,9 @@ public sealed class Empty : IGameScript {
 		ctx.pResourceManagingSystem->CreateResource("reload.settings", "native-only.json");
 		ctx.pResourceManagingSystem->ReleaseResource("native-only.json");
 		clickPlay(); move("-0.75,0.25,73");
+		pickAsset("First.mat"); assetShot("playing");
+		if (!readInt("scene_play")) fail("E_PAINT_PLAY", "lost play session");
+		paintCheck("91,27,72,False,7,0.25,1,7,2");
 		SetEnvironmentVariableA("RELOAD_COMMAND", "worker"); runFrames(1);
 		pumpUntil([&] { return EnvTextA("RELOAD_WORKER") == "running"; }, 5000, "game worker");
 		speed(2); waitStatus("停止试玩后生效");
@@ -23027,6 +23048,7 @@ public sealed class Empty : IGameScript {
 		if (EnvTextA("RELOAD_ACTIVE") != "1") fail("E_RELOAD_EARLY", "switched during play");
 		clickStop(); waitStatus("等待脚本任务结束");
 		SetEnvironmentVariableA("RELOAD_RELEASE", "1"); waitSpeed(3);
+		selectFirstEntity();
 		rejectAuthoring(createArgs("Stale"));
 		if (std::filesystem::exists(content / "Models/Stale.mat") || std::filesystem::exists(products / "Models/Stale.mat") ||
 			ctx.pResourceManagingSystem->GetResource("Models/Stale.mat")) fail("E_AUTHORING_STALE", "published");

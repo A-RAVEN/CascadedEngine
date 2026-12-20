@@ -214,6 +214,7 @@ export interface ResultOk {
     assets?: AssetEntry[];
     generation?: string;
     items?: AssetMenuItem[];
+    extensions?: string[];
     labels?: Record<string, string>;
     typeId?: string;
     sequence?: number;

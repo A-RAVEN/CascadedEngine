@@ -142,7 +142,7 @@ namespace Scripting.Managed.Assets
             throw new KeyNotFoundException(path);
         }
 
-        /// <summary>全量落盘：门面 `SerializeAll`（引擎经反向 `Serialize()` 写盘，无条件全量）。</summary>
+        /// <summary>全量落盘：门面 `SerializeAll`（由编辑文档接管的登记仅允许单独保存）。</summary>
         public void SaveAll()
         {
             lock (SceneIO) m_registry.SerializeAll();
@@ -218,6 +218,8 @@ namespace Scripting.Managed.Assets
         {
             EnsureFactory(id);
             if (!m_registry.HasResource(path)) return;
+            if (RegisteredValue(path).Slot?.Editor != null)
+                throw new InvalidOperationException($"资产由编辑文档管理 {path}");
             m_registry.ReleaseResource(path);
         }
 

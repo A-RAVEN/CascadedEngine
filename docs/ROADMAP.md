@@ -4,7 +4,7 @@
 > 它不记任务、不记欠账、不记改动细节 —— 进度事实源只有 `openspec/changes/<change>/tasks.md`，
 > 欠账只有 `docs/backlog.md`，本文件只做指针。
 
-**最后更新**：2026-12-20
+**最后更新**：2026-12-21
 **维护规则**：见 `CLAUDE.md` 的「文档维护」一节
 
 ---
@@ -387,7 +387,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | ASSET-01 | [declare-editable-game-assets](../openspec/changes/archive/2026-12-20-declare-editable-game-assets/proposal.md) | 已归档 2026-12-20 | 项目声明后缀、分类和菜单，在资产浏览器右键创建多种 `.mat` 和普通配置，安全写入源与产物。 |
-| ASSET-02 | [inspect-game-assets](../openspec/changes/inspect-game-assets/proposal.md) | ASSET-01 | 选中资产后由通用 Inspector 展示颜色、范围、向量和嵌套字段。实时发布有效修改，单独保存、恢复或取消，保护脏文档。 |
+| ASSET-02 | [inspect-game-assets](../openspec/changes/archive/2026-12-20-inspect-game-assets/proposal.md) | 已归档 2026-12-20 | 选中资产后由通用 Inspector 展示颜色、范围、向量和嵌套字段。实时发布有效修改，单独保存、恢复或取消，保护脏文档。 |
 | ASSET-03 | [edit-typed-asset-references](../openspec/changes/edit-typed-asset-references/proposal.md) | ASSET-02、MAT-02，场景部分需 3D-02～04 | 持久化强类型资产引用，选择、清空或从资产浏览器拖入纹理与材质。校验同后缀不同类型，缺失时保留引用。 |
 | ASSET-04 | [manage-asset-edit-history](../openspec/changes/manage-asset-edit-history/proposal.md) | ASSET-02～03 | 支持撤销、重做、连续拖动合并与保存点。C# 重载保留未保存值，兼容时刷新 Inspector，不兼容时回退。 |
 | MAT-04 | [project-scene-into-ecs-views](../openspec/changes/project-scene-into-ecs-views/proposal.md) | MAT-03、3D-02～03 | 按场景 UUID 投影到 Mesh3D 的独立预览数据，试玩使用当前快照，停止后恢复编辑状态。可与资产编辑并行。 |

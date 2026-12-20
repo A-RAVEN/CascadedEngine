@@ -38,7 +38,7 @@ internal sealed class InspectorFields
                 error = ex.Message;
             }
         }
-        if (failed == id) ui.Text(error);
+        if (failed == id) ui.TextWrapped(error);
     }
 
     internal static JsonElement ParseNumber(string input, bool integer)

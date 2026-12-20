@@ -103,7 +103,43 @@ internal sealed class Shape
     internal Shape Element;
     internal bool Array;
     internal bool Enum;
-    internal readonly List<(string Name, Shape Data)> Members = new();
+    internal int Vector;
+    internal readonly List<AssetMember> Members = new();
+}
+
+internal sealed class AssetMember
+{
+    internal string Name;
+    internal Shape Data;
+    internal bool Color;
+    internal double? Minimum, Maximum;
+
+    internal AssetMember(ISymbol member, Shape data)
+    {
+        Name = member.Name;
+        Data = data;
+        foreach (var a in member.GetAttributes())
+        {
+            switch (a.AttributeClass?.ToDisplayString())
+            {
+                case "Scripting.Managed.Assets.ColorAttribute":
+                    if (data.Vector is not (3 or 4)) throw new SchemaError(member, $"{Name}: Color requires Vector3 or Vector4.");
+                    Color = true;
+                    break;
+                case "Scripting.Managed.Assets.RangeAttribute":
+                    if (data.Enum || data.Scalar is not ("Single" or "Int32") ||
+                        a.ConstructorArguments.Length != 2 || a.ConstructorArguments[0].Value is not double lo ||
+                        a.ConstructorArguments[1].Value is not double hi || !(lo < hi) ||
+                        (data.Scalar == "Int32" ? lo < int.MinValue || hi > int.MaxValue ||
+                            (int)lo != lo || (int)hi != hi :
+                            lo < -float.MaxValue || hi > float.MaxValue || !((float)lo < (float)hi)))
+                        throw new SchemaError(member, $"{Name}: Range requires increasing finite bounds for int or float.");
+                    Minimum = data.Scalar == "Single" ? (float)lo : lo;
+                    Maximum = data.Scalar == "Single" ? (float)hi : hi;
+                    break;
+            }
+        }
+    }
 }
 
 internal sealed class Schema
@@ -127,7 +163,9 @@ internal sealed class Schema
         Shapes.Add(shape);
         known.Add(type, shape);
         active.Add(type);
-        if (type.TypeKind == TypeKind.Enum)
+        if (type.ToDisplayString() is "System.Numerics.Vector2" or "System.Numerics.Vector3" or "System.Numerics.Vector4")
+            shape.Vector = type.Name[type.Name.Length - 1] - '0';
+        else if (type.TypeKind == TypeKind.Enum)
         {
             shape.Enum = true;
             shape.Scalar = Scalar(((INamedTypeSymbol)type).EnumUnderlyingType.SpecialType);
@@ -165,7 +203,7 @@ internal sealed class Schema
                 else if (member is IFieldSymbol or IPropertySymbol or IEventSymbol)
                     throw Error(member, "expected a public readable and writable instance data member");
                 else continue;
-                shape.Members.Add((member.Name, Visit(memberType, member)));
+                shape.Members.Add(new AssetMember(member, Visit(memberType, member)));
             }
         }
         active.Remove(type);

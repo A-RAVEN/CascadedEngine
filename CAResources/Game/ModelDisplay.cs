@@ -11,7 +11,7 @@ public struct DisplayVariant
     public float Scale { get; set; }
 }
 
-[AssetType("game.model-display", Version = 1)]
+[AssetType("game.model-display", Version = 1, Extension = ".asset")]
 public sealed partial class ModelDisplay
 {
     public string MeshPath { get; set; } = "";

@@ -107,6 +107,7 @@ namespace resource_management
 		{
 			castl::shared_ptr<IResource> resource;
 			uint64_t id = 0;
+			bool automatic = true;
 		};
 
 		// Called only by get_or_create while holding the dictionary's insertion lock.
@@ -132,6 +133,7 @@ namespace resource_management
 		{
 			m_PathToResource.for_each([&](cacore::PathHash const& key, Registration& entry)
 			{
+				if (!entry.automatic) return;
 				auto const& val = entry.resource;
 				if (dynamic_cast<IPublishedResource*>(val.get())) return;
 				castl::filesystem::path destPath = m_AssetRootPath / key.Get();
@@ -350,6 +352,15 @@ namespace resource_management
 		{
 			auto const* found = m_PathToResource.try_get(cacore::PathHash(path));
 			return found && found->resource.get() == expected ? found->id : 0;
+		}
+		bool SetAutomaticSerialization(castl::string const& path, uint64_t registration, bool enabled) override
+		{
+			SaveResourceBeforeChange(path);
+			return m_PathToResource.try_update(cacore::PathHash(path), [&](Registration& entry) {
+				if (!registration || entry.id != registration) return false;
+				entry.automatic = enabled;
+				return true;
+			});
 		}
 		bool ReleaseResource(castl::string const& path) override
 		{

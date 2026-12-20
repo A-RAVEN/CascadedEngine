@@ -19,6 +19,25 @@ public sealed partial class Grass { public int Height = 17; }
 [CreateAssetMenu("Options/World", Icon = "Cfg")]
 public sealed partial class WorldOptions { public int Size = 64; }
 
+[AssetType("fixture.no-menu", Extension = ".notes")]
+public sealed partial class ExistingNotes { public int Number = 33; }
+
+public struct EditSide { public int Weight { get; set; } }
+public enum Blend { Solid = 2, Matte = 7 }
+[AssetType("fixture.paint", Extension = ".mat")]
+[CreateAssetMenu("Surface/Paint", Icon = "P")]
+public sealed partial class Paint
+{
+    public bool Active = true;
+    public Blend Blend = Blend.Solid;
+    [Color] public System.Numerics.Vector4 Color = new(1,0,0,1);
+    public EditSide Left { get; set; } = new() { Weight = 14 };
+    public EditSide Right { get; set; } = new() { Weight = 27 };
+    [Range(0,1)] public float Scale = 0.5f;
+    public string[] Tags = new[] { null, "tag" };
+    public System.Numerics.Vector2 UV = new(2,3);
+}
+
 [AssetType("reload.settings")]
 public sealed partial class ReloadSettings { public int Value; }
 
@@ -33,6 +52,8 @@ public sealed partial class ReloadProbe : IGameScript
     private ReloadSettings settings;
     private AssetScope assets;
     private AssetHandle<ReloadSettings> handle;
+    private AssetHandle<Paint> firstPaint, secondPaint;
+    private bool startedPaint;
     private static void Require(bool condition, string name)
     {
         if (!condition) throw new Exception($"Asset scope check failed: {name}");
@@ -161,6 +182,27 @@ public sealed partial class ReloadProbe : IGameScript
             CheckCurrent(73);
             Require(db.Load(key) is Gold { Weight: 31 }, "load after registration");
             Result("CREATED", "31,17,64,73,31");
+        }
+        if (Environment.GetEnvironmentVariable("RELOAD_PAINT_CHECK") == "1")
+        {
+            Environment.SetEnvironmentVariable("RELOAD_PAINT_CHECK", null);
+            const string a = "Models/First.mat", b = "Models/Second.mat";
+            if (!startedPaint)
+            {
+                firstPaint = assets.Acquire<Paint>(a);
+                secondPaint = assets.Acquire<Paint>(b);
+                startedPaint = true;
+            }
+            Require(assets.TryResolve(firstPaint, out var left), "lost paint A");
+            Require(assets.TryResolve(secondPaint, out var right), "lost paint B");
+            var db = AssetDatabase.Current;
+            var world = (WorldOptions)db.GetLoadedGameResource("Models/World.config");
+            Require(left.Tags.SequenceEqual(new string[] { null, "tag" }) &&
+                right.Tags.SequenceEqual(left.Tags) && left.Right.Weight == 27 && right.Left.Weight == 14 &&
+                left.UV == new System.Numerics.Vector2(2,3) && left.Color.X == 1 && left.Color.Y == 0 && left.Color.Z == 0,
+                "asset fields modified outside target");
+            Result("PAINT", FormattableString.Invariant(
+                $"{left.Left.Weight},{right.Right.Weight},{world.Size},{left.Active},{(int)left.Blend},{left.Color.W},{left.Scale},{db.ContentRevision(a)},{db.ContentRevision(b)}"));
         }
         string command = Environment.GetEnvironmentVariable("RELOAD_COMMAND");
         if (command == null) return;

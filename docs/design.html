@@ -1578,6 +1578,32 @@ public sealed partial class Grass { public int Height = 17; }</code></pre>
 <figure><img src="design/asset-grass.png" width="356" height="263" alt="选中的 Grass.mat 显示 Leaf Material/Grass，紧邻的 Gold.mat 显示 Au Material/Gold"><figcaption>同一目录里的两种 .mat。选中 Grass 后，详情面板显示它的类型与文件大小。</figcaption></figure>
 <p><code>type</code> 和 <code>version</code> 决定读取方式。两个类共用后缀也能分辨。普通配置可以用 <code>Extension = ".config"</code> 和另一条菜单路径。已有的 JSON 类型可继续只声明 <code>AssetType</code>。同名文件或登记会阻止创建，换个名字即可。若编辑期间脚本换版，请重新右键打开菜单。</p>
 
+<h3 id="asset-inspector">怎样编辑、预览和只保存一份资产？</h3>
+<p>已有文件的 <code>AssetType</code> 声明了匹配的 <code>Extension</code> 就能选中检查。<code>CreateAssetMenu</code> 只决定能否通过菜单新建。关闭资产文档时可以保存、放弃或取消，退出编辑器主窗口前请先保存需要保留的修改。</p>
+<p>给游戏工程增加下面的声明，保存脚本并等新版本生效。在资产浏览器的 Models 目录右键，选 Surface / Paint，创建 First 和 Second 两个文件。它们共用一个类型和一套控件。</p>
+<pre><code>using System.Numerics;
+using Scripting.Managed.Assets;
+
+public struct PaintSide { public int Weight { get; set; } }
+public enum Finish { Solid = 2, Matte = 7 }
+
+[AssetType("project.paint", Extension = ".mat")]
+[CreateAssetMenu("Surface/Paint")]
+public sealed partial class Paint
+{
+    public Finish Blend = Finish.Solid;
+    [Color] public Vector4 Color = new(1, 0, 0, 1);
+    public PaintSide Left { get; set; } = new() { Weight = 14 };
+    public PaintSide Right { get; set; } = new() { Weight = 27 };
+    [Range(0, 1)] public float Scale = 0.5f;
+}</code></pre>
+<ol>
+<li>点 First.mat。把 <code>Left.Weight</code> 改成 91，按 Enter。右侧权重仍为 27。数字和字符串用 Esc 取消输入。开关、枚举、色板和滑块会直接更新预览。带范围的数字也能精确输入。</li>
+<li>选 Second.mat，改变它的 Scale，再点 Hierarchy 中的实体。回到 First.mat，星号表示修改仍在。已持有句柄的脚本再次调用 <code>TryResolve</code> 即可读到 91。点「恢复」回到上次保存的值 14。</li>
+<li>把 First 的透明度改成 0.25，点「保存」。颜色在文件里是 <code>[1,0,0,0.25]</code>，枚举使用数字。保存只写 First 的源文件和对应产物。Second 保持未保存，普通资源批量写回也不会提交它。</li>
+<li>如果产物被其他程序锁定，保存会报错。解除占用后重试即可，编辑值仍在。如果文件被外部修改，先把外部版本备份，再决定保留哪一版。放弃本地编辑可点「关闭」并选「放弃并关闭」。重新选中文件会从源文件读取。</li>
+</ol>
+<p>空子对象和集合在此面板只显示状态。类型未知或版本不匹配时先恢复相应脚本，再重新选择。试玩时只能查看和停止，结束后继续修改。</p>
 <h3 id="asset-handles">怎样让多个实体共用一份游戏资产？</h3>
 <p>先在项目中声明一种数据资产。脚本编译时会生成读写和登记代码。下面用一个颜色值演示共享，实际项目可以声明多个字段。</p>
 <pre><code>using Scripting.Managed.Assets;

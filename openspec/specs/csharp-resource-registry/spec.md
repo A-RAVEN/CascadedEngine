@@ -3,9 +3,7 @@
 ## Purpose
 
 C# 可调的资源注册表宿主门面：注册与注销工厂、新建查询释放资源、路径查询与全量落盘，全部委托给既有资源注册表的所有权语义，失败一律经错误码与文本可观测。
-
 ## Requirements
-
 ### Requirement: 注册表窄面必须是宿主层门面且核心零改动
 
 C# 可调的注册表入口 MUST 是宿主层门面接口 `cs_script::IResourceRegistry`（头文件 `Interface/ScriptHost/header/ScriptHost/IResourceRegistry.h`，实现在 CSharpHost），经模块管理器取 `ResourceManagingSystem` 委托。门面方法 MUST 只使用正向生成器已实现的形状（标量 / `castl::string` 入参与返回 / void）；`ResourceManagingSystem` 与 GeneralResources 模块 MUST 零改动；生成器改动 MUST 仅限两处受控扩展：① 门面专属错误码 1014（沿用 1012/1013 作用域先例，只发射进门面产物）；② 字符串两段式返回带参数（零参数方法生成字节与旧实现逐字相同，不支持的参数形状生成期点名拒绝）；既有**各接口**绑定产物 MUST 逐字节不变；三份聚合登记产物（`BindingRegistry.Bindings.h/.cpp`、`EngineApi.Bindings.cs`）允许变化，但每处差异 MUST 能指认到门面编号 13 的登记行。门面 MUST NOT 持有资源对象的第二份强引用——注册表仍是单一强所有者。
@@ -89,7 +87,7 @@ C# 可调的注册表入口 MUST 是宿主层门面接口 `cs_script::IResourceR
 
 ### Requirement: 路径查询与全量落盘必须可用
 
-门面 `GetResourceRootPath` / `GetResourceFullPath` MUST 返回注册表当前根路径与拼接结果（与 C++ 直调读数一致）；`SerializeAll` MUST 无条件全量落盘（与导入器批确立的规矩一致），落盘字节 MUST 等于 C# `Serialize()` 返回的字节。
+门面 `GetResourceRootPath` / `GetResourceFullPath` MUST 返回注册表当前根路径与拼接结果（与 C++ 直调读数一致）；`SerializeAll` MUST 对默认登记无条件全量落盘，唯一例外是所有者按实际登记代次显式接管持久化期间 MUST 跳过该登记，归还后 MUST 恢复全量写回，落盘字节 MUST 等于 C# `Serialize()` 返回的字节。
 
 #### Scenario: 全路径与根路径一致
 
@@ -98,8 +96,13 @@ C# 可调的注册表入口 MUST 是宿主层门面接口 `cs_script::IResourceR
 
 #### Scenario: 落盘字节等于 Serialize 返回
 
-- **WHEN** C# 资源填好数据后调 `SerializeAll`，C++ 侧读对应文件
+- **WHEN** 普通 C# 资源填好数据后调 `SerializeAll`，C++ 侧读对应文件
 - **THEN** 文件字节 MUST 与该资源 `Serialize()` 返回的字节逐字节相同（期望值写死对照，不从被测物推导）
+
+#### Scenario: 按登记代次接管持久化
+
+- **WHEN** 已接管登记的值处于预览状态，调用批量写回，再归还该登记并修改内容、重新调用批量写回
+- **THEN** 第一次 MUST 保留该登记的磁盘字节并写出普通登记，第二次 MUST 写出两者；不得凭已过期代次修改新登记的写回策略
 
 ### Requirement: 门面接线必须完整且缺件能红
 

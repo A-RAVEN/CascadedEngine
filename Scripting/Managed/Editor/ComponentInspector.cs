@@ -84,7 +84,7 @@ internal sealed class ComponentInspector
             string reason = Unavailable(record, registry);
             if (reason != null)
             {
-                ui.Text(record.Id);
+                ui.TextWrapped(record.Id);
                 ui.Text(reason);
                 continue;
             }

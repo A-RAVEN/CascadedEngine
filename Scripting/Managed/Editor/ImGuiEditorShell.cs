@@ -57,13 +57,25 @@ namespace Scripting.Managed.Editor
                     (previous, candidate) => Document.Instance?.ValidateComponents(candidate, previous));
         }
 
+        private static readonly AssetInspector AssetsPanel = new();
+        internal static string InspectAsset(string root, string key)
+        {
+            lock (Document)
+            {
+                if (!Active) throw new InvalidOperationException("资产编辑器未启用");
+                return AssetsPanel.Select(root, key);
+            }
+        }
+
         internal static int DocumentGeneration { get { lock (Document) return Document.Generation; } }
         internal static string ApplySceneAction(int generation, string action, string root, string path)
         {
             lock (Document)
             {
                 if (!Active) throw new InvalidOperationException("场景编辑器未启用");
-                return Document.Apply(generation, action, root, path);
+                var result = Document.Apply(generation, action, root, path);
+                AssetsPanel.Deselect();
+                return result;
             }
         }
 
@@ -228,6 +240,7 @@ namespace Scripting.Managed.Editor
             s_active = false;
             s_shutdown = true;
             FinishPlay();
+            lock (Document) AssetsPanel.Shutdown();
             // 资产面板：CEF 关浏览器 + CDP 断开（读数 cef_closed/cef_browser_closed 由面板自己写）。
             CefPanelHost.Shutdown();
             s_shutdownCleanup = CefPanelHost.Active ? "cef-shutdown-partial" : "cef-closed";
@@ -259,7 +272,7 @@ namespace Scripting.Managed.Editor
             using var panels = Profiler.Scope("Editor.Panels");
             if (s_imgui.Begin(HierarchyWindow, 0))
             {
-                lock (Document) Document.DrawHierarchy(s_imgui);
+                lock (Document) Document.DrawHierarchy(s_imgui, AssetsPanel.Deselect);
             }
             s_imgui.End();
             s_windowHierarchy = 1;
@@ -277,7 +290,7 @@ namespace Scripting.Managed.Editor
             {
                 lock (Document)
                 {
-                    Document.DrawInspector(s_imgui);
+                    if (!AssetsPanel.Draw(s_imgui, Document.Play)) Document.DrawInspector(s_imgui);
                 }
             }
             s_imgui.End();
@@ -407,6 +420,10 @@ namespace Scripting.Managed.Editor
             }
             lock (Document)
             {
+                Append(block, "asset_document", AssetsPanel.Selection);
+                Append(block, "asset_dirty", AssetsPanel.Dirty ? 1 : 0);
+                Append(block, "asset_revision", AssetsPanel.Revision.ToString(CultureInfo.InvariantCulture));
+                Append(block, "asset_edit_error", AssetsPanel.Error);
                 Append(block, "scene_document", Document.Key);
                 Append(block, "scene_entities", Document.Instance?.Entities.Count ?? 0);
                 Append(block, "scene_selection", Document.Selection);

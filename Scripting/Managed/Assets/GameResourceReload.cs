@@ -13,6 +13,8 @@ internal sealed class GameResourceSlot : ResourceBase
     internal static readonly ConditionalWeakTable<GameResourceSlot, string> Types = new();
     internal string Path;
     internal volatile ResourceBase Payload;
+    internal AssetDatabase.AssetDocument Editor;
+    internal long Revision;
     internal GameResourceSlot(string id, ResourceBase value)
     {
         Payload = value;
@@ -83,6 +85,7 @@ internal sealed class GameResourceReload : IDisposable
             if (!previous.ContainsKey(id) || !AssetDatabase.IsRegistered(slot)) continue;
             var path = slot.Path ?? id;
             if (!next.ContainsKey(id)) throw new AssetFormatException(path, $"缺少资源类型 {id}");
+            slot.Editor?.ValidateForReload();
             Prepared.Add(slot, GeneratedAssetCodec.Decode(slot.Payload.Serialize(), path));
         }
         foreach (var id in previous.Keys)

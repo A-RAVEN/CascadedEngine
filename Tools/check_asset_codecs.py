@@ -34,6 +34,23 @@ public sealed partial class Grass { public int Height = 17; }
 [AssetType("fixture.config", Extension = ".config")]
 [CreateAssetMenu("Options/World", Icon = "Cfg")]
 public sealed partial class WorldOptions { public int Size = 64; }
+public struct Side { public float Weight { get; set; } }
+public class Optional { public int Number; }
+public enum Flag { Off = -1, On = 7 }
+[AssetType("fixture.surface", Extension=".mat")]
+public sealed partial class Surface
+{
+    public Side Left { get; set; }
+    public Side Right { get; set; }
+    public System.Numerics.Vector2 UV;
+    public System.Numerics.Vector3 Direction;
+    [Color] public System.Numerics.Vector4 Color;
+    public System.Numerics.Vector4 Plain;
+    [Range(0,1)] public float Roughness;
+    public Optional Child;
+    public string[] Tags;
+    public Flag Option;
+}
 """
 PROGRAM = '''using System;
 using System.IO;
@@ -61,6 +78,39 @@ foreach (var bad in new (string Ext, string Menu)[] {
     catch (InvalidOperationException e) when (e.Message.Contains("Extension") && e.Message.Contains("bad.menu")) { }
 }
 const string file = "previous.asset";
+var codec2 = Surface.GeneratedCodec;
+var input = """{"type":"fixture.surface","version":1,"data":{"Left":{"Weight":1},"Right":{"Weight":2},"UV":[1,2],"Direction":[3,4,5],"Color":[6,7,8,9],"Plain":[4,3,2,1],"Roughness":0.75,"Child":null,"Tags":[null,"tag"],"Option":7}}""";
+byte[] original = System.Text.Encoding.UTF8.GetBytes(input);
+var initial = (Surface)GeneratedAssetCodec.Decode(original, file);
+if (initial.UV.Y != 2 || initial.Direction.Z != 5 || initial.Color.W != 9 || initial.Plain.X != 4 ||
+    initial.Option != Flag.On || initial.Left.Weight != 1) throw new Exception("independent vector axes");
+AssetField Find(string key) => System.Linq.Enumerable.Single(codec2.Fields, f => f.Key == key);
+if (Find("Color").Kind != AssetFieldKind.Color4 || Find("Plain").Kind != AssetFieldKind.Vector4 ||
+    Find("Roughness").Maximum != 1 || Find("Left.Weight").Maximum != null ||
+    Find("Option").Choices[1].Number != "7") throw new Exception("metadata");
+byte[] Edit(string key, string json)
+{
+    using var d = JsonDocument.Parse(json);
+    return codec2.WithField(original, key, d.RootElement);
+}
+using (var read = JsonDocument.Parse(Edit("Left.Weight","9")))
+{
+    var data = read.RootElement.GetProperty("data");
+    if (data.GetProperty("Left").GetProperty("Weight").GetSingle() != 9 ||
+        data.GetProperty("Right").GetProperty("Weight").GetSingle() != 2 ||
+        data.GetProperty("Tags").GetRawText() != """[null,"tag"]""" ||
+        data.GetProperty("Child").ValueKind != JsonValueKind.Null ||
+        data.GetProperty("UV").GetRawText() != "[1,2]" ||
+        data.GetProperty("Direction").GetRawText() != "[3,4,5]" ||
+        data.GetProperty("Color").GetRawText() != "[6,7,8,9]") throw new Exception("field isolation");
+}
+foreach (var (key, value) in new[] { ("UV","[1]"), ("Color","[1,2,3,4,5]"), ("Direction","[1,null,3]"),
+    ("UV","[1,1e123]"), ("Child.Number","2"), ("Roughness","-1"), ("Option","3"), ("Tags","[]") })
+{
+    try { Edit(key, value); throw new Exception("unexpected edit " + key); }
+    catch (AssetFormatException) { }
+}
+Edit("Roughness","0"); Edit("Roughness","1");
 if (args[0] == "write")
 {
     var package = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath("Conflict.dll"));
@@ -94,6 +144,10 @@ else
 }
 '''
 CASES = {
+    "color": (MODEL.replace("public System.Numerics.Vector2 UV;", "[Color] public System.Numerics.Vector2 UV;"), "Color", "UV"),
+    "range": (MODEL.replace("Range(0,1)", "Range(2,1)"), "Range", "Roughness"),
+    "nonfinite": (MODEL.replace("Range(0,1)", "Range(0,double.PositiveInfinity)"), "Range", "Roughness"),
+    "fractional": (MODEL.replace("public int Number;", "[Range(0.5,1)] public int Number;"), "Range", "Number"),
     "reserved": (MODEL.replace('".config"', '".ScEnE"'), "Extension", "WorldOptions"),
     "path": (MODEL.replace('".config"', '"../dir"'), "Extension", "WorldOptions"),
     "menu": (MODEL.replace('Material/Grass', 'material/gold'), "Duplicate menu", "Grass"),

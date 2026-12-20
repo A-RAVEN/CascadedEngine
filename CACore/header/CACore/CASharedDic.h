@@ -46,6 +46,13 @@ namespace castl
 			return nullptr;
 		}
 
+		template<typename Update>
+		bool try_update(TKey const& inKey, Update update)
+		{
+			castl::unique_lock write_lock(m_SharedMutex);
+			auto found = m_Map.find(inKey);
+			return found != m_Map.end() && update(found->second);
+		}
 		bool try_erase(TKey const& inKey)
 		{
 			castl::shared_lock lock(m_SharedMutex);

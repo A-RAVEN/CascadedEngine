@@ -12649,9 +12649,11 @@ namespace bindemit
                                 continue;
                             }
                         }
-                        // 纯数据记录镜像的 `const&` 入参：公开表面收同名记录类型，ABI 侧是 `<T>C const*`。
+                        // 纯数据记录的值和 const& 入参都用只读镜像传递。排除指针和可写引用。
                         const MirrorType* paramMirror = findMirrorByCpp(paramBare);
-                        if (paramMirror != nullptr && parameter.first.find("const") != std::string::npos)
+                        if (paramMirror != nullptr && parameter.first.find('*') == std::string::npos &&
+                            (parameter.first.find('&') == std::string::npos ||
+                             parameter.first.find("const") != std::string::npos))
                         {
                             SurfaceParam mirrorParam;
                             mirrorParam.type = paramMirror->csName;

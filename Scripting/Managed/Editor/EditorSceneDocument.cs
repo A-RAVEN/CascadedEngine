@@ -88,14 +88,17 @@ internal sealed class EditorSceneDocument
         error = null;
     }
 
-    internal void DrawHierarchy(IImGui ui)
+    internal void DrawHierarchy(IImGui ui, Action selected)
     {
         if (Instance == null) { ui.Text("尚未打开场景"); return; }
         ui.SeparatorText($"对象  ·  {Instance.Entities.Count}");
         foreach (var entity in Instance.Entities)
         {
             if (ui.Selectable(entity.Name + "##" + entity.Id, entity.Id == selection) && !pending && !Play.Busy)
+            {
                 selection = entity.Id;
+                selected();
+            }
         }
     }
 

@@ -66,5 +66,7 @@ namespace cs_script
 
 		// Returns a nonzero registration ID only for the current borrowed resource.
 		virtual uint64_t ResourceRegistration(castl::string const& path, uint64_t resourceHandle) const = 0;
+		// Only the current registration can transfer persistence to or from an explicit writer.
+		virtual bool SetAutomaticSerialization(castl::string const& path, uint64_t registration, bool enabled) = 0;
 	};
 }

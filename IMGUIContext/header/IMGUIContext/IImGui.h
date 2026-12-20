@@ -53,6 +53,11 @@ namespace imgui_display
 		int32_t pointerEvents, wheelEvents;
 	};
 
+	struct ColorValue
+	{
+		float r, g, b, a;
+	};
+
 	CA_BIND()
 	class IImGui
 	{
@@ -92,5 +97,9 @@ namespace imgui_display
 		// Enter commits. Read the accepted UTF-8 text before the next InputTextOnEnter.
 		virtual bool InputTextOnEnter(castl::string const& label, castl::string const& value) = 0;
 		virtual castl::string AcceptedText() const = 0;
+		virtual ColorValue ColorEdit(castl::string const& label, ColorValue value, bool alpha) = 0;
+		virtual float SliderFloat(castl::string const& label, float value, float minimum, float maximum) = 0;
+		virtual int32_t SliderInt(castl::string const& label, int32_t value, int32_t minimum, int32_t maximum) = 0;
+		virtual void TextWrapped(castl::string const& text) = 0;
 	};
 }

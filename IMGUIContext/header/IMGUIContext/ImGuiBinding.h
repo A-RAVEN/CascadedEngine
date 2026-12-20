@@ -44,6 +44,13 @@ namespace imgui_display
 			ImGui::TextUnformatted(text.c_str());
 		}
 
+		void TextWrapped(castl::string const& text) override
+		{
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextUnformatted(text.c_str());
+			ImGui::PopTextWrapPos();
+		}
+
 		bool Checkbox(castl::string const& label, bool value) override
 		{
 			bool checked = value;
@@ -93,6 +100,35 @@ namespace imgui_display
 
 		castl::string AcceptedText() const override { return m_AcceptedText; }
 
+		ColorValue ColorEdit(castl::string const& label, ColorValue value, bool alpha) override
+		{
+			float rgba[] = {value.r, value.g, value.b, value.a};
+			auto flags = ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float;
+			if (!alpha) flags |= ImGuiColorEditFlags_NoAlpha;
+			if (ImGui::ColorEdit4(label.c_str(), rgba, flags))
+				return {rgba[0], rgba[1], rgba[2], alpha ? rgba[3] : value.a};
+			return value;
+		}
+
+		float SliderFloat(castl::string const& label, float value, float minimum, float maximum) override
+		{
+			BeginInput(label);
+			double v = value, lo = minimum, hi = maximum;
+			ImGui::SliderScalar("##slider", ImGuiDataType_Double, &v, &lo, &hi, "%.4g",
+				ImGuiSliderFlags_NoInput | ImGuiSliderFlags_NoRoundToFormat);
+			ImGui::PopID();
+			return static_cast<float>(v);
+		}
+
+		int32_t SliderInt(castl::string const& label, int32_t value, int32_t minimum, int32_t maximum) override
+		{
+			BeginInput(label);
+			ImS64 v = value, lo = minimum, hi = maximum;
+			ImGui::SliderScalar("##slider", ImGuiDataType_S64, &v, &lo, &hi, nullptr, ImGuiSliderFlags_NoInput);
+			ImGui::PopID();
+			return static_cast<int32_t>(v);
+		}
+
 	private:
 		static void BeginInput(castl::string const& label)
 		{
@@ -103,8 +139,13 @@ namespace imgui_display
 			if (hidden != 0 && !label.empty())
 			{
 				ImGui::AlignTextToFramePadding();
-				ImGui::TextUnformatted(label.c_str(), label.c_str() + (hidden == label.npos ? label.size() : hidden));
-				ImGui::SameLine();
+				auto end = label.c_str() + (hidden == label.npos ? label.size() : hidden);
+				float width = ImGui::CalcTextSize(label.c_str(), end).x + ImGui::GetStyle().ItemSpacing.x;
+				bool fits = width + ImGui::GetFrameHeight() * 2 <= ImGui::GetContentRegionAvail().x;
+				if (!fits) ImGui::PushTextWrapPos(0.0f);
+				ImGui::TextUnformatted(label.c_str(), end);
+				if (!fits) ImGui::PopTextWrapPos();
+				else ImGui::SameLine();
 			}
 			ImGui::SetNextItemWidth(-1);
 		}

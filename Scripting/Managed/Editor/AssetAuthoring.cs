@@ -10,7 +10,7 @@ internal static class AssetAuthoring
 {
     internal static object Execute(EditorClient client, EditorCommand command, string root)
     {
-        var (generation, items) = GeneratedAssetCodec.MenuSnapshot();
+        var (generation, items, extensions) = GeneratedAssetCodec.MenuSnapshot();
         switch (command.AssetAction)
         {
             case "catalog":
@@ -27,7 +27,7 @@ internal static class AssetAuthoring
                 }
                 return new
                 {
-                    generation,
+                    generation, extensions,
                     items = items.Select(c => new { typeId = c.Id, version = c.Version, extension = c.Extension,
                         menu = c.Menu, icon = c.Icon ?? "◇" }),
                     labels
@@ -40,8 +40,8 @@ internal static class AssetAuthoring
                 if (command.Sequence <= client.AssetSequence || generation != command.Generation)
                     throw new InvalidOperationException("资产选择已过期");
                 client.AssetSequence = command.Sequence;
-                var selected = AssetDatabase.DescribeSource(root, command.DetailPath);
-                return new { path = command.DetailPath, typeId = selected.Id, sequence = command.Sequence };
+                string type = ImGuiEditorShell.InspectAsset(root, command.DetailPath);
+                return new { path = command.DetailPath, typeId = type, sequence = command.Sequence };
             default:
                 throw new InvalidOperationException("此资产操作未启用");
         }
