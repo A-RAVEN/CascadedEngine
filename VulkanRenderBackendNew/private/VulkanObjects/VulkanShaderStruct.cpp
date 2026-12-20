@@ -145,7 +145,7 @@ namespace graphics_backend
 		if (found != m_NameToImageHandles.end())
 		{
 			auto& imageList = found->second;
-			CA_ASSERT(imageList.size() > elementIndex, "");
+			if (elementIndex >= imageList.size()) throw std::out_of_range(name.string() + " invalid image index");
 			imageList[elementIndex] = { imageHandle, view };
 		}
 		UpdateVersion();
@@ -159,7 +159,7 @@ namespace graphics_backend
 		if (found != m_NameToBufferHandles.end())
 		{
 			auto& bufferList = found->second;
-			CA_ASSERT(bufferList.size() > elementIndex, "");
+			if (elementIndex >= bufferList.size()) throw std::out_of_range(name.string() + " invalid buffer index");
 			bufferList[elementIndex] = bufferHandle;
 		}
 		UpdateVersion();
@@ -196,7 +196,7 @@ namespace graphics_backend
 		if (found != m_NameToSubStructs.end())
 		{
 			auto& structList = found->second;
-			CA_ASSERT(structList.size() > elementIndex, "");
+			if (elementIndex >= structList.size()) throw std::out_of_range(name.string() + " invalid struct index");
 			structList[elementIndex] = castl::static_pointer_cast<VulkanShaderStruct>(subStruct);
 		}
 		UpdateVersion();

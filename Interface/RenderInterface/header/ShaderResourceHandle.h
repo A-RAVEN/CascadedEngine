@@ -182,6 +182,27 @@ namespace graphics_backend
 		BufferType m_Type;
 
 	};
+
+	// Named resources are local to their graph. Check external handles before
+	// casting to backend-specific types, including on non-shader paths.
+	inline bool MatchesResourceOwner(BufferHandle const& handle, void const* owner)
+	{
+		if (handle.GetType() == BufferHandle::BufferType::Internal) return true;
+		auto buffer = handle.GetExternalManagedBuffer();
+		return buffer && ResourceOwnership(*buffer).IsOwnedBy(owner);
+	}
+
+	inline bool MatchesResourceOwner(ImageHandle const& handle, void const* owner)
+	{
+		if (handle.GetType() == ImageHandle::ImageType::Internal) return true;
+		if (handle.GetType() == ImageHandle::ImageType::Backbuffer)
+		{
+			auto window = handle.GetWindowHandle();
+			return window && ResourceOwnership(*window).IsOwnedBy(owner);
+		}
+		auto image = handle.GetExternalManagedTexture();
+		return image && ResourceOwnership(*image).IsOwnedBy(owner);
+	}
 }
 
 // 句柄键的生成物（一份 `ResourceHandleKeyData.codegen.h`：反射 / 序列化 / 哈希三节）：消费方

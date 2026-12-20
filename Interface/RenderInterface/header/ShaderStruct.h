@@ -118,6 +118,8 @@ namespace graphics_backend
 		{
 			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetImage(imageHandle, view);
+			else if (!MatchesResourceOwner(imageHandle, device_))
+				throw std::invalid_argument(name.string() + " invalid or foreign image owner");
 			if (Parameters() && name.Get().starts_with("#")) return *this;
 			SetImageInternal(name, imageHandle, view, elementIndex);
 			return *this;
@@ -138,6 +140,8 @@ namespace graphics_backend
 		{
 			RequireMutable();
 			if (auto* p = Parameters()) p->Field(name.Get(), elementIndex).SetBuffer(bufferHandle);
+			else if (!MatchesResourceOwner(bufferHandle, device_))
+				throw std::invalid_argument(name.string() + " invalid or foreign buffer owner");
 			else if (auto buffer = bufferHandle.GetExternalManagedBuffer(); buffer && buffer->ShaderStride())
 				throw std::invalid_argument("Missing shader layout for typed buffer");
 			if (Parameters() && name.Get().starts_with("#")) return *this;

@@ -20,7 +20,8 @@ static void TestShaderPartial(TestContext& ctx)
 	graph->UseShaderLibrary(tail);
 	BufferHandle output(CANAME("vertices"));
 	graph->AllocBuffer(output, GPUBufferDescriptor::Create(9, sizeof(float)));
-	castl::weak_ptr<ShaderStruct> frozen[2];
+	castl::weak_ptr<ShaderStruct> frozen[3];
+	castl::weak_ptr<GPUBuffer> tailBuffer;
 	auto slot = CANAME("kernelParams");
 	for (unsigned i = 0; i != 2; ++i)
 	{
@@ -28,12 +29,33 @@ static void TestShaderPartial(TestContext& ctx)
 		// second cannot be reordered ahead of the first or merged with it.
 		auto block = backend.CreateShaderStruct(i ? "Tail::GraphKernelParams" : "GraphKernelParams");
 		block->SetBuffer(CANAME("outputVertices"), output).SetValue(CANAME("shift"), i ? 0.25f : -0.25f);
-		graph->Comp(ComputeBatch::New(i != 0).Dispatch({ i ? "Tail::Shaders/Test/TestGraphKernels" : "Shaders/Test/TestGraphKernels" },
-			i ? "rightKernel" : "leftKernel", 3, 1, 1, {{slot, block}}));
+		auto batch = ComputeBatch::New(i != 0);
+		batch.Dispatch({ i ? "Tail::Shaders/Test/TestGraphKernels" : "Shaders/Test/TestGraphKernels" },
+			i ? "rightKernel" : "leftKernel", 3, 1, 1, {{slot, block}});
+		if (i)
+		{
+			auto extra = backend.CreateShaderStruct("Tail::GraphKernelParams");
+			auto buffer = backend.CreateShaderBuffer(extra, CANAME("outputVertices"), 9);
+			tailBuffer = buffer;
+			extra->SetBuffer(CANAME("outputVertices"), BufferHandle(buffer)).SetValue(CANAME("shift"), 0.25f);
+			batch.Dispatch({ "Tail::Shaders/Test/TestGraphKernels" }, "rightKernel", 3, 1, 1, {{slot, extra}});
+		}
+		graph->Comp(batch);
 		frozen[i] = graph->GetComputePasses()[i].dispatchs.front().FrozenParameters().at(slot);
 		Require(!frozen[i].expired() && frozen[i].lock() != block, "missing independent frozen parameter");
 	}
 	Require(frozen[0].lock() != frozen[1].lock(), "expected two distinct snapshots");
+	{
+		auto const& dispatches = graph->GetComputePasses().at(1).dispatchs;
+		Require(dispatches.size() == 2 && dispatches.back().RecordedProgram() == tail, "missing typed suffix");
+		auto block = dispatches.back().FrozenParameters().at(slot);
+		auto buffer = tailBuffer.lock();
+		Require(buffer && buffer->ShaderStride() == sizeof(float) && block && block->IsFrozen() &&
+			block->Version() == tail && block->Parameters() &&
+			block->Parameters()->Field("outputVertices").Buffer().GetExternalManagedBuffer() == buffer,
+			"incorrect frozen tail binding");
+		frozen[2] = block;
+	}
 	Gate gate{backend, reinterpret_cast<Gate::Action>(GetProcAddress(module, "TestGraphQueueGate"))};
 	gate.Arm();
 	arm();
@@ -44,13 +66,15 @@ static void TestShaderPartial(TestContext& ctx)
 	Require(changed && mounts.AcquireShaderLibrary("Tail") != tail, "failed to replace unsubmitted tail");
 	tail.reset();
 	CA_LOG("[TestShaderPartial] synchronous={} tailVersionExpired={}", synchronous, generation.expired());
-	Require(generation.expired(), "unsubmitted shader generation leaked");
 	auto direct = result.points.Value(EGPUQueueType::eDirect);
 	auto pending = WaitGraphPoints(backend, result.points, 0);
 	bool live = !frozen[0].expired(), dropped = frozen[1].expired();
 	CA_LOG("[TestShaderPartial] status={} error={} direct={} compute={} submitted={} signaled={} live={} dropped={} pending={}",
 		int(result.status), int(result.error), direct, result.points.Value(EGPUQueueType::eCompute),
 		result.submittedMask, result.signaledMask, live, dropped, pending == GPUWaitStatus::Pending);
+	CA_LOG("[TestShaderPartial] typedSnapshotExpired={} allocationRetained={}", frozen[2].expired(), !tailBuffer.expired());
+	Require(generation.expired(), "unsubmitted shader generation leaked");
+	Require(frozen[2].expired(), "typed suffix snapshot leaked");
 	Require(gate.Open() && !gate.timedOut, "partial submit gate timeout");
 	Require(result.status == GraphStatus::Partial && result.error == GraphError::Submit &&
 		result.submissions && result.deferred != synchronous && direct && result.submittedMask == result.signaledMask &&
@@ -64,6 +88,7 @@ static void TestShaderPartial(TestContext& ctx)
 	auto retry = ExecuteGraphDeferred(backend, scheduler.get(), retryGraph);
 	Require(retry.Failed() && !retry.submissions && retry.points.Empty(), "backend reused after partial submission");
 	backend.Release();
+	Require(tailBuffer.expired(), "tail allocation leaked after safe teardown");
 	Require(frozen[0].expired(), "partial prefix leaked after safe teardown");
 	CA_LOG("[TestShaderPartial] direct={} pending=true prefix=true suffix=false complete=true retired=true", direct);
 }

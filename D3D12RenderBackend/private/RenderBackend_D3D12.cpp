@@ -1361,6 +1361,7 @@ namespace graphics_backend
 
 	std::unique_ptr<IReadbackToken> RenderBackend_D3D12::Readback(ImageHandle const& image, std::span<uint8_t> dst)
 	{
+		if (!MatchesResourceOwner(image, this)) return nullptr;
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (m_GraphSubmissionFailed || m_GraphClosing) return nullptr;
 
@@ -1524,6 +1525,7 @@ namespace graphics_backend
 
 	std::unique_ptr<IReadbackToken> RenderBackend_D3D12::Readback(BufferHandle const& buffer, std::span<uint8_t> dst)
 	{
+		if (!MatchesResourceOwner(buffer, this)) return nullptr;
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (m_GraphSubmissionFailed || m_GraphClosing) return nullptr;
 

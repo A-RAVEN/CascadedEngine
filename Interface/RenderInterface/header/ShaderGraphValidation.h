@@ -58,21 +58,42 @@ namespace graphics_backend
 		};
 		try
 		{
-			// Upload-only graphs have no program or parameter block whose
-			// validation could otherwise catch a foreign backend instance.
+			// A graph can have no shader at all. Validate raw handle paths
+			// independently of upload storage and shader reflection.
+			auto check = [device](auto const& handle) {
+				if (!MatchesResourceOwner(handle, device))
+					throw std::invalid_argument("Invalid or foreign graph resource owner");
+			};
 			if (graph.PendingUploadBytes()) throw std::invalid_argument("Unfinished shader upload");
 			for (auto const& stage : graph.GetDataTransfers())
+			{
 				for (auto const& [handle, data] : stage.m_BufferDataUploads)
-					if (data.storage)
-					{
-						auto buffer = handle.GetExternalManagedBuffer();
-						if (!buffer || !ResourceOwnership(*buffer).IsOwnedBy(device))
-							throw std::invalid_argument("Foreign shader upload destination");
-					}
+				{
+					if (data.storage && handle.GetType() != BufferHandle::BufferType::External)
+						throw std::invalid_argument("Missing shader upload destination");
+					check(handle);
+				}
+				for (auto const& upload : stage.m_ImageDataUploads) check(upload.first);
+				for (auto const& transfer : stage.m_ExternalTextureTransfers)
+					if (transfer.target.IsValid()) check(transfer.target);
+			}
+			auto const& finalize = graph.GetFinalizePass();
+			for (auto const& entry : finalize.m_ImageUsages) check(entry.first);
+			for (auto const& image : finalize.m_PresentBackBuffers) check(image);
 			for (auto const& pass : graph.GetRenderPasses())
+			{
+				for (auto const& image : pass.GetAttachments()) check(image);
 				for (auto const& batch : pass.GetDrawCallBatches())
+				{
+					for (auto const& draw : batch.m_DrawCalls)
+					{
+						for (auto const& vertex : draw.GetVertexBuffers()) check(vertex.second);
+						if (draw.GetDrawInfo().drawIndexed) check(draw.GetIndexBuffer().indexBufferHandle);
+					}
 					if (!validate(batch.pipelineStateDesc.m_ShaderInfo.isValid() ? batch.pipelineStateDesc.m_ShaderInfo :
 						pass.GetPipelineStates().m_ShaderInfo, batch, pass.FrozenParameters(), false)) return false;
+				}
+			}
 			for (auto const& pass : graph.GetComputePasses())
 				for (auto const& dispatch : pass.dispatchs)
 					if (!validate(dispatch.m_ShaderInfo, dispatch, pass.FrozenParameters(), true,

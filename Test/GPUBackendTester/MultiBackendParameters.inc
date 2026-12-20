@@ -216,7 +216,85 @@ namespace multi_parameters
         return values;
     }
 
-    void Exercise(Side const& first, Side& second, cs_script::IScriptHost& host)
+    // Use the receiving backend's own graph, with no shader to mask a
+    // missing resource check. Only the owner of the destination differs.
+    void RawHandles(Side const& owner, Side const& other, Frame const& frame, fs::path const& legacy)
+    {
+        auto const& [typed, data] = frame.graph->GetDataTransfers().at(0).m_BufferDataUploads.at(0);
+        auto plain = [](Side const& side) {
+            return side.backend.CreateGPUBuffer(GPUBufferDescriptor::Create(1, 64),
+                EBufferUsage::eStructuredBuffer | EBufferUsage::eDataSrc | EBufferUsage::eDataDst);
+        };
+        auto buffer = plain(owner);
+        auto foreign = plain(other);
+        auto texture = owner.backend.CreateGPUTexture(GPUTextureDescriptor::Create(1, 1, ETextureFormat::E_R8G8B8A8_UNORM),
+            ETextureAccessType::eRT | ETextureAccessType::eTransferSrc | ETextureAccessType::eTransferDst |
+            ETextureAccessType::eSampled);
+        Check(buffer && foreign && !buffer->ShaderStride() && !foreign->ShaderStride() && texture,
+            "invalid raw handle controls");
+        BufferHandle raw(buffer);
+        ImageHandle image(texture);
+        auto verify = [&](char const* label, auto record) {
+            for (auto* side : {&owner, &other})
+            {
+                auto graph = side->backend.CreateRecordingGraph();
+                record(*graph);
+                auto result = ExecuteGraphDeferred(side->backend, side->scheduler, graph);
+                if (side == &owner)
+                    Check(result.status == GraphStatus::Success && !result.Failed() && result.submissions &&
+                        !result.points.Empty() && WaitGraphPoints(side->backend, result.points,
+                        shader_version_tests::timeoutNs) == GPUWaitStatus::Complete, std::string("local ") + label);
+                else
+                    Check(result.status == GraphStatus::Rejected && result.error == GraphError::Validation &&
+                        !result.submissions && !result.submittedMask && !result.signaledMask && !result.completedMask &&
+                        result.points.Empty(), std::string("foreign ") + label);
+            }
+            CA_LOG("[dual] {} raw {} local=complete foreign=validation submissions=0", owner.name, label);
+        };
+        auto read = [&](auto const& handle, auto const& expected) {
+            auto actual = expected;
+            actual.fill(0);
+            auto token = owner.backend.Readback(handle, actual);
+            Check(bool(token), "local raw readback");
+            token->Wait();
+            Check(actual == expected, "raw readback bytes");
+            actual.fill(0);
+            Check(!other.backend.Readback(handle, actual), "foreign readback accepted");
+        };
+        for (bool copy : {true, false})
+        {
+            std::array<uint8_t, 64> bytes{};
+            bytes.fill(copy ? 37 : 91);
+            Pixel pixel{bytes.front(), owner.marker, 11, 255};
+            verify(copy ? "typed-copy" : "typed-borrow", [&](GPUGraph& g) {
+                g.ScheduleData(typed, data.storage.get(), data.dataSize, 0, copy);
+            });
+            verify(copy ? "buffer-copy" : "buffer-borrow", [&](GPUGraph& g) {
+                g.ScheduleData(raw, bytes.data(), bytes.size(), 0, copy);
+            });
+            read(raw, bytes);
+            verify(copy ? "image-copy" : "image-borrow", [&](GPUGraph& g) {
+                g.ScheduleData(image, pixel.data(), pixel.size(), 0, copy);
+            });
+            read(image, pixel);
+        }
+        verify("attachment", [&](GPUGraph& g) {
+            g.Rast(RenderPass::New(image, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 0, 1))));
+        });
+        verify("finalize", [&](GPUGraph& g) { g.Finalize(image, ETextureAccessType::eSampled); });
+        read(image, Pixel{255, 0, 0, 255});
+
+        auto file = legacy / (owner.vk ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
+        auto mounted = owner.mounts.MountShaderLibrary("LegacyMesh", file, ShaderManifestPath(file));
+        Check(bool(mounted), "mount v2mesh " + mounted.error);
+        auto block = owner.backend.CreateShaderStruct("LegacyMesh::SceneParameters");
+        Check(block && !block->Parameters(), "expected historical block without layout");
+        block->SetBuffer(CANAME("camera"), raw);
+        shader_object_tests::Reject([&] { block->SetBuffer(CANAME("camera"), BufferHandle(foreign)); }, {"owner"});
+        CA_LOG("[dual] {} raw readbacks=matched foreign=null v2mesh camera local=ok foreign=rejected", owner.name);
+    }
+
+    void Exercise(Side const& first, Side& second, cs_script::IScriptHost& host, fs::path const& legacy)
     {
         auto a = Record(first, &second);
         auto b = Record(second, &first);
@@ -233,6 +311,8 @@ namespace multi_parameters
         };
         control("warm");
         replay("warm");
+        RawHandles(first, second, a, legacy);
+        RawHandles(second, first, b, legacy);
         second.Replace(false);
         auto next = Record(second);
         auto managed = Borrow(Tick(host, "new"), false);
@@ -271,7 +351,7 @@ static void TestMultiBackendParameters(TestContext& ctx)
         host->GetInterfaceInstance(id, second.name) == &second.backend, "incorrect named registration");
     // Deliberately warm the retiring alias. No consumer may retain it.
     host->SetInterfaceInstance(id, nullptr, &second.backend);
-    Exercise(first, second, *host);
+    Exercise(first, second, *host, fs::path(ctx.resourcePath).parent_path() / "Test/ShaderParameters/Legacy/v2mesh/assets");
     Tick(*host, "drop");
     second.old.reset();
     second.current.reset();

@@ -2163,6 +2163,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 
 	std::unique_ptr<IReadbackToken> RenderBackend_Vulkan::Readback(ImageHandle const& image, std::span<uint8_t> dst)
 	{
+		if (!MatchesResourceOwner(image, this)) return nullptr;
 		// editor-window-panel（⑩ 展示证明）：窗口 backbuffer → 登记"Present 前捕获"，由 PresentWindows 执行。
 		if (image.GetType() == ImageHandle::ImageType::Backbuffer)
 		{
@@ -2350,6 +2351,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 
 	std::unique_ptr<IReadbackToken> RenderBackend_Vulkan::Readback(BufferHandle const& buffer, std::span<uint8_t> dst)
 	{
+		if (!MatchesResourceOwner(buffer, this)) return nullptr;
 		std::unique_lock lock(m_GraphExecutionMutex);
 		if (!PrepareImmediateAccess(lock)) return nullptr;
 		if (buffer.GetType() != BufferHandle::BufferType::External)

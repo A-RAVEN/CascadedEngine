@@ -22,7 +22,14 @@ def main():
             for phase in ("warm", "old-A", "new-B", "replay-A", "retry-B", "survive"):
                 if f" {language} {phase} RenderBackend_" not in log:
                     raise RuntimeError(f"{first}: missing {language} {phase} in {args.results}")
-        print(f"PASS first={first} native and managed, two owners, reload, rollback and release")
+        for owner in ("RenderBackend_Vulkan", "RenderBackend_D3D12"):
+            for check in ("typed-copy", "typed-borrow", "buffer-copy", "buffer-borrow",
+                          "image-copy", "image-borrow", "attachment", "finalize"):
+                if f"{owner} raw {check} local=complete foreign=validation submissions=0" not in log:
+                    raise RuntimeError(f"{first}: missing {owner} raw {check}")
+            if f"{owner} raw readbacks=matched foreign=null v2mesh camera local=ok foreign=rejected" not in log:
+                raise RuntimeError(f"{first}: missing {owner} readback or v2mesh control")
+        print(f"PASS first={first} native and managed, two owners, raw handles, legacy, reload, rollback and release")
 
 
 if __name__ == "__main__":

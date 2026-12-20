@@ -66,3 +66,25 @@ out/s13/reproduce.py 使用 547834c 的 build.py、头、绑定工具源码、�
 实现复审发现同名异路径模块可能走固定生成入口，以及绑定基线漏记。修复后以两端 alternate 用例和换锚复现核对，复审者支持归档。执行复审逐项核对 36 次读回共 144 个像素、12 帧、22 张 PNG、迁移前 26 例和迁移后 28 例编辑器结果、44 份报告及两组各 301 份绑定产物。手册已明确 v1 示例及 IShaderLibraryMounts::ReplaceShaderLibrary，证据说明已限定场景保留范围，复审者复核后支持归档。
 
 默认配置恢复 CA_SHADER_LIFETIME_PROBES=OFF。build.bat --with-tracy --offline-fetch --no-configure 成功。logs/build-default.log 留有基线已有的 WindowsBase 警告。logs/dual-default.log、dual-default 记录双顺序同进程读回，logs/results-default.json 记录两端 TestShaderObjects、TestShaderVersions、TestNestedShaderBindings、TestCSharpStructuredBuffer 和 TestCSharpTextureSampling 共 10 项通过。生命周期门控证据使用开启探针时的 r1 运行。
+
+## 八项集成复核补充 r2
+
+执行复审对照 1c6fad5 至 e82e836 的 82 项任务和 12 份规格，发现网页把 SetParam 的快照误写在 Rast。更正后复核通过，logs/project_shader_parameters-batch.log 重新编译两语言示例成功。实现复审发现裸句柄可跳过归属验证，以及部分提交时保留的外部缓冲可间接延长未提交的库代际。两项经代码核对成立。
+
+补充前审 A、B 独立核查并通过 r2。两端共存时由接收方各自创建图，保留 warm 绘制对应的 typed buffer 和相同字节，另用有读回用途的普通缓冲和 1×1 纹理。分别测两种 copy 上传、清屏、Finalize、读回和 v2mesh 的 camera 原始绑定。保持数据有效至完成，正例等完成，负例只换资源归属，图必须 Validation 且无提交、掩码和点，读回必须空 token，旧绑定须明确拒绝所有者。按评审意见纹理带 sampled 用途，普通缓冲 1×64，typed 不要求读回。顶点、索引、窗口、外部纹理复制及旧无布局纹理另核查代码路径。
+
+S9 × S11 保留原有共享 vertices 和部分提交门控，在同一个异步批次加一条 Tail 独享 9 个 float 类型化缓冲的派发，不另排上传。核实冻结绑定确实指向该缓冲，局部强引用离开作用域后再执行。原有前缀 pending 时未提交代际及两份尾部快照都应过期。外部缓冲本体仍由后端统一保护到安全清理，记录它的弱引用用于区分代际与物理资源寿命，清理后核实释放。
+
+## 补充修复与核查
+
+公开句柄统一检查后端所有者，两端在图执行、读回及旧库绑定的后端转换前验证。补充旧路径数组下标保护。类型化缓冲保留布局元数据，用弱引用识别库版本，录制及提交的程序和快照仍按原规则保活。手册另明确旧图的首次选代与批量 float4x4 的行向量转换。
+
+logs/build-batch.log 记录带探针及 --render-fixtures 的成功构建。Tools/check_multi_backend_parameters.py --results out/s13/dual-batch 保留两种顺序。每个进程双端各 8 组正反图检查，原始缓冲与图像两种上传、清屏和 Finalize 本端完成，异端 Validation 且无提交。普通缓冲和纹理本端读回正确，异端空 token，真实 v2mesh 两端拒绝异端相机。原两语言换代及释放读回保留。logs/results-batchpart.json 与 results-batchsync.json 对应 TestShaderPartial 两端 deferred 和 Vulkan CASCADED_SNAPSHOT_SYNC=1，三次均在 direct=1 compute=0 pending=true 时看到 tailVersionExpired=true、typedSnapshotExpired=true、allocationRetained=true。底层缓冲在后端安全清理后过期。
+
+新增 ShaderStruct.h 所有者判断后，对照 e82e836 的 301 项清单，唯一差异是 graphics_backend__ShaderStruct.binding-model.json 内 location 的行号。逐处对比新旧头中方法对应的源码行，把 JSON 位置还原后与 e82e836 登记的 94698ca9f5de59ebc255c42ca13e3d957acf2ebc44845c6e9bd248098565d2d2 逐字节摘要一致，复原件在 logs/ShaderStruct-e82e836.json。仅更新该行至 5b23a7f93d254eab6c865c27db29f2b0e5b66d65c806459056190de1a1afa463。汇总指纹、锁与全部桥无变化，原始旧锚不变。再次运行 check_binding_baseline.py 正常核对及 --self-test 均通过。
+
+两名整批独立复审者均已复核补丁及新证据并支持交付。执行复审覆盖 82 项任务、12 份规格、原始独立报告和实物，未发现放宽判据。实现复审按两端调用链核对归属检查和弱代际，确认两项关闭。两次启动各自包含两端，累计 32 组原始句柄图正反对照及 144 个着色结果像素。顶点、索引、窗口、外部复制和无布局旧纹理的异端保护仅作静态复核。两次复审均只读。
+
+logs/results-batch.json 的 22 项各启两端共 44 项通过。graph-normal-batch、graph-managed-batch 分别验证生成图和纯 C# 工程，viewport-batch 共 24 份报告，logs/compare-batch.log 的 12 帧与迁移前相同。独立对账全部 22 张 PNG 逐字节一致。logs/editor-vulkan-batch.log、editor-d3d12-batch.log 各 14 例通过，原始输出 tmp/shader-editor-vulkan-8c53g4s4 和 tmp/shader-editor-d3d12-gkpbowat。logs/project_shader_parameters-final.log 确认修订后的手册示例仍通过 Slang、C#、C++ 及清单编译验证。
+
+最终恢复 CA_SHADER_LIFETIME_PROBES=OFF。logs/configure-final.log、logs/build-final.log 对应常规 build.bat --with-tracy --offline-fetch --no-configure，结果 BUILD SUCCESSFUL。dual-final 两种顺序通过，logs/results-final.json 中 TestShaderObjects、TestShaderVersions、TestNestedShaderBindings、TestCSharpStructuredBuffer、TestCSharpTextureSampling、TestExternalTextureTransfer、TestGraphTransfers 两端共 14 项通过。未将关闭探针的结果用作在途门控证据。

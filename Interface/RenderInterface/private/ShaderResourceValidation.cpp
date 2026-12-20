@@ -14,7 +14,11 @@ namespace graphics_backend
 
 	struct GPUBuffer::ShaderLayout
 	{
+		// A frame may keep the allocation even if this pass never submits.
+		// Retain immutable layout metadata, leaving program retention to the
+		// recorded blocks and the submitted passes that actually use them.
 		ShaderLayoutRef field;
+		std::weak_ptr<ShaderLibraryGeneration const> generation;
 		ShaderRecordingContext context;
 		CRenderBackend const* owner;
 	};
@@ -137,8 +141,8 @@ namespace graphics_backend
 		if (!identity || !ResourceOwnership(buffer).IsOwnedBy(identity->owner))
 			throw std::invalid_argument("Missing or expired shader buffer identity");
 		auto const& field = identity->field;
-		auto const& version = field.generation;
-		if (!version->Current() || (associated_ && !version->BelongsTo(source_)))
+		auto version = identity->generation.lock();
+		if (!version || !version->Current() || (associated_ && !version->BelongsTo(source_)))
 			throw std::invalid_argument(field.Root().path + ": stale or foreign shader buffer");
 		for (auto const& [name, selected] : selected_)
 			if (!selected->BelongsTo(identity->context) || (name == field.library && selected != version))
@@ -225,8 +229,10 @@ namespace graphics_backend
 		if (!buffer || buffer->GetDescriptor() != descriptor || !mounts->IsCurrent(field))
 			binding.Fail("shader buffer allocation failed or layout changed");
 		binding.CheckOwnership(*buffer, this, flags);
+		std::weak_ptr<ShaderLibraryGeneration const> generation = field.generation;
+		field.generation.reset();
 		buffer->shaderLayout_ = std::make_shared<GPUBuffer::ShaderLayout>(
-			GPUBuffer::ShaderLayout{std::move(field), mounts->RecordingContext(), this});
+			GPUBuffer::ShaderLayout{std::move(field), generation, mounts->RecordingContext(), this});
 		return buffer;
 	}
 
@@ -240,7 +246,8 @@ namespace graphics_backend
 		Binding binding{n, external->GetName()};
 		auto const& source = external->shaderLayout_->field;
 		// Frozen graphs may still execute their own generation after a reload.
-		if (source.generation != layout.generation || (!graph && !source.generation->Current()))
+		auto version = external->shaderLayout_->generation.lock();
+		if (!version || version != layout.generation || (!graph && !version->Current()))
 			binding.Fail("stale or foreign shader buffer generation");
 		if (source.layout == layout.layout && source.node == node) return;
 		if (node + 1 >= layout.layout->nodes.size() || layout.layout->nodes[node + 1].parent != node)
