@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 
 from check_viewport_graphs import BACKENDS, ROOT, run
 
@@ -18,18 +19,30 @@ def main():
     for first in BACKENDS:
         log = run(build / "bin/GPUBackendTester.exe", args.results.resolve(), first, first,
                   "TestMultiBackendParameters", env, frames=10)
+        second = "RenderBackend_D3D12" if first == "vulkan" else "RenderBackend_Vulkan"
+        for outcome in ("prepare-failed unchanged", "stale winner="):
+            if f"[dual-batch] second={second} {outcome}" not in log:
+                raise RuntimeError(f"{first}: missing {second} {outcome}")
+        if not re.search(r"\[dual-batch\] committed oldReads=[1-9]\d* newReads=[1-9]\d* controls=unchanged", log):
+            raise RuntimeError(f"{first}: missing coherent group observations")
         for language in ("C++", "C#"):
             for phase in ("warm", "old-A", "new-B", "replay-A", "retry-B", "survive"):
                 if f" {language} {phase} RenderBackend_" not in log:
                     raise RuntimeError(f"{first}: missing {language} {phase} in {args.results}")
         for owner in ("RenderBackend_Vulkan", "RenderBackend_D3D12"):
+            if f"[dual-batch] {owner} preview=" not in log:
+                raise RuntimeError(f"{first}: missing {owner} preview")
+            for phase in ("batch-A", "batch-B", "batch-replay-A"):
+                if f" C++ {phase} {owner} " not in log:
+                    raise RuntimeError(f"{first}: missing {owner} {phase}")
             for check in ("typed-copy", "typed-borrow", "buffer-copy", "buffer-borrow",
                           "image-copy", "image-borrow", "attachment", "finalize"):
                 if f"{owner} raw {check} local=complete foreign=validation submissions=0" not in log:
                     raise RuntimeError(f"{first}: missing {owner} raw {check}")
             if f"{owner} raw readbacks=matched foreign=null v2mesh camera local=ok foreign=rejected" not in log:
                 raise RuntimeError(f"{first}: missing {owner} readback or v2mesh control")
-        print(f"PASS first={first} native and managed, two owners, raw handles, legacy, reload, rollback and release")
+        print(f"PASS first={first} native and managed, two owners, raw handles, legacy, reload, "
+              "batch rollback, publication, replay and release")
 
 
 if __name__ == "__main__":

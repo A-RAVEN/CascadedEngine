@@ -308,6 +308,161 @@ namespace multi_parameters
         CA_LOG("[dual] {} raw readbacks=matched foreign=null v2mesh camera local=ok foreign=rejected", owner.name);
     }
 
+    void CheckPreview(Side const& side, ShaderLibraryVersion const& candidate, Frame const& recorded)
+    {
+        auto layout = side.mounts.ResolveShaderLayout(library, "ProbeParameters", path);
+        auto block = side.backend.CreateShaderStruct("Shared::ProbeParameters");
+        Check(layout && layout.generation == candidate && side.mounts.IsCurrent(layout) &&
+            block && block->Version() == candidate && !candidate->Current() && side.old->Current(),
+            "candidate layout lookup escaped the preview boundary");
+        shader_object_tests::Reject([&] { recorded.graph->UseShaderLibrary(candidate); }, {"unpublished"});
+        shader_object_tests::Reject([&] { DrawCallBatch::New().SetParam(CANAME("probe"), block); }, {"unpublished"});
+        GPUGraph legacy;
+        Check(legacy.ResolveShaderVersion(side.mounts, library, DrawCallBatch::New()) == side.old &&
+            side.mounts.RecordingContext().lock()->Find(library) == side.old &&
+            recorded.graph->GetRenderPasses().at(0).GetDrawCallBatches().at(0).RecordedProgram() == side.old,
+            "candidate selected for an existing graph");
+        CA_LOG("[dual-batch] {} preview={} recording={}", side.name, candidate->id, side.old->id);
+    }
+
+    void BatchExercise(Side& first, Side& second)
+    {
+        using Batch = ShaderLibraryBatch;
+        auto add = [](Batch& batch, Side const& side, Artifact const& artifact) {
+            return batch.Add(side.mounts, library, side.current, artifact.file, ShaderManifestPath(artifact.file));
+        };
+        auto reject = [](auto action, char const* reason) {
+            try { action(); }
+            catch (std::runtime_error const& error)
+            {
+                Check(std::string_view(error.what()).find(reason) != std::string_view::npos, error.what());
+                CA_LOG("[dual-batch] refused {}", error.what());
+                return;
+            }
+            throw std::runtime_error(std::string("Accepted invalid batch: ") + reason);
+        };
+        constexpr char control[] = "BatchControl";
+        Batch initial;
+        for (auto* side : {&first, &second})
+            initial.Add(side->mounts, control, {}, side->a.file, ShaderManifestPath(side->a.file));
+        initial.Lock();
+        initial.Commit();
+        auto snapshot = [&] {
+            return Batch::Snapshot({{first.mounts, library}, {second.mounts, library},
+                {first.mounts, control}, {second.mounts, control}});
+        };
+        auto before = snapshot();
+        Check(before[0] == first.old && before[1] == second.old && before[2] && before[3] &&
+            before[2]->digest == first.a.digest && before[3]->digest == second.a.digest, "initial group");
+        {
+            Batch invalid;
+            std::weak_ptr<ShaderLibraryGeneration const> discarded = add(invalid, first, first.b);
+            reject([&] { add(invalid, second, first.b); }, "Manifest targets ");
+            Check(discarded.expired() && snapshot() == before, "second prepare failure published a partial group");
+            CA_LOG("[dual-batch] second={} prepare-failed unchanged", second.name);
+        }
+        {
+            Batch stale, dependency;
+            add(stale, first, first.b);
+            add(stale, second, second.b);
+            dependency.Expect(second.mounts, library, second.current);
+            dependency.Enter();
+            // The competing writer deliberately keeps the same digest. The
+            // expected generation must still fail and the winner must survive.
+            ShaderMountResult result;
+            ShaderLibraryVersion winner;
+            std::jthread writer([&] {
+                auto const& file = second.a.file;
+                result = second.mounts.ReplaceShaderLibrary(library, second.current, file, ShaderManifestPath(file));
+                winner = second.mounts.AcquireShaderLibrary(library);
+            });
+            writer.join();
+            Check(result && result.digest == second.a.digest && winner && winner != second.current,
+                "competing replacement failed " + result.error);
+            Check(second.mounts.AcquireShaderLibrary(library) == second.current,
+                "competing replacement changed the pinned initialization dependency");
+            reject([&] { stale.Lock(); }, shader_version_tests::stale);
+            reject([&] { dependency.Lock(); }, shader_version_tests::stale);
+            before[1] = second.old = second.current = winner;
+            Check(snapshot() == before, "failed batch changed an owner or reverted the winner");
+            first.Verify();
+            second.Verify();
+            CA_LOG("[dual-batch] second={} stale winner={}", second.name, winner->id);
+        }
+        {
+            Batch abandoned;
+            add(abandoned, first, first.b);
+            add(abandoned, second, second.b);
+            abandoned.Enter();
+            abandoned.Lock();
+        }
+        Check(snapshot() == before, "abandoned locked batch published");
+        auto oldFirst = Record(first);
+        auto oldSecond = Record(second);
+        Read(first, oldFirst, false, "C++", "batch-A");
+        Read(second, oldSecond, false, "C++", "batch-A");
+
+        Batch batch;
+        auto after = before;
+        after[0] = add(batch, first, first.b);
+        after[1] = add(batch, second, second.b);
+        batch.Enter();
+        CheckPreview(first, after[0], oldFirst);
+        CheckPreview(second, after[1], oldSecond);
+        Check(snapshot() == before, "preview leaked to committed group");
+        std::atomic<bool> ready{false}, committed{false};
+        std::exception_ptr failure;
+        size_t oldReads = 0, newReads = 0;
+        std::jthread reader([&](std::stop_token stop) {
+            try
+            {
+                for (auto* side : {&first, &second})
+                {
+                    side->Verify();
+                    Check(side->mounts.ResolveShaderLayout(library, "ProbeParameters", path).generation == side->old,
+                        "preview leaked to another thread");
+                }
+                while (!stop.stop_requested())
+                {
+                    bool mustSeeNew = committed.load();
+                    auto versions = snapshot();
+                    if (versions == before && !mustSeeNew) ++oldReads;
+                    else if (versions == after) ++newReads;
+                    else throw std::runtime_error("mixed group, regression or unrelated library changed");
+                    ready = true;
+                    if (mustSeeNew) return;
+                    std::this_thread::yield();
+                }
+            }
+            catch (...) { failure = std::current_exception(); ready = true; }
+        });
+        while (!ready) std::this_thread::yield();
+        batch.Lock();
+        batch.Commit();
+        committed = true;
+        reader.join();
+        if (failure) std::rethrow_exception(failure);
+        Check(oldReads && newReads && snapshot() == after, "missing coherent publication observations");
+        CA_LOG("[dual-batch] committed oldReads={} newReads={} controls=unchanged", oldReads, newReads);
+        first.current = after[0];
+        second.current = after[1];
+        Read(first, Record(first), true, "C++", "batch-B");
+        Read(second, Record(second), true, "C++", "batch-B");
+        Read(first, oldFirst, false, "C++", "batch-replay-A");
+        Read(second, oldSecond, false, "C++", "batch-replay-A");
+
+        // Restore A through a reverse-order publication for the independent
+        // native/managed single-owner exercise below.
+        Batch restore;
+        auto nextSecond = add(restore, second, second.a);
+        auto nextFirst = add(restore, first, first.a);
+        restore.Lock();
+        restore.Commit();
+        before[0] = first.old = first.current = nextFirst;
+        before[1] = second.old = second.current = nextSecond;
+        Check(snapshot() == before, "reverse-order publication");
+    }
+
     void Exercise(Side const& first, Side& second, cs_script::IScriptHost& host, fs::path const& legacy)
     {
         auto a = Record(first, &second);
@@ -382,6 +537,7 @@ static void TestMultiBackendParameters(TestContext& ctx)
         host->GetInterfaceInstance(id, second.name) == &second.backend, "incorrect named registration");
     // Deliberately warm the retiring alias. No consumer may retain it.
     host->SetInterfaceInstance(id, nullptr, &second.backend);
+    BatchExercise(first, second);
     Exercise(first, second, *host, fs::path(ctx.resourcePath).parent_path() / "Test/ShaderParameters/Legacy/v2mesh/assets");
     Tick(*host, "drop");
     second.old.reset();

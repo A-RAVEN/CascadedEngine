@@ -38,8 +38,8 @@ def relative(root, name, suffix):
     return path
 
 
-def parse_project(manifest):
-    data = json.loads(manifest.read_bytes(), object_pairs_hook=unique_object)
+def parse_project(manifest, *, snapshot=None):
+    data = json.loads(manifest.read_bytes() if snapshot is None else snapshot, object_pairs_hook=unique_object)
     fields = {"version", "root", "namespace", "output", "shaders"}
     require(isinstance(data, dict) and fields <= data.keys(),
             manifest, "expected version, root, namespace, output and shaders")

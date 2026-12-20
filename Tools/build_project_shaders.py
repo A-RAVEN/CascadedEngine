@@ -18,6 +18,15 @@ from generate_shader_parameters import (DEFAULT_BIN, Output, parse_project, publ
 TARGETS = {"spirv": "Vulkan", "dxil": "D3D12"}
 
 
+class InputsChanged(ValueError):
+    """The editor must retry even if the changed input was outside its watch list."""
+
+
+def stable(condition, path, message):
+    if not condition:
+        raise InputsChanged(f"{path}: {message}")
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -41,7 +50,7 @@ def inputs(root, manifests, excluded):
     return digest(json.dumps([root.as_posix(), files], sort_keys=True).encode())
 
 
-def invoke(binary, target, root, work, request, fingerprint, assemble, modules, options=()):
+def invoke(binary, target, root, work, request, fingerprint, assemble, modules, options=(), report=None):
     work.mkdir(parents=True)
     command = [binary / "ShaderLibraryCompiler.exe", "--project", target, root, work, request,
                fingerprint, "library" if assemble else "reflect", *options, *sorted(modules)]
@@ -52,6 +61,10 @@ def invoke(binary, target, root, work, request, fingerprint, assemble, modules, 
     events = [read_json(line.removeprefix("ShaderBuild report ")) for line in output.splitlines()
               if line.startswith("ShaderBuild report ")]
     (work / "dependencies.json").write_text(json.dumps(events, indent=2), encoding="utf8")
+    if report is not None:
+        # The editor needs negative lookups even when no candidate can be produced.
+        # Export before checking the exit status, independently of the private work tree.
+        report.extend(events)
     if result.returncode:
         raise ValueError(f"{target} compilation failed with exit code {result.returncode}")
     receipts = re.findall(r"^ShaderBuild index ([a-f0-9]{64})\r?$", output, re.MULTILINE)
@@ -111,7 +124,7 @@ def consume(root, work, target, request, fingerprint, receipt, assemble, selecte
 
 
 def build(project, binary, manifests=(), backends=(), *, content="CAResources", candidate=None,
-          check=False, check_generated=False, cache=None, includes=(), defines=()):
+          check=False, check_generated=False, cache=None, includes=(), defines=(), report=None):
     project, binary = project.resolve(), binary.resolve()
     require(project.is_dir(), project, "missing project")
     root = project if content == "." else relative(project, content, "").resolve()
@@ -137,7 +150,19 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
         require(key not in variants[target], definition, "duplicate macro")
         variants[target][key] = value
     paths = [relative(project, str(name), ".json") for name in manifests]
-    manifest_data = [p.read_bytes() for p in paths]
+    manifest_data = []
+    for path in paths:
+        # Publish the exact input even if the file disappears or parsing fails
+        # before the first compiler invocation. A stable error is not a retry.
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            if report is not None:
+                report.append(dict(kind="manifest", files={str(path): ""}))
+            raise
+        if report is not None:
+            report.append(dict(kind="manifest", files={str(path): digest(data)}))
+        manifest_data.append(data)
     plans, selected, sources, outputs = [], set(), set(), {}
 
     def reserve(path):
@@ -148,8 +173,11 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
             or old.destination in destination.parents for old in outputs.values()), path, "duplicate output or path conflict")
         outputs[path] = captured
 
-    for path in paths:
-        plan = parse_project(path)
+    for path, snapshot in zip(paths, manifest_data, strict=True):
+        try:
+            plan = parse_project(path, snapshot=snapshot)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{path}: invalid JSON: {error}") from error
         version, source, managed, native, namespace, entries = plan
         require(root == source, path, "manifest content root differs from project request")
         selected.update(entries.values())
@@ -165,7 +193,7 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
 
     protected = set(outputs)
     fingerprint = inputs(root, paths, protected)
-    require(manifest_data == [p.read_bytes() for p in paths], project, "manifest input changed during planning")
+    stable(manifest_data == [p.read_bytes() for p in paths], project, "manifest input changed during planning")
     all_modules = {p.relative_to(root).as_posix() for p in root.rglob("*.slang")
                    if p.is_file() and p.suffix == ".slang"}
     request = uuid.uuid4().hex
@@ -178,7 +206,8 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
             work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="shader-build-"))).resolve()
             require(not work.is_relative_to(project), work, "temporary directory inside project")
 
-        results, products, dependencies = {}, {}, {}
+        results, products = {}, {}
+        dependencies = {str(p): digest(data) for p, data in zip(paths, manifest_data, strict=True)}
         for target, backend in TARGETS.items():
             assemble = backend.lower() in backends
             if not assemble and not selected:
@@ -186,14 +215,14 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
             folder = work / ".build" / target
             macros = variants[target]
             flags = options + [f"--define={k}={v}" for k, v in sorted(macros.items())]
-            receipt = invoke(binary, target, root, folder, request, fingerprint, assemble, selected, flags)
+            receipt = invoke(binary, target, root, folder, request, fingerprint, assemble, selected, flags, report)
             docs, files = consume(root, folder, target, request, fingerprint, receipt, assemble, selected, all_modules, macros)
             events = read_json((folder / "dependencies.json").read_bytes())
             require({e["module"] for e in events} == (all_modules if assemble else selected),
                     folder, "missing compilation report")
             for event in events:
                 for name, value in event["files"].items():
-                    require(dependencies.setdefault(name, value) == value, name, "input changed between compiles")
+                    stable(dependencies.setdefault(name, value) == value, name, "input changed between compiles")
             results[target] = docs
             products.update({project / path: data for path, data in files.items()})
 
@@ -221,10 +250,10 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
         changes = [(old, products[path]) for path, old in outputs.items() if old.old != products[path]]
 
         def verify(installed=False, staged=()):
-            require(inputs(root, paths, protected.union(staged)) == fingerprint, root, "input changed during shader build, retry")
+            stable(inputs(root, paths, protected.union(staged)) == fingerprint, root, "input changed during shader build, retry")
             for name, expected in dependencies.items():
                 path = Path(name)
-                require((path.is_file() and digest(path.read_bytes()) == expected) if expected else not path.exists(),
+                stable((path.is_file() and digest(path.read_bytes()) == expected) if expected else not path.exists(),
                         name, "input changed after compilation, retry")
             for path, old in outputs.items():
                 if installed and old.old != products[path]:
@@ -258,9 +287,11 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with destination.open("xb") as file:
                     file.write(data)
-                files.append(dict(path=name.as_posix(), sha256=digest(data)))
+                old = outputs[path].old
+                files.append(dict(path=name.as_posix(), sha256=digest(data),
+                                  previous=None if old is None else digest(old)))
             verify()
-            info = dict(version=1, request=request, input=fingerprint, files=files)
+            info = dict(version=1, request=request, input=fingerprint, files=files, dependencies=dependencies)
             with (work / "candidate.json").open("x", encoding="utf8") as file:
                 json.dump(info, file, indent=2)
             return
@@ -276,6 +307,7 @@ def main():
     parser.add_argument("--backend", action="append", choices=("vulkan", "d3d12"), default=[])
     parser.add_argument("--include", action="append", default=[], type=Path)
     parser.add_argument("--define", action="append", default=[], help="spirv:NAME=value or dxil:NAME=value")
+    parser.add_argument("--report", type=Path, help="Create a dependency report outside the project, including failed lookups")
     caching = parser.add_mutually_exclusive_group()
     caching.add_argument("--cache", type=Path, help="Reusable compilation directory outside the project")
     caching.add_argument("--no-cache", action="store_true", help="Bypass persistent compilation results")
@@ -284,13 +316,23 @@ def main():
     mode.add_argument("--check", action="store_true", help="Check every requested output without writing it")
     mode.add_argument("--check-generated", action="store_true", help="Build libraries externally, check tracked sources")
     args = parser.parse_args()
+    if args.report and args.report.resolve().is_relative_to(args.project.resolve()):
+        parser.error("expected report outside project")
+    events = []
+    stale = ""
     try:
         build(args.project, args.bin, args.manifest, args.backend, content=args.content,
               candidate=args.candidate, check=args.check, check_generated=args.check_generated,
               cache=None if args.no_cache else args.cache or Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir()))
-              / "CascadedEngine/ShaderCache", includes=args.include, defines=args.define)
+              / "CascadedEngine/ShaderCache", includes=args.include, defines=args.define, report=events)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        if isinstance(error, InputsChanged):
+            stale = str(error)
         parser.error(str(error))
+    finally:
+        if args.report:
+            with args.report.open("x", encoding="utf8") as file:
+                json.dump(dict(version=1, events=events, stale=stale), file)
 
 
 if __name__ == "__main__":

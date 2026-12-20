@@ -296,7 +296,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S12 ✅ | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留两层资源索引，规范化 Vulkan 定长资源数组。multi、mixed 两端各验证 88 个新增像素，逐入口拒绝非法字节、绑定及阶段错配。 |
 | S13 ✅ | `verify-multi-backend-shader-parameters` | S8.5、S9、S10、S11、S12 | C++ 与 C# 在同一进程按 160/140 步长绘制。换代与释放互相隔离，Mesh3D 迁移后两端图像一致，历史库和异路径项目继续可用。 |
 
-#### S14～S18 · Shader 编译、增量构建与编辑器重载（已完成 S14～S17）
+#### S14～S18 · Shader 编译、增量构建与编辑器重载（已完成 S14～S18）
 
 本批按 S14 → S15 → S16 → S17 → S18 顺序推进。S16 完成单次构建内的编译复用，S17 让复用跨越多次构建，S18 以开发者保存文件后在同一编辑器会话看到画面更新为交付目标。
 
@@ -306,7 +306,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S15 ✅ | [`centralize-shader-library-builds`](../openspec/changes/archive/2026-12-20-centralize-shader-library-builds/proposal.md) | S14 | 由 ShaderBuild 统一收集和编译模块，两端各自装配库，保留原命令、库格式和发布校验。 |
 | S16 ✅ | [`share-shader-artifacts-with-codegen`](../openspec/changes/archive/2026-12-20-share-shader-artifacts-with-codegen/proposal.md) | S15 | 让项目 CodeGen 和库装配复用同一批结果。Mesh3D 双清单与双库冷构建只需每个目标各编译一次 SceneColor。 |
 | S17 ✅ | [`cache-shader-build-dependencies`](../openspec/changes/archive/2026-12-20-cache-shader-build-dependencies/proposal.md) | S16 | 跨进程复用依赖与编译结果。无变化时零次 Slang 编译，改动传递依赖只重编受影响项。 |
-| S18 | [`reload-project-shaders-in-editor`](../openspec/changes/reload-project-shaders-in-editor/proposal.md) | S17 | 保持编辑器和工程打开，保存后自动编译、反射、生成并重载。按需重编 C#，各参与后端与脚本一致切换，失败保留旧版。 |
+| S18 ✅ | [`reload-project-shaders-in-editor`](../openspec/changes/archive/2026-12-20-reload-project-shaders-in-editor/proposal.md) | S17 | 保持编辑器和工程打开，保存后自动编译、反射、生成并重载。按需重编 C#，各参与后端与脚本一致切换，失败保留旧版。 |
 
 **S14～S17 编译与复用验收**
 
@@ -315,10 +315,10 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 **S18 项目 Shader 在编辑器内编译和重载验收**
 
-- [ ] 保持同一编辑器进程和工程打开。保存项目 Shader 或其依赖文件后，后台编译受影响的模块，从本次反射结果自动运行 CodeGen，更新工程声明的 C# 和可选 C++ 生成文件。整个流程无需手动运行工具、重新打开工程或重启编辑器。
-- [ ] 仅修改着色逻辑且生成的 C# 内容不变时，直接重载项目着色器库，保留当前脚本程序集。若生成的 C# 或项目脚本变化，先用候选生成文件编译项目 C#，确保新程序集和各参与后端对应的库能一起生效。生成文件写回不能重复触发编译。可选 C++ 输出只更新头文件。
-- [ ] 沿用编辑器脚本重载时机。编辑时在安全的更新间隙切换，试玩中可以编译，停止试玩后启用最新版本。连续保存时丢弃过期结果。编译、CodeGen 或加载失败时保留上一个可用版本，Console 显示文件与错误，修正保存后自动重试。
-- [ ] 用 Mesh3D 在 Vulkan 和 D3D12 分别验证。保持编辑器进程不变，先改颜色观察视口更新，再新增一个参数并从 C# 赋值验证生成和重载，最后引入错误再修复，核对旧画面保留与恢复。
+- [x] 保持同一编辑器进程和工程打开。保存项目 Shader 或其依赖文件后，后台编译受影响的模块，从本次反射结果自动运行 CodeGen，更新工程声明的 C# 和可选 C++ 生成文件。整个流程无需手动运行工具、重新打开工程或重启编辑器。
+- [x] 仅修改着色逻辑且生成的 C# 内容不变时，直接重载项目着色器库，保留当前脚本程序集。若生成的 C# 或项目脚本变化，先用候选生成文件编译项目 C#，确保新程序集和各参与后端对应的库能一起生效。生成文件写回不能重复触发编译。可选 C++ 输出只更新头文件。
+- [x] 沿用编辑器脚本重载时机。编辑时在安全的更新间隙切换，试玩中可以编译，停止试玩后启用最新版本。连续保存时丢弃过期结果。编译、CodeGen 或加载失败时保留上一个可用版本，Console 显示文件与错误，修正保存后自动重试。
+- [x] 用 Mesh3D 在 Vulkan 和 D3D12 分别验证。保持编辑器进程不变，先改颜色观察视口更新，再新增一个参数并从 C# 赋值验证生成和重载，最后引入错误再修复，核对旧画面保留与恢复。
 
 #### S1～S5 历史目标
 

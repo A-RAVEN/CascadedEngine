@@ -210,7 +210,7 @@ $env:CASCADED_GAME_ASSEMBLY = (Resolve-Path "$build\render-fixtures\Mesh3D\GameS
 </tbody></table>
 <h3 id="editor-reload">Console 中的脚本版本何时生效？</h3>
 <p>编辑器监听工程内容目录和游戏工程中的 C# 文件变化。连续保存会合并，后台编译期间仍可使用旧版本。Console 顶部显示当前版本，下面显示编译、等待或加载结果。出现「停止试玩后生效」就先停止，出现「等待脚本任务结束」就等旧回调结束。看到「已生效」后再验证新行为。</p>
-<p>编译或加载失败时保留上一个可用版本。先检查 Console 中的脚本错误、Project 着色器状态和视口诊断。修改 Slang 后要单独处理<a href="#mesh3d-parameters">参数生成与导入</a>。C# 编译成功不代表着色器布局已经匹配。</p>
+<p>编译或加载失败时保留上一个可用版本。先检查 Console 中的脚本错误、Project 着色器状态和视口诊断。项目 Slang 和引用头也会触发<a href="#shader-reload">编译、参数生成与重载</a>。可在同一个窗口修正后继续保存。</p>
 <h3 id="editor-limits">当前能力边界</h3>
 <table><thead><tr><th>需求</th><th>目前可用的路径</th></tr></thead><tbody>
 <tr><td>制作场景</td><td>可以打开、编辑、保存已有场景。没有通用的新建场景、另存为、任意实体增删改名或场景级撤销重做入口。</td></tr>
@@ -878,11 +878,27 @@ frame.Graph.Rast(RenderPass.New(frame.Color, clear)
 <h3 id="renderer-reload">保存了着色逻辑，画面为什么还是旧的？</h3>
 <p>例如把蓝色清屏改成红色，保存 C# 文件，在 Console 里看“游戏脚本”。“当前版本”是正在执行的版本，另一处版本号表示正在编译、等待切换或加载失败的候选。一次保存可能触发多次文件通知，编号允许跳过。</p>
 <ol>
-<li><strong>正在编译</strong>　编辑器会合并连续保存。每次实际启动后台编译时都重新编译脚本，避免较新的中间文件盖过刚保存的代码。这一步可能比增量编译花更长时间。</li>
+<li><strong>正在编译</strong>　编辑器会合并连续保存。用户脚本或生成的 C# 内容改变时，编辑器会从当前源码和本次生成结果重新编译游戏程序集。只改片元颜色时沿用原脚本实例。</li>
 <li><strong>停止试玩后生效</strong>　此时应继续看到蓝色。停止试玩，等脚本回调结束，确认当前版本变成刚才的候选且显示“已生效”，再检查画面是否变红。</li>
 <li><strong>加载失败</strong>　如果新代码重复登记了同一个游戏视口，编辑器会保留上次成功的画面和版本。修正登记再保存。若连编译都没通过，先处理 Console 中的编译错误。</li>
 </ol>
-<p>这条流程检查的是 C# 渲染代码。若只修改了 Slang 文件，另行检查着色器的导入结果及参数布局。</p>
+<h3 id="shader-reload">保持编辑器打开，怎样修改项目 Shader？</h3>
+<p>使用<a href="#editor-launch">Mesh3D 编辑入口</a>打开 Triangle 场景，等 Console 显示「已生效」。在工程的 <code>CAResources/Shaders/SceneColor.slang</code> 中把片元函数最后一行换成下面的返回值并保存。三角形应变红。把它还原为 <code>return float4(vertex.color, 1);</code> 后再次保存，就能看到原色。</p>
+<pre><code>return float4(1, 0, 0, 1);</code></pre>
+<p>工程根下的 <code>ShaderProject.json</code> 选择需要生成的参数清单。路径相对工程根。Mesh3D 保留两份清单，分别提供兼容绑定和当前的类型化绑定。工程只用按名查询时可省略配置。额外的头文件目录可以按搜索顺序列在 <code>includes</code> 里。</p>
+<pre><code>{
+  "version": 1,
+  "manifests": ["ShaderParameters.json", "ShaderParametersV2.json"],
+  "includes": []
+}</code></pre>
+<ol class="flow">
+<li><strong>改着色逻辑</strong>保存模块或它读到的头文件。后台复核实际依赖，重编受影响的目标。已有脚本和生成结果都没变时，只更新项目库。编辑器界面仍用自己的库。</li>
+<li><strong>改参数结构</strong>例如给 <code>SceneObject</code> 增加一个参与着色的 <code>float4 liveColor</code>。在两个版本的调用处给 <code>SceneObject.Create</code> 多传一个 <code>Vector4</code>。生成器从两个目标提取布局，用新代码编译项目，成功后再一起启用。无需自行计算偏移或步长。</li>
+<li><strong>联动原生头</strong>需要 C++ 声明时，在版本 2 的参数清单中加入 <code>"nativeOutput": "Native/SceneColor.g.h"</code>。这里的输出相对清单中的内容根。只更新头文件不会重编游戏程序集。编辑器不会编译或重载项目原生模块。</li>
+<li><strong>检查画面</strong>试玩中保存，预览和游戏会继续使用旧版。停止试玩，等旧任务退出和 Console 显示「已生效」，再观察预览或重新运行。无需先保存场景，未保存的修改、选择和编辑相机都会保留。</li>
+</ol>
+<p>编译、生成或初始化失败时，先按 Console 中的阶段和具体文件修正。缺失的头文件可以直接补回。遇到生成文件冲突，先保存自己的改动，再恢复上次生成的完整文件，把业务逻辑移到独立脚本。保存后会自动重试。不要修改生成文件里的布局常量。</p>
+<p>每个后端分别在工程的 <code>.cascaded/shader-reload</code> 下保存已提交的游戏程序集和项目库。下次启动优先使用上次成功的组合，再在后台检查最新源码。连续保存时，只有提交时仍与输入一致的候选才能生效。历史版本会占用磁盘空间，目前没有自动清理。</p>
 
 <h3 id="black-screen">视口一片黑，先查什么？</h3>
 <table><thead><tr><th>现象</th><th>先做哪一步</th></tr></thead><tbody>
@@ -1204,7 +1220,7 @@ python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParameters.js
 <p>增加或移除模块后重新生成。工具不会扫描目录或自动删除旧文件，变更输出路径时请一并检查旧的编译项。发现人工改动会停止写入，先把需要保留的代码移出生成文件，再将旧文件移到编译范围外，重新生成。原始布局不兼容时，修正报错中的字段或块名后重试。</p>
 
 <h3 id="mesh3d-parameters">改了 Mesh3D 的着色器，接下来做什么？</h3>
-<p>在引擎根目录更新当前绘制和历史兼容路径的两份代码，再用只读检查确认没有漂移。普通托管构建使用随示例提交的文件，<code>build.bat --render-fixtures</code> 会先核对它们。</p>
+<p>编辑期间直接<a href="#shader-reload">保存并等待生效</a>。离线维护示例时，可以在引擎根目录更新两份代码，再用只读检查确认没有漂移。普通托管构建使用随示例提交的文件，<code>build.bat --render-fixtures</code> 会先核对它们。</p>
 <pre><code>python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParametersV2.json
 python -B Tools/generate_mesh3d_parameters.py
 python -B Tools/generate_shader_parameters.py Samples/Mesh3D/ShaderParametersV2.json --check

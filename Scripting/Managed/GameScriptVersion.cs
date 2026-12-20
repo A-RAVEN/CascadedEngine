@@ -71,6 +71,9 @@ internal sealed class GameScriptVersion
     internal readonly NativeWorkers Workers = new();
     internal readonly ProfilerMarkerCache ProfilerMarkers = new();
     internal readonly AssemblyLoadContext Context;
+    private static long nextInstance;
+    internal readonly long Instance = System.Threading.Interlocked.Increment(ref nextInstance);
+    internal Guid ModuleId { get; private set; }
     internal int TypeCount, EngineTypes;
 
     internal GameScriptVersion(string path, bool collectible)
@@ -90,6 +93,7 @@ internal sealed class GameScriptVersion
             assembly = Context.LoadFromStream(stream);
         }
         else assembly = Context.LoadFromAssemblyPath(path);
+        ModuleId = assembly.ManifestModule.ModuleVersionId;
         RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
         var types = assembly.GetTypes();
         TypeCount = types.Length;

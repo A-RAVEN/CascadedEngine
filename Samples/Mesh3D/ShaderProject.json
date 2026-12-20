@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "manifests": ["ShaderParameters.json", "ShaderParametersV2.json"]
+}

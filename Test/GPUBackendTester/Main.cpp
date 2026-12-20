@@ -22241,6 +22241,11 @@ public sealed class Empty : IGameScript {
         return;
     }
 
+	if (shaderCase == "live" || shaderCase == "restart")
+	{
+#include "ShaderEditorReload.inc"
+		return;
+	}
 	if (!shaderCase.empty())
 	{
 		SetEnvironmentVariableA("CASCADED_EDITOR_AGENT", "1");
@@ -24709,6 +24714,8 @@ CASE(TestDrawPreparation, false, false, false)
 #undef CASE
 };
 
+#include "EditorShaderStartup.h"
+
 int main(int argc, char* argv[])
 {
 	// 第一行：CEF 子进程必须在这里返回（不碰 COM、不继承 MiniDump / CRT 钩子）。
@@ -25125,6 +25132,22 @@ int main(int argc, char* argv[])
 	}
 
 	// ---- Load Modules ----
+    editor_startup::Release release;
+    if (editorHost)
+    {
+        auto project = std::filesystem::absolute(ctx.resourcePath).parent_path().lexically_normal();
+        SetEnvironmentVariableW(L"CASCADED_MOUNTED_PROJECT_ROOT", project.c_str());
+        if (!meshFixture)
+        {
+            try { release = editor_startup::Select(project, backendName.c_str()); }
+            catch (std::exception const& error) { std::cerr << error.what() << '\n'; return 1; }
+            if (!release.assembly.empty())
+            {
+                if (!SetEnvironmentVariableW(L"CASCADED_GAME_ASSEMBLY", release.assembly.c_str())) return 1;
+                std::cout << "Project shader release " << release.assembly << " " << release.digest << std::endl;
+            }
+        }
+    }
 	// The editor's initial game assembly must already be collectible at Host.Boot.
 	if (testName == "TestEditorImGuiShell" || testName == "TestEditorAgentControl")
 		SetEnvironmentVariableA("CASCADED_EDITOR", "1");
@@ -25250,8 +25273,8 @@ int main(int argc, char* argv[])
 
 	if (!dualBackend && testName != "TestIMGUI")
 	{
-		ctx.pImportingSystem->ScanSourceDirectory(shaderSource.generic_string());
-		auto file = std::filesystem::path(ctx.assetPath) / filename;
+		if (release.library.empty()) ctx.pImportingSystem->ScanSourceDirectory(shaderSource.generic_string());
+		auto file = release.library.empty() ? std::filesystem::path(ctx.assetPath) / filename : release.library;
 		std::string diagnostic = mounts->ProjectImportError();
 		bool noShaders = viewportFixture && (viewportProject == "Empty" || viewportProject == "Clear");
 		bool requested = !(editorHost || webviewEmpty || noShaders) || EnvTextA("CASCADED_REQUIRE_PROJECT_SHADERS") == "1" || !diagnostic.empty() || std::filesystem::exists(file) ||
@@ -25259,6 +25282,11 @@ int main(int argc, char* argv[])
 		if (requested)
 		{
 			auto project = mounts->MountShaderLibrary("Project", file, ShaderManifestPath(file));
+			if (!release.library.empty() && (!project || project.digest != release.digest))
+			{
+				std::cerr << "Cannot mount the committed project shader library " << file << " " << project.error << std::endl;
+				return 1;
+			}
 			if (!project) diagnostic += "\n" + project.error;
 			else if (!diagnostic.empty()) diagnostic += "\nUsing last successful Project shader library: " + project.digest;
 			if (!diagnostic.empty())

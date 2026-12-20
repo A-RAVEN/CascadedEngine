@@ -140,6 +140,27 @@ internal static class GameScriptCompilerTests
             File.Delete(pause);
             Wait(() => activations != 0);
             if (activations != 1 || !File.Exists(result)) throw new Exception("Stale build activated");
+
+            // Remove a previously known input, then restore it after MSBuild
+            // expanded its Compile glob. A retained dependency watch must not
+            // turn that restored file into part of the failed request.
+            string final = Path.Combine(content, "Final.cs");
+            File.Delete(child);
+            File.WriteAllText(pause, "");
+            File.WriteAllText(Path.Combine(game, "Consumer.cs"), "public class Consumer : Final {}");
+            File.Delete(final);
+            Wait(() => File.Exists(child));
+            File.WriteAllText(final, "public class Final {}");
+            File.Delete(pause);
+            bool superseded = false;
+            Wait(() =>
+            {
+                if (compiler.Status.Contains("失败")) throw new InvalidOperationException(compiler.Status);
+                superseded |= compiler.Status.Contains("已过期");
+                return activations > 1;
+            });
+            if (!superseded || activations != 2 || !File.Exists(result)) throw new Exception("Lost restored script");
+            Console.WriteLine("PASS: restoration during compile superseded the incomplete source set");
             File.Delete(child);
             File.WriteAllText(pause, "");
             File.AppendAllText(Path.Combine(content, "Final.cs"), "// changed");
@@ -154,5 +175,6 @@ internal static class GameScriptCompilerTests
             root.Delete(true);
         }
         Console.WriteLine("PASS: missing SDK, rescan, overlapping saves, rename/delete and compiler shutdown");
+        ProjectCompilerTests.Run();
     }
 }

@@ -303,10 +303,11 @@ namespace graphics_backend
 	{
 	public:
 		explicit ShaderLibraryMounts(std::string backend) : backend_(std::move(backend)) {}
+		std::string const& ShaderBackend() const override { return backend_; }
 		ShaderRecordingContext RecordingContext() const override { return selection_; }
 		ShaderLibraryVersion AcquireShaderLibrary(std::string const& name) const override
 		{
-			return selection_->Find(name);
+			return selection_->Resolve(name);
 		}
 
 		bool OwnsShaderLibrary(ShaderLibraryVersion const& version) const override
@@ -432,17 +433,31 @@ namespace graphics_backend
 			return *static_cast<Mounted const*>(version->state_.get());
 		}
 
-		void CheckExpected(std::string const& name, ShaderLibraryVersion const* expected) const
+		std::shared_ptr<ShaderLibrarySelection> BatchSelection() override { return selection_; }
+
+		ShaderLibraryVersion PrepareShaderLibrary(std::string const& name, std::filesystem::path const& file,
+			std::filesystem::path const& manifest) override
 		{
-			auto it = selection_->libraries_.find(name);
-			if (!expected)
+			// File IO, validation and creation of all derived backend data
+			// happen before publication, outside the readers' critical section.
+			std::string digest;
+			auto candidate = std::make_shared<Mounted>();
+			candidate->library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, candidate->layouts.get());
+			if (!candidate->layouts->empty()) candidate->library->PrepareBindings(*candidate->layouts);
+
+			ShaderLibraryGeneration::Requirements requirements;
+			for (auto const& [path, fileInfo] : candidate->library->m_ShaderFiles)
 			{
-				if (it != selection_->libraries_.end()) throw std::runtime_error("Duplicate library name");
-				return;
+				auto const& info = fileInfo.reflectionData.m_BindingInfo;
+				if (info.m_BindingDataHierarchies.empty()) continue;
+				auto const& root = info.m_BindingDataHierarchies.at(info.m_RootHierarchyID);
+				for (auto index : root.m_SubBindingHierarchies)
+					requirements[std::string(path.Get())].emplace(info.m_BindingDataHierarchies.at(index).m_Name.Get());
 			}
-			if (it == selection_->libraries_.end()) throw std::runtime_error("Shader library not mounted");
-			if (!OwnsShaderLibrary(*expected) || *expected != it->second)
-				throw std::runtime_error("Stale or foreign expected shader version");
+			std::unique_lock lock(selection_->mutex_);
+			if (!next_) throw std::overflow_error("Shader version limit reached");
+			return ShaderLibraryVersion(new ShaderLibraryGeneration(selection_, owner_, candidate, name,
+				std::move(digest), next_++, std::move(requirements)));
 		}
 
 		ShaderMountResult Publish(std::string const& name, ShaderLibraryVersion const* expected,
@@ -450,33 +465,13 @@ namespace graphics_backend
 		{
 			try
 			{
-				if (name.empty() || name.find("::") != name.npos) throw std::runtime_error("Invalid library name");
-				{
-					std::shared_lock lock(selection_->mutex_);
-					CheckExpected(name, expected);
-				}
-				// File IO, validation and creation of all derived backend data
-				// happen before publication, outside the readers' critical section.
-				std::string digest;
-				auto candidate = std::make_shared<Mounted>();
-				candidate->library = ShaderLibraryArtifact<Library>::Read(file, manifest, backend_, digest, candidate->layouts.get());
-				if (!candidate->layouts->empty()) candidate->library->PrepareBindings(*candidate->layouts);
-
-				ShaderLibraryGeneration::Requirements requirements;
-				for (auto const& [path, fileInfo] : candidate->library->m_ShaderFiles)
-				{
-					auto const& info = fileInfo.reflectionData.m_BindingInfo;
-					if (info.m_BindingDataHierarchies.empty()) continue;
-					auto const& root = info.m_BindingDataHierarchies.at(info.m_RootHierarchyID);
-					for (auto index : root.m_SubBindingHierarchies)
-						requirements[std::string(path.Get())].emplace(info.m_BindingDataHierarchies.at(index).m_Name.Get());
-				}
-				std::unique_lock lock(selection_->mutex_);
-				CheckExpected(name, expected);
-				if (!next_) throw std::overflow_error("Shader version limit reached");
-				ShaderLibraryVersion version(new ShaderLibraryGeneration(selection_, owner_, candidate, name, digest, next_++, std::move(requirements)));
-				selection_->libraries_.insert_or_assign(name, std::move(version));
-				return { std::move(digest), {} };
+				if (expected && !*expected) throw std::runtime_error("Stale or foreign expected shader version");
+				ShaderLibraryBatch batch;
+				auto candidate = batch.Add(*this, name, expected ? *expected : nullptr, file, manifest);
+				ShaderMountResult result{candidate->digest, {}};
+				batch.Lock();
+				batch.Commit();
+				return result;
 			}
 			catch (std::exception const& ex)
 			{

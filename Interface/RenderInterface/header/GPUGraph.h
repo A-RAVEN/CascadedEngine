@@ -73,6 +73,8 @@ namespace graphics_backend
 			void Put(Name const& name, Block const& block)
 			{
 				if (!block) throw std::invalid_argument("Null shader parameter");
+				if (auto const& version = block->Version(); version && !version->WasPublished())
+					throw std::invalid_argument(version->name + " unpublished shader parameter");
 				values[name] = block->IsFrozen() ? block : block->Snapshot();
 				sources[name] = block;
 			}
@@ -844,6 +846,7 @@ namespace graphics_backend
 		void UseShaderLibrary(ShaderLibraryVersion const& version)
 		{
 			if (!version) throw std::invalid_argument("Missing shader library version");
+			if (!version->WasPublished()) throw std::invalid_argument(version->name + " unpublished shader version");
 			std::lock_guard lock(mutex_);
 			if (associated_ && !version->BelongsTo(source_))
 				throw std::invalid_argument(version->name + " foreign recording context");
@@ -884,7 +887,10 @@ namespace graphics_backend
 				if (!owner.OwnsShaderLibrary(it->second)) throw std::invalid_argument(name + " foreign shader version");
 				return it->second;
 			}
-			auto version = owner.AcquireShaderLibrary(name);
+			// Legacy graphs may defer program selection until first submission.
+			// Initialization previews must never be captured by a graph.
+			auto source = owner.RecordingContext().lock();
+			auto version = source ? source->Find(name) : nullptr;
 			if (!version) throw std::invalid_argument("Missing shader library " + name);
 			selected_.emplace(name, version);
 			return version;

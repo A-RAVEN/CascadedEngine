@@ -52,6 +52,7 @@ namespace Scripting.Managed
         [ThreadStatic] private static GameScriptVersion initializing;
         [ThreadStatic] private static bool retiringProfiler;
         internal static ScriptWorkGroup InitializingWork => initializing?.Work;
+        internal static bool PreparingReplacement => initializing != null && current != null && initializing != current;
         internal static ScriptWorkGroup WorkGroup => (initializing ?? current)?.Work;
         internal static ProfilerMarkerCache ProfilerMarkers => (initializing ?? current)?.ProfilerMarkers;
         internal static bool ProfilerAdmissionClosed => retiringProfiler || initializing?.ProfilerMarkers.IsRetired == true;
@@ -209,14 +210,28 @@ namespace Scripting.Managed
             foreach (var script in scripts) script.OnUpdate(update);
         }
 
-        internal static void Reload(string path)
+        internal static long Instance => current?.Instance ?? 0;
+        internal static Guid ModuleId => current?.ModuleId ?? Guid.Empty;
+
+        internal static void Reload(string path) => Reload(path, commit => commit());
+
+        internal static void Reload(string path, Action<Action> publish)
         {
             if (current?.Context.IsCollectible != true)
                 throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
-            lock (RenderGate) ReloadCore(path);
+            lock (RenderGate)
+            {
+                if (path != null) ReloadCore(path, publish);
+                else Scene.SceneRuntime.CommitScriptReload(null, () =>
+                {
+                    if (Scene.SceneRuntime.Active != null || !current.Work.Idle)
+                        throw new InvalidOperationException("切换项目库时仍有运行中的脚本或场景");
+                    publish(() => { });
+                });
+            }
         }
 
-        private static void ReloadCore(string path)
+        private static void ReloadCore(string path, Action<Action> publish)
         {
             var previous = current;
             GameScriptVersion candidate = null;
@@ -251,9 +266,12 @@ namespace Scripting.Managed
                 {
                     if (!previous.Work.Idle)
                         throw new InvalidOperationException("旧版尚有未结束的脚本任务");
-                    transaction.Commit();
-                    Assets.GeneratedAssetCodec.Activate(candidate.Codecs);
-                    current = candidate;
+                    publish(() =>
+                    {
+                        transaction.Commit();
+                        Assets.GeneratedAssetCodec.Activate(candidate.Codecs);
+                        current = candidate;
+                    });
                 });
             }
             catch (Exception ex)

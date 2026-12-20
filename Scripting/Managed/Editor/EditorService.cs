@@ -174,8 +174,9 @@ namespace Scripting.Managed.Editor
         private static GameScriptCompiler compiler;
         private static string compilerError;
         internal static string ScriptStatus => compiler?.Status ?? compilerError ?? "游戏脚本 · 启动版本";
-        internal static bool AdvanceScripts() =>
-            compiler?.Tick(Scene.SceneRuntime.Active != null, GameAssembly.WorkGroup?.Idle != false, GameAssembly.Reload) == true;
+        private static ProjectShaderSession shaderSession;
+        internal static GameScriptCompiler Compiler => compiler;
+        internal static bool AdvanceScripts() => compiler != null && shaderSession.Tick(compiler);
 
         // ---- 仅后端模式（imgui-asset-browser 1.1 / design D1）----
         // 门控 `CASCADED_EDITOR_SHELL=off`（默认 on）：HTTP/WS 监听、`list-assets`/`assets-changed` 协议、
@@ -302,7 +303,10 @@ namespace Scripting.Managed.Editor
                     try
                     {
                         if (TryResolveContentRoot(out _, out var content, out compilerError))
-                            compiler = new GameScriptCompiler(content);
+                        {
+                            shaderSession = new ProjectShaderSession(content, shellBackend.Native);
+                            compiler = new GameScriptCompiler(content, shaderSession.Targets);
+                        }
                     }
                     catch (Exception ex) { compilerError = ex.Message; }
                     Host.LogFromEditor("[编辑器] ImGui 壳模式（CASCADED_EDITOR_UI=imgui）：仅后端供数（不建 WebView2 " +
@@ -489,6 +493,8 @@ namespace Scripting.Managed.Editor
             s_listenerStop = true;
             compiler?.Dispose();
             compiler = null;
+            shaderSession = null;
+            compilerError = null;
             try
             {
                 s_listener?.Stop();

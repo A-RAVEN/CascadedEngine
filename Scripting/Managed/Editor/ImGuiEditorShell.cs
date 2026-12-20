@@ -382,6 +382,15 @@ namespace Scripting.Managed.Editor
                                            s_scene.Height.ToString(CultureInfo.InvariantCulture));
             Append(block, "shell_scene_renders", s_sceneRenders);
             Append(block, "script_compile_status", EditorService.ScriptStatus.Replace('\r', ' ').Replace('\n', ' '));
+            if (EditorService.Compiler is { } compiler)
+            {
+                Append(block, "shader_active", compiler.ActiveVersion);
+                Append(block, "shader_started", compiler.StartedVersion);
+                Append(block, "shader_dotnet", compiler.DotnetBuilds);
+                Append(block, "shader_instance", GameAssembly.Instance);
+                Append(block, "shader_assembly", GameAssembly.ModuleId);
+                Append(block, "shader_status", EditorService.ScriptStatus.Replace('\r', ' ').Replace('\n', ' '));
+            }
             if (Environment.GetEnvironmentVariable("CASCADED_RELOAD_PROBE_RESOURCE") is string resource)
             {
                 var handles = Host.GameAssets().GetGameResourceHandles(resource);
@@ -418,13 +427,29 @@ namespace Scripting.Managed.Editor
             {
                 return;
             }
+            // The service and the embedded browser can append to this file
+            // concurrently. Retry a sharing violation opening the file only.
+            // A failed write must never be replayed as a second frame.
             try
             {
-                File.AppendAllText(path, block.ToString(), new UTF8Encoding(false));
+                FileStream file;
+                for (int attempt = 0; ; ++attempt)
+                {
+                    try
+                    {
+                        file = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+                        break;
+                    }
+                    catch (IOException ex) when ((ex.HResult & 0xffff) == 32 && attempt < 3)
+                    {
+                        System.Threading.Thread.Sleep(1);
+                    }
+                }
+                using (file) file.Write(Encoding.UTF8.GetBytes(block.ToString()));
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // 读数写不进去不影响引擎行为；C++ 侧读不到会自己报"没有读数"。
+                Host.LogFromEditor($"Editor readings frame {s_frame}: {ex.Message}");
             }
         }
 

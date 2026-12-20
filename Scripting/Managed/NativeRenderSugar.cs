@@ -235,6 +235,8 @@ namespace Scripting.Managed
         internal ShaderStruct Native => m_Native;
 
         internal ShaderStructData Data => m_Data;
+        /// <summary>Layout identity of the library generation that supplied this parameter block.</summary>
+        public ulong LayoutKey => m_Data.m_ParameterLayoutKey;
 
         // The layout metadata is a private, read-only copy from the compiler.
         // Copy the binding tables as well so preflight sees the same version as AddPass.
@@ -1778,6 +1780,8 @@ namespace Scripting.Managed
 
         private int SubmitGraphCore(ScriptRenderGraph graph)
         {
+            if (GameAssembly.PreparingReplacement)
+                return Fail("graph", "A candidate script cannot submit a graph during initialization");
             if (graph == null)
             {
                 return Fail("graph", "提交的图不能为空");
