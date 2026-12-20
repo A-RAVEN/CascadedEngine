@@ -49,6 +49,14 @@ namespace Scripting.Managed.Editor
         }
         private static RenderViewport preview;
         internal static RenderViewport PlayViewport => Document.Play.Session?.Viewport;
+        internal static void ReloadProject(string assembly, Action<Action> publish)
+        {
+            // Document access can enter the render gate. Keep this ordering on reload too.
+            lock (Document)
+                GameAssembly.Reload(assembly, publish,
+                    (previous, candidate) => Document.Instance?.ValidateComponents(candidate, previous));
+        }
+
         internal static int DocumentGeneration { get { lock (Document) return Document.Generation; } }
         internal static string ApplySceneAction(int generation, string action, string root, string path)
         {

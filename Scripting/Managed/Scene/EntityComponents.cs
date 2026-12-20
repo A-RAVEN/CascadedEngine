@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace Scripting.Managed.Scene;
+
+/// <summary>Detached immutable data. No script type or callback is retained by a scene snapshot.</summary>
+public sealed class SceneComponentData
+{
+    public string Id { get; }
+    public int Version { get; }
+    public JsonElement Data { get; }
+
+    internal SceneComponentData(string id, int version, JsonElement data)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Trim() != id || id.Any(char.IsControl))
+            throw new SceneFormatException("Invalid component type.");
+        if (version < 1) throw new SceneFormatException($"Invalid {id}.version.");
+        if (data.ValueKind != JsonValueKind.Object) throw new SceneFormatException($"Expected {id}.data object.");
+        Id = id;
+        Version = version;
+        Data = data.Clone();
+    }
+
+    internal static SceneComponentData Create(SceneComponentCodec codec, byte[] bytes)
+    {
+        using var document = JsonDocument.Parse(bytes);
+        return new(codec.Id, codec.Version, document.RootElement);
+    }
+
+    public bool Available(SceneComponentRegistry registry) => registry?.Find(Id)?.Version == Version;
+}
+
+public sealed partial class Entity
+{
+    // Structural sharing keeps a read-only render snapshot cheap. All writes replace the entire list.
+    public IReadOnlyList<SceneComponentData> Components { get; private set; } = Array.Empty<SceneComponentData>();
+
+    internal void InitializeComponents(IEnumerable<SceneComponentData> records)
+    {
+        Components = Array.AsReadOnly(records.OrderBy(c => c.Id, StringComparer.Ordinal).ToArray());
+    }
+
+    internal SceneComponentData FindComponent(string id) => Components.FirstOrDefault(c => c.Id == id);
+
+    public void AddComponent<T>(T value, SceneComponentRegistry registry = null) where T : struct
+    {
+        var codec = (registry ?? SceneComponentRegistry.Current).Get<T>();
+        AddComponent(codec, codec.Encode(value));
+    }
+
+    internal void AddComponent(SceneComponentCodec codec, byte[] bytes)
+    {
+        if (FindComponent(codec.Id) != null) throw new InvalidOperationException($"{Id}: duplicate {codec.Id}.");
+        var record = SceneComponentData.Create(codec, bytes);
+        codec.Validate(record.Data);
+        InitializeComponents(Components.Append(record));
+    }
+
+    public bool TryGetComponent<T>(out T value, SceneComponentRegistry registry = null) where T : struct
+    {
+        var codec = (registry ?? SceneComponentRegistry.Current).Get<T>();
+        var record = FindComponent(codec.Id);
+        value = default;
+        if (record == null || record.Version != codec.Version) return false;
+        value = codec.Decode(record.Data);
+        return true;
+    }
+
+    public T GetComponent<T>(SceneComponentRegistry registry = null) where T : struct =>
+        TryGetComponent(out T value, registry) ? value : throw new InvalidOperationException($"{Id}: missing or incompatible {typeof(T)}.");
+
+    public void SetComponent<T>(T value, SceneComponentRegistry registry = null) where T : struct
+    {
+        var codec = (registry ?? SceneComponentRegistry.Current).Get<T>();
+        SetComponent(codec, codec.Encode(value));
+    }
+
+    internal bool SetComponent(SceneComponentCodec codec, byte[] bytes)
+    {
+        var previous = FindComponent(codec.Id);
+        if (previous?.Version != codec.Version) throw new InvalidOperationException($"{Id}: incompatible {codec.Id}.");
+        var record = SceneComponentData.Create(codec, bytes);
+        codec.Validate(record.Data);
+        if (previous.Data.GetRawText() == record.Data.GetRawText()) return false;
+        InitializeComponents(Components.Select(c => c == previous ? record : c));
+        return true;
+    }
+
+    public bool RemoveComponent<T>(SceneComponentRegistry registry = null) where T : struct =>
+        RemoveComponent((registry ?? SceneComponentRegistry.Current).Get<T>());
+
+    internal bool RemoveComponent(SceneComponentCodec codec)
+    {
+        var record = FindComponent(codec.Id);
+        if (record?.Version != codec.Version) return false;
+        InitializeComponents(Components.Where(c => c != record));
+        return true;
+    }
+}
+
+public sealed partial class Scene
+{
+    /// <summary>Check known payloads without rewriting opaque entries or retaining a version.</summary>
+    public void ValidateComponents(SceneComponentRegistry registry, SceneComponentRegistry previous = null)
+    {
+        foreach (var entity in Entities)
+        foreach (var record in entity.Components)
+        {
+            if (!record.Available(registry))
+            {
+                if (record.Available(previous))
+                    throw new SceneFormatException($"Entity {entity.Id}: missing component {record.Id} v{record.Version}.");
+                continue;
+            }
+            try { registry.Find(record.Id).Validate(record.Data); }
+            catch (InvalidDataException e) { throw new SceneFormatException($"Entity {entity.Id}: {e.Message}", e); }
+        }
+    }
+}

@@ -22,6 +22,7 @@ public sealed class SceneAsset : ResourceBase
 
     private SceneAsset(SceneModel scene, byte[] bytes)
     {
+        if (GameAssembly.Components is { } components) scene.ValidateComponents(components);
         snapshot = bytes;
         var renderers = scene.Entities.Select(e => e.MeshRenderer).Where(r => r != null).ToArray();
         MeshPaths = Array.AsReadOnly(renderers.Select(r => r.MeshPath).Where(p => p != null).Distinct().ToArray());
@@ -34,7 +35,12 @@ public sealed class SceneAsset : ResourceBase
         catch (SceneFormatException e) { throw new AssetFormatException(key, e.Message, e); }
     }
 
-    public SceneModel Instantiate() => SceneCodec.Decode(snapshot, TypeName);
+    public SceneModel Instantiate()
+    {
+        var scene = SceneCodec.Decode(snapshot, TypeName);
+        if (GameAssembly.Components is { } components) scene.ValidateComponents(components);
+        return scene;
+    }
     public override byte[] Serialize() => (byte[])snapshot.Clone();
 }
 

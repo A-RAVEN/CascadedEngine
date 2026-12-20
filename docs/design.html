@@ -226,6 +226,27 @@ var sensor = codec.With(box, nameof(BoxCollider.Trigger), true);
 byte[] json = codec.Encode(sensor);
 // {"Extents":[1,2,3],"Trigger":true}。原来的 box.Trigger 仍为 false。</code></pre>
 <p>公开可写字段支持 bool、int、有限 float、Vector3 和以 int 为底层类型的普通枚举。向量按 XYZ 保存，枚举保存名称，不能用数字替代。字段缺失、重复或未声明会报告组件 ID 和字段名。持久字段变化时应更新版本。场景组件只描述数据，需要物理行为时由工程把参数交给物理模块。</p>
+<h3 id="component-storage">怎样给两个实体保存不同的碰撞盒？</h3>
+<p>在项目脚本中登记上例的 <code>BoxCollider</code> 后，可以用组件类型访问每个实体的值。下面的两个对象名称相同，场景用 UUID 区分它们。代码在游戏脚本的 <code>OnStart</code> 中执行。</p>
+<pre><code>var level = Scene.Create("Boxes");
+var left = level.AddEntity("Box");
+var right = level.AddEntity("Box");
+left.AddComponent(new BoxCollider());
+right.AddComponent(new BoxCollider { Extents = new(4, 5, 6) });
+
+var copy = left.GetComponent&lt;BoxCollider&gt;();
+copy.Trigger = true;
+left.SetComponent(copy);
+
+var db = Scripting.Managed.Assets.AssetDatabase.Current;
+var asset = db.SaveScene("Levels/Boxes.scene", level);
+var instance = asset.Instantiate();
+var saved = instance.Entities[0].GetComponent&lt;BoxCollider&gt;();</code></pre>
+<p>读取返回副本。只有 <code>SetComponent</code> 成功，实体才会接受新值。同一个实体不能重复添加相同类型。类型已登记时，用 <code>TryGetComponent&lt;BoxCollider&gt;(out var box)</code> 检查实体是否有匹配版本的值。类型未登记时，泛型访问会抛出异常。缺包时可遍历 <code>entity.Components</code>，用 <code>record.Available(registry)</code> 检查当前登记表能否识别记录。删除用 <code>RemoveComponent&lt;BoxCollider&gt;()</code>。场景实例和试玩副本分别修改自己的记录。</p>
+<p>含扩展组件时，场景写成 v4。每个实体都有 components 数组，空实体对应空数组。上例第一个实体的数组如下。</p>
+<pre><code>[{"type":"game.box","version":1,"data":{"Extents":[1,2,3],"Trigger":true}}]</code></pre>
+<p>缺少包或类型版本不符时，初次打开仍能保存未识别的数据。恢复匹配的包后，编辑器会重新验证字段。若脚本热重载会使当前可用的组件失效，编辑器会保留旧版及未保存值，等待兼容版本。</p>
+<div class="note"><strong>旧版编辑器不能打开 v4。</strong>回退前保留文件备份。移除全部扩展组件并保存后，有相机的场景写成 v3，只有引用网格或混合几何的写成 v2，其余写成 v1。缺包记录同样计入扩展组件。</div>
 <h3 id="editor-camera">SceneView 怎样看场景？</h3>
 <p>下面是 Mesh3D 的预览相机操作。打开场景时相机会按模型范围取景。把指针移入 SceneView 后操作，资产列表里的滚轮用于滚动列表。</p>
 <table><thead><tr><th>操作</th><th>预览中的变化</th></tr></thead><tbody>

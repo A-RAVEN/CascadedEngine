@@ -218,13 +218,14 @@ namespace Scripting.Managed
 
         internal static void Reload(string path) => Reload(path, commit => commit());
 
-        internal static void Reload(string path, Action<Action> publish)
+        internal static void Reload(string path, Action<Action> publish,
+            Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate = null)
         {
             if (current?.Context.IsCollectible != true)
                 throw new InvalidOperationException("当前宿主启动时未启用编辑器脚本加载");
             lock (RenderGate)
             {
-                if (path != null) ReloadCore(path, publish);
+                if (path != null) ReloadCore(path, publish, validate);
                 else Scene.SceneRuntime.CommitScriptReload(null, () =>
                 {
                     if (Scene.SceneRuntime.Active != null || !current.Work.Idle)
@@ -234,7 +235,8 @@ namespace Scripting.Managed
             }
         }
 
-        private static void ReloadCore(string path, Action<Action> publish)
+        private static void ReloadCore(string path, Action<Action> publish,
+            Action<Scene.SceneComponentRegistry, Scene.SceneComponentRegistry> validate)
         {
             var previous = current;
             GameScriptVersion candidate = null;
@@ -250,6 +252,8 @@ namespace Scripting.Managed
                 transaction.Prepare(previous.Codecs, candidate.Codecs);
                 phase = "创建脚本实例";
                 candidate.Instantiate(implementations);
+                phase = "校验场景组件";
+                validate?.Invoke(previous.Components, candidate.Components);
                 if (s_readyCalls != 0)
                     foreach (var script in candidate.Scripts)
                     {

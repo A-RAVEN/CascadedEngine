@@ -6,7 +6,7 @@ using Scripting.Generated.Bindings.GraphicsBackend;
 namespace Scripting.Managed.Scene
 {
     /// <summary>场景：一个名字 + 一串实体。可包含多个相机实体。</summary>
-    public sealed class Scene
+    public sealed partial class Scene
     {
         internal volatile ScriptTaskScope Activation;
         public ScriptTaskScope Tasks => Activation ?? throw new InvalidOperationException("Scene has no active task scope.");
@@ -37,7 +37,7 @@ namespace Scripting.Managed.Scene
     /// <summary>
     /// 实体：持久身份、名字、Transform，以及独立可选的 MeshRenderer 和 Camera。
     /// </summary>
-    public sealed class Entity
+    public sealed partial class Entity
     {
         public string Id = string.Empty;
         public string Name = string.Empty;
@@ -51,7 +51,8 @@ namespace Scripting.Managed.Scene
             Name = Name,
             Transform = Transform?.Snapshot(),
             Camera = Camera?.Snapshot(),
-            MeshRenderer = MeshRenderer?.Snapshot()
+            MeshRenderer = MeshRenderer?.Snapshot(),
+            Components = Components
         };
 
         /// <summary>新建实体：id 是创建时生成的小写 uuid 字符串（"D" 格式，带连字符）。</summary>

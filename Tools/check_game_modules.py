@@ -56,13 +56,21 @@ public sealed class EditorModuleProbe : IGameScript
         else if (Environment.GetEnvironmentVariable("CASCADED_GAME_MODULE_FACTORY_FAILURE") != null)
             Environment.SetEnvironmentVariable("CASCADED_GAME_MODULE_BAD_UPDATE", "failed play dispatched an update");
 
-        if (Environment.GetEnvironmentVariable("CASCADED_GAME_MODULE_COLLECT") != "1") return;
+        if (Environment.GetEnvironmentVariable("CASCADED_GAME_MODULE_COLLECT") != "1" &&
+            Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") != "1") return;
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
         var versions = (Dictionary<string, List<WeakReference>>)AppContext.GetData(ContextKey);
         string Alive(string version) => versions.TryGetValue(version, out var references)
             ? references.Exists(reference => reference.IsAlive).ToString() : "missing";
+        if (Environment.GetEnvironmentVariable("CA_SCENE_COLLECT") == "1")
+        {
+            string scenes = $"{Alive("SceneA")},{Alive("SceneBad")},{Alive("SceneFixed")}";
+            Environment.SetEnvironmentVariable("CA_SCENE_CONTEXTS", scenes);
+            if (scenes == "False,False,True") Environment.SetEnvironmentVariable("CA_SCENE_COLLECT", null);
+            return;
+        }
         string contexts = $"{Alive("A")},{Alive("Rejected")},{Alive("B")}";
         if (Environment.GetEnvironmentVariable("CA_COMPONENT_TEST") == "1")
             Environment.SetEnvironmentVariable("CA_COMPONENT_COLLISION_ALIVE", Alive("Collision"));
@@ -74,7 +82,7 @@ public sealed class EditorModuleProbe : IGameScript
 """
 
 
-def verify_trace(trace):
+def verify_trace(trace, scene=False):
     sections = {"initial-idle": []}
     phase = "initial-idle"
     for line in trace.read_text(encoding="utf-8").splitlines():
@@ -88,6 +96,8 @@ def verify_trace(trace):
 
     expected = ["initial-idle", "stop", "window-close", "rollback-idle", "rollback-play",
                 "throw", "null", "recovery", "publish", "switch", "final-idle"]
+    if scene:
+        expected.extend(["component-play", "component-rollback", "component-fixed"])
     if list(sections) != expected:
         raise AssertionError(f"Unexpected phases: {list(sections)}")
     for phase in ("initial-idle", "rollback-idle", "publish", "final-idle"):
@@ -99,8 +109,12 @@ def verify_trace(trace):
         if sections[phase] != expected:
             raise AssertionError(f"{phase} rollback: {sections[phase]}")
 
-    for phase, version, counter, sampler in (("stop", "A", 1, 1), ("window-close", "A", 2, 2),
-            ("rollback-play", "A", 3, 3), ("recovery", "A", 6, 4), ("switch", "B", 1, 1)):
+    plays = [("stop", "A", 1, 1), ("window-close", "A", 2, 2),
+            ("rollback-play", "A", 3, 3), ("recovery", "A", 6, 4), ("switch", "B", 1, 1)]
+    if scene:
+        plays.extend([("component-play", "SceneA", 1, 1), ("component-rollback", "SceneA", 2, 2),
+                      ("component-fixed", "SceneFixed", 1, 1)])
+    for phase, version, counter, sampler in plays:
         lines = sections[phase]
         updates = lines[2:-2]
         create = [f"create {version} counter={counter}", f"create {version} sampler={sampler} counter={counter}"]
@@ -137,7 +151,12 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=ROOT / "out/build/x64-debug")
     parser.add_argument("--ecs", action="store_true", help="also verify the optional ECS sample")
     parser.add_argument("--components", action="store_true", help="exercise generated scene components and candidate rollback")
+    parser.add_argument("--scene-components", action="store_true", help="verify v4 scene reload in the editor")
     args = parser.parse_args()
+    if args.scene_components:
+        if args.ecs:
+            parser.error("the movement and v4 fixtures use different scenes")
+        args.components = True
     binaries = args.build_dir.resolve() / "bin"
     scratch = ROOT / "tmp"
     scratch.mkdir(exist_ok=True)
@@ -154,6 +173,15 @@ def main():
     if args.components:
         from check_scene_components import add_editor_fixtures
         add_editor_fixtures(project)
+    if args.scene_components:
+        component_records = [
+            {"type": "fixture.box", "version": 2, "data": {"Trigger": True, "Extents": [11,12,13]}},
+            {"type": "fixture.zone", "version": 3, "data": {"Layer": 84}},
+            {"type": "future.nested", "version": 5, "data": {"list": [False, None, {"id": 10**30}, "abc"]}}]
+        entity = {"id": "6cca24a1-2c8b-4da4-a36d-5542538c9c61", "name": "Box", "components": component_records,
+                  "transform": {"position": [1,2,3], "scale": [1,1,1], "rotation": [0,0,0]}}
+        custom = content / "Custom.scene"
+        custom.write_text(json.dumps({"formatVersion": 4, "scene": {"name": "Boxes", "entities": [entity]}}), encoding="utf-8")
     bootstrap = workspace / "bootstrap"
     with (workspace / "bootstrap.log").open("wb") as log:
         subprocess.run(["dotnet", "build", project / "Scripting/Game/Cascaded.Game.csproj", "--nologo",
@@ -172,6 +200,7 @@ def main():
                 "CASCADED_GAME_MODULE_COLLECT", "CASCADED_GAME_MODULE_CONTEXTS", "CASCADED_GAME_MODULE_IDLE",
                 "CASCADED_GAME_MODULE_BAD_UPDATE"):
         env.pop(key, None)
+    env["CA_SCENE_TEST"] = "1" if args.scene_components else "0"
     env["CA_COMPONENT_TEST"] = "1" if args.components else "0"
     with (workspace / "editor.log").open("wb") as log:
         result = subprocess.run([binaries / "GPUBackendTester.exe", "--backend", args.backend,
@@ -179,7 +208,13 @@ def main():
             cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
     if result.returncode or [item["status"] for item in json.loads(report.read_text(encoding="utf-8"))] != ["pass"]:
         raise SystemExit(f"{args.backend} editor (exit {result.returncode}): {workspace}")
-    verify_trace(trace)
+    verify_trace(trace, args.scene_components)
+    if args.scene_components:
+        actual = json.loads(custom.read_bytes())
+        assert actual["formatVersion"] == 4 and custom.read_bytes() == (project / "CAAssets/Custom.scene").read_bytes()
+        saved = actual["scene"]["entities"][0]
+        assert saved["transform"]["position"] == [2.25,2,3] and saved["components"] == component_records, saved
+        print("PASS: missing package, nested JSON and exact number, v4 save, play and deferred reload")
     if args.components:
         log = (project / "test_output/TestEditorAgentControl.log").read_text("utf-8", errors="replace")
         for marker in ("Components after collision: A,47,11,13,17,91", "Components after repair: B,57,11,13,17,91",

@@ -1,8 +1,10 @@
 using System;
 using Scripting.Managed;
 
-internal sealed class RecordingScript : IGameScript
+internal sealed class RecordingScript : IGameScript, Scripting.Managed.Scene.IProjectSceneComponents
 {
+    public void RegisterSceneComponents(Scripting.Managed.Scene.SceneComponentRegistry registry) =>
+        Cascaded.Generated.GameInputTests.SceneComponents.Register(registry);
     internal GameUpdateContext Last;
     public void OnEngineReady() { }
     public void OnStart() { }
@@ -21,6 +23,7 @@ internal static class Program
         if (Array.IndexOf(args, "--script-compiler") >= 0) GameScriptCompilerTests.Run();
         AssetAuthoringTests.Run();
         EditorPlayTests.Run();
+        ComponentPersistenceTests.Run();
         const int device = 17;
         const int button = 3;
         var input = new GameInput(device, forwardControl: button);

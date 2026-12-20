@@ -119,7 +119,7 @@ internal sealed class ProjectShaderSession
     {
         if (build.CandidateRoot == null)
         {
-            if (build.Assembly != null) GameAssembly.Reload(build.Assembly, build.Publish);
+            if (build.Assembly != null) ImGuiEditorShell.ReloadProject(build.Assembly, build.Publish);
             else build.Publish(() => { });
             return;
         }
@@ -181,7 +181,7 @@ internal sealed class ProjectShaderSession
                     lastAssembly = assembly;
                 });
             }
-            GameAssembly.Reload(build.Assembly == null ? null : assembly, Publish);
+            ImGuiEditorShell.ReloadProject(build.Assembly == null ? null : assembly, Publish);
         }
         finally
         {

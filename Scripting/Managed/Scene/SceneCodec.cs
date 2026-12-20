@@ -27,6 +27,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using System.Collections.Generic;
 using Scripting.Generated.Bindings.GraphicsBackend;
 
 namespace Scripting.Managed.Scene
@@ -35,7 +36,7 @@ namespace Scripting.Managed.Scene
     public static class SceneCodec
     {
         /// <summary>当前支持的文件版本。与 CodeGen 的 FormatVersion 无关（design D2）。</summary>
-        public const int FormatVersion = 3;
+        public const int FormatVersion = 4;
 
         /// <summary>把场景写到 <paramref name="path"/>（UTF-8 JSON，缩进可读）。</summary>
         public static void Save(Scene scene, string path)
@@ -127,7 +128,8 @@ namespace Scripting.Managed.Scene
             writer.WriteStartObject();
             bool referenced = scene.Entities?.Exists(entity => entity?.MeshRenderer?.MeshPath != null) == true;
             bool hasCamera = scene.Entities?.Exists(entity => entity?.Camera != null) == true;
-            writer.WriteNumber("formatVersion", hasCamera ? FormatVersion : referenced ? 2 : 1);
+            bool extended = scene.Entities?.Exists(entity => entity?.Components.Count > 0) == true;
+            writer.WriteNumber("formatVersion", extended ? FormatVersion : hasCamera ? 3 : referenced ? 2 : 1);
             writer.WritePropertyName("scene");
             writer.WriteStartObject();
             writer.WriteString("name", scene.Name ?? string.Empty);
@@ -135,9 +137,12 @@ namespace Scripting.Managed.Scene
             writer.WriteStartArray();
             if (scene.Entities != null)
             {
+                var ids = extended ? new HashSet<string>(StringComparer.Ordinal) : null;
                 foreach (Entity entity in scene.Entities)
                 {
-                    WriteEntity(writer, entity);
+                    if (entity != null && ids?.Add(IdentityKey(entity.Id)) == false)
+                        throw new ArgumentException($"Duplicate entity id: {entity.Id}.");
+                    WriteEntity(writer, entity, extended);
                 }
             }
             writer.WriteEndArray();
@@ -145,7 +150,7 @@ namespace Scripting.Managed.Scene
             writer.WriteEndObject();
         }
 
-        private static void WriteEntity(Utf8JsonWriter writer, Entity entity)
+        private static void WriteEntity(Utf8JsonWriter writer, Entity entity, bool extended)
         {
             if (entity == null)
             {
@@ -174,6 +179,20 @@ namespace Scripting.Managed.Scene
                 writer.WriteNumber("nearClip", camera.NearClip);
                 writer.WriteNumber("farClip", camera.FarClip);
                 writer.WriteEndObject();
+            }
+            if (extended)
+            {
+                writer.WriteStartArray("components");
+                foreach (var component in entity.Components)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", component.Id);
+                    writer.WriteNumber("version", component.Version);
+                    writer.WritePropertyName("data");
+                    writer.WriteRawValue(component.Data.GetRawText());
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
             }
             writer.WritePropertyName("meshRenderer");
             if (entity.MeshRenderer == null)
@@ -268,13 +287,55 @@ namespace Scripting.Managed.Scene
             {
                 throw Format($"字段 scene.entities 不是数组：{path}");
             }
+            var ids = version == 4 ? new HashSet<string>(StringComparer.Ordinal) : null;
             int index = 0;
             foreach (JsonElement item in entities.EnumerateArray())
             {
-                scene.Entities.Add(ReadEntity(item, index, path, version));
+                var entity = ReadEntity(item, index, path, version);
+                if (ids?.Add(IdentityKey(entity.Id)) == false)
+                    throw Format($"entities[{index}].id: duplicate '{entity.Id}' ({path}).");
+                scene.Entities.Add(entity);
                 ++index;
             }
             return scene;
+        }
+
+        // Compare UUID values without changing their stored spelling or reinterpreting legacy opaque IDs.
+        private static string IdentityKey(string id) => Guid.TryParse(id, out var uuid) ? uuid.ToString("D") : id;
+
+        private static void ReadComponents(JsonElement element, Entity entity, string label, string path, int version)
+        {
+            int count = 0;
+            foreach (var property in element.EnumerateObject())
+                if (property.NameEquals("components")) ++count;
+            string field = $"{label} ({entity.Id}).components";
+            if (version < 4)
+            {
+                if (count != 0) throw Format($"{field} requires v4 ({path}).");
+                return;
+            }
+            if (count != 1 || element.GetProperty("components").ValueKind != JsonValueKind.Array)
+                throw Format($"{field}: expected exactly one array ({path}).");
+            var records = new Dictionary<string, SceneComponentData>(StringComparer.Ordinal);
+            foreach (var item in element.GetProperty("components").EnumerateArray())
+            {
+                string key = $"{field}[{records.Count}]";
+                if (item.ValueKind != JsonValueKind.Object) throw Format($"{key}: expected object ({path}).");
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in item.EnumerateObject())
+                    if (property.Name is not ("type" or "version" or "data") || !seen.Add(property.Name))
+                        throw Format($"{key}.{property.Name}: unknown or duplicate ({path}).");
+                string id = ReadString(item, "type", key, path);
+                var schema = RequireProperty(item, "version", key, path);
+                if (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int number))
+                    throw Format($"{key}.version: expected integer ({path}).");
+                var data = RequireProperty(item, "data", key, path);
+                SceneComponentData record;
+                try { record = new SceneComponentData(id, number, data); }
+                catch (SceneFormatException e) { throw Format($"{key}: {e.Message} ({path})"); }
+                if (!records.TryAdd(id, record)) throw Format($"{key}.type: duplicate '{id}' ({path}).");
+            }
+            entity.InitializeComponents(records.Values);
         }
 
         private static Entity ReadEntity(JsonElement element, int index, string path, int version)
@@ -291,6 +352,7 @@ namespace Scripting.Managed.Scene
                 throw Format($"必填字段 {label}.id 是空字符串：{path}");
             }
             entity.Name = ReadString(element, "name", label, path);
+            ReadComponents(element, entity, label, path, version);
             JsonElement transform = RequireProperty(element, "transform", label, path);
             if (transform.ValueKind != JsonValueKind.Object)
             {

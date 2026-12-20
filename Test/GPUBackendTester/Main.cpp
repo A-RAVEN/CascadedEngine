@@ -8690,9 +8690,8 @@ void TestCSharpScene(TestContext& ctx)
 	char const* const kBadShaderPath = "Shaders/Test/csharp_scene_missing_shader";
 	constexpr uint32_t kWidth = 320u;
 	constexpr uint32_t kHeight = 240u;
-	// 2 个带 MeshRenderer 的实体用同一份着色器 → 按着色器分组后只有 1 组 → 每组两个 pass
-	// （窗口 + 同尺寸离屏），共 2 个 pass；顶点 = 2 个三角形 × 3 = 6。
-	constexpr int64_t kPassCount = 2;
+	// Mesh3D 共享颜色和深度附件。两个实体各一次索引绘制，呈现由独立的宿主图完成。
+	constexpr int64_t kPassCount = 1;
 	constexpr int64_t kVertexCount = 6;
 
 	// 宿主绑定的窗口提供**场景窗口的尺寸**：C# 侧按这个尺寸自己 NewWindow（表面带真实句柄）并建同尺寸
@@ -8738,14 +8737,17 @@ void TestCSharpScene(TestContext& ctx)
 		{
 			fail("E_SCENE_TARGET", "图附件的资源引用里解析不出离屏纹理 / 窗口后台缓冲");
 		}
-        // One project draw per entity. The host presents the completed output separately.
-        if (objects.graph->GetRenderPasses().size() != kPassCount)
-            fail("E_SCENE_RENDER", "missing project draw or capture pass");
-        if (!objects.graph->GetFinalizePass().m_PresentBackBuffers.empty())
-            fail("E_SCENE_RENDER", "project graph presented the host window");
-		// 每个 pass 的绘制：一条 POSITION + COLOR（步长 24）顶点流、每实体一批，每批绘制 3 个顶点。
+		auto* host = reinterpret_cast<graphics_backend::GPUGraph*>(static_cast<uintptr_t>(readings.U64("presentGraphSelf")));
+		if (!host || host == objects.graph || !objects.graph->GetFinalizePass().m_PresentBackBuffers.empty())
+			fail("E_SCENE_RENDER", "expected independent project and presentation graphs");
+		auto const& windows = host->GetFinalizePass().m_PresentBackBuffers;
+		if (windows.size() != 1 || !windows[0].IsValid() ||
+			windows[0].GetType() != graphics_backend::ImageHandle::ImageType::Backbuffer)
+			fail("E_SCENE_RENDER", "expected exactly one host backbuffer");
+		requireInt("E_SCENE_RENDER", "project passes", objects.graph->GetRenderPasses().size(), kPassCount);
 		for (auto const& pass : objects.graph->GetRenderPasses())
 		{
+			requireInt("E_SCENE_DRAW", "entity batches", pass.GetDrawCallBatches().size(), 2);
 			for (auto const& batch : pass.GetDrawCallBatches())
 			{
 				if (batch.m_VertexInputDescs.size() != 1u)
@@ -8770,13 +8772,12 @@ void TestCSharpScene(TestContext& ctx)
 					std::snprintf(detail, sizeof(detail), "绘制调用 %zu 个，期望 1 个", batch.m_DrawCalls.size());
 					fail("E_SCENE_DRAW", detail);
 				}
-				const uint32_t drawn = batch.m_DrawCalls[0].GetDrawInfo().vertexCount;
-				if (pass.GetDrawCallBatches().size() != 1 || drawn != 3)
-				{
-					char detail[256] = {};
-					std::snprintf(detail, sizeof(detail), "每个实体应绘制一批、每批 3 个顶点。实际顶点数 %u", drawn);
-					fail("E_SCENE_DRAW", detail);
-				}
+				auto const& call = batch.m_DrawCalls[0];
+				auto const& info = call.GetDrawInfo();
+				auto const& indices = call.GetIndexBuffer();
+				if (!info.drawIndexed || info.instanceCount != 1 || info.indexCount != 3 ||
+					!indices.indexBufferHandle.IsValid() || indices.indexBufferType != EIndexBufferType::e32)
+					fail("E_SCENE_DRAW", "expected one uint32 indexed triangle per entity");
 			}
 		}
 		const auto& captureDesc = objects.captureImage.GetExternalManagedTexture()->GetDescriptor();
@@ -8960,7 +8961,7 @@ void TestCSharpScene(TestContext& ctx)
 		     castl::string("加载回来的实体 id 与保存前不一致：") + state2.Get("firstEntityId") + " vs " +
 		         freshFirstId);
 	}
-	// 图是否「重建」不由 token 判（对象句柄可能被复用）：结构（2 pass / 1 呈现）由 readPixels 从
+	// 图是否「重建」不由 token 判（对象句柄可能被复用）：结构（1 pass / 2 批 / 1 呈现）由 readPixels 从
 	// 原生图上核，内容（顶点与像素）由下面的读数与读回核 —— 这三样任一错都会红。
 	requireInt("E_SCENE_RELOAD", "state2.graph", state2.I64("graph") != 0 ? 1 : 0, 1);
 	requireInt("E_SCENE_RELOAD", "state2.capture", state2.I64("capture") != 0 ? 1 : 0, 1);
@@ -22122,6 +22123,9 @@ void TestEditorAgentControl(TestContext& ctx)
 		if (EnvTextA("CASCADED_GAME_MODULE_IDLE") != "B" || !EnvTextA("CASCADED_GAME_MODULE_BAD_UPDATE").empty())
 			fail("E_MODULE_UPDATE", EnvTextA("CASCADED_GAME_MODULE_BAD_UPDATE"));
 		CA_LOG("Game modules collected retired A, rejected and active B: {}", EnvTextA("CASCADED_GAME_MODULE_CONTEXTS"));
+		if (components && EnvTextA("CA_SCENE_TEST") == "1") {
+#include "SceneComponentsTest.inc"
+		}
 		client.Close();
 		SetEnvironmentVariableA("CASCADED_EDITOR_STOP", "1");
 		runFrames(3);
@@ -22751,50 +22755,7 @@ public sealed class Empty : IGameScript {
 	checkGeometry("placed", true, false, false);
 
 	// Drive the actual docked rows in logical ImGui coordinates, including current font metrics.
-	auto& style = ImGui::GetStyle();
-	float const line = ImGui::GetFontSize() + style.ItemSpacing.y;
-	float const control = line + 2 * style.FramePadding.y;
-	float const section = line + 2 * style.SeparatorTextPadding.y;
-	auto clickRow = [&](char const* title, float x, float y) {
-		auto window = ImGui::FindWindowByName(title);
-		if (!window) fail("E_EDITOR_WINDOW", title);
-		frameHost.syntheticMouse = true;
-		frameHost.mouseX = window->DC.CursorStartPos.x + x;
-		frameHost.mouseY = window->DC.CursorStartPos.y + y;
-		auto origin = ImGui::GetMainViewport()->Pos;
-		cawindow::WindowEvent pointer{cawindow::InputKind::Move};
-		pointer.x = frameHost.mouseX - origin.x;
-		pointer.y = frameHost.mouseY - origin.y;
-		frameHost.mouseDown = false; sendInput(pointer); runFrames(2);
-		pointer.kind = cawindow::InputKind::Button;
-		pointer.action = 1; frameHost.mouseDown = true; sendInput(pointer); runFrames(1);
-		pointer.action = 0; frameHost.mouseDown = false; sendInput(pointer); runFrames(1);
-		frameHost.syntheticMouse = false;
-	};
-	auto selectFirstEntity = [&]() { clickRow("Hierarchy", 14, section + ImGui::GetFontSize() / 2); };
-	auto clickSave = [&]() { clickRow("Inspector", 14, line + control / 2); };
-	auto clickClose = [&]() {
-		float closeX = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x + 12;
-		clickRow("Inspector", closeX, line + control / 2);
-	};
-	auto clickConfirmation = [&](int index) { clickRow("Inspector", 14, line * 2 + (index + .5f) * control); };
-	auto setCoordinate = [&](int axis, char const* value, bool pressEnter = true) {
-		clickRow("Inspector", 44, line + control + section + (axis + .5f) * control);
-		auto key = [&](int code, int action, int mods) {
-			cawindow::WindowEvent event{cawindow::InputKind::Key};
-			event.key = event.physicalKey = code; event.action = action; event.mods = mods;
-			sendInput(event);
-		};
-		key(CA_KEY_LEFT_CONTROL, 1, 2); key('A', 1, 2); runFrames(1);
-		key('A', 0, 2); key(CA_KEY_LEFT_CONTROL, 0, 0); runFrames(1);
-		for (char c : std::string(value)) {
-			cawindow::WindowEvent event{cawindow::InputKind::Character}; event.key = c; sendInput(event);
-		}
-		runFrames(1);
-		if (!pressEnter) return;
-		key(CA_KEY_ENTER, 1, 0); runFrames(1);
-		key(CA_KEY_ENTER, 0, 0); runFrames(2);
-	};
+#include "InspectorControls.inc"
 	setCoordinate(0, "1e999");
 	if (readText("scene_edit_error") == "-") fail("E_EDITOR_FINITE", "missing error for nonfinite position");
 	checkGeometry("invalid-position", true, false, false);

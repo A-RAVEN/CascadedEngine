@@ -5,5 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Scripting/Managed/Scripting.Managed.csproj" />
+    <ProjectReference Include="../../Scripting/AssetGenerator/Cascaded.AssetGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

@@ -20,7 +20,8 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 - **THEN** 两实例 MUST 保留相同实体 UUID，另一实例及已提交快照的参数保持原值；同一实体可独立拥有 Camera 和 MeshRenderer
 
 ### Requirement: 场景必须能保存为带版本 JSON 并加载还原
-场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion`（含 Camera 写 3；无 Camera 时纯内联写 1、含网格引用写 2；三个版本均可读）的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。编解码 MUST 用 System.Text.Json 手写（Utf8JsonWriter/JsonDocument），MUST NOT 用 CodeGen 的 C# codec（其只覆盖跨 ABI C++ 记录、反序列化单向），MUST NOT 用反射默认序列化生成镜像（public 字段会被 STJ 默认漏掉）。保存→加载往返 MUST 逐字段相等（实体 id/名称/Transform 各分量/MeshRenderer 各字段、Camera 各参数）。
+
+场景 MUST 能经 `SceneCodec.Save(Scene, path)` 保存为带 `formatVersion` 的 JSON 文件、经 `SceneCodec.Load(path)` 加载还原。无扩展组件时含 Camera 写 3，无 Camera 时纯内联写 1、含网格引用写 2。至少一项扩展组件存在时写 4，四个版本均可读。外层及既有字段 MUST 沿用 System.Text.Json 手写读写，扩展组件的类型化读写 MUST 使用生成的 C# 组件描述，MUST NOT 依赖跨 ABI 记录编解码或反射序列化。往返 MUST 保留实体 id、名称、Transform 各分量、MeshRenderer 各字段、Camera 各参数和扩展组件身份、版本及数据。
 
 #### Scenario: 保存加载往返逐字段相等
 - **WHEN** 建一个含两实体（各带 Transform 与 MeshRenderer）的场景，Save 到文件，再 Load 回来
@@ -49,6 +50,14 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 #### Scenario: 拒绝非法镜头
 - **WHEN** v3 相机缺少必需数值字段、数值非有限、视场角超出开区间 (0,180)，或不满足 0 < nearClip < farClip
 - **THEN** 读取 MUST 报出实体及字段；保存等价非法状态 MUST 在覆盖文件或替换注册快照前失败，旧版本仍可打开
+
+#### Scenario: 扩展记录控制格式选择
+- **WHEN** 给含相机和引用网格的实体添加组件，按文件和资产路径分别保存并重开，再移除最后一项扩展并保存
+- **THEN** 两次重开均从 v4 恢复完整实体与组件数据，移除后写出 v3，原有网格和镜头保持不变
+
+#### Scenario: 拒绝不合法的扩展结构
+- **WHEN** v4 的实体缺少 components 数组、同实体重复 type、type 为空白、version 非正整数或 data 非对象，或旧版文件携带扩展数组
+- **THEN** 读取 MUST 报 SceneFormatException，定位实体与字段，不能返回半个场景；写入同类非法状态须保留原文件及已登记快照
 
 ### Requirement: 场景加载失败必须显式报错不静默
 `SceneCodec.Load` 遇 JSON 解析失败/文件截断、`formatVersion` 缺失或不支持、必填字段缺失、字段类型错，MUST 抛带具体问题名的 `SceneFormatException` 且 MUST NOT 返回部分场景；`Save` 遇 IO 失败 MUST 抛带路径名的错误。MUST NOT 静默补默认值、MUST NOT 静默返回半个场景。**Load 只做格式/结构校验，不查资源存在性**（Load 无后端入口；资源存在性在注册/渲染期校验，见下条）。
@@ -113,3 +122,31 @@ C# 场景框架（`Scripting/Managed/Scene/`，命名空间 `Scripting.Managed.S
 
 - **WHEN** 宿主提供离屏目标，加载含两个网格实例的场景并推进一帧
 - **THEN** 两个后端均 MUST 在该目标读回两实例及背景的预期像素，场景路径的窗口创建数、呈现数均为零
+
+### Requirement: 自定义组件按实体访问并随快照隔离
+
+工程 MUST 能通过匹配脚本版本的生成描述，按实体添加、读取、更新和移除组件值。每个 UUID 对同一类型最多持有一个值。读取得到副本，失败的变更 MUST 保留原状态。
+
+#### Scenario: 同类型多实例与试玩
+
+- **WHEN** 两个实体各含同一组件，从同一 SceneAsset 建两个实例，再以一份未保存编辑启动试玩并改写试玩值
+- **THEN** 试玩初值含未保存修改，停止后编辑值、另一实体、另一实例及资产快照均不受试玩写入影响
+
+#### Scenario: 无效写入
+
+- **WHEN** 对已有类型重复添加或提交含非法向量的副本
+- **THEN** 操作失败，原值与序列化结果保持不变
+
+### Requirement: 缺少组件代码时保护场景内容
+
+场景 MUST 能在没有匹配描述时保存组件 ID、版本与原始 JSON 值并报告不可用。匹配描述存在时 MUST 在绑定文档和接受修改前验证载荷。文档与资产不得持有退休脚本的类型或委托。
+
+#### Scenario: 缺包打开与恢复
+
+- **WHEN** 无对应包或版本不符时打开 v4，修改另一个字段并保存，恢复匹配版本
+- **THEN** 未识别记录的嵌套值、数组元素顺序和身份保留，恢复后可读；已知类型的非法载荷不能替换当前文档
+
+#### Scenario: 重载保持未保存内容
+
+- **WHEN** 文档已修改，试玩中编译出不能读取原可用组件的候选，停止后重试兼容候选
+- **THEN** 试玩期间旧版继续运行，失败时保留旧版、选择、脏状态和未保存值，兼容版本启用后可读且旧上下文能回收
