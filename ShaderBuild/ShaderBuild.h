@@ -11,6 +11,14 @@ namespace shader_build
     using Trace = ShaderCompilerSlang::ShaderCompileTrace;
     using Path = std::filesystem::path;
 
+    struct Report
+    {
+        Target target;
+        std::string module, key, reason, toolchain;
+        bool hit = false;
+        Trace trace;
+    };
+
     struct Request
     {
         Path root;
@@ -22,6 +30,8 @@ namespace shader_build
         std::set<std::string> parameters;
         bool runtime = true;
         std::string library = "Project";
+        Path cache; // Empty disables persistent reuse.
+        std::function<void(Report const&)> report;
     };
 
     struct Module
@@ -37,11 +47,14 @@ namespace shader_build
         std::string name;
         std::map<std::string, std::string> macros;
         std::vector<Module> modules;
+        // Cache/report builds follow live inputs. Standalone snapshots can be assembled offline.
+        bool verifyInputs = false;
     };
 
     // One library per requested target. No dependency on a device or an assembler.
     std::vector<Library> Compile(ShaderCompilerSlang::IShaderCompilerManager&, Request const&);
     void Validate(Library const&, Target expected);
+    void VerifyDependencies(Library const&);
     char const* Label(Target);
 
     // The caller keeps the exporting module loaded until assembly completes.

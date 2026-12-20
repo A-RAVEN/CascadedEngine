@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -40,14 +41,17 @@ def inputs(root, manifests, excluded):
     return digest(json.dumps([root.as_posix(), files], sort_keys=True).encode())
 
 
-def invoke(binary, target, root, work, request, fingerprint, assemble, modules):
+def invoke(binary, target, root, work, request, fingerprint, assemble, modules, options=()):
     work.mkdir(parents=True)
     command = [binary / "ShaderLibraryCompiler.exe", "--project", target, root, work, request,
-               fingerprint, "library" if assemble else "reflect", *sorted(modules)]
+               fingerprint, "library" if assemble else "reflect", *options, *sorted(modules)]
     result = subprocess.run(command, cwd=binary, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             timeout=300, check=False)
     output = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout.decode("utf8", errors="replace"))
     print(output, end="", flush=True)
+    events = [read_json(line.removeprefix("ShaderBuild report ")) for line in output.splitlines()
+              if line.startswith("ShaderBuild report ")]
+    (work / "dependencies.json").write_text(json.dumps(events, indent=2), encoding="utf8")
     if result.returncode:
         raise ValueError(f"{target} compilation failed with exit code {result.returncode}")
     receipts = re.findall(r"^ShaderBuild index ([a-f0-9]{64})\r?$", output, re.MULTILINE)
@@ -55,7 +59,7 @@ def invoke(binary, target, root, work, request, fingerprint, assemble, modules):
     return receipts[0]
 
 
-def consume(root, work, target, request, fingerprint, receipt, assemble, selected, all_modules):
+def consume(root, work, target, request, fingerprint, receipt, assemble, selected, all_modules, macros):
     """The digest comes from the just-finished process, never from the directory being consumed."""
     path = work / "index.json"
     payload = path.read_bytes()
@@ -75,7 +79,7 @@ def consume(root, work, target, request, fingerprint, receipt, assemble, selecte
         remaining.remove(name)
         key = f"{name} ({target})"
         artifact = item.get("artifact")
-        require(item.get("target") == target and item.get("macros") == {}, key, "wrong target or variant")
+        require(item.get("target") == target and item.get("macros") == macros, key, "wrong target or variant")
         require(isinstance(artifact, str) and re.fullmatch("[a-f0-9]{64}", artifact) and
                 item.get("assembled") == (artifact if assemble else ""), key, "wrong assembly artifact")
         if name not in selected:
@@ -107,7 +111,7 @@ def consume(root, work, target, request, fingerprint, receipt, assemble, selecte
 
 
 def build(project, binary, manifests=(), backends=(), *, content="CAResources", candidate=None,
-          check=False, check_generated=False):
+          check=False, check_generated=False, cache=None, includes=(), defines=()):
     project, binary = project.resolve(), binary.resolve()
     require(project.is_dir(), project, "missing project")
     root = project if content == "." else relative(project, content, "").resolve()
@@ -116,6 +120,22 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
             project, "choose either candidate or check mode")
     backends = set(backends)
     require(backends <= {"vulkan", "d3d12"} and (backends or manifests), project, "invalid or empty request")
+    options = []
+    if cache is not None:
+        cache = Path(cache).resolve()
+        require(not cache.is_relative_to(project), cache, "expected cache outside project")
+        options.append(f"--cache={cache}")
+    for path in includes:
+        folder = Path(path).resolve()
+        require(folder.is_dir(), path, "missing include directory")
+        options.append(f"--include={folder}")
+    variants = {target: {} for target in TARGETS}
+    for definition in defines:
+        match = re.fullmatch(r"(spirv|dxil):([a-zA-Z_]\w*)=(.+)", definition)
+        require(match, definition, "expected target:NAME=value")
+        target, key, value = match.groups()
+        require(key not in variants[target], definition, "duplicate macro")
+        variants[target][key] = value
     paths = [relative(project, str(name), ".json") for name in manifests]
     manifest_data = [p.read_bytes() for p in paths]
     plans, selected, sources, outputs = [], set(), set(), {}
@@ -158,14 +178,22 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
             work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="shader-build-"))).resolve()
             require(not work.is_relative_to(project), work, "temporary directory inside project")
 
-        results, products = {}, {}
+        results, products, dependencies = {}, {}, {}
         for target, backend in TARGETS.items():
             assemble = backend.lower() in backends
             if not assemble and not selected:
                 continue
             folder = work / ".build" / target
-            receipt = invoke(binary, target, root, folder, request, fingerprint, assemble, selected)
-            docs, files = consume(root, folder, target, request, fingerprint, receipt, assemble, selected, all_modules)
+            macros = variants[target]
+            flags = options + [f"--define={k}={v}" for k, v in sorted(macros.items())]
+            receipt = invoke(binary, target, root, folder, request, fingerprint, assemble, selected, flags)
+            docs, files = consume(root, folder, target, request, fingerprint, receipt, assemble, selected, all_modules, macros)
+            events = read_json((folder / "dependencies.json").read_bytes())
+            require({e["module"] for e in events} == (all_modules if assemble else selected),
+                    folder, "missing compilation report")
+            for event in events:
+                for name, value in event["files"].items():
+                    require(dependencies.setdefault(name, value) == value, name, "input changed between compiles")
             results[target] = docs
             products.update({project / path: data for path, data in files.items()})
 
@@ -194,6 +222,10 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
 
         def verify(installed=False, staged=()):
             require(inputs(root, paths, protected.union(staged)) == fingerprint, root, "input changed during shader build, retry")
+            for name, expected in dependencies.items():
+                path = Path(name)
+                require((path.is_file() and digest(path.read_bytes()) == expected) if expected else not path.exists(),
+                        name, "input changed after compilation, retry")
             for path, old in outputs.items():
                 if installed and old.old != products[path]:
                     require(Output.capture(path) == Output(path, old.destination, products[path]),
@@ -209,6 +241,10 @@ def build(project, binary, manifests=(), backends=(), *, content="CAResources", 
                        "--bin", str(binary), "--content", content]
                 for name in manifests:
                     cmd.extend(["--manifest", str(name)])
+                for path in includes:
+                    cmd.extend(["--include", str(path)])
+                for definition in defines:
+                    cmd.extend(["--define", definition])
                 if check:
                     for backend in sorted(backends):
                         cmd.extend(["--backend", backend])
@@ -238,6 +274,11 @@ def main():
     parser.add_argument("--content", default="CAResources")
     parser.add_argument("--manifest", action="append", default=[], help="Project-relative manifest, repeatable")
     parser.add_argument("--backend", action="append", choices=("vulkan", "d3d12"), default=[])
+    parser.add_argument("--include", action="append", default=[], type=Path)
+    parser.add_argument("--define", action="append", default=[], help="spirv:NAME=value or dxil:NAME=value")
+    caching = parser.add_mutually_exclusive_group()
+    caching.add_argument("--cache", type=Path, help="Reusable compilation directory outside the project")
+    caching.add_argument("--no-cache", action="store_true", help="Bypass persistent compilation results")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--candidate", type=Path, help="Prepare a mirrored tree outside the project")
     mode.add_argument("--check", action="store_true", help="Check every requested output without writing it")
@@ -245,7 +286,9 @@ def main():
     args = parser.parse_args()
     try:
         build(args.project, args.bin, args.manifest, args.backend, content=args.content,
-              candidate=args.candidate, check=args.check, check_generated=args.check_generated)
+              candidate=args.candidate, check=args.check, check_generated=args.check_generated,
+              cache=None if args.no_cache else args.cache or Path(os.getenv("LOCALAPPDATA", tempfile.gettempdir()))
+              / "CascadedEngine/ShaderCache", includes=args.include, defines=args.define)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 

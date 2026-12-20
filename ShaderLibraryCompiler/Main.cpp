@@ -133,6 +133,49 @@ namespace
 		}
 	};
 
+
+	std::string Dictionary(std::map<std::string, std::string> const& items)
+	{
+		std::string result = "{";
+		for (auto const& [name, value] : items)
+		{
+			if (result.size() > 1) result += ',';
+			result += layout_json::Writer{}.Quote(name) + ":" + layout_json::Writer{}.Quote(value);
+		}
+		return result + "}";
+	}
+
+	void Report(shader_build::Report const& event)
+	{
+		size_t entries = 0, layouts = 0;
+		for (auto const& item : event.trace.targets)
+		{
+			entries += item.entryCalls.size();
+			layouts += item.layoutCalls;
+		}
+		std::cout << "\nShaderBuild report {\"module\":" << JsonPath(event.module)
+			<< ",\"target\":\"" << shader_build::Label(event.target) << "\",\"hit\":" << (event.hit ? "true" : "false")
+			<< ",\"key\":\"" << event.key << "\",\"reason\":" << layout_json::Writer{}.Quote(event.reason)
+			<< ",\"toolchain\":" << layout_json::Writer{}.Quote(event.toolchain)
+			<< ",\"links\":" << event.trace.links << ",\"layouts\":" << layouts << ",\"entries\":" << entries
+			<< ",\"files\":" << Dictionary(event.trace.files) << '}' << std::endl;
+	}
+
+	void Host(IShaderCompilerManager& manager, Backend& backend, char** argv)
+	{
+		std::string name(argv[2]);
+		if (name != "Vulkan" && name != "D3D12") throw std::invalid_argument("Unknown host backend");
+		bool vk = name == "Vulkan";
+		auto target = vk ? EShaderTargetType::eSpirV : EShaderTargetType::eDXIL;
+		shader_build::Request request{argv[3], {target}};
+		request.cache = argv[5];
+		request.report = Report;
+		auto result = shader_build::Compile(manager, request);
+		auto file = fs::path(argv[4]) / (name + "ShaderLibrary.shLib");
+		auto assemble = backend.Load(vk);
+		shader_build::Publish({{result.front(), file, assemble}});
+	}
+
 	struct Digests
 	{
 		std::string artifact, projection, assembled;
@@ -173,8 +216,20 @@ namespace
 		if (!root.is_absolute() || !fs::is_directory(root)) throw std::runtime_error("Expected absolute content directory");
 		shader_build::Request request{fs::canonical(root), {target}};
 		request.runtime = mode == "library";
+		request.report = Report;
 		for (int i = 8; i < argc; ++i)
 		{
+			std::string option(argv[i]);
+			if (option.starts_with("--cache=")) { request.cache = option.substr(8); continue; }
+			if (option.starts_with("--include=")) { request.includes.emplace_back(option.substr(10)); continue; }
+			if (option.starts_with("--define="))
+			{
+				auto split = option.find('=', 9);
+				if (split == std::string::npos || split == 9 || split + 1 == option.size())
+					throw std::invalid_argument("Expected --define=NAME=VALUE");
+				request.macros.emplace(option.substr(9, split - 9), option.substr(split + 1));
+				continue;
+			}
 			auto relative = ModulePath(request.root, argv[i]);
 			if (request.parameters.insert(relative.generic_string()).second && !request.runtime)
 				request.modules.push_back(relative);
@@ -191,7 +246,7 @@ namespace
 		{
 			auto const& module = library.modules[i];
 			auto const& item = module.artifact;
-			if (!item.macros.empty() || item.result.targetType != target || item.layout.target != shader_build::Label(target) ||
+			if (item.macros != request.macros || item.result.targetType != target || item.layout.target != shader_build::Label(target) ||
 				item.modules.size() != 1 || item.modules.front() != (request.root / module.name).generic_string())
 				throw std::runtime_error("Unexpected shader artifact for " + module.name);
 			digests[i].artifact = ArtifactDigest(module);
@@ -212,7 +267,7 @@ namespace
 			if (i) index += ',';
 			auto const& item = digests[i];
 			index += "{\"module\":" + JsonPath(library.modules[i].name) + ",\"target\":\"" + shader_build::Label(target) +
-				"\",\"macros\":{},\"artifact\":\"" + item.artifact + "\",\"projection\":\"" + item.projection +
+				"\",\"macros\":" + Dictionary(library.macros) + ",\"artifact\":\"" + item.artifact + "\",\"projection\":\"" + item.projection +
 				"\",\"assembled\":\"" + item.assembled + "\"}";
 		}
 		index += "]}\n";
@@ -224,8 +279,9 @@ namespace
 int main(int argc, char** argv)
 {
 	bool layout = argc > 1 && std::string_view(argv[1]) == "--reflect";
+	bool host = argc > 1 && std::string_view(argv[1]) == "--host";
 	bool project = argc > 1 && std::string_view(argv[1]) == "--project";
-	if (project ? argc < 8 : argc != (layout ? 6 : 4))
+	if (project ? argc < 8 : argc != ((layout || host) ? 6 : 4))
 	{
 		std::cerr << "ShaderLibraryCompiler <backend> <content> <output> or "
 		             "--reflect <spirv|dxil> <content> <relative.slang> <output.json> or "
@@ -237,21 +293,22 @@ int main(int argc, char** argv)
 	modules.AddModule("ShaderCompilerSlang");
 	modules.LinkModules();
 	auto* compiler = static_cast<cacore::IModuleManager&>(modules).GetInstance<ShaderCompilerSlang::IShaderCompilerManager>();
-	if (layout || project)
+	if (layout || project || host)
 	{
 		// Keep the DLL loaded through exception handling, including destruction of DLL exceptions.
 		Backend assembler;
 		try
 		{
 			if (!compiler) throw std::runtime_error("No shader compiler");
-			if (project) Project(*compiler, assembler, argc, argv);
+			if (host) Host(*compiler, assembler, argv);
+			else if (project) Project(*compiler, assembler, argc, argv);
 			else Reflect(*compiler, argv);
 			return 0;
 		}
 		catch (const std::exception& error)
 		{
-			std::cerr << (project ? "Project build failed for " : "Reflection failed for ")
-				<< argv[project ? 3 : 4] << " (" << argv[2] << "): " << error.what() << '\n';
+			std::cerr << ((project || host) ? "Project build failed for " : "Reflection failed for ")
+				<< argv[(project || host) ? 3 : 4] << " (" << argv[2] << "): " << error.what() << '\n';
 			return 1;
 		}
 	}

@@ -78,7 +78,7 @@ endif()
 add_subdirectory ("Interface/IOManager")
 add_subdirectory ("Interface/RenderInterface")
 add_subdirectory ("Interface/ShaderCompiler")
-add_library(ShaderBuild STATIC ShaderBuild/ShaderBuild.cpp)
+add_library(ShaderBuild STATIC ShaderBuild/ShaderBuild.cpp ShaderBuild/Cache.cpp)
 target_include_directories(ShaderBuild PUBLIC ShaderBuild)
 target_link_libraries(ShaderBuild PUBLIC Rendering ShaderCompiler)
 
@@ -115,7 +115,7 @@ target_link_libraries(ShaderLibraryCompiler PRIVATE CACore Rendering ShaderBuild
 add_dependencies(ShaderLibraryCompiler ShaderCompilerSlang)
 
 add_executable(ShaderSpirvProbe EXCLUDE_FROM_ALL Test/ShaderParameters/SpirvProbe.cpp)
-target_link_libraries(ShaderSpirvProbe PRIVATE CACore Rendering ShaderSpirv)
+target_link_libraries(ShaderSpirvProbe PRIVATE CACore Rendering ShaderSpirv ShaderBuild)
 add_dependencies(ShaderSpirvProbe ShaderCompilerSlang)
 add_executable(ShaderArtifactProbe EXCLUDE_FROM_ALL Test/ShaderParameters/ArtifactProbe.cpp)
 target_link_libraries(ShaderArtifactProbe PRIVATE CACore Rendering)
@@ -127,25 +127,32 @@ add_dependencies(ShaderBuildProbe ShaderCompilerSlang)
 # the Editor library so an empty editor project needs only that library.
 set(present_shader_root "${CMAKE_CURRENT_SOURCE_DIR}/Rendering/Resources")
 set(editor_shader_root "${CMAKE_CURRENT_BINARY_DIR}/editor-shader-input")
-configure_file(IMGUIContext/Resources/Shaders/Imgui.slang "${editor_shader_root}/Shaders/Imgui.slang" COPYONLY)
-configure_file(Rendering/Resources/Shaders/ViewportCopy.slang "${editor_shader_root}/Shaders/ViewportCopy.slang" COPYONLY)
+# An added higher-priority include or a same-timestamp edit cannot be represented by
+# a list of previously successful inputs. Always enter the content-aware check.
+add_custom_target(EditorShaderInputs
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${editor_shader_root}/Shaders"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${CMAKE_CURRENT_SOURCE_DIR}/IMGUIContext/Resources/Shaders/Imgui.slang"
+          "${present_shader_root}/Shaders/ViewportCopy.slang" "${editor_shader_root}/Shaders"
+  VERBATIM)
 function(add_host_shaders library source_root)
   set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}Shaders")
+  add_custom_target(${library}ShaderLibraries ALL)
   foreach(backend IN ITEMS Vulkan D3D12)
-    set(file "${output}/${backend}ShaderLibrary.shLib")
-    set(manifest "${output}.shader-manifests/${backend}ShaderLibrary.shLib.manifest")
-    add_custom_command(OUTPUT "${file}" "${manifest}"
-      COMMAND ShaderLibraryCompiler "$<TARGET_FILE:${backend}RenderBackend>" "${source_root}" "${output}"
-      DEPENDS ShaderLibraryCompiler ShaderCompilerSlang ${backend}RenderBackend ${ARGN}
+    add_custom_target(${library}${backend}Shaders
+      COMMAND ShaderLibraryCompiler --host "${backend}" "${source_root}" "${output}"
+              "${CMAKE_CURRENT_BINARY_DIR}/shader-cache"
+      BYPRODUCTS "${output}/${backend}ShaderLibrary.shLib"
+                 "${output}.shader-manifests/${backend}ShaderLibrary.shLib.manifest"
       WORKING_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
       VERBATIM)
-    list(APPEND products "${file}" "${manifest}")
+    add_dependencies(${library}${backend}Shaders ShaderLibraryCompiler ShaderCompilerSlang ${backend}RenderBackend ${ARGN})
+    add_dependencies(${library}ShaderLibraries ${library}${backend}Shaders)
   endforeach()
-  add_custom_target(${library}ShaderLibraries ALL DEPENDS ${products})
   add_dependencies(GPUBackendTester ${library}ShaderLibraries)
 endfunction()
-add_host_shaders(Editor "${editor_shader_root}" "${editor_shader_root}/Shaders/Imgui.slang" "${editor_shader_root}/Shaders/ViewportCopy.slang")
-add_host_shaders(Presentation "${present_shader_root}" "${present_shader_root}/Shaders/ViewportCopy.slang")
+add_host_shaders(Editor "${editor_shader_root}" EditorShaderInputs)
+add_host_shaders(Presentation "${present_shader_root}")
 add_subdirectory ("Test/CoreTests")
 add_subdirectory ("Test/TaskSchedulerTests")
 add_subdirectory ("Test/ProfilerTests")

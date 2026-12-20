@@ -1,4 +1,5 @@
-#include "ShaderBuild.h"
+#include "Cache.h"
+#include <sha256.h>
 #include <ShaderLibraryMount.h>
 #include <ShaderStageName.h>
 #include <Windows.h>
@@ -60,7 +61,7 @@ namespace shader_build
         }
 
         Module CompileOne(IShaderCompilerManager& manager, Request const& request,
-            Library const& library, std::string const& name, ShaderCompileMode mode)
+            Library const& library, std::string const& name, ShaderCompileMode mode, Trace& trace)
         {
             auto compiler = manager.AquireShaderCompilerShared();
             if (!compiler) throw std::runtime_error("No shader compiler available");
@@ -74,7 +75,7 @@ namespace shader_build
             compiler->EnableDebugInfo();
             compiler->SetTarget(library.target);
             auto artifacts = compiler->CompileArtifacts(mode);
-            auto trace = compiler->GetCompileTrace();
+            trace = compiler->GetCompileTrace();
             std::cout << "ShaderBuild compile " << Label(library.target) << " " << name << " links=" << trace.links;
             for (auto const& [key, value] : library.macros) std::cout << " " << key << "=" << value;
             for (auto const& event : trace.targets)
@@ -82,7 +83,86 @@ namespace shader_build
             std::cout << std::endl;
             if (compiler->HasError() || artifacts.size() != 1)
                 throw std::runtime_error(name + " (" + Label(library.target) + "): " + compiler->GetDiagnostics().c_str());
-            return {name, std::move(artifacts.front()), std::move(trace)};
+            return {name, std::move(artifacts.front()), trace};
+        }
+
+        std::string Identity(Request const& request, Library const& library, std::string const& name,
+            ShaderCompileMode mode, std::string const& toolchain)
+        {
+            SHA256 hash;
+            auto field = [&](std::string const& value) {
+                auto size = std::to_string(value.size()) + ":";
+                hash.add(size.data(), size.size());
+                hash.add(value.data(), value.size());
+            };
+            field("shader-build-v1");
+            field(toolchain);
+            field(fs::current_path().generic_string());
+            field(library.root.generic_string());
+            field(name);
+            field(Label(library.target));
+            field(std::to_string(static_cast<int>(mode)));
+            field(std::to_string(request.includes.size()));
+            for (auto const& path : request.includes)
+                field((library.root / path).lexically_normal().generic_string());
+            for (auto const& [macro, value] : library.macros)
+            {
+                field(macro);
+                field(value);
+            }
+            return hash.getHash();
+        }
+
+        Module Resolve(IShaderCompilerManager& manager, Request const& request, Library const& library,
+            std::string const& name, ShaderCompileMode mode, std::string const& toolchain)
+        {
+            Report event{library.target, name, Identity(request, library, name, mode, toolchain), "disabled", toolchain};
+            bool reusable = !request.cache.empty() && !toolchain.empty();
+            Module output;
+            if (reusable && cache::Read(request.cache, event.key, output, event.reason))
+            {
+                auto const& item = output.artifact;
+                if (output.name == name && item.result.targetType == library.target &&
+                    item.layout.target == Label(library.target) && item.macros == library.macros &&
+                    item.modules == std::vector<std::string>{(library.root / name).generic_string()} &&
+                    (mode == ShaderCompileMode::Runtime) == item.parameterLayout.empty() &&
+                    (mode == ShaderCompileMode::Parameters) == item.result.programs.empty())
+                {
+                    event.hit = true;
+                    event.reason = "hit";
+                    event.trace = output.trace;
+                    if (request.report) request.report(event);
+                    std::cout << "ShaderBuild hit " << Label(library.target) << " " << name << std::endl;
+                    return output;
+                }
+                event.reason = "cached artifact mismatch";
+            }
+            if (!request.cache.empty() && toolchain.empty()) event.reason = "unknown toolchain";
+            try
+            {
+                output = CompileOne(manager, request, library, name, mode, event.trace);
+                if (!event.trace.uncacheable.empty())
+                    event.reason = event.trace.uncacheable;
+                else if (reusable)
+                    cache::Store(request.cache, event.key, output);
+            }
+            catch (std::exception const& error)
+            {
+                event.reason = "failed: " + std::string(error.what());
+                if (request.report) request.report(event);
+                throw;
+            }
+            if (request.report) request.report(event);
+            return output;
+        }
+    }
+
+    void VerifyDependencies(Library const& library)
+    {
+        for (auto const& module : library.modules)
+        {
+            auto reason = cache::Changed(module.trace);
+            if (!reason.empty()) throw std::runtime_error(std::string(Label(library.target)) + " " + module.name + ": input changed: " + reason);
         }
     }
 
@@ -91,6 +171,16 @@ namespace shader_build
         if (request.library.empty() || request.targets.empty())
             throw std::invalid_argument("Expected a library and shader targets");
         auto root = fs::canonical(request.root);
+        if (!request.cache.empty())
+        {
+            auto directory = fs::weakly_canonical(fs::absolute(request.cache));
+            for (; !directory.empty(); directory = directory.parent_path())
+            {
+                if (fs::exists(directory) && fs::equivalent(root, directory))
+                    throw std::invalid_argument("Shader cache must be outside the shader source tree");
+                if (directory == directory.root_path()) break;
+            }
+        }
         auto names = Discover(root, request.modules);
         auto macros = request.macros;
         std::erase_if(macros, [](auto const& entry) { return entry.second.empty(); });
@@ -104,16 +194,20 @@ namespace shader_build
             Label(target);
             if (!targets.insert(target).second) continue;
             Library lib{root, target, request.library, macros};
+            auto toolchain = request.cache.empty() ? std::string{} : manager.CompilerIdentity(target);
             for (auto const& name : names)
             {
                 auto id = name.generic_string();
                 auto mode = !request.runtime ? ShaderCompileMode::Parameters :
                     request.parameters.contains(id) ? ShaderCompileMode::Combined : ShaderCompileMode::Runtime;
-                lib.modules.push_back(CompileOne(manager, request, lib, id, mode));
+                lib.modules.push_back(Resolve(manager, request, lib, id, mode, toolchain));
             }
             if (request.runtime && !lib.modules.empty()) Validate(lib, target);
+            lib.verifyInputs = !request.cache.empty() || request.report;
             result.push_back(std::move(lib));
         }
+        for (auto const& library : result)
+            if (library.verifyInputs) VerifyDependencies(library);
         return result;
     }
 
@@ -216,10 +310,16 @@ namespace shader_build
             files.push_back({ShaderManifestPath(candidate), manifest, stage->root / "old-manifest"});
         }
         for (auto& file : files) file.Prepare();
+        auto verify = [&] {
+            for (auto const& output : outputs)
+                if (output.library.verifyInputs) VerifyDependencies(output.library);
+        };
+        verify();
         size_t installed = 0;
         try
         {
             for (; installed < files.size(); ++installed) files[installed].Install();
+            verify();
         }
         catch (std::exception const& error)
         {

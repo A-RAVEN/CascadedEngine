@@ -54,6 +54,11 @@ namespace layout_json
             output += '}';
         }
     public:
+        std::string Quote(std::string const& text)
+        {
+            Write(text);
+            return std::move(output);
+        }
         std::string Encode(Layout const& layout)
         {
             Write(layout);

@@ -12,7 +12,7 @@ namespace multi_parameters
 
     void Check(bool condition, std::string const& message)
     {
-        if (!condition) throw std::runtime_error("TestMultiBackendParameters: " + message);
+        if (!condition) throw std::runtime_error("Dual backend parameters: " + message);
     }
 
     void Sources(TestContext& ctx, fs::path const& root)
@@ -45,22 +45,36 @@ namespace multi_parameters
         TaskScheduler* scheduler;
         char const* name;
         uint8_t marker;
-        Artifact a, b;
+        Artifact a{}, b{};
         ShaderLibraryVersion old, current;
 
-        Side(TestContext& ctx, bool vulkan, TaskScheduler* tasks, fs::path const& root)
+        enum class Fixture { Reload, Cached };
+        Side(TestContext& ctx, bool vulkan, TaskScheduler* tasks, fs::path const& root, Fixture fixture = Fixture::Reload)
             : vk(vulkan), backend(*ShaderObjectBackend(ctx, vk)), mounts(dynamic_cast<IShaderLibraryMounts&>(backend)),
               scheduler(tasks), name(vk ? "RenderBackend_Vulkan" : "RenderBackend_D3D12"), marker(vk ? 193 : 223)
         {
-            auto module = GetModuleHandleW(vk ? L"VulkanRenderBackend.dll" : L"D3D12RenderBackend.dll");
-            auto* compiler = ctx.pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>();
-            Check(module && compiler, "missing compiler or backend");
-            a = shader_version_tests::Compile(module, compiler, root, vk, false);
-            b = shader_version_tests::Compile(module, compiler, root, vk, true);
+            if (fixture == Fixture::Cached)
+            {
+                a.file = root / (vk ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
+                CheckShaderLibraryVersion(a.file, "shLib-v3");
+                a.digest = HashFileHex(a.file);
+                Check(a.digest.size() == 64, "missing digest for " + a.file.string());
+            }
+            else
+            {
+                auto module = GetModuleHandleW(vk ? L"VulkanRenderBackend.dll" : L"D3D12RenderBackend.dll");
+                auto* compiler = ctx.pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>();
+                Check(module && compiler, "missing compiler or backend");
+                a = shader_version_tests::Compile(module, compiler, root, vk, false);
+                b = shader_version_tests::Compile(module, compiler, root, vk, true);
+                Check(a.digest != b.digest, "identical reload fixtures");
+            }
             auto mounted = mounts.MountShaderLibrary(library, a.file, ShaderManifestPath(a.file));
-            Check(mounted && mounted.digest == a.digest && a.digest != b.digest, "mount " + mounted.error);
+            Check(mounted && mounted.digest == a.digest, "mount " + a.file.string() + " " + mounted.error);
             old = current = mounts.AcquireShaderLibrary(library);
             Verify();
+            if (fixture == Fixture::Cached)
+                CA_LOG("[dual] mounted {} file={} digest={}", name, a.file.string(), mounted.digest);
         }
 
         void Verify() const
@@ -326,6 +340,23 @@ namespace multi_parameters
         Read(second, Record(second), true, "C++", "retry-B");
         Read(second, Borrow(Tick(host, "retry"), false), true, "C#", "retry-B");
     }
+}
+
+static void TestCachedShaderLibraries(TestContext& ctx)
+{
+    using namespace multi_parameters;
+    fs::path assets = EnvTextA("CASCADED_CACHED_SHADER_ASSETS");
+    Check(fs::is_directory(assets), "CASCADED_CACHED_SHADER_ASSETS must point to existing CAAssets");
+    auto* vk = ShaderObjectBackend(ctx, true);
+    auto* dx = ShaderObjectBackend(ctx, false);
+    Check(vk && dx && vk != dx, "missing named backends");
+    Check(!ctx.pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>(), "unexpected compiler");
+    auto scheduler = ctx.pThreadManager->NewScheduler();
+    bool firstVk = ctx.backendName == "vulkan";
+    Side first(ctx, firstVk, scheduler.get(), assets, Side::Fixture::Cached);
+    Side second(ctx, !firstVk, scheduler.get(), assets, Side::Fixture::Cached);
+    Read(first, Record(first), false, "C++", "cached");
+    Read(second, Record(second), false, "C++", "cached");
 }
 
 static void TestMultiBackendParameters(TestContext& ctx)

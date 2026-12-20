@@ -1089,7 +1089,8 @@ def build_managed(with_render_fixtures: bool = False) -> None:
                                   ("RenderGallery", ["ShaderParameters.json"])):
             command = [sys.executable, "-B", PROJECT_DIR / "Tools/build_project_shaders.py",
                        PROJECT_DIR / "Samples" / sample, "--bin", BUILD_DIR / "bin",
-                       "--backend", "vulkan", "--backend", "d3d12", "--check-generated"]
+                       "--backend", "vulkan", "--backend", "d3d12", "--check-generated",
+                       "--cache", BUILD_DIR / "shader-cache"]
             for manifest in manifests:
                 command.extend(["--manifest", manifest])
             subprocess.run(command, cwd=PROJECT_DIR, check=True)

@@ -173,6 +173,62 @@ namespace
         reject("invalid shader entry", [](Artifact& item) { item.result.programs[1] = item.result.programs[0]; });
     }
 
+    void CheckLiveInputs(IShaderCompilerManager& manager, Path const& work, Path const& fixtures,
+        Assemble vulkan, Assemble d3d12, Files const& original)
+    {
+        auto left = work / "left", right = work / "right";
+        auto seed = [&] { WriteFixture(left, names[0], fixtures / "Typed.slang"); };
+        seed();
+        WriteFixture(right, names[0], fixtures / "Typed.slang");
+        auto source = left / names[0];
+        auto change = [&] {
+            std::ofstream out(source, std::ios::app);
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            out << "\n// changed during batch\n";
+            out.close();
+        };
+        auto reason = "spirv " + names[0].generic_string() + ": input changed: dependency changed: " + source.generic_string();
+        Request request{left, {vk, dx}, {names[0]}, {}, variant};
+        request.cache = work / "cache";
+        Compile(manager, request);
+        bool edit = false;
+        size_t events = 0;
+        request.report = [&](Report const& event) {
+            Require(event.hit && !event.trace.links && event.trace.targets.empty() &&
+                event.module == names[0].generic_string() && event.target == request.targets.at(events),
+                "Wrong target or trace on hot lookup");
+            if (++events == 2 && edit) change();
+        };
+        auto hot = Compile(manager, request);
+        Require(events == 2, "Missing hot events");
+        edit = true;
+        events = 0;
+        Reject(reason, [&] { Compile(manager, request); });
+        Require(events == 2, "Last target callback did not edit the input");
+        seed();
+        request.report = {};
+        request.root = right;
+        request.targets = {dx};
+        auto other = Compile(manager, request);
+        Batch pair{hot.front(), other.front()};
+        auto expected = Build(work / "live-expected/assets", pair, vulkan, d3d12);
+        for (auto const& [file, bytes] : original)
+            Require(expected.at(file) != bytes, "Unchanged live fixture: " + file.string());
+        auto output = work / "installed/assets";
+        bool assembled = false;
+        Reject(reason, [&] {
+            Publish({{pair[0], output / vkFile, vulkan}, {pair[1], output / dxFile, [&](auto const& lib, auto const& file) {
+                d3d12(lib, file);
+                assembled = true;
+                change();
+            }}});
+        });
+        Require(assembled && Snapshot(output) == original, "Failed to preserve both live libraries");
+        seed();
+        Require(Build(output, pair, vulkan, d3d12) == expected, "Live retry failed");
+        std::cout << "Both hot reports verified, stale batch rejected before return and install, retry matched" << std::endl;
+    }
+
     void CheckRollback(Path const& output, Batch const& b, Assemble vulkan, Assemble d3d12, Files const& expected)
     {
         auto before = Snapshot(output);
@@ -258,6 +314,8 @@ int main(int argc, char** argv)
         for (auto const& [path, bytes] : original)
             Require(expected.at(path) != bytes, "A and B are identical for " + path.string());
         CheckRejections(installed, b, assembleVk, assembleDx, original);
+        CheckLiveInputs(*manager, work, fixtures, assembleVk, assembleDx, original);
+        Require(Build(installed, a, assembleVk, assembleDx) == original, "Cannot restore offline fixture");
         CheckRollback(installed, b, assembleVk, assembleDx, expected);
         auto partial = work / "partial/assets";
         Build(partial, {a[1]}, nullptr, assembleDx);

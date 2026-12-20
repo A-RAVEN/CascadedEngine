@@ -2,6 +2,7 @@
 // programs seen by the real importer, or replace one after normal lowering.
 #include <CACore/CAModuleManager.h>
 #include <Compiler.h>
+#include <ShaderBuild.h>
 #include <ShaderSpirv.h>
 #include <Windows.h>
 #include <filesystem>
@@ -34,7 +35,9 @@ namespace
     struct Capture final : IShaderCompiler
     {
         castl::shared_ptr<IShaderCompiler> compiler;
-        fs::path directory, replacement;
+        fs::path directory, replacement, staleSource;
+        unsigned compiles = 0;
+        unsigned linksBeforeEdit = 0;
 
         void AddInlcudePath(char const* path) override { compiler->AddInlcudePath(path); }
         void SetTarget(EShaderTargetType t) override { compiler->SetTarget(t); }
@@ -53,8 +56,25 @@ namespace
 
         std::vector<ShaderCompileArtifact> CompileArtifacts(ShaderCompileMode mode) override
         {
+            ++compiles;
             auto items = compiler->CompileArtifacts(mode);
-            for (auto& item : items) CapturePrograms(item.result);
+            if (staleSource.empty())
+            {
+                for (auto& item : items) CapturePrograms(item.result);
+                return items;
+            }
+            auto const& trace = compiler->GetCompileTrace();
+            if (compiler->HasError() || items.size() != 1 || items.front().result.targetType != EShaderTargetType::eSpirV ||
+                items.front().result.programs.empty() || items.front().result.programs.front().data.empty() ||
+                trace.links != 1 || !trace.uncacheable.empty())
+                throw std::runtime_error("Expected a cacheable SPIR-V program before editing: " +
+                    trace.uncacheable + " " + compiler->GetDiagnostics().c_str());
+            // Compiler bytes and trace are complete, but ShaderBuild has not seen either yet.
+            std::ofstream out(staleSource, std::ios::app);
+            out.exceptions(std::ios::badbit | std::ios::failbit);
+            out << "\n// stale probe after code generation\n";
+            out.close();
+            linksBeforeEdit = trace.links;
             return items;
         }
         ShaderCompileTrace const& GetCompileTrace() const override { return compiler->GetCompileTrace(); }
@@ -90,11 +110,39 @@ namespace
 
     struct Manager final : IShaderCompilerManager
     {
+        IShaderCompilerManager& real;
         Capture capture;
+        explicit Manager(IShaderCompilerManager& manager) : real(manager)
+        {
+            capture.compiler = real.AquireShaderCompilerShared();
+            if (!capture.compiler) throw std::runtime_error("No compiler available");
+        }
+        std::string CompilerIdentity(EShaderTargetType target) override { return real.CompilerIdentity(target); }
         IShaderCompiler* AquireShaderCompiler() override { return &capture; }
         void ReturnShaderCompiler(IShaderCompiler*) override {}
         void InitializePoolSize(uint32_t) override {}
     };
+
+    int Stale(Manager& proxy, fs::path const& root, fs::path const& cache)
+    {
+        if (!root.is_absolute() || !cache.is_absolute() || !fs::is_regular_file(root / "Probe.slang"))
+            throw std::runtime_error("Expected --stale absolute-source-root-with-Probe.slang absolute-cache");
+        proxy.capture.staleSource = root / "Probe.slang";
+        try
+        {
+            shader_build::Compile(proxy, {.root = root, .targets = {shader_build::Target::eSpirV}, .cache = cache});
+        }
+        catch (std::exception const& error)
+        {
+            if (proxy.capture.compiles != 1 || proxy.capture.linksBeforeEdit != 1 ||
+                std::string_view(error.what()).find("changed") == std::string_view::npos)
+                throw;
+            std::cout << "stale rejected compiles=" << proxy.capture.compiles << " links=" << proxy.capture.linksBeforeEdit
+                      << " " << error.what() << std::endl;
+            return 0;
+        }
+        throw std::runtime_error("Expected rejection of stale Probe.slang");
+    }
 }
 
 int main(int argc, char** argv)
@@ -113,18 +161,21 @@ int main(int argc, char** argv)
             shader_spirv::Validate(Read(argv[2]));
             return 0;
         }
-        if ((argc != 6 && argc != 7) || std::string_view(argv[1]) != "--capture")
-            throw std::runtime_error("Expected --capture backend content assets capture-dir [second-program]");
+        bool stale = argc == 4 && std::string_view(argv[1]) == "--stale";
+        if (!stale && ((argc != 6 && argc != 7) || std::string_view(argv[1]) != "--capture"))
+            throw std::runtime_error("Expected --capture backend content assets capture-dir [second-program] "
+                "or --stale absolute-source-root absolute-cache");
         cacore::CAModuleManager modules;
         modules.AddModule("ShaderCompilerSlang");
         modules.LinkModules();
         auto* compiler = static_cast<cacore::IModuleManager&>(modules).GetInstance<IShaderCompilerManager>();
+        if (!compiler) throw std::runtime_error("Missing shader compiler");
+        Manager proxy(*compiler);
+        if (stale) return Stale(proxy, argv[2], argv[3]);
         HMODULE backend = LoadLibraryA(argv[2]);
         using Compile = bool (*)(IShaderCompilerManager*, char const*, char const*);
         auto publish = backend ? reinterpret_cast<Compile>(GetProcAddress(backend, "CompileShaderLibrary")) : nullptr;
-        if (!publish || !compiler) throw std::runtime_error("Missing backend or compiler");
-        Manager proxy;
-        proxy.capture.compiler = compiler->AquireShaderCompilerShared();
+        if (!publish) throw std::runtime_error("Missing backend");
         proxy.capture.directory = argv[5];
         fs::create_directories(proxy.capture.directory);
         if (argc == 7) proxy.capture.replacement = argv[6];

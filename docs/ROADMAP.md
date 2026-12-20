@@ -296,7 +296,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S12 ✅ | `lower-nested-slang-resource-arrays` | S6、S8、S10 | 保留两层资源索引，规范化 Vulkan 定长资源数组。multi、mixed 两端各验证 88 个新增像素，逐入口拒绝非法字节、绑定及阶段错配。 |
 | S13 ✅ | `verify-multi-backend-shader-parameters` | S8.5、S9、S10、S11、S12 | C++ 与 C# 在同一进程按 160/140 步长绘制。换代与释放互相隔离，Mesh3D 迁移后两端图像一致，历史库和异路径项目继续可用。 |
 
-#### S14～S18 · Shader 编译、增量构建与编辑器重载（已完成 S14～S16）
+#### S14～S18 · Shader 编译、增量构建与编辑器重载（已完成 S14～S17）
 
 本批按 S14 → S15 → S16 → S17 → S18 顺序推进。S16 完成单次构建内的编译复用，S17 让复用跨越多次构建，S18 以开发者保存文件后在同一编辑器会话看到画面更新为交付目标。
 
@@ -305,13 +305,13 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | S14 ✅ | [`unify-shader-compile-artifacts`](../openspec/changes/archive/2026-12-20-unify-shader-compile-artifacts/proposal.md) | S13 | 统一一次编译交付的入口字节码、运行时反射和参数布局。编译器归还后仍能使用结果。 |
 | S15 ✅ | [`centralize-shader-library-builds`](../openspec/changes/archive/2026-12-20-centralize-shader-library-builds/proposal.md) | S14 | 由 ShaderBuild 统一收集和编译模块，两端各自装配库，保留原命令、库格式和发布校验。 |
 | S16 ✅ | [`share-shader-artifacts-with-codegen`](../openspec/changes/archive/2026-12-20-share-shader-artifacts-with-codegen/proposal.md) | S15 | 让项目 CodeGen 和库装配复用同一批结果。Mesh3D 双清单与双库冷构建只需每个目标各编译一次 SceneColor。 |
-| S17 | [`cache-shader-build-dependencies`](../openspec/changes/cache-shader-build-dependencies/proposal.md) | S16 | 跨进程复用依赖与编译结果。无变化时零次 Slang 编译，改动传递依赖只重编受影响项。 |
+| S17 ✅ | [`cache-shader-build-dependencies`](../openspec/changes/archive/2026-12-20-cache-shader-build-dependencies/proposal.md) | S16 | 跨进程复用依赖与编译结果。无变化时零次 Slang 编译，改动传递依赖只重编受影响项。 |
 | S18 | [`reload-project-shaders-in-editor`](../openspec/changes/reload-project-shaders-in-editor/proposal.md) | S17 | 保持编辑器和工程打开，保存后自动编译、反射、生成并重载。按需重编 C#，各参与后端与脚本一致切换，失败保留旧版。 |
 
 **S14～S17 编译与复用验收**
 
-- [ ] 目前 CodeGen 和资源导入会各自编译同一份 Shader。让同一模块、同一变体在每个目标上只编译一次。C++ / C# CodeGen 读取该次编译的反射数据，资源导入将配套的字节码和反射数据写入 `.shLib`。SPIR-V 与 DXIL 各自保留原生布局。
-- [ ] 用实际编译次数验证复用效果。源文件、传递依赖、编译选项或 Slang 版本变化时，重新编译受影响的产物，核对生成代码使用的布局与对应库内的布局一致。
+- [x] 联合构建中，同一模块、同一变体在每个目标上只编译一次。C++ / C# CodeGen 读取该次编译的反射数据，资源导入将配套的字节码和反射数据写入 `.shLib`。SPIR-V 与 DXIL 各自保留原生布局。
+- [x] 用实际编译次数验证复用效果。源文件、传递依赖、编译选项或 Slang 版本变化时，重新编译受影响的产物，核对生成代码使用的布局与对应库内的布局一致。
 
 **S18 项目 Shader 在编辑器内编译和重载验收**
 

@@ -25133,10 +25133,10 @@ int main(int argc, char* argv[])
 	if (!profiler.Prepare(ctx.pModuleManager)) return EXIT_FAILURE;
 	CA_ADD_MODULE(ctx.pModuleManager, ThreadManager);
 
-	// Only this standalone case needs two devices. Keep the normal host's
-	// default-backend consumers and project import out of that process.
+	// Standalone dual-device tests bypass project import and default-backend consumers.
 	const bool dualParameters = testName == "TestMultiBackendParameters";
-	const bool dualBackend = dualParameters || testName == "TestShaderObjects" || testName == "TestShaderVersions";
+	const bool cachedLibraries = testName == "TestCachedShaderLibraries";
+	const bool dualBackend = dualParameters || cachedLibraries || testName == "TestShaderObjects" || testName == "TestShaderVersions";
 	if (strcmp(backendName.c_str(), "d3d12") == 0)
 	{
 		CA_ADD_MODULE(ctx.pModuleManager, D3D12RenderBackend);
@@ -25153,7 +25153,7 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	CA_ADD_MODULE(ctx.pModuleManager, ShaderCompilerSlang);
+	if (!cachedLibraries) CA_ADD_MODULE(ctx.pModuleManager, ShaderCompilerSlang);
 	CA_ADD_MODULE(ctx.pModuleManager, WindowSystem);
 	CA_ADD_MODULE(ctx.pModuleManager, IOManager_FS);
 	CA_ADD_MODULE(ctx.pModuleManager, CAGeneralReourceSystem);

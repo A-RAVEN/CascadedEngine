@@ -641,6 +641,9 @@ namespace ShaderCompilerSlang
 	{
 		uint32_t links = 0;
 		std::vector<ShaderTargetTrace> targets;
+		// Absolute search paths mapped to lowercase SHA-256, or "" for missing candidates.
+		std::map<std::string, std::string> files;
+		std::string uncacheable;
 	};
 
 	class IShaderCompiler
@@ -674,6 +677,8 @@ namespace ShaderCompilerSlang
 		virtual IShaderCompiler* AquireShaderCompiler() = 0;
 		virtual void ReturnShaderCompiler(IShaderCompiler* compiler) = 0;
 		virtual void InitializePoolSize(uint32_t compiler_count) = 0;
+		// An empty identity disables reuse across compile tasks.
+		virtual std::string CompilerIdentity(EShaderTargetType) { return {}; }
 
 		inline castl::shared_ptr<IShaderCompiler> AquireShaderCompilerShared()
 		{

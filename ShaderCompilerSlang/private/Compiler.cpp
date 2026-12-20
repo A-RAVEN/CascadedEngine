@@ -16,9 +16,11 @@
 #include "TestPrint.h"
 #include "ParameterLayout.h"
 #include "LinkedTargetLayout.h"
+#include "DependencyFileSystem.h"
 #include <ShaderSpirv.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
+#include "ToolchainIdentity.h"
 
 
 namespace ShaderCompilerSlang
@@ -181,7 +183,6 @@ namespace ShaderCompilerSlang
 		/// </summary>
 		Slang::ComPtr<ISession> m_CompileSession;
 
-		SessionDesc m_CompileSessionDesc = {};
 		castl::vector<TargetDesc> m_TargetDescs;
 		castl::vector<castl::string> m_SearchPaths;
 		castl::map<castl::string, castl::string> m_Macros;
@@ -1377,17 +1378,19 @@ namespace ShaderCompilerSlang
 			m_ErrorList.clear();
 			m_Trace = {};
 			m_CompileSession.setNull();
+			Slang::ComPtr<DependencyFileSystem> files(new DependencyFileSystem);
 			std::vector<ShaderCompileArtifact> pending;
 			try
 			{
 				if (singleTarget && m_TargetDescs.size() != 1)
 					throw std::runtime_error("Expected one reflection target");
 				if (m_TargetDescs.empty()) throw std::invalid_argument("Missing compile target");
-				DoCompile(mode, pending);
+				DoCompile(mode, pending, files);
 				if (!HasError() && pending.size() != m_TargetDescs.size())
 					throw std::runtime_error("Incomplete target results");
 			}
 			catch (std::exception const& error) { m_ErrorList.emplace_back(error.what()); }
+			if (!files->Finish(m_CompileSession, m_Trace)) m_ErrorList.emplace_back(m_Trace.uncacheable.c_str());
 			if (!HasError())
 				m_Artifacts = std::move(pending);
 			else
@@ -1399,7 +1402,7 @@ namespace ShaderCompilerSlang
 			}
 		}
 
-		void DoCompile(ShaderCompileMode mode, std::vector<ShaderCompileArtifact>& pending)
+		void DoCompile(ShaderCompileMode mode, std::vector<ShaderCompileArtifact>& pending, ISlangFileSystem* files)
 		{
 			std::vector<const char*> searchPaths;
 			searchPaths.resize(m_SearchPaths.size());
@@ -1419,14 +1422,16 @@ namespace ShaderCompilerSlang
 				macroNames.push_back(macroDesc);
 			}
 
-			m_CompileSessionDesc.targetCount = m_TargetDescs.size();
-			m_CompileSessionDesc.targets = m_TargetDescs.data();
-			m_CompileSessionDesc.searchPathCount = searchPaths.size();
-			m_CompileSessionDesc.searchPaths = searchPaths.data();
-			m_CompileSessionDesc.preprocessorMacroCount = macroNames.size();
-			m_CompileSessionDesc.preprocessorMacros = macroNames.data();
-			m_CompileSessionDesc.compilerOptionEntryCount = m_CompilerOptionEntries.size();
-			m_CompileSessionDesc.compilerOptionEntries = m_CompilerOptionEntries.data();
+			SessionDesc sessionDesc{};
+			sessionDesc.fileSystem = files;
+			sessionDesc.targetCount = m_TargetDescs.size();
+			sessionDesc.targets = m_TargetDescs.data();
+			sessionDesc.searchPathCount = searchPaths.size();
+			sessionDesc.searchPaths = searchPaths.data();
+			sessionDesc.preprocessorMacroCount = macroNames.size();
+			sessionDesc.preprocessorMacros = macroNames.data();
+			sessionDesc.compilerOptionEntryCount = m_CompilerOptionEntries.size();
+			sessionDesc.compilerOptionEntries = m_CompilerOptionEntries.data();
 
 			Slang::ComPtr<ISlangBlob> diagnostics;
 			// Slang also returns diagnostics on success, e.g. when it splits a
@@ -1451,7 +1456,7 @@ namespace ShaderCompilerSlang
 				return success;
 			};
 			//Initialize Session
-			if (SLANG_FAILED(m_Session->createSession(m_CompileSessionDesc, m_CompileSession.writeRef())))
+			if (SLANG_FAILED(m_Session->createSession(sessionDesc, m_CompileSession.writeRef())))
 			{
 				m_ErrorList.emplace_back("Slang could not create a compilation session");
 				return;
@@ -1706,7 +1711,6 @@ namespace ShaderCompilerSlang
 
 		void ClearCompileTask()
 		{
-			m_CompileSessionDesc = {};
 			m_CompileSession.setNull();
 			m_TargetDescs.clear();
 			m_SearchPaths.clear();
@@ -1724,6 +1728,8 @@ namespace ShaderCompilerSlang
 	class ShaderCompilerManager : public IShaderCompilerManager
 	{
 	public:
+		std::string CompilerIdentity(EShaderTargetType target) override { return m_Toolchain.Identity(target); }
+		Toolchain m_Toolchain;
 
 		~ShaderCompilerManager()
 		{
