@@ -39,6 +39,7 @@ namespace Scripting.Managed
         private static volatile GameScriptVersion current;
         internal static readonly object RenderGate = new();
         internal static RenderPipelines Rendering => current?.Pipelines;
+        internal static Scene.SceneComponentRegistry Components => (initializing ?? current)?.Components;
         internal static GameModules Modules => s_readyCalls == 0 ? null : current?.Modules;
         internal static Scene.MeshRenderer CreateEditorMesh(string key)
         {

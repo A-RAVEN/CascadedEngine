@@ -64,8 +64,10 @@ public sealed class EditorModuleProbe : IGameScript
         string Alive(string version) => versions.TryGetValue(version, out var references)
             ? references.Exists(reference => reference.IsAlive).ToString() : "missing";
         string contexts = $"{Alive("A")},{Alive("Rejected")},{Alive("B")}";
+        if (Environment.GetEnvironmentVariable("CA_COMPONENT_TEST") == "1")
+            Environment.SetEnvironmentVariable("CA_COMPONENT_COLLISION_ALIVE", Alive("Collision"));
         Environment.SetEnvironmentVariable("CASCADED_GAME_MODULE_CONTEXTS", contexts);
-        if (contexts == "False,False,True")
+        if (contexts == "False,False,True" && (Environment.GetEnvironmentVariable("CA_COMPONENT_TEST") != "1" || Alive("Collision") == "False"))
             Environment.SetEnvironmentVariable("CASCADED_GAME_MODULE_COLLECT", null);
     }
 }
@@ -134,6 +136,7 @@ def main():
     parser.add_argument("--backend", choices=["vulkan", "d3d12"], required=True)
     parser.add_argument("--build-dir", type=Path, default=ROOT / "out/build/x64-debug")
     parser.add_argument("--ecs", action="store_true", help="also verify the optional ECS sample")
+    parser.add_argument("--components", action="store_true", help="exercise generated scene components and candidate rollback")
     args = parser.parse_args()
     binaries = args.build_dir.resolve() / "bin"
     scratch = ROOT / "tmp"
@@ -148,6 +151,9 @@ def main():
         "scene": {"name": "Game modules", "entities": []}}), encoding="utf-8")
     if args.ecs:
         include_ecs(project)
+    if args.components:
+        from check_scene_components import add_editor_fixtures
+        add_editor_fixtures(project)
     bootstrap = workspace / "bootstrap"
     with (workspace / "bootstrap.log").open("wb") as log:
         subprocess.run(["dotnet", "build", project / "Scripting/Game/Cascaded.Game.csproj", "--nologo",
@@ -166,6 +172,7 @@ def main():
                 "CASCADED_GAME_MODULE_COLLECT", "CASCADED_GAME_MODULE_CONTEXTS", "CASCADED_GAME_MODULE_IDLE",
                 "CASCADED_GAME_MODULE_BAD_UPDATE"):
         env.pop(key, None)
+    env["CA_COMPONENT_TEST"] = "1" if args.components else "0"
     with (workspace / "editor.log").open("wb") as log:
         result = subprocess.run([binaries / "GPUBackendTester.exe", "--backend", args.backend,
             "--test", "TestEditorAgentControl", "--headless", "3", "--report", report],
@@ -173,6 +180,12 @@ def main():
     if result.returncode or [item["status"] for item in json.loads(report.read_text(encoding="utf-8"))] != ["pass"]:
         raise SystemExit(f"{args.backend} editor (exit {result.returncode}): {workspace}")
     verify_trace(trace)
+    if args.components:
+        log = (project / "test_output/TestEditorAgentControl.log").read_text("utf-8", errors="replace")
+        for marker in ("Components after collision: A,47,11,13,17,91", "Components after repair: B,57,11,13,17,91",
+                       "Component contexts: False,False,True collision=False"):
+            assert marker in log, marker
+            print(marker)
     if args.ecs:
         events = trace.with_suffix(".ecs").read_text(encoding="utf-8").splitlines()
         expected = [f"{version} {action}" for version in "AAAAB" for action in ("start", "moved", "disposed")]

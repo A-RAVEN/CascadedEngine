@@ -22070,8 +22070,36 @@ void TestEditorAgentControl(TestContext& ctx)
 				fail("E_MODULE_FAILURE", readText("scene_play_error"));
 		}
 		SetEnvironmentVariableA("CASCADED_GAME_MODULE_FACTORY_FAILURE", nullptr);
+		bool const components = EnvTextA("CA_COMPONENT_TEST") == "1";
+		auto const sampler = project / "Packages/Sampler/Box.cs";
+		auto checkTable = [&](std::string expected) {
+			SetEnvironmentVariableA("CA_COMPONENT_CURRENT", nullptr);
+			SetEnvironmentVariableA("CA_COMPONENT_READ", "1");
+			runFrames(3);
+			if (EnvTextA("CA_COMPONENT_CURRENT") != expected || EnvTextA("CA_COMPONENT_START") != expected)
+				fail("E_COMPONENT_ACTIVE", EnvTextA("CA_COMPONENT_CURRENT") + " expected " + expected);
+		};
+		std::string repaired;
+		if (components) {
+			checkTable("A,47,11,13,17,91");
+			std::vector<unsigned char> source;
+			if (!ReadWholeFileBytes(sampler, &source)) fail("E_COMPONENT_SOURCE", sampler.string());
+			std::string collision(source.begin(), source.end());
+			repaired = collision;
+			collision.replace(collision.find("fixture.zone"), 12, "fixture.box");
+			repaired.replace(repaired.find("Layer = 47"), 10, "Layer = 57");
+			std::ofstream(sampler, std::ios::binary) << collision;
+			compile("Collision", false);
+			waitStatus("Duplicate component 'fixture.box'");
+			auto status = readText("script_compile_status");
+			for (auto provider : {"Fixture.Counter/A.BoxCollider", "Fixture.Sampler/B.BoxCollider"})
+				if (status.find(provider) == status.npos) fail("E_COMPONENT_DIAGNOSTIC", status);
+			checkTable("A,47,11,13,17,91");
+			CA_LOG("Components after collision: {} {}", EnvTextA("CA_COMPONENT_CURRENT"), status);
+		}
 		phase("recovery");
 		play();
+		if (components) std::ofstream(sampler, std::ios::binary) << repaired;
 		compile("B", false);
 		waitStatus("停止试玩后生效");
 		stop();
@@ -22080,6 +22108,13 @@ void TestEditorAgentControl(TestContext& ctx)
 		SetEnvironmentVariableA("CASCADED_GAME_MODULE_COLLECT", "1");
 		pumpUntil([&] { return EnvTextA("CASCADED_GAME_MODULE_CONTEXTS") == "False,False,True"; }, 10000,
 			"collect retired A and rejected contexts while B remains active");
+		if (components) {
+			pumpUntil([&] { return EnvTextA("CA_COMPONENT_COLLISION_ALIVE") == "False"; }, 10000, "collect collision");
+			checkTable("B,57,11,13,17,91");
+			CA_LOG("Components after repair: {}", EnvTextA("CA_COMPONENT_CURRENT"));
+			CA_LOG("Component contexts: {} collision={}", EnvTextA("CASCADED_GAME_MODULE_CONTEXTS"),
+				EnvTextA("CA_COMPONENT_COLLISION_ALIVE"));
+		}
 		phase("switch");
 		play(); stop();
 		phase("final-idle");

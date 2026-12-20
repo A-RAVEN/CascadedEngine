@@ -193,6 +193,39 @@ $env:CASCADED_GAME_ASSEMBLY = (Resolve-Path "$build\render-fixtures\Mesh3D\GameS
 <h3 id="editor-selection">Hierarchy 与 Inspector 如何配合？</h3>
 <p>Hierarchy 是当前场景的实体列表。选中行后，右侧 Inspector 显示该对象的位置。上图两个对象都叫 Diamond，编辑器用 UUID 区分它们。选中第一行并修改 X，另一行的位置保持原值。选中资产文件和选中场景实体是两个独立操作。</p>
 <p>位置的 X、Y、Z 只接受有限数值。场景名旁的星号表示当前文档有未保存的修改。已有的旋转、缩放和相机数据可以参与绘制，当前面板只能改位置。</p>
+<h3 id="scene-components">项目怎样声明场景组件？</h3>
+<p>例如把碰撞盒的大小和触发开关放在一个结构体里。项目只声明字段，编译时生成默认构造、字段访问和 JSON 读写。先准备下面这段游戏脚本。</p>
+<pre><code>using System.Numerics;
+using Scripting.Managed;
+using Scripting.Managed.Scene;
+
+[SceneComponent("game.box", Version = 1)]
+public struct BoxCollider
+{
+    public Vector3 Extents = new(1, 2, 3);
+    public bool Trigger;
+    public BoxCollider() { }
+}
+
+public sealed class Components : IGameScript, IProjectSceneComponents
+{
+    public void RegisterSceneComponents(SceneComponentRegistry registry)
+    {
+        Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
+    }
+
+    public void OnEngineReady() { }
+    public void OnStart() { }
+    public void OnUpdate(GameUpdateContext update) { }
+}</code></pre>
+<p>默认游戏程序集名为 <code>GameScripts</code>。如果声明写在单独的包里，让包也引用生成器作为分析器。在游戏工程引用这个包，再在同一个登记方法中调用包的清单，例如 <code>Cascaded.Generated.Fixture.Counter.SceneComponents.Register(registry)</code>。包和工程可以有同名结构体，稳定 ID 必须不同。ID 冲突会阻止新版本生效，编辑器保留上一版。</p>
+<p>在 <code>OnStart</code> 里可以先试着读取默认值，再修改一个副本。</p>
+<pre><code>var codec = SceneComponentRegistry.Current.Get&lt;BoxCollider&gt;();
+var box = codec.CreateDefault();
+var sensor = codec.With(box, nameof(BoxCollider.Trigger), true);
+byte[] json = codec.Encode(sensor);
+// {"Extents":[1,2,3],"Trigger":true}。原来的 box.Trigger 仍为 false。</code></pre>
+<p>公开可写字段支持 bool、int、有限 float、Vector3 和以 int 为底层类型的普通枚举。向量按 XYZ 保存，枚举保存名称，不能用数字替代。字段缺失、重复或未声明会报告组件 ID 和字段名。持久字段变化时应更新版本。场景组件只描述数据，需要物理行为时由工程把参数交给物理模块。</p>
 <h3 id="editor-camera">SceneView 怎样看场景？</h3>
 <p>下面是 Mesh3D 的预览相机操作。打开场景时相机会按模型范围取景。把指针移入 SceneView 后操作，资产列表里的滚轮用于滚动列表。</p>
 <table><thead><tr><th>操作</th><th>预览中的变化</th></tr></thead><tbody>

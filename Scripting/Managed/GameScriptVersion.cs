@@ -67,6 +67,7 @@ internal sealed class GameScriptVersion
     internal Editor.IMeshAuthoring MeshAuthoring;
     internal readonly RenderPipelines Pipelines = new();
     internal readonly GameModules Modules = new();
+    internal readonly Scene.SceneComponentRegistry Components = new();
     internal readonly ScriptWorkGroup Work = new();
     internal readonly NativeWorkers Workers = new();
     internal readonly ProfilerMarkerCache ProfilerMarkers = new();
@@ -117,8 +118,10 @@ internal sealed class GameScriptVersion
                 MeshAuthoring = authoring;
             }
             if (script is IProjectRendering rendering) rendering.RegisterPipelines(Pipelines);
+            if (script is Scene.IProjectSceneComponents source) source.RegisterSceneComponents(Components);
             if (script is IProjectModules project) project.RegisterModules(Modules);
         }
+        Components.Seal();
         Modules.Seal();
         Pipelines.Seal();
     }
@@ -142,6 +145,7 @@ internal sealed class GameScriptVersion
             catch (Exception e) { Host.LogFromEditor($"Game script disposal failed: {e.Message}"); }
         }
         Scripts.Clear();
+        Components.Retire();
         Workers.Retire();
         if (Context.IsCollectible) Context.Unload();
     }

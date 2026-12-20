@@ -425,7 +425,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
-| 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/generate-scene-component-codecs/proposal.md) | 可与 01 并行 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
+| 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/archive/2026-12-20-generate-scene-component-codecs/proposal.md) | 已归档 2026-12-20 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
 | 3D-03 | [`persist-custom-scene-components`](../openspec/changes/persist-custom-scene-components/proposal.md) | 02 | 自定义组件随实体保存，试玩隔离、重载回退和缺包保留成立，无扩展场景沿用 v1–v3。 |
 | 3D-04 | [`edit-custom-scene-components`](../openspec/changes/edit-custom-scene-components/proposal.md) | 03 | 从 Inspector 添加、编辑和移除组件，未保存参数可直接试玩，重开后值一致。 |
 
