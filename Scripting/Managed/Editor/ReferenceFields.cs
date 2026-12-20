@@ -81,7 +81,7 @@ internal sealed class ReferenceFields
         drop = Drag.Frame(ui?.EmbeddedPress() ?? 0, root, target);
     }
 
-    internal void Draw(IImGui ui, string id, string name, string expected, JsonElement current, Action<JsonElement> set)
+    internal void Draw(IImGui ui, string id, string name, string expected, JsonElement current, Action<JsonElement> set, bool allowSame = false)
     {
         var db = AssetDatabase.Current;
         string key = current.GetString();
@@ -91,7 +91,7 @@ internal sealed class ReferenceFields
             try
             {
                 if (value != null) db.ValidateReference(root, value, expected);
-                if (key != value)
+                if (key != value || allowSame)
                 {
                     set(InspectorFields.JsonDocumentValue(value == null ? "null" : "\"" + JsonEncodedText.Encode(value) + "\""));
                     LastValue = value ?? "-";

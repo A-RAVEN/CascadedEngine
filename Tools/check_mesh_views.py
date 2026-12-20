@@ -49,7 +49,7 @@ def instrument(file, pairs):
     file.write_text(source, encoding="utf-8")
 
 
-def prepare(work, binaries):
+def prepare(work, binaries, extra=None):
     project = work / "project"
     shutil.copytree(SAMPLE, project, ignore=shutil.ignore_patterns(
         "obj", "bin", "CAAssets", "CAAssets.shader-manifests", ".cascaded", ".vs"))
@@ -61,7 +61,6 @@ def prepare(work, binaries):
     (content / "ViewVersion.cs").write_text('internal static class ViewVersion { public static readonly string Name = "A"; }\n')
     shutil.copyfile(ROOT / "Test/Fixtures/MeshSceneViews/ViewProbe.cs", content / "ViewProbe.cs")
     instrument(game / "Ecs/MeshViews.cs", [
-        ('internal sealed class MeshView :', 'internal sealed partial class MeshView :'),
         ('World.Dispose();', 'var old = System.Linq.Enumerable.ToArray(entities.Values);\n        World.Dispose();'),
         ('removed.Clear();\n        seen.Clear();', 'removed.Clear();\n        seen.Clear();\n        CheckRetired(old);'),
         ('preview.Sync(snapshot, documentGeneration);', 'Trial(snapshot, documentGeneration);\n'
@@ -90,6 +89,8 @@ def prepare(work, binaries):
                     string.Join(";", draws.Select(d => FormattableString.Invariant(
                         $"{d.Id}:{d.Model.M41}:{d.Tint.X},{d.Tint.Y},{d.Tint.Z}:{d.Geometry}"))));''')])
     scenes(content)
+    if extra is not None:
+        extra(content)
     with (work / "bootstrap.log").open("wb") as log:
         subprocess.run(["dotnet", "build", csproj, "--nologo", "--disable-build-servers",
                         "--artifacts-path", work / "build", "-o", work / "bootstrap",

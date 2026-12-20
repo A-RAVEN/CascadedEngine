@@ -169,7 +169,7 @@
 
 ### 近期开发顺序
 
-**[ECS 材质与渲染管线](#ecs-材质与渲染管线)** S14～S18 已完成。先推进 ECS 查询、资产句柄与 RenderGallery，同时可独立建设项目资产创建菜单和通用 Inspector。两条路线在 Mesh3D 的 `.mat` 实时编辑中汇合，保留不依赖 ECS 的工程入口。
+**[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。后续按实际负载评估绘制开销。
 
 **[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。已有 3D 工作按原计划推进。
 
@@ -370,28 +370,30 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 
 **材质类型表达身份，资产保存参数，工程渲染管线决定怎么用。** 例如 `Gold.mat` 和 `Wood.mat` 都可以是 `StandardMaterial`，而 `Grass.mat` 可以是 `FoliageMaterial`。`.mat` 供资产浏览器分类，内部沿用 `type`、`version`、`data` 的 JSON 格式。具体类型由项目声明，文件不绑定 Shader 或 Pass。
 
-场景用 `AssetRef<T>` 保存引用，准备阶段解析目标。运行时直接把 `AssetHandle<T>` 作为 ECS 组件，通过 `Read<Transform, Geometry, AssetHandle<StandardMaterial>>` 筛选，无需再挂身份标记。小参数仍可用独立内联组件，局部差异可用 `Tint`。通用资产生成器负责数据读写和字段描述，Shader CodeGen 负责后端布局。无需材质基类、额外 MaterialId、专用 CodeGen 或 Material Runtime。ECS、资产层和 GPUGraph 不推断渲染策略。
+场景用 `AssetRef<T>` 保存引用，准备阶段解析目标。运行时直接把 `AssetHandle<T>` 作为 ECS 组件，通过 `Read<Pose, Geometry, AssetHandle<StandardMaterial>>` 筛选，无需再挂身份标记。小参数仍可用独立内联组件，局部差异可用 `Tint`。通用资产生成器负责数据读写和字段描述，Shader CodeGen 负责后端布局。无需材质基类、额外 MaterialId、专用 CodeGen 或 Material Runtime。ECS、资产层和 GPUGraph 不推断渲染策略。
 
-#### 材质第一批已立项
+#### 材质第一批已完成
 
-| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| 编号 | OpenSpec change | 状态 | 已验证行为 |
 | --- | --- | --- | --- |
 | MAT-01 | [extend-ecs-read-queries](../openspec/changes/archive/2026-12-20-extend-ecs-read-queries/proposal.md) | 已归档 2026-12-20 | World.Read 支持三、四项只读交集。位姿、几何与材质类型为必需项，用 Has 排除隐藏对象，用 TryGet 读取可选覆盖。 |
 | MAT-02 | [add-scoped-asset-handles](../openspec/changes/archive/2026-12-20-add-scoped-asset-handles/proposal.md) | 已归档 2026-12-20 | 提供可供 unmanaged 组件共享已登记项目数据的类型化句柄。跨域、同路径替换及脚本换代不会让旧句柄误读新对象。 |
 | MAT-03 | [demonstrate-ecs-material-routing](../openspec/changes/archive/2026-12-20-demonstrate-ecs-material-routing/proposal.md) | 已归档 2026-12-20 | RenderGallery 直接查询两种材质句柄，用同一个 Shader 绘制。切换类型、阶段标记、共享参数和局部覆盖，以对象集合和 Vulkan、D3D12 离屏像素分别核对。 |
 
-第一批的 Preview 和 Game 是两种离屏视口入口。真实编辑文档与试玩世界的衔接安排在 MAT-04。
+第一批的 Preview 和 Game 是两种离屏视口入口。MAT-04 将真实编辑文档与独立试玩世界接通。
 
-#### 通用资产编辑与材质接入已立项
+#### 通用资产编辑与材质接入已完成
 
-| 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
+| 编号 | OpenSpec change | 状态 | 已验证行为 |
 | --- | --- | --- | --- |
 | ASSET-01 | [declare-editable-game-assets](../openspec/changes/archive/2026-12-20-declare-editable-game-assets/proposal.md) | 已归档 2026-12-20 | 项目声明后缀、分类和菜单，在资产浏览器右键创建多种 `.mat` 和普通配置，安全写入源与产物。 |
 | ASSET-02 | [inspect-game-assets](../openspec/changes/archive/2026-12-20-inspect-game-assets/proposal.md) | 已归档 2026-12-20 | 选中资产后由通用 Inspector 展示颜色、范围、向量和嵌套字段。实时发布有效修改，单独保存、恢复或取消，保护脏文档。 |
 | ASSET-03 | [edit-typed-asset-references](../openspec/changes/archive/2026-12-20-edit-typed-asset-references/proposal.md) | 已归档 2026-12-20 | 持久化强类型资产引用，选择、清空或从资产浏览器拖入纹理与材质。校验同后缀不同类型，缺失时保留引用。 |
 | ASSET-04 | [manage-asset-edit-history](../openspec/changes/archive/2026-12-20-manage-asset-edit-history/proposal.md) | 已归档 2026-12-20 | 支持撤销、重做、连续拖动合并与保存点。C# 重载保留未保存值，兼容时刷新 Inspector，不兼容时回退。 |
 | MAT-04 | [project-scene-into-ecs-views](../openspec/changes/archive/2026-12-20-project-scene-into-ecs-views/proposal.md) | 已归档 2026-12-20 | 按场景 UUID 投影到 Mesh3D 的独立预览数据，试玩使用当前快照，停止后恢复编辑状态。可与资产编辑并行。 |
-| MAT-05 | [edit-ecs-material-assets](../openspec/changes/edit-ecs-material-assets/proposal.md) | MAT-04、ASSET-01～04、3D-04 | 创建 `Gold.mat`，拖给两个实体，共享修改实时反馈到场景。支持换类、局部覆盖、独立保存重开和试玩隔离。 |
+| MAT-05 | [edit-ecs-material-assets](../openspec/changes/archive/2026-12-20-edit-ecs-material-assets/proposal.md) | 已归档 2026-12-20 | 创建 `Gold.mat`，拖给两个实体，共享修改实时反馈到场景。支持换类、局部覆盖、独立保存重开和试玩隔离。 |
+
+Mesh3D 通过 `MeshEcs=true` 选入材质编辑。Vulkan、D3D12 编辑器均验证了共享改色、切类、局部 Tint、引用失效、试玩隔离、脚本换代和独立保存。示例用 Albedo 和 Tint 的 RGB 着色，纹理和标量可编辑保存。详见[网页手册](design.html#mesh-materials)。
 
 3D-04 负责场景组件操作，ASSET-02 负责资产文档，两者复用字段控件。持久引用在 3D-08 落地前按内容相对键保存，后续接入稳定身份和旧路径迁移。运行期句柄不落盘。
 

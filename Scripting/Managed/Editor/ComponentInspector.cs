@@ -45,7 +45,7 @@ internal sealed class ComponentInspector
         }
     }
 
-    internal void Draw(IImGui ui, Entity entity, int document, ref bool dirty)
+    internal void Draw(IImGui ui, Entity entity, int document, string root, ref bool dirty)
     {
         var registry = SceneComponentRegistry.Active;
         var current = (document, entity.Id, GameAssembly.Instance);
@@ -65,7 +65,7 @@ internal sealed class ComponentInspector
                 bool any = false;
                 foreach (var option in registry.Items.OrderBy(c => c.Id, StringComparer.Ordinal))
                 {
-                    if (entity.Components.Any(r => r.Id == option.Id)) continue;
+                    if (registry.Grouped(option.Id) || entity.Components.Any(r => r.Id == option.Id)) continue;
                     any = true;
                     if (!ui.Selectable(Caption(option.Id) + scope + "add:" + Key(option.Id), false)) continue;
                     entity.AddDefaultComponent(option.Id, registry);
@@ -88,6 +88,7 @@ internal sealed class ComponentInspector
                 ui.Text(reason);
                 continue;
             }
+            if (registry.Grouped(record.Id)) continue;
             string id = scope + Key(record.Id);
             if (ui.Button(Caption(record.Id) + id + ":toggle"))
             {
@@ -105,6 +106,29 @@ internal sealed class ComponentInspector
                 fields.Reset();
                 ++epoch;
                 return;
+            }
+        }
+        if (registry == null) return;
+        foreach (var group in registry.ReferenceGroups)
+        {
+            ui.SeparatorText(Caption(group.Label));
+            var records = entity.Components.Where(r => group.Contains(r.Id)).ToArray();
+            if (records.Any(r => !r.Available(registry))) { ui.Text("包含不兼容的记录 · 只读"); continue; }
+            if (records.Length > 1) ui.Text("引用冲突 · 请保留一项");
+            foreach (var option in group.Options)
+            {
+                var record = records.FirstOrDefault(r => r.Id == option.Codec.Id);
+                var value = record == null ? JsonDocumentValue("null") : record.Data.GetProperty(option.Field.Key);
+                bool changed = false;
+                ImGuiEditorShell.References.Draw(ui, scope + Key(option.Codec.Id), option.Label,
+                    option.Field.ReferenceType, value, next => changed = entity.AssignReference(group, option, root, next),
+                    records.Length > 1 || record != null && value.ValueKind == JsonValueKind.Null);
+                if (changed)
+                {
+                    dirty = true;
+                    ImGuiEditorShell.References.Invalidate();
+                    return;
+                }
             }
         }
     }

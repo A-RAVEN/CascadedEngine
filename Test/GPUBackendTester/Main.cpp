@@ -21915,7 +21915,7 @@ void TestEditorAgentControl(TestContext& ctx)
 			kBindingInterfaceIdresource_management__ResourceImporter, storage);
 		auto importer = handle && table ? static_cast<resource_management::ResourceImporter*>(table->ResolveImpl(handle)) : nullptr;
 		if (!importer) fail("E_EDITOR_OBJ_IMPORT", "OBJ importer missing");
-		if (reloadAcceptance) {
+		if (reloadAcceptance || meshViews) {
 			auto png = std::strtoull(ReadProbeValue(importerReadings, "png_importer_handle").c_str(), nullptr, 10);
 			auto* source = static_cast<resource_management::ResourceImporter*>(table->ResolveImpl(png));
 			if (!png || !source) fail("E_REFERENCE_IMPORT", "PNG importer missing");

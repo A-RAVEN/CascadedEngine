@@ -17,7 +17,7 @@ using Scripting.Managed.Scene;
 
 namespace Cascaded.Samples.Mesh3D
 {
-    internal readonly record struct MeshItem(Entity Source, Matrix4x4 Model, Vector3 Color);
+    internal readonly record struct MeshItem(Entity Source, Matrix4x4 Model, Vector3 Color, string Error = null);
     internal delegate IEnumerable<MeshItem> MeshQuery(Scene snapshot, int generation);
 
     internal sealed class SceneRenderer(MeshQuery query = null) : IViewportPipeline, IViewportReloadState
@@ -101,10 +101,10 @@ namespace Cascaded.Samples.Mesh3D
                 view = SceneRuntime.SelectedCameraId is string id ? SceneView.FromEntity(scene, id) : SceneView.Compatibility;
                 m_ClearColor = Vector3.UnitZ;
             }
-            var draws = Snapshot(frame.Device, scene, out string diagnostic);
+            var draws = Snapshot(frame.Device, scene, out string diagnostic, out bool shaderFailure);
             if (diagnostic.Length != 0)
             {
-                if (draws.Count == 0) throw new SceneRenderException(diagnostic);
+                if (draws.Count == 0 && shaderFailure) throw new SceneRenderException(diagnostic);
                 frame.Diagnostic = diagnostic;
             }
             Update(frame, draws, view.ViewProjection(frame.Width, frame.Height));
@@ -166,8 +166,9 @@ namespace Cascaded.Samples.Mesh3D
             }
         }
 
-        private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, out string diagnostics)
+        private List<Draw> Snapshot(Gfx.CRenderBackend device, Scene scene, out string diagnostics, out bool shaderFailure)
         {
+            shaderFailure = false;
             List<Draw> draws = new();
             // The binding borrows this viewport's device. Share it only within this snapshot.
             var bindings = new Dictionary<string, (Material Binding, string Error)>(StringComparer.Ordinal);
@@ -176,6 +177,7 @@ namespace Cascaded.Samples.Mesh3D
             var items = query != null ? query(scene, generation) : scene == null ? Array.Empty<MeshItem>() : Original(scene);
             foreach (var item in items)
             {
+                if (item.Error != null) { missing.Add(item.Error); continue; }
                 Entity entity = item.Source;
                 MeshRenderer renderer = entity.MeshRenderer;
                 string source = renderer.MeshPath;
@@ -208,6 +210,7 @@ namespace Cascaded.Samples.Mesh3D
                     bindings[shader] = resolved = Resolve(device, reference);
                 if (resolved.Binding == null)
                 {
+                    shaderFailure = true;
                     missing.Add($"Entity {entity.Name} ({entity.Id}), shader '{reference.Library}::{reference.Entry}': {resolved.Error}");
                     continue;
                 }

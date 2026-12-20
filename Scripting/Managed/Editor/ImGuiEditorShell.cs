@@ -82,6 +82,15 @@ namespace Scripting.Managed.Editor
             }
         }
 
+        internal static void RefreshReferences()
+        {
+            lock (Document)
+            {
+                References.Invalidate();
+                if (Document.Instance != null) ++Document.Instance.ReferenceRevision;
+            }
+        }
+
         internal static int DocumentGeneration { get { lock (Document) return Document.Generation; } }
         internal static string ApplySceneAction(int generation, string action, string root, string path)
         {

@@ -10,12 +10,15 @@ namespace Scripting.Managed.Scene
     {
         internal volatile ScriptTaskScope Activation;
         public ScriptTaskScope Tasks => Activation ?? throw new InvalidOperationException("Scene has no active task scope.");
+        /// <summary>Optional authoring origin of this snapshot. Never serialized.</summary>
+        public string ContentRoot { get; internal set; }
+        public long ReferenceRevision { get; internal set; }
         public string Name = string.Empty;
         public List<Entity> Entities = new List<Entity>();
 
         internal Scene Snapshot()
         {
-            var copy = new Scene { Name = Name, Entities = new List<Entity>(Entities.Count) };
+            var copy = new Scene { Name = Name, ContentRoot = ContentRoot, ReferenceRevision = ReferenceRevision, Entities = new List<Entity>(Entities.Count) };
             foreach (var entity in Entities) copy.Entities.Add(entity?.Snapshot());
             return copy;
         }

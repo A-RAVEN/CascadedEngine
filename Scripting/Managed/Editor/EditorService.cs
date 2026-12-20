@@ -1497,6 +1497,7 @@ namespace Scripting.Managed.Editor
                     FailListAssets(client, command, errorMessage);
                     return;
                 }
+                ImGuiEditorShell.RefreshReferences();
                 s_listedAssetCount = assets.Count;
                 s_listedVisibleCount = s_listedOutsideShaders = 0;
                 foreach (var entry in assets)

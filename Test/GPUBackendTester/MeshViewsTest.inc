@@ -78,6 +78,9 @@ SetEnvironmentVariableA("CASCADED_TEST_OFFSCREEN", "1");
 pumpUntil([&] { return readText("script_compile_status").find("已生效") != std::string::npos; }, 90000, "Mesh3D bootstrap");
 open("Level.scene");
 waitVersion("A");
+if (EnvTextA("CASCADED_MESH_VIEWS") == "materials") {
+#include "MeshMaterialsTest.inc"
+} else {
 SetEnvironmentVariableA("CASCADED_PIPELINE_PROBE", "1");
 SetEnvironmentVariableA("CASCADED_TEST_VIEWPORT_PURPOSE", "game");
 capture("idle");
@@ -117,3 +120,4 @@ clickClose(); clickConfirmation(1);
 if (readText("scene_document") != "-") fail("E_VIEW_CLOSE", readText("scene_document"));
 open("Other.scene"); capture("other");
 open("Legacy.scene"); capture("legacy");
+}

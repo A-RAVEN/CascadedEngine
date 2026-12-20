@@ -21,7 +21,7 @@ public interface IProjectSceneComponents
 }
 
 /// <summary>One table per script version. The project explicitly chooses which generated manifests to install.</summary>
-public sealed class SceneComponentRegistry
+public sealed partial class SceneComponentRegistry
 {
     private readonly Dictionary<string, SceneComponentCodec> ids = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, SceneComponentCodec> types = new();
@@ -57,6 +57,7 @@ public sealed class SceneComponentRegistry
         closed = true;
         ids.Clear();
         types.Clear();
+        groups.Clear();
     }
 }
 

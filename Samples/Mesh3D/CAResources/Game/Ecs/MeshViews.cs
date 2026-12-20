@@ -20,7 +20,7 @@ internal readonly record struct Pose(Matrix4x4 Model);
 internal readonly record struct Geometry(int Index, Vector3 Color);
 
 // The index points into this call's detached snapshot. No scene or viewport object survives the query.
-internal sealed class MeshView : IDisposable
+internal sealed partial class MeshView : IDisposable
 {
     private readonly Dictionary<string, Handle> entities = new(StringComparer.Ordinal);
     private readonly HashSet<string> seen = new(StringComparer.Ordinal);
@@ -43,6 +43,7 @@ internal sealed class MeshView : IDisposable
         {
             foreach (var old in entities.Values) World.Destroy(old);
             entities.Clear();
+            ReleaseAssets();
             document = generation;
         }
         seen.Clear();
@@ -57,6 +58,7 @@ internal sealed class MeshView : IDisposable
             if (source.MeshRenderer is MeshRenderer mesh)
                 Put(entity, new Geometry(i, SceneView.Vector(mesh.Color)));
             else if (World.Has<Geometry>(entity)) World.Remove<Geometry>(entity);
+            SyncSurface(scene, source, entity);
             if (source.TryGetComponent<Tint>(out var tint)) Put(entity, tint);
             else if (World.Has<Tint>(entity)) World.Remove<Tint>(entity);
         }
@@ -64,7 +66,7 @@ internal sealed class MeshView : IDisposable
         foreach (string id in entities.Keys)
             if (!seen.Contains(id)) removed.Add(id);
         foreach (string id in removed)
-            if (entities.Remove(id, out var stale)) World.Destroy(stale);
+            if (entities.Remove(id, out var stale)) { links.Remove(stale); World.Destroy(stale); }
     }
 
     internal IEnumerable<MeshItem> Read(Scene scene, int generation)
@@ -72,17 +74,13 @@ internal sealed class MeshView : IDisposable
         Sync(scene, generation);
         // The dense pools can swap rows on deletion. Preserve scene order for equal-depth draws.
         var result = new MeshItem[scene?.Entities.Count ?? 0];
-        World.Read<Pose, Geometry>((Handle entity, in Pose pose, in Geometry geometry) =>
-        {
-            Vector3 color = geometry.Color;
-            if (World.TryGet<Tint>(entity, out var tint)) color *= tint.Color;
-            result[geometry.Index] = new(scene.Entities[geometry.Index], pose.Model, color);
-        });
+        Collect(scene, result);
         return result.Where(item => item.Source != null);
     }
 
     public void Dispose()
     {
+        ReleaseAssets();
         World.Dispose();
         entities.Clear();
         removed.Clear();
@@ -96,8 +94,12 @@ public sealed partial class MeshProject : IProjectModules, IProjectSceneComponen
     private readonly MeshView game = new();
     private PlayMeshes playing;
 
-    public void RegisterSceneComponents(SceneComponentRegistry registry) =>
+    public void RegisterSceneComponents(SceneComponentRegistry registry)
+    {
         global::Cascaded.Generated.GameScripts.SceneComponents.Register(registry);
+        registry.ExclusiveReferences("材质", registry.Reference<StandardSurface, StandardMaterial>("标准"),
+            registry.Reference<FoliageSurface, FoliageMaterial>("植被"));
+    }
 
     public void PreparePreview(Scene snapshot, int documentGeneration) =>
         preview.Sync(snapshot, documentGeneration);
@@ -121,7 +123,7 @@ public sealed partial class MeshProject : IProjectModules, IProjectSceneComponen
 
     internal sealed class PlayMeshes(MeshProject owner) : IDisposable
     {
-        internal MeshView View { get; } = new();
+        internal MeshView View { get; } = new(isolated: true);
         public void Dispose()
         {
             if (owner.playing == this) owner.playing = null;

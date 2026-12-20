@@ -67,6 +67,7 @@ internal sealed class EditorSceneDocument
     {
         var instance = newKey == null ? null : AssetDatabase.Current.OpenScene(newRoot, newKey).Instantiate();
         componentInspector.Reset();
+        if (instance != null) instance.ContentRoot = newRoot;
         Instance = instance;
         root = newRoot;
         key = newKey;
@@ -148,7 +149,7 @@ internal sealed class EditorSceneDocument
                         dirty = true;
                         error = null;
                     }
-                    componentInspector.Draw(ui, selected, Generation, ref dirty);
+                    componentInspector.Draw(ui, selected, Generation, root, ref dirty);
                 }
                 if (run)
                 {

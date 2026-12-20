@@ -176,6 +176,16 @@ $env:CASCADED_EDITOR_PROJECT_ROOT = (Resolve-Path .\Samples\Mesh3D).Path
 $env:CASCADED_GAME_ASSEMBLY = (Resolve-Path "$build\render-fixtures\Mesh3D\GameScripts.dll").Path
 &amp; "$build\bin\GPUBackendTester.exe" --test TestEditorImGuiShell --backend vulkan</code></pre>
 <p>等标题为 <strong>Cascaded Editor</strong> 的窗口出现。换用 D3D12 时关闭窗口，将最后一行的 <code>vulkan</code> 改成 <code>d3d12</code>。这个入口占用本机端口 <code>18491</code>，不加 <code>--headless</code> 才会停留供人操作。结束后关闭这个 PowerShell 窗口，避免后续测试沿用示例环境变量。</p>
+<h4 id="editor-launch-ecs">怎样启用场景投影和材质编辑？</h4>
+<p>上述普通示例默认不引用 ECS。要体验<a href="#mesh-materials">材质编辑</a>，先完成引擎构建并关闭先前的示例。在仓库根目录用新的 PowerShell 窗口执行下列命令。这里直接编译 Mesh3D 工程作为启动程序集。保持 <code>MeshEcs</code> 环境变量到编辑器退出，脚本热重载也会继承这个选项。</p>
+<pre><code>$build = (Resolve-Path .\out\build\x64-relWithDebugInfo).Path
+$env:MeshEcs = 'true'
+$env:CASCADED_EDITOR_PROJECT_ROOT = (Resolve-Path .\Samples\Mesh3D).Path
+dotnet build .\Samples\Mesh3D\Scripting\Game\Cascaded.Game.csproj --artifacts-path "$build\mesh-ecs-build" -o "$build\mesh-ecs" "-p:GameHostAssembly=$build\bin\Scripting.Managed.dll"
+if ($LASTEXITCODE) { throw 'Mesh3D 编译失败' }
+$env:CASCADED_GAME_ASSEMBLY = (Resolve-Path "$build\mesh-ecs\GameScripts.dll").Path
+&amp; "$build\bin\GPUBackendTester.exe" --test TestEditorImGuiShell --backend vulkan</code></pre>
+<p>等脚本状态显示「已生效」，在资产浏览器的目录上点右键，应该能看到 Material 分类下的 Standard 和 Foliage。要长期启用，可以在项目的构建属性中把 MeshEcs 默认值改为 true。</p>
 <p>普通交互模式约每秒记录一次窗口、视口和消息泵状态。要检查每帧读数、网页内容和定时截图，在启动前设置 <code>$env:CASCADED_EDITOR_FRAME_DIAGNOSTICS = '1'</code>。诊断模式会同步查询网页，测帧耗时前请先关闭。自动化测试自行启用完整读数。</p>
 <p>工程根决定浏览哪些源文件，游戏程序集决定加载哪些脚本和视口管线。两者都指向 Mesh3D，才能按下面的步骤预览三角形。切换工程时要一起换。想了解工程如何提供画面，可看<a href="#render">搭建视口管线</a>。</p>
 <h3 id="editor-first-edit">第一次编辑，怎样确认改动去了哪里？</h3>
@@ -925,6 +935,39 @@ if (view.TryFind(sceneId, out var entity))
 </tbody></table>
 <p>预览使用独立的 World，按文档代次和实体 ID 查找。修改字段时文档代次不变，每次读取快照都要同步位姿、几何和已知组件。项目从 <code>World.Read&lt;Pose, Geometry&gt;</code> 收集绘制项，用 <code>Tint.Color</code> 乘以网格颜色。几何索引只对应这次快照，视口和 GPU 资源始终由渲染管线管理。换文档或结束试玩后，先前取得的实体句柄失效。</p>
 <p>脚本重编译时，项目可实现 <code>IProjectScenePreview.PreparePreview(snapshot, documentGeneration)</code>。编辑器在发布前传入当前文档的独立副本。项目先建立新映射，若试建抛出异常，原版本仍可继续编辑和绘制。没有打开文档时，项目在首次拿到快照后建立映射。</p>
+
+<h3 id="mesh-materials">怎样创建 Gold.mat 并让两个对象共享？</h3>
+<p>按<a href="#editor-launch-ecs">启动步骤</a>启用 MeshEcs，打开 Mesh3D 场景。准备两个看得见的网格。可以从资产浏览器把同一份 OBJ 添加两次，在 Hierarchy 分别选中它们，改 X 把它们错开。下方的例子还放了独立白色网格和绿色网格作为对照。</p>
+<ol>
+<li>在资产浏览器的目录上点右键，选 <b>Material → Standard</b>，输入 <b>Gold</b>。编辑器自动补上 .mat。打开文件后，Inspector 显示 Albedo 色板和分量、AlbedoMap 图片、Metallic 和 Roughness。初始颜色是白色，文件名本身不决定色调。</li>
+<li>在 Hierarchy 选第一个实体。把 Gold.mat 从资产树拖到 Inspector 的<b>材质 → 标准 · 选择</b>按钮再松开。在第二个实体上重复。也可以点这个按钮，在列表里选 Gold.mat。先保存场景。</li>
+<li>点资产树的 Gold.mat，把 <b>Albedo.G</b> 改成 0 并回车。两个网格一起变为品红色。点撤销或重做，两个位置一起恢复或更新。此时场景仍是已保存的，资产标题上的星号表示颜色还没有写入文件。</li>
+<li>回到第一个实体，选<b>添加组件 → mesh.tint</b>，把 Color.Z 改到 0。局部颜色按分量相乘，只有这个网格变红。移除 Tint 后，它又跟随 Gold.mat 的颜色。这次修改归场景所有。</li>
+<li>要换类型，在菜单里创建 <b>Material → Foliage</b>，再用<b>植被 · 选择</b>挂到第一个实体。新引用准备成功后才替换原有的标准引用，保留局部 Tint。投到错误类型的按钮上会显示错误。资产和场景要在各自的 Inspector 点击保存。</li>
+</ol>
+<figure class="demo">
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:16px">
+<img src="design/mesh-inspector-targets.png" alt="选中实体后，标准和植被各有一个选择和清空按钮" style="max-width:100%;height:auto">
+<img src="design/mesh-inspector-map.png" alt="Gold 的绿色分量为零，金属度为 0.5，颜色贴图指向 Tile.png" style="max-width:100%;height:auto">
+<div style="max-width:100%">
+<strong>只改 Gold，前两个网格一起更新</strong>
+<img src="design/mesh-view-magenta.png" alt="从左向右依次为品红、品红、白、绿" style="display:block;max-width:100%;height:auto;margin:8px 0 16px">
+<strong>给第一个网格加局部 Tint</strong>
+<img src="design/mesh-view-tint.png" alt="从左向右依次为红、品红、白、绿" style="display:block;max-width:100%;height:auto;margin:8px 0">
+</div></div>
+<figcaption>Mesh3D 编辑器的实际画面。两张 Inspector 截图分别显示挂载前的实体和修改后的 Gold.mat。右侧两个网格分别使用独立材质和内联颜色。</figcaption>
+</figure>
+<p>例如把 Gold 的绿色通道设成 0，再把 Metallic 设为 0.5。资产文件和实体记录分别包含以下内容。资产键以项目内容根为起点。</p>
+<pre><code>{"type":"material.standard","version":1,"data":{
+  "Albedo":[1,0,1,1],"AlbedoMap":null,"Metallic":0.5,"Roughness":0.5
+}}</code></pre>
+<pre><code>{"type":"mesh.standard","version":1,"data":{"Material":"Models/Gold.mat"}}</code></pre>
+<p>工程用生成的单引用组件声明 Inspector 的互斥选项。下面的声明放在 <code>RegisterSceneComponents</code> 的生成清单注册之后。项目按 <code>AssetHandle&lt;StandardMaterial&gt;</code> 或 <code>AssetHandle&lt;FoliageMaterial&gt;</code> 与 Pose、Geometry 的交集收集几何。每次绘制重新解析当前值，示例着色只使用 Albedo 的 RGB 和 Tint。图片、金属度及粗糙度可编辑和保存，当前着色器没有采样图片或计算物理光照。</p>
+<pre><code>registry.ExclusiveReferences("材质",
+    registry.Reference&lt;StandardSurface, StandardMaterial&gt;("标准"),
+    registry.Reference&lt;FoliageSurface, FoliageMaterial&gt;("植被"));</code></pre>
+<p>没有挂材质时仍按网格自己的颜色绘制。若在外部移动了文件，请刷新资产树。缺失引用的物体会停止绘制，场景保留原键，错误信息标出实体和路径。恢复文件及产物后清空该引用再选，或者重开场景。两种记录冲突时，清掉多余的一项。旧版未知记录保持只读。</p>
+<p>点击运行时，项目按句柄对每个有效资产调用一次 <code>AssetScope.Copy</code>，从当前值创建独立副本。玩法用本轮 <code>MeshView.Resolve</code> 取得它，两个实体仍共享同一个副本。停止后回到编辑值。直接通过全局资产数据库写入会修改原登记，因此玩法改值应走本轮视图。</p>
 
 <h3 id="ecs-surfaces">怎样按材质类型收集绘制对象？</h3>
 <figure class="demo">

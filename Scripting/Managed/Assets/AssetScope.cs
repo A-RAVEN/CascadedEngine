@@ -86,6 +86,13 @@ public sealed class AssetScope : IDisposable
         return true;
     }
 
+    /// <summary>Explicit detached copy of the current value, including unsaved edits. No new registration.</summary>
+    public T Copy<T>(AssetHandle<T> handle) where T : ResourceBase
+    {
+        if (!TryResolve(handle, out var value)) throw new InvalidOperationException("Inactive asset handle.");
+        return (T)GeneratedAssetCodec.Decode(value.Serialize(), typeof(T).Name);
+    }
+
     public void Dispose()
     {
         registry = null;

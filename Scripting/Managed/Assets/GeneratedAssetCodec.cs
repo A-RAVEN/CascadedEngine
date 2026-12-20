@@ -46,6 +46,9 @@ public abstract class GeneratedAssetCodec
     internal abstract ResourceBase Read(ref Utf8JsonReader reader);
     internal abstract ResourceBase CreateValue();
     internal abstract Type ValueType { get; }
+    /// <summary>Stable registered type ID for game data in the current script version.</summary>
+    public static string IdFor<T>() where T : ResourceBase => IdFor(typeof(T));
+
     internal static string IdFor(Type type)
     {
         lock (Catalog)

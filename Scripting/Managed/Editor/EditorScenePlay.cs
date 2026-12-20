@@ -18,7 +18,12 @@ internal sealed class EditorScenePlay
     {
         if (Busy) return;
         Error = null;
-        try { copy = SceneCodec.Decode(SceneCodec.Encode(document), key); }
+        try
+        {
+            copy = SceneCodec.Decode(SceneCodec.Encode(document), key);
+            copy.ContentRoot = document.ContentRoot;
+            copy.ReferenceRevision = document.ReferenceRevision;
+        }
         catch (Exception ex) { Error = ex.Message; }
     }
 
