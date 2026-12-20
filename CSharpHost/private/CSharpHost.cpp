@@ -289,6 +289,27 @@ namespace cs_script
 			}
 		}
 
+		uint64_t ResourceRegistration(castl::string const& path, uint64_t resourceHandle) const override
+		{
+			if (!EnsureRegistry("校验资源登记") || !resourceHandle) return 0;
+			try
+			{
+				resource_management__IResourceApi_v2 table{};
+				auto const size = static_cast<uint32_t>(sizeof(table));
+				if (ca_bind_registry::GetInterfaceApi(kBindingInterfaceIdresource_management__IResource, nullptr,
+					kBindingInterfaceTableVersion, size, &table, nullptr) != size || !table.ResolveImpl)
+				{
+					ReportRejected("反向资源接口未登记");
+					return 0;
+				}
+				auto* expected = static_cast<resource_management::IResource*>(table.ResolveImpl(resourceHandle));
+				return expected ? m_registry->ResourceRegistration(path, expected) : 0;
+			}
+			catch (std::exception const& error) { ReportRejected(error.what()); }
+			catch (...) { ReportRejected("校验资源登记时发生未知异常"); }
+			return 0;
+		}
+
 		bool ReleaseResource(castl::string const& path) override
 		{
 			if (!EnsureRegistry("释放资源"))

@@ -44,6 +44,8 @@ namespace resource_management
 		virtual void RegisterResource(castl::string const& path, castl::shared_ptr<IResource> resource) = 0;
 		virtual bool HasResource(castl::string const& path) const = 0;
 		virtual castl::shared_ptr<IResource> GetResource(castl::string const& path) const = 0;
+		// Zero for missing/mismatched objects. Release followed by insertion starts a new registration.
+		virtual uint64_t ResourceRegistration(castl::string const& path, IResource const* expected) const = 0;
 		// 从注册表释放一个资源（放掉唯一那份强引用；反向代理在这里析构）。
 		virtual bool ReleaseResource(castl::string const& path) = 0;
 

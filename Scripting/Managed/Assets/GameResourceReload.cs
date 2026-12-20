@@ -54,6 +54,7 @@ internal sealed class GameResourceReload : IDisposable
     internal static readonly ConditionalWeakTable<IResourceRegistry, Dictionary<string, Entry>> Entries = new();
     [ThreadStatic] internal static GameResourceReload Current;
     internal readonly Dictionary<GameResourceSlot, ResourceBase> Prepared = new();
+    internal bool Ready { get; private set; }
     private readonly Stack<Action> undo = new();
     private readonly IResourceRegistry registry;
     private readonly ResourceBase[] pending;
@@ -86,6 +87,7 @@ internal sealed class GameResourceReload : IDisposable
         }
         foreach (var id in previous.Keys)
             if (!next.ContainsKey(id)) AssetDatabase.RemoveGameFactories(id, this);
+        Ready = true;
     }
 
     internal void Commit()

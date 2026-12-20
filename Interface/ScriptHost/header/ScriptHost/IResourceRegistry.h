@@ -63,5 +63,8 @@ namespace cs_script
 		// Preserve the old native registrations until its hooks have returned.
 		virtual void BeginScriptReload() = 0;
 		virtual void EndScriptReload(bool commit) = 0;
+
+		// Returns a nonzero registration ID only for the current borrowed resource.
+		virtual uint64_t ResourceRegistration(castl::string const& path, uint64_t resourceHandle) const = 0;
 	};
 }

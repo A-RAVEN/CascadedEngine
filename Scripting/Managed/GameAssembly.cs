@@ -50,12 +50,12 @@ namespace Scripting.Managed
         }
         private static List<IGameScript> s_scripts => current.Scripts;
         [ThreadStatic] private static GameScriptVersion initializing;
-        [ThreadStatic] private static bool retiringProfiler;
+        [ThreadStatic] private static bool retiringVersion;
         internal static ScriptWorkGroup InitializingWork => initializing?.Work;
         internal static bool PreparingReplacement => initializing != null && current != null && initializing != current;
         internal static ScriptWorkGroup WorkGroup => (initializing ?? current)?.Work;
         internal static ProfilerMarkerCache ProfilerMarkers => (initializing ?? current)?.ProfilerMarkers;
-        internal static bool ProfilerAdmissionClosed => retiringProfiler || initializing?.ProfilerMarkers.IsRetired == true;
+        internal static bool ProfilerAdmissionClosed => retiringVersion || initializing?.ProfilerMarkers.IsRetired == true;
 
         internal static VersionInitialization EnterVersionInitialization(GameScriptVersion version) => new(version);
 
@@ -211,6 +211,8 @@ namespace Scripting.Managed
         }
 
         internal static long Instance => current?.Instance ?? 0;
+        // OnStart runs before publication. Scopes must never capture the outgoing version there.
+        internal static long AssetAccessInstance => retiringVersion ? 0 : (initializing ?? current)?.Instance ?? 0;
         internal static Guid ModuleId => current?.ModuleId ?? Guid.Empty;
 
         internal static void Reload(string path) => Reload(path, commit => commit());
@@ -336,10 +338,10 @@ namespace Scripting.Managed
                 lock (pendingRetirement) pendingRetirement.Add(version);
                 return;
             }
-            bool alreadyRetiring = retiringProfiler;
-            retiringProfiler = true;
+            bool alreadyRetiring = retiringVersion;
+            retiringVersion = true;
             try { version.Retire(); }
-            finally { retiringProfiler = alreadyRetiring; }
+            finally { retiringVersion = alreadyRetiring; }
         }
 
         // ---- 读数文件（测试用；不设环境变量时什么都不写）----

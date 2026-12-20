@@ -103,6 +103,20 @@ namespace resource_management
 
 	class ResourceManagingSystem_Impl : public ResourceManagingSystem
 	{
+		struct Registration
+		{
+			castl::shared_ptr<IResource> resource;
+			uint64_t id = 0;
+		};
+
+		// Called only by get_or_create while holding the dictionary's insertion lock.
+		Registration Insert(castl::shared_ptr<IResource> resource)
+		{
+			if (m_LastRegistration == UINT64_MAX)
+				throw resource_creation_error("Resource registration ID exhausted");
+			return {std::move(resource), ++m_LastRegistration};
+		}
+
 	public:
 		void Init(cacore::IModuleManager* pModuleManager)
 		{
@@ -116,8 +130,9 @@ namespace resource_management
 		}
 		void SerializeAll() override
 		{
-			m_PathToResource.for_each([&](cacore::PathHash const& key, castl::shared_ptr<IResource>& val)
+			m_PathToResource.for_each([&](cacore::PathHash const& key, Registration& entry)
 			{
+				auto const& val = entry.resource;
 				if (dynamic_cast<IPublishedResource*>(val.get())) return;
 				castl::filesystem::path destPath = m_AssetRootPath / key.Get();
 				castl::filesystem::create_directories(destPath.parent_path());
@@ -155,9 +170,9 @@ namespace resource_management
 					}
 					auto batch = pIOManager->Batch(GetResourceFullPath(path));
 					newRes->Deserialize(batch.get());
-					return newRes;
+					return Insert(std::move(newRes));
 				});
-			return result->second;
+			return result->second.resource;
 		}
 		castl::shared_ptr<IResource> GetOrNewResource(cacore::PathHash const& path
 			, castl::function<IResource* ()> newCallback, castl::function<void(IResource*)> deleteCallback) override
@@ -171,9 +186,9 @@ namespace resource_management
 						throw resource_creation_error("新建资源失败：构造函数返回了空指针（路径 " +
 							castl::string(path.Get()) + "）");
 					}
-					return newRes;
+					return Insert(std::move(newRes));
 				});
-			return result->second;
+			return result->second.resource;
 		}
 
 		// ---- 注册式工厂构造（csharp-reverse-interface-binding 4.3 / 6.1）----
@@ -210,7 +225,8 @@ namespace resource_management
 				for (auto const& [path, saved] : m_savedResources)
 				{
 					ReleaseResource(path);
-					if (saved) RegisterResource(path, saved);
+					if (saved.resource)
+						m_PathToResource.get_or_create(cacore::PathHash(path), [&] { return saved; });
 				}
 			m_savedFactories.clear();
 			m_savedResources.clear();
@@ -227,7 +243,10 @@ namespace resource_management
 		void SaveResourceBeforeChange(castl::string const& path)
 		{
 			if (s_reloadOwner == this && m_savedResources.find(path) == m_savedResources.end())
-				m_savedResources[path] = GetResource(path);
+			{
+				auto const* prior = m_PathToResource.try_get(cacore::PathHash(path));
+				m_savedResources.emplace(path, prior ? *prior : Registration{});
+			}
 		}
 
 		void ReleaseFactoryRecord(FactoryRecord& record)
@@ -315,7 +334,7 @@ namespace resource_management
 			cacore::PathHash key(path);
 			m_PathToResource.get_or_create(key, [&](cacore::PathHash const&)
 				{
-					return resource;
+					return Insert(std::move(resource));
 				});
 		}
 		bool HasResource(castl::string const& path) const override
@@ -324,9 +343,13 @@ namespace resource_management
 		}
 		castl::shared_ptr<IResource> GetResource(castl::string const& path) const override
 		{
-			castl::shared_ptr<IResource> const* found =
-				m_PathToResource.try_get(cacore::PathHash(path));
-			return found == nullptr ? castl::shared_ptr<IResource>() : *found;
+			auto const* found = m_PathToResource.try_get(cacore::PathHash(path));
+			return found ? found->resource : castl::shared_ptr<IResource>();
+		}
+		uint64_t ResourceRegistration(castl::string const& path, IResource const* expected) const override
+		{
+			auto const* found = m_PathToResource.try_get(cacore::PathHash(path));
+			return found && found->resource.get() == expected ? found->id : 0;
 		}
 		bool ReleaseResource(castl::string const& path) override
 		{
@@ -373,12 +396,13 @@ namespace resource_management
 	private:
 		castl::filesystem::path m_AssetRootPath;
 		ca_io::IOManager* pIOManager;
-		castl::shared_dic<cacore::PathHash, castl::shared_ptr<IResource>> m_PathToResource;
+		uint64_t m_LastRegistration = 0;
+		castl::shared_dic<cacore::PathHash, Registration> m_PathToResource;
 		castl::unordered_map<castl::string, FactoryRecord> m_TypeToFactory;
 		inline static thread_local ResourceManagingSystem_Impl* s_reloadOwner = nullptr;
 		std::atomic_flag m_reloadBusy{};
 		castl::unordered_map<castl::string, FactoryRecord> m_savedFactories;
-		castl::unordered_map<castl::string, castl::shared_ptr<IResource>> m_savedResources;
+		castl::unordered_map<castl::string, Registration> m_savedResources;
 	};
 
 	class ResourceFactoryImpl : public ResourceFactory

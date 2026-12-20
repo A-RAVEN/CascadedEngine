@@ -377,7 +377,7 @@ T6a、T6b、T6c 均依赖 T3b 和 T4b，彼此可以独立验证，T5 的结论�
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | MAT-01 | [extend-ecs-read-queries](../openspec/changes/archive/2026-12-20-extend-ecs-read-queries/proposal.md) | 已归档 2026-12-20 | World.Read 支持三、四项只读交集。位姿、几何与材质类型为必需项，用 Has 排除隐藏对象，用 TryGet 读取可选覆盖。 |
-| MAT-02 | [add-scoped-asset-handles](../openspec/changes/add-scoped-asset-handles/proposal.md) | 可与 MAT-01 并行 | 提供可供 unmanaged 组件共享已登记项目数据的类型化句柄。跨域、同路径替换及脚本换代不会让旧句柄误读新对象。 |
+| MAT-02 | [add-scoped-asset-handles](../openspec/changes/archive/2026-12-20-add-scoped-asset-handles/proposal.md) | 已归档 2026-12-20 | 提供可供 unmanaged 组件共享已登记项目数据的类型化句柄。跨域、同路径替换及脚本换代不会让旧句柄误读新对象。 |
 | MAT-03 | [demonstrate-ecs-material-routing](../openspec/changes/demonstrate-ecs-material-routing/proposal.md) | MAT-01、MAT-02 | RenderGallery 直接查询两种材质句柄，用同一个 Shader 绘制。切换类型、阶段标记、共享参数和局部覆盖，以对象集合和 Vulkan、D3D12 离屏像素分别核对。 |
 
 第一批的 Preview 和 Game 是两种离屏视口入口。真实编辑文档与试玩世界的衔接安排在 MAT-04。

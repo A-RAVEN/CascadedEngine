@@ -23040,17 +23040,38 @@ public sealed class Empty : IGameScript {
 			fail("E_RELOAD_DIAGNOSTIC", readText("script_compile_status"));
 		std::ofstream(source, std::ios::binary).write(reinterpret_cast<char const*>(original.data()), original.size());
 		speed(-1); waitStatus("Rejected candidate fixture"); verifyResource();
+		if (EnvTextA("RELOAD_ASSET_CANDIDATE") != "101,detached")
+			fail("E_RELOAD_HANDLE_CANDIDATE", EnvTextA("RELOAD_ASSET_CANDIDATE"));
 		clickPlay(); move("-0.75,2.25,73"); clickStop();
+		if (EnvTextA("RELOAD_ASSET_ROLLBACK") != "73,restored")
+			fail("E_RELOAD_HANDLE_ROLLBACK", EnvTextA("RELOAD_ASSET_ROLLBACK"));
 		for (int version = 4; version <= 12; ++version) {
 			speed(version); waitSpeed(version); verifyResource();
 			if (ctx.pResourceManagingSystem->GetFactory("reload.settings") != factory)
 				fail("E_RELOAD_FACTORY", "native factory replaced or duplicated");
+		}
+		{
+			auto* registry = ctx.pResourceManagingSystem;
+			char const* key = "reload-settings.json";
+			auto saved = registry->GetResource(key);
+			auto const prior = registry->ResourceRegistration(key, saved.get());
+			if (!saved || !prior || !registry->ReleaseResource(key) || registry->ResourceRegistration(key, saved.get()))
+				fail("E_RELOAD_DETACH", "invalid initial registration or release");
+			registry->RegisterResource(key, saved);
+			auto const next = registry->ResourceRegistration(key, saved.get());
+			if (!next || next == prior || registry->GetResource(key).get() != saved.get())
+				fail("E_RELOAD_REATTACH", "same proxy must receive a new registration");
+			CA_LOG("Asset reattach: same proxy, registration {} -> {}", prior, next);
 		}
 		SetEnvironmentVariableA("RELOAD_COMMAND", "check"); runFrames(1);
 		if (EnvTextA("RELOAD_CHECK") != "15,1,73,False,0" || readText("scene_selection") != firstEntity ||
 			readInt("scene_dirty") != 1 || previewImage("reload-finished") != dirtyPreview)
 			fail("E_RELOAD_FINAL", EnvTextA("RELOAD_CHECK"));
 		CA_LOG("Script reload verified old contexts, resource callbacks, deferred activation and retained document: {}", EnvTextA("RELOAD_CHECK"));
+		if (EnvTextA("RELOAD_ASSET_SCOPES") != "shared,isolated,replaced,retired")
+			fail("E_RELOAD_HANDLE_SCOPES", EnvTextA("RELOAD_ASSET_SCOPES"));
+		CA_LOG("Asset scopes: {} / {} / {}", EnvTextA("RELOAD_ASSET_CANDIDATE"),
+			EnvTextA("RELOAD_ASSET_ROLLBACK"), EnvTextA("RELOAD_ASSET_SCOPES"));
 	}
 	for (int round = 0; round < 2; ++round) {
 		clickPlay();

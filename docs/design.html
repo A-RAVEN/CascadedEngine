@@ -1444,6 +1444,28 @@ record.Deserialize(input.get());
 nextRecord.Deserialize(input.get());</code></pre>
 <p>直接调用底层生成的 <code>deserialize</code> 时，传入连续字节缓冲或能立即填值的读者。把尚未提交的普通文件批直接当作即时读者，会在值就绪前消费长度。资源读取失败时捕获 <code>ca_io::io_error</code>，丢弃不完整对象，修复文件后重新建批并定位。批创建时会记录文件大小，外部替换了不同长度的文件后也要重新建批。</p>
 
+<h3 id="asset-handles">怎样让多个实体共用一份游戏资产？</h3>
+<p>先在项目中声明一种数据资产。脚本编译时会生成读写和登记代码。下面用一个颜色值演示共享，实际项目可以声明多个字段。</p>
+<pre><code>using Scripting.Managed.Assets;
+
+[AssetType("example.paint")]
+public sealed partial class Paint
+{
+    public float Red;
+}</code></pre>
+<p>在脚本启动后，显式创建或加载资产，再打开访问域。以下代码假设路径尚未登记。在已有文件的工程中可以先用 <code>db.Load(path)</code> 加载。若已经登记，直接取得句柄即可。</p>
+<pre><code>var db = AssetDatabase.Current;
+const string path = "Paint/Gold.json";
+var gold = (Paint)db.Create("example.paint", path);
+using var assets = db.OpenScope();
+var first = assets.Acquire&lt;Paint&gt;(path);
+var second = first;
+gold.Red = 0.9f;
+if (assets.TryResolve(second, out var paint))
+    System.Console.WriteLine(paint.Red);  // 0.9</code></pre>
+<p><code>AssetHandle&lt;Paint&gt;</code> 只含数值，可直接加入 ECS。作用域应覆盖使用它的所有实体，通常在会话开始时打开，结束时释放。跨帧使用时把域保存在会话对象里。在资产所有者的串行回调里解析，使用时重新取得当前值。不要把借来的对象交给后台任务。</p>
+<p>获取时若路径未登记或类型错误，会报告路径和原因。解析不会读盘。默认句柄、跨域、域已关闭、登记释放或被替换时，<code>TryResolve</code> 返回 false。关闭域不会删除资产。脚本重载失败后原域恢复，成功后用新版本的域重新取句柄。文件只保存持久引用，不能保存运行期编号。</p>
+
 <h3 id="resource-writeback">为什么重复保存没有更新文件时间？</h3>
 <p><code>AssetDatabase.SaveAll()</code> 会让注册表重新序列化普通资源。对象可以原地修改，所以即使路径、对象和文件时间都不变，仍要检查实际输出。文件后端在同一路径的写锁内核对长度和字节，整份连续内容完全相同时保留原文件。</p>
 <table><thead><tr><th>操作</th><th>文件结果</th></tr></thead><tbody>

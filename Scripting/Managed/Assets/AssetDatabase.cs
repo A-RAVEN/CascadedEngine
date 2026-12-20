@@ -138,7 +138,7 @@ namespace Scripting.Managed.Assets
         {
             var entries = GameResourceReload.Entries.GetOrCreateValue(m_registry);
             if (entries.TryGetValue(path, out var entry) && entry.Slot.TryGetTarget(out var slot) &&
-                m_registry.HasResource(path) && IsRegistered(slot)) return slot.Current;
+                m_registry.ResourceRegistration(path, IResourceBindings.GetBorrowHandle(slot)) != 0) return slot.Current;
             throw new KeyNotFoundException(path);
         }
 

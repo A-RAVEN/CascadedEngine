@@ -415,6 +415,7 @@ cs_script::IResourceRegistry	forward	128	live	BeginScriptReload	BeginScriptReloa
 cs_script::IResourceRegistry	forward	136	live	EndScriptReload	EndScriptReload	cs_script::IResourceRegistry::EndScriptReload(bool) -> void
 cs_script::IResourceRegistry	forward	144	live	ResolveTargetHandle	ResolveTargetHandle	@ResolveTargetHandle
 cs_script::IResourceRegistry	forward	152	live	ReleaseTargetHandle	ReleaseTargetHandle	@ReleaseTargetHandle
+cs_script::IResourceRegistry	forward	160	live	ResourceRegistration	ResourceRegistration	cs_script::IResourceRegistry::ResourceRegistration(const std::basic_string<char> &,unsigned long long) const -> unsigned long long
 graphics_backend::CRenderBackend	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::CRenderBackend	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::CRenderBackend	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
