@@ -1062,6 +1062,7 @@ world.Read&lt;Pose, Geometry, Outline&gt;(
 bool accepted = result.status == GraphStatus.Success
              &amp;&amp; result.error == GraphError.None
              &amp;&amp; result.submissions &gt; 0;</code></pre>
+<p>一张图同时上传缓冲和纹理时，任一必需复制录制失败都要检查整图结果。例如当前 Vulkan 暂存单页为 64 MiB，单张 4096 × 4097 的 RGBA8 图像超过这个上限。即使缓冲本身能放下，这次调用也会返回 <code>Failed</code>、<code>Recording</code> 和零提交。此时应保留旧值，调整单次上传量后再提交。对于已有部分提交的图，不能假定旧值保持不变。</p>
 <table><thead><tr><th>结果</th><th>Mesh3D 如何处理</th></tr></thead><tbody>
 <tr><td>全部接纳</td><td>一起发布字节、几何身份、相机和物体值，再向视口图录入绘制。上传图可释放。后端持有在途资源并安排同一缓冲的先写后读，无需在两张图中间调用 WaitIdle。</td></tr>
 <tr><td>零提交，Rejected / Validation 或 Failed / Recording</td><td>跳过本次依赖绘制，报告诊断。继续保留白色的缓存，下次输入仍为红色时会重传。成功后静态场景不再重复上传。</td></tr>

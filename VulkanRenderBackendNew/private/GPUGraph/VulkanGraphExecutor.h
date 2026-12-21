@@ -380,6 +380,7 @@ namespace graphics_backend
 		// Phase 4: Allocate aliased resources
 		bool AllocateAliasedResources();
 		bool PrepareBufferUploads(GPUGraph const& graph);
+		bool PrepareImageUploads(GPUGraph const& graph);
 
 		// Phase 5: Prepare batch resource barriers
 		void PrepareBatchResourceBarriers(GPUGraph const& graph);
@@ -457,6 +458,12 @@ namespace graphics_backend
 			vk::BufferCopy region;
 		};
 		castl::vector<castl::vector<BufferUpload>> m_BufferUploads;
+		struct ImageUpload
+		{
+			vk::Buffer source;
+			vk::DeviceSize offset;
+		};
+		castl::vector<castl::vector<ImageUpload>> m_ImageUploads;
 
 		// Execution batches
 		castl::vector<VulkanGPUExecutionBatch> m_ExecutionBatches;

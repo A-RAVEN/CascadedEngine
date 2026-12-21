@@ -14861,6 +14861,7 @@ namespace
 
 #include "MemoryStatisticsTest.inc"
 #include "UploadPageRangesTest.inc"
+#include "ImageUploadFailureTest.inc"
 
 	void TestGraphTransfers(TestContext& ctx)
 	{

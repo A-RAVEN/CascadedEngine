@@ -24,3 +24,15 @@ b_final 独立后审核对 69 份记录后发现，被中断的 D3D12 提交范�
 22:56 普通版恢复探针 OFF 并完整重建 BUILD SUCCESSFUL。O/b-restore.log 和 b4-rc.json 记录修复后同批重跑全部 17 项（含每端 12 个拒绝/对照与 2 个压力进程），无跳过，全部通过。verification.json 已用 b4 真实原件替换前次清单，另列四个部分提交样本。材质编辑器新目录 tmp/mesh-materials-vulkan-djszflpl 和 tmp/mesh-materials-d3d12-mdiz924x。
 
 b_final 已复核两项修正、四次部分提交及恢复普通构建后的 17 项回归，72 份证据散列匹配，支持归档。
+
+## 整批复审补充
+
+复审发现 Vulkan 既有图像上传会在无法取得暂存时跳过。B 细规格针对缓冲，提案还要求 Vulkan 必需上传无法录制时报告失败。为避免混合图的成功结果误导调用方，补充同一错误通道，保留现有图像格式布局、单页大小与设备等待策略。只为检测已知失败，不新增超页支持。准备上传源不得提前读取交换链图像。
+
+前审 domain_subject 提醒同传输阶段两类列表的顺序不等于提交顺序。batch7_acceptance 确认需要核实真实超页原因，避免用无效目标代替。vulkaninfo 本机 RTX 4070 Laptop 的 maxImageDimension2D 为 32768。固定独立离屏 Vulkan 用例，在原有 TestGraphTransfers 之外单独执行。先用有效小图给缓冲和 RGBA8 纹理设初值并完整读回。再在同一传输阶段写不同缓冲值并上传 4096 × 4097 RGBA8，DataSize 用 GetImageByteSize，必须成功创建实际图像且命中 67,125,248 B 超过 67,108,864 B 的原有诊断。用 ExecuteGraphTracked，只调用一次，期望 Failed/Recording、无提交，原缓冲不变。另测正长空图像源 copy=false。最后以新值和有效小图混合提交，成功且完整读回两者。原有有效项与越界缓冲及部分提交由原回归保留。仅零提交要求旧值不变。测试使用独立目录，外部进程及内部报告均须通过，超页诊断只在该反例预期。
+
+夹具初编译的 Windows 宏冲突已修正。GPUBackendTester.exe --backend vulkan --test TestImageUploadFailure --headless 1 --report report.json 在 out/batch7/img-old 复现了原有超页诊断之后仍为 Success/None/1 的错误，内外退出 1。图像源改在交换链获取前完成参数、图内持有范围和暂存分配检查，目标图像仍在录制阶段按实际句柄解析。无法取得目标或暂存时不送出命令，沿用既有隔离及错误通道。正式重建 final-build7.log 成功。img-after 复测同一输入和同一超页诊断，超页与空源均为 Failed/Recording/0，提交、信号和完成掩码为零，两次旧值与有效重试后缓冲及图像读回正确。原始用例日志散列、关键行和报告见 image-regression.json。未扩大单笔上限或推断其它格式支持。
+
+修复后复跑 out/batch7/suite.py approved native TestCSharpResourceFactory dual graph retry view matv matd。approved-rc.json 中 18 项返回均为零。其中双端原生及 C# 夹具 12 个，另含双端参数、托管图、失败重试、视口和双端材质编辑器。24 个失败重试及对照进程各 105 帧，两个编辑器用例分别核对 28 阶段与 30 张 PNG。见 tmp/mesh-materials-vulkan-kvxsaqpl、tmp/mesh-materials-d3d12-yzxubk5l。此处验证已知不可录制分支，未针对任意格式的非零短源新增支持。
+
+整批复审 batch7_acceptance 与 batch7_regression 分别检查执行验收和实现回归，复核了两项修订及普通版重跑结果。未发现验收降级或新增阻断项。历史关停崩溃的唯一根因及真实设备丢失未验证。

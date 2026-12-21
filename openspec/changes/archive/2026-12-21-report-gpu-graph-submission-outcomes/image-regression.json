@@ -1,0 +1,43 @@
+{
+  "img-old": {
+    "report": [
+      {
+        "name": "TestImageUploadFailure",
+        "status": "fail",
+        "duration_ms": 29,
+        "exit_code": 1,
+        "error": "unrecorded image upload did not fail the entire mixed graph"
+      }
+    ],
+    "exit": 1,
+    "logSHA256": "5d7b248c36a91ddbfa2944a7070aa5701fa1b8436bf9d90a8b33c7cc8428d6da",
+    "observations": [
+      "[image-upload] initial status=3 error=0 submissions=1 submitted=1 signaled=1",
+      "VulkanLinearMemoryManager: Allocation size 67125248 exceeds page size 67108864, cannot allocate",
+      "RecordTransferPass: AllocUploadStagingBuffer failed for image upload",
+      "[image-upload] oversized status=3 error=0 submissions=1 submitted=1 signaled=1"
+    ]
+  },
+  "img-after": {
+    "report": [
+      {
+        "name": "TestImageUploadFailure",
+        "status": "pass",
+        "duration_ms": 33,
+        "exit_code": 0
+      }
+    ],
+    "exit": 0,
+    "logSHA256": "fdd2cec5f0432afee184fdc7318b6b4ee550f45ef1e905971fb4676647223f74",
+    "observations": [
+      "[image-upload] initial status=3 error=0 submissions=1 submitted=1 signaled=1",
+      "VulkanLinearMemoryManager: Allocation size 67125248 exceeds page size 67108864, cannot allocate",
+      "Vulkan image upload: could not allocate mapped staging memory",
+      "[image-upload] oversized status=5 error=10 submissions=0 submitted=0 signaled=0",
+      "Vulkan image upload: missing source data",
+      "[image-upload] null status=5 error=10 submissions=0 submitted=0 signaled=0",
+      "[image-upload] retry status=3 error=0 submissions=1 submitted=1 signaled=1",
+      "[image-upload] PASS full buffer and image readbacks"
+    ]
+  }
+}

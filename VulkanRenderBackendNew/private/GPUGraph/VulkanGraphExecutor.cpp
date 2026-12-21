@@ -521,6 +521,7 @@ namespace graphics_backend
 		// when a later queue submission fails and the slot is quarantined.
 		m_SubmittedShaders.DropUnsubmitted();
 		m_BufferUploads.clear();
+		m_ImageUploads.clear();
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
 			if (instance) instance->Release();
 		m_ShaderResourceInstances.clear();
@@ -761,7 +762,7 @@ namespace graphics_backend
 			m_Submission.Fail(GraphError::Recording);
 			return;
 		}
-		if (!PrepareBufferUploads(*graph)) return;
+		if (!PrepareBufferUploads(*graph) || !PrepareImageUploads(*graph)) return;
 
 		// Swapchain acquire — moved here to avoid acquiring images on frames that will abort
 		if (!graph->GetFinalizePass().isEmpty())
@@ -2406,6 +2407,7 @@ namespace graphics_backend
 			for (auto& batch : m_ExecutionBatches)
 			{
 				RecordBatchCommands(batch, graph, !combined.empty());
+				if (m_SubmitFailed) return;
 				if (merge) combined.push_back(batch.directCommandBuffer);
 			}
 		}
@@ -3122,6 +3124,53 @@ namespace graphics_backend
 		return true;
 	}
 
+	// Reserve and fill all image sources before acquiring a swapchain image.
+	// A failed allocation must not leave a valid buffer copy looking like a
+	// successful mixed transfer. Backbuffer destinations are resolved later.
+	bool VulkanGraphExecutor::PrepareImageUploads(GPUGraph const& graph)
+	{
+		auto const& transfers = graph.GetDataTransfers();
+		auto const& holder = graph.GetUploadDataHolder();
+		auto& staging = m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager();
+		auto fail = [&](char const* reason) {
+			CA_LOG_ERR("Vulkan image upload: {}", reason);
+			m_Submission.Fail(GraphError::Recording);
+			return false;
+		};
+		try
+		{
+			for (size_t pass = 0; pass < transfers.size(); ++pass)
+			{
+				auto const& images = transfers[pass].m_ImageDataUploads;
+				if (images.empty()) continue;
+				if (m_ImageUploads.empty()) m_ImageUploads.resize(transfers.size());
+				auto& sources = m_ImageUploads[pass];
+				sources.reserve(images.size());
+				for (auto const& [handle, data] : images)
+				{
+					if (handle.GetType() != ImageHandle::ImageType::Backbuffer && !m_LocalResourceManager.GetTexture(handle))
+						return fail("missing destination");
+					if (!data.dataSize || data.dataSize > SIZE_MAX) return fail("invalid source size");
+					void const* source = data.pData;
+					if (data.copied)
+					{
+						if (data.dataIndex > holder.m_Data.size() || data.dataSize > holder.m_Data.size() - data.dataIndex)
+							return fail("invalid graph source range");
+						source = holder.GetPtr(data.dataIndex);
+					}
+					if (!source) return fail("missing source data");
+					auto const allocation = staging.AllocUploadStagingBuffer(data.dataSize, 256);
+					if (!allocation.buffer || !allocation.mappedPtr || allocation.size < data.dataSize)
+						return fail("could not allocate mapped staging memory");
+					memcpy(allocation.mappedPtr, source, static_cast<size_t>(data.dataSize));
+					sources.push_back({allocation.buffer, allocation.offset});
+				}
+			}
+		}
+		catch (std::bad_alloc const&) { return fail("could not prepare staging memory"); }
+		return true;
+	}
+
 	void VulkanGraphExecutor::RecordTransferPass(VulkanGPUExecutionBatch& batch,
 		uint32_t transferPassID, GPUGraph const& graph)
 	{
@@ -3131,10 +3180,6 @@ namespace graphics_backend
 			RecordExternalTextureTransfers(cmdBuf, transferPassID);
 		auto device = GetDevice();
 		PassLabel label(device, cmdBuf, [] { return castl::string("transfer"); });
-		auto const& uploadDataHolder = graph.GetUploadDataHolder();
-		auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
-		auto& stagingManager = resourceManager.GetStagingMemoryManager();
-
 		for (auto const& upload : m_BufferUploads[transferPassID])
 		{
 			cmdBuf.copyBuffer(upload.source, upload.target, 1, &upload.region);
@@ -3159,28 +3204,19 @@ namespace graphics_backend
 				vk::DependencyFlags{}, 0, nullptr, 1, &barrier, 0, nullptr);
 		}
 
-		// Record image uploads via LinearMemoryManager
-		for (auto& imageUploads : transferPass.m_ImageDataUploads)
+		for (size_t i = 0; i < transferPass.m_ImageDataUploads.size(); ++i)
 		{
-			auto& [targetImageHandle, dataRef] = imageUploads;
-
-			vk::Image targetImage = m_LocalResourceManager.GetTexture(targetImageHandle);
-			if (!targetImage) continue;
-
-			void const* pSourceData = nullptr;
-			if (dataRef.copied && dataRef.dataIndex < uploadDataHolder.m_Data.size())
-				pSourceData = uploadDataHolder.GetPtr(dataRef.dataIndex);
-			else if (!dataRef.copied)
-				pSourceData = dataRef.pData;
-
-			if (!pSourceData || dataRef.dataSize == 0) continue;
-
-			auto desc = GetDescriptor(graph, targetImageHandle);
-
-			auto stagingAlloc = stagingManager.AllocUploadStagingBuffer(dataRef.dataSize, 256);
-			if (!stagingAlloc.mappedPtr) { CA_LOG_ERR("RecordTransferPass: AllocUploadStagingBuffer failed for image upload"); continue; }
-
-			memcpy(stagingAlloc.mappedPtr, pSourceData, dataRef.dataSize);
+			auto const& targetImageHandle = transferPass.m_ImageDataUploads[i].first;
+			auto const targetImage = m_LocalResourceManager.GetTexture(targetImageHandle);
+			if (!targetImage)
+			{
+				CA_LOG_ERR("Vulkan image upload: missing destination during recording");
+				m_Submission.Fail(GraphError::Recording);
+				m_SubmitFailed = true;
+				return;
+			}
+			auto const desc = GetDescriptor(graph, targetImageHandle);
+			auto const& upload = m_ImageUploads[transferPassID][i];
 
 			vk::ImageMemoryBarrier transitionBarrier{};
 			transitionBarrier.oldLayout = vk::ImageLayout::eUndefined;
@@ -3202,7 +3238,7 @@ namespace graphics_backend
 				vk::DependencyFlags{}, 0, nullptr, 0, nullptr, 1, &transitionBarrier);
 
 			vk::BufferImageCopy copyRegion{};
-			copyRegion.bufferOffset = stagingAlloc.offset;
+			copyRegion.bufferOffset = upload.offset;
 			copyRegion.imageSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
 			copyRegion.imageSubresource.mipLevel = 0;
 			copyRegion.imageSubresource.baseArrayLayer = 0;
@@ -3210,7 +3246,7 @@ namespace graphics_backend
 			copyRegion.imageOffset = vk::Offset3D{ 0, 0, 0 };
 			copyRegion.imageExtent = vk::Extent3D{ desc.width, desc.height, 1 };
 
-			cmdBuf.copyBufferToImage(stagingAlloc.buffer, targetImage,
+			cmdBuf.copyBufferToImage(upload.source, targetImage,
 				vk::ImageLayout::eTransferDstOptimal, 1, &copyRegion);
 
 			vk::ImageMemoryBarrier shaderReadBarrier{};
