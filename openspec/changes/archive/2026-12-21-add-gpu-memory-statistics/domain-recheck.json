@@ -1,0 +1,338 @@
+{
+  "d3d12-TestDeferredGraphTransfers-off": {
+    "run": "8480e052176fedf885f0010883b23bbd",
+    "exit": 0,
+    "report": {
+      "name": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "duration_ms": 51,
+      "exit_code": 0
+    },
+    "samples": 7,
+    "sha256": "5fe804d64e4554e4bf84e3af47d0326dad8d0189df8780941f93669414e4fa1c"
+  },
+  "d3d12-TestDeferredGraphTransfers-on": {
+    "run": "4a745e4c4da91831eda1c70783997073",
+    "exit": 0,
+    "report": {
+      "name": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "duration_ms": 44,
+      "exit_code": 0
+    },
+    "samples": 7,
+    "sha256": "c97cbe28b8948de8919e066a97c6ac3d9a3f7e6baec764d47de48574bcb78f39"
+  },
+  "d3d12-TestExternalTextureTransfer-on": {
+    "run": "076a059bd8d4c454db25ad5309f361d8",
+    "exit": 0,
+    "report": {
+      "name": "TestExternalTextureTransfer",
+      "status": "pass",
+      "duration_ms": 140,
+      "exit_code": 0
+    },
+    "samples": 5,
+    "sha256": "dcc2d9b09c65599c894a8ebf3ca35d48362e4286befc43a48963e75da6461a30"
+  },
+  "d3d12-TestGPUMemoryStatistics-on": {
+    "run": "e433ff3058a75c390e27f43fece570dc",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryStatistics",
+      "status": "pass",
+      "duration_ms": 381,
+      "exit_code": 0
+    },
+    "samples": 21,
+    "sha256": "e92c99b7ed15d3c83206796052615d66b3432b7fb263c68f5c0308cec8750978"
+  },
+  "d3d12-TestGPUMemoryUploads-100": {
+    "run": "ff40bc20d3aa8ae9fbac91fd197bbf4d",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 18,
+      "exit_code": 0
+    },
+    "samples": 22,
+    "sha256": "fa0517115f430d0e545c62036253fb6f6b1d8dbd9e8f246f2f932cb15dde8db0"
+  },
+  "d3d12-TestGPUMemoryUploads-1000": {
+    "run": "212fb5e8d67c73b652905f3a381424de",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 27,
+      "exit_code": 0
+    },
+    "samples": 22,
+    "sha256": "50b5fa765f7a9e3e854fd68e4193457e60535f6346c4d035dad839d8a7d0877b"
+  },
+  "d3d12-TestGPUMemoryUploads-31": {
+    "run": "3d6a0562ce775789dae74b5b392c6ff2",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 23,
+      "exit_code": 0
+    },
+    "samples": 22,
+    "sha256": "b0f29c9969077c7f4fdc339b530eff439d75d90d9cf2a8d0043895e02de39063"
+  },
+  "d3d12-TestGPUMemoryUploads-32": {
+    "run": "7870737109614acca87319ec904daf30",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 17,
+      "exit_code": 0
+    },
+    "samples": 22,
+    "sha256": "429f1c06266d917ca456bf336e58f51d03b90ff7f73d04c5124ee2546724505c"
+  },
+  "d3d12-TestGPUMemoryUploads-33": {
+    "run": "46765e30eb4c8b6062a0d1bfa6aa4851",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 17,
+      "exit_code": 0
+    },
+    "samples": 22,
+    "sha256": "3f990ce805d4480b3be7ae62b640ef782f45c40018442495082cce0fc6bce1ce"
+  },
+  "d3d12-TestGPUMemoryUploads-64": {
+    "run": "c47ef070f9b7c1489a19efeb6dfe3b69",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 19,
+      "exit_code": 0
+    },
+    "samples": 22,
+    "sha256": "bb383f34052f03bd710fedaec941beb43109a09fcebcfc3305001b0b9b517185"
+  },
+  "d3d12-TestGraphTransfers-off": {
+    "run": "728ea65f9008ecfcd07af3be1baba9a9",
+    "exit": 0,
+    "report": {
+      "name": "TestGraphTransfers",
+      "status": "pass",
+      "duration_ms": 39,
+      "exit_code": 0
+    },
+    "samples": 4,
+    "sha256": "5d879a70d8f3212b863b64d34bea0d2fb2d616a1055d297cbdc5a08389b371c1"
+  },
+  "d3d12-TestGraphTransfers-on": {
+    "run": "bb169084df521e1dce1d34b2e9c352e7",
+    "exit": 0,
+    "report": {
+      "name": "TestGraphTransfers",
+      "status": "pass",
+      "duration_ms": 44,
+      "exit_code": 0
+    },
+    "samples": 4,
+    "sha256": "3e4822b969fde1b27b9a00d160469395d9ac2a9e870ddf89872b7a5736aa5cf3"
+  },
+  "d3d12-TestOrdinaryGraphRetirement-off": {
+    "run": "de879068c9a51ec59d29c2d956372cba",
+    "exit": 0,
+    "report": {
+      "name": "TestOrdinaryGraphRetirement",
+      "status": "pass",
+      "duration_ms": 35,
+      "exit_code": 0
+    },
+    "samples": 6,
+    "sha256": "474c779a10825a4949387d3b08732c0a9cecb523c55f383862b5a145f906576d"
+  },
+  "d3d12-TestOrdinaryGraphRetirement-on": {
+    "run": "98024df9dcc05f2205198aca7d79dc93",
+    "exit": 0,
+    "report": {
+      "name": "TestOrdinaryGraphRetirement",
+      "status": "pass",
+      "duration_ms": 38,
+      "exit_code": 0
+    },
+    "samples": 6,
+    "sha256": "9220ab459a88b354f0f6c11c4fc4f13b6a97243df10424c708cb2c5340050428"
+  },
+  "vulkan-TestDeferredGraphTransfers-off": {
+    "run": "04cb6750cfdda36738a0b3f813609e1b",
+    "exit": 0,
+    "report": {
+      "name": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "duration_ms": 40,
+      "exit_code": 0
+    },
+    "samples": 7,
+    "sha256": "ec21900f04692213bd19690b502becd524566a86b75c570e088d849a51ba8b06"
+  },
+  "vulkan-TestDeferredGraphTransfers-on": {
+    "run": "e2a61692192460135e975fa7722a3d9b",
+    "exit": 0,
+    "report": {
+      "name": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "duration_ms": 34,
+      "exit_code": 0
+    },
+    "samples": 7,
+    "sha256": "c080e8b4f9d5a29ef266eeeb1641a5b489b731d6d9e589d352c026466cb737e6"
+  },
+  "vulkan-TestExternalTextureTransfer-on": {
+    "run": "5993bc983c72827d8fb04898b7262f25",
+    "exit": 0,
+    "report": {
+      "name": "TestExternalTextureTransfer",
+      "status": "pass",
+      "duration_ms": 201,
+      "exit_code": 0
+    },
+    "samples": 5,
+    "sha256": "f4983243c2053a7d1e5bc0a0c4b3c0662d3e3a7eaa8684a7cec8f57c135697c8"
+  },
+  "vulkan-TestGPUMemoryStatistics-on": {
+    "run": "991ae914a179f2563a28454eb8439f74",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryStatistics",
+      "status": "pass",
+      "duration_ms": 46,
+      "exit_code": 0
+    },
+    "samples": 21,
+    "sha256": "aa751a6f2cecc04c8618e79b8e01a73e6141d17360bf2f2d72533137ab7e8573"
+  },
+  "vulkan-TestGPUMemoryUploads-100": {
+    "run": "9fad97c3c6e940b84284883690665ad9",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 12,
+      "exit_code": 0
+    },
+    "samples": 14,
+    "sha256": "e0a1ae49c60cb2302293a7c500c304ef5df618cb40f9cfbaefaa7c04df1c7bd1"
+  },
+  "vulkan-TestGPUMemoryUploads-1000": {
+    "run": "580e95e817f890d5cc24462f0b2617ea",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 18,
+      "exit_code": 0
+    },
+    "samples": 14,
+    "sha256": "cda16ddfcdb891fb11715519475877d502a998db3870edaf0d06da429a0126ce"
+  },
+  "vulkan-TestGPUMemoryUploads-31": {
+    "run": "48dc8164c3fb17858b0cb01ed8e36947",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 14,
+      "exit_code": 0
+    },
+    "samples": 14,
+    "sha256": "eb480793e094cd950218c058d039917c6d009c34acc791fd476d674e0ac6cf10"
+  },
+  "vulkan-TestGPUMemoryUploads-32": {
+    "run": "697518b4acf2e4bcb1cc2a752d915f10",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 14,
+      "exit_code": 0
+    },
+    "samples": 14,
+    "sha256": "e51958809106ff70288435a0cc02845c6cad443ec8be4fcac3eb201d0ac10d10"
+  },
+  "vulkan-TestGPUMemoryUploads-33": {
+    "run": "a6f7d36edc80d28559aaec1a25afcee3",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 16,
+      "exit_code": 0
+    },
+    "samples": 14,
+    "sha256": "22b17c9fa304d2ce67c3df646b5b0ac1f6467537f0ab0a34672f26530dcafc36"
+  },
+  "vulkan-TestGPUMemoryUploads-64": {
+    "run": "195b875eeda0845ff685f02d90534924",
+    "exit": 0,
+    "report": {
+      "name": "TestGPUMemoryUploads",
+      "status": "pass",
+      "duration_ms": 13,
+      "exit_code": 0
+    },
+    "samples": 14,
+    "sha256": "cd330785b96c7bbaa62af8f60a0d10a1cf75c9922979049ec4cc02c7351f8633"
+  },
+  "vulkan-TestGraphTransfers-off": {
+    "run": "271dfb2858f15ffb1911843cf27fc83c",
+    "exit": 0,
+    "report": {
+      "name": "TestGraphTransfers",
+      "status": "pass",
+      "duration_ms": 16,
+      "exit_code": 0
+    },
+    "samples": 4,
+    "sha256": "f568e0159df53fe24960b917546f9b3194a3c2ca1d0172eeb57ce8282b141fbf"
+  },
+  "vulkan-TestGraphTransfers-on": {
+    "run": "76d97eceda9884a4c3c169c1fbef54d6",
+    "exit": 0,
+    "report": {
+      "name": "TestGraphTransfers",
+      "status": "pass",
+      "duration_ms": 12,
+      "exit_code": 0
+    },
+    "samples": 4,
+    "sha256": "471a2917ec5ea63dac9d9edb3cc7f87db7779bd9f6f01ddc7ed1d460fb60be02"
+  },
+  "vulkan-TestOrdinaryGraphRetirement-off": {
+    "run": "2e2a931ccab7b01d83856ad4033fc47c",
+    "exit": 0,
+    "report": {
+      "name": "TestOrdinaryGraphRetirement",
+      "status": "pass",
+      "duration_ms": 28,
+      "exit_code": 0
+    },
+    "samples": 6,
+    "sha256": "e5f6082c3b8cf32d167486dc3b3eab388c044d8abfc76bb0ba1c8e6b7a1ecfd4"
+  },
+  "vulkan-TestOrdinaryGraphRetirement-on": {
+    "run": "f0a13a71ade0177909eba878990f3265",
+    "exit": 0,
+    "report": {
+      "name": "TestOrdinaryGraphRetirement",
+      "status": "pass",
+      "duration_ms": 29,
+      "exit_code": 0
+    },
+    "samples": 6,
+    "sha256": "642a4e00451bed4c982525b519951c97b0395cd2c3c1a607943f4dabb45e4100"
+  }
+}

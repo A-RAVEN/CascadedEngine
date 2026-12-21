@@ -26,6 +26,36 @@ def check(root, api):
         raise AssertionError(f"{api} accepted {label}")
 
     stats = case(gpu.STATS)
+    # Test the domain checks alone so an inventory mismatch cannot hide a gap.
+    sample = deepcopy(stats[2][1])
+    domain = next(d for d in sample["domains"] if d["allocated"])
+    def domain_case(reason=None, **changes):
+        nonlocal count
+        before = domain.copy()
+        domain.update(changes)
+        try:
+            gpu.validate_domains(sample)
+            if reason is not None:
+                raise AssertionError(f"accepted {changes}")
+        except ValueError as exc:
+            if not reason or reason not in str(exc):
+                raise
+            count += 1
+        finally:
+            domain.update(before)
+
+    domain_case("blocks inconsistent", blocks=0)
+    domain_case("allocations inconsistent", allocations=0)
+    domain.update(blocks=1, capacity=8, allocated=0, allocations=0, freeBytes=8, ranges=2, largest=7)
+    domain_case()
+    domain_case(largest=3)
+    domain_case("ranges cannot fit", ranges=3)
+    domain_case("ranges cannot fit", ranges=gpu.MAX)
+    domain_case("blocks inconsistent", blocks=9)
+    domain_case("blocks inconsistent", capacity=0, freeBytes=0, ranges=0, largest=0)
+    domain_case("allocations inconsistent", allocations=1)
+    domain_case("allocations inconsistent", allocations=9, allocated=8, freeBytes=0, ranges=0, largest=0)
+
     for key, value in (("version", 2), ("generation", 0), ("run", "another"), ("status", "changed"),
                        ("sequence", 1), ("graphStagesDuringSample", 1), ("detailedScans", 0)):
         reject(stats, key, lambda c, r, s: s[1].update({key: value}))

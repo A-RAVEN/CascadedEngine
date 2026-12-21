@@ -29,3 +29,14 @@
 gm_post 发现首轮 gm-final 中 Vulkan 已确认完成但未退休时仍显示 submitted。保留该原始结果，新版核验器在 alias.completed 和 uploads.0.completed 拒绝旧数据。改为在查询时按槽读取时间线计数器，不触发等待和回收。未知提交结果不标为已完成。每个有效样本均核对分配器域、非直接分配清单和累计事件的存活上界。已补完成时点、虚假释放、缺失事件及陈旧分配器反例。原命令重建 gm-rebuild.log 为 BUILD SUCCESSFUL，再以 gm-post 独立进程全量复跑，以上报告及压缩包均为修订后结果。持久资源只记录实际分配寿命，无法仅凭汇总推断外部持有者。
 
 gm_post 已复核修订和 336 份采样，211 份压缩包条目与原件相同，支持归档。
+
+## 整批收尾复审补正
+
+batch7_regression 发现只检查域容量等式会漏掉有字节却无物理块、已知区间无法放入空闲总量等矛盾。原生与工具现同时检查正整数字节的数量下界与同零条件。已知最大区间占用后，其余每段至少占 1 B，以减法核算。没有假定区间覆盖全部空闲，也不比较块数与分配数的大小关系。
+
+domain_subject 独立按公开契约及原始输入审查，batch7_acceptance 审核正反例和隔离条件，两方复核修订通过后固定。真实 small.held 的活动域各自清零计数。另在域副本上固定 8 B、2 个范围、最大 7 B，仅把范围数改为 3，应由新条件拒绝。单独核对错误字段，避免被其它库存校验掩盖。合成正例仅代表数学必要条件，未宣称驱动实际生成该布局。原生支持有原因的未知详细范围，双端受控夹具仍要求真实明细。
+
+out/batch7/domain-core.log 的 CoreTests 退出 0，域检查含 UINT64_MAX 边界。原 gm-post 以 summary --policy whole 回验通过。d-main-gpu 原数据副本各拒绝 42 个反例，原 34 个判据保留。
+双端普通配置重建 final-build7.log 为 BUILD SUCCESSFUL。python -B Tools/check_gpu_memory.py collect --results out/batch7/approved-gpu 和 python -B Tools/test_gpu_memory.py out/batch7/approved-gpu 的原始命令输出在 approved.log。28 个新运行、336 样本、2354 条统计域记录通过，双端各拒绝 42 个异常输入。domain-recheck.json 保留每轮标识、内外结果、样本文件散列。新一轮包含 MAT-07D 页内分配策略，GM-01 原始整页基线仍在 samples.zip。
+
+整批复审 batch7_acceptance 与 batch7_regression 已核对补正、全部样本和散列，支持提交。

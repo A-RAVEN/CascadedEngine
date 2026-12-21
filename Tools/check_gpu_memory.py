@@ -175,10 +175,15 @@ def validate_domains(s):
         labels(d, "allocator", "domain", "source")
         integers(d, "blocks capacity allocations allocated freeBytes")
         require(d["capacity"] == d["allocated"] + d["freeBytes"], f"{d['allocator']} capacity equation")
+        for count, size in (("blocks", "capacity"), ("allocations", "allocated")):
+            require(bool(d[count]) == bool(d[size]) and d[count] <= d[size],
+                    f"{d['allocator']}/{d['domain']} {count} inconsistent with {size}")
         if s["mode"] == "detailed":
             integers(d, "ranges largest")
             require(d["largest"] <= d["freeBytes"] and bool(d["largest"]) == bool(d["ranges"]),
                     f"{d['allocator']} largest free range")
+            require(not d["ranges"] or d["ranges"] - 1 <= d["freeBytes"] - d["largest"],
+                    f"{d['allocator']}/{d['domain']} ranges cannot fit freeBytes")
         else:
             require(d["ranges"] is None and d["largest"] is None and d["rangeReason"] == "not-requested",
                     "summary contains ranges")

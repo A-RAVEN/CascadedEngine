@@ -134,12 +134,17 @@ namespace graphics_backend::gpu_memory
 			{
 				if (d.allocator.empty() || d.domain.empty() || d.source.empty() ||
 					!seen.emplace(d.allocator, d.domain).second || d.allocated > d.capacity) return false;
+				// Each physical block and allocation consumes at least one byte.
+				// An allocator may retain empty blocks after every allocation is freed.
+				if ((!d.blocks != !d.capacity) || d.blocks > d.capacity ||
+					(!d.allocations != !d.allocated) || d.allocations > d.allocated) return false;
 				d.freeBytes = d.capacity - d.allocated;
 				if (d.ranges.has_value() != d.largest.has_value()) return false;
 				if (d.ranges)
 				{
 					if (result.mode != Mode::Detailed || *d.largest > d.freeBytes ||
 						(!*d.ranges && *d.largest) || (*d.ranges && !*d.largest)) return false;
+					if (*d.ranges && *d.ranges - 1 > d.freeBytes - *d.largest) return false;
 				}
 				else if (d.rangeReason.empty()) return false;
 			}

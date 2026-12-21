@@ -58,6 +58,25 @@ bool RunGPUMemoryLedgerTest()
 	CHECK_MEMORY(ledger.Capture(Mode::Detailed, "bad-domain", [](Snapshot& s) {
 		s.domains.push_back({"main", "a", "fixture", 1, 32, 1, 31, 1, 2});
 	}).status == Status::Incomplete);
+	auto domainStatus = [&](uint64_t blocks, uint64_t capacity, uint64_t allocations,
+		uint64_t allocated, Measurement ranges, Measurement largest) {
+		return ledger.Capture(Mode::Detailed, "domain-counts", [&](Snapshot& s) {
+			s.domains.push_back({"main", "a", "fixture", blocks, capacity, allocations, allocated, ranges, largest});
+			if (!ranges) s.domains.back().rangeReason = "unavailable";
+		}).status;
+	};
+	CHECK_MEMORY(domainStatus(1, 8, 0, 0, 2, 7) == Status::Ready);
+	CHECK_MEMORY(domainStatus(1, 8, 0, 0, 2, 3) == Status::Ready);
+	CHECK_MEMORY(domainStatus(1, 8, 0, 0, {}, {}) == Status::Ready);
+	CHECK_MEMORY(domainStatus(0, 8, 1, 8, 0, 0) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, 0, 0, 0, 0, 0) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(9, 8, 1, 8, 0, 0) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, 8, 0, 8, 0, 0) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, 8, 1, 0, 0, 0) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, 8, 9, 8, 0, 0) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, 8, 0, 0, 3, 7) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, UINT64_MAX, 0, 0, UINT64_MAX, 2) == Status::Incomplete);
+	CHECK_MEMORY(domainStatus(1, UINT64_MAX, 0, 0, UINT64_MAX, 1) == Status::Ready);
 	CHECK_MEMORY(ledger.Capture(Mode::Detailed, "failure", [](Snapshot&) { throw 1; }).status == Status::Failed);
 	{
 		auto overflow1 = ledger.Track(Buffer(UINT64_MAX));
