@@ -2456,20 +2456,8 @@ namespace graphics_backend
 						pData = dataRef.pData;
 					if (!pData) throw BufferUploadRecordingError("Missing buffer upload source data");
 
-					ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(dataRef.dataSize);
-					if (!stagingBuffer || stagingBuffer->GetDesc().Width < dataRef.dataSize)
-						throw BufferUploadRecordingError("Could not allocate buffer upload staging memory");
-					UINT8* mappedStagingData = nullptr;
-					ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
-					if (!mappedStagingData)
-					{
-						stagingBuffer->Unmap(0, nullptr);
-						throw BufferUploadRecordingError("Could not map buffer upload staging memory");
-					}
-					memcpy(mappedStagingData, pData, static_cast<size_t>(dataRef.dataSize));
-					stagingBuffer->Unmap(0, nullptr);
-
-					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, stagingBuffer, 0, dataRef.dataSize);
+					auto const range = linearMemoryManager.StageBufferUpload(pData, dataRef.dataSize);
+					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, range.resource, range.offset, range.size);
 				}
 			}
 

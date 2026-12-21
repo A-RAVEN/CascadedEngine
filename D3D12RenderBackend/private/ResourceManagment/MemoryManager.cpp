@@ -1,4 +1,5 @@
 ﻿#include "MemoryManager.h"
+#include <cstring>
 #include <D3D12Debug.h>
 #include "MemoryDiagnostics.inl"
 #include <RenderBackend_D3D12.h>
@@ -161,38 +162,97 @@ namespace graphics_backend
 		context.capacity = context.pages * PageBytes; // At most 32 retained pages.
 		context.temporaryBytes = m_MemoryCycle.temporaryBytes;
 		context.current = m_MemoryCycle;
-}
+	}
 
-	ID3D12Resource* LinearMemoryManager::AllocUploadStagingBuffer(uint64_t bufferSize, gpu_memory::Measurement payload)
+#ifdef CA_SHADER_LIFETIME_PROBES
+	// Faults only affect the issuing thread after one successful ordinary write.
+	namespace
 	{
-		// Copy commands address offset zero. Never lend the same page twice
-		// before this slot has retired on both queues.
-		constexpr size_t maxPages = 32;
+		struct UploadFault
+		{
+			unsigned stage = 0;
+			bool ready = false, hit = false;
+
+			bool Consume(unsigned at) noexcept
+			{
+				if (!ready || stage != at || hit) return false;
+				hit = true;
+				return true;
+			}
+		};
+		thread_local UploadFault uploadFault;
+	}
+	extern "C" __declspec(dllexport) bool TestUploadFailure(unsigned action) noexcept
+	{
+		if (action == 3)
+		{
+			bool hit = uploadFault.hit;
+			uploadFault = {};
+			return hit;
+		}
+		if (uploadFault.stage || (action != 1 && action != 2)) return false;
+		uploadFault.stage = action;
+		return true;
+	}
+#endif
+
+	ID3D12Resource* LinearMemoryManager::AllocUploadStagingBuffer(uint64_t bytes, gpu_memory::Measurement payload)
+	{
+		return ReserveUpload(bytes, payload.value_or(bytes), true).resource;
+	}
+
+	LinearMemoryManager::UploadRange LinearMemoryManager::ReserveUpload(uint64_t bytes, uint64_t payload, bool exclusive)
+	{
+		if (!bytes) ThrowIfFailed(E_INVALIDARG);
 		auto& memory = GetApp()->GetMemoryDiagnostics();
 		auto mutation = memory.Mutate();
-		bool const temporary = bufferSize == 0 || bufferSize > PageBytes || m_NextUpload == maxPages;
-		bool const createdPage = !temporary && m_NextUpload == m_UploadPages.size();
-		if (temporary)
-			m_Allocations.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(bufferSize)));
-		else if (createdPage)
-			m_UploadPages.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(PageBytes)));
-
-		auto& allocation = temporary ? m_Allocations.back() : m_UploadPages[m_NextUpload++];
+		// CopyBufferRegion addresses byte ranges. An exclusive footprint or
+		// constant consumes a whole page and cannot accept a later slice.
+		size_t page = m_BorrowedPages;
+		if (!exclusive && bytes <= PageBytes)
+		{
+			for (size_t i = 0; i < m_BorrowedPages; ++i)
+				if (bytes <= PageBytes - m_Ends[i])
+				{
+					page = i;
+					break;
+				}
+		}
+		bool const temporary = bytes > PageBytes || page == MaxPages;
+		bool const firstUse = !temporary && page == m_BorrowedPages;
+		bool const createdPage = firstUse && page == m_UploadPages.size();
+		uint64_t const offset = (firstUse || temporary) ? 0 : m_Ends[page];
+		if (temporary || createdPage)
+		{
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (!exclusive && uploadFault.Consume(1)) ThrowIfFailed(E_OUTOFMEMORY);
+#endif
+			auto& pool = temporary ? m_Allocations : m_UploadPages;
+			pool.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(temporary ? bytes : PageBytes)));
+		}
+		auto& allocation = temporary ? m_Allocations.back() : m_UploadPages[page];
+		auto* resource = allocation ? allocation->GetResource() : nullptr;
+		if (!resource) ThrowIfFailed(E_FAIL);
+		if (firstUse) ++m_BorrowedPages;
+		if (!temporary) m_Ends[page] = exclusive ? PageBytes : offset + bytes;
 		if (memory.Enabled())
 		{
 			d3d12_memory::Add(memory, m_MemoryCycle.requests, 1);
-			d3d12_memory::Add(memory, m_MemoryCycle.payload, payload.value_or(bufferSize));
+			d3d12_memory::Add(memory, m_MemoryCycle.payload, payload);
 			if (temporary)
 			{
 				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequests, 1);
-				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequested, bufferSize);
+				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequested, bytes);
 				d3d12_memory::Add(memory, m_MemoryCycle.temporaryBytes, allocation->GetSize());
 			}
 			else
 			{
-				d3d12_memory::Add(memory, m_MemoryCycle.pagesUsed, 1);
-				d3d12_memory::Add(memory, m_MemoryCycle.occupied, PageBytes);
-				d3d12_memory::Add(memory, createdPage ? m_MemoryCycle.createdPages : m_MemoryCycle.reusedPages, 1);
+				d3d12_memory::Add(memory, m_MemoryCycle.occupied, exclusive ? PageBytes : bytes);
+				if (firstUse)
+				{
+					d3d12_memory::Add(memory, m_MemoryCycle.pagesUsed, 1);
+					d3d12_memory::Add(memory, createdPage ? m_MemoryCycle.createdPages : m_MemoryCycle.reusedPages, 1);
+				}
 			}
 			if (temporary || createdPage)
 			{
@@ -201,7 +261,7 @@ namespace graphics_backend
 					auto& receipts = temporary ? m_TemporaryReceipts : m_PageReceipts;
 					if (!receipts) receipts.emplace();
 					receipts->emplace_back(d3d12_memory::TrackAllocation(memory, *m_Allocator.Get(), *allocation.Get(),
-						D3D12_HEAP_TYPE_UPLOAD, gpu_memory::Purpose::Upload, temporary ? bufferSize : PageBytes,
+						D3D12_HEAP_TYPE_UPLOAD, gpu_memory::Purpose::Upload, temporary ? bytes : PageBytes,
 						temporary ? "d3d12ma-slot-upload-temporary" : "d3d12ma-slot-upload-page"));
 				}
 				catch (...)
@@ -210,13 +270,44 @@ namespace graphics_backend
 				}
 			}
 		}
-		return allocation->GetResource();
+		return {resource, offset, bytes};
+	}
+
+	LinearMemoryManager::UploadRange LinearMemoryManager::StageBufferUpload(void const* source, uint64_t bytes)
+	{
+		if (!source || bytes > SIZE_MAX) ThrowIfFailed(E_INVALIDARG);
+		auto const range = ReserveUpload(bytes, bytes, false);
+		auto const width = range.resource->GetDesc().Width;
+		if (range.offset > width || bytes > width - range.offset || range.offset > SIZE_MAX - bytes)
+			ThrowIfFailed(E_BOUNDS);
+
+		D3D12_RANGE const noRead{0, 0};
+		void* mapped = nullptr;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (uploadFault.Consume(2)) ThrowIfFailed(E_FAIL);
+#endif
+		ThrowIfFailed(range.resource->Map(0, &noRead, &mapped));
+		if (!mapped)
+		{
+			range.resource->Unmap(0, &noRead);
+			ThrowIfFailed(E_POINTER);
+		}
+		// Only non-throwing operations between Map and Unmap.
+		auto const begin = static_cast<SIZE_T>(range.offset);
+		auto const size = static_cast<SIZE_T>(bytes);
+		std::memcpy(static_cast<BYTE*>(mapped) + begin, source, size);
+		D3D12_RANGE const written{begin, begin + size};
+		range.resource->Unmap(0, &written);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (uploadFault.stage) uploadFault.ready = true;
+#endif
+		return range;
 	}
 
 	void LinearMemoryManager::Reset()
 	{
 		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
-		m_NextUpload = 0;
+		m_BorrowedPages = 0;
 		m_Allocations.clear();
 		if (m_TemporaryReceipts) m_TemporaryReceipts->clear();
 		m_MemoryCycle = {};

@@ -1,0 +1,918 @@
+{
+  "before": {
+    "uploads": {
+      "31": {
+        "writes": 31,
+        "payload": 2480,
+        "pages": 31,
+        "capacity": 2031616,
+        "occupied": 2031616,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 31,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 2200,
+          "recordNs": 2946600,
+          "allocatorResetNs": 2300,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 31,
+          "temporaryBytes": 0,
+          "waitNs": 1500,
+          "recordNs": 151200,
+          "allocatorResetNs": 277800,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "32": {
+        "writes": 32,
+        "payload": 2560,
+        "pages": 32,
+        "capacity": 2097152,
+        "occupied": 2097152,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 32,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 2100,
+          "recordNs": 2842300,
+          "allocatorResetNs": 2000,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 32,
+          "temporaryBytes": 0,
+          "waitNs": 1500,
+          "recordNs": 152000,
+          "allocatorResetNs": 254300,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "33": {
+        "writes": 33,
+        "payload": 2640,
+        "pages": 32,
+        "capacity": 2097152,
+        "occupied": 2097152,
+        "temporary": 1,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 32,
+          "reused": 0,
+          "temporaryBytes": 65536,
+          "waitNs": 2000,
+          "recordNs": 2818800,
+          "allocatorResetNs": 2300,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 32,
+          "temporaryBytes": 65536,
+          "waitNs": 1600,
+          "recordNs": 324400,
+          "allocatorResetNs": 395200,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "64": {
+        "writes": 64,
+        "payload": 5120,
+        "pages": 32,
+        "capacity": 2097152,
+        "occupied": 2097152,
+        "temporary": 32,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 32,
+          "reused": 0,
+          "temporaryBytes": 2097152,
+          "waitNs": 2200,
+          "recordNs": 8747300,
+          "allocatorResetNs": 2700,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 32,
+          "temporaryBytes": 2097152,
+          "waitNs": 1600,
+          "recordNs": 5356200,
+          "allocatorResetNs": 2933300,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "100": {
+        "writes": 100,
+        "payload": 8000,
+        "pages": 32,
+        "capacity": 2097152,
+        "occupied": 2097152,
+        "temporary": 68,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 32,
+          "reused": 0,
+          "temporaryBytes": 4456448,
+          "waitNs": 2300,
+          "recordNs": 14776200,
+          "allocatorResetNs": 2600,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 32,
+          "temporaryBytes": 4456448,
+          "waitNs": 1600,
+          "recordNs": 11664300,
+          "allocatorResetNs": 6686800,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "1000": {
+        "writes": 1000,
+        "payload": 80000,
+        "pages": 32,
+        "capacity": 2097152,
+        "occupied": 2097152,
+        "temporary": 968,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 32,
+          "reused": 0,
+          "temporaryBytes": 63438848,
+          "waitNs": 2100,
+          "recordNs": 177338900,
+          "allocatorResetNs": 7600,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 32,
+          "temporaryBytes": 63438848,
+          "waitNs": 2300,
+          "recordNs": 173132200,
+          "allocatorResetNs": 94030400,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      }
+    },
+    "wait": {
+      "pixelHash": 7346525848951370867,
+      "frames": 105,
+      "medianMs": {
+        "upload": 317.79385,
+        "tick": 468.89975000000004,
+        "execute": 317.811,
+        "record": 187.43495000000001,
+        "allocatorReset": 119.9226
+      },
+      "motionMs": [
+        {
+          "frame": 23,
+          "upload": 318.1494,
+          "tick": 463.2954,
+          "execute": 318.1666,
+          "record": 186.5387,
+          "allocatorReset": 119.73
+        },
+        {
+          "frame": 24,
+          "upload": 313.3398,
+          "tick": 465.1833,
+          "execute": 313.3578,
+          "record": 187.3737,
+          "allocatorReset": 114.1506
+        },
+        {
+          "frame": 25,
+          "upload": 315.3389,
+          "tick": 465.6744,
+          "execute": 315.3606,
+          "record": 186.6469,
+          "allocatorReset": 116.867
+        },
+        {
+          "frame": 26,
+          "upload": 312.0496,
+          "tick": 460.4539,
+          "execute": 312.0664,
+          "record": 186.2148,
+          "allocatorReset": 113.728
+        },
+        {
+          "frame": 27,
+          "upload": 313.8034,
+          "tick": 473.415,
+          "execute": 313.8205,
+          "record": 187.4962,
+          "allocatorReset": 114.624
+        },
+        {
+          "frame": 28,
+          "upload": 353.4885,
+          "tick": 513.4752,
+          "execute": 353.5081,
+          "record": 220.6936,
+          "allocatorReset": 121.0725
+        },
+        {
+          "frame": 29,
+          "upload": 316.7777,
+          "tick": 468.4245,
+          "execute": 316.7952,
+          "record": 190.3508,
+          "allocatorReset": 114.4382
+        },
+        {
+          "frame": 30,
+          "upload": 371.5464,
+          "tick": 520.7002,
+          "execute": 371.5643,
+          "record": 224.3841,
+          "allocatorReset": 134.4272
+        },
+        {
+          "frame": 31,
+          "upload": 327.2445,
+          "tick": 475.6419,
+          "execute": 327.2613,
+          "record": 194.5535,
+          "allocatorReset": 120.8704
+        },
+        {
+          "frame": 32,
+          "upload": 317.0674,
+          "tick": 467.5905,
+          "execute": 317.0837,
+          "record": 183.5593,
+          "allocatorReset": 121.8337
+        },
+        {
+          "frame": 33,
+          "upload": 322.388,
+          "tick": 474.0584,
+          "execute": 322.4075,
+          "record": 188.7478,
+          "allocatorReset": 121.6662
+        },
+        {
+          "frame": 34,
+          "upload": 317.5097,
+          "tick": 464.4435,
+          "execute": 317.5261,
+          "record": 185.6149,
+          "allocatorReset": 120.1152
+        },
+        {
+          "frame": 35,
+          "upload": 318.078,
+          "tick": 469.375,
+          "execute": 318.0959,
+          "record": 187.0883,
+          "allocatorReset": 119.1234
+        },
+        {
+          "frame": 36,
+          "upload": 325.6852,
+          "tick": 475.0231,
+          "execute": 325.7024,
+          "record": 190.8395,
+          "allocatorReset": 122.869
+        }
+      ]
+    },
+    "skip-wait": {
+      "pixelHash": 7346525848951370867,
+      "frames": 105,
+      "medianMs": {
+        "upload": 353.32045,
+        "tick": 513.77575,
+        "execute": 353.33695,
+        "record": 209.82635,
+        "allocatorReset": 130.36
+      },
+      "motionMs": [
+        {
+          "frame": 23,
+          "upload": 347.2203,
+          "tick": 506.0046,
+          "execute": 347.2373,
+          "record": 210.0257,
+          "allocatorReset": 123.862
+        },
+        {
+          "frame": 24,
+          "upload": 346.0512,
+          "tick": 511.6598,
+          "execute": 346.0693,
+          "record": 212.6955,
+          "allocatorReset": 120.0188
+        },
+        {
+          "frame": 25,
+          "upload": 349.2797,
+          "tick": 511.8643,
+          "execute": 349.3037,
+          "record": 209.627,
+          "allocatorReset": 125.8173
+        },
+        {
+          "frame": 26,
+          "upload": 342.5835,
+          "tick": 506.1971,
+          "execute": 342.6001,
+          "record": 208.0319,
+          "allocatorReset": 121.2652
+        },
+        {
+          "frame": 27,
+          "upload": 349.6375,
+          "tick": 504.9082,
+          "execute": 349.6547,
+          "record": 205.2949,
+          "allocatorReset": 130.4558
+        },
+        {
+          "frame": 28,
+          "upload": 355.8526,
+          "tick": 524.2088,
+          "execute": 355.8703,
+          "record": 212.4592,
+          "allocatorReset": 130.2642
+        },
+        {
+          "frame": 29,
+          "upload": 353.3797,
+          "tick": 515.6872,
+          "execute": 353.3963,
+          "record": 206.5999,
+          "allocatorReset": 133.3076
+        },
+        {
+          "frame": 30,
+          "upload": 353.2612,
+          "tick": 508.6262,
+          "execute": 353.2776,
+          "record": 212.2049,
+          "allocatorReset": 127.5342
+        },
+        {
+          "frame": 31,
+          "upload": 344.0667,
+          "tick": 503.3084,
+          "execute": 344.0831,
+          "record": 201.469,
+          "allocatorReset": 129.3891
+        },
+        {
+          "frame": 32,
+          "upload": 361.2123,
+          "tick": 540.1055,
+          "execute": 361.2302,
+          "record": 214.5115,
+          "allocatorReset": 133.3543
+        },
+        {
+          "frame": 33,
+          "upload": 772.7687,
+          "tick": 1101.2728,
+          "execute": 772.7943,
+          "record": 521.5904,
+          "allocatorReset": 229.7182
+        },
+        {
+          "frame": 34,
+          "upload": 632.2623,
+          "tick": 842.1679,
+          "execute": 632.2858,
+          "record": 405.1285,
+          "allocatorReset": 207.3273
+        },
+        {
+          "frame": 35,
+          "upload": 357.0487,
+          "tick": 517.6107,
+          "execute": 357.0665,
+          "record": 209.056,
+          "allocatorReset": 134.2646
+        },
+        {
+          "frame": 36,
+          "upload": 354.7502,
+          "tick": 521.8356,
+          "execute": 354.769,
+          "record": 209.5879,
+          "allocatorReset": 131.2298
+        }
+      ]
+    }
+  },
+  "after": {
+    "uploads": {
+      "31": {
+        "writes": 31,
+        "payload": 2480,
+        "pages": 1,
+        "capacity": 65536,
+        "occupied": 2480,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 1,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 4400,
+          "recordNs": 2908800,
+          "allocatorResetNs": 2700,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 1,
+          "temporaryBytes": 0,
+          "waitNs": 1800,
+          "recordNs": 124800,
+          "allocatorResetNs": 266200,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "32": {
+        "writes": 32,
+        "payload": 2560,
+        "pages": 1,
+        "capacity": 65536,
+        "occupied": 2560,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 1,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 4400,
+          "recordNs": 2744900,
+          "allocatorResetNs": 2900,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 1,
+          "temporaryBytes": 0,
+          "waitNs": 2000,
+          "recordNs": 157800,
+          "allocatorResetNs": 356500,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "33": {
+        "writes": 33,
+        "payload": 2640,
+        "pages": 1,
+        "capacity": 65536,
+        "occupied": 2640,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 1,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 4500,
+          "recordNs": 2736800,
+          "allocatorResetNs": 2300,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 1,
+          "temporaryBytes": 0,
+          "waitNs": 1700,
+          "recordNs": 124700,
+          "allocatorResetNs": 302700,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "64": {
+        "writes": 64,
+        "payload": 5120,
+        "pages": 1,
+        "capacity": 65536,
+        "occupied": 5120,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 1,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 4100,
+          "recordNs": 2895800,
+          "allocatorResetNs": 2700,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 1,
+          "temporaryBytes": 0,
+          "waitNs": 1800,
+          "recordNs": 163300,
+          "allocatorResetNs": 269000,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "100": {
+        "writes": 100,
+        "payload": 8000,
+        "pages": 1,
+        "capacity": 65536,
+        "occupied": 8000,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 1,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 4400,
+          "recordNs": 3514800,
+          "allocatorResetNs": 3100,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 1,
+          "temporaryBytes": 0,
+          "waitNs": 2100,
+          "recordNs": 247000,
+          "allocatorResetNs": 320600,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      },
+      "1000": {
+        "writes": 1000,
+        "payload": 80000,
+        "pages": 2,
+        "capacity": 131072,
+        "occupied": 80000,
+        "temporary": 0,
+        "cold": {
+          "slot": 2,
+          "sequence": 1,
+          "created": 2,
+          "reused": 0,
+          "temporaryBytes": 0,
+          "waitNs": 4800,
+          "recordNs": 4856100,
+          "allocatorResetNs": 2600,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        },
+        "reuse": {
+          "slot": 2,
+          "sequence": 5,
+          "created": 0,
+          "reused": 2,
+          "temporaryBytes": 0,
+          "waitNs": 2200,
+          "recordNs": 1696100,
+          "allocatorResetNs": 447400,
+          "batchWaitNs": 0,
+          "queueWaitNs": 0,
+          "idleNs": 0
+        }
+      }
+    },
+    "wait": {
+      "pixelHash": 7346525848951370867,
+      "frames": 105,
+      "medianMs": {
+        "upload": 20.088549999999998,
+        "tick": 193.34465,
+        "execute": 20.104799999999997,
+        "record": 6.9703,
+        "allocatorReset": 0.0199
+      },
+      "motionMs": [
+        {
+          "frame": 23,
+          "upload": 18.6887,
+          "tick": 180.7606,
+          "execute": 18.7025,
+          "record": 6.3175,
+          "allocatorReset": 0.0163
+        },
+        {
+          "frame": 24,
+          "upload": 18.322,
+          "tick": 183.207,
+          "execute": 18.3367,
+          "record": 6.1968,
+          "allocatorReset": 0.0197
+        },
+        {
+          "frame": 25,
+          "upload": 20.2684,
+          "tick": 214.4512,
+          "execute": 20.2873,
+          "record": 7.1907,
+          "allocatorReset": 0.023
+        },
+        {
+          "frame": 26,
+          "upload": 21.313,
+          "tick": 190.5814,
+          "execute": 21.3284,
+          "record": 7.1084,
+          "allocatorReset": 0.0196
+        },
+        {
+          "frame": 27,
+          "upload": 18.6696,
+          "tick": 179.2067,
+          "execute": 18.6836,
+          "record": 6.1791,
+          "allocatorReset": 0.0226
+        },
+        {
+          "frame": 28,
+          "upload": 19.3875,
+          "tick": 187.6999,
+          "execute": 19.4014,
+          "record": 6.8322,
+          "allocatorReset": 0.0189
+        },
+        {
+          "frame": 29,
+          "upload": 19.3689,
+          "tick": 193.3659,
+          "execute": 19.3832,
+          "record": 6.1787,
+          "allocatorReset": 0.0174
+        },
+        {
+          "frame": 30,
+          "upload": 19.9087,
+          "tick": 190.8741,
+          "execute": 19.9223,
+          "record": 6.5435,
+          "allocatorReset": 0.0177
+        },
+        {
+          "frame": 31,
+          "upload": 19.8985,
+          "tick": 193.3234,
+          "execute": 19.9126,
+          "record": 6.3503,
+          "allocatorReset": 0.0182
+        },
+        {
+          "frame": 32,
+          "upload": 21.0019,
+          "tick": 217.6197,
+          "execute": 21.0199,
+          "record": 7.2831,
+          "allocatorReset": 0.0231
+        },
+        {
+          "frame": 33,
+          "upload": 23.6807,
+          "tick": 245.8107,
+          "execute": 23.6985,
+          "record": 7.8458,
+          "allocatorReset": 0.0201
+        },
+        {
+          "frame": 34,
+          "upload": 24.1766,
+          "tick": 217.7697,
+          "execute": 24.197,
+          "record": 8.0522,
+          "allocatorReset": 0.0219
+        },
+        {
+          "frame": 35,
+          "upload": 22.8641,
+          "tick": 207.1387,
+          "execute": 22.8812,
+          "record": 7.7999,
+          "allocatorReset": 0.022
+        },
+        {
+          "frame": 36,
+          "upload": 21.111,
+          "tick": 206.3115,
+          "execute": 21.1303,
+          "record": 7.289,
+          "allocatorReset": 0.0224
+        }
+      ]
+    },
+    "skip-wait": {
+      "pixelHash": 7346525848951370867,
+      "frames": 105,
+      "medianMs": {
+        "upload": 19.386400000000002,
+        "tick": 183.2264,
+        "execute": 19.4013,
+        "record": 6.76525,
+        "allocatorReset": 0.0181
+      },
+      "motionMs": [
+        {
+          "frame": 23,
+          "upload": 19.047,
+          "tick": 178.6262,
+          "execute": 19.0598,
+          "record": 6.2972,
+          "allocatorReset": 0.019
+        },
+        {
+          "frame": 24,
+          "upload": 20.1198,
+          "tick": 182.3838,
+          "execute": 20.1373,
+          "record": 7.4135,
+          "allocatorReset": 0.0176
+        },
+        {
+          "frame": 25,
+          "upload": 18.7687,
+          "tick": 183.1645,
+          "execute": 18.782,
+          "record": 6.3391,
+          "allocatorReset": 0.0173
+        },
+        {
+          "frame": 26,
+          "upload": 20.8047,
+          "tick": 194.5183,
+          "execute": 20.8217,
+          "record": 7.84,
+          "allocatorReset": 0.0185
+        },
+        {
+          "frame": 27,
+          "upload": 19.0273,
+          "tick": 179.2787,
+          "execute": 19.041,
+          "record": 6.3037,
+          "allocatorReset": 0.0284
+        },
+        {
+          "frame": 28,
+          "upload": 19.9302,
+          "tick": 184.7986,
+          "execute": 19.9456,
+          "record": 7.196,
+          "allocatorReset": 0.0194
+        },
+        {
+          "frame": 29,
+          "upload": 18.4837,
+          "tick": 181.4793,
+          "execute": 18.4964,
+          "record": 6.0549,
+          "allocatorReset": 0.0168
+        },
+        {
+          "frame": 30,
+          "upload": 19.7407,
+          "tick": 186.1598,
+          "execute": 19.7543,
+          "record": 6.8262,
+          "allocatorReset": 0.0181
+        },
+        {
+          "frame": 31,
+          "upload": 20.9,
+          "tick": 190.4251,
+          "execute": 20.917,
+          "record": 7.6438,
+          "allocatorReset": 0.0181
+        },
+        {
+          "frame": 32,
+          "upload": 19.3725,
+          "tick": 192.4686,
+          "execute": 19.3867,
+          "record": 6.7043,
+          "allocatorReset": 0.019
+        },
+        {
+          "frame": 33,
+          "upload": 20.3379,
+          "tick": 185.6433,
+          "execute": 20.3558,
+          "record": 7.4402,
+          "allocatorReset": 0.0173
+        },
+        {
+          "frame": 34,
+          "upload": 18.8877,
+          "tick": 180.5648,
+          "execute": 18.9021,
+          "record": 6.3776,
+          "allocatorReset": 0.0163
+        },
+        {
+          "frame": 35,
+          "upload": 19.4003,
+          "tick": 179.8973,
+          "execute": 19.4159,
+          "record": 6.8519,
+          "allocatorReset": 0.017
+        },
+        {
+          "frame": 36,
+          "upload": 18.5607,
+          "tick": 183.2883,
+          "execute": 18.5746,
+          "record": 6.2563,
+          "allocatorReset": 0.0195
+        }
+      ]
+    }
+  }
+}

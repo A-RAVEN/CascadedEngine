@@ -224,7 +224,7 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 **GM-01 已完成。** [add-gpu-memory-statistics](../openspec/changes/archive/2026-12-21-add-gpu-memory-statistics/execution.md) 为 Vulkan 和 D3D12 增加按后端实例查询的只读快照及命令行 JSON 导出。分开报告逻辑请求、实际分配、底层块容量、空闲区间、暂存页、待退休资源和系统预算。别名和共享分配只计一次，未知项注明来源和限制，采样不触发设备等待。
 
-保留 [MAT-07A～D](#mat-07-审计后续) 的相对顺序。GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,536,000 B，单个分配 131,072 B，Vulkan 均为 80,000 B。D3D12 每图一千次小上传产生 968 次临时申请，D 使用同一夹具复测。审计时区分资源对齐、分配器预留、页内空余与外部碎片。不能将保留容量直接判为泄漏，也不能把主机可见的上传内存全部算作独立显存。
+保留 [MAT-07A～D](#mat-07-审计后续) 的相对顺序。GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,536,000 B，单个分配 131,072 B，Vulkan 均为 80,000 B。MAT-07D 让每图一千次 80 B 缓冲上传从 32 个常驻页和 968 次临时申请降到 2 页、零临时申请。审计时区分资源对齐、分配器预留、页内空余与外部碎片。不能将保留容量直接判为泄漏，也不能把主机可见的上传内存全部算作独立显存。
 
 以下仅为后续方向，尚未创建 change。
 
@@ -423,16 +423,16 @@ Mesh3D 通过 `MeshEcs=true` 选入材质编辑。Vulkan、D3D12 编辑器均验
 
 2026-12-21 已完成 [Mesh3D 上传与绘制审计](mesh3d-material-audit.html)。审计时 H6 已支持普通缓冲跨图同步，Mesh3D 在发生写入时仍显式等待。千对象共享材质、全体移动的离屏诊断中，Vulkan 与 D3D12 的显式等待中位数分别为 1.41 ms 和 0.33 ms，跳过等待未带来稳定的整次 Tick 收益。两端均复现拒绝提交后错误发布缓存。Vulkan 万对象有一轮在关停时崩溃，原因待查。D3D12 万对象超时，该档没有可比较的结果。
 
-MAT-07A、B、C 与 GM-01 已完成。MAT-07D 用六档小上传与同槽复用基线验证暂存优化。
+MAT-07A、B、C、GM-01 和 MAT-07D 已完成。GM-02 继续调查持久小资源的分配与绑定成本。
 
 | 顺序 | 优先级 | OpenSpec 变更 | 交付目标 |
 | --- | --- | --- | --- |
 | MAT-07A | P0 | [guard-recorded-parameter-lifetimes](../openspec/changes/archive/2026-12-21-guard-recorded-parameter-lifetimes/execution.md) | 终结线程只通知会话归还，宿主在有效期内收回租约。双后端核验多父重放、受控关闭、在途保活与压力进程退出。历史异常的唯一触发条件未确定。 |
 | MAT-07B | P0 | [report-gpu-graph-submission-outcomes](../openspec/changes/archive/2026-12-21-report-gpu-graph-submission-outcomes/execution.md) | 已接通双端单次执行结果和生成绑定。Mesh3D 上传成功才发布，无额外 WaitIdle。双端验证拒绝重试、改回旧值隔离和真实读回。 |
 | MAT-07C | P1 | [reuse-codegen-handle-slots](../openspec/changes/archive/2026-12-21-reuse-codegen-handle-slots/execution.md) | 已统一正反向空闲链，按代际隔离保活。即时错误表只留未清错误。双端千对象同配置对照及独立万句柄探针已完成。 |
-| MAT-07D | P1 | [suballocate-d3d12-upload-pages](../openspec/changes/suballocate-d3d12-upload-pages/proposal.md) | 让普通缓冲上传按偏移共享暂存页，按真实完成点回收，核对读回、临时资源请求和录制耗时。 |
+| MAT-07D | P1 | [suballocate-d3d12-upload-pages](../openspec/changes/archive/2026-12-21-suballocate-d3d12-upload-pages/execution.md) | 普通缓冲共享槽内页，常量和纹理保持独占。逐字节校验页末、换页和超额分配，分别阻塞两条队列检验在途保活与复用。 |
 
-按 A → B → C → GM-01 → D 推进。A 先隔离关停故障再验证 B 的等待移除，C 延续 A 的归还规则，D 沿用 B 的失败报告。C、D 分开取优化前后数据，避免混淆两项收益。
+执行顺序为 A → B → C → GM-01 → D。A 加固关停，B 移除冗余等待，C 延续 A 的归还规则，D 沿用 B 的失败报告。C、D 分别保留优化前后数据。
 
 **绘制性能，建议单独立项**　C 的千对象压测中，Vulkan 后段移动的构批中位数由 147.4 降至 21.3 ms，参数创建仍约 13.7 ms，Rast 录图约 18.5 ms，每帧托管线程分配约 10.3 MB。下一步先拆开测量参数对象创建、批次记录分配与 Rast 重放，验证批量录制是否合算。缓存、合批和实例化由项目管线选择，保留材质与 Shader 解耦，ECS 不承担绘制策略。
 

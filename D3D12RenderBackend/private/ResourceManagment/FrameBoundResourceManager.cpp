@@ -1,7 +1,7 @@
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 // One-shot fault at the boundary between publication and resource retirement.
 // Only the isolated native regression executable arms this on its issuing thread.
 static thread_local bool failGraphHandoff = false;
@@ -258,7 +258,7 @@ namespace graphics_backend
 			// not reserve a hole on the publicly queryable graph timeline.
 			auto* fence = submitted ? timelineFence : localFence;
 			auto& value = submitted ? timeline : localValue;
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 			if (failGraphHandoff && submitted)
 			{
 				failGraphHandoff = false;

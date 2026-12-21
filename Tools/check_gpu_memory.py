@@ -425,12 +425,20 @@ def graph_log(log, phase):
     return row
 
 
-def uploads(p, n, log):
+def uploads(p, n, log, policy):
     vk = p["uploads.baseline"]["backend"] == "vulkan"
-    pages = 1 if vk else min(n, 32)
-    capacity = pages * ((64 << 20) if vk else 65536)
-    occupied = (n - 1) * 256 + 80 if vk else capacity
-    temporary = 0 if vk else n - pages
+    if vk:
+        pages, capacity, occupied, temporary = 1, 64 << 20, (n - 1) * 256 + 80, 0
+    elif policy == "whole":
+        # Only selected explicitly to recheck historical GM-01 samples.
+        pages = min(n, 32)
+        capacity = occupied = pages * 65536
+        temporary = n - pages
+    else:
+        require(policy == "packed", "unknown D3D12 upload policy")
+        per_page = 65536 // 80
+        pages = (n + per_page - 1) // per_page
+        capacity, occupied, temporary = pages * 65536, n * 80, 0
     require(not any(x["pages"] for x in p["uploads.baseline"]["contexts"]), "expected cold pages")
     observations = [fields(s) for s in log.splitlines() if "[gpu-memory] uploads cycle=" in s]
     require(len(observations) == (len(p) - 2) // 4, "upload readback count")
@@ -515,15 +523,15 @@ def check_config(c, report):
     regression.check_records(report, [test])
 
 
-def verify(c, report, samples, log):
+def verify(c, report, samples, log, policy="packed"):
     try:
-        return verify_run(c, report, samples, log)
+        return verify_run(c, report, samples, log, policy)
     except (ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
         instance = samples[0].get("instance") if isinstance(samples, list) and samples and isinstance(samples[0], dict) else "?"
         raise ValueError(f"run={c.get('run')} instance={instance}: {exc}") from exc
 
 
-def verify_run(c, report, samples, log):
+def verify_run(c, report, samples, log, policy):
     check_config(c, report)
     test = c["test"]
     p = check_samples(c, samples)
@@ -532,9 +540,14 @@ def verify_run(c, report, samples, log):
     elif test == EXTERNAL:
         data = external(p)
     elif test == UPLOAD:
-        data = uploads(p, c["writes"], log)
+        data = uploads(p, c["writes"], log, policy)
     else:
         data = regression_evidence(test, log)
+        if c["backend"] == "d3d12" and test == TRANSFER and policy == "packed":
+            witness = re.search(r"\[upload-ranges\] PASS verifiedBytes=(\d+) pageBytes=65536 pageLimit=32 stats=(\w+)", log)
+            require(witness and witness[2] == ("checked" if c["enabled"] else "disabled"),
+                    "missing D3D12 boundary, overflow or mixed readback")
+            data["rangeBytes"] = int(witness[1])
     return dict(backend=c["backend"], test=test, run=c["run"], enabled=c["enabled"],
                 instance=samples[0]["instance"], generation=samples[0]["generation"], samples=len(samples),
                 durationMs=report[0]["duration_ms"], sampleNs=Sum(samples, "sampleNs"),
@@ -557,7 +570,7 @@ def key(api, test, enabled, n):
     return f"{api}-{test}-" + (str(n) if n else "on" if enabled else "off")
 
 
-def suite(root, apis, suite_name, exe=None):
+def suite(root, apis, suite_name, exe=None, policy="packed"):
     result = {}
     runs = set()
     for api in apis:
@@ -572,8 +585,11 @@ def suite(root, apis, suite_name, exe=None):
                 require(key(cfg["backend"], cfg["test"], cfg["enabled"], cfg["writes"]) == name, "case mismatch")
                 require(cfg["run"] not in runs, "reused run identifier")
                 runs.add(cfg["run"])
-                row = result[name] = verify(*raw)
+                row = result[name] = verify(*raw, policy=policy)
                 data = row["data"]
+                if "rangeBytes" in data and enabled:
+                    require(data["rangeBytes"] == result[key(api, test, False, n)]["data"]["rangeBytes"],
+                            "readback coverage differs with statistics enabled")
                 if test == UPLOAD:
                     desc = f"{data['pages']} pages, {data['temporary']} temporary"
                 elif test == STATS:
@@ -601,10 +617,13 @@ def main():
     diff.add_argument("folder", type=Path, help="one tester process directory")
     diff.add_argument("before")
     diff.add_argument("after")
+    for cmd in (summary, diff):
+        cmd.add_argument("--policy", choices=("packed", "whole"), default="packed",
+                         help="D3D12 buffer uploads: whole only for pre-MAT-07D captures")
     args = parser.parse_args()
     if args.action == "diff":
         raw = inputs(args.folder)
-        verify(*raw)
+        verify(*raw, policy=args.policy)
         p = {s["phase"]: s for s in raw[2]}
         a, b = p[args.before], p[args.after]
         difference(a, b, "objects")
@@ -620,7 +639,7 @@ def main():
     if args.action == "collect":
         exe = (args.build_dir / "bin/GPUBackendTester.exe").resolve(strict=True)
         root.mkdir(parents=True)
-    result = suite(root, apis, args.suite, exe)
+    result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"))
     if exe:
         write(root / "summary.json", result)
 

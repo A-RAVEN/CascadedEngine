@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/GPUResource.h>
 #include <CASTL/CANoCopy.h>
@@ -37,6 +38,13 @@ namespace graphics_backend
 		LinearMemoryManager(RenderBackend_D3D12* app);
 		LinearMemoryManager(LinearMemoryManager&& other) = default;
 		void Release() override;
+		struct UploadRange
+		{
+			ID3D12Resource* resource;
+			uint64_t offset, size;
+		};
+		// The slot retains the resource until every consuming queue has retired.
+		UploadRange StageBufferUpload(void const* source, uint64_t bytes);
 		ID3D12Resource* AllocUploadStagingBuffer(uint64_t bufferSize, gpu_memory::Measurement payload = std::nullopt);
 		void Reset();
 		void BeginMemoryCycle() noexcept;
@@ -45,11 +53,15 @@ namespace graphics_backend
 		D3D12MA::Allocator* GetAllocator() const noexcept { return m_Allocator.Get(); }
 	private:
 		static constexpr uint64_t PageBytes = 64 * 1024;
+		static constexpr size_t MaxPages = 32;
+		UploadRange ReserveUpload(uint64_t bytes, uint64_t payload, bool exclusive);
 		ComPtr<D3D12MA::Allocator> m_Allocator;
 		ComPtr<D3D12MA::Allocation> CreateUpload(D3D12_RESOURCE_DESC const& resourceDesc);
 		castl::vector<ComPtr<D3D12MA::Allocation>> m_Allocations;
 		castl::vector<ComPtr<D3D12MA::Allocation>> m_UploadPages;
-		size_t m_NextUpload = 0;
+		// Only indices below the borrowed count are valid in the current cycle.
+		size_t m_BorrowedPages = 0;
+		std::array<uint64_t, MaxPages> m_Ends{};
 		gpu_memory::Cycle m_MemoryCycle;
 		std::optional<std::vector<gpu_memory::Receipt>> m_TemporaryReceipts;
 		std::optional<std::vector<gpu_memory::Receipt>> m_PageReceipts;

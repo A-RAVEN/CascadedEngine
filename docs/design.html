@@ -1868,6 +1868,20 @@ python -B Tools/check_gpu_memory.py diff out/memory-01/d3d12-TestGPUMemoryStatis
 <li>看 <code>domains</code>。同域的块容量等于已分配量加块内空闲。Vulkan 的小 Buffer 全部释放后，VMA 仍可留着 32 MiB 的块。详细模式可查最大空闲区间和区间数。各用途和分配器会描述同一笔分配，请勿相加。预算和进程用量另看 <code>budgets</code> 的数据来源及估计范围。</li>
 <li>看 <code>contexts</code>。执行槽的 <code>current</code> 和 <code>previous</code> 按实际执行周期记录。完成时页可能仍在缓存，下一次使用该槽才重置。<code>payload</code> 是有效数据，<code>occupied</code> 包含页内对齐，<code>capacity</code> 是页容量。页内余量归暂存管理器，分配器无法再分配它。<code>temporaryRequests</code> 只数临时申请，不能据此推算新建堆次数。</li>
 </ol>
+<h4>一千次小上传需要多少页？</h4>
+<p>先把目标 Buffer 和上传它的暂存源分开。以下测试只创建一个目标，在一张图里向不同偏移各写 80 B。每次写入都使用独立内容，销毁源数据后才等待并读回。目标的分配对齐仍由设备决定。</p>
+<pre><code>python -B Tools/check_gpu_memory.py collect --backend d3d12 --suite uploads --results out/upload-01
+python -B Tools/check_gpu_memory.py summary out/upload-01 --backend d3d12 --suite uploads</code></pre>
+<p>D3D12 每个执行槽最多保留 32 页，每页 65,536 B。普通缓冲在已借用页的尾部寻找能放下整笔数据的区间。第一页能放 819 条，还剩 16 B，下一条从新页的偏移 0 开始。CPU 写入与 GPU 复制读取同一偏移，目标偏移仍由录图者指定。常量和纹理保留独占页。超过单页或没有可用空间时才为该请求另建临时资源。</p>
+<p>先看 <code>uploads.0.submitted</code> 的 <code>slot</code>，再找最后一轮同槽记录。复用时 <code>previous</code> 保留旧周期，<code>current</code> 应显示复用页数。两条队列都确认完成后，槽再次借出时才重置页尾、归还临时分配。若退休信号失败，后端隔离该槽并拒绝后续提交。日常路径不为复用新增设备排空。</p>
+<table><thead><tr><th>同一工作负载</th><th>整页借用</th><th>页内共享</th></tr></thead>
+<tbody><tr><td>一千笔 80 B，冷槽新建页</td><td>32</td><td>2</td></tr>
+<tr><td>临时申请次数</td><td>968</td><td>0</td></tr>
+<tr><td>同槽下一次录制，单次观测</td><td>173.13 ms</td><td>1.70 ms</td></tr>
+<tr><td>Mesh3D 千对象运动，上传图 CPU 中位数</td><td>353.32 ms</td><td>19.39 ms</td></tr>
+<tr><td>同一运动段的 Tick 中位数</td><td>513.78 ms</td><td>183.23 ms</td></tr></tbody></table>
+<p>前 3 行是纯缓冲上传，后 2 行来自本机 Mesh3D 第 23 至 36 帧，均跳过上传后的额外等待，打开细分计时。两组完整跑完 105 帧，第 37 帧读回哈希相同。Tick 包含上传，不能相加。这个场景每帧改写一千个对象，仍有大量绘制与参数处理工作，不能用来估算空编辑器的耗时。</p>
+<p>优化前的六档报告需要在摘要或差分命令后加 <code>--policy whole</code>。默认按页内共享规则检查新数据。不要把千次小上传的页数推断为一千个独立持久 Buffer 的内存占用。</p>
 <h4>从原生宿主按需采样</h4>
 <p>在后端初始化前设置 <code>CASCADED_GPU_MEMORY_STATS=1</code>，可用 <code>CASCADED_GPU_MEMORY_RUN</code> 标识运行。默认关闭。传入明确的后端实例，在资源变更结束后调用。普通模式跳过空闲区间遍历。</p>
 <pre><code>auto snapshot = graphics_backend::QueryGPUMemory(

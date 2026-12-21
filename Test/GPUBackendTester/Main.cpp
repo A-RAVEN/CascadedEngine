@@ -14860,6 +14860,7 @@ namespace
 	}
 
 #include "MemoryStatisticsTest.inc"
+#include "UploadPageRangesTest.inc"
 
 	void TestGraphTransfers(TestContext& ctx)
 	{
@@ -14910,6 +14911,7 @@ namespace
 				throw std::runtime_error(i ? "Second upload mismatch" : "First upload mismatch");
 		}
 		gpu_memory_test::Sample(*ctx.pGPUBackend, "transfers.verified");
+		if (ctx.backendName == "d3d12") TestUploadPageRanges(ctx);
 	}
 
 	void TestEmptyGPUGraph(TestContext& ctx)
@@ -24906,6 +24908,9 @@ namespace
 #include "ShaderVersionTests.inc"
 #include "MultiBackendParameters.inc"
 #include "ShaderPartialTest.inc"
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "UploadPageProbeTest.inc"
+#endif
 
 struct TestEntry
 {
@@ -24919,6 +24924,7 @@ static constexpr TestEntry testEntries[] = {
 #include "TestSuites.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 CASE(TestShaderPartial, false, false, false)
+CASE(TestUploadPageProbe, false, false, false)
 #endif
 #if CA_DRAW_PREPARATION
 // Optional benchmark, outside the fixed regression manifest consumed by Python.
@@ -25267,7 +25273,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial")
+    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));
