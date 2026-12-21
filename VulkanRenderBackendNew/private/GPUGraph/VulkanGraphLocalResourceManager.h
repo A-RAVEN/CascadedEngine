@@ -1,9 +1,13 @@
 #pragma once
 #include <Utils/VulkanSubobjectBase.h>
 #include <ResourceManagement/VulkanResourceAliasing.h>
+#include <GPUMemoryLedger.h>
 #include <ShaderResourceHandle.h>
 #include <CASTL/CAUnorderedMap.h>
 #include <CASTL/CAVector.h>
+#include <map>
+#include <optional>
+#include <vector>
 
 namespace graphics_backend
 {
@@ -24,6 +28,7 @@ namespace graphics_backend
 		uint64_t resourceId = 0;
 		uint32_t concurrentFamilies[2]{};
 		bool concurrentBuffer = false;
+		bool logicalResource = true;
 	};
 
 	// Managed GPU resource
@@ -48,13 +53,15 @@ namespace graphics_backend
 		virtual void Release() override;
 
 		// Register a temporary buffer
-		uint64_t RegisterTemporaryBuffer(GPUBufferDescriptor const& desc, EBufferUsageFlags usage, uint32_t batchIndex);
+		uint64_t RegisterTemporaryBuffer(GPUBufferDescriptor const& desc, EBufferUsageFlags usage, uint32_t batchIndex,
+			bool logicalResource = true);
 
 		// Add a buffer (wrapper around RegisterTemporaryBuffer)
 		uint64_t AddBuffer(GPUBufferDescriptor const& desc, EBufferUsageFlags usage, uint32_t batchIndex);
 
 		// Register a temporary texture
-		uint64_t RegisterTemporaryTexture(GPUTextureDescriptor const& desc, ETextureAccessTypeFlags access, uint32_t batchIndex);
+		uint64_t RegisterTemporaryTexture(GPUTextureDescriptor const& desc, ETextureAccessTypeFlags access, uint32_t batchIndex,
+			bool logicalResource = true);
 
 		// Mark resource usage for a batch
 		void MarkResourceUse(uint64_t resourceId, uint32_t batchIndex);
@@ -107,6 +114,7 @@ namespace graphics_backend
 		// Get statistics
 		size_t GetResourceCount() const { return m_Resources.size(); }
 		uint64_t GetTotalMemoryUsed() const { return m_TotalMemoryUsed; }
+		gpu_memory::Cycle CaptureAliasStatistics() const noexcept;
 
 		// D-C cross-alias: expose the per-resource lifetimes and the persistent virtual allocs so
 		// the executor can (a) detect graph resources aliasing the same (blockIndex, offset) and
@@ -124,10 +132,17 @@ namespace graphics_backend
 
 		// Phase 2: bind all resources to physical memory at VirtualBlock offsets
 		bool BindResourcesToPhysicalMemory();
+		void RecordAliasBinding(GraphLocalResource const& resource, VmaAllocation allocation,
+			uint32_t memoryType, uint64_t offset, vk::MemoryRequirements const& requirements) noexcept;
+		void MarkLogicalBinding(uint64_t previous, uint64_t current) noexcept;
 
 		castl::unordered_map<uint64_t, GraphLocalResource> m_LocalResources;
 		castl::unordered_map<uint64_t, ManagedGPUResource> m_Resources;
 		VulkanResourceAliasing m_AliasingManager;
+		gpu_memory::Cycle m_AliasStatistics;
+		std::vector<gpu_memory::Receipt> m_AliasReceipts;
+		// Disjoint intervals already bound within each physical allocation, including retired virtual ranges.
+		std::optional<std::map<VmaAllocation, std::map<uint64_t, uint64_t>>> m_AliasRanges;
 
 		// Handle to resource ID mappings
 		castl::unordered_map<BufferHandle, uint64_t> m_BufferHandleToResource;

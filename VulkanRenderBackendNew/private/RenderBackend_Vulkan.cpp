@@ -220,6 +220,7 @@ namespace graphics_backend
 
 	void RenderBackend_Vulkan::Init(cacore::IModuleManager* pModuleManager)
 	{
+		m_MemoryStats.Open("vulkan");
 		caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
 		p_ResourceManager = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
 
@@ -302,6 +303,7 @@ namespace graphics_backend
 		catch (vk::SystemError const& e)
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan: Failed to create Vulkan instance: {}", e.what());
+			m_MemoryStats.Close();
 			m_Released = true;  // Init failed: destructor's Release() must not re-run cleanup
 			return;
 		}
@@ -314,6 +316,7 @@ namespace graphics_backend
 		if (physicalDevices.empty())
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan: No Vulkan physical devices found");
+			m_MemoryStats.Close();
 			m_VulkanInstance.destroyDebugUtilsMessengerEXT(m_DebugMessenger);
 			m_VulkanInstance.destroy();
 			m_VulkanInstance = nullptr;
@@ -484,6 +487,7 @@ namespace graphics_backend
 		catch (vk::SystemError const& e)
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan: Init failed: {}", e.what());
+			m_MemoryStats.Close();
 			// Stepped cleanup in reverse initialization order (no full Release())
 			if (m_PipelineCache) { m_Device.destroyPipelineCache(m_PipelineCache); m_PipelineCache = nullptr; }
 			// G2/REL-2 (design D2 补遗): guard each subobject's Release() by whether it was
@@ -524,6 +528,41 @@ namespace graphics_backend
 		}
 
 		CA_LOG_INFO("VulkanRenderBackend initialized successfully");
+	}
+
+	gpu_memory::Snapshot RenderBackend_Vulkan::CaptureMemory(gpu_memory::Mode mode, std::string_view phase) noexcept
+	{
+		return m_MemoryStats.Capture(mode, phase, [this](gpu_memory::Snapshot& snapshot) {
+			// Timeline completion and retirement are distinct. Probe the points without
+			// collecting the executor or changing the stored cycle and its owners.
+			{
+				std::unique_lock gate(m_GraphExecutionMutex, std::try_to_lock);
+				if (!gate)
+				{
+					snapshot.status = gpu_memory::Status::Changed;
+					snapshot.reason = "submission-busy";
+					return;
+				}
+				for (auto const& frame : m_DeferredGraphs)
+				{
+					if (!frame.executor) continue;
+					auto const slot = frame.executor->MemorySlot();
+					auto const state = WaitGraphPoints(frame.points, 0); // counter reads only
+					for (auto& context : snapshot.contexts)
+						if (context.slot == slot)
+							context.state = state == GPUWaitStatus::Complete ? "completed" :
+								state == GPUWaitStatus::Pending ? "submitted" : "unknown";
+				}
+			}
+			m_MemoryManager.CaptureStatistics(snapshot);
+			snapshot.gaps = {
+				"swapchain-storage-and-driver-internal-objects",
+				"web-render-spike-owns-an-independent-device",
+				"external-import-owned-by-producer",
+				"persistent-allocations-held-by-graphs-are-included-until-the-last-owner-releases-them",
+				"image-logical-byte-count-unavailable"
+			};
+		});
 	}
 #if defined(CA_SHADER_LIFETIME_PROBES)
 	uint32_t RenderBackend_Vulkan::ShaderPipelineMask(uint64_t versionId) noexcept
@@ -872,6 +911,7 @@ namespace graphics_backend
 					auto const state = WaitGraphPoints(frame.points, 0);
 					if (state == GPUWaitStatus::Complete)
 					{
+						auto mutation = m_MemoryStats.Mutate();
 						frame.executor->Release();
 						frame = {};
 					}
@@ -915,6 +955,7 @@ namespace graphics_backend
 		castl::shared_ptr<GPUGraph> const& graph, std::unique_lock<std::mutex>& lock, bool deferred,
 		std::unique_ptr<VulkanGPUTiming>* timing, bool ordinary)
 	{
+		auto mutation = m_MemoryStats.Mutate();
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
 		GraphSubmissionResult result;
@@ -1029,6 +1070,7 @@ namespace graphics_backend
 			executor->ReleaseExternalTextures();
 		if (executor->NeedsQuarantine() || result.status == GraphStatus::DeviceLost)
 		{
+			executor->SetMemoryContextState("unknown");
 			m_GraphExecutionFailure = result.error;
 			m_QuarantinedExecutor = std::move(executor);
 			if (timing)
@@ -1036,6 +1078,7 @@ namespace graphics_backend
 		}
 		else if (result.deferred && !result.points.Empty())
 		{
+			executor->SetMemoryContextState("submitted");
 			m_DeferredGraphs[slot] = {std::move(executor), result.points};
 		}
 		else
@@ -1141,6 +1184,7 @@ namespace graphics_backend
 
 	void RenderBackend_Vulkan::Release()
 	{
+		m_MemoryStats.Close();
 		// Backend-level idempotency guard (design D2): Release() may be reached from the
 		// destructor, and on Init-failure the cleanup already ran. Prevents double-destroy and,
 		// critically, prevents the WaitIdle() at the top from null-derefing an un-initialized GPU
@@ -1467,6 +1511,7 @@ namespace graphics_backend
 	// The caller holds the submission lock and has already waited for the device.
 	void RenderBackend_Vulkan::ReleaseCompletedGraphContexts()
 	{
+		auto mutation = m_MemoryStats.Mutate();
 		for (auto& frame : m_DeferredGraphs)
 		{
 			if (frame.executor) frame.executor->Release();
@@ -2088,7 +2133,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		VmaAllocationInfo stagingInfo{};
 		vk::Buffer stagingBuffer{};
 		VmaAllocation stagingAlloc = m_MemoryManager.AllocateBuffer(stagingCI, stagingAllocCI, stagingBuffer,
-		                                                            &stagingInfo, nullptr);
+			&stagingInfo, nullptr, gpu_memory::Purpose::Readback);
 		if (!stagingBuffer || stagingAlloc == VK_NULL_HANDLE)
 		{
 			fail("staging buffer 分配失败");
@@ -2259,7 +2304,8 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		stagingAllocCI.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
 		VmaAllocationInfo stagingInfo{};
 		vk::Buffer stagingBuffer;
-		VmaAllocation stagingAlloc = m_MemoryManager.AllocateBuffer(stagingCI, stagingAllocCI, stagingBuffer, &stagingInfo, nullptr);
+		VmaAllocation stagingAlloc = m_MemoryManager.AllocateBuffer(stagingCI, stagingAllocCI, stagingBuffer,
+			&stagingInfo, nullptr, gpu_memory::Purpose::Readback);
 		if (!stagingBuffer || stagingAlloc == VK_NULL_HANDLE)
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan: Readback(image) failed to allocate staging buffer");
@@ -2414,7 +2460,8 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		stagingAllocCI.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
 		VmaAllocationInfo stagingInfo{};
 		vk::Buffer stagingBuffer;
-		VmaAllocation stagingAlloc = m_MemoryManager.AllocateBuffer(stagingCI, stagingAllocCI, stagingBuffer, &stagingInfo, nullptr);
+		VmaAllocation stagingAlloc = m_MemoryManager.AllocateBuffer(stagingCI, stagingAllocCI, stagingBuffer,
+			&stagingInfo, nullptr, gpu_memory::Purpose::Readback);
 		if (!stagingBuffer || stagingAlloc == VK_NULL_HANDLE)
 		{
 			CA_LOG_ERR("RenderBackend_Vulkan: Readback(buffer) failed to allocate staging buffer");

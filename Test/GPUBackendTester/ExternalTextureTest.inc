@@ -10,6 +10,7 @@
 			"standalone texture test unexpectedly loaded a browser module");
 		std::cout << "[external-texture] browser modules absent" << std::endl;
 		auto& backend = *ctx.pGPUBackend;
+		gpu_memory_test::Sample(backend, "external.baseline");
 		auto info = QueryExternalTextures(backend);
 		std::cout << "[external-texture] supported=" << info.supported << " vendor=" << info.vendorId
 			<< " device=" << info.deviceId << " luid=" << info.adapterLuid << std::endl;
@@ -144,13 +145,17 @@
 			region->width = 41;
 			region->bytes.resize(size_t(region->width) * 4);
 			CopyExternalTexture(*completedGraph, borrow, target, region);
+			gpu_memory_test::Sample(backend, "external.before-copy");
 			require(submit(completedGraph, "pure copy").IsComplete(), "pure copy returned without completion proof");
+			gpu_memory_test::Sample(backend, "external.first-copy-completed");
 			require(region->ready && region->bytes.size() == region->width * 4
 				&& std::equal(region->bytes.begin(), region->bytes.end(), native.begin() + (region->y * size + region->x) * 4),
 				"graph region readback differs from the actual D3D11 source row");
 			require(readback(target) == native, "pure copy differs from the actual D3D11 source");
+			gpu_memory_test::Sample(backend, "external.readback-completed");
 			reject(completedGraph, "duplicate live borrow");
 		}
+		gpu_memory_test::Sample(backend, "external.released");
 		reject(completedGraph, "replay after return");
 
 		auto expired = castl::make_shared<GPUGraph>();

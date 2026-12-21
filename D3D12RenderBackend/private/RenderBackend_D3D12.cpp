@@ -8,6 +8,7 @@
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
 #include <ResourceManagment/GPUResourceStates.h>
+#include <ResourceManagment/MemoryDiagnostics.inl>
 #include <Utils/InterfaceTranslation.h>
 #include <ShaderLibrary/D3D12ShaderStruct.h>
 #include <GPUGraph/GPUGraphExecutor.h>
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include <unordered_set>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 
@@ -217,6 +219,9 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::Init(cacore::IModuleManager* pModuleManager)
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		m_MemoryStats.Open("d3d12");
+		auto memoryMutation = m_MemoryStats.Mutate();
 		if (!m_DescriptorAllocatorSet) m_DescriptorAllocatorSet = std::make_shared<CPUDescriptorAllocatorSet>(this);
 		caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
 		m_ShaderResourceImporter.SetCompiler(pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>());
@@ -284,6 +289,7 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::Release()
 	{
+		m_MemoryStats.Close();
 		{
 			std::lock_guard gate(m_GraphSubmissionMutex);
 			m_GraphClosing = true;
@@ -344,6 +350,111 @@ namespace graphics_backend
 		m_Factory = nullptr;
 	}
 
+	static void AppendMemoryDomain(gpu_memory::Snapshot& snapshot, std::string const& allocator,
+		char const* segment, D3D12MA::Statistics const& statistics, D3D12MA::DetailedStatistics const* details)
+	{
+		gpu_memory::Domain domain;
+		domain.allocator = allocator;
+		domain.domain = segment;
+		domain.source = details ? "d3d12ma-calculate-statistics" : "d3d12ma-get-budget";
+		domain.blocks = statistics.BlockCount;
+		domain.capacity = statistics.BlockBytes;
+		domain.allocations = statistics.AllocationCount;
+		domain.allocated = statistics.AllocationBytes;
+		if (details)
+		{
+			domain.ranges = details->UnusedRangeCount;
+			domain.largest = details->UnusedRangeSizeMax;
+		}
+		else domain.rangeReason = "not-requested";
+		snapshot.domains.push_back(std::move(domain));
+	}
+
+	gpu_memory::Snapshot RenderBackend_D3D12::CaptureMemory(gpu_memory::Mode mode, std::string_view phase) noexcept
+	{
+		return m_MemoryStats.Capture(mode, phase, [this](gpu_memory::Snapshot& snapshot) {
+			std::vector<std::pair<uint64_t, D3D12MA::Allocator*>> allocators;
+			IDXGIAdapter1* adapter = nullptr;
+			{
+				std::unique_lock gate(m_GraphSubmissionMutex, std::try_to_lock);
+				if (!gate)
+				{
+					snapshot.status = gpu_memory::Status::Changed;
+					snapshot.reason = "submission-busy";
+					return;
+				}
+				auto* primary = m_MemoryManager.GetAllocator().Get();
+				if (!m_Device || !m_Adapter || !primary || FAILED(m_Device->GetDeviceRemovedReason()))
+				{
+					snapshot.status = gpu_memory::Status::Failed;
+					snapshot.reason = "device-or-allocator-unavailable";
+					return;
+				}
+				adapter = m_Adapter.Get();
+				allocators.emplace_back(0, primary);
+				m_GPUFrameManager.ReadMemoryContexts(snapshot, allocators);
+			}
+			// Close waits for this capture before any of the pointers above can be
+			// invalidated. Allocators synchronize their own queries. The ledger
+			// rejects a read overlapped by a resource mutation after gate release.
+			std::unordered_set<D3D12MA::Allocator*> visited;
+			char const* const segmentNames[] = { "local", "non-local" };
+			for (auto const& [slot, allocator] : allocators)
+			{
+				if (!allocator)
+				{
+					snapshot.status = gpu_memory::Status::Incomplete;
+					snapshot.reason = "slot-allocator-unavailable";
+					return;
+				}
+				if (!visited.insert(allocator).second) continue;
+				const std::string name = slot == 0 ? "main" : "slot-" + std::to_string(slot);
+				if (snapshot.mode == gpu_memory::Mode::Detailed)
+				{
+					D3D12MA::TotalStatistics statistics{};
+					allocator->CalculateStatistics(&statistics);
+					for (size_t i = 0; i < 2; ++i)
+					{
+						auto const& segment = statistics.MemorySegmentGroup[i];
+						AppendMemoryDomain(snapshot, name, segmentNames[i], segment.Stats, &segment);
+					}
+				}
+				else
+				{
+					D3D12MA::Budget budgets[2]{};
+					allocator->GetBudget(&budgets[0], &budgets[1]);
+					for (size_t i = 0; i < 2; ++i)
+						AppendMemoryDomain(snapshot, name, segmentNames[i], budgets[i].Stats, nullptr);
+				}
+			}
+
+			ComPtr<IDXGIAdapter3> budgetAdapter;
+			const auto queryInterface = adapter->QueryInterface(IID_PPV_ARGS(&budgetAdapter));
+			const bool unifiedMemory = allocators.front().second->IsUMA();
+			for (size_t i = 0; i < 2; ++i)
+			{
+				gpu_memory::Budget budget;
+				budget.domain = segmentNames[i];
+				budget.source = "dxgi-query-video-memory-info-node-0";
+				DXGI_QUERY_VIDEO_MEMORY_INFO information{};
+				if (i == 1 && unifiedMemory) budget.reason = "non-local-segment-not-applicable-on-uma";
+				else if (FAILED(queryInterface)) budget.reason = "dxgi-adapter3-unavailable";
+				else if (FAILED(budgetAdapter->QueryVideoMemoryInfo(0,
+					static_cast<DXGI_MEMORY_SEGMENT_GROUP>(i), &information)))
+					budget.reason = "dxgi-query-video-memory-info-failed";
+				else
+				{
+					budget.usage = information.CurrentUsage;
+					budget.budget = information.Budget;
+				}
+				snapshot.budgets.push_back(std::move(budget));
+			}
+			snapshot.gaps = { "swapchain-owned-images", "driver-and-implicit-objects",
+				"web-render-spike-resources", "borrowed-external-physical-bytes",
+				"d3d12ma-explicit-heap-dedication-unavailable" };
+		});
+	}
+
 	void RenderBackend_D3D12::WaitIdle()
 	{
 		std::unique_lock gate(m_GraphSubmissionMutex);
@@ -356,6 +467,7 @@ namespace graphics_backend
 		gate.lock();
 		if (m_Device && m_GraphGeneration == generation)
 		{
+			auto memoryMutation = m_MemoryStats.Mutate();
 			m_GPUFrameManager.Collect();
 			CollectShaderPipelines();
 		}
@@ -547,6 +659,7 @@ namespace graphics_backend
 		}
 
 		std::unique_lock gate(m_GraphSubmissionMutex);
+		auto memoryMutation = m_MemoryStats.Mutate();
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
 		GraphError operation = GraphError::Unknown;
@@ -684,6 +797,7 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::unique_lock gate(m_GraphSubmissionMutex);
+		auto memoryMutation = m_MemoryStats.Mutate();
 		if (!graph)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12::ExecuteGraphTimed: 图为空，无法计时");
@@ -759,9 +873,12 @@ namespace graphics_backend
 
 	castl::shared_ptr<GPUBuffer> RenderBackend_D3D12::CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags)
 	{
+		auto memoryMutation = m_MemoryStats.Mutate();
 		castl::shared_ptr<D3DBufferObject> result = castl::make_shared<D3DBufferObject>(this);
 		D3D12_RESOURCE_DESC resourceDesc = GetResourceDescFromGPUBufferDescriptor(descriptor, usageFlags);
-		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT);
+		gpu_memory::Measurement requested;
+		if (m_MemoryStats.Enabled()) requested = gpu_memory::Product(descriptor.count, descriptor.stride);
+		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, requested);
 		result->SetDescriptor(descriptor);
 		result->SetGPUResource(castl::move(resource));
 		RegisterResource(*result, usageFlags);
@@ -783,9 +900,10 @@ namespace graphics_backend
 	{
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (!m_Device || m_GraphClosing) return nullptr;
+		auto memoryMutation = m_MemoryStats.Mutate();
 		castl::shared_ptr<D3DImageObject> result = castl::make_shared<D3DImageObject>(this);
 		D3D12_RESOURCE_DESC resourceDesc = GetResourceDescFromTextureDescriptor(inDescriptor, accessType);
-		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT);
+		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, std::nullopt);
 		result->SetDescriptor(inDescriptor);
 		result->SetGPUResource(castl::move(resource));
 		result->SetSubmissionOwner(result, m_DescriptorAllocatorSet, accessType);

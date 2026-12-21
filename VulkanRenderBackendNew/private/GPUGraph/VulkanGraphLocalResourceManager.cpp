@@ -132,7 +132,8 @@ namespace graphics_backend
 		CA_LOG_INFO("VulkanGraphLocalResourceManager released");
 	}
 
-	uint64_t VulkanGraphLocalResourceManager::RegisterTemporaryBuffer(GPUBufferDescriptor const& desc, EBufferUsageFlags usage, uint32_t batchIndex)
+	uint64_t VulkanGraphLocalResourceManager::RegisterTemporaryBuffer(GPUBufferDescriptor const& desc,
+		EBufferUsageFlags usage, uint32_t batchIndex, bool logicalResource)
 	{
 		uint64_t id = m_NextResourceId++;
 		GraphLocalResource& resource = m_LocalResources[id];
@@ -142,6 +143,7 @@ namespace graphics_backend
 		resource.firstUseBatch = batchIndex;
 		resource.lastUseBatch = batchIndex;
 		resource.resourceId = id;
+		resource.logicalResource = logicalResource;
 
 		m_AliasingManager.RegisterResource(id, {
 			batchIndex, batchIndex, desc.SizeInByte(), 256, true
@@ -167,7 +169,8 @@ namespace graphics_backend
 		return id;
 	}
 
-	uint64_t VulkanGraphLocalResourceManager::RegisterTemporaryTexture(GPUTextureDescriptor const& desc, ETextureAccessTypeFlags access, uint32_t batchIndex)
+	uint64_t VulkanGraphLocalResourceManager::RegisterTemporaryTexture(GPUTextureDescriptor const& desc,
+		ETextureAccessTypeFlags access, uint32_t batchIndex, bool logicalResource)
 	{
 		uint64_t id = m_NextResourceId++;
 		GraphLocalResource& resource = m_LocalResources[id];
@@ -177,6 +180,7 @@ namespace graphics_backend
 		resource.firstUseBatch = batchIndex;
 		resource.lastUseBatch = batchIndex;
 		resource.resourceId = id;
+		resource.logicalResource = logicalResource;
 
 		// Calculate texture size based on format and mip chain
 		uint64_t texSize = CalculateTextureSize(desc);
@@ -367,6 +371,8 @@ namespace graphics_backend
 			: nullptr;
 
 		m_Resources[id] = managed;
+		RecordAliasBinding(localResource, m_AliasingManager.GetPoolAllocation(), m_AliasingManager.GetPoolMemoryType(),
+			alignedOffset, vkMemReqs);
 		m_TotalMemoryUsed += bufferInfo.size;
 		return true;
 	}
@@ -500,6 +506,7 @@ namespace graphics_backend
 		{
 			ManagedGPUResource managed{};
 			managed.localResource = &localResource;
+			vk::MemoryRequirements aliasRequirements{};
 
 			auto aliasedAlloc = m_AliasingManager.GetAliasedAllocation(id);
 
@@ -535,6 +542,7 @@ namespace graphics_backend
 					managed.aliasedOffset = alignedOffset;
 					managed.mappedPtr = poolMappedPtr
 						? static_cast<uint8_t*>(poolMappedPtr) + alignedOffset : nullptr;
+					aliasRequirements = vkMemReqs;
 				}
 				else
 				{
@@ -549,7 +557,10 @@ namespace graphics_backend
 					vmaAllocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
 
 					VmaAllocationInfo allocInfoOut{};
-					managed.allocation = memManager.AllocateBuffer(bufferInfo, vmaAllocInfo, managed.buffer, &allocInfoOut);
+					auto const& desc = localResource.bufferDesc;
+					bool const overflow = GetApp()->MemoryStatistics().Enabled() && !gpu_memory::Product(desc.count, desc.stride);
+					managed.allocation = memManager.AllocateBuffer(bufferInfo, vmaAllocInfo, managed.buffer, &allocInfoOut,
+						nullptr, gpu_memory::Purpose::Graph, overflow, localResource.logicalResource);
 					// F43: vmaCreateBuffer failure leaves allocation null and buffer null —
 					// do not store the invalid resource or proceed to bind/update it.
 					if (managed.allocation == VK_NULL_HANDLE || !managed.buffer)
@@ -592,6 +603,7 @@ namespace graphics_backend
 					managed.aliasedOffset = alignedOffset;
 					managed.mappedPtr = poolMappedPtr
 						? static_cast<uint8_t*>(poolMappedPtr) + alignedOffset : nullptr;
+					aliasRequirements = vkMemReqs;
 				}
 				else
 				{
@@ -604,7 +616,8 @@ namespace graphics_backend
 					vmaAllocInfo.usage = VMA_MEMORY_USAGE_AUTO;
 
 					VmaAllocationInfo allocInfoOut{};
-					managed.allocation = memManager.AllocateImage(imageInfo, vmaAllocInfo, managed.image, &allocInfoOut);
+					managed.allocation = memManager.AllocateImage(imageInfo, vmaAllocInfo, managed.image, &allocInfoOut,
+						nullptr, gpu_memory::Purpose::Graph, localResource.logicalResource);
 					// F43: allocation failure must abort before the image-view creation below.
 					if (managed.allocation == VK_NULL_HANDLE || !managed.image)
 					{
@@ -640,6 +653,9 @@ namespace graphics_backend
 			}
 
 			m_Resources[id] = managed;
+			if (aliasRequirements.size)
+				RecordAliasBinding(localResource, m_AliasingManager.GetPoolAllocation(), m_AliasingManager.GetPoolMemoryType(),
+					managed.aliasedOffset, aliasRequirements);
 		}
 
 		m_TotalMemoryUsed = m_AliasingManager.GetTotalAliasedSize();
@@ -676,6 +692,7 @@ namespace graphics_backend
 			managed.aliasedOffset = virtAlloc.offset;
 			managed.mappedPtr = blockPool->mappedPtr
 				? static_cast<uint8_t*>(blockPool->mappedPtr) + virtAlloc.offset : nullptr;
+			vk::MemoryRequirements requirements{};
 
 			if (localResource.type == GraphLocalResource::Type::Buffer)
 			{
@@ -691,12 +708,12 @@ namespace graphics_backend
 				// R4-8: VUID-vkBindBufferMemory-memory-01035 — the bound memory type must be
 				// in the buffer's memoryTypeBits; mirror the fallback path's Route A check.
 				{
-					vk::MemoryRequirements memReqs = device.getBufferMemoryRequirements(managed.buffer);
-					if ((memReqs.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
+					requirements = device.getBufferMemoryRequirements(managed.buffer);
+					if ((requirements.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
 					{
 						CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer memory type {} incompatible with block {} "
 							"(memoryTypeBits={:#x}); aborting frame", blockPool->memoryTypeIndex,
-							virtAlloc.blockIndex, memReqs.memoryTypeBits);
+							virtAlloc.blockIndex, requirements.memoryTypeBits);
 						device.destroyBuffer(managed.buffer);
 						return false;
 					}
@@ -726,12 +743,12 @@ namespace graphics_backend
 				// R4-8: VUID-vkBindImageMemory-memory-01047 — the bound memory type must be
 				// in the image's memoryTypeBits; mirror the fallback path's Route A check.
 				{
-					vk::MemoryRequirements memReqs = device.getImageMemoryRequirements(managed.image);
-					if ((memReqs.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
+					requirements = device.getImageMemoryRequirements(managed.image);
+					if ((requirements.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
 					{
 						CA_LOG_ERR("VulkanGraphLocalResourceManager: Image memory type {} incompatible with block {} "
 							"(memoryTypeBits={:#x}); aborting frame", blockPool->memoryTypeIndex,
-							virtAlloc.blockIndex, memReqs.memoryTypeBits);
+							virtAlloc.blockIndex, requirements.memoryTypeBits);
 						device.destroyImage(managed.image);
 						return false;
 					}
@@ -767,10 +784,75 @@ namespace graphics_backend
 			}
 
 			m_Resources[id] = managed;
+			RecordAliasBinding(localResource, blockPool->physicalAllocation, blockPool->memoryTypeIndex,
+				virtAlloc.offset, requirements);
 		}
 
 		m_TotalMemoryUsed = m_AliasingManager.GetTotalAliasedSize();
 		return true;
+	}
+
+	void VulkanGraphLocalResourceManager::RecordAliasBinding(GraphLocalResource const& resource,
+		VmaAllocation allocation, uint32_t memoryType, uint64_t offset, vk::MemoryRequirements const& requirements) noexcept
+	{
+		auto& stats = GetApp()->MemoryStatistics();
+		if (!stats.Enabled()) return;
+		bool const logical = resource.logicalResource;
+		bool const buffer = logical && resource.type == GraphLocalResource::Type::Buffer;
+		auto const requested = buffer ? gpu_memory::Product(resource.bufferDesc.count, resource.bufferDesc.stride)
+			: std::nullopt;
+		auto& count = logical ? m_AliasStatistics.aliasUnknown : m_AliasStatistics.aliasUnreferenced;
+		if (!gpu_memory::Add(m_AliasStatistics.aliasBindings, 1) ||
+			!(requested ? gpu_memory::Add(m_AliasStatistics.aliasRequested, *requested) : gpu_memory::Add(count, 1)))
+		{
+			stats.Fail();
+			return;
+		}
+
+		try
+		{
+			m_AliasReceipts.push_back(GetApp()->GetMemoryManager().TrackAliasBinding(memoryType, requested,
+				requirements.alignment, buffer && !requested, logical));
+			if (!logical) return;
+
+			uint64_t end = offset;
+			if (!allocation || !gpu_memory::Add(end, requirements.size))
+			{
+				stats.Fail();
+				return;
+			}
+			if (!m_AliasRanges) m_AliasRanges.emplace();
+			auto& ranges = (*m_AliasRanges)[allocation];
+			auto overlap = ranges.lower_bound(offset);
+			if (overlap != ranges.begin())
+			{
+				auto const previous = std::prev(overlap);
+				if (previous->second > offset) overlap = previous;
+			}
+			if (overlap != ranges.end() && overlap->first < end)
+			{
+				if (!gpu_memory::Add(m_AliasStatistics.aliasReusedBindings, 1))
+					stats.Fail();
+				offset = std::min(offset, overlap->first);
+				do
+				{
+					end = std::max(end, overlap->second);
+					overlap = ranges.erase(overlap);
+				} while (overlap != ranges.end() && overlap->first < end);
+			}
+			ranges.emplace_hint(overlap, offset, end);
+		}
+		catch (...)
+		{
+			stats.Fail();
+		}
+	}
+
+	gpu_memory::Cycle VulkanGraphLocalResourceManager::CaptureAliasStatistics() const noexcept
+	{
+		auto result = m_AliasStatistics;
+		m_AliasingManager.CaptureMemoryTotals(result);
+		return result;
 	}
 
 	ManagedGPUResource const* VulkanGraphLocalResourceManager::GetResource(uint64_t resourceId) const
@@ -803,6 +885,7 @@ namespace graphics_backend
 
 	void VulkanGraphLocalResourceManager::ReleaseAllResources()
 	{
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
 		auto device = GetDevice();
 		auto& memManager = GetApp()->GetMemoryManager();
 
@@ -839,6 +922,9 @@ namespace graphics_backend
 		}
 
 		m_Resources.clear();
+		m_AliasReceipts.clear();
+		m_AliasRanges.reset();
+		m_AliasStatistics = {};
 		m_LocalResources.clear();
 		m_BufferHandleToResource.clear();
 		m_TextureHandleToResource.clear();
@@ -852,7 +938,9 @@ namespace graphics_backend
 	{
 		if (handle.IsValid())
 		{
-			m_BufferHandleToResource[handle] = resourceId;
+			auto& binding = m_BufferHandleToResource[handle];
+			MarkLogicalBinding(binding, resourceId);
+			binding = resourceId;
 		}
 	}
 
@@ -860,8 +948,21 @@ namespace graphics_backend
 	{
 		if (handle.IsValid())
 		{
-			m_TextureHandleToResource[handle] = resourceId;
+			auto& binding = m_TextureHandleToResource[handle];
+			MarkLogicalBinding(binding, resourceId);
+			binding = resourceId;
 		}
+	}
+
+	void VulkanGraphLocalResourceManager::MarkLogicalBinding(uint64_t previous, uint64_t current) noexcept
+	{
+		if (!GetApp()->MemoryStatistics().Enabled()) return;
+		// CollectResources can materialize multiple native candidates for one graph
+		// handle. Only the last mapping identifies a logical resource.
+		if (auto const prior = m_LocalResources.find(previous); prior != m_LocalResources.end())
+			prior->second.logicalResource = false;
+		if (auto const resource = m_LocalResources.find(current); resource != m_LocalResources.end())
+			resource->second.logicalResource = true;
 	}
 
 	bool VulkanGraphLocalResourceManager::IsBufferHandleRegistered(BufferHandle const& handle) const

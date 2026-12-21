@@ -208,7 +208,8 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 		memReq.memoryTypeBits = memoryTypeBits;
 
 		VmaAllocationInfo allocInfoOut{};
-		m_AliasedPoolAllocation = memoryManager.AllocateMemory(memReq, allocInfo, &allocInfoOut);
+		m_AliasedPoolAllocation = memoryManager.AllocateMemory(memReq, allocInfo, &allocInfoOut, nullptr,
+			gpu_memory::Purpose::Graph);
 		if (m_AliasedPoolAllocation == VK_NULL_HANDLE)
 		{
 			CA_LOG_ERR("VulkanResourceAliasing: Failed to allocate aliased pool of size {}", totalSize);
@@ -488,7 +489,8 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 			memReq.memoryTypeBits = 1u << pool.memoryTypeIndex;
 
 			VmaAllocationInfo allocInfoOut{};
-			pool.physicalAllocation = memoryManager.AllocateMemory(memReq, allocInfo, &allocInfoOut);
+			pool.physicalAllocation = memoryManager.AllocateMemory(memReq, allocInfo, &allocInfoOut, nullptr,
+				gpu_memory::Purpose::Graph);
 			if (pool.physicalAllocation == VK_NULL_HANDLE)
 			{
 				CA_LOG_ERR("VulkanResourceAliasing: Failed to commit physical memory for block {} (size={})",
@@ -529,5 +531,28 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 		if (blockIndex < m_BlockPools.size())
 			return &m_BlockPools[blockIndex];
 		return nullptr;
+	}
+
+	void VulkanResourceAliasing::CaptureMemoryTotals(gpu_memory::Cycle& cycle) const noexcept
+	{
+		auto& stats = GetApp()->MemoryStatistics();
+		if (!stats.Enabled()) return;
+		auto const& memoryManager = GetApp()->GetMemoryManager();
+		auto recordPhysical = [&](VmaAllocation allocation)
+		{
+			if (!allocation) return;
+			VmaAllocationInfo info{};
+			memoryManager.GetAllocationInfo(allocation, &info);
+			if (!gpu_memory::Add(cycle.aliasAllocations, 1) || !gpu_memory::Add(cycle.aliasBytes, info.size))
+				stats.Fail();
+		};
+
+		recordPhysical(m_AliasedPoolAllocation);
+		for (auto const& pool : m_BlockPools)
+		{
+			recordPhysical(pool.physicalAllocation);
+			if (pool.virtualBlock && !gpu_memory::Add(cycle.aliasVirtualBytes, m_DefaultBlockSize))
+				stats.Fail();
+		}
 	}
 }

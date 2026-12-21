@@ -17,6 +17,7 @@
 #include <CRenderBackend.h>
 #include <GPUGraph.h>
 #include <D3D12Includes.h>
+#include <ResourceManagment/MemoryDiagnostics.inl>
 #include <CASTL/CAString.h>
 #include <CASTL/CAVector.h>
 
@@ -63,7 +64,7 @@ namespace graphics_backend
 		struct QueueState
 		{
 			ComPtr<ID3D12QueryHeap> queryHeap;
-			ComPtr<ID3D12Resource> readbackBuffer;
+			d3d12_memory::DirectResource readbackBuffer;
 			ComPtr<ID3D12Fence> fence;
 			uint64_t timestampFrequency = 0; // 本队列的 tick 频率（每毫秒 tick 数，D3D12 语义）
 			uint32_t slotCount = 0;          // 2 × 本队列的 pass 数

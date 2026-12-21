@@ -1,6 +1,8 @@
 #pragma once
 #include <Utils/VulkanSubobjectBase.h>
+#include <GPUMemoryLedger.h>
 #include <vk_mem_alloc.h>
+#include <atomic>
 #include <CASTL/CAUnorderedMap.h>
 #include <CASTL/CAVector.h>
 
@@ -21,26 +23,41 @@ namespace graphics_backend
 		virtual void Release() override;
 
 		VmaAllocator GetAllocator() const { return m_Allocator; }
+		void CaptureStatistics(gpu_memory::Snapshot& snapshot) const;
+		gpu_memory::Receipt TrackAllocation(VmaAllocation allocation, gpu_memory::Purpose purpose,
+			gpu_memory::Measurement requested, VkDeviceSize alignment, uint64_t objects = 1,
+			char const* source = "vma-allocation", char const* reason = "logical-size-unavailable") const noexcept;
+		gpu_memory::Receipt TrackAliasBinding(uint32_t memoryType, gpu_memory::Measurement requested,
+			VkDeviceSize alignment, bool requestOverflowed, bool logicalResource = true) const noexcept;
+		gpu_memory::Receipt TrackExternalImport(uint32_t memoryType, VkDeviceSize alignment) const noexcept;
+		gpu_memory::Receipt TrackDirectReadback(uint32_t memoryType, VkDeviceSize requested,
+			VkMemoryRequirements const& requirements) const noexcept;
 
 		// Buffer allocation
 		VmaAllocation AllocateBuffer(vk::BufferCreateInfo const& bufferInfo
 			, VmaAllocationCreateInfo const& allocInfo
 			, vk::Buffer& outBuffer
 			, VmaAllocationInfo* pAllocationInfo = nullptr
-			, VulkanSubobjectBase* owner = nullptr);
+			, VulkanSubobjectBase* owner = nullptr
+			, gpu_memory::Purpose purpose = gpu_memory::Purpose::Other
+			, bool requestOverflowed = false
+			, bool logicalResource = true);
 
 		// Image allocation
 		VmaAllocation AllocateImage(vk::ImageCreateInfo const& imageInfo
 			, VmaAllocationCreateInfo const& allocInfo
 			, vk::Image& outImage
 			, VmaAllocationInfo* pAllocationInfo = nullptr
-			, VulkanSubobjectBase* owner = nullptr);
+			, VulkanSubobjectBase* owner = nullptr
+			, gpu_memory::Purpose purpose = gpu_memory::Purpose::Other
+			, bool logicalResource = true);
 
 		// Raw memory allocation (for aliasing pools, etc.)
 		VmaAllocation AllocateMemory(VkMemoryRequirements const& memReq
 			, VmaAllocationCreateInfo const& allocInfo
 			, VmaAllocationInfo* pAllocationInfo = nullptr
-			, VulkanSubobjectBase* owner = nullptr);
+			, VulkanSubobjectBase* owner = nullptr
+			, gpu_memory::Purpose purpose = gpu_memory::Purpose::Other);
 		void FreeMemory(VmaAllocation allocation);
 
 		// Map/Unmap
@@ -71,9 +88,12 @@ namespace graphics_backend
 			vk::Buffer buffer;
 			vk::Image image;
 			VulkanSubobjectBase* owner; // null == ownerless (aliased pool / raw / graph-local)
+			gpu_memory::Receipt statistics;
 		};
 		castl::unordered_map<VmaAllocation, AllocRecord> m_Allocations;
 
 		VmaAllocator m_Allocator = VK_NULL_HANDLE;
+		// Publication for samples during initialization. The ledger closes before teardown.
+		std::atomic<VmaAllocator> m_StatisticsAllocator{VK_NULL_HANDLE};
 	};
 }

@@ -18,7 +18,8 @@ namespace graphics_backend
 		MemoryManager& operator=(MemoryManager&& other) = default;
 		void Release() override;
 		D3D12MA::Allocation* AllocMemory(D3D12_RESOURCE_ALLOCATION_INFO const& allocationInfo, D3D12_HEAP_TYPE heapType);
-		GPUResource AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType);
+		GPUResource AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType,
+			gpu_memory::Measurement requested);
 		GPUResource AllocUploadStagingBuffer(uint64_t bufferSize);
 		// add-render-readback: host-readable GPU→CPU readback staging (READBACK heap). Mirrors
 		// AllocUploadStagingBuffer but with HEAP_TYPE_READBACK + initial COPY_DEST state.
@@ -36,15 +37,22 @@ namespace graphics_backend
 		LinearMemoryManager(RenderBackend_D3D12* app);
 		LinearMemoryManager(LinearMemoryManager&& other) = default;
 		void Release() override;
-		ID3D12Resource* AllocUploadStagingResource(D3D12_RESOURCE_DESC const& resourceDesc);
-		ID3D12Resource* AllocUploadStagingBuffer(uint64_t bufferSize);
+		ID3D12Resource* AllocUploadStagingBuffer(uint64_t bufferSize, gpu_memory::Measurement payload = std::nullopt);
 		void Reset();
+		void BeginMemoryCycle() noexcept;
+		void ReadMemoryUsage(gpu_memory::Context& context) const noexcept;
+		gpu_memory::Cycle GetMemoryCycle() const noexcept { return m_MemoryCycle; }
+		D3D12MA::Allocator* GetAllocator() const noexcept { return m_Allocator.Get(); }
 	private:
+		static constexpr uint64_t PageBytes = 64 * 1024;
 		ComPtr<D3D12MA::Allocator> m_Allocator;
 		ComPtr<D3D12MA::Allocation> CreateUpload(D3D12_RESOURCE_DESC const& resourceDesc);
 		castl::vector<ComPtr<D3D12MA::Allocation>> m_Allocations;
 		castl::vector<ComPtr<D3D12MA::Allocation>> m_UploadPages;
 		size_t m_NextUpload = 0;
+		gpu_memory::Cycle m_MemoryCycle;
+		std::optional<std::vector<gpu_memory::Receipt>> m_TemporaryReceipts;
+		std::optional<std::vector<gpu_memory::Receipt>> m_PageReceipts;
 	};
 
 	struct ResourceInfo
@@ -54,6 +62,7 @@ namespace graphics_backend
 		D3D12_RESOURCE_STATES m_InitialState;
 		uint64_t m_Offset;
 		uint64_t m_Size;
+		uint64_t m_Alignment;
 	};
 
 	class AliasedGPUResource
@@ -82,8 +91,9 @@ namespace graphics_backend
 		{
 		public:
 			VirtualBlock(uint64_t virtualBlockSize);
+			VirtualBlock(VirtualBlock&&) noexcept = default;
 			bool TryAllocateGPUResource(AliasedMemoryAllocator& owningAllocator, D3D12_RESOURCE_DESC const& resourceDesc, D3D12_RESOURCE_STATES initialState, AliasedGPUResource& outGPUResource);
-			void CommitBlock(D3D12_HEAP_TYPE heapType, D3D12MA::Allocator* allocator, ID3D12Device* device);
+			void CommitBlock(D3D12_HEAP_TYPE heapType, AliasedMemoryAllocator& owner);
 			void FreeMemory();
 			void Reset();
 			void Release();
@@ -94,6 +104,8 @@ namespace graphics_backend
 			D3D12MA::Allocation* p_BlockAllocation = nullptr;
 			//ComPtr<ID3D12Heap> m_Heap;
 			castl::vector<ComPtr<ID3D12Resource>> m_BlockPlacedResources;
+			gpu_memory::Receipt m_PhysicalReceipt;
+			std::optional<std::vector<gpu_memory::Receipt>> m_BindingReceipts;
 		};
 
 
@@ -106,6 +118,7 @@ namespace graphics_backend
 		//Only Free Memories
 		void Reset();
 		void Release() override;
+		void ReadMemoryUsage(gpu_memory::Cycle& cycle) const noexcept;
 		
 		ResourceInfo const& GetResourceInfo(D3D12_HEAP_TYPE, uint32_t virtualBlockID, uint32_t resourceID) const;
 		ID3D12Resource* GetResource(D3D12_HEAP_TYPE, uint32_t virtualBlockID, uint32_t resourceID) const;
@@ -114,5 +127,7 @@ namespace graphics_backend
 		uint64_t m_VirtualBlockSize;
 
 		ComPtr<D3D12MA::Allocator> m_Allocator;
+	private:
+		gpu_memory::Cycle m_MemoryCycle;
 	};
 }

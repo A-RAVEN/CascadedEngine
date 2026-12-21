@@ -528,16 +528,36 @@ namespace graphics_backend
 
 	void VulkanGraphExecutor::Release()
 	{
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
 		FinishRecording();
 		for (auto framebuffer : m_RecordedFramebuffers)
 			GetDevice().destroyFramebuffer(framebuffer);
 		m_RecordedFramebuffers.clear();
-		m_ImportedTextures.clear();
+		ReleaseExternalTextures();
 		if (m_LocalResourceManager.GetApp())
 			m_LocalResourceManager.Release();
 		m_ConstantBufferManager.Release();
+		SetMemoryContextState("completed");
 		m_CurrentFrameContext.reset();
 		CA_LOG_INFO("VulkanGraphExecutor released");
+	}
+
+	void VulkanGraphExecutor::ReleaseExternalTextures()
+	{
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		m_ImportedTextures.clear();
+	}
+
+	uint64_t VulkanGraphExecutor::MemorySlot() const noexcept
+	{
+		return m_CurrentFrameContext ?
+			m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager().MemorySlot() : 0;
+	}
+
+	void VulkanGraphExecutor::SetMemoryContextState(char const* state) noexcept
+	{
+		if (m_CurrentFrameContext)
+			m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager().SetCycleState(state);
 	}
 
 	GPUWaitStatus VulkanGraphExecutor::WaitBorrowedGraphicsFence()
@@ -1168,7 +1188,7 @@ namespace graphics_backend
 				ETextureAccessTypeFlags attachmentAccess = (attachmentID == renderPass.GetDepthAttachmentIndex())
 					? ETextureAccessType::eDepthStencil : ETextureAccessType::eRT;
 				uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
-					descriptor, (attachmentAccess | m_ImageShaderUsage[attachment]), static_cast<uint32_t>(passID));
+					descriptor, (attachmentAccess | m_ImageShaderUsage[attachment]), static_cast<uint32_t>(passID), false);
 				if (attachment.IsIntternal()) m_LocalResourceManager.RegisterTextureHandle(attachment, resourceId);
 
 				if (attachmentID == renderPass.GetDepthAttachmentIndex())
@@ -1198,8 +1218,8 @@ namespace graphics_backend
 					{
 						auto& indexBuffer = drawcall.GetIndexBuffer().indexBufferHandle;
 						auto descriptor = GetDescriptor(graph, indexBuffer);
-uint64_t resourceId = 						m_LocalResourceManager.RegisterTemporaryBuffer(
-							descriptor, (EBufferUsageFlags(EBufferUsage::eIndexBuffer) | m_BufferShaderUsage[indexBuffer]), static_cast<uint32_t>(passID));
+						uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(
+							descriptor, (EBufferUsageFlags(EBufferUsage::eIndexBuffer) | m_BufferShaderUsage[indexBuffer]), static_cast<uint32_t>(passID), false);
 						if (indexBuffer.IsIntternal()) m_LocalResourceManager.RegisterBufferHandle(indexBuffer, resourceId);
 						passRWState.SetBufferRWState(indexBuffer,
 							vk::PipelineStageFlagBits::eVertexInput,
@@ -1210,8 +1230,8 @@ uint64_t resourceId = 						m_LocalResourceManager.RegisterTemporaryBuffer(
 					{
 						auto& vertBuffer = vertBuf.second;
 						auto descriptor = GetDescriptor(graph, vertBuffer);
-uint64_t resourceId = 						m_LocalResourceManager.RegisterTemporaryBuffer(
-							descriptor, (EBufferUsageFlags(EBufferUsage::eVertexBuffer) | m_BufferShaderUsage[vertBuffer]), static_cast<uint32_t>(passID));
+						uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(
+							descriptor, (EBufferUsageFlags(EBufferUsage::eVertexBuffer) | m_BufferShaderUsage[vertBuffer]), static_cast<uint32_t>(passID), false);
 						if (vertBuffer.IsIntternal()) m_LocalResourceManager.RegisterBufferHandle(vertBuffer, resourceId);
 						passRWState.SetBufferRWState(vertBuffer,
 							vk::PipelineStageFlagBits::eVertexInput,
@@ -1244,8 +1264,8 @@ uint64_t resourceId = 						m_LocalResourceManager.RegisterTemporaryBuffer(
 			for (auto& imgWrites : transferPass.m_ImageDataUploads)
 			{
 				auto descriptor = GetDescriptor(graph, imgWrites.first);
-uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
-					descriptor, m_ImageShaderUsage[imgWrites.first], static_cast<uint32_t>(passID));
+				uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
+					descriptor, m_ImageShaderUsage[imgWrites.first], static_cast<uint32_t>(passID), false);
 				if (imgWrites.first.IsIntternal()) m_LocalResourceManager.RegisterTextureHandle(imgWrites.first, resourceId);
 				// F35: the tracked layout must match what RecordTransferPass actually leaves
 				// the image in — its final inline transition ends at
@@ -1262,8 +1282,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			for (auto& img : graph.GetFinalizePass().m_ImageUsages)
 			{
 				auto descriptor = GetDescriptor(graph, img.first);
-uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
-					descriptor, (img.second | m_ImageShaderUsage[img.first]), static_cast<uint32_t>(m_ExecutionBatches.size()));
+				uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
+					descriptor, (img.second | m_ImageShaderUsage[img.first]), static_cast<uint32_t>(m_ExecutionBatches.size()), false);
 				if (img.first.IsIntternal()) m_LocalResourceManager.RegisterTextureHandle(img.first, resourceId);
 				m_FinalizePassRWState.SetImageRWState(img.first,
 					vk::PipelineStageFlagBits::eFragmentShader,
@@ -1555,7 +1575,11 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 
 	bool VulkanGraphExecutor::AllocateAliasedResources()
 	{
-		return m_LocalResourceManager.AllocateAliasedResources();
+		auto const result = m_LocalResourceManager.AllocateAliasedResources();
+		if (GetApp()->MemoryStatistics().Enabled())
+			m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager().RecordAliasStatistics(
+				m_LocalResourceManager.CaptureAliasStatistics());
+		return result;
 	}
 
 	void VulkanGraphExecutor::TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
@@ -2898,6 +2922,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 	void VulkanGraphExecutor::PrepareExternalTextureTransfers(GPUGraph const& graph)
 	{
 		auto const device = GetDevice();
+		auto& memoryManager = GetApp()->GetMemoryManager();
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
 		for (auto const& pass : graph.GetDataTransfers())
 		{
 			m_ImportedTextureOffsets.push_back(m_ImportedTextures.size());
@@ -2961,9 +2987,11 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				if (!memoryTypes) throw std::invalid_argument("No compatible memory type for external texture");
 				vk::MemoryDedicatedAllocateInfo dedicated(*imported.image);
 				vk::ImportMemoryWin32HandleInfoKHR importInfo(handleType, handle, nullptr, &dedicated);
-				vk::MemoryAllocateInfo allocation(requirements.size, static_cast<uint32_t>(std::countr_zero(memoryTypes)), &importInfo);
+				auto const importMemoryType = static_cast<uint32_t>(std::countr_zero(memoryTypes));
+				vk::MemoryAllocateInfo allocation(requirements.size, importMemoryType, &importInfo);
 				imported.memory = device.allocateMemoryUnique(allocation);
 				device.bindImageMemory(*imported.image, *imported.memory, 0);
+				imported.importStatistics = memoryManager.TrackExternalImport(importMemoryType, requirements.alignment);
 				imported.target = target;
 				imported.extent = extent;
 				if (readback)
@@ -2981,6 +3009,8 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 					if (index == properties.memoryTypeCount)
 						throw std::runtime_error("No coherent readback memory for external texture");
 					imported.readbackMemory = device.allocateMemoryUnique(vk::MemoryAllocateInfo(req.size, index));
+					imported.readbackStatistics = memoryManager.TrackDirectReadback(index, readback->bytes.size(),
+						static_cast<VkMemoryRequirements>(req));
 					device.bindBufferMemory(*imported.readbackBuffer, *imported.readbackMemory, 0);
 				}
 				m_ImportedTextures.push_back(std::move(imported));
@@ -3753,7 +3783,7 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		allocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
 		VmaAllocationInfo allocResult{};
 		pool.readbackAllocation = pBackend->GetMemoryManager().AllocateBuffer(
-			bufferInfo, allocInfo, pool.readbackBuffer, &allocResult, nullptr);
+			bufferInfo, allocInfo, pool.readbackBuffer, &allocResult, nullptr, gpu_memory::Purpose::Readback);
 		if (!pool.readbackBuffer || pool.readbackAllocation == VK_NULL_HANDLE)
 		{
 			CA_LOG_ERR("VulkanGPUTiming: 创建计时回读缓冲失败");

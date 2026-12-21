@@ -1,4 +1,5 @@
 #pragma once
+#include <GPUMemoryLedger.h>
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include <Utils/TypeTraits.h>
@@ -50,13 +51,15 @@ namespace graphics_backend
 		std::string Error;
 	};
 
-	class RenderBackend_Vulkan : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>
+	class RenderBackend_Vulkan : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>, public gpu_memory::Provider
 	{
 	public:
 		std::string ProjectImportError() const override { return m_ShaderImporter.LastError(); }
 		RenderBackend_Vulkan() : ShaderLibraryMounts("vulkan") {}
 		~RenderBackend_Vulkan();
 		void Init(cacore::IModuleManager* pModuleManager);
+		gpu_memory::Snapshot CaptureMemory(gpu_memory::Mode mode, std::string_view phase) noexcept override;
+		gpu_memory::Ledger& MemoryStatistics() noexcept { return m_MemoryStats; }
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		uint32_t ShaderPipelineMask(uint64_t versionId) noexcept;
 #endif
@@ -209,6 +212,7 @@ namespace graphics_backend
 		QueueContext m_QueueContext;
 		DescriptorSetLayoutContainer m_DescriptorSetLayoutContainer;
 		PipelineLayoutContainer m_PipelineLayoutContainer;
+		gpu_memory::Ledger m_MemoryStats;
 		VulkanMemoryManager m_MemoryManager;
 		VulkanCommandListManager m_CommandListManager;
 		vk::PipelineCache m_PipelineCache;

@@ -1,5 +1,6 @@
 #pragma once
 #include <Utils/VulkanSubobjectBase.h>
+#include <GPUMemoryStatistics.h>
 #include <CASTL/CAVector.h>
 #include <CASTL/CAUnorderedMap.h>
 #include <vk_mem_alloc.h>
@@ -90,6 +91,7 @@ namespace graphics_backend
 
 		// Query pool state
 		bool IsPoolAllocated() const { return m_AliasedPoolAllocation != VK_NULL_HANDLE; }
+		VmaAllocation GetPoolAllocation() const { return m_AliasedPoolAllocation; }
 		void* GetMappedPtr() const { return m_AliasedPoolMappedPtr; }
 		VkDeviceMemory GetPoolDeviceMemory() const { return m_AliasedPoolDeviceMemory; }
 		uint32_t GetPoolMemoryType() const { return m_AliasedPoolMemoryType; }
@@ -101,6 +103,7 @@ namespace graphics_backend
 
 		// Get memory savings from aliasing
 		float GetAliasingEfficiency() const;
+		void CaptureMemoryTotals(gpu_memory::Cycle& cycle) const noexcept;
 
 		// Get physical allocation for a block (used by BindResourcesToPhysicalMemory)
 		VirtualBlockPool const* GetBlockPool(uint32_t blockIndex) const;

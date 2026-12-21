@@ -114,6 +114,7 @@
 		constexpr uint32_t size = 64;
 		constexpr size_t frames = 12;
 		auto& backend = *ctx.pGPUBackend;
+		gpu_memory_test::Sample(backend, "deferred.baseline");
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		auto texture = backend.CreateGPUTexture(GPUTextureDescriptor::Create(size, size, ETextureFormat::E_R8G8B8A8_UNORM),
 			ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
@@ -140,6 +141,7 @@
 			auto upload = castl::make_shared<GPUGraph>();
 			upload->ScheduleData(ImageHandle(texture), bytes.data(), bytes.size(), 0, false);
 			auto uploaded = test.Submit(scheduler.get(), upload, phase + " upload");
+			if (frame == 0) gpu_memory_test::Sample(backend, "deferred.first-upload-submitted");
 			upload.reset();
 			std::fill(bytes.begin(), bytes.end(), 0xFA);
 
@@ -154,15 +156,18 @@
 					.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
 						.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertexBuffer).Draw(3))));
 			auto rendered = test.Submit(scheduler.get(), draw, phase + " draw");
+			if (frame == 0) gpu_memory_test::Sample(backend, "deferred.first-draw-submitted");
 			if (ctx.backendName == "vulkan")
 				DeferredGraphTest::Require(uploaded.submissions == 1 && rendered.submissions == 1,
 					phase + ": pure graphics graph lost its single dispatch");
 		}
 		texture.reset();
 		sample.reset();
+		gpu_memory_test::Sample(backend, "deferred.released");
 		DeferredGraphTest::Require(test.deferredCount == test.submissionCount ||
 			(ctx.backendName == "vulkan" && test.deferredCount == 0), "unexpected transfer fallback");
 		test.Finish(witness);
+		gpu_memory_test::Sample(backend, "deferred.completed");
 
 		for (size_t frame = 0; frame < frames; ++frame)
 		{
@@ -174,6 +179,7 @@
 		}
 		backend.WaitIdle();
 		DeferredGraphTest::Require(witness.expired(), "completed transfer texture remains retained after drain");
+		gpu_memory_test::Sample(backend, "deferred.drained");
 
 		// Two handles share one underlying allocation, including the untouched bytes.
 		auto storage = backend.CreateGPUBuffer(GPUBufferDescriptor::Create(4, 4),
@@ -192,6 +198,7 @@
 		DeferredGraphTest::Require(bool(token), "buffer readback rejected");
 		token->Wait();
 		DeferredGraphTest::Require(actual == std::array<uint32_t, 4>{1, 98, 3, 4}, "partial update lost unrelated bytes");
+		gpu_memory_test::Sample(backend, "deferred.shared-verified");
 
 		// Concurrent submitters race on one texture and also update independent
 		// targets. The highest direct point determines the final shared bytes.
@@ -251,6 +258,7 @@
 		constexpr size_t frames = 12;
 		auto const require = DeferredGraphTest::Require;
 		auto& backend = *ctx.pGPUBackend;
+		gpu_memory_test::Sample(backend, "retirement.baseline");
 		auto scheduler = ctx.pThreadManager->NewScheduler();
 		bool const vulkan = ctx.backendName == "vulkan";
 		auto module = GetModuleHandleA(vulkan ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
@@ -355,6 +363,7 @@
 		submit(writeTexture(), "warmup-upload", 0);
 		submit(draw, "warmup-draw", 0);
 		backend.WaitIdle();
+		gpu_memory_test::Sample(backend, "retirement.warmed");
 
 		auto empty = submit(castl::make_shared<GPUGraph>(), "empty", 0);
 		auto invalid = castl::make_shared<GPUGraph>();
@@ -517,12 +526,15 @@
 #endif
 			}
 		}
+		gpu_memory_test::Sample(backend, "retirement.submitted");
 		draw.reset();
 		sample.reset();
 		texture.reset();
 		std::vector<uint8_t>().swap(source);
+		gpu_memory_test::Sample(backend, "retirement.released");
 		backend.WaitIdle();
 		require(textureWitness.expired(), "ordinary texture remained retained after WaitIdle");
+		gpu_memory_test::Sample(backend, "retirement.drained");
 		for (size_t i = 0; i < frames; ++i)
 		{
 			bool ok = false;
@@ -575,6 +587,7 @@
 		verify(11);
 		run(writes(37, false), GraphStatus::Success, GraphError::None, 1);
 		verify(37);
+		gpu_memory_test::Sample(backend, "retirement.verified");
 		std::cout << "[ordinary] all " << frames << " snapshots and retired texture references verified" << std::endl;
 	}
 

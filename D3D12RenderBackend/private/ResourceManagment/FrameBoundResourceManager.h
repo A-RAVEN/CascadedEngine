@@ -55,6 +55,9 @@ namespace graphics_backend
 		LinearMemoryManager& GetStagingMemoryManager() { return m_StagingMemoryManager; }
 		AliasedMemoryAllocator& GetAliasedMemoryAllocator() { return m_AliasedMemoryAllocator; }
 		FrameLocalFences& GetFrameLocalFences() { return m_FrameFences; }
+		void BeginMemoryCycle() noexcept { m_StagingMemoryManager.BeginMemoryCycle(); }
+		void ReadMemoryUsage(gpu_memory::Context& context) const noexcept;
+		D3D12MA::Allocator* StagingAllocator() const noexcept { return m_StagingMemoryManager.GetAllocator(); }
 		void Release() override
 		{
 			m_DescriptorAllocatorSet.Release();
@@ -65,16 +68,7 @@ namespace graphics_backend
 			m_AliasedMemoryAllocator.Release();
 			m_FrameFences.Release();
 		}
-		void Reset()
-		{
-			graph_probe::Span reset(CA_GRAPH_STAGE("allocatorReset"));
-			m_DescriptorAllocatorSet.Reset();
-			m_ResourceGPUHeap.Reset();
-			m_SamplerGPUHeap.Reset();
-			m_CommandListManager.Reset();
-			m_StagingMemoryManager.Reset();
-			m_AliasedMemoryAllocator.Reset();
-		}
+		void Reset();
 	private:
 		CPUDescriptorAllocatorSet m_DescriptorAllocatorSet;
 		GPUDescriptorHeap m_ResourceGPUHeap;
@@ -83,6 +77,8 @@ namespace graphics_backend
 		LinearMemoryManager m_StagingMemoryManager;
 		AliasedMemoryAllocator m_AliasedMemoryAllocator;
 		FrameLocalFences m_FrameFences;
+		uint64_t m_MemorySlot = 0;
+		gpu_memory::Cycle m_PreviousMemoryCycle;
 	};
 
 
@@ -103,6 +99,7 @@ namespace graphics_backend
 			, m_Images(std::move(other.m_Images))
 			, m_Buffers(std::move(other.m_Buffers))
 			, m_ResourceManager(std::move(other.m_ResourceManager))
+			, m_MemoryState(other.m_MemoryState)
 		{
 		}
 		FrameContext(RenderBackend_D3D12* app, ID3D12Fence* fence, ID3D12Fence* computeFence)
@@ -128,6 +125,8 @@ namespace graphics_backend
 				GPUWaitIdle();
 				Collect();
 				m_ResourceManager.Reset();
+				m_ResourceManager.BeginMemoryCycle();
+				m_MemoryState = MemoryState::Recording;
 			}
 			catch (...)
 			{
@@ -137,6 +136,8 @@ namespace graphics_backend
 		}
 		void Reset()
 		{
+			if (m_MemoryState == MemoryState::Recording)
+				m_MemoryState = m_TouchedQueues == 0 ? MemoryState::Completed : MemoryState::Unknown;
 			m_Semaphore.release();
 		}
 		void Release() override
@@ -174,7 +175,10 @@ namespace graphics_backend
 			ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result,
 			uint64_t& directValue, uint64_t& computeValue);
 		FrameBoundResourceManager& GetResourceManager() { return m_ResourceManager; }
+		gpu_memory::Context ReadMemoryContext() const;
+		D3D12MA::Allocator* StagingAllocator() const noexcept { return m_ResourceManager.StagingAllocator(); }
 	private:
+		enum class MemoryState : uint8_t { Idle, Recording, Submitted, Completed, Unknown };
 		std::binary_semaphore m_Semaphore;
 		ID3D12Fence* pFence;
 		ID3D12Fence* pComputeFence;
@@ -188,6 +192,7 @@ namespace graphics_backend
 		castl::vector<ImageHandle> m_Images;
 		castl::vector<BufferHandle> m_Buffers;
 		FrameBoundResourceManager m_ResourceManager;
+		MemoryState m_MemoryState = MemoryState::Idle;
 	};
 
 	class GPUFrameManager : public D3D12SubobjectBase
@@ -205,6 +210,8 @@ namespace graphics_backend
 		static void WaitDrain(D3D12FenceWait const& wait);
 		void Signal(FrameContext& frame, GraphSubmissionResult& result);
 		bool Contains(GPUCompletionSet const& points) const;
+		void ReadMemoryContexts(gpu_memory::Snapshot& snapshot,
+			std::vector<std::pair<uint64_t, D3D12MA::Allocator*>>& allocators) const;
 		void Collect();
 		void WaitIdle();
 		void Release() override;

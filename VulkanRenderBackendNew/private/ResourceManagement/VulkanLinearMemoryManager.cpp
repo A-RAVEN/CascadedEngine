@@ -8,10 +8,17 @@ namespace graphics_backend
 	{
 		m_PageSize = pageSize;
 		m_Pages.clear();
+		auto& stats = GetApp()->MemoryStatistics();
+		if (stats.Enabled())
+		{
+			m_Statistics.slot = stats.NextSlot();
+			stats.SetContext(m_Statistics);
+		}
 	}
 
 	void VulkanLinearMemoryManager::Release()
 	{
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
 		auto device = GetDevice();
 		auto& memoryManager = GetApp()->GetMemoryManager();
 		auto allocator = memoryManager.GetAllocator();
@@ -35,6 +42,7 @@ namespace graphics_backend
 		auto device = GetDevice();
 		auto& memoryManager = GetApp()->GetMemoryManager();
 		auto allocator = memoryManager.GetAllocator();
+		auto& stats = GetApp()->MemoryStatistics();
 
 		vk::BufferCreateInfo bufferInfo{};
 		bufferInfo.size = m_PageSize;
@@ -74,7 +82,7 @@ namespace graphics_backend
 			page.mappedPtr = allocResultInfo.pMappedData;
 			page.size = m_PageSize;
 			page.currentOffset = 0;
-			m_Pages.push_back(page);
+			m_Pages.push_back(std::move(page));
 		}
 		catch (...)
 		{
@@ -82,11 +90,24 @@ namespace graphics_backend
 			CA_LOG_ERR("VulkanLinearMemoryManager: AllocatePage push_back failed, destroying buffer");
 			throw;
 		}
+		if (stats.Enabled())
+		{
+			auto const requirements = device.getBufferMemoryRequirements(vk::Buffer(vkBuffer));
+			m_Pages.back().statistics = memoryManager.TrackAllocation(allocation, gpu_memory::Purpose::Upload,
+				m_PageSize, requirements.alignment, 1, "vma-upload-page");
+			if (!gpu_memory::Add(m_Statistics.pages, 1) || !gpu_memory::Add(m_Statistics.capacity, m_PageSize))
+				stats.Fail();
+		}
 	}
 
 	VulkanLinearMemoryManager::StagingAllocation VulkanLinearMemoryManager::AllocUploadStagingBuffer(
 		uint64_t size, uint64_t alignment)
 	{
+		auto& stats = GetApp()->MemoryStatistics();
+		auto mutation = stats.Mutate();
+		if (stats.Enabled() && !gpu_memory::Add(m_Statistics.current.requests, 1))
+			stats.Fail();
+
 		// Try to allocate from the last page first
 		if (!m_Pages.empty())
 		{
@@ -95,7 +116,9 @@ namespace graphics_backend
 
 			if (alignedOffset <= lastPage.size && size <= lastPage.size - alignedOffset)
 			{
+				auto const occupied = alignedOffset + size - lastPage.currentOffset;
 				lastPage.currentOffset = alignedOffset + size;
+				RecordStagingUse(lastPage, occupied, size, false);
 				return {
 					lastPage.buffer,
 					alignedOffset,
@@ -129,6 +152,7 @@ namespace graphics_backend
 		uint64_t alignedOffset = 0;
 
 		newPage.currentOffset = alignedOffset + size;
+		RecordStagingUse(newPage, size, size, true);
 		return {
 			newPage.buffer,
 			alignedOffset,
@@ -139,6 +163,8 @@ namespace graphics_backend
 
 	void VulkanLinearMemoryManager::Reset()
 	{
+		auto& stats = GetApp()->MemoryStatistics();
+		auto mutation = stats.Mutate();
 		// F19 PRECONDITION: rewinding page offsets reuses staging regions that GPU work
 		// may still reference. This is safe ONLY because the caller guarantees GPU
 		// completion before Reset() — VulkanFrameContext::Aquire() runs after
@@ -160,14 +186,76 @@ namespace graphics_backend
 					vmaFreeMemory(allocator, m_Pages[i].allocation);
 			}
 
-			Page lastPage = m_Pages.back();
+			Page lastPage = std::move(m_Pages.back());
 			m_Pages.clear();
-			m_Pages.push_back(lastPage);
+			m_Pages.push_back(std::move(lastPage));
 		}
 
 		for (auto& page : m_Pages)
 		{
 			page.currentOffset = 0;
 		}
+		if (stats.Enabled())
+		{
+			if (m_Statistics.current.sequence)
+				m_Statistics.previous = m_Statistics.current;
+			m_Statistics.current = {};
+			m_Statistics.pages = m_Pages.size();
+			m_Statistics.capacity = m_Pages.empty() ? 0 : m_Pages.back().size;
+			SetCycleState("idle");
+		}
+	}
+
+	void VulkanLinearMemoryManager::BeginCycle() noexcept
+	{
+		auto& stats = GetApp()->MemoryStatistics();
+		if (!stats.Enabled()) return;
+		m_Statistics.current.sequence = stats.NextCycle();
+		SetCycleState("recording");
+	}
+
+	void VulkanLinearMemoryManager::SetCycleState(char const* state) noexcept
+	{
+		auto& stats = GetApp()->MemoryStatistics();
+		if (!stats.Enabled()) return;
+		try
+		{
+			m_Statistics.state = state;
+			stats.SetContext(m_Statistics);
+		}
+		catch (...)
+		{
+			stats.Fail();
+		}
+	}
+
+	void VulkanLinearMemoryManager::RecordStagingUse(Page& page, uint64_t occupied, uint64_t payload, bool created) noexcept
+	{
+		auto& stats = GetApp()->MemoryStatistics();
+		if (!stats.Enabled()) return;
+		auto& cycle = m_Statistics.current;
+		if (!gpu_memory::Add(cycle.payload, payload) || !gpu_memory::Add(cycle.occupied, occupied))
+			stats.Fail();
+		if (page.lastUsedCycle != cycle.sequence)
+		{
+			page.lastUsedCycle = cycle.sequence;
+			auto& pageEvent = created ? cycle.createdPages : cycle.reusedPages;
+			if (!gpu_memory::Add(cycle.pagesUsed, 1) || !gpu_memory::Add(pageEvent, 1))
+				stats.Fail();
+		}
+	}
+
+	void VulkanLinearMemoryManager::RecordAliasStatistics(gpu_memory::Cycle const& aliases) noexcept
+	{
+		if (!GetApp()->MemoryStatistics().Enabled()) return;
+		auto& cycle = m_Statistics.current;
+		cycle.aliasBindings = aliases.aliasBindings;
+		cycle.aliasReusedBindings = aliases.aliasReusedBindings;
+		cycle.aliasUnreferenced = aliases.aliasUnreferenced;
+		cycle.aliasAllocations = aliases.aliasAllocations;
+		cycle.aliasBytes = aliases.aliasBytes;
+		cycle.aliasVirtualBytes = aliases.aliasVirtualBytes;
+		cycle.aliasRequested = aliases.aliasRequested;
+		cycle.aliasUnknown = aliases.aliasUnknown;
 	}
 }

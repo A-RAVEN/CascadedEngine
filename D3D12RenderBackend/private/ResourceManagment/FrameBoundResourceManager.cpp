@@ -31,6 +31,33 @@ namespace graphics_backend
 		m_FrameFences.m_DirectQueueFence->SetName(L"FrameLocalDirectQueueFence");
 		ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameFences.m_ComputeQueueFence)));
 		m_FrameFences.m_ComputeQueueFence->SetName(L"FrameLocalComputeQueueFence");
+		auto& memory = app->GetMemoryDiagnostics();
+		if (memory.Enabled()) m_MemorySlot = memory.NextSlot();
+	}
+
+	void FrameBoundResourceManager::Reset()
+	{
+		graph_probe::Span reset(CA_GRAPH_STAGE("allocatorReset"));
+		m_DescriptorAllocatorSet.Reset();
+		m_ResourceGPUHeap.Reset();
+		m_SamplerGPUHeap.Reset();
+		m_CommandListManager.Reset();
+		auto cycle = m_StagingMemoryManager.GetMemoryCycle();
+		if (cycle.sequence)
+		{
+			m_AliasedMemoryAllocator.ReadMemoryUsage(cycle);
+			m_PreviousMemoryCycle = cycle;
+		}
+		m_StagingMemoryManager.Reset();
+		m_AliasedMemoryAllocator.Reset();
+	}
+
+	void FrameBoundResourceManager::ReadMemoryUsage(gpu_memory::Context& context) const noexcept
+	{
+		context.slot = m_MemorySlot;
+		context.previous = m_PreviousMemoryCycle;
+		m_StagingMemoryManager.ReadMemoryUsage(context);
+		m_AliasedMemoryAllocator.ReadMemoryUsage(context.current);
 	}
 
 	GPUFrameManager::GPUFrameManager(RenderBackend_D3D12* app, uint64_t maxFrameCount)
@@ -218,6 +245,7 @@ namespace graphics_backend
 		ComPtr<ID3D12CommandQueue> const& computeQueue, GraphSubmissionResult& result,
 		uint64_t& directValue, uint64_t& computeValue)
 	{
+		const bool touchedQueues = m_TouchedQueues != 0;
 		auto& local = m_ResourceManager.GetFrameLocalFences();
 		auto signal = [&](EGPUQueueType type, ID3D12CommandQueue* queue,
 			ID3D12Fence* timelineFence, uint64_t& timeline, ID3D12Fence* localFence, uint64_t& localValue,
@@ -270,6 +298,55 @@ namespace graphics_backend
 			local.m_DirectQueueFence.Get(), local.directValue, m_DirectRetirementFence, m_DirectFenceID);
 		signal(EGPUQueueType::eCompute, computeQueue.Get(), pComputeFence, computeValue,
 			local.m_ComputeQueueFence.Get(), local.computeValue, m_ComputeRetirementFence, m_ComputeFenceID);
+		if (touchedQueues)
+			m_MemoryState = m_TouchedQueues == 0 ? MemoryState::Submitted : MemoryState::Unknown;
+	}
+
+	// The submission gate protects these fields and their fences. Completion
+	// does not return any allocations to the allocator; slot reset owns that step.
+	gpu_memory::Context FrameContext::ReadMemoryContext() const
+	{
+		gpu_memory::Context context;
+		m_ResourceManager.ReadMemoryUsage(context);
+		switch (m_MemoryState)
+		{
+		case MemoryState::Idle: break;
+		case MemoryState::Recording: context.state = "recording"; break;
+		case MemoryState::Completed: context.state = "completed"; break;
+		case MemoryState::Unknown: context.state = "unknown"; break;
+		case MemoryState::Submitted:
+		{
+			auto const direct = m_DirectRetirementFence ? m_DirectRetirementFence->GetCompletedValue() : 0;
+			auto const compute = m_ComputeRetirementFence ? m_ComputeRetirementFence->GetCompletedValue() : 0;
+			if (direct == UINT64_MAX || compute == UINT64_MAX)
+				context.state = "unknown";
+			else if (direct >= m_DirectFenceID && compute >= m_ComputeFenceID)
+				context.state = "completed";
+			else
+				context.state = "submitted";
+			break;
+		}
+		}
+		return context;
+	}
+
+	void GPUFrameManager::ReadMemoryContexts(gpu_memory::Snapshot& snapshot,
+		std::vector<std::pair<uint64_t, D3D12MA::Allocator*>>& allocators) const
+	{
+		auto append = [&](auto const& contexts)
+		{
+			for (auto const& frame : contexts)
+			{
+				auto context = frame.ReadMemoryContext();
+				if (context.slot != 0)
+				{
+					allocators.emplace_back(context.slot, frame.StagingAllocator());
+					snapshot.contexts.push_back(std::move(context));
+				}
+			}
+		};
+		append(m_FrameContexts);
+		append(m_DeferredContexts);
 	}
 
 	void GPUFrameManager::Signal(FrameContext& frame, GraphSubmissionResult& result)

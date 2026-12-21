@@ -1972,9 +1972,9 @@ namespace graphics_backend
 
 	struct ExternalTextureCopy
 	{
-		ComPtr<ID3D12Resource> source;
+		d3d12_memory::DirectResource source;
 		ID3D12Resource* target = nullptr;
-		ComPtr<ID3D12Resource> readback;
+		d3d12_memory::DirectResource readback;
 		castl::shared_ptr<TextureRegionReadback> output;
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
 	};
@@ -1986,6 +1986,8 @@ namespace graphics_backend
 	{
 		auto const device = backend.GetDevice();
 		auto const adapter = device->GetAdapterLuid();
+		auto& memory = backend.GetMemoryDiagnostics();
+		auto mutation = memory.Mutate();
 		for (size_t i = 0; i < graph.GetDataTransfers().size(); ++i)
 		{
 			for (auto const& transfer : graph.GetDataTransfers()[i].m_ExternalTextureTransfers)
@@ -2003,12 +2005,13 @@ namespace graphics_backend
 					|| (source.adapterLuid && source.adapterLuid != actualLuid)) return false;
 
 				auto& copy = passes[i].emplace_back();
-				if (FAILED(device->OpenSharedHandle(handle, IID_PPV_ARGS(&copy.source))))
+				if (FAILED(device->OpenSharedHandle(handle, IID_PPV_ARGS(&copy.source.resource))))
 				{
 					ThrowIfFailed(device->GetDeviceRemovedReason());
 					return false;
 				}
-				auto const desc = copy.source->GetDesc();
+				copy.source.receipt = d3d12_memory::TrackBorrow(memory);
+				auto const desc = copy.source.resource->GetDesc();
 				if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || !desc.Width || desc.Width > UINT32_MAX
 					|| !desc.Height || desc.DepthOrArraySize != 1 || desc.MipLevels != 1 || desc.SampleDesc.Count != 1
 					|| (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM)
@@ -2018,7 +2021,7 @@ namespace graphics_backend
 				if (transfer.target.IsValid())
 				{
 					copy.target = resources.GetImageD3D12Resource(transfer.target);
-					if (!copy.target || copy.target == copy.source.Get()) return false;
+					if (!copy.target || copy.target == copy.source.resource.Get()) return false;
 					auto const targetDesc = copy.target->GetDesc();
 					if (targetDesc.Dimension != desc.Dimension || targetDesc.Width != desc.Width
 						|| targetDesc.Height != desc.Height || targetDesc.DepthOrArraySize != 1
@@ -2040,7 +2043,9 @@ namespace graphics_backend
 				const auto heap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
 				const auto buffer = CD3DX12_RESOURCE_DESC::Buffer(rowPitch);
 				ThrowIfFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
-					D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&copy.readback)));
+					D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&copy.readback.resource)));
+				copy.readback.receipt = d3d12_memory::TrackDirectReadback(memory, *device.Get(),
+					buffer, rowSize, "d3d12-committed-external-region-readback");
 			}
 		}
 		return true;
@@ -2050,11 +2055,11 @@ namespace graphics_backend
 	{
 		// The shared source stays in COMMON. Target layout and hazards
 		// are provided by the graph's ordinary transfer-write barriers.
-		if (copy.target) list.CopyResource(copy.target, copy.source.Get());
+		if (copy.target) list.CopyResource(copy.target, copy.source.resource.Get());
 		if (!copy.output) return;
 		auto const& region = *copy.output;
-		const CD3DX12_TEXTURE_COPY_LOCATION target(copy.readback.Get(), copy.footprint);
-		const CD3DX12_TEXTURE_COPY_LOCATION source(copy.source.Get(), 0u);
+		const CD3DX12_TEXTURE_COPY_LOCATION target(copy.readback.resource.Get(), copy.footprint);
+		const CD3DX12_TEXTURE_COPY_LOCATION source(copy.source.resource.Get(), 0u);
 		const D3D12_BOX box{ region.x, region.y, 0, region.x + region.width, region.y + 1, 1 };
 		list.CopyTextureRegion(&target, 0, 0, 0, &source, &box);
 	}
@@ -2067,10 +2072,10 @@ namespace graphics_backend
 				if (!copy.output) continue;
 				void* pixels = nullptr;
 				const D3D12_RANGE range{ 0, copy.output->bytes.size() };
-				ThrowIfFailed(copy.readback->Map(0, &range, &pixels));
+				ThrowIfFailed(copy.readback.resource->Map(0, &range, &pixels));
 				memcpy(copy.output->bytes.data(), pixels, range.End);
 				const D3D12_RANGE written{ 0, 0 };
-				copy.readback->Unmap(0, &written);
+				copy.readback.resource->Unmap(0, &written);
 			}
 		for (auto const& copies : passes)
 			for (auto const& copy : copies)
@@ -2407,7 +2412,15 @@ namespace graphics_backend
 						, 0
 						, &layouts, &numRows, &rowSizeInBytes, &totalBytes);
 
-					ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(totalBytes);
+					gpu_memory::Measurement payload;
+					auto& memory = pBackend->GetMemoryDiagnostics();
+					if (memory.Enabled())
+					{
+						auto slice = gpu_memory::Product(rowSizeInBytes, numRows);
+						if (slice) payload = gpu_memory::Product(*slice, layouts.Footprint.Depth);
+						if (!payload) memory.Fail();
+					}
+					ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(totalBytes, payload);
 					D3D12_SUBRESOURCE_DATA subresourceData{};
 					subresourceData.pData = dataRef.copied ? dataHolder.GetPtr(dataRef.dataIndex) : dataRef.pData;
 					{
@@ -3083,13 +3096,17 @@ namespace graphics_backend
 		heapProps.VisibleNodeMask = 1;
 
 		// READBACK 堆的 CPU 回读缓冲：结果对象自己持有（design D5），不放进会被复用的帧上下文。
+		auto& memory = pBackend->GetMemoryDiagnostics();
+		auto mutation = memory.Mutate();
 		hr = pDevice->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc,
-			D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pState->readbackBuffer));
-		if (FAILED(hr) || pState->readbackBuffer == nullptr)
+			D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pState->readbackBuffer.resource));
+		if (FAILED(hr) || pState->readbackBuffer.resource == nullptr)
 		{
 			CA_LOG_ERR("D3D12GPUTiming: 创建计时回读缓冲失败（HRESULT 0x{:08X}）", static_cast<uint32_t>(hr));
 			return false;
 		}
+		pState->readbackBuffer.receipt = d3d12_memory::TrackDirectReadback(memory, *pDevice.Get(),
+			bufferDesc, bufferDesc.Width, "d3d12-committed-timing-readback");
 
 		// 每条队列一个 fence：同一个 fence 上较大的信号值不能证明另一条队列也执行完，
 		// 所以两条队列各等各的 fence。
@@ -3221,7 +3238,7 @@ namespace graphics_backend
 	void D3D12GPUTiming::ResolveRecordedRange(ID3D12GraphicsCommandList7* pCmd, EGPUQueueType queue, uint32_t slotBegin)
 	{
 		QueueState* pState = GetQueueState(queue);
-		if (pCmd == nullptr || pState == nullptr || pState->queryHeap == nullptr || pState->readbackBuffer == nullptr)
+		if (pCmd == nullptr || pState == nullptr || pState->queryHeap == nullptr || pState->readbackBuffer.resource == nullptr)
 		{
 			return;
 		}
@@ -3233,7 +3250,7 @@ namespace graphics_backend
 		// 查询解析必须在命令列表 Close() 之前记录（任务 2.1）：这里由调用方在 closeCommands() 之前调。
 		// 64 位时间戳的偏移按 8 字节对齐（slotBegin * sizeof(uint64_t)）。
 		pCmd->ResolveQueryData(pState->queryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
-			slotBegin, slotEnd - slotBegin, pState->readbackBuffer.Get(),
+			slotBegin, slotEnd - slotBegin, pState->readbackBuffer.resource.Get(),
 			static_cast<UINT64>(slotBegin) * sizeof(uint64_t));
 	}
 
@@ -3273,7 +3290,7 @@ namespace graphics_backend
 		for (EGPUQueueType queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
 		{
 			QueueState* pState = GetQueueState(queue);
-			if (pState == nullptr || pState->queryHeap == nullptr || pState->readbackBuffer == nullptr)
+			if (pState == nullptr || pState->queryHeap == nullptr || pState->readbackBuffer.resource == nullptr)
 			{
 				continue;
 			}
@@ -3281,7 +3298,7 @@ namespace graphics_backend
 
 			D3D12_RANGE readRange{ 0, static_cast<SIZE_T>(pState->slotCount) * sizeof(uint64_t) };
 			uint8_t* pData = nullptr;
-			HRESULT const hr = pState->readbackBuffer->Map(0, &readRange, reinterpret_cast<void**>(&pData));
+			HRESULT const hr = pState->readbackBuffer.resource->Map(0, &readRange, reinterpret_cast<void**>(&pData));
 			if (FAILED(hr) || pData == nullptr)
 			{
 				CA_LOG_ERR("D3D12GPUTiming: 映射计时回读缓冲失败（HRESULT 0x{:08X}）", static_cast<uint32_t>(hr));
@@ -3290,7 +3307,7 @@ namespace graphics_backend
 			}
 			pState->ticks.resize(pState->slotCount);
 			memcpy(pState->ticks.data(), pData, static_cast<size_t>(pState->slotCount) * sizeof(uint64_t));
-			pState->readbackBuffer->Unmap(0, nullptr);
+			pState->readbackBuffer.resource->Unmap(0, nullptr);
 		}
 
 		// 2) 换算成纳秒并校验。任何一条无效就整次失败，不把坏数据截断成 0（design D7）。

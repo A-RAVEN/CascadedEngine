@@ -322,7 +322,9 @@ namespace graphics_backend
 #ifndef NDEBUG
 		void InjectGraphWaitFailure(bool enabled) { m_FailGraphWait = enabled; }
 #endif
-		void ReleaseExternalTextures() { m_ImportedTextures.clear(); }
+		void ReleaseExternalTextures();
+		uint64_t MemorySlot() const noexcept;
+		void SetMemoryContextState(char const* state) noexcept;
 		GPUWaitStatus WaitBorrowedGraphicsFence();
 		void CompileAndExecute(castl::shared_ptr<GPUGraph> const& graph,
 			VulkanGPUFrameManager::PFrameContext&& frameContext);
@@ -402,6 +404,8 @@ namespace graphics_backend
 		{
 			vk::Image target;
 			vk::Extent3D extent;
+			gpu_memory::Receipt importStatistics;
+			gpu_memory::Receipt readbackStatistics;
 			vk::UniqueDeviceMemory memory;
 			vk::UniqueImage image;
 			vk::UniqueDeviceMemory readbackMemory;

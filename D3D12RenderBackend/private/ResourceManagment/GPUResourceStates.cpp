@@ -262,6 +262,9 @@ namespace graphics_backend
 			for (auto& buffer : allocationPass.newBuffersOnThisPass)
 			{
 				auto& resource = bufferHandleToResource[buffer];
+				auto& memory = GetApp()->GetMemoryDiagnostics();
+				if (memory.Enabled() && !gpu_memory::Product(resource.resourceDesc.count, resource.resourceDesc.stride))
+					memory.Fail();
 				resource.gpuResource = p_AliasedAllocator->AllocateGPUResource(
 					GetResourceDescFromGPUBufferDescriptor(resource.resourceDesc, resource.usages)
 					, D3D12_HEAP_TYPE::D3D12_HEAP_TYPE_DEFAULT

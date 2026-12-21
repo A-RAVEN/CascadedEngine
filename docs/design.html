@@ -1834,7 +1834,7 @@ if (result.IsComplete())
 <section id="profiler">
 <h2>C++ 与 C# 性能采集</h2>
 <p>原生业务使用通用插桩接口。主程序与各 DLL 绑定宿主的同一个 <code>caprof::IRuntime</code> 实例，由宿主决定是否采集。线程调度器和两套图形后端已经接入，Tracy 可作为本地按需采集后端。</p>
-<p class="links"><a href="#profiler-cli">测编辑器帧耗时</a><a href="#profiler-tracy">手动采集 Tracy 轨迹</a><a href="#profiler-instrument">写插桩</a><a href="#profiler-managed">在 C# 中插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
+<p class="links"><a href="#profiler-cli">测编辑器帧耗时</a><a href="#gpu-memory">测 GPU 内存</a><a href="#profiler-tracy">手动采集 Tracy 轨迹</a><a href="#profiler-instrument">写插桩</a><a href="#profiler-managed">在 C# 中插桩</a><a href="#profiler-backend">实现后端</a><a href="#profiler-binding">宿主装配</a><a href="#profiler-stop">安全停止</a></p>
 <h3 id="profiler-cli">一帧要多久，慢在哪儿？</h3>
 <p>在 Windows 交互桌面上从仓库根目录运行。先用 <code>.\build.bat --with-tracy --render-fixtures</code> 构建，再把 <a href="#profiler-tracy">Tracy 0.12.2 命令行工具</a>放进 <code>tmp/tracy/bin</code>。使用 Python 3.10 或更新版本。脚本会启动真实的空场景编辑器、连接采集器、等待就绪并在计时结束后自动关窗。整个过程无需操作 Tracy 界面。</p>
 <pre><code>python Tools/profile.py capture --editor --backend vulkan --duration 30 --output tmp/run-a
@@ -1850,6 +1850,29 @@ python Tools/profile.py spikes tmp/run-a/capture.tracy --threshold 16.67 --json<
 <pre><code>python Tools/profile.py capture --editor --backend vulkan --duration 30 --output tmp/run-b
 python Tools/profile.py compare tmp/run-a/capture.tracy tmp/run-b/capture.tracy --max-p95-increase-pct 5 --json</code></pre>
 <p>四条命令都支持 <code>--json</code>，标准输出只写一个带版本的对象。退出码 0 表示命令成功，1 表示采集、工具或数据失败，2 表示参数错误，3 表示超预算，4 表示证据不足以判定预算。先看 <code>host.log</code> 中的关窗和断言，再看 <code>capture.log</code> 是否写完轨迹。可读轨迹仍可能来自异常退出的宿主。只有两端健康、条件匹配、无缺口、各有至少 100 个预热后间隔且基线 P95 大于零时才判定预算。跨后端比较只能用来观察差异。</p>
+<h3 id="gpu-memory">一千个小 Buffer 到底占用多少内存？</h3>
+<p>先从同样大小的数据开始。给每条记录 20 个 4 字节元素，分别创建一千个 Buffer 和一个有 20,000 个元素的 Buffer。两组都请求 80,000 字节。下面是本机离屏测试的持有量相对各自空载基线的增量。</p>
+<table><thead><tr><th>后端</th><th>实测资源对齐</th><th>一千份的分配量</th><th>一份的分配量</th></tr></thead>
+<tbody><tr><td>Vulkan</td><td>16 B</td><td>80,000 B</td><td>80,000 B</td></tr>
+<tr><td>D3D12</td><td>64 KiB</td><td>62.5 MiB</td><td>128 KiB</td></tr></tbody></table>
+<p>这组 D3D12 数据说明小资源分配很贵。具体对齐取决于资源、设备和分配方式。每个 Buffer 独立管理生命周期，合并还需要解决视图偏移、同步和局部更新。</p>
+<h4>在本机复测</h4>
+<p>先构建带渲染测试的 RelWithDebInfo 版本。在仓库根运行以下命令，给每次采集一个尚不存在的目录。默认跑两个后端，可加 <code>--backend d3d12</code> 或 <code>--backend vulkan</code>。只看持久资源时采集与摘要都加 <code>--suite resources</code>。</p>
+<pre><code>python -B Tools/check_gpu_memory.py collect --results out/memory-01
+python -B Tools/check_gpu_memory.py summary out/memory-01
+python -B Tools/check_gpu_memory.py diff out/memory-01/d3d12-TestGPUMemoryStatistics-on small.baseline small.held</code></pre>
+<p>单个子目录对应一个测试进程。<code>config.json</code> 保存命令、环境和进程结果，<code>report.json</code> 保存原有回归结果，<code>memory.json</code> 是按阶段排序的快照。差分只接受同一运行、后端实例、代际、模式和覆盖范围内顺序递增的两次成功采样。用支持 64 位整数的解析器读取。</p>
+<h4>看到内存没降，先看哪一栏？</h4>
+<ol>
+<li>看 <code>groups</code>。比较 <code>held</code>、<code>released</code> 和 <code>drained</code>。持久资源按实际分配寿命入账。图还持有资源时，仅看汇总无法判断调用方是否也持有。对象数与请求量反映逻辑资源，<code>allocated</code> 只计可归属的分配。未知项查看 <code>reason</code>。同块别名的物理字节单列一次。外部借用不增加自有量。瞬时直接读回可在 <code>events</code> 中查累计次数和累计字节。</li>
+<li>看 <code>domains</code>。同域的块容量等于已分配量加块内空闲。Vulkan 的小 Buffer 全部释放后，VMA 仍可留着 32 MiB 的块。详细模式可查最大空闲区间和区间数。各用途和分配器会描述同一笔分配，请勿相加。预算和进程用量另看 <code>budgets</code> 的数据来源及估计范围。</li>
+<li>看 <code>contexts</code>。执行槽的 <code>current</code> 和 <code>previous</code> 按实际执行周期记录。完成时页可能仍在缓存，下一次使用该槽才重置。<code>payload</code> 是有效数据，<code>occupied</code> 包含页内对齐，<code>capacity</code> 是页容量。页内余量归暂存管理器，分配器无法再分配它。<code>temporaryRequests</code> 只数临时申请，不能据此推算新建堆次数。</li>
+</ol>
+<h4>从原生宿主按需采样</h4>
+<p>在后端初始化前设置 <code>CASCADED_GPU_MEMORY_STATS=1</code>，可用 <code>CASCADED_GPU_MEMORY_RUN</code> 标识运行。默认关闭。传入明确的后端实例，在资源变更结束后调用。普通模式跳过空闲区间遍历。</p>
+<pre><code>auto snapshot = graphics_backend::QueryGPUMemory(
+    backend, graphics_backend::gpu_memory::Mode::Summary, "after-upload");</code></pre>
+<p>只对 <code>Ready</code> 计算差值。<code>Changed</code> 表示采样与另一查询或变更重叠，可在下一稳定点再取。关闭、缺失能力和查询失败都不能解释为零占用。查看 <code>gaps</code> 确认遗漏的对象，驱动内部存储、交换链等可能不在统计范围内。该查询不会等待 GPU，详细查询的 CPU 成本由工具单列。</p>
 <h3 id="profiler-tracy">捕获一条 Tracy 轨迹</h3>
 <p>从仓库根目录运行下面的可选构建。缺省构建省略 <code>--with-tracy</code>，即可构建无 Tracy 依赖的版本。已编入 Tracy 的测试程序仍需显式设置 <code>CASCADED_PROFILER=Tracy</code> 才会启动客户端。</p>
 <pre><code>.\build.bat --config RelWithDebInfo --with-tracy --render-fixtures</code></pre>

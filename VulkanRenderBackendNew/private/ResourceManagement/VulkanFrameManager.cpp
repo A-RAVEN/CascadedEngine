@@ -197,6 +197,7 @@ namespace graphics_backend
 				// is already default from Init(). Calling resetCommandPool on a never-used pool
 				// may cause driver-specific issues on some GPU implementations.
 			}
+			resourceManager.GetStagingMemoryManager().BeginCycle();
 		}
 		catch (...)
 		{

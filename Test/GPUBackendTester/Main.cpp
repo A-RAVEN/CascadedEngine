@@ -2,7 +2,9 @@
 #include <GraphSubmission.h>
 #include <GraphDependencyProbe.h>
 #include <atomic>
+#include <algorithm>
 #include <set>
+#include <utility>
 #include <process.h>
 #include <ShaderLibraryMount.h>
 #include <ShaderTargetLayoutCodec.h>
@@ -68,6 +70,7 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 #include <iostream>
 #include <library_loader.h>
 #include <CRenderBackend.h>
+#include "MemoryStatisticsExport.h"
 // editor-web-render-spike 2.1：非绑定面 D3D12 共享纹理助手（不进 CodeGen、不改绑定面）。
 #include <WebRenderSpike/IWebRenderSpike.h>
 // cef-realtime-web-panel 4.1：CEF 面板的门面（用例经模块实例 "CefPanel" 直接读帧/回调读数）。
@@ -14856,8 +14859,11 @@ namespace
 		}
 	}
 
+#include "MemoryStatisticsTest.inc"
+
 	void TestGraphTransfers(TestContext& ctx)
 	{
+		gpu_memory_test::Sample(*ctx.pGPUBackend, "transfers.baseline");
 		auto graph = castl::make_shared<GPUGraph>();
 		auto texture = ctx.pGPUBackend->CreateGPUTexture(GPUTextureDescriptor::Create(64,64,ETextureFormat::E_R8G8B8A8_UNORM),
 			ETextureAccessType::eTransferDst | ETextureAccessType::eSampled);
@@ -14887,8 +14893,14 @@ namespace
 		}
 		if (graph->GetDataTransfers().size() != 2) throw std::runtime_error("Missing second transfer");
 		auto scheduler = ctx.pThreadManager->NewScheduler();
-		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph);
-		ctx.pGPUBackend->WaitIdle();
+		MemoryGraphObservation submission(ctx);
+		submission.Observe([&] { ctx.pGPUBackend->ExecuteGraph(scheduler.get(), graph); });
+		submission.Print("transfers.submitted");
+		gpu_memory_test::Sample(*ctx.pGPUBackend, "transfers.submitted");
+		MemoryGraphObservation drain(ctx);
+		drain.Observe([&] { ctx.pGPUBackend->WaitIdle(); });
+		drain.Print("transfers.drained");
+		gpu_memory_test::Sample(*ctx.pGPUBackend, "transfers.drained");
 		for (int i = 0; i < 2; ++i)
 		{
 			bool ok = false;
@@ -14897,6 +14909,7 @@ namespace
 			if (!ok || CenterPixelRGBA(rgba,64,64) != expected)
 				throw std::runtime_error(i ? "Second upload mismatch" : "First upload mismatch");
 		}
+		gpu_memory_test::Sample(*ctx.pGPUBackend, "transfers.verified");
 	}
 
 	void TestEmptyGPUGraph(TestContext& ctx)

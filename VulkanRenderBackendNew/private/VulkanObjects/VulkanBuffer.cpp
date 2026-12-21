@@ -66,7 +66,10 @@ namespace graphics_backend
 		vk::Buffer vkBuffer;
 		// owner=this: register the allocation with this object as owner, so the L3a teardown
 		// sweep can call owner->Release() and clear this object's m_Allocation (design D5).
-		m_Allocation = memoryManager.AllocateBuffer(bufferInfo, allocInfo, vkBuffer, &m_AllocationInfo, this);
+		bool const overflow = GetApp()->MemoryStatistics().Enabled() &&
+			!gpu_memory::Product(descriptor.count, descriptor.stride);
+		m_Allocation = memoryManager.AllocateBuffer(bufferInfo, allocInfo, vkBuffer, &m_AllocationInfo, this,
+			gpu_memory::Purpose::Buffer, overflow);
 		m_Buffer = vkBuffer;
 
 		// Store mapped pointer if available
@@ -159,7 +162,7 @@ namespace graphics_backend
 			VmaAllocationInfo stagingAllocResult{};
 			vk::Buffer stagingBuffer;
 			VmaAllocation stagingAlloc = memoryManager.AllocateBuffer(
-				stagingInfo, stagingAllocInfo, stagingBuffer, &stagingAllocResult);
+				stagingInfo, stagingAllocInfo, stagingBuffer, &stagingAllocResult, nullptr, gpu_memory::Purpose::Upload);
 			if (!stagingBuffer || stagingAlloc == VK_NULL_HANDLE) return;
 
 			// Copy data to staging buffer

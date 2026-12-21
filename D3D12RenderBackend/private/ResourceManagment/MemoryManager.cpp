@@ -1,5 +1,6 @@
 ﻿#include "MemoryManager.h"
 #include <D3D12Debug.h>
+#include "MemoryDiagnostics.inl"
 #include <RenderBackend_D3D12.h>
 #include <codecvt>
 #include <CACore/CAFormat.h>
@@ -24,6 +25,7 @@ namespace graphics_backend
 
 	void MemoryManager::Release()
 	{
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		m_Allocator.Reset();
 	}
 
@@ -36,8 +38,11 @@ namespace graphics_backend
 		return allocation;
 	}
 
-	GPUResource MemoryManager::AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType)
+	GPUResource MemoryManager::AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType,
+		gpu_memory::Measurement requested)
 	{
+		auto& memory = GetApp()->GetMemoryDiagnostics();
+		auto mutation = memory.Mutate();
 		D3D12_RESOURCE_ALLOCATION_INFO allocationInfo = GetDevice()->GetResourceAllocationInfo(0, 1, &resourceDesc);
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_DEFAULT;
@@ -53,12 +58,18 @@ namespace graphics_backend
 
 		ThrowIfFailed(hr);
 		GPUResource result(this);
-		result.SetAllocation(allocation, m_Allocator.Get());
+		const bool isBuffer = resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+		result.SetAllocation(allocation, m_Allocator.Get(), d3d12_memory::TrackAllocation(memory,
+			*m_Allocator.Get(), *allocation, allocationDesc.HeapType,
+			isBuffer ? gpu_memory::Purpose::Buffer : gpu_memory::Purpose::Texture, requested, "d3d12ma-resource",
+			1, isBuffer ? "buffer-request-overflow" : "texture-logical-bytes-unavailable"));
 		return result;
 	}
 
 	GPUResource MemoryManager::AllocUploadStagingBuffer(uint64_t bufferSize)
 	{
+		auto& memory = GetApp()->GetMemoryDiagnostics();
+		auto mutation = memory.Mutate();
 		D3D12_RESOURCE_DESC resourceDesc = CD3DX12_RESOURCE_DESC::Buffer(bufferSize, D3D12_RESOURCE_FLAG_NONE);
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_UPLOAD;
@@ -73,12 +84,16 @@ namespace graphics_backend
 			IID_NULL, NULL));
 
 		GPUResource result(this);
-		result.SetAllocation(allocation, m_Allocator.Get());
+		result.SetAllocation(allocation, m_Allocator.Get(), d3d12_memory::TrackAllocation(memory,
+			*m_Allocator.Get(), *allocation, allocationDesc.HeapType, gpu_memory::Purpose::Upload,
+			bufferSize, "d3d12ma-upload"));
 		return result;
 	}
 
 	GPUResource MemoryManager::AllocReadbackStagingBuffer(uint64_t bufferSize)
 	{
+		auto& memory = GetApp()->GetMemoryDiagnostics();
+		auto mutation = memory.Mutate();
 		D3D12_RESOURCE_DESC resourceDesc = CD3DX12_RESOURCE_DESC::Buffer(bufferSize, D3D12_RESOURCE_FLAG_NONE);
 		D3D12MA::ALLOCATION_DESC allocationDesc = {};
 		allocationDesc.HeapType = D3D12_HEAP_TYPE_READBACK;
@@ -93,7 +108,9 @@ namespace graphics_backend
 			IID_NULL, NULL));
 
 		GPUResource result(this);
-		result.SetAllocation(allocation, m_Allocator.Get());
+		result.SetAllocation(allocation, m_Allocator.Get(), d3d12_memory::TrackAllocation(memory,
+			*m_Allocator.Get(), *allocation, allocationDesc.HeapType, gpu_memory::Purpose::Readback,
+			bufferSize, "d3d12ma-readback"));
 		return result;
 	}
 
@@ -114,8 +131,10 @@ namespace graphics_backend
 
 	void LinearMemoryManager::Release()
 	{
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		Reset();
 		m_UploadPages.clear();
+		m_PageReceipts.reset();
 		m_Allocator.Reset();
 	}
 
@@ -130,30 +149,77 @@ namespace graphics_backend
 		return allocation;
 	}
 
-	ID3D12Resource* LinearMemoryManager::AllocUploadStagingResource(D3D12_RESOURCE_DESC const& resourceDesc)
+	void LinearMemoryManager::BeginMemoryCycle() noexcept
 	{
-		m_Allocations.push_back(CreateUpload(resourceDesc));
-		return m_Allocations.back()->GetResource();
+		auto& memory = GetApp()->GetMemoryDiagnostics();
+		if (memory.Enabled()) m_MemoryCycle.sequence = memory.NextCycle();
 	}
 
-	ID3D12Resource* LinearMemoryManager::AllocUploadStagingBuffer(uint64_t bufferSize)
+	void LinearMemoryManager::ReadMemoryUsage(gpu_memory::Context& context) const noexcept
+	{
+		context.pages = m_UploadPages.size();
+		context.capacity = context.pages * PageBytes; // At most 32 retained pages.
+		context.temporaryBytes = m_MemoryCycle.temporaryBytes;
+		context.current = m_MemoryCycle;
+}
+
+	ID3D12Resource* LinearMemoryManager::AllocUploadStagingBuffer(uint64_t bufferSize, gpu_memory::Measurement payload)
 	{
 		// Copy commands address offset zero. Never lend the same page twice
 		// before this slot has retired on both queues.
-		constexpr uint64_t pageBytes = 64 * 1024;
 		constexpr size_t maxPages = 32;
-		if (bufferSize == 0 || bufferSize > pageBytes || m_NextUpload == maxPages)
-			return AllocUploadStagingResource(CD3DX12_RESOURCE_DESC::Buffer(bufferSize));
+		auto& memory = GetApp()->GetMemoryDiagnostics();
+		auto mutation = memory.Mutate();
+		bool const temporary = bufferSize == 0 || bufferSize > PageBytes || m_NextUpload == maxPages;
+		bool const createdPage = !temporary && m_NextUpload == m_UploadPages.size();
+		if (temporary)
+			m_Allocations.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(bufferSize)));
+		else if (createdPage)
+			m_UploadPages.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(PageBytes)));
 
-		if (m_NextUpload == m_UploadPages.size())
-			m_UploadPages.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(pageBytes)));
-		return m_UploadPages[m_NextUpload++]->GetResource();
+		auto& allocation = temporary ? m_Allocations.back() : m_UploadPages[m_NextUpload++];
+		if (memory.Enabled())
+		{
+			d3d12_memory::Add(memory, m_MemoryCycle.requests, 1);
+			d3d12_memory::Add(memory, m_MemoryCycle.payload, payload.value_or(bufferSize));
+			if (temporary)
+			{
+				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequests, 1);
+				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequested, bufferSize);
+				d3d12_memory::Add(memory, m_MemoryCycle.temporaryBytes, allocation->GetSize());
+			}
+			else
+			{
+				d3d12_memory::Add(memory, m_MemoryCycle.pagesUsed, 1);
+				d3d12_memory::Add(memory, m_MemoryCycle.occupied, PageBytes);
+				d3d12_memory::Add(memory, createdPage ? m_MemoryCycle.createdPages : m_MemoryCycle.reusedPages, 1);
+			}
+			if (temporary || createdPage)
+			{
+				try
+				{
+					auto& receipts = temporary ? m_TemporaryReceipts : m_PageReceipts;
+					if (!receipts) receipts.emplace();
+					receipts->emplace_back(d3d12_memory::TrackAllocation(memory, *m_Allocator.Get(), *allocation.Get(),
+						D3D12_HEAP_TYPE_UPLOAD, gpu_memory::Purpose::Upload, temporary ? bufferSize : PageBytes,
+						temporary ? "d3d12ma-slot-upload-temporary" : "d3d12ma-slot-upload-page"));
+				}
+				catch (...)
+				{
+					memory.Fail();
+				}
+			}
+		}
+		return allocation->GetResource();
 	}
 
 	void LinearMemoryManager::Reset()
 	{
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		m_NextUpload = 0;
 		m_Allocations.clear();
+		if (m_TemporaryReceipts) m_TemporaryReceipts->clear();
+		m_MemoryCycle = {};
 	}
 
 	void AliasedGPUResource::FreeVirtualMemmories()
@@ -230,17 +296,19 @@ namespace graphics_backend
 
 	void AliasedMemoryAllocator::CommitAllocations()
 	{
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		for (auto& pair : m_Blocks)
 		{
 			for (VirtualBlock& block : pair.second)
 			{
-				block.CommitBlock(pair.first, m_Allocator.Get(), GetDevice().Get());
+				block.CommitBlock(pair.first, *this);
 			}
 		}
 	}
 
 	void AliasedMemoryAllocator::Reset()
 	{
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		for (auto& pair : m_Blocks)
 		{
 			for (VirtualBlock& block : pair.second)
@@ -248,11 +316,12 @@ namespace graphics_backend
 				block.Reset();
 			}
 		}
-		
+		m_MemoryCycle = {};
 	}
 
 	void AliasedMemoryAllocator::Release()
 	{
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		for (auto& pair : m_Blocks)
 		{
 			for (VirtualBlock& block : pair.second)
@@ -261,6 +330,17 @@ namespace graphics_backend
 			}
 			pair.second.clear();
 		}
+	}
+
+	void AliasedMemoryAllocator::ReadMemoryUsage(gpu_memory::Cycle& cycle) const noexcept
+	{
+		cycle.aliasBindings = m_MemoryCycle.aliasBindings;
+		cycle.aliasAllocations = m_MemoryCycle.aliasAllocations;
+		cycle.aliasBytes = m_MemoryCycle.aliasBytes;
+		cycle.aliasVirtualBytes = m_MemoryCycle.aliasVirtualBytes;
+		cycle.aliasRequested = m_MemoryCycle.aliasRequested;
+		cycle.aliasUnknown = m_MemoryCycle.aliasUnknown;
+		cycle.aliasReusedBindings = m_MemoryCycle.aliasReusedBindings;
 	}
 
 	ResourceInfo const& AliasedMemoryAllocator::GetResourceInfo(D3D12_HEAP_TYPE, uint32_t virtualBlockID, uint32_t resourceID) const
@@ -283,11 +363,13 @@ namespace graphics_backend
 	void AliasedMemoryAllocator::VirtualBlock::FreeMemory()
 	{
 		m_BlockPlacedResources.clear();
+		if (m_BindingReceipts) m_BindingReceipts->clear();
 		if (p_BlockAllocation != nullptr)
 		{
 			p_BlockAllocation->Release();
 			p_BlockAllocation = nullptr;
 		}
+		m_PhysicalReceipt.Reset();
 	}
 
 	void AliasedMemoryAllocator::VirtualBlock::Reset()
@@ -328,6 +410,7 @@ namespace graphics_backend
 			resourceInfo.m_InitialState = initialState;
 			resourceInfo.m_Offset = allocOffset;
 			resourceInfo.m_Size = allocDesc.Size;
+			resourceInfo.m_Alignment = allocDesc.Alignment;
 			m_Resources.push_back(resourceInfo);
 
 			outGPUResource.m_Allocation = alloc;
@@ -340,10 +423,14 @@ namespace graphics_backend
 		return false;
 	}
 
-	void AliasedMemoryAllocator::VirtualBlock::CommitBlock(D3D12_HEAP_TYPE heapType, D3D12MA::Allocator* allocator, ID3D12Device* device)
+	void AliasedMemoryAllocator::VirtualBlock::CommitBlock(D3D12_HEAP_TYPE heapType, AliasedMemoryAllocator& owner)
 	{
 		if (m_MaxSize > 0)
 		{
+			auto* allocator = owner.m_Allocator.Get();
+			auto device = owner.GetDevice();
+			auto& memory = owner.GetApp()->GetMemoryDiagnostics();
+			auto& cycle = owner.m_MemoryCycle;
 			D3D12MA::ALLOCATION_DESC
 				allocationDesc = {};
 			allocationDesc.HeapType = heapType;
@@ -353,6 +440,15 @@ namespace graphics_backend
 			resourceAllocationInfo.Alignment = m_MaxAlignment;
 			resourceAllocationInfo.SizeInBytes = castl::alignto<UINT64>(m_MaxSize, 64 * 1024);
 			ThrowIfFailed(allocator->AllocateMemory(&allocationDesc, &resourceAllocationInfo, &p_BlockAllocation));
+			if (memory.Enabled())
+			{
+				m_PhysicalReceipt = d3d12_memory::TrackAllocation(memory, *allocator, *p_BlockAllocation,
+					heapType, gpu_memory::Purpose::Graph, std::nullopt, "d3d12ma-alias-block", 0,
+					"shared-physical-block", resourceAllocationInfo.Alignment);
+				d3d12_memory::Add(memory, cycle.aliasAllocations, 1);
+				d3d12_memory::Add(memory, cycle.aliasBytes, p_BlockAllocation->GetSize());
+				d3d12_memory::Add(memory, cycle.aliasVirtualBytes, owner.m_VirtualBlockSize);
+			}
 
 			//CA_LOG("Block Offset:{}", p_BlockAllocation->GetOffset());
 			//D3D12_HEAP_DESC heapDesc = {};
@@ -367,6 +463,9 @@ namespace graphics_backend
 
 			m_BlockPlacedResources.reserve(m_Resources.size());
 			m_BlockPlacedResources.clear();
+			// Merge covered ranges within this allocation so a later binding is
+			// counted once, even if it overlaps several earlier bindings.
+			std::optional<std::map<uint64_t, uint64_t>> boundRanges;
 			for (auto& resourceInfo : m_Resources)
 			{
 				ComPtr<ID3D12Resource> resource;
@@ -379,6 +478,47 @@ namespace graphics_backend
 				//	, p_BlockAllocation->GetOffset() + resourceInfo.m_Offset
 				//	, resourceInfo.m_Size, resourceInfo.m_Desc.Width, resource->GetGPUVirtualAddress());
 				m_BlockPlacedResources.push_back(resource);
+				if (memory.Enabled())
+				{
+					gpu_memory::Measurement requested;
+					if (resourceInfo.m_Desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+						requested = resourceInfo.m_Desc.Width;
+					d3d12_memory::Add(memory, cycle.aliasBindings, 1);
+					if (requested) d3d12_memory::Add(memory, cycle.aliasRequested, *requested);
+					else d3d12_memory::Add(memory, cycle.aliasUnknown, 1);
+					try
+					{
+						auto begin = resourceInfo.m_Offset;
+						auto end = begin;
+						if (!gpu_memory::Add(end, resourceInfo.m_Size))
+						{
+							memory.Fail();
+							continue;
+						}
+						if (!boundRanges) boundRanges.emplace();
+						auto range = boundRanges->lower_bound(begin);
+						if (range != boundRanges->begin() && std::prev(range)->second > begin) --range;
+						if (range != boundRanges->end() && range->first < end)
+							d3d12_memory::Add(memory, cycle.aliasReusedBindings, 1);
+						for (; range != boundRanges->end() && range->first < end; range = boundRanges->erase(range))
+						{
+							begin = (std::min)(begin, range->first);
+							end = (std::max)(end, range->second);
+						}
+						boundRanges->emplace(begin, end);
+						if (!m_BindingReceipts) m_BindingReceipts.emplace();
+						const auto alignment = resourceInfo.m_Alignment
+							? gpu_memory::Measurement(resourceInfo.m_Alignment) : std::nullopt;
+						m_BindingReceipts->emplace_back(memory.Track({ gpu_memory::Purpose::Graph, requested,
+							std::nullopt, alignment, "d3d12ma-alias-binding",
+							d3d12_memory::Segment(*allocator, heapType), 1, 0, false, false,
+							requested ? "shared-alias-binding" : "shared-alias-binding-texture-bytes-unavailable" }));
+					}
+					catch (...)
+					{
+						memory.Fail();
+					}
+				}
 			}
 		}
 	}

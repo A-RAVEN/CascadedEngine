@@ -40,7 +40,7 @@ namespace graphics_backend
 		std::string Error;
 	};
 
-	class RenderBackend_D3D12 : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>
+	class RenderBackend_D3D12 : public CRenderBackend, public ShaderLibraryMounts<ShaderLibrary>, public gpu_memory::Provider
 	{
 	public:
 		std::string ProjectImportError() const override { return m_ShaderResourceImporter.LastError(); }
@@ -49,6 +49,8 @@ namespace graphics_backend
 		void Init(cacore::IModuleManager* pModuleManager);
 
 		void Release() override;
+		gpu_memory::Snapshot CaptureMemory(gpu_memory::Mode mode, std::string_view phase) noexcept override;
+		gpu_memory::Ledger& GetMemoryDiagnostics() noexcept { return m_MemoryStats; }
 		void WaitIdle() override;
 		~RenderBackend_D3D12();
 		castl::shared_ptr<WindowHandle> GetWindowHandle(castl::shared_ptr<cawindow::IWindow> window) override;
@@ -230,6 +232,7 @@ namespace graphics_backend
 		ComPtr<ID3D12CommandQueue>	m_CommandQueue = nullptr;
 		ComPtr<ID3D12CommandQueue>	m_ComputeQueue = nullptr;
 
+		gpu_memory::Ledger m_MemoryStats;
 		MemoryManager m_MemoryManager;
 		ca_io::IOManager* p_IOManager;
 		resource_management::ResourceManagingSystem* p_ResourceManager;
