@@ -55,7 +55,14 @@ namespace graphics_backend
 
 		if (result != VK_SUCCESS)
 		{
+			if (result == VK_ERROR_DEVICE_LOST) throw vk::DeviceLostError("Vulkan upload staging page allocation");
 			CA_LOG_ERR("VulkanLinearMemoryManager: Failed to allocate page of {} bytes", m_PageSize);
+			return;
+		}
+		if (!allocResultInfo.pMappedData)
+		{
+			vmaDestroyBuffer(allocator, vkBuffer, allocation);
+			CA_LOG_ERR("VulkanLinearMemoryManager: Staging page has no mapped memory");
 			return;
 		}
 
@@ -86,7 +93,7 @@ namespace graphics_backend
 			Page& lastPage = m_Pages.back();
 			uint64_t alignedOffset = (lastPage.currentOffset + alignment - 1) & ~(alignment - 1);
 
-			if (alignedOffset + size <= lastPage.size)
+			if (alignedOffset <= lastPage.size && size <= lastPage.size - alignedOffset)
 			{
 				lastPage.currentOffset = alignedOffset + size;
 				return {

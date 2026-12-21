@@ -20,7 +20,11 @@ TEST = "TestViewportGraphs"
 FIXTURES = ROOT / "Test/Fixtures/MeshPressure"
 SIZES = {"vulkan": 10_000, "d3d12": 1_000}
 TIMEOUT = 1_500
-COUNTS = "frame raw typed draws typedDraws idle returned commit allocated".split()
+COUNTS = "frame raw typed draws typedDraws idle returned commit status error submissions allocated".split()
+NO_RESULT = -1
+# GraphStatus::Success and GraphError::None in GraphSubmission.h.
+GRAPH_SUCCESS = 3
+GRAPH_NO_ERROR = 0
 STAGES = "setup sync collect snapshot prepare schedule execute wait publish group batches rast release".split()
 FINE_STAGES = "create bind call batch rast".split()
 RELEASE_STEPS = [
@@ -29,7 +33,7 @@ RELEASE_STEPS = [
 ]
 DIAGNOSTICS = (
     "vulkanlinearmemorymanager:", "allocuploadstagingbuffer failed", "validation error:", "vuid-",
-    "sync-hazard", "d3d12 error", "graph failed", "shader binding:", "tick 抛异常",
+    "sync-hazard", "d3d12 error", "graph failed", "mesh3d upload failed", "shader binding:", "tick 抛异常",
     "解析托管入口 shutdown 失败",
 )
 FATAL = ("fatal error", "fatal exception", "unhandled error", "unhandled exception", "accessviolationexception")
@@ -58,23 +62,27 @@ def prepare(work, binaries, fine):
             MeshPressure.Draws = draws.Count;
             if (diagnostic.Length != 0)"""),
         ("if (writes.Count > 0 || typedWrites.Count > 0)", """MeshPressure.RawUploads = writes.Count;
-            MeshPressure.TypedUploads = typedWrites.Count;
-            MeshPressure.Mark(MeshPressure.Stage.Prepare);
-            if (writes.Count > 0 || typedWrites.Count > 0)"""),
-        ("frame.Device.ExecuteGraph(upload);\n                frame.Device.WaitIdle();", """MeshPressure.Mark(MeshPressure.Stage.Schedule);
-                frame.Device.ExecuteGraph(upload);
-                MeshPressure.Returned = 1;
-                MeshPressure.Mark(MeshPressure.Stage.Execute);
-                if (MeshPressure.Wait)
-                {
-                    frame.Device.WaitIdle();
-                    MeshPressure.Idle = 1;
-                }
-                MeshPressure.Mark(MeshPressure.Stage.Wait);"""),
-        ("            }\n            AddView(frame, draws, typedWrites.Count);", """                MeshPressure.Committed = 1;
-            }
-            MeshPressure.Mark(MeshPressure.Stage.Publish);
-            AddView(frame, draws, typedWrites.Count);"""),
+                MeshPressure.TypedUploads = typedWrites.Count;
+                MeshPressure.Mark(MeshPressure.Stage.Prepare);
+                if (writes.Count > 0 || typedWrites.Count > 0)"""),
+        ("var outcome = frame.Device.ExecuteGraphWithResult(upload);", """MeshPressure.Mark(MeshPressure.Stage.Schedule);
+                    var outcome = frame.Device.ExecuteGraphWithResult(upload);
+                    MeshPressure.Returned = 1;
+                    MeshPressure.Status = (int)outcome.status;
+                    MeshPressure.Error = (int)outcome.error;
+                    MeshPressure.Submissions = outcome.submissions;
+                    MeshPressure.Mark(MeshPressure.Stage.Execute);"""),
+        ("foreach (var write in typedWrites) write.Commit();", """if (MeshPressure.Wait)
+                    {
+                        frame.Device.WaitIdle();
+                        MeshPressure.Idle = 1;
+                    }
+                    MeshPressure.Mark(MeshPressure.Stage.Wait);
+                    foreach (var write in typedWrites) write.Commit();"""),
+        ("foreach (var write in writes) write.Replaced?.Dispose();",
+         "foreach (var write in writes) write.Replaced?.Dispose();\n                    MeshPressure.Committed = 1;"),
+        ("AddView(frame, draws, typedWrites.Count);",
+         "MeshPressure.Mark(MeshPressure.Stage.Publish);\n            AddView(frame, draws, typedWrites.Count);"),
         ("ReleaseUnused(used);", "ReleaseUnused(used); MeshPressure.End();"),
         ("const string blockName = SceneColor.SceneParameters.Name;",
          "MeshPressure.Mark(MeshPressure.Stage.Group); const string blockName = SceneColor.SceneParameters.Name;"),
@@ -121,6 +129,8 @@ def background_hash(color):
 def typed_uploads(frame, objects):
     if frame == 0:
         return objects + 1
+    if frame in (71, 72):
+        return 1
     # Frame 87 repeats the same position as 37. The position first changes on 88.
     if 21 <= frame <= 37 or 39 <= frame <= 70 or 88 <= frame <= 102:
         return objects
@@ -132,10 +142,13 @@ def phase(frame):
         return "static"
     if 23 <= frame <= 36 or 89 <= frame <= 102:
         return "motion"
+    # Preserve the historical label for changes to the one shared material.
     if 41 <= frame <= 54:
         return "one"
     if 57 <= frame <= 70:
         return "all"
+    if frame in (71, 72):
+        return "single-entity"
     return "other"
 
 
@@ -204,8 +217,13 @@ def check_frames(work, objects, wait, fine, events, draws):
         raw, typed = 2 if frame == 0 else 0, typed_uploads(frame, objects)
         upload = int(raw + typed > 0)
         expected = dict(raw=raw, typed=typed, draws=objects, typedDraws=objects,
-                        idle=int(wait) * upload, returned=upload, commit=upload)
+                        idle=int(wait) * upload, returned=upload, commit=upload,
+                        status=GRAPH_SUCCESS if upload else NO_RESULT,
+                        error=GRAPH_NO_ERROR if upload else NO_RESULT)
         wrong = {key: (row[key], value) for key, value in expected.items() if row[key] != value}
+        submissions = row["submissions"]
+        if (upload and submissions < 1) or (not upload and submissions != 0):
+            wrong["submissions"] = (submissions, "positive" if upload else 0)
         if wrong or drawn != (typed, objects, 0):
             raise ValueError(f"frame {frame}: wrong counters {wrong} or renderer draw report {drawn}")
         samples = events[frame]

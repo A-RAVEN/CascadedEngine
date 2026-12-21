@@ -81,7 +81,22 @@ namespace graphics_backend
 		}
 
 		virtual void ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph) = 0;
-	private:
+
+		GraphExecutionOutcome ExecuteGraphWithResult(TaskScheduler* scheduler,
+			castl::shared_ptr<GPUGraph> const& graph) noexcept
+		{
+			try
+			{
+				return ExecuteGraphDeferred(scheduler, graph).Outcome();
+			}
+			catch (...)
+			{
+				// A foreign backend may throw after issuing commands. Never report
+				// a validation rejection or retry an operation with unknown effects.
+				return { GraphStatus::Unknown, GraphError::Unknown, 0 };
+			}
+		}
+private:
 		// Native platform interoperability, outside the managed rendering ABI.
 		friend ExternalTextureCapabilities QueryExternalTextures(CRenderBackend const&);
 		virtual ExternalTextureCapabilities QueryExternalTextures() const { return {}; }
@@ -210,6 +225,7 @@ namespace graphics_backend
 	// 参数位置裸指针的唯一通道（design D1 / csharp-native-direct-binding 2.2）：调度器由引擎钩子提供，
 	// 不进 C ABI、不进托管表面。钩子名固定 `<类>_<方法>_<参数>`，定义在宿主（CSharpHost）。
 	CA_BIND_INJECT(ExecuteGraph, scheduler)
+	CA_BIND_INJECT(ExecuteGraphWithResult, scheduler)
 
 	CA_BIND_SKIP(ExecuteGraphTimed, "本轮未实现：返回 unique_ptr<IGPUGraphTiming>，要让这条进表必须把第五个接口一起放门；脚本渲染用例不用计时")
 	CA_BIND_SKIP(RunTestCode, "④ 语义越界：测试专用入口，脚本不该调")
@@ -222,6 +238,7 @@ namespace graphics_backend
 	// `shared_ptr<WindowHandle>` 是已绑定接口按对象登记 —— 全是既有机制，不再排除。
 	// 注入钩子声明：生成器在头文本里核对它存在，定义在宿主侧。
 	extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler();
+	extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraphWithResult__scheduler();
 }
 
 

@@ -20,6 +20,10 @@ extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__sched
 {
 	return nullptr;
 }
+extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraphWithResult__scheduler()
+{
+	return CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler();
+}
 
 namespace
 {

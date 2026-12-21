@@ -520,6 +520,7 @@ namespace graphics_backend
 		// keys and their generation references after recording, including
 		// when a later queue submission fails and the slot is quarantined.
 		m_SubmittedShaders.DropUnsubmitted();
+		m_BufferUploads.clear();
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
 			if (instance) instance->Release();
 		m_ShaderResourceInstances.clear();
@@ -613,7 +614,15 @@ namespace graphics_backend
 		}
 
 		if (HasBorrowedTextures(*graph))
-			PrepareExternalTextureTransfers(*graph);
+		{
+			try { PrepareExternalTextureTransfers(*graph); }
+			catch (std::invalid_argument const& error)
+			{
+				CA_LOG_ERR("Vulkan external texture validation: {}", error.what());
+				m_Submission.Fail(GraphError::Validation);
+				return;
+			}
+		}
 
 		// editor-imgui-shell 交互验收（白窗）：交换链重建若发生在 `Prepare` 之后（原位置在 Phase 4.5
 		// 的 acquire 循环里），`Prepare` 阶段读到的交换链 image 状态就还是旧图的快照，重建帧的布局
@@ -729,9 +738,10 @@ namespace graphics_backend
 		if (!AllocateAliasedResources())
 		{
 			CA_LOG_ERR("VulkanGraphExecutor: AllocateAliasedResources failed, aborting frame");
-			m_Submission.Fail(GraphError::Validation);
+			m_Submission.Fail(GraphError::Recording);
 			return;
 		}
+		if (!PrepareBufferUploads(*graph)) return;
 
 		// Swapchain acquire — moved here to avoid acquiring images on frames that will abort
 		if (!graph->GetFinalizePass().isEmpty())
@@ -2366,11 +2376,24 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			std::none_of(m_ExecutionBatches.begin(), m_ExecutionBatches.end(),
 				[](auto const& batch) { return batch.NeedsComputeCommands(); });
 		castl::vector<vk::CommandBuffer> combined;
-		if (merge) combined.reserve(m_ExecutionBatches.size());
-		for (auto& batch : m_ExecutionBatches)
+		try
 		{
-			RecordBatchCommands(batch, graph, !combined.empty());
-			if (merge) combined.push_back(batch.directCommandBuffer);
+			if (merge) combined.reserve(m_ExecutionBatches.size());
+			for (auto& batch : m_ExecutionBatches)
+			{
+				RecordBatchCommands(batch, graph, !combined.empty());
+				if (merge) combined.push_back(batch.directCommandBuffer);
+			}
+		}
+		catch (vk::SystemError const&)
+		{
+			m_Submission.Fail(GraphError::Recording);
+			throw;
+		}
+		catch (std::bad_alloc const&)
+		{
+			m_Submission.Fail(GraphError::Recording);
+			throw;
 		}
 		SubmitBatches(graph, combined);
 	}
@@ -2400,14 +2423,21 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			{
 				if (!pStruct) continue;
 
-				vk::Buffer gpuBuffer = m_LocalResourceManager.GetBuffer(resourceId);
-				if (!gpuBuffer) continue;
-
 				uint64_t bufferSize = pStruct->GetCBufferSize();
 				if (bufferSize == 0) continue;
+				vk::Buffer gpuBuffer = m_LocalResourceManager.GetBuffer(resourceId);
+				if (!gpuBuffer)
+				{
+					m_Submission.Fail(GraphError::Recording);
+					throw std::runtime_error("Missing Vulkan uniform buffer");
+				}
 
 				auto stagingAlloc = stagingManager.AllocUploadStagingBuffer(bufferSize, 256);
-				if (!stagingAlloc.mappedPtr) throw std::runtime_error("Vulkan uniform staging allocation failed");
+				if (!stagingAlloc.buffer || !stagingAlloc.mappedPtr || stagingAlloc.size < bufferSize)
+				{
+					m_Submission.Fail(GraphError::Recording);
+					throw std::runtime_error("Vulkan uniform staging allocation failed");
+				}
 
 				pStruct->UploadConstants({static_cast<unsigned char*>(stagingAlloc.mappedPtr), static_cast<size_t>(bufferSize)});
 
@@ -3014,7 +3044,55 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 			if (imported.readback) imported.readback->ready = true;
 	}
 
-		void VulkanGraphExecutor::RecordTransferPass(VulkanGPUExecutionBatch& batch,
+	bool VulkanGraphExecutor::PrepareBufferUploads(GPUGraph const& graph)
+	{
+		graph_probe::Span recording(CA_GRAPH_STAGE("recordBufferUploads"));
+		auto& staging = m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager();
+		auto const& holder = graph.GetUploadDataHolder();
+		m_BufferUploads.resize(graph.GetDataTransfers().size());
+		auto fail = [&](BufferHandle const& target, char const* reason)
+		{
+			CA_LOG_ERR("Vulkan buffer upload to {}: {}", target.GetName(), reason);
+			m_Submission.Fail(GraphError::Recording);
+			return false;
+		};
+		for (size_t pass = 0; pass < m_BufferUploads.size(); ++pass)
+		{
+			for (auto const& [handle, data] : graph.GetDataTransfers()[pass].m_BufferDataUploads)
+			{
+				auto const target = m_LocalResourceManager.GetBuffer(handle);
+				auto const width = m_LocalResourceManager.GetBufferSize(handle);
+				if (!target || !data.dataSize || data.dstOffset > width ||
+					data.dataSize > width - data.dstOffset || data.dataSize > SIZE_MAX)
+					return fail(handle, "missing buffer or invalid destination range");
+
+				void const* source = data.storage.get();
+				if (!source && data.copied)
+				{
+					if (data.dataIndex > holder.m_Data.size() ||
+						data.dataSize > holder.m_Data.size() - data.dataIndex)
+						return fail(handle, "invalid graph upload data range");
+					source = holder.GetPtr(data.dataIndex);
+				}
+				else if (!source)
+					source = data.pData;
+				if (!source) return fail(handle, "missing source data");
+
+				VulkanLinearMemoryManager::StagingAllocation allocation;
+				try { allocation = staging.AllocUploadStagingBuffer(data.dataSize, 256); }
+				catch (std::bad_alloc const&) { return fail(handle, "could not allocate staging memory"); }
+				if (!allocation.buffer || !allocation.mappedPtr || allocation.size < data.dataSize)
+					return fail(handle, "could not allocate mapped staging memory");
+
+				memcpy(allocation.mappedPtr, source, static_cast<size_t>(data.dataSize));
+				m_BufferUploads[pass].push_back({allocation.buffer, target,
+					vk::BufferCopy{allocation.offset, data.dstOffset, data.dataSize}});
+			}
+		}
+		return true;
+	}
+
+	void VulkanGraphExecutor::RecordTransferPass(VulkanGPUExecutionBatch& batch,
 		uint32_t transferPassID, GPUGraph const& graph)
 	{
 		auto& transferPass = graph.GetDataTransfers()[transferPassID];
@@ -3027,32 +3105,9 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 		auto& resourceManager = m_CurrentFrameContext->GetResourceManager();
 		auto& stagingManager = resourceManager.GetStagingMemoryManager();
 
-		// Record buffer uploads via LinearMemoryManager
-		for (auto& bufferUploads : transferPass.m_BufferDataUploads)
+		for (auto const& upload : m_BufferUploads[transferPassID])
 		{
-			auto& [targetBufferHandle, dataRef] = bufferUploads;
-
-			vk::Buffer targetBuffer = m_LocalResourceManager.GetBuffer(targetBufferHandle);
-			if (!targetBuffer) continue;
-
-			void const* pSourceData = nullptr;
-			if (dataRef.copied && dataRef.dataIndex < uploadDataHolder.m_Data.size())
-				pSourceData = uploadDataHolder.GetPtr(dataRef.dataIndex);
-			else if (!dataRef.copied)
-				pSourceData = dataRef.pData;
-
-			if (!pSourceData || dataRef.dataSize == 0) continue;
-
-			auto stagingAlloc = stagingManager.AllocUploadStagingBuffer(dataRef.dataSize, 256);
-			if (!stagingAlloc.mappedPtr) { CA_LOG_ERR("RecordTransferPass: AllocUploadStagingBuffer failed for image upload"); continue; }
-
-			memcpy(stagingAlloc.mappedPtr, pSourceData, dataRef.dataSize);
-
-			vk::BufferCopy copyRegion{};
-			copyRegion.srcOffset = stagingAlloc.offset;
-			copyRegion.dstOffset = dataRef.dstOffset;
-			copyRegion.size = dataRef.dataSize;
-			cmdBuf.copyBuffer(stagingAlloc.buffer, targetBuffer, 1, &copyRegion);
+			cmdBuf.copyBuffer(upload.source, upload.target, 1, &upload.region);
 
 			vk::BufferMemoryBarrier barrier{};
 			barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
@@ -3060,9 +3115,9 @@ uint64_t resourceId = 				m_LocalResourceManager.RegisterTemporaryTexture(
 				vk::AccessFlagBits::eIndexRead | vk::AccessFlagBits::eShaderRead;
 			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.buffer = targetBuffer;
-			barrier.offset = dataRef.dstOffset;
-			barrier.size = dataRef.dataSize;
+			barrier.buffer = upload.target;
+			barrier.offset = upload.region.dstOffset;
+			barrier.size = upload.region.size;
 
 			// F38: dstAccessMask includes eShaderRead — cover ALL stages that perform it
 			// (VERTEX_SHADER / COMPUTE_SHADER read uniforms & buffers too, not just

@@ -2,11 +2,11 @@
 
 **口径（csharp-native-direct-binding 任务 2.1 换面）**：审计面 = **进入绑定面的公开方法**——`CA_BIND` 接口里的公开成员函数（含非纯虚 virtual 与非虚公开方法；构造 / 析构 / 运算符不算），逐条取类体按访问标号切段后**只数 public 段**；模板方法只在同文件写了 `CA_BIND_INSTANTIATE(方法名, …)` 时计一次（生成器按声明展开具体槽，审计按方法名一行）。`CA_BIND_SKIP` 的方法仍要有行（结论写"不可绑 + 本轮未实现/理由"）。解析实现见 `Tools/CodeGen/check_bindable_audit.py` 的 `header_methods`。
 
-**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **191** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
+**范围（imgui-docking-sceneview 之后；cef-realtime-web-panel 3.1 加 CEF 面板两个接口）**：**18** 个接口 = 原生六类（`graphics_backend::CRenderBackend` / `graphics_backend::GPUGraph` / `graphics_backend::ShaderStruct` / `graphics_backend::GPUTexture` / `graphics_backend::WindowHandle` / `graphics_backend::GPUBuffer`）+ `graphics_backend::IReadbackToken` + 窗口两个（`cawindow::IWindow` / `cawindow::IWindowSystem`）+ 四个**反向接口**（`resource_management::IResource` / `resource_management::IResourceFactory` / `resource_management::ResourceImporter` / `resource_management::ResourceImporterProductions`，C# 实现 C++）+ 宿主层门面 `cs_script::IResourceRegistry`（C++ 宿主实现、C# 调）+ ImGui 绑定门面 `imgui_display::IImGui`（C++ 实现、C# 调）+ **反向帧回调** `imgui_display::IImGuiUI`（托管侧 C# 实现、C++ 每帧调）+ **CEF 面板门面** `cef_webview::ICefPanel`（C++ 实现、C# 调）+ **反向事件回调** `cef_webview::ICefPanelCallback`（C# 实现、CefWebView 模块调），合计 **192** 条公开方法。正反向的差别只在"谁实现"（见下面那张表），审计口径（进入绑定面的公开方法逐条一行）不变。过渡期桥五个接口的 28 条方法随 5.1 退役移出审计面（行同时删除，不是"放过"）。旧表的 `IShaderCompilerManager` / `IOManager` / `IResource` 三块随换面移出（它们不是本批绑定面的接口，行同时删除；不是"放过"）—— 其中 `IResource` 在 csharp-reverse-interface-binding 里作为**反向接口**重新进审计面，行按新形状重写。
 
 | 接口 | 方法条数 | 所在头文件 |
 |---|---|---|
-| `graphics_backend::CRenderBackend` | 19 | `Interface/RenderInterface/header/CRenderBackend.h` |
+| `graphics_backend::CRenderBackend` | 20 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::IReadbackToken` | 3 | `Interface/RenderInterface/header/CRenderBackend.h` |
 | `graphics_backend::GPUGraph` | 25 | `Interface/RenderInterface/header/GPUGraph.h` |
 | `graphics_backend::ShaderStruct` | 15 | `Interface/RenderInterface/header/ShaderStruct.h` |
@@ -24,7 +24,7 @@
 | `imgui_display::IImGuiUI` | 1 | `IMGUIContext/header/IMGUIContext/IImGuiUI.h` |
 | `cef_webview::ICefPanel` | 30 | `CefWebView/header/CefWebView/ICefPanel.h` |
 | `cef_webview::ICefPanelCallback` | 3 | `CefWebView/header/CefWebView/ICefPanel.h` |
-| **合计** | **191** | |
+| **合计** | **192** | |
 
 **谁实现（csharp-reverse-interface-binding 2.3）**：绑定面第一次出现"实现方在托管侧"的接口。主表 105 行**逐行加一列会让既有行的固定列号（`可绑性` / `理由或建议`）全部移位**，判据（`check_bindable_audit.py` 按固定下标读这两列）与人工核对都会更容易读错；所以"谁实现"按接口单列一张表，行级结论仍在主表。**这一列就是本批要求的"谁实现"列**，每个接口恰好一行。
 
@@ -47,6 +47,7 @@
 | 接口::方法 | C++ 形状 | 投影形状 | 拷贝 | 谁分配 | 可绑性 | 理由或建议 | 失败上报方式 |
 |---|---|---|---|---|---|---|---|
 | `graphics_backend::CRenderBackend::ExecuteGraph` | `TaskScheduler*` + `castl::shared_ptr<GPUGraph> const&` | scheduler 经 `CA_BIND_INJECT(…, scheduler)` 由宿主钩子提供（不进 C ABI / 托管表面）；`shared_ptr` 参数 ⇒ 图对象句柄 | 无 | 投影层句柄 | 可绑（注入） | ② 的参数位置开的两条唯一通道之一；钩子名 `CAInject_CRenderBackend_ExecuteGraph_scheduler` | 错误码（句柄失效 / 空图） |
+| `graphics_backend::CRenderBackend::ExecuteGraphWithResult` | `TaskScheduler*` + `castl::shared_ptr<GPUGraph> const&` → `GraphExecutionOutcome` | 调度器由宿主注入，图以句柄传递 | 值记录 | 生成镜像 | 可绑（注入） | 仅执行一次并返回状态、错误和已接纳提交数（MAT-07B） |
 | `graphics_backend::CRenderBackend::GetTimingCapabilities` | `EGPUQueueType` → `GPUTimingCapabilities`（单 bool 纯标量记录） | 枚举按 `int32_t`，记录按值镜像 `<T>C` | 无 | — | 可绑 | 纯标量记录走镜像快速路径 | 不失败 |
 | `graphics_backend::CRenderBackend::ExecuteGraphTimed` | `TaskScheduler*` + `shared_ptr<GPUGraph>` → `std::unique_ptr<IGPUGraphTiming>` | `—（不暴露）` | — | — | **不可绑** | 本轮未实现：返回位置是 `unique_ptr<IGPUGraphTiming>`，要让这条进表必须把第五个接口 `IGPUGraphTiming` 一并放进绑定面（连带它的容器返回）；脚本四个渲染用例不用计时。`CA_BIND_SKIP` 记本轮未实现 | 不暴露（无入口） |
 | `graphics_backend::CRenderBackend::Release` | 无参 | `—（不暴露）` | — | — | **不可绑** | ④ 语义越界：后端销毁由引擎模块生命周期决定；脚本侧释放走托管 `Dispose` 防线。`CA_BIND_SKIP` | 不暴露（无入口） |

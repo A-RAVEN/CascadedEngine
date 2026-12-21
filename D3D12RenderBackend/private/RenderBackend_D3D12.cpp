@@ -262,7 +262,7 @@ namespace graphics_backend
 		ThrowIfFailed(m_Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_ComputeQueue)));
 
 		m_GraphGeneration = NextGraphGeneration();
-		m_GraphSubmissionFailed = false;
+		m_GraphExecutionFailure = GraphError::None;
 		m_GraphClosing = false;
 		AfterDeviceInit();
 
@@ -435,10 +435,7 @@ namespace graphics_backend
 	{
 		// The compiled graph and its upload/descriptor storage belong to the
 		// acquired frame context until all submitted queues retire.
-		auto const result = ExecuteGraphInternal(scheduler, graph, true);
-#ifndef NDEBUG
-		g_OrdinaryGraphResult = result;
-#endif
+		auto const result = ExecuteGraphDeferred(scheduler, graph);
 		if (result.Failed() && result.status != GraphStatus::Rejected)
 			CA_LOG_ERR("D3D12 graph failed with error {}", static_cast<unsigned>(result.error));
 	}
@@ -452,7 +449,11 @@ namespace graphics_backend
 	GraphSubmissionResult RenderBackend_D3D12::ExecuteGraphDeferred(TaskScheduler* scheduler
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
-		return ExecuteGraphInternal(scheduler, graph, true);
+		auto const result = ExecuteGraphInternal(scheduler, graph, true);
+#ifndef NDEBUG
+		g_OrdinaryGraphResult = result;
+#endif
+		return result;
 	}
 
 	GPUWaitStatus RenderBackend_D3D12::WaitGraphPoints(GPUCompletionSet const& points, uint64_t timeoutNs)
@@ -528,7 +529,7 @@ namespace graphics_backend
 			if (status == GPUWaitStatus::Timeout) ThrowIfFailed(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
 			if (status == GPUWaitStatus::DeviceLost) ThrowIfFailed(DXGI_ERROR_DEVICE_REMOVED);
 			if (status != GPUWaitStatus::Complete || !m_Device || m_GraphGeneration != generation
-				|| m_GraphSubmissionFailed || m_GraphClosing)
+				|| m_GraphExecutionFailure != GraphError::None || m_GraphClosing)
 				ThrowIfFailed(E_FAIL);
 			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
 		}
@@ -548,9 +549,22 @@ namespace graphics_backend
 		std::unique_lock gate(m_GraphSubmissionMutex);
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
-		GraphError operation = GraphError::Validation;
+		GraphError operation = GraphError::Unknown;
+		bool executorStarted = false;
 		try
 		{
+			if (!m_Device || m_GraphClosing)
+			{
+				result.Fail(GraphError::Acquire);
+				return result;
+			}
+			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
+			if (m_GraphExecutionFailure != GraphError::None)
+			{
+				result.Fail(m_GraphExecutionFailure);
+				if (result.status != GraphStatus::DeviceLost) result.status = GraphStatus::Rejected;
+				return result;
+			}
 			if (!ValidateShaderGraph(this, *graph))
 			{
 				result.Fail(GraphError::Validation);
@@ -561,18 +575,6 @@ namespace graphics_backend
 				result.status = GraphStatus::Empty;
 				return result;
 			}
-			if (!m_Device)
-			{
-				result.Fail(GraphError::Acquire);
-				return result;
-			}
-			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
-			if (m_GraphSubmissionFailed || m_GraphClosing)
-			{
-				result.Fail(GraphError::Unknown);
-				return result;
-			}
-
 			bool const borrowed = HasBorrowedTextures(*graph);
 			if (borrowed && !ClaimExternalTextures(*graph))
 			{
@@ -601,7 +603,8 @@ namespace graphics_backend
 			frameContext->RetainGraph(graph);
 			phase.Next(CA_GRAPH_STAGE("setup"));
 			D3D12GPUGraphExecutor executor(this);
-			operation = GraphError::Submit;
+			operation = GraphError::Unknown;
+			executorStarted = true;
 			phase.Next(CA_GRAPH_STAGE("executor"));
 			executor.CompileAndExecute(*graph, std::move(frameContext), result);
 			phase.Next(CA_GRAPH_STAGE("release"));
@@ -620,30 +623,27 @@ namespace graphics_backend
 			else
 				result.Fail(operation);
 		}
-		catch (std::invalid_argument const& error)
-		{
-			CA_LOG_ERR("D3D12 graph validation: {}", error.what());
-			result.Fail(result.submissions ? operation : GraphError::Validation);
-		}
 		catch (std::exception const& error)
 		{
 			CA_LOG_ERR("D3D12 graph execution: {}", error.what());
-			result.Fail(operation);
+			result.Fail(GraphError::Unknown);
 		}
 		catch (...)
 		{
-			result.Fail(operation);
+			result.Fail(GraphError::Unknown);
 		}
 
+		if (m_Device && FAILED(m_Device->GetDeviceRemovedReason()))
+			result.Fail(GraphError::DeviceLost);
 		if (!result.Failed())
 		{
-			result.status = GraphStatus::Success;
+			result.status = result.submissions ? GraphStatus::Success : GraphStatus::Empty;
 			if (result.deferred && !result.points.Empty() && result.submittedMask == result.signaledMask)
 				graph_probe::Span submitted(CA_GRAPH_STAGE("deferredSubmit"));
 		}
-		else if (operation == GraphError::Submit && result.error != GraphError::Present
-			&& (result.submissions != 0 || result.error == GraphError::Signal || result.error == GraphError::Wait))
-			m_GraphSubmissionFailed = true;
+		else if (result.error == GraphError::DeviceLost || (executorStarted && result.error != GraphError::Present
+			&& (result.submissions != 0 || result.error == GraphError::Signal || result.error == GraphError::Wait)))
+			m_GraphExecutionFailure = result.error;
 		return result;
 	}
 
@@ -690,7 +690,7 @@ namespace graphics_backend
 			return nullptr;
 		}
 
-		if (!m_Device || m_GraphClosing || m_GraphSubmissionFailed
+		if (!m_Device || m_GraphClosing || m_GraphExecutionFailure != GraphError::None
 			|| FAILED(m_Device->GetDeviceRemovedReason())) return nullptr;
 		if (!ValidateShaderGraph(this, *graph)) return nullptr;
 
@@ -726,14 +726,16 @@ namespace graphics_backend
 		}
 		catch (...)
 		{
-			result.Fail(GraphError::Submit);
+			result.Fail(GraphError::Unknown);
 		}
+		if (FAILED(m_Device->GetDeviceRemovedReason()))
+			result.Fail(GraphError::DeviceLost);
 		if (result.Failed())
 		{
 			if (result.submissions || result.error == GraphError::DeviceLost
 				|| result.error == GraphError::Signal || result.error == GraphError::Wait)
 			{
-				m_GraphSubmissionFailed = true;
+				m_GraphExecutionFailure = result.error;
 				m_FailedGraphTiming = std::move(pTiming);
 			}
 			return nullptr;
@@ -750,7 +752,7 @@ namespace graphics_backend
 		{
 			CA_LOG_ERR("D3D12 timing fence failed with HRESULT {}", static_cast<unsigned>(error.Error()));
 		}
-		m_GraphSubmissionFailed = true;
+		m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Signal;
 		m_FailedGraphTiming = std::move(pTiming);
 		return nullptr;
 	}
@@ -1363,7 +1365,7 @@ namespace graphics_backend
 	{
 		if (!MatchesResourceOwner(image, this)) return nullptr;
 		std::lock_guard gate(m_GraphSubmissionMutex);
-		if (m_GraphSubmissionFailed || m_GraphClosing) return nullptr;
+		if (m_GraphExecutionFailure != GraphError::None || m_GraphClosing) return nullptr;
 
 		// editor-window-panel（⑩ 展示证明）：窗口 backbuffer → 登记"Present 前捕获"，由 PresentWindows 执行。
 		if (image.GetType() == ImageHandle::ImageType::Backbuffer)
@@ -1527,7 +1529,7 @@ namespace graphics_backend
 	{
 		if (!MatchesResourceOwner(buffer, this)) return nullptr;
 		std::lock_guard gate(m_GraphSubmissionMutex);
-		if (m_GraphSubmissionFailed || m_GraphClosing) return nullptr;
+		if (m_GraphExecutionFailure != GraphError::None || m_GraphClosing) return nullptr;
 
 		if (buffer.GetType() != BufferHandle::BufferType::External)
 		{

@@ -30,6 +30,8 @@ def main():
                 if f" {language} {phase} RenderBackend_" not in log:
                     raise RuntimeError(f"{first}: missing {language} {phase} in {args.results}")
         for owner in ("RenderBackend_Vulkan", "RenderBackend_D3D12"):
+            if f"[outcome] {owner} managed accepted=1 empty=0" not in log:
+                raise RuntimeError(f"{first}: missing per-call result for {owner}")
             if f"[dual-batch] {owner} preview=" not in log:
                 raise RuntimeError(f"{first}: missing {owner} preview")
             for phase in ("batch-A", "batch-B", "batch-replay-A"):

@@ -886,6 +886,22 @@ namespace graphics_backend
 		return (it != m_TextureHandleToResource.end()) ? it->second : 0;
 	}
 
+	vk::DeviceSize VulkanGraphLocalResourceManager::GetBufferSize(BufferHandle const& handle) const
+	{
+		if (auto const id = GetBufferHandleToResource(handle))
+		{
+			auto const resource = m_LocalResources.find(id);
+			return resource != m_LocalResources.end() && resource->second.type == GraphLocalResource::Type::Buffer
+				? resource->second.bufferDesc.SizeInByte() : 0;
+		}
+		if (handle.GetType() == BufferHandle::BufferType::External)
+		{
+			auto const* buffer = handle.GetBufferPtr<VulkanBuffer>();
+			return buffer ? buffer->GetDescriptor().SizeInByte() : 0;
+		}
+		return 0;
+	}
+
 	vk::Buffer VulkanGraphLocalResourceManager::GetBuffer(BufferHandle const& handle) const
 	{
 		if (!handle.IsValid())

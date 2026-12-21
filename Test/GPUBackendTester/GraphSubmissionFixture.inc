@@ -181,12 +181,29 @@
 		require(timeout.waits == 2 && timeout.result.error == GraphError::Timeout
 			&& timeout.RetainedQueues() == computeBit, "paused queue must exhaust its wait budget and retain work");
 
+		auto projected = [&](GraphSubmissionResult const& result, GraphStatus status, GraphError error, uint32_t count) {
+			auto const view = result.Outcome();
+			require(view.status == status && view.error == error && view.submissions == count,
+				"submission outcome lost status, error or accepted prefix");
+		};
+		projected({}, GraphStatus::Unknown, GraphError::None, 0);
+		projected(rejected.result, GraphStatus::Failed, GraphError::Submit, 0);
+		projected(prefix.result, GraphStatus::Partial, GraphError::Submit, 1);
+		projected(signalFailure.result, GraphStatus::Partial, GraphError::Signal, 1);
+		projected(timeout.result, GraphStatus::Partial, GraphError::Timeout, 1);
+		GraphSubmissionResult recording;
+		recording.Fail(GraphError::Recording);
+		projected(recording, GraphStatus::Failed, GraphError::Recording, 0);
+		GraphSubmissionResult uncertain;
+		uncertain.Fail(GraphError::Unknown);
+		projected(uncertain, GraphStatus::Unknown, GraphError::Unknown, 0);
 		for (GraphError reason : { GraphError::Wait, GraphError::DeviceLost })
 		{
 			GraphSubmissionFixture failure;
 			failure.Submit(direct);
 			failure.Step(direct, reason);
 			auto expected = reason == GraphError::DeviceLost ? GraphStatus::DeviceLost : GraphStatus::Partial;
+			projected(failure.result, expected, reason, 1);
 			require(failure.result.status == expected && failure.result.error == reason
 				&& failure.result.completedMask == 0 && failure.RetainedQueues() == directBit
 				&& !failure.result.IsComplete(), "wait failure or device loss cannot prove completion");

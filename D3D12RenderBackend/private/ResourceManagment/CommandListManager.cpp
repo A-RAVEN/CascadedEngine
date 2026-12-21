@@ -50,27 +50,33 @@ namespace graphics_backend
 	{
 		app->OnDeviceInit([this]()
 		{
-			GetDevice()->CreateCommandAllocator(m_AllocatorType, IID_PPV_ARGS(&m_Allocator));
+			ThrowIfFailed(GetDevice()->CreateCommandAllocator(m_AllocatorType, IID_PPV_ARGS(&m_Allocator)));
 		});
 	}
 	ID3D12GraphicsCommandList7* PooledCommandAllocator::Alloc()
 	{
 		if (m_InUseCount < m_CommandLists.size())
 		{
-			auto cmd = m_CommandLists[m_InUseCount++];
-			cmd->Reset(m_Allocator.Get(), nullptr);
-			return cmd;
+			auto cmd = m_CommandLists[m_InUseCount];
+			auto const hr = cmd->Reset(m_Allocator.Get(), nullptr);
+			if (SUCCEEDED(hr))
+			{
+				++m_InUseCount;
+				return cmd;
+			}
+			// A command list whose Close failed can never be reset. Evict only
+			// this idle entry; the prefix still belongs to the current recording.
+			m_CommandLists[m_InUseCount] = m_CommandLists.back();
+			m_CommandLists.pop_back();
+			cmd->Release();
+			ThrowIfFailed(hr);
 		}
-		else
-		{
-			ID3D12GraphicsCommandList7* commandList7 = nullptr;
-			GetDevice()->CreateCommandList(0
-				, m_AllocatorType, m_Allocator.Get(), nullptr, IID_PPV_ARGS(&commandList7));
-			m_CommandLists.push_back(commandList7);
-			++m_InUseCount;
-			return commandList7;
-		}
-		return nullptr;
+		ComPtr<ID3D12GraphicsCommandList7> commandList;
+		ThrowIfFailed(GetDevice()->CreateCommandList(0,
+			m_AllocatorType, m_Allocator.Get(), nullptr, IID_PPV_ARGS(&commandList)));
+		m_CommandLists.push_back(commandList.Get());
+		++m_InUseCount;
+		return commandList.Detach();
 	}
 	void PooledCommandAllocator::Reset()
 	{

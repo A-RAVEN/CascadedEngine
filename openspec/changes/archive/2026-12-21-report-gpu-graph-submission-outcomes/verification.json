@@ -1,0 +1,1030 @@
+{
+  "files": {
+    "b-restore.log": "8f21db8d629a90586327725c0bf15acd1b398d4207df428bc8d729c859043f2a",
+    "b-before.log": "75481f5d4b129160bb78aebe4dd1d657c18f03dc705709dcc69b77f5221af3f1",
+    "b-snap3.log": "e834d71a870f7ef182ceea789db5f1773a8d64253f6a23454c29ab9f8ba015c1",
+    "b4-rc.json": "83e1e277878ca23db15212d0f8387279629ccd8042fcf41e9d6b81cc2c7d1cd4",
+    "b4-view.log": "d8431aaeb60742407fe7f7a251581287c4bb84e6c4c3cd9ec14b0ff388bc29b7",
+    "b4-matv.log": "7e2d9fa46d62623d36ba96937d8f92aa5c998b5789f08e04ad46dd3451517506",
+    "b4-matd.log": "3eb626ce84387c3cbb784a58f741e0349eb188c921e11d27e11289c13c2fe7ef",
+    "b4-retry.log": "f64487a272ffe7f616b27544d2316040c1f1853691334cde6ade23f9770c4e46",
+    "b4-pressure.log": "5ebe72ca65e15e1a886150c4a6b0f4d9d60d293e510ec720faa65f9671ad30c0",
+    "b4-dual.log": "c06ff0246d4829bf85f59b9a1dcc9f2e7e1ae4f31494c4f510510ff26e082f40"
+  },
+  "native": {
+    "d3d12-TestCSharpStructuredBuffer": {
+      "log": "8bbb8586e41d45a9325fd2ee4ee1402104a66f09fff5abc2cd9578fea4c8f2ef",
+      "outer": 0,
+      "report": {
+        "name": "TestCSharpStructuredBuffer",
+        "status": "pass",
+        "duration_ms": 143,
+        "exit_code": 0
+      },
+      "observations": [
+        "[托管侧] [托管 读数] probe=structuredbuffer mode=normal graph=5 graphSelf=1800763178080 capture=4 captureSelf=1799825975888 window=3 size=320x240 pass=2 submit=0 present=1 exec=1 wait=1 preExec=0 preCapture=0 preStruct=0 preAddBuffer=0 preCreateTexture=0 preUpload=0 preImage=0 preSampler=0 preWait=0 preSetFloat3=0 preSetStruct=0 preSetPassParam=0 preSetBuffer=0 createStruct=1 captureCount=1 createTexture=0 upload=0 addBuffer=2 setFloat3=0 setStruct=0 setPassParam=2 setBuffer=1 setImage=0 setSampler=0  boundBuffer0=sbColors boundBuffer1=sbColors negField=1 negFieldText=ScriptShaderStruct.field：字段不在类型_StructuredColor_的缓冲元数据里：noSuchBufferField bufferReuse=1 bufferSubmits=2 bufferToken=281474976710663 bufferFallback=0 bufferAfterDispose=1 bufferCreateCount=1 expiredBuffer=ScriptRenderBackend.buffer：pass_0_的块_structuredColorBlock_的缓冲_colorStructuredBuffer_已释放",
+        "TestCSharpStructuredBuffer：backend=d3d12 mode=normal size=320x240 wait=1 presents=1 passes=2 boundParams=2 bg=(0,255,0,255) center=(255,0,255,255) png=test_output/TestCSharpStructuredBuffer_d3d12_normal.png"
+      ]
+    },
+    "d3d12-TestCSharpTextureSampling": {
+      "log": "c3adc8538d4e911a6de7eb417b8a5332f3c23bd4b9edec76502fc8a114c75983",
+      "outer": 0,
+      "report": {
+        "name": "TestCSharpTextureSampling",
+        "status": "pass",
+        "duration_ms": 163,
+        "exit_code": 0
+      },
+      "observations": [
+        "[托管侧] [托管 读数] probe=texture mode=normal graph=5 graphSelf=2203879031312 capture=4 captureSelf=2207226729808 window=3 size=320x240 pass=2 submit=0 present=1 exec=1 wait=1 preExec=0 preCapture=0 preStruct=0 preAddBuffer=0 preCreateTexture=0 preUpload=0 preImage=0 preSampler=0 preWait=0 preSetFloat3=0 preSetStruct=0 preSetPassParam=0 preSetBuffer=0 createStruct=1 captureCount=1 createTexture=1 upload=1 addBuffer=1 setFloat3=0 setStruct=0 setPassParam=2 setBuffer=0 setImage=1 setSampler=1  negBytes=1 negField=1 negBytesText=ScriptRenderBackend.rgba：字节数与_GetImageByteSize_不一致：期望_16_字节（RGBA8，宽_2_×_高_2），实际收到_12_字节 negFieldText=ScriptShaderStruct.field：字段不在类型_TextureSampleBlock_的纹理元数据里：noSuchTextureField texture=562949953421319 textureSelf=2207226727504 offsetGraphSelf=2207227382160 boundTexture0=562949953421319 boundTexture1=562949953421319 expiredImage=ScriptRenderBackend.field：pass_0_的块_textureBlock_的纹理_testTexture_已释放",
+        "TestCSharpTextureSampling：backend=d3d12 mode=normal size=320x240 wait=1 presents=1 passes=2 boundParams=2 bg=(0,0,255,255) center=(255,255,0,255) png=test_output/TestCSharpTextureSampling_d3d12_normal.png"
+      ]
+    },
+    "d3d12-TestGraphBindings": {
+      "log": "3720e0287f6255d8214a2ce2965b9eca5a65ff82c869f1d32a217677dc719006",
+      "outer": 0,
+      "report": {
+        "name": "TestGraphBindings",
+        "status": "pass",
+        "duration_ms": 33,
+        "exit_code": 0
+      },
+      "observations": []
+    },
+    "d3d12-TestGraphSubmissionFixture": {
+      "log": "b5382063942681541d05b82a9455ad06c2cb6312a386b05b91e7e60998470442",
+      "outer": 0,
+      "report": {
+        "name": "TestGraphSubmissionFixture",
+        "status": "pass",
+        "duration_ms": 0,
+        "exit_code": 0
+      },
+      "observations": []
+    },
+    "d3d12-TestOrdinaryGraphRetirement": {
+      "log": "197fef8a97022be4a231b4f8cdb6724ac2de505fa62d7010e3aaf5afc4aed177",
+      "outer": 0,
+      "report": {
+        "name": "TestOrdinaryGraphRetirement",
+        "status": "pass",
+        "duration_ms": 33,
+        "exit_code": 0
+      },
+      "observations": [
+        "[outcome] status=3 error=0 accepted=1 validate=1 idle=0 deferred=1",
+        "[outcome] status=1 error=0 accepted=0 validate=1 idle=0 deferred=0",
+        "[outcome] status=2 error=8 accepted=0 validate=1 idle=0 deferred=0",
+        "[outcome] status=5 error=10 accepted=0 validate=1 idle=0 deferred=0",
+        "[outcome] status=3 error=0 accepted=1 validate=1 idle=0 deferred=1"
+      ]
+    },
+    "vulkan-TestCSharpStructuredBuffer": {
+      "log": "1dd9e6d00a51484da84576aa6659a5bbda097d5709743cda3b68a72608fbc3af",
+      "outer": 0,
+      "report": {
+        "name": "TestCSharpStructuredBuffer",
+        "status": "pass",
+        "duration_ms": 134,
+        "exit_code": 0
+      },
+      "observations": [
+        "[托管侧] [托管 读数] probe=structuredbuffer mode=normal graph=5 graphSelf=3020825118880 capture=4 captureSelf=2742261999888 window=3 size=320x240 pass=2 submit=0 present=1 exec=1 wait=1 preExec=0 preCapture=0 preStruct=0 preAddBuffer=0 preCreateTexture=0 preUpload=0 preImage=0 preSampler=0 preWait=0 preSetFloat3=0 preSetStruct=0 preSetPassParam=0 preSetBuffer=0 createStruct=1 captureCount=1 createTexture=0 upload=0 addBuffer=2 setFloat3=0 setStruct=0 setPassParam=2 setBuffer=1 setImage=0 setSampler=0  boundBuffer0=sbColors boundBuffer1=sbColors negField=1 negFieldText=ScriptShaderStruct.field：字段不在类型_StructuredColor_的缓冲元数据里：noSuchBufferField bufferReuse=1 bufferSubmits=2 bufferToken=281474976710663 bufferFallback=0 bufferAfterDispose=1 bufferCreateCount=1 expiredBuffer=ScriptRenderBackend.buffer：pass_0_的块_structuredColorBlock_的缓冲_colorStructuredBuffer_已释放",
+        "TestCSharpStructuredBuffer：backend=vulkan mode=normal size=320x240 wait=1 presents=1 passes=2 boundParams=2 bg=(0,255,0,255) center=(255,0,255,255) png=test_output/TestCSharpStructuredBuffer_vulkan_normal.png"
+      ]
+    },
+    "vulkan-TestCSharpTextureSampling": {
+      "log": "16c992b314453883486e9757a4c6b952ff052233971948ee2f205c30d84ff300",
+      "outer": 0,
+      "report": {
+        "name": "TestCSharpTextureSampling",
+        "status": "pass",
+        "duration_ms": 143,
+        "exit_code": 0
+      },
+      "observations": [
+        "[托管侧] [托管 读数] probe=texture mode=normal graph=5 graphSelf=2294874828112 capture=4 captureSelf=2573438856544 window=3 size=320x240 pass=2 submit=0 present=1 exec=1 wait=1 preExec=0 preCapture=0 preStruct=0 preAddBuffer=0 preCreateTexture=0 preUpload=0 preImage=0 preSampler=0 preWait=0 preSetFloat3=0 preSetStruct=0 preSetPassParam=0 preSetBuffer=0 createStruct=1 captureCount=1 createTexture=1 upload=1 addBuffer=1 setFloat3=0 setStruct=0 setPassParam=2 setBuffer=0 setImage=1 setSampler=1  negBytes=1 negField=1 negBytesText=ScriptRenderBackend.rgba：字节数与_GetImageByteSize_不一致：期望_16_字节（RGBA8，宽_2_×_高_2），实际收到_12_字节 negFieldText=ScriptShaderStruct.field：字段不在类型_TextureSampleBlock_的纹理元数据里：noSuchTextureField texture=562949953421319 textureSelf=2573438854864 offsetGraphSelf=2294873506112 boundTexture0=562949953421319 boundTexture1=562949953421319 expiredImage=ScriptRenderBackend.field：pass_0_的块_textureBlock_的纹理_testTexture_已释放",
+        "TestCSharpTextureSampling：backend=vulkan mode=normal size=320x240 wait=1 presents=1 passes=2 boundParams=2 bg=(0,0,255,255) center=(255,255,0,255) png=test_output/TestCSharpTextureSampling_vulkan_normal.png"
+      ]
+    },
+    "vulkan-TestGraphBindings": {
+      "log": "320cf1ab477b0168816cf5c2b153528ec7ef8b5447f037e8b636755869d5a126",
+      "outer": 0,
+      "report": {
+        "name": "TestGraphBindings",
+        "status": "pass",
+        "duration_ms": 14,
+        "exit_code": 0
+      },
+      "observations": []
+    },
+    "vulkan-TestGraphSubmissionFixture": {
+      "log": "b5382063942681541d05b82a9455ad06c2cb6312a386b05b91e7e60998470442",
+      "outer": 0,
+      "report": {
+        "name": "TestGraphSubmissionFixture",
+        "status": "pass",
+        "duration_ms": 0,
+        "exit_code": 0
+      },
+      "observations": []
+    },
+    "vulkan-TestOrdinaryGraphRetirement": {
+      "log": "8867dc5928c4559ce24ac5e30a71f857e001fdf7c8cfdc69f4e25290a5d4f6d1",
+      "outer": 0,
+      "report": {
+        "name": "TestOrdinaryGraphRetirement",
+        "status": "pass",
+        "duration_ms": 40,
+        "exit_code": 0
+      },
+      "observations": [
+        "[outcome] status=3 error=0 accepted=1 validate=1 idle=0 deferred=1",
+        "[outcome] status=1 error=0 accepted=0 validate=1 idle=0 deferred=0",
+        "[outcome] status=2 error=8 accepted=0 validate=1 idle=0 deferred=0",
+        "[outcome] status=5 error=10 accepted=0 validate=1 idle=0 deferred=0",
+        "[outcome] status=3 error=0 accepted=1 validate=1 idle=0 deferred=1"
+      ]
+    }
+  },
+  "retry": {
+    "vulkan-white": {
+      "readback": 10013449288087067395,
+      "frames": 105,
+      "raw": "c12c4df1b13be16ff59367704ca0ab5c55a7daa35941c14734c74a83a4d2697b",
+      "report": "b6fe1502e03c2b6b3342395fd677d6a471f3d2587ae1a5b9a3e723d283696d9d"
+    },
+    "vulkan-red": {
+      "readback": 1647195949247568259,
+      "frames": 105,
+      "raw": "11fbc4776dbe81cf92d61dfb82f2dc45ec7213e73652f5991d32651860e0bd99",
+      "report": "fad27d31e74d792836ece7ddb831f6cf5c3e2f01d08426605c476cb27c134ce7"
+    },
+    "vulkan-reject": {
+      "readback": 1647195949247568259,
+      "frames": 105,
+      "raw": "b15256593a15f079d60ce127304b804eeb99ac7f446e9832fb611e71e568bbed",
+      "report": "57bcf8158a6ce79538fbf2c7d4f9ae3829a0cc71b97c1524ae82989259954193",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          1,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          34,
+          0,
+          100,
+          "Rejected",
+          "Validation",
+          0,
+          0,
+          0
+        ],
+        [
+          35,
+          0,
+          100,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          103,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ]
+      ]
+    },
+    "vulkan-first-reject": {
+      "readback": 10013449288087067395,
+      "frames": 105,
+      "raw": "3f69001b6d91f19dd546f41962c17f2b83bade328812f73497753ae596245990",
+      "report": "d3e070a2bd31f5d55d9c22038079a663249c62fab44934aba32577886319852d",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Rejected",
+          "Validation",
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          34,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          35,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          103,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ]
+      ]
+    },
+    "vulkan-camera-static": {
+      "readback": 5313956683931624115,
+      "frames": 105,
+      "raw": "609acf329e6e5634dbb49ebfd890afd650fc181f63a760699f462b4f07c050c3",
+      "report": "b7cc47c8aa119d3f09095b9091bb86e23b0f1dd1d48c0feaeabae786eba4dc33"
+    },
+    "vulkan-camera": {
+      "readback": 102322551770102515,
+      "frames": 105,
+      "raw": "2a1b76e14f0fee9b668225be82d300a5cf0b6ff08e06e0baeaa78bca5882f28d",
+      "report": "bb2f79e4b383c97d10155e992b0122d9886117da4b5883fec48f9f192292de2a"
+    },
+    "vulkan-camera-reject": {
+      "readback": 102322551770102515,
+      "frames": 105,
+      "raw": "a2ca41a4343c7f74503a3024924add2141ff863966379fff1247a910785e0f9c",
+      "report": "b6fe1502e03c2b6b3342395fd677d6a471f3d2587ae1a5b9a3e723d283696d9d",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          1,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          34,
+          0,
+          1,
+          "Rejected",
+          "Validation",
+          0,
+          0,
+          0
+        ],
+        [
+          35,
+          0,
+          1,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          103,
+          0,
+          1,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ]
+      ]
+    },
+    "vulkan-changes": {
+      "readback": 6991492005115894083,
+      "frames": 105,
+      "raw": "088a52bb34379aa0e4f60c4c64fbd7255ad97d18192293212e6df0ddec093279",
+      "report": "7263dce584bc771241f6b9a8f4f3e2a9d73eba99dc5b29d05372a9f16183be8d"
+    },
+    "vulkan-partial": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "c9d26f19192a3dd0d63af2721bd14e0c241cc4c91dd9cf472d5c29eb4cdb6ff7",
+      "report": "2af86ac4c8d78a06d2607eb6bc7c95cebcbba3ecf5dfd69e5a6942d910c54151",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          1,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          34,
+          0,
+          100,
+          "Partial",
+          "Submit",
+          1,
+          0,
+          0
+        ],
+        [
+          35,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          103,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "vulkan-unknown": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "93526500dfe7e99071fd993d248485b54fd3bcf4f039a46c440a986c931fa6f3",
+      "report": "51ed99bf02226dbc273a483684d758052f692cd0a986996e02cec629609625f6"
+    },
+    "vulkan-device-lost": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "863f35531ef1433ded60def707ce0af4f42285531680bc0c4af64408f66a3238",
+      "report": "046b07fd535200fcd21fbd119884e09f70245cb9c91ec138005c6bea45b07331"
+    },
+    "vulkan-empty": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "c03033210a94816821c8a1ea2fc7ddf1615a6a3e2b5396b0cc8b5863c5778350",
+      "report": "e9a8754c9e11ad25174e12947ab594260ed36dc070342f4814b3efb304c14b9f"
+    },
+    "d3d12-white": {
+      "readback": 10013449288087067395,
+      "frames": 105,
+      "raw": "c12c4df1b13be16ff59367704ca0ab5c55a7daa35941c14734c74a83a4d2697b",
+      "report": "c7048e57c90d83d1374fe9b44e43302dab96b2114b95a47de42b5dc4d716e8e5"
+    },
+    "d3d12-red": {
+      "readback": 1647195949247568259,
+      "frames": 105,
+      "raw": "11fbc4776dbe81cf92d61dfb82f2dc45ec7213e73652f5991d32651860e0bd99",
+      "report": "59c1a9b882bfddfe97a446660d953d18bd31ad3e1fdf105fc84343c8f09684e3"
+    },
+    "d3d12-reject": {
+      "readback": 1647195949247568259,
+      "frames": 105,
+      "raw": "b15256593a15f079d60ce127304b804eeb99ac7f446e9832fb611e71e568bbed",
+      "report": "7c9c4cafd42c4c43ad9511773686c5675da941da1336708089fc01d25acb654b",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          1,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          34,
+          0,
+          100,
+          "Rejected",
+          "Validation",
+          0,
+          0,
+          0
+        ],
+        [
+          35,
+          0,
+          100,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          103,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ]
+      ]
+    },
+    "d3d12-first-reject": {
+      "readback": 10013449288087067395,
+      "frames": 105,
+      "raw": "3f69001b6d91f19dd546f41962c17f2b83bade328812f73497753ae596245990",
+      "report": "f50ba32f968c8c288c80ef7d2682d76f14b48a49d9e01c956e2ad2381d70ee89",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Rejected",
+          "Validation",
+          0,
+          0,
+          0
+        ],
+        [
+          1,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          34,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          35,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          103,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ]
+      ]
+    },
+    "d3d12-camera-static": {
+      "readback": 5313956683931624115,
+      "frames": 105,
+      "raw": "609acf329e6e5634dbb49ebfd890afd650fc181f63a760699f462b4f07c050c3",
+      "report": "33c771905387b3d5d4b9ca5816ec993e2294a13543ad64e0363fa40a1f29a2f4"
+    },
+    "d3d12-camera": {
+      "readback": 102322551770102515,
+      "frames": 105,
+      "raw": "2a1b76e14f0fee9b668225be82d300a5cf0b6ff08e06e0baeaa78bca5882f28d",
+      "report": "032b3c198169c5b2cfbaef3e41724cc3df8314be33c5559d5552484ed336841f"
+    },
+    "d3d12-camera-reject": {
+      "readback": 102322551770102515,
+      "frames": 105,
+      "raw": "a2ca41a4343c7f74503a3024924add2141ff863966379fff1247a910785e0f9c",
+      "report": "873ad92f4c7c52cba5517cec164234d349a267eb114efef7f4fad00ba9ff50de",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          1,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          34,
+          0,
+          1,
+          "Rejected",
+          "Validation",
+          0,
+          0,
+          0
+        ],
+        [
+          35,
+          0,
+          1,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          103,
+          0,
+          1,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ]
+      ]
+    },
+    "d3d12-changes": {
+      "readback": 6991492005115894083,
+      "frames": 105,
+      "raw": "088a52bb34379aa0e4f60c4c64fbd7255ad97d18192293212e6df0ddec093279",
+      "report": "6f4ba580c1a47ccbe5fb1cd7f874ca10387982d2e42279e405052df68d93edfc"
+    },
+    "d3d12-partial": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "c9d26f19192a3dd0d63af2721bd14e0c241cc4c91dd9cf472d5c29eb4cdb6ff7",
+      "report": "f56615ef87aa72c8c425a40339dbb49bc40965a681370004d50aa0b8da3f2194",
+      "columns": "frame,raw,typed,status,error,submissions,published,draws",
+      "samples": [
+        [
+          0,
+          2,
+          101,
+          "Success",
+          "None",
+          1,
+          1,
+          100
+        ],
+        [
+          1,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          100
+        ],
+        [
+          34,
+          0,
+          100,
+          "Partial",
+          "Submit",
+          1,
+          0,
+          0
+        ],
+        [
+          35,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          36,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          37,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          103,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ],
+        [
+          104,
+          0,
+          0,
+          null,
+          null,
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "d3d12-unknown": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "93526500dfe7e99071fd993d248485b54fd3bcf4f039a46c440a986c931fa6f3",
+      "report": "f56615ef87aa72c8c425a40339dbb49bc40965a681370004d50aa0b8da3f2194"
+    },
+    "d3d12-device-lost": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "863f35531ef1433ded60def707ce0af4f42285531680bc0c4af64408f66a3238",
+      "report": "ca0d5d199c5064f818d62b90aec9c71f8db91078877fcef5d1bb821b493b3932"
+    },
+    "d3d12-empty": {
+      "readback": 10941425683806010243,
+      "frames": 105,
+      "raw": "c03033210a94816821c8a1ea2fc7ddf1615a6a3e2b5396b0cc8b5863c5778350",
+      "report": "0297d5593a5af47a5da785d5dcf41d5874412af57f54df6387bacd34c654c3e9"
+    }
+  },
+  "partial": {
+    "out/batch7/b-gated-0/d3d12-TestShaderPartial/test_output/TestShaderPartial.log": {
+      "sha256": "3bf398c4ead84590e08c407df2386e7dcaf1a1e81ec964783e5212b7f5316dd7",
+      "report": [
+        {
+          "name": "TestShaderPartial",
+          "status": "pass",
+          "duration_ms": 177,
+          "exit_code": 0
+        }
+      ],
+      "lines": [
+        "synchronous=false tailVersionExpired=true",
+        "status=4 error=1 direct=1 compute=0 submitted=1 signaled=1 live=true dropped=true pending=true",
+        "typedSnapshotExpired=true allocationRetained=true",
+        "direct=1 pending=true prefix=true suffix=false complete=true retired=true"
+      ]
+    },
+    "out/batch7/b-gated-0/vulkan-TestShaderPartial/test_output/TestShaderPartial.log": {
+      "sha256": "bd2ca2725e7bfa459f6aea609ca1723ae9d9bbac631185213c64f8099ff80e70",
+      "report": [
+        {
+          "name": "TestShaderPartial",
+          "status": "pass",
+          "duration_ms": 121,
+          "exit_code": 0
+        }
+      ],
+      "lines": [
+        "synchronous=false tailVersionExpired=true",
+        "status=4 error=1 direct=1 compute=0 submitted=1 signaled=1 live=true dropped=true pending=true",
+        "typedSnapshotExpired=true allocationRetained=true",
+        "direct=1 pending=true prefix=true suffix=false complete=true retired=true"
+      ]
+    },
+    "out/batch7/b-gated-1/d3d12-TestShaderPartial/test_output/TestShaderPartial.log": {
+      "sha256": "26f22546d69117c3c5c38b923043d1b276e4cdb5173fe0550d5773d917d18dd6",
+      "report": [
+        {
+          "name": "TestShaderPartial",
+          "status": "pass",
+          "duration_ms": 142,
+          "exit_code": 0
+        }
+      ],
+      "lines": [
+        "synchronous=true tailVersionExpired=true",
+        "status=4 error=1 direct=1 compute=0 submitted=1 signaled=1 live=true dropped=true pending=true",
+        "typedSnapshotExpired=true allocationRetained=true",
+        "direct=1 pending=true prefix=true suffix=false complete=true retired=true"
+      ]
+    },
+    "out/batch7/b-gated-1/vulkan-TestShaderPartial/test_output/TestShaderPartial.log": {
+      "sha256": "62dafd7bb0cc3a9dfa98483b0286018ee19b2a24cd3c158ba5da1266b8f51b54",
+      "report": [
+        {
+          "name": "TestShaderPartial",
+          "status": "pass",
+          "duration_ms": 116,
+          "exit_code": 0
+        }
+      ],
+      "lines": [
+        "synchronous=true tailVersionExpired=true",
+        "status=4 error=1 direct=1 compute=0 submitted=1 signaled=1 live=true dropped=true pending=true",
+        "typedSnapshotExpired=true allocationRetained=true",
+        "direct=1 pending=true prefix=true suffix=false complete=true retired=true"
+      ]
+    }
+  }
+}

@@ -1546,3 +1546,7 @@ extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__sched
 	auto* host = cs_script::CSharpHost::s_instance;
 	return host ? host->NewRenderScheduler() : nullptr;
 }
+extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraphWithResult__scheduler()
+{
+	return CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler();
+}

@@ -27,6 +27,24 @@ namespace graphics_backend
 	// 计算 pass 没有名字，用 compute[<原始序号>]。
 	namespace
 	{
+		class BufferUploadRecordingError : public std::runtime_error
+		{
+		public:
+			using std::runtime_error::runtime_error;
+		};
+
+		template<class Record>
+		void RecordCommands(ID3D12GraphicsCommandList7* commandList, Record record)
+		{
+			try { record(commandList); }
+			catch (...)
+			{
+				commandList->Close();
+				throw;
+			}
+			ThrowIfFailed(commandList->Close());
+		}
+
 		// 把设备 tick 换算成纳秒：先除后乘，避免 ticks * 1e9 溢出。frequency 是"每秒 tick 数"。
 		uint64_t TimingTicksToNanoseconds(uint64_t ticks, uint64_t frequency)
 		{
@@ -564,8 +582,6 @@ namespace graphics_backend
 			for (auto& bufferWrites : transferPass.m_BufferDataUploads)
 			{
 				auto& uploadBuffer = bufferWrites.first;
-				auto descriptor = GetDescriptor(owningGraph, uploadBuffer);
-				//registerBufferToLocalResourceManager(bufferWrites.first);
 				passRWState.SetBufferRWState(uploadBuffer
 					, EShaderTypeMask::eNone
 					, EResourceUsage::eCopy
@@ -704,12 +720,19 @@ namespace graphics_backend
 				ID3D12Resource* targetBuffer = resourceManager.GetBufferD3D12Resource(bufferHandle);
 
 				D3D12ConstantSource const* pStruct = cbufferData.second;
-				ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(pStruct->GetCBufferSize());
+				auto const size = pStruct->GetCBufferSize();
+				if (!targetBuffer || !size || size > targetBuffer->GetDesc().Width)
+					throw BufferUploadRecordingError("Missing constant buffer or invalid destination range");
+				ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(size);
+				if (!stagingBuffer || stagingBuffer->GetDesc().Width < size)
+					throw BufferUploadRecordingError("Could not allocate constant buffer staging memory");
 				UINT8* mappedStagingData = nullptr;
 				ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
 				try
 				{
-					pStruct->Upload({ mappedStagingData, pStruct->GetCBufferSize() });
+					if (!mappedStagingData)
+						throw BufferUploadRecordingError("Could not map constant buffer staging memory");
+					pStruct->Upload({ mappedStagingData, size });
 				}
 				catch (...)
 				{
@@ -717,7 +740,7 @@ namespace graphics_backend
 					throw;
 				}
 				stagingBuffer->Unmap(0, nullptr);
-				pCommandList->CopyBufferRegion(targetBuffer, 0, stagingBuffer, 0, pStruct->GetCBufferSize());
+				pCommandList->CopyBufferRegion(targetBuffer, 0, stagingBuffer, 0, size);
 			}
 		}
 
@@ -1875,14 +1898,12 @@ namespace graphics_backend
 			if (executionBatch.releaseBarriers.AnyBarrier())
 			{
 				pDirectCmd = cmdListMgr.DirectCommand();
-				executionBatch.releaseBarriers.ExecuteBarriers(pDirectCmd);
-				pDirectCmd->Close();
+				RecordCommands(pDirectCmd, [&](auto* commands) { executionBatch.releaseBarriers.ExecuteBarriers(commands); });
 			}
 			if (executionBatch.computeReleaseBarriers.AnyBarrier())
 			{
 				pComputeCmd = cmdListMgr.ComputeCommand();
-				executionBatch.computeReleaseBarriers.ExecuteBarriers(pComputeCmd);
-				pComputeCmd->Close();
+				RecordCommands(pComputeCmd, [&](auto* commands) { executionBatch.computeReleaseBarriers.ExecuteBarriers(commands); });
 			}
 		}
 
@@ -1918,16 +1939,18 @@ namespace graphics_backend
 			if (executionBatch.aquireBarriers.AnyBarrier() || executionBatch.cbufferBarriers.AnyBarrier())
 			{
 				pDirectCmd = cmdListMgr.DirectCommand();
-				executionBatch.cbufferBarriers.ExecuteCBufferInitializationBarriers(pDirectCmd, linearMemoryManager, resourceManager);
-				executionBatch.aquireBarriers.ExecuteBarriers(pDirectCmd);
-				pDirectCmd->Close();
+				RecordCommands(pDirectCmd, [&](auto* commands) {
+					executionBatch.cbufferBarriers.ExecuteCBufferInitializationBarriers(commands, linearMemoryManager, resourceManager);
+					executionBatch.aquireBarriers.ExecuteBarriers(commands);
+				});
 			}
 			if (executionBatch.computeAquireBarriers.AnyBarrier() || executionBatch.computeCBufferBarriers.AnyBarrier())
 			{
 				pComputeCmd = cmdListMgr.ComputeCommand();
-				executionBatch.computeCBufferBarriers.ExecuteCBufferInitializationBarriers(pComputeCmd, linearMemoryManager, resourceManager);
-				executionBatch.computeAquireBarriers.ExecuteBarriers(pComputeCmd);
-				pComputeCmd->Close();
+				RecordCommands(pComputeCmd, [&](auto* commands) {
+					executionBatch.computeCBufferBarriers.ExecuteCBufferInitializationBarriers(commands, linearMemoryManager, resourceManager);
+					executionBatch.computeAquireBarriers.ExecuteBarriers(commands);
+				});
 			}
 		}
 
@@ -2125,17 +2148,23 @@ namespace graphics_backend
 				return pComputeCmd;
 			};
 
-			auto closeCommands = [&]()
+			struct CommandRecording
 			{
-				if (pDirectCmd)
+				ID3D12GraphicsCommandList7*& direct;
+				ID3D12GraphicsCommandList7*& compute;
+				bool active = true;
+				~CommandRecording()
 				{
-					pDirectCmd->Close();
+					if (active) Close();
 				}
-				if (pComputeCmd)
+				HRESULT Close()
 				{
-					pComputeCmd->Close();
+					active = false;
+					auto const directResult = direct ? direct->Close() : S_OK;
+					auto const computeResult = compute ? compute->Close() : S_OK;
+					return FAILED(directResult) ? directResult : computeResult;
 				}
-			};
+			} commands{pDirectCmd, pComputeCmd};
 
 			//Rasterize Passes
 			for (int rasterPassID : executeBatch.rasterPassRefs)
@@ -2397,12 +2426,34 @@ namespace graphics_backend
 				{
 					auto&& [targetBufferHandle, dataRef] = bufferUploads;
 					auto pBufferResource = resourceManager.GetBufferD3D12Resource(targetBufferHandle);
+					auto const width = pBufferResource ? pBufferResource->GetDesc().Width : 0;
+					if (!pBufferResource || !dataRef.dataSize || dataRef.dstOffset > width ||
+						dataRef.dataSize > width - dataRef.dstOffset || dataRef.dataSize > SIZE_MAX)
+						throw BufferUploadRecordingError("Missing buffer or invalid destination range");
+
+					void const* pData = dataRef.storage.get();
+					if (!pData && dataRef.copied)
+					{
+						if (dataRef.dataIndex > dataHolder.m_Data.size() ||
+							dataRef.dataSize > dataHolder.m_Data.size() - dataRef.dataIndex)
+							throw BufferUploadRecordingError("Invalid graph upload data range");
+						pData = dataHolder.GetPtr(dataRef.dataIndex);
+					}
+					else if (!pData)
+						pData = dataRef.pData;
+					if (!pData) throw BufferUploadRecordingError("Missing buffer upload source data");
 
 					ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(dataRef.dataSize);
+					if (!stagingBuffer || stagingBuffer->GetDesc().Width < dataRef.dataSize)
+						throw BufferUploadRecordingError("Could not allocate buffer upload staging memory");
 					UINT8* mappedStagingData = nullptr;
 					ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
-					auto pData = dataRef.copied ? dataHolder.GetPtr(dataRef.dataIndex) : dataRef.pData;
-					memcpy(mappedStagingData, pData, dataRef.dataSize);
+					if (!mappedStagingData)
+					{
+						stagingBuffer->Unmap(0, nullptr);
+						throw BufferUploadRecordingError("Could not map buffer upload staging memory");
+					}
+					memcpy(mappedStagingData, pData, static_cast<size_t>(dataRef.dataSize));
 					stagingBuffer->Unmap(0, nullptr);
 
 					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, stagingBuffer, 0, dataRef.dataSize);
@@ -2416,7 +2467,7 @@ namespace graphics_backend
 				pTiming->ResolveRecordedRange(pComputeCmd, EGPUQueueType::eCompute, timingSlotBeginCompute);
 			}
 
-			closeCommands();
+			ThrowIfFailed(commands.Close());
 		}
 
 		void AssignFenceIDs(uint64_t& directFenceCounter
@@ -2503,20 +2554,38 @@ namespace graphics_backend
 		{
 			auto& executeBatch = executeBatchs[executeBatchID];
 			BatchExecutionContext& batchContext = contexts[executeBatchID];
-			batchContext.Record(pBackend
-				, owningGraph
-				, commandListMgr
-				, linearMemoryManager
-				, resourceManager
-				, cpuDescriptorAllocatorSet
-				, resourceHeap
-				, samplerHeap
-				, executeBatch
-				, rasterPassGPUData
-				, computePassGPUData
-				, pFrameContext
-				, externalCopies
-				, pTiming);
+			try
+			{
+				batchContext.Record(pBackend
+					, owningGraph
+					, commandListMgr
+					, linearMemoryManager
+					, resourceManager
+					, cpuDescriptorAllocatorSet
+					, resourceHeap
+					, samplerHeap
+					, executeBatch
+					, rasterPassGPUData
+					, computePassGPUData
+					, pFrameContext
+					, externalCopies
+					, pTiming);
+			}
+			catch (BufferUploadRecordingError const&)
+			{
+				result.Fail(GraphError::Recording);
+				throw;
+			}
+			catch (HrException const&)
+			{
+				result.Fail(GraphError::Recording);
+				throw;
+			}
+			catch (std::bad_alloc const&)
+			{
+				result.Fail(GraphError::Recording);
+				throw;
+			}
 		}
 
 		FrameLocalFences& frameLocalFences = pFrameContext->GetResourceManager().GetFrameLocalFences();
@@ -2549,7 +2618,16 @@ namespace graphics_backend
 		for (auto& range : executionRanges.ranges)
 		{
 			graph_probe::Span submit(CA_GRAPH_STAGE("submit"));
-			range.Submit(pBackend, frameLocalFences, *pFrameContext, result);
+			try
+			{
+				range.Submit(pBackend, frameLocalFences, *pFrameContext, result);
+			}
+			catch (...)
+			{
+				// Preserve a more specific wait or signal failure already set by Submit.
+				result.Fail(GraphError::Submit);
+				throw;
+			}
 		}
 
 	}
@@ -2618,6 +2696,15 @@ namespace graphics_backend
 			FrameContext& frame;
 			~RecordingScope() { frame.DropRecording(); }
 		} recording{ *m_CurrentFrameContext };
+
+		for (auto const& pass : owningGraph.GetDataTransfers())
+			for (auto const& [target, data] : pass.m_BufferDataUploads)
+				if (target.IsIntternal() && !owningGraph.GetBufferManager().GetDescriptor(target.GetKey()))
+				{
+					CA_LOG_ERR("D3D12 buffer upload to {}: destination was not allocated", target.GetName());
+					result.Fail(GraphError::Recording);
+					return;
+				}
 
 		auto& frameBoundResourceManager = m_CurrentFrameContext->GetResourceManager();
 
@@ -2691,6 +2778,14 @@ namespace graphics_backend
 		m_LocalResourceManager.AllocateAliasedResources(executionBatchs.size(), imageLifeTimes, bufferLifeTimes
 			, cbufferLifeTimes, m_ConstantBufferManager);
 		m_LocalResourceManager.CommitAliasedResources();
+		for (auto const& pass : owningGraph.GetDataTransfers())
+			for (auto const& [target, data] : pass.m_BufferDataUploads)
+				if (!m_LocalResourceManager.GetBufferD3D12Resource(target))
+				{
+					CA_LOG_ERR("D3D12 buffer upload to {}: missing native destination", target.GetName());
+					result.Fail(GraphError::Recording);
+					return;
+				}
 		//为资源创建 descriptor
 		//TODO:似乎不用在这里构建Resource View，在下面做
 		//m_LocalResourceManager.PrepareResourceDescriptors(descriptorAllocatorSet);
@@ -2825,7 +2920,6 @@ namespace graphics_backend
 		}
 		catch (...)
 		{
-			result.Fail(GraphError::Submit);
 			GetApp()->SignalGraphQueues(*m_CurrentFrameContext, result);
 			finishBorrow();
 			throw;

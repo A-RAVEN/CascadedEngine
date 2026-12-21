@@ -456,6 +456,13 @@ SHARED_VALUE_TYPES = {
     "GPUTimingCapabilities": ["public struct GPUTimingCapabilities"],
     "EShaderResourceAccess": ["public enum EShaderResourceAccess : byte"],
     "EBufferUsage": ["public enum EBufferUsage : ushort"],
+    "GraphStatus": ["public enum GraphStatus : byte", "Unknown = 0,", "Empty = 1,", "Rejected = 2,",
+                    "Success = 3,", "Partial = 4,", "Failed = 5,", "DeviceLost = 6,"],
+    "GraphError": ["public enum GraphError : byte", "None = 0,", "Submit = 1,", "Signal = 2,",
+                   "Wait = 3,", "Timeout = 4,", "DeviceLost = 5,", "Present = 6,", "Acquire = 7,",
+                   "Validation = 8,", "Unknown = 9,", "Recording = 10,"],
+    "GraphExecutionOutcome": ["[StructLayout(LayoutKind.Sequential)]", "public struct GraphExecutionOutcome",
+                              "public GraphStatus status;", "public GraphError error;", "public uint submissions;"],
     "EGPUQueueType": ["public enum EGPUQueueType : uint"],
     "ETextureAccessType": ["public enum ETextureAccessType : byte"],
     # 2.4（D12）：WindowHandle::GetSizeSafe 的纯标量记录

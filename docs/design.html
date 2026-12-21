@@ -1056,6 +1056,18 @@ world.Read&lt;Pose, Geometry, Outline&gt;(
 <tr><td>在 CPU 读像素或直接复用外部存储</td><td>读回时保留目标内存并等待读回令牌。直接改写 GPU 正在访问的存储前，用 <code>WaitIdle()</code> 等显式操作确认完成。</td></tr>
 </tbody></table>
 <p>每次图执行占用一个上下文，后端优先取已空闲的上下文。池满时可能等待旧工作。Vulkan 缺少时间线或呈现所需的安全证明时，采用同步兼容路径。显式计时、截图和宿主已有的 <code>WaitIdle()</code> 仍可能等待。提交部分失败后保留已经入队的资源，不会重播整张图。</p>
+<h4>独立上传后，何时可以更新缓存？</h4>
+<p>假设一组物体从白色改为红色。把新数据复制进自建的上传图，调用一次 <code>frame.Device.ExecuteGraphWithResult(upload)</code>。C++ 对应的调用是 <code>backend.ExecuteGraphWithResult(scheduler, upload)</code>。结果只描述这一次调用。下面的 C# 片段适用于有写入的批次，空批次跳过提交。</p>
+<pre><code>var result = frame.Device.ExecuteGraphWithResult(upload);
+bool accepted = result.status == GraphStatus.Success
+             &amp;&amp; result.error == GraphError.None
+             &amp;&amp; result.submissions &gt; 0;</code></pre>
+<table><thead><tr><th>结果</th><th>Mesh3D 如何处理</th></tr></thead><tbody>
+<tr><td>全部接纳</td><td>一起发布字节、几何身份、相机和物体值，再向视口图录入绘制。上传图可释放。后端持有在途资源并安排同一缓冲的先写后读，无需在两张图中间调用 WaitIdle。</td></tr>
+<tr><td>零提交，Rejected / Validation 或 Failed / Recording</td><td>跳过本次依赖绘制，报告诊断。继续保留白色的缓存，下次输入仍为红色时会重传。成功后静态场景不再重复上传。</td></tr>
+<tr><td>部分提交、未知、设备丢失或非空写入意外返回 Empty</td><td>隔离本次缓存并停止该渲染器继续提交。即便场景改回白色，部分缓冲也可能已经变红。等待后端恢复，由所有者重建渲染器和资源。</td></tr>
+</tbody></table>
+<p><code>submissions</code> 是实际入队的次数。一批里的多条写入可能只提交一次。GPU 完成与 CPU 读回仍遵守各自的同步规则。已有 <code>ExecuteGraph</code> 入口继续可用，两种入口任选其一。</p>
 <h3 id="viewport-retirement">同一张纹理什么时候可以重写？</h3>
 <p>游戏窗口把颜色写入一张中间纹理，复制图读取它并呈现。编辑器把预览写到面板的目标纹理，再由 ImGui 采样。宿主按这个顺序安排提交。工程若需要历史画面，可以显式创建另一张纹理，分别声明读写。</p>
 <p>例如，预览图 A 写入纹理 X，合成图 B 读取 X，下次预览图 C 还要写 X。必须先提交 B 或明确放弃这次读取，再提交 C。若 UI 只拿到了 X，后端还不知道 B 要读它。等待 A 完成也无法替 B 保留之前的内容。截图由调用者等到读回令牌完成后再使用数据。</p>

@@ -102,7 +102,16 @@ namespace graphics_backend
 
 	enum class GraphError : uint8_t
 	{
-		None, Submit, Signal, Wait, Timeout, DeviceLost, Present, Acquire, Validation, Unknown
+		None, Submit, Signal, Wait, Timeout, DeviceLost, Present, Acquire, Validation, Unknown, Recording
+	};
+
+	// Queue-independent view for ordinary submissions. Success means accepted,
+	// not completed. A default constructed result carries no proof of submission.
+	struct GraphExecutionOutcome
+	{
+		GraphStatus status = GraphStatus::Unknown;
+		GraphError error = GraphError::None;
+		uint32_t submissions = 0;
 	};
 
 	// A per-call snapshot. Completion here covers submitted commands only.
@@ -119,6 +128,11 @@ namespace graphics_backend
 		uint32_t completedMask = 0;
 		uint32_t presentAttempts = 0;
 		uint32_t presentSuccesses = 0;
+
+		GraphExecutionOutcome Outcome() const noexcept
+		{
+			return { status, error, submissions };
+		}
 
 		void Submitted(EGPUQueueType queue)
 		{
@@ -150,6 +164,8 @@ namespace graphics_backend
 				status = GraphStatus::DeviceLost;
 			else if (submissions)
 				status = GraphStatus::Partial;
+			else if (reason == GraphError::Unknown)
+				status = GraphStatus::Unknown;
 			else
 				status = reason == GraphError::Validation ? GraphStatus::Rejected : GraphStatus::Failed;
 		}

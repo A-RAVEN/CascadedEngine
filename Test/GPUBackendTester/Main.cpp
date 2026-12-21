@@ -141,6 +141,10 @@ extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraph__sched
 {
 	return nullptr;
 }
+extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraphWithResult__scheduler()
+{
+	return CAInject__graphics_backend__CRenderBackend__ExecuteGraph__scheduler();
+}
 // 编号常量来自登记表头（唯一来源仍是 interface-ids.lock）。
 #include "BindingRegistry.Bindings.h"
 // 脚本渲染用例的原生核对通道（csharp-native-direct-binding 4.1）：桥退役后不再 include 适配层私有头，

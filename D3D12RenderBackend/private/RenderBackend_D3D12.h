@@ -258,7 +258,7 @@ namespace graphics_backend
 		std::shared_ptr<CPUDescriptorAllocatorSet> m_DescriptorAllocatorSet;
 
 		GPUFrameManager m_GPUFrameManager;
-		bool m_GraphSubmissionFailed = false;
+		GraphError m_GraphExecutionFailure = GraphError::None;
 		bool m_GraphClosing = false;
 		uint64_t m_GraphGeneration = 0;
 		std::recursive_mutex m_GraphSubmissionMutex;

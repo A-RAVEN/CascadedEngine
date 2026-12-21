@@ -28,14 +28,19 @@ internal static class MeshPressure
 
     internal static int Frame { get; private set; } = -1;
     internal static int RawUploads, TypedUploads, Draws, TypedDraws, Idle, Returned, Committed;
+    internal static int Status, Error;
+    internal static uint Submissions;
 
     private static void Position(float offset)
     {
         for (int i = 0; i < Count; ++i)
-            scene.Entities[i].Transform.Position = SceneValues.Vec(
-                -.9f + (i % Columns + .5f + offset) * 1.8f / Columns,
-                -.9f + (i / Columns + .5f) * 1.8f / Rows, .4f);
+            Position(i, offset);
     }
+
+    private static void Position(int i, float offset) =>
+        scene.Entities[i].Transform.Position = SceneValues.Vec(
+            -.9f + (i % Columns + .5f + offset) * 1.8f / Columns,
+            -.9f + (i / Columns + .5f) * 1.8f / Rows, .4f);
 
     internal static Scene Start(Scene input)
     {
@@ -65,8 +70,11 @@ internal static class MeshPressure
             Position(Frame % 2 == 0 ? .12f : -.12f);
         if (Frame is >= 39 and <= 54) material.Albedo = new Vector4(1, Frame % 2, 0, 1);
         if (Frame is >= 55 and <= 70) material.Albedo = new Vector4(Frame % 2, 1, 0, 1);
+        if (Frame is 71 or 72) Position(0, Frame == 71 ? .12f : -.12f);
 
         RawUploads = TypedUploads = Draws = TypedDraws = Idle = Returned = Committed = 0;
+        Status = Error = -1;
+        Submissions = 0;
         Array.Clear(Times);
         allocated = GC.GetAllocatedBytesForCurrentThread();
         timestamp = Stopwatch.GetTimestamp();
@@ -86,11 +94,11 @@ internal static class MeshPressure
         Mark(Stage.Release);
         long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         Lines[Frame + 1] = FormattableString.Invariant(
-            $"{Frame},{RawUploads},{TypedUploads},{Draws},{TypedDraws},{Idle},{Returned},{Committed},{bytes},")
+            $"{Frame},{RawUploads},{TypedUploads},{Draws},{TypedDraws},{Idle},{Returned},{Committed},{Status},{Error},{Submissions},{bytes},")
             + string.Join(",", Times);
         if (Frame == FrameCount - 1)
         {
-            Lines[0] = "frame,raw,typed,draws,typedDraws,idle,returned,commit,allocated," +
+            Lines[0] = "frame,raw,typed,draws,typedDraws,idle,returned,commit,status,error,submissions,allocated," +
                 "setup,sync,collect,snapshot,prepare,schedule,execute,wait,publish,group,batches,rast,release";
             File.WriteAllLines(Output, Lines);
             File.WriteAllText(Output + ".freq", Stopwatch.Frequency.ToString(CultureInfo.InvariantCulture));

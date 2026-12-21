@@ -28,6 +28,7 @@ namespace Cascaded.Samples.Mesh3D
         private int generation = -1;
         private int GeometryUploads, MeshReads;
         private Vector3 m_ClearColor;
+        private string uploadFailure;
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
             Matrix4x4 Model, Vector4 Tint, Material Binding);
@@ -45,7 +46,7 @@ namespace Cascaded.Samples.Mesh3D
         {
             internal Gfx.GPUBuffer Buffer;
             internal byte[] Bytes;
-            internal float[] ImmutableMesh;
+            internal Array ImmutableMesh;
             public void Dispose() => Buffer?.Dispose();
         }
 
@@ -78,6 +79,11 @@ namespace Cascaded.Samples.Mesh3D
 
         public bool Render(ViewportFrame frame)
         {
+            if (uploadFailure is string failure)
+            {
+                frame.Diagnostic = failure;
+                return false;
+            }
             var scene = frame.GetSceneSnapshot();
             if (generation != frame.DocumentGeneration)
             {
@@ -107,7 +113,7 @@ namespace Cascaded.Samples.Mesh3D
                 if (draws.Count == 0 && shaderFailure) throw new SceneRenderException(diagnostic);
                 frame.Diagnostic = diagnostic;
             }
-            Update(frame, draws, view.ViewProjection(frame.Width, frame.Height));
+            if (!Update(frame, draws, view.ViewProjection(frame.Width, frame.Height))) return false;
             if (frame.Purpose == ViewportPurpose.Game && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
                 Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_PROBE") == "1" ||
                 Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1"))
@@ -222,91 +228,147 @@ namespace Cascaded.Samples.Mesh3D
             return draws;
         }
 
-        private void Update(ViewportFrame frame, List<Draw> draws, Matrix4x4 viewProjection)
+        private bool Update(ViewportFrame frame, List<Draw> draws, Matrix4x4 viewProjection)
         {
             var used = new HashSet<BufferKey>();
-            var writes = new List<(BufferEntry Entry, byte[] Bytes, bool Geometry)>();
-            var typedWrites = new List<(Action<Gfx.GPUGraph> Schedule, Action Commit)>();
-            void UpdateBuffer(BufferKey key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
+            var writes = new List<(BufferKey Key, BufferEntry Entry, byte[] Bytes, bool Geometry, bool New, BufferEntry Replaced)>();
+            var typedWrites = new List<(Action<Gfx.GPUGraph> Schedule, Action Commit, Action Invalidate)>();
+            var meshes = new List<(BufferEntry Vertices, BufferEntry Indices, float[] VertexData, uint[] IndexData)>();
+            var pending = new List<IDisposable>();
+
+            BufferEntry UpdateBuffer(BufferKey key, ReadOnlySpan<byte> bytes, uint stride, EBufferUsage usage)
             {
-                if (!used.Add(key)) return;
-                if (!buffers.TryGetValue(key, out var entry) || entry.Buffer.GetDescriptor().count * stride != (ulong)bytes.Length)
+                if (!used.Add(key)) return null;
+                buffers.TryGetValue(key, out var previous);
+                var entry = previous;
+                bool replace = entry == null || entry.Buffer.GetDescriptor().count * stride != (ulong)bytes.Length;
+                if (replace)
                 {
                     var buffer = frame.Device.CreateGPUBuffer(usage | EBufferUsage.eDataDst, (ulong)bytes.Length / stride, stride);
-                    entry?.Dispose();
-                    buffers[key] = entry = new BufferEntry { Buffer = buffer };
+                    entry = new BufferEntry { Buffer = buffer };
+                    pending.Add(entry);
                 }
-                if (bytes.SequenceEqual(entry.Bytes)) return;
-                writes.Add((entry, bytes.ToArray(), usage == EBufferUsage.eVertexBuffer));
+                if (!bytes.SequenceEqual(entry.Bytes))
+                    writes.Add((key, entry, bytes.ToArray(), usage == EBufferUsage.eVertexBuffer, replace, replace ? previous : null));
+                return entry;
             }
 
             void UpdateTyped<T>(BufferKey key, Dictionary<BufferKey, TypedEntry<T>> cache, T value,
                 Func<Gfx.CRenderBackend, string, ulong, Gfx.ShaderBuffer<T>> create) where T : unmanaged
             {
                 if (!used.Add(key)) return;
-                if (!cache.TryGetValue(key, out var entry))
-                    cache[key] = entry = new TypedEntry<T>(create(frame.Device, key.Type.Library, 1));
+                bool created = !cache.TryGetValue(key, out var entry);
+                if (created)
+                {
+                    entry = new TypedEntry<T>(create(frame.Device, key.Type.Library, 1));
+                    pending.Add(entry);
+                }
                 if (entry.Uploaded is T previous && previous.Equals(value)) return;
-                typedWrites.Add((graph => graph.ScheduleData(entry.Buffer, [value]), () => entry.Uploaded = value));
+                typedWrites.Add((graph => graph.ScheduleData(entry.Buffer, [value]), () =>
+                {
+                    if (created) cache.Add(key, entry);
+                    entry.Uploaded = value;
+                }, () => entry.Uploaded = null));
             }
 
-            foreach (var draw in draws)
+            void Prepare()
             {
-                var vertices = new BufferKey(draw.Geometry);
-                var indices = new BufferKey("indices:" + draw.Geometry);
-                if (buffers.TryGetValue(vertices, out var cached) && ReferenceEquals(cached.ImmutableMesh, draw.Vertices))
-                {
-                    used.Add(vertices);
-                    used.Add(indices);
-                }
-                else
-                {
-                    UpdateBuffer(vertices, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), Mesh.VertexStride, EBufferUsage.eVertexBuffer);
-                    UpdateBuffer(indices, MemoryMarshal.AsBytes(draw.Indices.AsSpan()), sizeof(uint), EBufferUsage.eIndexBuffer);
-                }
-                var cameraKey = draw.Binding.Camera;
-                var objectKey = draw.Binding.ObjectData(draw.Id);
-                if (draw.Binding.Legacy == null)
-                {
-                    UpdateTyped(cameraKey, cameras, CameraData.Create(viewProjection), SceneParams.CreateCamera);
-                    UpdateTyped(objectKey, objects, SceneObject.Create(draw.Model, draw.Tint), SceneParams.CreateObjectData);
-                }
-                else
-                {
-                    var view = SceneColor.CameraData.Create(viewProjection);
-                    UpdateBuffer(cameraKey, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref view, 1)),
-                        SceneColor.CameraData.Stride, EBufferUsage.eStructuredBuffer);
-                    var data = SceneColor.SceneObject.Create(draw.Model, draw.Tint);
-                    UpdateBuffer(objectKey, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
-                        SceneColor.SceneObject.Stride, EBufferUsage.eStructuredBuffer);
-                }
-            }
-            if (writes.Count > 0 || typedWrites.Count > 0)
-            {
-                // Only cache data after the independent upload graph has completed.
-                using var upload = Gfx.GPUGraph.Create();
-                foreach (var write in writes)
-                    upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(write.Entry.Buffer), write.Bytes, 0, true);
-                foreach (var write in typedWrites) write.Schedule(upload);
-                frame.Device.ExecuteGraph(upload);
-                frame.Device.WaitIdle();
-                foreach (var write in typedWrites) write.Commit();
-                foreach (var write in writes)
-                {
-                    write.Entry.Bytes = write.Bytes;
-                    if (write.Geometry) ++GeometryUploads;
-                }
                 foreach (var draw in draws)
                 {
-                    if (!draw.Geometry.StartsWith("mesh:", StringComparison.Ordinal)) continue;
-                    var mesh = buffers[new(draw.Geometry)];
-                    mesh.ImmutableMesh = draw.Vertices;
-                    mesh.Bytes = null;
-                    buffers[new("indices:" + draw.Geometry)].Bytes = null;
+                    var vertices = new BufferKey(draw.Geometry);
+                    if (!used.Contains(vertices))
+                    {
+                        var indices = new BufferKey("indices:" + draw.Geometry);
+                        if (buffers.TryGetValue(vertices, out var vertex) && ReferenceEquals(vertex.ImmutableMesh, draw.Vertices) &&
+                            buffers.TryGetValue(indices, out var index) && ReferenceEquals(index.ImmutableMesh, draw.Indices))
+                        {
+                            used.Add(vertices);
+                            used.Add(indices);
+                        }
+                        else
+                        {
+                            vertex = UpdateBuffer(vertices, MemoryMarshal.AsBytes(draw.Vertices.AsSpan()), Mesh.VertexStride, EBufferUsage.eVertexBuffer);
+                            index = UpdateBuffer(indices, MemoryMarshal.AsBytes(draw.Indices.AsSpan()), sizeof(uint), EBufferUsage.eIndexBuffer);
+                            if (draw.Geometry.StartsWith("mesh:", StringComparison.Ordinal))
+                                meshes.Add((vertex, index, draw.Vertices, draw.Indices));
+                        }
+                    }
+
+                    var cameraKey = draw.Binding.Camera;
+                    var objectKey = draw.Binding.ObjectData(draw.Id);
+                    if (draw.Binding.Legacy == null)
+                    {
+                        UpdateTyped(cameraKey, cameras, CameraData.Create(viewProjection), SceneParams.CreateCamera);
+                        UpdateTyped(objectKey, objects, SceneObject.Create(draw.Model, draw.Tint), SceneParams.CreateObjectData);
+                    }
+                    else
+                    {
+                        var view = SceneColor.CameraData.Create(viewProjection);
+                        UpdateBuffer(cameraKey, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref view, 1)),
+                            SceneColor.CameraData.Stride, EBufferUsage.eStructuredBuffer);
+                        var data = SceneColor.SceneObject.Create(draw.Model, draw.Tint);
+                        UpdateBuffer(objectKey, MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)),
+                            SceneColor.SceneObject.Stride, EBufferUsage.eStructuredBuffer);
+                    }
                 }
+            }
+
+            try
+            {
+                Prepare();
+                if (writes.Count > 0 || typedWrites.Count > 0)
+                {
+                    using var upload = Gfx.GPUGraph.Create();
+                    foreach (var write in writes)
+                        upload.ScheduleData(Gfx.BufferHandle.FromGPUBuffer(write.Entry.Buffer), write.Bytes, 0, true);
+                    foreach (var write in typedWrites) write.Schedule(upload);
+                    var outcome = frame.Device.ExecuteGraphWithResult(upload);
+                    if (outcome.status != Gfx.GraphStatus.Success || outcome.error != Gfx.GraphError.None || outcome.submissions == 0)
+                    {
+                        string diagnostic = $"Mesh3D upload failed: {outcome.status}/{outcome.error}/{outcome.submissions}";
+                        bool safe = outcome.submissions == 0 &&
+                            (outcome.status == Gfx.GraphStatus.Rejected && outcome.error == Gfx.GraphError.Validation ||
+                             outcome.status == Gfx.GraphStatus.Failed && outcome.error == Gfx.GraphError.Recording);
+                        if (!safe)
+                        {
+                            uploadFailure = diagnostic + "; renderer requires recreation";
+                            foreach (var write in writes)
+                            {
+                                write.Entry.Bytes = null;
+                                write.Entry.ImmutableMesh = null;
+                            }
+                            foreach (var write in typedWrites) write.Invalidate();
+                        }
+                        frame.Diagnostic = uploadFailure ?? diagnostic;
+                        return false;
+                    }
+
+                    // The backend retains submitted work and orders later draws on these same buffers.
+                    foreach (var write in typedWrites) write.Commit();
+                    foreach (var write in writes)
+                    {
+                        if (write.New) buffers[write.Key] = write.Entry;
+                        write.Entry.Bytes = write.Bytes;
+                        if (write.Geometry) ++GeometryUploads;
+                    }
+                    foreach (var mesh in meshes)
+                    {
+                        mesh.Vertices.ImmutableMesh = mesh.VertexData;
+                        mesh.Vertices.Bytes = null;
+                        mesh.Indices.ImmutableMesh = mesh.IndexData;
+                        mesh.Indices.Bytes = null;
+                    }
+                    pending.Clear();
+                    foreach (var write in writes) write.Replaced?.Dispose();
+                }
+            }
+            finally
+            {
+                foreach (var entry in pending) entry.Dispose();
             }
             AddView(frame, draws, typedWrites.Count);
             ReleaseUnused(used);
+            return true;
         }
 
         private void AddView(ViewportFrame frame, List<Draw> draws, int typedUploads)

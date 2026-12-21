@@ -51,6 +51,23 @@ internal static partial class GraphBuilderProbe
         internal void Prepare()
         {
             using var device = Open();
+            // Dispose each submitted graph immediately. Alternate named owners
+            // in both orders and ensure a zero-work call never inherits a result.
+            using (var probe = Storage(device, 4))
+            {
+                using (var write = device.CreateRecordingGraph())
+                {
+                    write.ScheduleData(BufferHandle.FromGPUBuffer(probe), new byte[] { red, 1, 2, 3 }, 0, true);
+                    var accepted = device.ExecuteGraphWithResult(write);
+                    if (accepted.status != GraphStatus.Success || accepted.error != GraphError.None || accepted.submissions != 1)
+                        throw new InvalidOperationException($"Upload on {name}: {accepted.status}/{accepted.error}/{accepted.submissions}");
+                }
+                using var empty = device.CreateRecordingGraph();
+                var result = device.ExecuteGraphWithResult(empty);
+                if (result.status != GraphStatus.Empty || result.error != GraphError.None || result.submissions != 0)
+                    throw new InvalidOperationException($"Empty on {name}: {result.status}/{result.error}/{result.submissions}");
+                EngineLog.Write($"[outcome] {name} managed accepted=1 empty=0");
+            }
             var frame = new DualFrame();
             frames.Add(frame);
             var desc = new GPUTextureDescriptor

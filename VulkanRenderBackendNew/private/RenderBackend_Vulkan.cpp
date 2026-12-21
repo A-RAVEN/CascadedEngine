@@ -626,15 +626,10 @@ namespace graphics_backend
 
 	void RenderBackend_Vulkan::ExecuteGraph(TaskScheduler* scheduler, castl::shared_ptr<GPUGraph> const& graph)
 	{
-		(void)scheduler;
-		std::unique_lock lock(m_GraphExecutionMutex);
-		auto const result = ExecuteGraphImpl(graph, lock, CanDeferGraph(graph), nullptr, true);
+		auto const result = ExecuteGraphDeferred(scheduler, graph);
 		if (result.Failed())
 			CA_LOG_WARN("Vulkan ordinary graph failed: status={}, error={}, accepted={}",
 				static_cast<int>(result.status), static_cast<int>(result.error), result.submissions);
-#ifndef NDEBUG
-		lastOrdinaryGraphResult = result;
-#endif
 	}
 
 	GraphSubmissionResult RenderBackend_Vulkan::ExecuteGraphTracked(
@@ -650,7 +645,11 @@ namespace graphics_backend
 	{
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
-		return ExecuteGraphImpl(graph, lock, CanDeferGraph(graph));
+		auto const result = ExecuteGraphImpl(graph, lock, CanDeferGraph(graph), nullptr, true);
+#ifndef NDEBUG
+		lastOrdinaryGraphResult = result;
+#endif
+		return result;
 	}
 
 	ExternalTextureCapabilities RenderBackend_Vulkan::QueryExternalTextures() const
@@ -919,7 +918,23 @@ namespace graphics_backend
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
 		GraphSubmissionResult result;
-		if (!m_Device || m_Released || !graph || !ValidateShaderGraph(this, *graph))
+		if (!graph)
+		{
+			result.Fail(GraphError::Validation);
+			return result;
+		}
+		if (m_GraphExecutionFailure != GraphError::None)
+		{
+			result.Fail(m_GraphExecutionFailure);
+			if (result.status != GraphStatus::DeviceLost) result.status = GraphStatus::Rejected;
+			return result;
+		}
+		if (!m_Device || m_Released)
+		{
+			result.Fail(GraphError::Acquire);
+			return result;
+		}
+		if (!ValidateShaderGraph(this, *graph))
 		{
 			result.Fail(GraphError::Validation);
 			return result;
@@ -949,7 +964,10 @@ namespace graphics_backend
 				result.Fail(GraphError::DeviceLost);
 			}
 			else if (m_GraphExecutionFailure != GraphError::None)
+			{
+				result.Fail(m_GraphExecutionFailure);
 				result.status = GraphStatus::Rejected;
+			}
 			else
 				result.Fail(retired == GPUWaitStatus::Timeout ? GraphError::Timeout : GraphError::Wait);
 			return result;
@@ -981,12 +999,6 @@ namespace graphics_backend
 		catch (vk::DeviceLostError const&)
 		{
 			executor->Submission().Fail(GraphError::DeviceLost);
-		}
-		catch (std::invalid_argument const& error)
-		{
-			CA_LOG_ERR("Vulkan graph execution rejected: {}", error.what());
-			auto& submission = executor->Submission();
-			submission.Fail(borrowed || !submission.submissions ? GraphError::Validation : GraphError::Unknown);
 		}
 		catch (std::exception const& error)
 		{

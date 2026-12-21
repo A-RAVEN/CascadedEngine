@@ -265,6 +265,8 @@
 			uint32_t contextWaits = 0;
 			uint32_t batchWaits = 0;
 			uint32_t deferredSubmits = 0;
+			uint32_t validations = 0;
+			uint32_t idle = 0;
 		};
 		static thread_local Observation* active = nullptr;
 		struct Uninstall
@@ -279,6 +281,8 @@
 			if (name == "contextWait") ++active->contextWaits;
 			if (name == "batchWait") ++active->batchWaits;
 			if (name == "deferredSubmit") ++active->deferredSubmits;
+			if (name == "validate") ++active->validations;
+			if (name == "idle") ++active->idle;
 		});
 #ifndef NDEBUG
 		auto lastResult = reinterpret_cast<void (*)(GraphSubmissionResult*) noexcept>(
@@ -526,6 +530,51 @@
 			require(ok && CenterPixelRGBA(pixels, size, size) == std::array<uint8_t, 4>{0,0,expected[i],255},
 				"ordinary texture readback mismatch for frame " + std::to_string(i));
 		}
+		// The public outcome is a projection of one submission. Use the ordinary
+		// probe only for the call count, never to obtain the status being tested.
+		auto run = [&](castl::shared_ptr<GPUGraph> graph, GraphStatus status, GraphError error, uint32_t count) {
+			Observation observed;
+			active = &observed;
+			auto const result = backend.ExecuteGraphWithResult(scheduler.get(), graph);
+			active = nullptr;
+			graph.reset();
+			std::cout << "[outcome] status=" << int(result.status) << " error=" << int(result.error)
+				<< " accepted=" << result.submissions << " validate=" << observed.validations
+				<< " idle=" << observed.idle << " deferred=" << observed.deferredSubmits << std::endl;
+			require(result.status == status && result.error == error && result.submissions == count,
+				"unexpected per-call submission outcome");
+			require(observed.validations == 1 && !observed.idle, "duplicate execution or device idle");
+		};
+		auto destination = backend.CreateGPUBuffer(GPUBufferDescriptor::Create(4, 4),
+			EBufferUsage::eStructuredBuffer | EBufferUsage::eDataSrc | EBufferUsage::eDataDst);
+		auto writes = [&](uint32_t value, bool invalidRange) {
+			auto graph = castl::make_shared<GPUGraph>();
+			for (uint32_t offset : {0u, 4u, 8u, 12u})
+			{
+				uint32_t word = value + offset;
+				graph->ScheduleData(BufferHandle(destination), &word, sizeof(word), offset, true);
+			}
+			if (invalidRange)
+				graph->ScheduleData(BufferHandle(destination), &value, sizeof(value), 16, true);
+			return graph;
+		};
+		auto verify = [&](uint32_t value) {
+			std::array<uint32_t, 4> actual{};
+			auto token = backend.Readback(BufferHandle(destination),
+				std::span<uint8_t>(reinterpret_cast<uint8_t*>(actual.data()), sizeof(actual)));
+			require(bool(token), "outcome readback rejected");
+			token->Wait();
+			require(actual == std::array<uint32_t, 4>{value, value+4, value+8, value+12},
+				"valid writes were lost or a failed upload leaked into the destination");
+		};
+		run(writes(11, false), GraphStatus::Success, GraphError::None, 1);
+		verify(11);
+		run(castl::make_shared<GPUGraph>(), GraphStatus::Empty, GraphError::None, 0);
+		run(invalid, GraphStatus::Rejected, GraphError::Validation, 0);
+		run(writes(52, true), GraphStatus::Failed, GraphError::Recording, 0);
+		verify(11);
+		run(writes(37, false), GraphStatus::Success, GraphError::None, 1);
+		verify(37);
 		std::cout << "[ordinary] all " << frames << " snapshots and retired texture references verified" << std::endl;
 	}
 

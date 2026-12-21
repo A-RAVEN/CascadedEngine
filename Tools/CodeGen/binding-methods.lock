@@ -439,6 +439,7 @@ graphics_backend::CRenderBackend	forward	152	live	ReleaseTargetHandle	ReleaseTar
 graphics_backend::CRenderBackend	forward	160	live	CreateRecordingGraph	CreateRecordingGraph	graphics_backend::CRenderBackend::CreateRecordingGraph() -> std::shared_ptr<graphics_backend::GPUGraph>
 graphics_backend::CRenderBackend	forward	168	live	CreateDeclaredShaderStruct	CreateDeclaredShaderStruct	graphics_backend::CRenderBackend::CreateDeclaredShaderStruct(const cacore::NameHash &,const cacore::NameHash &,const cacore::NameHash &,const void *,unsigned long long) -> std::shared_ptr<graphics_backend::ShaderStruct>
 graphics_backend::CRenderBackend	forward	176	live	CreateShaderBuffer	CreateShaderBuffer	graphics_backend::CRenderBackend::CreateShaderBuffer(const std::shared_ptr<graphics_backend::ShaderStruct> &,const cacore::NameHash &,unsigned long long) -> std::shared_ptr<graphics_backend::GPUBuffer>
+graphics_backend::CRenderBackend	forward	184	live	ExecuteGraphWithResult	ExecuteGraphWithResult	graphics_backend::CRenderBackend::ExecuteGraphWithResult(thread_management::TaskScheduler *,const std::shared_ptr<graphics_backend::GPUGraph> &) -> graphics_backend::GraphExecutionOutcome
 graphics_backend::GPUBuffer	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode
 graphics_backend::GPUBuffer	forward	16	live	LastErrorText	LastErrorText	@LastErrorText
 graphics_backend::GPUBuffer	forward	24	live	ResolveHandle	ResolveHandle	@ResolveHandle
