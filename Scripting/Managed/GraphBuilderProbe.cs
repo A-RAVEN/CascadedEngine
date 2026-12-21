@@ -31,6 +31,7 @@ internal static partial class GraphBuilderProbe
         modules.Get<Action<CRenderBackend, GPUGraph, GPUGraph>>()(device.Native, writer, matrices);
         RecordParameterGraph(modules, device.Native);
         VerifyRejectedRecords(graphs[2]);
+        VerifySnapshotLifetime(device.Native);
         VerifyRecorder(device.Native, targets[0].Image);
         VerifyUploads();
         MeasureUploads();
@@ -39,6 +40,7 @@ internal static partial class GraphBuilderProbe
         EngineLog.Write($"[托管 读数] probe=generated-graph graphSelf={graphs[0].NativeSelf} " +
             $"extraGraphSelf={graphs[1].NativeSelf} snapshotGraphSelf={graphs[2].NativeSelf} " +
             $"uploadSelf={uploads.NativeSelf} namesSelf={names.NativeSelf} parameterSelf={parameterGraph.NativeSelf} " +
+            $"sharedParameterSelf={sharedParameterGraph.NativeSelf} " +
             $"typedSelf={typed.NativeSelf} writerSelf={writer.NativeSelf} matricesSelf={matrices.NativeSelf}");
     }
 
@@ -277,6 +279,10 @@ internal static partial class GraphBuilderProbe
         parameterGraph = null;
         foreach (var output in parameterOutputs) output?.Dispose();
         Array.Clear(parameterOutputs);
+        sharedParameterGraph?.Dispose();
+        sharedParameterGraph = null;
+        sharedParameterOutput?.Dispose();
+        sharedParameterOutput = null;
         names?.Dispose();
         names = null;
         uploads?.Dispose();

@@ -282,6 +282,7 @@ def generate(directory: Path):
             extensions.append(f'''        public static GPUGraph {ROOTS[owner]}(this GPUGraph graph, {owner} record)
         {{
             ArgumentNullException.ThrowIfNull(record);
+            using var replay = record.Buffer.EnterReplay();
             record.Buffer.ValidateDestination(graph);
             try {{ SubmitRaw(graph, {compute}, record.Encode()); }}
             finally {{ GC.KeepAlive(record); }}

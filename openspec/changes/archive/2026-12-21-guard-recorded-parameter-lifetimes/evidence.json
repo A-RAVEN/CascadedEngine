@@ -1,0 +1,668 @@
+{
+  "vulkan": {
+    "queue": {
+      "log": "out/batch7/a-gates/vulkan-TestShaderVersions/test_output/TestShaderVersions.log",
+      "sha256": "a236c30957c49e62a8ebdacc960665ce1c0f2a660b6a5b3bd45c928040ab8061",
+      "extracts": [
+        "[TestShaderVersions] vulkan id=7 direct=74 pending=true mask=3 alive=true timeout=false then complete",
+        "[TestShaderVersions] vulkan frozen draw and dispatch held pending, released after completion",
+        "[TestShaderVersions] vulkan id=7 retired mask=0",
+        "[TestShaderVersions] d3d12 id=7 direct=110 pending=true mask=3 alive=true timeout=false then complete",
+        "[TestShaderVersions] d3d12 frozen draw and dispatch held pending, released after completion",
+        "[TestShaderVersions] d3d12 id=7 retired mask=0"
+      ]
+    },
+    "native_exit": 0,
+    "native_report": [
+      {
+        "name": "TestShaderVersions",
+        "status": "pass",
+        "duration_ms": 1302,
+        "exit_code": 0
+      }
+    ],
+    "generated": {
+      "log": "out/batch7/a-graphs-final/combined-vulkan.log",
+      "sha256": "4b39836e71f134dfc0b284694bffda0ab8fab37ba4fd2b66fb409e3b45f0bb0d",
+      "extracts": [
+        "[托管侧] [graph-params] shared-parent replayed after collecting first parent and child builder",
+        "[托管侧] [snapshot] capture admitted, closing, drained=1,2, late=0",
+        "[托管侧] [snapshot] replay admitted, closing, drained=1,2, late=0",
+        "[托管侧] [snapshot] return admitted, closing, drained=1,2, late=0",
+        "[托管侧] [snapshot] parents=2 finalizer=0 drain=1 close=0",
+        "[托管侧] [snapshot] native=281474976711464,281474976711461 rollback=1 close=1 late=0 reused=1 fault=1",
+        "[graph-params] shared-parent rgba=255,37,0,255"
+      ],
+      "report": [
+        {
+          "name": "TestGeneratedGraph",
+          "status": "pass",
+          "duration_ms": 160,
+          "exit_code": 0
+        }
+      ]
+    },
+    "dual": {
+      "log": "out/batch7/a-dual-final/vulkan.log",
+      "sha256": "57dcdda267fe129ba15a244f2e329573ee27dda07bedd4aaf6d7e1598147fbc0",
+      "extracts": [
+        "[托管侧] [托管 读数] probe=dual-invalidate defaultOwner=0 oldDisposed=1",
+        "[托管侧] [托管 读数] probe=dual-survive firstGraph=1409891340640 firstTarget=1409889450192 firstStride=160 defaultOwner=0 oldDisposed=1"
+      ],
+      "report": [
+        {
+          "name": "TestMultiBackendParameters",
+          "status": "pass",
+          "duration_ms": 446,
+          "exit_code": 0
+        }
+      ]
+    },
+    "wait": {
+      "status": "pass",
+      "outer_exit": 0,
+      "outer_exit_hex": "0x00000000",
+      "report_state": "pass",
+      "report": [
+        {
+          "name": "TestViewportGraphs",
+          "status": "pass",
+          "duration_ms": 1358488,
+          "exit_code": 0
+        }
+      ],
+      "release_steps": [
+        "1/4 参数结构表面对象",
+        "2/4 纹理表面对象",
+        "3/4 图 → 离屏目标",
+        "4/4 后端表面对象",
+        "释放完成"
+      ],
+      "shutdown_results": [
+        0
+      ],
+      "frames": 105,
+      "capture_frame": 37,
+      "pixel_hash": 10085549716503950723,
+      "errors": [],
+      "backend": "vulkan",
+      "objects": 10000,
+      "wait": true,
+      "timing": "coarse",
+      "timeout_seconds": 1500,
+      "elapsed_seconds": 1365.125,
+      "sum": {
+        "draws": 1050000,
+        "typedDraws": 1050000,
+        "raw": 2,
+        "typed": 650001,
+        "idle": 65,
+        "commit": 65,
+        "returned": 65
+      },
+      "files": {
+        "a-pressure/run-bwpj9izz/vulkan-wait/rows.csv": "f15e9971321a3557a44d3d2c5fc11d890caa1c19e1d77f6a646bc1e8bec62971",
+        "a-pressure/run-bwpj9izz/vulkan-wait/report.json": "42f897c8fee46e3f644b89a1602bfdb2fbc5755f0201f0612f3f3058895991ea",
+        "a-pressure/run-bwpj9izz/vulkan-wait/host.log": "efaf35799d3887700a40f2d9809254281418796295bd0bcb003572f9351d5282",
+        "a-pressure/run-bwpj9izz/vulkan-wait/test_output/TestViewportGraphs.log": "24251ca9ddecf50af8829978056bfa5ae291218d78717ae693f8153ef22cc555"
+      }
+    },
+    "skip": {
+      "status": "pass",
+      "outer_exit": 0,
+      "outer_exit_hex": "0x00000000",
+      "report_state": "pass",
+      "report": [
+        {
+          "name": "TestViewportGraphs",
+          "status": "pass",
+          "duration_ms": 1061089,
+          "exit_code": 0
+        }
+      ],
+      "release_steps": [
+        "1/4 参数结构表面对象",
+        "2/4 纹理表面对象",
+        "3/4 图 → 离屏目标",
+        "4/4 后端表面对象",
+        "释放完成"
+      ],
+      "shutdown_results": [
+        0
+      ],
+      "frames": 105,
+      "capture_frame": 37,
+      "pixel_hash": 10085549716503950723,
+      "errors": [],
+      "backend": "vulkan",
+      "objects": 10000,
+      "wait": false,
+      "timing": "coarse",
+      "timeout_seconds": 1500,
+      "elapsed_seconds": 1068.063,
+      "sum": {
+        "draws": 1050000,
+        "typedDraws": 1050000,
+        "raw": 2,
+        "typed": 650001,
+        "idle": 0,
+        "commit": 65,
+        "returned": 65
+      },
+      "files": {
+        "a-pressure/run-bwpj9izz/vulkan-skip-wait/rows.csv": "057195c1691a9f0d837d8bf58f8ef02971f3a3230bf36b3f636676816b4b1b79",
+        "a-pressure/run-bwpj9izz/vulkan-skip-wait/report.json": "0cc3c3c9e923ead826fb404820c0ee778e5e098b8c8a7e33e644ff9e1dcd5705",
+        "a-pressure/run-bwpj9izz/vulkan-skip-wait/host.log": "72bc33a1d5039d5b9c66d07cf540ee328c7920d9d5e651050594e60677754e39",
+        "a-pressure/run-bwpj9izz/vulkan-skip-wait/test_output/TestViewportGraphs.log": "f5e87769c68fd19492e11fb9eb46c9fe421028a412233329b5094ddd5da74b6a"
+      }
+    }
+  },
+  "d3d12": {
+    "queue": {
+      "log": "out/batch7/a-gates/d3d12-TestShaderVersions/test_output/TestShaderVersions.log",
+      "sha256": "ec272a9de025843b1f460312f6c8a96c7f5b06c213f52f1e28df6398e0c8c27d",
+      "extracts": [
+        "[TestShaderVersions] d3d12 id=7 direct=74 pending=true mask=3 alive=true timeout=false then complete",
+        "[TestShaderVersions] d3d12 frozen draw and dispatch held pending, released after completion",
+        "[TestShaderVersions] d3d12 id=7 retired mask=0",
+        "[TestShaderVersions] vulkan id=7 direct=110 pending=true mask=3 alive=true timeout=false then complete",
+        "[TestShaderVersions] vulkan frozen draw and dispatch held pending, released after completion",
+        "[TestShaderVersions] vulkan id=7 retired mask=0"
+      ]
+    },
+    "native_exit": 0,
+    "native_report": [
+      {
+        "name": "TestShaderVersions",
+        "status": "pass",
+        "duration_ms": 1220,
+        "exit_code": 0
+      }
+    ],
+    "generated": {
+      "log": "out/batch7/a-graphs-final/combined-d3d12.log",
+      "sha256": "9602d11b9a1dd2f7def8a638c4f9678247d966f4f177399a806a8c17f8289898",
+      "extracts": [
+        "[托管侧] [graph-params] shared-parent replayed after collecting first parent and child builder",
+        "[托管侧] [snapshot] capture admitted, closing, drained=1,2, late=0",
+        "[托管侧] [snapshot] replay admitted, closing, drained=1,2, late=0",
+        "[托管侧] [snapshot] return admitted, closing, drained=1,2, late=0",
+        "[托管侧] [snapshot] parents=2 finalizer=0 drain=1 close=0",
+        "[托管侧] [snapshot] native=281474976711464,281474976711461 rollback=1 close=1 late=0 reused=1 fault=1",
+        "[graph-params] shared-parent rgba=255,37,0,255"
+      ],
+      "report": [
+        {
+          "name": "TestGeneratedGraph",
+          "status": "pass",
+          "duration_ms": 215,
+          "exit_code": 0
+        }
+      ]
+    },
+    "dual": {
+      "log": "out/batch7/a-dual-final/d3d12.log",
+      "sha256": "a9650db627bf21755dbf4f3801c65144ea614a6358bc52c20966fe029372df6c",
+      "extracts": [
+        "[托管侧] [托管 读数] probe=dual-invalidate defaultOwner=0 oldDisposed=1",
+        "[托管侧] [托管 读数] probe=dual-survive firstGraph=2856134223632 firstTarget=2856050647472 firstStride=140 defaultOwner=0 oldDisposed=1"
+      ],
+      "report": [
+        {
+          "name": "TestMultiBackendParameters",
+          "status": "pass",
+          "duration_ms": 396,
+          "exit_code": 0
+        }
+      ]
+    },
+    "wait": {
+      "status": "pass",
+      "outer_exit": 0,
+      "outer_exit_hex": "0x00000000",
+      "report_state": "pass",
+      "report": [
+        {
+          "name": "TestViewportGraphs",
+          "status": "pass",
+          "duration_ms": 43535,
+          "exit_code": 0
+        }
+      ],
+      "release_steps": [
+        "1/4 参数结构表面对象",
+        "2/4 纹理表面对象",
+        "3/4 图 → 离屏目标",
+        "4/4 后端表面对象",
+        "释放完成"
+      ],
+      "shutdown_results": [
+        0
+      ],
+      "frames": 105,
+      "capture_frame": 37,
+      "pixel_hash": 7346525848951370867,
+      "errors": [],
+      "backend": "d3d12",
+      "objects": 1000,
+      "wait": true,
+      "timing": "coarse",
+      "timeout_seconds": 1500,
+      "elapsed_seconds": 45.344,
+      "sum": {
+        "draws": 105000,
+        "typedDraws": 105000,
+        "raw": 2,
+        "typed": 65001,
+        "idle": 65,
+        "commit": 65,
+        "returned": 65
+      },
+      "files": {
+        "a-pressure/run-bwpj9izz/d3d12-wait/rows.csv": "836f38348aca475c381c83b77ba3d0123835bef05406433efc2cefb1c1a8ddbb",
+        "a-pressure/run-bwpj9izz/d3d12-wait/report.json": "3cc1f71c7dfa01d422e8d61b62f541d9a8ff72d72e96d52e94666a8b606251db",
+        "a-pressure/run-bwpj9izz/d3d12-wait/host.log": "c7c9f59c88e78b382a0265ef57f06e357c62c70ffba5276b2579fb6219a674cc",
+        "a-pressure/run-bwpj9izz/d3d12-wait/test_output/TestViewportGraphs.log": "b2510ec85041235b7c3759dcb4da27b2930d485f08444e192ccabbd61a43062b"
+      }
+    },
+    "skip": {
+      "status": "pass",
+      "outer_exit": 0,
+      "outer_exit_hex": "0x00000000",
+      "report_state": "pass",
+      "report": [
+        {
+          "name": "TestViewportGraphs",
+          "status": "pass",
+          "duration_ms": 44088,
+          "exit_code": 0
+        }
+      ],
+      "release_steps": [
+        "1/4 参数结构表面对象",
+        "2/4 纹理表面对象",
+        "3/4 图 → 离屏目标",
+        "4/4 后端表面对象",
+        "释放完成"
+      ],
+      "shutdown_results": [
+        0
+      ],
+      "frames": 105,
+      "capture_frame": 37,
+      "pixel_hash": 7346525848951370867,
+      "errors": [],
+      "backend": "d3d12",
+      "objects": 1000,
+      "wait": false,
+      "timing": "coarse",
+      "timeout_seconds": 1500,
+      "elapsed_seconds": 45.813,
+      "sum": {
+        "draws": 105000,
+        "typedDraws": 105000,
+        "raw": 2,
+        "typed": 65001,
+        "idle": 0,
+        "commit": 65,
+        "returned": 65
+      },
+      "files": {
+        "a-pressure/run-bwpj9izz/d3d12-skip-wait/rows.csv": "c6fe4d84d7ec3d430634d384e6ba68ea5588db2888e297d0fa3b01ad5506c8f0",
+        "a-pressure/run-bwpj9izz/d3d12-skip-wait/report.json": "bdb795c31f139240e13f57d1a1707da78b9b4b2abe3d9719feb41a650137848a",
+        "a-pressure/run-bwpj9izz/d3d12-skip-wait/host.log": "bc78e5db9a3995ecfda868827e6d104ab1d05cf143828bc9f9f666901bdc9b48",
+        "a-pressure/run-bwpj9izz/d3d12-skip-wait/test_output/TestViewportGraphs.log": "8335da07fe14caf7de4e11febd87e3d8013bedf53cf4f9959900889c854fcf96"
+      }
+    }
+  },
+  "census": {
+    "no-0": {
+      "sha256": "91be4e51a629f0b322074ff0de210251db06715d7ec58736bf4d74c75061ffd5",
+      "peak": 3000,
+      "last": [
+        {
+          "id": 1,
+          "tick": 105,
+          "phase": "drain",
+          "issued": 104000,
+          "queued": 103000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 1000,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 77,
+          "gen1": 50,
+          "gen2": 25,
+          "elapsed": 364069
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "end",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 2000,
+          "returned": 1000,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "before",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 2000,
+          "returned": 1000,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "after",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 2000,
+          "live": 0,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        }
+      ]
+    },
+    "no-1": {
+      "sha256": "a3bb5d6cd94da6012c46d2cffaab50fdc6063f13bb5f39c93726f1102df5d1b1",
+      "peak": 3000,
+      "last": [
+        {
+          "id": 1,
+          "tick": 105,
+          "phase": "drain",
+          "issued": 104000,
+          "queued": 103000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 1000,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 77,
+          "gen1": 50,
+          "gen2": 25,
+          "elapsed": 449967
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "end",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 2000,
+          "returned": 1000,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "before",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 2000,
+          "returned": 1000,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "after",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 2000,
+          "live": 0,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        }
+      ]
+    },
+    "yes-0": {
+      "sha256": "b48271b5c4555937da5a85a8e2949c090981ba25ab8fba8601e67b29e74df375",
+      "peak": 3000,
+      "last": [
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "before",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 2000,
+          "returned": 1000,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "extra",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 104000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 1000,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "forced",
+          "issued": 105000,
+          "queued": 105000,
+          "drained": 105000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 0,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 79,
+          "gen1": 52,
+          "gen2": 27,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "after",
+          "issued": 105000,
+          "queued": 105000,
+          "drained": 105000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 0,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 79,
+          "gen1": 52,
+          "gen2": 27,
+          "elapsed": 0
+        }
+      ]
+    },
+    "yes-1": {
+      "sha256": "2cced8474538b465e2e1a422f6508f247a23ee1ece01647f9c0192caca54daec",
+      "peak": 3000,
+      "last": [
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "before",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 103000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 2000,
+          "returned": 1000,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "extra",
+          "issued": 105000,
+          "queued": 104000,
+          "drained": 104000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 1000,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 78,
+          "gen1": 51,
+          "gen2": 26,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "forced",
+          "issued": 105000,
+          "queued": 105000,
+          "drained": 105000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 0,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 79,
+          "gen1": 52,
+          "gen2": 27,
+          "elapsed": 0
+        },
+        {
+          "id": 1,
+          "tick": 106,
+          "phase": "after",
+          "issued": 105000,
+          "queued": 105000,
+          "drained": 105000,
+          "discarded": 0,
+          "closed": 0,
+          "live": 0,
+          "returned": 0,
+          "quarantine": 0,
+          "active": 0,
+          "gen0": 79,
+          "gen1": 52,
+          "gen2": 27,
+          "elapsed": 0
+        }
+      ]
+    }
+  },
+  "shutdown_fix": {
+    "out/batch7/a-graphs-fixed/combined-d3d12.log": {
+      "sha256": "fe2f042f8d50f8ec9b523aa362a159c25231329a25fe945e9fd102a7621f7b0b",
+      "extracts": [
+        "[CSharpHost] 托管 Shutdown 返回 0"
+      ]
+    },
+    "out/batch7/a-graphs-fixed/combined-vulkan.log": {
+      "sha256": "dfa1be6690f83e379c8486ca0abc19ecf97e030be717b793ac271083c2c89084",
+      "extracts": [
+        "[CSharpHost] 托管 Shutdown 返回 0"
+      ]
+    },
+    "out/batch7/a-dual-fixed/d3d12.log": {
+      "sha256": "b7ec3695bd1623d7f2130c4697b4861c2442c5b52a032e46cd412a587651dc27",
+      "extracts": [
+        "[CSharpHost] 托管 Shutdown 返回 0"
+      ]
+    },
+    "out/batch7/a-dual-fixed/vulkan.log": {
+      "sha256": "fc8ac075f83b8b18b07e843169929378c9624dee5f8d747ea875585e6a3195f9",
+      "extracts": [
+        "[CSharpHost] 托管 Shutdown 返回 0"
+      ]
+    },
+    "out/batch7/a-fault/check2/host.log": {
+      "sha256": "f9cd2d53fc2c73442ae16f101c1518f107475883626dfd25787b30be7feb48fe",
+      "extracts": [
+        "fault-test start bound",
+        "fault-test end failures=1 later=1 closed=True api=True backend=True tables=True owners=0 keepAlive=0",
+        "Managed shutdown failed: System.InvalidOperationException: Snapshot close failed",
+        " ---> System.InvalidOperationException: MAT07A_INJECT",
+        "[CSharpHost] 托管 Shutdown 返回 4"
+      ]
+    }
+  }
+}

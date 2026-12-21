@@ -298,7 +298,7 @@ namespace graph_fixture
             dispatch.shaderStructs.at(CANAME("computeParams")) != nullptr, "compute entry or block");
     }
 
-    void CheckParameters(TestContext& ctx, Graph const& graph)
+    void CheckParameters(TestContext& ctx, Graph const& graph, Graph const& sharedParents)
     {
         auto const& passes = graph->GetComputePasses();
         Require(graph->GetDataTransfers().size() == 1 && passes.size() == 2 &&
@@ -316,12 +316,20 @@ namespace graph_fixture
         }
         auto& backend = *ctx.pGPUBackend;
         auto scheduler = ctx.pThreadManager->NewScheduler();
+        constexpr Pixel recordedRed{255, 37, 0, 255}, recordedBlue{0, 103, 255, 255};
         auto submit = [&](Graph const& work) {
             auto result = graphics_backend::ExecuteGraphDeferred(backend, scheduler.get(), work);
             Require(result.status == GraphStatus::Success && !result.Failed() && result.submissions &&
                 (result.IsComplete() || (result.deferred && !result.points.Empty() &&
                     graphics_backend::WaitGraphPoints(backend, result.points, 10000000000ULL) == GPUWaitStatus::Complete)),
                 "managed parameter graph failed to submit or complete");
+        };
+        auto read = [&](BufferHandle const& output) {
+            Pixel actual{};
+            auto readback = backend.Readback(output, actual);
+            Require(bool(readback), "missing managed snapshot readback");
+            readback->Wait();
+            return actual;
         };
         for (int run = 0; run < 2; ++run)
         {
@@ -333,11 +341,8 @@ namespace graph_fixture
             submit(graph);
             for (size_t i = 0; i < 4; ++i)
             {
-                Pixel actual{};
-                auto readback = backend.Readback(uploads[i].first, actual);
-                Require(bool(readback), "missing managed snapshot readback");
-                readback->Wait();
-                auto expected = i % 2 ? Pixel{0, 103, 255, 255} : Pixel{255, 37, 0, 255};
+                auto actual = read(uploads[i].first);
+                auto expected = i % 2 ? recordedBlue : recordedRed;
                 std::string detail = std::string("api=") + (i < 2 ? "setter" : "dictionary") +
                     " run=" + std::to_string(run) + " output=" + std::to_string(i % 2) +
                     " rgba=" + std::to_string(actual[0]) + "," + std::to_string(actual[1]) +
@@ -346,6 +351,22 @@ namespace graph_fixture
                 Require(actual == expected, "wrong snapshot " + detail);
             }
         }
+
+        auto const& sharedPasses = sharedParents->GetComputePasses();
+        Require(sharedParents->GetDataTransfers().size() == 1 && sharedPasses.size() == 1 &&
+            sharedPasses.front().dispatchs.size() == 1, "missing surviving parent dispatch");
+        auto const& sharedUploads = sharedParents->GetDataTransfers().front().m_BufferDataUploads;
+        auto const& sharedDispatch = sharedPasses.front().dispatchs.front();
+        Require(sharedUploads.size() == 3 && sharedUploads.front().first.GetExternalManagedBuffer() &&
+            sharedDispatch.m_ShaderInfo.path.Get() == "Shaders/Test/TestSnapshot" &&
+            sharedDispatch.x == 1 && sharedDispatch.y == 1 && sharedDispatch.z == 1,
+            "invalid surviving parent output or kernel");
+        submit(sharedParents);
+        auto actual = read(sharedUploads.front().first);
+        std::string detail = "shared-parent rgba=" + std::to_string(actual[0]) + "," +
+            std::to_string(actual[1]) + "," + std::to_string(actual[2]) + "," + std::to_string(actual[3]);
+        std::cout << "[graph-params] " << detail << std::endl;
+        Require(actual == recordedRed, "wrong snapshot " + detail);
     }
 
     Images Execute(TestContext& ctx, Graph const& graph, bool mixed, char const* origin, bool snapshot = false)
@@ -459,7 +480,7 @@ void TestGeneratedGraph(TestContext& ctx)
         copied(group.m_BufferDataUploads, (1ULL << 33) + 24, {19,23,29,31}), "span upload content or offset changed");
     std::cout << "[graph-upload] verified span copies after GC" << std::endl;
     CheckHandleNames(*borrow("namesSelf"));
-    CheckParameters(ctx, borrow("parameterSelf"));
+    CheckParameters(ctx, borrow("parameterSelf"), borrow("sharedParameterSelf"));
     shader_upload_tests::CheckMatrices(*borrow("matricesSelf"), ctx.backendName == "vulkan");
     shader_upload_tests::Check(*borrow("writerSelf"), ctx.backendName == "vulkan");
     {

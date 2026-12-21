@@ -358,6 +358,7 @@ namespace Scripting.Managed
         public static int Shutdown()
         {
             Profiler.PublishState(0, 0);
+            Exception snapshotFailure = null;
             try
             {
                 ScriptTaskBridge.StopAdmission();
@@ -382,6 +383,10 @@ namespace Scripting.Managed
                 Editor.ImGuiEditorShell.Shutdown();
                 // 关闭顺序（csharp-render-texture-sampling 任务 3.1）：参数结构 → 纹理 → 图 → 离屏目标
                 // → 后端表面。纹理排在参数结构之后：结构持纹理引用，先放持有者。
+                // A failed native return is quarantined by its session. Still
+                // unregister callbacks and close every independent host surface.
+                try { CloseSnapshotOwners(); }
+                catch (Exception ex) { snapshotFailure = ex; }
                 LogShutdownStep("1/4 参数结构表面对象");
                 UserScript.ReleaseShaderStructSurfaces();
                 LogShutdownStep("2/4 纹理表面对象");
@@ -429,17 +434,28 @@ namespace Scripting.Managed
                 s_editorResourceFacadeFailed = false;
                 s_editorResourceFacadeError = string.Empty;
                 s_api = null;
-                return Ok;
+                return snapshotFailure == null ? Ok : ReportShutdownFailure(snapshotFailure);
             }
             catch (Exception ex)
             {
-                s_lastError = "Shutdown 抛异常：" + ex.GetType().Name + ": " + ex.Message;
-                return ErrException;
+                // Cleanup may have failed before the normal barrier. No late native
+                // releases are allowed after this callback returns to CSharpHost.
+                try { CloseSnapshotOwners(); }
+                catch (Exception drain) { ex = new AggregateException(ex, drain); }
+                if (snapshotFailure != null) ex = new AggregateException(snapshotFailure, ex);
+                return ReportShutdownFailure(ex);
             }
             finally
             {
                 Profiler.Unbind();
             }
+        }
+
+        private static int ReportShutdownFailure(Exception error)
+        {
+            Console.Error.WriteLine("Managed shutdown failed: " + error);
+            s_lastError = "Shutdown 抛异常：" + error.GetType().Name + ": " + error.Message;
+            return ErrException;
         }
 
         [UnmanagedCallersOnly]
@@ -454,6 +470,7 @@ namespace Scripting.Managed
                 }
 
                 RefreshRenderBackend();
+                RefreshSnapshotOwners();
                 GameAssembly.CollectRetired();
                 ManagedProfilerProbe.Run();
 
@@ -1160,6 +1177,7 @@ namespace Scripting.Managed
             s_gameSession.ReleaseSurfaces();
             Editor.ImGuiEditorShell.FinishPlay();
             s_gameSession.CloseWindow();
+            defaultOwner = 0;
             s_renderTablesBound = false;
             if (s_renderBackend != null)
             {
@@ -1468,6 +1486,61 @@ namespace Scripting.Managed
             return self;
         }
 
+        // The host serializes registration changes between ticks. Names can alias
+        // the current backend. Replacing a script does not end a binding session.
+        private static readonly System.Collections.Generic.Dictionary<nint, SnapshotSession> snapshotOwners = new();
+        private static readonly System.Collections.Generic.Dictionary<string, nint> namedOwners = new();
+        private static nint defaultOwner;
+
+        internal static void ReleaseSnapshot(ShaderStructLease lease)
+        {
+            // The mutable source can be long gone. Use an independent, call-local
+            // error key rather than clearing its error slot or sharing a null key.
+            int key = 0;
+            lease.ReleaseSelf = &key;
+            try { lease.Dispose(); }
+            finally { lease.ReleaseSelf = null; }
+        }
+
+        private static CRenderBackend BindOwner(void* self, string name)
+        {
+            var id = (nint)self;
+            if (!snapshotOwners.TryGetValue(id, out var session))
+                snapshotOwners.Add(id, session = new SnapshotSession(ReleaseSnapshot));
+            if (name == null) defaultOwner = id;
+            else namedOwners[name] = id;
+            return new CRenderBackend(new CRenderBackendLease { Self = self, Snapshots = session });
+        }
+
+        private static void RefreshSnapshotOwners()
+        {
+            foreach (var (name, id) in namedOwners)
+                if ((nint)LookupRenderBackend(name, bind: false) != id) namedOwners.Remove(name);
+            foreach (var (id, session) in snapshotOwners)
+            {
+                if (id == defaultOwner || namedOwners.ContainsValue(id)) session.Drain();
+                else
+                {
+                    session.Close();
+                    snapshotOwners.Remove(id);
+                }
+            }
+        }
+
+        private static void CloseSnapshotOwners()
+        {
+            Exception first = null;
+            foreach (var session in snapshotOwners.Values)
+            {
+                try { session.Close(); }
+                catch (Exception error) { first ??= error; }
+            }
+            defaultOwner = 0;
+            namedOwners.Clear();
+            snapshotOwners.Clear();
+            if (first != null) throw new InvalidOperationException("Snapshot close failed", first);
+        }
+
         internal static CRenderBackend OpenNamedRenderBackend(string name)
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
@@ -1475,7 +1548,7 @@ namespace Scripting.Managed
             if (self == null) return null;
             if (!s_renderTablesBound && !BindRenderTargetTables())
                 throw new InvalidOperationException(s_renderBindError);
-            return new CRenderBackend(new CRenderBackendLease { Self = self });
+            return BindOwner(self, name);
         }
 
         // Registry changes are published between ticks, before the native owner is destroyed.
@@ -1486,6 +1559,7 @@ namespace Scripting.Managed
             void* current = LookupRenderBackend(null, bind: false);
             if (current == s_renderBackend.Native.NativeSelf.ToPointer()) return;
             var previous = s_renderBackend;
+            defaultOwner = 0;
             s_renderTablesBound = false;
             s_renderBackend = null;
             try
@@ -1524,8 +1598,7 @@ namespace Scripting.Managed
                 return;
             }
             if (!BindRenderTargetTables()) return;
-            s_renderBackend = new ScriptRenderBackend(
-                new CRenderBackend(new CRenderBackendLease { Self = backendInstance }));
+            s_renderBackend = new ScriptRenderBackend(BindOwner(backendInstance, null));
             s_renderTablesBound = true;
             s_renderBindError = string.Empty;
             LogLine($"[托管侧 渲染] 后端 + 五张目标类型表已绑定（后端实例 {(long)backendInstance}）");

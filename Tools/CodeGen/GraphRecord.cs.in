@@ -8,6 +8,141 @@ using Scripting.Generated.Bindings.GraphicsBackend;
 
 namespace Scripting.Generated.Bindings.GraphicsBackend
 {
+    // One per native backend binding generation. The live set holds only native
+    // credentials, never a builder, captured managed resource or project assembly.
+    internal sealed class SnapshotSession
+    {
+        private readonly HashSet<ShaderStructLease> live = new();
+        private readonly Queue<ShaderStructLease> returned = new();
+        private readonly Action<ShaderStructLease> release;
+        private readonly object gate = new();
+        private int active;
+        private bool closing, closed;
+        private Exception fault;
+        private List<ShaderStructLease> quarantine;
+
+        internal SnapshotSession(Action<ShaderStructLease> release)
+        {
+            this.release = release ?? throw new ArgumentNullException(nameof(release));
+        }
+
+        internal readonly struct Use(SnapshotSession owner) : IDisposable
+        {
+            public void Dispose()
+            {
+                if (owner == null) return;
+                lock (owner.gate)
+                {
+                    if (--owner.active == 0 && owner.closing) System.Threading.Monitor.PulseAll(owner.gate);
+                }
+            }
+        }
+
+        internal Use Enter()
+        {
+            lock (gate)
+            {
+                if (closing) throw new ObjectDisposedException(nameof(SnapshotSession));
+                if (fault != null) throw new InvalidOperationException("Snapshot release failed", fault);
+                ++active;
+                return new Use(this);
+            }
+        }
+
+        // Called under an admission spanning Snapshot, token encoding and rollback.
+        internal void Register(ShaderStructLease lease)
+        {
+            lock (gate)
+            {
+                if (active == 0 || !live.Add(lease)) throw new InvalidOperationException("Invalid snapshot registration");
+            }
+        }
+
+        internal void Return(ShaderStructLease lease)
+        {
+            lock (gate)
+            {
+                // A late finalizer has no work. Close owns all remaining leases.
+                if (!closing && live.Contains(lease)) returned.Enqueue(lease);
+            }
+        }
+
+        private void Release(ShaderStructLease lease)
+        {
+            try { release(lease); }
+            catch (Exception ex)
+            {
+                lock (gate)
+                {
+                    (quarantine ??= new()).Add(lease);
+                    fault ??= ex;
+                }
+                throw;
+            }
+        }
+
+        internal void Discard(ShaderStructLease lease)
+        {
+            lock (gate)
+            {
+                if (closing || !live.Remove(lease)) return;
+                ++active;
+            }
+            using var use = new Use(this);
+            Release(lease);
+        }
+
+        internal void Drain()
+        {
+            using var use = Enter();
+            while (true)
+            {
+                ShaderStructLease lease;
+                lock (gate)
+                {
+                    if (!returned.TryDequeue(out lease)) return;
+                    if (!live.Remove(lease)) continue;
+                }
+                Release(lease);
+            }
+        }
+
+        internal void Close()
+        {
+            lock (gate)
+            {
+                if (closing)
+                {
+                    while (!closed) System.Threading.Monitor.Wait(gate);
+                    if (fault != null) throw new InvalidOperationException("Snapshot close failed", fault);
+                    return;
+                }
+                closing = true;
+                while (active != 0) System.Threading.Monitor.Wait(gate);
+                returned.Clear();
+            }
+            // Nobody can mutate live now. Native destructors run outside gate.
+            try
+            {
+                foreach (var lease in live)
+                {
+                    try { Release(lease); }
+                    catch (Exception) { /* Quarantined above. Continue draining other owners. */ }
+                }
+                live.Clear();
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    closed = true;
+                    System.Threading.Monitor.PulseAll(gate);
+                }
+            }
+            if (fault != null) throw new InvalidOperationException("Snapshot close failed", fault);
+        }
+    }
+
     public sealed partial class ShaderStruct
     {
         // SetStruct links a live child. Keep its binding table, not its wrapper
@@ -87,21 +222,30 @@ namespace Scripting.Generated.Bindings.GraphicsBackend
             return result;
         }
 
+        internal SnapshotSession RecordingSession => m_lease.Snapshots;
+
         internal sealed class RecordedParameter
         {
-            // A child and any number of parents may replay the same recorded
-            // token. The finalizer must not retain the managed credentials.
-            private sealed class Lifetime(ShaderStructLease lease)
+            // This one object is retained by every parent. Finalization only posts
+            // a managed notification. Native teardown runs on the binding owner.
+            private sealed class Lifetime
             {
-                ~Lifetime() => lease.ReleaseAbandonedSnapshot();
+                private readonly ShaderStructLease lease;
+                internal Lifetime(ShaderStructLease value)
+                {
+                    value.Snapshots.Register(value);
+                    lease = value;
+                }
+                ~Lifetime() { if (lease != null) lease.Snapshots.Return(lease); }
                 internal void Discard()
                 {
-                    lease.Dispose();
                     GC.SuppressFinalize(this);
+                    lease.Snapshots.Discard(lease);
                 }
             }
 
             private readonly Lifetime lifetime;
+            internal readonly SnapshotSession Session;
             internal readonly string Name;
             internal readonly object[] Resources;
 
@@ -109,6 +253,7 @@ namespace Scripting.Generated.Bindings.GraphicsBackend
             {
                 Name = name;
                 Resources = snapshot.frozenResources;
+                Session = snapshot.m_lease.Snapshots;
                 lifetime = new(snapshot.m_lease);
             }
 
@@ -444,6 +589,7 @@ namespace Scripting.Generated.Graph
         {
             ArgumentNullException.ThrowIfNull(shader);
             Put(name);
+            using var capture = shader.RecordingSession.Enter();
             var snapshot = shader.Snapshot();
             ShaderStruct.RecordedParameter binding = null;
             try
@@ -506,6 +652,19 @@ namespace Scripting.Generated.Graph
             }
             if (batch) batches++;
             if (draw) draws++;
+        }
+
+        internal SnapshotSession.Use EnterReplay()
+        {
+            SnapshotSession owner = null;
+            for (int i = 0; i < Unique; ++i)
+            {
+                if (Owner(i).Target is not ShaderStruct.RecordedParameter p) continue;
+                if (owner != null && owner != p.Session)
+                    throw new InvalidOperationException("Incompatible parameter binding sessions");
+                owner = p.Session;
+            }
+            return owner?.Enter() ?? default;
         }
 
         internal void ValidateDestination(GPUGraph graph)

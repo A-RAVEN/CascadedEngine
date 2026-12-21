@@ -423,16 +423,16 @@ Mesh3D 通过 `MeshEcs=true` 选入材质编辑。Vulkan、D3D12 编辑器均验
 
 2026-12-21 已完成 [Mesh3D 上传与绘制审计](mesh3d-material-audit.html)。H6 已支持普通缓冲跨图同步，Mesh3D 在发生写入时仍显式等待。千对象共享材质、全体移动的离屏诊断中，Vulkan 与 D3D12 的显式等待中位数分别为 1.41 ms 和 0.33 ms，跳过等待未带来稳定的整次 Tick 收益。两端均复现拒绝提交后错误发布缓存。Vulkan 万对象有一轮在关停时崩溃，原因待查。D3D12 万对象超时，该档没有可比较的结果。
 
-四项均已提案，待实施。编号用于追溯审计，变更按所属模块命名。
+MAT-07A 已完成。按 B、C、GM-01、D 继续，GM-01 先采集暂存优化前的内存基线。
 
 | 顺序 | 优先级 | OpenSpec 变更 | 交付目标 |
 | --- | --- | --- | --- |
-| MAT-07A | P0 | [guard-recorded-parameter-lifetimes](../openspec/changes/guard-recorded-parameter-lifetimes/proposal.md) | 定位快照终结时的访问冲突，协调生成绑定和宿主关停，保留多父重放。验收同时核对内层报告和进程退出码。 |
+| MAT-07A | P0 | [guard-recorded-parameter-lifetimes](../openspec/changes/archive/2026-12-21-guard-recorded-parameter-lifetimes/execution.md) | 终结线程只通知会话归还，宿主在有效期内收回租约。双后端核验多父重放、受控关闭、在途保活与压力进程退出。历史异常的唯一触发条件未确定。 |
 | MAT-07B | P0 | [report-gpu-graph-submission-outcomes](../openspec/changes/report-gpu-graph-submission-outcomes/proposal.md) | 报告必需写入的录制及提交结果，接通 CodeGen，修复缓存发布与安全重试，只删除 Mesh3D 独立上传后的 WaitIdle。 |
 | MAT-07C | P1 | [reuse-codegen-handle-slots](../openspec/changes/reuse-codegen-handle-slots/proposal.md) | 共用空闲槽索引，消除从首槽找空位的扫描，验证代际、强弱引用、借用和跨接口释放。 |
 | MAT-07D | P1 | [suballocate-d3d12-upload-pages](../openspec/changes/suballocate-d3d12-upload-pages/proposal.md) | 让普通缓冲上传按偏移共享暂存页，按真实完成点回收，核对读回、临时资源请求和录制耗时。 |
 
-按 A → B → C → D 推进。A 先隔离关停故障再验证 B 的等待移除，C 延续 A 的归还规则，D 沿用 B 的失败报告。C、D 分开取优化前后数据，避免混淆两项收益。
+按 A → B → C → GM-01 → D 推进。A 先隔离关停故障再验证 B 的等待移除，C 延续 A 的归还规则，D 沿用 B 的失败报告。C、D 分开取优化前后数据，避免混淆两项收益。
 
 **待办，暂不立项**　A、C 完成后复测 C# 参数创建、绑定、绘制批次构造、Rast 录图与托管分配。根据剩余开销决定是否单独优化绘制接口，或由项目管线选择缓存、合批或实例化。保留材质与 Shader 解耦，ECS 不承担绘制策略。
 

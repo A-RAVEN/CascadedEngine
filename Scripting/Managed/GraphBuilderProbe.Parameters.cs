@@ -15,6 +15,8 @@ internal static partial class GraphBuilderProbe
 {
     private static GPUGraph parameterGraph;
     private static readonly GPUBuffer[] parameterOutputs = new GPUBuffer[4];
+    private static GPUGraph sharedParameterGraph;
+    private static GPUBuffer sharedParameterOutput;
 
     private static GPUBuffer Storage(CRenderBackend device, ulong count) =>
         device.CreateGPUBuffer(new GPUBufferDescriptor { count = count, stride = 4 },
@@ -32,6 +34,11 @@ internal static partial class GraphBuilderProbe
             parameterGraph.ScheduleData(outputs[i], new byte[] { 9, 11, 13, 15 }, 0, true);
         }
         modules.Get<Action<CRenderBackend, GPUGraph, BufferHandle[]>>()(device, parameterGraph, outputs);
+        sharedParameterGraph = device.CreateRecordingGraph();
+        sharedParameterOutput = Storage(device, 1);
+        var sharedOutput = BufferHandle.FromGPUBuffer(sharedParameterOutput);
+        sharedParameterGraph.ScheduleData(sharedOutput, new byte[] { 21, 23, 25, 27 }, 0, true);
+        modules.Get<Action<CRenderBackend, GPUGraph, BufferHandle>>()(device, sharedParameterGraph, sharedOutput);
         VerifyParameterRollback(device);
         VerifyMirrorParameters(device, outputs[0]);
         MeasureParameters(device);

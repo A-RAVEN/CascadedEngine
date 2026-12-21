@@ -41,6 +41,15 @@ def check_handle_names(text, *, bounded=True):
 
 
 def check_parameters(text):
+    if text.count("[snapshot] parents=2 finalizer=0 drain=1 close=0") != 1:
+        raise RuntimeError("missing unique last-parent return")
+    for op in ("capture", "replay", "return"):
+        if f"[snapshot] {op} admitted, closing, drained=1,2, late=0" not in text:
+            raise RuntimeError(f"missing snapshot barrier {op}")
+    if not re.search(r"\[snapshot\] native=\d+,\d+ rollback=1 close=1 late=0 reused=1 fault=1", text):
+        raise RuntimeError("missing snapshot retirement evidence")
+    if "[graph-params] shared-parent rgba=255,37,0,255" not in text:
+        raise RuntimeError("missing shared parent readback")
     for expected in ("verified legacy and typed matrix uploads",
                      "verified ordered upload bytes and rollback stride=",
                      "verified shared child credential rejection",
@@ -132,6 +141,9 @@ def run(backend, build, results, native_only, *, bounded=True, game=None):
     cases = json.loads(report.read_text(encoding="utf-8")) if report.exists() else []
     if child.returncode or len(cases) != 1 or cases[0]["name"] != TEST or cases[0]["status"] != "pass":
         raise RuntimeError(f"exit={child.returncode}, report={cases}")
+    if not native_only and (re.findall(r"\[CSharpHost\] 托管 Shutdown 返回 (-?\d+)", text) != ["0"]
+                            or "Managed shutdown failed:" in text):
+        raise RuntimeError("managed shutdown failed or not observed")
     if "verified capacity and atomic rejection" not in text:
         raise RuntimeError("缺少容量提示及损坏记录拒绝验证")
     if "verified D32 occlusion in both draw orders" not in text:

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.GraphicsBackend;
@@ -23,6 +24,7 @@ public sealed class Game : IGameScript, IProjectModules
         modules.Add<Action<CRenderBackend, GPUGraph, ImageHandle>>(() => RecordTyped);
         modules.Add<Action<CRenderBackend, GPUGraph[], ImageHandle[]>>(() => Record);
         modules.Add<Action<CRenderBackend, GPUGraph, BufferHandle[]>>(() => RecordParameters);
+        modules.Add<Action<CRenderBackend, GPUGraph, BufferHandle>>(() => RecordSharedParameterParents);
         modules.Add<Action<CRenderBackend, GPUGraph, GPUGraph>>(() => RecordUploads);
         modules.Add<Func<CRenderBackend, GPUGraph, ImageHandle, GPUTexture, GPUTexture, ulong>>(() => RecordDual);
     }
@@ -348,6 +350,56 @@ public sealed class Game : IGameScript, IProjectModules
         setters.Dispatch(ComputeDispatch.Create(shader, 1, 1, 1)).Dispatch(second);
         graph.Comp(setters).Comp(dictionary);
         EngineLog.Write("[graph-params] delayed SetParam and dictionary retry after release, new writes rejected");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (ComputeBatch Survivor, WeakReference First, WeakReference Child) ReplayFirstParameterParent(
+        CRenderBackend device, GPUGraph graph, BufferHandle output, BufferHandle green, BufferHandle changedGreen)
+    {
+        ComputeDispatch child;
+        ComputeBatch first, survivor;
+        using (var tint = device.CreateShaderStruct("ManagedTint")
+            .SetValue("color", 255u, 0).SetBuffer("green", green, 0))
+        using (var source = device.CreateShaderStruct("ManagedInput").SetStruct("tint", tint, 0))
+        using (var destination = device.CreateShaderStruct("ManagedOutput").SetBuffer("result", output, 0))
+        {
+            child = ComputeDispatch.Create(new ShaderInfo { path = "Shaders/Test/TestSnapshot" }, 1, 1, 1)
+                .SetParam("source", source).SetParam("destination", destination);
+            first = ComputeBatch.New().Dispatch(child);
+            survivor = ComputeBatch.New().Dispatch(child);
+            tint.SetValue("color", 0xff0000u, 0).SetBuffer("green", changedGreen, 0);
+        }
+
+        graph.Comp(first);
+        if (graph.GetPassIndices().Length != 1)
+            throw new InvalidOperationException("First shared parameter parent did not replay");
+        return (survivor, new WeakReference(first), new WeakReference(child));
+    }
+
+    private static void RecordSharedParameterParents(CRenderBackend device, GPUGraph graph, BufferHandle output)
+    {
+        var green = BufferHandle.FromName("sharedParentGreen");
+        var changedGreen = BufferHandle.FromName("changedParentGreen");
+        var descriptor = new GPUBufferDescriptor { count = 1, stride = 4 };
+        graph.AllocBuffer(green, descriptor).ScheduleData(green, new byte[] { 37, 0, 0, 0 }, 0, true);
+        graph.AllocBuffer(changedGreen, descriptor).ScheduleData(changedGreen, new byte[] { 103, 0, 0, 0 }, 0, true);
+
+        ComputeBatch survivor;
+        WeakReference first, child;
+        using (var firstGraph = device.CreateRecordingGraph())
+        {
+            firstGraph.AllocBuffer(green, descriptor);
+            firstGraph.AllocBuffer(changedGreen, descriptor);
+            (survivor, first, child) = ReplayFirstParameterParent(device, firstGraph, output, green, changedGreen);
+        }
+
+        // The surviving parent now owns the only remaining managed record of the dispatch.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        if (first.IsAlive || child.IsAlive)
+            throw new InvalidOperationException("First shared parameter parent or child builder survived collection");
+        graph.Comp(survivor);
+        EngineLog.Write("[graph-params] shared-parent replayed after collecting first parent and child builder");
     }
 
     private static VertexAttribute Attribute(string name, uint offset) => new()

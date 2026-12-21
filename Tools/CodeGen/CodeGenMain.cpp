@@ -12220,14 +12220,8 @@ namespace bindemit
                 cs += "        public delegate* unmanaged<void*, ulong, void> Release;\n";
                 cs += "        public bool Disposed;\n";
                 if (gpuGraph) cs += "        internal bool WritingUpload;\n";
-                if (shaderParameters)
-                {
-                    // The recorder owns a private lease. The finalizer must not clear the
-                    // error slot of a mutable source which may already have been reused.
-                    cs += "        internal void ReleaseAbandonedSnapshot()\n        {\n";
-                    cs += "            if (Handle != 0UL && Release != null) Release(null, Handle);\n";
-                    cs += "        }\n";
-                }
+                const bool snapshotOwner = shaderParameters || shape.qualifiedName == "graphics_backend::CRenderBackend";
+                if (snapshotOwner) cs += "        internal SnapshotSession Snapshots;\n";
                 cs += "        public void Dispose()\n        {\n";
                 cs += "            if (Disposed) { return; }\n";
                 // 公开租约释放必须检查错误通道（任务 3.3）：把合法释放错接成发行者入口时，
@@ -13028,7 +13022,10 @@ namespace bindemit
                         callBody += "            return new " + surfaceObjectName + "(new " + surfaceObjectName +
                                     "Lease { Self = self, Handle = handle, "
                                     "ReleaseSelf = lease.Self, Release = " + surfaceObjectName +
-                                    "Bindings.ReleaseTargetHandle });\n";
+                                    "Bindings.ReleaseTargetHandle";
+                        if (snapshotOwner && surfaceObjectName == "ShaderStruct")
+                            callBody += ", Snapshots = lease.Snapshots";
+                        callBody += " });\n";
                     }
                     else if (!tupleParts.empty())
                     {
