@@ -10132,10 +10132,7 @@ void TestCSharpImporter(TestContext& ctx)
 	}
 	requireKeepAlive("重导入之后的第一条 C# 资源", round2HandleA, 1u);
 	// 旧代理在替换时被放掉：判据是**旧借用句柄按代际失效**（两个旧句柄都必须 1001）。
-	// 这里 MUST NOT 用"旧句柄的保活计数 == 0"当判据：`ReverseKeepAliveCount` 只按句柄里的**槽位下标**
-	// 查表（代际只用来判失效），旧槽位可能已被第二轮的新代理复用 —— 实测旧 A 读到 1（槽位被 B2 复用）、
-	// 旧 B 读到 0。`ReleaseImpl(旧句柄) == 1001` 靠代际判定，槽位复用也成立；若旧代理还活着，
-	// 同一句柄的 ReleaseImpl 会真的把它退役并返回 0 ⇒ 断言变红。
+	// 保活计数跟踪完整句柄对应的代理，借用是否失效另由 ReleaseImpl 验证。
 	if (resourceTable->ReleaseImpl(round1HandleA) != 1001 ||
 		resourceTable->ReleaseImpl(round1HandleB) != 1001)
 	{

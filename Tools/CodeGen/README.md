@@ -1194,7 +1194,7 @@ CodeGen.exe <头文件> --list-bind-interfaces -ICACore/header -ITools/CodeGen/c
 |---|---|
 | `<线形>.Bindings.cpp` | C++ 代理类 `<线形>Proxy`（`public <完整限定名>`，每个被绑定虚方法调一条函数指针槽）；注册 glue `extern "C" ... <线形>__CreateImpl(void* user, <每被绑定虚方法的 fnptr...>, void (*releaseUser)(void*))` 与 `<线形>__CreateProxy(..., uint64_t* outHandle)`（借用句柄版，资源工厂内部用）；`<线形>__ReleaseImpl(handle)`（返回 0 / 1001）；`<线形>__ReverseKeepAliveCount(handle)`（原生 getter，`UINT64_MAX` = 该序号没有实例）；`<线形>__ResolveImpl(handle)`（在**创建它的模块**里把句柄解析成借用指针，跨模块调用方用它）；反向函数表 `<线形>Api_v2` + `<线形>__GetApi`（登记表路由用）+ 两个布局查询桩 |
 | `<线形>.Bindings.cs` | 公开抽象基类（接口名去 I 前缀加 Base：`IResource` → `ResourceBase`、`IResourceFactory` → `ResourceFactoryBase`），每个被绑定虚方法一个 `public abstract`；`internal static unsafe class <短名>Bindings` 装反向函数表（`Bind` 按偏移装槽）、`Create` / `CreateProxy` / `Release` / `KeepAliveCount` / `Resolve`、`[UnmanagedCallersOnly]` 托管桥 |
-| `ReverseBindingRuntime.h` | 所有反向产物共用的 `cascaded_reverse::ReverseBindingError`（带 `Code()`）与 `cascaded_reverse::KeepAlive`（每实例一个原子计数） |
+| `ReverseBindingRuntime.h` | 所有反向产物共用的 `cascaded_reverse::ReverseBindingError`（带 `Code()`）与 `cascaded_reverse::RegistrationUser`（代理构造成功前持有用户数据，构造失败时调用释放回调） |
 
 **第五类形状与对齐**：C ABI 面是“一张函数表 + 一个不透明 `void* user`”（独立类别，第 4 类仍是单回调）。
 一个虚方法可以投影成多条槽（`castl::string` 返回 → `<方法>Len` + `Copy<方法>`；写路径
@@ -1209,7 +1209,9 @@ CodeGen.exe <头文件> --list-bind-interfaces -ICACore/header -ITools/CodeGen/c
 **移出**句柄表并交给注册表，表项当场降级成借用项（kind 4，不另持强引用）。C# 侧的 `<短名>Bindings.Create`
 拿到的句柄同样是借用：`Dispose` 只释放借用那一份（之后同一句柄报 1001），注册表仍持有对象。**释放回调**
 `releaseUser` 指向托管桥的 `GCHandle.Free`：代理析构时调它，**唯一一次 Free 发生在托管侧**（C++ 不直接
-调 `GCHandle.Free`）；`ReverseKeepAliveCount` 每实例一个（不是全局静态，也不复用窗口的 `LiveKeepAliveCount`）。
+调 `GCHandle.Free`）；`ReverseKeepAliveCount` 用完整句柄查活代理。接管后即使借用序号复用，旧代理仍计 1，析构后归零。该接口没有登记过的序号返回 `UINT64_MAX`。
+
+同一模块的正向和反向入口在原递归锁内共用空闲链。归还先隔离槽位，移出对象引用，析构结束后按序号重新定位。代际回绕时永久退休。释放时校验发行者或目标及代际，死亡弱引用和过期借用仍可清理。借用见证查找单独保留。即时错误表只保留未清错误，成功调用只清同接口、同实例记录，读取不消费错误。
 
 **跨模块调用（apply 期间修正）**：`BindingHandleTable.h` 是生成在头里的 `inline` 函数 + 函数级 `static`
 ⇒ **EXE 与 DLL 各有一份句柄表**，句柄只能在创建它的模块里解析。跨模块调用方 MUST 用反向函数表的

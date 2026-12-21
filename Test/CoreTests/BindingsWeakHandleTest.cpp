@@ -4,11 +4,12 @@
 // `IBindRow11.Bindings.cpp` 和 `IBindRow09.Bindings.cpp` 塞进同一个翻译单元会 C2011
 // （type redefinition），所以一个 TU 只能 include 一份产物。
 //
-// 两条读数，都必须能红：
+// 三条读数，都必须能红：
 //   ① 登记弱句柄**不抬高**引用计数（旧实现把 `weak_ptr` 当 ② 类拒绝，这条根本走不到）；
 //   ② 对象被**持有方自己**回收后（全程不调任何释放入口），旧句柄必须判失效。
 //      这条必须绕开 `ReleaseHandle`：走释放的话 1001 来自代际进位，`lock()` 那条分支
 //      一行不写也全绿。
+//   ③ 确认对象已死后，发行者仍能释放旧句柄，且回收槽带新代际再次发行。
 
 #include "BindableShapes.h"
 
@@ -72,6 +73,27 @@ bool RunBindingsWeakHandleTest()
 	if (ca_bind_fixture__IBindRow11__LastErrorCode(&owner) != 1001)
 	{
 		std::printf("  对象析构后弱句柄应报 1001，实际 %d\n", ca_bind_fixture__IBindRow11__LastErrorCode(&owner));
+		return false;
+	}
+
+	// ③ 发行者合法清理已过期的弱句柄，解析仍按完整句柄隔离新旧对象。
+	ca_bind_fixture__IBindRow11__ReleaseHandle(&owner, handle);
+	if (ca_bind_fixture__IBindRow11__LastErrorCode(&owner) != 0)
+	{
+		std::puts("  发行者不能清理已过期的弱句柄");
+		return false;
+	}
+	owner.m_owned = std::make_shared<ca_bind_fixture::BindScalarThing>();
+	const uint64_t reused = ca_bind_fixture__IBindRow11__PeekThing(&owner);
+	constexpr uint64_t kIndexMask = (1ull << 48u) - 1u;
+	const bool reusedCorrectly = reused != 0u && reused != handle && (reused & kIndexMask) == (handle & kIndexMask) &&
+		ca_bind_fixture__IBindRow11__ResolveHandle(&owner, reused) == owner.m_owned.get() &&
+		ca_bind_fixture__IBindRow11__ResolveHandle(&owner, handle) == nullptr &&
+		ca_bind_fixture__IBindRow11__LastErrorCode(&owner) == 1001;
+	ca_bind_fixture__IBindRow11__ReleaseHandle(&owner, reused);
+	if (!reusedCorrectly)
+	{
+		std::puts("  发行者清理过期弱句柄后没有复用同一槽位，或新旧代际未隔离");
 		return false;
 	}
 	return true;

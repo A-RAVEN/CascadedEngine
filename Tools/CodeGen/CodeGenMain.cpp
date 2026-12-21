@@ -7143,7 +7143,8 @@ namespace bindemit
         text += "// 由 CodeGen --emit-binding 生成，勿手改。\n";
         text += "// 反向接口（C# 实现 C++）的共用运行时：错误类型与保活状态。所有反向产物都包含它。\n";
         text += "#pragma once\n";
-        text += "#include <atomic>\n#include <cstdint>\n#include <cstdlib>\n#include <stdexcept>\n#include <string>\n\n";
+        text += "#include <cstdint>\n#include <cstdlib>\n#include <stdexcept>\n#include <string>\n";
+        text += "#include <unordered_map>\n#include <unordered_set>\n\n";
         text += "namespace cascaded_reverse\n{\n";
         text += "    // 反向接口的失败（实现抛异常 / 非注册线程 / 返回值不可用 / 不支持的反向读）。\n";
         text += "    // `Code()` 是统一错误表里的错误码（1001 句柄失效 / 1002 空指针 / 1005 非注册线程 /\n";
@@ -7169,8 +7170,18 @@ namespace bindemit
         text += "            return \"[\" + std::to_string(code) + \"] \" + message;\n";
         text += "        }\n";
         text += "    };\n\n";
-        text += "    // 每个反向实例一个保活计数（不是全局静态：同进程里多个反向实例各数各的）。\n";
-        text += "    struct KeepAlive\n    {\n        std::atomic<uint32_t> count{1u};\n    };\n}\n";
+        text += "    // 代理构造成功前，注册入口负责归还托管引用。\n";
+        text += "    class RegistrationUser\n    {\n    public:\n";
+        text += "        RegistrationUser(void* user, void (*release)(void*)) noexcept\n";
+        text += "            : m_user(user), m_release(release) {}\n";
+        text += "        RegistrationUser(RegistrationUser const&) = delete;\n";
+        text += "        RegistrationUser& operator=(RegistrationUser const&) = delete;\n";
+        text += "        ~RegistrationUser() { if (m_release != nullptr) { m_release(m_user); } }\n";
+        text += "        void Disarm() noexcept { m_release = nullptr; }\n\n";
+        text += "    private:\n        void* m_user;\n        void (*m_release)(void*);\n    };\n\n";
+        text += "    struct ProxyKeepAlive\n    {\n";
+        text += "        std::unordered_set<uint64_t> live;\n";
+        text += "        std::unordered_map<uint64_t, uint64_t> lastHandle;\n    };\n}\n";
         const std::string path = outDir + "/ReverseBindingRuntime.h";
         std::ofstream out(path, std::ios::binary);
         out << text;
@@ -7466,7 +7477,7 @@ namespace bindemit
         cpp += "// CODEGEN-REVERSE-BINDING: " + shape.qualifiedName + "\n";
         cpp += "#pragma once\n";
         cpp += "#include <stdint.h>\n#include <stddef.h>\n#include <stdio.h>\n#include <string.h>\n";
-        cpp += "#include <atomic>\n#include <exception>\n#include <memory>\n#include <mutex>\n";
+        cpp += "#include <exception>\n#include <memory>\n#include <mutex>\n#include <new>\n";
         cpp += "#include <string>\n#include <thread>\n#include <vector>\n";
         {
             std::string base = filePath != nullptr ? std::string(filePath) : std::string();
@@ -7502,95 +7513,32 @@ namespace bindemit
         cpp += "static int const " + linear + "_HANDLE_TAG = 0;\n";
         cpp += "static std::vector<cascaded_bindings::HandleEntry>& " + linear +
                "_handles = cascaded_bindings::HandleTable();\n";
-        cpp += "static std::mutex " + linear + "_keepAliveMutex;\n";
-        cpp += "static std::vector<std::shared_ptr<cascaded_reverse::KeepAlive>> " + linear +
-               "_keepAlives;\n\n";
-        cpp += "static uint64_t " + linear + "_claimSlotLocked()\n{\n";
-        cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-        cpp += "    uint64_t index = 1u;\n";
-        cpp += "    while (index <= indexMask && index < " + linear + "_handles.size() + 1u)\n    {\n";
-        cpp += "        if (" + linear + "_handles[index - 1u].kind == 0u) { break; }\n        ++index;\n    }\n";
-        cpp += "    if (index > indexMask) { return 0u; }\n";
-        cpp += "    if (index > " + linear + "_handles.size()) { " + linear + "_handles.push_back({}); }\n";
-        cpp += "    return index;\n}\n";
-        cpp += "static uint64_t " + linear + "_handleFromIndex(uint64_t index)\n{\n";
-        cpp += "    const uint64_t generation = " + linear + "_handles[index - 1u].generation;\n";
-        cpp += "    return (generation << " + linear + "_HANDLE_INDEX_BITS) | index;\n}\n";
-        cpp += "static void " + linear +
-               "_noteKeepAlive(uint64_t handle, std::shared_ptr<cascaded_reverse::KeepAlive> state)\n{\n";
-        cpp += "    const uint64_t index = handle & ((1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull);\n";
-        cpp += "    if (index == 0u) { return; }\n";
-        cpp += "    std::lock_guard<std::mutex> guard(" + linear + "_keepAliveMutex);\n";
-        cpp += "    if (" + linear + "_keepAlives.size() < static_cast<std::size_t>(index)) "
-               "{ " + linear + "_keepAlives.resize(static_cast<std::size_t>(index)); }\n";
-        cpp += "    " + linear + "_keepAlives[static_cast<std::size_t>(index - 1u)] = std::move(state);\n}\n";
-        // 强句柄：表项持 shared_ptr（create 到注册之间是唯一所有者）；注册表经 TakeOwnership 接走。
-        cpp += "static uint64_t " + linear +
-               "_registerStrongHandle(void* proxy, std::shared_ptr<void> owner)\n{\n";
-        cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
-        cpp += "    const uint64_t index = " + linear + "_claimSlotLocked();\n";
-        cpp += "    if (index == 0u) { return 0u; }\n";
-        cpp += "    cascaded_bindings::HandleEntry& entry = " + linear + "_handles[index - 1u];\n";
-        cpp += "    entry.object = proxy;\n    entry.kind = 1u;\n";
-        cpp += "    entry.interfaceTag = &" + linear + "_HANDLE_TAG;\n";
-        cpp += "    entry.issuerType = \"" + shape.qualifiedName + "\";\n";
-        cpp += "    entry.targetType = nullptr;\n    entry.hasWitness = false;\n";
-        cpp += "    entry.witnessHandle = 0u;\n    entry.strong = std::move(owner);\n";
-        cpp += "    entry.weak.reset();\n";
-        cpp += "    return " + linear + "_handleFromIndex(index);\n}\n";
-        // 借用句柄：只存裸指针、不持有强引用（资源/工厂代理的唯一所有者在注册表）。
-        cpp += "static uint64_t " + linear + "_registerBorrowHandle(void* proxy)\n{\n";
-        cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
-        cpp += "    const uint64_t index = " + linear + "_claimSlotLocked();\n";
-        cpp += "    if (index == 0u) { return 0u; }\n";
-        cpp += "    cascaded_bindings::HandleEntry& entry = " + linear + "_handles[index - 1u];\n";
-        cpp += "    entry.object = proxy;\n    entry.kind = 4u;\n";
-        cpp += "    entry.interfaceTag = &" + linear + "_HANDLE_TAG;\n";
-        cpp += "    entry.issuerType = \"" + shape.qualifiedName + "\";\n";
-        cpp += "    entry.targetType = nullptr;\n    entry.hasWitness = false;\n";
-        cpp += "    entry.witnessHandle = 0u;\n    entry.strong.reset();\n    entry.weak.reset();\n";
-        cpp += "    return " + linear + "_handleFromIndex(index);\n}\n";
+        cpp += "// 保活状态与句柄表共用锁，并保留至模块退出供最后析构的代理读取。\n";
+        cpp += "static cascaded_reverse::ProxyKeepAlive* " + linear + "_keepAlive = nullptr;\n\n";
         // 取走强引用（单一所有权移交给注册表）；表项降级成借用项，C# 侧句柄仍可用。
         cpp += "static std::shared_ptr<void> " + linear + "_takeStrongHandle(uint64_t handle)\n{\n";
         cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
-        cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-        cpp += "    const uint64_t index = handle & indexMask;\n";
-        cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-        cpp += "    if (index == 0u || index > " + linear + "_handles.size()) { return {}; }\n";
-        cpp += "    cascaded_bindings::HandleEntry& entry = " + linear + "_handles[index - 1u];\n";
-        cpp += "    if (entry.kind != 1u || entry.generation != generation || "
-               "entry.interfaceTag != &" + linear + "_HANDLE_TAG) { return {}; }\n";
-        cpp += "    std::shared_ptr<void> taken = entry.strong;\n";
-        cpp += "    entry.strong.reset();\n    entry.kind = 4u;\n";
-        cpp += "    return taken;\n}\n";
+        cpp += "    auto* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+        cpp += "    if (entry == nullptr || entry->kind != 1u || entry->interfaceTag != &" + linear +
+               "_HANDLE_TAG) { return {}; }\n";
+        cpp += "    entry->kind = 4u;\n    return std::move(entry->strong);\n}\n";
         cpp += "static int32_t " + linear + "_retireHandle(uint64_t handle)\n{\n";
         cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
-        cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-        cpp += "    const uint64_t index = handle & indexMask;\n";
-        cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-        cpp += "    if (index == 0u || index > " + linear + "_handles.size()) { return " +
+        cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+        cpp += "    if (entry == nullptr || entry->interfaceTag != &" + linear + "_HANDLE_TAG) { return " +
                linear + "_ERROR_STALE_HANDLE; }\n";
-        cpp += "    cascaded_bindings::HandleEntry& entry = " + linear + "_handles[index - 1u];\n";
-        cpp += "    if (entry.kind == 0u || entry.kind == 3u || entry.generation != generation || "
-               "entry.interfaceTag != &" + linear + "_HANDLE_TAG) { return " +
-               linear + "_ERROR_STALE_HANDLE; }\n";
-        cpp += "    entry.kind = 0u;\n    entry.object = nullptr;\n";
-        cpp += "    entry.strong.reset();\n    entry.weak.reset();\n";
-        cpp += "    entry.hasWitness = false;\n    entry.witnessHandle = 0u;\n";
-        cpp += "    entry.issuerType = nullptr;\n    entry.targetType = nullptr;\n";
-        cpp += "    const uint32_t nextGeneration = (entry.generation + 1u) & ((1u << " + linear +
-               "_HANDLE_GEN_BITS) - 1u);\n";
-        cpp += "    if (nextGeneration == 0u) { entry.kind = 3u; }\n";
-        cpp += "    entry.generation = nextGeneration;\n    return 0;\n}\n\n";
-        // 原生 getter：按句柄序号读该实例的保活计数（UINT64_MAX = 这个序号没有实例）。
+        cpp += "    cascaded_bindings::ReleaseSlotLocked(handle & cascaded_bindings::kHandleIndexMask);\n";
+        cpp += "    return 0;\n}\n\n";
+        // 活计数按完整句柄查询，历史边界只为保留未登记哨兵。
         cpp += "extern \"C\" uint64_t " + linear + "__ReverseKeepAliveCount(uint64_t handle)\n{\n";
-        cpp += "    const uint64_t index = handle & ((1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull);\n";
-        cpp += "    std::lock_guard<std::mutex> guard(" + linear + "_keepAliveMutex);\n";
-        cpp += "    if (index == 0u || index > " + linear + "_keepAlives.size()) { return UINT64_MAX; }\n";
-        cpp += "    std::shared_ptr<cascaded_reverse::KeepAlive> const& state = " + linear +
-               "_keepAlives[static_cast<std::size_t>(index - 1u)];\n";
-        cpp += "    if (!state) { return UINT64_MAX; }\n";
-        cpp += "    return state->count.load();\n}\n\n";
+        cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
+        cpp += "    auto const* state = " + linear + "_keepAlive;\n";
+        cpp += "    if (state == nullptr) { return UINT64_MAX; }\n";
+        cpp += "    if (state->live.count(handle) != 0u) { return 1u; }\n";
+        cpp += "    const uint64_t index = handle & cascaded_bindings::kHandleIndexMask;\n";
+        cpp += "    auto const previous = state->lastHandle.find(index);\n";
+        cpp += "    return previous == state->lastHandle.end() || handle > previous->second\n";
+        cpp += "        ? UINT64_MAX : 0u;\n}\n\n";
 
         // ---- 代理类 ----
         cpp += "// 反向代理：每个被绑定虚方法调对应函数指针槽；析构调 releaseUser（唯一一次 GCHandle.Free\n";
@@ -7604,7 +7552,6 @@ namespace bindemit
         cpp += "    };\n\n";
         cpp += "    " + linear + "Proxy(void* user, " + allSlotDeclText + ", void (*releaseUser)(void* user))\n";
         cpp += "        : m_user(user), m_releaseUser(releaseUser),\n";
-        cpp += "          m_keepAlive(std::make_shared<cascaded_reverse::KeepAlive>()),\n";
         cpp += "          m_registrationThread(std::this_thread::get_id())\n    {\n";
         {
             std::size_t slotIndex = 0;
@@ -7625,14 +7572,14 @@ namespace bindemit
         cpp += "        m_slots.TakeLastError = TakeLastError;\n";
         cpp += "    }\n\n";
         cpp += "    ~" + linear + "Proxy() override\n    {\n";
-        cpp += "        if (m_keepAlive) { m_keepAlive->count.store(0u); }\n";
-        cpp += "        if (m_borrowHandle != 0u) { " + linear + "_retireHandle(m_borrowHandle); "
-               "m_borrowHandle = 0u; }\n";
+        cpp += "        if (m_borrowHandle != 0u)\n        {\n";
+        cpp += "            std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
+        cpp += "            " + linear + "_keepAlive->live.erase(m_borrowHandle);\n";
+        cpp += "            " + linear + "_retireHandle(m_borrowHandle);\n        }\n";
         cpp += "        void (*release)(void*) = m_releaseUser;\n";
         cpp += "        m_releaseUser = nullptr;\n";
         cpp += "        if (release != nullptr) { release(m_user); }\n    }\n\n";
-        cpp += "    void setBorrowHandle(uint64_t handle) { m_borrowHandle = handle; }\n";
-        cpp += "    std::shared_ptr<cascaded_reverse::KeepAlive> keepAlive() const { return m_keepAlive; }\n\n";
+        cpp += "    void setBorrowHandle(uint64_t handle) noexcept { m_borrowHandle = handle; }\n\n";
 
         // 被绑定虚方法的代理体
         for (ReverseMethodPlan const& plan : plans)
@@ -7828,12 +7775,40 @@ namespace bindemit
         cpp += "    void* m_user = nullptr;\n";
         cpp += "    Slots m_slots{};\n";
         cpp += "    void (*m_releaseUser)(void*) = nullptr;\n";
-        cpp += "    std::shared_ptr<cascaded_reverse::KeepAlive> m_keepAlive;\n";
         cpp += "    std::thread::id m_registrationThread{};\n";
         cpp += "    uint64_t m_borrowHandle = 0u;\n";
         cpp += "    mutable std::mutex m_errorMutex;\n";
         cpp += "    mutable int32_t m_errorCode = 0;\n";
         cpp += "    mutable std::string m_errorText;\n};\n\n";
+
+        // 保活登记完成后再发布表项。强句柄持有代理；借用代理由调用方接管。
+        cpp += "static uint64_t " + linear + "_registerProxyHandle(" + linear +
+               "Proxy& proxy, std::shared_ptr<void> owner)\n{\n";
+        cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
+        cpp += "    const uint64_t index = cascaded_bindings::ClaimSlotLocked();\n";
+        cpp += "    if (index == 0u) { return 0u; }\n";
+        cpp += "    const uint64_t handle = cascaded_bindings::HandleForSlotLocked(index);\n";
+        cpp += "    try\n    {\n";
+        cpp += "#ifdef CA_BINDING_SLOT_TEST\n";
+        cpp += "        if (cascaded_bindings::SlotProbe().failRegistration) { throw std::bad_alloc(); }\n";
+        cpp += "#endif\n";
+        cpp += "        auto*& state = " + linear + "_keepAlive;\n";
+        cpp += "        if (state == nullptr) { state = new cascaded_reverse::ProxyKeepAlive(); }\n";
+        cpp += "        state->live.insert(handle);\n";
+        cpp += "        state->lastHandle[index] = handle;\n";
+        cpp += "    }\n    catch (...)\n    {\n";
+        cpp += "        if (auto* state = " + linear + "_keepAlive) { state->live.erase(handle); }\n";
+        cpp += "        cascaded_bindings::ReturnSlotLocked(index);\n";
+        cpp += "        throw;\n    }\n";
+        cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
+        cpp += "    entry.object = static_cast<" + shape.qualifiedName + "*>(&proxy);\n";
+        cpp += "    entry.interfaceTag = &" + linear + "_HANDLE_TAG;\n";
+        cpp += "    entry.issuerType = \"" + shape.qualifiedName + "\";\n";
+        cpp += "    entry.strong = std::move(owner);\n";
+        cpp += "    entry.reverseProxy = true;\n";
+        cpp += "    proxy.setBorrowHandle(handle);\n";
+        cpp += "    entry.kind = entry.strong ? 1u : 4u;\n";
+        cpp += "    return handle;\n}\n\n";
 
         // ---- 反向函数表（登记表路由用；也是 C# 取 CreateImpl 的入口）----
         cpp += "typedef struct " + linear + "Api_v2 {\n";
@@ -7847,26 +7822,28 @@ namespace bindemit
         cpp += "} " + linear + "Api_v2;\n\n";
         cpp += "extern \"C\" uint64_t " + linear + "__CreateImpl(void* user, " + allSlotDeclText +
                ", void (*releaseUser)(void* user))\n{\n";
-        cpp += "    " + linear + "Proxy* proxy = new " + linear + "Proxy(user, " +
+        cpp += "    try\n    {\n";
+        cpp += "        cascaded_reverse::RegistrationUser registration(user, releaseUser);\n";
+        cpp += "        auto proxy = std::make_unique<" + linear + "Proxy>(user, " +
                joinWith(slotNames, ", ") + ", releaseUser);\n";
-        cpp += "    std::shared_ptr<void> owner(static_cast<void*>(proxy), [](void* released) { delete static_cast<" +
-               linear + "Proxy*>(released); });\n";
-        cpp += "    const uint64_t handle = " + linear + "_registerStrongHandle(proxy, owner);\n";
-        cpp += "    if (handle == 0u) { delete proxy; return 0u; }\n";
-        cpp += "    " + linear + "_noteKeepAlive(handle, proxy->keepAlive());\n";
-        cpp += "    proxy->setBorrowHandle(handle);\n";
-        cpp += "    return handle;\n}\n\n";
+        cpp += "        registration.Disarm();\n";
+        cpp += "        auto* object = proxy.get();\n";
+        cpp += "        std::shared_ptr<" + shape.qualifiedName + "> owner(std::move(proxy));\n";
+        cpp += "        return " + linear + "_registerProxyHandle(*object, std::move(owner));\n";
+        cpp += "    }\n    catch (...) { return 0u; }\n}\n\n";
         cpp += "extern \"C\" void* " + linear + "__CreateProxy(void* user, " + allSlotDeclText +
                ", void (*releaseUser)(void* user), uint64_t* outHandle)\n{\n";
-        cpp += "    " + linear + "Proxy* proxy = new " + linear + "Proxy(user, " +
+        cpp += "    if (outHandle != nullptr) { *outHandle = 0u; }\n";
+        cpp += "    try\n    {\n";
+        cpp += "        cascaded_reverse::RegistrationUser registration(user, releaseUser);\n";
+        cpp += "        auto proxy = std::make_unique<" + linear + "Proxy>(user, " +
                joinWith(slotNames, ", ") + ", releaseUser);\n";
-        cpp += "    const uint64_t handle = " + linear + "_registerBorrowHandle(proxy);\n";
-        cpp += "    if (handle == 0u) { delete proxy; if (outHandle != nullptr) { *outHandle = 0u; } "
-               "return nullptr; }\n";
-        cpp += "    " + linear + "_noteKeepAlive(handle, proxy->keepAlive());\n";
-        cpp += "    proxy->setBorrowHandle(handle);\n";
-        cpp += "    if (outHandle != nullptr) { *outHandle = handle; }\n";
-        cpp += "    return static_cast<void*>(static_cast<" + shape.qualifiedName + "*>(proxy));\n}\n\n";
+        cpp += "        registration.Disarm();\n";
+        cpp += "        const uint64_t handle = " + linear + "_registerProxyHandle(*proxy, {});\n";
+        cpp += "        if (handle == 0u) { return nullptr; }\n";
+        cpp += "        if (outHandle != nullptr) { *outHandle = handle; }\n";
+        cpp += "        return static_cast<" + shape.qualifiedName + "*>(proxy.release());\n";
+        cpp += "    }\n    catch (...) { return nullptr; }\n}\n\n";
         cpp += "extern \"C\" int32_t " + linear + "__ReleaseImpl(uint64_t handle)\n{\n";
         cpp += "    return " + linear + "_retireHandle(handle);\n}\n\n";
         // 句柄 → 借用对象指针（**在创建它的模块里**解析）。句柄表是"生成在头里的 inline + 函数级
@@ -7875,14 +7852,9 @@ namespace bindemit
         // 反向函数表（GetApi）暴露给跨模块调用方。
         cpp += "static void* " + linear + "_resolveHandle(uint64_t handle)\n{\n";
         cpp += "    std::lock_guard<std::recursive_mutex> guard(cascaded_bindings::HandleMutex());\n";
-        cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-        cpp += "    const uint64_t index = handle & indexMask;\n";
-        cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-        cpp += "    if (index == 0u || index > " + linear + "_handles.size()) { return nullptr; }\n";
-        cpp += "    cascaded_bindings::HandleEntry& entry = " + linear + "_handles[index - 1u];\n";
-        cpp += "    if (entry.kind == 0u || entry.kind == 3u || entry.generation != generation || "
-               "entry.interfaceTag != &" + linear + "_HANDLE_TAG) { return nullptr; }\n";
-        cpp += "    return const_cast<void*>(entry.object);\n}\n";
+        cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+        cpp += "    if (entry == nullptr || entry->interfaceTag != &" + linear + "_HANDLE_TAG) { return nullptr; }\n";
+        cpp += "    return const_cast<void*>(entry->object);\n}\n";
         cpp += "extern \"C\" void* " + linear + "__ResolveImpl(uint64_t handle)\n{\n";
         cpp += "    return " + linear + "_resolveHandle(handle);\n}\n\n";
         // 单一所有权移交：C++ 调用方（注册表 / 测试）把强句柄换成 shared_ptr，表项降级为借用。
@@ -9916,7 +9888,7 @@ namespace bindemit
             table += "// 两张独立的表会发出**数字完全相同**的句柄；把 A 表的句柄交给 B 表的释放入口，B 表会\n";
             table += "// 命中一个同号的活项并把它清掉 —— 销毁的是一个无关对象（实测，见 tasks.md 5.11）。\n";
             table += "#pragma once\n";
-            table += "#include <stdint.h>\n#include <memory>\n#include <mutex>\n#include <vector>\n\n";
+            table += "#include <stdint.h>\n#include <memory>\n#include <mutex>\n#include <utility>\n#include <vector>\n\n";
             // D11：序列化块里的值类容器元素 / 接口对象引用按句柄反查绑定对象表。
             // 解析器由 thunk 注入（它持有 `self`）；`expectedType` / `fieldPath` 只用于错误点名。
             table += "namespace cacore::codegen\n{\n";
@@ -9926,13 +9898,20 @@ namespace bindemit
             table += "        void* user = nullptr;\n";
             table += "    };\n}\n\n";
             table += "namespace cascaded_bindings\n{\n";
+            table += "    inline constexpr unsigned kHandleIndexBits = " + std::to_string(handleIndexBits) + "u;\n";
+            table += "    inline constexpr uint64_t kHandleIndexMask = (1ull << kHandleIndexBits) - 1u;\n";
+            table += "    inline constexpr uint64_t kHandleGenerationMask = (1ull << " +
+                     std::to_string(handleGenerationBits) + "u) - 1u;\n";
+            table += "    inline constexpr uint32_t kUnavailableSlot = 5u;\n\n";
             table += "    struct HandleEntry\n    {\n";
             table += "        void const* object;          // 对象指针（弱/借用句柄可能是空或已失效）\n";
-            table += "        uint32_t generation;         // 代际：释放一次进位一次，旧句柄因此失效\n";
-            table += "        uint32_t kind;               // 0 空 / 1 强 / 2 弱 / 3 已退休 / 4 借用\n";
+            table += "        uint64_t generation;         // 代际：释放一次进位一次，旧句柄因此失效\n";
+            table += "        uint32_t kind;               // 0 空 / 1 强 / 2 弱 / 3 已退休 / 4 借用 / 5 申请或清理中\n";
+            table += "        uint64_t nextFree;           // 空闲链的下一序号（0 = 链尾）\n";
             table += "        void const* interfaceTag;    // 发行它的那个接口（每个产物一个独有地址）\n";
             table += "        char const* issuerType;      // 发行者的完整限定名（诊断用）\n";
             table += "        char const* targetType;      // 目标对象的完整限定名（空 = 非接口数据对象）\n";
+            table += "        bool reverseProxy;           // 注册表可独立持有的反向代理，由代理析构撤销凭据\n";
             table += "        bool hasWitness;             // 借用句柄：有没有拿到存活见证者\n";
             table += "        uint64_t witnessHandle;      // 借用句柄：发行者在表里那一个句柄值（0 = 无见证）\n";
             table += "        std::shared_ptr<void> strong; // 强句柄：生成物持有强引用\n";
@@ -9943,11 +9922,144 @@ namespace bindemit
             table += "    inline std::vector<HandleEntry>& HandleTable()\n    {\n";
             table += "        static std::vector<HandleEntry>& table = *new std::vector<HandleEntry>();\n";
             table += "        return table;\n    }\n";
-            table += "    // 所有读写都在这一把锁里（任务 4.3）。递归是因为释放内部会调一次查表。\n";
+            table += "    // 所有读写共用递归锁，释放可经析构回调重新进入绑定。\n";
             table += "    inline std::recursive_mutex& HandleMutex()\n    {\n";
             table += "        static std::recursive_mutex& mutex = *new std::recursive_mutex();\n";
             table += "        return mutex;\n    }\n";
-            table += "}\n";
+            table += R"(
+    inline uint64_t& FreeHead()
+    {
+        static uint64_t head = 0u;
+        return head;
+    }
+
+#ifdef CA_BINDING_SLOT_TEST
+    struct SlotCounters
+    {
+        uint64_t visits = 0u;
+        uint64_t appends = 0u;
+        uint64_t pops = 0u;
+        uint64_t growths = 0u;
+        uint64_t returns = 0u;
+        uint64_t retirements = 0u;
+        uint64_t limit = kHandleIndexMask;
+        bool failRegistration = false;
+    };
+
+    inline SlotCounters& SlotProbe()
+    {
+        static SlotCounters probe;
+        return probe;
+    }
+#endif
+
+    inline bool IsLiveSlot(HandleEntry const& entry)
+    {
+        return entry.kind == 1u || entry.kind == 2u || entry.kind == 4u;
+    }
+
+    inline uint64_t HandleForSlotLocked(uint64_t index)
+    {
+        return (HandleTable()[index - 1u].generation << kHandleIndexBits) | index;
+    }
+
+    inline HandleEntry* FindLiveSlotLocked(uint64_t handle)
+    {
+        auto& table = HandleTable();
+        const uint64_t index = handle & kHandleIndexMask;
+        if (index == 0u || index > table.size()) { return nullptr; }
+        auto& entry = table[index - 1u];
+        return IsLiveSlot(entry) && entry.generation == (handle >> kHandleIndexBits) ? &entry : nullptr;
+    }
+
+    // 借用链上每一代都必须有效。迭代检查，不为长链分配内存。
+    inline bool WitnessAliveLocked(uint64_t handle)
+    {
+        for (auto remaining = HandleTable().size(); remaining > 0; --remaining)
+        {
+            auto const* entry = FindLiveSlotLocked(handle);
+            if (!entry) { return false; }
+            if (entry->kind == 1u || entry->reverseProxy) { return true; }
+            if (entry->kind == 2u) { return !entry->weak.expired(); }
+            if (!entry->hasWitness) { return false; }
+            handle = entry->witnessHandle;
+        }
+        return false;
+    }
+
+    inline uint64_t ClaimSlotLocked()
+    {
+        auto& table = HandleTable();
+        uint64_t& head = FreeHead();
+        uint64_t index = head;
+        if (index != 0u)
+        {
+            auto& entry = table[index - 1u];
+#ifdef CA_BINDING_SLOT_TEST
+            ++SlotProbe().visits;
+            ++SlotProbe().pops;
+#endif
+            head = entry.nextFree;
+            entry.nextFree = 0u;
+            entry.kind = kUnavailableSlot;
+            return index;
+        }
+
+        if (table.size() >= kHandleIndexMask) { return 0u; }
+#ifdef CA_BINDING_SLOT_TEST
+        if (table.size() >= SlotProbe().limit) { return 0u; }
+        const auto capacity = table.capacity();
+#endif
+        table.emplace_back();
+        table.back().kind = kUnavailableSlot;
+#ifdef CA_BINDING_SLOT_TEST
+        ++SlotProbe().appends;
+        if (table.capacity() != capacity) { ++SlotProbe().growths; }
+#endif
+        return table.size();
+    }
+
+    inline void ReturnSlotLocked(uint64_t index)
+    {
+        auto& entry = HandleTable()[index - 1u];
+        entry.nextFree = FreeHead();
+        entry.kind = 0u;
+        FreeHead() = index;
+#ifdef CA_BINDING_SLOT_TEST
+        ++SlotProbe().returns;
+#endif
+    }
+
+    inline void ReleaseSlotLocked(uint64_t index)
+    {
+        std::shared_ptr<void> strong;
+        std::weak_ptr<void> weak;
+        uint64_t generation;
+        {
+            auto& entry = HandleTable()[index - 1u];
+            strong = std::move(entry.strong);
+            weak = std::move(entry.weak);
+            generation = (entry.generation + 1u) & kHandleGenerationMask;
+            entry = {};
+            entry.generation = generation;
+            entry.kind = kUnavailableSlot;
+        }
+
+        // 析构可重入并扩容，清理结束后按序号重新定位表项。
+        strong.reset();
+        weak.reset();
+        if (generation == 0u)
+        {
+            HandleTable()[index - 1u].kind = 3u;
+#ifdef CA_BINDING_SLOT_TEST
+            ++SlotProbe().retirements;
+#endif
+            return;
+        }
+        ReturnSlotLocked(index);
+    }
+}
+)";
             const std::string tablePath = std::string(outDir) + "/BindingHandleTable.h";
             std::ofstream tableOut(tablePath, std::ios::binary);
             tableOut << table;
@@ -11736,7 +11848,7 @@ namespace bindemit
             const std::string handleMutexName = "cascaded_bindings::HandleMutex()";
             // 错误通道的转发声明必须排在 thunk 之前（thunk 入口第一句就是 clearError）。
             // 槽的键是 self：错误码只对"这次调用的那个实例"有意义。
-            cpp += "static " + linear + "ErrorSlot& " + linear + "_errorSlotLocked(void const* self);\n";
+            cpp += "static " + linear + "ErrorSlot* " + linear + "_findErrorLocked(void const* self);\n";
             cpp += "static void " + linear + "_clearError(void const* self);\n";
             cpp += "static void " + linear + "_setError(void const* self, int32_t code, char const* text);\n";
             cpp += "static int32_t " + linear + "_readErrorCode(void* self);\n";
@@ -11800,18 +11912,22 @@ namespace bindemit
             // `Release` 让代际进位 ⇒ 旧句柄立刻失效；失效时置错误码 1001 并留一条文本。
             // ---- 错误状态：按 self 分槽（任务 5.10 / design D11）----
             // 每个槽一个自述文本（最多 255 字节 + NUL），`text` 里永远留一个 NUL。
-            cpp += "static " + linear + "ErrorSlot& " + linear + "_errorSlotLocked(void const* self)\n{\n";
+            // 成功路径不保留访问过的地址。清除时用尾项补位，槽地址永不逃逸出锁。
+            cpp += "static " + linear + "ErrorSlot* " + linear + "_findErrorLocked(void const* self)\n{\n";
             cpp += "    for (auto& slot : " + linear + "_errorSlots)\n    {\n";
-            cpp += "        if (slot.self == self) { return slot; }\n    }\n";
-            cpp += "    " + linear + "_errorSlots.push_back({self, 0, {0}});\n";
-            cpp += "    return " + linear + "_errorSlots.back();\n}\n";
+            cpp += "        if (slot.self == self) { return &slot; }\n    }\n";
+            cpp += "    return nullptr;\n}\n";
             cpp += "static void " + linear + "_clearError(void const* self)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
-            cpp += "    " + linear + "ErrorSlot& slot = " + linear + "_errorSlotLocked(self);\n";
-            cpp += "    slot.code = 0;\n    slot.text[0] = 0;\n}\n";
+            cpp += "    if (auto* slot = " + linear + "_findErrorLocked(self))\n    {\n";
+            cpp += "        auto& errors = " + linear + "_errorSlots;\n";
+            cpp += "        if (slot != &errors.back()) { *slot = errors.back(); }\n";
+            cpp += "        errors.pop_back();\n    }\n}\n";
             cpp += "static void " + linear + "_setError(void const* self, int32_t code, char const* text)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
-            cpp += "    " + linear + "ErrorSlot& slot = " + linear + "_errorSlotLocked(self);\n";
+            cpp += "    auto* existing = " + linear + "_findErrorLocked(self);\n";
+            cpp += "    auto& slot = existing ? *existing : " + linear + "_errorSlots.emplace_back();\n";
+            cpp += "    slot.self = self;\n";
             cpp += "    slot.code = code;\n    slot.text[0] = 0;\n";
             cpp += "    if (text != nullptr)\n    {\n";
             // 文本长度必须夹住：旧的 `memcpy(strlen + 1)` 在文本超过 255 字节时写穿整个槽
@@ -11820,11 +11936,11 @@ namespace bindemit
             cpp += "        ::memcpy(slot.text, text, length);\n        slot.text[length] = 0;\n    }\n}\n";
             cpp += "static int32_t " + linear + "_readErrorCode(void* self)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
-            cpp += "    return " + linear + "_errorSlotLocked(self).code;\n}\n";
+            cpp += "    const auto* slot = " + linear + "_findErrorLocked(self);\n    return slot ? slot->code : 0;\n}\n";
             cpp += "static void " + linear + "_readErrorText(void* self, char* dst, uint64_t cap)\n{\n";
             cpp += "    if (cap == 0u || dst == nullptr) { return; }\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
-            cpp += "    const " + linear + "ErrorSlot& slot = " + linear + "_errorSlotLocked(self);\n";
+            cpp += "    const auto* found = " + linear + "_findErrorLocked(self);\n    if (!found) { dst[0] = 0; return; }\n    const auto& slot = *found;\n";
             cpp += "    const std::size_t length = ::strlen(slot.text);\n";
             cpp += "    const std::size_t copied = (length < cap - 1u) ? length : cap - 1u;\n";
             cpp += "    ::memcpy(dst, slot.text, copied);\n    dst[copied] = 0;\n}\n";
@@ -11836,175 +11952,115 @@ namespace bindemit
             cpp += "    " + linear + "_readErrorText(self, dst, cap);\n";
             cpp += "    return (dst != nullptr && cap > 0u) ? (int32_t)::strlen(dst) : 0;\n}\n\n";
             // ---- 句柄表的实现（所有接口共用一张表，任务 5.11 / design D12 乙）----
-            cpp += "static cascaded_bindings::HandleEntry* " + linear + "_claimSlotLocked()\n{\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    uint64_t index = 1u;\n";
-            cpp += "    while (index <= indexMask && index < " + linear + "_handles.size() + 1u)\n    {\n";
-            cpp += "        if (" + linear + "_handles[index - 1u].kind == 0u) { break; }\n        ++index;\n    }\n";
-            cpp += "    if (index > indexMask) { return nullptr; }\n";
-            cpp += "    if (index > " + linear + "_handles.size()) { " + linear + "_handles.push_back({}); }\n";
-            cpp += "    return &" + linear + "_handles[index - 1u];\n}\n";
-            cpp += "static uint64_t " + linear +
-                   "_handleOfLocked(cascaded_bindings::HandleEntry const* entry)\n{\n";
-            cpp += "    const uint64_t index = static_cast<uint64_t>(entry - " + linear +
-                   "_handles.data()) + 1u;\n";
-            cpp += "    return (static_cast<uint64_t>(entry->generation) << " + linear +
-                   "_HANDLE_INDEX_BITS) | index;\n}\n";
             cpp += "static uint64_t " + linear + "_registerStrongHandle(void const* owner, std::shared_ptr<void> object, char const* targetType)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
             cpp += "    if (!object) { " + linear + "_setError(owner, " + linear + "_ERROR_NULL_POINTER, \"实现返回了空指针\"); return 0u; }\n";
-            cpp += "    cascaded_bindings::HandleEntry* entry = " + linear + "_claimSlotLocked();\n";
-            cpp += "    if (entry == nullptr) { return 0u; }\n";
-            cpp += "    entry->object = object.get();\n    entry->kind = 1u;\n    entry->hasWitness = false;\n";
-            cpp += "    entry->witnessHandle = 0u;\n";
-            cpp += "    entry->interfaceTag = &" + linear + "_HANDLE_TAG;\n";
-            cpp += "    entry->issuerType = \"" + shape.qualifiedName + "\";\n";
-            cpp += "    entry->targetType = targetType;\n";
-            cpp += "    entry->strong = object;\n    entry->weak.reset();\n";
-            cpp += "    return " + linear + "_handleOfLocked(entry);\n}\n";
+            cpp += "    const uint64_t index = cascaded_bindings::ClaimSlotLocked();\n";
+            cpp += "    if (index == 0u) { return 0u; }\n";
+            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
+            cpp += "    entry.object = object.get();\n";
+            cpp += "    entry.interfaceTag = &" + linear + "_HANDLE_TAG;\n";
+            cpp += "    entry.issuerType = \"" + shape.qualifiedName + "\";\n";
+            cpp += "    entry.targetType = targetType;\n";
+            cpp += "    entry.strong = std::move(object);\n";
+            cpp += "    entry.kind = 1u;\n";
+            cpp += "    return cascaded_bindings::HandleForSlotLocked(index);\n}\n";
             cpp += "static uint64_t " + linear + "_registerWeakHandle(void const* owner, std::weak_ptr<void> object, char const* targetType)\n{\n";
+            // 取出的临时强引用在登记完成、锁释放后才销毁，防止最后一个所有者的析构重入并扩容。
+            cpp += "    const auto locked = object.lock();\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
-            cpp += "    if (object.expired()) { " + linear + "_setError(owner, " + linear + "_ERROR_NULL_POINTER, \"实现返回了空指针\"); return 0u; }\n";
-            cpp += "    cascaded_bindings::HandleEntry* entry = " + linear + "_claimSlotLocked();\n";
-            cpp += "    if (entry == nullptr) { return 0u; }\n";
-            // 弱句柄不持有强引用，所以 object 先写 weak 换出来的指针；对象一死 lookup 就失败
-            cpp += "    entry->object = object.lock().get();\n    entry->kind = 2u;\n    entry->hasWitness = false;\n";
-            cpp += "    entry->witnessHandle = 0u;\n";
-            cpp += "    entry->interfaceTag = &" + linear + "_HANDLE_TAG;\n";
-            cpp += "    entry->issuerType = \"" + shape.qualifiedName + "\";\n";
-            cpp += "    entry->targetType = targetType;\n";
-            cpp += "    entry->weak = object;\n    entry->strong.reset();\n";
-            cpp += "    return " + linear + "_handleOfLocked(entry);\n}\n";
-            // 借用句柄（任务 5.3 / design D9）：只存裸指针、不持有；发行者见证 = 发行者在表里那个
-            // **活着的表项**（按句柄与代际判，而不是按对象弱引用 —— 别的持有者会让弱引用一直不过期，
-            // 于是"见证过期"永远判不出来）。
-            cpp += "static bool " + linear + "_witnessAliveLocked(uint64_t witnessHandle)\n{\n";
-            cpp += "    if (witnessHandle == 0u) { return false; }\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    const uint64_t index = witnessHandle & indexMask;\n";
-            cpp += "    const uint64_t generation = witnessHandle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-            cpp += "    if (index == 0u || index > " + linear + "_handles.size()) { return false; }\n";
-            cpp += "    auto const& entry = " + linear + "_handles[index - 1u];\n";
-            cpp += "    return entry.kind != 0u && entry.kind != 3u && entry.generation == generation;\n}\n";
+            cpp += "    if (locked.use_count() == 0) { " + linear + "_setError(owner, " + linear + "_ERROR_NULL_POINTER, \"实现返回了空指针\"); return 0u; }\n";
+            cpp += "    const uint64_t index = cascaded_bindings::ClaimSlotLocked();\n";
+            cpp += "    if (index == 0u) { return 0u; }\n";
+            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
+            cpp += "    entry.object = locked.get();\n";
+            cpp += "    entry.interfaceTag = &" + linear + "_HANDLE_TAG;\n";
+            cpp += "    entry.issuerType = \"" + shape.qualifiedName + "\";\n";
+            cpp += "    entry.targetType = targetType;\n";
+            cpp += "    entry.weak = std::move(object);\n";
+            cpp += "    entry.kind = 2u;\n";
+            cpp += "    return cascaded_bindings::HandleForSlotLocked(index);\n}\n";
             cpp += "static uint64_t " + linear + "_registerBorrowedHandle(void const* issuer, void* object, char const* targetType)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
             cpp += "    if (object == nullptr) { " + linear + "_setError(issuer, " + linear + "_ERROR_NULL_POINTER, \"实现返回了空指针\"); return 0u; }\n";
-            cpp += "    cascaded_bindings::HandleEntry* entry = " + linear + "_claimSlotLocked();\n";
-            cpp += "    if (entry == nullptr) { return 0u; }\n";
-            cpp += "    entry->object = object;\n    entry->kind = 4u;\n    entry->hasWitness = false;\n";
-            cpp += "    entry->witnessHandle = 0u;\n";
-            cpp += "    entry->interfaceTag = &" + linear + "_HANDLE_TAG;\n";
-            cpp += "    entry->issuerType = \"" + shape.qualifiedName + "\";\n";
-            cpp += "    entry->targetType = targetType;\n";
-            cpp += "    entry->strong.reset();\n    entry->weak.reset();\n";
+            cpp += "    const uint64_t index = cascaded_bindings::ClaimSlotLocked();\n";
+            cpp += "    if (index == 0u) { return 0u; }\n";
+            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
+            cpp += "    entry.object = object;\n";
+            cpp += "    entry.interfaceTag = &" + linear + "_HANDLE_TAG;\n";
+            cpp += "    entry.issuerType = \"" + shape.qualifiedName + "\";\n";
+            cpp += "    entry.targetType = targetType;\n";
             cpp += "    for (std::size_t slot = 0; slot < " + linear + "_handles.size(); ++slot)\n    {\n";
             cpp += "        auto const& other = " + linear + "_handles[slot];\n";
-            cpp += "        if (other.object != issuer || other.kind == 0u || other.kind == 3u) { continue; }\n";
-            cpp += "        entry->hasWitness = true;\n";
-            cpp += "        entry->witnessHandle = (static_cast<uint64_t>(other.generation) << " + linear +
-                   "_HANDLE_INDEX_BITS) | (static_cast<uint64_t>(slot) + 1u);\n";
+            cpp += "        if (other.object == nullptr || other.object != issuer) { continue; }\n";
+            cpp += "        const auto witness = cascaded_bindings::HandleForSlotLocked(slot + 1u);\n";
+            cpp += "        if (!cascaded_bindings::WitnessAliveLocked(witness)) { continue; }\n";
+            cpp += "        entry.hasWitness = true;\n";
+            cpp += "        entry.witnessHandle = witness;\n";
             cpp += "        break;\n    }\n";
-            cpp += "    return " + linear + "_handleOfLocked(entry);\n}\n";
+            cpp += "    entry.kind = 4u;\n";
+            cpp += "    return cascaded_bindings::HandleForSlotLocked(index);\n}\n";
             cpp += "static std::shared_ptr<void> " + linear +
                    "_lookupStrongHandle(void const* owner, uint64_t handle, char const* expectedTarget, char const* roleText)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    const uint64_t index = handle & indexMask;\n";
-            cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-            cpp += "    if (index == 0u || index > " + linear + "_handles.size())\n    {\n";
-            cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, roleText);\n        return {};\n    }\n";
-            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
-            cpp += "    if (entry.kind == 0u || entry.kind == 3u || entry.generation != generation)\n    {\n";
+            cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+            cpp += "    if (entry == nullptr)\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, roleText);\n        return {};\n    }\n";
             cpp += "    if (expectedTarget != nullptr && expectedTarget[0] != 0 &&\n";
-            cpp += "        (entry.targetType == nullptr || ::strcmp(entry.targetType, expectedTarget) != 0))\n    {\n";
+            cpp += "        (entry->targetType == nullptr || ::strcmp(entry->targetType, expectedTarget) != 0))\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄的目标类型不符\");\n        return {};\n    }\n";
-            cpp += "    if (entry.kind == 4u)\n    {\n";
+            cpp += "    if (entry->kind == 4u)\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"借用句柄没有可持有的智能指针所有权\");\n        return {};\n    }\n";
-            cpp += "    if (entry.kind == 2u)\n    {\n";
-            cpp += "        std::shared_ptr<void> locked = entry.weak.lock();\n";
+            cpp += "    if (entry->kind == 2u)\n    {\n";
+            cpp += "        std::shared_ptr<void> locked = entry->weak.lock();\n";
             cpp += "        if (!locked) { " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, roleText); }\n";
             cpp += "        return locked;\n    }\n";
-            cpp += "    return entry.strong;\n}\n";
+            cpp += "    return entry->strong;\n}\n";
             cpp += "static void* " + linear + "_lookupHandle(uint64_t handle)\n{\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    const uint64_t index = handle & indexMask;\n";
-            cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-            cpp += "    if (index == 0u || index > " + linear + "_handles.size()) { return nullptr; }\n";
-            cpp += "    auto const& entry = " + linear + "_handles[index - 1u];\n";
-            cpp += "    /* kind 3 = 已退休的槽：代际回绕过，永不再分配 */\n    if (entry.kind == 0u || entry.kind == 3u || entry.generation != generation) { return nullptr; }\n";
-            // 标签校验（任务 5.11）：数字相同、但属于别的接口的句柄，**不许**在这里命中
-            cpp += "    if (entry.interfaceTag != &" + linear + "_HANDLE_TAG) { return nullptr; }\n";
-            // 弱句柄：每次取用都 lock 一次，对象已析构就判失效。
-            // 这里**不写错误码**：错误槽按 self 分，而查表函数不知道调用方是谁 ——
-            // 由两个入口（`ResolveHandle` / `releaseHandle`）各自按自己的 self 置码。
-            cpp += "    if (entry.kind == 2u)\n    {\n";
-            cpp += "        auto locked = entry.weak.lock();\n";
-            cpp += "        if (!locked) { return nullptr; }\n";
+            cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+            cpp += "    if (entry == nullptr || entry->interfaceTag != &" + linear + "_HANDLE_TAG) { return nullptr; }\n";
+            cpp += "    if (entry->kind == 2u)\n    {\n";
+            cpp += "        auto locked = entry->weak.lock();\n";
             cpp += "        return locked.get();\n    }\n";
-            // 借用句柄（旧发行者路径）：有见证就按见证判；没有见证仍允许显式释放（兼容行为）。
-            cpp += "    if (entry.kind == 4u)\n    {\n";
-            cpp += "        if (entry.hasWitness && !" + linear +
-                   "_witnessAliveLocked(entry.witnessHandle)) { return nullptr; }\n";
-            cpp += "        return const_cast<void*>(entry.object);\n    }\n";
-            cpp += "    return const_cast<void*>(entry.object);\n}\n";
+            // 旧发行者路径允许解析无表项见证的借用（例如发行者由外部持有）。
+            cpp += "    if (entry->kind == 4u && entry->hasWitness && !cascaded_bindings::WitnessAliveLocked(entry->witnessHandle)) { return nullptr; }\n";
+            cpp += "    return const_cast<void*>(entry->object);\n}\n";
             cpp += "static void* " + linear +
                    "_lookupTargetHandle(void const* owner, uint64_t handle, char const* expectedTarget)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    const uint64_t index = handle & indexMask;\n";
-            cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-            cpp += "    if (index == 0u || index > " + linear + "_handles.size())\n    {\n";
+            cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+            cpp += "    if (entry == nullptr)\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄已失效\");\n        return nullptr;\n    }\n";
-            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
-            cpp += "    if (entry.kind == 0u || entry.kind == 3u || entry.generation != generation)\n    {\n";
-            cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄已失效\");\n        return nullptr;\n    }\n";
-            cpp += "    if (entry.targetType == nullptr || ::strcmp(entry.targetType, expectedTarget) != 0)\n    {\n";
+            cpp += "    if (entry->targetType == nullptr || ::strcmp(entry->targetType, expectedTarget) != 0)\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄的目标类型不符\");\n        return nullptr;\n    }\n";
-            cpp += "    if (entry.kind == 2u)\n    {\n";
-            cpp += "        std::shared_ptr<void> locked = entry.weak.lock();\n";
+            cpp += "    if (entry->kind == 2u)\n    {\n";
+            cpp += "        std::shared_ptr<void> locked = entry->weak.lock();\n";
             cpp += "        if (!locked) { " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"目标对象已死亡\"); return nullptr; }\n";
             cpp += "        return locked.get();\n    }\n";
-            cpp += "    if (entry.kind == 4u)\n    {\n";
-            cpp += "        if (!entry.hasWitness || !" + linear + "_witnessAliveLocked(entry.witnessHandle))\n        {\n";
-            cpp += "            " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"借用句柄的发行者见证不存在或已过期\");\n            return nullptr;\n        }\n";
-            cpp += "        return const_cast<void*>(entry.object);\n    }\n";
-            cpp += "    return const_cast<void*>(entry.object);\n}\n";
-            const std::string releaseEntryCode =
-                "    entry.kind = 0u;\n    entry.object = nullptr;\n"
-                "    entry.strong.reset();\n    entry.weak.reset();\n"
-                "    entry.hasWitness = false;\n    entry.witnessHandle = 0u;\n"
-                "    entry.issuerType = nullptr;\n    entry.targetType = nullptr;\n"
-                "    const uint32_t nextGeneration = (entry.generation + 1u) & ((1u << " + linear +
-                "_HANDLE_GEN_BITS) - 1u);\n"
-                "    if (nextGeneration == 0u) { entry.kind = 3u; }\n"
-                "    entry.generation = nextGeneration;\n";
-            // 释放 = 表项清空 + 强/弱引用一起放掉 + 代际进位（旧句柄因此被判 stale）
+            cpp += "    if (entry->kind == 4u && (!entry->hasWitness || !cascaded_bindings::WitnessAliveLocked(entry->witnessHandle)))\n    {\n";
+            cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"借用句柄的发行者见证不存在或已过期\");\n";
+            cpp += "        return nullptr;\n    }\n";
+            cpp += "    return const_cast<void*>(entry->object);\n}\n";
+            // 释放只核对角色和代际，目标对象或见证过期也能归还槽位。
             cpp += "static void " + linear + "_releaseHandle(void const* owner, uint64_t handle)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    const uint64_t index = handle & indexMask;\n";
-            // 释放走一次 lookup：标签不符 / 已失效都在这里被挡下来，错误码归调用方那个实例
-            cpp += "    if (" + linear + "_lookupHandle(handle) == nullptr)\n    {\n        " + linear +
-                   "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"stale handle\");\n        return;\n    }\n";
-            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
-            cpp += releaseEntryCode + "}\n\n";
-            // 目标释放：先按序号、代际和目标类型校验，再清表项并进位。目标已死亡或见证过期**不**
-            // 阻止清理 —— 这条路径必须能把残槽收掉。
+            cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+            cpp += "    if (entry == nullptr || entry->interfaceTag != &" + linear + "_HANDLE_TAG)\n    {\n";
+            cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"stale handle\");\n        return;\n    }\n";
+            cpp += "    cascaded_bindings::ReleaseSlotLocked(handle & cascaded_bindings::kHandleIndexMask);\n";
+            // 析构可能重入同一接口。内层错误已由内层读取，外层成功归还要发布自己的结果。
+            cpp += "    " + linear + "_clearError(owner);\n}\n\n";
             cpp += "static void " + linear +
                    "_releaseTargetHandle(void const* owner, uint64_t handle, char const* expectedTarget)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + handleMutexName + ");\n";
-            cpp += "    const uint64_t indexMask = (1ull << " + linear + "_HANDLE_INDEX_BITS) - 1ull;\n";
-            cpp += "    const uint64_t index = handle & indexMask;\n";
-            cpp += "    const uint64_t generation = handle >> " + linear + "_HANDLE_INDEX_BITS;\n";
-            cpp += "    if (index == 0u || index > " + linear + "_handles.size())\n    {\n";
+            cpp += "    auto const* entry = cascaded_bindings::FindLiveSlotLocked(handle);\n";
+            cpp += "    if (entry == nullptr)\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄已失效\");\n        return;\n    }\n";
-            cpp += "    auto& entry = " + linear + "_handles[index - 1u];\n";
-            cpp += "    if (entry.kind == 0u || entry.kind == 3u || entry.generation != generation)\n    {\n";
-            cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄已失效\");\n        return;\n    }\n";
-            cpp += "    if (entry.targetType == nullptr || ::strcmp(entry.targetType, expectedTarget) != 0)\n    {\n";
+            cpp += "    if (entry->targetType == nullptr || ::strcmp(entry->targetType, expectedTarget) != 0)\n    {\n";
             cpp += "        " + linear + "_setError(owner, " + linear + "_ERROR_STALE_HANDLE, \"句柄的目标类型不符\");\n        return;\n    }\n";
-            cpp += releaseEntryCode + "}\n\n";
+            cpp += "    cascaded_bindings::ReleaseSlotLocked(handle & cascaded_bindings::kHandleIndexMask);\n";
+            // 析构可能重入同一接口。内层错误已由内层读取，外层成功归还要发布自己的结果。
+            cpp += "    " + linear + "_clearError(owner);\n}\n\n";
             // 每接口两个泛用入口（任务 1.3）：`ResolveHandle` 是必需的 —— C ABI 面所有方法入口
             // 的第一个参数都是 `void* self`，没有任何一个收定宽句柄；没有它，C# 拿到句柄之后
             // 没有任何办法用它调方法，"旧句柄报 1001" 这条验收也写不出来。

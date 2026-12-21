@@ -15,6 +15,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 namespace
 {
@@ -28,6 +29,9 @@ namespace
 			: m_ownerWeak(ownerWeak), m_ownerRaw(ownerRaw), m_id(id)
 		{
 		}
+
+		~FakeResource() { if (onDestroy) onDestroy(); }
+		std::function<void()> onDestroy;
 
 		uint32_t GetResourceId() const override
 		{
@@ -125,9 +129,141 @@ namespace
 		return condition;
 	}
 
-	uint64_t HandleIndex(uint64_t handle, uint32_t indexBits)
+	uint64_t HandleIndex(uint64_t handle)
 	{
-		return handle & ((1ull << indexBits) - 1ull);
+		return handle & ((1ull << ca_bind_fixture__IBindRenderOwner_HANDLE_INDEX_BITS) - 1ull);
+	}
+
+	bool ReusesIndex(uint64_t previous, uint64_t issued)
+	{
+		return previous != 0u && issued != 0u && previous != issued && HandleIndex(previous) == HandleIndex(issued);
+	}
+
+	// 仅保留一条指向 owner 的表内凭据。owner 和资源在原生侧始终存活。
+	bool CheckBorrowChain(bool dropRoot)
+	{
+		FakeOwner owner;
+		const auto root = ca_bind_fixture__IBindRenderOwner__CreateResource(&owner, 77);
+		void* resource = ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&owner, root);
+		if (!Expect(root && resource && resource == owner.created, "链首资源不可解析")) return false;
+		const auto middle = ca_bind_fixture__IBindRenderResource__GetOwnerBorrowed(resource);
+		auto* resolved = ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(&owner, middle);
+		if (!Expect(middle && resolved == &owner && !ca_bind_fixture__IBindRenderOwner__LastErrorCode(&owner),
+			"借用链中间对象不可解析")) return false;
+		const auto leaf = ca_bind_fixture__IBindRenderOwner__BorrowResource(resolved);
+		bool ok = Expect(leaf && HandleIndex(leaf) != HandleIndex(root) &&
+			HandleIndex(middle) != HandleIndex(leaf) && HandleIndex(middle) != HandleIndex(root) &&
+			ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&owner, leaf) == resource &&
+			!ca_bind_fixture__IBindRenderResource__LastErrorCode(&owner) &&
+			ca_bind_fixture__IBindRenderOwner__ResolveHandle(&owner, leaf) == resource &&
+			owner.createdShared.use_count() == 2, "完整借用链应通过两类解析且不延长资源寿命");
+		const auto expired = [&] {
+			return ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&owner, leaf) == nullptr &&
+				ca_bind_fixture__IBindRenderResource__LastErrorCode(&owner) == 1001 &&
+				ca_bind_fixture__IBindRenderOwner__ResolveHandle(&owner, leaf) == nullptr &&
+				ca_bind_fixture__IBindRenderOwner__LastErrorCode(&owner) == 1001;
+		};
+		if (dropRoot)
+		{
+			ca_bind_fixture__IBindRenderOwner__ReleaseHandle(&owner, root);
+			ok = Expect(!ca_bind_fixture__IBindRenderOwner__LastErrorCode(&owner) &&
+				owner.createdShared.get() == resource && owner.createdShared.use_count() == 1 &&
+				!ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(&owner, middle) &&
+				ca_bind_fixture__IBindRenderOwner__LastErrorCode(&owner) == 1001 && expired(),
+				"根见证失效后仍允许解析第二层借用") && ok;
+		}
+		else
+		{
+			ca_bind_fixture__IBindRenderResource__ReleaseHandle(resource, middle);
+			ok = Expect(!ca_bind_fixture__IBindRenderResource__LastErrorCode(resource) &&
+				ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&owner, root) == resource && expired(),
+				"中间见证归还后仍允许解析末端借用") && ok;
+		}
+		const auto fresh = ca_bind_fixture__IBindRenderOwner__CreateAltResource(&owner, 78);
+		ok = Expect(ReusesIndex(dropRoot ? root : middle, fresh) && expired(),
+			"见证同序号复用后旧链恢复") && ok;
+		if (dropRoot)
+		{
+			const auto later = ca_bind_fixture__IBindRenderOwner__BorrowResource(&owner);
+			ok = Expect(later && !ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&owner, later) &&
+				ca_bind_fixture__IBindRenderResource__LastErrorCode(&owner) == 1001,
+				"失效中间槽仍成为新借用见证") && ok;
+			ca_bind_fixture__IBindRenderOwner__ReleaseHandle(&owner, later);
+			ca_bind_fixture__IBindRenderOwner__ReleaseTargetHandle(&owner, middle);
+			ok = Expect(!ca_bind_fixture__IBindRenderOwner__LastErrorCode(&owner), "过期中间借用未能清理") && ok;
+		}
+		else ca_bind_fixture__IBindRenderOwner__ReleaseHandle(&owner, root);
+		ca_bind_fixture__IBindRenderResource__ReleaseTargetHandle(&owner, leaf);
+		ok = Expect(!ca_bind_fixture__IBindRenderResource__LastErrorCode(&owner), "过期末端借用未能清理") && ok;
+		ca_bind_fixture__IBindRenderResource__ReleaseTargetHandle(&owner, leaf);
+		ok = Expect(ca_bind_fixture__IBindRenderResource__LastErrorCode(&owner) == 1001, "末端借用重复清理未拒绝") && ok;
+		ca_bind_fixture__IBindRenderOwner__ReleaseHandle(&owner, fresh);
+		return ok;
+	}
+
+	bool CheckMissingWitness()
+	{
+		auto owner = std::make_shared<FakeOwner>();
+		owner->selfWeak = owner;
+		owner->CreateResource(91);
+		FakeResource stack(owner, owner.get(), 92);
+		const auto legacy = ca_bind_fixture__IBindRenderResource__GetOwnerBorrowed(&stack);
+		bool ok = Expect(legacy && ca_bind_fixture__IBindRenderResource__ResolveHandle(&stack, legacy) == owner.get() &&
+			!ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(&stack, legacy) &&
+			ca_bind_fixture__IBindRenderOwner__LastErrorCode(&stack) == 1001, "无见证旧发行入口与目标入口未隔离");
+		const auto next = ca_bind_fixture__IBindRenderOwner__BorrowResource(owner.get());
+		ok = Expect(next && !ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&stack, next) &&
+			ca_bind_fixture__IBindRenderResource__LastErrorCode(&stack) == 1001,
+			"无见证借用不能充当第二层目标见证") && ok;
+		// 同一地址还存在有效弱凭据时应继续查找，不能被无效候选遮蔽。
+		const auto weak = ca_bind_fixture__IBindRenderResource__GetOwnerWeak(&stack);
+		const auto valid = ca_bind_fixture__IBindRenderOwner__BorrowResource(owner.get());
+		ca_bind_fixture__IBindRenderResource__ReleaseHandle(&stack, legacy);
+		ok = Expect(weak && valid &&
+			ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&stack, valid) == owner->created,
+			"无效候选遮蔽了有效弱见证") && ok;
+		ca_bind_fixture__IBindRenderOwner__ReleaseHandle(owner.get(), next);
+		ca_bind_fixture__IBindRenderOwner__ReleaseHandle(owner.get(), valid);
+		ca_bind_fixture__IBindRenderResource__ReleaseHandle(&stack, weak);
+		return ok;
+	}
+
+	bool CheckNestedRelease(bool target)
+	{
+		FakeOwner owner, other;
+		const auto release = target ? ca_bind_fixture__IBindRenderResource__ReleaseTargetHandle
+		                            : ca_bind_fixture__IBindRenderOwner__ReleaseCreateResource;
+		const auto code = target ? ca_bind_fixture__IBindRenderResource__LastErrorCode
+		                         : ca_bind_fixture__IBindRenderOwner__LastErrorCode;
+		const auto text = target ? ca_bind_fixture__IBindRenderResource__LastErrorText
+		                         : ca_bind_fixture__IBindRenderOwner__LastErrorText;
+		const auto handle = ca_bind_fixture__IBindRenderOwner__CreateResource(&owner, 99);
+		if (!handle || !owner.created) return false;
+		int calls = 0, inner = -1;
+		static_cast<FakeResource*>(owner.created)->onDestroy = [&] {
+			++calls;
+			release(&owner, handle);
+			inner = code(&owner);
+		};
+		owner.createdShared.reset();
+		char before[256]{}, after[256]{}, outerText[256]{};
+		release(&other, 0);
+		bool ok = Expect(code(&other) == 1001 && text(&other, before, sizeof before), "未建立另一个实例的错误");
+		release(&owner, handle);
+		const auto outer = code(&owner);
+		const auto length = text(&owner, outerText, sizeof outerText);
+		ok = Expect(calls == 1 && inner == 1001 && !outer && !length && !outerText[0],
+			target ? "目标释放的外层成功被内层错误覆盖" : "发行者释放的外层成功被内层错误覆盖") && ok;
+		ok = Expect(code(&other) == 1001 && text(&other, after, sizeof after) && !std::strcmp(before, after),
+			"重入清理影响了另一实例的错误") && ok;
+		release(&owner, handle);
+		ok = Expect(code(&owner) == 1001 && calls == 1, "重复归还应保留失败错误") && ok;
+		const auto fresh = ca_bind_fixture__IBindRenderOwner__CreateAltResource(&owner, 100);
+		ok = Expect(ReusesIndex(handle, fresh) && (fresh >> 48) == (handle >> 48) + 1 &&
+			!ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(&owner, handle),
+			"重入释放未恰好进位一次") && ok;
+		ca_bind_fixture__IBindRenderOwner__ReleaseHandle(&owner, fresh);
+		return ok;
 	}
 }
 
@@ -136,7 +272,11 @@ bool RunBindingsCrossInterfaceTest()
 	auto ownerShared = castl::shared_ptr<FakeOwner>(new FakeOwner());
 	FakeOwner* owner = ownerShared.get();
 	owner->selfWeak = castl::weak_ptr<ca_bind_fixture::IBindRenderOwner>(ownerShared);
-	bool ok = true;
+	bool ok = CheckBorrowChain(true);
+	ok = CheckBorrowChain(false) && ok;
+	ok = CheckMissingWitness() && ok;
+	ok = CheckNestedRelease(false) && ok;
+	ok = CheckNestedRelease(true) && ok;
 
 	// ---- ① 强返回：发行者入口 / 目标入口分别校验 ----
 	const uint64_t strong = ca_bind_fixture__IBindRenderOwner__CreateResource(owner, 42u);
@@ -176,36 +316,65 @@ bool RunBindingsCrossInterfaceTest()
 	ca_bind_fixture__IBindRenderOwner__ReleaseCreateResource(owner, strong);
 	ok = Expect(ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, weak) == owner->created,
 		"强句柄释放后、对象仍被持有者保活时弱句柄不该失效") && ok;
+	const castl::weak_ptr<ca_bind_fixture::IBindRenderResource> witness = owner->createdShared;
 	owner->createdShared.reset();
+	ok = Expect(witness.expired(), "弱句柄样本的目标尚未析构") && ok;
 	ok = Expect(ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, weak) == nullptr &&
 		ca_bind_fixture__IBindRenderResource__LastErrorCode(owner) == ca_bind_fixture__IBindRenderResource_ERROR_STALE_HANDLE,
 		"对象回收后弱返回句柄没有判失效") && ok;
 	ca_bind_fixture__IBindRenderResource__ReleaseTargetHandle(owner, weak);
-	{
-		const uint64_t index = HandleIndex(weak, ca_bind_fixture__IBindRenderOwner_HANDLE_INDEX_BITS);
-		ok = Expect(index >= 1ull && index <= ca_bind_fixture__IBindRenderOwner_handles.size() &&
-			ca_bind_fixture__IBindRenderOwner_handles[index - 1u].kind == 0u,
-			"目标释放没有清掉弱句柄的表项") && ok;
-	}
+	ok = Expect(ca_bind_fixture__IBindRenderResource__LastErrorCode(owner) == 0,
+		"目标入口不能清理已过期的弱句柄") && ok;
+	const uint64_t reusedWeak = ca_bind_fixture__IBindRenderOwner__CreateAltResource(owner, 6u);
+	ok = Expect(ReusesIndex(weak, reusedWeak) &&
+		ca_bind_fixture__IBindRenderResourceAlt__ResolveTargetHandle(owner, reusedWeak) != nullptr &&
+		ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, weak) == nullptr,
+		"目标清理过期弱句柄后，Alt 资源未复用该槽或旧句柄仍可解析") && ok;
+	ca_bind_fixture__IBindRenderOwner__ReleaseCreateAltResource(owner, reusedWeak);
 
 	// ---- ④ 借用 + 见证：见证存活时目标解析成功，见证过期后拒绝 ----
 	const uint64_t borrowedIssuer = ca_bind_fixture__IBindRenderOwner__CreateResource(owner, 7u);
 	void* resourceSelf = ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, borrowedIssuer);
-	ok = Expect(resourceSelf != nullptr, "借用场景拿不到资源对象") && ok;
+	if (!Expect(resourceSelf != nullptr, "借用场景拿不到资源对象"))
+	{
+		return false;
+	}
 	const uint64_t ownerWeak = ca_bind_fixture__IBindRenderResource__GetOwnerWeak(resourceSelf);
 	ok = Expect(ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, ownerWeak) == owner,
 		"弱返回的跨头文件目标解析失败") && ok;
-	const uint64_t borrowed = ca_bind_fixture__IBindRenderResource__GetOwnerBorrowed(resourceSelf);
-	ok = Expect(borrowed != 0ull, "借用返回没有拿到句柄") && ok;
-	ok = Expect(ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, borrowed) == owner,
-		"见证存活时借用句柄目标解析失败") && ok;
+	const uint64_t borrowedForTarget = ca_bind_fixture__IBindRenderResource__GetOwnerBorrowed(resourceSelf);
+	const uint64_t borrowedForIssuer = ca_bind_fixture__IBindRenderResource__GetOwnerBorrowed(resourceSelf);
+	ok = Expect(borrowedForTarget != 0u && borrowedForIssuer != 0u &&
+		HandleIndex(borrowedForTarget) != HandleIndex(borrowedForIssuer) &&
+		ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, borrowedForTarget) == owner &&
+		ca_bind_fixture__IBindRenderResource__ResolveHandle(resourceSelf, borrowedForIssuer) == owner,
+		"见证存活时，目标和发行者没有各自解析独立的借用样本") && ok;
+	// ownerShared 和 createdShared 继续持有两个对象。这里只撤销借用见证的句柄。
 	ca_bind_fixture__IBindRenderOwner__ReleaseCreateResource(owner, borrowedIssuer);
-	ok = Expect(ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, borrowed) == nullptr &&
+	ok = Expect(ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, borrowedForTarget) == nullptr &&
 		ca_bind_fixture__IBindRenderOwner__LastErrorCode(owner) == ca_bind_fixture__IBindRenderOwner_ERROR_STALE_HANDLE,
 		"见证过期后借用句柄目标解析没有被拒绝") && ok;
-	ca_bind_fixture__IBindRenderOwner__ReleaseTargetHandle(owner, borrowed);
-	ok = Expect(ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, borrowed) == nullptr,
-		"借用句柄释放后仍然可以解析") && ok;
+	ok = Expect(ca_bind_fixture__IBindRenderResource__ResolveHandle(resourceSelf, borrowedForIssuer) == nullptr &&
+		ca_bind_fixture__IBindRenderResource__LastErrorCode(resourceSelf) == ca_bind_fixture__IBindRenderResource_ERROR_STALE_HANDLE,
+		"见证过期后借用句柄发行者解析没有被拒绝") && ok;
+	ca_bind_fixture__IBindRenderOwner__ReleaseTargetHandle(owner, borrowedForTarget);
+	ok = Expect(ca_bind_fixture__IBindRenderOwner__LastErrorCode(owner) == 0,
+		"目标入口不能清理见证过期的借用句柄") && ok;
+	const uint64_t reusedTargetBorrow = ca_bind_fixture__IBindRenderOwner__CreateAltResource(owner, 8u);
+	ok = Expect(ReusesIndex(borrowedForTarget, reusedTargetBorrow), "目标清理的借用槽没有被复用") && ok;
+	ca_bind_fixture__IBindRenderResource__ReleaseHandle(resourceSelf, borrowedForIssuer);
+	ok = Expect(ca_bind_fixture__IBindRenderResource__LastErrorCode(resourceSelf) == 0,
+		"发行者入口不能清理见证过期的借用句柄") && ok;
+	const uint64_t reusedIssuerBorrow = ca_bind_fixture__IBindRenderOwner__CreateAltResource(owner, 9u);
+	ok = Expect(ReusesIndex(borrowedForIssuer, reusedIssuerBorrow) &&
+		ca_bind_fixture__IBindRenderResourceAlt__ResolveTargetHandle(owner, reusedTargetBorrow) != nullptr &&
+		ca_bind_fixture__IBindRenderResourceAlt__ResolveTargetHandle(owner, reusedIssuerBorrow) != nullptr &&
+		ca_bind_fixture__IBindRenderOwner__ResolveTargetHandle(owner, borrowedForTarget) == nullptr &&
+		ca_bind_fixture__IBindRenderResource__ResolveHandle(resourceSelf, borrowedForIssuer) == nullptr,
+		"发行者清理的借用槽没有被复用，或复用后新旧句柄未隔离") && ok;
+	ca_bind_fixture__IBindRenderOwner__ReleaseCreateAltResource(owner, reusedTargetBorrow);
+	ca_bind_fixture__IBindRenderOwner__ReleaseCreateAltResource(owner, reusedIssuerBorrow);
+	ca_bind_fixture__IBindRenderOwner__ReleaseTargetHandle(owner, ownerWeak);
 
 	// ---- ⑤ 无见证借用：栈上的资源对象不在表里 ----
 	FakeResource stackResource(castl::weak_ptr<ca_bind_fixture::IBindRenderOwner>(ownerShared), owner, 3u);
@@ -216,25 +385,56 @@ bool RunBindingsCrossInterfaceTest()
 		"无见证借用句柄通过了目标解析") && ok;
 	ca_bind_fixture__IBindRenderOwner__ReleaseTargetHandle(owner, noWitness);
 	{
-		const uint64_t index = HandleIndex(noWitness, ca_bind_fixture__IBindRenderOwner_HANDLE_INDEX_BITS);
+		const uint64_t index = HandleIndex(noWitness);
 		ok = Expect(index >= 1ull && index <= ca_bind_fixture__IBindRenderOwner_handles.size() &&
 			ca_bind_fixture__IBindRenderOwner_handles[index - 1u].kind == 0u,
 			"无见证借用释放没有清掉表项") && ok;
 	}
 
-	// ---- ⑥ 强句柄释放后表项强引用为空，旧句柄失效且不再进入实现 ----
+	// ---- ⑥ 错角色和重复释放不得把槽放入分配链，合法释放后才可复用一次 ----
 	const uint64_t released = ca_bind_fixture__IBindRenderOwner__CreateResource(owner, 9u);
-	const uint64_t releasedIndex = HandleIndex(released, ca_bind_fixture__IBindRenderOwner_HANDLE_INDEX_BITS);
+	const uint64_t releasedIndex = HandleIndex(released);
+	ca_bind_fixture__IBindRenderResource__ReleaseHandle(owner, released);
+	ok = Expect(ca_bind_fixture__IBindRenderResource__LastErrorCode(owner) == ca_bind_fixture__IBindRenderResource_ERROR_STALE_HANDLE,
+		"用目标接口调用发行者释放未报失效") && ok;
+	ca_bind_fixture__IBindRenderOwner__ReleaseTargetHandle(owner, released);
+	ok = Expect(ca_bind_fixture__IBindRenderOwner__LastErrorCode(owner) == ca_bind_fixture__IBindRenderOwner_ERROR_STALE_HANDLE,
+		"用发行接口调用目标释放未报失效") && ok;
+	const uint64_t occupied = ca_bind_fixture__IBindRenderOwner__CreateAltResource(owner, 10u);
+	ok = Expect(occupied != 0u && HandleIndex(occupied) != releasedIndex &&
+		ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, released) == owner->created,
+		"错角色释放让仍活着的槽可分配，或破坏了原句柄") && ok;
 	ca_bind_fixture__IBindRenderOwner__ReleaseCreateResource(owner, released);
-	ok = Expect(releasedIndex >= 1ull && releasedIndex <= ca_bind_fixture__IBindRenderOwner_handles.size() &&
+	ok = Expect(ca_bind_fixture__IBindRenderOwner__LastErrorCode(owner) == 0 &&
+		releasedIndex >= 1ull && releasedIndex <= ca_bind_fixture__IBindRenderOwner_handles.size() &&
 		ca_bind_fixture__IBindRenderOwner_handles[releasedIndex - 1u].kind == 0u &&
 		ca_bind_fixture__IBindRenderOwner_handles[releasedIndex - 1u].strong == nullptr,
 		"释放后表项仍持有强引用") && ok;
+	ca_bind_fixture__IBindRenderOwner__ReleaseHandle(owner, released);
+	ok = Expect(ca_bind_fixture__IBindRenderOwner__LastErrorCode(owner) == ca_bind_fixture__IBindRenderOwner_ERROR_STALE_HANDLE,
+		"发行者重复释放未报失效") && ok;
+	ca_bind_fixture__IBindRenderResource__ReleaseTargetHandle(owner, released);
+	ok = Expect(ca_bind_fixture__IBindRenderResource__LastErrorCode(owner) == ca_bind_fixture__IBindRenderResource_ERROR_STALE_HANDLE,
+		"目标重复释放未报失效") && ok;
+	const uint64_t reused = ca_bind_fixture__IBindRenderOwner__CreateResource(owner, 11u);
+	const uint64_t next = ca_bind_fixture__IBindRenderOwner__CreateAltResource(owner, 12u);
+	ok = Expect(ReusesIndex(released, reused) && next != 0u && HandleIndex(next) != releasedIndex &&
+		ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, reused) == owner->created &&
+		ca_bind_fixture__IBindRenderResourceAlt__ResolveTargetHandle(owner, next) != nullptr &&
+		ca_bind_fixture__IBindRenderResourceAlt__ResolveTargetHandle(owner, occupied) != nullptr,
+		"合法归还后没有恰好复用一次，或重复释放破坏了其他活动槽") && ok;
+	ca_bind_fixture__IBindRenderResource__ReleaseTargetHandle(owner, released);
+	ok = Expect(ca_bind_fixture__IBindRenderResource__LastErrorCode(owner) == ca_bind_fixture__IBindRenderResource_ERROR_STALE_HANDLE &&
+		ca_bind_fixture__IBindRenderResource__ResolveTargetHandle(owner, reused) == owner->created,
+		"旧代际释放未被拒绝，或破坏了同目标类型的新代际") && ok;
 	const int useCallsAfterRelease = owner->useCalls;
 	ca_bind_fixture__IBindRenderOwner__UseResource(owner, released);
 	ok = Expect(owner->useCalls == useCallsAfterRelease &&
 		ca_bind_fixture__IBindRenderOwner__LastErrorCode(owner) == ca_bind_fixture__IBindRenderOwner_ERROR_STALE_HANDLE,
 		"释放后的旧句柄进入了原生实现") && ok;
+	ca_bind_fixture__IBindRenderOwner__ReleaseCreateAltResource(owner, occupied);
+	ca_bind_fixture__IBindRenderOwner__ReleaseCreateAltResource(owner, next);
+	ca_bind_fixture__IBindRenderOwner__ReleaseCreateResource(owner, reused);
 
 	// ---- ⑦ Alt 资源同样按目标类型解析 ----
 	const uint64_t alt = ca_bind_fixture__IBindRenderOwner__CreateAltResource(owner, 11u);

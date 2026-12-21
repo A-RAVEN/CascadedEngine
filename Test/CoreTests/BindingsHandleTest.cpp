@@ -15,6 +15,7 @@
 #include <cstring>
 #include <memory>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -28,6 +29,10 @@ namespace
 			{
 				return nullptr;   // 任务 5.8：1002（实现返回空指针）的触发器
 			}
+			if (nextThing)
+			{
+				return std::move(nextThing);
+			}
 			auto thing = castl::make_shared<ca_bind_fixture::BindScalarThing>();
 			thing->id = 7u;
 			thing->weight = 1.5f;
@@ -36,7 +41,138 @@ namespace
 
 		// 第二条读数要用：让实现返回空指针时拿到 0 句柄 + 错误码 1002
 		bool returnNull = false;
+		castl::shared_ptr<ca_bind_fixture::BindScalarThing> nextThing;
 	};
+
+	constexpr uint32_t kIndexBits = 48u;
+	constexpr uint64_t kIndexMask = (1ull << kIndexBits) - 1ull;
+	constexpr uint32_t kMaxGeneration = (1u << 16u) - 1u;
+
+	uint64_t HandleIndex(uint64_t handle)
+	{
+		return handle & kIndexMask;
+	}
+
+	struct ReentrantRelease
+	{
+		void DuringDestruction()
+		{
+			if (!insideRelease)
+			{
+				return;
+			}
+			++calls;
+			ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&reentrantCaller, original);
+			duplicateRejected = ca_bind_fixture__IBindRow09__LastErrorCode(&reentrantCaller) == 1001;
+			resolveRejected = ca_bind_fixture__IBindRow09__ResolveHandle(&reentrantCaller, original) == nullptr &&
+				ca_bind_fixture__IBindRow09__LastErrorCode(&reentrantCaller) == 1001;
+
+			auto& table = ca_bind_fixture__IBindRow09_handles;
+			// 把重入分配的句柄保持存活，直到越过 vector 原来的容量。
+			for (std::size_t count = 0; count <= originalCapacity && table.capacity() == originalCapacity; ++count)
+			{
+				const uint64_t handle = ca_bind_fixture__IBindRow09__AcquireThing(&reentrantCaller);
+				if (handle == 0u)
+				{
+					return;
+				}
+				live.push_back(handle);
+				if (HandleIndex(handle) == HandleIndex(original))
+				{
+					reusedDuringDestruction = true;
+					return;
+				}
+			}
+			grew = table.capacity() > originalCapacity;
+		}
+
+		FakeRow09 reentrantCaller;
+		std::vector<uint64_t> live;
+		uint64_t original = 0u;
+		std::size_t originalCapacity = 0u;
+		int calls = 0;
+		bool insideRelease = false;
+		bool duplicateRejected = false;
+		bool resolveRejected = false;
+		bool reusedDuringDestruction = false;
+		bool grew = false;
+	};
+
+	struct ReentrantThing
+	{
+		explicit ReentrantThing(std::shared_ptr<ReentrantRelease> releaseProbe) : probe(std::move(releaseProbe)) {}
+		~ReentrantThing() { probe->DuringDestruction(); }
+
+		ca_bind_fixture::BindScalarThing thing{};
+		std::shared_ptr<ReentrantRelease> probe;
+	};
+
+	bool CheckReentrantRelease(FakeRow09& object)
+	{
+		auto probe = std::make_shared<ReentrantRelease>();
+		// 代际已到上限的槽会退休。先归还这类槽，选一个归还后仍可复用的样本。
+		const std::size_t previousSize = ca_bind_fixture__IBindRow09_handles.size();
+		for (std::size_t attempt = 0; attempt <= previousSize; ++attempt)
+		{
+			auto fixture = std::make_shared<ReentrantThing>(probe);
+			auto* thing = &fixture->thing;
+			object.nextThing = std::shared_ptr<ca_bind_fixture::BindScalarThing>(std::move(fixture), thing);
+			probe->original = ca_bind_fixture__IBindRow09__AcquireThing(&object);
+			if (probe->original == 0u)
+			{
+				std::puts("  析构重入：申请原句柄失败");
+				return false;
+			}
+			if ((probe->original >> kIndexBits) != kMaxGeneration)
+			{
+				break;
+			}
+			ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, probe->original);
+		}
+		if ((probe->original >> kIndexBits) == kMaxGeneration)
+		{
+			std::puts("  析构重入：拿不到归还后仍可复用的槽");
+			return false;
+		}
+
+		probe->originalCapacity = ca_bind_fixture__IBindRow09_handles.capacity();
+		probe->live.reserve(probe->originalCapacity + 1u);
+		probe->insideRelease = true;
+		ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, probe->original);
+		probe->insideRelease = false;
+		bool ok = ca_bind_fixture__IBindRow09__LastErrorCode(&object) == 0 && probe->calls == 1 &&
+			probe->duplicateRejected && probe->resolveRejected && !probe->reusedDuringDestruction && probe->grew;
+		if (!ok)
+		{
+			std::printf("  析构重入：析构 %d 次，重复释放拦截=%d，解析拦截=%d，清理中复用=%d，表扩容=%d\n",
+				probe->calls, probe->duplicateRejected, probe->resolveRejected, probe->reusedDuringDestruction, probe->grew);
+		}
+
+		// 重入句柄继续占用槽位，原槽只允许下一次申请拿到，随后两份新句柄同时存活。
+		const uint64_t reused = ca_bind_fixture__IBindRow09__AcquireThing(&object);
+		const uint64_t other = ca_bind_fixture__IBindRow09__AcquireThing(&object);
+		if (reused == 0u || other == 0u || HandleIndex(reused) != HandleIndex(probe->original) ||
+			reused == probe->original || HandleIndex(other) == HandleIndex(reused) ||
+			ca_bind_fixture__IBindRow09__ResolveHandle(&object, reused) == nullptr ||
+			ca_bind_fixture__IBindRow09__ResolveHandle(&object, other) == nullptr ||
+			ca_bind_fixture__IBindRow09__ResolveHandle(&object, probe->original) != nullptr)
+		{
+			std::puts("  析构重入：清理结束后原槽没有恰好复用一次，或句柄解析结果异常");
+			ok = false;
+		}
+		for (uint64_t handle : probe->live)
+		{
+			if (ca_bind_fixture__IBindRow09__ResolveHandle(&object, handle) == nullptr)
+			{
+				std::puts("  析构重入：扩容或申请破坏了重入创建的活动句柄");
+				ok = false;
+			}
+			ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, handle);
+		}
+		ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, reused);
+		ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, other);
+		return ok;
+	}
 }
 
 bool RunBindingsHandleTest()
@@ -133,46 +269,61 @@ bool RunBindingsHandleTest()
 	// `BindScalarThingC` 镜像结构体，把 `IBindRow11.Bindings.cpp` 和 `IBindRow09.Bindings.cpp`
 	// 塞进同一个翻译单元会 C2011（type redefinition）。
 
-	// ⑥ 任务 4.1：代际回绕。代际是 16 位，同一槽被登记/释放 2^16 次之后会回到 0，
-	// 最早那个句柄就会重新"有效"。现在的实现是"代际要归零就把槽退休"，
-	// 所以跑完 2^16 轮之后，**最开始那个句柄 MUST 仍然失效**。
+	if (!CheckReentrantRelease(object))
 	{
-		constexpr uint32_t kGenerationBits = 16u;
-		constexpr uint32_t kCycles = 1u << kGenerationBits; // 65536
-		uint64_t const firstHandle = ca_bind_fixture__IBindRow09__AcquireThing(&object);
-		if (firstHandle == 0u)
+		return false;
+	}
+
+	// ⑥ 从新槽的第 0 代连续走满 16 位，随后确认该槽退休且下一次申请仍成功。
+	{
+		const std::size_t previousSize = ca_bind_fixture__IBindRow09_handles.size();
+		std::vector<uint64_t> held;
+		uint64_t current = ca_bind_fixture__IBindRow09__AcquireThing(&object);
+		while (current != 0u && HandleIndex(current) <= previousSize && held.size() < previousSize)
 		{
-			std::puts("  回绕用例：第一轮就没拿到句柄");
-			return false;
+			held.push_back(current);
+			current = ca_bind_fixture__IBindRow09__AcquireThing(&object);
 		}
-		ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, firstHandle);
-		bool sawRepeat = false;
-		for (uint32_t cycle = 0u; cycle < kCycles; ++cycle)
+		for (uint64_t handle : held)
 		{
-			uint64_t const handle = ca_bind_fixture__IBindRow09__AcquireThing(&object);
-			if (handle == 0u)
-			{
-				// 槽被退休之后表会继续往后长；长不出来才允许在这里退出
-				break;
-			}
-			// 判据：**句柄数字永不重复**。代际回绕时同一个 (下标, 代际) 会再次被发出去 ——
-			// 那正是"旧句柄复活"的定义；退休机制保证该槽在回绕前就不再分配。
-			if (handle == firstHandle)
-			{
-				sawRepeat = true;
-			}
 			ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, handle);
 		}
-		if (sawRepeat)
+		const uint64_t first = current;
+		const uint64_t index = HandleIndex(first);
+		if (first == 0u || index != previousSize + 1u || index > ca_bind_fixture__IBindRow09_handles.size())
 		{
-			std::puts("  代际回绕：同一个句柄数字被重新发了出去（旧句柄会复活）");
+			std::puts("  代际回绕：拿不到新增槽位");
 			return false;
 		}
-		if (ca_bind_fixture__IBindRow09__ResolveHandle(&object, firstHandle) != nullptr)
+		for (uint32_t generation = 0u; generation <= kMaxGeneration; ++generation)
 		{
-			std::puts("  代际回绕之后最早的句柄又复活了（退休机制没生效）");
+			if (HandleIndex(current) != index || (current >> kIndexBits) != generation ||
+				ca_bind_fixture__IBindRow09__ResolveHandle(&object, current) == nullptr)
+			{
+				std::printf("  代际回绕：第 %u 代应分配原槽并可解析\n", generation);
+				return false;
+			}
+			ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, current);
+			if (ca_bind_fixture__IBindRow09__LastErrorCode(&object) != 0)
+			{
+				std::printf("  代际回绕：第 %u 代不能释放\n", generation);
+				return false;
+			}
+			current = ca_bind_fixture__IBindRow09__AcquireThing(&object);
+		}
+		if (ca_bind_fixture__IBindRow09_handles[index - 1u].kind != 3u || current == 0u ||
+			HandleIndex(current) == index || ca_bind_fixture__IBindRow09__ResolveHandle(&object, current) == nullptr)
+		{
+			std::puts("  代际回绕：原槽没有退休，或退休后申请失败");
 			return false;
 		}
+		if (ca_bind_fixture__IBindRow09__ResolveHandle(&object, first) != nullptr ||
+			ca_bind_fixture__IBindRow09__LastErrorCode(&object) != 1001)
+		{
+			std::puts("  代际回绕：退休后第 0 代句柄没有按 1001 拒绝");
+			return false;
+		}
+		ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&object, current);
 	}
 
 	// ⑦ 任务 4.3：句柄表现在有锁。8 个线程各做 1000 次「取 → 解析 → 释放」，要求
@@ -242,11 +393,13 @@ bool RunBindingsHandleTest()
 		}
 		// 反例（D11 的"入口先清零"）：同一个实例紧接着一次成功调用，码必须回到 0
 		nullObject.returnNull = false;
-		if (ca_bind_fixture__IBindRow09__AcquireThing(&nullObject) == 0u || ca_bind_fixture__IBindRow09__LastErrorCode(&nullObject) != 0)
+		const uint64_t recovered = ca_bind_fixture__IBindRow09__AcquireThing(&nullObject);
+		if (recovered == 0u || ca_bind_fixture__IBindRow09__LastErrorCode(&nullObject) != 0)
 		{
 			std::puts("  失败之后紧接着的成功调用没有把错误码清回 0");
 			return false;
 		}
+		ca_bind_fixture__IBindRow09__ReleaseAcquireThing(&nullObject, recovered);
 	}
 
 	return true;

@@ -79,10 +79,15 @@ namespace
 	}
 
 	// 句柄表读表项 kind（句柄 = 代际 << 48 | 序号；共用一张表，表项带接口标签）。
-	uint32_t HandleKind(uint64_t handle)
+	uint64_t HandleIndex(uint64_t handle)
 	{
 		constexpr uint64_t kIndexMask = (1ull << 48) - 1ull;
-		const uint64_t index = handle & kIndexMask;
+		return handle & kIndexMask;
+	}
+
+	uint32_t HandleKind(uint64_t handle)
+	{
+		const uint64_t index = HandleIndex(handle);
 		auto& table = cascaded_bindings::HandleTable();
 		if (index == 0u || index > table.size())
 		{
@@ -171,6 +176,49 @@ bool RunBindingsReverseTest()
 		        "代理析构之后旧句柄没有按 1001 拒绝");
 		Require(ca_bind_fixture__IBindReverseShape__ReleaseImpl(handle) == 1001,
 		        "重复释放同一个旧句柄不是幂等的 1001（double-free 守卫）");
+
+		// ---- 归还借用后，旧代理仍由接管方持有。同接口立即复用序号，保活计数按代际区分。 ----
+		{
+			FakeReverseImpl oldImpl;
+			FakeReverseImpl newImpl;
+			const uint64_t oldHandle = ca_bind_fixture__IBindReverseShape__CreateImpl(
+				&oldImpl, &FakeAdd, &FakeDescribeLen, &FakeCopyDescribe, &FakeReset, &FakeIsReady,
+				&FakeTakeLastError, &FakeRelease);
+			Require(oldHandle != 0u, "同槽复用场景没有创建旧代理");
+			auto oldOwner = ca_bind_fixture__IBindReverseShape__TakeOwnership(oldHandle);
+			Require(oldOwner != nullptr && HandleKind(oldHandle) == 4u, "旧代理没有成功移交所有权");
+			Require(ca_bind_fixture__IBindReverseShape__ReleaseImpl(oldHandle) == 0,
+			        "旧代理的借用句柄不能归还");
+			Require(oldImpl.ReleaseCalls == 0 && oldOwner->Add(1, 2) == 3 && oldImpl.AddCalls == 1 &&
+			        ca_bind_fixture__IBindReverseShape__ReverseKeepAliveCount(oldHandle) == 1u &&
+			        ca_bind_fixture__IBindReverseShape__ResolveImpl(oldHandle) == nullptr,
+			        "借用归还后旧代理应由接管方继续持有，旧句柄应失效");
+
+			const uint64_t newHandle = ca_bind_fixture__IBindReverseShape__CreateImpl(
+				&newImpl, &FakeAdd, &FakeDescribeLen, &FakeCopyDescribe, &FakeReset, &FakeIsReady,
+				&FakeTakeLastError, &FakeRelease);
+			Require(newHandle != 0u && newHandle != oldHandle && HandleIndex(newHandle) == HandleIndex(oldHandle),
+			        "新代理没有以新代际立即复用旧借用的槽位");
+			Require(ca_bind_fixture__IBindReverseShape__ReverseKeepAliveCount(oldHandle) == 1u &&
+			        ca_bind_fixture__IBindReverseShape__ReverseKeepAliveCount(newHandle) == 1u,
+			        "同槽的两代代理同时存活时，保活计数都应为 1");
+			auto* newProxy = static_cast<ca_bind_fixture::IBindReverseShape*>(
+				ca_bind_fixture__IBindReverseShape__ResolveImpl(newHandle));
+			Require(newProxy != nullptr && newProxy != oldOwner.get(), "新句柄没有解析到独立的新代理");
+
+			oldOwner.reset();
+			Require(oldImpl.ReleaseCalls == 1 && newImpl.ReleaseCalls == 0 &&
+			        ca_bind_fixture__IBindReverseShape__ReverseKeepAliveCount(oldHandle) == 0u &&
+			        ca_bind_fixture__IBindReverseShape__ReverseKeepAliveCount(newHandle) == 1u,
+			        "旧代理析构后，应只有旧代际的保活计数归零");
+			Require(ca_bind_fixture__IBindReverseShape__ResolveImpl(oldHandle) == nullptr &&
+			        ca_bind_fixture__IBindReverseShape__ResolveImpl(newHandle) == newProxy &&
+			        newProxy->Add(3, 4) == 7 && newImpl.AddCalls == 1,
+			        "旧代理析构影响了同槽新代理的解析或调用");
+			Require(ca_bind_fixture__IBindReverseShape__ReleaseImpl(newHandle) == 0 && newImpl.ReleaseCalls == 1 &&
+			        ca_bind_fixture__IBindReverseShape__ReverseKeepAliveCount(newHandle) == 0u,
+			        "同槽新代理未能独立归还并析构");
+		}
 
 		// ---- 失败契约：长度槽返回哨兵 → 代理落槽、下一次调用抛 1012 ----
 		// 用一个"长度失败"的假实现：DescribeLen 返回 UINT64_MAX。

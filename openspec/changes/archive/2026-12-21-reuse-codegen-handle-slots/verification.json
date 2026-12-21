@@ -1,0 +1,493 @@
+{
+  "order": [
+    "fine_create_ms",
+    "fine_bind_ms",
+    "fine_call_ms",
+    "fine_batch_ms",
+    "batches_ms",
+    "rast_ms",
+    "allocated",
+    "tick_ms",
+    "fine_create_bytes",
+    "fine_bind_bytes",
+    "fine_call_bytes",
+    "fine_batch_bytes",
+    "fine_rast_bytes"
+  ],
+  "blocks": {
+    "static1": [
+      8,
+      20
+    ],
+    "static2": [
+      73,
+      86
+    ],
+    "motion1": [
+      23,
+      36
+    ],
+    "motion2": [
+      89,
+      102
+    ]
+  },
+  "versions": {
+    "cp0": {
+      "abi": {
+        ".json": 60,
+        ".cpp": 55,
+        ".cs": 141,
+        ".h": 26,
+        ".part": 21,
+        "aggregate": "097791be32264475acfdb21e46475cf53ea8a426bedb24c5909142ace4d965dd",
+        "fingerprints": "ee0d49486f8c8af9f4810dfbde80f23f75d9ba2a97da3c5538b5003c1c76b35c",
+        "binaries": {
+          "GPUBackendTester.exe": "69dbe84aedefc0d5de2f4cab47ec2282ffc640f3ba977221561b910e45d904ba",
+          "Scripting.Managed.dll": "53c415fc40e9b2117df08a349c7756ca5c538f6832685cfcc172639bc620182f",
+          "CSharpHost.dll": "350322fa4e24916a48bb07fff549189201369cc48801befd20cb7c3ad647a881",
+          "CodeGen.exe": "c051afdf995a81fa75639bfa4d29468f4ac375bdb11ccda2128c2a548f0928aa"
+        }
+      },
+      "probe": [
+        "slots n=100 denseVisits=4950 mixedVisits=2500 tailVisits=100999 appends=101 pops=1049 growths=13 returns=1150 live=0 free=101 retired=0 denseUs=28.10 holesUs=1.00 mixedUs=9.80 tail1000Us=163.60 drainUs=3.70",
+        "slots n=1000 denseVisits=499500 mixedVisits=250000 tailVisits=1000999 appends=1001 pops=1499 growths=18 returns=2500 live=0 free=1001 retired=0 denseUs=702.20 holesUs=9.00 mixedUs=323.90 tail1000Us=1228.40 drainUs=37.30",
+        "slots n=10000 denseVisits=49995000 mixedVisits=25000000 tailVisits=10000999 appends=10001 pops=5999 growths=24 returns=16000 live=0 free=10001 retired=0 denseUs=62912.90 holesUs=94.80 mixedUs=29193.70 tail1000Us=12438.60 drainUs=382.20",
+        "errors n=100 entries=100 first=4950 reread=5050 total=25150 firstUs=44.80 rereadUs=2.70",
+        "isolated errors PASS",
+        "errors n=1000 entries=1000 first=499500 reread=500500 total=2501500 firstUs=413.10 rereadUs=179.40",
+        "isolated errors PASS",
+        "errors n=10000 entries=10000 first=49995000 reread=50005000 total=250015000 firstUs=22522.50 rereadUs=21049.40",
+        "isolated errors PASS"
+      ],
+      "cases": {
+        "vulkan-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 21.313,
+          "path": "out/batch7/cp0/run-qfofeory/vulkan-wait",
+          "hashes": {
+            "config.json": "ca6d563629f31d35fb39e1d9c44bad97b3741df7eee1ecd93b760ed8f918220e",
+            "host.log": "411d6d9094ac7a90acdaa31386af949d5b907c6f7f3140c97dd1eca8c223b6de",
+            "report.json": "48594ae5a88a78c05d2cc0751f63b79cc5077b56b2dff72d0a09741d792fa076",
+            "result.json": "1fc6357535fed1a43db77c775927a9301c3b0ea4a4e70326532f4040b5f2134f",
+            "rows.csv": "e65d193f0555238a124aa9dd54033ee87df4d3062ecf0a68b518e662e6381a0f",
+            "rows.csv.fine": "bd99f5dca978a52b6b865fe49364bad59b2d44deb210a67bdc8db33108a6f6f0",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "1b91f6529f64059c516c87880260cd21cc735dc25e25941c4ebbeb7c5848e92d"
+          }
+        },
+        "vulkan-skip-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 18.969,
+          "path": "out/batch7/cp0/run-qfofeory/vulkan-skip-wait",
+          "hashes": {
+            "config.json": "53e9365fb893f514c06c1eb29937f20c75833fb91be3cdc847e62d05bc97c4c9",
+            "host.log": "9ae91bc52aad8543a537c52f7c4cafa2da087b6db31ae3fc9f1556637f1253d8",
+            "report.json": "40451af53523b8fae9fcb48240c5ad83188ef894361b38bf414c5551cee4ae0c",
+            "result.json": "9cf8086f4f2f78e41d46fbdf89d935a5b03f8339a4ef3125dd0f5c50d38ff204",
+            "rows.csv": "5154c6d4b2f651ce51411c2c2ee80cb08fed172d908fe3fb0d18d8924f72e663",
+            "rows.csv.fine": "2880b4f668bdc937d0fcd5d5532b8d7c85259569fcc86319cd282a1cae33fa46",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "aef5c2c3c87eed02898102c73a56297d54c9a78c24fbb256cf01e562bf9961d1"
+          }
+        },
+        "d3d12-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 45.891,
+          "path": "out/batch7/cp0/run-qfofeory/d3d12-wait",
+          "hashes": {
+            "config.json": "55224217135186988d8ce6cb35b356bb1942cc6f6c0707165410919d3c193435",
+            "host.log": "d338fc197b689a50f8f0ec752a0f2e8cf55ffea0c64ce90a091701da8a45bb57",
+            "report.json": "7a35c4d9fbd2440361869a9132e6a4d8cc528165bfb02d3b3f556e6d7e3f5724",
+            "result.json": "6ceccbd820c52fb06c68f3cd9206e12d850412f2358137ffd67b6e36f89ac658",
+            "rows.csv": "a687d96e35ba8bb137bc81454222961f859f9baad2cf58b155342e6e61f0452e",
+            "rows.csv.fine": "f40a35ca06ec0bec40fd8713f9bbd42750d166b88e74bf727a2272a279c00a7f",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "437883c0f38b1ff7e4339f9d779ab81fc697f12480093e969666e2f039faa68a"
+          }
+        },
+        "d3d12-skip-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 46.109,
+          "path": "out/batch7/cp0/run-qfofeory/d3d12-skip-wait",
+          "hashes": {
+            "config.json": "37352c60826326cd3939b21a824dad05ac0702eecc711f85577f22ef589c87cd",
+            "host.log": "05d7d60517027115f2123f8365692dd0beacbab5151799a2fe4d581a0fa1e82c",
+            "report.json": "d6375b7d8a475d50dd996c58b436de22510f96e59dc644c95b3905b2ee02ec35",
+            "result.json": "2fbe0ffa27ce7de636af01220b66b044a57eccfb6918547e5323ebc0faf08ece",
+            "rows.csv": "70ce00742e4722fca5c5c324c43f0660dc16fed07bf55807a7532663e54c6d70",
+            "rows.csv.fine": "50086b2db60ddf5adc9f9a96579115b1e98398b761232182b9d60519b98817d8",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "8c12c6431f0602e495c97a51f966f06c3f16903bea71e4156dc9162f47065d85"
+          }
+        }
+      }
+    },
+    "cp1": {
+      "abi": {
+        ".json": 60,
+        ".cpp": 55,
+        ".cs": 141,
+        ".h": 26,
+        ".part": 21,
+        "aggregate": "097791be32264475acfdb21e46475cf53ea8a426bedb24c5909142ace4d965dd",
+        "fingerprints": "ee0d49486f8c8af9f4810dfbde80f23f75d9ba2a97da3c5538b5003c1c76b35c",
+        "binaries": {
+          "GPUBackendTester.exe": "3d6a01a5d4600ac32bd255b3695eb143423a0954f6cec0120a74123049087ddd",
+          "Scripting.Managed.dll": "a89999c6d07a7002b5ef612044d616400039608d9ed6e083b01d585ec76b29db",
+          "CSharpHost.dll": "2d280815858bad4fd96e1ed9f29fc0cf835edd21156df0058da704c8565af90e",
+          "CodeGen.exe": "afa22b748f56494aa525bc6513774970406a32ba62bf84603575c69c0b0c3d88"
+        }
+      },
+      "probe": [
+        "slots n=100 denseVisits=0 mixedVisits=50 tailVisits=999 appends=101 pops=1049 growths=13 returns=1150 live=0 free=101 retired=0 denseUs=25.40 holesUs=1.40 mixedUs=9.70 tail1000Us=51.30 drainUs=4.40",
+        "limit, strong/borrow rollback and reuse PASS finalLive=0 finalFree=100 retired=1",
+        "slots n=1000 denseVisits=0 mixedVisits=500 tailVisits=999 appends=1001 pops=1499 growths=18 returns=2500 live=0 free=1001 retired=0 denseUs=133.90 holesUs=17.10 mixedUs=76.40 tail1000Us=48.60 drainUs=38.40",
+        "limit, strong/borrow rollback and reuse PASS finalLive=0 finalFree=1000 retired=1",
+        "slots n=10000 denseVisits=0 mixedVisits=5000 tailVisits=999 appends=10001 pops=5999 growths=24 returns=16000 live=0 free=10001 retired=0 denseUs=795.70 holesUs=138.80 mixedUs=684.30 tail1000Us=51.90 drainUs=461.20",
+        "limit, strong/borrow rollback and reuse PASS finalLive=0 finalFree=10000 retired=1",
+        "errors n=100 entries=100 first=4950 reread=5050 total=25150 firstUs=50.90 rereadUs=3.40",
+        "isolated errors PASS",
+        "errors n=1000 entries=1000 first=499500 reread=500500 total=2501500 firstUs=463.50 rereadUs=209.60",
+        "isolated errors PASS",
+        "errors n=10000 entries=10000 first=49995000 reread=50005000 total=250015000 firstUs=22741.30 rereadUs=21201.40",
+        "isolated errors PASS"
+      ],
+      "cases": {
+        "vulkan-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 18.328,
+          "path": "out/batch7/cp1/run-6ayw5y1i/vulkan-wait",
+          "hashes": {
+            "config.json": "a113ff704f6b8f786c2409f2a1593cc35979257995d3f3d3a5fa6aa99a822144",
+            "host.log": "a47fe53b5010ee98b92c5b77872df5551d92c7959f0cdca1d0122237ecf53f5f",
+            "report.json": "18dcfa97a619dcf365a6013e1c1502c6e033be46e0958eece26ad48d2d472f80",
+            "result.json": "a2c0a8fcfd6db22fb2632683e67a8f3861cf3ba3cf45742a124035466eaef960",
+            "rows.csv": "4b3939849d0294e3d34f93bd442d865403e9d234edb0e443422f499ff49ae092",
+            "rows.csv.fine": "940df46530be9bde65211ff3682603c6741f55f892368f2dbf231b46b8543747",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "7b804360381d3732780f7d89f0daadd536388c7dea28574d9a6059a87bc2b21f"
+          }
+        },
+        "vulkan-skip-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 18.157,
+          "path": "out/batch7/cp1/run-6ayw5y1i/vulkan-skip-wait",
+          "hashes": {
+            "config.json": "1f1266b073eb45a60c0516d4bc8e2be79ba14a4989bd2c17777c47e49c0884ff",
+            "host.log": "3d394a975abd1d3eecf9c85eb721734109e996e97994264c1b6db4742547c6b2",
+            "report.json": "6271258ec8a96775fb0831d4e30d0b7c221c3897a96cb832a0e12e7931f09f9b",
+            "result.json": "367679761e27c8813655df34eaca15653d213d8bcc0528eadd09b89ed680b2b6",
+            "rows.csv": "3ad98c7cb91af53b66277c0b8459ac3d9923bc8a396c8ab968b26f21e4add8d6",
+            "rows.csv.fine": "b7c247b41dab86f1939db511dca16709662d30fce29577c828afece41f8f7dc0",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "5fd59113cf442aef42c6e83c710fe8a9bcd0f75808c8bb0d3819bb1f22d7c562"
+          }
+        },
+        "d3d12-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 44.906,
+          "path": "out/batch7/cp1/run-6ayw5y1i/d3d12-wait",
+          "hashes": {
+            "config.json": "2fb69bdff14d990442a385f4e5aec47939ef36ae67dcae27558b0b95a909c7bb",
+            "host.log": "2871d88beff5c951c2d8737310765bbbbf9a516fe6a874fe9d31c0baf3b31f54",
+            "report.json": "648bf70dfb25d36ea54b766946fc9d8fae6442c1a45e3481e1101fab9c8970b7",
+            "result.json": "f62c6561b3490a41a5ef1c8f85ad9870970304e7b62259b778b441fb45891e3d",
+            "rows.csv": "138ead67936720480bb71c48924c6ed1d43f51b71d0cddffe7388b7e60eb21bc",
+            "rows.csv.fine": "17873750feb93a7e59d30024bcc38424965a0f0f058fcc77c3522b5ce6ad5425",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "67c6cf6b188bf995b169314d394708e45b3fd8c678d5412b1e1080689b4c33ef"
+          }
+        },
+        "d3d12-skip-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 42.766,
+          "path": "out/batch7/cp1/run-6ayw5y1i/d3d12-skip-wait",
+          "hashes": {
+            "config.json": "ea5743c597615e347bef0129460b21a4f63dd664cf9f195a375a5d82d6fb25d5",
+            "host.log": "2e2f69e1f0fabcef20d7a945e51fef885de607fffcfa1f55b07020322467b855",
+            "report.json": "ab338c047533ac3b334b67d0a527ff3e5e065bb8d7c3b6003f4865d1ec6bcbfa",
+            "result.json": "78dc5c58caf216247f5889b2c657bbf631e5e9cf8a1d9a644749553fb468c875",
+            "rows.csv": "a67898c9a6fa4ca9afe4ba8d250acf029b05560a3dd9804e9b92137d5fc4e2b2",
+            "rows.csv.fine": "92ef88517269bef813d009eb587684c1c73aae3bfcbd0a386e293e1272441560",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "c076e407477f95427fdadf12d290e05dd26f2804c259bd1aa11919c862cbfcd8"
+          }
+        }
+      }
+    },
+    "cp3": {
+      "abi": {
+        ".json": 60,
+        ".cpp": 55,
+        ".cs": 141,
+        ".h": 26,
+        ".part": 21,
+        "aggregate": "097791be32264475acfdb21e46475cf53ea8a426bedb24c5909142ace4d965dd",
+        "fingerprints": "ee0d49486f8c8af9f4810dfbde80f23f75d9ba2a97da3c5538b5003c1c76b35c",
+        "binaries": {
+          "GPUBackendTester.exe": "415de6906590e9cd7695f76eed1052dbd7d8dd6f8acb9edc77c8b6a907a8503f",
+          "Scripting.Managed.dll": "a89999c6d07a7002b5ef612044d616400039608d9ed6e083b01d585ec76b29db",
+          "CSharpHost.dll": "911af8f32f491dd465e47f682082ac6d854d96d2bc024c59f49cd88027de115d",
+          "CodeGen.exe": "6810fb3fda2f1f1ed1197fd2c8dacd3d730d6dfb252f7ce7ef3ddcbb681d6c97"
+        }
+      },
+      "probe": [
+        "slots n=100 denseVisits=0 mixedVisits=50 tailVisits=999 appends=101 pops=1049 growths=13 returns=1150 live=0 free=101 retired=0 denseUs=22.80 holesUs=1.60 mixedUs=7.20 tail1000Us=50.30 drainUs=4.90",
+        "limit, strong/borrow rollback and reuse PASS finalLive=0 finalFree=100 retired=1",
+        "slots n=1000 denseVisits=0 mixedVisits=500 tailVisits=999 appends=1001 pops=1499 growths=18 returns=2500 live=0 free=1001 retired=0 denseUs=94.30 holesUs=14.60 mixedUs=46.70 tail1000Us=60.80 drainUs=49.50",
+        "limit, strong/borrow rollback and reuse PASS finalLive=0 finalFree=1000 retired=1",
+        "slots n=10000 denseVisits=0 mixedVisits=5000 tailVisits=999 appends=10001 pops=5999 growths=24 returns=16000 live=0 free=10001 retired=0 denseUs=967.40 holesUs=148.20 mixedUs=761.00 tail1000Us=52.40 drainUs=458.30",
+        "limit, strong/borrow rollback and reuse PASS finalLive=0 finalFree=10000 retired=1",
+        "errors n=100 entries=0 first=0 reread=0 total=0 firstUs=2.00 rereadUs=0.80",
+        "isolated errors PASS",
+        "errors n=1000 entries=0 first=0 reread=0 total=0 firstUs=9.00 rereadUs=7.80",
+        "isolated errors PASS",
+        "errors n=10000 entries=0 first=0 reread=0 total=0 firstUs=80.30 rereadUs=83.10",
+        "isolated errors PASS"
+      ],
+      "cases": {
+        "vulkan-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 10.047,
+          "path": "out/batch7/cp3/run-ktyd7ie6/vulkan-wait",
+          "hashes": {
+            "config.json": "cb5dc3248cc6045ecc05b59eaefdbf888dcbe8500efa183ba1e4e10baa696268",
+            "host.log": "fff36fc575ab63cea4b892fc14ccd860284264703167abe8344df7e568de4920",
+            "report.json": "dbbdaa01be11493e250a36cedb3e3f9b3659c0b677b8483d95414d9d76da69e0",
+            "result.json": "35added608fcd7d77064dfa2945fef0e71acb0184fd22108640dfe670ff276d7",
+            "rows.csv": "84a70e1396bf27cd38c07d4aa30e3195acd5fb457100e017646b21b523793fb0",
+            "rows.csv.fine": "79b35a069cb403517e4ee1dc0646303c679a59a5a3825dd99b89ef5a839cfbcf",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "c462dec25cd74d967623d8ac580951b438ae7e01dc5e8859db8aad88364b6e85"
+          }
+        },
+        "vulkan-skip-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 9.703,
+          "path": "out/batch7/cp3/run-ktyd7ie6/vulkan-skip-wait",
+          "hashes": {
+            "config.json": "77ea18b959464c22feccd9ff89d0f253e46974f6a8f3722613b758617d0bb547",
+            "host.log": "c12a335015374c3ec8da1cc3330e61f5e207592e30dbe33410ebc97ec2927525",
+            "report.json": "f9c1a7b48475bb0c7fb4faebf44f8822f8f16b6985887b09ac5c191fc2cec8f3",
+            "result.json": "d7fa17d9b87f56c41faa251c98d1780dad2b0fdc582ac2f8d42d554563d8009c",
+            "rows.csv": "e883e1762f5b7555a2c8c86a913d64c150215dcfe8dd446287e552c60b4a9421",
+            "rows.csv.fine": "968e6ab058ad005c599bc78b1991b32a7e7f6861c695093bc5690bf8f9e50577",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "a507db61a8ea10db2606ce595c27b894f3430a88d55d3a1f3e2d8792a184b42f"
+          }
+        },
+        "d3d12-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 39.922,
+          "path": "out/batch7/cp3/run-ktyd7ie6/d3d12-wait",
+          "hashes": {
+            "config.json": "2eeff18762b57a34fac40c27235b267839eb161714574f781d8e4ce8755a80da",
+            "host.log": "809108f33526a9fd3d7ff3325900762c58cb8e26c161abaedd2581d535e7d520",
+            "report.json": "ec73e00732494adfa935d8d368df6d676faebff5db826a1f7ad84c5c12046397",
+            "result.json": "1696036ca6397000ef558a1c3ac2bcfece9d890c8e3568a5e526ccf198b9d033",
+            "rows.csv": "956d8cb268e6f8ec1c4157b4829ef789c4bcfc11ed10de53f100137620182b0a",
+            "rows.csv.fine": "c95be99fa5eb7f85ea4a831bad927994ce8fa16124801820caee3ee4fb52387a",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "81a47a406230323528366c5016cc63208f438941f005be3bd5fbb166c608c988"
+          }
+        },
+        "d3d12-skip-wait": {
+          "objects": 1000,
+          "pixel": 7346525848951370867,
+          "seconds": 42.422,
+          "path": "out/batch7/cp3/run-ktyd7ie6/d3d12-skip-wait",
+          "hashes": {
+            "config.json": "0e1fce322532c14d52a608d4597b25a38a3fc8b12443082b03ffdbb7be380419",
+            "host.log": "a336d1d3bb0ec1cc36e32cf8d9df7b5b9dca5b3c6701aea741ae15143a244ff6",
+            "report.json": "02bcd2a9cb0923a49b89ed19c6b30a4ce89081a3f901681115184ba2f9dbb75b",
+            "result.json": "ddf71b9cad408da0ffdc9faabb1315f6a966b785bd28e67829358303bb4ebf66",
+            "rows.csv": "1f4cc8ccd4c281a2e4b277ae186cc5233c4a76007d9f712962037bbaa81a1cdf",
+            "rows.csv.fine": "251c513783cf485105f2ccb9fb0c9458abc9274fa3c9a32c95c832561adea987",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "02b41d2fee5dbf737d1da7d062b2bebf77dfdf3a90de5aaef92bbe0c93455577"
+          }
+        }
+      }
+    },
+    "c3large": {
+      "cases": {
+        "vulkan-wait": {
+          "objects": 10000,
+          "pixel": 10085549716503950723,
+          "seconds": 149.281,
+          "path": "out/batch7/c3large/run-bgfx9jev/vulkan-wait",
+          "hashes": {
+            "config.json": "5214b1172f74e0dbdd59303a437c2f1f21234e1f79b49e1836af4f1f7b4caa3e",
+            "host.log": "9926543296983d16c0a91adceaac0a5ca8d172440b6a307b52f89dc29c56e397",
+            "report.json": "97103b9cff3079b78340a68cf87d05b2372f97d9e20e52545d2a2773d5434764",
+            "result.json": "981d7ea7fffd50ebd74fbdc184b65b847c8e7922ceeeddbf6c17cc8d6a9c3afe",
+            "rows.csv": "7b0b862e08fd7712f4a9305db68785e39b879015bc43cc244a31431885bc4f44",
+            "rows.csv.fine": "d953f6ba04cfdce9756aa7ca7b7bdd0ed5230e09a4db190efae5dbbdef31b224",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "2a950e464874926254dc2831687a32a2864828d436d592948453371a623e2fc6"
+          }
+        },
+        "vulkan-skip-wait": {
+          "objects": 10000,
+          "pixel": 10085549716503950723,
+          "seconds": 139.469,
+          "path": "out/batch7/c3large/run-bgfx9jev/vulkan-skip-wait",
+          "hashes": {
+            "config.json": "aa9266df3416eda2970f4274fc4a10a85c11d09ff5b892e0a2acf59f61fae2a3",
+            "host.log": "1199f28b1d26c645b041401ae99429b9cf0fd9e2139b3043422de61cdf2f7f77",
+            "report.json": "5bc53bd0b381e83c17d9cbfb341129e344c5c359b391edda7ea37ea4fc11cdbd",
+            "result.json": "f01f15138d720671fc2c926ef7be44c7d9077ce8d27f88679df925d4a92d6270",
+            "rows.csv": "4f1d612985597fcad64b8d3b50cc01cbc1ebd1ab06cb01773c3168998f5c94c5",
+            "rows.csv.fine": "e003e0a318fbdf55a37a209e6480334419446944af4a6fdf20b652ad56d61685",
+            "rows.csv.freq": "fa95b43be4cf8bb030d85e663324ecc5247c2af6272672bfd4bbc1020b40582b",
+            "timings.csv": "1fab5af6d582e4834268d0439817419d55343cee57c078df5bf46cebeda86927"
+          }
+        }
+      }
+    }
+  },
+  "regression": {
+    "vulkan-TestGraphSubmissionFixture": 0,
+    "vulkan-TestOrdinaryGraphRetirement": 0,
+    "vulkan-TestGraphBindings": 0,
+    "vulkan-TestCSharpStructuredBuffer": 0,
+    "vulkan-TestCSharpTextureSampling": 0,
+    "d3d12-TestGraphSubmissionFixture": 0,
+    "d3d12-TestOrdinaryGraphRetirement": 0,
+    "d3d12-TestGraphBindings": 0,
+    "d3d12-TestCSharpStructuredBuffer": 0,
+    "d3d12-TestCSharpTextureSampling": 0,
+    "vulkan-TestCSharpResourceFactory": 0,
+    "d3d12-TestCSharpResourceFactory": 0,
+    "dual": 0,
+    "graph": 0,
+    "retry": 0,
+    "view": 0,
+    "matv": 0,
+    "matd": 0
+  },
+  "artifacts": {
+    "out/batch7/cp1-build.log": "042210dc09e61873fc226c0d1cfe8dc8a6aba45b3355edf6b9c7fccd3eec09aa",
+    "out/batch7/cp3-build.log": "77bf690036edae785f6902638e1a091b282cd0ec71dda13060e4db82720e882f",
+    "out/batch7/cp1-core.log": "f96e81cf87a267162dcb44711301c3f29383c21898ac6fad8cb0d88f010d1964",
+    "out/batch7/cp3-core.log": "9354faeec74106fcad6606b7b795acb27c9c6e4b0527b1e8dc9f872dfd6f3006",
+    "out/batch7/cchain-green.log": "afbe118da31024388f846ee696a019cd3ebe24e8fd673dc8a5788604f3c48739",
+    "out/batch7/cchain-red.log": "309a1bea52f41bc4a81f1f47db6fb6e5588e0a0c4c9c8fdb4f7b191b53fa2093",
+    "out/batch7/cp0.log": "c12203a367948708bfac41eddcf8d096677dce90a24bf9e285a8196df4f8070a",
+    "out/batch7/cp1.log": "269e6264bd7a87b9f5e0a3fe6ba2590b88139da6f05c5e40fcd5781c8df03180",
+    "out/batch7/cp3.log": "f1e2801c81572c48d8ffbf5e3c00e0c35ff6d75153bc0122573fcfc81d2e4726",
+    "out/batch7/c3large.log": "b4b39a763f40cc4a9eea722b9c5248661425a7b46fff460416b08fc7d5554e4f",
+    "out/batch7/cp0-slots.log": "dea2e2bc959f31b733d1503d67effcefed52013d0f3f30ae0ead1910b33ce1f4",
+    "out/batch7/cp1-slots.log": "7a4f5f9f09dd653923615871d1c47ae9c9862f0ca6c754fb2581efe752bc7fdc",
+    "out/batch7/cp3-slots.log": "4db9b845c55b08420cfaa68d5a2a086681d42fec6498176bd927060d0e209950",
+    "out/batch7/cp0-src/hashes.txt": "302c2a67465ee8a75c8963ae88bb23a111cadd50130f7ec5d128e659f70ec089",
+    "out/batch7/cp1-src/hashes.txt": "1c8fc6b8889f7c9f5dc2ac426a8e84b0356b11a064664679ce042378d9da7259",
+    "out/batch7/cp3-src/hashes.txt": "6fc83c4758147b2dd579def94bdb43987495464c74968d5976cf8a7a663560cd",
+    "out/batch7/cp0/run-qfofeory/summary.json": "7323ee60f5cb8f10a68a26c48b07edb9effd4c758c00d0100a4295bcc9afba14",
+    "out/batch7/cp1/run-6ayw5y1i/summary.json": "f70af07182a135cbf5de7a286730c98ac6f2eba7f6c7b83c4f8640d1fe3d6fb2",
+    "out/batch7/cp3/run-ktyd7ie6/summary.json": "76cfe1fcd1bf34b28ff879fbd6037bc3e3d313ed2780aff1d6953b5efc002e17",
+    "out/batch7/c3large/run-bgfx9jev/summary.json": "a7d13a266f7791efe20601a1118bf876744bbdbc17e95a83469fbb75e338e3b2",
+    "out/batch7/c3fin-dual.log": "c06ff0246d4829bf85f59b9a1dcc9f2e7e1ae4f31494c4f510510ff26e082f40",
+    "out/batch7/c3fin-graph.log": "fc14e6914ba3cadaf380716355df6527669928e3aa2b97a99f26e2ab0e6d24de",
+    "out/batch7/c3fin-matd.log": "35576c42b18903b602ecc01f6e76b0d170880586af604ffc0f7ba8cb4542e335",
+    "out/batch7/c3fin-matv.log": "876b2e8ef7750df5e1b464896250bc8eb4713aec4a4a878113521e742ff52192",
+    "out/batch7/c3fin-retry.log": "084516ddf6a3851419e6f38cb3ba9571630edae0d06787b540f94d53d3e40247",
+    "out/batch7/c3fin-view.log": "d8431aaeb60742407fe7f7a251581287c4bb84e6c4c3cd9ec14b0ff388bc29b7",
+    "out/batch7/c3fin.log": "caf11275b9d971a5db8c9c974710027c56b5d2ef3b54f8876b65e3e5302ab7c6",
+    "tmp/mesh-materials-vulkan-boki_mv_/trace.txt": "94473171ec6c66de778add62801e58b68a5f8fe4a9a6376fc7edc3683f9272f1",
+    "tmp/mesh-materials-vulkan-boki_mv_/editor.log": "5dd96d6599c0e8419c229a572378abb848cf6bb10a1936b48d65034d7f085313",
+    "tmp/mesh-materials-vulkan-boki_mv_/editor.json": "dc84ef55d7af117db100a4aef3bb34f90e4cf131659e06b6ada78c0ce05096a7",
+    "tmp/mesh-materials-d3d12-0_cw_5u_/trace.txt": "aa954200b4b6870bf90a0e519fa469ede931d52b9f912326f1ef2871ee73670a",
+    "tmp/mesh-materials-d3d12-0_cw_5u_/editor.log": "a12796ab1408bf4aec16eef9ee617320d41f25aed68034879fee1281ac5ea91e",
+    "tmp/mesh-materials-d3d12-0_cw_5u_/editor.json": "a9edab1ac988515dc54c60fbc0b7bf4c95273b6c52feeee28a538314b189ef8f",
+    "out/batch7/c3fin-real/d3d12-TestCSharpResourceFactory/host.log": "a414ada0d1dcc28d59c54302d0e86fc6ee1b30183705a8cda675ce6b17f5a367",
+    "out/batch7/c3fin-real/d3d12-TestCSharpResourceFactory/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/d3d12-TestCSharpResourceFactory/report.json": "17bd4957271622821a12d15871708b529381ed9a8b929119807f8d490fc5f266",
+    "out/batch7/c3fin-real/d3d12-TestCSharpStructuredBuffer/host.log": "8cdfdafff01dfcd679543bcdcb3acac9521122af32bf23fc0e1171314224c22d",
+    "out/batch7/c3fin-real/d3d12-TestCSharpStructuredBuffer/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/d3d12-TestCSharpStructuredBuffer/report.json": "c2f6edd8f2a76dc88802d3590d5759242070d85b5e9d1edd7e2fda9dc9cb09b5",
+    "out/batch7/c3fin-real/d3d12-TestCSharpTextureSampling/host.log": "cb86fd6e3b210aeb6c04a44ad8e99a4018b2331c331cc4344e02e3817a9984b1",
+    "out/batch7/c3fin-real/d3d12-TestCSharpTextureSampling/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/d3d12-TestCSharpTextureSampling/report.json": "ad41f0950838267c7766fca757762d5fc3bb448be4ca2186ae2905c9295d27d1",
+    "out/batch7/c3fin-real/d3d12-TestGraphBindings/host.log": "69977126858fd04efbac267308eddbafcf4a0a36f1b293f72991b87cfddc0fe1",
+    "out/batch7/c3fin-real/d3d12-TestGraphBindings/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/d3d12-TestGraphBindings/report.json": "349e9a0c571844fedd25d00f4f70f4a469fc1e43564dd4c657407f2da2c6307d",
+    "out/batch7/c3fin-real/d3d12-TestGraphSubmissionFixture/host.log": "c7a7e16526bdd2dd43e8ecb467545d3b0bf155da46dd4dcd923a1724b7bbc19b",
+    "out/batch7/c3fin-real/d3d12-TestGraphSubmissionFixture/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/d3d12-TestGraphSubmissionFixture/report.json": "6b4b6a7eea04038a1936dc48529ec03a127b401008544e6fc01993250e410720",
+    "out/batch7/c3fin-real/d3d12-TestOrdinaryGraphRetirement/host.log": "3ec4ab14f3b484ad4da8e387608e99db3f7ab55c640481f9bb32638a0183d28b",
+    "out/batch7/c3fin-real/d3d12-TestOrdinaryGraphRetirement/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/d3d12-TestOrdinaryGraphRetirement/report.json": "e333b978f0a8cdc8182dd50b8fee81cc1a1b3bfb4e2ca1ee07faf92bf59bffc3",
+    "out/batch7/c3fin-real/vulkan-TestCSharpResourceFactory/host.log": "b0e824b7612457b8e1c3ccb7bdb6341a5e2c4222ba8d7274f8a43f2f75b8af2f",
+    "out/batch7/c3fin-real/vulkan-TestCSharpResourceFactory/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/vulkan-TestCSharpResourceFactory/report.json": "a287978779ec018aee13b004c0d201dd13c34c384999ea0cf22aa55cd1f3b2a6",
+    "out/batch7/c3fin-real/vulkan-TestCSharpStructuredBuffer/host.log": "ed9ab6a5dc636d695b262c3a24c6b1ad49964114a16f4d157178e447dd3d0a85",
+    "out/batch7/c3fin-real/vulkan-TestCSharpStructuredBuffer/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/vulkan-TestCSharpStructuredBuffer/report.json": "3093a277ea0a11e2c4560a4e18ec2427912feec5ad28f3eef67777fb6a8a1739",
+    "out/batch7/c3fin-real/vulkan-TestCSharpTextureSampling/host.log": "5b4e06c4c40813e23d77759ae64816706ecba2232a29b9c314bfa33035bf249c",
+    "out/batch7/c3fin-real/vulkan-TestCSharpTextureSampling/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/vulkan-TestCSharpTextureSampling/report.json": "6c6bee4d51e5486f760f22dca8af26c7e2741cdbb6d39219f8fcc01c4d94f2c7",
+    "out/batch7/c3fin-real/vulkan-TestGraphBindings/host.log": "44e2f98b9ef43de76884ca3347c79b4d850754765b062be76af1b65042ce5303",
+    "out/batch7/c3fin-real/vulkan-TestGraphBindings/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/vulkan-TestGraphBindings/report.json": "9232e4a587f15a49588b34df876d8fc0e25fa5d7ae3ca6eb5ff19e03f11aea88",
+    "out/batch7/c3fin-real/vulkan-TestGraphSubmissionFixture/host.log": "facf928e690bc94530bb8b9d2accef34265d7a4451bd736435df02746cad8b2d",
+    "out/batch7/c3fin-real/vulkan-TestGraphSubmissionFixture/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/vulkan-TestGraphSubmissionFixture/report.json": "6b4b6a7eea04038a1936dc48529ec03a127b401008544e6fc01993250e410720",
+    "out/batch7/c3fin-real/vulkan-TestOrdinaryGraphRetirement/host.log": "96974ad5da0fa158e36af78a7fcf1135bd5b4a311e3f2ff2348f91530afa3dd0",
+    "out/batch7/c3fin-real/vulkan-TestOrdinaryGraphRetirement/rc.txt": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
+    "out/batch7/c3fin-real/vulkan-TestOrdinaryGraphRetirement/report.json": "c1385e0da6a2af85e23c61ef4e0aa6f3ad3d4561f504d48f3a7fe7e976b9d071",
+    "out/batch7/c3fin-retry/run-wybl72bu/summary.json": "aed03004fcbd83fff34882c38abb88e000d6136434a4a3df07c4ff1bf2ec8978",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-camera/host.log": "8c230acd6b55e4e0152ac9f9d0925ba0369bd490490cc7d7e8479c8ad2d3a324",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-camera-reject/host.log": "6e85630dec965cf3e191527e1ef0f7cb3b4c0178aacc2cdca8aabda52f25390f",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-camera-static/host.log": "8371a479b88458cae59835171cac66ee33838e8866d9434a5fb5046e9aec80e4",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-changes/host.log": "3c734fd7f4f8831ee125b23b163f24f3bf603854a629a3e0b1074539bd927d7d",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-device-lost/host.log": "20a33ceed6fb6bac61b15c2467e475c7121ae38acbfd196e0ca12ad9e50b3ac0",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-empty/host.log": "73533f8983c442738dc8385a2b1fe94427c4a631ed81906d74984dd48ab81d64",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-first-reject/host.log": "47910b05c2eb98093cba957370a39128770544e5885ffd09cdf632e3de4c7d9a",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-partial/host.log": "69f5f55614315d85e2da7053914f53e1716b716f1e0d5e06728ce3531fcf5e5b",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-red/host.log": "190bba0f64f3be8710e362108a2d8926ebbdbce3e7e9709ee5bf3e8df25b979b",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-reject/host.log": "5351c1b0c694e75815b57a88c525b33848eb73131a5994910fc5c4c1bdb2440a",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-unknown/host.log": "4c6a57d90365a91b04a908770052a88350692ab7a030906059717e46b14a0e7e",
+    "out/batch7/c3fin-retry/run-wybl72bu/d3d12-white/host.log": "8ba5dcfebf511775a8ab4adf02cc80553742ece49f052cd61531edee9beb4792",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-camera/host.log": "af2913cff50f80d7c72c1c14c9a115802dd6e9ae2acaf6fbbf7f345f3088735a",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-camera-reject/host.log": "d47529df7a5332c192f40035c849cf7934377541e1920b6402c2564540ac82d5",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-camera-static/host.log": "fe944a989407157b208fd1a938691bbd7a5d526887f63ccdb832e0cb7d0b3f12",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-changes/host.log": "7bf34b2fdda1942a30b46f9cdce0b876e19e3c30c1c9fa977d384ecda4446151",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-device-lost/host.log": "ab6c14e5aa1c4f66063118e37c778f81edab16903c1c40120e2f694d44f9438c",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-empty/host.log": "e44ede8226c112be7564a2a8ac844b8355a17fa774299fc2c9823a783928be62",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-first-reject/host.log": "c3e55087939a5472f0eb20e3e46166774733552636b5b52e478e77952800ecd0",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-partial/host.log": "7326db7340482e6357537a960cea0f059349007c0d8edd71b1040235264c14bc",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-red/host.log": "b7f30f2b23b922a95be32af607f84f41c6ebcd62aa3e4cf39ee0bd89ec62e60a",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-reject/host.log": "42e62d9e9da86957fa32439a98f8828e3e9d9e7a1c24f2836358202c6ef352f7",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-unknown/host.log": "281faddce235a59da7adc54431b8910c8d3ced4d602a2f16ce0f9fe8b5d4432a",
+    "out/batch7/c3fin-retry/run-wybl72bu/vulkan-white/host.log": "216334c1058b5be157d9524cf9db24d7431e2f23078e759a2621a3d8414aca72",
+    "out/batch7/c3fin-view/d3d12-Mesh3D-game-current.json": "0bbb4609707576929545b55e8913a385ad2b109e78a1fca7e0366163807fab4c",
+    "out/batch7/c3fin-view/d3d12-Mesh3D-game-current.log": "7523bbf9bf54c1f174899a433474a637966b88e6d515ee4a5a6e64abbfb66e4e",
+    "out/batch7/c3fin-view/d3d12-Mesh3D-preview-current.json": "3fea70e8aa3efa77ecb47f55a75b3ac35baed2731efd5c0ea055c0afec2bdd6e",
+    "out/batch7/c3fin-view/d3d12-Mesh3D-preview-current.log": "3aa9f65cf315b41fd59fb31b725d0dbfc48be29bc85779180a4060c9f7d13d2c",
+    "out/batch7/c3fin-view/vulkan-Mesh3D-game-current.json": "e929a98933dcf462103c8ea655e14cf1ca44d5cd7efdaab782bd2c49bd2101d1",
+    "out/batch7/c3fin-view/vulkan-Mesh3D-game-current.log": "b55d8b5d24f27dfbbc94f77a7eeafaee1cdd0f6d14ef90d2c6a84e8d3df6c2ba",
+    "out/batch7/c3fin-view/vulkan-Mesh3D-preview-current.json": "721f6db569248647cd72dd897c3ce0c68ac390f92993b219447d60de56d44ce5",
+    "out/batch7/c3fin-view/vulkan-Mesh3D-preview-current.log": "53aa3ae728e10ecde4b85a9b2efdb7e19d37772579b18b7a9631fbcb1e88c51c",
+    "out/batch7/c3fin-dual/d3d12.json": "43330340257dfc51774b33593bb00a1c716a66fbf53e7b8f1e21712180d0f88c",
+    "out/batch7/c3fin-dual/d3d12.log": "343de930befab4fce69cd6b87e4f620b8c86aeafd4f5368a8f97968c04ee5457",
+    "out/batch7/c3fin-dual/vulkan.json": "41c868ff953446190cc529533b60d33687cd8dfb9a366b282969e5334778d0ca",
+    "out/batch7/c3fin-dual/vulkan.log": "23d2fa8764e8c06c24484007d5af81489441f32c22ce19649be14221eb295c92",
+    "out/batch7/c3fin-graphs/combined-d3d12.json": "5f4406d976852ff44cb9a3bd790eaa4d4c2b8347e41d0a6ff30de775c9f35244",
+    "out/batch7/c3fin-graphs/combined-d3d12.log": "c98e3ec8b6b6806efb310682536798e03d8834d92ab9a8eea4c06b25c51e93be",
+    "out/batch7/c3fin-graphs/combined-vulkan.json": "01c0c7c4c7e5c0267c3dbadef12a8289f93c0509b2f54ba9e7ff30635b04d5a2",
+    "out/batch7/c3fin-graphs/combined-vulkan.log": "2004b79f3a29d86a16a14e00c24d75d29481875ba7ca26ca6cd6c53916afa74f"
+  }
+}
