@@ -83,6 +83,11 @@ namespace graphics_backend
 			uint32_t startBatch, uint32_t endBatch, bool isBuffer,
 			uint64_t& outOffset, uint32_t& outBlockIndex);
 		void FreeResourcesUpToBatch(uint32_t batchIndex);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		void SetResourceLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch);
+		bool ReserveBufferPlacements(castl::vector<uint64_t> const& resourceIds,
+			castl::unordered_map<uint64_t, VkMemoryRequirements> const& requirements);
+#endif
 		uint64_t GetPeakVirtualUsage(uint32_t memoryTypeIndex) const;
 
 		// === Phase 2: Physical commit ===
@@ -143,5 +148,8 @@ namespace graphics_backend
 		// per-pool peak work even after early-batch allocs are freed from m_ActiveVirtualAllocs.
 		castl::unordered_map<uint64_t, VirtualResourceAllocation> m_PersistentVirtualAllocs;
 		uint64_t m_DefaultBlockSize = 256 * 1024 * 1024;                       // 256 MB initial
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		uint64_t m_ReservedBufferAlignment = 0;
+#endif
 	};
 }

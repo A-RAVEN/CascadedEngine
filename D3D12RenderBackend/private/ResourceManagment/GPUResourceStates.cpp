@@ -4,6 +4,11 @@
 #include <Utils/InterfaceTranslation.h>
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "../../../Tools/GpuSyncPlacement.h"
+#include <algorithm>
+#include <stdexcept>
+#endif
 
 namespace graphics_backend
 {
@@ -284,6 +289,43 @@ namespace graphics_backend
 				resource.gpuResource.FreeVirtualMemmories();
 			}
 		}
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (reuse && gs_layout::enabled())
+		{
+			std::vector<AliasedMemoryAllocator::PlacementCandidate> candidates;
+			for (auto const& [buffer, life] : bufferLifeTimes)
+			{
+				if (!buffer.IsIntternal()) continue;
+				auto const& allocation = bufferHandleToResource.at(buffer).gpuResource;
+				if (allocation.GetResourceInfo().m_Size < 2 * D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) continue;
+				if (life.states.size() != 2 || !life.states.front().batchID)
+					throw std::runtime_error("Controlled buffer requires two shader accesses");
+				auto const& write = life.states.front();
+				auto const& read = life.states.back();
+				if (write.state.resourceUsage != EResourceUsage::eShaderUnorderedAccess || !write.state.Write() ||
+					read.state.resourceUsage != EResourceUsage::eShaderResource || !read.state.ReadOnly() ||
+					write.state.NotUsed() || read.state.NotUsed() || read.batchID != write.batchID + 1 ||
+					write.state.queueTypes != read.state.queueTypes ||
+					(write.state.queueTypes != EGPUQueueType::eDirect && write.state.queueTypes != EGPUQueueType::eCompute))
+					throw std::runtime_error("Invalid controlled buffer lifetime");
+				candidates.push_back({ &allocation, 0, write.batchID, read.batchID });
+			}
+			if (!candidates.empty())
+			{
+				std::stable_sort(candidates.begin(), candidates.end(), [](auto const& a, auto const& b) {
+					return a.firstBatch < b.firstBatch;
+				});
+				gs_layout::Plan plan;
+				for (auto& candidate : candidates)
+				{
+					auto const& info = candidate.resource->GetResourceInfo();
+					// Batch zero is reserved for pre-pass work on this backend.
+					candidate.offset = plan.place(info.m_Size, info.m_Alignment, candidate.firstBatch - 1, candidate.lastBatch - 1);
+				}
+				p_AliasedAllocator->ReservePlacementRegion(candidates, plan.finish());
+			}
+		}
+#endif
 	}
 
 	GraphPlacement const& D3D12GraphLocalResourceManager::Placement(ImageHandle const& image) const

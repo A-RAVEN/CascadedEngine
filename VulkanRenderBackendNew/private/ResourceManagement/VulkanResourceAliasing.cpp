@@ -2,6 +2,9 @@
 #include <RenderBackend_Vulkan.h>
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <algorithm>
+#if defined(CA_SHADER_LIFETIME_PROBES)
+#include "../../../Tools/GpuSyncPlacement.h"
+#endif
 
 namespace graphics_backend
 {
@@ -323,6 +326,9 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 
 	void VulkanResourceAliasing::DestroyVirtualBlocks()
 	{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		m_ReservedBufferAlignment = 0;
+#endif
 		// VMA prerequisite: "Destroying a virtual block is only allowed after all
 		// virtual allocations within it are freed". vmaClearVirtualBlock releases every
 		// outstanding allocation; without it, destroying blocks holding live allocations
@@ -393,6 +399,61 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 		return true;
 	}
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	void VulkanResourceAliasing::SetResourceLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch)
+	{
+		auto& lifetime = m_ResourceLifetimes.at(resourceId);
+		lifetime.startBatch = firstBatch;
+		lifetime.endBatch = lastBatch;
+	}
+
+	bool VulkanResourceAliasing::ReserveBufferPlacements(castl::vector<uint64_t> const& resourceIds,
+		castl::unordered_map<uint64_t, VkMemoryRequirements> const& requirements)
+	{
+		constexpr uint32_t bufferPoolIndex = 0;
+		auto& pool = m_BlockPools.at(bufferPoolIndex);
+		castl::vector<uint64_t> offsets;
+		gs_layout::Plan plan;
+		uint64_t alignment = 1;
+		for (auto const id : resourceIds)
+		{
+			auto const& lifetime = m_ResourceLifetimes.at(id);
+			auto const& req = requirements.at(id);
+			if (!lifetime.isBuffer || (req.memoryTypeBits & (1u << pool.memoryTypeIndex)) == 0)
+				return false;
+			offsets.push_back(plan.place(req.size, req.alignment, lifetime.startBatch, lifetime.endBatch));
+			alignment = castl::max(alignment, req.alignment);
+		}
+		auto const size = plan.finish();
+		for (size_t i = 0; i < resourceIds.size(); ++i)
+		{
+			auto const& req = requirements.at(resourceIds[i]);
+			auto const offset = offsets[i];
+			if (offset % req.alignment != 0 || offset > size || req.size > size - offset)
+				return false;
+		}
+
+		// Keep this reservation live for the entire virtual planning cycle.
+		// The normal allocator cannot place constants in any part of the range.
+		VmaVirtualAllocationCreateInfo reservation{};
+		reservation.size = size;
+		reservation.alignment = alignment;
+		VmaVirtualAllocation handle = VK_NULL_HANDLE;
+		VkDeviceSize base = 0;
+		if (vmaVirtualAllocate(pool.virtualBlock, &reservation, &handle, &base) != VK_SUCCESS)
+			return false;
+
+		for (size_t i = 0; i < resourceIds.size(); ++i)
+		{
+			auto const id = resourceIds[i];
+			m_PersistentVirtualAllocs[id] = {VK_NULL_HANDLE, base + offsets[i], requirements.at(id).size,
+				m_ResourceLifetimes.at(id).endBatch, bufferPoolIndex};
+		}
+		m_ReservedBufferAlignment = alignment;
+		return true;
+	}
+#endif
+
 	void VulkanResourceAliasing::FreeResourcesUpToBatch(uint32_t batchIndex)
 	{
 		castl::vector<uint64_t> toFree;
@@ -453,8 +514,18 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 			if (peakSize == 0)
 				continue;
 
+			uint64_t alignment = 4096; // Existing minimum covers typical image requirements.
+			bool alignedForReservation = true;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (pool.isBufferPool && m_ReservedBufferAlignment != 0)
+			{
+				alignment = castl::max(alignment, m_ReservedBufferAlignment);
+				alignedForReservation = pool.blockOffset % alignment == 0;
+			}
+#endif
 			// If existing physical allocation is large enough, reuse it
-			if (pool.physicalAllocation != VK_NULL_HANDLE && pool.physicalSize >= peakSize)
+			if (pool.physicalAllocation != VK_NULL_HANDLE && pool.physicalSize >= peakSize
+				&& alignedForReservation)
 				continue;
 
 			// Free old physical allocation if resizing
@@ -485,7 +556,7 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 
 			VkMemoryRequirements memReq{};
 			memReq.size = peakSize;
-			memReq.alignment = 4096; // R4-7: must cover resource alignment (images commonly require 4096)
+			memReq.alignment = alignment;
 			memReq.memoryTypeBits = 1u << pool.memoryTypeIndex;
 
 			VmaAllocationInfo allocInfoOut{};
@@ -513,6 +584,9 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 
 	void VulkanResourceAliasing::ResetVirtualBlocks()
 	{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		m_ReservedBufferAlignment = 0;
+#endif
 		for (auto& pool : m_BlockPools)
 		{
 			if (pool.virtualBlock)

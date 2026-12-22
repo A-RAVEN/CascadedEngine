@@ -147,6 +147,16 @@ namespace graphics_backend
 			std::vector<GraphOverlap>& edges);
 		void LogAllocatorStates();
 		void CommitAllocations();
+#ifdef CA_SHADER_LIFETIME_PROBES
+		struct PlacementCandidate
+		{
+			AliasedGPUResource const* resource;
+			uint64_t offset;
+			uint32_t firstBatch, lastBatch;
+		};
+		// Reserve a region beyond the natural high-water mark of one uncommitted block.
+		void ReservePlacementRegion(std::vector<PlacementCandidate> const& candidates, uint64_t bytes);
+#endif
 		//Only Free Memories
 		void Reset();
 		void Release() override;

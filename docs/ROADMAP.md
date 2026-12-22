@@ -218,13 +218,13 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 ### GPU 资源同步回归
 
-**GS-01、02 已实现，GS-03、04 待实施。** 双后端已具备真实提交、依赖、退休和故障证据的离线复核入口。下一步验证图内多前驱及多代物理重叠。
+**GS-01～03 已实现，GS-04 待实施。** 交接回归已覆盖跨图与图内真实物理重叠。下一步生成可重放、可缩减的同步序列。
 
 | 编号 | 直接前置 | Change | 关键验收 |
 | --- | --- | --- | --- |
 | GS-01 · P0 | H2、H5、H6、GM-07A/B | [双后端同步回归设施](../openspec/changes/archive/2026-12-22-add-gpu-sync-test-harness/execution.md) | 双端均实测两条队列，D3D12、Vulkan 分别验证 4、2 个在途槽。核对真实提交、屏障、错误副本、门控清理与读回。 |
 | GS-02 · P0 | GS-01 | [跨图依赖、回收和故障](../openspec/changes/archive/2026-12-22-test-gpu-graph-queue-dependencies/execution.md) | 36 个独立进程。D3D12 兼容读并行、Vulkan 独占跨族转交与受控同族回落，核对前缀、局部写、双点退休、故障隔离与同址重建。 |
-| GS-03 · P0 | GS-02、GM-07A/B | [图内多前驱和多代别名](../openspec/changes/test-gpu-graph-alias-handoffs/proposal.md) | 核对真实相交区间、左右两侧汇合、五代复用、分裂再覆盖及初始化前的交接。分别报告自然放置、定向放置和独立回退。 |
+| GS-03 · P0 | GS-02、GM-07A/B | [图内多前驱和多代别名](../openspec/changes/archive/2026-12-22-test-gpu-graph-alias-handoffs/execution.md) | 双端定向图命中双前驱、连续五代、分段重合及三段残留。24 张主图按实际绑定核对全部字，另验有效纹理、拆分和 D3D12 原 16+4 项。 |
 | GS-04 · P1 | GS-03 | [生成式测试与失败重放](../openspec/changes/generate-gpu-sync-replays/proposal.md) | 固定种子与预算，独立 CPU 参考和实际依赖双重判定。保存完整序列、原始证据和失败签名，支持重放与有界缩减。 |
 
 测试复用 GPUBackendTester 和既有后端观察点。实际队列合并、独立队列与受控规划分别报告。同步仍由原有 GPUGraph 执行器、屏障收集与队列提交路径负责，测试设施不接管状态或提交。

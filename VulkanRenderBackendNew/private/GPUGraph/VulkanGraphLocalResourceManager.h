@@ -29,6 +29,9 @@ namespace graphics_backend
 		uint32_t concurrentFamilies[2]{};
 		bool concurrentBuffer = false;
 		bool logicalResource = true;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		bool controlledLifetime = false;
+#endif
 	};
 
 	// Managed GPU resource
@@ -65,6 +68,9 @@ namespace graphics_backend
 
 		// Mark resource usage for a batch
 		void MarkResourceUse(uint64_t resourceId, uint32_t batchIndex);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		void SetShaderBufferLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch);
+#endif
 		void ShareBufferBetweenQueues(uint64_t resourceId, uint32_t graphicsFamily, uint32_t computeFamily);
 
 		// Allocate all registered resources with aliasing

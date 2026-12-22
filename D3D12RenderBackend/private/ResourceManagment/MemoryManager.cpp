@@ -6,6 +6,9 @@
 #include <codecvt>
 #include <CACore/CAFormat.h>
 #include <iostream>   // 旧头删掉之后要自己带（本文件用了 castl::cout / std::cerr）
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include <stdexcept>
+#endif
 
 namespace graphics_backend
 {
@@ -428,6 +431,49 @@ namespace graphics_backend
 			}
 		}
 	}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+	void AliasedMemoryAllocator::ReservePlacementRegion(std::vector<PlacementCandidate> const& candidates, uint64_t bytes)
+	{
+		if (candidates.empty()) return;
+		auto const& first = *candidates.front().resource;
+		if (first.p_OwningAllocator != this)
+			throw std::runtime_error("Invalid placement region owner");
+		auto& block = m_Blocks.at(first.m_HeapType)[first.m_BlockID];
+		if (block.p_BlockAllocation || !bytes || !block.m_MaxAlignment ||
+			block.m_MaxSize > UINT64_MAX - (block.m_MaxAlignment - 1))
+			throw std::runtime_error("Invalid placement region");
+		auto const base = castl::alignto<uint64_t>(block.m_MaxSize, block.m_MaxAlignment);
+		if (base > m_VirtualBlockSize || bytes > m_VirtualBlockSize - base)
+			throw std::runtime_error("Placement region exceeds block capacity");
+
+		for (size_t i = 0; i < candidates.size(); ++i)
+		{
+			auto const& candidate = candidates[i];
+			auto const& resource = *candidate.resource;
+			if (resource.p_OwningAllocator != this || resource.m_HeapType != first.m_HeapType ||
+				resource.m_BlockID != first.m_BlockID || resource.m_ResourceID >= block.m_Resources.size())
+				throw std::runtime_error("Placement candidate belongs to a different block");
+			auto const& info = block.m_Resources[resource.m_ResourceID];
+			if (candidate.offset > bytes || info.m_Size > bytes - candidate.offset ||
+				(base + candidate.offset) % info.m_Alignment || candidate.firstBatch > candidate.lastBatch)
+				throw std::runtime_error("Invalid placement candidate range");
+
+			for (size_t j = 0; j < i; ++j)
+			{
+				auto const& prior = candidates[j];
+				auto const& priorInfo = block.m_Resources[prior.resource->m_ResourceID];
+				if (resource.m_ResourceID == prior.resource->m_ResourceID ||
+					(candidate.firstBatch <= prior.lastBatch && prior.firstBatch <= candidate.lastBatch &&
+					 candidate.offset < prior.offset + priorInfo.m_Size && prior.offset < candidate.offset + info.m_Size))
+					throw std::runtime_error("Overlapping live placement candidates");
+			}
+		}
+		for (auto const& candidate : candidates)
+			block.m_Resources[candidate.resource->m_ResourceID].m_Offset = base + candidate.offset;
+		block.m_MaxSize = base + bytes;
+	}
+#endif
 
 	void AliasedMemoryAllocator::Reset()
 	{

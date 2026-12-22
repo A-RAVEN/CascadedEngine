@@ -1,4 +1,5 @@
 #include "../../../Tools/GpuSyncTrace.h"
+#include "../../../Tools/GpuSyncPlacement.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -1091,6 +1092,45 @@ namespace graphics_backend
 			if (usageRange.states.empty()) continue;
 			uint64_t resourceId = m_LocalResourceManager.GetBufferHandleToResource(buffer);
 			if (resourceId == 0) continue;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (gs_layout::enabled() && buffer.GetType() == BufferHandle::BufferType::Internal
+				&& m_LocalResourceManager.GetBufferSize(buffer) >= 2 * 65536)
+			{
+				auto const& first = usageRange.states.front();
+				auto const& last = usageRange.states.back();
+				auto const shaderAccess = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite;
+				if (usageRange.states.size() != 2 || last.batchID != first.batchID + 1
+					|| first.state.stageFlags != vk::PipelineStageFlagBits::eComputeShader
+					|| last.state.stageFlags != vk::PipelineStageFlagBits::eComputeShader
+					|| !first.state.Write() || (first.state.accessFlags & ~shaderAccess)
+					|| last.state.accessFlags != vk::AccessFlagBits::eShaderRead
+					|| first.state.queueType != last.state.queueType)
+					throw std::runtime_error("GS03 expected consecutive same-queue shader write and read of a temporary buffer");
+
+				for (auto const* use : {&first, &last})
+				{
+					uint32_t bindingCount = 0;
+					for (auto const pass : m_ExecutionBatches[use->batchID].computePassRefs)
+						for (auto const& dispatch : m_ComputePassGPUData[pass].dispatchs)
+						{
+							auto const* instance = dispatch.pResourceBindingInstance;
+							if (!instance) continue;
+							for (auto const& binding : instance->GetBufferBindings())
+								for (auto const& handle : binding.bindings)
+									if (handle == buffer)
+									{
+										if (ComputeAccessToVulkanAccess(binding.bindingInfo.accessType) != use->state.accessFlags)
+											throw std::runtime_error("GS03 temporary buffer dispatch access differs from batch access");
+										++bindingCount;
+									}
+						}
+					if (bindingCount != 1)
+						throw std::runtime_error("GS03 expected exactly one dispatch binding per temporary-buffer use");
+				}
+				m_LocalResourceManager.SetShaderBufferLifetime(resourceId, first.batchID, last.batchID);
+				continue;
+			}
+#endif
 			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.front().batchID);
 			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.back().batchID);
 		}
@@ -3013,7 +3053,7 @@ namespace graphics_backend
 			if (dispatch.x > 0 && dispatch.y > 0 && dispatch.z > 0)
 			{
 				targetCmdBuf.dispatch(dispatch.x, dispatch.y, dispatch.z);
-				GS_EVENT("dispatch cmd=%llu x=%u y=%u z=%u", gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)),
+				GS_EVENT("dispatch cmd=%llu pass=%u x=%u y=%u z=%u", gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)), unsigned(computePassID),
 					unsigned(dispatch.x), unsigned(dispatch.y), unsigned(dispatch.z));
 			}
 		}

@@ -15051,6 +15051,7 @@ namespace
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "SyncQueues.inc"
 #include "SyncLifetime.inc"
+#include "SyncAlias.inc"
 #endif
 #include "ExternalTextureTest.inc"
 
@@ -24935,6 +24936,7 @@ CASE(TestUploadPageProbe, false, false, false)
 CASE(TestBufferSplit, false, false, false)
 CASE(TestSyncQueues, false, false, false)
 CASE(TestSyncLifetime, false, false, false)
+CASE(TestSyncAlias, false, false, false)
 CASE(TestGraphAlias, false, false, false)
 #endif
 #if CA_DRAW_PREPARATION
@@ -25284,7 +25286,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool const syncFixture = testName == "TestSyncQueues" || testName == "TestSyncLifetime";
+    bool const syncFixture = testName == "TestSyncQueues" || testName == "TestSyncLifetime" || testName == "TestSyncAlias";
     if (syncFixture || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.

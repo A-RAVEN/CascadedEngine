@@ -1,4 +1,7 @@
 #include "../../../Tools/GpuSyncTrace.h"
+#if defined(CA_SHADER_LIFETIME_PROBES)
+#include <algorithm>
+#endif
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <VulkanObjects/VulkanBuffer.h>
@@ -231,6 +234,20 @@ namespace graphics_backend
 		}
 	}
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	void VulkanGraphLocalResourceManager::SetShaderBufferLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch)
+	{
+		auto& resource = m_LocalResources.at(resourceId);
+		GS_EVENT("alias_lifetime obj=%llu original_first=%u original_last=%u first=%u last=%u",
+			gs_trace::id(resourceId), resource.firstUseBatch, castl::max(resource.lastUseBatch, lastBatch),
+			firstBatch, lastBatch);
+		resource.firstUseBatch = firstBatch;
+		resource.lastUseBatch = lastBatch;
+		resource.controlledLifetime = true;
+		m_AliasingManager.SetResourceLifetime(resourceId, firstBatch, lastBatch);
+	}
+#endif
+
 	bool VulkanGraphLocalResourceManager::PhaseA_CreateTempResourcesAndGetReqs(castl::unordered_map<uint64_t, VkMemoryRequirements>& outMemReqs)
 	{
 		auto device = GetDevice();
@@ -417,6 +434,19 @@ namespace graphics_backend
 		// Replan with real alignment and size from hardware
 		m_AliasingManager.ReplanWithRealAlignment(realMemReqs);
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		castl::vector<uint64_t> placements;
+		for (auto const& [id, resource] : m_LocalResources)
+			if (resource.controlledLifetime)
+				placements.push_back(id);
+		std::sort(placements.begin(), placements.end(), [&](auto const a, auto const b)
+		{
+			auto const firstA = m_LocalResources.at(a).firstUseBatch;
+			auto const firstB = m_LocalResources.at(b).firstUseBatch;
+			return firstA == firstB ? a < b : firstA < firstB;
+		});
+#endif
+
 		// === Try VirtualBlock two-phase path first (D3D12-equivalent aliasing) ===
 		// Create VirtualBlocks on first frame; subsequent frames reuse via ResetVirtualBlocks
 		if (!m_AliasingManager.GetBlockPool(0))
@@ -424,6 +454,9 @@ namespace graphics_backend
 			if (!m_AliasingManager.CreateVirtualBlocks())
 				{
 					m_AliasingManager.DestroyVirtualBlocks();
+#if defined(CA_SHADER_LIFETIME_PROBES)
+					if (!placements.empty()) return false;
+#endif
 					goto FALLBACK_SINGLE_POOL;
 				}
 		}
@@ -432,6 +465,13 @@ namespace graphics_backend
 			m_AliasingManager.ResetVirtualBlocks();
 		}
 		{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (!placements.empty() && !m_AliasingManager.ReserveBufferPlacements(placements, realMemReqs))
+			{
+				CA_LOG_ERR("VulkanGraphLocalResourceManager: Controlled buffer placement rejected");
+				return false;
+			}
+#endif
 			// Phase 1: Per-batch virtual allocation — aliasing core
 			uint32_t maxBatch = 0;
 			for (auto const& [id, resource] : m_LocalResources)
@@ -445,6 +485,9 @@ namespace graphics_backend
 
 			for (auto const& [id, resource] : m_LocalResources)
 			{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (resource.controlledLifetime) continue;
+#endif
 				newOnBatch[resource.firstUseBatch].push_back(id);
 				dyingAfterBatch[resource.lastUseBatch].push_back(id);
 			}
@@ -485,6 +528,9 @@ namespace graphics_backend
 			{
 				CA_LOG_ERR("VulkanGraphLocalResourceManager: VirtualBlock commit failed, falling back to single-pool path");
 				m_AliasingManager.DestroyVirtualBlocks();
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (!placements.empty()) return false;
+#endif
 				goto FALLBACK_SINGLE_POOL;
 			}
 
@@ -744,6 +790,18 @@ namespace graphics_backend
 				// in the buffer's memoryTypeBits; mirror the fallback path's Route A check.
 				{
 					requirements = device.getBufferMemoryRequirements(managed.buffer);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+					if (localResource.controlledLifetime &&
+						(requirements.size != virtAlloc.size ||
+						 (blockPool->blockOffset + virtAlloc.offset) % requirements.alignment != 0 ||
+						 virtAlloc.offset > blockPool->physicalSize ||
+						 requirements.size > blockPool->physicalSize - virtAlloc.offset))
+					{
+						CA_LOG_ERR("VulkanGraphLocalResourceManager: Invalid controlled buffer binding for {}", id);
+						device.destroyBuffer(managed.buffer);
+						return false;
+					}
+#endif
 					if ((requirements.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
 					{
 						CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer memory type {} incompatible with block {} "
