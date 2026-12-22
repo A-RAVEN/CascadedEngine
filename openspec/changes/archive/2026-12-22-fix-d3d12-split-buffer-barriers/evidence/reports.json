@@ -1,0 +1,38 @@
+{
+  "a2-TestBufferSplit": [
+    {
+      "name": "TestBufferSplit",
+      "status": "pass",
+      "duration_ms": 16,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "a2-TestDeferredGraphQueues": [
+    {
+      "name": "TestDeferredGraphQueues",
+      "status": "pass",
+      "duration_ms": 67,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "a2-TestDeferredGraphTransfers": [
+    {
+      "name": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "duration_ms": 37,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "a2-TestGraphTransfers": [
+    {
+      "name": "TestGraphTransfers",
+      "status": "pass",
+      "duration_ms": 39,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ]
+}

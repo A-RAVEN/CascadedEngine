@@ -1,0 +1,19 @@
+[split] queue and submission boundary controls passed
+[split] order=0 batch=1 target=1 kind=0 access=2147483648/1024 sync=0/512 offset=0 size=18446744073709551615
+[split] order=1 batch=1 target=0 kind=0 access=2147483648/1024 sync=0/512 offset=0 size=18446744073709551615
+[split] order=2 batch=1 target=1 kind=1 access=0/0 sync=0/0 offset=0 size=0
+[split] order=3 batch=1 target=0 kind=1 access=0/0 sync=0/0 offset=0 size=0
+[split] order=4 batch=1 target=1 kind=0 access=1024/1 sync=512/2147483648 offset=0 size=18446744073709551615
+[split] order=5 batch=2 target=0 kind=0 access=1024/1 sync=512/8 offset=0 size=18446744073709551615
+[split] order=6 batch=2 target=0 kind=2 access=0/0 sync=0/0 offset=0 size=0
+[split] order=7 batch=3 target=1 kind=0 access=1024/1 sync=2147483648/8 offset=0 size=18446744073709551615
+[split] rejected missing=1 resource=1 mask=1 intervening=1
+[split] order=8 batch=3 target=1 kind=2 access=0/0 sync=0/0 offset=0 size=0
+[split] gap=1 submissions=1 unexpectedQueueWork=0 valid=1
+[split] gap=1 center=127,127,255,255 background=green PASS
+[split] order=0 batch=1 target=1 kind=0 access=2147483648/1024 sync=0/512 offset=0 size=18446744073709551615
+[split] order=1 batch=1 target=1 kind=1 access=0/0 sync=0/0 offset=0 size=0
+[split] order=2 batch=2 target=1 kind=0 access=1024/1 sync=512/8 offset=0 size=18446744073709551615
+[split] order=3 batch=2 target=1 kind=2 access=0/0 sync=0/0 offset=0 size=0
+[split] gap=0 submissions=1 unexpectedQueueWork=0 valid=1
+[split] gap=0 center=127,127,255,255 background=green PASS

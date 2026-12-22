@@ -771,6 +771,9 @@ namespace graphics_backend
 
 	};
 
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "BufferSplitProbe.inc"
+#endif
 	struct RenderStateBarriers
 	{
 		castl::vector<castl::pair<ImageHandle, D3D12_TEXTURE_BARRIER>> imageBarriers;
@@ -819,6 +822,10 @@ namespace graphics_backend
 			if (!barrierGroups.empty())
 			{
 				pCommandList->Barrier(barrierGroups.size(), barrierGroups.data());
+#ifdef CA_SHADER_LIFETIME_PROBES
+				for (auto const& b : buffers)
+					split_probe::Record(pCommandList, split_probe::Kind::Barrier, b.pResource, b);
+#endif
 			}
 		}
 
@@ -1330,6 +1337,74 @@ namespace graphics_backend
 			acquire.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
 	}
 
+	struct PendingBufferSplit
+	{
+		int producer, consumer;
+		EGPUQueueTypeFlags queue;
+		BufferHandle handle;
+		D3D12_BUFFER_BARRIER transition;
+	};
+
+	// Queue compatibility describes legal usages, not execution order.
+	static bool SameSingleQueue(EGPUQueueTypeFlags before, EGPUQueueTypeFlags after)
+	{
+		return before == after && (before == EGPUQueueType::eDirect || before == EGPUQueueType::eCompute);
+	}
+
+	// Match CollectCommands from the producer release to the consumer acquire.
+	// A signal ends a combined range. An external wait starts a fresh range.
+	static bool CanSplitBuffer(castl::vector<GPUExecutionBatch> const& batches, int from, int to)
+	{
+		if (to <= from + 1) return false;
+		for (int i = from; i < to; ++i)
+		{
+			auto const& batch = batches[i];
+			auto const& next = batches[i + 1];
+			if (batch.releaseBarriersEmitFenceQueues != EGPUQueueType::eNone ||
+				next.directWaitComputePoint || next.computeWaitDirectPoint ||
+				!next.computeWaitingDirectBatches.empty() || !next.directWaitingComputeBatches.empty() ||
+				(i != from && (batch.aquireBarriersEmitFenceQueues != EGPUQueueType::eNone ||
+					batch.bodyCommandsEmitFenceQueues != EGPUQueueType::eNone)))
+				return false;
+		}
+		return true;
+	}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+	extern "C" __declspec(dllexport) bool TestBufferSplitEligibility()
+	{
+		auto const direct = EGPUQueueType::eDirect;
+		auto const compute = EGPUQueueType::eCompute;
+		castl::vector<GPUExecutionBatch> batches(3);
+		if (!SameSingleQueue(direct, direct) || !SameSingleQueue(compute, compute) ||
+			SameSingleQueue(direct, compute) || SameSingleQueue(compute, direct) ||
+			SameSingleQueue(direct | compute, direct | compute) || !CanSplitBuffer(batches, 0, 2))
+			return false;
+		batches[1].bodyCommandsEmitFenceQueues = compute;
+		if (CanSplitBuffer(batches, 0, 2)) return false;
+		batches[1].bodyCommandsEmitFenceQueues = EGPUQueueType::eNone;
+		batches[2].directWaitComputePoint = 1;
+		return !CanSplitBuffer(batches, 0, 2);
+	}
+#endif
+
+	static void ResolveBufferSplits(castl::vector<GPUExecutionBatch>& batches,
+		castl::vector<PendingBufferSplit> const& candidates)
+	{
+		for (auto const& candidate : candidates)
+		{
+			auto acquire = candidate.transition;
+			if (CanSplitBuffer(batches, candidate.producer, candidate.consumer))
+			{
+				auto release = candidate.transition;
+				release.SyncAfter = D3D12_BARRIER_SYNC_SPLIT;
+				acquire.SyncBefore = D3D12_BARRIER_SYNC_SPLIT;
+				batches[candidate.producer].GetReleaseBarriers(candidate.queue).AddBufferBarrier(candidate.handle, release);
+			}
+			batches[candidate.consumer].GetAquireBarriers(candidate.queue).AddBufferBarrier(candidate.handle, acquire);
+		}
+	}
+
 	void PrepareBatchResourceBarriers(GPUGraph const& owningGraph
 		//, GPUFinalizeBatch& finalizeBatch
 		, castl::vector<GPUExecutionBatch>& executionBatchs
@@ -1339,6 +1414,7 @@ namespace graphics_backend
 		, GPUConstantBufferManager& constantBufferManager
 		, D3D12GraphLocalResourceManager& resourceManager
 		, castl::vector<ExternalGraphAccess>& trackedAccesses
+		, castl::vector<PendingBufferSplit>& bufferSplits
 	)
 	{
 		for (auto& pair : imageLifetimes)
@@ -1614,7 +1690,8 @@ namespace graphics_backend
 						currentBatch.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
 					}
 				}
-				bool asyncSplitQueueType = !isFirstState && !usageCompatible;
+				bool asyncSplitQueueType = !isFirstState && (!usageCompatible ||
+					!SameSingleQueue(lastState.queueTypes, currentState.queueTypes));
 				if (asyncSplitQueueType)
 				{
 					auto& currentBatch = executionBatchs[currentBatchID];
@@ -1662,23 +1739,7 @@ namespace graphics_backend
 					resouceBarrier.Size = ULLONG_MAX;
 					if (stateHaveGap)
 					{
-						CA_ASSERT_BREAK(!isFirstState, "First State Should Not Have Gap");
-						CA_ASSERT_BREAK(lastBatchID >= 0, "Last Batch ID Should Not Be -1");
-
-						auto& currentBatch = executionBatchs[currentBatchID];
-						auto& lastBatch = executionBatchs[lastBatchID];
-
-						//Have Gap, Using Split Barrier
-						D3D12_BUFFER_BARRIER releaseBarrier = resouceBarrier;
-						//releaseBarrier.SyncAfter |= D3D12_BARRIER_SYNC_SPLIT;
-						releaseBarrier.SyncAfter = D3D12_BARRIER_SYNC_SPLIT;
-						lastBatch.GetReleaseBarriers(lastState.queueTypes).AddBufferBarrier(buffer, releaseBarrier);
-
-						D3D12_BUFFER_BARRIER aquireBarrier = resouceBarrier;
-						//releaseBarrier.SyncBefore |= D3D12_BARRIER_SYNC_SPLIT;
-						releaseBarrier.SyncBefore = D3D12_BARRIER_SYNC_SPLIT;
-						currentBatch.GetAquireBarriers(currentState.queueTypes).AddBufferBarrier(buffer, aquireBarrier);
-
+						bufferSplits.push_back({lastBatchID, currentBatchID, currentState.queueTypes, buffer, resouceBarrier});
 					}
 					else
 					{
@@ -1744,6 +1805,9 @@ namespace graphics_backend
 			{
 				if (waitingFenceID == 0 && externalWaitPoint == 0 && commands.empty() && signalFenceID == 0) return;
 				frame.BeginSubmission(queueType);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				split_probe::Submit(*this, queueType);
+#endif
 				if (externalWaitPoint != 0)
 				{
 					auto const producer = queueType == EGPUQueueType::eDirect ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
@@ -2288,6 +2352,9 @@ namespace graphics_backend
 							{
 								auto&& [vertexInputDesc, bufferHandle] = drawcallData.inputAssemblyBindingBuffers[vbid];
 								auto pBufferResource = resourceManager.GetBufferD3D12Resource(bufferHandle);
+#ifdef CA_SHADER_LIFETIME_PROBES
+								split_probe::Record(pCommand, split_probe::Kind::Vertex, pBufferResource);
+#endif
 								D3D12_VERTEX_BUFFER_VIEW& view = vertexBufferViews[vbid];
 								view.BufferLocation = pBufferResource->GetGPUVirtualAddress();
 								view.SizeInBytes = pBufferResource->GetDesc().Width;
@@ -2458,6 +2525,9 @@ namespace graphics_backend
 
 					auto const range = linearMemoryManager.StageBufferUpload(pData, dataRef.dataSize);
 					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, range.resource, range.offset, range.size);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					split_probe::Record(pCommand, split_probe::Kind::Copy, pBufferResource);
+#endif
 				}
 			}
 
@@ -2557,6 +2627,9 @@ namespace graphics_backend
 			BatchExecutionContext& batchContext = contexts[executeBatchID];
 			try
 			{
+#ifdef CA_SHADER_LIFETIME_PROBES
+				split_probe::trace.batch = executeBatchID;
+#endif
 				batchContext.Record(pBackend
 					, owningGraph
 					, commandListMgr
@@ -2802,6 +2875,7 @@ namespace graphics_backend
 
 		//创建PipelineBarriers, 目前确保在资源创建完毕后再调用
 		castl::vector<ExternalGraphAccess> trackedAccesses;
+		castl::vector<PendingBufferSplit> bufferSplits;
 		PrepareBatchResourceBarriers(owningGraph
 			//, finalizeBatch
 			, executionBatchs
@@ -2810,7 +2884,7 @@ namespace graphics_backend
 			, cbufferLifeTimes
 			, m_ConstantBufferManager
 			, m_LocalResourceManager
-			, trackedAccesses);
+			, trackedAccesses, bufferSplits);
 
 		//创建PSO:TODO 并行化
 		BuildPipelineStates(GetApp()
@@ -2853,6 +2927,7 @@ namespace graphics_backend
 				}
 			}
 		}
+		ResolveBufferSplits(executionBatchs, bufferSplits);
 		auto finishBorrow = [&]()
 		{
 			if (externalCopies.empty()) return;

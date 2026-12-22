@@ -24911,6 +24911,7 @@ namespace
 #include "ShaderPartialTest.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "UploadPageProbeTest.inc"
+#include "BufferSplitTest.inc"
 #endif
 
 struct TestEntry
@@ -24926,6 +24927,7 @@ static constexpr TestEntry testEntries[] = {
 #ifdef CA_SHADER_LIFETIME_PROBES
 CASE(TestShaderPartial, false, false, false)
 CASE(TestUploadPageProbe, false, false, false)
+CASE(TestBufferSplit, false, false, false)
 #endif
 #if CA_DRAW_PREPARATION
 // Optional benchmark, outside the fixed regression manifest consumed by Python.

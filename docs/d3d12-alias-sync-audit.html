@@ -34,7 +34,7 @@ footer{border-top:1px solid #c3d5d5;padding-top:16px;margin-top:32px}
 <nav><a href="#case">最小反例</a><a href="#trace">执行路径</a><a href="#split">拆分屏障</a><a href="#fix">修复建议</a><a href="#evidence">验证边界</a></nav>
 </header>
 <p class="note">基于 077d5948 的静态审计。覆盖 D3D12 图内临时 Buffer、纹理与常量缓冲。下文的队列时序是根据代码推导的合法执行可能性，本轮没有运行 GPU 负载或观察到实际损坏。</p>
-<aside><b>风险等级 P0</b>　若两个队列访问重叠的堆区间，后一个资源可能被前一个资源的迟到写入覆盖。图尾完成点只能证明两边最终完成，无法补上图内顺序。另有一处可直接确认的 Buffer 拆分屏障配对错误。</aside>
+<aside><b>风险等级 P0</b>　若两个队列访问重叠的堆区间，后一个资源可能被前一个资源的迟到写入覆盖。图尾完成点只能证明两边最终完成，无法补上图内顺序。另有一处独立的 Buffer 拆分屏障配对错误，GM-07A 已修正。</aside>
 <h2 id="case">01　只需要两批工作就能漏掉等待</h2>
 <p>用普通缓冲上传和两个异步 Compute Pass 构造。A、B 分别是图内 Buffer，X 是新建的外部可写 Buffer。三者使用不同句柄，X 不参加临时内存复用。选用实际独立的 Direct 和 Compute 队列，关闭外部纹理借用等无关路径。</p>
 <figure>
@@ -66,16 +66,17 @@ footer{border-top:1px solid #c3d5d5;padding-top:16px;margin-top:32px}
 <h3>同一条队列也要检查提交边界</h3>
 <p>按照微软的 <a href="https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists">ExecuteCommandLists 语义</a>，同一队列上分两次调用与一次调用传入两份命令列表的完成保证不同。后者可重叠执行。检查时必须看最终提交范围。仅看到同队列、不同 Batch 或不同命令列表都不够。</p>
 <p>根据 <a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#resource-aliasing">增强屏障的资源别名规则</a>，旧访问完成、写回、布局处理和新资源初始化分别按需判断。两个 Buffer 在同一队列的独立且有序的提交范围中可能无需额外屏障。纹理还要考虑子资源和元数据。当前附件允许 Load，不能假定新渲染目标必然从完整清除开始。新纹理从 UNDEFINED 激活也不保证可继承前一个对象的内容。</p>
-<h2 id="split">03　独立缺陷 · Buffer 拆分屏障没有正确结束</h2>
+<h2 id="split">03　GM-07A · Buffer 拆分屏障的配对</h2>
 <p>同一 Buffer 两次使用之间隔了至少一个批次，且进入普通拆分分支时，执行器会把转换拆为起点和终点。<a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#split-barriers">微软规定</a>起点的 SyncAfter 与终点的 SyncBefore 都要设置为 SPLIT，访问掩码必须配对。</p>
 <table>
-<thead><tr><th>阶段</th><th>当前录制的效果</th><th>应满足的条件</th></tr></thead>
+<thead><tr><th>阶段</th><th>修复前的录制行为</th><th>应满足的条件</th></tr></thead>
 <tbody>
 <tr><td>起点</td><td>把 releaseBarrier.SyncAfter 设为 SPLIT，按值存入旧批次。</td><td>起点已记录。</td></tr>
 <tr><td>终点</td><td>创建 aquireBarrier 后把 SyncBefore 误写回已复制的 releaseBarrier，随后加入未修改的 aquireBarrier。</td><td>终点本身的 SyncBefore 必须为 SPLIT，或改成一次完整合法的转换。</td></tr>
 </tbody>
 </table>
 <p>此问题在没有任何内存复用时也能出现。单独用同一 Buffer 在批次 0 上传、批次 2 读取，中间由另一条依赖链拉开批次。检查最终提交的两个屏障字段，不能只看录制前的局部变量或画面。纹理分支的对应赋值写在获取端，没有相同的笔误。</p>
+<p><b>修复后</b>　只有两次访问都在同一条队列、同一次命令列表提交中才拆分。图执行器先确定信号和等待，再把转换的两份副本分别送入原来的释放和获取集合。相邻访问使用完整转换，队列间仍通过信号、等待和资源交接排序。</p>
 <h2 id="fix">04　建议先限制复用，再补完整交接</h2>
 <aside><b>两种身份需要分开管理。</b>GM-06 的方案 A 让多个逻辑切片共用一个原生 Buffer 的访问记录。这里是不同原生资源在同一堆上先后使用相同字节。两者保留独立状态，交接由图执行器安排。不能只按原生资源指针或整个堆建立依赖。</aside>
 <ol>

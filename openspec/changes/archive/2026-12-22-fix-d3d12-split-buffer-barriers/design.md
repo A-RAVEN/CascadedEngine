@@ -15,6 +15,14 @@ GM-07A。PrepareBatchResourceBarriers 在普通 Buffer 路径发现两次使用�
 3. 在 D3D12 测试构建内检查 RenderStateBarriers 最终交给 Barrier 的值和命令顺序。以翻转终点标志、错资源、错掩码与中间插入访问为负例，使用生产规划或录制数据的副本执行检查。不得将故意损坏的命令送往设备。
 4. 用独占外部 Buffer T 作目标，建立可核实的真实间隔。批次 0 在 Direct 上传 T 和独立输入 X，批次 1 用 X 作顶点绘制到 Y，批次 2 在绘制中依赖 Y 并使用 T。使用独立持久输入输出，确保 T 无图内复用。核实排序后的批次和实际队列。另建相邻使用的对照，核对内容及提交记录。可复用 TestGraphTransfers 的上传和离屏读回入口。
 
+### 前审固定场景
+
+上述 0、1、2 均为逻辑工作批号。执行器预留物理批 0，实测应为 1、2、3。隔批组和相邻组都用新建的独占外部 T（DataDst 与 VertexBuffer）。隔批组用独占 X 绘制透明清屏、可采样的 Y，中心 alpha 为 1。相邻组在上传 T 时上传不透明 Y，物理批 2 直接采样。两组均用 T 的恒定 UV (0.5, 0.5) 采样 Y，中心 RGBA8 为 (127～128,127～128,255,255)，角落为绿色清屏。
+
+在测试构建按最终提交的列表顺序与列表内顺序重建 T 的复制、屏障和顶点使用。排除初始转换，核对唯一的 COPY_DEST → VERTEX_BUFFER，偏移 0、长度 ULLONG_MAX、生产 COPY 和消费 VERTEX_SHADING。隔批有两端，相邻仅一个完整转换。两组各一次 Direct 图提交，无新增等待，读回单独计。错误样本只改观测副本。
+
+队列用途相容不保证同队列。仅单一相同队列且两端在同一次 ExecuteCommandLists 内才拆分。待全部信号与等待确定后再落实候选。用生产规划函数检查同队列中间信号、外部等待、跨队列和共享队列均不拆分，跨队列保留释放获取和等待。跨提交 Buffer 拆分只剩无效端点，依据 [Enhanced Barriers](https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#split-barriers)。
+
 ### 屏障与提交的职责边界
 
 `PrepareBatchResourceBarriers` 在原分支生成两个端点，分别加入旧、新 `GPUExecutionBatch` 对应队列的 Release 和 Acquire 集合。两端均由 `RenderStateBarriers::AddBufferBarrier` 收集，沿用 `ReleaseResourceCommandSet`、`AquireResourceCommandSet` 调用 `ExecuteBarriers`。跨队列所需的信号与等待仍交给 `BatchCommandExecutionRanges` 和现有 Fence 机制。修复不得在收集后补录终点，也不得增设补偿提交。
