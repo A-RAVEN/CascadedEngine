@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图内别名同步审计 · CascadedEngine D3D12</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f8f7;color:#182f3c;font:16px/1.8 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1020px;margin:auto;padding:26px clamp(14px,4vw,48px) 56px}
+a,strong{color:#00675d}a{text-underline-offset:4px}header{padding:clamp(19px,4vw,36px);background:#142e3c;color:white;border-radius:12px}
+header a{color:#a5eddf}header p{color:#dee9ec}small{color:#88dece;letter-spacing:.09em;font-weight:700}
+nav{display:flex;gap:4px 20px;flex-wrap:wrap}h1,h2,h3{line-height:1.4}h1{font-size:clamp(25px,4vw,38px);margin:12px 0}
+h2{font-size:23px;margin-top:1.7em}h3{font-size:18px;margin:1.4em 0 .5em}p{margin:.6em 0 1em}
+code{font: .94em/1.6 Consolas,monospace;overflow-wrap:anywhere}
+aside,figure{background:white;border:1px solid #ccdadc;border-radius:10px;padding:18px;margin:18px 0}
+aside{border-left:5px solid #bd5428;background:#fff5ed}
+.grid{display:grid;grid-template-columns:5.6em 1fr 1fr;gap:6px;align-items:stretch}
+.grid span,.grid b{padding:9px 5px;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.5;border-radius:5px}
+.d{background:#235779;color:white}.k{background:#086b5f;color:white}.missing{background:#fff0e4;color:#903912;border:1px dashed #bd5428}
+.note,figcaption,footer{font-size:14px;color:#526978}figcaption{margin-top:12px}
+table{width:100%;border-collapse:collapse;background:white;font-size:15px}td,th{padding:10px 12px;border-bottom:1px solid #d5dfe0;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#dfebef}td:first-child{font-weight:650;min-width:5em}li{margin:9px 0}ul,ol{padding-left:1.4em}
+footer{border-top:1px solid #c3d5d5;padding-top:16px;margin-top:32px}
+@media(max-width:580px){td,th,.grid{font-size:14px}td,th{padding:7px}figure{padding:9px}.grid{grid-template-columns:4.8em 1fr 1fr}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<small>CASCADED ENGINE　 /　 D3D12　 /　 P0</small>
+<h1>旧资源用完了吗？图内别名同步审计</h1>
+<p>同一张 GPUGraph 里，两个原生资源可以先后占用同一段堆内存。当前分配器依据批次编号复用空间，执行器按逻辑句柄安排等待。两者之间缺少一条能证明旧访问已结束的依赖。</p>
+<nav><a href="#case">最小反例</a><a href="#trace">执行路径</a><a href="#split">拆分屏障</a><a href="#fix">修复建议</a><a href="#evidence">验证边界</a></nav>
+</header>
+<p class="note">基于 077d5948 的静态审计。覆盖 D3D12 图内临时 Buffer、纹理与常量缓冲。下文的队列时序是根据代码推导的合法执行可能性，本轮没有运行 GPU 负载或观察到实际损坏。</p>
+<aside><b>风险等级 P0</b>　若两个队列访问重叠的堆区间，后一个资源可能被前一个资源的迟到写入覆盖。图尾完成点只能证明两边最终完成，无法补上图内顺序。另有一处可直接确认的 Buffer 拆分屏障配对错误。</aside>
+<h2 id="case">01　只需要两批工作就能漏掉等待</h2>
+<p>用普通缓冲上传和两个异步 Compute Pass 构造。A、B 分别是图内 Buffer，X 是新建的外部可写 Buffer。三者使用不同句柄，X 不参加临时内存复用。选用实际独立的 Direct 和 Compute 队列，关闭外部纹理借用等无关路径。</p>
+<figure>
+<div class="grid">
+<b>逻辑分批</b><b>Batch 0</b><b>Batch 1</b>
+<b>Direct</b><span class="d">D0　上传 A</span><span class="missing">缺少 D0 → K1 的交接</span>
+<b>Compute</b><span class="k">K0　写 X</span><span class="k">K1　再写 X，并写 B</span>
+<b>堆区间</b><span class="d">A　[0, S)</span><span class="k">B　[0, S)</span>
+</div>
+<figcaption>下方偏移相对同一物理块，S 为实际放置尺寸。横向表示拓扑层级，不能据此推断真实 GPU 时间。K0 → K1 来自 X 的写冲突，D0 与 K1 之间没有逻辑句柄交集。</figcaption>
+</figure>
+<ol>
+<li><b>构造访问。</b>普通传输写 A。K0 用一个分派写 X，K1 在一个 Compute Pass 内分别用两个分派写 X 和 B，可用现有 GraphKernelParams 的独立参数记录。A 和 B 都取 9 个 float，使用常规对齐下相同的原生放置尺寸。A 即使没有后续读者也会录制复制，当前路径未按输出可达性剔除它。</li>
+<li><b>证明可以同址。</b>取空的虚拟块，第一批除 A 外只有本批使用的计算常量，没有图内图片。普通 Buffer 先于常量登记，因此 A 可在偏移 0。第一批全部临时资源结束后，D3D12MA 默认 TLSF 可把空闲区与尾部重新合并。第二批先申请 B，能再次取得偏移 0。X 是外部对象。这里仅需存在一种可达的重叠安排，实际运行要记录分配结果。</li>
+<li><b>检查实际顺序。</b>X 的两次写都在 Compute 上。没有从 Direct 发给 Compute 的等待，也没有强制逐批提交。无局部信号时，两批命令可以进同一个组合提交范围，范围内先提交 Compute 再提交 Direct。K1 可能在 D0 之前写 B，或与 D0 重叠。此时 Direct 对 A 的复制可破坏 B。</li>
+<li><b>让结果可见。</b>可在之后增加 Direct 绘制读取 B 的顶点数据，写入独立目标。K1 → 绘制的等待只覆盖消费者，它无法建立 D0 → K1。观察结果时还要确认添加消费者没有改变前两批的实际放置。</li>
+</ol>
+<p>对照情形是 A、B 并未共用字节，或者在 K1 开始前已有真正覆盖 D0 的等待。前者无需别名交接，后者仍要检查屏障和初始化，不能将每次复用都判为错误。</p>
+<h2 id="trace">02　同步信息在哪里断开</h2>
+<table>
+<thead><tr><th>位置</th><th>当前行为及证据</th><th>结论</th></tr></thead>
+<tbody>
+<tr><td>依赖与分批</td><td><code>BuildDependencyFreeBatchs</code> 比较逻辑读写，把当前所有前驱为零的 Pass 放在同一批。普通上传走 Direct，异步计算走 Compute。</td><td>不同批次的任意两个 Pass 之间不保证存在依赖路径。</td></tr>
+<tr><td>区间生存期</td><td><code>BuildResourceUsageRanges</code> 聚合首末批次。<code>AllocateAliasedResources</code> 先分配本批所有新资源，再归还本批最后使用的虚拟范围。范围的 end() 是最后一个使用批次。</td><td>同批新旧资源不会因为这一归还逻辑相撞。跨批释放只是修改 CPU 分配表。</td></tr>
+<tr><td>实际放置</td><td><code>CommitBlock</code> 用块基址加虚拟偏移创建不同的 Placed Resource。统计开启时合并地址范围并累计 aliasReusedBindings。</td><td>统计结果没有记录旧使用者和新使用者的交接关系，也不参与同步规划。</td></tr>
+<tr><td>屏障与常量</td><td><code>PrepareBatchResourceBarriers</code> 从每个内部句柄自己的初始状态出发。初始同步范围为空，访问为 NO_ACCESS。常量在批次的获取阶段先完成初始化复制。</td><td>新句柄看不到旧句柄的最后访问。等到绘制或分派前才等待，可能已经晚于第一次物理写入。</td></tr>
+<tr><td>跨队列提交</td><td><code>FindWaitFenceIDs</code> 使用已登记的批次等待集合。<code>CollectCommands</code> 可合并未发信号的范围。<code>CombinedQueueExecutionRange</code> 分别提交两条队列。</td><td>现有同句柄依赖、借用纹理的顺序和图尾退休逻辑都不能普遍覆盖异名重叠。</td></tr>
+</tbody></table>
+<h3>同一条队列也要检查提交边界</h3>
+<p>按照微软的 <a href="https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists">ExecuteCommandLists 语义</a>，同一队列上分两次调用与一次调用传入两份命令列表的完成保证不同。后者可重叠执行。检查时必须看最终提交范围。仅看到同队列、不同 Batch 或不同命令列表都不够。</p>
+<p>根据 <a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#resource-aliasing">增强屏障的资源别名规则</a>，旧访问完成、写回、布局处理和新资源初始化分别按需判断。两个 Buffer 在同一队列的独立且有序的提交范围中可能无需额外屏障。纹理还要考虑子资源和元数据。当前附件允许 Load，不能假定新渲染目标必然从完整清除开始。新纹理从 UNDEFINED 激活也不保证可继承前一个对象的内容。</p>
+<h2 id="split">03　独立缺陷 · Buffer 拆分屏障没有正确结束</h2>
+<p>同一 Buffer 两次使用之间隔了至少一个批次，且进入普通拆分分支时，执行器会把转换拆为起点和终点。<a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html#split-barriers">微软规定</a>起点的 SyncAfter 与终点的 SyncBefore 都要设置为 SPLIT，访问掩码必须配对。</p>
+<table>
+<thead><tr><th>阶段</th><th>当前录制的效果</th><th>应满足的条件</th></tr></thead>
+<tbody>
+<tr><td>起点</td><td>把 releaseBarrier.SyncAfter 设为 SPLIT，按值存入旧批次。</td><td>起点已记录。</td></tr>
+<tr><td>终点</td><td>创建 aquireBarrier 后把 SyncBefore 误写回已复制的 releaseBarrier，随后加入未修改的 aquireBarrier。</td><td>终点本身的 SyncBefore 必须为 SPLIT，或改成一次完整合法的转换。</td></tr>
+</tbody>
+</table>
+<p>此问题在没有任何内存复用时也能出现。单独用同一 Buffer 在批次 0 上传、批次 2 读取，中间由另一条依赖链拉开批次。检查最终提交的两个屏障字段，不能只看录制前的局部变量或画面。纹理分支的对应赋值写在获取端，没有相同的笔误。</p>
+<h2 id="fix">04　建议先限制复用，再补完整交接</h2>
+<aside><b>两种身份需要分开管理。</b>GM-06 的方案 A 让多个逻辑切片共用一个原生 Buffer 的访问记录。这里是不同原生资源在同一堆上先后使用相同字节。两者保留独立状态，交接由图执行器安排。不能只按原生资源指针或整个堆建立依赖。</aside>
+<ol>
+<li><b>先保护正确性。</b>仅在已有顺序、可见性及初始化都可证明时复用。其余候选选取不重叠的区间或独立分配。简单的保守实现可以延迟虚拟区间归还到本图规划结束，必要时扩块并记录成本。不可先建好重叠资源再默默跳过交接。</li>
+<li><b>保留物理前驱。</b>分配器按后端代际、执行槽周期、实际堆身份和半开字节范围记录重叠，使用原生分配尺寸并计入块基址。释放后保留每个子区间的最近使用者。新资源跨越两段时，合并两边的所有未被覆盖的最后访问，部分重叠要保留剩余区间的历史。</li>
+<li><b>在录制前补边。</b>由执行器把旧资源各实际队列上的最后访问连到新资源的首次操作。包括兼容读者、常量上传、清除、获取和释放操作。旧资源有多个读者时必须覆盖每一条独立时间线。先前存在的依赖只有在能覆盖全部操作时才能替代新边。</li>
+<li><b>落实到实际提交。</b>同队列按最终提交范围生成所需的排序和可见性操作。跨队列使用现有槽内围栏，信号放在旧资源最后一次访问及必要的释放之后，等待放在新资源最早的激活或写入之前。检查合并提交后仍满足顺序且无循环。初始化失败、无法建立信号或提交部分失败时沿用隔离规则。</li>
+<li><b>区分纹理和 Buffer。</b>对新纹理检查布局、清除、完整覆盖及内容保留语义。无法证明内容有效时拒绝依赖未定义内容的首次读取。单独分配本身也不能初始化内容。避免同组引入修改相同内存且顺序不确定的屏障。</li>
+</ol>
+<p>以两个相邻区间为例，旧 A 占 [0,64 KiB)，旧 B 占 [64,128 KiB)。新 C 占 [0,128 KiB) 时要覆盖 A 和 B 的最后访问。若新 C 只占前半，后续 D 使用后半仍要找 B。仅记住最近释放的一个对象会漏边。</p>
+<h2 id="evidence">05　如何判断修复覆盖了原问题</h2>
+<p>现有 GM-01 别名场景验证四张输出及物理分配数量，D3D12 校验允许 <code>aliasReusedBindings</code> 为零。共享同一分配块的五个对象也可能占用五段互不相交的内存。合并提交链的专门检查受 Vulkan 分支限制。已有跨队列测试覆盖同一资源的读写顺序，不能代替异名交接。</p>
+<table>
+<thead><tr><th>场景</th><th>需要保留的区分证据</th></tr></thead>
+<tbody>
+<tr><td>跨队列重叠</td><td>记录 A、B 的匿名资源和堆标识、基址与长度、实际队列和提交序号、局部信号及等待。两种方向都检查。没有实际重叠时只能证明保守回退，不能宣称交接已经验证。</td></tr>
+<tr><td>同队列及多前驱</td><td>分别检查同次和分次提交。覆盖多个旧对象拼成一个新区间、部分覆盖、双队列读者后复用。同堆但不相交的对照不应因别名新增等待。</td></tr>
+<tr><td>实际首次写入</td><td>覆盖常量在获取阶段的复制、普通缓冲上传、渲染目标清除和深度附件。核对屏障、初始化方式、完整内容及边界哨兵。拆分屏障使用独立无别名对照。</td></tr>
+<tr><td>成本与失败</td><td>分列禁用重叠和安全复用的峰值分配、额外提交与等待。信号失败或完成未知时不得复用在途内存。维持正常提交无新增 CPU 全局等待。</td></tr>
+</tbody>
+</table>
+<p class="note">上述场景是后续修复的验证建议。已有提交计数不足以还原堆区间和槽内等待，需要后端内部诊断。建议先检查规划结果，避免为复现主动提交已知不安全的命令。</p>
+<footer><a href="design.html">引擎设计手册</a>　·　<a href="gpu-buffer-memory-audit.html#sync">持久 Buffer 共享页的同步方案</a></footer>
+</main>
+</body>
+</html>

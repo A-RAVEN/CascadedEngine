@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小 Buffer 如何安全共用显存 · CascadedEngine</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#172c38;--muted:#506674;--line:#cedbdc;--accent:#00675d;--tint:#e5f4ef}
+body{margin:0;background:#f6f8f7;color:var(--ink);font:16px/1.82 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1010px;margin:auto;padding:32px clamp(16px,4vw,48px) 64px}
+header,section,footer{margin:0 0 28px}header{background:#122e3b;color:#f4fbfa;padding:clamp(20px,4vw,42px);border-radius:14px}
+header p{max-width:44em;color:#dbebef}small{letter-spacing:.08em;color:#75deca;font-weight:700}
+h1,h2,h3{line-height:1.4;text-wrap:balance}h1{font-size:clamp(26px,4vw,40px);margin:.5em 0}h2{font-size:24px;margin:1.8em 0 .65em}h3{font-size:18px;margin:1.55em 0 .45em}p{margin:.55em 0 1em}
+nav{display:flex;gap:8px 20px;flex-wrap:wrap}a{color:var(--accent);text-underline-offset:4px}nav a{color:#99efdd}
+strong{color:var(--accent)}header strong{color:#99efdd}code{font: .92em/1.6 Consolas,monospace;overflow-wrap:anywhere}
+aside,figure,details{margin:18px 0;background:white;border:1px solid var(--line);border-radius:10px;padding:16px 20px}
+aside{background:var(--tint);border-left:4px solid var(--accent)}figure{padding:20px}
+figcaption,footer,.note{font-size:14px;color:var(--muted)}figcaption{margin-top:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid div{padding:14px;background:#edf4f6;border-radius:6px}
+.track{display:flex;gap:3px;margin:8px 0 18px}.track span{padding:12px 4px;text-align:center;background:#e5ebef;flex:1;border-radius:5px;font-weight:650}
+.track .a{background:#096755;color:white}.track .b{background:#28557e;color:white}
+table{border-collapse:collapse;width:100%;background:white;text-align:left;font-size:15px}
+th,td{border-bottom:1px solid var(--line);padding:10px 12px;vertical-align:top}th{background:#deebed}td:first-child{font-weight:600}td,th{overflow-wrap:anywhere}
+li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650}
+@media(max-width:620px){.grid{grid-template-columns:1fr}figure{padding:12px}th,td{padding:7px;font-size:14px}td:first-child{min-width:4.8em}.track{font-size:13px}}
+@media print{body{background:white}header{background:white;color:var(--ink);padding:0}header p,header strong,small{color:var(--ink)}nav{display:none}figure,tr,aside{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<small>CASCADED ENGINE　 /　 GM-02 ＋ GM-06</small>
+<h1>小 Buffer 如何安全共用显存</h1>
+<p>先解决 D3D12 持久小 Buffer 的分配浪费。上层继续创建独立对象，后端为每个对象划定固定区间。<strong>读写能否同时执行，由图执行器结合物理资源约束判断。</strong> Vulkan 暂保留独立 Buffer，优先清理重复登记。</p>
+<p>设计审计基于 077d5948。数字来自已归档的 GM-01 与 MAT-07D。下文的共享页、同步策略和验证场景尚未实施。</p>
+<nav><a href="#baseline">实测边界</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
+</header>
+<section id="baseline">
+<h2>01　GM-02 · 80,000 字节去了哪里</h2>
+<p>同一台 PC 的离屏夹具创建 1,000 个独立的 80 B 结构化 Buffer，另一组只创建一个 80,000 B Buffer。两组都只持有、采样、释放和排空。表中是分配器报告的资源分配增量。</p>
+<table>
+<thead><tr><th>后端</th><th>实测对齐</th><th>1,000 个小对象</th><th>1 个大对象</th></tr></thead>
+<tbody><tr><td>D3D12</td><td>64 KiB</td><td>62.5 MiB</td><td>128 KiB</td></tr>
+<tr><td>Vulkan</td><td>16 B</td><td>80,000 B</td><td>80,000 B</td></tr></tbody>
+</table>
+<p>这组小对象中，每个 D3D12 分配只有约 0.122% 用于有效数据。多个独立原生资源即使放进同一个堆，仍各自受放置对齐约束。要在普通对齐下缩小这部分开销，可以让多个对象使用一个原生 Buffer 的不同字节区间。128 KiB 仅是连续对照的结果，实际共享页还要计入空闲区、对齐和待回收区。</p>
+<div class="grid">
+<div><strong>上传源已经优化</strong><br>MAT-07D 在执行槽内复用暂存页。千次 80 B 写入由 32 个常驻页加 968 次临时申请降到 2 页、零临时申请。该夹具只有一个目标 Buffer。</div>
+<div><strong>持久目标仍独立分配</strong><br>Mesh3D 按对象标识维护对象数据，变化时先提交上传图，随后由绘制图读取，静态时仍复用旧内容。目标可能跨过许多次执行，不能随上传槽一起重置。</div>
+</div>
+<h3>现有统计能回答什么</h3>
+<p>当前 D3D12 创建路径对每个持久 Buffer 调用一次 D3D12MA 的资源创建。Vulkan 为每个对象创建 VkBuffer 并交给 VMA。它们都可能共用更大的底层内存块。资源分配字节、块容量、系统预算和进程驻留量不能互相替代。前两项的差值还可能包括可复用空间。</p>
+<p>GM-01 快照可按后端实例、用途大类、大小桶、对齐和分配域汇总。持久 Buffer 的组没有细分到具体用途组合或更新频率。仅凭总量无法把显存归因到对象参数、相机或网格，也无法判断有多少区间因 GPU 尚未完成而不能重用。</p>
+<aside><strong>GM-02 尚缺动态数据。</strong> 后续在相同对象集上分别观察冷建、静态、单改、批改、全体移动和反复装卸，区分提交后、调用方放手、GPU 完成、执行槽归还、池收缩五个时点。按实际用途汇总请求、页数、最大连续空闲区、滞留量及创建、上传、绑定耗时。只有出现符合用途和对齐条件的总空闲量充足、单段放不下新请求，才有证据将这次扩页归因于外部碎片。</aside>
+<p class="note">D3D12 工程声明 DirectX-Headers 1.615.0，本地 D3D12MA 源码默认在 SDK 宏达到 618 后编入自动探测。后续对照应记录分配器实际编译条件、是否禁止自动启用和真实分配对齐。历史 64 KiB 结果不说明驱动能力。GM-03 独立评估可选增益。</p>
+</section>
+<section id="vk">
+<h2>02　Vulkan 的 15 次绑定从哪里来</h2>
+<p>沿 GM-01 的别名场景逐次追踪登记。先清空第一张中间图，随后 4 次画到外部输出、3 次传到下一张中间图。7 次绘制都使用同一个图内顶点 Buffer。</p>
+<table><thead><tr><th>登记来源</th><th>候选</th><th>图内有效</th><th>多余候选如何产生</th></tr></thead>
+<tbody>
+<tr><td>中间纹理</td><td>4</td><td>4</td><td>首次清空与 3 次中间输出，各写入不同的图内附件。</td></tr>
+<tr><td>顶点 Buffer</td><td>7</td><td>1</td><td>每次绘制先分配新编号，同一句柄的映射被改写 6 次。原编号仍留在候选表里。</td></tr>
+<tr><td>外部输出</td><td>4</td><td>0</td><td>先注册临时纹理，随后才判断是否为图内句柄。实际输出使用原有外部纹理，这 4 项没有对应的图内句柄。</td></tr>
+</tbody></table>
+<p>绑定阶段遍历所有已有虚拟分配的候选，统计标记只改变记账。因此 10 项中有 6 项被覆盖、4 项从未映射。别名块可以复用，<strong>不能把 10 个对象的尺寸相加当作可节约的显存</strong>。现有快照缺少移除候选后的对照，尚不能量化块容量下降。</p>
+<p>建议在收集时先区分归属。外部对象只参与访问跟踪，图内对象按句柄合并用途，再根据排序后的首次与末次使用登记一次。保留着色器独占引用、深度附件、上传和最终读取的用途。绑定阶段仍需处理早期已结束生命周期的对象。独立比较原生创建数、虚拟范围、物理块增量与四张输出的逐像素结果。</p>
+</section>
+<section id="plan">
+<h2>03　GM-06 · 从哪种 Buffer 开始</h2>
+<p>首批建议只纳入 D3D12 后端直建、用途严格为 <code>eStructuredBuffer | eDataDst</code> 的小对象。Shader 只能读取，普通传输可改写。Mesh3D 的只读类型化参数和旧式对象数据都有这条路径。按后端实例、设备代际、用途和步长分池，固定区间，存活期间不搬迁。先用按需申请的等尺寸槽处理常见规格，冷门尺寸或不合格用途继续独立分配。尺寸阈值、页容量与空页预算由动态数据决定。</p>
+<figure>
+<strong>示意　两个 80 B 记录共享一个原生 Buffer</strong>
+<div class="track"><span class="a">A　[0, 80)</span><span class="b">B　[80, 160)</span><span>空闲区间 …</span></div>
+<div class="grid"><div><b>应用和 GPUGraph</b><br>两个独立的 GPUBuffer。描述符、名称、布局代际、数据内容和生命期各自保留。</div><div><b>D3D12 后端</b><br>页持有一个原生资源。每个对象持有页引用、起点、逻辑长度、保留长度和槽代际。分配器只管理空间。</div></div>
+<figcaption>两条记录各含一个 80 B 元素，SRV 的 FirstElement 分别为 0 和 1。向 B 的相对偏移 12 写 4 B，物理目标为 [92, 96)。上层始终传入 12。</figcaption>
+</figure>
+<h3>一个逻辑范围，所有入口共同遵守</h3>
+<ul>
+<li><b>视图。</b>当前 SRV 的 FirstElement 固定为 0。共享页要按基址除以步长计算，保证整除、字段可表示，元素数只覆盖逻辑对象。每个切片保留自己的视图缓存，不能仅按原生指针查找。验证反射生成的布局和真实视图用途。</li>
+<li><b>写入。</b>类型化上传已按元素检查容量，原始上传录制还会用原生资源宽度检查。统一先检查乘法与加法溢出，再要求相对偏移不超过逻辑长度、写入量不超过剩余长度，最后加一次物理基址。A 偏移 79 写 2 B 必须在提交前失败，B 保持不变。</li>
+<li><b>读回。</b>现有 D3D12 直接读回根据对象访问记录决定是否排空，整资源切换访问方式，从源偏移 0 复制。共享页必须读取正确的切片，按页处理必要的屏障和其他队列的使用，保留同步读回语义。不能仅因创建时未声明 DataSrc 就忽略此入口。不得把读回的等待带进正常图提交。</li>
+<li><b>独立路径。</b>UAV、顶点、索引、常量、间接参数、CPU 可见、多用途、图内临时和超大对象先保留原分配方式。创建时无法证明所有合法用途都可处理的对象也保留独立分配。遇到迟来的合法访问，不能临时换页丢失历史数据，必须预先覆盖该访问或收紧入池条件。</li>
+</ul>
+<p>Vulkan 当前一千个小对象的实分配没有表现出同量级的对齐浪费。先保留 VkBuffer 身份和 VMA 的内存块复用。将来若原生对象数成为瓶颈，需同步改造描述符偏移、复制和队列族交接。现有持久 Buffer 使用独占共享模式，图内常规屏障多取整份范围。<a href="https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferMemoryBarrier.html">Vulkan 的范围屏障</a>允许指定字节区间，跨族释放和获取要匹配受影响的区间。</p>
+</section>
+<section id="sync">
+<h2>04　两个句柄共用一页，谁等谁</h2>
+<p>当前每个 D3D12 持久对象各自保存末态和 <code>GPUResourceAccess</code>。图内按 BufferHandle 建依赖、分批并生成使用序列。跨图取出最近写者和各队列读者，图尾发出有效信号后发布。现有设计中一个对象对应一个原生 Buffer，这几种身份恰好一致。子分配会改变这个前提。</p>
+<aside><strong>D3D12 的限制。</strong> <a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html">微软增强屏障规范</a>要求 Buffer 屏障覆盖整个资源，Offset 为 0，Size 为整资源大小或 UINT64_MAX。Buffer 没有纹理式的布局转换。互不相交的读和单个写可以并发，但不能仅凭区间分离就放行多个并发写者。连续复制写也要遵守写入排序要求。</aside>
+<h3>为什么只共享一个访问记录仍然有错</h3>
+<p>假设计算队列读 A，图形队列上传 B。如果只让两个对象返回同一个访问记录，分批时仍按两个句柄分析，可能先把它们排在同一批。两个使用序列都从同一份旧状态出发，随后分别发布。发布写者会清空读者，前提是它已经覆盖那些读者。按容器遍历顺序发布无法证明这一点。下一次写 A 可能遗漏尚在执行的计算读取。</p>
+<h3>已选方案 A · 按整物理 Buffer 同步，按切片保留身份和寿命</h3>
+<p>一页对应一个原生 Buffer。每页只维护一份末态和访问历史。切片偏移用于寻址、边界校验和诊断，不能用它绕过同页写冲突。同一堆中互不重叠的不同原生 Buffer 仍独立调度。方案 B 的区间并行优化暂缓。</p>
+<ol>
+<li><b>在分批前解析。</b>保留原逻辑访问，额外把入池对象解析为页及区间。上传使用确切字节范围，Shader 读取保守取完整视图。收集同一页在各 Pass 中的实际队列、访问类型和阶段。图内排序、屏障、跨图等待和末态发布必须使用同一份有序计划。</li>
+<li><b>先处理同一 Pass。</b>兼容 SRV 读取合并阶段和队列。连续 ScheduleData 可能落进同一传输 Pass，当前录制循环逐条发出 CopyBufferRegion。只有在顺序、源数据和目标范围都允许时，才把相邻写拼成一次复制。不能跨越未改写的空洞。其余同页连续写在命令间加必要的整页写屏障，重叠部分保留调用顺序。仅在 Pass 边界加屏障会漏掉这一层。</li>
+<li><b>再处理各批次。</b>每页形成一条访问序列。首版保守地让复制写与同页读取分属不同阶段，写后读、读后写和写后写均排序。兼容读不互等。对同页先读后写的图，不能只检查首个读操作。需要分批时按原始声明顺序加边，避免排序后才临时插入相互等待。</li>
+<li><b>跨图沿用队列时间线。</b>兼容读依赖上次页写入，写入覆盖上次页写者和所有实际队列读者。同一实际队列按提交顺序配合屏障，跨队列在首个冲突提交前安排 GPU 等待与必要的释放、获取。不同页和无关提交前缀不继承这一等待。D3D12 现有普通上传走 Direct，异步计算可走 Compute。</li>
+<li><b>提交后统一发布。</b>按页合并已生效的写者、后续读者与末态。只使用覆盖相应操作的真实队列信号。当前 D3D12 跨图点在各队列图尾产生，批次内部围栏不能当作跨图点。切片另外记录实际引用它的提交，执行槽还要保留整张图所需的完成集合。</li>
+</ol>
+<figure>
+<strong>时序例子　A 与 B 同页，C 在另一页</strong>
+<table><thead><tr><th>提交</th><th>实际访问</th><th>首版调度结果</th></tr></thead>
+<tbody>
+<tr><td>图 1</td><td>Direct 上传 A 和 B，发出 D7</td><td>先处理两次复制之间的排序，再发布该页写者 D7。</td></tr>
+<tr><td>图 2</td><td>Compute 读 A，发出 K4</td><td>读取前等 D7。该页保留 K4 读者。</td></tr>
+<tr><td>图 3</td><td>Direct 读 B，发出 D8</td><td>同队列已有 D7 的顺序。兼容读无需等 K4，保留两个读者。</td></tr>
+<tr><td>图 4</td><td>Direct 先独立处理 C，再改写 B</td><td>若前缀独立提交，处理 C 时不等 K4。写 B 前，D8 已由队列顺序覆盖，按页策略还要等 K4。</td></tr>
+</tbody></table>
+<figcaption>D 与 K 分别标记图形、计算队列的完成点，数值不可跨队列比较。最后一步多等的 K4 来自分池策略。若改写 A，K4 就是真实数据依赖。</figcaption>
+</figure>
+<p><strong>首版的代价是同页误等待。</strong> 记录每次冲突是区间重叠、原生写约束，还是保守策略引起。把额外等待与节省的字节一起报告。若破坏已有的独立提交并行性，先分离冲突频繁的用途或保留独立资源。需要更细粒度时，单独追踪每段的最后写者与读者，再叠加页级写者互斥和整页屏障影响。不能以降低同步标准换取显存数字。</p>
+</section>
+<section id="retire">
+<h2>05　何时可以把 A 的空间交给下一个对象</h2>
+<p>页由后端实例持有，分配和归还要与关停、设备重建及并发创建协调。分配器不自行提交命令，也不接触其他模块的私有状态。图执行器负责推导依赖，提交所有者负责保留切片和视图，分配器只回收已证明安全的区间。</p>
+<table><thead><tr><th>时点</th><th>安全处理</th></tr></thead>
+<tbody>
+<tr><td>录图或排队</td><td>保留具体切片及其代际。调用方提前放手、重新绑定参数、录好但尚未提交，都不能让旧区间回到空闲表。沿用执行槽对外部 Buffer 的强引用。</td></tr>
+<tr><td>正常完成</td><td>最后一个持有者释放且所有使用已确认完成，才将区间交回。按后端、设备代际和实际队列比较完成点。不能用 CPU 帧号、单个队列的最大数值或提交返回成功代替完成。</td></tr>
+<tr><td>区间复用</td><td>槽代际递增，新的逻辑对象使用独立视图和访问历史。仍有 B 存活时，不能清空物理页的访问记录。整页销毁或重置还须覆盖页级操作并确认所有切片已归还。</td></tr>
+<tr><td>录制或提交失败</td><td>可证明零提交时丢弃本次计划，保留旧状态。部分提交只承认可证明的前缀。若已执行但信号失败或完成未知，隔离受影响的页与引用，沿用后端故障处理。设备重建后旧代完成点不能满足新代条件。</td></tr>
+</tbody></table>
+</section>
+<section id="check">
+<h2>06　实施前还缺哪些证据</h2>
+<p>现有 <code>TestGPUMemoryStatistics</code> 的小对象同时声明 DataSrc，步长为 4。首批拟优化的对象用途更窄。<code>TestGPUMemoryUploads</code> 又只向单个大目标写入。两者都无法单独证明一千个独立对象已安全共页。原场景继续作为对照，另外覆盖符合入池条件的真实路径。</p>
+<table><thead><tr><th>问题</th><th>可观察的证据</th></tr></thead>
+<tbody>
+<tr><td>是否真的共页</td><td>逻辑对象及请求按切片计，原生资源、分配和页容量按页计一次。单列有效载荷、填充、待回收、可用空闲及最大可用段。现有统计校验在独立路径要求对象数等于分配数，应保留。新增共享路径要能把切片核对到页、页核对到分配域，并识别重复计费。</td></tr>
+<tr><td>有没有串数据</td><td>让同页 A、B 及另一页 C 带不同内容，核对非零基址的绑定、局部写、相邻写、同一传输内的重叠写及直接读回。越过 A 一字节必须失败。渲染或读回同时校验未改写的邻居和空洞。</td></tr>
+<tr><td>等待对不对</td><td>沿用 TestDeferredGraphQueues 的提交探针，增加入池的只读结构化对象。观察兼容读、两个读者后覆写、无关页前缀和队列合并。提交、信号、等待及数据结果相互印证。现有使用 UAV 和顶点的用例会走独立路径。单队列结果不能证明跨队列行为。</td></tr>
+<tr><td>能否安全复用</td><td>沿用 TestOrdinaryGraphRetirement 和 TestDeferredGraphTransfers 的持有与读回观察，区分旧图仍在使用、最后使用完成、释放区间、同位置新代。另核查未提交回滚、信号失败隔离、关停与重建路径。</td></tr>
+<tr><td>是否值得启用</td><td>同一场景在关闭 Tight Alignment 下对照独立分配与共享分配。记录原生分配量、块容量、空页留存、视图数、复制与屏障数、额外等待及 CPU 耗时。分别报告静态、局部更新和全体移动，不能将单个大 Buffer 的对照数字当成实装收益。</td></tr>
+</tbody></table>
+<h3>五项提案的实施顺序</h3>
+<ol>
+<li><b>GM-02A</b>　建立独立目标和连续目标的双后端生命周期对照。</li>
+<li><b>GM-02B</b>　消除 Vulkan 图内重复登记，核对原生绑定数和真实分配。</li>
+<li><b>GM-06A</b>　分离 D3D12 物理存储和逻辑范围，保留一对一分配。</li>
+<li><b>GM-06B</b>　实现整资源同步。用受控的同页、异页输入检查实际规划器，生产分配仍保持独占。</li>
+<li><b>GM-06C</b>　用 D3D12MA 的 VirtualBlock 管理页内区间，从 64 KiB 候选页开始评估。按元素分配并换算为字节偏移，避免把 80 B 步长直接当作二次幂对齐值。验证真实共页的渲染、等待、回收和收益。</li>
+</ol>
+</section>
+<footer>本页为静态设计审计。没有新增运行时接口、启动 GPU 实验或重新评定历史测试。<a href="design.html">返回引擎设计手册</a></footer>
+</main>
+</body>
+</html>
