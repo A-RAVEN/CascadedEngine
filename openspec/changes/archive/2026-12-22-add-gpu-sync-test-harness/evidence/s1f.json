@@ -1,0 +1,115 @@
+{
+  "d3d12": {
+    "signature": [
+      [
+        3,
+        2,
+        1,
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        1,
+        0
+      ]
+    ],
+    "queues": 2,
+    "lists": 31,
+    "controls": [
+      "trace truncated",
+      "wrong generation",
+      "missing mandatory wait",
+      "missing barrier"
+    ],
+    "coverage": "cross-queue",
+    "retirement": {
+      "pending": 4,
+      "snapshots": 12,
+      "cleanup": [
+        "early",
+        "watchdog",
+        "pressure"
+      ]
+    },
+    "split": "gap, adjacent, mismatched endpoint",
+    "alias": {
+      "peak": 327680,
+      "submissions": 4,
+      "waits": 2,
+      "overlaps": 3,
+      "pixels": [
+        "255,0,0,255",
+        "0,0,255,255"
+      ]
+    }
+  },
+  "vulkan": {
+    "signature": [
+      [
+        3,
+        2,
+        1,
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        1,
+        0
+      ],
+      [
+        3,
+        3,
+        2,
+        1,
+        0
+      ]
+    ],
+    "queues": 2,
+    "lists": 18,
+    "controls": [
+      "trace truncated",
+      "release source scope",
+      "consumer wait scope",
+      "wrong generation",
+      "missing mandatory wait",
+      "missing barrier"
+    ],
+    "coverage": "cross-queue",
+    "retirement": {
+      "pending": 2,
+      "snapshots": 12,
+      "cleanup": [
+        "early",
+        "watchdog",
+        "pressure"
+      ]
+    }
+  }
+}

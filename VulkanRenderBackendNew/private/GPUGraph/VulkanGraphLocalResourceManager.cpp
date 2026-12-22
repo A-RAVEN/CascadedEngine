@@ -1,3 +1,4 @@
+#include "../../../Tools/GpuSyncTrace.h"
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <VulkanObjects/VulkanBuffer.h>
@@ -115,6 +116,23 @@ namespace
 
 namespace graphics_backend
 {
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	namespace
+	{
+		void TraceBinding(ManagedGPUResource const& managed, VkDeviceMemory memory,
+			uint64_t offset, uint64_t size, bool aliased)
+		{
+			auto const& resource = *managed.localResource;
+			auto const native = managed.buffer ? gs_trace::id(static_cast<VkBuffer>(managed.buffer))
+				: gs_trace::id(static_cast<VkImage>(managed.image));
+			GS_EVENT("bind res=%llu obj=%llu kind=%u external=0 heap=%llu start=%llu end=%llu alias=%u first=%u last=%u",
+				native, gs_trace::id(resource.resourceId), managed.buffer ? 1u : 2u,
+				gs_trace::id(memory), gs_trace::id(offset), gs_trace::id(offset + size), unsigned(aliased),
+				resource.firstUseBatch, resource.lastUseBatch);
+		}
+	}
+#endif
+
 	void VulkanGraphLocalResourceManager::Init()
 	{
 		m_LocalResources.clear();
@@ -371,6 +389,9 @@ namespace graphics_backend
 			: nullptr;
 
 		m_Resources[id] = managed;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		TraceBinding(managed, static_cast<VkDeviceMemory>(dm), gpuBindOffset, vkMemReqs.size, true);
+#endif
 		RecordAliasBinding(localResource, m_AliasingManager.GetPoolAllocation(), m_AliasingManager.GetPoolMemoryType(),
 			alignedOffset, vkMemReqs);
 		m_TotalMemoryUsed += bufferInfo.size;
@@ -653,6 +674,20 @@ namespace graphics_backend
 			}
 
 			m_Resources[id] = managed;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (gs_trace::enabled())
+			{
+				if (aliasRequirements.size)
+					TraceBinding(managed, static_cast<VkDeviceMemory>(dm),
+						m_AliasingManager.GetPoolBlockOffset() + managed.aliasedOffset, aliasRequirements.size, true);
+				else if (managed.allocation)
+				{
+					VmaAllocationInfo info{};
+					GetApp()->GetMemoryManager().GetAllocationInfo(managed.allocation, &info);
+					TraceBinding(managed, info.deviceMemory, info.offset, info.size, false);
+				}
+			}
+#endif
 			if (aliasRequirements.size)
 				RecordAliasBinding(localResource, m_AliasingManager.GetPoolAllocation(), m_AliasingManager.GetPoolMemoryType(),
 					managed.aliasedOffset, aliasRequirements);
@@ -784,6 +819,10 @@ namespace graphics_backend
 			}
 
 			m_Resources[id] = managed;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			TraceBinding(managed, blockPool->deviceMemory,
+				blockPool->blockOffset + virtAlloc.offset, requirements.size, true);
+#endif
 			RecordAliasBinding(localResource, blockPool->physicalAllocation, blockPool->memoryTypeIndex,
 				virtAlloc.offset, requirements);
 		}
@@ -903,6 +942,7 @@ namespace graphics_backend
 					// Aliased pool binding — just destroy the handle
 					device.destroyBuffer(resource.buffer);
 				}
+				GS_EVENT("free res=%llu obj=%llu kind=1", gs_trace::id(static_cast<VkBuffer>(resource.buffer)), gs_trace::id(id));
 			}
 			if (resource.imageView)
 			{
@@ -918,6 +958,7 @@ namespace graphics_backend
 				{
 					device.destroyImage(resource.image);
 				}
+				GS_EVENT("free res=%llu obj=%llu kind=2", gs_trace::id(static_cast<VkImage>(resource.image)), gs_trace::id(id));
 			}
 		}
 

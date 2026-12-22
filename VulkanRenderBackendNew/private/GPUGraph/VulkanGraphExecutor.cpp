@@ -1,3 +1,4 @@
+#include "../../../Tools/GpuSyncTrace.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -412,6 +413,43 @@ namespace graphics_backend
 		}
 	}
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	namespace
+	{
+		void TraceBarrier(vk::CommandBuffer command, vk::PipelineStageFlags src, vk::PipelineStageFlags dst,
+			vk::BufferMemoryBarrier const& barrier)
+		{
+			GS_EVENT("barrier cmd=%llu res=%llu src=%llu dst=%llu before=%llu after=%llu kind=1 sfamily=%u dfamily=%u offset=%llu size=%llu",
+				gs_trace::id(static_cast<VkCommandBuffer>(command)), gs_trace::id(static_cast<VkBuffer>(barrier.buffer)),
+				gs_trace::id(static_cast<VkPipelineStageFlags>(src)), gs_trace::id(static_cast<VkPipelineStageFlags>(dst)),
+				gs_trace::id(static_cast<VkAccessFlags>(barrier.srcAccessMask)), gs_trace::id(static_cast<VkAccessFlags>(barrier.dstAccessMask)),
+				barrier.srcQueueFamilyIndex, barrier.dstQueueFamilyIndex, gs_trace::id(barrier.offset), gs_trace::id(barrier.size));
+		}
+
+		void TraceBarrier(vk::CommandBuffer command, vk::PipelineStageFlags src, vk::PipelineStageFlags dst,
+			vk::ImageMemoryBarrier const& barrier)
+		{
+			auto const& range = barrier.subresourceRange;
+			GS_EVENT("barrier cmd=%llu res=%llu src=%llu dst=%llu before=%llu after=%llu kind=2 sfamily=%u dfamily=%u oldlayout=%u newlayout=%u aspect=%llu mip=%u mips=%u layer=%u layers=%u",
+				gs_trace::id(static_cast<VkCommandBuffer>(command)), gs_trace::id(static_cast<VkImage>(barrier.image)),
+				gs_trace::id(static_cast<VkPipelineStageFlags>(src)), gs_trace::id(static_cast<VkPipelineStageFlags>(dst)),
+				gs_trace::id(static_cast<VkAccessFlags>(barrier.srcAccessMask)), gs_trace::id(static_cast<VkAccessFlags>(barrier.dstAccessMask)),
+				barrier.srcQueueFamilyIndex, barrier.dstQueueFamilyIndex, unsigned(barrier.oldLayout), unsigned(barrier.newLayout),
+				gs_trace::id(static_cast<VkImageAspectFlags>(range.aspectMask)), range.baseMipLevel,
+				range.levelCount, range.baseArrayLayer, range.layerCount);
+		}
+
+		void TraceBarrier(vk::CommandBuffer command, vk::PipelineStageFlags src, vk::PipelineStageFlags dst,
+			vk::MemoryBarrier const& barrier)
+		{
+			GS_EVENT("barrier cmd=%llu res=0 src=%llu dst=%llu before=%llu after=%llu kind=0",
+				gs_trace::id(static_cast<VkCommandBuffer>(command)), gs_trace::id(static_cast<VkPipelineStageFlags>(src)),
+				gs_trace::id(static_cast<VkPipelineStageFlags>(dst)), gs_trace::id(static_cast<VkAccessFlags>(barrier.srcAccessMask)),
+				gs_trace::id(static_cast<VkAccessFlags>(barrier.dstAccessMask)));
+		}
+	}
+#endif
+
 	// VulkanRenderStateBarriers implementation
 	void VulkanRenderStateBarriers::AddImageBarrier(ImageHandle const& handle, vk::ImageMemoryBarrier const& barrier)
 	{
@@ -464,11 +502,19 @@ namespace graphics_backend
 		}
 
 		// Merge memory + image + buffer barriers into a single vkCmdPipelineBarrier call with tight stage masks
-		cmdBuf.pipelineBarrier(
-			srcStage ? srcStage : vk::PipelineStageFlagBits::eAllCommands,
-			dstStage ? dstStage : vk::PipelineStageFlagBits::eAllCommands,
+		if (!srcStage) srcStage = vk::PipelineStageFlagBits::eAllCommands;
+		if (!dstStage) dstStage = vk::PipelineStageFlagBits::eAllCommands;
+		cmdBuf.pipelineBarrier(srcStage, dstStage,
 			vk::DependencyFlags{},
 			memBarriers, bufBarriers, imgBarriers);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (gs_trace::enabled())
+		{
+			for (auto const& barrier : memBarriers) TraceBarrier(cmdBuf, srcStage, dstStage, barrier);
+			for (auto const& barrier : bufBarriers) TraceBarrier(cmdBuf, srcStage, dstStage, barrier);
+			for (auto const& barrier : imgBarriers) TraceBarrier(cmdBuf, srcStage, dstStage, barrier);
+		}
+#endif
 	}
 
 	// VulkanCBufferInitializeBarriers implementation
@@ -851,6 +897,12 @@ namespace graphics_backend
 			if (access.uses.Empty()) continue;
 			*access.resource = access.pending;
 			graph_dependency::Publish(access.resource, access.uses);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			for (auto q : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
+				if (auto const value = access.uses.Value(q))
+					GS_EVENT("publish obj=%llu q=%u value=%llu gen=%llu",
+						gs_trace::id(access.resource), unsigned(q), gs_trace::id(value), gs_trace::id(access.uses.generation));
+#endif
 		}
 
 		// Present windows — only when there is at least one present backbuffer. A graph
@@ -1633,7 +1685,12 @@ namespace graphics_backend
 
 			VulkanResourceUsageRangeData const& usageRanges = pair.second;
 			if (image.GetType() == ImageHandle::ImageType::External)
-				TrackExternalAccess(image.GetTexturePtr<VulkanTexture>()->GraphAccess(), cachedState, usageRanges);
+			{
+				auto& access = image.GetTexturePtr<VulkanTexture>()->GraphAccess();
+				TrackExternalAccess(access, cachedState, usageRanges);
+				GS_EVENT("bind res=%llu obj=%llu kind=2 external=1",
+					gs_trace::id(static_cast<VkImage>(m_LocalResourceManager.GetTexture(image))), gs_trace::id(&access));
+			}
 			else if (image.GetType() == ImageHandle::ImageType::Backbuffer)
 				TrackExternalAccess(image.GetWindowPtr<VulkanWindowHandle>()->CurrentImageAccess(), cachedState, usageRanges);
 
@@ -1642,6 +1699,9 @@ namespace graphics_backend
 				auto& batchAndState = usageRanges.states[bid];
 				int currentBatchID = batchAndState.batchID;
 				VulkanResourceState const& currentState = batchAndState.state;
+				GS_EVENT("use res=%llu q=%u batch=%u access=%llu write=%u kind=2",
+					gs_trace::id(static_cast<VkImage>(m_LocalResourceManager.GetTexture(image))), unsigned(currentState.queueType),
+					unsigned(currentBatchID), gs_trace::id(static_cast<VkAccessFlags>(currentState.accessFlags)), unsigned(currentState.Write()));
 
 				bool isFirstState = bid == 0;
 				int lastBatchID = isFirstState ? -1 : usageRanges.states[bid - 1].batchID;
@@ -1794,6 +1854,9 @@ namespace graphics_backend
 				auto* native = buffer.GetBufferPtr<VulkanBuffer>();
 				cachedState = native->GetResourceState();
 				TrackExternalAccess(native->GraphAccess(), cachedState, usageRanges);
+				GS_EVENT("bind res=%llu obj=%llu kind=1 external=1",
+					gs_trace::id(static_cast<VkBuffer>(m_LocalResourceManager.GetBuffer(buffer))),
+					gs_trace::id(&native->GraphAccess()));
 			}
 
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
@@ -1801,6 +1864,9 @@ namespace graphics_backend
 				auto& batchAndState = usageRanges.states[bid];
 				int currentBatchID = batchAndState.batchID;
 				VulkanResourceState const& currentState = batchAndState.state;
+				GS_EVENT("use res=%llu q=%u batch=%u access=%llu write=%u kind=1",
+					gs_trace::id(static_cast<VkBuffer>(m_LocalResourceManager.GetBuffer(buffer))), unsigned(currentState.queueType),
+					unsigned(currentBatchID), gs_trace::id(static_cast<VkAccessFlags>(currentState.accessFlags)), unsigned(currentState.Write()));
 
 				bool isFirstState = bid == 0;
 				int lastBatchID = isFirstState ? -1 : usageRanges.states[bid - 1].batchID;
@@ -2487,6 +2553,9 @@ namespace graphics_backend
 					dstStages,
 					vk::DependencyFlags{},
 					{}, barrier, {});
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				TraceBarrier(targetCmdBuf, vk::PipelineStageFlagBits::eTransfer, dstStages, barrier);
+#endif
 			}
 		};
 
@@ -2500,6 +2569,9 @@ namespace graphics_backend
 			vk::CommandBufferBeginInfo cBeginInfo{};
 			cBeginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
 			batch.computeCommandBuffer.begin(cBeginInfo);
+			GS_EVENT("record cmd=%llu q=%u batch=%llu",
+				gs_trace::id(static_cast<VkCommandBuffer>(batch.computeCommandBuffer)), unsigned(EGPUQueueType::eCompute),
+				gs_trace::id(&batch - m_ExecutionBatches.data()));
 
 			// Task 4.2: computeAquireBarriers first on compute queue
 			if (batch.computeAquireBarriers.AnyBarrier())
@@ -2515,6 +2587,9 @@ namespace graphics_backend
 		vk::CommandBufferBeginInfo beginInfo{};
 		beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
 		batch.directCommandBuffer.begin(beginInfo);
+		GS_EVENT("record cmd=%llu q=%u batch=%llu",
+			gs_trace::id(static_cast<VkCommandBuffer>(batch.directCommandBuffer)), unsigned(EGPUQueueType::eDirect),
+			gs_trace::id(&batch - m_ExecutionBatches.data()));
 		if (afterDirectBatch)
 		{
 			// Submission order alone is not a memory dependency. Cover writes
@@ -2524,6 +2599,9 @@ namespace graphics_backend
 			boundary.dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
 			batch.directCommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
 				vk::PipelineStageFlagBits::eAllCommands, {}, boundary, {}, {});
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			TraceBarrier(batch.directCommandBuffer, vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eAllCommands, boundary);
+#endif
 		}
 
 		// 计时（任务 3.1）：本批次从哪个槽位开始写时间戳。普通 ExecuteGraph 的 m_pTiming 为空，
@@ -2799,6 +2877,9 @@ namespace graphics_backend
 					cmdBuf.draw(drawInfo.vertexCount, drawInfo.instanceCount,
 						drawInfo.vertexOffset, drawInfo.firstInstanceID);
 				}
+				GS_EVENT("draw cmd=%llu indexed=%u count=%u instances=%u",
+					gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), unsigned(drawInfo.drawIndexed),
+					unsigned(drawInfo.drawIndexed ? drawInfo.indexCount : drawInfo.vertexCount), unsigned(drawInfo.instanceCount));
 			}
 		}
 
@@ -2879,7 +2960,11 @@ namespace graphics_backend
 			}
 
 			if (dispatch.x > 0 && dispatch.y > 0 && dispatch.z > 0)
+			{
 				targetCmdBuf.dispatch(dispatch.x, dispatch.y, dispatch.z);
+				GS_EVENT("dispatch cmd=%llu x=%u y=%u z=%u", gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)),
+					unsigned(dispatch.x), unsigned(dispatch.y), unsigned(dispatch.z));
+			}
 		}
 
 		// Only inject memory barrier if compute pass actually writes to UAV/storage resources
@@ -2913,6 +2998,10 @@ namespace graphics_backend
 				vk::PipelineStageFlagBits::eComputeShader,
 				vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer,
 				vk::DependencyFlags{}, 1, &memoryBarrier, 0, nullptr, 0, nullptr);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			TraceBarrier(targetCmdBuf, vk::PipelineStageFlagBits::eComputeShader,
+				vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer, memoryBarrier);
+#endif
 		}
 
 		if (m_pTiming != nullptr)
@@ -3183,6 +3272,10 @@ namespace graphics_backend
 		for (auto const& upload : m_BufferUploads[transferPassID])
 		{
 			cmdBuf.copyBuffer(upload.source, upload.target, 1, &upload.region);
+			GS_EVENT("copy cmd=%llu src=%llu dst=%llu srcoffset=%llu dstoffset=%llu size=%llu",
+				gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), gs_trace::id(static_cast<VkBuffer>(upload.source)),
+				gs_trace::id(static_cast<VkBuffer>(upload.target)), gs_trace::id(upload.region.srcOffset),
+				gs_trace::id(upload.region.dstOffset), gs_trace::id(upload.region.size));
 
 			vk::BufferMemoryBarrier barrier{};
 			barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
@@ -3202,6 +3295,11 @@ namespace graphics_backend
 				vk::PipelineStageFlagBits::eVertexInput | vk::PipelineStageFlagBits::eVertexShader
 					| vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader,
 				vk::DependencyFlags{}, 0, nullptr, 1, &barrier, 0, nullptr);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			TraceBarrier(cmdBuf, vk::PipelineStageFlagBits::eTransfer,
+				vk::PipelineStageFlagBits::eVertexInput | vk::PipelineStageFlagBits::eVertexShader
+					| vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader, barrier);
+#endif
 		}
 
 		for (size_t i = 0; i < transferPass.m_ImageDataUploads.size(); ++i)
@@ -3236,6 +3334,9 @@ namespace graphics_backend
 				vk::PipelineStageFlagBits::eTopOfPipe,
 				vk::PipelineStageFlagBits::eTransfer,
 				vk::DependencyFlags{}, 0, nullptr, 0, nullptr, 1, &transitionBarrier);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			TraceBarrier(cmdBuf, vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, transitionBarrier);
+#endif
 
 			vk::BufferImageCopy copyRegion{};
 			copyRegion.bufferOffset = upload.offset;
@@ -3248,6 +3349,10 @@ namespace graphics_backend
 
 			cmdBuf.copyBufferToImage(upload.source, targetImage,
 				vk::ImageLayout::eTransferDstOptimal, 1, &copyRegion);
+			GS_EVENT("copyimage cmd=%llu src=%llu dst=%llu srcoffset=%llu width=%u height=%u",
+				gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), gs_trace::id(static_cast<VkBuffer>(upload.source)),
+				gs_trace::id(static_cast<VkImage>(targetImage)), gs_trace::id(copyRegion.bufferOffset),
+				copyRegion.imageExtent.width, copyRegion.imageExtent.height);
 
 			vk::ImageMemoryBarrier shaderReadBarrier{};
 			shaderReadBarrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
@@ -3271,6 +3376,11 @@ namespace graphics_backend
 				vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader
 					| vk::PipelineStageFlagBits::eComputeShader,
 				vk::DependencyFlags{}, 0, nullptr, 0, nullptr, 1, &shaderReadBarrier);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			TraceBarrier(cmdBuf, vk::PipelineStageFlagBits::eTransfer,
+				vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader
+					| vk::PipelineStageFlagBits::eComputeShader, shaderReadBarrier);
+#endif
 		}
 	}
 
@@ -3422,6 +3532,9 @@ namespace graphics_backend
 			{
 				graph_probe::Span wait(CA_GRAPH_STAGE("batchWait"));
 				auto const result = device.waitForFences(fence, VK_TRUE, 5000000000ULL);
+				GS_EVENT("wait q=%u fence=%llu gen=%llu value=0 ok=%u kind=2 cpu=1",
+					unsigned(type), gs_trace::id(static_cast<VkFence>(fence)), gs_trace::id(m_Submission.points.generation),
+					unsigned(result == vk::Result::eSuccess));
 				if (result == vk::Result::eSuccess)
 				{
 					m_Submission.Completed(type);
@@ -3476,6 +3589,15 @@ namespace graphics_backend
 				commands.BeginCommandBuffer(command);
 				command.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eBottomOfPipe,
 					{}, {}, plan.ownershipBuffers, plan.ownershipImages);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (gs_trace::enabled())
+				{
+					for (auto const& barrier : plan.ownershipBuffers)
+						TraceBarrier(command, vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eBottomOfPipe, barrier);
+					for (auto const& barrier : plan.ownershipImages)
+						TraceBarrier(command, vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eBottomOfPipe, barrier);
+				}
+#endif
 				commands.EndCommandBuffer(command);
 				vk::SubmitInfo release{};
 				release.commandBufferCount = 1;

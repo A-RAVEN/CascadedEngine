@@ -1,3 +1,4 @@
+#include "../../Tools/GpuSyncTrace.h"
 #include <GraphSubmissionProbe.h>
 #include <GraphDependencyProbe.h>
 #include <ShaderGraphValidation.h>
@@ -32,7 +33,7 @@ namespace vk::detail {
 
 GRAPH_DEPENDENCY_PROBE_EXPORT()
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 static thread_local graphics_backend::GraphSubmissionResult lastOrdinaryGraphResult;
 extern "C" __declspec(dllexport) void TestOrdinaryGraphResult(
 	graphics_backend::GraphSubmissionResult* out) noexcept
@@ -628,6 +629,8 @@ namespace graphics_backend
 				m_TestGateSemaphore = semaphore;
 				m_TestGateFence = fence;
 				m_TestGateSignaled = false;
+				GS_EVENT("gate action=%u fence=%llu family=%u ok=1", unsigned(action),
+					gs_trace::id(static_cast<VkSemaphore>(semaphore)), unsigned(family));
 				return true;
 			}
 
@@ -641,6 +644,7 @@ namespace graphics_backend
 				{
 					m_Device.signalSemaphore(vk::SemaphoreSignalInfo(m_TestGateSemaphore, 1));
 					m_TestGateSignaled = true;
+					GS_EVENT("gate action=1 fence=%llu ok=1", gs_trace::id(static_cast<VkSemaphore>(m_TestGateSemaphore)));
 				}
 				return true;
 			}
@@ -651,6 +655,7 @@ namespace graphics_backend
 					if (m_Device.getFenceStatus(m_TestGateFence) != vk::Result::eSuccess) return false;
 				}
 				catch (vk::DeviceLostError const&) {}
+				GS_EVENT("gate action=2 fence=%llu ok=1", gs_trace::id(static_cast<VkSemaphore>(m_TestGateSemaphore)));
 				m_Device.destroyFence(m_TestGateFence);
 				m_Device.destroySemaphore(m_TestGateSemaphore);
 				m_TestGateFence = nullptr;
@@ -685,7 +690,7 @@ namespace graphics_backend
 		(void)scheduler;
 		std::unique_lock lock(m_GraphExecutionMutex);
 		auto const result = ExecuteGraphImpl(graph, lock, CanDeferGraph(graph), nullptr, true);
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		lastOrdinaryGraphResult = result;
 #endif
 		return result;
@@ -760,9 +765,58 @@ namespace graphics_backend
 	GPUFencePoint RenderBackend_Vulkan::SubmitGraphBatch(vk::Queue queue, EGPUQueueType type,
 		vk::SubmitInfo const& source, vk::Fence fence, GPUCompletionSet const& dependencies)
 	{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		auto submitNative = [&](vk::SubmitInfo const& info, uint64_t const* waits, uint64_t const* signals)
+		{
+			if (!gs_trace::enabled())
+			{
+				queue.submit(info, fence);
+				return;
+			}
+			static std::atomic<unsigned long long> nextSubmit{0};
+			auto const submission = ++nextSubmit;
+			auto const q = static_cast<unsigned>(type);
+			auto const family = static_cast<unsigned>(type == EGPUQueueType::eCompute
+				? m_QueueContext.GetComputeQueueFamily() : m_QueueContext.GetGraphicsQueueFamily());
+			auto record = [&](unsigned ok)
+			{
+				GS_EVENT("submit q=%u queue=%llu family=%u submit=%llu ok=%u", q,
+					gs_trace::id(static_cast<VkQueue>(queue)), family, submission, ok);
+				for (uint32_t i = 0; i < info.commandBufferCount; ++i)
+					GS_EVENT("list q=%u submit=%llu cmd=%llu order=%u ok=%u queue=%llu family=%u",
+						q, submission, gs_trace::id(static_cast<VkCommandBuffer>(info.pCommandBuffers[i])),
+						i, ok, gs_trace::id(static_cast<VkQueue>(queue)), family);
+				for (uint32_t i = 0; i < info.waitSemaphoreCount; ++i)
+				{
+					auto const value = waits ? waits[i] : 0;
+					GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u kind=%u stage=%llu submit=%llu",
+						q, gs_trace::id(static_cast<VkSemaphore>(info.pWaitSemaphores[i])), gs_trace::id(m_GraphGeneration),
+						gs_trace::id(value), ok, unsigned(value != 0),
+						gs_trace::id(static_cast<VkPipelineStageFlags>(info.pWaitDstStageMask[i])), submission);
+				}
+				for (uint32_t i = 0; i < info.signalSemaphoreCount; ++i)
+				{
+					auto const value = signals ? signals[i] : 0;
+					GS_EVENT("signal q=%u fence=%llu gen=%llu value=%llu ok=%u kind=%u submit=%llu",
+						q, gs_trace::id(static_cast<VkSemaphore>(info.pSignalSemaphores[i])), gs_trace::id(m_GraphGeneration),
+						gs_trace::id(value), ok, unsigned(value != 0), submission);
+				}
+				if (fence)
+					GS_EVENT("signal q=%u fence=%llu gen=%llu value=0 ok=%u kind=2 submit=%llu",
+						q, gs_trace::id(static_cast<VkFence>(fence)), gs_trace::id(m_GraphGeneration), ok, submission);
+			};
+			try { queue.submit(info, fence); }
+			catch (...) { record(0); throw; }
+			record(1);
+		};
+#endif
 		if (!HasGraphTimeline())
 		{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			submitNative(source, nullptr, nullptr);
+#else
 			queue.submit(source, fence);
+#endif
 			return {};
 		}
 
@@ -812,7 +866,11 @@ namespace graphics_backend
 		auto submission = source;
 		submission.pNext = &values;
 		submission.setWaitSemaphores(waitSemaphores).setWaitDstStageMask(waitStages).setSignalSemaphores(signalSemaphores);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		submitNative(submission, waitValues.data(), signalValues.data());
+#else
 		queue.submit(submission, fence);
+#endif
 		timeline.value.store(next, std::memory_order_release);
 		for (auto producer : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
 		{
@@ -913,6 +971,9 @@ namespace graphics_backend
 					{
 						auto mutation = m_MemoryStats.Mutate();
 						frame.executor->Release();
+						GS_EVENT("retire slot=%llu device=%llu gen=%llu direct=%llu compute=%llu",
+							gs_trace::id(slot), gs_trace::id(this), gs_trace::id(frame.points.generation),
+							gs_trace::id(frame.points.Value(EGPUQueueType::eDirect)), gs_trace::id(frame.points.Value(EGPUQueueType::eCompute)));
 						frame = {};
 					}
 					else if (state != GPUWaitStatus::Pending)
@@ -938,6 +999,9 @@ namespace graphics_backend
 			{
 				graph_probe::Span wait(drain ? CA_GRAPH_STAGE("drainWait") : CA_GRAPH_STAGE("contextWait"));
 				status = WaitGraphPoints(waitFor, static_cast<uint64_t>(remaining));
+				GS_EVENT("contextwait drain=%u status=%u direct=%llu compute=%llu",
+					unsigned(drain), unsigned(status), gs_trace::id(waitFor.Value(EGPUQueueType::eDirect)),
+					gs_trace::id(waitFor.Value(EGPUQueueType::eCompute)));
 			}
 			lock.lock();
 			if (status != GPUWaitStatus::Complete) return status;
@@ -959,6 +1023,20 @@ namespace graphics_backend
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
 		GraphSubmissionResult result;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		GS_BEGIN("device=%llu gen=%llu slot=%llu graph=%llu deferred=%u",
+			gs_trace::id(this), gs_trace::id(m_GraphGeneration), gs_trace::id(UINT64_MAX),
+			gs_trace::id(graph.get()), unsigned(deferred));
+		struct TraceEnd
+		{
+			GraphSubmissionResult const& result;
+			~TraceEnd()
+			{
+				GS_EVENT("end status=%u error=%u submits=%u deferred=%u", unsigned(result.status),
+					unsigned(result.error), unsigned(result.submissions), unsigned(result.deferred));
+			}
+		} traceEnd{ result };
+#endif
 		if (!graph)
 		{
 			result.Fail(GraphError::Validation);
@@ -1033,6 +1111,7 @@ namespace graphics_backend
 		{
 			phase.Next(CA_GRAPH_STAGE("slot"));
 			auto frameContext = m_GPUFrameManager.AquireFrameContext(slot);
+			GS_EVENT("slot slot=%llu context=%llu", gs_trace::id(slot), gs_trace::id(frameContext.get()));
 			{ graph_probe::Span acquired(CA_GRAPH_STAGE("backendContext"), reinterpret_cast<void*>(slot + 1)); }
 			phase.Next(CA_GRAPH_STAGE("executor"));
 			executor->CompileAndExecute(graph, std::move(frameContext));
@@ -1514,7 +1593,13 @@ namespace graphics_backend
 		auto mutation = m_MemoryStats.Mutate();
 		for (auto& frame : m_DeferredGraphs)
 		{
-			if (frame.executor) frame.executor->Release();
+			if (frame.executor)
+			{
+				frame.executor->Release();
+				GS_EVENT("retire slot=%llu device=%llu gen=%llu direct=%llu compute=%llu",
+					gs_trace::id(&frame - m_DeferredGraphs.data()), gs_trace::id(this), gs_trace::id(frame.points.generation),
+					gs_trace::id(frame.points.Value(EGPUQueueType::eDirect)), gs_trace::id(frame.points.Value(EGPUQueueType::eCompute)));
+			}
 			frame = {};
 		}
 	}

@@ -277,6 +277,12 @@
 			uint32_t idle = 0;
 		};
 		static thread_local Observation* active = nullptr;
+		struct Observe
+		{
+			Observation* previous;
+			explicit Observe(Observation& observation) noexcept : previous(active) { active = &observation; }
+			~Observe() { active = previous; }
+		};
 		struct Uninstall
 		{
 			graph_probe::Install install;
@@ -292,18 +298,19 @@
 			if (name == "validate") ++active->validations;
 			if (name == "idle") ++active->idle;
 		});
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		auto lastResult = reinterpret_cast<void (*)(GraphSubmissionResult*) noexcept>(
 			GetProcAddress(module, "TestOrdinaryGraphResult"));
-		require(lastResult != nullptr, "missing Debug ordinary submission result");
+		require(lastResult != nullptr, "missing ordinary submission result");
 #endif
 
 		auto submit = [&](castl::shared_ptr<GPUGraph> const& graph, char const* phase, size_t index) {
 			Observation observation;
-			active = &observation;
-			backend.ExecuteGraph(scheduler.get(), graph);
-			active = nullptr;
-#ifndef NDEBUG
+			{
+				Observe observe(observation);
+				backend.ExecuteGraph(scheduler.get(), graph);
+			}
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 			lastResult(&observation.result);
 			if (!observation.result.points.Empty())
 				observation.query = WaitGraphPoints(backend, observation.result.points, 0);
@@ -311,7 +318,7 @@
 			std::cout << "[ordinary] " << phase << " index=" << index << " context=" << observation.context
 				<< " contextWait=" << observation.contextWaits << " batchWait=" << observation.batchWaits
 				<< " deferredSubmit=" << observation.deferredSubmits
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 				<< " status=" << static_cast<int>(observation.result.status)
 				<< " count=" << observation.result.submissions
 				<< " direct=" << observation.result.points.Value(EGPUQueueType::eDirect)
@@ -347,7 +354,6 @@
 		};
 		std::array<ImageHandle, frames> output;
 		for (auto& image : output) image = CreateCaptureRT(ctx, size, size);
-		draw->Rast(makePass(output[0]));
 		std::vector<uint8_t> source(size * size * 4, 17);
 		auto writeTexture = [&] {
 			auto graph = castl::make_shared<GPUGraph>();
@@ -360,8 +366,10 @@
 				GPUTextureView::CreateDefaultForSampling(ETextureFormat::E_R8G8B8A8_UNORM, swizzle));
 		};
 		bindView(false);
+		// SetParam snapshots the bindings when constructing the pass.
+		draw->Rast(makePass(output[0]));
 		submit(writeTexture(), "warmup-upload", 0);
-		submit(draw, "warmup-draw", 0);
+		[[maybe_unused]] auto const warmed = submit(draw, "warmup-draw", 0);
 		backend.WaitIdle();
 		gpu_memory_test::Sample(backend, "retirement.warmed");
 
@@ -372,18 +380,30 @@
 			.Batch(DrawCallBatch::New().DrawCall(DrawCall::New().Draw(3))));
 		auto rejected = submit(invalid, "rejected", 0);
 		require(!empty.context && !rejected.context, "empty or rejected ordinary graph acquired a context");
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		require(empty.result.status == GraphStatus::Empty && rejected.result.status == GraphStatus::Rejected
 			&& !empty.result.submissions && !rejected.result.submissions, "ordinary empty or rejected graph submitted work");
 
 		using GateAction = bool (*)(CRenderBackend*, int) noexcept;
 		auto gateAction = reinterpret_cast<GateAction>(GetProcAddress(module, "TestGraphQueueGate"));
 		auto attach = reinterpret_cast<graph_probe::InstallAnnotations>(GetProcAddress(module, "InstallGraphAnnotations"));
-		require(gateAction != nullptr, "missing Debug ordinary queue gate");
+		require(gateAction != nullptr && attach != nullptr, "missing ordinary queue gate or annotation export");
+		struct GateCleanup
+		{
+			int releaseReason = 0;
+			bool released = false;
+			bool callbackDetached = false;
+			bool drained = false;
+			bool gateDestroyed = false;
+		};
+		static thread_local std::atomic<int>* activeGate = nullptr;
 		struct QueueGate
 		{
 			CRenderBackend& backend;
 			GateAction action;
+			graph_probe::InstallAnnotations attach;
+			GateCleanup& cleanup;
+			char const* mode;
 			std::atomic<int> request{0}; // 1 = context wait, 2 = deadline, 3 = cleanup.
 			std::atomic<bool> signaled{false};
 			std::thread watchdog;
@@ -391,6 +411,14 @@
 
 			void Start()
 			{
+				activeGate = &request;
+				attach([](char const* stage) noexcept {
+					if (stage && activeGate && std::string_view(stage) == "contextWait")
+					{
+						int open = 0;
+						activeGate->compare_exchange_strong(open, 1);
+					}
+				});
 				watchdog = std::thread([this] {
 					auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds(750);
 					while (!request.load() && std::chrono::steady_clock::now() < limit)
@@ -408,12 +436,43 @@
 				request.compare_exchange_strong(open, 3);
 				if (watchdog.joinable()) watchdog.join();
 				if (!started) signaled.store(action(&backend, 1));
-				if (!signaled.load()) return;
-				try { backend.WaitIdle(); action(&backend, 2); }
+				cleanup.releaseReason = request.load();
+				cleanup.released = signaled.load();
+				attach(nullptr);
+				activeGate = nullptr;
+				cleanup.callbackDetached = true;
+				try
+				{
+					if (cleanup.released)
+					{
+						backend.WaitIdle();
+						cleanup.drained = true;
+						cleanup.gateDestroyed = action(&backend, 2);
+					}
+				}
+				catch (...) {}
+				try
+				{
+					std::cout << "[ordinary-gate] mode=" << mode << " releaseReason=" << cleanup.releaseReason
+						<< " released=" << cleanup.released << " callbackDetached=" << cleanup.callbackDetached
+						<< " drained=" << cleanup.drained << " gateDestroyed=" << cleanup.gateDestroyed << std::endl;
+				}
 				catch (...) {}
 			}
 		};
-		static thread_local QueueGate* activeGate = nullptr;
+		auto verifyCleanup = [&](GateCleanup const& cleanup, int reason) {
+			require(cleanup.releaseReason == reason && cleanup.released && cleanup.callbackDetached
+				&& cleanup.drained && cleanup.gateDestroyed, "ordinary queue gate cleanup or release reason failed");
+		};
+		auto pending = [](Observation const& record) {
+			return record.result.status == GraphStatus::Success && record.result.submissions == 1
+				&& record.result.deferred && record.result.points.Value(EGPUQueueType::eDirect)
+				&& record.query == GPUWaitStatus::Pending && record.context && !record.contextWaits && !record.batchWaits;
+		};
+		auto completed = [&](Observation const& record) {
+			return !record.result.points.Empty()
+				&& WaitGraphPoints(backend, record.result.points, 0) == GPUWaitStatus::Complete;
+		};
 		constexpr size_t pressureLimit = 8;
 		std::array<Observation, pressureLimit> pressure;
 		std::array<castl::shared_ptr<GPUGraph>, pressureLimit> independent;
@@ -425,29 +484,50 @@
 			independent[i]->Rast(RenderPass::New(independentTargets[i],
 				AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1, 0, 1, 1))));
 		}
+		auto purple = [&](size_t index) {
+			bool read = false;
+			auto pixels = ReadbackRGBA(ctx, independentTargets[index], size, size, &read);
+			return read && CenterPixelRGBA(pixels, size, size) == std::array<uint8_t, 4>{255,0,255,255};
+		};
+		auto const* requested = std::getenv("CASCADED_GS_GATE");
+		std::string_view const calibration = requested ? requested : "";
+		require(calibration.empty() || calibration == "early" || calibration == "watchdog"
+			|| calibration == "calibrate", "unknown ordinary queue gate calibration");
+		require(warmed.result.status == GraphStatus::Success, "ordinary gate warmup did not submit successfully");
+		bool const gateAvailable = warmed.result.deferred;
+		auto arm = [&] {
+			require(gateAction(&backend, 0), "ordinary graphics queue gate could not be armed");
+		};
+		auto calibrate = [&](char const* mode, size_t target, bool waitForDeadline) {
+			GateCleanup cleanup;
+			Observation record;
+			arm();
+			{
+				QueueGate gate{backend, gateAction, attach, cleanup, mode};
+				gate.Start();
+				record = submit(independent[target], mode, target);
+				require(pending(record), "calibration ordinary submission did not return pending");
+				if (waitForDeadline) gate.watchdog.join();
+			}
+			verifyCleanup(cleanup, waitForDeadline ? 2 : 3);
+			bool const complete = completed(record);
+			bool const read = purple(target);
+			std::cout << "[ordinary-gate] mode=" << mode << " pending=1 complete=" << complete
+				<< " purple=" << read << std::endl;
+			require(complete && read, "ordinary queue gate calibration lost completion or output");
+		};
 		std::fill(source.begin(), source.end(), 113);
-		bool const gateAvailable = gateAction(&backend, 0);
 		if (gateAvailable)
 		{
-			int releaseReason = 0;
-			bool released = false;
+			if (calibration == "early" || calibration == "calibrate") calibrate("early", 6, false);
+			if (calibration == "watchdog" || calibration == "calibrate") calibrate("watchdog", 7, true);
+
+			GateCleanup cleanup;
 			size_t used = 0;
+			independent[0] = writeTexture();
+			arm();
 			{
-				QueueGate gate{backend, gateAction};
-				independent[0] = writeTexture();
-				activeGate = &gate;
-				struct Detach
-				{
-					graph_probe::InstallAnnotations attach;
-					~Detach() { if (attach) attach(nullptr); activeGate = nullptr; }
-				} detach{attach};
-				if (attach) attach([](char const* stage) noexcept {
-					if (stage && activeGate && std::string_view(stage) == "contextWait")
-					{
-						int open = 0;
-						activeGate->request.compare_exchange_strong(open, 1);
-					}
-				});
+				QueueGate gate{backend, gateAction, attach, cleanup, "pressure"};
 				gate.Start();
 				while (used < pressure.size() && !gate.request.load())
 				{
@@ -459,44 +539,40 @@
 					}
 					++used;
 				}
-				int open = 0;
-				gate.request.compare_exchange_strong(open, 3);
-				gate.watchdog.join();
-				releaseReason = gate.request.load();
-				released = gate.signaled.load();
 			}
 			auto const capacity = vulkan ? size_t{2} : size_t{4};
 			std::cout << "[ordinary] pressure used=" << used << " expectedSlots=" << capacity
-				<< " releaseReason=" << releaseReason << " released=" << released << std::endl;
-			require(released && releaseReason == 1 && used == capacity + 1,
+				<< " releaseReason=" << cleanup.releaseReason << " released=" << cleanup.released << std::endl;
+			verifyCleanup(cleanup, 1);
+			require(used == capacity + 1,
 				"ordinary queue did not fill its bounded pool before selecting a context wait");
 			for (size_t i = 0; i < capacity; ++i)
 			{
 				auto const& record = pressure[i];
-				require(record.result.status == GraphStatus::Success && record.result.submissions == 1
-					&& record.result.deferred && record.result.points.Value(EGPUQueueType::eDirect)
-					&& record.query == GPUWaitStatus::Pending && record.context && !record.contextWaits
-					&& !record.batchWaits, "ordinary submission did not return genuinely pending before pool pressure");
+				require(pending(record), "ordinary submission did not return genuinely pending before pool pressure");
 				for (size_t earlier = 0; earlier < i; ++earlier)
 					require(record.context != pressure[earlier].context, "ordinary graph reused a still-pending context");
 			}
 			require(pressure[capacity].contextWaits && !pressure[capacity].batchWaits
 				&& pressure[capacity].result.status == GraphStatus::Success,
 				"pool-full ordinary submission did not resume through a context wait");
-			bool independentRead = false;
-			auto clearPixels = ReadbackRGBA(ctx, independentTargets[1], size, size, &independentRead);
-			require(independentRead && CenterPixelRGBA(clearPixels, size, size) == std::array<uint8_t, 4>{255,0,255,255},
+			for (size_t i = 0; i < used; ++i)
+				require(completed(pressure[i]), "gated ordinary submission remained incomplete after cleanup");
+			require(purple(1),
 				"ordinary independent graph did not retain its own color output");
 			submit(draw, "gated-upload-read", 0);
 			bool uploadRead = false;
 			auto pixels = ReadbackRGBA(ctx, output[0], size, size, &uploadRead);
 			require(uploadRead && CenterPixelRGBA(pixels, size, size) == std::array<uint8_t, 4>{0,0,113,255},
 				"gated upload read changed source bytes after ordinary ExecuteGraph returned");
+			std::cout << "[ordinary-gate] mode=pressure completed=" << used << " upload=113 purple=1" << std::endl;
 		}
 		else
 		{
 			std::cout << "[ordinary] graphics queue gate unavailable; exercising compatibility path" << std::endl;
-			require(vulkan, "D3D12 queue gate could not be armed");
+			require(vulkan && warmed.result.IsComplete() && warmed.batchWaits == 1,
+				"ordinary graphics queue gate unavailable without a synchronous Vulkan result");
+			require(calibration.empty(), "ordinary queue gate calibration needs an asynchronous graphics queue");
 		}
 #endif
 
@@ -518,7 +594,7 @@
 			{
 				require(record->context && record->deferredSubmits + record->batchWaits == 1,
 					"ordinary texture graph needs exactly one completion mode");
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 				require(record->result.status == GraphStatus::Success
 					&& (gateAvailable ? record->result.deferred && !record->batchWaits
 						: record->result.IsComplete() && record->batchWaits == 1),
@@ -546,9 +622,10 @@
 		// probe only for the call count, never to obtain the status being tested.
 		auto run = [&](castl::shared_ptr<GPUGraph> graph, GraphStatus status, GraphError error, uint32_t count) {
 			Observation observed;
-			active = &observed;
-			auto const result = backend.ExecuteGraphWithResult(scheduler.get(), graph);
-			active = nullptr;
+			auto const result = [&] {
+				Observe observe(observed);
+				return backend.ExecuteGraphWithResult(scheduler.get(), graph);
+			}();
 			graph.reset();
 			std::cout << "[outcome] status=" << int(result.status) << " error=" << int(result.error)
 				<< " accepted=" << result.submissions << " validate=" << observed.validations

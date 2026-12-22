@@ -1,3 +1,4 @@
+#include "../../../Tools/GpuSyncTrace.h"
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 
@@ -92,9 +93,11 @@ namespace graphics_backend
 		if (m_DirectValue >= UINT64_MAX - 1 || m_ComputeValue >= UINT64_MAX - 1)
 			throw std::overflow_error("D3D12 queue timeline exhausted");
 		context.Aquire();
+		GS_EVENT("acquire slot=%llu", gs_trace::id(&context));
 		return PFrameContext(&context, [](FrameContext* pContext)
 		{
 			pContext->Reset();
+			GS_EVENT("release slot=%llu", gs_trace::id(pContext));
 		});
 	}
 
@@ -137,6 +140,9 @@ namespace graphics_backend
 		auto const& fence = producer == EGPUQueueType::eDirect ? m_FrameCounterFence : m_ComputeCounterFence;
 		graph_probe::Span wait(CA_GRAPH_STAGE("queueWait"));
 		HRESULT const hr = queue->Wait(fence.Get(), value);
+		GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=1 queue=%llu",
+			static_cast<unsigned>(consumer), gs_trace::id(fence.Get()), gs_trace::generation.load(),
+			gs_trace::id(value), unsigned(SUCCEEDED(hr)), gs_trace::id(queue.Get()));
 		if (SUCCEEDED(hr)) graph_dependency::Wait(consumer, producer, value);
 		return hr;
 	}
@@ -272,6 +278,9 @@ namespace graphics_backend
 				return;
 			}
 			HRESULT const hr = queue->Signal(fence, value + 1);
+			GS_EVENT("signal q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=%u queue=%llu",
+				static_cast<unsigned>(type), gs_trace::id(fence), gs_trace::generation.load(),
+				gs_trace::id(value + 1), unsigned(SUCCEEDED(hr)), unsigned(submitted), gs_trace::id(queue));
 			if (FAILED(hr))
 			{
 				result.Fail(GraphError::Signal);
@@ -361,6 +370,22 @@ namespace graphics_backend
 			&& points.Value(EGPUQueueType::eCompute) <= m_ComputeValue;
 	}
 
+	void FrameContext::Collect()
+	{
+#ifdef CA_SHADER_LIFETIME_PROBES
+		// RecordingScope drops the graph at the end of recording. The retained
+		// resource set remains the witness until collection.
+		if (!m_Images.empty() || !m_Buffers.empty())
+			GS_EVENT("retire slot=%llu images=%llu buffers=%llu directFence=%llu direct=%llu computeFence=%llu compute=%llu",
+				gs_trace::id(this), gs_trace::id(m_Images.size()), gs_trace::id(m_Buffers.size()), gs_trace::id(m_DirectRetirementFence.Get()),
+				gs_trace::id(m_DirectFenceID), gs_trace::id(m_ComputeRetirementFence.Get()), gs_trace::id(m_ComputeFenceID));
+#endif
+		m_Images.clear();
+		m_Buffers.clear();
+		m_Graph = nullptr;
+		m_SubmittedShaders.Clear();
+	}
+
 	void GPUFrameManager::Collect()
 	{
 		for (auto& frame : m_FrameContexts)
@@ -388,6 +413,8 @@ namespace graphics_backend
 	{
 		WaitForGraphFenceImpl(wait.device.Get(), wait.direct.Get(), wait.points.Value(EGPUQueueType::eDirect), CA_GRAPH_STAGE("idleWait"));
 		WaitForGraphFenceImpl(wait.device.Get(), wait.compute.Get(), wait.points.Value(EGPUQueueType::eCompute), CA_GRAPH_STAGE("idleWait"));
+		GS_EVENT("drain direct=%llu compute=%llu", gs_trace::id(wait.points.Value(EGPUQueueType::eDirect)),
+			gs_trace::id(wait.points.Value(EGPUQueueType::eCompute)));
 	}
 
 	void GPUFrameManager::WaitIdle()

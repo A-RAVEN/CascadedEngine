@@ -148,13 +148,7 @@ namespace graphics_backend
 			m_Semaphore.release();
 		}
 
-		void Collect()
-		{
-			m_Images.clear();
-			m_Buffers.clear();
-			m_Graph = nullptr;
-			m_SubmittedShaders.Clear();
-		}
+		void Collect();
 		void RetainImage(ImageHandle const& image) { m_Images.push_back(image); }
 		void RetainBuffer(BufferHandle const& buffer) { m_Buffers.push_back(buffer); }
 		void RetainGraph(castl::shared_ptr<GPUGraph> const& graph)

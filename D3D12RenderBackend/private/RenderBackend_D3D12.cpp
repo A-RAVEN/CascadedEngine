@@ -1,3 +1,4 @@
+#include "../../Tools/GpuSyncTrace.h"
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <ShaderGraphValidation.h>
@@ -33,7 +34,7 @@ extern "C" __declspec(dllexport) void InstallGraphAnnotations(graph_probe::Annot
 
 GRAPH_DEPENDENCY_PROBE_EXPORT()
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 namespace
 {
 	thread_local graphics_backend::GraphSubmissionResult g_OrdinaryGraphResult;
@@ -73,19 +74,28 @@ extern "C" __declspec(dllexport) bool TestGraphQueueGate(graphics_backend::CRend
 			auto const device = native->GetDevice();
 			auto const queue = action == 3 ? native->GetComputeQueue() : native->GetDirectQueue();
 			Microsoft::WRL::ComPtr<ID3D12Fence> fence;
-			if (!device || !queue || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))
-				|| FAILED(queue->Wait(fence.Get(), 1)))
-				return false;
+			if (!device || !queue || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return false;
+			auto const hr = queue->Wait(fence.Get(), 1);
+			GS_EVENT("gate action=0 q=%u fence=%llu value=1 ok=%u",
+				static_cast<unsigned>(action == 3 ? EGPUQueueType::eCompute
+					: EGPUQueueType::eDirect), gs_trace::id(fence.Get()), unsigned(SUCCEEDED(hr)));
+			if (FAILED(hr)) return false;
 			g_TestGraphGateOwner = backend;
 			g_TestGraphGateFence = std::move(fence);
 			return true;
 		}
 		if (backend != g_TestGraphGateOwner || !g_TestGraphGateFence) return false;
-		if (action == 1) return SUCCEEDED(g_TestGraphGateFence->Signal(1));
+		if (action == 1)
+		{
+			auto const hr = g_TestGraphGateFence->Signal(1);
+			GS_EVENT("gate action=1 fence=%llu value=1 ok=%u", gs_trace::id(g_TestGraphGateFence.Get()), unsigned(SUCCEEDED(hr)));
+			return SUCCEEDED(hr);
+		}
 		if (action == 2)
 		{
 			// The test drains the backend before releasing the queue's gate fence.
 			if (g_TestGraphGateFence->GetCompletedValue() == 0) return false;
+			GS_EVENT("gate action=2 fence=%llu value=1 ok=1", gs_trace::id(g_TestGraphGateFence.Get()));
 			g_TestGraphGateFence.Reset();
 			g_TestGraphGateOwner = nullptr;
 			return true;
@@ -562,7 +572,7 @@ namespace graphics_backend
 		, castl::shared_ptr<GPUGraph> const& graph)
 	{
 		auto const result = ExecuteGraphInternal(scheduler, graph, true);
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		g_OrdinaryGraphResult = result;
 #endif
 		return result;
@@ -579,7 +589,11 @@ namespace graphics_backend
 		if (FAILED(m_Device->GetDeviceRemovedReason())) return GPUWaitStatus::DeviceLost;
 		auto const wait = m_GPUFrameManager.Snapshot(points);
 		gate.unlock();
-		return GPUFrameManager::WaitPoints(wait, timeoutNs);
+		auto const status = GPUFrameManager::WaitPoints(wait, timeoutNs);
+		GS_EVENT("poll direct=%llu compute=%llu gen=%llu status=%u timeout=%llu",
+			gs_trace::id(points.Value(EGPUQueueType::eDirect)), gs_trace::id(points.Value(EGPUQueueType::eCompute)),
+			gs_trace::id(points.generation), static_cast<unsigned>(status), gs_trace::id(timeoutNs));
+		return status;
 	}
 
 	HRESULT RenderBackend_D3D12::WaitGraphQueue(EGPUQueueType consumer, EGPUQueueType producer, uint64_t value)
@@ -635,7 +649,9 @@ namespace graphics_backend
 			{
 				graph_probe::Span contextWait(CA_GRAPH_STAGE("contextWait"));
 				graph_probe::Span wait(CA_GRAPH_STAGE("slotWait"));
+				GS_EVENT("slotwait phase=0");
 				status = GPUFrameManager::WaitPoints(target, static_cast<uint64_t>(remaining));
+				GS_EVENT("slotwait phase=1 status=%u", static_cast<unsigned>(status));
 			}
 			gate.lock();
 			if (status == GPUWaitStatus::Timeout) ThrowIfFailed(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
@@ -659,6 +675,24 @@ namespace graphics_backend
 		}
 
 		std::unique_lock gate(m_GraphSubmissionMutex);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		gs_trace::generation.store(m_GraphGeneration);
+#endif
+		GS_BEGIN("device=%llu gen=%llu slot=0 graph=%llu deferred=%u",
+			gs_trace::id(m_Device.Get()), gs_trace::id(m_GraphGeneration), gs_trace::id(graph.get()), unsigned(deferred));
+#ifdef CA_SHADER_LIFETIME_PROBES
+		struct TraceEnd
+		{
+			GraphSubmissionResult const& result;
+			~TraceEnd()
+			{
+				GS_EVENT("end status=%u error=%u direct=%llu compute=%llu",
+					static_cast<unsigned>(result.status), static_cast<unsigned>(result.error),
+					gs_trace::id(result.points.Value(EGPUQueueType::eDirect)),
+					gs_trace::id(result.points.Value(EGPUQueueType::eCompute)));
+			}
+		} const traceEnd{result};
+#endif
 		auto memoryMutation = m_MemoryStats.Mutate();
 		graph_probe::Span call(graph_probe::Role(graph), graph.get());
 		graph_probe::Span phase(CA_GRAPH_STAGE("validate"));
@@ -709,6 +743,7 @@ namespace graphics_backend
 			phase.Next(CA_GRAPH_STAGE("slot"));
 			operation = GraphError::Wait;
 			auto frameContext = AcquireGraphSlot(deferred || borrowed, gate);
+			GS_EVENT("slot slot=%llu", gs_trace::id(frameContext.get()));
 			result.points.owner = reinterpret_cast<uintptr_t>(this);
 			result.points.generation = m_GraphGeneration;
 			result.deferred = deferred && !borrowed;

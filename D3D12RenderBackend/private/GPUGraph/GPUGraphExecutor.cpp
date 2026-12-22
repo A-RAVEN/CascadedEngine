@@ -5,6 +5,7 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 	failAfterShaderSubmission = true;
 }
 #endif
+#include "../../../Tools/GpuSyncTrace.h"
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
@@ -26,6 +27,89 @@ namespace graphics_backend
 	// ===================== vulkan-gpu-queries 任务 2.1：计时的私有辅助 =====================
 	// 名称规则（design D3）：渲染 pass 取 RenderPass::GetName()，无效时 render[<原始序号>]；
 	// 计算 pass 没有名字，用 compute[<原始序号>]。
+#ifdef CA_SHADER_LIFETIME_PROBES
+	namespace
+	{
+		thread_local unsigned traceBatch;
+		thread_local unsigned traceOrder;
+		std::atomic<unsigned long long> traceSubmission{0};
+
+		unsigned long long TraceObject(BufferHandle const& handle)
+		{
+			return handle.IsIntternal() ? gs_trace::id(handle.GetKey().GetHash())
+				: gs_trace::id(handle.GetExternalManagedBuffer().get());
+		}
+
+		unsigned long long TraceObject(ImageHandle const& handle)
+		{
+			if (handle.IsIntternal()) return gs_trace::id(handle.GetKey().GetHash());
+			if (handle.GetType() == ImageHandle::ImageType::Backbuffer)
+				return gs_trace::id(handle.GetWindowHandle().get());
+			return gs_trace::id(handle.GetExternalManagedTexture().get());
+		}
+
+		void TraceBinding(ID3D12GraphicsCommandList7* cmd, D3D12GraphLocalResourceManager& resources,
+			BufferHandle const& handle, ID3D12Resource* native, EResourceUsage usage, bool write,
+			uint64_t offset = 0, uint64_t size = 0, unsigned stages = 0)
+		{
+			if (!gs_trace::enabled() || !native) return;
+			auto const placement = handle.IsIntternal() ? resources.Placement(handle) : GraphPlacement{};
+			GS_EVENT("bind cmd=%llu res=%llu obj=%llu batch=%u seq=%u kind=1 internal=%u cycle=%llu heap=%llu begin=%llu end=%llu usage=%u write=%u offset=%llu size=%llu stages=%u",
+				gs_trace::id(cmd), gs_trace::id(native), TraceObject(handle), traceBatch, ++traceOrder,
+				unsigned(handle.IsIntternal()), gs_trace::id(placement.cycle), gs_trace::id(placement.heap),
+				gs_trace::id(placement.begin), gs_trace::id(placement.end), static_cast<unsigned>(usage), unsigned(write),
+				gs_trace::id(offset), gs_trace::id(size ? size : native->GetDesc().Width - offset), stages);
+		}
+
+		void TraceBinding(ID3D12GraphicsCommandList7* cmd, D3D12GraphLocalResourceManager& resources,
+			ImageHandle const& handle, ID3D12Resource* native, EResourceUsage usage, bool write,
+			GPUTextureView const& view, unsigned stages = 0)
+		{
+			if (!gs_trace::enabled() || !native) return;
+			auto const placement = handle.IsIntternal() ? resources.Placement(handle) : GraphPlacement{};
+			GS_EVENT("bind cmd=%llu res=%llu obj=%llu batch=%u seq=%u kind=2 internal=%u cycle=%llu heap=%llu begin=%llu end=%llu usage=%u write=%u mip=%u mips=%u layer=%u layers=%u aspect=%u stages=%u",
+				gs_trace::id(cmd), gs_trace::id(native), TraceObject(handle), traceBatch, ++traceOrder,
+				unsigned(handle.IsIntternal()), gs_trace::id(placement.cycle), gs_trace::id(placement.heap),
+				gs_trace::id(placement.begin), gs_trace::id(placement.end), static_cast<unsigned>(usage), unsigned(write),
+				view.baseMip, view.mipCount, view.baseLayer, view.layerCount, static_cast<unsigned>(view.aspect), stages);
+		}
+
+		void TraceShaderBindings(ID3D12GraphicsCommandList7* cmd, D3D12GraphLocalResourceManager& resources,
+			GPUResourceBindingInstance const& instance)
+		{
+			if (!gs_trace::enabled()) return;
+			auto const& info = instance.GetBindingInfo();
+			for (auto const& element : info.bufferBindings)
+				for (auto const& handle : element.bindings)
+					if (handle.IsValid())
+						TraceBinding(cmd, resources, handle, resources.GetBufferD3D12Resource(handle),
+							element.bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource,
+							element.bindingInfo.isUAV(), 0, 0,
+							static_cast<unsigned>(element.usingStages));
+			for (auto const& element : info.imageBindings)
+				for (auto const& binding : element.bindings)
+					if (binding.image.IsValid())
+						TraceBinding(cmd, resources, binding.image, resources.GetImageD3D12Resource(binding.image),
+							element.bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource,
+							element.bindingInfo.isUAV(), binding.textureView,
+							static_cast<unsigned>(element.usingStages));
+		}
+
+		void TraceBarrier(ID3D12GraphicsCommandList7* cmd, D3D12_BUFFER_BARRIER const& b)
+		{
+			GS_EVENT("barrier cmd=%llu res=%llu src=%llu dst=%llu before=%llu after=%llu batch=%u seq=%u kind=1 offset=%llu size=%llu",
+				gs_trace::id(cmd), gs_trace::id(b.pResource), gs_trace::id(uint32_t(b.SyncBefore)), gs_trace::id(uint32_t(b.SyncAfter)),
+				gs_trace::id(uint32_t(b.AccessBefore)), gs_trace::id(uint32_t(b.AccessAfter)), traceBatch, ++traceOrder,
+				gs_trace::id(b.Offset), gs_trace::id(b.Size));
+		}
+	}
+#define GS_BIND(...) TraceBinding(__VA_ARGS__)
+#define GS_SHADER_BIND(...) TraceShaderBindings(__VA_ARGS__)
+#else
+#define GS_BIND(...) ((void)0)
+#define GS_SHADER_BIND(...) ((void)0)
+#endif
+
 	namespace
 	{
 		class BufferUploadRecordingError : public std::runtime_error
@@ -745,6 +829,7 @@ namespace graphics_backend
 				}
 				stagingBuffer->Unmap(0, nullptr);
 				pCommandList->CopyBufferRegion(targetBuffer, 0, stagingBuffer, 0, size);
+				GS_BIND(pCommandList, resourceManager, bufferHandle, targetBuffer, EResourceUsage::eCopy, true, 0, size);
 #ifdef CA_SHADER_LIFETIME_PROBES
 				alias_probe::Record(pCommandList, "ccopy", targetBuffer);
 				if (alias_probe::Mode("record")) throw BufferUploadRecordingError("Injected alias recording failure");
@@ -768,7 +853,11 @@ namespace graphics_backend
 				CD3DX12_BARRIER_GROUP toCopyDestBarrierGroup(toCopyDestBarriers.size(), toCopyDestBarriers.data());
 				pCommandList->Barrier(1, &toCopyDestBarrierGroup);
 #ifdef CA_SHADER_LIFETIME_PROBES
-				for (auto const& b : toCopyDestBarriers) alias_probe::Record(pCommandList, "cbegin", b.pResource);
+				for (auto const& b : toCopyDestBarriers)
+				{
+					TraceBarrier(pCommandList, b);
+					alias_probe::Record(pCommandList, "cbegin", b.pResource);
+				}
 #endif
 
 				CBufferCopyInitialize(pCommandList, linearMemoryManager, resourceManager);
@@ -777,7 +866,11 @@ namespace graphics_backend
 				CD3DX12_BARRIER_GROUP toCBufferBarrierGroup(toCBufferBarriers.size(), toCBufferBarriers.data());
 				pCommandList->Barrier(1, &toCBufferBarrierGroup);
 #ifdef CA_SHADER_LIFETIME_PROBES
-				for (auto const& b : toCBufferBarriers) alias_probe::Record(pCommandList, "cend", b.pResource);
+				for (auto const& b : toCBufferBarriers)
+				{
+					TraceBarrier(pCommandList, b);
+					alias_probe::Record(pCommandList, "cend", b.pResource);
+				}
 #endif
 			}
 		}
@@ -821,6 +914,9 @@ namespace graphics_backend
 				CD3DX12_BARRIER_GROUP group(1, &flush);
 				pCommandList->Barrier(1, &group);
 #ifdef CA_SHADER_LIFETIME_PROBES
+				GS_EVENT("barrier cmd=%llu res=0 src=%llu dst=%llu before=%llu after=%llu batch=%u seq=%u kind=0",
+					gs_trace::id(pCommandList), gs_trace::id(flush.SyncBefore), gs_trace::id(flush.SyncAfter),
+					gs_trace::id(flush.AccessBefore), gs_trace::id(flush.AccessAfter), traceBatch, ++traceOrder);
 				alias_probe::Record(pCommandList, "global");
 #endif
 			}
@@ -851,10 +947,19 @@ namespace graphics_backend
 				pCommandList->Barrier(barrierGroups.size(), barrierGroups.data());
 #ifdef CA_SHADER_LIFETIME_PROBES
 				for (auto const& b : images)
+				{
+					GS_EVENT("barrier cmd=%llu res=%llu src=%llu dst=%llu before=%llu after=%llu batch=%u seq=%u kind=2 old=%llu new=%llu flags=%u mip=%u mips=%u layer=%u layers=%u plane=%u planes=%u",
+						gs_trace::id(pCommandList), gs_trace::id(b.pResource), gs_trace::id(uint32_t(b.SyncBefore)), gs_trace::id(uint32_t(b.SyncAfter)),
+						gs_trace::id(uint32_t(b.AccessBefore)), gs_trace::id(uint32_t(b.AccessAfter)), traceBatch, ++traceOrder,
+						gs_trace::id(uint32_t(b.LayoutBefore)), gs_trace::id(uint32_t(b.LayoutAfter)), static_cast<unsigned>(b.Flags),
+						b.Subresources.IndexOrFirstMipLevel, b.Subresources.NumMipLevels, b.Subresources.FirstArraySlice,
+						b.Subresources.NumArraySlices, b.Subresources.FirstPlane, b.Subresources.NumPlanes);
 					alias_probe::Record(pCommandList, b.LayoutBefore == D3D12_BARRIER_LAYOUT_UNDEFINED ?
 						"activate" : "layout", b.pResource);
+				}
 				for (auto const& b : buffers)
 				{
+					TraceBarrier(pCommandList, b);
 					split_probe::Record(pCommandList, split_probe::Kind::Barrier, b.pResource, b);
 					alias_probe::Record(pCommandList, "buffer", b.pResource);
 				}
@@ -1267,6 +1372,10 @@ namespace graphics_backend
 	struct ExternalGraphAccess
 	{
 		GPUResourceAccess* access;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		ID3D12Resource* native = nullptr;
+		unsigned long long object = 0;
+#endif
 		EGPUQueueTypeFlags writers;
 		EGPUQueueTypeFlags readers;
 	};
@@ -1295,7 +1404,8 @@ namespace graphics_backend
 	{
 		auto const writer = access.Dependencies(false);
 		auto const all = access.Dependencies(true);
-		ExternalGraphAccess record{ &access, EGPUQueueType::eNone, EGPUQueueType::eNone };
+		ExternalGraphAccess record{};
+		record.access = &access;
 		uint64_t directWait = 0;
 		uint64_t computeWait = 0;
 		auto const* previous = &cachedState;
@@ -1348,6 +1458,13 @@ namespace graphics_backend
 				if (use.Empty()) return;
 				item.access->Publish(conflicts, use);
 				graph_dependency::Publish(item.access, use);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
+					if (auto const value = use.Value(queue))
+						GS_EVENT("publish obj=%llu res=%llu q=%u value=%llu gen=%llu write=%u",
+							item.object, gs_trace::id(item.native), static_cast<unsigned>(queue),
+							gs_trace::id(value), gs_trace::id(use.generation), unsigned(conflicts));
+#endif
 			};
 
 			publish(item.writers, true);
@@ -1520,6 +1637,13 @@ namespace graphics_backend
 			GPUCompletionSet const dependencies = graphAccess
 				? TrackExternalAccess(*graphAccess, cachedState, usageRanges, executionBatchs, trackedAccesses)
 				: GPUCompletionSet{};
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (graphAccess && gs_trace::enabled())
+			{
+				trackedAccesses.back().native = resourceManager.GetImageD3D12Resource(image);
+				trackedAccesses.back().object = TraceObject(image);
+			}
+#endif
 
 			//Iterate Resource Ranges, Add barriers for each batch
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
@@ -1680,6 +1804,13 @@ namespace graphics_backend
 				auto* pBuffer = buffer.GetBufferPtr<D3DBufferObject>();
 				cachedState = pBuffer->GetResourceState();
 				dependencies = TrackExternalAccess(pBuffer->GraphAccess(), cachedState, usageRanges, executionBatchs, trackedAccesses);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				if (gs_trace::enabled())
+				{
+					trackedAccesses.back().native = resourceManager.GetBufferD3D12Resource(buffer);
+					trackedAccesses.back().object = TraceObject(buffer);
+				}
+#endif
 			}
 			//Iterate Resource Ranges, Add barriers for each batch
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
@@ -1868,6 +1999,7 @@ namespace graphics_backend
 				if (waitingFenceID == 0 && externalWaitPoint == 0 && commands.empty() && signalFenceID == 0) return;
 				frame.BeginSubmission(queueType);
 #ifdef CA_SHADER_LIFETIME_PROBES
+				auto const submission = gs_trace::enabled() ? ++traceSubmission : 0;
 				split_probe::Submit(*this, queueType);
 #endif
 				if (externalWaitPoint != 0)
@@ -1881,6 +2013,9 @@ namespace graphics_backend
 				{
 					graph_probe::Span dependency(CA_GRAPH_STAGE("queueWait"));
 					HRESULT const hr = queue->Wait(waitFence, waitingFenceID);
+					GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=0 queue=%llu submit=%llu",
+						static_cast<unsigned>(queueType), gs_trace::id(waitFence), gs_trace::generation.load(),
+						gs_trace::id(waitingFenceID), unsigned(SUCCEEDED(hr)), gs_trace::id(queue), submission);
 #ifdef CA_SHADER_LIFETIME_PROBES
 					alias_probe::Queue(queueType, SUCCEEDED(hr) ? "wait" : "waitFailed", waitingFenceID);
 #endif
@@ -1892,6 +2027,13 @@ namespace graphics_backend
 					graph_probe::Span dispatch(CA_GRAPH_STAGE("dispatch"));
 					queue->ExecuteCommandLists(static_cast<UINT>(commands.size()), (ID3D12CommandList *const*)commands.data());
 #ifdef CA_SHADER_LIFETIME_PROBES
+					if (gs_trace::enabled())
+					{
+						unsigned order = 0;
+						for (auto* cmd : commands)
+							GS_EVENT("list q=%u submit=%llu cmd=%llu order=%u queue=%llu",
+								static_cast<unsigned>(queueType), submission, gs_trace::id(cmd), order++, gs_trace::id(queue));
+					}
 					if (!alias_probe::mode.empty())
 						for (auto* cmd : commands) alias_probe::Queue(queueType, "execute", 0, alias_probe::List(cmd));
 #endif
@@ -1913,6 +2055,9 @@ namespace graphics_backend
 						alias_probe::Mode("signal") ? E_FAIL :
 #endif
 						queue->Signal(fence, signalFenceID);
+					GS_EVENT("signal q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=0 queue=%llu submit=%llu",
+						static_cast<unsigned>(queueType), gs_trace::id(fence), gs_trace::generation.load(),
+						gs_trace::id(signalFenceID), unsigned(SUCCEEDED(hr)), gs_trace::id(queue), submission);
 #ifdef CA_SHADER_LIFETIME_PROBES
 					alias_probe::Queue(queueType, SUCCEEDED(hr) ? "signal" : "signalFailed", signalFenceID);
 #endif
@@ -2355,6 +2500,8 @@ namespace graphics_backend
 							TranslateClearColor(config.clearValue, rtDesc.BeginningAccess.Clear.ClearValue.Color);
 						}
 						colorAttachments.push_back(rtDesc);
+						GS_BIND(pCommand, resourceManager, imageHandle, resourceManager.GetImageD3D12Resource(imageHandle),
+							EResourceUsage::eRenderTarget, true, defaultImageView);
 					}
 					if (pass.HasDepthAttachment())
 					{
@@ -2369,6 +2516,8 @@ namespace graphics_backend
 
 						auto dsvDesc = DepthAttachment(resourceManager.GetImageD3D12Resource(imageHandle)->GetDesc().Format, config);
 						dsvDesc.cpuDescriptor = dsv.CPUHandle();
+						GS_BIND(pCommand, resourceManager, imageHandle, resourceManager.GetImageD3D12Resource(imageHandle),
+							EResourceUsage::eDepthStencilTarget, true, defaultImageView);
 						pCommand->BeginRenderPass(colorAttachments.size(), colorAttachments.data(), &dsvDesc, D3D12_RENDER_PASS_FLAG_NONE);
 					}
 					else
@@ -2396,6 +2545,7 @@ namespace graphics_backend
 						{
 							pCommand->SetGraphicsRootDescriptorTable(resourceHeapID
 								, batchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle());
+							GS_SHADER_BIND(pCommand, resourceManager, *batchData.pResourceBindingInstance);
 						}
 						if (hasSamplerHeap)
 						{
@@ -2426,6 +2576,7 @@ namespace graphics_backend
 #ifdef CA_SHADER_LIFETIME_PROBES
 								split_probe::Record(pCommand, split_probe::Kind::Vertex, pBufferResource);
 #endif
+								GS_BIND(pCommand, resourceManager, bufferHandle, pBufferResource, EResourceUsage::eVertexInput, false);
 								D3D12_VERTEX_BUFFER_VIEW& view = vertexBufferViews[vbid];
 								view.BufferLocation = pBufferResource->GetGPUVirtualAddress();
 								view.SizeInBytes = pBufferResource->GetDesc().Width;
@@ -2455,6 +2606,8 @@ namespace graphics_backend
 							bufferView.SizeInBytes = static_cast<UINT>((std::min<UINT64>)(width - offset, UINT_MAX));
 							bufferView.Format = indexBufferData.indexBufferType == EIndexBufferType::e16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
 							pCommand->IASetIndexBuffer(&bufferView);
+							GS_BIND(pCommand, resourceManager, indexBufferData.indexBufferHandle, pBufferResource,
+								EResourceUsage::eIndexInput, false, offset, bufferView.SizeInBytes);
 							pCommand->DrawIndexedInstanced(drawInfo.indexCount, drawInfo.instanceCount, drawInfo.indexOffset, drawInfo.vertexOffset, drawInfo.firstInstanceID);
 						}
 						else
@@ -2464,6 +2617,8 @@ namespace graphics_backend
 							alias_probe::Record(pCommand, "draw");
 #endif
 						}
+						GS_EVENT("draw cmd=%llu batch=%u seq=%u pass=%u",
+							gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(rasterPassID));
 					}
 				}
 
@@ -2512,6 +2667,7 @@ namespace graphics_backend
 						{
 							pCommand->SetComputeRootDescriptorTable(resourceHeapID
 								, dispatchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle());
+							GS_SHADER_BIND(pCommand, resourceManager, *dispatchData.pResourceBindingInstance);
 						}
 						if (hasSamplerHeap)
 						{
@@ -2520,6 +2676,8 @@ namespace graphics_backend
 						}
 					}
 					pCommand->Dispatch(dispatchInfo.x, dispatchInfo.y, dispatchInfo.z);
+					GS_EVENT("dispatch cmd=%llu batch=%u seq=%u pass=%u",
+						gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(computePassID));
 #ifdef CA_SHADER_LIFETIME_PROBES
 					alias_probe::Record(pCommand, "dispatch");
 #endif
@@ -2578,6 +2736,8 @@ namespace graphics_backend
 					if (UpdateSubresources(pCommand, pImageResource, stagingBuffer, 0,
 						subresourceNum, totalBytes, &layouts, &numRows, &rowSizeInBytes, &subresourceData) == 0)
 						ThrowIfFailed(E_FAIL);
+					GS_BIND(pCommand, resourceManager, targetImageHandle, pImageResource, EResourceUsage::eCopy,
+						true, GPUTextureView::CreateDefaultForRenderTarget());
 				}
 				for (auto& bufferUploads : transferPass.m_BufferDataUploads)
 				{
@@ -2602,6 +2762,8 @@ namespace graphics_backend
 
 					auto const range = linearMemoryManager.StageBufferUpload(pData, dataRef.dataSize);
 					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, range.resource, range.offset, range.size);
+					GS_BIND(pCommand, resourceManager, targetBufferHandle, pBufferResource,
+						EResourceUsage::eCopy, true, dataRef.dstOffset, range.size);
 #ifdef CA_SHADER_LIFETIME_PROBES
 					split_probe::Record(pCommand, split_probe::Kind::Copy, pBufferResource);
 					alias_probe::Record(pCommand, "upload", pBufferResource);
@@ -2706,6 +2868,8 @@ namespace graphics_backend
 			try
 			{
 #ifdef CA_SHADER_LIFETIME_PROBES
+				traceBatch = executeBatchID;
+				traceOrder = 0;
 				split_probe::trace.batch = alias_probe::batch = executeBatchID;
 #endif
 				batchContext.Record(pBackend
