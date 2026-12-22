@@ -1,0 +1,51 @@
+{
+  "b5normal-TestDeferredGraphQueues": {
+    "duration_ms": 81,
+    "exit_code": 0,
+    "name": "TestDeferredGraphQueues",
+    "processExit": 0,
+    "status": "pass"
+  },
+  "b5normal-TestDeferredGraphTransfers": {
+    "duration_ms": 35,
+    "exit_code": 0,
+    "name": "TestDeferredGraphTransfers",
+    "processExit": 0,
+    "status": "pass"
+  },
+  "b5normal-TestGraphKernels": {
+    "duration_ms": 56,
+    "exit_code": 0,
+    "name": "TestGraphKernels",
+    "processExit": 0,
+    "status": "pass"
+  },
+  "b5normal-TestGraphTransfers": {
+    "duration_ms": 38,
+    "exit_code": 0,
+    "name": "TestGraphTransfers",
+    "processExit": 0,
+    "status": "pass"
+  },
+  "b5normal-TestOrdinaryGraphRetirement": {
+    "duration_ms": 39,
+    "exit_code": 0,
+    "name": "TestOrdinaryGraphRetirement",
+    "processExit": 0,
+    "status": "pass"
+  },
+  "d3d12-TestExternalTextureTransfer-on": {
+    "duration_ms": 107,
+    "exit_code": 0,
+    "name": "TestExternalTextureTransfer",
+    "processExit": 0,
+    "status": "pass"
+  },
+  "d3d12-TestGPUMemoryStatistics-on": {
+    "duration_ms": 500,
+    "exit_code": 0,
+    "name": "TestGPUMemoryStatistics",
+    "processExit": 0,
+    "status": "pass"
+  }
+}

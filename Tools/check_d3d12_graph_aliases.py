@@ -7,7 +7,7 @@ import check_gpu_memory as memory
 import run_gpu_regression as regression
 
 CASES = ('forward', 'reverse', 'same', 'texture', 'invalid', 'discard',
-         'depthLoad', 'depthDiscard', 'independent', 'fallback', 'allocation', 'record', 'signal', 'tail')
+         'depthLoad', 'depthDiscard', 'independent', 'fallback', 'allocation', 'commitFailure', 'cycle', 'record', 'signal', 'tail')
 
 
 def run(exe, folder, name, stats):
@@ -58,13 +58,13 @@ def verify(rows, mode, stats):
         require(len(matched) == 1, f'expected one {tag} {fields}')
         return matched[0]
 
-    one('controls', intervals=1, queues=1, split=1, depthStencil=1)
+    one('controls', intervals=1, queues=1, split=1, depthStencil=1, history=1, discardDraw=1)
     one('stats', enabled=int(stats))
     result = one('result', mode=mode)
     queue = select('queue')
     require(len({(e['queue'], e['range']) for e in queue if e['action'] == 'execute'}) ==
             result['submits'], 'wrong submission count')
-    failed = mode in ('allocation', 'record', 'signal', 'tail', 'invalid', 'discard', 'depthLoad', 'depthDiscard')
+    failed = mode in ('allocation', 'commitFailure', 'record', 'signal', 'tail', 'invalid', 'discard', 'depthLoad', 'depthDiscard')
     require(bool(select('publish')) == (not failed), 'external state publication')
     if failed:
         if mode in ('signal', 'tail'):
@@ -80,9 +80,10 @@ def verify(rows, mode, stats):
                         all(e['list'] not in executed for e in select('op', batch=2)), 'incorrect partial prefix')
         else:
             require(not queue and not result['submits'], 'expected zero submission')
-            if mode == 'allocation':
+            if mode in ('allocation', 'commitFailure'):
                 plan = one('plan', reuse=1, safe=0)
                 fault = one('allocation', attempt=2, bad_alloc=1)
+                require(fault.get('virtualComplete', 0) == int(mode == 'commitFailure'), 'wrong failure point')
                 old = one('binding', first=1, kind=0)
                 new = one('binding', first=2, kind=0)
                 lo, hi = max(old['begin'], new['begin']), min(old['end'], new['end'])
@@ -94,6 +95,10 @@ def verify(rows, mode, stats):
                 require(select('op', action='ccopy'), 'injection did not reach recording')
         return dict(submissions=result['submits'], outcome=mode)
 
+    if mode == 'cycle':
+        for index in range(3):
+            cycle = one('cycle', step=index, allocations=2-index, bindings=2-index)
+            require(cycle['bytes'] == cycle['expected'], 'physical allocation inherited an old peak')
     plans = select('plan')
     if mode == 'fallback':
         require(len(plans) == 2 and plans[0]['reuse'] and not plans[0]['safe'] and plans[0]['edges'] and
@@ -142,12 +147,13 @@ def verify(rows, mode, stats):
 
     source = 'K' if mode == 'reverse' else 'D'
     dest = 'D' if mode in ('reverse', 'texture', 'same') else 'K'
-    producer = positions('dispatch' if source == 'K' else 'upload', batch=1, queue=source)
+    producer = (positions('dispatch', batch=1, queue=source) if source == 'K' else
+                positions('upload', batch=1, queue=source, id=old['id']))
     require(producer and old['queue'] == source, 'old resource queue')
     first = min(i for i, e in enumerate(timeline) if e.get('batch') == 2)
     require(all(b['queue'] == dest for b in outputs) and timeline[first]['queue'] == dest, 'first consumer')
     waits = positions('wait')
-    if mode in ('forward', 'reverse'):
+    if mode in ('forward', 'reverse', 'cycle'):
         prefix = positions('dispatch' if dest == 'K' else 'upload', queue=dest, batch=1)
         signal = positions('signal', queue=source)
         wait = positions('wait', queue=dest)

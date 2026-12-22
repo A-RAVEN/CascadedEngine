@@ -2885,6 +2885,10 @@ namespace graphics_backend
 		auto& aliasesdMemoryAllocator = frameBoundResourceManager.GetAliasedMemoryAllocator();
 
 		m_LocalResourceManager.SetAllocator(&aliasesdMemoryAllocator);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (alias_probe::Mode("cycle") && !TestAliasAllocatorCycles(GetApp()))
+			throw std::runtime_error("alias allocator cycle mismatch");
+#endif
 		//收集当前图中所有的资源
 		//并注册到m_LocalResourceManager中
 		//整理每个pass的读写状态

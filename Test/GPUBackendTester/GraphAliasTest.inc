@@ -7,7 +7,7 @@ void TestGraphAlias(TestContext& ctx)
 	auto begin = reinterpret_cast<void(*)(char const*)>(GetProcAddress(module, "BeginAliasProbe"));
 	auto planner = reinterpret_cast<bool(*)()>(GetProcAddress(module, "TestAliasPlans"));
 	require(ctx.backendName == "d3d12" && begin && planner && planner(), "alias planner controls failed");
-	std::cout << "[alias] controls intervals=1 queues=1 split=1 depthStencil=1" << std::endl;
+	std::cout << "[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1" << std::endl;
 	auto& backend = *ctx.pGPUBackend;
 	auto scheduler = ctx.pThreadManager->NewScheduler();
 	auto graph = castl::make_shared<GPUGraph>();
@@ -122,7 +122,7 @@ void TestGraphAlias(TestContext& ctx)
 	begin("");
 	std::cout << "[alias] result mode=" << mode << " status=" << int(result.status) << " error=" << int(result.error)
 		<< " submits=" << result.submissions << " mask=" << result.submittedMask << " signaled=" << result.signaledMask << std::endl;
-	if (mode == "allocation")
+	if (mode == "allocation" || mode == "commitFailure")
 	{
 		require(result.status == GraphStatus::Failed && result.error == GraphError::Acquire &&
 			!result.submissions && !result.submittedMask && !result.signaledMask && !result.completedMask &&

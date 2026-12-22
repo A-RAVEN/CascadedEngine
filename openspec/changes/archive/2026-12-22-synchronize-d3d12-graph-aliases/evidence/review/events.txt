@@ -1,0 +1,708 @@
+== allocation ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=0 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] allocation attempt=2 bad_alloc=1
+[alias] result mode=allocation status=5 error=7 submits=0 mask=0 signaled=0
+[alias] PASS mode=allocation
+
+== commitFailure ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=0 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] allocation attempt=2 bad_alloc=1 virtualComplete=1
+[alias] result mode=commitFailure status=5 error=7 submits=0 mask=0 signaled=0
+[alias] PASS mode=commitFailure
+
+== cycle ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] cycle step=0 allocations=2 bytes=327680 expected=327680 bindings=2
+[alias] cycle step=1 allocations=1 bytes=65536 expected=65536 bindings=1
+[alias] cycle step=2 allocations=0 bytes=0 expected=0 bindings=0
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=signal value=1 list=0
+[alias] queue range=2 queue=K action=wait value=1 list=0
+[alias] queue range=2 queue=K action=execute value=0 list=5
+[alias] queue range=2 queue=K action=execute value=0 list=7
+[alias] queue range=2 queue=K action=execute value=0 list=6
+[alias] queue range=2 queue=K action=signal value=1 list=0
+[alias] queue range=3 queue=D action=wait value=1 list=0
+[alias] queue range=3 queue=D action=execute value=0 list=8
+[alias] queue range=3 queue=D action=execute value=0 list=9
+[alias] publish success=1
+[alias] result mode=cycle status=3 error=0 submits=4 mask=3 signaled=3
+[alias] memory bytes=327680 bindings=5 reused=3
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=cycle
+
+== depthDiscard ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] result mode=depthDiscard status=2 error=8 submits=0 mask=0 signaled=0
+[alias] PASS mode=depthDiscard
+
+== depthLoad ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] result mode=depthLoad status=2 error=8 submits=0 mask=0 signaled=0
+[alias] PASS mode=depthLoad
+
+== discard ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] result mode=discard status=2 error=8 submits=0 mask=0 signaled=0
+[alias] PASS mode=discard
+
+== fallback ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=0 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] plan reuse=0 safe=1 edges=0
+[alias] binding id=1 kind=0 heap=1 cycle=3 base=65536 bytes=524288 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=3 base=65536 bytes=524288 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=3 base=65536 bytes=524288 begin=393216 end=458752 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=3 base=65536 bytes=524288 begin=458752 end=524288 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=3 base=65536 bytes=524288 begin=524288 end=589824 first=2 queue=K direct=0 compute=2
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=K action=execute value=0 list=5
+[alias] queue range=1 queue=K action=execute value=0 list=7
+[alias] queue range=1 queue=K action=execute value=0 list=6
+[alias] queue range=1 queue=K action=signal value=1 list=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=2 queue=D action=wait value=1 list=0
+[alias] queue range=2 queue=D action=execute value=0 list=8
+[alias] queue range=2 queue=D action=execute value=0 list=9
+[alias] publish success=1
+[alias] result mode=fallback status=3 error=0 submits=3 mask=3 signaled=3
+[alias] memory bytes=524288 bindings=5 reused=0
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=fallback
+
+== forward ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=signal value=1 list=0
+[alias] queue range=2 queue=K action=wait value=1 list=0
+[alias] queue range=2 queue=K action=execute value=0 list=5
+[alias] queue range=2 queue=K action=execute value=0 list=7
+[alias] queue range=2 queue=K action=execute value=0 list=6
+[alias] queue range=2 queue=K action=signal value=1 list=0
+[alias] queue range=3 queue=D action=wait value=1 list=0
+[alias] queue range=3 queue=D action=execute value=0 list=8
+[alias] queue range=3 queue=D action=execute value=0 list=9
+[alias] publish success=1
+[alias] result mode=forward status=3 error=0 submits=4 mask=3 signaled=3
+[alias] memory bytes=327680 bindings=5 reused=3
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=forward
+
+== forward-off ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=0
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=signal value=1 list=0
+[alias] queue range=2 queue=K action=wait value=1 list=0
+[alias] queue range=2 queue=K action=execute value=0 list=5
+[alias] queue range=2 queue=K action=execute value=0 list=7
+[alias] queue range=2 queue=K action=execute value=0 list=6
+[alias] queue range=2 queue=K action=signal value=1 list=0
+[alias] queue range=3 queue=D action=wait value=1 list=0
+[alias] queue range=3 queue=D action=execute value=0 list=8
+[alias] queue range=3 queue=D action=execute value=0 list=9
+[alias] publish success=1
+[alias] result mode=forward status=3 error=0 submits=4 mask=3 signaled=3
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=forward
+
+== independent ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=0 safe=1 edges=0
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=524288 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=524288 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=524288 begin=393216 end=458752 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=524288 begin=458752 end=524288 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=524288 begin=524288 end=589824 first=2 queue=K direct=0 compute=2
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=K action=execute value=0 list=5
+[alias] queue range=1 queue=K action=execute value=0 list=7
+[alias] queue range=1 queue=K action=execute value=0 list=6
+[alias] queue range=1 queue=K action=signal value=1 list=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=2 queue=D action=wait value=1 list=0
+[alias] queue range=2 queue=D action=execute value=0 list=8
+[alias] queue range=2 queue=D action=execute value=0 list=9
+[alias] publish success=1
+[alias] result mode=independent status=3 error=0 submits=3 mask=3 signaled=3
+[alias] memory bytes=524288 bindings=5 reused=0
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=independent
+
+== invalid ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] result mode=invalid status=2 error=8 submits=0 mask=0 signaled=0
+[alias] PASS mode=invalid
+
+== record ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] result mode=record status=5 error=10 submits=0 mask=0 signaled=0
+[alias] PASS mode=record
+
+== reverse ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=K direct=0 compute=1
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=D direct=3 compute=0
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=D direct=2 compute=0
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=D direct=2 compute=0
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=1
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=0
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=dispatch id=0
+[alias] op list=6 batch=2 action=dispatch id=0
+[alias] op list=7 batch=3 action=activate id=0
+[alias] op list=7 batch=3 action=buffer id=3
+[alias] op list=8 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=K action=signal value=1 list=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=2 queue=D action=wait value=1 list=0
+[alias] queue range=2 queue=D action=execute value=0 list=5
+[alias] queue range=2 queue=D action=execute value=0 list=6
+[alias] queue range=2 queue=D action=execute value=0 list=7
+[alias] queue range=2 queue=D action=execute value=0 list=8
+[alias] publish success=1
+[alias] result mode=reverse status=3 error=0 submits=3 mask=3 signaled=3
+[alias] memory bytes=327680 bindings=5 reused=3
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=reverse
+
+== reverse-off ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=0
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=K direct=0 compute=1
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=D direct=3 compute=0
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=D direct=2 compute=0
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=D direct=2 compute=0
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=1
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=0
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=dispatch id=0
+[alias] op list=6 batch=2 action=dispatch id=0
+[alias] op list=7 batch=3 action=activate id=0
+[alias] op list=7 batch=3 action=buffer id=3
+[alias] op list=8 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=K action=signal value=1 list=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=2 queue=D action=wait value=1 list=0
+[alias] queue range=2 queue=D action=execute value=0 list=5
+[alias] queue range=2 queue=D action=execute value=0 list=6
+[alias] queue range=2 queue=D action=execute value=0 list=7
+[alias] queue range=2 queue=D action=execute value=0 list=8
+[alias] publish success=1
+[alias] result mode=reverse status=3 error=0 submits=3 mask=3 signaled=3
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=reverse
+
+== same ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=D direct=1 compute=0
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=D direct=3 compute=0
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=D direct=2 compute=0
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=D direct=2 compute=0
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=cbegin id=2
+[alias] op list=1 batch=1 action=ccopy id=2
+[alias] op list=1 batch=1 action=cend id=2
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=2 batch=1 action=dispatch id=0
+[alias] op list=2 batch=1 action=upload id=1
+[alias] op list=3 batch=2 action=global id=0
+[alias] op list=3 batch=2 action=cbegin id=4
+[alias] op list=3 batch=2 action=cbegin id=5
+[alias] op list=3 batch=2 action=ccopy id=4
+[alias] op list=3 batch=2 action=ccopy id=5
+[alias] op list=3 batch=2 action=cend id=4
+[alias] op list=3 batch=2 action=cend id=5
+[alias] op list=3 batch=2 action=buffer id=0
+[alias] op list=3 batch=2 action=buffer id=3
+[alias] op list=4 batch=2 action=dispatch id=0
+[alias] op list=4 batch=2 action=dispatch id=0
+[alias] op list=5 batch=3 action=activate id=0
+[alias] op list=5 batch=3 action=buffer id=3
+[alias] op list=6 batch=3 action=draw id=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=2
+[alias] queue range=1 queue=D action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=execute value=0 list=5
+[alias] queue range=1 queue=D action=execute value=0 list=6
+[alias] publish success=1
+[alias] result mode=same status=3 error=0 submits=1 mask=1 signaled=1
+[alias] memory bytes=327680 bindings=5 reused=3
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=same
+
+== same-off ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=0
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=D direct=1 compute=0
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=D direct=3 compute=0
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=D direct=2 compute=0
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=D direct=2 compute=0
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=cbegin id=2
+[alias] op list=1 batch=1 action=ccopy id=2
+[alias] op list=1 batch=1 action=cend id=2
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=2 batch=1 action=dispatch id=0
+[alias] op list=2 batch=1 action=upload id=1
+[alias] op list=3 batch=2 action=global id=0
+[alias] op list=3 batch=2 action=cbegin id=4
+[alias] op list=3 batch=2 action=cbegin id=5
+[alias] op list=3 batch=2 action=ccopy id=4
+[alias] op list=3 batch=2 action=ccopy id=5
+[alias] op list=3 batch=2 action=cend id=4
+[alias] op list=3 batch=2 action=cend id=5
+[alias] op list=3 batch=2 action=buffer id=0
+[alias] op list=3 batch=2 action=buffer id=3
+[alias] op list=4 batch=2 action=dispatch id=0
+[alias] op list=4 batch=2 action=dispatch id=0
+[alias] op list=5 batch=3 action=activate id=0
+[alias] op list=5 batch=3 action=buffer id=3
+[alias] op list=6 batch=3 action=draw id=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=2
+[alias] queue range=1 queue=D action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=execute value=0 list=5
+[alias] queue range=1 queue=D action=execute value=0 list=6
+[alias] publish success=1
+[alias] result mode=same status=3 error=0 submits=1 mask=1 signaled=1
+[alias] pixel x=48 y=32 rgba=255,0,0,255
+[alias] pixel x=16 y=32 rgba=0,0,255,255
+[alias] PASS mode=same
+
+== signal ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=signalFailed value=1 list=0
+[alias] result mode=signal status=4 error=2 submits=2 mask=3 signaled=3
+[alias] retry rejected=1 held=completed bytes=327680
+[alias] PASS mode=signal
+
+== tail ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=3
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=327680 end=393216 first=1 queue=K direct=0 compute=1
+[alias] binding id=3 kind=0 heap=1 cycle=2 base=65536 bytes=327680 begin=65536 end=131072 first=2 queue=K direct=3 compute=2
+[alias] binding id=4 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=131072 end=196608 first=2 queue=K direct=0 compute=2
+[alias] binding id=5 kind=1 heap=1 cycle=2 base=65536 bytes=327680 begin=196608 end=262144 first=2 queue=K direct=0 compute=2
+[alias] edge old=1 new=3 begin=65536 end=131072
+[alias] edge old=1 new=4 begin=131072 end=196608
+[alias] edge old=1 new=5 begin=196608 end=262144
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=2 batch=1 action=cbegin id=2
+[alias] op list=2 batch=1 action=ccopy id=2
+[alias] op list=2 batch=1 action=cend id=2
+[alias] op list=2 batch=1 action=buffer id=0
+[alias] op list=3 batch=1 action=dispatch id=0
+[alias] op list=4 batch=1 action=upload id=1
+[alias] op list=5 batch=2 action=cbegin id=4
+[alias] op list=5 batch=2 action=cbegin id=5
+[alias] op list=5 batch=2 action=ccopy id=4
+[alias] op list=5 batch=2 action=ccopy id=5
+[alias] op list=5 batch=2 action=cend id=4
+[alias] op list=5 batch=2 action=cend id=5
+[alias] op list=5 batch=2 action=buffer id=3
+[alias] op list=5 batch=2 action=buffer id=0
+[alias] op list=6 batch=2 action=buffer id=3
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=7 batch=2 action=dispatch id=0
+[alias] op list=8 batch=3 action=activate id=0
+[alias] op list=8 batch=3 action=buffer id=3
+[alias] op list=9 batch=3 action=draw id=0
+[alias] queue range=1 queue=K action=execute value=0 list=2
+[alias] queue range=1 queue=K action=execute value=0 list=3
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=4
+[alias] queue range=1 queue=D action=signal value=1 list=0
+[alias] queue range=2 queue=K action=wait value=1 list=0
+[alias] queue range=2 queue=K action=execute value=0 list=5
+[alias] queue range=2 queue=K action=execute value=0 list=7
+[alias] queue range=2 queue=K action=execute value=0 list=6
+[alias] queue range=2 queue=K action=signal value=1 list=0
+[alias] queue range=3 queue=D action=wait value=1 list=0
+[alias] queue range=3 queue=D action=execute value=0 list=8
+[alias] queue range=3 queue=D action=execute value=0 list=9
+[alias] result mode=tail status=4 error=2 submits=4 mask=3 signaled=2
+[alias] retry rejected=1 held=unknown bytes=327680
+[alias] PASS mode=tail
+
+== texture ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=1
+[alias] plan reuse=1 safe=1 edges=2
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=262144 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=2 heap=1 cycle=2 base=65536 bytes=262144 begin=65536 end=131072 first=2 queue=D direct=4 compute=0
+[alias] binding id=3 kind=2 heap=1 cycle=2 base=65536 bytes=262144 begin=131072 end=196608 first=2 queue=D direct=3 compute=0
+[alias] edge old=1 new=2 begin=65536 end=131072
+[alias] edge old=1 new=3 begin=131072 end=196608
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=2 batch=1 action=upload id=1
+[alias] op list=2 batch=1 action=upload id=0
+[alias] op list=2 batch=1 action=upload id=0
+[alias] op list=2 batch=1 action=upload id=0
+[alias] op list=3 batch=2 action=activate id=2
+[alias] op list=3 batch=2 action=activate id=3
+[alias] op list=3 batch=2 action=buffer id=0
+[alias] op list=4 batch=2 action=draw id=0
+[alias] op list=5 batch=3 action=layout id=2
+[alias] op list=5 batch=3 action=layout id=3
+[alias] op list=5 batch=3 action=buffer id=0
+[alias] op list=6 batch=3 action=draw id=0
+[alias] op list=7 batch=4 action=layout id=2
+[alias] op list=7 batch=4 action=activate id=0
+[alias] op list=7 batch=4 action=buffer id=0
+[alias] op list=8 batch=4 action=draw id=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=2
+[alias] queue range=2 queue=D action=execute value=0 list=3
+[alias] queue range=2 queue=D action=execute value=0 list=4
+[alias] queue range=2 queue=D action=execute value=0 list=5
+[alias] queue range=2 queue=D action=execute value=0 list=6
+[alias] queue range=2 queue=D action=execute value=0 list=7
+[alias] queue range=2 queue=D action=execute value=0 list=8
+[alias] publish success=1
+[alias] result mode=texture status=3 error=0 submits=2 mask=1 signaled=1
+[alias] memory bytes=262144 bindings=3 reused=2
+[alias] pixel x=32 y=32 rgba=255,0,0,255
+[alias] pixel x=42 y=32 rgba=0,25,0,255
+[alias] pixel x=2 y=32 rgba=0,0,25,255
+[alias] PASS mode=texture
+
+== texture-off ==
+[alias] controls intervals=1 queues=1 split=1 depthStencil=1 history=1 discardDraw=1
+[alias] stats enabled=0
+[alias] plan reuse=1 safe=1 edges=2
+[alias] binding id=1 kind=0 heap=1 cycle=2 base=65536 bytes=262144 begin=65536 end=327680 first=1 queue=D direct=1 compute=0
+[alias] binding id=2 kind=2 heap=1 cycle=2 base=65536 bytes=262144 begin=65536 end=131072 first=2 queue=D direct=4 compute=0
+[alias] binding id=3 kind=2 heap=1 cycle=2 base=65536 bytes=262144 begin=131072 end=196608 first=2 queue=D direct=3 compute=0
+[alias] edge old=1 new=2 begin=65536 end=131072
+[alias] edge old=1 new=3 begin=131072 end=196608
+[alias] op list=1 batch=1 action=buffer id=1
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=1 batch=1 action=buffer id=0
+[alias] op list=2 batch=1 action=upload id=1
+[alias] op list=2 batch=1 action=upload id=0
+[alias] op list=2 batch=1 action=upload id=0
+[alias] op list=2 batch=1 action=upload id=0
+[alias] op list=3 batch=2 action=activate id=2
+[alias] op list=3 batch=2 action=activate id=3
+[alias] op list=3 batch=2 action=buffer id=0
+[alias] op list=4 batch=2 action=draw id=0
+[alias] op list=5 batch=3 action=layout id=2
+[alias] op list=5 batch=3 action=layout id=3
+[alias] op list=5 batch=3 action=buffer id=0
+[alias] op list=6 batch=3 action=draw id=0
+[alias] op list=7 batch=4 action=layout id=2
+[alias] op list=7 batch=4 action=activate id=0
+[alias] op list=7 batch=4 action=buffer id=0
+[alias] op list=8 batch=4 action=draw id=0
+[alias] queue range=1 queue=D action=execute value=0 list=1
+[alias] queue range=1 queue=D action=execute value=0 list=2
+[alias] queue range=2 queue=D action=execute value=0 list=3
+[alias] queue range=2 queue=D action=execute value=0 list=4
+[alias] queue range=2 queue=D action=execute value=0 list=5
+[alias] queue range=2 queue=D action=execute value=0 list=6
+[alias] queue range=2 queue=D action=execute value=0 list=7
+[alias] queue range=2 queue=D action=execute value=0 list=8
+[alias] publish success=1
+[alias] result mode=texture status=3 error=0 submits=2 mask=1 signaled=1
+[alias] pixel x=32 y=32 rgba=255,0,0,255
+[alias] pixel x=42 y=32 rgba=0,25,0,255
+[alias] pixel x=2 y=32 rgba=0,0,25,255
+[alias] PASS mode=texture

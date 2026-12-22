@@ -40,3 +40,25 @@ gm7b_delivery 核对初轮 25 份报告和 17 份事件后指出四项。先恢�
 最终探针构建 b3.log，b3-check.log 和 b3-mem.log 均返回 0。新增失败样本的实际 A→B 区间为 [65536,131072)，第二次分配入口注入后 status=5、error=7、submits=0。隔离边界与 DSV 描述检查随每个专项执行。留存证据切换到 b3，首轮不作为补充场景的验收结果。
 
 gm7b_delivery 重新比对 26 份报告和 18 份探针记录，四项修订复核通过。同步更正审计网页的区间前驱归属。恢复 CA_SHADER_LIFETIME_PROBES=OFF，执行 build.bat --offline-fetch --with-tracy --no-configure --render-fixtures，out/gm07/b3-build.log 为 BUILD SUCCESSFUL，退出 0。存在既有编译警告。常规构建以 b3normal 重跑其余五项（TestBufferSplit 仅在测试构建可用），b3normal-mem 重跑 resources 两项，均通过。2026-12-22 23:24（UTC+8）完成验收。
+
+## 整批收尾复审
+
+对照 077d5948 至 488301b5，执行与验收复审核对 4、26 和 7 份报告，未见放宽标准。实现与回归复审提出下列三项。后续补丁保留初次归档证据，最终数据单列在 evidence/review。
+
+- 原有 VirtualBlock 峰值跨周期延续，失败重排会放大后续申请。Reset 同时清零最大尺寸和对齐。cycle 在同一测试分配器连续实际提交两块、一块与空集合，观测 327680、65536、0 B，块数与绑定数均为 2、1、0。对齐重置另核对代码。未以此代替实际执行槽长期留存审计。
+- 普通上传只覆盖子资源零。对照紧排源数据长度、源索引和目标偏移。3×2 RGBA8 的 24 B 完整上传、23 B 缺失、非零目标偏移和源剩余空间不足分别进入生产函数检查。D32S8 提供 48 B 仍不能据此加载未初始化模板面。合法 Clear 和 Store 后再 Load 通过。
+- 空通道 DontCare 和 Store 本身合法，之后 Load 会拒绝，即使更早已有 Clear。b4 仍以颜色契约识别有绘制的情况，后续复核发现非空绘制也可能没有任何像素写入。网页也已注明受检像素和反向旧目标的 36 B 写入范围。修订检查器按旧对象 ID 核实 Direct 上传。
+- 两名原前审者分别复核追加场景和判据。保留原分配入口注入，另在第二次虚拟放置完成、物理提交前注入 bad_alloc，commitFailure 记录 virtualComplete=1，Failed/Acquire，零提交及零发布。注入不代表实际耗尽显存。
+- 重新执行前述同配置、同工具命令，输出前缀从 b3 改为 b4，探针构建 b4.log，20 组进程在 out/gm07/b4，六项回归在 b4-Test*，两项内存回归在 b4-mem。28 份报告内外均为 0。原 18 组均重跑，新增 cycle 与 commitFailure。常规构建 b4-build.log 成功，b4normal 的五项回归与两项内存回归通过。
+
+## 复核追加的丢弃与加载边界
+
+gm7b_delivery 指出零面积裁剪和三角形列表顶点不足的反例。gm7b_subject 和 gm7b_criteria 各自复核并同意采用两者，确认空裁剪和 Draw(1) 都能通过 b4 的非空绘制判断。测试将两者与无绘制分别传给生产校验函数，检查单独丢弃合法、之后直接加载失败、更早的清除不能豁免、再次清除后加载成功。此项只检查录制参数和生产验证函数，不声称进行了这些反例的 GPU 读回。
+
+图内临时附件缺少全覆盖承诺，取消按 Draw 数量推断有效内容。即使实际绘制覆盖全部像素，DontCare + Store 后未经重新初始化的 Load 也会被拒绝。外部附件契约保持原样。
+
+按原有命令使用前缀 b5 重新执行。b5.log 测试构建成功，b5-check.log 和 b5-mem.log 均通过，20 个专项进程的 controls 均包含 discardDraw=1。六项图回归和两项内存回归通过。evidence/review/events.txt、reports.json 和 summary.json 保留 b5 结果，原 b4 结果仍在 out/gm07。
+
+2026-12-22 23:44（UTC+8），主 agent 核对 b5-off.log 与 CMakeCache，CA_SHADER_LIFETIME_PROBES 已关闭。按归档时同一条 build.bat 命令执行，b5-build.log 显示 BUILD SUCCESSFUL，退出 0。b5normal 五项普通图回归、b5normal-mem 两项资源回归的进程退出和报告均通过，见 evidence/review/normal.json。
+
+gm7b_delivery、gm7_final_regression 和 gm7_final_acceptance 对收尾补丁分别复核，原阻断已解除。复核覆盖了 b5 的 28 项测试，669 条事件与原始记录一致，19 条拆分记录与 GM-07A 最终结果一致。常规构建与七项回归由主 agent 单独核实。未发现放宽验收或新增阻断。openspec validate --all --strict --no-interactive 共 178 项通过。

@@ -35,6 +35,24 @@ namespace graph_alias
 		}
 	}
 
+	// The uploader copies subresource zero from a tightly packed CPU source.
+	// It does not initialize a second plane (notably D32S8 stencil).
+	enum class UploadCoverage { Invalid, Partial, Complete };
+	static UploadCoverage CheckUpload(GPUTextureDescriptor const& desc, GPUDataTransfers::DataReference const& data,
+		size_t copiedBytes)
+	{
+		if (data.dstOffset || desc.samples != EMultiSampleCount::e1) return UploadCoverage::Invalid;
+		if (data.copied ? (data.dataIndex > copiedBytes || data.dataSize > copiedBytes - data.dataIndex)
+						: data.pData == nullptr) return UploadCoverage::Invalid;
+		size_t row = 0, slice = 0;
+		if (FAILED(DirectX::ComputePitch(ETextureFormatToDXGIFotmat(desc.format), desc.width,
+			desc.height, row, slice, DirectX::CP_FLAGS_NONE)) || !slice ||
+			data.dataSize / slice < (desc.textureType == ETextureType::e3D ? desc.layers : 1u))
+			return UploadCoverage::Invalid;
+		return desc.textureType == ETextureType::e2D && desc.layers == 1 && desc.mipLevels == 1 &&
+			!FormatHasStencil(desc.format) ? UploadCoverage::Complete : UploadCoverage::Partial;
+	}
+
 	// Attachment access bits alone cannot distinguish Load from Clear.
 	static bool AttachmentsValid(GPUGraph const& graph, castl::vector<GPUExecutionBatch> const& batches)
 	{
@@ -43,7 +61,13 @@ namespace graph_alias
 		{
 			for (auto id : batch.transferPassRefs)
 				for (auto const& entry : graph.GetDataTransfers()[id].m_ImageDataUploads)
-					if (entry.first.IsIntternal()) stored[entry.first] = true;
+					if (entry.first.IsIntternal())
+					{
+						auto desc = GetDescriptor(graph, entry.first);
+						auto const coverage = CheckUpload(desc, entry.second, graph.GetUploadDataHolder().m_Data.size());
+						if (coverage == UploadCoverage::Invalid) return false;
+						if (coverage == UploadCoverage::Complete) stored[entry.first] = true;
+					}
 			for (auto id : batch.rasterPassRefs)
 			{
 				auto const& pass = graph.GetRenderPasses()[id];
@@ -54,7 +78,10 @@ namespace graph_alias
 					auto const& config = pass.GetAttachmentConfig(i);
 					auto& valid = stored[image];
 					if (config.loadOp == EAttachmentLoadOp::eLoad && !valid) return false;
-					valid = config.storeOp == EAttachmentStoreOp::eStore;
+					// Draws need not cover any pixels. A discarded attachment has no
+					// defined contents for a later Load, even when the pass stores it.
+					valid = config.storeOp == EAttachmentStoreOp::eStore &&
+						config.loadOp != EAttachmentLoadOp::eDontCare;
 				}
 			}
 		}
@@ -82,6 +109,13 @@ namespace graph_alias
 			}
 #endif
 			manager.AllocateAliasedResources(static_cast<uint32_t>(batches.size()), images, buffers, cbuffers, constants, reuse);
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (!reuse && alias_probe::Mode("commitFailure"))
+			{
+				printf("[alias] allocation attempt=2 bad_alloc=1 virtualComplete=1\n");
+				throw std::bad_alloc();
+			}
+#endif
 			manager.CommitAliasedResources();
 			std::vector<Use> uses;
 			auto append = [&](GraphPlacement const& p, ID3D12Resource* resource, Kind kind,
@@ -97,7 +131,8 @@ namespace graph_alias
 				if (!image.IsIntternal()) continue;
 				auto& use = append(manager.Placement(image), manager.GetImageD3D12Resource(image), Kind::Texture, life);
 				auto desc = GetDescriptor(graph, image);
-				use.supported = desc.layers == 1 && desc.mipLevels == 1;
+				use.supported = desc.textureType == ETextureType::e2D && desc.layers == 1 &&
+					desc.mipLevels == 1 && !FormatHasStencil(desc.format);
 				if (life.states.front().state.ReadOnly()) return false;
 			}
 			for (auto const& [buffer, life] : buffers)
@@ -124,7 +159,8 @@ namespace graph_alias
 			std::vector<Edge> edges;
 			bool safe = Build(uses, edges);
 #ifdef CA_SHADER_LIFETIME_PROBES
-			if (reuse && safe && !edges.empty() && (alias_probe::Mode("fallback") || alias_probe::Mode("allocation")))
+			if (reuse && safe && !edges.empty() && (alias_probe::Mode("fallback") || alias_probe::Mode("allocation") ||
+				alias_probe::Mode("commitFailure")))
 				safe = false;
 			alias_probe::Plan(uses, edges, reuse, safe);
 #endif

@@ -500,6 +500,9 @@ namespace graphics_backend
 	{
 		FreeMemory();
 		m_Resources.clear();
+		// A retry or a later graph must not commit unused historical blocks.
+		m_MaxSize = 0;
+		m_MaxAlignment = 0;
 		m_Block->Clear();
 	}
 

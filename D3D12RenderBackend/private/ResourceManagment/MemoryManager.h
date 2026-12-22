@@ -23,7 +23,7 @@ namespace graphics_backend
 		GPUResource AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType,
 			gpu_memory::Measurement requested);
 		GPUResource AllocUploadStagingBuffer(uint64_t bufferSize);
-		// add-render-readback: host-readable GPUâ†’CPU readback staging (READBACK heap). Mirrors
+		// add-render-readback: host-readable GPU→CPU readback staging (READBACK heap). Mirrors
 		// AllocUploadStagingBuffer but with HEAP_TYPE_READBACK + initial COPY_DEST state.
 		GPUResource AllocReadbackStagingBuffer(uint64_t bufferSize);
 

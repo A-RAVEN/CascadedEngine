@@ -1,8 +1,104 @@
 // Controlled inputs to the same interval, queue and split planners as real graphs.
 // Identity tokens are never dereferenced or passed to D3D12.
+static bool TestAttachmentHistory()
+{
+	using namespace graph_alias;
+	auto const rgba = GPUTextureDescriptor::Create(3, 2, ETextureFormat::E_R8G8B8A8_UNORM);
+	auto const ds = GPUTextureDescriptor::Create(3, 2, ETextureFormat::E_D32_SFLOAT_S8_UINT);
+	auto const data = GPUDataTransfers::DataReference::Create(nullptr, 8, 0, 24, true);
+	auto shortData = data, offset = data, stencil = data;
+	shortData.dataSize = 23;
+	offset.dstOffset = 1;
+	stencil.dataSize = 48;
+	if (CheckUpload(rgba, data, 32) != UploadCoverage::Complete ||
+		CheckUpload(rgba, shortData, 32) != UploadCoverage::Invalid ||
+		CheckUpload(rgba, offset, 32) != UploadCoverage::Invalid ||
+		CheckUpload(rgba, data, 31) != UploadCoverage::Invalid ||
+		CheckUpload(ds, stencil, 56) != UploadCoverage::Partial) return false;
+
+	auto history = [&](bool clear, bool discard, bool load, int vertices = 0, bool restore = false) {
+		GPUGraph graph;
+		ImageHandle image(CANAME("stored"));
+		graph.AllocImage(image, rgba);
+		castl::vector<GPUExecutionBatch> batches(1);
+		auto pass = [&](AttachmentConfig config) {
+			batches.emplace_back().rasterPassRefs.push_back(static_cast<uint32_t>(graph.GetRenderPasses().size()));
+			auto raster = RenderPass::New(image, config);
+			if (config.loadOp == EAttachmentLoadOp::eDontCare && vertices)
+			{
+				auto draw = DrawCall::New();
+				draw.Draw(vertices);
+				if (vertices == 3) draw.Scissor(0, 0, 0, 0);
+				raster.Batch(DrawCallBatch::New().DrawCall(draw));
+			}
+			graph.Rast(raster);
+		};
+		if (clear) pass(AttachmentConfig::Clear());
+		if (discard) pass(AttachmentConfig::Create(EAttachmentLoadOp::eDontCare));
+		if (restore) pass(AttachmentConfig::Clear());
+		if (load) pass(AttachmentConfig::Create());
+		return AttachmentsValid(graph, batches);
+	};
+	if (!history(true, false, true)) return false;
+	// No draw, incomplete triangle, or an empty scissor. Discard invalidates even an earlier clear.
+	for (int vertices : {0, 1, 3})
+		if (!history(false, true, false, vertices) || history(false, true, true, vertices) ||
+			history(true, true, true, vertices) || !history(false, true, true, vertices, true)) return false;
+	auto upload = [&](bool depth, bool clear, size_t bytes, uint64_t dst) {
+		GPUGraph graph;
+		ImageHandle color(CANAME("upload-color")), z(CANAME("upload-depth"));
+		graph.AllocImage(color, rgba);
+		if (depth) graph.AllocImage(z, ds);
+		std::array<uint8_t,48> input{};
+		graph.ScheduleData(depth ? z : color, input.data(), bytes, dst, true);
+		castl::vector<GPUExecutionBatch> batches(2);
+		batches[1].transferPassRefs.push_back(0);
+		if (clear)
+		{
+			graph.Rast(RenderPass::New(color, z, AttachmentConfig::Clear(), AttachmentConfig::ClearDepthStencil()));
+			batches.emplace_back().rasterPassRefs.push_back(0);
+		}
+		batches.emplace_back().rasterPassRefs.push_back(clear ? 1u : 0u);
+		if (depth) graph.Rast(RenderPass::New(color, z, AttachmentConfig::Clear(), AttachmentConfig::Create()));
+		else graph.Rast(RenderPass::New(color, AttachmentConfig::Create()));
+		return AttachmentsValid(graph, batches);
+	};
+	return upload(false,false,24,0) && !upload(false,false,23,0) && !upload(false,false,24,1) &&
+		!upload(true,false,48,0) && upload(true,true,48,0);
+}
+
+static bool TestAliasAllocatorCycles(RenderBackend_D3D12* app)
+{
+	constexpr uint64_t unit = 65536;
+	AliasedMemoryAllocator allocator(app, 4 * unit);
+	struct Cleanup { AliasedMemoryAllocator& owner; ~Cleanup() { owner.Release(); } } cleanup{allocator};
+	for (int pass = 0; pass != 3; ++pass)
+	{
+		uint64_t expected = 0;
+		auto allocate = [&](uint64_t size) {
+			auto desc = CD3DX12_RESOURCE_DESC::Buffer(size);
+			auto info = app->GetDevice()->GetResourceAllocationInfo(0, 1, &desc);
+			expected += (info.SizeInBytes + unit - 1) / unit * unit;
+			allocator.AllocateGPUResource(desc, D3D12_HEAP_TYPE_DEFAULT);
+		};
+		if (pass == 0) { allocate(4 * unit); allocate(unit); }
+		if (pass == 1) allocate(64);
+		allocator.CommitAllocations();
+		gpu_memory::Cycle cycle{};
+		allocator.ReadMemoryUsage(cycle);
+		printf("[alias] cycle step=%d allocations=%llu bytes=%llu expected=%llu bindings=%llu\n",
+			pass, cycle.aliasAllocations, cycle.aliasBytes, expected, cycle.aliasBindings);
+		if (cycle.aliasBytes != expected || cycle.aliasAllocations != 2u - pass ||
+			cycle.aliasBindings != 2u - pass) return false;
+		allocator.Reset();
+	}
+	return true;
+}
+
 extern "C" __declspec(dllexport) bool TestAliasPlans()
 {
 	using namespace graph_alias;
+	if (!TestAttachmentHistory()) return false;
 	constexpr auto D = EGPUQueueType::eDirect, K = EGPUQueueType::eCompute;
 	int tokens[10]{};
 	auto* slot = reinterpret_cast<AliasedMemoryAllocator*>(&tokens[0]);
