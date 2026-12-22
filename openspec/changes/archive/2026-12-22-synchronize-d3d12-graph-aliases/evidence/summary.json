@@ -1,0 +1,95 @@
+{
+  "forward": {
+    "peak": 327680,
+    "submissions": 4,
+    "waits": 2,
+    "overlaps": 3,
+    "pixels": [
+      "255,0,0,255",
+      "0,0,255,255"
+    ]
+  },
+  "reverse": {
+    "peak": 327680,
+    "submissions": 3,
+    "waits": 1,
+    "overlaps": 3,
+    "pixels": [
+      "255,0,0,255",
+      "0,0,255,255"
+    ]
+  },
+  "same": {
+    "peak": 327680,
+    "submissions": 1,
+    "waits": 0,
+    "overlaps": 3,
+    "pixels": [
+      "255,0,0,255",
+      "0,0,255,255"
+    ]
+  },
+  "texture": {
+    "peak": 262144,
+    "submissions": 2,
+    "waits": 0,
+    "overlaps": 2,
+    "pixels": [
+      "255,0,0,255",
+      "0,25,0,255",
+      "0,0,25,255"
+    ]
+  },
+  "invalid": {
+    "submissions": 0,
+    "outcome": "invalid"
+  },
+  "discard": {
+    "submissions": 0,
+    "outcome": "discard"
+  },
+  "depthLoad": {
+    "submissions": 0,
+    "outcome": "depthLoad"
+  },
+  "depthDiscard": {
+    "submissions": 0,
+    "outcome": "depthDiscard"
+  },
+  "independent": {
+    "peak": 524288,
+    "submissions": 3,
+    "waits": 1,
+    "overlaps": 0,
+    "pixels": [
+      "255,0,0,255",
+      "0,0,255,255"
+    ]
+  },
+  "fallback": {
+    "peak": 524288,
+    "submissions": 3,
+    "waits": 1,
+    "overlaps": 0,
+    "pixels": [
+      "255,0,0,255",
+      "0,0,255,255"
+    ]
+  },
+  "allocation": {
+    "submissions": 0,
+    "outcome": "allocation"
+  },
+  "record": {
+    "submissions": 0,
+    "outcome": "record"
+  },
+  "signal": {
+    "submissions": 2,
+    "outcome": "signal"
+  },
+  "tail": {
+    "submissions": 4,
+    "outcome": "tail"
+  }
+}

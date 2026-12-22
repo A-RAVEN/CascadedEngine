@@ -24912,6 +24912,7 @@ namespace
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "UploadPageProbeTest.inc"
 #include "BufferSplitTest.inc"
+#include "GraphAliasTest.inc"
 #endif
 
 struct TestEntry
@@ -24928,6 +24929,7 @@ static constexpr TestEntry testEntries[] = {
 CASE(TestShaderPartial, false, false, false)
 CASE(TestUploadPageProbe, false, false, false)
 CASE(TestBufferSplit, false, false, false)
+CASE(TestGraphAlias, false, false, false)
 #endif
 #if CA_DRAW_PREPARATION
 // Optional benchmark, outside the fixed regression manifest consumed by Python.
@@ -25276,13 +25278,17 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe")
+    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));
         shaderSource = work / "content";
         auto shaders = shaderSource / "Shaders/Test";
         std::filesystem::create_directories(shaders);
+        if (testName == "TestGraphAlias")
+            for (auto file : {"TestSimpleTriangle.slang", "TestBlitToScreenPass.slang"})
+                std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / file, shaders / file,
+                    std::filesystem::copy_options::overwrite_existing);
         std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestNaiveTriangle.slang",
             shaders / "TestNaiveTriangle.slang", std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestDeferredGraphQueues")

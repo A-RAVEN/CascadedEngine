@@ -9,6 +9,7 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
 #include "GPUGraphExecutor.h"
+#include "GraphAliasPlan.h"
 #include <GPUGraph/D3D12GPUTiming.h>
 #include <ShaderLibrary/D3D12ShaderStruct.h>
 #include <Utils/InterfaceTranslation.h>
@@ -662,6 +663,9 @@ namespace graphics_backend
 		ResourceState after;
 	};
 
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "AliasProbe.inc"
+#endif
 	struct CBufferInitializeBarriers
 	{
 		castl::vector<castl::pair<BufferHandle, D3D12ConstantSource const*>> cbufferData;
@@ -741,6 +745,10 @@ namespace graphics_backend
 				}
 				stagingBuffer->Unmap(0, nullptr);
 				pCommandList->CopyBufferRegion(targetBuffer, 0, stagingBuffer, 0, size);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				alias_probe::Record(pCommandList, "ccopy", targetBuffer);
+				if (alias_probe::Mode("record")) throw BufferUploadRecordingError("Injected alias recording failure");
+#endif
 			}
 		}
 
@@ -759,12 +767,18 @@ namespace graphics_backend
 				//none->copyDest
 				CD3DX12_BARRIER_GROUP toCopyDestBarrierGroup(toCopyDestBarriers.size(), toCopyDestBarriers.data());
 				pCommandList->Barrier(1, &toCopyDestBarrierGroup);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				for (auto const& b : toCopyDestBarriers) alias_probe::Record(pCommandList, "cbegin", b.pResource);
+#endif
 
 				CBufferCopyInitialize(pCommandList, linearMemoryManager, resourceManager);
 
 				//copyDest->CBuffer
 				CD3DX12_BARRIER_GROUP toCBufferBarrierGroup(toCBufferBarriers.size(), toCBufferBarriers.data());
 				pCommandList->Barrier(1, &toCBufferBarrierGroup);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				for (auto const& b : toCBufferBarriers) alias_probe::Record(pCommandList, "cend", b.pResource);
+#endif
 			}
 		}
 
@@ -776,6 +790,9 @@ namespace graphics_backend
 #endif
 	struct RenderStateBarriers
 	{
+		// One full memory dependency covers all buffer handoffs at this point.
+		bool global = false;
+		void AddGlobalBarrier() { global = true; }
 		castl::vector<castl::pair<ImageHandle, D3D12_TEXTURE_BARRIER>> imageBarriers;
 		castl::vector<castl::pair<BufferHandle, D3D12_BUFFER_BARRIER>> bufferBarriers;
 		void AddImageBarrier(ImageHandle const& handle, D3D12_TEXTURE_BARRIER const& barrier)
@@ -788,7 +805,7 @@ namespace graphics_backend
 		}
 		bool IsEmpty() const
 		{
-			return imageBarriers.empty() && bufferBarriers.empty();
+			return !global && imageBarriers.empty() && bufferBarriers.empty();
 		}
 		bool AnyBarrier() const
 		{
@@ -797,6 +814,16 @@ namespace graphics_backend
 
 		void ExecuteBarriers(ID3D12GraphicsCommandList7* pCommandList) const
 		{
+			if (global)
+			{
+				D3D12_GLOBAL_BARRIER flush{D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL,
+					D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_ACCESS_COMMON};
+				CD3DX12_BARRIER_GROUP group(1, &flush);
+				pCommandList->Barrier(1, &group);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				alias_probe::Record(pCommandList, "global");
+#endif
+			}
 			castl::vector<D3D12_BARRIER_GROUP> barrierGroups;
 			castl::vector<D3D12_TEXTURE_BARRIER> images;
 			for (auto& aquireImageBarriers : imageBarriers)
@@ -823,8 +850,14 @@ namespace graphics_backend
 			{
 				pCommandList->Barrier(barrierGroups.size(), barrierGroups.data());
 #ifdef CA_SHADER_LIFETIME_PROBES
+				for (auto const& b : images)
+					alias_probe::Record(pCommandList, b.LayoutBefore == D3D12_BARRIER_LAYOUT_UNDEFINED ?
+						"activate" : "layout", b.pResource);
 				for (auto const& b : buffers)
+				{
 					split_probe::Record(pCommandList, split_probe::Kind::Barrier, b.pResource, b);
+					alias_probe::Record(pCommandList, "buffer", b.pResource);
+				}
 #endif
 			}
 		}
@@ -889,6 +922,14 @@ namespace graphics_backend
 		PassRWState batchRWStates;
 		bool anyComputeQueueOperations;
 		bool orderedTransfer = false;
+		bool aliasBoundary = false;
+		RenderStateBarriers directHandoff, computeHandoff;
+
+		bool StartsRange() const
+		{
+			return aliasBoundary || directWaitComputePoint || computeWaitDirectPoint ||
+				!computeWaitingDirectBatches.empty() || !directWaitingComputeBatches.empty();
+		}
 
 		//QueueFenceSyncPoint
 		EGPUQueueTypeFlags aquireBarriersEmitFenceQueues = EGPUQueueType::eNone;
@@ -1337,6 +1378,14 @@ namespace graphics_backend
 			acquire.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
 	}
 
+	struct PendingTextureSplit
+	{
+		int producer, consumer;
+		EGPUQueueTypeFlags queue;
+		ImageHandle handle;
+		D3D12_TEXTURE_BARRIER transition;
+	};
+
 	struct PendingBufferSplit
 	{
 		int producer, consumer;
@@ -1353,7 +1402,7 @@ namespace graphics_backend
 
 	// Match CollectCommands from the producer release to the consumer acquire.
 	// A signal ends a combined range. An external wait starts a fresh range.
-	static bool CanSplitBuffer(castl::vector<GPUExecutionBatch> const& batches, int from, int to)
+	static bool CanSplitInRange(castl::vector<GPUExecutionBatch> const& batches, int from, int to)
 	{
 		if (to <= from + 1) return false;
 		for (int i = from; i < to; ++i)
@@ -1361,8 +1410,7 @@ namespace graphics_backend
 			auto const& batch = batches[i];
 			auto const& next = batches[i + 1];
 			if (batch.releaseBarriersEmitFenceQueues != EGPUQueueType::eNone ||
-				next.directWaitComputePoint || next.computeWaitDirectPoint ||
-				!next.computeWaitingDirectBatches.empty() || !next.directWaitingComputeBatches.empty() ||
+				next.StartsRange() || next.directHandoff.AnyBarrier() || next.computeHandoff.AnyBarrier() ||
 				(i != from && (batch.aquireBarriersEmitFenceQueues != EGPUQueueType::eNone ||
 					batch.bodyCommandsEmitFenceQueues != EGPUQueueType::eNone)))
 				return false;
@@ -1378,13 +1426,13 @@ namespace graphics_backend
 		castl::vector<GPUExecutionBatch> batches(3);
 		if (!SameSingleQueue(direct, direct) || !SameSingleQueue(compute, compute) ||
 			SameSingleQueue(direct, compute) || SameSingleQueue(compute, direct) ||
-			SameSingleQueue(direct | compute, direct | compute) || !CanSplitBuffer(batches, 0, 2))
+			SameSingleQueue(direct | compute, direct | compute) || !CanSplitInRange(batches, 0, 2))
 			return false;
 		batches[1].bodyCommandsEmitFenceQueues = compute;
-		if (CanSplitBuffer(batches, 0, 2)) return false;
+		if (CanSplitInRange(batches, 0, 2)) return false;
 		batches[1].bodyCommandsEmitFenceQueues = EGPUQueueType::eNone;
 		batches[2].directWaitComputePoint = 1;
-		return !CanSplitBuffer(batches, 0, 2);
+		return !CanSplitInRange(batches, 0, 2);
 	}
 #endif
 
@@ -1394,7 +1442,7 @@ namespace graphics_backend
 		for (auto const& candidate : candidates)
 		{
 			auto acquire = candidate.transition;
-			if (CanSplitBuffer(batches, candidate.producer, candidate.consumer))
+			if (CanSplitInRange(batches, candidate.producer, candidate.consumer))
 			{
 				auto release = candidate.transition;
 				release.SyncAfter = D3D12_BARRIER_SYNC_SPLIT;
@@ -1404,6 +1452,35 @@ namespace graphics_backend
 			batches[candidate.consumer].GetAquireBarriers(candidate.queue).AddBufferBarrier(candidate.handle, acquire);
 		}
 	}
+
+	static D3D12_RENDER_PASS_DEPTH_STENCIL_DESC DepthAttachment(DXGI_FORMAT format, AttachmentConfig const& config)
+	{
+		D3D12_RENDER_PASS_DEPTH_STENCIL_DESC desc{};
+		desc.DepthBeginningAccess.Type = EAttachmentLoadOpToD3D12RenderPassBeginAccess(config.loadOp);
+		desc.DepthEndingAccess.Type = EAttachmentStoreOpToD3D12RenderPassEndAccess(config.storeOp);
+		if (config.loadOp == EAttachmentLoadOp::eClear)
+		{
+			auto& clear = desc.DepthBeginningAccess.Clear.ClearValue;
+			clear.Format = format;
+			TranslateClearDepthStencil(config.clearValue, clear.DepthStencil);
+		}
+		if (format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT || format == DXGI_FORMAT_D24_UNORM_S8_UINT)
+		{
+			desc.StencilBeginningAccess = desc.DepthBeginningAccess;
+			desc.StencilEndingAccess = desc.DepthEndingAccess;
+		}
+		else
+		{
+			desc.StencilBeginningAccess.Type = D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_NO_ACCESS;
+			desc.StencilEndingAccess.Type = D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_NO_ACCESS;
+		}
+		return desc;
+	}
+
+#include "GraphAliasExecution.inc"
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "AliasPlanTest.inc"
+#endif
 
 	void PrepareBatchResourceBarriers(GPUGraph const& owningGraph
 		//, GPUFinalizeBatch& finalizeBatch
@@ -1415,6 +1492,7 @@ namespace graphics_backend
 		, D3D12GraphLocalResourceManager& resourceManager
 		, castl::vector<ExternalGraphAccess>& trackedAccesses
 		, castl::vector<PendingBufferSplit>& bufferSplits
+		, castl::vector<PendingTextureSplit>& textureSplits
 	)
 	{
 		for (auto& pair : imageLifetimes)
@@ -1572,25 +1650,9 @@ namespace graphics_backend
 					resouceBarrier.pResource = resourceManager.GetImageD3D12Resource(image);
 					resouceBarrier.Subresources = CD3DX12_BARRIER_SUBRESOURCE_RANGE(UINT_MAX);
 
-					if (stateHaveGap)
+					if (stateHaveGap && SameSingleQueue(lastState.queueTypes, currentState.queueTypes))
 					{
-						CA_ASSERT_BREAK(!isFirstState, "First State Should Not Have Gap");
-						CA_ASSERT_BREAK(lastBatchID >= 0, "Last Batch ID Should Not Be -1");
-
-						auto& currentBatch = executionBatchs[currentBatchID];
-						auto& lastBatch = executionBatchs[lastBatchID];
-
-						//Have Gap, Using Split Barrier
-						D3D12_TEXTURE_BARRIER releaseBarrier = resouceBarrier;
-						//releaseBarrier.SyncAfter |= D3D12_BARRIER_SYNC_SPLIT;
-						releaseBarrier.SyncAfter = D3D12_BARRIER_SYNC_SPLIT;
-						lastBatch.GetReleaseBarriers(lastState.queueTypes).AddImageBarrier(image, releaseBarrier);
-
-
-						D3D12_TEXTURE_BARRIER aquireBarrier = resouceBarrier;
-						//aquireBarrier.SyncBefore |= D3D12_BARRIER_SYNC_SPLIT;
-						aquireBarrier.SyncBefore = D3D12_BARRIER_SYNC_SPLIT;
-						currentBatch.GetAquireBarriers(currentState.queueTypes).AddImageBarrier(image, aquireBarrier);
+						textureSplits.push_back({lastBatchID, currentBatchID, currentState.queueTypes, image, resouceBarrier});
 					}
 					else
 					{
@@ -1789,7 +1851,7 @@ namespace graphics_backend
 			void Wait(uint64_t fenceID)
 			{
 				if (fenceID == 0)return;
-				waitingFenceID = fenceID;
+				waitingFenceID = (std::max)(waitingFenceID, fenceID);
 			}
 			bool Signaled() const
 			{
@@ -1819,6 +1881,9 @@ namespace graphics_backend
 				{
 					graph_probe::Span dependency(CA_GRAPH_STAGE("queueWait"));
 					HRESULT const hr = queue->Wait(waitFence, waitingFenceID);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					alias_probe::Queue(queueType, SUCCEEDED(hr) ? "wait" : "waitFailed", waitingFenceID);
+#endif
 					if (FAILED(hr)) result.Fail(GraphError::Wait);
 					ThrowIfFailed(hr);
 				}
@@ -1826,6 +1891,10 @@ namespace graphics_backend
 				{
 					graph_probe::Span dispatch(CA_GRAPH_STAGE("dispatch"));
 					queue->ExecuteCommandLists(static_cast<UINT>(commands.size()), (ID3D12CommandList *const*)commands.data());
+#ifdef CA_SHADER_LIFETIME_PROBES
+					if (!alias_probe::mode.empty())
+						for (auto* cmd : commands) alias_probe::Queue(queueType, "execute", 0, alias_probe::List(cmd));
+#endif
 					result.Submitted(queueType);
 					bool accepted = false;
 					for (auto* body : bodies)
@@ -1839,7 +1908,14 @@ namespace graphics_backend
 				}
 				if (signalFenceID != 0)
 				{
-					HRESULT const hr = queue->Signal(fence, signalFenceID);
+					HRESULT const hr =
+#ifdef CA_SHADER_LIFETIME_PROBES
+						alias_probe::Mode("signal") ? E_FAIL :
+#endif
+						queue->Signal(fence, signalFenceID);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					alias_probe::Queue(queueType, SUCCEEDED(hr) ? "signal" : "signalFailed", signalFenceID);
+#endif
 					if (FAILED(hr)) result.Fail(GraphError::Signal);
 					ThrowIfFailed(hr);
 				}
@@ -1860,8 +1936,6 @@ namespace graphics_backend
 			}
 			void Wait(uint64_t directWaitFenceID, uint64_t computeWaitFenceID)
 			{
-				CA_ASSERT_BREAK((directWaitFenceID == 0) || (!directQueueRange.Waited()), "DirectQueue Should Not Wait");
-				CA_ASSERT_BREAK((computeWaitFenceID == 0) || (!computeQueueRange.Waited()), "ComputeQueue Should Not Wait");
 				directQueueRange.Wait(directWaitFenceID);
 				computeQueueRange.Wait(computeWaitFenceID);
 			}
@@ -2000,18 +2074,20 @@ namespace graphics_backend
 			, D3D12GraphLocalResourceManager& resourceManager
 		)
 		{
-			if (executionBatch.aquireBarriers.AnyBarrier() || executionBatch.cbufferBarriers.AnyBarrier())
+			if (executionBatch.directHandoff.AnyBarrier() || executionBatch.aquireBarriers.AnyBarrier() || executionBatch.cbufferBarriers.AnyBarrier())
 			{
 				pDirectCmd = cmdListMgr.DirectCommand();
 				RecordCommands(pDirectCmd, [&](auto* commands) {
+					executionBatch.directHandoff.ExecuteBarriers(commands);
 					executionBatch.cbufferBarriers.ExecuteCBufferInitializationBarriers(commands, linearMemoryManager, resourceManager);
 					executionBatch.aquireBarriers.ExecuteBarriers(commands);
 				});
 			}
-			if (executionBatch.computeAquireBarriers.AnyBarrier() || executionBatch.computeCBufferBarriers.AnyBarrier())
+			if (executionBatch.computeHandoff.AnyBarrier() || executionBatch.computeAquireBarriers.AnyBarrier() || executionBatch.computeCBufferBarriers.AnyBarrier())
 			{
 				pComputeCmd = cmdListMgr.ComputeCommand();
 				RecordCommands(pComputeCmd, [&](auto* commands) {
+					executionBatch.computeHandoff.ExecuteBarriers(commands);
 					executionBatch.computeCBufferBarriers.ExecuteCBufferInitializationBarriers(commands, linearMemoryManager, resourceManager);
 					executionBatch.computeAquireBarriers.ExecuteBarriers(commands);
 				});
@@ -2275,6 +2351,7 @@ namespace graphics_backend
 						rtDesc.EndingAccess.Type = EAttachmentStoreOpToD3D12RenderPassEndAccess(config.storeOp);
 						if (config.loadOp == EAttachmentLoadOp::eClear)
 						{
+							rtDesc.BeginningAccess.Clear.ClearValue.Format = resourceManager.GetImageD3D12Resource(imageHandle)->GetDesc().Format;
 							TranslateClearColor(config.clearValue, rtDesc.BeginningAccess.Clear.ClearValue.Color);
 						}
 						colorAttachments.push_back(rtDesc);
@@ -2290,14 +2367,8 @@ namespace graphics_backend
 							, cpuDescriptorAllocatorSet
 							, defaultImageView);
 
-						D3D12_RENDER_PASS_DEPTH_STENCIL_DESC dsvDesc = {};
+						auto dsvDesc = DepthAttachment(resourceManager.GetImageD3D12Resource(imageHandle)->GetDesc().Format, config);
 						dsvDesc.cpuDescriptor = dsv.CPUHandle();
-						dsvDesc.DepthBeginningAccess.Type = EAttachmentLoadOpToD3D12RenderPassBeginAccess(config.loadOp);
-						dsvDesc.DepthEndingAccess.Type = EAttachmentStoreOpToD3D12RenderPassEndAccess(config.storeOp);
-						if (config.loadOp == EAttachmentLoadOp::eClear)
-						{
-							TranslateClearDepthStencil(config.clearValue, dsvDesc.DepthBeginningAccess.Clear.ClearValue.DepthStencil);
-						}
 						pCommand->BeginRenderPass(colorAttachments.size(), colorAttachments.data(), &dsvDesc, D3D12_RENDER_PASS_FLAG_NONE);
 					}
 					else
@@ -2389,6 +2460,9 @@ namespace graphics_backend
 						else
 						{
 							pCommand->DrawInstanced(drawInfo.vertexCount, drawInfo.instanceCount, drawInfo.vertexOffset, drawInfo.firstInstanceID);
+#ifdef CA_SHADER_LIFETIME_PROBES
+							alias_probe::Record(pCommand, "draw");
+#endif
 						}
 					}
 				}
@@ -2446,6 +2520,9 @@ namespace graphics_backend
 						}
 					}
 					pCommand->Dispatch(dispatchInfo.x, dispatchInfo.y, dispatchInfo.z);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					alias_probe::Record(pCommand, "dispatch");
+#endif
 				}
 
 				if (pTiming != nullptr)
@@ -2527,6 +2604,7 @@ namespace graphics_backend
 					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, range.resource, range.offset, range.size);
 #ifdef CA_SHADER_LIFETIME_PROBES
 					split_probe::Record(pCommand, split_probe::Kind::Copy, pBufferResource);
+					alias_probe::Record(pCommand, "upload", pBufferResource);
 #endif
 				}
 			}
@@ -2569,7 +2647,7 @@ namespace graphics_backend
 
 		void CollectCommands(BatchCommandExecutionRanges& ranges, GPUExecutionBatch const& batch)
 		{
-			if (batch.directWaitComputePoint || batch.computeWaitDirectPoint)
+			if (batch.StartsRange() && !ranges.ranges.empty() && !ranges.ranges.back().isSignaled())
 				ranges.ranges.emplace_back();
 			auto& aquireRange = ranges.EnsureNonSignaledRange();
 			if (batch.directWaitComputePoint || batch.computeWaitDirectPoint)
@@ -2628,7 +2706,7 @@ namespace graphics_backend
 			try
 			{
 #ifdef CA_SHADER_LIFETIME_PROBES
-				split_probe::trace.batch = executeBatchID;
+				split_probe::trace.batch = alias_probe::batch = executeBatchID;
 #endif
 				batchContext.Record(pBackend
 					, owningGraph
@@ -2689,11 +2767,28 @@ namespace graphics_backend
 			batchContext.CollectCommands(executionRanges, executeBatch);
 		}
 
+		// A queue wait must refer to a signal from an earlier combined range.
+		// This also rules out cycles and dependencies on future local values.
+		uint64_t lastDirect = 0, lastCompute = 0;
+		for (auto const& range : executionRanges.ranges)
+		{
+			if (range.directQueueRange.waitingFenceID > lastCompute ||
+				range.computeQueueRange.waitingFenceID > lastDirect)
+			{
+				result.Fail(GraphError::Validation);
+				return;
+			}
+			if (auto signal = range.directQueueRange.signalFenceID) lastDirect = signal;
+			if (auto signal = range.computeQueueRange.signalFenceID) lastCompute = signal;
+		}
 		for (auto& range : executionRanges.ranges)
 		{
 			graph_probe::Span submit(CA_GRAPH_STAGE("submit"));
 			try
 			{
+#ifdef CA_SHADER_LIFETIME_PROBES
+				++alias_probe::range;
+#endif
 				range.Submit(pBackend, frameLocalFences, *pFrameContext, result);
 			}
 			catch (...)
@@ -2849,9 +2944,26 @@ namespace graphics_backend
 
 		//依据资源的生命周期实际分配资源
 		phase.Next(CA_GRAPH_STAGE("resources"));
-		m_LocalResourceManager.AllocateAliasedResources(executionBatchs.size(), imageLifeTimes, bufferLifeTimes
-			, cbufferLifeTimes, m_ConstantBufferManager);
-		m_LocalResourceManager.CommitAliasedResources();
+		try
+		{
+			if (!graph_alias::Prepare(owningGraph, m_LocalResourceManager, m_ConstantBufferManager,
+				executionBatchs, imageLifeTimes, bufferLifeTimes, cbufferLifeTimes))
+			{
+				result.Fail(GraphError::Validation);
+				return;
+			}
+		}
+		catch (std::bad_alloc const&)
+		{
+			result.Fail(GraphError::Acquire);
+			return;
+		}
+		catch (HrException const& e)
+		{
+			result.Fail(e.Error() == DXGI_ERROR_DEVICE_REMOVED || e.Error() == DXGI_ERROR_DEVICE_RESET ?
+				GraphError::DeviceLost : GraphError::Acquire);
+			return;
+		}
 		for (auto const& pass : owningGraph.GetDataTransfers())
 			for (auto const& [target, data] : pass.m_BufferDataUploads)
 				if (!m_LocalResourceManager.GetBufferD3D12Resource(target))
@@ -2876,6 +2988,7 @@ namespace graphics_backend
 		//创建PipelineBarriers, 目前确保在资源创建完毕后再调用
 		castl::vector<ExternalGraphAccess> trackedAccesses;
 		castl::vector<PendingBufferSplit> bufferSplits;
+		castl::vector<PendingTextureSplit> textureSplits;
 		PrepareBatchResourceBarriers(owningGraph
 			//, finalizeBatch
 			, executionBatchs
@@ -2884,7 +2997,7 @@ namespace graphics_backend
 			, cbufferLifeTimes
 			, m_ConstantBufferManager
 			, m_LocalResourceManager
-			, trackedAccesses, bufferSplits);
+			, trackedAccesses, bufferSplits, textureSplits);
 
 		//创建PSO:TODO 并行化
 		BuildPipelineStates(GetApp()
@@ -2928,6 +3041,18 @@ namespace graphics_backend
 			}
 		}
 		ResolveBufferSplits(executionBatchs, bufferSplits);
+		for (auto const& candidate : textureSplits)
+		{
+			auto acquire = candidate.transition;
+			if (CanSplitInRange(executionBatchs, candidate.producer, candidate.consumer))
+			{
+				auto release = candidate.transition;
+				release.SyncAfter = D3D12_BARRIER_SYNC_SPLIT;
+				acquire.SyncBefore = D3D12_BARRIER_SYNC_SPLIT;
+				executionBatchs[candidate.producer].GetReleaseBarriers(candidate.queue).AddImageBarrier(candidate.handle, release);
+			}
+			executionBatchs[candidate.consumer].GetAquireBarriers(candidate.queue).AddImageBarrier(candidate.handle, acquire);
+		}
 		auto finishBorrow = [&]()
 		{
 			if (externalCopies.empty()) return;
@@ -3009,6 +3134,9 @@ namespace graphics_backend
 		phase.Next(CA_GRAPH_STAGE("retire"));
 		ApplyExternalResourceStates(owningGraph, imageLifeTimes, bufferLifeTimes);
 		PublishExternalAccess(trackedAccesses, result.points);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (!alias_probe::mode.empty()) printf("[alias] publish success=1\n");
+#endif
 
 		PresentWindows(owningGraph, GetApp(), result);
 		if (!result.Failed() && !externalCopies.empty())

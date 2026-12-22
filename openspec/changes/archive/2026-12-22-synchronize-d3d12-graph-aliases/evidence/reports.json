@@ -1,0 +1,236 @@
+{
+  "allocation": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 2,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "depthDiscard": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 2,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "depthLoad": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 2,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "discard": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 2,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "fallback": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 42,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "forward": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 41,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "forward-off": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 41,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "independent": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 40,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "invalid": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 2,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "record": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 33,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "reverse": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 38,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "reverse-off": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 40,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "same": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 39,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "same-off": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 38,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "signal": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 39,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "tail": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 38,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "texture": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 44,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "texture-off": [
+    {
+      "name": "TestGraphAlias",
+      "status": "pass",
+      "duration_ms": 43,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "d3d12-TestExternalTextureTransfer-on": [
+    {
+      "name": "TestExternalTextureTransfer",
+      "status": "pass",
+      "duration_ms": 120,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "d3d12-TestGPUMemoryStatistics-on": [
+    {
+      "name": "TestGPUMemoryStatistics",
+      "status": "pass",
+      "duration_ms": 371,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "b3-TestBufferSplit": [
+    {
+      "name": "TestBufferSplit",
+      "status": "pass",
+      "duration_ms": 14,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "b3-TestDeferredGraphQueues": [
+    {
+      "name": "TestDeferredGraphQueues",
+      "status": "pass",
+      "duration_ms": 65,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "b3-TestDeferredGraphTransfers": [
+    {
+      "name": "TestDeferredGraphTransfers",
+      "status": "pass",
+      "duration_ms": 38,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "b3-TestGraphKernels": [
+    {
+      "name": "TestGraphKernels",
+      "status": "pass",
+      "duration_ms": 46,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "b3-TestGraphTransfers": [
+    {
+      "name": "TestGraphTransfers",
+      "status": "pass",
+      "duration_ms": 35,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ],
+  "b3-TestOrdinaryGraphRetirement": [
+    {
+      "name": "TestOrdinaryGraphRetirement",
+      "status": "pass",
+      "duration_ms": 31,
+      "exit_code": 0,
+      "processExit": 0
+    }
+  ]
+}

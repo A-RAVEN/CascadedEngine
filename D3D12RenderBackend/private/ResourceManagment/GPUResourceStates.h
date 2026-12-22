@@ -731,9 +731,12 @@ namespace graphics_backend
 			, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 			, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
 			, castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbufferLifetimes
-			, GPUConstantBufferManager& constantBufferManager
+			, GPUConstantBufferManager& constantBufferManager, bool reuse
 		);
 		void CommitAliasedResources();
+		void DiscardUnboundPlacements();
+		GraphPlacement const& Placement(ImageHandle const& image) const;
+		GraphPlacement const& Placement(BufferHandle const& buffer) const;
 		void Reset();
 		void Release()override
 		{

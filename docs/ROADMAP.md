@@ -171,7 +171,7 @@
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。接下来按 [MAT-07 审计后续](#mat-07-审计后续) 的顺序，先解决快照关停和上传失败，再优化句柄分配及 D3D12 暂存页。
 
-**[GPU 内存统计与优化](#gpu-内存统计与优化)** GM-07A 已修复拆分屏障，接下来执行 GM-07B 图内别名交接。随后以 GM-02A 的双后端基线推进 GM-06 持久小 Buffer 子分配与同步，不依赖 Tight Alignment。
+**[GPU 内存统计与优化](#gpu-内存统计与优化)** GM-07A、GM-07B 已修复拆分屏障和图内别名交接。随后以 GM-02A 的双后端基线推进 GM-06 持久小 Buffer 子分配与同步，不依赖 Tight Alignment。
 
 **[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。已有 3D 工作按原计划推进。
 
@@ -222,14 +222,14 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,536,000 B，单个分配 131,072 B，Vulkan 均为 80,000 B。MAT-07D 让每图向同一目标写入一千次 80 B 所需的上传暂存从 32 个常驻页和 968 次临时申请降到 2 页、零临时申请。审计时区分资源对齐、分配器预留、页内空余与外部碎片。不能将保留容量直接判为泄漏，也不能把主机可见的上传内存全部算作独立显存。
 
-紧急修复 **GM-07A → GM-07B** 已完成第一项。随后建议按 **GM-02A → 临时分配峰值与描述符回收两项 P0 → GM-02B → GM-06A → GM-06B → GM-06C** 推进。GM-07B、GM-02A～B 和 GM-06A～C 均已提案，尚未实施。表中前置列表示直接依赖，GM-02B 与 GM-06A 可独立推进。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
+紧急修复 **GM-07A → GM-07B** 已完成。随后建议按 **GM-02A → 临时分配峰值与描述符回收两项 P0 → GM-02B → GM-06A → GM-06B → GM-06C** 推进。GM-02A～B 和 GM-06A～C 均已提案，尚未实施。表中前置列表示直接依赖，GM-02B 与 GM-06A 可独立推进。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
 
 [GM-02 与 GM-06 设计审计](gpu-buffer-memory-audit.html) 已定位 Vulkan 的 6 项重复顶点登记和 4 项外部附件占位。D3D12 采用**方案 A**，每个原生 Buffer 只有一份同步状态。不同切片之间的写冲突按整资源处理，同堆且区间互不重叠的不同原生资源可独立调度。以关闭 Tight Alignment 的独占分配为对照，保留独立逻辑 Buffer 的用法。方案 B 的区间并行优化暂缓。
 
 | 编号 | 前置 | Change 或后续方向 | 判断依据 |
 | --- | --- | --- | --- |
 | GM-07A · P0 | 现有 D3D12 执行器 | [修复 Buffer 拆分屏障配对](../openspec/changes/archive/2026-12-22-fix-d3d12-split-buffer-barriers/execution.md) | 已验证隔批拆分、相邻完整转换及四种损坏副本，两组均一次 Direct 提交。[审计依据](d3d12-alias-sync-audit.html#split) |
-| GM-07B · P0 | GM-07A | [补齐图内临时资源别名交接](../openspec/changes/synchronize-d3d12-graph-aliases/proposal.md) | 按堆区间保留所有相关前驱，在首次物理访问前完成屏障及队列交接，无法证明安全时重新放置。真实重叠与保守回退分别验收。[审计反例](d3d12-alias-sync-audit.html#case) |
+| GM-07B · P0 | GM-07A | [补齐图内临时资源别名交接](../openspec/changes/archive/2026-12-22-synchronize-d3d12-graph-aliases/execution.md) | 已验证双向跨队列、常量、颜色与深度复用及保守回退。正向离屏对照 512 → 320 KiB，增加一次提交和一次等待。[审计反例](d3d12-alias-sync-audit.html#case) |
 | GM-02A | GM-01 | [双后端持久 Buffer 生命周期基线](../openspec/changes/audit-persistent-buffer-lifetimes/proposal.md) | 双后端比较独立与连续目标的静态、单改、批改、全体移动和重复装卸。按用途记录真实分配、对齐、最大空闲段、完成与退休、创建、上传和绑定耗时。保存 Vulkan 别名对照。 |
 | GM-02B | GM-02A | [消除 Vulkan 图内重复资源登记](../openspec/changes/deduplicate-vulkan-graph-resources/proposal.md) | 按图内句柄合并用途和生存期，排除外部占位。用现有场景核对 5 个有效绑定、零多余对象、别名复用、物理块增量和四张输出。 |
 | GM-06A | GM-02A | [分离 D3D12 逻辑 Buffer 与物理存储](../openspec/changes/separate-d3d12-buffer-storage/proposal.md) | 保持一对一映射。物理存储持有原生资源、末态与访问历史，逻辑对象保留范围和视图。统一校验上传、绑定、读回和生命周期。 |
@@ -241,7 +241,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 #### D3D12 内存管理缺口
 
-拆分屏障和图内临时资源别名交接已列为上方的 GM-07A、GM-07B。静态审计已定位缺失的依赖，尚未实测 GPU 数据损坏。以下八项尚未创建 change。普通对齐下的持久小 Buffer 共享页由 GM-06 单独负责。
+拆分屏障和图内临时资源别名交接已完成，见 GM-07A、GM-07B 的验证范围。以下八项尚未创建 change。普通对齐下的持久小 Buffer 共享页由 GM-06 单独负责。
 
 | 优先级 | 问题 | 处理方向与证据 |
 | --- | --- | --- |

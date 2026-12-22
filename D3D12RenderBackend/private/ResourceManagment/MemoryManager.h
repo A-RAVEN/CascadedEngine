@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <vector>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/GPUResource.h>
 #include <CASTL/CANoCopy.h>
@@ -22,7 +23,7 @@ namespace graphics_backend
 		GPUResource AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType,
 			gpu_memory::Measurement requested);
 		GPUResource AllocUploadStagingBuffer(uint64_t bufferSize);
-		// add-render-readback: host-readable GPU→CPU readback staging (READBACK heap). Mirrors
+		// add-render-readback: host-readable GPUâ†’CPU readback staging (READBACK heap). Mirrors
 		// AllocUploadStagingBuffer but with HEAP_TYPE_READBACK + initial COPY_DEST state.
 		GPUResource AllocReadbackStagingBuffer(uint64_t bufferSize);
 
@@ -67,9 +68,25 @@ namespace graphics_backend
 		std::optional<std::vector<gpu_memory::Receipt>> m_PageReceipts;
 	};
 
+	// Valid only during this slot's allocation cycle. Independent of diagnostics.
+	struct GraphPlacement
+	{
+		AliasedMemoryAllocator const* slot = nullptr;
+		uint64_t cycle = 0;
+		ID3D12Heap* heap = nullptr;
+		uint64_t base = 0, bytes = 0, begin = 0, end = 0;
+	};
+
+	struct GraphOverlap
+	{
+		size_t before, after;
+		uint64_t begin, end;
+	};
+
 	struct ResourceInfo
 	{
 		D3D12_RESOURCE_DESC m_Desc;
+		GraphPlacement placement;
 		D3D12MA::VirtualAllocation m_Allocation;
 		D3D12_RESOURCE_STATES m_InitialState;
 		uint64_t m_Offset;
@@ -125,6 +142,9 @@ namespace graphics_backend
 		AliasedMemoryAllocator(RenderBackend_D3D12* app, uint64_t virtualBlockSize = (512 << 20));
 		AliasedGPUResource AllocateGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType
 			, D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON);
+		// Placements are ordered by first use. Return physical intersections only.
+		static bool FindPredecessors(std::vector<GraphPlacement> const& placements,
+			std::vector<GraphOverlap>& edges);
 		void LogAllocatorStates();
 		void CommitAllocations();
 		//Only Free Memories
@@ -137,6 +157,7 @@ namespace graphics_backend
 
 		castl::unordered_map<D3D12_HEAP_TYPE, castl::vector<VirtualBlock>> m_Blocks;
 		uint64_t m_VirtualBlockSize;
+		uint64_t m_PlacementCycle = 1;
 
 		ComPtr<D3D12MA::Allocator> m_Allocator;
 	private:

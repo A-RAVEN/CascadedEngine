@@ -359,10 +359,42 @@ namespace graphics_backend
 		found->second.push_back(VirtualBlock{ m_VirtualBlockSize });
 		{
 			bool newAlloc = found->second.back().TryAllocateGPUResource(*this, resourceDesc, initialState, result);
-			assert(newAlloc);
+			if (!newAlloc) throw std::bad_alloc();
 			result.m_BlockID = found->second.size() - 1;
 		}
 		return result;
+	}
+
+	// Latest physical owner per byte. Preserve both tails when replacing part
+	// of a segment, even if the old virtual allocation has already been freed.
+	bool AliasedMemoryAllocator::FindPredecessors(std::vector<GraphPlacement> const& placements,
+		std::vector<GraphOverlap>& edges)
+	{
+		edges.clear();
+		if (placements.empty()) return true;
+		struct Segment { uint64_t end; size_t index; };
+		std::map<ID3D12Heap*, std::map<uint64_t, Segment>> heaps;
+		auto const& cycle = placements.front();
+		for (size_t i = 0; i < placements.size(); ++i)
+		{
+			auto const& p = placements[i];
+			if (!p.heap || !p.slot || p.slot != cycle.slot || p.cycle != cycle.cycle || !p.cycle ||
+				p.begin < p.base || p.bytes > UINT64_MAX - p.base || p.begin >= p.end || p.end > p.base + p.bytes)
+				return false;
+			auto& ranges = heaps[p.heap];
+			auto it = ranges.lower_bound(p.begin);
+			if (it != ranges.begin() && std::prev(it)->second.end > p.begin) --it;
+			while (it != ranges.end() && it->first < p.end)
+			{
+				auto const [begin, segment] = *it;
+				edges.push_back({segment.index, i, (std::max)(p.begin, begin), (std::min)(p.end, segment.end)});
+				it = ranges.erase(it);
+				if (begin < p.begin) ranges.emplace(begin, Segment{p.begin, segment.index});
+				if (segment.end > p.end) ranges.emplace(p.end, segment);
+			}
+			ranges.emplace(p.begin, Segment{p.end, i});
+		}
+		return true;
 	}
 
 	void AliasedMemoryAllocator::LogAllocatorStates()
@@ -399,6 +431,7 @@ namespace graphics_backend
 
 	void AliasedMemoryAllocator::Reset()
 	{
+		++m_PlacementCycle;
 		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		for (auto& pair : m_Blocks)
 		{
@@ -484,7 +517,9 @@ namespace graphics_backend
 		D3D12_RESOURCE_ALLOCATION_INFO allocationInfo = owningAllocator.GetDevice()->GetResourceAllocationInfo(0, 1, &resourceDesc);
 
 		D3D12MA::VIRTUAL_ALLOCATION_DESC allocDesc = {};
-		allocDesc.Size = allocationInfo.SizeInBytes; // 4 KB
+		if (!allocationInfo.SizeInBytes || allocationInfo.SizeInBytes == UINT64_MAX || !allocationInfo.Alignment)
+			throw std::bad_alloc();
+		allocDesc.Size = allocationInfo.SizeInBytes;
 		allocDesc.Alignment = allocationInfo.Alignment;
 
 		D3D12MA::VirtualAllocation alloc;
@@ -557,12 +592,22 @@ namespace graphics_backend
 			// Merge covered ranges within this allocation so a later binding is
 			// counted once, even if it overlaps several earlier bindings.
 			std::optional<std::map<uint64_t, uint64_t>> boundRanges;
+			auto* heap = p_BlockAllocation->GetHeap();
+			auto const base = p_BlockAllocation->GetOffset();
+			auto const bytes = p_BlockAllocation->GetSize();
+			if (!heap || bytes > UINT64_MAX - base || base + bytes > heap->GetDesc().SizeInBytes)
+				throw std::bad_alloc();
 			for (auto& resourceInfo : m_Resources)
 			{
+				if (resourceInfo.m_Offset > bytes || resourceInfo.m_Size > bytes - resourceInfo.m_Offset)
+					throw std::bad_alloc();
+				auto const begin = base + resourceInfo.m_Offset;
+				if (begin % resourceInfo.m_Alignment) throw std::bad_alloc();
+				resourceInfo.placement = { &owner, owner.m_PlacementCycle, heap, base, bytes,
+					begin, begin + resourceInfo.m_Size };
 				ComPtr<ID3D12Resource> resource;
 				ThrowIfFailed(device->
-					CreatePlacedResource(p_BlockAllocation->GetHeap()
-						, p_BlockAllocation->GetOffset() + resourceInfo.m_Offset
+					CreatePlacedResource(heap, begin
 						, &resourceInfo.m_Desc
 						, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource)));
 				//CA_LOG("Resource Offset:[{}];Size:[{}];Width:[{}];Virtual Address[{}]"

@@ -197,7 +197,7 @@ namespace graphics_backend
 		, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 		, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
 		, castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbufferLifetimes
-		, GPUConstantBufferManager& constantBufferManager
+		, GPUConstantBufferManager& constantBufferManager, bool reuse
 	)
 	{
 		CA_ASSERT_BREAK(p_AliasedAllocator != nullptr, "Null Aliased Allocator");
@@ -271,6 +271,7 @@ namespace graphics_backend
 					, D3D12_RESOURCE_STATE_COMMON);
 			}
 
+			if (!reuse) continue;
 			for (auto& image : allocationPass.releasedImagesAfterThisPass)
 			{
 				auto& resource = imageHandleToResource[image];
@@ -283,6 +284,31 @@ namespace graphics_backend
 				resource.gpuResource.FreeVirtualMemmories();
 			}
 		}
+	}
+
+	GraphPlacement const& D3D12GraphLocalResourceManager::Placement(ImageHandle const& image) const
+	{
+		return GetImageResource(image)->gpuResource.GetResourceInfo().placement;
+	}
+
+	GraphPlacement const& D3D12GraphLocalResourceManager::Placement(BufferHandle const& buffer) const
+	{
+		return GetBufferResource(buffer)->gpuResource.GetResourceInfo().placement;
+	}
+
+	void D3D12GraphLocalResourceManager::DiscardUnboundPlacements()
+	{
+		auto discard = [](auto& resources) {
+			for (auto& [handle, info] : resources)
+			{
+				if (!handle.IsIntternal()) continue;
+				info.pResource = nullptr;
+				info.gpuResource = {};
+			}
+		};
+		discard(imageHandleToResource);
+		discard(bufferHandleToResource);
+		p_AliasedAllocator->Reset();
 	}
 
 	void D3D12GraphLocalResourceManager::CommitAliasedResources()
