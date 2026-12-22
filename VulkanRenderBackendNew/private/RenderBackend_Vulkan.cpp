@@ -1,4 +1,7 @@
 #include "../../Tools/GpuSyncTrace.h"
+#ifdef CA_SHADER_LIFETIME_PROBES
+bool ConsumeGraphSyncSubmitFault() noexcept;
+#endif
 #include <GraphSubmissionProbe.h>
 #include <GraphDependencyProbe.h>
 #include <ShaderGraphValidation.h>
@@ -9,6 +12,8 @@
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+#include <cstddef>
+#include <memory>
 #include <cstdlib>
 #include <thread>
 #include <VulkanObjects/VulkanBuffer.h>
@@ -32,6 +37,88 @@ namespace vk::detail {
 }
 
 GRAPH_DEPENDENCY_PROBE_EXPORT()
+
+#if defined(CA_SHADER_LIFETIME_PROBES)
+extern "C" __declspec(dllexport) bool TestGraphResourceReuse(graphics_backend::CRenderBackend* backend) noexcept
+{
+	using namespace graphics_backend;
+	if (!backend) return false;
+	try
+	{
+		alignas(VulkanBuffer) std::byte storage[sizeof(VulkanBuffer)];
+		auto construct = [&] {
+			auto destroy = [](VulkanBuffer* buffer) { std::destroy_at(buffer); };
+			return std::unique_ptr<VulkanBuffer, decltype(destroy)>(
+				std::construct_at(reinterpret_cast<VulkanBuffer*>(storage)), destroy);
+		};
+		auto old = construct();
+		auto const identity = reinterpret_cast<uintptr_t>(old.get());
+		auto const generation = NextGraphGeneration();
+		auto point = [identity](uint64_t gen, EGPUQueueType queue, uint64_t value) {
+			GPUCompletionSet set;
+			set.owner = identity;
+			set.generation = gen;
+			set.Add({queue, value});
+			return set;
+		};
+		constexpr auto direct = EGPUQueueType::eDirect;
+		constexpr auto compute = EGPUQueueType::eCompute;
+		auto const oldDirect = point(generation, direct, 9);
+		old->GraphAccess().Publish(false, oldDirect);
+		old->GraphAccess().Publish(false, point(generation, compute, 7));
+		old->GraphAccess().Publish(false, point(generation, direct, 4));
+		auto const dependencies = old->GraphAccess().Dependencies(true);
+		auto const bothReaders = dependencies.Value(direct) == 9 && dependencies.Value(compute) == 7
+			&& !dependencies.Value(EGPUQueueType::eCopy) && old->GraphAccess().Dependencies(false).Empty();
+		auto state = VulkanResourceState::InitializedBufferState();
+		state.accessFlags = vk::AccessFlagBits::eShaderRead;
+		state.stageFlags = vk::PipelineStageFlagBits::eComputeShader;
+		state.queueType = EGPUQueueType::eCompute;
+		old->SetResourceState(state);
+		old->SetPipelineStageFlags(state.stageFlags);
+		old->SetAccessFlags(state.accessFlags);
+		auto const dirty = old->GetResourceState().queueType == EGPUQueueType::eCompute
+			&& old->GetResourceState().accessFlags == state.accessFlags
+			&& old->GetResourceState().stageFlags == state.stageFlags
+			&& old->GetAccessFlags() == state.accessFlags && old->GetPipelineStageFlags() == state.stageFlags;
+		old.reset();
+		auto recreated = construct();
+		auto const nextIdentity = reinterpret_cast<uintptr_t>(recreated.get());
+		auto const nextGeneration = NextGraphGeneration();
+		auto const resetAccess = recreated->GraphAccess().Dependencies(true).Empty();
+		auto const resetState = [&] {
+			auto const expected = VulkanResourceState::InitializedBufferState();
+			auto const& actual = recreated->GetResourceState();
+			return actual.accessFlags == expected.accessFlags && actual.stageFlags == expected.stageFlags
+				&& actual.imageLayout == expected.imageLayout && actual.queueType == expected.queueType
+				&& actual.isImage == expected.isImage && recreated->GetAccessFlags() == expected.accessFlags
+				&& recreated->GetPipelineStageFlags() == expected.stageFlags;
+		}();
+		recreated->GraphAccess().Publish(false, point(nextGeneration, direct, 9));
+		bool rejected = false;
+		try
+		{
+			recreated->GraphAccess().Publish(false, oldDirect);
+		}
+		catch (std::invalid_argument const&)
+		{
+			rejected = true;
+		}
+		auto const current = recreated->GraphAccess().Dependencies(true);
+		auto const cleanGeneration = current.owner == nextIdentity && current.generation == nextGeneration
+			&& current.Value(direct) == 9 && !current.Value(compute);
+		GS_EVENT("lifetime_reuse old=%llu next=%llu old_gen=%llu next_gen=%llu direct=%llu compute=%llu readers=%u dirty=%u reset_access=%u reset_state=%u stale_rejected=%u clean_generation=%u",
+			gs_trace::id(identity), gs_trace::id(nextIdentity), gs_trace::id(generation), gs_trace::id(nextGeneration),
+			gs_trace::id(dependencies.Value(direct)), gs_trace::id(dependencies.Value(compute)), unsigned(bothReaders),
+			unsigned(dirty), unsigned(resetAccess), unsigned(resetState), unsigned(rejected), unsigned(cleanGeneration));
+		return identity == nextIdentity && bothReaders && dirty && resetAccess && resetState && rejected && cleanGeneration;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+#endif
 
 #if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 static thread_local graphics_backend::GraphSubmissionResult lastOrdinaryGraphResult;
@@ -768,7 +855,9 @@ namespace graphics_backend
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		auto submitNative = [&](vk::SubmitInfo const& info, uint64_t const* waits, uint64_t const* signals)
 		{
-			if (!gs_trace::enabled())
+			bool const injected = type == EGPUQueueType::eDirect && !dependencies.Empty() &&
+				info.waitSemaphoreCount && info.signalSemaphoreCount && ::ConsumeGraphSyncSubmitFault();
+			if (!gs_trace::enabled() && !injected)
 			{
 				queue.submit(info, fence);
 				return;
@@ -805,6 +894,12 @@ namespace graphics_backend
 					GS_EVENT("signal q=%u fence=%llu gen=%llu value=0 ok=%u kind=2 submit=%llu",
 						q, gs_trace::id(static_cast<VkFence>(fence)), gs_trace::id(m_GraphGeneration), ok, submission);
 			};
+			if (injected)
+			{
+				GS_EVENT("fault stage=submit q=%u submit=%llu", q, submission);
+				record(0);
+				throw std::runtime_error("Injected combined Vulkan submit failure");
+			}
 			try { queue.submit(info, fence); }
 			catch (...) { record(0); throw; }
 			record(1);

@@ -6,6 +6,27 @@
 // One-shot fault at the boundary between publication and resource retirement.
 // Only the isolated native regression executable arms this on its issuing thread.
 static thread_local bool failGraphHandoff = false;
+#ifdef CA_SHADER_LIFETIME_PROBES
+static thread_local unsigned syncFaultStage = 0;
+static thread_local unsigned syncFaultHit = 0;
+extern "C" __declspec(dllexport) unsigned TestGraphSyncFault(unsigned stage) noexcept
+{
+	if (stage)
+	{
+		syncFaultStage = stage;
+		syncFaultHit = 0;
+	}
+	return syncFaultHit;
+}
+
+bool ConsumeGraphSyncFault(unsigned stage) noexcept
+{
+	if (syncFaultStage != stage) return false;
+	syncFaultStage = 0;
+	syncFaultHit = stage;
+	return true;
+}
+#endif
 extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 {
 	failGraphHandoff = true;
@@ -277,7 +298,12 @@ namespace graphics_backend
 				result.Fail(GraphError::Signal);
 				return;
 			}
-			HRESULT const hr = queue->Signal(fence, value + 1);
+			HRESULT const hr =
+#ifdef CA_SHADER_LIFETIME_PROBES
+				(submitted && type == EGPUQueueType::eDirect && result.submissions > 1 &&
+					ConsumeGraphSyncFault(3)) ? E_FAIL :
+#endif
+				queue->Signal(fence, value + 1);
 			GS_EVENT("signal q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=%u queue=%llu",
 				static_cast<unsigned>(type), gs_trace::id(fence), gs_trace::generation.load(),
 				gs_trace::id(value + 1), unsigned(SUCCEEDED(hr)), unsigned(submitted), gs_trace::id(queue));

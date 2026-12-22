@@ -250,3 +250,16 @@ class Timeline:
         require(self.timelines[q] == (point["fence"], point["gen"]), "publication timeline")
         require(self.key(op) in next(x[1] for x in self.signals[point["fence"], point["gen"]]
                                      if x[0] == pub["value"]), "signal before resource use")
+
+def evidence(root, key, api, name, offline, **extra):
+    """Run or recheck the identical headless case with its recorded inputs."""
+    folder = root / key
+    if not offline:
+        return run(folder, api, name, extra=extra)
+    meta = read(folder.with_suffix(".json"))
+    require((meta["api"], meta["test"]) == (api, name) and
+            meta["args"][1:7] == ["--backend", api, "--test", name, "--headless", "1"] and
+            meta["env"] == dict(CASCADED_EDITOR="0", CASCADED_TEST_OFFSCREEN="1",
+                                CASCADED_GPU_MEMORY_STATS="1", CASCADED_GS_TRACE="1", **extra),
+            f"{key}: unexpected case metadata")
+    return inspect(folder, meta)

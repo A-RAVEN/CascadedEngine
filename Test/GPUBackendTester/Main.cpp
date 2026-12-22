@@ -15048,6 +15048,10 @@ namespace
 
 #include "GraphSubmissionFixture.inc"
 #include "DeferredGraphsTest.inc"
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "SyncQueues.inc"
+#include "SyncLifetime.inc"
+#endif
 #include "ExternalTextureTest.inc"
 
 	uint64_t Fnv1aBytes(std::vector<uint8_t> const& bytes)
@@ -24929,6 +24933,8 @@ static constexpr TestEntry testEntries[] = {
 CASE(TestShaderPartial, false, false, false)
 CASE(TestUploadPageProbe, false, false, false)
 CASE(TestBufferSplit, false, false, false)
+CASE(TestSyncQueues, false, false, false)
+CASE(TestSyncLifetime, false, false, false)
 CASE(TestGraphAlias, false, false, false)
 #endif
 #if CA_DRAW_PREPARATION
@@ -25278,7 +25284,8 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
+    bool const syncFixture = testName == "TestSyncQueues" || testName == "TestSyncLifetime";
+    if (syncFixture || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));
@@ -25294,6 +25301,9 @@ int main(int argc, char* argv[])
         if (testName == "TestDeferredGraphQueues")
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithTextureSampling.slang",
                 shaders / "TestTriangleWithTextureSampling.slang", std::filesystem::copy_options::overwrite_existing);
+        if (syncFixture)
+            std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphSync.slang",
+                shaders / "TestGraphSync.slang", std::filesystem::copy_options::overwrite_existing);
         std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphKernels.slang",
             shaders / "TestGraphKernels.slang", std::filesystem::copy_options::overwrite_existing);
         ctx.assetPath = (work / "assets").string();

@@ -873,9 +873,21 @@
 
 	void TestDeferredGraphQueues(TestContext& ctx)
 	{
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
+		auto const fault = EnvTextA("CASCADED_GS_FAULT");
+		bool const injectHandoff = fault.empty() && EnvTextA("CASCADED_TEST_FAIL_GRAPH_HANDOFF") == "1";
+		bool const useOrdinaryFault = (!fault.empty() || injectHandoff) &&
+			EnvTextA("CASCADED_TEST_ORDINARY_HANDOFF") == "1";
+		bool const vk = ctx.backendName == "vulkan";
+		unsigned const faultStage = fault == "submit" ? 1 : fault == "wait" ? 2 : fault == "signal" ? 3 : 0;
+		DeferredGraphTest::Require(fault.empty() || (faultStage && (!vk || faultStage == 1)),
+			"unsupported graph synchronization fault");
+#ifndef CA_SHADER_LIFETIME_PROBES
+		DeferredGraphTest::Require(fault.empty(), "graph synchronization fault probes are unavailable");
+#endif
+		bool const combineFault = !vk && faultStage;
+#endif
 #ifndef NDEBUG
-		bool const injectHandoff = EnvTextA("CASCADED_TEST_FAIL_GRAPH_HANDOFF") == "1";
-		bool const useOrdinaryFault = injectHandoff && EnvTextA("CASCADED_TEST_ORDINARY_HANDOFF") == "1";
 		std::array<uint64_t, 2> plannerWaits{};
 		if (ctx.backendName == "d3d12")
 		{
@@ -900,7 +912,7 @@
 		castl::weak_ptr<GPUBuffer> witness(buffer);
 		std::array<ImageHandle, 2> targets{ CreateCaptureRT(ctx, size, size), CreateCaptureRT(ctx, size, size) };
 		DeferredGraphTest test{ctx};
-#ifndef NDEBUG
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		auto executeFaultGraph = [&](castl::shared_ptr<GPUGraph> const& graph) {
 			if (!useOrdinaryFault) return ExecuteGraphDeferred(backend, scheduler.get(), graph);
 			auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
@@ -925,9 +937,10 @@
 			blocks[CANAME("kernelParams")] = params;
 			batch.Dispatch({ CAPATH("Shaders/Test/TestGraphKernels") }, i ? "rightKernel" : "leftKernel", 3, 1, 1, blocks);
 			compute->Comp(batch);
-			auto write =
-#ifndef NDEBUG
-				useOrdinaryFault ? executeFaultGraph(compute) :
+			GraphSubmissionResult write;
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
+			if (!combineFault)
+				write = useOrdinaryFault ? executeFaultGraph(compute) :
 #endif
 				test.Submit(scheduler.get(), compute, i ? "compute overwrite" : "compute write");
 			if (write.deferred)
@@ -937,11 +950,49 @@
 			if (i && ctx.backendName == "d3d12")
 				DeferredGraphTest::Require(test.queueWaits > 0, "compute overwrite did not wait on the direct reader");
 
-			auto draw = castl::make_shared<GPUGraph>();
+			auto draw =
+#if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
+				combineFault ? compute :
+#endif
+				castl::make_shared<GPUGraph>();
 			draw->Rast(RenderPass::New(targets[i], AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,0,1,1)))
 				.SetShaderInfo({ CAPATH("Shaders/Test/TestNaiveTriangle") })
 				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
 					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), buffer).Draw(3))));
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (faultStage)
+			{
+				auto module = GetModuleHandleA(vk ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+				auto arm = reinterpret_cast<unsigned (*)(unsigned) noexcept>(
+					GetProcAddress(module, "TestGraphSyncFault"));
+				auto const direct = static_cast<uint32_t>(EGPUQueueType::eDirect);
+				auto const computeBit = static_cast<uint32_t>(EGPUQueueType::eCompute);
+				DeferredGraphTest::Require(arm && (!vk || (write.deferred && write.points.Value(EGPUQueueType::eCompute))),
+					"fault matrix requires a separate compute timeline and its fault probe");
+				arm(faultStage);
+				auto const failed = executeFaultGraph(draw);
+				auto const expected = faultStage == 2 ? GraphError::Wait :
+					faultStage == 3 ? GraphError::Signal : GraphError::Submit;
+				DeferredGraphTest::Require(arm(0) == faultStage && failed.status == GraphStatus::Partial &&
+					failed.error == expected, "fault did not hit its intended stage after a successful prefix");
+				DeferredGraphTest::Require(failed.submissions == (faultStage == 3 ? 2u : 1u) &&
+					failed.submittedMask == (computeBit | (faultStage == 3 ? direct : 0)) &&
+					failed.signaledMask == computeBit && !(failed.completedMask & direct) &&
+					!failed.points.Value(EGPUQueueType::eDirect) &&
+					failed.points.Value(EGPUQueueType::eCompute) > write.points.Value(EGPUQueueType::eCompute),
+					"failed graph reported unexpected work or an unpublished completion point");
+				DeferredGraphTest::Require(WaitGraphPoints(backend, failed.points, 5000000000ULL) == GPUWaitStatus::Complete,
+					"successful prefix completion point could not be drained");
+				auto const retry = executeFaultGraph(draw);
+				DeferredGraphTest::Require(retry.status == GraphStatus::Rejected && !retry.submissions &&
+					!retry.submittedMask && !retry.signaledMask && retry.points.Empty(),
+					"backend reused quarantined work");
+				std::cout << "[gs-fault] stage=" << fault << " hit=1 ordinary=" << useOrdinaryFault
+					<< " submissions=" << failed.submissions << " submitted=" << failed.submittedMask
+					<< " signaled=" << failed.signaledMask << " retry=isolated" << std::endl;
+				return;
+			}
+#endif
 #ifndef NDEBUG
 			if (i == 0 && injectHandoff)
 			{

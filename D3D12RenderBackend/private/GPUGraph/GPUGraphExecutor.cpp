@@ -6,6 +6,9 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 }
 #endif
 #include "../../../Tools/GpuSyncTrace.h"
+#ifdef CA_SHADER_LIFETIME_PROBES
+bool ConsumeGraphSyncFault(unsigned stage) noexcept;
+#endif
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
@@ -53,7 +56,14 @@ namespace graphics_backend
 			uint64_t offset = 0, uint64_t size = 0, unsigned stages = 0)
 		{
 			if (!gs_trace::enabled() || !native) return;
-			auto const placement = handle.IsIntternal() ? resources.Placement(handle) : GraphPlacement{};
+			auto placement = handle.IsIntternal() ? resources.Placement(handle) : GraphPlacement{};
+			if (!handle.IsIntternal())
+				if (auto* allocation = handle.GetBufferPtr<D3DBufferObject>()->GetGPUResource().GetAllocation())
+				{
+					placement.heap = allocation->GetHeap();
+					placement.begin = allocation->GetOffset();
+					placement.end = placement.begin + allocation->GetSize();
+				}
 			GS_EVENT("bind cmd=%llu res=%llu obj=%llu batch=%u seq=%u kind=1 internal=%u cycle=%llu heap=%llu begin=%llu end=%llu usage=%u write=%u offset=%llu size=%llu stages=%u",
 				gs_trace::id(cmd), gs_trace::id(native), TraceObject(handle), traceBatch, ++traceOrder,
 				unsigned(handle.IsIntternal()), gs_trace::id(placement.cycle), gs_trace::id(placement.heap),
@@ -1997,6 +2007,16 @@ namespace graphics_backend
 				RenderBackend_D3D12& backend)
 			{
 				if (waitingFenceID == 0 && externalWaitPoint == 0 && commands.empty() && signalFenceID == 0) return;
+#ifdef CA_SHADER_LIFETIME_PROBES
+				bool const afterCompute = queueType == EGPUQueueType::eDirect &&
+					(result.submittedMask & static_cast<uint32_t>(EGPUQueueType::eCompute));
+				if (afterCompute && !commands.empty() && ConsumeGraphSyncFault(1))
+				{
+					GS_EVENT("fault stage=submit q=%u prefix=%u", static_cast<unsigned>(queueType), result.submissions);
+					result.Fail(GraphError::Submit);
+					ThrowIfFailed(E_FAIL);
+				}
+#endif
 				frame.BeginSubmission(queueType);
 #ifdef CA_SHADER_LIFETIME_PROBES
 				auto const submission = gs_trace::enabled() ? ++traceSubmission : 0;
@@ -2012,7 +2032,11 @@ namespace graphics_backend
 				if (waitingFenceID != 0)
 				{
 					graph_probe::Span dependency(CA_GRAPH_STAGE("queueWait"));
-					HRESULT const hr = queue->Wait(waitFence, waitingFenceID);
+					HRESULT const hr =
+#ifdef CA_SHADER_LIFETIME_PROBES
+						(afterCompute && ConsumeGraphSyncFault(2)) ? E_FAIL :
+#endif
+						queue->Wait(waitFence, waitingFenceID);
 					GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=0 queue=%llu submit=%llu",
 						static_cast<unsigned>(queueType), gs_trace::id(waitFence), gs_trace::generation.load(),
 						gs_trace::id(waitingFenceID), unsigned(SUCCEEDED(hr)), gs_trace::id(queue), submission);
@@ -2667,6 +2691,8 @@ namespace graphics_backend
 						{
 							pCommand->SetComputeRootDescriptorTable(resourceHeapID
 								, dispatchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle());
+							GS_EVENT("descriptor cmd=%llu table=%llu",
+								gs_trace::id(pCommand), gs_trace::id(dispatchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle().ptr));
 							GS_SHADER_BIND(pCommand, resourceManager, *dispatchData.pResourceBindingInstance);
 						}
 						if (hasSamplerHeap)

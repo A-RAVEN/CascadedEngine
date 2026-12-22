@@ -6,6 +6,25 @@
 #include <GraphSubmissionProbe.h>
 #ifdef CA_SHADER_LIFETIME_PROBES
 static thread_local bool failAfterShaderSubmission = false;
+static thread_local bool syncSubmitFault = false;
+static thread_local bool syncSubmitFaultHit = false;
+extern "C" __declspec(dllexport) unsigned TestGraphSyncFault(unsigned stage) noexcept
+{
+	if (stage)
+	{
+		syncSubmitFault = true;
+		syncSubmitFaultHit = false;
+	}
+	return syncSubmitFaultHit;
+}
+
+bool ConsumeGraphSyncSubmitFault() noexcept
+{
+	if (!syncSubmitFault) return false;
+	syncSubmitFault = false;
+	syncSubmitFaultHit = true;
+	return true;
+}
 extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 {
 	failAfterShaderSubmission = true;
@@ -670,8 +689,26 @@ namespace graphics_backend
 			auto const& queueContext = GetApp()->GetQueueContext();
 			m_GraphicsQueueFamily = queueContext.GetGraphicsQueueFamily();
 			m_ComputeQueueFamily = queueContext.GetComputeQueueFamily();
+#ifdef CA_SHADER_LIFETIME_PROBES
+			// Control only the capability input, leaving production routing and submission intact.
+			auto const* collapse = std::getenv("CASCADED_GS_SAME_FAMILY");
+			bool const sameFamily = gs_trace::enabled() && collapse && collapse[0] == '1' && !collapse[1];
+			if (sameFamily) m_ComputeQueueFamily = m_GraphicsQueueFamily;
+#endif
 			if (m_ComputeQueueFamily == m_GraphicsQueueFamily || !GetApp()->HasGraphTimeline())
 				m_ComputeQueueFamily = static_cast<int>(vk::QueueFamilyIgnored);
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (sameFamily)
+			{
+				auto const& passes = graph->GetComputePasses();
+				unsigned mask = 0;
+				for (size_t i = 0; i < passes.size() && i < 32; ++i)
+					if (passes[i].asyncCompute) mask |= 1u << i;
+				GS_EVENT("samefamily graphics=%d original=%d effective=%d timeline=%u passes=%u requested=%u",
+					m_GraphicsQueueFamily, int(queueContext.GetComputeQueueFamily()), m_ComputeQueueFamily,
+					unsigned(GetApp()->HasGraphTimeline()), unsigned(passes.size()), mask);
+			}
+#endif
 		}
 
 		// Task 1.4: Validate compute queue availability for asyncCompute
@@ -1854,9 +1891,18 @@ namespace graphics_backend
 				auto* native = buffer.GetBufferPtr<VulkanBuffer>();
 				cachedState = native->GetResourceState();
 				TrackExternalAccess(native->GraphAccess(), cachedState, usageRanges);
-				GS_EVENT("bind res=%llu obj=%llu kind=1 external=1",
-					gs_trace::id(static_cast<VkBuffer>(m_LocalResourceManager.GetBuffer(buffer))),
-					gs_trace::id(&native->GraphAccess()));
+#ifdef CA_SHADER_LIFETIME_PROBES
+				if (gs_trace::enabled())
+				{
+					VmaAllocationInfo allocation{};
+					if (native->GetAllocation())
+						GetApp()->GetMemoryManager().GetAllocationInfo(native->GetAllocation(), &allocation);
+					GS_EVENT("bind res=%llu obj=%llu kind=1 external=1 heap=%llu begin=%llu end=%llu",
+						gs_trace::id(static_cast<VkBuffer>(m_LocalResourceManager.GetBuffer(buffer))),
+						gs_trace::id(&native->GraphAccess()), gs_trace::id(allocation.deviceMemory),
+						gs_trace::id(allocation.offset), gs_trace::id(allocation.offset + allocation.size));
+				}
+#endif
 			}
 
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
@@ -2944,6 +2990,11 @@ namespace graphics_backend
 							targetCmdBuf.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
 								dispatchData.pipelineLayout, firstSet,
 								static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
+#ifdef CA_SHADER_LIFETIME_PROBES
+							for (auto set : sets)
+								GS_EVENT("descriptor cmd=%llu table=%llu",
+									gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)), gs_trace::id(static_cast<VkDescriptorSet>(set)));
+#endif
 							sets.clear();
 							if (i < descriptorSets.size())
 							{

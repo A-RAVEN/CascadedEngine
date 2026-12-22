@@ -15,6 +15,8 @@
 #include <GPUGraph/GPUGraphExecutor.h>
 #include <GPUGraph/D3D12GPUTiming.h>
 #include <chrono>
+#include <cstddef>
+#include <memory>
 #include <cstdlib>
 #include <thread>
 #include <unordered_set>
@@ -33,6 +35,75 @@ extern "C" __declspec(dllexport) void InstallGraphAnnotations(graph_probe::Annot
 #endif
 
 GRAPH_DEPENDENCY_PROBE_EXPORT()
+
+#if defined(CA_SHADER_LIFETIME_PROBES)
+extern "C" __declspec(dllexport) bool TestGraphResourceReuse(graphics_backend::CRenderBackend* backend) noexcept
+{
+	using namespace graphics_backend;
+	if (!backend) return false;
+	try
+	{
+		alignas(D3DBufferObject) std::byte storage[sizeof(D3DBufferObject)];
+		auto construct = [&] {
+			auto destroy = [](D3DBufferObject* buffer) { std::destroy_at(buffer); };
+			return std::unique_ptr<D3DBufferObject, decltype(destroy)>(
+				std::construct_at(reinterpret_cast<D3DBufferObject*>(storage), static_cast<RenderBackend_D3D12*>(backend)), destroy);
+		};
+		auto old = construct();
+		auto const identity = reinterpret_cast<uintptr_t>(old.get());
+		auto const generation = NextGraphGeneration();
+		auto point = [identity](uint64_t gen, EGPUQueueType queue, uint64_t value) {
+			GPUCompletionSet set;
+			set.owner = identity;
+			set.generation = gen;
+			set.Add({queue, value});
+			return set;
+		};
+		constexpr auto direct = EGPUQueueType::eDirect;
+		constexpr auto compute = EGPUQueueType::eCompute;
+		auto const oldDirect = point(generation, direct, 9);
+		old->GraphAccess().Publish(false, oldDirect);
+		old->GraphAccess().Publish(false, point(generation, compute, 7));
+		old->GraphAccess().Publish(false, point(generation, direct, 4));
+		auto const dependencies = old->GraphAccess().Dependencies(true);
+		auto const bothReaders = dependencies.Value(direct) == 9 && dependencies.Value(compute) == 7
+			&& !dependencies.Value(EGPUQueueType::eCopy) && old->GraphAccess().Dependencies(false).Empty();
+		auto state = ResourceState::InitializedState();
+		state.resourceUsage = EResourceUsage::eShaderResource;
+		state.queueTypes = EGPUQueueType::eCompute;
+		old->ApplyResourceState(state);
+		auto const dirty = old->GetResourceState() == state;
+		old.reset();
+		auto recreated = construct();
+		auto const nextIdentity = reinterpret_cast<uintptr_t>(recreated.get());
+		auto const nextGeneration = NextGraphGeneration();
+		auto const resetAccess = recreated->GraphAccess().Dependencies(true).Empty();
+		auto const resetState = recreated->GetResourceState() == ResourceState::InitializedState();
+		recreated->GraphAccess().Publish(false, point(nextGeneration, direct, 9));
+		bool rejected = false;
+		try
+		{
+			recreated->GraphAccess().Publish(false, oldDirect);
+		}
+		catch (std::invalid_argument const&)
+		{
+			rejected = true;
+		}
+		auto const current = recreated->GraphAccess().Dependencies(true);
+		auto const cleanGeneration = current.owner == nextIdentity && current.generation == nextGeneration
+			&& current.Value(direct) == 9 && !current.Value(compute);
+		GS_EVENT("lifetime_reuse old=%llu next=%llu old_gen=%llu next_gen=%llu direct=%llu compute=%llu readers=%u dirty=%u reset_access=%u reset_state=%u stale_rejected=%u clean_generation=%u",
+			gs_trace::id(identity), gs_trace::id(nextIdentity), gs_trace::id(generation), gs_trace::id(nextGeneration),
+			gs_trace::id(dependencies.Value(direct)), gs_trace::id(dependencies.Value(compute)), unsigned(bothReaders),
+			unsigned(dirty), unsigned(resetAccess), unsigned(resetState), unsigned(rejected), unsigned(cleanGeneration));
+		return identity == nextIdentity && bothReaders && dirty && resetAccess && resetState && rejected && cleanGeneration;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+#endif
 
 #if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 namespace
