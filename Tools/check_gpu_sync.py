@@ -106,6 +106,19 @@ def check_queue(e, api):
         reject(lambda: handoffs(replace(wait, gen=wait["gen"]+1), api), "mismatched signal generation")
         signal = one(select(e, "signal", g=1, q=2), "first writer signal")
         reject(lambda: handoffs(replace(signal, gen=signal["gen"]+1), api), "mismatched signal generation")
+        if api == "d3d12":
+            for tag in ("wait", "signal"):
+                for item in select(e, tag, ok=1):
+                    other = next(q for q in t.queues.values() if q != item["queue"])
+                    reject(lambda: Timeline(replace(item, queue=other), api), "native queue identity")
+        else:
+            first = select(e, "list", ok=1)[0]
+            submit = one(select(e, "submit", submit=first["submit"]), "owning submission")
+            other = next(cmd for cmd in t.commands.values() if cmd["queue"] != first["queue"])
+            for item in (first, submit):
+                reject(lambda: Timeline(replace(item, queue=other["queue"]), api), "Vulkan list routing")
+                if first["family"] != other["family"]:
+                    reject(lambda: Timeline(replace(item, family=other["family"]), api), "Vulkan list routing")
         if api == "vulkan" and len({x["family"] for x in select(e, "list")}) > 1:
             release = one([b for b in select(e, "barrier", kind=1, g=2)
                            if b["before"] & 64 and b["sfamily"] != b["dfamily"]], "old family release")

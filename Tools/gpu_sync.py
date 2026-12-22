@@ -86,7 +86,9 @@ def inspect(folder, config=None):
     data = (folder / "test_output" / (test + ".log")).read_text(encoding="utf8", errors="replace")
     path = folder / "sync.trace"
     if cfg["env"]["CASCADED_GS_TRACE"] == "1":
-        return data, decode(path.read_text(encoding="ascii"))
+        events = decode(path.read_text(encoding="ascii"))
+        check_native_queues(events, cfg["api"])
+        return data, events
     require(not path.exists(), "trace in uninstrumented run")
     return data, []
 
@@ -140,6 +142,34 @@ def one(rows, description):
     return rows[0]
 
 
+def check_native_queues(events, api):
+    """A wait belongs to the queue issuing it, not the queue that signalled its fence."""
+    queues, owners, families = {}, {}, {}
+    if api == "vulkan":
+        submits = {}
+        for s in select(events, "submit"):
+            require(s["submit"] not in submits, "duplicate Vulkan submission")
+            submits[s["submit"]] = s
+        for e in events:
+            if e["tag"] not in ("list", "wait", "signal") or e.get("cpu"):
+                continue
+            s = submits.get(e["submit"])
+            require(s and all(e[k] == s[k] for k in ("g", "q", "ok")), "Vulkan submit identity")
+            if e["tag"] == "list":
+                require(e["queue"] == s["queue"] and e["family"] == s["family"], "Vulkan list routing")
+        records = submits.values()
+    else:
+        records = (e for e in events if e["tag"] in ("list", "wait", "signal"))
+    for e in records:
+        if not e.get("ok", 1):
+            continue
+        q, native = e["q"], e["queue"]
+        require(native and queues.setdefault(q, native) == native and owners.setdefault(native, q) == q,
+                "native queue identity")
+        if api == "vulkan":
+            require(families.setdefault(q, e["family"]) == e["family"], "native queue family")
+
+
 class Timeline:
     """Derive order from issued lists and successful GPU waits, not recording order."""
 
@@ -151,8 +181,9 @@ class Timeline:
         self.signals = collections.defaultdict(list)
         self.order = {}
         self.submits = {}
-        self.owners = {}
-        self.queues = {}
+        # Derived trace copies must pass the same checks as raw captures.
+        check_native_queues(events, api)
+        self.queues = {}  # Only queues with successfully issued lists contribute to coverage.
         self.timelines = {}
         self.covers = {}
         self.position = {id(e): index for index, e in enumerate(events)}
@@ -176,8 +207,6 @@ class Timeline:
                 by_submit[e["submit"]].append(e)
         for s in select(self.events, "submit"):
             parts = by_submit.pop(s["submit"], [])
-            require(all(e["ok"] == s["ok"] and e["g"] == s["g"] and e["q"] == s["q"] for e in parts),
-                    "Vulkan submit identity")
             if not s["ok"]:
                 continue
             for tag in ("wait", "list", "signal"):
@@ -188,9 +217,7 @@ class Timeline:
         q = e["q"]
         clock = self.clocks.setdefault(q, set())
         if e["tag"] == "list":
-            native = e["queue"]
-            require(self.queues.setdefault(q, native) == native and
-                    self.owners.setdefault(native, q) == q, "queue alias not normalized")
+            self.queues[q] = e["queue"]
             key = (e["g"], e["cmd"])
             submit = self.submits.setdefault(e["submit"], [])
             require(key not in self.commands and e["order"] == len(submit)

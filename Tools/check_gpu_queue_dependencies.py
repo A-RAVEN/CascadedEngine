@@ -27,19 +27,111 @@ def handoff(t, source, dest, res, before, after):
     src, dst = t.command(source), t.command(dest)
     release = one([r for r in barriers if r["before"] & before and not r["after"]], "release")
     acquire = one([r for r in barriers if not r["before"] and r["after"] & after], "acquire")
-    require(all((r["sfamily"], r["dfamily"]) == (src["family"], dst["family"]) and
+    require(src["family"] != dst["family"] and
+            all((t.command(r)["q"], t.command(r)["family"]) == (cmd["q"], cmd["family"])
+                for r, cmd in ((release, src), (acquire, dst))) and
+            all((r["sfamily"], r["dfamily"]) == (src["family"], dst["family"]) and
                 r["offset"] == 0 and r["size"] >= 16 for r in (release, acquire))
             and release["size"] == acquire["size"] and release["src"] & (2048 | 65536)
             and acquire["dst"] & (2048 | 65536) and t.before(source, release)
             and t.before(release, acquire) and t.before(acquire, dest), "ownership handoff")
-    require(any(w["stage"] & (65536 | 2048) and t.key(release) in t.covers.get(id(w), ())
-                for w in select(t.events, "wait", submit=t.command(acquire)["submit"], ok=1)), "wait stage")
+    waits = [w for w in select(t.events, "wait", submit=t.command(acquire)["submit"], ok=1)
+             if w["stage"] & (65536 | 2048) and t.key(release) in t.covers.get(id(w), ())]
+    require(waits, "wait stage")
+    return release, acquire, waits
 
 
 def overwrite(t, x, b, c, d):
     change = one(select(t.events, "barrier", g=d["g"], res=x["res"], before=128, after=16), "SRV to UAV")
     require(change["src"] & 129 and change["dst"] & 129 and change["offset"] == 0 and change["size"] >= 16
             and t.before(b, change) and t.before(c, change) and t.before(change, d), "overwrite barrier")
+    return change
+
+
+def write_to_read(t, buf, old, new):
+    """Find every effective same-queue path, including a post-dispatch Vulkan memory barrier."""
+    dx = t.api == "d3d12"
+    compute = 129 if dx else 65536 | 2048
+    q = t.command(old)["q"]
+    require(q == t.command(new)["q"], "unexpected reader queue")
+    paths = []
+    for row in select(t.events, "barrier"):
+        if row["kind"] == 1:
+            if row["res"] != buf["res"] or row["offset"] or row["size"] < 16:
+                continue
+            if not dx and (row["sfamily"] != 0xffffffff or row["dfamily"] != 0xffffffff):
+                continue
+        elif dx or row["kind"] != 0:
+            continue
+        if dx:
+            valid = row["before"] == 16 and row["after"] == 128
+        else:
+            valid = row["before"] & (64 | 65536) and row["after"] & (32 | 32768)
+        if (valid and row["src"] & compute and row["dst"] & compute
+                and t.command(row)["q"] == q and t.before(old, row) and t.before(row, new)):
+            paths.append(row)
+    require(paths, "read visibility")
+    return paths
+
+
+def check_read_paths(t, buf, old, new):
+    paths = write_to_read(t, buf, old, new)
+
+    def check(keep=None, **changes):
+        rows = [dict(r, **changes) if r is keep else r for r in t.events
+                if r is keep or not any(r is p for p in paths)]
+        write_to_read(Timeline(rows, t.api), buf, old, new)
+
+    gs.reject(check, "read visibility")
+    for row in paths:
+        check(row)  # Either path alone is sufficient.
+        changes = [dict(src=0), dict(dst=0), dict(before=0), dict(after=0)]
+        if row["kind"] == 1:
+            changes.extend((dict(size=12), dict(offset=4)))
+        for delta in changes:
+            gs.reject(lambda: check(row, **delta), "read visibility")
+
+
+def reader_visibility(t, x, a, prepare, b, c, d, e):
+    """The SRV preparation really reads X, so it can carry the ownership transfer."""
+    barriers, waits = [], []
+    require(t.command(prepare)["q"] == t.command(b)["q"] and t.before(prepare, b), "prepare before B")
+    if t.api == "d3d12":
+        require(t.before(prepare, c), "prepare before C")
+        barriers.append(overwrite(t, x, b, c, d))
+    else:
+        for old, new, before, after in ((a, c, 64, 32), (c, prepare, 32, 32), (b, d, 32, 64)):
+            release, acquire, covered = handoff(t, old, new, x["res"], before, after)
+            barriers.extend((release, acquire))
+            waits.append(covered)
+    return barriers, waits
+
+
+def reader_controls(t, x, a, prepare, b, c, d, e):
+    if t.api == "d3d12":
+        check_read_paths(t, x, a, prepare)
+    check_read_paths(t, x, d, e)
+    args = x, a, prepare, b, c, d, e
+    barriers, waits = reader_visibility(t, *args)
+
+    def reject(rows, reason):
+        gs.reject(lambda: reader_visibility(Timeline(rows, t.api), *args), reason)
+
+    for row in barriers:
+        if t.api == "vulkan":
+            release = bool(row["before"])
+            missing = "release" if release else "acquire"
+            invalid = "ownership handoff"
+            changes = [dict(sfamily=row["dfamily"]), {"src" if release else "dst": 8192}]
+        else:
+            missing = "SRV to UAV"
+            invalid = "overwrite barrier"
+            changes = [dict(src=0), dict(dst=0)]
+        reject([r for r in t.events if r is not row], missing)
+        for delta in (dict(size=12), dict(offset=4), *changes):
+            reject([dict(r, **delta) if r is row else r for r in t.events], invalid)
+    for group in waits:
+        reject([dict(r, stage=8192) if r in group else r for r in t.events], "wait stage")
 
 
 def queue_case(data, events, api, mode, ordinary, collapsed=False):
@@ -89,7 +181,8 @@ def queue_case(data, events, api, mode, ordinary, collapsed=False):
                 and "query=B gated status=1" in data and "query=D actual overwrite queue status=1" in data,
                 "missing pending competition")
         x = binding(t, a, 1)
-        for op, write in ((a, 1), (b, 0), (c, 0), (d, 1), (e, 0)):
+        prepare = dispatch("prepare B SRV")
+        for op, write in ((a, 1), (prepare, 0), (b, 0), (c, 0), (d, 1), (e, 0)):
             buf = binding(t, op, write)
             require((buf["obj"], buf["res"]) == (x["obj"], x["res"]), "changed X")
             t.published(op, buf["obj"])
@@ -98,14 +191,13 @@ def queue_case(data, events, api, mode, ordinary, collapsed=False):
         if dx:
             require(not t.before(b, c) and not t.before(c, b) and "query=C independent status=0" in data,
                     "compatible readers serialized")
-            overwrite(t, x, b, c, d)
             # The pending reader and the independent reader have separate constant buffers in one heap.
             pair = [one(select(events, "bind", g=op["g"], internal=1, write=1), "parameter upload")
                     for op in (b, c)]
         else:
             require(t.before(c, b), "exclusive queue transfer")
-            handoff(t, b, d, x["res"], 32, 64)
             pair = [binding(t, op, 1) for op in (b, c)]
+        reader_controls(t, x, a, prepare, b, c, d, e)
         u, v = pair
         require(u["heap"] and u["heap"] == v["heap"] and u["begin"] < u["end"] and v["begin"] < v["end"]
                 and max(u["begin"], v["begin"]) >= min(u["end"], v["end"]), "same heap disjoint ranges")
@@ -132,8 +224,9 @@ def queue_case(data, events, api, mode, ordinary, collapsed=False):
             and t.command(producer)["q"] == 2 and arm < t.position[id(producer)] < t.position[id(ops[-1])] < opened,
             "consumer structure")
     x = binding(t, producer, int(not dx))
+    z = binding(t, ops[1], 1, 1)
     require(binding(t, ops[0], 0)["res"] != x["res"] == binding(t, ops[1], 0, 1)["res"]
-            and binding(t, ops[0], 1)["res"] == binding(t, ops[1], 1, 1)["res"], "prefix identity")
+            and z["res"] != x["res"], "prefix identity")
     separate = t.command(ops[0])["submit"] != t.command(ops[1])["submit"]
     require(t.before(producer, ops[-1]) and t.before(ops[0], ops[1]), "missing required wait")
     if dx:
@@ -145,11 +238,26 @@ def queue_case(data, events, api, mode, ordinary, collapsed=False):
         require(separate == (mode == "splitPrefix") and separate != t.before(producer, ops[0]),
                 "merged/split wait boundary")
         if separate:
-            z = binding(t, ops[0], 1)
             require(z["heap"] and z["heap"] == x["heap"] and
                     max(z["begin"], x["begin"]) >= min(z["end"], x["end"]), "independent Z placement")
             require("query=independent prefix status=0" in data, "prefix did not advance")
     after = dispatch("completed production")
+    # Direct pass 1 is the final write to Z. D3D12 pass 2 overwrites X instead.
+    y = binding(t, after, 1)
+    require(t.command(after)["q"] == 1 and y["res"] != z["res"] and y["obj"] != z["obj"]
+            and all((r["res"], r["obj"]) == (z["res"], z["obj"])
+                    for r in (binding(t, ops[0], 1), binding(t, after, 0))), "completed Z identity")
+    t.published(ops[1], z["obj"])
+    t.published(after, z["obj"])
+    t.published(after, y["obj"])
+    check_read_paths(t, z, ops[1], after)
+    require(0 <= data.find("query=prefix consumer status=0") < data.find("begin=completed production point")
+            < data.find("query=completed production point status=0")
+            < data.find("readback=prefix X consumer 2013 2015 2017 2021")
+            < data.find("readback=completed production witness 2023 2025 2027 2031"), "completed readback")
+    if dx:
+        require("readback=gated compatible old witness 513 515 517 521" in data
+                and "readback=prefix overwrite 3403 3405 3407 3411" in data, "prefix witnesses")
     require(t.before(ops[-1], after) and not select(events, "contextwait", g=after["g"], drain=0)
             and not select(events, "slotwait", g=after["g"]), "completed production wait")
     return dict(separate=separate, wait_at_conflict=True, independent_point="query=independent prefix status=0" in data)

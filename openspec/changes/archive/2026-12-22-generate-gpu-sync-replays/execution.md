@@ -41,3 +41,9 @@ s4fix-build.log 显示 BUILD SUCCESSFUL。三组集成记录分别为 [8 个进�
 gs4delivery 复核修正后确认两项阻断解除，支持归档。核对四个包与现场原件、缩减清单与独立重放输入一致。初版探索和早期条件变化仅供追溯。
 
 01:52（UTC+8）恢复 CA_SHADER_LIFETIME_PROBES=OFF 后，以相同 build.bat 命令重建。out/gs/s4normal-build.log 显示 BUILD SUCCESSFUL，退出 0。python -B Tools/check_gpu_sync.py --normal --results out/gs/s4normal 两端共 4 个原生进程通过，未生成 sync.trace。[普通构建包](evidence/s4normal.zip) 解压后 --normal --offline 通过。另以当前工具复核前三项各自原始归档的 s1f、s1fn、s2e、s3d，均通过。
+
+## 无人值守整批复审
+
+两位独立复审者检查 226ba35a 至 a6d490e5 及本轮检查器修订。gs_batch_accept 对照原工件、50 项任务和调整依据，核实首推、顺序、归档和时限。12 个归档包共 2319 项与现场逐字节一致，含早期追溯件。gs_batch_regress 检查跨模块影响、错误路径及测试盲点，未发现另建屏障系统或公共接口越界。收尾补验修正了[原生队列归属](../2026-12-22-add-gpu-sync-test-harness/execution.md)及[读者轮转和前缀末写的可见性](../2026-12-22-test-gpu-graph-queue-dependencies/execution.md)。补验只改离线判据，原始采集和结论沿革均保留。
+
+最终用各项对应脚本加 --offline 复核 s1f、s1fn、s2e、s3d、s4int1、s4int2、s4int3、s4e、s4normal，普通组另加 --normal。九组共 238 份原生报告，186 份同步轨迹，均为各次独立运行的原始记录。日志在 out/gs 下各组的 -batch-final.log。两位复审者对照修订版复核通过。普通构建保持探针关闭。未实测单队列设备、设备丢失和持久共页切片。
