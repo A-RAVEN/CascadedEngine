@@ -1,0 +1,26 @@
+{
+  "mode": "fixed",
+  "cases": 16,
+  "replays": 16,
+  "processes": 51,
+  "calibration": {
+    "controls": "tool only",
+    "data": {
+      "signature": [
+        "data",
+        "90",
+        1,
+        3,
+        1
+      ],
+      "expected": 3873813576,
+      "actual": 3873813577
+    },
+    "removed": "B->C",
+    "reduction": {
+      "executed": 11,
+      "accepted": 3,
+      "stop": "budget"
+    }
+  }
+}

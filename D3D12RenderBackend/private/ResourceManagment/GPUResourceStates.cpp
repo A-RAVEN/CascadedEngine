@@ -308,7 +308,12 @@ namespace graphics_backend
 					write.state.queueTypes != read.state.queueTypes ||
 					(write.state.queueTypes != EGPUQueueType::eDirect && write.state.queueTypes != EGPUQueueType::eCompute))
 					throw std::runtime_error("Invalid controlled buffer lifetime");
-				candidates.push_back({ &allocation, 0, write.batchID, read.batchID });
+				// The controlled fan-in has one buffer per queue at equal depth.
+				// Make the stable depth sort independent of handle-map iteration.
+				AliasedMemoryAllocator::PlacementCandidate candidate{ &allocation, 0, write.batchID, read.batchID };
+				if (write.state.queueTypes == EGPUQueueType::eDirect)
+					candidates.insert(candidates.begin(), candidate);
+				else candidates.push_back(candidate);
 			}
 			if (!candidates.empty())
 			{

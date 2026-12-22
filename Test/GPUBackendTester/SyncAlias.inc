@@ -8,6 +8,8 @@
 		auto const require = DeferredGraphTest::Require;
 		auto const shape = EnvTextA("CASCADED_GS_SHAPE");
 		auto const layout = EnvTextA("CASCADED_GS_LAYOUT");
+		auto const inputPath = std::filesystem::path(EnvTextA("CASCADED_GS_INPUT"));
+		bool const replay = !inputPath.empty();
 		require(layout == "natural" || layout == "directed" || layout == "independent",
 			"unknown GS03 layout");
 
@@ -19,6 +21,10 @@
 			BufferHandle witness;
 			BufferHandle returned;
 			std::vector<uint32_t> expected;
+			uint32_t initialBase = 0;
+			uint32_t initialFirst = 0;
+			uint32_t initialLast = 0;
+			std::vector<uint32_t> increments;
 		};
 		std::vector<Generation> generations;
 		if (shape == "join" || shape == "mirror")
@@ -29,6 +35,68 @@
 			generations = {{4, 0, direct}, {2, 2, direct}, {2, 2, compute}, {2, 4, compute}, {4, 6, direct}};
 		else
 			require(false, "unknown GS03 shape");
+
+		if (replay)
+		{
+			require(inputPath.is_absolute() && layout == "directed", "invalid GS04 alias configuration");
+			std::error_code sizeError;
+			auto const fileSize = std::filesystem::file_size(inputPath, sizeError);
+			require(!sizeError && fileSize <= 256 * 1024, "invalid GS04 alias input size");
+			std::ifstream input(inputPath, std::ios::binary);
+			auto word = [&]() {
+				std::string digits;
+				require(bool(input >> digits) && digits.size() <= 10, "invalid GS04 alias word");
+				uint64_t value = 0;
+				for (char digit : digits)
+				{
+					require(digit >= '0' && digit <= '9', "invalid GS04 alias word");
+					value = value * 10 + (digit - '0');
+				}
+				require(value <= 0xffffffffull, "GS04 alias word overflow");
+				return static_cast<uint32_t>(value);
+			};
+			auto token = [&](std::string const& expected) {
+				std::string value;
+				require(bool(input >> value) && value == expected, "invalid GS04 alias token: " + expected);
+			};
+			token("GS04-alias-v1");
+			token(shape);
+			require(word() == generations.size(), "invalid GS04 alias generation count");
+			uint32_t passId = 1;
+			for (size_t i = 0; i < generations.size(); ++i)
+			{
+				auto& generation = generations[i];
+				std::string const name(1, char('A' + i));
+				token(name);
+				require(word() == generation.units && word() == generation.depth, "invalid GS04 alias lifetime");
+				bool const computeQueue = generation.queue == compute;
+				token(computeQueue ? "compute" : "direct");
+				generation.initialBase = word();
+				generation.initialFirst = word();
+				generation.initialLast = word();
+				auto const lastLevel = generation.depth + 2;
+				auto node = [&](uint32_t level) { return name + ":" + std::to_string(level); };
+				for (uint32_t level = 0; level < lastLevel; ++level)
+				{
+					require(word() == passId++, "invalid GS04 alias pass id");
+					token(node(level));
+					token(node(level + 1));
+					generation.increments.push_back(word());
+				}
+				token(name + ":witness");
+				token(node(lastLevel));
+				token(node(lastLevel));
+				if (computeQueue)
+				{
+					token(name + ":return-direct");
+					token(node(lastLevel));
+					token(node(lastLevel + 1));
+					require(word() == 0, "invalid GS04 alias return increment");
+				}
+			}
+			std::string trailing;
+			require(!(input >> trailing) && input.eof(), "unexpected GS04 alias input");
+		}
 
 		BufferHandle const temporary[]{
 			BufferHandle(CANAME("GS03_A")), BufferHandle(CANAME("GS03_B")), BufferHandle(CANAME("GS03_C")),
@@ -88,21 +156,23 @@
 		{
 			auto& generation = generations[i];
 			auto const words = generation.units * wordsPerUnit;
-			auto const base = uint32_t(i + 1) * 0x01000000u;
+			auto const base = replay ? generation.initialBase : uint32_t(i + 1) * 0x01000000u;
 			generation.expected.resize(words);
 			for (uint32_t word = 0; word < words; ++word)
 				generation.expected[word] = base + word;
-			generation.expected.front() = 0xA5000000u ^ base;
-			generation.expected.back() = 0x5A000000u ^ (base + words - 1);
+			generation.expected.front() = replay ? generation.initialFirst : (0xA5000000u ^ base);
+			generation.expected.back() = replay ? generation.initialLast : (0x5A000000u ^ (base + words - 1));
 			auto input = allocate(words);
 			upload->ScheduleData(input, generation.expected.data(), words * sizeof(uint32_t));
 
+			uint32_t level = 0;
 			auto dispatch = [&](BufferHandle const& output) {
-				auto const increment = base / 256 + passCount + 1;
+				auto const increment = replay ? generation.increments[level] : base / 256 + passCount + 1;
 				record(*main, generation.queue, input, output, words, increment);
 				for (auto& word : generation.expected) word += increment;
 				input = output;
 				++passCount;
+				++level;
 			};
 			for (uint32_t step = 0; step < generation.depth; ++step)
 				dispatch(allocate(words));
@@ -146,6 +216,15 @@
 				reinterpret_cast<uint8_t*>(actual.data()), actual.size() * sizeof(uint32_t)));
 			require(bool(token), "GS03 readback rejected");
 			token->Wait();
+			if (replay)
+			{
+				auto const filename = "gs04-alias-" + std::string(1, char('A' + index)) + "-" + source + ".txt";
+				std::ofstream output(filename);
+				for (auto const word : actual)
+					output << word << '\n';
+				output.close();
+				require(bool(output), "GS04 alias witness capture failed: " + filename);
+			}
 			size_t mismatches = 0;
 			for (size_t word = 0; word < expected.size(); ++word)
 			{
@@ -165,5 +244,6 @@
 			read(i, "witness", generations[i].witness);
 			if (generations[i].returned.IsValid()) read(i, "return-direct", generations[i].returned);
 		}
-		require(totalMismatches == 0, "GS03 readback mismatch");
+		if (!replay)
+			require(totalMismatches == 0, "GS03 readback mismatch");
 	}

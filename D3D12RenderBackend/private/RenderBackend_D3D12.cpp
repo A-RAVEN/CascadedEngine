@@ -752,6 +752,11 @@ namespace graphics_backend
 		GS_BEGIN("device=%llu gen=%llu slot=0 graph=%llu deferred=%u",
 			gs_trace::id(m_Device.Get()), gs_trace::id(m_GraphGeneration), gs_trace::id(graph.get()), unsigned(deferred));
 #ifdef CA_SHADER_LIFETIME_PROBES
+		if (gs_trace::enabled() && m_Device && gs_trace::execution.load() == 1)
+		{
+			auto const id = m_Device->GetAdapterLuid();
+			GS_EVENT("adapter low=%u high=%u", unsigned(id.LowPart), unsigned(id.HighPart));
+		}
 		struct TraceEnd
 		{
 			GraphSubmissionResult const& result;

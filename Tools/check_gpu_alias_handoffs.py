@@ -162,7 +162,7 @@ def physical(b):
     return b["heap"], b.get("start", b.get("begin")), b["end"]
 
 
-def observed(t, data, shape, layout):
+def observed(t, data, shape, layout, reference=None):
     dx = t.api == "d3d12"
     require(len(select(t.events, "end", status=3, error=0)) == 3 and
             all(f"completion={phase} status=0" in data for phase in ("upload", "main", "return-direct")),
@@ -174,14 +174,18 @@ def observed(t, data, shape, layout):
     for i, (units, depth, q) in enumerate(SHAPES[shape]):
         name = chr(ord("A")+i)
         words = units*UNIT//4
-        base_value = (i+1) << 24
-        shift = sum(base_value//256+cursor+j+1 for j in range(depth+2))
-        first, last = (0xA5000000 ^ base_value)+shift, (0x5A000000 ^ (base_value+words-1))+shift
-        total = first + last + (base_value+shift)*(words-2)+(words-1)*(words-2)//2
+        if reference is None:
+            base_value = (i+1) << 24
+            shift = sum(base_value//256+cursor+j+1 for j in range(depth+2))
+            first, last = (0xA5000000 ^ base_value)+shift, (0x5A000000 ^ (base_value+words-1))+shift
+            total = first + last + (base_value+shift)*(words-2)+(words-1)*(words-2)//2
+            for source in (["witness", "return-direct"] if q == 2 else ["witness"]):
+                require(data.count(f"readback generation={name} source={source} words={words} first={first} "
+                                   f"last={last} sum={total} mismatches=0") == 1, f"readback {name}")
+        else:
+            witness = reference[f"{name}:witness"]
+            first, last, total = witness[0], witness[-1], sum(witness)
         values.append([words, first, last, total])
-        for source in (["witness", "return-direct"] if q == 2 else ["witness"]):
-            require(data.count(f"readback generation={name} source={source} words={words} first={first} "
-                               f"last={last} sum={total} mismatches=0") == 1, f"readback {name}")
         chain = []
         prior = None
         for level in range(depth+2):
@@ -322,6 +326,12 @@ def constant_history(t, regions, uses, entry):
     return extras
 
 
+class MissingHandoff(ValueError):
+    def __init__(self, a, b, x, y, reason):
+        super().__init__(f"{a}->{b} [{x},{y}) {reason}")
+        self.edge = a, b, x, y, reason
+
+
 def segment_paths(t, segments, uses, entry):
     # Each generation's internal write -> read visibility was checked by
     # initial_access. Compose only individually proven producer/consumer hops.
@@ -332,18 +342,24 @@ def segment_paths(t, segments, uses, entry):
         via = next((m for m in entry if (a, m) in edges and (m, b) in edges and
                     t.before(uses[a][1], entry[m]) and t.before(uses[m][1], entry[b])), None)
         if via is None:
-            paths[label] = proof(t, uses[a][1], entry[b], label)
+            try:
+                paths[label] = proof(t, uses[a][1], entry[b], label)
+            except ValueError as exc:
+                if not str(exc).startswith(label + " "):
+                    raise
+                raise MissingHandoff(a, b, x, y, str(exc)[len(label)+1:]) from exc
         else:
             # Both component edges are themselves checked in this loop.
             # Strict temporal order prevents cycles in the decomposition.
-            require(t.before(uses[a][1], entry[b]), label + " missing transitive coverage")
+            if not t.before(uses[a][1], entry[b]):
+                raise MissingHandoff(a, b, x, y, "missing transitive coverage")
             paths[label] = "via " + via
     return paths
 
 
-def verify(data, events, api, shape, layout):
+def verify(data, events, api, shape, layout, *, reference=None):
     t = Timeline(events, api)
-    regions, uses, values = observed(t, data, shape, layout)
+    regions, uses, values = observed(t, data, shape, layout, reference)
     segments = topology(shape, layout, regions)
     entry = initial_access(t, uses, regions)
     if api == "d3d12" and layout == "natural":

@@ -1122,6 +1122,12 @@ namespace graphics_backend
 		GS_BEGIN("device=%llu gen=%llu slot=%llu graph=%llu deferred=%u",
 			gs_trace::id(this), gs_trace::id(m_GraphGeneration), gs_trace::id(UINT64_MAX),
 			gs_trace::id(graph.get()), unsigned(deferred));
+		if (gs_trace::enabled() && m_PhysicalDevice && gs_trace::execution.load() == 1)
+		{
+			auto const info = m_PhysicalDevice.getProperties();
+			GS_EVENT("adapter vendor=%u chip=%u driver=%u api=%u timeline=%u", info.vendorID, info.deviceID,
+				info.driverVersion, info.apiVersion, unsigned(HasGraphTimeline()));
+		}
 		struct TraceEnd
 		{
 			GraphSubmissionResult const& result;

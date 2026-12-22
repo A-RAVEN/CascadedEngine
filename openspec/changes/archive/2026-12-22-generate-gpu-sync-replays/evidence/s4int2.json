@@ -1,0 +1,1071 @@
+{
+  "d3d12readerDirect0": {
+    "blocked": 1,
+    "readers": "independent",
+    "same_heap": "constants",
+    "witnesses": 3
+  },
+  "d3d12readerCompute0": {
+    "blocked": 2,
+    "readers": "independent",
+    "same_heap": "constants",
+    "witnesses": 3
+  },
+  "d3d12prefix0": {
+    "separate": true,
+    "wait_at_conflict": true,
+    "independent_point": false
+  },
+  "d3d12sequence0": {
+    "points": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "readbacks": {
+      "sequence before overwrite": [
+        1113,
+        1115,
+        1117,
+        1121
+      ],
+      "sequence after upload": [
+        123,
+        2443359172,
+        127,
+        131
+      ]
+    },
+    "slot_reuse": [],
+    "x": 2911195503520,
+    "y": 2911196093472,
+    "patch_offset": 4,
+    "patch_size": 4
+  },
+  "d3d12submit0": {
+    "submitted": 1,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "d3d12signal0": {
+    "submitted": 2,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "d3d12wait0": {
+    "submitted": 1,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "d3d12readerDirect1": {
+    "blocked": 1,
+    "readers": "independent",
+    "same_heap": "constants",
+    "witnesses": 3
+  },
+  "d3d12readerCompute1": {
+    "blocked": 2,
+    "readers": "independent",
+    "same_heap": "constants",
+    "witnesses": 3
+  },
+  "d3d12prefix1": {
+    "separate": true,
+    "wait_at_conflict": true,
+    "independent_point": false
+  },
+  "d3d12sequence1": {
+    "points": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "readbacks": {
+      "sequence before overwrite": [
+        1113,
+        1115,
+        1117,
+        1121
+      ],
+      "sequence after upload": [
+        123,
+        2443359172,
+        127,
+        131
+      ]
+    },
+    "slot_reuse": [],
+    "x": 2436895955024,
+    "y": 2436895958128,
+    "patch_offset": 4,
+    "patch_size": 4
+  },
+  "d3d12submit1": {
+    "submitted": 1,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "d3d12signal1": {
+    "submitted": 2,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "d3d12wait1": {
+    "submitted": 1,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "d3d12life": {
+    "entries": {
+      "ordinary": {
+        "graphs": {
+          "upload": 1,
+          "prepare": 2,
+          "old": 3,
+          "new": 4
+        },
+        "old_points": [
+          3,
+          2
+        ],
+        "new_points": [
+          4,
+          0
+        ],
+        "slots": [
+          {
+            "tag": "slot",
+            "slot": 2270588179136,
+            "g": 3
+          },
+          {
+            "tag": "slot",
+            "slot": 2270588180944,
+            "g": 4
+          }
+        ],
+        "gate": [
+          {
+            "tag": "gate",
+            "action": 0,
+            "q": 2,
+            "fence": 2270588822048,
+            "value": 1,
+            "ok": 1,
+            "g": 2
+          },
+          {
+            "tag": "gate",
+            "action": 1,
+            "fence": 2270588822048,
+            "value": 1,
+            "ok": 1,
+            "g": 4
+          },
+          {
+            "tag": "gate",
+            "action": 2,
+            "fence": 2270588822048,
+            "value": 1,
+            "ok": 1,
+            "g": 4
+          }
+        ],
+        "descriptors": [
+          {
+            "tag": "descriptor",
+            "cmd": 2271342629568,
+            "table": 28542815052300288,
+            "g": 3
+          },
+          {
+            "tag": "descriptor",
+            "cmd": 2271345283968,
+            "table": 37550014307041280,
+            "g": 4
+          }
+        ],
+        "identities": [
+          {
+            "input": 2271338227168,
+            "output": 2271338223648,
+            "target": 2271338071152
+          },
+          {
+            "input": 2271338221184,
+            "output": 2271338227872,
+            "target": 2271338075152
+          }
+        ],
+        "bindings": [
+          {
+            "input": 2271338722464,
+            "output": 2271338177392,
+            "target": 2271339125440
+          },
+          {
+            "input": 2271343706448,
+            "output": 2271343700016,
+            "target": 2271342266128
+          }
+        ],
+        "ranges": [
+          [
+            [
+              2270589928416,
+              131072,
+              196608
+            ]
+          ],
+          [
+            [
+              2270589928416,
+              262144,
+              327680
+            ]
+          ]
+        ],
+        "retirement": {
+          "tag": "retire",
+          "slot": 2270588179136,
+          "images": 1,
+          "buffers": 2,
+          "directFence": 2268326004384,
+          "direct": 3,
+          "computeFence": 2270587434176,
+          "compute": 2,
+          "g": 4
+        },
+        "new_retirement": {
+          "tag": "retire",
+          "slot": 2270588180944,
+          "images": 1,
+          "buffers": 2,
+          "directFence": 2268326004384,
+          "direct": 4,
+          "computeFence": 0,
+          "compute": 0,
+          "g": 4
+        },
+        "completion_evidence": "native polls and fixture assertions"
+      },
+      "deferred": {
+        "graphs": {
+          "upload": 5,
+          "prepare": 6,
+          "old": 7,
+          "new": 8
+        },
+        "old_points": [
+          7,
+          4
+        ],
+        "new_points": [
+          8,
+          0
+        ],
+        "slots": [
+          {
+            "tag": "slot",
+            "slot": 2270588179136,
+            "g": 7
+          },
+          {
+            "tag": "slot",
+            "slot": 2270588180944,
+            "g": 8
+          }
+        ],
+        "gate": [
+          {
+            "tag": "gate",
+            "action": 0,
+            "q": 2,
+            "fence": 2270588816672,
+            "value": 1,
+            "ok": 1,
+            "g": 6
+          },
+          {
+            "tag": "gate",
+            "action": 1,
+            "fence": 2270588816672,
+            "value": 1,
+            "ok": 1,
+            "g": 8
+          },
+          {
+            "tag": "gate",
+            "action": 2,
+            "fence": 2270588816672,
+            "value": 1,
+            "ok": 1,
+            "g": 8
+          }
+        ],
+        "descriptors": [
+          {
+            "tag": "descriptor",
+            "cmd": 2271342629568,
+            "table": 28542815052300288,
+            "g": 7
+          },
+          {
+            "tag": "descriptor",
+            "cmd": 2271345283968,
+            "table": 37550014307041280,
+            "g": 8
+          }
+        ],
+        "identities": [
+          {
+            "input": 2271338227872,
+            "output": 2271338226112,
+            "target": 2271338072752
+          },
+          {
+            "input": 2271338226816,
+            "output": 2271338223648,
+            "target": 2271338076352
+          }
+        ],
+        "bindings": [
+          {
+            "input": 2271343706448,
+            "output": 2271343700016,
+            "target": 2271339125440
+          },
+          {
+            "input": 2271342287312,
+            "output": 2271342274448,
+            "target": 2271338722464
+          }
+        ],
+        "ranges": [
+          [
+            [
+              2270589928416,
+              65536,
+              131072
+            ]
+          ],
+          [
+            [
+              2270589928416,
+              196608,
+              262144
+            ]
+          ]
+        ],
+        "retirement": {
+          "tag": "retire",
+          "slot": 2270588179136,
+          "images": 1,
+          "buffers": 2,
+          "directFence": 2268326004384,
+          "direct": 7,
+          "computeFence": 2270587434176,
+          "compute": 4,
+          "g": 8
+        },
+        "new_retirement": {
+          "tag": "retire",
+          "slot": 2270588180944,
+          "images": 1,
+          "buffers": 2,
+          "directFence": 2268326004384,
+          "direct": 8,
+          "computeFence": 0,
+          "compute": 0,
+          "g": 8
+        },
+        "completion_evidence": "native polls and fixture assertions"
+      }
+    },
+    "controlled_reuse": {
+      "tag": "lifetime_reuse",
+      "old": 693638315384,
+      "next": 693638315384,
+      "old_gen": 2,
+      "next_gen": 3,
+      "direct": 9,
+      "compute": 7,
+      "readers": 1,
+      "dirty": 1,
+      "reset_access": 1,
+      "reset_state": 1,
+      "stale_rejected": 1,
+      "clean_generation": 1,
+      "g": 0
+    }
+  },
+  "d3d12queues": {
+    "queues": 2,
+    "lists": 31,
+    "controls": [
+      "trace truncated",
+      "wrong generation",
+      "missing mandatory wait",
+      "missing barrier"
+    ],
+    "coverage": "cross-queue"
+  },
+  "d3d12retire": {
+    "pending": 4,
+    "snapshots": 12,
+    "cleanup": [
+      "early",
+      "watchdog",
+      "pressure"
+    ]
+  },
+  "d3d12transfers": 58,
+  "vulkanreaderDirect0": {
+    "blocked": 1,
+    "readers": "exclusive family transfer",
+    "same_heap": "outputs",
+    "witnesses": 3
+  },
+  "vulkanreaderCompute0": {
+    "blocked": 2,
+    "readers": "exclusive family transfer",
+    "same_heap": "outputs",
+    "witnesses": 3
+  },
+  "vulkanprefix0": {
+    "separate": false,
+    "wait_at_conflict": true,
+    "independent_point": false
+  },
+  "vulkansequence0": {
+    "points": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "readbacks": {
+      "sequence before overwrite": [
+        1113,
+        1115,
+        1117,
+        1121
+      ],
+      "sequence after upload": [
+        123,
+        2443359172,
+        127,
+        131
+      ]
+    },
+    "slot_reuse": [
+      {
+        "slot": 1,
+        "direct": 2
+      }
+    ],
+    "x": 2248895443920,
+    "y": 2248895444304,
+    "patch_offset": 4,
+    "patch_size": 4
+  },
+  "vulkansplitPrefix0": {
+    "separate": true,
+    "wait_at_conflict": true,
+    "independent_point": true
+  },
+  "vulkancollapsed0": {
+    "points": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "readbacks": {
+      "sequence before overwrite": [
+        1113,
+        1115,
+        1117,
+        1121
+      ],
+      "sequence after upload": [
+        123,
+        2443359172,
+        127,
+        131
+      ]
+    },
+    "slot_reuse": [
+      {
+        "slot": 1,
+        "direct": 2
+      }
+    ],
+    "x": 2233416233936,
+    "y": 2233416234320,
+    "patch_offset": 4,
+    "patch_size": 4,
+    "controlled": [
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 0,
+        "requested": 0,
+        "g": 1
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 1,
+        "requested": 0,
+        "g": 2
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 1,
+        "requested": 1,
+        "g": 3
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 2,
+        "requested": 2,
+        "g": 4
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 0,
+        "requested": 0,
+        "g": 5
+      }
+    ]
+  },
+  "vulkansubmit0": {
+    "submitted": 1,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "vulkanreaderDirect1": {
+    "blocked": 1,
+    "readers": "exclusive family transfer",
+    "same_heap": "outputs",
+    "witnesses": 3
+  },
+  "vulkanreaderCompute1": {
+    "blocked": 2,
+    "readers": "exclusive family transfer",
+    "same_heap": "outputs",
+    "witnesses": 3
+  },
+  "vulkanprefix1": {
+    "separate": false,
+    "wait_at_conflict": true,
+    "independent_point": false
+  },
+  "vulkansequence1": {
+    "points": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "readbacks": {
+      "sequence before overwrite": [
+        1113,
+        1115,
+        1117,
+        1121
+      ],
+      "sequence after upload": [
+        123,
+        2443359172,
+        127,
+        131
+      ]
+    },
+    "slot_reuse": [],
+    "x": 1690102870992,
+    "y": 1690102871376,
+    "patch_offset": 4,
+    "patch_size": 4
+  },
+  "vulkansplitPrefix1": {
+    "separate": true,
+    "wait_at_conflict": true,
+    "independent_point": true
+  },
+  "vulkancollapsed1": {
+    "points": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "readbacks": {
+      "sequence before overwrite": [
+        1113,
+        1115,
+        1117,
+        1121
+      ],
+      "sequence after upload": [
+        123,
+        2443359172,
+        127,
+        131
+      ]
+    },
+    "slot_reuse": [
+      {
+        "slot": 1,
+        "direct": 2
+      }
+    ],
+    "x": 1604662408144,
+    "y": 1604662408528,
+    "patch_offset": 4,
+    "patch_size": 4,
+    "controlled": [
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 0,
+        "requested": 0,
+        "g": 1
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 1,
+        "requested": 0,
+        "g": 2
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 1,
+        "requested": 1,
+        "g": 3
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 2,
+        "requested": 2,
+        "g": 4
+      },
+      {
+        "tag": "samefamily",
+        "graphics": 0,
+        "original": 2,
+        "effective": -1,
+        "timeline": 1,
+        "passes": 0,
+        "requested": 0,
+        "g": 5
+      }
+    ]
+  },
+  "vulkansubmit1": {
+    "submitted": 1,
+    "confirmed": "compute",
+    "retry": "isolated"
+  },
+  "vulkanlife": {
+    "entries": {
+      "ordinary": {
+        "graphs": {
+          "upload": 1,
+          "prepare": 2,
+          "old": 3,
+          "new": 4,
+          "return-direct": 5
+        },
+        "old_points": [
+          3,
+          2
+        ],
+        "new_points": [
+          4,
+          0
+        ],
+        "slots": [
+          {
+            "tag": "slot",
+            "slot": 0,
+            "context": 2052707886528,
+            "g": 3
+          },
+          {
+            "tag": "slot",
+            "slot": 1,
+            "context": 2052707892368,
+            "g": 4
+          }
+        ],
+        "gate": [
+          {
+            "tag": "gate",
+            "action": 3,
+            "fence": 2050847291664,
+            "family": 2,
+            "ok": 1,
+            "g": 2
+          },
+          {
+            "tag": "gate",
+            "action": 1,
+            "fence": 2050847291664,
+            "ok": 1,
+            "g": 4
+          },
+          {
+            "tag": "gate",
+            "action": 2,
+            "fence": 2050847291664,
+            "ok": 1,
+            "g": 5
+          }
+        ],
+        "descriptors": [
+          {
+            "tag": "descriptor",
+            "cmd": 2050855373008,
+            "table": 2050850836816,
+            "g": 3
+          },
+          {
+            "tag": "descriptor",
+            "cmd": 2050855358672,
+            "table": 2050850826960,
+            "g": 4
+          }
+        ],
+        "identities": [
+          {
+            "input": 2052709533488,
+            "output": 2052709536176,
+            "target": 2052709535168
+          },
+          {
+            "input": 2052709535504,
+            "output": 2052709536512,
+            "target": 2052709534160
+          }
+        ],
+        "bindings": [
+          {
+            "input": 2050914987856,
+            "output": 2050914989008,
+            "target": 2050850362064
+          },
+          {
+            "input": 2050914995152,
+            "output": 2050914995536,
+            "target": 2050850372816
+          }
+        ],
+        "ranges": [
+          [
+            [
+              2050851015248,
+              0,
+              16
+            ],
+            [
+              2050851015248,
+              16,
+              32
+            ],
+            [
+              2050851015248,
+              4096,
+              4608
+            ],
+            [
+              2050851048528,
+              0,
+              64
+            ]
+          ],
+          [
+            [
+              2050851015248,
+              32,
+              48
+            ],
+            [
+              2050851015248,
+              48,
+              64
+            ],
+            [
+              2050851015248,
+              8192,
+              8704
+            ],
+            [
+              2050851048528,
+              4096,
+              4160
+            ]
+          ]
+        ],
+        "retirement": {
+          "tag": "retire",
+          "slot": 0,
+          "device": 2052655128464,
+          "gen": 1,
+          "direct": 3,
+          "compute": 2,
+          "g": 5
+        },
+        "new_retirement": {
+          "tag": "retire",
+          "slot": 1,
+          "device": 2052655128464,
+          "gen": 1,
+          "direct": 4,
+          "compute": 0,
+          "g": 5
+        },
+        "completion_evidence": "fixture assertions"
+      },
+      "deferred": {
+        "graphs": {
+          "upload": 6,
+          "prepare": 7,
+          "old": 8,
+          "new": 9,
+          "return-direct": 10
+        },
+        "old_points": [
+          8,
+          5
+        ],
+        "new_points": [
+          9,
+          0
+        ],
+        "slots": [
+          {
+            "tag": "slot",
+            "slot": 1,
+            "context": 2052707892368,
+            "g": 8
+          },
+          {
+            "tag": "slot",
+            "slot": 0,
+            "context": 2052707886528,
+            "g": 9
+          }
+        ],
+        "gate": [
+          {
+            "tag": "gate",
+            "action": 3,
+            "fence": 2050847296144,
+            "family": 2,
+            "ok": 1,
+            "g": 7
+          },
+          {
+            "tag": "gate",
+            "action": 1,
+            "fence": 2050847296144,
+            "ok": 1,
+            "g": 9
+          },
+          {
+            "tag": "gate",
+            "action": 2,
+            "fence": 2050847296144,
+            "ok": 1,
+            "g": 10
+          }
+        ],
+        "descriptors": [
+          {
+            "tag": "descriptor",
+            "cmd": 2050855330000,
+            "table": 2050850826960,
+            "g": 8
+          },
+          {
+            "tag": "descriptor",
+            "cmd": 2050855401680,
+            "table": 2050850836816,
+            "g": 9
+          }
+        ],
+        "identities": [
+          {
+            "input": 2052709536512,
+            "output": 2052709535504,
+            "target": 2052709536176
+          },
+          {
+            "input": 2052709535168,
+            "output": 2052709536848,
+            "target": 2052709533488
+          }
+        ],
+        "bindings": [
+          {
+            "input": 2050914994000,
+            "output": 2050914992080,
+            "target": 2050850362064
+          },
+          {
+            "input": 2050914996688,
+            "output": 2050914997072,
+            "target": 2050850374352
+          }
+        ],
+        "ranges": [
+          [
+            [
+              2050851015248,
+              0,
+              16
+            ],
+            [
+              2050851015248,
+              16,
+              32
+            ],
+            [
+              2050851015248,
+              4096,
+              4608
+            ],
+            [
+              2050851048528,
+              0,
+              64
+            ]
+          ],
+          [
+            [
+              2050851015248,
+              32,
+              48
+            ],
+            [
+              2050851015248,
+              48,
+              64
+            ],
+            [
+              2050851015248,
+              8192,
+              8704
+            ],
+            [
+              2050851048528,
+              4096,
+              4160
+            ]
+          ]
+        ],
+        "retirement": {
+          "tag": "retire",
+          "slot": 1,
+          "device": 2052655128464,
+          "gen": 1,
+          "direct": 8,
+          "compute": 5,
+          "g": 10
+        },
+        "new_retirement": {
+          "tag": "retire",
+          "slot": 0,
+          "device": 2052655128464,
+          "gen": 1,
+          "direct": 9,
+          "compute": 0,
+          "g": 10
+        },
+        "completion_evidence": "fixture assertions"
+      }
+    },
+    "controlled_reuse": {
+      "tag": "lifetime_reuse",
+      "old": 772033984600,
+      "next": 772033984600,
+      "old_gen": 2,
+      "next_gen": 3,
+      "direct": 9,
+      "compute": 7,
+      "readers": 1,
+      "dirty": 1,
+      "reset_access": 1,
+      "reset_state": 1,
+      "stale_rejected": 1,
+      "clean_generation": 1,
+      "g": 0
+    }
+  },
+  "vulkanqueues": {
+    "queues": 2,
+    "lists": 18,
+    "controls": [
+      "trace truncated",
+      "release source scope",
+      "consumer wait scope",
+      "wrong generation",
+      "missing mandatory wait",
+      "missing barrier"
+    ],
+    "coverage": "cross-queue"
+  },
+  "vulkanretire": {
+    "pending": 2,
+    "snapshots": 12,
+    "cleanup": [
+      "early",
+      "watchdog",
+      "pressure"
+    ]
+  },
+  "vulkantransfers": 58
+}

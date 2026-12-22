@@ -1937,10 +1937,11 @@ namespace graphics_backend
 					VmaAllocationInfo allocation{};
 					if (native->GetAllocation())
 						GetApp()->GetMemoryManager().GetAllocationInfo(native->GetAllocation(), &allocation);
-					GS_EVENT("bind res=%llu obj=%llu kind=1 external=1 heap=%llu begin=%llu end=%llu",
+					GS_EVENT("bind res=%llu obj=%llu kind=1 external=1 heap=%llu begin=%llu end=%llu wrapper=%llu",
 						gs_trace::id(static_cast<VkBuffer>(m_LocalResourceManager.GetBuffer(buffer))),
 						gs_trace::id(&native->GraphAccess()), gs_trace::id(allocation.deviceMemory),
-						gs_trace::id(allocation.offset), gs_trace::id(allocation.offset + allocation.size));
+						gs_trace::id(allocation.offset), gs_trace::id(allocation.offset + allocation.size),
+						gs_trace::id(buffer.GetExternalManagedBuffer().get()));
 				}
 #endif
 			}
