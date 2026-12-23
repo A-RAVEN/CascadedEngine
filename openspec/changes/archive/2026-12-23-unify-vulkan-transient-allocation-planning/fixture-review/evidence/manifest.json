@@ -1,0 +1,32 @@
+{
+  "files": {
+    "vg-ON.zip": {
+      "sha256": "7257734856870124c0c21073f1621d02afea8e5b130e28340d8a7a1a6ce823b7",
+      "files": 43
+    },
+    "vg-p.zip": {
+      "sha256": "0c76ee697d069f7cc4b82fb777850d7aba7849b685d251bb10d7d52ad18b484b",
+      "files": 56
+    },
+    "vg-OFF.zip": {
+      "sha256": "254d1bbc974878cd7e4a2b6f73756fe431042b86477294780b5db2cc5453f5e3",
+      "files": 43
+    },
+    "commands.zip": {
+      "sha256": "b2dacbc1affeb09af9d12d85c751348e3332a5ccaee89540b4a4b26f90aff55f",
+      "files": 20
+    }
+  },
+  "commands": {
+    "vg-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "vg-common": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "vg-ON": "python -B Tools/check_vulkan_placement.py --results out/vk2/vg-ON --guard ON",
+    "vg-ON_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/vg-ON --guard ON --offline",
+    "vg-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/vg-p",
+    "vg-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/vg-p --offline",
+    "vg-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "vg-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "vg-OFF": "python -B Tools/check_vulkan_placement.py --results out/vk2/vg-OFF --guard OFF",
+    "vg-OFF_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/vg-OFF --guard OFF --offline"
+  }
+}

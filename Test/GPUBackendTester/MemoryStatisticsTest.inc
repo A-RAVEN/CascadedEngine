@@ -257,6 +257,20 @@
 		constexpr std::array<std::string_view, 6> modes{"normal", "create", "commit", "standalone", "virtual", "bind"};
 		fixture.Require(std::find(modes.begin(), modes.end(), mode) != modes.end(),
 			"CASCADED_VK_PLACEMENT must be normal, create, commit, standalone, virtual or bind");
+		if (mode != "normal")
+		{
+			bool available = false;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			auto const* trace = std::getenv("CASCADED_GS_TRACE");
+			available = trace && std::string_view(trace) == "1";
+#endif
+			if (!available)
+			{
+				std::snprintf(g_errorDetail, sizeof(g_errorDetail),
+					"TestVulkanPlacement: controlled mode requires lifetime probes and CASCADED_GS_TRACE=1");
+				throw std::runtime_error("VK_PROBE_OFF");
+			}
+		}
 
 		for (size_t graphIndex : {1u, 2u})
 		{

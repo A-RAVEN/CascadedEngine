@@ -719,6 +719,52 @@ def suite(root, offline, baseline, version=2, pre_retry=False):
     return result
 
 
+def guard_suite(root, offline, probes):
+    """Controlled placement must fail closed when injection is unavailable."""
+    if not offline:
+        gs.manifest(root)
+    build = gs.read(root / "build.json")
+    require(f"CA_SHADER_LIFETIME_PROBES:BOOL={probes}" in build["config"] and
+            "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo" in build["config"], "wrong fixture build")
+    for case in CASES:
+        folder = root / case
+        normal = case == "normal"
+        trace = probes == "OFF" and not normal
+        extra = dict(CASCADED_VK_PLACEMENT=case)
+        if not offline:
+            try:
+                gs.run(folder, "vulkan", TEST, trace=trace, extra=extra)
+            except RuntimeError as exc:
+                if normal or not str(exc).startswith("process exit 1;"):
+                    raise
+        cfg = gs.read(folder.with_suffix(".json"))
+        args = cfg["args"]
+        require(cfg["env"] == dict(CASCADED_EDITOR="0", CASCADED_TEST_OFFSCREEN="1", CASCADED_GPU_MEMORY_STATS="1",
+                                   CASCADED_GS_TRACE=str(int(trace)), **extra) and
+                (cfg["api"], cfg["test"], cfg["timeout"], cfg["limit"]) == ("vulkan", TEST, 180, gs.LIMIT) and
+                Path(args[0]).name == "GPUBackendTester.exe" and len(args) == 9 and
+                args[1:8] == ["--backend", "vulkan", "--test", TEST, "--headless", "1", "--report"] and
+                Path(args[8]).parent.name == case and Path(args[8]).name == "report.json", "guard invocation")
+        if normal:
+            data, _ = gs.inspect(folder, cfg)
+            witnesses(data, case)
+            print("normal witnesses verified")
+            continue
+        report = one(gs.regression.read_report(folder / "report.json"), "guard rejection report")
+        require(cfg["exit"] == 1 and cfg["error"].startswith("process exit 1;") and
+                key(report, "name", "status", "exit_code", "error") ==
+                (TEST, "fail", 1, "TestVulkanPlacement: controlled mode requires lifetime probes and CASCADED_GS_TRACE=1"),
+                f"{case}: missing controlled rejection")
+        require((folder / "test_output" / (TEST + ".log")).is_file() and not (folder / "sync.trace").exists(),
+                f"{case}: missing output or unexpected trace")
+        for log in folder.rglob("*.log"):
+            text = log.read_text(encoding="utf8", errors="replace")
+            require(not re.search(r"CompileAndExecute entry|Execute entry|\[placement(?:-pixels)?\]|Validation Error:|"
+                                  r"VUID-[A-Za-z0-9_-]+|DEVICE_(?:LOST|HUNG|REMOVED)|AccessViolationException", text, re.I),
+                    f"{case}: unexpected graph execution or validation error in {log}")
+        print(f"{case} rejected before execution")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
@@ -729,7 +775,11 @@ if __name__ == "__main__":
     versions.add_argument("--legacy", action="store_true", help="reconcile historical GM-02C evidence before planning metrics")
     versions.add_argument("--baseline", action="store_true", help="observe the instrumented pre-fix matrix")
     versions.add_argument("--pre-retry", action="store_true", help="offline interim GM-02D results before type retry")
+    versions.add_argument("--guard", choices=("ON", "OFF"), help="verify direct fixture rejection for this build")
     args = parser.parse_args()
+    if args.guard:
+        guard_suite(args.results, args.offline, args.guard)
+        raise SystemExit(0)
     if args.pre_retry and not args.offline:
         parser.error("--pre-retry requires --offline")
     if args.legacy and not args.offline:
