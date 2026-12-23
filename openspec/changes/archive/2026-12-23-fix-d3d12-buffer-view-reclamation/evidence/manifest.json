@@ -37,8 +37,8 @@
       "files": 47
     },
     "commands.zip": {
-      "sha256": "3c8177874db852ffd6222a49954b59ca280db7dc463db18254188ca26b1d65a8",
-      "files": 50
+      "sha256": "9d5e81805f8fd28c6556dfe498a332fa2410995ff534e82e358f3c5ad04cf68e",
+      "files": 54
     }
   },
   "commands": {
@@ -64,6 +64,8 @@
     "a-fixed-offline": "python -B Tools/check_d3d12_buffer_views.py --results out/gm8/a-fixed --offline",
     "probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
     "a-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
-    "a-normal-offline": "python -B Tools/check_gpu_memory.py summary out/gm8/a-normal --backend d3d12 --suite persistent"
+    "a-normal-offline": "python -B Tools/check_gpu_memory.py summary out/gm8/a-normal --backend d3d12 --suite persistent",
+    "a-baseline-location": "python -B Tools/check_d3d12_buffer_views.py --results out/gm8/a-baseline --baseline --offline",
+    "a-fixed-location": "python -B Tools/check_d3d12_buffer_views.py --results out/gm8/a-fixed --offline"
   }
 }

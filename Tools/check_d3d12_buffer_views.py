@@ -135,7 +135,14 @@ def events(raw, case, run):
 
 def verify(case, run, lines, raw, baseline):
     expected = list(phases(case, run))
-    require(lines == expected, case + " phase/readback mismatch")
+    if lines != expected:
+        index = next(
+            (i for i, (want, got) in enumerate(zip(expected, lines)) if want != got),
+            min(len(expected), len(lines)),
+        )
+        want = expected[index] if index < len(expected) else "<end>"
+        got = lines[index] if index < len(lines) else "<end>"
+        raise ValueError(f"{case} run={run} event {index + 1}: expected {want}, got {got}")
     inv, stages, reuse, active = events(raw, case, run)
     gen = inv[0][0]
     require(len(inv) == sum("phase=inventory" in x for x in expected), case + " inventory count")
@@ -227,8 +234,13 @@ def controls(case, run, lines, raw, baseline):
     def reject(name, bad=raw, log=lines):
         try:
             verify(case, run, log, bad, baseline)
-        except (ValueError, RuntimeError, IndexError):
-            print("rejected", case, name)
+        except (ValueError, RuntimeError, IndexError) as exc:
+            if log is not lines:
+                require(
+                    f"run={run}" in str(exc) and "phase=" in str(exc) and "round=" in str(exc),
+                    f"{case} {name}: missing mismatch location",
+                )
+            print("rejected", case, name, str(exc))
             return
         raise ValueError("accepted " + name)
 
@@ -283,6 +295,7 @@ def main():
         folder = root / case
         config = gs.read(folder.with_suffix(".json"))
         run = config["env"]["CASCADED_VIEW_RUN"]
+        print("checking", case, run, flush=True)
         require(
             config["version"] == 1
             and type(config["exit"]) is int
@@ -300,7 +313,6 @@ def main():
             case + " configuration",
         )
         runs.add(run)
-        print("checking", case, run, flush=True)
         log, _ = gs.inspect(folder, config)
         gs.reject(lambda: gs.inspect(folder, dict(config, exit=1)), "child failed")
         rows = gs.read(folder / "report.json")
