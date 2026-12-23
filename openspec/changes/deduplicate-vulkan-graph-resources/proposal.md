@@ -1,15 +1,16 @@
 ## Why
 
-GM-02B · 消除 Vulkan 图内重复资源登记。一个顶点句柄在七次绘制中登记七次，四张外部输出还产生临时纹理候选。重复候选进入虚拟规划和物理绑定，改变资源数量与成本。
+GM-02B · Vulkan 为同一顶点 Buffer 重复登记七次，还给四张外部输出登记了临时纹理。仅由 Shader 引用的临时资源又可能从批次 0 开始占位，实际首次使用之前的空间无法复用。
 
 ## What Changes
 
-- 先识别资源归属，按图内句柄归并用途和排程后的生存期。
-- 保持各 Pass 的读写与外部资源同步，核对别名绑定、输出及前后分配差异。
+- US1 按图内资源身份唯一登记并合并用途。保留所有访问，外部对象和交换链沿用原有依赖与保活。
+- US2 以排程后的真实使用确定生存期，恢复非重叠 Shader 临时 Buffer 的自然别名复用。
+- US3 用 GM-02A、GM-01 和 GS-03 的原生绑定、最终区间、同步及内容证据验收。更新旧检查器对首批次的假定，保留历史报告的原始含义。
 
 ## Non-goals
 
-不改变持久 VkBuffer、上传页、公开 GPUGraph 或 D3D12 的分配策略。
+不调整持久 VkBuffer、上传页、公开 GPUGraph、D3D12 或分池策略。不改写既有屏障归属，不将受控放置当成自然复用。
 
 ## Capabilities
 
@@ -19,8 +20,8 @@ GM-02B · 消除 Vulkan 图内重复资源登记。一个顶点句柄在七次�
 
 ### Modified Capabilities
 
-- `vulkan-resource-aliasing` 图内资源唯一登记及外部资源排除。
+- `vulkan-resource-aliasing` 约束唯一登记、真实生存期以及无强制布局的复用验证。
 
 ## Impact
 
-前置为 GM-02A。VulkanGraphExecutor、VulkanGraphLocalResourceManager、别名统计及现有离屏验证工具。
+依赖 GM-02A、GS-03。涉及 VulkanGraphExecutor、VulkanGraphLocalResourceManager、GPUBackendTester、GM-01 与 GS-03 核验工具和审计网页。为 GM-02C 提供可复现的自然布局。
