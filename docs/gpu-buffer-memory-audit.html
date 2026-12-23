@@ -20,6 +20,11 @@ figcaption,footer,.note{font-size:14px;color:var(--muted)}figcaption{margin-top:
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid div{padding:14px;background:#edf4f6;border-radius:6px}
 .track{display:flex;gap:3px;margin:8px 0 18px}.track span{padding:12px 4px;text-align:center;background:#e5ebef;flex:1;border-radius:5px;font-weight:650}
 .track .a{background:#096755;color:white}.track .b{background:#28557e;color:white}
+.audit{overflow-x:auto;margin:1em 0}.audit table{min-width:660px;font-variant-numeric:tabular-nums}.audit th,.audit td{white-space:nowrap}
+.bars{display:grid;grid-template-columns:max-content 1fr;gap:10px 14px;align-items:center;font-size:14px}
+.bars div{background:#e9eff1;display:flex;min-height:28px;border-radius:4px;overflow:hidden}
+.bars span{display:block;color:white;text-align:center;background:#00675d}
+.bars span.kept{background:#28557e}
 table{border-collapse:collapse;width:100%;background:white;text-align:left;font-size:15px}
 th,td{border-bottom:1px solid var(--line);padding:10px 12px;vertical-align:top}th{background:#deebed}td:first-child{font-weight:600}td,th{overflow-wrap:anywhere}
 li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650}
@@ -33,12 +38,12 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <small>CASCADED ENGINE　 /　 GM-02 ＋ GM-06</small>
 <h1>小 Buffer 如何安全共用显存</h1>
 <p>先解决 D3D12 持久小 Buffer 的分配浪费。上层继续创建独立对象，后端为每个对象划定固定区间。<strong>读写能否同时执行，由图执行器结合物理资源约束判断。</strong> Vulkan 暂保留独立 Buffer，优先清理重复登记。</p>
-<p>设计审计基于 077d5948。数字来自已归档的 GM-01 与 MAT-07D。下文的共享页、同步策略和验证场景尚未实施。</p>
-<nav><a href="#baseline">实测边界</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
+<p>2026 年 12 月 23 日更新。GM-02A 实测覆盖两端持久目标的创建、更新、释放和再填。GM-06 的共享页和整页同步仍在设计阶段。</p>
+<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
 </header>
 <section id="baseline">
 <h2>01　GM-02 · 80,000 字节去了哪里</h2>
-<p>同一台 PC 的离屏夹具创建 1,000 个独立的 80 B 结构化 Buffer，另一组只创建一个 80,000 B Buffer。两组都只持有、采样、释放和排空。表中是分配器报告的资源分配增量。</p>
+<p>同一台 PC 的离屏夹具创建 1,000 个独立的 80 B 结构化 Buffer，另一组只创建一个 80,000 B Buffer。GM-02A 使用步长 80 的只读结构化目标，允许上传。两组冷建时相对本进程基线的分配增量如下，和 GM-01 旧用途对照一致。</p>
 <table>
 <thead><tr><th>后端</th><th>实测对齐</th><th>1,000 个小对象</th><th>1 个大对象</th></tr></thead>
 <tbody><tr><td>D3D12</td><td>64 KiB</td><td>62.5 MiB</td><td>128 KiB</td></tr>
@@ -52,8 +57,59 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <h3>现有统计能回答什么</h3>
 <p>当前 D3D12 创建路径对每个持久 Buffer 调用一次 D3D12MA 的资源创建。Vulkan 为每个对象创建 VkBuffer 并交给 VMA。它们都可能共用更大的底层内存块。资源分配字节、块容量、系统预算和进程驻留量不能互相替代。前两项的差值还可能包括可复用空间。</p>
 <p>GM-01 快照可按后端实例、用途大类、大小桶、对齐和分配域汇总。持久 Buffer 的组没有细分到具体用途组合或更新频率。仅凭总量无法把显存归因到对象参数、相机或网格，也无法判断有多少区间因 GPU 尚未完成而不能重用。</p>
-<aside><strong>GM-02 尚缺动态数据。</strong> 后续在相同对象集上分别观察冷建、静态、单改、批改、全体移动和反复装卸，区分提交后、调用方放手、GPU 完成、执行槽归还、池收缩五个时点。按实际用途汇总请求、页数、最大连续空闲区、滞留量及创建、上传、绑定耗时。只有出现符合用途和对齐条件的总空闲量充足、单段放不下新请求，才有证据将这次扩页归因于外部碎片。</aside>
-<p class="note">D3D12 工程声明 DirectX-Headers 1.615.0，本地 D3D12MA 源码默认在 SDK 宏达到 618 后编入自动探测。后续对照应记录分配器实际编译条件、是否禁止自动启用和真实分配对齐。历史 64 KiB 结果不说明驱动能力。GM-03 独立评估可选增益。</p>
+<p class="note">本机 D3D12MA 的实际编译头来自 Windows SDK 10.0.26100.0，SDK 宏为 616，低于该版本编入 Tight Alignment 自动探测所需的 618。小 Buffer 仍优先使用 committed 路径。千个小目标均为专用分配，连续组和两组 Vulkan 目标均为零专用分配。这只能说明本次构建路径，驱动能力留给 GM-03 单独评估。</p>
+</section>
+<section id="lifetime">
+<h2>放手之后，为什么分配量还在涨</h2>
+<p>每轮初始化 1,000 条，静置，改第 417 条，改固定的 100 条，再全改。全改提交后放手偶数项，确认完成点，再填 500 条。再填提交后全部放手，确认完成点。连续组只标记失活，半数放手时仍持有整个 Buffer。三轮之间不排空。</p>
+<figure>
+<strong>D3D12 独立组 · 一个目标分配 64 KiB</strong>
+<p class="note">绿色为调用方持有，蓝色为调用方已放手且仍在账的目标。横轴上限为 2,500 个。</p>
+<div class="bars">
+<b>首轮冷建</b><div><span style="width:40%">1000</span></div>
+<b>全改完成</b><div><span style="width:20%">500</span><span class="kept" style="width:20%">500</span></div>
+<b>补齐偶数</b><div><span style="width:40%">1000</span><span class="kept" style="width:20%">500</span></div>
+<b>再填完成</b><div><span class="kept" style="width:60%">1500</span></div>
+<b>次轮冷建</b><div><span style="width:40%">1000</span><span class="kept" style="width:60%">1500</span></div>
+<b>末尾排空</b><div>　0</div>
+</div>
+<figcaption>第二轮新建时，1,000 个新目标与 1,500 个留存目标合计 156.25 MiB。随后在子集、全改提交时分别观察到 1,000、500 次释放。完成点只能证明 GPU 工作已完成，不能保证执行槽已丢掉全部引用。</figcaption>
+</figure>
+<p>Vulkan 独立组全改完成时也留存 500 个，补齐偶数后共 1,500 个。再填完成时仅留存 500 个，次轮冷建共 120,000 B。两端连续组在次轮冷建时均为新旧各 1 个。每组 15 次上传图提交，D3D12 观察到 11 次槽复用，Vulkan 为 13 次。三轮后显式排空，各组目标均归零。</p>
+<details><summary>分配域内的块与空闲段</summary>
+<p>下表使用各自进程中持久目标所在的域，单位为字节。两端初始域均为空，上传另计。每格空闲信息依次为总量、段数与最大连续段。</p>
+<div class="audit"><table><thead><tr><th>分配器与域</th><th>场景</th><th>块容量</th><th>分配量</th><th>空闲 / 段 / 最大段</th></tr></thead><tbody>
+<tr><td>D3D12MA main · local</td><td>独立冷建</td><td>65,536,000</td><td>65,536,000</td><td>0 / 0 / 0</td></tr>
+<tr><td>D3D12MA main · local</td><td>连续冷建</td><td>8,388,608</td><td>131,072</td><td>8,257,536 / 1 / 8,257,536</td></tr>
+<tr><td>VMA · heap-0</td><td>两组各自冷建</td><td>33,554,432</td><td>80,000</td><td>33,474,432 / 1 / 33,474,432</td></tr>
+<tr><td>VMA · heap-0</td><td>独立首轮再填完成</td><td>33,554,432</td><td>40,000</td><td>33,514,432 / 2 / 33,434,432</td></tr>
+</tbody></table></div>
+<p>排空后 D3D12 独立组容量归零，连续组留下全空的 8 MiB，Vulkan 两组各留下全空的 32 MiB。没有观察到合格的空闲总量足够、单段不足而被迫扩容的情况。不能把保留容量计成泄漏，也无法从这些数值推断实际驻留。</p>
+</details>
+<h3>单改、批改与全改</h3>
+<p>两种组织每条数据都单独写一次。表中是关闭快照与读回后的 CPU 毫秒，三轮取中位数。创建列累加本轮首次创建的调用，后面各列为上传编排合计 / 上传图提交。完成点等待另计。静态没有写入，连续组补齐时没有新建。</p>
+<div class="audit"><table><thead><tr><th>后端与组织</th><th>创建</th><th>单条 80 B</th><th>百条 8 KB</th><th>千条 80 KB</th><th>再填 40 KB</th></tr></thead><tbody>
+<tr><td>D3D12 独立</td><td>225.561</td><td>0.005 / 0.502</td><td>0.024 / 118.112</td><td>0.273 / 78.401</td><td>0.183 / 11.262</td></tr>
+<tr><td>D3D12 连续</td><td>0.039</td><td>0.002 / 0.158</td><td>0.033 / 0.281</td><td>0.235 / 1.758</td><td>0.065 / 0.873</td></tr>
+<tr><td>Vulkan 独立</td><td>18.931</td><td>0.003 / 0.499</td><td>0.034 / 0.319</td><td>0.267 / 1.942</td><td>0.166 / 1.835</td></tr>
+<tr><td>Vulkan 连续</td><td>0.024</td><td>0.003 / 0.151</td><td>0.030 / 0.227</td><td>0.206 / 1.142</td><td>0.118 / 0.647</td></tr>
+</tbody></table></div>
+<aside><strong>百条为何比千条慢？</strong> D3D12 独立组百条提交分别为 3.33、120.22、118.11 ms。详细采集的后两轮在同一阶段出现了上一轮的资源释放。两组进程分开运行，无法据此算出释放耗时，也不能将差额全算作上传。</aside>
+<p class="note">每组单独运行详细采集、计时和内容验证。验证进程由只读 Shader 把有效条目写到另一个可读回的 Buffer，检查未改邻居和失活位置的哨兵。每组 21 次校验、390,000 个有效 32 位字。验证进程需在放手前读取数据，释放时序以详细采集为准。</p>
+</section>
+<section id="mesh">
+<h2>Mesh3D · 哪些工作每帧都在做</h2>
+<p>按首帧持久 Buffer 请求量排序，1,000 个对象各 80 B，合计 80,000 B。其次为顶点 96 B、相机 64 B、索引 24 B，各一个。正常路径中，千次对象工厂调用合计 D3D12 为 458.79 ms，Vulkan 为 39.37 ms，包含类型布局查询、原生创建和托管包装。后续帧没有重复创建这些持久对象。</p>
+<p>下表为不额外等待上传图时每帧各段 CPU 毫秒中位数。每格按 D3D12 / Vulkan 排列。每端另跑开启等待的对照，每进程 105 帧，第 37 帧四份非背景输出哈希一致。</p>
+<div class="audit"><table><thead><tr><th>场景</th><th>帧数</th><th>更新 / 帧</th><th>上传编排</th><th>上传图执行</th><th>参数块创建</th><th>绑定</th><th>Rast</th></tr></thead><tbody>
+<tr><td>静止</td><td>27</td><td>0</td><td>—</td><td>—</td><td>16.36 / 17.63</td><td>3.08 / 3.14</td><td>23.65 / 23.72</td></tr>
+<tr><td>改单实体</td><td>2</td><td>1</td><td>0.013 / 0.012</td><td>1.65 / 2.01</td><td>16.49 / 16.91</td><td>3.12 / 3.08</td><td>23.62 / 22.83</td></tr>
+<tr><td>共享材质改绿通道</td><td>14</td><td>1000</td><td>0.614 / 0.897</td><td>20.88 / 4.40</td><td>15.36 / 22.26</td><td>2.93 / 4.08</td><td>22.41 / 30.35</td></tr>
+<tr><td>共享材质改红通道</td><td>14</td><td>1000</td><td>0.615 / 0.712</td><td>20.08 / 3.46</td><td>14.99 / 19.21</td><td>2.88 / 3.38</td><td>22.04 / 24.96</td></tr>
+<tr><td>全体移动</td><td>28</td><td>1000</td><td>0.615 / 0.762</td><td>20.62 / 3.79</td><td>15.15 / 18.51</td><td>2.94 / 3.20</td><td>22.04 / 24.38</td></tr>
+</tbody></table></div>
+<p class="note">两个材质区间都在交替改写同一份共享颜色，影响全部对象。绑定含参数列表、相机与对象赋值、查找和布局检查。参数块创建是每次绘制的 SceneParams.Create。Rast 只计图录制调用。未执行的阶段用横线表示。各段不能相加当作整帧耗时。内存表来自同用途的独立受控进程，Mesh3D 只采集用途和 CPU 时间。</p>
+<aside><strong>首批只评估单元素 80 B 的对象参数。</strong> 限定 D3D12 直建、只读结构化、允许上传。若每个槽只需 80 B，64 KiB 可放 819 条，余 16 B。1,000 条同时存活至少需两页，若保留到 2,500 条则至少需四页。这里假设紧密排列，未计其他对齐与空闲限制。暂不推广到相机、顶点、索引或所有小 Buffer。Vulkan 这组数据没有显示合并带来目标分配量下降。</aside>
 </section>
 <section id="vk">
 <h2>02　Vulkan 的 15 次绑定从哪里来</h2>
@@ -126,7 +182,7 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 </section>
 <section id="check">
 <h2>06　实施前还缺哪些证据</h2>
-<p>现有 <code>TestGPUMemoryStatistics</code> 的小对象同时声明 DataSrc，步长为 4。首批拟优化的对象用途更窄。<code>TestGPUMemoryUploads</code> 又只向单个大目标写入。两者都无法单独证明一千个独立对象已安全共页。原场景继续作为对照，另外覆盖符合入池条件的真实路径。</p>
+<p>现有 <code>TestGPUMemoryStatistics</code> 的小对象同时声明 DataSrc，步长为 4。首批拟优化的对象用途更窄。<code>TestGPUMemoryUploads</code> 又只向单个大目标写入。两者都无法单独证明一千个独立对象已安全共页。GM-02A 已补齐真实用途对照。GM-06C 还需核对独立对象共享同一原生资源的路径。</p>
 <table><thead><tr><th>问题</th><th>可观察的证据</th></tr></thead>
 <tbody>
 <tr><td>是否真的共页</td><td>逻辑对象及请求按切片计，原生资源、分配和页容量按页计一次。单列有效载荷、填充、待回收、可用空闲及最大可用段。现有统计校验在独立路径要求对象数等于分配数，应保留。新增共享路径要能把切片核对到页、页核对到分配域，并识别重复计费。</td></tr>
@@ -137,14 +193,14 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 </tbody></table>
 <h3>五项提案的实施顺序</h3>
 <ol>
-<li><b>GM-02A</b>　建立独立目标和连续目标的双后端生命周期对照。</li>
+<li><b>GM-02A</b>　已完成双后端生命周期对照。后续先处理临时分配留存与描述符回收。</li>
 <li><b>GM-02B</b>　消除 Vulkan 图内重复登记，核对原生绑定数和真实分配。</li>
 <li><b>GM-06A</b>　分离 D3D12 物理存储和逻辑范围，保留一对一分配。</li>
 <li><b>GM-06B</b>　实现整资源同步。用受控的同页、异页输入检查实际规划器，生产分配仍保持独占。</li>
 <li><b>GM-06C</b>　用 D3D12MA 的 VirtualBlock 管理页内区间，从 64 KiB 候选页开始评估。按元素分配并换算为字节偏移，避免把 80 B 步长直接当作二次幂对齐值。验证真实共页的渲染、等待、回收和收益。</li>
 </ol>
 </section>
-<footer>本页为静态设计审计。没有新增运行时接口、启动 GPU 实验或重新评定历史测试。<a href="design.html">返回引擎设计手册</a></footer>
+<footer>数据来自当前开发机的离屏测试。共享页仍需另行实现与验证。<a href="design.html">返回引擎设计手册</a></footer>
 </main>
 </body>
 </html>

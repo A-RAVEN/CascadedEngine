@@ -114,3 +114,6 @@ def check(root, api):
 if __name__ == "__main__":
     for backend in gpu.APIS:
         check(Path(sys.argv[1]), backend)
+        if len(sys.argv) > 2:
+            import gpu_persistent_buffers
+            gpu_persistent_buffers.controls(Path(sys.argv[2]), backend)

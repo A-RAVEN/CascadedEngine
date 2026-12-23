@@ -290,10 +290,12 @@ def validate_contexts(s):
                         and cycle["sequence"] > ctx["previous"]["sequence"], f"cycle {seq} page capacity/order")
 
 
-def check_samples(config, samples):
+def check_samples(config, samples, *, phases=None):
     test = config["test"]
     require(isinstance(samples, list) and samples, "no samples")
-    if test == UPLOAD:
+    if phases is not None:
+        expected = phases
+    elif test == UPLOAD:
         n = (len(samples) - 2) // 4
         require(2 <= n <= 8 and config["writes"] in WRITES, "upload cycle count")
         expected = (["uploads.baseline"] + [f"uploads.{i}.{p}" for i in range(n)
@@ -541,6 +543,7 @@ def verify_run(c, report, samples, log, policy):
     test = c["test"]
     p = check_samples(c, samples)
     if test == STATS:
+        require(log.count("alias outputs=4 all pixels verified") == 1, "missing alias pixel verification")
         data = resources(p)
     elif test == EXTERNAL:
         data = external(p)
@@ -559,7 +562,7 @@ def verify_run(c, report, samples, log, policy):
                 medianSampleNs=statistics.median_low([s["sampleNs"] for s in samples]), data=data)
 
 
-def inputs(folder):
+def inputs(folder, *, snapshots=True):
     cfg = read(folder / "config.json")
     def text(path):
         return path.read_text(encoding="utf8", errors="replace")
@@ -568,7 +571,7 @@ def inputs(folder):
         match = re.search(r"VUID-|Validation Error|D3D12 (?:ERROR|CORRUPTION)|DEVICE_REMOVED|DEVICE_HUNG",
                           text(path), re.I)
         require(not match, f"validation diagnostic in {path}")
-    return cfg, read(folder / "report.json"), read(folder / "memory.json"), log
+    return cfg, read(folder / "report.json"), read(folder / "memory.json") if snapshots else [], log
 
 
 def key(api, test, enabled, n):
@@ -617,7 +620,8 @@ def main():
     summary.add_argument("results", type=Path)
     for cmd in (collect, summary):
         cmd.add_argument("--backend", choices=("both", *APIS), default="both")
-        cmd.add_argument("--suite", choices=("all", "resources", "uploads", "regression"), default="all")
+        cmd.add_argument("--suite", choices=("all", "resources", "uploads", "regression", "persistent"),
+                         default="all", help="all retains the GM-01 matrix. Select persistent for GM-02A")
     diff = sub.add_parser("diff")
     diff.add_argument("folder", type=Path, help="one tester process directory")
     diff.add_argument("before")
@@ -628,15 +632,31 @@ def main():
     args = parser.parse_args()
     if args.action == "diff":
         raw = inputs(args.folder)
-        verify(*raw, policy=args.policy)
+        if raw[0]["test"] == "TestPersistentBuffers":
+            import gpu_persistent_buffers as persistent_test
+            folder = args.folder.resolve()
+            index = read(folder.parent/"captures.json")
+            persistent_test.check_capture(folder, raw[0], index["cases"][folder.name])
+            persistent_test.verify(*raw)
+        else:
+            verify(*raw, policy=args.policy)
         p = {s["phase"]: s for s in raw[2]}
         a, b = p[args.before], p[args.after]
         difference(a, b, "objects")
         changes = {purpose: {field: difference(a, b, field, purpose=purpose)
                             for field in ("objects", "requested", "unknownRequests", "allocations", "allocated")}
                    for purpose in sorted({g["purpose"] for g in a["groups"] + b["groups"]})}
-        print(json.dumps(dict(identity=identity(a), groups=changes,
-                              domains={k: domain_delta(a, b, k) for k in ("capacity", "allocated", "freeBytes")})))
+        output = dict(identity=identity(a), groups=changes,
+                      domains={k: domain_delta(a, b, k) for k in ("capacity", "allocated", "freeBytes")})
+        if raw[0]["test"] == "TestPersistentBuffers":
+            output["byDomain"] = []
+            for domain in b["domains"]:
+                key = dict(allocator=domain["allocator"], domain=domain["domain"])
+                delta = {k: domain_delta(a, b, k, **key) for k in
+                         ("blocks", "capacity", "allocations", "allocated", "freeBytes", "ranges", "largest")}
+                if any(delta.values()):
+                    output["byDomain"].append(dict(**key, delta=delta))
+        print(json.dumps(output))
         return
     apis = APIS if args.backend == "both" else (args.backend,)
     root = args.results.resolve()
@@ -644,7 +664,11 @@ def main():
     if args.action == "collect":
         exe = (args.build_dir / "bin/GPUBackendTester.exe").resolve(strict=True)
         root.mkdir(parents=True)
-    result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"))
+    if args.suite == "persistent":
+        import gpu_persistent_buffers
+        result = gpu_persistent_buffers.suite(root, apis, exe)
+    else:
+        result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"))
     if exe:
         write(root / "summary.json", result)
 

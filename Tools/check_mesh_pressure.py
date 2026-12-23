@@ -44,7 +44,7 @@ STEP = "[托管侧 关闭顺序] "
 SHUTDOWN = re.compile(r"\[CSharpHost\] 托管 Shutdown 返回 (-?\d+)")
 
 
-def prepare(work, binaries, fine):
+def prepare(work, binaries, fine, buffer_audit=False):
     project = work / "project"
     shutil.copytree(ROOT / "Samples/Mesh3D", project, ignore=shutil.ignore_patterns(
         "bin", "obj", "CAAssets*", ".cascaded", ".vs"))
@@ -105,6 +105,30 @@ def prepare(work, binaries, fine):
                 graph.Rast(pass);
                 MeshPressureTiming.Mark(MeshPressureTiming.Stage.Rast);"""),
             ("MeshPressure.End();", "MeshPressure.End(); MeshPressureTiming.End();"),
+        ])
+    if buffer_audit:
+        shutil.copyfile(FIXTURES / "MeshBufferAudit.cs", game / "MeshBufferAudit.cs")
+        instrument(renderer, [
+            ("var buffer = frame.Device.CreateGPUBuffer(usage | EBufferUsage.eDataDst, (ulong)bytes.Length / stride, stride);",
+             """var begin = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var buffer = frame.Device.CreateGPUBuffer(usage | EBufferUsage.eDataDst, (ulong)bytes.Length / stride, stride);
+                    var ticks = System.Diagnostics.Stopwatch.GetTimestamp() - begin;
+                    MeshBufferAudit.Record(usage switch
+                    {
+                        EBufferUsage.eVertexBuffer => MeshBufferAudit.Kind.Vertex,
+                        EBufferUsage.eIndexBuffer => MeshBufferAudit.Kind.Index,
+                        _ => throw new InvalidOperationException($"Unexpected raw buffer usage: {usage}")
+                    }, ticks, buffer, (int)(usage | EBufferUsage.eDataDst));"""),
+            ("entry = new TypedEntry<T>(create(frame.Device, key.Type.Library, 1));",
+             """var begin = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var buffer = create(frame.Device, key.Type.Library, 1);
+                    var ticks = System.Diagnostics.Stopwatch.GetTimestamp() - begin;
+                    MeshBufferAudit.Record(typeof(T) == typeof(CameraData) ? MeshBufferAudit.Kind.Camera :
+                        typeof(T) == typeof(SceneObject) ? MeshBufferAudit.Kind.Object :
+                        throw new InvalidOperationException($"Unexpected typed buffer: {typeof(T)}"), ticks, buffer.Resource,
+                        (int)(EBufferUsage.eStructuredBuffer | EBufferUsage.eDataDst));
+                    entry = new TypedEntry<T>(buffer);"""),
+            ("MeshPressureTiming.End();", "MeshPressureTiming.End(); MeshBufferAudit.End();"),
         ])
     assembly = work / "dll/GameScripts.dll"
     command = [
@@ -257,7 +281,7 @@ def check_frames(work, objects, wait, fine, events, draws):
     return result
 
 
-def inspect_result(work, returncode, objects, wait, *, timed_out=False, fine=False):
+def inspect_result(work, returncode, objects, wait, *, timed_out=False, fine=False, captured_frames=None):
     errors = []
     outer_exit_hex = f"0x{returncode & 0xFFFFFFFF:08X}" if returncode is not None else None
     if timed_out:
@@ -296,10 +320,13 @@ def inspect_result(work, returncode, objects, wait, *, timed_out=False, fine=Fal
     try:
         frames = check_frames(work, objects, wait, fine, events, draws)
         frame_count = len(frames)
-        with (work / "timings.csv").open("w", encoding="utf-8", newline="") as stream:
-            writer = csv.DictWriter(stream, frames[0].keys())
-            writer.writeheader()
-            writer.writerows(frames)
+        if captured_frames is None:
+            with (work / "timings.csv").open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, frames[0].keys())
+                writer.writeheader()
+                writer.writerows(frames)
+        else:
+            captured_frames.extend(frames)
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         errors.append(f"frame evidence: {error}")
 
@@ -322,7 +349,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def run(work, binaries, assembly, backend, objects, wait, fine):
+def run(work, binaries, assembly, backend, objects, wait, fine, buffer_audit=False):
     work.mkdir()
     changed_env = dict(
         CASCADED_GAME_ASSEMBLY=str(assembly), CASCADED_EDITOR="0", CASCADED_PIPELINE_PROBE="1",
@@ -336,6 +363,8 @@ def run(work, binaries, assembly, backend, objects, wait, fine):
                "--headless", "1", "--report", "report.json"]
     config = dict(backend=backend, objects=objects, wait=wait, timing="fine" if fine else "coarse",
                   timeout_seconds=TIMEOUT, command=command, environment=changed_env)
+    if buffer_audit:
+        config["buffer_audit_version"] = 1
     write_json(work / "config.json", config)
     print(f"{backend} {objects} objects, upload wait={int(wait)}: {work}", flush=True)
     start = time.monotonic()
@@ -348,6 +377,9 @@ def run(work, binaries, assembly, backend, objects, wait, fine):
         except subprocess.TimeoutExpired:
             timed_out = True
     elapsed = round(time.monotonic() - start, 3)
+    if buffer_audit:
+        config.update(outer_exit=returncode, timed_out=timed_out)
+        write_json(work / "config.json", config)
     result = inspect_result(work, returncode, objects, wait, timed_out=timed_out, fine=fine)
     result.update(config, elapsed_seconds=elapsed)
     write_json(work / "result.json", result)
@@ -363,9 +395,12 @@ def main():
     parser.add_argument("--backend", choices=SIZES, help="run only the selected backend")
     parser.add_argument("--objects", type=int, help="override object count for a profiling comparison")
     parser.add_argument("--fine", action="store_true", help="also sample per-object parameter and batch operations")
+    parser.add_argument("--buffer-audit", action="store_true", help="record persistent buffer creation for GM-02A")
     args = parser.parse_args()
     if args.objects is not None and args.objects <= 0:
         parser.error("--objects must be positive")
+    if args.buffer_audit and (not args.fine or args.objects != 1000 or args.backend):
+        parser.error("--buffer-audit requires --objects 1000 --fine and both backends")
     binaries = args.build_dir.resolve() / "bin"
     for file in ("GPUBackendTester.exe", "Scripting.Managed.dll"):
         if not (binaries / file).is_file():
@@ -374,18 +409,23 @@ def main():
     results.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=results))
     print(f"Mesh3D pressure evidence: {work}", flush=True)
-    assembly = prepare(work, binaries, args.fine)
+    assembly = prepare(work, binaries, args.fine, args.buffer_audit)
     comparisons = []
     for backend in [args.backend] if args.backend else SIZES:
         objects = args.objects or SIZES[backend]
         pair = [run(work / f"{backend}-{'wait' if wait else 'skip-wait'}",
-                    binaries, assembly, backend, objects, wait, args.fine) for wait in (True, False)]
+                    binaries, assembly, backend, objects, wait, args.fine, args.buffer_audit) for wait in (True, False)]
         hashes = [case["pixel_hash"] for case in pair]
         same_pixels = None if None in hashes else hashes[0] == hashes[1]
         passed = all(case["status"] == "pass" for case in pair) and same_pixels is True
         comparisons.append(dict(backend=backend, objects=objects, passed=passed, same_pixels=same_pixels, cases=pair))
         print(f"{backend} {'PASS' if passed else 'FAIL'} (frame 37 readback match: {same_pixels})", flush=True)
         write_json(work / "summary.json", comparisons)
+    if args.buffer_audit:
+        from mesh_buffer_audit import audit
+        evidence = audit(work)
+        write_json(work / "buffer-audit.json", evidence)
+        return int(not evidence["passed"])
     return int(not all(comparison["passed"] for comparison in comparisons))
 
 

@@ -14860,6 +14860,7 @@ namespace
 	}
 
 #include "MemoryStatisticsTest.inc"
+#include "PersistentBuffersTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25289,6 +25290,17 @@ int main(int argc, char* argv[])
         std::filesystem::create_directories(ctx.assetPath);
     }
     bool const syncFixture = testName == "TestSyncQueues" || testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestSyncReplay";
+    if (testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
+    {
+        auto work = cacore::CascadedTemp::Root() / ("persistent-buffers-" + std::to_string(GetCurrentProcessId()));
+        shaderSource = work / "content";
+        auto shaders = shaderSource / "Shaders/Test";
+        std::filesystem::create_directories(shaders);
+        std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestPersistentBuffers.slang",
+            shaders / "TestPersistentBuffers.slang", std::filesystem::copy_options::overwrite_existing);
+        ctx.assetPath = (work / "assets").string();
+        std::filesystem::create_directories(ctx.assetPath);
+    }
     if (syncFixture || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
