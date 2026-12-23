@@ -1,4 +1,4 @@
-"""Capture or independently reconcile the GM-02C Vulkan placement matrix."""
+"""Capture or independently reconcile the Vulkan placement matrix for GM-02D."""
 
 import argparse
 from itertools import combinations
@@ -20,6 +20,7 @@ IMAGE_ALIAS = 0x400
 ALL_COMMANDS = 65536
 MEMORY_READ_WRITE = 32768 | 65536
 REQUIREMENT_FIELDS = ("size", "align", "types", "dedicated", "preferred", "flags", "usage")
+METRIC_FIELDS = ("version", "estimate", "replan", "virtual")
 
 
 def power_of_two(value):
@@ -100,7 +101,21 @@ def allocation_lifetimes(events):
     return acquired, released, owners_at_bind
 
 
-def routes(rows, pos, mode, plans, acquired, released, placements):
+def plan_metrics(rows, pos, mode, version, end):
+    metrics = select(rows, "plan_metrics")
+    if version is None:
+        require(not metrics, "planning metrics in historical evidence")
+        return None
+    metric = one(metrics, "planning metrics")
+    memory.integers(metric, " ".join(METRIC_FIELDS))
+    expected = (version, int(version == 1), int(version == 1 or mode in (1, 2)), int(mode not in (1, 3)))
+    require(key(metric, *METRIC_FIELDS) == expected, "unexpected planning calls")
+    first = one(select(rows, "place_begin"), "placement start")
+    require(pos(first) < pos(metric) < pos(end), "planning metrics outside graph placement")
+    return {field: metric[field] for field in METRIC_FIELDS}
+
+
+def routes(rows, pos, mode, plans, acquired, released, placements, version):
     start = one(select(rows, "place_begin"), "placement start")
     require(start["mode"] == mode and power_of_two(start["gran"]), "placement mode or granularity")
     one(select(rows, "place_mode", version=2, reserved=0), "natural lifetimes")
@@ -132,14 +147,23 @@ def routes(rows, pos, mode, plans, acquired, released, placements):
     require(key(route, "path", "persistent") == ((2, 0) if retreat else (1, 5)), "effective route or stale plan")
     require(all(pos(route) < pos(p) for p in placements), "binding preceded effective route")
     final = [a for a in acquired if pos(released[id(a)]) > pos(route)]
-    prefix = [a for a in acquired if a not in final]
+    prefix = [a for a in acquired if pos(released[id(a)]) < pos(route)]
     require(len(prefix) == int(mode == 2), "physical commit prefix")
     if retreat:
         require(all(fault_pos < pos(r) < pos(route) for r in destroyed), "fallback began before block cleanup")
-        require(final and final[0]["kind"] == 0 and sorted(a["kind"] for a in final) ==
-                ([0, 1, 2, 2, 2, 2] if mode == 3 else [0, 2, 2, 2, 2]), "fallback physical allocation count")
-        require(fault_pos < pos(final[0]) < pos(route) and all(pos(route) < pos(a) for a in final[1:]),
-                "fallback allocation order")
+        if version == 2 and mode == 3:
+            require(sorted(a["kind"] for a in final) == [1, 2, 2, 2, 2], "standalone path must have zero physical pools")
+            require(all(pos(route) < pos(a) for a in final), "standalone allocation order")
+        else:
+            require(final and final[0]["kind"] == 0 and sorted(a["kind"] for a in final) ==
+                    ([0, 1, 2, 2, 2, 2] if mode == 3 else [0, 2, 2, 2, 2]), "fallback physical allocation count")
+            require(fault_pos < pos(final[0]) < pos(route) and all(pos(route) < pos(a) for a in final[1:]),
+                    "fallback allocation order")
+            if version == 2:
+                require(all(pos(r) < pos(final[0]) for r in destroyed), "fallback pool preceded block cleanup")
+            if version is not None:
+                expected_bytes = 50176 if version == 1 else 64
+                require(final[0]["capacity"] == expected_bytes, "fallback pool capacity differs from the frozen matrix")
     else:
         require(len(final) == 2 and all(a["kind"] == 0 and pos(a) < pos(route) for a in final),
                 "main route physical pools")
@@ -184,7 +208,7 @@ def verify_binding(bind, place, req, alloc, label):
         require(place["ptr"] == (0 if standalone else mapped), f"{label}: relative mapped pointer")
 
 
-def bindings(rows, t, mode, candidates, requests, plans, owners, final, released):
+def bindings(rows, t, mode, candidates, requests, plans, owners, final, released, version):
     pos = lambda event: t.position[id(event)]
     g = rows[0]["g"]
     extent = (5, 5, 5, 5, 0, 1)[mode]
@@ -192,11 +216,13 @@ def bindings(rows, t, mode, candidates, requests, plans, owners, final, released
     by_object = index(internal, "formal binding object", "obj")
     index(internal, "bound native identity", "res")
     place = index(select(rows, "placement"), "placement", "obj")
+    effective = index(select(rows, "effective"), "effective result", "obj")
     formal = index(select(rows, "temp_create", phase=2), "formal creation", "obj")
     discards = index(select(rows, "discard"), "discard", "obj")
     frees = index(select(t.events, "free", ownerg=g), "resource release", "obj")
     require(len(internal) == extent and by_object.keys() == place.keys() == formal.keys() == frees.keys() and
             place.keys() <= candidates.keys(), "formal binding or release coverage")
+    require(effective.keys() == place.keys() if version == 2 else not effective, "effective result coverage")
     standalone = {k for k, p in place.items() if p["path"] == 3}
     require(standalone == discards.keys(), "discarded raw resource coverage")
     require(set(requests) == {(obj, 1) for obj, in candidates} | {(obj, 2) for obj, in by_object} |
@@ -229,37 +255,58 @@ def bindings(rows, t, mode, candidates, requests, plans, owners, final, released
                 f"{label}: release relative to graph outcome")
         dealloc = released[id(alloc)]
         require(pos(b) < pos(dealloc), f"{label}: allocation already released")
-        effective = r2
+        actual_req = r2
         if ident in standalone:
-            d, effective = discards[ident], requests[obj, 3]
-            require(raw["res"] == d["res"] and b["res"] == effective["res"] and
-                    pos(r2) < pos(d) < pos(alloc) < pos(p) < pos(effective) < pos(b) and
-                    req_values(r2) == req_values(effective) and pos(dealloc) < pos(free),
+            d, actual_req = discards[ident], requests[obj, 3]
+            require(raw["res"] == d["res"] and b["res"] == actual_req["res"] and
+                    pos(r2) < pos(d) < pos(alloc) and
+                    (pos(alloc) < pos(actual_req) < pos(p) < pos(b) if version == 2 else
+                     pos(alloc) < pos(p) < pos(actual_req) < pos(b)) and
+                    req_values(r2) == req_values(actual_req) and pos(dealloc) < pos(free),
                     f"{label}: raw discard and standalone reconstruction")
         else:
             require(raw["res"] == b["res"] and pos(free) < pos(dealloc), f"{label}: pool binding lifetime")
         expected = 3 if mode == 3 or mode in (1, 2) and kind == 2 else 2 if mode in (1, 2) else 1
         require(key(p, "path", "reason") == (expected, int(expected == 3)), f"{label}: placement path or reason")
-        verify_binding(b, p, effective, alloc, label)
+        verify_binding(b, p, actual_req, alloc, label)
         if expected == 1:
             plan = plans[ident]
-            require(pos(plan) < pos(alloc) and p["offset"] == plan["offset"] and effective["size"] == plan["size"],
+            require(pos(plan) < pos(alloc) and p["offset"] == plan["offset"] and actual_req["size"] == plan["size"],
                     f"{label}: physical binding differs from virtual plan")
             block = plan["block"]
             require(pools.setdefault(block, id(alloc)) == id(alloc), f"{label}: changed pool allocation")
+            require(version != 2 or alloc is final[block], f"{label}: physical block allocation identity")
         if expected == 2:
             require(alloc is final[0], f"{label}: missing single pool identity")
+            if version == 2:
+                require(p["offset"] == 0 and actual_req["size"] == alloc["capacity"], f"{label}: single pool used range")
         if mode == 5:
             require(pos(b) < pos(fault[0]) < pos(free), f"{label}: binding fault prefix order")
-        regions.append(dict(obj=obj, kind=kind, res=b["res"], heap=b["heap"], start=b["start"], end=b["end"],
-                            first=b["first"], last=b["last"], alloc=alloc["alloc"], path=expected,
-                            flags=effective["flags"]))
 
+        result = dict(obj=obj, res=b["res"], alloc=alloc["alloc"], heap=b["heap"], base=alloc["base"], offset=p["offset"],
+                      size=actual_req["size"], path=expected, first=b["first"], last=b["last"])
+        if version == 2:
+            observed = effective[ident]
+            memory.integers(observed, " ".join(result))
+            require(pos(observed) == pos(p) + 1 and max(pos(alloc), pos(r2)) < pos(observed) < pos(b),
+                    f"{label}: effective result order")
+            require(all(observed[field] == value for field, value in result.items()),
+                    f"{label}: effective result differs from native binding")
+            result = {field: observed[field] for field in result}
+        start = result["base"] + result["offset"]
+        regions.append(dict(result, kind=kind, start=start, end=start + result["size"], flags=actual_req["flags"]))
+
+    if version == 2 and mode in (0, 5):
+        for ident, plan in plans.items():
+            req = requests[ident[0], 1]
+            require(final[plan["block"]]["base"] % req["align"] == 0, "main pool base alignment")
     require(len(set(pools.values())) == len(pools) and (mode != 0 or set(pools) == {0, 1}), "distinct main pools")
     for a in final:
         count = sum(owners[id(p)] is a for p in place.values())
         if a["kind"]:
             require(count == 1, "standalone allocation reused or unbound")
+        elif version == 2 and mode != 5:
+            require(count > 0, "unbound physical pool")
     return regions
 
 
@@ -431,7 +478,7 @@ def witnesses(data, case):
     return graph_results
 
 
-def verify(data, events, samples, case, baseline):
+def verify(data, events, samples, case, baseline, version):
     results = witnesses(data, case)
     timeline = Timeline(events, "vulkan")
     begins = select(events, "begin")
@@ -439,6 +486,10 @@ def verify(data, events, samples, case, baseline):
             all(e["g"] in (1, 2) for e in events), "two executions on the same device generation")
     require(all(r["ownerg"] == r["g"] for r in events if r["tag"] in ("free", "dealloc")),
             "release graph identity or prior graph still live at recovery")
+    pos = lambda event: timeline.position[id(event)]
+    if version == 2:
+        require(all(pos(e) < pos(begins[1]) for e in events if e["g"] == 1 and
+                    e["tag"] in ("end", "retire", "free", "dealloc")), "prior graph still live at recovery")
     acquired, released, owners = allocation_lifetimes(events)
     summary = []
     for g, expected in results:
@@ -446,16 +497,16 @@ def verify(data, events, samples, case, baseline):
             rows = [e for e in events if e["g"] == g]
             begin, end = (one(select(rows, tag), f"graph {tag}") for tag in ("begin", "end"))
             require(rows[0] is begin and key(end, "status", "error", "submits") == expected[:3], "native graph outcome")
-            pos = lambda event: timeline.position[id(event)]
             mode = CASES.index(case) if g == 1 else 0
             failed = expected == RECORDING_FAILURE
+            metrics = plan_metrics(rows, pos, mode, version, end)
             candidates, requests = verify_requirements(rows, pos)
             plans = index(select(rows, "planned"), "virtual plan object", "obj")
             require(plans.keys() <= candidates.keys(), "unknown plan object")
             gran, final, rollback = routes(rows, pos, mode, plans, [e for e in acquired if e["g"] == g],
-                                           released, select(rows, "placement"))
+                                           released, select(rows, "placement"), version)
             require(all((pos(released[id(a)]) < pos(end)) == failed for a in final), "allocation lifetime at graph outcome")
-            regions = bindings(rows, timeline, mode, candidates, requests, plans, owners, final, released)
+            regions = bindings(rows, timeline, mode, candidates, requests, plans, owners, final, released, version)
             if failed:
                 forbidden = {"submit", "list", "signal", "wait", "publish", "record", "use", "retire", "attachment"}
                 require(not any(e["tag"] in forbidden or e["tag"] == "bind" and e["external"] for e in rows),
@@ -468,15 +519,16 @@ def verify(data, events, samples, case, baseline):
             stats = snapshots(samples[(g-1)*3:g*3], begin, slot, failed, regions, final, rollback, g)
             summary.append(dict(graph=g, status=expected[0], submissions=expected[2], pixels=expected[3],
                                 regions=regions, edges=edges, missingImageAliasFlags=missing_flags,
+                                planning=metrics, allocations=final, rollbackAllocations=rollback,
                                 rollbackBytes=sum(a["capacity"] for a in rollback), memory=stats))
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             raise ValueError(f"g={g}: {exc}") from exc
     return summary
 
 
-def negative_controls(data, events, samples, case, baseline):
-    def check(label, reason, change):
-        reject(lambda: verify(data, change(events), samples, case, baseline), reason)
+def negative_controls(data, events, samples, case, baseline, version):
+    def check(label, reason, change=lambda rows: rows, *, report=samples):
+        reject(lambda: verify(data, change(events), report, case, baseline, version), reason)
         return label
 
     def replace(row, **fields):
@@ -492,7 +544,7 @@ def negative_controls(data, events, samples, case, baseline):
     retire = one(select(events, "retire", g=2), "negative-control retirement")
     edge = select(events, "alias_edge", g=2)[0]
     mode = one(select(events, "place_begin", g=1), "negative-control mode")
-    return [
+    controls = [
         check("type", "incompatible memory type", lambda rows: [dict(e, types=other_type)
               if any(e is r for r in reqs) else e for e in rows]),
         check("base", "physical base/range identity", replace(allocation, base=allocation["base"] + reqs[0]["align"])),
@@ -506,9 +558,118 @@ def negative_controls(data, events, samples, case, baseline):
         check("missing-handoff", "physical handoff differs", lambda rows: [e for e in rows if e is not edge]),
         check("missing-retirement", "graph retirement", lambda rows: [e for e in rows if e is not retire]),
     ]
+    if version is not None:
+        metric = one(select(events, "plan_metrics", g=1), "negative-control planning metrics")
+        for field in METRIC_FIELDS[1:]:
+            change = replace(metric, **{field: 1 - metric[field]})
+            controls.append(check(f"planning-{field}", "unexpected planning calls", change))
+    if version == 2:
+        current = one(select(events, "effective", g=2, obj=binding["obj"]), "negative-control effective result")
+        previous = select(events, "effective", g=1, obj=binding["obj"])
+        if previous and key(previous[0], "res", "alloc") != key(current, "res", "alloc"):
+            stale = previous[0]
+        else:
+            stale = next(e for e in select(events, "effective", g=2) if e is not current)
+        controls.extend([
+            check("missing-binding", "formal binding or release coverage", lambda rows: [e for e in rows if e is not binding]),
+            check("missing-effective", "effective result coverage", lambda rows: [e for e in rows if e is not current]),
+            check("stale-effective", "effective result differs", replace(current, res=stale["res"], alloc=stale["alloc"])),
+        ])
+
+        if case in ("create", "commit", "standalone"):
+            third = select(events, "req", phase=3, g=1)[0]
+            result = one(select(events, "effective", obj=third["obj"], g=1), "negative-control publication")
+
+            def publish_early(rows):
+                copy = [e for e in rows if e is not third]
+                copy.insert(copy.index(result) + 1, third)
+                return copy
+
+            controls.append(check("premature-publication", "raw discard and standalone reconstruction", publish_early))
+
+            controls.append(check("missing-phase3", "formal requirement coverage",
+                                  lambda rows: [e for e in rows if e is not third]))
+
+        controls.append(check("premature-effective", "effective result order",
+                              lambda rows: [place if e is current else current if e is place else e for e in rows]))
+        graph = 1 if case == "standalone" else 2
+        route = one(select(events, "route", g=graph), "negative-control pool route")
+        graph_end = one(select(events, "end", g=graph), "negative-control pool outcome")
+        pool_alloc = 1 + max(a["alloc"] for a in select(events, "allocation"))
+        pool_heap = 1 + max(a["heap"] for a in select(events, "allocation"))
+        stray = dict(allocation, g=graph, alloc=pool_alloc, heap=pool_heap, base=0)
+        drop = dict(tag="dealloc", g=graph, ownerg=graph, alloc=pool_alloc)
+
+        def empty_pool(rows):
+            copy = list(rows)
+            copy.insert(copy.index(graph_end) + 1, drop)
+            copy.insert(copy.index(route), stray)
+            return copy
+
+        reason = "standalone path must have zero physical pools" if graph == 1 else "main route physical pools"
+        controls.append(check("empty-pool", reason, empty_pool))
+
+        middle = samples[4]
+        group = next(r for r in middle["groups"] if r["source"] == "vma-alias-pool" and r["purpose"] == "graph")
+        charged_twice = [dict(r, allocated=r["allocated"] * 2) if r is group else r for r in middle["groups"]]
+        damaged = [*samples[:4], dict(middle, groups=charged_twice), *samples[5:]]
+        controls.append(check("duplicate-charge", "vma-alias-pool: graph inventory allocated", report=damaged))
+    return controls
 
 
-def suite(root, offline, baseline):
+def pool_options(events, case, current):
+    requests = select(events, "pool_request")
+    props = select(events, "pool_property")
+    if not current or case not in ("create", "commit"):
+        require(not requests and not props, "unexpected mapped pool request")
+        return []
+    request = one(requests, "mapped pool request")
+    positions = {id(e): i for i, e in enumerate(events)}
+    pos = lambda e: positions[id(e)]
+    route = one(select(events, "route", g=1), "mapped route")
+    pool = select(events, "allocation", g=1, kind=0)[-1]
+    members = select(events, "placement", g=1, path=2)
+    require(request["g"] == 1 and 0 < request["count"] <= 32 and members and
+            [r["index"] for r in props] == list(range(request["count"])) and
+            all(r["g"] == 1 and pos(r) < pos(request) for r in props) and
+            max(pos(e) for e in select(events, "block", g=1, action=0)) < pos(request) <
+            pos(pool) < pos(route), "pool request order or property table")
+    host = sum(1 << r["index"] for r in props if r["props"] & 2)
+    allowed = host
+    alignment = 1
+    for member in members:
+        req = one(select(events, "req", phase=1, g=1, obj=member["obj"]), "mapped pool member")
+        allowed &= req["types"]
+        alignment = max(alignment, req["align"])
+    chosen = 1 << pool["type"]
+    require(chosen & allowed and props[pool["type"]]["props"] == pool["props"] and
+            key(request, "size", "align", "required", "preferred", "filter", "mapped") ==
+            (pool["capacity"], alignment, 2, 1, 0, 1), "mapped pool allocation configuration")
+
+    def check(event):
+        require(event["types"] == allowed, "mapped pool lost or added memory types")
+
+    check(request)
+    controls = []
+    if allowed != chosen:
+        reject(lambda: check(dict(request, types=chosen)), "mapped pool lost or added memory types")
+        controls.append("lost-retry-type")
+    if host != (1 << len(props)) - 1:
+        reject(lambda: check(dict(request, types=(1 << len(props)) - 1)), "mapped pool lost or added memory types")
+        controls.append("non-visible-type")
+    if case == "commit":
+        prefix = select(events, "allocation", g=1, kind=0)[0]
+        early = [e for e in events if e is not request]
+        early.insert(next(i for i, e in enumerate(early) if e is prefix), request)
+        reject(lambda: pool_options(early, case, current), "pool request order or property table")
+        controls.append("prefix-pool-request")
+    return controls
+
+
+def suite(root, offline, baseline, version=2, pre_retry=False):
+    if baseline:
+        version = None
+    require(version in (1, 2) or version is None and (offline or baseline), "legacy evidence is offline only")
     if not offline:
         gs.manifest(root)
     build = memory.read(root / "build.json")
@@ -535,21 +696,25 @@ def suite(root, offline, baseline):
             phases = [f"placement.{g}.{stage}" for g in (1, 2) for stage in
                       ("baseline", "failed" if g == 1 and case in ("virtual", "bind") else "submitted", "drained")]
             memory.check_samples(dict(test=TEST, backend="vulkan", enabled=True, run=run), raw, phases=phases)
-            graph_results = verify(data, events, raw, case, baseline)
-            controls = negative_controls(data, events, raw, case, baseline)
+            graph_results = verify(data, events, raw, case, baseline, version)
+            controls = negative_controls(data, events, raw, case, baseline, version)
+            controls.extend(pool_options(events, case, version == 2 and not pre_retry))
             value_result = {}
             if not baseline:
                 import check_vulkan_placement_values as values
 
                 require(not select(events, "placement_value", g=2), "pure-value probe ran in recovery graph")
                 value_result = dict(cases=values.verify(events), rejected=values.negative_controls(events))
+                if version == 2:
+                    import check_vulkan_pool_values as pools
+                    value_result["poolCases"] = pools.verify(events)
             result[case] = dict(run=run, graphs=graph_results, rejected=controls, values=value_result)
             print(f"{case} {'baseline observed' if baseline else 'verified'}", flush=True)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             errors[case] = str(exc)
             print(f"{case} failed: {exc}", flush=True)
     if not offline:
-        gs.write(root / "summary.json", dict(baseline=baseline, cases=result, errors=errors))
+        gs.write(root / "summary.json", dict(baseline=baseline, version=version, cases=result, errors=errors))
     require(not errors, "; ".join(f"{case}: {error}" for case, error in errors.items()))
     return result
 
@@ -558,6 +723,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--baseline", action="store_true", help="observe the instrumented pre-fix matrix")
+    versions = parser.add_mutually_exclusive_group()
+    versions.add_argument("--version", type=int, choices=(1, 2), default=2,
+                          help="1: instrumented GM-02C; 2: GM-02D (default)")
+    versions.add_argument("--legacy", action="store_true", help="reconcile historical GM-02C evidence before planning metrics")
+    versions.add_argument("--baseline", action="store_true", help="observe the instrumented pre-fix matrix")
+    versions.add_argument("--pre-retry", action="store_true", help="offline interim GM-02D results before type retry")
     args = parser.parse_args()
-    suite(args.results, args.offline, args.baseline)
+    if args.pre_retry and not args.offline:
+        parser.error("--pre-retry requires --offline")
+    if args.legacy and not args.offline:
+        parser.error("--legacy requires --offline")
+    suite(args.results, args.offline, args.baseline, None if args.legacy else args.version, args.pre_retry)

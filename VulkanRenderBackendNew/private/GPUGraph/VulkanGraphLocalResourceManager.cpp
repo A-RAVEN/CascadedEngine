@@ -1,3 +1,5 @@
+#include <ResourceManagement/VulkanPoolRules.h>
+#include <ResourceManagement/VulkanPlanAudit.h>
 #include <ResourceManagement/VulkanPlacementRules.h>
 #include <ResourceManagement/VulkanPlacementProbe.h>
 #include "../../../Tools/GpuSyncTrace.h"
@@ -134,7 +136,7 @@ namespace
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		if (placement_probe::Isolate(buffer)) return false;
 #endif
-		return !dedicated && (types & poolBit) != 0;
+		return pool_rules::SharedTypes(types, poolBit, dedicated) != 0;
 	}
 
 	// ---- Shared CreateInfo fillers (used by Phase A, Phase B, and AddBuffer) ----
@@ -200,7 +202,7 @@ namespace graphics_backend
 		m_Resources.clear();
 		m_AliasingManager.Init();
 		m_NextResourceId = 1;
-		m_TotalMemoryUsed = 0;
+		m_Ready = false;
 		CA_LOG_INFO("VulkanGraphLocalResourceManager initialized");
 	}
 
@@ -239,16 +241,12 @@ namespace graphics_backend
 	{
 		uint64_t id = RegisterTemporaryBuffer(desc, usage, batchIndex);
 
-		// If aliased pool is already allocated, bind immediately
-		if (m_AliasingManager.IsPoolAllocated())
+		if (m_AliasingManager.IsPoolAllocated() && !BindLateBuffer(id))
 		{
-			if (!BindBufferToAliasedPool(id, m_AliasingManager.GetPoolDeviceMemory(), m_AliasingManager.GetMappedPtr()))
-			{
-				CA_LOG_WARN("VulkanGraphLocalResourceManager: AddBuffer failed to bind to aliased pool, resource {} may be unbound", id);
-			}
+			m_AliasingManager.UnregisterResource(id);
+			m_LocalResources.erase(id);
+			throw std::runtime_error("Late buffer does not fit Vulkan graph pool");
 		}
-		// Otherwise: AllocateAliasedResources() will handle binding in Phase B
-
 		return id;
 	}
 
@@ -384,131 +382,50 @@ namespace graphics_backend
 		return true;
 	}
 
-	bool VulkanGraphLocalResourceManager::BindBufferToAliasedPool(uint64_t id, VkDeviceMemory deviceMemory, void* poolMappedPtr)
+	bool VulkanGraphLocalResourceManager::BindLateBuffer(uint64_t id)
 	{
-		auto it = m_LocalResources.find(id);
-		if (it == m_LocalResources.end())
-			return false;
-
-		auto const& localResource = it->second;
-		auto aliasedAlloc = m_AliasingManager.GetAliasedAllocation(id);
-		auto device = GetDevice();
-
-		ManagedGPUResource managed{};
-		managed.localResource = &localResource;
-
-		vk::BufferCreateInfo bufferInfo{};
-		FillBufferCreateInfo(localResource, bufferInfo);
-
-		vk::Buffer rawBuffer;
-		try
+		auto const& local = m_LocalResources.at(id);
+		ManagedGPUResource bound{};
+		bound.localResource = &local;
+		bound.storage = Storage::Single;
+		bound.memory = m_AliasingManager.GetPoolDeviceMemory();
+		bound.allocation = m_AliasingManager.GetPoolAllocation();
+		bound.memoryType = m_AliasingManager.GetPoolMemoryType();
+		bound.base = m_AliasingManager.GetPoolBlockOffset();
+		auto const capacity = m_AliasingManager.GetPoolCapacity();
+		// This object has no Phase A entry. Query the object we will bind.
+		if (!CreateAndBind(bound, capacity, m_AliasingManager.GetMappedPtr(), GetPhysicalDevice().getMemoryProperties()))
 		{
-			rawBuffer = device.createBuffer(bufferInfo, nullptr);
-		}
-		catch (vk::SystemError const& e)
-		{
-			CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create buffer for aliased binding: {}", e.what());
+			DestroyResource(bound, false);
 			return false;
 		}
-
-		// Get real alignment and compute aligned offset
-		auto const lateQuery = QueryRequirement(device, rawBuffer, bufferInfo, id, 2);
-		auto const& vkMemReqs = lateQuery.memory;
-
-		// Fix F1: if resource was added after pool allocation (size==0 → not in plan),
-		// append to end of pool rather than silently binding at offset 0.
-		uint64_t alignedOffset;
-		if (aliasedAlloc.size == 0)
-		{
-			// New resource — place after all planned resources
-			uint64_t totalAliasedSize = m_AliasingManager.GetTotalAliasedSize();
-			alignedOffset = (totalAliasedSize + vkMemReqs.alignment - 1) & ~(vkMemReqs.alignment - 1);
-
-			// F39: reject out-of-range bindings BEFORE growing the plan. The pool was
-			// allocated for totalAliasedSize bytes; binding past it writes to an invalid
-			// GPU address (crash candidate). Check against the PRE-growth size —
-			// UpdateAliasedAllocationForLateResource below grows the tracked size to
-			// exactly alignedOffset+size, which would make this check always pass.
-			if (alignedOffset > totalAliasedSize || vkMemReqs.size > totalAliasedSize - alignedOffset || alignedOffset < totalAliasedSize)
-			{
-				CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer offset {} + size {} exceeds aliased pool size {}; refusing to bind",
-					alignedOffset, vkMemReqs.size, totalAliasedSize);
-				device.destroyBuffer(rawBuffer);
-				return false;
-			}
-
-			// Update the aliasing plan so this resource's offset is tracked
-			AliasedAllocation newAlloc{};
-			newAlloc.offset = alignedOffset;
-			newAlloc.size = vkMemReqs.size;
-			newAlloc.allocation = m_AliasingManager.IsPoolAllocated() ? m_AliasingManager.GetAliasedAllocation(id).allocation : VK_NULL_HANDLE;
-			newAlloc.mappedPtr = poolMappedPtr ? static_cast<uint8_t*>(poolMappedPtr) + alignedOffset : nullptr;
-			// Update via the internal map — RegisterLateResource exposes the offset tracking
-			m_AliasingManager.UpdateAliasedAllocationForLateResource(id, newAlloc, vkMemReqs.size);
-		}
-		else
-		{
-			// Planned resources: offset comes from the aliasing plan (≤ pool size by
-			// construction; VMA guarantees the block covers blockOffset+poolSize).
-			alignedOffset = (aliasedAlloc.offset + vkMemReqs.alignment - 1) & ~(vkMemReqs.alignment - 1);
-		}
-
-		// R5-6: VUID-vkBindBufferMemory-memory-01035 — the pool's memory type must be in
-		// the buffer's memoryTypeBits (mirrors the Phase B / Route A checks).
-		auto const type = m_AliasingManager.GetPoolMemoryType();
-		auto const properties = GetPhysicalDevice().getMemoryProperties();
-		if (type >= properties.memoryTypeCount || !placement::Fits(vkMemReqs, lateQuery.dedicated, type,
-			static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[type].propertyFlags),
-			m_AliasingManager.GetPoolBlockOffset(), m_AliasingManager.GetTotalAliasedSize(),
-			alignedOffset, true, poolMappedPtr != nullptr))
-		{
-			CA_LOG_ERR("VulkanGraphLocalResourceManager: Late buffer memory type {} incompatible "
-				"(memoryTypeBits={:#x}); refusing to bind", m_AliasingManager.GetPoolMemoryType(), vkMemReqs.memoryTypeBits);
-			device.destroyBuffer(rawBuffer);
-			return false;
-		}
-
-		vk::DeviceMemory dm{ deviceMemory };
-		// F16a: GPU-side binding must include the pool's block offset (the pool allocation
-		// may start mid-block); CPU-side mappedPtr = poolMappedPtr + alignedOffset already
-		// includes it, keeping CPU/GPU views consistent.
-		uint64_t gpuBindOffset = alignedOffset + m_AliasingManager.GetPoolBlockOffset();
-		try { device.bindBufferMemory(rawBuffer, dm, gpuBindOffset); }
-		catch (vk::SystemError const& e) {
-			CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to bind late buffer memory: {}", e.what());
-			device.destroyBuffer(rawBuffer);
-			return false;
-		}
-
-		managed.buffer = rawBuffer;
-		managed.aliasedOffset = alignedOffset;
-		managed.mappedPtr = poolMappedPtr
-			? static_cast<uint8_t*>(poolMappedPtr) + alignedOffset
-			: nullptr;
-
-		m_Resources[id] = managed;
-#if defined(CA_SHADER_LIFETIME_PROBES)
-		TraceBinding(managed, static_cast<VkDeviceMemory>(dm), gpuBindOffset, vkMemReqs.size, true);
-#endif
-		RecordAliasBinding(localResource, m_AliasingManager.GetPoolAllocation(), m_AliasingManager.GetPoolMemoryType(),
-			alignedOffset, vkMemReqs);
-		m_TotalMemoryUsed += bufferInfo.size;
+		AliasedAllocation appended{};
+		appended.allocation = bound.allocation;
+		appended.deviceMemory = bound.memory;
+		appended.mappedPtr = m_AliasingManager.GetMappedPtr();
+		appended.offset = bound.aliasedOffset;
+		appended.size = bound.requirements.size;
+		m_AliasingManager.UpdateAliasedAllocationForLateResource(id, appended, appended.size);
+		m_Resources.emplace(id, bound);
+		RecordPlacement(bound);
 		return true;
 	}
 
 	bool VulkanGraphLocalResourceManager::AllocateAliasedResources()
 	{
-		// Propagate App pointer to aliasing manager child
+		// Never reset or destroy pools that still back a previous execution.
+		if (m_Ready || !m_Resources.empty() || m_AliasingManager.IsPoolAllocated()) return false;
 		GetApp()->InitSubObj(&m_AliasingManager);
 
 		GS_EVENT("place_begin mode=%u gran=%llu", unsigned(placement_probe::Current()), gs_trace::id(GetApp()->GetDeviceLimits().bufferImageGranularity));
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		if (gs_trace::enabled() && gs_trace::execution == 1 && std::getenv("CASCADED_VK_PLACEMENT"))
+		{
 			placement::CheckValues();
+			pool_rules::CheckValues();
+		}
 #endif
-		// Step 1: Initial analysis with estimated sizes
-		m_AliasingManager.AnalyzeAndPlanAliasing();
-
+		VK_PLAN_AUDIT;
 		// Phase A: Create temp resources to get real memory requirements
 		castl::unordered_map<uint64_t, VkMemoryRequirements> realMemReqs;
 		if (!PhaseA_CreateTempResourcesAndGetReqs(realMemReqs))
@@ -517,9 +434,8 @@ namespace graphics_backend
 			return false;
 		}
 
-		// Replan with real alignment and size from hardware
-		m_AliasingManager.ReplanWithRealAlignment(realMemReqs);
-
+		VK_PLAN_STAGE(3);
+		m_AliasingManager.PrepareRequirements(realMemReqs);
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		castl::vector<uint64_t> placements;
 		for (auto const& [id, resource] : m_LocalResources)
@@ -545,22 +461,13 @@ namespace graphics_backend
 				goto FALLBACK_SINGLE_POOL;
 			}
 
-		// === Try VirtualBlock two-phase path first (D3D12-equivalent aliasing) ===
-		// Create VirtualBlocks on first frame; subsequent frames reuse via ResetVirtualBlocks
-		if (!m_AliasingManager.GetBlockPool(0))
+		if (!m_AliasingManager.CreateVirtualBlocks())
 		{
-			if (!m_AliasingManager.CreateVirtualBlocks())
-				{
-					m_AliasingManager.DestroyVirtualBlocks();
+			m_AliasingManager.DestroyVirtualBlocks();
 #if defined(CA_SHADER_LIFETIME_PROBES)
-					if (!placements.empty()) return false;
+			if (!placements.empty()) return false;
 #endif
-					goto FALLBACK_SINGLE_POOL;
-				}
-		}
-		else
-		{
-			m_AliasingManager.ResetVirtualBlocks();
+			goto FALLBACK_SINGLE_POOL;
 		}
 		{
 #if defined(CA_SHADER_LIFETIME_PROBES)
@@ -570,6 +477,7 @@ namespace graphics_backend
 				return false;
 			}
 #endif
+			VK_PLAN_COUNT(virtualCalls);
 			// Phase 1: Per-batch virtual allocation — aliasing core
 			uint32_t maxBatch = 0;
 			for (auto const& [id, resource] : m_LocalResources)
@@ -579,7 +487,6 @@ namespace graphics_backend
 
 			// Build per-batch registry from lifetime data
 			castl::vector<castl::vector<uint64_t>> newOnBatch(maxBatch + 1);
-			castl::vector<castl::vector<uint64_t>> dyingAfterBatch(maxBatch + 1);
 
 			for (auto const& [id, resource] : m_LocalResources)
 			{
@@ -587,7 +494,6 @@ namespace graphics_backend
 				if (resource.controlledPlacement) continue;
 #endif
 				newOnBatch[resource.firstUseBatch].push_back(id);
-				dyingAfterBatch[resource.lastUseBatch].push_back(id);
 			}
 
 			for (uint32_t batch = 0; batch <= maxBatch; ++batch)
@@ -632,6 +538,7 @@ namespace graphics_backend
 				}
 			}
 
+			VK_PLAN_STAGE(4);
 			// Phase 2: Commit physical memory
 			if (!m_AliasingManager.CommitVirtualAllocations())
 			{
@@ -644,314 +551,49 @@ namespace graphics_backend
 			}
 
 			GS_EVENT("route path=1 persistent=%u", unsigned(m_AliasingManager.GetPersistentVirtualAllocs().size()));
-			// Phase B: Bind resources to committed physical memory using virtual offsets
-			if (!BindResourcesToPhysicalMemory())
-			{
-				CA_LOG_ERR("VulkanGraphLocalResourceManager: Physical binding failed");
-				return false;
-			}
-
-			CA_LOG_INFO("VulkanGraphLocalResourceManager: Allocated {} resources via VirtualBlock aliasing"
-				, m_Resources.size());
-			return true;
+			VK_PLAN_STAGE(5);
+			return BindResourcesToPhysicalMemory(realMemReqs, true);
 		}
 
 	FALLBACK_SINGLE_POOL:
-
-		// === Existing single-pool path (fallback / incremental adoption) ===
-
-		// Step 2: Allocate pool with corrected total size
-		if (!m_AliasingManager.AllocateAliasedPool(m_AliasingManager.GetTotalAliasedSize()))
+		VK_PLAN_STAGE(2);
+		// Choose a host-visible pool covering the most eligible objects.
+		// Unsupported and dedicated objects remain resource-aware VMA allocations.
+		auto const props = GetPhysicalDevice().getMemoryProperties();
+		castl::vector<uint64_t> accepted;
+		uint32_t selected = UINT32_MAX;
+		for (uint32_t type = 0; type < props.memoryTypeCount; ++type)
 		{
-			CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to allocate aliased pool");
-			return false;
+			if (!(props.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eHostVisible)) continue;
+			castl::vector<uint64_t> ids;
+			for (auto const& [id, local] : m_LocalResources)
+				if (UseSinglePool(local.type == GraphLocalResource::Type::Buffer, realMemReqs.at(id).memoryTypeBits,
+					1u << type, local.dedicated)) ids.push_back(id);
+			bool const preferLocal = (props.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal)
+				&& selected != UINT32_MAX && !(props.memoryTypes[selected].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal);
+			if (ids.size() > accepted.size() || (ids.size() == accepted.size() && preferLocal))
+			{
+				selected = type;
+				accepted.swap(ids);
+			}
 		}
+		if (!accepted.empty() && !m_AliasingManager.PlanSinglePool(accepted, selected))
+			return false;
 
 		GS_EVENT("route path=2 persistent=%u", unsigned(m_AliasingManager.GetPersistentVirtualAllocs().size()));
-		// Fixup allocations after pool allocation
-		m_AliasingManager.UpdateAliasedAllocationsMap();
-
-		// Get shared pool resources
-		VkDeviceMemory deviceMemory = m_AliasingManager.GetPoolDeviceMemory();
-		void* poolMappedPtr = m_AliasingManager.GetMappedPtr();
-		auto device = GetDevice();
-
-		// Phase B: Create real resources bound to aliased pool
-		vk::DeviceMemory dm{ deviceMemory };
-		uint32_t poolMemTypeBit = 1u << m_AliasingManager.GetPoolMemoryType();
-
-		// The legacy path has no virtual handoff table. Never submit overlapping
-		// placements here, including granularity conflicts between buffers and images.
-		struct Range { uint64_t begin, end; GraphLocalResource::Type type; };
-		castl::vector<Range> ranges;
-		auto const base = m_AliasingManager.GetPoolBlockOffset();
-		auto const capacity = m_AliasingManager.GetTotalAliasedSize();
-		auto const memoryType = m_AliasingManager.GetPoolMemoryType();
-		auto const poolProps = GetPhysicalDevice().getMemoryProperties().memoryTypes[memoryType].propertyFlags;
-		if (capacity > UINT64_MAX - base) return false;
-		for (auto const& [id, local] : m_LocalResources)
-		{
-			auto const alloc = m_AliasingManager.GetAliasedAllocation(id);
-			auto const& req = realMemReqs.at(id);
-			if (!UseSinglePool(local.type == GraphLocalResource::Type::Buffer, req.memoryTypeBits, poolMemTypeBit, local.dedicated)) continue;
-			if (!placement::Fits(req, local.dedicated, memoryType, static_cast<VkMemoryPropertyFlags>(poolProps),
-				base, capacity, alloc.offset, true, poolMappedPtr != nullptr) || alloc.offset % req.alignment)
-				return false;
-			ranges.push_back({base + alloc.offset, base + alloc.offset + req.size, local.type});
-		}
-		std::sort(ranges.begin(), ranges.end(), [](Range a, Range b) { return a.begin < b.begin; });
-		auto const granularity = GetApp()->GetDeviceLimits().bufferImageGranularity;
-		for (size_t i = 1; i < ranges.size(); ++i)
-		{
-			auto const& a = ranges[i - 1];
-			auto const& b = ranges[i];
-			if (!placement::Separated(a.begin, a.end, a.type == GraphLocalResource::Type::Buffer,
-				b.begin, b.end, b.type == GraphLocalResource::Type::Buffer, granularity))
-			{
-				CA_LOG_ERR("Unsafe Vulkan single-pool placement");
-				return false;
-			}
-		}
-
-		for (auto const& [id, localResource] : m_LocalResources)
-		{
-			ManagedGPUResource managed{};
-			managed.localResource = &localResource;
-			vk::MemoryRequirements aliasRequirements{};
-
-			auto aliasedAlloc = m_AliasingManager.GetAliasedAllocation(id);
-
-			if (localResource.type == GraphLocalResource::Type::Buffer)
-			{
-				vk::BufferCreateInfo bufferInfo{};
-				FillBufferCreateInfo(localResource, bufferInfo);
-
-				vk::Buffer rawBuffer;
-				try
-				{
-					rawBuffer = device.createBuffer(bufferInfo, nullptr);
-					GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(rawBuffer)));
-				}
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create buffer: {}", e.what());
-					return false;
-				}
-
-				auto const query = QueryRequirement(device, rawBuffer, bufferInfo, id, 2);
-				auto const& vkMemReqs = query.memory;
-				if (query.dedicated != localResource.dedicated || !(vkMemReqs == vk::MemoryRequirements(realMemReqs.at(id))))
-				{
-					device.destroyBuffer(rawBuffer);
-					CA_LOG_ERR("Vulkan fallback requirements changed for object {}", id);
-					return false;
-				}
-				uint64_t const alignedOffset = aliasedAlloc.offset;
-
-				// --- Route A: Aliased pool binding (if memory type compatible) ---
-				if (UseSinglePool(true, vkMemReqs.memoryTypeBits, poolMemTypeBit, query.dedicated))
-				{
-					// F16a (unified): aliasedAlloc.offset is the IN-POOL offset; the GPU
-					// binding adds the pool's block offset (CPU mappedPtr below does NOT —
-					// poolMappedPtr already includes it).
-					uint64_t gpuBindOffset = alignedOffset + m_AliasingManager.GetPoolBlockOffset();
-					try { device.bindBufferMemory(rawBuffer, dm, gpuBindOffset); }
-					catch (vk::SystemError const& e) {
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to bind buffer memory: {}", e.what());
-						device.destroyBuffer(rawBuffer);
-						return false;
-					}
-					managed.buffer = rawBuffer;
-					managed.aliasedOffset = alignedOffset;
-					managed.mappedPtr = poolMappedPtr
-						? static_cast<uint8_t*>(poolMappedPtr) + alignedOffset : nullptr;
-					aliasRequirements = vkMemReqs;
-				}
-				else
-				{
-					// --- Route B: VMA standalone allocation (memory type incompatible with pool) ---
-					CA_LOG_INFO("VulkanGraphLocalResourceManager: Buffer standalone allocation ({})",
-						StandaloneReason(true, query.dedicated));
-					device.destroyBuffer(rawBuffer);
-					GS_EVENT("discard obj=%llu res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(rawBuffer)));
-
-					auto& memManager = GetApp()->GetMemoryManager();
-					VmaAllocationCreateInfo vmaAllocInfo{};
-					vmaAllocInfo.usage = VMA_MEMORY_USAGE_UNKNOWN;
-					vmaAllocInfo.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-					vmaAllocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-					if (query.dedicated) vmaAllocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-					VmaAllocationInfo allocInfoOut{};
-					auto const& desc = localResource.bufferDesc;
-					bool const overflow = GetApp()->MemoryStatistics().Enabled() && !gpu_memory::Product(desc.count, desc.stride);
-					managed.allocation = memManager.AllocateBuffer(bufferInfo, vmaAllocInfo, managed.buffer, &allocInfoOut,
-						nullptr, gpu_memory::Purpose::Graph, overflow, localResource.logicalResource);
-					// F43: vmaCreateBuffer failure leaves allocation null and buffer null —
-					// do not store the invalid resource or proceed to bind/update it.
-					if (managed.allocation == VK_NULL_HANDLE || !managed.buffer)
-					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Standalone buffer allocation failed (VMA)");
-						managed.allocation = VK_NULL_HANDLE;
-						managed.buffer = vk::Buffer{};
-						return false;
-					}
-					if (!allocInfoOut.pMappedData)
-					{
-						memManager.FreeBuffer(managed.buffer, managed.allocation);
-						return false;
-					}
-					managed.mappedPtr = allocInfoOut.pMappedData;
-				}
-			}
-			else
-			{
-				vk::ImageCreateInfo imageInfo{};
-				FillImageCreateInfo(localResource, imageInfo);
-
-				vk::Image rawImage;
-				try
-				{
-					rawImage = device.createImage(imageInfo, nullptr);
-					GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(rawImage)));
-				}
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create image: {}", e.what());
-					return false;
-				}
-
-				auto const query = QueryRequirement(device, rawImage, imageInfo, id, 2);
-				auto const& vkMemReqs = query.memory;
-				if (query.dedicated != localResource.dedicated || !(vkMemReqs == vk::MemoryRequirements(realMemReqs.at(id))))
-				{
-					device.destroyImage(rawImage);
-					CA_LOG_ERR("Vulkan fallback requirements changed for object {}", id);
-					return false;
-				}
-				uint64_t const alignedOffset = aliasedAlloc.offset;
-
-				// --- Route A: Aliased pool binding ---
-				if (UseSinglePool(false, vkMemReqs.memoryTypeBits, poolMemTypeBit, query.dedicated))
-				{
-					// F16a (unified): in-pool offset + block offset on the GPU side only.
-					uint64_t gpuBindOffset = alignedOffset + m_AliasingManager.GetPoolBlockOffset();
-					try { device.bindImageMemory(rawImage, dm, gpuBindOffset); }
-					catch (vk::SystemError const& e) {
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to bind image memory: {}", e.what());
-						device.destroyImage(rawImage);
-						return false;
-					}
-					managed.image = rawImage;
-					managed.aliasedOffset = alignedOffset;
-					managed.mappedPtr = poolMappedPtr
-						? static_cast<uint8_t*>(poolMappedPtr) + alignedOffset : nullptr;
-					aliasRequirements = vkMemReqs;
-				}
-				else
-				{
-					// --- Route B: VMA standalone allocation ---
-					CA_LOG_INFO("VulkanGraphLocalResourceManager: Image standalone allocation ({})",
-						StandaloneReason(false, query.dedicated));
-					device.destroyImage(rawImage);
-					GS_EVENT("discard obj=%llu res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(rawImage)));
-
-					auto& memManager = GetApp()->GetMemoryManager();
-					VmaAllocationCreateInfo vmaAllocInfo{};
-					vmaAllocInfo.usage = VMA_MEMORY_USAGE_AUTO;
-
-					if (query.dedicated) vmaAllocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-					VmaAllocationInfo allocInfoOut{};
-					managed.allocation = memManager.AllocateImage(imageInfo, vmaAllocInfo, managed.image, &allocInfoOut,
-						nullptr, gpu_memory::Purpose::Graph, localResource.logicalResource);
-					// F43: allocation failure must abort before the image-view creation below.
-					if (managed.allocation == VK_NULL_HANDLE || !managed.image)
-					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Standalone image allocation failed (VMA)");
-						managed.allocation = VK_NULL_HANDLE;
-						managed.image = vk::Image{};
-						return false;
-					}
-					managed.mappedPtr = nullptr;
-				}
-
-				// Create image view (common to both routes)
-				vk::ImageViewCreateInfo viewInfo{};
-				viewInfo.image = managed.image;
-				// F40: VUID-VkImageViewCreateInfo-imageViewType-04973 — a 2D view with
-				// layerCount > 1 is illegal unless the image is a 2D-array layout; use
-				// 2D_ARRAY for multi-layer images.
-				viewInfo.viewType = (imageInfo.arrayLayers > 1) ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D;
-				viewInfo.format = imageInfo.format;
-				viewInfo.subresourceRange.aspectMask = GetImageAspectMask(localResource.textureDesc.format);
-				viewInfo.subresourceRange.levelCount = imageInfo.mipLevels;
-				viewInfo.subresourceRange.layerCount = imageInfo.arrayLayers;
-
-				try { managed.imageView = device.createImageView(viewInfo); }
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create image view: {}", e.what());
-					if (managed.allocation)
-						GetApp()->GetMemoryManager().FreeImage(managed.image, managed.allocation);
-					else
-						device.destroyImage(managed.image);
-					return false;
-				}
-			}
-
-			m_Resources[id] = managed;
-#if defined(CA_SHADER_LIFETIME_PROBES)
-			if (gs_trace::enabled())
-			{
-				TracePlacement(managed, managed.allocation ? managed.allocation : m_AliasingManager.GetPoolAllocation(),
-					managed.allocation ? 3u : 2u, managed.allocation ? (localResource.dedicated ? 3u : placement_probe::Isolate(bool(managed.buffer)) ? 1u : 2u) : 0u);
-				if (aliasRequirements.size)
-					TraceBinding(managed, static_cast<VkDeviceMemory>(dm),
-						m_AliasingManager.GetPoolBlockOffset() + managed.aliasedOffset, aliasRequirements.size, true);
-				else if (managed.allocation)
-				{
-					VmaAllocationInfo info{};
-					GetApp()->GetMemoryManager().GetAllocationInfo(managed.allocation, &info);
-					vk::MemoryRequirements req{};
-					if (managed.buffer)
-					{
-						vk::BufferCreateInfo ci{};
-						FillBufferCreateInfo(localResource, ci);
-						req = QueryRequirement(device, managed.buffer, ci, id, 3).memory;
-					}
-					else
-					{
-						vk::ImageCreateInfo ci{};
-						FillImageCreateInfo(localResource, ci);
-						req = QueryRequirement(device, managed.image, ci, id, 3).memory;
-					}
-					TraceBinding(managed, info.deviceMemory, info.offset, req.size, false);
-				}
-			}
-#endif
-			if (aliasRequirements.size)
-				RecordAliasBinding(localResource, m_AliasingManager.GetPoolAllocation(), m_AliasingManager.GetPoolMemoryType(),
-					managed.aliasedOffset, aliasRequirements);
-		}
-
-		m_TotalMemoryUsed = m_AliasingManager.GetTotalAliasedSize();
-
-		CA_LOG_INFO("VulkanGraphLocalResourceManager: Allocated {} resources, total memory: {}"
-			, m_Resources.size(), m_TotalMemoryUsed);
-		return true;
+		VK_PLAN_STAGE(5);
+		return BindResourcesToPhysicalMemory(realMemReqs, false);
 	}
 
-	bool VulkanGraphLocalResourceManager::BindResourcesToPhysicalMemory()
+	bool VulkanGraphLocalResourceManager::BindResourcesToPhysicalMemory(Requirements const& requirements, bool useVirtual)
 	{
-		auto device = GetDevice();
-		// D-C: iterate the PERSISTENT virtual allocs (every resource that ever got a
-		// vmaVirtualAllocate), NOT m_ActiveVirtualAllocs. FreeResourcesUpToBatch prunes early-batch
-		// resources out of the active map, so binding only the active ones skips them entirely —
-		// that is the root cause of the shader-only-resource never getting a VkBuffer / 08114.
-		// The persistent set retains all of them so bind-all (aligned with D3D12
-		// CommitAliasedResources) creates a VkBuffer for every registered resource.
-		auto const& persistentAllocs = m_AliasingManager.GetPersistentVirtualAllocs();
-		auto const properties = GetPhysicalDevice().getMemoryProperties();
-		if (persistentAllocs.size() != m_LocalResources.size()) return false;
+		// Preserve objects whose active virtual ranges have already expired.
+		auto const props = GetPhysicalDevice().getMemoryProperties();
+		auto const& history = m_AliasingManager.GetPersistentVirtualAllocs();
+		if (useVirtual && history.size() != m_LocalResources.size()) return false;
+		if (!m_Resources.empty()) return false;
 
-		for (auto const& [id, localResource] : m_LocalResources)
+		for (auto const& [id, local] : m_LocalResources)
 		{
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			if (placement_probe::Current() == placement_probe::Bind && m_Resources.size() == 1)
@@ -960,139 +602,207 @@ namespace graphics_backend
 				return false;
 			}
 #endif
-			auto allocIt = persistentAllocs.find(id);
-			if (allocIt == persistentAllocs.end()) return false;
-
-			auto const& virtAlloc = allocIt->second;
-			auto const* blockPool = m_AliasingManager.GetBlockPool(virtAlloc.blockIndex);
-			if (!blockPool || !blockPool->deviceMemory || virtAlloc.offset > blockPool->physicalSize) return false;
-
-			ManagedGPUResource managed{};
-			managed.localResource = &localResource;
-			managed.aliasedOffset = virtAlloc.offset;
-			auto const valid = [&](NativeRequirement const& query) {
-				auto const type = blockPool->memoryTypeIndex;
-				return type < properties.memoryTypeCount && query.memory.size == virtAlloc.size &&
-					placement::Fits(query.memory, query.dedicated, type,
-						static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[type].propertyFlags),
-						blockPool->blockOffset, blockPool->physicalSize, virtAlloc.offset,
-						blockPool->isBufferPool, blockPool->mappedPtr != nullptr);
-			};
-			managed.mappedPtr = blockPool->mappedPtr
-				? static_cast<uint8_t*>(blockPool->mappedPtr) + virtAlloc.offset : nullptr;
-			vk::MemoryRequirements requirements{};
-
-			if (localResource.type == GraphLocalResource::Type::Buffer)
+			ManagedGPUResource bound{};
+			bound.localResource = &local;
+			bound.requirements = vk::MemoryRequirements(requirements.at(id));
+			uint64_t capacity = 0;
+			void* mappedBase = nullptr;
+			if (useVirtual)
 			{
-				vk::BufferCreateInfo bufferInfo{};
-				FillBufferCreateInfo(localResource, bufferInfo);
-
-				try
-				{
-					managed.buffer = device.createBuffer(bufferInfo, nullptr);
-					GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(managed.buffer)));
-				}
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create buffer in Phase 2: {}", e.what());
-					return false;
-				}
-
-				// R4-8: VUID-vkBindBufferMemory-memory-01035 — the bound memory type must be
-				// in the buffer's memoryTypeBits; mirror the fallback path's Route A check.
-				{
-					auto const query = QueryRequirement(device, managed.buffer, bufferInfo, id, 2);
-					requirements = query.memory;
-					if (!valid(query))
-					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer binding incompatible with memory type {}, block {} "
-							"(memoryTypeBits={:#x}); aborting frame", blockPool->memoryTypeIndex,
-							virtAlloc.blockIndex, requirements.memoryTypeBits);
-						device.destroyBuffer(managed.buffer);
-						return false;
-					}
-				}
-
-				vk::DeviceMemory dm{ blockPool->deviceMemory };
-				// F16a: physical block allocation may start mid-block — add its offset.
-				try { device.bindBufferMemory(managed.buffer, dm, blockPool->blockOffset + virtAlloc.offset); }
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to bind buffer to virtual offset {}: {}",
-						virtAlloc.offset, e.what());
-					device.destroyBuffer(managed.buffer);
-					return false;
-				}
+				auto const it = history.find(id);
+				if (it == history.end() || it->second.size != bound.requirements.size) return false;
+				auto const* pool = m_AliasingManager.GetBlockPool(it->second.blockIndex);
+				if (!pool || pool->isBufferPool != (local.type == GraphLocalResource::Type::Buffer)) return false;
+				bound.storage = Storage::Virtual;
+				bound.aliasedOffset = it->second.offset;
+				bound.allocation = pool->physicalAllocation;
+				bound.memory = pool->deviceMemory;
+				bound.memoryType = pool->memoryTypeIndex;
+				bound.base = pool->blockOffset;
+				capacity = pool->physicalSize;
+				mappedBase = pool->mappedPtr;
 			}
 			else
 			{
-				vk::ImageCreateInfo imageInfo{};
-				FillImageCreateInfo(localResource, imageInfo);
-
-				try
+				auto const entry = m_AliasingManager.GetAliasedAllocation(id);
+				if (entry.allocation)
 				{
-					managed.image = device.createImage(imageInfo, nullptr);
-					GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(managed.image)));
-				}
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create image in Phase 2: {}", e.what());
-					return false;
-				}
-
-				// R4-8: VUID-vkBindImageMemory-memory-01047 — the bound memory type must be
-				// in the image's memoryTypeBits; mirror the fallback path's Route A check.
-				{
-					auto const query = QueryRequirement(device, managed.image, imageInfo, id, 2);
-					requirements = query.memory;
-					if (!valid(query))
-					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Image binding incompatible with memory type {}, block {} "
-							"(memoryTypeBits={:#x}); aborting frame", blockPool->memoryTypeIndex,
-							virtAlloc.blockIndex, requirements.memoryTypeBits);
-						device.destroyImage(managed.image);
+					if (entry.deviceMemory != m_AliasingManager.GetPoolDeviceMemory() ||
+						entry.mappedPtr != m_AliasingManager.GetMappedPtr() ||
+						entry.allocation != m_AliasingManager.GetPoolAllocation() || entry.size != bound.requirements.size)
 						return false;
-					}
+					bound.storage = Storage::Single;
+					bound.aliasedOffset = entry.offset;
+					bound.memory = entry.deviceMemory;
+					bound.allocation = entry.allocation;
+					bound.memoryType = m_AliasingManager.GetPoolMemoryType();
+					bound.base = m_AliasingManager.GetPoolBlockOffset();
+					capacity = m_AliasingManager.GetPoolCapacity();
+					mappedBase = entry.mappedPtr;
 				}
-
-				vk::DeviceMemory dm{ blockPool->deviceMemory };
-				// F16a: physical block allocation may start mid-block — add its offset.
-				try { device.bindImageMemory(managed.image, dm, blockPool->blockOffset + virtAlloc.offset); }
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to bind image to virtual offset {}: {}",
-						virtAlloc.offset, e.what());
-					device.destroyImage(managed.image);
-					return false;
-				}
-
-				// Create image view
-				vk::ImageViewCreateInfo viewInfo{};
-				viewInfo.image = managed.image;
-				// F40: VUID-VkImageViewCreateInfo-imageViewType-04973 — 2D view with
-				// layerCount>1 is illegal; use 2D_ARRAY for multi-layer images.
-				viewInfo.viewType = (imageInfo.arrayLayers > 1) ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D;
-				viewInfo.format = imageInfo.format;
-				viewInfo.subresourceRange.aspectMask = GetImageAspectMask(localResource.textureDesc.format);
-				viewInfo.subresourceRange.levelCount = imageInfo.mipLevels;
-				viewInfo.subresourceRange.layerCount = imageInfo.arrayLayers;
-
-				try { managed.imageView = device.createImageView(viewInfo); }
-				catch (vk::SystemError const& e) {
-					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create image view in Phase 2: {}", e.what());
-					device.destroyImage(managed.image);
-					return false;
-				}
+				else bound.storage = Storage::Standalone;
 			}
 
-			m_Resources[id] = managed;
-#if defined(CA_SHADER_LIFETIME_PROBES)
-			TracePlacement(managed, blockPool->physicalAllocation, 1, 0);
-			TraceBinding(managed, blockPool->deviceMemory,
-				blockPool->blockOffset + virtAlloc.offset, requirements.size, true);
-#endif
-			RecordAliasBinding(localResource, blockPool->physicalAllocation, blockPool->memoryTypeIndex,
-				virtAlloc.offset, requirements);
+			if (!CreateAndBind(bound, capacity, mappedBase, props))
+			{
+				DestroyResource(bound, false);
+				return false;
+			}
+			// This manager is private to the executor. A failure aborts execution
+			// and releases this prefix before the executor can publish any work.
+			m_Resources.emplace(id, bound);
+			RecordPlacement(bound);
 		}
-
-		m_TotalMemoryUsed = m_AliasingManager.GetTotalAliasedSize();
+		m_Ready = true;
 		return true;
+	}
+
+	bool VulkanGraphLocalResourceManager::CreateAndBind(ManagedGPUResource& bound, uint64_t capacity,
+		void* mappedBase, vk::PhysicalDeviceMemoryProperties const& props)
+	{
+		auto const& local = *bound.localResource;
+		auto const id = local.resourceId;
+		bool const buffer = local.type == GraphLocalResource::Type::Buffer;
+		auto device = GetDevice();
+		auto& memory = GetApp()->GetMemoryManager();
+		vk::BufferCreateInfo bi{};
+		vk::ImageCreateInfo ii{};
+		try
+		{
+			if (buffer)
+			{
+				FillBufferCreateInfo(local, bi);
+				bound.buffer = device.createBuffer(bi);
+				GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(bound.buffer)));
+			}
+			else
+			{
+				FillImageCreateInfo(local, ii);
+				bound.image = device.createImage(ii);
+				GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(bound.image)));
+			}
+
+			auto query = [&](unsigned phase) {
+				return buffer ? QueryRequirement(device, bound.buffer, bi, id, phase)
+				              : QueryRequirement(device, bound.image, ii, id, phase);
+			};
+			auto const raw = query(2);
+			bool const late = !bound.requirements.size;
+			if (late)
+			{
+				auto alignment = raw.memory.alignment;
+				for (auto const& [otherId, other] : m_Resources)
+					if (other.image && other.allocation == bound.allocation &&
+						other.aliasedOffset + other.requirements.size == m_AliasingManager.GetTotalAliasedSize())
+						alignment = std::max(alignment, GetApp()->GetDeviceLimits().bufferImageGranularity);
+				if (!buffer || bound.storage != Storage::Single || raw.dedicated ||
+					!pool_rules::Append(m_AliasingManager.GetTotalAliasedSize(), capacity, bound.base,
+						raw.memory.size, alignment, bound.aliasedOffset)) return false;
+				bound.requirements = raw.memory;
+			}
+			else if (raw.dedicated != local.dedicated || raw.memory != bound.requirements) return false;
+
+			if (!bound.Pooled())
+			{
+				CA_LOG_INFO("Vulkan graph standalone allocation ({})", StandaloneReason(buffer, raw.dedicated));
+				VmaAllocationCreateInfo create{};
+				if (raw.dedicated) create.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+				VmaAllocationInfo info{};
+				if (buffer)
+				{
+					device.destroyBuffer(bound.buffer);
+					GS_EVENT("discard obj=%llu res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(bound.buffer)));
+					bound.buffer = nullptr;
+					create.usage = VMA_MEMORY_USAGE_UNKNOWN;
+					create.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+					create.flags |= VMA_ALLOCATION_CREATE_MAPPED_BIT;
+					auto const& desc = local.bufferDesc;
+					bool const overflow = GetApp()->MemoryStatistics().Enabled() && !gpu_memory::Product(desc.count, desc.stride);
+					bound.allocation = memory.AllocateBuffer(bi, create, bound.buffer, &info, nullptr,
+						gpu_memory::Purpose::Graph, overflow, local.logicalResource);
+					if (!bound.allocation || !bound.buffer) return false;
+					bound.mappedPtr = info.pMappedData;
+				}
+				else
+				{
+					device.destroyImage(bound.image);
+					GS_EVENT("discard obj=%llu res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(bound.image)));
+					bound.image = nullptr;
+					create.usage = VMA_MEMORY_USAGE_AUTO;
+					bound.allocation = memory.AllocateImage(ii, create, bound.image, &info, nullptr,
+						gpu_memory::Purpose::Graph, local.logicalResource);
+					if (!bound.allocation || !bound.image) return false;
+				}
+				auto const actual = query(3);
+				if (actual.memory != raw.memory || actual.dedicated != raw.dedicated) return false;
+				bound.base = info.offset;
+				capacity = info.size;
+				bound.memoryType = info.memoryType;
+				bound.memory = info.deviceMemory;
+			}
+
+			bool const needsMapping = buffer || bound.storage == Storage::Single;
+			if (!bound.allocation || !bound.memory || bound.memoryType >= props.memoryTypeCount ||
+				!placement::Fits(bound.requirements, raw.dedicated, bound.memoryType,
+					static_cast<VkMemoryPropertyFlags>(props.memoryTypes[bound.memoryType].propertyFlags),
+					bound.base, capacity, bound.aliasedOffset, needsMapping,
+					bound.Pooled() ? mappedBase != nullptr : bound.mappedPtr != nullptr,
+					!bound.Pooled() && raw.dedicated)) return false;
+
+			if (bound.storage == Storage::Single)
+			{
+				for (auto const& [otherId, other] : m_Resources)
+				{
+					if (other.memory == bound.memory &&
+						!placement::Separated(other.BindOffset(), other.BindOffset() + other.requirements.size, bool(other.buffer),
+							bound.BindOffset(), bound.BindOffset() + raw.memory.size, buffer, GetApp()->GetDeviceLimits().bufferImageGranularity))
+						return false;
+				}
+			}
+			if (bound.Pooled())
+			{
+				if (mappedBase) bound.mappedPtr = static_cast<uint8_t*>(mappedBase) + bound.aliasedOffset;
+				if (buffer) device.bindBufferMemory(bound.buffer, bound.memory, bound.BindOffset());
+				else device.bindImageMemory(bound.image, bound.memory, bound.BindOffset());
+			}
+			if (!buffer)
+			{
+				vk::ImageViewCreateInfo view{};
+				view.image = bound.image;
+				view.viewType = ii.arrayLayers > 1 ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D;
+				view.format = ii.format;
+				view.subresourceRange.aspectMask = GetImageAspectMask(local.textureDesc.format);
+				view.subresourceRange.levelCount = ii.mipLevels;
+				view.subresourceRange.layerCount = ii.arrayLayers;
+				bound.imageView = device.createImageView(view);
+			}
+			return true;
+		}
+		catch (vk::SystemError const& error)
+		{
+			CA_LOG_ERR("Vulkan graph binding failed for object {}: {}", id, error.what());
+			return false;
+		}
+	}
+
+	void VulkanGraphLocalResourceManager::RecordPlacement(ManagedGPUResource const& bound)
+	{
+		auto const& local = *bound.localResource;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (gs_trace::enabled())
+		{
+			auto const reason = bound.Pooled() ? 0u : local.dedicated ? 3u : placement_probe::Isolate(bool(bound.buffer)) ? 1u : 2u;
+			TracePlacement(bound, bound.allocation, unsigned(bound.storage), reason);
+			GS_EVENT("effective obj=%llu res=%llu alloc=%llu heap=%llu base=%llu offset=%llu size=%llu path=%u first=%u last=%u",
+				gs_trace::id(local.resourceId), bound.buffer ? gs_trace::id(static_cast<VkBuffer>(bound.buffer))
+					: gs_trace::id(static_cast<VkImage>(bound.image)), gs_trace::id(bound.allocation),
+				gs_trace::id(bound.memory), gs_trace::id(bound.base), gs_trace::id(bound.aliasedOffset),
+				gs_trace::id(bound.requirements.size), unsigned(bound.storage), local.firstUseBatch, local.lastUseBatch);
+			TraceBinding(bound, bound.memory, bound.BindOffset(), bound.requirements.size, bound.Pooled());
+		}
+#endif
+		if (bound.Pooled())
+			RecordAliasBinding(local, bound.allocation, bound.memoryType, bound.aliasedOffset, bound.requirements);
 	}
 
 	void VulkanGraphLocalResourceManager::RecordAliasBinding(GraphLocalResource const& resource,
@@ -1158,8 +868,31 @@ namespace graphics_backend
 		return result;
 	}
 
+	castl::unordered_map<uint64_t, ManagedGPUResource> const& VulkanGraphLocalResourceManager::GetPlacements() const
+	{
+		if (!m_Ready) throw std::logic_error("Incomplete Vulkan graph placement");
+		return m_Resources;
+	}
+
+	uint64_t VulkanGraphLocalResourceManager::GetTotalMemoryUsed() const
+	{
+		if (!m_Ready) return 0;
+		// Charge each actual allocation once, regardless of virtual reuse.
+		std::map<VmaAllocation, uint64_t> used;
+		for (auto const& [id, resource] : m_Resources)
+		{
+			auto& end = used[resource.allocation];
+			end = std::max(end, resource.aliasedOffset + resource.requirements.size);
+		}
+		uint64_t total = 0;
+		for (auto const& [allocation, end] : used)
+			if (!gpu_memory::Add(total, end)) throw std::overflow_error("Vulkan graph memory total");
+		return total;
+	}
+
 	ManagedGPUResource const* VulkanGraphLocalResourceManager::GetResource(uint64_t resourceId) const
 	{
+		if (!m_Ready) return nullptr;
 		auto it = m_Resources.find(resourceId);
 		if (it != m_Resources.end())
 		{
@@ -1186,46 +919,34 @@ namespace graphics_backend
 		return resource ? resource->imageView : nullptr;
 	}
 
+	void VulkanGraphLocalResourceManager::DestroyResource(ManagedGPUResource& resource, bool completed)
+	{
+		auto device = GetDevice();
+		auto& memory = GetApp()->GetMemoryManager();
+		if (resource.imageView) device.destroyImageView(resource.imageView);
+		if (resource.buffer)
+		{
+			if (resource.Pooled() || !resource.allocation) device.destroyBuffer(resource.buffer);
+			else memory.FreeBuffer(resource.buffer, resource.allocation);
+		}
+		if (resource.image)
+		{
+			if (resource.Pooled() || !resource.allocation) device.destroyImage(resource.image);
+			else memory.FreeImage(resource.image, resource.allocation);
+		}
+		if (completed)
+			GS_EVENT("free res=%llu obj=%llu kind=%u ownerg=%llu",
+				resource.buffer ? gs_trace::id(static_cast<VkBuffer>(resource.buffer)) : gs_trace::id(static_cast<VkImage>(resource.image)),
+				gs_trace::id(resource.localResource->resourceId), resource.buffer ? 1u : 2u, gs_trace::id(resource.localResource->graphOwner));
+	}
+
 	void VulkanGraphLocalResourceManager::ReleaseAllResources()
 	{
 		auto mutation = GetApp()->MemoryStatistics().Mutate();
-		auto device = GetDevice();
-		auto& memManager = GetApp()->GetMemoryManager();
-
 		for (auto& [id, resource] : m_Resources)
-		{
-			if (resource.buffer)
-			{
-				if (resource.allocation)
-				{
-					// Standalone VMA allocation (fallback path)
-					memManager.FreeBuffer(resource.buffer, resource.allocation);
-				}
-				else
-				{
-					// Aliased pool binding — just destroy the handle
-					device.destroyBuffer(resource.buffer);
-				}
-				GS_EVENT("free res=%llu obj=%llu kind=1 ownerg=%llu", gs_trace::id(static_cast<VkBuffer>(resource.buffer)), gs_trace::id(id), gs_trace::id(resource.localResource->graphOwner));
-			}
-			if (resource.imageView)
-			{
-				device.destroyImageView(resource.imageView);
-			}
-			if (resource.image)
-			{
-				if (resource.allocation)
-				{
-					memManager.FreeImage(resource.image, resource.allocation);
-				}
-				else
-				{
-					device.destroyImage(resource.image);
-				}
-				GS_EVENT("free res=%llu obj=%llu kind=2 ownerg=%llu", gs_trace::id(static_cast<VkImage>(resource.image)), gs_trace::id(id), gs_trace::id(resource.localResource->graphOwner));
-			}
-		}
+			DestroyResource(resource, true);
 
+		m_AliasingManager.ResetVirtualBlocks();
 		m_Resources.clear();
 		m_AliasReceipts.clear();
 		m_AliasRanges.reset();
@@ -1234,7 +955,7 @@ namespace graphics_backend
 		m_BufferHandleToResource.clear();
 		m_TextureHandleToResource.clear();
 		m_AliasingManager.FreeAliasedPool();
-		m_TotalMemoryUsed = 0;
+		m_Ready = false;
 
 		CA_LOG_INFO("VulkanGraphLocalResourceManager: Released all resources");
 	}

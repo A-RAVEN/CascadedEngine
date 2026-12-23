@@ -36,16 +36,26 @@ namespace graphics_backend
 #endif
 	};
 
-	// Managed GPU resource
+	// A completed binding retains its owner and its absolute interval even
+	// after the virtual allocator has recycled the relative offset.
+	enum class Storage : uint8_t { Virtual = 1, Single, Standalone };
 	struct ManagedGPUResource
 	{
-		vk::Buffer buffer;
-		vk::Image image;
-		vk::ImageView imageView;
-		VmaAllocation allocation;
-		void* mappedPtr;
+		vk::Buffer buffer{};
+		vk::Image image{};
+		vk::ImageView imageView{};
+		GraphLocalResource const* localResource = nullptr;
+		Storage storage = Storage::Virtual;
+		VmaAllocation allocation{};
+		VkDeviceMemory memory{};
+		uint32_t memoryType = UINT32_MAX;
+		uint64_t base = 0;
 		uint64_t aliasedOffset = 0;
-		GraphLocalResource const* localResource;
+		vk::MemoryRequirements requirements{};
+		void* mappedPtr = nullptr;
+
+		uint64_t BindOffset() const { return base + aliasedOffset; }
+		bool Pooled() const { return storage != Storage::Standalone; }
 	};
 
 	class VulkanGraphLocalResourceManager : public VulkanSubobjectBase
@@ -108,26 +118,21 @@ namespace graphics_backend
 		void ReleaseAllResources();
 
 		// Get statistics
-		size_t GetResourceCount() const { return m_Resources.size(); }
-		uint64_t GetTotalMemoryUsed() const { return m_TotalMemoryUsed; }
+		size_t GetResourceCount() const { return m_Ready ? m_Resources.size() : 0; }
+		uint64_t GetTotalMemoryUsed() const;
 		gpu_memory::Cycle CaptureAliasStatistics() const noexcept;
 
-		// D-C cross-alias: expose the per-resource lifetimes and the persistent virtual allocs so
-		// the executor can (a) detect graph resources aliasing the same (blockIndex, offset) and
-		// (b) insert a vkMemoryBarrier at the later alias's first-use batch. GraphLocalResource has
-		// firstUseBatch/lastUseBatch/type; VirtualResourceAllocation has offset/blockIndex.
-		castl::unordered_map<uint64_t, GraphLocalResource> const& GetLocalResources() const { return m_LocalResources; }
-		castl::unordered_map<uint64_t, VirtualResourceAllocation> const& GetPersistentVirtualAllocs() const { return m_AliasingManager.GetPersistentVirtualAllocs(); }
+		castl::unordered_map<uint64_t, ManagedGPUResource> const& GetPlacements() const;
 
 	private:
-		// Phase A: create temp resources to query real memory requirements
-		bool PhaseA_CreateTempResourcesAndGetReqs(castl::unordered_map<uint64_t, VkMemoryRequirements>& outMemReqs);
-
-		// Phase B: bind a single buffer to aliased pool (shared with AddBuffer)
-		bool BindBufferToAliasedPool(uint64_t id, VkDeviceMemory deviceMemory, void* poolMappedPtr);
-
-		// Phase 2: bind all resources to physical memory at VirtualBlock offsets
-		bool BindResourcesToPhysicalMemory();
+		using Requirements = castl::unordered_map<uint64_t, VkMemoryRequirements>;
+		bool PhaseA_CreateTempResourcesAndGetReqs(Requirements& outMemReqs);
+		bool BindLateBuffer(uint64_t id);
+		bool BindResourcesToPhysicalMemory(Requirements const& requirements, bool useVirtual);
+		bool CreateAndBind(ManagedGPUResource& bound, uint64_t capacity,
+			void* mappedBase, vk::PhysicalDeviceMemoryProperties const& props);
+		void RecordPlacement(ManagedGPUResource const& bound);
+		void DestroyResource(ManagedGPUResource& resource, bool completed);
 		void RecordAliasBinding(GraphLocalResource const& resource, VmaAllocation allocation,
 			uint32_t memoryType, uint64_t offset, vk::MemoryRequirements const& requirements) noexcept;
 
@@ -144,6 +149,6 @@ namespace graphics_backend
 		castl::unordered_map<ImageHandle, uint64_t> m_TextureHandleToResource;
 
 		uint64_t m_NextResourceId = 1;
-		uint64_t m_TotalMemoryUsed = 0;
+		bool m_Ready = false;
 	};
 }

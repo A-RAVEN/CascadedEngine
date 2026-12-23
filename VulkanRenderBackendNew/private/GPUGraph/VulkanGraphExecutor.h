@@ -362,7 +362,7 @@ namespace graphics_backend
 		void RegisterRasterShaderResources(GPUGraph const& graph);
 		void RegisterComputeResources(GPUGraph const& graph);
 		void RegisterCBufferUsageStates(GPUGraph const& graph);
-		void RegisterCBufferForAliasing(GPUGraph const& graph);
+		void RegisterCBufferForAliasing();
 		void RegisterGraphResources(GPUGraph const& graph);
 		// Place the memory dependency at the later alias's first use.
 		void AddAliasedResourceMemoryDependencies();
@@ -468,6 +468,8 @@ namespace graphics_backend
 		castl::unordered_map<ImageHandle, VulkanResourceUsageRangeData> m_ImageLifetimes;
 		castl::unordered_map<BufferHandle, VulkanResourceUsageRangeData> m_BufferLifetimes;
 		castl::unordered_map<VulkanConstantSource const*, VulkanCBufferUsageData> m_CBufferLifetimes;
+		// Preserve graph traversal order independently of pointer hash buckets.
+		castl::vector<VulkanConstantSource const*> m_ConstantOrder;
 
 		// Shader resource instances, keyed by the per-pass shader resource set (content key that
 		// includes the per-pass shader-struct pointers). Keyed by VulkanShaderResourceSet rather than

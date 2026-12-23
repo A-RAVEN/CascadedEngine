@@ -527,6 +527,7 @@ namespace graphics_backend
 		cmdBuf.pipelineBarrier(srcStage, dstStage,
 			vk::DependencyFlags{},
 			memBarriers, bufBarriers, imgBarriers);
+		GS_EVENT("barrier_call cmd=%llu scope=1", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)));
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		if (gs_trace::enabled())
 		{
@@ -833,7 +834,7 @@ namespace graphics_backend
 		RegisterGraphResources(*graph);
 
 		// Phase 4: Register CBuffer resources for aliasing
-		RegisterCBufferForAliasing(*graph);
+		RegisterCBufferForAliasing();
 
 		// Phase 4.5: Allocate aliased resources
 		phase.Next(CA_GRAPH_STAGE("resources"));
@@ -1075,9 +1076,26 @@ namespace graphics_backend
 			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.back().batchID);
 		}
 
-		for (auto const& [buffer, usageRange] : m_BufferLifetimes)
+		// External handles share the lifetime table. Their pointer hashes must
+		// not decide which of two simultaneous graph buffers gets the first slot.
+		using Entry = decltype(m_BufferLifetimes)::value_type;
+		castl::vector<Entry const*> orderedBuffers;
+		for (auto const& entry : m_BufferLifetimes)
+			if (entry.first.IsIntternal() && !entry.second.states.empty()) orderedBuffers.push_back(&entry);
+		std::sort(orderedBuffers.begin(), orderedBuffers.end(), [](Entry const* a, Entry const* b)
 		{
-			if (!buffer.IsIntternal() || usageRange.states.empty()) continue;
+			auto const first = a->second.states.front().batchID;
+			auto const second = b->second.states.front().batchID;
+			if (first != second) return first < second;
+			auto const& left = a->first.GetKey().Get();
+			auto const& right = b->first.GetKey().Get();
+			if (left.name.Get() != right.name.Get()) return left.name.Get() < right.name.Get();
+			if (left.threadID != right.threadID) return left.threadID < right.threadID;
+			return left.uniqueID < right.uniqueID;
+		});
+		for (auto const* entry : orderedBuffers)
+		{
+			auto const& [buffer, usageRange] = *entry;
 			auto const resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(
 				GetDescriptor(graph, buffer), m_BufferUsage.at(buffer), usageRange.states.front().batchID);
 			m_LocalResourceManager.RegisterBufferHandle(buffer, resourceId);
@@ -1125,42 +1143,58 @@ namespace graphics_backend
 
 	void VulkanGraphExecutor::AddAliasedResourceMemoryDependencies()
 	{
-		auto const& resources = m_LocalResourceManager.GetLocalResources();
-		auto const& allocations = m_LocalResourceManager.GetPersistentVirtualAllocs();
+		auto const& allocations = m_LocalResourceManager.GetPlacements();
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		auto const* mode = std::getenv("CASCADED_VK_CONSERVATIVE");
+		bool const conservative = gs_trace::enabled() && mode && mode[0] == '1' && !mode[1];
+		GS_EVENT("alias_mode conservative=%u", unsigned(conservative));
+#else
+		constexpr bool conservative = false;
+#endif
 		struct AllocationUse
 		{
 			uint64_t id;
-			uint32_t block;
+			VkDeviceMemory memory;
 			uint64_t offset;
 			uint64_t size;
 			uint32_t firstBatch;
 			uint32_t lastBatch;
+			bool buffer;
 		};
 		castl::vector<AllocationUse> uses;
 		uses.reserve(allocations.size());
-		for (auto const& [id, allocation] : allocations)
+		for (auto const& [id, bound] : allocations)
 		{
-			auto resource = resources.find(id);
-			if (resource == resources.end()) continue;
-			uses.push_back({id, allocation.blockIndex, allocation.offset, allocation.size,
-				resource->second.firstUseBatch, resource->second.lastUseBatch});
+			auto const& local = *bound.localResource;
+			uses.push_back({id, bound.memory, bound.BindOffset(), bound.requirements.size,
+				local.firstUseBatch, local.lastUseBatch, bool(bound.buffer)});
 		}
 		std::sort(uses.begin(), uses.end(), [](auto const& a, auto const& b)
 		{
-			return a.block == b.block ? a.offset < b.offset : a.block < b.block;
+			return a.memory == b.memory ? a.offset < b.offset : std::less<VkDeviceMemory>{}(a.memory, b.memory);
 		});
 
+		auto const granularity = GetApp()->GetDeviceLimits().bufferImageGranularity;
+		castl::vector<uint8_t> emitted(m_ExecutionBatches.size(), 0);
 		for (size_t i = 0; i < uses.size(); ++i)
 		{
 			auto const& first = uses[i];
 			for (size_t j = i + 1; j < uses.size(); ++j)
 			{
 				auto const& second = uses[j];
-				if (first.block != second.block || second.offset - first.offset >= first.size) break;
+				if (first.memory != second.memory) break;
+				if (second.offset - first.offset >= first.size)
+				{
+					if ((first.offset + first.size - 1) / granularity < second.offset / granularity) break;
+					if (first.buffer == second.buffer) continue;
+					throw std::logic_error("Incompatible Vulkan graph resources share a granularity page");
+				}
+				if (first.buffer != second.buffer)
+					throw std::logic_error("Mixed Vulkan graph resources overlap");
 				auto const& oldUse = first.firstBatch < second.firstBatch ? first : second;
 				auto const& newUse = first.firstBatch < second.firstBatch ? second : first;
 				if (oldUse.lastBatch >= newUse.firstBatch || newUse.firstBatch >= m_ExecutionBatches.size())
-					continue;
+					throw std::logic_error("Concurrent or unscheduled Vulkan graph aliases");
 
 				// Aliasing currently tracks a batch lifetime, so preserve the predecessor
 				// prefixes on both queues that may have used the previous allocation.
@@ -1169,49 +1203,48 @@ namespace graphics_backend
 				auto& batch = m_ExecutionBatches[newUse.firstBatch];
 				vk::MemoryBarrier memory(vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
 					vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite);
-				batch.aquireBarriers.AddMemoryBarrier(memory);
+				// One identical global memory barrier per destination collector.
+				// Retain each predecessor, including those on the other queue.
+				bool const add = conservative || !emitted[newUse.firstBatch];
+				emitted[newUse.firstBatch] = 1;
+				if (add) batch.aquireBarriers.AddMemoryBarrier(memory);
 				batch.directPlan.DependOnOtherQueue(oldUse.lastBatch);
 				if (batch.NeedsComputeCommands())
 				{
-					batch.computeAquireBarriers.AddMemoryBarrier(memory);
+					if (add) batch.computeAquireBarriers.AddMemoryBarrier(memory);
 					batch.computePlan.DependOnOtherQueue(oldUse.lastBatch);
 				}
 			}
 		}
 	}
 
-	void VulkanGraphExecutor::RegisterCBufferForAliasing(GPUGraph const& graph)
+	void VulkanGraphExecutor::RegisterCBufferForAliasing()
 	{
-		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
+		for (auto const* source : m_ConstantOrder)
 		{
-			if (!instance) continue;
-
-			for (auto& cbuffer : instance->GetCBufferBindings())
-			{
-				if (!cbuffer.source) continue;
-
-				VulkanConstantSource const* pStruct = cbuffer.source;
-				uint64_t bufferSize = pStruct->GetCBufferSize();
-				if (!bufferSize || bufferSize > GetApp()->GetDeviceLimits().maxUniformBufferRange)
-					throw std::invalid_argument(std::string(cbuffer.bindingInfo.cbufferStructName.c_str()) + " invalid Vulkan uniform buffer range");
-				GPUBufferDescriptor desc = GPUBufferDescriptor::Create(1, static_cast<uint32_t>(bufferSize));
-
-				auto lifetimeIt = m_CBufferLifetimes.find(pStruct);
-				if (lifetimeIt == m_CBufferLifetimes.end() || lifetimeIt->second.lifeTime.empty())
-					throw std::invalid_argument("Missing Vulkan constant lifetime");
-				auto const& lifetime = lifetimeIt->second;
-				auto const resourceId = m_ConstantBufferManager.GetOrCreateResourceId(
-					pStruct, m_LocalResourceManager, desc, *lifetime.lifeTime.begin());
-				auto const both = EGPUQueueTypeFlags(EGPUQueueType::eDirect) | EGPUQueueType::eCompute;
-				if (lifetime.queueTypes == both)
-					m_LocalResourceManager.ShareBufferBetweenQueues(resourceId, m_GraphicsQueueFamily, m_ComputeQueueFamily);
-				m_LocalResourceManager.MarkResourceUse(resourceId, *lifetime.lifeTime.rbegin());
-			}
+			auto const& lifetime = m_CBufferLifetimes.at(source);
+			if (lifetime.lifeTime.empty())
+				throw std::invalid_argument("Missing Vulkan constant lifetime");
+			auto const desc = GPUBufferDescriptor::Create(1, static_cast<uint32_t>(source->GetCBufferSize()));
+			auto const resourceId = m_ConstantBufferManager.GetOrCreateResourceId(
+				source, m_LocalResourceManager, desc, *lifetime.lifeTime.begin());
+			auto const both = EGPUQueueTypeFlags(EGPUQueueType::eDirect) | EGPUQueueType::eCompute;
+			if (lifetime.queueTypes == both)
+				m_LocalResourceManager.ShareBufferBetweenQueues(resourceId, m_GraphicsQueueFamily, m_ComputeQueueFamily);
+			m_LocalResourceManager.MarkResourceUse(resourceId, *lifetime.lifeTime.rbegin());
 		}
 	}
 
 	void VulkanGraphExecutor::RegisterCBufferUsageStates(GPUGraph const& graph)
 	{
+		auto remember = [&](auto const& binding) {
+			if (!m_CBufferLifetimes.try_emplace(binding.source).second) return;
+			auto const size = binding.source->GetCBufferSize();
+			if (!size || size > GetApp()->GetDeviceLimits().maxUniformBufferRange)
+				throw std::invalid_argument(std::string(binding.bindingInfo.cbufferStructName.c_str()) + " invalid Vulkan uniform buffer range");
+			m_ConstantOrder.push_back(binding.source);
+		};
+
 		for (size_t passID = 0; passID < graph.GetRenderPasses().size(); ++passID)
 		{
 			auto& passData = m_RasterPassGPUData[passID];
@@ -1225,6 +1258,7 @@ namespace graphics_backend
 				for (auto& cbuffer : pBindingInstance->GetCBufferBindings())
 				{
 					if (!cbuffer.source) continue;
+					remember(cbuffer);
 					vk::PipelineStageFlags stages = vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader;
 					passRWState.SetCBufferUsageState(cbuffer.source, stages, EGPUQueueType::eDirect);
 				}
@@ -1246,6 +1280,7 @@ namespace graphics_backend
 				for (auto& cbuffer : pBindingInstance->GetCBufferBindings())
 				{
 					if (!cbuffer.source) continue;
+					remember(cbuffer);
 					vk::PipelineStageFlags stages = vk::PipelineStageFlagBits::eComputeShader;
 					passRWState.SetCBufferUsageState(cbuffer.source, stages, queueType);
 				}
@@ -2013,12 +2048,11 @@ namespace graphics_backend
 			}
 		}
 
-		for (auto& pair : m_CBufferLifetimes)
+		for (auto const* pStruct : m_ConstantOrder)
 		{
-			auto& cbufferUsage = pair.second;
+			auto const& cbufferUsage = m_CBufferLifetimes.at(pStruct);
 			if (cbufferUsage.lifeTime.empty()) continue;
 
-			VulkanConstantSource const* pStruct = pair.first;
 			uint64_t resourceId = m_ConstantBufferManager.GetResourceId(pStruct);
 			if (resourceId == 0) continue;
 			int initialBatchID = *cbufferUsage.lifeTime.begin();
@@ -2628,6 +2662,7 @@ namespace graphics_backend
 			boundary.dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
 			batch.directCommandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
 				vk::PipelineStageFlagBits::eAllCommands, {}, boundary, {}, {});
+			GS_EVENT("barrier_call cmd=%llu scope=2", gs_trace::id(static_cast<VkCommandBuffer>(batch.directCommandBuffer)));
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			TraceBarrier(batch.directCommandBuffer, vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eAllCommands, boundary);
 #endif
@@ -3880,6 +3915,7 @@ namespace graphics_backend
 		m_ImageLifetimes.clear();
 		m_BufferLifetimes.clear();
 		m_CBufferLifetimes.clear();
+		m_ConstantOrder.clear();
 		m_ConstantBufferManager.Clear();
 		m_RasterPassGPUData.clear();
 		m_ComputePassGPUData.clear();

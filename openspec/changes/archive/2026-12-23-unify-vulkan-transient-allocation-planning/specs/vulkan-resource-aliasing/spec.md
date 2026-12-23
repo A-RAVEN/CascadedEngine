@@ -1,5 +1,16 @@
 ## MODIFIED Requirements
 
+### Requirement: Aliased Pool 分配后 allocation 句柄正确传播到已分析条目
+
+按真实需求构建的单池在成功返回时，所有入池条目 SHALL 持有有效的 VmaAllocation、VkDeviceMemory 和 mappedPtr。独立分配和已撤销的尝试不得混入该表。
+
+#### Scenario: 单池分配后更新规划条目
+
+- **GIVEN** 回退时仅为允许共享同一映射类型的资源计算单池偏移
+- **WHEN** 单池分配成功
+- **THEN** 每个入池对象通过 GetAliasedAllocation 取到本次有效分配、内存句柄和非空映射基址，正式对象的 mappedPtr 从该基址只加一次相对偏移
+- **AND** 若没有可入池对象则不申请物理池，不产生虚假条目
+
 ### Requirement: Aliased resources SHALL be bound to shared memory pool at computed offsets using two-phase realignment
 
 `VulkanGraphLocalResourceManager::AllocateAliasedResources()` SHALL 保留两阶段真实需求查询和绑定。Phase A 生成真实需求，Phase B 使用唯一生效的放置结果。正常 VirtualBlock 成功路径不得预先运行旧单池估算与重排，单池在确有需要时按真实需求规划。
@@ -49,7 +60,7 @@ Vulkan 后端 MUST 按真实类型交集、属性、对齐、映射及专用约�
 #### Scenario: 回退撤销旧结果
 
 - **WHEN** 主路径尝试失败后选择备用布局
-- **THEN** 失败尝试不残留任何有效依赖、重复计费或悬空绑定。只按最终布局核对别名交接和内容，保留已提交工作的退休保护
+- **THEN** 失败尝试不残留任何有效依赖、重复计费或悬空绑定。只按最终布局核对别名交接和内容，保留已提交工作的退休保护。单池容量按真实入池项计算，全独立时不得申请空池。
 
 ### Requirement: 精简同步须保留原有依赖覆盖
 

@@ -1,0 +1,248 @@
+{
+  "files": {
+    "db-p.zip": {
+      "sha256": "1edb5648d5ce891d81e441f7e33c2d998444e54f4ba828ed79a3f02d2f3bf317",
+      "files": 56
+    },
+    "db-gs.zip": {
+      "sha256": "80a7ddddbbc4f34377c74e4ddf68a460dfda197e2bd94c77a9020ad22f510a8d",
+      "files": 338
+    },
+    "db-time.zip": {
+      "sha256": "75a2ff88e103149bafd4a50911186be67fda650ad9ae6c92d81cb820597fff78",
+      "files": 58
+    },
+    "df-p.zip": {
+      "sha256": "0d2ba876d1cd2f50cc8c52b278648cb004c1ef567798f87bad6c490cb8ddec2c",
+      "files": 56
+    },
+    "df-gs.zip": {
+      "sha256": "2c56f4f9816230d900793646eee587fa0af22297cb272348caf1f3b33e738133",
+      "files": 338
+    },
+    "df-time.zip": {
+      "sha256": "3f17a097b6875afaa7f70be18783644a6ad99feeb45fdb1741e64dde4d09ebd4",
+      "files": 58
+    },
+    "df-control.zip": {
+      "sha256": "9579f166d752a12d7926796403d2bc6089b6a5f4750db40aeb4249f2754a1634",
+      "files": 98
+    },
+    "dv-p.zip": {
+      "sha256": "2057f1ec3367aa58af1d2e48237cea9ac70625efed42a371a2d69028f1f466be",
+      "files": 56
+    },
+    "dv-q.zip": {
+      "sha256": "e4427e49f19702066ff28b7637c8725f490ea3e66d5a9b8bc11fa39e6fe02a59",
+      "files": 272
+    },
+    "dv-gm.zip": {
+      "sha256": "56b648bd4596b60eeef6044d8aafe75959bea51f13c954bdc73da51ab4040d67",
+      "files": 113
+    },
+    "dv-generated.zip": {
+      "sha256": "dadc4c1b0af8270822a98f041321d6219009fb6cb3ea826d644f88ac73e71be5",
+      "files": 2
+    },
+    "dv-chain.zip": {
+      "sha256": "ccd26a7219f0311987d90828a736f37765730c3b3b08588115fbae8059edb703",
+      "files": 13
+    },
+    "dv-time.zip": {
+      "sha256": "0584cc90d8d4098f932b8dfd501bd7e9d57c26dc884fc2c92cb0dea6ba9221fe",
+      "files": 58
+    },
+    "ds-time.zip": {
+      "sha256": "f5c8f7ef4b1c1cd7f909a897458909be75c813827104cf41cac6989ef67b4561",
+      "files": 58
+    },
+    "ds-p.zip": {
+      "sha256": "f8a3c718296bd6e02f6610bda9d2937679dd63260232edb03f0d9a9c867167eb",
+      "files": 56
+    },
+    "ds-gs.zip": {
+      "sha256": "b1f6004704bc1db35c1afc7571f5da7359277dd71f9b1155f9edfc98e06a7fa3",
+      "files": 338
+    },
+    "ds-control.zip": {
+      "sha256": "238a1c23819adfec39bd1260ac1b9c7315ad7c2e5dcd04b045f804d8c689c9ad",
+      "files": 98
+    },
+    "ds-q.zip": {
+      "sha256": "946cb7165010367f5059f2663e89116b260d2c3b5c1a6eeac173e00c6df1c626",
+      "files": 272
+    },
+    "ds-gm.zip": {
+      "sha256": "574e5f47f3d41f87dbc8819c2c9e57ec901492226e867a3b3f6469de93f0ca91",
+      "files": 113
+    },
+    "ds-generated.zip": {
+      "sha256": "7c91fc7f64fdc04678d925159ae525a358790f9a21cd920aae038c668e10e1c1",
+      "files": 2
+    },
+    "ds-chain.zip": {
+      "sha256": "f01a0b26176ad5c3afa2b6d75fe792597938ed687c71b7a7bc0c3e349a2e4f6a",
+      "files": 13
+    },
+    "dz-time.zip": {
+      "sha256": "82a70caadca8b4617d3771795a760cee2c81bde52c6451c83984bcde43b9ee55",
+      "files": 58
+    },
+    "dz-p.zip": {
+      "sha256": "cf5d6e369176ea7e158c99c19e6e8dcda301c82c96c6ed26bb5204abe6d85b3d",
+      "files": 56
+    },
+    "dz-gs.zip": {
+      "sha256": "f44a70c90aae2be61e0a989a01465f092974fd38aeacff707799c0964ab88dc9",
+      "files": 338
+    },
+    "dz-control.zip": {
+      "sha256": "bb98678b53b698f94a40a61c894c5ae6b437d95d7ba04c160472ff680b433651",
+      "files": 98
+    },
+    "dz-q.zip": {
+      "sha256": "082a03f4451d0f7e6181199d21d88e4f3938b3ff92021a9d9116a60a979cce66",
+      "files": 272
+    },
+    "dz-gm.zip": {
+      "sha256": "d722b29b966021cc36874002f5b1f7a1e844185151c746830884ae1667c5761f",
+      "files": 113
+    },
+    "dz-generated.zip": {
+      "sha256": "ce6b23e6c7a4db61df0ab8960c6903f7f530c5140652f21b934386b766d61fa2",
+      "files": 2
+    },
+    "dz-chain.zip": {
+      "sha256": "eb037f6da7fd09e0aedae6801639340fe6fec8b031d5b1c170a33a30a68132df",
+      "files": 13
+    },
+    "de-time.zip": {
+      "sha256": "29c8164616d5a39c4c558937ed83690ed599d15310d25d15250eb85467129f7e",
+      "files": 58
+    },
+    "de-p.zip": {
+      "sha256": "d00ae05cc1e867f6572d96130378489d8e1216fc341a1eac83294debb195e25e",
+      "files": 56
+    },
+    "de-gs.zip": {
+      "sha256": "846c6018f51f50702add34897a7197598bb06ee447c75612203b85c2ba9ebf37",
+      "files": 338
+    },
+    "de-control.zip": {
+      "sha256": "d23b7c30c257bdaa4e7102dfd4bf64cc7f072e79322cb6fdbc90ea81c0bb2cba",
+      "files": 98
+    },
+    "de-q.zip": {
+      "sha256": "306f5261df501b5f822dd9f3e7b8e92df2062e89c2303b484f62eb8cb001ba69",
+      "files": 272
+    },
+    "de-gm.zip": {
+      "sha256": "e903b86d2689f6a00bdf973871eb901802feb600f2ad74468a93ea7b176c9be7",
+      "files": 113
+    },
+    "de-generated.zip": {
+      "sha256": "a87067d28d656fd40a8cf490f5bbf8d2936978b46bb6d477d6fcf0b2263e02f1",
+      "files": 2
+    },
+    "de-chain.zip": {
+      "sha256": "3b0f865b351e14e3f1241d0e33c95647e1e2dd0d37e89dd2ba12c72478e7b7f0",
+      "files": 13
+    },
+    "commands.zip": {
+      "sha256": "564d967375b33479918f67009fee6b2eaead5845093b93a9a167b284ccb292da",
+      "files": 181
+    }
+  },
+  "commands": {
+    "d-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "d-common": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester D3D12RenderBackend');build.patch_ninja()\"",
+    "d-base": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "db-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/db-p",
+    "db-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/db-p --offline",
+    "db-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/db-gs",
+    "db-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/db-gs --offline",
+    "db-time": "python -B Tools/check_vulkan_planning.py --version 1 --results out/vk2/db-time",
+    "db-time_off": "python -B Tools/check_vulkan_planning.py --version 1 --results out/vk2/db-time --offline",
+    "db-recheck": "python -B Tools/check_vulkan_placement.py --results out/vk2/db-p --version 1 --offline",
+    "d-next": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "df-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/df-p",
+    "df-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/df-p --offline",
+    "df-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/df-gs",
+    "df-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/df-gs --offline",
+    "df-time": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/df-time",
+    "df-time_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/df-time --offline",
+    "df-control": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/df-control --compare-gs out/vk2/df-gs",
+    "df-control_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/df-control --compare-gs out/vk2/df-gs --offline",
+    "df-p_reconcile": "python -B Tools/check_vulkan_placement.py --results out/vk2/df-p --version 2 --offline",
+    "db-p_reconcile": "python -B Tools/check_vulkan_placement.py --results out/vk2/db-p --version 1 --offline",
+    "cq-p_reconcile": "python -B Tools/check_vulkan_placement.py --results out/vk2/cq-p --legacy --offline",
+    "dv-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/dv-p",
+    "dv-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/dv-p --offline",
+    "dv-q": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/dv-q",
+    "dv-q_off": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/dv-q --offline",
+    "dv-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/dv-gm",
+    "dv-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/dv-gm --backend vulkan --suite all",
+    "dv-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/dv-generated",
+    "dv-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/dv-chain",
+    "dv-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/dv-chain --offline",
+    "df-again": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/df-control --compare-gs out/vk2/df-gs --offline",
+    "dv-time": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/dv-time",
+    "dv-time_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/dv-time --offline",
+    "df-recheck": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/df-control --compare-gs out/vk2/df-gs --offline",
+    "d-stable": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "ds-time": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/ds-time",
+    "ds-time_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/ds-time --offline",
+    "ds-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/ds-p",
+    "ds-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/ds-p --offline",
+    "ds-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/ds-gs",
+    "ds-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/ds-gs --offline",
+    "ds-control": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/ds-control --compare-gs out/vk2/ds-gs",
+    "ds-control_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/ds-control --compare-gs out/vk2/ds-gs --offline",
+    "ds-q": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/ds-q",
+    "ds-q_off": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/ds-q --offline",
+    "ds-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/ds-gm",
+    "ds-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/ds-gm --backend vulkan --suite all",
+    "ds-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/ds-generated",
+    "ds-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/ds-chain",
+    "ds-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/ds-chain --offline",
+    "d-order": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "dz-time": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/dz-time",
+    "dz-time_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/dz-time --offline",
+    "dz-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/dz-p",
+    "dz-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/dz-p --offline",
+    "dz-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/dz-gs",
+    "dz-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/dz-gs --offline",
+    "dz-control": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/dz-control --compare-gs out/vk2/dz-gs",
+    "dz-control_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/dz-control --compare-gs out/vk2/dz-gs --offline",
+    "dz-q": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/dz-q",
+    "dz-q_off": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/dz-q --offline",
+    "dz-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/dz-gm",
+    "dz-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/dz-gm --backend vulkan --suite all",
+    "dz-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/dz-generated",
+    "dz-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/dz-chain",
+    "dz-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/dz-chain --offline",
+    "d-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "d-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "de-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "de-common": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester D3D12RenderBackend');build.patch_ninja()\"",
+    "de-fix": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "dz-old": "python -B Tools/check_vulkan_placement.py --results out/vk2/dz-p --pre-retry --offline",
+    "de-time": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/de-time",
+    "de-time_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/de-time --offline",
+    "de-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/de-p",
+    "de-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/de-p --offline",
+    "de-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/de-gs",
+    "de-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/de-gs --offline",
+    "de-control": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/de-control --compare-gs out/vk2/de-gs",
+    "de-control_off": "python -B Tools/check_vulkan_planning.py --version 2 --results out/vk2/de-control --compare-gs out/vk2/de-gs --offline",
+    "de-q": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/de-q",
+    "de-q_off": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/de-q --offline",
+    "de-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/de-gm",
+    "de-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/de-gm --backend vulkan --suite all",
+    "de-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/de-generated",
+    "de-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/de-chain",
+    "de-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/de-chain --offline",
+    "de-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "de-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures"
+  }
+}
