@@ -14861,6 +14861,7 @@ namespace
 
 #include "MemoryStatisticsTest.inc"
 #include "PersistentBuffersTest.inc"
+#include "TransientRetentionTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25291,7 +25292,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool const syncFixture = testName == "TestSyncQueues" || testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestSyncReplay";
+    bool const syncFixture = testName == "TestTransientRetention" || testName == "TestSyncQueues" || testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestSyncReplay";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
         || testName == "TestBufferViews")
     {

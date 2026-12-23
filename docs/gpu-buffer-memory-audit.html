@@ -39,7 +39,7 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <h1>小 Buffer 如何安全共用显存</h1>
 <p>先解决 D3D12 持久小 Buffer 的分配浪费。上层继续创建独立对象，后端为每个对象划定固定区间。<strong>读写能否同时执行，由图执行器结合物理资源约束判断。</strong> Vulkan 暂保留独立 Buffer，优先清理重复登记。</p>
 <p>2026 年 12 月 23 日更新。GM-02A 实测覆盖两端持久目标的创建、更新、释放和再填。GM-06 的共享页和整页同步仍在设计阶段。</p>
-<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#views">描述符回收</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
+<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#views">描述符回收</a><a href="#transient">临时堆留存</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
 </header>
 <section id="baseline">
 <h2>01　GM-02 · 80,000 字节去了哪里</h2>
@@ -112,6 +112,30 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <p>原先 Buffer 析构时丢失了归还凭据，每轮多占一批槽。修复后每轮净占用为零。第二轮先用到第二页中尚未发放的 1,022 个槽，另有 4 个取自上一轮。两页容量保留供下次使用，页数保持不变。</p>
 <aside><strong>异常时谁归还？</strong> 已取得但尚未发布的区间由创建过程回滚。注入一次失败后，先前的 SRV 仍命中，UAV 可以重试。另一次测试让旧 Buffer 跨后端关停存活，待新实例已创建视图才释放旧件，新代库存和再次读取的内容均正确。</aside>
 <p class="note">这里统计公共 CPU 描述符数量，不能据此推算显存节省。公开绑定覆盖 SRV 和 UAV。持久 CBV 只验证后端内部缓存路径。图内常量使用临时 CBV。</p>
+</section>
+
+<section id="transient">
+<h2>GM-08B · 图结束后，哪些内存还留着</h2>
+<p><strong>在本机 D3D12 四槽轨迹中，旧图的别名块随同槽下一次使用归还。</strong> 四张大图执行完并显式排空后，槽内仍有 1,280 KiB。随后依次提交四张仅传输的图，别名分配逐槽减少 320 KiB，最后归零。主分配器仍有一块 8 MiB 的堆。</p>
+<figure>
+<div class="grid"><div><strong>完成点已确认</strong><br>GPU 对该次提交的工作已经结束。上层可以放手，执行槽仍保有这一周期的临时分配。</div><div><strong>同一槽再次使用</strong><br>先收集旧引用，重置上传页和别名分配器，再记录新图。新一轮按自己的需求申请。全局排空和这次重置是两个不同操作。</div></div>
+<figcaption>槽号来自快照中发生周期变化的上下文。对每次轮换都核对新旧周期、释放次数、创建次数和实占变化。即使连续两组都是大图，仍需分别看到释放与申请。</figcaption>
+</figure>
+<h3>四个延迟槽都切换完时</h3>
+<p>大、小图用同一计算入口完整消费 256 KiB 或 4 KiB 输入，再加一个逻辑对齐至 256 B 的常量。两个区间在派发时同时有效，各按 64 KiB 对齐。零图直接写持久输出，不用图内临时资源。每图都传输 65,600 个输出字的初值，独立读回进程核对每个结果和未覆盖的哨兵。</p>
+<div class="audit"><table><thead><tr><th>主轨迹 · 单位 KiB</th><th>每槽别名块</th><th>四槽别名合计</th><th>主堆已分配</th><th>主堆空闲</th><th>上传分配合计</th></tr></thead><tbody>
+<tr><td>持久输出就绪</td><td>0</td><td>0</td><td>320</td><td>7,872</td><td>0</td></tr>
+<tr><td>第一组大图</td><td>320</td><td>1,280</td><td>1,600</td><td>6,592</td><td>2,560</td></tr>
+<tr><td>小图</td><td>128</td><td>512</td><td>832</td><td>7,360</td><td>1,792</td></tr>
+<tr><td>零图</td><td>0</td><td>0</td><td>320</td><td>7,872</td><td>1,792</td></tr>
+<tr><td>再大及第二轮末尾排空</td><td>320</td><td>1,280</td><td>1,600</td><td>6,592</td><td>2,816</td></tr>
+<tr><td>四个零图轮转后</td><td>0</td><td>0</td><td>320</td><td>7,872</td><td>1,792</td></tr>
+<tr><td>释放持久输出</td><td>0</td><td>0</td><td>0</td><td>8,192</td><td>1,792</td></tr>
+</tbody></table></div>
+<h3>怎样确认主堆被复用</h3>
+<p>输出从首次申请到最后一轮始终占用同一块主堆中的 320 KiB。主分配器的本地段全程只见这一块堆，没有其他分配来源。两轮从零图切回大图时，四次同用途申请都在此容量内满足。混合轨迹共申请并归还 24 个物理分配，48 个逻辑绑定另记。这能确认同一堆的容量复用，无法确定每次子区间的地址相同。</p>
+<aside><strong>上传为何还有 1,792 KiB？</strong> 每个零图仍然向持久输出写入 262,400 B，四个槽各有 320 KiB 的当前暂存。此前小图还使每槽保留两个可复用的 64 KiB 页，共 512 KiB。四个上传分配器合计保有 32 MiB 堆容量，含这 1,792 KiB。它们独立于主堆，不能相加后称作图内临时分配。</aside>
+<p class="note">结论限于本机、此次用量和 D3D12MA 的分配统计。未测进程驻留或驱逐压力。虚拟块地址范围、历史周期和逻辑绑定均不重复计入物理占用。现有结果支持维持当前回收策略，空闲堆收缩由后续预算工作评估。</p>
 </section>
 
 <section id="mesh">
@@ -210,7 +234,7 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 </tbody></table>
 <h3>五项提案的实施顺序</h3>
 <ol>
-<li><b>GM-02A</b>　已完成双后端生命周期对照。GM-08A 已修复持久描述符回收。接下来核对图内临时分配留存。</li>
+<li><b>GM-02A</b>　已完成双后端生命周期对照。GM-08A 已修复持久描述符回收，GM-08B 已验证同槽重置和主堆复用。</li>
 <li><b>GM-02B</b>　消除 Vulkan 图内重复登记，核对原生绑定数和真实分配。</li>
 <li><b>GM-06A</b>　分离 D3D12 物理存储和逻辑范围，保留一对一分配。</li>
 <li><b>GM-06B</b>　实现整资源同步。用受控的同页、异页输入检查实际规划器，生产分配仍保持独占。</li>

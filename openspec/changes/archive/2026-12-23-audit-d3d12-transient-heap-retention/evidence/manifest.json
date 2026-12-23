@@ -1,0 +1,43 @@
+{
+  "files": {
+    "b-detail.zip": {
+      "sha256": "5a569bdfebf8c799ce45102c4d6f47ede63cf0e598d17ce85a4b54251c1c121c",
+      "files": 53
+    },
+    "b-normal.zip": {
+      "sha256": "aa3f0bdd69e6bc38247c38628711568445cd3551bd3345607dec20cb9c3780c8",
+      "files": 54
+    },
+    "b-alias.zip": {
+      "sha256": "02232edcc1351cbb437219eb701f6d9da885b2a96a6ea022752c109d9aa960b7",
+      "files": 141
+    },
+    "b-orig.zip": {
+      "sha256": "5344c302caef1f0720fc1dfce41a6bc0929a6394fbae16e75ca5614b6e8bc78c",
+      "files": 99
+    },
+    "commands.zip": {
+      "sha256": "ba69ee25fa2228669e154f9c20db0f379c2e5bec66e6f57ff63d833ec773d99f",
+      "files": 37
+    }
+  },
+  "commands": {
+    "b-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-native": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester D3D12RenderBackend VulkanRenderBackend');build.patch_ninja()\"",
+    "b-native2": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester D3D12RenderBackend');build.patch_ninja()\"",
+    "b-detail": "python -B -c \"import sys;sys.path.insert(0,'Tools');import check_d3d12_transient_retention as t;t.collect(t.Path('out/gm8/b-detail'))\"",
+    "b-alias": "python -B Tools/check_d3d12_graph_aliases.py --results out/gm8/b-alias",
+    "b-alias-offline": "python -B out/gm8/replay-alias.py",
+    "b-orig": "python -B Tools/check_gpu_memory.py collect --results out/gm8/b-orig --backend d3d12 --suite all",
+    "b-orig-offline": "python -B Tools/check_gpu_memory.py summary out/gm8/b-orig --backend d3d12 --suite all",
+    "b-check1": "python -B Tools/check_d3d12_transient_retention.py --results out/gm8/b-detail --offline",
+    "b-detail-offline": "python -B Tools/check_d3d12_transient_retention.py --results out/gm8/b-detail --offline",
+    "b-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "b-normal": "python -B Tools/check_d3d12_transient_retention.py --results out/gm8/b-normal",
+    "b-normal-offline": "python -B Tools/check_d3d12_transient_retention.py --results out/gm8/b-normal --offline",
+    "b-revised": "python -B out/gm8/update-controls.py",
+    "b-final-normal-offline": "python -B Tools/check_d3d12_transient_retention.py --results out/gm8/b-normal --offline",
+    "b-final-detail-offline": "python -B Tools/check_d3d12_transient_retention.py --results out/gm8/b-detail --offline"
+  }
+}
