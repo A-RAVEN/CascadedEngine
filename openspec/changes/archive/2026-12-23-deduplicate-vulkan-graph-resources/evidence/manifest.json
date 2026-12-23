@@ -1,0 +1,82 @@
+{
+  "files": {
+    "b-old-gm.zip": {
+      "sha256": "20ba2e8b2ffbce627710f1459aef3287ef81c8745595b4986781505005680a03",
+      "files": 113
+    },
+    "b-old-gs.zip": {
+      "sha256": "92513a233409daab0ed786170595ea06f15239eb06aa5c0c6403eee47b5a0439",
+      "files": 338
+    },
+    "b-after-gm.zip": {
+      "sha256": "082f884b738cb775798242f0406d1b47fe2986ccaa74b8c0b57e202663c1d459",
+      "files": 113
+    },
+    "b-after-gs.zip": {
+      "sha256": "a5490aadbb99c88baa90c359ff0d3f93f4f2694ee6ecdcd0654b1d3e66c0655c",
+      "files": 338
+    },
+    "b-after-generated.zip": {
+      "sha256": "8529eddbf70b9796fa2a6b24e075e12c30dcbf66f37903c42cd20102fb014f01",
+      "files": 2
+    },
+    "b-after-chain.zip": {
+      "sha256": "39e3b18702f4201e87b4e279415458b3d47bf7c4a7443ab407fb7229d27948f7",
+      "files": 13
+    },
+    "bx-gm.zip": {
+      "sha256": "fa1731871e5db929e8157d8a9a010adc8c244eaab5de20aae9850889d1d5d04f",
+      "files": 113
+    },
+    "bx-gs.zip": {
+      "sha256": "bd2ea660f6b171df1db29ade6dd1ef4b55df1655ee314a5b980fe8f565766a7d",
+      "files": 338
+    },
+    "bx-generated.zip": {
+      "sha256": "1821e1cab99ba5533e41a89b8ab1599dd114a2bffb397e64d2e1f358edafcab6",
+      "files": 2
+    },
+    "bx-chain.zip": {
+      "sha256": "f5b5118577b868dcec7b21d8fbc0b63c68b90a066ea7ec0c895ce8a683b74e47",
+      "files": 13
+    },
+    "commands.zip": {
+      "sha256": "641858dc2c9323adafd1d4857c053b06c961a25a2b8ea9e70acef8096143b4ed",
+      "files": 65
+    }
+  },
+  "commands": {
+    "b-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-common": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester D3D12RenderBackend');build.patch_ninja()\"",
+    "b-before": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "b-old-gs": "python -B out/vk2/old/Tools/check_gpu_alias_handoffs.py --results out/vk2/b-old-gs",
+    "b-old-off": "python -B out/vk2/old/Tools/check_gpu_alias_handoffs.py --results out/vk2/b-old-gs --offline",
+    "b-old-gm": "python -B out/vk2/old/Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/b-old-gm",
+    "b-old-summary": "python -B out/vk2/old/Tools/check_gpu_memory.py summary out/vk2/b-old-gm --backend vulkan --suite all",
+    "b-history": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/b-old-gs --offline --historical",
+    "b-histgm": "python -B Tools/check_gpu_memory.py summary out/vk2/b-old-gm --backend vulkan --suite all --historical",
+    "b-after": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "b-after-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/b-after-gs",
+    "b-after-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/b-after-gs --offline",
+    "b-after-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/b-after-gm",
+    "b-after-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/b-after-gm --backend vulkan --suite all",
+    "b-after-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/b-after-generated",
+    "b-after-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/b-after-chain",
+    "b-after-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/b-after-chain --offline",
+    "b-check-final": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/b-after-gs --offline",
+    "b-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "bx-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "bx-probe-build": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend GPUBackendTester D3D12RenderBackend');build.patch_ninja()\"",
+    "bx-check": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "bx-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/bx-gs",
+    "bx-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/bx-gs --offline",
+    "bx-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/bx-gm",
+    "bx-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/bx-gm --backend vulkan --suite all",
+    "bx-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/bx-generated",
+    "bx-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/bx-chain",
+    "bx-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/bx-chain --offline",
+    "bx-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "bx-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures"
+  }
+}

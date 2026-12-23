@@ -84,7 +84,7 @@ namespace graphics_backend
 			uint64_t& outOffset, uint32_t& outBlockIndex);
 		void FreeResourcesUpToBatch(uint32_t batchIndex);
 #if defined(CA_SHADER_LIFETIME_PROBES)
-		void SetResourceLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch);
+
 		bool ReserveBufferPlacements(castl::vector<uint64_t> const& resourceIds,
 			castl::unordered_map<uint64_t, VkMemoryRequirements> const& requirements);
 #endif

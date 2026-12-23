@@ -373,7 +373,7 @@ def persistent(p):
     return measured
 
 
-def resources(p):
+def resources(p, *, historical=False):
     result = persistent(p)
     a, b = p["alias.baseline"], p["alias.submitted"]
     cycles = [c["current"] for c in b["contexts"] if c["current"]["aliasBindings"]]
@@ -390,6 +390,9 @@ def resources(p):
                 difference(a, b, key, purpose="upload"), f"alias.submitted allocator {key}")
     require(c["aliasReusedBindings"] <= 5 and c["aliasVirtualBytes"] > c["aliasBytes"], "alias ranges")
     if b["backend"] == "vulkan":
+        if not historical:
+            require((c["aliasBindings"], c["aliasUnreferenced"]) == (5, 0),
+                    "alias.submitted Vulkan duplicate native bindings")
         require(c["aliasReusedBindings"] and c["aliasUnreferenced"] ==
                 Sum(b["events"], "created", source="vulkan-unreferenced-alias-binding"), "alias overlap/placeholder")
     require(any(x["current"] == c and x["state"] == "completed" for x in p["alias.completed"]["contexts"]),
@@ -530,21 +533,21 @@ def check_config(c, report):
     regression.check_records(report, [test])
 
 
-def verify(c, report, samples, log, policy="packed"):
+def verify(c, report, samples, log, policy="packed", *, historical=False):
     try:
-        return verify_run(c, report, samples, log, policy)
+        return verify_run(c, report, samples, log, policy, historical)
     except (ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
         instance = samples[0].get("instance") if isinstance(samples, list) and samples and isinstance(samples[0], dict) else "?"
         raise ValueError(f"run={c.get('run')} instance={instance}: {exc}") from exc
 
 
-def verify_run(c, report, samples, log, policy):
+def verify_run(c, report, samples, log, policy, historical):
     check_config(c, report)
     test = c["test"]
     p = check_samples(c, samples)
     if test == STATS:
         require(log.count("alias outputs=4 all pixels verified") == 1, "missing alias pixel verification")
-        data = resources(p)
+        data = resources(p, historical=historical)
     elif test == EXTERNAL:
         data = external(p)
     elif test == UPLOAD:
@@ -578,7 +581,7 @@ def key(api, test, enabled, n):
     return f"{api}-{test}-" + (str(n) if n else "on" if enabled else "off")
 
 
-def suite(root, apis, suite_name, exe=None, policy="packed"):
+def suite(root, apis, suite_name, exe=None, policy="packed", *, historical=False):
     result = {}
     runs = set()
     for api in apis:
@@ -593,7 +596,7 @@ def suite(root, apis, suite_name, exe=None, policy="packed"):
                 require(key(cfg["backend"], cfg["test"], cfg["enabled"], cfg["writes"]) == name, "case mismatch")
                 require(cfg["run"] not in runs, "reused run identifier")
                 runs.add(cfg["run"])
-                row = result[name] = verify(*raw, policy=policy)
+                row = result[name] = verify(*raw, policy=policy, historical=historical)
                 data = row["data"]
                 if "rangeBytes" in data and enabled:
                     require(data["rangeBytes"] == result[key(api, test, False, n)]["data"]["rangeBytes"],
@@ -618,6 +621,7 @@ def main():
     collect.add_argument("--build-dir", type=Path, default=BUILD)
     summary = sub.add_parser("summary")
     summary.add_argument("results", type=Path)
+    summary.add_argument("--historical", action="store_true", help="allow pre-GM-02B Vulkan placeholders")
     for cmd in (collect, summary):
         cmd.add_argument("--backend", choices=("both", *APIS), default="both")
         cmd.add_argument("--suite", choices=("all", "resources", "uploads", "regression", "persistent"),
@@ -668,7 +672,8 @@ def main():
         import gpu_persistent_buffers
         result = gpu_persistent_buffers.suite(root, apis, exe)
     else:
-        result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"))
+        result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"),
+                       historical=getattr(args, "historical", False))
     if exe:
         write(root / "summary.json", result)
 

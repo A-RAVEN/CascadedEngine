@@ -567,6 +567,9 @@ namespace graphics_backend
 		write.dstArrayElement = arrayElement;
 		write.descriptorCount = 1;
 		write.descriptorType = vk::DescriptorType::eUniformBuffer;
+		GS_EVENT("uniform table=%llu binding=%u element=%u res=%llu offset=%llu size=%llu",
+			gs_trace::id(static_cast<VkDescriptorSet>(write.dstSet)), unsigned(binding), unsigned(arrayElement),
+			gs_trace::id(static_cast<VkBuffer>(buffer)), gs_trace::id(offset), gs_trace::id(range));
 		write.pBufferInfo = &m_BufferInfos.back();
 		m_PendingWrites.push_back(write);
 	}

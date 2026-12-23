@@ -19,7 +19,7 @@ namespace graphics_backend
 		// participates in aliasing allocation.
 		uint64_t GetOrCreateResourceId(VulkanConstantSource const* source,
 			VulkanGraphLocalResourceManager& resourceManager,
-			GPUBufferDescriptor const& desc);
+			GPUBufferDescriptor const& desc, uint32_t firstBatch);
 
 		// Query existing resource ID. Returns 0 if not found.
 		uint64_t GetResourceId(VulkanConstantSource const* source) const;

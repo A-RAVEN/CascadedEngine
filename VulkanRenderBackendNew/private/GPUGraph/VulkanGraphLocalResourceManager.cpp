@@ -1,7 +1,6 @@
 #include "../../../Tools/GpuSyncTrace.h"
-#if defined(CA_SHADER_LIFETIME_PROBES)
 #include <algorithm>
-#endif
+#include <stdexcept>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <VulkanObjects/VulkanBuffer.h>
@@ -161,6 +160,7 @@ namespace graphics_backend
 		resource.type = GraphLocalResource::Type::Buffer;
 		resource.bufferDesc = desc;
 		resource.bufferUsage = usage;
+		GS_EVENT("candidate obj=%llu kind=1 first=%u", gs_trace::id(id), batchIndex);
 		resource.firstUseBatch = batchIndex;
 		resource.lastUseBatch = batchIndex;
 		resource.resourceId = id;
@@ -198,6 +198,7 @@ namespace graphics_backend
 		resource.type = GraphLocalResource::Type::Texture;
 		resource.textureDesc = desc;
 		resource.textureAccess = access;
+		GS_EVENT("candidate obj=%llu kind=2 first=%u", gs_trace::id(id), batchIndex);
 		resource.firstUseBatch = batchIndex;
 		resource.lastUseBatch = batchIndex;
 		resource.resourceId = id;
@@ -235,16 +236,15 @@ namespace graphics_backend
 	}
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
-	void VulkanGraphLocalResourceManager::SetShaderBufferLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch)
+	void VulkanGraphLocalResourceManager::SelectControlledPlacement(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch)
 	{
 		auto& resource = m_LocalResources.at(resourceId);
 		GS_EVENT("alias_lifetime obj=%llu original_first=%u original_last=%u first=%u last=%u",
-			gs_trace::id(resourceId), resource.firstUseBatch, castl::max(resource.lastUseBatch, lastBatch),
+			gs_trace::id(resourceId), resource.firstUseBatch, resource.lastUseBatch,
 			firstBatch, lastBatch);
-		resource.firstUseBatch = firstBatch;
-		resource.lastUseBatch = lastBatch;
-		resource.controlledLifetime = true;
-		m_AliasingManager.SetResourceLifetime(resourceId, firstBatch, lastBatch);
+		if (resource.firstUseBatch != firstBatch || resource.lastUseBatch != lastBatch)
+			throw std::logic_error("Controlled placement cannot change a Vulkan resource lifetime");
+		resource.controlledPlacement = true;
 	}
 #endif
 
@@ -265,6 +265,7 @@ namespace graphics_backend
 				try
 				{
 					tempBuffer = device.createBuffer(bufferInfo, nullptr);
+					GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=1", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(tempBuffer)));
 				}
 				catch (vk::SystemError const& e)
 				{
@@ -278,6 +279,7 @@ namespace graphics_backend
 				memReqs.memoryTypeBits = vkMemReqs.memoryTypeBits;
 
 				device.destroyBuffer(tempBuffer);
+				GS_EVENT("temp_destroy obj=%llu kind=1 res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(tempBuffer)));
 			}
 			else
 			{
@@ -288,6 +290,7 @@ namespace graphics_backend
 				try
 				{
 					tempImage = device.createImage(imageInfo, nullptr);
+					GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=1", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(tempImage)));
 				}
 				catch (vk::SystemError const& e)
 				{
@@ -301,8 +304,11 @@ namespace graphics_backend
 				memReqs.memoryTypeBits = vkMemReqs.memoryTypeBits;
 
 				device.destroyImage(tempImage);
+				GS_EVENT("temp_destroy obj=%llu kind=2 res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(tempImage)));
 			}
 
+			GS_EVENT("requirements obj=%llu size=%llu align=%llu types=%u", gs_trace::id(id),
+				gs_trace::id(memReqs.size), gs_trace::id(memReqs.alignment), memReqs.memoryTypeBits);
 			outMemReqs[id] = memReqs;
 		}
 
@@ -437,7 +443,7 @@ namespace graphics_backend
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		castl::vector<uint64_t> placements;
 		for (auto const& [id, resource] : m_LocalResources)
-			if (resource.controlledLifetime)
+			if (resource.controlledPlacement)
 				placements.push_back(id);
 		std::sort(placements.begin(), placements.end(), [&](auto const a, auto const b)
 		{
@@ -445,6 +451,7 @@ namespace graphics_backend
 			auto const firstB = m_LocalResources.at(b).firstUseBatch;
 			return firstA == firstB ? a < b : firstA < firstB;
 		});
+		GS_EVENT("place_mode version=2 reserved=%u", unsigned(placements.size()));
 #endif
 
 		// === Try VirtualBlock two-phase path first (D3D12-equivalent aliasing) ===
@@ -486,7 +493,7 @@ namespace graphics_backend
 			for (auto const& [id, resource] : m_LocalResources)
 			{
 #if defined(CA_SHADER_LIFETIME_PROBES)
-				if (resource.controlledLifetime) continue;
+				if (resource.controlledPlacement) continue;
 #endif
 				newOnBatch[resource.firstUseBatch].push_back(id);
 				dyingAfterBatch[resource.lastUseBatch].push_back(id);
@@ -494,8 +501,12 @@ namespace graphics_backend
 
 			for (uint32_t batch = 0; batch <= maxBatch; ++batch)
 			{
-				// Free resources whose lifetime ends after this batch
-				m_AliasingManager.FreeResourcesUpToBatch(batch);
+				// Recycle only after last use. Keep the other slots disjoint in
+				// controlled layouts so constant reuse cannot serialize the control.
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (placements.empty())
+#endif
+					m_AliasingManager.FreeResourcesUpToBatch(batch);
 
 				// Allocate new resources for this batch
 				for (uint64_t resourceId : newOnBatch[batch])
@@ -569,6 +580,36 @@ namespace graphics_backend
 		vk::DeviceMemory dm{ deviceMemory };
 		uint32_t poolMemTypeBit = 1u << m_AliasingManager.GetPoolMemoryType();
 
+		// The legacy path has no virtual handoff table. Never submit overlapping
+		// placements here, including granularity conflicts between buffers and images.
+		struct Range { uint64_t begin, end; GraphLocalResource::Type type; };
+		castl::vector<Range> ranges;
+		auto const base = m_AliasingManager.GetPoolBlockOffset();
+		auto const capacity = m_AliasingManager.GetTotalAliasedSize();
+		if (capacity > UINT64_MAX - base) return false;
+		for (auto const& [id, local] : m_LocalResources)
+		{
+			auto const alloc = m_AliasingManager.GetAliasedAllocation(id);
+			auto const& req = realMemReqs.at(id);
+			if (!(req.memoryTypeBits & poolMemTypeBit)) continue;
+			if (alloc.offset > capacity || req.size > capacity - alloc.offset || !req.size ||
+				alloc.offset % req.alignment || (base + alloc.offset) % req.alignment)
+				return false;
+			ranges.push_back({base + alloc.offset, base + alloc.offset + req.size, local.type});
+		}
+		std::sort(ranges.begin(), ranges.end(), [](Range a, Range b) { return a.begin < b.begin; });
+		auto const granularity = GetApp()->GetDeviceLimits().bufferImageGranularity;
+		for (size_t i = 1; i < ranges.size(); ++i)
+		{
+			auto const& a = ranges[i - 1];
+			auto const& b = ranges[i];
+			if (a.end > b.begin || (a.type != b.type && (a.end - 1) / granularity == b.begin / granularity))
+			{
+				CA_LOG_ERR("Unsafe Vulkan single-pool placement");
+				return false;
+			}
+		}
+
 		for (auto const& [id, localResource] : m_LocalResources)
 		{
 			ManagedGPUResource managed{};
@@ -583,7 +624,11 @@ namespace graphics_backend
 				FillBufferCreateInfo(localResource, bufferInfo);
 
 				vk::Buffer rawBuffer;
-				try { rawBuffer = device.createBuffer(bufferInfo, nullptr); }
+				try
+				{
+					rawBuffer = device.createBuffer(bufferInfo, nullptr);
+					GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(rawBuffer)));
+				}
 				catch (vk::SystemError const& e) {
 					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create buffer: {}", e.what());
 					return false;
@@ -646,7 +691,11 @@ namespace graphics_backend
 				FillImageCreateInfo(localResource, imageInfo);
 
 				vk::Image rawImage;
-				try { rawImage = device.createImage(imageInfo, nullptr); }
+				try
+				{
+					rawImage = device.createImage(imageInfo, nullptr);
+					GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(rawImage)));
+				}
 				catch (vk::SystemError const& e) {
 					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create image: {}", e.what());
 					return false;
@@ -780,7 +829,11 @@ namespace graphics_backend
 				vk::BufferCreateInfo bufferInfo{};
 				FillBufferCreateInfo(localResource, bufferInfo);
 
-				try { managed.buffer = device.createBuffer(bufferInfo, nullptr); }
+				try
+				{
+					managed.buffer = device.createBuffer(bufferInfo, nullptr);
+					GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(managed.buffer)));
+				}
 				catch (vk::SystemError const& e) {
 					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create buffer in Phase 2: {}", e.what());
 					return false;
@@ -791,7 +844,7 @@ namespace graphics_backend
 				{
 					requirements = device.getBufferMemoryRequirements(managed.buffer);
 #if defined(CA_SHADER_LIFETIME_PROBES)
-					if (localResource.controlledLifetime &&
+					if (localResource.controlledPlacement &&
 						(requirements.size != virtAlloc.size ||
 						 (blockPool->blockOffset + virtAlloc.offset) % requirements.alignment != 0 ||
 						 virtAlloc.offset > blockPool->physicalSize ||
@@ -827,7 +880,11 @@ namespace graphics_backend
 				vk::ImageCreateInfo imageInfo{};
 				FillImageCreateInfo(localResource, imageInfo);
 
-				try { managed.image = device.createImage(imageInfo, nullptr); }
+				try
+				{
+					managed.image = device.createImage(imageInfo, nullptr);
+					GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=2", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(managed.image)));
+				}
 				catch (vk::SystemError const& e) {
 					CA_LOG_ERR("VulkanGraphLocalResourceManager: Failed to create image in Phase 2: {}", e.what());
 					return false;
@@ -1035,55 +1092,20 @@ namespace graphics_backend
 
 	void VulkanGraphLocalResourceManager::RegisterBufferHandle(BufferHandle const& handle, uint64_t resourceId)
 	{
-		if (handle.IsValid())
-		{
-			auto& binding = m_BufferHandleToResource[handle];
-			MarkLogicalBinding(binding, resourceId);
-			binding = resourceId;
-		}
+		if (!handle.IsIntternal() || !m_BufferHandleToResource.emplace(handle, resourceId).second)
+			throw std::logic_error("Invalid or duplicate Vulkan graph buffer");
 	}
 
 	void VulkanGraphLocalResourceManager::RegisterTextureHandle(ImageHandle const& handle, uint64_t resourceId)
 	{
-		if (handle.IsValid())
-		{
-			auto& binding = m_TextureHandleToResource[handle];
-			MarkLogicalBinding(binding, resourceId);
-			binding = resourceId;
-		}
-	}
-
-	void VulkanGraphLocalResourceManager::MarkLogicalBinding(uint64_t previous, uint64_t current) noexcept
-	{
-		if (!GetApp()->MemoryStatistics().Enabled()) return;
-		// CollectResources can materialize multiple native candidates for one graph
-		// handle. Only the last mapping identifies a logical resource.
-		if (auto const prior = m_LocalResources.find(previous); prior != m_LocalResources.end())
-			prior->second.logicalResource = false;
-		if (auto const resource = m_LocalResources.find(current); resource != m_LocalResources.end())
-			resource->second.logicalResource = true;
-	}
-
-	bool VulkanGraphLocalResourceManager::IsBufferHandleRegistered(BufferHandle const& handle) const
-	{
-		return m_BufferHandleToResource.find(handle) != m_BufferHandleToResource.end();
-	}
-
-	bool VulkanGraphLocalResourceManager::IsTextureHandleRegistered(ImageHandle const& handle) const
-	{
-		return m_TextureHandleToResource.find(handle) != m_TextureHandleToResource.end();
+		if (!handle.IsIntternal() || !m_TextureHandleToResource.emplace(handle, resourceId).second)
+			throw std::logic_error("Invalid or duplicate Vulkan graph image");
 	}
 
 	uint64_t VulkanGraphLocalResourceManager::GetBufferHandleToResource(BufferHandle const& handle) const
 	{
 		auto it = m_BufferHandleToResource.find(handle);
 		return (it != m_BufferHandleToResource.end()) ? it->second : 0;
-	}
-
-	uint64_t VulkanGraphLocalResourceManager::GetTextureHandleToResource(ImageHandle const& handle) const
-	{
-		auto it = m_TextureHandleToResource.find(handle);
-		return (it != m_TextureHandleToResource.end()) ? it->second : 0;
 	}
 
 	vk::DeviceSize VulkanGraphLocalResourceManager::GetBufferSize(BufferHandle const& handle) const

@@ -7,11 +7,11 @@ namespace graphics_backend
 	uint64_t VulkanConstantBufferManager::GetOrCreateResourceId(
 		VulkanConstantSource const* source,
 		VulkanGraphLocalResourceManager& resourceManager,
-		GPUBufferDescriptor const& desc)
+		GPUBufferDescriptor const& desc, uint32_t firstBatch)
 	{
 		return m_CBufferResources.get_or_create(source, [&](VulkanConstantSource const* inKey) -> uint64_t
 		{
-			return resourceManager.RegisterTemporaryBuffer(desc, EBufferUsage::eConstantBuffer, 0);
+			return resourceManager.RegisterTemporaryBuffer(desc, EBufferUsage::eConstantBuffer, firstBatch);
 		})->second;
 	}
 

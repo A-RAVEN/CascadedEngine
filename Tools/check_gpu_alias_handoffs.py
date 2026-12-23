@@ -11,6 +11,13 @@ import check_d3d12_graph_aliases as aliases
 from gpu_sync import Timeline, select, one, require, reject
 
 UNIT = 65536
+VK_ALL_COMMANDS = 65536
+VK_COMPUTE_SHADER = 2048
+VK_TRANSFER = 4096
+VK_MEMORY_WRITE = 65536
+VK_SHADER_WRITE = 64
+VK_TRANSFER_WRITE = 4096
+VK_UNIFORM_READ = 8
 # Per generation: byte count in units, actual accessed depth, queue.
 SHAPES = {
     "join": [(2, 0, 1), (2, 0, 2), (2, 2, 1)],
@@ -127,34 +134,44 @@ def original_dx(root, offline):
             require(result[mode] == check(mode, False), "diagnostics changed alias behavior")
     return result
 
-def dispatch_view(t, op, batch):
-    """Associate a dispatch with its two shader descriptors, not just the batched usage map."""
-    cmd = t.command(op)
-    events = t.events
-    dx = t.api == "d3d12"
-    g = op["g"]
-    if dx:
-        require(op["batch"] == batch+1, "D3D batch depth")
-    else:
-        recording = one(select(events, "record", cmd=op["cmd"], g=g), "recording")
-        require(recording["batch"] == batch and recording["q"] == cmd["q"], "Vulkan batch depth")
-    previous = [e for e in events[:t.position[id(op)]] if e.get("cmd") == op["cmd"] and e["g"] == g]
+def descriptor_context(t, op):
+    previous = [e for e in t.events[:t.position[id(op)]] if t.key(op) == (e["g"], e.get("cmd"))]
     boundary = max((i+1 for i, e in enumerate(previous) if e["tag"] == "dispatch"), default=0)
     current = previous[boundary:]
     table = one(select(current, "descriptor"), "descriptor set")["table"]
-    if dx:
+    require(table, "empty descriptor set")
+    return current, table
+
+
+def vulkan_record(t, op):
+    recording = one(select(t.events, "record", cmd=op["cmd"], g=op["g"]), "recording")
+    require(recording["q"] == t.command(op)["q"] and t.before(recording, op), "Vulkan command recording")
+    return recording
+
+
+def dispatch_view(t, op, batch):
+    """Associate a dispatch with its two shader descriptors and matching uses."""
+    cmd = t.command(op)
+    events = t.events
+    g = op["g"]
+    current, table = descriptor_context(t, op)
+    if t.api == "d3d12":
+        require(op["batch"] == batch+1, "D3D batch depth")
         bindings = select(current, "bind", kind=1)
-        require(len(bindings) == 2 and table, "SRV and UAV")
+        require(len(bindings) == 2, "SRV and UAV")
         return tuple(one(select(bindings, "bind", write=w, usage=1+w), "shader access") for w in (0, 1))
+    require(vulkan_record(t, op)["batch"] == batch, "Vulkan batch depth")
     descriptors = select(events, "storage", g=g, table=table)
-    require(len(descriptors) == 2 and table, "Vulkan storage descriptors")
+    require(len(descriptors) == 2, "Vulkan storage descriptors")
     result = {}
     for desc in descriptors:
         require(desc["offset"] == 0 and desc["size"] == (1 << 64)-1, "storage view")
         res = desc["res"]
-        access = one(select(events, "use", g=g, batch=batch, res=res, q=cmd["q"]), "storage access")
-        require(access["access"] == (96 if access["write"] else 32), "shader storage access mask")
+        access = one(select(events, "use", g=g, batch=batch, res=res, q=cmd["q"], kind=1), "storage access")
+        require(access["write"] in (0, 1) and access["access"] == (96 if access["write"] else 32),
+                "shader storage access mask")
         result[access["write"]] = one(select(events, "bind", g=g, res=res), "Vulkan resource")
+    require(set(result) == {0, 1}, "Vulkan SRV and UAV")
     return result[0], result[1]
 
 
@@ -162,8 +179,55 @@ def physical(b):
     return b["heap"], b.get("start", b.get("begin")), b["end"]
 
 
-def observed(t, data, shape, layout, reference=None):
+def versioned_vulkan(t, reference, historical):
+    # GS-04 also imports this verifier to replay its saved v1 evidence.
+    newer_trace = any(e["tag"] in ("place_mode", "uniform", "constant_copy") for e in t.events if e["g"] == 2)
+    return t.api == "vulkan" and (historical is False or historical is None and (reference is None or newer_trace))
+
+
+def exact_lifetime(t, bind, operations):
+    name = bind["obj"]
+    batches = [vulkan_record(t, op)["batch"] for op in operations]
+    first, last = min(batches), max(batches)
+    require((bind["first"], bind["last"]) == (first, last), f"recorded lifetime {name}")
+    one(select(t.events, "candidate", g=2, kind=1, obj=name, first=first), f"candidate g=2 obj={name}")
+    return first, last
+
+
+def shader_lifetime(t, bind, write, read, layout):
+    res = bind["res"]
+    # The input uploads in this fixture target persistent buffers in graph 1.
+    # Every main-graph access to a Shader temporary is either a descriptor
+    # dispatch or its buffer barrier. Cross-check that complete access set.
+    uses = select(t.events, "use", g=2, kind=1, res=res)
+    require(len(uses) == 2 and not any(e.get("src") == res or e.get("dst") == res for e in t.events
+                                      if e["g"] == 2 and e["tag"] in ("copy", "copyimage", "constant_copy")),
+            "unexpected Shader buffer access")
+    bars = select(t.events, "barrier", g=2, kind=1, res=res)
+    require(len(bars) == 2 and all(t.command(b)["q"] == t.command(write)["q"] for b in bars),
+            "unexpected Shader buffer barrier")
+    first, last = exact_lifetime(t, bind, [write, read, *bars])
+    require({(u["batch"], u["q"], u["access"], u["write"]) for u in uses} ==
+            {(first, t.command(write)["q"], 96, 1), (last, t.command(read)["q"], 32, 0)},
+            f"dispatch use mismatch g=2 obj={bind['obj']}")
+    changes = select(t.events, "alias_lifetime", g=2, obj=bind["obj"])
+    if layout != "natural":
+        chosen = one(changes, "controlled lifetime evidence")
+        require((chosen["original_first"], chosen["original_last"], chosen["first"], chosen["last"]) ==
+                (first, last, first, last), "controlled lifetime changed")
+    return first, last
+
+
+def observed(t, data, shape, layout, reference=None, *, historical=None):
     dx = t.api == "d3d12"
+    versioned = versioned_vulkan(t, reference, historical)
+    if versioned:
+        placement = one(select(t.events, "place_mode", g=2), "versioned placement evidence")
+        require(placement.get("version") == 2, "versioned placement evidence")
+        controlled = select(t.events, "alias_lifetime", g=2)
+        reserved = 0 if layout == "natural" else len(SHAPES[shape])
+        require(placement["reserved"] == reserved and len(controlled) == reserved,
+                "unexpected placement or lifetime intervention")
     require(len(select(t.events, "end", status=3, error=0)) == 3 and
             all(f"completion={phase} status=0" in data for phase in ("upload", "main", "return-direct")),
             "actual graph completion")
@@ -215,13 +279,16 @@ def observed(t, data, shape, layout, reference=None):
         require(physical(local) == physical(consumed) and local["res"] == consumed["res"], "temporary identity")
         heap, lo, hi = physical(local)
         require(heap and hi-lo == units*UNIT, "final placement")
-        if not dx:
+        first, last = depth, depth+1
+        if versioned:
+            first, last = shader_lifetime(t, local, write, read, layout)
+        elif not dx:
             require(local["last"] == depth+1 and local["first"] == (0 if layout == "natural" else depth),
                     "temporary lifetime")
             if layout != "natural":
                 one(select(t.events, "alias_lifetime", g=2, obj=local["obj"], original_first=0,
                            first=depth, last=depth+1), "controlled lifetime")
-        regions.append(Region(name, heap, lo, hi, depth, depth+1))
+        regions.append(Region(name, heap, lo, hi, first, last))
         uses[name] = write, read, local["res"]
     local_bindings = select(t.events, "bind", g=2, kind=1, **({"internal": 1} if dx else {"external": 0}))
     if layout != "natural":
@@ -234,7 +301,7 @@ def observed(t, data, shape, layout, reference=None):
             "unexpected main recording")
     return regions, uses, values
 
-def vk_original(root, offline):
+def vk_original(root, offline, *, historical=False):
     key = "memory"
     folder = root / key
     run_id = gs.read(root / "memory.json")["env"]["CASCADED_GPU_MEMORY_RUN"] if offline else secrets.token_hex(16)
@@ -242,7 +309,10 @@ def vk_original(root, offline):
                                CASCADED_GPU_MEMORY_BACKEND="vulkan", CASCADED_GPU_MEMORY_REPORT="memory.json")
     p = memory.check_samples(dict(test=memory.STATS, backend="vulkan", run=run_id, enabled=True),
                              memory.read(folder / "memory.json"))
-    metrics = memory.resources(p)["alias"]
+    metrics = memory.resources(p, historical=historical)["alias"]
+    if not historical or select(events, "candidate", g=1):
+        from gpu_vulkan_candidates import verify_original
+        verify_original(events, metrics, historical)
     require("alias outputs=4 all pixels verified" in data, "four memory witnesses")
     return metrics
 
@@ -266,9 +336,16 @@ def initial_access(t, uses, regions):
     return result
 
 
-def proof(t, old, entry, label):
+def vk_access_scope(op):
+    if op["tag"] == "constant_copy":
+        return VK_TRANSFER, VK_TRANSFER_WRITE
+    return VK_COMPUTE_SHADER, VK_SHADER_WRITE
+
+
+def proof(t, old, entry, label, *, previous_write=None):
     require(t.before(old, entry), label + " not ordered before first use")
     src, dst = t.command(old), t.command(entry)
+    dst_stage, dst_access = vk_access_scope(entry)
     if src["q"] != dst["q"]:
         for w in select(t.events, "wait", g=2, q=dst["q"], ok=1):
             if t.key(old) not in t.covers.get(id(w), ()):
@@ -276,7 +353,7 @@ def proof(t, old, entry, label):
             if t.api == "d3d12":
                 if t.position[id(w)] < t.position[id(dst)]:
                     return "queue wait"
-            elif w["stage"] & (65536 | 2048) and w["submit"] <= dst["submit"]:
+            elif w["stage"] & (VK_ALL_COMMANDS | dst_stage) and w["submit"] <= dst["submit"]:
                 return "semaphore"
         raise ValueError(label + " missing scoped wait")
     if t.api == "d3d12" and src["submit"] != dst["submit"]:
@@ -286,11 +363,17 @@ def proof(t, old, entry, label):
             continue
         if t.api == "d3d12":
             visible = b["src"] & 1 and b["dst"] & 1
-        else:
+        elif previous_write is None:
             # The predecessor ends with a read. Require execution coverage
             # of that read and global write visibility across distinct objects.
             visible = b["src"] & (65536 | 2048) and b["dst"] & (65536 | 2048) and \
                       b["before"] & (65536 | 64) and b["after"] & (65536 | 64)
+        else:
+            src_stage, src_access = vk_access_scope(previous_write)
+            visible = (b["src"] & (VK_ALL_COMMANDS | VK_COMPUTE_SHADER) and
+                       b["src"] & (VK_ALL_COMMANDS | src_stage) and b["dst"] & (VK_ALL_COMMANDS | dst_stage) and
+                       b["before"] & (VK_MEMORY_WRITE | src_access) and b["after"] & (VK_MEMORY_WRITE | dst_access) and
+                       t.before(previous_write, b))
         if visible and t.before(old, b) and t.before(b, entry):
             return "global barrier"
     raise ValueError(label + " no same-queue visibility")
@@ -326,13 +409,50 @@ def constant_history(t, regions, uses, entry):
     return extras
 
 
+def vulkan_constant_history(t, uses, entry):
+    local = select(t.events, "bind", g=2, kind=1, external=0)
+    targets = {res for _, _, res in uses.values()}
+    constants = {b["res"]: b for b in local if b["res"] not in targets}
+    require(len(local) == len(targets) + len(constants) == len({b["obj"] for b in local}),
+            "duplicate local buffer binding")
+    copies = select(t.events, "constant_copy", g=2)
+    dispatches = sorted(select(t.events, "dispatch", g=2), key=lambda op: op["pass"])
+    require(len(copies) == len(constants) == len(dispatches) and {e["dst"] for e in copies} == set(constants),
+            "constant copy coverage")
+    extras = []
+    seen = set()
+    for consumer in dispatches:
+        _, table = descriptor_context(t, consumer)
+        view = one(select(t.events, "uniform", g=2, table=table), "constant descriptor")
+        res = view["res"]
+        require(res in constants and res not in seen, "constant source identity")
+        seen.add(res)
+        bind = constants[res]
+        heap, lo, hi = physical(bind)
+        require(heap and view["offset"] == 0 and 0 < view["size"] <= hi-lo, "constant binding range")
+        upload = one(select(copies, "constant_copy", dst=res), "constant upload")
+        ready = one(select(t.events, "barrier", g=2, res=res, kind=1), "constant copy visibility")
+        require(t.key(upload) == t.key(ready) == t.key(consumer) and
+                t.before(upload, ready) and t.before(ready, consumer) and
+                ready["src"] & (VK_ALL_COMMANDS | VK_TRANSFER) and ready["dst"] & (VK_ALL_COMMANDS | VK_COMPUTE_SHADER) and
+                ready["before"] & VK_TRANSFER_WRITE and ready["after"] & VK_UNIFORM_READ and
+                ready["sfamily"] == ready["dfamily"] == 0xffffffff and
+                ready["offset"] == 0 and ready["size"] >= view["size"], "constant copy visibility")
+        first, last = exact_lifetime(t, bind, [upload, ready, consumer])
+        name = f"cb{consumer['pass']}"
+        extras.append(Region(name, heap, lo, hi, first, last))
+        entry[name] = upload
+        uses[name] = upload, consumer, res
+    return extras
+
+
 class MissingHandoff(ValueError):
     def __init__(self, a, b, x, y, reason):
         super().__init__(f"{a}->{b} [{x},{y}) {reason}")
         self.edge = a, b, x, y, reason
 
 
-def segment_paths(t, segments, uses, entry):
+def segment_paths(t, segments, uses, entry, *, versioned=False):
     # Each generation's internal write -> read visibility was checked by
     # initial_access. Compose only individually proven producer/consumer hops.
     paths = {}
@@ -343,7 +463,8 @@ def segment_paths(t, segments, uses, entry):
                     t.before(uses[a][1], entry[m]) and t.before(uses[m][1], entry[b])), None)
         if via is None:
             try:
-                paths[label] = proof(t, uses[a][1], entry[b], label)
+                paths[label] = proof(t, uses[a][1], entry[b], label,
+                                     previous_write=uses[a][0] if versioned else None)
             except ValueError as exc:
                 if not str(exc).startswith(label + " "):
                     raise
@@ -357,22 +478,86 @@ def segment_paths(t, segments, uses, entry):
     return paths
 
 
-def verify(data, events, api, shape, layout, *, reference=None):
+def vulkan_controls(t, data, shape, layout, shaders, regions, uses, entry, segments, paths):
+    events = t.events
+    sample = shaders[0]
+    _, read, res = uses[sample.name]
+    binding = one(select(events, "bind", g=2, res=res), "Shader binding")
+    last_use = one(select(events, "use", g=2, res=res, batch=vulkan_record(t, read)["batch"]), "Shader last use")
+
+    def check(changed):
+        return observed(Timeline(changed, "vulkan"), data, shape, layout, historical=False)
+
+    checks = []
+    for field, invalid, label in (("first", sample.first+1, "late Shader first use"),
+                                  ("last", sample.last-1, "premature Shader last use")):
+        changed = [dict(e, **{field: invalid}) if e is binding else e for e in events]
+        reject(lambda: check(changed), "recorded lifetime")
+        checks.append(label)
+    reject(lambda: check([e for e in events if e is not last_use]), "storage access")
+    checks.append("missing Shader last read")
+    if layout == "natural":
+        placement = one(select(events, "place_mode", g=2), "placement")
+        changed = [dict(e, reserved=1) if e is placement else e for e in events]
+        reject(lambda: check(changed), "unexpected placement or lifetime intervention")
+        checks.append("forced natural placement")
+    else:
+        lifetime = one(select(events, "alias_lifetime", g=2, obj=binding["obj"]), "controlled lifetime")
+        changed = [dict(e, original_first=sample.first+1) if e is lifetime else e for e in events]
+        reject(lambda: check(changed), "controlled lifetime changed")
+        checks.append("controlled lifetime changed")
+
+    constant = next(r for r in regions if sample.first <= r.first <= sample.last and r.name.startswith("cb"))
+    changed = replace(constant, heap=sample.heap, start=sample.start, end=sample.start+1)
+    reject(lambda: history([changed if r is constant else r for r in regions]), "live overlap")
+    checks.append("live Shader and constant overlap")
+
+    for a, b, lo, hi in segments:
+        label = f"{a}->{b} [{lo},{hi})"
+        path = paths[label]
+        if path.startswith("via "):
+            continue
+        old, start = uses[a][1], entry[b]
+        if path == "semaphore":
+            target = t.command(start)
+            cut = [w for w in select(events, "wait", g=2, q=target["q"])
+                   if t.key(old) in t.covers.get(id(w), ()) and w["submit"] <= target["submit"]]
+            reason = "not ordered"
+        else:
+            cut = [e for e in select(events, "barrier", g=2, kind=0)
+                   if t.command(e)["q"] == t.command(old)["q"] and t.before(old, e) and t.before(e, start)]
+            reason = "no same-queue visibility"
+        require(cut, "missing handoff control input")
+        damaged = Timeline([e for e in events if e not in cut], "vulkan")
+        reject(lambda: proof(damaged, old, start, label, previous_write=uses[a][0]), f"{label} {reason}")
+        checks.append(f"missing {path} {label}")
+        break
+    return checks
+
+
+def verify(data, events, api, shape, layout, *, reference=None, historical=None):
     t = Timeline(events, api)
-    regions, uses, values = observed(t, data, shape, layout, reference)
-    segments = topology(shape, layout, regions)
-    entry = initial_access(t, uses, regions)
-    if api == "d3d12" and layout == "natural":
-        regions += constant_history(t, regions, uses, entry)
-        segments = history(regions)
-    paths = segment_paths(t, segments, uses, entry)
+    versioned = versioned_vulkan(t, reference, historical)
+    if historical:
+        require(not select(events, "place_mode", g=2, version=2), "historical mode requires old evidence")
+    shaders, uses, values = observed(t, data, shape, layout, reference, historical=historical)
+    shader_segments = topology(shape, layout, shaders)
+    entry = initial_access(t, uses, shaders)
+    constants = []
+    if versioned:
+        constants = vulkan_constant_history(t, uses, entry)
+    elif api == "d3d12" and layout == "natural":
+        constants = constant_history(t, shaders, uses, entry)
+    regions = shaders + constants
+    segments = history(regions) if constants else shader_segments
+    paths = segment_paths(t, segments, uses, entry, versioned=versioned)
     checks = []
     if layout == "directed":
         if shape != "chain":
             a, b = ("B", "C") if shape == "split" else ("A", "B")
             require(not t.before(uses[a][1], uses[b][1]) and not t.before(uses[b][1], uses[a][1]),
                     "predecessor witnesses serialized")
-        checks = controls(shape, regions, segments)
+        checks = controls(shape, shaders, shader_segments)
         if shape == "split":
             # D's read happens after B/C's reads and before E's first use.
             # Neither residual owner needs an additional direct wait.
@@ -389,8 +574,9 @@ def verify(data, events, api, shape, layout, *, reference=None):
                            if b["after"] & 65536 and t.command(b)["q"] == 1
                            and t.before(old, b) and t.before(b, target)]
                 alternate = Timeline([e for e in events if e not in removed], api)
-                alt_entry = initial_access(alternate, uses, regions)
-                require(segment_paths(alternate, segments, uses, alt_entry) == paths,
+                alt_entry = {**entry, **initial_access(alternate, uses, shaders)}
+                alt_paths = segment_paths(alternate, shader_segments, uses, alt_entry, versioned=versioned)
+                require(all(paths[k] == v for k, v in alt_paths.items()),
                         "valid transitive coverage rejected")
             checks.append("B/C via D")
     if shape in ("join", "mirror") and layout != "natural":
@@ -410,9 +596,14 @@ def verify(data, events, api, shape, layout, *, reference=None):
             key = one([k for k in paths if k.startswith(a+"->C")], "conflict interval")
             reject(lambda: proof(damaged, old, start, key), key+" not ordered")
             checks.append("missing wait "+key)
-    return dict(physical=[vars(r) for r in regions], paths=paths, controls=checks,
-                waits=len(select(events, "wait", g=2)), readbacks=values,
-                submissions=len({c["submit"] for c in t.commands.values() if c["g"] == 2}))
+    result = dict(physical=[vars(r) for r in regions], paths=paths, controls=checks,
+                  waits=len(select(events, "wait", g=2)), readbacks=values,
+                  submissions=len({c["submit"] for c in t.commands.values() if c["g"] == 2}))
+    if versioned:
+        if reference is None:
+            checks.extend(vulkan_controls(t, data, shape, layout, shaders, regions, uses, entry, segments, paths))
+        result.update(lifetime_version=2, shader_overlaps=shader_segments)
+    return result
 
 
 def attachments(events, metrics, negative=True):
@@ -461,7 +652,8 @@ def attachments(events, metrics, negative=True):
             reject(lambda: attachments(changed, metrics, False), label)
     return dict(metrics=metrics, effective=[vars(r) for r in regions], overlaps=pairs)
 
-def suite(root, offline, refresh=False):
+def suite(root, offline, refresh=False, *, historical=False):
+    require(not historical or offline, "--historical requires --offline")
     if not offline:
         gs.manifest(root)
     require("CA_SHADER_LIFETIME_PROBES:BOOL=ON" in gs.read(root/"build.json")["config"], "probe build")
@@ -473,12 +665,15 @@ def suite(root, offline, refresh=False):
                 key = f"{api}-{shape}-{layout}"
                 data, events = gs.evidence(root, key, api, "TestSyncAlias", offline,
                                            CASCADED_GS_SHAPE=shape, CASCADED_GS_LAYOUT=layout)
-                run = result[key] = verify(data, events, api, shape, layout)
+                run = result[key] = verify(data, events, api, shape, layout, historical=historical)
                 if control is None:
                     control = run["readbacks"]
                 require(control == run["readbacks"], "layout changed output")
                 print(key, len(run["paths"]), "segments", run["waits"], "waits", flush=True)
-    metrics = vk_original(root, offline)
+    if not historical:
+        require(any(result[f"vulkan-{shape}-natural"]["shader_overlaps"] for shape in SHAPES),
+                "no natural Vulkan Shader temporary reuse")
+    metrics = vk_original(root, offline, historical=historical)
     result["memory"] = attachments(gs.inspect(root/"memory")[1], metrics)
     data, events = gs.evidence(root, "split", "d3d12", "TestBufferSplit", offline)
     base.validate_split(events)
@@ -493,6 +688,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--historical", action="store_true", help="recheck old traces with the original predicates")
     parser.add_argument("--refresh-summary", action="store_true", help="write a new summary after rechecking saved traces")
     args = parser.parse_args()
-    suite(args.results, args.offline, args.refresh_summary)
+    suite(args.results, args.offline, args.refresh_summary, historical=args.historical)

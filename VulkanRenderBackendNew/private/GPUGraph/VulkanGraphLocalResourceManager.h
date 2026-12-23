@@ -30,7 +30,7 @@ namespace graphics_backend
 		bool concurrentBuffer = false;
 		bool logicalResource = true;
 #if defined(CA_SHADER_LIFETIME_PROBES)
-		bool controlledLifetime = false;
+		bool controlledPlacement = false;
 #endif
 	};
 
@@ -69,7 +69,7 @@ namespace graphics_backend
 		// Mark resource usage for a batch
 		void MarkResourceUse(uint64_t resourceId, uint32_t batchIndex);
 #if defined(CA_SHADER_LIFETIME_PROBES)
-		void SetShaderBufferLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch);
+		void SelectControlledPlacement(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch);
 #endif
 		void ShareBufferBetweenQueues(uint64_t resourceId, uint32_t graphicsFamily, uint32_t computeFamily);
 
@@ -90,19 +90,7 @@ namespace graphics_backend
 		void RegisterBufferHandle(BufferHandle const& handle, uint64_t resourceId);
 		void RegisterTextureHandle(ImageHandle const& handle, uint64_t resourceId);
 
-		// Insert-only guard: whether a handle is ALREADY mapped to a resource. Used by the
-		// top-level graph-resource Foreach so it never clobbers a per-pass registration that
-		// carries the correct (vertex/index/attachment/sampled) usage.
-		bool IsBufferHandleRegistered(BufferHandle const& handle) const;
-		bool IsTextureHandleRegistered(ImageHandle const& handle) const;
-
-		// Reverse lookup: resourceId for a registered handle, or 0 if not registered. D-B uses
-		// this (after BuildResourceUsageRanges fills m_*Lifetimes) to extend each graph resource's
-		// firstUseBatch/lastUseBatch with MarkResourceUse, so aliasing no longer relies on the
-		// hardcoded batch 0 from the top-level Foreach. External/Backbuffer handles aren't mapped,
-		// so they return 0 and are skipped (they're never aliased).
 		uint64_t GetBufferHandleToResource(BufferHandle const& handle) const;
-		uint64_t GetTextureHandleToResource(ImageHandle const& handle) const;
 
 		// Get buffer/texture by handle (looks up registered handles, falls back to external)
 		vk::Buffer GetBuffer(BufferHandle const& handle) const;
@@ -140,7 +128,6 @@ namespace graphics_backend
 		bool BindResourcesToPhysicalMemory();
 		void RecordAliasBinding(GraphLocalResource const& resource, VmaAllocation allocation,
 			uint32_t memoryType, uint64_t offset, vk::MemoryRequirements const& requirements) noexcept;
-		void MarkLogicalBinding(uint64_t previous, uint64_t current) noexcept;
 
 		castl::unordered_map<uint64_t, GraphLocalResource> m_LocalResources;
 		castl::unordered_map<uint64_t, ManagedGPUResource> m_Resources;

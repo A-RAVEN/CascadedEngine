@@ -38,8 +38,8 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <small>CASCADED ENGINE　 /　 GM-02 ＋ GM-06</small>
 <h1>小 Buffer 如何安全共用显存</h1>
 <p>先解决 D3D12 持久小 Buffer 的分配浪费。上层继续创建独立对象，后端为每个对象划定固定区间。<strong>读写能否同时执行，由图执行器结合物理资源约束判断。</strong> Vulkan 暂保留独立 Buffer，优先清理重复登记。</p>
-<p>2026 年 12 月 23 日更新。GM-02A 实测覆盖两端持久目标的创建、更新、释放和再填。GM-06 的共享页和整页同步仍在设计阶段。</p>
-<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#views">描述符回收</a><a href="#transient">临时堆留存</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
+<p>2026 年 12 月 24 日更新。GM-02A 实测覆盖两端持久目标的创建、更新、释放和再填。GM-06 的共享页和整页同步仍在设计阶段。</p>
+<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#views">描述符回收</a><a href="#transient">临时堆留存</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 临时资源</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
 </header>
 <section id="baseline">
 <h2>01　GM-02 · 80,000 字节去了哪里</h2>
@@ -153,16 +153,26 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <aside><strong>首批只评估单元素 80 B 的对象参数。</strong> 限定 D3D12 直建、只读结构化、允许上传。若每个槽只需 80 B，64 KiB 可放 819 条，余 16 B。1,000 条同时存活至少需两页，若保留到 2,500 条则至少需四页。这里假设紧密排列，未计其他对齐与空闲限制。暂不推广到相机、顶点、索引或所有小 Buffer。Vulkan 这组数据没有显示合并带来目标分配量下降。</aside>
 </section>
 <section id="vk">
-<h2>02　Vulkan 的 15 次绑定从哪里来</h2>
-<p>沿 GM-01 的别名场景逐次追踪登记。先清空第一张中间图，随后 4 次画到外部输出、3 次传到下一张中间图。7 次绘制都使用同一个图内顶点 Buffer。</p>
+<h2>02　Vulkan 图内绑定从 15 次减到 5 次</h2>
+<p>GM-02B 重放了 GM-01 的同一张图。下表还原旧版多余的 10 次登记。先清空第一张中间图，随后 4 次画到外部输出、3 次传到下一张中间图。7 次绘制都使用同一个图内顶点 Buffer。</p>
 <table><thead><tr><th>登记来源</th><th>候选</th><th>图内有效</th><th>多余候选如何产生</th></tr></thead>
 <tbody>
 <tr><td>中间纹理</td><td>4</td><td>4</td><td>首次清空与 3 次中间输出，各写入不同的图内附件。</td></tr>
 <tr><td>顶点 Buffer</td><td>7</td><td>1</td><td>每次绘制先分配新编号，同一句柄的映射被改写 6 次。原编号仍留在候选表里。</td></tr>
 <tr><td>外部输出</td><td>4</td><td>0</td><td>先注册临时纹理，随后才判断是否为图内句柄。实际输出使用原有外部纹理，这 4 项没有对应的图内句柄。</td></tr>
 </tbody></table>
-<p>绑定阶段遍历所有已有虚拟分配的候选，统计标记只改变记账。因此 10 项中有 6 项被覆盖、4 项从未映射。别名块可以复用，<strong>不能把 10 个对象的尺寸相加当作可节约的显存</strong>。现有快照缺少移除候选后的对照，尚不能量化块容量下降。</p>
-<p>建议在收集时先区分归属。外部对象只参与访问跟踪，图内对象按句柄合并用途，再根据排序后的首次与末次使用登记一次。保留着色器独占引用、深度附件、上传和最终读取的用途。绑定阶段仍需处理早期已结束生命周期的对象。独立比较原生创建数、虚拟范围、物理块增量与四张输出的逐像素结果。</p>
+<p>现在只为图内句柄合并用途，排程完成后登记一次。顶点从第 0 批上传到第 4 批最后一次读取，旧版误计到了第 7 批。四张外部纹理继续使用原对象。七次绘制的顶点绑定一致，四张输出逐像素通过。</p>
+<table><thead><tr><th>同一张图</th><th>修复前</th><th>GM-02B</th></tr></thead><tbody>
+<tr><td>查询需求的临时创建及销毁</td><td>各 15 次</td><td>各 5 次</td></tr>
+<tr><td>正式创建及绑定</td><td>各 15 次，10 个未引用</td><td>各 5 次，全部使用</td></tr>
+<tr><td>图内两笔物理分配合计</td><td>49,280 B</td><td>49,216 B</td></tr>
+<tr><td>虚拟地址规划容量</td><td>512 MiB</td><td>512 MiB</td></tr>
+<tr><td>独立上传分配 / 分配器块容量增量</td><td>64 / 96 MiB</td><td>64 / 96 MiB</td></tr>
+</tbody></table>
+<p><strong>减少的是对象管理工作，图内分配只少了 64 B。</strong> 分配器可在已有块里复用字节，虚拟容量也不等于显存占用。</p>
+<h3>复用恢复后，多等了多少次</h3>
+<p>五代计算任务各用一个 128 KiB 临时 Buffer，交替走图形和计算队列。现在五代自然落到同一段内存，逐代读回正确。两种版本均提交 19 次，图内队列等待从 1 条增到 16 条，全局内存屏障从 30 条增到 219 条。常量也会复用，部分屏障可能重复。这组数据只说明同步指令数量，不能推算帧耗时。</p>
+<p>另一个图让同一次 Dispatch 读 A 写 B，再读 B 写 C。三个 256 KiB 区间在同时使用时互不覆盖。三个外部见证各读回 65,536 个整数，分别等于原值加 34、51 和 68。</p>
 </section>
 <section id="plan">
 <h2>03　GM-06 · 从哪种 Buffer 开始</h2>
@@ -232,10 +242,10 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <tr><td>能否安全复用</td><td>沿用 TestOrdinaryGraphRetirement 和 TestDeferredGraphTransfers 的持有与读回观察，区分旧图仍在使用、最后使用完成、释放区间、同位置新代。另核查未提交回滚、信号失败隔离、关停与重建路径。</td></tr>
 <tr><td>是否值得启用</td><td>同一场景在关闭 Tight Alignment 下对照独立分配与共享分配。记录原生分配量、块容量、空页留存、视图数、复制与屏障数、额外等待及 CPU 耗时。分别报告静态、局部更新和全体移动，不能将单个大 Buffer 的对照数字当成实装收益。</td></tr>
 </tbody></table>
-<h3>五项提案的实施顺序</h3>
+<h3>实施顺序</h3>
 <ol>
 <li><b>GM-02A</b>　已完成双后端生命周期对照。GM-08A 已修复持久描述符回收，GM-08B 已验证同槽重置和主堆复用。</li>
-<li><b>GM-02B</b>　消除 Vulkan 图内重复登记，核对原生绑定数和真实分配。</li>
+<li><b>GM-02B</b>　已消除 Vulkan 图内重复登记并恢复自然复用。GM-02C 审计放置和回退，GM-02D 统一规划并核对同步开销。</li>
 <li><b>GM-06A</b>　分离 D3D12 物理存储和逻辑范围，保留一对一分配。</li>
 <li><b>GM-06B</b>　实现整资源同步。用受控的同页、异页输入检查实际规划器，生产分配仍保持独占。</li>
 <li><b>GM-06C</b>　用 D3D12MA 的 VirtualBlock 管理页内区间，从 64 KiB 候选页开始评估。按元素分配并换算为字节偏移，避免把 80 B 步长直接当作二次幂对齐值。验证真实共页的渲染、等待、回收和收益。</li>

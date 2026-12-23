@@ -15054,6 +15054,7 @@ namespace
 #include "SyncQueues.inc"
 #include "SyncLifetime.inc"
 #include "SyncAlias.inc"
+#include "VulkanLocalChain.inc"
 #include "SyncReplay.inc"
 #endif
 #include "ExternalTextureTest.inc"
@@ -24942,6 +24943,7 @@ CASE(TestBufferSplit, false, false, false)
 CASE(TestSyncQueues, false, false, false)
 CASE(TestSyncLifetime, false, false, false)
 CASE(TestSyncAlias, false, false, false)
+CASE(TestVulkanLocalChain, false, false, false)
 CASE(TestSyncReplay, false, false, false)
 CASE(TestGraphAlias, false, false, false)
 #endif
@@ -25292,7 +25294,9 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool const syncFixture = testName == "TestTransientRetention" || testName == "TestSyncQueues" || testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestSyncReplay";
+    bool const syncFixture = testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
+        testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
+        testName == "TestSyncReplay";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
         || testName == "TestBufferViews")
     {

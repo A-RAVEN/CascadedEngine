@@ -363,11 +363,7 @@ namespace graphics_backend
 		void RegisterComputeResources(GPUGraph const& graph);
 		void RegisterCBufferUsageStates(GPUGraph const& graph);
 		void RegisterCBufferForAliasing(GPUGraph const& graph);
-		// D-B: after BuildResourceUsageRanges fills m_*Lifetimes, extend every graph resource's
-		// firstUseBatch/lastUseBatch from its real lifetime (head/end of states) so aliasing no
-		// longer relies on the hardcoded batch 0 from the top-level Foreach. Requires the
-		// Get*HandleToResource accessors to map handle→resourceId.
-		void ExtendGraphResourceLifetimes();
+		void RegisterGraphResources(GPUGraph const& graph);
 		// Place the memory dependency at the later alias's first use.
 		void AddAliasedResourceMemoryDependencies();
 
@@ -479,12 +475,9 @@ namespace graphics_backend
 		// different per-pass structs get distinct instances (fixes the IMGUI multi-window offset).
 		castl::unordered_map<VulkanShaderResourceSet, castl::shared_ptr<VulkanResourceBindingInstance>> m_ShaderResourceInstances;
 
-		// Handle→shader-binding-usage maps (built by BuildShaderUsageMaps from binding instances).
-		// CollectResources ORs these into every registration site so a graph resource that is
-		// bound by a shader (storage buffer / sampled image) carries the correct usage even if
-		// it ALSO plays a per-pass role (vertex/index/attachment) that alone would miss it.
-		castl::unordered_map<BufferHandle, EBufferUsageFlags> m_BufferShaderUsage;
-		castl::unordered_map<ImageHandle, ETextureAccessTypeFlags> m_ImageShaderUsage;
+		// Union of all usages collected before the graph-local objects are created.
+		castl::unordered_map<BufferHandle, EBufferUsageFlags> m_BufferUsage;
+		castl::unordered_map<ImageHandle, ETextureAccessTypeFlags> m_ImageUsage;
 
 		// Current graph
 		castl::shared_ptr<GPUGraph> m_CurrentGraph;

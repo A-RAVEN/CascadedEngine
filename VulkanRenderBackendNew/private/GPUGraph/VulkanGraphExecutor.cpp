@@ -237,7 +237,7 @@ namespace graphics_backend
 		case ImageHandle::ImageType::Internal:
 		{
 			GPUTextureDescriptor const* pdesc = graph.GetImageManager().GetDescriptor(image.GetKey());
-			CA_ASSERT_BREAK(pdesc != nullptr, "Internal Image Not Registered");
+			if (!pdesc) throw std::invalid_argument("Internal Image Not Registered");
 			return *pdesc;
 		}
 		default:
@@ -255,7 +255,7 @@ namespace graphics_backend
 		case BufferHandle::BufferType::Internal:
 		{
 			GPUBufferDescriptor const* pdesc = graph.GetBufferManager().GetDescriptor(buffer.GetKey());
-			CA_ASSERT_BREAK(pdesc != nullptr, "Internal Buffer Not Registered");
+			if (!pdesc) throw std::invalid_argument("Internal Buffer Not Registered");
 			return *pdesc;
 		}
 		default:
@@ -830,10 +830,7 @@ namespace graphics_backend
 		if (m_Submission.deferred)
 			m_RecordedFramebuffers.reserve(graph->GetRenderPasses().size());
 
-		// D-B: extend graph-resource lifetimes from real use (head/end of states) so aliasing no
-		// longer hardcodes batch 0. Must run AFTER BuildResourceUsageRanges (states populated) and
-		// BEFORE AllocateAliasedResources (Phase 4.5).
-		ExtendGraphResourceLifetimes();
+		RegisterGraphResources(*graph);
 
 		// Phase 4: Register CBuffer resources for aliasing
 		RegisterCBufferForAliasing(*graph);
@@ -1001,8 +998,8 @@ namespace graphics_backend
 
 	void VulkanGraphExecutor::BuildShaderUsageMaps()
 	{
-		m_BufferShaderUsage.clear();
-		m_ImageShaderUsage.clear();
+		m_BufferUsage.clear();
+		m_ImageUsage.clear();
 
 		for (auto& [resourceSet, instance] : m_ShaderResourceInstances)
 		{
@@ -1013,7 +1010,7 @@ namespace graphics_backend
 				EBufferUsageFlags usage = (binding.resourceUsages == EResourceUsage::eShaderUnorderedAccess)
 					? EBufferUsage::eUnorderedAccess : EBufferUsage::eStructuredBuffer;
 				for (auto const& handle : binding.bindings)
-					m_BufferShaderUsage[handle] |= usage;
+					if (handle.IsIntternal()) m_BufferUsage[handle] |= usage;
 			}
 
 			for (auto const& binding : instance->GetImageBindings())
@@ -1021,7 +1018,7 @@ namespace graphics_backend
 				ETextureAccessTypeFlags access = (binding.resourceUsages == EResourceUsage::eShaderUnorderedAccess)
 					? ETextureAccessType::eUnorderedAccess : ETextureAccessType::eSampled;
 				for (auto const& [handle, view] : binding.bindings)
-					m_ImageShaderUsage[handle] |= access;
+					if (handle.IsIntternal()) m_ImageUsage[handle] |= access;
 			}
 		}
 	}
@@ -1065,33 +1062,26 @@ namespace graphics_backend
 		}
 	}
 
-	void VulkanGraphExecutor::ExtendGraphResourceLifetimes()
+	void VulkanGraphExecutor::RegisterGraphResources(GPUGraph const& graph)
 	{
-		// D-B: after BuildResourceUsageRanges fills m_*Lifetimes, extend every registered graph
-		// resource's firstUseBatch/lastUseBatch from its REAL lifetime (head/end of states) instead
-		// of the hardcoded batch 0 from the top-level Foreach. This lets aliasing keep the resource
-		// alive across its true batch span (禁止提前释放/复用) and binds it correctly.
-		//
-		// Handle→resourceId: only possible via the Get*HandleToResource accessors (the executor has
-		// no handle→resourceId map; resourceId is a discarded local in the top-level Foreach).
-		// Guard: a lifetime entry can only exist if it was Expanded (non-empty states), but a
-		// defensive states.empty() skip mirrors the cbuffer precedent at cpp:683 and avoids
-		// front()/back() on an empty vector. External/Backbuffer handles map to 0 → skipped
-		// (they're never aliased, only barriered).
+		// One lifetime per full handle. Only the scheduled operations determine the
+		// inclusive interval; pass IDs from different passes are unrelated.
 		for (auto const& [image, usageRange] : m_ImageLifetimes)
 		{
-			if (usageRange.states.empty()) continue;
-			uint64_t resourceId = m_LocalResourceManager.GetTextureHandleToResource(image);
-			if (resourceId == 0) continue;
-			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.front().batchID);
+			if (!image.IsIntternal() || usageRange.states.empty()) continue;
+			auto const resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
+				GetDescriptor(graph, image), m_ImageUsage.at(image), usageRange.states.front().batchID);
+			m_LocalResourceManager.RegisterTextureHandle(image, resourceId);
 			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.back().batchID);
 		}
 
 		for (auto const& [buffer, usageRange] : m_BufferLifetimes)
 		{
-			if (usageRange.states.empty()) continue;
-			uint64_t resourceId = m_LocalResourceManager.GetBufferHandleToResource(buffer);
-			if (resourceId == 0) continue;
+			if (!buffer.IsIntternal() || usageRange.states.empty()) continue;
+			auto const resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(
+				GetDescriptor(graph, buffer), m_BufferUsage.at(buffer), usageRange.states.front().batchID);
+			m_LocalResourceManager.RegisterBufferHandle(buffer, resourceId);
+			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.back().batchID);
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			if (gs_layout::enabled() && buffer.GetType() == BufferHandle::BufferType::Internal
 				&& m_LocalResourceManager.GetBufferSize(buffer) >= 2 * 65536)
@@ -1127,12 +1117,9 @@ namespace graphics_backend
 					if (bindingCount != 1)
 						throw std::runtime_error("GS03 expected exactly one dispatch binding per temporary-buffer use");
 				}
-				m_LocalResourceManager.SetShaderBufferLifetime(resourceId, first.batchID, last.batchID);
-				continue;
+				m_LocalResourceManager.SelectControlledPlacement(resourceId, first.batchID, last.batchID);
 			}
 #endif
-			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.front().batchID);
-			m_LocalResourceManager.MarkResourceUse(resourceId, usageRange.states.back().batchID);
 		}
 	}
 
@@ -1207,22 +1194,16 @@ namespace graphics_backend
 					throw std::invalid_argument(std::string(cbuffer.bindingInfo.cbufferStructName.c_str()) + " invalid Vulkan uniform buffer range");
 				GPUBufferDescriptor desc = GPUBufferDescriptor::Create(1, static_cast<uint32_t>(bufferSize));
 
-				uint64_t resourceId = m_ConstantBufferManager.GetOrCreateResourceId(
-					pStruct, m_LocalResourceManager, desc);
-
 				auto lifetimeIt = m_CBufferLifetimes.find(pStruct);
-				if (lifetimeIt != m_CBufferLifetimes.end())
-				{
-					auto const& lifeTime = lifetimeIt->second.lifeTime;
-					auto const both = EGPUQueueTypeFlags(EGPUQueueType::eDirect) | EGPUQueueType::eCompute;
-					if (lifetimeIt->second.queueTypes == both)
-						m_LocalResourceManager.ShareBufferBetweenQueues(resourceId, m_GraphicsQueueFamily, m_ComputeQueueFamily);
-					if (!lifeTime.empty())
-					{
-						m_LocalResourceManager.MarkResourceUse(resourceId, *lifeTime.begin());
-						m_LocalResourceManager.MarkResourceUse(resourceId, *lifeTime.rbegin());
-					}
-				}
+				if (lifetimeIt == m_CBufferLifetimes.end() || lifetimeIt->second.lifeTime.empty())
+					throw std::invalid_argument("Missing Vulkan constant lifetime");
+				auto const& lifetime = lifetimeIt->second;
+				auto const resourceId = m_ConstantBufferManager.GetOrCreateResourceId(
+					pStruct, m_LocalResourceManager, desc, *lifetime.lifeTime.begin());
+				auto const both = EGPUQueueTypeFlags(EGPUQueueType::eDirect) | EGPUQueueType::eCompute;
+				if (lifetime.queueTypes == both)
+					m_LocalResourceManager.ShareBufferBetweenQueues(resourceId, m_GraphicsQueueFamily, m_ComputeQueueFamily);
+				m_LocalResourceManager.MarkResourceUse(resourceId, *lifetime.lifeTime.rbegin());
 			}
 		}
 	}
@@ -1309,17 +1290,9 @@ namespace graphics_backend
 			int attachmentID = 0;
 			for (auto& attachment : renderPass.GetAttachments())
 			{
-				auto descriptor = GetDescriptor(graph, attachment);
-				// Depth attachments must carry DEPTH_STENCIL usage (not COLOR): a depth image
-				// registered with only eRT (-> VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) is invalid as
-				// a depth target — barriers/renderpass want DEPTH_STENCIL_ATTACHMENT_OPTIMAL and
-				// validation flags 01209/01758/02633/08931 once the image is actually BOUND
-				// (previously masked by 缺口 C binding gap; D-C bind-all exposed it).
 				ETextureAccessTypeFlags attachmentAccess = (attachmentID == renderPass.GetDepthAttachmentIndex())
 					? ETextureAccessType::eDepthStencil : ETextureAccessType::eRT;
-				uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
-					descriptor, (attachmentAccess | m_ImageShaderUsage[attachment]), static_cast<uint32_t>(passID), false);
-				if (attachment.IsIntternal()) m_LocalResourceManager.RegisterTextureHandle(attachment, resourceId);
+				if (attachment.IsIntternal()) m_ImageUsage[attachment] |= attachmentAccess;
 
 				if (attachmentID == renderPass.GetDepthAttachmentIndex())
 				{
@@ -1347,10 +1320,7 @@ namespace graphics_backend
 					if (drawcall.GetDrawInfo().drawIndexed)
 					{
 						auto& indexBuffer = drawcall.GetIndexBuffer().indexBufferHandle;
-						auto descriptor = GetDescriptor(graph, indexBuffer);
-						uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(
-							descriptor, (EBufferUsageFlags(EBufferUsage::eIndexBuffer) | m_BufferShaderUsage[indexBuffer]), static_cast<uint32_t>(passID), false);
-						if (indexBuffer.IsIntternal()) m_LocalResourceManager.RegisterBufferHandle(indexBuffer, resourceId);
+						if (indexBuffer.IsIntternal()) m_BufferUsage[indexBuffer] |= EBufferUsage::eIndexBuffer;
 						passRWState.SetBufferRWState(indexBuffer,
 							vk::PipelineStageFlagBits::eVertexInput,
 							vk::AccessFlagBits::eIndexRead, EGPUQueueType::eDirect);
@@ -1359,10 +1329,7 @@ namespace graphics_backend
 					for (auto& vertBuf : drawcall.GetVertexBuffers())
 					{
 						auto& vertBuffer = vertBuf.second;
-						auto descriptor = GetDescriptor(graph, vertBuffer);
-						uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(
-							descriptor, (EBufferUsageFlags(EBufferUsage::eVertexBuffer) | m_BufferShaderUsage[vertBuffer]), static_cast<uint32_t>(passID), false);
-						if (vertBuffer.IsIntternal()) m_LocalResourceManager.RegisterBufferHandle(vertBuffer, resourceId);
+						if (vertBuffer.IsIntternal()) m_BufferUsage[vertBuffer] |= EBufferUsage::eVertexBuffer;
 						passRWState.SetBufferRWState(vertBuffer,
 							vk::PipelineStageFlagBits::eVertexInput,
 							vk::AccessFlagBits::eVertexAttributeRead, EGPUQueueType::eDirect);
@@ -1378,6 +1345,7 @@ namespace graphics_backend
 
 			for (auto const& copy : transferPass.m_ExternalTextureTransfers)
 			{
+				if (copy.target.IsValid() && copy.target.IsIntternal()) m_ImageUsage[copy.target] |= ETextureAccessType::eTransferDst;
 				if (copy.target.IsValid())
 					passRWState.SetImageRWState(copy.target, vk::PipelineStageFlagBits::eTransfer,
 						vk::AccessFlagBits::eTransferWrite, vk::ImageLayout::eTransferDstOptimal, EGPUQueueType::eDirect);
@@ -1386,6 +1354,7 @@ namespace graphics_backend
 			for (auto& bufferWrites : transferPass.m_BufferDataUploads)
 			{
 				auto& uploadBuffer = bufferWrites.first;
+				if (uploadBuffer.IsIntternal()) m_BufferUsage[uploadBuffer] |= EBufferUsage::eDataDst;
 				passRWState.SetBufferRWState(uploadBuffer,
 					vk::PipelineStageFlagBits::eTransfer,
 					vk::AccessFlagBits::eTransferWrite, EGPUQueueType::eDirect);
@@ -1393,10 +1362,8 @@ namespace graphics_backend
 
 			for (auto& imgWrites : transferPass.m_ImageDataUploads)
 			{
-				auto descriptor = GetDescriptor(graph, imgWrites.first);
-				uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
-					descriptor, m_ImageShaderUsage[imgWrites.first], static_cast<uint32_t>(passID), false);
-				if (imgWrites.first.IsIntternal()) m_LocalResourceManager.RegisterTextureHandle(imgWrites.first, resourceId);
+				if (imgWrites.first.IsIntternal())
+					m_ImageUsage[imgWrites.first] |= ETextureAccessTypeFlags(ETextureAccessType::eTransferDst) | ETextureAccessType::eSampled;
 				// F35: the tracked layout must match what RecordTransferPass actually leaves
 				// the image in — its final inline transition ends at
 				// VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (not TRANSFER_DST_OPTIMAL).
@@ -1411,10 +1378,7 @@ namespace graphics_backend
 		{
 			for (auto& img : graph.GetFinalizePass().m_ImageUsages)
 			{
-				auto descriptor = GetDescriptor(graph, img.first);
-				uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(
-					descriptor, (img.second | m_ImageShaderUsage[img.first]), static_cast<uint32_t>(m_ExecutionBatches.size()), false);
-				if (img.first.IsIntternal()) m_LocalResourceManager.RegisterTextureHandle(img.first, resourceId);
+				if (img.first.IsIntternal()) m_ImageUsage[img.first] |= img.second | ETextureAccessType::eSampled;
 				m_FinalizePassRWState.SetImageRWState(img.first,
 					vk::PipelineStageFlagBits::eFragmentShader,
 					vk::AccessFlagBits::eShaderRead,
@@ -1429,32 +1393,6 @@ namespace graphics_backend
 			}
 		}
 
-		graph.GetBufferManager().Foreach([&](ResourceHandleKeyData const& handleKey, auto& desc)
-		{
-			BufferHandle handle(handleKey);
-			// D1: register the Handle so a shader-bound graph buffer resolves to the BOUND
-			// resource (not a late BuildResources fallback). D3: OR in shader-binding usage so a
-			// structured/RW buffer carries STORAGE_BUFFER_BIT. Insert-only: never clobber a
-			// per-pass (vertex/index/attachment) registration that carries correct usage.
-			// D1 补全: skip handles ALREADY registered per-pass — never call RegisterTemporaryBuffer
-			// again (which would create a duplicate orphan resource that D-C "bind all" would bind
-			// as an extra VkObject / fragment the VirtualBlock plan). The per-pass registration
-			// already placed it in m_LocalResources with the correct usage + batch.
-			if (handle.IsIntternal() && m_LocalResourceManager.IsBufferHandleRegistered(handle))
-				return;
-			uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryBuffer(desc, m_BufferShaderUsage[handle], 0);
-			if (handle.IsIntternal())
-				m_LocalResourceManager.RegisterBufferHandle(handle, resourceId);
-		});
-		graph.GetImageManager().Foreach([&](ResourceHandleKeyData const& handleKey, auto& desc)
-		{
-			ImageHandle handle(handleKey);
-			if (handle.IsIntternal() && m_LocalResourceManager.IsTextureHandleRegistered(handle))
-				return;
-			uint64_t resourceId = m_LocalResourceManager.RegisterTemporaryTexture(desc, m_ImageShaderUsage[handle], 0);
-			if (handle.IsIntternal())
-				m_LocalResourceManager.RegisterTextureHandle(handle, resourceId);
-		});
 	}
 
 	void VulkanGraphExecutor::CollectShaderBindings(GPUGraph const& graph)
@@ -1765,8 +1703,9 @@ namespace graphics_backend
 			{
 				auto& access = image.GetTexturePtr<VulkanTexture>()->GraphAccess();
 				TrackExternalAccess(access, cachedState, usageRanges);
-				GS_EVENT("bind res=%llu obj=%llu kind=2 external=1",
-					gs_trace::id(static_cast<VkImage>(m_LocalResourceManager.GetTexture(image))), gs_trace::id(&access));
+				GS_EVENT("bind res=%llu obj=%llu kind=2 external=1 view=%llu",
+					gs_trace::id(static_cast<VkImage>(image.GetTexturePtr<VulkanTexture>()->GetImage())), gs_trace::id(&access),
+					gs_trace::id(static_cast<VkImageView>(image.GetTexturePtr<VulkanTexture>()->GetImageView())));
 			}
 			else if (image.GetType() == ImageHandle::ImageType::Backbuffer)
 				TrackExternalAccess(image.GetWindowPtr<VulkanWindowHandle>()->CurrentImageAccess(), cachedState, usageRanges);
@@ -2625,6 +2564,7 @@ namespace graphics_backend
 				copyRegion.dstOffset = 0;
 				copyRegion.size = bufferSize;
 				targetCmdBuf.copyBuffer(stagingAlloc.buffer, gpuBuffer, 1, &copyRegion);
+				GS_EVENT("constant_copy cmd=%llu dst=%llu", gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)), gs_trace::id(static_cast<VkBuffer>(gpuBuffer)));
 
 				vk::BufferMemoryBarrier barrier{};
 				barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
@@ -2844,6 +2784,16 @@ namespace graphics_backend
 			return castl::string(role) + GetRenderPassTimingName(graph, rasterPassID);
 		});
 		cmdBuf.beginRenderPass(renderPassBegin, vk::SubpassContents::eInline);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		for (size_t i = 0; i < attachments.size(); ++i)
+		{
+			auto const& handle = attachments[i];
+			auto* texture = handle.GetType() == ImageHandle::ImageType::External ? handle.GetTexturePtr<VulkanTexture>() : nullptr;
+			GS_EVENT("attachment cmd=%llu res=%llu slot=%u view=%llu owner=%llu", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)),
+				gs_trace::id(static_cast<VkImage>(m_LocalResourceManager.GetTexture(handle))), unsigned(i),
+				gs_trace::id(static_cast<VkImageView>(attachmentViews[i])), gs_trace::id(texture ? &texture->GraphAccess() : nullptr));
+		}
+#endif
 
 		for (size_t batchID = 0; batchID < rasterPass.GetDrawCallBatches().size(); ++batchID)
 		{
@@ -2909,6 +2859,7 @@ namespace graphics_backend
 						if (!buffer) continue;
 						vk::DeviceSize zero = 0;
 						cmdBuf.bindVertexBuffers(static_cast<uint32_t>(oi), buffer, zero);
+						GS_EVENT("vertex cmd=%llu res=%llu", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), gs_trace::id(static_cast<VkBuffer>(buffer)));
 					}
 					// Fallback: streams registered after pipeline build (absent from the
 					// order) append after the ordered slots, in map order.
@@ -2925,6 +2876,7 @@ namespace graphics_backend
 						if (!buffer) continue;
 						vk::DeviceSize zero = 0;
 						cmdBuf.bindVertexBuffers(fallbackBinding, buffer, zero);
+						GS_EVENT("vertex cmd=%llu res=%llu", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), gs_trace::id(static_cast<VkBuffer>(buffer)));
 						++fallbackBinding;
 					}
 				}
@@ -2954,6 +2906,7 @@ namespace graphics_backend
 							vk::IndexType indexType = indexBufferData.indexBufferType == EIndexBufferType::e16
 								? vk::IndexType::eUint16 : vk::IndexType::eUint32;
 							cmdBuf.bindIndexBuffer(indexBuffer, indexBufferData.indexBufferOffset, indexType);
+							GS_EVENT("index cmd=%llu res=%llu", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), gs_trace::id(static_cast<VkBuffer>(indexBuffer)));
 						}
 					}
 					cmdBuf.drawIndexed(drawInfo.indexCount, drawInfo.instanceCount,

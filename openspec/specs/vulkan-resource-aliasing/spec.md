@@ -1,9 +1,7 @@
 ## Purpose
 
 约束别名内存这一层：池的内存类型要与 `vmaAllocateMemory` 兼容、支持持久映射、分配句柄要传播到已分析条目、两阶段对齐后按偏移绑定、纹理格式要能从描述符解析、尺寸估算要含块大小与 mip 链，纹理与缓冲的用法标志要能从描述推导。
-
 ## Requirements
-
 ### Requirement: Aliased Pool 使用与 vmaAllocateMemory 兼容的 VMA 内存类型
 
 `VulkanResourceAliasing::AllocateAliasedPool()` SHALL 使用 `VMA_MEMORY_USAGE_UNKNOWN` + 显式 `requiredFlags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT` + `preferredFlags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT`（而非 `VMA_MEMORY_USAGE_AUTO` 或 deprecated `VMA_MEMORY_USAGE_CPU_TO_GPU`）作为 `VmaAllocationCreateInfo` 配置，确保与 `vmaAllocateMemory()` API 兼容且不依赖 deprecated 枚举。
@@ -155,3 +153,45 @@ SHALL 根据 `localResource.bufferUsage` 动态设置 `bufferInfo.usage`。
 
 - **WHEN** 对同一组格式逐个调用 `IsCompressedFormat` 与 `GetFormatBlockSize`
 - **THEN** 压缩格式（例如 BC 系列）返回 `true` 且 block size 为其块字节数，非压缩格式（例如 `eR8G8B8A8Unorm`）返回 `false` 且 block size 为 1
+
+### Requirement: 按图内资源身份唯一登记别名候选
+
+Vulkan 后端 MUST 在规划前按一次图执行内的资源类型和完整句柄归并描述与用途，保留每个 Pass 的实际访问。外部对象与交换链不得生成图内占位。独立的常量及临时对象不得因名称或描述相同而合并。
+
+#### Scenario: 同一顶点供七次绘制
+
+- **WHEN** 四张图内中间纹理、一个内部顶点 Buffer 和四个外部输出执行既有 GM-01 场景
+- **THEN** 图内只有五个有效候选、五个正式原生对象和五次有效绑定，无未引用对象。保留纹理别名交接和四张输出的完整内容，需求查询用对象单独计数
+
+#### Scenario: 跨阶段补充用途
+
+- **WHEN** 一个内部资源经上传、绘制、深度附件、Shader 或最终读取等不同入口使用
+- **THEN** 原生用途覆盖全部合法访问，登记顺序不得丢失后续用途。若同一身份出现当前层可见的冲突描述，由收到冲突的所有者在提交前给出原因
+
+#### Scenario: 外部输入输出
+
+- **WHEN** 外部顶点、附件、上传目标或交换链由图访问
+- **THEN** 保留原物理身份、保活、依赖及内容，图内分配和绑定事件不得出现其占位
+
+### Requirement: 图内临时资源按排程后的有效区间复用
+
+Vulkan 后端 MUST 按实际首末使用批次确定闭区间，包含必要初始化、传输、附件操作、布局转换及最终访问。生存期结束后仍须保留该对象的绑定信息和交接依据。
+
+#### Scenario: Shader 资源首次出现在后续批次
+
+- **WHEN** 某临时 Buffer 仅在后段 Dispatch 使用，另一个对象确实从批次 0 初始化
+- **THEN** 前者从真实首次操作开始，后者保留批次 0。任何早于消费的写入和晚于消费的读取都受保护
+
+#### Scenario: 先后复用与同时读写
+
+- **WHEN** 正常分配同池、同规格、前后两代临时 Shader Buffer，并另有同批读 A 写 B 的对照
+- **THEN** 在无竞争的可复用样本中，至少一对不同对象具有真实相交的底层内存区间，旧访问至新首次使用的交接成立，前后代内容正确。同批读写对象不得占用重叠字节
+
+### Requirement: 唯一登记与自然复用可独立复算
+
+验收工具 MUST 以实际创建、绑定、批次访问、底层区间和输出独立核对统计，区分自然、受控与历史结果。
+
+#### Scenario: 统计被修改或布局被强制
+
+- **WHEN** 记录隐藏重复绑定、遗漏真实首末访问、将强制放置伪装成自然结果，或丢失交接
+- **THEN** 核验失败并定位图和资源，不能用汇总计数或受控命中代替自然证据

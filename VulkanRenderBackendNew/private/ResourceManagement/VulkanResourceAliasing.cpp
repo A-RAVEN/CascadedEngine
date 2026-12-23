@@ -400,13 +400,6 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 	}
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
-	void VulkanResourceAliasing::SetResourceLifetime(uint64_t resourceId, uint32_t firstBatch, uint32_t lastBatch)
-	{
-		auto& lifetime = m_ResourceLifetimes.at(resourceId);
-		lifetime.startBatch = firstBatch;
-		lifetime.endBatch = lastBatch;
-	}
-
 	bool VulkanResourceAliasing::ReserveBufferPlacements(castl::vector<uint64_t> const& resourceIds,
 		castl::unordered_map<uint64_t, VkMemoryRequirements> const& requirements)
 	{
