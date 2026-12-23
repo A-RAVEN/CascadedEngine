@@ -39,7 +39,7 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <h1>小 Buffer 如何安全共用显存</h1>
 <p>先解决 D3D12 持久小 Buffer 的分配浪费。上层继续创建独立对象，后端为每个对象划定固定区间。<strong>读写能否同时执行，由图执行器结合物理资源约束判断。</strong> Vulkan 暂保留独立 Buffer，优先清理重复登记。</p>
 <p>2026 年 12 月 23 日更新。GM-02A 实测覆盖两端持久目标的创建、更新、释放和再填。GM-06 的共享页和整页同步仍在设计阶段。</p>
-<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
+<nav><a href="#baseline">实测边界</a><a href="#lifetime">放手后还剩多少</a><a href="#views">描述符回收</a><a href="#mesh">千对象耗时</a><a href="#vk">Vulkan 占位</a><a href="#plan">分配方案</a><a href="#sync">跨图同步</a><a href="#retire">安全回收</a><a href="#check">验证缺口</a></nav>
 </header>
 <section id="baseline">
 <h2>01　GM-02 · 80,000 字节去了哪里</h2>
@@ -97,6 +97,23 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 <aside><strong>百条为何比千条慢？</strong> D3D12 独立组百条提交分别为 3.33、120.22、118.11 ms。详细采集的后两轮在同一阶段出现了上一轮的资源释放。两组进程分开运行，无法据此算出释放耗时，也不能将差额全算作上传。</aside>
 <p class="note">每组单独运行详细采集、计时和内容验证。验证进程由只读 Shader 把有效条目写到另一个可读回的 Buffer，检查未改邻居和失活位置的哨兵。每组 21 次校验、390,000 个有效 32 位字。验证进程需在放手前读取数据，释放时序以详细采集为准。</p>
 </section>
+<section id="views">
+<h2>GM-08A · Buffer 销毁后，描述符槽还在吗</h2>
+<p>首次把一个持久 Buffer 绑定为着色器输入时，后端在公共 CPU 描述符堆取一个槽，写入资源视图（SRV）。录制图时再把它复制到 GPU 可见的堆。反复绑定同一对象，只需重复复制。单纯创建 Buffer 或向它上传数据不会触发这条路径。</p>
+<figure><div class="grid"><div><strong>公共 CPU 描述符</strong><br>持久 Buffer 缓存拥有原分配器的槽位。复制时借用，销毁时归还。晚到的旧对象只能归还给旧集合。</div><div><strong>执行槽里的副本</strong><br>GPU 用的是复制后的描述符。执行槽继续持有 GPU 可见副本和关联资源，按已确认的队列完成点退休。图内临时视图仍由执行槽整批重置。</div></div>
+<figcaption>两种槽位有各自的所有者。归还 CPU 槽不会改写已提交的 GPU 描述符，也不需要额外的全局等待。</figcaption></figure>
+<h3>三轮装卸后的空闲槽</h3>
+<p>每轮同时绑定 1,025 个独立输入和一个写入结果的 UAV。每页有 1,024 个槽。重复执行相同绑定，逐字核对两次输出，再放手、轮转四个执行槽，确认对象已析构。下表在后端仍运行时取样。</p>
+<div class="audit"><table><thead><tr><th>轮次</th><th>修复前 · 空闲 / 总数</th><th>修复前 · 仍占用</th><th>修复后 · 空闲 / 总数</th><th>修复后 · 本轮使用过的旧槽</th></tr></thead><tbody>
+<tr><td>1</td><td>1,022 / 2,048</td><td>1,026</td><td>2,048 / 2,048</td><td>0</td></tr>
+<tr><td>2</td><td>1,020 / 3,072</td><td>2,052</td><td>2,048 / 2,048</td><td>4</td></tr>
+<tr><td>3</td><td>1,018 / 4,096</td><td>3,078</td><td>2,048 / 2,048</td><td>1,026</td></tr>
+</tbody></table></div>
+<p>原先 Buffer 析构时丢失了归还凭据，每轮多占一批槽。修复后每轮净占用为零。第二轮先用到第二页中尚未发放的 1,022 个槽，另有 4 个取自上一轮。两页容量保留供下次使用，页数保持不变。</p>
+<aside><strong>异常时谁归还？</strong> 已取得但尚未发布的区间由创建过程回滚。注入一次失败后，先前的 SRV 仍命中，UAV 可以重试。另一次测试让旧 Buffer 跨后端关停存活，待新实例已创建视图才释放旧件，新代库存和再次读取的内容均正确。</aside>
+<p class="note">这里统计公共 CPU 描述符数量，不能据此推算显存节省。公开绑定覆盖 SRV 和 UAV。持久 CBV 只验证后端内部缓存路径。图内常量使用临时 CBV。</p>
+</section>
+
 <section id="mesh">
 <h2>Mesh3D · 哪些工作每帧都在做</h2>
 <p>按首帧持久 Buffer 请求量排序，1,000 个对象各 80 B，合计 80,000 B。其次为顶点 96 B、相机 64 B、索引 24 B，各一个。正常路径中，千次对象工厂调用合计 D3D12 为 458.79 ms，Vulkan 为 39.37 ms，包含类型布局查询、原生创建和托管包装。后续帧没有重复创建这些持久对象。</p>
@@ -193,7 +210,7 @@ li{margin:8px 0}ol,ul{padding-left:1.45em}summary{cursor:pointer;font-weight:650
 </tbody></table>
 <h3>五项提案的实施顺序</h3>
 <ol>
-<li><b>GM-02A</b>　已完成双后端生命周期对照。后续先处理临时分配留存与描述符回收。</li>
+<li><b>GM-02A</b>　已完成双后端生命周期对照。GM-08A 已修复持久描述符回收。接下来核对图内临时分配留存。</li>
 <li><b>GM-02B</b>　消除 Vulkan 图内重复登记，核对原生绑定数和真实分配。</li>
 <li><b>GM-06A</b>　分离 D3D12 物理存储和逻辑范围，保留一对一分配。</li>
 <li><b>GM-06B</b>　实现整资源同步。用受控的同页、异页输入检查实际规划器，生产分配仍保持独占。</li>

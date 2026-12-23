@@ -456,7 +456,8 @@ namespace graphics_backend
 		}
 	}
 
-	DescriptorAllocation D3D12GraphLocalResourceManager::EnsureResourceView(BufferHandle const& bufferHandle, EResourceViewType viewType, CPUDescriptorAllocatorSet& allocatorSet)
+	void D3D12GraphLocalResourceManager::CopyBufferView(BufferHandle const& bufferHandle, EResourceViewType viewType,
+		CPUDescriptorAllocatorSet& allocatorSet, D3D12_CPU_DESCRIPTOR_HANDLE destination)
 	{
 		switch (bufferHandle.GetType())
 		{
@@ -467,16 +468,20 @@ namespace graphics_backend
 			{
 				throw std::invalid_argument("Invalid Buffer handle " + std::string(bufferHandle.GetName()));
 			}
-			return bufferResource->EnsureResourceView(viewType, GetApp(), allocatorSet);
+			auto view = bufferResource->EnsureResourceView(viewType, GetApp(), allocatorSet);
+			GetDevice()->CopyDescriptorsSimple(1, destination, view.CPUHandle(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			return;
 		}
 		case BufferHandle::BufferType::External:
 		{
-			auto* bufferObject = bufferHandle.GetBufferPtr<D3DBufferObject>();
+			auto owner = bufferHandle.GetExternalManagedBuffer();
+			auto* bufferObject = static_cast<D3DBufferObject*>(owner.get());
 			if (bufferObject == nullptr)
 			{
 				throw std::invalid_argument("Invalid Buffer handle " + std::string(bufferHandle.GetName()));
 			}
-			return bufferObject->EnsureResourceView(viewType);
+			bufferObject->CopyResourceView(viewType, destination);
+			return;
 		}
 		default:
 			throw std::invalid_argument("Invalid Buffer handle type");
@@ -675,59 +680,58 @@ namespace graphics_backend
 		}
 	}
 
+	void WriteBufferDescriptor(EResourceViewType viewType, ID3D12Device* device, ID3D12Resource* resource,
+		GPUBufferDescriptor const& descriptor, D3D12_CPU_DESCRIPTOR_HANDLE destination)
+	{
+		switch (viewType)
+		{
+		case EResourceViewType::eSRV:
+		{
+			auto desc = GetSRVDescFromGPUBufferDescriptor(descriptor);
+			device->CreateShaderResourceView(resource, &desc, destination);
+			return;
+		}
+		case EResourceViewType::eUAV:
+		{
+			auto desc = GetUAVDescFromGPUBufferDescriptor(descriptor);
+			device->CreateUnorderedAccessView(resource, nullptr, &desc, destination);
+			return;
+		}
+		case EResourceViewType::eCBV:
+		{
+			auto desc = GetCBVDescFromGPUBufferDescriptor(resource->GetGPUVirtualAddress(), descriptor.SizeInByte());
+			device->CreateConstantBufferView(&desc, destination);
+			return;
+		}
+		default:
+			throw std::invalid_argument("Incompatible buffer view " + std::to_string(int(viewType)));
+		}
+	}
+
 	DescriptorAllocation const& BufferResourceViews::EnsureResourceView_NoLock(EResourceViewType viewType
 		, RenderBackend_D3D12* app
 		, ID3D12Resource* pResource
 		, CPUDescriptorAllocatorSet& allocatorSet
 		, GPUBufferDescriptor const& resourceDesc)
 	{
+		auto& view = Slot(viewType);
+		if (!view.IsValid())
+		{
+			view = allocatorSet.m_SRV_UAV_CBV_Allocator.AllocDescriptors(1);
+			WriteBufferDescriptor(viewType, app->GetDevice().Get(), pResource, resourceDesc, view.CPUHandle());
+		}
+		return view;
+	}
+
+	DescriptorAllocation& BufferResourceViews::Slot(EResourceViewType viewType)
+	{
 		switch (viewType)
 		{
-		case EResourceViewType::eSRV:
-		{
-			if (!srv.IsValid())
-			{
-				srv = allocatorSet.m_SRV_UAV_CBV_Allocator.AllocDescriptors(1);
-				auto srvDesc = GetSRVDescFromGPUBufferDescriptor(resourceDesc);
-				app->GetDevice()->CreateShaderResourceView(pResource
-					, &srvDesc
-					, srv.CPUHandle());
-			}
-			return srv;
+		case EResourceViewType::eSRV: return srv;
+		case EResourceViewType::eUAV: return uav;
+		case EResourceViewType::eCBV: return cbv;
+		default: throw std::invalid_argument("Incompatible buffer view " + std::to_string(int(viewType)));
 		}
-		break;
-		case EResourceViewType::eUAV:
-		{
-			if (!uav.IsValid())
-			{
-				uav = allocatorSet.m_SRV_UAV_CBV_Allocator.AllocDescriptors(1);
-				auto uavDesc = GetUAVDescFromGPUBufferDescriptor(resourceDesc);
-				app->GetDevice()->CreateUnorderedAccessView(pResource
-					, nullptr
-					, &uavDesc
-					, uav.CPUHandle());
-			}
-			return uav;
-		}
-		break;
-		case EResourceViewType::eCBV:
-		{
-			if (!cbv.IsValid())
-			{
-				cbv = allocatorSet.m_SRV_UAV_CBV_Allocator.AllocDescriptors(1);
-				auto cbufferDesc = pResource->GetDesc();
-				uint64_t resourceSize = resourceDesc.SizeInByte();
-				//CA_LOG("CBuffer Size:{}", resourceSize);
-				auto cbvDesc = GetCBVDescFromGPUBufferDescriptor(pResource->GetGPUVirtualAddress(), resourceSize);
-				app->GetDevice()->CreateConstantBufferView(&cbvDesc, cbv.CPUHandle());
-			}
-			return cbv;
-		}
-		break;
-		default:
-			throw std::invalid_argument("Incompatible buffer view " + std::to_string(int(viewType)));
-		}
-
 	}
 
 	DescriptorAllocation BufferResourceAllocationInfo::EnsureResourceView(EResourceViewType viewType

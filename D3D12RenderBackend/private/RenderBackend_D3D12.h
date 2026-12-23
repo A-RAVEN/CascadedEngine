@@ -140,6 +140,8 @@ namespace graphics_backend
 			ShaderInfo const& shader, castl::string const& kernel);
 #ifdef CA_SHADER_LIFETIME_PROBES
 		uint32_t ShaderPipelineMask(uint64_t versionId);
+		bool RunBufferViewProbe(unsigned op);
+		static CRenderBackend* FreshViewProbeBackend(cacore::IModuleManager* modules, CRenderBackend* dispose);
 #endif
 
 		bool DeviceInited() const
@@ -202,7 +204,13 @@ namespace graphics_backend
 		CPUDescriptorAllocatorSet& GetCommonDescriptorAllocatorSet() {
 			return *m_DescriptorAllocatorSet;
 		}
+		// Graph recording is serialized with allocator-set replacement by the submission gate.
+		std::shared_ptr<CPUDescriptorAllocatorSet> RetainCommonDescriptorAllocatorSet() const {
+			return m_DescriptorAllocatorSet;
+		}
 	private:
+		void InitBackend(cacore::IModuleManager* pModuleManager, bool registerSharedServices);
+		bool m_RegistersSharedServices = false;
 		friend class D3D12GPUGraphExecutor;
 		ExternalTextureCapabilities QueryExternalTextures() const override;
 		bool ClaimExternalTextures(GPUGraph const& graph) const;

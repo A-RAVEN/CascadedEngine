@@ -657,11 +657,15 @@ namespace graphics_backend
 			, GPUTextureView const& textureView);
 	};
 
+	void WriteBufferDescriptor(EResourceViewType viewType, ID3D12Device* device, ID3D12Resource* resource,
+		GPUBufferDescriptor const& descriptor, D3D12_CPU_DESCRIPTOR_HANDLE destination);
+
 	struct BufferResourceViews
 	{
 		DescriptorAllocation srv;
 		DescriptorAllocation uav;
 		DescriptorAllocation cbv;
+		DescriptorAllocation& Slot(EResourceViewType viewType);
 
 		DescriptorAllocation const& EnsureResourceView_NoLock(EResourceViewType viewType
 			, RenderBackend_D3D12* app
@@ -747,10 +751,11 @@ namespace graphics_backend
 			, EResourceViewType viewType
 			, CPUDescriptorAllocatorSet& allocatorSet
 			, GPUTextureView const& textureView);
-		DescriptorAllocation EnsureResourceView(
+		void CopyBufferView(
 			BufferHandle const& bufferHandle
 			, EResourceViewType viewType
-			, CPUDescriptorAllocatorSet& allocatorSet);
+			, CPUDescriptorAllocatorSet& allocatorSet
+			, D3D12_CPU_DESCRIPTOR_HANDLE destination);
 
 		ID3D12Resource* GetImageD3D12Resource(ImageHandle const& imageHandle) const;
 

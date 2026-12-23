@@ -37,6 +37,25 @@ extern "C" __declspec(dllexport) void InstallGraphAnnotations(graph_probe::Annot
 GRAPH_DEPENDENCY_PROBE_EXPORT()
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
+extern "C" __declspec(dllexport) bool TestBufferViews(graphics_backend::CRenderBackend* backend, unsigned op) noexcept
+{
+	try
+	{
+		return backend && static_cast<graphics_backend::RenderBackend_D3D12*>(backend)->RunBufferViewProbe(op);
+	}
+	catch (...) { return false; }
+}
+
+extern "C" __declspec(dllexport) graphics_backend::CRenderBackend* TestFreshViewBackend(
+	cacore::IModuleManager* modules, graphics_backend::CRenderBackend* dispose) noexcept
+{
+	try
+	{
+		return graphics_backend::RenderBackend_D3D12::FreshViewProbeBackend(modules, dispose);
+	}
+	catch (...) { return nullptr; }
+}
+
 extern "C" __declspec(dllexport) bool TestGraphResourceReuse(graphics_backend::CRenderBackend* backend) noexcept
 {
 	using namespace graphics_backend;
@@ -300,16 +319,22 @@ namespace graphics_backend
 
 	void RenderBackend_D3D12::Init(cacore::IModuleManager* pModuleManager)
 	{
+		InitBackend(pModuleManager, true);
+	}
+
+	void RenderBackend_D3D12::InitBackend(cacore::IModuleManager* pModuleManager, bool registerSharedServices)
+	{
 		std::lock_guard gate(m_GraphSubmissionMutex);
+		m_RegistersSharedServices = registerSharedServices;
 		m_MemoryStats.Open("d3d12");
 		auto memoryMutation = m_MemoryStats.Mutate();
 		if (!m_DescriptorAllocatorSet) m_DescriptorAllocatorSet = std::make_shared<CPUDescriptorAllocatorSet>(this);
-		caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
+		if (registerSharedServices) caprof::Bind(pModuleManager->GetInstance<caprof::IRuntime>());
 		m_ShaderResourceImporter.SetCompiler(pModuleManager->GetInstance<ShaderCompilerSlang::IShaderCompilerManager>());
 		p_IOManager = pModuleManager->GetInstance<ca_io::IOManager>();
 		p_ResourceManager = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
 		p_ResourceImporter = pModuleManager->GetInstance<resource_management::ResourceImportingSystem>();
-		p_ResourceImporter->AddImporter(&m_ShaderResourceImporter);
+		if (registerSharedServices) p_ResourceImporter->AddImporter(&m_ShaderResourceImporter);
 
 		UINT dxgiFactoryFlags = 0;
 
@@ -357,7 +382,7 @@ namespace graphics_backend
 		// `GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"))` 取到它。
 		// **登记只发生在本 .cpp**：被 CodeGen 解析的 `RenderBackend_D3D12.h` 不含新接口的 include/继承。
 		// 两个模块共用这个历史入口，保留先注册的提供者。
-		if (pModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike")) == nullptr)
+		if (registerSharedServices && pModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike")) == nullptr)
 		{
 			g_WebRenderSpikeProvider = std::make_unique<D3D12WebRenderSpikeProvider>(this);
 			g_WebRenderSpikeModuleManager = pModuleManager;
@@ -377,14 +402,14 @@ namespace graphics_backend
 		}
 		// editor-web-render-spike 2.1：先注销/销毁非绑定面适配器 —— 它持有的纹理助手持设备/队列的 COM
 		// 引用，必须早于下面把 m_Device / m_CommandQueue 置空；同时避免模块管理器的注册表里留悬空指针。
-		if (g_WebRenderSpikeModuleManager != nullptr)
+		if (m_RegistersSharedServices && g_WebRenderSpikeModuleManager != nullptr)
 		{
 			auto* current = g_WebRenderSpikeModuleManager->GetInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
 			if (current == g_WebRenderSpikeProvider.get())
 				g_WebRenderSpikeModuleManager->RemoveInstance<IWebRenderSpikeProvider>(CANAME("WebRenderSpike"));
 			g_WebRenderSpikeModuleManager = nullptr;
+			g_WebRenderSpikeProvider.reset();
 		}
-		g_WebRenderSpikeProvider.reset();
 
 		// D7: flush both queues (signal + wait) BEFORE releasing frame contexts and
 		// swapchains. The last Present is queued AFTER the frame's Signal
@@ -557,7 +582,7 @@ namespace graphics_backend
 	RenderBackend_D3D12::~RenderBackend_D3D12()
 	{
 		Release();
-		caprof::Bind(nullptr);
+		if (m_RegistersSharedServices) caprof::Bind(nullptr);
 	}
 
 	castl::shared_ptr<WindowHandle> RenderBackend_D3D12::GetWindowHandle(castl::shared_ptr<cawindow::IWindow> window)
@@ -1159,6 +1184,34 @@ namespace graphics_backend
 	}
 
 #ifdef CA_SHADER_LIFETIME_PROBES
+	bool RenderBackend_D3D12::RunBufferViewProbe(unsigned op)
+	{
+		auto const* mode = std::getenv("CASCADED_VIEW_CASE");
+		if (!mode || !*mode) return false;
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (!m_Device || m_GraphClosing || !m_DescriptorAllocatorSet) return false;
+		if (op == 1) return D3DBufferObject::ProbeViewInventory(*m_DescriptorAllocatorSet);
+		if (op != 2) return false;
+		auto buffer = CreateGPUBuffer(GPUBufferDescriptor::Create(64, 4),
+			EBufferUsage::eStructuredBuffer | EBufferUsage::eUnorderedAccess | EBufferUsage::eConstantBuffer);
+		buffer->SetName("Probe");
+		return static_cast<D3DBufferObject*>(buffer.get())->ProbeViewCleanup();
+	}
+
+	CRenderBackend* RenderBackend_D3D12::FreshViewProbeBackend(cacore::IModuleManager* modules, CRenderBackend* dispose)
+	{
+		if (dispose)
+		{
+			delete static_cast<RenderBackend_D3D12*>(dispose);
+			return nullptr;
+		}
+		auto const* mode = std::getenv("CASCADED_VIEW_CASE");
+		if (!modules || !mode || !*mode) return nullptr;
+		auto fresh = std::make_unique<RenderBackend_D3D12>();
+		fresh->InitBackend(modules, false);
+		return fresh.release();
+	}
+
 	uint32_t RenderBackend_D3D12::ShaderPipelineMask(uint64_t versionId)
 	{
 		std::lock_guard gate(m_GraphSubmissionMutex);

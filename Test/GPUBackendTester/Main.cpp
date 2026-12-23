@@ -24920,6 +24920,7 @@ namespace
 #include "UploadPageProbeTest.inc"
 #include "BufferSplitTest.inc"
 #include "GraphAliasTest.inc"
+#include "BufferViewsTest.inc"
 #endif
 
 struct TestEntry
@@ -24935,6 +24936,7 @@ static constexpr TestEntry testEntries[] = {
 #ifdef CA_SHADER_LIFETIME_PROBES
 CASE(TestShaderPartial, false, false, false)
 CASE(TestUploadPageProbe, false, false, false)
+CASE(TestBufferViews, false, false, false)
 CASE(TestBufferSplit, false, false, false)
 CASE(TestSyncQueues, false, false, false)
 CASE(TestSyncLifetime, false, false, false)
@@ -25290,9 +25292,11 @@ int main(int argc, char* argv[])
         std::filesystem::create_directories(ctx.assetPath);
     }
     bool const syncFixture = testName == "TestSyncQueues" || testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestSyncReplay";
-    if (testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
+    if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
+        || testName == "TestBufferViews")
     {
-        auto work = cacore::CascadedTemp::Root() / ("persistent-buffers-" + std::to_string(GetCurrentProcessId()));
+        auto const fixture = testName == "TestBufferViews" ? "buffer-views-" : "persistent-buffers-";
+        auto work = cacore::CascadedTemp::Root() / (fixture + std::to_string(GetCurrentProcessId()));
         shaderSource = work / "content";
         auto shaders = shaderSource / "Shaders/Test";
         std::filesystem::create_directories(shaders);

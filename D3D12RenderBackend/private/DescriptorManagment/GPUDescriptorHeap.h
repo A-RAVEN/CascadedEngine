@@ -23,6 +23,10 @@ namespace graphics_backend
 		bool IsValid() const;
 		uint32_t Capacity() const { return m_Range.size(); }
 		void Release();
+#ifdef CA_SHADER_LIFETIME_PROBES
+		uint64_t PageId() const;
+		uint32_t FirstSlot() const { return m_Range.head(); }
+#endif
 	private:
 		castl::range<uint32_t> m_Range;
 		DescriptorHeapAllocator* m_Allocator = nullptr;
@@ -41,6 +45,10 @@ namespace graphics_backend
 		CD3DX12_CPU_DESCRIPTOR_HANDLE GetCPUHandle(uint32_t offset) const;
 		CD3DX12_GPU_DESCRIPTOR_HANDLE GetGPUHandle(uint32_t offset) const;
 		void FreeDescriptors(castl::range<uint32_t> range);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		uint64_t PageId() const { return m_PageId; }
+		uint32_t CountFreeDescriptors() const;
+#endif
 		ComPtr<ID3D12DescriptorHeap> const& GetHeap() const
 		{
 			return m_DescriptorHeap;
@@ -49,6 +57,9 @@ namespace graphics_backend
 		ComPtr<ID3D12DescriptorHeap> m_DescriptorHeap;
 		castl::list<castl::range<uint32_t>> m_FreeList;
 		std::unique_ptr<std::mutex> m_FreeListMutex = std::make_unique<std::mutex>();
+#ifdef CA_SHADER_LIFETIME_PROBES
+		uint64_t m_PageId;
+#endif
 	};
 
 	class CPUPagedDescriptorAllocator : D3D12SubobjectBase
@@ -59,7 +70,12 @@ namespace graphics_backend
 		DescriptorAllocation AllocDescriptors(uint32_t descCount);
 		void Release() override;
 		void Reset();
+#ifdef CA_SHADER_LIFETIME_PROBES
+		struct Inventory { uint64_t pages; uint64_t free; uint64_t total; };
+		Inventory ReadInventory() const;
+#endif
 	private:
+		std::unique_ptr<std::mutex> m_PagesMutex = std::make_unique<std::mutex>();
 		castl::deque<DescriptorHeapAllocator> m_Pages;
 		D3D12_DESCRIPTOR_HEAP_TYPE m_HeapType;
 	};
@@ -95,6 +111,11 @@ namespace graphics_backend
 		CPUPagedDescriptorAllocator m_SRV_UAV_CBV_Allocator;
 		CPUPagedDescriptorAllocator m_RTV_Allocator;
 		CPUPagedDescriptorAllocator m_DSV_Allocator;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		uint64_t Generation() const { return m_Generation; }
+	private:
+		uint64_t m_Generation;
+#endif
 	};
 
 	class SamplerManager : public D3D12SubobjectBase

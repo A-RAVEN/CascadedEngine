@@ -485,12 +485,11 @@ namespace graphics_backend
 			uint32_t descriptorID = bufferBinding.bindingInfo.descTableID + bufferBinding.offset;
 			for (auto& buf : bufferBinding.bindings)
 			{
-				auto writingView = resourceManager.EnsureResourceView(
+				resourceManager.CopyBufferView(
 					buf
 					, isUAV ? EResourceViewType::eUAV : EResourceViewType::eSRV
-					, descriptorAllocatorsr);
-				GetDevice()->CopyDescriptorsSimple(1, m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle()
-					, writingView.CPUHandle(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+					, descriptorAllocatorsr
+					, m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle());
 				descriptorID++;
 			}
 		}
@@ -498,12 +497,9 @@ namespace graphics_backend
 		{
 			//Copy CPU Desc To GPU DescHeap
 			BufferHandle cbufferHandle = cbufferManager.GetConstantBufferHandle(cbufferBinding.pCBufferStruct);
-			auto writingView = resourceManager.EnsureResourceView(cbufferHandle
-				, EResourceViewType::eCBV
-				, descriptorAllocatorsr);
 			uint32_t descriptorID = cbufferBinding.bindingInfo.descTableID + cbufferBinding.offset;
-			GetDevice()->CopyDescriptorsSimple(1, m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle()
-				, writingView.CPUHandle(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			resourceManager.CopyBufferView(cbufferHandle, EResourceViewType::eCBV, descriptorAllocatorsr,
+				m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle());
 		}
 		
 		for (auto& samplerBinding : m_GPUResourceBindingInfos.samplerBindings)

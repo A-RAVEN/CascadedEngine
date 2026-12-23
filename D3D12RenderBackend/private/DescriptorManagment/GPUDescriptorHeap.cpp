@@ -3,9 +3,18 @@
 #include <DebugUtils.h>
 #include <RenderBackend_D3D12.h>
 #include <Utils/InterfaceTranslation.h>
+#include <atomic>
 
 namespace graphics_backend
 {
+	namespace
+	{
+		constexpr uint32_t CpuDescriptorPageSize = 1024;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		std::atomic<uint64_t> nextPageId{1};
+		std::atomic<uint64_t> nextAllocatorGeneration{1};
+#endif
+	}
 	uint32_t GetHeapMaxSize(D3D12_DESCRIPTOR_HEAP_TYPE heapType)
 	{
 		switch (heapType)
@@ -22,6 +31,9 @@ namespace graphics_backend
 	DescriptorHeapAllocator::DescriptorHeapAllocator(RenderBackend_D3D12* app
 		, D3D12_DESCRIPTOR_HEAP_TYPE heapType
 		, bool shaderVisible, uint32_t size) : D3D12SubobjectBase(app)
+#ifdef CA_SHADER_LIFETIME_PROBES
+		, m_PageId(nextPageId.fetch_add(1, std::memory_order_relaxed))
+#endif
 	{
 		app->OnDeviceInit([this, heapType, shaderVisible, size]()
 		{
@@ -164,11 +176,37 @@ namespace graphics_backend
 		m_Range = {};
 	}
 
+#ifdef CA_SHADER_LIFETIME_PROBES
+	uint64_t DescriptorAllocation::PageId() const { return m_Allocator->PageId(); }
+
+	uint32_t DescriptorHeapAllocator::CountFreeDescriptors() const
+	{
+		std::lock_guard lock(*m_FreeListMutex);
+		uint32_t count = 0;
+		for (auto const& range : m_FreeList) count += range.size();
+		return count;
+	}
+
+	CPUPagedDescriptorAllocator::Inventory CPUPagedDescriptorAllocator::ReadInventory() const
+	{
+		std::lock_guard lock(*m_PagesMutex);
+		Inventory result{};
+		for (auto const& page : m_Pages)
+		{
+			++result.pages;
+			result.free += page.CountFreeDescriptors();
+			result.total += page.GetHeap()->GetDesc().NumDescriptors;
+		}
+		return result;
+	}
+#endif
+
 	CPUPagedDescriptorAllocator::CPUPagedDescriptorAllocator(RenderBackend_D3D12* app, D3D12_DESCRIPTOR_HEAP_TYPE heapType)
 	 : D3D12SubobjectBase(app), m_HeapType(heapType) {}
 
 	DescriptorAllocation CPUPagedDescriptorAllocator::AllocDescriptors(uint32_t descCount)
 	{
+		std::lock_guard lock(*m_PagesMutex);
 		for (auto& page : m_Pages)
 		{
 			if (page.CanAllocate(descCount))
@@ -176,12 +214,13 @@ namespace graphics_backend
 				return page.AllocDescriptors(descCount);
 			}
 		}
-		auto& newPage = m_Pages.emplace_front(GetApp(), m_HeapType, false, 1024);
+		auto& newPage = m_Pages.emplace_front(GetApp(), m_HeapType, false, CpuDescriptorPageSize);
 		return newPage.AllocDescriptors(descCount);
 	}
 
 	void CPUPagedDescriptorAllocator::Release()
 	{
+		std::lock_guard lock(*m_PagesMutex);
 		for (auto& page : m_Pages)
 		{
 			page.Release();
@@ -191,6 +230,7 @@ namespace graphics_backend
 
 	void CPUPagedDescriptorAllocator::Reset()
 	{
+		std::lock_guard lock(*m_PagesMutex);
 		for (auto& page : m_Pages)
 		{
 			page.Reset();
@@ -241,6 +281,9 @@ namespace graphics_backend
 		m_SRV_UAV_CBV_Allocator(app, D3D12_DESCRIPTOR_HEAP_TYPE::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
 		, m_RTV_Allocator(app, D3D12_DESCRIPTOR_HEAP_TYPE::D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
 		, m_DSV_Allocator(app, D3D12_DESCRIPTOR_HEAP_TYPE::D3D12_DESCRIPTOR_HEAP_TYPE_DSV)
+#ifdef CA_SHADER_LIFETIME_PROBES
+		, m_Generation(nextAllocatorGeneration.fetch_add(1, std::memory_order_relaxed))
+#endif
 	{}
 
 	void CPUDescriptorAllocatorSet::Release()
