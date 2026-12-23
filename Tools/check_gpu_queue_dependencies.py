@@ -262,7 +262,7 @@ def queue_case(data, events, api, mode, ordinary, collapsed=False):
             and not select(events, "slotwait", g=after["g"]), "completed production wait")
     return dict(separate=separate, wait_at_conflict=True, independent_point="query=independent prefix status=0" in data)
 
-def fault(data, events, api, stage, ordinary):
+def fault(data, events, api, stage, ordinary, *, historical=False):
     t = Timeline(events, api)
     dx = api == "d3d12"
     g = 1 if dx else 2
@@ -311,10 +311,45 @@ def fault(data, events, api, stage, ordinary):
         require((group[2]["fence"], group[2]["value"]) == (prefix["fence"], prefix["value"])
                 and not select(events, "wait", fence=group[3]["fence"], value=group[3]["value"], ok=1),
                 "rejected wait or leaked signal")
+        if historical:
+            require(not select(events, "place_mode", g=g), "historical queue evidence expected")
+        else:
+            mode = one(select(events, "place_mode", g=g), "Vulkan failure placement mode")
+            require(mode.get("version") == 2 and mode["reserved"] == 0, "Vulkan failure placement version")
+            # Only the ownership release on Compute was accepted. The recorded
+            # Direct batch (including the independent local operations) was rejected.
+            cmd = group[1]["cmd"]
+            require(not select(events, "list", ok=1, cmd=cmd, g=g), "rejected command was submitted")
+            one(select(events, "record", g=g, cmd=cmd, batch=0, q=1), "rejected recording")
+            vb = one(select(events, "bind", g=g, external=1, kind=1), "original external vertex")
+            rt = one(select(events, "bind", g=g, external=1, kind=2), "original external target")
+            one(select(events, "vertex", g=g, cmd=cmd, res=vb["res"]), "external vertex operand")
+            one(select(events, "draw", g=g, cmd=cmd, count=3, instances=1), "original draw")
+            one(select(events, "attachment", g=g, cmd=cmd, res=rt["res"], view=rt["view"],
+                       owner=rt["obj"], clear=1), "external target operand")
+            release = one(select(events, "barrier", g=g, res=vb["res"], cmd=one(issued, "Compute prefix")["cmd"]),
+                          "accepted external release")
+            acquire = one(select(events, "barrier", g=g, res=vb["res"], cmd=cmd), "rejected external acquire")
+            require(release["sfamily"] != release["dfamily"] and
+                    (release["sfamily"], release["dfamily"]) == (issued[0]["family"], group[1]["family"]) ==
+                    (acquire["sfamily"], acquire["dfamily"]) and
+                    release["before"] & 64 and acquire["after"] & 4, "external family transfer")
+            image = one(select(allocations, "bind", kind=2), "quarantined image")
+            buf = one(select(allocations, "bind", kind=1), "quarantined upload")
+            one(select(events, "attachment", g=g, cmd=cmd, res=image["res"], owner=0, clear=1), "local clear")
+            one(select(events, "copy", g=g, cmd=cmd, dst=buf["res"], dstoffset=0, size=16), "local copy")
+            for b in allocations:
+                place = one(select(events, "placement", g=g, obj=b["obj"], res=b["res"]), "local allocation")
+                freed = one(select(events, "free", ownerg=g, res=b["res"], kind=b["kind"], obj=b["obj"]),
+                            "failed executor resource")
+                returned = one(select(events, "dealloc", ownerg=g, alloc=place["alloc"]), "failed executor pool")
+                require(t.position[id(retry)] < t.position[id(freed)] < t.position[id(returned)],
+                        "early failed executor release")
     return dict(submitted=expected, confirmed="compute", retry="isolated")
 
 
-def suite(root, offline):
+def suite(root, offline, *, historical=False):
+    require(not historical or offline, "historical mode requires --offline")
     if not offline:
         gs.manifest(root)
     require("CA_SHADER_LIFETIME_PROBES:BOOL=ON" in gs.read(root / "build.json")["config"], "probe build")
@@ -339,7 +374,12 @@ def suite(root, offline):
             for stage in (["submit", "signal", "wait"] if dx else ["submit"]):
                 key = stage + ordinary
                 data, rows = case(key, base.QUEUES, CASCADED_GS_FAULT=stage, CASCADED_TEST_ORDINARY_HANDOFF=ordinary)
-                result[api + key] = fault(data, rows, api, stage, ordinary)
+                result[api + key] = fault(data, rows, api, stage, ordinary, historical=historical)
+                if not dx and not historical:
+                    mode = one(select(rows, "place_mode", g=2), "Vulkan failure placement mode")
+                    for replacement, reason in (([], "placement mode"), ([dict(mode, version=1)], "placement version")):
+                        broken = [e for e in rows if e is not mode] + replacement
+                        gs.reject(lambda: fault(data, broken, api, stage, ordinary), reason)
         data, rows = case("life", "TestSyncLifetime")
         import gpu_sync_lifetime
         result[api + "life"] = gpu_sync_lifetime.check(data, rows, api)
@@ -363,5 +403,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--historical", action="store_true", help="pre-GM-02B captures only")
     args = parser.parse_args()
-    suite(args.results, args.offline)
+    suite(args.results, args.offline, historical=args.historical)

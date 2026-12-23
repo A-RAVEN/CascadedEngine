@@ -89,6 +89,9 @@ namespace graphics_backend
 			vk::Image image;
 			VulkanSubobjectBase* owner; // null == ownerless (aliased pool / raw / graph-local)
 			gpu_memory::Receipt statistics;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			uint64_t graphOwner = 0;
+#endif
 		};
 		castl::unordered_map<VmaAllocation, AllocRecord> m_Allocations;
 

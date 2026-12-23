@@ -29,8 +29,10 @@ namespace graphics_backend
 		uint32_t concurrentFamilies[2]{};
 		bool concurrentBuffer = false;
 		bool logicalResource = true;
+		bool dedicated = false;
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		bool controlledPlacement = false;
+		uint64_t graphOwner = 0;
 #endif
 	};
 

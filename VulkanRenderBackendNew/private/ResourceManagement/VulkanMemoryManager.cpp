@@ -1,7 +1,25 @@
+#include "../../../Tools/GpuSyncTrace.h"
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <Utils/VulkanDebug.h>
 #include <Utils/VulkanVMAUtils.h>
+
+#if defined(CA_SHADER_LIFETIME_PROBES)
+namespace
+{
+	uint64_t TraceGraphAllocation(VmaAllocator allocator, VmaAllocation allocation, vk::PhysicalDevice device, unsigned kind)
+	{
+		if (!gs_trace::enabled()) return 0;
+		VmaAllocationInfo info{};
+		vmaGetAllocationInfo(allocator, allocation, &info);
+		auto const props = device.getMemoryProperties().memoryTypes[info.memoryType].propertyFlags;
+		GS_EVENT("allocation alloc=%llu heap=%llu base=%llu capacity=%llu type=%u props=%u mapped=%llu kind=%u",
+			gs_trace::id(allocation), gs_trace::id(info.deviceMemory), gs_trace::id(info.offset), gs_trace::id(info.size),
+			info.memoryType, unsigned(static_cast<VkMemoryPropertyFlags>(props)), gs_trace::id(info.pMappedData), kind);
+		return gs_trace::execution.load();
+	}
+}
+#endif
 
 namespace graphics_backend
 {
@@ -264,6 +282,10 @@ namespace graphics_backend
 		outBuffer = buffer;
 		auto& record = m_Allocations[allocation];
 		record = { Kind::Buffer, buffer, vk::Image{}, owner };
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (purpose == gpu_memory::Purpose::Graph)
+			record.graphOwner = TraceGraphAllocation(m_Allocator, allocation, GetPhysicalDevice(), 1);
+#endif
 		if (stats.Enabled())
 		{
 			auto const requirements = GetDevice().getBufferMemoryRequirements(outBuffer);
@@ -308,6 +330,10 @@ namespace graphics_backend
 		outImage = image;
 		auto& record = m_Allocations[allocation];
 		record = { Kind::Image, vk::Buffer{}, image, owner };
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (purpose == gpu_memory::Purpose::Graph)
+			record.graphOwner = TraceGraphAllocation(m_Allocator, allocation, GetPhysicalDevice(), 2);
+#endif
 		if (stats.Enabled())
 		{
 			auto const requirements = GetDevice().getImageMemoryRequirements(outImage);
@@ -337,6 +363,10 @@ namespace graphics_backend
 		}
 		auto& record = m_Allocations[allocation];
 		record = { Kind::Memory, vk::Buffer{}, vk::Image{}, owner };
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (purpose == gpu_memory::Purpose::Graph)
+			record.graphOwner = TraceGraphAllocation(m_Allocator, allocation, GetPhysicalDevice(), 0);
+#endif
 		if (stats.Enabled())
 			record.statistics = TrackAllocation(allocation, purpose, std::nullopt, memReq.alignment,
 				0, "vma-alias-pool", "separate-physical-alias-allocation");
@@ -349,6 +379,10 @@ namespace graphics_backend
 		if (it == m_Allocations.end()) return;
 		auto mutation = GetApp()->MemoryStatistics().Mutate();
 		vmaFreeMemory(m_Allocator, allocation);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (it->second.graphOwner)
+			GS_EVENT("dealloc alloc=%llu ownerg=%llu", gs_trace::id(allocation), gs_trace::id(it->second.graphOwner));
+#endif
 		m_Allocations.erase(it);
 	}
 
@@ -378,6 +412,10 @@ namespace graphics_backend
 		{
 			vmaDestroyBuffer(m_Allocator, buffer, allocation);
 		}
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (it->second.graphOwner)
+			GS_EVENT("dealloc alloc=%llu ownerg=%llu", gs_trace::id(allocation), gs_trace::id(it->second.graphOwner));
+#endif
 		m_Allocations.erase(it);
 	}
 
@@ -390,6 +428,10 @@ namespace graphics_backend
 		{
 			vmaDestroyImage(m_Allocator, image, allocation);
 		}
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (it->second.graphOwner)
+			GS_EVENT("dealloc alloc=%llu ownerg=%llu", gs_trace::id(allocation), gs_trace::id(it->second.graphOwner));
+#endif
 		m_Allocations.erase(it);
 	}
 }

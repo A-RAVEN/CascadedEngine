@@ -53,6 +53,90 @@
 		}
 	};
 
+	class MemoryStatisticsGraphFixture
+	{
+		struct Vertex { float xyz[3]; float uv[2]; };
+		std::array<Vertex, 3> const vertices{{
+			{{-1,-1,0.5f},{0,0}}, {{3,-1,0.5f},{0,0}}, {{-1,3,0.5f},{0,0}}
+		}};
+		VertexInputsDescriptor const layout = VertexInputsDescriptor::Create(sizeof(Vertex), {
+			VertexAttribute::Create(offsetof(Vertex, xyz), VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
+			VertexAttribute::Create(offsetof(Vertex, uv), VertexInputFormat::eR32G32_SFloat, CANAME("TEXCOORD")) }, false);
+		BufferHandle const vertexBuffer{CANAME("MemoryStatisticsVertices")};
+		TestContext& ctx;
+		char const* testName;
+
+	public:
+		static constexpr uint32_t size = 64;
+		static constexpr auto format = ETextureFormat::E_R8G8B8A8_UNORM;
+		static constexpr size_t imageCount = 4;
+		using AliasOutputs = std::array<ImageHandle, imageCount>;
+
+		// The blit preserves red and scales green and blue by 0.1 on every pass.
+		static constexpr std::array<std::array<uint8_t, 4>, imageCount> aliasPixels{{
+			{197, 22, 16, 255}, {197, 2, 2, 255}, {197, 0, 0, 255}, {197, 0, 0, 255}
+		}};
+
+		MemoryStatisticsGraphFixture(TestContext& ctx, char const* testName) : ctx(ctx), testName(testName) {}
+
+		void Require(bool pass, std::string const& detail) const
+		{
+			if (!pass) throw std::runtime_error(std::string(testName) + ": " + detail);
+		}
+
+		castl::shared_ptr<GPUGraph> MakeGraph() const
+		{
+			auto graph = castl::make_shared<GPUGraph>();
+			graph->AllocAndUploadBuffer(vertexBuffer, vertices);
+			return graph;
+		}
+
+		void Draw(GPUGraph& graph, ImageHandle const& src, ImageHandle const& dst,
+			GPUTextureView const& view, cacore::PathHash const& shader) const
+		{
+			auto params = ctx.pGPUBackend->CreateShaderStruct(CANAME("SamplingTextureData"));
+			Require(bool(params), "missing offscreen sampling shader parameters");
+			params->SetImage(CANAME("testTexture"), src, view);
+			params->SetSampler(CANAME("testSampler"), TextureSamplerDescriptor::LinearClamp());
+			graph.Rast(RenderPass::New(dst, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,1,0,1)))
+				.SetShaderInfo({ shader })
+				.SetParam(CANAME("textureData"), params)
+				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
+					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertexBuffer).Draw(vertices.size()))));
+		}
+
+		castl::shared_ptr<GPUGraph> MakeAliasGraph(AliasOutputs const& outputs) const
+		{
+			// The blit dependencies keep each intermediate live for two batches. Images
+			// two hops apart can overlap in memory, and each has its own readback target.
+			std::array<ImageHandle, imageCount> const localImages{ImageHandle(CANAME("MemoryAlias0")),
+				ImageHandle(CANAME("MemoryAlias1")), ImageHandle(CANAME("MemoryAlias2")), ImageHandle(CANAME("MemoryAlias3"))};
+			auto graph = MakeGraph();
+			for (auto const& image : localImages)
+				graph->AllocImage(image, GPUTextureDescriptor::Create(size, size, format));
+			graph->Rast(RenderPass::New(localImages[0], AttachmentConfig::Clear(
+				GraphicsClearValue::ClearColor(197 / 255.f, 220 / 255.f, 160 / 255.f, 1))));
+			auto const view = GPUTextureView::CreateDefaultForRenderTarget();
+			auto const blit = CAPATH("Shaders/Test/TestBlitToScreenPass");
+			for (size_t i = 0; i < localImages.size(); ++i)
+			{
+				Draw(*graph, localImages[i], outputs[i], view, blit);
+				if (i + 1 < localImages.size()) Draw(*graph, localImages[i], localImages[i + 1], view, blit);
+			}
+			return graph;
+		}
+
+		void VerifyPixels(ImageHandle const& image, std::array<uint8_t, 4> const& expected, std::string const& label) const
+		{
+			bool ok = false;
+			auto const rgba = ReadbackRGBA(ctx, image, size, size, &ok);
+			Require(ok && rgba.size() == GetImageByteSize(size, size, format), label + " readback failed");
+			for (size_t i = 0; i < rgba.size(); i += expected.size())
+				if (!std::equal(expected.begin(), expected.end(), rgba.begin() + i))
+					throw std::runtime_error(label + " mismatch at pixel " + std::to_string(i / expected.size()));
+		}
+	};
+
 	void TestGPUMemoryStatistics(TestContext& ctx)
 	{
 		auto& backend = *ctx.pGPUBackend;
@@ -88,34 +172,10 @@
 		compareDirectBuffers(1000, 20, "small");
 		compareDirectBuffers(1, 20000, "large");
 
-		constexpr uint32_t size = 64;
-		constexpr auto format = ETextureFormat::E_R8G8B8A8_UNORM;
+		MemoryStatisticsGraphFixture const fixture(ctx, "TestGPUMemoryStatistics");
+		constexpr auto size = MemoryStatisticsGraphFixture::size;
+		constexpr auto format = MemoryStatisticsGraphFixture::format;
 		auto scheduler = ctx.pThreadManager->NewScheduler();
-		struct Vertex { float xyz[3]; float uv[2]; };
-		std::array<Vertex, 3> const vertices{{
-			{{-1,-1,0.5f},{0,0}}, {{3,-1,0.5f},{0,0}}, {{-1,3,0.5f},{0,0}}
-		}};
-		auto const layout = VertexInputsDescriptor::Create(sizeof(Vertex), {
-			VertexAttribute::Create(offsetof(Vertex, xyz), VertexInputFormat::eR32G32B32_SFloat, CANAME("POSITION")),
-			VertexAttribute::Create(offsetof(Vertex, uv), VertexInputFormat::eR32G32_SFloat, CANAME("TEXCOORD")) }, false);
-		BufferHandle const vertexBuffer(CANAME("MemoryStatisticsVertices"));
-		auto const makeGraph = [&] {
-			auto graph = castl::make_shared<GPUGraph>();
-			graph->AllocAndUploadBuffer(vertexBuffer, vertices);
-			return graph;
-		};
-		auto const draw = [&](GPUGraph& graph, ImageHandle const& src, ImageHandle const& dst,
-			GPUTextureView const& view, cacore::PathHash const& shader) {
-			auto params = backend.CreateShaderStruct(CANAME("SamplingTextureData"));
-			require(bool(params), "missing offscreen sampling shader parameters");
-			params->SetImage(CANAME("testTexture"), src, view);
-			params->SetSampler(CANAME("testSampler"), TextureSamplerDescriptor::LinearClamp());
-			graph.Rast(RenderPass::New(dst, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0,1,0,1)))
-				.SetShaderInfo({ shader })
-				.SetParam(CANAME("textureData"), params)
-				.Batch(DrawCallBatch::New().VertexStream(CANAME("v"), layout)
-					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), vertexBuffer).Draw(vertices.size()))));
-		};
 		auto const submit = [&](castl::shared_ptr<GPUGraph> const& graph, std::string const& label) {
 			auto const result = ExecuteGraphDeferred(backend, scheduler.get(), graph);
 			require(result.status == GraphStatus::Success && result.submissions && !result.presentAttempts
@@ -123,40 +183,12 @@
 				label + " did not submit offscreen work");
 			return result;
 		};
-		auto const verifyPixels = [&](ImageHandle const& image, std::array<uint8_t, 4> const& expected, std::string const& label) {
-			bool ok = false;
-			auto const rgba = ReadbackRGBA(ctx, image, size, size, &ok);
-			require(ok && rgba.size() == GetImageByteSize(size, size, format), label + " readback failed");
-			for (size_t i = 0; i < rgba.size(); i += expected.size())
-				if (!std::equal(expected.begin(), expected.end(), rgba.begin() + i))
-					throw std::runtime_error(label + " mismatch at pixel " + std::to_string(i / expected.size()));
-		};
 
 		{
-			// The blit dependencies keep each intermediate live for two batches. Images
-			// two hops apart can overlap in memory, and each has its own readback target.
-			constexpr size_t imageCount = 4;
-			std::array<ImageHandle, imageCount> const localImages{ImageHandle(CANAME("MemoryAlias0")),
-				ImageHandle(CANAME("MemoryAlias1")), ImageHandle(CANAME("MemoryAlias2")), ImageHandle(CANAME("MemoryAlias3"))};
-			std::array<ImageHandle, imageCount> outputs;
-			// The blit preserves red and scales green and blue by 0.1 on every pass.
-			std::array<std::array<uint8_t, 4>, imageCount> const expected{{
-				{197, 22, 16, 255}, {197, 2, 2, 255}, {197, 0, 0, 255}, {197, 0, 0, 255}
-			}};
+			MemoryStatisticsGraphFixture::AliasOutputs outputs;
 			for (auto& output : outputs) output = CreateCaptureRT(ctx, size, size);
 			gpu_memory_test::Sample(backend, "alias.baseline");
-			auto graph = makeGraph();
-			for (auto const& image : localImages)
-				graph->AllocImage(image, GPUTextureDescriptor::Create(size, size, format));
-			graph->Rast(RenderPass::New(localImages[0], AttachmentConfig::Clear(
-				GraphicsClearValue::ClearColor(197 / 255.f, 220 / 255.f, 160 / 255.f, 1))));
-			auto const view = GPUTextureView::CreateDefaultForRenderTarget();
-			auto const blit = CAPATH("Shaders/Test/TestBlitToScreenPass");
-			for (size_t i = 0; i < localImages.size(); ++i)
-			{
-				draw(*graph, localImages[i], outputs[i], view, blit);
-				if (i + 1 < localImages.size()) draw(*graph, localImages[i], localImages[i + 1], view, blit);
-			}
+			auto graph = fixture.MakeAliasGraph(outputs);
 			MemoryGraphObservation observation(ctx);
 			auto const result = observation.Observe([&] { return submit(graph, "alias graph"); });
 			observation.Print("alias.submitted");
@@ -166,7 +198,7 @@
 				"alias graph completion failed");
 			gpu_memory_test::Sample(backend, "alias.completed");
 			for (size_t i = 0; i < outputs.size(); ++i)
-				verifyPixels(outputs[i], expected[i], "alias output " + std::to_string(i));
+				fixture.VerifyPixels(outputs[i], fixture.aliasPixels[i], "alias output " + std::to_string(i));
 			backend.WaitIdle();
 			gpu_memory_test::Sample(backend, "alias.drained");
 			std::cout << "[gpu-memory] alias outputs=4 all pixels verified" << std::endl;
@@ -185,13 +217,13 @@
 			bool lastSubmissionDeferred = false;
 			for (size_t i = 0; i < outputs.size(); ++i)
 			{
-				auto graph = makeGraph();
+				auto graph = fixture.MakeGraph();
 				ImageHandle const src(texture);
 				std::vector<uint8_t> data(static_cast<size_t>(GetImageByteSize(size, size, format)), 11);
 				for (size_t offset = i ? 0 : 3; offset < data.size(); offset += 4) data[offset] = expected[i];
 				graph->ScheduleData(src, data);
 				auto const swizzle = i ? GPUTextureSwizzle::SingleChannel(EColorChannel::eR) : GPUTextureSwizzle::Create();
-				draw(*graph, src, outputs[i], GPUTextureView::CreateDefaultForSampling(format, swizzle),
+				fixture.Draw(*graph, src, outputs[i], GPUTextureView::CreateDefaultForSampling(format, swizzle),
 					CAPATH("Shaders/Test/TestTriangleWithTextureSampling"));
 				auto const result = submit(graph, "shared texture graph " + std::to_string(i));
 				completion.Merge(result.points);
@@ -209,8 +241,68 @@
 			require(witness.expired(), "shared texture remained retained after drain");
 			gpu_memory_test::Sample(backend, "shared.drained");
 			for (size_t i = 0; i < outputs.size(); ++i)
-				verifyPixels(outputs[i], {0, 0, expected[i], 255}, "shared texture view " + std::to_string(i));
+				fixture.VerifyPixels(outputs[i], {0, 0, expected[i], 255}, "shared texture view " + std::to_string(i));
 			std::cout << "[gpu-memory] shared texture outputs=2 all pixels verified" << std::endl;
+		}
+	}
+
+	void TestVulkanPlacement(TestContext& ctx)
+	{
+		MemoryStatisticsGraphFixture const fixture(ctx, "TestVulkanPlacement");
+		fixture.Require(ctx.backendName == "vulkan", "requires the Vulkan backend");
+		auto& backend = *ctx.pGPUBackend;
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		auto const configured = std::getenv("CASCADED_VK_PLACEMENT");
+		std::string_view const mode = configured && *configured ? configured : "normal";
+		constexpr std::array<std::string_view, 6> modes{"normal", "create", "commit", "standalone", "virtual", "bind"};
+		fixture.Require(std::find(modes.begin(), modes.end(), mode) != modes.end(),
+			"CASCADED_VK_PLACEMENT must be normal, create, commit, standalone, virtual or bind");
+
+		for (size_t graphIndex : {1u, 2u})
+		{
+			auto const label = "placement." + std::to_string(graphIndex);
+			bool const expectFailure = graphIndex == 1 && (mode == "virtual" || mode == "bind");
+			MemoryStatisticsGraphFixture::AliasOutputs outputs;
+			for (auto& output : outputs)
+			{
+				output = CreateCaptureRT(ctx, fixture.size, fixture.size);
+				fixture.Require(bool(output.GetExternalManagedTexture()), label + " could not create an external output");
+			}
+
+			gpu_memory_test::Sample(backend, label + ".baseline");
+			auto graph = fixture.MakeAliasGraph(outputs);
+			auto const result = ExecuteGraphDeferred(backend, scheduler.get(), graph);
+			auto const status = " status=" + std::to_string(int(result.status))
+				+ " error=" + std::to_string(int(result.error)) + " submits=" + std::to_string(result.submissions);
+			gpu_memory_test::Sample(backend, label + (result.status == GraphStatus::Success ? ".submitted" : ".failed"));
+			graph.reset();
+
+			fixture.Require(!result.presentAttempts && !result.presentSuccesses, label + " attempted presentation" + status);
+			size_t verifiedOutputs = 0;
+			if (expectFailure)
+			{
+				fixture.Require(result.status == GraphStatus::Failed && result.error == GraphError::Recording
+					&& !result.submissions && result.points.Empty() && !result.submittedMask
+					&& !result.signaledMask && !result.completedMask, label + " did not abort before submission" + status);
+			}
+			else
+			{
+				fixture.Require(result.status == GraphStatus::Success && result.error == GraphError::None
+					&& result.submissions == 1 && (!result.points.Empty() || result.IsComplete()),
+					label + " did not submit the offscreen graph" + status);
+				fixture.Require(WaitGraphPoints(backend, result.points, 10'000'000'000ull) == GPUWaitStatus::Complete,
+					label + " graph completion failed");
+				for (size_t i = 0; i < outputs.size(); ++i)
+				{
+					fixture.VerifyPixels(outputs[i], fixture.aliasPixels[i], label + " output " + std::to_string(i));
+					++verifiedOutputs;
+					std::cout << "[placement-pixels] graph=" << graphIndex << " output=" << i
+						<< " pixels=" << fixture.size * fixture.size << std::endl;
+				}
+			}
+			backend.WaitIdle();
+			gpu_memory_test::Sample(backend, label + ".drained");
+			std::cout << "[placement] graph=" << graphIndex << status << " pixels=" << verifiedOutputs << std::endl;
 		}
 	}
 

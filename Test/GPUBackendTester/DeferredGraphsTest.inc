@@ -962,6 +962,17 @@
 #ifdef CA_SHADER_LIFETIME_PROBES
 			if (faultStage)
 			{
+				if (vk)
+				{
+					// The external draw owns no transient storage. Record independent
+					// local operations on the same rejected Direct batch to witness
+					// retention of the failed executor through the isolated retry.
+					ImageHandle const color(CANAME("FaultLocalColor"));
+					draw->AllocImage(color, GPUTextureDescriptor::Create(size, size, ETextureFormat::E_R8G8B8A8_UNORM));
+					draw->Rast(RenderPass::New(color, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(1,0,0,1))));
+					std::array<uint32_t, 4> const words{17, 23, 29, 31};
+					draw->AllocAndUploadBuffer(BufferHandle(CANAME("FaultLocalUpload")), words);
+				}
 				auto module = GetModuleHandleA(vk ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
 				auto arm = reinterpret_cast<unsigned (*)(unsigned) noexcept>(
 					GetProcAddress(module, "TestGraphSyncFault"));

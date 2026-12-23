@@ -1,0 +1,95 @@
+{
+  "files": {
+    "c-in-gm.zip": {
+      "sha256": "f25f7b937ab7e32081d7bc3db0df95ab465ee08b469551a1c3893413c5932ed7",
+      "files": 113
+    },
+    "c-before.zip": {
+      "sha256": "efe1020692a3374745178ea405aeb21690a10f412f606a82eb84d53eee7a036a",
+      "files": 55
+    },
+    "c-actual.zip": {
+      "sha256": "4a2c7b355c50ad9c49a9b2c6e0f7294865edec6bf2f7d03291d54e9f7bc1af14",
+      "files": 55
+    },
+    "c-gs.zip": {
+      "sha256": "e3ed2100246e4bd3c9509f6dc4955e196aa180e7a471873580e0cf4ef14ce9cc",
+      "files": 338
+    },
+    "c-final.zip": {
+      "sha256": "349efed18dc5362c145b09862cfa51ee268855456c0f1aa4464426b7eb9f14a7",
+      "files": 55
+    },
+    "cf-gs.zip": {
+      "sha256": "a5139f4404e648de49a0e7fdd8db0b2fba1ca71726fea27e587dc68e1867a1ca",
+      "files": 338
+    },
+    "cf-q.zip": {
+      "sha256": "64d725141b79bad93c9552515959975be4fa987a4141f39dcd8ead88af883538",
+      "files": 183
+    },
+    "cf-gm.zip": {
+      "sha256": "e9da9e8e9ab6f981e1077f65e8f1754ba68c008c2ddd13f64481ebe7aae4e11e",
+      "files": 113
+    },
+    "cf-generated.zip": {
+      "sha256": "b8e61448617c1fc0dedea21f860a457344865163309b2ba5520f78782b2500ea",
+      "files": 2
+    },
+    "cf-chain.zip": {
+      "sha256": "22e7ef4067467ec6f5afd60d69a8e1badda8ec79d4c97d89224f85894df75df6",
+      "files": 13
+    },
+    "cq-fault.zip": {
+      "sha256": "162dc9405be93141929d539bb8e683c9bd7622dc39fa27e945353af1dcb8027a",
+      "files": 17
+    },
+    "cq-q.zip": {
+      "sha256": "c2fe949e0ebac8d2dceebc8e5ab3342af957c4112983665ee548050648586864",
+      "files": 272
+    },
+    "cq-p.zip": {
+      "sha256": "9062c8a00104e2ec6834dd239cd7658caa99b230d07e9c69a4a4235123bca63e",
+      "files": 56
+    },
+    "commands.zip": {
+      "sha256": "086a906de681cbc61e1fa459a6badf865a11e76c11f2f2497fae7c4bc64429c6",
+      "files": 67
+    }
+  },
+  "commands": {
+    "c-probe-ON": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "c-baseline": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "c-in-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/c-in-gm",
+    "c-in-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/c-in-gm --backend vulkan --suite all",
+    "c-observe": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend GPUBackendTester');build.patch_ninja()\"",
+    "c-before": "python -B -c \"import sys,secrets; from pathlib import Path; sys.path.insert(0,'Tools'); import gpu_sync as gs; root=Path('out/vk2/c-before');gs.manifest(root); [print(mode,len(gs.evidence(root,mode,'vulkan','TestVulkanPlacement',False,CASCADED_VK_PLACEMENT=mode,CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16),CASCADED_GPU_MEMORY_BACKEND='vulkan',CASCADED_GPU_MEMORY_REPORT='memory.json')[1]),flush=True) for mode in 'normal create commit standalone virtual bind'.split()]\"",
+    "c-native": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend GPUBackendTester');build.patch_ninja()\"",
+    "c-actual": "python -B -c \"import sys,secrets; from pathlib import Path; sys.path.insert(0,'Tools'); import gpu_sync as gs; root=Path('out/vk2/c-actual');gs.manifest(root); [print(mode,len(gs.evidence(root,mode,'vulkan','TestVulkanPlacement',False,CASCADED_VK_PLACEMENT=mode,CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16),CASCADED_GPU_MEMORY_BACKEND='vulkan',CASCADED_GPU_MEMORY_REPORT='memory.json')[1]),flush=True) for mode in 'normal create commit standalone virtual bind'.split()]\"",
+    "c-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/c-gs",
+    "c-rebuild": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "c-final": "python -B -c \"import sys,secrets; from pathlib import Path; sys.path.insert(0,'Tools'); import gpu_sync as gs; root=Path('out/vk2/c-final');gs.manifest(root); [print(mode,len(gs.evidence(root,mode,'vulkan','TestVulkanPlacement',False,CASCADED_VK_PLACEMENT=mode,CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16),CASCADED_GPU_MEMORY_BACKEND='vulkan',CASCADED_GPU_MEMORY_REPORT='memory.json')[1]),flush=True) for mode in 'normal create commit standalone virtual bind'.split()]\"",
+    "cf-gs": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/cf-gs",
+    "cf-off": "python -B Tools/check_gpu_alias_handoffs.py --results out/vk2/cf-gs --offline",
+    "cf-gm": "python -B Tools/check_gpu_memory.py collect --backend vulkan --suite all --results out/vk2/cf-gm",
+    "cf-summary": "python -B Tools/check_gpu_memory.py summary out/vk2/cf-gm --backend vulkan --suite all",
+    "cf-generated": "python -B Tools/check_generated_graph.py --native-only --backend vulkan --build out/build/x64-relWithDebugInfo --results out/vk2/cf-generated",
+    "cf-chain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/cf-chain",
+    "cf-rechain": "python -B Tools/check_vulkan_local_chain.py --results out/vk2/cf-chain --offline",
+    "cf-q": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/cf-q",
+    "cf-q_off": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/cf-q --offline",
+    "c-history": "python -B Tools/check_vulkan_placement.py --results out/vk2/c-before --offline --baseline",
+    "c-deny": "python -B Tools/check_vulkan_placement.py --results out/vk2/c-actual --offline",
+    "c-verify": "python -B Tools/check_vulkan_placement.py --results out/vk2/c-final --offline",
+    "c-queue-build": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend GPUBackendTester');build.patch_ninja()\"",
+    "cq-fault": "python -B -c \"import sys; from pathlib import Path;sys.path.insert(0,'Tools');import check_gpu_queue_dependencies as q;root=Path('out/vk2/cq-fault');q.gs.manifest(root); [print(q.fault(*q.gs.evidence(root,'vulkan-submit'+o,'vulkan',q.base.QUEUES,False,CASCADED_GS_FAULT='submit',CASCADED_TEST_ORDINARY_HANDOFF=o),'vulkan','submit',o)) for o in ('0','1')]\"",
+    "cq-q": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/cq-q",
+    "cq-q_off": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/cq-q --offline",
+    "cq-p": "python -B Tools/check_vulkan_placement.py --results out/vk2/cq-p",
+    "cq-p_off": "python -B Tools/check_vulkan_placement.py --results out/vk2/cq-p --offline",
+    "cq-verified": "python -B Tools/check_gpu_queue_dependencies.py --results out/vk2/cq-q --offline",
+    "c-bfix": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "c-probe-OFF": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "c-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures"
+  }
+}

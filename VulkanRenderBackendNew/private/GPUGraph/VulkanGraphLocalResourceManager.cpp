@@ -1,3 +1,5 @@
+#include <ResourceManagement/VulkanPlacementRules.h>
+#include <ResourceManagement/VulkanPlacementProbe.h>
 #include "../../../Tools/GpuSyncTrace.h"
 #include <algorithm>
 #include <stdexcept>
@@ -86,6 +88,55 @@ namespace
 		return totalSize;
 	}
 
+	struct NativeRequirement
+	{
+		vk::MemoryRequirements memory;
+		bool dedicated;
+	};
+
+	template<class Resource, class Info>
+	NativeRequirement QueryRequirement(vk::Device device, Resource resource, Info const& info, uint64_t id, unsigned phase)
+	{
+		vk::MemoryDedicatedRequirements dedicated{};
+		vk::MemoryRequirements2 result{};
+		result.pNext = &dedicated;
+		if constexpr (std::is_same_v<Resource, vk::Buffer>)
+		{
+			vk::BufferMemoryRequirementsInfo2 query(resource);
+			device.getBufferMemoryRequirements2(&query, &result);
+		}
+		else
+		{
+			vk::ImageMemoryRequirementsInfo2 query(resource);
+			device.getImageMemoryRequirements2(&query, &result);
+		}
+		auto const& req = result.memoryRequirements;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		GS_EVENT("req obj=%llu res=%llu phase=%u size=%llu align=%llu types=%u dedicated=%u preferred=%u flags=%u usage=%u",
+			gs_trace::id(id), gs_trace::id(static_cast<typename Resource::CType>(resource)), phase, gs_trace::id(req.size),
+			gs_trace::id(req.alignment), req.memoryTypeBits, dedicated.requiresDedicatedAllocation, dedicated.prefersDedicatedAllocation,
+			unsigned(info.flags), unsigned(info.usage));
+#endif
+		return {req, bool(dedicated.requiresDedicatedAllocation)};
+	}
+
+	static char const* StandaloneReason(bool buffer, bool dedicated)
+	{
+		if (dedicated) return "required dedicated allocation";
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (placement_probe::Isolate(buffer)) return "controlled isolation";
+#endif
+		return "pool memory type incompatible";
+	}
+
+	static bool UseSinglePool(bool buffer, uint32_t types, uint32_t poolBit, bool dedicated)
+	{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (placement_probe::Isolate(buffer)) return false;
+#endif
+		return !dedicated && (types & poolBit) != 0;
+	}
+
 	// ---- Shared CreateInfo fillers (used by Phase A, Phase B, and AddBuffer) ----
 
 	static void FillBufferCreateInfo(GraphLocalResource const& resource, vk::BufferCreateInfo& bufferInfo)
@@ -102,6 +153,7 @@ namespace
 
 	static void FillImageCreateInfo(GraphLocalResource const& resource, vk::ImageCreateInfo& imageInfo)
 	{
+		imageInfo.flags = vk::ImageCreateFlagBits::eAlias;
 		imageInfo.imageType = vk::ImageType::e2D;
 		imageInfo.format = VulkanTexture::ConvertFormat(resource.textureDesc.format);
 		imageInfo.extent.width = resource.textureDesc.width;
@@ -121,6 +173,13 @@ namespace graphics_backend
 #if defined(CA_SHADER_LIFETIME_PROBES)
 	namespace
 	{
+		void TracePlacement(ManagedGPUResource const& managed, VmaAllocation alloc, unsigned path, unsigned reason)
+		{
+			GS_EVENT("placement obj=%llu res=%llu path=%u alloc=%llu offset=%llu ptr=%llu reason=%u",
+				gs_trace::id(managed.localResource->resourceId), managed.buffer ? gs_trace::id(static_cast<VkBuffer>(managed.buffer))
+					: gs_trace::id(static_cast<VkImage>(managed.image)), path, gs_trace::id(alloc),
+				gs_trace::id(managed.aliasedOffset), gs_trace::id(managed.mappedPtr), reason);
+		}
 		void TraceBinding(ManagedGPUResource const& managed, VkDeviceMemory memory,
 			uint64_t offset, uint64_t size, bool aliased)
 		{
@@ -165,6 +224,9 @@ namespace graphics_backend
 		resource.lastUseBatch = batchIndex;
 		resource.resourceId = id;
 		resource.logicalResource = logicalResource;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		resource.graphOwner = gs_trace::execution.load();
+#endif
 
 		m_AliasingManager.RegisterResource(id, {
 			batchIndex, batchIndex, desc.SizeInByte(), 256, true
@@ -203,6 +265,9 @@ namespace graphics_backend
 		resource.lastUseBatch = batchIndex;
 		resource.resourceId = id;
 		resource.logicalResource = logicalResource;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		resource.graphOwner = gs_trace::execution.load();
+#endif
 
 		// Calculate texture size based on format and mip chain
 		uint64_t texSize = CalculateTextureSize(desc);
@@ -252,7 +317,7 @@ namespace graphics_backend
 	{
 		auto device = GetDevice();
 
-		for (auto const& [id, localResource] : m_LocalResources)
+		for (auto& [id, localResource] : m_LocalResources)
 		{
 			VkMemoryRequirements memReqs{};
 
@@ -273,7 +338,9 @@ namespace graphics_backend
 					return false;
 				}
 
-				vk::MemoryRequirements vkMemReqs = device.getBufferMemoryRequirements(tempBuffer);
+				auto const query = QueryRequirement(device, tempBuffer, bufferInfo, id, 1);
+				auto const& vkMemReqs = query.memory;
+				localResource.dedicated = query.dedicated;
 				memReqs.alignment = vkMemReqs.alignment;
 				memReqs.size = vkMemReqs.size;
 				memReqs.memoryTypeBits = vkMemReqs.memoryTypeBits;
@@ -298,7 +365,9 @@ namespace graphics_backend
 					return false;
 				}
 
-				vk::MemoryRequirements vkMemReqs = device.getImageMemoryRequirements(tempImage);
+				auto const query = QueryRequirement(device, tempImage, imageInfo, id, 1);
+				auto const& vkMemReqs = query.memory;
+				localResource.dedicated = query.dedicated;
 				memReqs.alignment = vkMemReqs.alignment;
 				memReqs.size = vkMemReqs.size;
 				memReqs.memoryTypeBits = vkMemReqs.memoryTypeBits;
@@ -343,7 +412,8 @@ namespace graphics_backend
 		}
 
 		// Get real alignment and compute aligned offset
-		vk::MemoryRequirements vkMemReqs = device.getBufferMemoryRequirements(rawBuffer);
+		auto const lateQuery = QueryRequirement(device, rawBuffer, bufferInfo, id, 2);
+		auto const& vkMemReqs = lateQuery.memory;
 
 		// Fix F1: if resource was added after pool allocation (size==0 → not in plan),
 		// append to end of pool rather than silently binding at offset 0.
@@ -359,7 +429,7 @@ namespace graphics_backend
 			// GPU address (crash candidate). Check against the PRE-growth size —
 			// UpdateAliasedAllocationForLateResource below grows the tracked size to
 			// exactly alignedOffset+size, which would make this check always pass.
-			if (alignedOffset + vkMemReqs.size > totalAliasedSize)
+			if (alignedOffset > totalAliasedSize || vkMemReqs.size > totalAliasedSize - alignedOffset || alignedOffset < totalAliasedSize)
 			{
 				CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer offset {} + size {} exceeds aliased pool size {}; refusing to bind",
 					alignedOffset, vkMemReqs.size, totalAliasedSize);
@@ -385,7 +455,12 @@ namespace graphics_backend
 
 		// R5-6: VUID-vkBindBufferMemory-memory-01035 — the pool's memory type must be in
 		// the buffer's memoryTypeBits (mirrors the Phase B / Route A checks).
-		if ((vkMemReqs.memoryTypeBits & (1u << m_AliasingManager.GetPoolMemoryType())) == 0)
+		auto const type = m_AliasingManager.GetPoolMemoryType();
+		auto const properties = GetPhysicalDevice().getMemoryProperties();
+		if (type >= properties.memoryTypeCount || !placement::Fits(vkMemReqs, lateQuery.dedicated, type,
+			static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[type].propertyFlags),
+			m_AliasingManager.GetPoolBlockOffset(), m_AliasingManager.GetTotalAliasedSize(),
+			alignedOffset, true, poolMappedPtr != nullptr))
 		{
 			CA_LOG_ERR("VulkanGraphLocalResourceManager: Late buffer memory type {} incompatible "
 				"(memoryTypeBits={:#x}); refusing to bind", m_AliasingManager.GetPoolMemoryType(), vkMemReqs.memoryTypeBits);
@@ -426,6 +501,11 @@ namespace graphics_backend
 		// Propagate App pointer to aliasing manager child
 		GetApp()->InitSubObj(&m_AliasingManager);
 
+		GS_EVENT("place_begin mode=%u gran=%llu", unsigned(placement_probe::Current()), gs_trace::id(GetApp()->GetDeviceLimits().bufferImageGranularity));
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (gs_trace::enabled() && gs_trace::execution == 1 && std::getenv("CASCADED_VK_PLACEMENT"))
+			placement::CheckValues();
+#endif
 		// Step 1: Initial analysis with estimated sizes
 		m_AliasingManager.AnalyzeAndPlanAliasing();
 
@@ -453,6 +533,17 @@ namespace graphics_backend
 		});
 		GS_EVENT("place_mode version=2 reserved=%u", unsigned(placements.size()));
 #endif
+
+		// Required dedicated objects must reach VMA's resource-aware API.
+		for (auto const& [id, local] : m_LocalResources)
+			if (local.dedicated)
+			{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (!placements.empty()) return false;
+#endif
+				m_AliasingManager.DestroyVirtualBlocks();
+				goto FALLBACK_SINGLE_POOL;
+			}
 
 		// === Try VirtualBlock two-phase path first (D3D12-equivalent aliasing) ===
 		// Create VirtualBlocks on first frame; subsequent frames reuse via ResetVirtualBlocks
@@ -512,14 +603,21 @@ namespace graphics_backend
 				for (uint64_t resourceId : newOnBatch[batch])
 				{
 					auto rit = realMemReqs.find(resourceId);
-					if (rit == realMemReqs.end()) continue;
+					if (rit == realMemReqs.end()) return false;
 
 					auto lit = m_LocalResources.find(resourceId);
-					if (lit == m_LocalResources.end()) continue;
+					if (lit == m_LocalResources.end()) return false;
 
 					bool isBuffer = (lit->second.type == GraphLocalResource::Type::Buffer);
 					uint64_t offset;
 					uint32_t blockIdx;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+					if (placement_probe::Current() == placement_probe::Virtual && m_AliasingManager.GetPersistentVirtualAllocs().size() == 1)
+					{
+						GS_EVENT("fault stage=%u", unsigned(placement_probe::Virtual));
+						return false;
+					}
+#endif
 					if (!m_AliasingManager.AllocResource(resourceId, rit->second.size, rit->second.alignment,
 						lit->second.firstUseBatch, lit->second.lastUseBatch, isBuffer,
 						offset, blockIdx))
@@ -545,6 +643,7 @@ namespace graphics_backend
 				goto FALLBACK_SINGLE_POOL;
 			}
 
+			GS_EVENT("route path=1 persistent=%u", unsigned(m_AliasingManager.GetPersistentVirtualAllocs().size()));
 			// Phase B: Bind resources to committed physical memory using virtual offsets
 			if (!BindResourcesToPhysicalMemory())
 			{
@@ -568,6 +667,7 @@ namespace graphics_backend
 			return false;
 		}
 
+		GS_EVENT("route path=2 persistent=%u", unsigned(m_AliasingManager.GetPersistentVirtualAllocs().size()));
 		// Fixup allocations after pool allocation
 		m_AliasingManager.UpdateAliasedAllocationsMap();
 
@@ -586,14 +686,16 @@ namespace graphics_backend
 		castl::vector<Range> ranges;
 		auto const base = m_AliasingManager.GetPoolBlockOffset();
 		auto const capacity = m_AliasingManager.GetTotalAliasedSize();
+		auto const memoryType = m_AliasingManager.GetPoolMemoryType();
+		auto const poolProps = GetPhysicalDevice().getMemoryProperties().memoryTypes[memoryType].propertyFlags;
 		if (capacity > UINT64_MAX - base) return false;
 		for (auto const& [id, local] : m_LocalResources)
 		{
 			auto const alloc = m_AliasingManager.GetAliasedAllocation(id);
 			auto const& req = realMemReqs.at(id);
-			if (!(req.memoryTypeBits & poolMemTypeBit)) continue;
-			if (alloc.offset > capacity || req.size > capacity - alloc.offset || !req.size ||
-				alloc.offset % req.alignment || (base + alloc.offset) % req.alignment)
+			if (!UseSinglePool(local.type == GraphLocalResource::Type::Buffer, req.memoryTypeBits, poolMemTypeBit, local.dedicated)) continue;
+			if (!placement::Fits(req, local.dedicated, memoryType, static_cast<VkMemoryPropertyFlags>(poolProps),
+				base, capacity, alloc.offset, true, poolMappedPtr != nullptr) || alloc.offset % req.alignment)
 				return false;
 			ranges.push_back({base + alloc.offset, base + alloc.offset + req.size, local.type});
 		}
@@ -603,7 +705,8 @@ namespace graphics_backend
 		{
 			auto const& a = ranges[i - 1];
 			auto const& b = ranges[i];
-			if (a.end > b.begin || (a.type != b.type && (a.end - 1) / granularity == b.begin / granularity))
+			if (!placement::Separated(a.begin, a.end, a.type == GraphLocalResource::Type::Buffer,
+				b.begin, b.end, b.type == GraphLocalResource::Type::Buffer, granularity))
 			{
 				CA_LOG_ERR("Unsafe Vulkan single-pool placement");
 				return false;
@@ -634,11 +737,18 @@ namespace graphics_backend
 					return false;
 				}
 
-				vk::MemoryRequirements vkMemReqs = device.getBufferMemoryRequirements(rawBuffer);
-				uint64_t alignedOffset = (aliasedAlloc.offset + vkMemReqs.alignment - 1) & ~(vkMemReqs.alignment - 1);
+				auto const query = QueryRequirement(device, rawBuffer, bufferInfo, id, 2);
+				auto const& vkMemReqs = query.memory;
+				if (query.dedicated != localResource.dedicated || !(vkMemReqs == vk::MemoryRequirements(realMemReqs.at(id))))
+				{
+					device.destroyBuffer(rawBuffer);
+					CA_LOG_ERR("Vulkan fallback requirements changed for object {}", id);
+					return false;
+				}
+				uint64_t const alignedOffset = aliasedAlloc.offset;
 
 				// --- Route A: Aliased pool binding (if memory type compatible) ---
-				if ((vkMemReqs.memoryTypeBits & poolMemTypeBit) != 0)
+				if (UseSinglePool(true, vkMemReqs.memoryTypeBits, poolMemTypeBit, query.dedicated))
 				{
 					// F16a (unified): aliasedAlloc.offset is the IN-POOL offset; the GPU
 					// binding adds the pool's block offset (CPU mappedPtr below does NOT —
@@ -659,8 +769,10 @@ namespace graphics_backend
 				else
 				{
 					// --- Route B: VMA standalone allocation (memory type incompatible with pool) ---
-					CA_LOG_INFO("VulkanGraphLocalResourceManager: Buffer allocated standalone (memory type incompatibility)");
+					CA_LOG_INFO("VulkanGraphLocalResourceManager: Buffer standalone allocation ({})",
+						StandaloneReason(true, query.dedicated));
 					device.destroyBuffer(rawBuffer);
+					GS_EVENT("discard obj=%llu res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(rawBuffer)));
 
 					auto& memManager = GetApp()->GetMemoryManager();
 					VmaAllocationCreateInfo vmaAllocInfo{};
@@ -668,6 +780,7 @@ namespace graphics_backend
 					vmaAllocInfo.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
 					vmaAllocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
 
+					if (query.dedicated) vmaAllocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 					VmaAllocationInfo allocInfoOut{};
 					auto const& desc = localResource.bufferDesc;
 					bool const overflow = GetApp()->MemoryStatistics().Enabled() && !gpu_memory::Product(desc.count, desc.stride);
@@ -680,6 +793,11 @@ namespace graphics_backend
 						CA_LOG_ERR("VulkanGraphLocalResourceManager: Standalone buffer allocation failed (VMA)");
 						managed.allocation = VK_NULL_HANDLE;
 						managed.buffer = vk::Buffer{};
+						return false;
+					}
+					if (!allocInfoOut.pMappedData)
+					{
+						memManager.FreeBuffer(managed.buffer, managed.allocation);
 						return false;
 					}
 					managed.mappedPtr = allocInfoOut.pMappedData;
@@ -701,11 +819,18 @@ namespace graphics_backend
 					return false;
 				}
 
-				vk::MemoryRequirements vkMemReqs = device.getImageMemoryRequirements(rawImage);
-				uint64_t alignedOffset = (aliasedAlloc.offset + vkMemReqs.alignment - 1) & ~(vkMemReqs.alignment - 1);
+				auto const query = QueryRequirement(device, rawImage, imageInfo, id, 2);
+				auto const& vkMemReqs = query.memory;
+				if (query.dedicated != localResource.dedicated || !(vkMemReqs == vk::MemoryRequirements(realMemReqs.at(id))))
+				{
+					device.destroyImage(rawImage);
+					CA_LOG_ERR("Vulkan fallback requirements changed for object {}", id);
+					return false;
+				}
+				uint64_t const alignedOffset = aliasedAlloc.offset;
 
 				// --- Route A: Aliased pool binding ---
-				if ((vkMemReqs.memoryTypeBits & poolMemTypeBit) != 0)
+				if (UseSinglePool(false, vkMemReqs.memoryTypeBits, poolMemTypeBit, query.dedicated))
 				{
 					// F16a (unified): in-pool offset + block offset on the GPU side only.
 					uint64_t gpuBindOffset = alignedOffset + m_AliasingManager.GetPoolBlockOffset();
@@ -724,13 +849,16 @@ namespace graphics_backend
 				else
 				{
 					// --- Route B: VMA standalone allocation ---
-					CA_LOG_INFO("VulkanGraphLocalResourceManager: Image allocated standalone (memory type incompatibility)");
+					CA_LOG_INFO("VulkanGraphLocalResourceManager: Image standalone allocation ({})",
+						StandaloneReason(false, query.dedicated));
 					device.destroyImage(rawImage);
+					GS_EVENT("discard obj=%llu res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(rawImage)));
 
 					auto& memManager = GetApp()->GetMemoryManager();
 					VmaAllocationCreateInfo vmaAllocInfo{};
 					vmaAllocInfo.usage = VMA_MEMORY_USAGE_AUTO;
 
+					if (query.dedicated) vmaAllocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 					VmaAllocationInfo allocInfoOut{};
 					managed.allocation = memManager.AllocateImage(imageInfo, vmaAllocInfo, managed.image, &allocInfoOut,
 						nullptr, gpu_memory::Purpose::Graph, localResource.logicalResource);
@@ -772,6 +900,8 @@ namespace graphics_backend
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			if (gs_trace::enabled())
 			{
+				TracePlacement(managed, managed.allocation ? managed.allocation : m_AliasingManager.GetPoolAllocation(),
+					managed.allocation ? 3u : 2u, managed.allocation ? (localResource.dedicated ? 3u : placement_probe::Isolate(bool(managed.buffer)) ? 1u : 2u) : 0u);
 				if (aliasRequirements.size)
 					TraceBinding(managed, static_cast<VkDeviceMemory>(dm),
 						m_AliasingManager.GetPoolBlockOffset() + managed.aliasedOffset, aliasRequirements.size, true);
@@ -779,7 +909,20 @@ namespace graphics_backend
 				{
 					VmaAllocationInfo info{};
 					GetApp()->GetMemoryManager().GetAllocationInfo(managed.allocation, &info);
-					TraceBinding(managed, info.deviceMemory, info.offset, info.size, false);
+					vk::MemoryRequirements req{};
+					if (managed.buffer)
+					{
+						vk::BufferCreateInfo ci{};
+						FillBufferCreateInfo(localResource, ci);
+						req = QueryRequirement(device, managed.buffer, ci, id, 3).memory;
+					}
+					else
+					{
+						vk::ImageCreateInfo ci{};
+						FillImageCreateInfo(localResource, ci);
+						req = QueryRequirement(device, managed.image, ci, id, 3).memory;
+					}
+					TraceBinding(managed, info.deviceMemory, info.offset, req.size, false);
 				}
 			}
 #endif
@@ -805,21 +948,36 @@ namespace graphics_backend
 		// The persistent set retains all of them so bind-all (aligned with D3D12
 		// CommitAliasedResources) creates a VkBuffer for every registered resource.
 		auto const& persistentAllocs = m_AliasingManager.GetPersistentVirtualAllocs();
+		auto const properties = GetPhysicalDevice().getMemoryProperties();
+		if (persistentAllocs.size() != m_LocalResources.size()) return false;
 
 		for (auto const& [id, localResource] : m_LocalResources)
 		{
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (placement_probe::Current() == placement_probe::Bind && m_Resources.size() == 1)
+			{
+				GS_EVENT("fault stage=%u", unsigned(placement_probe::Bind));
+				return false;
+			}
+#endif
 			auto allocIt = persistentAllocs.find(id);
-			if (allocIt == persistentAllocs.end())
-				continue;
+			if (allocIt == persistentAllocs.end()) return false;
 
 			auto const& virtAlloc = allocIt->second;
 			auto const* blockPool = m_AliasingManager.GetBlockPool(virtAlloc.blockIndex);
-			if (!blockPool || !blockPool->deviceMemory)
-				continue;
+			if (!blockPool || !blockPool->deviceMemory || virtAlloc.offset > blockPool->physicalSize) return false;
 
 			ManagedGPUResource managed{};
 			managed.localResource = &localResource;
 			managed.aliasedOffset = virtAlloc.offset;
+			auto const valid = [&](NativeRequirement const& query) {
+				auto const type = blockPool->memoryTypeIndex;
+				return type < properties.memoryTypeCount && query.memory.size == virtAlloc.size &&
+					placement::Fits(query.memory, query.dedicated, type,
+						static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[type].propertyFlags),
+						blockPool->blockOffset, blockPool->physicalSize, virtAlloc.offset,
+						blockPool->isBufferPool, blockPool->mappedPtr != nullptr);
+			};
 			managed.mappedPtr = blockPool->mappedPtr
 				? static_cast<uint8_t*>(blockPool->mappedPtr) + virtAlloc.offset : nullptr;
 			vk::MemoryRequirements requirements{};
@@ -842,22 +1000,11 @@ namespace graphics_backend
 				// R4-8: VUID-vkBindBufferMemory-memory-01035 — the bound memory type must be
 				// in the buffer's memoryTypeBits; mirror the fallback path's Route A check.
 				{
-					requirements = device.getBufferMemoryRequirements(managed.buffer);
-#if defined(CA_SHADER_LIFETIME_PROBES)
-					if (localResource.controlledPlacement &&
-						(requirements.size != virtAlloc.size ||
-						 (blockPool->blockOffset + virtAlloc.offset) % requirements.alignment != 0 ||
-						 virtAlloc.offset > blockPool->physicalSize ||
-						 requirements.size > blockPool->physicalSize - virtAlloc.offset))
+					auto const query = QueryRequirement(device, managed.buffer, bufferInfo, id, 2);
+					requirements = query.memory;
+					if (!valid(query))
 					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Invalid controlled buffer binding for {}", id);
-						device.destroyBuffer(managed.buffer);
-						return false;
-					}
-#endif
-					if ((requirements.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
-					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer memory type {} incompatible with block {} "
+						CA_LOG_ERR("VulkanGraphLocalResourceManager: Buffer binding incompatible with memory type {}, block {} "
 							"(memoryTypeBits={:#x}); aborting frame", blockPool->memoryTypeIndex,
 							virtAlloc.blockIndex, requirements.memoryTypeBits);
 						device.destroyBuffer(managed.buffer);
@@ -893,10 +1040,11 @@ namespace graphics_backend
 				// R4-8: VUID-vkBindImageMemory-memory-01047 — the bound memory type must be
 				// in the image's memoryTypeBits; mirror the fallback path's Route A check.
 				{
-					requirements = device.getImageMemoryRequirements(managed.image);
-					if ((requirements.memoryTypeBits & (1u << blockPool->memoryTypeIndex)) == 0)
+					auto const query = QueryRequirement(device, managed.image, imageInfo, id, 2);
+					requirements = query.memory;
+					if (!valid(query))
 					{
-						CA_LOG_ERR("VulkanGraphLocalResourceManager: Image memory type {} incompatible with block {} "
+						CA_LOG_ERR("VulkanGraphLocalResourceManager: Image binding incompatible with memory type {}, block {} "
 							"(memoryTypeBits={:#x}); aborting frame", blockPool->memoryTypeIndex,
 							virtAlloc.blockIndex, requirements.memoryTypeBits);
 						device.destroyImage(managed.image);
@@ -935,6 +1083,7 @@ namespace graphics_backend
 
 			m_Resources[id] = managed;
 #if defined(CA_SHADER_LIFETIME_PROBES)
+			TracePlacement(managed, blockPool->physicalAllocation, 1, 0);
 			TraceBinding(managed, blockPool->deviceMemory,
 				blockPool->blockOffset + virtAlloc.offset, requirements.size, true);
 #endif
@@ -1057,7 +1206,7 @@ namespace graphics_backend
 					// Aliased pool binding — just destroy the handle
 					device.destroyBuffer(resource.buffer);
 				}
-				GS_EVENT("free res=%llu obj=%llu kind=1", gs_trace::id(static_cast<VkBuffer>(resource.buffer)), gs_trace::id(id));
+				GS_EVENT("free res=%llu obj=%llu kind=1 ownerg=%llu", gs_trace::id(static_cast<VkBuffer>(resource.buffer)), gs_trace::id(id), gs_trace::id(resource.localResource->graphOwner));
 			}
 			if (resource.imageView)
 			{
@@ -1073,7 +1222,7 @@ namespace graphics_backend
 				{
 					device.destroyImage(resource.image);
 				}
-				GS_EVENT("free res=%llu obj=%llu kind=2", gs_trace::id(static_cast<VkImage>(resource.image)), gs_trace::id(id));
+				GS_EVENT("free res=%llu obj=%llu kind=2 ownerg=%llu", gs_trace::id(static_cast<VkImage>(resource.image)), gs_trace::id(id), gs_trace::id(resource.localResource->graphOwner));
 			}
 		}
 

@@ -1129,6 +1129,7 @@ namespace graphics_backend
 		auto const& allocations = m_LocalResourceManager.GetPersistentVirtualAllocs();
 		struct AllocationUse
 		{
+			uint64_t id;
 			uint32_t block;
 			uint64_t offset;
 			uint64_t size;
@@ -1141,7 +1142,7 @@ namespace graphics_backend
 		{
 			auto resource = resources.find(id);
 			if (resource == resources.end()) continue;
-			uses.push_back({allocation.blockIndex, allocation.offset, allocation.size,
+			uses.push_back({id, allocation.blockIndex, allocation.offset, allocation.size,
 				resource->second.firstUseBatch, resource->second.lastUseBatch});
 		}
 		std::sort(uses.begin(), uses.end(), [](auto const& a, auto const& b)
@@ -1163,6 +1164,7 @@ namespace graphics_backend
 
 				// Aliasing currently tracks a batch lifetime, so preserve the predecessor
 				// prefixes on both queues that may have used the previous allocation.
+				GS_EVENT("alias_edge old=%llu new=%llu batch=%u", gs_trace::id(oldUse.id), gs_trace::id(newUse.id), newUse.firstBatch);
 				graph_probe::Span alias(CA_GRAPH_STAGE("aliasBoundary"));
 				auto& batch = m_ExecutionBatches[newUse.firstBatch];
 				vk::MemoryBarrier memory(vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
@@ -2789,9 +2791,10 @@ namespace graphics_backend
 		{
 			auto const& handle = attachments[i];
 			auto* texture = handle.GetType() == ImageHandle::ImageType::External ? handle.GetTexturePtr<VulkanTexture>() : nullptr;
-			GS_EVENT("attachment cmd=%llu res=%llu slot=%u view=%llu owner=%llu", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)),
+			GS_EVENT("attachment cmd=%llu res=%llu slot=%u view=%llu owner=%llu clear=%u", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)),
 				gs_trace::id(static_cast<VkImage>(m_LocalResourceManager.GetTexture(handle))), unsigned(i),
-				gs_trace::id(static_cast<VkImageView>(attachmentViews[i])), gs_trace::id(texture ? &texture->GraphAccess() : nullptr));
+				gs_trace::id(static_cast<VkImageView>(attachmentViews[i])), gs_trace::id(texture ? &texture->GraphAccess() : nullptr),
+				unsigned(rpKey.loadOps[i] == vk::AttachmentLoadOp::eClear));
 		}
 #endif
 

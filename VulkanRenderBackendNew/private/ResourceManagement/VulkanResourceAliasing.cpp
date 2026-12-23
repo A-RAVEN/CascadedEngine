@@ -1,3 +1,4 @@
+#include <ResourceManagement/VulkanPlacementProbe.h>
 #include <ResourceManagement/VulkanResourceAliasing.h>
 #include <RenderBackend_Vulkan.h>
 #include <ResourceManagement/VulkanMemoryManager.h>
@@ -207,7 +208,9 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 
 		VkMemoryRequirements memReq{};
 		memReq.size = totalSize;
-		memReq.alignment = 4096; // R4-7: must cover resource alignment (images commonly require 4096)
+		memReq.alignment = 4096;
+		for (auto const& [id, lifetime] : m_ResourceLifetimes)
+			memReq.alignment = castl::max(uint64_t(memReq.alignment), lifetime.alignment);
 		memReq.memoryTypeBits = memoryTypeBits;
 
 		VmaAllocationInfo allocInfoOut{};
@@ -308,6 +311,14 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 			// Buddy algorithm (default) — supports individual vmaVirtualFree for per-batch lifecycle
 			vbInfo.flags = 0;
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			auto const mode = placement_probe::Current();
+			if (poolIdx == 1 && (mode == placement_probe::Create || mode == placement_probe::Standalone))
+			{
+				GS_EVENT("fault stage=%u", unsigned(mode));
+				return false;
+			}
+#endif
 			VkResult result = vmaCreateVirtualBlock(&vbInfo, &pool.virtualBlock);
 			if (result != VK_SUCCESS)
 			{
@@ -317,6 +328,7 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 			}
 
 			m_BlockPools.push_back(pool);
+			GS_EVENT("block index=%u action=1", poolIdx);
 			CA_LOG_INFO("VulkanResourceAliasing: Created VirtualBlock for memoryType {} (size={}MB, isBuffer={})",
 				pool.memoryTypeIndex, blockSize / (1024 * 1024), pool.isBufferPool);
 		}
@@ -348,6 +360,7 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 			if (pool.virtualBlock)
 			{
 				vmaDestroyVirtualBlock(pool.virtualBlock);
+				GS_EVENT("block index=%u action=0", unsigned(&pool - m_BlockPools.data()));
 				pool.virtualBlock = VK_NULL_HANDLE;
 			}
 			if (pool.physicalAllocation)
@@ -390,6 +403,8 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 		alloc.size = size;
 		alloc.endBatch = endBatch;
 		alloc.blockIndex = poolIndex;
+		GS_EVENT("planned obj=%llu block=%u offset=%llu size=%llu", gs_trace::id(resourceId), poolIndex,
+			gs_trace::id(alloc.offset), gs_trace::id(alloc.size));
 		m_ActiveVirtualAllocs[resourceId] = alloc;
 		// D-C: persist the {offset,size,blockIndex} so that after FreeResourcesUpToBatch prunes
 		// this resource out of m_ActiveVirtualAllocs (early-batch), BindResourcesToPhysicalMemory
@@ -492,33 +507,22 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 		{
 			auto& pool = m_BlockPools[poolIdx];
 
-			// D-C: peodpeak must be the HISTORIC peak = max(offset+size) over every resource ever
-			// allocated in this pool, NOT vmaGetVirtualBlockStatistics().allocationBytes (= the
-			// CURRENT live bytes). FreeResourcesUpToBatch frees early-batch allocs before this
-			// commit runs, so allocationBytes would under-report the total and overflow when
-			// bind-all writes to those early offsets. buffer pool = 0 / image pool = 1, matching
-			// D3D12's per-pool m_MaxSize (and not spilling into the smaller DEVICE_LOCAL image pool).
+			// Include expired objects, but only in the pool that owns their ranges.
 			uint64_t peakSize = 0;
+			uint64_t alignment = 4096;
 			for (auto const& [id, alloc] : m_PersistentVirtualAllocs)
 			{
-				if (alloc.blockIndex == poolIdx)
-					peakSize = castl::max(peakSize, alloc.offset + alloc.size);
+				if (alloc.blockIndex != poolIdx) continue;
+				if (alloc.size > UINT64_MAX - alloc.offset) return false;
+				alignment = castl::max(alignment, m_ResourceLifetimes.at(id).alignment);
+				peakSize = castl::max(peakSize, alloc.offset + alloc.size);
 			}
 			if (peakSize == 0)
 				continue;
 
-			uint64_t alignment = 4096; // Existing minimum covers typical image requirements.
-			bool alignedForReservation = true;
-#if defined(CA_SHADER_LIFETIME_PROBES)
-			if (pool.isBufferPool && m_ReservedBufferAlignment != 0)
-			{
-				alignment = castl::max(alignment, m_ReservedBufferAlignment);
-				alignedForReservation = pool.blockOffset % alignment == 0;
-			}
-#endif
 			// If existing physical allocation is large enough, reuse it
 			if (pool.physicalAllocation != VK_NULL_HANDLE && pool.physicalSize >= peakSize
-				&& alignedForReservation)
+				&& pool.blockOffset % alignment == 0 && (!pool.isBufferPool || pool.mappedPtr))
 				continue;
 
 			// Free old physical allocation if resizing
@@ -553,6 +557,13 @@ void VulkanResourceAliasing::ExtendResourceLifetime(uint64_t resourceId, uint32_
 			memReq.memoryTypeBits = 1u << pool.memoryTypeIndex;
 
 			VmaAllocationInfo allocInfoOut{};
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (poolIdx == 1 && m_BlockPools[0].physicalAllocation && placement_probe::Current() == placement_probe::Commit)
+			{
+				GS_EVENT("fault stage=%u", unsigned(placement_probe::Commit));
+				return false;
+			}
+#endif
 			pool.physicalAllocation = memoryManager.AllocateMemory(memReq, allocInfo, &allocInfoOut, nullptr,
 				gpu_memory::Purpose::Graph);
 			if (pool.physicalAllocation == VK_NULL_HANDLE)
