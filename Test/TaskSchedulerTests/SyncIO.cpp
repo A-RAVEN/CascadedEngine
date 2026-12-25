@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <optional>
+#include <random>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -140,9 +142,12 @@ namespace
         std::puts("PASS generated resource: 16384 elements, empty, cursor, larger replacement, invalid count, truncation, retry");
     }
 
+#include "OrderedWrites.inc"
+
     void verify(IOManager& io, fs::path const& root)
     {
         generatedResource(io, root);
+        orderedWrites(io, root);
         auto input = (root / "data").generic_string();
         Bytes const payload{11, 12, 13, 14};
         seed(input, payload);
@@ -288,7 +293,26 @@ try
     registry->LinkModules();
     auto* io = registry->GetInstance<ca_io::IOManager>();
     require(io != nullptr, "file module");
-    if (mode != "bench") verify(*io, workspace.root);
+    if (mode != "bench")
+    {
+        auto modulePath = [](HMODULE module) {
+            std::wstring path(MAX_PATH, L'\0');
+            for (;;)
+            {
+                DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+                require(length != 0, "module path");
+                if (length < path.size()) return fs::path(path.substr(0, length));
+                path.resize(path.size() * 2);
+            }
+        };
+        auto handle = GetModuleHandleW(L"IOManager_FS.dll");
+        require(handle != nullptr, "file module not loaded");
+        auto library = modulePath(handle);
+        require(fs::equivalent(library, modulePath(nullptr).parent_path() / library.filename()),
+            "unexpected file module directory");
+        std::printf("IO module %s\n", library.generic_string().c_str());
+        verify(*io, workspace.root);
+    }
     if (mode == "standalone") return 0;
     auto* manager = registry->GetInstance<thread_management::CThreadManager>();
     require(manager != nullptr, "thread manager");

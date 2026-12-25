@@ -8518,7 +8518,7 @@ void TestGeneratedAssetCodecs(TestContext& ctx)
 {
     auto host = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
     if (!host || !host->IsAvailable()) throw std::runtime_error("asset codecs: host unavailable");
-    auto window = ctx.pWindowSystem->NewWindow(320, 240, "Generated asset codecs").lock();
+    auto window = ctx.pWindowSystem->NewWindow(320, 240, "Generated asset codecs", false, false).lock();
     if (!window) throw std::runtime_error("asset codecs: window unavailable");
     host->SetInterfaceInstance(1, kWindowInstanceName, window.get());
     host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);

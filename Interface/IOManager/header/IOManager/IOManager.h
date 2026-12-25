@@ -57,11 +57,16 @@ namespace ca_io
 	{
 	public:
 		// 返回本次写是否被来源接受。写目标打不开之类的失败在 `SubmitAndWait` 抛 `io_error`。
-		virtual bool Write(uint64_t readSize, void const* destination) = 0;
+		// The file backend borrows source bytes through successful submission.
+		// Accepted writes advance the cursor in call order. Later bytes win on
+		// overlap. A nonempty null source or unrepresentable file range is refused.
+		// Seek is absolute. Successful submission preserves the next write position.
+		virtual bool Write(uint64_t size, void const* source) = 0;
 		virtual void Seek(uint64_t offset) = 0;
 		virtual void SubmitAndWait() = 0;
 		// Finish queued writes after a serializer returns. An untouched batch preserves the file.
 		virtual void FlushPending() { SubmitAndWait(); }
+		// Count submission attempts, including failures. Empty updates are no-ops.
 		virtual uint32_t SubmitCount() const = 0;
 		// 目标路径：上层抛 `io_error` 时点名文件。
 		virtual castl::string const& SourcePath() const = 0;

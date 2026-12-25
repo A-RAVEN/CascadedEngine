@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <fstream>
+#include <limits>
 //#include <LibraryExportCommon.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
@@ -220,32 +221,50 @@ namespace ca_io
 		castl::string m_SourcePath;
 	};
 
+	// Unlike reads, requests for the same byte cannot be reordered by file offset.
+	// Keep the original requests for both conditional replacement and retry.
+	struct PendingWrite
+	{
+		uint64_t offset;
+		uint64_t size;
+		void const* source;
+	};
+
 	class WriteBatchImpl : public WBatch
 	{
 	public:
-
 		WriteBatchImpl(IOManagerImpl* owningManager, castl::string_view filePath, WriteMode mode)
-			: m_Batchs(filePath), m_OwningManager(owningManager), m_SourcePath(filePath), m_Mode(mode) {}
-		virtual bool Write(uint64_t readSize, void const* destination) override
+			: m_OwningManager(owningManager), m_SourcePath(filePath), m_FilePath(filePath), m_Mode(mode) {}
+
+		bool Write(uint64_t size, void const* source) override
 		{
-			m_Batchs.AppendRange(readSize, (void*)destination);
+			if (size)
+			{
+				constexpr auto limit = static_cast<uint64_t>((std::numeric_limits<std::streamoff>::max)());
+				if (!source || m_Position > limit || size > limit - m_Position)
+					return false;
+				m_Writes.push_back({m_Position, size, source});
+				m_Position += size;
+			}
 			m_HasWrites = true;
 			return true;
 		}
-		virtual void Seek(uint64_t offset) override { m_Batchs.Seek(offset); }
-		virtual void SubmitAndWait() override;
-		virtual void FlushPending() override { if (m_HasWrites) SubmitAndWait(); }
-		virtual uint32_t SubmitCount() const override { return m_SubmitCount; }
-		virtual castl::string const& SourcePath() const override { return m_SourcePath; }
+		void Seek(uint64_t offset) override { m_Position = offset; }
+		void SubmitAndWait() override;
+		void FlushPending() override { if (m_HasWrites) SubmitAndWait(); }
+		uint32_t SubmitCount() const override { return m_SubmitCount; }
+		castl::string const& SourcePath() const override { return m_SourcePath; }
 
-		BatchCache m_Batchs;
+	private:
+		void WriteToFile(bool replace);
+		castl::vector<PendingWrite> m_Writes;
+		uint64_t m_Position = 0;
 		uint32_t m_SubmitCount = 0;
 		IOManagerImpl* m_OwningManager;
 		castl::string m_SourcePath;
+		cacore::PathHash m_FilePath;
 		WriteMode m_Mode;
 		bool m_HasWrites = false;
-	private:
-		void WriteToFile(bool replace);
 	};
 
 	class IOManagerImpl : public IOManager
@@ -375,13 +394,14 @@ namespace ca_io
 
 	// Caller holds the path lock. A failed probe is not proof of equality: let
 	// the normal replacement path handle missing files and report write errors.
-	static bool MatchesCompleteFile(castl::string const& path, BatchCache const& batch)
+	static bool MatchesCompleteFile(castl::string const& path, castl::vector<PendingWrite> const& writes)
 	{
-		if (batch.m_Chunks.size() > 1)
-			return false;
-		auto const* chunk = batch.IsEmpty() ? nullptr : &batch.m_Chunks.front();
-		if (chunk && chunk->m_ChunkRange.offset != 0)
-			return false;
+		uint64_t expected = 0;
+		for (auto const& part : writes)
+		{
+			if (part.offset != expected) return false;
+			expected += part.size;
+		}
 
 		// Request write access as well: a read-only target must not turn an
 		// otherwise failing save into a successful no-op. Never truncate to probe.
@@ -389,19 +409,15 @@ namespace ca_io
 		if (!file)
 			return false;
 		std::streamoff const length = file.tellg();
-		if (length < 0 || static_cast<uint64_t>(length) != (chunk ? chunk->m_ChunkRange.size : 0))
+		if (length < 0 || static_cast<uint64_t>(length) != expected)
 			return false;
-		if (!chunk)
+		if (writes.empty())
 			return true;
 		file.seekg(0, std::ios::beg);
 		std::array<char, 16 * 1024> buffer;
-		uint64_t cursor = 0;
-		for (auto const& part : chunk->m_Reads)
+		for (auto const& part : writes)
 		{
-			// Sparse, out-of-order or overlapping writes keep their original semantics.
-			if (part.offset != cursor || part.size > chunk->m_ChunkRange.size - cursor)
-				return false;
-			auto const* bytes = static_cast<char const*>(part.destination);
+			auto const* bytes = static_cast<char const*>(part.source);
 			for (uint64_t offset = 0; offset < part.size;)
 			{
 				auto const size = castl::min<uint64_t>(buffer.size(), part.size - offset);
@@ -410,9 +426,8 @@ namespace ca_io
 					return false;
 				offset += size;
 			}
-			cursor += part.size;
 		}
-		return cursor == chunk->m_ChunkRange.size;
+		return true;
 	}
 
 	void WriteBatchImpl::WriteToFile(bool replace)
@@ -430,20 +445,37 @@ namespace ca_io
 		if (!file_src.is_open())
 			throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, "打不开写目标"));
 
-		castl::vector<uint8_t> stageBuffer(m_Batchs.MaxChunkSize());
-		for (auto const& chunk : m_Batchs.m_Chunks)
+		castl::vector<char> staging;
+		for (size_t begin = 0; begin < m_Writes.size();)
 		{
-			auto const& range = chunk.m_ChunkRange;
-			file_src.seekp(range.offset, std::ios::beg);
-			for (auto const& part : chunk.m_Reads)
-				memcpy(stageBuffer.data() + (part.offset - range.offset), part.destination, part.size);
-			file_src.write(reinterpret_cast<char*>(stageBuffer.data()), range.size);
+			// Pack only consecutive requests that continue at the previous end.
+			// An overlapping request must execute after all earlier ranges.
+			auto const& first = m_Writes[begin];
+			uint64_t end = first.offset + first.size;
+			size_t next = begin + 1;
+			while (next < m_Writes.size() && m_Writes[next].offset == end)
+				end += m_Writes[next++].size;
+			auto const size = end - first.offset;
+			auto source = static_cast<char const*>(first.source);
+			if (next > begin + 1)
+			{
+				staging.resize(size);
+				for (size_t i = begin; i < next; ++i)
+				{
+					auto const& part = m_Writes[i];
+					std::memcpy(staging.data() + (part.offset - first.offset), part.source, part.size);
+				}
+				source = staging.data();
+			}
+			file_src.seekp(static_cast<std::streamoff>(first.offset), std::ios::beg);
+			file_src.write(source, static_cast<std::streamsize>(size));
 			if (!file_src.good())
 			{
-				auto reason = "写失败（偏移 " + std::to_string(range.offset)
-					+ "、请求 " + std::to_string(range.size) + " 字节之后流状态变坏）";
+				auto reason = "写失败（偏移 " + std::to_string(first.offset)
+					+ "、请求 " + std::to_string(size) + " 字节之后流状态变坏）";
 				throw io_error(MakeIoErrorMessage("批写提交失败", m_SourcePath, reason));
 			}
+			begin = next;
 		}
 		file_src.flush();
 		if (!file_src.good())
@@ -453,16 +485,16 @@ namespace ca_io
 	void WriteBatchImpl::SubmitAndWait()
 	{
 		const bool replace = m_Mode != WriteMode::Update;
-		if (m_Batchs.IsEmpty() && !replace)
+		if (m_Writes.empty() && !replace)
 			return;
 		++m_SubmitCount;
-		auto mutex = m_OwningManager->GetWriteMutex(m_Batchs.m_FilePath);
+		auto mutex = m_OwningManager->GetWriteMutex(m_FilePath);
 		castl::lock_guard lock(*mutex);
-		if (m_Mode != WriteMode::ReplaceIfChanged || !MatchesCompleteFile(m_SourcePath, m_Batchs))
+		if (m_Mode != WriteMode::ReplaceIfChanged || !MatchesCompleteFile(m_SourcePath, m_Writes))
 			WriteToFile(replace);
 
 		// Consume pending ranges and replacement mode only after a successful flush.
-		m_Batchs.Clear();
+		m_Writes.clear();
 		m_Mode = WriteMode::Update;
 		m_HasWrites = false;
 	}
