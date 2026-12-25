@@ -1,4 +1,5 @@
 #pragma once
+#include "BufferRange.h"
 #include <GraphSubmission.h>
 #include "D3D12Includes.h"
 #include <Utils/D3D12SubobjectBase.h>
@@ -658,7 +659,7 @@ namespace graphics_backend
 	};
 
 	void WriteBufferDescriptor(EResourceViewType viewType, ID3D12Device* device, ID3D12Resource* resource,
-		GPUBufferDescriptor const& descriptor, D3D12_CPU_DESCRIPTOR_HANDLE destination);
+		GPUBufferDescriptor const& descriptor, BufferRange range, D3D12_CPU_DESCRIPTOR_HANDLE destination);
 
 	struct BufferResourceViews
 	{

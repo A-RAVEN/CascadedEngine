@@ -3,13 +3,25 @@
 #include "GPUResource.h" 
 #include <ResourceManagment/GPUResourceStates.h>
 #include <array>
+#include "BufferRange.h"
 
 namespace graphics_backend
 {
+	struct BufferStorage
+	{
+		BufferStorage(uint64_t generation, GPUResource&& allocation);
+		uint64_t const deviceGeneration;
+		uint64_t const identity;
+		GPUResource resource;
+		ResourceState state = ResourceState::InitializedState();
+		GPUResourceAccess access;
+	};
+
 	class D3DBufferObject : public GPUBuffer, public D3D12SubobjectBase
 	{
 	public:
-		D3DBufferObject(RenderBackend_D3D12* app);
+		D3DBufferObject(RenderBackend_D3D12* app, GPUBufferDescriptor desc,
+			std::shared_ptr<BufferStorage> storage, BufferRange range);
 		D3DBufferObject(D3DBufferObject const&) = delete;
 		D3DBufferObject& operator=(D3DBufferObject const&) = delete;
 		D3DBufferObject(D3DBufferObject&&) = delete;
@@ -19,17 +31,14 @@ namespace graphics_backend
 		virtual void SetName(castl::string const& name) override;
 		virtual castl::string const& GetName() const override;
 
-		void SetGPUResource(GPUResource&& resource);
-		void SetDescriptor(GPUBufferDescriptor const& desc);
-		ResourceState const& GetResourceState() const { return m_LastResourceState; }
-		ResourceState& GetResourceState() { return m_LastResourceState; }
-		void ApplyResourceState(ResourceState const& state) { m_LastResourceState = state; }
-		GPUResource const& GetGPUResource() const
-		{
-			return m_Resource;
-		}
+		BufferStorage& Storage() const { return *m_Storage; }
+		BufferRange const& Range() const { return m_Range; }
+		uint64_t SliceGeneration() const { return m_SliceGeneration; }
+		ResourceState const& GetResourceState() const { return Storage().state; }
+		void ApplyResourceState(ResourceState const& state) { Storage().state = state; }
+		GPUResource const& GetGPUResource() const { return Storage().resource; }
 		void CopyResourceView(EResourceViewType viewType, D3D12_CPU_DESCRIPTOR_HANDLE destination);
-		GPUResourceAccess& GraphAccess() { return m_GraphAccess; }
+		GPUResourceAccess& GraphAccess() { return Storage().access; }
 #ifdef CA_SHADER_LIFETIME_PROBES
 		bool ProbeViewCleanup();
 		static bool ProbeViewInventory(CPUDescriptorAllocatorSet const& owner);
@@ -67,11 +76,11 @@ namespace graphics_backend
 #endif
 		};
 
-		GPUResourceAccess m_GraphAccess;
-		GPUResource m_Resource;
-		GPUBufferDescriptor m_Descriptor{};
+		std::shared_ptr<BufferStorage> const m_Storage;
+		BufferRange const m_Range;
+		uint64_t const m_SliceGeneration;
+		GPUBufferDescriptor const m_Descriptor;
 		castl::string m_Name = { "" };
-		ResourceState m_LastResourceState;
 
 		PersistentViews m_CachedResourceViews;
 

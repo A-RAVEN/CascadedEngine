@@ -56,21 +56,41 @@ extern "C" __declspec(dllexport) graphics_backend::CRenderBackend* TestFreshView
 	catch (...) { return nullptr; }
 }
 
+#include <ResourceManagment/BufferRangeProbe.inc>
+
 extern "C" __declspec(dllexport) bool TestGraphResourceReuse(graphics_backend::CRenderBackend* backend) noexcept
 {
 	using namespace graphics_backend;
 	if (!backend) return false;
 	try
 	{
+		if (!CheckBufferRanges()) return false;
+		auto* app = static_cast<RenderBackend_D3D12*>(backend);
+		auto const desc = GPUBufferDescriptor::Create(1,80);
+		auto const flags = EBufferUsage::eStructuredBuffer | EBufferUsage::eDataDst | EBufferUsage::eDataSrc;
+		auto first = app->CreateGPUBuffer(desc, flags);
+		auto second = app->CreateGPUBuffer(desc, flags);
+		auto* a = static_cast<D3DBufferObject*>(first.get());
+		auto* b = static_cast<D3DBufferObject*>(second.get());
+		auto const separate = a && b && a->GetGPUResource().GetResource() != b->GetGPUResource().GetResource()
+			&& a->Storage().identity != b->Storage().identity && a->SliceGeneration() != b->SliceGeneration()
+			&& a->Storage().deviceGeneration == b->Storage().deviceGeneration && !a->Range().base && !b->Range().base;
+		if (!separate) return false;
 		alignas(D3DBufferObject) std::byte storage[sizeof(D3DBufferObject)];
-		auto construct = [&] {
+		auto construct = [&](uint64_t generation) {
+			auto resource = app->GetMemoryManager().AllocGPUResource(
+				GetResourceDescFromGPUBufferDescriptor(desc, flags), D3D12_HEAP_TYPE_DEFAULT, std::nullopt);
+			auto physical = std::make_shared<BufferStorage>(generation, std::move(resource));
 			auto destroy = [](D3DBufferObject* buffer) { std::destroy_at(buffer); };
 			return std::unique_ptr<D3DBufferObject, decltype(destroy)>(
-				std::construct_at(reinterpret_cast<D3DBufferObject*>(storage), static_cast<RenderBackend_D3D12*>(backend)), destroy);
+				std::construct_at(reinterpret_cast<D3DBufferObject*>(storage), app, desc,
+					std::move(physical), BufferRange::Whole(80)), destroy);
 		};
-		auto old = construct();
-		auto const identity = reinterpret_cast<uintptr_t>(old.get());
 		auto const generation = NextGraphGeneration();
+		auto old = construct(generation);
+		auto const identity = reinterpret_cast<uintptr_t>(old.get());
+		auto const previousStorage = old->Storage().identity;
+		auto const previousSlice = old->SliceGeneration();
 		auto point = [identity](uint64_t gen, EGPUQueueType queue, uint64_t value) {
 			GPUCompletionSet set;
 			set.owner = identity;
@@ -92,10 +112,18 @@ extern "C" __declspec(dllexport) bool TestGraphResourceReuse(graphics_backend::C
 		state.queueTypes = EGPUQueueType::eCompute;
 		old->ApplyResourceState(state);
 		auto const dirty = old->GetResourceState() == state;
+		a->ApplyResourceState(state);
+		a->GraphAccess().Publish(true, oldDirect);
+		auto const isolated = a->GetResourceState() == state && !a->GraphAccess().Dependencies(true).Empty()
+			&& b->GetResourceState() == ResourceState::InitializedState() && b->GraphAccess().Dependencies(true).Empty();
 		old.reset();
-		auto recreated = construct();
-		auto const nextIdentity = reinterpret_cast<uintptr_t>(recreated.get());
 		auto const nextGeneration = NextGraphGeneration();
+		auto recreated = construct(nextGeneration);
+		auto const nextIdentity = reinterpret_cast<uintptr_t>(recreated.get());
+		auto const fresh = previousStorage != recreated->Storage().identity && previousSlice != recreated->SliceGeneration()
+			&& recreated->Storage().deviceGeneration == nextGeneration;
+		GS_EVENT("buffer_storage separate=%u isolated=%u fresh=%u", unsigned(separate), unsigned(isolated), unsigned(fresh));
+		if (!isolated || !fresh) return false;
 		auto const resetAccess = recreated->GraphAccess().Dependencies(true).Empty();
 		auto const resetState = recreated->GetResourceState() == ResourceState::InitializedState();
 		recreated->GraphAccess().Publish(false, point(nextGeneration, direct, 9));
@@ -1009,14 +1037,16 @@ namespace graphics_backend
 
 	castl::shared_ptr<GPUBuffer> RenderBackend_D3D12::CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags)
 	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (!m_Device || m_GraphClosing) return nullptr;
 		auto memoryMutation = m_MemoryStats.Mutate();
-		castl::shared_ptr<D3DBufferObject> result = castl::make_shared<D3DBufferObject>(this);
 		D3D12_RESOURCE_DESC resourceDesc = GetResourceDescFromGPUBufferDescriptor(descriptor, usageFlags);
 		gpu_memory::Measurement requested;
 		if (m_MemoryStats.Enabled()) requested = gpu_memory::Product(descriptor.count, descriptor.stride);
 		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, requested);
-		result->SetDescriptor(descriptor);
-		result->SetGPUResource(castl::move(resource));
+		auto storage = std::make_shared<BufferStorage>(m_GraphGeneration, std::move(resource));
+		auto result = castl::make_shared<D3DBufferObject>(this, descriptor, std::move(storage),
+			BufferRange::Whole(resourceDesc.Width));
 		RegisterResource(*result, usageFlags);
 		return result;
 	}
@@ -1825,8 +1855,12 @@ namespace graphics_backend
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) null D3DBufferObject");
 			return nullptr;
 		}
+		auto const byteSize = buf->Range().length;
+		auto* srcResource = buf->GetGPUResource().GetResource();
+		if (!srcResource || buf->Storage().deviceGeneration != m_GraphGeneration) return nullptr;
+		auto const source = buf->Range().Resolve(srcResource->GetDesc().Width, 0, byteSize);
+		if (!source) return nullptr;
 		if (!buf->GraphAccess().Dependencies(true).Empty()) m_GPUFrameManager.WaitIdle();
-		uint64_t byteSize = buf->GetDescriptor().SizeInByte();
 		if (dst.size() < byteSize)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) dst too small: {} < {} bytes", dst.size(), byteSize);
@@ -1836,7 +1870,6 @@ namespace graphics_backend
 		auto token = std::make_unique<D3D12ReadbackToken>(this, dst);
 
 		// CPU-readable heap (UPLOAD/CPU-visible buffer) → direct map, no GPU copy.
-		ID3D12Resource* srcResource = buf->GetGPUResource().GetResource();
 		{
 			UINT8* pData = nullptr;
 			D3D12_HEAP_PROPERTIES heap{};
@@ -1846,7 +1879,7 @@ namespace graphics_backend
 			{
 				size_t n = static_cast<size_t>(byteSize);
 				if (n > dst.size()) n = dst.size();
-				memcpy(dst.data(), pData, n);
+				memcpy(dst.data(), pData + *source, n);
 				srcResource->Unmap(0, nullptr);
 				token->SetCompleted(byteSize, false, 0, 0, 0);
 				return token;
@@ -1902,7 +1935,7 @@ namespace graphics_backend
 
 		CD3DX12_BARRIER_GROUP g1(1, &toCopy);
 		cmdList->Barrier(1, &g1);
-		cmdList->CopyBufferRegion(readbackResource, 0, srcResource, 0, byteSize);
+		cmdList->CopyBufferRegion(readbackResource, 0, srcResource, *source, byteSize);
 		CD3DX12_BARRIER_GROUP g2(1, &rest);
 		cmdList->Barrier(1, &g2);
 		cmdList->Close();

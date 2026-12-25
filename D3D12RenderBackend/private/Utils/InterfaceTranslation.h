@@ -1,4 +1,5 @@
 #pragma once
+#include <ResourceManagment/BufferRange.h>
 #include <Common.h>
 #include <D3D12Includes.h>
 #include <GPUBuffer.h>
@@ -523,12 +524,12 @@ namespace graphics_backend
 
 	static D3D12_RESOURCE_DESC GetResourceDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor, EBufferUsageFlags usageFlags)
 	{
-		return CD3DX12_RESOURCE_DESC::Buffer(inDescriptor.count * inDescriptor.stride, EBufferUsageFlagsToD3D12ResourceFlags(usageFlags));
+		return CD3DX12_RESOURCE_DESC::Buffer(CheckedBufferBytes(inDescriptor), EBufferUsageFlagsToD3D12ResourceFlags(usageFlags));
 	}
 
 	static D3D12_RESOURCE_DESC GetResourceDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor, EResourceUsageFlags usages)
 	{
-		return CD3DX12_RESOURCE_DESC::Buffer(inDescriptor.count * inDescriptor.stride, EResourceUsageFlagsToD3D12ResourceFlags(usages));
+		return CD3DX12_RESOURCE_DESC::Buffer(CheckedBufferBytes(inDescriptor), EResourceUsageFlagsToD3D12ResourceFlags(usages));
 	}
 
 	constexpr D3D12_RESOURCE_DESC GetResourceDescFromTextureDescriptor(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType)
@@ -657,28 +658,28 @@ namespace graphics_backend
 	}
 
 	 
-	constexpr D3D12_SHADER_RESOURCE_VIEW_DESC GetSRVDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor)
+	inline D3D12_SHADER_RESOURCE_VIEW_DESC GetSRVDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor, BufferRange range)
 	{
 		D3D12_SHADER_RESOURCE_VIEW_DESC result{};
 		result.Format = DXGI_FORMAT_UNKNOWN;
 		result.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
 		result.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-		result.Buffer.FirstElement = 0;
-		result.Buffer.NumElements = inDescriptor.count;
-		result.Buffer.StructureByteStride = inDescriptor.stride;
+		result.Buffer.FirstElement = range.FirstElement(inDescriptor);
+		result.Buffer.NumElements = static_cast<UINT>(inDescriptor.count);
+		result.Buffer.StructureByteStride = static_cast<UINT>(inDescriptor.stride);
 		result.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE;
 		return result;
 	}
 
-	constexpr D3D12_UNORDERED_ACCESS_VIEW_DESC GetUAVDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor)
+	inline D3D12_UNORDERED_ACCESS_VIEW_DESC GetUAVDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor, BufferRange range)
 	{
 		D3D12_UNORDERED_ACCESS_VIEW_DESC result{};
 		result.Format = DXGI_FORMAT_UNKNOWN;
 		result.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
 		result.Buffer.CounterOffsetInBytes = 0;
-		result.Buffer.FirstElement = 0;
-		result.Buffer.NumElements = inDescriptor.count;
-		result.Buffer.StructureByteStride = inDescriptor.stride;
+		result.Buffer.FirstElement = range.FirstElement(inDescriptor);
+		result.Buffer.NumElements = static_cast<UINT>(inDescriptor.count);
+		result.Buffer.StructureByteStride = static_cast<UINT>(inDescriptor.stride);
 		result.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_NONE;
 		return result;
 	}

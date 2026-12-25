@@ -237,7 +237,7 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,536,000 B，单个分配 131,072 B，Vulkan 均为 80,000 B。MAT-07D 让每图向同一目标写入一千次 80 B 所需的上传暂存从 32 个常驻页和 968 次临时申请降到 2 页、零临时申请。审计时区分资源对齐、分配器预留、页内空余与外部碎片。不能将保留容量直接判为泄漏，也不能把主机可见的上传内存全部算作独立显存。
 
-紧急修复 **GM-07A → GM-07B**、[GS-01～04 同步回归](#gpu-资源同步回归)、[GM-02A 持久 Buffer 审计](gpu-buffer-memory-audit.html#lifetime)、[GM-08A 视图回收](gpu-buffer-memory-audit.html#views)和 [GM-08B 临时堆留存审计](gpu-buffer-memory-audit.html#transient) 已完成。[GM-02B 图内唯一登记](gpu-buffer-memory-audit.html#vk) 已完成。[GM-02C 放置与回退](gpu-buffer-memory-audit.html#vk-placement) 已完成。[GM-02D 统一规划与屏障对照](gpu-buffer-memory-audit.html#vk-planning) 已完成。接下来按 **GM-06A → GM-06B → GM-06C** 推进。表中前置列只列直接技术依赖，D3D12 的 GM-06A 不依赖 Vulkan 改造。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
+紧急修复 **GM-07A → GM-07B**、[GS-01～04 同步回归](#gpu-资源同步回归)、[GM-02A 持久 Buffer 审计](gpu-buffer-memory-audit.html#lifetime)、[GM-08A 视图回收](gpu-buffer-memory-audit.html#views)和 [GM-08B 临时堆留存审计](gpu-buffer-memory-audit.html#transient) 已完成。[GM-02B 图内唯一登记](gpu-buffer-memory-audit.html#vk) 已完成。[GM-02C 放置与回退](gpu-buffer-memory-audit.html#vk-placement) 已完成。[GM-02D 统一规划与屏障对照](gpu-buffer-memory-audit.html#vk-planning) 已完成。[GM-06A 存储拆分](gpu-buffer-memory-audit.html#storage) 已完成。接下来按 **GM-06B → GM-06C** 推进。表中前置列只列直接技术依赖，D3D12 的 GM-06A 不依赖 Vulkan 改造。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
 
 [GM-02 与 GM-06 设计审计](gpu-buffer-memory-audit.html) 已定位 Vulkan 的 6 项重复顶点登记和 4 项外部附件占位。D3D12 采用**方案 A**，每个原生 Buffer 只有一份同步状态。不同切片之间的写冲突按整资源处理，同堆且区间互不重叠的不同原生资源可独立调度。以关闭 Tight Alignment 的独占分配为对照，保留独立逻辑 Buffer 的用法。方案 B 的区间并行优化暂缓。
 
@@ -251,7 +251,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | GM-02B · 已完成 | GM-02A、GS-03 | [Vulkan 图内登记与自然复用](gpu-buffer-memory-audit.html#vk) | 需求查询与正式绑定分别从 15 降至 5，图内少 64 B。五代自然复用通过，队列等待 1 → 16，全局内存屏障条目 30 → 219，后续见 GM-02D。 |
 | GM-02C · 已完成 | GM-02B | [Vulkan 放置安全与回退审计](gpu-buffer-memory-audit.html#vk-placement) | 6 种首图路径与同实例恢复、42 个值用例。主路径 49,216 B，受控回退 115,712 B，当时全独立仍有 50,176 B 空池。 |
 | GM-02D · 已完成 | GM-02C | [统一 Vulkan 临时资源分配规划](gpu-buffer-memory-audit.html#vk-planning) | 主路旧规划 2 → 0，正常图 49,216 B 不变，受控回退与全独立各 65,600 B。五代自然复用全局屏障条目 219 → 46，收集器调用和等待不变。首图中位耗时上升，次图下降，首图申请波动待观察。 |
-| GM-06A | GM-02A | [分离 D3D12 逻辑 Buffer 与物理存储](../openspec/changes/separate-d3d12-buffer-storage/proposal.md) | 保持一对一映射。物理存储持有原生资源、末态与访问历史，逻辑对象保留范围和视图。统一校验上传、绑定、读回和生命周期。 |
+| GM-06A · 已完成 | GM-02A | [分离 D3D12 逻辑 Buffer 与物理存储](gpu-buffer-memory-audit.html#storage) | 保持一对一映射。物理存储持有原生资源、末态与访问历史，逻辑对象保留范围和视图。统一校验上传、绑定、读回和生命周期。 |
 | GM-06B | GM-06A、GM-07B | [按物理 Buffer 统一 GPUGraph 同步](../openspec/changes/synchronize-d3d12-physical-buffers/proposal.md) | 执行器逐次复核 Draw 和 Dispatch 的实际绑定，提交前拦截命令内冲突。命令之间按整资源处理连续写、图内及跨图依赖、等待、失败隔离和状态发布。生产分配仍独占。 |
 | GM-06C | GM-06B | [D3D12 持久小 StructuredBuffer 子分配](../openspec/changes/suballocate-d3d12-structured-buffers/proposal.md) | 分配器按全部合法用途保证单次命令内访问兼容。只读输入可共页，Shader 可写对象独占，读写对象放置不重叠。使用 D3D12MA VirtualBlock，从 64 KiB 候选页评估寻址、回收、内存收益及等待。 |
 | GM-04 | GM-02A | Vulkan 上传页和对齐策略 | 核对每执行上下文默认 64 MiB 页的使用峰值与保留量，评估按需增长、空闲收缩、超大请求和按复制用途对齐。记录重新分配开销与失败处理。 |

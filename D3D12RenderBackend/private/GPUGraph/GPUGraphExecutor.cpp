@@ -128,6 +128,29 @@ namespace graphics_backend
 			using std::runtime_error::runtime_error;
 		};
 
+		BufferRange BoundRange(BufferHandle const& handle, ID3D12Resource* resource)
+		{
+			if (!resource) throw BufferUploadRecordingError("Missing D3D12 buffer");
+			return handle.GetType() == BufferHandle::BufferType::External ?
+				handle.GetBufferPtr<D3DBufferObject>()->Range() : BufferRange::Whole(resource->GetDesc().Width);
+		}
+
+		uint64_t ResolveBytes(BufferRange range, ID3D12Resource* resource, uint64_t relative, uint64_t bytes)
+		{
+			auto const offset = range.Resolve(resource->GetDesc().Width, relative, bytes);
+			if (!offset) throw BufferUploadRecordingError("Invalid D3D12 buffer range");
+			return *offset;
+		}
+
+		uint64_t ViewAddress(ID3D12Resource* resource, BufferRange range, uint64_t offset, uint64_t bytes)
+		{
+			auto const base = ResolveBytes(range, resource, offset, bytes);
+			auto const address = resource->GetGPUVirtualAddress();
+			if (bytes > UINT_MAX || base > UINT64_MAX - address)
+				throw BufferUploadRecordingError("Unrepresentable D3D12 vertex or index view");
+			return address + base;
+		}
+
 		template<class Record>
 		void RecordCommands(ID3D12GraphicsCommandList7* commandList, Record record)
 		{
@@ -819,8 +842,7 @@ namespace graphics_backend
 
 				D3D12ConstantSource const* pStruct = cbufferData.second;
 				auto const size = pStruct->GetCBufferSize();
-				if (!targetBuffer || !size || size > targetBuffer->GetDesc().Width)
-					throw BufferUploadRecordingError("Missing constant buffer or invalid destination range");
+				auto const destination = ResolveBytes(BoundRange(bufferHandle, targetBuffer), targetBuffer, 0, size);
 				ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(size);
 				if (!stagingBuffer || stagingBuffer->GetDesc().Width < size)
 					throw BufferUploadRecordingError("Could not allocate constant buffer staging memory");
@@ -838,7 +860,7 @@ namespace graphics_backend
 					throw;
 				}
 				stagingBuffer->Unmap(0, nullptr);
-				pCommandList->CopyBufferRegion(targetBuffer, 0, stagingBuffer, 0, size);
+				pCommandList->CopyBufferRegion(targetBuffer, destination, stagingBuffer, 0, size);
 				GS_BIND(pCommandList, resourceManager, bufferHandle, targetBuffer, EResourceUsage::eCopy, true, 0, size);
 #ifdef CA_SHADER_LIFETIME_PROBES
 				alias_probe::Record(pCommandList, "ccopy", targetBuffer);
@@ -2602,8 +2624,9 @@ namespace graphics_backend
 #endif
 								GS_BIND(pCommand, resourceManager, bufferHandle, pBufferResource, EResourceUsage::eVertexInput, false);
 								D3D12_VERTEX_BUFFER_VIEW& view = vertexBufferViews[vbid];
-								view.BufferLocation = pBufferResource->GetGPUVirtualAddress();
-								view.SizeInBytes = pBufferResource->GetDesc().Width;
+								auto const range = BoundRange(bufferHandle, pBufferResource);
+								view.BufferLocation = ViewAddress(pBufferResource, range, 0, range.length);
+								view.SizeInBytes = static_cast<UINT>(range.length);
 								view.StrideInBytes = vertexInputDesc.stride;
 							}
 							pCommand->IASetVertexBuffers(0, vertexBufferViews.size(), vertexBufferViews.data());
@@ -2618,7 +2641,8 @@ namespace graphics_backend
 							// The view starts at a byte offset. DrawIndexedInstanced's
 							// StartIndexLocation is an element offset within that view.
 							const auto offset = indexBufferData.indexBufferOffset;
-							const auto width = pBufferResource->GetDesc().Width;
+							auto const range = BoundRange(indexBufferData.indexBufferHandle, pBufferResource);
+							auto const width = range.length;
 							const UINT stride = indexBufferData.indexBufferType == EIndexBufferType::e16 ? 2u : 4u;
 							if (offset >= width || offset % stride != 0)
 							{
@@ -2626,8 +2650,8 @@ namespace graphics_backend
 								continue;
 							}
 							D3D12_INDEX_BUFFER_VIEW bufferView{};
-							bufferView.BufferLocation = pBufferResource->GetGPUVirtualAddress() + offset;
-							bufferView.SizeInBytes = static_cast<UINT>((std::min<UINT64>)(width - offset, UINT_MAX));
+							bufferView.BufferLocation = ViewAddress(pBufferResource, range, offset, width - offset);
+							bufferView.SizeInBytes = static_cast<UINT>(width - offset);
 							bufferView.Format = indexBufferData.indexBufferType == EIndexBufferType::e16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
 							pCommand->IASetIndexBuffer(&bufferView);
 							GS_BIND(pCommand, resourceManager, indexBufferData.indexBufferHandle, pBufferResource,
@@ -2769,9 +2793,9 @@ namespace graphics_backend
 				{
 					auto&& [targetBufferHandle, dataRef] = bufferUploads;
 					auto pBufferResource = resourceManager.GetBufferD3D12Resource(targetBufferHandle);
-					auto const width = pBufferResource ? pBufferResource->GetDesc().Width : 0;
-					if (!pBufferResource || !dataRef.dataSize || dataRef.dstOffset > width ||
-						dataRef.dataSize > width - dataRef.dstOffset || dataRef.dataSize > SIZE_MAX)
+					auto const destination = ResolveBytes(BoundRange(targetBufferHandle, pBufferResource),
+						pBufferResource, dataRef.dstOffset, dataRef.dataSize);
+					if (dataRef.dataSize > SIZE_MAX)
 						throw BufferUploadRecordingError("Missing buffer or invalid destination range");
 
 					void const* pData = dataRef.storage.get();
@@ -2787,9 +2811,9 @@ namespace graphics_backend
 					if (!pData) throw BufferUploadRecordingError("Missing buffer upload source data");
 
 					auto const range = linearMemoryManager.StageBufferUpload(pData, dataRef.dataSize);
-					pCommand->CopyBufferRegion(pBufferResource, dataRef.dstOffset, range.resource, range.offset, range.size);
+					pCommand->CopyBufferRegion(pBufferResource, destination, range.resource, range.offset, range.size);
 					GS_BIND(pCommand, resourceManager, targetBufferHandle, pBufferResource,
-						EResourceUsage::eCopy, true, dataRef.dstOffset, range.size);
+						EResourceUsage::eCopy, true, destination, range.size);
 #ifdef CA_SHADER_LIFETIME_PROBES
 					split_probe::Record(pCommand, split_probe::Kind::Copy, pBufferResource);
 					alias_probe::Record(pCommand, "upload", pBufferResource);

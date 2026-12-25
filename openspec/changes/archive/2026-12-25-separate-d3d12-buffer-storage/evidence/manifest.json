@@ -1,0 +1,58 @@
+{
+  "packages": {
+    "a-gs1.zip": {
+      "files": 69,
+      "bytes": 207604,
+      "sha256": "83baa857ac045a41938c2b36235ba70ebf6fed990eca2eab3b24daaf021b5d46"
+    },
+    "a-gs2.zip": {
+      "files": 290,
+      "bytes": 593953,
+      "sha256": "66a9ce7cc7b212a23a6457093bf9e1b5537f835697bcbb55a165466c3fbb644c"
+    },
+    "a-normal.zip": {
+      "files": 30,
+      "bytes": 106492,
+      "sha256": "8136c1f4d68472f101ea79dbb4040f7c383b5f1ad75e0331abef3f2454ba88cf"
+    },
+    "a-persistent.zip": {
+      "files": 47,
+      "bytes": 53336,
+      "sha256": "bd97e552694aa005b7af71edf00c74a0c3200bc6782a2d2beb754af94a64cca2"
+    },
+    "a-regression.zip": {
+      "files": 43,
+      "bytes": 42206,
+      "sha256": "3e4ae5736922168001521db38144335f2a40089881cf4263f9720f7a9f876e2b"
+    },
+    "a-views.zip": {
+      "files": 22,
+      "bytes": 98064,
+      "sha256": "9eb877f2a86dccc07cca1bfa6d3063a408399472441f5c04f63a3b03a1a8542f"
+    },
+    "commands.zip": {
+      "files": 34,
+      "bytes": 41209,
+      "sha256": "98388befe48b7c263dd34e76dd667f1895ca4794e2580a488456c91f650a544f"
+    }
+  },
+  "commands": {
+    "a-base": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "a-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "a-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/a-gs1 --offline",
+    "a-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/a-gs1",
+    "a-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/a-gs2 --offline",
+    "a-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/a-gs2",
+    "a-normal-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/a-normal --normal --offline",
+    "a-normal": "python -B Tools/check_gpu_sync.py --results out/gm6/a-normal --normal",
+    "a-off": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "a-on": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "a-persistent-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/a-persistent --suite persistent --backend d3d12",
+    "a-persistent": "python -B Tools/check_gpu_memory.py collect --results out/gm6/a-persistent --suite persistent --backend d3d12",
+    "a-regression-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/a-regression --suite regression --backend d3d12",
+    "a-regression": "python -B Tools/check_gpu_memory.py collect --results out/gm6/a-regression --suite regression --backend d3d12",
+    "a-test": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "a-views-offline": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/a-views --offline",
+    "a-views": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/a-views"
+  }
+}

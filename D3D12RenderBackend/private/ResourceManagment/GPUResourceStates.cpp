@@ -681,25 +681,29 @@ namespace graphics_backend
 	}
 
 	void WriteBufferDescriptor(EResourceViewType viewType, ID3D12Device* device, ID3D12Resource* resource,
-		GPUBufferDescriptor const& descriptor, D3D12_CPU_DESCRIPTOR_HANDLE destination)
+		GPUBufferDescriptor const& descriptor, BufferRange range, D3D12_CPU_DESCRIPTOR_HANDLE destination)
 	{
+		if (!resource || !range.Resolve(resource->GetDesc().Width, 0, CheckedBufferBytes(descriptor)))
+			throw std::invalid_argument("Invalid D3D12 buffer view extent");
 		switch (viewType)
 		{
 		case EResourceViewType::eSRV:
 		{
-			auto desc = GetSRVDescFromGPUBufferDescriptor(descriptor);
+			auto desc = GetSRVDescFromGPUBufferDescriptor(descriptor, range);
 			device->CreateShaderResourceView(resource, &desc, destination);
 			return;
 		}
 		case EResourceViewType::eUAV:
 		{
-			auto desc = GetUAVDescFromGPUBufferDescriptor(descriptor);
+			auto desc = GetUAVDescFromGPUBufferDescriptor(descriptor, range);
 			device->CreateUnorderedAccessView(resource, nullptr, &desc, destination);
 			return;
 		}
 		case EResourceViewType::eCBV:
 		{
-			auto desc = GetCBVDescFromGPUBufferDescriptor(resource->GetGPUVirtualAddress(), descriptor.SizeInByte());
+			if (range.base || range.length > UINT32_MAX - 255)
+				throw std::invalid_argument("Invalid dedicated constant buffer range");
+			auto desc = GetCBVDescFromGPUBufferDescriptor(resource->GetGPUVirtualAddress(), static_cast<UINT>(range.length));
 			device->CreateConstantBufferView(&desc, destination);
 			return;
 		}
@@ -718,7 +722,8 @@ namespace graphics_backend
 		if (!view.IsValid())
 		{
 			view = allocatorSet.m_SRV_UAV_CBV_Allocator.AllocDescriptors(1);
-			WriteBufferDescriptor(viewType, app->GetDevice().Get(), pResource, resourceDesc, view.CPUHandle());
+			WriteBufferDescriptor(viewType, app->GetDevice().Get(), pResource, resourceDesc,
+				BufferRange::Whole(CheckedBufferBytes(resourceDesc)), view.CPUHandle());
 		}
 		return view;
 	}

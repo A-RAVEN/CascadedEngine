@@ -71,9 +71,34 @@ namespace graphics_backend
 	}
 #endif
 
-	D3DBufferObject::D3DBufferObject(RenderBackend_D3D12* app) : D3D12SubobjectBase(app), m_Resource(app)
+	namespace
 	{
-		m_LastResourceState = ResourceState::InitializedState();
+		uint64_t NextBufferIdentity()
+		{
+			static std::atomic<uint64_t> next{1};
+			auto value = next.load(std::memory_order_relaxed);
+			while (value != UINT64_MAX)
+			{
+				if (next.compare_exchange_weak(value, value + 1, std::memory_order_relaxed)) return value;
+			}
+			throw std::overflow_error("D3D12 buffer identity exhausted");
+		}
+	}
+
+	BufferStorage::BufferStorage(uint64_t generation, GPUResource&& allocation)
+		: deviceGeneration(generation), identity(NextBufferIdentity()), resource(std::move(allocation))
+	{
+	}
+
+	D3DBufferObject::D3DBufferObject(RenderBackend_D3D12* app, GPUBufferDescriptor desc,
+		std::shared_ptr<BufferStorage> storage, BufferRange range)
+		: D3D12SubobjectBase(app), m_Storage(std::move(storage)), m_Range(range),
+		  m_SliceGeneration(NextBufferIdentity()), m_Descriptor(desc)
+	{
+		if (!m_Storage || !m_Storage->deviceGeneration || m_Storage->resource.GetApp() != app ||
+			CheckedBufferBytes(desc) != range.length || !GetGPUResource().GetResource() ||
+			!range.Resolve(GetGPUResource().GetResource()->GetDesc().Width, 0, range.length))
+			throw std::invalid_argument("Invalid D3D12 buffer storage");
 	}
 
 	GPUBufferDescriptor const& D3DBufferObject::GetDescriptor() const
@@ -91,18 +116,6 @@ namespace graphics_backend
 		return m_Name;
 	}
 
-	void D3DBufferObject::SetGPUResource(GPUResource&& resource)
-	{
-		m_CachedResourceViews.Clear();
-		m_GraphAccess.Clear();
-		m_LastResourceState = ResourceState::InitializedState();
-		m_Resource = castl::move(resource);
-	}
-
-	void D3DBufferObject::SetDescriptor(GPUBufferDescriptor const& desc)
-	{
-		m_Descriptor = desc;
-	}
 	void D3DBufferObject::CopyResourceView(EResourceViewType viewType, D3D12_CPU_DESCRIPTOR_HANDLE destination)
 	{
 		m_CachedResourceViews.Copy(*this, viewType, destination);
@@ -143,8 +156,8 @@ namespace graphics_backend
 				if (std::exchange(m_FailNextPublication, false)) throw ViewPublicationFailure{};
 			}
 #endif
-			WriteBufferDescriptor(type, buffer.GetDevice().Get(), buffer.m_Resource.GetResource(),
-				buffer.m_Descriptor, pending.allocation.CPUHandle());
+			WriteBufferDescriptor(type, buffer.GetDevice().Get(), buffer.GetGPUResource().GetResource(),
+				buffer.m_Descriptor, buffer.Range(), pending.allocation.CPUHandle());
 		}
 		catch (...)
 		{
