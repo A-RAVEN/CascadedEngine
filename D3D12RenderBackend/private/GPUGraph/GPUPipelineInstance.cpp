@@ -163,18 +163,13 @@ namespace graphics_backend
 		}
 	}
 
-	void GPUPipelineStateKey::Init(RenderBackend_D3D12* app
-		, ShaderLibraryVersion const& version
+	void GPUPipelineStateKey::Init(VertexInputBindingData&& inputs
 		, PipelineDescData const& pipelineDesc
 		, castl::vector<ImageHandle> const& attachments
 		, uint32_t depthAttachmentIndex
-		, DrawCallBatch const& drawCallBatch
 		, D3D12GraphLocalResourceManager const& resourceManager)
 	{
-		ShaderFileInfo const* pshaderFileInfo = app->GetShaderFileInfo(pipelineDesc.m_ShaderInfo, version);
-		auto& vertexAttributes = pshaderFileInfo->reflectionData.m_VertexAttributes;
-		auto& boundVertexBuffers = drawCallBatch.m_VertexInputDescs;
-		MakeVertexInputDescriptorsNew(vertexAttributes, boundVertexBuffers, m_VertexInputBindingData);
+		m_VertexInputBindingData = std::move(inputs);
 
 		m_ShaderInfo = pipelineDesc.m_ShaderInfo;
 		m_PipelineStates = pipelineDesc.m_PipelineStates;

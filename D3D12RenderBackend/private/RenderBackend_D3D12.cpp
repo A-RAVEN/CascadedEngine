@@ -58,6 +58,16 @@ extern "C" __declspec(dllexport) graphics_backend::CRenderBackend* TestFreshView
 
 #include <ResourceManagment/BufferRangeProbe.inc>
 
+extern "C" __declspec(dllexport) bool TestPhysicalBuffersCreate(graphics_backend::CRenderBackend* backend,
+	castl::shared_ptr<graphics_backend::GPUBuffer>* a, castl::shared_ptr<graphics_backend::GPUBuffer>* b) noexcept
+{
+	try
+	{
+		return backend && a && b && static_cast<graphics_backend::RenderBackend_D3D12*>(backend)->CreatePhysicalProbeBuffers(*a, *b);
+	}
+	catch (...) { return false; }
+}
+
 extern "C" __declspec(dllexport) bool TestGraphResourceReuse(graphics_backend::CRenderBackend* backend) noexcept
 {
 	using namespace graphics_backend;
@@ -1034,6 +1044,28 @@ namespace graphics_backend
 		m_FailedGraphTiming = std::move(pTiming);
 		return nullptr;
 	}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+	bool CheckPhysicalBufferCases();
+	bool RenderBackend_D3D12::CreatePhysicalProbeBuffers(castl::shared_ptr<GPUBuffer>& a, castl::shared_ptr<GPUBuffer>& b)
+	{
+		std::lock_guard gate(m_GraphSubmissionMutex);
+		if (!m_Device || m_GraphClosing || !CheckPhysicalBufferCases()) return false;
+		auto const usage = EBufferUsage::eStructuredBuffer | EBufferUsage::eUnorderedAccess
+			| EBufferUsage::eDataSrc | EBufferUsage::eDataDst;
+		auto resource = m_MemoryManager.AllocGPUResource(GetResourceDescFromGPUBufferDescriptor({8,4}, usage),
+			D3D12_HEAP_TYPE_DEFAULT, std::nullopt);
+		auto storage = std::make_shared<BufferStorage>(m_GraphGeneration, std::move(resource));
+		auto make = [&](uint64_t base) {
+			auto result = castl::make_shared<D3DBufferObject>(this, GPUBufferDescriptor{4,4}, storage, BufferRange{base,16,16});
+			RegisterResource(*result, usage);
+			return result;
+		};
+		a = make(0);
+		b = make(16);
+		return true;
+	}
+#endif
 
 	castl::shared_ptr<GPUBuffer> RenderBackend_D3D12::CreateGPUBuffer(GPUBufferDescriptor const& descriptor, EBufferUsageFlags usageFlags)
 	{

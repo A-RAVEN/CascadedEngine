@@ -1,0 +1,207 @@
+{
+  "packages": {
+    "b-empty-gs1.zip": {
+      "files": 69,
+      "bytes": 210359,
+      "sha256": "07264bc669fd9cd036a7e9f954f98406dc60015bd40e33a15e14fa2c32519487"
+    },
+    "b-empty-gs2.zip": {
+      "files": 290,
+      "bytes": 598609,
+      "sha256": "34563fe59dbd2206a0d863907f196a94831d9c42ada94b15306dcfca2a6a39f2"
+    },
+    "b-empty-gs3.zip": {
+      "files": 351,
+      "bytes": 511260,
+      "sha256": "a23f86d6382485fe4fa0fff30ebb2f480292fb971769347f9e51120a0daf02f6"
+    },
+    "b-empty-normal.zip": {
+      "files": 30,
+      "bytes": 105772,
+      "sha256": "9348e2276bd9cdb72c0c46115f9b4456f45c07c8d4e0b89f7e5e6add5480f017"
+    },
+    "b-empty-phys.zip": {
+      "files": 17,
+      "bytes": 18490,
+      "sha256": "23a244d3fd0cc0ceb3b4134d4ac7db076e91fd7872fe26fe9c485d0ddc1c1cc1"
+    },
+    "b-empty-regression.zip": {
+      "files": 43,
+      "bytes": 42724,
+      "sha256": "93bee5d9b55c929b770bd6b678bf01aaf7045763c2512d7c52d09cf45e0aa530"
+    },
+    "b-empty-upload.zip": {
+      "files": 48,
+      "bytes": 31172,
+      "sha256": "92aa64ccd7e933c48788e5f7002384bfb067c9e45263205973a21de7fb15a0a4"
+    },
+    "b-fix-gs1.zip": {
+      "files": 69,
+      "bytes": 206812,
+      "sha256": "38a769077a02b04b4d10351825a9cf028afc25d41ee9eab757030aa8c64f8aae"
+    },
+    "b-fix-gs2.zip": {
+      "files": 290,
+      "bytes": 597931,
+      "sha256": "e4bc26baa66d44892ba0a5d905adffa29376a461d1706c751e0307600c80b7c3"
+    },
+    "b-fix-gs3.zip": {
+      "files": 258,
+      "bytes": 441558,
+      "sha256": "676c75ddc25cc17a3b60506b09ce079b75fcd7bafd5812298179347f9c5213e7"
+    },
+    "b-fix-phys.zip": {
+      "files": 15,
+      "bytes": 15669,
+      "sha256": "4a5d8ef594476a772e0e55950fc338726ce05beb21adc1201ce8692bec5f8d06"
+    },
+    "b-fix-regression.zip": {
+      "files": 43,
+      "bytes": 42556,
+      "sha256": "f26a688208ac3045fc7b25728cfc031457b4cc6a08aafefbd9e205e97d838af8"
+    },
+    "b-fix-upload.zip": {
+      "files": 48,
+      "bytes": 30675,
+      "sha256": "d59a7c55e43692c4155464586e86926ba119a104effae728da06511e1d4b1cd2"
+    },
+    "b-gs1.zip": {
+      "files": 69,
+      "bytes": 207387,
+      "sha256": "14581bafd705d2410ecccb6e5ec1deae77dc9e91b479c374bbaaf00a1fdeb97c"
+    },
+    "b-gs2.zip": {
+      "files": 8,
+      "bytes": 7657,
+      "sha256": "cdd5671f8d9f075c90bdcc98bf973df05fdc5eb622c62c5877d1fc7d8ea7fee3"
+    },
+    "b-gs3.zip": {
+      "files": 258,
+      "bytes": 438603,
+      "sha256": "0f0ed84372b0911b9fa516521ee4b55c9535ca5c03b4602988cc887da5c1cee9"
+    },
+    "b-handoff.zip": {
+      "files": 8,
+      "bytes": 7219,
+      "sha256": "d7529a065c3fc39efa531da0ec592ef8faa92620e083c7f84cb36c20ac8a07a9"
+    },
+    "b-ia-gs1.zip": {
+      "files": 69,
+      "bytes": 208714,
+      "sha256": "ebf405ca65fd8d314b20c8c5f16f6d8772d9c3835c0d75b3d6058150f9e8e7bc"
+    },
+    "b-ia-gs2.zip": {
+      "files": 290,
+      "bytes": 598708,
+      "sha256": "30fa7900ee48cf0013630fa1323adf9f1f588fed2fa934896bf1ed44566079f8"
+    },
+    "b-ia-gs3.zip": {
+      "files": 351,
+      "bytes": 509020,
+      "sha256": "6106b64d52d13947d94a6483f59029c8adde8067f5b5dc6c084f20e23c00ab4d"
+    },
+    "b-ia-phys.zip": {
+      "files": 17,
+      "bytes": 18289,
+      "sha256": "d3df3b9933821a68bc3b8e94e444dc268373219eafc0a6d9cd573ff6c4347aad"
+    },
+    "b-ia-regression.zip": {
+      "files": 43,
+      "bytes": 42463,
+      "sha256": "03c7a39ffd843a5225a06e36ded7bc3ec08c3b9970a65adb37fa396cf15000c3"
+    },
+    "b-ia-upload.zip": {
+      "files": 48,
+      "bytes": 30996,
+      "sha256": "fa5db2093689270da737a292123680e3349298738723ec541f58ca281efc8b38"
+    },
+    "b-normal.zip": {
+      "files": 30,
+      "bytes": 106287,
+      "sha256": "e5526edfc4b5acb9a4508b2b59492491eec1fda3cfedb721f6e9053243b1fc83"
+    },
+    "b-raw.zip": {
+      "files": 8,
+      "bytes": 7314,
+      "sha256": "51e45f0235cc9dbda2d74a22ee1170104101f07f3f9782ae7cbbfcd2d94f679b"
+    },
+    "b-regression.zip": {
+      "files": 43,
+      "bytes": 42182,
+      "sha256": "f41e7ef4d10f93e8c64d07a0c5d7d8f8edd7c29bafd8bf3638f787f7c71aa1b9"
+    },
+    "b-upload.zip": {
+      "files": 48,
+      "bytes": 30158,
+      "sha256": "f723dec027f98e1dbecec0c3f69a6bf4cb7562daed25c2e12feba770ed60d24b"
+    },
+    "commands.zip": {
+      "files": 122,
+      "bytes": 93127,
+      "sha256": "132429f354635eaad36e7823c5c197f923ed58c1d846a26ca8f6e07823cff7c9"
+    }
+  },
+  "commands": {
+    "b-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "b-common": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target VulkanRenderBackend');build.patch_ninja()\"",
+    "b-empty-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "b-empty-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/b-empty-gs1 --offline",
+    "b-empty-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/b-empty-gs1",
+    "b-empty-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-empty-gs2 --offline",
+    "b-empty-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-empty-gs2",
+    "b-empty-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-empty-gs3 --offline",
+    "b-empty-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-empty-gs3",
+    "b-empty-normal-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/b-empty-normal --normal --offline",
+    "b-empty-normal": "python -B Tools/check_gpu_sync.py --results out/gm6/b-empty-normal --normal",
+    "b-empty-off": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-empty-on": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-empty-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/b-empty-phys --offline",
+    "b-empty-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/b-empty-phys",
+    "b-empty-regression-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/b-empty-regression --suite regression --backend d3d12",
+    "b-empty-regression": "python -B Tools/check_gpu_memory.py collect --results out/gm6/b-empty-regression --suite regression --backend d3d12",
+    "b-empty-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/b-empty-upload",
+    "b-empty": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "b-final": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "b-first": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester');build.patch_ninja()\"",
+    "b-fix-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/b-fix-gs1 --offline",
+    "b-fix-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/b-fix-gs1",
+    "b-fix-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-fix-gs2 --offline",
+    "b-fix-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-fix-gs2",
+    "b-fix-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-fix-gs3 --offline",
+    "b-fix-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-fix-gs3",
+    "b-fix-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/b-fix-phys --offline",
+    "b-fix-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/b-fix-phys",
+    "b-fix-regression-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/b-fix-regression --suite regression --backend d3d12",
+    "b-fix-regression": "python -B Tools/check_gpu_memory.py collect --results out/gm6/b-fix-regression --suite regression --backend d3d12",
+    "b-fix-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/b-fix-upload",
+    "b-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/b-gs1 --offline",
+    "b-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/b-gs1",
+    "b-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-gs2 --offline",
+    "b-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-gs2",
+    "b-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-gs3 --offline",
+    "b-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-gs3",
+    "b-handoff": "python -B -c \"import sys;sys.path.insert(0,'Tools');import gpu_sync as g;root=g.Path('out/gm6/b-handoff');g.manifest(root);d,e=g.run(root/'case','d3d12','TestPhysicalBuffers',extra={});print(d[-550:],len(e))\"",
+    "b-ia-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/b-ia-gs1 --offline",
+    "b-ia-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/b-ia-gs1",
+    "b-ia-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-ia-gs2 --offline",
+    "b-ia-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/b-ia-gs2",
+    "b-ia-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-ia-gs3 --offline",
+    "b-ia-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/b-ia-gs3",
+    "b-ia-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/b-ia-phys --offline",
+    "b-ia-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/b-ia-phys",
+    "b-ia-regression-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/b-ia-regression --suite regression --backend d3d12",
+    "b-ia-regression": "python -B Tools/check_gpu_memory.py collect --results out/gm6/b-ia-regression --suite regression --backend d3d12",
+    "b-ia-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/b-ia-upload",
+    "b-ia": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "b-next": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "b-normal-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/b-normal --normal --offline",
+    "b-normal": "python -B Tools/check_gpu_sync.py --results out/gm6/b-normal --normal",
+    "b-off": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-on": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "b-raw": "python -B -c \"import sys;sys.path.insert(0,'Tools');import gpu_sync as g;root=g.Path('out/gm6/b-raw');g.manifest(root);d,e=g.run(root/'case','d3d12','TestPhysicalBuffers',extra={});print(d[-550:],len(e))\"",
+    "b-regression-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/b-regression --suite regression --backend d3d12",
+    "b-regression": "python -B Tools/check_gpu_memory.py collect --results out/gm6/b-regression --suite regression --backend d3d12",
+    "b-sync": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "b-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/b-upload"
+  }
+}

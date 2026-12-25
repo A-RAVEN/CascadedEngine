@@ -57,15 +57,17 @@ namespace graphics_backend
 		auto operator<=>(VertexInputBindingData const& other) const = default;
 	};
 
+	void MakeVertexInputDescriptorsNew(
+		castl::vector<ShaderCompilerSlang::ShaderVertexAttributeData> const& vertexAttributes,
+		DrawCallBatch::VertexInputDescMap const& boundVertexBuffers, VertexInputBindingData& outBindingData);
+
 	CA_REFLECT(serializable)
 	struct GPUPipelineStateKey
 	{
-		void Init(RenderBackend_D3D12* app
-			, ShaderLibraryVersion const& version
+		void Init(VertexInputBindingData&& inputs
 			, PipelineDescData const& pipelineDesc
 			, castl::vector<ImageHandle> const& attachments
 			, uint32_t depthAttachmentIndex
-			, DrawCallBatch const& drawCallBatch
 			, D3D12GraphLocalResourceManager const& resourceManager);
 		ShaderInfo m_ShaderInfo;
 		cacore::HashObj<CPipelineStateObject> m_PipelineStates;

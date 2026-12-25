@@ -15052,6 +15052,7 @@ namespace
 #include "DeferredGraphsTest.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "SyncQueues.inc"
+#include "PhysicalBuffersTest.inc"
 #include "SyncLifetime.inc"
 #include "SyncAlias.inc"
 #include "VulkanLocalChain.inc"
@@ -24941,6 +24942,7 @@ CASE(TestUploadPageProbe, false, false, false)
 CASE(TestBufferViews, false, false, false)
 CASE(TestBufferSplit, false, false, false)
 CASE(TestSyncQueues, false, false, false)
+CASE(TestPhysicalBuffers, false, false, false)
 CASE(TestSyncLifetime, false, false, false)
 CASE(TestSyncAlias, false, false, false)
 CASE(TestVulkanLocalChain, false, false, false)
@@ -25296,7 +25298,7 @@ int main(int argc, char* argv[])
     }
     bool const syncFixture = testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
-        testName == "TestSyncReplay";
+        testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
         || testName == "TestBufferViews")
     {
@@ -25317,6 +25319,9 @@ int main(int argc, char* argv[])
         shaderSource = work / "content";
         auto shaders = shaderSource / "Shaders/Test";
         std::filesystem::create_directories(shaders);
+        if (testName == "TestPhysicalBuffers")
+            std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithStructuredBufferColor.slang",
+                shaders / "TestTriangleWithStructuredBufferColor.slang", std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestGraphAlias")
             for (auto file : {"TestSimpleTriangle.slang", "TestBlitToScreenPass.slang"})
                 std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / file, shaders / file,

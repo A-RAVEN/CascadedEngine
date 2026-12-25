@@ -33,3 +33,16 @@ GM-06B。方案 A 将一个原生 Buffer 作为一个同步单元。当前 PassR
 ## Migration Plan
 
 一对一生产分配下先切换完整规划链路。回退以物理身份收集到最终发布为一体，禁止只切回某一环。
+
+## 固定场景与判据 v2
+
+1. 以本机实际参数决议为准。Draw 使用 Batch 覆盖 Pass 同名根和该次反射所用的顶点流、有效索引。Dispatch 使用本次 Dispatch 覆盖 Pass，同一根只保留胜出者。检查每个有效数组元素，保留绑定名或槽位及下标。无需增加 Draw 参数接口。按命令内实际同时使用集合判定，单 UAV 自身读写合法，同页两个不同对象有写必拒，覆盖后冲突出现与消失都检查。先验证持久对象的提交代际和物理身份，再聚合。临时资源在最终放置后复核，原 GM-07B 可安全回退的候选不等于最终错误。
+2. 同步键按设备代际和物理所有者映射为本次图的唯一代表。每个逻辑绑定均保活至执行槽退休，代表只供分批、使用序列、整资源屏障、末态与跨图历史。不同命令可以排序，保留每个阶段内部的首末状态和写入依赖。复制之间以及需要排序的不同 Dispatch 或 Draw 之间在录制前规划，复用 RenderStateBarriers。图内临时对象按原身份处理。不同原生资源即使同堆也仅按实际放置重叠判冲突。
+3. 探针构建允许后端私有工厂构造测试 A/B 两个不重叠的 16 字节逻辑对象共用一个原生资源，C 独占，生产 CreateGPUBuffer 继续一对一。夹具只拿公开 Buffer，不接触私有类型。实际传输图在哨兵初始化后同 Pass A、B、A 部分覆盖，含空洞和相邻区间；核对完整读回、同资源同一最终命令列表内 copy→整资源 COPY/COPY_DEST 双向屏障→copy、无额外提交。以原生资源、提交列表及 seq 核对，单看 bind 或内容不放行。另跑 TestGraphTransfers 内置上传区间。
+4. 实际 Dispatch 同页读写经 Validation 拒绝，定位命令和两绑定，零提交、空点、无发布、原内容保留，后续合法命令成功。检查跨图两队列读、再写另一切片的 GPU 依赖和读回。补充生产判定函数值例覆盖同页双读、双写、非首数组项、单 UAV、同堆不重叠、实际区间重叠、覆盖前后、错误代际。按受控值、真实测试对象与普通一对一三类区分证据。实际共页生产策略及收益仅在 C 验收。
+5. 初次写转读的状态交接允许必要的 acquire。检查兼容读从共同获取或已有可读状态独立执行，无互等对方主体完成。GS-02 对照受门控双读、独立提交前缀、先读后写、同队列顺序和折叠映射。只有已分离的独立提交要求不提前等。未提交、提交或信号故障不发布计划状态，已证前缀留给结果和执行槽，其余隔离。保留独立的真实尾信号与批次局部 Fence。
+6. 探针 ON 的 RelWithDebInfo 跑新增物理夹具和 Tools/check_gpu_sync.py、check_gpu_queue_dependencies.py、check_gpu_alias_handoffs.py（含 GM-07A 和 GM-07B 16+4）、check_d3d12_upload_pages.py probes 全八项、check_gpu_memory.py 的 D3D12 regression。核对实际命令、报告、退出、原始轨迹并对有离线入口的套件复算。恢复 OFF 执行 build.bat --offline-fetch --with-tracy --no-configure --render-fixtures 及 GS-01 --normal。禁止新增全局等闲、分配器同步、公开接口改动或独立状态机。
+
+### v2 补充回归 · 零 Draw
+
+交付复审发现 0 条 Draw 的批次仍建立 Shader 实例，临时 Buffer 没有实际访问却可能被写入描述符。保留全部既有场景，在 TestPhysicalBuffers 最后一张恢复图追加独立清屏 Pass。用现有 TestTriangleWithStructuredBufferColor 和 StructuredColor，绑定已声明、无上传无其他用途的内部 Buffer，Batch 没有 Draw。要求该图仍成功，清屏目标读回预定颜色，轨迹无额外 draw，原有两次 Dispatch 和读回保持。空批次跳过实例、PSO 与绑定，不跳过 Pass 附件。另把非首数组元素值例接入生产数组展开入口，避免仅验证手工展平后的列表。

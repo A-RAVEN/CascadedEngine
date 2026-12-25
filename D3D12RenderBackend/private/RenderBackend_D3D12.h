@@ -45,6 +45,9 @@ namespace graphics_backend
 	public:
 		std::string ProjectImportError() const override { return m_ShaderResourceImporter.LastError(); }
 		RenderBackend_D3D12();
+#ifdef CA_SHADER_LIFETIME_PROBES
+		bool CreatePhysicalProbeBuffers(castl::shared_ptr<GPUBuffer>& a, castl::shared_ptr<GPUBuffer>& b);
+#endif
 
 		void Init(cacore::IModuleManager* pModuleManager);
 

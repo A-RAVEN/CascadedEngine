@@ -12,6 +12,8 @@ bool ConsumeGraphSyncFault(unsigned stage) noexcept;
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
+#include <map>
+#include <unordered_set>
 #include "GPUGraphExecutor.h"
 #include "GraphAliasPlan.h"
 #include <GPUGraph/D3D12GPUTiming.h>
@@ -56,6 +58,12 @@ namespace graphics_backend
 			uint64_t offset = 0, uint64_t size = 0, unsigned stages = 0)
 		{
 			if (!gs_trace::enabled() || !native) return;
+			if (!handle.IsIntternal() && !size)
+			{
+				auto const& range = handle.GetBufferPtr<D3DBufferObject>()->Range();
+				offset += range.base;
+				size = range.length;
+			}
 			auto placement = handle.IsIntternal() ? resources.Placement(handle) : GraphPlacement{};
 			if (!handle.IsIntternal())
 				if (auto* allocation = handle.GetBufferPtr<D3DBufferObject>()->GetGPUResource().GetAllocation())
@@ -264,11 +272,13 @@ namespace graphics_backend
 		{
 			//TODO: Set Topology Here
 			D3D12_PRIMITIVE_TOPOLOGY topology;
+			VertexInputBindingData inputs;
 			GPUPipelineInstance const* pipelineInstances;
 			GPUResourceBindingInstance const* pResourceBindingInstance;
 			castl::vector<DrawCallGPUData> drawcalls;
 		};
 		castl::vector<DrawCallBatchGPUData> drawcallBatchs;
+		bool writesUav = false;
 	};
 
 	struct ComputePassGPUData
@@ -291,10 +301,27 @@ namespace graphics_backend
 	{
 	}
 
+	using Stage = GPUGraph::EGraphStageType;
+	struct CommandPosition
+	{
+		Stage stage;
+		uint32_t pass;
+		uint32_t command;
+		auto operator<=>(CommandPosition const&) const = default;
+	};
+
+	struct OrderedBufferState
+	{
+		ResourceState state;
+		CommandPosition command;
+	};
+
 	struct PassRWState
 	{
 		castl::unordered_map<ImageHandle, ResourceState> imageRWStates;
 		castl::unordered_map<BufferHandle, ResourceState> bufferRWStates;
+		// Only commands needing an in-pass boundary have a separate sequence.
+		castl::unordered_map<BufferHandle, std::vector<OrderedBufferState>> orderedBuffers;
 		castl::unordered_map<D3D12ConstantSource const*, EGPUQueueTypeFlags> cBufferUsageStates;
 		EGPUQueueTypeFlags batchResourceQueueTypes = 0;
 
@@ -350,7 +377,7 @@ namespace graphics_backend
 					imageRWStates[pair.first].Combine(pair.second);
 				}
 			}
-			for (auto pair : other.bufferRWStates)
+			for (auto const& pair : other.bufferRWStates)
 			{
 				auto found = bufferRWStates.find(pair.first);
 				if (found == bufferRWStates.end())
@@ -362,6 +389,7 @@ namespace graphics_backend
 					bufferRWStates[pair.first].Combine(pair.second);
 				}
 			}
+			orderedBuffers.insert(other.orderedBuffers.begin(), other.orderedBuffers.end());
 			for (auto pair : other.cBufferUsageStates)
 			{
 				auto found = cBufferUsageStates.find(pair.first);
@@ -433,35 +461,25 @@ namespace graphics_backend
 			}
 			batchResourceQueueTypes |= newResourceState.queueTypes;
 		}
-		void SetBufferRWState(BufferHandle const& buffer
-			, EShaderTypeFlags stages
-			, EResourceUsageFlags usages
-			, ShaderCompilerSlang::EShaderResourceAccess access
-			, EGPUQueueType queueType
-		)
+		void AddBufferUse(BufferHandle const& key, ResourceState const& state, CommandPosition command)
 		{
-
-			ResourceState newResourceState{
-				access,
-				stages,
-				usages,
-				queueType,
-				false
-			};
-			if (newResourceState.NotUsed())
+			batchResourceQueueTypes |= state.queueTypes;
+			auto [it, first] = bufferRWStates.emplace(key, state);
+			if (first) return;
+			auto& summary = it->second;
+			auto found = orderedBuffers.find(key);
+			auto& last = found == orderedBuffers.end() ? summary : found->second.back().state;
+			if (last.ReadOnly() && state.ReadOnly())
+			{
+				last.Combine(state);
 				return;
-
-			auto found = bufferRWStates.find(buffer);
-			if (found != bufferRWStates.end())
-			{
-				CA_ASSERT_BREAK(found->second.CompatibleToCombine(newResourceState), "Resource State Not Compatible");
-				found->second.Combine(newResourceState);
 			}
-			else
-			{
-				bufferRWStates.insert(castl::make_pair(buffer, newResourceState));
-			}
-			batchResourceQueueTypes |= newResourceState.queueTypes;
+			// The summary drives pass dependencies only. Preserve actual first,
+			// intermediate and last uses for barriers, history and publication.
+			auto& steps = orderedBuffers[key];
+			if (steps.empty()) steps.push_back({ summary, {} });
+			steps.push_back({ state, command });
+			if (state.Write()) summary.resourceAccess = state.resourceAccess;
 		}
 		void SetCBufferUsageState(D3D12ConstantSource const* pCBufferStruct
 			, EShaderTypeFlags stages
@@ -556,18 +574,7 @@ namespace graphics_backend
 							, queueType);
 					}
 				},
-					[&](GPUResourceBindingInstance::BufferBindingElement const& bufferInfo)
-				{
-					for (auto& buf : bufferInfo.bindings)
-					{
-						passRWState.SetBufferRWState(buf
-							, stages(bufferInfo)
-							, bufferInfo.resourceUsages
-							, bufferInfo.bindingInfo.accessType
-							, queueType
-						);
-					}
-				},
+					[](GPUResourceBindingInstance::BufferBindingElement const&) {},
 					[&](GPUResourceBindingInstance::CBufferBindingElement const& cbufferInfo)
 				{
 					passRWState.SetCBufferUsageState(cbufferInfo.pCBufferStruct
@@ -617,36 +624,8 @@ namespace graphics_backend
 			for (size_t batchID = 0; batchID < drawcalBatchs.size(); ++batchID)
 			{
 				auto& drawcallBatch = drawcalBatchs[batchID];
+				if (drawcallBatch.m_DrawCalls.empty()) continue;
 				auto& batchGPUData = rasterPassGPUData.drawcallBatchs[batchID];
-				for (auto& drawcall : drawcallBatch.m_DrawCalls)
-				{
-					//将drawcall的index和vertexbuffer注册进m_LocalResourceManager中
-					if (drawcall.GetDrawInfo().drawIndexed)
-					{
-						auto& indesxBuffer = drawcall.GetIndexBuffer().indexBufferHandle;
-						auto descriptor = GetDescriptor(owningGraph, indesxBuffer);
-						//registerBufferToLocalResourceManager(indesxBuffer);
-						resourceManager.AddBuffer(indesxBuffer, descriptor);
-
-						passRWState.SetBufferRWState(indesxBuffer
-							, EShaderTypeMask::eNone
-							, EResourceUsage::eIndexInput
-							, ShaderCompilerSlang::EShaderResourceAccess::eReadOnly
-							, EGPUQueueType::eDirect
-						);
-					}
-					for (auto& vertBuf : drawcall.GetVertexBuffers())
-					{
-						auto& vertBuffer = vertBuf.second;
-						auto descriptor = GetDescriptor(owningGraph, vertBuffer);
-						passRWState.SetBufferRWState(vertBuffer
-							, EShaderTypeMask::eNone
-							, EResourceUsage::eVertexInput
-							, ShaderCompilerSlang::EShaderResourceAccess::eReadOnly
-							, EGPUQueueType::eDirect
-						);
-					}
-				}
 				auto pipelineData = PipelineDescData::CombindDescData(renderPass.GetPipelineStates(), drawcallBatch.pipelineStateDesc);
 				castl::vector<ShaderStructDic const*> shaderStructs;
 				shaderStructs.push_back(&drawcallBatch.FrozenParameters());
@@ -659,6 +638,15 @@ namespace graphics_backend
 				})->second;
 
 				batchGPUData.pResourceBindingInstance = resourceBindingInstance.get();
+				// Resolve the actual IA slots before batching. Texture placements
+				// and PSO creation still belong after graph alias planning.
+				auto const version = owningGraph.ShaderVersion(pipelineData.m_ShaderInfo, drawcallBatch);
+				auto const* shader = pApp->GetShaderFileInfo(pipelineData.m_ShaderInfo, version);
+				MakeVertexInputDescriptorsNew(shader->reflectionData.m_VertexAttributes,
+					drawcallBatch.m_VertexInputDescs, batchGPUData.inputs);
+				for (size_t d = 0; d < drawcallBatch.m_DrawCalls.size(); ++d)
+					CollectInputAssemblyBindings(batchGPUData.inputs, drawcallBatch.m_VertexInputDescs,
+						drawcallBatch.m_DrawCalls[d].GetVertexBuffers(), batchGPUData.drawcalls[d].inputAssemblyBindingBuffers);
 
 				passLocalBindingInstances.insert(castl::make_pair(resourceSet, resourceBindingInstance));
 			}
@@ -697,16 +685,6 @@ namespace graphics_backend
 			auto& transferPass = owningGraph.GetDataTransfers()[passID];
 			auto& passRWState = transferPassRWStates[passID];
 			castl::unordered_map<ShaderResourceSet, castl::shared_ptr<GPUResourceBindingInstance>> passLocalBindingInstances;
-			for (auto& bufferWrites : transferPass.m_BufferDataUploads)
-			{
-				auto& uploadBuffer = bufferWrites.first;
-				passRWState.SetBufferRWState(uploadBuffer
-					, EShaderTypeMask::eNone
-					, EResourceUsage::eCopy
-					, ShaderCompilerSlang::EShaderResourceAccess::eWriteOnly
-					, EGPUQueueType::eDirect
-				);
-			}
 			for (auto& imgWrites : transferPass.m_ImageDataUploads)
 			{
 				auto descriptor = GetDescriptor(owningGraph, imgWrites.first);
@@ -939,6 +917,18 @@ namespace graphics_backend
 
 		void ExecuteBarriers(ID3D12GraphicsCommandList7* pCommandList) const
 		{
+			if (!global && imageBarriers.empty() && bufferBarriers.size() == 1)
+			{
+				auto barrier = bufferBarriers.front().second;
+				CD3DX12_BARRIER_GROUP group(1, &barrier);
+				pCommandList->Barrier(1, &group);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				TraceBarrier(pCommandList, barrier);
+				split_probe::Record(pCommandList, split_probe::Kind::Barrier, barrier.pResource, barrier);
+				alias_probe::Record(pCommandList, "buffer", barrier.pResource);
+#endif
+				return;
+			}
 			if (global)
 			{
 				D3D12_GLOBAL_BARRIER flush{D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_SYNC_ALL,
@@ -1042,7 +1032,13 @@ namespace graphics_backend
 		std::vector<uint32_t> rasterPassRefs;
 		std::vector<uint32_t> computePassRefs;
 		std::vector<uint32_t> transferPassRefs;
-		bool hasFinalizePass;
+		std::map<CommandPosition, RenderStateBarriers> commandBarriers;
+		void ExecuteBefore(CommandPosition position, ID3D12GraphicsCommandList7* list) const
+		{
+			auto it = commandBarriers.find(position);
+			if (it != commandBarriers.end()) it->second.ExecuteBarriers(list);
+		}
+		bool hasFinalizePass = false;
 		//General Direct Queue Aquire/Release Barriers，Do Barriers For Both Direct And Compute Queue
 		RenderStateBarriers aquireBarriers;
 		//bool aquireForDirectAndComputeQueues;
@@ -1075,6 +1071,8 @@ namespace graphics_backend
 
 		uint64_t directWaitComputePoint = 0;
 		uint64_t computeWaitDirectPoint = 0;
+		uint64_t releaseDirectWaitCompute = 0;
+		uint64_t releaseComputeWaitDirect = 0;
 		castl::set<uint32_t> computeWaitingDirectBatches;
 		castl::set<uint32_t> directWaitingComputeBatches;
 
@@ -1260,7 +1258,7 @@ namespace graphics_backend
 		//	pWindow->ApplyCurrentBackBufferResourceState(ResourceState::PresentState());
 		//}
 
-		for (auto pair : bufferRanges)
+		for (auto const& pair : bufferRanges)
 		{
 			auto&& [buffer, resourceUsageRange] = pair;
 			if (!buffer.IsIntternal())
@@ -1299,7 +1297,12 @@ namespace graphics_backend
 			}
 			for (auto& bufferRWState : rwStates.bufferRWStates)
 			{
-				bufferRanges[bufferRWState.first].Expand(batchID, bufferRWState.second);
+				auto& uses = bufferRanges[bufferRWState.first];
+				auto sequence = rwStates.orderedBuffers.find(bufferRWState.first);
+				if (sequence == rwStates.orderedBuffers.end())
+					uses.Expand(batchID, bufferRWState.second);
+				else
+					for (auto const& step : sequence->second) uses.Expand(batchID, step.state);
 			}
 			for (auto cbufferStruct : rwStates.cBufferUsageStates)
 			{
@@ -1337,6 +1340,7 @@ namespace graphics_backend
 				for (size_t batchID = 0; batchID < rasterPass.GetDrawCallBatches().size(); ++batchID)
 				{
 					auto& batch = rasterPass.GetDrawCallBatches()[batchID];
+					if (batch.m_DrawCalls.empty()) continue;
 					auto& batchData = rasterPassData.drawcallBatchs[batchID];
 
 					auto& batchLevelViewport = cacore::HashObj<ViewRectData>::SelectIfValid(batch.m_ViewPort, passLevelViewport);
@@ -1347,12 +1351,10 @@ namespace graphics_backend
 						, batch.GetPipelineStates());
 					auto version = owningGraph.ShaderVersion(batchLevelDescData.m_ShaderInfo, batch);
 					GPUPipelineStateKey pipelineStateKey;
-					pipelineStateKey.Init(app
-						, version
+					pipelineStateKey.Init(std::move(batchData.inputs)
 						, batchLevelDescData
 						, attachments
 						, rasterPass.GetDepthAttachmentIndex()
-						, batch
 						, resourceManager);
 
 					batchData.pipelineInstances = app->GetRasterPipeline(version, pipelineStateKey);
@@ -1369,11 +1371,6 @@ namespace graphics_backend
 
 						drawcallData.defaultViewport = ViewRectDataToD3D12Viewport(drawcallLevelViewport.Get());
 						drawcallData.defaultSissors = ViewRectDataToD3D12Rect(drawcallLevelSissor.Get());
-
-						CollectInputAssemblyBindings(pipelineStateKey.m_VertexInputBindingData
-							, batch.m_VertexInputDescs
-							, drawcall.GetVertexBuffers()
-							, drawcallData.inputAssemblyBindingBuffers);
 					}
 				}
 			}
@@ -1400,6 +1397,8 @@ namespace graphics_backend
 		}
 
 	}
+
+	#include "PhysicalBufferPlan.inc"
 
 	struct ExternalGraphAccess
 	{
@@ -1444,6 +1443,8 @@ namespace graphics_backend
 		for (auto const& use : uses.states)
 		{
 			bool const conflicts = !CompatibleExternalReads(*previous, use.state);
+			// A visibility transition must itself be visible before a reader
+			// on another queue can rely on the established state.
 			if (conflicts)
 			{
 				// Earlier writers and readers are covered by this conflict's
@@ -1492,7 +1493,7 @@ namespace graphics_backend
 				graph_dependency::Publish(item.access, use);
 #ifdef CA_SHADER_LIFETIME_PROBES
 				for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
-					if (auto const value = use.Value(queue))
+					if (auto const value = use.Value(queue); value && item.native)
 						GS_EVENT("publish obj=%llu res=%llu q=%u value=%llu gen=%llu write=%u",
 							item.object, gs_trace::id(item.native), static_cast<unsigned>(queue),
 							gs_trace::id(value), gs_trace::id(use.generation), unsigned(conflicts));
@@ -1506,6 +1507,10 @@ namespace graphics_backend
 		}
 	}
 
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "PhysicalBufferProbe.inc"
+#endif
+
 	static bool NeedsInitialQueueRelease(ResourceState const& before, ResourceState const& after)
 	{
 		return !before.isUndefined() && !CompatibleExternalReads(before, after)
@@ -1514,15 +1519,20 @@ namespace graphics_backend
 	}
 
 	static void ScheduleInitialQueueRelease(GPUExecutionBatch& release, GPUExecutionBatch& acquire,
-		ResourceState const& before, ResourceState const& after, GPUCompletionSet const& dependencies)
+		ResourceState const& before, ResourceState const& after, GPUCompletionSet const& dependencies,
+		uint32_t producer = 0)
 	{
 		auto const source = before.isComputeQueueLocal() ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
-		WaitForExternalAccess(release, source, dependencies);
+		if (!producer) WaitForExternalAccess(release, source, dependencies);
+		else if (source == EGPUQueueType::eDirect)
+			release.releaseDirectWaitCompute = (std::max)(release.releaseDirectWaitCompute, dependencies.Value(EGPUQueueType::eCompute));
+		else
+			release.releaseComputeWaitDirect = (std::max)(release.releaseComputeWaitDirect, dependencies.Value(EGPUQueueType::eDirect));
 		release.releaseBarriersEmitFenceQueues |= source;
 		if (source == EGPUQueueType::eDirect && after.hasComputeQueue())
-			acquire.computeWaitingDirectBatches.insert(0);
+			acquire.computeWaitingDirectBatches.insert(producer);
 		if (source == EGPUQueueType::eCompute && after.hasDirectQueue())
-			acquire.directWaitingComputeBatches.insert(0);
+			acquire.directWaitingComputeBatches.insert(producer);
 		if (after.isSharedBetweenQueues())
 			acquire.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
 	}
@@ -1845,6 +1855,7 @@ namespace graphics_backend
 #endif
 			}
 			//Iterate Resource Ranges, Add barriers for each batch
+			int firstInBatch = 0;
 			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
 			{
 				ResourceUsageRangeData::BatchAndState const& batchAndState = usageRanges.states[bid];
@@ -1860,12 +1871,34 @@ namespace graphics_backend
 				ResourceBarrierUsageStates lastBarrierStates = DetermineResourceBarrierUsageStates(lastState);
 				ResourceBarrierUsageStates currentBarrierStates = DetermineResourceBarrierUsageStates(currentState);
 
+				if (currentBatchID != lastBatchID) firstInBatch = bid;
+				else
+				{
+					// Same pass, ordered commands. Acquire/release remain at the
+					// batch boundaries. Execute this edge just before its consumer.
+					auto& batch = executionBatchs[currentBatchID];
+					auto const& sequence = batch.batchRWStates.orderedBuffers.at(buffer);
+					auto index = bid - firstInBatch;
+					auto const position = sequence.at(index).command;
+					D3D12_BUFFER_BARRIER edge{};
+					edge.pResource = resourceManager.GetBufferD3D12Resource(buffer);
+					edge.Size = UINT64_MAX;
+					edge.SyncBefore = lastBarrierStates.barrierSync;
+					edge.AccessBefore = lastBarrierStates.accessState;
+					edge.SyncAfter = currentBarrierStates.barrierSync;
+					edge.AccessAfter = currentBarrierStates.accessState;
+					batch.commandBarriers[position].AddBufferBarrier(buffer, edge);
+					continue;
+				}
+
 				if (isFirstState && CompatibleExternalReads(lastState, currentState)) continue;
 				if (isFirstState && NeedsInitialQueueRelease(lastState, currentState))
 				{
-					auto& release = executionBatchs.front();
+					// Put the release immediately before this first use. A wait at
+					// graph entry would stall independent, already ordered work.
+					auto& release = executionBatchs[currentBatchID - 1];
 					auto& acquire = executionBatchs[currentBatchID];
-					ScheduleInitialQueueRelease(release, acquire, lastState, currentState, dependencies);
+					ScheduleInitialQueueRelease(release, acquire, lastState, currentState, dependencies, currentBatchID - 1);
 					D3D12_BUFFER_BARRIER barrier{};
 					barrier.pResource = resourceManager.GetBufferD3D12Resource(buffer);
 					barrier.Size = ULLONG_MAX;
@@ -2519,13 +2552,18 @@ namespace graphics_backend
 						, GetRenderPassTimingName(owningGraph, static_cast<uint32_t>(rasterPassID)));
 				}
 
-				//Set Render Targets
+				// A command boundary inside a render pass must preserve attachments.
+				auto const passID = uint32_t(rasterPassID);
+				auto const endOfPass = executeBatch.commandBarriers.upper_bound({Stage::eRenderPass, passID, UINT32_MAX});
+				auto nextEdge = executeBatch.commandBarriers.lower_bound({Stage::eRenderPass, passID, 0});
+				uint32_t drawIndex = 0;
+				castl::vector<D3D12_RENDER_PASS_RENDER_TARGET_DESC> colorAttachments;
+				D3D12_RENDER_PASS_DEPTH_STENCIL_DESC dsvDesc{};
 				{
 					if (pass.HasDepthAttachment())
 					{
 						CA_ASSERT_BREAK(pass.GetAttachments().size() - 1 == pass.GetDepthAttachmentIndex(), "Depth Attachment Should Be The Last One Of Attachments");
 					}
-					castl::vector<D3D12_RENDER_PASS_RENDER_TARGET_DESC> colorAttachments;
 					colorAttachments.reserve(pass.GetColorAttachmentCount());
 					for (int attachmentID = 0; attachmentID < pass.GetColorAttachmentCount(); ++attachmentID)
 					{
@@ -2560,22 +2598,40 @@ namespace graphics_backend
 							, cpuDescriptorAllocatorSet
 							, defaultImageView);
 
-						auto dsvDesc = DepthAttachment(resourceManager.GetImageD3D12Resource(imageHandle)->GetDesc().Format, config);
+						dsvDesc = DepthAttachment(resourceManager.GetImageD3D12Resource(imageHandle)->GetDesc().Format, config);
 						dsvDesc.cpuDescriptor = dsv.CPUHandle();
 						GS_BIND(pCommand, resourceManager, imageHandle, resourceManager.GetImageD3D12Resource(imageHandle),
 							EResourceUsage::eDepthStencilTarget, true, defaultImageView);
-						pCommand->BeginRenderPass(colorAttachments.size(), colorAttachments.data(), &dsvDesc, D3D12_RENDER_PASS_FLAG_NONE);
-					}
-					else
-					{
-						pCommand->BeginRenderPass(colorAttachments.size(), colorAttachments.data(), nullptr, D3D12_RENDER_PASS_FLAG_NONE);
 					}
 				}
+				auto beginSegment = [&](bool first) {
+					auto flags = rasterData.writesUav ? D3D12_RENDER_PASS_FLAG_ALLOW_UAV_WRITES : D3D12_RENDER_PASS_FLAG_NONE;
+					if (first && nextEdge == endOfPass)
+					{
+						pCommand->BeginRenderPass(UINT(colorAttachments.size()), colorAttachments.data(),
+							pass.HasDepthAttachment() ? &dsvDesc : nullptr, flags);
+						return;
+					}
+					auto colors = colorAttachments;
+					auto depth = dsvDesc;
+					auto preserve = [&](auto& start, auto& finish) {
+						if (!first && start.Type != D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_NO_ACCESS)
+							start.Type = D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE;
+						if (nextEdge != endOfPass && finish.Type != D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_NO_ACCESS)
+							finish.Type = D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE;
+					};
+					for (auto& color : colors) preserve(color.BeginningAccess, color.EndingAccess);
+					preserve(depth.DepthBeginningAccess, depth.DepthEndingAccess);
+					preserve(depth.StencilBeginningAccess, depth.StencilEndingAccess);
+					pCommand->BeginRenderPass(UINT(colors.size()), colors.data(), pass.HasDepthAttachment() ? &depth : nullptr, flags);
+				};
+				beginSegment(true);
 
 				for (int batchID = 0; batchID < rasterData.drawcallBatchs.size(); ++batchID)
 				{
 					auto& batchData = rasterData.drawcallBatchs[batchID];
 					auto& batch = pass.GetDrawCallBatches()[batchID];
+					if (batch.m_DrawCalls.empty()) continue;
 					pCommand->SetPipelineState(batchData.pipelineInstances->GetPipelineState().Get());
 					pCommand->SetGraphicsRootSignature(batchData.pipelineInstances->GetRootSignature().Get());
 					pCommand->IASetPrimitiveTopology(batchData.topology);
@@ -2605,6 +2661,14 @@ namespace graphics_backend
 					{
 
 
+						if (nextEdge != endOfPass && nextEdge->first.command == drawIndex)
+						{
+							pCommand->EndRenderPass();
+							nextEdge->second.ExecuteBarriers(pCommand);
+							++nextEdge;
+							beginSegment(false);
+						}
+						++drawIndex;
 						auto& drawcall = batch.m_DrawCalls[drawcallID];
 						auto& drawInfo = drawcall.GetDrawInfo();
 						auto& drawcallData = batchData.drawcalls[drawcallID];
@@ -2699,6 +2763,7 @@ namespace graphics_backend
 
 				for (int dispatchID = 0; dispatchID < computeData.dispatchs.size(); ++dispatchID)
 				{
+					executeBatch.ExecuteBefore({ Stage::eComputePass, uint32_t(computePassID), uint32_t(dispatchID) }, pCommand);
 					auto& dispatchData = computeData.dispatchs[dispatchID];
 					auto& dispatchInfo = pass.dispatchs[dispatchID];
 					pCommand->SetPipelineState(dispatchData.pipelineInstances->Get().Get());
@@ -2789,6 +2854,7 @@ namespace graphics_backend
 					GS_BIND(pCommand, resourceManager, targetImageHandle, pImageResource, EResourceUsage::eCopy,
 						true, GPUTextureView::CreateDefaultForRenderTarget());
 				}
+				uint32_t copyIndex = 0;
 				for (auto& bufferUploads : transferPass.m_BufferDataUploads)
 				{
 					auto&& [targetBufferHandle, dataRef] = bufferUploads;
@@ -2811,6 +2877,7 @@ namespace graphics_backend
 					if (!pData) throw BufferUploadRecordingError("Missing buffer upload source data");
 
 					auto const range = linearMemoryManager.StageBufferUpload(pData, dataRef.dataSize);
+					executeBatch.ExecuteBefore({ Stage::eTransferPass, uint32_t(transferPassID), copyIndex++ }, pCommand);
 					pCommand->CopyBufferRegion(pBufferResource, destination, range.resource, range.offset, range.size);
 					GS_BIND(pCommand, resourceManager, targetBufferHandle, pBufferResource,
 						EResourceUsage::eCopy, true, destination, range.size);
@@ -2885,7 +2952,11 @@ namespace graphics_backend
 			}
 			bodySignals.Signals(executionRange);
 
+			if ((batch.releaseDirectWaitCompute || batch.releaseComputeWaitDirect) &&
+				!ranges.ranges.back().isSignaled()) ranges.ranges.emplace_back();
 			auto& releaseRange = ranges.EnsureNonSignaledRange();
+			if (batch.releaseDirectWaitCompute) releaseRange.directQueueRange.externalWaitPoint = batch.releaseDirectWaitCompute;
+			if (batch.releaseComputeWaitDirect) releaseRange.computeQueueRange.externalWaitPoint = batch.releaseComputeWaitDirect;
 			bodySignals.Wait(releaseRange);
 			releaseCommands.CollectCommands(releaseRange);
 			releaseSignals.Signals(releaseRange);
@@ -2984,8 +3055,15 @@ namespace graphics_backend
 		// A queue wait must refer to a signal from an earlier combined range.
 		// This also rules out cycles and dependencies on future local values.
 		uint64_t lastDirect = 0, lastCompute = 0;
-		for (auto const& range : executionRanges.ranges)
+		uint64_t directWaited = 0, computeWaited = 0;
+		auto coalesce = [](uint64_t& point, uint64_t& waited) {
+			if (point <= waited) point = 0;
+			else waited = point;
+		};
+		for (auto& range : executionRanges.ranges)
 		{
+			coalesce(range.directQueueRange.externalWaitPoint, directWaited);
+			coalesce(range.computeQueueRange.externalWaitPoint, computeWaited);
 			if (range.directQueueRange.waitingFenceID > lastCompute ||
 				range.computeQueueRange.waitingFenceID > lastDirect)
 			{
@@ -3126,6 +3204,14 @@ namespace graphics_backend
 			, passRWStates, computePassRWStates, transferPassRWStates, finalizePassRWStates
 			, rasterPassGPUDataList
 			, computePassGPUDataList);
+		physical_buffer::Plan buffers{ *m_CurrentFrameContext, result.points.generation };
+		if (!buffers.Collect(owningGraph, passRWStates, computePassRWStates, transferPassRWStates,
+			rasterPassGPUDataList, computePassGPUDataList))
+		{
+			result.Fail(GraphError::Validation);
+			return;
+		}
+
 		//整理出多个连续的无依赖batch
 		castl::vector<GPUExecutionBatch> executionBatchs;
 		// Reserve a batch for release barriers on a previous graph's queue.
@@ -3157,8 +3243,6 @@ namespace graphics_backend
 			}
 			else if (!image.IsIntternal()) m_CurrentFrameContext->RetainImage(image);
 		}
-		for (auto const& item : bufferLifeTimes)
-			if (!item.first.IsIntternal()) m_CurrentFrameContext->RetainBuffer(item.first);
 
 		//依据资源的生命周期实际分配资源
 		phase.Next(CA_GRAPH_STAGE("resources"));
@@ -3190,6 +3274,11 @@ namespace graphics_backend
 					result.Fail(GraphError::Recording);
 					return;
 				}
+		if (!buffers.CheckPlacements(m_LocalResourceManager))
+		{
+			result.Fail(GraphError::Validation);
+			return;
+		}
 		//为资源创建 descriptor
 		//TODO:似乎不用在这里构建Resource View，在下面做
 		//m_LocalResourceManager.PrepareResourceDescriptors(descriptorAllocatorSet);
