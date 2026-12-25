@@ -11,6 +11,7 @@ from check_gpu_memory import require, number, Sum, difference
 TEST = "TestPersistentBuffers"
 LAYOUTS = ("separate", "packed")
 POOL_LAYOUT = "pooled"
+RECORD_BYTES = 80
 MODES = ("detail", "time", "verify")
 RECORDS = range(1000)
 WRITES = dict(initial=RECORDS, single=(417,), subset=range(3, 1000, 10), full=RECORDS, refill=range(0, 1000, 2))
@@ -35,7 +36,7 @@ def arguments(api):
 
 def capture(exe, folder, api, layout, mode, *, comparison=False):
     run = secrets.token_hex(16)
-    config = dict(schema=2, test=TEST, backend=api, layout=layout, mode=mode, run=run, enabled=mode == "detail",
+    config = dict(schema=2, poolFormat=2, test=TEST, backend=api, layout=layout, mode=mode, run=run, enabled=mode == "detail",
                   timeoutSeconds=TIMEOUT, logLimit=LIMIT, command=[str(exe), *arguments(api)],
                   environment=environment(api, layout, mode, run), exit=None)
     if comparison:
@@ -88,7 +89,8 @@ def parse(log):
 
 def pool_items(snapshot):
     pages = {p["id"]: p for p in snapshot["persistentPages"]}
-    slices = {s["id"]: (page_id, s["offset"]) for page_id, p in pages.items() for s in p["slices"]}
+    slices = {s["id"]: (page_id, s["offset"], s["bytes"], s.get("stride"), s.get("count"),
+                         s.get("reserved"), s.get("alignment")) for page_id, p in pages.items() for s in p["slices"]}
     return pages, slices
 
 
@@ -105,11 +107,14 @@ def pool_inventory(samples, rows):
         phase = snapshot["phase"].removeprefix("persistent.")
         row = rows[phase]
         pages, slices = pool_items(snapshot)
+        if snapshot.get("poolFormat") == 2:
+            require(all(row[2:] == (RECORD_BYTES, RECORD_BYTES, 1, RECORD_BYTES, 16) for row in slices.values()),
+                    phase+" wrong persistent fixture layout")
         new_pages, new_slices = pages.keys() - prev_pages.keys(), slices.keys() - prev_slices.keys()
         require(not new_pages & seen_pages and not new_slices & seen_slices, phase+" reused persistent identity")
         for ident in pages.keys() & prev_pages.keys():
             p, old = pages[ident], prev_pages[ident]
-            require(all(p[k] == old[k] for k in ("generation", "capacity", "allocated", "stride", "tail")) and
+            require(all(p[k] == old[k] for k in ("generation", "capacity", "allocated", "unit" if "unit" in p else "stride", "tail")) and
                     (not old["sealed"] or p["sealed"]), phase+" changed persistent page identity")
         require(all(slices[i] == prev_slices[i] for i in slices.keys() & prev_slices.keys()),
                 phase+" persistent slice moved")
@@ -124,6 +129,8 @@ def pool_inventory(samples, rows):
         page_bytes_created += sum(pages[i]["allocated"] for i in new_pages)
         for source, count, released, allocated in ((gm.PAGE_SOURCE, pages_created, pages_created - len(pages), page_bytes_created),
                                                   (gm.SLICE_SOURCE, created, created - len(slices), 0)):
+            require(Sum(snapshot["events"], "requested", source=source) == (0 if source == gm.PAGE_SOURCE else count * RECORD_BYTES),
+                    f"{phase} {source} requested disagrees with sampled lifetimes")
             for field, expected in (("created", count), ("released", released), ("allocated", allocated)):
                 require(Sum(snapshot["events"], field, source=source) == expected,
                         f"{phase} {source} {field} disagrees with sampled lifetimes")
@@ -133,7 +140,7 @@ def pool_inventory(samples, rows):
 
         page_totals = {field: Sum(list(pages.values()), field)
                        for field in ("capacity", "allocated", "live", "pending", "free", "tail")}
-        counts = dict(objects=len(slices), allocations=len(pages), requested=len(slices) * gm.POOL_STRIDE,
+        counts = dict(objects=len(slices), allocations=len(pages), requested=len(slices) * RECORD_BYTES,
                       allocated=page_totals["allocated"], dedicated=Sum(snapshot["groups"], "dedicated", source=gm.PAGE_SOURCE))
         for field in ("objects", "requested", "allocated", "allocations"):
             require(difference(base, snapshot, field, purpose="buffer") == counts[field],
@@ -147,7 +154,7 @@ def pool_inventory(samples, rows):
                         difference(base, snapshot, field, purpose="upload", domain=domain),
                         f"{phase} persistent pool/upload {domain} {field} mismatch")
         outstanding = len(slices) - row["objects"]
-        require(0 <= outstanding <= page_totals["pending"] // gm.POOL_STRIDE, phase+" missing caller/slot targets")
+        require(0 <= outstanding <= page_totals["pending"] // RECORD_BYTES, phase+" missing caller/slot targets")
         if "generation" in row:
             require(row["generation"] == snapshot["bufferGeneration"], phase+" submission/device generation mismatch")
         if phase == "r0.held":

@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 import gpu_sync as gs
+from gpu_pool_placement import replay
 from check_d3d12_physical_buffers import (ACCESS_SRV, ACCESS_UAV, COMPUTE, COPY, COPY_DEST, DIRECT, NO_ACCESS,
                                           SRV, SYNC_COMPUTE, SYNC_COPY, UAV)
 from gpu_sync import one, require, select
@@ -25,6 +26,7 @@ SAMPLES = {
     "readback-signal": ("before-readback", "held-readback"),
     "readback-wait": ("before-readback", "held-readback"),
     "rebuild": (),
+    "mixed": ("baseline", "mixed-held", "mixed-submitted", "mixed-cleared", "fragmented", "refilled", "cleared"),
 }
 
 
@@ -63,7 +65,7 @@ def graph_results(data, events, phases):
     return results
 
 
-def allocation_history(events):
+def allocation_history(events, legacy=False):
     live, allocations, offsets, closed, sealed = {}, {}, {}, set(), set()
     for e in events:
         if e["tag"] == "pool_buffer":
@@ -73,8 +75,13 @@ def allocation_history(events):
             allocations[e["slice"]] = e
             if e["pooled"]:
                 place = (e["page"], e["offset"])
+                if legacy:
+                    require(e["size"] == 80 and e["offset"] % 80 == 0 and e["offset"] + 80 <= 65520,
+                            "invalid historical slot")
+                else:
+                    require(e["size"] == e["stride"] * e["count"] and e["offset"] % e["stride"] == 0 and
+                            e["offset"] + e["reserved"] <= 65536, "invalid pooled interval")
                 require(e["page"] not in closed | sealed and place not in offsets and e["usage"] == 34 and
-                        e["size"] == 80 and e["offset"] % 80 == 0 and e["offset"] + 80 <= 65520 and
                         e["allocated"] >= 65536, "overlap, sealed page or invalid pooled interval")
                 live[e["slice"]] = e
                 offsets[place] = e["slice"]
@@ -104,7 +111,8 @@ def object_table(data):
 def locate(objects, name, allocations):
     record = objects[name]
     return one([e for e in allocations if e["obj"] == record["obj"] and e["usage"] == record["usage"]
-                and e["size"] == record["count"] * record["stride"]], f"creation for {name}")
+                and e["size"] == record["count"] * record["stride"] and
+                ("count" not in e or (e["count"], e["stride"]) == (record["count"], record["stride"]))], f"creation for {name}")
 
 
 def disjoint(rows):
@@ -282,7 +290,7 @@ def check_retirement(trace, results, samples, objects, source, target, pending_n
     for stage in ("pending", "completed"):
         require(slice_row(samples[stage], source)["pending"], f"A marked live in {stage}")
     retired = page_rows(samples["retired"])[source["page"]]
-    require(retired["free"] == 80 and all(e["id"] != source["slice"] for e in retired["slices"]) and
+    require(retired["free"] == page_rows(samples["initial-held"])[source["page"]]["free"] + 80 and all(e["id"] != source["slice"] for e in retired["slices"]) and
             not slice_row(samples["retired"], target)["pending"], "slot retirement failed to free A alone")
     require(not slice_row(samples["reused"], replacement)["pending"] and
             (source["page"], source["offset"], source["gen"]) ==
@@ -348,7 +356,7 @@ def joined_release(trace, ops, buffer, acquire):
     return release
 
 
-def check_queues(data, events, allocations, samples, pooled, split, isolated):
+def check_queues(data, events, allocations, samples, pooled, split, isolated, legacy=False):
     trace = gs.Timeline(events, "d3d12")
     graphs = graph_results(data, events, QUEUE_PHASES + (("tail",) if split else ()))
     objects = object_table(data)
@@ -362,16 +370,22 @@ def check_queues(data, events, allocations, samples, pooled, split, isolated):
     replacement = locate(objects, "replacement", [e for e in after if trace.position[id(e)] > pivot])
     require(all(e["usage"] == 34 and e["size"] == 80 and bool(e["pooled"]) == pooled
                 for e in (a, b, c, pending_new, replacement)), "eligibility or policy did not match real objects")
-    require(all(not e["pooled"] for e in (w1, w2, extra, larger)) and
+    require(all(not e["pooled"] for e in (w1, w2, extra)) and bool(larger["pooled"]) == (pooled and not legacy) and
             all(e["usage"] & 64 for e in (w1, w2)), "writable or unsupported allocation was pooled")
     if pooled:
         for key in ("gen", "page", "res", "heap", "start", "allocated"):
             require(a[key] == b[key], "A/B do not share the physical allocation")
         require(0 < a["offset"] and a["offset"] + 80 <= b["offset"], "A and B overlap or A has no suballocation base")
-        disjoint((a, c, w1, w2, extra, larger, pending_new))
         held = page_rows(samples["initial-held"])
-        require(set(held) == {a["page"], c["page"]} and all(not p["free"] for p in held.values()),
-                "controlled pages were not full before the retirement check")
+        require(set(held) == {a["page"], c["page"]}, "initial physical pages")
+        if legacy:
+            disjoint((a, c, w1, w2, extra, larger, pending_new))
+            require(all(not p["free"] for p in held.values()), "historical queue pages not full")
+        else:
+            disjoint((a, c, w1, w2, extra, pending_new))
+            require(c["page"] == larger["page"] and larger["size"] == 160, "larger input not sharing C")
+            require(all(p["free"] == 15 and p["tail"] == 1 and p["largest"] < 80 for p in held.values()),
+                    "controlled pages were not full before the retirement check")
     else:
         disjoint((a, b, c, w1, w2, extra, larger, pending_new))
     require(not samples["cleared"]["persistentPages"] and not samples["baseline"]["persistentPages"],
@@ -589,14 +603,173 @@ def check_views(path, token, expected):
     return len(tickets)
 
 
-def verify_case(mode, data, events, samples, isolated=False):
+def check_mixed(data, events, samples, allocations):
+    trace = gs.Timeline(events, "d3d12")
+    graphs = graph_results(data, events, ("upload", "patch", "bounds", "consume"))
+    intents = log_rows(data, "intent", ("count", "stride", "usage"))
+    requests = select(events, "pool_request")
+    objects = object_table(data)
+    require(len(intents) == len(requests) == len(allocations) + 3 and len(objects) == len(allocations),
+            "missing caller intents")
+    expected = dict(neighbor5=(1, 40), neighbor3=(2, 24), neighbor1=(1, 64), raw80=(2, 80),
+                    equal=(4, 40), a40=(3, 40), a80=(2, 80), a48=(3, 48), a64=(1, 64), b64=(3, 64),
+                    result=(10, 4))
+    odd = objects["vary1"]["stride"] // 8
+    require(7 <= odd <= 53 and odd % 2, "generated odd factor")
+    expected.update(vary1=(3 + odd % 5, 8 * odd), vary2=(4 + odd % 3, 4 * odd), vary3=(2, 16 * odd))
+    uploads = [name for name in expected if name != "result"]
+    expected.update({f"quarter{i}": (4096, 4) for i in range(4)})
+    expected.update(second=(2048, 4), fit=(6144, 4), exact=(8192, 4), above=(8193, 4),
+                    zero=(0, 4), overflow=(2**64 - 1, 12), invalidStride=(1, 2052))
+    require(list(expected) == [k for k, _ in intents], "mixed workload changed")
+    buffers = {}
+    for (label, intent), request in zip(intents, requests):
+        require((intent["count"], intent["stride"]) == expected[label] and intent["usage"] == (114 if label == "result" else 34)
+                and all(request[k] == v for k, v in intent.items()), f"caller request mismatch {label}")
+        if label in objects:
+            buffers[label] = locate(objects, label, [e for e in allocations if e["request"] == request["request"]])
+    def page(key):
+        return buffers[key]["page"]
+    require(page("quarter0") == page("quarter3") == page("exact") != page("second") == page("fit")
+            and not buffers["above"]["pooled"], "cross-page fragmented allocation or two-copy boundary")
+    require(page("a40") == page("a80") == page("equal") != page("a48")
+            and page("vary1") == page("vary2") == page("vary3"), "compatible occupancy")
+    for output, active in (("result", uploads), ("above", ("quarter3", "second", "fit", "exact"))):
+        for name in active:
+            disjoint((buffers[output], buffers[name]))
+    copies(trace, graphs["upload"]["g"], [(buffers[n], 0, buffers[n]["size"]) for n in uploads])
+    copies(trace, graphs["patch"]["g"], [(buffers["a80"], 156, 4)])
+    bound = ["a40", "a80", "a48", "a64", "b64"]
+    args = [(buffers[k], SRV, 0) for k in bound] + [(buffers["result"], UAV, 1)]
+    shaders(trace, graphs["consume"]["g"], [(DIRECT, args, "mixed")])
+    for name in bound:
+        e = buffers[name]
+        require(e["offset"] and select(events, "pool_srv", g=graphs["consume"]["g"], res=e["res"], first=e["offset"] // e["stride"],
+                                        count=e["count"], stride=e["stride"]), f"native SRV {name}")
+    values = {k: tuple(range(i * 10000, i * 10000 + buffers[k]["size"] // 4)) for i, k in enumerate(uploads, 1)}
+    values["a80"] = (*values["a80"][:-1], 912345)
+    values["result"] = tuple(v for name in bound for v in (values[name][0], values[name][-1]))
+    readbacks(data, values)
+    for label in ("baseline", "mixed-cleared", "cleared"):
+        require(not samples[label]["persistentPages"], f"{label} leftover page")
+    stages = {phase: [{**{key: page[key] for key in ("id", "unit", "live", "pending", "free", "largest",
+                                                      "padding", "tail", "frozen", "capacity", "allocated")},
+                       "utilization": (page["live"] + page["pending"]) / page["capacity"]}
+                      for page in snapshot["persistentPages"]] for phase, snapshot in samples.items()}
+    return dict(generatedUnit=odd, actualPages={k: page(k) for k in buffers}, stages=stages,
+                barriers=len(select(events, "barrier", kind=1)), queueWaits=len(select(events, "wait", ok=1)))
+
+
+def mixed_controls(data, events, samples, config):
+    import copy
+    def changed(tag, **fields):
+        target = select(events, tag)[0]
+        return [dict(e, **fields) if e is target else e for e in events]
+    def verify(rows):
+        verify_case("mixed", data, rows, samples)
+    last = select(events, "pool_buffer")[-1]
+    verify_damaged = [
+        (changed("pool_buffer", count=2, stride=20), "wrong request outcome"),
+        (changed("pool_buffer", pooled=0), "unjustified placement"),
+        ([e for e in events if e is not last], "incomplete requests"),
+        (changed("pool_buffer", reserved=41), "wrong request outcome"),
+        ([dict(e, count=1, stride=1) if e["tag"] == "pool_srv" else e for e in events], "native SRV"),
+    ]
+    same = select(events, "pool_buffer")[3]
+    verify_damaged.append(([dict(e, page=9999999, res=9999999, heap=0, reason="new_class") if e is same else e
+                            for e in events], "unnecessary page"))
+    # The fifth allocation would start inside the preceding two-element range.
+    overlap = select(events, "pool_buffer")[4]
+    verify_damaged.append(([dict(e, offset=same["offset"] + 40) if e is overlap else e for e in events],
+                           "overlapping reservations"))
+    for rows, reason in verify_damaged:
+        gs.reject(lambda: verify(rows), reason)
+    def wrong_bucket(s):
+        group = next(g for g in s["groups"] if g["source"] == gs.memory.SLICE_SOURCE and g["bucket"] == "256")
+        group["bucket"] = "128"
+    def wrong_unit(s):
+        page = next(p for p in s["persistentPages"] if p["unit"] == 5)
+        page["slices"][0]["stride"] = page["unit"]
+    changes = [(lambda s: s.pop("poolFormat"), "persistent pool format"),
+               (wrong_bucket, "bucket"), (wrong_unit, "persistent slice"),
+               (lambda s: s["persistentPages"][0].update(padding=1), "persistent page padding")]
+    for operation, text in changes:
+        altered = copy.deepcopy(samples)
+        operation(altered["mixed-held"])
+        gs.reject(lambda: gs.memory.check_samples(config, list(altered.values()), phases=list(samples)), text)
+    rows = select(events, "pool_buffer")
+    output = one([e for e in rows if e["usage"] == 114], "mixed output")
+    above = one([e for e in rows if e["reason"] == "capacity"], "dedicated boundary")
+    fit = one([e for e in rows if e["size"] == 24576], "active second page")
+    require(fit["heap"], "expected placed structured page")
+    for target, fields, reason in (
+            (output, dict(page=rows[0]["page"]), "exclusive physical identities overlap"),
+            (above, dict(res=fit["res"]), "exclusive physical identities overlap"),
+            (above, dict(heap=fit["heap"], start=fit["start"]), "placed physical allocations overlap")):
+        gs.reject(lambda: verify([dict(e, **fields) if e is target else e for e in events]), reason)
+    altered = copy.deepcopy(samples)
+    altered["mixed-held"]["persistentPages"][0]["allocated"] += 65536
+    gs.reject(lambda: verify_case("mixed", data, events, altered), "snapshot disagrees with native placement")
+    print("mixed: rejected page, resource, heap interval and physical charge corruption")
+    return len(verify_damaged) + len(changes) + 4
+
+
+def check_native_errors(data, events, samples, allocations):
+    baseline = samples["baseline"]
+
+    def totals(s):
+        local = one([d for d in s["domains"] if d["domain"] == "local" and d["allocator"] == "main"],
+                    "main/local domain")
+        return (local["allocated"], *(sum(g[field] for g in s["groups"] if g["purpose"] == "buffer")
+                                      for field in ("objects", "allocations", "requested")))
+
+    expected = [("shared", dict(count=3, stride=24, usage=34))] * 2 + [
+        ("dedicated", dict(count=8193, stride=4, usage=34))] * 2
+    require(log_rows(data, "intent", ("count", "stride", "usage")) == expected and
+            re.findall(r"^\[gs-pool\] caught=(\w+)$", data, re.M) == ["shared", "dedicated"], "native caller evidence")
+    require(not select(events, "pool_fallback") and len(allocations) == 2, "unexpected native fallback")
+    ordered = [e for e in events if e["tag"] in ("pool_request", "pool_inject", "pool_error", "pool_buffer")]
+    require([e["tag"] for e in ordered] ==
+            ["pool_request", "pool_inject", "pool_error", "pool_request", "pool_buffer"] * 2,
+            "native error sequence")
+    objects = object_table(data)
+    for index, (label, decision, stage) in enumerate((("shared", "new_class", "page_allocation"),
+                                                      ("dedicated", "capacity", "dedicated_allocation"))):
+        request, fault, error, retry, result = ordered[index * 5:index * 5 + 5]
+        require(all(req[k] == v for req in (request, retry) for k, v in expected[index * 2][1].items())
+                and all(e[k] == request[k] for k in ("pool", "gen") for e in (fault, error, retry, result))
+                and fault["request"] == request["request"] == error["request"] == index * 2 + 1
+                and fault["shared"] == result["pooled"] == int(not index), "native injection identity")
+        require((error["decision"], error["stage"], error["reason"], error["hr"]) ==
+                (decision, stage, "hresult", 0x80004005), "incorrect native error attribution")
+        require(locate(objects, label, allocations) is result and result["reason"] == decision, "native retry identity")
+        for phase in ("failed", "released"):
+            snapshot = samples[label + "-" + phase]
+            require(not snapshot["persistentPages"] and totals(snapshot) == totals(baseline),
+                    "native failure or release leaked storage")
+        held = samples[label + "-held"]
+        delta = tuple(a - b for a, b in zip(totals(held), totals(baseline)))
+        require(delta == (result["allocated"], 1, 1, result["size"]), "native retry allocation delta")
+    return dict(errors=2, retries=2)
+
+
+def verify_case(mode, data, events, samples, isolated=False, legacy=False):
     data = re.sub(r"\x1b\[[0-9;]*m", "", data)
     require(f"[gs-pool] case={mode}\n" in data and f"[gs-pool] pass={mode}\n" in data and
             f"[gs-pool] enabled={int(mode != 'exclusive')} tight_alignment=0\n" in data, "actual allocator policy")
-    allocations = allocation_history(events)
+    if legacy:
+        require(not any(e["tag"] in ("pool_request", "pool_error", "pool_snapshot", "pool_srv") for e in events)
+                and all(not {"request", "pool", "stride", "count", "reserved", "reason", "ns"}.intersection(e)
+                        for e in select(events, "pool_buffer")), "mixed pool trace formats")
+    cost = {} if legacy else replay(mode, events, samples)
+    allocations = allocation_history(events, legacy)
     match_snapshot(samples, allocations)
+    if mode == "native":
+        return check_native_errors(data, events, samples, allocations)
+    if mode == "mixed":
+        return dict(**check_mixed(data, events, samples, allocations), **cost)
     if mode in ("pooled", "exclusive", "split"):
-        return check_queues(data, events, allocations, samples, mode != "exclusive", mode == "split", isolated)
+        return check_queues(data, events, allocations, samples, mode != "exclusive", mode == "split", isolated, legacy)
     if mode == "growth":
         return check_growth(data, events, allocations, samples)
     if mode == "signal":
@@ -606,7 +779,7 @@ def verify_case(mode, data, events, samples, isolated=False):
     return check_rebuild(data, events, allocations)
 
 
-def negative_controls(data, events, samples, coverage):
+def negative_controls(data, events, samples, coverage, legacy=False):
     data = re.sub(r"\x1b\[[0-9;]*m", "", data)
     trace = gs.Timeline(events, "d3d12")
     results = graph_results(data, events, QUEUE_PHASES)
@@ -614,7 +787,7 @@ def negative_controls(data, events, samples, coverage):
     bind = one(select(events, "bind", g=overwrite, kind=1, usage=COPY, write=1, internal=0), "overwrite control")
 
     def check(modified_data, modified_events):
-        verify_case("pooled", modified_data, modified_events, samples)
+        verify_case("pooled", modified_data, modified_events, samples, legacy=legacy)
 
     gs.reject(lambda: check(data, [dict(e, offset=e["offset"] + 80) if e is bind else e for e in events]),
               "GPU binding differs from created slice")
@@ -629,7 +802,8 @@ def negative_controls(data, events, samples, coverage):
     return count
 
 
-def suite(root, offline, split_readers_enabled, isolated):
+def suite(root, offline, split_readers_enabled, isolated, legacy=False, native=False):
+    require(not legacy or offline, "legacy-format requires --offline")
     if not offline:
         gs.manifest(root)
     build = gs.read(root / "build.json")["config"]
@@ -637,8 +811,19 @@ def suite(root, offline, split_readers_enabled, isolated):
             "RelWithDebInfo probe build required")
     result = {}
     cases = dict(SAMPLES)
+    if legacy:
+        del cases["mixed"]
     if split_readers_enabled:
         cases["split"] = SAMPLES["pooled"]
+    if native:
+        require(not legacy, "native and legacy-format are mutually exclusive")
+        cases = {"native": ("baseline", "shared-failed", "shared-held", "shared-released", "dedicated-failed",
+                            "dedicated-held", "dedicated-released")}
+    if offline:
+        expected = gs.read(root / "summary.json")
+        require(set(expected) == set(cases) and all((root / k).is_dir() == (k in cases)
+                and (root / f"{k}.json").is_file() == (k in cases) for k in (*SAMPLES, "split", "native")),
+                "case inventory or format mismatch (pre-RA-02 archives require --offline --legacy-format)")
     for mode, phases in cases.items():
         folder = root / mode
         env = gs.read(folder.with_suffix(".json"))["env"] if offline else {}
@@ -646,21 +831,36 @@ def suite(root, offline, split_readers_enabled, isolated):
         view = env["CASCADED_VIEW_RUN"] if offline else secrets.token_hex(16)
         require(re.fullmatch(r"[a-f0-9]{32}", run) and re.fullmatch(r"[a-f0-9]{32}", view), "invalid capture identity")
         extra = dict(CASCADED_POOL_CASE=mode, CASCADED_D3D12_BUFFER_POOL="0" if mode == "exclusive" else "1",
-                     CASCADED_POOL_FAIL=str(int(mode == "growth")), CASCADED_GPU_MEMORY_REPORT="memory.json",
+                     CASCADED_POOL_FAIL="native" if native else str(int(mode == "growth")), CASCADED_GPU_MEMORY_REPORT="memory.json",
                      CASCADED_GPU_MEMORY_RUN=run, CASCADED_GPU_MEMORY_BACKEND="d3d12",
                      CASCADED_VIEW_CASE="rebuild" if mode == "rebuild" else "pool", CASCADED_VIEW_RUN=view)
         data, events = gs.evidence(root, mode, "d3d12", TEST, offline, **extra)
-        config = dict(test=TEST, backend="d3d12", enabled=True, schema=2, run=run, environment=extra)
-        samples = gs.memory.check_samples(config, gs.memory.read(folder / "memory.json"), phases=list(phases)) if phases else {}
-        result[mode] = verify_case(mode, data, events, samples, isolated)
+        config = dict(test=TEST, backend="d3d12", enabled=True, schema=2, poolFormat=2, run=run, environment=extra)
+        raw = gs.memory.read(folder / "memory.json") if phases else []
+        if legacy:
+            del config["poolFormat"]
+            require(all("poolFormat" not in s for s in raw), "mixed pool snapshot formats")
+        samples = gs.memory.check_samples(config, raw, phases=list(phases)) if phases else {}
+        result[mode] = verify_case(mode, data, events, samples, isolated, legacy)
+        if mode == "native":
+            first, second = select(events, "pool_error")
+            for field in ("decision", "stage", "reason", "hr"):
+                invalid = [dict(e, **{field: second[field] if field in ("decision", "stage") else 0})
+                           if e is first else e for e in events]
+                gs.reject(lambda: verify_case(mode, data, invalid, samples), "incorrect native error attribution")
+            result[mode]["negativeControls"] = 4
+        if mode == "mixed":
+            result[mode]["negativeControls"] = mixed_controls(re.sub(r"\x1b\[[0-9;]*m", "", data), events, samples, config)
         if mode in ("pooled", "exclusive", "split"):
             roles = {(name, "SRV") for name in ("A", "B", "C", "replacement")} | {("W1", "UAV"), ("W2", "UAV")}
             result[mode]["viewTickets"] = check_views(folder / "views.log", view, roles)
         if mode == "signal":
             result[mode]["viewTickets"] = check_views(folder / "views.log", view, {("fault_A", "SRV"), ("fault_out", "UAV")})
         if mode == "pooled":
-            result[mode]["negativeControls"] = negative_controls(data, events, samples, result[mode]["coverage"])
+            result[mode]["negativeControls"] = negative_controls(data, events, samples, result[mode]["coverage"], legacy)
         print(f"{mode}: {result[mode]}", flush=True)
+    if legacy:
+        require(result == expected, "historical summary mismatch")
     if not offline:
         gs.write(root / "summary.json", result)
 
@@ -672,7 +872,12 @@ if __name__ == "__main__":
     parser.add_argument("--split-readers", action="store_true", help="require the cross-batch reader regression")
     parser.add_argument("--isolated-constants", action="store_true",
                         help="also require independent constants when replaying captures from the new fixture")
+    parser.add_argument("--legacy-format", action="store_true", help="read historical GM-06C fixed-slot evidence only")
+    parser.add_argument("--native-errors", action="store_true", help="run the separate allocation boundary fault case")
     args = parser.parse_args()
-    summary = gs.read(args.results / "summary.json") if args.offline and (args.results / "summary.json").exists() else {}
-    suite(args.results, args.offline, args.split_readers or not args.offline or "split" in summary,
-          args.isolated_constants or not args.offline or summary.get("pooled", {}).get("isolatedConstants", False))
+    if args.legacy_format and not args.offline:
+        parser.error("--legacy-format requires --offline")
+    summary = gs.read(args.results / "summary.json") if args.legacy_format else {}
+    suite(args.results, args.offline, args.split_readers or not args.legacy_format or (args.results / "split").is_dir(),
+          args.isolated_constants or not args.legacy_format or summary.get("pooled", {}).get("isolatedConstants", False),
+          args.legacy_format, args.native_errors)

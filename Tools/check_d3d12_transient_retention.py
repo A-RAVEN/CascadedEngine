@@ -35,7 +35,7 @@ def configuration(exe, case, mode, run):
     if mode == "detail":
         env.update(CASCADED_GPU_MEMORY_REPORT="memory.json", CASCADED_GPU_MEMORY_STATS="1")
     return dict(
-        schema=1,
+        schema=1, poolFormat=2,
         backend="d3d12",
         test=TEST,
         run=run,
@@ -85,15 +85,21 @@ def phases(case, verify):
     yield "end"
 
 
-def check_run(folder, case, mode):
+def check_run(folder, case, mode, legacy=False):
     detail = mode == "detail"
     c, report, samples, log = gm.inputs(folder, snapshots=detail)
     require((folder / "memory.json").is_file() == detail, "unexpected snapshot mode")
+    expected = configuration(c["command"][0], case, mode, c["run"])
+    if legacy:
+        del expected["poolFormat"]
+        require(all(not {"poolFormat", "persistentPages", "bufferGeneration", "bufferPooling"}.intersection(s)
+                    and all("retainedSlices" not in slot for slot in s["contexts"]) for s in samples),
+                "mixed retention formats")
     require(
-        c == configuration(c["command"][0], case, mode, c["run"])
+        c == expected
         and type(c["exit"]) is int
         and re.fullmatch("[a-f0-9]{32}", c["run"]),
-        "configuration or exit",
+        "configuration or exit (pre-pool GM-08B archives require --offline --legacy-format)",
     )
     return c, report, samples, log
 
@@ -587,7 +593,7 @@ def controls(detail, verify):
     return rejected
 
 
-def summarize(root):
+def summarize(root, legacy=False):
     build = gm.read(root / "build.json")
     names = {c + "-" + m for c in CASES for m in MODES}
     require(
@@ -613,7 +619,7 @@ def summarize(root):
             name = case + "-" + mode
             folder = root / name
             print("checking", name, flush=True)
-            records[mode] = check_run(folder, case, mode)
+            records[mode] = check_run(folder, case, mode, legacy)
             run = records[mode][0]["run"]
             require(run not in runs, name + " reused run")
             runs.add(run)
@@ -646,11 +652,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--legacy-format", action="store_true", help="read historical pre-pool GM-08B records only")
     args = parser.parse_args()
+    if args.legacy_format and not args.offline:
+        parser.error("--legacy-format requires --offline")
     root = args.results
     if not args.offline:
         collect(root)
-    report = summarize(root)
+    report = summarize(root, args.legacy_format)
     dest = root / "retention.json"
     if args.offline and dest.exists():
         require(report == gm.read(dest), "inconsistent retention summary")

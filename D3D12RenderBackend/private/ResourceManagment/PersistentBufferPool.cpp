@@ -3,23 +3,55 @@
 #include <RenderBackend_D3D12.h>
 #include <D3D12Debug.h>
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
+#include <map>
+#include <numeric>
 #include <string_view>
 #include <unordered_set>
 
 namespace graphics_backend
 {
+	namespace
+	{
+		constexpr uint64_t Capacity = 64 * 1024;
+		struct Layout
+		{
+			uint64_t unit, alignment, units;
+			bool fits;
+		};
+
+		// D3D12MA takes power-of-two alignment, expressed in virtual units.
+		// Factor out only the odd part of lcm(stride, additional alignment).
+		constexpr Layout Plan(uint64_t stride, uint64_t length, uint64_t extra = 1)
+		{
+			if (!stride || !length || !extra) throw std::invalid_argument("Empty buffer layout");
+			auto const factor = extra / std::gcd(stride, extra);
+			if (factor > UINT64_MAX / stride) return {};
+			auto const multiple = stride * factor;
+			uint64_t const alignment = uint64_t(1) << std::countr_zero(multiple);
+			auto const unit = multiple / alignment;
+			auto const count = length / unit + (length % unit != 0);
+			auto const limit = Capacity / unit;
+			auto const gap = (alignment - count % alignment) % alignment;
+			// Second allocation begins at count + gap. Subtract to avoid overflow.
+			return {unit, alignment, count, count <= limit / 2 && gap <= limit - 2 * count};
+		}
+	}
+
 	struct PersistentBufferPool::Page
 	{
 		BufferStorage storage;
 		ComPtr<D3D12MA::VirtualBlock> block;
-		std::array<uint64_t, Slots> slices{};
-		uint64_t used = 0;
+		uint64_t const unit;
+		uint64_t reservations = 0; // Includes allocations still unwinding before publication.
+		std::map<uint64_t, gpu_memory::PersistentSlice> slices;
 
-		Page(uint64_t generation, GPUResource&& resource) : storage(generation, std::move(resource))
+		Page(uint64_t generation, GPUResource&& resource, uint64_t unitBytes)
+			: storage(generation, std::move(resource)), unit(unitBytes)
 		{
 			D3D12MA::VIRTUAL_BLOCK_DESC desc{};
-			desc.Size = Slots;
+			desc.Size = Capacity / unit;
 			ThrowIfFailed(D3D12MA::CreateVirtualBlock(&desc, &block));
 		}
 
@@ -29,8 +61,8 @@ namespace graphics_backend
 		}
 	};
 
-	// An aliasing shared_ptr exposes the page's storage but owns this reservation.
-	// Views die before the alias. The lease also keeps its allocator alive across shutdown.
+	// The alias owns an entire reservation. All views and recorded uses hold
+	// this lease, including uses retained across shutdown.
 	struct PersistentBufferPool::Lease
 	{
 		std::shared_ptr<PersistentBufferPool> pool;
@@ -51,7 +83,10 @@ namespace graphics_backend
 			m_Enabled = std::string_view(setting) != "0";
 #ifdef CA_SHADER_LIFETIME_PROBES
 		if (auto const* fault = std::getenv("CASCADED_POOL_FAIL"))
+		{
 			m_FailGrowth = std::string_view(fault) == "1";
+			m_FailPage = m_FailDedicated = std::string_view(fault) == "native";
+		}
 		if (auto const* audit = _wgetenv(L"CASCADED_POOL_AUDIT"); audit && *audit)
 			_wfopen_s(&m_Audit, audit, L"ab");
 #endif
@@ -64,58 +99,111 @@ namespace graphics_backend
 #endif
 	}
 
-	bool PersistentBufferPool::Eligible(GPUBufferDescriptor desc, EBufferUsageFlags usage)
+	castl::shared_ptr<D3DBufferObject> PersistentBufferPool::TryCreate(RenderBackend_D3D12& app,
+		GPUBufferDescriptor descriptor, EBufferUsageFlags usage, Attempt& attempt)
 	{
-		return desc.count == 1 && desc.stride == Stride &&
-			usage == (EBufferUsage::eStructuredBuffer | EBufferUsage::eDataDst);
-	}
-
-	castl::shared_ptr<D3DBufferObject> PersistentBufferPool::TryCreate(RenderBackend_D3D12& app)
-	{
-		if (!Enabled()) return nullptr;
+		auto& reason = attempt.reason;
+		auto const length = CheckedBufferBytes(descriptor);
+		if ((usage & EBufferUsage::eStructuredBuffer) &&
+			(descriptor.count > UINT32_MAX || descriptor.stride > D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES ||
+				descriptor.stride % sizeof(uint32_t)))
+			throw std::invalid_argument("Invalid D3D12 structured buffer layout");
+		if (usage != (EBufferUsage::eStructuredBuffer | EBufferUsage::eDataDst))
+		{
+			reason = "usage";
+			return nullptr;
+		}
+		auto const plan = Plan(descriptor.stride, length);
+		if (!plan.fits || !Enabled())
+		{
+			reason = !plan.fits ? "capacity" : m_Sealed ? "sealed" : "disabled";
+			return nullptr;
+		}
+		attempt.stage = "reservation";
+		reason = "shared";
+		[[maybe_unused]] unsigned nativeError = 0;
+		[[maybe_unused]] bool growth = false;
 		try
 		{
-			// Keep a local lease outside the lock's lifetime for exception rollback.
+			// A partially initialized lease is destroyed after releasing the lock.
 			auto lease = std::make_shared<Lease>();
 			lease->pool = shared_from_this();
 			std::lock_guard lock(m_Mutex);
-			auto found = std::find_if(m_Pages.begin(), m_Pages.end(), [](auto const& p) { return p->used < Slots; });
-			bool const grow = found == m_Pages.end();
-			std::unique_ptr<Page> fresh;
-			if (grow)
+			D3D12MA::VIRTUAL_ALLOCATION_DESC request{};
+			request.Size = plan.units;
+			request.Alignment = plan.alignment;
+			auto group = m_Classes.find(plan.unit);
+			if (group != m_Classes.end())
 			{
+				for (auto const& candidate : group->second)
+				{
+					auto hr = candidate->block->Allocate(&request, &lease->allocation, &lease->index);
+					if (hr == E_OUTOFMEMORY) continue;
+					ThrowIfFailed(hr);
+					lease->page = candidate.get();
+					++lease->page->reservations;
+					reason = "reuse";
+					break;
+				}
+			}
+			if (!lease->page)
+			{
+				growth = true;
+				reason = group == m_Classes.end() ? "new_class" : "no_fit";
+				attempt.stage = "page_allocation";
+#ifdef CA_SHADER_LIFETIME_PROBES
+				BeforeNativeAllocation(m_Request, true);
+#endif
 				auto resource = app.GetMemoryManager().AllocGPUResource(CD3DX12_RESOURCE_DESC::Buffer(Capacity),
 					D3D12_HEAP_TYPE_DEFAULT, 0, true);
-				fresh = std::make_unique<Page>(m_Generation, std::move(resource));
-				// Reserve the owner slot before making the virtual allocation.
-				if (m_Pages.size() == m_Pages.capacity()) m_Pages.reserve(m_Pages.size() * 2 + 1);
-			}
-			auto& page = grow ? *fresh : **found;
-			D3D12MA::VIRTUAL_ALLOCATION_DESC desc{};
-			desc.Size = desc.Alignment = 1;
-			ThrowIfFailed(page.block->Allocate(&desc, &lease->allocation, &lease->index));
-			if (grow) m_Pages.push_back(std::move(fresh));
-			lease->page = &page;
-			++page.used;
+				attempt.stage = "page_reservation";
+				auto fresh = std::make_unique<Page>(m_Generation, std::move(resource), plan.unit);
+				auto [owner, inserted] = m_Classes.try_emplace(plan.unit);
+				auto& pages = owner->second;
+				try
+				{
+					if (pages.size() == pages.capacity()) pages.reserve(pages.size() * 2 + 1);
+					ThrowIfFailed(fresh->block->Allocate(&request, &lease->allocation, &lease->index));
+				}
+				catch (...)
+				{
+					if (inserted) m_Classes.erase(owner);
+					throw;
+				}
+				lease->page = fresh.get();
+				++lease->page->reservations;
+				pages.push_back(std::move(fresh));
 #ifdef CA_SHADER_LIFETIME_PROBES
-			if (grow && std::exchange(m_FailGrowth, false)) throw std::bad_alloc();
+				if (std::exchange(m_FailGrowth, false)) throw std::bad_alloc();
 #endif
-			auto object = castl::make_shared<D3DBufferObject>(&app, GPUBufferDescriptor{1, Stride},
-				std::shared_ptr<BufferStorage>(lease, &page.storage),
-				BufferRange{lease->index * Stride, Stride, Stride}, true);
-			page.slices.at(lease->index) = object->SliceGeneration();
+			}
+			attempt.stage = "slice";
+			auto& page = *lease->page;
+			if (lease->index > Capacity / plan.unit - plan.units || lease->index % plan.alignment)
+				throw std::logic_error("Invalid virtual buffer allocation");
+			BufferRange range{lease->index * plan.unit, length, plan.units * plan.unit};
+			range.FirstElement(descriptor);
+			auto object = castl::make_shared<D3DBufferObject>(&app, descriptor,
+				std::shared_ptr<BufferStorage>(lease, &page.storage), range, true);
 			auto& ledger = app.GetMemoryDiagnostics();
 			if (ledger.Enabled())
-				lease->receipt = ledger.Track({gpu_memory::Purpose::Buffer, Stride, std::nullopt, std::nullopt,
+				lease->receipt = ledger.Track({gpu_memory::Purpose::Buffer, length, std::nullopt, std::nullopt,
 					"d3d12-structured-slice", "local", 1, 0, false, false, "shared-physical-page"});
+			page.slices.emplace(lease->index, gpu_memory::PersistentSlice{object->SliceGeneration(),
+				range.base, length, range.reserved, descriptor.stride, descriptor.count, plan.alignment, false});
 			return object;
 		}
 		catch (HrException const& error)
 		{
 			if (error.Error() != E_OUTOFMEMORY) throw;
+			nativeError = unsigned(error.Error());
 		}
 		catch (std::bad_alloc const&) {}
-		GS_EVENT("pool_fallback reason=growth");
+		reason = "allocation_failure";
+		GS_EVENT("pool_fallback reason=%s stage=%s hr=%u", growth ? "growth" : "reservation", attempt.stage, nativeError);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (m_Audit) std::fprintf(m_Audit, "fallback %llu %s %u\n", m_Request, attempt.stage, nativeError);
+#endif
 		return nullptr;
 	}
 
@@ -124,23 +212,29 @@ namespace graphics_backend
 		auto mutation = lease.receipt.Mutate();
 		std::lock_guard lock(m_Mutex);
 		auto& page = *lease.page;
-		auto& id = page.slices[lease.index];
-		if (id)
+		if (auto entry = page.slices.find(lease.index); entry != page.slices.end())
+		{
 			GS_EVENT("pool_free page=%llu slice=%llu offset=%llu", gs_trace::id(page.storage.identity),
-				gs_trace::id(id), gs_trace::id(lease.index * Stride));
-		id = 0;
+				gs_trace::id(entry->second.id), gs_trace::id(entry->second.offset));
+			page.slices.erase(entry);
+		}
 		page.block->FreeAllocation(lease.allocation);
 		lease.receipt.Reset();
-		if (--page.used == 0)
-			std::erase_if(m_Pages, [&](auto const& candidate) { return candidate.get() == lease.page; });
+		if (--page.reservations == 0)
+		{
+			auto owner = m_Classes.find(page.unit);
+			std::erase_if(owner->second, [&](auto const& p) { return p.get() == lease.page; });
+			if (owner->second.empty()) m_Classes.erase(owner);
+		}
 	}
 
 	void PersistentBufferPool::Seal()
 	{
 		std::lock_guard lock(m_Mutex);
 		m_Sealed = true;
-		for (auto const& page : m_Pages)
-			GS_EVENT("pool_seal page=%llu", gs_trace::id(page->storage.identity));
+		for (auto const& [unit, pages] : m_Classes)
+			for (auto const& page : pages)
+				GS_EVENT("pool_seal page=%llu", gs_trace::id(page->storage.identity));
 	}
 
 	void PersistentBufferPool::Capture(gpu_memory::Snapshot& snapshot) const
@@ -148,46 +242,103 @@ namespace graphics_backend
 		std::lock_guard lock(m_Mutex);
 		snapshot.bufferGeneration = m_Generation;
 		snapshot.bufferPooling = m_Enabled;
+		GS_EVENT("pool_snapshot pool=%llu gen=%llu", gs_trace::id(this), m_Generation);
 		std::unordered_set<uint64_t> retained;
 		for (auto const& slot : snapshot.contexts)
 			retained.insert(slot.retainedSlices.begin(), slot.retainedSlices.end());
-		for (auto const& page : m_Pages)
+		for (auto const& [unit, pages] : m_Classes)
+		for (auto const& page : pages)
 		{
 			auto& row = snapshot.persistentPages.emplace_back();
 			row.id = page->storage.identity;
 			row.generation = m_Generation;
 			row.capacity = Capacity;
 			row.allocated = page->storage.resource.GetAllocation()->GetSize();
-			row.stride = Stride;
-			row.free = (Slots - page->used) * Stride;
-			row.tail = Capacity % Stride;
+			row.unit = unit;
+			row.tail = Capacity % unit;
 			row.sealed = m_Sealed;
-			row.slices.reserve(page->used);
-			for (uint64_t i = 0; i < Slots; ++i)
+			row.slices.reserve(page->slices.size());
+			uint64_t end = 0;
+			auto gap = [&](uint64_t bytes) {
+				if (row.sealed) row.frozen += bytes;
+				else
+				{
+					row.free += bytes;
+					row.largest = std::max(row.largest, bytes);
+				}
+			};
+			for (auto const& [index, stored] : page->slices)
 			{
-				auto id = page->slices[i];
-				if (!id) continue;
-				bool const pending = retained.contains(id);
-				(pending ? row.pending : row.live) += Stride;
-				row.slices.push_back({id, i * Stride, Stride, pending});
+				auto& slice = row.slices.emplace_back(stored);
+				gap(slice.offset - end);
+				end = slice.offset + slice.reserved;
+				slice.pending = retained.contains(slice.id);
+				(slice.pending ? row.pending : row.live) += slice.bytes;
+				row.padding += slice.reserved - slice.bytes;
 			}
+			gap(Capacity - row.tail - end);
 		}
 	}
 
 #ifdef CA_SHADER_LIFETIME_PROBES
-	void PersistentBufferPool::Observe(D3DBufferObject const& object, EBufferUsageFlags usage)
+	// Exercise the production arithmetic even when the public SRV has no extra constraint.
+	static_assert(!Plan(12, 2730 * 12, 64).fits && Plan(12, 2720 * 12, 64).fits);
+	static_assert(Plan(12, 12, 5).unit == 15 && Plan(12, 12, 5).units == 1);
+	static_assert(!Plan(12, 12, UINT64_MAX).fits);
+
+	uint64_t PersistentBufferPool::Begin(GPUBufferDescriptor desc, EBufferUsageFlags usage)
+	{
+		auto request = ++m_Request;
+		GS_EVENT("pool_request pool=%llu gen=%llu request=%llu count=%llu stride=%llu usage=%u",
+			gs_trace::id(this), m_Generation, request, desc.count, desc.stride,
+			unsigned(static_cast<EBufferUsageFlags::MaskType>(usage)));
+		if (m_Audit)
+			std::fprintf(m_Audit, "request %llu %llu %llu %llu %llu %u\n", gs_trace::id(this), m_Generation,
+				request, desc.count, desc.stride, unsigned(static_cast<EBufferUsageFlags::MaskType>(usage)));
+		return request;
+	}
+
+	void PersistentBufferPool::BeforeNativeAllocation(uint64_t request, bool shared)
+	{
+		if (!std::exchange(shared ? m_FailPage : m_FailDedicated, false)) return;
+		GS_EVENT("pool_inject pool=%llu gen=%llu request=%llu shared=%u", gs_trace::id(this),
+			m_Generation, request, unsigned(shared));
+		ThrowIfFailed(E_FAIL);
+	}
+
+	void PersistentBufferPool::Failed(uint64_t request, Attempt const& attempt, long long elapsed)
+	{
+		// Preserve the decision even if the selected storage subsequently failed.
+		char const* failure = "exception";
+		unsigned code = 0;
+		try { throw; }
+		catch (HrException const& error) { failure = "hresult"; code = unsigned(error.Error()); }
+		catch (std::invalid_argument const&) { failure = "invalid"; }
+		catch (std::bad_alloc const&) { failure = "out_of_memory"; }
+		catch (...) {}
+		GS_EVENT("pool_error pool=%llu gen=%llu request=%llu decision=%s stage=%s reason=%s hr=%u ns=%lld",
+			gs_trace::id(this), m_Generation, request, attempt.reason, attempt.stage, failure, code, elapsed);
+		if (m_Audit)
+			std::fprintf(m_Audit, "error %llu %s %s %s %u %lld\n", request, attempt.reason,
+				attempt.stage, failure, code, elapsed);
+	}
+
+	void PersistentBufferPool::Observe(uint64_t request, D3DBufferObject const& object, EBufferUsageFlags usage,
+		char const* reason, long long elapsed)
 	{
 		auto& storage = object.Storage();
 		auto* allocation = storage.resource.GetAllocation();
-		GS_EVENT("pool_buffer obj=%llu res=%llu page=%llu slice=%llu offset=%llu size=%llu gen=%llu pooled=%u usage=%u heap=%llu start=%llu allocated=%llu",
-			gs_trace::id(&object), gs_trace::id(storage.resource.GetResource()), gs_trace::id(storage.identity),
-			gs_trace::id(object.SliceGeneration()), gs_trace::id(object.Range().base), gs_trace::id(object.Range().length),
-			gs_trace::id(m_Generation), unsigned(object.IsPooled()), unsigned(static_cast<EBufferUsageFlags::MaskType>(usage)), gs_trace::id(allocation->GetHeap()),
-			gs_trace::id(allocation->GetOffset()), gs_trace::id(allocation->GetSize()));
-		if (m_Audit && Eligible(object.GetDescriptor(), usage))
-			std::fprintf(m_Audit, "buffer %llu %llu %llu %llu %llu %u\n", gs_trace::id(object.SliceGeneration()),
-				gs_trace::id(storage.identity), gs_trace::id(object.Range().base), gs_trace::id(object.Range().length),
-				gs_trace::id(allocation->GetSize()), unsigned(object.IsPooled()));
+		auto const desc = object.GetDescriptor();
+		GS_EVENT("pool_buffer obj=%llu res=%llu page=%llu slice=%llu offset=%llu size=%llu gen=%llu pooled=%u usage=%u heap=%llu start=%llu allocated=%llu pool=%llu request=%llu count=%llu stride=%llu reserved=%llu reason=%s ns=%lld",
+			gs_trace::id(&object), gs_trace::id(storage.resource.GetResource()), storage.identity,
+			object.SliceGeneration(), object.Range().base, object.Range().length,
+			m_Generation, unsigned(object.IsPooled()), unsigned(static_cast<EBufferUsageFlags::MaskType>(usage)),
+			gs_trace::id(allocation->GetHeap()), allocation->GetOffset(), allocation->GetSize(),
+			gs_trace::id(this), request, desc.count, desc.stride, object.Range().reserved, reason, elapsed);
+		if (m_Audit)
+			std::fprintf(m_Audit, "result %llu %llu %llu %llu %llu %llu %llu %u %s %lld %llu %llu\n", request,
+				object.SliceGeneration(), storage.identity, object.Range().base, object.Range().length, object.Range().reserved,
+				allocation->GetSize(), unsigned(object.IsPooled()), reason, elapsed, desc.count, desc.stride);
 	}
 #endif
 }

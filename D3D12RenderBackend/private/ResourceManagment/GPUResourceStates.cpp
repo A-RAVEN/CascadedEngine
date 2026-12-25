@@ -1,4 +1,5 @@
-﻿#include "GPUResourceStates.h"
+﻿#include "../../../Tools/GpuSyncTrace.h"
+#include "GPUResourceStates.h"
 #include <codecvt>
 #include <RenderBackend_D3D12.h>
 #include <Utils/InterfaceTranslation.h>
@@ -691,6 +692,8 @@ namespace graphics_backend
 		{
 			auto desc = GetSRVDescFromGPUBufferDescriptor(descriptor, range);
 			device->CreateShaderResourceView(resource, &desc, destination);
+			GS_EVENT("pool_srv res=%llu first=%llu count=%u stride=%u handle=%llu", gs_trace::id(resource),
+				desc.Buffer.FirstElement, desc.Buffer.NumElements, desc.Buffer.StructureByteStride, gs_trace::id(destination.ptr));
 			return;
 		}
 		case EResourceViewType::eUAV:

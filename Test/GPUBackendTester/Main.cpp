@@ -25338,7 +25338,7 @@ int main(int argc, char* argv[])
                 shaders / "TestTriangleWithTextureSampling.slang", std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestDeferredGraphQueues" && !EnvTextA("CASCADED_POOL_CASE").empty())
             for (auto file : {"TestPooledBuffers.slang", "TestPooledDualRead.slang", "TestPooledDualWrite.slang",
-                              "TestPooledAsync.slang"})
+                              "TestPooledAsync.slang", "TestMixedPages.slang"})
                 std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,
                     std::filesystem::copy_options::overwrite_existing);
         if (syncFixture)

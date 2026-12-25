@@ -162,11 +162,11 @@ def check_pool(root):
     reject(detail, "overlapping slices", lambda c, r, s, log: first_page(s)["slices"][1].update(
         offset=first_page(s)["slices"][0]["offset"]), "overlapping persistent slice ranges")
     reject(detail, "slice beyond last usable slot", lambda c, r, s, log: first_page(s)["slices"][0].update(
-        offset=gpu.POOL_CAPACITY - gpu.POOL_CAPACITY % gpu.POOL_STRIDE), "persistent slice bounds")
+        offset=gpu.POOL_CAPACITY - gpu.POOL_CAPACITY % lifetime.RECORD_BYTES), "persistent slice bounds")
     reject(detail, "wrong page generation", lambda c, r, s, log: first_page(s).update(
         generation=cold(s)["bufferGeneration"] + 1), "persistent page device generation")
     reject(detail, "wrong usable bytes", lambda c, r, s, log: first_page(s).update(
-        free=first_page(s)["free"] + gpu.POOL_STRIDE), "persistent page capacity equation")
+        free=first_page(s)["free"] + lifetime.RECORD_BYTES), "persistent page capacity equation")
 
     def omit_pending(c, r, s, log):
         snapshot = phase(s, "r0.initial.submitted")

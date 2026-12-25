@@ -50,15 +50,15 @@ namespace graphics_backend::gpu_memory
 
 	struct PersistentSlice
 	{
-		uint64_t id, offset, bytes;
+		uint64_t id, offset, bytes, reserved, stride, count, alignment; // Alignment in page units.
 		bool pending;
 	};
 
 	struct PersistentPage
 	{
-		uint64_t id = 0, generation = 0, capacity = 0, allocated = 0, stride = 0;
+		uint64_t id = 0, generation = 0, capacity = 0, allocated = 0, unit = 0;
 		// A retained slice counts once even when referenced by several execution slots.
-		uint64_t live = 0, pending = 0, free = 0, tail = 0;
+		uint64_t live = 0, pending = 0, free = 0, tail = 0, frozen = 0, largest = 0, padding = 0;
 		bool sealed = false;
 		std::vector<PersistentSlice> slices;
 	};

@@ -19,7 +19,7 @@ from profile_graph_submission import FRAMES
 TEST = "TestViewportGraphs"
 FIXTURES = ROOT / "Test/Fixtures/MeshPressure"
 SIZES = {"vulkan": 10_000, "d3d12": 1_000}
-BUFFER_AUDIT_VERSION = 2
+BUFFER_AUDIT_VERSION = 3
 POOL_STRATEGIES = {"exclusive": "0", "pooled": "1"}
 POOL_AUDIT_LOG = "pool-audit.log"
 TIMEOUT = 1_500

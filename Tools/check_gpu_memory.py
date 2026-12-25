@@ -27,7 +27,7 @@ MAX = (1 << 64) - 1
 POOL_ENV = "CASCADED_D3D12_BUFFER_POOL"
 PAGE_SOURCE = "d3d12ma-structured-page"
 SLICE_SOURCE = "d3d12-structured-slice"
-POOL_STRIDE = 80
+LEGACY_POOL_STRIDE = 80  # Format 1 had fixed slots.
 POOL_CAPACITY = 65536
 PHASES = {
     STATS: [f"{group}.{stage}" for group in ("small", "large")
@@ -91,7 +91,7 @@ def capture(exe, folder, api, test, enabled=True, writes=0):
         env["CASCADED_GPU_MEMORY_STATS"] = "1"
     if writes:
         env["CASCADED_GPU_MEMORY_WRITES"] = str(writes)
-    config = dict(schema=2, command=command, environment=env, backend=api, test=test,
+    config = dict(schema=2, poolFormat=2, command=command, environment=env, backend=api, test=test,
                   run=run, enabled=enabled, writes=writes, timeoutSeconds=180, logLimit=32 << 20)
     print(f"{time.strftime('%H:%M:%S')} {folder}", flush=True)
     try:
@@ -315,25 +315,49 @@ def validate_persistent_pool(s, expected, *, required=False):
     unique(pages, "id")
     require(enabled or not pages, "persistent pages with pooling disabled")
     pending, all_slices = set(), set()
-    capacity, tail = POOL_CAPACITY, POOL_CAPACITY % POOL_STRIDE
+    mixed = s.get("poolFormat") == 2
+    capacity = POOL_CAPACITY
+    buckets = {}
     for page in pages:
-        integers(page, "id generation capacity allocated stride live pending free tail")
+        integers(page, "id generation capacity allocated live pending free tail")
         require(page["id"] and page["generation"] == generation, "persistent page device generation or id")
-        require(page["capacity"] == capacity and page["stride"] == POOL_STRIDE and page["tail"] == tail
+        if mixed:
+            integers(page, "unit largest frozen padding")
+            unit = page["unit"]
+            require("stride" not in page and unit % 2 == 1, "invalid virtual unit")
+        else:
+            unit = number(page["stride"], "legacy page stride")
+            require(unit == LEGACY_POOL_STRIDE and "unit" not in page, "legacy page layout")
+        tail = capacity % unit
+        require(page["capacity"] == capacity and page["tail"] == tail
                 and page["allocated"] >= capacity and type(page["sealed"]) is bool, "persistent page shape")
         slices = page["slices"]
         unique(slices, "id")
         require(slices, "persistent empty page exceeds retention budget")
-        end = 0
+        end = largest = padding = 0
         pending_bytes = live_bytes = 0
         for entry in sorted(slices, key=lambda row: number(row["offset"], "persistent slice offset")):
             integers(entry, "id bytes")
             offset, size = entry["offset"], entry["bytes"]
             require(entry["id"] and entry["id"] not in all_slices, "duplicate or zero persistent slice id")
-            require(size == POOL_STRIDE and offset % POOL_STRIDE == 0 and offset + size <= capacity - tail,
+            if mixed:
+                integers(entry, "stride count reserved alignment")
+                stride, count, reserved = entry["stride"], entry["count"], entry["reserved"]
+                alignment = stride & -stride
+                require(0 < stride <= 2048 and stride % 4 == 0 and count > 0 and size == stride * count and
+                        stride == unit * alignment and entry["alignment"] == alignment and reserved == size and
+                        2 * reserved <= capacity - tail, f"persistent slice {entry['id']} layout")
+            else:
+                reserved = stride = LEGACY_POOL_STRIDE
+                require(size == reserved, "legacy persistent slice length")
+            require(offset % stride == 0 and offset + reserved <= capacity - tail,
                     "persistent slice bounds or alignment")
             require(end <= offset, "overlapping persistent slice ranges")
-            end = offset + size
+            largest = max(largest, offset - end)
+            padding += reserved - size
+            end = offset + reserved
+            bucket = next(str(v) for v in (128, 256, 1024, 4096, 65536) if size <= v)
+            buckets.setdefault(bucket, []).append(size)
             all_slices.add(entry["id"])
             require(type(entry["pending"]) is bool, "persistent slice pending flag")
             if entry["pending"]:
@@ -342,7 +366,13 @@ def validate_persistent_pool(s, expected, *, required=False):
             else:
                 live_bytes += size
         require(live_bytes == page["live"] and pending_bytes == page["pending"], "persistent page live/pending bytes")
-        require(live_bytes + pending_bytes + page["free"] + tail == capacity, "persistent page capacity equation")
+        free = capacity - tail - pending_bytes - live_bytes - padding
+        frozen = free if mixed and page["sealed"] else 0
+        require(page["free"] == free - frozen, "persistent page capacity equation")
+        if mixed:
+            require(page["padding"] == padding and page["frozen"] == frozen and
+                    page["largest"] == (0 if page["sealed"] else max(largest, capacity - tail - end)),
+                    "persistent page padding, frozen or largest extent")
 
     retained = set()
     for ctx in s["contexts"]:
@@ -360,18 +390,24 @@ def validate_persistent_pool(s, expected, *, required=False):
     events = {source: [e for e in s["events"] if e["source"] == source]
               for source in (PAGE_SOURCE, SLICE_SOURCE)}
     page_bytes = Sum(pages, "allocated")
+    requested_bytes = sum(sum(values) for values in buckets.values())
     for source, live, requested, allocated in ((PAGE_SOURCE, len(pages), 0, page_bytes),
-                                                (SLICE_SOURCE, len(all_slices), POOL_STRIDE, 0)):
+                                               (SLICE_SOURCE, len(all_slices), requested_bytes, 0)):
         physical = source == PAGE_SOURCE
         records = group[source]
-        require(all(g["domain"] == "local" and g["bucket"] == "128" and not g["unknownRequests"] and
-                    (g["alignment"] if physical else g["reason"] == "shared-physical-page") for g in records),
-                f"{source} domain, bucket or attribution")
-        expected_group = dict(objects=0 if physical else live, requested=requested * live,
+        require(all(g["domain"] == "local" and not g["unknownRequests"] and
+                    (g["alignment"] and g["bucket"] == "128" if physical else g["reason"] == "shared-physical-page")
+                    for g in records), f"{source} domain, bucket or attribution")
+        expected_group = dict(objects=0 if physical else live, requested=requested,
                               allocations=live if physical else 0, allocated=allocated,
                               unattributed=0 if physical else live)
         require(all(Sum(records, key) == value for key, value in expected_group.items()),
                 f"{source} ledger count/bytes disagree with page inventory")
+        if not physical:
+            require({g["bucket"] for g in records} == buckets.keys() and
+                    all(Sum(records, "objects", bucket=k) == len(v) and Sum(records, "requested", bucket=k) == sum(v)
+                        and Sum(records, "unattributed", bucket=k) == len(v) for k, v in buckets.items()),
+                    "persistent slice bucket attribution")
         counters = events[source]
         require(all(row["purpose"] == "buffer" and not row["direct"] for row in records + counters),
                 f"{source} purpose or ownership")
@@ -379,7 +415,9 @@ def validate_persistent_pool(s, expected, *, required=False):
         require(len(counters) <= 1 and (not live or counters), f"{source} event coverage")
         for event in counters:
             created = event["created"]
-            require(created - event["released"] == live and event["requested"] == created * requested and
+            require(created - event["released"] == live and (event["requested"] == 0 if physical else
+                    event["requested"] == created * LEGACY_POOL_STRIDE if not mixed else
+                    requested + 4 * event["released"] <= event["requested"] <= requested + capacity // 2 * event["released"]) and
                     not event["unknownRequests"] and event["unknownAllocations"] == (0 if physical else created),
                     f"{source} lifecycle event counts")
             require(event["allocated"] >= max(page_bytes, created * capacity) if physical else not event["allocated"],
@@ -411,6 +449,8 @@ def check_samples(config, samples, *, phases=None):
     for s in samples:
         try:
             require(number(s["version"], "version") == 1 and s["unit"] == "bytes", "version/unit")
+            if "poolFormat" in config or "poolFormat" in s:
+                require(config.get("poolFormat", 2) == s.get("poolFormat") == 2, "persistent pool format")
             integers(s, "instance generation sequence sampleNs graphStagesDuringSample detailedScans")
             require(not s["graphStagesDuringSample"], "sample triggered graph operation")
             mode = "summary" if s["phase"].endswith(".summary") or s["phase"] == "uploads.baseline" else "detailed"
@@ -433,7 +473,7 @@ def check_samples(config, samples, *, phases=None):
             validate_domains(s)
             validate_groups(s)
             validate_contexts(s)
-            validate_persistent_pool(s, policy == "1" if policy is not None else None, required=pool_required)
+            validate_persistent_pool(s, policy == "1" if policy is not None else None, required=pool_required or "poolFormat" in s)
             if "bufferGeneration" in samples[0] or "bufferGeneration" in s:
                 require(s["bufferGeneration"] == samples[0]["bufferGeneration"], "changed buffer generation")
             verify_inventory(s)

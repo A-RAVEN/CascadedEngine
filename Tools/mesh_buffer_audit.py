@@ -55,29 +55,80 @@ def read_buffers(folder, frequency):
     return by_kind
 
 
+def full_allocation(path, strategy):
+    with path.with_name("rows.csv.buffers-v1").open(encoding="utf-8-sig", newline="") as stream:
+        kinds = [row["kind"] for row in csv.DictReader(stream)]
+    lines = path.read_text(encoding="ascii").splitlines()
+    if len(lines) != 2 * len(kinds):
+        raise ValueError(f"buffer inventory mismatch: {len(kinds)} caller rows, {len(lines)} native records")
+    seen, pages, owners, objects = set(), {}, set(), []
+    times = Counter()
+    for index, kind in enumerate(kinds):
+        intent, result = (line.split() for line in lines[2 * index:2 * index + 2])
+        if intent[0] != "request" or result[0] != "result" or len(result) != 13:
+            raise ValueError(f"missing native result for request {index + 1}")
+        pool, generation, request, n, stride, usage = map(int, intent[1:])
+        owners.add((pool, generation))
+        if not pool or not generation or request != index + 1 or DESCRIPTORS[kind] != (n, stride, usage):
+            raise ValueError(f"native request mismatch at {index + 1} ({kind})")
+        serial, sid, page, base, size, reserved, allocated, pooled = map(int, result[1:9])
+        reason = result[9]
+        ns, actual_n, actual_stride = map(int, result[10:])
+        compatible = usage == 34
+        shared = compatible and strategy == "pooled"
+        if (serial != request or sid <= 0 or page <= 0 or sid in seen or ns < 0 or
+                (n, stride) != (actual_n, actual_stride) or reserved != size or size != stride * n or
+                pooled != int(shared) or allocated < (POOL_PAGE_BYTES if shared else size)):
+            raise ValueError(f"bad result for {kind} request {request}")
+        seen.add(sid)
+        times[kind] += ns
+        if not shared:
+            expected = "disabled" if compatible else "usage"
+        elif page in pages:
+            expected = "reuse"
+        else:
+            expected = "no_fit" if kind == "Object" and objects else "new_class"
+        if (reason != expected or page in pages and (not shared or pages[page] != (kind, allocated)) or
+                (kind != "Object" or not shared) and base):
+            raise ValueError(f"wrong page or reason for {kind} request {request}")
+        pages[page] = (kind, allocated)
+        if kind == "Object":
+            objects.append((sid, page, base, size, allocated, pooled))
+    if len(owners) != 1:
+        raise ValueError("mixed owner identities")
+    return dict(object_inventory(strategy, objects), scene_requests=len(kinds), scene_resources=len(pages),
+                scene_allocated_bytes=sum(pair[1] for pair in pages.values()), creation_ns=dict(times))
+
+
 def read_pool_audit(path, strategy):
+    # Historical v2 recorded only the object group.
+    objects = []
+    for line in path.read_text(encoding="ascii").splitlines():
+        match = POOL_ROW.fullmatch(line)
+        if not match:
+            raise ValueError(f"{path.name}: malformed allocation record")
+        objects.append(tuple(map(int, match.groups())))
+    return object_inventory(strategy, objects)
+
+
+def object_inventory(strategy, objects):
     pooled = strategy == "pooled"
     stride = DESCRIPTORS["Object"][1]
     capacity = POOL_PAGE_BYTES if pooled else stride
     slices = set()
     physical = {}
-    with path.open(encoding="ascii") as stream:
-        for line_number, line in enumerate(stream, start=1):
-            match = POOL_ROW.fullmatch(line.rstrip("\n"))
-            if not match:
-                raise ValueError(f"{path.name}:{line_number}: malformed allocation record")
-            identity, physical_id, base, size, allocated, is_pooled = map(int, match.groups())
-            if identity <= 0 or physical_id <= 0 or identity in slices:
-                raise ValueError(f"{path.name}:{line_number}: missing physical identity or invalid slice identity")
-            if is_pooled != pooled:
-                raise ValueError(f"{path.name}:{line_number}: allocation does not use {strategy} storage")
-            if size != stride or base % stride or base + size > capacity or allocated < capacity:
-                raise ValueError(f"{path.name}:{line_number}: invalid slice bounds, alignment, or allocation size")
-            slices.add(identity)
-            page = physical.setdefault(physical_id, (allocated, []))
-            if page[0] != allocated:
-                raise ValueError(f"{path.name}:{line_number}: inconsistent allocation size for resource {physical_id}")
-            page[1].append(base)
+    for line_number, (identity, physical_id, base, size, allocated, is_pooled) in enumerate(objects, 1):
+        if identity <= 0 or physical_id <= 0 or identity in slices:
+            raise ValueError(f"object:{line_number}: missing physical identity or invalid slice identity")
+        if is_pooled != pooled:
+            raise ValueError(f"object:{line_number}: allocation does not use {strategy} storage")
+        if size != stride or base % stride or base + size > capacity or allocated < capacity:
+            raise ValueError(f"object:{line_number}: invalid slice bounds, alignment, or allocation size")
+        slices.add(identity)
+        page = physical.setdefault(physical_id, (allocated, []))
+        if page[0] != allocated:
+            raise ValueError(f"object:{line_number}: inconsistent allocation size for resource {physical_id}")
+        page[1].append(base)
     if len(slices) != OBJECTS:
         raise ValueError(f"expected {OBJECTS} object buffer mappings, got {len(slices)}")
     slots = capacity // stride
@@ -181,7 +232,7 @@ def inspect_case(root, backend, wait, version=1, strategy=None):
                 env.get("CASCADED_GPU_MEMORY_STATS", "0") != "0" or
                 "CASCADED_MESH_FIRST_FACE_ONLY" in env):
             raise ValueError("case command or environment does not match the fixed matrix")
-        if version == BUFFER_AUDIT_VERSION:
+        if version >= 2:
             check_pool_settings(config, folder, strategy)
         if (type(config["timed_out"]) is not bool or
                 (config["outer_exit"] is not None and type(config["outer_exit"]) is not int) or
@@ -195,7 +246,7 @@ def inspect_case(root, backend, wait, version=1, strategy=None):
         check_records(result["report"], [TEST])
         frequency = int((folder / "rows.csv.freq").read_text(encoding="utf-8"))
         result["phases"] = summarize_frames(frames, read_buffers(folder, frequency))
-        if version == BUFFER_AUDIT_VERSION:
+        if version >= 2:
             assembly = env["CASCADED_GAME_ASSEMBLY"]
             tester = config["command"][0]
             if not all(isinstance(path, str) and path for path in (assembly, tester)):
@@ -203,7 +254,8 @@ def inspect_case(root, backend, wait, version=1, strategy=None):
             result["inputs"] = dict(tester=tester, assembly=assembly)
             result["submissions_by_frame"] = [row["submissions"] for row in frames]
             if strategy:
-                result["allocation"] = read_pool_audit(folder / POOL_AUDIT_LOG, strategy)
+                reader = full_allocation if version >= 3 else read_pool_audit
+                result["allocation"] = reader(folder / POOL_AUDIT_LOG, strategy)
         return result
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         return dict(status="invalid-evidence", errors=[str(error)])
@@ -232,18 +284,18 @@ def compare_strategies(exclusive, pooled, mode):
 
 
 def audit(root, *, version=1):
-    if type(version) is not int or version not in (1, BUFFER_AUDIT_VERSION):
+    if type(version) is not int or version not in (1, 2, BUFFER_AUDIT_VERSION):
         raise ValueError(f"unsupported Mesh3D buffer audit version: {version!r}")
     comparisons = []
     for backend in SIZES:
-        strategies = POOL_STRATEGIES if version == BUFFER_AUDIT_VERSION and backend == "d3d12" else (None,)
+        strategies = POOL_STRATEGIES if version >= 2 and backend == "d3d12" else (None,)
         comparisons.extend(case_pair(root, backend, version, strategy) for strategy in strategies)
     result = dict(version=version, passed=all(row["passed"] for row in comparisons), comparisons=comparisons,
                   scopes=SCOPES, descriptors=DESCRIPTORS, descriptor_columns=["count", "stride_bytes", "usage_flags"],
                   usage_evidence=("Raw usage is taken from the CreateGPUBuffer argument. Typed usage follows the "
                                   "read-only CreateShaderBuffer contract. Count and stride are read from the "
                                   "returned GPUBuffer descriptor for every sample."))
-    if version == BUFFER_AUDIT_VERSION:
+    if version >= 2:
         d3d12 = {pair["strategy"]: pair for pair in comparisons if pair["backend"] == "d3d12"}
         across = [compare_strategies(d3d12["exclusive"][mode], d3d12["pooled"][mode], mode)
                   for mode in ("wait", "skip")]
@@ -254,6 +306,13 @@ def audit(root, *, version=1):
                       allocation_evidence=("Native D3D12 probe records successful eligible object allocations. "
                                            "Allocated bytes are counted once per physical resource within each process."),
                       timing_scope="D3D12 creation timings include the native allocation probe in both strategies.")
+    if version >= 3:
+        result["allocation_evidence"] = "Native request and result pairs for all scene buffers, with Object costs also reported separately."
+        for mode in ("wait", "skip"):
+            before, after = [d3d12[k][mode].get("allocation", {}).get("scene_allocated_bytes")
+                             for k in ("exclusive", "pooled")]
+            if before is None or after is None or not 0 < after < before:
+                result["passed"] = False
     return result
 
 

@@ -379,7 +379,7 @@ namespace pooled_buffer_test
 		auto c = Input(backend);
 		Object("C", c, 1, sizeof(Record), inputUsage);
 		if (pooled)
-			while (fillers.size() < 2 * slotsPerPage - 3) fillers.push_back(Input(backend));
+			while (fillers.size() < 2 * slotsPerPage - 5) fillers.push_back(Input(backend));
 		auto w1 = backend.CreateGPUBuffer(GPUBufferDescriptor::Create(2, sizeof(Record)), outputUsage);
 		auto w2 = backend.CreateGPUBuffer(GPUBufferDescriptor::Create(1, sizeof(Record)), outputUsage);
 		Object("W1", w1, 2, sizeof(Record), outputUsage);
@@ -444,10 +444,41 @@ namespace pooled_buffer_test
 		typed.reset();
 		b.reset();
 		c.reset();
+		larger.reset();
 		fillers.clear();
 		backend.WaitIdle();
 		fixture.Sample("cleared");
 		if (pooled) Concurrent(fixture);
+	}
+
+#include "MixedPagesTest.inc"
+
+	void RunNativeErrors(Fixture const& fixture)
+	{
+		fixture.Sample("baseline");
+		auto check = [&](char const* label, uint64_t count, uint64_t stride) {
+			auto const desc = GPUBufferDescriptor::Create(count, stride);
+			for (int trial = 0; trial < 2; ++trial)
+			{
+				std::cout << "[gs-pool] intent=" << label << " count=" << count << " stride=" << stride
+					<< " usage=" << static_cast<EBufferUsageFlags::MaskType>(inputUsage) << std::endl;
+				Buffer buffer;
+				try { buffer = fixture.backend.CreateGPUBuffer(desc, inputUsage); }
+				catch (std::runtime_error const&)
+				{
+					if (trial != 0) throw;
+					std::cout << "[gs-pool] caught=" << label << std::endl;
+					fixture.Sample(std::string(label) + "-failed");
+					continue;
+				}
+				Require(trial == 1, "native error swallowed");
+				Object(label, buffer, count, stride, inputUsage);
+				fixture.Sample(std::string(label) + "-held");
+			}
+			fixture.Sample(std::string(label) + "-released");
+		};
+		check("shared", 3, 24);
+		check("dedicated", 8193, 4);
 	}
 
 	void RunGrowth(Fixture const& fixture)
@@ -581,7 +612,9 @@ void TestPooledBuffers(TestContext& ctx, std::string_view mode)
 	Fixture const fixture{*ctx.pGPUBackend, scheduler.get()};
 	std::cout << "[gs-pool] case=" << mode << std::endl;
 	std::cout << "[gs-pool] enabled=" << enabled << " tight_alignment=" << tightAlignment << std::endl;
-	if (mode == "growth") RunGrowth(fixture);
+	if (mode == "native") RunNativeErrors(fixture);
+	else if (mode == "mixed") RunMixed(fixture);
+	else if (mode == "growth") RunGrowth(fixture);
 	else if (mode == "signal") RunSignal(fixture, module);
 	else if (mode == "readback-signal" || mode == "readback-wait") RunReadbackFailure(fixture);
 	else if (mode == "rebuild") RunRebuild(ctx, fixture, module);

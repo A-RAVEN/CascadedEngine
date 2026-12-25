@@ -1156,22 +1156,43 @@ namespace graphics_backend
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (!m_Device || m_GraphClosing) return nullptr;
 		auto memoryMutation = m_MemoryStats.Mutate();
-		castl::shared_ptr<D3DBufferObject> result;
-		if (PersistentBufferPool::Eligible(descriptor, usageFlags))
-			result = m_BufferPool->TryCreate(*this);
-		if (!result)
-		{
-			auto const resourceDesc = GetResourceDescFromGPUBufferDescriptor(descriptor, usageFlags);
-			auto resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, resourceDesc.Width);
-			auto storage = std::make_shared<BufferStorage>(m_GraphGeneration, std::move(resource));
-			result = castl::make_shared<D3DBufferObject>(this, descriptor, std::move(storage),
-				BufferRange::Whole(resourceDesc.Width));
-		}
-		RegisterResource(*result, usageFlags);
 #ifdef CA_SHADER_LIFETIME_PROBES
-		m_BufferPool->Observe(*result, usageFlags);
+		auto const request = m_BufferPool->Begin(descriptor, usageFlags);
+		auto const started = std::chrono::steady_clock::now();
+		auto elapsed = [&]() { return std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now() - started).count(); };
 #endif
-		return result;
+		PersistentBufferPool::Attempt attempt;
+		try
+		{
+			auto result = m_BufferPool->TryCreate(*this, descriptor, usageFlags, attempt);
+			if (!result)
+			{
+				auto const resourceDesc = GetResourceDescFromGPUBufferDescriptor(descriptor, usageFlags);
+				attempt.stage = "dedicated_allocation";
+#ifdef CA_SHADER_LIFETIME_PROBES
+				m_BufferPool->BeforeNativeAllocation(request, false);
+#endif
+				auto resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, resourceDesc.Width);
+				attempt.stage = "dedicated_object";
+				auto storage = std::make_shared<BufferStorage>(m_GraphGeneration, std::move(resource));
+				result = castl::make_shared<D3DBufferObject>(this, descriptor, std::move(storage),
+					BufferRange::Whole(resourceDesc.Width));
+			}
+			attempt.stage = "registration";
+			RegisterResource(*result, usageFlags);
+#ifdef CA_SHADER_LIFETIME_PROBES
+			m_BufferPool->Observe(request, *result, usageFlags, attempt.reason, elapsed());
+#endif
+			return result;
+		}
+		catch (...)
+		{
+#ifdef CA_SHADER_LIFETIME_PROBES
+			m_BufferPool->Failed(request, attempt, elapsed());
+#endif
+			throw;
+		}
 	}
 
 

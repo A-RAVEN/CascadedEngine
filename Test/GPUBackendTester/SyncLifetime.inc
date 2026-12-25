@@ -132,6 +132,18 @@ static void TestSyncLifetime(TestContext& ctx)
 		constexpr std::array<uint32_t, elements> newValues{301, 512, 909, 1701};
 		constexpr uint32_t oldIncrement = 13, newIncrement = 57;
 		auto oldInput = makeBuffer("sync-lifetime-old-input", EBufferUsage::eDataDst);
+		// Keep the second generation physically independent while old Compute is gated.
+		std::array<decltype(oldInput), 2> occupancy;
+		if (ctx.backendName == "d3d12")
+		{
+			constexpr size_t half = 32768 / sizeof(uint32_t);
+			for (size_t i = 0; i < occupancy.size(); ++i)
+			{
+				occupancy[i] = backend.CreateGPUBuffer(GPUBufferDescriptor::Create(half - i * elements, sizeof(uint32_t)),
+					EBufferUsage::eStructuredBuffer | EBufferUsage::eDataDst);
+				DeferredGraphTest::Require(bool(occupancy[i]), "lifetime occupancy allocation");
+			}
+		}
 		auto oldOutput = makeBuffer("sync-lifetime-old-output", EBufferUsage::eUnorderedAccess | EBufferUsage::eDataSrc);
 		auto oldTarget = CreateCaptureRT(ctx, 4, 4);
 		{

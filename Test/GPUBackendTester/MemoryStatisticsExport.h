@@ -174,6 +174,7 @@ namespace gpu_memory_test
 			obj.Field("budget", b.budget);
 			obj.Field("reason", b.reason);
 		});
+		root.Field("poolFormat", 2);
 		root.Field("bufferGeneration", sample.bufferGeneration);
 		root.Flag("bufferPooling", sample.bufferPooling);
 		root.Array("persistentPages", sample.persistentPages, [](auto& stream, const PersistentPage& page) {
@@ -182,7 +183,10 @@ namespace gpu_memory_test
 			obj.Field("generation", page.generation);
 			obj.Field("capacity", page.capacity);
 			obj.Field("allocated", page.allocated);
-			obj.Field("stride", page.stride);
+			obj.Field("unit", page.unit);
+			obj.Field("frozen", page.frozen);
+			obj.Field("largest", page.largest);
+			obj.Field("padding", page.padding);
 			obj.Field("live", page.live);
 			obj.Field("pending", page.pending);
 			obj.Field("free", page.free);
@@ -193,6 +197,10 @@ namespace gpu_memory_test
 				item.Field("id", slice.id);
 				item.Field("offset", slice.offset);
 				item.Field("bytes", slice.bytes);
+				item.Field("reserved", slice.reserved);
+				item.Field("stride", slice.stride);
+				item.Field("count", slice.count);
+				item.Field("alignment", slice.alignment);
 				item.Flag("pending", slice.pending);
 			});
 		});

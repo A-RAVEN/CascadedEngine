@@ -166,6 +166,19 @@ def check(data, events, api):
                 and old_desc["table"] != new_desc["table"]
                 and set(old_ids.values()).isdisjoint(new_ids.values())
                 and set(old_native.values()).isdisjoint(new_native.values()), "lifetime live generation isolation")
+        if not vk and select(events, "pool_request"):
+            # Distinguish real page isolation from a silent fallback to dedicated buffers.
+            old_row, new_row = [one([e for e in select(events, "pool_buffer", obj=ids["input"],
+                                                       res=native["input"], usage=34, pooled=1)
+                                     if e["size"] == 16 and low < pos(e) < high], "pooled lifetime input")
+                                for ids, native, low, high in
+                                ((old_ids, old_native, pos(reuse) if not index else pos(gates[index * 3 - 1]), pos(arm)),
+                                 (new_ids, new_native, pos(arm), pos(opened)))]
+            held = select(events, "pool_buffer", page=old_row["page"], pooled=1)
+            require(old_row["page"] != new_row["page"] and
+                    sorted((r["offset"], r["size"]) for r in held) == [(0, 16), (16, 32768), (32784, 32752)]
+                    and all(pos(e) > pos(opened) for e in select(events, "pool_free", page=old_row["page"])),
+                    "lifetime old page not occupied through independent work")
         retires = [r for r in select(events, "retire") if pos(old_slot) < pos(r) < pos(removed)
                    and r["slot"] == old_slot["slot"]]
         require(retires and all(pos(opened) < pos(r) for r in retires), "lifetime premature slot retirement")
