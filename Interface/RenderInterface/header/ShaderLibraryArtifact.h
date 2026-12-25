@@ -1,5 +1,6 @@
 #pragma once
 #include "ShaderLibraryMount.h"
+#include "ShaderEntryWire.h"
 #include "Common.h"
 #include "ShaderStageName.h"
 #include <ShaderLayoutContract.h>
@@ -126,22 +127,24 @@ namespace graphics_backend
 			if (!header) throw std::runtime_error("Missing manifest " + manifest.string() + ". Reimport shader sources.");
 			std::string version, target, expected, extra;
 			if (!(header >> version >> target >> expected) ||
-				(version != "shLib-v1" && version != "shLib-v2" && version != "shLib-v3") || header >> extra)
+				(version != "shLib-v1" && version != "shLib-v2" && version != "shLib-v3" && version != "shLib-v4") || header >> extra)
 				throw std::runtime_error("Invalid shader manifest: " + manifest.string());
 			if (target != backend) throw std::runtime_error("Manifest targets " + target);
 			std::ifstream input(file, std::ios::binary | std::ios::ate);
 			auto length = input.tellg();
 			if (length <= 0) throw std::runtime_error("Missing or empty shader library");
-			std::vector<unsigned char> bytes(static_cast<size_t>(length));
+			shader_library_detail::LibraryWire bytes(static_cast<size_t>(length));
 			input.seekg(0);
 			if (!input.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
 				throw std::runtime_error("Could not read shader library");
 			digest = cahash::getHash<cahash::sha256_hash>(bytes.data(), bytes.size()).toString();
 			if (digest != expected) throw std::runtime_error("Shader library SHA-256 mismatch");
+			if (version == "shLib-v4") bytes.Split();
 			auto lib = std::make_shared<Library>();
 			size_t pos = 0;
 			Reader reader(bytes, pos);
-			if (!ReadTables(reader, *lib, version == "shLib-v1") || !reader.ok() || pos > bytes.size())
+			if (!ReadTables(reader, *lib, version == "shLib-v1") || !reader.ok() || pos > bytes.size() ||
+				bytes.cursor != bytes.extension.size())
 				throw std::runtime_error("Invalid serialized shader library");
 			for (auto const& [hash, code] : lib->m_ShaderPrograms)
 			{
@@ -160,7 +163,7 @@ namespace graphics_backend
 						throw std::runtime_error("Shader program stage mismatch for entry " + std::string(name ? name : "<unnamed>"));
 				}
 			Modules layouts;
-			if (version == "shLib-v3")
+			if (version == "shLib-v3" || bytes.extended)
 			{
 				layouts = ShaderCompilerSlang::target_layout::DecodeLayouts(
 					std::span<unsigned char const>(bytes).subspan(pos));
@@ -179,13 +182,27 @@ namespace graphics_backend
 					if (file == lib->m_ShaderFiles.end() ||
 						layout.entries.size() != file->second.entryPointToShaderProgram.size())
 						throw std::runtime_error("Invalid shader layout entries for " + name);
+					size_t index = 0;
 					for (auto const& entry : file->second.entryPointToShaderProgram)
 					{
 						auto expectedEntry = ShaderStageName(entry.shaderType) + ":" + entry.entryPointName.c_str();
-						if (std::find(layout.entries.begin(), layout.entries.end(), expectedEntry) == layout.entries.end())
-							throw std::runtime_error("Missing shader layout entry in " + name + ": " + expectedEntry);
+						if (layout.entries.at(index++) != expectedEntry)
+						{
+							if (std::find(layout.entries.begin(), layout.entries.end(), expectedEntry) == layout.entries.end())
+								throw std::runtime_error("Missing shader layout entry in " + name + ": " + expectedEntry);
+							throw std::runtime_error("Invalid shader layout entry order in " + name + ": " + expectedEntry);
+						}
 					}
 					declarations.Check(name, layout, file->second.reflectionData.m_ShaderStructs);
+					auto& info = file->second.reflectionData.m_BindingInfo;
+					auto ranges = UsesShaderBindings(layout) ? DescribeShaderBindings(layout).size() : 0;
+					if (bytes.extended)
+					{
+						ValidateShaderEntries(info, index, ranges);
+						file->second.ValidateDescriptorCopies();
+					}
+					else
+						info.m_NativeUsage.ranges.assign(ranges, ShaderCompilerSlang::ShaderEntryUsage::Conservative(index));
 				}
 			}
 			else if (pos != bytes.size()) throw std::runtime_error("Trailing shader library data");
@@ -195,9 +212,10 @@ namespace graphics_backend
 
 		static void Publish(Library& library, std::filesystem::path const& file, std::string const& backend, Modules const& descriptions)
 		{
-			std::vector<unsigned char> bytes;
+			shader_library_detail::LibraryWire bytes;
 			cacore::codegen::CodeGenSerializer<Library>::serialize(library, bytes);
 			ShaderCompilerSlang::target_layout::AppendLayouts(bytes, descriptions);
+			bytes.Finish();
 			// The v3 wire prefix is byte-compatible with v2. Replace its cached
 			// tables on the in-memory product before publishing either file.
 			library.PrepareBindings(descriptions);
@@ -221,7 +239,7 @@ namespace graphics_backend
 				out.close();
 				std::ofstream meta(metadata);
 				meta.exceptions(std::ios::badbit | std::ios::failbit);
-				meta << "shLib-v3\n" << backend << '\n' << digest << '\n';
+				meta << "shLib-v4\n" << backend << '\n' << digest << '\n';
 				meta.close();
 			}
 			std::string verified;
@@ -240,7 +258,7 @@ namespace graphics_backend
 		}
 
 	private:
-		using Reader = cacore::codegen::reader_t<std::vector<unsigned char>>;
+		using Reader = cacore::codegen::reader_t<shader_library_detail::LibraryWire>;
 
 		template<class Map, class ReadRecord>
 		static bool ReadUniqueTable(Reader& reader, Map& table, std::string_view name, ReadRecord readRecord)
@@ -282,9 +300,12 @@ namespace graphics_backend
 				// ShaderFileInfo (both backends) embeds a second copy of the
 				// reflected struct table, so it also follows the manifest version.
 				auto& reflection = file.reflectionData;
-				return cgReadValue(r, file.path)
-					&& cgReadValue(r, file.entryPointToShaderProgram)
-					&& cgReadValue(r, reflection.m_BindingData)
+				if (!cgReadValue(r, file.path) || !cgReadValue(r, file.entryPointToShaderProgram)) return false;
+				auto& wire = r.buffer();
+				wire.programs = file.entryPointToShaderProgram.size();
+				if (!wire.extended && wire.programs > 32)
+					throw std::runtime_error("Legacy shader entry membership is ambiguous. Reimport shader sources.");
+				return cgReadValue(r, reflection.m_BindingData)
 					&& cgReadValue(r, reflection.m_VertexAttributes)
 					&& ReadUniqueTable(r, reflection.m_ShaderStructs, "file reflection table", readStruct)
 					&& cgReadValue(r, reflection.m_BindingInfo)

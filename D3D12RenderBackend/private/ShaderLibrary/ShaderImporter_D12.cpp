@@ -57,10 +57,12 @@ namespace graphics_backend
 
 	// Register numbers are local to a space and register class. The table
 	// offsets, in contrast, are dense and shared across all spaces in a heap.
-	static void AppendNativeDescriptors(ShaderBindingLayout const& layout, ShaderResourceBindingInfo& info,
+	static void AppendNativeDescriptors(ShaderBindingLayout const& layout, ShaderCompilerSlang::ShaderRangeUsage const& usages,
+		ShaderResourceBindingInfo& info,
 		std::vector<D3D12_DESCRIPTOR_RANGE1>& resources, std::vector<D3D12_DESCRIPTOR_RANGE1>& samplers)
 	{
 		using namespace ShaderCompilerSlang;
+		size_t index = 0;
 		for (auto const& binding : DescribeShaderBindings(layout))
 		{
 			bool sampler = binding.kind == ShaderBindingKind::Sampler;
@@ -87,8 +89,7 @@ namespace graphics_backend
 				entry.bindingID = binding.slot;
 				entry.elementCount = binding.count;
 				entry.descTableID = first;
-				// The target layout describes all entry points of this module.
-				entry.usageMask = UINT32_MAX;
+				entry.usageMask = usages.ranges.at(index++);
 				return entry;
 			};
 			auto access = binding.writable ? EShaderResourceAccess::eReadWrite : EShaderResourceAccess::eReadOnly;
@@ -136,7 +137,7 @@ namespace graphics_backend
 		std::vector<D3D12_DESCRIPTOR_RANGE1> samplerDescriptorRanges;
 
 		if (layout && UsesShaderBindings(*layout))
-			AppendNativeDescriptors(*layout, resourceBindingInfo, descriptorRanges, samplerDescriptorRanges);
+			AppendNativeDescriptors(*layout, bindingInfo.m_NativeUsage, resourceBindingInfo, descriptorRanges, samplerDescriptorRanges);
 		else
 		{
 			castl::deque<int> hierarchyIDs;
@@ -387,17 +388,38 @@ namespace graphics_backend
 		return resourceBindingInfo;
 	}
 
+	void ShaderFileInfo::ValidateDescriptorCopies() const
+	{
+		ValidateShaderDescriptorCopies(reflectionData.m_BindingInfo, shaderBindingInfo.cbufferInfos,
+			shaderBindingInfo.imageInfo, shaderBindingInfo.bufferInfos, shaderBindingInfo.samplerInfos);
+	}
+
 	void ShaderLibrary::PrepareBindings(ShaderCompilerSlang::target_layout::Modules const& layouts)
 	{
 		// Early v3 artifacts include the complete layout but still contain
 		// legacy tables. Rebuild both the signature and its offsets together.
 		for (auto const& [name, layout] : layouts)
 		{
-			if (!UsesShaderBindings(layout)) continue;
-			std::filesystem::path module(name);
-			module.replace_extension();
-			auto& file = m_ShaderFiles.at(module);
-			file.shaderBindingInfo = ConstructShaderDescriptorInfo(name.c_str(), file.reflectionData, &layout);
+			auto& file = m_ShaderFiles.at(std::filesystem::path(name).replace_extension());
+			VisitShaderEntryUsage(file.reflectionData.m_BindingInfo, [&](auto const& path, ShaderBindingKind kind, auto const& usage) {
+				CA_LOG("Shader hierarchy {} {} kind={} {} stages={} sync={}", name, path, uint32_t(kind), usage.Describe(),
+					static_cast<uint32_t>(file.GetShaderStageUsage(usage)),
+					static_cast<uint32_t>(file.GetSynchronizationStages(usage)));
+			});
+			auto describe = [&](auto const& path, ShaderCompilerSlang::ShaderEntryUsage const& usage) {
+				CA_LOG("Shader binding {} {} {} stages={} sync={}", name, path, usage.Describe(),
+					static_cast<uint32_t>(file.GetShaderStageUsage(usage)),
+					static_cast<uint32_t>(file.GetSynchronizationStages(usage)));
+			};
+			if (UsesShaderBindings(layout))
+			{
+				file.shaderBindingInfo = ConstructShaderDescriptorInfo(name.c_str(), file.reflectionData, &layout);
+			}
+			auto const& bindings = file.shaderBindingInfo;
+			for (auto const& item : bindings.cbufferInfos) describe(item.cbufferStructName, item.usageMask);
+			for (auto const& item : bindings.imageInfo) describe(item.imageBindingName, item.usageMask);
+			for (auto const& item : bindings.bufferInfos) describe(item.bufferBindingName, item.usageMask);
+			for (auto const& item : bindings.samplerInfos) describe(item.samplerBindingName, item.usageMask);
 		}
 	}
 

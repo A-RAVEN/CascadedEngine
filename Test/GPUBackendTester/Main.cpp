@@ -9767,12 +9767,17 @@ namespace
 	constexpr char const* kD3D12ShaderLibrarySha256 =
 		"9573ddd2300b673503c2eb3ba58b6e86b8554a4bd7b59640ca72696df4833b57";
 
+	constexpr char const* kVulkanV4Sha256 =
+		"83acc8a0c5544a8402c736cb21d6d3847e354d079f9a7d27c76775bb9dd20752";
+	constexpr char const* kD3D12V4Sha256 =
+		"d322370020dcc35375acee371a75ae721b0b12e9adc19a38255b31d6efee98ee";
+
 	std::string ImporterMismatch(std::istream& manifest, std::string const& backend,
 		std::string const& expected, std::string const& actual)
 	{
 		std::string version, target, digest, extra;
 		if (!(manifest >> version >> target >> digest) || manifest >> extra) return "missing or malformed manifest";
-		if (version != "shLib-v3") return "unexpected shader library version " + version;
+		if (version != "shLib-v4") return "unexpected shader library version " + version;
 		if (target != backend) return "unexpected shader target " + target;
 		if (digest != expected) return "unexpected manifest SHA-256 " + digest + ", expected " + expected;
 		if (actual != expected) return "unexpected payload SHA-256 " + actual + ", expected " + expected;
@@ -9838,13 +9843,23 @@ void TestCSharpImporter(TestContext& ctx)
 			std::filesystem::path(ctx.assetPath.c_str()) /
 			(vulkan ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
 		const std::string actual = HashFileHex(shaderLibraryPath);
-		const std::string expected = vulkan ? kVulkanShaderLibrarySha256 : kD3D12ShaderLibrarySha256;
+		const std::string expected = vulkan ? kVulkanV4Sha256 : kD3D12V4Sha256;
+		const std::string historical = vulkan ? kVulkanShaderLibrarySha256 : kD3D12ShaderLibrarySha256;
 		if (actual.empty())
 		{
 			fail("E_IMPORTER_SHLIB_MISSING",
 			     "着色器库文件不存在或为空：" + shaderLibraryPath.string() +
 			         "（导入器没有产出 / 没有落盘）");
 		}
+		std::vector<unsigned char> bytes;
+		if (!ReadWholeFileBytes(shaderLibraryPath, &bytes) || bytes.size() < 32 ||
+			std::memcmp(bytes.data() + bytes.size() - 8, "CAEU0001", 8))
+			fail("E_IMPORTER_SHLIB_FOOTER", "Missing entry table");
+		uint64_t length = 0;
+		std::memcpy(&length, bytes.data() + bytes.size() - 16, sizeof(length));
+		if (length > bytes.size() - 32 ||
+			cahash::getHash<cahash::sha256_hash>(bytes.data(), bytes.size() - 16 - length).toString() != historical)
+			fail("E_IMPORTER_SHLIB_PREFIX", "Historical v3 SHA-256 mismatch");
 		auto const manifestPath = ShaderManifestPath(shaderLibraryPath);
 		std::ifstream manifest(manifestPath);
 		std::string const backend = vulkan ? "vulkan" : "d3d12";
@@ -9858,18 +9873,19 @@ void TestCSharpImporter(TestContext& ctx)
 			if (ImporterMismatch(input, backend, expected, payloadDigest).empty())
 				fail("E_IMPORTER_NEGATIVE", "importer accepted mismatched library or manifest");
 		};
-		auto const good = "shLib-v3 " + backend + " " + expected;
+		auto const good = "shLib-v4 " + backend + " " + expected;
 		auto wrong = expected;
 		wrong[0] = wrong[0] == '0' ? '1' : '0';
 		reject("", actual);
 		reject(good + " extra", actual);
 		reject("shLib-v1 " + backend + " " + expected, actual);
 		reject("shLib-v2 " + backend + " " + expected, actual);
-		reject("shLib-v3 other " + expected, actual);
-		reject("shLib-v3 " + backend + " " + wrong, actual);
+		reject("shLib-v3 " + backend + " " + expected, actual);
+		reject("shLib-v4 other " + expected, actual);
+		reject("shLib-v4 " + backend + " " + wrong, actual);
 		reject(good, wrong);
-		reject("shLib-v3 " + backend + " " + wrong, wrong);
-		CA_LOG("导入器级字节对拍通过（{}）：{} = {}（shLib-v3，七项原反例与 v2 版本反例通过）", ctx.backendName,
+		reject("shLib-v4 " + backend + " " + wrong, wrong);
+		CA_LOG("导入器级字节对拍通过（{}）：{} = {}（shLib-v4，原反例及 v2、v3 版本反例通过）", ctx.backendName,
 		       shaderLibraryPath.filename().string(), actual);
 	}
 
@@ -10219,7 +10235,7 @@ void TestCSharpImporter(TestContext& ctx)
 		fail("E_IMPORTER_RELEASE_HAS", "ReleaseResource 之后 HasResource 仍为真");
 	}
 	ctx.pResourceManagingSystem->ReleaseResource(pathB);
-	CA_LOG("TestCSharpImporter 通过，完整库与固定摘要匹配（{}，shLib-v3）→ C# 导入器经 "
+	CA_LOG("TestCSharpImporter 通过，完整库与固定摘要匹配（{}，shLib-v4）→ C# 导入器经 "
 	       "CreateImpl 注册 → 同一实例产两条（非 1:1、GetResource 同一实例）→ 写字节 C5 01 / C5 02 "
 	       "与落盘一致 → 源目录不存在不早退、第二次扫描重导入替换（新对象 + 旧句柄 1001）→ "
 	       "C++ 对照资源加载回读成功、C# 资源 Deserialize 抛 1013 → ReleaseResource 后保活 1→0",

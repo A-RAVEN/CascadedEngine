@@ -22,6 +22,7 @@ Slang 资源使用信息用单个整型记录入口集合，入口编号达到�
 ### Modified Capabilities
 
 - `shader-compile-artifacts`：资源绑定完整保留入口成员关系。
+- `shader-library-builds`：新版入口段保留旧表、布局前缀与历史读取能力。
 
 ## Impact
 

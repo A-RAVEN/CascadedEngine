@@ -1,5 +1,6 @@
 #include <CACore/CAModuleManager.h>
 #include <ShaderBuild.h>
+#include <ShaderBindings.h>
 #include <ShaderLibraryMount.h>
 #include <Windows.h>
 #include <algorithm>
@@ -295,13 +296,17 @@ namespace
     }
 }
 
+#include "ShaderEntryTests.inc"
+
 int main(int argc, char** argv)
 {
     Backend vulkan, d3d12;
     try
     {
-        Require(argc == 4, "ShaderBuildProbe <Typed directory> <empty work directory> <vulkan|d3d12|both>");
+        Require(argc == 4, "ShaderBuildProbe <Typed directory> <empty work directory> <vulkan|d3d12|both|entries|layers>");
         std::string_view mode(argv[3]);
+        if (mode == "entries" || mode == "layers")
+            return CheckEntryTables(argv[1], argv[2], vulkan, d3d12, mode == "entries");
         bool wantVk = mode == "vulkan" || mode == "both", wantDx = mode == "d3d12" || mode == "both";
         Require(wantVk || wantDx, "Unknown mode");
         auto fixtures = fs::canonical(argv[1]) / "Shaders/Test";

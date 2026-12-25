@@ -114,6 +114,11 @@ namespace
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_SubStructReferences);
     CA_OFFSET(ShaderCompilerSlang::ShaderStructData, m_ParameterLayoutKey);
 
+    static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderEntryUsage>::fieldCount == 3);
+    CA_OFFSET(ShaderCompilerSlang::ShaderEntryUsage, kind);
+    CA_OFFSET(ShaderCompilerSlang::ShaderEntryUsage, count);
+    CA_OFFSET(ShaderCompilerSlang::ShaderEntryUsage, words);
+    CA_OFFSET(ShaderCompilerSlang::ShaderRangeUsage, ranges);
     static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderResourceBinding>::fieldCount == 8,
                   "ShaderResourceBinding 的字段表条数不是 8");
     CA_OFFSET(ShaderCompilerSlang::ShaderResourceBinding, m_BindingSpace);
@@ -172,11 +177,12 @@ namespace
     CA_OFFSET(ShaderCompilerSlang::ShaderSpaceInfo, m_RootHierarchyID);
     CA_OFFSET(ShaderCompilerSlang::ShaderSpaceInfo, m_ResourceStats);
 
-    static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderBindingInfo>::fieldCount == 3,
-                  "ShaderBindingInfo 的字段表条数不是 3");
+    static_assert(TypeDescriptor<ShaderCompilerSlang::ShaderBindingInfo>::fieldCount == 4,
+                  "ShaderBindingInfo 的字段表条数不是 4");
     CA_OFFSET(ShaderCompilerSlang::ShaderBindingInfo, m_BindingDataHierarchies);
     CA_OFFSET(ShaderCompilerSlang::ShaderBindingInfo, m_SpaceInfos);
     CA_OFFSET(ShaderCompilerSlang::ShaderBindingInfo, m_RootHierarchyID);
+    CA_OFFSET(ShaderCompilerSlang::ShaderBindingInfo, m_NativeUsage);
 
     static_assert(TypeDescriptor<ShaderCompilerSlang::UniformGroup>::fieldCount == 7,
                   "UniformGroup 的字段表条数不是 7");

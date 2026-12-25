@@ -161,7 +161,7 @@ def exercise(backend, legacy_dir=None, v2_dir=None):
         subprocess.run([BIN / "ShaderLibraryCompiler.exe", dll, renamed, alternate], check=True,
                        stdout=log, stderr=subprocess.STDOUT, timeout=90)
     metadata = workspace / "alternate-package.shader-manifests" / (filename + ".manifest")
-    if metadata.read_text(encoding="utf-8").split() != ["shLib-v3", backend, digest(alternate / filename)]:
+    if metadata.read_text(encoding="utf-8").split() != ["shLib-v4", backend, digest(alternate / filename)]:
         raise RuntimeError(f"Invalid alternate package: {workspace}")
     shutil.copyfile(alternate / filename, package / filename)
     shutil.copyfile(metadata, workspace / "ExamplePackage.shader-manifests" / metadata.name)

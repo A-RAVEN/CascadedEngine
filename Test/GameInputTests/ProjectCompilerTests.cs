@@ -139,9 +139,18 @@ internal static class ProjectCompilerTests
                 string name = backend + "ShaderLibrary.shLib";
                 string digest = ProjectInputs.Digest(Path.Combine(root, "CAAssets", name));
                 var meta = File.ReadAllLines(Path.Combine(root, "CAAssets.shader-manifests", name + ".manifest"));
-                Check(digest != null && meta.SequenceEqual(new[] { "shLib-v3", backend.ToLowerInvariant(), digest }),
+                Check(digest != null && meta.SequenceEqual(new[] { "shLib-v4", backend.ToLowerInvariant(), digest }),
                     "Wrong library publication for " + backend);
-                Console.WriteLine($"Gallery {backend} {digest}");
+                byte[] bytes = File.ReadAllBytes(Path.Combine(root, "CAAssets", name));
+                var expected = Directory.EnumerateFiles(content, "*.slang", SearchOption.AllDirectories)
+                    .Select(p => Path.GetRelativePath(content, p).Replace('\\', '/')[..^6])
+                    .OrderBy(p => p, StringComparer.Ordinal).ToArray();
+                Check(Scripting.Managed.Assets.ShaderLibrarySources.TryRead(bytes, out var sources, out var error)
+                    && sources.SequenceEqual(expected), backend + " source mapping mismatch " + error);
+                Array.Fill(bytes, byte.MaxValue, bytes.Length - 16, 8);
+                Check(!Scripting.Managed.Assets.ShaderLibrarySources.TryRead(bytes, out _, out error)
+                    && error.Contains("shLib-v4"), "Invalid membership size accepted");
+                Console.WriteLine($"Gallery {backend} {digest} sources={string.Join(",", sources)}");
                 return digest;
             }).ToArray();
         }

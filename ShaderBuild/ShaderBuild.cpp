@@ -2,6 +2,8 @@
 #include <sha256.h>
 #include <ShaderLibraryMount.h>
 #include <ShaderStageName.h>
+#include <ShaderEntryValidation.h>
+#include <ShaderLayoutContract.h>
 #include <Windows.h>
 #include <algorithm>
 #include <iostream>
@@ -95,7 +97,7 @@ namespace shader_build
                 hash.add(size.data(), size.size());
                 hash.add(value.data(), value.size());
             };
-            field("shader-build-v1");
+            field("shader-build-v3");
             field(toolchain);
             field(fs::current_path().generic_string());
             field(library.root.generic_string());
@@ -113,6 +115,36 @@ namespace shader_build
             return hash.getHash();
         }
 
+        void ValidateRuntime(Artifact const& item, std::string const& name)
+        {
+            std::set<std::string> entries(item.layout.entries.begin(), item.layout.entries.end());
+            if (entries.empty() || entries.size() != item.layout.entries.size())
+                throw std::runtime_error(name + ": invalid shader layout entries");
+            size_t index = 0;
+            for (auto const& program : item.result.programs)
+            {
+                auto key = graphics_backend::ShaderStageName(program.shaderType) + ":" + program.entryPointName.c_str();
+                if (program.data.empty() || !entries.erase(key) || item.layout.entries.at(index++) != key)
+                    throw std::runtime_error(name + ": invalid shader entry " + key);
+            }
+            if (!entries.empty()) throw std::runtime_error(name + ": missing shader entry " + *entries.begin());
+            target_layout::Validate(item.layout, name);
+            size_t ranges = graphics_backend::UsesShaderBindings(item.layout)
+                ? graphics_backend::DescribeShaderBindings(item.layout).size() : 0;
+            graphics_backend::ValidateShaderEntries(item.result.m_ReflectionData.m_BindingInfo, index, ranges);
+        }
+
+        bool ValidCachedResult(Artifact const& item, std::string const& name, std::string& reason)
+        {
+            try { ValidateRuntime(item, name); }
+            catch (std::exception const& error)
+            {
+                reason = error.what();
+                return false;
+            }
+            return true;
+        }
+
         Module Resolve(IShaderCompilerManager& manager, Request const& request, Library const& library,
             std::string const& name, ShaderCompileMode mode, std::string const& toolchain)
         {
@@ -126,7 +158,8 @@ namespace shader_build
                     item.layout.target == Label(library.target) && item.macros == library.macros &&
                     item.modules == std::vector<std::string>{(library.root / name).generic_string()} &&
                     (mode == ShaderCompileMode::Runtime) == item.parameterLayout.empty() &&
-                    (mode == ShaderCompileMode::Parameters) == item.result.programs.empty())
+                    (mode == ShaderCompileMode::Parameters) == item.result.programs.empty() &&
+                    (mode == ShaderCompileMode::Parameters || ValidCachedResult(item, name, event.reason)))
                 {
                     event.hit = true;
                     event.reason = "hit";
@@ -135,12 +168,13 @@ namespace shader_build
                     std::cout << "ShaderBuild hit " << Label(library.target) << " " << name << std::endl;
                     return output;
                 }
-                event.reason = "cached artifact mismatch";
+                if (event.reason.empty()) event.reason = "cached artifact mismatch";
             }
             if (!request.cache.empty() && toolchain.empty()) event.reason = "unknown toolchain";
             try
             {
                 output = CompileOne(manager, request, library, name, mode, event.trace);
+                if (mode != ShaderCompileMode::Parameters) ValidateRuntime(output.artifact, name);
                 if (!event.trace.uncacheable.empty())
                     event.reason = event.trace.uncacheable;
                 else if (reusable)
@@ -237,16 +271,7 @@ namespace shader_build
                 throw std::runtime_error(name + ": shader source or variant mismatch");
             if (item.result.targetType != expected || item.layout.target != Label(expected))
                 throw std::runtime_error(name + ": shader target mismatch for " + Label(expected));
-            std::set<std::string> entries(item.layout.entries.begin(), item.layout.entries.end());
-            if (entries.empty() || entries.size() != item.layout.entries.size())
-                throw std::runtime_error(name + ": invalid shader layout entries");
-            for (auto const& program : item.result.programs)
-            {
-                auto key = graphics_backend::ShaderStageName(program.shaderType) + ":" + program.entryPointName.c_str();
-                if (program.data.empty() || !entries.erase(key))
-                    throw std::runtime_error(name + ": invalid shader entry " + key);
-            }
-            if (!entries.empty()) throw std::runtime_error(name + ": missing shader entry " + *entries.begin());
+            ValidateRuntime(item, name);
         }
     }
 

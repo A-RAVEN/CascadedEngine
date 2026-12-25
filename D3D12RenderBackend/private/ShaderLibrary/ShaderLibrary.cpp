@@ -22,12 +22,24 @@ namespace graphics_backend
 		}
 		return &it->second;
 	}
-	EShaderTypeFlags ShaderFileInfo::GetShaderStageUsage(uint32_t usageMask) const
+	EShaderTypeFlags ShaderFileInfo::GetShaderStageUsage(ShaderCompilerSlang::ShaderEntryUsage const& usage) const
 	{
 		EShaderTypeFlags result = 0;
-		for (uint32_t id = 0; id < entryPointToShaderProgram.size(); ++id)
+		for (size_t id = 0; id < entryPointToShaderProgram.size(); ++id)
 		{
-			if (usageMask == UINT32_MAX || (id < 32 && (usageMask & (1u << id))))
+			if (usage.Contains(id))
+			{
+				result |= ECompileShaderTypeToMask(entryPointToShaderProgram[id].shaderType);
+			}
+		}
+		return result;
+	}
+	EShaderTypeFlags ShaderFileInfo::GetSynchronizationStages(ShaderCompilerSlang::ShaderEntryUsage const& usage) const
+	{
+		EShaderTypeFlags result = 0;
+		for (size_t id = 0; id < entryPointToShaderProgram.size(); ++id)
+		{
+			if (usage.CoversForSync(id))
 			{
 				result |= ECompileShaderTypeToMask(entryPointToShaderProgram[id].shaderType);
 			}

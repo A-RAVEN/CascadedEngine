@@ -1329,7 +1329,7 @@ float4 frag(float4 pos : SV_Position) : SV_Target
         return float4(v.axes[0][2], v.axes[1][0], v.pair.weight, 1);
     return float4(v.pair.uv, v.tint.z, probe.albedo.SampleLevel(probe.linearSampler, float2(.5, .5), 0).r);
 }</code></pre></details>
-<p>在资源目录内放置如下清单。想同时编译下方两个示例，保留 <code>nativeOutput</code>。项目只有 C# 时去掉这一行即可。清单版本 2 描述生成方式，运行时的逐位置布局由 shLib-v3 库提供。</p>
+<p>在资源目录内放置如下清单。想同时编译下方两个示例，保留 <code>nativeOutput</code>。项目只有 C# 时去掉这一行即可。清单版本 2 描述生成方式，运行时的逐位置布局由 shLib-v3 及更新的库提供。</p>
 <pre><code id="typed-example-manifest">{
   "version": 2,
   "root": ".",
@@ -1461,7 +1461,7 @@ var data = new SceneColor.SceneParameters {
 using var param = binding.Create(data);
 batch.SetParam(SceneColor.SceneParameters.Name, param);</code></pre>
 <table><thead><tr><th>看到的提示</th><th>意味着什么</th><th>怎样处理</th></tr></thead><tbody>
-<tr><td>Reimport</td><td>没有可核对的布局标识。旧版 v1 库仍支持原来的按名查询。</td><td>用当前编译器重新导入项目或包，确认重新导入的 v3 库含有目标布局。</td></tr>
+<tr><td>Reimport</td><td>没有可核对的布局标识。旧版 v1 库仍支持原来的按名查询。</td><td>用当前编译器重新导入项目或包，确认重新导入的 v4 库含有目标布局。</td></tr>
 <tr><td>Regenerate</td><td>库中实际布局与 C# 的期望值不同。</td><td>先确认引用了正确的库和变体，再生成并重新编译匹配的 C#。只改着色逻辑可以沿用原结构。</td></tr>
 <tr><td>layout conflict</td><td>同一库中不同程序为同名参数块声明了不同布局。</td><td>统一声明，或为不同布局使用独立类型名并配套生成各自的调用代码。</td></tr>
 </tbody></table>
@@ -1474,11 +1474,15 @@ batch.SetParam(SceneColor.SceneParameters.Name, param);</code></pre>
 <h3 id="shader-library-check">库摘要变了，怎么判断改动是否符合预期？</h3>
 <p>先看库旁边的发布清单。它记录格式版本、目标后端和库文件的 SHA-256。开发时先确认加载的是本次导入的库，检查目标与设备是否一致。清单和文件相符只说明两者对应，固定测试工程还要和事先核准的摘要核对。</p>
 <p>以 Slang 2026.24.2 编译同一份 15 模块工程，v3 保留 v2 的四张表和程序字节，追加按模块保存的目标布局。先核对这段旧内容是否逐字节相同，再从反射结果独立重建追加的部分。换过 SDK 后，旧程序本身也可能发生变化，需要用相同版本重新对照。</p>
-<table><thead><tr><th>通用工程</th><th>v2 字节数</th><th>v3 字节数</th><th>新增描述及结尾</th></tr></thead><tbody>
-<tr><td>Vulkan</td><td>181,152</td><td>259,041</td><td>77,889 B</td></tr>
-<tr><td>D3D12</td><td>267,886</td><td>345,437</td><td>77,551 B</td></tr>
+<table><thead><tr><th>通用工程</th><th>v2 字节数</th><th>v3 字节数</th><th>v3 新增布局</th><th>v4 字节数</th><th>v4 新增入口信息</th></tr></thead><tbody>
+<tr><td>Vulkan</td><td>181,152</td><td>259,041</td><td>77,889 B</td><td>262,393</td><td>3,352 B</td></tr>
+<tr><td>D3D12</td><td>267,886</td><td>345,437</td><td>77,551 B</td><td>348,789</td><td>3,352 B</td></tr>
 </tbody></table>
 <p>这些数字只对应这个工程。自己的工程增删着色器或变更编译选项后，应按自己的输入重新导入。切勿把测试工程的摘要写进自己的清单。</p>
+
+<h3 id="shader-entry-usage">哪些入口使用了这项资源？</h3>
+<p>导入或挂载时，按模块名和字段路径查找 <code>Shader binding</code> 日志。入口从 0 开始编号，顺序以这个目标的程序表为准。例如 <code>exact:1,/2 stages=16 sync=17</code> 表示两个入口中只有第二个使用这项资源，使用阶段为片元，图同步仍覆盖顶点和片元。两个计算入口也可能分别使用不同的资源，单看阶段无法分辨。</p>
+<p>v4 在完整 v3 数据后保存入口集合。<code>exact:</code> 后面是编译器确认的入口编号，<code>conservative:all</code> 表示无法确定具体成员，按所有入口覆盖。旧库仅保存一个 32 位字段，模块超过 32 个入口时须从源文件重新导入。换库失败时原有版本继续生效。</p>
 
 <h3 id="shader-layout-inspect">同一结构放进不同缓冲，怎样查实际布局？</h3>
 <p>先选目标和模块。以下命令在仓库根运行，分别查看 Mesh3D 的两份已链接反射。不会改动已经挂载的库。</p>
@@ -1493,14 +1497,15 @@ foreach ($target in "spirv","dxil") {
 
 <h3 id="shader-mount-errors">挂载着色器库失败时，先检查什么？</h3>
 <p>挂载器依次检查清单、目标后端、库文件摘要和实际内容。每次先解决最早报出的错误。清单只有三个字段，当前编译器写出的顺序如下。</p>
-<pre><code>shLib-v3
+<pre><code>shLib-v4
 vulkan
 此处应为对应库文件的完整 SHA-256</code></pre>
 <table><thead><tr><th>诊断</th><th>含义与处理</th></tr></thead><tbody>
-<tr><td>Invalid shader manifest</td><td>未知版本，或字段有缺失、多余。挂载器接受 v1、v2 和 v3。用对应的编译器重新生成一对文件。</td></tr>
+<tr><td>Invalid shader manifest</td><td>未知版本，或字段有缺失、多余。挂载器接受 v1 至 v4。用对应的编译器重新生成一对文件。</td></tr>
 <tr><td>Manifest targets</td><td>比较当前后端和清单第二个字段，检查有没有混用 Vulkan 与 D3D12 的产物。</td></tr>
 <tr><td>SHA-256 mismatch</td><td>清单与库内容没有配对。核对发布目录并重新导入，手改目标名或摘要无法转换库格式。</td></tr>
-<tr><td>missing target layout</td><td>确认模块路径含 <code>.slang</code>，并核对库名。v1 保留按名查询，v2 还支持原有强类型布局键。需要逐位置布局时，请重新导入为 v3。</td></tr>
+<tr><td>missing target layout</td><td>确认模块路径含 <code>.slang</code>，并核对库名。v1 保留按名查询，v2 还支持原有强类型布局键。需要逐位置布局时，请重新导入为 v4。</td></tr>
+<tr><td>Legacy shader entry membership is ambiguous</td><td>旧格式无法还原高编号入口。重新编译并成对替换库文件和清单，单独修改版本号无法补全成员信息。</td></tr>
 <tr><td>Invalid serialized shader library</td><td>字节校验通过但解码失败。检查写入端的格式版本，重新构建并成对发布。</td></tr>
 </tbody></table>
 <p>要检查本次构建，可在仓库根目录运行下面的静默回归。省略 <code>--exe</code> 时默认使用 Debug。报告会显示每个后端的用例数、可见窗口和前台激活情况。</p>

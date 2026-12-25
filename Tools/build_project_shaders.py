@@ -115,7 +115,7 @@ def consume(root, work, target, request, fingerprint, receipt, assemble, selecte
         library, manifest = library_paths(work, backend)
         data, meta = library.read_bytes(), manifest.read_bytes()
         require(data and digest(data) == index.get("library") and
-                meta.decode("ascii").splitlines() == ["shLib-v3", backend.lower(), digest(data)],
+                meta.decode("ascii").splitlines() == ["shLib-v4", backend.lower(), digest(data)],
                 library, "library or manifest digest mismatch")
         files = {library.relative_to(work): data, manifest.relative_to(work): meta}
     else:

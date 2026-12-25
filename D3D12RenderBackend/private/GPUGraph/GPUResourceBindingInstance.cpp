@@ -216,7 +216,7 @@ namespace graphics_backend
 					if (entry.elementCount != range.count || entry.descTableID != range.tableOffset)
 						throw std::invalid_argument(range.path + " invalid DXIL descriptor count");
 					element.bindingInfo = entry;
-					element.usingStages = file.GetShaderStageUsage(entry.usageMask);
+					element.usingStages = file.GetSynchronizationStages(entry.usageMask);
 					element.offset = 0;
 					return;
 				}
@@ -312,7 +312,7 @@ namespace graphics_backend
 				cbufferElement.bindingInfo = bindingInfo;
 				cbufferElement.offset = offset;
 				cbufferElement.pCBufferStruct = pStruct;
-				cbufferElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
+				cbufferElement.usingStages = pShaderFileInfo->GetSynchronizationStages(bindingInfo.usageMask);
 				outCBufferBindings.push_back(std::move(cbufferElement));
 			}
 
@@ -329,7 +329,7 @@ namespace graphics_backend
 				ImageBindingElement imageElement{};
 				imageElement.bindingInfo = bindingInfo;
 				imageElement.offset = leafOffset(bindingInfo.elementCount, imageList.size(), bindingInfo.imageBindingName);
-				imageElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
+				imageElement.usingStages = pShaderFileInfo->GetSynchronizationStages(bindingInfo.usageMask);
 				imageElement.resourceUsages = bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				for (uint32_t imgID = 0; imgID < imageList.size(); ++imgID)
 				{
@@ -350,7 +350,7 @@ namespace graphics_backend
 				BufferBindingElement bufferElement{};
 				bufferElement.bindingInfo = bindingInfo;
 				bufferElement.offset = leafOffset(bindingInfo.elementCount, bufferList.size(), bindingInfo.bufferBindingName);
-				bufferElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
+				bufferElement.usingStages = pShaderFileInfo->GetSynchronizationStages(bindingInfo.usageMask);
 				bufferElement.resourceUsages = bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				for (uint32_t bufID = 0; bufID < bufferList.size(); ++bufID)
 				{
@@ -368,7 +368,7 @@ namespace graphics_backend
 				SamplerBindingElement samplerElement{};
 				samplerElement.bindingInfo = bindingInfo;
 				samplerElement.offset = leafOffset(bindingInfo.elementCount, samplerList.size(), bindingInfo.samplerBindingName);
-				samplerElement.usingStages = pShaderFileInfo->GetShaderStageUsage(bindingInfo.usageMask);
+				samplerElement.usingStages = pShaderFileInfo->GetSynchronizationStages(bindingInfo.usageMask);
 				for (uint32_t smpID = 0; smpID < samplerList.size(); ++smpID)
 				{
 					samplerElement.samplerDescriptors.push_back(samplerList[smpID]);

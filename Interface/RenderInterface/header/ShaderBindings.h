@@ -32,6 +32,8 @@ namespace graphics_backend
     using ShaderBindingPlan = std::vector<ShaderBindingRange>;
     using ShaderBindingLayout = ShaderCompilerSlang::target_layout::Layout;
     bool UsesShaderBindings(ShaderBindingLayout const& layout);
+    // Metadata queries also cover mixed roots and buffers without a native parameter binder.
+    ShaderBindingPlan DescribeShaderEntryLocations(ShaderBindingLayout const& layout);
     ShaderBindingPlan DescribeShaderBindings(ShaderBindingLayout const& layout);
     ShaderBindingPlan ResolveShaderBindings(ShaderBindingLayout const& layout,
         std::function<ShaderParameters const*(std::string const&)> const& find);

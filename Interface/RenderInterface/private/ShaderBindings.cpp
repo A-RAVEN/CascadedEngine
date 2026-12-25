@@ -90,6 +90,7 @@ namespace graphics_backend
         ShaderBindingPlan plan;
         std::string block;
         bool validateOnly = false;
+        bool locationsOnly = false;
         uint32_t resourceOffset = 0, samplerOffset = 0;
 
         void Add(tl::Node const& n, ShaderBindingKind kind, Origin base, std::vector<uint32_t> const& dims,
@@ -199,7 +200,9 @@ namespace graphics_backend
             else if (n.kind == "resource")
             {
                 if (n.resource == "texture") Add(n, ShaderBindingKind::Image, base, dims, sources);
-                else if (n.resource == "structuredBuffer") Add(n, ShaderBindingKind::Buffer, base, dims, sources);
+                else if (n.resource == "structuredBuffer" ||
+                    (locationsOnly && (n.resource == "byteAddressBuffer" || n.resource == "typedBuffer")))
+                    Add(n, ShaderBindingKind::Buffer, base, dims, sources);
                 else throw std::invalid_argument(n.path + " unsupported resource " + n.resource);
             }
         }
@@ -215,6 +218,12 @@ namespace graphics_backend
         {
             validateOnly = true;
             Visit(parameters.Layout().node, {}, {}, {const_cast<ShaderParameters&>(parameters).Root()});
+        }
+
+        ShaderBindingPlan Locations()
+        {
+            locationsOnly = true;
+            return Build({});
         }
 
         ShaderBindingPlan Build(Lookup const& find)
@@ -251,6 +260,11 @@ namespace graphics_backend
     void ValidateShaderBindingElements(ShaderParameters const& parameters)
     {
         ShaderBindingPlanBuilder(*parameters.Layout().layout).Validate(parameters);
+    }
+
+    ShaderBindingPlan DescribeShaderEntryLocations(ShaderBindingLayout const& layout)
+    {
+        return ShaderBindingPlanBuilder(layout).Locations();
     }
 
     ShaderBindingPlan DescribeShaderBindings(ShaderBindingLayout const& layout)

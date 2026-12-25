@@ -169,7 +169,7 @@
 
 ### 近期开发顺序
 
-**[全仓专项审计与整改](#全仓专项审计与整改)** RA-01～05 已归档，接下来按顺序执行 RA-06～07。GM-06C 的单布局结果只作历史样本，通用共页以 RA-02 的验收为准。
+**[全仓专项审计与整改](#全仓专项审计与整改)** RA-01～06 已归档，接下来执行 RA-07。GM-06C 的单布局结果只作历史样本，通用共页以 RA-02 的验收为准。
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。接下来按 [MAT-07 审计后续](#mat-07-审计后续) 的顺序，先解决快照关停和上传失败，再优化句柄分配及 D3D12 暂存页。
 
@@ -192,7 +192,7 @@
 | P0 | [RA-03 Vulkan 录制失败传播与状态发布](../openspec/changes/archive/2026-12-25-propagate-vulkan-graph-recording-failures/proposal.md) | B01 | 已归档。Vulkan 必要录制失败中止整图。首段、后段故障零提交，同设备恢复通过。真实部分提交单独保留已接受前缀。 |
 | P0 | [RA-04 模块初始化中断后的安全析构](../openspec/changes/archive/2026-12-25-guard-partial-module-teardown/proposal.md) | B02 | 已归档。实际创建的实例按逆注册序释放。登记与链接中断、真实 DLL 卸载和双后端退出均已验证。 |
 | P0 | [RA-05 核清并保持批写的可观察顺序](../openspec/changes/archive/2026-12-25-preserve-batched-file-write-order/proposal.md) | B03 | 已归档。同批按接受顺序覆盖，保留失败重试和条件替换。三种运行条件各通过 126 组序列。 |
-| P0 | [RA-06 消除 Shader 入口集合的位宽截断](../openspec/changes/scale-shader-entry-membership/proposal.md) | B04 | 防止高编号入口错误关联。 |
+| P0 | [RA-06 消除 Shader 入口集合的位宽截断](../openspec/changes/archive/2026-12-25-scale-shader-entry-membership/proposal.md) | B04 | 已归档。双端保留跨字入口集合，同步维持保守覆盖。shLib-v4 保留 v3 前缀，旧高入口库须重建。实测 67 和 99 入口、双端挂载、换代与缓存。 |
 | P0 | [RA-07 统一场景错误语义并核验真实提交](../openspec/changes/verify-scene-failure-submissions/proposal.md) | A06、A07 | 恢复场景失败路径的验收依据。 |
 | P1 | [RA-08 用完整身份区分夹具、工厂和真实绑定](../openspec/changes/classify-binding-slots-by-identity/proposal.md) | A04、A05 | 先修正生成物检查，再推进 RA-09～11。 |
 | P1 | [RA-09 值类工厂与图重放共用显式通道](../openspec/changes/bind-value-channels-explicitly/proposal.md) | A03 | 消除声明调序引起的静默错解码。 |
@@ -225,7 +225,7 @@
 | B01 | 本机复现，已修复 | 工程问题 | **Vulkan 同步图可能漏画但报告成功**　帧缓冲创建失败可在其余工作提交后仍发布状态。 | RA-03 |
 | B02 | 确认，已修复 | 工程问题 | **模块初始化中断时的析构越界**　未链接时按工厂数索引较短的实例数组。 | RA-04 |
 | B03 | 本机复现，已修复 | 工程问题 | **批写覆盖顺序**　旧版重叠写 A、B、XY 产生 AXB，现按顺序写得 AXY。 | RA-05 |
-| B04 | 静态反例 | 工程问题 | **Shader 入口位图位宽**　入口 32 起存在越界移位，查询后还强制标记使用。核对保守覆盖语义，尚未实跑高编号入口。 | RA-06 |
+| B04 | 静态反例，已修复 | 工程问题 | **Shader 入口位图位宽**　原版入口 32 起存在越界移位，查询后还强制标记使用。已移除强制全选，双端复核 332 个程序和 20 组反射关系，精确成员与同步覆盖分离。 | RA-06 |
 | B05 | 条件反例 | 工程问题 | **GetMonitor 匹配过宽**　同名其他接口也会被注入 GetMonitorCount。 | RA-10 |
 | B06 | 契约冲突 | 工程问题 | **回调异常上报契约不一致**　主规范要求下一次主线程调用，GetWindowCount 等路径不转移异常。 | RA-10 |
 | B07 | 确认 | 工程问题 | **公开接口含测试专用入口**　RunTestCode 和 GetInterfaceApiForTest 混入通用公开接口。 | RA-11 |

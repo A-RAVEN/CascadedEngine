@@ -148,7 +148,7 @@ namespace shader_object_tests
 			if (!compile || !compile(compiler, (root / "src").string().c_str(), assets.string().c_str()))
 				throw std::runtime_error("Failed to compile TestShaderObjects modules");
 			auto file = assets / (vulkan ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
-			CheckShaderLibraryVersion(file, "shLib-v3");
+			CheckShaderLibraryVersion(file, "shLib-v4");
 			for (auto library : {"Shared", "Other"})
 			{
 				auto result = mounts.MountShaderLibrary(library, file, ShaderManifestPath(file));

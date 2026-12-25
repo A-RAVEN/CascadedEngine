@@ -127,6 +127,8 @@ CODEGEN_ANNOTATED = [
     ("Interface/ShaderCompiler/header/Compiler.h", "ShaderTextureData", "ShaderCompilerSlang"),
     ("Interface/ShaderCompiler/header/Compiler.h", "SubStructReference", "ShaderCompilerSlang"),
     ("Interface/ShaderCompiler/header/Compiler.h", "ShaderStructData", "ShaderCompilerSlang"),
+    ("Interface/ShaderCompiler/header/Compiler.h", "ShaderEntryUsage", "ShaderCompilerSlang"),
+    ("Interface/ShaderCompiler/header/Compiler.h", "ShaderRangeUsage", "ShaderCompilerSlang"),
     ("Interface/ShaderCompiler/header/Compiler.h", "ShaderResourceBinding", "ShaderCompilerSlang"),
     ("Interface/ShaderCompiler/header/Compiler.h", "ShaderBindingHierarchy", "ShaderCompilerSlang"),
     ("Interface/ShaderCompiler/header/Compiler.h", "ShaderSpaceResourceStats", "ShaderCompilerSlang"),

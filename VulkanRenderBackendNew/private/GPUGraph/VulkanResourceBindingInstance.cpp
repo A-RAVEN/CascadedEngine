@@ -190,8 +190,10 @@ namespace graphics_backend
 
 			using Type = ShaderCompilerSlang::EShaderResourceType;
 			using Access = ShaderCompilerSlang::EShaderResourceAccess;
+			size_t rangeIndex = 0;
 			for (auto& range : plan)
 			{
+				auto const& members = p_ShaderFileInfo->reflectionData.m_BindingInfo.m_NativeUsage.ranges.at(rangeIndex++);
 				auto usage = range.writable ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource;
 				auto access = range.writable ? Access::eReadWrite : Access::eReadOnly;
 				auto name = range.path.c_str();
@@ -201,7 +203,7 @@ namespace graphics_backend
 					for (uint32_t i = 0; i < range.count; ++i)
 					{
 						auto& cbuffer = m_CBufferBindings.emplace_back();
-						cbuffer.bindingInfo = {range.space, range.count, range.slot, UINT32_MAX, name};
+						cbuffer.bindingInfo = {range.space, range.count, range.slot, members, name};
 						cbuffer.offset = i;
 						cbuffer.ownedSource = castl::make_shared<PackedConstants>(range, std::move(range.elements[i]));
 						cbuffer.source = cbuffer.ownedSource.get();
@@ -211,7 +213,7 @@ namespace graphics_backend
 				{
 					auto& image = m_ImageBindings.emplace_back();
 					image.bindingInfo = {range.writable ? Type::eRWTexture : Type::eTexture, access,
-						range.space, range.count, range.slot, UINT32_MAX, name};
+						range.space, range.count, range.slot, members, name};
 					image.resourceUsages = usage;
 					image.bindings.reserve(range.count);
 					for (auto const& value : range.elements)
@@ -222,7 +224,7 @@ namespace graphics_backend
 				{
 					auto& buffer = m_BufferBindings.emplace_back();
 					buffer.bindingInfo = {range.writable ? Type::eRWStructuredBuffer : Type::eStructuredBuffer, access,
-						range.space, range.count, range.slot, UINT32_MAX, name};
+						range.space, range.count, range.slot, members, name};
 					buffer.resourceUsages = usage;
 					buffer.bindings.reserve(range.count);
 					for (auto const& value : range.elements) buffer.bindings.push_back(value.buffer);
@@ -231,7 +233,7 @@ namespace graphics_backend
 				case ShaderBindingKind::Sampler:
 				{
 					auto& sampler = m_SamplerBindings.emplace_back();
-					sampler.bindingInfo = {range.space, range.count, range.slot, UINT32_MAX, name};
+					sampler.bindingInfo = {range.space, range.count, range.slot, members, name};
 					sampler.samplerDescriptors.reserve(range.count);
 					for (auto const& value : range.elements) sampler.samplerDescriptors.push_back(value.sampler);
 					break;
@@ -387,20 +389,20 @@ namespace graphics_backend
 			cbuffer.gpuBufferResourceId = cbufferManager.GetResourceId(cbuffer.source);
 			if (!cbuffer.gpuBufferResourceId)
 				throw std::invalid_argument(std::string(cbuffer.bindingInfo.cbufferStructName.c_str()) + " missing uniform allocation");
-			cbuffer.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(cbuffer.bindingInfo.usageMask));
+			cbuffer.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetSynchronizationStages(cbuffer.bindingInfo.usageMask));
 		}
 
 		// Check views when staging the writes below, after graph allocation
 		// and aliasing. Never allocate a fallback resource here.
 		for (auto& image : m_ImageBindings)
-			image.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(image.bindingInfo.usageMask));
+			image.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetSynchronizationStages(image.bindingInfo.usageMask));
 		for (auto& buffer : m_BufferBindings)
-			buffer.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(buffer.bindingInfo.usageMask));
+			buffer.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetSynchronizationStages(buffer.bindingInfo.usageMask));
 
 		// 3.5: Set usingStages for sampler bindings
 		for (auto& sampler : m_SamplerBindings)
 		{
-			sampler.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetShaderStageUsage(sampler.bindingInfo.usageMask));
+			sampler.usingStages = ToShaderStageFlags(p_ShaderFileInfo->GetSynchronizationStages(sampler.bindingInfo.usageMask));
 		}
 	}
 

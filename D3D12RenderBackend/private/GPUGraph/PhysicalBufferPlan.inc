@@ -41,7 +41,7 @@ namespace physical_buffer
 			for (auto const& element : instance.GetBindingInfo().bufferBindings)
 			{
 				auto const& info = element.bindingInfo;
-				auto stages = info.usageMask == UINT32_MAX ? element.usingStages & mask : element.usingStages;
+				auto stages = element.usingStages & mask;
 				ResourceState state{ info.accessType, stages, element.resourceUsages, queue, false };
 				if (state.NotUsed()) continue;
 				Expand(element, state);

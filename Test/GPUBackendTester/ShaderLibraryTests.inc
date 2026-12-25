@@ -95,14 +95,14 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 	};
 	if (digest.size() != 64) throw std::runtime_error("Missing mounted SHA-256");
 	auto const target = std::string(ctx.backendName.c_str());
-	auto const headerPrefix = "shLib-v3 " + target + " ";
-	CheckShaderLibraryVersion(red, "shLib-v3");
+	auto const headerPrefix = "shLib-v4 " + target + " ";
+	CheckShaderLibraryVersion(red, "shLib-v4");
 	auto changed = digest;
 	changed[0] = changed[0] == '0' ? '1' : '0';
 	rejectHeader("Version", "shLib-unknown " + target + " " + digest, "Invalid shader manifest");
 	rejectHeader("ShortHeader", headerPrefix, "Invalid shader manifest");
 	rejectHeader("LongHeader", headerPrefix + digest + " extra", "Invalid shader manifest");
-	rejectHeader("Target", (vulkan ? "shLib-v3 d3d12 " : "shLib-v3 vulkan ") + digest, "Manifest targets");
+	rejectHeader("Target", (vulkan ? "shLib-v4 d3d12 " : "shLib-v4 vulkan ") + digest, "Manifest targets");
 	rejectHeader("Digest", headerPrefix + changed, "SHA-256 mismatch");
 	wchar_t executable[MAX_PATH]{};
 	GetModuleFileNameW(nullptr, executable, MAX_PATH);
@@ -119,6 +119,53 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 	std::ofstream(root / "Red/src/Broken.slang") << "this module is broken";
 	if (build("Red") || HashFileHex(red) != previous || HashFileHex(manifest) != previousManifest)
 		throw std::runtime_error("Failed compilation modified a published artifact");
+
+	if (auto const* fixtures = std::getenv("CASCADED_ENTRY_FIXTURES"))
+	{
+		auto file = [&](char const* kind) { return fs::path(fixtures) / kind / "assets" / fileName; };
+		std::string const library = "ManyEntries";
+		auto real = file("real");
+		auto synthetic = file("synthetic");
+		CA_LOG("Entry fixture real");
+		auto original = mount(library, real);
+		auto generation = mounts.AcquireShaderLibrary(library);
+		auto checkActive = [&] {
+			if (!generation || !generation->Current() || generation != mounts.AcquireShaderLibrary(library) ||
+				mounts.RequireTargetLayout(library, "Heat.slang").entries.at(64) != "fragment:sampleHeat64" ||
+				mounts.RequireTargetLayout(library, "Particles.slang").entries.at(66) != "compute:particle66")
+				throw std::runtime_error("Lost high-entry shader library");
+		};
+		checkActive();
+		auto rejectVersion = [&](char const* kind, std::string_view why) {
+			auto candidate = file(kind);
+			auto result = mounts.ReplaceShaderLibrary(library, generation, candidate, ShaderManifestPath(candidate));
+			if (result || result.error.find(why) == std::string::npos)
+				throw std::runtime_error(std::string("Incorrect replacement result ") + kind + ": " + result.error);
+			checkActive();
+			CA_LOG("Entry rejection {} {}", kind, result.error);
+		};
+		rejectVersion("legacy", "Reimport shader sources");
+		rejectVersion("tail", "Invalid serialized shader library");
+		rejectVersion("offset", "Invalid serialized shader library");
+		rejectVersion("count", "Invalid serialized shader library");
+		rejectVersion("kind", "Invalid serialized shader library");
+		rejectVersion("copy", "Inconsistent shader descriptor membership");
+		rejectVersion("order", "Invalid shader layout entry order");
+		auto replace = [&](fs::path const& candidate, std::string const& expected) {
+			auto result = mounts.ReplaceShaderLibrary(library, generation, candidate, ShaderManifestPath(candidate));
+			if (!result || result.digest != expected || generation->Current())
+				throw std::runtime_error("High-entry replacement failed: " + result.error);
+			generation = mounts.AcquireShaderLibrary(library);
+			checkActive();
+		};
+		CA_LOG("Entry fixture synthetic");
+		replace(synthetic, HashFileHex(synthetic));
+		CA_LOG("Entry fixture restored");
+		replace(real, original);
+		CA_LOG("Entry fixture layers");
+		mount("LayeredEntries", file("layers"));
+		CA_LOG("Entry fixture finished");
+	}
 
 	if (auto const* fixtures = std::getenv("CASCADED_LAYOUT_FIXTURES"))
 	{
@@ -159,6 +206,8 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 			throw std::runtime_error(library + ": missing layout did not require reimport");
 		}
 		CheckMeshTargetLayout(mounts.RequireTargetLayout("MeshV3", scene), vulkan);
+		mountMesh("MeshV4", "v4mesh", "shLib-v4", meshKey);
+		CheckMeshTargetLayout(mounts.RequireTargetLayout("MeshV4", scene), vulkan);
 
 		// Damage the extension only. Rehash each copy so a
 		// checksum failure cannot stand in for a structural rejection.

@@ -560,7 +560,7 @@ namespace graphics_backend
 			// Native layouts cover the whole module. A compute queue cannot
 			// synchronize the graphics stages of a mixed-entry module.
 			auto stages = [&](auto const& element) {
-				return element.bindingInfo.usageMask == UINT32_MAX ? element.usingStages & passStages : element.usingStages;
+				return element.usingStages & passStages;
 			};
 			for (auto pair : passLocalBindingInstances)
 			{

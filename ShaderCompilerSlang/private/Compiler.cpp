@@ -18,6 +18,8 @@
 #include "LinkedTargetLayout.h"
 #include "DependencyFileSystem.h"
 #include <ShaderSpirv.h>
+#include <ShaderBindings.h>
+#include <ShaderEntryValidation.h>
 #define CA_IMPLEMENT_MODULE 1
 #include <CACore/CAModuleImplementation.h>
 #include "ToolchainIdentity.h"
@@ -768,45 +770,87 @@ namespace ShaderCompilerSlang
 			return CANAME("__RootType");
 		}
 
-		uint32_t  CollectResourceUsage(SlangParameterCategory category
-			, SpaceAndBinding const& bindings
-			, castl::vector<slang::IMetadata*> const& metaDatas)
+		struct EntryMetadata
 		{
-			uint32_t usage = 0;
-			for (uint32_t metaID = 0; metaID < metaDatas.size(); ++metaID)
-			{
-				auto metaData = metaDatas[metaID];
-				bool used;
-				metaData->isParameterLocationUsed(
-					category
-					, bindings.space, bindings.offset, used);
-				used = true;
-				if (used)
-				{
-					usage |= (1 << metaID);
-				}
-			}
-			return usage;
-		}
+			EShaderTargetType target;
+			castl::vector<slang::IMetadata*> entries;
 
-		castl::string LogUsage(uint32_t usageBits)
-		{
-			castl::string usages = "Usages:";
-			for (uint32_t id = 0; id < 32; ++id)
+			ShaderEntryUsage Collect(ParameterCategory category, uint32_t space, uint32_t first, uint32_t count) const
 			{
-				if (usageBits & (1 << id))
+				if (target == EShaderTargetType::eSpirV)
 				{
-					usages += castl::to_string(id) + "; ";
+					category = ParameterCategory::DescriptorTableSlot;
+					count = 1; // One binding for the entire descriptor array.
 				}
+				if (!count || first > UINT32_MAX - (count - 1))
+					throw std::invalid_argument("Invalid shader register range");
+				auto usage = ShaderEntryUsage::Exact(entries.size());
+				for (size_t i = 0; i < entries.size(); ++i)
+				{
+					for (uint32_t offset = 0; offset < count; ++offset)
+					{
+						bool used = false;
+						if (SLANG_FAILED(entries[i]->isParameterLocationUsed(
+							static_cast<SlangParameterCategory>(category), space, first + offset, used)))
+							return ShaderEntryUsage::Conservative(entries.size());
+						if (used)
+						{
+							usage.Include(i);
+							break;
+						}
+					}
+				}
+				return usage;
 			}
-			return usages;
-		}
+
+			void CollectRanges(ShaderBindingInfo& info, target_layout::Layout const& layout, slang::ProgramLayout* program) const
+			{
+				using namespace graphics_backend;
+				using Key = std::pair<std::string, ShaderBindingKind>;
+				std::map<Key, ShaderEntryUsage> byPath;
+				bool native = UsesShaderBindings(layout);
+				for (auto const& range : DescribeShaderEntryLocations(layout))
+				{
+					auto category = range.kind == ShaderBindingKind::Constant ? ParameterCategory::ConstantBuffer :
+						range.kind == ShaderBindingKind::Sampler ? ParameterCategory::SamplerState :
+						range.writable ? ParameterCategory::UnorderedAccess : ParameterCategory::ShaderResource;
+					auto usage = Collect(category, range.space, range.slot, range.count);
+					CA_LOG("Shader range {} {}", range.path, usage.Describe());
+					if (native) info.m_NativeUsage.ranges.push_back(usage);
+
+					// Linked paths mark array and container edges explicitly.
+					auto path = range.path;
+					for (std::string_view edge : {"->", "[]"})
+						for (auto i = path.find(edge); i != path.npos; i = path.find(edge, i))
+							path.erase(i, edge.size());
+					if (!byPath.emplace(Key{path, range.kind}, std::move(usage)).second)
+						throw std::runtime_error("Ambiguous shader binding path " + path);
+				}
+
+				VisitShaderEntryUsage(info, [&](auto const& path, ShaderBindingKind kind, ShaderEntryUsage& usage) {
+					auto it = byPath.find({path, kind});
+					if (it != byPath.end()) usage = it->second;
+					else if (path.empty() && kind == ShaderBindingKind::Constant && program->getGlobalConstantBufferSize())
+					{
+						// Loose values share Slang's implicit globals buffer. It is
+						// not a named block in the linked layout.
+						auto category = target == EShaderTargetType::eSpirV ?
+							ParameterCategory::DescriptorTableSlot : ParameterCategory::ConstantBuffer;
+						auto space = program->getGlobalParamsVarLayout()->getBindingSpace(static_cast<SlangParameterCategory>(category));
+						auto slot = program->getGlobalConstantBufferBinding();
+						usage = space <= UINT32_MAX && slot <= UINT32_MAX ?
+							Collect(category, uint32_t(space), uint32_t(slot), 1) : ShaderEntryUsage::Conservative(entries.size());
+					}
+					else usage = ShaderEntryUsage::Conservative(entries.size());
+					CA_LOG("Shader hierarchy {} kind={} {}", path, uint32_t(kind), usage.Describe());
+				});
+			}
+		};
 
 		void ReflectConstantBufferBindings(ShaderBindingInfo& bindingInfo
 			, VariableLayoutReflection* variable
 			, AccessPath accessPath
-			, int32_t parentHierarchyID
-			, castl::vector<slang::IMetadata*> const& metaDatas)
+			, int32_t parentHierarchyID)
 		{
 			AccessPathNode newNode = accessPath.NewNode(variable);
 			cacore::NameHash name = variable->getName();
@@ -825,10 +869,6 @@ namespace ShaderCompilerSlang
 	
 
 				cacore::NameHash typeName = GetFullTypeName(elementTypeLayout);
-				if (typeName == CANAME("ImguiContext"))
-				{
-					CA_LOG(" Found!");
-				}
 				if (parentHierarchyID == -1)
 				{
 					name = RootName();
@@ -857,13 +897,11 @@ namespace ShaderCompilerSlang
 							currentHierarchy.m_SelfUniformBufferID = bindings.offset;
 							currentHierarchy.m_SelfUniformSpaceID = bindings.space;
 
-							currentHierarchy.m_SelfUniformUsage = CollectResourceUsage((SlangParameterCategory)cbufferCategory, bindings, metaDatas);
 							auto& spaceInfo = bindingInfo.EnsureSpaceInfo(bindings.space, currentHierarchyID);
 							spaceInfo.m_ResourceStats.m_CBufferBindings.push_back({ bindings.offset, elementCount, stride });
 							spaceInfo.m_ResourceStats.m_TotalBindingCount++;
 							spaceInfo.m_ResourceStats.m_CBufferCount += elementCount;
 							CA_LOG("[{}]{} uniformBuffer space: {} binding: {} stride: {} arrayLength: {} category: {}", typeName, bindings.name, bindings.space, bindings.offset, stride, elementCount, GetCategoryName(cbufferCategory));
-							CA_LOG("ConstBuffer [{}] {}", typeName, LogUsage(currentHierarchy.m_SelfUniformUsage));
 						}
 					}
 				}
@@ -878,7 +916,7 @@ namespace ShaderCompilerSlang
 					for (uint32_t i = 0; i < fieldCount; i++)
 					{
 						slang::VariableLayoutReflection* field = elementTypeLayout->getFieldByIndex(i);
-						ReflectBindings(bindingInfo, field, accessPath, currentHierarchyID, metaDatas);
+						ReflectBindings(bindingInfo, field, accessPath, currentHierarchyID);
 					}
 				}
 			}
@@ -886,8 +924,7 @@ namespace ShaderCompilerSlang
 
 		void ReflectBindings(ShaderBindingInfo& bindingInfo
 			, VariableLayoutReflection* variable, AccessPath accessPath
-			, int32_t parentHierarchyID
-			, castl::vector<slang::IMetadata*> const& metaDatas)
+			, int32_t parentHierarchyID)
 		{
 
 			slang::TypeLayoutReflection* typeLayout = GetTypeLayoutNonArray(variable);
@@ -895,7 +932,7 @@ namespace ShaderCompilerSlang
 
 			if (kind == slang::TypeReflection::Kind::ConstantBuffer || kind == slang::TypeReflection::Kind::ParameterBlock)
 			{
-				ReflectConstantBufferBindings(bindingInfo, variable, accessPath, parentHierarchyID, metaDatas);
+				ReflectConstantBufferBindings(bindingInfo, variable, accessPath, parentHierarchyID);
 				return;
 			}
 
@@ -926,7 +963,7 @@ namespace ShaderCompilerSlang
 				for (uint32_t i = 0; i < fieldCount; i++)
 				{
 					slang::VariableLayoutReflection* field = typeLayout->getFieldByIndex(i);
-					ReflectBindings(bindingInfo, field, accessPath, currentHierarchyID, metaDatas);
+					ReflectBindings(bindingInfo, field, accessPath, currentHierarchyID);
 				}
 			}
 			else if (kind == slang::TypeReflection::Kind::Resource
@@ -934,7 +971,6 @@ namespace ShaderCompilerSlang
 			{
 				slang::BindingType bindingType = typeLayout->getBindingRangeType(0);
 				SlangResourceAccess resourceAccess = typeLayout->getResourceAccess();
-				//CA_BREAK_IF(name == CANAME("IMGUITextureSampler"));
 				auto bindings = accessPath.GetLeafSpaceAndBinding();
 				auto& parentHierarchy = bindingInfo.GetHierarchy(parentHierarchyID);
 				auto& spaceInfo = bindingInfo.EnsureSpaceInfo(bindings.space, parentHierarchyID);
@@ -946,8 +982,6 @@ namespace ShaderCompilerSlang
 				newBinding.m_BindingSpace = bindings.space;
 				newBinding.m_BindingID = bindings.offset;
 				newBinding.m_Access = TranslateSlangResourceAccess(resourceAccess);
-				newBinding.m_Usage = CollectResourceUsage((SlangParameterCategory)variableCategory, bindings, metaDatas);
-				CA_LOG("Resource[{}] Usage Mask{}", name, newBinding.m_Usage);
 
 				switch (bindingType)
 				{
@@ -999,7 +1033,6 @@ namespace ShaderCompilerSlang
 					break;
 				}
 
-				CA_LOG(" {}", LogUsage(newBinding.m_Usage));
 
 				parentHierarchy.m_Bindings.push_back(newBinding);
 			}
@@ -1680,11 +1713,12 @@ namespace ShaderCompilerSlang
 					auto globalParamVarLayout = layout->getGlobalParamsVarLayout();
 
 					ReflectRootTypeLayouts(reflectionData, globalParamVarLayout, RootName());
+					EntryMetadata metadata{outputTargetResult.targetType, std::move(entryPointMetaDatas)};
 					ReflectBindings(reflectionData.m_BindingInfo
 						, globalParamVarLayout
 						, accessPath
-						, -1
-						, entryPointMetaDatas);
+						, -1);
+					metadata.CollectRanges(reflectionData.m_BindingInfo, artifact.layout, layout);
 				}
 
 

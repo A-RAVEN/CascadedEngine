@@ -1,4 +1,4 @@
-"""Independently reconstruct and verify shLib-v3 against the same-SDK v2 assets."""
+"""Independently reconstruct and verify shLib-v4 and its shLib-v3 prefix against the same-SDK v2 assets."""
 
 import argparse
 import hashlib
@@ -151,7 +151,68 @@ def validate(layout, target, module):
         paths.add(path)
 
 
+def membership(payload):
+    """Decode CodeGen's little-endian membership side table independently."""
+    check(len(payload) >= 32 and payload.endswith(b"CAEU0001"), "missing entry footer")
+    start = len(payload) - 16 - int.from_bytes(payload[-16:-8], "little")
+    check(start >= 16 and payload[start - 8:start] == TAG, "invalid entry boundary")
+    end = start - 16 - int.from_bytes(payload[start - 16:start - 8], "little")
+    records, cursor, last = [], start, 0
+
+    def read(fmt):
+        nonlocal cursor
+        values = struct.unpack_from("<" + fmt, payload, cursor)
+        cursor += struct.calcsize("<" + fmt)
+        check(cursor <= len(payload) - 16, "entry overrun")
+        return values
+
+    def entry():
+        here = cursor
+        kind, count, length = read("IIQ")
+        check((kind == 0 and not count and not length) or
+              (kind == 1 and count and length == (count + 31) // 32) or
+              (kind == 2 and count and not length), f"invalid entry at {here}")
+        check(length <= (len(payload) - cursor) // 4, here)
+        words = read(str(length) + "I")
+        if words and count % 32:
+            check(not words[-1] >> (count % 32), "nonzero tail")
+        return here, kind, count, words
+
+    while cursor < len(payload) - 16:
+        offset, tag = read("QI")
+        check(last <= offset <= end and tag in (1, 2), (last, offset, end, tag))
+        if tag == 1:
+            values = [entry()]
+            last = offset + 4
+            check(last <= end and int.from_bytes(payload[offset:last], "little") ==
+                  (1 << min(values[0][2], 32)) - 1, "wrong v3 projection")
+        else:
+            length, = read("Q")
+            check(length <= (len(payload) - cursor) // 16, "oversized ranges")
+            values = [entry() for _ in range(length)]
+            check(all(item[1] for item in values), "absent descriptor")
+            last = offset
+        records.append((offset, tag, values))
+    check(cursor == len(payload) - 16 and records, "incomplete entry table")
+    return payload[:start], records
+
+
+def encode_membership(records):
+    block = bytearray()
+    for offset, tag, values in records:
+        block.extend(struct.pack("<QI", offset, tag))
+        if tag == 2:
+            block.extend(struct.pack("<Q", len(values)))
+        for _, kind, count, words in values:
+            block.extend(struct.pack("<IIQ", kind, count, len(words)))
+            for word in words:
+                block.extend(struct.pack("<I", word))
+    return block + struct.pack("<Q", len(block)) + b"CAEU0001"
+
+
 def decode_library(payload, target):
+    if payload.endswith(b"CAEU0001"):
+        payload, _ = membership(payload)
     check(len(payload) >= 24 and payload.endswith(TAG), "missing CALT0001")
     size = int.from_bytes(payload[-16:-8], "little")
     start = len(payload) - size - 16
@@ -169,7 +230,7 @@ def decode_library(payload, target):
     return payload[:start], modules
 
 
-def artifact(assets, backend, version=3):
+def artifact(assets, backend, version=4):
     filename = backend + "ShaderLibrary.shLib"
     library = assets / filename
     manifest = assets.with_name(assets.name + ".shader-manifests") / (filename + ".manifest")
@@ -213,7 +274,18 @@ def prepare(root, binary):
                 else:
                     shutil.copyfile(parent / name, dest)
         for folder, content in (("v3", ROOT / "CAResources"), ("v3mesh", SCENE)):
-            invoke(binary, binary.parent / (backend + "RenderBackend.dll"), content, root / folder / "assets")
+            assets = root / folder.replace("v3", "v4") / "assets"
+            invoke(binary, binary.parent / (backend + "RenderBackend.dll"), content, assets)
+            payload, _ = artifact(assets, backend)
+            prefix, _ = membership(payload)
+            # Keep genuine old-reader fixtures separate from the full current library.
+            filename = backend + "ShaderLibrary.shLib"
+            file = root / folder / "assets" / filename
+            meta = root / folder / "assets.shader-manifests" / (filename + ".manifest")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            meta.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(prefix)
+            meta.write_text(f"shLib-v3\n{backend.lower()}\n{hashlib.sha256(prefix).hexdigest()}\n", encoding="ascii")
 
 
 def verify_baselines(root, binary):
@@ -226,7 +298,11 @@ def verify_baselines(root, binary):
                 old, _ = artifact(root / ("v2" + suffix) / "assets", backend, 2)
                 check(hashlib.sha256(old).hexdigest() == BASELINES["v2" + suffix][backend],
                       f"{backend} {content}: unexpected v2 baseline")
-                payload, _ = artifact(root / ("v3" + suffix) / "assets", backend)
+                payload, _ = artifact(root / ("v3" + suffix) / "assets", backend, 3)
+                current, _ = artifact(root / ("v4" + suffix) / "assets", backend)
+                historical, records = membership(current)
+                check(historical == payload, f"{backend}: v3 prefix mismatch")
+                check(sum(tag == 2 for _, tag, _ in records) == expected, "missing module memberships")
                 prefix, modules = decode_library(payload, target)
                 check(prefix == old, f"{backend} {content}: v2 tables or programs changed")
                 check(sorted(modules) == names, f"{backend} {content}: wrong module set {list(modules)}")
@@ -244,6 +320,8 @@ def verify_baselines(root, binary):
                         check_scene_nodes(modules[name])
                 rebuilt = old + extension(reflected)
                 check(payload == rebuilt, f"{backend} {content}: reconstruction mismatch")
+                check(current == rebuilt + encode_membership(records), f"{backend}: invalid v4 reconstruction")
+                print(backend, content, "v4 sha256=" + hashlib.sha256(current).hexdigest(), "records=", len(records))
                 print(backend, content, f"modules={len(names)} v2={len(old)} v3={len(rebuilt)}",
                       "reconstructed sha256=" + hashlib.sha256(rebuilt).hexdigest())
 
@@ -252,7 +330,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT / "out/s6")
     parser.add_argument("--bin", type=Path, default=DEFAULT_BIN)
-    parser.add_argument("--prepare", action="store_true", help="Stage historical libraries and compile fresh v3 assets")
+    parser.add_argument("--prepare", action="store_true", help="Stage historical libraries and compile fresh v4 assets and stage their v3 prefixes")
     args = parser.parse_args()
     binary = args.bin.resolve() / "ShaderLibraryCompiler.exe"
     if args.prepare:

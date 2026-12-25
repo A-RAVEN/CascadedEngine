@@ -1,5 +1,6 @@
 #pragma once
 #include <Common.h>
+#include <stdexcept>
 #include <ShaderTargetLayout.h>
 #include <CASTL/CASharedPtr.h>
 #include <CASTL/CAUnorderedMap.h>
@@ -194,6 +195,75 @@ namespace ShaderCompilerSlang
 		}
 	};
 
+	// Indices refer to the program sequence of one compiled target. Descriptor
+	// synchronization may conservatively cover more stages than these members.
+	enum class EntryUsageKind : uint32_t { Unbound, Exact, Conservative, Legacy };
+
+	CA_REFLECT(serializable)
+	struct ShaderEntryUsage
+	{
+		EntryUsageKind kind = EntryUsageKind::Unbound;
+		uint32_t count = 0;
+		castl::vector<uint32_t> words;
+
+		static ShaderEntryUsage Exact(size_t size)
+		{
+			if (size > UINT32_MAX) throw std::length_error("Too many shader programs");
+			ShaderEntryUsage usage{EntryUsageKind::Exact, static_cast<uint32_t>(size)};
+			usage.words.resize(size / 32 + (size % 32 != 0));
+			return usage;
+		}
+
+		static ShaderEntryUsage Conservative(size_t size)
+		{
+			if (size > UINT32_MAX) throw std::length_error("Too many shader programs");
+			return {EntryUsageKind::Conservative, static_cast<uint32_t>(size)};
+		}
+
+		void Include(size_t index)
+		{
+			if (kind != EntryUsageKind::Exact || index >= count)
+				throw std::out_of_range("Invalid shader entry index");
+			words.at(index / 32) |= uint32_t{1} << (index % 32);
+		}
+
+		bool Contains(size_t index) const
+		{
+			return index < count && (kind == EntryUsageKind::Conservative ||
+				(words.at(index / 32) & (uint32_t{1} << (index % 32))) != 0);
+		}
+
+		// Bound descriptors retain module-wide synchronization even when unused.
+		bool CoversForSync(size_t index) const { return index < count; }
+
+		bool Valid(size_t programs) const
+		{
+			if (count != programs || !count) return false;
+			if (kind == EntryUsageKind::Conservative) return words.empty();
+			if (kind != EntryUsageKind::Exact && kind != EntryUsageKind::Legacy) return false;
+			return words.size() == count / 32 + (count % 32 != 0) &&
+				(count % 32 == 0 || (words.back() >> (count % 32)) == 0);
+		}
+
+		castl::string Describe() const
+		{
+			if (kind == EntryUsageKind::Unbound) return "unbound";
+			if (kind == EntryUsageKind::Conservative) return "conservative:all/" + std::to_string(count);
+			castl::string result = kind == EntryUsageKind::Exact ? "exact:" : "legacy:";
+			for (size_t i = 0; i < count; ++i)
+				if (Contains(i)) result += std::to_string(i) + ",";
+			return result + "/" + std::to_string(count);
+		}
+	};
+
+	// Parallel to the target's canonical descriptor plan, including nested
+	// arrays. Old libraries do not have this table.
+	CA_REFLECT(serializable)
+	struct ShaderRangeUsage
+	{
+		castl::vector<ShaderEntryUsage> ranges;
+	};
+
 	//对应到实际的Resource，比如Buffer，Texture，Sampler
 	CA_REFLECT(serializable)
 	struct ShaderResourceBinding
@@ -205,7 +275,7 @@ namespace ShaderCompilerSlang
 		EShaderResourceAccess m_Access;
 		EShaderResourceType m_ResourceType;
 		uint32_t m_ElementCount;
-		uint32_t m_Usage;
+		ShaderEntryUsage m_Usage;
 	};
 
 	//对应到某个Struct,Struct本身可能是数组，所以也有ElementCount
@@ -218,7 +288,7 @@ namespace ShaderCompilerSlang
 		int32_t m_ParentID;
 		int32_t m_SelfUniformBufferID;
 		int32_t m_SelfUniformSpaceID;
-		uint32_t m_SelfUniformUsage;
+		ShaderEntryUsage m_SelfUniformUsage;
 		//该Struct中的Resource
 		castl::vector<ShaderResourceBinding> m_Bindings;
 		castl::vector<int32_t> m_SubBindingHierarchies;
@@ -272,6 +342,7 @@ namespace ShaderCompilerSlang
 		castl::vector<ShaderBindingHierarchy> m_BindingDataHierarchies;
 		castl::vector<ShaderSpaceInfo> m_SpaceInfos;
 		int32_t m_RootHierarchyID;
+		ShaderRangeUsage m_NativeUsage;
 
 		ShaderSpaceInfo& EnsureSpaceInfo(uint32_t spaceID, int32_t hierarchyID)
 		{
@@ -697,6 +768,8 @@ namespace ShaderCompilerSlang
 #include "ShaderTextureData.codegen.h"
 #include "SubStructReference.codegen.h"
 #include "ShaderStructData.codegen.h"
+#include "ShaderEntryUsage.codegen.h"
+#include "ShaderRangeUsage.codegen.h"
 #include "ShaderResourceBinding.codegen.h"
 #include "ShaderBindingHierarchy.codegen.h"
 #include "ShaderSpaceResourceStats.codegen.h"

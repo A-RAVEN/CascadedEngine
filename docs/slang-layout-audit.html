@@ -112,7 +112,7 @@ struct Tree { float prefix; Node nodes[3]; float end; };</pre>
 <p>以下是从公开契约、各自实现和数据流得到的静态审计结果。除明确标注的升级修复外，本轮没有调整绑定行为。</p>
 <article><table><thead><tr><th>位置</th><th>现有行为</th><th>影响</th></tr></thead><tbody>
 <tr><td>编译诊断<br><b class="ok">已修复</b></td><td>新版将 cb 内纹理和采样器拆到独立槽位时报告 E31106、E31107 警告。旧逻辑把任何诊断加入错误列表。</td><td>此前两端的 boundary 导出都失败。现在按阶段返回值和产物判断，保留警告，真实错误仍终止导出。</td></tr>
-<tr><td>布局导出<br><b class="ok">S6 已修复</b></td><td>--reflect 的 targetLayout 与 shLib-v3 共享链接反射。每个模块分别记录目标、入口、使用路径、值布局、绑定范围、描述符及子对象。</td><td>可按路径区分同一结构在不同容器中的布局。<a href="design.html#shader-layout-inspect">查看布局的方法</a>。下列旧绑定路径仍需单独验证和迁移。</td></tr>
+<tr><td>布局导出<br><b class="ok">S6 已修复</b></td><td>--reflect 的 targetLayout 与 shLib-v3、v4 共享链接反射。每个模块分别记录目标、入口、使用路径、值布局、绑定范围、描述符及子对象。</td><td>可按路径区分同一结构在不同容器中的布局。<a href="design.html#shader-layout-inspect">查看布局的方法</a>。下列旧绑定路径仍需单独验证和迁移。</td></tr>
 <tr><td>类型和数组</td><td>旧反射表的 GetTypeLayoutNonArray 只剥一层数组。ReflectBindings 和 ReflectTypeLayouts 对剥完后仍为数组的节点没有继续按数组递归。EnsureStruct 用类型全名索引。</td><td>直接二维资源数组可能遗漏。按全名无法区分同类型的不同物理上下文。SB 元素与 CB 的差异由 data 说明，未断言该样本触发同名覆盖。</td></tr>
 <tr><td>资源统计</td><td>两个导入器会将嵌套结构体数量和成员数量相乘。ShaderStructData 的直接采样器成员仅保存名字，两端构造时都只分配一个元素。</td><td>直接声明的采样器数组缺少数量。与每个材质只含一个采样器的情形需要分别判断。</td></tr>
 <tr><td>图执行与描述符写入</td><td>层级遍历将已累计的子结构数量当作局部数量。Vulkan 的图像、缓冲和采样器写入只使用当前元素下标。D3D12 从表基址加父下标开始连续写入。</td><td>多层数组可能重复遍历。父数组里的资源可能写到相同位置。上方交互例子给出了具体位置。</td></tr>

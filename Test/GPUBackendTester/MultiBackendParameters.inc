@@ -56,7 +56,7 @@ namespace multi_parameters
             if (fixture == Fixture::Cached)
             {
                 a.file = root / (vk ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
-                CheckShaderLibraryVersion(a.file, "shLib-v3");
+                CheckShaderLibraryVersion(a.file, "shLib-v4");
                 a.digest = HashFileHex(a.file);
                 Check(a.digest.size() == 64, "missing digest for " + a.file.string());
             }

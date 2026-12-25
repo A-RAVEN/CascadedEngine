@@ -3,12 +3,24 @@
 
 namespace graphics_backend
 {
-	EShaderTypeFlags VulkanShaderFileInfo::GetShaderStageUsage(uint32_t usageMask) const
+	EShaderTypeFlags VulkanShaderFileInfo::GetShaderStageUsage(ShaderCompilerSlang::ShaderEntryUsage const& usage) const
 	{
 		EShaderTypeFlags result = EShaderTypeMask::eNone;
-		for (uint32_t id = 0; id < entryPointToShaderProgram.size(); ++id)
+		for (size_t id = 0; id < entryPointToShaderProgram.size(); ++id)
 		{
-			if (usageMask == UINT32_MAX || (id < 32 && (usageMask & (1u << id))))
+			if (usage.Contains(id))
+			{
+				result |= ECompileShaderTypeToMask(entryPointToShaderProgram[id].shaderType);
+			}
+		}
+		return result;
+	}
+	EShaderTypeFlags VulkanShaderFileInfo::GetSynchronizationStages(ShaderCompilerSlang::ShaderEntryUsage const& usage) const
+	{
+		EShaderTypeFlags result = EShaderTypeMask::eNone;
+		for (size_t id = 0; id < entryPointToShaderProgram.size(); ++id)
+		{
+			if (usage.CoversForSync(id))
 			{
 				result |= ECompileShaderTypeToMask(entryPointToShaderProgram[id].shaderType);
 			}

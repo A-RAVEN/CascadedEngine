@@ -27,6 +27,23 @@ namespace Scripting.Managed.Assets
                                " 字节），读不出 m_ShaderFiles 条数与首条源路径";
                 return false;
             }
+            // The v4 membership tables follow the complete v3 layout footer.
+            if (bytes.EndsWith("CAEU0001"u8))
+            {
+                const int footerSize = 16;
+                ulong length = BinaryPrimitives.ReadUInt64LittleEndian(bytes[^footerSize..]);
+                if (bytes.Length < footerSize + 24 || length > (ulong)(bytes.Length - footerSize - 24))
+                {
+                    errorMessage = "shLib-v4 入口集合段长度无效";
+                    return false;
+                }
+                bytes = bytes[..(bytes.Length - footerSize - (int)length)];
+                if (!bytes.EndsWith("CALT0001"u8))
+                {
+                    errorMessage = "shLib-v4 缺少目标布局";
+                    return false;
+                }
+            }
             // shLib-v3 保留旧表前缀。CALT0001 载荷中的模块名带 .slang，不能当作旧表里的源键。
             if (bytes.EndsWith("CALT0001"u8))
             {

@@ -113,8 +113,10 @@ namespace
                 std::string name = binding.m_Name.c_str();
                 auto it = expected.find(name);
                 Require(it != expected.end() && binding.m_ResourceType == it->second.first &&
-                    binding.m_BindingID == it->second.second && binding.m_BindingSpace == 0 && binding.m_Usage == 3,
-                    "Unexpected binding or usage for " + name);
+                    binding.m_BindingID == it->second.second && binding.m_BindingSpace == 0 && binding.m_Usage.Valid(2) &&
+                    binding.m_Usage.CoversForSync(0) && binding.m_Usage.CoversForSync(1) &&
+                    binding.m_Usage.kind == EntryUsageKind::Exact && !binding.m_Usage.Contains(0) && binding.m_Usage.Contains(1),
+                    "Unexpected binding or usage for " + name + " " + binding.m_Usage.Describe().c_str());
                 expected.erase(it);
             }
         Require(expected.empty(), "Missing resource binding");

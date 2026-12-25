@@ -302,13 +302,40 @@ namespace graphics_backend
 
 	// Older v3 files already contain target layouts, but their cached
 	// descriptor tables were derived from legacy reflection.
+	void VulkanShaderFileInfo::ValidateDescriptorCopies() const
+	{
+		ValidateShaderDescriptorCopies(reflectionData.m_BindingInfo, shaderBindingInfo.cbufferInfos,
+			shaderBindingInfo.imageInfos, shaderBindingInfo.bufferInfos, shaderBindingInfo.samplerInfos);
+	}
+
 	void ShaderLibrary::PrepareBindings(ShaderCompilerSlang::target_layout::Modules const& layouts)
 	{
 		for (auto const& [name, layout] : layouts)
 		{
-			if (!UsesShaderBindings(layout)) continue;
 			auto& file = m_ShaderFiles.at(std::filesystem::path(name).replace_extension());
-			file.shaderBindingInfo = ConstructShaderDescriptorInfo(DescribeShaderBindings(layout));
+			VisitShaderEntryUsage(file.reflectionData.m_BindingInfo, [&](auto const& path, ShaderBindingKind kind, auto const& usage) {
+				CA_LOG("Shader hierarchy {} {} kind={} {} stages={} sync={}", name, path, uint32_t(kind), usage.Describe(),
+					static_cast<uint32_t>(file.GetShaderStageUsage(usage)),
+					static_cast<uint32_t>(file.GetSynchronizationStages(usage)));
+			});
+			auto describe = [&](auto const& path, ShaderCompilerSlang::ShaderEntryUsage const& usage) {
+				CA_LOG("Shader binding {} {} {} stages={} sync={}", name, path, usage.Describe(),
+					static_cast<uint32_t>(file.GetShaderStageUsage(usage)),
+					static_cast<uint32_t>(file.GetSynchronizationStages(usage)));
+			};
+			if (UsesShaderBindings(layout))
+			{
+				auto plan = DescribeShaderBindings(layout);
+				file.shaderBindingInfo = ConstructShaderDescriptorInfo(plan);
+				auto const& ranges = file.reflectionData.m_BindingInfo.m_NativeUsage.ranges;
+				for (size_t i = 0; i < plan.size(); ++i) describe(plan[i].path, ranges.at(i));
+				continue;
+			}
+			auto const& bindings = file.shaderBindingInfo;
+			for (auto const& item : bindings.cbufferInfos) describe(item.cbufferStructName, item.usageMask);
+			for (auto const& item : bindings.imageInfos) describe(item.imageBindingName, item.usageMask);
+			for (auto const& item : bindings.bufferInfos) describe(item.bufferBindingName, item.usageMask);
+			for (auto const& item : bindings.samplerInfos) describe(item.samplerBindingName, item.usageMask);
 		}
 	}
 

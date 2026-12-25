@@ -12,7 +12,7 @@ namespace shader_build::cache
     {
         namespace wire = ShaderCompilerSlang::target_layout::wire;
         using ResultCodec = cacore::codegen::CodeGenSerializer<ShaderCompilerSlang::ShaderCompileTargetResult>;
-        constexpr uint64_t version = 1;
+        constexpr uint64_t version = 3;
 
         // Readers hold this only while copying the file. On Windows an open
         // ifstream can prevent even an atomic replacement by another process.

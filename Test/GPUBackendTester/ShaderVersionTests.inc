@@ -92,7 +92,7 @@ namespace shader_version_tests
 		Require(build && build(compiler, (dir / "src").string().c_str(), assets.string().c_str()),
 			"fixture compilation failed in " + dir.string());
 		auto file = assets / (vulkan ? "VulkanShaderLibrary.shLib" : "D3D12ShaderLibrary.shLib");
-		CheckShaderLibraryVersion(file, "shLib-v3");
+		CheckShaderLibraryVersion(file, "shLib-v4");
 		auto digest = HashFileHex(file);
 		Require(digest.size() == 64, "missing digest for " + file.string());
 		return {file, digest, b};
@@ -108,11 +108,11 @@ namespace shader_version_tests
 		out.close();
 		std::ofstream manifest(ShaderManifestPath(file));
 		manifest.exceptions(std::ios::failbit | std::ios::badbit);
-		manifest << "shLib-v3\n" << target << '\n' << HashFileHex(file) << '\n';
+		manifest << "shLib-v4\n" << target << '\n' << HashFileHex(file) << '\n';
 		manifest.close();
 		Bytes actual;
 		Require(ReadWholeFileBytes(file, &actual) && bytes == actual, "bad sample write");
-		CheckShaderLibraryVersion(file, "shLib-v3");
+		CheckShaderLibraryVersion(file, "shLib-v4");
 		return file;
 	}
 
@@ -178,6 +178,13 @@ namespace shader_version_tests
 		Require(ReadWholeFileBytes(source.file, &bytes) && bytes.size() >= 24, "missing layout extension");
 		if (conflict)
 		{
+			// Keep the real v4 membership records and corrupt only the layout.
+			uint64_t size = 0;
+			Require(std::memcmp(bytes.data() + bytes.size() - 8, "CAEU0001", 8) == 0, "missing entry footer");
+			std::memcpy(&size, bytes.data() + bytes.size() - 16, sizeof(size));
+			Require(bytes.size() >= 40 && size <= bytes.size() - 40, "invalid entry size");
+			Bytes membership(bytes.end() - 16 - size, bytes.end());
+			bytes.resize(bytes.size() - membership.size());
 			auto footer = bytes.size() - 16;
 			uint64_t length = 0;
 			for (int i = 0; i < 8; ++i) length |= uint64_t(bytes[footer + i]) << (8 * i);
@@ -190,6 +197,7 @@ namespace shader_version_tests
 			nodes.push_back(duplicate);
 			bytes.resize(offset);
 			tl::AppendLayouts(bytes, layouts);
+			bytes.insert(bytes.end(), membership.begin(), membership.end());
 		}
 		else bytes.resize(1);
 

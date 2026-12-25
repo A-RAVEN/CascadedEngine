@@ -53,7 +53,7 @@ def products(folder, define):
         index = json.loads((work / "index.json").read_bytes())
         check(index["library"] == files[library] and len(index["modules"]) == 2, work)
         check((folder / manifest).read_text("ascii").splitlines() ==
-              ["shLib-v3", backend.lower(), files[library]], manifest)
+              ["shLib-v4", backend.lower(), files[library]], manifest)
         for i, item in enumerate(index["modules"]):
             key = target, item["module"]
             check(item["macros"] == ({"CACHE_BIAS": "1"} if define and target == "dxil" else {}), item)
@@ -197,7 +197,22 @@ def exercise(binary, base):
         return result[0], clean
 
     case("cold", ALL)
-    case("hot", set())
+    hot, _ = case("hot", set())
+    # A legacy version at the *current* lookup key must miss for the right
+    # reason even when length and digest are both correct.
+    for version in (1, 2):
+        label = f"old-version-{version}"
+        for report in hot.values():
+            path = cache / (report["key"] + ".bin")
+            raw = path.read_bytes()
+            check(int.from_bytes(raw[:8], "little") == len(raw) - 72 and
+                  int.from_bytes(raw[72:80], "little") == 3, path)
+            legacy = version.to_bytes(8, "little") + raw[80:]
+            path.write_bytes(raw[:8] + hashlib.sha256(legacy).hexdigest().encode("ascii") + legacy)
+            shutil.copyfile(path, base / (label + "-" + path.name))
+        rebuilt, _ = case(label, ALL, set())
+        check(all("cache version mismatch" in r["reason"] for r in rebuilt.values()), rebuilt)
+        case(label + "-rebuilt-hit", set())
     replace(tools / "CodeGen/typed_cs.py", '"#nullable enable"', '"// cache test", "#nullable enable"')
     case("template", set())
     replace(root / TYPED, "gain + OFFSET", "gain + 0.05 + OFFSET")

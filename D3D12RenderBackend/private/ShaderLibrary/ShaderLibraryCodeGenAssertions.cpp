@@ -14,6 +14,16 @@ namespace
     using cacore::codegen::TypeKind;
     using Library = graphics_backend::ShaderLibrary;
 
+    template<class Binding, size_t Index>
+    constexpr bool dynamicUsage = std::is_same_v<decltype(Binding::usageMask), ShaderCompilerSlang::ShaderEntryUsage>
+        && TypeDescriptor<Binding>::fields()[Index].kind == cacore::codegen::TypeKind::Struct
+        && TypeDescriptor<Binding>::fields()[Index].offset == offsetof(Binding, usageMask);
+
+    static_assert(dynamicUsage<graphics_backend::CBufferBindingInfo, 4>);
+    static_assert(dynamicUsage<graphics_backend::ImageBindingInfo, 6>);
+    static_assert(dynamicUsage<graphics_backend::BufferBindingInfo, 6>);
+    static_assert(dynamicUsage<graphics_backend::SamplerBindingInfo, 4>);
+
     static_assert(TypeDescriptor<Library>::fieldCount == 4, "ShaderLibrary 的字段表条数不是 4");
     static_assert(TypeDescriptor<Library>::fields()[0].offset == offsetof(Library, m_ShaderFiles),
                   "字段表第 0 条不是 m_ShaderFiles");

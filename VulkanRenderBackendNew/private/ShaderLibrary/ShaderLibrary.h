@@ -85,7 +85,7 @@ namespace graphics_backend
 		uint32_t spaceID;
 		uint32_t elementCount;
 		uint32_t bindingID;
-		uint32_t usageMask;
+		ShaderCompilerSlang::ShaderEntryUsage usageMask;
 		cacore::NameHash cbufferStructName;
 	};
 
@@ -98,7 +98,7 @@ namespace graphics_backend
 		uint32_t spaceID;
 		uint32_t elementCount;
 		uint32_t bindingID;
-		uint32_t usageMask;
+		ShaderCompilerSlang::ShaderEntryUsage usageMask;
 		cacore::NameHash imageBindingName;
 		bool isUAV() const
 		{
@@ -116,7 +116,7 @@ namespace graphics_backend
 		uint32_t spaceID;
 		uint32_t elementCount;
 		uint32_t bindingID;
-		uint32_t usageMask;
+		ShaderCompilerSlang::ShaderEntryUsage usageMask;
 		cacore::NameHash bufferBindingName;
 		bool isUAV() const
 		{
@@ -132,7 +132,7 @@ namespace graphics_backend
 		uint32_t spaceID;
 		uint32_t elementCount;
 		uint32_t bindingID;
-		uint32_t usageMask;
+		ShaderCompilerSlang::ShaderEntryUsage usageMask;
 		cacore::NameHash samplerBindingName;
 	};
 
@@ -198,7 +198,9 @@ namespace graphics_backend
 		castl::vector<ProgramInfo> entryPointToShaderProgram;
 		ShaderCompilerSlang::ShaderReflectionData reflectionData;
 		VulkanShaderResourceBindingInfo shaderBindingInfo;
-		EShaderTypeFlags GetShaderStageUsage(uint32_t usageMask) const;
+		void ValidateDescriptorCopies() const;
+		EShaderTypeFlags GetShaderStageUsage(ShaderCompilerSlang::ShaderEntryUsage const& usage) const;
+		EShaderTypeFlags GetSynchronizationStages(ShaderCompilerSlang::ShaderEntryUsage const& usage) const;
 		auto operator<=>(const VulkanShaderFileInfo&) const = default;
 	};
 
