@@ -1,9 +1,22 @@
 #pragma once
 #include <Compiler.h>
 #include <ShaderBindings.h>
+#include <map>
 
 namespace graphics_backend
 {
+    using ShaderEntryKey = std::pair<std::string, ShaderBindingKind>;
+
+    inline ShaderEntryKey ShaderEntryIdentity(ShaderBindingRange const& range)
+    {
+        // The linked target path marks container and array edges explicitly.
+        auto path = range.path;
+        for (std::string_view edge : {"->", "[]"})
+            for (auto i = path.find(edge); i != path.npos; i = path.find(edge, i))
+                path.erase(i, edge.size());
+        return {std::move(path), range.kind};
+    }
+
     // The hierarchy flattens container and array edges, but keeps every
     // named field. Retain the complete path, including same-named leaves.
     inline void VisitShaderEntryUsage(auto& info, auto visit)
@@ -32,7 +45,7 @@ namespace graphics_backend
     }
 
     inline void ValidateShaderEntries(ShaderCompilerSlang::ShaderBindingInfo const& info,
-        size_t programs, size_t ranges)
+        size_t programs, ShaderBindingPlan const& ranges)
     {
         using ShaderCompilerSlang::ShaderEntryUsage;
         using ShaderCompilerSlang::EntryUsageKind;
@@ -48,9 +61,27 @@ namespace graphics_backend
                 throw std::runtime_error("Unexpected uniform entry membership");
             for (auto const& binding : hierarchy.m_Bindings) check(binding.m_Usage);
         }
-        if (info.m_NativeUsage.ranges.size() != ranges)
+        if (info.m_NativeUsage.ranges.size() != ranges.size())
             throw std::runtime_error("Shader descriptor membership count mismatch");
-        for (auto const& usage : info.m_NativeUsage.ranges) check(usage);
+        if (ranges.empty()) return;
+
+        // Only shared identities have two copies. The native plan is in
+        // target descriptor order, not the hierarchy traversal order.
+        std::map<ShaderEntryKey, ShaderEntryUsage const*> native;
+        for (size_t i = 0; i < ranges.size(); ++i)
+        {
+            auto const& usage = info.m_NativeUsage.ranges[i];
+            check(usage);
+            if (!native.emplace(ShaderEntryIdentity(ranges[i]), &usage).second)
+                throw std::runtime_error("Ambiguous shader binding path " + ranges[i].path);
+        }
+        VisitShaderEntryUsage(info, [&](auto const& path, ShaderBindingKind kind, auto const& usage) {
+            auto it = native.find({path, kind});
+            if (it == native.end()) return;
+            auto const& copy = *it->second;
+            if (copy.kind != usage.kind || copy.count != usage.count || copy.words != usage.words)
+                throw std::runtime_error("Inconsistent native shader membership: " + path);
+        });
     }
 
     // The v3 prefix also stores a flattened copy per descriptor. Match those

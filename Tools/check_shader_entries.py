@@ -194,6 +194,85 @@ def check_records(payload, target, synthetic):
     return prefix, records
 
 
+def native_record(data, field, bit):
+    _, records = membership(data)
+    values, = [v for _, tag, v in records if tag == 2 and v]
+    ids = expected("Particles")[field]
+    n = CASES["Particles"][0]
+    pos, = [start for start, kind, count, words in values
+            if kind == 1 and count == n and {i for i in range(n) if words[i // 32] >> (i % 32) & 1} == ids]
+    start = values[0][0] - 8  # vector size, without the library record's offset and tag
+    end = values[-1][0] + 16 + len(values[-1][3]) * 4
+    check(0 <= bit < n, bit)
+    return data[start:end], pos + 16 + bit // 8 - start, 1 << (bit % 8)
+
+
+def corrupt_cache(root):
+    """Copy the hot cache. Change only one in-domain native member per affected module."""
+    import shutil
+    cache = root / "damaged"
+    shutil.copytree(root / "cache", cache)
+    seen = Counter()
+    for path in cache.glob("*.bin"):
+        raw = path.read_bytes()
+        payload = bytearray(raw[72:])
+        check(int.from_bytes(raw[:8], "little") == len(payload) and
+              raw[8:72] == hashlib.sha256(payload).hexdigest().encode(), path)
+        key_size = int.from_bytes(payload[8:16], "little")
+        end = 16 + key_size
+        check(payload[16:end] == path.stem.encode(), path)
+        length = int.from_bytes(payload[end:end + 8], "little")
+        module = payload[end + 8:end + 8 + length].decode()
+        (target, backend), = [(t, b) for t, b in TARGETS if
+                               len(t).to_bytes(8, "little") + t.encode() in payload]
+        seen[target, module] += 1
+        data, _ = artifact(root / "products/real/assets", backend)
+        record, offset, mask = native_record(data, "inputs", 64)
+        if module != "Particles.slang":
+            check(record not in payload, (path, module))
+            continue
+        check(payload.count(record) == 1, (target, path))
+        position = payload.index(record) + offset
+        payload[position] ^= mask
+        path.write_bytes(raw[:8] + hashlib.sha256(payload).hexdigest().encode() + payload)
+        print("native cache mutation", target, module, path.name, "payload offset", position, "mask", mask)
+    check(seen == Counter((t, m + ".slang") for t, _ in TARGETS for m in CASES), seen)
+    shutil.copytree(cache, root / "damaged-input")
+    return cache
+
+
+def recover_cache(binary, root):
+    import os
+    cache = corrupt_cache(root)
+    for phase in ("rebuild", "recovered"):
+        dest = root / phase
+        result = subprocess.run([binary / "ShaderBuildProbe.exe", root / "src", dest, "entries"],
+                                env=dict(os.environ, ENTRY_PROBE_CACHE=str(cache)),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+        (root / (phase + ".log")).write_bytes(result.stdout)
+        check(result.returncode == 0, result.stdout[-1200:])
+
+        def rows(name, prefixes):
+            raw = (root / (name + ".log")).read_text(encoding="utf8", errors="replace")
+            lines = re.sub(r"\x1b\[[0-9;]*m", "", raw).splitlines()
+            return Counter(line for line in lines if line.startswith(prefixes))
+
+        wanted = Counter()
+        for target, backend in TARGETS:
+            for module, (n, _, _) in CASES.items():
+                stats = (f"0 1 1 {n} Inconsistent native shader membership: inputs"
+                         if module == "Particles" and phase == "rebuild" else "1 0 0 0 hit")
+                wanted[f"CACHE {target} {module}.slang {stats}"] += 1
+            for kind in ("real", "synthetic"):
+                check(artifact(dest / kind / "assets", backend) ==
+                      artifact(root / "products" / kind / "assets", backend), (phase, backend, kind))
+        actual = rows(phase, "CACHE ")
+        check(actual == wanted, (actual, wanted))
+        prefixes = ("REFLECT ", "PROGRAM ", "RANGE ", "RANGES ")
+        check(rows(phase, prefixes) == rows("disabled", prefixes), "wrong recovered reflection")
+        print(phase, "validated missing/hit counts, reasons, reflection and libraries")
+
+
 def fixtures(root):
     for target, backend in TARGETS:
         filename = backend + "ShaderLibrary.shLib"
@@ -227,6 +306,10 @@ def fixtures(root):
         damage("count", first + 4, 1)
         damage("kind", first, 128)
         damage("copy", records[-1][2][0][0] + 16, 1)
+        for name, field, bit in (("native-high", "inputs", 64), ("native-low", "samples", 0)):
+            record, offset, mask = native_record(data, field, bit)
+            check(data.count(record) == 1, name)
+            damage(name, data.index(record) + offset, mask)
         # Change just the order of the entry declarations in the layout section.
         left, right = b"compute:particle0", b"compute:particle1"
         start = len(prefix) - 16 - int.from_bytes(prefix[-16:-8], "little")
@@ -234,7 +317,7 @@ def fixtures(root):
         buf = bytearray(data)
         buf[a:a+len(left)], buf[b:b+len(right)] = right, left
         write("order", buf)
-        print(backend, "roundtrip, real and synthetic memberships; seven rehashed negatives")
+        print(backend, "roundtrip, real and synthetic memberships; nine rehashed negatives")
 
 
 def check_stages(log, synthetic):
@@ -285,7 +368,7 @@ def check_layers(log):
 def check_mount(log):
     for version in range(1, 5):
         check(f"MeshV{version} shLib-v{version} " in log, f"missing v{version} branch")
-    for name in ("legacy", "offset", "count", "tail", "kind", "copy", "order"):
+    for name in ("legacy", "offset", "count", "tail", "kind", "copy", "order", "native-high", "native-low"):
         check("Entry rejection " + name + " " in log, name)
     for step, next_step in (("real", "synthetic"), ("synthetic", "restored"), ("restored", "layers")):
         start, end = "Entry fixture " + step, "Entry fixture " + next_step
@@ -304,6 +387,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     compile_entries(args.bin.resolve(), args.root.resolve())
     fixtures(args.root.resolve() / "products")
+    recover_cache(args.bin.resolve(), args.root.resolve())
     layers(args.bin.resolve(), args.root.resolve())
     if args.layout_fixtures:
         import gpu_sync

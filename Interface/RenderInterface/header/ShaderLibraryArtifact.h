@@ -195,14 +195,14 @@ namespace graphics_backend
 					}
 					declarations.Check(name, layout, file->second.reflectionData.m_ShaderStructs);
 					auto& info = file->second.reflectionData.m_BindingInfo;
-					auto ranges = UsesShaderBindings(layout) ? DescribeShaderBindings(layout).size() : 0;
+					auto ranges = UsesShaderBindings(layout) ? DescribeShaderBindings(layout) : ShaderBindingPlan{};
 					if (bytes.extended)
 					{
 						ValidateShaderEntries(info, index, ranges);
 						file->second.ValidateDescriptorCopies();
 					}
 					else
-						info.m_NativeUsage.ranges.assign(ranges, ShaderCompilerSlang::ShaderEntryUsage::Conservative(index));
+						info.m_NativeUsage.ranges.assign(ranges.size(), ShaderCompilerSlang::ShaderEntryUsage::Conservative(index));
 				}
 			}
 			else if (pos != bytes.size()) throw std::runtime_error("Trailing shader library data");

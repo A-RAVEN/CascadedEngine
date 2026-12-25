@@ -806,8 +806,7 @@ namespace ShaderCompilerSlang
 			void CollectRanges(ShaderBindingInfo& info, target_layout::Layout const& layout, slang::ProgramLayout* program) const
 			{
 				using namespace graphics_backend;
-				using Key = std::pair<std::string, ShaderBindingKind>;
-				std::map<Key, ShaderEntryUsage> byPath;
+				std::map<ShaderEntryKey, ShaderEntryUsage> byPath;
 				bool native = UsesShaderBindings(layout);
 				for (auto const& range : DescribeShaderEntryLocations(layout))
 				{
@@ -818,13 +817,8 @@ namespace ShaderCompilerSlang
 					CA_LOG("Shader range {} {}", range.path, usage.Describe());
 					if (native) info.m_NativeUsage.ranges.push_back(usage);
 
-					// Linked paths mark array and container edges explicitly.
-					auto path = range.path;
-					for (std::string_view edge : {"->", "[]"})
-						for (auto i = path.find(edge); i != path.npos; i = path.find(edge, i))
-							path.erase(i, edge.size());
-					if (!byPath.emplace(Key{path, range.kind}, std::move(usage)).second)
-						throw std::runtime_error("Ambiguous shader binding path " + path);
+					if (!byPath.emplace(ShaderEntryIdentity(range), std::move(usage)).second)
+						throw std::runtime_error("Ambiguous shader binding path " + range.path);
 				}
 
 				VisitShaderEntryUsage(info, [&](auto const& path, ShaderBindingKind kind, ShaderEntryUsage& usage) {

@@ -151,6 +151,8 @@ static void TestShaderLibraryMounts(TestContext& ctx)
 		rejectVersion("kind", "Invalid serialized shader library");
 		rejectVersion("copy", "Inconsistent shader descriptor membership");
 		rejectVersion("order", "Invalid shader layout entry order");
+		rejectVersion("native-high", "Inconsistent native shader membership: inputs");
+		rejectVersion("native-low", "Inconsistent native shader membership: inputs.samples");
 		auto replace = [&](fs::path const& candidate, std::string const& expected) {
 			auto result = mounts.ReplaceShaderLibrary(library, generation, candidate, ShaderManifestPath(candidate));
 			if (!result || result.digest != expected || generation->Current())

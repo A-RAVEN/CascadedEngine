@@ -129,8 +129,8 @@ namespace shader_build
             }
             if (!entries.empty()) throw std::runtime_error(name + ": missing shader entry " + *entries.begin());
             target_layout::Validate(item.layout, name);
-            size_t ranges = graphics_backend::UsesShaderBindings(item.layout)
-                ? graphics_backend::DescribeShaderBindings(item.layout).size() : 0;
+            auto ranges = graphics_backend::UsesShaderBindings(item.layout)
+                ? graphics_backend::DescribeShaderBindings(item.layout) : graphics_backend::ShaderBindingPlan{};
             graphics_backend::ValidateShaderEntries(item.result.m_ReflectionData.m_BindingInfo, index, ranges);
         }
 

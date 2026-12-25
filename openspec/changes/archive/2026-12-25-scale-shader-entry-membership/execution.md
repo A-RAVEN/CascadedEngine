@@ -66,3 +66,38 @@ ra06_delivery 再次只读复核同一差异及日志，确认嵌套阻断已排
 evidence.zip 共 3786 项，含历史失败及修复后的原始日志、命令、报告、输入、发布清单。生成库、测试缓存样本及对照输出按 SHA-256 去重于 artifacts.tar.xz，artifacts-by-digest.json 的第一条为保存位置，后续路径内容相同；排除驱动 pipeline_cache.bin。已逐个解包核对摘要。复跑先用 Tools/shader_target_layouts.py --prepare --root <空目录A>，再用 Tools/check_shader_entries.py --root <空目录B> --layout-fixtures <目录A>，需已构建 ShaderBuildProbe、ShaderLibraryCompiler 和双端 GPUBackendTester。所有新检查在本机独立完成。
 
 ra06_delivery 终核已核对 cf6e0bf3 以来的全部差异、原始失败、两次专项、独立关系判定、冷热、双端实际生命周期与普通配置、归档日志及摘要索引，支持关闭 B04 并归档。主审已另解压内部 468 份独立产物并逐项核实 SHA-256。无开放阻断。12 月 26 日北京时间 02:57 前后完成。
+
+## 整批复审发现与撤回
+
+北京时间 03:22，ra_batch_regression 提出 B04 原生副本合法位翻转反例。复核 f18a2552 的 ShaderEntryValidation.h、ShaderLibraryArtifact.h、ShaderBuild.cpp 后确认单独校验数量、格式和扁平副本不足。两后端重建采用 m_NativeUsage，存在成员分歧，不推断保守同步漏项。撤回上面完整放行结论，保留历史归档，按 design v4 补正，目标 07:30。
+
+### 面向测试用例编程专项审查（补正设计）
+
+ra06_v4_subject 先盲审题意后复核落盘 v4，ra06_v4_criteria 独立审判据并复核。均支持，采纳目标间可能同字节、每份缓存内唯一及按模块与目标核对、红灯要求成员本身分歧的意见。硬编码与测试过拟合。只按目标完整路径和类别比较共享成员，保留无表、旧版及数组同名分支正例。样例 0 和 64 仅作输入。应试式开发与跑分作弊。走实际加载、换代与缓存，分别核实调用次数、原因及重建后的产物，不改变工作量。规格投机与奖励黑客。保留原七项，增加同阶段与跨字分歧，重新计算摘要确保不是格式损坏导致的拒绝。保留故障前后输入与日志。首审验证范围独立于特定路径，无新增接口或放宽，允许开展红灯和修复。
+
+### 红灯实证与面向测试用例编程专项审查（补正实现，验收前）
+
+audit-red.json 记录在修复前用旧二进制、独立新输入及专有工作目录构造反例。命令退出 0 表示成功见证缺陷。旧缓存四项 hit，两个目标的 REFLECT 仍为 31、66 而 RANGE 变为 31、64、66。双端 GPU 宿主都接受不一致的 real 副本，native-high 使 inputs 的阶段从 33 变 49。native-low 只移去 samples 的 0 后，两个阶段仍同为 32，绑定和层次的实际成员不同。未证明保守同步错误。
+
+- Hardcoding。ShaderEntryIdentity 从原编译器提升到共用内部验证头，只移除约定的数组/容器边，保留完整路径和类型。生产无样例身份或固定字数。
+- Test Overfitting。以实际目标计划和共有逻辑字段关联，所有成员字均比较，应用于目标内部，非跨 API 强行一致。非原生路径保持原格式校验。
+- Teaching to the Test。ShaderBuild.ValidateRuntime 和 ReadLibrary 的 v4 入口均用同一验证，保留原始 CodeGen、按目标查询、保守同步、旧版处理和合法替换流程。
+- Benchmark Gaming。正常禁用、冷、热及嵌套、混合覆盖保留。额外 map 分配和遍历发生在编译/读库验证阶段，不在逐帧绑定加查，不声称无成本。
+- Specification Gaming。保留原七项原因，增加两种合法单字内错位。模块缓存依头部、目标元数据和向量在单文件内唯一匹配变异。按实际调用次数、诊断、逐字产物和全量成员对照。
+- Reward Hacking。初始摘要和长度先验，重算摘要后保留损坏副本；新版必须拒绝指定原因且旧代可查。红灯与正常验收独立，不用退出状态取代真实成员。未改生成代码或封装边界。
+
+专项结论允许复验。编译测试宿主 ShaderBuildProbe 为 EXCLUDE_FROM_ALL，须另行构建。
+
+### 补正实测
+
+audit-build (build.bat --offline-fetch --with-tracy --no-configure --render-fixtures) 成功，audit-probe 显式重新链接 ShaderBuildProbe。audit-accept 运行 Tools/check_shader_entries.py --root out/ra06/audit-accept-work --layout-fixtures out/ra06/v3-layout-work。两个目标的 Particles 均记录 0 1 1 67 和 Inconsistent native shader membership: inputs，Heat 仍各 1 0 0 0 hit。恢复再启动四项均 1 0 0 0 hit，无缓存、冷、热、修复、恢复的库、清单、程序及成员一致。两端真实挂载、换代、旧代保持、恢复和原七项拒绝通过；另分别拒绝 native-high（inputs）和 native-low（inputs.samples）。audit-graphics 的双端版本、嵌套、图像依赖、C# 导入、着色器对象十例通过，audit-scene 的 RA-07 双端六例复跑通过。未改变库格式与同步策略，未把额外的输入反例当作高入口着色器实际绘制。
+
+### 补正交付复核与整批回归
+
+batch-v4-quiet 的普通构建双端各 16 项、0 窗口和前台激活。batch-v4-core 27 项通过，模块 registered、interrupted、linked，批写 verify（0 和 4 工作者）复跑通过。batch-v4-recheck 对照逐例报告、汇总、图形校验及退出码通过。本项补充包 batch-review.zip 含 578 项，SHA-256 为 0847eb1ce115ef1be35ff9f6872fd633d522ef6742ac53a140c2075d30e97361。paths.json 索引 300 份库、清单与缓存原件至 artifacts 下 120 份独立内容。含直接保存的日志等共逐字比对 757 个原文件。
+
+ra06_supplement_delivery 独立核对前后两轮真实副本差分、原生挂载与恢复、二进制摘要、三组 2+10+6 报告与静默回归。两轮每个损坏库相对同轮 real 恰改一位，只有两个 Particles 缓存载荷各改变一位。恢复后四份缓存逐字匹配干净缓存。支持关闭 B04。本结论仅针对相同逻辑路径和类别具有两个副本的绑定，不能检测同时篡改所有来源的任意语义错误。
+
+### 整批终审结论
+
+用户授权的初始 push 至 5e75ef0e，后续七项依次为 94bce9a5、71422eb9、865ba0b4、af3f4f9b、cf6e0bf3、e8df1f99、f18a2552。ra_batch_delivery 对照初版与当前工件、逐项设计/实现专项审计、实际日志和八包原始证据确认执行顺序、截止时间及原验收。ra_batch_regression 独立审代码与集成，发现上述跨表一致性缺口，未发现其他阻断。主审保留反例并修复，重建后运行补正验证与整批回归，另逐项核实归档证据。两位原审查者分别回审补正代码、低/高位错误、真实挂载、缓存命中、补充包和最终集成，均支持关闭 B04 并交付全批。至此恢复本项通过结论。已归档工件原位补记，不重复同步主规格，不改历史证据。真实高入口绘制、真实设备丢失以及 RA-07 在该场景注入首次部分或未知原生结果均未实测。
