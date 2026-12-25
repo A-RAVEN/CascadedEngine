@@ -178,7 +178,9 @@ python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBacken
 python -c "import subprocess; subprocess.run(['out/build/x64-debug/bin/GPUBackendTester.exe','--backend','d3d12','--test','TestEmptyGPUGraph','--headless','1'],timeout=60,check=True)"
 ```
 
-用例从原生入口提交空图，再读回同一后端绘制的红色三角形。纯上传图需逐字节匹配已知纹理，纯呈现图需完成之前登记的后台缓冲捕获。呈现检查需要支持后台缓冲回读的窗口表面。
+用例从原生入口提交空图，再读回同一后端绘制的红色三角形。纯上传图需逐字节匹配已知纹理，纯呈现图需完成之前登记的后台缓冲捕获。呈现检查使用隐藏且不抢焦点的真实窗口，要求表面支持后台缓冲回读。保留可见窗口拦截，核对原生呈现结果与捕获完成。此检查不证明桌面显示效果。
+
+在启用 `CA_SHADER_LIFETIME_PROBES` 的本机构建上，从仓库根目录运行 `python Tools/check_vulkan_recording.py out/vk-recording`，目录须为新路径。用同一命令加 `--offline` 可以复算已有证据。同步与延迟分别在首个和第二个帧缓冲实际创建时注入错误，检查未提交图没有发布状态，恢复后两个目标均有绘制和清屏结果。部分提交另用隔离进程核对已提交前缀的完成点、资源保活与失败隔离。只有探针构建包含注入入口。
 
 Debug 构建中的同一测试还交替排列两个窗口，核对 12 张图的 24 次成功呈现。Vulkan 在首次取图注入过期结果，核对零提交、零呈现和空完成点，随后重建交换链继续呈现。以上检查随常规测试运行。
 

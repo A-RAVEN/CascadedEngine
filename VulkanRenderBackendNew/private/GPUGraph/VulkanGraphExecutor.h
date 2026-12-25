@@ -420,6 +420,7 @@ namespace graphics_backend
 		bool RetainRecordingOwners();
 		castl::vector<castl::shared_ptr<void>> m_RecordingOwners;
 		castl::vector<vk::Framebuffer> m_RecordedFramebuffers;
+		castl::vector<size_t> m_InsertedFramebuffers;
 		void TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
 			VulkanResourceUsageRangeData const& range);
 		struct ExternalAccess

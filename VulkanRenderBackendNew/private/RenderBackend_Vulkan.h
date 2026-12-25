@@ -153,7 +153,10 @@ namespace graphics_backend
 			bool hasDepth = false;
 		};
 		vk::RenderPass GetOrCreateRenderPass(RenderPassCacheKey const& key);
-		vk::Framebuffer GetOrCreateFramebuffer(vk::RenderPass renderPass, castl::vector<vk::ImageView> const& attachments, uint32_t width, uint32_t height);
+		vk::UniqueFramebuffer CreateFramebuffer(vk::FramebufferCreateInfo const& info);
+		vk::Framebuffer GetOrCreateFramebuffer(vk::RenderPass renderPass, castl::vector<vk::ImageView> const& attachments,
+			uint32_t width, uint32_t height, castl::vector<size_t>& inserted);
+		void RollbackFramebuffers(castl::vector<size_t> const& inserted) noexcept;
 		void ClearFramebufferCache();
 		bool HasPresentFences() const { return m_PresentFencesSupported; }
 

@@ -14993,7 +14993,7 @@ namespace
 			throw std::runtime_error("TestEmptyGPUGraph: transfer-only upload mismatch");
 
 		// A pending backbuffer capture is fulfilled by the present path itself.
-		auto window = ctx.pWindowSystem->NewWindow(size, size, "TestEmptyGPUGraph").lock();
+		auto window = ctx.pWindowSystem->NewWindow(size, size, "TestEmptyGPUGraph", false, false).lock();
 		auto surface = backend->GetWindowHandle(window);
 		if (!surface || !surface->IsValid())
 			throw std::runtime_error("TestEmptyGPUGraph: window surface unavailable");
@@ -15013,7 +15013,7 @@ namespace
 		check("retained empty", empty, GraphStatus::Empty, 0, 0);
 #ifndef NDEBUG
 		{
-			auto secondWindow = ctx.pWindowSystem->NewWindow(size, size, "Reordered viewport").lock();
+			auto secondWindow = ctx.pWindowSystem->NewWindow(size, size, "Reordered viewport", false, false).lock();
 			auto secondSurface = backend->GetWindowHandle(secondWindow);
 			if (!secondSurface || !secondSurface->IsValid())
 				throw std::runtime_error("second viewport unavailable");
@@ -15056,6 +15056,7 @@ namespace
 #endif
 #include "DeferredGraphsTest.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
+#include "FramebufferFailureTest.inc"
 #include "SyncQueues.inc"
 #include "PhysicalBuffersTest.inc"
 #include "SyncLifetime.inc"
@@ -24943,6 +24944,7 @@ static constexpr TestEntry testEntries[] = {
 #include "TestSuites.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 CASE(TestShaderPartial, false, false, false)
+CASE(TestFramebufferFailure, false, false, false)
 CASE(TestUploadPageProbe, false, false, false)
 CASE(TestBufferViews, false, false, false)
 CASE(TestBufferSplit, false, false, false)
@@ -25317,7 +25319,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (syncFixture || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
+    if (syncFixture || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestFramebufferFailure" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));

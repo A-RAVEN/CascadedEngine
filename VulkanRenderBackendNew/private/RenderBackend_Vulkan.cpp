@@ -1965,25 +1965,41 @@ vk::RenderPass RenderBackend_Vulkan::GetOrCreateRenderPass(RenderPassCacheKey co
 	renderPassInfo.subpassCount = 1;
 	renderPassInfo.pSubpasses = &subpass;
 
-	try
-	{
-		auto renderPass = m_Device.createRenderPass(renderPassInfo);
+	auto renderPass = m_Device.createRenderPassUnique(renderPassInfo);
 #ifndef NDEBUG
-		std::string rpName = "RenderPass:" + std::to_string(key.colorFormats.size()) + "c" + (key.hasDepth ? "+d" : "");
-		SetVKObjectDebugName(m_Device, renderPass, rpName.c_str());
+	std::string rpName = "RenderPass:" + std::to_string(key.colorFormats.size()) + "c" + (key.hasDepth ? "+d" : "");
+	SetVKObjectDebugName(m_Device, *renderPass, rpName.c_str());
 #endif
-		m_RenderPassCache[hash] = renderPass;
-		return renderPass;
-	}
-	catch (vk::SystemError const& e)
+	m_RenderPassCache.emplace(hash, *renderPass);
+	return renderPass.release();
+}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+static thread_local unsigned framebufferCountdown = 0;
+extern "C" __declspec(dllexport) bool FailFramebufferCreationForTest(unsigned ordinal) noexcept
+{
+	if (!gs_trace::enabled() || !ordinal || framebufferCountdown) return false;
+	framebufferCountdown = ordinal;
+	return true;
+}
+#endif
+
+vk::UniqueFramebuffer RenderBackend_Vulkan::CreateFramebuffer(vk::FramebufferCreateInfo const& info)
+{
+	GS_EVENT("fb_attempt width=%u height=%u", info.width, info.height);
+#ifdef CA_SHADER_LIFETIME_PROBES
+	if (framebufferCountdown && !--framebufferCountdown)
 	{
-		CA_LOG_ERR("RenderBackend_Vulkan: Failed to create render pass: {}", e.what());
-		return nullptr;
+		GS_EVENT("fb_inject width=%u height=%u", info.width, info.height);
+		throw vk::OutOfDeviceMemoryError("Injected framebuffer creation failure");
 	}
+#endif
+	return m_Device.createFramebufferUnique(info);
 }
 
 vk::Framebuffer RenderBackend_Vulkan::GetOrCreateFramebuffer(vk::RenderPass renderPass,
-	castl::vector<vk::ImageView> const& attachments, uint32_t width, uint32_t height)
+	castl::vector<vk::ImageView> const& attachments, uint32_t width, uint32_t height,
+	castl::vector<size_t>& inserted)
 {
 	size_t hash = 0;
 	hash = cacore::hash_combine(hash, reinterpret_cast<uintptr_t>(static_cast<VkRenderPass>(renderPass)));
@@ -1994,7 +2010,10 @@ vk::Framebuffer RenderBackend_Vulkan::GetOrCreateFramebuffer(vk::RenderPass rend
 
 	auto it = m_FramebufferCache.find(hash);
 	if (it != m_FramebufferCache.end())
+	{
+		GS_EVENT("fb_hit width=%u height=%u", width, height);
 		return it->second;
+	}
 
 	vk::FramebufferCreateInfo framebufferInfo{};
 	framebufferInfo.renderPass = renderPass;
@@ -2004,20 +2023,28 @@ vk::Framebuffer RenderBackend_Vulkan::GetOrCreateFramebuffer(vk::RenderPass rend
 	framebufferInfo.height = height;
 	framebufferInfo.layers = 1;
 
-	try
-	{
-		auto framebuffer = m_Device.createFramebuffer(framebufferInfo);
+	auto framebuffer = CreateFramebuffer(framebufferInfo);
+	if (!framebuffer) return {};
 #ifndef NDEBUG
-		std::string fbName = "Framebuf:" + std::to_string(width) + "x" + std::to_string(height);
-		SetVKObjectDebugName(m_Device, framebuffer, fbName.c_str());
+	std::string fbName = "Framebuf:" + std::to_string(width) + "x" + std::to_string(height);
+	SetVKObjectDebugName(m_Device, *framebuffer, fbName.c_str());
 #endif
-		m_FramebufferCache[hash] = framebuffer;
-		return framebuffer;
-	}
-	catch (vk::SystemError const& e)
+	inserted.push_back(hash);
+	m_FramebufferCache.emplace(hash, *framebuffer);
+	return framebuffer.release();
+}
+
+// Graph execution is serialized. No earlier graph could use a cache miss
+// recorded by this executor and none of its commands reached a queue.
+void RenderBackend_Vulkan::RollbackFramebuffers(castl::vector<size_t> const& inserted) noexcept
+{
+	for (auto key : inserted)
 	{
-		CA_LOG_ERR("RenderBackend_Vulkan: Failed to create framebuffer: {}", e.what());
-		return nullptr;
+		auto it = m_FramebufferCache.find(key);
+		if (it == m_FramebufferCache.end()) continue;
+		m_Device.destroyFramebuffer(it->second);
+		m_FramebufferCache.erase(it);
+		GS_EVENT("fb_rollback");
 	}
 }
 

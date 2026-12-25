@@ -586,6 +586,9 @@ namespace graphics_backend
 		// Descriptor sets are owned by the slot pool. Drop the CPU lookup
 		// keys and their generation references after recording, including
 		// when a later queue submission fails and the slot is quarantined.
+		if (!m_Submission.submissions && m_Submission.Failed() && !m_InsertedFramebuffers.empty())
+			GetApp()->RollbackFramebuffers(m_InsertedFramebuffers);
+		m_InsertedFramebuffers.clear();
 		m_SubmittedShaders.DropUnsubmitted();
 		m_BufferUploads.clear();
 		m_ImageUploads.clear();
@@ -923,7 +926,7 @@ namespace graphics_backend
 		m_ExecuteTime = std::chrono::duration_cast<std::chrono::microseconds>(
 			std::chrono::high_resolution_clock::now() - executeStart).count();
 
-		if (m_SubmitFailed) return;
+		if (m_SubmitFailed || m_Submission.Failed()) return;
 
 		// Apply external resource states
 		phase.Next(CA_GRAPH_STAGE("retire"));
@@ -2103,6 +2106,26 @@ namespace graphics_backend
 		return key;
 	}
 
+	// Preserve the underlying driver exception (especially DeviceLost) while
+	// distinguishing recording errors from a rejection or a failed submit.
+	template<class Create>
+	static auto RequireRasterObject(GraphSubmissionResult& submission, size_t pass, char const* stage, Create create)
+	{
+		try
+		{
+			auto object = create();
+			if (!object) throw std::runtime_error("missing required raster object");
+			return object;
+		}
+		catch (std::exception const& error)
+		{
+			submission.Fail(GraphError::Recording);
+			GS_EVENT("raster_failure pass=%u stage=%s", unsigned(pass), stage);
+			CA_LOG_ERR("Vulkan raster pass {} failed at {}: {}", pass, stage, error.what());
+			throw;
+		}
+	}
+
 	void VulkanGraphExecutor::BuildPipelineStates(GPUGraph const& graph)
 	{
 		auto pApp = GetApp();
@@ -2325,12 +2348,8 @@ namespace graphics_backend
 
 				// ===== RenderPass (shared between GPL and Monolithic) =====
 				auto rpKey = RenderPassKey(graph, rasterPass);
-				vk::RenderPass renderPass = GetApp()->GetOrCreateRenderPass(rpKey);
-				if (!renderPass)
-				{
-					CA_LOG_WARN("VulkanGraphExecutor: Failed to create render pass, skipping pipeline creation");
-					continue;
-				}
+				auto renderPass = RequireRasterObject(m_Submission, passID, "pipeline_render_pass",
+					[&] { return GetApp()->GetOrCreateRenderPass(rpKey); });
 
 				// ===== MRT Blend State =====
 				uint32_t attachmentCount = rasterPass.GetColorAttachmentCount();
@@ -2535,7 +2554,7 @@ namespace graphics_backend
 			for (auto& batch : m_ExecutionBatches)
 			{
 				RecordBatchCommands(batch, graph, !combined.empty());
-				if (m_SubmitFailed) return;
+				if (m_SubmitFailed || m_Submission.Failed()) return;
 				if (merge) combined.push_back(batch.directCommandBuffer);
 			}
 		}
@@ -2730,7 +2749,7 @@ namespace graphics_backend
 			batch.directCommandBuffer = nullptr;
 	}
 
-		void VulkanGraphExecutor::RecordRenderPass(VulkanGPUExecutionBatch& batch,
+	void VulkanGraphExecutor::RecordRenderPass(VulkanGPUExecutionBatch& batch,
 		uint32_t rasterPassID, GPUGraph const& graph)
 	{
 		auto& rasterPass = graph.GetRenderPasses()[rasterPassID];
@@ -2738,7 +2757,15 @@ namespace graphics_backend
 		auto cmdBuf = batch.directCommandBuffer;
 
 		auto const& attachments = rasterPass.GetAttachments();
-		if (attachments.empty()) return;
+		if (attachments.empty())
+		{
+			auto const& batches = rasterPass.GetDrawCallBatches();
+			RequireRasterObject(m_Submission, rasterPassID, "attachments", [&] {
+				return std::none_of(batches.begin(), batches.end(),
+					[](auto const& draws) { return !draws.m_DrawCalls.empty(); });
+			});
+			return;
+		}
 
 		GPUTextureDescriptor firstAttachmentDesc = GetDescriptor(graph, attachments[0]);
 
@@ -2750,36 +2777,25 @@ namespace graphics_backend
 
 		// Build render pass cache key
 		auto rpKey = RenderPassKey(graph, rasterPass);
-		vk::RenderPass renderPass = GetApp()->GetOrCreateRenderPass(rpKey);
-		if (!renderPass) return;
-
+		auto renderPass = RequireRasterObject(m_Submission, rasterPassID, "render_pass",
+			[&] { return GetApp()->GetOrCreateRenderPass(rpKey); });
 		castl::vector<vk::ImageView> attachmentViews;
 		attachmentViews.reserve(attachments.size());
 		for (auto& attachment : attachments)
-		{
-			vk::ImageView view = m_LocalResourceManager.GetTextureView(attachment);
-			if (!view)
-			{
-				CA_LOG_WARN("RecordRenderPass: Skipping render pass due to null attachment ImageView");
-				return;
-			}
-			attachmentViews.push_back(view);
-		}
+			attachmentViews.push_back(RequireRasterObject(m_Submission, rasterPassID, "attachment_view",
+				[&] { return m_LocalResourceManager.GetTextureView(attachment); }));
 
-		vk::Framebuffer framebuffer;
-		if (m_Submission.deferred)
-		{
+		auto framebuffer = RequireRasterObject(m_Submission, rasterPassID, "framebuffer", [&] {
+			if (!m_Submission.deferred)
+				return GetApp()->GetOrCreateFramebuffer(renderPass, attachmentViews,
+					firstAttachmentDesc.width, firstAttachmentDesc.height, m_InsertedFramebuffers);
 			vk::FramebufferCreateInfo info({}, renderPass, attachmentViews,
 				firstAttachmentDesc.width, firstAttachmentDesc.height, 1);
-			framebuffer = GetDevice().createFramebuffer(info);
-			m_RecordedFramebuffers.push_back(framebuffer);
-		}
-		else
-		{
-			framebuffer = GetApp()->GetOrCreateFramebuffer(renderPass, attachmentViews,
-				firstAttachmentDesc.width, firstAttachmentDesc.height);
-			if (!framebuffer) return;
-		}
+			auto owned = GetApp()->CreateFramebuffer(info);
+			if (!owned) return vk::Framebuffer{};
+			m_RecordedFramebuffers.push_back(*owned);
+			return owned.release();
+		});
 
 		castl::vector<vk::ClearValue> clearValues;
 		for (size_t i = 0; i < attachments.size(); ++i)
@@ -2838,7 +2854,8 @@ namespace graphics_backend
 			auto& drawcallBatch = rasterPass.GetDrawCallBatches()[batchID];
 			auto& batchData = rasterData.drawcallBatchs[batchID];
 
-			if (!batchData.pipeline) continue;
+			if (drawcallBatch.m_DrawCalls.empty()) continue;
+			RequireRasterObject(m_Submission, rasterPassID, "pipeline", [&] { return batchData.pipeline; });
 			cmdBuf.bindPipeline(vk::PipelineBindPoint::eGraphics, batchData.pipeline);
 
 			if (batchData.pResourceBindingInstance && batchData.pipelineLayout)
@@ -3828,6 +3845,7 @@ namespace graphics_backend
 
 		void VulkanGraphExecutor::ApplyExternalResourceStates()
 	{
+		GS_EVENT("apply_states");
 		for (auto& pair : m_ImageLifetimes)
 		{
 			auto&& [image, resourceUsageRange] = pair;
