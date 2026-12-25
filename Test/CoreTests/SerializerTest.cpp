@@ -87,6 +87,7 @@ bool RunFileLoaderErrorTest();
 // 反向投影的结构判据（csharp-reverse-interface-binding 3.1）：代理继承/非抽象、句柄 kind 1→4、
 // 每条被绑定虚方法真的调到、跳过的方法抛 1013、releaseUser 只调一次、保活计数 1→0、旧句柄 1001。
 bool RunBindingsReverseTest();
+bool RunModuleLifecycleTest();
 bool RunArrayRefTest();
 bool RunGPUMemoryLedgerTest();
 
@@ -102,6 +103,7 @@ int main(int argc, char* argv[])
 	// observed while the other two are still passing). Returning early on the first failure — the old
 	// behaviour — made that observation impossible.
 	bool allOk = true;
+	if (!RunModuleLifecycleTest()) allOk = false;
 	if (!RunGPUMemoryLedgerTest()) allOk = false;
 	if (!RunArrayRefTest())
 	{

@@ -1,5 +1,6 @@
 #include <CACore/CAModuleManager.h>
 #include <CACore/CAModuleImplementation.h>
+#include <stdexcept>
 
 namespace cacore
 {
@@ -57,57 +58,60 @@ namespace cacore
 
 	CAModuleManager::~CAModuleManager()
 	{
-		// 按注册序逆序销毁模块实例：后注册者（依赖者/device 使用者）先于先注册者
-		// （依赖/device 拥有者）被 delete，避免 device 使用者在其 device 拥有者已被
-		// 销毁后 deref 裸 pApp 回引（Vulkan 无引用计数 => teardown UAF）。
-		for (int i = static_cast<int>(m_Factories.size()) - 1; i >= 0; --i)
+		m_RegistrationOpen = false;
+		// Keep earlier dependencies and the factory DLLs alive while releasing
+		// users. Registration alone never creates a release obligation.
+		for (auto it = m_Factories.rbegin(); it != m_Factories.rend(); ++it)
 		{
-			m_Factories[i]->ReleaseModuleInstance(m_FactoryInstances[i]);
+			if (it->instance) it->factory->ReleaseModuleInstance(it->instance);
 		}
 		m_Factories.clear();
-		m_FactoryInstances.clear();
-
-		// 实例对象已在上面释放循环中销毁；m_Instances 只是注册表（AddInstance 填充、
-		// RemoveInstance 无调用点），不随对象销毁清空。先清空再断言，避免
-		// CA_ASSERT_BREAK 恒触发 __debugbreak 导致退出阶段异常终止。
 		m_Instances.clear();
-
-		m_Modules.clear([&](auto path, auto mod)
+		m_Modules.clear([this](auto const&, auto& module)
 		{
-			mod.Shutdown(this);
+			if (module) module->Shutdown(this);
 		});
-		//TryRelease(this);
 		CA_ASSERT_BREAK(m_Instances.empty(), "instance container is not empty");
 	}
 
 	void CAModuleManager::AddModule(cacore::PathHash const& modulePath)
 	{
-		m_Modules.get_or_create(modulePath, [&](auto const& path)
+		if (!m_RegistrationOpen) throw std::logic_error("Module registration has closed");
+		try
 		{
-			auto result = CAModule(path);
-			result.TryInit(this);
-			return result;
-		});
+			// Commit storage before loading code. Even if TryInit throws after
+			// registering a factory, the DLL stays owned until teardown.
+			m_Modules.get_or_create(modulePath, [](auto const&) { return std::optional<CAModule>{}; },
+				[&](auto& entry) { entry->second.emplace(modulePath).TryInit(this); });
+		}
+		catch (...)
+		{
+			m_RegistrationOpen = false;
+			throw;
+		}
 	}
+
 	void CAModuleManager::LinkModules()
 	{
-		m_FactoryInstances.resize(m_Factories.size());
-		for (int i = 0; i < m_Factories.size(); ++i)
+		if (!m_RegistrationOpen) throw std::logic_error("Module manager cannot link again");
+		m_RegistrationOpen = false;
+		for (auto& slot : m_Factories)
 		{
-			auto pFactory = m_Factories[i];
-			void* newInstance = pFactory->NewModuleInstance();
-			AddInstance(pFactory->GetInterfaceTypeName(), pFactory->GetInstanceName(), newInstance);
-			m_FactoryInstances[i] = newInstance;
+			// The reserved slot takes ownership before any name lookup or
+			// registration callback can throw. The lookup table is non-owning.
+			slot.instance = slot.factory->NewModuleInstance();
+			if (!slot.instance) throw std::runtime_error("Module factory returned a null instance");
+			AddInstance(slot.factory->GetInterfaceTypeName(), slot.factory->GetInstanceName(), slot.instance);
 		}
-		for(int i = 0; i < m_Factories.size(); ++i)
+		for (auto const& slot : m_Factories)
+			slot.factory->LinkModuleInstance(this, slot.instance);
+
+		m_Modules.for_each([this](auto const&, auto& module)
 		{
-			m_Factories[i]->LinkModuleInstance(this, m_FactoryInstances[i]);
-		}
-		m_Modules.for_each([&](auto const& path, CAModule& module)
-		{
-			module.TryLink(this);
+			module->TryLink(this);
 		});
 	}
+
 	void* CAModuleManager::GetInstance(cacore::NameHash const& typeName)
 	{
 		auto pList = m_Instances.try_get(typeName);
@@ -147,8 +151,9 @@ namespace cacore
 
 	void CAModuleManager::AddFactory(cacore::IModuleFactory* pFactory)
 	{
+		if (!m_RegistrationOpen) throw std::logic_error("Module registration has closed");
 		CA_LOG("Add Factory: {} - {}", pFactory->GetInterfaceTypeName(), pFactory->GetInstanceName());
-		m_Factories.push_back(pFactory);
+		m_Factories.push_back({pFactory});
 	}
 
 }

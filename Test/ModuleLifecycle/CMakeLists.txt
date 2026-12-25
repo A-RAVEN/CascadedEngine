@@ -1,0 +1,4 @@
+add_executable(ModuleLifecycleTests Main.cpp)
+target_link_libraries(ModuleLifecycleTests PRIVATE CACore IOManager)
+target_compile_features(ModuleLifecycleTests PRIVATE cxx_std_20)
+add_dependencies(ModuleLifecycleTests IOManager_FS)

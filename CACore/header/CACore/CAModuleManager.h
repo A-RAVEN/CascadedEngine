@@ -1,5 +1,6 @@
 #pragma once
 #include "Platform.h"
+#include <optional>
 #include <HashKeys.h>
 #include <CASTL/CAString.h>
 #include <CASTL/CASharedPtr.h>
@@ -25,6 +26,9 @@ namespace cacore
 	public:
 		//Called By User & Module instances
 		virtual ~IModuleManager() {};
+		// Register modules and factories before linking. A manager links once.
+		// On failure discard it. Instance lookup entries are borrowed, including
+		// those added/removed by a linked module during its own lifetime.
 		virtual void AddModule(cacore::PathHash const& modulePath) = 0;
 		virtual void LinkModules() = 0;
 		virtual void* GetInstance(cacore::NameHash const& typeName) = 0;
@@ -95,9 +99,14 @@ namespace cacore
 		void AddFactory(cacore::IModuleFactory* pFactory) override;
 
 	private:
-		castl::vector<cacore::IModuleFactory*> m_Factories;
-		castl::vector<void*> m_FactoryInstances;
-		castl::shared_dic<cacore::PathHash, CAModule> m_Modules;
+		struct FactorySlot
+		{
+			IModuleFactory* factory;
+			void* instance = nullptr;
+		};
+		bool m_RegistrationOpen = true;
+		castl::vector<FactorySlot> m_Factories;
+		castl::shared_dic<cacore::PathHash, std::optional<CAModule>> m_Modules;
 		castl::shared_dic<cacore::NameHash, castl::shared_dic<cacore::NameHash, void*>> m_Instances;
 	};
 
