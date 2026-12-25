@@ -1423,6 +1423,28 @@ namespace graphics_backend
 			&& oldBarrier.queueLocalLayoutState == newBarrier.queueLocalLayoutState;
 	}
 
+	// Only a read state established before this graph can be used without
+	// ordering another queue behind the first use. Keep each real reader's
+	// incoming waits and publication, then join their stages/queues at the
+	// last read for the next transition (or the exported final state).
+	static size_t JoinReadyBufferReaders(ResourceUsageRangeData& uses, ResourceState const& cached)
+	{
+		auto& states = uses.states;
+		if (states.size() < 2 || !CompatibleExternalReads(cached, states.front().state)) return 0;
+		auto joined = states.front().state;
+		size_t count = 1;
+		while (count < states.size() && CompatibleExternalReads(cached, states[count].state))
+		{
+			joined.Combine(states[count].state);
+			++count;
+		}
+		if (count < 2 || !joined.isSharedBetweenQueues()) return 0;
+		// An in-pass command edge must retain its actual producer and index.
+		if (count < states.size() && states[count].batchID == states[count - 1].batchID) return 0;
+		states[count - 1].state = joined;
+		return count;
+	}
+
 	static void WaitForExternalAccess(GPUExecutionBatch& batch, EGPUQueueTypeFlags queues,
 		GPUCompletionSet const& points)
 	{
@@ -1857,9 +1879,9 @@ namespace graphics_backend
 				}
 #endif
 			}
-			//Iterate Resource Ranges, Add barriers for each batch
+			auto const readyReads = buffer.IsIntternal() ? 0 : JoinReadyBufferReaders(pair.second, cachedState);
 			int firstInBatch = 0;
-			for (int bid = 0; bid < usageRanges.states.size(); ++bid)
+			for (int bid = static_cast<int>(readyReads); bid < usageRanges.states.size(); ++bid)
 			{
 				ResourceUsageRangeData::BatchAndState const& batchAndState = usageRanges.states[bid];
 				int currentBatchID = batchAndState.batchID;

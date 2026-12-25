@@ -150,6 +150,14 @@ namespace pooled_buffer_test
 			Dispatch(graph, async, CAPATH("Shaders/Test/TestPooledBuffers"), "readPooledRecord", CANAME("readParams"), block);
 		}
 
+		void CopyAsyncRecord(GPUGraph& graph, Buffer const& input, Buffer const& output, char const* entry) const
+		{
+			auto block = backend.CreateShaderStruct(CANAME("PooledAsyncParams"));
+			Require(bool(block), "missing PooledAsyncParams");
+			block->SetBuffer(CANAME("source"), BufferHandle(input)).SetBuffer(CANAME("target"), BufferHandle(output));
+			Dispatch(graph, true, CAPATH("Shaders/Test/TestPooledAsync"), entry, CANAME("asyncParams"), block);
+		}
+
 		void Sample(std::string_view label) const
 		{
 			Require(gpu_memory_test::Sample(backend, label).status == gpu_memory_test::Status::Ready,
@@ -250,7 +258,7 @@ namespace pooled_buffer_test
 		fixture.Sample("concurrent-cleared");
 	}
 
-	void RunGated(Fixture const& fixture, GateAction action, bool pooled, Buffer& a, ShaderBuffer<Record> const& typed,
+	void RunGated(Fixture const& fixture, GateAction action, bool pooled, bool split, Buffer& a, ShaderBuffer<Record> const& typed,
 		Buffer const& c, Buffer const& w1, Buffer const& w2, Record const& aValue, Record const& bValue,
 		Record const& cValue, Record const& bNew)
 	{
@@ -267,9 +275,11 @@ namespace pooled_buffer_test
 		std::cout << "[gs-pool] separate_compute=" << separateCompute << std::endl;
 
 		auto readers = backend.CreateRecordingGraph();
+		// C and B both write W1. Recording C first separates B from A by a batch.
+		if (split) fixture.CopyRecord(*readers, false, c, w1, 1, 2000);
 		fixture.CopyRecord(*readers, false, b, w1, 0, 1000);
-		fixture.CopyRecord(*readers, false, c, w1, 1, 2000);
-		fixture.CopyRecord(*readers, true, a, w2, 0, 3000);
+		if (!split) fixture.CopyRecord(*readers, false, c, w1, 1, 2000);
+		fixture.CopyAsyncRecord(*readers, a, w2, "gatedReader");
 		auto overwrite = backend.CreateRecordingGraph();
 		overwrite->ScheduleData(typed, std::span<Record const>(&bNew, 1));
 		castl::weak_ptr<GPUBuffer> oldA(a);
@@ -323,9 +333,24 @@ namespace pooled_buffer_test
 		fixture.Read("reuse_W2", w2, Add(value, 80));
 		fixture.Read("neighbor_B", b, bNew);
 		fixture.Read("neighbor_C", c, cValue);
+		if (split)
+		{
+			auto tail = backend.CreateRecordingGraph();
+			fixture.CopyRecord(*tail, false, c, w1, 1, 5000);
+			fixture.CopyRecord(*tail, false, b, w1, 0, 4000);
+			fixture.CopyAsyncRecord(*tail, replacement, w2, "tailReader");
+			auto const updated = Series(7100);
+			tail->ScheduleData(typed, std::span<Record const>(&updated, 1));
+			fixture.Done("tail", fixture.Submit("tail", std::move(tail)));
+			fixture.Read("tail_W1", w1, std::array{Add(bNew, 4000), Add(cValue, 5000)});
+			fixture.Read("tail_W2", w2, Add(value, 6000));
+			fixture.Read("tail_A", replacement, value);
+			fixture.Read("tail_B", b, updated);
+			fixture.Read("tail_C", c, cValue);
+		}
 	}
 
-	void RunQueues(Fixture const& fixture, GateAction action, bool pooled)
+	void RunQueues(Fixture const& fixture, GateAction action, bool pooled, bool split)
 	{
 		auto& backend = fixture.backend;
 		fixture.Sample("baseline");
@@ -415,7 +440,7 @@ namespace pooled_buffer_test
 		fixture.Read("dual_write_W1", w1, std::array{Series(3000), Add(aValue, 50)});
 		fixture.Read("dual_write_W2", w2, Series(4000));
 		fixture.Read("shader_neighbor_B", b, bValue);
-		RunGated(fixture, action, pooled, a, *typed, c, w1, w2, aValue, bValue, cValue, bNew);
+		RunGated(fixture, action, pooled, split, a, *typed, c, w1, w2, aValue, bValue, cValue, bNew);
 		typed.reset();
 		b.reset();
 		c.reset();
@@ -562,10 +587,10 @@ void TestPooledBuffers(TestContext& ctx, std::string_view mode)
 	else if (mode == "rebuild") RunRebuild(ctx, fixture, module);
 	else
 	{
-		Require(mode == "pooled" || mode == "exclusive", "unknown fixture case");
+		Require(mode == "pooled" || mode == "exclusive" || mode == "split", "unknown fixture case");
 		auto const action = reinterpret_cast<GateAction>(GetProcAddress(module, "TestGraphQueueGate"));
 		Require(action != nullptr, "missing queue gate probe");
-		RunQueues(fixture, action, mode == "pooled");
+		RunQueues(fixture, action, mode != "exclusive", mode == "split");
 	}
 	std::cout << "[gs-pool] pass=" << mode << std::endl;
 }

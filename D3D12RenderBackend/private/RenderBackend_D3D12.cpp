@@ -784,6 +784,21 @@ namespace graphics_backend
 		return true;
 	}
 
+	// WaitPoints runs without the submission lock. Never interpret an old
+	// fence result against the device that happens to own the lock now.
+	static constexpr GraphError ClassifySlotWait(GPUWaitStatus status, bool live, bool closing,
+		uint64_t expected, uint64_t current)
+	{
+		if (!live || closing || expected != current) return GraphError::Acquire;
+		switch (status)
+		{
+		case GPUWaitStatus::Complete: return GraphError::None;
+		case GPUWaitStatus::Timeout: return GraphError::Timeout;
+		case GPUWaitStatus::DeviceLost: return GraphError::DeviceLost;
+		default: return GraphError::Wait;
+		}
+	}
+
 	GPUFrameManager::PFrameContext RenderBackend_D3D12::AcquireGraphSlot(bool deferred,
 		std::unique_lock<std::recursive_mutex>& gate)
 	{
@@ -815,11 +830,12 @@ namespace graphics_backend
 				GS_EVENT("slotwait phase=1 status=%u", static_cast<unsigned>(status));
 			}
 			gate.lock();
-			if (status == GPUWaitStatus::Timeout) ThrowIfFailed(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-			if (status == GPUWaitStatus::DeviceLost) ThrowIfFailed(DXGI_ERROR_DEVICE_REMOVED);
-			if (status != GPUWaitStatus::Complete || !m_Device || m_GraphGeneration != generation
-				|| m_GraphExecutionFailure != GraphError::None || m_GraphClosing)
-				ThrowIfFailed(E_FAIL);
+			auto const error = ClassifySlotWait(status, m_Device.Get() != nullptr, m_GraphClosing,
+				generation, m_GraphGeneration);
+			if (error == GraphError::Acquire) return context; // empty, stale admission
+			if (error == GraphError::Timeout) ThrowIfFailed(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+			if (error == GraphError::DeviceLost) ThrowIfFailed(DXGI_ERROR_DEVICE_REMOVED);
+			if (error != GraphError::None || m_GraphExecutionFailure != GraphError::None) ThrowIfFailed(E_FAIL);
 			ThrowIfFailed(m_Device->GetDeviceRemovedReason());
 		}
 	}
@@ -909,6 +925,11 @@ namespace graphics_backend
 			phase.Next(CA_GRAPH_STAGE("slot"));
 			operation = GraphError::Wait;
 			auto frameContext = AcquireGraphSlot(deferred || borrowed, gate);
+			if (!frameContext)
+			{
+				result.Fail(GraphError::Acquire);
+				return result;
+			}
 			GS_EVENT("slot slot=%llu", gs_trace::id(frameContext.get()));
 			result.points.owner = reinterpret_cast<uintptr_t>(this);
 			result.points.generation = m_GraphGeneration;
@@ -1025,7 +1046,22 @@ namespace graphics_backend
 
 		CleanupWindowHandles();
 
-		auto frameContext = AcquireGraphSlot(borrowed, gate);
+		GPUFrameManager::PFrameContext frameContext;
+		try
+		{
+			frameContext = AcquireGraphSlot(borrowed, gate);
+			if (!frameContext) return nullptr;
+		}
+		catch (HrException const& error)
+		{
+			if (error.Error() == DXGI_ERROR_DEVICE_REMOVED || error.Error() == DXGI_ERROR_DEVICE_RESET
+				|| FAILED(m_Device->GetDeviceRemovedReason()))
+			{
+				m_GraphExecutionFailure = GraphError::DeviceLost;
+				m_BufferPool->Seal();
+			}
+			return nullptr;
+		}
 		D3D12GPUGraphExecutor executor(this);
 		executor.SetTimingRecorder(pTiming.get());
 		GraphSubmissionResult result;
@@ -1088,6 +1124,17 @@ namespace graphics_backend
 	{
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (!m_Device || m_GraphClosing || !CheckPhysicalBufferCases()) return false;
+		for (auto status : { GPUWaitStatus::Complete, GPUWaitStatus::DeviceLost, GPUWaitStatus::Timeout, GPUWaitStatus::Failed })
+		{
+			if (ClassifySlotWait(status, false, false, 1, 1) != GraphError::Acquire
+				|| ClassifySlotWait(status, true, true, 1, 1) != GraphError::Acquire
+				|| ClassifySlotWait(status, true, false, 1, 2) != GraphError::Acquire) return false;
+		}
+		if (ClassifySlotWait(GPUWaitStatus::Complete, true, false, 1, 1) != GraphError::None
+			|| ClassifySlotWait(GPUWaitStatus::Timeout, true, false, 1, 1) != GraphError::Timeout
+			|| ClassifySlotWait(GPUWaitStatus::DeviceLost, true, false, 1, 1) != GraphError::DeviceLost
+			|| ClassifySlotWait(GPUWaitStatus::Failed, true, false, 1, 1) != GraphError::Wait) return false;
+		GS_EVENT("slot_generation stale=12 live=4");
 		auto const usage = EBufferUsage::eStructuredBuffer | EBufferUsage::eUnorderedAccess
 			| EBufferUsage::eDataSrc | EBufferUsage::eDataDst;
 		auto resource = m_MemoryManager.AllocGPUResource(GetResourceDescFromGPUBufferDescriptor({8,4}, usage),

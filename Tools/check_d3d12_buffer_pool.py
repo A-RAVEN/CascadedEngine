@@ -7,7 +7,8 @@ from collections import Counter
 from pathlib import Path
 
 import gpu_sync as gs
-from check_d3d12_physical_buffers import ACCESS_SRV, COMPUTE, COPY, COPY_DEST, DIRECT, SRV, UAV
+from check_d3d12_physical_buffers import (ACCESS_SRV, ACCESS_UAV, COMPUTE, COPY, COPY_DEST, DIRECT, NO_ACCESS,
+                                          SRV, SYNC_COMPUTE, SYNC_COPY, UAV)
 from gpu_sync import one, require, select
 
 
@@ -150,15 +151,19 @@ def readbacks(data, expected):
     require(rows == list(expected.items()), "full-word readbacks")
 
 
-def queue_readbacks(data):
+def queue_readbacks(data, split):
     a, b, c = list(words(100)), words(200), words(600)
     a[3] = 701
-    readbacks(data, dict(
+    expected = dict(
         partial_A=tuple(a), partial_B=b, partial_C=c,
         dual_read_W1=tuple(x + y for x, y in zip(a, b)) + add(a, 50),
         dual_write_W1=words(3000) + add(a, 50), dual_write_W2=words(4000),
         shader_neighbor_B=b, gated_W1=add(b, 1000) + add(c, 2000), gated_W2=add(a, 3000),
-        replacement=words(1900), reuse_W2=words(1980), neighbor_B=words(900), neighbor_C=c))
+        replacement=words(1900), reuse_W2=words(1980), neighbor_B=words(900), neighbor_C=c)
+    if split:
+        expected.update(tail_W1=words(4900) + words(5600), tail_W2=words(7900), tail_A=words(1900),
+                        tail_B=words(7100), tail_C=c)
+    readbacks(data, expected)
 
 
 def check_binding(binding, entry, offset=0, size=None):
@@ -309,9 +314,43 @@ def read_args(source, output):
     return ((source, SRV, 0), (output, UAV, 1))
 
 
-def check_queues(data, events, allocations, samples, pooled):
+def check_constant_isolation(trace, ops):
+    # Constant uploads and the dispatches using them are recorded on
+    # different lists. Resolve both through their actual queue submissions.
+    uploads = select(trace.events, "bind", g=ops["A"]["g"], kind=1, internal=1, usage=COPY, write=1)
+    require(len(uploads) == 2 and all(e["size"] == 8 and trace.command(e)["q"] == DIRECT for e in uploads),
+            "transient constants are not isolated to Direct")
+    require(sorted(e["batch"] for e in uploads) == sorted(ops[key]["batch"] for key in "BC"),
+            "missing Direct constant upload")
+
+
+def split_readers(trace, ops, separate, output):
+    a, b, c = (ops[key] for key in "ABC")
+    require(c["batch"] < b["batch"] and trace.before(c, b), "missing W1 write ordering")
+    # There is also an incoming UAV barrier before C. Only the one
+    # executed between these two dispatches orders their writes.
+    edge = one([e for e in select(trace.events, "barrier", g=c["g"], res=output["res"], kind=1,
+                                  before=ACCESS_UAV, after=ACCESS_UAV, src=SYNC_COMPUTE, dst=SYNC_COMPUTE)
+                if whole(e, output) and trace.before(c, e) and trace.before(e, b)], "missing W1 UAV barrier")
+    if separate:
+        require(a["batch"] < b["batch"], "readers did not split across batches")
+        require(not trace.before(a, b) and not trace.before(b, a), "independent readers serialized")
+    return edge
+
+
+def joined_release(trace, ops, buffer, acquire):
+    release = one(select(trace.events, "barrier", g=acquire["g"], res=buffer["res"], kind=1,
+                         before=ACCESS_SRV, after=NO_ACCESS, src=SYNC_COMPUTE, dst=0), "shared SRV release")
+    require(whole(release, buffer) and trace.before(release, acquire) and
+            acquire["before"] == NO_ACCESS and acquire["src"] == 0 and acquire["dst"] == SYNC_COPY,
+            "broken release/acquire pair")
+    require(all(trace.before(ops[key], release) for key in "AB"), "early shared SRV release")
+    return release
+
+
+def check_queues(data, events, allocations, samples, pooled, split, isolated):
     trace = gs.Timeline(events, "d3d12")
-    graphs = graph_results(data, events, QUEUE_PHASES)
+    graphs = graph_results(data, events, QUEUE_PHASES + (("tail",) if split else ()))
     objects = object_table(data)
     initial = [e for e in allocations if e["g"] < graphs["initial"]["g"]]
     a, b, c, w1, w2, extra, larger = (locate(objects, name, initial) for name in
@@ -367,10 +406,43 @@ def check_queues(data, events, allocations, samples, pooled):
     require(any(whole(e, replacement) and trace.before(reuse_copy, e) and trace.before(e, reuse)
                 for e in select(events, "barrier", g=reuse["g"], res=replacement["res"], kind=1, after=ACCESS_SRV)),
             "replacement did not acquire the published copy")
-    queue_readbacks(data)
-    return dict(coverage="cross-queue" if separate else "single-queue order",
-                pageA=a["page"], pageB=b["page"], pageC=c["page"], offsetA=a["offset"], offsetB=b["offset"],
-                barriers=len(select(events, "barrier", kind=1)), queueWaits=len(select(events, "wait", ok=1)))
+    if isolated:
+        check_constant_isolation(trace, readers)
+    if split:
+        edge = split_readers(trace, readers, separate, w1)
+        without_edge = gs.Timeline([e for e in events if e is not edge], "d3d12")
+        gs.reject(lambda: split_readers(without_edge, readers, separate, w1), "missing W1 UAV barrier")
+        tail = graphs["tail"]
+        ops = shaders(trace, tail["g"], [(DIRECT, read_args(b, w1), "B"), (DIRECT, read_args(c, w1), "C"),
+                                         (async_queue, read_args(replacement, w2), "A")])
+        if isolated:
+            check_constant_isolation(trace, ops)
+        split_readers(trace, ops, separate, w1)
+        copy, = copies(trace, tail["g"], [(b, 0, 80)])
+        acquire = one(select(events, "barrier", g=tail["g"], res=b["res"], kind=1, after=COPY_DEST),
+                      "tail copy transition")
+        require(whole(acquire, b) and trace.before(acquire, copy) and
+                all(trace.before(ops[key], acquire) for key in "AB"), "missing reader before whole-page acquire")
+        if separate:
+            release = joined_release(trace, ops, b, acquire)
+            # Remove only the join. The wait before the acquire still
+            # covers A, so a check of the acquire alone would accept it.
+            wait = one(select(events, "wait", g=tail["g"], q=DIRECT, timeline=0, ok=1,
+                              submit=trace.command(release)["submit"]), "release wait control")
+            without_join = gs.Timeline([e for e in events if e is not wait], "d3d12")
+            require(all(without_join.before(ops[key], acquire) for key in "AB"), "control lost acquire ordering")
+            gs.reject(lambda: joined_release(without_join, ops, b, acquire), "early shared SRV release")
+        pub = publication(trace, copy, b, {replacement["obj"], b["obj"]}, 1)
+        require(pub["value"] == tail["direct"], "missing tail copy publication")
+    queue_readbacks(data, split)
+    result = dict(coverage="cross-queue" if separate else "single-queue order",
+                  pageA=a["page"], pageB=b["page"], pageC=c["page"], offsetA=a["offset"], offsetB=b["offset"],
+                  barriers=len(select(events, "barrier", kind=1)), queueWaits=len(select(events, "wait", ok=1)))
+    if split:
+        result["negativeControls"] = 1 + int(separate)
+    if isolated:
+        result["isolatedConstants"] = True
+    return result
 
 
 def check_growth(data, events, allocations, samples):
@@ -517,14 +589,14 @@ def check_views(path, token, expected):
     return len(tickets)
 
 
-def verify_case(mode, data, events, samples):
+def verify_case(mode, data, events, samples, isolated=False):
     data = re.sub(r"\x1b\[[0-9;]*m", "", data)
     require(f"[gs-pool] case={mode}\n" in data and f"[gs-pool] pass={mode}\n" in data and
             f"[gs-pool] enabled={int(mode != 'exclusive')} tight_alignment=0\n" in data, "actual allocator policy")
     allocations = allocation_history(events)
     match_snapshot(samples, allocations)
-    if mode in ("pooled", "exclusive"):
-        return check_queues(data, events, allocations, samples, mode == "pooled")
+    if mode in ("pooled", "exclusive", "split"):
+        return check_queues(data, events, allocations, samples, mode != "exclusive", mode == "split", isolated)
     if mode == "growth":
         return check_growth(data, events, allocations, samples)
     if mode == "signal":
@@ -557,14 +629,17 @@ def negative_controls(data, events, samples, coverage):
     return count
 
 
-def suite(root, offline):
+def suite(root, offline, split_readers_enabled, isolated):
     if not offline:
         gs.manifest(root)
     build = gs.read(root / "build.json")["config"]
     require("CA_SHADER_LIFETIME_PROBES:BOOL=ON" in build and "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo" in build,
             "RelWithDebInfo probe build required")
     result = {}
-    for mode, phases in SAMPLES.items():
+    cases = dict(SAMPLES)
+    if split_readers_enabled:
+        cases["split"] = SAMPLES["pooled"]
+    for mode, phases in cases.items():
         folder = root / mode
         env = gs.read(folder.with_suffix(".json"))["env"] if offline else {}
         run = env["CASCADED_GPU_MEMORY_RUN"] if offline else secrets.token_hex(16)
@@ -577,8 +652,8 @@ def suite(root, offline):
         data, events = gs.evidence(root, mode, "d3d12", TEST, offline, **extra)
         config = dict(test=TEST, backend="d3d12", enabled=True, schema=2, run=run, environment=extra)
         samples = gs.memory.check_samples(config, gs.memory.read(folder / "memory.json"), phases=list(phases)) if phases else {}
-        result[mode] = verify_case(mode, data, events, samples)
-        if mode in ("pooled", "exclusive"):
+        result[mode] = verify_case(mode, data, events, samples, isolated)
+        if mode in ("pooled", "exclusive", "split"):
             roles = {(name, "SRV") for name in ("A", "B", "C", "replacement")} | {("W1", "UAV"), ("W2", "UAV")}
             result[mode]["viewTickets"] = check_views(folder / "views.log", view, roles)
         if mode == "signal":
@@ -594,5 +669,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--split-readers", action="store_true", help="require the cross-batch reader regression")
+    parser.add_argument("--isolated-constants", action="store_true",
+                        help="also require independent constants when replaying captures from the new fixture")
     args = parser.parse_args()
-    suite(args.results, args.offline)
+    summary = gs.read(args.results / "summary.json") if args.offline and (args.results / "summary.json").exists() else {}
+    suite(args.results, args.offline, args.split_readers or not args.offline or "split" in summary,
+          args.isolated_constants or not args.offline or summary.get("pooled", {}).get("isolatedConstants", False))

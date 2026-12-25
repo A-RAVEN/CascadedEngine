@@ -1,0 +1,171 @@
+{
+  "packages": {
+    "z-all.zip": {
+      "files": 211,
+      "bytes": 230484,
+      "sha256": "61e23a2d62ca0cf200d8e5e1fb4b116ce5b6dd1ad3ee60e89b1bd48a6c682938"
+    },
+    "z-final-pool.zip": {
+      "files": 19,
+      "bytes": 106592,
+      "sha256": "dd6f252f4bf78ab815824003fcfcfa3a39db2c12fababd7c35243563a4f0d0cb"
+    },
+    "z-gs1.zip": {
+      "files": 66,
+      "bytes": 65998,
+      "sha256": "be10e9d389927cd73c86a756d4d3a1ca2da4d52f1160b6c87c8b7ae0e5d57b54"
+    },
+    "z-gs2.zip": {
+      "files": 272,
+      "bytes": 298847,
+      "sha256": "929570847022767f4edf0e9a1d42be72d54f7293068bb4abab59e47e42d819f2"
+    },
+    "z-gs3.zip": {
+      "files": 338,
+      "bytes": 372551,
+      "sha256": "0e70082fbcfdb35b51ec925dcdbc698266e34a093f491541520ceee63907d837"
+    },
+    "z-gs4.zip": {
+      "files": 755,
+      "bytes": 8864152,
+      "sha256": "d2188e6fbe3922d630583de2e821c111d067de5bfc8e5c97cd2807d94ea73711"
+    },
+    "z-isolated1.zip": {
+      "files": 69,
+      "bytes": 239804,
+      "sha256": "a046a545c3342630ce7adc9d177d83d105933cc2cf0301ac5448afc66b6fe832"
+    },
+    "z-isolated2.zip": {
+      "files": 69,
+      "bytes": 240251,
+      "sha256": "b52abc7f3aca3958d72a0eb5f85a6d1ae9a4b20f667f2bdd6dd59e018a54f91e"
+    },
+    "z-mesh.zip": {
+      "files": 70,
+      "bytes": 625690,
+      "sha256": "9c98d2c1333c421fc63fbad54d703ab63e0c798eba820ab1e2fac7ec49691298"
+    },
+    "z-normal.zip": {
+      "files": 28,
+      "bytes": 22483,
+      "sha256": "7b3b3debb3baabc20d195c4dde42c789e37b2f6449bbef9952f7a33b3376209c"
+    },
+    "z-persistent.zip": {
+      "files": 97,
+      "bytes": 129267,
+      "sha256": "aa522b76379c91db0c67538ea3ec4c169f953377135d64c1f7ef53fc79ef0df3"
+    },
+    "z-persistent-pool.zip": {
+      "files": 69,
+      "bytes": 711461,
+      "sha256": "fb5313c896131df331b04238429c4263a5e2cae949ecac38b8730540513ff5f4"
+    },
+    "z-phys.zip": {
+      "files": 17,
+      "bytes": 18868,
+      "sha256": "aa1ee0cbab4bab3a11509637a45cead7609cd844117815ee061a67ff90a12d31"
+    },
+    "z-pool.zip": {
+      "files": 69,
+      "bytes": 238689,
+      "sha256": "ec5e71ac402c697445d91dca7b5b871c9e89063fc5ae0cda7d59678c7e32524a"
+    },
+    "z-red.zip": {
+      "files": 68,
+      "bytes": 187459,
+      "sha256": "97f2a75d8cc1a6c9e6d014c826d375212c4eddb0dddd3ee4d20f0e58eb8ac11c"
+    },
+    "z-upload.zip": {
+      "files": 48,
+      "bytes": 30843,
+      "sha256": "ea16b45e68fabe0f670fb27f8b5cb59e2cd93185b5309f06cef19ed1106817d8"
+    },
+    "z-v4-gs1.zip": {
+      "files": 66,
+      "bytes": 67013,
+      "sha256": "b559a0fa5ee2217c28e248596f2b10a5a9998f2a17df6f026d75b85c5b77ceb1"
+    },
+    "z-v4-normal.zip": {
+      "files": 28,
+      "bytes": 22689,
+      "sha256": "dd905273a77cd073683b32f16c1b8b4a1a1f3b8b94f8db51bfcc63384d80c837"
+    },
+    "z-v4-phys.zip": {
+      "files": 17,
+      "bytes": 19006,
+      "sha256": "bb4bea74087d0306a22cafc739e762379d5faf484edbbb46427600e61d6e1255"
+    },
+    "z-views.zip": {
+      "files": 22,
+      "bytes": 98065,
+      "sha256": "380eb572def40d94aeb16865175f3e0130004d20efe97dfe516582ea4bef4873"
+    },
+    "commands.zip": {
+      "files": 120,
+      "bytes": 110045,
+      "sha256": "aa3386651e43d5104bd9c281956802ecb52ae54f76c9b3da2d7dfd0f71827b51"
+    }
+  },
+  "commands": {
+    "z-all-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/z-all --suite all",
+    "z-all": "python -B Tools/check_gpu_memory.py collect --results out/gm6/z-all --suite all",
+    "z-before-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "z-before": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "z-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "z-complete-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang')),Path('out/gm6/z-mesh/run-v81tz7s8/dll/GameScripts.dll')];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "z-controls-offline": "python -B Tools/test_gpu_memory.py out/gm6/z-all out/gm6/z-persistent out/gm6/z-persistent-pool",
+    "z-final-pool-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-final-pool --split-readers --offline",
+    "z-final-pool": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-final-pool --split-readers",
+    "z-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/z-gs1 --offline",
+    "z-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/z-gs1",
+    "z-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/z-gs2 --offline",
+    "z-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/z-gs2",
+    "z-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/z-gs3 --offline",
+    "z-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/z-gs3",
+    "z-gs4-offline": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/z-gs4 --offline",
+    "z-gs4": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/z-gs4",
+    "z-html": "python -B -c \"import re,pathlib;d=pathlib.Path('docs/gpu-buffer-memory-audit.html').read_text(encoding='utf8');ids=re.findall(r'id=\\x22([^\\x22]+)',d);links=re.findall(r'href=\\x22([^\\x22]+)',d);assert len(ids)==len(set(ids)) and all((l[1:] in ids if l.startswith('#') else l.split('#')[0].endswith('.html') and (pathlib.Path('docs')/l.split('#')[0]).exists()) for l in links);print(len(ids), len(links))\"",
+    "z-isolated1-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-isolated1 --split-readers --isolated-constants --offline",
+    "z-isolated1": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-isolated1 --split-readers --isolated-constants",
+    "z-isolated2-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-isolated2 --split-readers --isolated-constants --offline",
+    "z-isolated2": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-isolated2 --split-readers --isolated-constants",
+    "z-legacy-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-pool --split-readers --offline",
+    "z-links-final": "python -B -c \"import re,pathlib;d=pathlib.Path('docs/gpu-buffer-memory-audit.html').read_text(encoding='utf8');ids=re.findall(r'id=\\x22([^\\x22]+)',d);links=re.findall(r'href=\\x22([^\\x22]+)',d);assert len(ids)==len(set(ids)) and all((l[1:] in ids if l.startswith('#') else l.split('#')[0].endswith('.html') and (l.startswith('https://') or (pathlib.Path('docs')/l.split('#')[0]).exists())) for l in links);print(len(ids), len(links))\"",
+    "z-links": "python -B -c \"import re,pathlib;d=pathlib.Path('docs/gpu-buffer-memory-audit.html').read_text(encoding='utf8');ids=re.findall(r'id=\\x22([^\\x22]+)',d);links=re.findall(r'href=\\x22([^\\x22]+)',d);assert len(ids)==len(set(ids)) and all((l[1:] in ids if l.startswith('#') else l.split('#')[0].endswith('.html') and (l.startswith('https://') or (pathlib.Path('docs')/l.split('#')[0]).exists())) for l in links);print(len(ids), len(links))\"",
+    "z-mesh-offline": "python -B Tools/mesh_buffer_audit.py out/gm6/z-mesh/run-v81tz7s8",
+    "z-mesh": "python -B Tools/check_mesh_pressure.py --results out/gm6/z-mesh --objects 1000 --fine --buffer-audit",
+    "z-normal-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "z-normal-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/z-normal --normal --offline",
+    "z-normal": "python -B Tools/check_gpu_sync.py --results out/gm6/z-normal --normal",
+    "z-off": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "z-on": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "z-openspec": "openspec validate --all --strict --no-interactive",
+    "z-persistent-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/z-persistent --suite persistent",
+    "z-persistent-pool-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/z-persistent-pool --suite persistent-pool --backend d3d12",
+    "z-persistent-pool": "python -B Tools/check_gpu_memory.py collect --results out/gm6/z-persistent-pool --suite persistent-pool --backend d3d12",
+    "z-persistent": "python -B Tools/check_gpu_memory.py collect --results out/gm6/z-persistent --suite persistent",
+    "z-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/z-phys --offline",
+    "z-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/z-phys",
+    "z-pool-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-pool --split-readers --offline",
+    "z-pool": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-pool --split-readers",
+    "z-probe-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "z-red": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-red --split-readers",
+    "z-test": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "z-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/z-upload",
+    "z-v3-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/z-pool --split-readers --offline",
+    "z-v4-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "z-v4-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/z-v4-gs1 --offline",
+    "z-v4-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/z-v4-gs1",
+    "z-v4-normal-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "z-v4-normal-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/z-v4-normal --normal --offline",
+    "z-v4-normal": "python -B Tools/check_gpu_sync.py --results out/gm6/z-v4-normal --normal",
+    "z-v4-off": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "z-v4-on": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "z-v4-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/z-v4-phys --offline",
+    "z-v4-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/z-v4-phys",
+    "z-v4-probe-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "z-v4-test": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester VulkanRenderBackend D3D12RenderBackend');build.patch_ninja()\"",
+    "z-views-offline": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/z-views --offline",
+    "z-views": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/z-views"
+  }
+}
