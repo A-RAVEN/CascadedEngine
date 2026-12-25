@@ -116,6 +116,7 @@ public sealed class ViewportFrame
     public string Diagnostic { internal get; set; }
     internal readonly RenderViewport Owner;
     private readonly Func<SceneModel> snapshot;
+    internal bool OutputAttempted;
     internal bool Submitted;
     internal bool Failed;
     private bool returned;
@@ -248,6 +249,20 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         Interlocked.Decrement(ref LiveBorrowed);
     }
 
+    internal enum OutputKind { Scene, Clear, ClearPresent, Present }
+
+    // Queue acceptance and completion have different owners. Never re-submit a
+    // graph on a partial or unknown result, including when observing a frame.
+    internal static void SubmitOutput(CRenderBackend backend, GPUGraph graph, OutputKind kind)
+    {
+        var trace = Scene.SceneProbe.CurrentSubmission;
+        trace?.Attempt(kind, (ulong)graph.NativeSelf);
+        var result = backend.ExecuteGraphWithResult(graph);
+        trace?.Result(kind, (ulong)graph.NativeSelf, result);
+        if (result.status != GraphStatus.Success || result.error != GraphError.None || result.submissions == 0)
+            throw new InvalidOperationException($"Viewport {kind} submission: {result.status}/{result.error}, accepted {result.submissions}");
+    }
+
     private bool RenderAutomatic(IViewportPipeline pipeline, ViewportFrame frame)
     {
         var backend = ScriptRenderBackend.Current;
@@ -265,7 +280,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             if (owned.HasPresentation() || !owned.StoresExternalColor(frame.Target.Image))
                 throw frame.Rejected("Viewport graph must write and store frame.Color without presenting");
             var count = (uint)owned.GetPassIndices().Length;
-            backend.Native.ExecuteGraph(owned);
+            SubmitOutput(backend.Native, owned, OutputKind.Scene);
             ++backend.ExecuteGraphCount;
             ++Executions;
             // The backend retains in-flight resources and tracks subsequent reads of the target.
@@ -372,7 +387,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         if (!drawn)
         {
             emptyPresentation ??= WindowOutput.CreateClearGraph(device, target);
-            if (device.SubmitGraph(emptyPresentation) != 0) throw new InvalidOperationException(device.GetLastError());
+            if (device.SubmitOutput(emptyPresentation, OutputKind.ClearPresent) != 0) throw new InvalidOperationException(device.GetLastError());
             device.WaitIdle();
             PresentationGraphSelf = emptyPresentation.NativeSelf;
             if (staging != null) WindowOutput.Clear(device, staging);
@@ -400,7 +415,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
             }
             catch { graph.Dispose(); source?.Dispose(); source = null; throw; }
         }
-        if (device.SubmitGraph(presentation) != 0) throw new InvalidOperationException(device.GetLastError());
+        if (device.SubmitOutput(presentation, OutputKind.Present) != 0) throw new InvalidOperationException(device.GetLastError());
         device.WaitIdle();
         PresentationGraphSelf = presentation.NativeSelf;
     }
@@ -439,7 +454,7 @@ internal static class WindowOutput
     {
         using var scope = Profiler.Scope("Viewport.Clear");
         using var graph = CreateClearGraph(backend, target);
-        if (backend.SubmitGraph(graph) != 0) throw new InvalidOperationException(backend.GetLastError());
+        if (backend.SubmitOutput(graph, RenderViewport.OutputKind.Clear) != 0) throw new InvalidOperationException(backend.GetLastError());
     }
 
     internal static ScriptRenderGraph CreateClearGraph(ScriptRenderBackend backend, ScriptRenderTarget target)

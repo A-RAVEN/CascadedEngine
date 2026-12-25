@@ -1769,7 +1769,12 @@ namespace Scripting.Managed
         /// </summary>
         public int SubmitGraph(ScriptRenderGraph graph)
         {
-            int result = SubmitGraphCore(graph);
+            return SubmitOutput(graph, graph?.Frame == null ? null : RenderViewport.OutputKind.Scene);
+        }
+
+        internal int SubmitOutput(ScriptRenderGraph graph, RenderViewport.OutputKind? kind)
+        {
+            int result = SubmitGraphCore(graph, kind);
             if (result != 0 && RenderViewport.ActiveFrame is {} active)
             {
                 active.Failed = true;
@@ -1778,7 +1783,7 @@ namespace Scripting.Managed
             return result;
         }
 
-        private int SubmitGraphCore(ScriptRenderGraph graph)
+        private int SubmitGraphCore(ScriptRenderGraph graph, RenderViewport.OutputKind? kind)
         {
             if (GameAssembly.PreparingReplacement)
                 return Fail("graph", "A candidate script cannot submit a graph during initialization");
@@ -1788,8 +1793,8 @@ namespace Scripting.Managed
             }
             if (RenderViewport.ActiveFrame is {} active && (active.Automatic || graph.PresentCount != 0))
                 return Fail("frame", "Viewport host owns submission and presentation");
-            if (graph.Frame is { Submitted: true, Live: true })
-                return Fail("frame", "Viewport output was already submitted");
+            if (graph.Frame is { OutputAttempted: true, Live: true })
+                return Fail("frame", "Viewport output submission already attempted");
             if (graph.Frame is {} output && (!output.Live || !graph.WritesOutput(output.Target)))
                 return Fail("frame", "Expired viewport graph or missing output attachment");
             if (graph.GetPassCount() == 0u)
@@ -1900,8 +1905,12 @@ namespace Scripting.Managed
             }
             try
             {
+                // Once native execution begins even an exception or Unknown can
+                // leave queued work. A replacement graph shares this frame's claim.
+                if (graph.Frame is {} owner) owner.OutputAttempted = true;
                 ++ExecuteGraphCount;
-                m_Native.ExecuteGraph(graph.Native);
+                if (kind.HasValue) RenderViewport.SubmitOutput(m_Native, graph.Native, kind.Value);
+                else m_Native.ExecuteGraph(graph.Native);
                 if (graph.Frame is {} frame)
                 {
                     frame.Submitted = true;

@@ -203,6 +203,8 @@ static int __cdecl AutoDismissAssertHook(int reportType, char* message, int* /*r
 	return TRUE;
 }
 
+#include "SceneSubmission.h"
+
 // ---- TestContext ----
 
 struct TestContext
@@ -213,6 +215,7 @@ struct TestContext
 		if (pIMGUIContext) pIMGUIContext->Release();
 	}
 
+	scene_evidence::HiddenWindows sceneWindows;
 	cacore::CAModuleManager moduleManager;
 	cacore::IModuleManager* pModuleManager = nullptr;
 	CThreadManager* pThreadManager = nullptr;
@@ -8508,7 +8511,7 @@ void TestWebRenderSpike(TestContext& ctx)
 //   · Load 静默补默认值 → `trunc`/`version`/`missingId` 读数变成 `none`；
 //   · Host.Tick 不传 dt → `lastDtMicros` 不为 125000 / 250000、`onUpdate` 不涨；
 //   · 无活动场景时还调钩子或建图 → `scene-idle` 行里 onStart/onUpdate/renderFrames 不为 0；
-//   · 坏着色器路径被静默跳过 → Tick 回值照常递增、LastError 里没有那个路径；
+//   · 坏着色器路径被静默跳过 → 当帧缺少带路径的视口诊断；
 //   · Rotation 应用顺序错或丢失会改变第一顶点读数。
 // Standalone because the last phase explicitly shuts down the script host.
 #include "ResourceWritebackTest.inc"
@@ -8746,18 +8749,19 @@ void TestCSharpScene(TestContext& ctx)
 
 	// 宿主绑定的窗口提供**场景窗口的尺寸**：C# 侧按这个尺寸自己 NewWindow（表面带真实句柄）并建同尺寸
 	// 离屏捕获目标 —— 所以这里登记一个 320x240 的窗口，像素断言按 320x240 判。
-	auto newWindow = ctx.pWindowSystem->NewWindow(static_cast<int>(kWidth), static_cast<int>(kHeight), "C# Scene");
+	auto newWindow = ctx.pWindowSystem->NewWindow(static_cast<int>(kWidth), static_cast<int>(kHeight), "C# Scene", false, false);
 	auto windowKeepAlive = newWindow.lock();
 	if (windowKeepAlive == nullptr)
 	{
 		fail("E_SCENE_HOST", "IWindowSystem::NewWindow 返回了空弱引用");
 	}
 	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, windowKeepAlive.get());
-	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+	ctx.sceneWindows.system = ctx.pWindowSystem;
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, &ctx.sceneWindows);
 
 	struct SceneEnvGuard
 	{
-		~SceneEnvGuard() { ::SetEnvironmentVariableA("CASCADED_CSHARP_SCENE_PROBE", nullptr); ::SetEnvironmentVariableW(L"CASCADED_TEST_TRIANGLE_SCENE", nullptr); }
+		~SceneEnvGuard() { SetEnvironmentVariableA("MESH_FIXTURE_SCENE", nullptr); ::SetEnvironmentVariableA("CASCADED_CSHARP_SCENE_PROBE", nullptr); ::SetEnvironmentVariableW(L"CASCADED_TEST_TRIANGLE_SCENE", nullptr); }
 	} envGuard;
 	auto triangleScene = std::filesystem::path(ctx.resourcePath).parent_path() / "Samples/Mesh3D/CAResources/Triangle.scene";
 	::SetEnvironmentVariableW(L"CASCADED_TEST_TRIANGLE_SCENE", triangleScene.c_str());
@@ -9032,27 +9036,16 @@ void TestCSharpScene(TestContext& ctx)
 	}
 	CA_LOG("TestCSharpScene：保存→清空内存→加载→注册→渲染，中心像素仍是纯红、实体 id 逐字相同");
 
-	// ================= tick 3：坏资源名 → 渲染期明确报错（点名该着色器路径）=================
-	// 判据不拿 Tick 回值去比「上一次 +1」（错误码是固定整数，可能撞上巧合同值）：
-	// 这里判三件事 —— 报错文本来自 Tick 的异常路径、点名是场景渲染失败、点名了那个着色器路径；
-	// 「没有假成功」再由下面 state4 的 renderFrames 不涨兜住（那一帧确实没有提交）。
-	const int32_t tick3 = pScriptHost->Tick(0.5);
-	const std::string badResourceError = pScriptHost->LastError();
-	if (badResourceError.find("Tick 抛异常") == std::string::npos)
-	{
-		fail("E_SCENE_BAD_RES",
-		     castl::string("坏着色器路径没有让 Tick 走异常路径（LastError = ") + badResourceError + "）");
-	}
-	if (badResourceError.find("Game viewport") == std::string::npos)
-	{
-		fail("E_SCENE_BAD_RES", castl::string("坏着色器路径的报错没有点名是场景渲染失败：") + badResourceError);
-	}
-	if (badResourceError.find(kBadShaderPath) == std::string::npos)
-	{
-		fail("E_SCENE_BAD_RES", castl::string("坏着色器路径的报错没有点名该资源：") + badResourceError);
-	}
-	CA_LOG("TestCSharpScene：坏资源名在渲染期被明确拒绝（Tick 回值 {}，错误文本点名 {}）", tick3,
-	       kBadShaderPath);
+	// A handled draw failure leaves Tick and LastError alone. Validate the
+	// actual native graphs while the previously drawn window still exists.
+	auto observed = [&](int number, bool good, bool probe = true) {
+		scene_evidence::Expected expected{number, true, good ? 3u : 1u, good ? 2u : 0u, {}, probe};
+		if (!good) expected.diagnostic = {"Project::" + std::string(kBadShaderPath), "坏资源实体", "着色器路径没有登记"};
+		return scene_evidence::Observe(kLog, ctx.backendName.c_str(), pScriptHost, expected,
+			[&] { return pScriptHost->Tick(0.5); });
+	};
+	auto bad = observed(tick2 + 1, false);
+	requireInt("E_SCENE_BAD_RES", "failed renderFrames", bad.frames, state2.I64("renderFrames"));
 
 	// ================= tick 4：注销 → Tick 回到零行为 =================
 	const int32_t tick4 = pScriptHost->Tick(0.5);
@@ -9073,6 +9066,27 @@ void TestCSharpScene(TestContext& ctx)
 	           state2.I64("renderFrames"));
 	requireInt("E_SCENE_UNREGISTER", "state4.pass", state4.I64("pass"), 0);
 	requireInt("E_SCENE_UNREGISTER", "state4.present", state4.I64("present"), 1);
+	auto recover = [&](int tick, char const* tag) {
+		SetEnvironmentVariableA("CASCADED_CSHARP_SCENE_PROBE", "1");
+		SetEnvironmentVariableA("MESH_FIXTURE_SCENE", "test_output/scene_probe_render.json");
+		auto good = observed(tick, true);
+		HostProbeReadings state;
+		readProbe("scene-state", &state, tag);
+		if (state.U64("graphSelf") != good.graph || state.U64("presentGraphSelf") != good.present ||
+			state.U64("renderFrames") != good.frames) fail("E_SCENE_RENDER", "stale recovery graph");
+		std::array<uint8_t, 4> bg{}, center{};
+		readPixels(state, tag, &bg, &center);
+		if (bg != std::array<uint8_t, 4>{0,0,255,255} || center != std::array<uint8_t, 4>{255,0,0,255})
+			fail("E_SCENE_PIXEL", "wrong recovered scene");
+	};
+	recover(tick4 + 1, "after-probe");
+	SetEnvironmentVariableA("CASCADED_CSHARP_SCENE_PROBE", nullptr);
+	SetEnvironmentVariableA("CASCADED_SCENE_MESH_PHASE", nullptr);
+	SetEnvironmentVariableA("MESH_FIXTURE_SCENE", "test_output/scene_probe_bad_resource.json");
+	auto ordinary = observed(tick4 + 2, false, false);
+	if (ordinary.diagnostic != bad.diagnostic || ordinary.frames != bad.frames + 1)
+		fail("E_SCENE_BAD_RES", "ordinary shader failure differs from observed failure");
+	recover(tick4 + 3, "after-ordinary");
 	CA_LOG("TestCSharpScene 通过：{} 后端序列化往返 / 失败通道 / 生命周期 / 场景渲染像素 / "
 	       "坏资源名报错 / 注销零行为 全部满足",
 	       ctx.backendName);
@@ -11313,15 +11327,23 @@ void TestProjectRenderPipelines(TestContext& ctx)
         }
         return;
     }
-    int frames = 0;
+    int frames = 0, tick = 0;
     struct Frame { char const* size; char const* action; bool drawn; };
     for (auto [size, action, drawn] : { Frame{"64x64",nullptr,true}, Frame{"0x0",nullptr,false},
         Frame{"96x48","stale",false}, Frame{"96x48",nullptr,true}, Frame{"96x48","partial",false},
-        Frame{"96x48","skip",false}, Frame{"96x48",nullptr,true} })
+        Frame{"96x48","skip",false}, Frame{"96x48","retry",false}, Frame{"96x48",nullptr,true} })
     {
         SetEnvironmentVariableA("CASCADED_TEST_SCENE_SIZE", size);
         SetEnvironmentVariableA("CASCADED_VIEWPORT_ACTION", action);
-        host->Tick(.016);
+        ++tick;
+        if (action && std::string_view(action) == "retry")
+        {
+            auto result = scene_evidence::Observe("test_output/TestProjectRenderPipelines.log", ctx.backendName.c_str(),
+                host, {tick, false, 0, 0, {"original rejected (", "replacement rejected ("}, false, true},
+                [&] { return host->Tick(.016); });
+            if (result.frames != frames) throw std::runtime_error("Retry changed successful frame count");
+        }
+        else if (host->Tick(.016) != tick) throw std::runtime_error("Unexpected viewport tick");
         HostProbeReadings state;
         if (!ReadHostProbeReadings("test_output/TestProjectRenderPipelines.log", "project-output", &state) ||
             state.I64("active") != 0) throw std::runtime_error("Expected a viewport without an active scene");
@@ -11402,7 +11424,8 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
             ctx.pResourceManagingSystem->SetResourceRootPath(root);
             for (auto name : {"CASCADED_SOURCE_IMPORTERS", "CASCADED_SOURCE_IMPORTERS_PHASE",
                               "CASCADED_SOURCE_IMPORTERS_READINGS", "CASCADED_SOURCE_IMPORTERS_DIR",
-                              "CASCADED_SCENE_MESH_PHASE", "CASCADED_TEST_SCENE_SIZE"})
+                              "CASCADED_SCENE_MESH_PHASE", "CASCADED_TEST_SCENE_SIZE",
+                              "MESH_FIXTURE_PHASE", "MESH_FIXTURE_LATE"})
                 SetEnvironmentVariableA(name, nullptr);
         }
     } restore{ctx, originalRoot};
@@ -11442,9 +11465,20 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
               std::string("missing mesh probe: ") + host->LastError());
         return value;
     };
-    auto frame = [&](char const* phase) {
-        int rc = tick(phase);
+    constexpr auto probeLog = "test_output/TestReferencedSceneMeshes.log";
+    auto observe = [&](size_t entities, size_t batches, std::vector<std::string> diagnostic, auto run, bool probe = true) {
+        return scene_evidence::Observe(probeLog, ctx.backendName.c_str(), host,
+            {expectedTick + 1, !ctx.quiet, entities, batches, std::move(diagnostic), probe}, run);
+    };
+    auto frame = [&](char const* phase, bool recovering = false) {
+        int rc = 0;
+        scene_evidence::Verified verified{};
+        if (recovering) verified = observe(3, 3, {}, [&] { return rc = tick(phase); });
+        else rc = tick(phase);
         auto value = state();
+        if (recovering)
+            check(value.U64("graphSelf") == verified.graph && value.U64("renderFrames") == verified.frames,
+                "stale recovery graph");
         check(rc == expectedTick && value.I64("rendered") == 3 && value.I64("meshReads") == 1, std::string("render: ") + host->LastError());
         auto objects = ResolveProbeObjects(value);
         if (ctx.quiet)
@@ -11482,37 +11516,58 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
     std::filesystem::copy_file(root / "Levels/runtime.scene", empty / "Levels/runtime.scene");
     registry->SetResourceRootPath(empty.generic_string());
     auto cached = frame("cached");
-    auto expectError = [&](char const* phase, std::string const& resource, std::string const& cause) {
-        tick(phase);
-        std::string error = host->LastError();
-        check(error.find("SceneRenderException") != error.npos && error.find(id) != error.npos &&
-              error.find(resource) != error.npos && error.find(cause) != error.npos, "wrong diagnostic: " + error);
-    };
-    tick("close");
-    expectError("open", key, "读取文件失败");
-    registry->SetResourceRootPath(root.generic_string());
+    std::vector<std::string> observedErrors;
     auto broken = disk;
     broken[0] = 'T';
     check(WriteWholeFileBytes(root / "type.mesh", broken), "write wrong type");
-    expectError("type.mesh", "type.mesh", "CAMH");
     broken = disk;
     broken.pop_back();
     check(WriteWholeFileBytes(root / "short.mesh", broken), "write truncated file");
-    expectError("short.mesh", "short.mesh", "载荷");
     broken = disk;
     broken.back() = 255;
     check(WriteWholeFileBytes(root / "index.mesh", broken), "write invalid index");
-    expectError("index.mesh", "index.mesh", "vertex range");
-    auto repaired = frame(key.c_str());
-    check(repaired.I64("renderFrames") == cached.I64("renderFrames") + 1, "failed frame submitted");
+    check(WriteWholeFileBytes(root / "later.mesh", broken), "write additional invalid index");
+    for (bool probe : {true, false})
+    {
+        size_t index = 0;
+        auto expectError = [&](std::string phase, std::string const& resource, std::string const& cause, bool late = false) {
+            SetEnvironmentVariableA("MESH_FIXTURE_LATE", late ? "1" : nullptr);
+            SetEnvironmentVariableA("MESH_FIXTURE_PHASE", probe ? nullptr : phase.c_str());
+            auto result = observe(3, 0, {id, resource, cause}, [&] { return tick(probe ? phase.c_str() : nullptr); }, probe);
+            SetEnvironmentVariableA("MESH_FIXTURE_PHASE", nullptr);
+            SetEnvironmentVariableA("MESH_FIXTURE_LATE", nullptr);
+            if (probe) observedErrors.push_back(result.diagnostic);
+            else check(observedErrors.at(index++) == result.diagnostic, "ordinary/probe diagnostics differ");
+        };
+        registry->SetResourceRootPath(empty.generic_string());
+        tick("close");
+        expectError("open", key, "读取文件失败");
+        registry->SetResourceRootPath(root.generic_string());
+        expectError("load:type.mesh", "type.mesh", "CAMH");
+        expectError("load:short.mesh", "short.mesh", "载荷");
+        expectError("load:later.mesh", "later.mesh", "vertex range", true);
+        expectError("load:index.mesh", "index.mesh", "vertex range");
+        // Repair the active instance in place, preserving the original retry contract.
+        auto repaired = frame(key.c_str(), true);
+        check(repaired.I64("renderFrames") == cached.I64("renderFrames") + 1, "failed frame counted as drawn");
+        cached = repaired;
+    }
     tick("close");
     using Pixel = std::array<uint8_t, 4>;
     const Pixel red{255, 0, 0, 255}, green{0, 255, 0, 255}, blue{0, 0, 255, 255};
     struct Sample { float x, y; Pixel rgba; };
-    auto cameraFrame = [&](char const* phase, std::initializer_list<Sample> samples) {
-        int rc = tick(phase);
+    auto cameraFrame = [&](char const* phase, std::initializer_list<Sample> samples,
+                           std::vector<std::string> diagnostic = {}) {
+        int rc = 0;
+        scene_evidence::Verified verified{};
+        bool partial = !diagnostic.empty();
+        if (!partial) rc = tick(phase);
+        else verified = observe(6, 3, std::move(diagnostic), [&] { return rc = tick(phase); });
         check(rc == expectedTick, std::string(phase) + ": " + host->LastError());
         auto value = state();
+        if (partial)
+            check(value.U64("graphSelf") == verified.graph && value.U64("renderFrames") == verified.frames,
+                  "stale partial-success graph");
         check(value.I64("geometryUploads") == 1 && value.I64("meshReads") == 1, "shared CAMH was uploaded twice");
         auto objects = ResolveProbeObjects(value);
         check(objects.captureImage.IsValid(), "missing current camera target");
@@ -11552,12 +11607,13 @@ void RunReferencedSceneMeshes(TestContext& ctx, void (*viewportCheck)(TestContex
     cameraFrame("restoreNear", {{0,.1f,red}});
     cameraFrame("moveCamera", {{-.7f,.45f,red},{.25f,.1f,green},{.48f,.1f,blue}});
     cameraFrame("backCamera", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}});
-    // A rejected material reports a viewport diagnostic. Other valid draws
-    // still submit, so LastError() may refer to the earlier bad mesh instead.
+    // Partial failures must still deliver all valid batches.
+    cameraFrame("missingEntry", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}},
+        {"Entity foreground (", "Project::Shaders/UnavailableEntry", "着色器路径没有登记"});
     auto const beforeMissing = state().I64("renderFrames");
-    constexpr auto probeLog = "test_output/TestReferencedSceneMeshes.log";
     auto const start = std::filesystem::file_size(probeLog);
-    cameraFrame("missingBlock", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}});
+    cameraFrame("missingBlock", {{-.4f,.2f,green},{.15f,.05f,green},{.4f,.8f,blue}},
+        {"Entity foreground (", "TestTriangleWithConstantColor", "missing sceneParams"});
     check(state().I64("renderFrames") == beforeMissing + 1, "missingBlock did not submit exactly once");
     std::ifstream diagnostics(probeLog, std::ios::binary);
     diagnostics.seekg(static_cast<std::streamoff>(start));

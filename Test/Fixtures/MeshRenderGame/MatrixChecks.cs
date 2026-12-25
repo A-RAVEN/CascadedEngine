@@ -28,7 +28,11 @@ internal sealed class MatrixChecks : IGameScript
     {
         if (Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1")
             CascadedGame.ScopedTaskAcceptance.Tick();
-        string phase = Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE");
+        // Fixture commands remain usable when both legacy probes are disabled.
+        if (Environment.GetEnvironmentVariable("MESH_FIXTURE_SCENE") is { Length: > 0 } file)
+            SceneRuntime.Register(SceneCodec.Load(file));
+        string phase = Environment.GetEnvironmentVariable("MESH_FIXTURE_PHASE")
+            ?? Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE");
         if (!string.IsNullOrEmpty(phase)) CascadedGame.SceneMeshAcceptance.Step(phase, update.Input);
     }
 }

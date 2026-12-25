@@ -47,13 +47,10 @@ namespace Scripting.Managed
                 target = windowTarget;
             }
             if (target == null || target.GetWidth() == 0 || target.GetHeight() == 0) { Viewport.ReleaseOutput(); return; }
-            bool drawn = Viewport.Draw(target, target.GetWidth(), target.GetHeight(), out string error,
+            bool drawn = Viewport.Draw(target, target.GetWidth(), target.GetHeight(), out _,
                 SceneRuntime.Snapshot, SceneRuntime.Generation);
             Viewport.Finish(backend, target, drawn);
             Viewport.LastPresentCount = target.IsBackbuffer() ? 1 : 0;
-            if (!drawn && error.Length != 0 && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
-                Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_PROBE") == "1"))
-                throw new SceneRenderException(error);
         }
 
         internal void ReleaseSurfaces()

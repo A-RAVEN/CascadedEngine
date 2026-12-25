@@ -30,6 +30,24 @@ public sealed class Lifecycle : IGameScript, IProjectRendering
                 catch (InvalidOperationException) { EngineLog.Write("Expired viewport rejected"); return false; }
                 throw new Exception("An expired attachment was accepted");
             }
+            if (mode == "retry")
+            {
+                using var first = device.CreateGraph();
+                frame.Clear(first, Vector4.One);
+                if (device.SubmitGraph(first) != 0) throw new Exception(device.GetLastError());
+                int same = device.SubmitGraph(first);
+                string firstError = device.GetLastError();
+                using var other = device.CreateGraph();
+                frame.Clear(other, Vector4.One);
+                int replacement = device.SubmitGraph(other);
+                string secondError = device.GetLastError();
+                if (same == 0 || replacement == 0 ||
+                    !firstError.Contains("submission already attempted") ||
+                    !secondError.Contains("submission already attempted"))
+                    throw new Exception($"Unexpected retry results: {same} {firstError}, {replacement} {secondError}");
+                frame.Diagnostic = $"original rejected ({same}), replacement rejected ({replacement})";
+                return false;
+            }
             if (mode == "partial")
             {
                 using var graph = device.CreateGraph();

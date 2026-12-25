@@ -595,7 +595,9 @@ IScriptHost 已取到：IsAvailable = true
 Select-String -LiteralPath 'test_output\TestCSharpScene.log' -Pattern '\[托管 读数\]|\[场景 断言\]|TestCSharpScene'
 ```
 
-实测输出（vulkan，节选；逐字见 `openspec/changes/csharp-scene-foundation/evidence/3.2-读数-vulkan.log`）：
+当前场景资源错误由视口报告，Tick 正常递增，LastError 保持原值。用本帧 Game viewport 诊断定位资源，用 [viewport-submit] 和 [scene-native] 对照实际场景图、清屏和呈现。坏着色器后还检查重新加载的场景像素。只有逃出视口的异常才进入宿主异常通道。
+
+以下保留 Vulkan 的历史输出（见 `openspec/changes/csharp-scene-foundation/evidence/3.2-读数-vulkan.log`）。其中 Tick 返回 4 是旧探针额外重抛造成的，不能代表普通运行。成功绘制计数单独也不能证明失败帧无提交。
 
 ```
 [托管 读数] probe=scene-idle tick=1 phase=0 active=0 onStart=0 onUpdate=0 lastDtMicros=0 … renderFrames=0 entities=0 …

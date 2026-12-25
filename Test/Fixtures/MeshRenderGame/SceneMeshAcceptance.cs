@@ -167,10 +167,29 @@ internal static class SceneMeshAcceptance
             case "empty":
                 SceneRuntime.Active.Entities.RemoveAll(entity => entity.MeshRenderer != null);
                 break;
+            case "missingEntry":
+                SceneRuntime.Active.Entities.Single(e => e.Name == "foreground").MeshRenderer.ShaderPath = "Project::Shaders/UnavailableEntry";
+                break;
             case "missingBlock":
                 SceneRuntime.Active.Entities.Single(e => e.Name == "foreground").MeshRenderer.ShaderPath = "Shaders/Test/TestTriangleWithConstantColor";
                 break;
             case "cached":
+                break;
+            case string request when request.StartsWith("load:", StringComparison.Ordinal):
+                var draft = ((SceneAsset)AssetDatabase.Current.Load("Levels/runtime.scene")).Instantiate();
+                var path = request.Substring("load:".Length);
+                var entity = draft.Entities[0];
+                entity.MeshRenderer.MeshPath = path;
+                if (Environment.GetEnvironmentVariable("MESH_FIXTURE_LATE") == "1")
+                {
+                    draft.Entities.RemoveAt(0);
+                    draft.Entities.Add(entity);
+                }
+                string file = SceneFile + ".referenced";
+                SceneCodec.Save(draft, file);
+                var loaded = SceneCodec.Load(file);
+                Require(loaded.Entities.Single(e => e.Id == entity.Id).MeshRenderer.MeshPath == path, "bad reference not preserved");
+                SceneRuntime.Register(loaded);
                 break;
             default:
                 SceneRuntime.Active.Entities[0].MeshRenderer.MeshPath = phase;

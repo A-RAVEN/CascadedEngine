@@ -628,7 +628,9 @@ namespace Scripting.Managed
                     if (!s_renderTablesBound) BindRenderInterfaces();
                     if (offscreen) EnsureTestSceneTarget();
                     var window = offscreen ? null : session.GetPresentationWindow(s_system, s_window);
+                    using var submission = SceneNS.SceneProbe.ObserveSubmissions(s_tickCount, session.Viewport);
                     session.Render(s_renderBackend, window, offscreen ? s_testSceneTarget : null);
+                    submission?.Complete();
                 }
                 else if (s_testSceneTarget != null)
                 {

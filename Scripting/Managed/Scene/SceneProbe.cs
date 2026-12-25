@@ -10,10 +10,10 @@
 //   tick 1（阶段 0）：无活动场景读数 → 序列化 / 失败通道全部断言 → 注册「新场景」两次（验不重复 OnStart）
 //                    并把这份场景存盘（供下一阶段从磁盘读回来）；
 //   tick 2（阶段 1）：注销 → 从磁盘 Load → 注册（「保存→清空内存→加载→注册→渲染仍红」）；
-//   tick 3（阶段 2）：注册引用不存在着色器路径的场景 → `SceneRuntime.Tick` 明确报错（宿主转非零返回码）；
+//   tick 3（阶段 2）：注册引用不存在着色器路径的场景 → 视口报告诊断，宿主清屏，Tick 正常递增；
 //   tick 4（阶段 3）：注销 → Tick 回到零行为（读数行 active=0、帧数不涨）。
 //
-// 这个文件只在 `CASCADED_CSHARP_SCENE_PROBE=1` 时被宿主调用；生产路径（用户脚本注册场景）不经过它。
+// 阶段驱动只在 CASCADED_CSHARP_SCENE_PROBE=1 时启用。提交跟踪独立观察普通与探针帧。
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,6 +49,42 @@ namespace Scripting.Managed.Scene
         };
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
+
+        // This observer never chooses a pipeline or changes error handling.
+        // The host tick, viewport and ordinal disambiguate reused native graphs.
+        [ThreadStatic] internal static SubmissionTrace CurrentSubmission;
+        internal static SubmissionTrace ObserveSubmissions(int tick, RenderViewport viewport)
+        {
+            if (Environment.GetEnvironmentVariable("CASCADED_TRACE_VIEWPORT") != "1") return null;
+            return new SubmissionTrace(tick, viewport);
+        }
+
+        internal sealed class SubmissionTrace : IDisposable
+        {
+            private readonly SubmissionTrace previous = CurrentSubmission;
+            private readonly RenderViewport viewport;
+            private readonly string prefix;
+            private int ordinal;
+
+            internal SubmissionTrace(int tick, RenderViewport viewport)
+            {
+                this.viewport = viewport;
+                prefix = $"[viewport-submit] {tick} {viewport.Id} ";
+                Host.LogFromScene($"{prefix}begin {SceneRuntime.Active?.Entities.Count ?? 0} {viewport.DrawnFrames}");
+                CurrentSubmission = this;
+            }
+
+            internal void Attempt(RenderViewport.OutputKind kind, ulong graph)
+                => Host.LogFromScene($"{prefix}attempt {++ordinal} {kind} {graph}");
+
+            internal void Result(RenderViewport.OutputKind kind, ulong graph, GraphExecutionOutcome result)
+                => Host.LogFromScene($"{prefix}result {ordinal} {kind} {graph} {result.status} {result.error} {result.submissions}");
+
+            internal void Complete()
+                => Host.LogFromScene($"{prefix}end {ordinal} {viewport.DrawnFrames} {viewport.LastGraphSelf} {viewport.PresentationGraphSelf} {viewport.LastPresentCount}");
+
+            public void Dispose() => CurrentSubmission = previous;
+        }
 
         private static int s_Phase;
         private static int s_TickCount;
