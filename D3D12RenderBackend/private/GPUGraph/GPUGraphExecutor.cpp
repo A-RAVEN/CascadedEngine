@@ -115,6 +115,9 @@ namespace graphics_backend
 
 		void TraceBarrier(ID3D12GraphicsCommandList7* cmd, D3D12_BUFFER_BARRIER const& b)
 		{
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (gs_trace::persistentCounters()) ++gs_trace::bufferBarriers;
+#endif
 			GS_EVENT("barrier cmd=%llu res=%llu src=%llu dst=%llu before=%llu after=%llu batch=%u seq=%u kind=1 offset=%llu size=%llu",
 				gs_trace::id(cmd), gs_trace::id(b.pResource), gs_trace::id(uint32_t(b.SyncBefore)), gs_trace::id(uint32_t(b.SyncAfter)),
 				gs_trace::id(uint32_t(b.AccessBefore)), gs_trace::id(uint32_t(b.AccessAfter)), traceBatch, ++traceOrder,
@@ -2092,6 +2095,9 @@ namespace graphics_backend
 						(afterCompute && ConsumeGraphSyncFault(2)) ? E_FAIL :
 #endif
 						queue->Wait(waitFence, waitingFenceID);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					if (gs_trace::persistentCounters()) ++gs_trace::queueWaits;
+#endif
 					GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=0 queue=%llu submit=%llu",
 						static_cast<unsigned>(queueType), gs_trace::id(waitFence), gs_trace::generation.load(),
 						gs_trace::id(waitingFenceID), unsigned(SUCCEEDED(hr)), gs_trace::id(queue), submission);

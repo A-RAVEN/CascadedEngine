@@ -91,9 +91,9 @@ namespace graphics_backend
 	}
 
 	D3DBufferObject::D3DBufferObject(RenderBackend_D3D12* app, GPUBufferDescriptor desc,
-		std::shared_ptr<BufferStorage> storage, BufferRange range)
+		std::shared_ptr<BufferStorage> storage, BufferRange range, bool pooled)
 		: D3D12SubobjectBase(app), m_Storage(std::move(storage)), m_Range(range),
-		  m_SliceGeneration(NextBufferIdentity()), m_Descriptor(desc)
+		  m_SliceGeneration(NextBufferIdentity()), m_Descriptor(desc), m_Pooled(pooled)
 	{
 		if (!m_Storage || !m_Storage->deviceGeneration || m_Storage->resource.GetApp() != app ||
 			CheckedBufferBytes(desc) != range.length || !GetGPUResource().GetResource() ||
@@ -124,6 +124,8 @@ namespace graphics_backend
 	D3DBufferObject::PersistentViews::Entry const& D3DBufferObject::PersistentViews::Ensure(
 		D3DBufferObject const& buffer, EResourceViewType type)
 	{
+		if (buffer.IsPooled() && type != EResourceViewType::eSRV)
+			throw std::invalid_argument("Shared structured buffer requires an SRV");
 		auto found = std::find_if(m_Entries.begin(), m_Entries.end(),
 			[type](Entry const& entry) { return entry.type == type; });
 		if (found == m_Entries.end()) throw std::invalid_argument("Incompatible persistent buffer view");

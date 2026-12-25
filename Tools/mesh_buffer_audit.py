@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Recheck GM-02A Mesh3D evidence without running or building the engine."""
+"""Recheck GM-02A or GM-06C Mesh3D evidence without running or building the engine."""
 import argparse
 from collections import Counter, defaultdict
 import csv
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
 from statistics import median
 
-from check_mesh_pressure import SIZES, TEST, inspect_result
+from check_mesh_pressure import BUFFER_AUDIT_VERSION, POOL_AUDIT_LOG, POOL_STRATEGIES, SIZES, TEST, case_name, inspect_result
 from run_gpu_regression import check_records
 
 
@@ -17,6 +18,9 @@ DESCRIPTORS = {
     "Vertex": (4, 24, 36),
     "Index": (6, 4, 40),
 }
+OBJECTS = 1000
+POOL_PAGE_BYTES = 64 * 1024
+POOL_ROW = re.compile(r"buffer ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) ([01])")
 SCOPES = {
     "typed_buffer_factory": "Generated typed factory including layout lookup, native buffer creation and managed wrapper",
     "raw_buffer_factory": "Managed CreateGPUBuffer call including native creation",
@@ -45,10 +49,51 @@ def read_buffers(folder, frequency):
                 raise ValueError(f"unexpected persistent buffer evidence: {row}")
             by_kind[kind].append(ticks * 1000 / frequency)
     if Counter({kind: len(values) for kind, values in by_kind.items()}) != {
-        "Object": 1000, "Camera": 1, "Vertex": 1, "Index": 1,
+        "Object": OBJECTS, "Camera": 1, "Vertex": 1, "Index": 1,
     }:
         raise ValueError("unexpected persistent buffer creation counts")
     return by_kind
+
+
+def read_pool_audit(path, strategy):
+    pooled = strategy == "pooled"
+    stride = DESCRIPTORS["Object"][1]
+    capacity = POOL_PAGE_BYTES if pooled else stride
+    slices = set()
+    physical = {}
+    with path.open(encoding="ascii") as stream:
+        for line_number, line in enumerate(stream, start=1):
+            match = POOL_ROW.fullmatch(line.rstrip("\n"))
+            if not match:
+                raise ValueError(f"{path.name}:{line_number}: malformed allocation record")
+            identity, physical_id, base, size, allocated, is_pooled = map(int, match.groups())
+            if identity <= 0 or physical_id <= 0 or identity in slices:
+                raise ValueError(f"{path.name}:{line_number}: missing physical identity or invalid slice identity")
+            if is_pooled != pooled:
+                raise ValueError(f"{path.name}:{line_number}: allocation does not use {strategy} storage")
+            if size != stride or base % stride or base + size > capacity or allocated < capacity:
+                raise ValueError(f"{path.name}:{line_number}: invalid slice bounds, alignment, or allocation size")
+            slices.add(identity)
+            page = physical.setdefault(physical_id, (allocated, []))
+            if page[0] != allocated:
+                raise ValueError(f"{path.name}:{line_number}: inconsistent allocation size for resource {physical_id}")
+            page[1].append(base)
+    if len(slices) != OBJECTS:
+        raise ValueError(f"expected {OBJECTS} object buffer mappings, got {len(slices)}")
+    slots = capacity // stride
+    expected_resources = (OBJECTS + slots - 1) // slots
+    if len(physical) != expected_resources:
+        raise ValueError(f"expected {expected_resources} {strategy} physical resources, got {len(physical)}")
+    resources = []
+    for identity, (allocated, bases) in sorted(physical.items()):
+        # Equal-length slices start at stride multiples, so an overlap implies a repeated base.
+        if len(bases) != len(set(bases)):
+            raise ValueError(f"overlapping live slices in physical resource {identity}")
+        resources.append(dict(physical_id=identity, capacity_bytes=capacity, allocated_bytes=allocated,
+                              object_count=len(bases), nonzero_offsets=sum(base != 0 for base in bases)))
+    return dict(strategy=strategy, objects=len(slices), logical_bytes=len(slices) * stride,
+                physical_resources=len(physical), allocated_bytes=sum(row["allocated_bytes"] for row in resources),
+                resources=resources)
 
 
 def summarize(samples):
@@ -97,11 +142,29 @@ def summarize_frames(frames, buffers):
     return data
 
 
-def inspect_case(root, backend, wait):
-    folder = root / f"{backend}-{'wait' if wait else 'skip-wait'}"
+def check_pool_settings(config, folder, strategy):
+    env = config["environment"]
+    if config["strategy"] != strategy or env.get("CASCADED_GPU_MEMORY_STATS") != "0":
+        raise ValueError("unexpected strategy or memory statistics setting")
+    csv_text = env["CASCADED_MESH_PRESSURE_CSV"]
+    csv_path = PureWindowsPath(csv_text)
+    if not csv_path.is_absolute():
+        csv_path = PurePosixPath(csv_text)
+    if not csv_path.is_absolute() or csv_path.name != "rows.csv" or csv_path.parent.name != folder.name:
+        raise ValueError("case CSV path does not identify the recorded case")
+    if strategy:
+        if (env.get("CASCADED_D3D12_BUFFER_POOL") != POOL_STRATEGIES[strategy] or
+                env.get("CASCADED_POOL_AUDIT") != str(csv_path.with_name(POOL_AUDIT_LOG))):
+            raise ValueError("case pool policy or native log path does not match the fixed matrix")
+    elif "CASCADED_D3D12_BUFFER_POOL" in env or "CASCADED_POOL_AUDIT" in env:
+        raise ValueError("Vulkan case specifies a D3D12 buffer policy or probe")
+
+
+def inspect_case(root, backend, wait, version=1, strategy=None):
+    folder = root / case_name(backend, wait, strategy)
     try:
         config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
-        expected = dict(backend=backend, wait=wait, timing="fine", objects=1000, buffer_audit_version=1)
+        expected = dict(backend=backend, wait=wait, timing="fine", objects=OBJECTS, buffer_audit_version=version)
         if not isinstance(config, dict) or any(type(config.get(key)) is not type(value) or
                                                config[key] != value for key, value in expected.items()):
             raise ValueError("case configuration does not match the fixed matrix")
@@ -114,49 +177,92 @@ def inspect_case(root, backend, wait):
                 env.get("CASCADED_TEST_VIEWPORT_PURPOSE") != "game" or
                 env.get("CASCADED_PIPELINE_PROBE") != "1" or env.get("CASCADED_SUBMISSION_PROBE") != "on" or
                 env.get("CASCADED_MESH_PRESSURE_WAIT") != str(int(wait)) or
-                env.get("CASCADED_MESH_PRESSURE_OBJECTS") != "1000" or
+                env.get("CASCADED_MESH_PRESSURE_OBJECTS") != str(OBJECTS) or
                 env.get("CASCADED_GPU_MEMORY_STATS", "0") != "0" or
                 "CASCADED_MESH_FIRST_FACE_ONLY" in env):
             raise ValueError("case command or environment does not match the fixed matrix")
+        if version == BUFFER_AUDIT_VERSION:
+            check_pool_settings(config, folder, strategy)
         if (type(config["timed_out"]) is not bool or
                 (config["outer_exit"] is not None and type(config["outer_exit"]) is not int) or
                 (config["outer_exit"] is None) != config["timed_out"]):
             raise ValueError("case configuration has contradictory process exit evidence")
         frames = []
-        result = inspect_result(folder, config["outer_exit"], 1000, wait, timed_out=config["timed_out"],
+        result = inspect_result(folder, config["outer_exit"], OBJECTS, wait, timed_out=config["timed_out"],
                                 fine=True, captured_frames=frames)
         if result["status"] != "pass":
             return result
         check_records(result["report"], [TEST])
         frequency = int((folder / "rows.csv.freq").read_text(encoding="utf-8"))
         result["phases"] = summarize_frames(frames, read_buffers(folder, frequency))
+        if version == BUFFER_AUDIT_VERSION:
+            assembly = env["CASCADED_GAME_ASSEMBLY"]
+            tester = config["command"][0]
+            if not all(isinstance(path, str) and path for path in (assembly, tester)):
+                raise ValueError("missing tester executable or managed fixture path")
+            result["inputs"] = dict(tester=tester, assembly=assembly)
+            result["submissions_by_frame"] = [row["submissions"] for row in frames]
+            if strategy:
+                result["allocation"] = read_pool_audit(folder / POOL_AUDIT_LOG, strategy)
         return result
     except (OSError, KeyError, TypeError, ValueError, csv.Error) as error:
         return dict(status="invalid-evidence", errors=[str(error)])
 
 
-def audit(root):
+def case_pair(root, backend, version, strategy=None):
+    wait = inspect_case(root, backend, True, version, strategy)
+    skip = inspect_case(root, backend, False, version, strategy)
+    hashes = [case.get("pixel_hash") for case in (wait, skip)]
+    same_pixels = None if None in hashes else hashes[0] == hashes[1]
+    result = dict(backend=backend, wait=wait, skip=skip, same_pixels=same_pixels,
+                  passed=all(case["status"] == "pass" for case in (wait, skip)) and same_pixels is True)
+    if strategy:
+        result["strategy"] = strategy
+    return result
+
+
+def compare_strategies(exclusive, pooled, mode):
+    hashes = [case.get("pixel_hash") for case in (exclusive, pooled)]
+    same_pixels = None if None in hashes else hashes[0] == hashes[1]
+    allocated = [case.get("allocation", {}).get("allocated_bytes") for case in (exclusive, pooled)]
+    reduction = None if None in allocated else allocated[0] - allocated[1]
+    return dict(wait=mode == "wait", capture_frame=37, exclusive_pixel_hash=hashes[0], pooled_pixel_hash=hashes[1],
+                same_pixels=same_pixels, exclusive_allocated_bytes=allocated[0], pooled_allocated_bytes=allocated[1],
+                allocation_reduction_bytes=reduction, passed=same_pixels is True and reduction is not None and reduction > 0)
+
+
+def audit(root, *, version=1):
+    if type(version) is not int or version not in (1, BUFFER_AUDIT_VERSION):
+        raise ValueError(f"unsupported Mesh3D buffer audit version: {version!r}")
     comparisons = []
     for backend in SIZES:
-        wait = inspect_case(root, backend, True)
-        skip = inspect_case(root, backend, False)
-        hashes = [case.get("pixel_hash") for case in (wait, skip)]
-        same_pixels = None if None in hashes else hashes[0] == hashes[1]
-        comparisons.append(dict(backend=backend, wait=wait, skip=skip, same_pixels=same_pixels,
-                                passed=all(case["status"] == "pass" for case in (wait, skip)) and same_pixels is True))
-    return dict(version=1, passed=all(row["passed"] for row in comparisons), comparisons=comparisons,
-                scopes=SCOPES, descriptors=DESCRIPTORS, descriptor_columns=["count", "stride_bytes", "usage_flags"],
-                usage_evidence=("Raw usage is taken from the CreateGPUBuffer argument. Typed usage follows the "
-                                "read-only CreateShaderBuffer contract. Count and stride are read from the "
-                                "returned GPUBuffer descriptor for every sample."))
+        strategies = POOL_STRATEGIES if version == BUFFER_AUDIT_VERSION and backend == "d3d12" else (None,)
+        comparisons.extend(case_pair(root, backend, version, strategy) for strategy in strategies)
+    result = dict(version=version, passed=all(row["passed"] for row in comparisons), comparisons=comparisons,
+                  scopes=SCOPES, descriptors=DESCRIPTORS, descriptor_columns=["count", "stride_bytes", "usage_flags"],
+                  usage_evidence=("Raw usage is taken from the CreateGPUBuffer argument. Typed usage follows the "
+                                  "read-only CreateShaderBuffer contract. Count and stride are read from the "
+                                  "returned GPUBuffer descriptor for every sample."))
+    if version == BUFFER_AUDIT_VERSION:
+        d3d12 = {pair["strategy"]: pair for pair in comparisons if pair["backend"] == "d3d12"}
+        across = [compare_strategies(d3d12["exclusive"][mode], d3d12["pooled"][mode], mode)
+                  for mode in ("wait", "skip")]
+        inputs = [pair[mode].get("inputs") for pair in comparisons for mode in ("wait", "skip")]
+        same_inputs = None if None in inputs else all(item == inputs[0] for item in inputs)
+        result.update(passed=result["passed"] and same_inputs is True and all(row["passed"] for row in across),
+                      same_inputs=same_inputs, d3d12_strategy_comparisons=across,
+                      allocation_evidence=("Native D3D12 probe records successful eligible object allocations. "
+                                           "Allocated bytes are counted once per physical resource within each process."),
+                      timing_scope="D3D12 creation timings include the native allocation probe in both strategies.")
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path, help="fixed-matrix run directory containing the four case folders")
+    parser.add_argument("run", type=Path, help="fixed-matrix run directory containing buffer-audit.json and its case folders")
     args = parser.parse_args()
-    evidence = audit(args.run)
     saved = json.loads((args.run / "buffer-audit.json").read_bytes())
+    evidence = audit(args.run, version=saved["version"])
     if json.loads(json.dumps(evidence)) != saved:
         raise ValueError("recomputed results differ from buffer-audit.json")
     print(json.dumps(evidence, indent=2))

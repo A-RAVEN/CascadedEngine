@@ -174,9 +174,32 @@ namespace gpu_memory_test
 			obj.Field("budget", b.budget);
 			obj.Field("reason", b.reason);
 		});
+		root.Field("bufferGeneration", sample.bufferGeneration);
+		root.Flag("bufferPooling", sample.bufferPooling);
+		root.Array("persistentPages", sample.persistentPages, [](auto& stream, const PersistentPage& page) {
+			Object obj(stream);
+			obj.Field("id", page.id);
+			obj.Field("generation", page.generation);
+			obj.Field("capacity", page.capacity);
+			obj.Field("allocated", page.allocated);
+			obj.Field("stride", page.stride);
+			obj.Field("live", page.live);
+			obj.Field("pending", page.pending);
+			obj.Field("free", page.free);
+			obj.Field("tail", page.tail);
+			obj.Flag("sealed", page.sealed);
+			obj.Array("slices", page.slices, [](auto& sink, const PersistentSlice& slice) {
+				Object item(sink);
+				item.Field("id", slice.id);
+				item.Field("offset", slice.offset);
+				item.Field("bytes", slice.bytes);
+				item.Flag("pending", slice.pending);
+			});
+		});
 		root.Array("contexts", sample.contexts, [](auto& stream, const Context& c) {
 			Object obj(stream);
 			obj.Field("slot", c.slot);
+			obj.Array("retainedSlices", c.retainedSlices, [](auto& sink, uint64_t id) { sink << id; });
 			obj.Field("pages", c.pages);
 			obj.Field("capacity", c.capacity);
 			obj.Field("temporaryBytes", c.temporaryBytes);

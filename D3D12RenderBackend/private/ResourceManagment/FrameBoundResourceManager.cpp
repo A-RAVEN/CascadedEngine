@@ -33,6 +33,7 @@ extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 }
 #endif
 #include "FrameBoundResourceManager.h"
+#include "D3DBufferObject.h"
 #include <RenderBackend_D3D12.h>
 #include <chrono>
 
@@ -161,6 +162,9 @@ namespace graphics_backend
 		auto const& fence = producer == EGPUQueueType::eDirect ? m_FrameCounterFence : m_ComputeCounterFence;
 		graph_probe::Span wait(CA_GRAPH_STAGE("queueWait"));
 		HRESULT const hr = queue->Wait(fence.Get(), value);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (gs_trace::persistentCounters()) ++gs_trace::queueWaits;
+#endif
 		GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=1 queue=%llu",
 			static_cast<unsigned>(consumer), gs_trace::id(fence.Get()), gs_trace::generation.load(),
 			gs_trace::id(value), unsigned(SUCCEEDED(hr)), gs_trace::id(queue.Get()));
@@ -343,6 +347,11 @@ namespace graphics_backend
 	{
 		gpu_memory::Context context;
 		m_ResourceManager.ReadMemoryUsage(context);
+		for (auto const& handle : m_Buffers)
+		{
+			auto* buffer = handle.GetBufferPtr<D3DBufferObject>();
+			if (buffer && buffer->IsPooled()) context.retainedSlices.push_back(buffer->SliceGeneration());
+		}
 		switch (m_MemoryState)
 		{
 		case MemoryState::Idle: break;

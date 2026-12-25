@@ -24,6 +24,11 @@ DEFERRED = "TestDeferredGraphTransfers"
 ORDINARY = "TestOrdinaryGraphRetirement"
 PAIRED = (TRANSFER, DEFERRED, ORDINARY)
 MAX = (1 << 64) - 1
+POOL_ENV = "CASCADED_D3D12_BUFFER_POOL"
+PAGE_SOURCE = "d3d12ma-structured-page"
+SLICE_SOURCE = "d3d12-structured-slice"
+POOL_STRIDE = 80
+POOL_CAPACITY = 65536
 PHASES = {
     STATS: [f"{group}.{stage}" for group in ("small", "large")
             for stage in ("baseline", "held", "summary", "released", "drained")]
@@ -81,12 +86,12 @@ def capture(exe, folder, api, test, enabled=True, writes=0):
     run = secrets.token_hex(16)
     command = [str(exe), "--backend", api, "--test", test, "--headless", "1", "--report", "report.json"]
     env = dict(CASCADED_EDITOR="0", CASCADED_TEST_OFFSCREEN="1", CASCADED_GPU_MEMORY_RUN=run,
-               CASCADED_GPU_MEMORY_BACKEND=api, CASCADED_GPU_MEMORY_REPORT="memory.json")
+               CASCADED_GPU_MEMORY_BACKEND=api, CASCADED_GPU_MEMORY_REPORT="memory.json", **{POOL_ENV: "0"})
     if enabled:
         env["CASCADED_GPU_MEMORY_STATS"] = "1"
     if writes:
         env["CASCADED_GPU_MEMORY_WRITES"] = str(writes)
-    config = dict(schema=1, command=command, environment=env, backend=api, test=test,
+    config = dict(schema=2, command=command, environment=env, backend=api, test=test,
                   run=run, enabled=enabled, writes=writes, timeoutSeconds=180, logLimit=32 << 20)
     print(f"{time.strftime('%H:%M:%S')} {folder}", flush=True)
     try:
@@ -290,6 +295,97 @@ def validate_contexts(s):
                         and cycle["sequence"] > ctx["previous"]["sequence"], f"cycle {seq} page capacity/order")
 
 
+def pool_policy(config):
+    return config.get("environment", {}).get(POOL_ENV)
+
+
+def validate_persistent_pool(s, expected, *, required=False):
+    fields = {"persistentPages", "bufferGeneration", "bufferPooling"}
+    present = fields.intersection(s) or any("retainedSlices" in c for c in s["contexts"])
+    if not required and not present:
+        return
+    require(fields.issubset(s), "missing persistent pool snapshot fields")
+    generation = number(s["bufferGeneration"], "bufferGeneration")
+    enabled = s["bufferPooling"]
+    require(type(enabled) is bool and (expected is None or enabled is expected), "persistent pool policy")
+    require(generation > 0 if s["backend"] == "d3d12" else not enabled and not generation,
+            "persistent pool device generation")
+
+    pages = s["persistentPages"]
+    unique(pages, "id")
+    require(enabled or not pages, "persistent pages with pooling disabled")
+    pending, all_slices = set(), set()
+    capacity, tail = POOL_CAPACITY, POOL_CAPACITY % POOL_STRIDE
+    for page in pages:
+        integers(page, "id generation capacity allocated stride live pending free tail")
+        require(page["id"] and page["generation"] == generation, "persistent page device generation or id")
+        require(page["capacity"] == capacity and page["stride"] == POOL_STRIDE and page["tail"] == tail
+                and page["allocated"] >= capacity and type(page["sealed"]) is bool, "persistent page shape")
+        slices = page["slices"]
+        unique(slices, "id")
+        require(slices, "persistent empty page exceeds retention budget")
+        end = 0
+        pending_bytes = live_bytes = 0
+        for entry in sorted(slices, key=lambda row: number(row["offset"], "persistent slice offset")):
+            integers(entry, "id bytes")
+            offset, size = entry["offset"], entry["bytes"]
+            require(entry["id"] and entry["id"] not in all_slices, "duplicate or zero persistent slice id")
+            require(size == POOL_STRIDE and offset % POOL_STRIDE == 0 and offset + size <= capacity - tail,
+                    "persistent slice bounds or alignment")
+            require(end <= offset, "overlapping persistent slice ranges")
+            end = offset + size
+            all_slices.add(entry["id"])
+            require(type(entry["pending"]) is bool, "persistent slice pending flag")
+            if entry["pending"]:
+                pending.add(entry["id"])
+                pending_bytes += size
+            else:
+                live_bytes += size
+        require(live_bytes == page["live"] and pending_bytes == page["pending"], "persistent page live/pending bytes")
+        require(live_bytes + pending_bytes + page["free"] + tail == capacity, "persistent page capacity equation")
+
+    retained = set()
+    for ctx in s["contexts"]:
+        ids = ctx.get("retainedSlices", []) if s["backend"] != "d3d12" else ctx["retainedSlices"]
+        require(isinstance(ids, list), "persistent slot slice list")
+        slot = {number(i, "persistent retained slice id") for i in ids}
+        require(len(slot) == len(ids) and slot <= all_slices, "duplicate or unknown persistent slot slice")
+        require(not slot or ctx["state"] != "idle", "idle slot retains persistent slices")
+        retained.update(slot)
+    require(pending == retained, "persistent pending slices disagree with retained slots")
+
+    # Ledger totals distinguish the one physical allocation per page from its logical views.
+    group = {source: [g for g in s["groups"] if g["source"] == source]
+             for source in (PAGE_SOURCE, SLICE_SOURCE)}
+    events = {source: [e for e in s["events"] if e["source"] == source]
+              for source in (PAGE_SOURCE, SLICE_SOURCE)}
+    page_bytes = Sum(pages, "allocated")
+    for source, live, requested, allocated in ((PAGE_SOURCE, len(pages), 0, page_bytes),
+                                                (SLICE_SOURCE, len(all_slices), POOL_STRIDE, 0)):
+        physical = source == PAGE_SOURCE
+        records = group[source]
+        require(all(g["domain"] == "local" and g["bucket"] == "128" and not g["unknownRequests"] and
+                    (g["alignment"] if physical else g["reason"] == "shared-physical-page") for g in records),
+                f"{source} domain, bucket or attribution")
+        expected_group = dict(objects=0 if physical else live, requested=requested * live,
+                              allocations=live if physical else 0, allocated=allocated,
+                              unattributed=0 if physical else live)
+        require(all(Sum(records, key) == value for key, value in expected_group.items()),
+                f"{source} ledger count/bytes disagree with page inventory")
+        counters = events[source]
+        require(all(row["purpose"] == "buffer" and not row["direct"] for row in records + counters),
+                f"{source} purpose or ownership")
+        require(enabled or not counters, f"{source} events with pooling disabled")
+        require(len(counters) <= 1 and (not live or counters), f"{source} event coverage")
+        for event in counters:
+            created = event["created"]
+            require(created - event["released"] == live and event["requested"] == created * requested and
+                    not event["unknownRequests"] and event["unknownAllocations"] == (0 if physical else created),
+                    f"{source} lifecycle event counts")
+            require(event["allocated"] >= max(page_bytes, created * capacity) if physical else not event["allocated"],
+                    f"{source} allocated event bytes")
+
+
 def check_samples(config, samples, *, phases=None):
     test = config["test"]
     require(isinstance(samples, list) and samples, "no samples")
@@ -310,6 +406,8 @@ def check_samples(config, samples, *, phases=None):
                          f"expected {expected[index:index+1]}, got {actual[index:index+1]}")
     events = {}
     previous = scans = 0
+    policy = pool_policy(config)
+    pool_required = config["backend"] == "d3d12" and config.get("schema") == 2
     for s in samples:
         try:
             require(number(s["version"], "version") == 1 and s["unit"] == "bytes", "version/unit")
@@ -320,6 +418,7 @@ def check_samples(config, samples, *, phases=None):
             if not config["enabled"]:
                 require(s["status"] == "disabled" and not s["detailedScans"] and not any(
                     s[k] for k in ("groups", "events", "contexts", "domains", "budgets")), "disabled collector has data")
+                require(not s.get("persistentPages"), "disabled collector has persistent pages")
                 continue
             require(s["status"] == "ready", f"{s['status']}: {s['reason']}")
             require(s["backend"] == config["backend"] and s["run"] == config["run"] and
@@ -334,6 +433,9 @@ def check_samples(config, samples, *, phases=None):
             validate_domains(s)
             validate_groups(s)
             validate_contexts(s)
+            validate_persistent_pool(s, policy == "1" if policy is not None else None, required=pool_required)
+            if "bufferGeneration" in samples[0] or "bufferGeneration" in s:
+                require(s["bufferGeneration"] == samples[0]["bufferGeneration"], "changed buffer generation")
             verify_inventory(s)
             events = verify_events(s, events)
         except (ValueError, KeyError, TypeError) as exc:
@@ -520,7 +622,7 @@ def regression_evidence(test, log):
 
 def check_config(c, report):
     api, test, enabled, n = (c[k] for k in ("backend", "test", "enabled", "writes"))
-    require(number(c["schema"], "schema") == 1 and api in APIS and type(enabled) is bool and
+    require(number(c["schema"], "schema") in (1, 2) and api in APIS and type(enabled) is bool and
             (test, enabled, number(n, "writes")) in cases("all"), "invalid case")
     require(number(c["exit"], "exit") == 0 and "error" not in c, "outer process failed")
     require(c["command"][1:] == ["--backend", api, "--test", test, "--headless", "1", "--report", "report.json"],
@@ -530,6 +632,7 @@ def check_config(c, report):
             and env["CASCADED_GPU_MEMORY_BACKEND"] == api and env["CASCADED_GPU_MEMORY_REPORT"] == "memory.json"
             and env.get("CASCADED_GPU_MEMORY_STATS") == ("1" if enabled else None)
             and env.get("CASCADED_GPU_MEMORY_WRITES") == (str(n) if n else None), "environment mismatch")
+    require(pool_policy(c) == ("0" if c["schema"] == 2 else None), "exclusive persistent pool policy environment")
     regression.check_records(report, [test])
 
 
@@ -624,8 +727,8 @@ def main():
     summary.add_argument("--historical", action="store_true", help="allow pre-GM-02B Vulkan placeholders")
     for cmd in (collect, summary):
         cmd.add_argument("--backend", choices=("both", *APIS), default="both")
-        cmd.add_argument("--suite", choices=("all", "resources", "uploads", "regression", "persistent"),
-                         default="all", help="all retains the GM-01 matrix. Select persistent for GM-02A")
+        cmd.add_argument("--suite", choices=("all", "resources", "uploads", "regression", "persistent", "persistent-pool"),
+                         default="all", help="Use persistent for GM-02A or persistent-pool for its D3D12 pool comparison")
     diff = sub.add_parser("diff")
     diff.add_argument("folder", type=Path, help="one tester process directory")
     diff.add_argument("before")
@@ -663,14 +766,17 @@ def main():
         print(json.dumps(output))
         return
     apis = APIS if args.backend == "both" else (args.backend,)
+    if args.suite == "persistent-pool":
+        require(args.backend != "vulkan", "persistent-pool requires D3D12")
+        apis = ("d3d12",)
     root = args.results.resolve()
     exe = None
     if args.action == "collect":
         exe = (args.build_dir / "bin/GPUBackendTester.exe").resolve(strict=True)
         root.mkdir(parents=True)
-    if args.suite == "persistent":
+    if args.suite in ("persistent", "persistent-pool"):
         import gpu_persistent_buffers
-        result = gpu_persistent_buffers.suite(root, apis, exe)
+        result = gpu_persistent_buffers.suite(root, apis, exe, pool=args.suite == "persistent-pool")
     else:
         result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"),
                        historical=getattr(args, "historical", False))

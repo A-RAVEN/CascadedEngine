@@ -97,6 +97,11 @@ namespace physical_buffer
 			auto* object = handle.GetBufferPtr<D3DBufferObject>();
 			if (!object || object->GetApp() != frame.GetApp() ||
 				!Current(object->Storage().deviceGeneration, generation)) return false;
+			if (object->IsPooled() && binding.state.Write() && binding.state.resourceUsage != EResourceUsage::eCopy)
+			{
+				GS_EVENT("pool_denied slice=%llu", gs_trace::id(object->SliceGeneration()));
+				return false;
+			}
 			if (retained.emplace(object->SliceGeneration()).second) frame.RetainBuffer(handle);
 			auto const& storage = object->Storage();
 			auto* allocation = storage.resource.GetAllocation();

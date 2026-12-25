@@ -22,7 +22,7 @@ GM-06C · D3D12 持久小 StructuredBuffer 子分配。即使共享一个 Heap�
 
 ### Modified Capabilities
 
-- `d3d12-buffer-storage` 允许符合条件的持久 Buffer 共享页并安全回收。该能力由 GM-06A 建立，归档后再合入本增量。
+- `d3d12-buffer-storage` 允许符合条件的持久 Buffer 共享页并安全回收。限定 GM-06A 的零基址与独立历史要求适用于独占和独占回退。
 - `gpu-memory-statistics` 逻辑切片与持久物理页分账。
 
 ## Impact

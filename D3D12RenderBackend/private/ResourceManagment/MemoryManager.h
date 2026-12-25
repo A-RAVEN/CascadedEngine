@@ -15,13 +15,15 @@ namespace graphics_backend
 	class MemoryManager : public D3D12SubobjectBase
 	{
 	public:
+		static constexpr auto PrimaryFlags = D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED |
+			D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED | D3D12MA::ALLOCATOR_FLAG_DONT_USE_TIGHT_ALIGNMENT;
 		MemoryManager(RenderBackend_D3D12* app);
 		MemoryManager(MemoryManager&& other) = default;
 		MemoryManager& operator=(MemoryManager&& other) = default;
 		void Release() override;
 		D3D12MA::Allocation* AllocMemory(D3D12_RESOURCE_ALLOCATION_INFO const& allocationInfo, D3D12_HEAP_TYPE heapType);
 		GPUResource AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType,
-			gpu_memory::Measurement requested);
+			gpu_memory::Measurement requested, bool structuredPage = false);
 		GPUResource AllocUploadStagingBuffer(uint64_t bufferSize);
 		// add-render-readback: host-readable GPU→CPU readback staging (READBACK heap). Mirrors
 		// AllocUploadStagingBuffer but with HEAP_TYPE_READBACK + initial COPY_DEST state.

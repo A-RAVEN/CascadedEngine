@@ -92,6 +92,8 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 #include <CASTL/CAChrono.h>
 #include <CAResource/ResourceSystemFactory.h>
 #include <GPUGraph.h>
+#include <TypedShader.h>
+#include <optional>
 // vulkan-gpu-queries：一次图执行的逐 pass GPU 计时（`gpu-graph-timing` 能力）。
 #include <GPUTiming.h>
 #include <TextureSampler.h>
@@ -15049,6 +15051,9 @@ namespace
 	}
 
 #include "GraphSubmissionFixture.inc"
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "PooledBuffersTest.inc"
+#endif
 #include "DeferredGraphsTest.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "SyncQueues.inc"
@@ -25331,6 +25336,10 @@ int main(int argc, char* argv[])
         if (testName == "TestDeferredGraphQueues")
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithTextureSampling.slang",
                 shaders / "TestTriangleWithTextureSampling.slang", std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestDeferredGraphQueues" && !EnvTextA("CASCADED_POOL_CASE").empty())
+            for (auto file : {"TestPooledBuffers.slang", "TestPooledDualRead.slang", "TestPooledDualWrite.slang"})
+                std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,
+                    std::filesystem::copy_options::overwrite_existing);
         if (syncFixture)
             std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphSync.slang",
                 shaders / "TestGraphSync.slang", std::filesystem::copy_options::overwrite_existing);

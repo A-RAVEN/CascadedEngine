@@ -602,7 +602,7 @@ def verify(data, events, api, shape, layout, *, reference=None, historical=None)
     if versioned:
         if reference is None:
             checks.extend(vulkan_controls(t, data, shape, layout, shaders, regions, uses, entry, segments, paths))
-        result.update(lifetime_version=2, shader_overlaps=shader_segments)
+        result.update(lifetime_version=2, shader_overlaps=[list(segment) for segment in shader_segments])
     return result
 
 

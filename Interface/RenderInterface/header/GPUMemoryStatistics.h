@@ -45,6 +45,22 @@ namespace graphics_backend::gpu_memory
 		uint64_t slot = 0, pages = 0, capacity = 0, temporaryBytes = 0;
 		std::string state = "idle";
 		Cycle current, previous;
+		std::vector<uint64_t> retainedSlices;
+	};
+
+	struct PersistentSlice
+	{
+		uint64_t id, offset, bytes;
+		bool pending;
+	};
+
+	struct PersistentPage
+	{
+		uint64_t id = 0, generation = 0, capacity = 0, allocated = 0, stride = 0;
+		// A retained slice counts once even when referenced by several execution slots.
+		uint64_t live = 0, pending = 0, free = 0, tail = 0;
+		bool sealed = false;
+		std::vector<PersistentSlice> slices;
 	};
 
 	struct Group
@@ -75,6 +91,9 @@ namespace graphics_backend::gpu_memory
 		std::string backend, run, phase, reason;
 		uint64_t instance = 0, generation = 0, sequence = 0;
 		uint64_t detailedScans = 0;
+		uint64_t bufferGeneration = 0;
+		bool bufferPooling = false;
+		std::vector<PersistentPage> persistentPages;
 		std::vector<Group> groups;
 		std::vector<Events> events;
 		std::vector<Context> contexts;

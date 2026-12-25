@@ -28,6 +28,7 @@
 
 namespace graphics_backend
 {
+	class PersistentBufferPool;
 	class D3DImageObject;
 	// editor-window-panel（⑩ 展示证明，D3D12）：窗口 backbuffer 呈现前捕获的共享状态。
 	// `Readback(Backbuffer)` 登记它并返回 token；拷贝在 `PresentWindows` 调 `CaptureRequestedBackbuffer`
@@ -53,6 +54,9 @@ namespace graphics_backend
 
 		void Release() override;
 		gpu_memory::Snapshot CaptureMemory(gpu_memory::Mode mode, std::string_view phase) noexcept override;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		bool BufferPoolingEnabled() const;
+#endif
 		gpu_memory::Ledger& GetMemoryDiagnostics() noexcept { return m_MemoryStats; }
 		void WaitIdle() override;
 		~RenderBackend_D3D12();
@@ -244,6 +248,7 @@ namespace graphics_backend
 		ComPtr<ID3D12CommandQueue>	m_ComputeQueue = nullptr;
 
 		gpu_memory::Ledger m_MemoryStats;
+		std::shared_ptr<PersistentBufferPool> m_BufferPool;
 		MemoryManager m_MemoryManager;
 		ca_io::IOManager* p_IOManager;
 		resource_management::ResourceManagingSystem* p_ResourceManager;
@@ -278,6 +283,17 @@ namespace graphics_backend
 		std::recursive_mutex m_GraphSubmissionMutex;
 		std::vector<castl::weak_ptr<D3DImageObject>> m_LiveTextures;
 		std::unique_ptr<IGPUGraphTiming> m_FailedGraphTiming;
+		// Only one synchronous readback can fail after submission. The submission
+		// gate quarantines later work until the existing shutdown drain.
+		struct BufferReadbackHold
+		{
+			castl::shared_ptr<GPUBuffer> source;
+			GPUResource staging;
+			ComPtr<ID3D12CommandAllocator> allocator;
+			ComPtr<ID3D12GraphicsCommandList7> commands;
+			ComPtr<ID3D12Fence> fence;
+		};
+		std::optional<BufferReadbackHold> m_FailedBufferReadback;
 
 		castl::atomic<uint64_t> m_ResourceVersion = 1;
 		// vulkan-gpu-queries（任务 2.1）：计时执行的单调编号（不是引擎帧号，见 design D2）。

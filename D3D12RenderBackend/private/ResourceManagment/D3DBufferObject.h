@@ -21,7 +21,7 @@ namespace graphics_backend
 	{
 	public:
 		D3DBufferObject(RenderBackend_D3D12* app, GPUBufferDescriptor desc,
-			std::shared_ptr<BufferStorage> storage, BufferRange range);
+			std::shared_ptr<BufferStorage> storage, BufferRange range, bool pooled = false);
 		D3DBufferObject(D3DBufferObject const&) = delete;
 		D3DBufferObject& operator=(D3DBufferObject const&) = delete;
 		D3DBufferObject(D3DBufferObject&&) = delete;
@@ -32,6 +32,7 @@ namespace graphics_backend
 		virtual castl::string const& GetName() const override;
 
 		BufferStorage& Storage() const { return *m_Storage; }
+		bool IsPooled() const { return m_Pooled; }
 		BufferRange const& Range() const { return m_Range; }
 		uint64_t SliceGeneration() const { return m_SliceGeneration; }
 		ResourceState const& GetResourceState() const { return Storage().state; }
@@ -80,6 +81,7 @@ namespace graphics_backend
 		BufferRange const m_Range;
 		uint64_t const m_SliceGeneration;
 		GPUBufferDescriptor const m_Descriptor;
+		bool const m_Pooled;
 		castl::string m_Name = { "" };
 
 		PersistentViews m_CachedResourceViews;

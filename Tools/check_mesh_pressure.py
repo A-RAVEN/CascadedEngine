@@ -19,6 +19,9 @@ from profile_graph_submission import FRAMES
 TEST = "TestViewportGraphs"
 FIXTURES = ROOT / "Test/Fixtures/MeshPressure"
 SIZES = {"vulkan": 10_000, "d3d12": 1_000}
+BUFFER_AUDIT_VERSION = 2
+POOL_STRATEGIES = {"exclusive": "0", "pooled": "1"}
+POOL_AUDIT_LOG = "pool-audit.log"
 TIMEOUT = 1_500
 COUNTS = "frame raw typed draws typedDraws idle returned commit status error submissions allocated".split()
 NO_RESULT = -1
@@ -349,7 +352,12 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def run(work, binaries, assembly, backend, objects, wait, fine, buffer_audit=False):
+def case_name(backend, wait, strategy=None):
+    allocation = f"-{strategy}" if strategy else ""
+    return f"{backend}{allocation}-{'wait' if wait else 'skip-wait'}"
+
+
+def run(work, binaries, assembly, backend, objects, wait, fine, buffer_audit=False, strategy=None):
     work.mkdir()
     changed_env = dict(
         CASCADED_GAME_ASSEMBLY=str(assembly), CASCADED_EDITOR="0", CASCADED_PIPELINE_PROBE="1",
@@ -357,6 +365,11 @@ def run(work, binaries, assembly, backend, objects, wait, fine, buffer_audit=Fal
         CASCADED_SUBMISSION_PROBE="on", CASCADED_MESH_PRESSURE_CSV=str(work / "rows.csv"),
         CASCADED_MESH_PRESSURE_OBJECTS=str(objects), CASCADED_MESH_PRESSURE_WAIT=str(int(wait)),
     )
+    if buffer_audit:
+        changed_env["CASCADED_GPU_MEMORY_STATS"] = "0"
+    if strategy:
+        changed_env.update(CASCADED_D3D12_BUFFER_POOL=POOL_STRATEGIES[strategy],
+                           CASCADED_POOL_AUDIT=str(work / POOL_AUDIT_LOG))
     env = {key: value for key, value in os.environ.items() if not key.startswith(("CASCADED_", "TRACY_"))}
     env.update(changed_env)
     command = [str(binaries / "GPUBackendTester.exe"), "--backend", backend, "--test", TEST,
@@ -364,9 +377,9 @@ def run(work, binaries, assembly, backend, objects, wait, fine, buffer_audit=Fal
     config = dict(backend=backend, objects=objects, wait=wait, timing="fine" if fine else "coarse",
                   timeout_seconds=TIMEOUT, command=command, environment=changed_env)
     if buffer_audit:
-        config["buffer_audit_version"] = 1
+        config.update(buffer_audit_version=BUFFER_AUDIT_VERSION, strategy=strategy)
     write_json(work / "config.json", config)
-    print(f"{backend} {objects} objects, upload wait={int(wait)}: {work}", flush=True)
+    print(f"{case_name(backend, wait, strategy)}: {objects} objects, {work}", flush=True)
     start = time.monotonic()
     returncode = None
     timed_out = False
@@ -395,7 +408,8 @@ def main():
     parser.add_argument("--backend", choices=SIZES, help="run only the selected backend")
     parser.add_argument("--objects", type=int, help="override object count for a profiling comparison")
     parser.add_argument("--fine", action="store_true", help="also sample per-object parameter and batch operations")
-    parser.add_argument("--buffer-audit", action="store_true", help="record persistent buffer creation for GM-02A")
+    parser.add_argument("--buffer-audit", action="store_true",
+                        help="audit persistent buffer creation and compare both D3D12 allocation strategies")
     args = parser.parse_args()
     if args.objects is not None and args.objects <= 0:
         parser.error("--objects must be positive")
@@ -413,18 +427,25 @@ def main():
     comparisons = []
     for backend in [args.backend] if args.backend else SIZES:
         objects = args.objects or SIZES[backend]
-        pair = [run(work / f"{backend}-{'wait' if wait else 'skip-wait'}",
-                    binaries, assembly, backend, objects, wait, args.fine, args.buffer_audit) for wait in (True, False)]
-        hashes = [case["pixel_hash"] for case in pair]
-        same_pixels = None if None in hashes else hashes[0] == hashes[1]
-        passed = all(case["status"] == "pass" for case in pair) and same_pixels is True
-        comparisons.append(dict(backend=backend, objects=objects, passed=passed, same_pixels=same_pixels, cases=pair))
-        print(f"{backend} {'PASS' if passed else 'FAIL'} (frame 37 readback match: {same_pixels})", flush=True)
-        write_json(work / "summary.json", comparisons)
+        strategies = POOL_STRATEGIES if args.buffer_audit and backend == "d3d12" else (None,)
+        for strategy in strategies:
+            pair = [run(work / case_name(backend, wait, strategy), binaries, assembly, backend, objects,
+                        wait, args.fine, args.buffer_audit, strategy) for wait in (True, False)]
+            hashes = [case["pixel_hash"] for case in pair]
+            same_pixels = None if None in hashes else hashes[0] == hashes[1]
+            passed = all(case["status"] == "pass" for case in pair) and same_pixels is True
+            comparison = dict(backend=backend, objects=objects, passed=passed, same_pixels=same_pixels, cases=pair)
+            if strategy:
+                comparison["strategy"] = strategy
+            comparisons.append(comparison)
+            label = f"{backend} {strategy}" if strategy else backend
+            print(f"{label} {'PASS' if passed else 'FAIL'} (frame 37 readback match: {same_pixels})", flush=True)
+            write_json(work / "summary.json", comparisons)
     if args.buffer_audit:
         from mesh_buffer_audit import audit
-        evidence = audit(work)
+        evidence = audit(work, version=BUFFER_AUDIT_VERSION)
         write_json(work / "buffer-audit.json", evidence)
+        print(f"Buffer audit {'PASS' if evidence['passed'] else 'FAIL'}: {work / 'buffer-audit.json'}", flush=True)
         return int(not evidence["passed"])
     return int(not all(comparison["passed"] for comparison in comparisons))
 

@@ -61,7 +61,15 @@
 			return status;
 		};
 
-		log("baseline") << '\n';
+		using Inspect = uint64_t (*)(CRenderBackend*, GPUBuffer const*, unsigned);
+		auto inspect = ctx.backendName == "d3d12" ? reinterpret_cast<Inspect>(
+			GetProcAddress(GetModuleHandleA("D3D12RenderBackend.dll"), "TestPersistentBufferInfo")) : nullptr;
+		auto const initialBarriers = inspect ? inspect(&backend, nullptr, 4) : 0;
+		auto const initialWaits = inspect ? inspect(&backend, nullptr, 5) : 0;
+		auto& baseline = log("baseline");
+		if (inspect) baseline << " pool_enabled=" << inspect(&backend, nullptr, 0)
+			<< " tight_alignment=" << inspect(&backend, nullptr, 1);
+		baseline << '\n';
 		sample("baseline");
 		uint32_t sentinel = 0xF0000000;
 		for (uint32_t round = 0; round < 3; ++round)
@@ -100,6 +108,17 @@
 					<< " elements=" << witness.GetDescriptor().count
 					<< " usage=" << static_cast<EBufferUsageFlags::MaskType>(ResourceOwnership(witness).Usage());
 				if (created) out << " create_ns=" << createNs;
+				if (inspect)
+				{
+					std::set<uint64_t> pages;
+					uint32_t pooled = 0;
+					for (uint32_t i = 0; created && i < (packed ? 1 : recordCount); i += refill ? 2 : 1)
+					{
+						pages.insert(inspect(&backend, buffers[i].get(), 2));
+						pooled += uint32_t(inspect(&backend, buffers[i].get(), 3));
+					}
+					out << " pooled_created=" << pooled << " physical_created=" << pages.size();
+				}
 				out << '\n';
 				sample(phase);
 			};
@@ -162,20 +181,21 @@
 				auto const readbackNs = graph_probe::Now() - readbackStarted;
 				require(token->IsReady(), phase + " readback failed");
 				uint64_t valueHash = hashSeed;
-				uint32_t words = 0;
+				uint32_t words = 0, inactiveWords = 0;
 				for (uint32_t i = 0; i < recordCount; ++i)
 					for (uint32_t j = 0; j < wordsPerRecord; ++j)
 					{
 						auto const value = actual[i * wordsPerRecord + j];
 						if (value != (active[i] ? expected[i][j] : sentinel))
 							throw std::runtime_error(phase + " mismatch at record " + std::to_string(i) + " word " + std::to_string(j));
-						if (!active[i]) continue;
+						if (!active[i]) { ++inactiveWords; continue; }
 						valueHash = hashValue(valueHash, value);
 						++words;
 					}
 				submissionFields(state(phase), result) << " words=" << words << " value_hash=" << valueHash
 					<< " sentinel=" << sentinel << " submit_ns=" << submitNs << " wait_ns=" << waitNs
-					<< " wait_status=" << int(waitStatus) << " readback_ns=" << readbackNs << '\n';
+					<< " wait_status=" << int(waitStatus) << " readback_ns=" << readbackNs
+					<< " inactive_words=" << inactiveWords << '\n';
 			};
 			auto const upload = [&](char const* stage, uint32_t version, uint32_t start, uint32_t count, uint32_t step) {
 				auto const phase = prefix + stage;
@@ -229,6 +249,9 @@
 		}
 		auto const drainStarted = graph_probe::Now();
 		backend.WaitIdle();
-		log("drained") << " active=0 objects=0 wait_ns=" << graph_probe::Now() - drainStarted << std::endl;
+		auto& drained = log("drained") << " active=0 objects=0 wait_ns=" << graph_probe::Now() - drainStarted;
+		if (inspect) drained << " sync_barriers=" << inspect(&backend, nullptr, 4) - initialBarriers
+			<< " sync_waits=" << inspect(&backend, nullptr, 5) - initialWaits;
+		drained << std::endl;
 		sample("drained");
 	}

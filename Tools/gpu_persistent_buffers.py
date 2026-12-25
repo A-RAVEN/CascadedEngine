@@ -1,4 +1,4 @@
-"""GM-02A. Interpret the persistent-buffer workload independently of the native fixture."""
+"""Check the GM-02A persistent workload and the GM-06C D3D12 pool comparison."""
 from collections import defaultdict
 import hashlib
 import re
@@ -10,6 +10,7 @@ from check_gpu_memory import require, number, Sum, difference
 
 TEST = "TestPersistentBuffers"
 LAYOUTS = ("separate", "packed")
+POOL_LAYOUT = "pooled"
 MODES = ("detail", "time", "verify")
 RECORDS = range(1000)
 WRITES = dict(initial=RECORDS, single=(417,), subset=range(3, 1000, 10), full=RECORDS, refill=range(0, 1000, 2))
@@ -17,9 +18,12 @@ TIMEOUT = 180
 LIMIT = 32 << 20
 
 
-def environment(api, layout, mode, run):
+def environment(api, layout, mode, run, *, schema=2):
     env = dict(CASCADED_EDITOR="0", CASCADED_TEST_OFFSCREEN="1", CASCADED_GPU_MEMORY_RUN=run,
-               CASCADED_GPU_MEMORY_BACKEND=api, CASCADED_PERSISTENT_LAYOUT=layout, CASCADED_PERSISTENT_MODE=mode)
+               CASCADED_GPU_MEMORY_BACKEND=api, CASCADED_PERSISTENT_LAYOUT="packed" if layout == "packed" else "separate",
+               CASCADED_PERSISTENT_MODE=mode)
+    if schema == 2:
+        env[gm.POOL_ENV] = "1" if layout == POOL_LAYOUT else "0"
     if mode == "detail":
         env.update(CASCADED_GPU_MEMORY_STATS="1", CASCADED_GPU_MEMORY_REPORT="memory.json")
     return env
@@ -29,11 +33,13 @@ def arguments(api):
     return ["--backend", api, "--test", TEST, "--headless", "1", "--report", "report.json"]
 
 
-def capture(exe, folder, api, layout, mode):
+def capture(exe, folder, api, layout, mode, *, comparison=False):
     run = secrets.token_hex(16)
-    config = dict(schema=1, test=TEST, backend=api, layout=layout, mode=mode, run=run, enabled=mode == "detail",
+    config = dict(schema=2, test=TEST, backend=api, layout=layout, mode=mode, run=run, enabled=mode == "detail",
                   timeoutSeconds=TIMEOUT, logLimit=LIMIT, command=[str(exe), *arguments(api)],
                   environment=environment(api, layout, mode, run), exit=None)
+    if comparison:
+        config["comparison"] = True
     gm.write(folder.with_suffix(".json"), config)
     try:
         with gm.child_config(config["environment"]):
@@ -80,13 +86,90 @@ def parse(log):
     return rows
 
 
+def pool_items(snapshot):
+    pages = {p["id"]: p for p in snapshot["persistentPages"]}
+    slices = {s["id"]: (page_id, s["offset"]) for page_id, p in pages.items() for s in p["slices"]}
+    return pages, slices
+
+
+def pool_inventory(samples, rows):
+    """Track identities in addition to the per-snapshot ledger reconciliation."""
+    base = samples[0]
+    require(not base["persistentPages"] and not any(e["source"] in (gm.PAGE_SOURCE, gm.SLICE_SOURCE)
+                                                 for e in base["events"]), "nonempty persistent pool baseline")
+    seen_pages, seen_slices = set(), set()
+    prev_pages, prev_slices = {}, {}
+    created = pages_created = page_bytes_created = 0
+    observations = {}
+    for snapshot in samples[1:]:
+        phase = snapshot["phase"].removeprefix("persistent.")
+        row = rows[phase]
+        pages, slices = pool_items(snapshot)
+        new_pages, new_slices = pages.keys() - prev_pages.keys(), slices.keys() - prev_slices.keys()
+        require(not new_pages & seen_pages and not new_slices & seen_slices, phase+" reused persistent identity")
+        for ident in pages.keys() & prev_pages.keys():
+            p, old = pages[ident], prev_pages[ident]
+            require(all(p[k] == old[k] for k in ("generation", "capacity", "allocated", "stride", "tail")) and
+                    (not old["sealed"] or p["sealed"]), phase+" changed persistent page identity")
+        require(all(slices[i] == prev_slices[i] for i in slices.keys() & prev_slices.keys()),
+                phase+" persistent slice moved")
+        require(len(new_slices) == row.get("created", 0), phase+" live slice creation count")
+        if phase.endswith(".held"):
+            require(len({slices[i][0] for i in new_slices}) == row["physical_created"],
+                    phase+" persistent placement disagrees with snapshots")
+        require(not any(p["sealed"] for p in pages.values()), phase+" unexpected sealed persistent page")
+
+        created += len(new_slices)
+        pages_created += len(new_pages)
+        page_bytes_created += sum(pages[i]["allocated"] for i in new_pages)
+        for source, count, released, allocated in ((gm.PAGE_SOURCE, pages_created, pages_created - len(pages), page_bytes_created),
+                                                  (gm.SLICE_SOURCE, created, created - len(slices), 0)):
+            for field, expected in (("created", count), ("released", released), ("allocated", allocated)):
+                require(Sum(snapshot["events"], field, source=source) == expected,
+                        f"{phase} {source} {field} disagrees with sampled lifetimes")
+        seen_pages.update(new_pages)
+        seen_slices.update(new_slices)
+        prev_pages, prev_slices = pages, slices
+
+        page_totals = {field: Sum(list(pages.values()), field)
+                       for field in ("capacity", "allocated", "live", "pending", "free", "tail")}
+        counts = dict(objects=len(slices), allocations=len(pages), requested=len(slices) * gm.POOL_STRIDE,
+                      allocated=page_totals["allocated"], dedicated=Sum(snapshot["groups"], "dedicated", source=gm.PAGE_SOURCE))
+        for field in ("objects", "requested", "allocated", "allocations"):
+            require(difference(base, snapshot, field, purpose="buffer") == counts[field],
+                    f"{phase} exclusive/fallback buffer misreported as pooled ({field})")
+        for domain in ("local", "non-local"):
+            for field in ("allocated", "allocations"):
+                expected = counts[field] if domain == "local" else 0
+                require(gm.domain_delta(base, snapshot, field, allocator="main", domain=domain) == expected,
+                        f"{phase} persistent main/{domain} {field} mismatch")
+                require(gm.domain_delta(base, snapshot, field, domain=domain) == expected +
+                        difference(base, snapshot, field, purpose="upload", domain=domain),
+                        f"{phase} persistent pool/upload {domain} {field} mismatch")
+        outstanding = len(slices) - row["objects"]
+        require(0 <= outstanding <= page_totals["pending"] // gm.POOL_STRIDE, phase+" missing caller/slot targets")
+        if "generation" in row:
+            require(row["generation"] == snapshot["bufferGeneration"], phase+" submission/device generation mismatch")
+        if phase == "r0.held":
+            require(counts["requested"] == 80000 and len(pages) == 2 and not page_totals["pending"],
+                    "r0.held cold pool expected 80,000 B on two pages with no slot references")
+        if phase == "drained":
+            require(not pages and not slices, "persistent pool exceeded zero-page drain budget")
+        observations[phase] = dict(counts=counts, pages=page_totals)
+    return observations
+
+
 def inventory(config, rows, samples):
     phases = ["persistent."+p for p in rows]
     snapshots = gm.check_samples(config, samples, phases=phases)
     base = samples[0]
-    separate = config["layout"] == "separate"
+    pooled = config["layout"] == POOL_LAYOUT
+    separate = config["layout"] != "packed"
     size, bucket = (80, "128") if separate else (80000, ">65536")
     source = "vma-allocation" if config["backend"] == "vulkan" else "d3d12ma-resource"
+    if pooled:
+        source = gm.SLICE_SOURCE
+    pool_observations = pool_inventory(samples, rows) if pooled else {}
     where = dict(purpose="buffer", source=source)
     created = last_sequence = reused = 0
     slots, observations = {}, []
@@ -98,20 +181,24 @@ def inventory(config, rows, samples):
         if s is base:
             continue
         created += row.get("created", 0)
-        counts = {field: difference(base, s, field, **where, bucket=bucket)
-                  for field in ("objects", "allocated", "allocations", "requested", "dedicated")}
         def events(field):
             return Sum(s["events"], field, **where) - Sum(base["events"], field, **where)
+        if pooled:
+            counts = pool_observations[phase]["counts"]
+        else:
+            counts = {field: difference(base, s, field, **where, bucket=bucket)
+                      for field in ("objects", "allocated", "allocations", "requested", "dedicated")}
+            require(counts["objects"] == counts["allocations"] == difference(base, s, "objects", purpose="buffer")
+                    and counts["requested"] == counts["objects"] * size and counts["allocated"] >= counts["objects"] * size,
+                    phase+" bucket or exclusive allocation")
         live = counts["objects"]
-        require(live == counts["allocations"] == difference(base, s, "objects", purpose="buffer")
-                and counts["requested"] == live*size and counts["allocated"] >= live*size, phase+" bucket")
         require(events("created") == created and events("requested") == created*size
                 and events("released") == created-live, phase+" lifecycle events")
         require(live >= row["objects"], phase+" missing active targets")
         retained = live-row["objects"]
         if phase == "r0.held":
             require(not retained and counts["allocated"] == gm.domain_delta(base, s, "allocated")
-                    and live == gm.domain_delta(base, s, "allocations"), phase+" cold allocation")
+                    and counts["allocations"] == gm.domain_delta(base, s, "allocations"), phase+" cold allocation")
         if phase == "drained":
             require(live == 0, "unreleased targets after drain")
         if phase.endswith(".submitted"):
@@ -124,6 +211,8 @@ def inventory(config, rows, samples):
             n = len(WRITES[stage])
             require(cycle["requests"] == n and cycle["payload"] == n*80
                     and slot["state"] in ("submitted", "completed"), phase+" physical upload cycle")
+            if pooled:
+                require(len(slot["retainedSlices"]) == n, phase+" slot retained slice count")
             require(slot["slot"] in history and slot["previous"] == history[slot["slot"]][0],
                     phase+" lost previous cycle")
             history[slot["slot"]] = (cycle, slot["previous"])
@@ -139,14 +228,28 @@ def inventory(config, rows, samples):
             if phase.endswith(".completed"):
                 require(ctx["state"] == "completed", phase+" completion")
         groups = [g for g in s["groups"] if g["purpose"] == "buffer" and g["bucket"] == bucket]
-        require(all(g["alignment"] and g["source"] == source for g in groups), phase+" allocation origin")
+        if pooled:
+            groups = [g for g in groups if g["source"] == gm.PAGE_SOURCE]
+        else:
+            require(all(g["alignment"] and g["source"] == source for g in groups), phase+" allocation origin")
         observations.append(dict(phase=phase, active=row["active"], caller=row["objects"], retained=retained,
                                  created=created, released=created-live, slot=current, sequence=last_sequence,
                                  alignment=sorted({g["alignment"] for g in groups}),
                                  domains=sorted({g["domain"] for g in groups}), **counts))
+        if pooled:
+            observations[-1]["pages"] = pool_observations[phase]["pages"]
     require(reused and all(c["state"] == "completed" for c in samples[-1]["contexts"] if c["slot"] in slots),
             "missing slot reuse or completion")
-    return dict(identity=list(gm.identity(base)), source=source, bucket=bucket, reuse=reused, stages=observations)
+    result = dict(identity=list(gm.identity(base)), source=source, bucket=bucket, reuse=reused, stages=observations)
+    if config["schema"] == 2 and config["backend"] == "d3d12":
+        cold = snapshots["persistent.r0.held"]
+        expected = observations[0]
+        result["coldDomain"] = dict(allocator="main", domain="local", **{
+            field: gm.domain_delta(base, cold, field, allocator="main", domain="local")
+            for field in ("allocated", "allocations")})
+        require(all(result["coldDomain"][f] == expected[f] for f in ("allocated", "allocations")),
+                "r0.held cold D3D12 main/local allocation")
+    return result
 
 def fingerprint(exe):
     binaries = [exe, *(exe.with_name(n) for n in ("VulkanRenderBackend.dll", "D3D12RenderBackend.dll",
@@ -168,7 +271,32 @@ def check_capture(folder, config, expected):
     require(capture_record(folder, config) == expected, folder.name+" capture changed")
 
 
-def suite(root, apis, exe=None):
+def compare_pool(results):
+    exclusive = results["d3d12-separate-detail"]
+    pooled = results["d3d12-pooled-detail"]
+    cold = [next(s for s in row["stages"] if s["phase"] == "r0.held") for row in (exclusive, pooled)]
+    legacy, shared = (row["coldDomain"] for row in (exclusive, pooled))
+    require(all(d["allocator"] == "main" and d["domain"] == "local" for d in (legacy, shared)) and
+            cold[0]["requested"] == cold[1]["requested"] == 80000 and
+            legacy["allocations"] == 1000 and shared["allocations"] == 2,
+            "pool comparison requires equal logical requests in the same allocator domain")
+    require(0 < shared["allocated"] < legacy["allocated"], "persistent pool did not reduce actual main/local bytes")
+    require(len(results) == 9 and len({result["run"] for result in results.values()}) == 9,
+            "requires independent persistent pool comparison processes")
+    for name, result in results.items():
+        require(result.get("comparison") is True and result["uploads"] == 7803 and result["rounds"] == 3,
+                name+" missing comparison evidence or fixed workload")
+        require(result["samples"] == (47 if result["mode"] == "detail" else 0), name+" detailed snapshot count")
+        if result["mode"] == "verify":
+            require(result["verifiedWords"] == 390000 and result["inactiveWords"] == 30000,
+                    name+" active and inactive verification coverage")
+    return dict(requested=80000, savedAllocated=legacy["allocated"] - shared["allocated"],
+                coldDomain={"separate": legacy, "pooled": shared, "packed": results["d3d12-packed-detail"]["coldDomain"]},
+                synchronization={name: result["synchronization"] for name, result in results.items()},
+                cpuCountNs={layout: results[f"d3d12-{layout}-time"]["cpuCountNs"] for layout in (*LAYOUTS, POOL_LAYOUT)})
+
+
+def suite(root, apis, exe=None, *, pool=False):
     path = root/"build.json"
     if exe:
         gm.write(path, fingerprint(exe))
@@ -179,17 +307,18 @@ def suite(root, apis, exe=None):
     require(manifest["build"] == build, "capture build changed")
     results, runs = {}, set()
     for api in apis:
-        for layout in LAYOUTS:
+        for layout in (*LAYOUTS, POOL_LAYOUT) if pool else LAYOUTS:
             for mode in MODES:
                 name = f"{api}-{layout}-{mode}"
                 folder = root/name
                 print(name, flush=True)
                 if exe:
-                    capture(exe, folder, api, layout, mode)
+                    capture(exe, folder, api, layout, mode, comparison=pool)
                 raw = gm.inputs(folder, snapshots=mode == "detail")
                 c = raw[0]
                 require(c["run"] not in runs and c["backend"] == api and c["mode"] == mode and c["layout"] == layout,
                         name+" duplicate or mismatched case")
+                require(c.get("comparison", False) is pool, name+" comparison suite mismatch")
                 require(not (folder/"memory.json").exists() or mode == "detail", "unexpected snapshots")
                 runs.add(c["run"])
                 if exe:
@@ -198,13 +327,19 @@ def suite(root, apis, exe=None):
                 else:
                     check_capture(folder, c, manifest["cases"][name])
                 results[name] = verify(*raw)
+    case_count = len(results)
+    if pool:
+        require(set(manifest["cases"]) == set(results), "persistent pool capture coverage")
+        comparison = results["comparison"] = compare_pool(results)
+        print(f"D3D12 main/local actual allocation: {comparison['coldDomain']['separate']['allocated']} -> "
+              f"{comparison['coldDomain']['pooled']['allocated']} B", flush=True)
     if exe:
         require(fingerprint(exe) == build, "build changed during run")
     else:
         summary = gm.read(root/"summary.json")
         for name, result in results.items():
             require(summary[name] == result, name+" changed summary")
-    print(f"{len(results)} lifetime runs verified", flush=True)
+    print(f"{case_count} lifetime runs verified", flush=True)
     return results
 
 def phases(verify):
@@ -238,6 +373,9 @@ def trace(config, log):
     rows = parse(log)
     mode, layout = config["mode"], config["layout"]
     packed = layout == "packed"
+    native_layout = "packed" if packed else "separate"
+    comparison = config.get("comparison", False)
+    pooled = layout == POOL_LAYOUT
     expected = dict(phases(mode == "verify"))
     require(list(rows) == list(expected), "missing or out of order lifetime phase")
     checks = dict(reference()) if mode == "verify" else {}
@@ -248,8 +386,11 @@ def trace(config, log):
     submissions = {}
     for phase, row in rows.items():
         active = expected[phase]
-        require(row["v"] == 1 and row["layout"] == layout and row["mode"] == mode, phase+" header")
+        require(row["v"] == 1 and row["layout"] == native_layout and row["mode"] == mode, phase+" header")
         if phase == "baseline":
+            if comparison:
+                require(row.get("pool_enabled") == int(pooled) and row.get("tight_alignment") == 0,
+                        "baseline actual pool policy or tight alignment")
             continue
         require(row["active"] == active and row["objects"] == (int(bool(active)) if packed else active),
                 phase+" active objects")
@@ -259,6 +400,11 @@ def trace(config, log):
             require(row["created"] == count and row["usage"] == 34 and row["stride"] == 80
                     and row["elements"] == (1000 if packed else 1), phase+" target descriptor")
             require(("create_ns" in row) == bool(count), phase+" creation timing")
+            if comparison:
+                physical = row.get("physical_created")
+                require(row.get("pooled_created") == (count if pooled else 0) and physical is not None and
+                        ((0 < physical <= count and (phase != "r0.held" or physical == 2)) if pooled else physical == count),
+                        phase+" actual pooled/exclusive placement")
             if count:
                 counters["cold" if cold else "refill"].append([count, row["create_ns"]])
         if phase.endswith(".static"):
@@ -282,6 +428,9 @@ def trace(config, log):
                 sentinel += 1
                 require(checks[key] == (row["words"], row["value_hash"]) and row["sentinel"] == sentinel
                         and "readback_ns" in row and "submit_ns" in row, phase+" GPU reference")
+                if comparison:
+                    require(row.get("inactive_words") == (len(RECORDS) - active) * 20,
+                            phase+" GPU inactive sentinel verification")
             elif step == "submitted":
                 stage = key.split(".")[1]
                 indices = WRITES[stage]
@@ -293,27 +442,47 @@ def trace(config, log):
             else:
                 counters[key.split(".")[1]+".wait"].append([1, row["wait_ns"]])
     require("wait_ns" in rows["drained"], "missing final drain")
+    if comparison:
+        require(all(field in rows["drained"] for field in ("sync_barriers", "sync_waits")),
+                "missing persistent synchronization counters")
+        counters["drain"].append([1, rows["drained"]["wait_ns"]])
     return rows, dict(counters)
 
 
 def verify(config, report, samples, log):
     api, layout, mode, run = (config[k] for k in ("backend", "layout", "mode", "run"))
-    require(api in gm.APIS and layout in LAYOUTS and mode in MODES and re.fullmatch("[0-9a-f]{32}", run)
-            and number(config["schema"], "schema") == 1 and config["test"] == TEST
+    schema = number(config["schema"], "schema")
+    comparison = config.get("comparison", False)
+    require(type(comparison) is bool and (not comparison or api == "d3d12" and schema == 2), "comparison case configuration")
+    require(gm.pool_policy(config) == (("1" if layout == POOL_LAYOUT else "0") if schema == 2 else None),
+            "persistent pool policy environment")
+    require(api in gm.APIS and (layout in LAYOUTS or comparison and layout == POOL_LAYOUT) and mode in MODES
+            and re.fullmatch("[0-9a-f]{32}", run) and schema in (1, 2) and config["test"] == TEST
             and config["enabled"] is (mode == "detail") and config["command"][1:] == arguments(api)
-            and config["environment"] == environment(api, layout, mode, run)
+            and config["environment"] == environment(api, layout, mode, run, schema=schema)
             and config["timeoutSeconds"] == TIMEOUT and config["logLimit"] == LIMIT, "case configuration")
     require(number(config["exit"], "exit") == 0 and "error" not in config, "outer exit")
     gm.regression.check_records(report, [TEST])
     rows, times = trace(config, log)
     result = dict(run=run, layout=layout, mode=mode, backend=api, rounds=3, samples=len(samples),
                   durationMs=report[0]["duration_ms"], uploads=sum(r.get("requests", 0) for r in rows.values()))
+    if comparison:
+        result["comparison"] = True
+        result["poolEnabled"] = bool(rows["baseline"]["pool_enabled"])
+        result["tightAlignment"] = bool(rows["baseline"]["tight_alignment"])
+        result["actualPlacement"] = [dict(phase=phase, created=r["created"], pooled=r["pooled_created"],
+                                          physical=r["physical_created"])
+                                     for phase, r in rows.items() if phase.endswith(".held")]
+        result["synchronization"] = dict(bufferBarriers=rows["drained"]["sync_barriers"],
+                                         queueWaits=rows["drained"]["sync_waits"])
     if mode == "detail":
         result.update(inventory(config, rows, samples))
     else:
         require(not samples, "snapshots in uninstrumented case")
         if mode == "verify":
             result["verifiedWords"] = sum(r.get("words", 0) for r in rows.values())
+            if comparison:
+                result["inactiveWords"] = sum(r.get("inactive_words", 0) for r in rows.values())
         else:
             result["cpuCountNs"] = times
     return result

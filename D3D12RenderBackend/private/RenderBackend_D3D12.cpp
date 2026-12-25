@@ -8,6 +8,7 @@
 #include "WebRenderSpike/D3D12WebRenderSpike.h"
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
+#include <ResourceManagment/PersistentBufferPool.h>
 #include <ResourceManagment/GPUResourceStates.h>
 #include <ResourceManagment/MemoryDiagnostics.inl>
 #include <Utils/InterfaceTranslation.h>
@@ -37,6 +38,24 @@ extern "C" __declspec(dllexport) void InstallGraphAnnotations(graph_probe::Annot
 GRAPH_DEPENDENCY_PROBE_EXPORT()
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
+// Observe the actual allocation outside of the tester's measured creation loop.
+extern "C" __declspec(dllexport) uint64_t TestPersistentBufferInfo(graphics_backend::CRenderBackend* backend,
+	graphics_backend::GPUBuffer const* buffer, unsigned query) noexcept
+{
+	using namespace graphics_backend;
+	if (!backend) return 0;
+	switch (query)
+	{
+	case 0: return static_cast<RenderBackend_D3D12*>(backend)->BufferPoolingEnabled();
+	case 1: return !(MemoryManager::PrimaryFlags & D3D12MA::ALLOCATOR_FLAG_DONT_USE_TIGHT_ALIGNMENT);
+	case 2: return static_cast<D3DBufferObject const*>(buffer)->Storage().identity;
+	case 3: return static_cast<D3DBufferObject const*>(buffer)->IsPooled();
+	case 4: return gs_trace::bufferBarriers.load();
+	case 5: return gs_trace::queueWaits.load();
+	default: return 0;
+	}
+}
+
 extern "C" __declspec(dllexport) bool TestBufferViews(graphics_backend::CRenderBackend* backend, unsigned op) noexcept
 {
 	try
@@ -411,6 +430,7 @@ namespace graphics_backend
 		ThrowIfFailed(m_Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_ComputeQueue)));
 
 		m_GraphGeneration = NextGraphGeneration();
+		m_BufferPool = std::make_shared<PersistentBufferPool>(m_GraphGeneration);
 		m_GraphExecutionFailure = GraphError::None;
 		m_GraphClosing = false;
 		AfterDeviceInit();
@@ -470,7 +490,13 @@ namespace graphics_backend
 		}
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		m_FailedGraphTiming.reset();
+		if (m_FailedBufferReadback)
+		{
+			GS_EVENT("readback_release obj=%llu", gs_trace::id(m_FailedBufferReadback->source.get()));
+			m_FailedBufferReadback.reset();
+		}
 		m_GPUFrameManager.Release();
+		m_BufferPool.reset();
 		for (auto const& texture : m_LiveTextures)
 			if (auto live = texture.lock()) live->Release();
 		m_LiveTextures.clear();
@@ -537,6 +563,7 @@ namespace graphics_backend
 				adapter = m_Adapter.Get();
 				allocators.emplace_back(0, primary);
 				m_GPUFrameManager.ReadMemoryContexts(snapshot, allocators);
+				if (m_BufferPool) m_BufferPool->Capture(snapshot);
 			}
 			// Close waits for this capture before any of the pointers above can be
 			// invalidated. Allocators synchronize their own queries. The ledger
@@ -930,7 +957,10 @@ namespace graphics_backend
 		}
 		else if (result.error == GraphError::DeviceLost || (executorStarted && result.error != GraphError::Present
 			&& (result.submissions != 0 || result.error == GraphError::Signal || result.error == GraphError::Wait)))
+		{
 			m_GraphExecutionFailure = result.error;
+			m_BufferPool->Seal();
+		}
 		return result;
 	}
 
@@ -1024,6 +1054,7 @@ namespace graphics_backend
 				|| result.error == GraphError::Signal || result.error == GraphError::Wait)
 			{
 				m_GraphExecutionFailure = result.error;
+				m_BufferPool->Seal();
 				m_FailedGraphTiming = std::move(pTiming);
 			}
 			return nullptr;
@@ -1041,11 +1072,17 @@ namespace graphics_backend
 			CA_LOG_ERR("D3D12 timing fence failed with HRESULT {}", static_cast<unsigned>(error.Error()));
 		}
 		m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : GraphError::Signal;
+		m_BufferPool->Seal();
 		m_FailedGraphTiming = std::move(pTiming);
 		return nullptr;
 	}
 
 #ifdef CA_SHADER_LIFETIME_PROBES
+	bool RenderBackend_D3D12::BufferPoolingEnabled() const
+	{
+		return m_BufferPool && m_BufferPool->Enabled();
+	}
+
 	bool CheckPhysicalBufferCases();
 	bool RenderBackend_D3D12::CreatePhysicalProbeBuffers(castl::shared_ptr<GPUBuffer>& a, castl::shared_ptr<GPUBuffer>& b)
 	{
@@ -1072,14 +1109,21 @@ namespace graphics_backend
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (!m_Device || m_GraphClosing) return nullptr;
 		auto memoryMutation = m_MemoryStats.Mutate();
-		D3D12_RESOURCE_DESC resourceDesc = GetResourceDescFromGPUBufferDescriptor(descriptor, usageFlags);
-		gpu_memory::Measurement requested;
-		if (m_MemoryStats.Enabled()) requested = gpu_memory::Product(descriptor.count, descriptor.stride);
-		GPUResource resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, requested);
-		auto storage = std::make_shared<BufferStorage>(m_GraphGeneration, std::move(resource));
-		auto result = castl::make_shared<D3DBufferObject>(this, descriptor, std::move(storage),
-			BufferRange::Whole(resourceDesc.Width));
+		castl::shared_ptr<D3DBufferObject> result;
+		if (PersistentBufferPool::Eligible(descriptor, usageFlags))
+			result = m_BufferPool->TryCreate(*this);
+		if (!result)
+		{
+			auto const resourceDesc = GetResourceDescFromGPUBufferDescriptor(descriptor, usageFlags);
+			auto resource = m_MemoryManager.AllocGPUResource(resourceDesc, D3D12_HEAP_TYPE_DEFAULT, resourceDesc.Width);
+			auto storage = std::make_shared<BufferStorage>(m_GraphGeneration, std::move(resource));
+			result = castl::make_shared<D3DBufferObject>(this, descriptor, std::move(storage),
+				BufferRange::Whole(resourceDesc.Width));
+		}
 		RegisterResource(*result, usageFlags);
+#ifdef CA_SHADER_LIFETIME_PROBES
+		m_BufferPool->Observe(*result, usageFlags);
+#endif
 		return result;
 	}
 
@@ -1970,27 +2014,51 @@ namespace graphics_backend
 		cmdList->CopyBufferRegion(readbackResource, 0, srcResource, *source, byteSize);
 		CD3DX12_BARRIER_GROUP g2(1, &rest);
 		cmdList->Barrier(1, &g2);
-		cmdList->Close();
+		if (FAILED(cmdList->Close())) return nullptr;
 
-		ID3D12CommandList* cmdListRaw = cmdList.Get();
+		// Keep all submitted resources together. No allocation is needed to
+		// quarantine them if the signal or host wait fails after Execute.
+		BufferReadbackHold flight{buffer.GetExternalManagedBuffer(), std::move(readback),
+			std::move(allocator), std::move(cmdList), std::move(fence)};
+		ID3D12CommandList* cmdListRaw = flight.commands.Get();
 		m_CommandQueue->ExecuteCommandLists(1, &cmdListRaw);
-		m_CommandQueue->Signal(fence.Get(), fenceValue);
-
-		WaitD3D12Fence(fence.Get(), fenceValue);
+		auto failure = GraphError::Signal;
+		try
+		{
+#ifdef CA_SHADER_LIFETIME_PROBES
+			GS_EVENT("readback_execute obj=%llu offset=%llu size=%llu closed=1", gs_trace::id(buf),
+				gs_trace::id(*source), gs_trace::id(byteSize));
+			auto const* setting = std::getenv("CASCADED_POOL_CASE");
+			std::string_view const fault = setting ? setting : "";
+			if (fault == "readback-signal") ThrowIfFailed(E_FAIL);
+#endif
+			ThrowIfFailed(m_CommandQueue->Signal(flight.fence.Get(), fenceValue));
+			failure = GraphError::Wait;
+#ifdef CA_SHADER_LIFETIME_PROBES
+			GS_EVENT("readback_signal obj=%llu value=%llu", gs_trace::id(buf), gs_trace::id(fenceValue));
+			if (fault == "readback-wait") ThrowIfFailed(E_FAIL);
+#endif
+			WaitForGraphFence(m_Device.Get(), flight.fence.Get(), fenceValue);
+		}
+		catch (...)
+		{
+			m_FailedBufferReadback.emplace(std::move(flight));
+			m_GraphExecutionFailure = FAILED(m_Device->GetDeviceRemovedReason()) ? GraphError::DeviceLost : failure;
+			GS_EVENT("readback_hold obj=%llu wait=%u staging=%llu allocator=%llu commands=%llu fence=%llu",
+				gs_trace::id(buf), unsigned(failure == GraphError::Wait),
+				gs_trace::id(m_FailedBufferReadback->staging.GetResource()), gs_trace::id(m_FailedBufferReadback->allocator.Get()),
+				gs_trace::id(m_FailedBufferReadback->commands.Get()), gs_trace::id(m_FailedBufferReadback->fence.Get()));
+			m_BufferPool->Seal();
+			return nullptr;
+		}
 		UINT8* pData = nullptr;
 		if (FAILED(readbackResource->Map(0, nullptr, reinterpret_cast<void**>(&pData))) || !pData)
 		{
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(buffer) could not map staging buffer");
-			readback.Release();
 			return nullptr;
 		}
 		memcpy(dst.data(), pData, static_cast<size_t>(byteSize));
 		readbackResource->Unmap(0, nullptr);
-		cmdList.Reset();
-		allocator.Reset();
-		fence.Reset();
-		readback.Release();
-
 		token->SetCompleted(byteSize, false, 0, 0, 0);
 		return token;
 	}

@@ -873,6 +873,10 @@
 
 	void TestDeferredGraphQueues(TestContext& ctx)
 	{
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (auto const mode = EnvTextA("CASCADED_POOL_CASE"); !mode.empty())
+			return TestPooledBuffers(ctx, mode);
+#endif
 #if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		auto const fault = EnvTextA("CASCADED_GS_FAULT");
 		bool const injectHandoff = fault.empty() && EnvTextA("CASCADED_TEST_FAIL_GRAPH_HANDOFF") == "1";

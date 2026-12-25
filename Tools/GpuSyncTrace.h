@@ -21,6 +21,14 @@ namespace gs_trace
 
     inline std::atomic<unsigned long long> execution{0}, generation{0};
 
+    // Aggregate only for the isolated persistent workload. Full traces are bounded to 16k events.
+    inline std::atomic<unsigned long long> bufferBarriers{0}, queueWaits{0};
+    inline bool persistentCounters() noexcept
+    {
+        static const bool active = std::getenv("CASCADED_PERSISTENT_MODE") != nullptr;
+        return active;
+    }
+
     inline bool enabled() noexcept
     {
         static const bool on = [] {

@@ -1,0 +1,235 @@
+{
+  "packages": {
+    "c-dev-persistent-pool.zip": {
+      "files": 69,
+      "bytes": 711953,
+      "sha256": "11ae0770ed1b44e6259b8160d81e0203c89be434219adcab164eeb158fd7697f"
+    },
+    "c-final-all.zip": {
+      "files": 211,
+      "bytes": 232992,
+      "sha256": "b5cc64c57629d1a1992cbae24deb4f7c32537a17317d62260c8ace688129d50c"
+    },
+    "c-final-gs1.zip": {
+      "files": 66,
+      "bytes": 66746,
+      "sha256": "81839376349f04325a579131b77aec1decb33e6795ca0badc9c2cdecdf77acc9"
+    },
+    "c-final-gs2.zip": {
+      "files": 272,
+      "bytes": 300636,
+      "sha256": "fbc5063b1c58fee3ff5fe4a21fc64b1270ff2fd77256b8fcfc2d5ecbafcda011"
+    },
+    "c-final-gs3.zip": {
+      "files": 338,
+      "bytes": 374847,
+      "sha256": "f7be769702bb5141c341136d6307acba330b7209b57397335d73cfe85637adaa"
+    },
+    "c-final-gs4.zip": {
+      "files": 754,
+      "bytes": 8870455,
+      "sha256": "4d8942d5090dc8ba2e69662266e009cfae997921425feb708bc0f4b6f5c4718b"
+    },
+    "c-final-mesh.zip": {
+      "files": 70,
+      "bytes": 623349,
+      "sha256": "9a3af005b7ad18e669f52831945e7f2999b5a8901bfe7446dfa83274c314b9b0"
+    },
+    "c-final-persistent.zip": {
+      "files": 97,
+      "bytes": 130348,
+      "sha256": "0647d780f7ec169f7f5c91d5e02a8f880bc01344200ff9dc5a975332c3f43e0e"
+    },
+    "c-final-persistent-pool.zip": {
+      "files": 69,
+      "bytes": 712209,
+      "sha256": "902cdcd1b71a52c2b347e022182b4fab2ebd0e51697b03a0fa8023e7d32fc901"
+    },
+    "c-final-phys.zip": {
+      "files": 17,
+      "bytes": 18798,
+      "sha256": "bc0384e373c60bd73d1ae21c59d9137ce00db35342cdd711c0ec9054e2ec6c92"
+    },
+    "c-final-pool.zip": {
+      "files": 44,
+      "bytes": 128102,
+      "sha256": "8a1c85c5cf8d2a8662339f60ac90c33b956b6df6af8332770f815d7fc3c0a77a"
+    },
+    "c-final-upload.zip": {
+      "files": 48,
+      "bytes": 31270,
+      "sha256": "34faf3f19444b68084c1e18a80c7de26fa5c4101eebfe412b75bdd27a17e1673"
+    },
+    "c-final-views.zip": {
+      "files": 22,
+      "bytes": 98349,
+      "sha256": "c5cefd393237b54fb12e77fa37522d2ab4db5aed6b21090e24952fe0a9dbdae2"
+    },
+    "c-signal-test.zip": {
+      "files": 9,
+      "bytes": 7588,
+      "sha256": "94572ef4f35ea2ebbfe2ef3b038f20c22d0bd427c1993b25c33512de9801ce61"
+    },
+    "c-try.zip": {
+      "files": 38,
+      "bytes": 123011,
+      "sha256": "a05472f500ded9f95799e674f0fc0d2ece90e10972e903d2e3a704b2297ac4ae"
+    },
+    "c-v3-all.zip": {
+      "files": 211,
+      "bytes": 231591,
+      "sha256": "d76cdc6668df879e22420011c1a7497421211419a6985c63ca77575fd39afa4f"
+    },
+    "c-v3-gs1.zip": {
+      "files": 66,
+      "bytes": 66254,
+      "sha256": "96b58bc0ec5ce963898744372774d3eb110eccbb98e994687c8b7a9125441ef6"
+    },
+    "c-v3-gs2.zip": {
+      "files": 272,
+      "bytes": 299700,
+      "sha256": "2cda563c7708537534c96fd8671c64efb96025a02c6bb554e596237aef3dcd9e"
+    },
+    "c-v3-gs3.zip": {
+      "files": 338,
+      "bytes": 374403,
+      "sha256": "c6cd0ddab0a511a79796d0ac98fbf6a5d5ddb59d80870c311991bd636846a4c6"
+    },
+    "c-v3-gs4.zip": {
+      "files": 755,
+      "bytes": 8868320,
+      "sha256": "082a9d03264e3b395671a9d53ad90fb6534f241845577b74cfe4251f211be92e"
+    },
+    "c-v3-mesh.zip": {
+      "files": 70,
+      "bytes": 622693,
+      "sha256": "28dd3d662c61e3661421aae1663717c1a407803258c8157424062604c62b9bac"
+    },
+    "c-v3-normal.zip": {
+      "files": 28,
+      "bytes": 22765,
+      "sha256": "716accc15e49d8e7f2d07e1f2254e31aaf3dfca00d64747eb63846c5601af428"
+    },
+    "c-v3-persistent.zip": {
+      "files": 97,
+      "bytes": 129777,
+      "sha256": "eb52f548d4b3be689786978ffe838b0e2341e9a13ad6682a4405f9119a6c56d9"
+    },
+    "c-v3-persistent-pool.zip": {
+      "files": 69,
+      "bytes": 711760,
+      "sha256": "e14590761cb20dc23895def8028f5e24d1d67cfff130939f95339d9b630e9f27"
+    },
+    "c-v3-phys.zip": {
+      "files": 17,
+      "bytes": 18943,
+      "sha256": "7c614e777a3677ba6f1dfdfacd33f6b113f680e8d13c0abe99af5bde6c8d142b"
+    },
+    "c-v3-pool.zip": {
+      "files": 60,
+      "bytes": 142221,
+      "sha256": "64e4f2e81232ef1a5e4a4a38b4199dca6530e783958adad022106f5fca00ffb3"
+    },
+    "c-v3-upload.zip": {
+      "files": 48,
+      "bytes": 30752,
+      "sha256": "86b011dafac9f3962a76ebee0f473dff4d6c93044d7338e41572edc148572480"
+    },
+    "c-v3-views.zip": {
+      "files": 22,
+      "bytes": 98208,
+      "sha256": "32a8fa0def0607d956dfadd249c05e9ca026782fae2e3e0d10bde9983985b9c4"
+    },
+    "c-view.zip": {
+      "files": 7,
+      "bytes": 5144,
+      "sha256": "9c19ef57dd8b03ccb958fe28f8f7238dcbdda6ebf8a5420e1f655f90da932f13"
+    },
+    "commands.zip": {
+      "files": 158,
+      "bytes": 127215,
+      "sha256": "05a98b5e173880621e23fd707678bb3fb04a1ab56c8a6f09e3275d918d02454d"
+    }
+  },
+  "commands": {
+    "c-dev-persistent-pool": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-dev-persistent-pool --suite persistent-pool --backend d3d12",
+    "c-fence": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester D3D12RenderBackend');build.patch_ninja()\"",
+    "c-final-all-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/c-final-all --suite all",
+    "c-final-all": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-final-all --suite all",
+    "c-final-controls-offline": "python -B Tools/test_gpu_memory.py out/gm6/c-final-all out/gm6/c-final-persistent out/gm6/c-final-persistent-pool",
+    "c-final-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/c-final-gs1 --offline",
+    "c-final-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/c-final-gs1",
+    "c-final-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/c-final-gs2 --offline",
+    "c-final-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/c-final-gs2",
+    "c-final-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/c-final-gs3 --offline",
+    "c-final-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/c-final-gs3",
+    "c-final-gs4-offline": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/c-final-gs4 --offline",
+    "c-final-gs4": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/c-final-gs4",
+    "c-final-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[Path('Test/Fixtures/GraphKernels/TestPooledBuffers.slang'),Path('out/gm6/c-final-mesh/run-yjj8pee8/dll/GameScripts.dll')];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "c-final-mesh-offline": "python -B Tools/mesh_buffer_audit.py out/gm6/c-final-mesh/run-yjj8pee8",
+    "c-final-mesh": "python -B Tools/check_mesh_pressure.py --results out/gm6/c-final-mesh --objects 1000 --fine --buffer-audit",
+    "c-final-persistent-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/c-final-persistent --suite persistent",
+    "c-final-persistent-pool-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/c-final-persistent-pool --suite persistent-pool --backend d3d12",
+    "c-final-persistent-pool": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-final-persistent-pool --suite persistent-pool --backend d3d12",
+    "c-final-persistent": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-final-persistent --suite persistent",
+    "c-final-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/c-final-phys --offline",
+    "c-final-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/c-final-phys",
+    "c-final-pool-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/c-final-pool --offline",
+    "c-final-pool": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/c-final-pool",
+    "c-final-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/c-final-upload",
+    "c-final-views-offline": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/c-final-views --offline",
+    "c-final-views": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/c-final-views",
+    "c-gs4-partial-offline": "python -B -c \"import sys;sys.path.insert(0,'Tools');import check_gpu_sync_replays as t;from pathlib import Path;cases=list(Path('out/gm6/c-final-gs4').rglob('outcome.json'));rows=[t.offline(p.parent) for p in cases];print(len(rows),'available outcomes independently matched, incomplete suite excluded from acceptance')\"",
+    "c-gs4-proof-offline": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/c-final-gs4 --offline",
+    "c-gs4-raw-offline": "python -B -c \"import sys;sys.path.insert(0,'Tools');import check_gpu_sync_replays as t;from pathlib import Path;cases=list(Path('out/gm6/c-final-gs4').rglob('outcome.json'));rows=[t.offline(p.parent) for p in cases if (p.parent/'gpu.json').exists()];print(len(rows),len(cases),'available outcomes independently matched, incomplete suite excluded from acceptance')\"",
+    "c-on": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=ON -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "c-policy": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target D3D12RenderBackend');build.patch_ninja()\"",
+    "c-probe-all-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang')),Path('out/gm6/c-final-mesh/run-yjj8pee8/dll/GameScripts.dll')];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "c-probe-fingerprints": "Get-FileHash -Algorithm SHA256 -Path out/build/x64-relWithDebugInfo/bin/GPUBackendTester.exe,out/build/x64-relWithDebugInfo/bin/D3D12RenderBackend.dll,out/build/x64-relWithDebugInfo/bin/VulkanRenderBackend.dll,out/gm6/c-final-mesh/run-yjj8pee8/dll/GameScripts.dll,Test/Fixtures/GraphKernels/TestPooledBuffers.slang | Format-List Path,Hash | Out-String -Width 500; if ($?) { $global:LASTEXITCODE=0 } else { $global:LASTEXITCODE=1 }; Write-Output 'end of fingerprints'",
+    "c-render-fix": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target D3D12RenderBackend VulkanRenderBackend');build.patch_ninja()\"",
+    "c-render": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target D3D12RenderBackend VulkanRenderBackend');build.patch_ninja()\"",
+    "c-signal-test-signal": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-signal-test');p.mkdir(exist_ok=True);gs.run(p/'signal','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_VIEW_CASE='rebuild',CASCADED_VIEW_RUN=secrets.token_hex(16),CASCADED_POOL_CASE='signal', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='1',CASCADED_POOL_FAIL='0'))\"",
+    "c-tester1": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester');build.patch_ninja()\"",
+    "c-tester2": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester');build.patch_ninja()\"",
+    "c-tester3": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester');build.patch_ninja()\"",
+    "c-tester4": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester');build.patch_ninja()\"",
+    "c-try-exclusive": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-try');p.mkdir(exist_ok=True);gs.run(p/'exclusive','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_POOL_CASE='exclusive', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='0',CASCADED_POOL_FAIL='0'))\"",
+    "c-try-growth": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-try');p.mkdir(exist_ok=True);gs.run(p/'growth','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_POOL_CASE='growth', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='1',CASCADED_POOL_FAIL='1'))\"",
+    "c-try-pooled": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-try');p.mkdir(exist_ok=True);gs.run(p/'pooled','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_POOL_CASE='pooled', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='1',CASCADED_POOL_FAIL='0'))\"",
+    "c-try-rebuild": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-try');p.mkdir(exist_ok=True);gs.run(p/'rebuild','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_POOL_CASE='rebuild', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='1',CASCADED_POOL_FAIL='0'))\"",
+    "c-try-signal": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-try');p.mkdir(exist_ok=True);gs.run(p/'signal','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_POOL_CASE='signal', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='1',CASCADED_POOL_FAIL='0'))\"",
+    "c-v3-all-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/c-v3-all --suite all",
+    "c-v3-all": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-v3-all --suite all",
+    "c-v3-build": ".\\build.bat --offline-fetch --with-tracy --no-configure --render-fixtures",
+    "c-v3-complete-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang')),Path('out/gm6/c-v3-mesh/run-wnd09erj/dll/GameScripts.dll')];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "c-v3-controls-offline": "python -B Tools/test_gpu_memory.py out/gm6/c-v3-all out/gm6/c-v3-persistent out/gm6/c-v3-persistent-pool",
+    "c-v3-gs1-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/c-v3-gs1 --offline",
+    "c-v3-gs1": "python -B Tools/check_gpu_sync.py --results out/gm6/c-v3-gs1",
+    "c-v3-gs2-offline": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/c-v3-gs2 --offline",
+    "c-v3-gs2": "python -B Tools/check_gpu_queue_dependencies.py --results out/gm6/c-v3-gs2",
+    "c-v3-gs3-offline": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/c-v3-gs3 --offline",
+    "c-v3-gs3": "python -B Tools/check_gpu_alias_handoffs.py --results out/gm6/c-v3-gs3",
+    "c-v3-gs4-offline": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/c-v3-gs4 --offline",
+    "c-v3-gs4": "python -B Tools/check_gpu_sync_replays.py --results out/gm6/c-v3-gs4",
+    "c-v3-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "c-v3-mesh-offline": "python -B Tools/mesh_buffer_audit.py out/gm6/c-v3-mesh/run-wnd09erj",
+    "c-v3-mesh": "python -B Tools/check_mesh_pressure.py --results out/gm6/c-v3-mesh --objects 1000 --fine --buffer-audit",
+    "c-v3-normal-hashes": "python -B -c \"from pathlib import Path;import hashlib; files=[Path('out/build/x64-relWithDebugInfo/bin')/n for n in ['GPUBackendTester.exe','VulkanRenderBackend.dll','D3D12RenderBackend.dll']]+[*sorted(Path('Test/Fixtures/GraphKernels').glob('TestPooled*.slang'))];[print(f,hashlib.sha256(f.read_bytes()).hexdigest())for f in files]\"",
+    "c-v3-normal-offline": "python -B Tools/check_gpu_sync.py --results out/gm6/c-v3-normal --normal --offline",
+    "c-v3-normal": "python -B Tools/check_gpu_sync.py --results out/gm6/c-v3-normal --normal",
+    "c-v3-off": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES:BOOL=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON');build.patch_ninja()\"",
+    "c-v3-persistent-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/c-v3-persistent --suite persistent",
+    "c-v3-persistent-pool-offline": "python -B Tools/check_gpu_memory.py summary out/gm6/c-v3-persistent-pool --suite persistent-pool --backend d3d12",
+    "c-v3-persistent-pool": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-v3-persistent-pool --suite persistent-pool --backend d3d12",
+    "c-v3-persistent": "python -B Tools/check_gpu_memory.py collect --results out/gm6/c-v3-persistent --suite persistent",
+    "c-v3-phys-offline": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/c-v3-phys --offline",
+    "c-v3-phys": "python -B Tools/check_d3d12_physical_buffers.py --results out/gm6/c-v3-phys",
+    "c-v3-pool-offline": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/c-v3-pool --offline",
+    "c-v3-pool": "python -B Tools/check_d3d12_buffer_pool.py --results out/gm6/c-v3-pool",
+    "c-v3-upload": "python -B Tools/check_d3d12_upload_pages.py probes --results out/gm6/c-v3-upload",
+    "c-v3-views-offline": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/c-v3-views --offline",
+    "c-v3-views": "python -B Tools/check_d3d12_buffer_views.py --results out/gm6/c-v3-views",
+    "c-view-labels": "python -B -c \"import build;from pathlib import Path;build.BUILD_DIR=Path('out/build/x64-relWithDebugInfo').resolve();build.NINJA_FILE=build.BUILD_DIR/'build.ninja';build.run_msvc('cmake --build out/build/x64-relWithDebugInfo --parallel 10 --target GPUBackendTester');build.patch_ninja()\"",
+    "c-view-rebuild": "python -B -c \"import sys,secrets;sys.path.insert(0,'Tools');import gpu_sync as gs;from pathlib import Path;p=Path('out/gm6/c-view');p.mkdir(exist_ok=True);gs.run(p/'rebuild','d3d12','TestDeferredGraphQueues',extra=dict(CASCADED_VIEW_CASE='rebuild',CASCADED_VIEW_RUN=secrets.token_hex(16),CASCADED_POOL_CASE='rebuild', CASCADED_GPU_MEMORY_REPORT='memory.json', CASCADED_GPU_MEMORY_BACKEND='d3d12', CASCADED_GPU_MEMORY_RUN=secrets.token_hex(16), CASCADED_D3D12_BUFFER_POOL='1',CASCADED_POOL_FAIL='0'))\""
+  }
+}

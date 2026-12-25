@@ -19,9 +19,7 @@ namespace graphics_backend
 			D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
 			allocatorDesc.pDevice = GetDevice<ID3D12Device>().Get();
 			allocatorDesc.pAdapter = GetAdapter<IDXGIAdapter>().Get();
-			// These flags are optional but recommended.
-			allocatorDesc.Flags = D3D12MA::ALLOCATOR_FLAG_MSAA_TEXTURES_ALWAYS_COMMITTED |
-				D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
+			allocatorDesc.Flags = PrimaryFlags;
 
 			ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, m_Allocator.ReleaseAndGetAddressOf()));
 		});
@@ -43,7 +41,7 @@ namespace graphics_backend
 	}
 
 	GPUResource MemoryManager::AllocGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType,
-		gpu_memory::Measurement requested)
+		gpu_memory::Measurement requested, bool structuredPage)
 	{
 		auto& memory = GetApp()->GetMemoryDiagnostics();
 		auto mutation = memory.Mutate();
@@ -65,8 +63,8 @@ namespace graphics_backend
 		const bool isBuffer = resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
 		result.SetAllocation(allocation, m_Allocator.Get(), d3d12_memory::TrackAllocation(memory,
 			*m_Allocator.Get(), *allocation, allocationDesc.HeapType,
-			isBuffer ? gpu_memory::Purpose::Buffer : gpu_memory::Purpose::Texture, requested, "d3d12ma-resource",
-			1, isBuffer ? "buffer-request-overflow" : "texture-logical-bytes-unavailable"));
+			isBuffer ? gpu_memory::Purpose::Buffer : gpu_memory::Purpose::Texture, requested,
+			structuredPage ? "d3d12ma-structured-page" : "d3d12ma-resource", structuredPage ? 0 : 1, isBuffer ? "buffer-request-overflow" : "texture-logical-bytes-unavailable"));
 		return result;
 	}
 
