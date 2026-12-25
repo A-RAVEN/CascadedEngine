@@ -88,13 +88,19 @@ public:
         subprocess.run(cmd, check=True)
         files = sorted(directory.glob('*.binding-model.json'))
         models = [json.loads(f.read_text(encoding='utf8')) for f in files]
-        assert [m['interface'] for m in models] == ['sample::Probe', 'second::Probe'], models
+        if [m['interface'] for m in models] != ['sample::Probe', 'second::Probe']:
+            raise AssertionError(models)
         a, b, c = models[0]['methods']
-        assert a['signature'] == 'sample::Probe::Eval(int) -> int', a
-        assert a['parameters'][0]['default'] == '1 << 3', a
-        assert 'sample::Flags' in b['signature'] and ' const' in b['signature'], b
-        assert c['kind'] == 'excluded' and 'native only' in c['reason'], c
-        assert re.search(r'\bB\s*=\s*8\b', (directory/'sample__Flags.Bindings.cs').read_text(encoding='utf8'))
+        if a['signature'] != 'sample::Probe::Eval(int) -> int':
+            raise AssertionError(a)
+        if a['parameters'][0]['default'] != '1 << 3':
+            raise AssertionError(a)
+        if not ('sample::Flags' in b['signature'] and ' const' in b['signature']):
+            raise AssertionError(b)
+        if not (c['kind'] == 'excluded' and 'native only' in c['reason']):
+            raise AssertionError(c)
+        if not re.search(r'\bB\s*=\s*8\b', (directory/'sample__Flags.Bindings.cs').read_text(encoding='utf8')):
+            raise AssertionError('emitted Flags.B must equal 8')
         print('alias, enum expression, overload, default argument, exclusion, namespaces, inactive branch OK')
 
 

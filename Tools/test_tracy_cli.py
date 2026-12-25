@@ -16,9 +16,11 @@ CLI = Path(__file__).with_name("profile.py").resolve()
 
 def cli(*args, code=0):
     r = subprocess.run([sys.executable, "-B", CLI, *args, "--json"], capture_output=True, timeout=15)
-    assert r.returncode == code, (r.returncode, r.stdout[-512:], r.stderr[-512:])
+    if r.returncode != code:
+        raise AssertionError((r.returncode, r.stdout[-512:], r.stderr[-512:]))
     data = json.loads(r.stdout, parse_constant=lambda x: int(x))
-    assert data["schemaVersion"] == 1 and data["status"]
+    if not (data["schemaVersion"] == 1 and data["status"]):
+        raise AssertionError('invalid Tracy CLI status or schema')
     return data
 
 

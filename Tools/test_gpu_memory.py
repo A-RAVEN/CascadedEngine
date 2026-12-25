@@ -107,7 +107,8 @@ def check(root, api):
             else:
                 raise AssertionError("invalid JSON")
         gpu.write(path, valid[2])
-        assert gpu.read(path)[2]["budgets"][0]["usage"] == 2**53+3
+        if gpu.read(path)[2]["budgets"][0]["usage"] != 2**53+3:
+            raise AssertionError('uint64 usage did not round trip')
     print(f"{api}: valid and unavailable budgets, uint64 round trip, {count} invalid inputs rejected")
 
 

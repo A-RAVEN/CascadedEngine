@@ -36,9 +36,11 @@ def exercise(work, tool):
         proc = subprocess.run(cmd + ['-xc++', '-std=c++20'], capture_output=True, encoding='utf8',
                               errors='replace')
         if locked:
-            assert lock.read_bytes() == before
+            if lock.read_bytes() != before:
+                raise AssertionError('lock changed during generation')
         if error:
-            assert proc.returncode != 0 and error in proc.stderr, proc.stderr
+            if not (proc.returncode != 0 and error in proc.stderr):
+                raise AssertionError(proc.stderr)
             print('Expected rejection:', error)
             return
         if proc.returncode:
@@ -50,56 +52,74 @@ def exercise(work, tool):
     original = emit(['int', 'float'], False)
     update(lock, products, True)
     initial = read_lock(lock)[owner]
-    assert original != emit(['float', 'int'], False), 'unlocked order did not drift'
-    assert original == emit(['float', 'int'])
+    if original == emit(['float', 'int'], False):
+        raise AssertionError('unlocked order did not drift')
+    if original != emit(['float', 'int']):
+        raise AssertionError('locked overload order drifted')
     native = cpp.read_text('utf8')
-    assert native.index('__Set(') < native.index('__Set_2('), 'extern declaration order changed'
-    assert collect(products)[owner] == initial
+    if native.index('__Set(') >= native.index('__Set_2('):
+        raise AssertionError('extern declaration order changed')
+    if collect(products)[owner] != initial:
+        raise AssertionError('collected slots differ from lock')
     # Reordering prototypes is harmless. Swapping the physical slots is not.
     declarations = re.findall(r'^extern "C" .*?__Set(?:_2)?\(.*?;$', native, re.M)
-    assert len(declarations) == 2
+    if len(declarations) != 2:
+        raise AssertionError('missing overload prototypes')
     def swap(text, first, second):
         return text.replace(first, '@FIRST@').replace(second, first).replace('@FIRST@', second)
     cpp.write_text(swap(native, *declarations), encoding='utf8')
-    assert not check_alignment(products), check_alignment(products)
+    problems = check_alignment(products)
+    if problems:
+        raise AssertionError(problems)
     cpp.write_text(swap(native, '(*Set)', '(*Set_2)'), encoding='utf8')
-    assert any('顺序不同' in p for p in check_alignment(products))
+    if not any('顺序不同' in p for p in check_alignment(products)):
+        raise AssertionError('missed physical slot mismatch')
     cpp.write_text(native, encoding='utf8')
-    print('PASS prototype reorder and physical slot mismatch')
+    print('Checked prototype reorder and physical slot mismatch')
     emit(['double', 'int', 'float'], error='Device::Set(double)')
     emit(['double', 'int', 'float'], False)
     update(lock, products, False)
     expanded = read_lock(lock)[owner]
-    assert expanded[:-1] == initial and expanded[-1].name == 'Set_3'
-    assert emit(['double', 'float', 'int']).rstrip().endswith('(*Set_3)(void*, double);')
+    if not (expanded[:-1] == initial and expanded[-1].name == 'Set_3'):
+        raise AssertionError('appended overload corrupted prior slots')
+    if not emit(['double', 'float', 'int']).rstrip().endswith('(*Set_3)(void*, double);'):
+        raise AssertionError('missing appended declaration')
     emit(['float', 'double'], error='Device::Set(int)')
     emit(['float', 'double'], False)
     update(lock, products, False)
     retired = read_lock(lock)[owner]
-    assert retired[4].state == 'retired' and retired[5:] == expanded[5:]
-    assert '(*Reserved_4)(void)' in emit(['double', 'float'])
-    assert not check_alignment(products), check_alignment(products)
-    assert '    nullptr,' in cpp.read_text('utf8') and ' Reserved_4' not in cs.read_text('utf8')
+    if not (retired[4].state == 'retired' and retired[5:] == expanded[5:]):
+        raise AssertionError('retirement shifted following slots')
+    if '(*Reserved_4)(void)' not in emit(['double', 'float']):
+        raise AssertionError('missing reserved declaration')
+    problems = check_alignment(products)
+    if problems:
+        raise AssertionError(problems)
+    if not ('    nullptr,' in cpp.read_text('utf8') and ' Reserved_4' not in cs.read_text('utf8')):
+        raise AssertionError('retired slot still exposed')
     emit(['int', 'double', 'float'], error='Device::Set(int)')
     emit(['int', 'double', 'float'], False)
     before = lock.read_bytes()
     try:
         update(lock, products, False)
     except ValueError as exc:
-        assert 'retired' in str(exc)
+        if 'retired' not in str(exc):
+            raise AssertionError('unexpected retirement diagnostic')
     else:
         raise AssertionError('reused retired slot')
-    assert before == lock.read_bytes()
+    if before != lock.read_bytes():
+        raise AssertionError('rejected update modified lock')
     text = lock.read_text('utf8').replace('Device::Set(double)', 'Device::Set(float)')
     lock.write_text(text, encoding='utf8')
     try:
         validate(read_lock(lock))
     except ValueError as exc:
-        assert 'duplicate signature' in str(exc)
+        if 'duplicate signature' not in str(exc):
+            raise AssertionError('unexpected duplicate diagnostic')
     else:
         raise AssertionError('accepted duplicate signature')
     emit(['float', 'double'], error='method lock mismatch')
-    print('PASS order, symbols, append, retirement, duplicate, read-only lock')
+    print('Checked order, symbols, append, retirement, duplicate, read-only lock')
 
 
 def reverse_change(work, tool):
@@ -133,13 +153,25 @@ public:
     emit('float')
     update(lock, products, False)
     emit('float', True)
+    verify_callbacks(products)
+
+
+def verify_callbacks(products):
     cpp = (products/'test__IEvents.Bindings.cpp').read_text('utf8')
     cs = (products/'test__IEvents.Bindings.cs').read_text('utf8')
     model = json.loads((products/'test__IEvents.binding-model.json').read_text('utf8'))
     verify(model, cpp, cs)
-    assert 'm_slots.Notify_2(m_user' in cpp and 'target.Notify(' in cs
-    assert 'null, &OnReserved_Active, &OnTakeLastError, &OnNotify_2' in cs
-    print('PASS reverse signature change, callback retirement and active reserved prefix')
+    if not ('m_slots.Notify_2(m_user' in cpp and 'target.Notify(' in cs):
+        raise AssertionError('reverse Notify call changed')
+    # Both creation paths must use the locked callback sequence. A correct
+    # borrowed path must not hide a broken strong path (or vice versa).
+    expected = ["(void*)GCHandle.ToIntPtr(keepAlive)", "null", "&OnReserved_Active",
+                "&OnTakeLastError", "&OnNotify_2", "&OnReleaseUser"]
+    for entry, tail in (("CreateImplSlot", []), ("CreateProxySlot", ["&borrowHandle"])):
+        calls = re.findall(r"\b" + entry + r"\(([^;]+)\)\s*;", cs)
+        if len(calls) != 1 or [arg.strip() for arg in calls[0].split(",")] != expected + tail:
+            raise AssertionError(f"incorrect reverse callback slots in {entry}")
+    print('Checked reverse signature change, callback retirement and active reserved prefix')
 
 
 def compare(before, after, lock_path):

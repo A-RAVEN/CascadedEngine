@@ -10,6 +10,33 @@ from pathlib import Path
 from run_gpu_regression import ROOT, check_report, execute
 
 
+WINDOW_SCRIPT = """import ctypes, time
+u = ctypes.windll.user32
+u.CreateWindowExW.restype = ctypes.c_void_p
+h = u.CreateWindowExW(0x08000000, 'STATIC', 'regression fixture', 0x80000000,
+                      0, 0, 1, 1, None, None, None, None)
+if not h:
+    raise AssertionError("window creation failed")
+u.ShowWindow(ctypes.c_void_p(h), 4)
+u.DestroyWindow(ctypes.c_void_p(h))
+"""
+
+
+FLUSH_SCRIPT = """import os, sys
+marker = b'\\x1e' + os.environ['CASCADED_REGRESSION_TOKEN'].encode() + b' '
+out = sys.stdout.buffer
+out.write(marker + b'TestSync\\n' + b'A'*100 + b'\\n' + marker + b'sync\\n')
+out.flush()
+if sys.stdin.buffer.read(1) != b'Y':
+    raise AssertionError('missing log acknowledgement')
+with open('test_output/TestSync.log','rb') as stream:
+    if stream.read() != b'A'*100 + b'\\n':
+        raise AssertionError('unexpected log contents')
+sys.stderr.buffer.write(b'B'*100)
+sys.stderr.buffer.flush()
+"""
+
+
 class RunnerTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=ROOT / "tmp")
@@ -45,15 +72,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_window_watch(self):
         # A non-activating, immediately destroyed top-level window in a grandchild.
-        popup = """import ctypes, time
-u = ctypes.windll.user32
-u.CreateWindowExW.restype = ctypes.c_void_p
-h = u.CreateWindowExW(0x08000000, 'STATIC', 'regression fixture', 0x80000000,
-                      0, 0, 1, 1, None, None, None, None)
-assert h
-u.ShowWindow(ctypes.c_void_p(h), 4)
-u.DestroyWindow(ctypes.c_void_p(h))
-"""
+        popup = WINDOW_SCRIPT
         for event, script in (("show", popup), ("foreground", popup.replace(
                 "u.ShowWindow(ctypes.c_void_p(h), 4)",
                 "u.NotifyWinEvent(3, ctypes.c_void_p(h), 0, 0)"))):
@@ -83,19 +102,18 @@ u.DestroyWindow(ctypes.c_void_p(h))
                 self.assertEqual(next(f for f in files if f.name == name).stat().st_size, 128)
 
     def test_shared_budget_and_flush(self):
-        script = """import os, sys
-marker = b'\\x1e' + os.environ['CASCADED_REGRESSION_TOKEN'].encode() + b' '
-out = sys.stdout.buffer
-out.write(marker + b'TestSync\\n' + b'A'*100 + b'\\n' + marker + b'sync\\n')
-out.flush()
-assert sys.stdin.buffer.read(1) == b'Y'
-assert open('test_output/TestSync.log','rb').read() == b'A'*100 + b'\\n'
-sys.stderr.buffer.write(b'B'*100)
-sys.stderr.buffer.flush()
-"""
-        with self.assertRaisesRegex(RuntimeError, "log-limit"):
-            self.child("mixed", script, limit=128)
-        self.assertEqual((self.path / "mixed/stderr.log").stat().st_size, 27)
+        def check_flush(name, script):
+            with self.assertRaisesRegex(RuntimeError, "log-limit"):
+                self.child(name, script, limit=128)
+            self.assertEqual((self.path / name / "test_output/TestSync.log").read_bytes(), b"A"*100 + b"\n")
+            self.assertEqual((self.path / name / "stderr.log").read_bytes(), b"B"*27, "missing post-ACK payload")
+
+        check_flush("mixed", FLUSH_SCRIPT)
+        # A child's traceback can exhaust exactly the same stderr allowance.
+        bad = FLUSH_SCRIPT.replace("read(1) != b'Y'", "read(1) != b'N'")
+        with self.assertRaisesRegex(AssertionError, "missing post-ACK payload"):
+            check_flush("bad-ack", bad)
+        self.assertTrue((self.path / "bad-ack/stderr.log").read_bytes().startswith(b"Traceback"))
 
     def test_timeout(self):
         sleeper = "import time; time.sleep(60)"

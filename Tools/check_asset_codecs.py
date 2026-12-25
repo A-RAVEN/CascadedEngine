@@ -214,26 +214,36 @@ def command(args, folder, success=True):
     return result.stdout
 
 
-def check_protocol():
-    editor = ROOT / "Scripting/Managed/Editor"
+def check_protocol(root=ROOT):
+    editor = root / "Scripting/Managed/Editor"
     doc = (editor / "PROTOCOL.md").read_text("utf-8")
     host = (editor / "EditorProtocol.cs").read_text("utf-8")
-    web = (ROOT / "EditorWeb/src/protocol.ts").read_text("utf-8")
+    web = (root / "EditorWeb/src/protocol.ts").read_text("utf-8")
     commands = set(re.findall(r"^\| `([a-z-]+)` \|", doc.split("### 2.5")[0], re.M))
     codes = set(re.findall(r"^\| `(E_[A-Z_]+)` \|", doc.split("## 3. 错误码")[1].split("## 4.")[0], re.M))
     events = {"object-changed", "object-invalidated", "assets-changed"}
-    assert len(commands) == 12 and len(codes) == 12, (commands, codes)
-    assert commands == set(re.findall(r'"([a-z-]+)"', host.split("s_knownCommands =")[1].split("};")[0]))
-    assert commands == set(re.findall(r"'([a-z-]+)'", web.split("type CommandName =")[1].split(";")[0]))
-    assert codes == set(re.findall(r'const string Error\w+ = "(E_\w+)"', host))
-    assert codes == set(re.findall(r"'(E_\w+)'", web.split('type ErrorCode =')[1].split(";")[0]))
-    assert events == set(re.findall(r'\["event"\] = "([a-z-]+)"', host))
-    assert events == set(re.findall(r"'([a-z-]+)'", web.split("event: ")[1].split(";")[0]))
-    assert "Version = 1;" in host and "PROTOCOL_VERSION = 1 " in web and '"protocolVersion":1' in doc.replace(" ", "")
-    assert re.findall(r"(\w+): string", web.split("interface AssetEntry {")[1].split("}")[0]) == ["path", "kind"]
+    if not (len(commands) == 12 and len(codes) == 12):
+        raise AssertionError((commands, codes))
+    if commands != set(re.findall(r'"([a-z-]+)"', host.split("s_knownCommands =")[1].split("};")[0])):
+        raise AssertionError('host commands differ from protocol')
+    if commands != set(re.findall(r"'([a-z-]+)'", web.split("type CommandName =")[1].split(";")[0])):
+        raise AssertionError('web commands differ from protocol')
+    if codes != set(re.findall(r'const string Error\w+ = "(E_\w+)"', host)):
+        raise AssertionError('host errors differ from protocol')
+    if codes != set(re.findall(r"'(E_\w+)'", web.split('type ErrorCode =')[1].split(";")[0])):
+        raise AssertionError('web errors differ from protocol')
+    if events != set(re.findall(r'\["event"\] = "([a-z-]+)"', host)):
+        raise AssertionError('host events differ from protocol')
+    if events != set(re.findall(r"'([a-z-]+)'", web.split("event: ")[1].split(";")[0])):
+        raise AssertionError('web events differ from protocol')
+    if not ("Version = 1;" in host and "PROTOCOL_VERSION = 1 " in web and '"protocolVersion":1' in doc.replace(" ", "")):
+        raise AssertionError('protocol version mismatch')
+    if re.findall(r"(\w+): string", web.split("interface AssetEntry {")[1].split("}")[0]) != ["path", "kind"]:
+        raise AssertionError('AssetEntry field mismatch')
     cs = host + (editor / "AssetAuthoring.cs").read_text("utf-8")
     for field in "assetAuthoring assetDrag ticket generation items labels typeId version extension icon menu directory name sequence gesture paths action path".split():
-        assert all(re.search(r"\b" + field + r"\b", s) for s in (web, cs, doc)), field
+        if not all(re.search(r"\b" + field + r"\b", s) for s in (web, cs, doc)):
+            raise AssertionError(field)
     print("Protocol v1: 12 commands, 12 errors, 3 events, fields verified.")
 
 
@@ -287,13 +297,16 @@ def run():
         command(["dotnet", "bin/Debug/net8.0/Fixture.dll", "read"], folder)
         emitted = "\n".join(p.read_text(encoding="utf-8-sig") for p in (folder / "obj").rglob("*.g.cs"))
         for required in ["Utf8JsonReader", "Utf8JsonWriter", "value.@Weight", "GeneratedAssetCodec.Register("]:
-            assert required in emitted, required
+            if required not in emitted:
+                raise AssertionError(required)
         for forbidden in ["GetTypes(", "GetFields(", "GetProperties(", "Activator.", "JsonSerializer.", "System.Reflection."]:
-            assert forbidden not in emitted, forbidden
+            if forbidden in emitted:
+                raise AssertionError(forbidden)
         for manifest in [folder / "bin/Debug/net8.0/Fixture.deps.json",
                          GAME.parent / "bin/Debug/net8.0/GameScripts.deps.json"]:
             deps = manifest.read_text(encoding="utf-8")
-            assert "CodeAnalysis" not in deps and "AssetGenerator" not in deps, manifest
+            if not ("CodeAnalysis" not in deps and "AssetGenerator" not in deps):
+                raise AssertionError(manifest)
         print("CLR rename, generated source inspection and reflection-disabled roundtrip passed.")
 
 

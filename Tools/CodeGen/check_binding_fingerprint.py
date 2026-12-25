@@ -37,20 +37,26 @@ def check(d):
     write_fingerprints(d)
     before = cpp.read_bytes(), cs.read_bytes()
     write_fingerprints(d)
-    assert before == (cpp.read_bytes(), cs.read_bytes())
-    assert f'0x{expected:016X}'.encode() in before[0] and f'0x{expected:016X}'.encode() in before[1]
+    if before != (cpp.read_bytes(), cs.read_bytes()):
+        raise AssertionError('generated fingerprints changed on repeat')
+    if not (f'0x{expected:016X}'.encode() in before[0] and f'0x{expected:016X}'.encode() in before[1]):
+        raise AssertionError('native and managed fingerprint mismatch')
     normal, debug = cpp.read_text('utf8').split('#if defined(_DEBUG)')
-    assert f'0x{expected:016X}' not in debug
+    if f'0x{expected:016X}' in debug:
+        raise AssertionError('debug fingerprint did not change')
     pairs = lambda text: dict(re.findall(r'"([^"]+)", 0x(\w{16})ULL', text))
     changed = [k for k, value in pairs(normal).items() if pairs(debug)[k] != value]
-    assert len(changed) == 1 and changed[0] in contract['interfaces']
-    print(f'PASS deterministic 0x{expected:016X}, debug difference in {changed[0]}')
+    if not (len(changed) == 1 and changed[0] in contract['interfaces']):
+        raise AssertionError('expected exactly one modified interface')
+    print(f'Checked deterministic 0x{expected:016X}, debug difference in {changed[0]}')
 
     def verify(label, differs=True):
         updated = binding_contract(d)
-        assert (fingerprint(updated) != expected) == differs, label
-        assert (interface_fingerprints(updated) != interface_fingerprints(contract)) == differs, label
-        print('PASS', label)
+        if (fingerprint(updated) != expected) != differs:
+            raise AssertionError(label)
+        if (interface_fingerprints(updated) != interface_fingerprints(contract)) != differs:
+            raise AssertionError(label)
+        print('Checked', label)
 
     m = json.loads(model.read_text('utf8'))
     m['methods'].reverse()
@@ -89,10 +95,12 @@ def check(d):
         try:
             write_fingerprints(d)
         except ValueError as exc:
-            assert 'Registration fragments' in str(exc)
+            if 'Registration fragments' not in str(exc):
+                raise AssertionError('unexpected registration diagnostic')
         else:
             raise AssertionError('Accepted inconsistent registration')
-        assert before == (cpp.read_bytes(), cs.read_bytes())
+        if before != (cpp.read_bytes(), cs.read_bytes()):
+            raise AssertionError('failed generation changed the published fingerprints')
         with edited(registry, lambda s: s.replace('GPUGraph = 4u;', 'GPUGraph = 104u;')):
             verify('registration number')
 

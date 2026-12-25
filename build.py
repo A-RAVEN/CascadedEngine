@@ -29,6 +29,7 @@ import shutil
 import tempfile
 import hashlib
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -1583,14 +1584,49 @@ def _publish_bindings(stage: Path, live: Path, previous: Path) -> None:
 def build_bindings(force: bool = False) -> list[str]:
     if not CODEGEN_BINDINGS:
         return []
-    tool = BUILD_DIR / "bin" / "CodeGen.exe"
-    cc_file = BUILD_DIR / "compile_commands.json"
+    return _publish_package(BUILD_DIR, BUILD_DIR / "codegen" / "bindings",
+                            CODEGEN_BINDINGS, CODEGEN_REGISTRIES, _check_bindings, force)
+
+
+def publish_binding_package(root: Path, headers, registries, validate: Callable[[Path], list[str]],
+                            *, force: bool = False) -> list[str]:
+    """Publish an independent binding package outside the engine output tree.
+
+    The package owns its validation policy and bin/compile_commands inputs.
+    The engine's codegen/bindings always goes through build_bindings.
+    """
+    root = root.resolve()
+    live = root / "packages" / "bindings"
+    if live.resolve() != live or live.is_relative_to((PROJECT_DIR / "out" / "build").resolve()):
+        raise ValueError("Independent bindings require a separate output root")
+    # The package supplies output names, never paths into another publisher's tree.
+    def relative_output(value: str, *, directory=False):
+        path = Path(value)
+        if path.anchor or ".." in path.parts or ":" in value or (
+                not directory and (len(path.parts) != 1 or path.name != value)):
+            raise ValueError(f"Invalid binding package output: {value!r}")
+
+    for _, _, stems in headers:
+        for stem in stems:
+            relative_output(stem)
+    for subdir, _, members in registries:
+        relative_output(subdir, directory=True)
+        for _, tag in members:
+            relative_output(tag)
+    return _publish_package(root, live, headers, registries, validate, force)
+
+
+def _publish_package(root: Path, live: Path, headers, registries,
+                     validate: Callable[[Path], list[str]], force: bool) -> list[str]:
+    if not headers:
+        return ["Empty binding package"]
+    tool = root / "bin" / "CodeGen.exe"
+    cc_file = root / "compile_commands.json"
     for required in (tool, cc_file):
         if not required.is_file():
             return [f"绑定：找不到 {required}"]
     entries = json.loads(cc_file.read_text(encoding="utf-8"))
-    includes = {h: _binding_includes(entries, h) for h, _, _ in CODEGEN_BINDINGS}
-    live = BUILD_DIR / "codegen" / "bindings"
+    includes = {h: _binding_includes(entries, h) for h, _, _ in headers}
     previous = live.with_name(".bindings-previous")
     live.parent.mkdir(parents=True, exist_ok=True)
     if previous.exists():
@@ -1598,30 +1634,37 @@ def build_bindings(force: bool = False) -> list[str]:
             previous.rename(live)
         else:
             shutil.rmtree(previous)
+
+    def inputs_for(dependencies):
+        inputs = _binding_inputs(tool, includes, dependencies)
+        # Include order, expected products and registry membership in the cache key.
+        inputs["package"] = json.dumps([headers, registries], ensure_ascii=False)
+        return inputs
+
     if not force:
         try:
             saved = json.loads((live / _BINDING_STAMP).read_text(encoding="utf-8"))
             dependencies = set(saved["inputs"]["deps"])
-            hit = (dependencies and saved["inputs"] == _binding_inputs(tool, includes, dependencies)
+            hit = (dependencies and saved["inputs"] == inputs_for(dependencies)
                    and saved["products"] == _binding_products(live))
         except (OSError, ValueError, KeyError, TypeError):
             hit = False
         if hit:
             print("  [绑定] 内容指纹一致，复用已发布产物并重新核对。", flush=True)
-            return _check_bindings(live)
+            return validate(live)
 
-    with tempfile.TemporaryDirectory(prefix="bindings-", dir=BUILD_DIR) as scratch:
+    with tempfile.TemporaryDirectory(prefix="bindings-", dir=root) as scratch:
         stage = Path(scratch) / "bindings"
         stage.mkdir()
         dependencies: set[str] = set()
-        failures = _emit_bindings(tool, stage, includes, dependencies)
+        failures = _emit_bindings(tool, stage, includes, dependencies, headers, registries)
         if failures:
             return failures
-        failures = _check_bindings(stage)
+        failures = validate(stage)
         if failures:
             return failures
         products = _binding_products(stage)
-        inputs = _binding_inputs(tool, includes, dependencies)
+        inputs = inputs_for(dependencies)
         missing = [p for p, digest in inputs["deps"].items() if not digest]
         if missing:
             return [f"绑定依赖在生成期间消失：{missing[0]}"]
@@ -1637,7 +1680,7 @@ def build_bindings(force: bool = False) -> list[str]:
 
 
 def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
-                   dependencies: set[str], *, discovery: bool = False) -> list[str]:
+                   dependencies: set[str], headers, registries, *, discovery: bool = False) -> list[str]:
     repo_root = PROJECT_DIR
     script = repo_root / "Tools" / "CodeGen" / "check_bindable_audit.py"
     failures: list[str] = []
@@ -1650,7 +1693,7 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
     # 登记表分片那一轮里，生成器会把"主头里的 CA_BIND"和"known-interface 清单"两边都登记，
     # 自己传自己就是同一个编号登记两次（实测报 `编号 12 重复：WindowHandle … 与 WindowHandle …`）。
     own_interfaces: dict[str, set[str]] = {}
-    for header, name, _expected in CODEGEN_BINDINGS:
+    for header, name, _expected in headers:
         cmd = [str(tool), header, "--list-bind-interfaces"] + includes_by_header[header] + ["-xc++"]
         proc = subprocess.run(cmd, cwd=str(repo_root), capture_output=True, text=True,
                               encoding="utf-8", errors="replace")
@@ -1680,14 +1723,14 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
     # 分片在 `--emit-binding` 那一轮写出，全部绑定输入跑完后由 `--emit-registry` 汇总。
     # 段名（host / fixture）同时传给生成器：编号从锁文件的同名段里取。
     registry_membership: dict[str, list[tuple[Path, str, str]]] = {}
-    for subdir, scope, inputs in CODEGEN_REGISTRIES:
+    for subdir, scope, inputs in registries:
         product_dir = out_dir / subdir
         product_dir.mkdir(parents=True, exist_ok=True)
         for header, tag in inputs:
             registry_membership.setdefault(header, []).append((product_dir, scope, tag))
 
     shared_types: dict[str, tuple[str, str]] = {}  # 短名 -> (完整限定名, 文件内容哈希)
-    for header, name, expected in CODEGEN_BINDINGS:
+    for header, name, expected in headers:
         includes = includes_by_header[header]
         cmd = [str(tool), header, "--emit-binding", "--out-dir", str(out_dir),
                "--audit-script", str(script)] + [
@@ -1698,7 +1741,7 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
             cmd.extend(["--guard-type", "graphics_backend::" + guarded_type])
         if header == graph_records.HEADER:
             cmd.extend(graph_records.options())
-        if CODEGEN_REGISTRIES and not discovery:
+        if registries and not discovery:
             cmd += ["--method-lock", str(METHOD_LOCK)]
         for part_dir, scope, tag in registry_membership.get(header, []):
             cmd += ["--registry-part", tag, "--registry-part-dir", str(part_dir),
@@ -1765,7 +1808,7 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
     # ---- 登记表汇合与期望产物（render-interface-merge 任务 1.3 / 1.4）----
     # 每个登记输入在 `--emit-binding` 那一轮写一份分片；这里按登记表逐个汇合。
     # 分片缺失 = 对应输入在写分片之前就失败了（上面已有失败条目），这里再点名一次避免静默。
-    for subdir, scope, inputs in CODEGEN_REGISTRIES:
+    for subdir, scope, inputs in registries:
         product_dir = out_dir / subdir
         label = "主登记表" if not subdir else f"登记表（{subdir}）"
         part_paths = [product_dir / f"{tag}.registry.part" for _header, tag in inputs]
@@ -1800,7 +1843,7 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                 failures.append(f"{label}：缺少登记产物 {filename}（目录 {product_dir}）")
     if not failures and graph_records.HEADER in includes_by_header:
         graph_records.generate(out_dir)
-    if not failures and CODEGEN_REGISTRIES and not discovery:
+    if not failures and registries and not discovery:
         from Tools.CodeGen.binding_fingerprint import write_fingerprints
         write_fingerprints(out_dir)
     return failures
@@ -1828,7 +1871,7 @@ def update_methods(initial: bool) -> int:
     with tempfile.TemporaryDirectory(prefix="discover-", dir=BUILD_DIR) as scratch:
         products = Path(scratch)
         errors = _emit_bindings(BUILD_DIR / "bin" / "CodeGen.exe", products,
-                                includes, set(), discovery=True)
+                                includes, set(), CODEGEN_BINDINGS, CODEGEN_REGISTRIES, discovery=True)
         if errors:
             print("\n".join(errors))
             return 1

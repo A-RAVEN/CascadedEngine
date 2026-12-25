@@ -148,20 +148,25 @@ def verify_inspector(project, left, right):
     for name, additions in (("defaults", [default_body, default_box]), ("edited", [body, box]), ("removed", [body])):
         source = output / (name + ".scene")
         data = json.loads(source.read_bytes())
-        assert data["formatVersion"] == 4 and data["scene"]["name"] == "Editing"
+        if not (data["formatVersion"] == 4 and data["scene"]["name"] == "Editing"):
+            raise AssertionError('incorrect inspector scene name or version')
         expected = [dict(left, components=additions + left["components"]),
                     dict(right, components=[default_body, default_box] + right["components"])]
         entities = data["scene"]["entities"]
-        assert len(entities) == 2
+        if len(entities) != 2:
+            raise AssertionError('inspector entity count mismatch')
         for e in expected:
             actual = next(item for item in entities if item["id"] == e["id"])
-            assert actual["components"] == e["components"] and actual["transform"] == e["transform"], (name, actual)
+            if not (actual["components"] == e["components"] and actual["transform"] == e["transform"]):
+                raise AssertionError((name, actual))
         print("Inspector", name, [item["type"] for item in additions], left["id"], "other entity unchanged")
-    assert source.read_bytes() == (project / "CAResources/Editing.scene").read_bytes() == (
-        project / "CAAssets/Editing.scene").read_bytes()
+    if not (source.read_bytes() == (project / "CAResources/Editing.scene").read_bytes() == (
+        project / "CAAssets/Editing.scene").read_bytes()):
+        raise AssertionError('editing scene copies differ')
     for shot in ("missing", "restored", "mismatch", "draft", "invalid", "edited", "playing", "removed"):
-        assert (output / f"component-{shot}.png").stat().st_size > 100
-    print("PASS: generated component controls, UUID isolation, play, reload and removal")
+        if (output / f"component-{shot}.png").stat().st_size <= 100:
+            raise AssertionError('invalid component screenshot')
+    print("Checked: generated component controls, UUID isolation, play, reload and removal")
 
 
 def include_ecs(project):
@@ -176,6 +181,16 @@ def include_ecs(project):
     group = ET.SubElement(tree.getroot(), "ItemGroup")
     ET.SubElement(group, "ProjectReference", Include=str(sample / "Movement/Movement.csproj"))
     tree.write(path, encoding="utf-8")
+
+
+def verify_saved_scene(custom, project, component_records):
+    actual = json.loads(custom.read_bytes())
+    if not (actual["formatVersion"] == 4 and custom.read_bytes() == (project / "CAAssets/Custom.scene").read_bytes()):
+        raise AssertionError('custom scene copies or version differ')
+    saved = actual["scene"]["entities"][0]
+    if not (saved["transform"]["position"] == [2.25,2,3] and saved["components"] == component_records):
+        raise AssertionError(f"custom scene transform or components mismatch: {saved}")
+    print("Checked: missing package, nested JSON and exact number, v4 save, play and deferred reload")
 
 
 def main():
@@ -254,18 +269,15 @@ def main():
         raise SystemExit(f"{args.backend} editor (exit {result.returncode}): {workspace}")
     verify_trace(trace, args.scene_components, args.component_inspector)
     if args.scene_components:
-        actual = json.loads(custom.read_bytes())
-        assert actual["formatVersion"] == 4 and custom.read_bytes() == (project / "CAAssets/Custom.scene").read_bytes()
-        saved = actual["scene"]["entities"][0]
-        assert saved["transform"]["position"] == [2.25,2,3] and saved["components"] == component_records, saved
-        print("PASS: missing package, nested JSON and exact number, v4 save, play and deferred reload")
+        verify_saved_scene(custom, project, component_records)
     if args.component_inspector:
         verify_inspector(project, left, right)
     if args.components:
         log = (project / "test_output/TestEditorAgentControl.log").read_text("utf-8", errors="replace")
         for marker in ("Components after collision: A,47,11,13,17,91", "Components after repair: B,57,11,13,17,91",
                        "Component contexts: False,False,True collision=False"):
-            assert marker in log, marker
+            if marker not in log:
+                raise AssertionError(marker)
             print(marker)
     if args.ecs:
         events = trace.with_suffix(".ecs").read_text(encoding="utf-8").splitlines()
@@ -274,7 +286,7 @@ def main():
             raise AssertionError(f"ECS lifecycle: {events}")
         if (content / "Level.scene").read_bytes() != (ROOT / "Samples/Ecs/CAResources/Movement.scene").read_bytes():
             raise AssertionError("Play changed the persisted scene")
-        print("PASS: five isolated ECS worlds, initial positions, movement, stale handles and scene file")
+        print("Checked: five isolated ECS worlds, initial positions, movement, stale handles and scene file")
     print(f"{args.backend} editor module lifecycle, factory recovery and reload: pass", flush=True)
 
 

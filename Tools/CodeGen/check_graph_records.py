@@ -26,7 +26,7 @@ def check_transfers(directory):
     for file, count in [('graphics_backend__RenderPass.BindingCodec.h', 2), ('GraphReplay.BindingCodec.h', 3)]:
         if (directory/file).read_text('utf8').count('graphics_backend::detail::GraphRecordTransfer::Append(') != count:
             raise ValueError(f'unexpected transfer count in {file}')
-    print('PASS checked raster transfers and negative controls')
+    print('Checked checked raster transfers and negative controls')
 
 
 def check(out):
@@ -61,26 +61,31 @@ def exercise(directory):
             raise AssertionError('missing opcode accepted')
         graph_records.generate(d)
         for path in (native, cs):
-            assert path.read_bytes() == (directory/path.name).read_bytes(), path
+            if path.read_bytes() != (directory/path.name).read_bytes():
+                raise AssertionError(path)
         path = d/'graphics_backend__DrawCall.record.json'
         record = json.loads(path.read_text('utf8'))
         draw = next(m for m in record['methods'] if m['name'] == 'Draw')
-        assert draw['args'][1]['default'] == '1'
+        if draw['args'][1]['default'] != '1':
+            raise AssertionError('original draw default changed')
         draw['args'][1]['default'] = '7'
         path.write_text(json.dumps(record), encoding='utf8')
         graph_records.generate(d)
-        assert 'uint @instanceCount = 7' in cs.read_text('utf8')
-        assert native.read_bytes() == (directory/native.name).read_bytes()
+        if 'uint @instanceCount = 7' not in cs.read_text('utf8'):
+            raise AssertionError('managed default did not update')
+        if native.read_bytes() != (directory/native.name).read_bytes():
+            raise AssertionError('managed default changed native replay')
         draw['kind'] = 'unverified'
         path.write_text(json.dumps(record), encoding='utf8')
         try:
             graph_records.generate(d)
         except ValueError as err:
-            assert 'DrawCall::Draw(' in str(err)
+            if 'DrawCall::Draw(' not in str(err):
+                raise AssertionError('missing Draw diagnostic')
             print('Expected rejection:', err)
         else:
             raise AssertionError('unverified self accepted')
-        print('PASS deterministic output, declaration defaults, self contract')
+        print('Checked deterministic output, declaration defaults, self contract')
 
 
 if __name__ == '__main__':

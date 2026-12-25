@@ -88,14 +88,21 @@ def run():
         print(matches[0], flush=True)
     bad.write_text("", encoding="utf-8")
     subprocess.run(build, check=True, timeout=120)
+    check_generated(folder)
+    subprocess.run(["dotnet", game.parent / "bin/Debug/net8.0/GameScripts.dll"], check=True, timeout=30)
+
+
+def check_generated(folder):
     emitted = list(folder.rglob("Cascaded.SceneComponents.g.cs"))
-    assert len(emitted) == 3, emitted
+    if len(emitted) != 3:
+        raise AssertionError(emitted)
     for path in emitted:
         text = path.read_text(encoding="utf-8-sig")
-        assert "static c => c.@" in text and "static (c, v)" in text
+        if not ("static c => c.@" in text and "static (c, v)" in text):
+            raise AssertionError('missing generated component accessors')
         for forbidden in ("Reflection", "Activator", "GetField", "GetProperty", "JsonSerializer", "Asset", "Resource"):
-            assert forbidden not in text, path
-    subprocess.run(["dotnet", game.parent / "bin/Debug/net8.0/GameScripts.dll"], check=True, timeout=30)
+            if forbidden in text:
+                raise AssertionError(path)
 
 
 if __name__ == "__main__":

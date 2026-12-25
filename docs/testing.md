@@ -10,6 +10,26 @@
 | **② 进程内行为** | `Test/GPUBackendTester`（当前 **57** 个测试，用例名、顺序与套件归属见 `Test/GPUBackendTester/TestSuites.inc`；其中 `TestEditorAssetBrowser`、`TestWebRenderSpike`、`TestSourceImporters`、`TestCodeSourceDisplay`、`TestUnifiedContentModel` 与 `TestImGuiBinding`、`TestImGuiDockingFrame`、`TestImGuiDockingLayout`、`TestImGuiSceneViewSpike`、`TestImGuiDockingSceneView`、`TestImGuiMultiViewport`、`TestImGuiWebViewPanel`、`TestImGuiAssetBrowser`、`TestEditorImGuiShell`、`TestEditorAgentControl`、`TestCefWebPanel` 必须**独立进程**跑，见下） | 要真后端、真要窗口、要在引擎内部断言某模块的行为（例：`IScriptHost` 可用、`Tick` 回值正确、10 类窗口回调与生命周期、C# 提交三角形的真实像素、C# 按着色器参数驱动的常量色像素、C# 纹理采样的真实像素、C# 场景的序列化往返 / 生命周期 / 场景→图像素、C# 工厂/资源经反向代理被 C++ 调到、C# 导入器拉取式产资源 + 着色器导入器字节对拍、批式读写六条 I/O 失败路径、编辑器资产浏览的 list-assets 条目与 assets-changed、统一内容根的游戏程序集加载 / 内容根树 / 脚本资源注册、ImGui 窗内嵌 WebView2 的像素桥与 CDP 输入、编辑器 ImGui 壳的 C++ 帧宿主 / 场景外部纹理 / 资产面板 / 捕获节奏、CEF 实时面板的帧前进 / CDP oracle / 原生输入 / 回调内 p95） | 进程级失败（启动就该非零退出）、需要改环境变量的场景 |
 | **③ 进程级 / 多进程** | `check_*.py` 前缀共 14 个（`Tools/` 8 个 + `Tools/CodeGen/` 6 个），外加 `verify_readme.py`、`read_dump.py`、`spin_check.py` 三个助手 | "缺文件 / 版本不符 / ABI 不符 ⇒ 退出码与错误串"这类**一启动就失败**的路径；生成物与审计表的对账；两侧日志逐字段对拍；正常/负向像素报告的对账；`CSharpHost/README.md` 的 ABI 读数对拍 | 需要引擎内部状态的断言 |
 
+## Python 验收脚本的优化模式回归
+
+检查器里的必要调用和判据使用显式分支、异常或 unittest。脚本字符串中的子进程也要保留这些检查。复验时先使用与生成绑定一致的构建目录。在仓库根目录的 PowerShell 中运行以下命令，第二条检查命令使用第一条打印的新目录。
+
+```powershell
+$build = (Resolve-Path out/build/x64-relWithDebugInfo).Path
+$previous = $env:CascadedBindingDir
+try {
+    $env:CascadedBindingDir = Join-Path $build 'codegen/bindings'
+    $lines = python Tools/check_scene_components.py | Tee-Object -FilePath "$build/scene-component-check.log"
+    if ($LASTEXITCODE -ne 0) { throw '组件生成回归失败' }
+    python Tools/test_acceptance_optimization.py --tool "$build/bin/CodeGen.exe" --components $lines[0]
+    if ($LASTEXITCODE -ne 0) { throw '优化模式验收失败' }
+} finally {
+    $env:CascadedBindingDir = $previous
+}
+```
+
+矩阵分别启动普通解释器、-O、-OO 和两种 PYTHONOPTIMIZE 环境，记录实际优化级别。负例只在非零退出且命中对应诊断时成立。它检查验收函数及内联子进程的失败传播，编辑器、真实发布和其他脚本仍按各自命令运行。此处的环境变量只需在这次测试的终端使用。
+
 ## Windows 无人值守回归
 
 从仓库根目录运行，使用 Debug 产物。以下两个入口均在 Vulkan、D3D12 上真实提交 GPU 工作，默认帧数为 10。
