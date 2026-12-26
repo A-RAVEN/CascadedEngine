@@ -21,6 +21,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <fstream>
 #include <functional>
 #include <initializer_list>
@@ -3783,6 +3789,7 @@ namespace bindemit
             *error = "锁文件里没有任何 `# scope` 段：" + path;
             return false;
         }
+        std::set<std::string> allOwners;
         for (LockScope& scope : lock->scopes)
         {
             if (!scope.hasHighWater)
@@ -3806,6 +3813,11 @@ namespace bindemit
                 if (!qualifiedNames.insert(entry.qualifiedName).second)
                 {
                     *error = "锁文件的段 `" + scope.name + "` 有重复完整限定名 " + entry.qualifiedName;
+                    return false;
+                }
+                if (!allOwners.insert(entry.qualifiedName).second)
+                {
+                    *error = "锁文件跨段重复完整限定名 " + entry.qualifiedName;
                     return false;
                 }
                 maxNumber = std::max(maxNumber, entry.number);
@@ -3911,24 +3923,16 @@ namespace bindemit
         clang_disposeTranslationUnit(unit);
         clang_disposeIndex(index);
 
-        std::map<std::string, std::string> qualifiedByName;
-        for (InterfaceShape const& shape : shapes)
-        {
-            qualifiedByName[shape.name] = shape.qualifiedName;
-        }
-        // 本批 1.1/2.3：发号身份以**完整限定名**为准（短名只是显示名）。同短名不同命名空间
-        // 必须各占一行、各自发号；同短名不再被当成"已经登记过"。
+        std::map<unsigned, std::string> byLine;
         std::set<std::string> markerQualifiedNames;
-        for (auto const& entry : qualifiedByName)
+        for (auto const& shape : shapes)
+            byLine.emplace(shape.declarationLine, shape.qualifiedName);
+        for (auto const& marker : markers)
         {
-            markerQualifiedNames.insert(entry.second);
-        }
-        for (BoundMarker const& marker : markers)
-        {
-            if (qualifiedByName.find(marker.interfaceName) == qualifiedByName.end())
+            auto found = byLine.find(marker.declarationLine);
+            if (found == byLine.end() || !markerQualifiedNames.insert(found->second).second)
             {
-                std::fprintf(stderr, "CodeGen: --update-ids 拒绝 —— %s 有 CA_BIND 标注，但找不到类定义\n",
-                             marker.interfaceName.c_str());
+                std::fprintf(stderr, "CodeGen: --update-ids 缺失或重复声明 %s:%u\n", filePath, marker.declarationLine);
                 return 1;
             }
         }
@@ -4004,7 +4008,7 @@ namespace bindemit
         }
         // 目标段现有条目 + 水位。既有行原样保留（含制表符与顺序）。
         std::vector<LockEntry> existing;
-        unsigned highWater = 0;
+        unsigned highWater = lockScopeStart(scopeName) - 1;
         {
             for (std::string const& dataLine : target->data)
             {
@@ -4029,13 +4033,7 @@ namespace bindemit
                 highWater = std::max(highWater, entry.number);
             }
         }
-        // 名字集合：本头当前标注到的名字。
-        std::set<std::string> markerNames;
-        for (BoundMarker const& marker : markers)
-        {
-            markerNames.insert(marker.interfaceName);
-        }
-        // 别的段里已登记同一个名字 ⇒ 拒绝（段各自独立，但短名在宿主/夹具两段之间也不该重名）。
+        // 跨段共享完整身份空间，编号各段独立。
         {
             InterfaceLock lock;
             std::string lockError;
@@ -4052,11 +4050,11 @@ namespace bindemit
                 }
                 for (LockEntry const& entry : scope.entries)
                 {
-                    if (markerNames.count(entry.shortName) > 0)
+                    if (markerQualifiedNames.count(entry.qualifiedName) > 0)
                     {
                         std::fprintf(stderr,
                                      "CodeGen: --update-ids 拒绝 —— %s 已经在段 `%s` 里登记过（编号 %u）\n",
-                                     entry.shortName.c_str(), scope.name.c_str(), entry.number);
+                                     entry.qualifiedName.c_str(), scope.name.c_str(), entry.number);
                         return 1;
                     }
                 }
@@ -4064,9 +4062,10 @@ namespace bindemit
         }
         std::string report;
         std::vector<std::string> keptLines;
-        std::set<std::string> keptNames;
         // 本批 1.1：发号身份以完整限定名为准 —— 同短名的另一条（别的命名空间）不算已登记。
         std::set<std::string> keptQualified;
+        std::set<unsigned> proposedNumbers;
+        std::map<std::string, std::string> removed;
         for (LockEntry const& entry : existing)
         {
             // 删除只针对**本头**的行：`--update-ids` 是逐头调用的（`python build.py --update-ids`
@@ -4074,58 +4073,57 @@ namespace bindemit
             // WindowHandle.h 一次，IWindow/桥五条全被删）。别的头的行原样保留。
             const bool sameHeader =
                 normalizeLockSlashes(entry.header) == normalizeLockSlashes(filePath);
-            if (sameHeader && markerNames.count(entry.shortName) == 0)
+            if (sameHeader && markerQualifiedNames.count(entry.qualifiedName) == 0)
             {
+                removed.emplace(entry.shortName, entry.qualifiedName);
                 report += "  删除：编号 " + std::to_string(entry.number) + " / " + entry.shortName + "\n";
                 continue;
             }
-            if (!sameHeader)
+            if (!sameHeader && markerQualifiedNames.count(entry.qualifiedName))
             {
-                keptLines.push_back(entry.rawLine);
-                keptNames.insert(entry.shortName);
-                keptQualified.insert(entry.qualifiedName);
-                continue;
-            }
-            auto shape = qualifiedByName.find(entry.shortName);
-            if (shape != qualifiedByName.end() && normalizeLockSlashes(shape->second) !=
-                                                      normalizeLockSlashes(entry.qualifiedName))
-            {
-                std::fprintf(stderr,
-                             "CodeGen: --update-ids 拒绝 —— %s 的完整限定名变了（锁里 %s、头里 %s）；"
-                             "改限定名不是本工具的职责，请人工改锁并评审\n",
-                             entry.shortName.c_str(), entry.qualifiedName.c_str(), shape->second.c_str());
-                return 1;
-            }
-            if (normalizeLockSlashes(entry.header) != normalizeLockSlashes(filePath))
-            {
-                std::fprintf(stderr,
-                             "CodeGen: --update-ids 拒绝 —— %s 已登记在别的头（%s），本头是 %s\n",
-                             entry.shortName.c_str(), entry.header.c_str(), filePath);
+                std::fprintf(stderr, "CodeGen: --update-ids 拒绝 —— %s 已登记在别的头（%s），本头是 %s\n",
+                             entry.qualifiedName.c_str(), entry.header.c_str(), filePath);
                 return 1;
             }
             keptLines.push_back(entry.rawLine);
-            keptNames.insert(entry.shortName);
             keptQualified.insert(entry.qualifiedName);
+            proposedNumbers.insert(entry.number);
         }
         for (BoundMarker const& marker : markers)
         {
-            const std::string markerQualified = qualifiedByName[marker.interfaceName];
+            const std::string markerQualified = byLine.at(marker.declarationLine);
             if (keptQualified.count(markerQualified) > 0)
             {
                 continue;
             }
-            ++highWater;
-            const unsigned number = highWater;
+            if (auto old = removed.find(marker.interfaceName); old != removed.end())
+            {
+                std::fprintf(stderr, "CodeGen: --update-ids 拒绝改限定名 %s -> %s，请人工核对原编号\n",
+                             old->second.c_str(), markerQualified.c_str());
+                return 1;
+            }
+            const unsigned number = ++highWater;
+            proposedNumbers.insert(number);
             LockEntry entry;
             entry.number = number;
             entry.shortName = marker.interfaceName;
-            entry.qualifiedName = qualifiedByName[marker.interfaceName];
+            entry.qualifiedName = byLine.at(marker.declarationLine);
             entry.header = normalizeLockSlashes(filePath != nullptr ? filePath : "");
             entry.rawLine = std::to_string(entry.number) + "\t" + entry.shortName + "\t" +
                             entry.qualifiedName + "\t" + entry.header;
             keptLines.push_back(entry.rawLine);
-            keptNames.insert(entry.shortName);
+            keptQualified.insert(entry.qualifiedName);
             report += "  新增：编号 " + std::to_string(number) + " / " + entry.shortName + "\n";
+        }
+        unsigned next = lockScopeStart(scopeName);
+        for (auto number : proposedNumbers)
+        {
+            if (number != next++)
+            {
+                std::fprintf(stderr, "CodeGen: --update-ids 拒绝 —— %s 的候选编号不连续，缺号 %u，锁未修改\n%s",
+                             filePath, next - 1, report.c_str());
+                return 1;
+            }
         }
         target->data = keptLines;
         target->highWaterLine = "# high water " + std::to_string(highWater);
@@ -6642,11 +6640,10 @@ namespace bindemit
         std::string* out = nullptr;
         const char* mainFile = nullptr;
         int classCount = 0;
-        std::set<std::string> boundNames;
         // 可序列化记录集合（D8：返回位置裸指针能不能走两段式的判定依据）。
         std::set<std::string> serializableRecords;
         // 每个绑定类的标注（D9：显式实例化声明）。
-        std::map<std::string, BoundMarker> markersByName;
+        std::map<unsigned, BoundMarker> markersByLine;
     };
 
     std::string reportVerdict(CXCursor cursor, CXCursorKind kind, bool classIsBound,
@@ -6894,12 +6891,11 @@ namespace bindemit
         context.shortName = toStd(clang_getCursorSpelling(cursor));
         context.qualifiedName = qualifiedCursorName(cursor);
         context.isStruct = kind == CXCursor_StructDecl;
-        context.isBound = state->boundNames.count(context.shortName) > 0;
-        context.serializableRecords = &state->serializableRecords;
-        {
-            auto foundMarker = state->markersByName.find(context.shortName);
-            context.marker = foundMarker == state->markersByName.end() ? nullptr : &foundMarker->second;
-        }
+        unsigned line = 0;
+        clang_getExpansionLocation(clang_getCursorLocation(cursor), nullptr, &line, nullptr, nullptr);
+        auto marker = state->markersByLine.find(line);
+        context.isBound = marker != state->markersByLine.end();
+        context.marker = context.isBound ? &marker->second : nullptr;
         *state->out += "[类] " + qualifiedCursorName(cursor) + "\n";
         clang_visitChildren(cursor, collectReportMethods, &context);
         ++state->classCount;
@@ -6969,8 +6965,7 @@ namespace bindemit
         // 非绑定类维持旧口径（不为不进绑定面的类猜内存窗配对）。
         for (BoundMarker const& marker : scanBoundMarkers(readWholeFile(filePath)))
         {
-            state.boundNames.insert(marker.interfaceName);
-            state.markersByName[marker.interfaceName] = marker;
+            state.markersByLine.emplace(marker.declarationLine, marker);
         }
         // 可序列化记录集合（D8）：走序列化块路径的记录类型才能当"记录两段式"的返回目标。
         {
@@ -7194,7 +7189,7 @@ namespace bindemit
     }
 
     int emitReverseProducts(InterfaceShape const& shape, CallIndex& calls, MethodLock const& methodLock,
-                            std::map<std::string, InterfaceShape const*> const& reverseByShort,
+                            std::map<std::string, InterfaceShape const*> const& reverseByOwner,
                             std::set<std::string> const& reverseKnown,
                             char const* filePath, std::size_t handleIndexBits,
                             std::size_t handleGenerationBits, std::string const& outDir,
@@ -7331,8 +7326,11 @@ namespace bindemit
                     const std::size_t split = returnBare.rfind("::");
                     const std::string shortName =
                         split == std::string::npos ? returnBare : returnBare.substr(split + 2);
-                    auto found = reverseByShort.find(shortName);
-                    if (found != reverseByShort.end() &&
+                    const auto ns = shape.qualifiedName.rfind("::");
+                    const auto local = ns == std::string::npos ? shortName :
+                        shape.qualifiedName.substr(0, ns + 2) + shortName;
+                    auto found = reverseByOwner.find(split == std::string::npos ? local : returnBare);
+                    if (found != reverseByOwner.end() &&
                         (split == std::string::npos || found->second->qualifiedName == returnBare))
                     {
                         targetQualified = found->second->qualifiedName;
@@ -7349,7 +7347,7 @@ namespace bindemit
                         std::vector<std::pair<std::string, std::string>> candidates;
                         for (auto const& entry : g_knownInterfaces)
                         {
-                            if (entry.first == shortName)
+                            if (entry.first == shortName && (split == std::string::npos || entry.second == returnBare))
                             {
                                 candidates.push_back(entry);
                             }
@@ -7363,7 +7361,7 @@ namespace bindemit
                         {
                             for (auto const& candidate : candidates)
                             {
-                                if (!prefix.empty() && candidate.second.rfind(prefix, 0) == 0)
+                                if (candidate.second == prefix + shortName)
                                 {
                                     targetQualified = candidate.second;
                                     targetShort = shortName;
@@ -8551,7 +8549,7 @@ namespace bindemit
         // ---- 编号锁核对（本 change 任务 1.2 / 1.4）----
         // 进登记表的接口一律从锁取号。带号标注已在上面无条件拒绝；这里只核对
         // "标注声明的名字在锁里有行、完整限定名一致、锁里属于本头的行都有标注"。
-        std::map<std::string, unsigned> registryNumbers;   // 短名 → 锁里的编号
+        std::map<std::string, unsigned> registryNumbers;   // 完整限定名 → 锁里的编号
         if (!registryPartLabel.empty())
         {
             InterfaceLock lock;
@@ -8579,42 +8577,23 @@ namespace bindemit
                 return 1;
             }
             int lockProblems = 0;
-            std::map<std::string, std::string> qualifiedByMarker;
-            for (InterfaceShape const& shape : shapes)
+            for (auto const& marker : markers)
             {
-                qualifiedByMarker[shape.name] = shape.qualifiedName;
-            }
-            for (BoundMarker const& marker : markers)
-            {
-                LockEntry const* entry = findLockEntry(*scope, marker.interfaceName,
-                                                       qualifiedByMarker[marker.interfaceName]);
-                if (entry == nullptr)
+                auto const& group = marker.reverse ? reverseShapes : shapes;
+                auto shape = std::find_if(group.begin(), group.end(), [&marker](auto const& candidate) {
+                    return candidate.declarationLine == marker.declarationLine;
+                });
+                auto entry = shape == group.end() ? nullptr :
+                    findLockEntry(*scope, marker.interfaceName, shape->qualifiedName);
+                if (!entry || normalizeLockSlashes(entry->header) != normalizeLockSlashes(filePath))
                 {
-                    std::fprintf(stderr,
-                                 "CodeGen: 拒绝登记 %s —— 锁文件（段 %s）里没有它的行。新接口先跑 "
-                                 "CodeGen --update-ids 发号，编号不许手填\n",
-                                 marker.interfaceName.c_str(), idScope.c_str());
+                    std::fprintf(stderr, "CodeGen: 拒绝登记 %s —— 锁文件（段 %s）缺对应声明 %s:%u，请核对头或用 --update-ids 发号\n",
+                                 shape == group.end() ? marker.interfaceName.c_str() : shape->qualifiedName.c_str(),
+                                 idScope.c_str(), filePath, marker.declarationLine);
                     ++lockProblems;
                     continue;
                 }
-                // 完整限定名必须与头里声明的类一致（同名不同命名空间不许混进同一个号）。
-                auto shape = std::find_if(shapes.begin(), shapes.end(),
-                                          [&marker](InterfaceShape const& candidate) {
-                                              return candidate.name == marker.interfaceName;
-                                          });
-                if (shape != shapes.end() &&
-                    normalizeLockSlashes(shape->qualifiedName) !=
-                        normalizeLockSlashes(entry->qualifiedName))
-                {
-                    std::fprintf(stderr,
-                                 "CodeGen: 拒绝登记 %s —— 锁里的完整限定名是 %s，头里声明的是 %s\n",
-                                 marker.interfaceName.c_str(), entry->qualifiedName.c_str(),
-                                 shape->qualifiedName.c_str());
-                    ++lockProblems;
-                    continue;
-                }
-                // 带号标注已在 run() 入口无条件拒绝（任务 1.4），这里只按锁取号。
-                registryNumbers[marker.interfaceName] = entry->number;
+                registryNumbers[entry->qualifiedName] = entry->number;
             }
             // 锁里属于本头、但本头已经没有该标注的行：多一行也点名（删标注忘了删锁行时不会静默）。
             for (LockEntry const& entry : scope->entries)
@@ -8624,21 +8603,12 @@ namespace bindemit
                 {
                     continue;
                 }
-                bool annotated = false;
-                for (BoundMarker const& marker : markers)
-                {
-                    if (marker.interfaceName == entry.shortName)
-                    {
-                        annotated = true;
-                        break;
-                    }
-                }
-                if (!annotated)
+                if (!registryNumbers.count(entry.qualifiedName))
                 {
                     std::fprintf(stderr,
                                  "CodeGen: 拒绝登记 —— 锁文件里有 %s（编号 %u，头 %s），但该头没有对应的 "
                                  "CA_BIND 标注；删名字请跑 CodeGen --update-ids\n",
-                                 entry.shortName.c_str(), entry.number, entry.header.c_str());
+                                 entry.qualifiedName.c_str(), entry.number, entry.header.c_str());
                     ++lockProblems;
                 }
             }
@@ -8655,14 +8625,14 @@ namespace bindemit
         // 实测 CRenderBackend 的 Readback（std::span）与 ExecuteGraphTimed 仍被当成要建镜像的
         // 参数，报 `CRenderBackend::std::span<uint8_t>：找不到类型定义`。
         {
-            std::map<std::string, std::set<std::string>> skippedNames;
+            std::map<unsigned, std::set<std::string>> skippedNames;
             for (BoundMarker const& marker : markers)
             {
                 for (auto const& skip : marker.skipReasons)
                 {
                     if (!skip.second.empty())
                     {
-                        skippedNames[marker.interfaceName].insert(skip.first);
+                        skippedNames[marker.declarationLine].insert(skip.first);
                     }
                 }
             }
@@ -8670,7 +8640,7 @@ namespace bindemit
             {
                 for (MethodSignature& method : shape.methods)
                 {
-                    if (skippedNames[shape.name].count(method.name) > 0)
+                    if (skippedNames[shape.declarationLine].count(method.name) > 0)
                     {
                         method.skipped = true;
                     }
@@ -8682,16 +8652,16 @@ namespace bindemit
         // 与"模板类"分开：模板类在任何情况下都拒绝；模板**成员函数**允许用 CA_BIND_SKIP 显式排除
         // （本批不做模板单态化，排除必须留理由 —— 现有的"排除必须写理由"检查仍然生效）。
         {
-            std::map<std::string, std::set<std::string>> explicitSkips;
-            std::map<std::string, BoundMarker const*> markerByName;
+            std::map<unsigned, std::set<std::string>> explicitSkips;
+            std::map<unsigned, BoundMarker const*> markerByName;
             for (BoundMarker const& marker : markers)
             {
-                markerByName[marker.interfaceName] = &marker;
+                markerByName[marker.declarationLine] = &marker;
                 for (auto const& skip : marker.skipReasons)
                 {
                     if (!skip.second.empty())
                     {
-                        explicitSkips[marker.interfaceName].insert(skip.first);
+                        explicitSkips[marker.declarationLine].insert(skip.first);
                     }
                 }
             }
@@ -8707,7 +8677,7 @@ namespace bindemit
                     // 本批 D9：写了 `CA_BIND_INSTANTIATE` 的模板形态是要绑的（由展开通道处理），
                     // 不算"没被排除的模板"。
                     bool declaredInstantiation = false;
-                    auto marker = markerByName.find(shape.name);
+                    auto marker = markerByName.find(shape.declarationLine);
                     if (marker != markerByName.end())
                     {
                         declaredInstantiation =
@@ -8724,7 +8694,7 @@ namespace bindemit
                     for (MethodSignature const& sibling : shape.methods)
                     {
                         if (!sibling.isTemplate && sibling.name == method.name &&
-                            explicitSkips[shape.name].count(sibling.name) == 0)
+                            explicitSkips[shape.declarationLine].count(sibling.name) == 0)
                         {
                             shadowedByConcrete = true;
                             break;
@@ -8737,7 +8707,7 @@ namespace bindemit
                                      shape.name.c_str(), method.name.c_str());
                         continue;
                     }
-                    if (explicitSkips[shape.name].count(method.name) == 0)
+                    if (explicitSkips[shape.declarationLine].count(method.name) == 0)
                     {
                         std::fprintf(stderr,
                                      "CodeGen: 拒绝 %s::%s —— ① 模板/泛型：成员函数模板不能绑定"
@@ -8759,16 +8729,16 @@ namespace bindemit
         // 钩子命名：`CAInject__<限定名线形>__<方法名>__<参数名>()`，返回 `void*`。三条生成期拒绝：
         // 方法不存在 / 参数名不存在、参数不是裸指针、有注入声明但没有钩子声明。
         {
-            std::map<std::string, BoundMarker const*> markerByName;
+            std::map<unsigned, BoundMarker const*> markerByName;
             for (BoundMarker const& marker : markers)
             {
-                markerByName[marker.interfaceName] = &marker;
+                markerByName[marker.declarationLine] = &marker;
             }
             const std::string strippedSource = stripSourceComments(sourceText);
             int injectProblems = 0;
             for (InterfaceShape& shape : shapes)
             {
-                auto marker = markerByName.find(shape.name);
+                auto marker = markerByName.find(shape.declarationLine);
                 if (marker == markerByName.end() || marker->second->injectParams.empty())
                 {
                     continue;
@@ -8863,6 +8833,8 @@ namespace bindemit
         for (InterfaceShape& shape : shapes)
         {
             std::map<std::string, int> nameCounts;
+            if (shape.hasPublicDefaultCtor && !shape.isAbstract)
+                nameCounts["Create"] = 1; // slot reserved for the generated factory
             for (MethodSignature& method : shape.methods)
             {
                 if (method.invalidSelf && !method.skipped)
@@ -8893,14 +8865,14 @@ namespace bindemit
         // 非零点名（长度缺失 / 多个整型候选各一句），不许把裸指针暴露给托管、也不许猜。
         // 排除方法（CA_BIND_SKIP 带理由）不参与配对 —— 它们本来就不出绑定。
         {
-            std::map<std::string, std::set<std::string>> skippedForPairing;
+            std::map<unsigned, std::set<std::string>> skippedForPairing;
             for (BoundMarker const& marker : markers)
             {
                 for (auto const& skip : marker.skipReasons)
                 {
                     if (!skip.second.empty())
                     {
-                        skippedForPairing[marker.interfaceName].insert(skip.first);
+                        skippedForPairing[marker.declarationLine].insert(skip.first);
                     }
                 }
             }
@@ -8913,7 +8885,7 @@ namespace bindemit
                     {
                         continue;
                     }
-                    if (skippedForPairing[shape.name].count(method.name) > 0)
+                    if (skippedForPairing[shape.declarationLine].count(method.name) > 0)
                     {
                         continue;
                     }
@@ -9014,10 +8986,10 @@ namespace bindemit
                 clang_visitChildren(clang_getTranslationUnitCursor(unit), collectStructCursorsForMirror,
                                     &collector);
             }
-            std::map<std::string, BoundMarker const*> markerByName;
+            std::map<unsigned, BoundMarker const*> markerByName;
             for (BoundMarker const& marker : markers)
             {
-                markerByName[marker.interfaceName] = &marker;
+                markerByName[marker.declarationLine] = &marker;
             }
             auto typeToken = [](std::string const& name) {
                 std::string token;
@@ -9030,7 +9002,7 @@ namespace bindemit
             int instantiateProblems = 0;
             for (InterfaceShape& shape : shapes)
             {
-                auto marker = markerByName.find(shape.name);
+                auto marker = markerByName.find(shape.declarationLine);
                 if (marker == markerByName.end() || marker->second->instantiateTypes.empty())
                 {
                     continue;
@@ -9172,65 +9144,56 @@ namespace bindemit
                              command.c_str(), auditOutput.c_str());
                 return 1;
             }
-            // 解析 `"接口::方法"`（methods 字段里全是这种串）
-            std::set<std::string> auditedMethods;
-            std::set<std::string> auditedInterfaces;
-            for (std::size_t i = 0; i < auditOutput.size();)
+            // Both arrays contain qualified names. A namespace separator is not a field tag.
+            // The audit script emits flat arrays of C++ identifiers (no escaped characters).
+            auto readNames = [&](const char* field, std::set<std::string>& names) {
+                auto pos = auditOutput.find(std::string("\"") + field + "\"");
+                if (pos == std::string::npos) return false;
+                pos += std::strlen(field) + 2;
+                auto take = [&](char c) {
+                    pos = auditOutput.find_first_not_of(" \t\r\n", pos);
+                    if (pos == std::string::npos || auditOutput[pos] != c) return false;
+                    ++pos;
+                    return true;
+                };
+                if (!take(':') || !take('[')) return false;
+                do
+                {
+                    if (!take('"')) return false;
+                    const auto end = auditOutput.find('"', pos);
+                    if (end == std::string::npos || end == pos) return false;
+                    names.emplace(auditOutput.substr(pos, end - pos));
+                    pos = end + 1;
+                }
+                while (take(','));
+                return take(']');
+            };
+            std::set<std::string> auditedMethods, auditedInterfaces;
+            int missingAudit = 0;
+            if (!readNames("interfaces", auditedInterfaces) || !readNames("methods", auditedMethods))
             {
-                const std::size_t open = auditOutput.find('"', i);
-                if (open == std::string::npos)
-                {
-                    break;
-                }
-                const std::size_t close = auditOutput.find('"', open + 1);
-                if (close == std::string::npos)
-                {
-                    break;
-                }
-                const std::string token = auditOutput.substr(open + 1, close - open - 1);
-                if (token.find("::") != std::string::npos)
-                {
-                    auditedMethods.insert(token);
-                }
-                else if (!token.empty() && token != "interfaces" && token != "methods")
-                {
-                    auditedInterfaces.insert(token);
-                }
-                i = close + 1;
-            }
-            if (auditedMethods.empty())
-            {
-                std::fprintf(stderr, "CodeGen: 审计脚本的 --json 输出里没有方法清单（退出码 %d）\n", auditExit);
+                std::fprintf(stderr, "CodeGen: 审计脚本的 --json 输出缺少有效 interfaces / methods 清单\n%s\n",
+                             auditOutput.c_str());
                 return 1;
             }
-            int missingAudit = 0;
-            for (const std::string& name : bound)
+            for (auto group : {&shapes, &reverseShapes})
             {
-                if (auditedInterfaces.find(name) == auditedInterfaces.end())
+                for (auto const& shape : *group)
                 {
-                    std::fprintf(stderr, "CodeGen: 跳过审计核对 %s —— 它不在审计表覆盖的接口清单里\n", name.c_str());
-                }
-            }
-            for (InterfaceShape const& shape : shapes)
-            {
-                for (MethodSignature const& method : shape.methods)
-                {
-                    // 2.2 过渡：同名第二槽不绑，不参与审计覆盖
-                    if (method.abiName.empty())
+                    if (!auditedInterfaces.count(shape.qualifiedName))
                     {
+                        std::fprintf(stderr, "CodeGen: 审计表未覆盖 %s\n", shape.qualifiedName.c_str());
                         continue;
                     }
-                    // 审计表只覆盖真实接口；夹具接口不在表里时**明说跳过**，不是静默放行
-                    if (auditedInterfaces.find(shape.name) == auditedInterfaces.end())
+                    for (auto const& method : shape.methods)
                     {
-                        continue;
-                    }
-                    const std::string key = shape.name + "::" + method.name;
-                    if (auditedMethods.find(key) == auditedMethods.end())
-                    {
-                        std::fprintf(stderr, "CodeGen: 拒绝 %s —— 缺少审计结论（审计表里没有这一行）\n",
-                                     key.c_str());
-                        ++missingAudit;
+                        if (!method.isPure && method.abiName.empty()) continue;
+                        const std::string key = shape.qualifiedName + "::" + method.name;
+                        if (!auditedMethods.count(key))
+                        {
+                            std::fprintf(stderr, "CodeGen: 拒绝 %s —— 缺少审计结论\n", key.c_str());
+                            ++missingAudit;
+                        }
                     }
                 }
             }
@@ -9595,7 +9558,7 @@ namespace bindemit
                     }
                 }
                 MirrorBuildCtx ctx;
-                ctx.sink = &mirrorsByInterface[shape.name];
+                ctx.sink = &mirrorsByInterface[shape.qualifiedName];
                 ctx.errors = &mirrorErrors;
                 ctx.interfaceName = shape.name;
                 for (std::string const& wanted : wantedMirrors)
@@ -9666,7 +9629,7 @@ namespace bindemit
             int hashProblems = 0;
             for (InterfaceShape const& shape : shapes)
             {
-                const std::vector<MirrorType>& mirrors = mirrorsByInterface[shape.name];
+                const std::vector<MirrorType>& mirrors = mirrorsByInterface[shape.qualifiedName];
                 auto findMirror = [&mirrors](std::string const& shortName) -> MirrorType const* {
                     for (MirrorType const& mirror : mirrors)
                     {
@@ -9763,10 +9726,10 @@ namespace bindemit
         // 本批 1.1：逐接口 / 共享类型产出的 .cs 路径（写完统一补跨命名空间 using）。
         std::vector<std::string> writtenCsPaths;
         // ---- 拒绝口径（任务 2.6）：只有 ① 模板与 ③ 隐式转换重载自动判；② ④ 必须带理由排除 ----
-        std::map<std::string, BoundMarker const*> markerByName;
+        std::map<unsigned, BoundMarker const*> markerByName;
         for (BoundMarker const& marker : markers)
         {
-            markerByName[marker.interfaceName] = &marker;
+            markerByName[marker.declarationLine] = &marker;
         }
         for (auto const& entry : markerByName)
         {
@@ -10083,16 +10046,16 @@ namespace bindemit
             {
                 return runtimeResult;
             }
-            std::map<std::string, InterfaceShape const*> reverseByShort;
+            std::map<std::string, InterfaceShape const*> reverseByOwner;
             for (InterfaceShape const& shape : reverseShapes)
             {
-                reverseByShort[shape.name] = &shape;
+                reverseByOwner[shape.qualifiedName] = &shape;
             }
             for (InterfaceShape const& shape : reverseShapes)
             {
                 auto marker = std::find_if(markers.begin(), markers.end(),
                                            [&shape](BoundMarker const& candidate) {
-                                               return candidate.reverse && candidate.interfaceName == shape.name;
+                                               return candidate.reverse && candidate.declarationLine == shape.declarationLine;
                                            });
                 if (marker == markers.end())
                 {
@@ -10101,7 +10064,7 @@ namespace bindemit
                     return 1;
                 }
                 int emitted = 0;
-                const int result = emitReverseProducts(shape, plans, methodLock, reverseByShort, reverseKnownNames,
+                const int result = emitReverseProducts(shape, plans, methodLock, reverseByOwner, reverseKnownNames,
                                                        filePath, handleIndexBits, handleGenerationBits, outDir,
                                                        &emitted);
                 if (result != 0)
@@ -10221,7 +10184,7 @@ namespace bindemit
                 return split == std::string::npos ? shortName
                                                   : shape.qualifiedName.substr(0, split + 2) + shortName;
             };
-            const std::vector<MirrorType>& mirrors = mirrorsByInterface[shape.name];
+            const std::vector<MirrorType>& mirrors = mirrorsByInterface[shape.qualifiedName];
             auto findMirrorByCpp = [&mirrors](std::string const& name) -> MirrorType const*
             {
                 for (MirrorType const& mirror : mirrors)
@@ -12858,6 +12821,12 @@ namespace bindemit
                     }
                     signature += ")";
                     surfaceSignature += ")";
+                    if (emitCreate && surfaceSignature == "Create()")
+                    {
+                        std::fprintf(stderr, "CodeGen: %s::Create() 与合成构造的托管签名冲突\n",
+                                     shape.qualifiedName.c_str());
+                        return 1;
+                    }
 
                     cs += "        public static " + callReturn + " " + signature + "\n        {\n";
                     // 已释放的表面对象：调用 MUST 在托管侧被挡下（ObjectDisposedException），不得进入 thunk。
@@ -13763,7 +13732,7 @@ namespace bindemit
                     ++missingShapes;
                     continue;
                 }
-                auto number = registryNumbers.find(marker.interfaceName);
+                auto number = registryNumbers.find(found->qualifiedName);
                 if (number == registryNumbers.end())
                 {
                     // 上面的锁核对已经把"没号"逐条报过；这里兜住"绕过核对"的路径。
@@ -13816,7 +13785,7 @@ namespace bindemit
     // `--list-bind-interfaces`（csharp-render-binding-foundations 任务 3.1）：只解析主头里实际
     // `CA_BIND` 的类，按 `<短名>=<完整限定名>` 逐行输出。build.py 汇总多份生成输入的清单后，
     // 再以重复的 `--known-interface` 传给正式生成；清单本身不产出任何文件。
-    int listBindInterfaces(const char* filePath, const std::vector<const char*>& clangArgs)
+    int listBindInterfaces(const char* filePath, const std::vector<const char*>& clangArgs, bool origins)
     {
         std::vector<const char*> args;
         args.push_back("-std=c++20");
@@ -13911,6 +13880,12 @@ namespace bindemit
                              marker.interfaceName.c_str());
                 return 1;
             }
+            if (origins)
+            {
+                std::printf("%s\t%u\t%s\t%d\t%d\n", found->qualifiedName.c_str(), marker.declarationLine,
+                            marker.reverse ? "reverse" : "forward", found->hasPublicDefaultCtor, found->isAbstract);
+                continue;
+            }
             bool alreadyListed = false;
             for (auto const& entry : listed)
             {
@@ -13952,7 +13927,7 @@ namespace bindemit
         char const* cppName;
         char const* csType;
         char const* csName;
-        char const* interfaceShort;   // 非空 = 该字段填对应接口的编号
+        char const* interfaceQualified;   // 非空 = 该字段填对应接口的编号
         char const* hostSymbol;       // 非空 = 装配成宿主固定名函数
     };
 
@@ -13969,8 +13944,8 @@ namespace bindemit
           "uint32_t size, void* out, void** instanceOut)",
           "get_interface_api", "delegate* unmanaged<uint, byte*, uint, uint, void*, void**, uint>",
           "GetInterfaceApi", nullptr, nullptr },
-        { "uint32_t", "window_interface_id", "uint", "WindowInterfaceId", "IWindow", nullptr },
-        { "uint32_t", "window_system_interface_id", "uint", "WindowSystemInterfaceId", "IWindowSystem", nullptr },
+        { "uint32_t", "window_interface_id", "uint", "WindowInterfaceId", "cawindow::IWindow", nullptr },
+        { "uint32_t", "window_system_interface_id", "uint", "WindowSystemInterfaceId", "cawindow::IWindowSystem", nullptr },
         { "uint32_t (*)(uint32_t interfaceId, uint32_t typeIndex, char* name, "
           "uint32_t nameCap, uint64_t* sizeBytes, uint32_t* fieldCount)",
           "get_binding_layout_type",
@@ -14195,6 +14170,12 @@ namespace bindemit
                     ++lockProblems;
                     continue;
                 }
+                if (normalizeLockSlashes(locked->header) != normalizeLockSlashes(entry.header))
+                {
+                    std::fprintf(stderr, "CodeGen: %s 分片来源头不符 %s / %s\n", entry.qualifiedName.c_str(),
+                                 entry.header.c_str(), locked->header.c_str());
+                    ++lockProblems;
+                }
                 if (locked->number != entry.number)
                 {
                     std::fprintf(stderr,
@@ -14217,7 +14198,7 @@ namespace bindemit
                 bool present = false;
                 for (RegistryEntry const& entry : entries)
                 {
-                    if (entry.shortName == locked.shortName)
+                    if (entry.qualifiedName == locked.qualifiedName)
                     {
                         present = true;
                         break;
@@ -14228,7 +14209,7 @@ namespace bindemit
                     std::fprintf(stderr,
                                  "CodeGen: 拒绝登记 —— 锁文件（段 %s）里有 %s（编号 %u），但本次登记输入"
                                  "没有写出它（缺标注 / 输入漏了头）\n",
-                                 idScope.c_str(), locked.shortName.c_str(), locked.number);
+                                 idScope.c_str(), locked.qualifiedName.c_str(), locked.number);
                     ++lockProblems;
                 }
             }
@@ -14238,13 +14219,11 @@ namespace bindemit
             }
         }
 
-        // `EngineApi` 的编号字段按接口短名找编号；找不到的字段装配成 0（该编号还没登记）。
-        std::map<std::string, unsigned> numberByShort;
-        std::map<std::string, std::string> qualifiedByShort;   // 装配常量名要用完整限定名线形
+        // 固定字段属于原窗口 ABI，同短名的其他接口不提供这些字段。
+        std::set<std::string> registered;
         for (RegistryEntry const& entry : entries)
         {
-            numberByShort[entry.shortName] = entry.number;
-            qualifiedByShort[entry.shortName] = entry.qualifiedName;
+            registered.insert(entry.qualifiedName);
         }
 
         std::string header;
@@ -14453,21 +14432,17 @@ namespace bindemit
             {
                 cpp += "        api.get_binding_layout_field = &GetBindingLayoutField;\n";
             }
-            else if (field.interfaceShort != nullptr)
+            else if (field.interfaceQualified != nullptr)
             {
-                auto found = numberByShort.find(field.interfaceShort);
-                if (found != numberByShort.end())
+                if (registered.count(field.interfaceQualified))
                 {
-                    auto qualified = qualifiedByShort.find(field.interfaceShort);
-                    const std::string linear = qualified == qualifiedByShort.end()
-                                                   ? std::string(field.interfaceShort)
-                                                   : qualifiedLinearName(qualified->second);
+                    const std::string linear = qualifiedLinearName(field.interfaceQualified);
                     cpp += "        api." + cppName + " = kBindingInterfaceId" + linear + ";\n";
                 }
                 else
                 {
                     cpp += "        api." + cppName + " = 0u;  // 编号尚未登记（接口 " +
-                           std::string(field.interfaceShort) + " 不在本次登记输入里）\n";
+                           unqualifiedName(field.interfaceQualified) + " 不在本次登记输入里）\n";
                 }
             }
         }
@@ -14556,6 +14531,24 @@ namespace bindemit
         std::fprintf(stdout, "CodeGen wrote: %s\n", csPath.c_str());
         return 0;
     }
+}
+
+// Other generator processes parse these very headers. Never unlink a live
+// destination first, and never share an in-progress product across processes.
+static std::string temporaryOutput(std::string const& path)
+{
+#ifdef _WIN32
+    return path + ".tmp." + std::to_string(_getpid());
+#else
+    return path + ".tmp." + std::to_string(getpid());
+#endif
+}
+
+static bool replaceOutput(std::string const& source, std::string const& target)
+{
+    std::error_code error;
+    std::filesystem::rename(source, target, error);
+    return !error;
 }
 
 int main(int argc, char** argv)
@@ -14716,7 +14709,8 @@ int main(int argc, char** argv)
         emitBinding = true;
     }
     // `--list-bind-interfaces`（任务 3.1）：同样不需要 <TypeName>，标志可能落在 argv[2] 上。
-    bool listBindInterfaceMode = false;
+    bool listOrigins = std::string(typeName) == "--list-bind-origins";
+    bool listBindInterfaceMode = listOrigins;
     if (std::string(typeName) == "--list-bind-interfaces")
     {
         listBindInterfaceMode = true;
@@ -14880,7 +14874,7 @@ int main(int argc, char** argv)
     // 本批 1.1：同短名不再按短名拒绝——判定改到命名空间映射之后（见 bindemit::run 的映射后碰撞判据）。
     if (listBindInterfaceMode)
     {
-        return bindemit::listBindInterfaces(filePath, clangArgs);
+        return bindemit::listBindInterfaces(filePath, clangArgs, listOrigins);
     }
 
     // 绑定发射器走自己的分支：它按 `CA_BIND` 扫描整个头、一次出多份产物，不需要 <TypeName> 参数。
@@ -14996,7 +14990,7 @@ int main(int argc, char** argv)
     FILE*       out = stdout;
     if (outIsFile)
     {
-        tmpPath = std::string(outPath) + ".tmp";
+        tmpPath = temporaryOutput(outPath);
         out     = std::fopen(tmpPath.c_str(), "w");
         if (!out)
         {
@@ -15010,8 +15004,6 @@ int main(int argc, char** argv)
     // a target that could not be replaced — a directory, a read-only file, or a file opened by another
     // process — kept its PREVIOUS content, left a `.tmp` behind, and exited 0. build.py only echoes
     // stderr when the exit code is non-zero, so the whole thing was invisible in the build log.)
-    // NOTE: std::rename does NOT replace an existing destination on Windows (MSVC fails with EEXIST),
-    // so the destination must be removed first.
     auto commitOut = [&]() -> bool {
         if (!outIsFile) return true;
         if (std::fclose(out) != 0)
@@ -15020,8 +15012,7 @@ int main(int argc, char** argv)
             std::remove(tmpPath.c_str());
             return false;
         }
-        std::remove(outPath);
-        if (std::rename(tmpPath.c_str(), outPath) != 0)
+        if (!replaceOutput(tmpPath, outPath))
         {
             std::fprintf(stderr,
                 "CodeGen: could not move '%s' onto '%s' — the requested output was NOT written\n",
@@ -15545,7 +15536,7 @@ int main(int argc, char** argv)
             // 一个类型一份产物：三节写进同一个临时文件，最后一次性改名提交 —— 任何一节出问题都不会留下
             // "半套"产物让下一轮误当成完整的一份。
             const std::string finalPath  = std::string(outDir) + "/" + typeName + ".codegen.h";
-            const std::string tmpProduct = finalPath + ".tmp";
+            const std::string tmpProduct = temporaryOutput(finalPath);
             FILE*             sink       = std::fopen(tmpProduct.c_str(), "w");
             if (!sink)
             {
@@ -15568,15 +15559,7 @@ int main(int argc, char** argv)
             if (emitHash)
                 emitHashTrait(ef, qname, sink, /*merged=*/true);
 
-            // Same temp-then-rename rule as `-o`: the requested path is only replaced after the product
-            // was written out in full. std::rename does not replace an existing destination on Windows,
-            // so the destination is removed first.
-            bool ok = (std::fclose(sink) == 0);
-            if (ok)
-            {
-                std::remove(finalPath.c_str());
-                ok = (std::rename(tmpProduct.c_str(), finalPath.c_str()) == 0);
-            }
+            const bool ok = std::fclose(sink) == 0 && replaceOutput(tmpProduct, finalPath);
             if (ok)
             {
                 // Tell the caller WHAT this run actually wrote, on stdout, next to the `CodeGen deps:`

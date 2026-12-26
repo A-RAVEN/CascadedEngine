@@ -109,21 +109,27 @@ def find_repo_root(start: Path) -> Path:
     return start
 
 
-def class_body(text: str, class_name: str):
-    """返回 class_name 的类体文本；找不到返回 None。按花括号配平，不依赖缩进。"""
-    m = re.search(r"\b(?:class|struct)\s+" + re.escape(class_name) + r"\b[^{;]*\{", text)
-    if not m:
-        return None
-    start = m.end() - 1
-    depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start : i + 1]
-    return None
+def declaration(text: str, interface: str):
+    """Select the qualified definition and only its adjacent binding annotations."""
+    token = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|'
+                       r'\bnamespace\s+(\w+(?:\s*::\s*\w+)*)\s*\{|'
+                       r'\b(?:class|struct)\s+(\w+)\b[^;{}]*\{|[{}]')
+    scope = []
+    start = depth = None
+    for m in token.finditer(text):
+        if m[0] == '}':
+            if start is not None and depth == len(scope):
+                tail = re.match(r'(?:\s*;|\s*CA_BIND_(?:INSTANTIATE|SKIP|INJECT)\s*\([^\n]*\))*',
+                                text[m.end():])
+                return text[start:m.end()], tail[0]
+            if scope:
+                scope.pop()
+        elif m[0].endswith('{'):
+            name = re.sub(r'\s+', '', m[1]) if m[1] else m[2]
+            if m[2] and '::'.join([n for n in scope if n] + [name]) == interface:
+                start, depth = m.end()-1, len(scope)+1
+            scope.append(name)
+    raise LookupError(interface)
 
 
 def header_methods(repo: Path, interface: str):
@@ -139,11 +145,8 @@ def header_methods(repo: Path, interface: str):
     if not path.is_file():
         raise FileNotFoundError(str(path))
     text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
-    body = class_body(text, short_of(interface))
-    if body is None:
-        raise LookupError(interface)
-    # 显式实例化声明可能写在类体后面：整文件扫一遍（宏是文本标记）。
-    instantiated = set(re.findall(r"CA_BIND_INSTANTIATE\s*\(\s*(\w+)\s*,", text))
+    body, tail = declaration(text, interface)
+    instantiated = set(re.findall(r"CA_BIND_INSTANTIATE\s*\(\s*(\w+)\s*,", body + tail))
     inner = body.strip()
     if inner.startswith("{"):
         inner = inner[1:]
@@ -203,8 +206,8 @@ def header_skips(repo: Path, interface: str) -> dict[str, str]:
     path = repo / header_of(interface)
     if not path.is_file():
         return {}
-    body = class_body(strip_comments(path.read_text(encoding="utf-8", errors="replace")), short_of(interface))
-    return {match.group(1): match.group(2) for match in SKIP_RE.finditer(body)}
+    body, tail = declaration(strip_comments(path.read_text(encoding="utf-8", errors="replace")), interface)
+    return {match.group(1): match.group(2) for match in SKIP_RE.finditer(body + tail)}
 
 
 def table_rows(audit: Path):

@@ -1147,7 +1147,9 @@ python Tools/CodeGen/check_bindable_audit.py
 CodeGen.exe <头文件> --list-bind-interfaces -ICACore/header -ITools/CodeGen/clang_shim -xc++
 ```
 
-从主头实际的 `CA_BIND` 形状收集 `<短名>=<完整限定名>`，按**完整限定名**去重后以重复的
+构建使用同一次声明扫描的详细形式 `--list-bind-origins`，把限定名、声明行、方向与默认构造资格记入 `binding-origins.json`。来源和登记段由 `binding_inputs.py` 提供，未登记的夹具必须显式声明。检查器按头和限定名对照两份锁、登记分片、方法签名、实际表与托管成员。合成构造必须同时满足声明资格、工厂槽记录与强句柄返回。普通同名方法依然核验实际调用。
+
+简式命令从主头实际的 `CA_BIND` 形状收集 `<短名>=<完整限定名>`，按**完整限定名**去重后以重复的
 `--known-interface <短名>=<完整限定名>` 传给正式 `--emit-binding`。清单只用于类型投影与诊断，
 不会让未在主头标注的接口额外生成产物。同短名不同命名空间是合法的（`ns1::Device`/`ns2::Device`
 各自成面）；**映射后**两个不同 C++ 类型得到同一 C# 全名时构建失败并点名双方。

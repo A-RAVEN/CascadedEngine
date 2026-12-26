@@ -27,6 +27,9 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
+from collections import Counter
+from binding_identity import check_product, index_package, method_name, valid_factory
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 EXPECTED_FILE = HERE / "BindableShapes.expected.txt"
@@ -187,13 +190,12 @@ def strip_inline_bodies(inner: str) -> str:
             return inner
 
 
-def reverse_bound_method_names(header: Path, interface: str) -> list[str]:
+def reverse_bound_method_names(source: str, interface: str) -> list[str]:
     """反向接口里"被绑定虚方法"的名字（按声明顺序，跳过 CA_BIND_SKIP）。
 
     口径与生成器一致：只算 public 段里的 virtual 方法（析构不算）；CA_BIND_SKIP 跳过。
     """
-    text = strip_comments(header.read_text(encoding="utf-8", errors="replace"))
-    body = class_body(text, interface)
+    body = class_body(strip_comments(source), interface)
     if body is None:
         return []
     skips = {match.group(1) for match in SKIP_RE.finditer(body)}
@@ -232,7 +234,7 @@ def find_abstract_base(text: str, short: str) -> dict | None:
     return None
 
 
-def check_reverse_base(product_dir: Path) -> tuple[int, list[str]]:
+def check_reverse_base(product_dir: Path, index) -> tuple[int, list[str]]:
     """反向公开抽象基类的干净形状（design D9 / csharp-bindings 的 check_reverse_base）。
 
     递归 glob 扫产物目录下所有 `.Bindings.cs`（夹具在子目录里也要扫到），只看带反向类别标记的。
@@ -278,18 +280,14 @@ def check_reverse_base(product_dir: Path) -> tuple[int, list[str]]:
         if not product.is_file():
             problems.append(f"  {short}（反向产物）：缺成对的 {linear}.Bindings.cpp（代理没生成）")
             continue
-        header = resolve_interface_header(product.read_text(encoding="utf-8", errors="replace"))
-        if header is None:
-            problems.append(f"  {short}（反向基类）：解析不到接口头，算不出被绑定虚方法数")
-            continue
-        expected_names = reverse_bound_method_names(header, short)
+        expected_names = reverse_bound_method_names(index[linear].source(), short)
         if abstract_methods != expected_names:
             problems.append(f"  {short}（反向基类）：abstract 方法 {abstract_methods} 与被绑定虚方法 "
                             f"{expected_names} 不自洽（顺序也要一致）")
     return hits, problems
 
 
-def check_reverse_alignment(product_dir: Path) -> list[str]:
+def check_reverse_alignment(product_dir: Path, index) -> list[str]:
     """反向产物两侧对齐：C++ 代理覆写的虚方法 vs C# 抽象基类的 abstract 方法（同序同名）。
 
     正向对齐判的是"Api_v2 槽 ↔ delegate* 字段"；反向没有函数表字段，替而判"代理 override ↔
@@ -319,11 +317,7 @@ def check_reverse_alignment(product_dir: Path) -> list[str]:
             if "~" in match.group(0):
                 continue
             proxy_methods.append(match.group(1))
-        header = resolve_interface_header(cpp_text)
-        skips: set[str] = set()
-        if header is not None:
-            header_text = strip_comments(header.read_text(encoding="utf-8", errors="replace"))
-            skips = set(re.findall(r"CA_BIND_SKIP\s*\(\s*(\w+)\s*,", header_text))
+        skips = set(SKIP_RE.findall(declaration(index[linear])))
         bound_proxy_methods = [name for name in proxy_methods if name not in skips]
         if bound_proxy_methods != abstract_methods:
             problems.append(f"  {short}（反向对齐）：C++ 代理覆写 {bound_proxy_methods} / "
@@ -331,7 +325,7 @@ def check_reverse_alignment(product_dir: Path) -> list[str]:
     return problems
 
 
-def check_reverse_stubs(product_dir: Path) -> list[str]:
+def check_reverse_stubs(product_dir: Path, index) -> list[str]:
     """反向代理的非空体判据（design D9：反向用行为判据，不用 `object->` 结构判据）。
 
     这里只判"结构不空"：代理存在、每个 override 体里真的调了函数指针槽（跳过的方法允许抛
@@ -342,8 +336,13 @@ def check_reverse_stubs(product_dir: Path) -> list[str]:
     for product in sorted(product_dir.glob("*.Bindings.cpp")):
         if not is_reverse_product(product):
             continue
-        short = split_linear(product.name[: -len(".Bindings.cpp")])[1]
-        text = product.read_text(encoding="utf-8", errors="replace")
+        ident = index[product.name.removesuffix(".Bindings.cpp")]
+        short = ident.owner
+        text = strip_comments(product.read_text(encoding="utf-8", errors="replace"))
+        for slot in ident.slots.values():
+            if slot.state == "live" and not slot.signature.startswith("@") and not re.search(
+                    rf"\bm_slots\.{re.escape(slot.name)}\s*\(\s*m_user\b", text):
+                problems.append(f"  {short}::{slot.name}：反向代理未调用对应槽")
         if "Proxy final : public" not in text:
             problems.append(f"  {short}（反向代理）：产物里没有代理类")
             continue
@@ -352,9 +351,11 @@ def check_reverse_stubs(product_dir: Path) -> list[str]:
             if "~" in match.group(0):
                 continue   # 析构不是接口方法（它的 releaseUser 另外单独判）
             name = match.group(1)
-            body = text[match.end():]
-            end = body.find("\n    }")
-            body = body[: end if end >= 0 else len(body)]
+            body = text[match.end():match_bracket(text, match.end()-1, "{", "}")]
+            expected = {s.name for s in ident.slots.values() if s.state == "live" and method_name(s) == name}
+            actual = set(re.findall(r"\bm_slots\.(\w+)\s*\(\s*m_user\b", body))
+            if actual != expected:
+                problems.append(f"  {short}::{name}：反向代理槽错配 {sorted(actual)} / {sorted(expected)}")
             if "m_slots." not in body and "ReverseBindingError" not in body:
                 problems.append(f"  {short}::{name}：代理方法体没有调用函数指针槽（空体/桩）")
         if "release(m_user)" not in text:
@@ -724,8 +725,7 @@ SHARED_TYPES_ALLOW_ULONG = {"GPUBufferDescriptor", "NativeResourceRef", "PassLik
 
 
 REQUIRED_FIXTURE_INTERFACES = {
-    # 本 change 新加的夹具接口（任务 4.1）：它们必须仍被 `BindableShapes*.h` 规则识别为夹具，
-    # 不能被误当成"真实接口"去要求 IDisposable 表面与桩判据。
+    # 正向及预期拒绝的 conformance 输入均须保留。
     "IBindFoundation",
     "IBindRenderResource",
     "IBindRenderResourceAlt",
@@ -744,11 +744,15 @@ REQUIRED_FIXTURE_INTERFACES = {
 }
 
 
-def check_fixture_recognition() -> list[str]:
-    """确认 `BindableShapes.Render*.h` 都被现有 `BindableShapes*.h` 规则识别为夹具（任务 4.1）。"""
-    fixtures = fixture_interface_names()
-    return [f"  夹具识别：{name} 没有被 BindableShapes*.h 规则收进夹具集合"
-            for name in sorted(REQUIRED_FIXTURE_INTERFACES - fixtures)]
+def check_fixture_recognition(index) -> list[str]:
+    fixtures = {i.owner for i in index.values() if i.scope == "fixture"}
+    # Negative controls have no generated products. Check their declarations separately.
+    for header in HERE.glob("BindableShapes.RenderReject*.h"):
+        source = strip_comments(header.read_text("utf8"))
+        if re.search(r"namespace\s+ca_bind_fixture\b", source):
+            fixtures.update("ca_bind_fixture::" + n for n in CA_BIND_CLASS_RE.findall(source))
+    return [f"  夹具识别：缺 {n}" for n in sorted(REQUIRED_FIXTURE_INTERFACES)
+            if "ca_bind_fixture::" + n not in fixtures]
 
 
 def check_shared_qualified_names(product_dir: Path) -> list[str]:
@@ -853,8 +857,8 @@ def check_native_shapes(product_dir: Path) -> list[str]:
     每加一条能力（2.2 / 2.3 / 2.4 / 3.x），这里就加对应的逐字行 —— 判据先红后绿。
     """
     problems: list[str] = []
-    cpp_path = product_by_interface(product_dir, "IBindNativeShape", ".Bindings.cpp")
-    cs_path = product_by_interface(product_dir, "IBindNativeShape", ".Bindings.cs")
+    cpp_path = fixture_product(product_dir, "IBindNativeShape", ".Bindings.cpp")
+    cs_path = fixture_product(product_dir, "IBindNativeShape", ".Bindings.cs")
     if cpp_path is None:
         problems.append("  IBindNativeShape：缺 <限定名线形>.Bindings.cpp")
         return problems
@@ -1012,7 +1016,7 @@ def check_native_shapes(product_dir: Path) -> list[str]:
             problems.append(f"  BindNativeObject：托管表面里没有 `{line}`")
     # 3.3：注入钩子必须进注入片段（`<接口>.inject.part`，装配侧按这行核对；
     # 有注入没钩子在生成期已经拒绝）。
-    inject_part = product_by_interface(product_dir, "IBindNativeShape", ".inject.part")
+    inject_part = fixture_product(product_dir, "IBindNativeShape", ".inject.part")
     if inject_part is None:
         problems.append("  参数注入：缺 <限定名线形>.inject.part（钩子声明没有进注入片段）")
     else:
@@ -1162,11 +1166,8 @@ def check_foundation_surface(product_dir: Path) -> list[str]:
     return problems
 
 THUNK_ANCHOR_RE = re.compile(r"static\s+([^\n(]+?)\s+(\w+)_thunk_(\w+)\s*\(")
-CALL_RE = re.compile(r"object\s*->\s*(\w+)\s*\(")
 VIRTUAL_RE = re.compile(r"virtual\s+([^;(){]+?)\s+(\w+)\s*\(", re.S)
-INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
-# 夹具识别：`BindableShapes*.h` 里的 `CA_BIND(编号)` 或 `CA_BIND()` 都要认出来 —— 只认空括号
-# 会把带号夹具（render-interface-merge 任务 1.1 的编号 8/9）当成真实接口，桩判据立刻红。
+# Expected rejection headers are checked for presence, never used to grant exemptions.
 CA_BIND_CLASS_RE = re.compile(r"CA_BIND\s*\([^)]*\)\s*class\s+(\w+)", re.S)
 
 
@@ -1252,19 +1253,73 @@ def checked_raster_transfer(interface: str, member: str, body: str) -> bool:
     return code.count('GraphRecordTransfer::Append(') == 1 and commit in code[decoded.end():]
 
 
-def thunk_is_stub(body: str, projected_void: bool) -> bool:
-    """函数体里没有真正调用实现，就算桩。四条口径见 design D2。"""
-    code = strip_comments(body)
-    # ③ 排除 decltype / sizeof / noexcept 上下文与 (void) 前缀丢弃结果
-    if re.search(r"\(\s*void\s*\)\s*object\s*->", code):
-        return True
-    code = re.sub(r"\b(?:decltype|sizeof|noexcept)\s*\([^()]*\)", "", code)
-    if not CALL_RE.search(code):
-        return True
-    if projected_void:
+def forwarded_arguments(arguments, params):
+    """Check argument positions and preserve scalar overload selection."""
+    if not params:
+        return not arguments.strip()
+    if any("function<" in p["type"] for p in params):
+        return True  # callback lambdas contain nested comma-separated declarations
+    actual = re.split(r',\s*', arguments.strip())
+    if len(actual) != len(params):
         return False
-    # ④ 非 void 投影：调用的结果必须被用（出现在 return 里、或被赋给命名变量）
-    return not re.search(r"\breturn\b|[^=!<>+\-*/%&|^]=[^=]", code)
+    for arg, param in zip(actual, params):
+        name = param["name"]
+        if param["passing"] in ("length", "inject") or "CAInject__" in arg:
+            continue
+        kind = re.sub(r'\bconst\b|[&\s]', '', param["type"])
+        if re.fullmatch(r"(?:u?int(?:8|16|32|64)_t|int|float|double|unsignedint)", kind):
+            if arg not in (name, '*' + name):
+                return False
+        elif not re.search(rf"\b{re.escape(name)}(?:Cpp|Shared|Values?|Text|Handle|Bytes|Hash)?\b", arg):
+            return False
+    return True
+
+
+def calls_implementation(body, slot, projected_void, params=None):
+    """Check the generated calling forms, including captured and converted results."""
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', strip_comments(body))
+    target = re.escape(method_name(slot))
+    call = rf"(?:object\s*->\s*|{re.escape(slot.owner)}::){target}\s*(?:<[^;()]*>)?\("
+    for match in re.finditer(call, code):
+        # Ignore unreachable text after an unconditional return in this block.
+        block = re.split('[{}]', code[:match.start()])[-1]
+        if re.search(r'(?:^|;)\s*return\b[^;]*;', block):
+            continue
+        before = block.rsplit(';', 1)[-1]
+        if re.search(r"\b(?:decltype|sizeof|noexcept)\s*\(|\(\s*void\s*\)", before):
+            continue
+        end = match_bracket(code, match.end() - 1, "(", ")")
+        if end < 0 or (params is not None and not forwarded_arguments(code[match.end():end], params)):
+            continue
+        if projected_void:
+            return True
+        prefix = re.sub(r"\s+", "", before)
+        suffix = re.sub(r"\s+", "", code[end+1:].split(';', 1)[0])
+        if prefix == "return" and suffix in ("", "?1:0"):
+            return True
+        if re.fullmatch(r"return(?:static|reinterpret)_cast<[^<>]+>\(", prefix) and suffix in (")", ".size())"):
+            return True
+        if (re.fullmatch(r"return\w+_register\w+Handle\(self,(?:std::\w+|static_cast)<[^<>]+>\(", prefix)
+                and suffix == '),"")'):
+            return True
+        assigned = re.search(r"\b(\w+)\s*=\s*$", before)
+        if assigned and not suffix:
+            # A captured return is consumed by a record conversion or by the
+            # strong handle registry. No intervening assignment or shadow scope.
+            result = re.escape(assigned[1])
+            owner = re.escape(python_linear(slot.owner))
+            rest = re.sub(r"\s+", "", code[end+1:])
+            conversion = rf";return{owner}_toC_\w+\({result}\);"
+            guard = (rf"if\(!{result}\)\{{{owner}_setError\(self,{owner}_ERROR_NULL_POINTER,"
+                     r'""\);return0u;\}')
+            handle = (rf";{guard}return{owner}_registerStrongHandle\(self,"
+                      rf'std::shared_ptr<void>\({result}\),""\);')
+            if re.match(conversion + "|" + handle, rest):
+                return True
+        # Callback registration returns the bridge token, not the void setter's result.
+        if slot.signature.endswith(" -> void") and re.search(r"\breturn registration;", code[end:]):
+            return True
+    return False
 
 
 def split_linear(name: str) -> tuple[str, str]:
@@ -1294,10 +1349,9 @@ def csharp_constant_suffix(qualified: str) -> str:
     return (namespace + "__" if namespace else "") + bare + "InterfaceId"
 
 
-def interface_of(path: Path) -> str:
-    """产物文件名是限定名线形（本批 D6），接口身份取末尾短名。"""
-    linear = path.name[: -len(".Bindings.cpp")]
-    return split_linear(linear)[1]
+def fixture_product(directory, interface, suffix):
+    path = directory / ("ca_bind_fixture__" + interface + suffix)
+    return path if path.is_file() else None
 
 
 def product_by_interface(product_dir: Path, interface: str, suffix: str) -> Path | None:
@@ -1307,42 +1361,8 @@ def product_by_interface(product_dir: Path, interface: str, suffix: str) -> Path
     return matches[0] if len(matches) == 1 else None
 
 
-def product_linear_name(product_dir: Path, interface: str, suffix: str) -> str:
-    path = product_by_interface(product_dir, interface, suffix)
-    return path.name[: -len(suffix)] if path is not None else interface
-
-
-def fixture_interface_names() -> set[str]:
-    names: set[str] = set()
-    for header in sorted(HERE.glob("BindableShapes*.h")):
-        names.update(CA_BIND_CLASS_RE.findall(strip_comments(
-            header.read_text(encoding="utf-8", errors="replace"))))
-    return names
-
-
-def header_declarations(header: Path) -> dict[str, str]:
-    """{方法名: 实现的返回类型拼写}。用于判定"投影成 void、实现却返回非 void"。"""
-    text = strip_comments(header.read_text(encoding="utf-8", errors="replace"))
-    return {name: " ".join(ret.split()) for ret, name in VIRTUAL_RE.findall(text)}
-
-
-def resolve_interface_header(product_text: str) -> Path | None:
-    match = INCLUDE_RE.search(product_text)
-    if not match:
-        return None
-    name = match.group(1)
-    local = HERE / name
-    if local.is_file():
-        return local
-    # Search source trees only. Live editor builds create and remove intermediate
-    # directories under tmp while this audit is running.
-    for root in sorted(REPO.iterdir()):
-        if not root.is_dir() or root.name.startswith(".") or root.name in {"tmp", "out"}:
-            continue
-        for candidate in sorted(root.rglob(name)):
-            if candidate.is_file():
-                return candidate
-    return None
+def declaration(ident):
+    return class_body(strip_comments(ident.source()), ident.owner.split("::")[-1]) or ""
 
 
 def is_self_return(interface: str, declared: str, body: str) -> bool:
@@ -1385,16 +1405,10 @@ def self_test_self_return_exemption() -> int:
     return 1 if problems else 0
 
 
-def check_stubs(product_dir: Path) -> tuple[int, int, int, list[str], list[str], list[str], list[str]]:
+def check_stubs(product_dir: Path, index) -> tuple[int, int, int, list[str], list[str], list[str], list[str]]:
     """返回（真实接口数, 夹具接口数, 夹具桩数, 真实接口问题, 丢返回值问题, 结构问题, 夹具丢返回值问题）。"""
-    fixtures = fixture_interface_names()
-    products = [path for path in sorted(product_dir.glob("*.Bindings.cpp"))
-                if not is_registry_product(path)]
-    # 反向产物（C# 实现 C++）没有 thunk / Api_v2 方法槽：它走 check_reverse_stubs 的替代判据
-    # （代理方法体非空 + 析构调 releaseUser），不进"正向 thunk 桩"这条判据（design D9）。
-    products = [path for path in products if not is_reverse_product(path)]
-    real_paths = [path for path in products if interface_of(path) not in fixtures]
-    real_names = {interface_of(path) for path in real_paths}
+    products = [stem for stem, i in index.items() if i.direction == "forward"]
+    real_names = {stem for stem in products if index[stem].scope == "host"}
 
     real_problems: list[str] = []
     dropped_problems: list[str] = []
@@ -1402,58 +1416,59 @@ def check_stubs(product_dir: Path) -> tuple[int, int, int, list[str], list[str],
     structure_problems: list[str] = []
     fixture_stubs = 0
 
-    for path in products:
-        interface = interface_of(path)
-        is_real = interface in real_names
-        text = path.read_text(encoding="utf-8", errors="replace")
+    for stem in products:
+        ident = index[stem]
+        path = product_dir / (stem + ".Bindings.cpp")
+        interface = ident.owner
+        is_real = stem in real_names
+        text = path.read_text(encoding="utf-8")
         members = table_members(text)
-        thunks = extract_thunks(text)
-        header = resolve_interface_header(text)
-        declarations = header_declarations(header) if header else {}
+        model = json.loads((product_dir / (stem + ".binding-model.json")).read_bytes())
+        parameters = {m["signature"]: m["parameters"] for m in model["methods"]}
+        thunks = extract_thunks(strip_comments(text))
         if STRUCT_RE.search(strip_comments(text)) is None:
             # 区分"表缺失"与"表在、但这个方法不值得进表"：两段式字符串返回与整段
             # CA_BIND_SKIP 的接口表里本来就可以一个方法槽都没有（表头与两个错误通道槽还在）。
             structure_problems.append(f"  {interface}：产物里找不到 <接口>Api_v2 的函数表")
             continue
         for member in members:
+            slot = ident.slots[member]
+            if slot.state != "live":
+                continue
+            if slot.signature == "@Create":
+                if not ident.factory or not valid_factory(interface, text):
+                    structure_problems.append(f"  {interface}::{member}：合成构造或登记句柄返回错误")
+                continue
             if member not in thunks:
-                # 两段式伴生的两个槽（`<方法>Len` / `Copy<方法>`，以及本批 1.6/D13 的
-                # `<方法>Count` / `Copy<方法>`）没有 thunk —— 它们的实现体直接调接口方法。
-                # 按命名认它们；"真方法漏了 thunk"由 check_coverage 对着期望文件抓。
-                is_two_step = (member.endswith("Len") or member.startswith("Copy")
-                               or member.endswith("Count"))
-                if is_two_step:
-                    continue
-                structure_problems.append(
-                    f"  {interface}::{member}：函数表里有这个槽，产物里却没有对应的 thunk")
+                # Two-step string/container slots directly implement the export.
+                target = method_name(slot)
+                export = re.search(rf'\b{stem}__{member}\([^;{{]*\)\s*\{{', text)
+                if export and member in (target+"Len", target+"Count", "Copy"+target):
+                    body = text[export.end():match_bracket(text, export.end()-1, "{", "}")]
+                    if calls_implementation(body, slot, member.startswith("Copy")):
+                        continue
+                    helper = stem + "_call_" + target
+                    decl = re.search(rf"\b{helper}\([^;{{]*\)\s*\{{", text)
+                    if decl and re.search(rf"=\s*{helper}\(", strip_comments(body)):
+                        inner = text[decl.end():match_bracket(text, decl.end()-1, "{", "}")]
+                        if calls_implementation(inner, slot, False):
+                            continue
+                structure_problems.append(f"  {interface}::{member}：缺 thunk 或伴生调用")
                 continue
             projected, body = thunks[member]
             projected_void = projected == "void"
-            if projected_void and checked_raster_transfer(path.name.removesuffix(".Bindings.cpp").replace("__", "::"),
-                                                         member, body):
+            if projected_void and checked_raster_transfer(interface, member, body):
                 continue
-            # `Create` 是工厂槽：它的 thunk 就是 `new <类>()`（没有 `object->` 调用），
-            # 按"桩"判会误报（实测 `GPUGraph::Create：thunk 体内没有真正调用实现（桩）`）。
-            if thunk_is_stub(body, projected_void) and member != "Create":
+            if not calls_implementation(body, slot, projected_void, parameters[slot.signature]):
                 if is_real:
-                    real_problems.append(f"  {interface}::{member}：thunk 体内没有真正调用实现（桩）")
+                    real_problems.append(f"  {interface}::{member}：未转发对应声明或未使用结果（桩）")
                 else:
                     fixture_stubs += 1
                 continue
-            # 独立红条件（design D2 第 4 条）：投影成 void，而实现返回的不是 void ⇒ 调了但丢结果
-            if projected_void and member in declarations and declarations[member] != "void":
-                if is_self_return(path.name.removesuffix(".Bindings.cpp").replace("__", "::"), declarations[member], body):
-                    # 返回本类引用的链式方法：C ABI 就是 void（托管侧返回 this），不算丢返回值。
-                    continue
-                if is_real:
-                    dropped_problems.append(
-                        f"  {interface}::{member}：投影成 void，但实现返回 {declarations[member]}"
-                        f" —— 调用了却把返回值丢掉")
-                else:
-                    # 夹具也判（任务 2.2）：自返回链式方法在豁免规则生效前会落进这里；豁免实现后 0 处。
-                    fixture_dropped.append(
-                        f"  {interface}::{member}：投影成 void，但实现返回 {declarations[member]}"
-                        f" —— 调用了却把返回值丢掉（夹具）")
+            declared = slot.signature.rsplit(" -> ", 1)[-1]
+            if projected_void and declared != "void" and not is_self_return(interface, declared, body):
+                (dropped_problems if is_real else fixture_dropped).append(
+                    f"  {interface}::{member}：投影成 void，丢掉返回值 {declared}")
 
     return len(real_names), len(products) - len(real_names), fixture_stubs, \
         real_problems, dropped_problems, structure_problems, fixture_dropped
@@ -1486,11 +1501,11 @@ def check_coverage(product_dir: Path, signatures: list[tuple[str, str]]) -> list
                 companion = is_companion(short)
             if companion:
                 continue
-            expected_by_interface.setdefault(row, set()).add(symbol)
+            expected_by_interface.setdefault(symbol.rsplit("__", 1)[0], set()).add(symbol)
 
     for interface, expected_names in sorted(expected_by_interface.items()):
-        path = product_by_interface(product_dir, interface, ".Bindings.cpp")
-        if path is None:
+        path = product_dir / f"{interface}.Bindings.cpp"
+        if not path.is_file():
             problems.append(f"  {interface}：期望文件里列了 {len(expected_names)} 个方法，但产物文件不存在")
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -1562,7 +1577,7 @@ def check_copy_overloads(product_dir, interface, cs, surface, slots, members, pr
         problems.append(f"  {interface}: copied span projections differ: {actual} expected {expected}")
 
 
-def check_alignment(product_dir: Path) -> list[str]:
+def check_alignment(product_dir: Path, index=None) -> list[str]:
     """C++ 侧与 C# 侧的对齐，分两层判（任务 1.3 + 5.1）。
 
     **第一层（native 字段层）**：实际 C++ 函数表的方法名与顺序 vs `internal` 类里的
@@ -1664,14 +1679,14 @@ def check_alignment(product_dir: Path) -> list[str]:
 
     # ---- 第二层：托管表面（只判有对应 `.Bindings.cpp` 的接口；共享公开值类型走独立判据，
     # 见 check_shared_value_types —— 任务 4.1 的顺序前提）----
-    fixtures = fixture_interface_names()
+    fixtures = {k for k, v in (index or {}).items() if v.scope == "fixture"}
     interface_stems = set(cpp_pairs) | {path.name[: -len(".Bindings.cpp")]
                                         for path in product_dir.glob("*.Bindings.cpp")
                                         if not is_registry_product(path)
                                         and not is_reverse_product(path)}
     for interface in sorted(interface_stems):
         short = split_linear(interface)[1]
-        if short in fixtures:
+        if interface in fixtures:
             continue
         path = product_dir / f"{interface}.Bindings.cs"
         if not path.is_file():
@@ -1692,43 +1707,46 @@ def check_alignment(product_dir: Path) -> list[str]:
             problems.append(f"  {interface}（表面层）：表面类不许是 static（它要有实例状态）")
         if "abstract" in modifiers:
             problems.append(f"  {interface}（表面层）：表面类不许是 abstract（空壳类不算通过）")
-        members = projected_members(short, surface, problems)
+        members = projected_members(interface, surface, problems)
         skip = two_step_bases.get(interface, set())
-        members = [name for name in members if name not in skip]
+        if index is None:
+            members = [name for name in members if name not in skip]
         expected = cpp_pairs.get(interface, [])
         check_copy_overloads(product_dir, interface, cs, surface["body"], expected, members, problems)
-        if short in NATIVE_INTERFACES:
-            # 原生四类的函数表名带重载后缀（`SetImage_2`）与实例化形态（`SetValue_float3`）：
-            # 都归一到表面里的同名成员再比**多重集**（重载/实例化的顺序不是契约，个数是）。
-            base_names = sorted(set(members), key=len, reverse=True)
-            normalized = []
-            seen_two_step: set[str] = set()
-            for name in expected:
-                # 两段式伴生槽（`<方法>Len` / `<方法>Count` / `Copy<方法>`）与主方法合成**一个**成员：
-                # 它们在 C# 表面就是同一个方法（`GetPassIndices()` / `GetName()` 等）。
-                two_step_base = None
-                if name.endswith("Len") and name[:-3] in base_names:
-                    two_step_base = name[:-3]
-                elif name.endswith("Count") and name[:-5] in base_names:
-                    two_step_base = name[:-5]
-                elif name.startswith("Copy") and name[4:] in base_names:
-                    two_step_base = name[4:]
-                if two_step_base is not None:
-                    if two_step_base in seen_two_step:
-                        continue
-                    seen_two_step.add(two_step_base)
-                base = two_step_base or next(
-                    (candidate for candidate in base_names
-                     if name == candidate or name.startswith(candidate + "_")), name)
-                normalized.append(base)
-            if sorted(normalized) == sorted(members):
+        if index:
+            ident = index[interface]
+            # Resolve overloads and two-step slots by locked declaration, not by name prefix.
+            methods = list(ident.methods().values())
+            if ident.factory:
+                methods.append("Create")
+            if sorted(members) != sorted(methods):
+                problems.append(f"  {ident.owner}：声明与托管表面不符 {methods} / {members}")
                 continue
-            only_expected = [name for name in normalized if name not in members]
-            only_actual = [name for name in members if name not in normalized]
-            problems.append(f"  {interface}（表面层）：C++ 多 {only_expected or '无'}，"
-                            f"C# 表面多 {only_actual or '无'}（归一后 C++ {sorted(normalized)} / "
-                            f"C# {sorted(members)}）")
-            continue
+            if ident.factory:
+                # A static surface factory precedes ordinary members. Its ABI position
+                # was already verified against both physical tables.
+                members.remove("Create")
+                expected = [name for name in expected if name != "Create"]
+            members = [name for name in members if name not in skip]
+            signatures = dict.fromkeys(ident.slots[name].signature for name in expected)
+            by_signature = ident.methods()
+            projected = [by_signature[sig] for sig in signatures]
+            if projected != expected:
+                # Overload suffixes are assigned in ABI order, independently of source order.
+                if sorted(projected) == sorted(members):
+                    continue
+                expected = projected
+        else:
+            # Standalone alignment (no package/registration) still checks the actual
+            # physical table above. Recover source method names from the paired model.
+            model = product_dir / (interface + ".binding-model.json")
+            if model.is_file():
+                methods = json.loads(model.read_bytes())["methods"]
+                names = {s["name"]: m["signature"].split("(", 1)[0].rsplit("::", 1)[-1].split("<")[0]
+                         for m in methods for s in m["slots"]}
+                expected = [names.get(slot, slot) for slot in expected]
+                if sorted(members) == sorted(expected):
+                    continue
         if members == expected:
             continue
         only_expected = [name for name in expected if name not in members]
@@ -1780,9 +1798,9 @@ TYPE_DECL_RE = re.compile(
 PUBLIC_MEMBER_RE = re.compile(r"^[ \t]{8}public\s+[^=;{}]*?\b(\w+)\s*\(", re.M)
 
 
-def projected_members(interface, surface, problems):
+def projected_members(stem, surface, problems):
     members = [name for name in PUBLIC_MEMBER_RE.findall(surface["body"]) if name != "Dispose"]
-    if interface == "GPUGraph":
+    if stem == "graphics_backend__GPUGraph":
         # These slots must exist but may only be used inside the scoped Span bridge.
         for result, name in (("IntPtr", "ReserveShaderUpload"), ("void", "FinishShaderUpload")):
             if name in members or len(re.findall(rf"\binternal {result} {name}\(", surface["body"])) != 1:
@@ -1793,7 +1811,7 @@ def projected_members(interface, surface, problems):
 
 
 def class_body(text: str, class_name: str) -> str | None:
-    """按类名切出类体（`header_declarations` 是按整个文件扫的，跨接口会串）。"""
+    """从对应声明行起提取类体。"""
     match = re.search(r"class\s+" + re.escape(class_name) + r"\b[^\n{]*\n?[ \t]*\{", text)
     if not match:
         return None
@@ -1873,7 +1891,7 @@ def public_ulong_problems(interface: str, block: dict,
     return problems
 
 
-def check_surface(product_dir: Path) -> list[str]:
+def check_surface(product_dir: Path, index) -> list[str]:
     """托管表面判据（任务 5.2 / 5.6）。
 
     三条口径：
@@ -1900,16 +1918,10 @@ def check_surface(product_dir: Path) -> list[str]:
         # 表面 `ulong` 判据的标量豁免（csharp-resource-asset-foundation）：接口头里字面写成
         # `uint64_t <名>` 的参数是显式标量转移，不是投影层发出来的原生句柄。只在**该接口自己的头**
         # 里找，不跨接口放行；句柄形态（`shared_ptr` 参数）没有这个字面拼写，照旧判红。
-        scalar_uint64_params: set[str] = set()
-        returns: set[str] = set()
-        product_for_header = path.with_name(f"{linear}.Bindings.cpp")
-        if product_for_header.is_file():
-            header_for_exemption = resolve_interface_header(
-                product_for_header.read_text(encoding="utf-8", errors="replace"))
-            if header_for_exemption is not None:
-                source = strip_comments(header_for_exemption.read_text(encoding="utf-8", errors="replace"))
-                scalar_uint64_params = set(re.findall(r"\buint64_t\s+(\w+)\s*[,)]", source))
-                returns = scalar_returns(class_body(source, interface) or "")
+        ident = index[linear]
+        body = declaration(ident)
+        scalar_uint64_params = set(re.findall(r"\buint64_t\s+(\w+)\s*[,)]", body))
+        returns = scalar_returns(body)
         blocks = type_blocks(text)
         public_blocks = [block for block in blocks if block["visibility"] == "public"]
         if not public_blocks:
@@ -1933,52 +1945,46 @@ def check_surface(product_dir: Path) -> list[str]:
             problems.append(f"  {interface}：没有 `public sealed class {interface}Exception`")
         elif "Code" not in exceptions[0]["body"]:
             problems.append(f"  {interface}：{interface}Exception 里没有 `Code`")
-        members = projected_members(interface, surface, problems)
-        # 成员数只在**真实接口**上判：夹具是「C++ → C ABI」那张表的 conformance 夹具，里面
-        # 有一半形状（容器、镜像结构体、回调）本来就不在本轮的托管映射表里，生成器会打印
-        # 「[托管表面] 跳过 …」并跳过它们（第二张矩阵的夹具由任务 5.7 另配）。
-        if interface in fixture_interface_names():
+        members = projected_members(linear, surface, problems)
+        if ident.scope == "fixture":
             continue
-        product = path.with_name(f"{linear}.Bindings.cpp")
-        if not product.is_file():
-            problems.append(f"  {interface}：找不到对应的 .Bindings.cpp，算不出期望的方法数")
+        if not body:
+            problems.append(f"  {ident.owner}：找不到声明")
             continue
-        header = resolve_interface_header(product.read_text(encoding="utf-8", errors="replace"))
-        if header is None:
-            problems.append(f"  {interface}：解析不到接口头，算不出期望的方法数")
-            continue
-        # 真实接口按头算；夹具（BindableShapes*.h）里一个文件装多个接口，同样按类体算
-        body = class_body(strip_comments(header.read_text(encoding="utf-8", errors="replace")), interface)
-        if body is None:
-            problems.append(f"  {interface}：接口头里找不到 `class {interface}`")
-            continue
-        expected = len(VIRTUAL_RE.findall(body)) - len(SKIP_RE.findall(body))
-        if interface in NATIVE_INTERFACES:
-            # 原生四类（csharp-native-direct-binding 2.2）：方法名会被重载后缀（`SetImage_2`）和
-            # 实例化形态（`SetValue_float3` / `SetValue_float`）加长，表面里则是同名重载 ⇒
-            # 计条数的旧公式不适用。这里判**名字级**：表面里出现的每个方法名都必须能在头里找到
-            # 同名公开声明（模板方法按 `CA_BIND_INSTANTIATE` 声明算一个名字）；头里声明的名字，
-            # 除被 `CA_BIND_SKIP` 排除的以外，都必须在表面里出现。
-            names = native_header_method_names(interface, body)
-            # `CA_BIND_SKIP` 写在类体之后（本批的接口头都这么写）：从**整份头文本**取名字。
-            skipped = set(re.findall(r"CA_BIND_SKIP\s*\(\s*(\w+)\s*,",
-                                     header.read_text(encoding="utf-8", errors="replace")))
-            # `Create` 是生成器给"带公开默认构造的非抽象类"发的工厂槽（csharp-bindings 主规范
-            # 要求），不是头里的方法：名字级判据放行它。
-            extra = sorted({name for name in members if name not in names and name != "Create"})
-            missing = sorted({name for name in names if name not in members and name not in skipped})
-            if extra:
-                problems.append(f"  {interface}：托管表面出现头里没有的方法 {extra}")
-            if missing:
-                problems.append(f"  {interface}：头里声明的方法没进托管表面 {missing}")
-            continue
-        if len(members) != expected:
-            problems.append(f"  {interface}：表面成员 {len(members)} 个，期望 {expected} 个"
-                            f"（纯虚 {len(VIRTUAL_RE.findall(body))} 条 − 排除 {len(SKIP_RE.findall(body))} 条）")
+        projected = Counter(ident.methods().values())
+        declared = set(projected)
+        static = re.findall(rf"\bpublic\s+static\s+{re.escape(interface)}\s+Create\s*\(\s*\)", surface["body"])
+        if len(static) != int(ident.factory):
+            problems.append(f"  {ident.owner}::Create：合成构造的静态身份或签名不符")
+        if ident.factory:
+            projected["Create"] += 1
+        expected = set(projected)
+        # The bridge projects each overload once and prepends a lease. Require
+        # matching argument types, names and order on the public instance methods.
+        for name, count in projected.items():
+            if count <= 1:
+                continue
+            params = rf"{re.escape(name)}\(([^\n()]*)\)"
+            bridge = re.findall(rf"public static [^\n;{{]+? {params}", text)
+            arguments = [args.partition(", ")[2] for args in bridge if args.startswith(interface + "Lease lease")]
+            public = re.findall(rf"public (?!static )[^\n;{{]+? {params}", surface["body"])
+            if not arguments or Counter(arguments) != Counter(public):
+                problems.append(f"  {ident.owner}::{name}：重载签名不符 {public} / {arguments}")
+        if set(members) != expected:
+            problems.append(f"  {ident.owner}：托管成员与声明不同 {sorted(set(members) ^ expected)}")
+        # Independently check source names, including skipped methods after the type.
+        source = strip_comments(ident.source())
+        scope = re.split(r"\bCA_BIND(?:_REVERSE)?\s*\(", source, maxsplit=1)[0]
+        skipped = set(SKIP_RE.findall(scope))
+        virtual = [n for _, n in VIRTUAL_RE.findall(body) if n not in skipped]
+        public = native_header_method_names(interface, body) - skipped
+        if public - declared or declared - public - set(virtual):
+            problems.append(f"  {ident.owner}：头与绑定成员不符 {sorted(public ^ declared)}")
+        if virtual and not public - set(virtual) and len(virtual) != len(ident.methods()):
+            problems.append(f"  {ident.owner}：虚方法 {virtual} 与投影数量不符")
     return problems
 
 
-NATIVE_INTERFACES = {"CRenderBackend", "GPUGraph", "ShaderStruct", "GPUTexture", "GPUBuffer"}
 NATIVE_METHOD_NAME_RE = re.compile(r"(\w+)\s*\(")
 
 
@@ -2040,7 +2046,7 @@ def check_surface_matrix(product_dir: Path) -> list[str]:
     ]
     problems: list[str] = []
     for row, interface, description, signature in rows:
-        path = product_by_interface(product_dir, interface, ".Bindings.cs")
+        path = fixture_product(product_dir, interface, ".Bindings.cs")
         if path is None:
             problems.append(f"  第二张矩阵 {row} 行（{description}）：缺 {interface}.Bindings.cs")
             continue
@@ -2244,7 +2250,7 @@ def main() -> int:
     parser.add_argument("--only", default=None,
                         help="只跑一条检查（反向产物的红绿要能独立跑）："
                              "reverse_base / reverse_alignment / reverse_stubs / surface / alignment / "
-                             "stubs / shared_value_types / error_codes / registry / coverage")
+                             "stubs / shared_value_types / error_codes / coverage")
     args = parser.parse_args()
     if args.self_test_exemption:
         return self_test_self_return_exemption()
@@ -2270,12 +2276,22 @@ def main() -> int:
               f"（这个退出码 2 与「发现桩」的退出码 1 是分开的）", file=sys.stderr)
         return 2
 
+    try:
+        index = index_package(product_dir)
+        for stem, ident in index.items():
+            check_product(product_dir, stem, ident)
+    except (ValueError, KeyError, OSError, TypeError, IndexError) as error:
+        print(f"绑定身份错误 {error}", file=sys.stderr)
+        return 1
+    print(f"声明 {len(index)} 个 / 反向 {sum(i.direction == 'reverse' for i in index.values())} 个 / "
+          f"物理槽 {sum(len(i.slots) for i in index.values())} 个")
+
     # ---- `--only <检查名>`（csharp-reverse-interface-binding 2.2）：单检查入口 ----
     # main 原来只有合并退出码，反向基类的红绿没法独立跑。单检查只打印自己那条，退出码仍按
     # "0 通过 / 1 有发现 / 2 判据自身失效"报。
     if args.only:
         if args.only == "reverse_base":
-            hits, problems = check_reverse_base(product_dir)
+            hits, problems = check_reverse_base(product_dir, index)
             print(f"扫描命中反向基类文件 {hits} 个")
             if hits < 1:
                 print("反向基类检查：一个反向产物都没扫到（空扫不恒真，判红）", file=sys.stderr)
@@ -2285,11 +2301,11 @@ def main() -> int:
             print(f"{args.only} 问题 {len(problems)} 处")
             return 1 if problems else 0
         single = {
-            "reverse_alignment": lambda: check_reverse_alignment(product_dir),
-            "reverse_stubs": lambda: check_reverse_stubs(product_dir),
-            "surface": lambda: check_surface(product_dir),
-            "alignment": lambda: check_alignment(product_dir),
-            "stubs": lambda: check_stubs(product_dir)[3] + check_stubs(product_dir)[5],
+            "reverse_alignment": lambda: check_reverse_alignment(product_dir, index),
+            "reverse_stubs": lambda: check_reverse_stubs(product_dir, index),
+            "surface": lambda: check_surface(product_dir, index),
+            "alignment": lambda: check_alignment(product_dir, index),
+            "stubs": lambda: [p for group in check_stubs(product_dir, index)[3:] for p in group],
             "shared_value_types": lambda: check_shared_value_types(product_dir),
             "error_codes": lambda: check_error_codes(product_dir),
             "coverage": lambda: check_coverage(product_dir, read_expected()[0]),
@@ -2331,7 +2347,7 @@ def main() -> int:
     if not generated:
         print(f"缺产物：{product_dir} 下没有 *.Bindings.cpp —— 生成器还没落地（红态）", file=sys.stderr)
         # 两侧对齐在这种状态下也要有个明确结论，不能因为提前返回就不说话（任务 1.3 的红一）
-        for problem in check_alignment(product_dir):
+        for problem in check_alignment(product_dir, index):
             print(problem, file=sys.stderr)
         return 1
 
@@ -2352,22 +2368,19 @@ def main() -> int:
     print(f"不符数 {mismatches}")
 
     # ---- 两侧对齐（任务 1.3）：C++ 侧的方法名与顺序 vs C# 包装里的方法名与顺序 ----
-    alignment_problems = check_alignment(product_dir)
+    alignment_problems = check_alignment(product_dir, index)
     for problem in alignment_problems:
         print(problem, file=sys.stderr)
     print(f"两侧对齐问题 {len(alignment_problems)} 处")
 
     # ---- 结构桩判据（任务 1.3）：真实接口一个桩都不许有；夹具桩只打印，夹具丢返回值要判 ----
     real_count, fixture_count, fixture_stubs, stub_problems, dropped_problems, structure_problems, \
-        fixture_dropped = check_stubs(product_dir)
+        fixture_dropped = check_stubs(product_dir, index)
     if real_count == 0:
         print("算不出真实接口 —— 判据自身失效（产物接口减去夹具头里声明的接口后是空集，"
               "「真实接口桩数为 0」会因此恒真）", file=sys.stderr)
         return 2
-    real_names = sorted(p.name[: -len(".Bindings.cpp")] for p in product_dir.glob("*.Bindings.cpp")
-                        if not is_registry_product(p)
-                        and not is_reverse_product(p)
-                        and p.name[: -len(".Bindings.cpp")] not in fixture_interface_names())
+    real_names = sorted(i.owner for i in index.values() if i.scope == "host" and i.direction == "forward")
     print(f"被判真实接口：{', '.join(real_names)}")
     for problem in structure_problems:
         print(problem, file=sys.stderr)
@@ -2389,7 +2402,7 @@ def main() -> int:
     print(f"覆盖率问题 {len(coverage_problems)} 处")
 
     # ---- 托管表面（任务 5.2 / 5.6）：public 类型里不许有 native 细节，成员数要对得上原声明 ----
-    surface_problems = check_surface(product_dir)
+    surface_problems = check_surface(product_dir, index)
     for problem in surface_problems:
         print(problem, file=sys.stderr)
     print(f"托管表面问题 {len(surface_problems)} 处")
@@ -2417,7 +2430,7 @@ def main() -> int:
     for problem in qualified_problems:
         print(problem, file=sys.stderr)
     print(f"共享值类型限定名问题 {len(qualified_problems)} 处")
-    fixture_problems = check_fixture_recognition()
+    fixture_problems = check_fixture_recognition(index)
     for problem in fixture_problems:
         print(problem, file=sys.stderr)
     print(f"夹具识别问题 {len(fixture_problems)} 处")
@@ -2436,18 +2449,18 @@ def main() -> int:
 
     # ---- 反向产物判据（csharp-reverse-interface-binding 2.1 / 2.2）：替代判据，正向判据不动 ----
     # 命中数 0 也必须红：`check_bindings.py` 扫了一个没有反向产物的目录时，"反向基类干净"是恒真的。
-    reverse_hits, reverse_base_problems = check_reverse_base(product_dir)
+    reverse_hits, reverse_base_problems = check_reverse_base(product_dir, index)
     if reverse_hits < 1:
         reverse_base_problems = list(reverse_base_problems) + [
             "反向基类检查没有命中任何反向产物（空扫不恒真，判红）"]
     for problem in reverse_base_problems:
         print(problem, file=sys.stderr)
     print(f"反向基类问题 {len(reverse_base_problems)} 处（扫描命中反向基类文件 {reverse_hits} 个）")
-    reverse_alignment_problems = check_reverse_alignment(product_dir)
+    reverse_alignment_problems = check_reverse_alignment(product_dir, index)
     for problem in reverse_alignment_problems:
         print(problem, file=sys.stderr)
     print(f"反向两侧对齐问题 {len(reverse_alignment_problems)} 处")
-    reverse_stub_problems = check_reverse_stubs(product_dir)
+    reverse_stub_problems = check_reverse_stubs(product_dir, index)
     for problem in reverse_stub_problems:
         print(problem, file=sys.stderr)
     print(f"反向代理空体问题 {len(reverse_stub_problems)} 处")

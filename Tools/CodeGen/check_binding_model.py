@@ -8,8 +8,10 @@ import re
 import subprocess
 import tempfile
 
+from binding_identity import valid_factory
+
 ROOT = Path(__file__).resolve().parents[2]
-HELPERS = {'LastErrorCode', 'LastErrorText', 'ResolveHandle', 'ReleaseHandle', 'Create',
+HELPERS = {'LastErrorCode', 'LastErrorText', 'ResolveHandle', 'ReleaseHandle',
            'UnregisterCallback', 'ReportCallbackError', 'ResolveTargetHandle', 'ReleaseTargetHandle'}
 
 
@@ -44,6 +46,8 @@ def verify(model, cpp, cs):
                 raise ValueError(f'{key}: managed slot {field} differs')
     missing = actual.keys() - seen - ({'TakeLastError'} if reverse else HELPERS)
     missing = {key for key in missing if not re.fullmatch(r'Reserved_\d+', key)}
+    if not reverse and 'Create' in missing and valid_factory(name, cpp):
+        missing.remove('Create')
     if missing:
         raise ValueError(f'{name}: unaccounted slots {sorted(missing)}')
 
@@ -128,7 +132,7 @@ def main():
         cpp, cs = [(root/(stem+'.Bindings.'+suffix)).read_text(encoding='utf8') for suffix in ('cpp', 'cs')]
         verify(model, cpp, cs)
         counts.update(m['kind'] for m in model['methods'])
-        if args.self_test and stem.endswith('__IBindNativeShape'):
+        if args.self_test and model['interface'] == 'ca_bind_fixture::IBindNativeShape':
             methods = model['methods']
             methods.remove(next(m for m in methods if m['slot'] == 'Overloaded_2'))
             try:
