@@ -170,7 +170,6 @@ private:
 		virtual castl::shared_ptr<WindowHandle> GetWindowHandle(castl::shared_ptr<cawindow::IWindow> window) = 0;
 		virtual bool AnyWindowRunning() = 0;
 		virtual void WaitIdle() = 0;
-		virtual void RunTestCode(){};
 
 		// add-render-readback: cross-backend GPU→host readback. Read the given resource's bytes
 		// into the caller's span. For an image, dst must be >= GetImageByteSize(width,height,format);
@@ -228,7 +227,6 @@ private:
 	CA_BIND_INJECT(ExecuteGraphWithResult, scheduler)
 
 	CA_BIND_SKIP(ExecuteGraphTimed, "本轮未实现：返回 unique_ptr<IGPUGraphTiming>，要让这条进表必须把第五个接口一起放门；脚本渲染用例不用计时")
-	CA_BIND_SKIP(RunTestCode, "④ 语义越界：测试专用入口，脚本不该调")
 	CA_BIND_SKIP(Release, "④ 语义越界：销毁整个后端，脚本不该调（沿用 csharp-bindable-surface 审计表既定结论）")
 	CA_BIND_SKIP(Readback, "本轮未实现：std::span 是 design Non-Goals 点名的 GPU 查询批形状（另立批）")
 	// 7.1（用户 2026-11-10 裁定）：`CreateGPUBuffer` 不再排除。`GPUBuffer` 已挂 CA_BIND（第六原生接口），

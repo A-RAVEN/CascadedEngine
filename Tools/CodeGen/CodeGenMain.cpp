@@ -7751,6 +7751,8 @@ namespace bindemit
         cpp += "    uint64_t (*ReverseKeepAliveCount)(uint64_t handle);\n";
         cpp += "    void* (*ResolveImpl)(uint64_t handle);\n";
         cpp += "} " + linear + "Api_v2;\n\n";
+        cpp += "namespace cascaded_reverse { template<class> struct BindingMarker;\n";
+        cpp += "template<> struct BindingMarker<" + linear + "Api_v2> { using Reverse = void; }; }\n";
         cpp += "extern \"C\" uint64_t " + linear + "__CreateImpl(void* user, " + allSlotDeclText +
                ", void (*releaseUser)(void* user))\n{\n";
         cpp += "    try\n    {\n";
@@ -14242,12 +14244,33 @@ namespace bindemit
         {
             cpp += "#include \"" + qualifiedLinearName(entry.qualifiedName) + ".Bindings.cpp\"\n";
         }
-        cpp += "\nnamespace ca_bind_registry\n{\n";
+        cpp += "\nnamespace cascaded_reverse { template<class> struct BindingMarker; }\n";
+        cpp += "namespace ca_bind_registry\n{\n";
         cpp += "    enum class BindingRole : uint32_t\n    {\n";
         cpp += "        Unregistered = 0,   // 宿主角色登记表里没有这个编号 —— 取表必须拒绝\n";
         cpp += "        DefaultInstance = 1, // 必须有默认实例\n";
         cpp += "        TargetTypeTable = 2, // 目标类型表：允许空实例\n";
         cpp += "    };\n\n";
+        cpp += R"(    using Resolver = bool (*)(uint32_t, uint64_t, void*&);
+    template<typename Table>
+    static constexpr Resolver ResolverFor()
+    {
+        if constexpr (requires { typename cascaded_reverse::BindingMarker<Table>::Reverse; })
+        {
+            return +[](uint32_t id, uint64_t handle, void*& result) -> bool {
+                Table table{};
+                constexpr auto version = kBindingInterfaceTableVersion;
+                if (GetInterfaceApi(id, nullptr, version, sizeof(table), &table, nullptr) != sizeof(table) ||
+                    table.size != sizeof(table) || table.abi_version != version || !table.ResolveImpl)
+                    return false;
+                result = table.ResolveImpl(handle);
+                return true;
+            };
+        }
+        else return nullptr;
+    }
+
+)";
         cpp += "    struct BindingRoute\n    {\n";
         cpp += "        uint32_t id;\n";
         cpp += "        char const* name;\n";
@@ -14257,7 +14280,7 @@ namespace bindemit
         cpp += "                               uint32_t* fieldCount);\n";
         cpp += "        uint32_t (*layoutField)(uint32_t typeIndex, uint32_t fieldIndex, char* name, uint32_t nameCap,\n";
         cpp += "                                char* typeName, uint32_t typeCap, uint64_t* offsetBytes);\n";
-        cpp += "        BindingRole role;\n";
+        cpp += "        BindingRole role;\n        Resolver resolve;\n";
         cpp += "    };\n\n";
         for (RegistryEntry const& entry : entries)
         {
@@ -14273,7 +14296,9 @@ namespace bindemit
             cpp += "        { " + std::to_string(entry.number) + "u, \"" + entry.shortName + "\",\n";
             cpp += "          static_cast<uint32_t>(sizeof(" + linear + "Api_v2)),\n";
             cpp += "          &Route_" + linear + ", &" + linear + "__GetLayoutType,\n";
-            cpp += "          &" + linear + "__GetLayoutField, BindingRole::Unregistered },\n";
+            cpp += "          &" + linear + "__GetLayoutField, BindingRole::Unregistered, ";
+            cpp += idScope == "host" ? "ResolverFor<" + linear + "Api_v2>()" : "nullptr";
+            cpp += " },\n";
         }
         cpp += "    };\n";
         cpp += "    static char const* const kKnownInterfacesText = \"";
@@ -14292,6 +14317,24 @@ namespace bindemit
         cpp += "        return nullptr;\n    }\n\n";
         cpp += "    static void Report(char const* text)\n    {\n";
         cpp += "        CSharpHostBindingReportError(text);\n    }\n\n";
+        cpp += R"(    static void* ResolveReverse(uint32_t id, uint64_t handle)
+    {
+        auto const* route = FindRoute(id);
+        void* result = nullptr;
+        char text[256];
+        if (!route || route->role == BindingRole::Unregistered || !route->resolve)
+            ::snprintf(text, sizeof(text), "ResolveReverseInterface：接口编号 %u 没有反向登记表", id);
+        else if (!route->resolve(id, handle, result))
+            ::snprintf(text, sizeof(text), "ResolveReverseInterface：接口编号 %u 的反向函数表取不到", id);
+        else if (!result)
+            ::snprintf(text, sizeof(text), "ResolveReverseInterface：句柄 %llu 解析不到实现（接口编号 %u）",
+                       static_cast<unsigned long long>(handle), id);
+        else return result;
+        Report(text);
+        return nullptr;
+    }
+
+)";
         cpp += "    // 宿主角色登记（任务 3.1）：每张表在装配时问一次宿主，缺登记的编号保持 Unregistered，\n";
         cpp += "    // 取表时明确拒绝并点名 —— 不许静默按目标类型表放行。\n";
         cpp += "    static void ApplyPolicies()\n    {\n        for (BindingRoute& route : kRoutes)\n        {\n";

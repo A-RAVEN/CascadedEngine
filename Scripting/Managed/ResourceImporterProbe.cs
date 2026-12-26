@@ -152,6 +152,13 @@ namespace Scripting.Managed
 
         private delegate void BindTableDelegate(byte* table);
 
+        internal static (ulong Importer, ulong Products) CreateRoutes(EngineApiMirror* api)
+        {
+            BindReverseTables(api);
+            var importer = new ProbeImporter();
+            return (ResourceImporterBindings.Create(importer), ResourceImporterProductionsBindings.Create(importer.Produce()));
+        }
+
         /// <summary>把三个反向接口的函数表装进托管桥（幂等；取表失败就点名失败原因）。</summary>
         private static void BindReverseTables(EngineApiMirror* api)
         {

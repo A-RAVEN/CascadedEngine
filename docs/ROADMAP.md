@@ -61,6 +61,8 @@
 - **IMGUI 字体改 RGBA32 + identity swizzle** —— 14/14，2026-10-26 归档到 `openspec/changes/archive/2026-10-26-fix-imgui-font-whitebox/`。因果判据：把采样视图加回 `SingleChannel(eR)`，vp0 白像素从 97 变成 233。
 - **后端对齐 Phase 3 的 `RunTestCode`** —— 复核为「不是差距」，无需实现，见下注。
 
+> RA-11 已从接口和 D3D12 后端移除此空钩，以下为历史复核。
+>
 > **「RunTestCode」为什么不是差距**（2026-10-26 复核）：
 > `Interface/RenderInterface/header/CRenderBackend.h` 的基类是 `virtual void RunTestCode(){};` 空实现；
 > `D3D12RenderBackend/private/RenderBackend_D3D12.cpp` 的 override 函数体 **40 行全是注释**，一句活代码也没有；
@@ -169,7 +171,7 @@
 
 ### 近期开发顺序
 
-**[全仓专项审计与整改](#全仓专项审计与整改)** RA-01～10 已归档，下一项为 RA-11。GM-06C 的单布局结果只作历史样本，通用共页以 RA-02 的验收为准。
+**[全仓专项审计与整改](#全仓专项审计与整改)** RA-01～11 已归档，下一项为 RA-12。GM-06C 的单布局结果只作历史样本，通用共页以 RA-02 的验收为准。
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。接下来按 [MAT-07 审计后续](#mat-07-审计后续) 的顺序，先解决快照关停和上传失败，再优化句柄分配及 D3D12 暂存页。
 
@@ -197,7 +199,7 @@
 | P1 | [RA-08 用完整身份区分夹具、工厂和真实绑定](../openspec/changes/archive/2026-12-26-classify-binding-slots-by-identity/proposal.md) | A04、A05 | 已归档。按完整声明、段、方法签名及实际槽对账。双端反向工厂通过，18+7 个编号和 581 槽保持不变。 |
 | P1 | [RA-09 值类工厂与图重放共用显式通道](../openspec/changes/archive/2026-12-26-bind-value-channels-explicitly/proposal.md) | A03 | 已归档。三类值构造显式关联枚举与载荷。调序后两端重放历史帧和新帧，逐项核对纹理与窗口实例。 |
 | P1 | [RA-10 隔离窗口自检并统一窗口绑定契约](../openspec/changes/archive/2026-12-26-isolate-window-probes-and-callback-errors/proposal.md) | A17、B05、B06 | 已归档。普通窗口与测试驱动分离。双后端覆盖半绑定、同宿主恢复、两段式索引和带错关停。 |
-| P1 | [RA-11 统一反向解析并移出公开测试入口](../openspec/changes/route-registered-reverse-interfaces/proposal.md) | A18、B07 | 修复已登记接口被拒和公开封装泄漏。 |
+| P1 | [RA-11 统一反向解析并移出公开测试入口](../openspec/changes/archive/2026-12-26-route-registered-reverse-interfaces/proposal.md) | A18、B07 | 已归档。按登记表与方向类型生成反向路由，移除两个测试虚槽，双端 6 类实际回调与借用、失效、真实取表回归通过。 |
 | P1 | [RA-12 让读回故障注入经过真实能力判定](../openspec/changes/isolate-backbuffer-capability-injection/proposal.md) | A16 | 区分生产能力与调试输入。 |
 | P2 | [RA-13 校正 CEF 独立探针的样本和帧对应关系](../openspec/changes/verify-cef-spike-frame-correspondence/proposal.md) | A08、A09 | 限独立探针，旧逐帧结论暂停采信。 |
 | P2 | [RA-14 逐项更正历史验收结论并保留原件](../openspec/changes/qualify-historical-acceptance-records/proposal.md) | A10、A11、A12、A14、A15 | 立即撤回不成立的证明，历史证据整理排在现行路径之后。 |
@@ -221,14 +223,14 @@
 | A15 | 待核 | ⑤ | **早期 CodeGen 把真实接线换成合成样本**　9 月以合成样本替代真实接线，范围授权待核。10 月后的真实接线单列。 | RA-14 |
 | A16 | 待核 | ③⑥ | **后缓冲读回的模拟拒绝绕过能力判定**　环境变量值为 0 也触发，模拟可绕过真实能力检查。历史依赖待核。 | RA-12 |
 | A17 | 已修复 | ①③ | **普通窗口 Tick 带有固定自检**　普通窗口 Tick 可执行固定无效句柄、越界查询和关窗后建窗。RA-10 自检迁至显式驱动，普通窗口回收后不自动重开。 | RA-10 |
-| A18 | 待核 | ①② | **通用反向解析器只支持一个 CEF 接口**　公开解析拒绝已登记的 IResourceFactory，生成表可解析。测试特判归因待核。 | RA-11 |
+| A18 | 已修复 | ①② | **通用反向解析器只支持一个 CEF 接口**　公开解析拒绝已登记的 IResourceFactory，生成表可解析。测试特判归因待核。已确认原支持范围缺口。现按登记与生成类型分派，6 类实测。 | RA-11 |
 | B01 | 本机复现，已修复 | 工程问题 | **Vulkan 同步图可能漏画但报告成功**　帧缓冲创建失败可在其余工作提交后仍发布状态。 | RA-03 |
 | B02 | 确认，已修复 | 工程问题 | **模块初始化中断时的析构越界**　未链接时按工厂数索引较短的实例数组。 | RA-04 |
 | B03 | 本机复现，已修复 | 工程问题 | **批写覆盖顺序**　旧版重叠写 A、B、XY 产生 AXB，现按顺序写得 AXY。 | RA-05 |
 | B04 | 静态反例，已修复 | 工程问题 | **Shader 入口位图位宽**　原版入口 32 起存在越界移位，查询后还强制标记使用。已移除强制全选，双端复核 332 个程序和 20 组反射关系，精确成员与同步覆盖分离。 | RA-06 |
 | B05 | 条件反例，已修复 | 工程问题 | **GetMonitor 匹配过宽**　同名其他接口也会被注入 GetMonitorCount。RA-10 索引从参数声明生成，同名与两段式反例均已验证。 | RA-10 |
 | B06 | 契约冲突，已修复 | 工程问题 | **回调异常上报契约不一致**　主规范要求下一次主线程调用，GetWindowCount 等路径不转移异常。RA-10 下一次主线程调用先取错，覆盖嵌套、跨表面替换与关停。 | RA-10 |
-| B07 | 确认 | 工程问题 | **公开接口含测试专用入口**　RunTestCode 和 GetInterfaceApiForTest 混入通用公开接口。 | RA-11 |
+| B07 | 已修复 | 工程问题 | **公开接口含测试专用入口**　RunTestCode 和 GetInterfaceApiForTest 混入通用公开接口。移除虚槽及覆写，由所有者接入独立验证驱动。 | RA-11 |
 
 ### 图形接口已完成的工作
 

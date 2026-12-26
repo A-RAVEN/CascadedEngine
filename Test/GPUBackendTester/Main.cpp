@@ -134,6 +134,7 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 #include "cs_script__IResourceRegistry.Bindings.cpp"
 // imgui-docking-sceneview 2.1：反向帧回调的函数表类型（CSharpHost 那一份；句柄表是 EXE/DLL 各一份）。
 #include "imgui_display__IImGuiUI.Bindings.cpp"
+#include "cef_webview__ICefPanelCallback.Bindings.cpp"
 // imgui-docking-sceneview 1.1：C# 建的外部 GPUTexture 是 `CRenderBackend::CreateGPUTexture` 的返回值，
 // 句柄登记在**后端接口自己的句柄表**里（targetType 记 "graphics_backend::GPUTexture"），所以解析走
 // 后端的表结构（同样只用来解释表，不调 EXE 自己那份的句柄表）。
@@ -152,6 +153,8 @@ extern "C" void* CAInject__graphics_backend__CRenderBackend__ExecuteGraphWithRes
 }
 // 编号常量来自登记表头（唯一来源仍是 interface-ids.lock）。
 #include "BindingRegistry.Bindings.h"
+#include <HostTableDriver.h>
+static cs_script::testing::HostTableDriver hostTables;
 // 脚本渲染用例的原生核对通道（csharp-native-direct-binding 4.1）：桥退役后不再 include 适配层私有头，
 // 改为读托管侧读数行（`[托管 读数]`：原生对象地址 + 计数）+ 图附件的资源引用（helper 在
 // TestCSharpTriangle 之前）。
@@ -2643,18 +2646,17 @@ void TestCSharpWindow(TestContext& ctx)
 
 	// 任务 4.2 的第二条：**未知接口编号不许静默返回 0**。
 	// 造一次 `interfaceId = 9999` 的取表调用：返回值必须是 0，且 `LastError()` 里必须说明原因。
-	// （原来用 9：那时 9 还没接线；2.3/2.4 把原生五类接到 8–12 之后 9 = GPUGraph 已是登记过的目标类型表，
-	//   探针会撞上"版本/角色不符"的另一条错误文本。9999 不在登记表里，判据保持"未知编号必须点名"。）
+	// 9 已登记为 IResourceFactory，使用未登记的 9999，验证错误里有本次输入。
 	{
-		uint32_t const rejected = pScriptHost->GetInterfaceApiForTest(9999u, nullptr, 1u, 0u, nullptr, nullptr);
+		uint32_t const rejected = hostTables.Measure(pScriptHost, 9999u);
 		if (rejected != 0u)
 		{
-			throw std::runtime_error("未知接口编号 9 竟然取表成功（返回 " + std::to_string(rejected) + "）");
+			throw std::runtime_error("未知接口编号 9999 竟然取表成功（返回 " + std::to_string(rejected) + "）");
 		}
 		std::string const hostError = pScriptHost->LastError();
-		if (hostError.find("未知接口编号") == std::string::npos)
+		if (!hostError.starts_with("未知接口编号 9999："))
 		{
-			throw std::runtime_error("未知接口编号 9 被静默拒绝：LastError() 里没有说明，实际内容 = \"" + hostError +
+			throw std::runtime_error("未知接口编号 9999 被静默拒绝：LastError() 里没有说明，实际内容 = \"" + hostError +
 			                         "\"");
 		}
 		CA_LOG("未知接口编号读数：返回 0、LastError = {}", pScriptHost->LastError());
@@ -9229,23 +9231,11 @@ namespace
 	Table* FetchReverseTable(cs_script::IScriptHost* host, uint32_t interfaceId,
 	                         std::vector<unsigned char>& storage)
 	{
-		const uint32_t size = host->GetInterfaceApiForTest(interfaceId, nullptr,
-		                                                   kBindingInterfaceTableVersion, 0u, nullptr, nullptr);
-		if (size == 0u)
-		{
-			return nullptr;
-		}
-		storage.assign(size, 0u);
-		const uint32_t written = host->GetInterfaceApiForTest(interfaceId, nullptr,
-		                                                      kBindingInterfaceTableVersion, size,
-		                                                      storage.data(), nullptr);
-		if (written != size)
-		{
-			return nullptr;
-		}
-		return reinterpret_cast<Table*>(storage.data());
+		return hostTables.Fetch<Table>(host, interfaceId, storage);
 	}
 }
+
+#include "ReverseRoutesTest.inc"
 
 void TestCSharpResourceFactory(TestContext& ctx)
 {
@@ -9306,7 +9296,7 @@ void TestCSharpResourceFactory(TestContext& ctx)
 	// ---- 反向函数表：**必须用 CSharpHost 那一份**（表里的函数指针）----
 	// 句柄表是生成在头里的 inline + 函数级 static ⇒ EXE 与 DLL 各一份。tester 自己 include 的产物
 	// 解析到的是 tester.exe 的表，用它会查不到 CSharpHost.dll 创建的句柄（实测：handle=1 但
-	// TakeOwnership 返回空）。所以 resolve / release / keepalive 全部走 `GetInterfaceApiForTest`
+	// TakeOwnership 返回空）。所以 resolve / release / keepalive 全部走宿主测试驱动
 	// 拿到的表里的函数指针 —— 那才是创建句柄的那个模块。
 	std::vector<unsigned char> factoryTableStorage;
 	std::vector<unsigned char> resourceTableStorage;
@@ -10328,21 +10318,13 @@ void TestCSharpAssets(TestContext& ctx)
 
 	// 1.3 正向判据：编号 13 可问大小、可写入、实例非空且等于登记表读数。
 	{
-		const uint32_t size = pScriptHost->GetInterfaceApiForTest(
-			kBindingInterfaceIdcs_script__IResourceRegistry, nullptr, kBindingInterfaceTableVersion, 0u, nullptr,
-			nullptr);
-		if (size == 0u)
-		{
-			fail("E_ASSET_FACADE", "GetInterfaceApiForTest(13) 返 0（kBindingPolicies 缺行？）");
-		}
-		std::vector<unsigned char> storage(size, 0u);
+		std::vector<unsigned char> storage;
 		void* instance = nullptr;
-		const uint32_t written = pScriptHost->GetInterfaceApiForTest(
-			kBindingInterfaceIdcs_script__IResourceRegistry, nullptr, kBindingInterfaceTableVersion, size,
-			storage.data(), &instance);
-		if (written != size || instance == nullptr || instance != registry)
+		auto* table = hostTables.Fetch<cs_script__IResourceRegistryApi_v2>(
+			pScriptHost, kBindingInterfaceIdcs_script__IResourceRegistry, storage, &instance);
+		if (!table || !instance || instance != registry)
 		{
-			fail("E_ASSET_FACADE", "门面函数表写入/实例读数不符（written / size / instance）");
+			fail("E_ASSET_FACADE", "门面函数表探长、写入或实例读数不符");
 		}
 	}
 
@@ -14346,7 +14328,7 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 	{
 		throw std::runtime_error("E_CALLBACK_SHUTDOWN");
 	}
-	if (pScriptHost->IsAvailable())
+	if (!hostTables.Detached() || pScriptHost->IsAvailable() || hostTables.Measure(pScriptHost, kBindingInterfaceIdcawindow__IWindowSystem))
 	{
 		throw std::runtime_error("E_CALLBACK_STILL_AVAILABLE");
 	}
@@ -25650,6 +25632,7 @@ int main(int argc, char* argv[])
 	}
 	if (!dualBackend || dualParameters)
 	{
+		ctx.pModuleManager->AddInstance(CANAME("HostTableDriver"), &hostTables);
 		CA_ADD_MODULE(ctx.pModuleManager, CSharpHost);
 	}
 	// cef-realtime-web-panel 1.1：CEF 面板模块。必须在 CSharpHost 之后登记 —— 它的模块 link 阶段

@@ -82,7 +82,6 @@ namespace graphics_backend
 		ShaderCompilerSlang::ShaderStructData const* FindShaderRootStructData(
 			cacore::PathHash const& shaderPath) override;
 
-		virtual void RunTestCode() override;
 
 		// add-render-readback: cross-backend GPU→host readback (implementation in RenderBackend_D3D12.cpp).
 		std::unique_ptr<IReadbackToken> Readback(ImageHandle const& image, std::span<uint8_t> dst) override;

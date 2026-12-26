@@ -31,21 +31,14 @@ namespace cs_script
 		// 按 (编号, 实例名) 取回登记过的实例指针；没登记过返回空。
 		virtual void* GetInterfaceInstance(uint32_t interfaceId, char const* instanceName) const = 0;
 
-		// 解析**反向接口**（CA_BIND_REVERSE，C# 实现）的强句柄 → 实现指针。
+		// 解析**反向接口**（CA_BIND_REVERSE，C# 实现）的有效强句柄或借用句柄，返回借用指针。
+		// 调用方必须保证原持有者存活，解析不转移所有权，释放或替换后不得继续使用。
 		// 场景：C# 经生成的 `<反向接口>Bindings.Create(impl)` 拿到句柄，把句柄交给 C++ 模块
 		// （例如 `ICefPanel::SetCallback`）；模块拿本方法把句柄解回代理指针再回调。
 		// 失败（编号没有反向登记表 / 句柄失效 / 代际不符）返回空，原因写进 LastError()。
 		// 句柄表与路由只存在于宿主层（生成的 BindingRegistry 编在 CSharpHost.dll 里），
 		// 所以解析入口也只能在宿主层 —— 它与 `GetInterfaceInstance` 同类的宿主职责。
 		virtual void* ResolveReverseInterface(uint32_t interfaceId, uint64_t handle) = 0;
-
-		// **只给测试用**：直接调一次跨边界的取表入口（`EngineApi::get_interface_api`）。
-		// 存在的理由：那个入口平时只有托管侧能拿到，而"未知接口编号必须报错、不许静默返回 0"
-		// 这条判据需要一个能在引擎侧造出这次调用的入口（`csharp-window-creation` 任务 4.2）。
-		// 返回值与 `EngineApi::get_interface_api` 同义：0 = 失败（原因在 `LastError()` 里）。
-		// 生产代码 MUST NOT 调用它。
-		virtual uint32_t GetInterfaceApiForTest(uint32_t interfaceId, char const* instanceName, uint32_t version,
-		                                        uint32_t size, void* out, void** instanceOut) = 0;
 
 		virtual ~IScriptHost() = default;
 	};

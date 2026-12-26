@@ -5,6 +5,8 @@ using System.Text;
 using System.Runtime.InteropServices;
 using Scripting.Generated.Bindings;
 using Scripting.Generated.Bindings.ResourceManagement;
+using Scripting.Generated.Bindings.CefWebview;
+using Scripting.Generated.Bindings.ImguiDisplay;
 
 namespace Scripting.Managed
 {
@@ -23,6 +25,20 @@ namespace Scripting.Managed
         private const string PhaseVariable = "CASCADED_CSHARP_RESOURCE_PHASE";
         private const string ReadingsVariable = "CASCADED_CSHARP_RESOURCE_READINGS";
         private const string ProbeVariable = "CASCADED_CSHARP_RESOURCE_PROBE";
+
+        private sealed class PanelEvents : CefPanelCallbackBase
+        {
+            private readonly string prefix;
+            internal PanelEvents(string key) => prefix = key;
+            public override void OnFrameReady(int index) => Write(prefix + "_frame", index);
+            public override void OnLoadEnd(int status) => Write(prefix + "_load", status);
+            public override void OnConsoleMessage() => Write(prefix + "_console", 1);
+        }
+
+        private sealed class UiEvents : ImGuiUIBase
+        {
+            public override void OnFrame() => Write("ui_frame", 1);
+        }
 
         private static bool s_tablesBound;
         private static string s_lastPhase = "\u0000";
@@ -178,6 +194,21 @@ namespace Scripting.Managed
                 BindReverseTables(api);
                 switch (phase)
                 {
+                    case "route-start":
+                        BindOne(api, EngineApiBindings.CefWebview__CefPanelCallbackInterfaceId, "ICefPanelCallback",
+                                ICefPanelCallbackBindings.Bind);
+                        BindOne(api, EngineApiBindings.ImguiDisplay__ImGuiUIInterfaceId, "IImGuiUI",
+                                IImGuiUIBindings.Bind);
+                        Write("panel", ICefPanelCallbackBindings.Create(new PanelEvents("first")));
+                        Write("ui", IImGuiUIBindings.Create(new UiEvents()));
+                        var pair = ResourceImporterProbe.CreateRoutes(api);
+                        Write("importer", pair.Importer);
+                        Write("products", pair.Products);
+                        Write("replacement", IResourceFactoryBindings.Create(new ProbeFactory()));
+                        break;
+                    case "route-reuse":
+                        Write("next", ICefPanelCallbackBindings.Create(new PanelEvents("second")));
+                        break;
                     case "create-factory":
                         s_factory = new ProbeFactory();
                         ulong handle = IResourceFactoryBindings.Create(s_factory);

@@ -16,6 +16,9 @@
 // 都在 `BindingRegistry.Bindings.h/.cpp` 里。宿主不再逐份 #include 接口产物，也不再手写
 // `struct EngineApi`、手写编号常量或逐接口手写分派。
 #include "BindingRegistry.Bindings.cpp"
+#ifdef CA_HOST_TABLE_DRIVER
+#include <HostTableDriver.h>
+#endif
 
 // 宿主直持原生后端（5.1：桥与它的私有头一起退役）。CAInject_..._ExecuteGraph_scheduler 钩子
 // 仍然由本文件提供，托管侧只看到生成的直绑表面。
@@ -654,46 +657,9 @@ namespace cs_script
 			return nullptr;
 		}
 
-		uint32_t GetInterfaceApiForTest(uint32_t interfaceId, char const* instanceName, uint32_t version,
-		                                uint32_t size, void* out, void** instanceOut) override
-		{
-			// 只给测试用：把跨边界的那个入口原样转一次（任务 4.2 要造出"未知编号"这次调用）。
-			// 路由本体在生成的登记表里 —— 宿主的逐接口分支已经退役。
-			return ca_bind_registry::GetInterfaceApi(interfaceId, instanceName, version, size, out, instanceOut);
-		}
-
-		// 反向接口强句柄 → 实现指针（cef-realtime-web-panel 3.1）：C# 把生成的
-		// `ICefPanelCallbackBindings.Create` 句柄交给 CefWebView 模块，模块经本方法解回代理指针。
-		// 句柄表/代际校验都在生成的产物里（同一 TU，见顶部的 BindingRegistry.Bindings.cpp），
-		// 宿主这里只做"按编号取反向表 → ResolveImpl"这一层转发。
 		void* ResolveReverseInterface(uint32_t interfaceId, uint64_t handle) override
 		{
-			switch (interfaceId)
-			{
-			case kBindingInterfaceIdcef_webview__ICefPanelCallback:
-			{
-				cef_webview__ICefPanelCallbackApi_v2 table{};
-				const uint32_t size = static_cast<uint32_t>(sizeof(table));
-				const uint32_t written = ca_bind_registry::GetInterfaceApi(
-					interfaceId, nullptr, kBindingInterfaceTableVersion, size, &table, nullptr);
-				if (written != size || table.ResolveImpl == nullptr)
-				{
-					m_lastError = "ResolveReverseInterface：接口编号 " + std::to_string(interfaceId) +
-					              " 的反向函数表取不到";
-					return nullptr;
-				}
-				void* implementation = table.ResolveImpl(handle);
-				if (implementation == nullptr)
-				{
-					m_lastError = "ResolveReverseInterface：句柄 " + std::to_string(handle) + " 解析不到实现";
-				}
-				return implementation;
-			}
-			default:
-				m_lastError = "ResolveReverseInterface：接口编号 " + std::to_string(interfaceId) +
-				              " 没有反向登记表";
-				return nullptr;
-			}
+			return ca_bind_registry::ResolveReverse(interfaceId, handle);
 		}
 
 		// 模块 link 阶段（所有模块都登记完之后）被调用一次
@@ -714,6 +680,13 @@ namespace cs_script
 			// 取门面。这里在 LoadRuntime（FillEngineApi → CreateRenderAdapter）之前完成。
 			RegisterResourceRegistry(pModuleManager);
 			LoadRuntime();
+#ifdef CA_HOST_TABLE_DRIVER
+			if (IsAvailable() && pModuleManager)
+			{
+				m_driver = pModuleManager->GetInstance<testing::HostTableDriver>();
+				if (m_driver) m_driver->Connect(*this, m_api);
+			}
+#endif
 		}
 
 		// 资源注册表门面：取 `ResourceManagingSystem` 实例 → new 门面实现 → 登记默认实例（design D7）。
@@ -788,6 +761,10 @@ namespace cs_script
 
 		void Shutdown() override
 		{
+#ifdef CA_HOST_TABLE_DRIVER
+			if (m_driver) m_driver->Disconnect();
+			m_driver = nullptr;
+#endif
 #ifdef CASCADED_HAS_NETHOST
 			if (m_observingProfiler)
 			{
@@ -857,6 +834,9 @@ namespace cs_script
 		// 第一版把它写成 LoadRuntime() 里的局部变量，Boot 之后表就失效了，Tick 里一读就是野指针（实测崩在
 		// Scripting.Managed.Host.Tick，退出码 0xC0000005）。改成成员。
 		EngineApi m_api{};
+#ifdef CA_HOST_TABLE_DRIVER
+		testing::HostTableDriver* m_driver = nullptr;
+#endif
 		std::unique_ptr<thread_management::WorkerDispatcher> m_scriptDispatcher;
 		// Created before installing the bridge and retained through managed drain.
 		castl::shared_ptr<thread_management::TaskScheduler> m_scriptMainScheduler;

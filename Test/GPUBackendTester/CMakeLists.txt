@@ -13,6 +13,12 @@ set(Header_List
 )
 
 add_executable(${PROJECT_NAME} ${Header_List} ${Source_List})
+
+# Only the integration client and its owner share the optional test contract.
+target_compile_definitions(CSharpHost PRIVATE CA_HOST_TABLE_DRIVER=1)
+target_include_directories(CSharpHost PRIVATE ${CMAKE_SOURCE_DIR}/CSharpHost/tests)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/CSharpHost/tests
+    ${CMAKE_SOURCE_DIR}/CefWebView/header/CefWebView)
 if(TARGET ThreadManager_Execution AND TARGET nethost)
     # Keep stdexec headers and compiler flags out of the integration translation unit.
     add_library(DrawPreparation STATIC DrawPreparation.cpp ManagedPreparation.cpp)

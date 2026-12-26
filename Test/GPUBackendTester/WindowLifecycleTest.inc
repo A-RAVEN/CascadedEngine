@@ -74,7 +74,7 @@ void TestWindowLifecycle(TestContext& ctx)
     tick("script remains", 1);
 
     // A pre-existing native diagnostic must survive a failed managed bind.
-    require(!host->GetInterfaceApiForTest(9999u, nullptr, 1u, 0u, nullptr, nullptr), "unexpected API");
+    require(!hostTables.Measure(host, 9999u), "unexpected API");
     std::string native = host->LastError();
     require(native.find("未知接口编号") != std::string::npos, "missing native diagnostic");
     host->SetInterfaceInstance(2, kRealWindowSystemInstanceName, nullptr);

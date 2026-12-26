@@ -52,3 +52,16 @@ csharp-resource-factory 原文要求 tester 经 GetInterfaceApiForTest(9/10) 取
 ## Migration Plan
 
 同步迁移 IScriptHost、CSharpHost、生成注册表、CRenderBackend、D3D12 实现及 GPUBackendTester。以 RA-08 的完整身份检查复核产物。回退时成组恢复相容的产物和调用方，保留失败证据，并撤回受影响结论。
+
+## v2 初审修订（0db1d4bc）
+
+原稿“或明确收窄”只描述旧审计备选，本项必须保留通用契约。修正 A18 的单接口覆盖缺口和 B07 的封装缺陷，不据此断言原业务失败或伪造。保留初版任务与原文，明确以下判据。
+
+- 生成反向 Api_v2 时以静态类型信息标识方向，不占 ABI 槽。注册表为每个 host 类型编译出匹配该表类型的解析器，先检查当前宿主登记角色，正向表无解析器，不以 TargetTypeTable 推断方向。经原有取表函数检查版本、大小与 ResolveImpl 后再按所属表查 live、代际和接口标签。四列分片、编号、表大小和锁不变。不能把当前 6 个编号写进生产条件或按 fixture 数字排除；两域编号可重合。夹具登记仅用于独立产物检查，不进入宿主路由。
+- 当前宿主 9/10/11/12/15/16 分别是工厂、资源、导入器、产出、ImGui UI 和 CEF 回调。解析只借用。主规范中所有权按创建路径解释，CreateImpl 由宿主强持有，CreateProxy 不接管注册表的资源所有权。错标签、零、旧代、代际复用、非反向（包括正向目标表）、未知与未登记都拒绝，核对当次 LastError 的编号或句柄和原因。沿用 RA-10 的原生既有诊断，成功不清除其他来源错误。明确区分解析空指针和释放 1001。CEF 持有人主动释放，不认为清空面板即释放句柄。
+- 由 CSharpHost/tests 提供隔离驱动契约，只在测试工程为宿主启用编译。tester 在 LinkModules 前向模块管理器借挂驱动，宿主成功 Boot 后按需连接，并在 Shutdown 前断开。调用宿主编译的适配器，经已交给托管侧的同一份 m_api.get_interface_api 探长、取表，按宿主身份、可用性、表大小和版本校验。无测试客户端则不提供取表路径。不新增生产虚槽、动态符号导出、强转、friend 或私有实现依赖。不重填 EngineApi，不回落 EXE 单例。
+- 移除 IScriptHost 测试虚槽与宿主覆写、CRenderBackend 空钩/跳过声明、D3D12 声明与实现。迁移 Main.cpp 原 2649、9232/9239、10331/10340 和 WindowLifecycleTest.inc 原 77，公共取表辅助还覆盖 3、13 等正向表。保留资产 13 实例与登记一致、未知 ID 真实报错、原有两阶段检查、代际、替换、释放和回调判据。同步修正测试文档，保留历史审计记录。重编双方和两后端。
+- 用同一真实宿主上同时存活的 C# 工厂及 C# CEF 回调核对表和公开借用地址相等、委托与参数读数、工厂产物字节、无串扰。覆盖六个反向类别（已有托管探针或实际表创建带可观察回调），10 验借用，注册替换后旧两路失效、保活归零，新工厂可用。资源句柄清除后旧两路失效，注册表对象仍存在，释放后计数归零。原异常、错线程与重复释放保护不变。拒绝样本避免遗留错误假绿。CEF 回调对象不依赖浏览器或登录。
+- 双后端分进程执行 TestScriptHost、TestWindowLifecycle、TestCSharpWindow、TestWindowSharedHost、TestCSharpWindowCallbacks、TestCSharpResourceFactory、TestCSharpImporter、TestCSharpAssets、TestReverseVoidCallback 及新增的路由覆盖。用 CoreTests、RA-08 身份检查、登记产物和 ABI 检查、build.bat 核实。保留原始失败和当前产物。
+
+v2.1 落实当次诊断。夹具在每次公开拒绝前经同一宿主真实未知编号取表置入可区分错误，再核对完整诊断；成功借用验证不改变前一错误。见 execution.md。
