@@ -2,9 +2,11 @@
 #include <GPUTexture.h>
 #include <CASTL/CAUnorderedMap.h>
 #include <Utils/VulkanSubobjectBase.h>
+#include <Utils/VulkanTextureViewUtils.h>
 #include <GPUGraph/VulkanResourceState.h>
 #include <GraphSubmission.h>
 #include <vk_mem_alloc.h>
+#include <unordered_map>
 
 namespace graphics_backend
 {
@@ -39,6 +41,7 @@ namespace graphics_backend
 		// vk::ComponentMapping so a single-channel texture with SingleChannel(R) reads R on .aaaa
 		// (before: identity components -> eR8Unorm samples (R,0,0,1), so .aaaa reads A=1 -> white).
 		static vk::ComponentMapping ConvertComponentMapping(GPUTextureSwizzle const& swizzle);
+		vk::ImageView GetOrCreateImageView(GPUTextureView const& view, bool isUAV = false) const;
 		vk::ImageView GetOrCreateSampledImageView(GPUTextureView const& view) const;
 		VmaAllocation GetAllocation() const { return m_Allocation; }
 
@@ -75,8 +78,8 @@ namespace graphics_backend
 
 		vk::Image m_Image;
 		vk::ImageView m_ImageView;
-		// D1: lazily-created sampled views for non-identity swizzles (identity reuses m_ImageView).
-		mutable castl::unordered_map<GPUTextureView, vk::ImageView> m_SwizzleSampledViews;
+		// Lazily-created views for non-default subresource ranges, swizzles, or storage views.
+		mutable std::unordered_map<vulkan_texture_view::DerivedViewKey, vk::ImageView, vulkan_texture_view::DerivedViewKeyHash> m_DerivedViews;
 		VmaAllocation m_Allocation = VK_NULL_HANDLE;
 		GPUTextureDescriptor m_Descriptor{};
 		ETextureAccessTypeFlags m_AccessType{};

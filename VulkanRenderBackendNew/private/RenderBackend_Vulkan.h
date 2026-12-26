@@ -115,6 +115,8 @@ namespace graphics_backend
 		vk::PhysicalDeviceLimits const& GetDeviceLimits() const { return m_DeviceLimits; }
 		vk::DeviceSize MaxMemoryAllocationSize() const { return m_MaxMemoryAllocationSize; }
 
+		bool SupportsSlicedVolumeViews() const noexcept { return m_SlicedVolumeViewsSupported; }
+
 		QueueContext const& GetQueueContext() const
 		{
 			return m_QueueContext;
@@ -279,6 +281,7 @@ namespace graphics_backend
 		uint64_t m_GraphGeneration = 0;
 		uint64_t m_MaxTimelineDifference = 0;
 		bool m_PresentFencesSupported = false;
+		bool m_SlicedVolumeViewsSupported = false;
 #if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
 		std::mutex m_TestGateMutex;
 		vk::Semaphore m_TestGateSemaphore;

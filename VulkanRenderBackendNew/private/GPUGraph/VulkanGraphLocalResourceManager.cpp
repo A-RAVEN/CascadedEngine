@@ -16,20 +16,6 @@ namespace
 {
 	using namespace graphics_backend;
 
-	static vk::ImageAspectFlags GetImageAspectMask(ETextureFormat format)
-	{
-		// F41: SINGLE aspect bit — the created view is the only view for the resource and
-		// is bound directly by sampled descriptors; a DEPTH|STENCIL combined view violates
-		// VUID-VkDescriptorImageInfo-imageView-01976 (depth/stencil image views used in
-		// descriptors must have a single aspect). Consequence: stencil access via this
-		// view is unavailable (a dedicated stencil view would be needed for that).
-		if (FormatHasStencil(format))
-			return vk::ImageAspectFlagBits::eDepth;
-		if (FormatHasDepth(format))
-			return vk::ImageAspectFlagBits::eDepth;
-		return vk::ImageAspectFlagBits::eColor;
-	}
-
 	static vk::ImageUsageFlags GetTextureImageUsage(ETextureAccessTypeFlags access)
 	{
 		vk::ImageUsageFlags usage{};
@@ -76,18 +62,21 @@ namespace
 		uint64_t totalSize = 0;
 		uint32_t w = desc.width;
 		uint32_t h = desc.height;
+		bool const is3D = (desc.textureType == ETextureType::e3D);
 		for (uint32_t mip = 0; mip < desc.mipLevels; ++mip)
 		{
 			uint32_t mipW = castl::max(1u, w >> mip);
 			uint32_t mipH = castl::max(1u, h >> mip);
+			uint32_t mipD = is3D ? castl::max(1u, desc.layers >> mip) : 1u;
 			if (IsCompressedFormat(desc.format))
 			{
 				mipW = (mipW + 3) / 4;
 				mipH = (mipH + 3) / 4;
 			}
-			totalSize += mipW * mipH * blockSize;
+			totalSize += static_cast<uint64_t>(mipW) * mipH * mipD * blockSize;
 		}
-		totalSize *= desc.layers;
+		if (!is3D)
+			totalSize *= desc.layers;
 		return totalSize;
 	}
 
@@ -156,15 +145,13 @@ namespace
 
 	static void FillImageCreateInfo(GraphLocalResource const& resource, vk::ImageCreateInfo& imageInfo)
 	{
-		imageInfo.flags = vk::ImageCreateFlagBits::eAlias;
-		imageInfo.imageType = vk::ImageType::e2D;
+		imageInfo.flags = vulkan_texture_view::ToCreateFlags(resource.textureDesc, true);
+		imageInfo.imageType = vulkan_texture_view::ToImageType(resource.textureDesc.textureType);
 		imageInfo.format = VulkanTexture::ConvertFormat(resource.textureDesc.format);
-		imageInfo.extent.width = resource.textureDesc.width;
-		imageInfo.extent.height = resource.textureDesc.height;
-		imageInfo.extent.depth = 1;
+		imageInfo.extent = vulkan_texture_view::ToExtent3D(resource.textureDesc);
 		imageInfo.mipLevels = resource.textureDesc.mipLevels;
-		imageInfo.arrayLayers = resource.textureDesc.layers;
-		imageInfo.samples = vk::SampleCountFlagBits::e1;
+		imageInfo.arrayLayers = vulkan_texture_view::ToArrayLayers(resource.textureDesc);
+		imageInfo.samples = VulkanTexture::ConvertSampleCount(resource.textureDesc.samples);
 		imageInfo.tiling = vk::ImageTiling::eOptimal;
 		imageInfo.usage = GetTextureImageUsage(resource.textureAccess);
 		imageInfo.initialLayout = vk::ImageLayout::eUndefined;
@@ -833,9 +820,9 @@ namespace graphics_backend
 			{
 				vk::ImageViewCreateInfo view{};
 				view.image = bound.image;
-				view.viewType = ii.arrayLayers > 1 ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D;
+				view.viewType = vulkan_texture_view::ToImageViewType(local.textureDesc.textureType, false);
 				view.format = ii.format;
-				view.subresourceRange.aspectMask = GetImageAspectMask(local.textureDesc.format);
+				view.subresourceRange.aspectMask = vulkan_texture_view::DefaultViewAspect(local.textureDesc.format);
 				view.subresourceRange.levelCount = ii.mipLevels;
 				view.subresourceRange.layerCount = ii.arrayLayers;
 				bound.imageView = device.createImageView(view);
@@ -1018,6 +1005,15 @@ namespace graphics_backend
 	{
 		auto device = GetDevice();
 		auto& memory = GetApp()->GetMemoryManager();
+		for (auto const& [viewKey, derivedView] : resource.derivedViews)
+		{
+			if (derivedView)
+			{
+				device.destroyImageView(derivedView);
+				GS_EVENT("view_destroy view=%llu local=1", gs_trace::id(static_cast<VkImageView>(derivedView)));
+			}
+		}
+		resource.derivedViews.clear();
 		if (resource.imageView)
 		{
 			device.destroyImageView(resource.imageView);
@@ -1177,7 +1173,7 @@ namespace graphics_backend
 		return GetTextureView(handle, GPUTextureView::Create());
 	}
 
-	vk::ImageView VulkanGraphLocalResourceManager::GetTextureView(ImageHandle const& handle, GPUTextureView const& view) const
+	vk::ImageView VulkanGraphLocalResourceManager::GetTextureView(ImageHandle const& handle, GPUTextureView const& view, bool isUAV) const
 	{
 		if (!handle.IsValid())
 			return nullptr;
@@ -1186,7 +1182,34 @@ namespace graphics_backend
 		auto it = m_TextureHandleToResource.find(handle);
 		if (it != m_TextureHandleToResource.end())
 		{
-			return GetTextureView(it->second);
+			auto const* resource = GetResource(it->second);
+			if (!resource || !resource->image || !resource->imageView || !resource->localResource)
+				return nullptr;
+			auto const& desc = resource->localResource->textureDesc;
+			vulkan_texture_view::NormalizedImageView norm{};
+			std::string err;
+			if (!vulkan_texture_view::NormalizeView(desc, view, isUAV,
+				GetApp()->SupportsSlicedVolumeViews(), norm, &err))
+			{
+				CA_LOG_ERR("VulkanGraphLocalResourceManager: rejected local image view ({})", err);
+				return nullptr;
+			}
+			if (norm.isDefaultFullRange)
+				return resource->imageView;
+
+			auto found = resource->derivedViews.find(norm.key);
+			if (found != resource->derivedViews.end())
+				return found->second;
+
+			auto const vkFormat = VulkanTexture::ConvertFormat(desc.format);
+			vk::ImageView derived = vulkan_texture_view::CreateImageView(
+				GetDevice(), resource->image, vkFormat, norm.key);
+			resource->derivedViews.emplace(norm.key, derived);
+			IV_EVENT("native_image_view res=%llu view=%llu type=%u format=%u mip=%u mips=%u layer=%u layers=%u aspect=%u",
+				gs_trace::id(static_cast<VkImage>(resource->image)), gs_trace::id(static_cast<VkImageView>(derived)),
+				unsigned(norm.key.viewType), unsigned(vkFormat), norm.key.baseMip, norm.key.levelCount,
+				norm.key.baseLayer, norm.key.layerCount, unsigned(VkImageAspectFlags(norm.key.aspect)));
+			return derived;
 		}
 
 		// Fall back to external texture or backbuffer
@@ -1197,10 +1220,7 @@ namespace graphics_backend
 			VulkanTexture const* pTexture = handle.GetTexturePtr<VulkanTexture>();
 			if (pTexture)
 			{
-				// D1: resolve a view honoring the bound GPUTextureView swizzle. The IMGUIContext font
-				// binds SingleChannel(eR); without this an eR8Unorm identity view samples (R,0,0,1),
-				// so .aaaa reads A=1 -> solid white.
-				return pTexture->GetOrCreateSampledImageView(view);
+				return pTexture->GetOrCreateImageView(view, isUAV);
 			}
 			break;
 		}

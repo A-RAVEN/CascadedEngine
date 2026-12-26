@@ -148,7 +148,6 @@ namespace graph_volume_test
 void TestGraphVolumeViews(TestContext& ctx)
 {
     using namespace graph_volume_test;
-    Require(ctx.backendName == "d3d12", "volume fixture requires D3D12");
     auto scheduler = ctx.pThreadManager->NewScheduler();
     auto& b = *ctx.pGPUBackend;
     Shape const cube{8,8,8,4,1,1,2}, odd{9,5,11,4,1,2,2}, deep{3,2,35,6,3,2,UINT32_MAX};

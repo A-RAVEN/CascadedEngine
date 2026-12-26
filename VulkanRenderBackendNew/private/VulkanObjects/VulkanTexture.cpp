@@ -50,14 +50,7 @@ namespace graphics_backend
 
 	vk::ImageType VulkanTexture::ConvertTextureType(ETextureType type)
 	{
-		switch (type)
-		{
-		case ETextureType::e1D: return vk::ImageType::e1D;
-		case ETextureType::e2D: return vk::ImageType::e2D;
-		case ETextureType::e3D: return vk::ImageType::e3D;
-		case ETextureType::eCubeMap: return vk::ImageType::e2D;
-		default: return vk::ImageType::e2D;
-		}
+		return vulkan_texture_view::ToImageType(type);
 	}
 
 	vk::SampleCountFlagBits VulkanTexture::ConvertSampleCount(EMultiSampleCount samples)
@@ -105,15 +98,26 @@ namespace graphics_backend
 		m_Descriptor = descriptor;
 		m_AccessType = accessType;
 
+		if (descriptor.width == 0 || descriptor.height == 0 || descriptor.layers == 0 || descriptor.mipLevels == 0)
+		{
+			CA_LOG_ERR("VulkanTexture: invalid texture dimensions {}x{}x{} mips={}",
+				descriptor.width, descriptor.height, descriptor.layers, descriptor.mipLevels);
+			return;
+		}
+		if (descriptor.textureType == ETextureType::e3D && descriptor.samples != EMultiSampleCount::e1)
+		{
+			CA_LOG_ERR("VulkanTexture: e3D requires single-sample images");
+			return;
+		}
+
 		// Create image
 		vk::ImageCreateInfo imageInfo{};
-		imageInfo.imageType = ConvertTextureType(descriptor.textureType);
+		imageInfo.flags = vulkan_texture_view::ToCreateFlags(descriptor, false);
+		imageInfo.imageType = vulkan_texture_view::ToImageType(descriptor.textureType);
 		imageInfo.format = ConvertFormat(descriptor.format);
-		imageInfo.extent.width = descriptor.width;
-		imageInfo.extent.height = descriptor.height;
-		imageInfo.extent.depth = 1;
+		imageInfo.extent = vulkan_texture_view::ToExtent3D(descriptor);
 		imageInfo.mipLevels = descriptor.mipLevels;
-		imageInfo.arrayLayers = descriptor.layers;
+		imageInfo.arrayLayers = vulkan_texture_view::ToArrayLayers(descriptor);
 		imageInfo.samples = ConvertSampleCount(descriptor.samples);
 		imageInfo.tiling = vk::ImageTiling::eOptimal;
 		imageInfo.sharingMode = vk::SharingMode::eExclusive;
@@ -135,7 +139,6 @@ namespace graphics_backend
 					descriptor.layers, descriptor.width, descriptor.height);
 				return;
 			}
-			imageInfo.flags |= vk::ImageCreateFlagBits::eCubeCompatible;
 		}
 		imageInfo.usage = vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled;
 
@@ -181,9 +184,7 @@ namespace graphics_backend
 		// Create image view
 		vk::ImageViewCreateInfo viewInfo{};
 		viewInfo.image = m_Image;
-		viewInfo.viewType = descriptor.textureType == ETextureType::eCubeMap
-			? vk::ImageViewType::eCube
-			: (descriptor.layers > 1 ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D);
+		viewInfo.viewType = vulkan_texture_view::ToImageViewType(descriptor.textureType, false);
 		viewInfo.format = imageInfo.format;
 		// R4-3: view aspect must be single-bit for depth-stencil formats (the view is
 		// bound into sampled/storage descriptors, VUID-VkDescriptorImageInfo-imageView-01976).
@@ -191,7 +192,7 @@ namespace graphics_backend
 		viewInfo.subresourceRange.baseMipLevel = 0;
 		viewInfo.subresourceRange.levelCount = descriptor.mipLevels;
 		viewInfo.subresourceRange.baseArrayLayer = 0;
-		viewInfo.subresourceRange.layerCount = descriptor.layers;
+		viewInfo.subresourceRange.layerCount = vulkan_texture_view::ToArrayLayers(descriptor);
 
 		try
 		{
@@ -220,39 +221,34 @@ namespace graphics_backend
 		return result;
 	}
 
-	vk::ImageView VulkanTexture::GetOrCreateSampledImageView(GPUTextureView const& view) const
+	vk::ImageView VulkanTexture::GetOrCreateImageView(GPUTextureView const& view, bool isUAV) const
 	{
-		// Identity swizzle (the default GPUTextureSwizzle::Create()) reuses the Init-time m_ImageView
-		// — no new view, zero behavior change for the unswizzled common path.
-		if (view.swizzle == GPUTextureSwizzle::Create())
+		if (!m_Image || !m_ImageView)
+			return nullptr;
+		vulkan_texture_view::NormalizedImageView norm{};
+		std::string err;
+		if (!vulkan_texture_view::NormalizeView(m_Descriptor, view, isUAV,
+			GetApp()->SupportsSlicedVolumeViews(), norm, &err))
+		{
+			CA_LOG_ERR("VulkanTexture: rejected image view ({})", err);
+			return nullptr;
+		}
+		if (norm.isDefaultFullRange)
 			return m_ImageView;
 
-		auto it = m_SwizzleSampledViews.find(view);
-		if (it != m_SwizzleSampledViews.end())
+		auto it = m_DerivedViews.find(norm.key);
+		if (it != m_DerivedViews.end())
 			return it->second;
 
-		vk::ImageViewCreateInfo viewInfo{};
-		viewInfo.image = m_Image;
-		viewInfo.viewType = m_Descriptor.textureType == ETextureType::eCubeMap
-			? vk::ImageViewType::eCube
-			: (m_Descriptor.layers > 1 ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D);
-		viewInfo.format = ConvertFormat(m_Descriptor.format);
-		// D1: apply the requested swizzle (SingleChannel(R) -> every output channel reads source R,
-		// so .aaaa returns the glyph coverage instead of the single-channel implicit A=1).
-		viewInfo.components = ConvertComponentMapping(view.swizzle);
-		viewInfo.subresourceRange.aspectMask = GetImageViewAspect();
-		viewInfo.subresourceRange.baseMipLevel = view.baseMip;
-		// 0 / ~0u (VK_REMAINING_MIP_LEVELS) mean "all remaining" -> clamp to the descriptor's mips
-		// (mirrors the Init-time view); a specific subregion count is honored as-is.
-		viewInfo.subresourceRange.levelCount =
-			(view.mipCount == 0 || view.mipCount == ~0u) ? m_Descriptor.mipLevels : view.mipCount;
-		viewInfo.subresourceRange.baseArrayLayer = view.baseLayer;
-		viewInfo.subresourceRange.layerCount =
-			(view.layerCount == 0 || view.layerCount == ~0u) ? m_Descriptor.layers : view.layerCount;
+		vk::ImageView derived = vulkan_texture_view::CreateImageView(
+			GetDevice(), m_Image, ConvertFormat(m_Descriptor.format), norm.key);
+		m_DerivedViews.emplace(norm.key, derived);
+		return derived;
+	}
 
-		vk::ImageView swizzleView = GetDevice().createImageView(viewInfo);
-		m_SwizzleSampledViews.emplace(view, swizzleView);
-		return swizzleView;
+	vk::ImageView VulkanTexture::GetOrCreateSampledImageView(GPUTextureView const& view) const
+	{
+		return GetOrCreateImageView(view, false);
 	}
 
 	void VulkanTexture::Release()
@@ -270,13 +266,13 @@ namespace graphics_backend
 			GetDevice().destroyImageView(view);
 			GS_EVENT("view_destroy view=%llu local=0", gs_trace::id(static_cast<VkImageView>(view)));
 		};
-		// D1: destroy lazily-created swizzle views (all views free before the image+allocation).
-		for (auto const& [swizzleViewKey, swizzleView] : m_SwizzleSampledViews)
+		// Destroy all lazily-created derived views before the image + allocation.
+		for (auto const& [viewKey, derivedView] : m_DerivedViews)
 		{
-			if (swizzleView)
-				destroyView(swizzleView);
+			if (derivedView)
+				destroyView(derivedView);
 		}
-		m_SwizzleSampledViews.clear();
+		m_DerivedViews.clear();
 
 		if (m_ImageView)
 		{
@@ -317,7 +313,7 @@ namespace graphics_backend
 		barrier.subresourceRange.baseMipLevel = 0;
 		barrier.subresourceRange.levelCount = m_Descriptor.mipLevels;
 		barrier.subresourceRange.baseArrayLayer = 0;
-		barrier.subresourceRange.layerCount = m_Descriptor.layers;
+		barrier.subresourceRange.layerCount = vulkan_texture_view::ToArrayLayers(m_Descriptor);
 
 		// R4-12/13: when the caller passes the default stages (TOP_OF_PIPE /
 		// BOTTOM_OF_PIPE) together with layout-derived access masks, the combination is
@@ -435,7 +431,7 @@ namespace graphics_backend
 		uint32_t width = m_Descriptor.width;
 		uint32_t height = m_Descriptor.height;
 		uint32_t mipLevels = m_Descriptor.mipLevels;
-		uint32_t arrayLayers = m_Descriptor.layers;
+		uint32_t arrayLayers = vulkan_texture_view::ToArrayLayers(m_Descriptor);
 		bool is3D = (m_Descriptor.textureType == ETextureType::e3D);
 
 		// Build buffer image copy regions and calculate total staging size
@@ -492,6 +488,12 @@ namespace graphics_backend
 				mipHeight = std::max<uint32_t>(1u, mipHeight / 2);
 				if (is3D) mipDepth = std::max<uint32_t>(1u, mipDepth / 2);
 			}
+		}
+
+		if (size < bufferOffset)
+		{
+			CA_LOG_ERR("VulkanTexture: UploadData source buffer too small ({} < {} bytes)", size, bufferOffset);
+			return;
 		}
 
 		// Create staging buffer (HOST_VISIBLE + HOST_COHERENT)

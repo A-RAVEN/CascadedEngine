@@ -15064,6 +15064,7 @@ namespace
 #include "TransientRetentionTest.inc"
 #include "GraphAllocationTest.inc"
 #include "GraphVolumeViewsTest.inc"
+#include "TextureSubresourceViewsTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"
@@ -25490,7 +25491,7 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
-    if (testName == "TestTransientLifetimes" || testName == "TestGraphVolumeViews")
+    if (testName == "TestTransientLifetimes" || testName == "TestGraphVolumeViews" || testName == "TestTextureSubresourceViews")
     {
         auto work = cacore::CascadedTemp::Root() / (std::string(testName.c_str()) + "-" + std::to_string(GetCurrentProcessId())
             + "-" + std::to_string(GetTickCount64()));
@@ -25500,6 +25501,8 @@ int main(int argc, char* argv[])
         std::vector<char const*> files;
         if (testName == "TestGraphVolumeViews")
             files = {"TestVolumeWrite.slang", "TestVolumeRead.slang"};
+        else if (testName == "TestTextureSubresourceViews")
+            files = {"TestArrayWrite.slang", "TestArrayRead.slang", "TestSwizzleRead.slang", "TestVolumeRead.slang"};
         else
             files = {"TestTransientLifetimeImageWrite.slang", "TestTransientLifetimeImageRead.slang",
                      "TestTransientLifetimeBufferWrite.slang", "TestTransientLifetimeBufferRead.slang"};

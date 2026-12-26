@@ -451,12 +451,24 @@ namespace graphics_backend
 		else if (surfaceMaintenanceEXT && DeviceHasExtension(m_PhysicalDevice, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
 			maintenanceExtension = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
 
+		bool const sliced3DAvailable = DeviceHasExtension(m_PhysicalDevice, VK_EXT_IMAGE_SLICED_VIEW_OF_3D_EXTENSION_NAME);
+		vk::PhysicalDeviceImageSlicedViewOf3DFeaturesEXT sliced3DFeatures{};
 		vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenanceFeatures{};
 		vk::PhysicalDeviceFeatures deviceFeatures{};
 		// The constant-color vertex shader declares SPIR-V DrawParameters.
 		// Carry only this queried Vulkan 1.1 feature into device creation.
 		vk::PhysicalDeviceShaderDrawParametersFeatures drawParameters{};
-		if (maintenanceExtension) drawParameters.pNext = &maintenanceFeatures;
+		void** featureTail = &drawParameters.pNext;
+		if (maintenanceExtension)
+		{
+			*featureTail = &maintenanceFeatures;
+			featureTail = &maintenanceFeatures.pNext;
+		}
+		if (sliced3DAvailable)
+		{
+			*featureTail = &sliced3DFeatures;
+			featureTail = &sliced3DFeatures.pNext;
+		}
 		vk::PhysicalDeviceVulkan13Features vulkan13Features{};
 		vk::PhysicalDeviceTimelineSemaphoreFeatures timelineFeatures{};
 		timelineFeatures.pNext = &drawParameters;
@@ -471,17 +483,32 @@ namespace graphics_backend
 			// VulkanGraphExecutor). Copy what the device supports so a non-supporting device keeps it off.
 			deviceFeatures.depthClamp = features2.features.depthClamp;
 			m_PipelineLibrarySupported = (gplFeatures.graphicsPipelineLibrary == VK_TRUE);
-			CA_LOG_INFO("RenderBackend_Vulkan: queried device features — graphicsPipelineLibrary={}, dynamicRendering={}",
+			CA_LOG_INFO("RenderBackend_Vulkan: queried device features — graphicsPipelineLibrary={}, dynamicRendering={}, imageSlicedViewOf3D={}",
 				static_cast<bool>(gplFeatures.graphicsPipelineLibrary),
-				static_cast<bool>(vulkan13Features.dynamicRendering));
+				static_cast<bool>(vulkan13Features.dynamicRendering),
+				static_cast<bool>(sliced3DFeatures.imageSlicedViewOf3D));
 		}
 
 		m_PresentFencesSupported = maintenanceExtension && maintenanceFeatures.swapchainMaintenance1;
+		m_SlicedVolumeViewsSupported = sliced3DAvailable && (sliced3DFeatures.imageSlicedViewOf3D == VK_TRUE);
+		drawParameters.pNext = nullptr;
+		featureTail = &drawParameters.pNext;
 		if (m_PresentFencesSupported)
+		{
 			deviceExts.push_back(maintenanceExtension);
-		else
-			drawParameters.pNext = nullptr;
-		CA_LOG_INFO("RenderBackend_Vulkan: present fences {}", m_PresentFencesSupported ? maintenanceExtension : "unavailable");
+			*featureTail = &maintenanceFeatures;
+			featureTail = &maintenanceFeatures.pNext;
+		}
+		if (m_SlicedVolumeViewsSupported)
+		{
+			deviceExts.push_back(VK_EXT_IMAGE_SLICED_VIEW_OF_3D_EXTENSION_NAME);
+			*featureTail = &sliced3DFeatures;
+			featureTail = &sliced3DFeatures.pNext;
+		}
+		*featureTail = nullptr;
+		CA_LOG_INFO("RenderBackend_Vulkan: present fences {}, sliced 3D views {}",
+			m_PresentFencesSupported ? maintenanceExtension : "unavailable",
+			m_SlicedVolumeViewsSupported ? VK_EXT_IMAGE_SLICED_VIEW_OF_3D_EXTENSION_NAME : "unavailable");
 
 		if (auto const* disabled = std::getenv("CASCADED_TEST_DISABLE_TIMELINE");
 			disabled && std::strcmp(disabled, "1") == 0)

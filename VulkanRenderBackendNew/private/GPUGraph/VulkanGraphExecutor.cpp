@@ -3406,11 +3406,12 @@ namespace graphics_backend
 					else if (!m_LocalResourceManager.GetTexture(handle)) return fail("missing destination");
 					auto const desc = GetDescriptor(graph, handle);
 					auto const texel = GetImageByteSize(1, 1, desc.format);
+					auto const depth = desc.textureType == ETextureType::e3D ? desc.layers : 1u;
 					auto const pixels = uint64_t(desc.width) * desc.height;
-					if (!texel || !pixels || FormatHasDepth(desc.format) || desc.samples != EMultiSampleCount::e1 ||
-						data.dstOffset || pixels > UINT64_MAX / texel)
+					if (!texel || !pixels || !depth || FormatHasDepth(desc.format) || desc.samples != EMultiSampleCount::e1 ||
+						data.dstOffset || pixels > UINT64_MAX / depth || (pixels * depth) > UINT64_MAX / texel)
 						return fail("unsupported color image copy range");
-					auto const bytes = pixels * texel;
+					auto const bytes = pixels * depth * texel;
 					if (bytes > SIZE_MAX || data.dataSize < bytes) return fail("short image source");
 					void const* source = data.pData;
 					if (data.copied)
@@ -3428,7 +3429,7 @@ namespace graphics_backend
 					vk::BufferImageCopy region{};
 					region.bufferOffset = allocation.offset;
 					region.imageSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
-					region.imageExtent = vk::Extent3D(desc.width, desc.height, 1);
+					region.imageExtent = vk::Extent3D(desc.width, desc.height, depth);
 					sources.push_back({allocation.buffer, region, bytes, desc.format});
 				}
 			}

@@ -488,12 +488,11 @@ namespace graphics_backend
 			// bindings.size(); writing only bindings[0] would mismatch it.
 			for (uint32_t elemIdx = 0; elemIdx < image.bindings.size(); ++elemIdx)
 			{
-				// D1: sampled descriptors honor the bound swizzle (IMGUI font SingleChannel(R) reads R on
-				// .aaaa). Storage (UAV) descriptors MUST use identity components (VkComponentMapping must
-				// be identity for storage image descriptors), so only the sampled path threads the view.
-				vk::ImageView imageView = isUAV
-					? resourceManager.GetTextureView(image.bindings[elemIdx].first)
-					: resourceManager.GetTextureView(image.bindings[elemIdx].first, image.bindings[elemIdx].second);
+				// Resolve both sampled and storage (UAV) views using the bound GPUTextureView so
+				// subresource ranges (mip/layer/3D slices) and sampled swizzles are honored identically
+				// for external and graph-local textures. NormalizeView enforces identity swizzle on UAVs.
+				vk::ImageView imageView = resourceManager.GetTextureView(
+					image.bindings[elemIdx].first, image.bindings[elemIdx].second, isUAV);
 				if (!imageView)
 					throw std::invalid_argument(std::string(image.bindingInfo.imageBindingName.c_str()) + " missing Vulkan image view");
 

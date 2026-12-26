@@ -117,12 +117,6 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 
 ---
 
-## [2026-10-15] 纹理视图与 subresource 的 4 条潜伏项（已迁入 `fix-vulkan-3d-and-subresource-views`）｜`fix-imgui-font-whitebox`
-
-**状态**：已立项迁入 `openspec/changes/fix-vulkan-3d-and-subresource-views/tasks.md`（与 Vulkan 3D 体纹理缺口合并整治，具体改法与验收以该 change 为准）。**相关**：`VulkanRenderBackendNew/private/VulkanObjects/VulkanTexture.cpp`、`VulkanRenderBackendNew/private/GPUGraph/VulkanGraphLocalResourceManager.cpp`、`openspec/changes/fix-vulkan-3d-and-subresource-views/tasks.md`。
-
----
-
 ## [2026-10-15] 22 处 workflow 脚本引用已归档（不存在）的 change 路径｜`.claude/workflows/scripts`
 
 **状态：未修（悬空引用；脚本一跑就读空文件）**。**2026-11-20 重测**：15 个脚本 / 22 处（原记 14 个 / 21 处，新增 `imgui-font-proposal-artifact-verify.js` 指向 `fix-imgui-font-whitebox` 1 处）。
@@ -146,6 +140,10 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2026-12-26] Vulkan 3D 体纹理与子资源/Swizzle 视图已对齐｜`fix-vulkan-3d-and-subresource-views`
+
+已通过统一 `VulkanTextureViewUtils.h` 修复外部与图内 `e3D` 创建/上传/屏障、派生视图缓存与图内 swizzle、identity swizzle 子资源范围及越界拒绝。双后端 `TestGraphVolumeViews`（逐字节全同）与 `TestTextureSubresourceViews` 均通过，Debug 验证层零 VUID。归档见 `openspec/changes/archive/2026-12-26-fix-vulkan-3d-and-subresource-views/`。
 
 ## [2026-12-05] 资产浏览器文件选中与详情交互已落地｜`asset-browser-v2`（2026-12-26 复核移区）
 

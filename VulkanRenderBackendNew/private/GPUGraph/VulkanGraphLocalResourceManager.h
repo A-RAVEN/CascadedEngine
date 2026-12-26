@@ -1,5 +1,6 @@
 #pragma once
 #include <Utils/VulkanSubobjectBase.h>
+#include <Utils/VulkanTextureViewUtils.h>
 #include <ResourceManagement/VulkanResourceAliasing.h>
 #include <GPUMemoryLedger.h>
 #include <ShaderResourceHandle.h>
@@ -7,6 +8,7 @@
 #include <CASTL/CAVector.h>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace graphics_backend
@@ -45,6 +47,7 @@ namespace graphics_backend
 		vk::Buffer buffer{};
 		vk::Image image{};
 		vk::ImageView imageView{};
+		mutable std::unordered_map<vulkan_texture_view::DerivedViewKey, vk::ImageView, vulkan_texture_view::DerivedViewKeyHash> derivedViews;
 		GraphLocalResource const* localResource = nullptr;
 		Storage storage = Storage::Virtual;
 		VmaAllocation allocation{};
@@ -113,10 +116,9 @@ namespace graphics_backend
 		vk::DeviceSize GetBufferSize(BufferHandle const& handle) const;
 		vk::Image GetTexture(ImageHandle const& handle) const;
 		vk::ImageView GetTextureView(ImageHandle const& handle) const;
-		// fix-imgui-font-whitebox D1: resolve a sampled view honoring the bound GPUTextureView's
-		// swizzle (threaded from VulkanResourceBindingInstance). Handle-only callers default to an
-		// identity view via the one-arg overload.
-		vk::ImageView GetTextureView(ImageHandle const& handle, GPUTextureView const& view) const;
+		// Resolve a sampled or storage view honoring the bound GPUTextureView's subresource range
+		// and swizzle for both graph-local and external textures.
+		vk::ImageView GetTextureView(ImageHandle const& handle, GPUTextureView const& view, bool isUAV = false) const;
 
 		// Release all resources
 		void ReleaseAllResources();

@@ -135,7 +135,7 @@ def native(t, g, case, r, shape, output_bytes):
     gs.require(len(identities) == 1, "native volume identity changed")
 
 
-def verify(root, probes):
+def verify(root, probes, backend="d3d12"):
     folder = root / "capture"
     gs.regression.check_report(folder / "report.json", [TEST])
     cfg = gs.read(folder / "config.json")
@@ -149,10 +149,10 @@ def verify(root, probes):
                "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo" in build["config"], "wrong build configuration")
     args = cfg["args"]
     gs.require(args and Path(args[0]).name == binaries[0] and args[1:] ==
-               ["--backend","d3d12","--test",TEST,"--headless","1","--report","report.json"],
+               ["--backend", backend, "--test", TEST, "--headless", "1", "--report", "report.json"],
                "unexpected volume tester invocation")
     expected_env = dict(CASCADED_EDITOR="0", CASCADED_TEST_OFFSCREEN="1", CASCADED_GPU_MEMORY_STATS="1",
-                        CASCADED_GPU_MEMORY_BACKEND="d3d12", CASCADED_GPU_MEMORY_RUN=folder.name,
+                        CASCADED_GPU_MEMORY_BACKEND=backend, CASCADED_GPU_MEMORY_RUN=folder.name,
                         CASCADED_GS_TRACE=str(int(probes)), CASCADED_GS_SEGMENTS=str(NONCE) if probes else "",
                         CASCADED_TRANSIENT_INTERVALS=str(int(probes)))
     gs.require(cfg["env"] == expected_env, "wrong volume capture parameters")
@@ -168,7 +168,7 @@ def verify(root, probes):
                "missing external immediate range rejection")
     events = read_trace(folder, NONCE) if probes else []
     gs.require(bool(events) == probes and (folder/"sync.end").exists() == probes, "volume trace mode")
-    timeline = gs.Timeline(events, "d3d12") if probes else None
+    timeline = gs.Timeline(events, backend) if probes else None
     starts = gs.select(events, "begin")
     if probes:
         gs.require(len(starts) == len(CASES), "extra or missing GPU graphs")
@@ -196,21 +196,22 @@ def verify(root, probes):
             gs.require(p.read_bytes() == data and reads[name]["ready"] and reads[name]["words"]*4 == len(data),
                        f"{name}: GPU bytes or readback completion")
             expected_files.add(p.name)
-        if probes:
+        if probes and backend == "d3d12":
             native(timeline, starts[i]["g"], case, r, shape, len(data))
     gs.require(expected_files == {p.name for p in folder.glob("*.u32")} and len(reads) == len(expected_files),
                "raw readback inventory")
-    print(f"verified {len(cases)} graph calls, {len(expected_files)} full readbacks, one immediate external rejection")
+    print(f"verified [{backend}] {len(cases)} graph calls, {len(expected_files)} full readbacks, one immediate external rejection")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", required=True, type=Path)
+    parser.add_argument("--backend", choices=("d3d12", "vulkan"), default="d3d12")
     parser.add_argument("--probes", action="store_true")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
     if not args.offline:
         gs.manifest(args.results)
-        execute(args.results/"capture", TEST, "d3d12", CASCADED_GS_TRACE=str(int(args.probes)),
+        execute(args.results/"capture", TEST, args.backend, CASCADED_GS_TRACE=str(int(args.probes)),
                 CASCADED_GS_SEGMENTS=str(NONCE) if args.probes else "", CASCADED_TRANSIENT_INTERVALS=str(int(args.probes)))
-    verify(args.results, args.probes)
+    verify(args.results, args.probes, args.backend)
