@@ -3184,8 +3184,29 @@ void TestCSharpTriangle(TestContext& ctx)
 		}
 		// The managed probe owns this graph and both targets through the synchronous wait.
 		auto scheduler = ctx.pThreadManager->NewScheduler();
-		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), castl::shared_ptr<GPUGraph>(raw, [](GPUGraph*) {}));
+		auto const result = ExecuteGraphTracked(*ctx.pGPUBackend, scheduler.get(),
+			castl::shared_ptr<GPUGraph>(raw, [](GPUGraph*) {}));
+		const auto pending = result.submittedMask & ~result.completedMask;
+		uint32_t pointMask = 0;
+		for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute, EGPUQueueType::eCopy })
+			if (result.points.Value(queue)) pointMask |= static_cast<uint32_t>(queue);
+		const bool submitted = result.status == GraphStatus::Success && result.error == GraphError::None
+			&& result.submissions && result.submittedMask && result.signaledMask == result.submittedMask
+			&& !(result.completedMask & ~result.submittedMask);
+		auto wait = GPUWaitStatus::Invalid;
+		if (submitted && pending && result.points.owner && result.points.generation && !(pending & ~pointMask))
+			wait = WaitGraphPoints(*ctx.pGPUBackend, result.points, 10000000000ULL);
 		ctx.pGPUBackend->WaitIdle();
+		std::cout << "[channel-graph] status=" << static_cast<int>(result.status)
+			<< " error=" << static_cast<int>(result.error) << " submissions=" << result.submissions
+			<< " submitted=" << result.submittedMask << " signaled=" << result.signaledMask
+			<< " completed=" << result.completedMask << " pointMask=" << pointMask
+			<< " wait=" << (wait == GPUWaitStatus::Invalid && !pending ? "not-needed" :
+				std::to_string(static_cast<int>(wait)))
+			<< " presents=" << result.presentSuccesses << '/' << result.presentAttempts << std::endl;
+		if (!submitted || (!result.IsComplete() && wait != GPUWaitStatus::Complete)
+			|| !result.presentAttempts || result.presentSuccesses != result.presentAttempts)
+			fail("E_CHANNEL_EXECUTION", "channel replay did not complete and present");
 		CA_LOG("GPR2 legacy+generated: 4 attachments verified and executed, 9 invalid records rejected");
 	}
 	CA_LOG("TestCSharpTriangle 通过：{} 后端背景与中心像素精确匹配", ctx.backendName);
