@@ -1,5 +1,6 @@
 #include "../../../Tools/GpuSyncTrace.h"
 #include "PersistentBufferPool.h"
+#include "BufferAudit.h"
 #include <RenderBackend_D3D12.h>
 #include <D3D12Debug.h>
 #include <algorithm>
@@ -44,6 +45,9 @@ namespace graphics_backend
 		BufferStorage storage;
 		ComPtr<D3D12MA::VirtualBlock> block;
 		uint64_t const unit;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		uint64_t constraint = 0;
+#endif
 		uint64_t reservations = 0; // Includes allocations still unwinding before publication.
 		std::map<uint64_t, gpu_memory::PersistentSlice> slices;
 
@@ -82,6 +86,11 @@ namespace graphics_backend
 		if (auto const* setting = std::getenv("CASCADED_D3D12_BUFFER_POOL"))
 			m_Enabled = std::string_view(setting) != "0";
 #ifdef CA_SHADER_LIFETIME_PROBES
+		if (buffer_audit::Get().run)
+		{
+			gs_trace::instance = gs_trace::id(this);
+			gs_trace::poolGeneration = generation;
+		}
 		if (auto const* fault = std::getenv("CASCADED_POOL_FAIL"))
 		{
 			m_FailGrowth = std::string_view(fault) == "1";
@@ -137,6 +146,9 @@ namespace graphics_backend
 			{
 				for (auto const& candidate : group->second)
 				{
+#ifdef CA_SHADER_LIFETIME_PROBES
+					if (buffer_audit::Get().constrained && candidate->constraint != m_Group) continue;
+#endif
 					auto hr = candidate->block->Allocate(&request, &lease->allocation, &lease->index);
 					if (hr == E_OUTOFMEMORY) continue;
 					ThrowIfFailed(hr);
@@ -158,6 +170,9 @@ namespace graphics_backend
 					D3D12_HEAP_TYPE_DEFAULT, 0, true);
 				attempt.stage = "page_reservation";
 				auto fresh = std::make_unique<Page>(m_Generation, std::move(resource), plan.unit);
+#ifdef CA_SHADER_LIFETIME_PROBES
+				fresh->constraint = m_Group;
+#endif
 				auto [owner, inserted] = m_Classes.try_emplace(plan.unit);
 				auto& pages = owner->second;
 				try
@@ -209,6 +224,11 @@ namespace graphics_backend
 
 	void PersistentBufferPool::Return(Lease& lease) noexcept
 	{
+#ifdef CA_SHADER_LIFETIME_PROBES
+		auto const start = buffer_audit::Now();
+		auto const id = lease.page->storage.identity;
+		uint64_t slice = 0;
+#endif
 		auto mutation = lease.receipt.Mutate();
 		std::lock_guard lock(m_Mutex);
 		auto& page = *lease.page;
@@ -216,6 +236,11 @@ namespace graphics_backend
 		{
 			GS_EVENT("pool_free page=%llu slice=%llu offset=%llu", gs_trace::id(page.storage.identity),
 				gs_trace::id(entry->second.id), gs_trace::id(entry->second.offset));
+#ifdef CA_SHADER_LIFETIME_PROBES
+			slice = entry->second.id;
+			if (buffer_audit::Get().run)
+				buffer_audit::Get().Add({"free", buffer_audit::Now(), 0, id, slice});
+#endif
 			page.slices.erase(entry);
 		}
 		page.block->FreeAllocation(lease.allocation);
@@ -226,6 +251,13 @@ namespace graphics_backend
 			std::erase_if(owner->second, [&](auto const& p) { return p.get() == lease.page; });
 			if (owner->second.empty()) m_Classes.erase(owner);
 		}
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (buffer_audit::Get().run)
+		{
+			auto const end = buffer_audit::Now();
+			buffer_audit::Get().Add({"return", end, 0, id, slice, 0, 0, 0, 0, 0, 0, 0, 0, 0, end-start});
+		}
+#endif
 	}
 
 	void PersistentBufferPool::Seal()
@@ -289,6 +321,8 @@ namespace graphics_backend
 	uint64_t PersistentBufferPool::Begin(GPUBufferDescriptor desc, EBufferUsageFlags usage)
 	{
 		auto request = ++m_Request;
+		m_Group = buffer_audit::Get().Match(request, desc.count, desc.stride,
+			unsigned(static_cast<EBufferUsageFlags::MaskType>(usage)));
 		GS_EVENT("pool_request pool=%llu gen=%llu request=%llu count=%llu stride=%llu usage=%u",
 			gs_trace::id(this), m_Generation, request, desc.count, desc.stride,
 			unsigned(static_cast<EBufferUsageFlags::MaskType>(usage)));
@@ -329,6 +363,11 @@ namespace graphics_backend
 		auto& storage = object.Storage();
 		auto* allocation = storage.resource.GetAllocation();
 		auto const desc = object.GetDescriptor();
+		if (buffer_audit::Get().run)
+			buffer_audit::Get().Add({"alloc", buffer_audit::Now(), request, storage.identity, object.SliceGeneration(),
+				object.Range().base, object.Range().length, object.Range().reserved, allocation->GetSize(),
+				gs_trace::id(allocation->GetHeap()), allocation->GetOffset(), gs_trace::id(storage.resource.GetResource()),
+				gs_trace::id(&object), m_Group, static_cast<uint64_t>(elapsed), reason});
 		GS_EVENT("pool_buffer obj=%llu res=%llu page=%llu slice=%llu offset=%llu size=%llu gen=%llu pooled=%u usage=%u heap=%llu start=%llu allocated=%llu pool=%llu request=%llu count=%llu stride=%llu reserved=%llu reason=%s ns=%lld",
 			gs_trace::id(&object), gs_trace::id(storage.resource.GetResource()), storage.identity,
 			object.SliceGeneration(), object.Range().base, object.Range().length,

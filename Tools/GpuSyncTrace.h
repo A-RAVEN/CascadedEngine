@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstdint>
 #include <type_traits>
+#include <mutex>
+#include <chrono>
 
 namespace gs_trace
 {
@@ -29,11 +31,19 @@ namespace gs_trace
         return active;
     }
 
+    inline unsigned long long instance = 0, poolGeneration = 0;
+    inline unsigned long long series() noexcept
+    {
+        static auto const key = std::getenv("CASCADED_GS_SEGMENTS");
+        static auto const run = key ? std::strtoull(key, nullptr, 10) : 0;
+        return run;
+    }
+
     inline bool enabled() noexcept
     {
         static const bool on = [] {
             auto value = std::getenv("CASCADED_GS_TRACE");
-            return value && value[0] == '1' && !value[1];
+            return series() || (value && value[0] == '1' && !value[1]);
         }();
         return on;
     }
@@ -42,12 +52,50 @@ namespace gs_trace
     // A partial trace must not be accepted even when the GPU report succeeds.
     struct Output
     {
-        FILE* file = std::fopen("sync.trace", "wb");
+        FILE* file = series() ? nullptr : std::fopen("sync.trace", "wb");
+        std::mutex mutex;
+        unsigned part = 0;
+        static constexpr unsigned limit = 4096;
+
+        void finish() noexcept
+        {
+            if (!file) return;
+            if (std::fprintf(file, "seal last=%llu count=%llu\n", count.load(),
+                    count.load() - (part-1)*limit) < 0) lost = true;
+            if (std::fclose(file)) lost = true;
+            file = nullptr;
+        }
+
+        void append(char const* line) noexcept
+        {
+            std::lock_guard lock(mutex);
+            if (lost || count >= 128 * limit) { lost = true; return; }
+            if (count % limit == 0)
+            {
+                finish();
+                char path[48];
+                std::snprintf(path, sizeof(path), "sync.%04u.trace", ++part);
+                file = std::fopen(path, "wb");
+                if (!file || std::fprintf(file, "segment v=2 run=%llu pool=%llu gen=%llu part=%u first=%llu\n",
+                        series(), instance, poolGeneration, part, count.load()+1) < 0)
+                { lost = true; return; }
+            }
+            if (std::fprintf(file, "%s g=%llu serial=%llu\n", line, execution.load(), ++count) < 0) lost = true;
+        }
         std::atomic<unsigned long long> count{0};
         std::atomic<bool> lost{false};
         ~Output()
         {
-            if (file)
+            if (series())
+            {
+                finish();
+                if (auto end = std::fopen("sync.end", "wb"))
+                {
+                    std::fprintf(end, "end run=%llu parts=%u count=%llu lost=%d\n", series(), part, count.load(), int(lost.load()));
+                    std::fclose(end);
+                }
+            }
+            else if (file)
             {
                 std::fprintf(file, "close v=1 count=%llu lost=%d\n", count.load(), int(lost.load()));
                 std::fclose(file);
@@ -64,10 +112,16 @@ namespace gs_trace
     template<class... Args> inline void emit(char const* format, Args... args) noexcept
     {
         auto& out = output();
-        if (!out.file || out.lost.load()) return;
-        auto index = ++out.count;
+        if ((!series() && !out.file) || out.lost.load()) return;
         char line[1536];
         auto length = std::snprintf(line, sizeof(line), format, args...);
+        if (series())
+        {
+            if (length < 0 || size_t(length) >= sizeof(line)) out.lost = true;
+            else out.append(line);
+            return;
+        }
+        auto index = ++out.count;
         if (index > 16000 || length < 0 || size_t(length) >= sizeof(line) ||
             std::fprintf(out.file, "%s g=%llu\n", line, execution.load()) < 0)
             out.lost.store(true);

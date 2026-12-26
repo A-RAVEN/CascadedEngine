@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <utility>
 #ifdef CA_SHADER_LIFETIME_PROBES
+#include "BufferAudit.h"
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -84,6 +85,14 @@ namespace graphics_backend
 			throw std::overflow_error("D3D12 buffer identity exhausted");
 		}
 	}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+	BufferStorage::AfterResource::~AfterResource()
+	{
+		if (buffer_audit::Get().run)
+			buffer_audit::Get().Add({"release", buffer_audit::Now(), 0, page});
+	}
+#endif
 
 	BufferStorage::BufferStorage(uint64_t generation, GPUResource&& allocation)
 		: deviceGeneration(generation), identity(NextBufferIdentity()), resource(std::move(allocation))

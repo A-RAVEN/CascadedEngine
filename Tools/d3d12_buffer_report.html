@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小 Buffer 应该分池吗？ · CascadedEngine</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f0;color:#162c32;font:16px/1.75 "Segoe UI","Microsoft YaHei",sans-serif}
+main,header>div{width:min(1180px,94%);margin:auto}header{background:#112e36;color:#fffcf0;padding:45px 0}
+h1{font-size:clamp(30px,4vw,54px);line-height:1.24;margin:20px 0}h2{font-size:26px;margin:8px 0}h3{margin:20px 0 8px}
+header p{color:#c6dbda;max-width:840px}b{color:#006856}header b{color:#98e4c4}
+small,.note{color:#516b71;font-size:14px}section{padding:24px 0;border-bottom:1px solid #cdd8ce}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:12px}
+article,details,.scroll{background:#fff;border:1px solid #d9dfd8;border-radius:9px}
+article{padding:18px}article strong{display:block;color:#07594e;font-size:28px}article p{margin:8px 0;font-size:15px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+button,select{font:inherit;padding:7px 12px;border:1px solid #9aafa9;border-radius:6px;color:inherit;background:white;cursor:pointer;max-width:100%}
+button[aria-pressed=true]{background:#145b53;color:white}button:hover{border-color:#165b54}
+.scroll{overflow:auto;max-height:465px;margin:9px 0 15px}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{padding:8px 12px;text-align:right;border-bottom:1px solid #edf0ea}td:first-child,th:first-child{text-align:left}
+th{position:sticky;top:0;background:#e7ede6;z-index:1}tr:hover{background:#f2f7f3}
+details{padding:10px 15px;margin:12px 0}summary{color:#06594c;font-weight:600;cursor:pointer}
+.bar{display:grid;grid-template-columns:110px 1fr 96px;align-items:center;gap:10px;font-size:14px;margin:7px 0}
+.bar i{height:17px;background:#358676;border-radius:0 4px 4px 0}.bar:first-child i{background:#9b7644}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#inputs{overflow-wrap:anywhere}.warn{padding:10px 16px;border-left:3px solid #be8944;background:#fbf6e8}
+footer{padding:25px 0 42px}code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header><div><b>CascadedEngine　/　D3D12　/　GM-09</b>
+<h1>小 Buffer 应该分池吗？</h1>
+<p>先看哪些对象会互相等待，再看分开后要多留多少页。本次用同一批读写和释放操作，比较独占资源、现行共页和三种分组方法。每页 64 KiB，关闭 Tight Alignment。</p>
+<div id="device"></div></div></header>
+<main>
+<section><h2>本机观察与建议</h2><div id="brief" class="cards"></div>
+<p class="warn" id="verdict"></p></section>
+<section><h2>分开看四个问题</h2>
+<nav id="nav" aria-label="实验组"></nav>
+<div id="story"></div>
+<h3>持久 Buffer 物理峰值</h3>
+<div id="bars"></div>
+<div id="compare"></div>
+<p class="note">峰值按持久存储身份去重，含结果 Buffer。底层堆还可能保留未分配的空间。等待数包含跨图与图内的原生队列等待，同一个访问冲突可触发多条。页数、等待数和耗时不能互相换算。</p>
+<div id="extra"></div>
+<h3>自然推进的计时</h3><div id="time"></div>
+<p class="note">单位为毫秒。每格依轮次列实际值，差值为同轮策略减现行。进程按策略数循环移位，每种策略各有一次先执行。计时无人工门控，关闭详细分片和快照，保留命令与分配回执、全量验证及末次排空。算术中位数取排序中间值，离散度用最大值减最小值。三轮或五轮只作方向观察。</p>
+</section>
+<section>
+<h2>逐次检查</h2><label>选择运行　<select id="run"></select></label>
+<div id="inputs"></div><div id="cost"></div>
+<div id="details"></div>
+</section>
+<section><h2>怎样判断数据可信？</h2>
+<p>每次重放都核对同一份逻辑流及逐字读回。详细采集还要重建实际切片、命令列表、队列信号与等待，跨分片延续资源生命周期。普通构建通过公开接口重放每条自然压力轨迹，核对业务量、内容与同阶段实际页数。普通版没有分组路径。</p>
+<p>逐次计时包括预热、首次建批、更新、等待、验证和清理。分组计算发生在进程外，候选已知每个对象的用途和寿命，尚未估算预测成本。原始读回有时会排空队列，故只在依赖和在途观察窗口外使用。独占对象也占物理空间，最后一次切片归还、页移除和主堆释放分别记账。</p>
+<div id="validation"></div>
+<p>本页只将一轮完整的本机离屏合成矩阵用于判断。首轮缺少逐进程设备标识，单独封存，不并入计时。没有测试其他页容量、联合分类、在线预测、搬迁、其他设备或真实游戏负载。遇到峰值与耗时结论相反时，保留各自证据。</p>
+</section><footer class="note">CascadedEngine · 持久 Buffer 分配审计 · 结果与交互均已内嵌，可离线阅读。</footer>
+</main>
+<script type="application/json" id="data"><!--RESULTS--></script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent), rows=data.runs, inputs=data.inputs;
+const el=id=>document.getElementById(id), ms=n=>(n/1e6).toFixed(3), kib=n=>(n/1024).toFixed(1);
+const label={exclusive:"独占",current:"现行共页",heat:"按冷热",life:"按寿命",size:"按尺寸",uniform:"全同组"};
+const title={A:"A 更新频率",B:"B 生命周期",Cf:"C 固定步长",Cm:"C 混合步长",D:"D 综合负载"};
+const phases={warm:"预热与哨兵",cold:"首次建批",steady:"稳态",verify:"验证",release:"放手",refill:"回填",drain:"排空",different:"不同切片",same:"同一对象",forward:"写后读",gate:"门控准备",retirement:"回收等待"};
+const reasons={insufficient:"总量不足",across:"跨页分散",holes:"页内孔洞",alignment:"对齐",fits:"可放"};
+const stateNames={inFlight:"在途",completed:"完成未收",collected:"已收集",natural:"自然放手"};
+const cell=x=>String(x??"—").replaceAll("&","&amp;").replaceAll("<","&lt;");
+function table(head,body){
+ return '<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+cell(h)+'</th>').join('')+'</tr></thead><tbody>'+
+ body.map(row=>'<tr>'+row.map(x=>'<td>'+cell(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+const more=(name,inside)=>'<details><summary>'+name+'</summary>'+inside+'</details>';
+const kind=r=>inputs[r.job[0]].kind, route=r=>r.job[3], mode=r=>r.job[1], cycle=r=>r.job[2];
+const isPressure=r=>inputs[r.job[0]].pressure, isControl=r=>inputs[r.job[0]].control;
+const runs=(k,control=false)=>rows.filter(r=>kind(r)===k && isPressure(r) && mode(r)==="detail" && isControl(r)===control);
+const get=(k,rt,ctl=false)=>runs(k,ctl).find(r=>route(r)===rt);
+const measured=(k,rt)=>rows.filter(r=>kind(r)===k && route(r)===rt && mode(r)==="time");
+function med(a){
+ const sorted=[...a].sort((x,y)=>x-y);
+ return (sorted[Math.floor((a.length-1)/2)]+sorted[Math.floor(a.length/2)])/2;
+}
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const windows=(r,p)=>sum(r.windows.filter(s=>s.phase===p).map(s=>s.ns));
+const block=(a,v,p)=>'<article><b>'+a+'</b><strong>'+v+'</strong><p>'+p+'</p></article>';
+const conflicts=r=>sum(r.dependencies.filter(x=>x.phase==="different").map(x=>x.timeline));
+const resident=r=>med(r.states.filter(s=>s.status==="collected").map(s=>s.longOnly||0));
+function overview(){
+ const a=get("A","current",true),h=get("A","heat",true),b=get("B","current",true),l=get("B","life",true),
+ c=get("Cm","current",true),s=get("Cm","size",true),d=get("D","current"),mixed=get("D","heat");
+ el("device").textContent=data.deviceName+"　·　LUID "+data.adapter.slice(0,2).join("/")+"　·　"+rows.length+" 次探针重放　·　"+data.ordinary+" 次普通重放";
+ el("brief").innerHTML=block("冷热分离 · 额外依赖",conflicts(a)+" → "+conflicts(h)+" 次","门控下，冷对象还在读取时，写入另一个热对象需要等多少次。")+
+ block("寿命分离 · 长驻页",resident(b)+" → "+resident(l)+" 页","短寿命切片已回收时的中位数。含首次建批的累计增页 "+b.counts.workGrowth+" → "+l.counts.workGrowth+" 次。")+
+ block("尺寸分级 · 混步长峰值",c.peak/65536+" → "+s.peak/65536+" 页","将实际分配换算为 64 KiB 页。分级让只能从别组找到可用空间的申请新增了 "+s.reasons.isolation+" 页次。")+
+ block("综合 · 冷热分离",d.sync.waits+" → "+mixed.sync.waits+" 次","自然压力运行的整段原生等待。与 A 的单一冲突窗口采用不同计数口径。");
+ el("verdict").textContent=(conflicts(h)<conflicts(a)?"冷热分离减少了单一冲突窗口里的等待。":"这组窗口没有显示出冷热分离的优势。")+
+ (mixed.sync.waits>=d.sync.waits?"综合组的原生等待没有减少。":"综合组也观察到等待减少，仍需核对整体耗时。")+
+ (s.peak>c.peak?"混步长下，尺寸分级反而增加占用。":"尺寸分级还需要计入分类和重新建页的成本。")+data.advice;
+ el("validation").innerHTML='<p>本轮进程失败 '+data.failures+' 次，实际分配失败回退 '+sum(rows.map(r=>r.counts.allocation_failure||0))+' 次。下列单项改动均只施加在副本。重新生成外层校验后，复算进程必须以对应原因失败。</p>'+
+ table(["单项负控","退出码","实际诊断"],data.negative);
+}
+const story={
+ A:"先让计算队列读取第一个元素，再由直接队列改写同一行的一个字。不同对象和同对象窗口使用相同字偏移。门控证明依赖，自然运行测量从首次提交到最终完成的整段耗时。反复读的只是前三对，最后一次换入的对象没有完整更新周期。",
+ B:"将长驻对象夹在短寿命批次中。直接队列写出短寿命对象的首行见证，调用方立即放手。受控路径先确认完成再收集，自然路径先申请下一批。调用方持有量与物理峰值分别统计，已经放手的在途对象仍占用空间。最后一批仅初始化和逐字核验，未再发起读取见证。",
+ Cf:"固定 40 B 步长，改变元素数。每批存活四轮，按原顺序交替释放和回填。分级按请求长度向上取二次幂作为分组，仍申请原字节数。",
+ Cm:"在同一兼容类内混合 20、40、80 和 160 B 步长。各策略重放同一批次。与固定步长组使用不同尺寸序列，不能用两组绝对差推断步长成本。C 的数据按全范围拷贝验证。跨步长的实际 SRV 另由 RA-02 的匹配视图回归验证。",
+ D:"将冷热、长短寿命和大小交叉组合，常驻对象旁交替创建不同规模的突发批次。每次只按一个因素分组。最后一批未经历完整更新。综合结果受到多种因素影响，不能从总耗时反推某一条等待的代价。"
+};
+function show(k){
+ const list=runs(k),control=runs(k,true),top=Math.max(...list.map(r=>r.peak)),ref=measured(k,"current");
+ document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-pressed",String(b.value===k)));
+ el("story").textContent=story[k];
+ el("bars").innerHTML=list.map(r=>'<div class="bar"><span>'+label[route(r)]+'</span><i style="width:'+Math.max(0.4,100*r.peak/top)+'%"></i><span>'+kib(r.peak)+' KiB</span></div>').join('');
+ el("compare").innerHTML=table(["自然压力","峰值 KiB","入池申请","增页次数","原生等待","跨图等待","Buffer 屏障","主堆末值 KiB"],
+ list.map(r=>[label[route(r)],kib(r.peak),r.counts.workShared,r.counts.workGrowth,r.sync.waits,r.sync.timeline,r.sync.barriers,kib(r.states.at(-1).main)]));
+ let extra="";
+ if(k==="A"){
+ extra='<h3>依赖与耗时分开看</h3>'+table(["策略","门控异对象依赖","同对象读后写","同对象写后读","自然异对象窗口合计 ms · 每轮"],
+ control.map(r=>[label[route(r)],conflicts(r),...["same","forward"].map(p=>sum(r.dependencies.filter(d=>d.phase===p).map(d=>d.timeline))),measured(k,route(r)).map(x=>ms(windows(x,"different"))).join(" / ")]))+
+ '<p class="note">只计算实际读取信号被后续覆盖写等待的依赖。图内状态交接和原生时间线可能重复覆盖同一读取。单次等待耗时无法从这些记录中独立分离。</p>';
+ }else if(k==="B"){
+ extra='<h3>收集后少占几页，回填又要多少页？</h3>'+table(["受控策略","长驻页中位数","累计增页","收集后空闲 KiB¹","自然峰值 KiB","受控峰值 KiB"],
+ control.map((r,i)=>[label[route(r)],resident(r)||0,r.counts.workGrowth,kib(med(r.states.filter(s=>s.status==="collected").map(s=>s.free||0))),kib(list[i].peak),kib(r.peak)]))+
+ '<p class="note">¹ 各次短寿命对象已收集后的池内空闲中位数。独占没有池页，主堆预留另看逐次检查。</p>';
+ }else{
+ extra='<h3>增页时，空闲空间在哪里？</h3>'+table(["受控策略","增页","总量不足","跨页分散","页内孔洞","对齐","组内总量够","全类总量够","别组可放"],
+ control.map(r=>[label[route(r)],r.counts.workGrowth,...["insufficient","across","holes","alignment","localEnough","classEnough","isolation"].map(v=>r.reasons[v]||0)]))+
+ '<p class="note">前四个原因按本组互斥归类，后三列为交叉观察，不能相加。同组有合规连续段却仍扩页会触发核验失败。小样哨兵和预热独立记录。</p>';
+ }
+ el("extra").innerHTML=extra;
+ el("time").innerHTML=table(["策略","端到端原值 ms","中位数","极差","同轮差值 ms","创建 API 中位数","放手 API 中位数"],
+ list.map(r=>{const v=measured(k,route(r)), a=v.map(x=>x.endToEnd);
+ return [label[route(r)],a.map(ms).join(" / "),ms(med(a)),ms(Math.max(...a)-Math.min(...a)),
+ a.map((n,i)=>ms(n-ref[i].endToEnd)).join(" / "),ms(med(v.map(x=>x.costs.createAPI))),ms(med(v.map(x=>x.costs.dropAPI)))];}));
+ const options=rows.filter(r=>kind(r)===k);
+ el("run").replaceChildren(...options.map(r=>new Option(r.folder+" · "+label[route(r)]+" · "+(!isPressure(r)?"小样":isControl(r)?"受控压力":"自然压力")+" · "+(cycle(r)?"计时 "+cycle(r):"明细"),r.folder)));
+ el("run").value=get(k,"current",true).folder;
+ detail();
+}
+function detail(){
+ const r=rows.find(x=>x.folder===el("run").value),p=inputs[r.job[0]],c=r.costs;
+ el("inputs").textContent="种子 "+p.seed+"，"+p.rounds+" 轮，"+r.objects+" 次创建，"+r.graphs+" 张图。上传 "+r.uploaded+" B，读回 "+r.readBytes+" B。主负载的只读输入有 "+p.lengths+" 种长度，范围 "+p.minimum+"–"+p.maximum+" B，步长 "+p.strides.join(" / ")+" B。"+(r.events?r.events+" 条原生事件，"+r.segments+" 个分片。":"计时模式仅保留工作、分配和命令回执。");
+ el("cost").innerHTML=table(["进程 ms","端到端 ms","外部分组","探针准备","命令记录","分配回执","创建 API","分配器内","放手 API","池内归还","读回"],
+ [[c.process,r.endToEnd,c.classify,c.setup,c.recording,c.receipt,c.createAPI,c.allocator,c.dropAPI,c.return||0,c.verify].map(ms)])+
+ '<p class="note">外部分组含按输入分类和构造分组表，发生在进程前。进程含启动和文件写出。端到端从重放首事件到排空后结尾，含读回。API 与内部计时彼此嵌套，记录时间只统计缓存写入，额外遍历与详细分片写出未独立拆分。各列不可直接相加。</p>'+
+ table(["共页复用","新兼容类","无可用段","禁用独占","用途独占","容量独占","分配失败","独占峰值 KiB","持久峰值 KiB"],[[...["reuse","new_class","no_fit","disabled","usage","capacity","allocation_failure"].map(k=>r.counts[k]||0),kib(r.dedicatedPeak),kib(r.peak)]]);
+ let out=more("逐阶段耗时 · 按事件顺序 · ms",table(["阶段","轮序","起始事件","合计","创建","写入","提交","完成等待","放手","收集","读回","取样"],r.stages.map(s=>[phases[s.phase],s.epoch,s.index,ms(s.ns),...["new","write","submit","wait","drop","idle","verify","snap"].map(k=>ms(s[k+"Ns"]||0))])));
+ out+=more("提交到完成 · 含同窗 CPU 工作"+(isControl(r)?" · 受控数据不可用于自然耗时":""),table(["完成阶段","轮序","首图","图数","结束事件","毫秒"],r.windows.map(x=>[phases[x.phase],x.epoch,x.graph,x.span,x.end,ms(x.ns)])));
+ out+=more("放手、收集和实际占用 · 字节",'<p>占用率为活跃与保活字节之和除以池页总容量，零页时不适用。页内核账包含有效活跃、放手未归还、填充、可用空闲和尾部。外部碎片按各页空闲减最大连续段求和，已含在空闲中。组分布按 组号×页数 显示。自然模式的未归还对象不一定仍在 GPU 上执行。</p>'+
+ table(["事件","阶段","轮序","页数","占用率","组分布","长驻页","已放手","未归还","活跃","保活","填充","空闲","最大段","外部碎片","尾部","物理量","主堆已分配","主堆总量"],
+ r.states.map(x=>[x.event,stateNames[x.status]||"快照",x.epoch,x.pages,x.pages?((x.active+x.retained)*100/(x.pages*65536)).toFixed(2)+"%":"—",Object.entries(x.groups).map(([a,b])=>a+"×"+b).join(" "),x.longOnly||0,x.dropped,x.notReturned,...["active","retained","padding","free","largest","external","tail"].map(k=>x[k]||0),x.physical,x.mainUsed,x.main])));
+ if(r.releases.length)out+=more("整页归还时点 · 距重放开始 ms",'<p>最后一片进入归还路径后，页从池中移除。物理归还记录在该页释放 D3D12MA 分配之后。主堆仍可保留底层内存。事件列取同一单调时钟上首次覆盖归还时点的操作。</p>'+
+ table(["页","末片","事件","轮序","阶段","末片开始归还","物理归还"],r.releases.map(([page,slice,i,turn,phase,a,b])=>[page,slice,i,turn,phases[phase],ms(a),ms(b)])));
+ if(r.dependencies?.length)out+=more("实际依赖窗口",table(["后图","窗口","轮序","同资源","覆盖等待","直接时间线","其他等待","目标屏障"],r.dependencies.map(x=>[x.graph,phases[x.phase],x.epoch,x.shared,x.edges,x.timeline,x.other,x.barriers])));
+ if(r.growths.length)out+=more("每次增页前的可用空间 · 字节",table(["请求","轮序","组","长度","组内原因","全类情况","组内总量","单页最多","最大段","对齐后","全类总量","单页最多","最大段","对齐后"],r.growths.map(([n,e,g,l,a,b,x,y])=>[n,e,g,l,reasons[a],reasons[b],...x,...y])));
+ out=more("逐布局验证范围",'<p>按步长和用途列出本次重放的实际覆盖。SRV 仅读取第一个元素，原始读回覆盖对象全部字节。结果用作着色器写入见证，额外声明拷贝源用途的对象保持独占。独立 RA-02 混合布局回归另核对 40、48、64、80 B 的真实 SRV 首尾，不把该结论扩展到其他布局。</p>'+
+ table(["阶段","步长 B","用途","对象数","元素总数","SRV 对象","读取次数","全量读回对象","读回次数"],p.layouts.map(([main,stride,usage,v])=>[main?"主负载":"预热与哨兵",stride,({34:"只读结构化",50:"附加拷贝源",114:"结果 UAV"})[usage],v.objects,v.elements,v.srv,v.reads,v.raw,v.copies])))+out;
+ el("details").innerHTML=out+'<small>轮序从 0 开始。回填可跨轮提交，须按事件顺序读取。</small>';
+}
+for(const [k,name] of Object.entries(title)){
+ const b=document.createElement("button");b.value=k;b.textContent=name;b.onclick=()=>show(k);el("nav").append(b);
+}
+el("run").onchange=detail;overview();show("A");
+</script></body></html>

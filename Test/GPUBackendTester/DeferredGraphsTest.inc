@@ -873,6 +873,8 @@
 
 	void TestDeferredGraphQueues(TestContext& ctx)
 	{
+		if (EnvTextA("CASCADED_POOL_CASE") == "replay")
+			return pooled_buffer_test::Replay(ctx);
 #ifdef CA_SHADER_LIFETIME_PROBES
 		if (auto const mode = EnvTextA("CASCADED_POOL_CASE"); !mode.empty())
 			return TestPooledBuffers(ctx, mode);

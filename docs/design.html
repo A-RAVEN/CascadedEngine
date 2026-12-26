@@ -1864,7 +1864,8 @@ python Tools/profile.py compare tmp/run-a/capture.tracy tmp/run-b/capture.tracy 
 <table><thead><tr><th>后端</th><th>实测资源对齐</th><th>一千份的分配量</th><th>一份的分配量</th></tr></thead>
 <tbody><tr><td>Vulkan</td><td>16 B</td><td>80,000 B</td><td>80,000 B</td></tr>
 <tr><td>D3D12</td><td>64 KiB</td><td>62.5 MiB</td><td>128 KiB</td></tr></tbody></table>
-<p>这组 D3D12 数据说明小资源分配很贵。具体对齐取决于资源、设备和分配方式。每个 Buffer 独立管理生命周期，合并还需要解决视图偏移、同步和局部更新。</p>
+<p>表中的 D3D12 数字来自独占分配。当前后端允许只读结构化 Buffer 在兼容的 64 KiB 页内独立分配，上传和视图按切片偏移，状态与跨图同步仍按整个物理资源管理。</p>
+<p>如果一个对象经常改写，另一个只读，共用一页会多等多久？<a href="d3d12-buffer-pooling.html">查看持久 Buffer 混合负载审计</a>，对照冷热、寿命和尺寸分组的实测等待、内存峰值及逐轮成本。</p>
 <h4>在本机复测</h4>
 <p>先构建带渲染测试的 RelWithDebInfo 版本。在仓库根运行以下命令，给每次采集一个尚不存在的目录。默认跑两个后端，可加 <code>--backend d3d12</code> 或 <code>--backend vulkan</code>。只看持久资源时采集与摘要都加 <code>--suite resources</code>。</p>
 <pre><code>python -B Tools/check_gpu_memory.py collect --results out/memory-01

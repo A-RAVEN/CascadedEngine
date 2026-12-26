@@ -12,6 +12,10 @@ namespace graphics_backend
 		BufferStorage(uint64_t generation, GPUResource&& allocation);
 		uint64_t const deviceGeneration;
 		uint64_t const identity;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		// Members unwind in reverse order. Observe after GPUResource returns its allocation.
+		struct AfterResource { uint64_t page; ~AfterResource(); } witness{identity};
+#endif
 		GPUResource resource;
 		ResourceState state = ResourceState::InitializedState();
 		GPUResourceAccess access;

@@ -1,4 +1,5 @@
 #include "../../Tools/GpuSyncTrace.h"
+#include "ResourceManagment/BufferAudit.h"
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <ShaderGraphValidation.h>
@@ -855,6 +856,7 @@ namespace graphics_backend
 		std::unique_lock gate(m_GraphSubmissionMutex);
 #ifdef CA_SHADER_LIFETIME_PROBES
 		gs_trace::generation.store(m_GraphGeneration);
+		if (buffer_audit::Get().run && !gs_trace::enabled()) ++gs_trace::execution;
 #endif
 		GS_BEGIN("device=%llu gen=%llu slot=0 graph=%llu deferred=%u",
 			gs_trace::id(m_Device.Get()), gs_trace::id(m_GraphGeneration), gs_trace::id(graph.get()), unsigned(deferred));

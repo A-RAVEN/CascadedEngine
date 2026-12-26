@@ -6,6 +6,7 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 }
 #endif
 #include "../../../Tools/GpuSyncTrace.h"
+#include "../ResourceManagment/BufferAudit.h"
 #ifdef CA_SHADER_LIFETIME_PROBES
 bool ConsumeGraphSyncFault(unsigned stage) noexcept;
 #endif
@@ -57,13 +58,17 @@ namespace graphics_backend
 			BufferHandle const& handle, ID3D12Resource* native, EResourceUsage usage, bool write,
 			uint64_t offset = 0, uint64_t size = 0, unsigned stages = 0)
 		{
-			if (!gs_trace::enabled() || !native) return;
+			if ((!gs_trace::enabled() && !buffer_audit::Get().run) || !native) return;
 			if (!handle.IsIntternal() && !size)
 			{
 				auto const& range = handle.GetBufferPtr<D3DBufferObject>()->Range();
 				offset += range.base;
 				size = range.length;
 			}
+			if (buffer_audit::Get().run && !handle.IsIntternal())
+				buffer_audit::Get().Record({gs_trace::execution.load(), gs_trace::id(cmd), 0, 0,
+					gs_trace::id(usage), TraceObject(handle), gs_trace::id(native), offset, size, unsigned(write)});
+			if (!gs_trace::enabled()) return;
 			auto placement = handle.IsIntternal() ? resources.Placement(handle) : GraphPlacement{};
 			if (!handle.IsIntternal())
 				if (auto* allocation = handle.GetBufferPtr<D3DBufferObject>()->GetGPUResource().GetAllocation())
@@ -95,7 +100,7 @@ namespace graphics_backend
 		void TraceShaderBindings(ID3D12GraphicsCommandList7* cmd, D3D12GraphLocalResourceManager& resources,
 			GPUResourceBindingInstance const& instance)
 		{
-			if (!gs_trace::enabled()) return;
+			if (!gs_trace::enabled() && !buffer_audit::Get().run) return;
 			auto const& info = instance.GetBindingInfo();
 			for (auto const& element : info.bufferBindings)
 				for (auto const& handle : element.bindings)
@@ -2099,7 +2104,7 @@ namespace graphics_backend
 #endif
 				frame.BeginSubmission(queueType);
 #ifdef CA_SHADER_LIFETIME_PROBES
-				auto const submission = gs_trace::enabled() ? ++traceSubmission : 0;
+				auto const submission = (gs_trace::enabled() || buffer_audit::Get().run) ? ++traceSubmission : 0;
 				split_probe::Submit(*this, queueType);
 #endif
 				if (externalWaitPoint != 0)
@@ -2134,6 +2139,10 @@ namespace graphics_backend
 					graph_probe::Span dispatch(CA_GRAPH_STAGE("dispatch"));
 					queue->ExecuteCommandLists(static_cast<UINT>(commands.size()), (ID3D12CommandList *const*)commands.data());
 #ifdef CA_SHADER_LIFETIME_PROBES
+					if (buffer_audit::Get().run)
+						for (auto* cmd : commands)
+							buffer_audit::Get().Record({gs_trace::execution.load(), gs_trace::id(cmd),
+								gs_trace::id(queue), submission, 0, gs_trace::id(queueType)});
 					if (gs_trace::enabled())
 					{
 						unsigned order = 0;
@@ -2822,6 +2831,8 @@ namespace graphics_backend
 					GS_EVENT("dispatch cmd=%llu batch=%u seq=%u pass=%u",
 						gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(computePassID));
 #ifdef CA_SHADER_LIFETIME_PROBES
+					if (buffer_audit::Get().run)
+						buffer_audit::Get().Record({gs_trace::execution.load(), gs_trace::id(pCommand), 0, 0, 0});
 					alias_probe::Record(pCommand, "dispatch");
 #endif
 				}

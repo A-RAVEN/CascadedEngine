@@ -43,6 +43,7 @@ namespace graphics_backend
 		std::unordered_map<uint64_t, std::vector<std::unique_ptr<Page>>> m_Classes;
 #ifdef CA_SHADER_LIFETIME_PROBES
 		uint64_t m_Request = 0;
+		uint64_t m_Group = 0;
 		bool m_FailGrowth = false;
 		bool m_FailPage = false, m_FailDedicated = false;
 		FILE* m_Audit = nullptr;

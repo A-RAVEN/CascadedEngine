@@ -215,6 +215,8 @@ namespace pooled_buffer_test
 		}
 	};
 
+#include "BufferReplay.inc"
+#ifdef CA_SHADER_LIFETIME_PROBES
 	void Concurrent(Fixture const& fixture)
 	{
 		constexpr size_t workers = 4;
@@ -595,8 +597,10 @@ namespace pooled_buffer_test
 		fresh.reset();
 		next->WaitIdle();
 	}
+#endif
 }
 
+#ifdef CA_SHADER_LIFETIME_PROBES
 void TestPooledBuffers(TestContext& ctx, std::string_view mode)
 {
 	using namespace pooled_buffer_test;
@@ -627,3 +631,4 @@ void TestPooledBuffers(TestContext& ctx, std::string_view mode)
 	}
 	std::cout << "[gs-pool] pass=" << mode << std::endl;
 }
+#endif

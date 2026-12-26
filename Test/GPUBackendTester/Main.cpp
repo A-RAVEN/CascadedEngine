@@ -15245,9 +15245,7 @@ namespace
 	}
 
 #include "GraphSubmissionFixture.inc"
-#ifdef CA_SHADER_LIFETIME_PROBES
 #include "PooledBuffersTest.inc"
-#endif
 #include "DeferredGraphsTest.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "FramebufferFailureTest.inc"
