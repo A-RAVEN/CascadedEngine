@@ -47,6 +47,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 | **架构与模块索引：每个模块是什么、怎么依赖（含 CodeGen）** | `docs/architecture.md` | 子项目索引 + 核心架构 + 模块文档索引（原 `docs/project-baseline.md`，2026-11-28 归并去 spec-kit 壳；CodeGen 列为核心绑定设施） |
 | **Vulkan 后端还差 D3D12 哪些** | `docs/vulkan-backend-alignment.md` | 按阶段排的对齐路线图与差距清单（原 `openspec/specs/vulkan-backend-alignment/spec.md`，同一天移到 `docs/`） |
 | **工作规则为什么这么定** | `docs/agent-rules-rationale.md` | 本文件「工作规则」一节的扩展：事故记录、旧规则原文、七问推导、判据三件套。**改规则时条文改本文件、理由补那份** |
+| **无人值守长任务与批量执行 change 规范** | `docs/unattended-batch-guide.md` | 批次边界与时间预留、单 change 逐项闭环、六类禁令、遇阻止损、证据入库体积边界、整批独立双复审与最终汇报模板（与 `AGENTS.md` 配套） |
 | **对外文档（给使用者看）** | 与代码同目录 | `Tools/CodeGen/README.md`（生成器的能力边界、参数、退出码、示例 + 真实输出）、`CSharpHost/README.md`（接口编号表、环境变量表）、`docs/vulkan-api-docs/README.md` |
 
 **判断一条要求"算不算数"的顺序**：先查 `openspec/specs/`（生效规范）→ 再查 `openspec/changes/<change>/specs/`（本次改动引入的增量）→ 最后查 `TODO/*.md`（只是设计笔记，**不构成要求**，要变成要求得走 proposal）。三处都没有，才可以说"没有这条要求"。
@@ -65,6 +66,7 @@ CAResources/ ShaderCompilerSlang/ ShaderProcessor/ WindowSystem/ IMGUIContext/ .
 | `docs/architecture.md` | 架构与模块索引 | 新增或删除子项目时 | 表里的模块目录都存在 |
 | `docs/testing.md` | 测试分层、清单、最小集合 | 增删测试时 | 清单条目与 `GPUBackendTester.exe --list` 输出一致 |
 | `docs/failed-approaches.md` | 失败方案台账 | 试过并失败时 | 只要求每条有「何时可重新考虑」，不审内容 |
+| `docs/unattended-batch-guide.md` | 无人值守批量执行 change 流程、止损、证据体积与双复审细则 | 批量执行纪律、禁令或复审流程调整时 | 文档内引用的路径全部 `Test-Path` |
 | 与代码同目录的 `README.md`（`Tools/CodeGen/`、`CSharpHost/`、`docs/vulkan-api-docs/`） | 对外能力、参数、退出码、示例 | **同一次提交里**改 | `python Tools/CodeGen/verify_readme.py` |
 | `CLAUDE.md` | 规则与上面这张地图 | 规则变化时 | 地图里每个路径都存在 |
 | `README.md` | 人类入口：概述 / 构建 / 文档导航 | 文档结构变化、新增模块文档时 | 导航里每个链接目标都存在 |

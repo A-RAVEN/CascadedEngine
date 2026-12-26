@@ -35,7 +35,8 @@ python build.py --config Debug
 | 测试怎么写 | [`docs/testing.md`](docs/testing.md) |
 | 崩溃转储调试 | [`docs/debugging.md`](docs/debugging.md) |
 | 试过并失败的做法 | [`docs/failed-approaches.md`](docs/failed-approaches.md) |
-| 工作规则（agent） | [`CLAUDE.md`](CLAUDE.md) |
+| 工作规则（agent） | [`CLAUDE.md`](CLAUDE.md) · [`AGENTS.md`](AGENTS.md) |
+| 无人值守批量执行 change 规范 | [`docs/unattended-batch-guide.md`](docs/unattended-batch-guide.md) |
 | 模块对外文档 | [`Tools/CodeGen/README.md`](Tools/CodeGen/README.md) · [`CSharpHost/README.md`](CSharpHost/README.md) · [`EditorWeb/README.md`](EditorWeb/README.md) |
 
 ## 关键约定
