@@ -140,7 +140,7 @@
 
 **agent 三命令的错误码（editor-agent-control）**：`E_AGENT_DISABLED` —— 门控未开（默认关）、或该进程没有 ImGui 门控帧宿主（C++ agent 侧未就绪）、或请求超时没有应答，`message` 点名是哪一种；`E_AGENT_MINIMIZED` —— `ui-screenshot` 时目标窗口最小化（帧循环照跑但 ImGui 视口 `IsMinimized` 使绘制跳过、捕获 pass 无内容），不会回空图或旧图。协议字段见 `Scripting/Managed/Editor/PROTOCOL.md` 2.8；`ui-screenshot` 的 PNG 落 `<统一临时根>\agent-shots\`。
 
-其余开关：`CASCADED_EDITOR_SELFTEST=no-runtime`（**仅 Debug**：模拟 WebView2 运行时缺失 → 明确禁用、不崩）、`CASCADED_EDITOR_SELFTEST=no-dock-controller`（运行时正常、第一控制器建成，只让**底部 dock 的第二控制器**创建失败 → 明确禁用；no-runtime 在 NewWindow 前返回，覆盖不到这条分支）、`CASCADED_EDITOR_SELFTEST=no-facade`（跳过资源注册表门面绑定 → `list-assets` 必回 `E_ASSET_ROOT`，供资产浏览失败面用；**不限 Debug**）、`CASCADED_EDITOR_SELFTEST=capture-dock=<png 路径>`（dock 控制器就绪后每约 0.5 秒把 dock 当前渲染内容用 `CapturePreviewAsync` 覆盖落盘；供视觉验收抓窗，**不置前、不最小化、不移动用户窗口**）、`CASCADED_EDITOR_STOP=1`（主动停服务，测试收尾用）、`CASCADED_EDITOR_READINGS_FILE`（读数行同时追加到该文件，测试用）、`CASCADED_EDITOR_DISPLAY_PROOF=1`（可选屏幕捕获诊断）、`CASCADED_READBACK_FORCE_NO_BB_TRANSFER`（**仅 Debug**：强制窗口 backbuffer 回读走"能力不支持"拒绝分支，供红态）。
+其余开关：`CASCADED_EDITOR_SELFTEST=no-runtime`（**仅 Debug**：模拟 WebView2 运行时缺失 → 明确禁用、不崩）、`CASCADED_EDITOR_SELFTEST=no-dock-controller`（运行时正常、第一控制器建成，只让**底部 dock 的第二控制器**创建失败 → 明确禁用；no-runtime 在 NewWindow 前返回，覆盖不到这条分支）、`CASCADED_EDITOR_SELFTEST=no-facade`（跳过资源注册表门面绑定 → `list-assets` 必回 `E_ASSET_ROOT`，供资产浏览失败面用；**不限 Debug**）、`CASCADED_EDITOR_SELFTEST=capture-dock=<png 路径>`（dock 控制器就绪后每约 0.5 秒把 dock 当前渲染内容用 `CapturePreviewAsync` 覆盖落盘；供视觉验收抓窗，**不置前、不最小化、不移动用户窗口**）、`CASCADED_EDITOR_STOP=1`（主动停服务，测试收尾用）、`CASCADED_EDITOR_READINGS_FILE`（读数行同时追加到该文件，测试用）、`CASCADED_EDITOR_DISPLAY_PROOF=1`（可选屏幕捕获诊断）、`CASCADED_READBACK_FORCE_NO_BB_TRANSFER=1`（仅 Debug，模拟窗口呈现前读回的条件不满足，详见开关表）。
 
 **ImGui 壳的自检构造器（editor-imgui-shell，test 侧）**：`CASCADED_EDITOR_SHELL_SELFTEST=no-ui` —— 负控：不设 `CASCADED_EDITOR_UI`、显式 `CASCADED_EDITOR_SHELL=off` 起仅后端服务并跑门控帧，断言 **ImGui 壳没有被创建**（读数里没有 `shell_ui_handle` / `shell_onframe`、窗口计数不增）；`CASCADED_EDITOR_SHELL_SELFTEST=no-frame-host` —— 红态：`CASCADED_EDITOR_UI=imgui` 但 C++ 帧宿主**不注入 `IImGuiUI` 回调**（等价于"没有帧宿主"），用例必须失败并点名 `E_EDITORSHELL_NO_ONFRAME`（OnFrame 不被调 ⇒ 四窗不存在）。两个值只由 `TestEditorImGuiShell` 读，生产不设。
 
@@ -551,7 +551,7 @@ ulong handle = ResourceImporterBindings.Create(new MyImporter());
 | `CASCADED_EDITOR_SPIKE_SELFTEST` | 渲染原型的红态开关（只为构造可失败证据）：`skip-native-render`（不启原生渲染 → 原生侧正控红 `E_SPIKE_PATTERN`）/ `hide-canvas`（画布 `display:none` → `E_WEBCANVAS_DISPLAY`）/ `local-red`（网页本地画红 → `E_WEBCANVAS_MISMATCH`）/ `no-line`（回传断链 → `E_WEBCANVAS_NOLINE`）；写错模式名用例明确报错 | 不设 |
 | `CASCADED_EDITOR_SPIKE_CAPTURE` | 渲染原型的抓窗钩子：导航完成后每约 0.5 秒用 `CapturePreviewAsync` 把控制器当前内容覆盖落盘到该 PNG 路径；**帧到达 / 同源对账推进时另主动补抓一张**（延迟约 3 帧，确保抓到的是含特征图案的画面而不是导航后的空 canvas）。视觉验收用；**不置前、不最小化、不移动用户窗口** | 不设 |
 | `CASCADED_EDITOR_DISPLAY_PROOF=1` | 可选屏幕捕获诊断（WGC/BitBlt/DXGI，只打印不断言；本机虚拟显示抓不到硬件 flip 内容） | 不设 |
-| `CASCADED_READBACK_FORCE_NO_BB_TRANSFER` | **仅 Debug**：强制窗口 backbuffer 回读走"能力不支持"拒绝分支（红态构造） | 不设 |
+| `CASCADED_READBACK_FORCE_NO_BB_TRANSFER` | 仅 Debug 在登记窗口读回时采样，精确 `1` 启用。Vulkan 模拟所选用法缺少 `TRANSFER_SRC`，D3D12 模拟格式没有紧凑读回布局。日志中 `source=simulation` 指模拟。未设、`0`、其他值及非调试构建均按实际条件处理。自建图像不受影响 | 不设 |
 
 ## 失败语义（五条，全部实测过）
 

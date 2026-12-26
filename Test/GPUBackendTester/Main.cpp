@@ -15085,6 +15085,8 @@ namespace
 		if (ctx.backendName == "d3d12") TestUploadPageRanges(ctx);
 	}
 
+#include "BackbufferReadbackTest.inc"
+
 	void TestEmptyGPUGraph(TestContext& ctx)
 	{
 		auto* backend = ctx.pGPUBackend;

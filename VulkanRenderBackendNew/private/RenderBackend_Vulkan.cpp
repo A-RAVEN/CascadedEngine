@@ -2225,18 +2225,19 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 			CA_LOG_ERR("RenderBackend_Vulkan: Readback(backbuffer) 窗口无效或已释放");
 			return nullptr;
 		}
-		if (!window->SupportsBackbufferTransferSrc())
+		// This is the usage actually selected when creating the swapchain.
+		bool const selected = window->SupportsBackbufferTransferSrc();
+		bool transferSrc = selected;
+#if defined(_DEBUG) && !defined(NDEBUG)
+		if (auto flag = std::getenv("CASCADED_READBACK_FORCE_NO_BB_TRANSFER"); flag && std::strcmp(flag, "1") == 0)
+			transferSrc = false;
+#endif
+		CA_LOG_INFO("RenderBackend_Vulkan: Readback(backbuffer) TRANSFER_SRC selected={} effective={} source={}",
+		            int(selected), int(transferSrc), selected != transferSrc ? "simulation" : "swapchain");
+		if (!transferSrc)
 		{
-			CA_LOG_ERR("RenderBackend_Vulkan: Readback(backbuffer) 被拒绝：该 surface 不支持 TRANSFER_SRC"
-			           "（无法做呈现前回读；能力位来自 surfaceCapabilities.supportedUsageFlags）");
-			return nullptr;
-		}
-		// 红态构造（工件修订认可）：真机 surface 通常都支持 TRANSFER_SRC，用自检开关强制走"不支持"
-		// 拒绝分支（显式 null token + 点名原因），不编造真实的不支持表面。
-		if (std::getenv("CASCADED_READBACK_FORCE_NO_BB_TRANSFER") != nullptr)
-		{
-			CA_LOG_ERR("RenderBackend_Vulkan: Readback(backbuffer) 被拒绝：自检开关 "
-			           "CASCADED_READBACK_FORCE_NO_BB_TRANSFER 强制报告 surface 不支持 TRANSFER_SRC");
+			CA_LOG_ERR("RenderBackend_Vulkan: Readback(backbuffer) 被拒绝：缺少 TRANSFER_SRC 用法 source={}",
+			           selected != transferSrc ? "simulation" : "swapchain");
 			return nullptr;
 		}
 		auto const& desc = window->GetBackbufferDescriptor();
@@ -2391,6 +2392,7 @@ void RenderBackend_Vulkan::ClearFramebufferCache()
 		region.imageOffset = vk::Offset3D{ 0, 0, 0 };
 		region.imageExtent = vk::Extent3D(desc.width, desc.height, 1);
 		cmd.copyImageToBuffer(image, vk::ImageLayout::eTransferSrcOptimal, stagingBuffer, region);
+		CA_LOG_INFO("RenderBackend_Vulkan: backbuffer copyImageToBuffer recorded");
 		vk::ImageMemoryBarrier back{};
 		back.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
 		back.newLayout = vk::ImageLayout::ePresentSrcKHR;

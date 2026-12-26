@@ -181,6 +181,8 @@ foreach ($gpu in "vulkan","d3d12") {
 
 #### 空图与其他回归
 
+窗口呈现前读回用 `python -B Tools/check_backbuffer_readback.py out/readback-run` 单独检查。使用新的输出目录，预先构建 Debug 和 RelWithDebInfo 的 tester 与后端。每个进程只对一个隐藏的真实窗口申请一次捕获，同时绘制离屏纹理。成功时看登记、记录复制、捕获完成和中心红色，拒绝时看模拟来源、拒绝原因、未改写的目标及零复制。两者都须呈现成功并读取蓝色离屏像素。每个后端和构建另有一组故意填错期望，只有指定的 token 错配错误才算检出。该组进程的退出码为 1。模拟不能证明机器天然不支持读回。
+
 `TestEmptyGPUGraph` 独立运行。父进程限制时长，避免空图挂起拖住全量回归。从仓库根目录分别执行下面两条命令。每个进程启动时会清理测试日志，排查时先保存上一轮的 `test_output/TestEmptyGPUGraph.log`。
 
 ```powershell

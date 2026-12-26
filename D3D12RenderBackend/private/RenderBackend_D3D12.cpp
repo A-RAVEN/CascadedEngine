@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <memory>
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 #include <unordered_set>
 #define CA_IMPLEMENT_MODULE 1
@@ -1595,18 +1596,22 @@ namespace graphics_backend
 			CA_LOG_ERR("RenderBackend_D3D12: Readback(backbuffer) 窗口无效或已释放");
 			return nullptr;
 		}
-		// 红态构造（工件修订认可）：真机交换链都支持 COPY_SOURCE，用同一自检开关强制走拒绝分支。
-		if (std::getenv("CASCADED_READBACK_FORCE_NO_BB_TRANSFER") != nullptr)
-		{
-			CA_LOG_ERR("RenderBackend_D3D12: Readback(backbuffer) 被拒绝：自检开关 "
-			           "CASCADED_READBACK_FORCE_NO_BB_TRANSFER 强制报告交换链不支持 COPY_SOURCE");
-			return nullptr;
-		}
 		auto const& desc = window->GetBackbufferDescriptor();
-		uint64_t byteSize = GetImageByteSize(desc.width, desc.height, desc.format);
+		auto format = desc.format;
+#if defined(_DEBUG) && !defined(NDEBUG)
+		// DXGI has no equivalent surface usage bit. Exercise the existing compact layout gate.
+		if (auto flag = std::getenv("CASCADED_READBACK_FORCE_NO_BB_TRANSFER");
+		    flag && std::strcmp(flag, "1") == 0 && GetImageByteSize(desc.width, desc.height, format) != 0)
+			format = ETextureFormat::E_INVALID;
+#endif
+		uint64_t byteSize = GetImageByteSize(desc.width, desc.height, format);
+		auto const* source = format != desc.format ? "simulation" : "swapchain";
+		CA_LOG_INFO("RenderBackend_D3D12: Readback(backbuffer) format={} effective={} bytes={} source={}",
+		            int(desc.format), int(format), byteSize, source);
 		if (byteSize == 0)
 		{
-			CA_LOG_ERR("RenderBackend_D3D12: Readback(backbuffer) 格式 {} 不支持紧凑回读", (int)desc.format);
+			CA_LOG_ERR("RenderBackend_D3D12: Readback(backbuffer) 被拒绝：格式 {} 不支持紧凑回读 source={}",
+			           int(format), source);
 			return nullptr;
 		}
 		if (dst.size() < byteSize)
@@ -1744,6 +1749,7 @@ namespace graphics_backend
 		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		srcLoc.SubresourceIndex = 0;
 		cmdList->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
+		CA_LOG_INFO("RenderBackend_D3D12: backbuffer CopyTextureRegion recorded");
 		CD3DX12_BARRIER_GROUP g2(1, &rest);
 		cmdList->Barrier(1, &g2);
 		cmdList->Close();
