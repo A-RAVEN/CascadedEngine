@@ -272,6 +272,24 @@ namespace bindemit
             const std::string argumentName = toStd(clang_getCursorSpelling(argument));
             method.defaults.push_back(parameterDefault(argument));
             method.params.emplace_back(argumentType, argumentName);
+            struct IndexTag { MethodSignature& method; std::string param; } tag{method, argumentName};
+            clang_visitChildren(argument, [](CXCursor child, CXCursor, CXClientData data) {
+                if (clang_getCursorKind(child) != CXCursor_AnnotateAttr) return CXChildVisit_Continue;
+                auto text = toStd(clang_getCursorSpelling(child));
+                const std::string prefix = "ca.bind.index:";
+                if (!hasPrefix(text, prefix.c_str())) return CXChildVisit_Continue;
+                auto& [target, param] = *static_cast<IndexTag*>(data);
+                const auto comma = text.find(',', prefix.size());
+                if (comma == std::string::npos || !target.indexParam.empty() || param.empty())
+                    target.indexParam = "<invalid>";
+                else
+                {
+                    target.indexParam = param;
+                    target.indexCount = text.substr(prefix.size(), comma - prefix.size());
+                    target.indexError = text.substr(comma + 1);
+                }
+                return CXChildVisit_Continue;
+            }, &tag);
             if (hasBindingAnnotation(argument, "ca.bind.require_copy"))
             {
                 const bool valid = method.requiredCopyParam.empty() && !argumentName.empty() &&

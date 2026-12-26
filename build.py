@@ -1263,7 +1263,7 @@ def _record_path_parts(file_path: str) -> list[str]:
     return path.parts
 
 
-def _binding_includes(entries: list[dict], header: str) -> list[str]:
+def binding_includes(entries: list[dict], header: str) -> list[str]:
     """该头所属模块的一个编译单元里的 `-I`（与 codegen 的取法一致）。
 
     夹具这种没有自己 TU 的头退到 CoreTests 的编译单元（它带了 CASTL 与 sha256 那些第三方
@@ -1477,7 +1477,7 @@ def _publish_package(root: Path, live: Path, headers, registries,
         if not required.is_file():
             return [f"绑定：找不到 {required}"]
     entries = json.loads(cc_file.read_text(encoding="utf-8"))
-    includes = {h: _binding_includes(entries, h) for h, _, _ in headers}
+    includes = {h: binding_includes(entries, h) for h, _, _ in headers}
     previous = live.with_name(".bindings-previous")
     live.parent.mkdir(parents=True, exist_ok=True)
     if previous.exists():
@@ -1729,7 +1729,7 @@ def update_methods(initial: bool) -> int:
         print(error)
         return 1
     entries = json.loads((BUILD_DIR / "compile_commands.json").read_text(encoding="utf8"))
-    includes = {h: _binding_includes(entries, h) for h, _, _ in CODEGEN_BINDINGS}
+    includes = {h: binding_includes(entries, h) for h, _, _ in CODEGEN_BINDINGS}
     with tempfile.TemporaryDirectory(prefix="discover-", dir=BUILD_DIR) as scratch:
         products = Path(scratch)
         errors = _emit_bindings(BUILD_DIR / "bin" / "CodeGen.exe", products,
@@ -1771,7 +1771,7 @@ def update_interface_ids() -> int:
     failures = 0
     for _subdir, scope, inputs in CODEGEN_REGISTRIES:
         for header, _tag in inputs:
-            includes = _binding_includes(entries, header)
+            includes = binding_includes(entries, header)
             cmd = [str(tool), header, "--update-ids", "--lock", str(INTERFACE_ID_LOCK),
                    "--scope", scope] + includes + ["-xc++"]
             print(f"  [发号] {scope} ← {header}", flush=True)

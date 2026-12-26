@@ -6,6 +6,9 @@
 //   ② 表里的方法条数与审计过的可绑方法数一致（24 条公开方法）。
 
 #include <CAWindow/WindowSystem.h>
+#include "../Fixtures/FakeWindowSystem.h"
+#include <thread>
+#include <stdexcept>
 
 #include "cawindow__IWindow.Bindings.cpp"
 // 任务 5.11 的交叉句柄判据要用**另一份产物**的释放入口（两张表合成一张之后靠接口标签区分，
@@ -102,8 +105,54 @@ static bool CheckWindowInput()
 	return true;
 }
 
+static bool CheckWindowContracts()
+{
+	fake_window::System a, b;
+	for (int count : {3, 0, 1, 7})
+	{
+		a.monitorCount = count;
+		for (int index : {-1, count, count + 4})
+		{
+			int before = a.monitorQueries;
+			cawindow__IWindowSystem__GetMonitor(&a, index);
+			if (cawindow__IWindowSystem__LastErrorCode(&a) != 1006 || a.monitorQueries != before) return false;
+		}
+		for (int index = 0; index < count; ++index)
+		{
+			int before = a.monitorQueries;
+			auto result = cawindow__IWindowSystem__GetMonitor(&a, index);
+			if (cawindow__IWindowSystem__LastErrorCode(&a) || a.monitorQueries != before + 1 ||
+			    result.m_MonitorRect.x != a.GetMonitor(index).m_MonitorRect.x) return false;
+		}
+	}
+
+	auto handler = [](void*, void*, float, float) { throw std::runtime_error("owner-only"); };
+	auto token = cawindow__IWindowSystem__SetScrollCallback(&a, handler, nullptr);
+	if (!token || !a.TriggerScroll(nullptr, 1, 2)) return false;
+	cawindow__IWindowSystem__GetWindowCount(&b);
+	if (cawindow__IWindowSystem__LastErrorCode(&b)) return false;
+	int workerError = -1;
+	std::thread worker([&]() {
+		cawindow__IWindowSystem__GetWindowCount(&a);
+		workerError = cawindow__IWindowSystem__LastErrorCode(&a);
+	});
+	worker.join();
+	const int before = a.monitorQueries;
+	cawindow__IWindowSystem__GetMonitor(&a, 0);
+	char text[128]{};
+	cawindow__IWindowSystem__LastErrorText(&a, text, sizeof(text));
+	if (workerError != 0 || a.monitorQueries != before ||
+	    cawindow__IWindowSystem__LastErrorCode(&a) != 1003 || std::strcmp(text, "owner-only")) return false;
+	cawindow__IWindowSystem__GetMonitor(&a, 0);
+	if (a.monitorQueries != before + 1 || cawindow__IWindowSystem__LastErrorCode(&a)) return false;
+	cawindow__IWindowSystem__UnregisterCallback(&a, token);
+	return !a.TriggerScroll(nullptr, 0, 0);
+}
+
 bool RunWindowBindingsCompileTest()
 {
+	if (!CheckWindowContracts()) { std::puts("Window index or callback ownership failed"); return false; }
+	std::puts("Window dynamic bounds, owner and thread checks passed");
 	if (!CheckWindowInput()) { std::cerr << "Window input ordering/routing failed\n"; return false; }
 	const uint32_t realSize = static_cast<uint32_t>(sizeof(cawindow__IWindowApi_v2));
 	cawindow__IWindowApi_v2 table;

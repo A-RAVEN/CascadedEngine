@@ -4,6 +4,7 @@
 #include <CASTL/CAFunctional.h>
 #include <CAUtils.h>
 #include <CodeGenMeta.h>
+#include <BindingContracts.h>
 namespace cawindow
 {
 	class IWindowSystem;
@@ -65,7 +66,7 @@ namespace cawindow
 			, bool floating = false) = 0;
 		virtual int GetWindowCount() const = 0;
 		virtual int GetMonitorCount() const = 0;
-		virtual MonitorInfo GetMonitor(int monitorID) const = 0;
+		virtual MonitorInfo GetMonitor(CA_BIND_INDEX(GetMonitorCount, INVALID_MONITOR) int monitorID) const = 0;
 
 		virtual void UpdateSystem() = 0;
 

@@ -3,6 +3,7 @@
 // 它只做四件事：定位 hostfxr → 拉起运行时 → 找到托管侧 Boot / Tick 的入口 → 每帧调一次 Tick。
 // 不链接 CoreCLR（hostfxr 是运行时 LoadLibrary 出来的），所以换 .NET 版本不用重编本模块。
 // 任何一步失败都必须把"找过哪些路径 / 版本号"写进 LastError，由调用方打日志 —— 不许静默降级。
+#include <algorithm>
 #include <CACore/CAModuleManager.h>
 #include <ScriptHost/IScriptHost.h>
 #include <ScriptHost/IResourceRegistry.h>
@@ -763,33 +764,16 @@ namespace cs_script
 
 		char const* LastError() const override
 		{
-			// 托管侧的失败原因必须**每次问一遍**：它是另一侧进程内的静态字段，引擎侧自己看不见。
-			// 以前这里直接返回 m_lastError，而它只在初始化失败时被写过 —— 于是"托管侧出错了"这件事
-			// 在引擎侧永远读不到（实测：反向用例怎么改都绿）。
-			//
-			// 返回的是**固定数组**而不是 std::string::c_str()：调用方常把指针存起来稍后再用
-			// （测试框架就是先拿 `char const*`、失败时再写进报告）。返回 c_str() 的话，下一次
-			// 调用一旦重新赋值就可能重新分配，之前那个指针就悬空了 —— 实测报告里的 error 字段
-			// 是 24 个 0xDD（MSVC debug 堆的"已释放"填充），就是这么来的。
-			if (m_lastErrorFn != nullptr)
+			// A temporary managed error takes precedence without replacing the
+			// native diagnostic. Keep the caller's pointer stable after recovery.
+			if (m_lastErrorFn != nullptr &&
+			    m_lastErrorFn(m_lastErrorText, static_cast<int32_t>(sizeof(m_lastErrorText))) > 0)
 			{
-				char buffer[512] = {};
-				const int32_t got = m_lastErrorFn(buffer, static_cast<int32_t>(sizeof(buffer)));
-				if (got > 0)
-				{
-					m_lastError = buffer;
-				}
+				return m_lastErrorText;
 			}
-			// **每一侧的错误都走这一个出口**（任务 4.2）：托管侧刚才写了就覆盖，没写就保留
-			// 引擎侧自己记的那条（例如"未知接口编号 9"）。每次调用都从 `m_lastError` 拷到固定数组。
-			if (!m_lastError.empty())
-			{
-				std::size_t const length = m_lastError.size() < sizeof(m_lastErrorText) - 1u
-				                               ? m_lastError.size()
-				                               : sizeof(m_lastErrorText) - 1u;
-				std::memcpy(m_lastErrorText, m_lastError.c_str(), length);
-				m_lastErrorText[length] = '\0';
-			}
+			auto const length = (std::min)(m_lastError.size(), sizeof(m_lastErrorText) - 1);
+			std::memcpy(m_lastErrorText, m_lastError.c_str(), length);
+			m_lastErrorText[length] = '\0';
 			return m_lastErrorText;
 		}
 

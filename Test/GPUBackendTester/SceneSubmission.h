@@ -12,15 +12,18 @@ namespace scene_evidence
     struct HiddenWindows final : cawindow::IWindowSystem
     {
         cawindow::IWindowSystem* system = nullptr;
+        unsigned creations = 0, updates = 0;
+        mutable unsigned monitorCalls = 0;
         castl::weak_ptr<cawindow::IWindow> NewWindow(int w, int h, castl::string_view const& name,
             bool, bool, bool decorate, bool floating) override
         {
+            ++creations;
             return system->NewWindow(w, h, name, false, false, decorate, floating);
         }
         int GetWindowCount() const override { return system->GetWindowCount(); }
         int GetMonitorCount() const override { return system->GetMonitorCount(); }
-        cawindow::MonitorInfo GetMonitor(int n) const override { return system->GetMonitor(n); }
-        void UpdateSystem() override { system->UpdateSystem(); }
+        cawindow::MonitorInfo GetMonitor(int n) const override { ++monitorCalls; return system->GetMonitor(n); }
+        void UpdateSystem() override { ++updates; system->UpdateSystem(); }
         void* GetSystemNativeHandle() override { return system->GetSystemNativeHandle(); }
         void SetWindowFocusCallback(castl::function<void(cawindow::IWindow*, bool)> callback) override
         { system->SetWindowFocusCallback(std::move(callback)); }

@@ -11,6 +11,7 @@
 #include <CAWindow/WindowSystem.h>
 
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 namespace fake_window
@@ -80,10 +81,14 @@ namespace fake_window
 			return window;
 		}
 
-		int GetWindowCount() const override { return static_cast<int>(m_windows.size()); }
-		int GetMonitorCount() const override { return 1; }
+		mutable int windowQueries = 0, monitorQueries = 0;
+		int monitorCount = 1;
+		bool rejectScroll = false;
+		castl::function<void()> duringUpdate;
+		int GetWindowCount() const override { ++windowQueries; return static_cast<int>(m_windows.size()); }
+		int GetMonitorCount() const override { return monitorCount; }
 		cawindow::MonitorInfo GetMonitor(int monitorId) const override;
-		void UpdateSystem() override {}
+		void UpdateSystem() override { if (duringUpdate) duringUpdate(); }
 		// 10 类回调（本 change 任务 4.1 / 5.2）：真实保存，测试用 `Trigger*` 确定性触发。
 		void SetWindowFocusCallback(castl::function<void(cawindow::IWindow*, bool)> callback) override
 		{
@@ -103,6 +108,7 @@ namespace fake_window
 		}
 		void SetScrollCallback(castl::function<void(cawindow::IWindow*, float, float)> callback) override
 		{
+			if (rejectScroll) throw std::runtime_error("rejected scroll");
 			m_scroll = callback;
 		}
 		void SetWindowCloseCallback(castl::function<void(cawindow::IWindow*)> callback) override
@@ -207,13 +213,13 @@ namespace fake_window
 	// 所以这里的 clamp 只作为"真实实现会返回另一个显示器"的对照）。
 	inline cawindow::MonitorInfo System::GetMonitor(int monitorId) const
 	{
+		++monitorQueries;
 		if (monitorId < 0 || monitorId >= GetMonitorCount())
 		{
 			monitorId = 0;
 		}
-		(void)monitorId;
 		cawindow::MonitorInfo info{};
-		info.m_MonitorRect.x = 10.5f;
+		info.m_MonitorRect.x = 10.5f + monitorId;
 		info.m_MonitorRect.y = 20.5f;
 		info.m_MonitorRect.width = 1600.0f;
 		info.m_MonitorRect.height = 900.0f;

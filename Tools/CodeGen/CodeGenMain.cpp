@@ -1422,6 +1422,7 @@ namespace bindemit
         std::vector<std::string> defaults;
         bool invalidSelf = false;
         std::string requiredCopyParam;
+        std::string indexParam, indexCount, indexError;
         bool returnsSelfRef = false;   // 返回本类引用（任务 2.2：C ABI 投影成 void，C# 返回 this）
         // C ABI 槽名：同名重载第 1 槽保持原名，第 2 槽起 `_<序数>`（任务 2.4）；
         // 2.2 过渡期同名第二槽留空 = 不绑（由 CA_BIND_SKIP 之外的临时口径处理）。
@@ -8858,6 +8859,35 @@ namespace bindemit
                         }
                         ++windowProblems;
                     }
+                    if (!method.indexParam.empty())
+                    {
+                        const MethodSignature* counter = nullptr;
+                        int matches = 0;
+                        for (auto const& sibling : shape.methods)
+                        {
+                            if (sibling.name != method.indexCount) continue;
+                            counter = &sibling;
+                            ++matches;
+                        }
+                        bool intParam = false, validError = false;
+                        for (size_t i = 0; i < method.params.size(); ++i)
+                            if (method.params[i].second == method.indexParam)
+                                intParam = method.paramKinds[i] == CXType_Int;
+                        for (auto const& error : kBindErrorCodes)
+                            if (!error.owner && !isReverseOnlyErrorCode(error) &&
+                                !hasPrefix(error.name, "BAD_BLOCK_") && method.indexError == error.name)
+                                validError = true;
+                        if (!intParam || !validError || method.isStatic || method.isTemplate ||
+                            matches != 1 || counter->isStatic || !counter->isConst ||
+                            counter->isTemplate || !counter->params.empty() || counter->returnKind != CXType_Int)
+                        {
+                            std::fprintf(stderr, "CodeGen: %s::%s CA_BIND_INDEX(%s, %s) requires a named int, "
+                                         "an instance method, a unique int count() const on this interface and a binding error\n",
+                                         shape.qualifiedName.c_str(), method.name.c_str(),
+                                         method.indexCount.c_str(), method.indexError.c_str());
+                            ++windowProblems;
+                        }
+                    }
                     if (!method.requiredCopyParam.empty() &&
                         (method.requiredCopyParam == "<invalid>" || method.windowLengthByPointer.empty() ||
                          (!method.returnsSelfRef && method.returnKind != CXType_Void)))
@@ -10270,25 +10300,8 @@ namespace bindemit
             {
                 const std::string& I = linear;
                 callbackSupport += "// ---- 回调注册表（" + I + "）----\n";
-                callbackSupport += "typedef struct " + I + "CallbackEntry {\n";
-                callbackSupport += "    uint64_t registration;   // 0 不用；单调递增，标识本次注册\n";
-                callbackSupport += "    void const* self;        // 注册它的那个实例\n";
-                callbackSupport += "    uint32_t method;         // 方法序号（注销时用来分发到正确的清空入口）\n";
-                callbackSupport += "    int32_t active;          // 正在执行（重入保护）\n";
-                callbackSupport += "    int32_t current;         // 是该 (self, 方法) 的现行注册\n";
-                callbackSupport += "} " + I + "CallbackEntry;\n";
-                callbackSupport += "static std::vector<" + I + "CallbackEntry>& " + I +
-                                   "_callbackEntries = *new std::vector<" + I + "CallbackEntry>();\n";
-                callbackSupport += "static std::recursive_mutex " + I + "_callbackMutex;\n";
-                callbackSupport += "static uint64_t " + I + "_callbackNextRegistration = 0u;\n";
-                callbackSupport += "static thread_local uint64_t " + I + "_callbackActiveRegistration = 0u;\n";
-                callbackSupport += "typedef struct " + I + "CallbackErrorSlot {\n";
-                callbackSupport += "    void const* self;\n    int32_t code;\n    char text[256];\n";
-                callbackSupport += "} " + I + "CallbackErrorSlot;\n";
-                callbackSupport += "static std::vector<" + I + "CallbackErrorSlot>& " + I +
-                                   "_callbackErrors = *new std::vector<" + I + "CallbackErrorSlot>();\n";
-                callbackSupport += "static std::recursive_mutex " + I + "_callbackErrorMutex;\n";
-                // 注销时用的清空分发：每个回调方法一个 case，类型必须与声明逐字一致
+                cpp += "#include <BindingCallbackState.h>\n";
+                callbackSupport += "static auto& " + I + "_callbacks = *new cacore::codegen::BindingCallbackState;\n";
                 callbackSupport += "static void " + I + "_clearNativeCallback(void* self, uint32_t method)\n{\n";
                 callbackSupport += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
                 callbackSupport += "    try\n    {\n        switch (method)\n        {\n";
@@ -10302,95 +10315,30 @@ namespace bindemit
                 callbackSupport += "    catch (...) { " + I + "_setError(self, " + I +
                                    "_ERROR_CALLBACK_EXCEPTION, \"原生实现抛出了 C++ 异常\"); }\n}\n";
                 // 活动标记 / 重入检查 / 注册 / 清空
-                callbackSupport += "static void " + I + "_beginCallback(uint64_t registration)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackMutex);\n";
-                callbackSupport += "    for (auto& entry : " + I + "_callbackEntries)\n    {\n";
-                callbackSupport += "        if (entry.registration == registration && entry.current != 0)\n";
-                callbackSupport += "        {\n            entry.active = 1;\n            " + I +
-                                   "_callbackActiveRegistration = registration;\n            return;\n        }\n    }\n}\n";
-                callbackSupport += "static void " + I + "_endCallback(uint64_t registration)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackMutex);\n";
-                callbackSupport += "    for (auto& entry : " + I + "_callbackEntries)\n    {\n";
-                callbackSupport += "        if (entry.registration == registration) { entry.active = 0; }\n    }\n";
-                callbackSupport += "    if (" + I + "_callbackActiveRegistration == registration)\n    {\n        " + I +
-                                   "_callbackActiveRegistration = 0u;\n    }\n}\n";
-                callbackSupport += "static int32_t " + I +
-                                   "_callbackModifyBlocked(void const* self, uint32_t method)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackMutex);\n";
-                callbackSupport += "    const uint64_t active = " + I + "_callbackActiveRegistration;\n";
-                callbackSupport += "    if (active == 0u) { return 0; }\n";
-                callbackSupport += "    for (auto const& entry : " + I + "_callbackEntries)\n    {\n";
-                callbackSupport += "        if (entry.registration == active && entry.method == method)\n";
-                callbackSupport += "        {\n            " + I + "_setError(self, " + I +
+                callbackSupport += "static bool " + I + "_changeCallback(void* self, uint32_t method, uint64_t& token)\n{\n";
+                callbackSupport += "    using Result = cacore::codegen::BindingCallbackState::Result;\n";
+                callbackSupport += "    auto result = " + I + "_callbacks.Prepare(self, method, token);\n";
+                callbackSupport += "    if (result == Result::Ok) return true;\n";
+                callbackSupport += "    if (result == Result::Busy) " + I + "_setError(self, " + I +
                                    "_ERROR_CALLBACK_REENTRANT, \"回调执行期间不允许替换或清空同一个回调注册\");\n";
-                callbackSupport += "            return 1;\n        }\n    }\n    return 0;\n}\n";
-                callbackSupport += "static void " + I +
-                                   "_supersedeCallback(void const* self, uint32_t method)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackMutex);\n";
-                callbackSupport += "    for (auto& entry : " + I + "_callbackEntries)\n    {\n";
-                callbackSupport += "        if (entry.self == self && entry.method == method) { entry.current = 0; }\n";
-                callbackSupport += "    }\n}\n";
-                callbackSupport += "static uint64_t " + I + "_registerCallback(void const* self, uint32_t method)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackMutex);\n";
-                callbackSupport += "    for (auto& entry : " + I + "_callbackEntries)\n    {\n";
-                callbackSupport += "        if (entry.self == self && entry.method == method) { entry.current = 0; }\n";
-                callbackSupport += "    }\n";
-                callbackSupport += "    " + I + "CallbackEntry entry{};\n    entry.registration = ++" + I +
-                                   "_callbackNextRegistration;\n    entry.self = self;\n    entry.method = method;\n";
-                callbackSupport += "    entry.current = 1;\n    " + I + "_callbackEntries.push_back(entry);\n";
-                callbackSupport += "    return entry.registration;\n}\n";
+                callbackSupport += "    else " + I + "_setError(self, " + I +
+                                   "_ERROR_CALLBACK_WRONG_THREAD, \"回调注册线程不符\");\n    return false;\n}\n";
                 callbackSupport += "static void " + I + "_unregisterCallback(void* self, uint64_t registration)\n{\n";
-                callbackSupport += "    uint32_t method = 0u;\n    void* owner = nullptr;\n    int32_t blocked = 0;\n";
-                callbackSupport += "    {\n        std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackMutex);\n";
-                callbackSupport += "        for (auto& entry : " + I + "_callbackEntries)\n        {\n";
-                callbackSupport += "            if (entry.registration != registration) { continue; }\n";
-                callbackSupport += "            if (entry.current == 0) { return; }   // 旧注册号：静默无操作\n";
-                callbackSupport += "            if (entry.active != 0) { blocked = 1; break; }\n";
-                callbackSupport += "            method = entry.method;\n            owner = const_cast<void*>(entry.self);\n";
-                callbackSupport += "            entry.current = 0;\n            break;\n        }\n    }\n";
-                callbackSupport += "    if (blocked != 0)\n    {\n        " + I + "_setError(self, " + I +
-                                   "_ERROR_CALLBACK_REENTRANT, \"回调执行期间不允许注销正在执行的回调\");\n        return;\n    }\n";
-                callbackSupport += "    if (owner == nullptr) { return; }\n    " + I +
-                                   "_clearNativeCallback(owner, method);\n}\n";
-                // 回调错误槽：桥里捕获的异常先落这里，下一次主线程调用再搬到统一错误通道
-                callbackSupport += "static void " + I +
-                                   "_setCallbackError(void const* self, int32_t code, char const* text)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackErrorMutex);\n";
-                callbackSupport += "    auto* slot = static_cast<" + I + "CallbackErrorSlot*>(nullptr);\n";
-                callbackSupport += "    for (auto& candidate : " + I + "_callbackErrors)\n    {\n";
-                callbackSupport += "        if (candidate.self == self) { slot = &candidate; break; }\n    }\n";
-                callbackSupport += "    if (slot == nullptr)\n    {\n        " + I +
-                                   "_callbackErrors.push_back({self, 0, {0}});\n        slot = &" + I +
-                                   "_callbackErrors.back();\n    }\n";
-                callbackSupport += "    slot->code = code;\n    slot->text[0] = 0;\n";
-                callbackSupport += "    if (text != nullptr)\n    {\n";
-                callbackSupport += "        const std::size_t room = sizeof(slot->text) - 1u;\n";
-                callbackSupport += "        std::size_t length = 0u;\n";
-                callbackSupport += "        while (length < room && text[length] != 0) { ++length; }\n";
-                callbackSupport += "        ::memcpy(slot->text, text, length);\n        slot->text[length] = 0;\n    }\n}\n";
-                callbackSupport += "static void " + I + "_attachCallbackError(void const* self)\n{\n";
-                callbackSupport += "    int32_t code = 0;\n    char text[256] = {0};\n";
-                callbackSupport += "    {\n        std::lock_guard<std::recursive_mutex> guard(" + I +
-                                   "_callbackErrorMutex);\n";
-                callbackSupport += "        for (auto& slot : " + I + "_callbackErrors)\n        {\n";
-                callbackSupport += "            if (slot.self != self || slot.code == 0) { continue; }\n";
-                callbackSupport += "            code = slot.code;\n            ::memcpy(text, slot.text, sizeof(text));\n";
-                callbackSupport += "            slot.code = 0;\n            slot.text[0] = 0;\n            break;\n        }\n    }\n";
-                callbackSupport += "    if (code != 0) { " + I + "_setError(self, code, text); }\n}\n";
+                callbackSupport += "    using Result = cacore::codegen::BindingCallbackState::Result;\n";
+                callbackSupport += "    uint32_t method = 0;\n";
+                callbackSupport += "    auto result = " + I + "_callbacks.Remove(self, registration, method);\n";
+                callbackSupport += "    if (result == Result::Stale) return;\n";
+                callbackSupport += "    if (result == Result::Busy) { " + I + "_setError(self, " + I +
+                                   "_ERROR_CALLBACK_REENTRANT, \"回调执行期间不允许注销正在执行的回调\"); return; }\n";
+                callbackSupport += "    if (result == Result::WrongThread) { " + I + "_setError(self, " + I +
+                                   "_ERROR_CALLBACK_WRONG_THREAD, \"回调注销线程不符\"); return; }\n";
+                callbackSupport += "    " + I + "_clearNativeCallback(self, method);\n";
+                callbackSupport += "    " + I + "_callbacks.Take(self, " + I + "_setError);\n}\n";
+                callbackSupport += "static void " + I + "_setCallbackError(void* self, int32_t code, char const* text)\n{\n";
+                callbackSupport += "    " + I + "_callbacks.Report(self, code, text, text ? ::strlen(text) : 0u);\n}\n";
                 callbackSupport += "extern \"C\" void " + I +
                                    "__ReportCallbackError(void* self, int32_t code, char const* text, uint64_t textLen)\n{\n";
-                callbackSupport += "    std::lock_guard<std::recursive_mutex> guard(" + I + "_callbackErrorMutex);\n";
-                callbackSupport += "    auto* slot = static_cast<" + I + "CallbackErrorSlot*>(nullptr);\n";
-                callbackSupport += "    for (auto& candidate : " + I + "_callbackErrors)\n    {\n";
-                callbackSupport += "        if (candidate.self == self) { slot = &candidate; break; }\n    }\n";
-                callbackSupport += "    if (slot == nullptr)\n    {\n        " + I +
-                                   "_callbackErrors.push_back({self, 0, {0}});\n        slot = &" + I +
-                                   "_callbackErrors.back();\n    }\n";
-                callbackSupport += "    slot->code = code;\n    slot->text[0] = 0;\n";
-                callbackSupport += "    if (text != nullptr)\n    {\n";
-                callbackSupport += "        const std::size_t room = sizeof(slot->text) - 1u;\n";
-                callbackSupport += "        const std::size_t length = (textLen < room) ? static_cast<std::size_t>(textLen) : room;\n";
-                callbackSupport += "        ::memcpy(slot->text, text, length);\n        slot->text[length] = 0;\n    }\n}\n";
+                callbackSupport += "    " + I + "_callbacks.Report(self, code, text, static_cast<size_t>(textLen));\n}\n";
             }
 
             for (MethodSignature const& method : shape.methods)
@@ -10484,6 +10432,33 @@ namespace bindemit
                         }
                     }
                 }
+                // Every public projection, including both stages of a split result,
+                // must deliver errors before evaluating the count or touching outputs.
+                auto entryChecks = [&](std::string const& failure) {
+                    std::string checks;
+                    if (hasCallbacks && !method.isStatic)
+                        checks += "    if (" + linear + "_callbacks.Take(self, " + linear + "_setError)) " +
+                                  failure + "\n";
+                    if (method.indexParam.empty()) return checks;
+                    auto local = [&](std::string id) {
+                        while (std::any_of(params.begin(), params.end(),
+                                           [&](auto const& param) { return param.name == id; }))
+                            id += "_";
+                        return id;
+                    };
+                    auto count = local("bindingCount");
+                    auto error = local("rangeError");
+                    checks += "    const int " + count + " = static_cast<" + shape.qualifiedName +
+                              "*>(self)->" + method.indexCount + "();\n";
+                    checks += "    if (" + method.indexParam + " < 0 || " + method.indexParam +
+                              " >= " + count + ")\n    {\n";
+                    checks += "        char " + error + "[160] = {};\n";
+                    checks += "        ::snprintf(" + error + ", sizeof(" + error + "), \"" + method.name + "." +
+                              method.indexParam + "=%d, count=%d\", " + method.indexParam + ", " + count + ");\n";
+                    checks += "        " + linear + "_setError(self, " + linear +
+                              "_ERROR_" + method.indexError + ", " + error + ");\n        " + failure + "\n    }\n";
+                    return checks;
+                };
                 // 两段式（字符串返回）：只发两个伴生，**不发**直出入口、不进函数表、不发直出 thunk。
                 // 三个都不发才自洽 —— 只删表槽会让空体 thunk 留着被桩判据算成桩，整段排除又会把
                 // 刚发的伴生声明一起删掉（任务 2.5 / design D5）。
@@ -10592,6 +10567,7 @@ namespace bindemit
                                 "Len(void* self" + paramDecls + ")\n{\n";
                     // 两个伴生也是"入口"：不先清就会把上一次调用的失败码算到这次头上
                     lateDefs += "    " + linear + "_clearError(self);\n";
+                    lateDefs += entryChecks("return 0u;");
                     lateDefs += prelude;
                     lateDefs += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
                     lateDefs += "    return static_cast<uint64_t>(object->" + method.name + "(" + callArgs +
@@ -10599,6 +10575,7 @@ namespace bindemit
                     lateDefs += "extern \"C\" void " + linear + "__Copy" + abiName +
                                 "(void* self" + paramDecls + ", char* dst, uint64_t cap)\n{\n";
                     lateDefs += "    " + linear + "_clearError(self);\n";
+                    lateDefs += entryChecks("return;");
                     // 容量是无符号的：`cap - 1` 在 0 时会下溢成最大值，必须先判
                     lateDefs += "    if (cap == 0u || dst == nullptr) { return; }\n";
                     lateDefs += prelude;
@@ -10641,12 +10618,14 @@ namespace bindemit
                     lateDefs += "extern \"C\" uint64_t " + linear + "__" + abiName +
                                 "Count(void* self)\n{\n";
                     lateDefs += "    " + linear + "_clearError(self);\n";
+                    lateDefs += entryChecks("return 0u;");
                     lateDefs += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
                     lateDefs += "    return static_cast<uint64_t>(object->" + method.name +
                                 "().size());\n}\n";
                     lateDefs += "extern \"C\" void " + linear + "__Copy" + abiName +
                                 "(void* self, uint8_t* dst, uint64_t cap)\n{\n";
                     lateDefs += "    " + linear + "_clearError(self);\n";
+                    lateDefs += entryChecks("return;");
                     lateDefs += "    if (dst == nullptr || cap == 0u) { return; }\n";
                     lateDefs += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
                     lateDefs += "    auto const& value = object->" + method.name + "();\n";
@@ -10784,6 +10763,7 @@ namespace bindemit
                     lateDefs += "extern \"C\" uint64_t " + linear + "__" + abiName + "Len(void* self" +
                                 paramDecls + ")\n{\n";
                     lateDefs += "    " + linear + "_clearError(self);\n";
+                    lateDefs += entryChecks("return 0u;");
                     lateDefs += "    void const* found = " + helper + "(self" + argNames + ");\n";
                     lateDefs += "    if (found == nullptr) { return 0u; }\n";
                     lateDefs += "    std::vector<uint8_t> bytes;\n";
@@ -10793,6 +10773,7 @@ namespace bindemit
                     lateDefs += "extern \"C\" void " + linear + "__Copy" + abiName + "(void* self" +
                                 paramDecls + ", uint8_t* dst, uint64_t cap)\n{\n";
                     lateDefs += "    " + linear + "_clearError(self);\n";
+                    lateDefs += entryChecks("return;");
                     lateDefs += "    if (dst == nullptr || cap == 0u) { return; }\n";
                     lateDefs += "    void const* found = " + helper + "(self" + argNames + ");\n";
                     lateDefs += "    if (found == nullptr) { return; }\n";
@@ -10893,6 +10874,8 @@ namespace bindemit
                 // 上一次失败留下的码不会粘在这里 —— D8 的误抛就是粘出来的。
                 thunkDefs += "    " + linear + "_clearError(self);\n";
                 if (!exceptionCode.empty()) thunkDefs += "    try\n    {\n";
+                const auto emptyReturn = returnType == "void" ? "return;" : "return {};";
+                thunkDefs += entryChecks(emptyReturn);
                 if (!method.requiredCopyParam.empty())
                 {
                     thunkDefs += "    if (!" + method.requiredCopyParam + ") { " + linear +
@@ -11357,38 +11340,37 @@ namespace bindemit
                         forwardArgs += ", " + forwarded;
                     }
                     thunkDefs += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
+                    thunkDefs += "    uint64_t registration = 0;\n";
+                    thunkDefs += "    using Outcome = cacore::codegen::BindingCallbackState::Outcome;\n";
+                    thunkDefs += "    if (!" + linear + "_changeCallback(self, " + indexText +
+                                 ", registration)) return 0u;\n";
+                    const std::string rollback = "    catch (...) { " + linear +
+                        "_callbacks.Finish(registration, Outcome::Rollback); " + linear + "_setError(self, " +
+                        linear + "_ERROR_CALLBACK_EXCEPTION, \"原生实现抛出了 C++ 异常\"); return 0u; }\n";
                     thunkDefs += "    if (" + fnName + " == nullptr)\n    {\n";
-                    thunkDefs += "        if (" + linear + "_callbackModifyBlocked(self, " + indexText +
-                                 ")) { return 0u; }\n";
-                    thunkDefs += "        " + linear + "_supersedeCallback(self, " + indexText + ");\n";
                     thunkDefs += "        try { object->" + method.name + "(castl::function<" + originalCallbackType +
                                  ">{}); }\n";
-                    thunkDefs += "        catch (...) { " + linear + "_setError(self, " + linear +
-                                 "_ERROR_CALLBACK_EXCEPTION, \"原生实现抛出了 C++ 异常\"); return 0u; }\n";
-                    // 清空不产生注册号，挂起的回调错误可以在这里安全上报（安装成功的路径不 attach，
-                    // 否则 C# 会因为异常而丢掉刚拿到的注册号，保活项与 native 注册就对不上了）。
-                    thunkDefs += "        " + linear + "_attachCallbackError(self);\n";
+                    thunkDefs += "    " + rollback;
+                    thunkDefs += "        " + linear + "_callbacks.Finish(registration, Outcome::Clear);\n";
                     thunkDefs += "        return 0u;\n    }\n";
-                    thunkDefs += "    if (" + linear + "_callbackModifyBlocked(self, " + indexText +
-                                 ")) { return 0u; }\n";
-                    thunkDefs += "    const uint64_t registration = " + linear + "_registerCallback(self, " +
-                                 indexText + ");\n";
-                    thunkDefs += "    if (registration == 0u) { return 0u; }\n";
                     thunkDefs += "    auto callback = [registration, self, " + fnName + ", " + userName + "](" +
                                  lambdaParams + ") {\n";
-                    thunkDefs += "        " + linear + "_beginCallback(registration);\n";
+                    thunkDefs += "        if (!" + linear + "_callbacks.Begin(registration)) return;\n";
+                    // Nested managed calls own a separate synchronous error channel.
+                    thunkDefs += "        decltype(" + linear + "_errorSlots) outerErrors;\n";
+                    thunkDefs += "        outerErrors.swap(" + linear + "_errorSlots);\n";
                     thunkDefs += "        try { " + fnName + "(" + userName + forwardArgs + "); }\n";
                     thunkDefs += "        catch (std::exception const& error) { " + linear +
                                  "_setCallbackError(self, " + linear +
                                  "_ERROR_CALLBACK_EXCEPTION, error.what()); }\n";
                     thunkDefs += "        catch (...) { " + linear + "_setCallbackError(self, " + linear +
                                  "_ERROR_CALLBACK_EXCEPTION, \"原生回调桥抛出了 C++ 异常\"); }\n";
-                    thunkDefs += "        " + linear + "_endCallback(registration);\n    };\n";
+                    thunkDefs += "        outerErrors.swap(" + linear + "_errorSlots);\n";
+                    thunkDefs += "        " + linear + "_callbacks.End(registration);\n    };\n";
                     thunkDefs += "    try { object->" + method.name + "(castl::function<" + originalCallbackType +
                                  ">(callback)); }\n";
-                    thunkDefs += "    catch (...) { " + linear + "_unregisterCallback(self, registration); " +
-                                 linear + "_setError(self, " + linear +
-                                 "_ERROR_CALLBACK_EXCEPTION, \"原生实现抛出了 C++ 异常\"); return 0u; }\n";
+                    thunkDefs += rollback;
+                    thunkDefs += "    " + linear + "_callbacks.Finish(registration, Outcome::Install);\n";
                     thunkDefs += "    return registration;\n";
                 }
                 else if (returnType == "uint64_t" &&
@@ -11448,11 +11430,6 @@ namespace bindemit
                     }
                     call += ")";
                     thunkDefs += "    " + call + ";\n";
-                    // 回调错误槽在这里上报（design D5）：用户委托的异常在下一次 UpdateSystem 抛给调用方。
-                    if (hasCallbacks && method.name == "UpdateSystem")
-                    {
-                        thunkDefs += "    " + linear + "_attachCallbackError(self);\n";
-                    }
                 }
                 // 借用句柄（任务 5.3 / design D9）：返回的是另一个可绑定接口的裸指针 ——
                 // 只登记裸指针、不持有；见证者是发行它的 `self`（它没了这个借用指针就不再担保）
@@ -11522,11 +11499,6 @@ namespace bindemit
                     if (returnType == "void")
                     {
                         thunkDefs += "    " + call + ";\n";
-                        // 回调错误槽在这里上报（design D5）：用户委托的异常在下一次 UpdateSystem 抛给调用方。
-                        if (hasCallbacks && method.name == "UpdateSystem")
-                        {
-                            thunkDefs += "    " + linear + "_attachCallbackError(self);\n";
-                        }
                     }
                     else if (directReturnBare == "bool")
                     {
@@ -11555,22 +11527,6 @@ namespace bindemit
                     if (!method.isStatic)
                     {
                         thunkDefs += "    auto* object = static_cast<" + shape.qualifiedName + "*>(self);\n";
-                    }
-                    // 显示器编号校验（本 change 任务 3.2 / design D9）：必须在调原生实现**之前**拦下
-                    // 负数与越界编号。原生 `GetMonitor` 用 `castl::clamp` 把无效编号折成另一个真实
-                    // 显示器，放进去就再也分不清"调用成功"和"被静默改正"。
-                    if (!method.isStatic && method.name == "GetMonitor" && !method.params.empty() &&
-                        isScalarType(bareType(method.params[0].first)))
-                    {
-                        const std::string monitorName = method.params[0].second;
-                        thunkDefs += "    if (" + monitorName + " < 0 || " + monitorName +
-                                     " >= object->GetMonitorCount())\n    {\n";
-                        thunkDefs += "        char monitorError[96] = {0};\n";
-                        thunkDefs += "        ::snprintf(monitorError, sizeof(monitorError), \"无效的显示器编号 %d（数量 %d）\", " +
-                                     monitorName + ", object->GetMonitorCount());\n";
-                        thunkDefs += "        " + linear + "_setError(self, " + linear +
-                                     "_ERROR_INVALID_MONITOR, monitorError);\n";
-                        thunkDefs += "        return {};\n    }\n";
                     }
                     thunkDefs += nativePrelude;
                     std::string call = (method.isStatic ? shape.qualifiedName + "::" + method.name
@@ -11650,8 +11606,7 @@ namespace bindemit
                 thunkDefs += "static void " + linear +
                              "_thunk_UnregisterCallback(void* self, uint64_t registration)\n{\n";
                 thunkDefs += "    " + linear + "_clearError(self);\n";
-                thunkDefs += "    " + linear + "_unregisterCallback(self, registration);\n";
-                thunkDefs += "    " + linear + "_attachCallbackError(self);\n}\n\n";
+                thunkDefs += "    " + linear + "_unregisterCallback(self, registration);\n}\n\n";
                 externDefs += "extern \"C\" void " + linear +
                               "__UnregisterCallback(void* self, uint64_t registration)\n{\n";
                 externDefs += "    " + linear + "_thunk_UnregisterCallback(self, registration);\n}\n\n";
@@ -11724,11 +11679,15 @@ namespace bindemit
             // 而且一次失败之后紧接着一次成功的调用读到的仍是上一次的码（D8 会误抛）。
             // 键用 self 指针：每个模块实例、每个窗口对象的 self 都不同，接口这一维由
             // "每个接口一份生成物"本身保证，所以 `(接口, 实例)` 落下来就是 `(本文件, self)`。
-            cpp += "typedef struct " + linear + "ErrorSlot { void const* self; int32_t code; char text[256]; } " +
+            cpp += "typedef struct " + linear + "ErrorSlot { void const* self; int32_t code; " +
+                   (hasCallbacks ? "std::string text;" : "char text[256];") + " } " +
                    linear + "ErrorSlot;\n";
             // 与句柄表同一口径：挂在永不释放的堆对象上，避开静态析构顺序（实测过崩溃）
-            cpp += "static std::vector<" + linear + "ErrorSlot>& " + linear +
-                   "_errorSlots = *new std::vector<" + linear + "ErrorSlot>();\n";
+            if (hasCallbacks)
+                cpp += "static thread_local std::vector<" + linear + "ErrorSlot> " + linear + "_errorSlots;\n";
+            else
+                cpp += "static std::vector<" + linear + "ErrorSlot>& " + linear +
+                       "_errorSlots = *new std::vector<" + linear + "ErrorSlot>();\n";
             cpp += "static std::recursive_mutex " + linear + "_errorMutex;\n";
             // 句柄表是**进程级唯一一张**（任务 5.11 / design D12 乙）：所有接口共用，表项带接口标签。
             // 为什么不能每接口一张：句柄 = (代际 << 48) | 序号，而每个接口的序号都从 1 开始，两张独立
@@ -11822,12 +11781,17 @@ namespace bindemit
             cpp += "    auto* existing = " + linear + "_findErrorLocked(self);\n";
             cpp += "    auto& slot = existing ? *existing : " + linear + "_errorSlots.emplace_back();\n";
             cpp += "    slot.self = self;\n";
+            if (hasCallbacks)
+                cpp += "    slot.code = code;\n    slot.text = text ? text : \"\";\n}\n";
+            else
+            {
             cpp += "    slot.code = code;\n    slot.text[0] = 0;\n";
             cpp += "    if (text != nullptr)\n    {\n";
             // 文本长度必须夹住：旧的 `memcpy(strlen + 1)` 在文本超过 255 字节时写穿整个槽
             cpp += "        const std::size_t room = sizeof(slot.text) - 1u;\n";
             cpp += "        const std::size_t length = (::strlen(text) < room) ? ::strlen(text) : room;\n";
             cpp += "        ::memcpy(slot.text, text, length);\n        slot.text[length] = 0;\n    }\n}\n";
+            }
             cpp += "static int32_t " + linear + "_readErrorCode(void* self)\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
             cpp += "    const auto* slot = " + linear + "_findErrorLocked(self);\n    return slot ? slot->code : 0;\n}\n";
@@ -11835,9 +11799,11 @@ namespace bindemit
             cpp += "    if (cap == 0u || dst == nullptr) { return; }\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
             cpp += "    const auto* found = " + linear + "_findErrorLocked(self);\n    if (!found) { dst[0] = 0; return; }\n    const auto& slot = *found;\n";
-            cpp += "    const std::size_t length = ::strlen(slot.text);\n";
+            cpp += hasCallbacks ? "    const char* message = slot.text.c_str();\n"
+                                : "    const char* message = slot.text;\n";
+            cpp += "    const std::size_t length = ::strlen(message);\n";
             cpp += "    const std::size_t copied = (length < cap - 1u) ? length : cap - 1u;\n";
-            cpp += "    ::memcpy(dst, slot.text, copied);\n    dst[copied] = 0;\n}\n";
+            cpp += "    ::memcpy(dst, message, copied);\n    dst[copied] = 0;\n}\n";
             // 旧的独立入口保留（既有 CoreTests 与 C ABI 用户还在调），但**必须转发到同一份状态**：
             // 否则"从这里读不到错误、只有表里读得到"会把同一次失败读成两个数。
             cpp += "extern \"C\" int32_t " + linear + "__LastErrorCode(void* self)\n{\n    return " +
@@ -12108,9 +12074,21 @@ namespace bindemit
                 cs += "            throw new " + shape.name + "Exception(code, ReadError(self));\n        }\n";
                 cs += "        private static string ReadError(void* self)\n        {\n";
                 cs += "            if (LastErrorText == null) { return string.Empty; }\n";
-                cs += "            byte* buffer = stackalloc byte[256];\n";
-                cs += "            LastErrorText(self, buffer, 256UL);\n";
-                cs += "            return System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr)buffer) ?? string.Empty;\n";
+                if (hasCallbacks)
+                {
+                    cs += "            for (int size = 256; ; size = checked(size * 2))\n            {\n";
+                    cs += "                byte[] bytes = new byte[size];\n";
+                    cs += "                fixed (byte* buffer = bytes) LastErrorText(self, buffer, (ulong)size);\n";
+                    cs += "                int end = Array.IndexOf(bytes, (byte)0);\n";
+                    cs += "                if (end >= 0 && end < size - 1) return System.Text.Encoding.UTF8.GetString(bytes, 0, end);\n";
+                    cs += "            }\n";
+                }
+                else
+                {
+                    cs += "            byte* buffer = stackalloc byte[256];\n";
+                    cs += "            LastErrorText(self, buffer, 256UL);\n";
+                    cs += "            return System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr)buffer) ?? string.Empty;\n";
+                }
                 cs += "        }\n";
                 // 错误标识在 C# 侧也具名（本 change 任务 4.3）：桥与表面代码不许手抄数字。
                 for (BindErrorCode const& errorCode : kBindErrorCodes)
@@ -12207,14 +12185,24 @@ namespace bindemit
                     // 表面对象的 Dispose 委托到这里：注销仍存活的注册并释放保活（指针只在这层出现）。
                     cs += "        internal static void DisposeCallbacks(" + leaseName + " lease, " + shape.name +
                           "CallbackSlot[] slots)\n        {\n";
-                    cs += "            for (int index = 0; index < slots.Length; ++index)\n            {\n";
-                    cs += "                if (slots[index].Registration != 0UL)\n                {\n";
-                    cs += "                    " + shape.name + "Bindings.UnregisterCallback(lease.Self, "
-                          "slots[index].Registration);\n";
-                    cs += "                    slots[index].Registration = 0UL;\n";
-                    cs += "                }\n";
-                    cs += "                slots[index].Release();\n";
-                    cs += "            }\n        }\n";
+                    cs += "            if (lease.Disposed) return;\n";
+                    cs += "            foreach (var slot in slots)\n            {\n";
+                    cs += "                if (!slot.KeepAlive.IsAllocated) continue;\n";
+                    cs += "                var active = (" + shape.name + "CallbackState)slot.KeepAlive.Target;\n";
+                    cs += "                if (active.ThreadId != Environment.CurrentManagedThreadId) throw new " +
+                          shape.name + "Exception(" + shape.name + "Bindings.ERROR_CALLBACK_WRONG_THREAD, active.Method);\n";
+                    cs += "                if (active.Depth != 0) throw new " + shape.name + "Exception(" +
+                          shape.name + "Bindings.ERROR_CALLBACK_REENTRANT, active.Method);\n            }\n";
+                    cs += "            " + shape.name + "Exception pending = null;\n";
+                    cs += "            foreach (var slot in slots)\n            {\n";
+                    cs += "                if (slot.Registration == 0UL) continue;\n";
+                    cs += "                " + shape.name + "Bindings.UnregisterCallback(lease.Self, slot.Registration);\n";
+                    cs += "                try { " + shape.name + "Bindings.ThrowIfFailed(lease.Self); }\n";
+                    cs += "                catch (" + shape.name + "Exception ex) when (ex.Code != " +
+                          shape.name + "Bindings.ERROR_CALLBACK_REENTRANT) { pending ??= ex; }\n";
+                    cs += "                slot.Release();\n            }\n";
+                    cs += "            lease.Dispose();\n";
+                    cs += "            if (pending != null) throw pending;\n        }\n";
                 }
                 std::string surfaceClass;
                 surfaceClass += shaderParameters || gpuGraph ? "    public sealed partial class " : "    public sealed class ";
@@ -12267,7 +12255,7 @@ namespace bindemit
                     surfaceClass += "        public void Dispose()\n        {\n";
                     // 指针（`lease.Self`）只在 internal 的 Calls 层出现：public 类型体里连 `void*` 的字样都不许有。
                     surfaceClass += "            " + shape.name + "Calls.DisposeCallbacks(m_lease, m_callbackSlots);\n";
-                    surfaceClass += "            m_lease.Dispose();\n        }\n";
+                    surfaceClass += "        }\n";
                 }
                 else
                 {
@@ -12701,13 +12689,12 @@ namespace bindemit
                         const std::string bridgeMethod = "On" + method.name;
                         cs += "        public static void " + method.name + "(" + leaseName + " lease, " + shape.name +
                               "CallbackSlot slot, " + actionType + " callback, string methodName)\n        {\n";
+                        cs += "            if (lease.Disposed) throw new ObjectDisposedException(\"" + shape.name + "\");\n";
                         cs += "            if (callback == null)\n            {\n";
                         cs += "                " + bindingsName + "." + method.name + "(lease.Self, null, null);\n";
                         cs += throwLine;
-                        cs += "                if (slot.Registration != 0UL)\n                {\n";
-                        cs += "                    " + bindingsName + ".UnregisterCallback(lease.Self, slot.Registration);\n";
-                        cs += "                    slot.Registration = 0UL;\n                }\n";
-                        cs += "                slot.Release();\n                return;\n            }\n";
+                        cs += "                " + shape.name + "CallbackSlot.Clear((IntPtr)lease.Self, " +
+                              std::to_string(callbackIndex) + ");\n                return;\n            }\n";
                         cs += "            " + shape.name + "CallbackState state = new " + shape.name + "CallbackState();\n";
                         cs += "            state.Callback = callback;\n            state.Self = lease.Self;\n";
                         cs += "            state.ThreadId = Environment.CurrentManagedThreadId;\n";
@@ -12724,11 +12711,8 @@ namespace bindemit
                         cs += "                if (keepAlive.IsAllocated) { keepAlive.Free(); }\n";
                         cs += "                throw new " + shape.name + "Exception(" + bindingsName +
                               ".ERROR_CALLBACK_EXCEPTION, \"回调安装没有拿到内部注册号\");\n            }\n";
-                        cs += "            ulong superseded = slot.Registration;\n";
-                        cs += "            slot.Retain(keepAlive);\n";
-                        cs += "            slot.Registration = registration;\n";
-                        cs += "            if (superseded != 0UL) { " + bindingsName +
-                              ".UnregisterCallback(lease.Self, superseded); }\n";
+                        cs += "            slot.Install((IntPtr)lease.Self, " + std::to_string(callbackIndex) +
+                              ", registration, keepAlive);\n";
                         cs += "        }\n\n";
                         surfaceClass += "        public void " + method.name + "(" + actionType + " callback)\n        {\n";
                         surfaceClass += "            " + callsName + "." + method.name + "(m_lease, m_callbackSlots[" +
@@ -13134,20 +13118,53 @@ namespace bindemit
                 if (hasCallbacks)
                 {
                     // ---- 回调槽 / 状态 / 托管桥（本 change 任务 2.1 / 4.1–4.3）----
-                    cs += "    /// <summary>回调槽：内部注册号 + 托管保活（GCHandle）。Retain/Release 维护保活计数。</summary>\n";
+                    // A registration belongs to a native instance and method, even when
+                    // two distinct managed leases refer to the same instance.
                     cs += "    internal sealed class " + shape.name + "CallbackSlot\n    {\n";
+                    cs += "        private static readonly System.Collections.Generic.Dictionary<(IntPtr, int), " +
+                          shape.name + "CallbackSlot> Owners = new();\n";
+                    cs += "        private (IntPtr, int) key;\n";
                     cs += "        public static int LiveKeepAliveCount;\n";
                     cs += "        public ulong Registration;\n        public GCHandle KeepAlive;\n";
-                    cs += "        public void Retain(GCHandle handle)\n        {\n";
-                    cs += "            if (KeepAlive.IsAllocated) { KeepAlive.Free(); --LiveKeepAliveCount; }\n";
-                    cs += "            KeepAlive = handle;\n            ++LiveKeepAliveCount;\n        }\n";
-                    cs += "        public void Release()\n        {\n";
-                    cs += "            if (KeepAlive.IsAllocated) { KeepAlive.Free(); --LiveKeepAliveCount; }\n";
-                    cs += "            Registration = 0UL;\n        }\n    }\n\n";
+                    cs += R"(        public static void Clear(IntPtr self, int method)
+        {
+            lock (Owners)
+            {
+                if (Owners.TryGetValue((self, method), out var previous)) previous.Release();
+            }
+        }
+        public void Install(IntPtr self, int method, ulong registration, GCHandle handle)
+        {
+            lock (Owners)
+            {
+                Clear(self, method);
+                key = (self, method);
+                Owners.Add(key, this);
+                Registration = registration;
+                KeepAlive = handle;
+                ++LiveKeepAliveCount;
+            }
+        }
+        public void Release()
+        {
+            lock (Owners)
+            {
+                if (KeepAlive.IsAllocated)
+                {
+                    Owners.Remove(key);
+                    KeepAlive.Free();
+                    --LiveKeepAliveCount;
+                }
+                Registration = 0UL;
+            }
+        }
+    }
+
+)";
                     cs += "    /// <summary>回调状态：用户委托 + 注册它的实例 + 注册线程 + 方法名（错误文本用）</summary>\n";
                     cs += "    internal sealed unsafe class " + shape.name + "CallbackState\n    {\n";
                     cs += "        public Delegate Callback;\n        public void* Self;\n";
-                    cs += "        public int ThreadId;\n        public string Method;\n    }\n\n";
+                    cs += "        public int ThreadId;\n        public int Depth;\n        public string Method;\n    }\n\n";
                     cs += "    /// <summary>原生函数指针落到这里：非注册线程拒绝进入用户委托，异常就地捕获后写错误槽。</summary>\n";
                     cs += "    internal static unsafe class " + shape.name + "Callbacks\n    {\n";
                     for (CallbackMethod const& callback : callbackMethods)
@@ -13206,23 +13223,17 @@ namespace bindemit
                             cs += "            " + scope + "BorrowScope scope_" + scope + " = new " + scope +
                                   "BorrowScope();\n";
                         }
-                        cs += "            try\n            {\n";
+                        cs += "            ++state.Depth;\n            try\n            {\n";
                         cs += "                ((Action<" + delegateTypes + ">)state.Callback)(" + delegateArgs + ");\n";
                         cs += "            }\n            catch (Exception ex)\n            {\n";
                         cs += "                " + shape.name + "Bindings.ReportCallbackErrorText(state.Self, " +
                               shape.name +
                               "Bindings.ERROR_CALLBACK_EXCEPTION, ex.GetType().Name + \": \" + ex.Message);\n";
                         cs += "            }\n";
-                        if (!borrowScopes.empty())
-                        {
-                            // 回调返回即撤销借用：无论委托正常返回还是抛异常，作用域都要失效。
-                            cs += "            finally\n            {\n";
-                            for (std::string const& scope : borrowScopes)
-                            {
-                                cs += "                scope_" + scope + ".Active = false;\n";
-                            }
-                            cs += "            }\n";
-                        }
+                        cs += "            finally\n            {\n                --state.Depth;\n";
+                        for (std::string const& scope : borrowScopes)
+                            cs += "                scope_" + scope + ".Active = false;\n";
+                        cs += "            }\n";
                         cs += "        }\n";
                     }
                     cs += "    }\n\n";

@@ -19,7 +19,7 @@ namespace Scripting.Managed
     /// 所有入口都是 [UnmanagedCallersOnly] 静态方法，且都被 try/catch 包住 ——
     /// 托管异常穿过 C ABI 边界是未定义行为。
     /// </summary>
-    public static unsafe class Host
+    public static unsafe partial class Host
     {
         [UnmanagedCallersOnly]
         public static int InstallScriptTasksV2(IntPtr context, IntPtr post, nint manager, nint api, nint create, nint destroy)
@@ -171,6 +171,7 @@ namespace Scripting.Managed
 
                 s_api = api;
                 s_lastError = string.Empty;
+                s_windowBindingFailure = string.Empty;
 
                 LogLine($"托管侧已启动：ABI 版本 {api->AbiVersion}、函数表 {api->Size} 字节");
                 LogLine($"托管侧看到的 get_interface_api 地址 = {((long)api->GetInterfaceApi):X}");
@@ -416,7 +417,11 @@ namespace Scripting.Managed
                 s_renderProbeCalled = true;
                 if (s_system != null)
                 {
-                    s_system.Dispose();
+                    try { s_system.Dispose(); }
+                    catch (IWindowSystemException error) when (s_system.Disposed)
+                    {
+                        snapshotFailure = snapshotFailure == null ? error : new AggregateException(snapshotFailure, error);
+                    }
                     s_system = null;
                 }
                 if (s_window != null)
@@ -424,8 +429,10 @@ namespace Scripting.Managed
                     s_window.Dispose();
                     s_window = null;
                 }
+                UserScript.LastCreated?.Dispose();
+                UserScript.LastCreated = null;
                 s_boundWindowInstance = null;
-                s_callbackProbesRegistered = false;
+                ResetWindowProbes();
                 s_userScriptCalled = true;
                 LogLine($"托管侧 Shutdown：已释放窗口系统表面对象（剩余保活项 {IWindowSystemCallbackSlot.LiveKeepAliveCount}）");
                 s_gameAssets = null;
@@ -453,7 +460,7 @@ namespace Scripting.Managed
 
         private static int ReportShutdownFailure(Exception error)
         {
-            Console.Error.WriteLine("Managed shutdown failed: " + error);
+            WriteShutdownLine("Managed shutdown failed: " + error);
             s_lastError = "Shutdown 抛异常：" + error.GetType().Name + ": " + error.Message;
             return ErrException;
         }
@@ -523,7 +530,8 @@ namespace Scripting.Managed
                     waitingForScripts = Editor.EditorService.AdvanceScripts();
                 GameSession play;
                 using (profileEditor ? Profiler.Scope("Editor.AdvancePlay") : default)
-                    play = waitingForScripts ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
+                    play = waitingForScripts || (!offscreen && (s_system == null || s_window == null))
+                        ? null : Editor.ImGuiEditorShell.AdvancePlay(s_system, s_window, offscreen);
                 var session = play ?? s_gameSession;
                 if (!waitingForScripts && play == null && !Editor.EditorService.Enabled)
                     session.StartModules(GameAssembly.Modules);
@@ -566,11 +574,7 @@ namespace Scripting.Managed
                 ProbeStructuredBuffer();
                 // 纹理采样探针同样独立（csharp-render-texture-sampling 任务 3.2）：四个探针互不消耗。
                 ProbeTexture();
-                ProbeWindowSize();
-                ProbeExceptionMapping();
-                ProbeMonitor();
-                ProbeTargetDispose();
-                RunCallbackProbePhase();
+                RunWindowProbes();
                 // csharp-reverse-interface-binding 3.1：反向接口探针（C# 实现 C++）。
                 // 默认关（没有 CASCADED_CSHARP_RESOURCE_PROBE=1 时 Tick 立即返回、零行为）。
                 ResourceProbe.Tick(s_api);
@@ -598,17 +602,21 @@ namespace Scripting.Managed
                 {
                     Assets.ResourceAssetProbe.Tick(s_api, EnsureRenderProbeBackend());
                 }
-                // 关窗读数每帧都要读：第 1 帧窗口还开着（0），引擎侧关窗后再 tick 一次才是 1。
-                // 放进 `s_tickCount == 1` 里就只剩一个 0 —— 实测过，那一版日志里没有第二次读数。
-                // 一旦读到"该关了"，就说明引擎侧马上要把它回收掉：此后不再碰旧窗口的 self，
-                // 下一次 Tick 改走"表面建窗"探针（`csharp-window-creation` 任务 5.5）。
-                if (s_engineWindowClosed)
+                if (!offscreen && s_system != null)
                 {
-                    ProbeSurfaceWindow();
-                }
-                else
-                {
-                    ProbeWindowClose();
+                    if (!s_engineWindowClosed && s_window != null)
+                    {
+                        // The owner's next event pump may reclaim a closed window.
+                        s_engineWindowClosed = s_window.WindowShouldClose();
+                        if (s_engineWindowClosed)
+                        {
+                            s_window.Dispose();
+                            s_window = null;
+                        }
+                        if (WindowProbesEnabled)
+                            LogLine($"[托管侧] WindowShouldClose = {(s_engineWindowClosed ? 1 : 0)}");
+                    }
+                    else if (s_engineWindowClosed && WindowProbesEnabled) ProbeSurfaceWindow();
                 }
                 // csharp-scene-foundation 2.3 / 3.1：场景运行时的两个挂点。
                 //   ① 场景探针（只在 CASCADED_CSHARP_SCENE_PROBE=1 时做事）：注册 / 切场景，供用例逐帧驱动；
@@ -623,11 +631,11 @@ namespace Scripting.Managed
                      !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PURPOSE"))) ||
                     play != null || SceneNS.SceneRuntime.Active != null ||
                     !Editor.EditorService.Enabled && (session.HasWindow || GameAssembly.Rendering?.Has(ViewportPurpose.Game) == true));
-                if (gameView)
+                if (gameView && (offscreen || s_system != null))
                 {
                     if (!s_renderTablesBound) BindRenderInterfaces();
                     if (offscreen) EnsureTestSceneTarget();
-                    var window = offscreen ? null : session.GetPresentationWindow(s_system, s_window);
+                    var window = offscreen || (s_engineWindowClosed && !session.HasWindow) ? null : session.GetPresentationWindow(s_system, s_window);
                     using var submission = SceneNS.SceneProbe.ObserveSubmissions(s_tickCount, session.Viewport);
                     session.Render(s_renderBackend, window, offscreen ? s_testSceneTarget : null);
                     submission?.Complete();
@@ -663,15 +671,10 @@ namespace Scripting.Managed
         // 编号由引擎侧单向下发（任务 4.2），实例名传 null = 该接口默认那一份（任务 5.4）
         private static uint InterfaceIdWindow => s_api->WindowInterfaceId;
         private static uint InterfaceIdSystem => s_api->WindowSystemInterfaceId;
-        private static bool s_windowProbed;
         private static IWindow s_window;
         private static IWindowSystem s_system;
         private static void* s_boundWindowInstance;
-        private static bool s_surfaceWindowProbed;
         private static bool s_engineWindowClosed;
-        private static bool s_exceptionProbed;
-        // csharp-render-binding-foundations 任务 1.3 / 3.3：目标释放与释放后调用只探一次
-        private static bool s_targetDisposeProbed;
         // 任务 2.2：脚本只调一次
         private static bool s_userScriptCalled;
         // unified-content-resource-model 1.2：游戏钩子（OnEngineReady / OnStart）也只调一次。
@@ -703,472 +706,19 @@ namespace Scripting.Managed
             s_testSceneTarget?.Dispose();
             s_testSceneTarget = null;
         }
-
-        // ---- 回调探针（本 change 任务 1.2 骨架；4.1–4.3 填实）----
-        // 只在 `CASCADED_CSHARP_CALLBACK_PROBE=1` 时启用：`TestCSharpWindowCallbacks` 用它走到
-        // "注册 10 类回调 → 引擎侧确定性触发 → 校验参数 / 生命周期 / 异常"这条路；其它用例不注册任何回调。
-        private static bool s_callbackProbesRegistered;
-        private static string s_lastCallbackPhase = string.Empty;
-        private static Action<IWindow, bool> s_focusDelegate;
-        private static IWindow s_savedBorrowWindow;
-        private static int s_reentrancyCode = -1;
-        private static int s_cbScrollGood;
-        private static int s_cbFocus;
-        private static int s_cbFocusNew;
-        private static int s_cbCursorEnter;
-        private static int s_cbCursorPos;
-        private static int s_cbMouseButton;
-        private static int s_cbScroll;
-        private static int s_cbWindowClose;
-        private static int s_cbWindowPos;
-        private static int s_cbWindowSize;
-        private static int s_cbKey;
-        private static int s_cbChar;
-
-        // ---- GetMonitor 两侧对拍（本 change 任务 3.2）----
-        // 每个绑定周期只读一次：负数与不小于数量的编号必须抛 1006，有效编号的每个字段都要与 C++ 侧一致。
-        private static bool s_monitorProbed;
-
-        private static bool CallbackProbesEnabled =>
-            Environment.GetEnvironmentVariable("CASCADED_CSHARP_CALLBACK_PROBE") == "1";
-
-        private static string SelfTestMode =>
-            Environment.GetEnvironmentVariable("CASCADED_CSHARP_SELFTEST") ?? string.Empty;
-
-        /// <summary>
-        /// 绑定到 IWindowSystem 表面对象之后注册 10 类回调（本 change 任务 4.1）。
-        /// 公开 setter 都是 `void SetX(Action<...>)`：注册号 / 函数指针 / 用户令牌只在生成物 internal 层。
-        /// </summary>
-        private static void ProbeCallbacks()
-        {
-            if (!CallbackProbesEnabled || s_system == null || s_callbackProbesRegistered)
-            {
-                return;
-            }
-            s_callbackProbesRegistered = true;
-            // 焦点回调会被替换，重绑时注册的必须是**当前那一个**（否则重绑后的行为会退回到旧委托）。
-            if (s_focusDelegate == null)
-            {
-                s_focusDelegate = (window, value) =>
-                {
-                    ++s_cbFocus;
-                    LogCallback("SetWindowFocusCallback", window, value ? 1 : 0);
-                    ValidateCallbackWindow(window);
-                };
-            }
-            s_system.SetWindowFocusCallback(s_focusDelegate);
-            s_system.SetCursorEnterCallback((window, value) =>
-            {
-                ++s_cbCursorEnter;
-                LogCallback("SetCursorEnterCallback", window, value ? 1 : 0);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetCursorPosCallback((window, x, y) =>
-            {
-                ++s_cbCursorPos;
-                LogCallback("SetCursorPosCallback", window, x, y);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetMouseButtonCallback((window, button, action, mods) =>
-            {
-                ++s_cbMouseButton;
-                LogCallback("SetMouseButtonCallback", window, button, action, mods);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetScrollCallback((window, x, y) =>
-            {
-                ++s_cbScroll;
-                LogCallback("SetScrollCallback", window, x, y);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetWindowCloseCallback((window) =>
-            {
-                ++s_cbWindowClose;
-                LogCallback("SetWindowCloseCallback", window);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetWindowPosCallback((window, x, y) =>
-            {
-                ++s_cbWindowPos;
-                LogCallback("SetWindowPosCallback", window, x, y);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetWindowSizeCallback((window, x, y) =>
-            {
-                ++s_cbWindowSize;
-                LogCallback("SetWindowSizeCallback", window, x, y);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetKeyCallback((window, key, scanCode, action, mods) =>
-            {
-                ++s_cbKey;
-                LogCallback("SetKeyCallback", window, key, scanCode, action, mods);
-                ValidateCallbackWindow(window);
-            });
-            s_system.SetCharCallback((window, codepoint) =>
-            {
-                ++s_cbChar;
-                LogCallback("SetCharCallback", window, codepoint);
-                ValidateCallbackWindow(window);
-            });
-            if (IWindowSystemCallbackSlot.LiveKeepAliveCount != 10)
-            {
-                s_lastError = $"注册 10 类回调之后保活项是 {IWindowSystemCallbackSlot.LiveKeepAliveCount}，期望 10";
-            }
-            LogLine($"[托管侧 回调] 已注册 10 类，保活项 {IWindowSystemCallbackSlot.LiveKeepAliveCount}");
-        }
-
-        private static string PointerText(IWindow window)
-        {
-            return window == null ? "0x0" : "0x" + ((long)window.NativeSelf).ToString("x");
-        }
-
-        private static void LogCallback(string name, IWindow window, params object[] values)
-        {
-            LogLine($"[托管侧回调] {name} window={PointerText(window)} args=({string.Join(",", values)})");
-        }
-
-        /// <summary>回调里的窗口必须是真实的 `IWindow` 表面对象（尺寸 / 名字都与夹具一致），不是空壳。</summary>
-        private static void ValidateCallbackWindow(IWindow window)
-        {
-            if (window == null)
-            {
-                s_lastError = "回调收到的窗口是 null";
-                return;
-            }
-            var (width, height) = window.GetWindowSize();
-            if (width != CallbackProbe.WindowWidth || height != CallbackProbe.WindowHeight)
-            {
-                s_lastError = $"回调窗口尺寸读到 {width} x {height}，期望 {CallbackProbe.WindowWidth} x {CallbackProbe.WindowHeight}";
-            }
-        }
-
-        /// <summary>
-        /// 回调生命周期探针的阶段机（本 change 任务 4.1）：`TestCSharpWindowCallbacks` 在两次 Tick 之间
-        /// 改环境变量 `CASCADED_CSHARP_CALLBACK_PHASE`，这里按阶段执行替换 / 置空 / 重绑后的断言。
-        /// </summary>
-        private static void RunCallbackProbePhase()
-        {
-            if (!CallbackProbesEnabled || s_system == null)
-            {
-                return;
-            }
-            string phase = Environment.GetEnvironmentVariable("CASCADED_CSHARP_CALLBACK_PHASE") ?? string.Empty;
-            if (phase == s_lastCallbackPhase)
-            {
-                return;
-            }
-            s_lastCallbackPhase = phase;
-            if (phase == "verify-all")
-            {
-                if (s_cbFocus != 1 || s_cbCursorEnter != 1 || s_cbCursorPos != 1 || s_cbMouseButton != 1 ||
-                    s_cbScroll != 1 || s_cbWindowClose != 1 || s_cbWindowPos != 1 || s_cbWindowSize != 1 ||
-                    s_cbKey != 1 || s_cbChar != 1)
-                {
-                    s_lastError = $"10 类回调的调用次数不符：focus={s_cbFocus} enter={s_cbCursorEnter} pos={s_cbCursorPos} " +
-                                  $"mouse={s_cbMouseButton} scroll={s_cbScroll} close={s_cbWindowClose} " +
-                                  $"winpos={s_cbWindowPos} winsize={s_cbWindowSize} key={s_cbKey} char={s_cbChar}";
-                    return;
-                }
-                LogLine("[托管侧 回调] 10 类各执行 1 次");
-                // 替换焦点回调：先装新的、再注销旧的（design D2）
-                s_focusDelegate = (window, value) =>
-                {
-                    ++s_cbFocusNew;
-                    // 任务 4.2：保存回调里收到的窗口对象，回调返回后在 verify-replace 里再调用它
-                    s_savedBorrowWindow = window;
-                    // 任务 4.3：回调执行期间替换同一个注册必须失败（1004），而不许静默销毁正在执行的回调
-                    try
-                    {
-                        s_system.SetWindowFocusCallback((ignoredWindow, ignoredValue) => { });
-                        s_reentrancyCode = 0;
-                    }
-                    catch (IWindowSystemException ex)
-                    {
-                        s_reentrancyCode = ex.Code;
-                    }
-                    LogCallback("SetWindowFocusCallback", window, value ? 1 : 0);
-                    ValidateCallbackWindow(window);
-                };
-                s_system.SetWindowFocusCallback(s_focusDelegate);
-                if (IWindowSystemCallbackSlot.LiveKeepAliveCount != 10)
-                {
-                    s_lastError = $"替换回调之后保活项是 {IWindowSystemCallbackSlot.LiveKeepAliveCount}，期望 10";
-                }
-                // 置空光标进入回调
-                s_system.SetCursorEnterCallback(null);
-                if (IWindowSystemCallbackSlot.LiveKeepAliveCount != 9)
-                {
-                    s_lastError = $"置空回调之后保活项是 {IWindowSystemCallbackSlot.LiveKeepAliveCount}，期望 9";
-                }
-            }
-            else if (phase == "verify-replace")
-            {
-                if (s_cbFocus != 1 || s_cbFocusNew != 1 || s_cbCursorEnter != 1)
-                {
-                    s_lastError = $"替换/置空之后调用次数不符：旧 focus={s_cbFocus} 新 focus={s_cbFocusNew} enter={s_cbCursorEnter}";
-                }
-                LogLine("[托管侧 回调] 替换后只有新委托执行、置空后旧委托不执行");
-                // 任务 4.2：回调返回后，保存下来的窗口对象再调用任意方法必须抛明确的失效异常（1001）。
-                if (s_savedBorrowWindow == null)
-                {
-                    s_lastError = "回调里没有保存到窗口对象（4.2 的借用失效用例没有素材）";
-                }
-                else
-                {
-                    try
-                    {
-                        var (width, height) = s_savedBorrowWindow.GetWindowSize();
-                        s_lastError = $"保存的借用窗口在回调外仍能调用（读到 {width} x {height}，期望抛 1001）";
-                    }
-                    catch (IWindowException ex)
-                    {
-                        if (ex.Code != 1001)
-                        {
-                            s_lastError = $"借用窗口失效的错误码是 {ex.Code}，期望 1001";
-                        }
-                        else
-                        {
-                            LogLine("[托管侧 回调] 保存的借用窗口在回调外抛 IWindowException(1001)");
-                        }
-                    }
-                    s_savedBorrowWindow = null;
-                }
-                // 任务 4.3：回调内替换自身的错误码必须是 1004（生成桥用活动标记挡下，不销毁正在执行的回调）
-                if (s_reentrancyCode != 1004)
-                {
-                    s_lastError = $"回调内替换自身没有拿到 1004（实际 {s_reentrancyCode}）";
-                }
-                else
-                {
-                    LogLine("[托管侧 回调] 重入替换被挡下：IWindowSystemException(1004)");
-                }
-                // 任务 4.3：注册一个抛异常的滚动回调；下一次 UpdateSystem 必须上报 1003 且保留原文
-                s_system.SetScrollCallback((window, x, y) =>
-                {
-                    ++s_cbScroll;
-                    LogCallback("SetScrollCallback", window, x, y);
-                    throw new InvalidOperationException(CallbackProbe.ThrowingExceptionText);
-                });
-            }
-            else if (phase == "verify-exception")
-            {
-                try
-                {
-                    s_system.UpdateSystem();
-                    s_lastError = "回调抛异常之后 UpdateSystem 没有抛出";
-                }
-                catch (IWindowSystemException ex)
-                {
-                    if (ex.Code != 1003)
-                    {
-                        s_lastError = $"回调异常上报的错误码是 {ex.Code}，期望 1003";
-                    }
-                    else if (!ex.Message.Contains(CallbackProbe.ThrowingExceptionText))
-                    {
-                        s_lastError = $"回调异常上报时丢了原始文本：{ex.Message}";
-                    }
-                    else
-                    {
-                        LogLine("[托管侧 回调] 回调异常在下一次 UpdateSystem 上报：Code=1003，原始文本保留");
-                    }
-                }
-                // 错误槽已经取走：紧接着的一次 UpdateSystem 不许再抛
-                s_system.UpdateSystem();
-                // 异常之后正常回调仍能执行：重新注册一个不抛的滚动回调
-                s_system.SetScrollCallback((window, x, y) =>
-                {
-                    ++s_cbScrollGood;
-                    LogCallback("SetScrollCallback", window, x, y);
-                    ValidateCallbackWindow(window);
-                });
-                LogLine("[托管侧 回调] 异常上报之后的下一次调用正常，正常回调已重新注册");
-            }
-            else if (phase == "verify-thread")
-            {
-                try
-                {
-                    s_system.UpdateSystem();
-                    s_lastError = "跨线程回调之后 UpdateSystem 没有抛出";
-                }
-                catch (IWindowSystemException ex)
-                {
-                    if (ex.Code != 1005)
-                    {
-                        s_lastError = $"跨线程回调的错误码是 {ex.Code}，期望 1005";
-                    }
-                    else
-                    {
-                        LogLine("[托管侧 回调] 跨线程回调被拒绝：IWindowSystemException(1005)");
-                    }
-                }
-                s_system.UpdateSystem();
-                LogLine("[托管侧 回调] 跨线程错误上报之后的下一次调用正常");
-            }
-            else if (phase == "verify-rebind")
-            {
-                if (IWindowSystemCallbackSlot.LiveKeepAliveCount != 10)
-                {
-                    s_lastError = $"重绑之后保活项是 {IWindowSystemCallbackSlot.LiveKeepAliveCount}，期望 10";
-                }
-                LogLine("[托管侧 回调] 重绑完成：新表面对象注册了 10 类（旧对象的保活项已释放）");
-            }
-            else if (phase == "verify-rebind-done")
-            {
-                if (s_cbFocus != 1 || s_cbFocusNew != 2)
-                {
-                    s_lastError = $"重绑之后调用次数不符：旧 focus={s_cbFocus} 新 focus={s_cbFocusNew}（期望 1 / 2）";
-                }
-                if (IWindowSystemCallbackSlot.LiveKeepAliveCount != 10)
-                {
-                    s_lastError = $"重绑之后保活项是 {IWindowSystemCallbackSlot.LiveKeepAliveCount}，期望 10";
-                }
-                LogLine("[托管侧 回调] 重绑后旧窗口系统不再收到事件、新表面对象收到事件");
-            }
-        }
-
-        /// <summary>
-        /// 目标释放与释放后调用（csharp-render-binding-foundations 任务 1.3 / 3.3）。
-        ///
-        /// 用脚本建出来的那个窗口（`IWindowSystem.NewWindow` 的**弱返回句柄** → `IWindow` 目标表面对象）：
-        /// 解析与释放都必须走目标接口入口。`Dispose` 只释放目标句柄、不关窗（窗口计数不变）；
-        /// 释放后再次调用 MUST 抛 `ObjectDisposedException`，且不得进入原生 thunk。
-        /// </summary>
-        private static void ProbeTargetDispose()
-        {
-            if (s_targetDisposeProbed || s_system == null)
-            {
-                return;
-            }
-            s_targetDisposeProbed = true;
-            // The dispose probe can create a temporary window when no script window exists.
-            if (Editor.EditorService.Enabled || GalleryWindow) return;
-            int ownerCountBefore = s_system.GetWindowCount();
-            IWindow borrowed = UserScript.LastCreated;
-            if (borrowed == null || borrowed.Disposed)
-            {
-                // 脚本窗口的租约已经被上一份绑定释放过：另建一个临时窗口，读完尺寸就关掉、释放租约，
-                // 再 UpdateSystem 把它回收 —— 全程结束后窗口计数必须回到原值。
-                try
-                {
-                    borrowed = s_system.NewWindow(120, 80, "目标释放探针", false, false, false, false);
-                    borrowed.GetWindowSize();
-                    borrowed.CloseWindow();
-                    borrowed.Dispose();
-                    s_system.UpdateSystem();
-                }
-                catch (Exception ex)
-                {
-                    s_lastError = "目标表面获取/释放失败：" + ex.GetType().Name + ": " + ex.Message;
-                    LogLine("[托管侧 目标释放] " + s_lastError);
-                    return;
-                }
-            }
-            else
-            {
-                borrowed.GetWindowSize();
-                try
-                {
-                    borrowed.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    // 把合法释放错接成发行者入口时，这里会真的抛 `<接口>Exception`（1001）——
-                    // 那正是本任务要证明"Dispose 检查错误通道"的失败路径。
-                    s_lastError = "目标表面 Dispose 报错：" + ex.GetType().Name + ": " + ex.Message;
-                    LogLine("[托管侧 目标释放] " + s_lastError);
-                    return;
-                }
-            }
-            bool disposedThrew = false;
-            try
-            {
-                borrowed.GetWindowSize();
-            }
-            catch (ObjectDisposedException)
-            {
-                disposedThrew = true;
-            }
-            catch (Exception ex)
-            {
-                s_lastError = "释放后调用抛了 " + ex.GetType().Name + "，期望 ObjectDisposedException：" + ex.Message;
-                LogLine("[托管侧 目标释放] " + s_lastError);
-                return;
-            }
-            int ownerCount = s_system.GetWindowCount();
-            if (!disposedThrew)
-            {
-                s_lastError = "目标表面 Dispose 之后再次调用没有抛 ObjectDisposedException";
-                LogLine("[托管侧 目标释放] " + s_lastError);
-                return;
-            }
-            LogLine($"[托管侧 目标释放] disposed=ObjectDisposedException borrowedCount={ownerCountBefore} ownerCount={ownerCount}");
-        }
-
-        /// <summary>
-        /// 每帧读一次 `WindowShouldClose`（任务 2.8）。引擎侧在关窗前后各 tick 一次，
-        /// 两个读数都必须为真 —— 少了这段，托管侧那条读数根本不存在。
-        /// </summary>
-        private static void ProbeWindowClose()
-        {
-            if (s_window == null)
-            {
-                return;
-            }
-            // 表面把 `int32_t` 还原成 `bool`（矩阵第 1 行）—— 这里拿到的就是 bool
-            bool shouldClose = s_window.WindowShouldClose();
-            LogLine($"[托管侧] WindowShouldClose = {(shouldClose ? 1 : 0)}");
-            if (shouldClose)
-            {
-                // 引擎侧接下来会把它自己的窗口回收掉，那时 `s_window` 的 self 就悬空了 ——
-                // 从此不再碰它（下一次 Tick 改走"表面建窗"探针）。
-                s_engineWindowClosed = true;
-            }
-        }
-
         private static bool GalleryWindow => Environment.GetEnvironmentVariable("CASCADED_GALLERY_WINDOW") == "1"
             && Environment.GetEnvironmentVariable("CASCADED_TEST_VIEWPORT_PROJECT") == "RenderGallery";
 
-        /// <summary>
-        /// 每帧对一次"当前默认实例是谁"：引擎换窗口（或第一次登记）时在这里**重新绑定**。
-        /// 为什么必须对：登记表是进程级 static，全量跑时前一个测试先登记了它自己的窗口，
-        /// 托管侧一旦在那一帧绑死，后面就一直在读一个已经被回收的对象（实测：读数来自悬空 self）。
-        /// </summary>
-        private static void EnsureBound()
+        private static string s_windowBindingFailure = string.Empty;
+
+        private static void ReleaseWindowPair()
         {
-            uint windowSize = s_api->GetInterfaceApi(InterfaceIdWindow, null, EngineApiBindings.TableVersion, 0, null, null);
-            if (windowSize == 0)
-            {
-                if (!s_windowProbed && s_tickCount <= 1)
-                {
-                    LogLine("取 IWindow 函数表失败：探针调用返回 0（实例尚未登记，下一帧重试）");
-                }
-                return;
-            }
-            byte* windowTable = stackalloc byte[(int)windowSize];
-            void* windowInstance = null;
-            uint windowWritten = s_api->GetInterfaceApi(InterfaceIdWindow, null, EngineApiBindings.TableVersion, windowSize,
-                                                       windowTable, &windowInstance);
-            if (windowWritten != windowSize || windowInstance == null)
-            {
-                LogLine($"[托管侧] 取 IWindow 函数表失败：写入 {windowWritten} 字节、实例 {(long)windowInstance}");
-                return;
-            }
-            if (windowInstance == s_boundWindowInstance && s_windowProbed)
-            {
-                return;
-            }
-            IWindowBindings.Bind(windowTable);
-            s_window = new IWindow(new IWindowLease { Self = windowInstance });
-            s_boundWindowInstance = windowInstance;
-            // 绑到新实例 = 引擎又建了一个窗口：三个一次性标志一起复位
-            s_windowProbed = false;
-            s_engineWindowClosed = false;
-            s_surfaceWindowProbed = false;
-            s_monitorProbed = false;
-            // 目标释放探针按"每一份绑定"重跑一次：每个窗口测试各写自己的日志，脚本只建一次窗，
-            // 所以第二份绑定起改用临时窗口（关掉并回收，计数回到原值）。
-            s_targetDisposeProbed = false;
+            s_window?.Dispose();
+            s_window = null;
+            // Preserve the identity of a closed borrow so swapping just the
+            // system cannot resurrect it after the native event pump.
+            if (!s_engineWindowClosed) s_boundWindowInstance = null;
+            ResetWindowProbes();
             // 任务 2.2：重绑开始就把旧的对象作废 —— 否则下面若取 IWindowSystem 表失败，`s_system`
             // 会保留上一次的旧对象，"两张表都绑好"这个条件被旧值骗过（脚本会拿到一个已失效的 self）。
             // 本 change 任务 4.1：作废前先 `Dispose` 旧表面对象，由它注销仍存活的回调、释放 GCHandle。
@@ -1191,12 +741,45 @@ namespace Scripting.Managed
                 s_system.Dispose();
             }
             s_system = null;
-            s_lastCallbackPhase = string.Empty;
+        }
 
+        private static void SuspendWindowPair(string reason)
+        {
+            s_windowBindingFailure = reason;
+            if (s_window != null || s_system != null) ReleaseWindowPair();
+        }
+
+        /// <summary>
+        /// 每帧对一次"当前默认实例是谁"：引擎换窗口（或第一次登记）时在这里**重新绑定**。
+        /// 为什么必须对：登记表是进程级 static，全量跑时前一个测试先登记了它自己的窗口，
+        /// 托管侧一旦在那一帧绑死，后面就一直在读一个已经被回收的对象（实测：读数来自悬空 self）。
+        /// </summary>
+        private static void EnsureBound()
+        {
+            uint windowSize = s_api->GetInterfaceApi(InterfaceIdWindow, null, EngineApiBindings.TableVersion, 0, null, null);
+            if (windowSize == 0)
+            {
+                SuspendWindowPair(string.Empty);
+                if (s_boundWindowInstance == null && s_tickCount <= 1)
+                {
+                    LogLine("取 IWindow 函数表失败：探针调用返回 0（实例尚未登记，下一帧重试）");
+                }
+                return;
+            }
+            byte* windowTable = stackalloc byte[(int)windowSize];
+            void* windowInstance = null;
+            uint windowWritten = s_api->GetInterfaceApi(InterfaceIdWindow, null, EngineApiBindings.TableVersion, windowSize,
+                                                       windowTable, &windowInstance);
+            if (windowWritten != windowSize || windowInstance == null)
+            {
+                SuspendWindowPair(string.Empty);
+                LogLine($"[托管侧] 取 IWindow 函数表失败：写入 {windowWritten} 字节、实例 {(long)windowInstance}");
+                return;
+            }
             uint systemSize = s_api->GetInterfaceApi(InterfaceIdSystem, null, EngineApiBindings.TableVersion, 0, null, null);
             if (systemSize == 0)
             {
-                s_lastError = "取 IWindowSystem 函数表失败：探针调用返回 0（实例未登记）";
+                SuspendWindowPair("取 IWindowSystem 函数表失败：探针调用返回 0（实例未登记）");
                 return;
             }
             byte* systemTable = stackalloc byte[(int)systemSize];
@@ -1205,13 +788,26 @@ namespace Scripting.Managed
                                                         systemTable, &systemInstance);
             if (systemWritten != systemSize || systemInstance == null)
             {
-                s_lastError = $"取 IWindowSystem 函数表失败：写入 {systemWritten} 字节、实例 {(long)systemInstance}";
+                SuspendWindowPair($"取 IWindowSystem 函数表失败：写入 {systemWritten} 字节、实例 {(long)systemInstance}");
                 return;
+            }
+            s_windowBindingFailure = string.Empty;
+            bool sameWindow = windowInstance == s_boundWindowInstance;
+            if (sameWindow && s_system is { Disposed: false } && s_system.NativeSelf == (IntPtr)systemInstance)
+            {
+                return;
+            }
+            ReleaseWindowPair();
+            if (!sameWindow || !s_engineWindowClosed)
+            {
+                IWindowBindings.Bind(windowTable);
+                s_window = new IWindow(new IWindowLease { Self = windowInstance });
+                s_boundWindowInstance = windowInstance;
+                s_engineWindowClosed = false;
             }
             IWindowSystemBindings.Bind(systemTable);
             s_system = new IWindowSystem(new IWindowSystemLease { Self = systemInstance });
             // 重绑 = 新的表面对象：回调探针按新对象重新注册（任务 4.1）
-            s_callbackProbesRegistered = false;
             ProbeCallbacks();
             // 三张渲染表在同一份绑定里取一次（任务 3.1）；失败只记日志，探针启用时再明确报错。
             BindRenderInterfaces();
@@ -1245,138 +841,6 @@ namespace Scripting.Managed
                 GameAssembly.NotifyEngineReady();
                 GameAssembly.NotifyStart();
             }
-        }
-
-        /// <summary>
-        /// 异常映射（任务 5.8）：造一次失败 → 表面 MUST 抛 `<接口>Exception` 且 `Code` 等于码表里的值；
-        /// 紧接着一次必成功的调用 MUST NOT 抛（每个入口先清错误码，D11）。
-        /// 触发手段用表里的 `ReleaseHandle` 槽：拿一个从没发出去的句柄去释放，它按码表写 1001。
-        /// </summary>
-        private static void ProbeExceptionMapping()
-        {
-            if (!s_windowProbed || s_exceptionProbed)
-            {
-                return;
-            }
-            s_exceptionProbed = true;
-            IWindowBindings.ReleaseHandle(s_boundWindowInstance, 0xDEADBEEFUL);
-            try
-            {
-                IWindowBindings.ThrowIfFailed(s_boundWindowInstance);
-                s_lastError = "一次失败调用之后，表面没有抛异常";
-            }
-            catch (IWindowException ex)
-            {
-                LogLine($"[托管侧] 异常码读数：{ex.GetType().Name} 的 Code = {ex.Code}（码表里 1001 = 句柄不可用）");
-                if (ex.Code != 1001)
-                {
-                    s_lastError = $"抛出的异常码是 {ex.Code}，码表里应当是 1001";
-                }
-            }
-            // 反向用例：上一次失败之后紧接着一次成功调用 —— 错误码按 self 清零，这里 MUST NOT 抛
-            var (width, height) = s_window.GetWindowSize();
-            LogLine($"[托管侧] 失败之后紧接着成功调用：{width} x {height}（没有抛）");
-        }
-
-        /// <summary>
-        /// GetMonitor 两侧对拍（本 change 任务 3.2）：读 0 号显示器并把两个矩形与 DPI 打成固定格式，
-        /// 由 `Tools/check_window_system_bindings.py` 与 C++ 侧同一行逐字段比对；随后用 -1 与
-        /// `GetMonitorCount()` 两次调用，断言绑定层在进原生 clamp 之前就抛 `IWindowSystemException`
-        /// 且错误码是 1006。
-        ///
-        /// 自检开关（只在 Debug 生效，见 CSharpHost/README.md）：
-        ///   `CASCADED_CSHARP_SELFTEST=monitor-mismatch`     打印时把 m_MonitorRect.width 加 1，
-        ///                                                    用来证明脚本真的会报字段错配；
-        ///   `CASCADED_CSHARP_SELFTEST=monitor-skip-invalid` 跳过两次无效编号调用，用来证明脚本
-        ///                                                    真的会因"放过无效编号"变红。
-        /// </summary>
-        private static void ProbeMonitor()
-        {
-            if (s_system == null || s_monitorProbed)
-            {
-                return;
-            }
-            s_monitorProbed = true;
-            int count = s_system.GetMonitorCount();
-            LogLine($"[托管侧 GetMonitor] count={count}");
-            if (count > 0)
-            {
-                MonitorInfo info = s_system.GetMonitor(0);
-                float loggedWidth = info.m_MonitorRect.width;
-                if (SelfTestMode == "monitor-mismatch")
-                {
-                    loggedWidth += 1.0f;
-                }
-                LogLine($"[托管侧 GetMonitor] probe=1 id=0 rect=({info.m_MonitorRect.x},{info.m_MonitorRect.y},{loggedWidth},{info.m_MonitorRect.height}) work=({info.m_WorkAreaRect.x},{info.m_WorkAreaRect.y},{info.m_WorkAreaRect.width},{info.m_WorkAreaRect.height}) dpi={info.m_DPIScale}");
-            }
-            if (SelfTestMode == "monitor-skip-invalid")
-            {
-                LogLine("[托管侧 无效显示器] 自检开关 monitor-skip-invalid：跳过两次无效编号调用");
-                return;
-            }
-            int[] invalidIndexes = new int[] { -1, count };
-            for (int index = 0; index < invalidIndexes.Length; ++index)
-            {
-                int invalid = invalidIndexes[index];
-                try
-                {
-                    s_system.GetMonitor(invalid);
-                    s_lastError = $"无效显示器编号 {invalid} 没有抛异常（原生 clamp 把它改成了另一个显示器）";
-                    LogLine("[托管侧 无效显示器] " + s_lastError);
-                }
-                catch (IWindowSystemException ex)
-                {
-                    LogLine($"[托管侧 无效显示器] id={invalid} code={ex.Code}");
-                    if (ex.Code != 1006)
-                    {
-                        s_lastError = $"无效显示器编号 {invalid} 的错误码是 {ex.Code}，期望 1006";
-                    }
-                }
-            }
-        }
-
-        private static void ProbeWindowSize()
-        {
-            if (s_windowProbed || s_window == null)
-            {
-                return;
-            }
-            s_windowProbed = true;
-
-            // 读数全走表面（任务 5.5）：出参 → 元组（矩阵第 2 行）、`int` 仍是 `int`
-            var (width, height) = s_window.GetWindowSize();
-            LogLine($"[托管侧] 窗口尺寸 = {width} x {height}");
-
-            int windowCount = s_system != null ? s_system.GetWindowCount() : -1;
-            LogLine($"[托管侧] IWindowSystem::GetWindowCount = {windowCount}");
-            if (windowCount <= 0)
-            {
-                s_lastError = $"IWindowSystem::GetWindowCount 回值 {windowCount}，期望至少 1（引擎侧已建窗）";
-            }
-        }
-
-        /// <summary>
-        /// 表面建的窗口走一整圈（任务 5.5）：`NewWindow`（弱引用 → 表面对象）→ 读尺寸 → 关窗 → `Dispose`。
-        /// 引擎侧在第三次 Tick 之前把自己的窗口收掉，所以这一圈不会打乱前面那三读数。
-        /// </summary>
-        private static void ProbeSurfaceWindow()
-        {
-            if (!s_windowProbed || s_surfaceWindowProbed || s_system == null)
-            {
-                // `s_system == null`：引擎只登记了编号 1（半绑定态）。这一帧没有表面可用，
-                // 直接跳过，不许在这里吃空引用异常（任务 2.2 ④）。
-                return;
-            }
-            s_surfaceWindowProbed = true;
-            IWindow created = s_system.NewWindow(320, 240, "托管侧建的窗口", true, true, true, false);
-            var (width, height) = created.GetWindowSize();
-            LogLine($"[托管侧] 表面建窗读数 = {width} x {height}（期望 320 x 240）");
-            if (width != 320 || height != 240)
-            {
-                s_lastError = $"表面建的窗口尺寸读到 {width} x {height}，期望 320 x 240";
-            }
-            created.CloseWindow();
-            created.Dispose();
         }
 
         // ---- 脚本渲染直绑面（csharp-native-direct-binding 4.1）----
@@ -1623,10 +1087,8 @@ namespace Scripting.Managed
                 uint size = s_api->GetInterfaceApi(table.Id, null, EngineApiBindings.TableVersion, 0, null, null);
                 if (size == 0)
                 {
-                    s_lastError = $"取 {table.Name} 函数表失败：目标类型表没有登记（编号 {table.Id}）";
-                    s_renderBindError = s_lastError;
-                    LogLine("[托管侧 渲染] " + s_lastError);
-                    s_lastError = string.Empty;
+                    s_renderBindError = $"取 {table.Name} 函数表失败：目标类型表没有登记（编号 {table.Id}）";
+                    LogLine("[托管侧 渲染] " + s_renderBindError);
                     return false;
                 }
                 byte* tableBytes = stackalloc byte[(int)size];
@@ -1634,10 +1096,8 @@ namespace Scripting.Managed
                                                       null);
                 if (written != size)
                 {
-                    s_lastError = $"取 {table.Name} 函数表失败：写入 {written} 字节、期望 {size} 字节";
-                    s_renderBindError = s_lastError;
-                    LogLine("[托管侧 渲染] " + s_lastError);
-                    s_lastError = string.Empty;
+                    s_renderBindError = $"取 {table.Name} 函数表失败：写入 {written} 字节、期望 {size} 字节";
+                    LogLine("[托管侧 渲染] " + s_renderBindError);
                     return false;
                 }
                 table.Bind(tableBytes);
@@ -1891,7 +1351,7 @@ namespace Scripting.Managed
         }
 
         /// <summary>最近一次失败原因（供引擎侧在诊断里带上）；成功时为空串。</summary>
-        public static string LastError => s_lastError;
+        public static string LastError => s_lastError.Length != 0 ? s_lastError : s_windowBindingFailure;
         /// <summary>
         /// 把最近一次失败原因拷给引擎（`csharp-window-creation` 任务 2.7）。返回写入的字节数，
         /// 0 表示没有错误。没有这个导出，引擎侧的 LastError() 永远读到空串 ——
@@ -1900,11 +1360,12 @@ namespace Scripting.Managed
         [System.Runtime.InteropServices.UnmanagedCallersOnly]
         public static int GetLastError(byte* dst, int cap)
         {
-            if (dst == null || cap <= 0 || s_lastError.Length == 0)
+            var message = LastError;
+            if (dst == null || cap <= 0 || message.Length == 0)
             {
                 return 0;
             }
-            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(s_lastError);
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(message);
             int count = bytes.Length < cap - 1 ? bytes.Length : cap - 1;
             for (int index = 0; index < count; ++index)
             {
@@ -1979,8 +1440,15 @@ namespace Scripting.Managed
         {
             string text = "[托管侧 关闭顺序] " + step;
             LogLine(text);
-            Console.Error.WriteLine(text);
-            Console.Error.Flush();
+            WriteShutdownLine(text);
+        }
+
+        // A redirected standard error handle can inherit an ANSI code page even
+        // when the engine's log contract is UTF-8. Leave the process encoding alone.
+        private static void WriteShutdownLine(string text)
+        {
+            using var stream = Console.OpenStandardError();
+            stream.Write(System.Text.Encoding.UTF8.GetBytes(text + Environment.NewLine));
         }
     }
 }

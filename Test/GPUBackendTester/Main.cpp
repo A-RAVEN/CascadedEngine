@@ -120,7 +120,7 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 // 生成的 C ABI 入口已经从这个文件里退场（`csharp-window-creation` 任务 5.5）：端到端那一圈
 // 由托管侧走**生成的表面**（`IWindow` / `IWindowSystem`）完成，C ABI 入口只在
 // `Test/CoreTests` 的绑定用例里直接对着产物验。
-#include "FakeWindowSystem.h"
+#include "../Fixtures/FakeWindowSystem.h"
 // csharp-reverse-interface-binding 8.1：反向接口的**函数表**（跨模块唯一正确入口：表里的函数指针
 // 指向创建句柄的那个模块）。产物里的 C++ 类型只用来解释表结构 —— 绝不调用 tester 自己那份
 // `<线形>__*` 函数（句柄表是 inline+函数级 static，EXE 与 DLL 各一份，查错表就等于查不到）。
@@ -2417,8 +2417,11 @@ void TestScriptHost(TestContext& ctx)
 // 编号 1 = IWindow（IWindow 的方法表）、编号 2 = IWindowSystem（NewWindow / GetWindowCount 那张表）。
 // 不登记实例时 `OnGetInterfaceApi` 一律返回 0，托管侧只能读到「写入 0 字节、实例 0」——
 // 所以「登记过」本身就是这条测试要证明的东西。
+#include "WindowLifecycleTest.inc"
+
 void TestCSharpWindow(TestContext& ctx)
 {
+	WindowProbeMode probes;
 	auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
 	if (pScriptHost == nullptr)
 	{
@@ -14111,6 +14114,7 @@ void TestUnifiedContentModel(TestContext& ctx)
 // 或让 `CSharpHost::Shutdown` 不调托管 `Shutdown` —— 本测试与脚本都会变红。
 void TestCSharpWindowCallbacks(TestContext& ctx)
 {
+	WindowProbeMode probes;
 	auto* pScriptHost = ctx.pModuleManager->GetInstance<cs_script::IScriptHost>();
 	if (pScriptHost == nullptr)
 	{
@@ -14133,8 +14137,8 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_CSHARP_CALLBACK_PROBE", "1");
 	::SetEnvironmentVariableA("CASCADED_CSHARP_CALLBACK_PHASE", "");
 
-	// 全量跑时 `TestCSharpWindow` 会故意触发一次"未知接口编号 9"，引擎侧 `LastError` 会一直留着那条文本
-	// （CSharpHost 只在托管侧写错误时才覆盖它）。这里先记下基线：只有本用例产生的错误才算失败。
+	// TestCSharpWindow deliberately leaves a native diagnostic. A recovered managed
+	// binding must restore that diagnostic, including the empty standalone baseline.
 	const std::string baselineError = pScriptHost->LastError();
 	auto checkHostError = [&pScriptHost, &baselineError](char const* stage) {
 		const std::string current = pScriptHost->LastError();
@@ -14149,7 +14153,7 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 		CA_LOG("[C++ 回调] {} window=0x{:x} args=({})", name, reinterpret_cast<uintptr_t>(window), args);
 	};
 
-	fake_window::System systemA;
+	fake_window::System systemA, systemB, systemC;
 	auto windowA = systemA.NewWindow(640, 480, "Callback Probe Window", true, true, true, false).lock();
 	if (!windowA)
 	{
@@ -14239,8 +14243,42 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 	pScriptHost->Tick(0.016);
 	checkHostError("跨线程回调拒绝");
 
+	auto phase = [&](char const* name) {
+		::SetEnvironmentVariableA("CASCADED_CSHARP_CALLBACK_PHASE", name);
+		if (pScriptHost->Tick(0.016) <= 0) throw std::runtime_error(name);
+		checkHostError(name);
+	};
+	phase("delivery-start");
+	systemA.rejectScroll = true;
+	phase("delivery-rejected");
+	systemA.rejectScroll = false;
+	const int beforeDelivery = systemA.GetWindowCount();
+	auto raise = [&]() {
+		if (systemA.TriggerScroll(windowA.get(), 8, 13) != 1) throw std::runtime_error("E_LOST_REGISTRATION");
+	};
+	for (auto name : {"delivery-query", "delivery-register", "delivery-clear", "delivery-create"})
+	{
+		raise();
+		const int queries = systemA.windowQueries;
+		phase(name);
+		// Only the recovery query should run. A rejected NewWindow must not allocate.
+		if (systemA.windowQueries != queries + 1 || systemA.GetWindowCount() != beforeDelivery)
+			throw std::runtime_error("E_DELIVERY_SIDE_EFFECT");
+	}
+	systemA.duringUpdate = [&]() { raise(); raise(); };
+	phase("delivery-pump");
+	systemA.duringUpdate = [&]() {
+		raise();
+		if (!systemA.TriggerChar(windowA.get(), 65)) throw std::runtime_error("E_LOST_CHAR");
+	};
+	phase("delivery-nested");
+	systemA.duringUpdate = {};
+	raise();
+	phase("delivery-dispose");
+	if (systemA.TriggerScroll(windowA.get(), 1, 1) || systemA.TriggerChar(windowA.get(), 67))
+		throw std::runtime_error("E_DELIVERY_DISPOSE");
+
 	// 重绑：同一对 (编号, 实例名) 换成第二份实现，托管 EnsureBound 会 Dispose 旧表面对象
-	fake_window::System systemB;
 	auto windowB = systemB.NewWindow(640, 480, "Callback Probe Window", true, true, true, false).lock();
 	if (!windowB)
 	{
@@ -14265,9 +14303,45 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 	pScriptHost->Tick(0.016);
 	checkHostError("校验重绑后的回调执行");
 
+	// Replacing only the default system must also invalidate the cached pair.
+	// The system probe requires a live window on each source. The default
+	// IWindow slot stays on windowB, independently of this new event source.
+	auto windowC = systemC.NewWindow(640, 480, "System C", true, true, true, false).lock();
+	if (!windowC) throw std::runtime_error("E_CALLBACK_WINDOW_C");
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, &systemC);
+	phase("system-only");
+	if (systemB.TriggerWindowFocus(windowB.get(), true) || !systemC.TriggerWindowFocus(windowC.get(), true))
+		throw std::runtime_error("E_SYSTEM_ONLY");
+	CA_LOG("[rebind] system only, new callback active");
+	// Replace only the window while its system is absent. Recover, then
+	// remove only the window and restore it at the same live address.
+	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, windowC.get());
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, nullptr);
+	if (pScriptHost->Tick(0.016) <= 0) throw std::runtime_error("E_HALF_TICK");
+	std::string missing = pScriptHost->LastError();
+	if (missing.find("取 IWindowSystem 函数表失败") == std::string::npos ||
+	    missing != pScriptHost->LastError() || systemC.TriggerWindowFocus(windowC.get(), true))
+		throw std::runtime_error("E_HALF_SYSTEM");
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, &systemC);
+	phase("system-back");
+	if (baselineError != pScriptHost->LastError() || !systemC.TriggerWindowFocus(windowC.get(), true))
+		throw std::runtime_error("E_SYSTEM_RETRY");
+	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, nullptr);
+	phase("window-missing");
+	if (systemC.TriggerWindowFocus(windowC.get(), true)) throw std::runtime_error("E_HALF_WINDOW");
+	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, windowC.get());
+	phase("window-back");
+	if (!systemC.TriggerWindowFocus(windowC.get(), true)) throw std::runtime_error("E_WINDOW_RETRY");
+	CA_LOG("[rebind] missing system and window recovered, diagnostic was {}", missing);
+	if (::GetEnvironmentVariableA("CASCADED_TEST_PENDING_SHUTDOWN", nullptr, 0))
+	{
+		phase("pending-shutdown");
+		if (!systemC.TriggerScroll(windowC.get(), 1, 1)) throw std::runtime_error("E_PENDING_SHUTDOWN");
+	}
+
 	// 关闭：托管 `Shutdown` 必须先释放表面对象并注销回调，之后旧委托不许再执行
 	pScriptHost->Shutdown();
-	int const afterShutdown = systemB.TriggerWindowFocus(windowB.get(), true);
+	int const afterShutdown = systemC.TriggerWindowFocus(windowC.get(), true) + systemC.TriggerScroll(windowC.get(), 0, 0);
 	if (afterShutdown != 0)
 	{
 		throw std::runtime_error("E_CALLBACK_SHUTDOWN");
@@ -14276,13 +14350,21 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 	{
 		throw std::runtime_error("E_CALLBACK_STILL_AVAILABLE");
 	}
-	CA_LOG("[C++ 回调] Shutdown 之后旧委托不再执行（第二份实现的回调已被注销）");
+	CA_LOG("[C++ 回调] Shutdown 之后旧委托不再执行（最后一份实现的回调已被注销）");
 	}
 	catch (...)
 	{
 		pScriptHost->Shutdown();
 		throw;
 	}
+}
+
+// Same host and native error history as the desktop suite. The standalone
+// callback case above also exercises recovery with an empty diagnostic.
+void TestWindowSharedHost(TestContext& ctx)
+{
+	TestCSharpWindow(ctx);
+	TestCSharpWindowCallbacks(ctx);
 }
 
 // ---- TestGPUTiming（vulkan-gpu-queries / 能力 `gpu-graph-timing`）----

@@ -64,7 +64,7 @@ def check(root):
         source = output / 'Channels.h'
         cmd = [root / 'bin/CodeGen.exe', source, '--emit-binding', '--out-dir', output,
                '--audit-script', 'Tools/CodeGen/check_bindable_audit.py',
-               *build._binding_includes(entries, header), '-xc++']
+               *build.binding_includes(entries, header), '-xc++']
 
         def emit(extra, reason=None):
             source.write_text(fixture + extra, 'utf8')

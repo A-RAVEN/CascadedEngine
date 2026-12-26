@@ -131,3 +131,16 @@ TBD - created by archiving change csharp-window-creation. Update Purpose after a
 - **WHEN** C# 用负数或不小于 `GetMonitorCount()` 的编号调用 `GetMonitor`
 - **THEN** 调用 MUST 抛出 `IWindowSystemException` 并给出无效编号错误，MUST NOT 返回 clamp 后的合法显示器或把全零结果当成功
 
+### Requirement: 普通窗口生命周期隔离测试驱动
+
+普通窗口 Tick MUST 保留脚本与事件生命周期，并隔离仅为自检而主动制造的错误或建窗。
+
+#### Scenario: 无自检
+
+- **WHEN** 绑定真实窗口，继续 Tick 并关闭窗口
+- **THEN** 按原契约泵事件与销毁，不主动注入非法句柄、越界查询或重建测试窗口
+
+#### Scenario: 显式测试驱动
+
+- **WHEN** 通过测试入口执行原负例与重开窗口检查
+- **THEN** 仍经真实公开窗口调用得到相应错误及生命周期证据
