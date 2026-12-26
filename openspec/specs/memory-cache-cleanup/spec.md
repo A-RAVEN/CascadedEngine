@@ -18,7 +18,7 @@
 
 ### Requirement: Swapchain 重建时清除依赖缓存
 
-窗口重建或释放交换链时，后端 SHALL 在销毁每个旧 imageView 前解除所有引用它的 framebuffer 缓存条目。其他仍存活且不依赖旧 view 的条目 SHALL 继续有效。整后端退出时可统一释放其缓存。
+窗口重建或释放交换链时，后端 SHALL 在销毁每个旧 imageView 前解除所有引用它的缓存条目，包括依赖它的 framebuffer。其他仍存活且不依赖旧 view 的条目 SHALL 继续有效。整后端退出时可统一释放其缓存。
 
 #### Scenario: 多次 resize 不累积缓存
 

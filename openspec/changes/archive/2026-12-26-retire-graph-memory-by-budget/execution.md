@@ -44,3 +44,5 @@ E2 首轮 fb1 的两组常规验证通过。rollback-0 原始 g=7 命中 A/B，�
 e_delivery 独立复查 E3 关闭：旧 framebuffer 销毁序号 95、191、193 分别早于旧 view 的 96、192、194，无关 framebuffer 在 g2/g6/g7 保持同一原生对象；完整镜像/原件与 24/24 成功、E2 4/4、录制 6/6，三个探针包共 2172 项逐字节对应 out。等待普通构建与对照后放行。
 **普通验收。** 恢复 RelWithDebInfo、CA_SHADER_LIFETIME_PROBES=OFF。build.bat --offline-fetch --with-tracy --no-configure --render-fixtures 返回 BUILD SUCCESSFUL（497.9 s）。独立核对 GPUBackendTester 与两个后端 DLL 的 SHA-256，普通与探针各有独立构建身份。ordinary 两端各 2 种顺序、统计关闭/开启共 8 组与相应 cache-p3 对照，读回/工作量一致；--offline --reference 再算通过。fb-off 两组、wsi-off 真实 resize/释放及全幅输出、off-stage 13 组、off-fail 混合和真实窗口通过。原命令 record2 用错 CLI 的位置参数，保留 usage 错误；record3 用正确 root 重跑 6 组录制/前缀通过。
 **最终放行。** off-ret 4 条轨迹、24 个负控，旧前缀与错代、8 项上传故障及普通双端 GS 签名通过。独立交付复审 e_delivery 核实 5 份压缩包、2470 个成员与 42 组清单双哈希，普通/探针各自二进制、每个首败、两代窗口、队列证明和流程无开放缺陷。归档时保留同一 PC、单实际上传域、未自然触及高压与并发录制边界。
+
+**整批复审修订。** 对照 b488d716 的交换链契约，归档时只写出 framebuffer，遗漏了所有引用旧视图的缓存均须先失效的原要求。归档 delta 与主规范已补回；本次实际 resize 证据覆盖 framebuffer、窗口 view 及无关附件仍可用。其他未来缓存也受该规则约束。
