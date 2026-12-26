@@ -1,0 +1,12 @@
+vulkan-join-directed verified, alias entries 2 -> 1, 8 collector and 0 boundary API calls, 3 waits
+vulkan-join-independent verified, alias entries 0 -> 0, 8 collector and 0 boundary API calls, 2 waits
+vulkan-join-natural verified, alias entries 10 -> 4, 8 collector and 0 boundary API calls, 5 waits
+vulkan-mirror-directed verified, alias entries 4 -> 2, 9 collector and 0 boundary API calls, 4 waits
+vulkan-mirror-independent verified, alias entries 0 -> 0, 8 collector and 0 boundary API calls, 2 waits
+vulkan-mirror-natural verified, alias entries 14 -> 6, 10 collector and 0 boundary API calls, 8 waits
+vulkan-chain-directed verified, alias entries 16 -> 7, 20 collector and 0 boundary API calls, 9 waits
+vulkan-chain-independent verified, alias entries 0 -> 0, 20 collector and 0 boundary API calls, 2 waits
+vulkan-chain-natural verified, alias entries 189 -> 16, 20 collector and 0 boundary API calls, 17 waits
+vulkan-split-directed verified, alias entries 14 -> 5, 16 collector and 0 boundary API calls, 7 waits
+vulkan-split-independent verified, alias entries 0 -> 0, 16 collector and 0 boundary API calls, 2 waits
+vulkan-split-natural verified, alias entries 95 -> 12, 16 collector and 0 boundary API calls, 13 waits

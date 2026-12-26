@@ -241,11 +241,16 @@ namespace graphics_backend
 	{
 		uint64_t id = RegisterTemporaryBuffer(desc, usage, batchIndex);
 
-		if (m_AliasingManager.IsPoolAllocated() && !BindLateBuffer(id))
+		try
+		{
+			if (m_AliasingManager.IsPoolAllocated() && !BindLateBuffer(id))
+				throw std::runtime_error("Late buffer does not fit Vulkan graph pool");
+		}
+		catch (...)
 		{
 			m_AliasingManager.UnregisterResource(id);
 			m_LocalResources.erase(id);
-			throw std::runtime_error("Late buffer does not fit Vulkan graph pool");
+			throw;
 		}
 		return id;
 	}
@@ -314,6 +319,9 @@ namespace graphics_backend
 	bool VulkanGraphLocalResourceManager::PhaseA_CreateTempResourcesAndGetReqs(castl::unordered_map<uint64_t, VkMemoryRequirements>& outMemReqs)
 	{
 		auto device = GetDevice();
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		bool isolateImage = placement_probe::blockFault == 3;
+#endif
 
 		for (auto& [id, localResource] : m_LocalResources)
 		{
@@ -330,6 +338,7 @@ namespace graphics_backend
 					tempBuffer = device.createBuffer(bufferInfo, nullptr);
 					GS_EVENT("temp_create obj=%llu kind=1 res=%llu phase=1", gs_trace::id(id), gs_trace::id(static_cast<VkBuffer>(tempBuffer)));
 				}
+				catch (vk::DeviceLostError const&) { throw; }
 				catch (vk::SystemError const& e)
 				{
 					CA_LOG_ERR("VulkanGraphLocalResourceManager: Phase A failed to create temp buffer: {}", e.what());
@@ -338,7 +347,7 @@ namespace graphics_backend
 
 				auto const query = QueryRequirement(device, tempBuffer, bufferInfo, id, 1);
 				auto const& vkMemReqs = query.memory;
-				localResource.dedicated = query.dedicated;
+				localResource.driverDedicated = query.dedicated;
 				memReqs.alignment = vkMemReqs.alignment;
 				memReqs.size = vkMemReqs.size;
 				memReqs.memoryTypeBits = vkMemReqs.memoryTypeBits;
@@ -357,6 +366,7 @@ namespace graphics_backend
 					tempImage = device.createImage(imageInfo, nullptr);
 					GS_EVENT("temp_create obj=%llu kind=2 res=%llu phase=1", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(tempImage)));
 				}
+				catch (vk::DeviceLostError const&) { throw; }
 				catch (vk::SystemError const& e)
 				{
 					CA_LOG_ERR("VulkanGraphLocalResourceManager: Phase A failed to create temp image: {}", e.what());
@@ -365,7 +375,7 @@ namespace graphics_backend
 
 				auto const query = QueryRequirement(device, tempImage, imageInfo, id, 1);
 				auto const& vkMemReqs = query.memory;
-				localResource.dedicated = query.dedicated;
+				localResource.driverDedicated = query.dedicated;
 				memReqs.alignment = vkMemReqs.alignment;
 				memReqs.size = vkMemReqs.size;
 				memReqs.memoryTypeBits = vkMemReqs.memoryTypeBits;
@@ -374,6 +384,15 @@ namespace graphics_backend
 				GS_EVENT("temp_destroy obj=%llu kind=2 res=%llu", gs_trace::id(id), gs_trace::id(static_cast<VkImage>(tempImage)));
 			}
 
+			localResource.dedicated = localResource.driverDedicated;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (isolateImage && localResource.type == GraphLocalResource::Type::Texture)
+			{
+				localResource.dedicated = true;
+				isolateImage = false;
+			}
+#endif
+			if (localResource.dedicated) m_AliasingManager.RequireDedicated(id);
 			GS_EVENT("requirements obj=%llu size=%llu align=%llu types=%u", gs_trace::id(id),
 				gs_trace::id(memReqs.size), gs_trace::id(memReqs.alignment), memReqs.memoryTypeBits);
 			outMemReqs[id] = memReqs;
@@ -388,25 +407,31 @@ namespace graphics_backend
 		ManagedGPUResource bound{};
 		bound.localResource = &local;
 		bound.storage = Storage::Single;
+		bound.epoch = m_AliasingManager.Epoch();
 		bound.memory = m_AliasingManager.GetPoolDeviceMemory();
 		bound.allocation = m_AliasingManager.GetPoolAllocation();
 		bound.memoryType = m_AliasingManager.GetPoolMemoryType();
 		bound.base = m_AliasingManager.GetPoolBlockOffset();
 		auto const capacity = m_AliasingManager.GetPoolCapacity();
 		// This object has no Phase A entry. Query the object we will bind.
-		if (!CreateAndBind(bound, capacity, m_AliasingManager.GetMappedPtr(), GetPhysicalDevice().getMemoryProperties()))
+		try
 		{
-			DestroyResource(bound, false);
-			return false;
+			if (!CreateAndBind(bound, capacity, m_AliasingManager.GetMappedPtr(), GetPhysicalDevice().getMemoryProperties()) ||
+				!m_Resources.emplace(id, bound).second)
+			{
+				DestroyResource(bound, false);
+				return false;
+			}
+			AliasedAllocation const appended{bound.allocation, m_AliasingManager.GetMappedPtr(),
+				bound.aliasedOffset, bound.requirements.size, bound.memory};
+			m_AliasingManager.UpdateAliasedAllocationForLateResource(id, appended, appended.size);
 		}
-		AliasedAllocation appended{};
-		appended.allocation = bound.allocation;
-		appended.deviceMemory = bound.memory;
-		appended.mappedPtr = m_AliasingManager.GetMappedPtr();
-		appended.offset = bound.aliasedOffset;
-		appended.size = bound.requirements.size;
-		m_AliasingManager.UpdateAliasedAllocationForLateResource(id, appended, appended.size);
-		m_Resources.emplace(id, bound);
+		catch (...)
+		{
+			m_Resources.erase(id);
+			DestroyResource(bound, false);
+			throw;
+		}
 		RecordPlacement(bound);
 		return true;
 	}
@@ -417,8 +442,28 @@ namespace graphics_backend
 		if (m_Ready || !m_Resources.empty() || m_AliasingManager.IsPoolAllocated()) return false;
 		GetApp()->InitSubObj(&m_AliasingManager);
 
+		try
+		{
+			if (PlanAndBind()) return true;
+		}
+		catch (...)
+		{
+			Release();
+			throw;
+		}
+		Release();
+		return false;
+	}
+
+	bool VulkanGraphLocalResourceManager::PlanAndBind()
+	{
 		GS_EVENT("place_begin mode=%u gran=%llu", unsigned(placement_probe::Current()), gs_trace::id(GetApp()->GetDeviceLimits().bufferImageGranularity));
 #if defined(CA_SHADER_LIFETIME_PROBES)
+		if (placement_probe::traceBlocks)
+		{
+			if (!pool_rules::CheckBlockValues()) return false;
+			std::printf("[block] values ok=1\n");
+		}
 		if (gs_trace::enabled() && gs_trace::execution == 1 && std::getenv("CASCADED_VK_PLACEMENT"))
 		{
 			placement::CheckValues();
@@ -435,7 +480,7 @@ namespace graphics_backend
 		}
 
 		VK_PLAN_STAGE(3);
-		m_AliasingManager.PrepareRequirements(realMemReqs);
+		if (!m_AliasingManager.PrepareRequirements(realMemReqs)) return false;
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		castl::vector<uint64_t> placements;
 		for (auto const& [id, resource] : m_LocalResources)
@@ -450,19 +495,21 @@ namespace graphics_backend
 		GS_EVENT("place_mode version=2 reserved=%u", unsigned(placements.size()));
 #endif
 
-		// Required dedicated objects must reach VMA's resource-aware API.
-		for (auto const& [id, local] : m_LocalResources)
-			if (local.dedicated)
-			{
-#if defined(CA_SHADER_LIFETIME_PROBES)
-				if (!placements.empty()) return false;
-#endif
-				m_AliasingManager.DestroyVirtualBlocks();
-				goto FALLBACK_SINGLE_POOL;
-			}
+		// The first request per group seeds its block. Unshareable objects
+		// remain in the binding set but never enter the virtual history.
+		uint32_t maxBatch = 0;
+		for (auto const& [id, resource] : m_LocalResources)
+			maxBatch = castl::max(maxBatch, resource.lastUseBatch);
+		castl::vector<castl::vector<uint64_t>> newOnBatch(maxBatch + 1);
+		for (auto const& [id, resource] : m_LocalResources)
+			if (m_AliasingManager.Grouped(id))
+				newOnBatch[resource.firstUseBatch].push_back(id);
 
-		if (!m_AliasingManager.CreateVirtualBlocks())
+		auto const created = m_AliasingManager.CreateVirtualBlocks(newOnBatch);
+		if (created != VK_SUCCESS)
 		{
+			CA_LOG_ERR("Vulkan graph virtual block creation failed: {}", int(created));
+			if (!pool_rules::Recoverable(created)) return false;
 			m_AliasingManager.DestroyVirtualBlocks();
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			if (!placements.empty()) return false;
@@ -478,24 +525,6 @@ namespace graphics_backend
 			}
 #endif
 			VK_PLAN_COUNT(virtualCalls);
-			// Phase 1: Per-batch virtual allocation — aliasing core
-			uint32_t maxBatch = 0;
-			for (auto const& [id, resource] : m_LocalResources)
-			{
-				if (resource.lastUseBatch > maxBatch) maxBatch = resource.lastUseBatch;
-			}
-
-			// Build per-batch registry from lifetime data
-			castl::vector<castl::vector<uint64_t>> newOnBatch(maxBatch + 1);
-
-			for (auto const& [id, resource] : m_LocalResources)
-			{
-#if defined(CA_SHADER_LIFETIME_PROBES)
-				if (resource.controlledPlacement) continue;
-#endif
-				newOnBatch[resource.firstUseBatch].push_back(id);
-			}
-
 			for (uint32_t batch = 0; batch <= maxBatch; ++batch)
 			{
 				// Recycle only after last use. Keep the other slots disjoint in
@@ -518,6 +547,7 @@ namespace graphics_backend
 					uint64_t offset;
 					uint32_t blockIdx;
 #if defined(CA_SHADER_LIFETIME_PROBES)
+					if (lit->second.controlledPlacement) continue;
 					if (placement_probe::Current() == placement_probe::Virtual && m_AliasingManager.GetPersistentVirtualAllocs().size() == 1)
 					{
 						GS_EVENT("fault stage=%u", unsigned(placement_probe::Virtual));
@@ -540,9 +570,11 @@ namespace graphics_backend
 
 			VK_PLAN_STAGE(4);
 			// Phase 2: Commit physical memory
-			if (!m_AliasingManager.CommitVirtualAllocations())
+			auto const committed = m_AliasingManager.CommitVirtualAllocations();
+			if (committed != VK_SUCCESS)
 			{
-				CA_LOG_ERR("VulkanGraphLocalResourceManager: VirtualBlock commit failed, falling back to single-pool path");
+				CA_LOG_ERR("Vulkan graph virtual block commit failed: {}", int(committed));
+				if (!pool_rules::Recoverable(committed)) return false;
 				m_AliasingManager.DestroyVirtualBlocks();
 #if defined(CA_SHADER_LIFETIME_PROBES)
 				if (!placements.empty()) return false;
@@ -567,7 +599,7 @@ namespace graphics_backend
 			if (!(props.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eHostVisible)) continue;
 			castl::vector<uint64_t> ids;
 			for (auto const& [id, local] : m_LocalResources)
-				if (UseSinglePool(local.type == GraphLocalResource::Type::Buffer, realMemReqs.at(id).memoryTypeBits,
+				if (m_AliasingManager.Grouped(id) && UseSinglePool(local.type == GraphLocalResource::Type::Buffer, realMemReqs.at(id).memoryTypeBits,
 					1u << type, local.dedicated)) ids.push_back(id);
 			bool const preferLocal = (props.memoryTypes[type].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal)
 				&& selected != UINT32_MAX && !(props.memoryTypes[selected].propertyFlags & vk::MemoryPropertyFlagBits::eDeviceLocal);
@@ -577,7 +609,7 @@ namespace graphics_backend
 				accepted.swap(ids);
 			}
 		}
-		if (!accepted.empty() && !m_AliasingManager.PlanSinglePool(accepted, selected))
+		if (!m_AliasingManager.PlanSinglePool(accepted, selected))
 			return false;
 
 		GS_EVENT("route path=2 persistent=%u", unsigned(m_AliasingManager.GetPersistentVirtualAllocs().size()));
@@ -590,7 +622,7 @@ namespace graphics_backend
 		// Preserve objects whose active virtual ranges have already expired.
 		auto const props = GetPhysicalDevice().getMemoryProperties();
 		auto const& history = m_AliasingManager.GetPersistentVirtualAllocs();
-		if (useVirtual && history.size() != m_LocalResources.size()) return false;
+		if (useVirtual && history.size() != m_AliasingManager.GroupedCount()) return false;
 		if (!m_Resources.empty()) return false;
 
 		for (auto const& [id, local] : m_LocalResources)
@@ -605,15 +637,21 @@ namespace graphics_backend
 			ManagedGPUResource bound{};
 			bound.localResource = &local;
 			bound.requirements = vk::MemoryRequirements(requirements.at(id));
+			bound.epoch = m_AliasingManager.Epoch();
 			uint64_t capacity = 0;
 			void* mappedBase = nullptr;
-			if (useVirtual)
+			if (useVirtual && m_AliasingManager.Grouped(id))
 			{
 				auto const it = history.find(id);
 				if (it == history.end() || it->second.size != bound.requirements.size) return false;
 				auto const* pool = m_AliasingManager.GetBlockPool(it->second.blockIndex);
-				if (!pool || pool->isBufferPool != (local.type == GraphLocalResource::Type::Buffer)) return false;
+				if (!pool || pool->isBufferPool != (local.type == GraphLocalResource::Type::Buffer) ||
+					bound.epoch != it->second.epoch || pool->epoch != bound.epoch ||
+					pool->group != it->second.group || !pool->physicalAllocation ||
+					it->second.offset > pool->peak || it->second.size > pool->peak - it->second.offset) return false;
 				bound.storage = Storage::Virtual;
+				bound.group = pool->group;
+				bound.block = it->second.blockIndex;
 				bound.aliasedOffset = it->second.offset;
 				bound.allocation = pool->physicalAllocation;
 				bound.memory = pool->deviceMemory;
@@ -622,6 +660,8 @@ namespace graphics_backend
 				capacity = pool->physicalSize;
 				mappedBase = pool->mappedPtr;
 			}
+			else if (useVirtual)
+				bound.storage = Storage::Standalone;
 			else
 			{
 				auto const entry = m_AliasingManager.GetAliasedAllocation(id);
@@ -643,14 +683,21 @@ namespace graphics_backend
 				else bound.storage = Storage::Standalone;
 			}
 
-			if (!CreateAndBind(bound, capacity, mappedBase, props))
+			try
 			{
-				DestroyResource(bound, false);
-				return false;
+				if (!CreateAndBind(bound, capacity, mappedBase, props) || !m_Resources.emplace(id, bound).second)
+				{
+					DestroyResource(bound, false);
+					return false;
+				}
 			}
-			// This manager is private to the executor. A failure aborts execution
-			// and releases this prefix before the executor can publish any work.
-			m_Resources.emplace(id, bound);
+			catch (...)
+			{
+				// The table owns only earlier entries. This native object might
+				// already be bound when the view or table insertion failed.
+				DestroyResource(bound, false);
+				throw;
+			}
 			RecordPlacement(bound);
 		}
 		m_Ready = true;
@@ -700,13 +747,25 @@ namespace graphics_backend
 						raw.memory.size, alignment, bound.aliasedOffset)) return false;
 				bound.requirements = raw.memory;
 			}
-			else if (raw.dedicated != local.dedicated || raw.memory != bound.requirements) return false;
+			else if (raw.dedicated != local.driverDedicated || raw.memory != bound.requirements) return false;
 
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			// Resource-aware VMA creation includes binding. Stop at the
+			// corresponding boundary for either storage path.
+			auto const injectBindFailure = [&] {
+				if (placement_probe::blockFault != 2 || m_Resources.size() != 1) return false;
+				std::printf("[block] fault mode=2\n");
+				return true;
+			};
+#endif
 			if (!bound.Pooled())
 			{
-				CA_LOG_INFO("Vulkan graph standalone allocation ({})", StandaloneReason(buffer, raw.dedicated));
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (injectBindFailure()) return false;
+#endif
+				CA_LOG_INFO("Vulkan graph standalone allocation ({})", StandaloneReason(buffer, local.dedicated));
 				VmaAllocationCreateInfo create{};
-				if (raw.dedicated) create.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+				if (local.dedicated) create.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 				VmaAllocationInfo info{};
 				if (buffer)
 				{
@@ -734,7 +793,8 @@ namespace graphics_backend
 					if (!bound.allocation || !bound.image) return false;
 				}
 				auto const actual = query(3);
-				if (actual.memory != raw.memory || actual.dedicated != raw.dedicated) return false;
+				if (actual.memory != raw.memory || actual.dedicated != raw.dedicated ||
+					(local.dedicated && !memory.IsDedicated(bound.allocation))) return false;
 				bound.base = info.offset;
 				capacity = info.size;
 				bound.memoryType = info.memoryType;
@@ -743,11 +803,11 @@ namespace graphics_backend
 
 			bool const needsMapping = buffer || bound.storage == Storage::Single;
 			if (!bound.allocation || !bound.memory || bound.memoryType >= props.memoryTypeCount ||
-				!placement::Fits(bound.requirements, raw.dedicated, bound.memoryType,
+				!placement::Fits(bound.requirements, local.dedicated, bound.memoryType,
 					static_cast<VkMemoryPropertyFlags>(props.memoryTypes[bound.memoryType].propertyFlags),
 					bound.base, capacity, bound.aliasedOffset, needsMapping,
 					bound.Pooled() ? mappedBase != nullptr : bound.mappedPtr != nullptr,
-					!bound.Pooled() && raw.dedicated)) return false;
+					!bound.Pooled() && local.dedicated)) return false;
 
 			if (bound.storage == Storage::Single)
 			{
@@ -762,6 +822,9 @@ namespace graphics_backend
 			if (bound.Pooled())
 			{
 				if (mappedBase) bound.mappedPtr = static_cast<uint8_t*>(mappedBase) + bound.aliasedOffset;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+				if (injectBindFailure()) return false;
+#endif
 				if (buffer) device.bindBufferMemory(bound.buffer, bound.memory, bound.BindOffset());
 				else device.bindImageMemory(bound.image, bound.memory, bound.BindOffset());
 			}
@@ -778,6 +841,7 @@ namespace graphics_backend
 			}
 			return true;
 		}
+		catch (vk::DeviceLostError const&) { throw; }
 		catch (vk::SystemError const& error)
 		{
 			CA_LOG_ERR("Vulkan graph binding failed for object {}: {}", id, error.what());
@@ -789,6 +853,27 @@ namespace graphics_backend
 	{
 		auto const& local = *bound.localResource;
 #if defined(CA_SHADER_LIFETIME_PROBES)
+		if (placement_probe::traceBlocks)
+		{
+			auto const obj = bound.buffer ? gs_trace::id(static_cast<VkBuffer>(bound.buffer))
+				: gs_trace::id(static_cast<VkImage>(bound.image));
+			if (!bound.Pooled())
+			{
+				VmaAllocationInfo info{};
+				GetApp()->GetMemoryManager().GetAllocationInfo(bound.allocation, &info);
+				std::printf("[block] %s obj=%llu bytes=%llu buffer=%u\n",
+					GetApp()->GetMemoryManager().IsDedicated(bound.allocation) ? "dedicated" : "standalone",
+					obj, gs_trace::id(info.size), unsigned(bool(bound.buffer)));
+			}
+			else if (bound.storage == Storage::Virtual)
+			{
+				bool const sampled = bound.image && (GetTextureImageUsage(local.textureAccess) & vk::ImageUsageFlagBits::eSampled);
+				std::printf("[block] bind epoch=%llu group=%u block=%u memory=%llu base=%llu offset=%llu size=%llu align=%llu obj=%llu buffer=%u first=%u last=%u sampled=%u\n",
+					gs_trace::id(bound.epoch), bound.group, bound.block, gs_trace::id(bound.memory), gs_trace::id(bound.base),
+					gs_trace::id(bound.aliasedOffset), gs_trace::id(bound.requirements.size), gs_trace::id(bound.requirements.alignment),
+					obj, unsigned(bool(bound.buffer)), local.firstUseBatch, local.lastUseBatch, unsigned(sampled));
+			}
+		}
 		if (gs_trace::enabled())
 		{
 			auto const reason = bound.Pooled() ? 0u : local.dedicated ? 3u : placement_probe::Isolate(bool(bound.buffer)) ? 1u : 2u;

@@ -1,0 +1,102 @@
+Running: TestGraphBlocks
+[block-test] width=2048 height=2048 count=9 sampled=1 rename=0 mode=1
+[block-test] begin=1
+[block] values ok=1
+[block] grow group=65536 block=0 capacity=536870912 need=67108864 free=0 largest=0
+[block] grow group=65536 block=1 capacity=536870912 need=67108864 free=0 largest=0
+[block] pool epoch=1 group=65536 block=0 capacity=536870912 peak=536870912 align=65536 memory=2462750333776 base=0 bytes=536870912
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=0 size=67108864 align=65536 obj=2459213197712 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=67108864 size=67108864 align=65536 obj=2459213892096 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=134217728 size=67108864 align=65536 obj=2459213896256 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=201326592 size=67108864 align=65536 obj=2459213900416 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=268435456 size=67108864 align=65536 obj=2459213904576 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=335544320 size=67108864 align=65536 obj=2459213908736 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=402653184 size=67108864 align=65536 obj=2459213912896 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2462750333776 base=0 offset=469762048 size=67108864 align=65536 obj=2462750045200 buffer=0 first=2 last=4 sampled=1
+[block] fault mode=1
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::AllocationDiagnostic(const char *,const struct graphics_backend::ResourceInfo &,long,const void *,unsigned __int64)]
+400)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\ResourceManagment\MemoryManager.cpp]
+D3D12 graph stage=physical id=11490277156835963358 cycle=1 batch=2 usage=5 dimension=3 format=2 flags=1 width=2048 height=2048 layers=1 mips=1 samples=1 size=67108864 alignment=65536 block=0x23c9487be18 bytes=67108864 hr=2147942414
+[0m[block] release epoch=1 block=0 memory=2462750333776 base=0 bytes=536870912
+[alloc-test] status=5 error=7 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[block-test] slot=2 sequence=1
+[block-test] physical=0 virtual=0 allocations=0 bindings=0
+[block-test] objectsBefore=0 objectsAfter=0 allocationsBefore=0 allocationsAfter=0
+[alloc-test] graphBefore=0 graphAfter=0
+[block-test] end=1
+[block-test] begin=0
+[block] values ok=1
+[block] grow group=65536 block=0 capacity=536870912 need=67108864 free=0 largest=0
+[block] grow group=65536 block=1 capacity=536870912 need=67108864 free=0 largest=0
+[block] pool epoch=2 group=65536 block=0 capacity=536870912 peak=536870912 align=65536 memory=2462750333776 base=0 bytes=536870912
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=0 size=67108864 align=65536 obj=2462750035552 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=67108864 size=67108864 align=65536 obj=2459213260720 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=134217728 size=67108864 align=65536 obj=2459213257504 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=201326592 size=67108864 align=65536 obj=2459213247856 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=268435456 size=67108864 align=65536 obj=2459213263936 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=335544320 size=67108864 align=65536 obj=2459213254288 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=402653184 size=67108864 align=65536 obj=2459213251072 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=2 group=65536 block=0 memory=2462750333776 base=0 offset=469762048 size=67108864 align=65536 obj=2459213267152 buffer=0 first=2 last=4 sampled=1
+[block] pool epoch=2 group=65536 block=1 capacity=536870912 peak=67108864 align=65536 memory=2462750343376 base=0 bytes=67108864
+[block] bind epoch=2 group=65536 block=1 memory=2462750343376 base=0 offset=0 size=67108864 align=65536 obj=2459213270368 buffer=0 first=2 last=4 sampled=1
+[block] draw pass=0
+[block] draw pass=1
+[block] draw pass=2
+[block] draw pass=3
+[block] draw pass=4
+[block] draw pass=5
+[block] draw pass=6
+[block] draw pass=7
+[block] draw pass=8
+[block] draw pass=9
+[block] draw pass=10
+[block] draw pass=11
+[block] draw pass=12
+[block] draw pass=13
+[block] draw pass=14
+[block] draw pass=15
+[block] draw pass=16
+[block] draw pass=17
+[block] draw pass=18
+[block] draw pass=19
+[block] draw pass=20
+[block] draw pass=21
+[block] draw pass=22
+[block] draw pass=23
+[block] draw pass=24
+[block] draw pass=25
+[block] draw pass=26
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[block-test] slot=3 sequence=2
+[block-test] physical=603979776 virtual=1073741824 allocations=2 bindings=9
+[alloc-test] complete=1
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=69,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=106,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=143,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=180,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=217,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=62,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=99,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=136,0,25,255
+[block-test] end=0

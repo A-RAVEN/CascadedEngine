@@ -1,0 +1,102 @@
+{
+  "probe-matrix/build.json": {
+    "originalSha256": "acf37663b057164c1ba94e03d5693bdfb025d2f215bc2de02610bd542beca9c8",
+    "bytes": 552,
+    "copySha256": "e3d745b53ad101175de35c5830447caa5f01703aba8e533f1c677ac474aa8d86"
+  },
+  "probe-matrix/summary.json": {
+    "originalSha256": "de14a02a9ec08b76a66c804c12ec13c35ddd53665afb5c8c71b989942820f33d",
+    "bytes": 8412,
+    "copySha256": "a337b6cbf40feff9773de9590a281f3b724a5fe89f1423be719821d8cc8d0848"
+  },
+  "ordinary/build.json": {
+    "originalSha256": "189e5b42fe15b705563981281339338e0142b5f5b3100ff8ef847afeac19c5f1",
+    "bytes": 553,
+    "copySha256": "a3a8ed3d5e7c693dc762594ade796c53743422c677f58dac7cd689820be70407"
+  },
+  "ordinary/summary.json": {
+    "originalSha256": "1b4539c0b815db35e13c75511dd43563a6af76dae2efe318d3adfb8891f26209",
+    "bytes": 1733,
+    "copySha256": "22fe58ed09e5e3a2ce7b0dd96c13a1b13b87ab4dc3c703b86102673e9ec6049a"
+  },
+  "placements.log": {
+    "originalSha256": "8de0ece3114b92529efc98680f9b6c83faeefd28ccc8ab10547ac30f85f6c22d",
+    "bytes": 105,
+    "copySha256": "750572842e2f10cde0be3d7adc82af48d3df405302d8e3b6ae4fdc1257fc9177"
+  },
+  "planning.log": {
+    "originalSha256": "a3b4d3a9caad475d442159f41d2f641a3b445aa58fe6fd2287297d43a715a18b",
+    "bytes": 1238,
+    "copySha256": "0c0209d2e27620e66913e0a1a6555cfbc86ddbcdc8f09ce3107d9eebae11dfdf"
+  },
+  "gs.log": {
+    "originalSha256": "cf44419ac24e38033e28cd2f8cb6f72e0d27549929a2d2f82bfbff51cc7e1a13",
+    "bytes": 1399,
+    "copySha256": "aaed1f43c6fca38d58b1703e16c44b17715fb559cbc42b56aa7ca9d4c1159601"
+  },
+  "a-final.log": {
+    "originalSha256": "923e77255777de320988294b32d9d881ef5aab2b8514f6eb9cfacecd80e496a1",
+    "bytes": 434,
+    "copySha256": "1dde9222f57500192809b8983864a657dd6db5ea53175e93291a7de4b06e4284"
+  },
+  "a-ordinary.log": {
+    "originalSha256": "a27728e359ae41dc0a00151df83b46079056d3bca461fb50197f6d9dc08dbbe6",
+    "bytes": 267,
+    "copySha256": "24cacea9cd8c9d875ec23d6d3f6da939295394ffefea5f1f4a13c21bb544cd26"
+  },
+  "probe-matrix/d3d12-2048-9-1/test_output/TestGraphBlocks.log": {
+    "originalSha256": "cf732dd6b1cf8c4b78f9430f07c688a9f6da2099def5561ca037512a6834f964",
+    "bytes": 4142,
+    "copySha256": "bee4b94b4640c7c6e9b8d1e63d5bead63f20d59373cea19f2abaaf533807c026"
+  },
+  "probe-matrix/d3d12-6144-1-0/test_output/TestGraphBlocks.log": {
+    "originalSha256": "1c7c2790ae5abfab14ec6164774fc58148a3f7b3c92a54f6f3f8d1cc7055a441",
+    "bytes": 802,
+    "copySha256": "08b5a40ae39e4e4de6e7f199a6ca62767a133a4c7153c442516971d39476b951"
+  },
+  "probe-matrix/d3d12-mixed/test_output/TestGraphBlocks.log": {
+    "originalSha256": "0c80f63c6e4b524c209f2bafccf5dbdd1f14e83009bef5987731918e5083abb4",
+    "bytes": 1849,
+    "copySha256": "2f452d58f18bf67902b8c6581b7bd4fb92b1a7689ffb30d7c2c9a3fd5d56bb00"
+  },
+  "probe-matrix/d3d12-mode-1/test_output/TestGraphBlocks.log": {
+    "originalSha256": "14ad7d1c55204dbe7b798b7d3b051d8af1eecd51d8d99b6fc2a37b10d14f6fc2",
+    "bytes": 6733,
+    "copySha256": "d84fafcb805021809cb3c3be39a4403b4cb5691620f3d71a29c8b48057cc05cb"
+  },
+  "probe-matrix/d3d12-mode-2/test_output/TestGraphBlocks.log": {
+    "originalSha256": "603c87d8f9061fb0fd6465d6fcca168edbf168fdcf289bf235a6c5c431e7a2ff",
+    "bytes": 5581,
+    "copySha256": "2e0c544509061076d57bdcf178050c5c27513ae3321ef53d777bebf2608452ef"
+  },
+  "probe-matrix/vulkan-2048-9-1/test_output/TestGraphBlocks.log": {
+    "originalSha256": "b08b3e07d839ebe7eecc081c986264a100bf85e5a6320d56c4751341358f008f",
+    "bytes": 10387,
+    "copySha256": "6e6f1a3506c8332d98e6a73d72a65746aaf2f3da4542aa484d131825b46209e8"
+  },
+  "probe-matrix/vulkan-6144-1-0/test_output/TestGraphBlocks.log": {
+    "originalSha256": "56581a319aa0a60dfbf4981b904db6278b233f7f1a39c68489c40a536779849f",
+    "bytes": 1996,
+    "copySha256": "31bdc2b9f806dba502253389f53604fd353a1caf3c0a86884e5f3a0b564e27bf"
+  },
+  "probe-matrix/vulkan-mixed/test_output/TestGraphBlocks.log": {
+    "originalSha256": "2d038e56f1432290f397091363568f12d5872885b530217b923fceb86cce4089",
+    "bytes": 4371,
+    "copySha256": "5082e2b8ca9a5d6277e2807f3b04e71c29eda5c063bc542588411dbc8f4f3e3f"
+  },
+  "probe-matrix/vulkan-mode-1/test_output/TestGraphBlocks.log": {
+    "originalSha256": "75a7212eda7d35b5a91041e753ef531fbdda14428f1a951fbfeba62f167362e8",
+    "bytes": 12377,
+    "copySha256": "384856667796574b3ff3dfe7ff991ead22ddc2f3ccd834c5a7ffef5e03b75380"
+  },
+  "probe-matrix/vulkan-mode-2/test_output/TestGraphBlocks.log": {
+    "originalSha256": "772423ed01368873eb08a159b9818aae153fdd95f82621b1261adc1a0977b2f8",
+    "bytes": 12662,
+    "copySha256": "223d6b856975d2ea6ebfdfe1f72758ab6e5799b4d63021a129aa65c14b90634f"
+  },
+  "probe-matrix/vulkan-mode-3/test_output/TestGraphBlocks.log": {
+    "originalSha256": "5bfeb337e49e8ec2ef9865df21e2cc6b76660c2a0b631614a948a4b07f24074c",
+    "bytes": 10097,
+    "copySha256": "424ac95e4c192e00a72eff219b1f4733d7f2d664cda2d348cb7d3d8fd2040dfb"
+  }
+}

@@ -1,0 +1,76 @@
+Running: TestGraphBlocks
+[block-test] width=2048 height=2048 count=9 sampled=1 rename=0 mode=0
+[block-test] begin=0
+[block] values ok=1
+[block] grow group=65536 block=0 capacity=536870912 need=67108864 free=0 largest=0
+[block] grow group=65536 block=1 capacity=536870912 need=67108864 free=0 largest=0
+[block] pool epoch=1 group=65536 block=0 capacity=536870912 peak=536870912 align=65536 memory=2257407486256 base=0 bytes=536870912
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=0 size=67108864 align=65536 obj=2257413916560 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=67108864 size=67108864 align=65536 obj=2257413919712 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=134217728 size=67108864 align=65536 obj=2257413640000 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=201326592 size=67108864 align=65536 obj=2257413643152 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=268435456 size=67108864 align=65536 obj=2257413969488 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=335544320 size=67108864 align=65536 obj=2257413972640 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=402653184 size=67108864 align=65536 obj=2257413975792 buffer=0 first=2 last=4 sampled=1
+[block] bind epoch=1 group=65536 block=0 memory=2257407486256 base=0 offset=469762048 size=67108864 align=65536 obj=2260946516160 buffer=0 first=2 last=4 sampled=1
+[block] pool epoch=1 group=65536 block=1 capacity=536870912 peak=67108864 align=65536 memory=2257407478576 base=0 bytes=67108864
+[block] bind epoch=1 group=65536 block=1 memory=2257407478576 base=0 offset=0 size=67108864 align=65536 obj=2260946519376 buffer=0 first=2 last=4 sampled=1
+[block] draw pass=0
+[block] draw pass=1
+[block] draw pass=2
+[block] draw pass=3
+[block] draw pass=4
+[block] draw pass=5
+[block] draw pass=6
+[block] draw pass=7
+[block] draw pass=8
+[block] draw pass=9
+[block] draw pass=10
+[block] draw pass=11
+[block] draw pass=12
+[block] draw pass=13
+[block] draw pass=14
+[block] draw pass=15
+[block] draw pass=16
+[block] draw pass=17
+[block] draw pass=18
+[block] draw pass=19
+[block] draw pass=20
+[block] draw pass=21
+[block] draw pass=22
+[block] draw pass=23
+[block] draw pass=24
+[block] draw pass=25
+[block] draw pass=26
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[block-test] slot=2 sequence=1
+[block-test] physical=603979776 virtual=1073741824 allocations=2 bindings=9
+[alloc-test] complete=1
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=69,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=106,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=143,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=180,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=217,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=62,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=99,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=136,0,25,255
+[block-test] end=0

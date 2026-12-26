@@ -1,0 +1,62 @@
+Running: TestGraphBlocks
+[block-test] width=317 height=193 count=1 sampled=1 rename=0 mode=4
+[38;2;128;128;128mVulkanShaderStruct initialized for type: BlockWriteParams
+[0m[38;2;128;128;128mVulkanBuffer created: size=36, name=
+[0m[38;2;128;128;128mVulkanBuffer created: size=36, name=
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=96, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: BlockReadParams
+[0m[block-test] begin=0
+[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[block] values ok=1
+[block] grow group=0 block=0 capacity=537919504 need=537919504 free=0 largest=0
+[block] grow group=1 block=1 capacity=268435456 need=1310720 free=0 largest=0
+[block] pool epoch=1 group=0 block=0 capacity=537919504 peak=537919504 align=16 memory=2040361944656 base=0 bytes=537919504
+[block] pool epoch=1 group=1 block=1 capacity=268435456 peak=1310720 align=1024 memory=2040361912912 base=17408 bytes=1310720
+[block] bind epoch=1 group=1 block=1 memory=2040361912912 base=17408 offset=0 size=1310720 align=1024 obj=2040361256656 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=0 block=0 memory=2040361944656 base=0 offset=0 size=537919504 align=16 obj=2040391220432 buffer=1 first=0 last=1 sampled=0
+[38;2;128;128;128mVulkanPipelineLibrary initialized with VK_EXT_graphics_pipeline_library support
+[0m[38;2;128;128;128mPipelineLibraryCache initialized
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 3108434699512126527 (total: 1)
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 3108434699512126527
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 8499319774244906999 (total: 2)
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=4
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[block] draw pass=0
+[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[block] draw pass=1
+[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[block] draw pass=2
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[block-test] slot=1 sequence=1
+[block-test] physical=539230224 virtual=806354960 allocations=2 bindings=2
+[alloc-test] complete=1
+[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[block] release epoch=1 block=0 memory=2040361944656 base=0 bytes=537919504
+[block] release epoch=1 block=1 memory=2040361912912 base=17408 bytes=1310720
+[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[block-test] index=0 x=0 y=4294967295 z=2479224577 w=1361051649
+[block-test] index=16777215 x=16777215 y=4278190080 z=2470054142 w=1361051650
+[block-test] index=16777216 x=16777216 y=4278190079 z=2462447361 w=1361051651
+[block-test] index=33554431 x=33554431 y=4261412864 z=2453276926 w=1361051652
+[block-test] index=33554432 x=33554432 y=4261412863 z=2445670145 w=1361051653
+[block-test] index=33619968 x=33619968 y=4261347327 z=2445604609 w=1361051654
+[block-test] bufferBytes=537919504 bufferWords=24
+[block-test] end=0

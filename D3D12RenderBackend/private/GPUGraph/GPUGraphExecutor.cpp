@@ -2821,6 +2821,7 @@ namespace graphics_backend
 #ifdef CA_SHADER_LIFETIME_PROBES
 							alias_probe::Record(pCommand, "draw");
 							if (allocation_probe::tracing) printf("[alloc-draw] pass=%u\n", passID);
+							if (block_probe::tracing) printf("[block] draw pass=%u\n", passID);
 #endif
 						}
 						GS_EVENT("draw cmd=%llu batch=%u seq=%u pass=%u",

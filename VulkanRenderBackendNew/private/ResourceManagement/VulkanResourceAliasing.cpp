@@ -5,6 +5,7 @@
 #include <RenderBackend_Vulkan.h>
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <utility>
 #if defined(CA_SHADER_LIFETIME_PROBES)
@@ -48,12 +49,21 @@ namespace graphics_backend
 		}
 	}
 
-	void VulkanResourceAliasing::PrepareRequirements(castl::unordered_map<uint64_t, VkMemoryRequirements> const& requirements)
+	static uint64_t NextPlanEpoch()
+	{
+		static std::atomic<uint64_t> epoch{0};
+		return epoch.fetch_add(1, std::memory_order_relaxed) + 1;
+	}
+
+	bool VulkanResourceAliasing::PrepareRequirements(castl::unordered_map<uint64_t, VkMemoryRequirements> const& requirements)
 	{
 		m_ResourceGroups.clear();
 		m_Groups.clear();
+		m_Epoch = NextPlanEpoch();
+		if (requirements.size() != m_ResourceLifetimes.size() || requirements.size() >= UINT32_MAX - 2)
+			return false;
 		if (requirements.empty())
-			return;
+			return true;
 
 		auto const properties = GetPhysicalDevice().getMemoryProperties();
 		uint32_t roleTypes[2]{};
@@ -79,11 +89,19 @@ namespace graphics_backend
 		{
 			auto& lifetime = m_ResourceLifetimes.at(id);
 			auto const& req = requirements.at(id);
+			if (!req.memoryTypeBits || !pool_rules::BlockCapacity(DefaultBlockSize, req.size, req.alignment,
+				GetApp()->MaxMemoryAllocationSize()) || lifetime.startBatch > lifetime.endBatch ||
+				lifetime.endBatch == UINT32_MAX)
+			{
+				CA_LOG_ERR("Vulkan invalid graph requirement id={} size={} alignment={} types={} maxAllocation={}",
+					id, req.size, req.alignment, req.memoryTypeBits, GetApp()->MaxMemoryAllocationSize());
+				return false;
+			}
 			lifetime.size = req.size;
 			lifetime.alignment = req.alignment;
 			lifetime.memoryTypeBits = req.memoryTypeBits;
 			uint32_t const role = lifetime.isBuffer ? 0 : 1;
-			uint32_t const types = pool_rules::SharedTypes(req.memoryTypeBits, roleTypes[role], false);
+			uint32_t const types = pool_rules::SharedTypes(req.memoryTypeBits, roleTypes[role], lifetime.dedicated);
 			if (!types)
 				continue;
 
@@ -106,6 +124,7 @@ namespace graphics_backend
 			}
 			m_ResourceGroups.emplace(id, index);
 		}
+		return true;
 	}
 
 	AliasedAllocation VulkanResourceAliasing::GetAliasedAllocation(uint64_t resourceId) const
@@ -148,8 +167,11 @@ namespace graphics_backend
 				unsigned(bool(create.flags & VMA_ALLOCATION_CREATE_MAPPED_BIT)));
 		}
 #endif
-		auto const allocation = memoryManager.AllocateMemory(req, create, &info, nullptr, gpu_memory::Purpose::Graph);
-		if (!allocation)
+		if (req.size > GetApp()->MaxMemoryAllocationSize()) return false;
+		VmaAllocation allocation{};
+		auto const result = memoryManager.AllocateMemory(allocation, req, create, &info, nullptr, gpu_memory::Purpose::Graph);
+		if (result == VK_ERROR_DEVICE_LOST) throw vk::DeviceLostError("Vulkan single graph pool");
+		if (result != VK_SUCCESS || !allocation)
 			return false;
 
 		if (!info.deviceMemory || info.memoryType >= properties.memoryTypeCount ||
@@ -188,6 +210,9 @@ namespace graphics_backend
 			return false;
 		m_AliasedAllocations.clear();
 		m_TotalAliasedSize = 0;
+		m_Groups.clear();
+		m_ResourceGroups.clear();
+		m_Epoch = NextPlanEpoch();
 		if (ids.empty())
 			return true;
 
@@ -223,7 +248,7 @@ namespace graphics_backend
 			auto const buffer = req.isBuffer;
 			uint64_t const alignment = previousBuffer == buffer ? req.alignment :
 				castl::max(uint64_t(GetApp()->GetDeviceLimits().bufferImageGranularity), uint64_t(req.alignment));
-			shared = pool_rules::SharedTypes(req.memoryTypeBits, shared, false);
+			shared = pool_rules::SharedTypes(req.memoryTypeBits, shared, req.dedicated);
 			if (!(shared & (uint32_t{1} << type)))
 				return false;
 			uint64_t offset = 0;
@@ -262,45 +287,119 @@ namespace graphics_backend
 		m_AliasedAllocations.clear();
 	}
 
-	bool VulkanResourceAliasing::CreateVirtualBlocks(uint64_t blockSize)
+	VkResult VulkanResourceAliasing::CreateVirtualBlocks(castl::vector<castl::vector<uint64_t>> const& arrivals)
 	{
-		if (m_ResourceGroups.size() != m_ResourceLifetimes.size())
-			return false;
 		for (auto const& pool : m_BlockPools)
-			if (!pool.retired)
-				return false;
-		if (blockSize != m_DefaultBlockSize)
-			DestroyVirtualBlocks();
-		m_DefaultBlockSize = blockSize;
-		if (m_BlockPools.size() < m_Groups.size())
-			m_BlockPools.resize(m_Groups.size());
+			if (!pool.retired || pool.peak) return VK_ERROR_INITIALIZATION_FAILED;
+		// Keep the first block of every group at its old slot, including the
+		// reserved buffer and image slots. Remaining slots belong to this plan
+		// only, even when the retired physical cache is larger.
+		m_BlockCount = static_cast<uint32_t>(m_Groups.size());
+		if (m_BlockPools.size() < m_BlockCount)
+			m_BlockPools.resize(m_BlockCount);
+		castl::vector<uint64_t> first(m_BlockCount, 0);
+		for (auto const& batch : arrivals)
+			for (auto id : batch)
+			{
+				auto const group = m_ResourceGroups.at(id);
+				if (!first[group]) first[group] = id;
+			}
 
 		for (uint32_t index = 0; index < m_Groups.size(); ++index)
 		{
-			if (!m_Groups[index].types)
-				continue;
-			auto& pool = m_BlockPools[index];
+			if (!m_Groups[index].types) continue;
+			if (!first[index]) return VK_ERROR_INITIALIZATION_FAILED;
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			auto const mode = placement_probe::Current();
 			if (index == 1 && (mode == placement_probe::Create || mode == placement_probe::Standalone))
 			{
 				GS_EVENT("fault stage=%u", unsigned(mode));
-				return false;
+				return VK_ERROR_OUT_OF_HOST_MEMORY;
 			}
 #endif
-			if (pool.virtualBlock)
-				continue;
+			auto const& req = m_ResourceLifetimes.at(first[index]);
+			auto const result = AddBlock(index, req.size, req.alignment);
+			if (result != VK_SUCCESS) return result;
+		}
+		return VK_SUCCESS;
+	}
+
+	VkResult VulkanResourceAliasing::AddBlock(uint32_t groupIndex, uint64_t need, uint64_t alignment)
+	{
+		auto& group = m_Groups[groupIndex];
+		auto const capacity = pool_rules::BlockCapacity(DefaultBlockSize, need, alignment, GetApp()->MaxMemoryAllocationSize());
+		if (!capacity || m_BlockCount == UINT32_MAX) return VK_ERROR_INITIALIZATION_FAILED;
+		auto const index = group.blocks.empty() ? groupIndex : m_BlockCount++;
+		if (index >= m_BlockPools.size()) m_BlockPools.resize(index + 1);
+		auto& pool = m_BlockPools[index];
+		if (!pool.retired || pool.peak) return VK_ERROR_INITIALIZATION_FAILED;
+		if (pool.virtualBlock && pool.capacity != capacity)
+		{
+			vmaDestroyVirtualBlock(pool.virtualBlock);
+			GS_EVENT("block index=%u action=0", index);
+			pool.virtualBlock = VK_NULL_HANDLE;
+		}
+		if (!pool.virtualBlock)
+		{
 			VmaVirtualBlockCreateInfo info{};
-			info.size = blockSize;
-			VkResult const result = vmaCreateVirtualBlock(&info, &pool.virtualBlock);
-			if (result != VK_SUCCESS)
-			{
-				CA_LOG_ERR("VulkanResourceAliasing: Failed to create VirtualBlock {}: {}", index, static_cast<int>(result));
-				return false;
-			}
+			info.size = capacity;
+			auto const result = vmaCreateVirtualBlock(&info, &pool.virtualBlock);
+			if (result != VK_SUCCESS) return result;
 			GS_EVENT("block index=%u action=1", index);
 		}
-		return true;
+		pool.capacity = capacity;
+		pool.group = groupIndex;
+		pool.epoch = m_Epoch;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (placement_probe::traceBlocks)
+		{
+			uint64_t free = 0, largest = 0;
+			for (auto previous : group.blocks)
+			{
+				castl::vector<std::pair<uint64_t, uint64_t>> live;
+				for (auto const& [id, entry] : m_ActiveVirtualAllocs)
+					if (entry.blockIndex == previous) live.emplace_back(entry.offset, entry.size);
+				std::sort(live.begin(), live.end());
+				uint64_t end = 0;
+				auto gap = [&](uint64_t next) {
+					if (next < end || !gpu_memory::Add(free, next - end)) return false;
+					uint64_t offset;
+					if (pool_rules::Append(end, next, 0, 1, alignment, offset))
+						largest = castl::max(largest, next - offset);
+					return true;
+				};
+				for (auto const& [offset, size] : live)
+				{
+					if (!gap(offset)) return VK_ERROR_INITIALIZATION_FAILED;
+					end = offset + size;
+				}
+				if (!gap(m_BlockPools[previous].capacity)) return VK_ERROR_INITIALIZATION_FAILED;
+			}
+			std::printf("[block] grow group=%u block=%u capacity=%llu need=%llu free=%llu largest=%llu\n",
+				groupIndex, index, gs_trace::id(capacity), gs_trace::id(need), gs_trace::id(free), gs_trace::id(largest));
+		}
+#endif
+		group.blocks.push_back(index);
+		return VK_SUCCESS;
+	}
+
+	void VulkanResourceAliasing::FreePhysicalBlock(uint32_t index)
+	{
+		auto& pool = m_BlockPools[index];
+		if (!pool.physicalAllocation) return;
+		GetApp()->GetMemoryManager().FreeMemory(pool.physicalAllocation);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (pool.allocationEpoch)
+			std::printf("[block] release epoch=%llu block=%u memory=%llu base=%llu bytes=%llu\n",
+				gs_trace::id(pool.allocationEpoch), index, gs_trace::id(pool.deviceMemory),
+				gs_trace::id(pool.blockOffset), gs_trace::id(pool.physicalSize));
+		pool.allocationEpoch = 0;
+#endif
+		pool.physicalAllocation = VK_NULL_HANDLE;
+		pool.deviceMemory = VK_NULL_HANDLE;
+		pool.mappedPtr = nullptr;
+		pool.physicalSize = 0;
+		pool.blockOffset = 0;
 	}
 
 	void VulkanResourceAliasing::DestroyVirtualBlocks()
@@ -316,10 +415,10 @@ namespace graphics_backend
 				vmaDestroyVirtualBlock(pool.virtualBlock);
 				GS_EVENT("block index=%u action=0", index);
 			}
-			if (pool.physicalAllocation)
-				GetApp()->GetMemoryManager().FreeMemory(pool.physicalAllocation);
+			FreePhysicalBlock(index);
 		}
 		m_BlockPools.clear();
+		m_BlockCount = 0;
 	}
 
 	bool VulkanResourceAliasing::AllocResource(uint64_t resourceId, uint64_t size, uint64_t alignment,
@@ -327,7 +426,7 @@ namespace graphics_backend
 		uint64_t& outOffset, uint32_t& outBlockIndex)
 	{
 		auto const group = m_ResourceGroups.find(resourceId);
-		if (group == m_ResourceGroups.end() || group->second >= m_BlockPools.size() ||
+		if (group == m_ResourceGroups.end() || group->second >= m_Groups.size() ||
 			m_PersistentVirtualAllocs.find(resourceId) != m_PersistentVirtualAllocs.end())
 			return false;
 
@@ -336,23 +435,42 @@ namespace graphics_backend
 			startBatch != lifetime.startBatch || endBatch != lifetime.endBatch)
 			return false;
 
-		auto const index = group->second;
-		auto& pool = m_BlockPools[index];
-		if (!pool.virtualBlock)
-			return false;
+		auto const groupIndex = group->second;
+		auto const& blocks = m_Groups[groupIndex].blocks;
 		VmaVirtualAllocationCreateInfo info{};
 		info.size = size;
 		info.alignment = alignment;
 		VmaVirtualAllocation handle = VK_NULL_HANDLE;
-		VkResult const result = vmaVirtualAllocate(pool.virtualBlock, &info, &handle, &outOffset);
-		if (result != VK_SUCCESS)
+		uint32_t index = UINT32_MAX;
+		for (size_t slot = 0; ; ++slot)
 		{
-			CA_LOG_ERR("VulkanResourceAliasing: Virtual allocation failed for resource {}: {}",
-				resourceId, static_cast<int>(result));
-			return false;
+			bool const grow = slot == blocks.size();
+			if (grow)
+			{
+				auto const result = AddBlock(groupIndex, size, alignment);
+				if (result != VK_SUCCESS)
+				{
+					CA_LOG_ERR("Vulkan virtual block expansion failed: {}", int(result));
+					return false;
+				}
+			}
+			index = blocks[slot];
+			auto const& candidate = m_BlockPools[index];
+			if (!candidate.virtualBlock || candidate.group != groupIndex || candidate.epoch != m_Epoch)
+				return false;
+			auto const result = vmaVirtualAllocate(candidate.virtualBlock, &info, &handle, &outOffset);
+			if (result == VK_SUCCESS) break;
+			if (grow || result != VK_ERROR_OUT_OF_DEVICE_MEMORY)
+			{
+				CA_LOG_ERR("Vulkan virtual allocation failed for resource {}: {}", resourceId, int(result));
+				return false;
+			}
 		}
 
-		VirtualResourceAllocation const alloc{handle, outOffset, size, endBatch, index};
+		auto& pool = m_BlockPools[index];
+		if (outOffset > pool.capacity || size > pool.capacity - outOffset || outOffset % alignment)
+			return false;
+		VirtualResourceAllocation const alloc{handle, outOffset, size, endBatch, index, groupIndex, m_Epoch};
 		m_ActiveVirtualAllocs.emplace(resourceId, alloc);
 		m_PersistentVirtualAllocs.emplace(resourceId, alloc);
 		pool.peak = castl::max(pool.peak, outOffset + size);
@@ -411,7 +529,7 @@ namespace graphics_backend
 			uint64_t const offset = base + offsets[i];
 			uint64_t const resourceSize = requirements.at(id).size;
 			m_PersistentVirtualAllocs[id] = {VK_NULL_HANDLE, offset, resourceSize,
-				m_ResourceLifetimes.at(id).endBatch, index};
+				m_ResourceLifetimes.at(id).endBatch, index, pool.group, m_Epoch};
 			pool.peak = castl::max(pool.peak, offset + resourceSize);
 		}
 		pool.alignment = castl::max(pool.alignment, alignment);
@@ -439,65 +557,67 @@ namespace graphics_backend
 		return blockIndex < m_BlockPools.size() ? m_BlockPools[blockIndex].peak : 0;
 	}
 
-	bool VulkanResourceAliasing::CommitVirtualAllocations()
+	VkResult VulkanResourceAliasing::CommitVirtualAllocations()
 	{
 		auto& memoryManager = GetApp()->GetMemoryManager();
 		auto const properties = GetPhysicalDevice().getMemoryProperties();
-		for (uint32_t index = 0; index < m_Groups.size(); ++index)
+		auto const granularity = GetApp()->GetDeviceLimits().bufferImageGranularity;
+		for (uint32_t index = 0; index < m_BlockCount; ++index)
 		{
 			auto& pool = m_BlockPools[index];
-			if (!pool.peak)
-				continue;
+			if (!pool.peak) continue;
+			if (pool.group >= m_Groups.size() || !pool.retired || pool.epoch != m_Epoch ||
+				pool.peak > pool.capacity || pool.peak > GetApp()->MaxMemoryAllocationSize())
+				return VK_ERROR_INITIALIZATION_FAILED;
 
-			auto const& group = m_Groups[index];
+			auto& group = m_Groups[pool.group];
 			VkMemoryRequirements const req{pool.peak, pool.alignment, group.types};
-
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			if (index == 1 && m_BlockPools[0].physicalAllocation && placement_probe::Current() == placement_probe::Commit)
 			{
 				GS_EVENT("fault stage=%u", unsigned(placement_probe::Commit));
-				return false;
+				return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 			}
 #endif
 			if (pool.physicalAllocation)
 			{
-				auto const flags = static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[pool.memoryTypeIndex].propertyFlags);
-				if (pool_rules::Reusable(req, pool.memoryTypeIndex, flags, pool.blockOffset, pool.physicalSize,
-					group.isBuffer, pool.mappedPtr != nullptr, pool.retired))
+				if (pool.deviceMemory && pool.memoryTypeIndex < properties.memoryTypeCount &&
+					pool.isBufferPool == group.isBuffer && pool.granularity == granularity &&
+					pool_rules::Reusable(req, pool.memoryTypeIndex,
+						static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[pool.memoryTypeIndex].propertyFlags),
+						pool.blockOffset, pool.physicalSize, group.isBuffer, pool.mappedPtr != nullptr, pool.retired))
 				{
-					pool.isBufferPool = group.isBuffer;
 					pool.retired = false;
 					continue;
 				}
-				if (!pool.retired)
-					return false;
-
-				memoryManager.FreeMemory(pool.physicalAllocation);
-				pool.physicalAllocation = VK_NULL_HANDLE;
-				pool.deviceMemory = VK_NULL_HANDLE;
-				pool.mappedPtr = nullptr;
-				pool.physicalSize = 0;
-				pool.blockOffset = 0;
+				FreePhysicalBlock(index);
 			}
 
 			VmaAllocationCreateInfo create{};
 			create.usage = VMA_MEMORY_USAGE_UNKNOWN;
 			create.requiredFlags = pool_rules::RequiredProperties(group.isBuffer);
-			if (group.isBuffer)
-				create.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+			if (group.isBuffer) create.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
 
 			auto const type = static_cast<uint32_t>(std::countr_zero(group.types));
 			VkMemoryRequirements const chosen{req.size, req.alignment, uint32_t{1} << type};
 			VmaAllocationInfo info{};
-			auto const allocation = memoryManager.AllocateMemory(chosen, create, &info, nullptr, gpu_memory::Purpose::Graph);
-			if (!allocation)
-				return false;
+			VmaAllocation allocation{};
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (placement_probe::blockFault == 1 && group.allocated == 1)
+			{
+				std::printf("[block] fault mode=1\n");
+				return VK_ERROR_INITIALIZATION_FAILED;
+			}
+#endif
+			auto const result = memoryManager.AllocateMemory(allocation, chosen, create, &info, nullptr, gpu_memory::Purpose::Graph);
+			if (result == VK_ERROR_DEVICE_LOST) throw vk::DeviceLostError("Vulkan virtual graph pool");
+			if (result != VK_SUCCESS) return result;
 			auto const flags = static_cast<VkMemoryPropertyFlags>(properties.memoryTypes[type].propertyFlags);
-			if (!info.deviceMemory || info.memoryType != type || !pool_rules::Reusable(chosen, type, flags,
+			if (!allocation || !info.deviceMemory || info.memoryType != type || !pool_rules::Reusable(chosen, type, flags,
 				info.offset, info.size, group.isBuffer, info.pMappedData != nullptr, true))
 			{
-				memoryManager.FreeMemory(allocation);
-				return false;
+				if (allocation) memoryManager.FreeMemory(allocation);
+				return VK_ERROR_INITIALIZATION_FAILED;
 			}
 
 			pool.physicalAllocation = allocation;
@@ -507,9 +627,20 @@ namespace graphics_backend
 			pool.physicalSize = info.size;
 			pool.memoryTypeIndex = info.memoryType;
 			pool.isBufferPool = group.isBuffer;
+			pool.granularity = granularity;
 			pool.retired = false;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			if (placement_probe::traceBlocks)
+			{
+				++group.allocated;
+				pool.allocationEpoch = m_Epoch;
+				std::printf("[block] pool epoch=%llu group=%u block=%u capacity=%llu peak=%llu align=%llu memory=%llu base=%llu bytes=%llu\n",
+					gs_trace::id(m_Epoch), pool.group, index, gs_trace::id(pool.capacity), gs_trace::id(pool.peak),
+					gs_trace::id(pool.alignment), gs_trace::id(pool.deviceMemory), gs_trace::id(pool.blockOffset), gs_trace::id(pool.physicalSize));
+			}
+#endif
 		}
-		return true;
+		return VK_SUCCESS;
 	}
 
 	void VulkanResourceAliasing::ResetVirtualBlocks()
@@ -529,7 +660,9 @@ namespace graphics_backend
 
 	VirtualBlockPool const* VulkanResourceAliasing::GetBlockPool(uint32_t blockIndex) const
 	{
-		return blockIndex < m_BlockPools.size() && m_BlockPools[blockIndex].virtualBlock ? &m_BlockPools[blockIndex] : nullptr;
+		if (blockIndex >= m_BlockCount) return nullptr;
+		auto const& pool = m_BlockPools[blockIndex];
+		return pool.epoch == m_Epoch && pool.virtualBlock && !pool.retired ? &pool : nullptr;
 	}
 
 	void VulkanResourceAliasing::CaptureMemoryTotals(gpu_memory::Cycle& cycle) const noexcept
@@ -549,8 +682,9 @@ namespace graphics_backend
 		recordPhysical(m_AliasedPoolAllocation);
 		for (auto const& pool : m_BlockPools)
 		{
+			if (pool.retired || !pool.peak || pool.epoch != m_Epoch) continue;
 			recordPhysical(pool.physicalAllocation);
-			if (pool.virtualBlock && !gpu_memory::Add(cycle.aliasVirtualBytes, m_DefaultBlockSize))
+			if (pool.virtualBlock && !gpu_memory::Add(cycle.aliasVirtualBytes, pool.capacity))
 				stats.Fail();
 		}
 	}

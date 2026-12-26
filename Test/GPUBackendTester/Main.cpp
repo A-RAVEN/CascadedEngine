@@ -3,6 +3,7 @@
 #include <GraphDependencyProbe.h>
 #include <atomic>
 #include <algorithm>
+#include <charconv>
 #include <set>
 #include <utility>
 #include <process.h>
@@ -15057,6 +15058,7 @@ namespace
 #include "PersistentBuffersTest.inc"
 #include "TransientRetentionTest.inc"
 #include "GraphAllocationTest.inc"
+#include "GraphBlocksTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25529,7 +25531,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (syncFixture || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestFramebufferFailure" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
+    if (syncFixture || testName == "TestGraphBlocks" || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestFramebufferFailure" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));
@@ -25542,7 +25544,11 @@ int main(int argc, char* argv[])
         if (testName == "TestGraphAllocation")
             std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphImage.slang",
                 shaders / "TestGraphImage.slang", std::filesystem::copy_options::overwrite_existing);
-        if (testName == "TestGraphAlias" || testName == "TestGraphAllocation")
+        if (testName == "TestGraphBlocks")
+            for (auto file : {"TestBlockWrite.slang", "TestBlockRead.slang"})
+                std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,
+                    std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestGraphAlias" || testName == "TestGraphAllocation" || testName == "TestGraphBlocks")
             for (auto file : {"TestSimpleTriangle.slang", "TestBlitToScreenPass.slang"})
                 std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / file, shaders / file,
                     std::filesystem::copy_options::overwrite_existing);

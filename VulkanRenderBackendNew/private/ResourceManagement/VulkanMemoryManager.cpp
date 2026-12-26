@@ -1,7 +1,7 @@
 #include "../../../Tools/GpuSyncTrace.h"
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <RenderBackend_Vulkan.h>
-#include <Utils/VulkanDebug.h>
+#include <stdexcept>
 #include <Utils/VulkanVMAUtils.h>
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
@@ -25,6 +25,112 @@ namespace graphics_backend
 {
 	namespace
 	{
+		// VMA 3.1 can collapse the last failed memory type into OUT_OF_DEVICE_MEMORY.
+		// Observe only the synchronous native calls made by this graph request.
+		// A nested non-graph allocation must not contaminate the enclosing request.
+		struct AllocationResult
+		{
+			VkResult observed = VK_SUCCESS;
+
+			constexpr void Observe(VkResult result) noexcept
+			{
+				if (result == VK_ERROR_DEVICE_LOST || (observed == VK_SUCCESS && result < 0 &&
+					result != VK_ERROR_OUT_OF_DEVICE_MEMORY && result != VK_ERROR_OUT_OF_HOST_MEMORY))
+					observed = result;
+			}
+
+			constexpr VkResult Resolve(VkResult result) const noexcept
+			{
+				if (observed == VK_ERROR_DEVICE_LOST) return observed;
+				if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && observed != VK_SUCCESS) return observed;
+				return result;
+			}
+		};
+
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		static_assert([] {
+			AllocationResult attempt;
+			attempt.Observe(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+			if (attempt.Resolve(VK_ERROR_OUT_OF_DEVICE_MEMORY) != VK_ERROR_OUT_OF_DEVICE_MEMORY) return false;
+			attempt.Observe(VK_ERROR_MEMORY_MAP_FAILED);
+			if (attempt.Resolve(VK_SUCCESS) != VK_SUCCESS ||
+				attempt.Resolve(VK_ERROR_OUT_OF_DEVICE_MEMORY) != VK_ERROR_MEMORY_MAP_FAILED ||
+				attempt.Resolve(VK_ERROR_INITIALIZATION_FAILED) != VK_ERROR_INITIALIZATION_FAILED) return false;
+			attempt.Observe(VK_ERROR_DEVICE_LOST);
+			attempt.Observe(VK_SUCCESS);
+			return attempt.Resolve(VK_SUCCESS) == VK_ERROR_DEVICE_LOST &&
+				attempt.Resolve(VK_ERROR_OUT_OF_DEVICE_MEMORY) == VK_ERROR_DEVICE_LOST;
+		}());
+#endif
+
+		struct AllocationScope
+		{
+			static inline thread_local AllocationScope* current = nullptr;
+			AllocationScope* previous = current;
+			VkDevice device;
+			AllocationResult result;
+
+			AllocationScope(VkDevice device, gpu_memory::Purpose purpose) noexcept : device(device)
+			{
+				current = purpose == gpu_memory::Purpose::Graph ? this : nullptr;
+			}
+
+			~AllocationScope() { current = previous; }
+
+			static VkResult Record(VkDevice device, VkResult result) noexcept
+			{
+				if (current && current->device == device) current->result.Observe(result);
+				return result;
+			}
+		};
+
+		struct LoaderEntries
+		{
+			PFN_vkAllocateMemory allocate{};
+			PFN_vkMapMemory map{};
+		};
+
+		LoaderEntries const& Loader() noexcept
+		{
+			// The backend initializes and retains Vulkan-Hpp's loader before
+			// creating any VMA allocator. Use that same module's device-neutral
+			// exports, never a dispatch pointer from the most recent device.
+			static LoaderEntries const entries = []() noexcept {
+				HMODULE module{};
+				if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+					reinterpret_cast<LPCWSTR>(VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr), &module))
+					return LoaderEntries{};
+				return LoaderEntries{
+					reinterpret_cast<PFN_vkAllocateMemory>(::GetProcAddress(module, "vkAllocateMemory")),
+					reinterpret_cast<PFN_vkMapMemory>(::GetProcAddress(module, "vkMapMemory"))};
+			}();
+			return entries;
+		}
+
+		VKAPI_ATTR VkResult VKAPI_CALL AllocateNative(VkDevice device, VkMemoryAllocateInfo const* info,
+			VkAllocationCallbacks const* callbacks, VkDeviceMemory* memory) noexcept
+		{
+			return AllocationScope::Record(device, Loader().allocate(device, info, callbacks, memory));
+		}
+
+		VKAPI_ATTR VkResult VKAPI_CALL MapNative(VkDevice device, VkDeviceMemory memory,
+			VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void** data) noexcept
+		{
+			return AllocationScope::Record(device, Loader().map(device, memory, offset, size, flags, data));
+		}
+
+		template<class Create, class Undo>
+		VkResult AllocateChecked(VkDevice device, gpu_memory::Purpose purpose, Create create, Undo undo)
+		{
+			AllocationScope scope(device, purpose);
+			auto const reported = create();
+			auto const result = scope.result.Resolve(reported);
+			// On failure VMA has already unwound. Only a successful internal
+			// retry after a lost device transfers an unusable allocation here.
+			if (reported == VK_SUCCESS && result != VK_SUCCESS) undo();
+			return result;
+		}
+
 		std::string HeapName(uint32_t index)
 		{
 			return "heap-" + std::to_string(index);
@@ -50,10 +156,15 @@ namespace graphics_backend
 
 		VmaVulkanFunctions vmaFuncs{};
 		FillVmaVulkanFunctions(vmaFuncs);
+		if (!Loader().allocate || !Loader().map)
+			throw std::runtime_error("Vulkan loader memory allocation or mapping entry unavailable");
+		vmaFuncs.vkAllocateMemory = AllocateNative;
+		vmaFuncs.vkMapMemory = MapNative;
 		allocatorInfo.pVulkanFunctions = &vmaFuncs;
 
 		VkResult result = vmaCreateAllocator(&allocatorInfo, &m_Allocator);
-		VK_RESULT_CHECK(result);
+		if (result != VK_SUCCESS)
+			throw std::runtime_error("Vulkan VMA initialization failed: " + std::to_string(int(result)));
 		if (stats.Enabled())
 			m_StatisticsAllocator.store(m_Allocator, std::memory_order_release);
 		CA_LOG_INFO("VulkanMemoryManager initialized successfully");
@@ -251,6 +362,25 @@ namespace graphics_backend
 		}
 	}
 
+	VulkanMemoryManager::AllocRecord& VulkanMemoryManager::RegisterAllocation(VmaAllocation allocation,
+		Kind kind, vk::Buffer buffer, vk::Image image, VulkanSubobjectBase* owner)
+	{
+		try
+		{
+			auto& record = m_Allocations[allocation];
+			record = { kind, buffer, image, owner };
+			return record;
+		}
+		catch (...)
+		{
+			// Ownership has not reached the caller. Unwind even if the table itself ran out of memory.
+			if (buffer) vmaDestroyBuffer(m_Allocator, buffer, allocation);
+			else if (image) vmaDestroyImage(m_Allocator, image, allocation);
+			else vmaFreeMemory(m_Allocator, allocation);
+			throw;
+		}
+	}
+
 	VmaAllocation VulkanMemoryManager::AllocateBuffer(vk::BufferCreateInfo const& bufferInfo
 		, VmaAllocationCreateInfo const& allocInfo
 		, vk::Buffer& outBuffer
@@ -265,23 +395,25 @@ namespace graphics_backend
 		VkBuffer buffer;
 		VmaAllocation allocation;
 
-		VkResult result = vmaCreateBuffer(m_Allocator
-			, reinterpret_cast<VkBufferCreateInfo const*>(&bufferInfo)
-			, &allocInfo
-			, &buffer
-			, &allocation
-			, pAllocationInfo);
+		auto const result = AllocateChecked(GetDevice(), purpose, [&] {
+			return vmaCreateBuffer(m_Allocator, reinterpret_cast<VkBufferCreateInfo const*>(&bufferInfo),
+				&allocInfo, &buffer, &allocation, pAllocationInfo);
+		}, [&] {
+			vmaDestroyBuffer(m_Allocator, buffer, allocation);
+			if (pAllocationInfo) *pAllocationInfo = {};
+		});
 
 		if (result != VK_SUCCESS)
 		{
 			CA_LOG_ERR("Failed to allocate Vulkan buffer: {}", (int)result);
 			outBuffer = vk::Buffer{};
+			if (result == VK_ERROR_DEVICE_LOST && purpose == gpu_memory::Purpose::Graph)
+				throw vk::DeviceLostError("Vulkan graph Buffer allocation");
 			return VK_NULL_HANDLE;
 		}
 
+		auto& record = RegisterAllocation(allocation, Kind::Buffer, buffer, vk::Image{}, owner);
 		outBuffer = buffer;
-		auto& record = m_Allocations[allocation];
-		record = { Kind::Buffer, buffer, vk::Image{}, owner };
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		if (purpose == gpu_memory::Purpose::Graph)
 			record.graphOwner = TraceGraphAllocation(m_Allocator, allocation, GetPhysicalDevice(), 1);
@@ -313,23 +445,25 @@ namespace graphics_backend
 		VkImage image;
 		VmaAllocation allocation;
 
-		VkResult result = vmaCreateImage(m_Allocator
-			, reinterpret_cast<VkImageCreateInfo const*>(&imageInfo)
-			, &allocInfo
-			, &image
-			, &allocation
-			, pAllocationInfo);
+		auto const result = AllocateChecked(GetDevice(), purpose, [&] {
+			return vmaCreateImage(m_Allocator, reinterpret_cast<VkImageCreateInfo const*>(&imageInfo),
+				&allocInfo, &image, &allocation, pAllocationInfo);
+		}, [&] {
+			vmaDestroyImage(m_Allocator, image, allocation);
+			if (pAllocationInfo) *pAllocationInfo = {};
+		});
 
 		if (result != VK_SUCCESS)
 		{
 			CA_LOG_ERR("Failed to allocate Vulkan image: {}", (int)result);
 			outImage = vk::Image{};
+			if (result == VK_ERROR_DEVICE_LOST && purpose == gpu_memory::Purpose::Graph)
+				throw vk::DeviceLostError("Vulkan graph Image allocation");
 			return VK_NULL_HANDLE;
 		}
 
+		auto& record = RegisterAllocation(allocation, Kind::Image, vk::Buffer{}, image, owner);
 		outImage = image;
-		auto& record = m_Allocations[allocation];
-		record = { Kind::Image, vk::Buffer{}, image, owner };
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		if (purpose == gpu_memory::Purpose::Graph)
 			record.graphOwner = TraceGraphAllocation(m_Allocator, allocation, GetPhysicalDevice(), 2);
@@ -346,7 +480,7 @@ namespace graphics_backend
 		return allocation;
 	}
 
-	VmaAllocation VulkanMemoryManager::AllocateMemory(VkMemoryRequirements const& memReq
+	VkResult VulkanMemoryManager::AllocateMemory(VmaAllocation& allocation, VkMemoryRequirements const& memReq
 		, VmaAllocationCreateInfo const& allocInfo
 		, VmaAllocationInfo* pAllocationInfo
 		, VulkanSubobjectBase* owner
@@ -354,15 +488,21 @@ namespace graphics_backend
 	{
 		auto& stats = GetApp()->MemoryStatistics();
 		auto mutation = stats.Mutate();
-		VmaAllocation allocation;
-		VkResult result = vmaAllocateMemory(m_Allocator, &memReq, &allocInfo, &allocation, pAllocationInfo);
+		allocation = VK_NULL_HANDLE;
+		auto const result = AllocateChecked(GetDevice(), purpose, [&] {
+			return vmaAllocateMemory(m_Allocator, &memReq, &allocInfo, &allocation, pAllocationInfo);
+		}, [&] {
+			vmaFreeMemory(m_Allocator, allocation);
+			allocation = VK_NULL_HANDLE;
+			if (pAllocationInfo) *pAllocationInfo = {};
+		});
 		if (result != VK_SUCCESS)
 		{
 			CA_LOG_ERR("Failed to allocate raw Vulkan memory: {}", (int)result);
-			return VK_NULL_HANDLE;
+			return result;
 		}
-		auto& record = m_Allocations[allocation];
-		record = { Kind::Memory, vk::Buffer{}, vk::Image{}, owner };
+		auto& record = RegisterAllocation(allocation, Kind::Memory, vk::Buffer{}, vk::Image{}, owner);
+
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		if (purpose == gpu_memory::Purpose::Graph)
 			record.graphOwner = TraceGraphAllocation(m_Allocator, allocation, GetPhysicalDevice(), 0);
@@ -370,7 +510,7 @@ namespace graphics_backend
 		if (stats.Enabled())
 			record.statistics = TrackAllocation(allocation, purpose, std::nullopt, memReq.alignment,
 				0, "vma-alias-pool", "separate-physical-alias-allocation");
-		return allocation;
+		return VK_SUCCESS;
 	}
 
 	void VulkanMemoryManager::FreeMemory(VmaAllocation allocation)

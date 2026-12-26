@@ -225,9 +225,9 @@ namespace graphics_backend
 		CA_ASSERT_BREAK(p_AliasedAllocator != nullptr, "Null Aliased Allocator");
 		struct ResourceAllocationPasses
 		{
-			std::vector<ImageHandle> newImagesOnThisPass;
+			std::vector<std::pair<ImageHandle, uint32_t>> newImagesOnThisPass;
 			std::vector<ImageHandle> releasedImagesAfterThisPass;
-			std::vector<BufferHandle> newBuffersOnThisPass;
+			std::vector<std::pair<BufferHandle, uint32_t>> newBuffersOnThisPass;
 			std::vector<BufferHandle> releasedBuffersAfterThisPass;
 		};
 
@@ -241,7 +241,7 @@ namespace graphics_backend
 			if (img.IsIntternal())
 			{
 				auto& lifeTime = imgPair.second.lifeTime;
-				allocationPasses[lifeTime.head()].newImagesOnThisPass.push_back(img);
+				allocationPasses[lifeTime.head()].newImagesOnThisPass.emplace_back(img, lifeTime.end());
 				allocationPasses[lifeTime.end()].releasedImagesAfterThisPass.push_back(img);
 			}
 		}
@@ -254,7 +254,7 @@ namespace graphics_backend
 			if (buf.IsIntternal())
 			{
 				auto& lifeTime = bufPair.second.lifeTime;
-				allocationPasses[lifeTime.head()].newBuffersOnThisPass.push_back(buf);
+				allocationPasses[lifeTime.head()].newBuffersOnThisPass.emplace_back(buf, lifeTime.end());
 				allocationPasses[lifeTime.end()].releasedBuffersAfterThisPass.push_back(buf);
 			}
 		}
@@ -266,23 +266,24 @@ namespace graphics_backend
 			BufferHandle handle = constantBufferManager.GetConstantBufferHandle(pStruct);
 			auto& resource = bufferHandleToResource[handle];
 			resource.usages = EResourceUsage::eConstantBuffer | EResourceUsage::eCopy;
-			allocationPasses[usageData.lifeTime.head()].newBuffersOnThisPass.push_back(handle);
+			allocationPasses[usageData.lifeTime.head()].newBuffersOnThisPass.emplace_back(handle, usageData.lifeTime.end());
 			allocationPasses[usageData.lifeTime.end()].releasedBuffersAfterThisPass.push_back(handle);
 		}
 
 		for (auto& allocationPass : allocationPasses)
 		{
-			for (auto& image : allocationPass.newImagesOnThisPass)
+			auto const first = static_cast<uint32_t>(&allocationPass - allocationPasses.data());
+			for (auto& [image, last] : allocationPass.newImagesOnThisPass)
 			{
 				auto& resource = imageHandleToResource[image];
 				resource.gpuResource = p_AliasedAllocator->AllocateGPUResource(
 					GetResourceDescFromTextureDescriptor(resource.resourceDesc, resource.usages, image.GetKey().GetHash())
 					, D3D12_HEAP_TYPE::D3D12_HEAP_TYPE_DEFAULT
 					, D3D12_RESOURCE_STATE_COMMON
-					, { 0, static_cast<uint32_t>(&allocationPass - allocationPasses.data()), uint32_t(resource.usages), image.GetKey().GetHash() });
+					, { 0, first, uint32_t(resource.usages), image.GetKey().GetHash(), last });
 			}
 
-			for (auto& buffer : allocationPass.newBuffersOnThisPass)
+			for (auto& [buffer, last] : allocationPass.newBuffersOnThisPass)
 			{
 				auto& resource = bufferHandleToResource[buffer];
 				auto& memory = GetApp()->GetMemoryDiagnostics();
@@ -292,7 +293,7 @@ namespace graphics_backend
 					GetResourceDescFromGPUBufferDescriptor(resource.resourceDesc, resource.usages, buffer.GetKey().GetHash())
 					, D3D12_HEAP_TYPE::D3D12_HEAP_TYPE_DEFAULT
 					, D3D12_RESOURCE_STATE_COMMON
-					, { 0, static_cast<uint32_t>(&allocationPass - allocationPasses.data()), uint32_t(resource.usages), buffer.GetKey().GetHash() });
+					, { 0, first, uint32_t(resource.usages), buffer.GetKey().GetHash(), last });
 			}
 
 			if (!reuse) continue;

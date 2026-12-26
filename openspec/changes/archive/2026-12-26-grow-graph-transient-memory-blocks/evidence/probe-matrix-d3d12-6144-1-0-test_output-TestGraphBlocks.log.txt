@@ -1,0 +1,14 @@
+Running: TestGraphBlocks
+[block-test] width=6144 height=6144 count=1 sampled=0 rename=0 mode=0
+[block-test] begin=0
+[block] values ok=1
+[block] grow group=65536 block=0 capacity=603979776 need=603979776 free=0 largest=0
+[block] pool epoch=1 group=65536 block=0 capacity=603979776 peak=603979776 align=65536 memory=1924982072848 base=0 bytes=603979776
+[block] bind epoch=1 group=65536 block=0 memory=1924982072848 base=0 offset=0 size=603979776 align=65536 obj=1925731632352 buffer=0 first=2 last=3 sampled=0
+[block] draw pass=0
+[block] draw pass=1
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[block-test] slot=2 sequence=1
+[block-test] physical=603979776 virtual=603979776 allocations=1 bindings=1
+[alloc-test] complete=1
+[block-test] end=0

@@ -1,0 +1,156 @@
+Running: TestGraphBlocks
+[block-test] width=2048 height=2048 count=9 sampled=1 rename=0 mode=3
+[38;2;128;128;128mVulkanBuffer created: size=36, name=
+[0m[38;2;128;128;128mVulkanBuffer created: size=36, name=
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[38;2;128;128;128mVulkanBuffer created: size=60, name=
+[0m[38;2;128;128;128mVulkanShaderStruct initialized for type: SamplingTextureData
+[0m[38;2;128;128;128mVulkanTexture created: 64x64, format=6
+[0m[block-test] begin=3
+[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[block] values ok=1
+[block] grow group=1 block=1 capacity=268435456 need=67108864 free=0 largest=0
+[block] grow group=1 block=2 capacity=268435456 need=67108864 free=0 largest=0
+[block] pool epoch=1 group=1 block=1 capacity=268435456 peak=268435456 align=1024 memory=2658588923472 base=0 bytes=268435456
+[block] pool epoch=1 group=1 block=2 capacity=268435456 peak=268435456 align=1024 memory=2658588923984 base=0 bytes=268435456
+[38;2;128;128;128mVulkan graph standalone allocation (required dedicated allocation)
+[0m[block] dedicated obj=2658588246736 bytes=67108864 buffer=0
+[block] bind epoch=1 group=1 block=1 memory=2658588923472 base=0 offset=0 size=67108864 align=1024 obj=2658588248272 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=1 memory=2658588923472 base=0 offset=67108864 size=67108864 align=1024 obj=2658588249808 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=1 memory=2658588923472 base=0 offset=134217728 size=67108864 align=1024 obj=2658588251344 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=1 memory=2658588923472 base=0 offset=201326592 size=67108864 align=1024 obj=2658588252880 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=2 memory=2658588923984 base=0 offset=0 size=67108864 align=1024 obj=2658588254416 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=2 memory=2658588923984 base=0 offset=67108864 size=67108864 align=1024 obj=2658588255952 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=2 memory=2658588923984 base=0 offset=134217728 size=67108864 align=1024 obj=2658588257488 buffer=0 first=1 last=3 sampled=1
+[block] bind epoch=1 group=1 block=2 memory=2658588923984 base=0 offset=201326592 size=67108864 align=1024 obj=2658588259024 buffer=0 first=1 last=3 sampled=1
+[38;2;128;128;128mVulkanPipelineLibrary initialized with VK_EXT_graphics_pipeline_library support
+[0m[38;2;128;128;128mPipelineLibraryCache initialized
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 6010208438339739364 (total: 1)
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 6010208438339739364
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created vertex input library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created pre-rasterization library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Created fragment output library
+[0m[38;2;128;128;128mVulkanPipelineLibrary: Linked pipeline from 4 libraries
+[0m[38;2;128;128;128mPipelineLibraryCache: Cached pipeline for key 17609634137535429030 (total: 2)
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mPipelineLibraryCache: Cache hit for key 17609634137535429030
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=4
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[block] draw pass=0
+[block] draw pass=1
+[block] draw pass=2
+[block] draw pass=3
+[block] draw pass=4
+[block] draw pass=5
+[block] draw pass=6
+[block] draw pass=7
+[block] draw pass=8
+[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[block] draw pass=9
+[block] draw pass=10
+[block] draw pass=11
+[block] draw pass=12
+[block] draw pass=13
+[block] draw pass=14
+[block] draw pass=15
+[block] draw pass=16
+[block] draw pass=17
+[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[block] draw pass=18
+[block] draw pass=19
+[block] draw pass=20
+[block] draw pass=21
+[block] draw pass=22
+[block] draw pass=23
+[block] draw pass=24
+[block] draw pass=25
+[block] draw pass=26
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[block-test] slot=1 sequence=1
+[block-test] physical=536870912 virtual=536870912 allocations=2 bindings=8
+[alloc-test] complete=1
+[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[block] release epoch=1 block=1 memory=2658588923472 base=0 bytes=268435456
+[block] release epoch=1 block=2 memory=2658588923984 base=0 bytes=268435456
+[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=69,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=106,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=143,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=180,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=217,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=62,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=99,0,25,255
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=136,0,25,255
+[block-test] end=3

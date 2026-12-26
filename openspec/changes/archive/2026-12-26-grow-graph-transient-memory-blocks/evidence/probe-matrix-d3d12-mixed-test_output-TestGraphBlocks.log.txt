@@ -1,0 +1,28 @@
+Running: TestGraphBlocks
+[block-test] width=317 height=193 count=1 sampled=1 rename=0 mode=4
+[block-test] begin=0
+[block] values ok=1
+[block] grow group=65536 block=0 capacity=537985024 need=537985024 free=0 largest=0
+[block] grow group=65536 block=1 capacity=536870912 need=1179648 free=0 largest=0
+[block] pool epoch=1 group=65536 block=0 capacity=537985024 peak=537985024 align=65536 memory=2214036868624 base=0 bytes=537985024
+[block] bind epoch=1 group=65536 block=0 memory=2214036868624 base=0 offset=0 size=537985024 align=65536 obj=2214043458800 buffer=1 first=1 last=2 sampled=0
+[block] pool epoch=1 group=65536 block=1 capacity=536870912 peak=1179648 align=65536 memory=2214036878864 base=65536 bytes=1179648
+[block] bind epoch=1 group=65536 block=1 memory=2214036878864 base=65536 offset=0 size=1179648 align=65536 obj=2214043461904 buffer=0 first=2 last=4 sampled=1
+[block] draw pass=0
+[block] draw pass=1
+[block] draw pass=2
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=1 points=1 present=0
+[block-test] slot=2 sequence=1
+[block-test] physical=539164672 virtual=1074855936 allocations=2 bindings=2
+[alloc-test] complete=1
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[block-test] index=0 x=0 y=4294967295 z=2479224577 w=1361051649
+[block-test] index=16777215 x=16777215 y=4278190080 z=2470054142 w=1361051650
+[block-test] index=16777216 x=16777216 y=4278190079 z=2462447361 w=1361051651
+[block-test] index=33554431 x=33554431 y=4261412864 z=2453276926 w=1361051652
+[block-test] index=33554432 x=33554432 y=4261412863 z=2445670145 w=1361051653
+[block-test] index=33619968 x=33619968 y=4261347327 z=2445604609 w=1361051654
+[block-test] bufferBytes=537919504 bufferWords=24
+[block-test] end=0

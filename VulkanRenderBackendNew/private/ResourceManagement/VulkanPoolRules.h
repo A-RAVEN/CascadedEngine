@@ -4,6 +4,23 @@
 
 namespace graphics_backend::pool_rules
 {
+	// Round the virtual extent only. The physical request uses the actual used end.
+	constexpr uint64_t BlockCapacity(uint64_t initial, uint64_t size, uint64_t alignment, uint64_t limit) noexcept
+	{
+		if (!size || size > limit || !alignment || (alignment & (alignment - 1)) ||
+			size > UINT64_MAX - (alignment - 1)) return 0;
+		auto const rounded = (size + alignment - 1) & ~(alignment - 1);
+		// Even when each resource fits, packing past the physical limit
+		// would leave an otherwise valid group impossible to commit.
+		auto const desired = rounded > initial ? rounded : initial;
+		return desired > limit ? limit : desired;
+	}
+
+	constexpr bool Recoverable(VkResult result) noexcept
+	{
+		return result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
+
 	constexpr VkMemoryPropertyFlags RequiredProperties(bool buffer) noexcept
 	{
 		return buffer ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -42,6 +59,28 @@ namespace graphics_backend::pool_rules
 	}
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
+	inline bool CheckBlockValues() noexcept
+	{
+		constexpr VkMemoryRequirements req{64, 64, 2};
+		auto const pair = GroupTypes(3, 6, true);
+		return BlockCapacity(1024, 1024, 64, 4096) == 1024 &&
+			BlockCapacity(1024, 1025, 64, 4096) == 1088 &&
+			BlockCapacity(1024, 256, 64, 512) == 512 &&
+			BlockCapacity(1024, 1040, 64, 1040) == 1040 &&
+			!BlockCapacity(1024, UINT64_MAX, 2, UINT64_MAX) &&
+			!BlockCapacity(1024, 4097, 64, 4096) && !BlockCapacity(1024, 512, 3, 4096) &&
+			pair == 2 && !GroupTypes(pair, 5, true) && !SharedTypes(7, 7, true) &&
+			!SharedTypes(1, 6, false) && !GroupTypes(7, 7, false) &&
+			Reusable(req, 1, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 64, 64, true, true, true) &&
+			!Reusable(req, 1, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 32, 64, true, true, true) &&
+			!Reusable(req, 1, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 64, 64, true, true, false) &&
+			!Reusable(req, 1, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, 64, 64, true, false, true) &&
+			placement::Separated(64, 128, true, 128, 192, false, 128) &&
+			!placement::Separated(64, 128, true, 128, 192, false, 256) &&
+			!Recoverable(VK_ERROR_DEVICE_LOST) && !Recoverable(VK_ERROR_INITIALIZATION_FAILED) &&
+			Recoverable(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+	}
+
 	inline void CheckValues() noexcept
 	{
 		struct GroupValue

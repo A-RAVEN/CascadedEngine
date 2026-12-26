@@ -1,11 +1,18 @@
 #include "../../../Tools/GpuSyncTrace.h"
 #include "../../../Tools/GpuSyncPlacement.h"
+#include <ResourceManagement/VulkanPlacementProbe.h>
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <stdexcept>
 #include <GraphSubmissionProbe.h>
 #ifdef CA_SHADER_LIFETIME_PROBES
+extern "C" __declspec(dllexport) bool GraphBlockProbe(unsigned mode) noexcept
+{
+	graphics_backend::placement_probe::traceBlocks = true;
+	graphics_backend::placement_probe::blockFault = mode;
+	return true;
+}
 static thread_local bool failAfterShaderSubmission = false;
 static thread_local bool syncSubmitFault = false;
 static thread_local bool syncSubmitFaultHit = false;
@@ -1684,7 +1691,7 @@ namespace graphics_backend
 	bool VulkanGraphExecutor::AllocateAliasedResources()
 	{
 		auto const result = m_LocalResourceManager.AllocateAliasedResources();
-		if (GetApp()->MemoryStatistics().Enabled())
+		if (result && GetApp()->MemoryStatistics().Enabled())
 			m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager().RecordAliasStatistics(
 				m_LocalResourceManager.CaptureAliasStatistics());
 		return result;
@@ -2971,6 +2978,10 @@ namespace graphics_backend
 				{
 					cmdBuf.draw(drawInfo.vertexCount, drawInfo.instanceCount,
 						drawInfo.vertexOffset, drawInfo.firstInstanceID);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+					if (placement_probe::traceBlocks)
+						std::printf("[block] draw pass=%u\n", unsigned(rasterPassID));
+#endif
 				}
 				GS_EVENT("draw cmd=%llu indexed=%u count=%u instances=%u",
 					gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), unsigned(drawInfo.drawIndexed),

@@ -417,7 +417,7 @@ def handoffs(rows, t, mode, regions, granularity, operations, baseline):
     return sorted(expected), sorted(missing_flags)
 
 
-def snapshots(samples, graph, slot, failed, regions, final, rollback, g):
+def snapshots(samples, graph, slot, failed, regions, final, rollback, g, historical):
     base, middle, drained = samples
     require(base["generation"] == graph["gen"], "snapshot and graph generation differ")
     pooled = [r for r in regions if r["path"] != 3]
@@ -457,10 +457,16 @@ def snapshots(samples, graph, slot, failed, regions, final, rollback, g):
             ctx["state"] in (("completed",) if failed else ("submitted", "completed")), "graph cycle completion")
     recycled = sum(any(r["alloc"] == old["alloc"] and max(r["start"], old["start"]) < min(r["end"], old["end"])
                        for old in pooled[:i]) for i, r in enumerate(pooled))
-    require(key(cycle, "aliasBindings", "aliasAllocations", "aliasBytes", "aliasReusedBindings", "aliasUnreferenced",
-                "aliasRequested", "aliasUnknown") == (len(pooled), len(pools), sum(a["capacity"] for a in pools),
-                recycled, 0, expected_groups["vulkan-alias-binding"][3], expected_groups["vulkan-alias-binding"][4]),
-            "graph cycle disagrees with native allocation receipts")
+    # The attempts above remain visible in receipt events and in allocation
+    # lifetimes. Only a successful graph owns an effective cycle after rollback.
+    attempted = (len(pooled), len(pools), sum(a["capacity"] for a in pools), recycled, 0,
+                 expected_groups["vulkan-alias-binding"][3], expected_groups["vulkan-alias-binding"][4])
+    if failed and not historical:
+        require(not any(v for k, v in cycle.items() if k.startswith("alias")), "failed graph retained alias statistics")
+    else:
+        require(key(cycle, "aliasBindings", "aliasAllocations", "aliasBytes", "aliasReusedBindings",
+                    "aliasUnreferenced", "aliasRequested", "aliasUnknown") == attempted,
+                "graph cycle disagrees with native allocation receipts")
     require(all(memory.Sum(s["groups"], "objects", purpose="texture") == 4 for s in stages), "external output inventory")
     return {k: v for k, v in cycle.items() if k.startswith("alias")}
 
@@ -478,7 +484,7 @@ def witnesses(data, case):
     return graph_results
 
 
-def verify(data, events, samples, case, baseline, version):
+def verify(data, events, samples, case, baseline, version, historical=False):
     results = witnesses(data, case)
     timeline = Timeline(events, "vulkan")
     begins = select(events, "begin")
@@ -516,7 +522,7 @@ def verify(data, events, samples, case, baseline, version):
                 operations = native_operations(rows, timeline, begin, regions, end)
             edges, missing_flags = handoffs(rows, timeline, mode, regions, gran, operations, baseline)
             slot = one(select(rows, "slot"), "placement slot")["slot"]
-            stats = snapshots(samples[(g-1)*3:g*3], begin, slot, failed, regions, final, rollback, g)
+            stats = snapshots(samples[(g-1)*3:g*3], begin, slot, failed, regions, final, rollback, g, historical)
             summary.append(dict(graph=g, status=expected[0], submissions=expected[2], pixels=expected[3],
                                 regions=regions, edges=edges, missingImageAliasFlags=missing_flags,
                                 planning=metrics, allocations=final, rollbackAllocations=rollback,
@@ -526,9 +532,9 @@ def verify(data, events, samples, case, baseline, version):
     return summary
 
 
-def negative_controls(data, events, samples, case, baseline, version):
+def negative_controls(data, events, samples, case, baseline, version, historical=False):
     def check(label, reason, change=lambda rows: rows, *, report=samples):
-        reject(lambda: verify(data, change(events), report, case, baseline, version), reason)
+        reject(lambda: verify(data, change(events), report, case, baseline, version, historical), reason)
         return label
 
     def replace(row, **fields):
@@ -558,6 +564,14 @@ def negative_controls(data, events, samples, case, baseline, version):
         check("missing-handoff", "physical handoff differs", lambda rows: [e for e in rows if e is not edge]),
         check("missing-retirement", "graph retirement", lambda rows: [e for e in rows if e is not retire]),
     ]
+    if case in ("virtual", "bind") and not historical:
+        import copy
+        changed = copy.deepcopy(samples)
+        failed_slot = one(select(events, "slot", g=1), "negative-control failed slot")["slot"] + 1
+        for sample in changed[1:3]:
+            slot = one([c for c in sample["contexts"] if c["slot"] == failed_slot], "failed context")
+            slot["current"]["aliasBindings"] = 1
+        controls.append(check("failed-cycle", "failed graph retained alias statistics", report=changed))
     if version is not None:
         metric = one(select(events, "plan_metrics", g=1), "negative-control planning metrics")
         for field in METRIC_FIELDS[1:]:
@@ -666,7 +680,7 @@ def pool_options(events, case, current):
     return controls
 
 
-def suite(root, offline, baseline, version=2, pre_retry=False):
+def suite(root, offline, baseline, version=2, pre_retry=False, historical=False):
     if baseline:
         version = None
     require(version in (1, 2) or version is None and (offline or baseline), "legacy evidence is offline only")
@@ -696,8 +710,8 @@ def suite(root, offline, baseline, version=2, pre_retry=False):
             phases = [f"placement.{g}.{stage}" for g in (1, 2) for stage in
                       ("baseline", "failed" if g == 1 and case in ("virtual", "bind") else "submitted", "drained")]
             memory.check_samples(dict(test=TEST, backend="vulkan", enabled=True, run=run), raw, phases=phases)
-            graph_results = verify(data, events, raw, case, baseline, version)
-            controls = negative_controls(data, events, raw, case, baseline, version)
+            graph_results = verify(data, events, raw, case, baseline, version, historical)
+            controls = negative_controls(data, events, raw, case, baseline, version, historical)
             controls.extend(pool_options(events, case, version == 2 and not pre_retry))
             value_result = {}
             if not baseline:
@@ -774,6 +788,7 @@ if __name__ == "__main__":
                           help="1: instrumented GM-02C; 2: GM-02D (default)")
     versions.add_argument("--legacy", action="store_true", help="reconcile historical GM-02C evidence before planning metrics")
     versions.add_argument("--baseline", action="store_true", help="observe the instrumented pre-fix matrix")
+    parser.add_argument("--pre-growth", action="store_true", help="offline only: pre GM-10B failed cycle accounting")
     versions.add_argument("--pre-retry", action="store_true", help="offline interim GM-02D results before type retry")
     versions.add_argument("--guard", choices=("ON", "OFF"), help="verify direct fixture rejection for this build")
     args = parser.parse_args()
@@ -784,4 +799,7 @@ if __name__ == "__main__":
         parser.error("--pre-retry requires --offline")
     if args.legacy and not args.offline:
         parser.error("--legacy requires --offline")
-    suite(args.results, args.offline, args.baseline, None if args.legacy else args.version, args.pre_retry)
+    if args.pre_growth and not args.offline:
+        parser.error("--pre-growth requires --offline")
+    suite(args.results, args.offline, args.baseline, None if args.legacy else args.version, args.pre_retry,
+          args.offline and (args.pre_growth or args.legacy or args.pre_retry or args.version == 1))

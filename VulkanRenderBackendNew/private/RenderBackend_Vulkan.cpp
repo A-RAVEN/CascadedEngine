@@ -491,7 +491,12 @@ namespace graphics_backend
 		{
 		m_Device = m_PhysicalDevice.createDevice(deviceCreateInfo);
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(m_Device);
-		m_DeviceLimits = m_PhysicalDevice.getProperties().limits;
+		vk::PhysicalDeviceMaintenance3Properties allocationLimits{};
+		vk::PhysicalDeviceProperties2 physicalProperties{};
+		physicalProperties.pNext = &allocationLimits;
+		m_PhysicalDevice.getProperties2(&physicalProperties);
+		m_DeviceLimits = physicalProperties.properties.limits;
+		m_MaxMemoryAllocationSize = allocationLimits.maxMemoryAllocationSize;
 		m_GraphGeneration = NextGraphGeneration();
 		if (timelineFeatures.timelineSemaphore)
 		{

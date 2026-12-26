@@ -16,7 +16,7 @@ namespace graph_allocation_test
 		TaskScheduler* scheduler;
 
 #ifdef CA_SHADER_LIFETIME_PROBES
-		void (*inject)(unsigned) = nullptr;
+		bool (*inject)(unsigned) noexcept = nullptr;
 
 		gpu_memory::Snapshot Capture(char const* phase) const
 		{
@@ -26,9 +26,50 @@ namespace graph_allocation_test
 			return result;
 		}
 
-		void CheckRelease(gpu_memory::Snapshot const& before) const
+		void ReportBlockCycle(gpu_memory::Snapshot const& before, gpu_memory::Snapshot const& after, bool failed) const
 		{
-			auto const after = Capture("allocation.failed");
+			Require(after.instance == before.instance && after.generation == before.generation &&
+				after.contexts.size() == before.contexts.size(), "backend changed during graph submission");
+			unsigned changed = 0;
+			for (auto const& slot : after.contexts)
+			{
+				auto previous = std::find_if(before.contexts.begin(), before.contexts.end(),
+					[&](auto const& c) { return c.slot == slot.slot; });
+				Require(previous != before.contexts.end(), "unknown graph slot");
+				auto const& cycle = slot.current;
+				if (cycle.sequence == previous->current.sequence) continue;
+				Require(cycle.sequence > previous->current.sequence, "graph slot sequence did not advance");
+				++changed;
+				std::cout << "[block-test] slot=" << slot.slot << " sequence=" << cycle.sequence << std::endl;
+				std::cout << "[block-test] physical=" << cycle.aliasBytes << " virtual=" << cycle.aliasVirtualBytes
+					<< " allocations=" << cycle.aliasAllocations << " bindings=" << cycle.aliasBindings << std::endl;
+				if (failed)
+					Require(!cycle.aliasRequested && !cycle.aliasUnknown && !cycle.aliasReusedBindings &&
+						!cycle.aliasUnreferenced, "failed graph retained binding statistics");
+			}
+			Require(changed == 1, "expected one new graph cycle");
+			if (!failed) return;
+			// Fault cases are the first graph in an isolated process. No older
+			// graph should retire and hide new objects in an aggregate reduction.
+			auto totals = [](gpu_memory::Snapshot const& snapshot) {
+				gpu_memory::Group result{};
+				for (auto const& group : snapshot.groups)
+					if (group.purpose == gpu_memory::Purpose::Graph)
+					{
+						result.objects += group.objects;
+						result.allocations += group.allocations;
+					}
+				return result;
+			};
+			auto const a = totals(before), b = totals(after);
+			std::cout << "[block-test] objectsBefore=" << a.objects << " objectsAfter=" << b.objects
+				<< " allocationsBefore=" << a.allocations << " allocationsAfter=" << b.allocations << std::endl;
+			Require(!a.objects && !b.objects && !a.allocations && !b.allocations,
+				"graph objects or allocations still live");
+		}
+
+		void CheckRelease(gpu_memory::Snapshot const& before, gpu_memory::Snapshot const& after) const
+		{
 			Require(after.instance == before.instance && after.generation == before.generation &&
 				after.contexts.size() == before.contexts.size(), "backend changed on allocation failure");
 			auto bytes = [](gpu_memory::Snapshot const& snapshot) {
@@ -58,15 +99,16 @@ namespace graph_allocation_test
 		}
 #endif
 
-		void Submit(Graph const& graph, GraphError expected = GraphError::None, unsigned fault = 0) const
+		void Submit(Graph const& graph, GraphError expected = GraphError::None, unsigned fault = 0,
+			[[maybe_unused]] bool reportBlocks = false) const
 		{
 #ifdef CA_SHADER_LIFETIME_PROBES
 			gpu_memory::Snapshot before;
-			if (expected != GraphError::None)
+			if (expected != GraphError::None || reportBlocks)
 			{
-				backend.WaitIdle();
+				if (expected != GraphError::None) backend.WaitIdle();
 				before = Capture("allocation.before");
-				if (fault) inject(fault);
+				if (fault) Require(inject(fault), "injection failed");
 			}
 #endif
 			auto const r = ExecuteGraphDeferred(backend, scheduler, graph);
@@ -74,6 +116,12 @@ namespace graph_allocation_test
 				<< " submits=" << r.submissions << " mask=" << r.submittedMask << " signaled=" << r.signaledMask
 				<< " completed=" << r.completedMask << " points=" << int(!r.points.Empty())
 				<< " present=" << r.presentAttempts << std::endl;
+#ifdef CA_SHADER_LIFETIME_PROBES
+			gpu_memory::Snapshot after;
+			if (expected != GraphError::None || reportBlocks)
+				after = Capture(r.error == GraphError::None ? "allocation.submitted" : "allocation.failed");
+			if (reportBlocks) ReportBlockCycle(before, after, r.error != GraphError::None);
+#endif
 			Require(!r.presentAttempts && !r.presentSuccesses && r.error == expected, "unexpected offscreen result");
 			if (expected != GraphError::None)
 			{
@@ -81,7 +129,7 @@ namespace graph_allocation_test
 				Require(r.status == status && !r.submissions && !r.submittedMask && !r.signaledMask &&
 					!r.completedMask && r.points.Empty(), "failed graph submitted or signaled work");
 #ifdef CA_SHADER_LIFETIME_PROBES
-				CheckRelease(before);
+				CheckRelease(before, after);
 #endif
 				return;
 			}
@@ -146,11 +194,12 @@ namespace graph_allocation_test
 				p[3] == 255, "unexpected draw or clear pixel");
 		}
 
-		void Color(uint32_t width, uint32_t height, ETextureFormat format, unsigned count, bool sampled,
-			unsigned fault = 0) const
+		static int ClearRed(unsigned i) { return 32 + int((37u * i) % 192); }
+
+		std::vector<ImageHandle> AddColor(Graph const& graph, uint32_t width, uint32_t height,
+			ETextureFormat format, unsigned count, bool sampled, bool rename = false) const
 		{
 			Require(width && height && count, "empty color fixture");
-			auto graph = castl::make_shared<GPUGraph>();
 			struct V { float xyz[3]; };
 			auto triangle = [&](float center) {
 				return Vertices(*graph, std::array<V, 3>{{
@@ -163,17 +212,17 @@ namespace graph_allocation_test
 			std::vector<ImageHandle> images, outputs;
 			for (unsigned i = 0; i < count; ++i)
 			{
-				images.emplace_back(cacore::NameHash(("allocation-image-" + std::to_string(i)).c_str()));
+				auto const prefix = rename ? "renamed-target-" : "allocation-image-";
+				images.emplace_back(cacore::NameHash((prefix + std::to_string(i)).c_str()));
 				graph->AllocImage(images.back(), GPUTextureDescriptor::Create(width, height, format));
 			}
-			auto clearRed = [](unsigned i) { return 32 + int((37u * i) % 192); };
 			// All images must stay live across the two rounds. Sampling is a
 			// separate suffix, never a dependency of the attachment-only case.
 			for (unsigned round = 0; round < 2; ++round)
 				for (unsigned i = 0; i < count; ++i)
 				{
 					auto config = round ? AttachmentConfig::Create(EAttachmentLoadOp::eLoad, EAttachmentStoreOp::eStore)
-						: AttachmentConfig::Clear(GraphicsClearValue::ClearColor(clearRed(i)/255.f,0,1,1),
+						: AttachmentConfig::Clear(GraphicsClearValue::ClearColor(ClearRed(i)/255.f,0,1,1),
 							EAttachmentStoreOp::eStore);
 					graph->Rast(RenderPass::New(images[i], config)
 						.SetShaderInfo({CAPATH("Shaders/Test/TestNaiveTriangle")})
@@ -182,14 +231,27 @@ namespace graph_allocation_test
 				}
 			if (sampled)
 				for (auto const& image : images) outputs.push_back(Sample(*graph, image, side, side));
-			Submit(graph, !fault ? GraphError::None : fault == 1 ? GraphError::Validation : GraphError::Acquire, fault);
+			return outputs;
+		}
+
+		void CheckColor(std::vector<ImageHandle> const& outputs) const
+		{
 			for (unsigned i = 0; i < outputs.size(); ++i)
 			{
 				auto const bytes = Read(outputs[i], side, side);
 				Pixel(bytes, 16, 32, 255, 0, 0);
 				Pixel(bytes, 48, 32, 255, 0, 0);
-				Pixel(bytes, 32, 32, clearRed(i), 0, 26);
+				Pixel(bytes, 32, 32, ClearRed(i), 0, 26);
 			}
+		}
+
+		void Color(uint32_t width, uint32_t height, ETextureFormat format, unsigned count, bool sampled,
+			unsigned fault = 0) const
+		{
+			auto graph = castl::make_shared<GPUGraph>();
+			auto outputs = AddColor(graph, width, height, format, count, sampled);
+			Submit(graph, !fault ? GraphError::None : fault == 1 ? GraphError::Validation : GraphError::Acquire, fault);
+			CheckColor(outputs);
 		}
 
 		void Depth(bool sampled) const
@@ -377,9 +439,9 @@ void TestGraphAllocation(TestContext& ctx)
 	};
 #ifdef CA_SHADER_LIFETIME_PROBES
 	auto module = GetModuleHandleA("D3D12RenderBackend.dll");
-	fixture.inject = reinterpret_cast<void(*)(unsigned)>(GetProcAddress(module, "GraphAllocationFault"));
+	fixture.inject = reinterpret_cast<bool(*)(unsigned) noexcept>(GetProcAddress(module, "GraphAllocationFault"));
 	Require(fixture.inject != nullptr, "missing graph allocation probe");
-	fixture.inject(0);
+	Require(fixture.inject(0), "allocation classification mismatch");
 	for (unsigned fault = 1; fault <= 4; ++fault)
 	{
 		run("fault" + std::to_string(fault), [&] { fixture.Color(321, 197, rgba8, 2, false, fault); });

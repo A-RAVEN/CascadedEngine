@@ -6,6 +6,9 @@
 
 namespace graphics_backend::placement_probe
 {
+	inline thread_local bool traceBlocks = false;
+	inline thread_local unsigned blockFault = 0;
+
 	enum Mode : unsigned { Normal, Create, Commit, Standalone, Virtual, Bind };
 
 	inline Mode Current()

@@ -30,6 +30,7 @@ namespace graphics_backend
 		bool concurrentBuffer = false;
 		bool logicalResource = true;
 		bool dedicated = false;
+		bool driverDedicated = false;
 #if defined(CA_SHADER_LIFETIME_PROBES)
 		bool controlledPlacement = false;
 		uint64_t graphOwner = 0;
@@ -51,6 +52,9 @@ namespace graphics_backend
 		uint32_t memoryType = UINT32_MAX;
 		uint64_t base = 0;
 		uint64_t aliasedOffset = 0;
+		uint64_t epoch = 0;
+		uint32_t group = UINT32_MAX;
+		uint32_t block = UINT32_MAX;
 		vk::MemoryRequirements requirements{};
 		void* mappedPtr = nullptr;
 
@@ -126,6 +130,7 @@ namespace graphics_backend
 
 	private:
 		using Requirements = castl::unordered_map<uint64_t, VkMemoryRequirements>;
+		bool PlanAndBind();
 		bool PhaseA_CreateTempResourcesAndGetReqs(Requirements& outMemReqs);
 		bool BindLateBuffer(uint64_t id);
 		bool BindResourcesToPhysicalMemory(Requirements const& requirements, bool useVirtual);

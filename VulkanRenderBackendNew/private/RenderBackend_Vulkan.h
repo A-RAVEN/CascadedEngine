@@ -113,6 +113,7 @@ namespace graphics_backend
 			return m_PhysicalDevice;
 		}
 		vk::PhysicalDeviceLimits const& GetDeviceLimits() const { return m_DeviceLimits; }
+		vk::DeviceSize MaxMemoryAllocationSize() const { return m_MaxMemoryAllocationSize; }
 
 		QueueContext const& GetQueueContext() const
 		{
@@ -210,6 +211,7 @@ namespace graphics_backend
 		vk::DebugUtilsMessengerEXT m_DebugMessenger;
 		vk::PhysicalDevice m_PhysicalDevice;
 		vk::PhysicalDeviceLimits m_DeviceLimits{};
+		vk::DeviceSize m_MaxMemoryAllocationSize{};
 		vk::Device m_Device;
 
 		QueueContext m_QueueContext;

@@ -1,0 +1,6 @@
+normal verified
+create verified
+commit verified
+standalone verified
+virtual verified
+bind verified

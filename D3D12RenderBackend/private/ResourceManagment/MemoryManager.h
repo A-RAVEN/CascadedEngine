@@ -2,6 +2,7 @@
 
 #include <array>
 #include <GraphSubmission.h>
+#include <memory>
 #include <vector>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/GPUResource.h>
@@ -78,6 +79,8 @@ namespace graphics_backend
 		uint64_t cycle = 0;
 		ID3D12Heap* heap = nullptr;
 		uint64_t base = 0, bytes = 0, begin = 0, end = 0;
+		uint32_t group = 0;
+		size_t block = 0;
 	};
 
 	struct GraphOverlap
@@ -99,6 +102,10 @@ namespace graphics_backend
 			return true;
 		}
 	}
+	namespace block_probe
+	{
+		inline thread_local bool tracing = false;
+	}
 #endif
 
 	inline GraphError GraphAllocationError(HRESULT hr)
@@ -112,6 +119,7 @@ namespace graphics_backend
 		uint64_t cycle = 0;
 		uint32_t batch = 0, usage = 0;
 		uint64_t identity = 0;
+		uint32_t lastBatch = 0;
 	};
 
 	struct ResourceInfo
@@ -132,44 +140,51 @@ namespace graphics_backend
 		void FreeVirtualMemmories();
 		ResourceInfo const& GetResourceInfo() const;
 		ID3D12Resource* GetResource() const;
-		bool IsValid() const { return p_OwningAllocator != nullptr; }
+		bool IsValid() const;
 	private:
 		AliasedMemoryAllocator* p_OwningAllocator = nullptr;
-		D3D12MA::VirtualBlock* p_OwningBlock = nullptr;
-		D3D12MA::VirtualAllocation m_Allocation;
-
-		D3D12_HEAP_TYPE m_HeapType;
-		uint32_t m_BlockID;
-		uint64_t m_ResourceID;
+		uint64_t m_Cycle = 0;
+		size_t m_BlockID = 0;
+		size_t m_ResourceID = 0;
 
 		friend class AliasedMemoryAllocator;
 	};
 
+	struct GraphHeapGroup
+	{
+		D3D12_HEAP_TYPE type;
+		D3D12_HEAP_FLAGS flags;
+		bool operator==(GraphHeapGroup const&) const = default;
+		uint32_t Id() const { return (uint32_t(type) << 16) | uint32_t(flags); }
+	};
+
 	class AliasedMemoryAllocator : public D3D12SubobjectBase
 	{
-	public:
 		class VirtualBlock
 		{
 		public:
-			VirtualBlock(uint64_t virtualBlockSize);
-			VirtualBlock(VirtualBlock&&) noexcept = default;
+			VirtualBlock(GraphHeapGroup group, size_t index, uint64_t capacity);
+			~VirtualBlock() { Reset(); }
 			bool TryAllocateGPUResource(ResourceInfo const& request, AliasedGPUResource& result);
-			void CommitBlock(D3D12_HEAP_TYPE heapType, AliasedMemoryAllocator& owner);
-			void FreeMemory();
+			void CommitBlock(AliasedMemoryAllocator& owner);
 			void Reset();
-			void Release();
-			D3D12MA::VirtualBlock* m_Block;
+			GraphHeapGroup const m_Group;
+			size_t const m_Index;
+			uint64_t const m_Capacity;
+			ComPtr<D3D12MA::VirtualBlock> m_Block;
 			castl::vector<ResourceInfo> m_Resources;
 			uint64_t m_MaxAlignment = 0;
 			uint64_t m_MaxSize = 0;
-			D3D12MA::Allocation* p_BlockAllocation = nullptr;
-			//ComPtr<ID3D12Heap> m_Heap;
+			bool m_HasMSAA = false;
+#ifdef CA_SHADER_LIFETIME_PROBES
+			uint64_t m_TracedCycle = 0;
+#endif
+			ComPtr<D3D12MA::Allocation> p_BlockAllocation;
 			castl::vector<ComPtr<ID3D12Resource>> m_BlockPlacedResources;
 			gpu_memory::Receipt m_PhysicalReceipt;
 			std::optional<std::vector<gpu_memory::Receipt>> m_BindingReceipts;
 		};
-
-
+	public:
 		AliasedMemoryAllocator(RenderBackend_D3D12* app, ComPtr<D3D12MA::Allocator> allocator, uint64_t virtualBlockSize = (512 << 20));
 		AliasedMemoryAllocator(RenderBackend_D3D12* app, uint64_t virtualBlockSize = (512 << 20));
 		AliasedGPUResource AllocateGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType
@@ -193,16 +208,16 @@ namespace graphics_backend
 		void Reset();
 		void Release() override;
 		void ReadMemoryUsage(gpu_memory::Cycle& cycle) const noexcept;
-		
-		ResourceInfo const& GetResourceInfo(D3D12_HEAP_TYPE, uint32_t virtualBlockID, uint32_t resourceID) const;
-		ID3D12Resource* GetResource(D3D12_HEAP_TYPE, uint32_t virtualBlockID, uint32_t resourceID) const;
-
-		castl::unordered_map<D3D12_HEAP_TYPE, castl::vector<VirtualBlock>> m_Blocks;
-		uint64_t m_VirtualBlockSize;
-		uint64_t m_PlacementCycle = 1;
-
-		ComPtr<D3D12MA::Allocator> m_Allocator;
 	private:
+		friend class AliasedGPUResource;
+		VirtualBlock& Resolve(AliasedGPUResource const& handle);
+		ComPtr<D3D12MA::Allocator> m_Allocator;
+		// Only the active prefix belongs to this plan. Reuse cleared metadata
+		// in the next cycle only if its capacity and group still match.
+		std::vector<std::unique_ptr<VirtualBlock>> m_Blocks;
+		size_t m_ActiveBlocks = 0;
+		uint64_t m_VirtualBlockSize;
+		uint64_t m_PlacementCycle = 0;
 		gpu_memory::Cycle m_MemoryCycle;
 	};
 }

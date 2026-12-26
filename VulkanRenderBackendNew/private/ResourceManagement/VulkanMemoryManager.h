@@ -53,7 +53,7 @@ namespace graphics_backend
 			, bool logicalResource = true);
 
 		// Raw memory allocation (for aliasing pools, etc.)
-		VmaAllocation AllocateMemory(VkMemoryRequirements const& memReq
+		VkResult AllocateMemory(VmaAllocation& allocation, VkMemoryRequirements const& memReq
 			, VmaAllocationCreateInfo const& allocInfo
 			, VmaAllocationInfo* pAllocationInfo = nullptr
 			, VulkanSubobjectBase* owner = nullptr
@@ -68,6 +68,13 @@ namespace graphics_backend
 		void GetAllocationInfo(VmaAllocation allocation, VmaAllocationInfo* outInfo) const
 		{
 			vmaGetAllocationInfo(m_Allocator, allocation, outInfo);
+		}
+
+		bool IsDedicated(VmaAllocation allocation) const noexcept
+		{
+			VmaAllocationInfo2 info{};
+			vmaGetAllocationInfo2(m_Allocator, allocation, &info);
+			return info.dedicatedMemory == VK_TRUE;
 		}
 
 		// Free
@@ -93,6 +100,8 @@ namespace graphics_backend
 			uint64_t graphOwner = 0;
 #endif
 		};
+		AllocRecord& RegisterAllocation(VmaAllocation allocation, Kind kind, vk::Buffer buffer,
+			vk::Image image, VulkanSubobjectBase* owner);
 		castl::unordered_map<VmaAllocation, AllocRecord> m_Allocations;
 
 		VmaAllocator m_Allocator = VK_NULL_HANDLE;
