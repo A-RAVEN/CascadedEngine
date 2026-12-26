@@ -2,28 +2,31 @@
 #include <Utils/VulkanSubobjectBase.h>
 #include <GPUMemoryLedger.h>
 #include <vk_mem_alloc.h>
-#include <CASTL/CAVector.h>
+#include <map>
+#include <memory>
+#include <vector>
 
 namespace graphics_backend
 {
 	class VulkanLinearMemoryManager : public VulkanSubobjectBase
 	{
 	public:
-		static constexpr uint64_t DEFAULT_PAGE_SIZE = 64 * 1024 * 1024; // 64MB
-
 		struct StagingAllocation
 		{
-			vk::Buffer buffer;
-			uint64_t offset;
-			void* mappedPtr;
-			uint64_t size;
+			vk::Buffer buffer{};
+			uint64_t offset = 0;
+			void* mappedPtr = nullptr;
+			uint64_t size = 0;
+			VmaAllocation allocation{};
+			bool coherent = false;
+			bool temporary = false;
 		};
 
-		VulkanLinearMemoryManager() = default;
-		void Init(uint64_t pageSize = DEFAULT_PAGE_SIZE);
-		virtual void Release() override;
-
-		StagingAllocation AllocUploadStagingBuffer(uint64_t size, uint64_t alignment = 256);
+		void Init();
+		void Release() override;
+		StagingAllocation AllocUploadStagingBuffer(uint64_t size, uint64_t alignment);
+		bool Flush(StagingAllocation const& slice);
+		void CancelUnsubmitted();
 		void Reset();
 		void BeginCycle() noexcept;
 		uint64_t MemorySlot() const noexcept { return m_Statistics.slot; }
@@ -33,20 +36,34 @@ namespace graphics_backend
 	private:
 		struct Page
 		{
-			vk::Buffer buffer;
-			VmaAllocation allocation;
-			void* mappedPtr;
-			uint64_t size;
-			uint64_t currentOffset = 0;
-			uint64_t lastUsedCycle = 0;
-			gpu_memory::Receipt statistics;
+			VmaAllocator allocator{};
+			VkBuffer buffer{};
+			VmaAllocation allocation{};
+			VmaAllocationInfo info{};
+			uint64_t capacity = 0;
+			uint64_t end = 0;
+			uint64_t lastUse = 0;
+			unsigned lowUseCycles = 0;
+			bool coherent = false;
+			bool temporary = false;
+			gpu_memory::Receipt receipt;
+			~Page()
+			{
+				if (buffer) vmaDestroyBuffer(allocator, buffer, allocation);
+			}
 		};
-
-		castl::vector<Page> m_Pages;
-		uint64_t m_PageSize = DEFAULT_PAGE_SIZE;
+		using Pages = std::vector<std::unique_ptr<Page>>;
+		Pages m_Pages;
+		Pages m_Temporary;
+		// Only partially filled overflow pages participate in this index.
+		std::multimap<uint64_t, Page*> m_Tails;
+		uint64_t m_Cycle = 0;
+		uint64_t m_Capacity = 0;
 		gpu_memory::Context m_Statistics;
 
-		void AllocatePage();
-		void RecordStagingUse(Page& page, uint64_t occupied, uint64_t payload, bool created) noexcept;
+		std::unique_ptr<Page> CreatePage(uint64_t bytes, bool temporary);
+		StagingAllocation Slice(Page& page, uint64_t offset, uint64_t size, uint64_t alignment, bool created);
+		void ClearTemporary(unsigned reason);
+		void TraceRelease(Page const& page, unsigned reason) const;
 	};
 }

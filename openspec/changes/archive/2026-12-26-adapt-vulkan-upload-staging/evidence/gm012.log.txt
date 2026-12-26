@@ -1,0 +1,28 @@
+20:23:46 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryStatistics-on
+vulkan-TestGPUMemoryStatistics-on OK small/large 80000/80000 B
+20:23:47 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestExternalTextureTransfer-on
+vulkan-TestExternalTextureTransfer-on OK 5 samples, median 24100 ns
+20:23:48 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryUploads-31
+vulkan-TestGPUMemoryUploads-31 OK 1 pages, 0 temporary
+20:23:50 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryUploads-32
+vulkan-TestGPUMemoryUploads-32 OK 1 pages, 0 temporary
+20:23:51 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryUploads-33
+vulkan-TestGPUMemoryUploads-33 OK 1 pages, 0 temporary
+20:23:52 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryUploads-64
+vulkan-TestGPUMemoryUploads-64 OK 1 pages, 0 temporary
+20:23:53 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryUploads-100
+vulkan-TestGPUMemoryUploads-100 OK 1 pages, 0 temporary
+20:23:54 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGPUMemoryUploads-1000
+vulkan-TestGPUMemoryUploads-1000 OK 2 pages, 0 temporary
+20:23:56 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGraphTransfers-off
+vulkan-TestGraphTransfers-off OK 4 samples, median 1400 ns
+20:23:57 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestGraphTransfers-on
+vulkan-TestGraphTransfers-on OK 4 samples, median 16800 ns
+20:23:59 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestDeferredGraphTransfers-off
+vulkan-TestDeferredGraphTransfers-off OK 7 samples, median 1000 ns
+20:24:00 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestDeferredGraphTransfers-on
+vulkan-TestDeferredGraphTransfers-on OK 7 samples, median 15000 ns
+20:24:01 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestOrdinaryGraphRetirement-off
+vulkan-TestOrdinaryGraphRetirement-off OK 6 samples, median 900 ns
+20:24:02 E:\Projects\CascadedEngine\out\gm10\v\gm012\vulkan-TestOrdinaryGraphRetirement-on
+vulkan-TestOrdinaryGraphRetirement-on OK 6 samples, median 14400 ns

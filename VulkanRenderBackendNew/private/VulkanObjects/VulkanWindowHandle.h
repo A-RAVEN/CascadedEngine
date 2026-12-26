@@ -59,6 +59,7 @@ namespace graphics_backend
 		// editor-window-panel（⑩ 展示证明）：呈现前从交换链 image 回读需要 surface 支持 TRANSFER_SRC。
 		// CreateSwapchain 时按 surfaceCapabilities.supportedUsageFlags 记录；不支持时 Readback(backbuffer)
 		// 明确拒绝（不静默降级）。
+		bool SupportsBackbufferUpload() const { return m_SupportsBackbufferUpload; }
 		bool SupportsBackbufferTransferSrc() const { return m_SupportsBackbufferTransferSrc; }
 
 		// Swapchain image count (for per-image semaphore allocation)
@@ -107,5 +108,6 @@ namespace graphics_backend
 		castl::vector<GPUResourceAccess> m_ImageAccess;
 		castl::vector<VulkanResourceState> m_BackBufferResourceStates;
 		bool m_SupportsBackbufferTransferSrc = false;
+		bool m_SupportsBackbufferUpload = false;
 	};
 }

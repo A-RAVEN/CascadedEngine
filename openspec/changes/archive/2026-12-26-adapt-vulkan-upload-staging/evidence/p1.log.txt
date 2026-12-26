@@ -1,0 +1,33 @@
+trajectory
+   [65536, 131072, 131072, 131072, 84017152, 167903232, 84017152, 131072, 131072, 131072, 131072, 131072, 84017152, 167903232]
+shrink
+   [524288, 1048576, 1048576, 1048576, 1048576, 1048576, 1048576, 1048576, 589824, 131072, 131072, 131072, 655360, 1179648]
+copy80
+   [196608]
+copy256
+   [458752]
+copy1028
+   [2031616]
+copyMix
+   [458752]
+edge
+   [196608]
+spill
+   [5242880]
+below
+   [67108864]
+exact
+   [67108864]
+above
+   [67108880]
+mixed
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 376, in <module>
+    suite(args.results.resolve(), args.probes, args.offline, args.baseline.resolve() if args.baseline else None)
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 342, in suite
+    result = verify_test(data, name, False)
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 133, in verify_test
+    require(ctx["requests"] == len(sizes) and ctx["payload"] == sum(sizes) and
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 21, in require
+    raise ValueError(reason)
+ValueError: cycle accounting

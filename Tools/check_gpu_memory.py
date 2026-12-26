@@ -93,6 +93,8 @@ def capture(exe, folder, api, test, enabled=True, writes=0):
         env["CASCADED_GPU_MEMORY_WRITES"] = str(writes)
     config = dict(schema=2, poolFormat=2, command=command, environment=env, backend=api, test=test,
                   run=run, enabled=enabled, writes=writes, timeoutSeconds=180, logLimit=32 << 20)
+    if test == UPLOAD and api == "vulkan":
+        config["stagingFormat"] = 2
     print(f"{time.strftime('%H:%M:%S')} {folder}", flush=True)
     try:
         with child_config(env):
@@ -577,10 +579,21 @@ def graph_log(log, phase):
     return row
 
 
-def uploads(p, n, log, policy):
+def uploads(p, n, log, policy, *, legacy_staging=False):
     vk = p["uploads.baseline"]["backend"] == "vulkan"
-    if vk:
+    if vk and legacy_staging:
         pages, capacity, occupied, temporary = 1, 64 << 20, (n - 1) * 256 + 80, 0
+    elif vk:
+        # Replay the fixed 80-byte requests of GM-01 independently. A subsequent
+        # request can use an earlier page's remaining tail.
+        sizes, tails = [], []
+        for _ in range(n):
+            i = next((i for i in range(len(sizes)) if sizes[i]-tails[i] >= 80), len(sizes))
+            if i == len(sizes):
+                sizes.append(min(1 << 20, sizes[-1]*2) if sizes else 1 << 16)
+                tails.append(0)
+            tails[i] += 80
+        pages, capacity, occupied, temporary = len(sizes), sum(sizes), sum(tails), 0
     elif policy == "whole":
         # Only selected explicitly to recheck historical GM-01 samples.
         pages = min(n, 32)
@@ -616,6 +629,14 @@ def uploads(p, n, log, policy):
                 ctx["temporaryBytes"] == c["temporaryBytes"] and
                 c["temporaryBytes"] >= c["temporaryRequested"] and bool(c["temporaryBytes"]) == bool(temporary),
                 f"{phase} capacity or temporary bytes")
+        if vk and not legacy_staging:
+            live = len(seen.keys() | {slot})
+            records_here = [g for g in p[phase]["groups"] if g["purpose"] == "upload" and g["allocations"]]
+            require(all(g["source"] == "vma-upload-page" and not g["direct"] for g in records_here)
+                    and Sum(records_here, "requested") == live*capacity
+                    and Sum(records_here, "allocated") >= live*capacity, f"{phase} VMA upload bytes")
+            require(Sum(p[phase]["events"], "created", purpose="upload") == live*pages and
+                    not Sum(p[phase]["events"], "released", purpose="upload"), f"{phase} unexpected page churn")
         if slot in seen:
             require(ctx["previous"] == seen[slot], f"{phase} previous cycle")
         seen[slot] = c
@@ -676,15 +697,15 @@ def check_config(c, report):
     regression.check_records(report, [test])
 
 
-def verify(c, report, samples, log, policy="packed", *, historical=False):
+def verify(c, report, samples, log, policy="packed", *, historical=False, legacy_staging=False):
     try:
-        return verify_run(c, report, samples, log, policy, historical)
+        return verify_run(c, report, samples, log, policy, historical, legacy_staging)
     except (ValueError, KeyError, TypeError, IndexError, StopIteration) as exc:
         instance = samples[0].get("instance") if isinstance(samples, list) and samples and isinstance(samples[0], dict) else "?"
         raise ValueError(f"run={c.get('run')} instance={instance}: {exc}") from exc
 
 
-def verify_run(c, report, samples, log, policy, historical):
+def verify_run(c, report, samples, log, policy, historical, legacy_staging):
     check_config(c, report)
     test = c["test"]
     p = check_samples(c, samples)
@@ -694,7 +715,11 @@ def verify_run(c, report, samples, log, policy, historical):
     elif test == EXTERNAL:
         data = external(p)
     elif test == UPLOAD:
-        data = uploads(p, c["writes"], log, policy)
+        if c["backend"] == "vulkan":
+            require(c.get("stagingFormat") == (None if legacy_staging else 2) and
+                    log.count("[gpu-memory] vulkanStagingFormat=2") == int(not legacy_staging),
+                    "Vulkan staging capture version")
+        data = uploads(p, c["writes"], log, policy, legacy_staging=legacy_staging)
     else:
         data = regression_evidence(test, log)
         if c["backend"] == "d3d12" and test == TRANSFER and policy == "packed":
@@ -724,7 +749,7 @@ def key(api, test, enabled, n):
     return f"{api}-{test}-" + (str(n) if n else "on" if enabled else "off")
 
 
-def suite(root, apis, suite_name, exe=None, policy="packed", *, historical=False):
+def suite(root, apis, suite_name, exe=None, policy="packed", *, historical=False, legacy_staging=False):
     result = {}
     runs = set()
     for api in apis:
@@ -739,7 +764,7 @@ def suite(root, apis, suite_name, exe=None, policy="packed", *, historical=False
                 require(key(cfg["backend"], cfg["test"], cfg["enabled"], cfg["writes"]) == name, "case mismatch")
                 require(cfg["run"] not in runs, "reused run identifier")
                 runs.add(cfg["run"])
-                row = result[name] = verify(*raw, policy=policy, historical=historical)
+                row = result[name] = verify(*raw, policy=policy, historical=historical, legacy_staging=legacy_staging)
                 data = row["data"]
                 if "rangeBytes" in data and enabled:
                     require(data["rangeBytes"] == result[key(api, test, False, n)]["data"]["rangeBytes"],
@@ -774,6 +799,8 @@ def main():
     diff.add_argument("before")
     diff.add_argument("after")
     for cmd in (summary, diff):
+        cmd.add_argument("--legacy-vulkan-staging", action="store_true",
+                         help="Vulkan uploads captured with 64 MiB staging pages before GM-04")
         cmd.add_argument("--policy", choices=("packed", "whole"), default="packed",
                          help="D3D12 buffer uploads: whole only for pre-MAT-07D captures")
     args = parser.parse_args()
@@ -786,7 +813,7 @@ def main():
             persistent_test.check_capture(folder, raw[0], index["cases"][folder.name])
             persistent_test.verify(*raw)
         else:
-            verify(*raw, policy=args.policy)
+            verify(*raw, policy=args.policy, legacy_staging=args.legacy_vulkan_staging)
         p = {s["phase"]: s for s in raw[2]}
         a, b = p[args.before], p[args.after]
         difference(a, b, "objects")
@@ -819,7 +846,8 @@ def main():
         result = gpu_persistent_buffers.suite(root, apis, exe, pool=args.suite == "persistent-pool")
     else:
         result = suite(root, apis, args.suite, exe, getattr(args, "policy", "packed"),
-                       historical=getattr(args, "historical", False))
+                       historical=getattr(args, "historical", False),
+                       legacy_staging=getattr(args, "legacy_vulkan_staging", False))
     if exe:
         write(root / "summary.json", result)
 

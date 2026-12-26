@@ -81,4 +81,69 @@ void TestBackbufferReadback(TestContext& ctx)
     auto expected = EnvTextA("CASCADED_TEST_EXPECT_BACKBUFFER");
     require(expected.empty() || expected == "reject" || expected == "accept", "invalid test expectation");
     require(bool(capture) == (expected != "reject"), "backbuffer token expectation mismatch");
+
+    // The original capture suite counts one request per process. Enable the
+    // upload regression independently when exercising a writable swapchain.
+    if (ctx.backendName != "vulkan" || !capture || EnvTextA("CA_VSTAGE_WINDOW") != "1") return;
+    auto bufferResource = backend->CreateGPUBuffer(GPUBufferDescriptor::Create(16, 4),
+        EBufferUsage::eDataSrc | EBufferUsage::eDataDst);
+    require(bool(bufferResource), "window upload buffer allocation failed");
+    BufferHandle buffer(bufferResource);
+    using Bytes = std::vector<uint8_t>;
+    Bytes imageSource(size), bufferSource(64), windowReadback(size);
+    auto fill = [&](uint8_t seed) {
+        for (size_t i = 0; i < imageSource.size(); ++i)
+            imageSource[i] = static_cast<uint8_t>(seed + i * 13 + (i >> 8) + 31 * (i / (4ull * desc.width)));
+        for (size_t i = 0; i < bufferSource.size(); ++i)
+            bufferSource[i] = static_cast<uint8_t>(seed + i * 71);
+    };
+    auto transfer = [&](size_t sourceBytes) {
+        auto mixed = backend->CreateRecordingGraph();
+        mixed->ScheduleData(buffer, bufferSource.data(), bufferSource.size(), 0, false)
+            .ScheduleData(backbuffer, imageSource.data(), sourceBytes, 0, false)
+            .Present(backbuffer);
+        return graphics_backend::ExecuteGraphTracked(*backend, scheduler.get(), mixed);
+    };
+    auto checkBuffer = [&](Bytes const& reference) {
+        Bytes actual(reference.size(), 0xcc);
+        auto request = backend->Readback(buffer, actual);
+        require(bool(request), "window upload buffer readback rejected");
+        request->Wait();
+        require(request->IsReady() && actual == reference, "window upload buffer bytes differ");
+    };
+    auto presentUpload = [&](char const* phase, auto& request) {
+        require(request && !request->IsReady(), "window upload readback must start pending");
+        auto frame = transfer(imageSource.size());
+        require(frame.status == GraphStatus::Success && frame.error == GraphError::None &&
+                frame.submissions && frame.submittedMask && frame.signaledMask == frame.submittedMask &&
+                frame.presentAttempts == 1 && frame.presentSuccesses == 1, "mixed upload did not present");
+        request->Wait();
+        require(request->IsReady() && windowReadback == imageSource, "uploaded swapchain bytes differ");
+        checkBuffer(bufferSource);
+        CA_LOG("[window-upload] phase={} status={} error={} submits={} presented={} imageBytes={} bufferBytes={}",
+               phase, int(frame.status), int(frame.error), frame.submissions, frame.presentSuccesses,
+               windowReadback.size(), bufferSource.size());
+    };
+    fill(17);
+    std::fill(windowReadback.begin(), windowReadback.end(), 0xb6);
+    auto firstUpload = backend->Readback(backbuffer, windowReadback);
+    presentUpload("initial", firstUpload);
+    auto const firstBuffer = bufferSource;
+    fill(133);
+    std::fill(windowReadback.begin(), windowReadback.end(), 0xb6);
+    auto recovery = backend->Readback(backbuffer, windowReadback);
+    require(recovery && !recovery->IsReady(), "window recovery capture was rejected");
+    auto shortSource = transfer(imageSource.size() - 1);
+    require(shortSource.status == GraphStatus::Failed && shortSource.error == GraphError::Recording &&
+            !shortSource.submissions && !shortSource.submittedMask && !shortSource.signaledMask &&
+            !shortSource.completedMask && shortSource.points.Empty() && !shortSource.presentAttempts &&
+            !shortSource.presentSuccesses, "short swapchain upload was not rejected before submission");
+    require(!recovery->IsReady() && std::all_of(windowReadback.begin(), windowReadback.end(),
+            [](uint8_t byte) { return byte == 0xb6; }), "rejected upload consumed the pending capture");
+    checkBuffer(firstBuffer);
+    CA_LOG("[window-upload] phase=short status={} error={} submits={} presented={} pending={} bufferBytes={}",
+           int(shortSource.status), int(shortSource.error), shortSource.submissions,
+           shortSource.presentSuccesses, int(!recovery->IsReady()), firstBuffer.size());
+    presentUpload("retry", recovery);
+    CA_LOG("[window-upload] verifiedBytes={} bufferBytes={} presents=2 shortRejected=1", size, bufferSource.size());
 }

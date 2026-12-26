@@ -458,7 +458,9 @@ namespace graphics_backend
 		struct ImageUpload
 		{
 			vk::Buffer source;
-			vk::DeviceSize offset;
+			vk::BufferImageCopy region;
+			vk::DeviceSize bytes;
+			ETextureFormat format;
 		};
 		castl::vector<castl::vector<ImageUpload>> m_ImageUploads;
 

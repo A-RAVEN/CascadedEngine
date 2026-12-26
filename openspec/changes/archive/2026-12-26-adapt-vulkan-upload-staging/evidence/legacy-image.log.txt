@@ -1,0 +1,48 @@
+Running: TestImageUploadFailure
+[38;2;128;128;128mVulkanBuffer created: size=64, name=
+[0m[38;2;128;128;128mVulkanTexture created: 16x16, format=6
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=1
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=22us, Execute=3617us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[image-upload] initial status=3 error=0 submissions=1 submitted=1 signaled=1
+[38;2;128;128;128mVulkanTexture created: 4096x4097, format=6
+[0m[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[1m[38;2;220;020;060m
+[struct graphics_backend::VulkanLinearMemoryManager::StagingAllocation __cdecl graphics_backend::VulkanLinearMemoryManager::AllocUploadStagingBuffer(unsigned __int64,unsigned __int64)]
+136)
+[E:\Projects\CascadedEngine\VulkanRenderBackendNew\private\ResourceManagement\VulkanLinearMemoryManager.cpp]
+VulkanLinearMemoryManager: Allocation size 67125248 exceeds page size 67108864, cannot allocate
+[0m[1m[38;2;220;020;060m
+[auto __cdecl graphics_backend::VulkanGraphExecutor::PrepareImageUploads::<lambda_1>::operator ()(const char *) const]
+3336)
+[E:\Projects\CascadedEngine\VulkanRenderBackendNew\private\GPUGraph\VulkanGraphExecutor.cpp]
+Vulkan image upload: could not allocate mapped staging memory
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[image-upload] oversized status=5 error=10 submissions=0 submitted=0 signaled=0
+[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[1m[38;2;220;020;060m
+[auto __cdecl graphics_backend::VulkanGraphExecutor::PrepareImageUploads::<lambda_1>::operator ()(const char *) const]
+3336)
+[E:\Projects\CascadedEngine\VulkanRenderBackendNew\private\GPUGraph\VulkanGraphExecutor.cpp]
+Vulkan image upload: missing source data
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[image-upload] null status=5 error=10 submissions=0 submitted=0 signaled=0
+[38;2;128;128;128mVulkanGraphExecutor: CompileAndExecute entry
+[0m[38;2;128;128;128mVulkanGraphExecutor: Execute entry, batches=1
+[0m[38;2;128;128;128mVulkanGraphExecutor: RecordBatchCommands entry
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphExecutor: Prepare=1us, Execute=80us, Batches=0
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager: Released all resources
+[0m[38;2;128;128;128mVulkanGraphLocalResourceManager released
+[0m[38;2;128;128;128mVulkanGraphExecutor released
+[0m[image-upload] retry status=3 error=0 submissions=1 submitted=1 signaled=1
+[image-upload] PASS full buffer and image readbacks

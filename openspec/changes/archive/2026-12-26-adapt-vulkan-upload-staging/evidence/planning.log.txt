@@ -1,0 +1,10 @@
+warmup verified
+run-01 verified
+run-02 verified
+run-03 verified
+run-04 verified
+run-05 verified
+run-06 verified
+first estimateNs median=0.0 p90=0, queryNs median=28950.0 p90=31400, replanNs median=0.0 p90=0, virtualNs median=22650.0 p90=24900, physicalNs median=168400.0 p90=294500, bindNs median=30850.0 p90=55800, totalNs median=254950.0 p90=400600
+second estimateNs median=0.0 p90=0, queryNs median=7000.0 p90=8300, replanNs median=0.0 p90=0, virtualNs median=12100.0 p90=17900, physicalNs median=5500.0 p90=6700, bindNs median=16850.0 p90=21200, totalNs median=43900.0 p90=47200
+combined estimateNs median=0.0 p90=0, queryNs median=16950.0 p90=30900, replanNs median=0.0 p90=0, virtualNs median=18300.0 p90=24000, physicalNs median=66200.0 p90=176700, bindNs median=24350.0 p90=31200, totalNs median=122800.0 p90=255200

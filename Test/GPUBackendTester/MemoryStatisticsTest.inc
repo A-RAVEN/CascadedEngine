@@ -322,6 +322,7 @@
 
 	void TestGPUMemoryUploads(TestContext& ctx)
 	{
+		if (ctx.backendName == "vulkan") std::cout << "[gpu-memory] vulkanStagingFormat=2" << std::endl;
 		auto& backend = *ctx.pGPUBackend;
 		auto const require = [](bool pass, std::string const& detail) {
 			if (!pass) throw std::runtime_error("TestGPUMemoryUploads: " + detail);

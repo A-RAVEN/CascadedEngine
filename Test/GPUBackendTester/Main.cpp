@@ -1,3 +1,4 @@
+#include <ShaderBindings.h>
 #include <GraphSubmissionProbe.h>
 #include <GraphSubmission.h>
 #include <GraphDependencyProbe.h>
@@ -15061,6 +15062,7 @@ namespace
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"
+#include "VulkanStagingTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25518,7 +25520,7 @@ int main(int argc, char* argv[])
         std::filesystem::create_directories(ctx.assetPath);
     }
     bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestGraphConstants" || testName == "TestGraphBuffers" ||
-        testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
+        testName == "TestTransientRetention" || testName == "TestSyncQueues" || testName == "TestVulkanStaging" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
         testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")

@@ -1,0 +1,6 @@
+sync-1 recording and controls passed
+sync-2 recording and controls passed
+sync-partial accepted prefix and isolation passed
+deferred-1 recording and controls passed
+deferred-2 recording and controls passed
+deferred-partial accepted prefix and isolation passed

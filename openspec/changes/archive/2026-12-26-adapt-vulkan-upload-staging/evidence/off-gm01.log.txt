@@ -1,0 +1,12 @@
+20:27:55 E:\Projects\CascadedEngine\out\gm10\v\off-gm01\vulkan-TestGPUMemoryUploads-31
+vulkan-TestGPUMemoryUploads-31 OK 1 pages, 0 temporary
+20:27:56 E:\Projects\CascadedEngine\out\gm10\v\off-gm01\vulkan-TestGPUMemoryUploads-32
+vulkan-TestGPUMemoryUploads-32 OK 1 pages, 0 temporary
+20:27:57 E:\Projects\CascadedEngine\out\gm10\v\off-gm01\vulkan-TestGPUMemoryUploads-33
+vulkan-TestGPUMemoryUploads-33 OK 1 pages, 0 temporary
+20:27:58 E:\Projects\CascadedEngine\out\gm10\v\off-gm01\vulkan-TestGPUMemoryUploads-64
+vulkan-TestGPUMemoryUploads-64 OK 1 pages, 0 temporary
+20:28:00 E:\Projects\CascadedEngine\out\gm10\v\off-gm01\vulkan-TestGPUMemoryUploads-100
+vulkan-TestGPUMemoryUploads-100 OK 1 pages, 0 temporary
+20:28:01 E:\Projects\CascadedEngine\out\gm10\v\off-gm01\vulkan-TestGPUMemoryUploads-1000
+vulkan-TestGPUMemoryUploads-1000 OK 2 pages, 0 temporary

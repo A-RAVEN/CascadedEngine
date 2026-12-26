@@ -1,13 +1,56 @@
 #include <ResourceManagement/VulkanLinearMemoryManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <ResourceManagement/VulkanMemoryManager.h>
+#include "../../../Tools/GpuSyncTrace.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <optional>
+
+namespace
+{
+	constexpr uint64_t FirstPageBytes = 64u << 10;
+	constexpr uint64_t MaxPageBytes = 1u << 20;
+	constexpr uint64_t ResidentBudget = 2u << 20;
+	constexpr unsigned ColdCycles = 2;
+
+	// Computes an aligned range without assuming power-of-two caller alignment.
+	std::optional<uint64_t> Fit(uint64_t end, uint64_t capacity, uint64_t bytes, uint64_t alignment)
+	{
+		auto const remaining = capacity - end;
+		auto const remainder = end % alignment;
+		auto const pad = remainder ? alignment - remainder : 0;
+		if (pad > remaining || bytes > remaining - pad) return {};
+		return end + pad;
+	}
+
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	std::atomic<unsigned> armed{0};
+	constexpr unsigned Hit = 7;
+	bool Inject(bool temporary, unsigned stage)
+	{
+		auto action = (temporary ? 3u : 0u) + stage;
+		if (!armed.compare_exchange_strong(action, Hit)) return false;
+		GS_EVENT("vstagefault action=%u", action);
+		return true;
+	}
+#endif
+}
+
+#if defined(CA_SHADER_LIFETIME_PROBES)
+extern "C" __declspec(dllexport) bool TestVulkanStagingFault(unsigned action) noexcept
+{
+	if (!action) return armed.exchange(0) == Hit;
+	if (action > 6) return false;
+	unsigned expected = 0;
+	return armed.compare_exchange_strong(expected, action);
+}
+#endif
 
 namespace graphics_backend
 {
-	void VulkanLinearMemoryManager::Init(uint64_t pageSize)
+	void VulkanLinearMemoryManager::Init()
 	{
-		m_PageSize = pageSize;
-		m_Pages.clear();
 		auto& stats = GetApp()->MemoryStatistics();
 		if (stats.Enabled())
 		{
@@ -16,198 +59,267 @@ namespace graphics_backend
 		}
 	}
 
+	void VulkanLinearMemoryManager::TraceRelease(Page const& page, unsigned reason) const
+	{
+		GS_EVENT("vfree slot=%llu cycle=%llu res=%llu alloc=%llu bytes=%llu temporary=%u reason=%u",
+			m_Statistics.slot, m_Cycle, gs_trace::id(page.buffer), gs_trace::id(page.allocation),
+			page.info.size, unsigned(page.temporary), reason);
+	}
+
+	void VulkanLinearMemoryManager::ClearTemporary(unsigned reason)
+	{
+		m_Tails.clear();
+		for (auto const& page : m_Temporary) TraceRelease(*page, reason);
+		m_Temporary.clear();
+		m_Statistics.temporaryBytes = 0;
+	}
+
 	void VulkanLinearMemoryManager::Release()
 	{
 		auto mutation = GetApp()->MemoryStatistics().Mutate();
-		auto device = GetDevice();
-		auto& memoryManager = GetApp()->GetMemoryManager();
-		auto allocator = memoryManager.GetAllocator();
-
-		for (auto& page : m_Pages)
-		{
-			if (page.buffer)
-			{
-				device.destroyBuffer(page.buffer);
-			}
-			if (page.allocation)
-			{
-				vmaFreeMemory(allocator, page.allocation);
-			}
-		}
+		ClearTemporary(3);
+		for (auto const& page : m_Pages) TraceRelease(*page, 3);
 		m_Pages.clear();
+		m_Capacity = 0;
+		m_Statistics.pages = m_Statistics.capacity = 0;
+		m_Statistics.current = {};
+		SetCycleState("idle");
 	}
 
-	void VulkanLinearMemoryManager::AllocatePage()
+	std::unique_ptr<VulkanLinearMemoryManager::Page> VulkanLinearMemoryManager::CreatePage(uint64_t bytes, bool temporary)
 	{
-		auto device = GetDevice();
-		auto& memoryManager = GetApp()->GetMemoryManager();
-		auto allocator = memoryManager.GetAllocator();
+		auto& memory = GetApp()->GetMemoryManager();
+		auto page = std::make_unique<Page>();
+		page->allocator = memory.GetAllocator();
+		auto const& queues = GetApp()->GetQueueContext();
+		auto const graphics = queues.GetGraphicsQueueFamily();
+		auto const compute = queues.GetComputeQueueFamily();
+		std::array<uint32_t, 2> families{uint32_t(graphics), uint32_t(compute)};
+		bool const concurrent = compute >= 0 && compute != graphics;
+
+		VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+		buffer.size = bytes;
+		buffer.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+		buffer.sharingMode = concurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+		buffer.queueFamilyIndexCount = concurrent ? uint32_t(families.size()) : 0;
+		buffer.pQueueFamilyIndices = concurrent ? families.data() : nullptr;
+		VmaAllocationCreateInfo allocation{};
+		allocation.usage = VMA_MEMORY_USAGE_AUTO;
+		allocation.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+		VkResult status =
+#if defined(CA_SHADER_LIFETIME_PROBES)
+			Inject(temporary, 1) ? VK_ERROR_OUT_OF_DEVICE_MEMORY :
+#endif
+			vmaCreateBuffer(page->allocator, &buffer, &allocation, &page->buffer, &page->allocation, &page->info);
+		if (status == VK_ERROR_DEVICE_LOST) throw vk::DeviceLostError("Vulkan staging buffer allocation");
+		if (status != VK_SUCCESS)
+		{
+			CA_LOG_ERR("Vulkan staging allocation of {} bytes failed ({})", bytes, int(status));
+			return {};
+		}
+
+		auto* mapped = page->info.pMappedData;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (Inject(temporary, 2)) mapped = nullptr;
+#endif
+		if (!mapped || page->info.size < bytes)
+		{
+			GS_EVENT("vdiscard slot=%llu cycle=%llu res=%llu alloc=%llu bytes=%llu temporary=%u",
+				m_Statistics.slot, m_Cycle, gs_trace::id(page->buffer), gs_trace::id(page->allocation),
+				page->info.size, unsigned(temporary));
+			CA_LOG_ERR("Vulkan upload buffer lacks a complete writable mapping for {} bytes", bytes);
+			return {};
+		}
+		VkMemoryPropertyFlags properties{};
+		vmaGetAllocationMemoryProperties(page->allocator, page->allocation, &properties);
+		page->coherent = (properties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+		page->temporary = temporary;
+		page->capacity = bytes;
+		if (GetApp()->MemoryStatistics().Enabled())
+		{
+			auto const requirements = GetDevice().getBufferMemoryRequirements(vk::Buffer(page->buffer));
+			page->receipt = memory.TrackAllocation(page->allocation, gpu_memory::Purpose::Upload,
+				bytes, requirements.alignment, 1, temporary ? "vma-upload-temporary" : "vma-upload-page");
+		}
+		GS_EVENT("vpage slot=%llu cycle=%llu res=%llu alloc=%llu mapped=%llu capacity=%llu bytes=%llu "
+			"temporary=%u coherent=%u graphics=%u compute=%u concurrent=%u",
+			m_Statistics.slot, m_Cycle, gs_trace::id(page->buffer), gs_trace::id(page->allocation),
+			gs_trace::id(mapped), bytes, page->info.size, unsigned(temporary), unsigned(page->coherent),
+			families[0], families[1], unsigned(concurrent));
+		return page;
+	}
+
+	VulkanLinearMemoryManager::StagingAllocation VulkanLinearMemoryManager::Slice(
+		Page& page, uint64_t offset, uint64_t size, uint64_t alignment, bool created)
+	{
+		auto const oldEnd = page.end;
+		auto const first = page.lastUse != m_Cycle;
+		page.end = offset + size;
+		page.lastUse = m_Cycle;
+		auto* ptr = static_cast<uint8_t*>(page.info.pMappedData) + offset;
 		auto& stats = GetApp()->MemoryStatistics();
-
-		vk::BufferCreateInfo bufferInfo{};
-		bufferInfo.size = m_PageSize;
-		bufferInfo.usage = vk::BufferUsageFlagBits::eTransferSrc;
-		bufferInfo.sharingMode = vk::SharingMode::eExclusive;
-
-		VmaAllocationCreateInfo allocInfo{};
-		allocInfo.usage = VMA_MEMORY_USAGE_CPU_ONLY;
-		allocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-		VkBuffer vkBuffer;
-		VmaAllocation allocation;
-		VmaAllocationInfo allocResultInfo{};
-
-		VkBufferCreateInfo vkBufferInfo = static_cast<VkBufferCreateInfo>(bufferInfo);
-		VkResult result = vmaCreateBuffer(allocator, &vkBufferInfo, &allocInfo,
-			&vkBuffer, &allocation, &allocResultInfo);
-
-		if (result != VK_SUCCESS)
-		{
-			if (result == VK_ERROR_DEVICE_LOST) throw vk::DeviceLostError("Vulkan upload staging page allocation");
-			CA_LOG_ERR("VulkanLinearMemoryManager: Failed to allocate page of {} bytes", m_PageSize);
-			return;
-		}
-		if (!allocResultInfo.pMappedData)
-		{
-			vmaDestroyBuffer(allocator, vkBuffer, allocation);
-			CA_LOG_ERR("VulkanLinearMemoryManager: Staging page has no mapped memory");
-			return;
-		}
-
-		try
-		{
-			Page page;
-			page.buffer = vk::Buffer(vkBuffer);
-			page.allocation = allocation;
-			page.mappedPtr = allocResultInfo.pMappedData;
-			page.size = m_PageSize;
-			page.currentOffset = 0;
-			m_Pages.push_back(std::move(page));
-		}
-		catch (...)
-		{
-			vmaDestroyBuffer(allocator, vkBuffer, allocation);
-			CA_LOG_ERR("VulkanLinearMemoryManager: AllocatePage push_back failed, destroying buffer");
-			throw;
-		}
 		if (stats.Enabled())
 		{
-			auto const requirements = device.getBufferMemoryRequirements(vk::Buffer(vkBuffer));
-			m_Pages.back().statistics = memoryManager.TrackAllocation(allocation, gpu_memory::Purpose::Upload,
-				m_PageSize, requirements.alignment, 1, "vma-upload-page");
-			if (!gpu_memory::Add(m_Statistics.pages, 1) || !gpu_memory::Add(m_Statistics.capacity, m_PageSize))
-				stats.Fail();
+			auto add = [&](uint64_t& counter, uint64_t value) {
+				if (!gpu_memory::Add(counter, value)) stats.Fail();
+			};
+			auto& c = m_Statistics.current;
+			add(c.requests, 1);
+			add(c.payload, size);
+			if (page.temporary)
+			{
+				add(c.temporaryRequests, 1);
+				add(c.temporaryRequested, size);
+				if (created)
+				{
+					add(c.temporaryBytes, page.info.size);
+					add(m_Statistics.temporaryBytes, page.info.size);
+				}
+			}
+			else
+			{
+				add(c.occupied, page.end - oldEnd);
+				if (first)
+				{
+					add(c.pagesUsed, 1);
+					add(created ? c.createdPages : c.reusedPages, 1);
+				}
+				m_Statistics.capacity = m_Capacity;
+				m_Statistics.pages = m_Pages.size();
+			}
 		}
+		GS_EVENT("vslice slot=%llu cycle=%llu res=%llu offset=%llu size=%llu alignment=%llu ptr=%llu temporary=%u created=%u",
+			m_Statistics.slot, m_Cycle, gs_trace::id(page.buffer), offset, size, alignment,
+			gs_trace::id(ptr), unsigned(page.temporary), unsigned(created));
+		return {vk::Buffer(page.buffer), offset, ptr, size, page.allocation, page.coherent, page.temporary};
 	}
 
 	VulkanLinearMemoryManager::StagingAllocation VulkanLinearMemoryManager::AllocUploadStagingBuffer(
 		uint64_t size, uint64_t alignment)
 	{
-		auto& stats = GetApp()->MemoryStatistics();
-		auto mutation = stats.Mutate();
-		if (stats.Enabled() && !gpu_memory::Add(m_Statistics.current.requests, 1))
-			stats.Fail();
-
-		// Try to allocate from the last page first
-		if (!m_Pages.empty())
+		if (!size || !alignment || size > SIZE_MAX) return {};
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		uint64_t nextCapacity = FirstPageBytes;
+		Page* best = nullptr;
+		uint64_t offset = 0;
+		for (auto const& page : m_Pages)
 		{
-			Page& lastPage = m_Pages.back();
-			uint64_t alignedOffset = (lastPage.currentOffset + alignment - 1) & ~(alignment - 1);
-
-			if (alignedOffset <= lastPage.size && size <= lastPage.size - alignedOffset)
+			nextCapacity = (std::max)(nextCapacity, (std::min)(MaxPageBytes, page->capacity * 2));
+			if (best && page->capacity >= best->capacity) continue;
+			auto const fit = Fit(page->end, page->capacity, size, alignment);
+			if (fit)
 			{
-				auto const occupied = alignedOffset + size - lastPage.currentOffset;
-				lastPage.currentOffset = alignedOffset + size;
-				RecordStagingUse(lastPage, occupied, size, false);
-				return {
-					lastPage.buffer,
-					alignedOffset,
-					static_cast<uint8_t*>(lastPage.mappedPtr) + alignedOffset,
-					size
-				};
+				best = page.get();
+				offset = *fit;
 			}
 		}
+		if (best) return Slice(*best, offset, size, alignment, false);
 
-		// Need a new page
-		// F18: reject oversized allocations BEFORE allocating a fresh page — a new
-		// (up to 64MB) page would otherwise sit in m_Pages permanently unused.
-		if (size > m_PageSize)
+		if (size <= MaxPageBytes && size <= ResidentBudget - m_Capacity)
 		{
-			CA_LOG_ERR("VulkanLinearMemoryManager: Allocation size {} exceeds page size {}, cannot allocate", size, m_PageSize);
-			return {};
+			auto const capacity = (std::min)(ResidentBudget - m_Capacity, (std::max)(nextCapacity, size));
+			auto page = CreatePage(capacity, false);
+			if (!page) return {};
+			m_Pages.push_back(std::move(page));
+			m_Capacity += capacity;
+			return Slice(*m_Pages.back(), 0, size, alignment, true);
 		}
 
-		// F18a: AllocatePage() can fail silently (VMA error). If the previous page was
-		// full, falling through to m_Pages.back() would return a STALE allocation
-		// reusing already-consumed staging memory — return failure instead.
-		size_t pageCountBefore = m_Pages.size();
-		AllocatePage();
-		if (m_Pages.size() <= pageCountBefore)
+		// Overflow pages all have the same capacity. Equal free tails have the
+		// same alignment loss. Oversized buffers are exact-size single requests.
+		auto it = m_Tails.lower_bound(size);
+		while (it != m_Tails.end())
 		{
-			CA_LOG_ERR("VulkanLinearMemoryManager: AllocatePage failed (VMA), allocation of {} bytes aborted", size);
-			return {};
+			auto& page = *it->second;
+			auto fit = Fit(page.end, page.capacity, size, alignment);
+			if (!fit)
+			{
+				it = m_Tails.upper_bound(it->first);
+				continue;
+			}
+			auto tail = m_Tails.extract(it);
+			auto result = Slice(page, *fit, size, alignment, false);
+			if (page.end < page.capacity)
+			{
+				tail.key() = page.capacity - page.end;
+				m_Tails.insert(std::move(tail));
+			}
+			return result;
 		}
+		auto const capacity = (std::max)(MaxPageBytes, size);
+		auto page = CreatePage(capacity, true);
+		if (!page) return {};
+		m_Temporary.push_back(std::move(page));
+		auto& added = *m_Temporary.back();
+		try
+		{
+			if (capacity > size) m_Tails.emplace(capacity - size, &added);
+		}
+		catch (...)
+		{
+			TraceRelease(added, 2);
+			m_Temporary.pop_back();
+			throw;
+		}
+		return Slice(added, 0, size, alignment, true);
+	}
 
-		Page& newPage = m_Pages.back();
-		uint64_t alignedOffset = 0;
+	bool VulkanLinearMemoryManager::Flush(StagingAllocation const& slice)
+	{
+		if (!slice.allocation || !slice.mappedPtr || !slice.size) return false;
+		VkResult status = VK_SUCCESS;
+#if defined(CA_SHADER_LIFETIME_PROBES)
+		if (Inject(slice.temporary, 3)) status = VK_ERROR_MEMORY_MAP_FAILED;
+		else
+#endif
+		if (!slice.coherent)
+		{
+			// VMA rounds this allocation-relative range to nonCoherentAtomSize
+			// and clips it to the allocation before issuing vkFlushMappedMemoryRanges.
+			status = vmaFlushAllocation(GetApp()->GetMemoryManager().GetAllocator(), slice.allocation, slice.offset, slice.size);
+		}
+		GS_EVENT("vflush slot=%llu cycle=%llu res=%llu offset=%llu size=%llu coherent=%u ok=%u",
+			m_Statistics.slot, m_Cycle, gs_trace::id(static_cast<VkBuffer>(slice.buffer)),
+			slice.offset, slice.size, unsigned(slice.coherent), unsigned(status == VK_SUCCESS));
+		if (status == VK_ERROR_DEVICE_LOST) throw vk::DeviceLostError("Vulkan staging flush");
+		return status == VK_SUCCESS;
+	}
 
-		newPage.currentOffset = alignedOffset + size;
-		RecordStagingUse(newPage, size, size, true);
-		return {
-			newPage.buffer,
-			alignedOffset,
-			static_cast<uint8_t*>(newPage.mappedPtr) + alignedOffset,
-			size
-		};
+	void VulkanLinearMemoryManager::CancelUnsubmitted()
+	{
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		ClearTemporary(2);
+		if (GetApp()->MemoryStatistics().Enabled()) GetApp()->MemoryStatistics().SetContext(m_Statistics);
 	}
 
 	void VulkanLinearMemoryManager::Reset()
 	{
-		auto& stats = GetApp()->MemoryStatistics();
-		auto mutation = stats.Mutate();
-		// F19 PRECONDITION: rewinding page offsets reuses staging regions that GPU work
-		// may still reference. This is safe ONLY because the caller guarantees GPU
-		// completion before Reset() — VulkanFrameContext::Aquire() runs after
-		// SubmitBatches' queue completion waits (single frame in flight). If async
-		// frames-in-flight are introduced, per-page fence tracking MUST be added here.
-		// Trim old pages: AllocUploadStagingBuffer only probes m_Pages.back(),
-		// so pages before the last are dead weight. Keep at least 1 page.
-		if (m_Pages.size() > 1)
-		{
-			auto device = GetDevice();
-			auto& memoryManager = GetApp()->GetMemoryManager();
-			auto allocator = memoryManager.GetAllocator();
-
-			for (size_t i = 0; i + 1 < m_Pages.size(); ++i)
-			{
-				if (m_Pages[i].buffer)
-					device.destroyBuffer(m_Pages[i].buffer);
-				if (m_Pages[i].allocation)
-					vmaFreeMemory(allocator, m_Pages[i].allocation);
-			}
-
-			Page lastPage = std::move(m_Pages.back());
-			m_Pages.clear();
-			m_Pages.push_back(std::move(lastPage));
-		}
-
-		for (auto& page : m_Pages)
-		{
-			page.currentOffset = 0;
-		}
-		if (stats.Enabled())
-		{
-			if (m_Statistics.current.sequence)
-				m_Statistics.previous = m_Statistics.current;
-			m_Statistics.current = {};
-			m_Statistics.pages = m_Pages.size();
-			m_Statistics.capacity = m_Pages.empty() ? 0 : m_Pages.back().size;
-			SetCycleState("idle");
-		}
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		ClearTemporary(1);
+		// Slot acquisition proves every submitted queue completed before rewind.
+		uint64_t used = 0;
+		for (auto const& page : m_Pages) used += page->end;
+		// A short occupied tail can be needed every cycle if earlier pages are full.
+		std::erase_if(m_Pages, [&](auto const& page) {
+			bool const low = page->end == 0 || (page->capacity > FirstPageBytes && used <= page->capacity / 4);
+			page->lowUseCycles = low ? page->lowUseCycles + 1 : 0;
+			page->end = 0;
+			if (page->lowUseCycles < ColdCycles) return false;
+			m_Capacity -= page->capacity;
+			TraceRelease(*page, 1);
+			return true;
+		});
+		if (m_Statistics.current.sequence) m_Statistics.previous = m_Statistics.current;
+		m_Statistics.current = {};
+		m_Statistics.pages = m_Pages.size();
+		m_Statistics.capacity = m_Capacity;
+		SetCycleState("idle");
 	}
 
 	void VulkanLinearMemoryManager::BeginCycle() noexcept
 	{
+		++m_Cycle;
 		auto& stats = GetApp()->MemoryStatistics();
 		if (!stats.Enabled()) return;
 		m_Statistics.current.sequence = stats.NextCycle();
@@ -226,22 +338,6 @@ namespace graphics_backend
 		catch (...)
 		{
 			stats.Fail();
-		}
-	}
-
-	void VulkanLinearMemoryManager::RecordStagingUse(Page& page, uint64_t occupied, uint64_t payload, bool created) noexcept
-	{
-		auto& stats = GetApp()->MemoryStatistics();
-		if (!stats.Enabled()) return;
-		auto& cycle = m_Statistics.current;
-		if (!gpu_memory::Add(cycle.payload, payload) || !gpu_memory::Add(cycle.occupied, occupied))
-			stats.Fail();
-		if (page.lastUsedCycle != cycle.sequence)
-		{
-			page.lastUsedCycle = cycle.sequence;
-			auto& pageEvent = created ? cycle.createdPages : cycle.reusedPages;
-			if (!gpu_memory::Add(cycle.pagesUsed, 1) || !gpu_memory::Add(pageEvent, 1))
-				stats.Fail();
 		}
 	}
 

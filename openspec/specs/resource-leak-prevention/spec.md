@@ -1,9 +1,7 @@
 ## Purpose
 
 约束每条失败路径上的资源回收：纹理创建失败要清掉已分配的 VkImage、别名资源失败要按 Route A/B 分支清理、上传失败要清 staging、池释放要清分配记录、命令池部分失败要清理、RenderBackend 初始化要逐步清理。
-
 ## Requirements
-
 ### Requirement: 纹理创建失败时清理已分配的 VkImage
 `VulkanTexture::Init` SHALL 在 `createImageView` 抛出异常时，清理已分配的 VkImage 和 VmaAllocation。
 
@@ -55,16 +53,20 @@
 - **THEN** 系统逆序销毁已创建对象（DebugMessenger → Device → Instance），不使用 Release()
 
 ### Requirement: LinearMemoryManager 分配安全
-`VulkanLinearMemoryManager::AllocatePage` SHALL 验证 vmaCreateBuffer 成功且 stagingAlloc 非空；`AllocUploadStagingBuffer` SHALL 对超出页面大小的分配请求返回错误；`Reset` SHALL 实现页面裁剪防止帧间无界内存增长。
+
+VulkanLinearMemoryManager SHALL 检查请求、对齐、vmaCreateBuffer 结果、分配与映射，超页合法请求走受生命周期保护的独立暂存，失败不发布无效页，Reset 继续有界裁剪。
 
 #### Scenario: vmaCreateBuffer 失败时返回错误
-- **WHEN** `AllocatePage` 中 `vmaCreateBuffer` 失败（返回非 VK_SUCCESS）
-- **THEN** 函数返回错误，不记录无效页面
 
-#### Scenario: 超大分配请求返回错误
-- **WHEN** `AllocUploadStagingBuffer` 收到超过页面大小的分配请求
-- **THEN** 函数返回空 StagingAllocation 并记录错误，而非静默溢出
+- **WHEN** 普通页或临时缓冲创建失败或映射为空
+- **THEN** 撤销部分成功对象，返回明确错误，不使用空映射、不污染原有页及统计
+
+#### Scenario: 超大分配与非法请求分开处理
+
+- **WHEN** 合法上传跨越普通页容量，另有无效来源、计算溢出或受控申请失败
+- **THEN** 合法请求获得完整空间且可全量读回。无效或分配失败在提交前终止对应混合图，零提交、无虚假完成、各目标保持原值，正常设备上可重试
 
 #### Scenario: Reset 裁剪旧页面
-- **WHEN** `Reset` 被调用且积累的页面数超过阈值
-- **THEN** 系统释放最旧的页面，防止内存无界增长
+
+- **WHEN** 槽内闲置页超过既定预算或达到空闲裁剪条件
+- **THEN** 按使用历史释放可回收旧页，保留活跃分配并记录实际归还，反复突发不造成无界增长

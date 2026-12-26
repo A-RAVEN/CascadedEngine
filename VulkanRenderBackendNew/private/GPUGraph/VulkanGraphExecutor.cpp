@@ -64,6 +64,7 @@ extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 #include <Compiler.h>
 #include <HashKeys.h>
 #include <chrono>
+#include <unordered_set>
 
 // Scoped to the tester's render thread. Default and mixed-queue paths are unchanged.
 static thread_local bool forceBatchSubmissions = false;
@@ -596,6 +597,9 @@ namespace graphics_backend
 		if (!m_Submission.submissions && m_Submission.Failed() && !m_InsertedFramebuffers.empty())
 			GetApp()->RollbackFramebuffers(m_InsertedFramebuffers);
 		m_InsertedFramebuffers.clear();
+		if (!m_Submission.submissions && m_Submission.Failed() && m_CurrentFrameContext &&
+			m_Submission.status != GraphStatus::DeviceLost && !NeedsQuarantine())
+			m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager().CancelUnsubmitted();
 		m_SubmittedShaders.DropUnsubmitted();
 		m_BufferUploads.clear();
 		m_ImageUploads.clear();
@@ -740,26 +744,27 @@ namespace graphics_backend
 			}
 		}
 
-		// editor-imgui-shell 交互验收（白窗）：交换链重建若发生在 `Prepare` 之后（原位置在 Phase 4.5
-		// 的 acquire 循环里），`Prepare` 阶段读到的交换链 image 状态就还是旧图的快照，重建帧的布局
-		// 过渡会拿旧 layout 当起点（验证层：pSubmits[0] 期望 PRESENT_SRC、实际 UNDEFINED）。这里在
-		// 准备阶段之前先把过期的交换链重建掉（acquire 循环里的同名检查保留，幂等），让整帧都基于新
-		// image 的 UNDEFINED 起点。
-		if (!graph->GetFinalizePass().m_PresentBackBuffers.empty())
+		// Resolve every presented window before snapshotting descriptors or preparing uploads.
+		// The acquire step below uses this swapchain and never rebuilds it under prepared copies.
+		auto const& presented = graph->GetFinalizePass().m_PresentBackBuffers;
+		std::unordered_set<VulkanWindowHandle*> windows;
+		for (auto const& image : presented)
 		{
-			for (auto& backBufferImage : graph->GetFinalizePass().m_PresentBackBuffers)
+			auto* window = image.GetWindowPtr<VulkanWindowHandle>();
+			if (!window || !window->IsValid() || !windows.insert(window).second)
 			{
-				VulkanWindowHandle* pWindow = backBufferImage.GetWindowPtr<VulkanWindowHandle>();
-				if (!pWindow || !pWindow->IsValid()) continue;
-				// A retained handle can still acquire successfully after a resize.
-				// Rebuild before snapshotting the image states, even if WSI has
-				// not yet reported OUT_OF_DATE. Minimized windows have no extent.
-				auto const requested = pWindow->GetSizeSafe();
-				auto const current = pWindow->GetSwapchainExtent();
-				if (requested.x && requested.y && (pWindow->NeedsRecreation() ||
-					current.width != requested.x || current.height != requested.y))
-					pWindow->RecreateSwapchain();
+				m_Submission.Fail(GraphError::Acquire);
+				return;
 			}
+			auto const requested = window->GetSizeSafe();
+			if (!requested.x || !requested.y)
+			{
+				m_Submission.Fail(GraphError::Acquire);
+				return;
+			}
+			auto const current = window->GetSwapchainExtent();
+			if (window->NeedsRecreation() || current.width != requested.x || current.height != requested.y)
+				window->RecreateSwapchain();
 		}
 
 		phase.Next(CA_GRAPH_STAGE("resources"));
@@ -866,14 +871,12 @@ namespace graphics_backend
 				VulkanWindowHandle* pWindow = backBufferImage.GetWindowPtr<VulkanWindowHandle>();
 				if (pWindow && pWindow->IsValid())
 				{
-					if (pWindow->NeedsRecreation())
-						pWindow->RecreateSwapchain();
-
 					m_CurrentFrameContext->EnsureWindowSync(windowIdx + 1);
 
 					// Acquire semaphore is per-window (reusable after graph completion).
 					vk::Semaphore acquireSem = m_CurrentFrameContext->GetAcquireSync(windowIdx);
 					graph_probe::Span image(CA_GRAPH_STAGE("acquireImage"));
+					GS_EVENT("wsi_acquire window=%llu", gs_trace::id(pWindow));
 					auto const acquired = pWindow->AcquireNextImage(acquireSem);
 					if (acquired == vk::Result::eErrorDeviceLost)
 					{
@@ -1410,14 +1413,12 @@ namespace graphics_backend
 			for (auto& imgWrites : transferPass.m_ImageDataUploads)
 			{
 				if (imgWrites.first.IsIntternal())
+					// The graph-local allocator also creates a default image view for every
+					// internal image. Preserve its view-capable usage even for a copy-only graph.
 					m_ImageUsage[imgWrites.first] |= ETextureAccessTypeFlags(ETextureAccessType::eTransferDst) | ETextureAccessType::eSampled;
-				// F35: the tracked layout must match what RecordTransferPass actually leaves
-				// the image in — its final inline transition ends at
-				// VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL (not TRANSFER_DST_OPTIMAL).
 				passRWState.SetImageRWState(imgWrites.first,
-					vk::PipelineStageFlagBits::eTransfer,
-					vk::AccessFlagBits::eTransferWrite,
-					vk::ImageLayout::eShaderReadOnlyOptimal, EGPUQueueType::eDirect);
+					vk::PipelineStageFlagBits::eTransfer, vk::AccessFlagBits::eTransferWrite,
+					vk::ImageLayout::eTransferDstOptimal, EGPUQueueType::eDirect);
 			}
 		}
 
@@ -2612,7 +2613,7 @@ namespace graphics_backend
 					throw std::runtime_error("Missing Vulkan uniform buffer");
 				}
 
-				auto stagingAlloc = stagingManager.AllocUploadStagingBuffer(bufferSize, 256);
+				auto stagingAlloc = stagingManager.AllocUploadStagingBuffer(bufferSize, 1);
 				if (!stagingAlloc.buffer || !stagingAlloc.mappedPtr || stagingAlloc.size < bufferSize)
 				{
 					m_Submission.Fail(GraphError::Recording);
@@ -2621,12 +2622,19 @@ namespace graphics_backend
 
 				pStruct->UploadConstants({static_cast<unsigned char*>(stagingAlloc.mappedPtr), static_cast<size_t>(bufferSize)});
 
+				if (!stagingManager.Flush(stagingAlloc))
+				{
+					m_Submission.Fail(GraphError::Recording);
+					throw std::runtime_error("Vulkan uniform staging flush failed");
+				}
 				vk::BufferCopy copyRegion{};
 				copyRegion.srcOffset = stagingAlloc.offset;
 				copyRegion.dstOffset = 0;
 				copyRegion.size = bufferSize;
 				targetCmdBuf.copyBuffer(stagingAlloc.buffer, gpuBuffer, 1, &copyRegion);
-				GS_EVENT("constant_copy cmd=%llu dst=%llu", gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)), gs_trace::id(static_cast<VkBuffer>(gpuBuffer)));
+				GS_EVENT("constant_copy cmd=%llu dst=%llu src=%llu srcoffset=%llu size=%llu",
+					gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)), gs_trace::id(static_cast<VkBuffer>(gpuBuffer)),
+					gs_trace::id(static_cast<VkBuffer>(stagingAlloc.buffer)), copyRegion.srcOffset, copyRegion.size);
 
 				vk::BufferMemoryBarrier barrier{};
 				barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
@@ -3311,12 +3319,13 @@ namespace graphics_backend
 				if (!source) return fail(handle, "missing source data");
 
 				VulkanLinearMemoryManager::StagingAllocation allocation;
-				try { allocation = staging.AllocUploadStagingBuffer(data.dataSize, 256); }
+				try { allocation = staging.AllocUploadStagingBuffer(data.dataSize, 1); }
 				catch (std::bad_alloc const&) { return fail(handle, "could not allocate staging memory"); }
 				if (!allocation.buffer || !allocation.mappedPtr || allocation.size < data.dataSize)
 					return fail(handle, "could not allocate mapped staging memory");
 
 				memcpy(allocation.mappedPtr, source, static_cast<size_t>(data.dataSize));
+				if (!staging.Flush(allocation)) return fail(handle, "could not flush mapped buffer data");
 				m_BufferUploads[pass].push_back({allocation.buffer, target,
 					vk::BufferCopy{allocation.offset, data.dstOffset, data.dataSize}});
 			}
@@ -3348,9 +3357,24 @@ namespace graphics_backend
 				sources.reserve(images.size());
 				for (auto const& [handle, data] : images)
 				{
-					if (handle.GetType() != ImageHandle::ImageType::Backbuffer && !m_LocalResourceManager.GetTexture(handle))
-						return fail("missing destination");
-					if (!data.dataSize || data.dataSize > SIZE_MAX) return fail("invalid source size");
+					if (handle.GetType() == ImageHandle::ImageType::Backbuffer)
+					{
+						auto const& present = graph.GetFinalizePass().m_PresentBackBuffers;
+						if (std::find(present.begin(), present.end(), handle) == present.end())
+							return fail("backbuffer upload requires presentation in the same graph");
+						auto* window = handle.GetWindowPtr<VulkanWindowHandle>();
+						if (!window->SupportsBackbufferUpload())
+							return fail("swapchain image does not support this color upload");
+					}
+					else if (!m_LocalResourceManager.GetTexture(handle)) return fail("missing destination");
+					auto const desc = GetDescriptor(graph, handle);
+					auto const texel = GetImageByteSize(1, 1, desc.format);
+					auto const pixels = uint64_t(desc.width) * desc.height;
+					if (!texel || !pixels || FormatHasDepth(desc.format) || desc.samples != EMultiSampleCount::e1 ||
+						data.dstOffset || pixels > UINT64_MAX / texel)
+						return fail("unsupported color image copy range");
+					auto const bytes = pixels * texel;
+					if (bytes > SIZE_MAX || data.dataSize < bytes) return fail("short image source");
 					void const* source = data.pData;
 					if (data.copied)
 					{
@@ -3359,11 +3383,16 @@ namespace graphics_backend
 						source = holder.GetPtr(data.dataIndex);
 					}
 					if (!source) return fail("missing source data");
-					auto const allocation = staging.AllocUploadStagingBuffer(data.dataSize, 256);
-					if (!allocation.buffer || !allocation.mappedPtr || allocation.size < data.dataSize)
+					auto const allocation = staging.AllocUploadStagingBuffer(bytes, texel);
+					if (!allocation.buffer || !allocation.mappedPtr || allocation.size < bytes)
 						return fail("could not allocate mapped staging memory");
-					memcpy(allocation.mappedPtr, source, static_cast<size_t>(data.dataSize));
-					sources.push_back({allocation.buffer, allocation.offset});
+					memcpy(allocation.mappedPtr, source, static_cast<size_t>(bytes));
+					if (!staging.Flush(allocation)) return fail("could not flush mapped image data");
+					vk::BufferImageCopy region{};
+					region.bufferOffset = allocation.offset;
+					region.imageSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
+					region.imageExtent = vk::Extent3D(desc.width, desc.height, 1);
+					sources.push_back({allocation.buffer, region, bytes, desc.format});
 				}
 			}
 		}
@@ -3413,85 +3442,41 @@ namespace graphics_backend
 #endif
 		}
 
+		// The graph collector owns the transition into transfer-destination layout and the
+		// transition to the next consumer. Only repeated writes inside this pass need ordering here.
+		std::unordered_set<VkImage> written;
+		bool const checkWrites = transferPass.m_ImageDataUploads.size() > 1 || !transferPass.m_ExternalTextureTransfers.empty();
+		if (checkWrites)
+			for (auto const& external : transferPass.m_ExternalTextureTransfers)
+				if (external.target.IsValid())
+					written.insert(static_cast<VkImage>(m_LocalResourceManager.GetTexture(external.target)));
 		for (size_t i = 0; i < transferPass.m_ImageDataUploads.size(); ++i)
 		{
-			auto const& targetImageHandle = transferPass.m_ImageDataUploads[i].first;
-			auto const targetImage = m_LocalResourceManager.GetTexture(targetImageHandle);
-			if (!targetImage)
+			auto const target = m_LocalResourceManager.GetTexture(transferPass.m_ImageDataUploads[i].first);
+			if (!target)
 			{
-				CA_LOG_ERR("Vulkan image upload: missing destination during recording");
 				m_Submission.Fail(GraphError::Recording);
 				m_SubmitFailed = true;
 				return;
 			}
-			auto const desc = GetDescriptor(graph, targetImageHandle);
 			auto const& upload = m_ImageUploads[transferPassID][i];
-
-			vk::ImageMemoryBarrier transitionBarrier{};
-			transitionBarrier.oldLayout = vk::ImageLayout::eUndefined;
-			transitionBarrier.newLayout = vk::ImageLayout::eTransferDstOptimal;
-			transitionBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			transitionBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			transitionBarrier.image = targetImage;
-			transitionBarrier.subresourceRange.aspectMask = vk::ImageAspectFlagBits::eColor;
-			transitionBarrier.subresourceRange.baseMipLevel = 0;
-			transitionBarrier.subresourceRange.levelCount = 1;
-			transitionBarrier.subresourceRange.baseArrayLayer = 0;
-			transitionBarrier.subresourceRange.layerCount = 1;
-			transitionBarrier.srcAccessMask = vk::AccessFlagBits::eNone;
-			transitionBarrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
-
-			cmdBuf.pipelineBarrier(
-				vk::PipelineStageFlagBits::eTopOfPipe,
-				vk::PipelineStageFlagBits::eTransfer,
-				vk::DependencyFlags{}, 0, nullptr, 0, nullptr, 1, &transitionBarrier);
+			if (checkWrites && !written.insert(static_cast<VkImage>(target)).second)
+			{
+				auto const transfer = vk::PipelineStageFlagBits::eTransfer;
+				vk::ImageMemoryBarrier barrier(vk::AccessFlagBits::eTransferWrite, vk::AccessFlagBits::eTransferWrite,
+					vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eTransferDstOptimal,
+					VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, target,
+					vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1));
+				cmdBuf.pipelineBarrier(transfer, transfer, {}, {}, {}, barrier);
 #if defined(CA_SHADER_LIFETIME_PROBES)
-			TraceBarrier(cmdBuf, vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, transitionBarrier);
+				TraceBarrier(cmdBuf, transfer, transfer, barrier);
 #endif
-
-			vk::BufferImageCopy copyRegion{};
-			copyRegion.bufferOffset = upload.offset;
-			copyRegion.imageSubresource.aspectMask = vk::ImageAspectFlagBits::eColor;
-			copyRegion.imageSubresource.mipLevel = 0;
-			copyRegion.imageSubresource.baseArrayLayer = 0;
-			copyRegion.imageSubresource.layerCount = 1;
-			copyRegion.imageOffset = vk::Offset3D{ 0, 0, 0 };
-			copyRegion.imageExtent = vk::Extent3D{ desc.width, desc.height, 1 };
-
-			cmdBuf.copyBufferToImage(upload.source, targetImage,
-				vk::ImageLayout::eTransferDstOptimal, 1, &copyRegion);
-			GS_EVENT("copyimage cmd=%llu src=%llu dst=%llu srcoffset=%llu width=%u height=%u",
+			}
+			cmdBuf.copyBufferToImage(upload.source, target, vk::ImageLayout::eTransferDstOptimal, 1, &upload.region);
+			GS_EVENT("copyimage cmd=%llu src=%llu dst=%llu srcoffset=%llu width=%u height=%u size=%llu format=%u",
 				gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), gs_trace::id(static_cast<VkBuffer>(upload.source)),
-				gs_trace::id(static_cast<VkImage>(targetImage)), gs_trace::id(copyRegion.bufferOffset),
-				copyRegion.imageExtent.width, copyRegion.imageExtent.height);
-
-			vk::ImageMemoryBarrier shaderReadBarrier{};
-			shaderReadBarrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
-			shaderReadBarrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-			shaderReadBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			shaderReadBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			shaderReadBarrier.image = targetImage;
-			shaderReadBarrier.subresourceRange.aspectMask = vk::ImageAspectFlagBits::eColor;
-			shaderReadBarrier.subresourceRange.baseMipLevel = 0;
-			shaderReadBarrier.subresourceRange.levelCount = 1;
-			shaderReadBarrier.subresourceRange.baseArrayLayer = 0;
-			shaderReadBarrier.subresourceRange.layerCount = 1;
-			shaderReadBarrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-			shaderReadBarrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-
-			// R4-14: dstAccessMask includes eShaderRead — cover ALL stages that perform it
-			// (vertex/compute shaders sample textures too), mirroring the F38 fix on the
-			// buffer-upload barrier.
-			cmdBuf.pipelineBarrier(
-				vk::PipelineStageFlagBits::eTransfer,
-				vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader
-					| vk::PipelineStageFlagBits::eComputeShader,
-				vk::DependencyFlags{}, 0, nullptr, 0, nullptr, 1, &shaderReadBarrier);
-#if defined(CA_SHADER_LIFETIME_PROBES)
-			TraceBarrier(cmdBuf, vk::PipelineStageFlagBits::eTransfer,
-				vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader
-					| vk::PipelineStageFlagBits::eComputeShader, shaderReadBarrier);
-#endif
+				gs_trace::id(static_cast<VkImage>(target)), gs_trace::id(upload.region.bufferOffset),
+				upload.region.imageExtent.width, upload.region.imageExtent.height, upload.bytes, unsigned(upload.format));
 		}
 	}
 

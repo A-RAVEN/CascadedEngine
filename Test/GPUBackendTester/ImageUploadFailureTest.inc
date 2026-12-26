@@ -24,12 +24,13 @@ void TestImageUploadFailure(TestContext& ctx)
 		token->Wait();
 		if (!token->IsReady() || actual != expected) throw std::runtime_error("image upload check data mismatch");
 	};
-	auto submit = [&](char const* stage, ImageHandle const& target, void const* source, uint64_t size,
-		std::vector<uint8_t> const& values, bool valid) {
-		auto graph = backend.CreateRecordingGraph();
-		graph->ScheduleData(buffer, values).ScheduleData(target, source, size, 0, false);
+	auto largeImage = image(4096, 4097);
+	std::vector<uint8_t> large(GetImageByteSize(4096, 4097, format), 88), pattern(large.size());
+	for (size_t i = 0; i < pattern.size(); ++i)
+		pattern[i] = static_cast<uint8_t>((i * 13) ^ (i >> 8) ^ (i / (4096 * 4)) ^ 0xa5);
+	auto submit = [&](auto graph, char const* stage, bool valid) {
 		auto const& passes = graph->GetDataTransfers();
-		if (passes.size() != 1 || passes[0].m_BufferDataUploads.size() != 1 || passes[0].m_ImageDataUploads.size() != 1)
+		if (passes.size() != 1 || passes.front().m_BufferDataUploads.empty() || passes.front().m_ImageDataUploads.empty())
 			throw std::runtime_error("required mixed transfer missing");
 		auto result = ExecuteGraphTracked(backend, scheduler.get(), graph);
 		std::cout << "[image-upload] " << stage << " status=" << int(result.status) << " error=" << int(result.error)
@@ -43,23 +44,75 @@ void TestImageUploadFailure(TestContext& ctx)
 		}
 		else if (result.status != GraphStatus::Failed || result.error != GraphError::Recording ||
 			result.submissions || result.submittedMask || result.signaledMask || result.completedMask || !result.points.Empty())
-			throw std::runtime_error("unrecorded image upload did not fail the entire mixed graph");
+			throw std::runtime_error("failed mixed upload was not rejected atomically");
+	};
+	auto verify = [&] {
 		check(buffer, bytes);
 		check(smallImage, pixels);
+		check(largeImage, large);
+		std::cout << "[image-upload] verified buffer=" << bytes.size() << " small=" << pixels.size()
+			<< " large=" << large.size() << std::endl;
 	};
-	auto success = [&](char const* stage, uint8_t seed) {
-		std::fill(bytes.begin(), bytes.end(), seed);
-		for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<uint8_t>(seed + 13 * i);
-		submit(stage, smallImage, pixels.data(), pixels.size(), bytes, true);
+	auto mixed = [&](auto const& values, auto const& smallPixels, auto const& big) {
+		auto graph = backend.CreateRecordingGraph();
+		graph->ScheduleData(buffer, values.data(), values.size(), 0, false)
+			.ScheduleData(smallImage, smallPixels.data(), smallPixels.size(), 0, false)
+			.ScheduleData(largeImage, big.data(), big.size(), 0, false);
+		return graph;
 	};
-	success("initial", 19);
-	std::vector<uint8_t> other(bytes.size(), 127);
+	std::fill(bytes.begin(), bytes.end(), 19);
+	for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<uint8_t>(19 + 13 * i);
+	submit(mixed(bytes, pixels, large), "initial", true);
+	verify();
+	std::vector<uint8_t> changed(bytes.size(), 127), smallPattern(pixels.size(), 33);
+	auto original = backend.CreateRecordingGraph();
+	original->ScheduleData(buffer, changed.data(), changed.size(), 0, false)
+		.ScheduleData(largeImage, large.data(), large.size(), 0, false);
+	submit(original, "oversized", true);
+	bytes.swap(changed);
+	verify();
+	submit(mixed(changed, smallPattern, pattern), "pattern", true);
+	bytes.swap(changed);
+	pixels.swap(smallPattern);
+	large.swap(pattern);
+	verify();
+
+	auto const faultText = EnvTextA("CA_VSTAGE_IMAGE_FAULT");
+	if (!faultText.empty())
 	{
-		auto largeImage = image(4096, 4097);
-		std::vector<uint8_t> source(GetImageByteSize(4096, 4097, format), 88);
-		submit("oversized", largeImage, source.data(), source.size(), other, false);
+		auto action = std::stoul(faultText);
+		auto module = GetModuleHandleA("VulkanRenderBackend.dll");
+		auto arm = reinterpret_cast<bool(*)(unsigned)>(GetProcAddress(module, "TestVulkanStagingFault"));
+		auto graph = backend.CreateRecordingGraph();
+		graph->ScheduleData(buffer, changed.data(), changed.size(), 0, false);
+		// Exercise normal page growth before reaching the oversized allocation.
+		if (action <= 2)
+			for (size_t i = 0; i < 96; ++i)
+				graph->ScheduleData(smallImage, smallPattern.data(), smallPattern.size(), 0, false);
+		graph->ScheduleData(largeImage, pattern.data(), pattern.size(), 0, false);
+		if (action > 6 || !action || !arm || !arm(unsigned(action))) throw std::runtime_error("staging fault setup");
+		submit(graph, "injected", false);
+		if (!arm(0)) throw std::runtime_error("staging fault missed");
+		std::cout << "[image-upload] fault=" << action << " hit=1" << std::endl;
+		verify();
 	}
-	submit("null", smallImage, nullptr, pixels.size(), other, false);
-	success("retry", 239);
+	for (std::string_view invalid : {"null", "short", "offset", "overflow"})
+	{
+		auto graph = mixed(changed, smallPattern, pattern);
+		if (invalid == "overflow")
+			graph->ScheduleData(buffer, changed.data(), 4, UINT64_MAX - 2, false);
+		else
+			graph->ScheduleData(smallImage, invalid == "null" ? nullptr : smallPattern.data(),
+				smallPattern.size() - (invalid == "short"), invalid == "offset" ? 4 : 0, false);
+		submit(graph, invalid.data(), false);
+		verify();
+	}
+	std::fill(changed.begin(), changed.end(), 239);
+	for (size_t i = 0; i < smallPattern.size(); ++i) smallPattern[i] = static_cast<uint8_t>(239 + 13 * i);
+	submit(mixed(changed, smallPattern, pattern), "retry", true);
+	bytes.swap(changed);
+	pixels.swap(smallPattern);
+	large.swap(pattern);
+	verify();
 	std::cout << "[image-upload] PASS full buffer and image readbacks" << std::endl;
 }

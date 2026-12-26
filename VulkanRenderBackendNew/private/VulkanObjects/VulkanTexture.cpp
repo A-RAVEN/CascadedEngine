@@ -33,6 +33,8 @@ namespace graphics_backend
 		case ETextureFormat::E_R32G32B32A32_SFLOAT: return vk::Format::eR32G32B32A32Sfloat;
 		case ETextureFormat::E_R8_UNORM: return vk::Format::eR8Unorm;
 		case ETextureFormat::E_R8G8_UNORM: return vk::Format::eR8G8Unorm;
+		case ETextureFormat::E_R16_UNORM: return vk::Format::eR16Unorm;
+		case ETextureFormat::E_R16G16B16A16_UNORM: return vk::Format::eR16G16B16A16Unorm;
 		case ETextureFormat::E_R16_SFLOAT: return vk::Format::eR16Sfloat;
 		case ETextureFormat::E_R32_SFLOAT: return vk::Format::eR32Sfloat;
 		case ETextureFormat::E_R16G16_SFLOAT: return vk::Format::eR16G16Sfloat;

@@ -1,4 +1,5 @@
 #include <GraphSubmissionProbe.h>
+#include <optional>
 #include <VulkanObjects/VulkanWindowHandle.h>
 #include <RenderBackend_Vulkan.h>
 #include <VulkanQueue/QueueContext.h>
@@ -10,7 +11,7 @@ namespace graphics_backend
 	// Reverse of VulkanTexture::ConvertFormat for the formats a swapchain can present.
 	// The backbuffer descriptor must use the ACTUAL swapchain format — hardcoding
 	// B8G8R8A8 breaks when ChooseSurfaceFormat falls back to another format.
-	static ETextureFormat ConvertFromVkFormat(vk::Format format)
+	static std::optional<ETextureFormat> ExactSurfaceFormat(vk::Format format)
 	{
 		switch (format)
 		{
@@ -23,11 +24,7 @@ namespace graphics_backend
 		case vk::Format::eR16G16B16A16Sfloat: return ETextureFormat::E_R16G16B16A16_SFLOAT;
 		case vk::Format::eR32G32B32A32Sfloat: return ETextureFormat::E_R32G32B32A32_SFLOAT;
 		default:
-			// F8a: unknown swapchain format — warn instead of silently reporting a
-			// wrong format; the descriptor keeps the closest approximation.
-			CA_LOG_WARN("VulkanWindowHandle: Unmapped swapchain format {}, backbuffer descriptor approximated as B8G8R8A8_UNORM",
-				vk::to_string(format));
-			return ETextureFormat::E_B8G8R8A8_UNORM;
+			return {};
 		}
 	}
 
@@ -222,9 +219,15 @@ namespace graphics_backend
 
 		// Update backbuffer descriptor — format MUST mirror the actual swapchain format
 		// m_Format (ChooseSurfaceFormat may fall back to availableFormats[0]).
+		auto const actualFormat = ExactSurfaceFormat(m_Format);
+		if (!actualFormat)
+			CA_LOG_WARN("Unmapped swapchain format {}, backbuffer descriptor approximated as B8G8R8A8_UNORM",
+				vk::to_string(m_Format));
+		m_SupportsBackbufferUpload = actualFormat.has_value() &&
+			bool(swapchainInfo.imageUsage & vk::ImageUsageFlagBits::eTransferDst);
 		m_BackbufferDescriptor = GPUTextureDescriptor::Create(
 			m_Extent.width, m_Extent.height,
-			ConvertFromVkFormat(m_Format),
+			actualFormat.value_or(ETextureFormat::E_B8G8R8A8_UNORM),
 			ETextureType::e2D, 1, 1, EMultiSampleCount::e1
 		);
 
