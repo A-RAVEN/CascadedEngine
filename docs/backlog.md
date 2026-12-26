@@ -40,10 +40,6 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 
 **验收**　同构建、同场景重复采集冷启动与稳定运行，分别报告每分钟超过 16.67、50、100 ms 的次数、P95、P99 和最大值，保留最慢帧时间线。用对照实验验证归因，无法复现时记录观察范围。优化后复测真实交互、热重载和双端像素，保持现有同步与诊断覆盖。不能用限帧、关闭面板或扩大预热窗口消除长帧记录。
 
-## [2026-11-30] 资产浏览器无文件选中交互（页面没有，要加需前端另立批）｜editor-asset-browser / imgui-asset-browser（跨 change）
-
-**状态**：待做（`imgui-asset-browser` 对抗审查首轮认定为页面事实：`EditorWeb/src/assets.ts` 全文无 `selected`、唯一 `addEventListener` 是刷新按钮；本批按「前端零改动」边界删掉文件选中判据，ImGui 移植只覆盖折叠/刷新/滚动）。**问题**：点资产条目行没有高亮、没有当前选中项、没有详情区，也没有任何读数能观测「哪一条被选中」，键盘选择同样没有。**为何**：选择语义不是移植能补的——单选还是多选、选中后显示什么、与对象检查器如何联动、选中是否进撤销栈，都要先在前端与协议里定；ImGui 侧点击经 CDP 转发后自然继承页面行为，不需要单独实现。**改法**：`assets.html`/`assets.ts` 加行选中态（样式类 + 状态变量），协议 v1 视需要加 selection 事件（`PROTOCOL.md` 两侧逐字段镜像），ImGui 侧不改转发链。**验收口径**：点文件行后 oracle 能读到选中路径且该行有选中样式、点空白处清除；红态＝今天点文件行后页面与 ImGui 窗两边都没有任何选中读数。**相关**：`EditorWeb/src/assets.ts`、`EditorWeb/assets.html`、`Scripting/Managed/Editor/PROTOCOL.md`、`openspec/changes/archive/2026-11-30-imgui-asset-browser/tasks.md` 修订记录第 1 条。
-
 ## [2026-11-30] ImGui 中文字形只覆盖常用简体 + 资产浏览器 5 字，其它生僻字缺字形｜IMGUIContext（跨 change）
 
 **状态**：待做（不是缺陷，是范围限制；`imgui-asset-browser` 4.2 首抓实测标签页标题渲成「资产?览器」，已按整词补 `AddText("资产浏览器")` 5 码点修复本窗标题）。**问题**：`IMGUIContext.cpp` 的中文字形范围 = `GetGlyphRangesChineseSimplifiedCommon()`（常用简体约 2500 字）+ 资产浏览器 5 个码点，13 号字合并进默认图集；此后任何界面中文文本含常用范围外的字都会渲成「?」（「浏」就在常用范围外，靠单独补的 5 码点才显示）。**为何**：整块换 `GetGlyphRangesChineseFull()` 会撑爆 2048 图集（体积与上传尺寸都不可接受），所以当时按需补字。**改法**：建立一份「界面字表」按需 `AddText`（沿用现机制、可增量），或按运行时文本动态合并字形，或改用动态字体图集；改哪种都要把字号与图集体积实测记进证据。**验收口径**：对一份界面用字清单逐字断言图集里有 glyph（或渲染后不是「?」形）；红态＝把未登记的生僻字当窗标题时标题渲成「?」（4.2 首抓即现场）。**相关**：`IMGUIContext/IMGUIContext.cpp`（`CASCADED_IMGUI_CJK_FONT` 段与 `AddText("资产浏览器")`）、`openspec/changes/archive/2026-11-30-imgui-asset-browser/evidence/4.2-核对记录.md` 的「字形问题已修复」节。
@@ -121,18 +117,9 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 
 ---
 
-## [2026-10-15] 纹理视图与 subresource 的 4 条潜伏项（fix-imgui-font-whitebox 收尾记录）｜`fix-imgui-font-whitebox`
+## [2026-10-15] 纹理视图与 subresource 的 4 条潜伏项（已迁入 `fix-vulkan-3d-and-subresource-views`）｜`fix-imgui-font-whitebox`
 
-**状态：未修（该 change 收尾节原话：「非阻塞 latent 改进项（non-regression，列作记录，均未触达、可后续单独改）」）**
-
-**问题**（四条，逐字摘该 change 收尾）：
-1. `GetTextureView(handle, view)` 仅 External 纹理 honor swizzle；graph-local/Internal 注册 handle 仍走 identity `resource->imageView`（丢弃 swizzle）→ 将来 Internal 单通道采样不会 swizzle。
-2. `VulkanTexture.cpp:240,247` 的 `baseMip` / `baseLayer` 未 clamp（只有 `mipCount`/`layerCount` 做了 0/~0u clamp）→ 潜伏 `VUID-01718/06725`。
-3. identity 短路返回全范围 `m_ImageView`，忽略携带的 subresource range（与既有行为一致，未触发）。
-4. 审查侧引用的 VUID 编号有差异（01762 vs 12397，format-must-match-image）——非代码缺陷。
-
-**验收口径**：Internal 纹理传 swizzle 时采样结果与 External 一致；`baseMip/baseLayer` 越界输入被 clamp 且不再出 `VUID-01718/06725`；双端 8 测试 `exit 0`。
-**相关**：`VulkanRenderBackendNew/private/VulkanObjects/VulkanTexture.cpp`、`VulkanRenderBackendNew/private/VulkanObjects/VulkanGraphLocalResourceManager.*`、`openspec/changes/fix-imgui-font-whitebox/tasks.md`（收尾节）。
+**状态**：已立项迁入 `openspec/changes/fix-vulkan-3d-and-subresource-views/tasks.md`（与 Vulkan 3D 体纹理缺口合并整治，具体改法与验收以该 change 为准）。**相关**：`VulkanRenderBackendNew/private/VulkanObjects/VulkanTexture.cpp`、`VulkanRenderBackendNew/private/GPUGraph/VulkanGraphLocalResourceManager.cpp`、`openspec/changes/fix-vulkan-3d-and-subresource-views/tasks.md`。
 
 ---
 
@@ -159,6 +146,10 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 ---
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
+
+## [2026-12-05] 资产浏览器文件选中与详情交互已落地｜`asset-browser-v2`（2026-12-26 复核移区）
+
+`EditorWeb/src/assets.ts` 已实现行选中态（`data-selected="1"`）、按需详情区 `#asset-details`、路径搜索/过滤与 `shader-module` 展开。归档见 `openspec/changes/archive/2026-12-05-asset-browser-v2/`。
 
 ## [2026-12-06] C# 反向 void 回调的异常可在当次原生调用收到
 
