@@ -14280,6 +14280,11 @@ void TestCSharpWindowCallbacks(TestContext& ctx)
 	phase("delivery-dispose");
 	if (systemA.TriggerScroll(windowA.get(), 1, 1) || systemA.TriggerChar(windowA.get(), 67))
 		throw std::runtime_error("E_DELIVERY_DISPOSE");
+	systemA.duringUpdate = [&]() { raise(); raise(); raise(); };
+	phase("delivery-text");
+	systemA.duringUpdate = {};
+	if (systemA.TriggerScroll(windowA.get(), 1, 1))
+		throw std::runtime_error("E_DELIVERY_TEXT_UNREGISTER");
 
 	// 重绑：同一对 (编号, 实例名) 换成第二份实现，托管 EnsureBound 会 Dispose 旧表面对象
 	auto windowB = systemB.NewWindow(640, 480, "Callback Probe Window", true, true, true, false).lock();
@@ -15717,6 +15722,23 @@ void TestReverseVoidCallback(TestContext& ctx)
 	second->OnFrame();
 	if (ReadProbeValue(readings, "tick") != "2")
 		throw std::runtime_error("Expected both managed callbacks to complete after recovery");
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "throw-unreadable");
+	caught = false;
+	try { second->OnFrame(); }
+	catch (cascaded_reverse::ReverseBindingError const& error)
+	{
+		std::string message = error.what();
+		caught = error.Code() == 1012 && message.find("OnFrame") != std::string::npos
+			&& message.find("UnreadableProbeException: exception message unavailable") != std::string::npos;
+	}
+	SetEnvA("CASCADED_IMGUI_DOCKING_PROBE_MODE", "marker");
+	if (!caught)
+		throw std::runtime_error("Missing 1012/OnFrame for exception with throwing Message");
+	setup.ui->OnFrame();
+	second->OnFrame();
+	if (ReadProbeValue(readings, "tick") != "4")
+		throw std::runtime_error("Missing recovery after unreadable exception");
+	std::cout << "[reverse-text] 1012 OnFrame and both recovered" << std::endl;
 	table->ReleaseImpl(secondHandle);
 }
 

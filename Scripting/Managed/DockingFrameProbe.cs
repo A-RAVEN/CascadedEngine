@@ -77,6 +77,8 @@ namespace Scripting.Managed
             {
                 if (Environment.GetEnvironmentVariable(ModeVariable) == "throw-void")
                     throw new InvalidOperationException("reverse-void sentinel");
+                if (Environment.GetEnvironmentVariable(ModeVariable) == "throw-unreadable")
+                    throw new UnreadableProbeException();
                 ++s_onFrameTicks;
                 Write("tick", s_onFrameTicks);
                 AppendTrace(s_onFrameTicks);

@@ -7121,6 +7121,18 @@ namespace bindemit
         return 0;
     }
 
+    // Accessing Exception.Message may invoke arbitrary user code. Never
+    // format the secondary failure through another virtual call.
+    constexpr char managedFailureFormatter[] = R"CS(
+        private static string DescribeFailure(Exception error)
+        {
+            string type = error.GetType().Name;
+            try { return type + ": " + error.Message; }
+            catch (Exception) { return type + ": exception message unavailable"; }
+        }
+
+)CS";
+
     int emitReverseProducts(InterfaceShape const& shape, CallIndex& calls, MethodLock const& methodLock,
                             std::map<std::string, InterfaceShape const*> const& reverseByOwner,
                             std::set<std::string> const& reverseKnown,
@@ -7892,6 +7904,7 @@ namespace bindemit
         cs += "            return StateOf(target).BorrowHandle;\n        }\n";
         cs += "        internal static void SetBorrowHandle(" + baseName + " target, ulong handle)\n        {\n";
         cs += "            if (target != null) { StateOf(target).BorrowHandle = handle; }\n        }\n";
+        cs += managedFailureFormatter;
         cs += "        private static void SetLastError(" + baseName + " target, string text)\n        {\n";
         cs += "            if (target != null) { StateOf(target).LastError = text; }\n        }\n\n";
         cs += "        // 反向函数表（第五类形状：一张函数表 + 一个不透明 user）。槽顺序就是 CreateImpl 的参数顺序。\n";
@@ -7997,7 +8010,7 @@ namespace bindemit
                       joinWith(reverseCsCallArgs(plan), ", ") + ");\n";
                 cs += "                SetLastError(target, string.Empty);\n            }\n";
                 cs += "            catch (Exception ex)\n            {\n";
-                cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n            }\n";
+                cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n            }\n";
                 cs += "        }\n\n";
                 continue;
             }
@@ -8023,7 +8036,7 @@ namespace bindemit
                     cs += "                return result;\n";
                 }
                 cs += "            }\n            catch (Exception ex)\n            {\n";
-                cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
+                cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n";
                 if (std::string(plan.retScalar->canonical) == "bool")
                 {
                     cs += "                return 0;\n";
@@ -8046,7 +8059,7 @@ namespace bindemit
                 cs += "                StateOf(target).StringBuffer = Encoding.UTF8.GetBytes(result ?? string.Empty);\n";
                 cs += "                return (ulong)StateOf(target).StringBuffer.Length;\n            }\n";
                 cs += "            catch (Exception ex)\n            {\n";
-                cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
+                cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n";
                 cs += "                return ulong.MaxValue;\n            }\n        }\n\n";
                 cs += "        [UnmanagedCallersOnly]\n";
                 cs += "        static ulong OnCopy" + method.abiName + "(void* user, byte* destination, ulong capacity)\n        {\n";
@@ -8060,7 +8073,7 @@ namespace bindemit
                 cs += "                    return ulong.MaxValue;\n                }\n";
                 cs += "                fixed (byte* source = bytes) { Buffer.MemoryCopy(source, destination, (long)capacity, (long)length); }\n";
                 cs += "                return length;\n            }\n            catch (Exception ex)\n            {\n";
-                cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
+                cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n";
                 cs += "                return ulong.MaxValue;\n            }\n        }\n\n";
                 continue;
             }
@@ -8073,7 +8086,7 @@ namespace bindemit
                 cs += "                StateOf(target).Serialized = target." + method.name + "();\n";
                 cs += "                return StateOf(target).Serialized == null ? 0UL : (ulong)StateOf(target).Serialized.Length;\n";
                 cs += "            }\n            catch (Exception ex)\n            {\n";
-                cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
+                cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n";
                 cs += "                return ulong.MaxValue;\n            }\n        }\n\n";
                 cs += "        [UnmanagedCallersOnly]\n";
                 cs += "        static ulong On" + method.abiName + "Copy(void* user, void* destination, ulong capacity)\n        {\n";
@@ -8087,7 +8100,7 @@ namespace bindemit
                 cs += "                    return ulong.MaxValue;\n                }\n";
                 cs += "                fixed (byte* source = bytes) { Buffer.MemoryCopy(source, destination, (long)capacity, (long)length); }\n";
                 cs += "                return length;\n            }\n            catch (Exception ex)\n            {\n";
-                cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
+                cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n";
                 cs += "                return ulong.MaxValue;\n            }\n        }\n\n";
                 continue;
             }
@@ -8112,7 +8125,7 @@ namespace bindemit
                   "Bindings.SetBorrowHandle(result, resourceHandle);\n";
             cs += "                return (void*)native;\n";
             cs += "            }\n            catch (Exception ex)\n            {\n";
-            cs += "                SetLastError(TargetSafe(user), ex.GetType().Name + \": \" + ex.Message);\n";
+            cs += "                SetLastError(TargetSafe(user), DescribeFailure(ex));\n";
             cs += "                return null;\n            }\n        }\n\n";
         }
         // 失败时给"实现对象"写错误文本：user 解不出来时静默（C++ 侧会按空文本处理）。
@@ -11705,7 +11718,9 @@ namespace bindemit
             // 槽的键是 self：错误码只对"这次调用的那个实例"有意义。
             cpp += "static " + linear + "ErrorSlot* " + linear + "_findErrorLocked(void const* self);\n";
             cpp += "static void " + linear + "_clearError(void const* self);\n";
-            cpp += "static void " + linear + "_setError(void const* self, int32_t code, char const* text);\n";
+            const std::string setErrorDecl = "static void " + linear + "_setError(void const* self, int32_t code, " +
+                (hasCallbacks ? "std::string_view text)" : "char const* text)");
+            cpp += setErrorDecl + ";\n";
             cpp += "static int32_t " + linear + "_readErrorCode(void* self);\n";
             cpp += "static void " + linear + "_readErrorText(void* self, char* dst, uint64_t cap);\n";
             cpp += "static uint64_t " + linear + "_registerStrongHandle(void const* owner, std::shared_ptr<void> object, char const* targetType);\n";
@@ -11766,7 +11781,7 @@ namespace bindemit
             // 句柄 = 低 <INDEX> 位序号 + 高 <GEN> 位代际（位数在 2.9 变成参数，这里先用默认 48/16）。
             // `Release` 让代际进位 ⇒ 旧句柄立刻失效；失效时置错误码 1001 并留一条文本。
             // ---- 错误状态：按 self 分槽（任务 5.10 / design D11）----
-            // 每个槽一个自述文本（最多 255 字节 + NUL），`text` 里永远留一个 NUL。
+            // 普通错误槽为 255 字节加终止符。含回调的接口保留变长文本，按 C 字符串传递时转义。
             // 成功路径不保留访问过的地址。清除时用尾项补位，槽地址永不逃逸出锁。
             cpp += "static " + linear + "ErrorSlot* " + linear + "_findErrorLocked(void const* self)\n{\n";
             cpp += "    for (auto& slot : " + linear + "_errorSlots)\n    {\n";
@@ -11778,13 +11793,13 @@ namespace bindemit
             cpp += "        auto& errors = " + linear + "_errorSlots;\n";
             cpp += "        if (slot != &errors.back()) { *slot = errors.back(); }\n";
             cpp += "        errors.pop_back();\n    }\n}\n";
-            cpp += "static void " + linear + "_setError(void const* self, int32_t code, char const* text)\n{\n";
+            cpp += setErrorDecl + "\n{\n";
             cpp += "    std::lock_guard<std::recursive_mutex> guard(" + linear + "_errorMutex);\n";
             cpp += "    auto* existing = " + linear + "_findErrorLocked(self);\n";
             cpp += "    auto& slot = existing ? *existing : " + linear + "_errorSlots.emplace_back();\n";
             cpp += "    slot.self = self;\n";
             if (hasCallbacks)
-                cpp += "    slot.code = code;\n    slot.text = text ? text : \"\";\n}\n";
+                cpp += "    slot.code = code;\n    slot.text = cacore::codegen::BindingCallbackState::EncodeError(text);\n}\n";
             else
             {
             cpp += "    slot.code = code;\n    slot.text[0] = 0;\n";
@@ -12082,7 +12097,7 @@ namespace bindemit
                     cs += "                byte[] bytes = new byte[size];\n";
                     cs += "                fixed (byte* buffer = bytes) LastErrorText(self, buffer, (ulong)size);\n";
                     cs += "                int end = Array.IndexOf(bytes, (byte)0);\n";
-                    cs += "                if (end >= 0 && end < size - 1) return System.Text.Encoding.UTF8.GetString(bytes, 0, end);\n";
+                    cs += "                if (end >= 0 && end < size - 1) return System.Text.Encoding.UTF8.GetString(bytes, 0, end).Replace(\"\\u001b0\", \"\\0\").Replace(\"\\u001b1\", \"\\u001b\");\n";
                     cs += "            }\n";
                 }
                 else
@@ -13169,6 +13184,7 @@ namespace bindemit
                     cs += "        public int ThreadId;\n        public int Depth;\n        public string Method;\n    }\n\n";
                     cs += "    /// <summary>原生函数指针落到这里：非注册线程拒绝进入用户委托，异常就地捕获后写错误槽。</summary>\n";
                     cs += "    internal static unsafe class " + shape.name + "Callbacks\n    {\n";
+                    cs += managedFailureFormatter;
                     for (CallbackMethod const& callback : callbackMethods)
                     {
                         const CallbackShape& callbackShape = callback.info.shape;
@@ -13230,7 +13246,7 @@ namespace bindemit
                         cs += "            }\n            catch (Exception ex)\n            {\n";
                         cs += "                " + shape.name + "Bindings.ReportCallbackErrorText(state.Self, " +
                               shape.name +
-                              "Bindings.ERROR_CALLBACK_EXCEPTION, ex.GetType().Name + \": \" + ex.Message);\n";
+                              "Bindings.ERROR_CALLBACK_EXCEPTION, DescribeFailure(ex));\n";
                         cs += "            }\n";
                         cs += "            finally\n            {\n                --state.Depth;\n";
                         for (std::string const& scope : borrowScopes)

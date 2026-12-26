@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -102,6 +103,21 @@ namespace cacore::codegen
             --entries.at(token).depth;
         }
 
+        // LastErrorText is a NUL-terminated UTF-8 ABI. Quote its two control
+        // bytes before publication, for native and managed diagnostics alike.
+        static std::string EncodeError(std::string_view message)
+        {
+            std::string encoded;
+            encoded.reserve(message.size());
+            for (char c : message)
+            {
+                if (!c) encoded += "\0330";
+                else if (c == '\033') encoded += "\0331";
+                else encoded += c;
+            }
+            return encoded;
+        }
+
         // A worker may report an error, but only the installing thread can take it.
         void Report(void const* self, int32_t code, char const* text, size_t length)
         {
@@ -122,7 +138,7 @@ namespace cacore::codegen
             std::lock_guard guard(mutex);
             auto it = pending.find(self);
             if (it == pending.end() || it->second.owner != std::this_thread::get_id()) return false;
-            publish(self, it->second.code, it->second.message.c_str());
+            publish(self, it->second.code, it->second.message);
             pending.erase(it);
             return true;
         }

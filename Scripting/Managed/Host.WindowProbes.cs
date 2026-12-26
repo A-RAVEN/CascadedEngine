@@ -4,6 +4,11 @@ using Scripting.Generated.Bindings.Cawindow;
 
 namespace Scripting.Managed
 {
+    internal sealed class UnreadableProbeException : Exception
+    {
+        public override string Message => throw new InvalidOperationException("secondary failure");
+    }
+
     public static unsafe partial class Host
     {
         // Only the explicit test driver can create self-test windows or inject failures.
@@ -267,6 +272,30 @@ namespace Scripting.Managed
                     errorSurface.UpdateSystem();
                     if (!nestedErrorCaught) throw new InvalidOperationException("Nested error was not delivered");
                     break;
+                case "delivery-text":
+                {
+                    const string embedded = "前\0后\u001b0中\u001b1末\0尾";
+                    int calls = 0;
+                    s_system.SetScrollCallback((_, _, _) =>
+                    {
+                        ++calls;
+                        if (calls == 1) throw new InvalidOperationException(embedded);
+                        if (calls == 2) throw new UnreadableProbeException();
+                        throw new InvalidOperationException(ErrorText(calls));
+                    });
+                    s_system.UpdateSystem();
+                    string expected = "InvalidOperationException: " + embedded +
+                        "\nUnreadableProbeException: exception message unavailable\nInvalidOperationException: " +
+                        ErrorText(3) + "（错误码 1003）";
+                    bool exact = false;
+                    try { s_system.GetMonitorCount(); }
+                    catch (IWindowSystemException ex) when (ex.Code == 1003) { exact = ex.Message == expected; }
+                    if (calls != 3 || !exact || s_system.GetWindowCount() <= 0)
+                        throw new InvalidOperationException("Callback diagnostic transport or recovery failed");
+                    s_system.SetScrollCallback(null);
+                    LogLine("[callback-text] embedded NUL, escape, throwing Message and next call verified");
+                    break;
+                }
                 case "delivery-dispose":
                     Expect(() => errorSurface.Dispose(), 8, 8);
                     if (!errorSurface.Disposed || IWindowSystemCallbackSlot.LiveKeepAliveCount != errorBaseline - 2)
