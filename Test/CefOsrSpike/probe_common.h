@@ -59,6 +59,12 @@ struct Config {
     VulkanStrategy vulkanStrategy = VulkanStrategy::Reopen;
     std::string page = "test";  // test | assets
     bool staticPage = false;
+    bool controlled = false;
+    std::string fault;
+    bool TracePage() const {
+        return mode == Mode::Run && page == "test" && !staticPage &&
+               (backend != Backend::Info || gate == Gate::NoSharedTexture || gate == Gate::CacheHandle);
+    }
     uint32_t frames = kMinSamples;
     uint32_t timeoutSeconds = 0;  // 0 = 由帧数推导
     uint32_t lifecycleCreateDestroy = 20;

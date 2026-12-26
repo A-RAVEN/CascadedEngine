@@ -157,6 +157,12 @@ bool GpuContext::CreateD3D12Device(std::string& error) {
         error = "D3D12CreateDevice 失败：" + HResultString(hr);
         return false;
     }
+    const LUID id = d3d12_device_->GetAdapterLuid();
+    if (id.LowPart != engine.luid.LowPart || id.HighPart != engine.luid.HighPart) {
+        error = "D3D12 device LUID does not match selected DXGI adapter";
+        return false;
+    }
+    Log("DEVICE d3d12 vendor=%u device=%u luid=%s", engine.vendorId, engine.deviceId, engine.LuidText().c_str());
     Log("[D3D12] 设备创建成功（引擎适配器 #%d）", engine_index_);
     return true;
 }
@@ -262,6 +268,23 @@ bool GpuContext::QueryDisplayRefreshRate(uint32_t& refreshHz, std::wstring& outp
         Log("[显示器] GetDisplayModeList 没有读到刷新率（可能没有输出设备）");
     }
     return refreshHz > 0;
+}
+
+const AdapterInfo* GpuContext::SharedOwner(HANDLE handle, std::string& error) const {
+    Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
+    LUID owner{};
+    HRESULT hr = factory_.As(&factory);
+    if (SUCCEEDED(hr)) hr = factory->GetSharedResourceAdapterLuid(handle, &owner);
+    if (FAILED(hr)) {
+        error = "GetSharedResourceAdapterLuid: " + HResultString(hr);
+        return nullptr;
+    }
+    for (const auto& adapter : adapters_) {
+        if (adapter.luid.LowPart == owner.LowPart && adapter.luid.HighPart == owner.HighPart)
+            return &adapter;
+    }
+    error = "unknown DXGI adapter for CEF shared resource";
+    return nullptr;
 }
 
 bool GpuContext::OpenCefTexture(HANDLE handle, Microsoft::WRL::ComPtr<ID3D11Texture2D>& texture,

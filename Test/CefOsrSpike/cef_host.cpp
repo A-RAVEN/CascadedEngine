@@ -118,6 +118,11 @@ void CefHost::OnBeforeCommandLineProcessing(const CefString& process_type,
 
 void CefHost::OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) {
     AppendGpuSwitches(command_line);
+    if (command_line && command_line->GetSwitchValue("type").ToString() == "gpu-process") {
+        // GPU launches arrive on the CEF IO thread. Do not retain the callback object.
+        consumer_.RecordGpuLaunch(command_line->GetSwitchValue("gpu-vendor-id").ToString(),
+                                  command_line->GetSwitchValue("gpu-device-id").ToString());
+    }
 }
 
 CefRefPtr<CefBrowserProcessHandler> CefHost::GetBrowserProcessHandler() {
@@ -174,7 +179,7 @@ bool CefHost::GetScreenInfo(CefRefPtr<CefBrowser> browser, CefScreenInfo& screen
 
 void CefHost::OnPaint(CefRefPtr<CefBrowser> browser, PaintElementType type, const RectList& dirtyRects,
                       const void* buffer, int width, int height) {
-    if (type != PET_VIEW || buffer == nullptr || width <= 0 || height <= 0) {
+    if (type != PET_VIEW) {
         return;
     }
     consumer_.OnPaint(buffer, width, height);
@@ -188,6 +193,10 @@ void CefHost::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType
     consumer_.OnAcceleratedPaint(static_cast<int>(info.format), info.shared_texture_handle,
                                  static_cast<uint32_t>(info.extra.coded_size.width),
                                  static_cast<uint32_t>(info.extra.coded_size.height));
+    if (auto ticket = consumer_.TakeAck(); ticket && !consumer_.done()) {
+        Log("ACK ticket=%u", *ticket);
+        browser->GetMainFrame()->ExecuteJavaScript("window.spikeAck(" + std::to_string(*ticket) + ")", "", 0);
+    }
 }
 
 void CefHost::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
@@ -240,6 +249,14 @@ void CefHost::OnLoadError(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fra
 
 bool CefHost::OnConsoleMessage(CefRefPtr<CefBrowser> browser, cef_log_severity_t level, const CefString& message,
                                const CefString& source, int line) {
+    const auto text = message.ToString();
+    if (text.rfind("OSR ", 0) == 0 && config_.TracePage()) {
+        Log("%s", text.c_str());
+        consumer_.Message(text);
+        if (config_.controlled && text.rfind("OSR ready ", 0) == 0)
+            browser->GetHost()->Invalidate(PET_VIEW);
+        return true;
+    }
     Log("[CEF] console level=%d %s（%s:%d）", static_cast<int>(level), message.ToString().c_str(),
         source.ToString().c_str(), line);
     return false;

@@ -86,6 +86,20 @@ bool ParseConfig(int argc, wchar_t** argv, Config& config, std::string& error) {
             }
             continue;
         }
+        if (argument == L"--controlled") {
+            config.controlled = true;
+            continue;
+        }
+        if (argument == L"--fault") {
+            std::wstring input;
+            if (!requireValue(i, argument, input)) return false;
+            config.fault = WideToUtf8(input);
+            if (input != L"corner" && input != L"stale" && input != L"missing" && input != L"band") {
+                error = "expected --fault corner|stale|missing|band";
+                return false;
+            }
+            continue;
+        }
         if (argument == L"--gate") {
             std::wstring value;
             if (!requireValue(i, argument, value)) {
@@ -237,6 +251,12 @@ bool ParseConfig(int argc, wchar_t** argv, Config& config, std::string& error) {
         return false;
     }
 
+    if ((config.controlled || !config.fault.empty() || config.gate == Gate::CacheHandle) &&
+        (!config.TracePage() || (config.gate != Gate::None && config.gate != Gate::CacheHandle) ||
+         (!config.fault.empty() && config.gate != Gate::None))) {
+        error = "frame validation controls require the dynamic test page and one accelerated path";
+        return false;
+    }
     if (config.cefRoot.empty()) {
         error = "CEF 根目录为空（exe 不在 out/cef-spike/bin 下时请用 --cef-root 指定）";
         return false;
@@ -262,6 +282,8 @@ void PrintUsage() {
         "  --mode run|lifecycle|compare       run=加速/CPU 帧通路；lifecycle=6.1；compare=6.2\n"
         "  --page test|assets                 测试页（默认 test）\n"
         "  --static                           测试页静态帧（?static=1）\n"
+        "  --controlled                       page waits for source acknowledgment (no performance verdict)\n"
+        "  --fault corner|stale|missing|band   isolated observation fault (expect failure)\n"
         "  --frames N                         目标回调/OnPaint 帧数（默认 120，spec 下限）\n"
         "  --vulkan-strategy reopen|pooled    Vulkan 导入策略（4.1 对照）\n"
         "  --timeout-seconds N                探针整体超时（默认按帧数推导；工程取值，非判据）\n"
@@ -506,6 +528,8 @@ std::wstring PageUrl(const Config& config) {
     std::wstring url = PathToFileUrl(PagePath(config));
     if (config.page == "test" && (config.staticPage || config.mode == Mode::Compare)) {
         url += L"?static=1";
+    } else if (config.TracePage()) {
+        url += config.controlled ? L"?spike=controlled" : L"?spike=continuous";
     }
     return url;
 }

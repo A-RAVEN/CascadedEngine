@@ -5,9 +5,7 @@
 本能力是 CEF 加速离屏渲染探针的验收规范，由 `cef-accelerated-osr-spike` 实测钉死并随该 change 归档：规定探针经 windowless 加速离屏取自真实时的帧形态读数、D3D12 直开共享句柄与 Vulkan 导入外部内存两条每帧拷贝通路、CEF 与引擎的适配器一致性、以配置帧率间隔预算为锚的性能判据，以及生命周期、前端回归与运行时落位的判据。探针源码在 `Test/CefOsrSpike/`（根 `CMakeLists.txt` 用 `option(CEF_OSR_SPIKE ... OFF)` 门控，默认不进构建），CEF 运行时落位 `out/cef-spike/` 与产品 bin 隔离；验证口径是 headless 结构化读数（写死采样点、页内帧计数器、p95 分布）加自检门控红态。产品化集成——接入引擎渲染后端、输入转发、多面板并发——**不在本能力内**，由后续产品化 change 另立规范。
 
 > 通用约定：① 测试页 = design D1a 定义的动态页（底色 #0000FF、四角写死色块 左上#FF0000/右上#00FF00/左下#FFFF00/右下#FF00FF、rAF 动画色带 + 页内帧计数器）；采样点 = 中心 + 四角块中心共 5 点（写死）。② 帧率锚 = 探针显式设置的 `windowless_frame_rate`（默认 60，出处：本机显示器实测刷新率 + Vuplex 默认目标 60fps；帧间隔预算 = 1000ms ÷ 该值）。③ 所有 p95 判据的最小样本数 = 120 帧（60fps × 2 秒，由帧率锚算出；样本不足判红）。④ 「自检门控」= 探针实现的命令行开关，tasks 1.1 逐一点名。
-
 ## Requirements
-
 ### Requirement: CEF 宿主必须经加速离屏拿到实时帧并实测帧形态
 
 探针 MUST 以 windowless + `shared_texture_enabled=1` 建 CEF 浏览器（Alloy 风格），MUST 显式设置 `windowless_frame_rate`（不设则 CEF 默认 30，见 design D5 的源码依据），MUST 在 `OnAcceleratedPaint` 回调内实测并记录：`info.format`、`shared_texture_handle` 值、`ID3D11Texture2D::GetDesc()` 的格式/尺寸/`MiscFlags`（`D3D11_RESOURCE_MISC_SHARED_NTHANDLE` 是否置位）、`QueryInterface(IDXGIKeyedMutex)` 结果。帧消费 MUST 遵守回调内契约：打开→拷贝→等完成全部在回调返回前做完，MUST NOT 缓存句柄跨帧使用。
@@ -101,3 +99,27 @@ MUST 用 `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT` 导入：`vkGetMemor
 
 - **WHEN** CEF 运行时落位完成
 - **THEN** `out/cef-spike/` MUST 含 libcef.dll/Resources/locales/LICENSE.txt（逐条 Test-Path）；产品 bin 目录 MUST NOT 出现 `vulkan-1.dll`/`d3dcompiler_47.dll` 新增；现有 run-all MUST 仍全绿
+
+### Requirement: 加速探针逐回调核对并保留分母
+
+独立探针 MUST 以与读回结果无关的页面阶段界定采样，保留每次回调和关联证据，逐帧核验页面预期。无法可靠关联时不得判为一致。
+
+#### Scenario: 首帧错误
+
+- **WHEN** 测量已开始，首个回调仅一个角颜色不符，随后 120 次正确
+- **THEN** 分母为 121，失败为 1，保留原始帧及耗时，不能报告百分百一致
+
+#### Scenario: 重复帧
+
+- **WHEN** 页面已更新而回读短时重复，或页面尚未更新且内容合法重复
+- **THEN** 按发布与回调关联区分，前者检出旧图，后者按实际预期核对，长期缓存反例继续失败
+
+#### Scenario: 计数与计时
+
+- **WHEN** 连续测量两个加速路径的本地动态页
+- **THEN** 各自至少 120 个真实回调，五点与色带全部一致方能宣称通过。N 个回调有 N−1 个相邻间隔，按原预算分别复核间隔和回调内耗时，受控单帧测量不替代连续测量
+
+#### Scenario: 独立发布和回调交付
+
+- **WHEN** 探针验证连续动态页面
+- **THEN** 应从该回调独立的源数据关联唯一页面发布，另行核对待测后端读回，不从目标条码或通知时刻反推期望。关联缺失、冲突与失败计入分母，不能从回调交付一致推断 JS 最新状态或每次发布均送达。

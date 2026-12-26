@@ -29,7 +29,9 @@ find_package(CEF REQUIRED)
 # 受 BUILD_SHARED_LIBS 控制。产品的模块目标可能把 BUILD_SHARED_LIBS 设成 ON（本次实测 wrapper 被
 # 编成了 libcef_dll_wrapper.dll 并因不链 libcef 而 LNK1120）；wrapper 必须显式做静态库。
 set(BUILD_SHARED_LIBS OFF)
-add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/libcef_dll_wrapper")
+if(NOT TARGET libcef_dll_wrapper)
+  add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/libcef_dll_wrapper")
+endif()
 
 set(Source_List
     main.cpp
@@ -38,6 +40,7 @@ set(Source_List
     gpu.cpp
     cef_host.cpp
     frame_consumer.cpp
+    frame_audit.cpp
     d3d12_copy.cpp
     vulkan_copy.cpp
     png_wic.cpp
@@ -49,6 +52,7 @@ set(Header_List
     gpu.h
     cef_host.h
     frame_consumer.h
+    frame_audit.h
     d3d12_copy.h
     vulkan_copy.h
     png_wic.h
@@ -64,7 +68,8 @@ set_property(TARGET ${PROJECT_NAME} PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 # /DEF 文件不在 LINK_FLAGS 的依赖里；显式登记，改导出定义时 Ninja 才会重链。
 set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/probe_exports.def")
+    "${CMAKE_CURRENT_SOURCE_DIR}/probe_exports.def"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/test-page.html")
 
 # 探针 exe 落 out/cef-spike/bin/，CEF 运行库落 out/cef-spike/ 根（见 stage-cef-runtime.ps1 的说明）。
 set_target_properties(${PROJECT_NAME} PROPERTIES

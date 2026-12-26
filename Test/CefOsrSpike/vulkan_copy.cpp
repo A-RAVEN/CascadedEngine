@@ -135,14 +135,11 @@ bool VulkanCopier::Initialize(const AdapterInfo& engineAdapter, std::string& err
             VK_VERSION_MINOR(properties.apiVersion), VK_VERSION_PATCH(properties.apiVersion),
             idProperties.deviceLUIDValid ? 1 : 0);
 
-        bool sameAdapter = false;
-        if (idProperties.deviceLUIDValid) {
-            sameAdapter = std::memcmp(idProperties.deviceLUID, &engineAdapter.luid, VK_LUID_SIZE) == 0;
-        } else {
-            sameAdapter = properties.vendorID == engineAdapter.vendorId &&
-                          properties.deviceID == engineAdapter.deviceId;
-        }
-        if (!sameAdapter) {
+        // Several GPUs can have the same PCI IDs. Keep searching if identity
+        // cannot be established, including when a later device has a valid LUID.
+        if (!idProperties.deviceLUIDValid ||
+            std::memcmp(idProperties.deviceLUID, &engineAdapter.luid, VK_LUID_SIZE) != 0 ||
+            properties.vendorID != engineAdapter.vendorId || properties.deviceID != engineAdapter.deviceId) {
             continue;
         }
 
@@ -185,6 +182,8 @@ bool VulkanCopier::Initialize(const AdapterInfo& engineAdapter, std::string& err
             continue;
         }
 
+        Log("DEVICE vulkan vendor=%u device=%u luid=%s", properties.vendorID, properties.deviceID,
+            engineAdapter.LuidText().c_str());
         physicalDevice_ = physical;
         queueFamily_ = selectedFamily;
         deviceName_ = properties.deviceName;
@@ -193,7 +192,7 @@ bool VulkanCopier::Initialize(const AdapterInfo& engineAdapter, std::string& err
     }
 
     if (!found) {
-        error = "Vulkan 探针：找不到与引擎适配器同 vendor/device 且支持 VK_KHR_external_memory_win32 的物理设备"
+        error = "Vulkan 探针：找不到与引擎适配器同 LUID、vendor/device 且支持 VK_KHR_external_memory_win32 的物理设备"
                 "（引擎 vendor=0x" +
                 HResultString(static_cast<HRESULT>(engineAdapter.vendorId)).substr(2) + " device=0x" +
                 HResultString(static_cast<HRESULT>(engineAdapter.deviceId)).substr(2) + "）";

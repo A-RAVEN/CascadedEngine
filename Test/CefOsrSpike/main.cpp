@@ -105,29 +105,6 @@ int RunMultiMipGate(Config& config) {
     return 0;
 }
 
-int RunWrongGpuGate(Config& config) {
-    std::string error;
-    GpuContext gpu;
-    if (!gpu.Initialize(Backend::Info, error)) {
-        return Fatal("wrong-gpu-id 门控初始化 GPU 失败：" + error);
-    }
-    const AdapterInfo& engine = gpu.engine_adapter();
-    config.gpuIdsSet = true;
-    config.gpuVendorId = engine.vendorId;
-    config.gpuDeviceId = engine.deviceId ^ 1u;
-    Log("[2.1] 引擎适配器：vendor=0x%04X device=0x%04X LUID=%s", engine.vendorId, engine.deviceId,
-        engine.LuidText().c_str());
-    Log("[2.1] 门控 wrong-gpu-id：故意传给 CEF 的 device id=0x%04X（错误值）", config.gpuDeviceId);
-    if (config.gpuDeviceId == engine.deviceId) {
-        Log("[2.1] 门控 wrong-gpu-id：错误值意外等于引擎值，无法构造红态");
-        return 1;
-    }
-    Log("[错误] 适配器检查：两侧 device id 不等（引擎=0x%04X，CEF 将收到=0x%04X）——启动期显式报错，不继续出黑图",
-        engine.deviceId, config.gpuDeviceId);
-    Log("[2.1] 门控 wrong-gpu-id：预期红态通过（错误 device id 在启动期被检出）");
-    return 0;
-}
-
 uint32_t DerivedTimeoutMilliseconds(const Config& config) {
     if (config.timeoutSeconds > 0) {
         return config.timeoutSeconds * 1000u;
@@ -158,6 +135,7 @@ int RunProbe(Config& config) {
     config.gpuIdsSet = true;
     config.gpuVendorId = engine.vendorId;
     config.gpuDeviceId = engine.deviceId;
+    if (config.gate == Gate::WrongGpuId) config.gpuDeviceId ^= 1u;
     Log("[2.1] 传给 CEF 的适配器钉死参数：--gpu-vendor-id=%u --gpu-device-id=%u（引擎 LUID=%s）", config.gpuVendorId,
         config.gpuDeviceId, engine.LuidText().c_str());
 
@@ -178,11 +156,18 @@ int RunProbe(Config& config) {
     const uint32_t timeoutMilliseconds = DerivedTimeoutMilliseconds(config);
     Log("[运行] 目标=%u 帧，超时=%u ms", config.frames, timeoutMilliseconds);
     const double deadline = NowMilliseconds() + static_cast<double>(timeoutMilliseconds);
+    consumer.SetDeadline(deadline);
     while (!consumer.done() && NowMilliseconds() < deadline) {
         CefDoMessageLoopWork();
         Sleep(1);
     }
-    const bool finished = consumer.done();
+    const bool finished = consumer.done() && NowMilliseconds() < deadline;
+    consumer.Seal(finished);
+    if (config.TracePage() && host->browser()) {
+        host->browser()->GetMainFrame()->ExecuteJavaScript("window.spikeEnd && window.spikeEnd()", "", 0);
+        const double drain = NowMilliseconds() + 2000.0;
+        while (!consumer.Ended() && NowMilliseconds() < drain) host->Pump(1);
+    }
     host->CloseBrowser();
     consumer.PrintSummary();
     host->Shutdown();
@@ -190,6 +175,11 @@ int RunProbe(Config& config) {
         Log("[失败] %u ms 内没有达到目标 %u 帧（见上面加速回调/OnPaint 计数与超时日志）", timeoutMilliseconds,
             config.frames);
         return 1;
+    }
+    if (config.gate == Gate::WrongGpuId) {
+        if (!consumer.RejectedLaunchDevice()) return Fatal("wrong-gpu-id 未命中真实启动参数错配");
+        Log("[2.1] 门控 wrong-gpu-id：预期红态通过（GPU 子进程启动参数与共享纹理所属设备不一致）");
+        return 0;
     }
     return consumer.success() ? 0 : 1;
 }
@@ -437,8 +427,6 @@ int wmain(int argc, wchar_t** argv) {
         result = cef_spike::RunLifecycle(config);
     } else if (config.gate == cef_spike::Gate::MultiMipTexture) {
         result = cef_spike::RunMultiMipGate(config);
-    } else if (config.gate == cef_spike::Gate::WrongGpuId) {
-        result = cef_spike::RunWrongGpuGate(config);
     } else {
         result = cef_spike::RunProbe(config);
     }

@@ -34,6 +34,7 @@ public:
     bool QueryDisplayRefreshRate(uint32_t& refreshHz, std::wstring& outputName);
     bool OpenCefTexture(HANDLE handle, Microsoft::WRL::ComPtr<ID3D11Texture2D>& texture, TextureDescInfo& info,
                         int& adapterIndex, std::string& error);
+    const AdapterInfo* SharedOwner(HANDLE handle, std::string& error) const;
     bool ReadbackTexture(ID3D11Texture2D* texture, FramePixels& pixels, std::string& error);
 
     const AdapterInfo& engine_adapter() const { return adapters_[static_cast<size_t>(engine_index_)]; }

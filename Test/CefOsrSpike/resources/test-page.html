@@ -103,6 +103,60 @@
           return;
         }
 
+        // Opt in only from the standalone probe. Keep the original rAF and static fixtures intact.
+        const spike = new URLSearchParams(location.search).get('spike');
+        if (spike === 'continuous' || spike === 'controlled') {
+          const run = crypto.getRandomValues(new Uint32Array(1))[0];
+          let page = 0, ticket = 0, stopped = false;
+          function mark() {
+            // Independent of the original 16-bit barcode. The ticket changes even on controlled repaints.
+            const fields = [run, page, ticket, ~(run ^ page ^ ticket)];
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(128, 176, 1024, 16);
+            ctx.fillStyle = '#FFFFFF';
+            fields.forEach((value, field) => {
+              for (let bit = 0; bit < 32; ++bit)
+                if ((value >>> bit) & 1) ctx.fillRect(128 + (field * 32 + bit) * 8, 176, 8, 16);
+            });
+          }
+          function publish() {
+            drawFrame(page);
+            mark();
+            console.log(['OSR', 'publish', run, page, (page * 7) % 1520 - 240, (page * 3) % 360].join(' '));
+          }
+          function animate() {
+            if (stopped) return;
+            ++page;
+            ++ticket;
+            publish();
+            requestAnimationFrame(animate);
+          }
+          window.spikeAck = function (received) {
+            if (spike !== 'controlled' || stopped || received !== ticket) return;
+            requestAnimationFrame(() => {
+              if (stopped || received !== ticket) return;
+              ++ticket;
+              if (ticket % 5 === 0) {
+                ++page;
+                publish();
+              } else {
+                mark(); // same publication, new delivery ticket
+              }
+            });
+          };
+          window.spikeEnd = function () {
+            stopped = true;
+            console.log(['OSR', 'end', run, page].join(' '));
+          };
+          publish();
+          window.addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (stopped) return;
+            console.log(['OSR', 'ready', run].join(' '));
+            if (spike === 'continuous') requestAnimationFrame(animate);
+          })));
+          return;
+        }
+
         let frame = 0;
         function tick() {
           drawFrame(frame);
