@@ -132,20 +132,11 @@ def read_generated(product_dir: Path) -> dict[str, str]:
 
 CPP_SYMBOL_RE = re.compile(r'extern\s+"C"\s+[^;{]*?\b(\w+?)_(\w+)\s*\([^;{]*;', re.S)
 CS_MEMBER_RE = re.compile(r"public static delegate\* unmanaged<.*>\s*(\w+)\s*;")
-COMPANION_SUFFIXES = ("Len", "Count", "GetApi")
-COMPANION_PREFIXES = ("Copy", "Release", "Resolve", "LastError")
 
 # ---- 结构桩判据（任务 1.3）用到的正则 ----
 COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 STRUCT_RE = re.compile(r"typedef struct (\w+?)Api_v2\s*\{(.*?)\}\s*\1Api_v2\s*;", re.S)
 MEMBER_RE = re.compile(r"\(\s*\*\s*(\w+)\s*\)\s*\(")
-# 函数表头部的四个非方法槽（任务 5.10 / 5.2）：错误通道两槽 + 句柄解析/释放两槽。它们不是接口
-# 方法、没有对应的 `<接口>_thunk_*`，所以桩判据与覆盖率判据都要把它们排除在外 —— 否则"表里有这个槽、
-# 产物里却没有对应的 thunk"会被当成结构缺陷，报出来的是假问题。
-CHANNEL_SLOTS = {"LastErrorCode", "LastErrorText", "ResolveHandle", "ReleaseHandle",
-                 "ResolveTargetHandle", "ReleaseTargetHandle",
-                 "UnregisterCallback", "ReportCallbackError"}
-
 # ---- 登记表产物（render-interface-merge 任务 1.3）----
 # 这三份是**跨接口**产物，不是"一个接口一份"的绑定产物：逐接口判据（桩 / 两侧对齐 / 表面 /
 # 错误码 / 共享值类型）必须跳过它们，另由 `check_registry()` 按编号表与 EngineApi 形状判。
@@ -1225,14 +1216,6 @@ def extract_thunks(text: str) -> dict[str, tuple[str, str]]:
     return result
 
 
-def table_members(text: str) -> list[str]:
-    """按顺序取出 `<接口>Api_v2` 里的**方法**成员名（不含两个错误通道槽）。"""
-    match = STRUCT_RE.search(strip_comments(text))
-    if not match:
-        return []
-    return [name for name in MEMBER_RE.findall(match.group(2)) if name not in CHANNEL_SLOTS]
-
-
 def checked_raster_transfer(interface: str, member: str, body: str) -> bool:
     """Only a validated, owned RenderPass may use the internal append path."""
     if interface != 'graphics_backend::GPUGraph' or member not in ('Rast', 'AddPass'):
@@ -1422,7 +1405,6 @@ def check_stubs(product_dir: Path, index) -> tuple[int, int, int, list[str], lis
         interface = ident.owner
         is_real = stem in real_names
         text = path.read_text(encoding="utf-8")
-        members = table_members(text)
         model = json.loads((product_dir / (stem + ".binding-model.json")).read_bytes())
         parameters = {m["signature"]: m["parameters"] for m in model["methods"]}
         thunks = extract_thunks(strip_comments(text))
@@ -1431,14 +1413,16 @@ def check_stubs(product_dir: Path, index) -> tuple[int, int, int, list[str], lis
             # CA_BIND_SKIP 的接口表里本来就可以一个方法槽都没有（表头与两个错误通道槽还在）。
             structure_problems.append(f"  {interface}：产物里找不到 <接口>Api_v2 的函数表")
             continue
-        for member in members:
-            slot = ident.slots[member]
+        # check_product has matched every physical slot and its target to the lock.
+        for member, slot in ident.slots.items():
             if slot.state != "live":
                 continue
             if slot.signature == "@Create":
                 if not ident.factory or not valid_factory(interface, text):
                     structure_problems.append(f"  {interface}::{member}：合成构造或登记句柄返回错误")
                 continue
+            if slot.signature.startswith("@"):
+                continue  # ABI support slot without an interface declaration
             if member not in thunks:
                 # Two-step string/container slots directly implement the export.
                 target = method_name(slot)
@@ -1474,7 +1458,7 @@ def check_stubs(product_dir: Path, index) -> tuple[int, int, int, list[str], lis
         real_problems, dropped_problems, structure_problems, fixture_dropped
 
 
-def check_coverage(product_dir: Path, signatures: list[tuple[str, str]]) -> list[str]:
+def check_coverage(product_dir: Path, signatures: list[tuple[str, str]], index) -> list[str]:
     """覆盖率下限（任务 1.4）：期望文件里某接口列了哪些方法，产物里就必须正好有这些 thunk。
 
     没有这一条的话，把方法整段排除掉（`CA_BIND_SKIP` 或从发射循环里过滤）会让 thunk 与
@@ -1483,23 +1467,24 @@ def check_coverage(product_dir: Path, signatures: list[tuple[str, str]]) -> list
     """
     problems: list[str] = []
     expected_by_interface: dict[str, set[str]] = {}
-    declared = {match.group(1) for _, body in signatures if (match := SYMBOL_RE.search(body))}
+    # A single declared method with several ABI slots is implemented by paired
+    # exports. An ordinary scalar method named CopyX or XLen still needs a thunk.
+    paired = set()
+    for stem, identity in index.items():
+        groups = {}
+        for name, slot in identity.slots.items():
+            if slot.state == 'live' and not slot.signature.startswith('@'):
+                groups.setdefault(slot.signature, []).append(stem + '__' + name)
+        for names in groups.values():
+            if len(names) > 1:
+                paired.update(names)
     for row, body in signatures:
         if row.isdigit():
             continue
         match = SYMBOL_RE.search(body)
         if match:
             symbol = match.group(1)
-            # 两段式伴生（`<M>Len` / `Copy<M>`）与配对释放没有 thunk：它们不在覆盖率集合里。
-            # 新槽名是 `<限定名线形>__<方法>`，方法名内部不含 `__`，所以从最后一个 `__` 切。
-            short = symbol.rsplit("__", 1)[-1]
-            if short.endswith("Count"):
-                # A collection count has a Copy<M> companion; a scalar count is a real slot.
-                owner, method = symbol.rsplit("__", 1)
-                companion = f"{owner}__Copy{method[:-5]}" in declared
-            else:
-                companion = is_companion(short)
-            if companion:
+            if symbol in paired:
                 continue
             expected_by_interface.setdefault(symbol.rsplit("__", 1)[0], set()).add(symbol)
 
@@ -1520,17 +1505,6 @@ def check_coverage(product_dir: Path, signatures: list[tuple[str, str]]) -> list
             problems.append(f"  {interface}：多了 {', '.join(extra)}"
                             f"（产物里有、期望清单里没有 —— 要么该补进清单，要么本来就不该进函数表）")
     return problems
-
-
-def is_companion(name: str) -> bool:
-    """**只按名字**判伴生 —— 这是粗糙口径，只在拿不到产物符号表时用。
-
-    真实判据在 `check_alignment` 里的 `is_generic`：它拿"产物里真的有哪些符号"来确认
-    `<M>Len` / `Copy<M>` 的 `<M>` 确实存在。只按后缀判会把 `GetWindowCount` /
-    `GetMonitorCount` 这类**真方法**误当成伴生（它们以 `Count` 结尾），于是那两个方法
-    从来没被对齐判据比过。
-    """
-    return name.startswith(COMPANION_PREFIXES) or name.endswith(COMPANION_SUFFIXES)
 
 
 def check_copy_overloads(product_dir, interface, cs, surface, slots, members, problems):
@@ -1594,29 +1568,8 @@ def check_alignment(product_dir: Path, index=None) -> list[str]:
 
     cpp_pairs: dict[str, list[str]] = {}
     cs_fields: dict[str, list[str]] = {}
-    generated = read_generated(product_dir)
-    symbols = set(generated)
-    # 两段式的基础方法名：`<线形>__<M>Len` 存在 ⇒ `M` / `MLen` / `CopyM` 三个都算伴生，不进方法集合
-    two_step_bases: dict[str, set[str]] = {}
-    for symbol in symbols:
-        match = re.fullmatch(r"(.+)__(.+)Len", symbol)
-        if match:
-            two_step_bases.setdefault(match.group(1), set()).add(match.group(2))
-
-    def is_generic(interface: str, name: str) -> bool:
-        """这个符号是"非接口方法"的那一类吗？判据必须按**产物里真的有什么**来认。"""
-        if name in ("GetApi", "LastErrorCode", "LastErrorText", "ResolveHandle", "ReleaseHandle",
-                    "ResolveTargetHandle", "ReleaseTargetHandle",
-                    "UnregisterCallback", "ReportCallbackError"):
-            return True
-        for base in two_step_bases.get(interface, set()):
-            if name in (base, f"{base}Len", f"Copy{base}"):
-                return True
-        # `<M>` 的配对释放入口（`AcquireThing` → `ReleaseAcquireThing`）
-        if name.startswith("Release") and f"{interface}__{name[7:]}" in symbols:
-            return True
-        return False
-
+    # Compare physical fields first, including ABI channels and every half of
+    # a multi-slot declaration. Only the managed surface collapses signatures.
     for path in sorted(product_dir.glob("*.Bindings.cpp")):
         if is_registry_product(path):
             continue
@@ -1637,8 +1590,6 @@ def check_alignment(product_dir: Path, index=None) -> list[str]:
             if symbol.startswith("CAInject__") or not symbol.startswith(prefix):
                 continue
             method = symbol[len(prefix):]
-            if is_generic(linear, method):
-                continue
             cpp_pairs.setdefault(linear, []).append(method)
         # Synthesized factories can precede newly appended methods in the ABI
         # even though their forward declarations follow all methods.
@@ -1646,20 +1597,31 @@ def check_alignment(product_dir: Path, index=None) -> list[str]:
         if not table:
             problems.append(f"  {linear}：找不到原生函数表")
             continue
-        fields = [name for name in re.findall(r"\(\*(\w+)\)\(", table[1])
-                  if not is_generic(linear, name) and not re.fullmatch(r"Reserved_\d+", name)]
-        if sorted(fields) != sorted(cpp_pairs.get(linear, [])):
-            problems.append(f"  {linear}：原生函数表与导出声明不一致 {fields} / {cpp_pairs.get(linear, [])}")
-        if fields:
-            cpp_pairs[linear] = fields
+        fields = MEMBER_RE.findall(table[1])
+        if index is not None:
+            fields = [name for name in fields if index[linear].slots[name].state == "live"]
+        else:
+            # The standalone ABI evolution test has no package index. The
+            # initializer, not a Reserved_* spelling, identifies retired slots.
+            init = re.search(rf"\b{linear}_api\s*=\s*\{{([^}}]*)}};", strip_comments(text))
+            targets = [v.strip() for v in init[1].split(',') if v.strip()][2:] if init else []
+            if len(fields) != len(targets):
+                problems.append(f"  {linear}：原生函数表初始化不完整")
+                continue
+            fields = [n for n, ptr in zip(fields, targets) if ptr != 'nullptr']
+        # Handle release exports are external helpers only if they have no
+        # physical slot of their own and their owning slot actually exists.
+        exports = [name for name in cpp_pairs.get(linear, [])
+                   if name in fields or not (name.startswith("Release") and name[7:] in fields)]
+        if sorted(fields) != sorted(exports):
+            problems.append(f"  {linear}：原生函数表与导出声明不一致 {fields} / {exports}")
+        cpp_pairs[linear] = fields
     for path in sorted(product_dir.glob("*.Bindings.cs")):
         interface = path.name[: -len(".Bindings.cs")]
         text = path.read_text(encoding="utf-8", errors="replace")
         if is_reverse_product(path):
             continue  # 反向产物的两侧对齐在 check_reverse_alignment 里判
         for method in CS_MEMBER_RE.findall(text):
-            if is_generic(interface, method):
-                continue
             cs_fields.setdefault(interface, []).append(method)
 
     # ---- 第一层：native 字段 ----
@@ -1708,53 +1670,34 @@ def check_alignment(product_dir: Path, index=None) -> list[str]:
         if "abstract" in modifiers:
             problems.append(f"  {interface}（表面层）：表面类不许是 abstract（空壳类不算通过）")
         members = projected_members(interface, surface, problems)
-        skip = two_step_bases.get(interface, set())
-        if index is None:
-            members = [name for name in members if name not in skip]
-        expected = cpp_pairs.get(interface, [])
-        check_copy_overloads(product_dir, interface, cs, surface["body"], expected, members, problems)
-        if index:
+        fields = cpp_pairs.get(interface, [])
+        check_copy_overloads(product_dir, interface, cs, surface["body"], fields, members, problems)
+        if index is not None:
             ident = index[interface]
-            # Resolve overloads and two-step slots by locked declaration, not by name prefix.
-            methods = list(ident.methods().values())
+            names = ident.methods()
             if ident.factory:
-                methods.append("Create")
-            if sorted(members) != sorted(methods):
-                problems.append(f"  {ident.owner}：声明与托管表面不符 {methods} / {members}")
-                continue
-            if ident.factory:
-                # A static surface factory precedes ordinary members. Its ABI position
-                # was already verified against both physical tables.
-                members.remove("Create")
-                expected = [name for name in expected if name != "Create"]
-            members = [name for name in members if name not in skip]
-            signatures = dict.fromkeys(ident.slots[name].signature for name in expected)
-            by_signature = ident.methods()
-            projected = [by_signature[sig] for sig in signatures]
-            if projected != expected:
-                # Overload suffixes are assigned in ABI order, independently of source order.
-                if sorted(projected) == sorted(members):
-                    continue
-                expected = projected
+                names["@Create"] = "Create"
+            signatures = {name: slot.signature for name, slot in ident.slots.items()
+                          if slot.state == "live" and slot.signature in names}
         else:
-            # Standalone alignment (no package/registration) still checks the actual
-            # physical table above. Recover source method names from the paired model.
-            model = product_dir / (interface + ".binding-model.json")
-            if model.is_file():
-                methods = json.loads(model.read_bytes())["methods"]
-                names = {s["name"]: m["signature"].split("(", 1)[0].rsplit("::", 1)[-1].split("<")[0]
-                         for m in methods for s in m["slots"]}
-                expected = [names.get(slot, slot) for slot in expected]
-                if sorted(members) == sorted(expected):
-                    continue
-        if members == expected:
+            # Reconstruct the same projection from the standalone model.
+            model = json.loads((product_dir / (interface + ".binding-model.json")).read_bytes())
+            names = {m["signature"]: m["signature"].split("(", 1)[0].rsplit("::", 1)[-1].split("<")[0]
+                     for m in model["methods"]}
+            signatures = {s["name"]: m["signature"] for m in model["methods"] for s in m["slots"]}
+            if "Create" in fields and "Create" not in signatures and valid_factory(model["interface"], (product_dir / (interface + ".Bindings.cpp")).read_text("utf8")):
+                signatures["Create"] = "@Create"
+                names["@Create"] = "Create"
+        ordered = list(dict.fromkeys(signatures[name] for name in fields if name in signatures))
+        expected = [names[sig] for sig in ordered]
+        if sorted(members) != sorted(expected):
+            problems.append(f"  {interface}：声明与托管表面不符 {expected} / {members}")
             continue
-        only_expected = [name for name in expected if name not in members]
-        only_actual = [name for name in members if name not in expected]
-        if only_expected or only_actual:
-            problems.append(f"  {interface}（表面层）：C++ 多 {only_expected or '无'}，"
-                            f"C# 表面多 {only_actual or '无'}")
-        else:
+        # The factory precedes instance methods. Overloads and paired exports
+        # need not follow source order. Still compare the other methods in order.
+        ordered_methods = {name for name, sig in signatures.items()
+                           if name == names[sig] and sig != "@Create" and expected.count(name) == 1}
+        if [n for n in members if n in ordered_methods] != [n for n in expected if n in ordered_methods]:
             problems.append(f"  {interface}（表面层）：方法集合相同但顺序不同 —— "
                             f"C++ {expected} / C# {members}")
     return problems
@@ -1798,16 +1741,23 @@ TYPE_DECL_RE = re.compile(
 PUBLIC_MEMBER_RE = re.compile(r"^[ \t]{8}public\s+[^=;{}]*?\b(\w+)\s*\(", re.M)
 
 
+def without_disposal(body):
+    """Hide only the generated IDisposable declaration, keeping source positions."""
+    return re.sub(r"(?m)^[ \t]*public[ \t]+void[ \t]+Dispose\s*\(\s*\)(?=\s*{)",
+                  lambda m: " " * len(m[0]), body)
+
+
 def projected_members(stem, surface, problems):
-    members = [name for name in PUBLIC_MEMBER_RE.findall(surface["body"]) if name != "Dispose"]
+    positions = [(m.start(1), m[1]) for m in PUBLIC_MEMBER_RE.finditer(without_disposal(surface["body"]))]
     if stem == "graphics_backend__GPUGraph":
         # These slots must exist but may only be used inside the scoped Span bridge.
         for result, name in (("IntPtr", "ReserveShaderUpload"), ("void", "FinishShaderUpload")):
-            if name in members or len(re.findall(rf"\binternal {result} {name}\(", surface["body"])) != 1:
+            matches = list(re.finditer(rf"\binternal {result} ({name})\(", surface["body"]))
+            if any(n == name for _, n in positions) or len(matches) != 1:
                 problems.append(f"  GPUGraph: expected one internal {result} {name}")
             else:
-                members.append(name)
-    return members
+                positions.append((matches[0].start(1), name))
+    return [name for _, name in sorted(positions)]
 
 
 def class_body(text: str, class_name: str) -> str | None:
@@ -1898,7 +1848,7 @@ def check_surface(product_dir: Path, index) -> list[str]:
       ① `public sealed class <接口> : IDisposable` 必须存在，类型名逐字照抄；
       ② **public 类型体里**不许出现 `delegate*` / `void*` / `ulong`（句柄）—— native 层是
          `internal`，按整文件 grep 时它永远命中，判据会恒绿，所以必须按类作用域数；
-      ③ 表面成员数（不含 `Dispose`）必须等于「该接口类体里的纯虚方法数 − CA_BIND_SKIP 数」。
+      ③ 表面成员数（不含 `public void Dispose()`）必须等于「该接口类体里的纯虚方法数 − CA_BIND_SKIP 数」。
          这个数从**接口头**算，不从生成物读 —— 两侧都读生成物就是同源恒等。
     """
     problems: list[str] = []
@@ -1967,7 +1917,7 @@ def check_surface(product_dir: Path, index) -> list[str]:
             params = rf"{re.escape(name)}\(([^\n()]*)\)"
             bridge = re.findall(rf"public static [^\n;{{]+? {params}", text)
             arguments = [args.partition(", ")[2] for args in bridge if args.startswith(interface + "Lease lease")]
-            public = re.findall(rf"public (?!static )[^\n;{{]+? {params}", surface["body"])
+            public = re.findall(rf"public (?!static )[^\n;{{]+? {params}", without_disposal(surface["body"]))
             if not arguments or Counter(arguments) != Counter(public):
                 problems.append(f"  {ident.owner}::{name}：重载签名不符 {public} / {arguments}")
         if set(members) != expected:
@@ -2308,7 +2258,7 @@ def main() -> int:
             "stubs": lambda: [p for group in check_stubs(product_dir, index)[3:] for p in group],
             "shared_value_types": lambda: check_shared_value_types(product_dir),
             "error_codes": lambda: check_error_codes(product_dir),
-            "coverage": lambda: check_coverage(product_dir, read_expected()[0]),
+            "coverage": lambda: check_coverage(product_dir, read_expected()[0], index),
         }.get(args.only)
         if single is None:
             print(f"未知或需要 full 模式的单检查名：{args.only}", file=sys.stderr)
@@ -2396,7 +2346,7 @@ def main() -> int:
           f"（桩只打印，丢返回值参与判定）")
 
     # ---- 覆盖率下限（任务 1.4）：thunk 数必须等于期望文件里该接口的行数 ----
-    coverage_problems = check_coverage(product_dir, signatures)
+    coverage_problems = check_coverage(product_dir, signatures, index)
     for problem in coverage_problems:
         print(problem, file=sys.stderr)
     print(f"覆盖率问题 {len(coverage_problems)} 处")

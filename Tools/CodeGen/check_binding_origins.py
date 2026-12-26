@@ -1,6 +1,7 @@
 """Exercise real ID allocation, packaging and single-fault rejection on disposable copies."""
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -111,7 +112,10 @@ def exercise(tool, original, work):
     sample = '#pragma once\n#define CA_BIND(...)\n'
     source = sample + declaration('app', 'IBindRow01',
                                   'virtual int Create(int arg) = 0;\nvirtual int Create(float arg) = 0;')
-    source += declaration('other', 'IBindRow01', 'virtual int CountItems() = 0;')
+    ordinary = ('UnregisterCallback', 'ReportCallbackError', 'GetFooLen', 'Foo', 'ReleaseFoo')
+    source += declaration('other', 'IBindRow01', 'virtual int CountItems() = 0;\n' +
+                          'virtual int Dispose(int arg) = 0;\nvirtual int Dispose(float arg) = 0;\n' +
+                          '\n'.join(f'virtual int {method}(int arg) = 0;' for method in ordinary))
     source += declaration('other', 'Device', 'virtual int GetIndex() = 0;')
     source += declaration('other', 'IWindow', 'virtual int ReadInput() = 0;')
     source += declaration('app', 'Item', 'Item() = default;\nint Create(int x) { return x; }\nint Value() { return 3; }')
@@ -142,6 +146,17 @@ def exercise(tool, original, work):
             '--registry-part', 'additional', '--registry-part-dir', products, '--id-lock', ids, '--id-scope', 'host']
     run(emit + clang, work)
     slots = collect(products)
+    for method in ordinary:
+        rows = [s for s in slots['other::IBindRow01'] if s.name == method]
+        if len(rows) != 1 or rows[0].state != 'live' or rows[0].signature != f'other::IBindRow01::{method}(int) -> int':
+            raise AssertionError((method, rows))
+        print('Ordinary slot:', rows[0].line().strip())
+    disposal_slots = []
+    for arg in ('int', 'float'):
+        row, = [s for s in slots['other::IBindRow01'] if s.state == 'live'
+                and s.signature == f'other::IBindRow01::Dispose({arg}) -> int']
+        print('Ordinary overload:', row.line().strip())
+        disposal_slots.append(row.name)
     with methods.open('a', encoding='utf8') as dest:
         for stem in names:
             for slot in slots[stem.replace('__', '::')]:
@@ -180,6 +195,24 @@ def exercise(tool, original, work):
                 run(check + suffix, work, 1, reason)
         finally:
             path.write_bytes(contents)
+
+    # These are ordinary host declarations despite names shared with generated helpers.
+    stem = 'other__IBindRow01'
+    cs = (products/(stem + '.Bindings.cs')).read_text('utf8')
+    for method in (*ordinary, *disposal_slots):
+        line, = re.findall(rf"^ +public static delegate\* unmanaged<[^\n]+> {method};$", cs, re.M)
+        fault(stem + '.Bindings.cs', line, '',
+              (f"{stem}（native 字段层）：C++ 多 ['{method}']",), 'alignment')
+        if method in ('UnregisterCallback', 'ReportCallbackError'):
+            fault(stem + '.Bindings.cpp', f'return object->{method}(arg);', 'return 0;',
+                  (f'other::IBindRow01::{method}：未转发',))
+
+    if 'public void Dispose()' not in cs or 'public int Dispose(float arg)' not in cs:
+        raise AssertionError('Missing cleanup or second overload')
+    for gate, reason in [('surface', 'other::IBindRow01::Dispose：重载签名不符'),
+                         ('alignment', 'other__IBindRow01：声明与托管表面不符')]:
+        fault(stem + '.Bindings.cs', 'public int Dispose(int arg)', 'public int Renamed(int arg)',
+              (reason,), gate)
 
     cef = 'cef_webview__ICefPanel.Bindings.cpp'
     call = 'return object->Create(width, height, urlText) ? 1 : 0;'
