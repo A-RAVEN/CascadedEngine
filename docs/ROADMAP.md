@@ -175,7 +175,7 @@
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。接下来按 [MAT-07 审计后续](#mat-07-审计后续) 的顺序，先解决快照关停和上传失败，再优化句柄分配及 D3D12 暂存页。
 
-**[GPU 资源同步回归](#gpu-资源同步回归)** GM-07A、GM-07B 已修复拆分屏障和图内别名交接。GS-01～04 已覆盖双后端同步、物理别名和生成式重放。接下来推进 [GPU 内存统计及优化](#gpu-内存统计与优化)。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
+**[GPU 资源同步回归](#gpu-资源同步回归)** GM-07A、GM-07B 已修复拆分屏障和图内别名交接。GS-01～04 已覆盖双后端同步、物理别名和生成式重放。接下来优先做 [GM-09 持久 Buffer 共页性能审计](#d3d12-持久共页后续审计)，统一调查更新频率、生命周期、尺寸及综合负载。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
 
 **[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。已有 3D 工作按原计划推进。
 
@@ -190,7 +190,7 @@
 | 优先级 | Change | 发现 | 先后依据 |
 |---|---|---|---|
 | P0 | [RA-01 验收脚本在优化模式下仍能拦截错误](../openspec/changes/archive/2026-12-25-guard-python-acceptance-checks/proposal.md) | A13 | 已归档。已替换可删除的断言，五模式矩阵与真实发布、编辑器检查通过。 |
-| P0 | [RA-02 重做 GM-06C 的共页分配和独立核账](../openspec/changes/archive/2026-12-25-generalize-d3d12-persistent-buffer-pooling/proposal.md) | A01、A02 | 已归档。兼容步长变长共页及独立核账通过，保留 [GM-09A～C](#d3d12-持久共页后续审计) 的混用成本调查。 |
+| P0 | [RA-02 重做 GM-06C 的共页分配和独立核账](../openspec/changes/archive/2026-12-25-generalize-d3d12-persistent-buffer-pooling/proposal.md) | A01、A02 | 已归档。兼容步长变长共页及独立核账通过，混用成本统一由 [GM-09](#d3d12-持久共页后续审计) 调查。 |
 | P0 | [RA-03 Vulkan 录制失败传播与状态发布](../openspec/changes/archive/2026-12-25-propagate-vulkan-graph-recording-failures/proposal.md) | B01 | 已归档。Vulkan 必要录制失败中止整图。首段、后段故障零提交，同设备恢复通过。真实部分提交单独保留已接受前缀。 |
 | P0 | [RA-04 模块初始化中断后的安全析构](../openspec/changes/archive/2026-12-25-guard-partial-module-teardown/proposal.md) | B02 | 已归档。实际创建的实例按逆注册序释放。登记与链接中断、真实 DLL 卸载和双后端退出均已验证。 |
 | P0 | [RA-05 核清并保持批写的可观察顺序](../openspec/changes/archive/2026-12-25-preserve-batched-file-write-order/proposal.md) | B03 | 已归档。同批按接受顺序覆盖，保留失败重试和条件替换。三种运行条件各通过 126 组序列。 |
@@ -296,7 +296,7 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,536,000 B，单个分配 131,072 B，Vulkan 均为 80,000 B。MAT-07D 让每图向同一目标写入一千次 80 B 所需的上传暂存从 32 个常驻页和 968 次临时申请降到 2 页、零临时申请。审计时区分资源对齐、分配器预留、页内空余与外部碎片。不能将保留容量直接判为泄漏，也不能把主机可见的上传内存全部算作独立显存。
 
-紧急修复 **GM-07A → GM-07B**、[GS-01～04 同步回归](#gpu-资源同步回归)、[GM-02A 持久 Buffer 审计](gpu-buffer-memory-audit.html#lifetime)、[GM-08A 视图回收](gpu-buffer-memory-audit.html#views)和 [GM-08B 临时堆留存审计](gpu-buffer-memory-audit.html#transient) 已完成。[GM-02B 图内唯一登记](gpu-buffer-memory-audit.html#vk) 已完成。[GM-02C 放置与回退](gpu-buffer-memory-audit.html#vk-placement) 已完成。[GM-02D 统一规划与屏障对照](gpu-buffer-memory-audit.html#vk-planning) 已完成。[GM-06A 存储拆分](gpu-buffer-memory-audit.html#storage) 已完成。[GM-06B 物理同步](gpu-buffer-memory-audit.html#sync) 已完成。[GM-06C 持久只读共页](gpu-buffer-memory-audit.html#pool) 的通用能力验收曾撤回，[RA-02](#全仓专项审计与整改) 已完成整改与重新验收。独立的 Vulkan **GM-04** 可继续。表中前置列只列直接技术依赖，D3D12 的 GM-06A 不依赖 Vulkan 改造。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
+紧急修复 **GM-07A → GM-07B**、[GS-01～04 同步回归](#gpu-资源同步回归)、[GM-02A 持久 Buffer 审计](gpu-buffer-memory-audit.html#lifetime)、[GM-08A 视图回收](gpu-buffer-memory-audit.html#views)和 [GM-08B 临时堆留存审计](gpu-buffer-memory-audit.html#transient) 已完成。[GM-02B 图内唯一登记](gpu-buffer-memory-audit.html#vk) 已完成。[GM-02C 放置与回退](gpu-buffer-memory-audit.html#vk-placement) 已完成。[GM-02D 统一规划与屏障对照](gpu-buffer-memory-audit.html#vk-planning) 已完成。[GM-06A 存储拆分](gpu-buffer-memory-audit.html#storage) 已完成。[GM-06B 物理同步](gpu-buffer-memory-audit.html#sync) 已完成。[GM-06C 持久只读共页](gpu-buffer-memory-audit.html#pool) 的通用能力验收曾撤回，[RA-02](#全仓专项审计与整改) 已完成整改与重新验收。下一项为 **GM-09**，独立的 Vulkan **GM-04** 可并行。表中前置列只列直接技术依赖，D3D12 的 GM-06A 不依赖 Vulkan 改造。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
 
 [GM-02 与 GM-06 设计审计](gpu-buffer-memory-audit.html) 已定位 Vulkan 的 6 项重复顶点登记和 4 项外部附件占位。D3D12 采用**方案 A**，每个原生 Buffer 只有一份同步状态。不同切片之间的写冲突按整资源处理，同堆且区间互不重叠的不同原生资源可独立调度。以关闭 Tight Alignment 的独占分配为对照，保留独立逻辑 Buffer 的用法。方案 B 的区间并行优化暂缓。
 
@@ -313,21 +313,23 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | GM-06A · 已完成 | GM-02A | [分离 D3D12 逻辑 Buffer 与物理存储](gpu-buffer-memory-audit.html#storage) | 保持一对一映射。物理存储持有原生资源、末态与访问历史，逻辑对象保留范围和视图。统一校验上传、绑定、读回和生命周期。 |
 | GM-06B · 已完成 | GM-06A、GM-07B | [按物理 Buffer 统一 GPUGraph 同步](gpu-buffer-memory-audit.html#sync) | 执行器逐次复核 Draw 和 Dispatch 的实际绑定，提交前拦截命令内冲突。命令之间按整资源处理连续写、图内及跨图依赖、等待、失败隔离和状态发布。本阶段保留独占对照。 |
 | GM-06C · 已由 RA-02 修复 | GM-06B | [D3D12 持久小 StructuredBuffer 子分配](gpu-buffer-memory-audit.html#pool) | RA-02 按用途和对齐兼容性分池，按各自步长和元素数动态分配，保留同次访问兼容和 Shader 可写对象独占。单元素 80 B、用途 34 的千个目标冷建 62.5 MiB → 128 KiB。两页逐段分配，清空后零留存。门控场景多一次跨队列等待。 |
+| GM-09 · 已提案 | RA-02 | [D3D12 持久 Buffer 子分配性能审计](../openspec/changes/audit-d3d12-persistent-buffer-pooling/proposal.md) | 四组实验共用可重放压力测试、独立核验与网页报告。先量化现行策略和候选分组的成本，生产优化另案。 |
 | GM-04 | GM-02A | Vulkan 上传页和对齐策略 | 核对每执行上下文默认 64 MiB 页的使用峰值与保留量，评估按需增长、空闲收缩、超大请求和按复制用途对齐。记录重新分配开销与失败处理。 |
 | GM-05 | GM-02A、MAT-07A 和 C 后的绘制复测 | Mesh3D 批量 StructuredBuffer | 由项目选择同类型记录成组、按变化区间上传和实例索引。比较对象数、描述符、复制次数、CPU 耗时与内存节省，保持着色与局部更新正确。与 MAT-07 的绘制优化待办合并评估。 |
 | GM-03 | GM-02A | D3D12 可选的 Tight Alignment | 按后端实例核对 SDK、D3D12MA、运行时及驱动支持。以关闭时的结果单独衡量开启后的增益，兼容性和基础内存预算均不依赖该能力。 |
 
 #### D3D12 持久共页后续审计
 
-[RA-02](../openspec/changes/archive/2026-12-25-generalize-d3d12-persistent-buffer-pooling/design.md) 已按有效对齐的奇数因子划分页类，兼容的不同步长共享物理 Buffer。初始页容量 64 KiB，页内使用 D3D12MA VirtualBlock 默认 TLSF，暂不按固定尺寸分级。以下三项按表中顺序优先调查，尚未创建 change。
+[RA-02](../openspec/changes/archive/2026-12-25-generalize-d3d12-persistent-buffer-pooling/design.md) 已按有效对齐的奇数因子划分页类，兼容的不同步长共享物理 Buffer。初始页容量 64 KiB，页内使用 D3D12MA VirtualBlock 默认 TLSF，暂不按固定尺寸分级。原 GM-09A～C 合并为一个 [GM-09](../openspec/changes/audit-d3d12-persistent-buffer-pooling/proposal.md)，加入综合负载。以下 A～D 均为组内实验，尚未执行。
 
-| 编号 | 审计问题 | 对照方法与决策依据 |
+| 实验组 | 审计问题 | 对照方法与决策依据 |
 | --- | --- | --- |
-| GM-09A | 不同更新频率对象混合产生的额外同步 | 比较频繁上传和很少更新的对象同页与异页。保持逻辑读写、提交顺序和队列映射一致，关联实际物理页、传输写、读取、屏障、跨队列等待及耗时。区分必要依赖和仅因共页增加的等待，评估按更新频率隔离是否值得。 |
-| GM-09B | 不同生命周期对象混合产生的碎片 | 重放同一创建、释放与完成序列，对照长短寿命对象混放和分开放置。区分在途滞留与可复用空闲，检查长寿命切片占住的稀疏页、最大连续空闲段、峰值及整页回收时点，评估按寿命隔离的收益。 |
-| GM-09C | 不同尺寸对象混合产生的碎片 | 在同一兼容类内保持请求序列、寿命和更新模式一致，对照变长混放和候选尺寸分级。分别统计对齐填充、页尾、外部碎片、总空闲足够却需增页的次数、实际分配峰值和 CPU 成本，决定是否分级或调整页容量。 |
+| A | 不同更新频率对象混合产生的额外同步 | 比较频繁上传和很少更新的对象同页与异页。保持逻辑读写、提交顺序和队列映射一致，关联实际物理页、传输写、读取、屏障、跨队列等待及耗时。区分必要依赖和仅因共页增加的等待，评估按更新频率隔离是否值得。 |
+| B | 不同生命周期对象混合产生的碎片 | 重放同一创建、释放与完成序列，对照长短寿命对象混放和分开放置。区分在途滞留与可复用空闲，检查长寿命切片占住的稀疏页、最大连续空闲段、峰值及整页回收时点，评估按寿命隔离的收益。 |
+| C | 不同尺寸对象混合产生的碎片 | 在同一兼容类内保持请求序列、寿命和更新模式一致，对照变长混放和候选尺寸分级。分别统计对齐填充、页尾、外部碎片、总空闲足够却需增页的次数、实际分配峰值和 CPU 成本，决定是否分级或调整页容量。 |
+| D | 综合负载下的收益与代价 | 交叉混合冷热、长短寿命和大小对象，重放同一突发与回填序列。比较独占、现行共页和三种单项分组的同步、碎片、峰值与 CPU 成本，保留与单因素实验相反的结果。 |
 
-三项均保留真实请求分布和失败、回退成本。先评估新增空页与物理占用，再决定是否引入隔离策略。旧 80 B 门控场景的额外一次等待只说明该场景，不能代表一般帧耗时。
+四组均保留实际请求分布、失败与回退成本，分开报告门控依赖和自然完成耗时。旧 80 B 场景中多一次等待仅代表该场景。交付可重放的压力测试设施、可离线复算的证据和自包含中文网页。根据实测再决定是否分池、分级或另行验证页容量与回收策略。
 
 #### D3D12 内存管理缺口
 
