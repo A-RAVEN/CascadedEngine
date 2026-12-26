@@ -36,7 +36,64 @@ def execute(folder, name, backend, **options):
             (folder / 'config.json').write_text(json.dumps(config, indent=2), encoding='utf8')
 
 
-def verify(data, probes):
+def verify_release(section):
+    head = re.search(r'graphBefore=(\d+) graphAfter=(\d+) slots=(\d+) objectsBefore=(\d+) objectsAfter=(\d+) '
+                     r'allocationsBefore=(\d+) allocationsAfter=(\d+)', section)
+    require(head, 'missing graph balance snapshot')
+    before, after, count, objects_before, objects_after, allocations_before, allocations_after = map(int, head.groups())
+    slots = [{k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)}
+             for line in re.findall(r'\[alloc-slot\] ([^\n]+)', section)]
+    require(count > 0 and len(slots) == len({s["id"] for s in slots}) == count, 'slot inventory')
+    retired = []
+    for slot in slots:
+        replaced = slot["next"] != slot["old"]
+        require(slot["oldRetired"] in (0, 1) and slot["nextRetired"] in (0, 1), 'invalid retirement flag')
+        if not slot["oldRetired"] and (replaced or slot["nextRetired"]):
+            retired.append(slot)
+        metrics = ("Bytes", "Bindings", "Allocations", "Virtual")
+        if replaced:
+            require(slot["next"] > slot["old"] and all(slot["next" + k] == 0 for k in metrics),
+                    'failed cycle retained a graph allocation')
+        else:
+            require(slot["oldRetired"] <= slot["nextRetired"] and
+                    all(slot["old" + k] == slot["next" + k] for k in metrics), 'existing cycle changed')
+    for field, initial, final in (("oldBytes", before, after), ("oldBindings", objects_before, objects_after),
+                                  ("oldAllocations", allocations_before, allocations_after)):
+        require(initial - sum(s[field] for s in retired) == final, 'unbalanced graph allocation totals: ' + field)
+    return slots
+
+
+def challenge_release_snapshots(data):
+    checked = set()
+    for section in data.split('[alloc-test] begin=')[1:]:
+        if '[alloc-slot]' not in section:
+            continue
+        for line in section.splitlines():
+            if not line.startswith('[alloc-slot] '):
+                continue
+            slot = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)}
+            replaced = slot['next'] != slot['old']
+            changes = []
+            if slot['oldBytes'] and not slot['oldRetired'] and (replaced or slot['nextRetired']):
+                changes.append(('previously-retired', 'oldRetired=0', 'oldRetired=1', 'unbalanced graph allocation totals'))
+            if replaced and not slot['nextBindings']:
+                changes.append(('retained-binding', 'nextBindings=0', 'nextBindings=1', 'failed cycle retained'))
+            for name, original, corrupted, reason in changes:
+                if name in checked:
+                    continue
+                bad = section.replace(line, line.replace(original, corrupted), 1)
+                try:
+                    verify_release(bad)
+                except ValueError as exc:
+                    require(reason in str(exc), f'{name}: unrelated rejection {exc}')
+                    print('rejected', name, exc)
+                    checked.add(name)
+                else:
+                    raise ValueError(f'accepted corrupt release ledger: {name}')
+    return checked
+
+
+def verify(data, probes, *, release_snapshots=True):
     stages = ('requirements', 'virtual', 'physical', 'placement')
     cases = [f'{prefix}{i+1}' for i in range(len(stages)) for prefix in ('fault', 'retry')] if probes else []
     cases += ['color32', 'sample32', 'color8', 'sample8', 'depth', 'sampleDepth', 'upload', 'sampleUpload',
@@ -68,6 +125,8 @@ def verify(data, probes):
                   'failed graph submitted')
             if probes:
                 check(re.search(r'graphBefore=\d+ graphAfter=\d+', section), 'cleanup')
+                if release_snapshots:
+                    verify_release(section)
             if name in ('externalUav', 'externalDepth', 'missing', 'feedback'):
                 reason = {'externalUav': 'requested=8 declared=33 flags=0',
                           'externalDepth': 'requested=64 declared=33 flags=0',
@@ -147,7 +206,7 @@ if __name__ == '__main__':
     parser.add_argument('--probes', action='store_true')
     args = parser.parse_args()
     data = execute(args.results, 'TestGraphAllocation', 'd3d12')
-    cases = verify(data, args.probes)
+    cases = verify(data, args.probes, release_snapshots=args.probes)
     mutations = [('complete=1', 'complete=0')]
     if args.probes:
         mutations.extend([('format=2 flags=1 width=2048', 'format=2 flags=9 width=2048'), ('stage=physical', 'stage=placement')])
@@ -158,4 +217,6 @@ if __name__ == '__main__':
             print('rejected', before, exc)
         else:
             raise ValueError(f'accepted mutation of {before}')
+    if args.probes:
+        print('release controls exercised:', sorted(challenge_release_snapshots(data)))
     print('verified', *cases)

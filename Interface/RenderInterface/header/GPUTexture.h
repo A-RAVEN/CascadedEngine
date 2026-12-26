@@ -148,6 +148,25 @@ namespace graphics_backend
 		}
 	};
 
+	// A volume has a shrinking W dimension. A sampled view spans the full volume
+	// at each selected mip; a writable view may select slices of a single mip.
+	constexpr bool ResolveVolumeShaderView(GPUTextureDescriptor const& desc, bool writable, GPUTextureView& view)
+	{
+		if (desc.textureType != ETextureType::e3D || !desc.layers || view.baseMip >= desc.mipLevels)
+			return false;
+		auto const remainingMips = desc.mipLevels - view.baseMip;
+		auto const mips = !view.mipCount || view.mipCount == UINT32_MAX ? remainingMips : view.mipCount;
+		if (mips > remainingMips || (writable && mips != 1)) return false;
+		auto const depth = view.baseMip < 32 ? (castl::max)(1u, desc.layers >> view.baseMip) : 1u;
+		if (view.baseLayer >= depth) return false;
+		auto const remainingSlices = depth - view.baseLayer;
+		auto const slices = !view.layerCount || view.layerCount == UINT32_MAX ? remainingSlices : view.layerCount;
+		if (slices > remainingSlices || (!writable && (view.baseLayer || slices != depth))) return false;
+		view.mipCount = mips;
+		view.layerCount = slices;
+		return true;
+	}
+
 	// 纹理接口进绑定面（csharp-native-direct-binding 2.2 / design D1）：描述符按值镜像、名字走两段式。
 	CA_BIND()
 	class GPUTexture

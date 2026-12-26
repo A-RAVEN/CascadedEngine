@@ -43,14 +43,18 @@ namespace graphics_backend
 		auto& views = resourceViews[textureView];
 		if (views.srv.IsValid())
 			return views.srv;
+		auto srvDesc = GetSRVDescFromGPUTextureDescriptor(desc, textureView);
 		auto& allocator = allocatorSet.m_SRV_UAV_CBV_Allocator;
 		views.srv = allocator.AllocDescriptors(1);
-
-		auto srvDesc = GetSRVDescFromGPUTextureDescriptor(desc, textureView);
 		app->GetDevice()->CreateShaderResourceView(pResource
 			, &srvDesc
 			, views.srv.CPUHandle());
 #ifdef CA_SHADER_LIFETIME_PROBES
+		if (srvDesc.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE3D)
+			GS_EVENT("volume_srv res=%llu view=%llu depth=%u mip=%u mips=%u format=%u",
+				gs_trace::id(pResource), gs_trace::id(views.srv.CPUHandle().ptr),
+				unsigned(pResource->GetDesc().DepthOrArraySize), srvDesc.Texture3D.MostDetailedMip,
+				srvDesc.Texture3D.MipLevels, unsigned(srvDesc.Format));
 		if (srvDesc.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D)
 			IV_EVENT("srv_2d view=%llu res=%llu mip=%u mips=%u plane=%u format=%u",
 				gs_trace::id(views.srv.CPUHandle().ptr), gs_trace::id(pResource), srvDesc.Texture2D.MostDetailedMip,
@@ -68,15 +72,19 @@ namespace graphics_backend
 		auto& views = resourceViews[textureView];
 		if (views.uav.IsValid())
 			return views.uav;
+		auto uavDesc = GetUAVDescFromGPUTextureDescriptor(desc, textureView);
 		auto& allocator = allocatorSet.m_SRV_UAV_CBV_Allocator;
 		views.uav = allocator.AllocDescriptors(1);
-
-		auto uavDesc = GetUAVDescFromGPUTextureDescriptor(desc, textureView);
 		app->GetDevice()->CreateUnorderedAccessView(pResource
 			, nullptr
 			, &uavDesc
 			, views.uav.CPUHandle());
 #ifdef CA_SHADER_LIFETIME_PROBES
+		if (uavDesc.ViewDimension == D3D12_UAV_DIMENSION_TEXTURE3D)
+			GS_EVENT("volume_uav res=%llu view=%llu depth=%u mip=%u first=%u slices=%u format=%u",
+				gs_trace::id(pResource), gs_trace::id(views.uav.CPUHandle().ptr),
+				unsigned(pResource->GetDesc().DepthOrArraySize), uavDesc.Texture3D.MipSlice,
+				uavDesc.Texture3D.FirstWSlice, uavDesc.Texture3D.WSize, unsigned(uavDesc.Format));
 		if (allocation_probe::tracing)
 			printf("[alloc-view] type=uav resource=%p format=%u\n", static_cast<void*>(pResource), UINT(uavDesc.Format));
 #endif

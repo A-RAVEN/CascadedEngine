@@ -15063,6 +15063,7 @@ namespace
 #include "TransientLifetimesTest.inc"
 #include "TransientRetentionTest.inc"
 #include "GraphAllocationTest.inc"
+#include "GraphVolumeViewsTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"
@@ -25489,15 +25490,20 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
-    if (testName == "TestTransientLifetimes")
+    if (testName == "TestTransientLifetimes" || testName == "TestGraphVolumeViews")
     {
-        auto work = cacore::CascadedTemp::Root() / ("transient-lifetimes-" + std::to_string(GetCurrentProcessId())
+        auto work = cacore::CascadedTemp::Root() / (std::string(testName.c_str()) + "-" + std::to_string(GetCurrentProcessId())
             + "-" + std::to_string(GetTickCount64()));
         shaderSource = work / "content";
         auto shaders = shaderSource / "Shaders/Test";
         std::filesystem::create_directories(shaders);
-        for (auto file : {"TestTransientLifetimeImageWrite.slang", "TestTransientLifetimeImageRead.slang",
-                          "TestTransientLifetimeBufferWrite.slang", "TestTransientLifetimeBufferRead.slang"})
+        std::vector<char const*> files;
+        if (testName == "TestGraphVolumeViews")
+            files = {"TestVolumeWrite.slang", "TestVolumeRead.slang"};
+        else
+            files = {"TestTransientLifetimeImageWrite.slang", "TestTransientLifetimeImageRead.slang",
+                     "TestTransientLifetimeBufferWrite.slang", "TestTransientLifetimeBufferRead.slang"};
+        for (auto file : files)
             std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file);
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);

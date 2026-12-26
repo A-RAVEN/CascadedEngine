@@ -34,6 +34,7 @@ namespace graphics_backend
 		ShaderBlockOwner(ShaderBlockOwner&&) = delete;
 		ShaderBlockOwner& operator=(ShaderBlockOwner&&) = delete;
 		virtual castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const& capture) const = 0;
+		virtual bool SupportsVolumeShaderViews() const { return false; }
 		void RequireMutable() const
 		{
 			if (frozen_) throw std::invalid_argument("Cannot modify a shader snapshot");
@@ -48,7 +49,7 @@ namespace graphics_backend
 			device_ = device;
 			library_ = std::move(library);
 			version_ = layout ? layout.generation : std::move(version);
-			if (layout) parameters_ = std::make_unique<ShaderParameters>(device, std::move(layout));
+			if (layout) parameters_ = std::make_unique<ShaderParameters>(device, std::move(layout), SupportsVolumeShaderViews());
 		}
 	public:
 		bool IsFrozen() const { return frozen_; }

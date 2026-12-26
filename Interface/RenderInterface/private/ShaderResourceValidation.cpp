@@ -95,7 +95,7 @@ namespace graphics_backend
 
 		// Shape is the SlangResourceShape value serialized in target layout v1.
 		// Keep the runtime independent of the compiler SDK.
-		uint64_t TextureShape(Binding const& binding, GPUTextureDescriptor const& desc)
+		uint64_t TextureShape(Binding const& binding, GPUTextureDescriptor const& desc, bool supportsVolumeViews)
 		{
 			constexpr uint64_t arrayFlag = 0x40, multisampleFlag = 0x80;
 			auto ms = desc.samples == EMultiSampleCount::e1 ? 0 : multisampleFlag;
@@ -109,7 +109,7 @@ namespace graphics_backend
 				break;
 			case ETextureType::e2DArray: return 2 | arrayFlag | ms;
 			case ETextureType::e3D:
-				if (!ms && desc.layers == 1) return 3;
+				if (!ms && desc.layers && (desc.layers == 1 || supportsVolumeViews)) return 3;
 				break;
 			case ETextureType::eCubeMap:
 				if (!ms && desc.layers == 6 && desc.width == desc.height) return 4;
@@ -289,7 +289,7 @@ namespace graphics_backend
 	}
 
 	void ValidateShaderImage(void const* owner, Node const& field, ImageHandle const& image,
-		GPUTextureView const& view, GPUGraph const* graph)
+		GPUTextureView const& view, GPUGraph const* graph, bool supportsVolumeViews)
 	{
 		auto external = image.GetExternalManagedTexture();
 		auto window = image.GetWindowHandle();
@@ -325,14 +325,24 @@ namespace graphics_backend
 		}
 		else binding.Fail("invalid image handle");
 
+		auto largest = (std::max)(desc->width, desc->height);
+		if (desc->textureType == ETextureType::e3D) largest = (std::max)(largest, desc->layers);
 		if (!desc->width || !desc->height || desc->samples > EMultiSampleCount::e64 ||
-			desc->mipLevels > std::bit_width((std::max)(desc->width, desc->height)) ||
+			desc->mipLevels > std::bit_width(largest) ||
 			(desc->samples != EMultiSampleCount::e1 && desc->mipLevels != 1) ||
-			TextureShape(binding, *desc) != field.shape)
+			TextureShape(binding, *desc, supportsVolumeViews) != field.shape)
 			binding.Fail("incompatible texture view shape");
 		auto levels = ViewCount(binding, view.baseMip, view.mipCount, desc->mipLevels);
-		auto layers = ViewCount(binding, view.baseLayer, view.layerCount, desc->layers);
-		if (desc->textureType == ETextureType::eCubeMap && layers != 6) binding.Fail("incomplete cube view");
+		if (desc->textureType == ETextureType::e3D)
+		{
+			auto volume = view;
+			if (!ResolveVolumeShaderView(*desc, write, volume)) binding.Fail("invalid volume view range");
+		}
+		else
+		{
+			auto layers = ViewCount(binding, view.baseLayer, view.layerCount, desc->layers);
+			if (desc->textureType == ETextureType::eCubeMap && layers != 6) binding.Fail("incomplete cube view");
+		}
 		bool depth = FormatHasDepth(desc->format);
 		bool stencil = view.aspect == ETextureAspect::eStencil;
 		if ((stencil && !FormatHasStencil(desc->format)) || (view.aspect == ETextureAspect::eDepth && !depth))

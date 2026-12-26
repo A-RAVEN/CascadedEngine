@@ -72,17 +72,25 @@ namespace graph_allocation_test
 		{
 			Require(after.instance == before.instance && after.generation == before.generation &&
 				after.contexts.size() == before.contexts.size(), "backend changed on allocation failure");
-			auto bytes = [](gpu_memory::Snapshot const& snapshot) {
-				uint64_t total = 0;
+			auto graphTotals = [](gpu_memory::Snapshot const& snapshot) {
+				gpu_memory::Group total{};
 				for (auto const& group : snapshot.groups)
-					if (group.purpose == gpu_memory::Purpose::Graph) total += group.allocated;
+					if (group.purpose == gpu_memory::Purpose::Graph)
+					{
+						total.allocated += group.allocated;
+						total.objects += group.objects;
+						total.allocations += group.allocations;
+					}
 				return total;
 			};
-			auto const initial = bytes(before), finalBytes = bytes(after);
-			std::cout << "[alloc-test] graphBefore=" << initial << " graphAfter=" << finalBytes << std::endl;
-			// Acquiring a completed slot can release an older graph. Check the
-			// new cycle too, so its allocations cannot hide in that decrease.
-			uint64_t retired = 0;
+			auto const initial = graphTotals(before), final = graphTotals(after);
+			std::cout << "[alloc-test] graphBefore=" << initial.allocated << " graphAfter=" << final.allocated
+				<< " slots=" << after.contexts.size() << " objectsBefore=" << initial.objects
+				<< " objectsAfter=" << final.objects << " allocationsBefore=" << initial.allocations
+				<< " allocationsAfter=" << final.allocations << std::endl;
+			// Retiring storage preserves the cycle statistics as historical observations.
+			// A failed acquisition may retire another completed slot without reusing it.
+			gpu_memory::Group retired{};
 			for (auto const& slot : after.contexts)
 			{
 				auto previous = std::find_if(before.contexts.begin(), before.contexts.end(),
@@ -90,12 +98,37 @@ namespace graph_allocation_test
 				Require(previous != before.contexts.end(), "unknown memory slot");
 				auto const& old = previous->current;
 				auto const& cycle = slot.current;
-				if (cycle.sequence == old.sequence) continue;
-				retired += old.aliasBytes;
+				std::cout << "[alloc-slot] id=" << slot.slot << " old=" << old.sequence << " next=" << cycle.sequence
+					<< " oldRetired=" << previous->storageRetired << " nextRetired=" << slot.storageRetired
+					<< " oldBytes=" << old.aliasBytes << " nextBytes=" << cycle.aliasBytes
+					<< " oldBindings=" << old.aliasBindings << " nextBindings=" << cycle.aliasBindings
+					<< " oldAllocations=" << old.aliasAllocations << " nextAllocations=" << cycle.aliasAllocations
+					<< " oldVirtual=" << old.aliasVirtualBytes << " nextVirtual=" << cycle.aliasVirtualBytes << std::endl;
+				bool const replaced = cycle.sequence != old.sequence;
+				if (!previous->storageRetired && (slot.storageRetired || replaced))
+				{
+					retired.allocated += old.aliasBytes;
+					retired.objects += old.aliasBindings;
+					retired.allocations += old.aliasAllocations;
+				}
+				if (!replaced)
+				{
+					Require((!previous->storageRetired || slot.storageRetired) &&
+						old.aliasBytes == cycle.aliasBytes && old.aliasBindings == cycle.aliasBindings &&
+						old.aliasAllocations == cycle.aliasAllocations && old.aliasVirtualBytes == cycle.aliasVirtualBytes,
+						"untouched graph cycle changed during failed submission");
+					continue;
+				}
+				Require(cycle.sequence > old.sequence, "failed graph cycle regressed");
 				Require(!cycle.aliasBindings && !cycle.aliasAllocations && !cycle.aliasBytes &&
 					!cycle.aliasVirtualBytes, "failed slot retained graph allocations");
 			}
-			Require(retired <= initial && initial - retired == finalBytes, "graph allocation balance mismatch");
+			auto balanced = [](uint64_t before, uint64_t released, uint64_t after) {
+				return released <= before && before - released == after;
+			};
+			Require(balanced(initial.allocated, retired.allocated, final.allocated) &&
+				balanced(initial.objects, retired.objects, final.objects) &&
+				balanced(initial.allocations, retired.allocations, final.allocations), "graph allocation balance mismatch");
 		}
 #endif
 

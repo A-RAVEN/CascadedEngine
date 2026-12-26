@@ -24,6 +24,7 @@ namespace graphics_backend
 		D3D2ShaderStruct(RenderBackend_D3D12* app, ShaderCompilerSlang::ShaderStructData const* pStructData);
 
 	private:
+		bool SupportsVolumeShaderViews() const override { return true; }
 		castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const& capture) const override;
 
 		virtual void SetValueInternal(cacore::NameHash const& name

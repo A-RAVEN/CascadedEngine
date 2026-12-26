@@ -681,7 +681,12 @@ namespace graphics_backend
 		GPUTextureDescriptor const& inDescriptor
 		, GPUTextureView textureView)
 	{
-		textureView.Sanitize(inDescriptor);
+		if (inDescriptor.textureType == ETextureType::e3D)
+		{
+			if (!ResolveVolumeShaderView(inDescriptor, true, textureView))
+				throw std::invalid_argument("Invalid D3D12 volume shader view range");
+		}
+		else textureView.Sanitize(inDescriptor);
 		D3D12_UNORDERED_ACCESS_VIEW_DESC result{};
 		result.Format = ETextureFormatToDXGIFotmat(inDescriptor.format);
 		result.ViewDimension = ETextureTypeToUAVDimension(inDescriptor.textureType);
@@ -721,7 +726,12 @@ namespace graphics_backend
 		GPUTextureDescriptor const& inDescriptor
 		, GPUTextureView textureView)
 	{
-		textureView.Sanitize(inDescriptor);
+		if (inDescriptor.textureType == ETextureType::e3D)
+		{
+			if (!ResolveVolumeShaderView(inDescriptor, false, textureView))
+				throw std::invalid_argument("Invalid D3D12 volume shader view range");
+		}
+		else textureView.Sanitize(inDescriptor);
 		D3D12_SHADER_RESOURCE_VIEW_DESC result{};
 		result.Format = TextureSRVFormat(inDescriptor.format, textureView.aspect);
 		result.ViewDimension = ETextureTypeToSRVDimension(inDescriptor.textureType);

@@ -17,5 +17,5 @@ namespace graphics_backend
 	void ValidateShaderBuffer(void const* owner, ShaderLayoutRef const& layout, uint64_t node,
 		BufferHandle const& buffer, GPUGraph const* graph);
 	void ValidateShaderImage(void const* owner, ShaderCompilerSlang::target_layout::Node const& field,
-		ImageHandle const& image, GPUTextureView const& view, GPUGraph const* graph);
+		ImageHandle const& image, GPUTextureView const& view, GPUGraph const* graph, bool supportsVolumeViews);
 }

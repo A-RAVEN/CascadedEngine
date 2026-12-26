@@ -107,7 +107,7 @@ namespace graphics_backend
             bool Assigned() const;
         };
 
-        ShaderParameters(void const* owner, ShaderLayoutRef layout);
+        ShaderParameters(void const* owner, ShaderLayoutRef layout, bool supportsVolumeViews = false);
         ShaderParameters(ShaderParameters const&) = delete;
         ShaderParameters& operator=(ShaderParameters const&) = delete;
         ShaderParameters(ShaderParameters&&) = delete;
@@ -124,6 +124,7 @@ namespace graphics_backend
         void RequireMutable() const;
         void SetChild(Cursor const& destination, std::shared_ptr<ShaderStruct> const& block);
         void const* owner_;
+        bool supportsVolumeViews_;
         ShaderLayoutRef layout_;
         struct Child
         {
