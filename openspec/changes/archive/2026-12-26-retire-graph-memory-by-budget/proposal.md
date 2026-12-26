@@ -22,6 +22,7 @@
 ### Modified Capabilities
 
 - `gpu-graph-synchronization` 在安全维护点按实际完成证据提前释放图内物理所有权。
+- `memory-cache-cleanup` 窗口按实际退役 view 失效依赖，保留无关且仍有效的缓存。
 - `gpu-memory-statistics` 独立记录压力裁剪、再申请和仍在使用的存储。
 
 ## Impact

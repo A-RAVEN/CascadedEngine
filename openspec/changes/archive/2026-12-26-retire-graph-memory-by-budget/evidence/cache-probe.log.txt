@@ -1,0 +1,38 @@
+capturing d3d12-natural-0-plain
+capturing d3d12-natural-0-detail
+capturing d3d12-natural-1-plain
+capturing d3d12-natural-1-detail
+capturing d3d12-pressure-0-plain
+capturing d3d12-pressure-0-detail
+capturing d3d12-pressure-1-plain
+capturing d3d12-pressure-1-detail
+capturing d3d12-gate-0-plain
+capturing d3d12-gate-0-detail
+capturing d3d12-gate-1-plain
+capturing d3d12-gate-1-detail
+capturing vulkan-natural-0-plain
+capturing vulkan-natural-0-detail
+capturing vulkan-natural-1-plain
+capturing vulkan-natural-1-detail
+capturing vulkan-pressure-0-plain
+capturing vulkan-pressure-0-detail
+capturing vulkan-pressure-1-plain
+capturing vulkan-pressure-1-detail
+capturing vulkan-gate-0-plain
+vulkan-gate-0-plain: process exit 1; last case=TestGraphCacheRetirement
+capturing vulkan-gate-0-detail
+vulkan-gate-0-detail: process exit 1; last case=TestGraphCacheRetirement
+capturing vulkan-gate-1-plain
+vulkan-gate-1-plain: process exit 1; last case=TestGraphCacheRetirement
+capturing vulkan-gate-1-detail
+vulkan-gate-1-detail: process exit 1; last case=TestGraphCacheRetirement
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_graph_cache_retirement.py", line 150, in <module>
+    main()
+  File "E:\Projects\CascadedEngine\Tools\check_graph_cache_retirement.py", line 144, in main
+    collect(root, args.probes, entries)
+  File "E:\Projects\CascadedEngine\Tools\check_graph_cache_retirement.py", line 56, in collect
+    require(not failures, f"failed processes: {failures}")
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 21, in require
+    raise ValueError(reason)
+ValueError: failed processes: {'vulkan-gate-0-plain': 'process exit 1; last case=TestGraphCacheRetirement', 'vulkan-gate-0-detail': 'process exit 1; last case=TestGraphCacheRetirement', 'vulkan-gate-1-plain': 'process exit 1; last case=TestGraphCacheRetirement', 'vulkan-gate-1-detail': 'process exit 1; last case=TestGraphCacheRetirement'}

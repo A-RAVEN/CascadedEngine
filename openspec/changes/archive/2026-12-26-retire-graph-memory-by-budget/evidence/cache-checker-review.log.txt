@@ -1,0 +1,17 @@
+checking d3d12-natural-0-plain
+checking d3d12-natural-0-detail
+checking d3d12-natural-1-plain
+checking d3d12-natural-1-detail
+checking d3d12-pressure-0-plain
+checking d3d12-pressure-0-detail
+checking d3d12-pressure-1-plain
+checking d3d12-pressure-1-detail
+checking vulkan-natural-0-plain
+checking vulkan-natural-0-detail
+checking vulkan-natural-1-plain
+checking vulkan-natural-1-detail
+checking vulkan-pressure-0-plain
+checking vulkan-pressure-0-detail
+checking vulkan-pressure-1-plain
+checking vulkan-pressure-1-detail
+verified 16 isolated processes

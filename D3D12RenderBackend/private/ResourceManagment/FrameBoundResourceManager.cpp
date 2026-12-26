@@ -33,6 +33,10 @@ extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 }
 #endif
 #include "FrameBoundResourceManager.h"
+#include "MemoryDiagnostics.inl"
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include "../../../Tools/GraphCacheBudgetProbe.inl"
+#endif
 #include "D3DBufferObject.h"
 #include <RenderBackend_D3D12.h>
 #include <chrono>
@@ -58,21 +62,32 @@ namespace graphics_backend
 		if (memory.Enabled()) m_MemorySlot = memory.NextSlot();
 	}
 
-	void FrameBoundResourceManager::Reset()
+	void FrameBoundResourceManager::BeginMemoryCycle()
 	{
+		if (m_Cycle == UINT64_MAX) throw std::overflow_error("D3D12 slot cycle exhausted");
+		// Command lists are private to this slot and never submitted again
+		// after completion. Rewind their allocator only when CPU recording
+		// takes out a new lease, independently of the physical frees.
 		graph_probe::Span reset(CA_GRAPH_STAGE("allocatorReset"));
+		m_CommandListManager.Reset();
+		if (m_StorageRetired) m_PreviousMemoryCycle = m_RetiredMemoryCycle;
+		m_RetiredMemoryCycle = {};
+		m_StorageRetired = false;
+		++m_Cycle;
+		m_StagingMemoryManager.BeginMemoryCycle();
+	}
+
+	void FrameBoundResourceManager::RetireStorage()
+	{
 		m_DescriptorAllocatorSet.Reset();
 		m_ResourceGPUHeap.Reset();
 		m_SamplerGPUHeap.Reset();
-		m_CommandListManager.Reset();
-		auto cycle = m_StagingMemoryManager.GetMemoryCycle();
-		if (cycle.sequence)
-		{
-			m_AliasedMemoryAllocator.ReadMemoryUsage(cycle);
-			m_PreviousMemoryCycle = cycle;
-		}
+		m_RetiredMemoryCycle = m_StagingMemoryManager.GetMemoryCycle();
+		if (m_RetiredMemoryCycle.sequence)
+			m_AliasedMemoryAllocator.ReadMemoryUsage(m_RetiredMemoryCycle);
 		m_StagingMemoryManager.Reset();
 		m_AliasedMemoryAllocator.Reset();
+		m_StorageRetired = true;
 	}
 
 	void FrameBoundResourceManager::ReadMemoryUsage(gpu_memory::Context& context) const noexcept
@@ -80,7 +95,9 @@ namespace graphics_backend
 		context.slot = m_MemorySlot;
 		context.previous = m_PreviousMemoryCycle;
 		m_StagingMemoryManager.ReadMemoryUsage(context);
-		m_AliasedMemoryAllocator.ReadMemoryUsage(context.current);
+		context.storageRetired = m_StorageRetired;
+		if (m_StorageRetired) context.current = m_RetiredMemoryCycle;
+		else m_AliasedMemoryAllocator.ReadMemoryUsage(context.current);
 	}
 
 	GPUFrameManager::GPUFrameManager(RenderBackend_D3D12* app, uint64_t maxFrameCount)
@@ -89,6 +106,9 @@ namespace graphics_backend
 		CA_ASSERT_BREAK(maxFrameCount > 0, "Max Frame Contexts Must Be Greater Than 0");
 		app->OnDeviceInit([this]()
 		{
+			// Budget queries are optional and scoped to this manager's device.
+			if (auto adapter = GetAdapter())
+				adapter.As(&m_BudgetAdapter);
 			ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_FrameCounterFence)));
 			ThrowIfFailed(GetDevice()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_ComputeCounterFence)));
 			m_FrameCounterFence->SetName(L"GlobalDirectFrameCounterFence");
@@ -116,6 +136,10 @@ namespace graphics_backend
 			throw std::overflow_error("D3D12 queue timeline exhausted");
 		context.Aquire();
 		GS_EVENT("acquire slot=%llu", gs_trace::id(&context));
+		GS_EVENT("dcycle slot=%llu cycle=%llu ledgerSlot=%llu sequence=%llu uploader=%llu aliases=%llu",
+			gs_trace::id(&context), context.GetResourceManager().Cycle(), context.GetResourceManager().LedgerSlot(),
+			context.GetResourceManager().Sequence(), gs_trace::id(&context.GetResourceManager().GetStagingMemoryManager()),
+			gs_trace::id(&context.GetResourceManager().GetAliasedMemoryAllocator()));
 		return PFrameContext(&context, [](FrameContext* pContext)
 		{
 			pContext->Reset();
@@ -257,11 +281,12 @@ namespace graphics_backend
 
 	bool FrameContext::IsIdle() const
 	{
+		if (m_CPULeased || m_TouchedQueues || m_MemoryState == MemoryState::Unknown) return false;
 		auto const direct = m_DirectRetirementFence ? m_DirectRetirementFence->GetCompletedValue() : 0;
 		auto const compute = m_ComputeRetirementFence ? m_ComputeRetirementFence->GetCompletedValue() : 0;
 		ThrowIfFailed(GetDevice()->GetDeviceRemovedReason());
 		if (direct == UINT64_MAX || compute == UINT64_MAX) ThrowIfFailed(DXGI_ERROR_DEVICE_REMOVED);
-		return m_TouchedQueues == 0 && direct >= m_DirectFenceID && compute >= m_ComputeFenceID;
+		return direct >= m_DirectFenceID && compute >= m_ComputeFenceID;
 	}
 
 	D3D12FenceWait FrameContext::RetirementWait() const
@@ -341,8 +366,8 @@ namespace graphics_backend
 			m_MemoryState = m_TouchedQueues == 0 ? MemoryState::Submitted : MemoryState::Unknown;
 	}
 
-	// The submission gate protects these fields and their fences. Completion
-	// does not return any allocations to the allocator; slot reset owns that step.
+	// Capture only observes fence progress. Returning physical storage belongs
+	// to submission maintenance or the next safe acquisition of this slot.
 	gpu_memory::Context FrameContext::ReadMemoryContext() const
 	{
 		gpu_memory::Context context;
@@ -429,6 +454,61 @@ namespace graphics_backend
 			if (frame.IsIdle()) frame.Collect();
 	}
 
+	void FrameContext::RetireStorage()
+	{
+		if (!m_ResourceManager.HasUnretiredCycle()) return;
+		Collect();
+		m_ResourceManager.RetireStorage();
+		m_MemoryState = MemoryState::Completed;
+		GS_EVENT("dretire slot=%llu cycle=%llu ledgerSlot=%llu sequence=%llu directFence=%llu direct=%llu computeFence=%llu compute=%llu",
+			gs_trace::id(this), m_ResourceManager.Cycle(), m_ResourceManager.LedgerSlot(), m_ResourceManager.Sequence(),
+			gs_trace::id(m_DirectRetirementFence.Get()), m_DirectFenceID, gs_trace::id(m_ComputeRetirementFence.Get()), m_ComputeFenceID);
+	}
+
+	bool FrameContext::TryRetireStorage()
+	{
+		if (m_ResourceManager.HasUnretiredCycle() && IsIdle()) RetireStorage();
+		return m_ResourceManager.HasIdleUploadPage();
+	}
+
+	void GPUFrameManager::MaintainCompleted()
+	{
+		auto const count = m_FrameContexts.size() + m_DeferredContexts.size();
+		FrameContext* candidate = nullptr;
+		size_t next = m_NextCacheCandidate;
+		for (size_t i = 0; i < count; ++i)
+		{
+			auto const index = (m_NextCacheCandidate + i) % count;
+			auto& frame = index < m_FrameContexts.size() ? m_FrameContexts[index] : m_DeferredContexts[index - m_FrameContexts.size()];
+			if (frame.TryRetireStorage() && !candidate)
+			{
+				candidate = &frame;
+				next = (index + 1) % count;
+			}
+		}
+		if (!candidate) return;
+		// All slot pages use UPLOAD heaps on this adapter. UMA maps them to the
+		// local segment, discrete adapters to the non-local segment.
+		auto const domain = d3d12_memory::SegmentGroup(*candidate->StagingAllocator(), D3D12_HEAP_TYPE_UPLOAD);
+		cache_budget::Reading reading{};
+		DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+		if (m_BudgetAdapter && SUCCEEDED(m_BudgetAdapter->QueryVideoMemoryInfo(0, domain, &info)))
+			reading = {info.CurrentUsage, info.Budget};
+		reading = cache_budget::Observe(static_cast<unsigned>(domain), reading);
+		bool const trim = m_UploadPressure.Update(reading);
+		GS_EVENT("dbudget domain=%u usage=%llu budget=%llu active=%u",
+			unsigned(domain), reading.usage, reading.budget, unsigned(trim));
+		if (trim)
+		{
+			auto& storage = candidate->GetResourceManager();
+			GS_EVENT("dtrim slot=%llu cycle=%llu ledgerSlot=%llu sequence=%llu domain=%u uploader=%llu",
+				gs_trace::id(candidate), storage.Cycle(), storage.LedgerSlot(), storage.Sequence(), unsigned(domain),
+				gs_trace::id(&storage.GetStagingMemoryManager()));
+			storage.GetStagingMemoryManager().TrimCachedPage();
+			m_NextCacheCandidate = next;
+		}
+	}
+
 	D3D12FenceWait GPUFrameManager::SubmitDrain()
 	{
 		// Separate markers also cover presents and failed submissions whose
@@ -467,6 +547,9 @@ namespace graphics_backend
 		m_FrameContexts.clear();
 		for (auto& context : m_DeferredContexts) context.Release();
 		m_DeferredContexts.clear();
+		m_BudgetAdapter.Reset();
+		m_UploadPressure = {};
+		m_NextCacheCandidate = 0;
 		m_DirectValue = 0;
 		m_ComputeValue = 0;
 		m_FrameCounterFence.Reset();

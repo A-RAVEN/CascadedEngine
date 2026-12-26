@@ -66,6 +66,7 @@ static void CheckShaderLibraryVersion(std::filesystem::path const& file, std::st
 #include <fstream>
 #include <iterator>
 #include <chrono>
+#include <GraphCacheBudget.h>
 #include <windows.h>
 #include <ThreadManager.h>
 #include <Compiler.h>
@@ -15063,6 +15064,7 @@ namespace
 #include "GraphConstantsTest.inc"
 #include "GraphBuffersTest.inc"
 #include "VulkanStagingTest.inc"
+#include "GraphCacheRetirementTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25141,6 +25143,7 @@ namespace
 #include "ShaderVersionTests.inc"
 #include "MultiBackendParameters.inc"
 #include "ShaderPartialTest.inc"
+#include "CacheFramebufferTest.inc"
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include "UploadPageProbeTest.inc"
 #include "BufferSplitTest.inc"
@@ -25520,7 +25523,7 @@ int main(int argc, char* argv[])
         std::filesystem::create_directories(ctx.assetPath);
     }
     bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestGraphConstants" || testName == "TestGraphBuffers" ||
-        testName == "TestTransientRetention" || testName == "TestSyncQueues" || testName == "TestVulkanStaging" ||
+        testName == "TestTransientRetention" || testName == "TestGraphCacheRetirement" || testName == "TestSyncQueues" || testName == "TestVulkanStaging" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
         testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
@@ -25536,7 +25539,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    if (syncFixture || testName == "TestGraphBlocks" || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestFramebufferFailure" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
+    if (syncFixture || testName == "TestGraphBlocks" || testName == "TestGraphKernels" || testName == "TestDeferredGraphQueues" || testName == "TestShaderPartial" || testName == "TestFramebufferFailure" || testName == "TestCacheFramebuffer" || testName == "TestUploadPageProbe" || testName == "TestGraphAlias")
     {
         // Keep multi-entry fixtures out of the project's shader manifest and asset-count tests.
         auto work = cacore::CascadedTemp::Root() / ("graph-kernels-" + std::to_string(GetCurrentProcessId()));
@@ -25550,7 +25553,7 @@ int main(int argc, char* argv[])
             for (auto file : {"TestGraphBufferMixed.slang", "TestGraphBufferDual.slang"})
                 std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,
                     std::filesystem::copy_options::overwrite_existing);
-        if (testName == "TestGraphAllocation")
+        if (testName == "TestGraphAllocation" || testName == "TestCacheFramebuffer")
             std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphImage.slang",
                 shaders / "TestGraphImage.slang", std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestGraphConstants")
@@ -25559,7 +25562,7 @@ int main(int argc, char* argv[])
             for (auto file : {"TestBlockWrite.slang", "TestBlockRead.slang"})
                 std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,
                     std::filesystem::copy_options::overwrite_existing);
-        if (testName == "TestGraphAlias" || testName == "TestGraphAllocation" || testName == "TestGraphBlocks")
+        if (testName == "TestGraphAlias" || testName == "TestGraphAllocation" || testName == "TestGraphBlocks" || testName == "TestCacheFramebuffer")
             for (auto file : {"TestSimpleTriangle.slang", "TestBlitToScreenPass.slang"})
                 std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / file, shaders / file,
                     std::filesystem::copy_options::overwrite_existing);

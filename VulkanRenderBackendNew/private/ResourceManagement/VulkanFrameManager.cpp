@@ -2,6 +2,8 @@
 #include <ResourceManagement/VulkanFrameManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <Utils/VulkanDebug.h>
+#include "../../../Tools/GpuSyncTrace.h"
+#include "../../../Tools/GraphCacheBudgetProbe.inl"
 #include <string>
 
 namespace graphics_backend
@@ -174,18 +176,8 @@ namespace graphics_backend
 
 			if (!m_FirstFrame)
 			{
-				// SubmitBatches retires all submitted work before returning.
-				// The completion fences have already been reset at this point.
-
-				// ResetDescriptorPool: vkResetDescriptorPool implicitly returns ALL descriptor
-				// sets in the pool to the initial state — their contents are discarded.
-				// Newly allocated sets are blank and require full vkUpdateDescriptorSets
-				// rewrite every frame. This is the root architectural constraint that
-				// makes descriptor write caching infeasible with the current per-frame
-				// pool reset strategy. See ResetDescriptorPool() method docs.
-				//
-				// If multiple frames are ever in flight, wait for this slot's
-				// last use before resetting the descriptor and command pools.
+				// Admission retired this slot's completed executor. Resetting the slot pool
+				// discards its descriptor sets; the new graph writes each set anew.
 				resourceManager.ResetDescriptorPool();
 				resourceManager.Reset();
 			}
@@ -229,6 +221,8 @@ namespace graphics_backend
 		CA_ASSERT_BREAK(maxFrameCount > 0, "maxFrameCount must be > 0");
 		m_MaxFrameContexts = maxFrameCount;
 		m_NextContextIndex = 0;
+		m_CachePressure = {};
+		m_TrimCursor = {};
 
 		auto pApp = GetApp();
 		for (uint64_t i = 0; i < m_MaxFrameContexts; ++i)
@@ -251,6 +245,37 @@ namespace graphics_backend
 			if (pContext)
 				pContext->Reset();
 		});
+	}
+
+	void VulkanGPUFrameManager::TrimIdleUploadCache()
+	{
+		uint32_t heaps = 0;
+		for (auto const& frame : m_FrameContexts)
+			heaps |= frame->GetResourceManager().GetStagingMemoryManager().IdleHeapMask();
+		if (!heaps) return;
+
+		auto const native = GetApp()->GetMemoryManager().ReadDriverBudgets();
+		for (uint32_t heap = 0; heap < VK_MAX_MEMORY_HEAPS; ++heap)
+		{
+			if (!(heaps & (uint32_t{1} << heap))) continue;
+			auto const sample = cache_budget::Observe(heap, {native.heapUsage[heap], native.heapBudget[heap]});
+			bool const active = m_CachePressure[heap].Update(sample);
+			bool trimmed = false;
+			if (active)
+			{
+				for (size_t i = 0; i < m_FrameContexts.size(); ++i)
+				{
+					auto const index = (m_TrimCursor[heap] + i) % m_FrameContexts.size();
+					auto& staging = m_FrameContexts[index]->GetResourceManager().GetStagingMemoryManager();
+					if (!staging.TrimIdlePage(heap)) continue;
+					m_TrimCursor[heap] = (index + 1) % m_FrameContexts.size();
+					trimmed = true;
+					break;
+				}
+			}
+			GS_EVENT("cachebudget domain=%u usage=%llu budget=%llu active=%u trimmed=%u",
+				heap, sample.usage, sample.budget, unsigned(active), unsigned(trimmed));
+		}
 	}
 
 	void VulkanGPUFrameManager::WaitIdle()

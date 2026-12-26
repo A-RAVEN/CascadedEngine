@@ -1,0 +1,16 @@
+verified normal 0
+verified normal 1
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_framebuffer_lifetime.py", line 232, in <module>
+    run(args.results.resolve(), args.probes, args.offline)
+  File "E:\Projects\CascadedEngine\Tools\check_framebuffer_lifetime.py", line 206, in run
+    verify_trace(rows, records, mode, variant)
+  File "E:\Projects\CascadedEngine\Tools\check_framebuffer_lifetime.py", line 140, in verify_trace
+    reverse = creation(failed, list(reversed(ab)), 0)
+  File "E:\Projects\CascadedEngine\Tools\check_framebuffer_lifetime.py", line 67, in creation
+    return one(matches, "ordered framebuffer creation")["fb"]
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 141, in one
+    require(len(rows) == 1, f"{description}: got {len(rows)}")
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 21, in require
+    raise ValueError(reason)
+ValueError: ordered framebuffer creation: got 0

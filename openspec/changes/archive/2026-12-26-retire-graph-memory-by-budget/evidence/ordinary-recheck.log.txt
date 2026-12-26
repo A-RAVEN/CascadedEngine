@@ -1,0 +1,9 @@
+checking d3d12-natural-0-plain
+checking d3d12-natural-0-detail
+checking d3d12-natural-1-plain
+checking d3d12-natural-1-detail
+checking vulkan-natural-0-plain
+checking vulkan-natural-0-detail
+checking vulkan-natural-1-plain
+checking vulkan-natural-1-detail
+verified 8 isolated processes

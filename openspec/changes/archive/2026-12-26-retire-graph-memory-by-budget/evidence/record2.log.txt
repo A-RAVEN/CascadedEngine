@@ -1,0 +1,2 @@
+usage: check_vulkan_recording.py [-h] [--offline] root
+check_vulkan_recording.py: error: unrecognized arguments: --results

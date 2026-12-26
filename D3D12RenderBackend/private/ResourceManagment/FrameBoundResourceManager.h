@@ -1,6 +1,7 @@
 #pragma once
 #include <GraphSubmissionProbe.h>
 #include <GraphSubmission.h>
+#include <GraphCacheBudget.h>
 #include <ShaderSubmission.h>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/MemoryManager.h>
@@ -55,7 +56,13 @@ namespace graphics_backend
 		LinearMemoryManager& GetStagingMemoryManager() { return m_StagingMemoryManager; }
 		AliasedMemoryAllocator& GetAliasedMemoryAllocator() { return m_AliasedMemoryAllocator; }
 		FrameLocalFences& GetFrameLocalFences() { return m_FrameFences; }
-		void BeginMemoryCycle() noexcept { m_StagingMemoryManager.BeginMemoryCycle(); }
+		void BeginMemoryCycle();
+		void RetireStorage();
+		bool HasUnretiredCycle() const noexcept { return m_Cycle && !m_StorageRetired; }
+		bool HasIdleUploadPage() const noexcept { return m_StorageRetired && m_StagingMemoryManager.HasCachedPage(); }
+		uint64_t Cycle() const noexcept { return m_Cycle; }
+		uint64_t LedgerSlot() const noexcept { return m_MemorySlot; }
+		uint64_t Sequence() const noexcept { return m_StorageRetired ? m_RetiredMemoryCycle.sequence : m_StagingMemoryManager.GetMemoryCycle().sequence; }
 		void ReadMemoryUsage(gpu_memory::Context& context) const noexcept;
 		D3D12MA::Allocator* StagingAllocator() const noexcept { return m_StagingMemoryManager.GetAllocator(); }
 		void Release() override
@@ -68,7 +75,6 @@ namespace graphics_backend
 			m_AliasedMemoryAllocator.Release();
 			m_FrameFences.Release();
 		}
-		void Reset();
 	private:
 		CPUDescriptorAllocatorSet m_DescriptorAllocatorSet;
 		GPUDescriptorHeap m_ResourceGPUHeap;
@@ -78,6 +84,9 @@ namespace graphics_backend
 		AliasedMemoryAllocator m_AliasedMemoryAllocator;
 		FrameLocalFences m_FrameFences;
 		uint64_t m_MemorySlot = 0;
+		uint64_t m_Cycle = 0;
+		bool m_StorageRetired = false;
+		gpu_memory::Cycle m_RetiredMemoryCycle;
 		gpu_memory::Cycle m_PreviousMemoryCycle;
 	};
 
@@ -100,6 +109,7 @@ namespace graphics_backend
 			, m_Buffers(std::move(other.m_Buffers))
 			, m_ResourceManager(std::move(other.m_ResourceManager))
 			, m_MemoryState(other.m_MemoryState)
+			, m_CPULeased(other.m_CPULeased)
 		{
 		}
 		FrameContext(RenderBackend_D3D12* app, ID3D12Fence* fence, ID3D12Fence* computeFence)
@@ -113,6 +123,8 @@ namespace graphics_backend
 		void GPUWaitIdle();
 		bool IsIdle() const;
 		bool HasUnconfirmedSubmission() const { return m_TouchedQueues != 0; }
+		void RetireStorage();
+		bool TryRetireStorage();
 		D3D12FenceWait RetirementWait() const;
 		void Aquire()
 		{
@@ -123,10 +135,13 @@ namespace graphics_backend
 				// both completion signals. Only backend teardown may drain it.
 				if (m_TouchedQueues != 0) throw std::runtime_error("D3D12 slot has an incomplete submission");
 				GPUWaitIdle();
-				Collect();
-				m_ResourceManager.Reset();
+				RetireStorage();
+				m_DirectRetirementFence.Reset();
+				m_ComputeRetirementFence.Reset();
+				m_DirectFenceID = m_ComputeFenceID = 0;
 				m_ResourceManager.BeginMemoryCycle();
 				m_MemoryState = MemoryState::Recording;
+				m_CPULeased = true;
 			}
 			catch (...)
 			{
@@ -138,6 +153,7 @@ namespace graphics_backend
 		{
 			if (m_MemoryState == MemoryState::Recording)
 				m_MemoryState = m_TouchedQueues == 0 ? MemoryState::Completed : MemoryState::Unknown;
+			m_CPULeased = false;
 			m_Semaphore.release();
 		}
 		void Release() override
@@ -187,6 +203,7 @@ namespace graphics_backend
 		castl::vector<BufferHandle> m_Buffers;
 		FrameBoundResourceManager m_ResourceManager;
 		MemoryState m_MemoryState = MemoryState::Idle;
+		bool m_CPULeased = false;
 	};
 
 	class GPUFrameManager : public D3D12SubobjectBase
@@ -207,6 +224,7 @@ namespace graphics_backend
 		void ReadMemoryContexts(gpu_memory::Snapshot& snapshot,
 			std::vector<std::pair<uint64_t, D3D12MA::Allocator*>>& allocators) const;
 		void Collect();
+		void MaintainCompleted();
 		void WaitIdle();
 		void Release() override;
 	private:
@@ -215,6 +233,9 @@ namespace graphics_backend
 		uint64_t m_ComputeValue = 0;
 		uint64_t m_NextSyncContext = 0;
 		size_t m_NextDeferredContext = 0;
+		size_t m_NextCacheCandidate = 0;
+		cache_budget::Pressure m_UploadPressure;
+		ComPtr<IDXGIAdapter3> m_BudgetAdapter;
 		uint64_t m_MaxFrameContexts;
 		castl::vector<FrameContext> m_FrameContexts;
 		castl::vector<FrameContext> m_DeferredContexts;

@@ -8,6 +8,8 @@
 
 namespace graphics_backend
 {
+	struct GPUCompletionSet;
+	class VulkanFrameContext;
 	class VulkanLinearMemoryManager : public VulkanSubobjectBase
 	{
 	public:
@@ -27,6 +29,9 @@ namespace graphics_backend
 		StagingAllocation AllocUploadStagingBuffer(uint64_t size, uint64_t alignment);
 		bool Flush(StagingAllocation const& slice);
 		void CancelUnsubmitted();
+		void RetireCompleted(VulkanFrameContext const* frame, GPUCompletionSet const& proof);
+		uint32_t IdleHeapMask() const noexcept;
+		bool TrimIdlePage(uint32_t heap);
 		void Reset();
 		void BeginCycle() noexcept;
 		uint64_t MemorySlot() const noexcept { return m_Statistics.slot; }
@@ -43,6 +48,7 @@ namespace graphics_backend
 			uint64_t capacity = 0;
 			uint64_t end = 0;
 			uint64_t lastUse = 0;
+			uint32_t heap = 0;
 			unsigned lowUseCycles = 0;
 			bool coherent = false;
 			bool temporary = false;
@@ -59,6 +65,8 @@ namespace graphics_backend
 		std::multimap<uint64_t, Page*> m_Tails;
 		uint64_t m_Cycle = 0;
 		uint64_t m_Capacity = 0;
+		uint64_t m_ResidentUsed = 0;
+		bool m_StorageRetired = false;
 		gpu_memory::Context m_Statistics;
 
 		std::unique_ptr<Page> CreatePage(uint64_t bytes, bool temporary);

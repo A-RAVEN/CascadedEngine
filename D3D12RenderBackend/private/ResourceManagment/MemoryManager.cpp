@@ -136,7 +136,7 @@ namespace graphics_backend
 	{
 		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		Reset();
-		m_UploadPages.clear();
+		while (HasCachedPage()) TrimCachedPage();
 		m_PageReceipts.reset();
 		m_Allocator.Reset();
 	}
@@ -262,6 +262,10 @@ namespace graphics_backend
 		auto& allocation = pool[index];
 		auto* resource = allocation ? allocation->GetResource() : nullptr;
 		if (!resource) ThrowIfFailed(E_FAIL);
+		if (created)
+			GS_EVENT("dupload owner=%llu alloc=%llu res=%llu bytes=%llu temporary=%u",
+				gs_trace::id(this), gs_trace::id(allocation.Get()), gs_trace::id(resource),
+				gs_trace::id(allocation->GetSize()), unsigned(temporary));
 		if (packedOverflow)
 		{
 			auto const remaining = PageBytes - offset - bytes;
@@ -360,9 +364,28 @@ namespace graphics_backend
 		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		m_BorrowedPages = 0;
 		m_ConstantTails.clear();
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (gs_trace::enabled())
+			for (auto const& allocation : m_Allocations)
+				GS_EVENT("duploadfree owner=%llu alloc=%llu res=%llu bytes=%llu temporary=1",
+					gs_trace::id(this), gs_trace::id(allocation.Get()),
+					gs_trace::id(allocation->GetResource()), gs_trace::id(allocation->GetSize()));
+#endif
 		m_Allocations.clear();
 		if (m_TemporaryReceipts) m_TemporaryReceipts->clear();
 		m_MemoryCycle = {};
+	}
+
+	void LinearMemoryManager::TrimCachedPage()
+	{
+		// Only a retired slot or teardown calls this. No command can refer to
+		// the page, and the next recording starts with an empty borrowed prefix.
+		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
+		GS_EVENT("duploadfree owner=%llu alloc=%llu res=%llu bytes=%llu temporary=0",
+			gs_trace::id(this), gs_trace::id(m_UploadPages.back().Get()),
+			gs_trace::id(m_UploadPages.back()->GetResource()), gs_trace::id(m_UploadPages.back()->GetSize()));
+		m_UploadPages.pop_back();
+		if (m_PageReceipts && !m_PageReceipts->empty()) m_PageReceipts->pop_back();
 	}
 
 	bool AliasedGPUResource::IsValid() const
@@ -800,6 +823,11 @@ namespace graphics_backend
 		m_BlockPlacedResources.clear();
 		if (m_BindingReceipts) m_BindingReceipts->clear();
 #ifdef CA_SHADER_LIFETIME_PROBES
+		if (p_BlockAllocation)
+			GS_EVENT("dphysicalfree cycle=%llu block=%llu alloc=%llu heap=%llu base=%llu bytes=%llu",
+				m_PhysicalCycle, gs_trace::id(m_Index), gs_trace::id(p_BlockAllocation.Get()),
+				gs_trace::id(p_BlockAllocation->GetHeap()), p_BlockAllocation->GetOffset(), p_BlockAllocation->GetSize());
+		m_PhysicalCycle = 0;
 		if (m_TracedCycle && p_BlockAllocation)
 		{
 			auto const memory = reinterpret_cast<uintptr_t>(p_BlockAllocation->GetHeap());
@@ -897,6 +925,10 @@ namespace graphics_backend
 			auto const base = p_BlockAllocation->GetOffset();
 			auto const bytes = p_BlockAllocation->GetSize();
 #ifdef CA_SHADER_LIFETIME_PROBES
+			m_PhysicalCycle = owner.m_PlacementCycle;
+			GS_EVENT("dphysical owner=%llu cycle=%llu block=%llu alloc=%llu heap=%llu base=%llu bytes=%llu",
+				gs_trace::id(&owner), owner.m_PlacementCycle, gs_trace::id(m_Index),
+				gs_trace::id(p_BlockAllocation.Get()), gs_trace::id(heap), base, bytes);
 			GS_EVENT("gphysical heap=%llu base=%llu peak=%llu align=%llu bytes=%llu cycle=%llu",
 				gs_trace::id(heap), base, m_MaxSize, resourceAllocationInfo.Alignment, bytes, owner.m_PlacementCycle);
 			if (block_probe::tracing)

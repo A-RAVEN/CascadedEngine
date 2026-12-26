@@ -103,10 +103,12 @@ def inventory(data, step, stage):
     return counts, slots
 
 
-def verify_test(data, name, legacy):
+def verify_test(data, name, legacy, *, pre_retirement=False):
     meta = one(select(data, "case"), "workload identity")
     require(meta["case"] == name and meta["luid"] and meta["vendor"], "adapter")
     cold, slots = inventory(data, 0, "cold")
+    early = not legacy and not pre_retirement
+    require(all(("storageRetired" in s) == early for s in select(data, "slot")), "wrong storage retirement format")
     require(not any(cold[k] for k in ("created", "released", "allocated", "requested", "allocations")) and
             not any(s["pages"] or s["temporaryBytes"] for s in slots), "expected cold slots")
     # Input contains one uint. The SPIR-V parameter block's physical extent
@@ -149,6 +151,13 @@ def verify_test(data, name, legacy):
             after_s = one([other for other in after if other["slot"] == s["slot"]], "completed slot")
             require(all(s[k] == after_s[k] for k in s if k not in ("stage", "state")) and
                     (s != ctx or after_s["state"] == "completed"), "changed completed allocation")
+            if early:
+                # Each previous graph has had its own complete points waited. Either its
+                # readback or the next submit has run the real executor retirement path.
+                retired = s != ctx and bool(s["sequence"])
+                require(s["storageRetired"] == int(retired) and
+                        s["temporaryBytes"] == (0 if retired else s["cycleTemporaryBytes"]),
+                        "off-slot live temporary inventory")
         if legacy:
             require(ctx["pages"] == (2 if len(sizes) == 4 else 1) and ctx["capacity"] == ctx["pages"]*64*MIB
                     and ctx["occupied"] == sum(sizes) and not ctx["temporaryRequests"], "old fixed pages")
@@ -162,11 +171,15 @@ def align(end, multiple):
     return end + (-end) % multiple
 
 
-def model(steps, name, uniform_bytes):
+def model(steps, name, uniform_bytes, early):
     """Replay only logical inputs and which slot received them. No backend offsets or page counts are inputs."""
     slots = {}
     creates = releases = 0
     for i, (sizes, observed) in enumerate(zip(workload(name, uniform_bytes), steps)):
+        if early:
+            for cache in slots.values():
+                releases += sum(p["tmp"] for p in cache)
+                cache[:] = [p for p in cache if not p["tmp"]]
         slot_id = observed["slot"]["slot"]
         pages = slots.setdefault(slot_id, [])
         old_count = len(pages)
@@ -249,13 +262,53 @@ def compare(new, old):
         require(current["inventory"]["allocated"] < reference["inventory"]["allocated"], "retained allocation saving")
 
 
-def verify_trace(rows, observed, layouts, name):
+def retirement_proofs(rows, steps):
+    """Bind each safe storage return to the timeline values and the physical frame of its issuing graph."""
+    graphs = select(rows, "begin")
+    returns = select(rows, "vretirestorage")
+    require(len(returns) == len(graphs), "storage return count")
+    proofs = {}
+    cycles = Counter()
+    for begin, step in zip(graphs, steps, strict=True):
+        g = begin["g"]
+        slot = step["slot"]["slot"]
+        cycles[slot] += 1
+        cycle = cycles[slot]
+        storage = one(select(returns, "vretirestorage", slot=slot, cycle=cycle), "storage return identity")
+        signaled = select(rows, "signal", g=g, ok=1, kind=1)
+        point = {q: max((r["value"] for r in signaled if r["q"] == q), default=0) for q in (1, 2)}
+        frame = one(select(rows, "slot", g=g), "submitted frame")
+        retired = one(select(rows, "retire", slot=frame["slot"], device=begin["device"], gen=begin["gen"],
+                             direct=point[1], compute=point[2]), "frame retirement proof")
+        end = one(select(rows, "end", g=g), "issuing graph outcome")
+        require(any(point.values()) and all(r["gen"] == begin["gen"] for r in signaled)
+                and storage["context"] and storage["frame"] == frame["context"]
+                and storage["owner"] == begin["device"] and storage["gen"] == begin["gen"]
+                and storage["sequence"] == step["slot"]["sequence"]
+                and (storage["direct"], storage["compute"]) == (point[1], point[2])
+                and end["serial"] < storage["serial"] < retired["serial"], "storage completion identity")
+        proofs[slot, cycle] = (end["serial"], storage)
+    return proofs
+
+
+def return_temporary(live, row, proofs):
+    page = live.pop(row["res"], None)
+    require(page and page["temporary"] and
+            all(row[k] == page[k] for k in ("slot", "cycle", "alloc", "bytes", "heap", "context", "temporary")),
+            "retired temporary allocation")
+    end, storage = proofs[page["slot"], page["cycle"]]
+    require(end < row["serial"] < storage["serial"] and row["context"] == storage["context"],
+            "temporary return outside completed cycle")
+
+
+def verify_trace(rows, observed, layouts, name, early):
     timeline = gs.Timeline(rows, "vulkan")
     adapter = one(select(rows, "adapter"), "device capabilities")
     require([adapter["vendor"], adapter["chip"]] == observed["device"][:2], "trace adapter")
     graphs = [e["g"] for e in select(rows, "begin")]
     require(len(graphs) == len(layouts), "graph count")
     live, cycles = {}, Counter()
+    proofs = retirement_proofs(rows, observed["steps"]) if early else {}
     records = []
     for g, step, layout in zip(graphs, observed["steps"], layouts):
         graph = [r for r in rows if r["g"] == g]
@@ -271,6 +324,10 @@ def verify_trace(rows, observed, layouts, name):
         flushes = []
         for r in graph:
             if r["tag"] == "vfree" and r["reason"] != 3:
+                if early and r["reason"] == 4:
+                    if r["serial"] < outcome["serial"]:
+                        return_temporary(live, r, proofs)
+                    continue
                 p = live.pop(r["res"], None)
                 require(p and r["slot"] == slot == p["slot"] and r["reason"] == 1 and
                         r["cycle"] == cycle-1 and all(r[k] == p[k] for k in ("alloc", "bytes", "temporary")),
@@ -329,6 +386,12 @@ def verify_trace(rows, observed, layouts, name):
         records.append(dict(physicalBytes=inv["allocated"], slices=len(slices), flushes=len(flushes),
                             copied=sum(r["size"] for r in issued), families=[list(f) for f in sorted({(p["graphics"],
                             p["compute"], p["concurrent"]) for p in live.values()})], coherent=sorted({p["coherent"] for p in live.values()})))
+        if early:
+            # Submitted/point-completed snapshots precede immediate readback, which may itself
+            # retire a completed executor while the original graph's trace identity still applies.
+            for r in select(graph, "vfree", reason=4):
+                if r["serial"] > outcome["serial"]:
+                    return_temporary(live, r, proofs)
     for r in select(rows, "vfree", reason=3):
         p = live.pop(r["res"], None)
         require(p and all(r[k] == p[k] for k in ("slot", "alloc", "bytes", "temporary")), "exit release")
@@ -336,7 +399,7 @@ def verify_trace(rows, observed, layouts, name):
     return records
 
 
-def suite(root, probes, offline, baseline):
+def suite(root, probes, offline, baseline, pre_retirement=False):
     if not offline:
         gs.manifest(root)
     build = gs.read(root/"build.json")
@@ -350,25 +413,34 @@ def suite(root, probes, offline, baseline):
     for name in CASES:
         print(name, flush=True)
         data, rows = capture(root, name, probes, offline)
-        result = verify_test(data, name, False)
+        result = verify_test(data, name, False, pre_retirement=pre_retirement)
         if name == "mixed":
             reflected = one(select(data, "constants"), "reflected block")
             gs.reject(lambda: verify_test([dict(r, root=r["root"]+4, binding=r["binding"]+4)
-                                           if r is reflected else r for r in data], name, False), "cycle accounting")
-        shapes = list(model(result["steps"], name, result["uniformBytes"]))
+                                           if r is reflected else r for r in data], name, False,
+                                          pre_retirement=pre_retirement), "cycle accounting")
+        early = not pre_retirement
+        shapes = list(model(result["steps"], name, result["uniformBytes"], early))
         if name == "shrink":
             check_shrink(result["steps"])
         devices.add(tuple(result["device"]))
         if rows is not None:
-            result["trace"] = verify_trace(rows, result, shapes, name)
+            result["trace"] = verify_trace(rows, result, shapes, name, early)
             if name == "spill":
                 first_temp = next(r for r in rows if r["tag"] == "vpage" and r["temporary"])
-                gs.reject(lambda: verify_trace([r for r in rows if r is not first_temp], result, shapes, name),
+                gs.reject(lambda: verify_trace([r for r in rows if r is not first_temp], result, shapes, name, early),
                           "mapped slice range")
+                if early:
+                    retirement = one(select(rows, "vretirestorage"), "storage retirement")
+                    gs.reject(lambda: verify_trace([dict(r, gen=r["gen"]+1) if r is retirement else r for r in rows],
+                                                   result, shapes, name, True), "storage completion identity")
+                    returned = select(rows, "vfree", reason=4)[0]
+                    gs.reject(lambda: verify_trace([dict(r, context=0) if r is returned else r for r in rows],
+                                                   result, shapes, name, True), "retired temporary allocation")
             if name == "mixed":
                 copy = next(r for r in rows if r["tag"] == "copyimage")
                 gs.reject(lambda: verify_trace([dict(r, srcoffset=copy["srcoffset"]+4) if r is copy else r
-                                                for r in rows], result, shapes, name), "actual copy source")
+                                                for r in rows], result, shapes, name, early), "actual copy source")
         if name == "trajectory" and reference:
             compare(result, reference)
         summary["workloads"][name] = result
@@ -387,5 +459,8 @@ if __name__ == "__main__":
     parser.add_argument("--probes", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--pre-retirement", action="store_true", help="read archived GM-04 evidence only")
     args = parser.parse_args()
-    suite(args.results.resolve(), args.probes, args.offline, args.baseline.resolve() if args.baseline else None)
+    if args.pre_retirement and not args.offline:
+        parser.error("--pre-retirement requires --offline")
+    suite(args.results.resolve(), args.probes, args.offline, args.baseline.resolve() if args.baseline else None, args.pre_retirement)

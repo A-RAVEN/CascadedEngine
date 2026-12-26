@@ -1,0 +1,28 @@
+20:50:20 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryStatistics-on
+d3d12-TestGPUMemoryStatistics-on OK small/large 65536000/131072 B
+20:50:23 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestExternalTextureTransfer-on
+d3d12-TestExternalTextureTransfer-on OK 5 samples, median 72000 ns
+20:50:27 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryUploads-31
+d3d12-TestGPUMemoryUploads-31 OK 1 pages, 0 temporary
+20:50:29 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryUploads-32
+d3d12-TestGPUMemoryUploads-32 OK 1 pages, 0 temporary
+20:50:33 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryUploads-33
+d3d12-TestGPUMemoryUploads-33 OK 1 pages, 0 temporary
+20:50:35 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryUploads-64
+d3d12-TestGPUMemoryUploads-64 OK 1 pages, 0 temporary
+20:50:37 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryUploads-100
+d3d12-TestGPUMemoryUploads-100 OK 1 pages, 0 temporary
+20:50:39 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGPUMemoryUploads-1000
+d3d12-TestGPUMemoryUploads-1000 OK 2 pages, 0 temporary
+20:50:42 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGraphTransfers-off
+d3d12-TestGraphTransfers-off OK 4 samples, median 1100 ns
+20:50:45 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestGraphTransfers-on
+d3d12-TestGraphTransfers-on OK 4 samples, median 33100 ns
+20:50:46 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestDeferredGraphTransfers-off
+d3d12-TestDeferredGraphTransfers-off OK 7 samples, median 2300 ns
+20:50:49 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestDeferredGraphTransfers-on
+d3d12-TestDeferredGraphTransfers-on OK 7 samples, median 56700 ns
+20:50:51 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestOrdinaryGraphRetirement-off
+d3d12-TestOrdinaryGraphRetirement-off OK 6 samples, median 1400 ns
+20:50:52 E:\Projects\CascadedEngine\out\gm10\e\mem-d\d3d12-TestOrdinaryGraphRetirement-on
+d3d12-TestOrdinaryGraphRetirement-on OK 6 samples, median 84800 ns

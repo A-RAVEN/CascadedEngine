@@ -120,11 +120,15 @@ def window(log, rows):
                 ("wsi_acquire", "list", "signal", "wait", "publish")), "short window acquire or submit")
 
 
-def run(root, probes, offline):
+def run(root, probes, offline, pre_retirement=False):
     if not offline:
         gs.manifest(root)
+        manifest = gs.read(root/"build.json")
+        manifest["earlyRetirement"] = 1
+        gs.write(root/"build.json", manifest)
     manifest = gs.read(root/"build.json")
     require("CA_SHADER_LIFETIME_PROBES:BOOL=" + ("ON" if probes else "OFF") in manifest["config"], "wrong build")
+    require(manifest.get("earlyRetirement") == (None if pre_retirement else 1), "wrong retirement checks")
     for label in (list(range(7)) + ["gate", "window"] if probes else [0, "window"]):
         folder = root/str(label)
         test = "TestSyncLifetime" if label == "gate" else "TestImageUploadFailure"
@@ -147,6 +151,7 @@ def run(root, probes, offline):
             hdr = (folder/"sync.0001.trace").read_text().splitlines()[0]
             pool, generation = map(int, re.search(r"pool=(\d+) gen=(\d+)", hdr).groups())
             rows = segments(folder, int(conf["env"]["CASCADED_GS_SEGMENTS"]), pool, generation)
+            require(bool(select(rows, "vretirestorage")) == (not pre_retirement), "storage retirement trace format")
         if label == "window":
             require(conf["env"].get("CASCADED_TEST_OFFSCREEN") == "0" and conf["env"].get("CA_VSTAGE_WINDOW") == "1",
                     "window configuration")
@@ -163,5 +168,8 @@ if __name__ == "__main__":
     parser.add_argument("--results", required=True, type=Path)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--probes", action="store_true")
+    parser.add_argument("--pre-retirement", action="store_true", help="read pre-GM-10E evidence only")
     args = parser.parse_args()
-    run(args.results.resolve(), args.probes, args.offline)
+    if args.pre_retirement and not args.offline:
+        parser.error("--pre-retirement requires --offline")
+    run(args.results.resolve(), args.probes, args.offline, args.pre_retirement)

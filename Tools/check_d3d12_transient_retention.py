@@ -35,7 +35,7 @@ def configuration(exe, case, mode, run):
     if mode == "detail":
         env.update(CASCADED_GPU_MEMORY_REPORT="memory.json", CASCADED_GPU_MEMORY_STATS="1")
     return dict(
-        schema=1, poolFormat=2, uploadPacking=1,
+        schema=1, poolFormat=2, uploadPacking=1, earlyRetirement=1,
         backend="d3d12",
         test=TEST,
         run=run,
@@ -85,11 +85,16 @@ def phases(case, verify):
     yield "end"
 
 
-def check_run(folder, case, mode, legacy=False, exclusive=False):
+def check_run(folder, case, mode, legacy=False, exclusive=False, pre_retirement=False):
     detail = mode == "detail"
     c, report, samples, log = gm.inputs(folder, snapshots=detail)
     require((folder / "memory.json").is_file() == detail, "unexpected snapshot mode")
     expected = configuration(c["command"][0], case, mode, c["run"])
+    historical = legacy or exclusive or pre_retirement
+    if historical:
+        del expected["earlyRetirement"]
+    require(all(("storageRetired" in slot) == (not historical) for s in samples for slot in s["contexts"]),
+            "wrong storage retirement format")
     if legacy or exclusive:
         del expected["uploadPacking"]
     if legacy:
@@ -101,7 +106,7 @@ def check_run(folder, case, mode, legacy=False, exclusive=False):
         c == expected
         and type(c["exit"]) is int
         and re.fullmatch("[a-f0-9]{32}", c["run"]),
-        "configuration or exit (historical captures require --offline and --legacy-format or --exclusive-format)",
+        "configuration or exit (historical captures require --offline with the matching historical format)",
     )
     return c, report, samples, log
 
@@ -225,21 +230,24 @@ def inventory(s, held):
 
     for slot, ctx in slots.items():
         cy = ctx["current"]
+        retired = ctx.get("storageRetired", False)
+        live_temp_bytes = 0 if retired else cy["temporaryBytes"]
         require(
-            ctx["temporaryBytes"] == cy["temporaryBytes"], f"{phase} slot {slot} inconsistent temporary bytes"
+            ctx["temporaryBytes"] == live_temp_bytes, f"{phase} slot {slot} inconsistent temporary bytes"
         )
-        total(BLOCK, cy["aliasAllocations"], cy["aliasBytes"])
-        total(BINDING, cy["aliasBindings"], 0)
+        if not retired:
+            total(BLOCK, cy["aliasAllocations"], cy["aliasBytes"])
+            total(BINDING, cy["aliasBindings"], 0)
         total(PAGE, ctx["pages"], ctx["capacity"])
         own = [domain[f"slot-{slot}", k] for k in ("local", "non-local")]
         # A logical upload range can share its backing allocation. Read the
         # physical inventory from D3D12MA, then reconcile it with the ledger.
         temporary = Sum(own, "allocations") - ctx["pages"]
-        total(TEMP, temporary, cy["temporaryBytes"])
+        total(TEMP, temporary, live_temp_bytes)
         require(
             0 <= temporary <= cy["temporaryRequests"]
-            and bool(temporary) == bool(cy["temporaryRequests"]) == bool(cy["temporaryBytes"])
-            and Sum(own, "allocated") == ctx["capacity"] + cy["temporaryBytes"],
+            and bool(temporary) == (not retired and bool(cy["temporaryRequests"])) == bool(live_temp_bytes)
+            and Sum(own, "allocated") == ctx["capacity"] + live_temp_bytes,
             f"{phase} slot {slot} staging reconciliation",
         )
     for key, (n, b) in expected.items():
@@ -250,7 +258,8 @@ def inventory(s, held):
             phase + " live " + key,
         )
     require(
-        Sum(rows, "requested", source=BINDING) == sum(x["current"]["aliasRequested"] for x in slots.values()),
+        Sum(rows, "requested", source=BINDING) == sum(x["current"]["aliasRequested"] for x in slots.values()
+                                                     if not x.get("storageRetired", False)),
         phase + " logical binding requests",
     )
     for segment in ("local", "non-local"):
@@ -280,10 +289,13 @@ def stable(a, b):
         )
 
 
-def turnover(a, b):
+def turnover(a, b, early):
     before, after = contexts(a), contexts(b)
     require(before.keys() == after.keys(), b["phase"] + " missing context")
-    changed = [slot for slot in before if before[slot] != after[slot]]
+    if early:
+        changed = [slot for slot, ctx in before.items() if ctx["current"]["sequence"] != after[slot]["current"]["sequence"]]
+    else:
+        changed = [slot for slot in before if before[slot] != after[slot]]
     require(len(changed) == 1, b["phase"] + " expected one acquired context")
     slot = changed[0]
     old = before[slot]["current"]
@@ -296,16 +308,31 @@ def turnover(a, b):
         and new["sequence"] == 1 + max(x["current"]["sequence"] for x in before.values()),
         f"{b['phase']} slot {slot} invalid previous or current cycle",
     )
+    retired = [old]
+    if early:
+        require(not ctx["storageRetired"], b["phase"] + " new recording marked retired")
+        retired = []
+        for other, prev in before.items():
+            current = after[other]
+            used = bool(prev["current"]["sequence"])
+            if other != slot:
+                # Each graph in this fixture waits its own points before the next one issues.
+                # Idle cache capacity can change only at a proven pressure event (tested separately).
+                expected = dict(prev, storageRetired=used, temporaryBytes=0)
+                require(current == expected, f"{b['phase']} slot {other} off-slot retirement or history")
+            if used and not prev["storageRetired"]:
+                require(prev["state"] == "completed", f"{b['phase']} slot {other} incomplete retirement")
+                retired.append(prev["current"])
     for key, count, field, size in [
         (BLOCK, "aliasAllocations", "allocated", "aliasBytes"),
         (BINDING, "aliasBindings", "requested", "aliasRequested"),
     ]:
-        for prop, expected in (("created", new[count]), ("released", old[count]), (field, new[size])):
+        for prop, expected in (("created", new[count]), ("released", sum(s[count] for s in retired)), (field, new[size])):
             require(
                 source(b, key, prop) - source(a, key, prop) == expected,
                 f"{b['phase']} slot {slot} {key} {prop} expected {expected}",
             )
-    return slot, old, new
+    return slot, old, new, sum(s["aliasBytes"] for s in retired)
 
 
 def shape(cy, kind, phase, packed, submitted, previous, slot):
@@ -360,7 +387,7 @@ def main_heap(s):
     return next(d for d in s["domains"] if d["allocator"] == "main" and d["domain"] == "local")
 
 
-def reconcile(case, samples, timeline, packed):
+def reconcile(case, samples, timeline, packed, early):
     by_phase = {s["phase"]: s for s in samples}
     ready = by_phase["ready"]
     cap = main_heap(ready)["capacity"]
@@ -421,7 +448,7 @@ def reconcile(case, samples, timeline, packed):
         submitted, released, completed = [
             by_phase[tag + "." + p] for p in ("submitted", "released", "completed")
         ]
-        slot, old, new = turnover(prior, submitted)
+        slot, old, new, expected_return = turnover(prior, submitted, early)
         current = shape(new, kind, tag, packed, submitted, prior, slot)
         key = kind if kind != "sweep" else "zero"
         require(shapes.setdefault(key, current) == current, tag + " shape changed")
@@ -443,7 +470,7 @@ def reconcile(case, samples, timeline, packed):
         prior_bytes = Sum(prior["groups"], "allocated", source=BLOCK)
         live_bytes = Sum(completed["groups"], "allocated", source=BLOCK)
         retired = prior_bytes + new["aliasBytes"] - live_bytes
-        require(retired == old["aliasBytes"], tag + " physical balance mismatch")
+        require(retired == expected_return, tag + " physical balance mismatch")
         ledger.append(
             {
                 **info,
@@ -498,7 +525,7 @@ def evaluate(case, mode, raw):
         require(not samples, "unexpected detailed data in content run")
         return timeline, None
     gm.check_samples(c, samples, phases=list(phases(case, False)))
-    return timeline, reconcile(case, samples, timeline, "uploadPacking" in c)
+    return timeline, reconcile(case, samples, timeline, "uploadPacking" in c, "earlyRetirement" in c)
 
 
 def controls(detail, verify):
@@ -558,7 +585,7 @@ def controls(detail, verify):
         )
         first["slot"], second["slot"] = second["slot"], first["slot"]
 
-    reject("wrong slot", "one acquired context", wrong_slot)
+    reject("wrong slot", "staging reconciliation" if "earlyRetirement" in detail[0] else "one acquired context", wrong_slot)
 
     def stale(_, s):
         ctx = max(s["5.small.submitted"]["contexts"], key=lambda x: x["current"]["sequence"])
@@ -613,6 +640,17 @@ def controls(detail, verify):
         latest["temporaryBytes"] += 1
 
     reject("contradictory upload bytes", "inconsistent temporary bytes", bad_temporary)
+    if "earlyRetirement" in detail[0]:
+        def premature_return(_, snapshots):
+            current = max(snapshots["1.large.completed"]["contexts"], key=lambda row: row["current"]["sequence"])
+            current["storageRetired"] = True
+
+        def hide_early_return(_, snapshots):
+            previous = next(row for row in snapshots["2.large.submitted"]["contexts"] if row["storageRetired"])
+            previous["storageRetired"] = False
+
+        reject("return before maintenance", "invalid retired slot", premature_return)
+        reject("history reported as still live", "inconsistent temporary bytes", hide_early_return)
     if "uploadPacking" in detail[0]:
         def corrupt_staging(field, value):
             def change(_, s):
@@ -630,7 +668,7 @@ def controls(detail, verify):
     return rejected
 
 
-def summarize(root, legacy=False, exclusive=False):
+def summarize(root, legacy=False, exclusive=False, pre_retirement=False):
     build = gm.read(root / "build.json")
     names = {c + "-" + m for c in CASES for m in MODES}
     require(
@@ -656,7 +694,7 @@ def summarize(root, legacy=False, exclusive=False):
             name = case + "-" + mode
             folder = root / name
             print("checking", name, flush=True)
-            records[mode] = check_run(folder, case, mode, legacy, exclusive)
+            records[mode] = check_run(folder, case, mode, legacy, exclusive, pre_retirement)
             run = records[mode][0]["run"]
             require(run not in runs, name + " reused run")
             runs.add(run)
@@ -692,13 +730,14 @@ def main():
     historical = parser.add_mutually_exclusive_group()
     historical.add_argument("--legacy-format", action="store_true", help="read historical pre-pool GM-08B records only")
     historical.add_argument("--exclusive-format", action="store_true", help="read post-pool, pre-GM-10C records only")
+    historical.add_argument("--pre-retirement", action="store_true", help="read packed, pre-GM-10E captures only")
     args = parser.parse_args()
-    if (args.legacy_format or args.exclusive_format) and not args.offline:
+    if (args.legacy_format or args.exclusive_format or args.pre_retirement) and not args.offline:
         parser.error("historical formats require --offline")
     root = args.results
     if not args.offline:
         collect(root)
-    report = summarize(root, args.legacy_format, args.exclusive_format)
+    report = summarize(root, args.legacy_format, args.exclusive_format, args.pre_retirement)
     dest = root / "retention.json"
     if args.offline and dest.exists():
         require(report == gm.read(dest), "inconsistent retention summary")

@@ -1,0 +1,18 @@
+capturing out\gm10\e\old-retention\large-detail
+capturing out\gm10\e\old-retention\large-verify
+capturing out\gm10\e\old-retention\small-detail
+capturing out\gm10\e\old-retention\small-verify
+capturing out\gm10\e\old-retention\zero-detail
+capturing out\gm10\e\old-retention\zero-verify
+capturing out\gm10\e\old-retention\mixed-detail
+capturing out\gm10\e\old-retention\mixed-verify
+checking large-detail
+checking large-verify
+checking small-detail
+checking small-verify
+checking zero-detail
+checking zero-verify
+checking mixed-detail
+checking mixed-verify
+verified 4 trajectories; 22 negative controls
+mixed physical allocations 24 released 24

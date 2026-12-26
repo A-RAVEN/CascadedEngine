@@ -1,0 +1,11 @@
+trajectory
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 466, in <module>
+    suite(args.results.resolve(), args.probes, args.offline, args.baseline.resolve() if args.baseline else None, args.pre_retirement)
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 416, in suite
+    result = verify_test(data, name, False, pre_retirement=pre_retirement)
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 111, in verify_test
+    require(all(("storageRetired" in s) == early for s in select(data, "slot")), "wrong storage retirement format")
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 21, in require
+    raise ValueError(reason)
+ValueError: wrong storage retirement format

@@ -5,9 +5,14 @@
 
 namespace graphics_backend::d3d12_memory
 {
+	inline DXGI_MEMORY_SEGMENT_GROUP SegmentGroup(D3D12MA::Allocator const& allocator, D3D12_HEAP_TYPE heap) noexcept
+	{
+		return allocator.IsUMA() || heap == D3D12_HEAP_TYPE_DEFAULT ? DXGI_MEMORY_SEGMENT_GROUP_LOCAL : DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL;
+	}
+
 	inline char const* Segment(D3D12MA::Allocator const& allocator, D3D12_HEAP_TYPE heap) noexcept
 	{
-		return allocator.IsUMA() || heap == D3D12_HEAP_TYPE_DEFAULT ? "local" : "non-local";
+		return SegmentGroup(allocator, heap) == DXGI_MEMORY_SEGMENT_GROUP_LOCAL ? "local" : "non-local";
 	}
 
 	inline void Add(gpu_memory::Ledger& ledger, uint64_t& total, uint64_t value) noexcept

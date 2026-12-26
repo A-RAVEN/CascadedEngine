@@ -608,20 +608,43 @@ namespace graphics_backend
 		m_ShaderResourceInstances.clear();
 	}
 
-	void VulkanGraphExecutor::Release()
+	void VulkanGraphExecutor::ReleaseRecordedFramebuffers()
 	{
-		auto mutation = GetApp()->MemoryStatistics().Mutate();
-		FinishRecording();
 		for (auto framebuffer : m_RecordedFramebuffers)
+		{
 			GetDevice().destroyFramebuffer(framebuffer);
+			GS_EVENT("fb_destroy fb=%llu reason=1 view=0", gs_trace::id(static_cast<VkFramebuffer>(framebuffer)));
+		}
 		m_RecordedFramebuffers.clear();
+	}
+
+	void VulkanGraphExecutor::ReleaseGraphResources()
+	{
+		FinishRecording();
+		ReleaseRecordedFramebuffers();
 		ReleaseExternalTextures();
 		if (m_LocalResourceManager.GetApp())
 			m_LocalResourceManager.Release();
 		m_ConstantBufferManager.Release();
-		SetMemoryContextState("completed");
-		m_CurrentFrameContext.reset();
 		CA_LOG_INFO("VulkanGraphExecutor released");
+	}
+
+	void VulkanGraphExecutor::ReleaseCompleted(GPUCompletionSet const& proof)
+	{
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		ReleaseGraphResources();
+		if (m_CurrentFrameContext)
+			m_CurrentFrameContext->GetResourceManager().GetStagingMemoryManager().RetireCompleted(
+				m_CurrentFrameContext.get(), proof);
+		m_CurrentFrameContext.reset();
+	}
+
+	void VulkanGraphExecutor::Release()
+	{
+		// Terminal cleanup may follow a failed device drain. It cannot establish reuse eligibility.
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		ReleaseGraphResources();
+		m_CurrentFrameContext.reset();
 	}
 
 	void VulkanGraphExecutor::ReleaseExternalTextures()
@@ -2801,12 +2824,14 @@ namespace graphics_backend
 				[&] { return m_LocalResourceManager.GetTextureView(attachment); }));
 
 		auto framebuffer = RequireRasterObject(m_Submission, rasterPassID, "framebuffer", [&] {
-			if (!m_Submission.deferred)
+			bool const graphOwned = m_Submission.deferred || std::any_of(attachments.begin(), attachments.end(),
+				[](ImageHandle const& image) { return image.IsIntternal(); });
+			if (!graphOwned)
 				return GetApp()->GetOrCreateFramebuffer(renderPass, attachmentViews,
 					firstAttachmentDesc.width, firstAttachmentDesc.height, m_InsertedFramebuffers);
 			vk::FramebufferCreateInfo info({}, renderPass, attachmentViews,
 				firstAttachmentDesc.width, firstAttachmentDesc.height, 1);
-			auto owned = GetApp()->CreateFramebuffer(info);
+			auto owned = GetApp()->CreateFramebuffer(info, true);
 			if (!owned) return vk::Framebuffer{};
 			m_RecordedFramebuffers.push_back(*owned);
 			return owned.release();
@@ -3921,6 +3946,7 @@ namespace graphics_backend
 	// m_Fences, m_Semaphores, m_DescriptorPool, m_PendingStagingBuffers REMOVED.
 	void VulkanGraphExecutor::Reset()
 	{
+		ReleaseRecordedFramebuffers();
 		m_LocalResourceManager.ReleaseAllResources();
 		m_RasterPassRWStates.clear();
 		m_ComputePassRWStates.clear();

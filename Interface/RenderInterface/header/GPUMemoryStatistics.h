@@ -46,6 +46,7 @@ namespace graphics_backend::gpu_memory
 		std::string state = "idle";
 		Cycle current, previous;
 		std::vector<uint64_t> retainedSlices;
+		bool storageRetired = false; // Current cycle demand remains historical until the next acquisition.
 	};
 
 	struct PersistentSlice

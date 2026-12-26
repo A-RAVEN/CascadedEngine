@@ -1,0 +1,11 @@
+trajectory
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 466, in <module>
+    suite(args.results.resolve(), args.probes, args.offline, args.baseline.resolve() if args.baseline else None, args.pre_retirement)
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 428, in suite
+    result["trace"] = verify_trace(rows, result, shapes, name, early)
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 311, in verify_trace
+    proofs = retirement_proofs(rows, observed["steps"]) if early else {}
+  File "E:\Projects\CascadedEngine\Tools\check_vulkan_staging.py", line 277, in retirement_proofs
+    storage = one(select(returns, slot=slot, cycle=cycle), "storage return identity")
+TypeError: select() missing 1 required positional argument: 'tag'

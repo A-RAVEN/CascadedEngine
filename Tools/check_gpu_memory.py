@@ -276,6 +276,10 @@ def validate_contexts(s):
         integers(ctx, "slot pages capacity temporaryBytes")
         require(ctx["slot"] and ctx["state"] in ("idle", "recording", "submitted", "completed", "unknown"),
                 "invalid slot/state")
+        retired = ctx.get("storageRetired", False)
+        require(type(retired) is bool and
+                (not retired or (ctx["state"] == "completed" and ctx["current"]["sequence"] and not ctx["temporaryBytes"])),
+                "invalid retired slot")
         for kind in ("current", "previous"):
             cycle = ctx[kind]
             integers(cycle, "sequence requests payload occupied pagesUsed createdPages reusedPages "
@@ -293,8 +297,10 @@ def validate_contexts(s):
                     cycle["aliasReusedBindings"] <= cycle["aliasBindings"] and
                     cycle["aliasUnreferenced"] <= cycle["aliasBindings"], f"cycle {seq} counts")
             if kind == "current":
-                require(cycle["occupied"] <= ctx["capacity"] and cycle["pagesUsed"] <= ctx["pages"]
-                        and cycle["sequence"] > ctx["previous"]["sequence"], f"cycle {seq} page capacity/order")
+                require(cycle["sequence"] > ctx["previous"]["sequence"], f"cycle {seq} order")
+                if not retired:
+                    require(cycle["occupied"] <= ctx["capacity"] and cycle["pagesUsed"] <= ctx["pages"],
+                            f"cycle {seq} page capacity")
 
 
 def pool_policy(config):

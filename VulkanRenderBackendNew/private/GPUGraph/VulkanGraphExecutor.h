@@ -22,6 +22,13 @@ namespace graphics_backend
 	class VulkanShaderStruct;
 	class VulkanGPUTiming;
 
+	struct VulkanFramebufferRegistration
+	{
+		size_t hash;
+		vk::Framebuffer handle;
+		bool operator==(VulkanFramebufferRegistration const&) const = default;
+	};
+
 	// Get descriptor from image handle
 	GPUTextureDescriptor GetDescriptor(GPUGraph const& graph, ImageHandle const& image);
 	GPUBufferDescriptor GetDescriptor(GPUGraph const& graph, BufferHandle const& buffer);
@@ -317,6 +324,7 @@ namespace graphics_backend
 		~VulkanGraphExecutor() = default;
 
 		virtual void Release() override;
+		void ReleaseCompleted(GPUCompletionSet const& proof);
 
 		// Main entry point (new signature with PFrameContext&&)
 #ifndef NDEBUG
@@ -341,6 +349,8 @@ namespace graphics_backend
 		bool NeedsQuarantine() const { return m_Quarantine; }
 
 	private:
+		void ReleaseGraphResources();
+		void ReleaseRecordedFramebuffers();
 		GraphSubmissionResult m_Submission;
 		ShaderSubmission m_SubmittedShaders;
 		bool m_SubmitFailed = false;
@@ -420,7 +430,7 @@ namespace graphics_backend
 		bool RetainRecordingOwners();
 		castl::vector<castl::shared_ptr<void>> m_RecordingOwners;
 		castl::vector<vk::Framebuffer> m_RecordedFramebuffers;
-		castl::vector<size_t> m_InsertedFramebuffers;
+		castl::vector<VulkanFramebufferRegistration> m_InsertedFramebuffers;
 		void TrackExternalAccess(GPUResourceAccess& access, VulkanResourceState state,
 			VulkanResourceUsageRangeData const& range);
 		struct ExternalAccess

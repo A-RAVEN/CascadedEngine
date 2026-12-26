@@ -207,6 +207,7 @@ namespace gpu_memory_test
 		root.Array("contexts", sample.contexts, [](auto& stream, const Context& c) {
 			Object obj(stream);
 			obj.Field("slot", c.slot);
+			obj.Flag("storageRetired", c.storageRetired);
 			obj.Array("retainedSlices", c.retainedSlices, [](auto& sink, uint64_t id) { sink << id; });
 			obj.Field("pages", c.pages);
 			obj.Field("capacity", c.capacity);

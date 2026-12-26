@@ -1,9 +1,7 @@
 ## Purpose
 
 约束内存缓存与清理的一致性：重新规划后总大小必须跟着更新、GPL 链接失败要清理 library parts、swapchain 重建要清依赖缓存、失效的成员必须删掉、`push_back` 要有异常安全。
-
 ## Requirements
-
 ### Requirement: ReplanWithRealAlignment 更新总大小
 `ReplanWithRealAlignment` SHALL 在更新各资源 lifetime.size 后，重新计算 `m_TotalUnaliasedSize` 为所有更新后 lifetime 大小的总和。
 
@@ -19,11 +17,18 @@
 - **THEN** 本次创建的 4 个 VkPipeline 立即被销毁，不保留在 `m_CreatedPipelines` 中
 
 ### Requirement: Swapchain 重建时清除依赖缓存
-窗口 resize 触发 swapchain 重建时 SHALL 清空 `m_FramebufferCache` 及其他引用旧 swapchain imageView 的缓存。
+
+窗口重建或释放交换链时，后端 SHALL 在销毁每个旧 imageView 前解除所有引用它的 framebuffer 缓存条目。其他仍存活且不依赖旧 view 的条目 SHALL 继续有效。整后端退出时可统一释放其缓存。
 
 #### Scenario: 多次 resize 不累积缓存
-- **WHEN** 用户 resize 窗口 N 次
-- **THEN** 缓存的 framebuffer 数量不随 resize 次数线性增长
+
+- **WHEN** 用户多次 resize 窗口并重新呈现
+- **THEN** 每代实际废弃 view 的依赖在 view 销毁前清除，缓存中不随 resize 次数累计旧代 framebuffer
+
+#### Scenario: 无关附件仍可绘制
+
+- **WHEN** 释放或重建窗口时同一后端还持有不依赖该窗口的外部附件组合
+- **THEN** 无关组合仍可命中原有缓存并正确绘制
 
 ### Requirement: 移除 m_AllocatedCommandBuffers 死代码
 `VulkanCommandListManager` 中未使用的 `m_AllocatedCommandBuffers` 成员 SHALL 被移除。

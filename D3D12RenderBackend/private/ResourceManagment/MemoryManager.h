@@ -55,6 +55,8 @@ namespace graphics_backend
 		ID3D12Resource* AllocUploadStagingBuffer(uint64_t bufferSize, gpu_memory::Measurement payload = std::nullopt);
 		void Reset();
 		void BeginMemoryCycle() noexcept;
+		bool HasCachedPage() const noexcept { return !m_UploadPages.empty(); }
+		void TrimCachedPage();
 		void ReadMemoryUsage(gpu_memory::Context& context) const noexcept;
 		gpu_memory::Cycle GetMemoryCycle() const noexcept { return m_MemoryCycle; }
 		D3D12MA::Allocator* GetAllocator() const noexcept { return m_Allocator.Get(); }
@@ -183,6 +185,7 @@ namespace graphics_backend
 			bool m_HasMSAA = false;
 #ifdef CA_SHADER_LIFETIME_PROBES
 			uint64_t m_TracedCycle = 0;
+			uint64_t m_PhysicalCycle = 0;
 #endif
 			ComPtr<D3D12MA::Allocation> p_BlockAllocation;
 			castl::vector<ComPtr<ID3D12Resource>> m_BlockPlacedResources;

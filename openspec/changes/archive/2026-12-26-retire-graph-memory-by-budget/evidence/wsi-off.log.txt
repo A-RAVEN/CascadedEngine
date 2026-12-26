@@ -1,0 +1,1 @@
+verified real window, resize, release and full readback

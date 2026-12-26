@@ -19,10 +19,12 @@ namespace graphics_backend
 		VulkanMemoryManager(VulkanMemoryManager&& other) noexcept = delete;
 		VulkanMemoryManager& operator=(VulkanMemoryManager&& other) noexcept = delete;
 
-		void Init();
+		void Init(bool deviceMemoryBudgetEnabled);
 		virtual void Release() override;
 
 		VmaAllocator GetAllocator() const { return m_Allocator; }
+		// Zero budgets denote unavailable heap readings. Uses the physical device, independently of ledger sampling.
+		VkPhysicalDeviceMemoryBudgetPropertiesEXT ReadDriverBudgets() const;
 		void CaptureStatistics(gpu_memory::Snapshot& snapshot) const;
 		gpu_memory::Receipt TrackAllocation(VmaAllocation allocation, gpu_memory::Purpose purpose,
 			gpu_memory::Measurement requested, VkDeviceSize alignment, uint64_t objects = 1,
@@ -105,6 +107,8 @@ namespace graphics_backend
 		castl::unordered_map<VmaAllocation, AllocRecord> m_Allocations;
 
 		VmaAllocator m_Allocator = VK_NULL_HANDLE;
+		bool m_MemoryBudgetEnabled = false;
+		PFN_vkGetPhysicalDeviceMemoryProperties2 m_QueryMemoryProperties = nullptr;
 		// Publication for samples during initialization. The ledger closes before teardown.
 		std::atomic<VmaAllocator> m_StatisticsAllocator{VK_NULL_HANDLE};
 	};

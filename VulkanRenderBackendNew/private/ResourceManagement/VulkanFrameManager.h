@@ -2,6 +2,8 @@
 #include <Utils/VulkanSubobjectBase.h>
 #include <ResourceManagement/VulkanCommandListManager.h>
 #include <ResourceManagement/VulkanLinearMemoryManager.h>
+#include <GraphCacheBudget.h>
+#include <array>
 #include <semaphore>
 #include <CASTL/CAVector.h>
 #include <CASTL/CAUniquePtr.h>
@@ -75,6 +77,7 @@ namespace graphics_backend
 		virtual void Release() override;
 
 		PFrameContext AquireFrameContext(uint64_t contextIndex);
+		void TrimIdleUploadCache();
 		uint64_t NextContextIndex() const { return m_NextContextIndex; }
 		void WaitIdle();
 
@@ -82,5 +85,7 @@ namespace graphics_backend
 		uint64_t m_NextContextIndex = 0;
 		uint64_t m_MaxFrameContexts = 2;
 		castl::vector<castl::unique_ptr<VulkanFrameContext>> m_FrameContexts;
+		std::array<cache_budget::Pressure, VK_MAX_MEMORY_HEAPS> m_CachePressure{};
+		std::array<size_t, VK_MAX_MEMORY_HEAPS> m_TrimCursor{};
 	};
 }

@@ -1008,7 +1008,11 @@ namespace graphics_backend
 	{
 		auto device = GetDevice();
 		auto& memory = GetApp()->GetMemoryManager();
-		if (resource.imageView) device.destroyImageView(resource.imageView);
+		if (resource.imageView)
+		{
+			device.destroyImageView(resource.imageView);
+			GS_EVENT("view_destroy view=%llu local=1", gs_trace::id(static_cast<VkImageView>(resource.imageView)));
+		}
 		if (resource.buffer)
 		{
 			if (resource.Pooled() || !resource.allocation) device.destroyBuffer(resource.buffer);

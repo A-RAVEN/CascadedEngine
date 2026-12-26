@@ -1,0 +1,38 @@
+d3d12-2048-1-0 {'submits': 1, 'blocks': 1, 'used': 67108864, 'allocated': 67108864, 'virtual': 536870912, 'dedicated': 0, 'images': 1}
+d3d12-2048-1-1 {'submits': 1, 'blocks': 1, 'used': 67108864, 'allocated': 67108864, 'virtual': 536870912, 'dedicated': 0, 'images': 1}
+d3d12-2048-4-0 {'submits': 1, 'blocks': 1, 'used': 268435456, 'allocated': 268435456, 'virtual': 536870912, 'dedicated': 0, 'images': 4}
+d3d12-2048-4-1 {'submits': 1, 'blocks': 1, 'used': 268435456, 'allocated': 268435456, 'virtual': 536870912, 'dedicated': 0, 'images': 4}
+d3d12-2048-5-0 {'submits': 1, 'blocks': 1, 'used': 335544320, 'allocated': 335544320, 'virtual': 536870912, 'dedicated': 0, 'images': 5}
+d3d12-2048-5-1 {'submits': 1, 'blocks': 1, 'used': 335544320, 'allocated': 335544320, 'virtual': 536870912, 'dedicated': 0, 'images': 5}
+d3d12-2048-8-0 {'submits': 1, 'blocks': 1, 'used': 536870912, 'allocated': 536870912, 'virtual': 536870912, 'dedicated': 0, 'images': 8}
+d3d12-2048-8-1 {'submits': 1, 'blocks': 1, 'used': 536870912, 'allocated': 536870912, 'virtual': 536870912, 'dedicated': 0, 'images': 8}
+d3d12-2048-9-0 {'submits': 1, 'blocks': 2, 'used': 603979776, 'allocated': 603979776, 'virtual': 1073741824, 'dedicated': 0, 'images': 9}
+d3d12-2048-9-1 {'submits': 1, 'blocks': 2, 'used': 603979776, 'allocated': 603979776, 'virtual': 1073741824, 'dedicated': 0, 'images': 9, 'rejected': {'block': 'expected one pool', 'generation': 'binding owner', 'base': 'binding owner', 'overlap': 'live overlap', 'charge': 'effective totals'}}
+d3d12-6144-1-0 {'submits': 1, 'blocks': 1, 'used': 603979776, 'allocated': 603979776, 'virtual': 603979776, 'dedicated': 0, 'images': 1}
+d3d12-6144-1-1 {'submits': 1, 'blocks': 1, 'used': 603979776, 'allocated': 603979776, 'virtual': 603979776, 'dedicated': 0, 'images': 1}
+d3d12-odd-0 {'submits': 1, 'blocks': 1, 'used': 453574656, 'allocated': 453574656, 'virtual': 536870912, 'dedicated': 0, 'images': 3}
+d3d12-odd-1 {'submits': 1, 'blocks': 1, 'used': 453574656, 'allocated': 453574656, 'virtual': 536870912, 'dedicated': 0, 'images': 3}
+d3d12-rename {'submits': 1, 'blocks': 1, 'used': 335544320, 'allocated': 335544320, 'virtual': 536870912, 'dedicated': 0, 'images': 5}
+d3d12-mixed {'submits': 1, 'blocks': 2, 'used': 539164672, 'allocated': 539164672, 'virtual': 1074855936, 'dedicated': 0, 'images': 1}
+d3d12-mode-1 {'submits': 1, 'blocks': 2, 'used': 603979776, 'allocated': 603979776, 'virtual': 1073741824, 'dedicated': 0, 'images': 9, 'rejected': {'stale': 'effective totals', 'cleanup': 'failed allocation cleanup'}}
+d3d12-mode-2 {'submits': 1, 'blocks': 2, 'used': 603979776, 'allocated': 603979776, 'virtual': 1073741824, 'dedicated': 0, 'images': 9, 'rejected': {'stale': 'effective totals', 'cleanup': 'failed allocation cleanup'}}
+vulkan-2048-1-0 {'submits': 1, 'blocks': 1, 'used': 67108864, 'allocated': 67108864, 'virtual': 268435456, 'dedicated': 0, 'images': 1}
+vulkan-2048-1-1 {'submits': 1, 'blocks': 1, 'used': 67108864, 'allocated': 67108864, 'virtual': 268435456, 'dedicated': 0, 'images': 1}
+vulkan-2048-4-0 {'submits': 1, 'blocks': 1, 'used': 268435456, 'allocated': 268435456, 'virtual': 268435456, 'dedicated': 0, 'images': 4}
+vulkan-2048-4-1 {'submits': 1, 'blocks': 1, 'used': 268435456, 'allocated': 268435456, 'virtual': 268435456, 'dedicated': 0, 'images': 4}
+vulkan-2048-5-0 {'submits': 1, 'blocks': 2, 'used': 335544320, 'allocated': 335544320, 'virtual': 536870912, 'dedicated': 0, 'images': 5}
+vulkan-2048-5-1 {'submits': 1, 'blocks': 2, 'used': 335544320, 'allocated': 335544320, 'virtual': 536870912, 'dedicated': 0, 'images': 5}
+vulkan-2048-8-0 {'submits': 1, 'blocks': 2, 'used': 536870912, 'allocated': 536870912, 'virtual': 536870912, 'dedicated': 0, 'images': 8}
+vulkan-2048-8-1 {'submits': 1, 'blocks': 2, 'used': 536870912, 'allocated': 536870912, 'virtual': 536870912, 'dedicated': 0, 'images': 8}
+vulkan-2048-9-0 {'submits': 1, 'blocks': 3, 'used': 603979776, 'allocated': 603979776, 'virtual': 805306368, 'dedicated': 0, 'images': 9}
+vulkan-2048-9-1 {'submits': 1, 'blocks': 3, 'used': 603979776, 'allocated': 603979776, 'virtual': 805306368, 'dedicated': 0, 'images': 9, 'rejected': {'block': 'expected one pool', 'generation': 'binding owner', 'base': 'binding owner', 'overlap': 'live overlap', 'charge': 'effective totals'}}
+vulkan-6144-1-0 {'submits': 1, 'blocks': 1, 'used': 603979776, 'allocated': 603979776, 'virtual': 603979776, 'dedicated': 0, 'images': 1}
+vulkan-6144-1-1 {'submits': 1, 'blocks': 1, 'used': 603979776, 'allocated': 603979776, 'virtual': 603979776, 'dedicated': 0, 'images': 1}
+vulkan-odd-0 {'submits': 1, 'blocks': 3, 'used': 453574656, 'allocated': 453574656, 'virtual': 805306368, 'dedicated': 0, 'images': 3}
+vulkan-odd-1 {'submits': 1, 'blocks': 3, 'used': 453574656, 'allocated': 453574656, 'virtual': 805306368, 'dedicated': 0, 'images': 3}
+vulkan-rename {'submits': 1, 'blocks': 2, 'used': 335544320, 'allocated': 335544320, 'virtual': 536870912, 'dedicated': 0, 'images': 5}
+vulkan-mixed {'submits': 1, 'blocks': 2, 'used': 539230224, 'allocated': 539230224, 'virtual': 806354960, 'dedicated': 0, 'images': 1}
+vulkan-mode-1 {'submits': 1, 'blocks': 3, 'used': 603979776, 'allocated': 603979776, 'virtual': 805306368, 'dedicated': 0, 'images': 9, 'rejected': {'stale': 'effective totals', 'cleanup': 'failed allocation cleanup'}}
+vulkan-mode-2 {'submits': 1, 'blocks': 3, 'used': 603979776, 'allocated': 603979776, 'virtual': 805306368, 'dedicated': 0, 'images': 9, 'rejected': {'stale': 'effective totals', 'cleanup': 'failed allocation cleanup'}}
+vulkan-mode-3 {'submits': 1, 'blocks': 2, 'used': 536870912, 'allocated': 536870912, 'virtual': 536870912, 'dedicated': 67108864, 'images': 8}
+37 verified

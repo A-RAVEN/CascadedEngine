@@ -1,0 +1,231 @@
+-- CPM: Adding package glm@1.0.1 (1.0.1)
+CMake Deprecation Warning at out/build/x64-relWithDebugInfo/_deps/glm-src/CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+CMake Deprecation Warning at out/build/x64-relWithDebugInfo/_deps/glm-src/CMakeLists.txt:2 (cmake_policy):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+-- GLM: Version 1.0.1
+-- GLM: Build with C++ features auto detection
+-- CPM: Adding package imgui@1.91.6-docking (v1.91.6-docking)
+-- Populating imgui
+-- Configuring done (0.1s)
+-- Generating done (0.1s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-relWithDebugInfo/_deps/imgui-subbuild
+[0/7] Performing update step for 'imgui-populate'
+-- Already at requested tag: v1.91.6-docking
+[1/7] No patch step for 'imgui-populate'
+[3/7] No configure step for 'imgui-populate'
+[4/7] No build step for 'imgui-populate'
+[5/7] No install step for 'imgui-populate'
+[6/7] No test step for 'imgui-populate'
+[7/7] Completed 'imgui-populate'
+-- CPM: Adding package assimp@5.4.3 (v5.4.3)
+-- Shared libraries enabled
+-- compiling zlib from sources
+-- tinyusdz disabled
+-- Enabled importer formats: AMF 3DS AC ASE ASSBIN B3D BVH COLLADA DXF CSM HMP IRRMESH IQM IRR LWO LWS M3D MD2 MD3 MD5 MDC MDL NFF NDO OFF OBJ OGRE OPENGEX PLY MS3D COB BLEND IFC XGL FBX Q3D Q3BSP RAW SIB SMD STL TERRAGEN 3D X X3D GLTF 3MF MMD
+-- Disabled importer formats: USD
+-- Enabled exporter formats: OBJ OPENGEX PLY 3DS ASSBIN ASSXML M3D COLLADA FBX STL X X3D GLTF 3MF PBRT ASSJSON STEP
+-- Disabled exporter formats:
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:885 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:886 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:887 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:888 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:889 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:890 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:891 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:892 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at out/build/x64-relWithDebugInfo/_deps/assimp-src/CMakeLists.txt:893 (ADD_CUSTOM_COMMAND):
+  Exactly one of PRE_BUILD, PRE_LINK, or POST_BUILD must be given.  Assuming
+  POST_BUILD to preserve backward compatibility.
+
+  Policy CMP0175 is not set: add_custom_command() rejects invalid arguments.
+  Run "cmake --help-policy CMP0175" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+-- CPM: Adding package stb@ (E:/Projects/CascadedEngine/out/build/x64-relWithDebugInfo/_deps/stb-src)
+-- Populating stb
+-- Configuring done (0.1s)
+-- Generating done (0.1s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-relWithDebugInfo/_deps/stb-subbuild
+ninja: no work to do.
+-- CPM: Adding package fmt@11.1.3 (11.1.3)
+-- {fmt} version: 11.1.3
+-- Build type: RelWithDebInfo
+-- CPM: Adding package hash-library@ (hash_library_v8)
+-- CPM: Adding package komihash@5.10 (5.10)
+-- CPM: Adding package mimalloc@3.0.8 (v3.0.8)
+--
+-- Architecture: x64
+-- Override standard malloc (MI_OVERRIDE=ON)
+-- Use the C++ compiler to compile (MI_USE_CXX=ON)
+--
+-- Library name     : mimalloc
+-- Version          : 3.0.8
+-- Build type       : relwithdebinfo
+-- C++ Compiler     : C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe
+-- Compiler flags   : /Zc:__cplusplus
+-- Compiler defines : MI_CMAKE_BUILD_TYPE=relwithdebinfo;MI_BUILD_RELEASE
+-- Link libraries   : psapi;shell32;user32;advapi32;bcrypt
+-- Build targets    : shared;static;object;tests
+--
+-- CPM: Adding package magic_enum@0.9.7 (v0.9.7)
+-- CA_SETUP_MODULE: target='IMGUIContext' _is_static_val='1'_type='STATIC_LIBRARY'
+-- CA_SETUP_MODULE: target='ProfilerRuntime' _is_static_val='1'_type='STATIC_LIBRARY'
+CMake Warning (dev) at C:/Program Files/CMake/share/cmake-4.2/Modules/FetchContent.cmake:1383 (message):
+  The DOWNLOAD_EXTRACT_TIMESTAMP option was not given and policy CMP0135 is
+  not set.  The policy's OLD behavior will be used.  When using a URL
+  download, the timestamps of extracted files should preferably be that of
+  the time of extraction, otherwise code that depends on the extracted
+  contents might not be rebuilt if the URL changes.  The OLD behavior
+  preserves the timestamps from the archive instead, but this is usually not
+  what you want.  Update your project to the NEW behavior or specify the
+  DOWNLOAD_EXTRACT_TIMESTAMP option with a value of true to avoid this
+  robustness issue.
+Call Stack (most recent call first):
+  Profiler_Tracy/CMakeLists.txt:24 (FetchContent_Declare)
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+Parsing public/common/TracyVersion.hpp file
+VERSION 0.12.2
+-- TRACY_ENABLE: ON
+-- TRACY_ON_DEMAND: ON
+-- TRACY_CALLSTACK: OFF
+-- TRACY_NO_CALLSTACK: ON
+-- TRACY_NO_CALLSTACK_INLINES: OFF
+-- TRACY_ONLY_LOCALHOST: ON
+-- TRACY_NO_BROADCAST: ON
+-- TRACY_ONLY_IPV4: OFF
+-- TRACY_NO_CODE_TRANSFER: ON
+-- TRACY_NO_CONTEXT_SWITCH: ON
+-- TRACY_NO_EXIT: OFF
+-- TRACY_NO_SAMPLING: ON
+-- TRACY_NO_VERIFY: OFF
+-- TRACY_NO_VSYNC_CAPTURE: ON
+-- TRACY_NO_FRAME_IMAGE: ON
+-- TRACY_NO_SYSTEM_TRACING: ON
+-- TRACY_PATCHABLE_NOPSLEDS: OFF
+-- TRACY_DELAYED_INIT: ON
+-- TRACY_MANUAL_LIFETIME: ON
+-- TRACY_FIBERS: OFF
+-- TRACY_NO_CRASH_HANDLER: ON
+-- TRACY_TIMER_FALLBACK: OFF
+-- TRACY_LIBUNWIND_BACKTRACE: OFF
+-- TRACY_SYMBOL_OFFLINE_RESOLVE: OFF
+-- TRACY_LIBBACKTRACE_ELF_DYNLOAD_SUPPORT: OFF
+-- TRACY_DEBUGINFOD: OFF
+-- TRACY_VERBOSE: OFF
+-- TRACY_DEMANGLE: OFF
+-- CA_SETUP_MODULE: target='Profiler_Tracy' _is_static_val='1'_type='STATIC_LIBRARY'
+-- CA_SETUP_MODULE: target='ThreadManager' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package glfw@3.4 (3.4)
+-- Including Win32 support
+-- CA_SETUP_MODULE: target='WindowSystem' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CA_SETUP_MODULE: target='CAGeneralReourceSystem' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CA_SETUP_MODULE: target='IOManager_FS' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package slang@2026.24.2 (2026.24.2)
+-- Populating slang
+-- Configuring done (0.2s)
+-- Generating done (0.1s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-relWithDebugInfo/_deps/slang-subbuild
+ninja: no work to do.
+-- CA_SETUP_MODULE: target='ShaderCompilerSlang' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CSharpHost: nethost 取自 C:\Program Files/dotnet/packs/Microsoft.NETCore.App.Host.win-x64/11.0.0/runtimes/win-x64/native
+-- CA_SETUP_MODULE: target='CSharpHost' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CA_SETUP_MODULE: target='CefWebView' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package VulkanMemoryAllocator@3.1.0 (v3.1.0)
+-- CA_SETUP_MODULE: target='VulkanRenderBackend' _is_static_val='0'_type='MODULE_LIBRARY'
+-- CPM: Adding package D3D12MemoryAllocator@ (master)
+-- Could NOT find Doxygen (missing: DOXYGEN_EXECUTABLE)
+-- D3D12MA_BUILD_SAMPLE = OFF
+-- DX12 Agility SDK not used.
+-- CPM: Adding package DirectXTex@ (mar2025)
+-- Using LegacyShaderCompiler found in C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/fxc.exe
+-- Build library as a DLL
+-- Building tools: texassemble;texconv;texdiag;ddsview
+-- Building with DirectX 12 Runtime support
+-- CPM: Adding package DirectX-Headers@1.615.0 (v1.615.0)
+-- CA_SETUP_MODULE: target='D3D12RenderBackend' _is_static_val='0'_type='MODULE_LIBRARY'
+-- Configuring done (12.0s)
+-- Generating done (1.2s)
+-- Build files have been written to: E:/Projects/CascadedEngine/out/build/x64-relWithDebugInfo
+
+  cmake -S . -B out/build/x64-relWithDebugInfo -DCA_SHADER_LIFETIME_PROBES=OFF -DFETCHCONTENT_UPDATES_DISCONNECTED=ON

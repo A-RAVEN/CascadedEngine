@@ -1,0 +1,4 @@
+verified normal 0
+verified normal 1
+verified rollback 0
+verified prefix 0

@@ -1,0 +1,13 @@
+checking large-detail
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_d3d12_transient_retention.py", line 756, in <module>
+    main()
+  File "E:\Projects\CascadedEngine\Tools\check_d3d12_transient_retention.py", line 740, in main
+    report = summarize(root, args.legacy_format, args.exclusive_format, args.pre_retirement)
+  File "E:\Projects\CascadedEngine\Tools\check_d3d12_transient_retention.py", line 697, in summarize
+    records[mode] = check_run(folder, case, mode, legacy, exclusive, pre_retirement)
+  File "E:\Projects\CascadedEngine\Tools\check_d3d12_transient_retention.py", line 96, in check_run
+    require(all(("storageRetired" in slot) == (not historical) for s in samples for slot in s["contexts"]),
+  File "E:\Projects\CascadedEngine\Tools\check_gpu_memory.py", line 49, in require
+    raise ValueError(message)
+ValueError: wrong storage retirement format

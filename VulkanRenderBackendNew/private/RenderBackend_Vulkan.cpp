@@ -429,6 +429,9 @@ namespace graphics_backend
 			&& DeviceHasExtension(m_PhysicalDevice, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
 		InitSubObj(&m_QueueContext);
 		auto deviceExts = GetDeviceExtensionNames(gplExtensionAvailable);
+		bool const memoryBudgetEnabled = DeviceHasExtension(m_PhysicalDevice, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		if (memoryBudgetEnabled)
+			deviceExts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 		if (m_ExternalTextureImportEnabled)
 			deviceExts.push_back(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
 		QueueContext::QueueCreationInfo queueCreationInfo{};
@@ -522,7 +525,7 @@ namespace graphics_backend
 
 		// Init Memory Manager
 		InitSubObj(&m_MemoryManager);
-		m_MemoryManager.Init();
+		m_MemoryManager.Init(memoryBudgetEnabled);
 
 		// Init Command List Manager
 		InitSubObj(&m_CommandListManager);
@@ -1070,7 +1073,7 @@ namespace graphics_backend
 					if (state == GPUWaitStatus::Complete)
 					{
 						auto mutation = m_MemoryStats.Mutate();
-						frame.executor->Release();
+						frame.executor->ReleaseCompleted(frame.points);
 						GS_EVENT("retire slot=%llu device=%llu gen=%llu direct=%llu compute=%llu",
 							gs_trace::id(slot), gs_trace::id(this), gs_trace::id(frame.points.generation),
 							gs_trace::id(frame.points.Value(EGPUQueueType::eDirect)), gs_trace::id(frame.points.Value(EGPUQueueType::eCompute)));
@@ -1198,6 +1201,8 @@ namespace graphics_backend
 			return result;
 		}
 
+		// Exactly one maintenance pass per admission. RetireDeferred can retry or run on reads.
+		m_GPUFrameManager.TrimIdleUploadCache();
 		phase.Next(CA_GRAPH_STAGE("setup"));
 		auto executor = std::make_unique<VulkanGraphExecutor>();
 		InitSubObj(executor.get());
@@ -1253,7 +1258,10 @@ namespace graphics_backend
 		}
 		if (borrowed)
 			executor->ReleaseExternalTextures();
-		if (executor->NeedsQuarantine() || result.status == GraphStatus::DeviceLost)
+		bool const unconfirmed = result.deferred ? result.submittedMask != result.signaledMask ||
+			(result.submissions && result.points.Empty()) : result.submittedMask != result.completedMask;
+		if (unconfirmed && !result.Failed()) result.Fail(GraphError::Wait);
+		if (executor->NeedsQuarantine() || unconfirmed || result.status == GraphStatus::DeviceLost)
 		{
 			executor->SetMemoryContextState("unknown");
 			m_GraphExecutionFailure = result.error;
@@ -1268,7 +1276,7 @@ namespace graphics_backend
 		}
 		else
 		{
-			executor->Release();
+			executor->ReleaseCompleted(result.points);
 		}
 		if (ordinary && result.deferred && result.status == GraphStatus::Success &&
 			!result.Failed() && !result.points.Empty() && result.signaledMask == result.submittedMask)
@@ -1447,14 +1455,7 @@ namespace graphics_backend
 		// Destroy framebuffers BEFORE window handles — framebuffers reference
 		// swapchain image views owned by window handles; destroying windows first
 		// would leave dangling view references in the framebuffers.
-		{
-			auto device = m_Device;
-			for (auto& [hash, framebuffer] : m_FramebufferCache)
-			{
-				if (framebuffer) device.destroyFramebuffer(framebuffer);
-			}
-			m_FramebufferCache.clear();
-		}
+		ClearFramebufferCache();
 
 		// Release all window handles before destroying device/instance
 		for (auto& [window, weakHandle] : m_WindowHandles)
@@ -1701,7 +1702,7 @@ namespace graphics_backend
 		{
 			if (frame.executor)
 			{
-				frame.executor->Release();
+				frame.executor->ReleaseCompleted(frame.points);
 				GS_EVENT("retire slot=%llu device=%llu gen=%llu direct=%llu compute=%llu",
 					gs_trace::id(&frame - m_DeferredGraphs.data()), gs_trace::id(this), gs_trace::id(frame.points.generation),
 					gs_trace::id(frame.points.Value(EGPUQueueType::eDirect)), gs_trace::id(frame.points.Value(EGPUQueueType::eCompute)));
@@ -1989,7 +1990,7 @@ extern "C" __declspec(dllexport) bool FailFramebufferCreationForTest(unsigned or
 }
 #endif
 
-vk::UniqueFramebuffer RenderBackend_Vulkan::CreateFramebuffer(vk::FramebufferCreateInfo const& info)
+vk::UniqueFramebuffer RenderBackend_Vulkan::CreateFramebuffer(vk::FramebufferCreateInfo const& info, bool graphOwned)
 {
 	GS_EVENT("fb_attempt width=%u height=%u", info.width, info.height);
 #ifdef CA_SHADER_LIFETIME_PROBES
@@ -1999,12 +2000,20 @@ vk::UniqueFramebuffer RenderBackend_Vulkan::CreateFramebuffer(vk::FramebufferCre
 		throw vk::OutOfDeviceMemoryError("Injected framebuffer creation failure");
 	}
 #endif
-	return m_Device.createFramebufferUnique(info);
+	auto framebuffer = m_Device.createFramebufferUnique(info);
+#if defined(CA_SHADER_LIFETIME_PROBES)
+	if (framebuffer && gs_trace::enabled())
+		for (uint32_t i = 0; i < info.attachmentCount; ++i)
+			GS_EVENT("fb_bind fb=%llu view=%llu index=%u owned=%u",
+				gs_trace::id(static_cast<VkFramebuffer>(*framebuffer)),
+				gs_trace::id(static_cast<VkImageView>(info.pAttachments[i])), i, unsigned(graphOwned));
+#endif
+	return framebuffer;
 }
 
 vk::Framebuffer RenderBackend_Vulkan::GetOrCreateFramebuffer(vk::RenderPass renderPass,
 	castl::vector<vk::ImageView> const& attachments, uint32_t width, uint32_t height,
-	castl::vector<size_t>& inserted)
+	castl::vector<VulkanFramebufferRegistration>& inserted)
 {
 	size_t hash = 0;
 	hash = cacore::hash_combine(hash, reinterpret_cast<uintptr_t>(static_cast<VkRenderPass>(renderPass)));
@@ -2013,11 +2022,16 @@ vk::Framebuffer RenderBackend_Vulkan::GetOrCreateFramebuffer(vk::RenderPass rend
 	hash = cacore::hash_combine(hash, width);
 	hash = cacore::hash_combine(hash, height);
 
-	auto it = m_FramebufferCache.find(hash);
-	if (it != m_FramebufferCache.end())
+	std::lock_guard lock(m_FramebufferMutex);
+	auto const [first, last] = m_FramebufferCache.equal_range(hash);
+	for (auto it = first; it != last; ++it)
 	{
-		GS_EVENT("fb_hit width=%u height=%u", width, height);
-		return it->second;
+		auto const& entry = it->second;
+		if (entry.pass == renderPass && entry.width == width && entry.height == height && entry.views == attachments)
+		{
+			GS_EVENT("fb_hit width=%u height=%u fb=%llu", width, height, gs_trace::id(static_cast<VkFramebuffer>(entry.handle)));
+			return entry.handle;
+		}
 	}
 
 	vk::FramebufferCreateInfo framebufferInfo{};
@@ -2028,38 +2042,79 @@ vk::Framebuffer RenderBackend_Vulkan::GetOrCreateFramebuffer(vk::RenderPass rend
 	framebufferInfo.height = height;
 	framebufferInfo.layers = 1;
 
-	auto framebuffer = CreateFramebuffer(framebufferInfo);
+	auto framebuffer = CreateFramebuffer(framebufferInfo, false);
 	if (!framebuffer) return {};
 #ifndef NDEBUG
 	std::string fbName = "Framebuf:" + std::to_string(width) + "x" + std::to_string(height);
 	SetVKObjectDebugName(m_Device, *framebuffer, fbName.c_str());
 #endif
-	inserted.push_back(hash);
-	m_FramebufferCache.emplace(hash, *framebuffer);
-	return framebuffer.release();
+	VulkanFramebufferRegistration const token{hash, *framebuffer};
+	inserted.push_back(token);
+	m_FramebufferCache.emplace(hash, CachedFramebuffer{renderPass, attachments, width, height, *framebuffer});
+	framebuffer.release(); // cache now owns the native object
+	try
+	{
+		for (auto view : attachments)
+			m_FramebufferUsers.emplace(static_cast<VkImageView>(view), token);
+	}
+	catch (...)
+	{
+		RemoveCachedFramebuffer(token, 3);
+		throw;
+	}
+	return token.handle;
+}
+
+// All callers hold the framebuffer lock. Remove every attachment dependency before publishing reuse.
+void RenderBackend_Vulkan::RemoveCachedFramebuffer(VulkanFramebufferRegistration token, unsigned reason, vk::ImageView cause) noexcept
+{
+	auto const [first, last] = m_FramebufferCache.equal_range(token.hash);
+	auto it = std::find_if(first, last, [&](auto const& item) { return item.second.handle == token.handle; });
+	if (it == last) return;
+	for (auto view : it->second.views)
+	{
+		auto [user, end] = m_FramebufferUsers.equal_range(static_cast<VkImageView>(view));
+		while (user != end)
+			if (user->second == token) user = m_FramebufferUsers.erase(user);
+			else ++user;
+	}
+	m_Device.destroyFramebuffer(token.handle);
+	GS_EVENT("fb_destroy fb=%llu reason=%u view=%llu", gs_trace::id(static_cast<VkFramebuffer>(token.handle)),
+		reason, gs_trace::id(static_cast<VkImageView>(cause)));
+	if (reason == 3) GS_EVENT("fb_rollback");
+	m_FramebufferCache.erase(it);
+}
+
+void RenderBackend_Vulkan::InvalidateFramebuffers(vk::ImageView view) noexcept
+{
+	std::lock_guard lock(m_FramebufferMutex);
+	for (;;)
+	{
+		auto it = m_FramebufferUsers.find(static_cast<VkImageView>(view));
+		if (it == m_FramebufferUsers.end()) break;
+		RemoveCachedFramebuffer(it->second, 2, view);
+	}
 }
 
 // Graph execution is serialized. No earlier graph could use a cache miss
 // recorded by this executor and none of its commands reached a queue.
-void RenderBackend_Vulkan::RollbackFramebuffers(castl::vector<size_t> const& inserted) noexcept
+void RenderBackend_Vulkan::RollbackFramebuffers(castl::vector<VulkanFramebufferRegistration> const& inserted) noexcept
 {
-	for (auto key : inserted)
-	{
-		auto it = m_FramebufferCache.find(key);
-		if (it == m_FramebufferCache.end()) continue;
-		m_Device.destroyFramebuffer(it->second);
-		m_FramebufferCache.erase(it);
-		GS_EVENT("fb_rollback");
-	}
+	std::lock_guard lock(m_FramebufferMutex);
+	for (auto token : inserted)
+		RemoveCachedFramebuffer(token, 3);
 }
 
 void RenderBackend_Vulkan::ClearFramebufferCache()
 {
+	std::lock_guard lock(m_FramebufferMutex);
 	if (m_FramebufferCache.empty())
 		return;
-	for (auto& [hash, framebuffer] : m_FramebufferCache)
+	m_FramebufferUsers.clear();
+	for (auto const& [hash, entry] : m_FramebufferCache)
 	{
-		if (framebuffer) m_Device.destroyFramebuffer(framebuffer);
+		m_Device.destroyFramebuffer(entry.handle);
+		GS_EVENT("fb_destroy fb=%llu reason=4 view=0", gs_trace::id(static_cast<VkFramebuffer>(entry.handle)));
 	}
 	m_FramebufferCache.clear();
 	CA_LOG_INFO("RenderBackend_Vulkan: Framebuffer cache cleared");

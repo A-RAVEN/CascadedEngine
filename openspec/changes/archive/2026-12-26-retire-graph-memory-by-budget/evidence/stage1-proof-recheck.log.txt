@@ -1,0 +1,3 @@
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+TypeError: model() missing 1 required positional argument: 'early'

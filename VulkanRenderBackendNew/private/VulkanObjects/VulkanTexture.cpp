@@ -3,6 +3,7 @@
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <ResourceManagement/VulkanCommandListManager.h>
 #include <Utils/VulkanDebug.h>
+#include "../../../Tools/GpuSyncTrace.h"
 
 namespace graphics_backend
 {
@@ -264,11 +265,16 @@ namespace graphics_backend
 		if (m_Allocation == VK_NULL_HANDLE)
 			return;
 
+		auto destroyView = [&](vk::ImageView view) {
+			GetApp()->InvalidateFramebuffers(view);
+			GetDevice().destroyImageView(view);
+			GS_EVENT("view_destroy view=%llu local=0", gs_trace::id(static_cast<VkImageView>(view)));
+		};
 		// D1: destroy lazily-created swizzle views (all views free before the image+allocation).
 		for (auto const& [swizzleViewKey, swizzleView] : m_SwizzleSampledViews)
 		{
 			if (swizzleView)
-				GetDevice().destroyImageView(swizzleView);
+				destroyView(swizzleView);
 		}
 		m_SwizzleSampledViews.clear();
 
@@ -276,7 +282,7 @@ namespace graphics_backend
 		{
 			// GetDevice() only when there is actually a view to destroy (design D5: avoid
 			// unconditional GetDevice() that derefs a potentially-destroyed pApp, cpp:183).
-			GetDevice().destroyImageView(m_ImageView);
+			destroyView(m_ImageView);
 			m_ImageView = nullptr;
 		}
 

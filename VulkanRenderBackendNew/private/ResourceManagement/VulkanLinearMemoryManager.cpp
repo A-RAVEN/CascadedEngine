@@ -61,9 +61,9 @@ namespace graphics_backend
 
 	void VulkanLinearMemoryManager::TraceRelease(Page const& page, unsigned reason) const
 	{
-		GS_EVENT("vfree slot=%llu cycle=%llu res=%llu alloc=%llu bytes=%llu temporary=%u reason=%u",
+		GS_EVENT("vfree slot=%llu cycle=%llu res=%llu alloc=%llu bytes=%llu temporary=%u reason=%u heap=%u context=%llu",
 			m_Statistics.slot, m_Cycle, gs_trace::id(page.buffer), gs_trace::id(page.allocation),
-			page.info.size, unsigned(page.temporary), reason);
+			page.info.size, unsigned(page.temporary), reason, page.heap, gs_trace::id(this));
 	}
 
 	void VulkanLinearMemoryManager::ClearTemporary(unsigned reason)
@@ -133,6 +133,9 @@ namespace graphics_backend
 		}
 		VkMemoryPropertyFlags properties{};
 		vmaGetAllocationMemoryProperties(page->allocator, page->allocation, &properties);
+		VkPhysicalDeviceMemoryProperties const* memoryProperties{};
+		vmaGetMemoryProperties(page->allocator, &memoryProperties);
+		page->heap = memoryProperties->memoryTypes[page->info.memoryType].heapIndex;
 		page->coherent = (properties & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
 		page->temporary = temporary;
 		page->capacity = bytes;
@@ -143,10 +146,10 @@ namespace graphics_backend
 				bytes, requirements.alignment, 1, temporary ? "vma-upload-temporary" : "vma-upload-page");
 		}
 		GS_EVENT("vpage slot=%llu cycle=%llu res=%llu alloc=%llu mapped=%llu capacity=%llu bytes=%llu "
-			"temporary=%u coherent=%u graphics=%u compute=%u concurrent=%u",
+			"temporary=%u coherent=%u graphics=%u compute=%u concurrent=%u heap=%u context=%llu",
 			m_Statistics.slot, m_Cycle, gs_trace::id(page->buffer), gs_trace::id(page->allocation),
 			gs_trace::id(mapped), bytes, page->info.size, unsigned(temporary), unsigned(page->coherent),
-			families[0], families[1], unsigned(concurrent));
+			families[0], families[1], unsigned(concurrent), page->heap, gs_trace::id(this));
 		return page;
 	}
 
@@ -156,6 +159,7 @@ namespace graphics_backend
 		auto const oldEnd = page.end;
 		auto const first = page.lastUse != m_Cycle;
 		page.end = offset + size;
+		if (!page.temporary) m_ResidentUsed += page.end - oldEnd;
 		page.lastUse = m_Cycle;
 		auto* ptr = static_cast<uint8_t*>(page.info.pMappedData) + offset;
 		auto& stats = GetApp()->MemoryStatistics();
@@ -293,16 +297,56 @@ namespace graphics_backend
 		if (GetApp()->MemoryStatistics().Enabled()) GetApp()->MemoryStatistics().SetContext(m_Statistics);
 	}
 
+	void VulkanLinearMemoryManager::RetireCompleted(VulkanFrameContext const* frame, GPUCompletionSet const& proof)
+	{
+		if (m_StorageRetired) return;
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		ClearTemporary(4);
+		m_StorageRetired = true;
+		m_Statistics.storageRetired = true;
+		SetCycleState("completed");
+		GS_EVENT("vretirestorage slot=%llu context=%llu frame=%llu cycle=%llu sequence=%llu owner=%llu gen=%llu direct=%llu compute=%llu",
+			m_Statistics.slot, gs_trace::id(this), gs_trace::id(frame), m_Cycle, m_Statistics.current.sequence,
+			gs_trace::id(proof.owner), gs_trace::id(proof.generation),
+			gs_trace::id(proof.Value(EGPUQueueType::eDirect)), gs_trace::id(proof.Value(EGPUQueueType::eCompute)));
+	}
+
+	uint32_t VulkanLinearMemoryManager::IdleHeapMask() const noexcept
+	{
+		static_assert(VK_MAX_MEMORY_HEAPS <= 32);
+		uint32_t mask = 0;
+		if (m_StorageRetired)
+			for (auto const& page : m_Pages) mask |= uint32_t{1} << page->heap;
+		return mask;
+	}
+
+	bool VulkanLinearMemoryManager::TrimIdlePage(uint32_t heap)
+	{
+		if (!m_StorageRetired) return false;
+		auto oldest = m_Pages.end();
+		for (auto it = m_Pages.begin(); it != m_Pages.end(); ++it)
+			if ((*it)->heap == heap && (oldest == m_Pages.end() || (*it)->lastUse < (*oldest)->lastUse))
+				oldest = it;
+		if (oldest == m_Pages.end()) return false;
+		auto mutation = GetApp()->MemoryStatistics().Mutate();
+		m_Capacity -= (*oldest)->capacity;
+		TraceRelease(**oldest, 5);
+		m_Pages.erase(oldest);
+		m_Statistics.pages = m_Pages.size();
+		m_Statistics.capacity = m_Capacity;
+		SetCycleState("completed");
+		return true;
+	}
+
 	void VulkanLinearMemoryManager::Reset()
 	{
 		auto mutation = GetApp()->MemoryStatistics().Mutate();
 		ClearTemporary(1);
 		// Slot acquisition proves every submitted queue completed before rewind.
-		uint64_t used = 0;
-		for (auto const& page : m_Pages) used += page->end;
 		// A short occupied tail can be needed every cycle if earlier pages are full.
+		// Its demand still counts if pressure released one of those pages after completion.
 		std::erase_if(m_Pages, [&](auto const& page) {
-			bool const low = page->end == 0 || (page->capacity > FirstPageBytes && used <= page->capacity / 4);
+			bool const low = page->end == 0 || (page->capacity > FirstPageBytes && m_ResidentUsed <= page->capacity / 4);
 			page->lowUseCycles = low ? page->lowUseCycles + 1 : 0;
 			page->end = 0;
 			if (page->lowUseCycles < ColdCycles) return false;
@@ -310,6 +354,7 @@ namespace graphics_backend
 			TraceRelease(*page, 1);
 			return true;
 		});
+		m_ResidentUsed = 0;
 		if (m_Statistics.current.sequence) m_Statistics.previous = m_Statistics.current;
 		m_Statistics.current = {};
 		m_Statistics.pages = m_Pages.size();
@@ -320,6 +365,8 @@ namespace graphics_backend
 	void VulkanLinearMemoryManager::BeginCycle() noexcept
 	{
 		++m_Cycle;
+		m_StorageRetired = false;
+		m_Statistics.storageRetired = false;
 		auto& stats = GetApp()->MemoryStatistics();
 		if (!stats.Enabled()) return;
 		m_Statistics.current.sequence = stats.NextCycle();

@@ -154,10 +154,10 @@ namespace graphics_backend
 			bool hasDepth = false;
 		};
 		vk::RenderPass GetOrCreateRenderPass(RenderPassCacheKey const& key);
-		vk::UniqueFramebuffer CreateFramebuffer(vk::FramebufferCreateInfo const& info);
+		vk::UniqueFramebuffer CreateFramebuffer(vk::FramebufferCreateInfo const& info, bool graphOwned);
 		vk::Framebuffer GetOrCreateFramebuffer(vk::RenderPass renderPass, castl::vector<vk::ImageView> const& attachments,
-			uint32_t width, uint32_t height, castl::vector<size_t>& inserted);
-		void RollbackFramebuffers(castl::vector<size_t> const& inserted) noexcept;
+			uint32_t width, uint32_t height, castl::vector<VulkanFramebufferRegistration>& inserted);
+		void RollbackFramebuffers(castl::vector<VulkanFramebufferRegistration> const& inserted) noexcept;
 		void ClearFramebufferCache();
 		bool HasPresentFences() const { return m_PresentFencesSupported; }
 
@@ -323,7 +323,18 @@ namespace graphics_backend
 		void RetireShaderCaches();
 		std::unordered_map<uint64_t, ShaderCache> m_ShaderCaches;
 		castl::unordered_map<size_t, vk::RenderPass> m_RenderPassCache;
-		castl::unordered_map<size_t, vk::Framebuffer> m_FramebufferCache;
+		struct CachedFramebuffer
+		{
+			vk::RenderPass pass;
+			castl::vector<vk::ImageView> views;
+			uint32_t width, height;
+			vk::Framebuffer handle;
+		};
+		std::mutex m_FramebufferMutex;
+		std::unordered_multimap<size_t, CachedFramebuffer> m_FramebufferCache;
+		std::unordered_multimap<VkImageView, VulkanFramebufferRegistration> m_FramebufferUsers;
+		void InvalidateFramebuffers(vk::ImageView view) noexcept;
+		void RemoveCachedFramebuffer(VulkanFramebufferRegistration key, unsigned reason, vk::ImageView cause = {}) noexcept;
 	};
 
 }

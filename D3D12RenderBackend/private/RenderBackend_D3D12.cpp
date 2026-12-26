@@ -804,13 +804,10 @@ namespace graphics_backend
 	GPUFrameManager::PFrameContext RenderBackend_D3D12::AcquireGraphSlot(bool deferred,
 		std::unique_lock<std::recursive_mutex>& gate)
 	{
-		// Both pools can retain a previous generation, even if subsequent
-		// graphs all use the other pool. Collect only signaled slots.
-		if (!m_ShaderPipelines.empty())
-		{
-			m_GPUFrameManager.Collect();
-			CollectShaderPipelines();
-		}
+		// A submission also maintains completed work in the other pool.
+		// Run once even when acquiring the next slot needs a timed retry.
+		m_GPUFrameManager.MaintainCompleted();
+		if (!m_ShaderPipelines.empty()) CollectShaderPipelines();
 		using namespace std::chrono;
 		auto const deadline = steady_clock::now() + seconds(10);
 		auto const generation = m_GraphGeneration;

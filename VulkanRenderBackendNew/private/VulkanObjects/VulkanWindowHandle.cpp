@@ -1,3 +1,4 @@
+#include "../../../Tools/GpuSyncTrace.h"
 #include <GraphSubmissionProbe.h>
 #include <optional>
 #include <VulkanObjects/VulkanWindowHandle.h>
@@ -60,7 +61,6 @@ namespace graphics_backend
 		}
 		m_Released = true;
 
-		GetApp()->ClearFramebufferCache();
 		CleanupSwapchain();
 
 		if (m_Surface)
@@ -268,7 +268,9 @@ namespace graphics_backend
 		{
 			if (view)
 			{
+				GetApp()->InvalidateFramebuffers(view);
 				device.destroyImageView(view);
+				GS_EVENT("window_view_destroy view=%llu", gs_trace::id(static_cast<VkImageView>(view)));
 			}
 		}
 		m_SwapchainImageViews.clear();
@@ -471,7 +473,6 @@ namespace graphics_backend
 		GetDevice().waitIdle();
 		GetApp()->ReleaseCompletedGraphContexts();
 		WaitForPresentFences();
-		GetApp()->ClearFramebufferCache();
 		CleanupSwapchain();
 		CreateSwapchain();
 		CreateImageViews();

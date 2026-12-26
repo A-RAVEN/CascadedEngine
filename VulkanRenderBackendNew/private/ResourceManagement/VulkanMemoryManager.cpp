@@ -144,7 +144,7 @@ namespace graphics_backend
 		}
 	}
 
-	void VulkanMemoryManager::Init()
+	void VulkanMemoryManager::Init(bool deviceMemoryBudgetEnabled)
 	{
 		auto& stats = GetApp()->MemoryStatistics();
 		auto mutation = stats.Mutate();
@@ -153,6 +153,14 @@ namespace graphics_backend
 		allocatorInfo.device = GetDevice();
 		allocatorInfo.instance = GetInstance();
 		allocatorInfo.vulkanApiVersion = VULKAN_API_VERSION_IN_USE;
+		m_MemoryBudgetEnabled = deviceMemoryBudgetEnabled;
+		m_QueryMemoryProperties = nullptr;
+		if (m_MemoryBudgetEnabled)
+		{
+			allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+			m_QueryMemoryProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(
+				VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(GetInstance(), "vkGetPhysicalDeviceMemoryProperties2"));
+		}
 
 		VmaVulkanFunctions vmaFuncs{};
 		FillVmaVulkanFunctions(vmaFuncs);
@@ -224,6 +232,18 @@ namespace graphics_backend
 		}
 	}
 
+	VkPhysicalDeviceMemoryBudgetPropertiesEXT VulkanMemoryManager::ReadDriverBudgets() const
+	{
+		VkPhysicalDeviceMemoryBudgetPropertiesEXT reading{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+		if (m_QueryMemoryProperties)
+		{
+			VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+			properties.pNext = &reading;
+			m_QueryMemoryProperties(GetPhysicalDevice(), &properties);
+		}
+		return reading;
+	}
+
 	void VulkanMemoryManager::CaptureStatistics(gpu_memory::Snapshot& snapshot) const
 	{
 		auto const allocator = m_StatisticsAllocator.load(std::memory_order_acquire);
@@ -238,6 +258,7 @@ namespace graphics_backend
 		vmaGetMemoryProperties(allocator, &properties);
 		VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
 		vmaGetHeapBudgets(allocator, budgets);
+		auto const driver = ReadDriverBudgets();
 		bool const detailed = snapshot.mode == gpu_memory::Mode::Detailed;
 		VmaTotalStatistics statistics{};
 		if (detailed)
@@ -277,9 +298,15 @@ namespace graphics_backend
 				domain.rangeReason = "not-requested";
 			snapshot.domains.push_back(std::move(domain));
 
-			// Device creation does not enable VK_EXT_memory_budget. VMA supplies its estimate.
-			snapshot.budgets.push_back({HeapName(index), "vma-estimate", budgets[index].usage,
-				budgets[index].budget, "VK_EXT_memory_budget-not-enabled"});
+			if (m_MemoryBudgetEnabled && driver.heapBudget[index])
+				snapshot.budgets.push_back({HeapName(index), "VK_EXT_memory_budget",
+					driver.heapUsage[index], driver.heapBudget[index], {}});
+			else if (m_MemoryBudgetEnabled)
+				snapshot.budgets.push_back({HeapName(index), "VK_EXT_memory_budget",
+					{}, {}, m_QueryMemoryProperties ? "driver-reported-zero-budget" : "memory-properties-query-unavailable"});
+			else
+				snapshot.budgets.push_back({HeapName(index), "vma-estimate", budgets[index].usage,
+					budgets[index].budget, "VK_EXT_memory_budget-not-enabled"});
 		}
 	}
 

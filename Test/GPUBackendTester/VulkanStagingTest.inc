@@ -34,6 +34,7 @@ namespace vulkan_staging_test
 			auto const& c = slot.current;
 			std::cout << "[vtest] slot=" << slot.slot << " step=" << step << " stage=" << stage
 				<< " sequence=" << c.sequence << " state=" << slot.state << " pages=" << slot.pages
+				<< " storageRetired=" << unsigned(slot.storageRetired)
 				<< " capacity=" << slot.capacity << " temporaryBytes=" << slot.temporaryBytes
 				<< " requests=" << c.requests << " payload=" << c.payload << " occupied=" << c.occupied
 				<< " pagesUsed=" << c.pagesUsed << " createdPages=" << c.createdPages << " reusedPages=" << c.reusedPages
