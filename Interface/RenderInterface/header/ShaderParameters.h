@@ -108,6 +108,7 @@ namespace graphics_backend
         };
 
         ShaderParameters(void const* owner, ShaderLayoutRef layout, bool supportsVolumeViews = false);
+        ShaderParameters(void const* owner, ShaderLayoutRef layout, bool supportsVolumeViews, bool supportsSlicedVolumeUAVViews);
         ShaderParameters(ShaderParameters const&) = delete;
         ShaderParameters& operator=(ShaderParameters const&) = delete;
         ShaderParameters(ShaderParameters&&) = delete;
@@ -125,6 +126,7 @@ namespace graphics_backend
         void SetChild(Cursor const& destination, std::shared_ptr<ShaderStruct> const& block);
         void const* owner_;
         bool supportsVolumeViews_;
+        bool supportsSlicedVolumeUAVViews_;
         ShaderLayoutRef layout_;
         struct Child
         {

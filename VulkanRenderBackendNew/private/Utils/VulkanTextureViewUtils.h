@@ -2,6 +2,7 @@
 #include <GPUTexture.h>
 #include <Utils/VulkanIncludes.h>
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <string>
 
@@ -80,6 +81,60 @@ namespace graphics_backend::vulkan_texture_view
 			return isUAV ? vk::ImageViewType::e2DArray : vk::ImageViewType::eCube;
 		default: return vk::ImageViewType::e2D;
 		}
+	}
+
+	// Validate texture descriptor invariants matching D3D12 InterfaceTranslation + Vulkan VUIDs.
+	inline bool ValidateTextureDescriptor(GPUTextureDescriptor const& desc,
+		ETextureAccessTypeFlags accessType = ETextureAccessTypeFlags{}, std::string* error = nullptr)
+	{
+		auto fail = [&](char const* msg) {
+			if (error) *error = msg;
+			return false;
+		};
+		if (!desc.width || !desc.height || !desc.layers || !desc.mipLevels ||
+			desc.layers > UINT16_MAX || desc.mipLevels > UINT16_MAX)
+			return fail("invalid Vulkan texture dimensions or mip count");
+		if (desc.samples < EMultiSampleCount::e1 || desc.samples > EMultiSampleCount::e64)
+			return fail("invalid Vulkan texture sample count");
+		bool const ms = desc.samples != EMultiSampleCount::e1;
+		bool const uav = (accessType & ETextureAccessType::eUnorderedAccess) != ETextureAccessTypeFlags{};
+		bool const ds = (accessType & ETextureAccessType::eDepthStencil) != ETextureAccessTypeFlags{};
+		bool const rt = (accessType & ETextureAccessType::eRT) != ETextureAccessTypeFlags{};
+		bool const depthFmt = FormatHasDepth(desc.format) || FormatHasStencil(desc.format);
+		if ((depthFmt && (rt || uav)) || (ds && !depthFmt))
+			return fail("incompatible Vulkan depth and color usages");
+		if (ms && (desc.mipLevels != 1u || uav ||
+			(desc.textureType != ETextureType::e2D && desc.textureType != ETextureType::e2DArray)))
+			return fail("incompatible Vulkan multisample texture descriptor");
+
+		uint32_t largest = (std::max)(desc.width, desc.height);
+		switch (desc.textureType)
+		{
+		case ETextureType::e1D:
+			if (desc.height != 1u || desc.layers != 1u)
+				return fail("invalid Vulkan 1D texture extent (requires height==1 and layers==1)");
+			break;
+		case ETextureType::e2D:
+			if (desc.layers != 1u)
+				return fail("invalid Vulkan 2D texture layers (use e2DArray for layers > 1)");
+			break;
+		case ETextureType::e2DArray:
+			break;
+		case ETextureType::eCubeMap:
+			if (desc.layers != 6u || desc.width != desc.height)
+				return fail("invalid Vulkan cube texture extent (requires layers==6 and square dimensions)");
+			break;
+		case ETextureType::e3D:
+			largest = (std::max)(largest, desc.layers);
+			if (depthFmt || ds)
+				return fail("invalid Vulkan 3D texture (depth/stencil unsupported)");
+			break;
+		default:
+			return fail("unknown Vulkan texture type");
+		}
+		if (desc.mipLevels > std::bit_width(largest))
+			return fail("invalid Vulkan mip chain length");
+		return true;
 	}
 
 	// Single-bit aspect for descriptor-bound views (VUID-VkDescriptorImageInfo-imageView-01976).

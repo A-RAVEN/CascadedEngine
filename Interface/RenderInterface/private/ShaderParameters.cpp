@@ -87,7 +87,15 @@ namespace graphics_backend
     }
 
     ShaderParameters::ShaderParameters(void const* owner, ShaderLayoutRef layout, bool supportsVolumeViews)
-        : owner_(owner), supportsVolumeViews_(supportsVolumeViews), layout_(std::move(layout)), storage_(layout_.Root()), children_(layout_.layout->nodes.size())
+        : ShaderParameters(owner, std::move(layout), supportsVolumeViews, supportsVolumeViews)
+    {
+    }
+
+    ShaderParameters::ShaderParameters(void const* owner, ShaderLayoutRef layout,
+        bool supportsVolumeViews, bool supportsSlicedVolumeUAVViews)
+        : owner_(owner), supportsVolumeViews_(supportsVolumeViews),
+          supportsSlicedVolumeUAVViews_(supportsSlicedVolumeUAVViews),
+          layout_(std::move(layout)), storage_(layout_.Root()), children_(layout_.layout->nodes.size())
     {
         auto const& nodes = layout_.layout->nodes;
         for (size_t i = 0; i < nodes.size(); ++i)
@@ -96,7 +104,7 @@ namespace graphics_backend
 
     std::unique_ptr<ShaderParameters> ShaderParameters::Snapshot(ShaderChildSnapshot const& capture) const
     {
-        auto result = std::make_unique<ShaderParameters>(owner_, layout_, supportsVolumeViews_);
+        auto result = std::make_unique<ShaderParameters>(owner_, layout_, supportsVolumeViews_, supportsSlicedVolumeUAVViews_);
         // Copy every storage origin before refreshing any embedded ordinary
         // data. Calling Bytes() on the source would mutate the caller's cache.
         auto copyStorage = [&](auto&& self, Storage const& src, Storage& dst) -> void {
@@ -369,7 +377,8 @@ namespace graphics_backend
     void ShaderParameters::Cursor::SetImage(ImageHandle const& image, GPUTextureView const& view) const
     {
         object->RequireMutable();
-        ValidateShaderImage(object->owner_, Type(), image, view, nullptr, object->supportsVolumeViews_);
+        ValidateShaderImage(object->owner_, Type(), image, view, nullptr,
+            object->supportsVolumeViews_, object->supportsSlicedVolumeUAVViews_);
         auto& slot = Resource();
         slot.value = ImageBinding{image, view};
         slot.node = node;
@@ -431,7 +440,8 @@ namespace graphics_backend
                     if (auto b = std::get_if<BufferHandle>(&slot.value))
                         ValidateShaderBuffer(owner_, layout_, slot.node, *b, &graph);
                     else if (auto image = std::get_if<ImageBinding>(&slot.value))
-                        ValidateShaderImage(owner_, n, image->image, image->view, &graph, supportsVolumeViews_);
+                        ValidateShaderImage(owner_, n, image->image, image->view, &graph,
+                            supportsVolumeViews_, supportsSlicedVolumeUAVViews_);
                     else if (auto child = std::get_if<std::shared_ptr<Storage>>(&slot.value))
                         self(self, **child);
                 }

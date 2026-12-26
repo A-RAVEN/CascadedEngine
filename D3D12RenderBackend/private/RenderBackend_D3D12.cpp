@@ -1210,6 +1210,16 @@ namespace graphics_backend
 	{
 		std::lock_guard gate(m_GraphSubmissionMutex);
 		if (!m_Device || m_GraphClosing) return nullptr;
+		if (!inDescriptor.width || !inDescriptor.height || !inDescriptor.layers || !inDescriptor.mipLevels ||
+			inDescriptor.layers > UINT16_MAX || inDescriptor.mipLevels > UINT16_MAX ||
+			(inDescriptor.textureType == ETextureType::e1D && (inDescriptor.height != 1u || inDescriptor.layers != 1u)) ||
+			(inDescriptor.textureType == ETextureType::e2D && inDescriptor.layers != 1u) ||
+			(inDescriptor.textureType == ETextureType::eCubeMap && (inDescriptor.layers != 6u || inDescriptor.width != inDescriptor.height)))
+		{
+			CA_LOG_ERR("D3D12 CreateGPUTexture: rejected invalid texture descriptor type={} {}x{}x{} mips={}",
+				int(inDescriptor.textureType), inDescriptor.width, inDescriptor.height, inDescriptor.layers, inDescriptor.mipLevels);
+			return nullptr;
+		}
 		auto memoryMutation = m_MemoryStats.Mutate();
 		castl::shared_ptr<D3DImageObject> result = castl::make_shared<D3DImageObject>(this);
 		D3D12_RESOURCE_DESC resourceDesc = GetResourceDescFromTextureDescriptor(inDescriptor, accessType);

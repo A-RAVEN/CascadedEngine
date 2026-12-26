@@ -5,6 +5,11 @@
 
 namespace graphics_backend
 {
+	bool VulkanShaderStruct::SupportsSlicedVolumeUAVViews() const
+	{
+		return GetApp() != nullptr && GetApp()->SupportsSlicedVolumeViews();
+	}
+
 	castl::shared_ptr<ShaderStruct> VulkanShaderStruct::CloneBlock(ShaderChildSnapshot const& capture) const
 	{
 		auto result = castl::make_shared<VulkanShaderStruct>();

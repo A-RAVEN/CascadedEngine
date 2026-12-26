@@ -1,4 +1,4 @@
-"""Run and replay the D3D12 graph volume-view and full-buffer readback regression."""
+"""Run and replay the D3D12 & Vulkan graph volume-view and full-buffer readback regression."""
 import argparse
 from pathlib import Path
 import re

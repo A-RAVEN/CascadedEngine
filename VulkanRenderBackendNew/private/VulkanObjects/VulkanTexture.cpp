@@ -98,15 +98,12 @@ namespace graphics_backend
 		m_Descriptor = descriptor;
 		m_AccessType = accessType;
 
-		if (descriptor.width == 0 || descriptor.height == 0 || descriptor.layers == 0 || descriptor.mipLevels == 0)
+		std::string descError;
+		if (!vulkan_texture_view::ValidateTextureDescriptor(descriptor, accessType, &descError))
 		{
-			CA_LOG_ERR("VulkanTexture: invalid texture dimensions {}x{}x{} mips={}",
-				descriptor.width, descriptor.height, descriptor.layers, descriptor.mipLevels);
-			return;
-		}
-		if (descriptor.textureType == ETextureType::e3D && descriptor.samples != EMultiSampleCount::e1)
-		{
-			CA_LOG_ERR("VulkanTexture: e3D requires single-sample images");
+			CA_LOG_ERR("VulkanTexture: rejected descriptor {}x{}x{} mips={} type={} ({})",
+				descriptor.width, descriptor.height, descriptor.layers, descriptor.mipLevels,
+				int(descriptor.textureType), descError);
 			return;
 		}
 
@@ -389,6 +386,7 @@ namespace graphics_backend
 
 	void VulkanTexture::UploadData(void const* pData, uint64_t size)
 	{
+		if (!m_Image || !pData || !size) return;
 		auto* app = GetApp();
 		std::unique_lock lock(app->m_GraphExecutionMutex);
 		if (!app->PrepareImmediateAccess(lock)) return;

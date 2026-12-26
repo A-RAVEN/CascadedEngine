@@ -1194,6 +1194,23 @@ namespace graphics_backend
 			result.Fail(GraphError::Validation);
 			return result;
 		}
+		{
+			bool validImages = true;
+			graph->GetImageManager().Foreach([&](ResourceHandleKeyData const& key, GPUTextureDescriptor const& desc) {
+				if (!validImages) return;
+				std::string err;
+				if (!vulkan_texture_view::ValidateTextureDescriptor(desc, ETextureAccessTypeFlags{}, &err))
+				{
+					CA_LOG_ERR("Vulkan graph validation: texture '{}' rejected ({})", key.name.c_str(), err);
+					validImages = false;
+				}
+			});
+			if (!validImages)
+			{
+				result.Fail(GraphError::Validation);
+				return result;
+			}
+		}
 		if (graph->GetGraphStages().empty() && graph->GetFinalizePass().isEmpty())
 		{
 			result.status = GraphStatus::Empty;

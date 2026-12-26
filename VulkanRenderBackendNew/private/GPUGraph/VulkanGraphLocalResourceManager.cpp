@@ -64,9 +64,9 @@ namespace
 		bool const is3D = (desc.textureType == ETextureType::e3D);
 		for (uint32_t mip = 0; mip < desc.mipLevels; ++mip)
 		{
-			uint32_t mipW = castl::max(1u, w >> mip);
-			uint32_t mipH = castl::max(1u, h >> mip);
-			uint32_t mipD = is3D ? castl::max(1u, desc.layers >> mip) : 1u;
+			uint32_t mipW = mip < 32u ? castl::max(1u, w >> mip) : 1u;
+			uint32_t mipH = mip < 32u ? castl::max(1u, h >> mip) : 1u;
+			uint32_t mipD = is3D ? (mip < 32u ? castl::max(1u, desc.layers >> mip) : 1u) : 1u;
 			if (IsCompressedFormat(desc.format))
 			{
 				mipW = (mipW + 3) / 4;
@@ -245,6 +245,9 @@ namespace graphics_backend
 	uint64_t VulkanGraphLocalResourceManager::RegisterTemporaryTexture(GPUTextureDescriptor const& desc,
 		ETextureAccessTypeFlags access, uint32_t batchIndex, bool logicalResource)
 	{
+		std::string descError;
+		if (!vulkan_texture_view::ValidateTextureDescriptor(desc, access, &descError))
+			throw std::invalid_argument("Invalid Vulkan graph texture descriptor: " + descError);
 		uint64_t id = m_NextResourceId++;
 		GraphLocalResource& resource = m_LocalResources[id];
 		resource.type = GraphLocalResource::Type::Texture;

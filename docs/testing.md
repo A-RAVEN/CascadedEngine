@@ -796,14 +796,14 @@ H1 输出 `summary.json` 和 `frames.jsonl.gz`。H3 输出 `summary.json` 和 `o
 
 ### 接口封装守卫与双模式探针构建
 
-`Tools/check_interface_encapsulation.py` 校验三类封装红线：① `Interface/` 与 `CACore/header/` 公共头不含测试探针头、`CA_SHADER_LIFETIME_PROBES`、`GRAPH_DEPENDENCY_PROBE_EXPORT` 或 `InstallGraphDependencyProbe`；② `Interface/`、`CACore/`、`D3D12RenderBackend/`、`VulkanRenderBackendNew/` 零 `Tools/` 相对路径包含（含首行 UTF-8 BOM 场景）；③ 普通构建（`CA_SHADER_LIFETIME_PROBES=OFF`）的 `D3D12RenderBackend.dll` 与 `VulkanRenderBackend.dll` 导出表不含任何测试专用探针符号（可选 `--probe-build-dir` 校验探针构建中对应符号存在）。
+`Tools/check_interface_encapsulation.py` 校验三类封装红线：① `Interface/` 与 `CACore/header/` 公共头不含测试探针头、`CA_SHADER_LIFETIME_PROBES`、`GRAPH_DEPENDENCY_PROBE_EXPORT`、`InstallGraphDependencyProbe`、`*ForTest`、`GS_EVENT`/`IV_EVENT` 等测试/探针符号；② `Interface/`、`CACore/`、`D3D12RenderBackend/`、`VulkanRenderBackendNew/` 零 `Tools/` 或 `Test/` 包含（含首行 UTF-8 BOM 与 Windows 反斜杠路径）且零跨后端私有头包含；③ 普通构建（`CA_SHADER_LIFETIME_PROBES=OFF`）双后端 DLL 导出表采用**封闭白名单**校验：RelWithDebInfo 生产普通构建零测试专用探针导出，Debug 普通构建仅额外允许既有 3～4 个 `#ifndef NDEBUG` 历史测试钩子（`FailNextGraphHandoffForTest`、`TestGraphQueueGate`、`TestOrdinaryGraphResult` 及 D3D12 `TestGraphReadBeforeOverwrite`），任何未登记或 `CA_SHADER_LIFETIME_PROBES` 探针导出均失败（可选 `--probe-build-dir` 校验探针构建中对应符号存在）。
 
 ```powershell
 # 静态源码 + 普通构建导出表校验（Debug / RelWithDebInfo 均可）
 python -B -O Tools/check_interface_encapsulation.py --build-dir out/build/x64-relWithDebugInfo
 python -B -O Tools/check_interface_encapsulation.py --build-dir out/build/x64-debug
 
-# 自测 4 类红态变异（公共头宏 / 公共头探针文件 / 后端 Tools 包含 / UTF-8 BOM 绕过）
+# 自测 8 类红态变异（公共头宏/ForTest/探针文件、后端 Tools/Test 包含、BOM/反斜杠、跨后端包含）
 python -B -O Tools/check_interface_encapsulation.py --self-test
 
 # 需要运行探针构建同步/内存回归时，经 build.py 显式开启并在验收后切回普通构建
@@ -812,4 +812,4 @@ python -B -O Tools/check_interface_encapsulation.py --probe-build-dir out/build/
 .\build.bat --offline-fetch --with-tracy --render-fixtures
 ```
 
-**怎么把它弄红**：在 `Interface/` 任一公共头加入 `CA_SHADER_LIFETIME_PROBES`、在渲染后端加入 `../../../Tools/...` 相对包含，或对探针构建目录传入 `--build-dir` 均会以退出码 1 拒绝并点名违规文件与符号。
+**怎么把它弄红**：在 `Interface/` 任一公共头加入 `CA_SHADER_LIFETIME_PROBES` 或 `*ForTest`、在渲染后端加入 `Tools/`/`Test/RenderProbes/` 相对包含或跨后端私有包含、在普通构建 DLL 新增白名单外导出，或对探针构建目录传入 `--build-dir`，均会以退出码 1 拒绝并点名违规文件与符号。

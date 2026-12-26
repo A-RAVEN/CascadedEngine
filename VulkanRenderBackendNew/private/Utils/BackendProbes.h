@@ -23,5 +23,5 @@ namespace graphics_backend::cache_budget
 #define CA_GRAPH_DEPENDENCY_SIGNAL(queue, value) ((void)0)
 #define CA_GRAPH_DEPENDENCY_WAIT(queue, producer, value) ((void)0)
 #define CA_GRAPH_DEPENDENCY_PUBLISH(resource, points) ((void)0)
-#define CA_CACHE_BUDGET_OBSERVE(domain, native) (native)
+#define CA_CACHE_BUDGET_OBSERVE(domain, native) ((void)(domain), (native))
 #endif

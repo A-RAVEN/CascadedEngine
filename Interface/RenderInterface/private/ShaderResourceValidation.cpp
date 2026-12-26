@@ -289,7 +289,8 @@ namespace graphics_backend
 	}
 
 	void ValidateShaderImage(void const* owner, Node const& field, ImageHandle const& image,
-		GPUTextureView const& view, GPUGraph const* graph, bool supportsVolumeViews)
+		GPUTextureView const& view, GPUGraph const* graph,
+		bool supportsVolumeViews, bool supportsSlicedVolumeUAVViews)
 	{
 		auto external = image.GetExternalManagedTexture();
 		auto window = image.GetWindowHandle();
@@ -337,6 +338,9 @@ namespace graphics_backend
 		{
 			auto volume = view;
 			if (!ResolveVolumeShaderView(*desc, write, volume)) binding.Fail("invalid volume view range");
+			uint32_t const mipDepth = volume.baseMip < 32u ? (std::max)(1u, desc->layers >> volume.baseMip) : 1u;
+			if (write && !supportsSlicedVolumeUAVViews && (volume.baseLayer != 0u || volume.layerCount != mipDepth))
+				binding.Fail("backend lacks sliced 3D storage view support");
 		}
 		else
 		{

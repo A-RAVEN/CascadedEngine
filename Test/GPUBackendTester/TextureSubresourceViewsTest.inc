@@ -255,6 +255,118 @@ namespace texture_subresource_views_test
             }
             std::cout << "[subresource] oob_rejection=PASS count=4" << std::endl;
         }
+
+        // 5. Internal (graph-local) 2DArray subresource write+read + external OOB view + invalid e2D layers>1 rejection
+        {
+            // 5a. Graph-local 2DArray sub-mip + sub-layer view
+            constexpr uint32_t W = 4, H = 4, Mips = 2, Layers = 2;
+            constexpr uint32_t subWords = 2 * 2 * 1;
+            auto outBuf = b.CreateGPUBuffer(GPUBufferDescriptor::Create(subWords, 4),
+                EBufferUsage::eStructuredBuffer | EBufferUsage::eUnorderedAccess | EBufferUsage::eDataSrc);
+            Require(bool(outBuf), "failed to create internal 2DArray output buffer");
+            BufferHandle outHandle(outBuf);
+
+            auto graph = castl::make_shared<GPUGraph>();
+            ImageHandle arr(cacore::NameHash("InternalSubresourceArray"));
+            graph->AllocImage(arr, GPUTextureDescriptor::Create(W, H, ETextureFormat::E_R32_SFLOAT, ETextureType::e2DArray, Layers, Mips));
+            for (uint32_t mip = 0; mip < Mips; ++mip)
+            {
+                uint32_t mw = (std::max)(1u, W >> mip);
+                uint32_t mh = (std::max)(1u, H >> mip);
+                for (uint32_t layer = 0; layer < Layers; ++layer)
+                {
+                    auto p = b.CreateShaderStruct(CANAME("ArrayWriteData"));
+                    p->SetImage(CANAME("destination"), arr, GPUTextureView::Create(mip, 1, layer, 1))
+                        .SetValue(CANAME("width"), mw).SetValue(CANAME("height"), mh)
+                        .SetValue(CANAME("seed"), 5000u + mip * 1000u + layer * 10000u);
+                    graph->Comp(ComputeBatch::New(false).Dispatch(
+                        {CAPATH("Shaders/Test/TestArrayWrite")}, "fillArray", 1, 1, 1, {{CANAME("arrayWrite"), p}}));
+                }
+            }
+            auto readP = b.CreateShaderStruct(CANAME("ArrayReadData"));
+            readP->SetImage(CANAME("source"), arr, GPUTextureView::Create(1, 1, 1, 1))
+                .SetBuffer(CANAME("result"), outHandle)
+                .SetValue(CANAME("width"), 2u).SetValue(CANAME("height"), 2u)
+                .SetValue(CANAME("layers"), 1u).SetValue(CANAME("lod"), 0u).SetValue(CANAME("offset"), 0u);
+            graph->Comp(ComputeBatch::New(false).Dispatch(
+                {CAPATH("Shaders/Test/TestArrayRead")}, "readArray", 1, 1, 1, {{CANAME("arrayRead"), readP}}));
+            auto r = ExecuteGraphDeferred(b, scheduler.get(), graph);
+            Require(r.status == GraphStatus::Success && r.error == GraphError::None && r.submissions,
+                "internal 2DArray subresource graph failed");
+            Require(WaitGraphPoints(b, r.points, 15'000'000'000ull) == GPUWaitStatus::Complete,
+                "internal 2DArray wait failed");
+            std::vector<uint32_t> actual(subWords, UINT32_MAX);
+            auto rb = b.Readback(outHandle, std::span<uint8_t>(reinterpret_cast<uint8_t*>(actual.data()), actual.size() * 4));
+            Require(bool(rb), "internal 2DArray readback rejected");
+            rb->Wait();
+            Require(rb->IsReady(), "internal 2DArray readback incomplete");
+            for (uint32_t y = 0, idx = 0; y < 2; ++y)
+                for (uint32_t x = 0; x < 2; ++x, ++idx)
+                {
+                    uint32_t exp = 16000u + x + 257u * y;
+                    if (actual[idx] != exp)
+                        throw std::runtime_error("internal 2DArray mismatch at idx=" + std::to_string(idx)
+                            + " got=" + std::to_string(actual[idx]) + " expected=" + std::to_string(exp));
+                }
+
+            // 5b. External 2DArray immediate OOB view rejection
+            auto extArr = b.CreateGPUTexture(
+                GPUTextureDescriptor::Create(4, 4, ETextureFormat::E_R32_SFLOAT, ETextureType::e2DArray, 2, 2),
+                ETextureAccessType::eSampled);
+            Require(bool(extArr), "failed to create external 2DArray for OOB check");
+            bool rejectedExt = false;
+            try
+            {
+                auto badP = b.CreateShaderStruct(CANAME("ArrayReadData"));
+                badP->SetImage(CANAME("source"), ImageHandle(extArr), GPUTextureView::Create(0, 1, 2, 1));
+            }
+            catch (std::invalid_argument const&)
+            {
+                rejectedExt = true;
+            }
+            Require(rejectedExt, "external 2DArray OOB view was not immediately rejected");
+
+            // 5c. Invalid e2D descriptor with layers > 1 rejected on both external creation and graph allocation
+            auto invalidDesc = GPUTextureDescriptor::Create(4, 4, ETextureFormat::E_R32_SFLOAT, ETextureType::e2D, 3, 1);
+            bool rejectedCreate = false;
+            try
+            {
+                auto badTex = b.CreateGPUTexture(invalidDesc, ETextureAccessType::eSampled);
+                rejectedCreate = !bool(badTex);
+            }
+            catch (std::invalid_argument const&)
+            {
+                rejectedCreate = true;
+            }
+            Require(rejectedCreate, "e2D texture with layers > 1 was not rejected");
+
+            auto badGraph = castl::make_shared<GPUGraph>();
+            ImageHandle badInternal(cacore::NameHash("InvalidE2DLayers"));
+            badGraph->AllocImage(badInternal, invalidDesc);
+            auto badReadP = b.CreateShaderStruct(CANAME("ArrayReadData"));
+            badReadP->SetImage(CANAME("source"), badInternal, GPUTextureView::Create(0, 1, 0, 1))
+                .SetBuffer(CANAME("result"), outHandle)
+                .SetValue(CANAME("width"), 4u).SetValue(CANAME("height"), 4u)
+                .SetValue(CANAME("layers"), 1u).SetValue(CANAME("lod"), 0u).SetValue(CANAME("offset"), 0u);
+            badGraph->Comp(ComputeBatch::New(false).Dispatch(
+                {CAPATH("Shaders/Test/TestArrayRead")}, "readArray", 1, 1, 1, {{CANAME("arrayRead"), badReadP}}));
+            auto badR = ExecuteGraphDeferred(b, scheduler.get(), badGraph);
+            Require(badR.status == GraphStatus::Rejected && badR.error == GraphError::Validation && !badR.submissions,
+                "graph-local e2D texture with layers > 1 was not rejected before submission");
+
+            // Confirm backend remains healthy after rejected graph
+            auto recoverGraph = castl::make_shared<GPUGraph>();
+            ImageHandle okImg(cacore::NameHash("RecoverAfterInvalidDesc"));
+            recoverGraph->AllocImage(okImg, GPUTextureDescriptor::Create(4, 4, ETextureFormat::E_R8G8B8A8_UNORM));
+            recoverGraph->Rast(RenderPass::New(okImg, AttachmentConfig::Clear(GraphicsClearValue::ClearColor(0, 1, 0, 1))));
+            auto recoverR = ExecuteGraphDeferred(b, scheduler.get(), recoverGraph);
+            Require(recoverR.status == GraphStatus::Success && recoverR.error == GraphError::None && recoverR.submissions,
+                "backend failed to recover after rejected descriptor graph");
+            Require(WaitGraphPoints(b, recoverR.points, 10'000'000'000ull) == GPUWaitStatus::Complete,
+                "recovery graph wait failed");
+
+            std::cout << "[subresource] extra_guards=PASS internal_array=4 ext_oob=1 invalid_2d_layers=1" << std::endl;
+        }
     }
 }
 

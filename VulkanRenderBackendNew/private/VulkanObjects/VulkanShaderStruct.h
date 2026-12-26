@@ -22,6 +22,7 @@ namespace graphics_backend
 		// ShaderStruct interface
 	private:
 		bool SupportsVolumeShaderViews() const override { return true; }
+		bool SupportsSlicedVolumeUAVViews() const override;
 		castl::shared_ptr<ShaderStruct> CloneBlock(ShaderChildSnapshot const& capture) const override;
 
 		virtual void SetValueInternal(cacore::NameHash const& name
