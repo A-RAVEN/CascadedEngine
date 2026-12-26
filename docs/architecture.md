@@ -35,8 +35,11 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | 子项目 | 类型 | 后端域 | 状态 | 描述 |
 |--------|------|--------|------|------|
 | RenderInterface | 库 | 通用 | 已启用 | 跨后端渲染抽象：CRenderBackend、GPUGraph、GPUFrame |
+| Rendering | 共享资源 | 通用 | 已启用 | 宿主呈现共享着色器（`ViewportCopy.slang`）与渲染公共资产 |
 | ShaderCompiler | 库 | 通用 | 已启用 | 着色器编译接口 |
-| ShaderCompilerSlang | 库 | 通用 | 已启用 | Slang 着色器编译器（SPIR-V/DXIL 输出） |
+| ShaderCompilerSlang | 库 | 通用 | 已启用 | Slang 着色器编译器（SPIR-V/DXIL 输出与目标布局反射） |
+| ShaderBuild | 库 | 通用 | 已启用 | 统一着色器模块收集、编译、缓存与增量依赖管理 |
+| ShaderLibraryCompiler | 可执行程序 | 通用 | 已启用 | 构建期着色器库编译器（输出各后端 `.shLib` 与清单） |
 | IOManager | 库 | 通用 | 已启用 | I/O 管理接口 |
 | IOManager_FS | 库 | 通用 | 已启用 | 文件系统 I/O 实现 |
 
@@ -53,6 +56,7 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 |--------|------|--------|------|------|
 | Scripting/Managed | 库 | 通用 | 已启用 | 引擎 C# 程序集（含 UserScript 探针、场景框架、编辑器服务、CEF 面板宿主 `CefPanelHost` + 迷你 CDP 客户端） |
 | Packages/Ecs | 可选 C# 库 | 通用 | 原型 | [World、带代数的实体句柄、稀疏集和双组件查询](../Packages/Ecs/README.md)，无引擎程序集依赖 |
+| Packages/Jolt | 可选原生+C#包 | 通用 | 原型 | Jolt 物理世界与刚体模拟，原生模块经 C ABI 复用引擎 worker |
 | Samples/Ecs/Movement | 示例玩法包 | 通用 | 原型 | 移动系统、按 UUID 关联的场景副本、场景任务分块对照。由示例工程组合，宿主不引用此包 |
 | Scripting/Game | 库 | 通用 | 已启用 | 游戏 C# 程序集（GameScripts，编 CAResources 用户 .cs） |
 | EditorWeb | 前端 | 通用 | 已启用 | 编辑器网页前端（纯 TS+Vite）。详见 [`EditorWeb/README.md`](../EditorWeb/README.md) |
@@ -68,24 +72,24 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 
 | 子项目 | 类型 | 后端域 | 状态 | 描述 |
 |--------|------|--------|------|------|
-| VulkanRenderBackend | 库 | Vulkan | 未启用 | 旧版 Vulkan 后端（已废弃） |
-| VulkanRenderBackendNew | 库 | Vulkan | 开发中 | 新版 Vulkan 后端（正在开发） |
+| VulkanRenderBackendNew | 库 | Vulkan | 已启用 | 新版 Vulkan 渲染后端（与 D3D12 双后端并行） |
 
 ### 测试项目 (Test Projects)
 
 | 子项目 | 类型 | 后端域 | 状态 | 描述 |
 |--------|------|--------|------|------|
-| CoreTests | 可执行程序 | 通用 | 已启用 | 核心功能测试 |
-| GPUBackendTester | 可执行程序 | 通用 | 已启用 | 后端/集成测试（--list/--test/--headless） |
-| D3D12RenderBackendTester | 可执行程序 | D3D12 | 已启用 | D3D12 后端测试 |
-| VulkanRendererBackendTester | 可执行程序 | Vulkan | 未启用 | Vulkan 后端测试 |
+| Test/CoreTests | 可执行程序 | 通用 | 已启用 | 核心纯逻辑测试（序列化/哈希/反射/绑定形状/模块生命周期） |
+| Test/GPUBackendTester | 可执行程序 | 通用 | 已启用 | 双后端与集成测试（--list/--test/--headless/--suite） |
+| Test/ModuleLifecycle | 可执行程序 | 通用 | 已启用 | 跨 DLL 模块初始化中断与逆序卸载独立宿主测试 |
+| Test/TaskSchedulerTests | 可执行程序 | 通用 | 已启用 | 原生任务调度、队列唤醒与同步 I/O 独立测试 |
+| Test/ProfilerTests | 可执行程序 | 通用 | 已启用 | 跨模块性能插桩、重启排空与 Tracy 轨迹测试 |
+| Test/AsyncMesh | 可执行程序 | 通用 | 已启用 | 异步网格加载与执行调度原型测试 |
 
 ### 实验性项目 (Experimental)
 
 | 子项目 | 类型 | 后端域 | 状态 | 描述 |
 |--------|------|--------|------|------|
-| DotNetHost | 可执行程序 | 通用 | 未启用 | .NET 宿主实验 |
-| ShaderProcessor | 可执行程序 | 通用 | 未启用 | 着色器处理器工具 |
+| ShaderProcessor | 可执行程序 | 通用 | 未启用 | 早期着色器处理器工具 |
 
 ## 模块对外文档索引
 

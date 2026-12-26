@@ -19,6 +19,7 @@
 """
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -32,7 +33,7 @@ MANIFEST_FILE = REPO / "build.py"
 
 # 扫哪些后缀的源码；`openspec/` 与构建目录整棵排除（那里是历史与产物，不是要被改的代码）。
 SOURCE_SUFFIXES = (".h", ".hpp", ".hh", ".cpp", ".cxx", ".cc")
-EXCLUDE_DIRS = {"openspec", "out", ".git", ".claude", ".review_tmp", "_deps", "Tools"}
+EXCLUDE_DIRS = {"openspec", "out", "tmp", "node_modules", ".git", ".claude", ".agent", ".review_tmp", ".review_tmp_reverse", "_deps", "Tools"}
 
 # 「谁被当键用」的写法。捕获组 1 是类型名（去掉了 `cacore::` / `graphics_backend::` 这类限定前缀，
 # 与清单里的写法对齐）。
@@ -96,13 +97,13 @@ def load_exceptions() -> dict[str, str]:
 
 def source_files() -> list[Path]:
     out = []
-    for p in REPO.rglob("*"):
-        if not p.is_file() or p.suffix not in SOURCE_SUFFIXES:
-            continue
-        rel = p.relative_to(REPO)
-        if any(part in EXCLUDE_DIRS for part in rel.parts):
-            continue
-        out.append(p)
+    for root, dirnames, filenames in os.walk(REPO):
+        dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
+        root_path = Path(root)
+        for name in filenames:
+            p = root_path / name
+            if p.suffix in SOURCE_SUFFIXES:
+                out.append(p)
     return out
 
 
@@ -126,13 +127,17 @@ def includes_header_text() -> str:
     ⚠ 注释里的写法不算数 —— 本脚本的红态自检就是"把某一行声明注释掉，它必须变红"。
     """
     chunks = []
-    for p in REPO.rglob("*Includes.h"):
-        if any(part in EXCLUDE_DIRS for part in p.relative_to(REPO).parts):
-            continue
-        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-            code = line.split("//")[0]
-            if code.strip():
-                chunks.append(code)
+    for root, dirnames, filenames in os.walk(REPO):
+        dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
+        root_path = Path(root)
+        for name in filenames:
+            if not name.endswith("Includes.h"):
+                continue
+            p = root_path / name
+            for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                code = line.split("//")[0]
+                if code.strip():
+                    chunks.append(code)
     return "\n".join(chunks)
 
 
