@@ -175,7 +175,7 @@
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。接下来按 [MAT-07 审计后续](#mat-07-审计后续) 的顺序，先解决快照关停和上传失败，再优化句柄分配及 D3D12 暂存页。
 
-**[GPU 资源同步回归](#gpu-资源同步回归)** GM-07A、GM-07B 已修复拆分屏障和图内别名交接。GS-01～04 已覆盖双后端同步、物理别名和生成式重放。[GM-09 持久 Buffer 共页性能审计](#d3d12-持久共页后续审计) 已覆盖更新频率、生命周期、尺寸及综合负载。下一项为 Vulkan GM-04。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
+**[GPU 资源同步回归](#gpu-资源同步回归)** GM-07A、GM-07B 已修复拆分屏障和图内别名交接。GS-01～04 已覆盖双后端同步、物理别名和生成式重放。[GM-09 持久 Buffer 共页性能审计](#d3d12-持久共页后续审计) 已覆盖更新频率、生命周期、尺寸及综合负载。下一项为 [GM-10A 图内资源描述修复](#临时资源分配与回收)。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
 
 **[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。已有 3D 工作按原计划推进。
 
@@ -296,7 +296,7 @@ H0 至 H6 已归档。早期条目记录各阶段当时的行为，当前以 H4 
 
 GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,536,000 B，单个分配 131,072 B，Vulkan 均为 80,000 B。MAT-07D 让每图向同一目标写入一千次 80 B 所需的上传暂存从 32 个常驻页和 968 次临时申请降到 2 页、零临时申请。审计时区分资源对齐、分配器预留、页内空余与外部碎片。不能将保留容量直接判为泄漏，也不能把主机可见的上传内存全部算作独立显存。
 
-紧急修复 **GM-07A → GM-07B**、[GS-01～04 同步回归](#gpu-资源同步回归)、[GM-02A 持久 Buffer 审计](gpu-buffer-memory-audit.html#lifetime)、[GM-08A 视图回收](gpu-buffer-memory-audit.html#views)和 [GM-08B 临时堆留存审计](gpu-buffer-memory-audit.html#transient) 已完成。[GM-02B 图内唯一登记](gpu-buffer-memory-audit.html#vk) 已完成。[GM-02C 放置与回退](gpu-buffer-memory-audit.html#vk-placement) 已完成。[GM-02D 统一规划与屏障对照](gpu-buffer-memory-audit.html#vk-planning) 已完成。[GM-06A 存储拆分](gpu-buffer-memory-audit.html#storage) 已完成。[GM-06B 物理同步](gpu-buffer-memory-audit.html#sync) 已完成。[GM-06C 持久只读共页](gpu-buffer-memory-audit.html#pool) 的通用能力验收曾撤回，[RA-02](#全仓专项审计与整改) 已完成整改与重新验收。[GM-09 持久共页审计](d3d12-buffer-pooling.html) 保留现行策略。下一项为 Vulkan **GM-04**。表中前置列只列直接技术依赖，D3D12 的 GM-06A 不依赖 Vulkan 改造。GM-04 → GM-05 → GM-03 的相对顺序保持不变。
+紧急修复 **GM-07A → GM-07B**、[GS-01～04 同步回归](#gpu-资源同步回归)、[GM-02A 持久 Buffer 审计](gpu-buffer-memory-audit.html#lifetime)、[GM-08A 视图回收](gpu-buffer-memory-audit.html#views)和 [GM-08B 临时堆留存审计](gpu-buffer-memory-audit.html#transient) 已完成。[GM-02B 图内唯一登记](gpu-buffer-memory-audit.html#vk) 已完成。[GM-02C 放置与回退](gpu-buffer-memory-audit.html#vk-placement) 已完成。[GM-02D 统一规划与屏障对照](gpu-buffer-memory-audit.html#vk-planning) 已完成。[GM-06A 存储拆分](gpu-buffer-memory-audit.html#storage) 已完成。[GM-06B 物理同步](gpu-buffer-memory-audit.html#sync) 已完成。[GM-06C 持久只读共页](gpu-buffer-memory-audit.html#pool) 的通用能力验收曾撤回，[RA-02](#全仓专项审计与整改) 已完成整改与重新验收。[GM-09 持久共页审计](d3d12-buffer-pooling.html) 保留现行策略。下一项为 **GM-10A**。前置列只列直接技术依赖，建议顺序见[临时资源分配与回收](#临时资源分配与回收)。
 
 [GM-02 与 GM-06 设计审计](gpu-buffer-memory-audit.html) 已定位 Vulkan 的 6 项重复顶点登记和 4 项外部附件占位。D3D12 采用**方案 A**，每个原生 Buffer 只有一份同步状态。不同切片之间的写冲突按整资源处理，同堆且区间互不重叠的不同原生资源可独立调度。以关闭 Tight Alignment 的独占分配为对照，保留独立逻辑 Buffer 的用法。方案 B 的区间并行优化暂缓。
 
@@ -314,11 +314,29 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 | GM-06B · 已完成 | GM-06A、GM-07B | [按物理 Buffer 统一 GPUGraph 同步](gpu-buffer-memory-audit.html#sync) | 执行器逐次复核 Draw 和 Dispatch 的实际绑定，提交前拦截命令内冲突。命令之间按整资源处理连续写、图内及跨图依赖、等待、失败隔离和状态发布。本阶段保留独占对照。 |
 | GM-06C · 已由 RA-02 修复 | GM-06B | [D3D12 持久小 StructuredBuffer 子分配](gpu-buffer-memory-audit.html#pool) | RA-02 按用途和对齐兼容性分池，按各自步长和元素数动态分配，保留同次访问兼容和 Shader 可写对象独占。单元素 80 B、用途 34 的千个目标冷建 62.5 MiB → 128 KiB。两页逐段分配，清空后零留存。门控场景多一次跨队列等待。 |
 | GM-09 · 已归档 | RA-02 | [D3D12 持久 Buffer 子分配性能审计](d3d12-buffer-pooling.html) | 四组同工作量重放完成。维持现行按兼容类共页，生产优化另案。 |
-| GM-04 | GM-02A | Vulkan 上传页和对齐策略 | 核对每执行上下文默认 64 MiB 页的使用峰值与保留量，评估按需增长、空闲收缩、超大请求和按复制用途对齐。记录重新分配开销与失败处理。 |
+| GM-10A · P0 | GM-07B | [修正 D3D12 图内资源描述与分配诊断](../openspec/changes/fix-d3d12-graph-resource-descriptions/proposal.md) | 先修纯颜色附件的非法标志，区分无效描述、需求查询、申请与绑定失败。 |
+| GM-10B · P0 | GM-10A、GM-02D、GM-07B | [双后端图内虚拟块动态扩展](../openspec/changes/grow-graph-transient-memory-blocks/proposal.md) | 兼容组支持多块，单资源可大于默认块，按实际峰值提交。保留自然别名、原屏障收集和失败回滚。 |
+| GM-10C · P1 | GM-10B、MAT-07D | [D3D12 图内常量目标与上传共页](../openspec/changes/pack-d3d12-graph-constants/proposal.md) | 常量目标按 CBV 要求共页，暂存按有效区间复制。分别核算两端、映射与同步。 |
+| GM-10D · P1 | GM-10C、GM-06B、RA-02 | [D3D12 通用图内临时 Buffer 子分配](../openspec/changes/suballocate-d3d12-graph-buffers/proposal.md) | 覆盖仅传输和上传后只读的小 Buffer。整页状态，Shader 写对象独占。保持逻辑边界，比较真实等待与别名代价。 |
+| GM-04 · P1 | GM-02A | [Vulkan 上传页按需增长、对齐与超页上传](../openspec/changes/adapt-vulkan-upload-staging/proposal.md) | 保留原路线的峰值、留存和再申请成本对照。按需增长、空闲收缩、按复制用途对齐，超页走独立暂存。保留失败零提交和恢复验证。 |
+| GM-10E · P2 | GM-10D、GM-04 | [按完成证明回收图内存储并约束缓存预算](../openspec/changes/retire-graph-memory-by-budget/proposal.md) | 按队列完成证明提前归还大块，按域裁剪空闲缓存。区分图内目标、上传页、底层堆与驻留。 |
+| GM-10F · P2 | GM-10E（含 GM-10A 至 D、GM-04）、GS-04 | [双后端临时资源压力、碎片与同步成本审计](../openspec/changes/audit-transient-gpu-memory-scaling/proposal.md) | 双端等量重放，分离碎片、在途保护与附加同步，保留反向结果与失败，离线复算并交付中文网页。 |
 | GM-05 | GM-02A、MAT-07A 和 C 后的绘制复测 | Mesh3D 批量 StructuredBuffer | 由项目选择同类型记录成组、按变化区间上传和实例索引。比较对象数、描述符、复制次数、CPU 耗时与内存节省，保持着色与局部更新正确。与 MAT-07 的绘制优化待办合并评估。 |
 | GM-03 | GM-02A | D3D12 可选的 Tight Alignment | 按后端实例核对 SDK、D3D12MA、运行时及驱动支持。以关闭时的结果单独衡量开启后的增益，兼容性和基础内存预算均不依赖该能力。 |
 
 #### D3D12 持久共页后续审计
+
+#### 临时资源分配与回收
+
+七项均已提案，尚未实施。建议按 **GM-10A → GM-10B → GM-10C → GM-10D → GM-04 → GM-10E → GM-10F** 推进，随后为 GM-05、GM-03。GM-04 可独立于 D3D12 改造推进，GM-10E 等待两个后端的前置工作。GM-03 的可选能力不影响这批验收。
+
+3924541b 的本机审计包含 44 个进程，29 个完成，15 个在提交前失败。以下数值仅作为回归输入和对照，不能成为生产准入条件。
+
+- **大纹理。** 纯颜色附件在 D3D12 上出现无效标志组合。加后续采样的对照中，九张 2K RGBA32F 并存可执行，单张同总量 6K 失败。Vulkan 第五张 2K 在虚拟分配阶段失败。两端分别验证纯附件与采样、单体与多块、并存与错峰。
+- **小 Buffer。** 千个同时上传的 80 B 临时目标在 D3D12 上占 62.5 MiB，单个等量目标占 128 KiB。Vulkan 两组均为 80,000 B。另有 64 个输入各带一个常量的计算组，D3D12 图内目标共 8 MiB，上传另占约 4.06 MiB。
+- **跨图留存。** 逐图等完成的轮转中，D3D12 四槽合计持有 250 MiB 图内目标，换槽重置后可归还。Vulkan 在后续提交维护中释放已完成的执行器及其图内分配，两个上传页另保留 128 MiB。不得从槽历史或主机可见分配推算显存驻留。
+
+全程沿用原 GPUGraph 屏障收集、批次、队列信号和退休机制。物理分配器只提供区间和所有权信息。每项分别保留实施前设计与验收前实现的面向测试用例编程专项审查，不得用整批复审替代。
 
 [RA-02](../openspec/changes/archive/2026-12-25-generalize-d3d12-persistent-buffer-pooling/design.md) 已按有效对齐的奇数因子划分页类，兼容的不同步长共享物理 Buffer。初始页容量 64 KiB，页内使用 D3D12MA VirtualBlock 默认 TLSF，暂不按固定尺寸分级。原 GM-09A～C 合并为 [GM-09](d3d12-buffer-pooling.html) 并加入综合负载。117 次探针重放、5 次普通重放及 4 次换名乱序补测使用同一设备。以下为四组实验的对照口径。
 
@@ -335,15 +353,14 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 #### D3D12 内存管理缺口
 
-拆分屏障、图内临时资源别名交接、持久 Buffer 视图回收与临时堆留存审计已完成。以下六项尚未创建 change。GM-06C 原验收仅支持固定样本，RA-02 已补齐变长分配及全量核账。
+超大图内资源与常量共页已分别纳入 GM-10B、GM-10C，临时缓存预算见 GM-10E。以下保留未覆盖的独立方向。
 
 | 优先级 | 问题 | 处理方向与证据 |
 | --- | --- | --- |
-| P1 | 超大资源与分配失败 | 图内默认虚拟块为 512 MiB。处理单资源超限、对齐、设备堆分级和失败回滚，避免只靠断言保证分配成功。 |
-| P1 | 常量缓冲 | 核算独立目标、整页暂存、映射、复制与屏障成本，再比较聚合分配和直接读取上传内存的适用范围。 |
+| P1 | 常量读取方式 | GM-10C 完成后结合映射、复制和屏障成本，比较聚合目标与直接读取上传内存的适用范围。 |
 | P1 | 纹理上传 | 评估按复制布局共享暂存页，保留行距、子资源偏移及超大请求处理，验证混合上传内容。 |
 | P1 | 同步读回 | 评估有界读回池和异步完成证明，减少临时资源及全局排空，兼容现有同步调用。 |
-| P2 | 显存预算 | 在 GM-01 分域统计上评估压力响应、空池收缩、缓存释放及失败恢复，区分预算、分配与驻留。 |
+| P2 | 显存预算 | 在 GM-01 分域统计及 GM-10E 临时缓存治理之外，评估持久资源与底层堆的预算响应、空池释放及失败恢复。 |
 | P3 | 碎片整理 | 先以同域实际分配失败或扩块证据确认碎片影响，再评估 D3D12MA 搬迁、描述符更新与在途版本安全。 |
 
 ### 通用性能插桩
@@ -537,7 +554,7 @@ Mesh3D 通过 `MeshEcs=true` 选入材质编辑。Vulkan、D3D12 编辑器均验
 
 2026-12-21 已完成 [Mesh3D 上传与绘制审计](mesh3d-material-audit.html)。审计时 H6 已支持普通缓冲跨图同步，Mesh3D 在发生写入时仍显式等待。千对象共享材质、全体移动的离屏诊断中，Vulkan 与 D3D12 的显式等待中位数分别为 1.41 ms 和 0.33 ms，跳过等待未带来稳定的整次 Tick 收益。两端均复现拒绝提交后错误发布缓存。Vulkan 万对象有一轮在关停时崩溃，原因待查。D3D12 万对象超时，该档没有可比较的结果。
 
-MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit.html#mesh) 已记录持久对象的分配与绑定成本，GM-08A 已修复持久视图回收，GM-08B 已验证图内临时分配的回收与主堆复用。D3D12 GM-06A、B 与 Vulkan GM-02B 至 D 已完成。GM-06C 已由 RA-02 重新验收，独立的 GM-04 见 [GPU 内存路线](#gpu-内存统计与优化)。
+MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit.html#mesh) 已记录持久对象的分配与绑定成本，GM-08A 已修复持久视图回收，GM-08B 已验证图内临时分配的回收与主堆复用。D3D12 GM-06A、B 与 Vulkan GM-02B 至 D 已完成。GM-06C 已由 RA-02 重新验收，临时资源和 Vulkan 上传后续见 [GPU 内存路线](#gpu-内存统计与优化)。
 
 | 顺序 | 优先级 | OpenSpec 变更 | 交付目标 |
 | --- | --- | --- | --- |
