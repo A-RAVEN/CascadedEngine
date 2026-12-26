@@ -824,6 +824,9 @@ namespace graphics_backend
 	bool AliasedMemoryAllocator::VirtualBlock::TryAllocateGPUResource(ResourceInfo const& info, AliasedGPUResource& result)
 	{
 		D3D12MA::VIRTUAL_ALLOCATION_DESC desc{};
+		// Search a fitting hole before extending the tail. Exact-size holes are
+		// common when a whole buffer page retires between graph batches.
+		desc.Flags = D3D12MA::VIRTUAL_ALLOCATION_FLAG_STRATEGY_MIN_MEMORY;
 		desc.Size = info.m_Size;
 		desc.Alignment = info.m_Alignment;
 		ResourceInfo placed = info;
@@ -894,6 +897,8 @@ namespace graphics_backend
 			auto const base = p_BlockAllocation->GetOffset();
 			auto const bytes = p_BlockAllocation->GetSize();
 #ifdef CA_SHADER_LIFETIME_PROBES
+			GS_EVENT("gphysical heap=%llu base=%llu peak=%llu align=%llu bytes=%llu cycle=%llu",
+				gs_trace::id(heap), base, m_MaxSize, resourceAllocationInfo.Alignment, bytes, owner.m_PlacementCycle);
 			if (block_probe::tracing)
 			{
 				m_TracedCycle = owner.m_PlacementCycle;

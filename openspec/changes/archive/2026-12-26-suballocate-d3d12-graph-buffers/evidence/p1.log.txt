@@ -1,0 +1,54 @@
+copy80 packed
+     2 bindings, 131072 target, 131072 staging
+copy80 exclusive
+     1000 bindings, 65536000 target, 131072 staging
+one80 packed
+     1 bindings, 131072 target, 131072 staging
+copy256 packed
+     4 bindings, 262144 target, 262144 staging
+copy256 exclusive
+     1000 bindings, 65536000 target, 262144 staging
+one256 packed
+     1 bindings, 262144 target, 262144 staging
+copy1028 packed
+     16 bindings, 1048576 target, 1048576 staging
+copy1028 exclusive
+     1000 bindings, 65536000 target, 1048576 staging
+one1028 packed
+     1 bindings, 1048576 target, 1048576 staging
+copy124 packed
+     1 bindings, 65536 target, 65536 staging
+copy124 exclusive
+     257 bindings, 16842752 target, 65536 staging
+one124 packed
+     1 bindings, 65536 target, 65536 staging
+odd packed
+     1 bindings, 65536 target, 65536 staging
+odd exclusive
+     73 bindings, 4784128 target, 65536 staging
+dense packed
+     3 bindings, 196608 target, 131072 staging
+dense exclusive
+     66 bindings, 4325376 target, 131072 staging
+mixed packed
+     1 bindings, 65536 target, 65536 staging
+mixed exclusive
+     4 bindings, 262144 target, 65536 staging
+stagger packed
+     3 bindings, 131072 target, 65536 staging
+stagger exclusive
+     7 bindings, 262144 target, 65536 staging
+dual packed
+     4 bindings, 262144 target, 65536 staging
+dual exclusive
+     5 bindings, 262144 target, 65536 staging
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_graph_buffers.py", line 630, in <module>
+    suite(args.results.resolve(), args.probes, args.offline)
+  File "E:\Projects\CascadedEngine\Tools\check_graph_buffers.py", line 606, in suite
+    compare(current, old)
+  File "E:\Projects\CascadedEngine\Tools\check_graph_buffers.py", line 591, in compare
+    require(x["aliasBytes"] < y["aliasBytes"] and
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 21, in require
+    raise ValueError(reason)
+ValueError: allocation cost

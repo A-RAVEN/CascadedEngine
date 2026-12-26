@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "config": [
+    "CA_SHADER_LIFETIME_PROBES:BOOL=ON",
+    "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo",
+    "CMAKE_CXX_COMPILER:UNINITIALIZED=cl"
+  ],
+  "binaries": {
+    "GPUBackendTester.exe": "3977e9ca7428213d90b2f729e6fcf1c2b280f9d093e4665c77354d8a854edfe8",
+    "VulkanRenderBackend.dll": "9f562dbc0332fcb035aee02bf0f366b78414a5f23fce4c87e15f9559e6a52e46",
+    "D3D12RenderBackend.dll": "c364577f1c1dacdf4633930263c55c12831dd8f9a30bc5bef33c2ce1237be4b3"
+  },
+  "baseline": "b8de3c6630bb822c6afc1ee4591532e38cfa9b55"
+}

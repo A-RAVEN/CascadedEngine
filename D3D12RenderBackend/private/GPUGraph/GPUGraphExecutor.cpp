@@ -26,6 +26,7 @@ bool ConsumeGraphSyncFault(unsigned stage) noexcept;
 #include <ResourceManagment/D3DBufferObject.h>
 #include <D3D12Debug.h>
 #include <CASTL/CASet.h>
+#include <CASTL/CAUnorderedSet.h>
 
 namespace graphics_backend
 {
@@ -70,9 +71,10 @@ namespace graphics_backend
 			uint64_t offset = 0, uint64_t size = 0, unsigned stages = 0)
 		{
 			if ((!gs_trace::enabled() && !buffer_audit::Get().run) || !native) return;
-			if (!handle.IsIntternal() && !size)
+			if (!size)
 			{
-				auto const& range = handle.GetBufferPtr<D3DBufferObject>()->Range();
+				auto const range = handle.IsIntternal() ? resources.InternalRange(handle) :
+					handle.GetBufferPtr<D3DBufferObject>()->Range();
 				offset += range.base;
 				size = range.length;
 			}
@@ -123,7 +125,7 @@ namespace graphics_backend
 			}
 			for (auto const& element : info.bufferBindings)
 				for (auto const& handle : element.bindings)
-					if (handle.IsValid())
+					if (handle.IsValid() && (element.usingStages & stages) != 0)
 						TraceBinding(cmd, resources, handle, resources.GetBufferD3D12Resource(handle),
 							element.bindingInfo.isUAV() ? EResourceUsage::eShaderUnorderedAccess : EResourceUsage::eShaderResource,
 							element.bindingInfo.isUAV(), 0, 0,
@@ -163,17 +165,23 @@ namespace graphics_backend
 			using std::runtime_error::runtime_error;
 		};
 
-		BufferRange BoundRange(BufferHandle const& handle, ID3D12Resource* resource)
+		BufferRange BoundRange(D3D12GraphLocalResourceManager const& resources,
+			BufferHandle const& handle, ID3D12Resource* resource)
 		{
 			if (!resource) throw BufferUploadRecordingError("Missing D3D12 buffer");
 			return handle.GetType() == BufferHandle::BufferType::External ?
-				handle.GetBufferPtr<D3DBufferObject>()->Range() : BufferRange::Whole(resource->GetDesc().Width);
+				handle.GetBufferPtr<D3DBufferObject>()->Range() : resources.InternalRange(handle);
 		}
 
 		uint64_t ResolveBytes(BufferRange range, ID3D12Resource* resource, uint64_t relative, uint64_t bytes)
 		{
 			auto const offset = range.Resolve(resource->GetDesc().Width, relative, bytes);
-			if (!offset) throw BufferUploadRecordingError("Invalid D3D12 buffer range");
+			if (!offset)
+			{
+				GS_EVENT("gbounds res=%llu base=%llu offset=%llu size=%llu",
+					gs_trace::id(resource), range.base, relative, bytes);
+				throw BufferUploadRecordingError("Invalid D3D12 buffer range");
+			}
 			return *offset;
 		}
 
@@ -613,7 +621,7 @@ namespace graphics_backend
 			for (auto pair : passLocalBindingInstances)
 			{
 				auto resourceBindingInstance = pair.second;
-				resourceBindingInstance->ActivateConstants(passStages);
+				resourceBindingInstance->ActivateBindings(passStages);
 				resourceBindingInstance->IterateResourceUsages(
 					[&](GPUResourceBindingInstance::ImageBindingElement const& imageInfo)
 				{
@@ -896,7 +904,7 @@ namespace graphics_backend
 			{
 				auto const size = copy.source->GetCBufferSize();
 				auto* target = resourceManager.GetBufferD3D12Resource(copy.page);
-				auto const destination = ResolveBytes(BoundRange(copy.page, target), target, copy.offset, size);
+				auto const destination = ResolveBytes(BoundRange(resourceManager, copy.page, target), target, copy.offset, size);
 				LinearMemoryManager::UploadRange upload{};
 #ifdef CA_SHADER_LIFETIME_PROBES
 				if (constant_probe::exclusive)
@@ -2820,10 +2828,16 @@ namespace graphics_backend
 #endif
 								GS_BIND(pCommand, resourceManager, bufferHandle, pBufferResource, EResourceUsage::eVertexInput, false);
 								D3D12_VERTEX_BUFFER_VIEW& view = vertexBufferViews[vbid];
-								auto const range = BoundRange(bufferHandle, pBufferResource);
+								auto const range = BoundRange(resourceManager, bufferHandle, pBufferResource);
 								view.BufferLocation = ViewAddress(pBufferResource, range, 0, range.length);
 								view.SizeInBytes = static_cast<UINT>(range.length);
 								view.StrideInBytes = vertexInputDesc.stride;
+#ifdef CA_SHADER_LIFETIME_PROBES
+								if (bufferHandle.IsIntternal())
+									GS_EVENT("gvbv cmd=%llu batch=%u obj=%llu res=%llu addr=%llu size=%u stride=%u slot=%u",
+										gs_trace::id(pCommand), traceBatch, TraceObject(bufferHandle), gs_trace::id(pBufferResource),
+										view.BufferLocation, view.SizeInBytes, view.StrideInBytes, unsigned(vbid));
+#endif
 							}
 							pCommand->IASetVertexBuffers(0, vertexBufferViews.size(), vertexBufferViews.data());
 						}
@@ -2837,21 +2851,23 @@ namespace graphics_backend
 							// The view starts at a byte offset. DrawIndexedInstanced's
 							// StartIndexLocation is an element offset within that view.
 							const auto offset = indexBufferData.indexBufferOffset;
-							auto const range = BoundRange(indexBufferData.indexBufferHandle, pBufferResource);
+							auto const range = BoundRange(resourceManager, indexBufferData.indexBufferHandle, pBufferResource);
 							auto const width = range.length;
 							const UINT stride = indexBufferData.indexBufferType == EIndexBufferType::e16 ? 2u : 4u;
-							if (offset >= width || offset % stride != 0)
-							{
-								CA_LOG_ERR("D3D12: invalid index buffer byte offset {} for {} bytes", offset, width);
-								continue;
-							}
 							D3D12_INDEX_BUFFER_VIEW bufferView{};
 							bufferView.BufferLocation = ViewAddress(pBufferResource, range, offset, width - offset);
 							bufferView.SizeInBytes = static_cast<UINT>(width - offset);
 							bufferView.Format = indexBufferData.indexBufferType == EIndexBufferType::e16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
 							pCommand->IASetIndexBuffer(&bufferView);
 							GS_BIND(pCommand, resourceManager, indexBufferData.indexBufferHandle, pBufferResource,
-								EResourceUsage::eIndexInput, false, offset, bufferView.SizeInBytes);
+								EResourceUsage::eIndexInput, false, range.base + offset, bufferView.SizeInBytes);
+#ifdef CA_SHADER_LIFETIME_PROBES
+							if (indexBufferData.indexBufferHandle.IsIntternal())
+								GS_EVENT("gibv cmd=%llu batch=%u obj=%llu res=%llu addr=%llu size=%u stride=%u start=%u count=%u",
+									gs_trace::id(pCommand), traceBatch, TraceObject(indexBufferData.indexBufferHandle),
+									gs_trace::id(pBufferResource), bufferView.BufferLocation, bufferView.SizeInBytes,
+									stride, drawInfo.indexOffset, drawInfo.indexCount);
+#endif
 							pCommand->DrawIndexedInstanced(drawInfo.indexCount, drawInfo.instanceCount, drawInfo.indexOffset, drawInfo.vertexOffset, drawInfo.firstInstanceID);
 						}
 						else
@@ -2999,7 +3015,7 @@ namespace graphics_backend
 				{
 					auto&& [targetBufferHandle, dataRef] = bufferUploads;
 					auto pBufferResource = resourceManager.GetBufferD3D12Resource(targetBufferHandle);
-					auto const destination = ResolveBytes(BoundRange(targetBufferHandle, pBufferResource),
+					auto const destination = ResolveBytes(BoundRange(resourceManager, targetBufferHandle, pBufferResource),
 						pBufferResource, dataRef.dstOffset, dataRef.dataSize);
 					if (dataRef.dataSize > SIZE_MAX)
 						throw BufferUploadRecordingError("Missing buffer or invalid destination range");
@@ -3022,6 +3038,10 @@ namespace graphics_backend
 					GS_BIND(pCommand, resourceManager, targetBufferHandle, pBufferResource,
 						EResourceUsage::eCopy, true, destination, range.size);
 #ifdef CA_SHADER_LIFETIME_PROBES
+					if (targetBufferHandle.IsIntternal())
+						GS_EVENT("gcopy cmd=%llu batch=%u obj=%llu res=%llu src=%llu srcOffset=%llu offset=%llu size=%llu",
+							gs_trace::id(pCommand), traceBatch, TraceObject(targetBufferHandle), gs_trace::id(pBufferResource),
+							gs_trace::id(range.resource), range.offset, destination, range.size);
 					split_probe::Record(pCommand, split_probe::Kind::Copy, pBufferResource);
 					alias_probe::Record(pCommand, "upload", pBufferResource);
 #endif
@@ -3396,11 +3416,26 @@ namespace graphics_backend
 		phase.Next(CA_GRAPH_STAGE("resources"));
 		try
 		{
+			m_LocalResourceManager.PlanBufferPages(bufferLifeTimes);
+			if (!buffers.CheckOwners(m_LocalResourceManager))
+			{
+				result.Fail(GraphError::Validation);
+				return;
+			}
+			physical_buffer::ProjectPages(owningGraph, m_LocalResourceManager, executionBatchs, bufferLifeTimes);
 			if (!graph_alias::Prepare(owningGraph, m_LocalResourceManager, m_ConstantBufferManager,
-				executionBatchs, imageLifeTimes, bufferLifeTimes, cbufferLifeTimes))
+				executionBatchs, imageLifeTimes, bufferLifeTimes, cbufferLifeTimes) ||
+				!buffers.CheckPlacements(m_LocalResourceManager))
 			{
 				m_LocalResourceManager.DiscardUnboundPlacements();
 				result.Fail(GraphError::Validation);
+				return;
+			}
+			if (!physical_buffer::ValidateInputAssembly(owningGraph, m_LocalResourceManager, rasterPassGPUDataList))
+			{
+				CA_LOG_ERR("D3D12 input assembly exceeds logical buffer");
+				m_LocalResourceManager.DiscardUnboundPlacements();
+				result.Fail(GraphError::Recording);
 				return;
 			}
 		}
@@ -3425,6 +3460,8 @@ namespace graphics_backend
 		}
 		for (auto const& pass : owningGraph.GetDataTransfers())
 			for (auto const& [target, data] : pass.m_BufferDataUploads)
+				// Validate each logical range at its recording position, before staging
+				// that copy. Preserve earlier reservations on a later recording failure.
 				if (!m_LocalResourceManager.GetBufferD3D12Resource(target))
 				{
 					CA_LOG_ERR("D3D12 buffer upload to {}: missing native destination", target.GetName());
@@ -3432,12 +3469,6 @@ namespace graphics_backend
 					result.Fail(GraphError::Recording);
 					return;
 				}
-		if (!buffers.CheckPlacements(m_LocalResourceManager))
-		{
-			m_LocalResourceManager.DiscardUnboundPlacements();
-			result.Fail(GraphError::Validation);
-			return;
-		}
 		//为资源创建 descriptor
 		//TODO:似乎不用在这里构建Resource View，在下面做
 		//m_LocalResourceManager.PrepareResourceDescriptors(descriptorAllocatorSet);

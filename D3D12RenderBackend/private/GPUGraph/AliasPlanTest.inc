@@ -176,6 +176,34 @@ extern "C" __declspec(dllexport) bool TestAliasPlans()
 	};
 	std::vector<Use> uses{use(0,1,0,4), use(1,1,4,8), use(2,3,2,6), use(3,4,0,2), use(4,5,6,8)};
 	uses[0].Touch(2, K);
+	// Moving two reads onto a separate shared page can cause a Direct owner
+	// to reuse an unrelated Compute predecessor's hole. Test actual edges.
+	{
+		std::vector<Use> indirect{use(0,1,0,4), use(1,1,4,8), use(2,3,0,4)};
+		indirect[0].acquire = K;
+		indirect[0].direct = 0;
+		indirect[0].compute = 2;
+		indirect[1].direct = 4;
+		std::vector<Edge> overlap;
+		if (!Build(indirect, overlap) || overlap.size() != 1) return false;
+		auto& prior = indirect[overlap[0].before];
+		auto& later = indirect[overlap[0].after];
+		auto isolate = [&] { return NeedsPageIsolation(HasPackedBuffer(indirect), prior, later); };
+		if (isolate()) return false;
+		for (auto& u : indirect)
+		{
+			u.sharedBuffer = true;
+			if (!isolate()) return false;
+			u.sharedBuffer = false;
+		}
+		later.sharedBuffer = true;
+		later.acquire = K;
+		later.direct = 0;
+		later.compute = 3;
+		if (isolate()) return false;
+		prior.Touch(1, D);
+		if (!isolate()) return false;
+	}
 	std::vector<Edge> edges;
 	if (!Build(uses, edges) || edges.size()!=4) return false;
 	auto edge = [&](uint64_t lo, uint64_t hi, int old, int next) {

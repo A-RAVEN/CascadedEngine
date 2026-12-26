@@ -93,9 +93,27 @@ def controls(events, g, sizes, cycle):
     return checks
 
 
-def run(root, name, probes, offline, exclusive=False, fault=""):
+def verify_inputs(rows, lengths):
+    items = select(rows, "gbuffer")
+    require(len(items) == len(lengths) == len({b["obj"] for b in items}) and
+            len({b["res"] for b in items}) == len({b["owner"] for b in items}) == 1 and
+            len(select(rows, "gcopy")) == len(items), "independent inputs on a native page")
+    cursor = 0
+    for b, length in zip(sorted(items, key=lambda e: e["base"]), lengths):
+        require(b["reason"] == 0 and b["base"] == cursor and b["size"] == length and
+                b["stride"] == 4 and b["count"] == length//4 and b["width"] == sum(lengths),
+                "input allocation")
+        one(select(rows, "gcopy", obj=b["obj"], res=b["res"], offset=cursor, size=length), "input copy")
+        one(select(rows, "bind", obj=b["obj"], res=b["res"], offset=cursor, size=length, usage=1, write=0),
+            "input read")
+        cursor += length
+
+
+def run(root, name, probes, offline, pre_pages, exclusive=False, fault=""):
     folder = root / (name + ("-exclusive" if exclusive else "-packed") + ("-"+fault if fault else ""))
     options = dict(CA_CONSTANT_CASE=name, CA_CONSTANT_EXCLUSIVE=str(int(exclusive)), CA_CONSTANT_FAULT=fault)
+    if not pre_pages:
+        options.update(CA_GRAPH_BUFFER_EXCLUSIVE="0", CA_GRAPH_BUFFER_FAULT="")
     if not offline:
         if probes:
             options.update(CASCADED_GS_SEGMENTS=str(1 + secrets.randbelow(1 << 60)))
@@ -166,8 +184,11 @@ def run(root, name, probes, offline, exclusive=False, fault=""):
             base = r*20000000+i*100000+16+(r*1000+17+i if inputs else 0)
             require(dispatches[i] == dict(dispatch=i, bytes=size, input=80 if inputs else 0, words=words) and
                     out[i] == dict(output=i, words=words, hash=fingerprint(base, words)), "work or readback")
-        require(c["aliasBindings"] == len(inputs)+target_pages and c["aliasRequested"] == sum(inputs)+sum(lengths)
-                and c["aliasVirtualBytes"] >= c["aliasBytes"] == (len(inputs)+target_pages)*PAGE and c["aliasAllocations"] == 1,
+        input_pages = len(inputs) if pre_pages else (sum(inputs)+PAGE-1)//PAGE
+        if probes and inputs and not pre_pages:
+            verify_inputs(rows, inputs)
+        require(c["aliasBindings"] == input_pages+target_pages and c["aliasRequested"] == sum(inputs)+sum(lengths)
+                and c["aliasVirtualBytes"] >= c["aliasBytes"] == (input_pages+target_pages)*PAGE and c["aliasAllocations"] == 1,
                 "native target accounting")
         source_pages = (sum(sizes+inputs)+PAGE-1)//PAGE if not exclusive else len(sizes)+int(bool(inputs))
         used = min(32, source_pages)
@@ -202,16 +223,17 @@ def run(root, name, probes, offline, exclusive=False, fault=""):
     return summary
 
 
-def suite(root, probes, offline):
+def suite(root, probes, offline, pre_pages):
+    require(not pre_pages or offline, "--pre-pages only for pre-GM-10D captures")
     if not offline:
         gs.manifest(root)
     require(("CA_SHADER_LIFETIME_PROBES:BOOL=" + ("ON" if probes else "OFF")) in
             gs.read(root/"build.json")["config"], "wrong configuration")
     result = {}
     for name in CASES:
-        current = result[name] = run(root, name, probes, offline)
+        current = result[name] = run(root, name, probes, offline, pre_pages)
         if probes:
-            old = result[name+"-exclusive"] = run(root, name, probes, offline, exclusive=True)
+            old = result[name+"-exclusive"] = run(root, name, probes, offline, pre_pages, exclusive=True)
             require(current["device"] == old["device"] and len(current["rounds"]) == len(old["rounds"]),
                     "unmatched device or iterations")
             for new, before in zip(current["rounds"], old["rounds"]):
@@ -225,7 +247,7 @@ def suite(root, probes, offline):
             gs.write(root/"summary.json", result)
     if probes:
         for fault in ("create", "map"):
-            result[fault] = run(root, "mixed", True, offline, fault=fault)
+            result[fault] = run(root, "mixed", True, offline, pre_pages, fault=fault)
     if offline:
         require(gs.read(root/"summary.json") == result, "summary differs")
     else:
@@ -238,5 +260,6 @@ if __name__ == "__main__":
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--probes", action="store_true")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--pre-pages", action="store_true")
     args = parser.parse_args()
-    suite(args.results.resolve(), args.probes, args.offline)
+    suite(args.results.resolve(), args.probes, args.offline, args.pre_pages)

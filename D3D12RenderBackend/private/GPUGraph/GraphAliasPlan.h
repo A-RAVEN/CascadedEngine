@@ -16,6 +16,8 @@ namespace graphics_backend::graph_alias
 		EGPUQueueType acquire;
 		uint32_t direct = 0, compute = 0;
 		bool supported = true;
+		uint64_t identity = 0;
+		bool sharedBuffer = false;
 
 		void Touch(uint32_t batch, EGPUQueueTypeFlags queues)
 		{

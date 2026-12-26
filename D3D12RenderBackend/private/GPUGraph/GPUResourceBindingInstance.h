@@ -92,6 +92,7 @@ namespace graphics_backend
 			uint32_t offset;
 			BufferBindingInfo bindingInfo;
 			std::vector<BufferHandle> bindings;
+			bool active = false;
 			EShaderTypeFlags usingStages;
 			EResourceUsageFlags resourceUsages;
 		};
@@ -136,7 +137,7 @@ namespace graphics_backend
 		GPUResourceBindingInstance(RenderBackend_D3D12* app) : D3D12SubobjectBase(app) {}
 		void Init(ShaderResourceSet const& resourceSet);
 		void Release();
-		void ActivateConstants(EShaderTypeFlags passStages);
+		void ActivateBindings(EShaderTypeFlags passStages);
 		void IterateResourceUsages(castl::function<void(ImageBindingElement const&)>const& imageCallback
 			, castl::function<void(BufferBindingElement const&)>const& bufferCallback
 			, castl::function<void(CBufferBindingElement const&)>const& cbufferCallback) const;

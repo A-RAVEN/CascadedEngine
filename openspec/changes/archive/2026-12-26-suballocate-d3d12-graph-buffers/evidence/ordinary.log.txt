@@ -1,0 +1,35 @@
+copy80 packed
+     2 bindings, 131072 target, 131072 staging
+one80 packed
+     1 bindings, 131072 target, 131072 staging
+copy256 packed
+     4 bindings, 262144 target, 262144 staging
+one256 packed
+     1 bindings, 262144 target, 262144 staging
+copy1028 packed
+     16 bindings, 1048576 target, 1048576 staging
+one1028 packed
+     1 bindings, 1048576 target, 1048576 staging
+copy124 packed
+     1 bindings, 65536 target, 65536 staging
+one124 packed
+     1 bindings, 65536 target, 65536 staging
+odd packed
+     1 bindings, 65536 target, 65536 staging
+dense packed
+     3 bindings, 196608 target, 131072 staging
+mixed packed
+     1 bindings, 65536 target, 65536 staging
+stagger packed
+     3 bindings, 131072 target, 65536 staging
+dual packed
+     4 bindings, 196608 target, 65536 staging
+queues packed
+     6 bindings, 458752 target, 196608 staging
+draw packed
+     1 bindings, 65536 target, 65536 staging
+badcopy packed
+     2 bindings, 131072 target, 65536 staging
+badindex packed
+     1 bindings, 65536 target, 65536 staging
+verified 17 isolated D3D12 graph buffer workloads

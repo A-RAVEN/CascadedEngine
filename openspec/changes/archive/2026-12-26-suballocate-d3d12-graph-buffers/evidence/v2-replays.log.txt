@@ -1,0 +1,51 @@
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-words-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-words-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-words-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-words-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-alias-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-alias-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-alias-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-alias-17 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-words-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-words-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-words-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-words-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-alias-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-alias-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-alias-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-alias-73 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-words-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-words-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-words-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-words-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-alias-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-alias-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-alias-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-alias-20261222 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-words-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-words-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-words-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-words-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\d3d12-alias-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\d3d12-alias-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\cases\vulkan-alias-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\replays\vulkan-alias-4294967295 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\d3d12-word failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\d3d12-wait failed ['dependency', 'B', 'C', 'join', 131072, 196608, 'not ordered before first use'] B->C [1572864,1638400) not ordered before first use
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\vulkan-word failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\vulkan-wait failed ['dependency', 'B', 'C', 'join', 131072, 196608, 'not ordered before first use'] B->C [131072,196608) not ordered before first use
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\same-error failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\not-reproduced passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\early-replay passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-01 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-06 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-07 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-10 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-15 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-16 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-20 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-21 passed
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-23 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-28 failed ['data', '90', 1, 3, 1]
+E:\Projects\CascadedEngine\out\gm10\d\v2-replays\controls\reduction\attempt-29 failed ['data', '90', 1, 3, 1]
+{'mode': 'fixed', 'cases': 16, 'replays': 16, 'processes': 51, 'calibration': {'controls': 'tool only', 'data': {'signature': ['data', '90', 1, 3, 1], 'expected': 3873813576, 'actual': 3873813577}, 'removed': 'B->C', 'reduction': {'executed': 11, 'accepted': 3, 'stop': 'budget'}}}

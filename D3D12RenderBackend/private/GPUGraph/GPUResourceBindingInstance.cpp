@@ -433,10 +433,12 @@ namespace graphics_backend
 		m_GPUResourceBindingInfos.Release();
 	}
 
-	void GPUResourceBindingInstance::ActivateConstants(EShaderTypeFlags passStages)
+	void GPUResourceBindingInstance::ActivateBindings(EShaderTypeFlags passStages)
 	{
-		// A module's descriptor table can also contain constants read exclusively
-		// by other entry points. Only live bindings participate in page planning.
+		// The descriptor table covers the whole module. Accumulate the stages
+		// of every pass using this binding instance before writing its views.
+		for (auto& binding : m_GPUResourceBindingInfos.bufferBindings)
+			if (binding.usingStages & passStages) binding.active = true;
 		for (auto& binding : m_GPUResourceBindingInfos.cbufferBindings)
 		{
 			ConstantViewBytes(*binding.pCBufferStruct);
@@ -516,12 +518,29 @@ namespace graphics_backend
 			uint32_t descriptorID = bufferBinding.bindingInfo.descTableID + bufferBinding.offset;
 			for (auto& buf : bufferBinding.bindings)
 			{
-				resourceManager.CopyBufferView(
-					buf
-					, isUAV ? EResourceViewType::eUAV : EResourceViewType::eSRV
-					, descriptorAllocatorsr
-					, m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle());
-				descriptorID++;
+				auto const destination = m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID++).CPUHandle();
+				if (bufferBinding.active)
+				{
+					resourceManager.CopyBufferView(buf, isUAV ? EResourceViewType::eUAV : EResourceViewType::eSRV,
+						descriptorAllocatorsr, destination);
+					continue;
+				}
+
+				// An unused entry must not request UAV flags on an SRV-only page.
+				// A null structured descriptor has no storage but still requires a
+				// legal nonzero element count and DWORD-aligned structure stride.
+				auto const empty = GPUBufferDescriptor::Create(1, sizeof(uint32_t));
+				auto const range = BufferRange::Whole(empty.SizeInByte());
+				if (isUAV)
+				{
+					auto const desc = GetUAVDescFromGPUBufferDescriptor(empty, range);
+					GetDevice()->CreateUnorderedAccessView(nullptr, nullptr, &desc, destination);
+				}
+				else
+				{
+					auto const desc = GetSRVDescFromGPUBufferDescriptor(empty, range);
+					GetDevice()->CreateShaderResourceView(nullptr, &desc, destination);
+				}
 			}
 		}
 		for (auto& cbufferBinding : m_GPUResourceBindingInfos.cbufferBindings)

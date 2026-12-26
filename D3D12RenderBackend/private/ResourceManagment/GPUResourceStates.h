@@ -672,8 +672,14 @@ namespace graphics_backend
 			, RenderBackend_D3D12* app
 			, ID3D12Resource* pResource
 			, CPUDescriptorAllocatorSet& allocatorSet
-			, GPUBufferDescriptor const& resourceDesc
+			, GPUBufferDescriptor const& resourceDesc, BufferRange range
 		);
+	};
+
+	enum class GraphBufferStorage : uint8_t
+	{
+		Slice, ExclusiveControl, ShaderWrite, TooLarge, Initialization, IncompatibleRead, NoFit,
+		PhysicalPage, Unplanned
 	};
 
 	struct BufferResourceAllocationInfo
@@ -682,7 +688,14 @@ namespace graphics_backend
 		GPUBufferDescriptor resourceDesc;
 		AliasedGPUResource gpuResource;
 		EResourceUsageFlags usages;
-		ID3D12Resource* pResource;
+		ID3D12Resource* pResource = nullptr;
+		// Only a logical slice has a separate owner key. Its original descriptor
+		// and cached CPU views remain local to the logical binding.
+		GraphBufferStorage storage = GraphBufferStorage::Unplanned;
+		BufferHandle owner;
+		BufferRange range{};
+		uint64_t alignment = 1;
+		uint32_t first = 0, last = 0;
 
 		BufferResourceViews bufferResourceView;
 		DescriptorAllocation EnsureResourceView(EResourceViewType viewType
@@ -732,6 +745,13 @@ namespace graphics_backend
 		//	, GPUTextureDescriptor const& resourceDesc
 		//	, GPUTextureView const& textureView);
 		void AddBuffer(BufferHandle const& bufferHandle, GPUBufferDescriptor const& resourceDesc);
+		void PlanBufferPages(castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& lifetimes);
+		BufferHandle BufferOwner(BufferHandle const& handle) const;
+		BufferRange InternalRange(BufferHandle const& handle) const;
+		bool IsBufferPage(BufferHandle const& handle) const;
+		bool CheckBufferPages() const;
+		void PinAlias(uint64_t identity) { pinnedAliases.insert(identity); }
+		bool AliasPinned(uint64_t identity) const { return pinnedAliases.count(identity) != 0; }
 		void AllocateAliasedResources(uint32_t resourceBatchCount
 			, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 			, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
@@ -773,6 +793,8 @@ namespace graphics_backend
 		
 		castl::unordered_map<ImageHandle, TextureResourceAllocationInfo> imageHandleToResource;
 		castl::unordered_map<BufferHandle, BufferResourceAllocationInfo> bufferHandleToResource;
+		castl::unordered_set<uint64_t> pinnedAliases;
+		size_t logicalBufferCount = 0;
 		AliasedMemoryAllocator* p_AliasedAllocator;
 	};
 

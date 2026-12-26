@@ -11,6 +11,7 @@ namespace graph_alias
 		{
 			auto const [placement, resource] = resolve(page.handle);
 			Use use{ placement, resource, Kind::Constant, page.first, page.acquire };
+			use.identity = page.handle.GetKey().GetHash();
 			use.Touch(page.first, page.acquire);
 			uses.push_back(use);
 		}
@@ -18,6 +19,19 @@ namespace graph_alias
 		for (uint32_t batch = 0; batch < batches.size(); ++batch)
 			for (auto const& [source, queues] : batches[batch].batchRWStates.cBufferUsageStates)
 				uses[firstPage + constants.GetSlice(source).page].Touch(batch, queues);
+	}
+
+	static bool HasPackedBuffer(std::vector<Use> const& uses)
+	{
+		return std::any_of(uses.begin(), uses.end(), [](Use const& u) { return u.sharedBuffer; });
+	}
+
+	static bool NeedsPageIsolation(bool packed, Use const& old, Use const& next)
+	{
+		// Packing changes which holes are available even to unrelated resources.
+		// Avoid adding a queue dependency anywhere in the changed layout.
+		if (!packed) return false;
+		return next.acquire == EGPUQueueType::eCompute ? old.direct != 0 : old.compute != 0;
 	}
 
 	static void Order(std::vector<Use> const& uses, std::vector<Edge> const& edges,
@@ -145,6 +159,7 @@ namespace graph_alias
 			{
 				if (!image.IsIntternal()) continue;
 				auto& use = append(manager.Placement(image), manager.GetImageD3D12Resource(image), Kind::Texture, life);
+				use.identity = image.GetKey().GetHash();
 				auto desc = GetDescriptor(graph, image);
 				use.supported = desc.textureType == ETextureType::e2D && desc.layers == 1 &&
 					desc.mipLevels == 1 && !FormatHasStencil(desc.format);
@@ -153,7 +168,9 @@ namespace graph_alias
 			for (auto const& [buffer, life] : buffers)
 			{
 				if (!buffer.IsIntternal()) continue;
-				append(manager.Placement(buffer), manager.GetBufferD3D12Resource(buffer), Kind::Buffer, life);
+				auto& use = append(manager.Placement(buffer), manager.GetBufferD3D12Resource(buffer), Kind::Buffer, life);
+				use.identity = buffer.GetKey().GetHash();
+				use.sharedBuffer = manager.IsBufferPage(buffer);
 				if (life.states.front().state.ReadOnly()) return false;
 			}
 			AppendConstantUses(uses, constants, batches, [&](BufferHandle const& handle) {
@@ -162,6 +179,28 @@ namespace graph_alias
 
 			std::vector<Edge> edges;
 			bool safe = Build(uses, edges);
+			if (safe && reuse)
+			{
+				bool const packed = HasPackedBuffer(uses);
+				std::unordered_set<uint64_t> conflicts;
+				for (auto const& e : edges)
+				{
+					auto const& old = uses[e.before];
+					auto const& next = uses[e.after];
+					if (!NeedsPageIsolation(packed, old, next)) continue;
+					if (manager.AliasPinned(old.identity)) return false;
+					GS_EVENT("gpin obj=%llu next=%llu", gs_trace::id(old.identity), gs_trace::id(next.identity));
+					conflicts.insert(old.identity);
+				}
+				if (!conflicts.empty())
+				{
+					for (auto id : conflicts) manager.PinAlias(id);
+					// Replan before Order writes any barriers or waits. Each retry
+					// excludes at least one more predecessor from virtual recycling.
+					manager.DiscardUnboundPlacements();
+					continue;
+				}
+			}
 #ifdef CA_SHADER_LIFETIME_PROBES
 			if (reuse && safe && !edges.empty() && (alias_probe::Mode("fallback") || alias_probe::Mode("allocation") ||
 				alias_probe::Mode("commitFailure")))

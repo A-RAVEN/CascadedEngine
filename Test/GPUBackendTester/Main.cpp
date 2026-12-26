@@ -15060,6 +15060,7 @@ namespace
 #include "GraphAllocationTest.inc"
 #include "GraphBlocksTest.inc"
 #include "GraphConstantsTest.inc"
+#include "GraphBuffersTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25516,7 +25517,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestGraphConstants" ||
+    bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestGraphConstants" || testName == "TestGraphBuffers" ||
         testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
         testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
@@ -25540,9 +25541,13 @@ int main(int argc, char* argv[])
         shaderSource = work / "content";
         auto shaders = shaderSource / "Shaders/Test";
         std::filesystem::create_directories(shaders);
-        if (testName == "TestPhysicalBuffers")
+        if (testName == "TestPhysicalBuffers" || testName == "TestGraphBuffers")
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithStructuredBufferColor.slang",
                 shaders / "TestTriangleWithStructuredBufferColor.slang", std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestGraphBuffers")
+            for (auto file : {"TestGraphBufferMixed.slang", "TestGraphBufferDual.slang"})
+                std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,
+                    std::filesystem::copy_options::overwrite_existing);
         if (testName == "TestGraphAllocation")
             std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphImage.slang",
                 shaders / "TestGraphImage.slang", std::filesystem::copy_options::overwrite_existing);

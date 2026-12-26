@@ -6,10 +6,14 @@
 #include <Utils/InterfaceTranslation.h>
 #include <ResourceManagment/D3DImageObject.h>
 #include <ResourceManagment/D3DBufferObject.h>
-#ifdef CA_SHADER_LIFETIME_PROBES
-#include "../../../Tools/GpuSyncPlacement.h"
 #include <algorithm>
+#include <map>
+#include <numeric>
 #include <stdexcept>
+#include <unordered_map>
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include <cstring>
+#include "../../../Tools/GpuSyncPlacement.h"
 #endif
 
 namespace graphics_backend
@@ -216,6 +220,8 @@ namespace graphics_backend
 		bufferHandleToResource[bufferHandle].resourceDesc = resourceDesc;
 	}
 
+#include "GraphBufferPages.inc"
+
 	void D3D12GraphLocalResourceManager::AllocateAliasedResources(uint32_t resourceBatchCount
 		, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 		, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
@@ -290,7 +296,9 @@ namespace graphics_backend
 				if (memory.Enabled() && !gpu_memory::Product(resource.resourceDesc.count, resource.resourceDesc.stride))
 					memory.Fail();
 				resource.gpuResource = p_AliasedAllocator->AllocateGPUResource(
-					GetResourceDescFromGPUBufferDescriptor(resource.resourceDesc, resource.usages, buffer.GetKey().GetHash())
+					resource.storage == GraphBufferStorage::PhysicalPage
+						? CD3DX12_RESOURCE_DESC::Buffer(CheckedBufferBytes(resource.resourceDesc))
+						: GetResourceDescFromGPUBufferDescriptor(resource.resourceDesc, resource.usages, buffer.GetKey().GetHash())
 					, D3D12_HEAP_TYPE::D3D12_HEAP_TYPE_DEFAULT
 					, D3D12_RESOURCE_STATE_COMMON
 					, { 0, first, uint32_t(resource.usages), buffer.GetKey().GetHash(), last });
@@ -300,13 +308,15 @@ namespace graphics_backend
 			for (auto& image : allocationPass.releasedImagesAfterThisPass)
 			{
 				auto& resource = imageHandleToResource[image];
-				resource.gpuResource.FreeVirtualMemmories();
+				if (!AliasPinned(resource.gpuResource.GetResourceInfo().request.identity))
+					resource.gpuResource.FreeVirtualMemmories();
 			}
 
 			for (auto& buffer : allocationPass.releasedBuffersAfterThisPass)
 			{
 				auto& resource = bufferHandleToResource[buffer];
-				resource.gpuResource.FreeVirtualMemmories();
+				if (!AliasPinned(resource.gpuResource.GetResourceInfo().request.identity))
+					resource.gpuResource.FreeVirtualMemmories();
 			}
 		}
 #ifdef CA_SHADER_LIFETIME_PROBES
@@ -418,7 +428,20 @@ namespace graphics_backend
 			{
 			case BufferHandle::BufferType::Internal:
 			{
-				if (resourceData.gpuResource.IsValid())
+				if (resourceData.storage == GraphBufferStorage::Slice)
+				{
+					// Only the physical page participated in placement and virtual
+					// release. The alias handle is a non-owning slot/cycle reference.
+					auto const* page = GetBufferResource(resourceData.owner);
+					if (!page || page->storage != GraphBufferStorage::PhysicalPage || !page->gpuResource.IsValid())
+						throw std::invalid_argument("Missing D3D12 graph buffer page");
+					resourceData.gpuResource = page->gpuResource;
+					resourceData.pResource = resourceData.gpuResource.GetResource();
+#ifdef CA_SHADER_LIFETIME_PROBES
+					InjectGraphBufferOverlap(resourceData.range);
+#endif
+				}
+				else if (resourceData.gpuResource.IsValid())
 				{
 					resourceData.pResource = resourceData.gpuResource.GetResource();
 					resourceData.pResource->SetName(converter.from_bytes(pair.first.GetName().data()).c_str());
@@ -440,6 +463,8 @@ namespace graphics_backend
 		p_AliasedAllocator = nullptr;
 		imageHandleToResource.clear();
 		bufferHandleToResource.clear();
+		pinnedAliases.clear();
+		logicalBufferCount = 0;
 	}
 
 	DescriptorAllocation D3D12GraphLocalResourceManager::EnsureResourceView(ImageHandle const& imageHandle, EResourceViewType viewType, CPUDescriptorAllocatorSet& allocatorSet, GPUTextureView const& textureView)
@@ -490,6 +515,9 @@ namespace graphics_backend
 			}
 			auto view = bufferResource->EnsureResourceView(viewType, GetApp(), allocatorSet);
 			GetDevice()->CopyDescriptorsSimple(1, destination, view.CPUHandle(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			GS_EVENT("gbview obj=%llu res=%llu srv=%u source=%llu dest=%llu",
+				gs_trace::id(bufferHandle.GetKey().GetHash()), gs_trace::id(bufferResource->pResource),
+				unsigned(viewType == EResourceViewType::eSRV), gs_trace::id(view.CPUHandle().ptr), gs_trace::id(destination.ptr));
 			return;
 		}
 		case BufferHandle::BufferType::External:
@@ -738,14 +766,14 @@ namespace graphics_backend
 		, RenderBackend_D3D12* app
 		, ID3D12Resource* pResource
 		, CPUDescriptorAllocatorSet& allocatorSet
-		, GPUBufferDescriptor const& resourceDesc)
+		, GPUBufferDescriptor const& resourceDesc, BufferRange range)
 	{
 		auto& view = Slot(viewType);
 		if (!view.IsValid())
 		{
 			view = allocatorSet.m_SRV_UAV_CBV_Allocator.AllocDescriptors(1);
 			WriteBufferDescriptor(viewType, app->GetDevice().Get(), pResource, resourceDesc,
-				BufferRange::Whole(CheckedBufferBytes(resourceDesc)), view.CPUHandle());
+				range, view.CPUHandle());
 		}
 		return view;
 	}
@@ -765,8 +793,10 @@ namespace graphics_backend
 		, RenderBackend_D3D12* app
 		, CPUDescriptorAllocatorSet& allocatorSet)
 	{
-		return bufferResourceView.EnsureResourceView_NoLock(viewType
-			, app, pResource, allocatorSet, resourceDesc);
+		if (storage == GraphBufferStorage::Slice && viewType != EResourceViewType::eSRV)
+			throw std::invalid_argument("Writable or constant view of a D3D12 graph buffer slice");
+		return bufferResourceView.EnsureResourceView_NoLock(viewType, app, pResource, allocatorSet, resourceDesc,
+			storage == GraphBufferStorage::Slice ? range : BufferRange::Whole(CheckedBufferBytes(resourceDesc)));
 	}
 
 }

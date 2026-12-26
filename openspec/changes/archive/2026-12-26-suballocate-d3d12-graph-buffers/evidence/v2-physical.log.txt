@@ -1,0 +1,1 @@
+D3D12 physical-buffer and built-in transfer evidence verified
