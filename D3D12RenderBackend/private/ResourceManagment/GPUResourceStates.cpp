@@ -44,6 +44,10 @@ namespace graphics_backend
 		app->GetDevice()->CreateShaderResourceView(pResource
 			, &srvDesc
 			, views.srv.CPUHandle());
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (allocation_probe::tracing)
+			printf("[alloc-view] type=srv resource=%p format=%u\n", static_cast<void*>(pResource), UINT(srvDesc.Format));
+#endif
 		return views.srv;
 	}
 
@@ -60,6 +64,10 @@ namespace graphics_backend
 			, nullptr
 			, &uavDesc
 			, views.uav.CPUHandle());
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (allocation_probe::tracing)
+			printf("[alloc-view] type=uav resource=%p format=%u\n", static_cast<void*>(pResource), UINT(uavDesc.Format));
+#endif
 		return views.uav;
 	}
 
@@ -75,6 +83,10 @@ namespace graphics_backend
 		app->GetDevice()->CreateRenderTargetView(pResource
 			, &rtvDesc
 			, views.rtv.CPUHandle());
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (allocation_probe::tracing)
+			printf("[alloc-view] type=rtv resource=%p format=%u\n", static_cast<void*>(pResource), UINT(rtvDesc.Format));
+#endif
 		return views.rtv;
 	}
 
@@ -90,6 +102,10 @@ namespace graphics_backend
 		app->GetDevice()->CreateDepthStencilView(pResource
 			, &dsvDesc
 			, views.dsv.CPUHandle());
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (allocation_probe::tracing)
+			printf("[alloc-view] type=dsv resource=%p format=%u\n", static_cast<void*>(pResource), UINT(dsvDesc.Format));
+#endif
 		return views.dsv;
 	}
 
@@ -260,9 +276,10 @@ namespace graphics_backend
 			{
 				auto& resource = imageHandleToResource[image];
 				resource.gpuResource = p_AliasedAllocator->AllocateGPUResource(
-					GetResourceDescFromTextureDescriptor(resource.resourceDesc, resource.usages)
+					GetResourceDescFromTextureDescriptor(resource.resourceDesc, resource.usages, image.GetKey().GetHash())
 					, D3D12_HEAP_TYPE::D3D12_HEAP_TYPE_DEFAULT
-					, D3D12_RESOURCE_STATE_COMMON);
+					, D3D12_RESOURCE_STATE_COMMON
+					, { 0, static_cast<uint32_t>(&allocationPass - allocationPasses.data()), uint32_t(resource.usages), image.GetKey().GetHash() });
 			}
 
 			for (auto& buffer : allocationPass.newBuffersOnThisPass)
@@ -272,9 +289,10 @@ namespace graphics_backend
 				if (memory.Enabled() && !gpu_memory::Product(resource.resourceDesc.count, resource.resourceDesc.stride))
 					memory.Fail();
 				resource.gpuResource = p_AliasedAllocator->AllocateGPUResource(
-					GetResourceDescFromGPUBufferDescriptor(resource.resourceDesc, resource.usages)
+					GetResourceDescFromGPUBufferDescriptor(resource.resourceDesc, resource.usages, buffer.GetKey().GetHash())
 					, D3D12_HEAP_TYPE::D3D12_HEAP_TYPE_DEFAULT
-					, D3D12_RESOURCE_STATE_COMMON);
+					, D3D12_RESOURCE_STATE_COMMON
+					, { 0, static_cast<uint32_t>(&allocationPass - allocationPasses.data()), uint32_t(resource.usages), buffer.GetKey().GetHash() });
 			}
 
 			if (!reuse) continue;

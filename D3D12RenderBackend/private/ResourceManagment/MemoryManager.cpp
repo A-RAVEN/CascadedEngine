@@ -6,9 +6,7 @@
 #include <codecvt>
 #include <CACore/CAFormat.h>
 #include <iostream>   // 旧头删掉之后要自己带（本文件用了 castl::cout / std::cerr）
-#ifdef CA_SHADER_LIFETIME_PROBES
 #include <stdexcept>
-#endif
 
 namespace graphics_backend
 {
@@ -339,30 +337,140 @@ namespace graphics_backend
 	{
 	}
 
-	AliasedGPUResource AliasedMemoryAllocator::AllocateGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType, D3D12_RESOURCE_STATES initialState)
+	static bool ValidRequirement(UINT64 size, UINT64 alignment)
+	{
+		return size && alignment && !(alignment & (alignment - 1)) &&
+			size != UINT64_MAX && size <= UINT64_MAX - (alignment - 1);
+	}
+
+	static void AllocationDiagnostic(char const* stage, ResourceInfo const& info, HRESULT error,
+		void const* block = nullptr, UINT64 bytes = 0)
+	{
+		auto const& desc = info.m_Desc;
+		auto const& r = info.request;
+		CA_LOG_ERR("D3D12 graph stage={} id={} cycle={} batch={} usage={} dimension={} format={} flags={} "
+			"width={} height={} layers={} mips={} samples={} size={} alignment={} block={} bytes={} hr={}",
+			stage, r.identity, r.cycle, r.batch, r.usage, UINT(desc.Dimension), UINT(desc.Format), UINT(desc.Flags),
+			desc.Width, desc.Height, desc.DepthOrArraySize, desc.MipLevels, desc.SampleDesc.Count,
+			info.m_Size, info.m_Alignment, block, bytes, UINT(error));
+	}
+
+#ifdef CA_SHADER_LIFETIME_PROBES
+	extern "C" __declspec(dllexport) void GraphAllocationFault(unsigned fault)
+	{
+		using namespace allocation_probe;
+		tracing = true;
+		allocation_probe::fault = fault;
+		placements = 0;
+		if (!fault)
+		{
+			if (ValidRequirement(0, 1) || ValidRequirement(UINT64_MAX, 1) || ValidRequirement(1, 0) ||
+				ValidRequirement(4, 3) || ValidRequirement(UINT64_MAX - 1, 4) || !ValidRequirement(65536, 65536) ||
+				GraphAllocationError(DXGI_ERROR_DEVICE_REMOVED) != GraphError::DeviceLost ||
+				GraphAllocationError(DXGI_ERROR_DEVICE_RESET) != GraphError::DeviceLost ||
+				GraphAllocationError(E_OUTOFMEMORY) != GraphError::Acquire)
+				throw std::runtime_error("D3D12 allocation classification mismatch");
+			printf("[alloc-values] checked=1\n");
+		}
+	}
+#endif
+
+	AliasedGPUResource AliasedMemoryAllocator::AllocateGPUResource(D3D12_RESOURCE_DESC const& resourceDesc,
+		D3D12_HEAP_TYPE heapType, D3D12_RESOURCE_STATES initialState, GraphRequest request)
 	{
 		AliasedGPUResource result{};
 		result.m_HeapType = heapType;
-		auto found = m_Blocks.find(heapType);
-		if (found == m_Blocks.end())
+		request.cycle = m_PlacementCycle;
+		ResourceInfo info{};
+		info.m_Desc = resourceDesc;
+		info.request = request;
+		info.m_InitialState = initialState;
+		auto device = GetDevice();
+		if (resourceDesc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
 		{
-			found = m_Blocks.insert(castl::make_pair(heapType, castl::vector<VirtualBlock>{})).first;
-		}
-		for (uint32_t blockID = 0; blockID < found->second.size(); ++blockID)
-		{
-			VirtualBlock& virtualBlock = found->second[blockID];
-			if (virtualBlock.TryAllocateGPUResource(*this, resourceDesc, initialState, result))
+			auto const format = resourceDesc.Format;
+			auto view = format;
+			auto srv = format;
+			switch (format)
 			{
-				result.m_BlockID = blockID;
-				return result;
+			case DXGI_FORMAT_R32_TYPELESS: view = DXGI_FORMAT_D32_FLOAT; srv = DXGI_FORMAT_R32_FLOAT; break;
+			case DXGI_FORMAT_R32G8X24_TYPELESS: view = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; srv = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; break;
+			case DXGI_FORMAT_R16_TYPELESS: view = DXGI_FORMAT_D16_UNORM; srv = DXGI_FORMAT_R16_UNORM; break;
+			case DXGI_FORMAT_R24G8_TYPELESS: view = DXGI_FORMAT_D24_UNORM_S8_UINT; srv = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+			}
+			if (!(resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) view = srv;
+			D3D12_FEATURE_DATA_FORMAT_SUPPORT support{view};
+			auto hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+			UINT required = resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D ? D3D12_FORMAT_SUPPORT1_TEXTURE1D :
+				resourceDesc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? D3D12_FORMAT_SUPPORT1_TEXTURE3D : D3D12_FORMAT_SUPPORT1_TEXTURE2D;
+			if (resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) required |= D3D12_FORMAT_SUPPORT1_RENDER_TARGET;
+			if (resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) required |= D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL;
+			if (resourceDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) required |= D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
+			auto read = support;
+			UINT readable = 0;
+			if (SUCCEEDED(hr) && (request.usage & UINT(EResourceUsage::eShaderResource)))
+			{
+				readable = resourceDesc.SampleDesc.Count > 1 ? D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD :
+					D3D12_FORMAT_SUPPORT1_SHADER_LOAD | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
+				if (srv != view)
+				{
+					read = {srv};
+					hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &read, sizeof(read));
+				}
+			}
+			if (SUCCEEDED(hr) && resourceDesc.SampleDesc.Count > 1)
+			{
+				D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS samples{view, resourceDesc.SampleDesc.Count};
+				hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &samples, sizeof(samples));
+				if (SUCCEEDED(hr) && samples.NumQualityLevels <= resourceDesc.SampleDesc.Quality) hr = E_INVALIDARG;
+			}
+			if (FAILED(hr) || (support.Support1 & required) != required || (readable && !(read.Support1 & readable)))
+			{
+				CA_LOG_ERR("D3D12 format support view={} available={} required={} srv={} available={} any={}",
+					UINT(view), UINT(support.Support1), required, UINT(srv), UINT(read.Support1), readable);
+				AllocationDiagnostic("support", info, hr);
+				if (GraphAllocationError(hr) == GraphError::DeviceLost) throw HrException(hr);
+				throw std::invalid_argument("Unsupported graph format or sample count");
 			}
 		}
-		found->second.push_back(VirtualBlock{ m_VirtualBlockSize });
+
+		auto const needs = device->GetResourceAllocationInfo(0, 1, &resourceDesc);
+		info.m_Size = needs.SizeInBytes;
+		info.m_Alignment = needs.Alignment;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (allocation_probe::Consume(1)) info.m_Size = UINT64_MAX;
+#endif
+		if (!ValidRequirement(info.m_Size, info.m_Alignment))
 		{
-			bool newAlloc = found->second.back().TryAllocateGPUResource(*this, resourceDesc, initialState, result);
-			if (!newAlloc) throw std::bad_alloc();
-			result.m_BlockID = found->second.size() - 1;
+			auto hr = device->GetDeviceRemovedReason();
+			AllocationDiagnostic("requirements", info, hr);
+			ThrowIfFailed(hr);
+			throw std::invalid_argument("Invalid graph resource requirements");
 		}
+		auto& blocks = m_Blocks[heapType];
+		for (uint32_t i = 0; i < blocks.size(); ++i)
+		{
+			if (!blocks[i].TryAllocateGPUResource(info, result)) continue;
+			result.m_BlockID = i;
+			result.p_OwningAllocator = this;
+			return result;
+		}
+		try
+		{
+			blocks.emplace_back(m_VirtualBlockSize);
+		}
+		catch (HrException const& e)
+		{
+			AllocationDiagnostic("virtual-create", info, e.Error());
+			throw;
+		}
+		if (!blocks.back().TryAllocateGPUResource(info, result))
+		{
+			AllocationDiagnostic("virtual", info, E_OUTOFMEMORY, blocks.back().m_Block, m_VirtualBlockSize);
+			throw std::bad_alloc();
+		}
+		result.m_BlockID = static_cast<uint32_t>(blocks.size() - 1);
+		result.p_OwningAllocator = this;
 		return result;
 	}
 
@@ -556,44 +664,33 @@ namespace graphics_backend
 		m_Block->Release();
 	}
 
-	bool AliasedMemoryAllocator::VirtualBlock::TryAllocateGPUResource(AliasedMemoryAllocator& owningAllocator
-		, D3D12_RESOURCE_DESC const& resourceDesc
-		, D3D12_RESOURCE_STATES initialState
-		, AliasedGPUResource& outGPUResource)
+	bool AliasedMemoryAllocator::VirtualBlock::TryAllocateGPUResource(ResourceInfo const& info, AliasedGPUResource& result)
 	{
-		D3D12_RESOURCE_ALLOCATION_INFO allocationInfo = owningAllocator.GetDevice()->GetResourceAllocationInfo(0, 1, &resourceDesc);
-
-		D3D12MA::VIRTUAL_ALLOCATION_DESC allocDesc = {};
-		if (!allocationInfo.SizeInBytes || allocationInfo.SizeInBytes == UINT64_MAX || !allocationInfo.Alignment)
-			throw std::bad_alloc();
-		allocDesc.Size = allocationInfo.SizeInBytes;
-		allocDesc.Alignment = allocationInfo.Alignment;
-
-		D3D12MA::VirtualAllocation alloc;
-		UINT64 allocOffset;
-		auto hr = m_Block->Allocate(&allocDesc, &alloc, &allocOffset);
-		if (SUCCEEDED(hr))
+		D3D12MA::VIRTUAL_ALLOCATION_DESC desc{};
+		desc.Size = info.m_Size;
+		desc.Alignment = info.m_Alignment;
+		ResourceInfo placed = info;
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (allocation_probe::Consume(2))
 		{
-			m_MaxAlignment = std::max(m_MaxAlignment, allocDesc.Alignment);
-			m_MaxSize = std::max(m_MaxSize, allocOffset + allocDesc.Size);
-
-			ResourceInfo resourceInfo;
-			resourceInfo.m_Desc = resourceDesc;
-			resourceInfo.m_Allocation = alloc;
-			resourceInfo.m_InitialState = initialState;
-			resourceInfo.m_Offset = allocOffset;
-			resourceInfo.m_Size = allocDesc.Size;
-			resourceInfo.m_Alignment = allocDesc.Alignment;
-			m_Resources.push_back(resourceInfo);
-
-			outGPUResource.m_Allocation = alloc;
-			outGPUResource.p_OwningAllocator = &owningAllocator;
-			outGPUResource.p_OwningBlock = m_Block;
-			outGPUResource.m_ResourceID = m_Resources.size() - 1;
-			return true;
+			AllocationDiagnostic("virtual", info, E_OUTOFMEMORY, m_Block);
+			throw std::bad_alloc();
 		}
-
-		return false;
+#endif
+		auto hr = m_Block->Allocate(&desc, &placed.m_Allocation, &placed.m_Offset);
+		if (hr == E_OUTOFMEMORY) return false;
+		if (FAILED(hr))
+		{
+			AllocationDiagnostic("virtual", info, hr, m_Block);
+			throw HrException(hr);
+		}
+		m_MaxAlignment = std::max(m_MaxAlignment, desc.Alignment);
+		m_MaxSize = std::max(m_MaxSize, placed.m_Offset + desc.Size);
+		m_Resources.push_back(placed);
+		result.m_Allocation = placed.m_Allocation;
+		result.p_OwningBlock = m_Block;
+		result.m_ResourceID = m_Resources.size() - 1;
+		return true;
 	}
 
 	void AliasedMemoryAllocator::VirtualBlock::CommitBlock(D3D12_HEAP_TYPE heapType, AliasedMemoryAllocator& owner)
@@ -612,7 +709,16 @@ namespace graphics_backend
 			D3D12_RESOURCE_ALLOCATION_INFO resourceAllocationInfo = {};
 			resourceAllocationInfo.Alignment = m_MaxAlignment;
 			resourceAllocationInfo.SizeInBytes = castl::alignto<UINT64>(m_MaxSize, 64 * 1024);
-			ThrowIfFailed(allocator->AllocateMemory(&allocationDesc, &resourceAllocationInfo, &p_BlockAllocation));
+			HRESULT allocationResult =
+#ifdef CA_SHADER_LIFETIME_PROBES
+				allocation_probe::Consume(3) ? E_OUTOFMEMORY :
+#endif
+				allocator->AllocateMemory(&allocationDesc, &resourceAllocationInfo, &p_BlockAllocation);
+			if (FAILED(allocationResult))
+			{
+				AllocationDiagnostic("physical", m_Resources.front(), allocationResult, m_Block, resourceAllocationInfo.SizeInBytes);
+				throw HrException(allocationResult);
+			}
 			if (memory.Enabled())
 			{
 				m_PhysicalReceipt = d3d12_memory::TrackAllocation(memory, *allocator, *p_BlockAllocation,
@@ -643,20 +749,43 @@ namespace graphics_backend
 			auto const base = p_BlockAllocation->GetOffset();
 			auto const bytes = p_BlockAllocation->GetSize();
 			if (!heap || bytes > UINT64_MAX - base || base + bytes > heap->GetDesc().SizeInBytes)
+			{
+				AllocationDiagnostic("heap-range", m_Resources.front(), E_INVALIDARG, m_Block, bytes);
 				throw std::bad_alloc();
+			}
 			for (auto& resourceInfo : m_Resources)
 			{
-				if (resourceInfo.m_Offset > bytes || resourceInfo.m_Size > bytes - resourceInfo.m_Offset)
+				if (resourceInfo.m_Offset > bytes || resourceInfo.m_Size > bytes - resourceInfo.m_Offset ||
+					(base + resourceInfo.m_Offset) % resourceInfo.m_Alignment)
+				{
+					AllocationDiagnostic("placement-range", resourceInfo, E_INVALIDARG, m_Block, bytes);
 					throw std::bad_alloc();
+				}
 				auto const begin = base + resourceInfo.m_Offset;
-				if (begin % resourceInfo.m_Alignment) throw std::bad_alloc();
 				resourceInfo.placement = { &owner, owner.m_PlacementCycle, heap, base, bytes,
 					begin, begin + resourceInfo.m_Size };
 				ComPtr<ID3D12Resource> resource;
-				ThrowIfFailed(device->
-					CreatePlacedResource(heap, begin
-						, &resourceInfo.m_Desc
-						, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&resource)));
+				HRESULT placementResult =
+#ifdef CA_SHADER_LIFETIME_PROBES
+					(allocation_probe::fault == 4 && ++allocation_probe::placements == 2 &&
+					 allocation_probe::Consume(4)) ? E_OUTOFMEMORY :
+#endif
+					device->CreatePlacedResource(heap, begin, &resourceInfo.m_Desc,
+						resourceInfo.m_InitialState, nullptr, IID_PPV_ARGS(&resource));
+				if (FAILED(placementResult))
+				{
+					AllocationDiagnostic("placement", resourceInfo, placementResult, m_Block, bytes);
+					throw HrException(placementResult);
+				}
+#ifdef CA_SHADER_LIFETIME_PROBES
+				if (allocation_probe::tracing)
+				{
+					auto actual = resource->GetDesc();
+					printf("[alloc-place] id=%llu resource=%p format=%u flags=%u width=%llu height=%u usage=%u\n",
+						resourceInfo.request.identity, static_cast<void*>(resource.Get()), UINT(actual.Format), UINT(actual.Flags),
+						actual.Width, actual.Height, resourceInfo.request.usage);
+				}
+#endif
 				//CA_LOG("Resource Offset:[{}];Size:[{}];Width:[{}];Virtual Address[{}]"
 				//	, p_BlockAllocation->GetOffset() + resourceInfo.m_Offset
 				//	, resourceInfo.m_Size, resourceInfo.m_Desc.Width, resource->GetGPUVirtualAddress());

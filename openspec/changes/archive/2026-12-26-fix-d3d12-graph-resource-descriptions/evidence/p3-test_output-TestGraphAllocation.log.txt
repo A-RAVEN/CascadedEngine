@@ -1,0 +1,336 @@
+Running: TestGraphAllocation
+[alloc-values] checked=1
+[alloc-test] begin=fault1
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::AllocationDiagnostic(const char *,const struct graphics_backend::ResourceInfo &,long,const void *,unsigned __int64)]
+351)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\ResourceManagment\MemoryManager.cpp]
+D3D12 graph stage=requirements id=14577815755140634230 cycle=2 batch=2 usage=4 dimension=3 format=28 flags=1 width=321 height=197 layers=1 mips=1 samples=1 size=18446744073709551615 alignment=65536 block=0x0 bytes=0 hr=0
+[0m[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::D3D12GPUGraphExecutor::CompileAndExecute(const class graphics_backend::GPUGraph &,class std::unique_ptr<class graphics_backend::FrameContext,class std::function<void __cdecl(class graphics_backend::FrameContext *)> > &&,struct graphics_backend::GraphSubmissionResult &)]
+3366)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph invalid input: Invalid graph resource requirements
+[0m[alloc-test] status=2 error=8 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=0 graphAfter=0
+[alloc-test] end=fault1
+[alloc-test] begin=retry1
+[alloc-place] id=14577815755140634230 resource=0000023D2EF5BC00 format=28 flags=1 width=321 height=197 usage=4
+[alloc-place] id=15379616533593564297 resource=0000023D2F4E0FA0 format=28 flags=1 width=321 height=197 usage=4
+[alloc-view] type=rtv resource=0000023D2EF5BC00 format=28
+[alloc-draw] pass=0
+[alloc-view] type=rtv resource=0000023D2F4E0FA0 format=28
+[alloc-draw] pass=1
+[alloc-draw] pass=2
+[alloc-draw] pass=3
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=1 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=retry1
+[alloc-test] begin=fault2
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::AllocationDiagnostic(const char *,const struct graphics_backend::ResourceInfo &,long,const void *,unsigned __int64)]
+351)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\ResourceManagment\MemoryManager.cpp]
+D3D12 graph stage=virtual id=14577815755140634230 cycle=2 batch=2 usage=4 dimension=3 format=28 flags=1 width=321 height=197 layers=1 mips=1 samples=1 size=327680 alignment=65536 block=0x23d2f333218 bytes=0 hr=2147942414
+[0m[alloc-test] status=5 error=7 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=655360 graphAfter=655360
+[alloc-test] end=fault2
+[alloc-test] begin=retry2
+[alloc-place] id=14577815755140634230 resource=0000023D2F3BD6A0 format=28 flags=1 width=321 height=197 usage=4
+[alloc-place] id=15379616533593564297 resource=0000023D2F669270 format=28 flags=1 width=321 height=197 usage=4
+[alloc-view] type=rtv resource=0000023D2F3BD6A0 format=28
+[alloc-draw] pass=0
+[alloc-view] type=rtv resource=0000023D2F669270 format=28
+[alloc-draw] pass=1
+[alloc-draw] pass=2
+[alloc-draw] pass=3
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=retry2
+[alloc-test] begin=fault3
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::AllocationDiagnostic(const char *,const struct graphics_backend::ResourceInfo &,long,const void *,unsigned __int64)]
+351)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\ResourceManagment\MemoryManager.cpp]
+D3D12 graph stage=physical id=14577815755140634230 cycle=4 batch=2 usage=4 dimension=3 format=28 flags=1 width=321 height=197 layers=1 mips=1 samples=1 size=327680 alignment=65536 block=0x23d2f6f9318 bytes=655360 hr=2147942414
+[0m[alloc-test] status=5 error=7 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=1310720 graphAfter=1310720
+[alloc-test] end=fault3
+[alloc-test] begin=retry3
+[alloc-place] id=14577815755140634230 resource=0000023D2F4E0FA0 format=28 flags=1 width=321 height=197 usage=4
+[alloc-place] id=15379616533593564297 resource=0000023D2F351300 format=28 flags=1 width=321 height=197 usage=4
+[alloc-view] type=rtv resource=0000023D2F4E0FA0 format=28
+[alloc-draw] pass=0
+[alloc-view] type=rtv resource=0000023D2F351300 format=28
+[alloc-draw] pass=1
+[alloc-draw] pass=2
+[alloc-draw] pass=3
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=retry3
+[alloc-test] begin=fault4
+[alloc-place] id=14577815755140634230 resource=0000023D2F7D67D0 format=28 flags=1 width=321 height=197 usage=4
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::AllocationDiagnostic(const char *,const struct graphics_backend::ResourceInfo &,long,const void *,unsigned __int64)]
+351)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\ResourceManagment\MemoryManager.cpp]
+D3D12 graph stage=placement id=15379616533593564297 cycle=4 batch=2 usage=4 dimension=3 format=28 flags=1 width=321 height=197 layers=1 mips=1 samples=1 size=327680 alignment=65536 block=0x23d2f333218 bytes=655360 hr=2147942414
+[0m[alloc-test] status=5 error=7 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=1310720 graphAfter=1310720
+[alloc-test] end=fault4
+[alloc-test] begin=retry4
+[alloc-place] id=14577815755140634230 resource=0000023D2F3BD6A0 format=28 flags=1 width=321 height=197 usage=4
+[alloc-place] id=15379616533593564297 resource=0000023D2EF5BC00 format=28 flags=1 width=321 height=197 usage=4
+[alloc-view] type=rtv resource=0000023D2F3BD6A0 format=28
+[alloc-draw] pass=0
+[alloc-view] type=rtv resource=0000023D2EF5BC00 format=28
+[alloc-draw] pass=1
+[alloc-draw] pass=2
+[alloc-draw] pass=3
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=retry4
+[alloc-test] begin=color32
+[alloc-place] id=14577815755140634230 resource=0000023D2F7DE750 format=2 flags=1 width=2048 height=2048 usage=4
+[alloc-view] type=rtv resource=0000023D2F7DE750 format=2
+[alloc-draw] pass=0
+[alloc-draw] pass=1
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=color32
+[alloc-test] begin=sample32
+[alloc-place] id=14577815755140634230 resource=0000023D2F4E0FA0 format=2 flags=1 width=2048 height=2048 usage=5
+[alloc-view] type=srv resource=0000023D2F4E0FA0 format=2
+[alloc-view] type=rtv resource=0000023D2F4E0FA0 format=2
+[alloc-draw] pass=0
+[alloc-draw] pass=1
+[alloc-view] type=rtv resource=0000023D2F930E30 format=28
+[alloc-draw] pass=2
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[alloc-test] end=sample32
+[alloc-test] begin=color8
+[alloc-place] id=14577815755140634230 resource=0000023D2F99D100 format=28 flags=1 width=321 height=197 usage=4
+[alloc-view] type=rtv resource=0000023D2F99D100 format=28
+[alloc-draw] pass=0
+[alloc-draw] pass=1
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=color8
+[alloc-test] begin=sample8
+[alloc-place] id=14577815755140634230 resource=0000023D2EF5BC00 format=28 flags=1 width=321 height=197 usage=5
+[alloc-view] type=srv resource=0000023D2EF5BC00 format=28
+[alloc-view] type=rtv resource=0000023D2EF5BC00 format=28
+[alloc-draw] pass=0
+[alloc-draw] pass=1
+[alloc-view] type=rtv resource=0000023D2FA19CD0 format=28
+[alloc-draw] pass=2
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pixel x=16 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=48 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=32 y=32 rgba=32,0,25,255
+[alloc-test] end=sample8
+[alloc-test] begin=depth
+[alloc-place] id=12898760221206992207 resource=0000023D2FBA05B0 format=40 flags=10 width=64 height=64 usage=128
+[38;2;128;128;128mNot Equal
+[0m[38;2;128;128;128mShader Info Not Equal
+[0m[38;2;128;128;128mPipeline States Not Equal
+[0m[38;2;128;128;128mDepth Format Not Equal
+[0m[38;2;128;128;128mVertex Input Binding Data Not Equal
+[0m[38;2;128;128;128mNot Equal
+[0m[38;2;128;128;128mShader Info Not Equal
+[0m[38;2;128;128;128mPipeline States Not Equal
+[0m[38;2;128;128;128mDepth Format Not Equal
+[0m[38;2;128;128;128mVertex Input Binding Data Not Equal
+[0m[38;2;128;128;128mNot Equal
+[0m[38;2;128;128;128mShader Info Not Equal
+[0m[38;2;128;128;128mPipeline States Not Equal
+[0m[38;2;128;128;128mDepth Format Not Equal
+[0m[38;2;128;128;128mVertex Input Binding Data Not Equal
+[0m[38;2;128;128;128mNot Equal
+[0m[38;2;128;128;128mShader Info Not Equal
+[0m[38;2;128;128;128mPipeline States Not Equal
+[0m[38;2;128;128;128mDepth Format Not Equal
+[0m[38;2;128;128;128mVertex Input Binding Data Not Equal
+[0m[alloc-view] type=rtv resource=0000023D2FB9F5B0 format=28
+[alloc-view] type=dsv resource=0000023D2FBA05B0 format=40
+[alloc-draw] pass=0
+[alloc-draw] pass=1
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pixel x=32 y=32 rgba=255,0,0,255
+[alloc-test] pixel x=42 y=32 rgba=0,255,0,255
+[alloc-test] pixel x=2 y=32 rgba=0,0,255,255
+[alloc-test] end=depth
+[alloc-test] begin=sampleDepth
+[alloc-place] id=12898760221206992207 resource=0000023D2F4E0FA0 format=39 flags=2 width=64 height=64 usage=129
+[alloc-view] type=srv resource=0000023D2F4E0FA0 format=41
+[38;2;128;128;128mNot Equal
+[0m[38;2;128;128;128mShader Info Not Equal
+[0m[38;2;128;128;128mPipeline States Not Equal
+[0m[38;2;128;128;128mDepth Format Not Equal
+[0m[38;2;128;128;128mVertex Input Binding Data Not Equal
+[0m[38;2;128;128;128mNot Equal
+[0m[38;2;128;128;128mShader Info Not Equal
+[0m[38;2;128;128;128mPipeline States Not Equal
+[0m[38;2;128;128;128mDepth Format Not Equal
+[0m[38;2;128;128;128mVertex Input Binding Data Not Equal
+[0m[alloc-view] type=rtv resource=0000023D2FB9F5B0 format=28
+[alloc-view] type=dsv resource=0000023D2F4E0FA0 format=40
+[alloc-draw] pass=0
+[alloc-draw] pass=1
+[alloc-view] type=rtv resource=0000023D2F7DE0C0 format=28
+[alloc-draw] pass=2
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pixel x=32 y=32 rgba=64,0,0,255
+[alloc-test] pixel x=42 y=32 rgba=127,0,0,255
+[alloc-test] pixel x=2 y=32 rgba=255,0,0,255
+[alloc-test] end=sampleDepth
+[alloc-test] begin=upload
+[alloc-place] id=8739320075153050219 resource=0000023D2F99D100 format=28 flags=0 width=79 height=43 usage=32
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=upload
+[alloc-test] begin=sampleUpload
+[alloc-place] id=8739320075153050219 resource=0000023D2FBFDE30 format=28 flags=0 width=79 height=43 usage=33
+[alloc-view] type=srv resource=0000023D2FBFDE30 format=28
+[alloc-view] type=rtv resource=0000023D2FB9F5B0 format=28
+[alloc-draw] pass=0
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] uploadBytes=13588
+[alloc-test] end=sampleUpload
+[alloc-test] begin=invalidUav
+[1m[38;2;220;020;060m
+[auto __cdecl graphics_backend::GetResourceDescFromTextureDescriptor::<lambda_1>::operator ()(const char *) const]
+624)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\Utils/InterfaceTranslation.h]
+D3D12 graph stage=description texture=8739320075153050219 type=1 width=79 height=43 layers=1 mips=1 sampleEnum=0 format=21 dxgi=39 usage=34 flags=4 reason=Incompatible D3D12 depth and color usages
+[0m[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::D3D12GPUGraphExecutor::CompileAndExecute(const class graphics_backend::GPUGraph &,class std::unique_ptr<class graphics_backend::FrameContext,class std::function<void __cdecl(class graphics_backend::FrameContext *)> > &&,struct graphics_backend::GraphSubmissionResult &)]
+3366)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph invalid input: Incompatible D3D12 depth and color usages
+[0m[alloc-test] status=2 error=8 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=262144 graphAfter=196608
+[alloc-test] end=invalidUav
+[alloc-test] begin=finalizeUav
+[alloc-place] id=8739320075153050219 resource=0000023D2EF5BC00 format=28 flags=4 width=79 height=43 usage=34
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=finalizeUav
+[alloc-test] begin=bufferUav
+[alloc-place] id=8900662086701477594 resource=0000023D2FA620B0 format=0 flags=0 width=1028 height=1 usage=33
+[alloc-place] id=17266377645882528975 resource=0000023D2FA5FB00 format=0 flags=4 width=1028 height=1 usage=3
+[alloc-place] id=17101313247636265705 resource=0000023D2FA652F0 format=0 flags=0 width=256 height=1 usage=96
+[alloc-place] id=14868997840668676296 resource=0000023D2FA65F80 format=0 flags=0 width=256 height=1 usage=96
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] bufferWords=257
+[alloc-test] end=bufferUav
+[alloc-test] begin=initial
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=initial
+[alloc-test] begin=externalUav
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::ValidateFinalAccess(const class graphics_backend::ImageHandle &,enum ETextureAccessType,const struct graphics_backend::GPUTextureDescriptor &)]
+246)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph final texture=0x23d54a1c890 format=6 requested=8 declared=33 flags=0
+[0m[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::D3D12GPUGraphExecutor::CompileAndExecute(const class graphics_backend::GPUGraph &,class std::unique_ptr<class graphics_backend::FrameContext,class std::function<void __cdecl(class graphics_backend::FrameContext *)> > &&,struct graphics_backend::GraphSubmissionResult &)]
+3307)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph stage=description reason=Incompatible external texture final access
+[0m[alloc-test] status=2 error=8 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=262144 graphAfter=262144
+[alloc-test] end=externalUav
+[alloc-test] begin=afterUav
+[alloc-view] type=srv resource=0000023D54A1C890 format=28
+[alloc-view] type=rtv resource=0000023D54A57B40 format=28
+[alloc-draw] pass=0
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pattern=1 bytes=13588
+[alloc-test] end=afterUav
+[alloc-test] begin=externalDepth
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::ValidateFinalAccess(const class graphics_backend::ImageHandle &,enum ETextureAccessType,const struct graphics_backend::GPUTextureDescriptor &)]
+246)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph final texture=0x23d54a1c890 format=6 requested=64 declared=33 flags=0
+[0m[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::D3D12GPUGraphExecutor::CompileAndExecute(const class graphics_backend::GPUGraph &,class std::unique_ptr<class graphics_backend::FrameContext,class std::function<void __cdecl(class graphics_backend::FrameContext *)> > &&,struct graphics_backend::GraphSubmissionResult &)]
+3307)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph stage=description reason=Incompatible external texture final access
+[0m[alloc-test] status=2 error=8 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=196608 graphAfter=0
+[alloc-test] end=externalDepth
+[alloc-test] begin=afterDepth
+[alloc-view] type=rtv resource=0000023D2EF5BC00 format=28
+[alloc-draw] pass=0
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pattern=1 bytes=13588
+[alloc-test] end=afterDepth
+[alloc-test] begin=update
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] end=update
+[alloc-test] begin=afterUpdate
+[alloc-view] type=rtv resource=0000023D2EF5BC00 format=28
+[alloc-draw] pass=0
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pattern=4 bytes=13588
+[alloc-test] end=afterUpdate
+[alloc-test] begin=missing
+[1m[38;2;220;020;060m
+[const struct graphics_backend::GPUTextureDescriptor *__cdecl graphics_backend::GraphResourceManager<struct graphics_backend::GPUTextureDescriptor>::GetDescriptor(const struct cacore::HashObj<struct graphics_backend::ResourceHandleKeyData,1,class cahash::constexpr_fnvla_64_Hash> &) const]
+751)
+[E:\Projects\CascadedEngine\Interface\RenderInterface\header\GPUGraph.h]
+handle allocation-rw not found!
+[0m[1m[38;2;220;020;060m
+[struct graphics_backend::GPUTextureDescriptor __cdecl graphics_backend::GetDescriptor(const class graphics_backend::GPUGraph &,const class graphics_backend::ImageHandle &)]
+265)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph missing image=11664270370759321729
+[0m[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::D3D12GPUGraphExecutor::CompileAndExecute(const class graphics_backend::GPUGraph &,class std::unique_ptr<class graphics_backend::FrameContext,class std::function<void __cdecl(class graphics_backend::FrameContext *)> > &&,struct graphics_backend::GraphSubmissionResult &)]
+3307)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph stage=description reason=Unregistered graph image
+[0m[alloc-test] status=2 error=8 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=0 graphAfter=0
+[alloc-test] end=missing
+[alloc-test] begin=feedback
+[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::PassRWState::SetImageRWState(const class graphics_backend::ImageHandle &,class uenum::EnumFlags<enum EShaderTypeMask>,class uenum::EnumFlags<enum EResourceUsage>,enum ShaderCompilerSlang::EShaderResourceAccess,enum EGPUQueueType)]
+484)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph image conflict id=11664270370759321729 kind=0 previous=4 requested=1
+[0m[1m[38;2;220;020;060m
+[void __cdecl graphics_backend::D3D12GPUGraphExecutor::CompileAndExecute(const class graphics_backend::GPUGraph &,class std::unique_ptr<class graphics_backend::FrameContext,class std::function<void __cdecl(class graphics_backend::FrameContext *)> > &&,struct graphics_backend::GraphSubmissionResult &)]
+3307)
+[E:\Projects\CascadedEngine\D3D12RenderBackend\private\GPUGraph\GPUGraphExecutor.cpp]
+D3D12 graph stage=description reason=Conflicting image usages in one pass
+[0m[alloc-test] status=2 error=8 submits=0 mask=0 signaled=0 completed=0 points=0 present=0
+[alloc-test] graphBefore=0 graphAfter=0
+[alloc-test] end=feedback
+[alloc-test] begin=imageUav
+[alloc-place] id=11664270370759321729 resource=0000023D2F4E0FA0 format=28 flags=4 width=79 height=43 usage=3
+[alloc-view] type=srv resource=0000023D2F4E0FA0 format=28
+[alloc-view] type=uav resource=0000023D2F4E0FA0 format=28
+[alloc-view] type=rtv resource=0000023D2EF5BC00 format=28
+[alloc-draw] pass=0
+[alloc-test] status=3 error=0 submits=1 mask=1 signaled=1 completed=0 points=1 present=0
+[alloc-test] complete=1
+[alloc-test] pattern=0 bytes=13588
+[alloc-test] end=imageUav

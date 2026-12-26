@@ -1,0 +1,4 @@
+18:14:16 E:\Projects\CascadedEngine\out\gm10\a\mem2\d3d12-TestGPUMemoryStatistics-on
+d3d12-TestGPUMemoryStatistics-on OK small/large 65536000/131072 B
+18:14:18 E:\Projects\CascadedEngine\out\gm10\a\mem2\d3d12-TestExternalTextureTransfer-on
+d3d12-TestExternalTextureTransfer-on OK 5 samples, median 32400 ns

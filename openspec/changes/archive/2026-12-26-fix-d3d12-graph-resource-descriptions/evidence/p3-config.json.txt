@@ -1,0 +1,25 @@
+{
+  "args": [
+    "E:\\Projects\\CascadedEngine\\out\\build\\x64-relWithDebugInfo\\bin\\GPUBackendTester.exe",
+    "--backend",
+    "d3d12",
+    "--test",
+    "TestGraphAllocation",
+    "--headless",
+    "1",
+    "--report",
+    "report.json"
+  ],
+  "env": {
+    "CASCADED_EDITOR": "0",
+    "CASCADED_TEST_OFFSCREEN": "1",
+    "CASCADED_GPU_MEMORY_STATS": "1",
+    "CASCADED_GPU_MEMORY_BACKEND": "d3d12",
+    "CASCADED_GPU_MEMORY_RUN": "p3"
+  },
+  "sha256": {
+    "GPUBackendTester.exe": "5f92f9b1a0005f4507cda059c013b22431f65d0d641f76a9150be0e9d8feca01",
+    "D3D12RenderBackend.dll": "fea330e57d76a7747269ad18b5f05f23aef4911d038444554620d46a8dea82ab",
+    "VulkanRenderBackend.dll": "7a557d25625e46346e33c4e3836d416ec242974db3419ec85c7450c0f31b2ed9"
+  }
+}

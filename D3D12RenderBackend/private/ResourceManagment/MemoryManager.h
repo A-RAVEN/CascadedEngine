@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <GraphSubmission.h>
 #include <vector>
 #include <Utils/D3D12SubobjectBase.h>
 #include <ResourceManagment/GPUResource.h>
@@ -85,10 +86,39 @@ namespace graphics_backend
 		uint64_t begin, end;
 	};
 
+#ifdef CA_SHADER_LIFETIME_PROBES
+	namespace allocation_probe
+	{
+		inline thread_local bool tracing = false;
+		inline thread_local unsigned fault = 0;
+		inline thread_local unsigned placements = 0;
+		inline bool Consume(unsigned stage)
+		{
+			if (fault != stage) return false;
+			fault = 0;
+			return true;
+		}
+	}
+#endif
+
+	inline GraphError GraphAllocationError(HRESULT hr)
+	{
+		return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+			hr == DXGI_ERROR_DEVICE_HUNG ? GraphError::DeviceLost : GraphError::Acquire;
+	}
+
+	struct GraphRequest
+	{
+		uint64_t cycle = 0;
+		uint32_t batch = 0, usage = 0;
+		uint64_t identity = 0;
+	};
+
 	struct ResourceInfo
 	{
 		D3D12_RESOURCE_DESC m_Desc;
 		GraphPlacement placement;
+		GraphRequest request;
 		D3D12MA::VirtualAllocation m_Allocation;
 		D3D12_RESOURCE_STATES m_InitialState;
 		uint64_t m_Offset;
@@ -123,7 +153,7 @@ namespace graphics_backend
 		public:
 			VirtualBlock(uint64_t virtualBlockSize);
 			VirtualBlock(VirtualBlock&&) noexcept = default;
-			bool TryAllocateGPUResource(AliasedMemoryAllocator& owningAllocator, D3D12_RESOURCE_DESC const& resourceDesc, D3D12_RESOURCE_STATES initialState, AliasedGPUResource& outGPUResource);
+			bool TryAllocateGPUResource(ResourceInfo const& request, AliasedGPUResource& result);
 			void CommitBlock(D3D12_HEAP_TYPE heapType, AliasedMemoryAllocator& owner);
 			void FreeMemory();
 			void Reset();
@@ -143,7 +173,7 @@ namespace graphics_backend
 		AliasedMemoryAllocator(RenderBackend_D3D12* app, ComPtr<D3D12MA::Allocator> allocator, uint64_t virtualBlockSize = (512 << 20));
 		AliasedMemoryAllocator(RenderBackend_D3D12* app, uint64_t virtualBlockSize = (512 << 20));
 		AliasedGPUResource AllocateGPUResource(D3D12_RESOURCE_DESC const& resourceDesc, D3D12_HEAP_TYPE heapType
-			, D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON);
+			, D3D12_RESOURCE_STATES initialState = D3D12_RESOURCE_STATE_COMMON, GraphRequest request = {});
 		// Placements are ordered by first use. Return physical intersections only.
 		static bool FindPredecessors(std::vector<GraphPlacement> const& placements,
 			std::vector<GraphOverlap>& edges);

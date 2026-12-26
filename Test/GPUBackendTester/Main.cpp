@@ -15056,6 +15056,7 @@ namespace
 #include "MemoryStatisticsTest.inc"
 #include "PersistentBuffersTest.inc"
 #include "TransientRetentionTest.inc"
+#include "GraphAllocationTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25512,7 +25513,7 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool const syncFixture = testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
+    bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
         testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
@@ -25538,7 +25539,10 @@ int main(int argc, char* argv[])
         if (testName == "TestPhysicalBuffers")
             std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestTriangleWithStructuredBufferColor.slang",
                 shaders / "TestTriangleWithStructuredBufferColor.slang", std::filesystem::copy_options::overwrite_existing);
-        if (testName == "TestGraphAlias")
+        if (testName == "TestGraphAllocation")
+            std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphImage.slang",
+                shaders / "TestGraphImage.slang", std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestGraphAlias" || testName == "TestGraphAllocation")
             for (auto file : {"TestSimpleTriangle.slang", "TestBlitToScreenPass.slang"})
                 std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test" / file, shaders / file,
                     std::filesystem::copy_options::overwrite_existing);

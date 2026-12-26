@@ -208,6 +208,48 @@ namespace graphics_backend
 
 	}
 
+	// Finalization cannot grant a pre-existing texture new permissions.
+	static void ValidateFinalAccess(ImageHandle const& image, ETextureAccessType access, GPUTextureDescriptor const& desc)
+	{
+		using Type = ETextureAccessType;
+		if (image.IsIntternal()) return;
+		auto* object = image.GetType() == ImageHandle::ImageType::External ? image.GetTexturePtr<D3DImageObject>() : nullptr;
+		auto* native = object ? object->GetGPUResource().GetResource()
+			: image.GetWindowPtr<WindowContext>()->GetCurrentBackBufferResource().Get();
+		auto const declared = object ? ResourceOwnership(*object).Usage()
+			: ResourceOwnership(*image.GetWindowHandle()).Usage();
+		auto const flags = native ? native->GetDesc().Flags : D3D12_RESOURCE_FLAG_NONE;
+		auto const depth = IsDepthStencilFormat(desc.format);
+		auto compatible = [&]() -> bool {
+			switch (access)
+			{
+			case Type::eSampled:
+			case Type::eSubpassInput:
+				return declared.HasAny(Type::eSampled | Type::eSubpassInput) &&
+					!(flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+			case Type::eUnorderedAccess:
+				return !depth && declared.HasAny(access) && (flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+			case Type::eRT:
+				if (!depth) return declared.HasAny(access) && (flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+				[[fallthrough]];
+			case Type::eDepthStencil:
+				return depth && declared.HasAny(Type::eRT | Type::eDepthStencil) &&
+					(flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+			case Type::eTransferSrc:
+			case Type::eTransferDst:
+				return declared.HasAny(access);
+			default:
+				return false;
+			}
+		};
+		if (!native || !compatible())
+		{
+			CA_LOG_ERR("D3D12 graph final texture={} format={} requested={} declared={} flags={}",
+				static_cast<void*>(native), int(desc.format), UINT(access), UINT(uint8_t(declared)), UINT(flags));
+			throw std::invalid_argument("Incompatible external texture final access");
+		}
+	}
+
 	GPUTextureDescriptor GetDescriptor(GPUGraph const& graph, ImageHandle const& image)
 	{
 		switch (image.GetType())
@@ -219,12 +261,15 @@ namespace graphics_backend
 		case ImageHandle::ImageType::Internal:
 		{
 			GPUTextureDescriptor const* pdesc = graph.GetImageManager().GetDescriptor(image.GetKey());
-			CA_ASSERT_BREAK(pdesc != nullptr, "Internal Image Not Registered");
+			if (!pdesc)
+			{
+				CA_LOG_ERR("D3D12 graph missing image={}", image.GetKey().GetHash());
+				throw std::invalid_argument("Unregistered graph image");
+			}
 			return *pdesc;
 		}
 		default:
-			CA_LOG_ERR_BREAK("Invalid Image Handle");
-			return {};
+			throw std::invalid_argument("Invalid image handle");
 		}
 	}
 
@@ -237,12 +282,15 @@ namespace graphics_backend
 		case BufferHandle::BufferType::Internal:
 		{
 			GPUBufferDescriptor const* pdesc = graph.GetBufferManager().GetDescriptor(buffer.GetKey());
-			CA_ASSERT_BREAK(pdesc != nullptr, "Internal Buffer Not Registered");
+			if (!pdesc)
+			{
+				CA_LOG_ERR("D3D12 graph missing buffer={}", buffer.GetKey().GetHash());
+				throw std::invalid_argument("Unregistered graph buffer");
+			}
 			return *pdesc;
 		}
 		default:
-			CA_LOG_ERR_BREAK("Invalid Buffer Handle");
-			return {};
+			throw std::invalid_argument("Invalid buffer handle");
 		}
 	}
 
@@ -412,34 +460,6 @@ namespace graphics_backend
 			}
 		}
 
-		void SetImageRWStateNoView(ImageHandle const& image
-			, EShaderTypeFlags stages
-			, EResourceUsageFlags usages
-			, ShaderCompilerSlang::EShaderResourceAccess access
-			, EGPUQueueType queueType)
-		{
-
-			ResourceState newResourceState{
-				access,
-				stages,
-				usages,
-				queueType,
-				true
-			};
-
-			auto found = imageRWStates.find(image);
-			if (found != imageRWStates.end())
-			{
-				CA_ASSERT_BREAK(found->second.CompatibleToCombine(newResourceState), "Resource State Not Compatible");
-				found->second.Combine(newResourceState);
-			}
-			else
-			{
-				imageRWStates.insert(castl::make_pair(image, newResourceState));
-			}
-			batchResourceQueueTypes |= newResourceState.queueTypes;
-		}
-
 		void SetImageRWState(ImageHandle const& image
 			, EShaderTypeFlags stages
 			, EResourceUsageFlags usages
@@ -460,7 +480,12 @@ namespace graphics_backend
 			auto found = imageRWStates.find(image);
 			if (found != imageRWStates.end())
 			{
-				CA_ASSERT_BREAK(found->second.CompatibleToCombine(newResourceState), "Resource State Not Compatible");
+				if (!found->second.CompatibleToCombine(newResourceState))
+				{
+					CA_LOG_ERR("D3D12 graph image conflict id={} kind={} previous={} requested={}",
+						image.GetKey().GetHash(), int(image.GetType()), UINT(found->second.resourceUsage), UINT(usages));
+					throw std::invalid_argument("Conflicting image usages in one pass");
+				}
 				found->second.Combine(newResourceState);
 			}
 			else
@@ -697,7 +722,7 @@ namespace graphics_backend
 			{
 				auto descriptor = GetDescriptor(owningGraph, imgWrites.first);
 				resourceManager.AddTexture(imgWrites.first, descriptor);
-				passRWState.SetImageRWStateNoView(imgWrites.first
+				passRWState.SetImageRWState(imgWrites.first
 					, EShaderTypeMask::eNone
 					, EResourceUsage::eCopy
 					, ShaderCompilerSlang::EShaderResourceAccess::eWriteOnly
@@ -708,7 +733,7 @@ namespace graphics_backend
 			{
 				if (!copy.target.IsValid()) continue;
 				resourceManager.AddTexture(copy.target, GetDescriptor(owningGraph, copy.target));
-				passRWState.SetImageRWStateNoView(copy.target, EShaderTypeMask::eNone,
+				passRWState.SetImageRWState(copy.target, EShaderTypeMask::eNone,
 					EResourceUsage::eCopy, ShaderCompilerSlang::EShaderResourceAccess::eWriteOnly,
 					EGPUQueueType::eDirect);
 			}
@@ -718,11 +743,42 @@ namespace graphics_backend
 			for (auto& img : owningGraph.GetFinalizePass().m_ImageUsages)
 			{
 				auto descriptor = GetDescriptor(owningGraph, img.first);
+				ValidateFinalAccess(img.first, img.second, descriptor);
 				resourceManager.AddTexture(img.first, descriptor);
-				finalPassRWStates.SetImageRWState(img.first, EShaderTypeMask::eFrag
-					, EResourceUsage::eShaderResource
-					, ShaderCompilerSlang::EShaderResourceAccess::eReadOnly
-					, EGPUQueueType::eDirect);
+				using Access = ShaderCompilerSlang::EShaderResourceAccess;
+				auto finalize = [&](EResourceUsage usage, Access access, EShaderTypeMask stage = EShaderTypeMask::eNone) {
+					finalPassRWStates.SetImageRWState(img.first, stage, usage, access, EGPUQueueType::eDirect);
+				};
+				switch (img.second)
+				{
+				case ETextureAccessType::eSampled:
+				case ETextureAccessType::eSubpassInput:
+					finalize(EResourceUsage::eShaderResource, Access::eReadOnly, EShaderTypeMask::eFrag);
+					break;
+				case ETextureAccessType::eUnorderedAccess:
+					finalize(EResourceUsage::eShaderUnorderedAccess, Access::eReadWrite, EShaderTypeMask::eComp);
+					break;
+				case ETextureAccessType::eTransferSrc:
+					finalize(EResourceUsage::eCopy, Access::eReadOnly);
+					break;
+				case ETextureAccessType::eTransferDst:
+					finalize(EResourceUsage::eCopy, Access::eWriteOnly);
+					break;
+				case ETextureAccessType::eRT:
+					if (!IsDepthStencilFormat(descriptor.format))
+					{
+						finalize(EResourceUsage::eRenderTarget, Access::eReadWrite);
+						break;
+					}
+					[[fallthrough]];
+				case ETextureAccessType::eDepthStencil:
+					finalize(EResourceUsage::eDepthStencilTarget, Access::eWriteOnly);
+					break;
+				default:
+					CA_LOG_ERR("D3D12 graph stage=description texture={} format={} width={} height={} invalidFinalize={}",
+						img.first.GetKey().GetHash(), int(descriptor.format), descriptor.width, descriptor.height, int(img.second));
+					throw std::invalid_argument("Invalid D3D12 final texture access");
+				}
 			}
 			for (auto& backBuffer : owningGraph.GetFinalizePass().m_PresentBackBuffers)
 			{
@@ -2635,7 +2691,7 @@ namespace graphics_backend
 							, cpuDescriptorAllocatorSet
 							, defaultImageView);
 
-						dsvDesc = DepthAttachment(resourceManager.GetImageD3D12Resource(imageHandle)->GetDesc().Format, config);
+						dsvDesc = DepthAttachment(GetDSVDescFromTextureDescriptor(GetDescriptor(owningGraph, imageHandle)).Format, config);
 						dsvDesc.cpuDescriptor = dsv.CPUHandle();
 						GS_BIND(pCommand, resourceManager, imageHandle, resourceManager.GetImageD3D12Resource(imageHandle),
 							EResourceUsage::eDepthStencilTarget, true, defaultImageView);
@@ -2764,6 +2820,7 @@ namespace graphics_backend
 							pCommand->DrawInstanced(drawInfo.vertexCount, drawInfo.instanceCount, drawInfo.vertexOffset, drawInfo.firstInstanceID);
 #ifdef CA_SHADER_LIFETIME_PROBES
 							alias_probe::Record(pCommand, "draw");
+							if (allocation_probe::tracing) printf("[alloc-draw] pass=%u\n", passID);
 #endif
 						}
 						GS_EVENT("draw cmd=%llu batch=%u seq=%u pass=%u",
@@ -3235,14 +3292,23 @@ namespace graphics_backend
 			, rasterPassGPUDataList, computePassGPUDataList
 		);
 		phase.Next(CA_GRAPH_STAGE("resources"));
-		Prepare(owningGraph
-			, GetApp()
-			, m_LocalResourceManager
-			, m_ConstantBufferManager
-			, m_ShaderResourceInstances
-			, passRWStates, computePassRWStates, transferPassRWStates, finalizePassRWStates
-			, rasterPassGPUDataList
-			, computePassGPUDataList);
+		try
+		{
+			Prepare(owningGraph
+				, GetApp()
+				, m_LocalResourceManager
+				, m_ConstantBufferManager
+				, m_ShaderResourceInstances
+				, passRWStates, computePassRWStates, transferPassRWStates, finalizePassRWStates
+				, rasterPassGPUDataList
+				, computePassGPUDataList);
+		}
+		catch (std::invalid_argument const& e)
+		{
+			CA_LOG_ERR("D3D12 graph stage=description reason={}", e.what());
+			result.Fail(GraphError::Validation);
+			return;
+		}
 		physical_buffer::Plan buffers{ *m_CurrentFrameContext, result.points.generation };
 		if (!buffers.Collect(owningGraph, passRWStates, computePassRWStates, transferPassRWStates,
 			rasterPassGPUDataList, computePassGPUDataList))
@@ -3290,19 +3356,28 @@ namespace graphics_backend
 			if (!graph_alias::Prepare(owningGraph, m_LocalResourceManager, m_ConstantBufferManager,
 				executionBatchs, imageLifeTimes, bufferLifeTimes, cbufferLifeTimes))
 			{
+				m_LocalResourceManager.DiscardUnboundPlacements();
 				result.Fail(GraphError::Validation);
 				return;
 			}
 		}
+		catch (std::invalid_argument const& e)
+		{
+			m_LocalResourceManager.DiscardUnboundPlacements();
+			CA_LOG_ERR("D3D12 graph invalid input: {}", e.what());
+			result.Fail(GraphError::Validation);
+			return;
+		}
 		catch (std::bad_alloc const&)
 		{
+			m_LocalResourceManager.DiscardUnboundPlacements();
 			result.Fail(GraphError::Acquire);
 			return;
 		}
 		catch (HrException const& e)
 		{
-			result.Fail(e.Error() == DXGI_ERROR_DEVICE_REMOVED || e.Error() == DXGI_ERROR_DEVICE_RESET ?
-				GraphError::DeviceLost : GraphError::Acquire);
+			m_LocalResourceManager.DiscardUnboundPlacements();
+			result.Fail(GraphAllocationError(e.Error()));
 			return;
 		}
 		for (auto const& pass : owningGraph.GetDataTransfers())
@@ -3310,11 +3385,13 @@ namespace graphics_backend
 				if (!m_LocalResourceManager.GetBufferD3D12Resource(target))
 				{
 					CA_LOG_ERR("D3D12 buffer upload to {}: missing native destination", target.GetName());
+					m_LocalResourceManager.DiscardUnboundPlacements();
 					result.Fail(GraphError::Recording);
 					return;
 				}
 		if (!buffers.CheckPlacements(m_LocalResourceManager))
 		{
+			m_LocalResourceManager.DiscardUnboundPlacements();
 			result.Fail(GraphError::Validation);
 			return;
 		}

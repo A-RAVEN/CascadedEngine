@@ -1,0 +1,52 @@
+{
+  "p3/test_output/TestGraphAllocation.log": {
+    "originalSha256": "a52bc519768898c0d8b307806a614456f71bec3d7b34b67d01de75eab51c040f",
+    "bytes": 20001,
+    "copySha256": "5b12c051d1c89119418993467155d831ce4c8280a9124e73857f4efb21623854"
+  },
+  "p3/config.json": {
+    "originalSha256": "aebaccf3f4e2ea8cd060a87f564490e9c96f9b5432fc1edd361a4782ad39bbb0",
+    "bytes": 781,
+    "copySha256": "893bb842c1d2a0ad131a62e61c27b298d0a13b9bd67da275471a55a961f9e288"
+  },
+  "p3/report.json": {
+    "originalSha256": "223f235623f87f90321d28f4cf06d54ab3bf0ecf02992fa238365c76e8c9a8a2",
+    "bytes": 88,
+    "copySha256": "d97d4dab3892563eea635bed5baeb2299cf15f8a3e7f82464253bb3be4275751"
+  },
+  "p3.log": {
+    "originalSha256": "923e77255777de320988294b32d9d881ef5aab2b8514f6eb9cfacecd80e496a1",
+    "bytes": 434,
+    "copySha256": "1dde9222f57500192809b8983864a657dd6db5ea53175e93291a7de4b06e4284"
+  },
+  "n2/test_output/TestGraphAllocation.log": {
+    "originalSha256": "12ff571d0c9ad759184bac7bf8b3aa6e1994bf167d45dde3189e4111ded72a43",
+    "bytes": 10662,
+    "copySha256": "40600c8edaa09fbe16739b23bceba0de4f7c50367600a8ca77f3bad9b6e25262"
+  },
+  "n2/config.json": {
+    "originalSha256": "88609806cc517574df9a6d568510b0852ee8476fd65ad5d1af2c2a74cd22614b",
+    "bytes": 781,
+    "copySha256": "1d98174b859ef96ebda830b8670446c95a14081c253da51afa3f55a71e2ef11c"
+  },
+  "n2/report.json": {
+    "originalSha256": "218e77623094b98b4bd3f34b195c4f2843f46768cf9103d1d9204ff8a217253b",
+    "bytes": 88,
+    "copySha256": "0ddbc69a91539acfdda795d811a8f962fb6f303c8584382175717287c2de2282"
+  },
+  "n2.log": {
+    "originalSha256": "a27728e359ae41dc0a00151df83b46079056d3bca461fb50197f6d9dc08dbbe6",
+    "bytes": 267,
+    "copySha256": "24cacea9cd8c9d875ec23d6d3f6da939295394ffefea5f1f4a13c21bb544cd26"
+  },
+  "alias2.log": {
+    "originalSha256": "ee3809228a07addb841a6cff1b82a11c8b627d2408d36682c19e09654565f0c6",
+    "bytes": 1276,
+    "copySha256": "546f69733ff1ef59fba6d1410748e4f499511ab94e8aa8ac4017aad6a466b2d2"
+  },
+  "mem2.log": {
+    "originalSha256": "b5d2c95fd0a99943cbbb501a1e65594fdb9d6b61c67801e9ced24633cc043f92",
+    "bytes": 311,
+    "copySha256": "6a6886b83879a8fe62ca56ec685fb775572cb0868475b38df11afa94bcbbae01"
+  }
+}

@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <bit>
+#include <stdexcept>
 #include <ResourceManagment/BufferRange.h>
 #include <Common.h>
 #include <D3D12Includes.h>
@@ -193,14 +196,9 @@ namespace graphics_backend
 		return resultFlags;
 	}
 
-	constexpr D3D12_RESOURCE_FLAGS EResourceUsageFlagsToD3D12ResourceFlags(EResourceUsageFlags resourceUsages)
+	constexpr D3D12_RESOURCE_FLAGS GraphTextureFlags(EResourceUsageFlags resourceUsages)
 	{
 		D3D12_RESOURCE_FLAGS resultFlags = D3D12_RESOURCE_FLAG_NONE;
-		bool anyShaderResource = false;
-		if ((resourceUsages & (EResourceUsage::eShaderResource)) == 0)
-		{
-			resultFlags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
-		}
 		if (resourceUsages & EResourceUsage::eShaderUnorderedAccess)
 		{
 			resultFlags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -212,6 +210,8 @@ namespace graphics_backend
 		if (resourceUsages & EResourceUsage::eDepthStencilTarget)
 		{
 			resultFlags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+			if (!(resourceUsages & EResourceUsage::eShaderResource))
+				resultFlags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
 		}
 		return resultFlags;
 	}
@@ -241,8 +241,14 @@ namespace graphics_backend
 			return DXGI_FORMAT_R16G16B16A16_FLOAT;
         case ETextureFormat::E_R32_SFLOAT:
 			return DXGI_FORMAT_R32_FLOAT;
+		case ETextureFormat::E_R32G32_SFLOAT:
+			return DXGI_FORMAT_R32G32_FLOAT;
         case ETextureFormat::E_R32G32B32A32_SFLOAT:
 			return DXGI_FORMAT_R32G32B32A32_FLOAT;
+		case ETextureFormat::E_D16_UNORM:
+			return DXGI_FORMAT_D16_UNORM;
+		case ETextureFormat::E_D24_UNORM_S8_UINT:
+			return DXGI_FORMAT_D24_UNORM_S8_UINT;
         case ETextureFormat::E_D32_SFLOAT:
 			return DXGI_FORMAT_D32_FLOAT;
         case ETextureFormat::E_D32_SFLOAT_S8_UINT:
@@ -251,6 +257,38 @@ namespace graphics_backend
         default:
 			return DXGI_FORMAT_UNKNOWN;
         }
+	}
+
+	// Depth attachments use the typed format above. A sampled resource needs
+	// storage compatible with both the DSV and the requested SRV plane.
+	constexpr DXGI_FORMAT TextureStorageFormat(ETextureFormat format, bool typelessDepth)
+	{
+		if (typelessDepth)
+		{
+			switch (format)
+			{
+			case ETextureFormat::E_D16_UNORM: return DXGI_FORMAT_R16_TYPELESS;
+			case ETextureFormat::E_D24_UNORM_S8_UINT: return DXGI_FORMAT_R24G8_TYPELESS;
+			case ETextureFormat::E_D32_SFLOAT: return DXGI_FORMAT_R32_TYPELESS;
+			case ETextureFormat::E_D32_SFLOAT_S8_UINT: return DXGI_FORMAT_R32G8X24_TYPELESS;
+			}
+		}
+		return ETextureFormatToDXGIFotmat(format);
+	}
+
+	constexpr DXGI_FORMAT TextureSRVFormat(ETextureFormat format, ETextureAspect aspect = ETextureAspect::eDefault)
+	{
+		const bool stencil = aspect == ETextureAspect::eStencil;
+		switch (format)
+		{
+		case ETextureFormat::E_D16_UNORM: return DXGI_FORMAT_R16_UNORM;
+		case ETextureFormat::E_D24_UNORM_S8_UINT:
+			return stencil ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+		case ETextureFormat::E_D32_SFLOAT: return DXGI_FORMAT_R32_FLOAT;
+		case ETextureFormat::E_D32_SFLOAT_S8_UINT:
+			return stencil ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+		default: return ETextureFormatToDXGIFotmat(format);
+		}
 	}
 
 	constexpr UINT EMultiSampleCountToUint(EMultiSampleCount sampleCount)
@@ -527,9 +565,29 @@ namespace graphics_backend
 		return CD3DX12_RESOURCE_DESC::Buffer(CheckedBufferBytes(inDescriptor), EBufferUsageFlagsToD3D12ResourceFlags(usageFlags));
 	}
 
-	static D3D12_RESOURCE_DESC GetResourceDescFromGPUBufferDescriptor(GPUBufferDescriptor const& inDescriptor, EResourceUsageFlags usages)
+	inline D3D12_RESOURCE_DESC GetResourceDescFromGPUBufferDescriptor(GPUBufferDescriptor const& desc,
+		EResourceUsageFlags usages, uint64_t identity = 0)
 	{
-		return CD3DX12_RESOURCE_DESC::Buffer(CheckedBufferBytes(inDescriptor), EResourceUsageFlagsToD3D12ResourceFlags(usages));
+		constexpr auto structured = EResourceUsage::eShaderResource | EResourceUsage::eShaderUnorderedAccess;
+		constexpr auto allowed = structured | EResourceUsage::eCopy | EResourceUsage::eConstantBuffer |
+			EResourceUsage::eIndexInput | EResourceUsage::eVertexInput;
+		auto const flags = (usages & EResourceUsage::eShaderUnorderedAccess)
+			? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+		try
+		{
+			if (!usages || (usages & ~allowed))
+				throw std::invalid_argument("Invalid D3D12 graph buffer usage");
+			if ((usages & structured) && (desc.count > UINT32_MAX ||
+				desc.stride > D3D12_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES || desc.stride % 4))
+				throw std::invalid_argument("Invalid D3D12 structured buffer extent");
+			return CD3DX12_RESOURCE_DESC::Buffer(CheckedBufferBytes(desc), flags);
+		}
+		catch (std::invalid_argument const& error)
+		{
+			CA_LOG_ERR("D3D12 graph stage=description buffer={} count={} stride={} usage={} flags={} reason={}",
+				identity, desc.count, desc.stride, uint32_t(usages), uint32_t(flags), error.what());
+			throw;
+		}
 	}
 
 	constexpr D3D12_RESOURCE_DESC GetResourceDescFromTextureDescriptor(GPUTextureDescriptor const& inDescriptor, ETextureAccessTypeFlags accessType)
@@ -537,7 +595,8 @@ namespace graphics_backend
 		D3D12_RESOURCE_DESC resourceDesc{};
 		resourceDesc.Alignment = 0;
 		resourceDesc.Dimension = ETextureTypeToResourceDimension(inDescriptor.textureType);
-		resourceDesc.Format = ETextureFormatToDXGIFotmat(inDescriptor.format);
+		resourceDesc.Format = TextureStorageFormat(inDescriptor.format,
+			accessType.HasAny(ETextureAccessType::eSampled | ETextureAccessType::eSubpassInput));
 		resourceDesc.Width = inDescriptor.width;
 		resourceDesc.Height = inDescriptor.height;
 		resourceDesc.DepthOrArraySize = inDescriptor.layers;
@@ -549,21 +608,73 @@ namespace graphics_backend
 		return resourceDesc;
 	}
 
-	constexpr D3D12_RESOURCE_DESC GetResourceDescFromTextureDescriptor(GPUTextureDescriptor const& inDescriptor, EResourceUsageFlags usages)
+	inline D3D12_RESOURCE_DESC GetResourceDescFromTextureDescriptor(GPUTextureDescriptor const& desc,
+		EResourceUsageFlags usages, uint64_t identity = 0)
 	{
-		D3D12_RESOURCE_DESC resourceDesc{};
-		resourceDesc.Alignment = 0;
-		resourceDesc.Dimension = ETextureTypeToResourceDimension(inDescriptor.textureType);
-		resourceDesc.Format = ETextureFormatToDXGIFotmat(inDescriptor.format);
-		resourceDesc.Width = inDescriptor.width;
-		resourceDesc.Height = inDescriptor.height;
-		resourceDesc.DepthOrArraySize = inDescriptor.layers;
-		resourceDesc.MipLevels = inDescriptor.mipLevels;
-		resourceDesc.Flags = EResourceUsageFlagsToD3D12ResourceFlags(usages);
-		resourceDesc.SampleDesc.Count = EMultiSampleCountToUint(inDescriptor.samples);
-		resourceDesc.SampleDesc.Quality = 0;
-		resourceDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-		return resourceDesc;
+		constexpr auto allowed = EResourceUsage::eRenderTarget | EResourceUsage::eDepthStencilTarget |
+			EResourceUsage::eShaderResource | EResourceUsage::eShaderUnorderedAccess | EResourceUsage::eCopy;
+		const bool depth = IsDepthStencilFormat(desc.format);
+		const bool ds = usages.HasAny(EResourceUsage::eDepthStencilTarget);
+		const bool rt = usages.HasAny(EResourceUsage::eRenderTarget);
+		const bool uav = usages.HasAny(EResourceUsage::eShaderUnorderedAccess);
+		D3D12_RESOURCE_DESC native{};
+		native.Flags = GraphTextureFlags(usages);
+		native.Format = TextureStorageFormat(desc.format, !ds || usages.HasAny(EResourceUsage::eShaderResource));
+		auto reject = [&](char const* reason) {
+			CA_LOG_ERR("D3D12 graph stage=description texture={} type={} width={} height={} layers={} mips={} "
+				"sampleEnum={} format={} dxgi={} usage={} flags={} reason={}",
+				identity, int(desc.textureType), desc.width, desc.height, desc.layers, desc.mipLevels,
+				int(desc.samples), int(desc.format), int(native.Format), uint32_t(usages), uint32_t(native.Flags), reason);
+			throw std::invalid_argument(reason);
+		};
+
+		if (!usages || (usages & ~allowed) || native.Format == DXGI_FORMAT_UNKNOWN)
+			reject("Invalid D3D12 texture usage or format");
+		if ((depth && (rt || uav)) || (ds && !depth))
+			reject("Incompatible D3D12 depth and color usages");
+		if (!desc.width || !desc.height || !desc.layers || desc.layers > UINT16_MAX ||
+			!desc.mipLevels || desc.mipLevels > UINT16_MAX)
+			reject("Invalid D3D12 texture extent");
+		if (desc.samples < EMultiSampleCount::e1 || desc.samples > EMultiSampleCount::e64)
+			reject("Invalid D3D12 sample count");
+		native.SampleDesc.Count = EMultiSampleCountToUint(desc.samples);
+		if (native.SampleDesc.Count > D3D12_MAX_MULTISAMPLE_SAMPLE_COUNT ||
+			(native.SampleDesc.Count > 1 && (desc.mipLevels != 1 || uav || !(ds || rt) ||
+				(desc.textureType != ETextureType::e2D && desc.textureType != ETextureType::e2DArray))))
+			reject("Incompatible D3D12 multisample texture");
+
+		auto largest = (std::max)(desc.width, desc.height);
+		switch (desc.textureType)
+		{
+		case ETextureType::e1D:
+			if (desc.height != 1 || desc.layers != 1 || desc.width > D3D12_REQ_TEXTURE1D_U_DIMENSION)
+				reject("Invalid D3D12 1D extent");
+			break;
+		case ETextureType::e2D:
+		case ETextureType::e2DArray:
+		case ETextureType::eCubeMap:
+			if (largest > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION || desc.layers > D3D12_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION ||
+				(desc.textureType == ETextureType::e2D && desc.layers != 1) ||
+				(desc.textureType == ETextureType::eCubeMap && (desc.width != desc.height || desc.layers != 6)))
+				reject("Invalid D3D12 2D or cube extent");
+			break;
+		case ETextureType::e3D:
+			largest = (std::max)(largest, desc.layers);
+			if (ds || largest > D3D12_REQ_TEXTURE3D_U_V_OR_W_DIMENSION)
+				reject("Invalid D3D12 3D texture");
+			break;
+		default:
+			reject("Unknown D3D12 texture type");
+		}
+		if (desc.mipLevels > std::bit_width(largest))
+			reject("Invalid D3D12 mip chain");
+		native.Dimension = ETextureTypeToResourceDimension(desc.textureType);
+		native.Width = desc.width;
+		native.Height = desc.height;
+		native.DepthOrArraySize = static_cast<UINT16>(desc.layers);
+		native.MipLevels = static_cast<UINT16>(desc.mipLevels);
+		native.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		return native;
 	}
 
 	constexpr D3D12_UNORDERED_ACCESS_VIEW_DESC GetUAVDescFromGPUTextureDescriptor(
@@ -587,11 +698,12 @@ namespace graphics_backend
 			break;
 		case ETextureType::e3D:
 			result.Texture3D.MipSlice = textureView.baseMip;
-			result.Texture3D.FirstWSlice = 0;
+			result.Texture3D.FirstWSlice = textureView.baseLayer;
+			result.Texture3D.WSize = textureView.layerCount;
 			break;
 		case ETextureType::eCubeMap:
 		case ETextureType::e2DArray:
-			result.Texture2D.PlaneSlice = 0;
+			result.Texture2DArray.PlaneSlice = 0;
 			result.Texture2DArray.MipSlice = textureView.baseMip;
 			result.Texture2DArray.FirstArraySlice = textureView.baseLayer;
 			result.Texture2DArray.ArraySize = textureView.layerCount;
@@ -611,7 +723,7 @@ namespace graphics_backend
 	{
 		textureView.Sanitize(inDescriptor);
 		D3D12_SHADER_RESOURCE_VIEW_DESC result{};
-		result.Format = ETextureFormatToDXGIFotmat(inDescriptor.format);
+		result.Format = TextureSRVFormat(inDescriptor.format, textureView.aspect);
 		result.ViewDimension = ETextureTypeToSRVDimension(inDescriptor.textureType);
 		result.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
 			EColorChannelToInt(textureView.swizzle.r),
@@ -619,7 +731,18 @@ namespace graphics_backend
 			EColorChannelToInt(textureView.swizzle.b),
 			EColorChannelToInt(textureView.swizzle.a)
 		);
-		//result.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		if (inDescriptor.samples != EMultiSampleCount::e1)
+		{
+			if (inDescriptor.textureType == ETextureType::e2DArray)
+			{
+				result.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY;
+				result.Texture2DMSArray.FirstArraySlice = textureView.baseLayer;
+				result.Texture2DMSArray.ArraySize = textureView.layerCount;
+			}
+			else result.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+			return result;
+		}
+		UINT const plane = textureView.aspect == ETextureAspect::eStencil ? 1u : 0u;
 		switch (inDescriptor.textureType)
 		{
 		case ETextureType::e1D:
@@ -630,7 +753,7 @@ namespace graphics_backend
 		}
 			break;
 		case ETextureType::e2D:
-			result.Texture2D.PlaneSlice = 0;
+			result.Texture2D.PlaneSlice = plane;
 			result.Texture2D.MipLevels = textureView.mipCount;
 			result.Texture2D.MostDetailedMip = textureView.baseMip;
 			result.Texture2D.ResourceMinLODClamp = 0;
@@ -641,7 +764,7 @@ namespace graphics_backend
 			result.Texture3D.ResourceMinLODClamp = 0;
 			break;
 		case ETextureType::e2DArray:
-			result.Texture2D.PlaneSlice = 0;
+			result.Texture2DArray.PlaneSlice = plane;
 			result.Texture2DArray.MipLevels = textureView.mipCount;
 			result.Texture2DArray.MostDetailedMip = textureView.baseMip;
 			result.Texture2DArray.ResourceMinLODClamp = 0;
@@ -742,8 +865,9 @@ namespace graphics_backend
 		D3D12_RENDER_TARGET_VIEW_DESC result{};
 		result.Format = ETextureFormatToDXGIFotmat(inDescriptor.format);
 		result.ViewDimension = ETextureTypeToRTVDimension(inDescriptor.textureType, inDescriptor.samples);
-		result.Texture2D.MipSlice = 0;
-		result.Texture2D.PlaneSlice = 0;
+		if (result.ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DARRAY) result.Texture2DArray.ArraySize = 1;
+		if (result.ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY) result.Texture2DMSArray.ArraySize = 1;
+		if (result.ViewDimension == D3D12_RTV_DIMENSION_TEXTURE3D) result.Texture3D.WSize = 1;
 		return result;
 	}
 
@@ -752,7 +876,8 @@ namespace graphics_backend
 		D3D12_DEPTH_STENCIL_VIEW_DESC result{};
 		result.Format = ETextureFormatToDXGIFotmat(inDescriptor.format);
 		result.ViewDimension = ETextureTypeToDSVDimension(inDescriptor.textureType, inDescriptor.samples);
-		result.Texture2D.MipSlice = 0;
+		if (result.ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DARRAY) result.Texture2DArray.ArraySize = 1;
+		if (result.ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY) result.Texture2DMSArray.ArraySize = 1;
 		return result;
 	}
 

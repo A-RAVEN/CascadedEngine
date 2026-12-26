@@ -1,0 +1,4 @@
+rejected complete=1 retry1: submission or completion
+rejected format=2 flags=1 width=2048 color32: native desc
+rejected stage=physical fault3: first failure stage
+verified fault1 retry1 fault2 retry2 fault3 retry3 fault4 retry4 color32 sample32 color8 sample8 depth sampleDepth upload sampleUpload invalidUav finalizeUav bufferUav initial externalUav afterUav externalDepth afterDepth update afterUpdate missing feedback imageUav

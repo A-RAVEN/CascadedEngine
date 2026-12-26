@@ -1,0 +1,2 @@
+rejected complete=1 color32: submission or completion
+verified color32 sample32 color8 sample8 depth sampleDepth upload sampleUpload invalidUav finalizeUav bufferUav initial externalUav afterUav externalDepth afterDepth update afterUpdate missing feedback imageUav
