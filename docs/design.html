@@ -1860,6 +1860,7 @@ python Tools/profile.py spikes tmp/run-a/capture.tracy --threshold 16.67 --json<
 python Tools/profile.py compare tmp/run-a/capture.tracy tmp/run-b/capture.tracy --max-p95-increase-pct 5 --json</code></pre>
 <p>四条命令都支持 <code>--json</code>，标准输出只写一个带版本的对象。退出码 0 表示命令成功，1 表示采集、工具或数据失败，2 表示参数错误，3 表示超预算，4 表示证据不足以判定预算。先看 <code>host.log</code> 中的关窗和断言，再看 <code>capture.log</code> 是否写完轨迹。可读轨迹仍可能来自异常退出的宿主。只有两端健康、条件匹配、无缺口、各有至少 100 个预热后间隔且基线 P95 大于零时才判定预算。跨后端比较只能用来观察差异。</p>
 <h3 id="gpu-memory">一千个小 Buffer 到底占用多少内存？</h3>
+<p><a href="transient-gpu-memory-audit.html">双后端临时资源实测：大纹理、小缓冲与上传页的占用、提交和回收成本</a>。</p>
 <p>先从同样大小的数据开始。给每条记录 20 个 4 字节元素，分别创建一千个 Buffer 和一个有 20,000 个元素的 Buffer。两组都请求 80,000 字节。下面是本机离屏测试的持有量相对各自空载基线的增量。</p>
 <table><thead><tr><th>后端</th><th>实测资源对齐</th><th>一千份的分配量</th><th>一份的分配量</th></tr></thead>
 <tbody><tr><td>Vulkan</td><td>16 B</td><td>80,000 B</td><td>80,000 B</td></tr>

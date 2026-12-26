@@ -15058,6 +15058,9 @@ namespace
 
 #include "MemoryStatisticsTest.inc"
 #include "PersistentBuffersTest.inc"
+#include "TransientScalingTest.inc"
+#include "TransientHistoricalTest.inc"
+#include "TransientLifetimesTest.inc"
 #include "TransientRetentionTest.inc"
 #include "GraphAllocationTest.inc"
 #include "GraphBlocksTest.inc"
@@ -25486,6 +25489,38 @@ int main(int argc, char* argv[])
 	}
 
     std::filesystem::path shaderSource(ctx.resourcePath);
+    if (testName == "TestTransientLifetimes")
+    {
+        auto work = cacore::CascadedTemp::Root() / ("transient-lifetimes-" + std::to_string(GetCurrentProcessId())
+            + "-" + std::to_string(GetTickCount64()));
+        shaderSource = work / "content";
+        auto shaders = shaderSource / "Shaders/Test";
+        std::filesystem::create_directories(shaders);
+        for (auto file : {"TestTransientLifetimeImageWrite.slang", "TestTransientLifetimeImageRead.slang",
+                          "TestTransientLifetimeBufferWrite.slang", "TestTransientLifetimeBufferRead.slang"})
+            std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file);
+        ctx.assetPath = (work / "assets").string();
+        std::filesystem::create_directories(ctx.assetPath);
+    }
+    if (testName == "TestTransientScaling" || testName == "TestTransientHistory")
+    {
+        auto work = cacore::CascadedTemp::Root() / ("transient-scaling-" + std::to_string(GetCurrentProcessId())
+            + "-" + std::to_string(GetTickCount64()));
+        shaderSource = work / "content";
+        auto shaders = shaderSource / "Shaders/Test";
+        std::filesystem::create_directories(shaders);
+        for (auto name : {"TestTransientScalingBuffer.slang", "TestTransientScalingImage.slang"})
+            std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / name, shaders / name);
+        std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestNaiveTriangle.slang",
+            shaders / "TestNaiveTriangle.slang");
+        if (testName == "TestTransientHistory")
+        {
+            std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphSync.slang", shaders / "TestGraphSync.slang");
+            std::filesystem::copy_file(rootPath / "CAResources/Shaders/Test/TestBlitToScreenPass.slang", shaders / "TestBlitToScreenPass.slang");
+        }
+        ctx.assetPath = (work / "assets").string();
+        std::filesystem::create_directories(ctx.assetPath);
+    }
     if (testName == "TestGeneratedGraph" || testName == "TestGraphBindings" || testName == "TestDrawPreparation")
     {
         auto work = cacore::CascadedTemp::Root() / ("graph-builders-" + std::to_string(GetCurrentProcessId()));

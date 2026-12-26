@@ -1,5 +1,6 @@
 ﻿#include <ResourceManagment/D3DBufferObject.h>
 #include <RenderBackend_D3D12.h>
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -185,6 +186,9 @@ namespace graphics_backend
 		auto const& view = Ensure(buffer, type);
 		buffer.GetDevice()->CopyDescriptorsSimple(1, destination, view.allocation.CPUHandle(),
 			D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+		IV_EVENT("external_view_copy obj=%llu res=%llu srv=%u source=%llu dest=%llu",
+			gs_trace::id(&buffer), gs_trace::id(buffer.GetGPUResource().GetResource()), unsigned(type == EResourceViewType::eSRV),
+			gs_trace::id(view.allocation.CPUHandle().ptr), gs_trace::id(destination.ptr));
 #ifdef CA_SHADER_LIFETIME_PROBES
 		auto probe = LockViewProbe();
 		Trace("copy", view);

@@ -1,0 +1,37 @@
+{
+  "audit-receipts.zip": {
+    "bytes": 282971,
+    "entries": 53,
+    "sha256": "456e8da99714810d056a6877d5f4aa4c806c397483b4fab35dcfa2b555ca9d44"
+  },
+  "builds.zip": {
+    "bytes": 137827,
+    "entries": 29,
+    "sha256": "5e1316cfeccf4938021612b257c3871b4ff57269fb334f4abf1c80573999fd7e"
+  },
+  "historical-replay.zip": {
+    "bytes": 1355717,
+    "entries": 904,
+    "sha256": "d8d0d0f1a3c7b24a443b35a28b8fa546ee6dbb7b0fd7e09dd0173ae6ba6e16cc"
+  },
+  "lifetimes.zip": {
+    "bytes": 2627127,
+    "entries": 656,
+    "sha256": "ff810db37a3f19bb8200f8b41043a8abdc95d5948f0af597b14df0c74854586d"
+  },
+  "native-detailed.zip": {
+    "bytes": 2371072,
+    "entries": 568,
+    "sha256": "b7fb177e10d2ada022bcf75dc71a93d66301e0f5374ca236f01081635384a3f1"
+  },
+  "native-operands.zip": {
+    "bytes": 1698267,
+    "entries": 217,
+    "sha256": "0c4d5ade705fcbb38f573d0678231b1b1618fa99084d6a81b5ccc70b95b1954d"
+  },
+  "ordinary-comparison.zip": {
+    "bytes": 9275490,
+    "entries": 4150,
+    "sha256": "f2816cb1f2d3400317659b067c036c27b122f7445f63833bfc60a91f213386ef"
+  }
+}

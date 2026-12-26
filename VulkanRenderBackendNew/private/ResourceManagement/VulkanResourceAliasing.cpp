@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bit>
 #include <utility>
+#include "../../../Tools/TransientIntervalTrace.h"
 #if defined(CA_SHADER_LIFETIME_PROBES)
 #include "../../../Tools/GpuSyncPlacement.h"
 #endif
@@ -380,6 +381,8 @@ namespace graphics_backend
 		}
 #endif
 		group.blocks.push_back(index);
+		IV_EVENT("iv_open epoch=%llu group=%u block=%u capacity=%llu", gs_trace::id(m_Epoch),
+			groupIndex, index, gs_trace::id(capacity));
 		return VK_SUCCESS;
 	}
 
@@ -436,6 +439,8 @@ namespace graphics_backend
 			return false;
 
 		auto const groupIndex = group->second;
+		IV_EVENT("iv_request epoch=%llu group=%u size=%llu align=%llu first=%u last=%u",
+			gs_trace::id(m_Epoch), groupIndex, gs_trace::id(size), gs_trace::id(alignment), startBatch, endBatch);
 		auto const& blocks = m_Groups[groupIndex].blocks;
 		VmaVirtualAllocationCreateInfo info{};
 		info.size = size;
@@ -473,6 +478,9 @@ namespace graphics_backend
 		VirtualResourceAllocation const alloc{handle, outOffset, size, endBatch, index, groupIndex, m_Epoch};
 		m_ActiveVirtualAllocs.emplace(resourceId, alloc);
 		m_PersistentVirtualAllocs.emplace(resourceId, alloc);
+		IV_EVENT("iv_reserve epoch=%llu block=%u slot=%llu offset=%llu size=%llu align=%llu",
+			gs_trace::id(m_Epoch), index, gs_trace::id(resourceId), gs_trace::id(outOffset),
+			gs_trace::id(size), gs_trace::id(alignment));
 		pool.peak = castl::max(pool.peak, outOffset + size);
 		pool.alignment = castl::max(pool.alignment, alignment);
 		GS_EVENT("planned obj=%llu block=%u offset=%llu size=%llu",
@@ -548,6 +556,8 @@ namespace graphics_backend
 				continue;
 			}
 			vmaVirtualFree(m_BlockPools[alloc.blockIndex].virtualBlock, alloc.virtualAlloc);
+			IV_EVENT("iv_free epoch=%llu block=%u slot=%llu", gs_trace::id(alloc.epoch),
+				alloc.blockIndex, gs_trace::id(it->first));
 			it = m_ActiveVirtualAllocs.erase(it);
 		}
 	}
@@ -588,6 +598,9 @@ namespace graphics_backend
 						pool.blockOffset, pool.physicalSize, group.isBuffer, pool.mappedPtr != nullptr, pool.retired))
 				{
 					pool.retired = false;
+					IV_EVENT("iv_backing epoch=%llu block=%u heap=%llu base=%llu bytes=%llu",
+						gs_trace::id(m_Epoch), index, gs_trace::id(pool.deviceMemory),
+						gs_trace::id(pool.blockOffset), gs_trace::id(pool.physicalSize));
 					continue;
 				}
 				FreePhysicalBlock(index);
@@ -625,6 +638,9 @@ namespace graphics_backend
 			pool.mappedPtr = info.pMappedData;
 			pool.blockOffset = info.offset;
 			pool.physicalSize = info.size;
+			IV_EVENT("iv_backing epoch=%llu block=%u heap=%llu base=%llu bytes=%llu",
+				gs_trace::id(m_Epoch), index, gs_trace::id(info.deviceMemory),
+				gs_trace::id(info.offset), gs_trace::id(info.size));
 			pool.memoryTypeIndex = info.memoryType;
 			pool.isBufferPool = group.isBuffer;
 			pool.granularity = granularity;

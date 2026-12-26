@@ -1,5 +1,6 @@
 #include "../../../Tools/GpuSyncTrace.h"
 #include <GPUGraph/VulkanResourceBindingInstance.h>
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <GPUGraph/VulkanGraphExecutor.h>
 #include <Utils/VulkanDebug.h>
 #include <string>
@@ -609,6 +610,9 @@ namespace graphics_backend
 		write.dstArrayElement = arrayElement;
 		write.descriptorCount = 1;
 		write.descriptorType = vk::DescriptorType::eSampledImage;
+		IV_EVENT("sampled_view table=%llu binding=%u element=%u view=%llu layout=%u",
+			gs_trace::id(static_cast<VkDescriptorSet>(write.dstSet)), unsigned(binding), unsigned(arrayElement),
+			gs_trace::id(static_cast<VkImageView>(imageView)), unsigned(layout));
 		write.pImageInfo = &m_ImageInfos.back();
 		m_PendingWrites.push_back(write);
 	}
@@ -698,6 +702,8 @@ namespace graphics_backend
 			for (uint32_t i = 0; i < sets.size(); ++i)
 			{
 				m_DescriptorSets[setLayoutPairs[i].first] = sets[i];
+				IV_EVENT("descriptor_alloc table=%llu slot=%u pool=%llu", gs_trace::id(static_cast<VkDescriptorSet>(sets[i])),
+					unsigned(setLayoutPairs[i].first), gs_trace::id(static_cast<VkDescriptorPool>(pool)));
 #ifndef NDEBUG
 				std::string dsName = "DescSet:set" + std::to_string(setLayoutPairs[i].first);
 				SetVKObjectDebugName(device, sets[i], dsName.c_str());
@@ -718,6 +724,25 @@ namespace graphics_backend
 			return;
 
 		GetDevice().updateDescriptorSets(m_PendingWrites, {});
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (transient_interval_trace::enabled())
+		{
+			for (auto const& write : m_PendingWrites)
+			{
+				for (uint32_t i = 0; i < write.descriptorCount; ++i)
+				{
+					auto const* buffer = write.pBufferInfo ? &write.pBufferInfo[i] : nullptr;
+					auto const* image = write.pImageInfo ? &write.pImageInfo[i] : nullptr;
+					IV_EVENT("descriptor_update table=%llu binding=%u element=%u type=%u res=%llu offset=%llu size=%llu view=%llu layout=%u sampler=%llu",
+						gs_trace::id(static_cast<VkDescriptorSet>(write.dstSet)), write.dstBinding, write.dstArrayElement + i,
+						unsigned(write.descriptorType), buffer ? gs_trace::id(static_cast<VkBuffer>(buffer->buffer)) : 0ull,
+						buffer ? gs_trace::id(buffer->offset) : 0ull, buffer ? gs_trace::id(buffer->range) : 0ull,
+						image ? gs_trace::id(static_cast<VkImageView>(image->imageView)) : 0ull,
+						image ? unsigned(image->imageLayout) : 0u, image ? gs_trace::id(static_cast<VkSampler>(image->sampler)) : 0ull);
+				}
+			}
+		}
+#endif
 		m_PendingWrites.clear();
 		m_BufferInfos.clear();
 		m_ImageInfos.clear();

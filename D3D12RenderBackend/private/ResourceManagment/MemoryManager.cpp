@@ -1,6 +1,7 @@
 ﻿#include "MemoryManager.h"
 #include <cstring>
 #include "../../../Tools/GpuSyncTrace.h"
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <algorithm>
 #include <atomic>
 #include <D3D12Debug.h>
@@ -406,6 +407,8 @@ namespace graphics_backend
 		auto& block = p_OwningAllocator->Resolve(*this);
 		auto& allocation = block.m_Resources[m_ResourceID].m_Allocation;
 		block.m_Block->FreeAllocation(allocation);
+		IV_EVENT("iv_free epoch=%llu block=%llu slot=%llu", m_Cycle,
+			gs_trace::id(m_BlockID), gs_trace::id(m_ResourceID));
 		allocation = {};
 	}
 
@@ -652,6 +655,8 @@ namespace graphics_backend
 			throw std::invalid_argument("Invalid graph resource requirements");
 		}
 		auto const group = SelectGraphHeap(m_Allocator->GetD3D12Options().ResourceHeapTier, heapType, resourceDesc);
+		IV_EVENT("iv_request epoch=%llu group=%u size=%llu align=%llu first=%u last=%u",
+			m_PlacementCycle, group.Id(), info.m_Size, info.m_Alignment, request.batch, request.lastBatch);
 		for (size_t i = 0; i < m_ActiveBlocks; ++i)
 		{
 			auto& block = *m_Blocks[i];
@@ -685,6 +690,8 @@ namespace graphics_backend
 			throw;
 		}
 		auto& block = *m_Blocks[m_ActiveBlocks++];
+		IV_EVENT("iv_open epoch=%llu group=%u block=%llu capacity=%llu", m_PlacementCycle,
+			group.Id(), gs_trace::id(block.m_Index), capacity);
 		if (!block.TryAllocateGPUResource(info, result))
 		{
 			AllocationDiagnostic("virtual", info, E_OUTOFMEMORY, block.m_Block.Get(), capacity);
@@ -884,6 +891,9 @@ namespace graphics_backend
 		m_Resources.push_back(placed);
 		result.m_BlockID = m_Index;
 		result.m_ResourceID = m_Resources.size() - 1;
+		IV_EVENT("iv_reserve epoch=%llu block=%llu slot=%llu offset=%llu size=%llu align=%llu",
+			info.request.cycle, gs_trace::id(m_Index), gs_trace::id(result.m_ResourceID),
+			placed.m_Offset, desc.Size, desc.Alignment);
 		return true;
 	}
 
@@ -924,6 +934,8 @@ namespace graphics_backend
 			auto* heap = p_BlockAllocation->GetHeap();
 			auto const base = p_BlockAllocation->GetOffset();
 			auto const bytes = p_BlockAllocation->GetSize();
+			IV_EVENT("iv_backing epoch=%llu block=%llu heap=%llu base=%llu bytes=%llu",
+				owner.m_PlacementCycle, gs_trace::id(m_Index), gs_trace::id(heap), base, bytes);
 #ifdef CA_SHADER_LIFETIME_PROBES
 			m_PhysicalCycle = owner.m_PlacementCycle;
 			GS_EVENT("dphysical owner=%llu cycle=%llu block=%llu alloc=%llu heap=%llu base=%llu bytes=%llu",
@@ -986,6 +998,9 @@ namespace graphics_backend
 					AllocationDiagnostic("placement", resourceInfo, placementResult, m_Block.Get(), bytes);
 					throw HrException(placementResult);
 				}
+				IV_EVENT("iv_bind epoch=%llu block=%llu slot=%llu heap=%llu start=%llu size=%llu res=%llu",
+					owner.m_PlacementCycle, gs_trace::id(m_Index), gs_trace::id(&resourceInfo - m_Resources.data()),
+					gs_trace::id(heap), begin, resourceInfo.m_Size, gs_trace::id(resource.Get()));
 #ifdef CA_SHADER_LIFETIME_PROBES
 				if (block_probe::tracing)
 				{

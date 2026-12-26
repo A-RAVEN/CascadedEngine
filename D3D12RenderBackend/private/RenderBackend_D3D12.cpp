@@ -1,4 +1,5 @@
 #include "../../Tools/GpuSyncTrace.h"
+#include "../../Tools/TransientIntervalTrace.h"
 #include "ResourceManagment/BufferAudit.h"
 #include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
@@ -857,6 +858,7 @@ namespace graphics_backend
 #endif
 		GS_BEGIN("device=%llu gen=%llu slot=0 graph=%llu deferred=%u",
 			gs_trace::id(m_Device.Get()), gs_trace::id(m_GraphGeneration), gs_trace::id(graph.get()), unsigned(deferred));
+		IV_EVENT("interval_scope version=1");
 #ifdef CA_SHADER_LIFETIME_PROBES
 		if (gs_trace::enabled() && m_Device && gs_trace::execution.load() == 1)
 		{

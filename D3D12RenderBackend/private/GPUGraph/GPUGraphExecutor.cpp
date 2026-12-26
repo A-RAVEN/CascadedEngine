@@ -6,6 +6,7 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 }
 #endif
 #include "../../../Tools/GpuSyncTrace.h"
+#include "../../../Tools/TransientIntervalTrace.h"
 #include "../ResourceManagment/BufferAudit.h"
 #ifdef CA_SHADER_LIFETIME_PROBES
 bool ConsumeGraphSyncFault(unsigned stage) noexcept;
@@ -2744,9 +2745,21 @@ namespace graphics_backend
 					}
 				}
 				auto beginSegment = [&](bool first) {
+#ifdef CA_SHADER_LIFETIME_PROBES
+					auto traceAttachments = [&](auto const& colors) {
+						if (!transient_interval_trace::enabled()) return;
+						for (size_t i = 0; i < colors.size(); ++i)
+							IV_EVENT("rt_begin cmd=%llu batch=%u pass=%u slot=%u view=%llu load=%u store=%u",
+								gs_trace::id(pCommand), traceBatch, passID, unsigned(i), gs_trace::id(colors[i].cpuDescriptor.ptr),
+								unsigned(colors[i].BeginningAccess.Type), unsigned(colors[i].EndingAccess.Type));
+					};
+#endif
 					auto flags = rasterData.writesUav ? D3D12_RENDER_PASS_FLAG_ALLOW_UAV_WRITES : D3D12_RENDER_PASS_FLAG_NONE;
 					if (first && nextEdge == endOfPass)
 					{
+#ifdef CA_SHADER_LIFETIME_PROBES
+						traceAttachments(colorAttachments);
+#endif
 						pCommand->BeginRenderPass(UINT(colorAttachments.size()), colorAttachments.data(),
 							pass.HasDepthAttachment() ? &dsvDesc : nullptr, flags);
 						return;
@@ -2762,6 +2775,9 @@ namespace graphics_backend
 					for (auto& color : colors) preserve(color.BeginningAccess, color.EndingAccess);
 					preserve(depth.DepthBeginningAccess, depth.DepthEndingAccess);
 					preserve(depth.StencilBeginningAccess, depth.StencilEndingAccess);
+#ifdef CA_SHADER_LIFETIME_PROBES
+					traceAttachments(colors);
+#endif
 					pCommand->BeginRenderPass(UINT(colors.size()), colors.data(), pass.HasDepthAttachment() ? &depth : nullptr, flags);
 				};
 				beginSegment(true);
@@ -2786,6 +2802,9 @@ namespace graphics_backend
 						{
 							pCommand->SetGraphicsRootDescriptorTable(resourceHeapID
 								, batchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle());
+							IV_EVENT("graphics_descriptor cmd=%llu table=%llu slot=%u", gs_trace::id(pCommand),
+								gs_trace::id(batchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle().ptr),
+								unsigned(resourceHeapID));
 							GS_SHADER_BIND(pCommand, resourceManager, *batchData.pResourceBindingInstance,
 								EShaderTypeFlags(EShaderTypeMask::eAllVertex) | EShaderTypeMask::eFrag);
 						}
@@ -2879,8 +2898,10 @@ namespace graphics_backend
 							if (block_probe::tracing) printf("[block] draw pass=%u\n", passID);
 #endif
 						}
-						GS_EVENT("draw cmd=%llu batch=%u seq=%u pass=%u",
-							gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(rasterPassID));
+						GS_EVENT("draw cmd=%llu batch=%u seq=%u pass=%u indexed=%u count=%u instances=%u",
+							gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(rasterPassID),
+							unsigned(drawInfo.drawIndexed), unsigned(drawInfo.drawIndexed ? drawInfo.indexCount : drawInfo.vertexCount),
+							unsigned(drawInfo.instanceCount));
 					}
 				}
 
@@ -2941,8 +2962,9 @@ namespace graphics_backend
 						}
 					}
 					pCommand->Dispatch(dispatchInfo.x, dispatchInfo.y, dispatchInfo.z);
-					GS_EVENT("dispatch cmd=%llu batch=%u seq=%u pass=%u",
-						gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(computePassID));
+					GS_EVENT("dispatch cmd=%llu batch=%u seq=%u pass=%u x=%u y=%u z=%u",
+						gs_trace::id(pCommand), traceBatch, ++traceOrder, static_cast<unsigned>(computePassID),
+						dispatchInfo.x, dispatchInfo.y, dispatchInfo.z);
 #ifdef CA_SHADER_LIFETIME_PROBES
 					if (buffer_audit::Get().run)
 						buffer_audit::Get().Record({gs_trace::execution.load(), gs_trace::id(pCommand), 0, 0, 0});

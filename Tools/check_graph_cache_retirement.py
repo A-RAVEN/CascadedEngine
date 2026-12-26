@@ -212,6 +212,163 @@ def check_snapshots(samples, folder, api, case, steps):
     return result
 
 
+def d3d_held_resources(trace, g):
+    """The executor retains external buffer slices and external image handles used by this graph."""
+    images, buffers, bound = set(), set(), set()
+    commands = select(trace, "list", g=g)
+    for b in select(trace, "bind", g=g, internal=0):
+        key = b["obj"], b["res"]
+        require(all(key) and any(c["cmd"] == b["cmd"] and c["serial"] > b["serial"] for c in commands),
+                f"graph {g} external binding did not reach a native command list")
+        bound.add(key)
+        if b["kind"] == 1:
+            creations = [e for e in select(trace, "pool_buffer", obj=b["obj"]) if e["serial"] < b["serial"]]
+            require(creations and creations[-1]["res"] == b["res"] and creations[-1]["slice"] != 0,
+                    f"graph {g} external buffer slice identity")
+            buffers.add(creations[-1]["slice"])
+        else:
+            require(b["kind"] == 2, f"graph {g} unknown external binding")
+            images.add(b["obj"])
+    require(bound and bound == {(p["obj"], p["res"]) for p in select(trace, "publish", g=g)},
+            f"graph {g} submitted external resources disagree with published resource states")
+    return dict(images=sorted(images), buffers=sorted(buffers))
+
+
+def verify_collected_owners(trace, api):
+    """Reconcile every successful deferred submission, including the final readback/mirror cycle."""
+    vk = api == "vulkan"
+    slots = select(trace, "slot")
+    cycles = Counter()
+    records = {}
+    releases, storages = set(), set()
+    frame_managers = {}
+    storage_tag = "vretirestorage" if vk else "dretire"
+    gates = select(trace, "gate")
+    if gates:
+        arm, opened, _ = gates
+    timeline = select(trace, "signal", ok=1, **({"kind": 1} if vk else {"timeline": 1}))
+    for i, sl in enumerate(slots):
+        g, slot = sl["g"], sl["slot"]
+        wire = f"graph {g}, slot {slot}"
+        begin = one(select(trace, "begin", g=g), wire + " admission")
+        end = one(select(trace, "end", g=g), wire + " submission")
+        require(begin["deferred"] and end["status"] == 3 and not end["error"]
+                and begin["serial"] < sl["serial"] < end["serial"], wire + " successful deferred submission")
+        frame = sl["context"] if vk else slot
+        cycles[frame] += 1
+        queues = select(trace, "submit", g=g, ok=1) if vk else select(trace, "list", g=g)
+        signals = [s for s in timeline if s["g"] == g]
+        require(signals and {s["q"] for s in signals} == {c["q"] for c in queues}
+                and all(s["gen"] == begin["gen"] and s["fence"] and s["value"]
+                        and sl["serial"] < s["serial"] < end["serial"]
+                        and any(c["q"] == s["q"] and c["serial"] < s["serial"]
+                                and (not vk or c["submit"] == s["submit"]) for c in queues) for s in signals),
+                wire + " submitted queue timelines")
+        points, fences = {}, {}
+        for q, name in ((1, "direct"), (2, "compute")):
+            on_queue = [s for s in signals if s["q"] == q]
+            points[name] = max((s["value"] for s in on_queue), default=0)
+            if on_queue:
+                fences[name] = on_queue[-1]["fence"]
+                require(all(s["fence"] == fences[name] for s in on_queue), wire + " queue fence identity")
+        owner = one(select(trace, "retire", slot=slot, **points), wire + " unique owner release (retire)")
+        released = owner["serial"]
+        next_slot = next((s["serial"] for s in slots[i+1:] if s["slot"] == slot), float("inf"))
+        require(end["serial"] < released < next_slot, wire + " release outside its slot cycle")
+        if gates and arm["serial"] < end["serial"] < opened["serial"]:
+            blocked = any(c["family"] == arm["family"] if vk else c["q"] == arm["q"] for c in queues)
+            require(not blocked or opened["serial"] < released, wire + " owner released behind closed queue gate")
+        storage_fields = {"frame" if vk else "slot": frame, "cycle": cycles[frame]}
+        rows = select(trace, storage_tag, **storage_fields)
+        terminal = i == len(slots)-1
+        storage = one(rows, wire + " unique storage retirement") if rows or vk or not terminal else None
+        if storage:
+            storages.add(storage["serial"])
+            require(all(storage[k] == v for k, v in points.items()), wire + " storage completion identity")
+        held, proof = {}, {}
+        if vk:
+            require(owner["device"] == storage["owner"] == begin["device"] and
+                    owner["gen"] == storage["gen"] == begin["gen"] and storage["context"] and
+                    end["serial"] < storage["serial"] < released, wire + " completed executor/storage pair")
+            manager = storage["context"]
+            require(frame_managers.setdefault(frame, manager) == manager and
+                    all(other == frame or prior != manager for other, prior in frame_managers.items()) and
+                    all(p["context"] == manager and p["slot"] == storage["slot"] and p["cycle"] == cycles[frame]
+                        for p in select(trace, "vpage", g=g) if sl["serial"] < p["serial"] < end["serial"]),
+                    wire + " staging manager identity for acquired frame")
+            proof["completedStorageEvent"] = storage["serial"]
+            if terminal:
+                # The checked fixture waits before reading back; PrepareImmediateAccess drains
+                # completed executors before readback returns. Gate destruction and manager
+                # teardown are later observable bounds, not native semaphore counter readings.
+                after_readback = select(trace, "gate", action=2) + select(trace, "vfree", reason=3)
+                if after_readback:
+                    upper = min(r["serial"] for r in after_readback)
+                    require(released < upper, wire + " terminal owner survived readback into teardown")
+                    proof["afterReadbackEvent"] = upper
+            # ReleaseCompleted emits vretirestorage before its caller emits retire. A different
+            # slot operation between the two would splice together different calls.
+            require(not any(storage["serial"] < e["serial"] < released and e["tag"] in
+                            ("vretirestorage", "retire", "begin", "slot", "end", "gate") for e in trace),
+                    wire + " interleaved executor/storage retirement")
+        else:
+            acquired = one(select(trace, "dcycle", g=g, **storage_fields), wire + " acquired owner cycle")
+            require(acquired["serial"] < sl["serial"], wire + " acquired owner cycle order")
+            held = d3d_held_resources(trace, g)
+            require(all(owner[k] == len(objects) for k, objects in held.items()), wire + " retained resource counts")
+            for k, value in points.items():
+                if not value:
+                    require(not owner[k+"Fence"] and (not storage or not storage[k+"Fence"]),
+                            wire + " unexpected inactive queue fence")
+            for k, fence in fences.items():
+                require(owner[k+"Fence"] == fence and (not storage or storage[k+"Fence"] == fence),
+                        wire + " owner release fence")
+                # WaitGraphPoints logs the returned status. A queue signal alone is not completion.
+                polls = [p for p in select(trace, "poll", gen=begin["gen"], status=0)
+                         if end["serial"] < p["serial"] < released and p[k] >= points[k]
+                         and any(s["q"] == (1 if k == "direct" else 2) and s["gen"] == p["gen"]
+                                 and s["fence"] == fence and s["value"] == p[k] and s["serial"] < p["serial"]
+                                 for s in timeline)]
+                require(polls, wire + " missing completed " + k + " poll before owner release")
+                proof[k+"Poll"] = polls[0]["serial"]
+            if storage:
+                require(storage["ledgerSlot"] == acquired["ledgerSlot"] and storage["sequence"] == acquired["sequence"]
+                        and released < storage["serial"], wire + " owner must precede storage retirement")
+            else:
+                # WaitIdle drains on separate fences, then Collect drops strong references.
+                # Release() can subsequently destroy slot storage without a reusable-cycle event.
+                drains = [d for d in select(trace, "drain") if end["serial"] < d["serial"] < released
+                          and d["direct"] == d["compute"] > 0]
+                require(drains, wire + " terminal owner released before completed device drain")
+                proof["drainEvent"] = drains[0]["serial"]
+                # A dependent readback calls WaitIdle, which collects all idle slots
+                # before recording the readback copy. The first such copied buffer is
+                # an upper bound independent of when its GPU work actually completed.
+                published = {r["obj"] for r in select(trace, "publish")}
+                copies = [r for r in select(trace, "readback_execute", closed=1)
+                          if r["serial"] > drains[0]["serial"] and r["obj"] in published]
+                if copies:
+                    upper = min(r["serial"] for r in copies)
+                    require(released < upper, wire + " terminal owner survived WaitIdle into readback")
+                    proof["readbackEvent"] = upper
+        if not terminal:
+            # Admission maintenance is between begin and slot. In the gated case the
+            # blocking wait returns after gate-open and before the following admission.
+            admission = one(select(trace, "begin", g=storage["g"]), wire + " release admission")
+            selected = one(select(trace, "slot", g=admission["g"]), wire + " release admission slot")
+            require(admission["g"] != g and admission["serial"] < min(released, storage["serial"])
+                    and max(released, storage["serial"]) < selected["serial"],
+                    wire + " owner outside completed maintenance interval")
+            proof["admissionEvent"] = admission["serial"]
+        releases.add(released)
+        records[g] = dict(graph=g, slot=slot, frame=frame, cycle=cycles[frame], points=points,
+                          ownerEvent=released, storageEvent=storage["serial"] if storage else None,
+                          terminal=terminal, held=held, proof=proof)
+    require(releases == {r["serial"] for r in select(trace, "retire")}, "unattributed owner release")
+    require(storages == {r["serial"] for r in select(trace, storage_tag)}, "unattributed storage retirement")
+    return records
+
+
 def linked_graphs(trace, api, steps, snapshots, case):
     vk = api == "vulkan"
     begins = select(trace, "begin")
@@ -273,6 +430,9 @@ def linked_graphs(trace, api, steps, snapshots, case):
                 and all(e["ok"] and e["fence"] == arm["fence"] != 0 for e in (arm, opened, removed))
                 and arm["serial"] < graphs[0]["begin"]["serial"] and graphs[1]["ret"]["serial"] < opened["serial"]
                 < graphs[0]["ret"]["serial"] < removed["serial"], "gate coverage")
+    owners = verify_collected_owners(trace, api)
+    for graph in graphs:
+        graph["ownerRelease"] = owners[graph["g"]]
     return graphs
 
 

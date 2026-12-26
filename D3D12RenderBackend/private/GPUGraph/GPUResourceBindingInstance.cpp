@@ -1,5 +1,6 @@
 ﻿#include "../../../Tools/GpuSyncTrace.h"
 #include <algorithm>
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <map>
 #include <RenderBackend_D3D12.h>
 #include <Utils/InterfaceTranslation.h>
@@ -508,6 +509,10 @@ namespace graphics_backend
 					, img.textureView);
 				GetDevice()->CopyDescriptorsSimple(1, m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle()
 					, writingView.CPUHandle(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+				IV_EVENT("table_image_copy table=%llu slot=%u dest=%llu source=%llu uav=%u",
+					gs_trace::id(bindings.descriptorAllocation.GPUHandle().ptr), descriptorID,
+					gs_trace::id(m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle().ptr),
+					gs_trace::id(writingView.CPUHandle().ptr), unsigned(isUAV));
 				++descriptorID;
 			}
 		}
@@ -523,6 +528,9 @@ namespace graphics_backend
 				{
 					resourceManager.CopyBufferView(buf, isUAV ? EResourceViewType::eUAV : EResourceViewType::eSRV,
 						descriptorAllocatorsr, destination);
+					IV_EVENT("table_buffer_copy table=%llu slot=%u dest=%llu uav=%u",
+						gs_trace::id(bindings.descriptorAllocation.GPUHandle().ptr), descriptorID - 1,
+						gs_trace::id(destination.ptr), unsigned(isUAV));
 					continue;
 				}
 

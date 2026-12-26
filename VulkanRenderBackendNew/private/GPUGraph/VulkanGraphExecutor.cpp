@@ -1,5 +1,6 @@
 #include "../../../Tools/GpuSyncTrace.h"
 #include "../../../Tools/GpuSyncPlacement.h"
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <ResourceManagement/VulkanPlacementProbe.h>
 #include <algorithm>
 #include <bit>
@@ -2886,6 +2887,11 @@ namespace graphics_backend
 				gs_trace::id(static_cast<VkImage>(m_LocalResourceManager.GetTexture(handle))), unsigned(i),
 				gs_trace::id(static_cast<VkImageView>(attachmentViews[i])), gs_trace::id(texture ? &texture->GraphAccess() : nullptr),
 				unsigned(rpKey.loadOps[i] == vk::AttachmentLoadOp::eClear));
+			IV_EVENT("rt_begin cmd=%llu pass=%u slot=%u fb=%llu rp=%llu view=%llu load=%u store=%u",
+				gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)), unsigned(rasterPassID), unsigned(i),
+				gs_trace::id(static_cast<VkFramebuffer>(renderPassBegin.framebuffer)),
+				gs_trace::id(static_cast<VkRenderPass>(renderPassBegin.renderPass)), gs_trace::id(static_cast<VkImageView>(attachmentViews[i])),
+				unsigned(rpKey.loadOps[i]), unsigned(rpKey.storeOps[i]));
 		}
 #endif
 
@@ -2917,6 +2923,12 @@ namespace graphics_backend
 							cmdBuf.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
 								batchData.pipelineLayout, firstSet,
 								static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
+#ifdef CA_SHADER_LIFETIME_PROBES
+							if (transient_interval_trace::enabled())
+								for (uint32_t s = 0; s < sets.size(); ++s)
+									IV_EVENT("graphics_descriptor cmd=%llu table=%llu slot=%u", gs_trace::id(static_cast<VkCommandBuffer>(cmdBuf)),
+										gs_trace::id(static_cast<VkDescriptorSet>(sets[s])), firstSet + s);
+#endif
 							sets.clear();
 							if (i < descriptorSets.size())
 							{
@@ -3084,9 +3096,9 @@ namespace graphics_backend
 								dispatchData.pipelineLayout, firstSet,
 								static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
 #ifdef CA_SHADER_LIFETIME_PROBES
-							for (auto set : sets)
-								GS_EVENT("descriptor cmd=%llu table=%llu",
-									gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)), gs_trace::id(static_cast<VkDescriptorSet>(set)));
+							for (uint32_t s = 0; s < sets.size(); ++s)
+								GS_EVENT("descriptor cmd=%llu table=%llu slot=%u", gs_trace::id(static_cast<VkCommandBuffer>(targetCmdBuf)),
+									gs_trace::id(static_cast<VkDescriptorSet>(sets[s])), firstSet + s);
 #endif
 							sets.clear();
 							if (i < descriptorSets.size())

@@ -1,4 +1,5 @@
 #include "../../Tools/GpuSyncTrace.h"
+#include "../../Tools/TransientIntervalTrace.h"
 #ifdef CA_SHADER_LIFETIME_PROBES
 bool ConsumeGraphSyncSubmitFault() noexcept;
 #endif
@@ -1130,11 +1131,12 @@ namespace graphics_backend
 		GS_BEGIN("device=%llu gen=%llu slot=%llu graph=%llu deferred=%u",
 			gs_trace::id(this), gs_trace::id(m_GraphGeneration), gs_trace::id(UINT64_MAX),
 			gs_trace::id(graph.get()), unsigned(deferred));
+		IV_EVENT("interval_scope version=1");
 		if (gs_trace::enabled() && m_PhysicalDevice && gs_trace::execution.load() == 1)
 		{
 			auto const info = m_PhysicalDevice.getProperties();
-			GS_EVENT("adapter vendor=%u chip=%u driver=%u api=%u timeline=%u", info.vendorID, info.deviceID,
-				info.driverVersion, info.apiVersion, unsigned(HasGraphTimeline()));
+			GS_EVENT("adapter vendor=%u chip=%u driver=%u api=%u timeline=%u luid=%llu", info.vendorID, info.deviceID,
+				info.driverVersion, info.apiVersion, unsigned(HasGraphTimeline()), gs_trace::id(QueryExternalTextures().adapterLuid));
 		}
 		struct TraceEnd
 		{
@@ -1502,7 +1504,11 @@ namespace graphics_backend
 			auto device = m_Device;
 			for (auto& [hash, renderPass] : m_RenderPassCache)
 			{
-				if (renderPass) device.destroyRenderPass(renderPass);
+				if (renderPass)
+				{
+					device.destroyRenderPass(renderPass);
+					IV_EVENT("rp_destroy rp=%llu", gs_trace::id(static_cast<VkRenderPass>(renderPass)));
+				}
 			}
 			m_RenderPassCache.clear();
 		}
@@ -1972,6 +1978,27 @@ vk::RenderPass RenderBackend_Vulkan::GetOrCreateRenderPass(RenderPassCacheKey co
 	renderPassInfo.pSubpasses = &subpass;
 
 	auto renderPass = m_Device.createRenderPassUnique(renderPassInfo);
+#ifdef CA_SHADER_LIFETIME_PROBES
+	if (transient_interval_trace::enabled())
+	{
+		auto const rp = gs_trace::id(static_cast<VkRenderPass>(*renderPass));
+		IV_EVENT("rp_create rp=%llu attachments=%u", rp, renderPassInfo.attachmentCount);
+		for (uint32_t i = 0; i < renderPassInfo.attachmentCount; ++i)
+		{
+			auto const& a = renderPassInfo.pAttachments[i];
+			IV_EVENT("rp_attachment rp=%llu slot=%u format=%u samples=%u load=%u store=%u stencilLoad=%u stencilStore=%u initial=%u final=%u",
+				rp, i, unsigned(a.format), unsigned(a.samples), unsigned(a.loadOp), unsigned(a.storeOp),
+				unsigned(a.stencilLoadOp), unsigned(a.stencilStoreOp), unsigned(a.initialLayout), unsigned(a.finalLayout));
+		}
+		for (uint32_t s = 0; s < renderPassInfo.subpassCount; ++s)
+		{
+			auto const& sub = renderPassInfo.pSubpasses[s];
+			for (uint32_t i = 0; i < sub.colorAttachmentCount; ++i)
+				IV_EVENT("rp_color rp=%llu subpass=%u slot=%u attachment=%u layout=%u", rp, s, i,
+					sub.pColorAttachments[i].attachment, unsigned(sub.pColorAttachments[i].layout));
+		}
+	}
+#endif
 #ifndef NDEBUG
 	std::string rpName = "RenderPass:" + std::to_string(key.colorFormats.size()) + "c" + (key.hasDepth ? "+d" : "");
 	SetVKObjectDebugName(m_Device, *renderPass, rpName.c_str());

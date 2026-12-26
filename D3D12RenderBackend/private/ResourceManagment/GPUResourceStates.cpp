@@ -1,5 +1,6 @@
 ﻿#include "../../../Tools/GpuSyncTrace.h"
 #include "GPUResourceStates.h"
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <GPUGraph/GPUResourceBindingInstance.h>
 #include <codecvt>
 #include <RenderBackend_D3D12.h>
@@ -50,6 +51,12 @@ namespace graphics_backend
 			, &srvDesc
 			, views.srv.CPUHandle());
 #ifdef CA_SHADER_LIFETIME_PROBES
+		if (srvDesc.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D)
+			IV_EVENT("srv_2d view=%llu res=%llu mip=%u mips=%u plane=%u format=%u",
+				gs_trace::id(views.srv.CPUHandle().ptr), gs_trace::id(pResource), srvDesc.Texture2D.MostDetailedMip,
+				srvDesc.Texture2D.MipLevels, srvDesc.Texture2D.PlaneSlice, unsigned(srvDesc.Format));
+#endif
+#ifdef CA_SHADER_LIFETIME_PROBES
 		if (allocation_probe::tracing)
 			printf("[alloc-view] type=srv resource=%p format=%u\n", static_cast<void*>(pResource), UINT(srvDesc.Format));
 #endif
@@ -88,6 +95,12 @@ namespace graphics_backend
 		app->GetDevice()->CreateRenderTargetView(pResource
 			, &rtvDesc
 			, views.rtv.CPUHandle());
+#ifdef CA_SHADER_LIFETIME_PROBES
+		if (rtvDesc.ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D)
+			IV_EVENT("rtv_2d view=%llu res=%llu mip=%u plane=%u format=%u",
+				gs_trace::id(views.rtv.CPUHandle().ptr), gs_trace::id(pResource), rtvDesc.Texture2D.MipSlice,
+				rtvDesc.Texture2D.PlaneSlice, unsigned(rtvDesc.Format));
+#endif
 #ifdef CA_SHADER_LIFETIME_PROBES
 		if (allocation_probe::tracing)
 			printf("[alloc-view] type=rtv resource=%p format=%u\n", static_cast<void*>(pResource), UINT(rtvDesc.Format));
@@ -747,6 +760,8 @@ namespace graphics_backend
 		{
 			auto desc = GetUAVDescFromGPUBufferDescriptor(descriptor, range);
 			device->CreateUnorderedAccessView(resource, nullptr, &desc, destination);
+			IV_EVENT("pool_uav res=%llu first=%llu count=%u stride=%u handle=%llu", gs_trace::id(resource),
+				desc.Buffer.FirstElement, desc.Buffer.NumElements, desc.Buffer.StructureByteStride, gs_trace::id(destination.ptr));
 			return;
 		}
 		case EResourceViewType::eCBV:

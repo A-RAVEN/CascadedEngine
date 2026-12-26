@@ -3,6 +3,7 @@
 #include <ResourceManagement/VulkanPlacementRules.h>
 #include <ResourceManagement/VulkanPlacementProbe.h>
 #include "../../../Tools/GpuSyncTrace.h"
+#include "../../../Tools/TransientIntervalTrace.h"
 #include <algorithm>
 #include <stdexcept>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>
@@ -838,6 +839,10 @@ namespace graphics_backend
 				view.subresourceRange.levelCount = ii.mipLevels;
 				view.subresourceRange.layerCount = ii.arrayLayers;
 				bound.imageView = device.createImageView(view);
+				IV_EVENT("native_image_view res=%llu view=%llu type=%u format=%u mip=%u mips=%u layer=%u layers=%u aspect=%u",
+					gs_trace::id(static_cast<VkImage>(view.image)), gs_trace::id(static_cast<VkImageView>(bound.imageView)),
+					unsigned(view.viewType), unsigned(view.format), view.subresourceRange.baseMipLevel, view.subresourceRange.levelCount,
+					view.subresourceRange.baseArrayLayer, view.subresourceRange.layerCount, unsigned(VkImageAspectFlags(view.subresourceRange.aspectMask)));
 			}
 			return true;
 		}
@@ -853,6 +858,11 @@ namespace graphics_backend
 	{
 		auto const& local = *bound.localResource;
 #if defined(CA_SHADER_LIFETIME_PROBES)
+		if (bound.storage == Storage::Virtual)
+			IV_EVENT("iv_bind epoch=%llu block=%u slot=%llu heap=%llu start=%llu size=%llu res=%llu",
+				gs_trace::id(bound.epoch), bound.block, gs_trace::id(local.resourceId), gs_trace::id(bound.memory),
+				gs_trace::id(bound.BindOffset()), gs_trace::id(bound.requirements.size),
+				bound.buffer ? gs_trace::id(static_cast<VkBuffer>(bound.buffer)) : gs_trace::id(static_cast<VkImage>(bound.image)));
 		if (placement_probe::traceBlocks)
 		{
 			auto const obj = bound.buffer ? gs_trace::id(static_cast<VkBuffer>(bound.buffer))
@@ -1053,12 +1063,14 @@ namespace graphics_backend
 	{
 		if (!handle.IsIntternal() || !m_BufferHandleToResource.emplace(handle, resourceId).second)
 			throw std::logic_error("Invalid or duplicate Vulkan graph buffer");
+		IV_EVENT("graph_handle kind=1 handle=%llu obj=%llu", gs_trace::id(handle.GetKey().GetHash()), gs_trace::id(resourceId));
 	}
 
 	void VulkanGraphLocalResourceManager::RegisterTextureHandle(ImageHandle const& handle, uint64_t resourceId)
 	{
 		if (!handle.IsIntternal() || !m_TextureHandleToResource.emplace(handle, resourceId).second)
 			throw std::logic_error("Invalid or duplicate Vulkan graph image");
+		IV_EVENT("graph_handle kind=2 handle=%llu obj=%llu", gs_trace::id(handle.GetKey().GetHash()), gs_trace::id(resourceId));
 	}
 
 	uint64_t VulkanGraphLocalResourceManager::GetBufferHandleToResource(BufferHandle const& handle) const
