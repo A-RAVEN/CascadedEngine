@@ -1,9 +1,23 @@
 // Included by the graph executor. All edges refer to the current slot only.
 namespace graph_alias
 {
-	static EGPUQueueType AcquisitionQueue(EGPUQueueTypeFlags queues)
+	// One physical history per page. Walk actual accesses once so a late
+	// reader of any slice delays reuse on both queues, including on retry.
+	static void AppendConstantUses(std::vector<Use>& uses, GPUConstantBufferManager const& constants,
+		castl::vector<GPUExecutionBatch> const& batches, auto const& resolve)
 	{
-		return queues == EGPUQueueType::eCompute ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
+		auto const firstPage = uses.size();
+		for (auto const& page : constants.Pages())
+		{
+			auto const [placement, resource] = resolve(page.handle);
+			Use use{ placement, resource, Kind::Constant, page.first, page.acquire };
+			use.Touch(page.first, page.acquire);
+			uses.push_back(use);
+		}
+		if (firstPage == uses.size()) return;
+		for (uint32_t batch = 0; batch < batches.size(); ++batch)
+			for (auto const& [source, queues] : batches[batch].batchRWStates.cBufferUsageStates)
+				uses[firstPage + constants.GetSlice(source).page].Touch(batch, queues);
 	}
 
 	static void Order(std::vector<Use> const& uses, std::vector<Edge> const& edges,
@@ -95,6 +109,7 @@ namespace graph_alias
 		castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbuffers)
 	{
 		if (!AttachmentsValid(graph, batches)) return false;
+		constants.Plan(cbuffers);
 		bool reuse = true;
 #ifdef CA_SHADER_LIFETIME_PROBES
 		if (alias_probe::Mode("independent")) reuse = false;
@@ -108,7 +123,7 @@ namespace graph_alias
 				throw std::bad_alloc();
 			}
 #endif
-			manager.AllocateAliasedResources(static_cast<uint32_t>(batches.size()), images, buffers, cbuffers, constants, reuse);
+			manager.AllocateAliasedResources(static_cast<uint32_t>(batches.size()), images, buffers, constants, reuse);
 #ifdef CA_SHADER_LIFETIME_PROBES
 			if (!reuse && alias_probe::Mode("commitFailure"))
 			{
@@ -141,20 +156,9 @@ namespace graph_alias
 				append(manager.Placement(buffer), manager.GetBufferD3D12Resource(buffer), Kind::Buffer, life);
 				if (life.states.front().state.ReadOnly()) return false;
 			}
-			for (auto const& [source, life] : cbuffers)
-			{
-				auto const handle = constants.GetConstantBufferHandle(source);
-				Use use{manager.Placement(handle), manager.GetBufferD3D12Resource(handle), Kind::Constant,
-					life.lifeTime.head(), AcquisitionQueue(life.queueTypes)};
-				use.Touch(use.first, use.acquire);
-				for (auto i = use.first; i <= life.lifeTime.end(); ++i)
-				{
-					auto const& readers = batches[i].batchRWStates.cBufferUsageStates;
-					auto it = readers.find(source);
-					if (it != readers.end()) use.Touch(i, it->second);
-				}
-				uses.push_back(use);
-			}
+			AppendConstantUses(uses, constants, batches, [&](BufferHandle const& handle) {
+				return std::pair{manager.Placement(handle), manager.GetBufferD3D12Resource(handle)};
+			});
 
 			std::vector<Edge> edges;
 			bool safe = Build(uses, edges);

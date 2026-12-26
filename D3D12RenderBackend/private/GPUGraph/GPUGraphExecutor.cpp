@@ -34,6 +34,17 @@ namespace graphics_backend
 	// 名称规则（design D3）：渲染 pass 取 RenderPass::GetName()，无效时 render[<原始序号>]；
 	// 计算 pass 没有名字，用 compute[<原始序号>]。
 #ifdef CA_SHADER_LIFETIME_PROBES
+	namespace constant_probe
+	{
+		bool exclusive = [] {
+			auto const value = std::getenv("CA_CONSTANT_EXCLUSIVE");
+			return value && std::strcmp(value, "1") == 0;
+		}();
+		static std::atomic<bool> failMap{ [] {
+			auto const value = std::getenv("CA_CONSTANT_FAULT");
+			return value && std::strcmp(value, "map") == 0;
+		}() };
+	}
 	namespace
 	{
 		thread_local unsigned traceBatch;
@@ -98,10 +109,18 @@ namespace graphics_backend
 		}
 
 		void TraceShaderBindings(ID3D12GraphicsCommandList7* cmd, D3D12GraphLocalResourceManager& resources,
-			GPUResourceBindingInstance const& instance)
+			GPUResourceBindingInstance const& instance, EShaderTypeFlags stages)
 		{
 			if (!gs_trace::enabled() && !buffer_audit::Get().run) return;
 			auto const& info = instance.GetBindingInfo();
+			for (auto const& cb : info.cbufferBindings)
+			{
+				if ((cb.usingStages & stages) == 0) continue;
+				GS_EVENT("cbread cmd=%llu batch=%u snap=%llu table=%llu index=%u",
+					gs_trace::id(cmd), traceBatch, gs_trace::id(cb.pCBufferStruct),
+					gs_trace::id(info.descriptorAllocation.GPUHandle().ptr),
+					unsigned(cb.bindingInfo.descTableID + cb.offset));
+			}
 			for (auto const& element : info.bufferBindings)
 				for (auto const& handle : element.bindings)
 					if (handle.IsValid())
@@ -573,7 +592,6 @@ namespace graphics_backend
 		//D3D12GPUGraphExecutor& executor,
 		RenderBackend_D3D12* pApp,
 		D3D12GraphLocalResourceManager& resourceManager,
-		GPUConstantBufferManager& constantBufferManager,
 		ShaderResourceInstanceDic& shaderResourceInstances,
 		castl::vector<PassRWState>& passRWStates,
 		castl::vector<PassRWState>& computePassRWStates,
@@ -595,6 +613,7 @@ namespace graphics_backend
 			for (auto pair : passLocalBindingInstances)
 			{
 				auto resourceBindingInstance = pair.second;
+				resourceBindingInstance->ActivateConstants(passStages);
 				resourceBindingInstance->IterateResourceUsages(
 					[&](GPUResourceBindingInstance::ImageBindingElement const& imageInfo)
 				{
@@ -617,7 +636,6 @@ namespace graphics_backend
 			}
 		};
 		//遍历所有Pass的shader，对每种shader和shaderstruct组合创建GPUResourceBindingInstance
-		//shaderstruct中的constant资源会注册进m_ConstantBufferManager
 		CA_ASSERT_BREAK(passRWStates.size() == owningGraph.GetRenderPasses().size(), "Raster Pass RW State Size Incompatible");
 		for (size_t passID = 0; passID < owningGraph.GetRenderPasses().size(); ++passID)
 		{
@@ -789,19 +807,6 @@ namespace graphics_backend
 					, EGPUQueueType::eDirect);
 			}
 		}
-		shaderResourceInstances.for_each([&](ShaderResourceSet const& resourceSet
-			, castl::shared_ptr<GPUResourceBindingInstance>& resourceInstance)
-		{
-			resourceInstance->IterateResourceUsages([&](auto const& imageInfo) {},
-				[&](auto const& bufferInfo) {},
-				[&](GPUResourceBindingInstance::CBufferBindingElement const& cbufferInfo)
-			{
-				constantBufferManager.GetConstantBufferHandle(cbufferInfo.pCBufferStruct);
-			});
-		});
-
-		//将m_ConstantBufferManager中的constant buffer资源注册到m_LocalResourceManager中
-		constantBufferManager.BuildResources(resourceManager);
 		//将图中的资源注册到m_LocalResourceManager中
 		owningGraph.GetBufferManager().Foreach([&](ResourceHandleKeyData const& handleKey
 			, auto& desc)
@@ -827,10 +832,17 @@ namespace graphics_backend
 #endif
 	struct CBufferInitializeBarriers
 	{
-		castl::vector<castl::pair<BufferHandle, D3D12ConstantSource const*>> cbufferData;
-		void AddCBuffer(BufferHandle const& bufferHandle, D3D12ConstantSource const* shaderStruct)
+		struct Copy
 		{
-			cbufferData.push_back(castl::make_pair(bufferHandle, shaderStruct));
+			BufferHandle page;
+			uint64_t offset;
+			D3D12ConstantSource const* source;
+		};
+		castl::vector<Copy> cbufferData;
+
+		void AddCBuffer(BufferHandle const& page, uint64_t offset, D3D12ConstantSource const* source)
+		{
+			cbufferData.push_back({page, offset, source});
 		}
 
 		bool AnyBarrier() const
@@ -844,9 +856,12 @@ namespace graphics_backend
 			, castl::vector<D3D12_BUFFER_BARRIER>& afterBarriers) const
 		{
 			//CBuffer Barriers
-			for (auto& cbufferData : cbufferData)
+			for (auto const& copy : cbufferData)
 			{
-				BufferHandle const& bufferHandle = cbufferData.first;
+				// Each page starts at zero and all its slices have the same acquisition.
+				// Only its first slice owns the two whole-resource transitions.
+				if (copy.offset) continue;
+				BufferHandle const& bufferHandle = copy.page;
 				ID3D12Resource* targetBuffer = resourceManager.GetBufferD3D12Resource(bufferHandle);
 
 				D3D12_BUFFER_BARRIER beforeBarrier{};
@@ -877,35 +892,56 @@ namespace graphics_backend
 			, D3D12GraphLocalResourceManager& resourceManager) const
 		{
 			//CBuffer Barriers
-			for (auto& cbufferData : cbufferData)
+			for (auto const& copy : cbufferData)
 			{
-				BufferHandle const& bufferHandle = cbufferData.first;
-				ID3D12Resource* targetBuffer = resourceManager.GetBufferD3D12Resource(bufferHandle);
-
-				D3D12ConstantSource const* pStruct = cbufferData.second;
-				auto const size = pStruct->GetCBufferSize();
-				auto const destination = ResolveBytes(BoundRange(bufferHandle, targetBuffer), targetBuffer, 0, size);
-				ID3D12Resource* stagingBuffer = linearMemoryManager.AllocUploadStagingBuffer(size);
-				if (!stagingBuffer || stagingBuffer->GetDesc().Width < size)
+				auto const size = copy.source->GetCBufferSize();
+				auto* target = resourceManager.GetBufferD3D12Resource(copy.page);
+				auto const destination = ResolveBytes(BoundRange(copy.page, target), target, copy.offset, size);
+				LinearMemoryManager::UploadRange upload{};
+#ifdef CA_SHADER_LIFETIME_PROBES
+				if (constant_probe::exclusive)
+					upload = {linearMemoryManager.AllocUploadStagingBuffer(size), 0, size};
+				else
+#endif
+					upload = linearMemoryManager.ReserveConstantUpload(size);
+				if (!upload.resource || size != upload.size)
 					throw BufferUploadRecordingError("Could not allocate constant buffer staging memory");
-				UINT8* mappedStagingData = nullptr;
-				ThrowIfFailed(stagingBuffer->Map(0, nullptr, reinterpret_cast<void**>(&mappedStagingData)));
+				auto const width = upload.resource->GetDesc().Width;
+				if (upload.offset > width || size > width - upload.offset || upload.offset + size > SIZE_MAX)
+					throw BufferUploadRecordingError("Constant staging range exceeds page");
+
+				D3D12_RANGE const empty{0, 0};
+				D3D12_RANGE const written{SIZE_T(upload.offset), SIZE_T(upload.offset + size)};
+				void* mapped = nullptr;
+#ifdef CA_SHADER_LIFETIME_PROBES
+				if (constant_probe::failMap.exchange(false))
+				{
+					GS_EVENT("cfault stage=2");
+					ThrowIfFailed(E_FAIL);
+				}
+#endif
+				ThrowIfFailed(upload.resource->Map(0, &empty, &mapped));
 				try
 				{
-					if (!mappedStagingData)
-						throw BufferUploadRecordingError("Could not map constant buffer staging memory");
-					pStruct->Upload({ mappedStagingData, size });
+					if (!mapped) throw BufferUploadRecordingError("Could not map constant buffer staging memory");
+					copy.source->Upload({static_cast<unsigned char*>(mapped) + written.Begin, SIZE_T(size)});
 				}
 				catch (...)
 				{
-					stagingBuffer->Unmap(0, nullptr);
+					upload.resource->Unmap(0, &written);
 					throw;
 				}
-				stagingBuffer->Unmap(0, nullptr);
-				pCommandList->CopyBufferRegion(targetBuffer, destination, stagingBuffer, 0, size);
-				GS_BIND(pCommandList, resourceManager, bufferHandle, targetBuffer, EResourceUsage::eCopy, true, 0, size);
+				upload.resource->Unmap(0, &written);
+				GS_EVENT("cbmap snap=%llu src=%llu begin=%llu end=%llu",
+					gs_trace::id(copy.source), gs_trace::id(upload.resource), gs_trace::id(written.Begin), gs_trace::id(written.End));
+				pCommandList->CopyBufferRegion(target, destination, upload.resource, upload.offset, size);
+				GS_BIND(pCommandList, resourceManager, copy.page, target, EResourceUsage::eCopy, true, destination, size);
 #ifdef CA_SHADER_LIFETIME_PROBES
-				alias_probe::Record(pCommandList, "ccopy", targetBuffer);
+				GS_EVENT("cbcopy cmd=%llu batch=%u snap=%llu src=%llu offset=%llu res=%llu dst=%llu size=%llu width=%llu base=%llu",
+					gs_trace::id(pCommandList), traceBatch, gs_trace::id(copy.source), gs_trace::id(upload.resource),
+					gs_trace::id(upload.offset), gs_trace::id(target), gs_trace::id(destination), gs_trace::id(size),
+					gs_trace::id(target->GetDesc().Width), gs_trace::id(target->GetGPUVirtualAddress()));
+				alias_probe::Record(pCommandList, "ccopy", target, copy.source, destination, size);
 				if (alias_probe::Mode("record")) throw BufferUploadRecordingError("Injected alias recording failure");
 #endif
 			}
@@ -2107,7 +2143,9 @@ namespace graphics_backend
 			int initialBatchID = cbufferUsage.lifeTime.head();
 			auto& initialBatch = executionBatchs[initialBatchID];
 
-			initialBatch.GetCBufferBarriers(cbufferUsage.queueTypes).AddCBuffer(constantBufferManager.GetConstantBufferHandle(pStruct), pStruct);
+			initialBatch.GetCBufferBarriers(cbufferUsage.queueTypes).AddCBuffer(
+				constantBufferManager.GetConstantBufferHandle(pStruct),
+				constantBufferManager.GetConstantBufferOffset(pStruct), pStruct);
 			if (cbufferUsage.queueTypes.BitCount() > 1)
 			{
 				initialBatch.aquireBarriersEmitFenceQueues |= EGPUQueueType::eDirect;
@@ -2740,7 +2778,8 @@ namespace graphics_backend
 						{
 							pCommand->SetGraphicsRootDescriptorTable(resourceHeapID
 								, batchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle());
-							GS_SHADER_BIND(pCommand, resourceManager, *batchData.pResourceBindingInstance);
+							GS_SHADER_BIND(pCommand, resourceManager, *batchData.pResourceBindingInstance,
+								EShaderTypeFlags(EShaderTypeMask::eAllVertex) | EShaderTypeMask::eFrag);
 						}
 						if (hasSamplerHeap)
 						{
@@ -2877,7 +2916,7 @@ namespace graphics_backend
 								, dispatchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle());
 							GS_EVENT("descriptor cmd=%llu table=%llu",
 								gs_trace::id(pCommand), gs_trace::id(dispatchData.pResourceBindingInstance->GetBindingInfo().descriptorAllocation.GPUHandle().ptr));
-							GS_SHADER_BIND(pCommand, resourceManager, *dispatchData.pResourceBindingInstance);
+							GS_SHADER_BIND(pCommand, resourceManager, *dispatchData.pResourceBindingInstance, EShaderTypeMask::eComp);
 						}
 						if (hasSamplerHeap)
 						{
@@ -2891,6 +2930,10 @@ namespace graphics_backend
 #ifdef CA_SHADER_LIFETIME_PROBES
 					if (buffer_audit::Get().run)
 						buffer_audit::Get().Record({gs_trace::execution.load(), gs_trace::id(pCommand), 0, 0, 0});
+					if (!alias_probe::mode.empty())
+						for (auto const& cb : dispatchData.pResourceBindingInstance->GetBindingInfo().cbufferBindings)
+							if ((cb.usingStages & EShaderTypeMask::eComp) != 0)
+								alias_probe::Record(pCommand, "cbread", nullptr, cb.pCBufferStruct);
 					alias_probe::Record(pCommand, "dispatch");
 #endif
 				}
@@ -3298,7 +3341,6 @@ namespace graphics_backend
 			Prepare(owningGraph
 				, GetApp()
 				, m_LocalResourceManager
-				, m_ConstantBufferManager
 				, m_ShaderResourceInstances
 				, passRWStates, computePassRWStates, transferPassRWStates, finalizePassRWStates
 				, rasterPassGPUDataList

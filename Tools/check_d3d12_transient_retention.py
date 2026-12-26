@@ -35,7 +35,7 @@ def configuration(exe, case, mode, run):
     if mode == "detail":
         env.update(CASCADED_GPU_MEMORY_REPORT="memory.json", CASCADED_GPU_MEMORY_STATS="1")
     return dict(
-        schema=1, poolFormat=2,
+        schema=1, poolFormat=2, uploadPacking=1,
         backend="d3d12",
         test=TEST,
         run=run,
@@ -85,11 +85,13 @@ def phases(case, verify):
     yield "end"
 
 
-def check_run(folder, case, mode, legacy=False):
+def check_run(folder, case, mode, legacy=False, exclusive=False):
     detail = mode == "detail"
     c, report, samples, log = gm.inputs(folder, snapshots=detail)
     require((folder / "memory.json").is_file() == detail, "unexpected snapshot mode")
     expected = configuration(c["command"][0], case, mode, c["run"])
+    if legacy or exclusive:
+        del expected["uploadPacking"]
     if legacy:
         del expected["poolFormat"]
         require(all(not {"poolFormat", "persistentPages", "bufferGeneration", "bufferPooling"}.intersection(s)
@@ -99,7 +101,7 @@ def check_run(folder, case, mode, legacy=False):
         c == expected
         and type(c["exit"]) is int
         and re.fullmatch("[a-f0-9]{32}", c["run"]),
-        "configuration or exit (pre-pool GM-08B archives require --offline --legacy-format)",
+        "configuration or exit (historical captures require --offline and --legacy-format or --exclusive-format)",
     )
     return c, report, samples, log
 
@@ -229,10 +231,14 @@ def inventory(s, held):
         total(BLOCK, cy["aliasAllocations"], cy["aliasBytes"])
         total(BINDING, cy["aliasBindings"], 0)
         total(PAGE, ctx["pages"], ctx["capacity"])
-        total(TEMP, cy["temporaryRequests"], cy["temporaryBytes"])
         own = [domain[f"slot-{slot}", k] for k in ("local", "non-local")]
+        # A logical upload range can share its backing allocation. Read the
+        # physical inventory from D3D12MA, then reconcile it with the ledger.
+        temporary = Sum(own, "allocations") - ctx["pages"]
+        total(TEMP, temporary, cy["temporaryBytes"])
         require(
-            Sum(own, "allocations") == ctx["pages"] + cy["temporaryRequests"]
+            0 <= temporary <= cy["temporaryRequests"]
+            and bool(temporary) == bool(cy["temporaryRequests"]) == bool(cy["temporaryBytes"])
             and Sum(own, "allocated") == ctx["capacity"] + cy["temporaryBytes"],
             f"{phase} slot {slot} staging reconciliation",
         )
@@ -302,7 +308,7 @@ def turnover(a, b):
     return slot, old, new
 
 
-def shape(cy, kind, phase):
+def shape(cy, kind, phase, packed, submitted, previous, slot):
     count = WORDS[kind]
     require(
         cy["aliasUnknown"] == cy["aliasUnreferenced"] == cy["aliasReusedBindings"] == 0,
@@ -311,6 +317,28 @@ def shape(cy, kind, phase):
     require(
         cy["requests"] == (3 if count else 1) and cy["payload"] == (EXTENT + count + int(bool(count))) * 4,
         phase + " upload payload",
+    )
+    # The output sentinel and (large only) input are separate oversize uploads.
+    # The small input and the reflected increment fit in one retained page.
+    page = 65536
+    oversize = [n * 4 for n in (EXTENT, count) if n * 4 > page]
+    resident_input = count * 4 if count * 4 <= page else 0
+    constant = (4 if packed else page) if count else 0
+    occupied = constant + resident_input
+    pages = (occupied + page - 1) // page
+    cached = contexts(previous)[slot]["pages"]
+    require(
+        cy["pagesUsed"] == pages and cy["occupied"] == occupied
+        and cy["reusedPages"] == min(cached, pages)
+        and cy["createdPages"] == max(0, pages - cached)
+        and contexts(submitted)[slot]["pages"] == max(cached, pages),
+        phase + " resident upload ranges",
+    )
+    require(
+        cy["temporaryRequests"] == len(oversize) and cy["temporaryRequested"] == sum(oversize)
+        and cy["temporaryBytes"] >= sum(oversize)
+        and Sum(submitted["domains"], "allocations", allocator=f"slot-{slot}") == max(cached, pages) + len(oversize),
+        phase + " oversize upload ranges",
     )
     require(
         cy["aliasBindings"] == (2 if count else 0)
@@ -332,7 +360,7 @@ def main_heap(s):
     return next(d for d in s["domains"] if d["allocator"] == "main" and d["domain"] == "local")
 
 
-def reconcile(case, samples, timeline):
+def reconcile(case, samples, timeline, packed):
     by_phase = {s["phase"]: s for s in samples}
     ready = by_phase["ready"]
     cap = main_heap(ready)["capacity"]
@@ -394,7 +422,7 @@ def reconcile(case, samples, timeline):
             by_phase[tag + "." + p] for p in ("submitted", "released", "completed")
         ]
         slot, old, new = turnover(prior, submitted)
-        current = shape(new, kind, tag)
+        current = shape(new, kind, tag, packed, submitted, prior, slot)
         key = kind if kind != "sweep" else "zero"
         require(shapes.setdefault(key, current) == current, tag + " shape changed")
         require(slot not in cohort, tag + " repeated slot in cohort")
@@ -470,7 +498,7 @@ def evaluate(case, mode, raw):
         require(not samples, "unexpected detailed data in content run")
         return timeline, None
     gm.check_samples(c, samples, phases=list(phases(case, False)))
-    return timeline, reconcile(case, samples, timeline)
+    return timeline, reconcile(case, samples, timeline, "uploadPacking" in c)
 
 
 def controls(detail, verify):
@@ -585,6 +613,15 @@ def controls(detail, verify):
         latest["temporaryBytes"] += 1
 
     reject("contradictory upload bytes", "inconsistent temporary bytes", bad_temporary)
+    if "uploadPacking" in detail[0]:
+        def corrupt_staging(field, value):
+            def change(_, s):
+                latest = max(s["5.small.submitted"]["contexts"], key=lambda x: x["current"]["sequence"])
+                latest["current"][field] = value
+            return change
+
+        reject("constant page padding", "resident upload ranges", corrupt_staging("occupied", 65536))
+        reject("duplicated overflow request", "oversize upload ranges", corrupt_staging("temporaryRequests", 2))
     reject(
         "impossible free range",
         "impossible free range maximum",
@@ -593,7 +630,7 @@ def controls(detail, verify):
     return rejected
 
 
-def summarize(root, legacy=False):
+def summarize(root, legacy=False, exclusive=False):
     build = gm.read(root / "build.json")
     names = {c + "-" + m for c in CASES for m in MODES}
     require(
@@ -619,7 +656,7 @@ def summarize(root, legacy=False):
             name = case + "-" + mode
             folder = root / name
             print("checking", name, flush=True)
-            records[mode] = check_run(folder, case, mode, legacy)
+            records[mode] = check_run(folder, case, mode, legacy, exclusive)
             run = records[mode][0]["run"]
             require(run not in runs, name + " reused run")
             runs.add(run)
@@ -652,14 +689,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--legacy-format", action="store_true", help="read historical pre-pool GM-08B records only")
+    historical = parser.add_mutually_exclusive_group()
+    historical.add_argument("--legacy-format", action="store_true", help="read historical pre-pool GM-08B records only")
+    historical.add_argument("--exclusive-format", action="store_true", help="read post-pool, pre-GM-10C records only")
     args = parser.parse_args()
-    if args.legacy_format and not args.offline:
-        parser.error("--legacy-format requires --offline")
+    if (args.legacy_format or args.exclusive_format) and not args.offline:
+        parser.error("historical formats require --offline")
     root = args.results
     if not args.offline:
         collect(root)
-    report = summarize(root, args.legacy_format)
+    report = summarize(root, args.legacy_format, args.exclusive_format)
     dest = root / "retention.json"
     if args.offline and dest.exists():
         require(report == gm.read(dest), "inconsistent retention summary")

@@ -30,7 +30,7 @@ class Budget:
         self.started = time.monotonic()
         self.count = 0
         gs.manifest(root)
-        self.info = dict(schema=1, fixture=1, mode=mode, limits=LIMITS, host=platform.platform(),
+        self.info = dict(schema=2, fixture=1, mode=mode, limits=LIMITS, host=platform.platform(),
                          shader=gs.sha(SHADER), build=gs.read(root/"build.json"))
         gs.write(root/"config.json", self.info)
         require("CA_SHADER_LIFETIME_PROBES:BOOL=ON" in self.info["build"]["config"], "probe build required")
@@ -130,7 +130,7 @@ def classify(exc, folder):
     return "runner"
 
 
-def inspect_case(p, api, folder, data, events, expected, inject=None):
+def inspect_case(p, api, folder, data, events, expected, inject=None, *, schema=2):
     is_small = p["kind"] == "words"
     actual = evidence.readings(p, data) if is_small else alias.actual(p, folder, data)
     result = dict(raw=digest(actual), calibration=inject)
@@ -159,7 +159,11 @@ def inspect_case(p, api, folder, data, events, expected, inject=None):
             result["condition"] = condition(p, events, dict(physical=[vars(r) for r in regions]), routing)
             handoffs.topology(p["shape"], p["layout"], regions)
             result["topology"] = True
-            proof = alias.verify(p, data, events, api)
+            require(schema in (1, 2), "unknown replay evidence schema")
+            if api == "d3d12" and schema == 1:
+                require(not any(e["tag"] in ("cbview", "cbcopy", "cbread", "cbmap", "cstage")
+                                for e in events), "constant slices in old trace")
+            proof = alias.verify(p, data, events, api, pre_constants=schema == 1)
         result["proof"] = proof
         if inject == "wait":
             # Remove only in a derived timeline, after proving the actual
@@ -175,7 +179,7 @@ def inspect_case(p, api, folder, data, events, expected, inject=None):
             damaged = [e for e in events if e not in cut]
             require(cut and not gs.Timeline(damaged, api).before(old, target), "no independent edge to remove")
             result["removed"] = cut
-            rejected = inspect_case(p, api, folder, data, damaged, expected)
+            rejected = inspect_case(p, api, folder, data, damaged, expected, schema=schema)
             require(rejected.get("signature", [])[:4] == ["dependency", "B", "C", "join"]
                     and rejected["condition"] == result["condition"], "unexpected lost-wait rejection")
             result.update(diagnostic=rejected["diagnostic"], signature=rejected["signature"])
@@ -217,9 +221,15 @@ def run_case(budget, path, p, api, inject=None, until=None):
     return result
 
 
+def evidence_schema(meta):
+    require(type(meta.get("schema")) is int and meta["schema"] in (1, 2), "unknown replay evidence schema")
+    return meta["schema"]
+
+
 def offline(path):
     p = gs.read(path/"program.json")
     env = gs.read(path/"environment.json")
+    evidence_schema(env)
     api = env["api"]
     expected = reference(p)
     require(gs.read(path/"expected.json") == (expected if p["kind"] == "words" else digest(expected)),
@@ -236,7 +246,7 @@ def offline(path):
         require(stored["status"] == "failed" and stored["signature"] ==
                 [classify(meta.get("error", str(exc)), path/"gpu")], "unexpected process failure")
         return stored
-    result = inspect_case(p, api, path/"gpu", data, events, expected, env["calibration"])
+    result = inspect_case(p, api, path/"gpu", data, events, expected, env["calibration"], schema=env["schema"])
     require(result == stored, f"changed evidence in {path}")
     return result
 
@@ -419,7 +429,7 @@ def check_relocation(path, api, missing):
             e["q"] = 3-e["q"]
 
     def check(rows):
-        return inspect_case(p, api, path/"gpu", data, rows, expected)
+        return inspect_case(p, api, path/"gpu", data, rows, expected, schema=gs.read(path/"environment.json")["schema"])
 
     moved = check(shifted)
     require(moved["diagnostic"] != missing["diagnostic"] and
@@ -527,6 +537,10 @@ def calibrate(budget):
 
 def verify_matrix(root):
     meta = gs.read(root/"config.json")
+    schema = evidence_schema(meta)
+    for group in ("cases", "replays", "controls"):
+        for path in (root/group).rglob("environment.json"):
+            require(evidence_schema(gs.read(path)) == schema, f"mixed evidence schemas in {path}")
     seeds = gs.read(root/"inputs.json")["seeds"]
     fixed = meta["mode"] == "fixed"
     require((not fixed or seeds == SEEDS) and 0 < len(seeds) <= 8 and len(set(seeds)) == len(seeds), "seed set")

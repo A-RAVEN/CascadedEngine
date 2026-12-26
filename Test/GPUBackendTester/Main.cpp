@@ -15059,6 +15059,7 @@ namespace
 #include "TransientRetentionTest.inc"
 #include "GraphAllocationTest.inc"
 #include "GraphBlocksTest.inc"
+#include "GraphConstantsTest.inc"
 #include "UploadPageRangesTest.inc"
 #include "ImageUploadFailureTest.inc"
 
@@ -25515,7 +25516,8 @@ int main(int argc, char* argv[])
         ctx.assetPath = (work / "assets").string();
         std::filesystem::create_directories(ctx.assetPath);
     }
-    bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
+    bool const syncFixture = testName == "TestGraphAllocation" || testName == "TestGraphConstants" ||
+        testName == "TestTransientRetention" || testName == "TestSyncQueues" ||
         testName == "TestSyncLifetime" || testName == "TestSyncAlias" || testName == "TestVulkanLocalChain" ||
         testName == "TestSyncReplay" || testName == "TestPhysicalBuffers";
     if ((testName == "TestPersistentBuffers" && EnvTextA("CASCADED_PERSISTENT_MODE") == "verify")
@@ -25544,6 +25546,8 @@ int main(int argc, char* argv[])
         if (testName == "TestGraphAllocation")
             std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels/TestGraphImage.slang",
                 shaders / "TestGraphImage.slang", std::filesystem::copy_options::overwrite_existing);
+        if (testName == "TestGraphConstants")
+            graph_constants_test::PrepareShaders(rootPath / "Test/Fixtures/GraphKernels/TestGraphConstants.slang.in", shaders);
         if (testName == "TestGraphBlocks")
             for (auto file : {"TestBlockWrite.slang", "TestBlockRead.slang"})
                 std::filesystem::copy_file(rootPath / "Test/Fixtures/GraphKernels" / file, shaders / file,

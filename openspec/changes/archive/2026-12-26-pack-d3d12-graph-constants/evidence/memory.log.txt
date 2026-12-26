@@ -1,0 +1,12 @@
+19:00:50 E:\Projects\CascadedEngine\out\gm10\c\memory\d3d12-TestGraphTransfers-off
+d3d12-TestGraphTransfers-off OK 4 samples, median 800 ns
+19:00:51 E:\Projects\CascadedEngine\out\gm10\c\memory\d3d12-TestGraphTransfers-on
+d3d12-TestGraphTransfers-on OK 4 samples, median 23300 ns
+19:00:53 E:\Projects\CascadedEngine\out\gm10\c\memory\d3d12-TestDeferredGraphTransfers-off
+d3d12-TestDeferredGraphTransfers-off OK 7 samples, median 1000 ns
+19:00:54 E:\Projects\CascadedEngine\out\gm10\c\memory\d3d12-TestDeferredGraphTransfers-on
+d3d12-TestDeferredGraphTransfers-on OK 7 samples, median 32000 ns
+19:00:56 E:\Projects\CascadedEngine\out\gm10\c\memory\d3d12-TestOrdinaryGraphRetirement-off
+d3d12-TestOrdinaryGraphRetirement-off OK 6 samples, median 1600 ns
+19:00:57 E:\Projects\CascadedEngine\out\gm10\c\memory\d3d12-TestOrdinaryGraphRetirement-on
+d3d12-TestOrdinaryGraphRetirement-on OK 6 samples, median 26000 ns

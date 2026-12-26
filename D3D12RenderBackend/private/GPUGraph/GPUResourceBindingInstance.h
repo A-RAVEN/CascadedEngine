@@ -12,18 +12,50 @@
 /// </summary>
 namespace graphics_backend
 {
+#ifdef CA_SHADER_LIFETIME_PROBES
+	namespace constant_probe { extern bool exclusive; }
+#endif
+
+	namespace graph_alias
+	{
+		inline EGPUQueueType AcquisitionQueue(EGPUQueueTypeFlags queues)
+		{
+			return queues == EGPUQueueType::eCompute ? EGPUQueueType::eCompute : EGPUQueueType::eDirect;
+		}
+	}
+
 	class GPUConstantBufferManager : public D3D12SubobjectBase
 	{
 	public:
+		struct Page
+		{
+			BufferHandle handle;
+			uint32_t first, last;
+			EGPUQueueType acquire;
+			uint32_t bytes = 0;
+		};
+		struct Slice
+		{
+			size_t page;
+			BufferRange range;
+		};
 		GPUConstantBufferManager(RenderBackend_D3D12* app) : D3D12SubobjectBase(app) {}
-		BufferHandle GetConstantBufferHandle(D3D12ConstantSource const* pShaderStruct);
-		void BuildResources(D3D12GraphLocalResourceManager& resourceManager);
-		void IterateResources(castl::function<void(D3D12ConstantSource const*, BufferHandle const&)> callback);
+		void Plan(castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& lifetimes);
+		auto const& Pages() const { return m_Pages; }
+		Slice const& GetSlice(D3D12ConstantSource const* source) const;
+		BufferHandle const& GetConstantBufferHandle(D3D12ConstantSource const* source) const
+		{
+			return m_Pages[GetSlice(source).page].handle;
+		}
+		uint64_t GetConstantBufferOffset(D3D12ConstantSource const* source) const
+		{
+			return GetSlice(source).range.base;
+		}
 		void Clear();
 	private:
-		castl::shared_dic<D3D12ConstantSource const*, BufferHandle> m_ConstantBufferHandles;
+		std::vector<Page> m_Pages;
+		castl::unordered_map<D3D12ConstantSource const*, Slice> m_Slices;
 	};
-
 
 	struct ShaderResourceSet
 	{
@@ -70,6 +102,7 @@ namespace graphics_backend
 			CBufferBindingInfo bindingInfo;
 			std::unique_ptr<D3D12ConstantSource> snapshot;
 			D3D12ConstantSource const* pCBufferStruct;
+			bool active = false;
 			EShaderTypeFlags usingStages;
 		};
 
@@ -103,8 +136,7 @@ namespace graphics_backend
 		GPUResourceBindingInstance(RenderBackend_D3D12* app) : D3D12SubobjectBase(app) {}
 		void Init(ShaderResourceSet const& resourceSet);
 		void Release();
-		void BuildResources(GPUGraph const& gpuGraph, D3D12GraphLocalResourceManager& resourceManager
-			, GPUConstantBufferManager& cbufferManager);
+		void ActivateConstants(EShaderTypeFlags passStages);
 		void IterateResourceUsages(castl::function<void(ImageBindingElement const&)>const& imageCallback
 			, castl::function<void(BufferBindingElement const&)>const& bufferCallback
 			, castl::function<void(CBufferBindingElement const&)>const& cbufferCallback) const;

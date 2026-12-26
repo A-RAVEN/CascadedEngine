@@ -1,5 +1,6 @@
 ﻿#include "MemoryManager.h"
 #include <cstring>
+#include "../../../Tools/GpuSyncTrace.h"
 #include <algorithm>
 #include <atomic>
 #include <D3D12Debug.h>
@@ -199,16 +200,22 @@ namespace graphics_backend
 
 	ID3D12Resource* LinearMemoryManager::AllocUploadStagingBuffer(uint64_t bytes, gpu_memory::Measurement payload)
 	{
-		return ReserveUpload(bytes, payload.value_or(bytes), true).resource;
+		return ReserveUpload(bytes, payload.value_or(bytes), UploadKind::Exclusive).resource;
 	}
 
-	LinearMemoryManager::UploadRange LinearMemoryManager::ReserveUpload(uint64_t bytes, uint64_t payload, bool exclusive)
+	LinearMemoryManager::UploadRange LinearMemoryManager::ReserveConstantUpload(uint64_t bytes)
+	{
+		return ReserveUpload(bytes, bytes, UploadKind::Constant);
+	}
+
+	LinearMemoryManager::UploadRange LinearMemoryManager::ReserveUpload(uint64_t bytes, uint64_t payload, UploadKind kind)
 	{
 		if (!bytes) ThrowIfFailed(E_INVALIDARG);
 		auto& memory = GetApp()->GetMemoryDiagnostics();
 		auto mutation = memory.Mutate();
-		// CopyBufferRegion addresses byte ranges. An exclusive footprint or
-		// constant consumes a whole page and cannot accept a later slice.
+		// CopyBufferRegion uses byte offsets, even when the destination CBV
+		// is aligned. Texture footprints still own their entire resource.
+		bool const exclusive = kind == UploadKind::Exclusive;
 		size_t page = m_BorrowedPages;
 		if (!exclusive && bytes <= PageBytes)
 		{
@@ -222,18 +229,57 @@ namespace graphics_backend
 		bool const temporary = bytes > PageBytes || page == MaxPages;
 		bool const firstUse = !temporary && page == m_BorrowedPages;
 		bool const createdPage = firstUse && page == m_UploadPages.size();
-		uint64_t const offset = (firstUse || temporary) ? 0 : m_Ends[page];
-		if (temporary || createdPage)
+		// The retained search is bounded by MaxPages. Overflow has no fixed
+		// page count, so use best fit instead of rescanning every old page.
+		bool const packedOverflow = temporary && kind == UploadKind::Constant && bytes <= PageBytes;
+		auto const tail = packedOverflow ? m_ConstantTails.lower_bound(bytes) : m_ConstantTails.end();
+		bool const reuseTail = tail != m_ConstantTails.end();
+		bool const created = createdPage || (temporary && !reuseTail);
+		uint64_t const capacity = temporary && !packedOverflow ? bytes : PageBytes;
+		uint64_t const offset = temporary ? (reuseTail ? PageBytes - tail->first : 0) :
+			(firstUse ? 0 : m_Ends[page]);
+		auto& pool = temporary ? m_Allocations : m_UploadPages;
+		auto const index = temporary ? (reuseTail ? tail->second : pool.size()) : page;
+		if (created)
 		{
 #ifdef CA_SHADER_LIFETIME_PROBES
-			if (!exclusive && uploadFault.Consume(1)) ThrowIfFailed(E_OUTOFMEMORY);
+			if (kind == UploadKind::Buffer && uploadFault.Consume(1)) ThrowIfFailed(E_OUTOFMEMORY);
+			if (kind == UploadKind::Constant)
+			{
+				static std::atomic_bool failOnce{[] {
+					auto const* fault = std::getenv("CA_CONSTANT_FAULT");
+					return fault && std::strcmp(fault, "create") == 0;
+				}()};
+				if (failOnce.exchange(false))
+				{
+					GS_EVENT("cfault stage=1");
+					ThrowIfFailed(E_OUTOFMEMORY);
+				}
+			}
 #endif
-			auto& pool = temporary ? m_Allocations : m_UploadPages;
-			pool.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(temporary ? bytes : PageBytes)));
+			pool.push_back(CreateUpload(CD3DX12_RESOURCE_DESC::Buffer(capacity)));
 		}
-		auto& allocation = temporary ? m_Allocations.back() : m_UploadPages[page];
+		auto& allocation = pool[index];
 		auto* resource = allocation ? allocation->GetResource() : nullptr;
 		if (!resource) ThrowIfFailed(E_FAIL);
+		if (packedOverflow)
+		{
+			auto const remaining = PageBytes - offset - bytes;
+			if (reuseTail)
+			{
+				auto node = m_ConstantTails.extract(tail);
+				if (remaining)
+				{
+					node.key() = remaining;
+					m_ConstantTails.insert(std::move(node));
+				}
+			}
+			else if (remaining)
+			{
+				try { m_ConstantTails.emplace(remaining, index); }
+				catch (...) { pool.pop_back(); throw; }
+			}
+		}
 		if (firstUse) ++m_BorrowedPages;
 		if (!temporary) m_Ends[page] = exclusive ? PageBytes : offset + bytes;
 		if (memory.Enabled())
@@ -244,7 +290,8 @@ namespace graphics_backend
 			{
 				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequests, 1);
 				d3d12_memory::Add(memory, m_MemoryCycle.temporaryRequested, bytes);
-				d3d12_memory::Add(memory, m_MemoryCycle.temporaryBytes, allocation->GetSize());
+				// Logical requests include every slice. Count physical pages once.
+				if (created) d3d12_memory::Add(memory, m_MemoryCycle.temporaryBytes, allocation->GetSize());
 			}
 			else
 			{
@@ -255,14 +302,14 @@ namespace graphics_backend
 					d3d12_memory::Add(memory, createdPage ? m_MemoryCycle.createdPages : m_MemoryCycle.reusedPages, 1);
 				}
 			}
-			if (temporary || createdPage)
+			if (created)
 			{
 				try
 				{
 					auto& receipts = temporary ? m_TemporaryReceipts : m_PageReceipts;
 					if (!receipts) receipts.emplace();
 					receipts->emplace_back(d3d12_memory::TrackAllocation(memory, *m_Allocator.Get(), *allocation.Get(),
-						D3D12_HEAP_TYPE_UPLOAD, gpu_memory::Purpose::Upload, temporary ? bytes : PageBytes,
+						D3D12_HEAP_TYPE_UPLOAD, gpu_memory::Purpose::Upload, capacity,
 						temporary ? "d3d12ma-slot-upload-temporary" : "d3d12ma-slot-upload-page"));
 				}
 				catch (...)
@@ -271,13 +318,16 @@ namespace graphics_backend
 				}
 			}
 		}
+		GS_EVENT("cstage res=%llu offset=%llu size=%llu capacity=%llu temporary=%u created=%u bytes=%llu",
+			gs_trace::id(resource), gs_trace::id(offset), gs_trace::id(bytes), gs_trace::id(resource->GetDesc().Width),
+			unsigned(temporary), unsigned(created), gs_trace::id(allocation->GetSize()));
 		return {resource, offset, bytes};
 	}
 
 	LinearMemoryManager::UploadRange LinearMemoryManager::StageBufferUpload(void const* source, uint64_t bytes)
 	{
 		if (!source || bytes > SIZE_MAX) ThrowIfFailed(E_INVALIDARG);
-		auto const range = ReserveUpload(bytes, bytes, false);
+		auto const range = ReserveUpload(bytes, bytes, UploadKind::Buffer);
 		auto const width = range.resource->GetDesc().Width;
 		if (range.offset > width || bytes > width - range.offset || range.offset > SIZE_MAX - bytes)
 			ThrowIfFailed(E_BOUNDS);
@@ -309,6 +359,7 @@ namespace graphics_backend
 	{
 		auto mutation = GetApp()->GetMemoryDiagnostics().Mutate();
 		m_BorrowedPages = 0;
+		m_ConstantTails.clear();
 		m_Allocations.clear();
 		if (m_TemporaryReceipts) m_TemporaryReceipts->clear();
 		m_MemoryCycle = {};

@@ -735,8 +735,7 @@ namespace graphics_backend
 		void AllocateAliasedResources(uint32_t resourceBatchCount
 			, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 			, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
-			, castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbufferLifetimes
-			, GPUConstantBufferManager& constantBufferManager, bool reuse
+			, GPUConstantBufferManager const& constantBufferManager, bool reuse
 		);
 		void CommitAliasedResources();
 		void DiscardUnboundPlacements();

@@ -110,7 +110,7 @@ def controls(shape, regions, segments):
     return checks
 
 
-def original_dx(root, offline):
+def original_dx(root, offline, pre_constants):
     def check(mode, stats):
         path = root / (mode if stats else mode+"-off")
         if not offline:
@@ -123,7 +123,7 @@ def original_dx(root, offline):
         lines = [line[line.index("[alias] "):] for line in raw.splitlines() if "[alias] " in line]
         require(lines == (path / "events.txt").read_text(encoding="utf8").splitlines() and
                 lines[-1] == f"[alias] PASS mode={mode}", "alias evidence")
-        return aliases.verify(lines, mode, stats)
+        return aliases.verify(lines, mode, stats, pre_constants=pre_constants)
     result = {}
     if not offline:
         root.mkdir()
@@ -380,6 +380,21 @@ def proof(t, old, entry, label, *, previous_write=None):
 
 
 def constant_history(t, regions, uses, entry):
+    from d3d12_constant_trace import verify_dispatch_constants
+    pages = verify_dispatch_constants(t, 2)
+    extras = []
+    for i, (bind, begin, last) in enumerate(pages):
+        name = f"cb{i}"
+        region = Region(name, *physical(bind), begin["batch"]-1, last["batch"]-1)
+        if any(overlap(r, region) for r in regions):
+            extras.append(region)
+            entry[name] = begin
+            uses[name] = bind, last, bind["res"]
+    return extras
+
+
+def old_constant_history(t, regions, uses, entry):
+    require(not select(t.events, "cbcopy"), "new trace in historical mode")
     """D3D can place per-dispatch constants between two natural temporary occupants."""
     extras = []
     for i, bind in enumerate(select(t.events, "bind", g=2, internal=1, usage=32)):
@@ -535,7 +550,7 @@ def vulkan_controls(t, data, shape, layout, shaders, regions, uses, entry, segme
     return checks
 
 
-def verify(data, events, api, shape, layout, *, reference=None, historical=None):
+def verify(data, events, api, shape, layout, *, reference=None, historical=None, pre_constants=False):
     t = Timeline(events, api)
     versioned = versioned_vulkan(t, reference, historical)
     if historical:
@@ -546,8 +561,14 @@ def verify(data, events, api, shape, layout, *, reference=None, historical=None)
     constants = []
     if versioned:
         constants = vulkan_constant_history(t, uses, entry)
-    elif api == "d3d12" and layout == "natural":
-        constants = constant_history(t, shaders, uses, entry)
+    elif api == "d3d12":
+        if pre_constants or historical:
+            if layout == "natural":
+                constants = old_constant_history(t, shaders, uses, entry)
+        else:
+            actual = constant_history(t, shaders, uses, entry)
+            if layout == "natural":
+                constants = actual
     regions = shaders + constants
     segments = history(regions) if constants else shader_segments
     paths = segment_paths(t, segments, uses, entry, versioned=versioned)
@@ -652,7 +673,8 @@ def attachments(events, metrics, negative=True):
             reject(lambda: attachments(changed, metrics, False), label)
     return dict(metrics=metrics, effective=[vars(r) for r in regions], overlaps=pairs)
 
-def suite(root, offline, refresh=False, *, historical=False):
+def suite(root, offline, refresh=False, *, historical=False, pre_constants=False):
+    require(not pre_constants or offline, "--pre-constants requires --offline")
     require(not historical or offline, "--historical requires --offline")
     if not offline:
         gs.manifest(root)
@@ -665,7 +687,7 @@ def suite(root, offline, refresh=False, *, historical=False):
                 key = f"{api}-{shape}-{layout}"
                 data, events = gs.evidence(root, key, api, "TestSyncAlias", offline,
                                            CASCADED_GS_SHAPE=shape, CASCADED_GS_LAYOUT=layout)
-                run = result[key] = verify(data, events, api, shape, layout, historical=historical)
+                run = result[key] = verify(data, events, api, shape, layout, historical=historical, pre_constants=pre_constants)
                 if control is None:
                     control = run["readbacks"]
                 require(control == run["readbacks"], "layout changed output")
@@ -678,7 +700,7 @@ def suite(root, offline, refresh=False, *, historical=False):
     data, events = gs.evidence(root, "split", "d3d12", "TestBufferSplit", offline)
     base.validate_split(events)
     require("rejected missing=1 resource=1 mask=1 intervening=1" in data, "split boundary controls")
-    result["original"] = original_dx(root/"legacy", offline)
+    result["original"] = original_dx(root/"legacy", offline, pre_constants or historical)
     if not offline or refresh:
         gs.write(root/"summary.json", result)
     print("24 layout graphs, two boundary regressions, 16+4 D3D12 alias cases verified")
@@ -688,7 +710,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--pre-constants", action="store_true", help="recheck pre-GM-10C D3D12 traces only")
     parser.add_argument("--historical", action="store_true", help="recheck old traces with the original predicates")
     parser.add_argument("--refresh-summary", action="store_true", help="write a new summary after rechecking saved traces")
     args = parser.parse_args()
-    suite(args.results, args.offline, args.refresh_summary, historical=args.historical)
+    suite(args.results, args.offline, args.refresh_summary, historical=args.historical, pre_constants=args.pre_constants)

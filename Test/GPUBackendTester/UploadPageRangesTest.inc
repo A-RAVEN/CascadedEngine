@@ -99,7 +99,7 @@
 			}
 
 			static uint64_t CheckAllocation(gpu_memory::Snapshot const& snapshot, gpu_memory::Context const& context,
-				std::string const& label)
+				uint64_t temporaryAllocations, std::string const& label)
 			{
 				uint64_t allocations = 0, bytes = 0;
 				auto const allocator = "slot-" + std::to_string(context.slot);
@@ -109,7 +109,7 @@
 					allocations += domain.allocations;
 					bytes += domain.allocated;
 				}
-				Require(allocations == context.pages + context.current.temporaryRequests &&
+				Require(allocations == context.pages + temporaryAllocations &&
 					bytes == context.capacity + context.temporaryBytes, label + " slot allocator footprint mismatch");
 				return bytes;
 			}
@@ -208,14 +208,17 @@
 				Require(context.pages == prior.pages + cycle.createdPages && context.pages >= expected.pages &&
 					context.pages <= PageLimit && context.capacity == context.pages * PageBytes &&
 					context.temporaryBytes == cycle.temporaryBytes, label + " slot retention mismatch");
-				observed.allocationBytes = CheckAllocation(submitted, context, label);
+				// Exhaustion and oversize each have one dedicated overflow write.
+				// Don't infer physical allocations from the number of logical ranges.
+				auto const temporaryAllocations = uint64_t(expected.temporaryRequested != 0);
+				observed.allocationBytes = CheckAllocation(submitted, context, temporaryAllocations, label);
 
 				Complete(result, label);
 				auto const completed = Sample(label + ".completed");
 				auto const& retained = FindSlot(completed, context.slot);
 				Require(retained.state == "completed" && retained.current.sequence == cycle.sequence &&
 					retained.pages == context.pages && retained.temporaryBytes == context.temporaryBytes &&
-					CheckAllocation(completed, retained, label) == observed.allocationBytes,
+					CheckAllocation(completed, retained, temporaryAllocations, label) == observed.allocationBytes,
 					label + " upload allocations changed before the completed slot was reacquired");
 				return observed;
 			}
@@ -320,7 +323,9 @@
 				.Dispatch(ComputeDispatch::Create({ CAPATH("Shaders/Test/TestComputeVertexBuffer") }, 1, 1, 1)
 					.SetParam(CANAME("computeParams"), params)));
 			writes.Add(target, 7, 23, 82, true);
-			test.Run(writes, {4, texels.size() + constantBytes + 34, 2 * PageBytes + 34, 3}, "mixed");
+			auto const rangedBytes = constantBytes + 11 + 23;
+			auto const rangedPages = (rangedBytes + PageBytes - 1) / PageBytes;
+			test.Run(writes, {4, texels.size() + rangedBytes, PageBytes + rangedBytes, 1 + rangedPages}, "mixed");
 			check(target, "mixed buffer");
 			test.CheckBytes(image, texels, "mixed texture");
 			verified += texels.size();

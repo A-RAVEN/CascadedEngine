@@ -43,13 +43,15 @@ namespace alias_probe
 				e.before+1, e.after+1, e.begin, e.end);
 	}
 
-	static void Record(ID3D12GraphicsCommandList7* cmd, char const* op, ID3D12Resource* resource = nullptr)
+	static void Record(ID3D12GraphicsCommandList7* cmd, char const* op, ID3D12Resource* resource = nullptr,
+		D3D12ConstantSource const* source = nullptr, uint64_t offset = 0, uint64_t size = 0)
 	{
 		if (mode.empty()) return;
 		unsigned id = 0;
 		for (size_t i = 0; i < bindings.size(); ++i)
 			if (resource == bindings[i].resource) id = unsigned(i+1);
-		printf("[alias] op list=%u batch=%u action=%s id=%u\n", List(cmd), batch, op, id);
+		printf("[alias] op list=%u batch=%u action=%s id=%u snap=%llu offset=%llu size=%llu\n",
+			List(cmd), batch, op, id, gs_trace::id(source), offset, size);
 	}
 
 	static void Queue(EGPUQueueType type, char const* op, uint64_t value, unsigned list = 0)

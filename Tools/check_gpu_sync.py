@@ -180,7 +180,8 @@ def retirement(data, events, api):
     return dict(pending=count-1, snapshots=12, cleanup=["early", "watchdog", "pressure"])
 
 
-def suite(root, normal=False, offline=False):
+def suite(root, normal=False, offline=False, pre_constants=False):
+    require(not pre_constants or offline, "--pre-constants requires --offline")
     if not offline:
         gs.manifest(root)
         if not normal:
@@ -225,7 +226,7 @@ def suite(root, normal=False, offline=False):
             record["split"] = "gap, adjacent, mismatched endpoint"
             data, rows = case("forward", "TestGraphAlias", True, CASCADED_ALIAS_CASE="forward")
             record["alias"] = aliases.verify([s[s.index("[alias] "):] for s in data.splitlines() if "[alias] " in s],
-                                             "forward", True)
+                                             "forward", True, pre_constants=pre_constants)
             t = Timeline(rows, api)
             uploads = select(rows, "bind", internal=1, write=1)
             old = one([x for x in uploads if x["size"] == 262144], "alias producer")
@@ -243,5 +244,6 @@ if __name__ == "__main__":
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--normal", action="store_true")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--pre-constants", action="store_true")
     args = parser.parse_args()
-    suite(args.results, args.normal, args.offline)
+    suite(args.results, args.normal, args.offline, args.pre_constants)

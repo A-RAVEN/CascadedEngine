@@ -39,7 +39,7 @@ def run(exe, folder, name, stats):
             (folder / 'config.json').write_text(json.dumps(config, indent=2), encoding='utf8')
 
 
-def verify(rows, mode, stats):
+def verify(rows, mode, stats, *, pre_constants=False):
     events = []
     for line in rows:
         _, tag, *payload = line.split()
@@ -117,7 +117,8 @@ def verify(rows, mode, stats):
     old = one('binding', first=1, kind=0)
     outputs = select('binding', first=2)
     independent = mode in ('independent', 'fallback')
-    require(sorted(b['kind'] for b in outputs) == ([2, 2] if mode == 'texture' else [0, 1, 1]),
+    expected = [0, 1, 1] if pre_constants else [0, 1]
+    require(sorted(b['kind'] for b in outputs) == ([2, 2] if mode == 'texture' else expected),
             'missing target or constants')
     for i, a in enumerate(bindings):
         for b in bindings[i+1:]:
@@ -171,7 +172,21 @@ def verify(rows, mode, stats):
     for b in outputs:
         if b['kind'] == 1:
             ops = [e['action'] for e in timeline if e.get('id') == b['id']]
-            require(ops == ['cbegin', 'ccopy', 'cend'] and
+            count = 1 if pre_constants else 2
+            if pre_constants:
+                require(not any('snap' in e for e in select('op')), 'new trace in historical mode')
+            else:
+                copies = select('op', action='ccopy', id=b['id'])
+                require(sorted(c['offset'] for c in copies) == [0, 256] and
+                        all(c['size'] == 4 and c['snap'] for c in copies), 'constant slices')
+                reads = positions('cbread', batch=2)
+                dispatches = positions('dispatch', batch=2)
+                require(len(reads) == len(dispatches) == 2 and
+                        all(i+1 == j for i, j in zip(reads, dispatches)) and
+                        len({c['snap'] for c in copies}) == 2 and
+                        {timeline[i]['snap'] for i in reads} == {c['snap'] for c in copies} and
+                        positions('cend', id=b['id'])[0] < reads[0], 'constant consumers')
+            require(ops == ['cbegin'] + ['ccopy']*count + ['cend'] and
                     positions('cend', id=b['id'])[0] < positions('dispatch', batch=2)[0], 'constant upload order')
     return dict(peak=peak, submissions=result['submits'], waits=len(waits), overlaps=len(select('edge')),
                 pixels=[p['rgba'] for p in select('pixel')])

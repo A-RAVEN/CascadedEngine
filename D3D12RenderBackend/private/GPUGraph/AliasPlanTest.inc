@@ -95,10 +95,77 @@ static bool TestAliasAllocatorCycles(RenderBackend_D3D12* app)
 	return true;
 }
 
+static bool TestConstantPageHistory()
+{
+	using namespace graph_alias;
+	constexpr auto D = EGPUQueueType::eDirect, K = EGPUQueueType::eCompute;
+	struct Source final : D3D12ConstantSource
+	{
+		cacore::NameHash name = CANAME("shared-type");
+		uint64_t bytes;
+		explicit Source(uint64_t n) : bytes(n) {}
+		cacore::NameHash const& GetStructTypeName() const override { return name; }
+		uint64_t GetCBufferSize() const override { return bytes; }
+		void Upload(std::span<unsigned char>) const override { throw std::logic_error("planning only"); }
+	} initial(513), late(11), compute(25), later(7);
+
+	castl::vector<GPUExecutionBatch> batches(5);
+	auto& first = batches[1].batchRWStates.cBufferUsageStates;
+	first[&initial] = D;
+	first[&late] = D;
+	first[&compute] = K;
+	batches[3].batchRWStates.cBufferUsageStates[&late] = K;
+	batches[3].batchRWStates.cBufferUsageStates[&later] = D;
+	castl::unordered_map<ImageHandle, ResourceUsageRangeData> images;
+	castl::unordered_map<BufferHandle, ResourceUsageRangeData> buffers;
+	castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> lifetimes;
+	BuildResourceUsageRanges(images, buffers, lifetimes, batches);
+	GPUConstantBufferManager constants(nullptr);
+	constants.Plan(lifetimes);
+	auto const& pages = constants.Pages();
+	auto const index = constants.GetSlice(&late).page;
+	if (pages.size() != 3 || constants.GetSlice(&initial).page != index ||
+		constants.GetSlice(&compute).page == index || constants.GetSlice(&later).page == index ||
+		constants.GetConstantBufferOffset(&late) != 768 || pages[index].bytes != 1024 ||
+		pages[index].first != 1 || pages[index].last != 3 || pages[index].acquire != D) return false;
+
+	int tokens[6]{};
+	auto* slot = reinterpret_cast<AliasedMemoryAllocator*>(&tokens[0]);
+	auto* heap = reinterpret_cast<ID3D12Heap*>(&tokens[1]);
+	std::vector<Use> uses;
+	size_t i = 0;
+	AppendConstantUses(uses, constants, batches, [&](BufferHandle const&) {
+		auto const p = i++;
+		return std::pair{GraphPlacement{slot, 1, heap, 0, 3, p, p+1},
+			reinterpret_cast<ID3D12Resource*>(&tokens[p+2])};
+	});
+	if (uses.size() != pages.size() || uses[index].direct != 1 || uses[index].compute != 3) return false;
+	auto* next = reinterpret_cast<ID3D12Resource*>(&tokens[5]);
+	auto const placement = uses[index].placement;
+	std::vector<Edge> edges;
+	// Direct reuse while the second snapshot is still being read must fail.
+	auto early = uses;
+	early.push_back({placement, next, Kind::Buffer, 2, D, 2});
+	if (Build(early, edges)) return false;
+	uses.push_back({placement, next, Kind::Buffer, 4, D, 4});
+	if (!Build(uses, edges) || edges.size() != 1) return false;
+	Order(uses, edges, batches);
+	if (!batches[4].directHandoff.AnyBarrier() || !batches[4].directWaitingComputeBatches.count(3) ||
+		!(batches[3].releaseBarriersEmitFenceQueues & K)) return false;
+
+	for (uint64_t invalid : std::array<uint64_t, 3>{0, 65537, UINT64_MAX})
+	{
+		late.bytes = invalid;
+		try { constants.Plan(lifetimes); return false; }
+		catch (std::invalid_argument const&) {}
+	}
+	return true;
+}
+
 extern "C" __declspec(dllexport) bool TestAliasPlans()
 {
 	using namespace graph_alias;
-	if (!TestAttachmentHistory()) return false;
+	if (!TestAttachmentHistory() || !TestConstantPageHistory()) return false;
 	constexpr auto D = EGPUQueueType::eDirect, K = EGPUQueueType::eCompute;
 	int tokens[10]{};
 	auto* slot = reinterpret_cast<AliasedMemoryAllocator*>(&tokens[0]);

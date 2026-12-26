@@ -110,6 +110,7 @@ def actual(program, folder, data):
     return observed
 
 
-def verify(program, data, events, api):
+def verify(program, data, events, api, *, pre_constants=False):
     reference = validate(program)
-    return handoffs.verify(data, events, api, program["shape"], program["layout"], reference=reference)
+    return handoffs.verify(data, events, api, program["shape"], program["layout"], reference=reference,
+                           pre_constants=pre_constants)

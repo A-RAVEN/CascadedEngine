@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "E:\Projects\CascadedEngine\Tools\check_graph_constants.py", line 218, in <module>
+    suite(args.results.resolve(), args.probes)
+  File "E:\Projects\CascadedEngine\Tools\check_graph_constants.py", line 193, in suite
+    current = result[name] = run(root, name, probes)
+  File "E:\Projects\CascadedEngine\Tools\check_graph_constants.py", line 151, in run
+    require(c["aliasBindings"] == len(inputs)+target_pages and c["aliasRequested"] == sum(inputs)+sum(lengths)
+  File "E:\Projects\CascadedEngine\Tools\gpu_sync.py", line 21, in require
+    raise ValueError(reason)
+ValueError: native target accounting

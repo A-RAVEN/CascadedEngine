@@ -1,5 +1,6 @@
 ﻿#include "../../../Tools/GpuSyncTrace.h"
 #include "GPUResourceStates.h"
+#include <GPUGraph/GPUResourceBindingInstance.h>
 #include <codecvt>
 #include <RenderBackend_D3D12.h>
 #include <Utils/InterfaceTranslation.h>
@@ -218,8 +219,7 @@ namespace graphics_backend
 	void D3D12GraphLocalResourceManager::AllocateAliasedResources(uint32_t resourceBatchCount
 		, castl::unordered_map<ImageHandle, ResourceUsageRangeData> const& imageLifeTimes
 		, castl::unordered_map<BufferHandle, ResourceUsageRangeData> const& bufferLifeTimes
-		, castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& cbufferLifetimes
-		, GPUConstantBufferManager& constantBufferManager, bool reuse
+		, GPUConstantBufferManager const& constantBufferManager, bool reuse
 	)
 	{
 		CA_ASSERT_BREAK(p_AliasedAllocator != nullptr, "Null Aliased Allocator");
@@ -259,15 +259,15 @@ namespace graphics_backend
 			}
 		}
 
-		for (auto& cbufferPair : cbufferLifetimes)
+		for (auto const& page : constantBufferManager.Pages())
 		{
-			D3D12ConstantSource const* pStruct = cbufferPair.first;
-			CBufferUsageData const& usageData = cbufferPair.second;
-			BufferHandle handle = constantBufferManager.GetConstantBufferHandle(pStruct);
-			auto& resource = bufferHandleToResource[handle];
+			if (page.last >= resourceBatchCount || page.first > page.last)
+				throw std::invalid_argument("Invalid D3D12 constant page lifetime");
+			auto& resource = bufferHandleToResource[page.handle];
+			resource.resourceDesc = GPUBufferDescriptor::Create(1, page.bytes);
 			resource.usages = EResourceUsage::eConstantBuffer | EResourceUsage::eCopy;
-			allocationPasses[usageData.lifeTime.head()].newBuffersOnThisPass.emplace_back(handle, usageData.lifeTime.end());
-			allocationPasses[usageData.lifeTime.end()].releasedBuffersAfterThisPass.push_back(handle);
+			allocationPasses[page.first].newBuffersOnThisPass.emplace_back(page.handle, page.last);
+			allocationPasses[page.last].releasedBuffersAfterThisPass.push_back(page.handle);
 		}
 
 		for (auto& allocationPass : allocationPasses)

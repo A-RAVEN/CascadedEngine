@@ -1,4 +1,7 @@
-﻿#include <RenderBackend_D3D12.h>
+﻿#include "../../../Tools/GpuSyncTrace.h"
+#include <algorithm>
+#include <map>
+#include <RenderBackend_D3D12.h>
 #include <Utils/InterfaceTranslation.h>
 #include "GPUResourceBindingInstance.h"
 #include <D3D12Debug.h>
@@ -27,37 +30,84 @@ namespace graphics_backend
 		};
 	}
 
-	BufferHandle GPUConstantBufferManager::GetConstantBufferHandle(D3D12ConstantSource const* pShaderStruct)
+	namespace
 	{
-		return m_ConstantBufferHandles.get_or_create(pShaderStruct, [&](D3D12ConstantSource const* inKey) -> BufferHandle
+		uint32_t ConstantViewBytes(D3D12ConstantSource const& source)
 		{
-			return BufferHandle(inKey->GetStructTypeName(), true);
-		})->second;
+			constexpr uint32_t maxView = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16u;
+			static_assert(maxView <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+			auto const size = source.GetCBufferSize();
+			if (!size || size > maxView)
+				throw std::invalid_argument(source.GetStructTypeName().string() + " invalid D3D12 constant buffer size");
+			return castl::alignto<uint32_t>(static_cast<uint32_t>(size), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+		}
 	}
 
-	void GPUConstantBufferManager::BuildResources(D3D12GraphLocalResourceManager& resourceManager)
+	void GPUConstantBufferManager::Plan(castl::unordered_map<D3D12ConstantSource const*, CBufferUsageData> const& lifetimes)
 	{
-		m_ConstantBufferHandles.for_each_const([&](D3D12ConstantSource const* inKey, BufferHandle const& inValue)
+		Clear();
+		struct Request
 		{
-			auto size = inKey->GetCBufferSize();
-			if (!size || size > D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16u)
-				throw std::invalid_argument(inKey->GetStructTypeName().string() + " invalid D3D12 constant buffer size");
-			auto desc = GPUBufferDescriptor::Create(1, castl::alignto<uint32_t>(static_cast<uint32_t>(size), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT));
-			resourceManager.AddBuffer(inValue, desc);
+			D3D12ConstantSource const* source;
+			uint32_t first, last;
+			EGPUQueueType acquire;
+			uint32_t viewBytes;
+		};
+		std::vector<Request> requests;
+		requests.reserve(lifetimes.size());
+		for (auto const& [source, life] : lifetimes)
+		{
+			if (!source || life.lifeTime.empty() || !life.lifeTime.head() || life.queueTypes == EGPUQueueType::eNone)
+				throw std::invalid_argument("Missing D3D12 constant lifetime");
+			requests.push_back({ source, life.lifeTime.head(), life.lifeTime.end(),
+				graph_alias::AcquisitionQueue(life.queueTypes), ConstantViewBytes(*source) });
+		}
+
+		// Best fit decreasing within each initialization group. Only the occupied
+		// prefix becomes the resource width. The heap still charges its aligned size.
+		std::stable_sort(requests.begin(), requests.end(), [](auto const& a, auto const& b) {
+			return a.viewBytes > b.viewBytes;
 		});
+		constexpr uint32_t capacity = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+		std::map<std::pair<uint32_t, EGPUQueueType>, std::multimap<uint32_t, size_t>> tails;
+		m_Slices.reserve(requests.size());
+		for (auto const& r : requests)
+		{
+			auto& group = tails[{r.first, r.acquire}];
+			auto fit = group.lower_bound(r.viewBytes);
+			size_t index;
+			if (fit == group.end())
+			{
+				index = m_Pages.size();
+				m_Pages.push_back({ BufferHandle(r.source->GetStructTypeName(), true), r.first, r.last, r.acquire });
+			}
+			else
+			{
+				index = fit->second;
+				group.erase(fit);
+			}
+			auto& page = m_Pages[index];
+			m_Slices.emplace(r.source, Slice{ index, {page.bytes, r.source->GetCBufferSize(), r.viewBytes} });
+			page.last = (std::max)(page.last, r.last);
+			page.bytes += r.viewBytes;
+#ifdef CA_SHADER_LIFETIME_PROBES
+			if (constant_probe::exclusive) continue;
+#endif
+			if (page.bytes < capacity) group.emplace(capacity - page.bytes, index);
+		}
 	}
 
-	void GPUConstantBufferManager::IterateResources(castl::function<void(D3D12ConstantSource const*, BufferHandle const&)> callback)
+	GPUConstantBufferManager::Slice const& GPUConstantBufferManager::GetSlice(D3D12ConstantSource const* source) const
 	{
-		m_ConstantBufferHandles.for_each_const([&](D3D12ConstantSource const* inKey, BufferHandle const& inValue)
-		{
-			callback(inKey, inValue);
-		});
+		auto const it = m_Slices.find(source);
+		if (it == m_Slices.end()) throw std::invalid_argument("Missing D3D12 constant slice");
+		return it->second;
 	}
 
 	void GPUConstantBufferManager::Clear()
 	{
-		m_ConstantBufferHandles.clear();
+		m_Slices.clear();
+		m_Pages.clear();
 	}
 
 	void ShaderResourceSet::Init(RenderBackend_D3D12* app
@@ -383,33 +433,14 @@ namespace graphics_backend
 		m_GPUResourceBindingInfos.Release();
 	}
 
-	void GPUResourceBindingInstance::BuildResources(GPUGraph const& gpuGraph
-		, D3D12GraphLocalResourceManager& resourceManager
-		, GPUConstantBufferManager& cbufferManager)
+	void GPUResourceBindingInstance::ActivateConstants(EShaderTypeFlags passStages)
 	{
-		for (auto& imageBinding : m_GPUResourceBindingInfos.imageBindings)
+		// A module's descriptor table can also contain constants read exclusively
+		// by other entry points. Only live bindings participate in page planning.
+		for (auto& binding : m_GPUResourceBindingInfos.cbufferBindings)
 		{
-			for (auto& img : imageBinding.bindings)
-			{
-				auto* pDesc = gpuGraph.GetImageManager().GetDescriptor(img.image.GetKey());
-				CA_ASSERT_BREAK(pDesc != nullptr, "Image {} Not Registered", img.image.GetName());
-				resourceManager.AddTexture(img.image, *pDesc);
-			}
-		}
-		for (auto& bufferBinding : m_GPUResourceBindingInfos.bufferBindings)
-		{
-			for (auto& buf : bufferBinding.bindings)
-			{
-				auto* pDesc = gpuGraph.GetBufferManager().GetDescriptor(buf.GetKey());
-				CA_ASSERT_BREAK(pDesc != nullptr, "Buffer {} Not Registered", buf.GetName());
-				resourceManager.AddBuffer(buf, *pDesc);
-			}
-		}
-		for (auto& cbufferBinding : m_GPUResourceBindingInfos.cbufferBindings)
-		{
-			GPUBufferDescriptor desc = GPUBufferDescriptor::Create(1, castl::alignto<size_t>(cbufferBinding.pCBufferStruct->GetCBufferSize(), 256));
-			BufferHandle cbufferHandle = cbufferManager.GetConstantBufferHandle(cbufferBinding.pCBufferStruct);
-			resourceManager.AddBuffer(cbufferHandle, desc);
+			ConstantViewBytes(*binding.pCBufferStruct);
+			if (binding.usingStages & passStages) binding.active = true;
 		}
 	}
 
@@ -495,11 +526,31 @@ namespace graphics_backend
 		}
 		for (auto& cbufferBinding : m_GPUResourceBindingInfos.cbufferBindings)
 		{
-			//Copy CPU Desc To GPU DescHeap
-			BufferHandle cbufferHandle = cbufferManager.GetConstantBufferHandle(cbufferBinding.pCBufferStruct);
-			uint32_t descriptorID = cbufferBinding.bindingInfo.descTableID + cbufferBinding.offset;
-			resourceManager.CopyBufferView(cbufferHandle, EResourceViewType::eCBV, descriptorAllocatorsr,
-				m_GPUResourceBindingInfos.descriptorAllocation.Slice(descriptorID).CPUHandle());
+			auto& table = m_GPUResourceBindingInfos.descriptorAllocation;
+			auto const descriptor = table.Slice(cbufferBinding.bindingInfo.descTableID + cbufferBinding.offset);
+			if (!cbufferBinding.active)
+			{
+				GetDevice()->CreateConstantBufferView(nullptr, descriptor.CPUHandle());
+				continue;
+			}
+
+			// CBVs name individual snapshots. A descriptor cached by page handle
+			// alone would give every consumer the first snapshot's address.
+			auto const* source = cbufferBinding.pCBufferStruct;
+			auto const& slice = cbufferManager.GetSlice(source);
+			auto const& range = slice.range;
+			auto* resource = resourceManager.GetBufferD3D12Resource(cbufferManager.Pages()[slice.page].handle);
+			if (!resource || !range.Resolve(resource->GetDesc().Width, 0, source->GetCBufferSize()) ||
+				range.length != source->GetCBufferSize() || range.reserved != ConstantViewBytes(*source))
+				throw std::invalid_argument("Invalid D3D12 constant slice extent");
+			auto const base = resource->GetGPUVirtualAddress();
+			if (!base || base > UINT64_MAX - range.base || (base + range.base) % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)
+				throw std::invalid_argument("Invalid D3D12 constant view address");
+			D3D12_CONSTANT_BUFFER_VIEW_DESC view{ base + range.base, static_cast<UINT>(range.reserved) };
+			GetDevice()->CreateConstantBufferView(&view, descriptor.CPUHandle());
+			GS_EVENT("cbview snap=%llu res=%llu base=%llu addr=%llu size=%llu table=%llu slot=%u",
+				gs_trace::id(source), gs_trace::id(resource), gs_trace::id(base), gs_trace::id(view.BufferLocation),
+				gs_trace::id(view.SizeInBytes), gs_trace::id(table.GPUHandle().ptr), descriptor.FirstSlot() - table.FirstSlot());
 		}
 		
 		for (auto& samplerBinding : m_GPUResourceBindingInfos.samplerBindings)

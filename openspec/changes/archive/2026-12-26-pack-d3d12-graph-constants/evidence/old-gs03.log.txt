@@ -1,0 +1,41 @@
+d3d12-join-directed 2 segments 5 waits
+d3d12-join-independent 0 segments 2 waits
+d3d12-join-natural 3 segments 5 waits
+d3d12-mirror-directed 2 segments 5 waits
+d3d12-mirror-independent 0 segments 2 waits
+d3d12-mirror-natural 3 segments 3 waits
+d3d12-chain-directed 4 segments 11 waits
+d3d12-chain-independent 0 segments 16 waits
+d3d12-chain-natural 4 segments 10 waits
+d3d12-split-directed 10 segments 9 waits
+d3d12-split-independent 0 segments 6 waits
+d3d12-split-natural 11 segments 11 waits
+vulkan-join-directed 2 segments 2 waits
+vulkan-join-independent 0 segments 1 waits
+vulkan-join-natural 6 segments 4 waits
+vulkan-mirror-directed 2 segments 3 waits
+vulkan-mirror-independent 0 segments 1 waits
+vulkan-mirror-natural 6 segments 7 waits
+vulkan-chain-directed 4 segments 8 waits
+vulkan-chain-independent 0 segments 1 waits
+vulkan-chain-natural 29 segments 16 waits
+vulkan-split-directed 10 segments 6 waits
+vulkan-split-independent 0 segments 1 waits
+vulkan-split-natural 28 segments 12 waits
+original forward
+original reverse
+original same
+original texture
+original invalid
+original discard
+original depthLoad
+original depthDiscard
+original independent
+original fallback
+original allocation
+original commitFailure
+original cycle
+original record
+original signal
+original tail
+24 layout graphs, two boundary regressions, 16+4 D3D12 alias cases verified

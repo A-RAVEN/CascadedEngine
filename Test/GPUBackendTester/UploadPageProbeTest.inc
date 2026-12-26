@@ -201,15 +201,16 @@ namespace upload_page_probe
 			return graph;
 		}
 
-		void AddCompute(Graph const& graph, BufferHandle const& output)
+		uint64_t AddCompute(Graph const& graph, BufferHandle const& output)
 		{
 			auto params = backend.CreateShaderStruct(CANAME("GraphKernelParams"));
-			Require(bool(params), "missing GraphKernelParams");
+			Require(params && params->Parameters() && params->Parameters()->Layout(), "missing GraphKernelParams layout");
 			params->SetBuffer(CANAME("outputVertices"), output).SetValue(CANAME("shift"), 0.125f);
 			auto batch = ComputeBatch::New(true);
 			batch.Dispatch({ CAPATH("Shaders/Test/TestGraphKernels") }, "leftKernel", 3, 1, 1,
 				{{CANAME("kernelParams"), params}});
 			graph->Comp(batch);
+			return params->Parameters()->Layout().Root().size;
 		}
 
 		void Initialize(BufferHandle const& target, std::span<uint8_t const> old)
@@ -231,11 +232,12 @@ namespace upload_page_probe
 		return bytes;
 	}
 
-	void CheckMixed(gpu_memory::Context const& context, gpu_memory::Cycle const& shader)
+	void CheckMixed(gpu_memory::Context const& context, uint64_t constantBytes)
 	{
 		auto const& cycle = context.current;
-		Require(cycle.requests == shader.requests + 3 && cycle.payload == shader.payload + firstBytes + secondBytes + largeBytes
-			&& cycle.pagesUsed == shader.pagesUsed + 1 && cycle.occupied == shader.occupied + firstBytes + secondBytes
+		auto const sharedBytes = constantBytes + firstBytes + secondBytes;
+		Require(sharedBytes <= pageBytes && cycle.requests == 3 + uint64_t(constantBytes != 0)
+			&& cycle.payload == sharedBytes + largeBytes && cycle.pagesUsed == 1 && cycle.occupied == sharedBytes
 			&& cycle.createdPages + cycle.reusedPages == cycle.pagesUsed && cycle.temporaryRequests == 1
 			&& cycle.temporaryRequested == largeBytes && context.temporaryBytes >= largeBytes
 			&& context.temporaryBytes == cycle.temporaryBytes,
@@ -251,14 +253,16 @@ namespace upload_page_probe
 		auto const output = probe.Buffer(9 * sizeof(float), EBufferUsage::eUnorderedAccess);
 		auto const pressureOutput = probe.Buffer(9 * sizeof(float), EBufferUsage::eUnorderedAccess);
 		auto pressureCompute = probe.backend.CreateRecordingGraph();
-		probe.AddCompute(pressureCompute, pressureOutput);
+		auto const constantBytes = probe.AddCompute(pressureCompute, pressureOutput);
 		auto const beforeWarmup = Capture(probe.backend, "gate.warmup.before");
 		auto const warmup = probe.Submit(pressureCompute);
 		CheckSuccess(warmup, static_cast<uint32_t>(compute), "compute-only warmup");
 		probe.Wait(warmup.points, "compute-only warmup");
 		auto const afterWarmup = Capture(probe.backend, "gate.warmup.after");
 		auto const shaderCycle = NewCycle(beforeWarmup, afterWarmup).current;
-		Require(shaderCycle.temporaryRequests == 0, "unexpected staging overflow in shader control");
+		Require(constantBytes >= sizeof(float) && shaderCycle.requests == 1 && shaderCycle.pagesUsed == 1
+			&& shaderCycle.payload == constantBytes && shaderCycle.occupied == constantBytes
+			&& shaderCycle.temporaryRequests == 0, "unexpected staging in shader control");
 
 		auto const pressureBuffer = probe.Buffer(16);
 		auto const pressureBytes = Pattern(16, 211);
@@ -273,7 +277,7 @@ namespace upload_page_probe
 		auto graph = probe.Write(target, first, firstOffset);
 		graph->ScheduleData(target, second.data(), second.size(), secondOffset, false);
 		graph->ScheduleData(target, large.data(), large.size(), largeOffset, false);
-		probe.AddCompute(graph, output);
+		Require(probe.AddCompute(graph, output) == constantBytes, "gated shader layout changed");
 
 		QueueGate gate{probe.backend, gateAction};
 		gate.Arm(blocked);
@@ -289,7 +293,7 @@ namespace upload_page_probe
 			"gate did not leave its physical point pending after the other queue finished");
 		auto const submitted = Capture(probe.backend, "gate.submitted");
 		auto const& held = NewCycle(afterWarmup, submitted);
-		CheckMixed(held, shaderCycle);
+		CheckMixed(held, constantBytes);
 		Require(held.state == "submitted", "blocked slot already appeared retired");
 		auto const heldAllocations = Allocations(submitted, held.slot);
 		Require(heldAllocations.count == held.pages + 1 && heldAllocations.bytes == held.capacity + held.temporaryBytes,
@@ -376,7 +380,7 @@ namespace upload_page_probe
 			"signal failure published a false point or did not report a submitted prefix");
 		auto const after = Capture(probe.backend, "signal.partial");
 		auto const& held = NewCycle(before, after);
-		CheckMixed(held, {});
+		CheckMixed(held, 0);
 		Require(held.state == "unknown", "unsignaled slot lost quarantine");
 		auto const retry = probe.Submit(probe.Write(target, first, firstOffset));
 		Require(retry.status == GraphStatus::Rejected && retry.error == GraphError::Signal && NoWork(retry),
