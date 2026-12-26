@@ -1,5 +1,18 @@
 # 测试规范
 
+<a id="historical-acceptance"></a>
+## 旧归档的验收更正
+
+按原归档名反查。原件保留当时的任务勾选和失败记录，引用交付范围时请一并阅读补注。此处没有重新评分。2026-08-26 的双后端七项退出结果仅证明该次进程清理，不能替代逐项断言。
+
+| 编号 | 原归档 | 当前可引用范围 | 证据与时间线 |
+|---|---|---|---|
+| [A10](design.html#history-a10) | [2026-08-23-fix-vulkan-api-correctness](../openspec/changes/archive/2026-08-23-fix-vulkan-api-correctness/tasks.md) | 三角形与窗口验证 · 撤回整体验收 | [补注](../openspec/changes/archive/2026-12-26-qualify-historical-acceptance-records/corrections.md#a10) |
+| [A11](design.html#history-a11) | [2026-08-23-fix-vulkan-test-crash](../openspec/changes/archive/2026-08-23-fix-vulkan-test-crash/tasks.md) | 单项退出与整组退出 · 撤回整体验收 | [补注](../openspec/changes/archive/2026-12-26-qualify-historical-acceptance-records/corrections.md#a11) |
+| [A12](design.html#history-a12) | [2026-11-01-vulkan-gpu-queries](../openspec/changes/archive/2026-11-01-vulkan-gpu-queries/tasks.md) | 计时、遮挡与管线统计 · 范围授权待核 | [补注](../openspec/changes/archive/2026-12-26-qualify-historical-acceptance-records/corrections.md#a12) |
+| [A14](design.html#history-a14) | [2026-07-05-fix-cmd-buffer-alloc-failure](../openspec/changes/archive/2026-07-05-fix-cmd-buffer-alloc-failure/tasks.md) | 提前结束帧与分配成功 · 撤回分配成功结论 | [补注](../openspec/changes/archive/2026-12-26-qualify-historical-acceptance-records/corrections.md#a14) |
+| [A15](design.html#history-a15) | [2026-09-20-engine-codegen-framework](../openspec/changes/archive/2026-09-20-engine-codegen-framework/tasks.md) | 生成头与真实编译 · 范围授权待核 | [补注](../openspec/changes/archive/2026-12-26-qualify-historical-acceptance-records/corrections.md#a15) |
+
 本项目把测试分三层。**任何新功能都必须落在其中至少一层，并且留下一条"在缺陷存在时会变红"的断言** —— 只贴日志、只手工造一次红态、只写"已验证"，都不算测试。
 
 ## 三层，按"要不要进程 / 模块 / GPU"划分
