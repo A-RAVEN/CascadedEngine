@@ -1,5 +1,4 @@
-#include "../../../Tools/GpuSyncTrace.h"
-#include <GraphDependencyProbe.h>
+#include <Utils/BackendProbes.h>
 #include <GraphSubmissionProbe.h>
 
 #if !defined(NDEBUG) || defined(CA_SHADER_LIFETIME_PROBES)
@@ -35,7 +34,7 @@ extern "C" __declspec(dllexport) void FailNextGraphHandoffForTest()
 #include "FrameBoundResourceManager.h"
 #include "MemoryDiagnostics.inl"
 #ifdef CA_SHADER_LIFETIME_PROBES
-#include "../../../Tools/GraphCacheBudgetProbe.inl"
+#include <GraphCacheBudgetProbe.inl>
 #endif
 #include "D3DBufferObject.h"
 #include <RenderBackend_D3D12.h>
@@ -192,7 +191,7 @@ namespace graphics_backend
 		GS_EVENT("wait q=%u fence=%llu gen=%llu value=%llu ok=%u timeline=1 queue=%llu",
 			static_cast<unsigned>(consumer), gs_trace::id(fence.Get()), gs_trace::generation.load(),
 			gs_trace::id(value), unsigned(SUCCEEDED(hr)), gs_trace::id(queue.Get()));
-		if (SUCCEEDED(hr)) graph_dependency::Wait(consumer, producer, value);
+		if (SUCCEEDED(hr)) CA_GRAPH_DEPENDENCY_WAIT(consumer, producer, value);
 		return hr;
 	}
 
@@ -349,7 +348,7 @@ namespace graphics_backend
 			{
 				result.Signaled(type);
 				result.points.Add({ type, retirementValue });
-				graph_dependency::Signal(type, retirementValue);
+				CA_GRAPH_DEPENDENCY_SIGNAL(type, retirementValue);
 			}
 			uint64_t const completed = fence->GetCompletedValue();
 			if (completed == UINT64_MAX || FAILED(GetDevice()->GetDeviceRemovedReason()))
@@ -494,7 +493,7 @@ namespace graphics_backend
 		DXGI_QUERY_VIDEO_MEMORY_INFO info{};
 		if (m_BudgetAdapter && SUCCEEDED(m_BudgetAdapter->QueryVideoMemoryInfo(0, domain, &info)))
 			reading = {info.CurrentUsage, info.Budget};
-		reading = cache_budget::Observe(static_cast<unsigned>(domain), reading);
+		reading = CA_CACHE_BUDGET_OBSERVE(static_cast<unsigned>(domain), reading);
 		bool const trim = m_UploadPressure.Update(reading);
 		GS_EVENT("dbudget domain=%u usage=%llu budget=%llu active=%u",
 			unsigned(domain), reading.usage, reading.budget, unsigned(trim));

@@ -1,6 +1,5 @@
 static void TestShaderImageDependency(TestContext& ctx)
 {
-    using namespace graph_dependency;
     auto require = DeferredGraphTest::Require;
     auto& backend = *ctx.pGPUBackend;
     auto texture = backend.CreateGPUTexture(GPUTextureDescriptor::Create(4, 1, ETextureFormat::E_R32G32B32A32_SFLOAT),
@@ -36,6 +35,10 @@ static void TestShaderImageDependency(TestContext& ctx)
 
     // Capture actual queue events, without assuming a dedicated compute queue.
     auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+    auto scheduler = ctx.pThreadManager->NewScheduler();
+    DeferredGraphTest test{ctx};
+#ifdef CA_SHADER_LIFETIME_PROBES
+    using namespace graph_dependency;
     auto install = reinterpret_cast<Install>(GetProcAddress(module, "InstallGraphDependencyProbe"));
     require(install != nullptr, "dependency probe unavailable");
     struct Trace
@@ -55,8 +58,6 @@ static void TestShaderImageDependency(TestContext& ctx)
         if (current->used == current->events.size()) current->overflow = true;
         else current->events[current->used++] = event;
     });
-    auto scheduler = ctx.pThreadManager->NewScheduler();
-    DeferredGraphTest test{ctx};
     current = &writes;
     auto w = test.Submit(scheduler.get(), producer, "S8 RW texture");
     current = &reads;
@@ -89,6 +90,15 @@ static void TestShaderImageDependency(TestContext& ctx)
         }
     }
     require(unique != nullptr, "no matching texture publication");
+#else
+    require(GetProcAddress(module, "InstallGraphDependencyProbe") == nullptr,
+        "ordinary build must not export InstallGraphDependencyProbe");
+    auto w = test.Submit(scheduler.get(), producer, "S8 RW texture");
+    auto r = test.Submit(scheduler.get(), consumer, "S8 sampled texture");
+    (void)w;
+    (void)r;
+    CA_LOG("[S8 dependency] ordinary build; shader bindings and sampled pixels verified");
+#endif
     require(WaitGraphPoints(backend, test.points, 10000000000ull) == GPUWaitStatus::Complete, "texture read timed out");
     bool ok = false;
     auto pixels = ReadbackRGBA(ctx, target, 4, 1, &ok);

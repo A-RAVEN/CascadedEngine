@@ -133,7 +133,7 @@ def collect(root, exe, *, operand_only=False):
     cache = (exe.parents[1]/"CMakeCache.txt").read_text(encoding="utf8").splitlines()
     home = Path(next(s.split("=", 1)[1] for s in cache if s.startswith("CMAKE_HOME_DIRECTORY:")))
     source_paths = [
-        "Tools/TransientIntervalTrace.h", "Tools/GpuSyncTrace.h", "Test/GPUBackendTester/Main.cpp",
+        "Test/RenderProbes/TransientIntervalTrace.h", "Test/RenderProbes/GpuSyncTrace.h", "Test/GPUBackendTester/Main.cpp",
         "Test/GPUBackendTester/TestSuites.inc", "Test/GPUBackendTester/GraphAllocationTest.inc",
         "Test/GPUBackendTester/GraphBlocksTest.inc", "Test/GPUBackendTester/SyncAlias.inc",
         "Test/GPUBackendTester/GraphCacheRetirementTest.inc", "Test/GPUBackendTester/GraphBuffersTest.inc",

@@ -1,4 +1,4 @@
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 #include "PersistentBufferPool.h"
 #include "BufferAudit.h"
 #include <RenderBackend_D3D12.h>

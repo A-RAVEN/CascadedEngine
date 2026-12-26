@@ -25,10 +25,4 @@ namespace graphics_backend::cache_budget
 			return active;
 		}
 	};
-
-#ifdef CA_SHADER_LIFETIME_PROBES
-	Reading Observe(unsigned domain, Reading native) noexcept;
-#else
-	inline Reading Observe(unsigned, Reading native) noexcept { return native; }
-#endif
 }

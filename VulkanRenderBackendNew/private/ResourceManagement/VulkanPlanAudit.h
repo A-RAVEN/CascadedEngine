@@ -1,7 +1,7 @@
 #pragma once
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
-#include "../../../Tools/GpuSyncTrace.h"
+#include <GpuSyncTrace.h>
 #include <chrono>
 
 namespace graphics_backend::plan_audit

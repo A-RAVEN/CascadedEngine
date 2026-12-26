@@ -1,6 +1,5 @@
-﻿#include "../../../Tools/GpuSyncTrace.h"
+﻿#include <Utils/BackendProbes.h>
 #include <algorithm>
-#include "../../../Tools/TransientIntervalTrace.h"
 #include <map>
 #include <RenderBackend_D3D12.h>
 #include <Utils/InterfaceTranslation.h>

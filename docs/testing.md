@@ -793,3 +793,23 @@ python -B -X utf8 Tools/measure_viewport_frames.py --summarize-only --output tmp
 ```
 
 H1 输出 `summary.json` 和 `frames.jsonl.gz`。H3 输出 `summary.json` 和 `overview.csv`。三份摘要均可与归档文件逐字节比较，压缩的 JSON 先解压。
+
+### 接口封装守卫与双模式探针构建
+
+`Tools/check_interface_encapsulation.py` 校验三类封装红线：① `Interface/` 与 `CACore/header/` 公共头不含测试探针头、`CA_SHADER_LIFETIME_PROBES`、`GRAPH_DEPENDENCY_PROBE_EXPORT` 或 `InstallGraphDependencyProbe`；② `Interface/`、`CACore/`、`D3D12RenderBackend/`、`VulkanRenderBackendNew/` 零 `Tools/` 相对路径包含（含首行 UTF-8 BOM 场景）；③ 普通构建（`CA_SHADER_LIFETIME_PROBES=OFF`）的 `D3D12RenderBackend.dll` 与 `VulkanRenderBackend.dll` 导出表不含任何测试专用探针符号（可选 `--probe-build-dir` 校验探针构建中对应符号存在）。
+
+```powershell
+# 静态源码 + 普通构建导出表校验（Debug / RelWithDebInfo 均可）
+python -B -O Tools/check_interface_encapsulation.py --build-dir out/build/x64-relWithDebugInfo
+python -B -O Tools/check_interface_encapsulation.py --build-dir out/build/x64-debug
+
+# 自测 4 类红态变异（公共头宏 / 公共头探针文件 / 后端 Tools 包含 / UTF-8 BOM 绕过）
+python -B -O Tools/check_interface_encapsulation.py --self-test
+
+# 需要运行探针构建同步/内存回归时，经 build.py 显式开启并在验收后切回普通构建
+python build.py --with-probes --offline-fetch --with-tracy
+python -B -O Tools/check_interface_encapsulation.py --probe-build-dir out/build/x64-relWithDebugInfo
+.\build.bat --offline-fetch --with-tracy --render-fixtures
+```
+
+**怎么把它弄红**：在 `Interface/` 任一公共头加入 `CA_SHADER_LIFETIME_PROBES`、在渲染后端加入 `../../../Tools/...` 相对包含，或对探针构建目录传入 `--build-dir` 均会以退出码 1 拒绝并点名违规文件与符号。

@@ -1,4 +1,4 @@
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <stdexcept>

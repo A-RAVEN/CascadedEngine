@@ -8,9 +8,9 @@
 #include <atomic>
 #include <bit>
 #include <utility>
-#include "../../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #if defined(CA_SHADER_LIFETIME_PROBES)
-#include "../../../Tools/GpuSyncPlacement.h"
+#include <GpuSyncPlacement.h>
 #endif
 
 namespace graphics_backend

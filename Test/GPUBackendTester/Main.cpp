@@ -1,7 +1,9 @@
 #include <ShaderBindings.h>
 #include <GraphSubmissionProbe.h>
 #include <GraphSubmission.h>
+#ifdef CA_SHADER_LIFETIME_PROBES
 #include <GraphDependencyProbe.h>
+#endif
 #include <atomic>
 #include <algorithm>
 #include <charconv>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 #if defined(CA_SHADER_LIFETIME_PROBES)
 #include <string_view>
 

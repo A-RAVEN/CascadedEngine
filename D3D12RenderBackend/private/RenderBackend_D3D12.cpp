@@ -1,7 +1,5 @@
-#include "../../Tools/GpuSyncTrace.h"
-#include "../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #include "ResourceManagment/BufferAudit.h"
-#include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <ShaderGraphValidation.h>
 #include "D3D12Includes.h"

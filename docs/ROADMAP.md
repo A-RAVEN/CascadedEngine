@@ -175,7 +175,7 @@
 
 **[ECS 材质与渲染管线](#ecs-材质与渲染管线)** MAT-01～05、ASSET-01～04 与场景组件前置 3D-02～04 已完成。Mesh3D 可选入 ECS 材质编辑，保留不依赖 ECS 的入口。[MAT-07A～D](#mat-07-审计后续) 已完成快照关停、上传失败处理、句柄分配与 D3D12 暂存页优化。
 
-**[GPU 资源同步与渲染质量收尾（当前优先 · 路线 B）](#gpu-内存统计与优化)** GM-07A/B、GS-01～04、GM-09 与 **GM-10A～F、GM-04、B1 已归档**。接下来按 **B2 → B3 → B4** 推进：当前落地 B2 [`isolate-render-interface-probes`](../openspec/changes/isolate-render-interface-probes/proposal.md)（收敛公共接口头与后端测试探针封装），随后推进 B3 [GM-05 Mesh3D 批量绘制与 MAT-07 热路径](#gpu-内存统计与优化) 及 B4 D3D12 异步读回对齐。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
+**[GPU 资源同步与渲染质量收尾（当前优先 · 路线 B）](#gpu-内存统计与优化)** GM-07A/B、GS-01～04、GM-09 与 **GM-10A～F、GM-04、B1、B2 已归档**。接下来按 **B3 → B4** 推进：先推进 B3 [GM-05 Mesh3D 批量绘制与 MAT-07 热路径](#gpu-内存统计与优化)，再推进 B4 D3D12 异步读回对齐。GM-06 持久小 Buffer 子分配不依赖 Tight Alignment。
 
 **[复审遗留问题](#复审遗留问题)** 编辑器主窗口已能正常退出。补测子视口和初始化失败路径，处理旧着色器库兼容性，再用 P3a 定位空场景卡顿。
 
@@ -332,7 +332,7 @@ GM-01 基线中，同为 80,000 B 的数据，D3D12 一千个 Buffer 分配 65,5
 
 **Vulkan 体纹理与子资源视图（B1 已归档 2026-12-26）。** 归档见 [`2026-12-26-fix-vulkan-3d-and-subresource-views`](../openspec/changes/archive/2026-12-26-fix-vulkan-3d-and-subresource-views/evidence/verification.md)。已统一 Vulkan 外部与图内 `e3D` 图像/视图/上传/屏障与 `VK_EXT_image_sliced_view_of_3d` 支持，修复 identity swizzle 丢弃子资源范围、图内纹理忽略 swizzle 与越界视图拒绝。双后端 `TestGraphVolumeViews`（5 份 `.u32` 逐字节全同）与 `TestTextureSubresourceViews` 均通过，Debug 验证层零 VUID。
 
-**公共接口与后端探针封装收敛（已立项 B2）。** 见 [`isolate-render-interface-probes`](../openspec/changes/isolate-render-interface-probes/proposal.md)。将测试专用依赖探针与故障注入钩子迁出公共 `Interface/RenderInterface/header/`，切断生产后端对 `Tools/` 测试头的反向包含，并确保普通构建 DLL 不导出测试专用探针符号。
+**公共接口与后端探针封装收敛（B2 已归档 2026-12-26）。** 归档见 [`2026-12-26-isolate-render-interface-probes`](../openspec/changes/archive/2026-12-26-isolate-render-interface-probes/evidence/verification.md)。已将 5 份测试探针头迁入 `Test/RenderProbes/` 并仅在 `CA_SHADER_LIFETIME_PROBES=ON` 时作为私有 include 目录注入，清除 `GraphCacheBudget.h` 故障注入宏与 36 处后端 `Tools/` 相对包含，普通构建双后端 DLL 不再导出 `InstallGraphDependencyProbe`。新增 `Tools/check_interface_encapsulation.py` 自动守卫；双模式（普通与探针构建）回归均通过。
 
 3924541b 的本机审计包含 44 个进程，29 个完成，15 个在提交前失败。以下数值仅作为回归输入和对照，不能成为生产准入条件。
 

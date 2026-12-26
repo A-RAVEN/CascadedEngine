@@ -71,7 +71,7 @@ def capture(root, matrix, ordinary):
     gs.manifest(root)
     build = gs.read(root/"build.json")
     require("CA_SHADER_LIFETIME_PROBES:BOOL=" + ("OFF" if ordinary else "ON") in build["config"], "wrong build")
-    files = [*gs.ROOT.glob("Tools/buffer_*.py"), Path(__file__).resolve(), gs.ROOT/"Tools/GpuSyncTrace.h",
+    files = [*gs.ROOT.glob("Tools/buffer_*.py"), Path(__file__).resolve(), gs.ROOT/"Test/RenderProbes/GpuSyncTrace.h",
              *gs.ROOT.glob("D3D12RenderBackend/private/ResourceManagment/*Buffer*"),
              gs.ROOT/"D3D12RenderBackend/private/GPUGraph/GPUGraphExecutor.cpp",
              gs.ROOT/"D3D12RenderBackend/private/RenderBackend_D3D12.cpp",

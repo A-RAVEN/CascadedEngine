@@ -1,6 +1,6 @@
 ﻿#include <ResourceManagment/D3DBufferObject.h>
 #include <RenderBackend_D3D12.h>
-#include "../../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>

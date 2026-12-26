@@ -1,4 +1,4 @@
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 #include <GraphSubmissionProbe.h>
 #include <optional>
 #include <VulkanObjects/VulkanWindowHandle.h>

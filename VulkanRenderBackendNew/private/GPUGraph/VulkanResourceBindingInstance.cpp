@@ -1,6 +1,5 @@
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 #include <GPUGraph/VulkanResourceBindingInstance.h>
-#include "../../../Tools/TransientIntervalTrace.h"
 #include <GPUGraph/VulkanGraphExecutor.h>
 #include <Utils/VulkanDebug.h>
 #include <string>

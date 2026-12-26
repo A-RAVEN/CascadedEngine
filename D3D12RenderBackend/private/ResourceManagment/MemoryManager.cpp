@@ -1,7 +1,6 @@
 ﻿#include "MemoryManager.h"
 #include <cstring>
-#include "../../../Tools/GpuSyncTrace.h"
-#include "../../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #include <algorithm>
 #include <atomic>
 #include <D3D12Debug.h>

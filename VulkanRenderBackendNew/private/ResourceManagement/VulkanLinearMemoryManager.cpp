@@ -1,7 +1,7 @@
 #include <ResourceManagement/VulkanLinearMemoryManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <ResourceManagement/VulkanMemoryManager.h>
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 #include <algorithm>
 #include <array>
 #include <atomic>

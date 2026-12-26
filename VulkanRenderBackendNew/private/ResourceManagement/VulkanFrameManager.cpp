@@ -2,8 +2,10 @@
 #include <ResourceManagement/VulkanFrameManager.h>
 #include <RenderBackend_Vulkan.h>
 #include <Utils/VulkanDebug.h>
-#include "../../../Tools/GpuSyncTrace.h"
-#include "../../../Tools/GraphCacheBudgetProbe.inl"
+#include <Utils/BackendProbes.h>
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include <GraphCacheBudgetProbe.inl>
+#endif
 #include <string>
 
 namespace graphics_backend
@@ -258,7 +260,7 @@ namespace graphics_backend
 		for (uint32_t heap = 0; heap < VK_MAX_MEMORY_HEAPS; ++heap)
 		{
 			if (!(heaps & (uint32_t{1} << heap))) continue;
-			auto const sample = cache_budget::Observe(heap, {native.heapUsage[heap], native.heapBudget[heap]});
+			auto const sample = CA_CACHE_BUDGET_OBSERVE(heap, (cache_budget::Reading{native.heapUsage[heap], native.heapBudget[heap]}));
 			bool const active = m_CachePressure[heap].Update(sample);
 			bool trimmed = false;
 			if (active)

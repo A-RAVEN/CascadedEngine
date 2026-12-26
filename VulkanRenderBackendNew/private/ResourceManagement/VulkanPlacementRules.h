@@ -4,7 +4,7 @@
 #include <vulkan/vulkan_core.h>
 
 #if defined(CA_SHADER_LIFETIME_PROBES)
-#include "../../../Tools/GpuSyncTrace.h"
+#include <GpuSyncTrace.h>
 #endif
 
 namespace graphics_backend::placement

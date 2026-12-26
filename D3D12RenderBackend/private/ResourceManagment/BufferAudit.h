@@ -1,6 +1,6 @@
 #pragma once
 #ifdef CA_SHADER_LIFETIME_PROBES
-#include "../../../Tools/GpuSyncTrace.h"
+#include <GpuSyncTrace.h>
 #include <fstream>
 #include <filesystem>
 #include <vector>

@@ -1,6 +1,5 @@
-﻿#include "../../../Tools/GpuSyncTrace.h"
+﻿#include <Utils/BackendProbes.h>
 #include "GPUResourceStates.h"
-#include "../../../Tools/TransientIntervalTrace.h"
 #include <GPUGraph/GPUResourceBindingInstance.h>
 #include <codecvt>
 #include <RenderBackend_D3D12.h>
@@ -14,7 +13,7 @@
 #include <unordered_map>
 #ifdef CA_SHADER_LIFETIME_PROBES
 #include <cstring>
-#include "../../../Tools/GpuSyncPlacement.h"
+#include <GpuSyncPlacement.h>
 #endif
 
 namespace graphics_backend

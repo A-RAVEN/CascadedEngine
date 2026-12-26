@@ -670,14 +670,15 @@
 
 	void TestDeferredResourceUses(TestContext& ctx, TaskScheduler* scheduler)
 	{
-		using Kind = graph_dependency::Kind;
-		using Event = graph_dependency::Event;
 		constexpr auto direct = EGPUQueueType::eDirect;
 		constexpr auto compute = EGPUQueueType::eCompute;
 		constexpr uint32_t size = 64;
 		auto const require = DeferredGraphTest::Require;
 		auto& backend = *ctx.pGPUBackend;
 		auto module = GetModuleHandleA(ctx.backendName == "vulkan" ? "VulkanRenderBackend.dll" : "D3D12RenderBackend.dll");
+#ifdef CA_SHADER_LIFETIME_PROBES
+		using Kind = graph_dependency::Kind;
+		using Event = graph_dependency::Event;
 		auto install = reinterpret_cast<graph_dependency::Install>(GetProcAddress(module, "InstallGraphDependencyProbe"));
 		require(install != nullptr, "missing resource dependency probe");
 		struct Trace
@@ -699,6 +700,11 @@
 			else
 				activeTrace->events[activeTrace->count++] = event;
 		});
+#else
+		require(GetProcAddress(module, "InstallGraphDependencyProbe") == nullptr,
+			"ordinary build must not export InstallGraphDependencyProbe");
+		struct Trace {};
+#endif
 
 		auto makeVertexBuffer = [&] {
 			return backend.CreateGPUBuffer(EBufferUsage::eUnorderedAccess | EBufferUsage::eStructuredBuffer
@@ -733,7 +739,8 @@
 					.DrawCall(DrawCall::New().SetVertexBuffer(CANAME("v"), source).Draw(3))));
 		};
 		DeferredGraphTest test{ctx};
-		auto submit = [&](castl::shared_ptr<GPUGraph> graph, char const* phase, Trace& trace) {
+		auto submit = [&](castl::shared_ptr<GPUGraph> graph, char const* phase, [[maybe_unused]] Trace& trace) {
+#ifdef CA_SHADER_LIFETIME_PROBES
 			activeTrace = &trace;
 			auto result = test.Submit(scheduler, graph, phase);
 			activeTrace = nullptr;
@@ -746,6 +753,9 @@
 					<< " producer=" << static_cast<int>(event.producer) << " value=" << event.value << '\n';
 			}
 			return result;
+#else
+			return test.Submit(scheduler, graph, phase);
+#endif
 		};
 
 		Trace written, consumed, independentRead;
@@ -814,6 +824,13 @@
 			std::cout << "[graph-use] synchronous fallback; pixels checked\n";
 			return;
 		}
+#ifndef CA_SHADER_LIFETIME_PROBES
+		(void)direct;
+		(void)compute;
+		(void)read;
+		std::cout << "[graph-use] ordinary build; pixels checked\n";
+		return;
+#else
 		auto writes = std::span(written.events.data(), written.count);
 		auto reads = std::span(consumed.events.data(), consumed.count);
 		auto published = [](auto events, void const* resource, EGPUQueueType queue) {
@@ -869,6 +886,7 @@
 		require(published(writes, xUse, compute) == xPoint && !published(writes, xUse, direct)
 			&& published(writes, yUse, direct) == yPoint && !published(writes, yUse, compute),
 			"X and Y must publish only their actual queue points");
+#endif
 	}
 
 	void TestDeferredGraphQueues(TestContext& ctx)

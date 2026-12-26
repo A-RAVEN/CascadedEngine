@@ -1,10 +1,8 @@
-#include "../../Tools/GpuSyncTrace.h"
-#include "../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #ifdef CA_SHADER_LIFETIME_PROBES
 bool ConsumeGraphSyncSubmitFault() noexcept;
 #endif
 #include <GraphSubmissionProbe.h>
-#include <GraphDependencyProbe.h>
 #include <ShaderGraphValidation.h>
 #include <RenderBackend_Vulkan.h>
 #include <GPUGraph/VulkanGPUTiming.h>
@@ -1007,9 +1005,9 @@ namespace graphics_backend
 		{
 			auto const value = dependencies.Value(producer);
 			if (value && producer != type)
-				graph_dependency::Wait(type, producer, value);
+				CA_GRAPH_DEPENDENCY_WAIT(type, producer, value);
 		}
-		graph_dependency::Signal(type, next);
+		CA_GRAPH_DEPENDENCY_SIGNAL(type, next);
 		return {type, next};
 	}
 

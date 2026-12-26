@@ -2,8 +2,7 @@
 #include <ResourceManagement/VulkanPlanAudit.h>
 #include <ResourceManagement/VulkanPlacementRules.h>
 #include <ResourceManagement/VulkanPlacementProbe.h>
-#include "../../../Tools/GpuSyncTrace.h"
-#include "../../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #include <algorithm>
 #include <stdexcept>
 #include <GPUGraph/VulkanGraphLocalResourceManager.h>

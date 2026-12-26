@@ -456,7 +456,7 @@ def configure_inputs_changed() -> str:
     return ""
 
 
-def configure(offline_fetch: bool = False, with_tracy: bool = False) -> None:
+def configure(offline_fetch: bool = False, with_tracy: bool = False, with_probes: bool = False) -> None:
     print("=" * 60)
     print("[1/2] Configuring CMake...")
     print("=" * 60)
@@ -477,6 +477,7 @@ def configure(offline_fetch: bool = False, with_tracy: bool = False) -> None:
                    f" -DFETCHCONTENT_SOURCE_DIR_STB={stb_src}")
         print(f"  离线模式：不跑依赖的 update 步；stb 用本地源码 {stb_src}")
     offline += " -DCA_WITH_TRACY:BOOL=" + ("ON" if with_tracy else "OFF")
+    offline += " -DCA_SHADER_LIFETIME_PROBES:BOOL=" + ("ON" if with_probes else "OFF")
     # Check for init cache file
     init_cache = PROJECT_DIR / "_init_cache.cmake"
     if init_cache.exists():
@@ -1833,12 +1834,19 @@ def main() -> None:
     configure_step = "--no-configure" not in args
     force_configure = "--configure" in args
     with_tracy = "--with-tracy" in args
+    with_probes = "--with-probes" in args
     cache = BUILD_DIR / "CMakeCache.txt"
     if cache.exists():
-        previous = "CA_WITH_TRACY:BOOL=ON" in cache.read_text(encoding="utf-8", errors="replace").splitlines()
+        cache_lines = cache.read_text(encoding="utf-8", errors="replace").splitlines()
+        previous = "CA_WITH_TRACY:BOOL=ON" in cache_lines
         if previous != with_tracy:
             if not configure_step:
                 sys.exit("Tracy selection changed; remove --no-configure to update this build.")
+            force_configure = True
+        previous_probes = "CA_SHADER_LIFETIME_PROBES:BOOL=ON" in cache_lines
+        if previous_probes != with_probes:
+            if not configure_step:
+                sys.exit("Probe selection changed; remove --no-configure to update this build.")
             force_configure = True
     codegen_all = "--codegen-all" in args
     offline_fetch = "--offline-fetch" in args
@@ -1863,7 +1871,7 @@ def main() -> None:
 
     if configure_step:
         started = time.perf_counter()
-        configure(offline_fetch=offline_fetch, with_tracy=with_tracy)
+        configure(offline_fetch=offline_fetch, with_tracy=with_tracy, with_probes=with_probes)
         patch_ninja()
         configure_seconds = time.perf_counter() - started
     # codegen 每次构建都跑（在没有"入库副本"之后，这是唯一的产物来源）。它需要 compile_commands.json，

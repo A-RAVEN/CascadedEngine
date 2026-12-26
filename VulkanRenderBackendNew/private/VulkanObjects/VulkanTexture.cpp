@@ -3,7 +3,7 @@
 #include <ResourceManagement/VulkanMemoryManager.h>
 #include <ResourceManagement/VulkanCommandListManager.h>
 #include <Utils/VulkanDebug.h>
-#include "../../../Tools/GpuSyncTrace.h"
+#include <Utils/BackendProbes.h>
 
 namespace graphics_backend
 {

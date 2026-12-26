@@ -1,6 +1,7 @@
-#include "../../../Tools/GpuSyncTrace.h"
-#include "../../../Tools/GpuSyncPlacement.h"
-#include "../../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
+#ifdef CA_SHADER_LIFETIME_PROBES
+#include <GpuSyncPlacement.h>
+#endif
 #include <ResourceManagement/VulkanPlacementProbe.h>
 #include <algorithm>
 #include <bit>
@@ -39,7 +40,6 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 	failAfterShaderSubmission = true;
 }
 #endif
-#include <GraphDependencyProbe.h>
 
 #ifndef NDEBUG
 // One-shot fault at the boundary between publication and resource retirement.
@@ -969,7 +969,7 @@ namespace graphics_backend
 		{
 			if (access.uses.Empty()) continue;
 			*access.resource = access.pending;
-			graph_dependency::Publish(access.resource, access.uses);
+			CA_GRAPH_DEPENDENCY_PUBLISH(access.resource, access.uses);
 #if defined(CA_SHADER_LIFETIME_PROBES)
 			for (auto q : {EGPUQueueType::eDirect, EGPUQueueType::eCompute})
 				if (auto const value = access.uses.Value(q))

@@ -84,6 +84,7 @@ CascadedEngine 是一个多后端渲染引擎，采用可插拔的图形后端�
 | Test/TaskSchedulerTests | 可执行程序 | 通用 | 已启用 | 原生任务调度、队列唤醒与同步 I/O 独立测试 |
 | Test/ProfilerTests | 可执行程序 | 通用 | 已启用 | 跨模块性能插桩、重启排空与 Tracy 轨迹测试 |
 | Test/AsyncMesh | 可执行程序 | 通用 | 已启用 | 异步网格加载与执行调度原型测试 |
+| Test/RenderProbes | 内部探针头 | 通用 | 按需启用 | 渲染后端测试专用依赖追踪、同步轨迹与受控预算探针头，仅在 `CA_SHADER_LIFETIME_PROBES=ON` 时作为私有 include 目录注入 |
 
 ### 实验性项目 (Experimental)
 

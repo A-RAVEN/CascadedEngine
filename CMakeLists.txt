@@ -108,6 +108,7 @@ option(CA_SHADER_LIFETIME_PROBES "Enable queue gates and read-only shader pipeli
 if(CA_SHADER_LIFETIME_PROBES)
   foreach(target IN ITEMS GPUBackendTester VulkanRenderBackend D3D12RenderBackend)
     target_compile_definitions(${target} PRIVATE CA_SHADER_LIFETIME_PROBES=1)
+    target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/Test/RenderProbes")
   endforeach()
 endif()
 add_executable(ShaderLibraryCompiler ShaderLibraryCompiler/Main.cpp)

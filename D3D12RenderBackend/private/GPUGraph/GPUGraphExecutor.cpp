@@ -5,13 +5,11 @@ extern "C" __declspec(dllexport) void FailAfterShaderSubmissionForTest()
 	failAfterShaderSubmission = true;
 }
 #endif
-#include "../../../Tools/GpuSyncTrace.h"
-#include "../../../Tools/TransientIntervalTrace.h"
+#include <Utils/BackendProbes.h>
 #include "../ResourceManagment/BufferAudit.h"
 #ifdef CA_SHADER_LIFETIME_PROBES
 bool ConsumeGraphSyncFault(unsigned stage) noexcept;
 #endif
-#include <GraphDependencyProbe.h>
 #include <GraphSubmissionProbe.h>
 #include <stdexcept>
 #include <map>
@@ -1621,7 +1619,7 @@ namespace graphics_backend
 					if (queues & queue) use.Add({ queue, points.Value(queue) });
 				if (use.Empty()) return;
 				item.access->Publish(conflicts, use);
-				graph_dependency::Publish(item.access, use);
+				CA_GRAPH_DEPENDENCY_PUBLISH(item.access, use);
 #ifdef CA_SHADER_LIFETIME_PROBES
 				for (auto queue : { EGPUQueueType::eDirect, EGPUQueueType::eCompute })
 					if (auto const value = use.Value(queue); value && item.native)

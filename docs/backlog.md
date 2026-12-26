@@ -141,6 +141,10 @@ P3a 已修正销毁顺序、输入解绑和字体所有权，Vulkan 与 D3D12 �
 
 # 已解决记录（保留供追溯；对应条目上移至待办后此区为空可清理）
 
+## [2026-12-26] 公共接口与渲染后端测试探针封装已收敛｜`isolate-render-interface-probes`
+
+已将 `GraphDependencyProbe.h`、`GpuSyncTrace.h`、`TransientIntervalTrace.h`、`GpuSyncPlacement.h`、`GraphCacheBudgetProbe.inl` 迁入 `Test/RenderProbes/` 并仅在 `CA_SHADER_LIFETIME_PROBES=ON` 时通过私有 include 目录接入；清除 `Interface/RenderInterface/header/GraphCacheBudget.h` 的探针宏与双后端全部 36 处 `Tools/` 相对包含，普通构建双后端 DLL 零测试探针导出。新增 `Tools/check_interface_encapsulation.py` 守卫脚本并通过双模式（普通/探针构建）全量回归。归档见 `openspec/changes/archive/2026-12-26-isolate-render-interface-probes/`。
+
 ## [2026-12-26] Vulkan 3D 体纹理与子资源/Swizzle 视图已对齐｜`fix-vulkan-3d-and-subresource-views`
 
 已通过统一 `VulkanTextureViewUtils.h` 修复外部与图内 `e3D` 创建/上传/屏障、派生视图缓存与图内 swizzle、identity swizzle 子资源范围及越界拒绝。双后端 `TestGraphVolumeViews`（逐字节全同）与 `TestTextureSubresourceViews` 均通过，Debug 验证层零 VUID。归档见 `openspec/changes/archive/2026-12-26-fix-vulkan-3d-and-subresource-views/`。
