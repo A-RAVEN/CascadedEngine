@@ -51,11 +51,12 @@ namespace graphics_backend
 	public:
 		enum class ImageType
 		{
-			Internal,
-			External,
-			Backbuffer,
-			Invalid,
+			Internal = 0,
+			External = 1,
+			Backbuffer = 2,
+			Invalid = 3,
 		};
+		CA_BIND_CHANNEL(Invalid, ImageType::Invalid, 3)
 		ImageHandle()
 			: m_Key(ResourceHandleKeyData::Default())
 			, m_ExternalManagedTexture(nullptr)
@@ -70,6 +71,7 @@ namespace graphics_backend
 			, m_Type(other.m_Type)
 		{
 		}
+		CA_BIND_CHANNEL(Name, ImageType::Internal, 0)
 		ImageHandle(cacore::NameHash const& name, bool unique = false)
 			: m_Key(ResourceHandleKeyData::Create(name, unique))
 			, m_ExternalManagedTexture(nullptr)
@@ -77,18 +79,20 @@ namespace graphics_backend
 			, m_Type(ImageType::Internal)
 		{
 		}
-		ImageHandle(castl::shared_ptr<GPUTexture> const& texture)
-			: m_Key(ResourceHandleKeyData::Default())
-			, m_ExternalManagedTexture(texture)
-			, m_Backbuffer(nullptr)
-			, m_Type(ImageType::External)
-		{
-		}
-		ImageHandle(castl::shared_ptr<WindowHandle> const& window)
+		CA_BIND_CHANNEL(Object, ImageType::Backbuffer, 2)
+		ImageHandle(castl::shared_ptr<WindowHandle> const& surface)
 			: m_Key(ResourceHandleKeyData::Default())
 			, m_ExternalManagedTexture(nullptr)
-			, m_Backbuffer(window)
+			, m_Backbuffer(surface)
 			, m_Type(ImageType::Backbuffer)
+		{
+		}
+		CA_BIND_CHANNEL(Object, ImageType::External, 1)
+		ImageHandle(castl::shared_ptr<GPUTexture> const& source)
+			: m_Key(ResourceHandleKeyData::Default())
+			, m_ExternalManagedTexture(source)
+			, m_Backbuffer(nullptr)
+			, m_Type(ImageType::External)
 		{
 		}
 		ImageHandle(ResourceHandleKeyData const& key)
@@ -130,10 +134,11 @@ namespace graphics_backend
 	public:
 		enum class BufferType
 		{
-			Internal,
-			External,
-			Invalid,
+			Internal = 0,
+			External = 1,
+			Invalid = 2,
 		};
+		CA_BIND_CHANNEL(Invalid, BufferType::Invalid, 2)
 		BufferHandle()
 			: m_Key(ResourceHandleKeyData::Default())
 			, m_ExternalManagedBuffer(nullptr)
@@ -146,12 +151,14 @@ namespace graphics_backend
 			, m_Type(other.m_Type)
 		{
 		}
+		CA_BIND_CHANNEL(Name, BufferType::Internal, 0)
 		BufferHandle(cacore::NameHash const& name, bool unique = false)
 			: m_Key(ResourceHandleKeyData::Create(name, unique))
 			, m_ExternalManagedBuffer(nullptr)
 			, m_Type(BufferType::Internal)
 		{
 		}
+		CA_BIND_CHANNEL(Object, BufferType::External, 1)
 		BufferHandle(castl::shared_ptr<GPUBuffer> const& buffer)
 			: m_Key(ResourceHandleKeyData::Default())
 			, m_ExternalManagedBuffer(buffer)

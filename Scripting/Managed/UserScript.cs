@@ -230,6 +230,8 @@ namespace Scripting.Managed
                 RenderWindowTarget, submitStatus, submitError, preExec, preCapture, preStruct, preAddBuffer,
                 preCreateTexture, preUpload, preImage, preSampler, preWait, preSetFloat3, preSetStruct,
                 preSetPassParam, preSetBuffer, string.Empty);
+            if (mode.Length == 0)
+                LastRenderReadings += GraphBuilderProbe.RecordChannels(RenderCaptureTarget, RenderWindowTarget);
         }
 
         // ---- 常量色探针（csharp-native-direct-binding 4.1）----
@@ -1246,6 +1248,7 @@ namespace Scripting.Managed
         /// </summary>
         internal static void ReleaseRenderSurfaces()
         {
+            GraphBuilderProbe.ReleaseChannels();
             if (RenderGraph != null)
             {
                 RenderGraph.Dispose();

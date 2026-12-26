@@ -212,6 +212,16 @@ internal static partial class GraphBuilderProbe
             throw new InvalidOperationException("Failed write was accepted");
         }
         catch (ArgumentNullException) { }
+        foreach (var invalid in new[] { BufferHandle.Invalid, BufferHandle.FromName(""),
+                                         new BufferHandle(0u, 1UL, "unexpected token") })
+        {
+            try
+            {
+                draw.SetVertexBuffer("rejected", invalid);
+                throw new InvalidOperationException("Malformed buffer channel was recorded");
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("BufferHandle")) { }
+        }
         draw.SetVertexBuffer("v", BufferHandle.FromName("retry"));
         var clean = Replay.DrawCall.New().Draw(3).SetVertexBuffer("v", BufferHandle.FromName("retry"));
         var expected = Replay.RenderPass.New(target).Batch(Replay.DrawCallBatch.New()
@@ -239,6 +249,84 @@ internal static partial class GraphBuilderProbe
         var released = VerifyOwner(device, target);
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true);
         if (released.IsAlive) throw new InvalidOperationException("Retired record still retains GPUBuffer");
+    }
+
+    private static GPUGraph channelGraph;
+
+    // e004e88e, GPR2 RenderPass.New(ImageHandle). Keep this oracle independent of both generators.
+    private static byte[] SingleTarget(uint kind, ulong token, string name = "")
+    {
+        using var bytes = new System.IO.MemoryStream();
+        using var writer = new System.IO.BinaryWriter(bytes);
+        byte[] text = System.Text.Encoding.UTF8.GetBytes(name);
+        writer.Write(0x32525047u);
+        writer.Write(3520593689u);
+        writer.Write(20 + text.Length);
+        writer.Write(374812188u);
+        writer.Write(kind);
+        writer.Write(token);
+        writer.Write(text.Length);
+        writer.Write(text);
+        return bytes.ToArray();
+    }
+
+    internal static string RecordChannels(ScriptRenderTarget capture, ScriptRenderTarget window)
+    {
+        ReleaseChannels();
+        var graph = channelGraph = GPUGraph.Create();
+        ulong texture = capture.CaptureTextureToken, surface = window.WindowHandleToken;
+        byte[] oldTexture = SingleTarget(1, texture);
+        byte[] oldWindow = SingleTarget(2, surface);
+        var newTexture = Replay.RenderPass.New(capture.Image);
+        var newWindow = Replay.RenderPass.New(window.Image);
+        const string label = "别名\0二";
+        if (texture == 0 || surface == 0 || surface == texture ||
+            !oldTexture.SequenceEqual(newTexture.Encode()) || !oldWindow.SequenceEqual(newWindow.Encode()) ||
+            !SingleTarget(0, 0, label).SequenceEqual(Replay.RenderPass.New(ImageHandle.FromName(label)).Encode()))
+            throw new InvalidOperationException("resource factory changed the GPR2 wire contract");
+        foreach (var invalid in new[] { ImageHandle.Invalid, new ImageHandle(1u, texture, "extra"),
+                                         new ImageHandle(2u, 0, ""), ImageHandle.FromName("") })
+        {
+            try
+            {
+                _ = Replay.RenderPass.New(new[] { capture.Image, invalid });
+                throw new InvalidOperationException("Malformed attachment array was recorded");
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("ImageHandle")) { }
+        }
+        GraphCommands.SubmitRaw(graph, false, oldTexture);
+        GraphCommands.SubmitRaw(graph, false, oldWindow);
+        var before = graph.GetPassIndices();
+        void Reject(byte[] bytes, string diagnostic = "资源通道或载荷不符", int code = 1010)
+        {
+            try { GraphCommands.SubmitRaw(graph, false, bytes); }
+            catch (GPUGraphException ex) when (ex.Code == code && ex.Message.Contains(diagnostic))
+            {
+                if (before.Length == 2 && before.SequenceEqual(graph.GetPassIndices())) return;
+                throw new InvalidOperationException("invalid resource changed the graph", ex);
+            }
+            throw new InvalidOperationException("accepted invalid resource channel");
+        }
+        Reject(SingleTarget(77, texture));
+        Reject(SingleTarget(1, surface), "对象句柄失效或类型不符", 1011);
+        Reject(SingleTarget(2, texture), "对象句柄失效或类型不符", 1011);
+        Reject(SingleTarget(1, 0), "对象句柄失效或类型不符", 1011);
+        Reject(SingleTarget(2, surface, "extra"));
+        Reject(SingleTarget(0, 0));
+        Reject(SingleTarget(0, texture, label));
+        Reject(SingleTarget(3, 0));
+        Reject(oldWindow[..^1], "载荷不完整");
+        graph.Rast(newTexture);
+        graph.Rast(newWindow);
+        graph.Present(window.Image);
+        return $" channelGraph={graph.NativeSelf} channelTexture={capture.CaptureTextureSelf}" +
+               $" channelWindow={window.WindowHandleSelf}";
+    }
+
+    internal static void ReleaseChannels()
+    {
+        channelGraph?.Dispose();
+        channelGraph = null;
     }
 
     private static void VerifyRejectedRecords(GPUGraph graph)

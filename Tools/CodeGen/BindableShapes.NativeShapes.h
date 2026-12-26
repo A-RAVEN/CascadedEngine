@@ -50,7 +50,7 @@ namespace ca_bind_fixture
 	class NativeResourceRef
 	{
 	public:
-		// kind 枚举在类体里（与真实 ImageHandle / BufferHandle 同形）；生成器从类体源码读它。
+		// None 是本地默认态，没有对应的过界工厂。
 		enum class ENativeRefKind : uint32_t
 		{
 			None = 0,
@@ -58,11 +58,14 @@ namespace ca_bind_fixture
 			Named = 2,
 		};
 
+		CA_BIND_CHANNEL(Local, ENativeRefKind::None, 0)
 		NativeResourceRef() = default;
+		CA_BIND_CHANNEL(Object, ENativeRefKind::Object, 1)
 		explicit NativeResourceRef(castl::shared_ptr<IBindNativeShape> const& object)
 			: m_Object(object), m_Kind(ENativeRefKind::Object)
 		{
 		}
+		CA_BIND_CHANNEL(Name, ENativeRefKind::Named, 2)
 		explicit NativeResourceRef(cacore::NameHash const& name)
 			: m_Name(name), m_Kind(ENativeRefKind::Named)
 		{

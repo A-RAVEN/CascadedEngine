@@ -2940,14 +2940,16 @@ void TestCSharpTriangle(TestContext& ctx)
 	::SetEnvironmentVariableA("CASCADED_CSHARP_RENDER_PROBE", "1");
 
 	// 窗口接口实例：托管探针用 `IWindowSystem.NewWindow` 建自己的窗口并从它取窗口目标。
-	auto newWindow = ctx.pWindowSystem->NewWindow(320, 240, "C# Triangle");
+	ctx.sceneWindows.system = ctx.pWindowSystem;
+	IWindowSystem* windows = ctx.headlessFrames > 0 ? &ctx.sceneWindows : ctx.pWindowSystem;
+	auto newWindow = windows->NewWindow(320, 240, "C# Triangle");
 	auto windowKeepAlive = newWindow.lock();
 	if (windowKeepAlive == nullptr)
 	{
 		fail("E_TRIANGLE_HOST", "IWindowSystem::NewWindow 返回了空弱引用");
 	}
 	pScriptHost->SetInterfaceInstance(1, kWindowInstanceName, windowKeepAlive.get());
-	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, ctx.pWindowSystem);
+	pScriptHost->SetInterfaceInstance(2, kRealWindowSystemInstanceName, windows);
 
 	const std::string baselineError = pScriptHost->LastError();
 	const int32_t tickValue = pScriptHost->Tick(0.016);
@@ -3152,6 +3154,34 @@ void TestCSharpTriangle(TestContext& ctx)
 		              "像素不符：背景 (%u,%u,%u,%u)、中心 (%u,%u,%u,%u)", background[0], background[1],
 		              background[2], background[3], center[0], center[1], center[2], center[3]);
 		fail("E_TRIANGLE_PIXEL", detail);
+	}
+	// Independent GPR2 records and today's writers, in that order. Check positions before
+	// execution and run after readback so these clear passes cannot mask a pixel failure.
+	if (mode.empty())
+	{
+		using namespace graphics_backend;
+		auto* raw = reinterpret_cast<GPUGraph*>(static_cast<uintptr_t>(readings.U64("channelGraph")));
+		if (!raw || raw->GetRenderPasses().size() != 4 || !raw->HasPresentation())
+			fail("E_CHANNEL_GRAPH", "missing resource replay passes or presentation");
+		const auto texture = readings.U64("channelTexture");
+		const auto window = readings.U64("channelWindow");
+		for (size_t index = 0; index < 4; ++index)
+		{
+			auto const& attachments = raw->GetRenderPasses()[index].GetAttachments();
+			if (attachments.size() != 1) fail("E_CHANNEL_COUNT", "expected one attachment per pass");
+			auto const& image = attachments.front();
+			const bool matches = index % 2 == 0
+			    ? texture && image.GetType() == ImageHandle::ImageType::External &&
+			          reinterpret_cast<uintptr_t>(image.GetExternalManagedTexture().get()) == texture
+			    : window && image.GetType() == ImageHandle::ImageType::Backbuffer &&
+			          reinterpret_cast<uintptr_t>(image.GetWindowHandle().get()) == window;
+			if (!matches) fail("E_CHANNEL_IDENTITY", "resource replay changed the original instance");
+		}
+		// The managed probe owns this graph and both targets through the synchronous wait.
+		auto scheduler = ctx.pThreadManager->NewScheduler();
+		ctx.pGPUBackend->ExecuteGraph(scheduler.get(), castl::shared_ptr<GPUGraph>(raw, [](GPUGraph*) {}));
+		ctx.pGPUBackend->WaitIdle();
+		CA_LOG("GPR2 legacy+generated: 4 attachments verified and executed, 9 invalid records rejected");
 	}
 	CA_LOG("TestCSharpTriangle 通过：{} 后端背景与中心像素精确匹配", ctx.backendName);
 }

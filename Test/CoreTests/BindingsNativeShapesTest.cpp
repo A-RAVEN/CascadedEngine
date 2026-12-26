@@ -411,6 +411,23 @@ bool RunBindingsNativeShapesTest()
 		ok = Expect(shared->consumeRefCalls == 2u, "空名进入了原生实现") && ok;
 		ok = Expect(ca_bind_fixture__IBindNativeShape__LastErrorCode(shared.get()) == 1002,
 			"空名的错误码不是 1002") && ok;
+		auto reject = [&](uint32_t kind, uint64_t token, int code) {
+			ca_bind_fixture__IBindNativeShape__ConsumeRef(shared.get(), kind, token,
+				reinterpret_cast<uint8_t const*>(nameText), 5u, 10u);
+			char error[256]{};
+			ca_bind_fixture__IBindNativeShape__LastErrorText(shared.get(), error, sizeof(error));
+			ok = Expect(shared->consumeRefCalls == 2u &&
+				ca_bind_fixture__IBindNativeShape__LastErrorCode(shared.get()) == code &&
+				std::string(error).find("resourceRef") != std::string::npos, "channel diagnostic or call count") && ok;
+		};
+		reject(1u, strong, 1010);
+		reject(2u, strong, 1002);
+		reject(77u, 0u, 1002);
+		const char label[] = "one\0二";
+		ca_bind_fixture__IBindNativeShape__ConsumeRef(shared.get(), 2u, 0u,
+			reinterpret_cast<uint8_t const*>(label), sizeof(label) - 1, 11u);
+		ok = Expect(shared->consumeRefCalls == 3u &&
+			shared->lastRefName == castl::string(label, sizeof(label) - 1), "name lost bytes or recovery failed") && ok;
 	}
 
 	// ---- 序列化块记录（任务 3.2）：往返字段级一致 + 手摆畸形块逐项拒绝 ----
@@ -625,6 +642,7 @@ bool RunBindingsNativeShapesTest()
 		writeU64(GraphCodec::kTypeNameHash);
 		writeU64(GraphCodec::kLayoutHash);
 		writeU64(1u);                                    // ① 值类容器：1 条按名构造
+		const auto vectorRef = bytes.size();
 		writeValueClass(2u, 0u, "alpha");
 		writeU64(1u);                                    // ② 命名映射（标量值）
 		writeText("count");
@@ -638,6 +656,7 @@ bool RunBindingsNativeShapesTest()
 		}
 		writeU64(1u);                                    // ② 命名映射（值类值）
 		writeText("ref");
+		const auto mapRef = bytes.size();
 		writeValueClass(2u, 0u, "beta");
 		writeU64(objectHandle);                          // ③ 接口对象引用（直接成员）
 		writeU64(1u);                                    // ③ 命名映射（接口引用值）
@@ -656,6 +675,34 @@ bool RunBindingsNativeShapesTest()
 		ok = Expect(fake.graphMappedObject == shared.get(),
 			"图形状：映射里的接口对象引用没有反查回同一个对象") && ok;
 
+		for (const auto offset : {vectorRef, mapRef})
+		{
+			// Complete object payload, absent token. Remove the old name bytes as well as its length.
+			auto missing = bytes;
+			const uint32_t object = 1;
+			::memcpy(missing.data() + offset, &object, sizeof(object));
+			const size_t lengthPos = offset + sizeof(object) + sizeof(objectHandle);
+			uint64_t nameBytes = 0;
+			::memcpy(&nameBytes, missing.data() + lengthPos, sizeof(nameBytes));
+			::memset(missing.data() + lengthPos, 0, sizeof(nameBytes));
+			auto start = missing.begin() + lengthPos + sizeof(nameBytes);
+			missing.erase(start, start + nameBytes);
+			ca_bind_fixture__IBindNativeShape__ConsumeGraphShape(&fake, missing.data(), missing.size());
+			ok = Expect(fake.graphShapeCalls == 1u &&
+				ca_bind_fixture__IBindNativeShape__LastErrorCode(&fake) == 1011, "missing object in vector/map") && ok;
+			for (uint32_t kind : {1u, 2u, 77u})
+			{
+				auto bad = bytes;
+				::memcpy(bad.data() + offset, &kind, sizeof(kind));
+				::memcpy(bad.data() + offset + sizeof(kind), &objectHandle, sizeof(objectHandle));
+				ca_bind_fixture__IBindNativeShape__ConsumeGraphShape(&fake, bad.data(), bad.size());
+				char error[256]{};
+				ca_bind_fixture__IBindNativeShape__LastErrorText(&fake, error, sizeof(error));
+				ok = Expect(fake.graphShapeCalls == 1u &&
+					ca_bind_fixture__IBindNativeShape__LastErrorCode(&fake) == 1010 &&
+					std::string(error).find("shape") != std::string::npos, "invalid resource in vector/map") && ok;
+			}
+		}
 		// 坏句柄：直接成员的对象句柄改成不存在的值 ⇒ 1011，实现计数不增（边界拒）。
 		{
 			std::vector<uint8_t> bad = bytes;

@@ -47,7 +47,7 @@ def check(out):
 def exercise(directory):
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        for pattern in ('*.record.json', 'E*.Bindings.cs', 'GraphRecord.Bindings.cs', 'GraphReplay.BindingCodec.h'):
+        for pattern in ('*.record.json', '*.channels.json', 'E*.Bindings.cs', 'GraphRecord.Bindings.cs', 'GraphReplay.BindingCodec.h'):
             for path in directory.glob(pattern):
                 shutil.copyfile(path, d/path.name)
         native = d/'GraphReplay.BindingCodec.h'
@@ -63,6 +63,27 @@ def exercise(directory):
         for path in (native, cs):
             if path.read_bytes() != (directory/path.name).read_bytes():
                 raise AssertionError(path)
+        mapping = d/'graphics_backend__ImageHandle.channels.json'
+        original = mapping.read_bytes()
+        for bad in ('missing', 'duplicate', 'owner'):
+            model = json.loads(original)
+            if bad == 'missing':
+                mapping.unlink()
+            else:
+                if bad == 'duplicate':
+                    model['channels'].append(model['channels'][0])
+                else:
+                    model['type'] = 'other::ImageHandle'
+                mapping.write_text(json.dumps(model), encoding='utf8')
+            try:
+                graph_records.generate(d)
+            except (FileNotFoundError, ValueError) as err:
+                if mapping.name not in str(err):
+                    raise
+                print('Expected channel rejection:', err)
+            else:
+                raise AssertionError(f'accepted {bad} resource metadata')
+            mapping.write_bytes(original)
         path = d/'graphics_backend__DrawCall.record.json'
         record = json.loads(path.read_text('utf8'))
         draw = next(m for m in record['methods'] if m['name'] == 'Draw')

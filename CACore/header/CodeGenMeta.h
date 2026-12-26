@@ -223,6 +223,14 @@ namespace cacore::codegen
     static_assert(true, "CA_BIND_VALUE(" #TypeName ")");
 
 // ---------------------------------------------------------------------------------------------
+// 值类构造协议。Kind 是本类枚举项，Wire 是已发布的十进制编号，不能随声明顺序改变。
+#if defined(__clang__)
+#define CA_BIND_CHANNEL(Payload, Kind, Wire) \
+    __attribute__((annotate("ca.channel:" #Payload "," #Kind "," #Wire)))
+#else
+#define CA_BIND_CHANNEL(Payload, Kind, Wire)
+#endif
+
 // CA_BIND_INJECT(方法名, 参数名) — 把"参数位置的所有权不明裸指针"声明为引擎默认提供：
 // 该参数从 C ABI 与托管表面移除，thunk 从固定名钩子取值：
 //   extern "C" void* CAInject__<限定名线形>__<方法名>__<参数名>();

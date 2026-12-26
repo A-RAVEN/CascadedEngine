@@ -42,3 +42,17 @@ CodeGenMain、graph_records.py、GraphRecord.cs.in 与原生解码使用同源�
 ## Migration Plan
 
 同步迁移 CACore 标注、Tools/CodeGen、ShaderResourceHandle 与图记录生成器。以 RA-08 的完整身份检查复核产物。回退时成组恢复相容的产物和调用方，保留失败证据，并撤回受影响结论。
+
+## v2 前审修订（e004e88e）
+
+保留初版全部范围。按 csharp-bindable-surface 的值类和块约定，直接在公开构造上标注载荷种类、所属枚举项和稳定 uint32 编号。Clang 校验签名、可省略尾 bool、真实绑定对象限定身份、枚举归属和数值、唯一性与缺失，禁止取首个枚举或按短名猜测。复制、移动和非过界 Key 不产生工厂。默认 Invalid 为显式空哨兵，保留原可选字段，不能作 GPR2 实参。夹具 None 不增工厂。统一模型驱动工厂、直接参数、块（含容器）、记录写入与重放，图产物读取同批生成元数据并校验完整性。保留原序列化宽度、借用、Access、Owner、快照和提交边界。
+
+历史值域单独对照基线生成物。Image 名称0、GPUTexture 1、WindowHandle 2、Invalid 3，Buffer 名称0、GPUBuffer 1、Invalid 2，NativeResourceRef 对象1、名称2。名称要求非空和零 token，按长度保留 Unicode 与内嵌零。对象要求正确类型的存活 token 且名称长度零。空哨兵不得混载。非法直接或块参数必须在进入实现前返回带参数诊断，非法图在提交前拒绝。
+
+真实头交换两个对象构造并改参数名，保留调序作为回归输入。编译新 C++ 与 C#。独立测试固定 e004e88e 单色 RenderPass.New 的 GPR2 小端帧（0x32525047、3520593689、20、374812188、kind、uint64 token、uint32 零），只填同进程存活目标自身 token。与新工厂编码逐字节对照，分别走生产重放。在 TestCSharpTriangle 正常路径额外保留独立图，按固定位置核对新旧四个附件与目标原生实例并执行，保持原三角形图计数和像素断言。单项破坏未知号、异类活 token、零对象、多余名、空名、名称带 token、截断，核对对应错误和未污染原有 pass，继续合法提交。两后端运行 TestCSharpTriangle 和 TestGeneratedGraph，保留既有负控，不要求显示交互。
+
+另用异名、非连续值、干扰枚举、不同合法签名正控和错误标注、缺项、冲突、错误签名负控核对生成器，CoreTests 检查直绑和块拒绝及调用计数。核对 RA-08 身份、缓存输入产物及 build.bat。逐项保存命令、原始失败与修订，不将旧 DLL 或同侧互比当独立证据。
+
+### v2.1 错误类别复核
+
+首次生成图回归双端均在 CheckLateHandleFailure 失败。原有 GraphCapacityTest.inc:12–29 明确规定合法对象通道、零 token、空名称是对象句柄解析失败（1011），而损坏块为 1010。保持旧测试完整不动，GPR2 和传统块均在名称长度合法后把零 token 和其他解析不到的对象同归 1011。新探针对应的零对象负控也必须精确要求 1011 和句柄诊断；多余名、名称带 token、未知号、空名称、非法哨兵仍要求 1010，保留直绑独立原错误码。旧图、保活计数、恢复及其他判据不变。

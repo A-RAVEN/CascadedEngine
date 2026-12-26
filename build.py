@@ -1635,7 +1635,8 @@ def _emit_bindings(tool: Path, out_dir: Path, includes_by_header: dict,
                 failures.append(f"共享值类型 {linear_name}={qualified} 声明了，但没有产出 "
                                 f"{path.name}")
                 continue
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            channels = out_dir / f"{linear_name}.channels.json"
+            digest = hashlib.sha256(path.read_bytes() + (channels.read_bytes() if channels.exists() else b"")).hexdigest()
             previous = shared_types.get(qualified)
             if previous is not None and previous[0] != linear_name:
                 failures.append(

@@ -1559,13 +1559,7 @@ namespace bindemit
         std::string shortName;
         std::string qualifiedName;
         std::string enumShort;
-        std::string objectPointeeShort;       // shared_ptr<T> 的 T 短名
-        std::string objectPointeeQualified;   // T 的完整限定名（必须是已绑定接口）
-        std::string objectFactoryName;        // 托管工厂名（From<T 去前导 I>）
-        unsigned objectKind = 0;              // 值类枚举里"按对象构造"的常量值
-        // 值类可能有多条对象构造通道（真实形状：`ImageHandle(shared_ptr<GPUTexture>)` → External、
-        // `ImageHandle(shared_ptr<WindowHandle>)` → Backbuffer，design D12）。上面三个单数字段是
-        // **首条**通道（既有调用点不变），这里按声明序记全部通道。
+        std::string nameType;
         struct ObjectChannel
         {
             std::string pointeeShort;
@@ -4259,77 +4253,11 @@ namespace bindemit
             const std::string name = toStd(clang_getCursorSpelling(cursor));
             if (collector->wanted->count(name) > 0)
             {
-                (*collector->sink)[name] = cursor;
+                if (!collector->sink->emplace(name, cursor).second)
+                    collector->sink->at(name) = clang_getNullCursor();
             }
         }
         return CXChildVisit_Recurse;
-    }
-
-    struct EnumConstantValueSink
-    {
-        std::vector<std::pair<std::string, int64_t>>* constants = nullptr;
-    };
-
-    CXChildVisitResult collectEnumConstantValues(CXCursor cursor, CXCursor, CXClientData data)
-    {
-        auto* sink = static_cast<EnumConstantValueSink*>(data);
-        if (clang_getCursorKind(cursor) == CXCursor_EnumConstantDecl)
-        {
-            sink->constants->emplace_back(toStd(clang_getCursorSpelling(cursor)),
-                                          clang_getEnumConstantDeclValue(cursor));
-        }
-        return CXChildVisit_Continue;
-    }
-
-    unsigned pickKindConstant(std::vector<std::pair<std::string, int64_t>> const& constants,
-                              std::initializer_list<char const*> keys)
-    {
-        for (char const* key : keys)
-        {
-            for (auto const& entry : constants)
-            {
-                if (entry.second != 0 && entry.first.find(key) != std::string::npos)
-                {
-                    return static_cast<unsigned>(entry.second);
-                }
-            }
-        }
-        return 0;
-    }
-
-    // 取枚举里**精确同名**的常量值 —— 包含 0。`pickKindConstant` 跳过 0 是有意的（"没找到"与
-    // "找到了 0" 要能区分），但名称通道恰好落在 `Internal = 0` 上：ImageHandle / BufferHandle 的
-    // 枚举都是 Internal=0、对象态在 1/2，跳过 0 会把名称通道错配成另一个对象态常量
-    // （实测 ImageHandle 的名字通道被配成 Backbuffer=2，与 WindowHandle 对象通道撞号，
-    // 生成的 C++ switch 出现重复 case，Present 也永远拿不到后台缓冲引用）。
-    bool exactKindConstant(std::vector<std::pair<std::string, int64_t>> const& constants,
-                           std::initializer_list<char const*> keys, unsigned* outValue)
-    {
-        for (char const* key : keys)
-        {
-            for (auto const& entry : constants)
-            {
-                if (entry.first == key && entry.second >= 0)
-                {
-                    *outValue = static_cast<unsigned>(entry.second);
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    unsigned firstOtherConstant(std::vector<std::pair<std::string, int64_t>> const& constants,
-                                unsigned taken)
-    {
-        for (auto const& entry : constants)
-        {
-            if (entry.second != 0 && static_cast<unsigned>(entry.second) != taken)
-            {
-                return static_cast<unsigned>(entry.second);
-            }
-        }
-        return 0;
     }
 
     std::string stripInterfacePrefix(std::string const& name)
@@ -4341,8 +4269,6 @@ namespace bindemit
         return name;
     }
 
-    // 值类的 kind 枚举从**源码文本**里取：libclang 对嵌套 enum 的访问在实测中不可靠
-    // （同样的类体里 EnumDecl 子节点取不到），而枚举常量本身就是源码里逐字写着的。
     bool findClassBodyText(std::string const& source, std::string const& className, std::string* body)
     {
         const std::string stripped = stripSourceComments(source);
@@ -4423,173 +4349,173 @@ namespace bindemit
         return !text.empty() && findClassBodyText(text, className, body);
     }
 
-    bool collectKindConstants(CXCursor record, std::vector<std::pair<std::string, int64_t>>& values,
-                              std::string& enumName)
+    std::vector<CXCursor> directChildren(CXCursor parent)
     {
-        struct EnumState { decltype(values) constants; std::string& name; } state{values, enumName};
-        clang_visitChildren(record, [](CXCursor item, CXCursor, CXClientData data) {
-            if (clang_getCursorKind(item) != CXCursor_EnumDecl || !clang_isCursorDefinition(item))
-                return CXChildVisit_Continue;
-            auto& dest = *static_cast<EnumState*>(data);
-            dest.name = toStd(clang_getCursorSpelling(item));
-            clang_visitChildren(item, [](CXCursor entry, CXCursor, CXClientData enumData) {
-                if (clang_getCursorKind(entry) == CXCursor_EnumConstantDecl)
-                    static_cast<EnumState*>(enumData)->constants.emplace_back(
-                        toStd(clang_getCursorSpelling(entry)), clang_getEnumConstantDeclValue(entry));
-                return CXChildVisit_Continue;
-            }, data);
-            return CXChildVisit_Break;
-        }, &state);
-        return !values.empty();
+        std::vector<CXCursor> children;
+        clang_visitChildren(parent, [](CXCursor c, CXCursor, CXClientData p) {
+            static_cast<std::vector<CXCursor>*>(p)->push_back(c);
+            return CXChildVisit_Continue;
+        }, &children);
+        return children;
     }
 
-    bool buildValueTypeInfo(CXCursor cursor, ValueTypeInfo* info,
-                            std::string* whyNot)
+    bool buildValueTypeInfo(CXCursor cursor, ValueTypeInfo* info, std::string* whyNot)
     {
         info->shortName = toStd(clang_getCursorSpelling(cursor));
         info->qualifiedName = qualifiedCursorName(cursor);
-        std::vector<std::pair<std::string, int64_t>> constants;
-        struct ChildState
+        const auto members = directChildren(cursor);
+        std::map<std::string, int64_t> values;
+        std::set<unsigned> used;
+        std::set<std::string> factories;
+        for (CXCursor ctor : members)
         {
-            ValueTypeInfo* info = nullptr;
-        } state{ info };
-        clang_visitChildren(
-            cursor,
-            [](CXCursor child, CXCursor, CXClientData data) {
-                auto* state = static_cast<ChildState*>(data);
-                if (clang_getCursorKind(child) != CXCursor_Constructor)
-                {
-                    return CXChildVisit_Continue;
-                }
-                if (clang_getCXXAccessSpecifier(child) == CX_CXXPrivate ||
-                    clang_getCXXAccessSpecifier(child) == CX_CXXProtected)
-                {
-                    return CXChildVisit_Continue;
-                }
-                const int argumentCount = clang_Cursor_getNumArguments(child);
-                // 通道构造也可以带一个**带默认值**的尾部 bool（`ImageHandle(NameHash const&, bool unique = false)`）：
-                // 重建调用只传第一个参数，尾部 bool 走默认值。第二个参数不是 bool 的构造不认。
-                if (argumentCount < 1 || argumentCount > 2)
-                {
-                    return CXChildVisit_Continue;
-                }
-                if (argumentCount == 2)
-                {
-                    const CXType secondType = clang_getCanonicalType(
-                        clang_getCursorType(clang_Cursor_getArgument(child, 1)));
-                    if (secondType.kind != CXType_Bool)
-                    {
-                        return CXChildVisit_Continue;
-                    }
-                }
-                const CXCursor argument = clang_Cursor_getArgument(child, 0);
-                CXType argumentType = clang_getCanonicalType(clang_getCursorType(argument));
-                const std::string spelling = toStd(clang_getTypeSpelling(argumentType));
-                const std::string bare = bareType(spelling);
-                if (hasPrefix(bare, "castl::shared_ptr") || hasPrefix(bare, "std::shared_ptr"))
-                {
-                    const std::size_t open = bare.find('<');
-                    const std::size_t close = bare.rfind('>');
-                    if (open != std::string::npos && close != std::string::npos && close > open)
-                    {
-                        const std::string inner = trimCopy(bare.substr(open + 1, close - open - 1));
-                        const std::string innerShort = unqualifiedName(bareType(inner));
-                        const std::string knownQualified =
-                            knownInterfaceQualified(innerShort, state->info->qualifiedName);
-                        if (!knownQualified.empty())
-                        {
-                            // 逐条通道都记下来（design D12：ImageHandle 有 GPUTexture / WindowHandle
-                            // 两条对象构造通道）；首个通道同时写进旧的单数字段，既有调用点不动。
-                            ValueTypeInfo::ObjectChannel channel;
-                            channel.pointeeShort = innerShort;
-                            channel.pointeeQualified = knownQualified;
-                            channel.factoryName = "From" + stripInterfacePrefix(innerShort);
-                            state->info->objectChannels.push_back(channel);
-                            if (state->info->objectPointeeQualified.empty())
-                            {
-                                state->info->objectPointeeShort = innerShort;
-                                state->info->objectPointeeQualified = knownQualified;
-                                state->info->objectFactoryName = channel.factoryName;
-                            }
-                        }
-                    }
-                    return CXChildVisit_Continue;
-                }
-                if (isNameHashSpelling(bare) || isPathHashSpelling(bare))
-                {
-                    state->info->hasNameCtor = true;
-                }
-                return CXChildVisit_Continue;
-            },
-            &state);
-        if (!collectKindConstants(cursor, constants, info->enumShort))
-        {
-            *whyNot = "值类 " + info->shortName + " 没有可用的 kind 枚举（托管工厂的 kind 无从投影）";
-            return false;
-        }
-        info->objectKind = pickKindConstant(constants, { "Object", "External", "Backbuffer" });
-        // 名称通道 = 枚举里精确的 `Internal`（值 0）。这里不能用 `pickKindConstant`：它跳过 0，
-        // 会把名称通道错配到另一个对象态常量上（实测 ImageHandle 错配成 Backbuffer=2，与
-        // WindowHandle 对象通道撞号 ⇒ 生成的 switch 重复 case、Present 拿不到后台缓冲引用）。
-        unsigned exactNamedKind = 0;
-        const bool hasExactNamedKind =
-            exactKindConstant(constants, { "Internal", "Named", "Name" }, &exactNamedKind);
-        info->nameKind = hasExactNamedKind ? exactNamedKind : 0;
-        info->hasInvalidKind = exactKindConstant(constants, { "Invalid" }, &info->invalidKind);
-        // 多条对象通道的 kind 按"枚举里对象态的常量顺序"配（ImageType：External / Backbuffer；
-        // 构造声明顺序与它们一致，实测 ImageHandle 的 GPUTexture 构造写 External、WindowHandle 写
-        // Backbuffer）。通道数超过候选常量数就点名拒绝，不猜。
-        if (!info->objectChannels.empty())
-        {
-            std::vector<int64_t> objectKinds;
-            for (char const* preferred : { "Object", "External", "Backbuffer" })
-            {
-                for (auto const& constant : constants)
-                {
-                    if (constant.first == preferred)
-                    {
-                        objectKinds.push_back(constant.second);
-                        break;
-                    }
-                }
-            }
-            if (info->objectChannels.size() > objectKinds.size())
-            {
-                *whyNot = "值类 " + info->shortName + " 的对象构造通道有 " +
-                          std::to_string(info->objectChannels.size()) +
-                          " 条，但 kind 枚举里只有 " + std::to_string(objectKinds.size()) +
-                          " 个对象态常量（Object/External/Backbuffer）—— 不猜 kind";
+            if (clang_getCursorKind(ctor) != CXCursor_Constructor) continue;
+            auto fail = [&](std::string const& reason) {
+                *whyNot = info->qualifiedName + " " + toStd(clang_getCursorDisplayName(ctor)) +
+                          " CA_BIND_CHANNEL: " + reason;
                 return false;
-            }
-            for (std::size_t index = 0; index < info->objectChannels.size(); ++index)
+            };
+            std::vector<std::string> tags;
+            const auto children = directChildren(ctor);
+            for (CXCursor child : children)
             {
-                info->objectChannels[index].kind = static_cast<unsigned>(objectKinds[index]);
+                if (clang_getCursorKind(child) != CXCursor_AnnotateAttr) continue;
+                const auto text = toStd(clang_getCursorSpelling(child));
+                if (hasPrefix(text, "ca.channel:")) tags.push_back(text.substr(11));
             }
-            info->objectKind = info->objectChannels.front().kind;
+
+            const int count = clang_Cursor_getNumArguments(ctor);
+            const bool callable = clang_getCXXAccessSpecifier(ctor) == CX_CXXPublic &&
+                                  !clang_CXXMethod_isDeleted(ctor);
+            CXType type{};
+            bool badRef = false;
+            if (count > 0)
+            {
+                type = clang_getCanonicalType(clang_getCursorType(clang_Cursor_getArgument(ctor, 0)));
+                if (type.kind == CXType_LValueReference || type.kind == CXType_RValueReference)
+                {
+                    badRef = type.kind == CXType_RValueReference;
+                    type = clang_getPointeeType(type);
+                    badRef |= !clang_isConstQualifiedType(type);
+                }
+            }
+            const auto bare = count ? bareType(toStd(clang_getTypeSpelling(type))) : "";
+            const bool object = hasPrefix(bare, "std::shared_ptr<") || hasPrefix(bare, "castl::shared_ptr<");
+            const bool named = bare == "cacore::NameHash" || bare == "cacore::PathHash";
+            if (tags.empty() && (!callable || (count && !object && !named))) continue;
+            if (!callable || badRef || count > 2 || clang_Cursor_isVariadic(ctor) ||
+                (count && type.kind != CXType_Record))
+                return fail("expected public value or const reference constructor");
+            if (tags.size() != 1) return fail("missing or duplicate declaration");
+            if (count == 2)
+            {
+                auto tail = clang_Cursor_getArgument(ctor, 1);
+                bool hasDefault = false;
+                for (auto item : directChildren(tail)) hasDefault |= clang_isExpression(clang_getCursorKind(item));
+                if (!hasDefault || clang_getCanonicalType(clang_getCursorType(tail)).kind != CXType_Bool)
+                    return fail("second argument must be an optional bool");
+            }
+
+            const auto& tag = tags.front();
+            const auto a = tag.find(','), b = tag.find("::", a), c = tag.rfind(',');
+            if (a == std::string::npos || b == std::string::npos || c <= b + 2)
+                return fail("expected payload, enum::item, decimal wire id");
+            const auto role = tag.substr(0, a), owner = tag.substr(a + 1, b - a - 1);
+            const auto item = tag.substr(b + 2, c - b - 2);
+            if (info->enumShort.empty())
+            {
+                info->enumShort = owner;
+                std::set<int64_t> unique;
+                for (auto decl : members)
+                {
+                    if (clang_getCursorKind(decl) != CXCursor_EnumDecl ||
+                        toStd(clang_getCursorSpelling(decl)) != owner) continue;
+                    for (auto entry : directChildren(decl))
+                    {
+                        if (clang_getCursorKind(entry) != CXCursor_EnumConstantDecl) continue;
+                        auto n = clang_getEnumConstantDeclValue(entry);
+                        if (n < 0 || n > UINT32_MAX || !unique.insert(n).second)
+                            return fail(owner + " has duplicate or out of range value");
+                        values.emplace(toStd(clang_getCursorSpelling(entry)), n);
+                    }
+                }
+            }
+            if (owner != info->enumShort || !values.count(item) ||
+                std::to_string(values.at(item)) != tag.substr(c + 1))
+                return fail("missing enum or wire id mismatch: " + tag);
+            const auto id = static_cast<unsigned>(values.at(item));
+            if (!used.insert(id).second) return fail("duplicate channel: " + tag);
+
+            // Inspect the enum reference in the member initializer, not parameter spelling or body text.
+            if (role != "Local")
+            {
+                std::set<std::string> initialized;
+                for (auto child : children)
+                {
+                    if (!clang_isExpression(clang_getCursorKind(child))) continue;
+                    const auto ref = clang_getCursorReferenced(child);
+                    if (clang_getCursorKind(ref) != CXCursor_EnumConstantDecl) continue;
+                    const auto decl = clang_getCursorSemanticParent(ref);
+                    if (toStd(clang_getCursorSpelling(decl)) == owner &&
+                        clang_equalCursors(clang_getCursorSemanticParent(decl), cursor))
+                        initialized.insert(toStd(clang_getCursorSpelling(ref)));
+                }
+                if (initialized != std::set<std::string>{item})
+                    return fail("expected matching direct enum initializer: " + tag);
+            }
+            if (role == "Object" && object)
+            {
+                auto inner = clang_Type_getTemplateArgumentAsType(type, 0);
+                if (inner.kind != CXType_Record || clang_isConstQualifiedType(inner))
+                    return fail("expected shared_ptr of a bound interface");
+                auto full = toStd(clang_getTypeSpelling(inner));
+                auto name = unqualifiedName(full);
+                if (std::find(g_knownInterfaces.begin(), g_knownInterfaces.end(),
+                              std::make_pair(name, full)) == g_knownInterfaces.end())
+                    return fail("unbound target " + full);
+                auto factory = "From" + stripInterfacePrefix(name);
+                if (!factories.insert(factory).second) return fail("duplicate factory " + factory);
+                info->objectChannels.push_back({name, full, factory, id});
+            }
+            else if (role == "Name" && named)
+            {
+                if (!factories.insert(info->nameFactoryName).second) return fail("duplicate name factory");
+                info->hasNameCtor = true;
+                info->nameKind = id;
+                info->nameType = bare;
+            }
+            else if (role == "Invalid" && !count)
+            {
+                info->hasInvalidKind = true;
+                info->invalidKind = id;
+            }
+            else if (role != "Local" || count)
+                return fail("payload does not match constructor: " + tag);
         }
-        if (info->hasNameCtor && !hasExactNamedKind)
+        if (factories.empty() || used.size() != values.size())
         {
-            *whyNot = "值类 " + info->shortName +
-                      " 有名称构造通道，但 kind 枚举里没有 `Internal`/`Named`/`Name` 常量 —— 不猜 kind";
+            *whyNot = info->qualifiedName + " CA_BIND_CHANNEL: missing constructor for enum channel";
             return false;
         }
-        if (info->objectKind == 0 && !info->objectPointeeQualified.empty())
-        {
-            info->objectKind = firstOtherConstant(constants, info->nameKind);
-        }
-        if (info->objectPointeeQualified.empty() && !info->hasNameCtor)
-        {
-            *whyNot = "值类 " + info->shortName +
-                      " 没有可投影的构造通道（本批支持 shared_ptr<已绑定接口> 与 NameHash/PathHash 两条）";
-            return false;
-        }
-        if ((!info->objectPointeeQualified.empty() && info->objectKind == 0) ||
-            (info->hasNameCtor && !hasExactNamedKind))
-        {
-            *whyNot = "值类 " + info->shortName + " 的 kind 枚举里找不到构造通道对应的常量值";
-            return false;
-        }
+        std::sort(info->objectChannels.begin(), info->objectChannels.end(),
+                  [](auto const& a, auto const& b) { return a.kind < b.kind; });
         return true;
+    }
+
+    void emitChannels(std::ostream& out, ValueTypeInfo const& info)
+    {
+        out << "{\"type\":\"" << info.qualifiedName << "\",\"guarded\":"
+            << (g_guardTypes.count(info.qualifiedName) ? "true" : "false") << ",\"channels\":[";
+        const char* separator = "";
+        auto channel = [&](unsigned id, const char* role, std::string const& target) {
+            out << separator << "{\"id\":" << id << ",\"role\":\"" << role << "\",\"target\":\""
+                << target << "\"}";
+            separator = ",";
+        };
+        for (auto const& object : info.objectChannels) channel(object.kind, "Object", object.pointeeQualified);
+        if (info.hasNameCtor) channel(info.nameKind, "Name", info.nameType);
+        if (info.hasInvalidKind) channel(info.invalidKind, "Invalid", "");
+        out << "]}\n";
     }
 
     std::string emitValueTypeCSharp(ValueTypeInfo const& info)
@@ -4624,7 +4550,8 @@ namespace bindemit
             {
                 cs += "        /// <summary>按已绑定对象构造：句柄来自目标表面对象的租约（同一对象性由原生侧反查保证）</summary>\n";
                 cs += "        public static " + info.shortName + " " + channel.factoryName + "(" +
-                      channel.pointeeShort + " value)\n        {\n";
+                      (namespacePrefixOf(channel.pointeeQualified) == namespacePrefixOf(info.qualifiedName)
+                           ? channel.pointeeShort : "global::" + cSharpFullNameOf(channel.pointeeQualified)) + " value)\n        {\n";
                 cs += "            return new " + info.shortName + "(" + std::to_string(channel.kind) +
                       "u, (ulong)(long)value.Token, string.Empty) { Owner = value };\n        }\n";
             }
@@ -5613,6 +5540,9 @@ namespace bindemit
         {
             *code += indent + (firstBranch ? "if (" : "else if (") + kindVar + " == " +
                      std::to_string(channel.kind) + "u)\n" + indent + "{\n";
+            *code += indent + "    if (!" + nameVar + ".empty()) return 13u;\n";
+            *code += indent + "    if (!" + handleVar + " || !reader.resolver.resolve) return " +
+                     std::to_string(failureCode) + "u;\n";
             *code += indent + "    std::shared_ptr<void> valueObject = reader.resolver.resolve("
                               "reader.resolver.user, " + handleVar + ", \"" +
                      channel.pointeeQualified + "\", \"" + fieldPath + "\");\n";
@@ -5626,8 +5556,9 @@ namespace bindemit
         {
             *code += indent + (firstBranch ? "if (" : "else if (") + kindVar + " == " +
                      std::to_string(info.nameKind) + "u)\n" + indent + "{\n";
+            *code += indent + "    if (" + handleVar + " || " + nameVar + ".empty()) return 13u;\n";
             *code += indent + "    " + target + " = " + info.qualifiedName +
-                     "(cacore::NameHash(" + nameVar + "));\n";
+                     "(" + info.nameType + "(" + nameVar + "));\n";
             *code += indent + "}\n";
             firstBranch = false;
         }
@@ -5637,11 +5568,12 @@ namespace bindemit
             // 就是这个状态）。记录字段的"未设置"必须能过界，否则每个 AddPass 都会被句柄解析拒。
             *code += indent + (firstBranch ? "if (" : "else if (") + kindVar + " == " +
                      std::to_string(info.invalidKind) + "u)\n" + indent + "{\n";
+            *code += indent + "    if (" + handleVar + " || !" + nameVar + ".empty()) return 13u;\n";
             *code += indent + "    " + target + " = " + info.qualifiedName + "{};\n";
             *code += indent + "}\n";
             firstBranch = false;
         }
-        *code += indent + "else { return " + std::to_string(failureCode) + "u; }\n";
+        *code += indent + "else { return 13u; }\n";
     }
 
     // 字段流不含原生对齐填充。变长内容可以为空，但长度前缀仍必须存在。
@@ -8521,10 +8453,10 @@ namespace bindemit
             for (std::string const& name : valueTypeNames)
             {
                 auto found = valueCursors.find(name);
-                if (found == valueCursors.end())
+                if (found == valueCursors.end() || clang_Cursor_isNull(found->second))
                 {
                     std::fprintf(stderr,
-                                 "CodeGen: 拒绝 %s —— CA_BIND_VALUE 标注了它，但找不到类定义\n", name.c_str());
+                                 "CodeGen: 拒绝 %s —— CA_BIND_VALUE 缺少唯一定义\n", name.c_str());
                     ++valueProblems;
                     continue;
                 }
@@ -10097,12 +10029,13 @@ namespace bindemit
             // 因此逐字节不变（本批的回归硬锚），而用了块的接口仍能逐项点名。
             const bool needsCopyCheck = std::any_of(shape.methods.begin(), shape.methods.end(),
                 [](const MethodSignature& m) { return !m.requiredCopyParam.empty(); });
-            const bool usesSerializedBlocks = [&shape]() {
+            const bool needsPayloadErrors = [&shape]() {
                 for (MethodSignature const& method : shape.methods)
                 {
                     for (auto const& parameter : method.params)
                     {
-                        if (g_serializedTypes.count(bareType(parameter.first)) > 0)
+                        const auto type = bareType(parameter.first);
+                        if (g_serializedTypes.count(type) || g_valueTypes.count(unqualifiedName(type)))
                         {
                             return true;
                         }
@@ -11118,6 +11051,9 @@ namespace bindemit
                             {
                                 nativePrelude += "    case " + std::to_string(channel.kind) +
                                                  "u:\n    {\n";
+                                nativePrelude += "        if (" + paramName + "NameLen != 0u) { " + linear +
+                                                 "_setError(self, " + linear + "_ERROR_BAD_BLOCK_PAYLOAD, \"" +
+                                                 paramName + ": 对象通道不接受名称\"); " + trimCopy(zeroReturn) + " }\n";
                                 nativePrelude += "        std::shared_ptr<void> " + paramName + "Strong = " +
                                                  linear + "_lookupStrongHandle(self, " + paramName +
                                                  "Handle, \"" + channel.pointeeQualified + "\", \"" +
@@ -11134,28 +11070,21 @@ namespace bindemit
                             {
                                 nativePrelude += "    case " + std::to_string(valueInfo.nameKind) +
                                                  "u:\n    {\n";
-                                nativePrelude += "        if (" + paramName + "Name == nullptr || " + paramName +
+                                nativePrelude += "        if (" + paramName + "Handle || " + paramName + "Name == nullptr || " + paramName +
                                                  "NameLen == 0u)\n        {\n";
                                 nativePrelude += "            " + linear + "_setError(self, " + linear +
-                                                 "_ERROR_NULL_POINTER, \"空名称不能构造资源引用\");\n";
+                                                 "_ERROR_NULL_POINTER, \"" + paramName + ": 名称必须非空且不能带对象\");\n";
                                 nativePrelude += "            " + trimCopy(zeroReturn) + "\n        }\n";
                                 nativePrelude += "        " + valueLocal + " = " + valueInfo.qualifiedName +
-                                                 "(cacore::NameHash(castl::string(reinterpret_cast<char const*>(" +
+                                                 "(" + valueInfo.nameType + "(castl::string(reinterpret_cast<char const*>(" +
                                                  paramName + "Name), static_cast<std::size_t>(" + paramName +
                                                  "NameLen))));\n";
                                 nativePrelude += "        break;\n    }\n";
                             }
-                            if (valueInfo.hasInvalidKind)
-                            {
-                                // 无效态：传默认构造值（原生侧按"无效句柄"处理）。参数位置用它的
-                                // 唯一场景是记录字段的镜像值，方法参数本身不该出现无效值 —— 这里
-                                // 仍然放行而不猜一个对象通道，让原生实现自己去拒绝空句柄。
-                                nativePrelude += "    case " + std::to_string(valueInfo.invalidKind) +
-                                                 "u:\n        break;\n";
-                            }
+                            // Invalid is reserved for optional fields, not direct method arguments.
                             nativePrelude += "    default:\n        " + linear + "_setError(self, " +
                                              linear +
-                                             "_ERROR_NULL_POINTER, \"无效的资源引用类型\");\n        " +
+                                             "_ERROR_NULL_POINTER, \"" + paramName + ": 无效的资源引用类型\");\n        " +
                                              trimCopy(zeroReturn) + "\n    }\n";
                             nativeArgs.push_back(valueLocal);
                             continue;
@@ -11193,7 +11122,7 @@ namespace bindemit
                             nativePrelude += "        if (blockCode != 0u)\n        {\n";
                             nativePrelude += "            int32_t blockError = " + linear +
                                              "_ERROR_BAD_BLOCK_PAYLOAD;\n";
-                            nativePrelude += "            char const* blockText = \"序列化块载荷不完整或字段读取失败\";\n";
+                            nativePrelude += "            char const* blockText = \"" + paramName + ": 序列化块载荷不完整或字段读取失败\";\n";
                             nativePrelude += "            switch (blockCode)\n            {\n";
                             nativePrelude += "            case 1u: blockError = " + linear +
                                              "_ERROR_BAD_BLOCK_VERSION; blockText = \"序列化块格式版本不符\"; break;\n";
@@ -11202,7 +11131,9 @@ namespace bindemit
                             nativePrelude += "            case 3u: blockError = " + linear +
                                              "_ERROR_BAD_BLOCK_LAYOUT; blockText = \"序列化块字段布局哈希不符\"; break;\n";
                             nativePrelude += "            case 12u: blockError = " + linear +
-                                             "_ERROR_BAD_OBJECT_HANDLE; blockText = \"序列化块里的对象句柄在绑定对象表里查不到\"; break;\n";
+                                             "_ERROR_BAD_OBJECT_HANDLE; blockText = \"" + paramName + ": 对象句柄失效或类型不符\"; break;\n";
+                            nativePrelude += "            case 13u: blockText = \"" + paramName +
+                                             ": 资源通道或载荷不符\"; break;\n";
                             nativePrelude += "            default: break;\n            }\n";
                             nativePrelude += "            " + linear +
                                              "_setError(self, blockError, blockText);\n";
@@ -11772,7 +11703,7 @@ namespace bindemit
             // 裸字面量；`check_bindings.py` 的 `ERROR_CODE_TABLE` 与 README 的错误码表跟它逐项对齐。
             for (BindErrorCode const& errorCode : kBindErrorCodes)
             {
-                if (!usesSerializedBlocks && !needsCopyCheck &&
+                if (!needsPayloadErrors && !needsCopyCheck &&
                     std::strncmp(errorCode.name, "BAD_BLOCK_", 10) == 0)
                 {
                     continue;
@@ -12184,7 +12115,7 @@ namespace bindemit
                 // 错误标识在 C# 侧也具名（本 change 任务 4.3）：桥与表面代码不许手抄数字。
                 for (BindErrorCode const& errorCode : kBindErrorCodes)
                 {
-                    if (!usesSerializedBlocks && !needsCopyCheck &&
+                    if (!needsPayloadErrors && !needsCopyCheck &&
                         std::strncmp(errorCode.name, "BAD_BLOCK_", 10) == 0)
                     {
                         continue;
@@ -13503,7 +13434,9 @@ namespace bindemit
                 const std::string path = std::string(outDir) + "/" + linear + ".Bindings.cs";
                 std::ofstream out(path, std::ios::binary);
                 out << emitValueTypeCSharp(entry.second);
-                if (!out)
+                std::ofstream channels(std::string(outDir) + "/" + linear + ".channels.json", std::ios::binary);
+                emitChannels(channels, entry.second);
+                if (!channels.flush() || !out.flush())
                 {
                     std::fprintf(stderr, "CodeGen: cannot write '%s'\n", path.c_str());
                     return 2;

@@ -562,28 +562,12 @@ namespace Scripting.Generated.Graph
             Put(value.Length);
             value.AsSpan().CopyTo(Reserve(value.Length));
         }
-        internal void Put(ImageHandle image)
-        {
-            ArgumentNullException.ThrowIfNull(image);
-            Put(image.Kind);
-            image.Access?.Invoke("Record");
-            Token(image.RawHandle);
-            Put(image.Name ?? string.Empty);
-            if (image.Access != null || image.Owner != null) Retain(image);
-        }
+@HANDLE_WRITERS@
         internal void Put(ImageHandle[] images)
         {
             ArgumentNullException.ThrowIfNull(images);
             Put(images.Length);
             foreach (var image in images) Put(image);
-        }
-        internal void Put(BufferHandle buffer)
-        {
-            ArgumentNullException.ThrowIfNull(buffer);
-            Put(buffer.Kind);
-            Token(buffer.Handle);
-            Put(buffer.Name ?? string.Empty);
-            if (buffer.Owner != null) Retain(buffer.Owner);
         }
         internal void Parameter(string name, ShaderStruct shader, int dispatch = -1)
         {

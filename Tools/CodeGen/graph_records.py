@@ -15,7 +15,7 @@ OWNED_CHILDREN = {
     ('RenderPass', 'Batch', ('const graphics_backend::DrawCallBatch &',)),
 }
 DESCRIPTORS = ('ShaderInfo', 'CPipelineStateObject', 'InputAssemblyStates', 'VertexInputsDescriptor', 'ViewRectData')
-HANDLES = {'ImageHandle': ('GPUTexture', 'WindowHandle'), 'BufferHandle': ('GPUBuffer',)}
+HANDLES = ('ImageHandle', 'BufferHandle')
 ENUMS = ('EIndexBufferType', 'EAttachmentLoadOp', 'EAttachmentStoreOp')
 SCALARS = {'uint32_t': 'uint', 'int': 'int', 'float': 'float', 'bool': 'bool'}
 MANAGED = {**SCALARS, 'cacore::NameHash': 'string', 'castl::string_view': 'string',
@@ -38,14 +38,45 @@ def tag(key):
     return int.from_bytes(sha256(key.encode()).digest()[:4], 'little')
 
 
-def resource_reader(handle, targets):
+def channel_model(directory, handle):
+    expected = 'graphics_backend::' + handle
+    path = directory / (expected.replace('::', '__') + '.channels.json')
+    model = json.loads(path.read_text('utf8'))
+    if model['type'] != expected or type(model['guarded']) is not bool:
+        raise ValueError(f'inconsistent channel identity in {path}')
+    seen, targets = set(), set()
+    for channel in model['channels']:
+        kind, role, target = channel['id'], channel['role'], channel['target']
+        if type(kind) is not int or not 0 <= kind <= 0xffffffff or kind in seen:
+            raise ValueError(f'invalid channel number in {path}: {channel}')
+        if (role not in ('Name', 'Object', 'Invalid') or
+                (role == 'Invalid') != (target == '') or
+                (target if role == 'Object' else role) in targets):
+            raise ValueError(f'invalid channel payload in {path}: {channel}')
+        targets.add(target if role == 'Object' else role)
+        seen.add(kind)
+    if not targets - {'Invalid'}:
+        raise ValueError(f'missing resource channels in {path}')
+    return model
+
+
+def resource_reader(handle, model):
     branches = []
-    for kind, target in enumerate(targets, 1):
+    for channel in model['channels']:
+        kind, role, target = channel['id'], channel['role'], channel['target']
+        if role == 'Invalid':
+            continue  # optional record fields only, never a graph argument
+        if role == 'Object':
+            construct = f'''if (!name.empty()) return 13u;
+                auto ptr = object<{target}>(token, "{target}", "{handle}");
+                if (!ptr) return 12u;
+                value = {handle}(ptr);'''
+        else:
+            construct = f'''if (token || name.empty()) return 13u;
+                value = {handle}({target}(name));'''
         branches.append(f'''            if (kind == {kind}u)
             {{
-                auto ptr = object<{target}>(token, "graphics_backend::{target}", "{handle}");
-                if (!ptr) return 12u;
-                value = {handle}(ptr);
+                {construct}
                 return 0u;
             }}''')
     return f'''        uint32_t resource({handle}& value)
@@ -54,15 +85,37 @@ def resource_reader(handle, targets):
             uint64_t token;
             castl::string name;
             if (!read(kind) || !read(token) || !text(name)) return 4u;
-            if (kind == 0u && !name.empty() && !token)
-            {{
-                value = {handle}(cacore::NameHash(name));
-                return 0u;
-            }}
 {chr(10).join(branches)}
-            return 12u;
+            return 13u;
         }}
 '''
+
+
+def resource_writer(handle, model):
+    checks = []
+    for channel in model['channels']:
+        if channel['role'] == 'Invalid':
+            continue
+        payload = ('token != 0 && name.Length == 0' if channel['role'] == 'Object'
+                   else 'token == 0 && name.Length != 0')
+        checks.append(f"(value.Kind == {channel['id']}u && {payload})")
+    valid = ' ||\n                  '.join(checks)
+    access = 'value.Access?.Invoke("Record");\n            ' if model['guarded'] else ''
+    token = 'RawHandle' if model['guarded'] else 'Handle'
+    retain = ('if (value.Access != null || value.Owner != null) Retain(value);'
+              if model['guarded'] else 'if (value.Owner != null) Retain(value.Owner);')
+    return f'''        internal void Put({handle} value)
+        {{
+            ArgumentNullException.ThrowIfNull(value);
+            {access}ulong token = value.{token};
+            string name = value.Name ?? string.Empty;
+            if (!({valid}))
+                throw new ArgumentException($"Invalid {handle} channel {{value.Kind}} or payload", nameof(value));
+            Put(value.Kind);
+            Token(token);
+            Put(name);
+            {retain}
+        }}'''
 
 
 def literal(arg):
@@ -122,7 +175,7 @@ def parameter(arg, index, enums):
         get += f' if ({local} > 1u) return 4u;'
         expr = f'({local} != 0)'
     elif native not in SCALARS:
-        reader = {'ImageHandle': 'resource', 'BufferHandle': 'resource', 'ImageHandle[]': 'images',
+        reader = 'resource' if surface in HANDLES else {'ImageHandle[]': 'images',
                   'ShaderStruct': 'shader', 'IReadOnlyDictionary<string, ShaderStruct>': 'dictionary'}.get(surface)
         if not reader:
             raise ValueError(f'unsupported recording parameter {arg}')
@@ -332,9 +385,12 @@ def generate(directory: Path):
         return parent.block(r) ? decode<Policy>(r, result) : 4u;
     }''')
     includes = [f'#include "{qualified(t).replace("::", "__")}.BindingCodec.h"' for t in DESCRIPTORS]
-    readers = [resource_reader(k, v) for k, v in HANDLES.items()]
+    resources = {h: channel_model(directory, h) for h in HANDLES}
+    readers = [resource_reader(k, v) for k, v in resources.items()]
+    writers = [resource_writer(k, v) for k, v in resources.items()]
     for template, product, replacements in [
-        ('GraphRecord.cs.in', 'GraphRecord.Bindings.cs', {'RECORDS': classes, 'EXTENSIONS': extensions}),
+        ('GraphRecord.cs.in', 'GraphRecord.Bindings.cs', {'RECORDS': classes, 'EXTENSIONS': extensions,
+                                                         'HANDLE_WRITERS': writers}),
         ('GraphReplay.h.in', 'GraphReplay.BindingCodec.h',
          {'INCLUDES': includes, 'HANDLE_READERS': readers, 'METHODS': functions, 'ROOTS': roots,
           'DRAW_SCAN': scans['DrawCall'], 'BATCH_SCAN': scans['DrawCallBatch']})]:

@@ -76,6 +76,9 @@ namespace Scripting.Managed
         internal ulong WindowHandleToken =>
             m_WindowHandle == null ? 0UL : (ulong)(long)m_WindowHandle.Token;
 
+        internal ulong WindowHandleSelf =>
+            m_WindowHandle == null ? 0UL : (ulong)(long)m_WindowHandle.NativeSelf;
+
         /// <summary>原生离屏纹理对象地址（**只给测试读数**：离屏目标不释放，地址在测试期间稳定）。</summary>
         internal ulong CaptureTextureSelf =>
             m_CaptureTexture == null ? 0UL : (ulong)(long)m_CaptureTexture.NativeSelf;
