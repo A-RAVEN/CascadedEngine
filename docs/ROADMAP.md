@@ -179,7 +179,7 @@
 
 **[复审遗留问题](#复审遗留问题)** ImGui 多视口/初始化失败退出清理（B5）与旧 `shLib-v2` 纹理布局迁移保护（B6）均已归档；后续用 P3a 定位编辑器空场景长帧尖峰。
 
-**[3D 游戏与编辑器](#3d-游戏与编辑器)** 路线 B 收尾后从 3D-01 数学约定起步推进至物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
+**[3D 游戏与编辑器（当前下一批 · 视口编辑与空间基础组合）](#3d-游戏与编辑器)** 路线 B 组合一已全部归档，接下来按顺序推进 4 项已立项 3D 视口编辑与空间基础 change：**3D-01** [`verify-3d-math-conventions`](../openspec/changes/verify-3d-math-conventions/proposal.md) → **3D-01b** [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) → **3D-05** [`add-transform-3d-relations`](../openspec/changes/add-transform-3d-relations/proposal.md) → **3D-06** [`pick-meshes-in-scene-view`](../openspec/changes/pick-meshes-in-scene-view/proposal.md)，再接 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。**[图形接口与性能](#通用性能插桩)** 已交付 P0 至 P3a，P4、P5 暂缓。**[多线程与任务调度](#多线程与任务调度)** 已完成原生调度（T0～T2）、C++/C# 异步接口（T3a～T5）及真实负载验证（T6～T10b）。
 
 ### 全仓专项审计与整改
 
@@ -604,16 +604,19 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 优先建设 3D 能力，仍由工程选择数学、空间变换、物理、ECS 和绘制包。场景保存可编辑数据，工程负责把它们实例化为运行时对象。编辑器分组、空间跟随和生命周期归属分别表达。工程继续拥有 Renderer，图形接口改动由图形开发线负责。
 
-#### 第一批已立项
+#### 已立项（第一批 + 视口编辑与空间基础组合）
 
 | 编号 | OpenSpec change | 前置 | 完成后能验证什么 |
 | --- | --- | --- | --- |
 | 3D-01 | [`verify-3d-math-conventions`](../openspec/changes/verify-3d-math-conventions/proposal.md) | 可先做 | 场景、Mesh3D 和可选 Jolt 对同一位姿的解释一致，坐标、旋转和投影有数值依据。 |
+| 3D-01b | [`add-unity-sceneview-camera`](../openspec/changes/add-unity-sceneview-camera/proposal.md) | 01 | 维度无关视口导航输入（键盘轴/`dt`/焦点隔离/指针局部坐标）与 Unity 风格自由 SceneView 相机（右键自由视角+`WASD/QE`+`Shift`变速+滚轮调速、`Alt+左键`环绕、中键平移、滚轮缩放、`F`聚焦选中实体与热重载保态）。 |
 | 3D-02 | [`generate-scene-component-codecs`](../openspec/changes/archive/2026-12-20-generate-scene-component-codecs/proposal.md) | 已归档 2026-12-20 | 工程和包声明碰撞盒、刚体配置，即可生成读写和字段访问代码，无需运行时反射。 |
 | 3D-03 | [`persist-custom-scene-components`](../openspec/changes/archive/2026-12-20-persist-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 自定义组件随实体保存，试玩隔离、重载回退和缺包保留成立，无扩展场景沿用 v1–v3。 |
 | 3D-04 | [`edit-custom-scene-components`](../openspec/changes/archive/2026-12-20-edit-custom-scene-components/proposal.md) | 已归档 2026-12-20 | 从 Inspector 添加、编辑和移除组件，未保存参数可直接试玩，重开后值一致。 |
+| 3D-05 | [`add-transform-3d-relations`](../openspec/changes/add-transform-3d-relations/proposal.md) | 01、03 | 可选 3D 包按 UUID 表达父子空间跟随，完成局部/世界变换传播、`Reparent`、循环与失效父引用保护及旧场景兼容。 |
+| 3D-06 | [`pick-meshes-in-scene-view`](../openspec/changes/pick-meshes-in-scene-view/proposal.md) | 01、01b、05 | 维度无关视口选中回调契约 + SceneView 左键射线拾取最近可见网格，联动 Inspector 与 `F` 聚焦且不与相机手势冲突。 |
 
-第一批完成时，脚本能读到用户配置的参数。到 3D-11，物理包再用这些参数创建碰撞体和刚体。
+上述待实施 4 项（`3D-01` → `3D-01b` → `3D-05` → `3D-06`）完成后，编辑视口即具备完整 3D 数学校验、自由飞行/环绕/聚焦导航、父子空间层级与直接点选物体闭环；随后进入 `3D-07` Gizmo 与 `3D-10`～`3D-14` 物理沙盒。
 
 #### 后续候选 change
 
@@ -621,8 +624,6 @@ MAT-07A、B、C、GM-01 和 MAT-07D 已完成。[GM-02A](gpu-buffer-memory-audit
 
 | 方向 | 编号与候选名 | 前置 | 预期结果 |
 | --- | --- | --- | --- |
-| 空间变换 | 3D-05 `add-transform-3d-relations` | 01、03 | 可选 3D 包按 UUID 表达空间跟随，处理局部与世界变换、循环引用和旧 Transform 数据。 |
-| 场景拾取 | 3D-06 `pick-meshes-in-scene-view` | 05 | 用工程相机与网格数据完成射线拾取，选中最近的可见目标，联动 Inspector。 |
 | 编辑操作 | 3D-07 `edit-transforms-with-gizmos` | 04、06 | 在视口移动、旋转和缩放，能取消操作、保存并重开。 |
 | 资源身份 | 3D-08 `track-stable-asset-references` | 可独立推进 | 移动或改名后场景仍能解析资源，缺失引用可定位，旧路径有迁移方案。 |
 | 内容复用 | 3D-09 `instantiate-scene-prefabs` | 03、05、08 | 同一箱子模板可多次实例化，内部引用重映射，实例可独立修改。 |
