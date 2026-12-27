@@ -18,7 +18,15 @@ internal sealed class EditorSceneDocument
 {
     private string root, key, selection, error, nextRoot, nextKey;
     private bool dirty, pending;
+    private string previewEditEntityId;
+    private Scripting.Generated.Bindings.GraphicsBackend.float3 preEditPosition, preEditRotation, preEditScale;
+    private bool preEditDirty;
     private readonly ComponentInspector componentInspector = new();
+
+    internal EditorSceneDocument(SceneModel initialScene = null)
+    {
+        Instance = initialScene;
+    }
     internal SceneModel Instance { get; private set; }
     internal string Key => key ?? "-";
     internal string Root => root;
@@ -71,8 +79,8 @@ internal sealed class EditorSceneDocument
         Instance = instance;
         root = newRoot;
         key = newKey;
-        selection = error = null;
-        dirty = pending = false;
+        selection = error = previewEditEntityId = null;
+        dirty = pending = preEditDirty = false;
         Generation++;
     }
 
@@ -94,6 +102,7 @@ internal sealed class EditorSceneDocument
     internal bool SelectFromPreview(string entityId, Action onSelected)
     {
         if (Instance == null || Play.Busy || pending) return false;
+        previewEditEntityId = null;
         if (string.IsNullOrWhiteSpace(entityId))
         {
             selection = null;
@@ -103,6 +112,67 @@ internal sealed class EditorSceneDocument
         if (entity == null) return false;
         selection = entity.Id;
         onSelected?.Invoke();
+        return true;
+    }
+
+    internal bool ApplyPreviewTransformEdit(
+        string entityId,
+        TransformEditPhase phase,
+        Scripting.Generated.Bindings.GraphicsBackend.float3 position,
+        Scripting.Generated.Bindings.GraphicsBackend.float3 rotation,
+        Scripting.Generated.Bindings.GraphicsBackend.float3 scale)
+    {
+        if (Instance == null || Play.Busy || pending || string.IsNullOrWhiteSpace(entityId))
+            return false;
+        var entity = Instance.Entities.Find(e => e?.Id == entityId);
+        if (entity == null) return false;
+
+        static bool Finite(Scripting.Generated.Bindings.GraphicsBackend.float3 v) =>
+            float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
+        var t = entity.Transform ?? (entity.Transform = Transform.Identity());
+        if (phase == TransformEditPhase.Cancel)
+        {
+            if (previewEditEntityId == entityId)
+            {
+                t.Position = preEditPosition;
+                t.Rotation = preEditRotation;
+                t.Scale = preEditScale;
+                dirty = preEditDirty;
+                previewEditEntityId = null;
+                return true;
+            }
+            return false;
+        }
+
+        if (!Finite(position) || !Finite(rotation) || !Finite(scale))
+            return false;
+
+        if (phase == TransformEditPhase.Preview)
+        {
+            if (previewEditEntityId != entityId)
+            {
+                previewEditEntityId = entityId;
+                preEditPosition = t.Position;
+                preEditRotation = t.Rotation;
+                preEditScale = t.Scale;
+                preEditDirty = dirty;
+            }
+            t.Position = position;
+            t.Rotation = rotation;
+            t.Scale = scale;
+            dirty = preEditDirty;
+            error = null;
+            return true;
+        }
+
+        // Commit
+        t.Position = position;
+        t.Rotation = rotation;
+        t.Scale = scale;
+        dirty = true;
+        previewEditEntityId = null;
+        error = null;
         return true;
     }
 
@@ -165,6 +235,31 @@ internal sealed class EditorSceneDocument
                         error = null;
                     }
                     componentInspector.Draw(ui, selected, Generation, root, ref dirty);
+                    ui.SeparatorText("旋转 / 缩放");
+                    var rot = selected.Transform.Rotation;
+                    float rx = ui.InputFloat("RX##" + selected.Id, rot.x);
+                    float ry = ui.InputFloat("RY##" + selected.Id, rot.y);
+                    float rz = ui.InputFloat("RZ##" + selected.Id, rot.z);
+                    if (!float.IsFinite(rx) || !float.IsFinite(ry) || !float.IsFinite(rz))
+                        error = "Rotation 必须是有限数值";
+                    else if (rx != rot.x || ry != rot.y || rz != rot.z)
+                    {
+                        selected.Transform.Rotation = SceneValues.Vec(rx, ry, rz);
+                        dirty = true;
+                        error = null;
+                    }
+                    var scl = selected.Transform.Scale;
+                    float sx = ui.InputFloat("SX##" + selected.Id, scl.x);
+                    float sy = ui.InputFloat("SY##" + selected.Id, scl.y);
+                    float sz = ui.InputFloat("SZ##" + selected.Id, scl.z);
+                    if (!float.IsFinite(sx) || !float.IsFinite(sy) || !float.IsFinite(sz))
+                        error = "Scale 必须是有限数值";
+                    else if (sx != scl.x || sy != scl.y || sz != scl.z)
+                    {
+                        selected.Transform.Scale = SceneValues.Vec(sx, sy, sz);
+                        dirty = true;
+                        error = null;
+                    }
                 }
                 if (run)
                 {

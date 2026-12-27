@@ -26,13 +26,17 @@ namespace Cascaded.Samples.Mesh3D
         private readonly Dictionary<string, (float[] Vertices, uint[] Indices, Bounds3D LocalBounds)> meshCache = new(StringComparer.Ordinal);
         private static readonly uint[] Triangle = { 0, 1, 2 };
         private readonly EditorSceneCamera camera = new();
+        private readonly TransformGizmo3D gizmo = new();
+        private string gizmoEntityId;
+        private Vector3 gizmoLastPos, gizmoLastRot, gizmoLastScale;
+        private bool gizmoHasPendingEdit;
         private int generation = -1;
         private int GeometryUploads, MeshReads;
         private Vector3 m_ClearColor;
         private string uploadFailure;
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
-            Bounds3D LocalBounds, Matrix4x4 Model, Vector4 Tint, Material Binding);
+            Bounds3D LocalBounds, Matrix4x4 Model, Vector4 Tint, Material Binding, bool Overlay = false);
 
         // This renderer belongs to a single viewport. Only parameters depend on a library generation.
         private readonly record struct BufferKey(string Slot, ShaderReference Type = default, ulong Version = 0,
@@ -113,24 +117,144 @@ namespace Cascaded.Samples.Mesh3D
                 frame.Diagnostic = diagnostic;
             }
             var viewProjection = view.ViewProjection(frame.Width, frame.Height);
-            if (frame.Purpose == ViewportPurpose.Preview && frame.Navigation.LeftClicked)
+            if (frame.Purpose == ViewportPurpose.Preview)
             {
-                string pickedEntity = null;
-                if (RayPicking3D.TryCreateViewportRay(frame.Navigation.PointerX, frame.Navigation.PointerY,
-                    frame.Width, frame.Height, viewProjection, out var ray, out float maxDistance))
+                var nav = frame.Navigation;
+                if (nav.ToolTranslatePressed) gizmo.Mode = GizmoMode.Translate;
+                else if (nav.ToolRotatePressed) gizmo.Mode = GizmoMode.Rotate;
+                else if (nav.ToolScalePressed) gizmo.Mode = GizmoMode.Scale;
+
+                Entity selectedEntity = !string.IsNullOrEmpty(frame.SelectedEntityId)
+                    ? scene?.Entities.Find(e => e?.Id == frame.SelectedEntityId)
+                    : null;
+
+                if (gizmo.IsDragging && (selectedEntity == null || selectedEntity.Id != gizmoEntityId))
                 {
-                    float bestDistance = maxDistance;
-                    foreach (var draw in draws)
+                    gizmo.EndDrag();
+                    gizmoEntityId = null;
+                    gizmoHasPendingEdit = false;
+                }
+
+                bool gizmoConsumedPointer = false;
+                if (!gizmo.IsDragging && !nav.Hovered)
+                    gizmo.ClearHover();
+                if (selectedEntity != null &&
+                    hierarchy.TryGetWorldMatrix(selectedEntity.Id, out var selectedWorld) &&
+                    RayPicking3D.TryCreateViewportRay(nav.PointerX, nav.PointerY, frame.Width, frame.Height, viewProjection, out var ptrRay, out _))
+                {
+                    var pivot = selectedWorld.Translation;
+                    if (gizmo.IsDragging)
                     {
-                        if (RayPicking3D.TryPickMesh(ray, bestDistance, draw.Model, draw.LocalBounds,
-                            draw.Vertices, 6, draw.Indices, out float dist, out _, out _) && dist < bestDistance)
+                        gizmoConsumedPointer = true;
+                        if (nav.CancelPressed)
                         {
-                            bestDistance = dist;
-                            pickedEntity = draw.Id;
+                            if (gizmo.CancelDrag(out var rPos, out var rRot, out var rScale))
+                                frame.RequestTransformEdit(selectedEntity.Id, TransformEditPhase.Cancel,
+                                    SceneValues.Vec(rPos.X, rPos.Y, rPos.Z),
+                                    SceneValues.Vec(rRot.X, rRot.Y, rRot.Z),
+                                    SceneValues.Vec(rScale.X, rScale.Y, rScale.Z));
+                            gizmoEntityId = null;
+                            gizmoHasPendingEdit = false;
+                        }
+                        else if (nav.LeftReleased)
+                        {
+                            if (gizmo.UpdateDrag(ptrRay, out var cPos, out var cRot, out var cScale))
+                            {
+                                gizmoLastPos = cPos; gizmoLastRot = cRot; gizmoLastScale = cScale;
+                                gizmoHasPendingEdit = true;
+                            }
+                            if (gizmoHasPendingEdit)
+                            {
+                                frame.RequestTransformEdit(selectedEntity.Id, TransformEditPhase.Commit,
+                                    SceneValues.Vec(gizmoLastPos.X, gizmoLastPos.Y, gizmoLastPos.Z),
+                                    SceneValues.Vec(gizmoLastRot.X, gizmoLastRot.Y, gizmoLastRot.Z),
+                                    SceneValues.Vec(gizmoLastScale.X, gizmoLastScale.Y, gizmoLastScale.Z));
+                            }
+                            gizmo.EndDrag();
+                            gizmoEntityId = null;
+                            gizmoHasPendingEdit = false;
+                        }
+                        else if (nav.LeftDown)
+                        {
+                            if (gizmo.UpdateDrag(ptrRay, out var pPos, out var pRot, out var pScale))
+                            {
+                                gizmoLastPos = pPos; gizmoLastRot = pRot; gizmoLastScale = pScale;
+                                gizmoHasPendingEdit = true;
+                                frame.RequestTransformEdit(selectedEntity.Id, TransformEditPhase.Preview,
+                                    SceneValues.Vec(pPos.X, pPos.Y, pPos.Z),
+                                    SceneValues.Vec(pRot.X, pRot.Y, pRot.Z),
+                                    SceneValues.Vec(pScale.X, pScale.Y, pScale.Z));
+                            }
+                        }
+                        else
+                        {
+                            gizmo.EndDrag();
+                            gizmoEntityId = null;
+                            gizmoHasPendingEdit = false;
+                        }
+                    }
+                    else
+                    {
+                        if (nav.Hovered)
+                            gizmo.UpdateHover(ptrRay, camera.Eye, pivot, selectedWorld);
+                        else
+                            gizmo.ClearHover();
+                        if (nav.LeftPressed)
+                        {
+                            var t = selectedEntity.Transform ?? Transform.Identity();
+                            var lPos = new Vector3(t.Position.x, t.Position.y, t.Position.z);
+                            var lRot = new Vector3(t.Rotation.x, t.Rotation.y, t.Rotation.z);
+                            var lScale = new Vector3(t.Scale.x, t.Scale.y, t.Scale.z);
+                            if (!hierarchy.TryGetParentWorldMatrix(selectedEntity.Id, out var parentWorld))
+                                parentWorld = Matrix4x4.Identity;
+                            if (gizmo.TryBeginDrag(ptrRay, camera.Eye, pivot, lPos, lRot, lScale, parentWorld, out _))
+                            {
+                                gizmoEntityId = selectedEntity.Id;
+                                gizmoLastPos = lPos; gizmoLastRot = lRot; gizmoLastScale = lScale;
+                                gizmoHasPendingEdit = false;
+                                gizmoConsumedPointer = true;
+                            }
                         }
                     }
                 }
-                frame.RequestSelection(pickedEntity);
+
+                if (!gizmoConsumedPointer && nav.LeftClicked)
+                {
+                    string pickedEntity = null;
+                    if (RayPicking3D.TryCreateViewportRay(nav.PointerX, nav.PointerY,
+                        frame.Width, frame.Height, viewProjection, out var ray, out float maxDistance))
+                    {
+                        float bestDistance = maxDistance;
+                        foreach (var draw in draws)
+                        {
+                            if (draw.Overlay) continue;
+                            if (RayPicking3D.TryPickMesh(ray, bestDistance, draw.Model, draw.LocalBounds,
+                                draw.Vertices, 6, draw.Indices, out float dist, out _, out _) && dist < bestDistance)
+                            {
+                                bestDistance = dist;
+                                pickedEntity = draw.Id;
+                            }
+                        }
+                    }
+                    frame.RequestSelection(pickedEntity);
+                }
+
+                // Append project-side 3D gizmo overlay draw when an entity is selected in Preview
+                if (selectedEntity != null && hierarchy.TryGetWorldMatrix(selectedEntity.Id, out var gizmoWorld))
+                {
+                    var gizmoShaderRef = new ShaderReference("Project", "Shaders/SceneColor");
+                    var resolvedGizmo = Resolve(frame.Device, gizmoShaderRef);
+                    if (resolvedGizmo.Binding != null)
+                    {
+                        gizmo.BuildOverlayMesh(camera.Eye, gizmoWorld.Translation, out var gVerts, out var gIndices, gizmoWorld);
+                        if (gIndices.Length > 0)
+                        {
+                            draws.Add(new("__gizmo_overlay__", "Gizmo", gizmoShaderRef.ToString(), "gizmo:overlay",
+                                gVerts, gIndices, Bounds3D.Empty, Matrix4x4.Identity, Vector4.One,
+                                resolvedGizmo.Binding, Overlay: true));
+                        }
+                    }
+                }
             }
             if (!Update(frame, draws, viewProjection)) return false;
             if (frame.Purpose == ViewportPurpose.Game && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
@@ -417,6 +541,9 @@ namespace Cascaded.Samples.Mesh3D
             states.depthStencilStates.depthTestEnable = true;
             states.depthStencilStates.depthWriteEnable = true;
             states.depthStencilStates.depthCompareOp = ECompareOp.eLess;
+            var overlayStates = ScriptRenderGraph.CreatePipelineStates();
+            overlayStates.depthStencilStates.depthTestEnable = false;
+            overlayStates.depthStencilStates.depthWriteEnable = false;
             var pass = RenderPass.New(frame.Color, depth, clear, AttachmentConfig.ClearDepthStencil())
                 .SetPipelineState(states);
             var layout = new VertexInputsDescriptor { stride = Mesh.VertexStride, attributes = new[] {
@@ -460,7 +587,7 @@ namespace Cascaded.Samples.Mesh3D
                         var call = DrawCall.New().SetVertexBuffer("vertices", Buffer(new(draw.Geometry)))
                             .SetIndexBuffer(EIndexBufferType.e32, Buffer(new("indices:" + draw.Geometry)))
                             .DrawIndexed((uint)draw.Indices.Length);
-                        pass.Batch(DrawCallBatch.New().SetPipelineState(states)
+                        pass.Batch(DrawCallBatch.New().SetPipelineState(draw.Overlay ? overlayStates : states)
                             .SetShaderInfo(new ShaderInfo { path = group.Key })
                             .SetParam(blockName, param).VertexStream("vertices", layout).DrawCall(call));
                     }

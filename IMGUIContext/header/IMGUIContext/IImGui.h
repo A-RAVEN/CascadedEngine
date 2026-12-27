@@ -48,6 +48,13 @@ namespace imgui_display
 	inline constexpr uint32_t kSceneViewNavSlowModifier = 1u << 4;
 	inline constexpr uint32_t kSceneViewNavFrameSelectedPressed = 1u << 5;
 	inline constexpr uint32_t kSceneViewNavLeftClicked = 1u << 6;
+	inline constexpr uint32_t kSceneViewNavLeftDown = 1u << 7;
+	inline constexpr uint32_t kSceneViewNavLeftPressed = 1u << 8;
+	inline constexpr uint32_t kSceneViewNavLeftReleased = 1u << 9;
+	inline constexpr uint32_t kSceneViewNavCancelPressed = 1u << 10;
+	inline constexpr uint32_t kSceneViewNavToolTranslate = 1u << 11;
+	inline constexpr uint32_t kSceneViewNavToolRotate = 1u << 12;
+	inline constexpr uint32_t kSceneViewNavToolScale = 1u << 13;
 
 	struct SceneViewRect
 	{

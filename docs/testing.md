@@ -858,9 +858,9 @@ out/build/x64-debug/bin/GPUBackendTester.exe --backend vulkan --test TestLegacyS
 out/build/x64-debug/bin/GPUBackendTester.exe --backend d3d12 --test TestLegacyShLibCompat
 ```
 
-### 可选 3D 数学、位姿约定、层级变换、射线拾取与 SceneView 自由相机回归（`Test/Math3DTests`）
+### 可选 3D 数学、位姿约定、层级变换、射线拾取、三轴 Gizmo 与 SceneView 自由相机回归（`Test/Math3DTests`）
 
-`Test/Math3DTests/Math3DTests.csproj` 零 Jolt/GPU 依赖地验证 `Packages/Math3D` 的复合 TRS、奇异角邻域与 `q/-q` 四元数/欧拉往返、非法输入不污染目标、相机 `[0,1]` 深度与非方形视口 NDC 坐标及缩放隔离、`SceneViewCamera3D` 全手势与 40B/32B 热重载往返、`TransformHierarchy3D` 三级嵌套+非均匀缩放+`Reparent`+自引用/环/缺失父引用/退化矩阵保护与 1000 层深链无栈溢出，以及 `RayPicking3D` 视口反投影、前后遮挡、非均匀缩放与层级世界距离排序、上下非对称 Y 方向无翻转与退化网格回退，支持 `--negative` 错序反例对照；`ViewportFrame.RequestSelection` 生命周期/视口隔离由 `Test/GameInputTests` 验证，双后端编辑器导航与点选拾取随 `TestEditorAgentControl` 验证，父子变换联动、保存重开、试玩隔离与环/缺失父引用容错随 `TestReferencedSceneMeshes` 在 Vulkan 与 D3D12 上端到端验证。
+`Test/Math3DTests/Math3DTests.csproj` 零 Jolt/GPU 依赖地验证 `Packages/Math3D` 的复合 TRS、奇异角邻域与 `q/-q` 四元数/欧拉往返、非法输入不污染目标、相机 `[0,1]` 深度与非方形视口 NDC 坐标及缩放隔离、`SceneViewCamera3D` 全手势与 40B/32B 热重载往返、`TransformHierarchy3D` 三级嵌套+非均匀缩放+`Reparent`+自引用/环/缺失父引用/退化矩阵保护与 1000 层深链无栈溢出、`RayPicking3D` 视口反投影/前后遮挡/非均匀缩放排序，以及 `TransformGizmo3D`（`3D-07` 平移/旋转/缩放三轴命中、父子局部换算、取消回滚与叠加顶点生成），支持 `--negative` 错序反例对照；`ViewportFrame.RequestSelection`/`RequestTransformEdit` 生命周期与 `Preview`/`Cancel`/`Commit` 脏标记守卫由 `Test/GameInputTests` 验证，双后端编辑器导航、点选拾取与 Gizmo 拖拽/取消/保存随 `TestEditorAgentControl` 验证，父子变换联动、保存重开、试玩隔离与环/缺失父引用容错随 `TestReferencedSceneMeshes` 在 Vulkan 与 D3D12 上端到端验证。
 
 ```powershell
 dotnet run --project Test/Math3DTests/Math3DTests.csproj -p:NuGetAudit=false

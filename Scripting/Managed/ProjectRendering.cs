@@ -24,6 +24,20 @@ public enum ViewportNavFlags : uint
     SlowModifier = 1u << 4,
     FrameSelectedPressed = 1u << 5,
     LeftClicked = 1u << 6,
+    LeftDown = 1u << 7,
+    LeftPressed = 1u << 8,
+    LeftReleased = 1u << 9,
+    CancelPressed = 1u << 10,
+    ToolTranslatePressed = 1u << 11,
+    ToolRotatePressed = 1u << 12,
+    ToolScalePressed = 1u << 13,
+}
+
+public enum TransformEditPhase
+{
+    Preview = 0,
+    Commit = 1,
+    Cancel = 2,
 }
 
 /// <summary>Dimension-agnostic viewport navigation and pointer input for preview pipelines.</summary>
@@ -44,6 +58,13 @@ public readonly record struct ViewportNavigation(
     public bool SlowModifier => (Flags & ViewportNavFlags.SlowModifier) != 0;
     public bool FrameSelectedPressed => (Flags & ViewportNavFlags.FrameSelectedPressed) != 0;
     public bool LeftClicked => (Flags & ViewportNavFlags.LeftClicked) != 0;
+    public bool LeftDown => (Flags & ViewportNavFlags.LeftDown) != 0;
+    public bool LeftPressed => (Flags & ViewportNavFlags.LeftPressed) != 0;
+    public bool LeftReleased => (Flags & ViewportNavFlags.LeftReleased) != 0;
+    public bool CancelPressed => (Flags & ViewportNavFlags.CancelPressed) != 0;
+    public bool ToolTranslatePressed => (Flags & ViewportNavFlags.ToolTranslatePressed) != 0;
+    public bool ToolRotatePressed => (Flags & ViewportNavFlags.ToolRotatePressed) != 0;
+    public bool ToolScalePressed => (Flags & ViewportNavFlags.ToolScalePressed) != 0;
 }
 
 public enum ViewportPurpose { Preview, Game }
@@ -154,6 +175,12 @@ public sealed class ViewportFrame
     internal bool Failed;
     internal bool SelectionRequested { get; private set; }
     internal string RequestedSelectionId { get; private set; }
+    internal bool TransformEditRequested { get; private set; }
+    internal string RequestedTransformEntityId { get; private set; }
+    internal TransformEditPhase RequestedTransformPhase { get; private set; }
+    internal float3 RequestedTransformPosition { get; private set; }
+    internal float3 RequestedTransformRotation { get; private set; }
+    internal float3 RequestedTransformScale { get; private set; }
     private bool returned;
     internal bool Live => !returned && ReferenceEquals(RenderViewport.ActiveFrame, this);
     internal void Revoke() => returned = true;
@@ -178,6 +205,26 @@ public sealed class ViewportFrame
         SelectionRequested = true;
         RequestedSelectionId = string.IsNullOrWhiteSpace(entityId) ? null : entityId;
     }
+
+    /// <summary>
+    /// Request the editor preview host to preview, commit, or cancel a transform edit on an entity.
+    /// Dimension-agnostic contract usable by both 2D and 3D project gizmos; ignored outside Preview.
+    /// </summary>
+    public void RequestTransformEdit(string entityId, TransformEditPhase phase, float3 position, float3 rotation, float3 scale)
+    {
+        if (!Live) throw Rejected("RequestTransformEdit outside Render callback");
+        if (Purpose != ViewportPurpose.Preview || string.IsNullOrWhiteSpace(entityId)) return;
+        if (phase != TransformEditPhase.Cancel && (!IsFinite(position) || !IsFinite(rotation) || !IsFinite(scale)))
+            return;
+        TransformEditRequested = true;
+        RequestedTransformEntityId = entityId;
+        RequestedTransformPhase = phase;
+        RequestedTransformPosition = position;
+        RequestedTransformRotation = rotation;
+        RequestedTransformScale = scale;
+    }
+
+    private static bool IsFinite(float3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
         Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null)
@@ -389,7 +436,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     }
     internal bool Draw(ScriptRenderTarget target, uint width, uint height, out string error,
         Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default,
-        string selectedEntityId = null, Action<string> onSelectionRequested = null)
+        string selectedEntityId = null, Action<string> onSelectionRequested = null,
+        Action<string, TransformEditPhase, float3, float3, float3> onTransformEditRequested = null)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -420,8 +468,18 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);
                 bool drawn = completed && frame.Submitted && !frame.Failed;
-                if (!frame.Failed && frame.SelectionRequested && Purpose == ViewportPurpose.Preview)
-                    onSelectionRequested?.Invoke(frame.RequestedSelectionId);
+                if (!frame.Failed && Purpose == ViewportPurpose.Preview)
+                {
+                    if (frame.SelectionRequested)
+                        onSelectionRequested?.Invoke(frame.RequestedSelectionId);
+                    if (frame.TransformEditRequested)
+                        onTransformEditRequested?.Invoke(
+                            frame.RequestedTransformEntityId,
+                            frame.RequestedTransformPhase,
+                            frame.RequestedTransformPosition,
+                            frame.RequestedTransformRotation,
+                            frame.RequestedTransformScale);
+                }
                 error = frame.Diagnostic ?? (completed && !frame.Submitted ? "Viewport callback completed without submitting its output" : string.Empty);
                 if (error.Length != 0 && lastFailure != error) Host.LogFromEditor($"{Purpose} viewport {Id}: {error}");
                 lastFailure = error;

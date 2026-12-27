@@ -23405,6 +23405,86 @@ public sealed class Empty : IGameScript {
 	clickSave();
 	if (!ReadWholeFileBytes(content / "Level.scene", &lensAfter) || lensBefore != lensAfter)
 		fail("E_CAMERA_ISOLATION", "navigation changed serialized scene");
+
+	// 3D-07: Frame selected entity cleanly, verify visible Gizmo overlay pixels (red +X / green +Y),
+	// verify LMB drag + Escape cancel restores exact transform & keeps scene_dirty==0,
+	// then verify LMB drag + commit moves entity, marks scene_dirty==1, and persists across Save.
+	{
+		frameHost.syntheticMouse = true;
+		frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
+		frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		sendKey(CA_KEY_F, 1); runFrames(1); sendKey(CA_KEY_F, 0); runFrames(3);
+
+		auto gizmoRt = previewImage("gizmo-framed");
+		// Locate a red (+X shaft) pixel right of viewport center (R > 210, G < 90, B < 90)
+		// and confirm green (+Y shaft) pixels also exist above center.
+		int gW = 0, gH = 0;
+		for (auto const& view : ctx.pIMGUIContext->GetTextureViewContexts()) {
+			if (view.m_SceneViewIndex == 0 && view.m_ExternalTexture) {
+				auto d = view.m_ExternalTexture->GetDescriptor();
+				gW = int(d.width); gH = int(d.height);
+				break;
+			}
+		}
+		int redCount = 0, greenCount = 0, blueCount = 0;
+		double greenSumX = 0.0, greenSumY = 0.0;
+		if (gW > 0 && gH > 0 && int(gizmoRt.size()) == gW * gH * 4) {
+			for (int y = 4; y < gH - 4; ++y) {
+				for (int x = 4; x < gW - 4; ++x) {
+					auto p = PixelAtRGBA(gizmoRt, gW, gH, float(x), float(y));
+					if (p[0] > 210 && p[1] < 90 && p[2] < 90) ++redCount;
+					else if (p[1] > 190 && p[0] < 90 && p[2] < 100) { ++greenCount; greenSumX += x; greenSumY += y; }
+					else if (p[2] > 210 && p[0] < 95 && p[1] < 155) ++blueCount;
+				}
+			}
+		}
+		if (redCount == 0 || greenCount == 0 || blueCount == 0)
+			fail("E_GIZMO_RENDER", "SceneView missing visible RGB gizmo overlay pixels: R=" +
+				std::to_string(redCount) + " G=" + std::to_string(greenCount) + " B=" + std::to_string(blueCount));
+
+		float handleRelX = (float(greenSumX / greenCount) + 0.5f) / float(gW) * imageRect.width;
+		float handleRelY = (float(greenSumY / greenCount) + 0.5f) / float(gH) * imageRect.height;
+
+		// 3D-07a: Drag +Y handle upward then press Escape -> cancels edit and keeps scene_dirty==0
+		frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + handleRelX;
+		frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + handleRelY;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		pointer(cawindow::InputKind::Button, 0, 1); runFrames(2);
+		frameHost.mouseY -= 42.0f;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		sendKey(CA_KEY_ESCAPE, 1); runFrames(2); sendKey(CA_KEY_ESCAPE, 0);
+		pointer(cawindow::InputKind::Button, 0, 0); runFrames(3);
+		if (readInt("scene_dirty") != 0)
+			fail("E_GIZMO_CANCEL", "Escape cancel left document dirty");
+		std::vector<unsigned char> afterCancel;
+		clickSave();
+		if (!ReadWholeFileBytes(content / "Level.scene", &afterCancel) || afterCancel != lensBefore)
+			fail("E_GIZMO_CANCEL", "Escape cancel mutated serialized scene");
+
+		// 3D-07b: Drag +Y handle upward and release -> commits transform, marks scene_dirty==1, changes serialized scene & pixels
+		frameHost.syntheticMouse = true;
+		frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + handleRelX;
+		frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + handleRelY;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		pointer(cawindow::InputKind::Button, 0, 1); runFrames(2);
+		frameHost.mouseY -= 42.0f;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		pointer(cawindow::InputKind::Button, 0, 0); runFrames(3);
+		if (readInt("scene_dirty") != 1)
+			fail("E_GIZMO_COMMIT", "Gizmo drag commit did not mark document dirty");
+		auto gizmoAfterCommit = previewImage("gizmo-committed");
+		if (gizmoAfterCommit == gizmoRt)
+			fail("E_GIZMO_COMMIT", "Gizmo drag commit left preview unchanged");
+		std::vector<unsigned char> afterCommit;
+		clickSave();
+		if (!ReadWholeFileBytes(content / "Level.scene", &afterCommit) || afterCommit == lensBefore)
+			fail("E_GIZMO_COMMIT", "Gizmo drag commit did not change saved Level.scene");
+		// Restore Level.scene to clean pre-gizmo coordinates so downstream play-start assertions remain identical
+		setCoordinate(1, "0");
+		clickSave();
+		frameHost.syntheticMouse = false;
+	}
 	auto clickPlay = [&]() {
 		float buttonWidth = ImGui::CalcTextSize("保存").x + 2 * style.FramePadding.x + style.ItemSpacing.x;
 		clickRow("Inspector", 2 * buttonWidth + 12, line + control / 2);

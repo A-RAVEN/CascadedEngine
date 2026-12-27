@@ -989,13 +989,55 @@ namespace imgui_display
 			}
 		}
 
+		// Generic left-button tool drag state (mutually exclusive with Alt+LMB orbit and RMB fly).
+		ImGuiID const leftToolId = ImGui::GetID("left tool gesture");
+		bool leftPressed = false;
+		bool leftDown = false;
+		bool leftReleased = false;
+		bool cancelPressed = false;
+		if (!windowVisible)
+		{
+			if (storage->GetBool(leftToolId)) cancelPressed = true;
+			storage->SetBool(leftToolId, false);
+		}
+		else
+		{
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hovered && !altDown && !rightActive && !altOrbitActive)
+			{
+				storage->SetBool(leftToolId, true);
+				ImGui::SetWindowFocus();
+				leftPressed = true;
+				leftDown = true;
+			}
+			else if (storage->GetBool(leftToolId))
+			{
+				if (altDown || rightActive || altOrbitActive || ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+				{
+					cancelPressed = true;
+					storage->SetBool(leftToolId, false);
+				}
+				else if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+				{
+					leftReleased = true;
+					storage->SetBool(leftToolId, false);
+				}
+				else
+				{
+					leftDown = true;
+				}
+			}
+		}
+
 		uint32_t navFlags = kSceneViewNavNone;
 		if (hovered) navFlags |= kSceneViewNavHovered;
 		if (focused) navFlags |= kSceneViewNavFocused;
 		if (rightActive) navFlags |= kSceneViewNavRightHeld;
 		if (leftClicked) navFlags |= kSceneViewNavLeftClicked;
+		if (leftDown) navFlags |= kSceneViewNavLeftDown;
+		if (leftPressed) navFlags |= kSceneViewNavLeftPressed;
+		if (leftReleased) navFlags |= kSceneViewNavLeftReleased;
 
-		// Keyboard navigation strictly gated on !io.WantTextInput to isolate Inspector/Console/CEF text input.
+		// Keyboard navigation & generic tool hotkeys strictly gated on !io.WantTextInput.
 		if (windowVisible && !io.WantTextInput)
 		{
 			if (rightActive)
@@ -1006,11 +1048,23 @@ namespace imgui_display
 				if (shiftDown) navFlags |= kSceneViewNavFastModifier;
 				if (ctrlDown) navFlags |= kSceneViewNavSlowModifier;
 			}
+			else if (hovered || focused)
+			{
+				if (ImGui::IsKeyPressed(ImGuiKey_W, false)) navFlags |= kSceneViewNavToolTranslate;
+				if (ImGui::IsKeyPressed(ImGuiKey_E, false)) navFlags |= kSceneViewNavToolRotate;
+				if (ImGui::IsKeyPressed(ImGuiKey_R, false)) navFlags |= kSceneViewNavToolScale;
+			}
 			if ((hovered || focused) && ImGui::IsKeyPressed(ImGuiKey_F, false))
 			{
 				navFlags |= kSceneViewNavFrameSelectedPressed;
 			}
+			if ((hovered || focused || leftDown || leftPressed) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			{
+				cancelPressed = true;
+				storage->SetBool(leftToolId, false);
+			}
 		}
+		if (cancelPressed) navFlags |= kSceneViewNavCancelPressed;
 		rect.navFlags = navFlags;
 		ImGui::End();
 		return rect;

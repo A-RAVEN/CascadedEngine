@@ -495,6 +495,95 @@ static class Program
         Console.WriteLine("[math3d] ray_picking_3d=PASS");
     }
 
+    private static void TestTransformGizmo3D()
+    {
+        uint w = 800, h = 450;
+        var camPos = new Vector3(0f, 1.5f, 5f);
+        var view = CameraProjection3D.CreateViewMatrix(camPos, Vector3.Zero);
+        var vp = CameraProjection3D.CreateViewProjection(view, 60f, w, h, 0.1f, 100f);
+        (float px, float py) Project(Vector3 worldPt)
+        {
+            var clip = Vector4.Transform(new Vector4(worldPt, 1f), vp);
+            return (((clip.X / clip.W) + 1f) * 0.5f * w, (1f - (clip.Y / clip.W)) * 0.5f * h);
+        }
+
+        // Parent rotated +90 deg around Y and scaled (2, 2, 2) at (1, 0, 0)
+        var parentWorld = Space3D.CreateModelMatrix(new Vector3(1f, 0f, 0f), new Vector3(0f, MathF.PI * 0.5f, 0f), new Vector3(2f, 2f, 2f));
+        var localPos = new Vector3(0f, 0.5f, 0f);
+        var localRot = Vector3.Zero;
+        var localScale = new Vector3(1f, 1f, 1f);
+        var entityWorld = Space3D.CreateModelMatrix(localPos, localRot, localScale) * parentWorld;
+        var pivot = entityWorld.Translation;
+        float radius = TransformGizmo3D.ComputeWorldRadius(camPos, pivot);
+        Require(radius > 0.1f && float.IsFinite(radius), "gizmo-radius-finite");
+
+        // 1. Translate +X drag with parent matrix inverse conversion
+        var gizmo = new TransformGizmo3D { Mode = GizmoMode.Translate };
+        var (xHitPx, xHitPy) = Project(pivot + Vector3.UnitX * (radius * 0.72f));
+        var (xDragPx, xDragPy) = Project(pivot + Vector3.UnitX * (radius * 0.72f + 1.0f));
+        Require(RayPicking3D.TryCreateViewportRay(xHitPx, xHitPy, w, h, vp, out var startRay, out _), "translate-start-ray");
+        Require(gizmo.TryBeginDrag(startRay, camPos, pivot, localPos, localRot, localScale, parentWorld, out var axis) && axis == GizmoAxis.X,
+            $"expected X axis hit, got {axis}");
+        Require(RayPicking3D.TryCreateViewportRay(xDragPx, xDragPy, w, h, vp, out var dragRay, out _), "translate-drag-ray");
+        Require(gizmo.UpdateDrag(dragRay, out var newPos, out var newRot, out var newScale), "translate-update-ok");
+        // Verify world position moved by +1 along +X, with Y/Z unchanged
+        var movedWorld = (Space3D.CreateModelMatrix(newPos, newRot, newScale) * parentWorld).Translation;
+        RequireNear(movedWorld, pivot + Vector3.UnitX, 1e-2f, "parented-translate-world-delta");
+        RequireNear(newRot, localRot, 1e-5f, "translate-keeps-rot");
+        RequireNear(newScale, localScale, 1e-5f, "translate-keeps-scale");
+
+        // Cancel restores exact initial local transform
+        Require(gizmo.CancelDrag(out var cancelPos, out var cancelRot, out var cancelScale), "cancel-returns-initial");
+        RequireNear(cancelPos, localPos, 1e-6f, "cancel-pos");
+        RequireNear(cancelRot, localRot, 1e-6f, "cancel-rot");
+        RequireNear(cancelScale, localScale, 1e-6f, "cancel-scale");
+        Require(!gizmo.IsDragging, "cancel-clears-dragging");
+
+        // Dead-center pivot click must NOT grab an ambiguous axis
+        var (centerPx, centerPy) = Project(pivot);
+        Require(RayPicking3D.TryCreateViewportRay(centerPx, centerPy, w, h, vp, out var centerRay, out _), "center-ray");
+        Require(!gizmo.TryBeginDrag(centerRay, camPos, pivot, localPos, localRot, localScale, Matrix4x4.Identity, out _),
+            "center-origin-must-not-hit-shaft");
+
+        // 2. Rotate around Z axis (root entity)
+        var rootPivot = new Vector3(0f, 1.5f, 0f);
+        float rootR = TransformGizmo3D.ComputeWorldRadius(camPos, rootPivot);
+        gizmo.Mode = GizmoMode.Rotate;
+        var (rotStartPx, rotStartPy) = Project(rootPivot + Vector3.UnitX * rootR);
+        var (rotEndPx, rotEndPy) = Project(rootPivot + Vector3.UnitY * rootR);
+        Require(RayPicking3D.TryCreateViewportRay(rotStartPx, rotStartPy, w, h, vp, out var rStartRay, out _), "rot-start-ray");
+        Require(gizmo.TryBeginDrag(rStartRay, camPos, rootPivot, rootPivot, Vector3.Zero, Vector3.One, Matrix4x4.Identity, out var rotAxis) && rotAxis == GizmoAxis.Z,
+            $"expected Z ring hit, got {rotAxis}");
+        Require(RayPicking3D.TryCreateViewportRay(rotEndPx, rotEndPy, w, h, vp, out var rEndRay, out _), "rot-end-ray");
+        Require(gizmo.UpdateDrag(rEndRay, out _, out var rotEuler, out _), "rot-update-ok");
+        RequireNear(rotEuler.Z, MathF.PI * 0.5f, 0.08f, "rotate-z-90deg");
+        gizmo.EndDrag();
+
+        // 3. Scale along +Y axis
+        gizmo.Mode = GizmoMode.Scale;
+        var (sStartPx, sStartPy) = Project(rootPivot + Vector3.UnitY * (rootR * 0.72f));
+        var (sEndPx, sEndPy) = Project(rootPivot + Vector3.UnitY * (rootR * 1.44f));
+        Require(RayPicking3D.TryCreateViewportRay(sStartPx, sStartPy, w, h, vp, out var sStartRay, out _), "scale-start-ray");
+        Require(gizmo.TryBeginDrag(sStartRay, camPos, rootPivot, rootPivot, Vector3.Zero, Vector3.One, Matrix4x4.Identity, out var sAxis) && sAxis == GizmoAxis.Y,
+            $"expected Y scale shaft hit, got {sAxis}");
+        Require(RayPicking3D.TryCreateViewportRay(sEndPx, sEndPy, w, h, vp, out var sEndRay, out _), "scale-end-ray");
+        Require(gizmo.UpdateDrag(sEndRay, out _, out _, out var scaled), "scale-update-ok");
+        Require(scaled.Y > 1.3f && MathF.Abs(scaled.X - 1f) < 1e-4f && MathF.Abs(scaled.Z - 1f) < 1e-4f,
+            $"expected Y scale increase only, got {scaled}");
+        gizmo.EndDrag();
+
+        // 4. Overlay mesh produces finite colored triangles for all 3 modes
+        foreach (var mode in new[] { GizmoMode.Translate, GizmoMode.Rotate, GizmoMode.Scale })
+        {
+            gizmo.Mode = mode;
+            gizmo.BuildOverlayMesh(camPos, rootPivot, out var verts, out var indices);
+            Require(verts.Length > 0 && verts.Length % 6 == 0 && indices.Length > 0 && indices.Length % 3 == 0,
+                $"overlay-mesh-nonempty mode={mode}");
+            Require(verts.All(float.IsFinite), $"overlay-verts-finite mode={mode}");
+        }
+        Console.WriteLine("[math3d] transform_gizmo_3d=PASS");
+    }
+
     static int Main(string[] args)
     {
         if (args.Contains("--negative"))
@@ -517,6 +606,7 @@ static class Program
         TestSceneViewFreeCamera();
         TestTransformHierarchy3D();
         TestRayPicking3D();
+        TestTransformGizmo3D();
         TestNoJoltDependency();
         Console.WriteLine("Math3DTests: ALL PASSED");
         return 0;

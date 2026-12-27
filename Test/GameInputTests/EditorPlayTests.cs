@@ -60,9 +60,55 @@ internal static class EditorPlayTests
         Scripting.Managed.RenderViewport.ActiveFrame = gameFrame;
         gameFrame.RequestSelection(entity.Id);
         Check(!gameFrame.SelectionRequested, "Game viewport must ignore RequestSelection");
+        gameFrame.RequestTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Commit,
+            SceneValues.Vec(9, 9, 9), SceneValues.Vec(0, 0, 0), SceneValues.Vec(1, 1, 1));
+        Check(!gameFrame.TransformEditRequested, "Game viewport must ignore RequestTransformEdit");
         gameFrame.Revoke();
         Scripting.Managed.RenderViewport.ActiveFrame = null;
 
-        Console.WriteLine("PASS: play snapshot, rollback, retry, activation ownership and RequestSelection guards");
+        // 3D-07: ViewportFrame.RequestTransformEdit lifecycle, finite check, and EditorSceneDocument Preview/Cancel/Commit.
+        var editFrame = new Scripting.Managed.ViewportFrame(previewViewport, null, 320, 240, null, 1, default, entity.Id);
+        Scripting.Managed.RenderViewport.ActiveFrame = editFrame;
+        editFrame.RequestTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Preview,
+            SceneValues.Vec(float.NaN, 0, 0), SceneValues.Vec(0, 0, 0), SceneValues.Vec(1, 1, 1));
+        Check(!editFrame.TransformEditRequested, "non-finite RequestTransformEdit must be ignored");
+        editFrame.RequestTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Preview,
+            SceneValues.Vec(10, 2, 3), SceneValues.Vec(0.1f, 0.2f, 0.3f), SceneValues.Vec(2, 2, 2));
+        Check(editFrame.TransformEditRequested && editFrame.RequestedTransformPhase == Scripting.Managed.TransformEditPhase.Preview &&
+              editFrame.RequestedTransformEntityId == entity.Id && editFrame.RequestedTransformPosition.x == 10f,
+              "preview RequestTransformEdit did not record payload");
+        editFrame.Revoke();
+        Scripting.Managed.RenderViewport.ActiveFrame = null;
+        bool threwExpiredEdit = false;
+        try
+        {
+            editFrame.RequestTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Commit,
+                SceneValues.Vec(1, 2, 3), SceneValues.Vec(0, 0, 0), SceneValues.Vec(1, 1, 1));
+        }
+        catch (InvalidOperationException) { threwExpiredEdit = true; }
+        Check(threwExpiredEdit, "expired ViewportFrame.RequestTransformEdit did not throw");
+
+        // Document-level Preview -> Cancel restores exact transform & Dirty=false; Preview -> Commit sets Dirty=true.
+        var doc = new EditorSceneDocument(document);
+        Check(!doc.Dirty && entity.Transform.Position.x == 5f, "initial doc clean");
+        Check(doc.ApplyPreviewTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Preview,
+            SceneValues.Vec(12, 3, 4), SceneValues.Vec(0.5f, 0, 0), SceneValues.Vec(1.5f, 1.5f, 1.5f)),
+            "preview edit failed");
+        Check(!doc.Dirty && entity.Transform.Position.x == 12f && entity.Transform.Scale.x == 1.5f,
+            "preview edit must update live transform without dirtying");
+        Check(doc.ApplyPreviewTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Cancel,
+            default, default, default), "cancel edit failed");
+        Check(!doc.Dirty && entity.Transform.Position.x == 5f && entity.Transform.Rotation.x == 0f && entity.Transform.Scale.x == 1f,
+            "cancel must restore original transform and clean dirty state");
+        Check(doc.ApplyPreviewTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Preview,
+            SceneValues.Vec(7, 1, -2), SceneValues.Vec(0, 0.5f, 0), SceneValues.Vec(2, 1, 1)),
+            "second preview edit failed");
+        Check(doc.ApplyPreviewTransformEdit(entity.Id, Scripting.Managed.TransformEditPhase.Commit,
+            SceneValues.Vec(7, 1, -2), SceneValues.Vec(0, 0.5f, 0), SceneValues.Vec(2, 1, 1)),
+            "commit edit failed");
+        Check(doc.Dirty && entity.Transform.Position.x == 7f && entity.Transform.Rotation.y == 0.5f && entity.Transform.Scale.x == 2f,
+            "commit must apply transform and mark dirty");
+
+        Console.WriteLine("PASS: play snapshot, rollback, retry, activation ownership, RequestSelection and RequestTransformEdit guards");
     }
 }

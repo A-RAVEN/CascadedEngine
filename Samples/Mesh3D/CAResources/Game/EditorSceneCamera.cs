@@ -17,6 +17,7 @@ internal sealed class EditorSceneCamera
 
     internal SceneView View() =>
         new(controller.ViewMatrix(), controller.FieldOfViewDegrees, controller.NearClip, controller.FarClip);
+    internal Vector3 Eye => controller.Eye;
 
     private static Bounds3D ComputeEntityBounds(Entity entity, TransformHierarchyResult hierarchy, Dictionary<string, float[]> meshCache)
     {

@@ -127,12 +127,15 @@ namespace Scripting.Managed.Editor
             using var scope = Profiler.Scope("Editor.RenderDocument");
             Scene.Scene Snapshot() => Document.Instance?.Snapshot();
             preview ??= new RenderViewport(ViewportPurpose.Preview);
-            string selected = Document.Play.Busy || Document.Selection == "-" ? null : Document.Selection;
+            string selected = Document.Selection == "-" ? null : Document.Selection;
             Action<string> onSelect = Document.Play.Busy
                 ? null
                 : id => Document.SelectFromPreview(id, AssetsPanel.Deselect);
+            Action<string, TransformEditPhase, float3, float3, float3> onTransformEdit = Document.Play.Busy
+                ? null
+                : (id, phase, pos, rot, scale) => Document.ApplyPreviewTransformEdit(id, phase, pos, rot, scale);
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
-                Snapshot, Document.Generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect);
+                Snapshot, Document.Generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect, onTransformEdit);
         }
         private static bool s_initialized;
         private static bool s_active;
