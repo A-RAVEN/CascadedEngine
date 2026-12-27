@@ -39,6 +39,30 @@ internal static class EditorPlayTests
         play.Advance(null, null, true);
         Check(!play.Busy && SceneRuntime.Active == other, "stop took another owner's scene");
         SceneRuntime.Unregister();
-        Console.WriteLine("PASS: play snapshot, rollback, retry and activation ownership");
+
+        // 3D-06: ViewportFrame.RequestSelection lifecycle guard & purpose isolation.
+        var previewViewport = new Scripting.Managed.RenderViewport(Scripting.Managed.ViewportPurpose.Preview);
+        var previewFrame = new Scripting.Managed.ViewportFrame(previewViewport, null, 320, 240, null, 1, default, null);
+        Scripting.Managed.RenderViewport.ActiveFrame = previewFrame;
+        previewFrame.RequestSelection(entity.Id);
+        Check(previewFrame.SelectionRequested && previewFrame.RequestedSelectionId == entity.Id, "preview RequestSelection did not record entity");
+        previewFrame.RequestSelection(null);
+        Check(previewFrame.SelectionRequested && previewFrame.RequestedSelectionId == null, "preview RequestSelection(null) did not clear");
+        previewFrame.Revoke();
+        Scripting.Managed.RenderViewport.ActiveFrame = null;
+        bool threwExpired = false;
+        try { previewFrame.RequestSelection(entity.Id); }
+        catch (InvalidOperationException) { threwExpired = true; }
+        Check(threwExpired, "expired ViewportFrame.RequestSelection did not throw");
+
+        var gameViewport = new Scripting.Managed.RenderViewport(Scripting.Managed.ViewportPurpose.Game);
+        var gameFrame = new Scripting.Managed.ViewportFrame(gameViewport, null, 320, 240, null, 1, default, null);
+        Scripting.Managed.RenderViewport.ActiveFrame = gameFrame;
+        gameFrame.RequestSelection(entity.Id);
+        Check(!gameFrame.SelectionRequested, "Game viewport must ignore RequestSelection");
+        gameFrame.Revoke();
+        Scripting.Managed.RenderViewport.ActiveFrame = null;
+
+        Console.WriteLine("PASS: play snapshot, rollback, retry, activation ownership and RequestSelection guards");
     }
 }

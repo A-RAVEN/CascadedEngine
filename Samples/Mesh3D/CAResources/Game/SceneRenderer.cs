@@ -23,7 +23,7 @@ namespace Cascaded.Samples.Mesh3D
 
     internal sealed class SceneRenderer(MeshQuery query = null) : IViewportPipeline, IViewportReloadState
     {
-        private readonly Dictionary<string, (float[] Vertices, uint[] Indices)> meshCache = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (float[] Vertices, uint[] Indices, Bounds3D LocalBounds)> meshCache = new(StringComparer.Ordinal);
         private static readonly uint[] Triangle = { 0, 1, 2 };
         private readonly EditorSceneCamera camera = new();
         private int generation = -1;
@@ -32,7 +32,7 @@ namespace Cascaded.Samples.Mesh3D
         private string uploadFailure;
 
         private sealed record Draw(string Id, string Name, string Shader, string Geometry, float[] Vertices, uint[] Indices,
-            Matrix4x4 Model, Vector4 Tint, Material Binding);
+            Bounds3D LocalBounds, Matrix4x4 Model, Vector4 Tint, Material Binding);
 
         // This renderer belongs to a single viewport. Only parameters depend on a library generation.
         private readonly record struct BufferKey(string Slot, ShaderReference Type = default, ulong Version = 0,
@@ -112,7 +112,27 @@ namespace Cascaded.Samples.Mesh3D
                 if (draws.Count == 0 && shaderFailure) throw new SceneRenderException(diagnostic);
                 frame.Diagnostic = diagnostic;
             }
-            if (!Update(frame, draws, view.ViewProjection(frame.Width, frame.Height))) return false;
+            var viewProjection = view.ViewProjection(frame.Width, frame.Height);
+            if (frame.Purpose == ViewportPurpose.Preview && frame.Navigation.LeftClicked)
+            {
+                string pickedEntity = null;
+                if (RayPicking3D.TryCreateViewportRay(frame.Navigation.PointerX, frame.Navigation.PointerY,
+                    frame.Width, frame.Height, viewProjection, out var ray, out float maxDistance))
+                {
+                    float bestDistance = maxDistance;
+                    foreach (var draw in draws)
+                    {
+                        if (RayPicking3D.TryPickMesh(ray, bestDistance, draw.Model, draw.LocalBounds,
+                            draw.Vertices, 6, draw.Indices, out float dist, out _, out _) && dist < bestDistance)
+                        {
+                            bestDistance = dist;
+                            pickedEntity = draw.Id;
+                        }
+                    }
+                }
+                frame.RequestSelection(pickedEntity);
+            }
+            if (!Update(frame, draws, viewProjection)) return false;
             if (frame.Purpose == ViewportPurpose.Game && (Environment.GetEnvironmentVariable("CASCADED_SCENE_MESH_PHASE") != null ||
                 Environment.GetEnvironmentVariable("CASCADED_CSHARP_SCENE_PROBE") == "1" ||
                 Environment.GetEnvironmentVariable("CASCADED_SCOPED_TASK_TEST") == "1"))
@@ -193,20 +213,23 @@ namespace Cascaded.Samples.Mesh3D
                 string source = renderer.MeshPath;
                 if (renderer.GeometryError() is string invalid)
                     throw new SceneRenderException($"Entity {entity.Name} ({entity.Id}), mesh '{source}': {invalid}");
-                (float[] Vertices, uint[] Indices) mesh;
+                (float[] Vertices, uint[] Indices, Bounds3D LocalBounds) mesh;
                 if (source == null)
                 {
-                    mesh = (new float[18], Triangle);
+                    var verts = new float[18];
                     for (int i = 0; i < 3; ++i)
                     {
-                        Array.Copy(renderer.Vertices, i * 3, mesh.Vertices, i * 6, 3);
-                        Array.Fill(mesh.Vertices, 1f, i * 6 + 3, 3);
+                        Array.Copy(renderer.Vertices, i * 3, verts, i * 6, 3);
+                        Array.Fill(verts, 1f, i * 6 + 3, 3);
                     }
+                    mesh = (verts, Triangle, RayPicking3D.ComputeLocalBounds(verts, 6));
                 }
                 else if (!meshCache.TryGetValue(source, out mesh))
                 {
-                    try { mesh = AssetDatabase.Current.ReadIndexedMesh(source); }
+                    (float[] Vertices, uint[] Indices) loaded;
+                    try { loaded = AssetDatabase.Current.ReadIndexedMesh(source); }
                     catch (Exception ex) { throw new SceneRenderException($"Entity {entity.Name} ({entity.Id}), mesh {source}: {ex.Message}", ex); }
+                    mesh = (loaded.Vertices, loaded.Indices, RayPicking3D.ComputeLocalBounds(loaded.Vertices, 6));
                     meshCache[source] = mesh;
                     ++MeshReads;
                 }
@@ -225,7 +248,7 @@ namespace Cascaded.Samples.Mesh3D
                     continue;
                 }
                 draws.Add(new(entity.Id, entity.Name, shader, source == null ? "inline:" + entity.Id : "mesh:" + source,
-                    mesh.Vertices, mesh.Indices, item.Model, new Vector4(tint, 1),
+                    mesh.Vertices, mesh.Indices, mesh.LocalBounds, item.Model, new Vector4(tint, 1),
                     resolved.Binding));
             }
             diagnostics = string.Join("\n", missing);

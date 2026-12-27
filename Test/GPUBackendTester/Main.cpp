@@ -23328,11 +23328,34 @@ public sealed class Empty : IGameScript {
 		ev.action = action;
 		sendInput(ev);
 	};
-	// 3D-01b: Frame Selected ('F') brings the selected mesh back into view after free-look turned away,
-	// then verify RMB+W free-fly and Alt+LMB orbit before the existing focus-cancellation checks.
+	// 3D-01b + 3D-06: Frame Selected ('F') brings the selected mesh dead-center into view,
+	// then verify SceneView left-click picking (empty click clears selection, center click picks mesh,
+	// LMB drag & Alt+LMB orbit do not change selection), RMB+W free-fly, and Alt+LMB orbit.
 	sendKey(CA_KEY_F, 1); runFrames(1); sendKey(CA_KEY_F, 0); runFrames(3);
 	auto framed = previewImage("frame-selected");
 	if (framed == released) fail("E_EDITOR_NAVIGATION", "F frame-selected left preview unchanged");
+	auto clickScene = [&](float relX, float relY) {
+		frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + relX;
+		frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + relY;
+		pointer(cawindow::InputKind::Move); runFrames(2);
+		pointer(cawindow::InputKind::Button, 0, 1); runFrames(2);
+		pointer(cawindow::InputKind::Button, 0, 0); runFrames(3);
+	};
+	// 3D-06: Click empty top-left corner clears selection; click center picks the framed mesh back.
+	clickScene(8.f, 8.f);
+	if (readText("scene_selection") != "-")
+		fail("E_EDITOR_PICKING", "empty SceneView click did not clear selection: " + readText("scene_selection"));
+	clickScene(imageRect.width * .5f, imageRect.height * .5f);
+	if (readText("scene_selection") != firstEntity)
+		fail("E_EDITOR_PICKING", "mesh click did not select entity: " + readText("scene_selection"));
+	// Plain LMB drag > 4px must not trigger picking or clear selection.
+	drag(0, 28, 0);
+	if (readText("scene_selection") != firstEntity)
+		fail("E_EDITOR_PICKING", "LMB drag unexpectedly changed selection: " + readText("scene_selection"));
+	// Re-center mouse & verify F frames the picked entity, then RMB+W free-fly and Alt+LMB orbit.
+	frameHost.mouseX = ImGui::GetMainViewport()->Pos.x + imageRect.x + imageRect.width * .5f;
+	frameHost.mouseY = ImGui::GetMainViewport()->Pos.y + imageRect.y + imageRect.height * .5f;
+	pointer(cawindow::InputKind::Move); runFrames(2);
 	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
 	sendKey(CA_KEY_W, 1); runFrames(4);
 	sendKey(CA_KEY_W, 0); pointer(cawindow::InputKind::Button, 1, 0); runFrames(2);
@@ -23343,6 +23366,8 @@ public sealed class Empty : IGameScript {
 	sendKey(CA_KEY_LEFT_ALT, 0); runFrames(1);
 	auto altOrbit = previewImage("alt-orbit");
 	if (altOrbit == flew) fail("E_EDITOR_NAVIGATION", "Alt+LMB orbit left preview unchanged");
+	if (readText("scene_selection") != firstEntity)
+		fail("E_EDITOR_PICKING", "Alt+LMB orbit unexpectedly changed selection: " + readText("scene_selection"));
 	pointer(cawindow::InputKind::Button, 1, 1); runFrames(1);
 	cawindow::WindowEvent lost{cawindow::InputKind::Focus}; sendInput(lost);
 	lost.action = 1; sendInput(lost); runFrames(2);

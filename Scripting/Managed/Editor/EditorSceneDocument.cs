@@ -91,6 +91,21 @@ internal sealed class EditorSceneDocument
         error = null;
     }
 
+    internal bool SelectFromPreview(string entityId, Action onSelected)
+    {
+        if (Instance == null || Play.Busy || pending) return false;
+        if (string.IsNullOrWhiteSpace(entityId))
+        {
+            selection = null;
+            return true;
+        }
+        var entity = Instance.Entities.Find(e => e?.Id == entityId);
+        if (entity == null) return false;
+        selection = entity.Id;
+        onSelected?.Invoke();
+        return true;
+    }
+
     internal void DrawHierarchy(IImGui ui, Action selected)
     {
         if (Instance == null) { ui.Text("尚未打开场景"); return; }

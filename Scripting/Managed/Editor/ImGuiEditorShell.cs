@@ -128,8 +128,11 @@ namespace Scripting.Managed.Editor
             Scene.Scene Snapshot() => Document.Instance?.Snapshot();
             preview ??= new RenderViewport(ViewportPurpose.Preview);
             string selected = Document.Play.Busy || Document.Selection == "-" ? null : Document.Selection;
+            Action<string> onSelect = Document.Play.Busy
+                ? null
+                : id => Document.SelectFromPreview(id, AssetsPanel.Deselect);
             return preview.Draw(s_scene.Target, (uint)s_scene.Width, (uint)s_scene.Height, out error,
-                Snapshot, Document.Generation, Document.Play.Busy ? default : s_lastSceneRect, selected);
+                Snapshot, Document.Generation, Document.Play.Busy ? default : s_lastSceneRect, selected, onSelect);
         }
         private static bool s_initialized;
         private static bool s_active;

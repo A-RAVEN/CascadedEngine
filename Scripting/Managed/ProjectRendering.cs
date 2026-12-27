@@ -152,6 +152,8 @@ public sealed class ViewportFrame
     internal bool OutputAttempted;
     internal bool Submitted;
     internal bool Failed;
+    internal bool SelectionRequested { get; private set; }
+    internal string RequestedSelectionId { get; private set; }
     private bool returned;
     internal bool Live => !returned && ReferenceEquals(RenderViewport.ActiveFrame, this);
     internal void Revoke() => returned = true;
@@ -164,6 +166,18 @@ public sealed class ViewportFrame
     public string SelectedEntityId { get; }
     public int DocumentGeneration { get; }
     public SceneModel GetSceneSnapshot() => Live ? snapshot?.Invoke() : throw new InvalidOperationException("Expired viewport frame");
+
+    /// <summary>
+    /// Request the editor preview host to update its active entity selection (null/empty clears selection).
+    /// Only honored for ViewportPurpose.Preview while the editor is neither playing nor awaiting confirmation.
+    /// </summary>
+    public void RequestSelection(string entityId)
+    {
+        if (!Live) throw Rejected("RequestSelection outside Render callback");
+        if (Purpose != ViewportPurpose.Preview) return;
+        SelectionRequested = true;
+        RequestedSelectionId = string.IsNullOrWhiteSpace(entityId) ? null : entityId;
+    }
 
     internal ViewportFrame(RenderViewport viewport, ScriptRenderTarget target, uint width, uint height,
         Func<SceneModel> snapshot, int generation, SceneViewRect navigation, string selectedEntityId = null)
@@ -375,7 +389,7 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
     }
     internal bool Draw(ScriptRenderTarget target, uint width, uint height, out string error,
         Func<SceneModel> snapshot = null, int generation = 0, SceneViewRect navigation = default,
-        string selectedEntityId = null)
+        string selectedEntityId = null, Action<string> onSelectionRequested = null)
     {
         lock (GameAssembly.RenderGate)
         {
@@ -406,6 +420,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
                 bool completed = GameAssembly.Rendering.Automatic(Purpose)
                     ? RenderAutomatic(pipeline, frame) : pipeline.Render(frame);
                 bool drawn = completed && frame.Submitted && !frame.Failed;
+                if (!frame.Failed && frame.SelectionRequested && Purpose == ViewportPurpose.Preview)
+                    onSelectionRequested?.Invoke(frame.RequestedSelectionId);
                 error = frame.Diagnostic ?? (completed && !frame.Submitted ? "Viewport callback completed without submitting its output" : string.Empty);
                 if (error.Length != 0 && lastFailure != error) Host.LogFromEditor($"{Purpose} viewport {Id}: {error}");
                 lastFailure = error;

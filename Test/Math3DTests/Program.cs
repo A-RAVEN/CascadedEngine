@@ -389,6 +389,79 @@ static class Program
         Console.WriteLine("[math3d] transform_hierarchy_3d=PASS");
     }
 
+    private static void TestRayPicking3D()
+    {
+        // Unit quad in XY plane at z=0, centered at origin: [-0.5, 0.5] x [-0.5, 0.5]
+        float[] quadVerts = {
+            -0.5f, -0.5f, 0f,
+             0.5f, -0.5f, 0f,
+             0.5f,  0.5f, 0f,
+            -0.5f,  0.5f, 0f,
+        };
+        uint[] quadIndices = { 0, 1, 2, 0, 2, 3 };
+        var quadBounds = RayPicking3D.ComputeLocalBounds(quadVerts, 3);
+
+        uint w = 800, h = 600;
+        var view = CameraProjection3D.CreateViewMatrix(new Vector3(0, 0, 0), Vector3.Zero);
+        var vp = CameraProjection3D.CreateViewProjection(view, 90f, w, h, 0.5f, 50f);
+
+        // 1. Front/back occlusion + hierarchy + non-uniform scale (ensures world distance ordering is not distorted by scale)
+        var parentNode = new TransformNodeInput("parent", "", new Vector3(0f, 0f, -4f), Vector3.Zero, new Vector3(4f, 4f, 0.1f));
+        var backNode = new TransformNodeInput("back", "parent", new Vector3(0f, 0f, -2f), Vector3.Zero, new Vector3(1f, 1f, 1f)); // world z = -4.2, huge scale
+        var frontNode = new TransformNodeInput("front", "", new Vector3(0f, 0f, -2f), Vector3.Zero, new Vector3(0.6f, 0.6f, 1f)); // world z = -2.0, smaller
+        var upperNode = new TransformNodeInput("upper", "", new Vector3(1.6f, 1.2f, -3f), Vector3.Zero, new Vector3(1f, 1f, 1f));
+        var lowerNode = new TransformNodeInput("lower", "", new Vector3(1.6f, -1.2f, -3f), Vector3.Zero, new Vector3(1f, 1f, 1f));
+        var behindNode = new TransformNodeInput("behind", "", new Vector3(0f, 0f, 3f), Vector3.Zero, new Vector3(5f, 5f, 1f));
+        var beforeNearNode = new TransformNodeInput("beforeNear", "", new Vector3(0f, 0f, -0.2f), Vector3.Zero, new Vector3(5f, 5f, 1f));
+        var flatNode = new TransformNodeInput("flat", "", new Vector3(-2.0f, 0f, -3f), Vector3.Zero, new Vector3(1f, 1f, 0f)); // degenerate Z=0 fallback
+
+        var hier = TransformHierarchy3D.Solve(new[] { parentNode, backNode, frontNode, upperNode, lowerNode, behindNode, beforeNearNode, flatNode });
+        PickableMesh3D Make(string id) => new(id, hier.WorldMatrices[id], quadBounds, quadVerts, 3, quadIndices);
+        var candidates = new[] { Make("back"), Make("front"), Make("upper"), Make("lower"), Make("behind"), Make("beforeNear"), Make("flat") };
+
+        // Helper: project a world point to expected viewport pixel (top-left origin, Y-down)
+        (float px, float py) ProjectToPixel(Vector3 worldPt)
+        {
+            var clip = Vector4.Transform(new Vector4(worldPt, 1f), vp);
+            float ndcX = clip.X / clip.W;
+            float ndcY = clip.Y / clip.W;
+            return ((ndcX + 1f) * 0.5f * w, (1f - ndcY) * 0.5f * h);
+        }
+
+        // Center click hits front (not back, not behind, not beforeNear)
+        Require(RayPicking3D.TryCreateViewportRay(w * 0.5f, h * 0.5f, w, h, vp, out var centerRay, out float maxD), "center-ray-ok");
+        Require(RayPicking3D.PickNearest(centerRay, maxD, candidates, out var centerHit), "center-hit");
+        Require(centerHit.EntityId == "front", $"expected front hit, got {centerHit.EntityId}");
+
+        // Offset click outside front (|x|>0.3 at z=-2) but inside scaled back (at z=-4.2) hits back
+        var (backPx, backPy) = ProjectToPixel(new Vector3(1.1f, 0f, -4.2f));
+        Require(RayPicking3D.TryCreateViewportRay(backPx, backPy, w, h, vp, out var backRay, out float backMax), "back-ray-ok");
+        Require(RayPicking3D.PickNearest(backRay, backMax, candidates, out var backHit) && backHit.EntityId == "back",
+            $"expected back hit, got {backHit.EntityId}");
+
+        // Upper/lower Y orientation check: upper (+Y) has SMALLER pixelY (< h/2), lower (-Y) has LARGER pixelY (> h/2)
+        var (upPx, upPy) = ProjectToPixel(new Vector3(1.6f, 1.2f, -3f));
+        var (loPx, loPy) = ProjectToPixel(new Vector3(1.6f, -1.2f, -3f));
+        Require(upPy < h * 0.5f && loPy > h * 0.5f, "y-down-screen-coords");
+        Require(RayPicking3D.TryCreateViewportRay(upPx, upPy, w, h, vp, out var upRay, out float upMax) &&
+            RayPicking3D.PickNearest(upRay, upMax, candidates, out var upHit) && upHit.EntityId == "upper", "upper-hit");
+        Require(RayPicking3D.TryCreateViewportRay(loPx, loPy, w, h, vp, out var loRay, out float loMax) &&
+            RayPicking3D.PickNearest(loRay, loMax, candidates, out var loHit) && loHit.EntityId == "lower", "lower-hit");
+
+        // Degenerate zero-Z scale mesh fallback is still pickable without NaN
+        var (flatPx, flatPy) = ProjectToPixel(new Vector3(-2.0f, 0f, -3f));
+        Require(RayPicking3D.TryCreateViewportRay(flatPx, flatPy, w, h, vp, out var flatRay, out float flatMax) &&
+            RayPicking3D.PickNearest(flatRay, flatMax, candidates, out var flatHit) && flatHit.EntityId == "flat", "degenerate-flat-hit");
+
+        // Empty corner click misses all meshes
+        Require(RayPicking3D.TryCreateViewportRay(5f, 5f, w, h, vp, out var emptyRay, out float emptyMax) &&
+            !RayPicking3D.PickNearest(emptyRay, emptyMax, candidates, out _), "empty-click-miss");
+
+        // Out-of-viewport pointer rejected
+        Require(!RayPicking3D.TryCreateViewportRay(-1f, 10f, w, h, vp, out _, out _), "out-of-bounds-rejected");
+        Console.WriteLine("[math3d] ray_picking_3d=PASS");
+    }
+
     static int Main(string[] args)
     {
         if (args.Contains("--negative"))
@@ -410,6 +483,7 @@ static class Program
         TestCameraProjectionAndScaleIsolation();
         TestSceneViewFreeCamera();
         TestTransformHierarchy3D();
+        TestRayPicking3D();
         TestNoJoltDependency();
         Console.WriteLine("Math3DTests: ALL PASSED");
         return 0;
