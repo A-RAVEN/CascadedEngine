@@ -244,6 +244,7 @@ namespace imgui_display
 		void CancelWebInput(bool forgetWindow = true);
 		void OnWindowInput(IWindow* source, WindowEvent const& event) override;
 		bool OwnsComposition(IWindow* source) const override;
+		bool WantsTextInput(IWindow* source) const override;
 		// 中央节点 id（SceneView 的节点）：3.1 的"窗矩形落在节点内"读数用它，而不是 dockspace 根节点
 		// （根节点覆盖整个 dockspace，拿它做包含判据等于恒真）。
 		ImGuiID m_DockCenterNodeId = 0;

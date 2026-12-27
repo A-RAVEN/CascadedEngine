@@ -279,6 +279,10 @@ namespace cawindow
 	}
 	void WindowSystem::UpdateSystem()
 	{
+		for (auto const& window : m_Windows)
+		{
+			static_cast<WindowImpl*>(window.get())->SyncImeState();
+		}
 		glfwPollEvents();
 		for (auto const& event : inputEvents.Take())
 		{
@@ -412,6 +416,7 @@ namespace cawindow
 			}
 			else
 			{
+				static_cast<WindowImpl*>(m_Windows[currentIndex].get())->SyncImeState();
 				currentIndex++;
 			}
 		}

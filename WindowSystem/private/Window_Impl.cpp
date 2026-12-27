@@ -20,6 +20,10 @@ namespace cawindow
 	{
 		auto* window = reinterpret_cast<WindowImpl*>(data);
 		if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, InputProcedure, id);
+		if (message == WM_SETFOCUS)
+		{
+			window->SyncImeState();
+		}
 		if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
 		{
 			// GLFW clears its key state at focus loss. Windows still distinguishes an
@@ -80,6 +84,17 @@ namespace cawindow
 		m_WindowSystem->inputEvents.Push(inputId, std::move(event));
 	}
 
+	void WindowImpl::SyncImeState()
+	{
+#if defined(_WIN32) || defined(_WIN64)
+		if (!m_Win32Window) return;
+		bool const wantIme = inputSink && (inputSink->OwnsComposition(this) || inputSink->WantsTextInput(this));
+		if (wantIme == m_ImeEnabled) return;
+		m_ImeEnabled = wantIme;
+		::ImmAssociateContextEx(m_Win32Window, nullptr, wantIme ? IACE_DEFAULT : 0);
+#endif
+	}
+
 	void WindowImpl::DispatchInput(WindowEvent const& event)
 	{
 		if ((event.kind == InputKind::Compose || event.kind == InputKind::Cancel || event.kind == InputKind::Commit) &&
@@ -89,7 +104,11 @@ namespace cawindow
 			inputFocused_ = event.action != 0;
 			if (!inputFocused_) for (auto& key : keys_) key.Set(false);
 		}
-		if (inputSink) inputSink->OnWindowInput(this, event);
+		if (inputSink)
+		{
+			inputSink->OnWindowInput(this, event);
+			SyncImeState();
+		}
 		else if (inputFocused_ && event.source == InputSource::Keyboard && event.kind == InputKind::Key && event.physicalKey >= 0 &&
 			event.physicalKey <= GLFW_KEY_LAST && event.action != GLFW_REPEAT)
 			keys_[event.physicalKey].Set(event.action == GLFW_PRESS);
@@ -112,6 +131,7 @@ namespace cawindow
 		m_Win32Window = glfwGetWin32Window(m_Window);
 		inputFocused_ = GetWindowFocus();
 		SetWindowSubclass(m_Win32Window, InputProcedure, 1, reinterpret_cast<DWORD_PTR>(this));
+		SyncImeState();
 #endif
 	}
 
@@ -174,7 +194,11 @@ namespace cawindow
 	}
 	bool WindowImpl::GetWindowMinimized() const
 	{
-		return glfwGetWindowAttrib(m_Window, GLFW_ICONIFIED) != 0;
+#if defined(_WIN32) || defined(_WIN64)
+		if (m_Win32Window && ::IsIconic(m_Win32Window))
+			return true;
+#endif
+		return m_Window && glfwGetWindowAttrib(m_Window, GLFW_ICONIFIED) != 0;
 	}
 	void WindowImpl::SetWindowName(castl::string const& name)
 	{

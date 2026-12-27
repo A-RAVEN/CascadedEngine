@@ -832,7 +832,36 @@ namespace graphics_backend
 		if (id.deviceLUIDValid)
 			std::memcpy(&caps.adapterLuid, id.deviceLUID.data(), sizeof(caps.adapterLuid));
 		caps.supported = m_ExternalTextureImportEnabled && caps.adapterLuid != 0;
+		if (caps.supported)
+			EnsureExternalDescriptorDevice(caps.adapterLuid);
 		return caps;
+	}
+
+	bool RenderBackend_Vulkan::EnsureExternalDescriptorDevice(uint64_t adapterLuid) const
+	{
+		using Microsoft::WRL::ComPtr;
+		std::lock_guard lock(m_ExternalDescriptorMutex);
+		if (m_ExternalDescriptorDevice) return true;
+		ComPtr<IDXGIFactory1> factory;
+		if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) return false;
+		for (UINT index = 0; ; ++index)
+		{
+			ComPtr<IDXGIAdapter1> adapter;
+			if (FAILED(factory->EnumAdapters1(index, adapter.GetAddressOf()))) return false;
+			DXGI_ADAPTER_DESC1 desc{};
+			uint64_t luid{};
+			if (FAILED(adapter->GetDesc1(&desc))) continue;
+			std::memcpy(&luid, &desc.AdapterLuid, sizeof(luid));
+			if (luid != adapterLuid) continue;
+
+			ComPtr<ID3D11Device> device;
+			CA_LOG("External texture descriptor device create adapter={}", index);
+			if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+				D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr)) ||
+				FAILED(device.As(&m_ExternalDescriptorDevice)))
+				return false;
+			return true;
+		}
 	}
 
 	bool RenderBackend_Vulkan::ValidateExternalTextureDescription(ExternalTextureSource const& source)
@@ -841,29 +870,8 @@ namespace graphics_backend
 		auto const caps = QueryExternalTextures();
 		if (!caps.supported || source.adapterLuid != caps.adapterLuid)
 			return false;
-		if (!m_ExternalDescriptorDevice)
-		{
-			ComPtr<IDXGIFactory1> factory;
-			if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) return false;
-			for (UINT index = 0; ; ++index)
-			{
-				ComPtr<IDXGIAdapter1> adapter;
-				if (FAILED(factory->EnumAdapters1(index, adapter.GetAddressOf()))) return false;
-				DXGI_ADAPTER_DESC1 desc{};
-				uint64_t luid{};
-				if (FAILED(adapter->GetDesc1(&desc))) continue;
-				std::memcpy(&luid, &desc.AdapterLuid, sizeof(luid));
-				if (luid != caps.adapterLuid) continue;
-
-				ComPtr<ID3D11Device> device;
-				CA_LOG("External texture descriptor device create adapter={}", index);
-				if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-					D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, nullptr)) ||
-					FAILED(device.As(&m_ExternalDescriptorDevice)))
-					return false;
-				break;
-			}
-		}
+		if (!EnsureExternalDescriptorDevice(caps.adapterLuid))
+			return false;
 
 		ComPtr<ID3D11Texture2D> texture;
 		auto const handle = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(source.handle));

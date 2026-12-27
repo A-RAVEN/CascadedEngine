@@ -11,7 +11,6 @@
 #include <ShaderLibraryMount.h>
 #include <IMGUIContext/IMGUIContext.h>
 #include <IMGUIContext/IImGuiUI.h>
-#include <CefWebView/ICefPanel.h>
 #include <ScriptHost/IScriptHost.h>
 #include <ThreadManager.h>
 #include <BindingRegistry.Bindings.h>
@@ -378,7 +377,8 @@ struct ModalSizeMoveTracker
 			{
 				self->Detach();
 			}
-			return ::CallWindowProcW(next, hWnd, msg, wParam, lParam);
+			return next ? ::CallWindowProcW(next, hWnd, msg, wParam, lParam)
+			            : ::DefWindowProcW(hWnd, msg, wParam, lParam);
 		}
 		return ::DefWindowProcW(hWnd, msg, wParam, lParam);
 	}
@@ -397,7 +397,11 @@ struct ModalSizeMoveTracker
 		if (!hwnd) return;
 		if (prevProc)
 		{
-			::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prevProc));
+			auto const currentProc = ::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+			if (currentProc == reinterpret_cast<LONG_PTR>(&ModalSizeMoveTracker::SubclassProc))
+			{
+				::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prevProc));
+			}
 		}
 		::RemovePropW(hwnd, kPropName);
 		hwnd = nullptr;
@@ -606,7 +610,6 @@ int main(int argc, char** argv)
 		auto* pResources = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
 		auto* pImporter = pModuleManager->GetInstance<resource_management::ResourceImportingSystem>();
 		auto* pScriptHost = pModuleManager->GetInstance<cs_script::IScriptHost>();
-		auto* pCefPanel = pModuleManager->GetInstance<cef_webview::ICefPanel>();
 
 		if (!pThreadManager || !pBackend || !pWindowSystem || !pImGui || !pResources || !pImporter || !pScriptHost || !pScriptHost->IsAvailable())
 		{
@@ -683,22 +686,58 @@ int main(int argc, char** argv)
 		int renderedFrames = 0;
 		int boundFrames = 0;
 		int slowFrames = 0;
-		int prevCefFrames = 0;
 		double const slowThresholdMs = ReadSlowFrameThresholdMs();
 		std::vector<double> steadyFrameMs;
 		steadyFrameMs.reserve(256);
 
-		ModalSizeMoveTracker modalTracker;
-		if (showWindow)
+		HWND mainHwnd = nullptr;
+		if (auto* hwndPtr = static_cast<HWND*>(window->GetNativeWindowHandle()))
 		{
-			if (auto* hwndPtr = static_cast<HWND*>(window->GetNativeWindowHandle()))
-			{
-				if (*hwndPtr) modalTracker.Attach(*hwndPtr);
-			}
+			mainHwnd = *hwndPtr;
+		}
+		ModalSizeMoveTracker modalTracker;
+		if (showWindow && mainHwnd)
+		{
+			modalTracker.Attach(mainHwnd);
 		}
 
+		auto isMainWindowMinimized = [&]() -> bool {
+			if (!showWindow) return false;
+			if (window->GetWindowMinimized()) return true;
+			if (mainHwnd)
+			{
+				if (::IsIconic(mainHwnd)) return true;
+				RECT rc{};
+				if (!::GetClientRect(mainHwnd, &rc) || (rc.right - rc.left) <= 0 || (rc.bottom - rc.top) <= 0)
+					return true;
+			}
+			int cw = 0, ch = 0;
+			window->GetWindowSize(cw, ch);
+			return cw <= 0 || ch <= 0;
+		};
+
+		auto anyVisibleUnminimizedProcessWindow = [&]() -> bool {
+			struct EnumState { DWORD pid; bool found; } st{ ::GetCurrentProcessId(), false };
+			::EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+				auto* s = reinterpret_cast<EnumState*>(lp);
+				if (!::IsWindowVisible(h) || ::IsIconic(h)) return TRUE;
+				DWORD wpid = 0;
+				::GetWindowThreadProcessId(h, &wpid);
+				if (wpid == s->pid)
+				{
+					RECT rc{};
+					if (::GetClientRect(h, &rc) && (rc.right - rc.left) > 0 && (rc.bottom - rc.top) > 0)
+					{
+						s->found = true;
+						return FALSE;
+					}
+				}
+				return TRUE;
+			}, reinterpret_cast<LPARAM>(&st));
+			return st.found;
+		};
+
 		auto lastTime = std::chrono::steady_clock::now();
-		auto bindTime = lastTime;
 		using SteadyClock = std::chrono::steady_clock;
 		auto toMs = [](SteadyClock::time_point a, SteadyClock::time_point b) -> double {
 			return std::chrono::duration<double, std::milli>(b - a).count();
@@ -748,19 +787,15 @@ int main(int argc, char** argv)
 						{
 							pImGui->SetFrameCallback(ui);
 							callbackBound = true;
-							bindTime = SteadyClock::now();
 							std::cout << "[CascadedEditor] ImGui shell callback bound (handle=" << handle << ")" << std::endl;
 						}
 					}
 				}
 			}
 
-			int clientW = 0, clientH = 0;
-			window->GetWindowSize(clientW, clientH);
-			bool const mainMinimized = showWindow && (window->GetWindowMinimized() || clientW <= 0 || clientH <= 0);
-			if (mainMinimized)
+			if (isMainWindowMinimized())
 			{
-				if (pWindowSystem->GetWindowCount() <= 1)
+				if (pWindowSystem->GetWindowCount() <= 1 || !anyVisibleUnminimizedProcessWindow())
 				{
 					std::this_thread::sleep_for(std::chrono::milliseconds(16));
 				}
@@ -774,10 +809,14 @@ int main(int argc, char** argv)
 			pImGui->Draw(graph.get());
 			for (auto& surface : pImGui->GetWindowHandles())
 			{
-				graph->Present(graphics_backend::ImageHandle(surface));
+				auto const sz = surface->GetSizeSafe();
+				if (sz.x > 0 && sz.y > 0)
+				{
+					graph->Present(graphics_backend::ImageHandle(surface));
+				}
 			}
 			auto const t4 = SteadyClock::now();
-			if (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty())
+			if (!isMainWindowMinimized() && (!graph->GetGraphStages().empty() || !graph->GetFinalizePass().m_PresentBackBuffers.empty()))
 			{
 				pBackend->ExecuteGraph(scheduler.get(), graph);
 			}
@@ -788,11 +827,7 @@ int main(int argc, char** argv)
 
 			double const totalMs = toMs(t0, t5);
 			bool const modalResize = modalTracker.sawModalThisFrame || modalTracker.inModalLoop;
-			int const curCefFrames = pCefPanel ? pCefPanel->FrameCount() : 0;
-			bool const cefWarmedUp = (pCefPanel == nullptr) || (prevCefFrames > 0);
-			bool const pastColdStart = boundFrames > 10 && (cefWarmedUp || boundFrames > 28);
-			prevCefFrames = curCefFrames;
-			if (callbackBound && pastColdStart && !modalResize)
+			if (callbackBound && boundFrames > 10 && !modalResize)
 			{
 				steadyFrameMs.push_back(totalMs);
 			}

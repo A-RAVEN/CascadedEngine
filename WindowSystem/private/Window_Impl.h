@@ -15,6 +15,7 @@ namespace cawindow
 		int modifiers{};
 		void QueueInput(WindowEvent event) override;
 		void DispatchInput(WindowEvent const& event);
+		void SyncImeState();
 		bool externalComposition() { return inputSink && inputSink->OwnsComposition(this); }
 	private:
 		std::array<ButtonTransitions, GLFW_KEY_LAST + 1> keys_{};
@@ -68,6 +69,7 @@ namespace cawindow
 		void* GetNativeWindowHandle() override;
 #if defined(_WIN32) || defined(_WIN64)
 		HWND m_Win32Window;
+		bool m_ImeEnabled{true};
 #endif
 	};
 }

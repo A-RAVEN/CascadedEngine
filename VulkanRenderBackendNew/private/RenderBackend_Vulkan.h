@@ -255,7 +255,9 @@ namespace graphics_backend
 		friend class VulkanTexture;
 		ExternalTextureCapabilities QueryExternalTextures() const override;
 		bool m_ExternalTextureImportEnabled = false;
-		Microsoft::WRL::ComPtr<ID3D11Device1> m_ExternalDescriptorDevice;
+		mutable std::mutex m_ExternalDescriptorMutex;
+		mutable Microsoft::WRL::ComPtr<ID3D11Device1> m_ExternalDescriptorDevice;
+		bool EnsureExternalDescriptorDevice(uint64_t adapterLuid) const;
 		bool ValidateExternalTextureDescription(ExternalTextureSource const& source);
 		friend class VulkanWindowHandle;
 		bool PrepareImmediateAccess(std::unique_lock<std::mutex>& lock);

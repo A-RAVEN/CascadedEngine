@@ -59,7 +59,44 @@ def clean_env() -> dict[str, str]:
 # ======================================================================================
 
 user32 = ctypes.windll.user32
+gdi32 = ctypes.windll.gdi32
 kernel32 = ctypes.windll.kernel32
+
+SRCCOPY = 0x00CC0020
+DIB_RGB_COLORS = 0
+BI_RGB = 0
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", wintypes.LONG),
+        ("top", wintypes.LONG),
+        ("right", wintypes.LONG),
+        ("bottom", wintypes.LONG),
+    ]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [
+        ("bmiHeader", BITMAPINFOHEADER),
+        ("bmiColors", wintypes.DWORD * 3),
+    ]
 
 SW_SHOWNORMAL = 1
 SW_RESTORE = 9
@@ -479,6 +516,70 @@ def decode_png_rgba(path: Path) -> tuple[int, int, bytes]:
     return width, height, bytes(out)
 
 
+def encode_png_rgba(path: Path, width: int, height: int, rgba: bytes) -> None:
+    """Minimal pure-Python RGBA8 PNG encoder (stdlib zlib only)."""
+    def chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack("!I", len(payload)) + ctype + payload + struct.pack("!I", crc)
+
+    raw_rows = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw_rows.append(0)  # Filter type None
+        raw_rows.extend(rgba[y * stride : (y + 1) * stride])
+    ihdr = struct.pack("!IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw_rows), 6)) + chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def capture_foreground_client_dwm(hwnd: int, save_to: Path) -> tuple[int, int, bytes]:
+    """Capture live DWM-composited desktop pixels of an unoccluded foreground window client area (works on Vulkan & D3D12 flip swapchains, no PrintWindow)."""
+    rc = RECT()
+    require(bool(user32.GetClientRect(ctypes.c_void_p(hwnd), ctypes.byref(rc))), f"GetClientRect failed for {hwnd:#x}")
+    w = rc.right - rc.left
+    h = rc.bottom - rc.top
+    require(w > 16 and h > 16, f"Window client rect too small to capture: {w}x{h}")
+    sx, sy = client_to_screen(hwnd, 0, 0)
+
+    screen_dc = user32.GetDC(None)
+    require(bool(screen_dc), "GetDC(NULL) failed")
+    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+    hbmp = gdi32.CreateCompatibleBitmap(screen_dc, w, h)
+    try:
+        old = gdi32.SelectObject(mem_dc, hbmp)
+        ok = gdi32.BitBlt(mem_dc, 0, 0, w, h, screen_dc, sx, sy, SRCCOPY)
+        gdi32.SelectObject(mem_dc, old)
+        require(bool(ok), f"BitBlt from DWM desktop failed for {w}x{h} at ({sx},{sy})")
+
+        bmi = BITMAPINFO()
+        bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h  # top-down DIB
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = BI_RGB
+        buf = (ctypes.c_ubyte * (w * h * 4))()
+        lines = gdi32.GetDIBits(mem_dc, hbmp, 0, h, ctypes.byref(buf), ctypes.byref(bmi), DIB_RGB_COLORS)
+        require(lines == h, f"GetDIBits returned {lines}/{h} scanlines")
+        bgra = bytes(buf)
+        # Convert BGRA -> RGBA (force opaque A=255 for desktop composite)
+        rgba = bytearray(w * h * 4)
+        rgba[0::4] = bgra[2::4]
+        rgba[1::4] = bgra[1::4]
+        rgba[2::4] = bgra[0::4]
+        rgba[3::4] = b"\xff" * (w * h)
+        rgba_bytes = bytes(rgba)
+        encode_png_rgba(save_to, w, h, rgba_bytes)
+        return w, h, rgba_bytes
+    finally:
+        if hbmp:
+            gdi32.DeleteObject(hbmp)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(None, screen_dc)
+
+
 def analyze_crop(w: int, h: int, rgba: bytes, rect: tuple[float, float, float, float]) -> dict[str, float]:
     x0 = max(0, min(w - 1, int(rect[0]) + 4))
     y0 = max(0, min(h - 1, int(rect[1]) + 4))
@@ -784,14 +885,16 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
         require("ImGui shell callback bound" in combined, f"TwoPass2D ({backend}) missing callback bound")
         m = parse_exit_metrics(out)
         require(int(m["boundFrames"]) == 35, f"TwoPass2D ({backend}) boundFrames={m['boundFrames']} != 35")
+        require(int(m["steadySamples"]) >= 20, f"TwoPass2D ({backend}) steadySamples={int(m['steadySamples'])} < 20")
         require(
             m["steadyMaxFrameMs"] < steady_budget_ms,
             f"TwoPass2D ({backend}) steadyMaxFrameMs={m['steadyMaxFrameMs']:.2f}ms >= {steady_budget_ms}ms",
         )
+        require("正在编译版本" not in combined, f"TwoPass2D ({backend}) triggered unsolicited startup build:\n{combined[-1000:]}")
         require(out_bytes < 65536, f"TwoPass2D ({backend}) total log {out_bytes}B >= 65536B")
         print(
             f"[check_editor_launcher] TwoPass2D ({backend})=PASS "
-            f"(35f, steadyMax={m['steadyMaxFrameMs']:.2f}ms, p95={m['steadyP95FrameMs']:.2f}ms, bytes={out_bytes}, 0 visible)"
+            f"(35f, samples={int(m['steadySamples'])}, steadyMax={m['steadyMaxFrameMs']:.2f}ms, p95={m['steadyP95FrameMs']:.2f}ms, bytes={out_bytes}, 0 visible)"
         )
 
     # 7. Project-side 3D physics sandbox (Samples/PhysicsSandbox3D): 15f vs 35f clean env
@@ -824,10 +927,12 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
         require("已自动打开初始场景：Scenes/Sandbox.scene" in combined, f"Sandbox.scene not auto-opened:\n{combined[-1000:]}")
         m = parse_exit_metrics(out35)
         require(int(m["boundFrames"]) == 35, f"PhysicsSandbox3D ({backend}) boundFrames={m['boundFrames']} != 35")
+        require(int(m["steadySamples"]) >= 20, f"PhysicsSandbox3D ({backend}) steadySamples={int(m['steadySamples'])} < 20")
         require(
             m["steadyMaxFrameMs"] < steady_budget_ms,
             f"PhysicsSandbox3D ({backend}) steadyMaxFrameMs={m['steadyMaxFrameMs']:.2f}ms >= {steady_budget_ms}ms",
         )
+        require("正在编译版本" not in combined, f"PhysicsSandbox3D ({backend}) triggered unsolicited startup build:\n{combined[-1000:]}")
         delta_per_frame = (bytes35 - bytes15) / 20.0
         require(
             delta_per_frame < 256.0,
@@ -841,7 +946,7 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
         )
         print(
             f"[check_editor_launcher] PhysicsSandbox3D ({backend})=PASS "
-            f"(35f, steadyMax={m['steadyMaxFrameMs']:.2f}ms, p95={m['steadyP95FrameMs']:.2f}ms, "
+            f"(35f, samples={int(m['steadySamples'])}, steadyMax={m['steadyMaxFrameMs']:.2f}ms, p95={m['steadyP95FrameMs']:.2f}ms, "
             f"logDelta={delta_per_frame:.1f}B/f, total={bytes35}B, 0 rebuilds, 0 visible)"
         )
 
@@ -862,8 +967,9 @@ def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
         require(token in err, f"Slow-frame self-test missing C# watchdog token '{token}':\n{err[-1200:]}")
     print("[check_editor_launcher] slow_frame_watchdog_selftest=PASS (C++ 5-stage + C# 4-stage)")
 
-    # 9. Atomic ReloadRelease freshness check
-    check_atomic_reload_freshness(exe, repo_root, backends[0])
+    # 9. Atomic ReloadRelease freshness check (all requested backends)
+    for backend in backends:
+        check_atomic_reload_freshness(exe, repo_root, backend)
 
     # 10. Zero lingering processes & zero temp leaks
     check_zero_lingering(exe.name)
@@ -1095,16 +1201,23 @@ def run_interactive_backend(
         cam_diff = crop_mean_abs_diff(pick_img, drag_img, cust_sv)
         require(cam_diff > 3.0, f"RMB drag did not visibly change SceneView pixels ({backend}): meanAbsDiff={cam_diff:.2f}")
 
-        send_mouse_wheel(sx0, sy0, 240)
-        time.sleep(0.08)
-        send_mouse_wheel(sx0, sy0, -240)
-        time.sleep(0.08)
-        for vk in (ord("E"), ord("R"), ord("W"), ord("F")):
+        send_mouse_wheel(sx0, sy0, 480)
+        time.sleep(0.15)
+        wheel_img = capture_editor_screenshot(ws, shots_dir / "04b_after_wheel.png")
+        wheel_diff = crop_mean_abs_diff(drag_img, wheel_img, cust_sv)
+        require(wheel_diff > 0.8, f"Mouse wheel zoom did not visibly change SceneView pixels ({backend}): meanAbsDiff={wheel_diff:.2f}")
+
+        for vk in (ord("E"), ord("R"), ord("W")):
             send_key(vk, hold_s=0.04)
             time.sleep(0.06)
+        send_key(ord("F"), hold_s=0.05)
+        time.sleep(0.15)
+        frame_img = capture_editor_screenshot(ws, shots_dir / "04c_after_frame_key.png")
+        frame_diff = crop_mean_abs_diff(wheel_img, frame_img, cust_sv)
+        require(frame_diff > 1.0, f"'F' frame-selected key did not visibly refocus SceneView ({backend}): meanAbsDiff={frame_diff:.2f}")
         _, sh_after_keys = query_editor(ws)
         require(str(sh_after_keys.get("scene_selection", "-")) != "-", "Selection unexpectedly cleared after tool keys")
-        print(f"[interactive:{backend}] 6_sendinput_camera_and_keys=PASS (meanAbsDiff={cam_diff:.2f})")
+        print(f"[interactive:{backend}] 6_sendinput_camera_and_keys=PASS (orbitDiff={cam_diff:.2f}, wheelDiff={wheel_diff:.2f}, frameKeyDiff={frame_diff:.2f})")
 
         # Helper: click Inspector Run / Stop using exact rect from ui-query (zero hardcoded coordinates)
         def click_inspector_button(field_name: str) -> None:
@@ -1133,20 +1246,54 @@ def run_interactive_backend(
                 time.sleep(0.1)
             raise RuntimeError(f"Timed out waiting for scene_play={expected_play} ({backend})")
 
-        # 7a. Play window -> W/Space input -> Resize -> Close via OS X (WM_CLOSE)
+        # 7a. Play window -> capture before -> W/Space input -> verify transform digest & pixel diff -> Resize -> capture -> Close via OS X (WM_CLOSE)
         click_inspector_button("inspector_run_rect")
         play_hwnd = wait_play_state(1, timeout_s=10.0)
         require(try_bring_foreground(play_hwnd, timeout_s=3.0), f"Failed to foreground Play window ({backend})")
-        send_key(ord("W"), hold_s=0.30)
-        time.sleep(0.05)
-        send_key(0x20, hold_s=0.12)  # VK_SPACE
-        time.sleep(0.15)
-        user32.SetWindowPos(ctypes.c_void_p(play_hwnd), None, 140, 100, 960, 540, SWP_NOZORDER)
         time.sleep(0.30)
+        _, sh_play_before = query_editor(ws)
+        digest_before = str(sh_play_before.get("scene_play_transforms_digest", "-"))
+        require(digest_before != "-", f"Missing scene_play_transforms_digest while playing ({backend})")
+        play_img_before = capture_foreground_client_dwm(play_hwnd, shots_dir / "06_play_before_input.png")
+        play_rect_before = (0.0, 0.0, float(play_img_before[0]), float(play_img_before[1]))
+        play_stats_before = analyze_crop(*play_img_before, play_rect_before)
+        require(
+            play_stats_before["white_ratio"] < 0.85 and play_stats_before["black_ratio"] < 0.95,
+            f"Play window looks blank/white before input ({backend}): {play_stats_before}",
+        )
+
+        send_key(ord("W"), hold_s=0.45)
+        time.sleep(0.05)
+        send_key(0x20, hold_s=0.15)  # VK_SPACE
+        time.sleep(0.20)
+        _, sh_play_after = query_editor(ws)
+        digest_after = str(sh_play_after.get("scene_play_transforms_digest", "-"))
+        require(
+            digest_after != "-" and digest_after != digest_before,
+            f"Play W/Space SendInput did not change live Play transforms ({backend}): before={digest_before} after={digest_after}",
+        )
+        play_img_after = capture_foreground_client_dwm(play_hwnd, shots_dir / "07_play_after_input.png")
+        play_diff = crop_mean_abs_diff(play_img_before, play_img_after, play_rect_before)
+        require(
+            play_diff > 1.5,
+            f"Play window rendered pixels did not visibly change after W/Space ({backend}): meanAbsDiff={play_diff:.2f}",
+        )
+
+        user32.SetWindowPos(ctypes.c_void_p(play_hwnd), None, 140, 100, 960, 540, SWP_NOZORDER)
+        time.sleep(0.35)
         require(proc.poll() is None, f"Editor crashed during Play window resize ({backend})")
+        play_img_resized = capture_foreground_client_dwm(play_hwnd, shots_dir / "08_play_after_resize.png")
+        play_stats_resized = analyze_crop(*play_img_resized, (0.0, 0.0, float(play_img_resized[0]), float(play_img_resized[1])))
+        require(
+            play_img_resized[0] <= 980 and play_stats_resized["white_ratio"] < 0.85 and play_stats_resized["black_ratio"] < 0.95,
+            f"Resized Play window invalid ({backend}): size={play_img_resized[0]}x{play_img_resized[1]} stats={play_stats_resized}",
+        )
         user32.PostMessageW(ctypes.c_void_p(play_hwnd), WM_CLOSE, 0, 0)
         wait_play_state(0, timeout_s=10.0)
-        print(f"[interactive:{backend}] 7a_play_input_resize_os_close=PASS")
+        print(
+            f"[interactive:{backend}] 7a_play_input_resize_os_close=PASS "
+            f"(digestChanged=True, playPixelDiff={play_diff:.2f}, resized={play_img_resized[0]}x{play_img_resized[1]})"
+        )
 
         # 7b. Play window again -> Close via Inspector Stop button (zero hardcoded coords)
         click_inspector_button("inspector_run_rect")
@@ -1173,11 +1320,17 @@ def run_interactive_backend(
             raise RuntimeError(f"CascadedEditor ({backend}) hung on WM_CLOSE:\n{out_txt}\n{err_txt}")
         stdout_f.flush()
         stderr_f.flush()
-        err_txt = stderr_log_path.read_text(encoding="utf-8", errors="replace")[-1000:]
+        full_out = stdout_log_path.read_text(encoding="utf-8", errors="replace")
+        full_err = stderr_log_path.read_text(encoding="utf-8", errors="replace")
+        err_txt = full_err[-1000:]
         require(proc.returncode == 0, f"CascadedEditor ({backend}) non-zero exit rc={proc.returncode}:\n{err_txt}")
+        require(
+            "Vulkan ordinary graph failed" not in full_out and "GraphError::Acquire" not in full_out and "GraphError::Acquire" not in full_err,
+            f"Interactive run ({backend}) logged GPU graph acquire/execution failure:\n{full_out[-1200:]}\n{err_txt}",
+        )
         require(sandbox_scene.read_bytes() == scene_before, f"Sandbox.scene was mutated during interactive run ({backend})!")
         check_zero_lingering(exe.name)
-        print(f"[interactive:{backend}] 8_clean_exit_and_scene_intact=PASS (shots={shots_dir})")
+        print(f"[interactive:{backend}] 8_clean_exit_and_scene_intact=PASS (0 graph errors, shots={shots_dir})")
         return 0
     finally:
         if ws is not None:

@@ -179,12 +179,29 @@ namespace Scripting.Managed.Editor
             int play;
             string runRect;
             string stopRect;
+            string playTransformsDigest = "-";
             lock (Document)
             {
                 selection = Document.Selection ?? "-";
                 play = Document.Play.Busy ? 1 : 0;
                 runRect = Document.RunButtonRect is { } r ? ItemRectText(r) : "-";
                 stopRect = Document.StopButtonRect is { } s ? ItemRectText(s) : "-";
+                if (Document.Play.Busy && Scene.SceneRuntime.Active is { } activePlayScene)
+                {
+                    ulong h = 14695981039346656037UL;
+                    foreach (var entity in activePlayScene.Entities)
+                    {
+                        var p = entity.Transform.Position;
+                        var r3 = entity.Transform.Rotation;
+                        h = (h ^ (uint)BitConverter.SingleToInt32Bits(p.x)) * 1099511628211UL;
+                        h = (h ^ (uint)BitConverter.SingleToInt32Bits(p.y)) * 1099511628211UL;
+                        h = (h ^ (uint)BitConverter.SingleToInt32Bits(p.z)) * 1099511628211UL;
+                        h = (h ^ (uint)BitConverter.SingleToInt32Bits(r3.x)) * 1099511628211UL;
+                        h = (h ^ (uint)BitConverter.SingleToInt32Bits(r3.y)) * 1099511628211UL;
+                        h = (h ^ (uint)BitConverter.SingleToInt32Bits(r3.z)) * 1099511628211UL;
+                    }
+                    playTransformsDigest = h.ToString("x16", CultureInfo.InvariantCulture);
+                }
             }
             return new System.Collections.Generic.Dictionary<string, object>(StringComparer.Ordinal)
             {
@@ -192,6 +209,7 @@ namespace Scripting.Managed.Editor
                 ["shell_rect_sceneview"] = svRect,
                 ["scene_selection"] = selection,
                 ["scene_play"] = play,
+                ["scene_play_transforms_digest"] = playTransformsDigest,
                 ["dpi_scale"] = Host.MainWindowDpiScale(),
                 ["inspector_run_rect"] = runRect,
                 ["inspector_stop_rect"] = stopRect,

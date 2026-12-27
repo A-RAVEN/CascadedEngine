@@ -51,6 +51,7 @@ namespace cawindow
 	public:
 		virtual void OnWindowInput(IWindow* source, WindowEvent const& event) = 0;
 		virtual bool OwnsComposition(IWindow* source) const = 0;
+		virtual bool WantsTextInput(IWindow* source) const { return OwnsComposition(source); }
 	protected:
 		~WindowInputSink() = default;
 	};

@@ -22,8 +22,8 @@ internal sealed class EditorSceneView(ScriptRenderBackend backend, IWindow windo
 
     internal bool Build(int width, int height)
     {
-        viewport.ReleaseOutput();
         backend.WaitIdle();
+        viewport.ReleaseOutput();
         output?.Dispose();
         output = backend.GetWindowTarget(window);
         ViewportWidth = width;

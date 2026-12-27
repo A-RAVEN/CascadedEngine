@@ -42,8 +42,11 @@ namespace Scripting.Managed
                 var (width, height) = surface.GetWindowSize();
                 if (width <= 0 || height <= 0)
                 {
-                    backend.WaitIdle();
-                    Viewport.ReleaseOutput();
+                    if (Viewport.HasLiveOutput)
+                    {
+                        backend.WaitIdle();
+                        Viewport.ReleaseOutput();
+                    }
                     return;
                 }
                 if (windowTarget == null)
@@ -61,8 +64,11 @@ namespace Scripting.Managed
             }
             if (target == null || renderWidth == 0 || renderHeight == 0)
             {
-                backend.WaitIdle();
-                Viewport.ReleaseOutput();
+                if (Viewport.HasLiveOutput)
+                {
+                    backend.WaitIdle();
+                    Viewport.ReleaseOutput();
+                }
                 return;
             }
             bool drawn = Viewport.Draw(target, renderWidth, renderHeight, out _,

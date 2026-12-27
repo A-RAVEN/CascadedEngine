@@ -82,8 +82,18 @@ namespace graphics_backend
 #if defined(_WIN32)
 			if (auto* hwndPtr = static_cast<HWND*>(m_Window->GetNativeWindowHandle()))
 			{
-				if (*hwndPtr && ::IsIconic(*hwndPtr))
-					return uint2{ 0, 0 };
+				if (*hwndPtr)
+				{
+					if (::IsIconic(*hwndPtr))
+						return uint2{ 0, 0 };
+					RECT rc{};
+					if (!::GetClientRect(*hwndPtr, &rc) || (rc.right - rc.left) <= 0 || (rc.bottom - rc.top) <= 0)
+						return uint2{ 0, 0 };
+					return uint2{
+						static_cast<uint32_t>(rc.right - rc.left),
+						static_cast<uint32_t>(rc.bottom - rc.top)
+					};
+				}
 			}
 #endif
 			int width = 0, height = 0;

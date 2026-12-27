@@ -507,9 +507,7 @@ namespace graphics_backend
 
 		// D7: release window contexts (swapchain + backbuffers) while the device and the
 		// descriptor-allocator heaps are still alive — safe now that the queues (incl. the
-		// last present) are flushed. WindowContext's Release() only releases its frame
-		// semaphore; the swapchain and back buffers are freed by ~WindowContext, so clearing
-		// the map destroys them.
+		// last present) are flushed. Clearing the map destroys each WindowContext cleanly.
 		m_WindowContexts.clear();
 
 		m_SamplerManager.Release();
@@ -658,8 +656,7 @@ namespace graphics_backend
 				auto itr = m_WindowContexts.find(win);
 				if (itr != m_WindowContexts.end() && itr->first && itr->first->WindowShouldClose())
 				{
-					// GPU drain has completed; erasing releases SwapChain/backbuffers without calling
-					// WindowContext::Release() (whose binary_semaphore starts at 1).
+					// GPU drain has completed; erasing releases SwapChain/backbuffers via ~WindowContext.
 					m_WindowContexts.erase(itr);
 				}
 			}

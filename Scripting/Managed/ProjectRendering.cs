@@ -538,6 +538,8 @@ internal sealed class RenderViewport(ViewportPurpose purpose) : IDisposable
         PresentationGraphSelf = presentation.NativeSelf;
     }
 
+    internal bool HasLiveOutput => staging != null || presentation != null || emptyPresentation != null;
+
     internal void ReleaseOutput()
     {
         PresentationGraphSelf = 0;

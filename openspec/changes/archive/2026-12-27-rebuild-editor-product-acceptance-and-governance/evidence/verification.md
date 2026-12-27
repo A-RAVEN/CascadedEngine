@@ -56,5 +56,32 @@ Directly inspected via `read_file` on local `tmp/interactive-shots-{vulkan,d3d12
 - **CoreTests**: RelWithDebInfo PASS, Debug PASS.
 - **Interface Encapsulation**: `check_interface_encapsulation.py` on both `RelWithDebInfo` and `Debug` -> **0 violations**.
 - **GPU Quiet Regression**: `run_gpu_regression.py` -> Vulkan 16/16 PASS, D3D12 16/16 PASS.
-- **Agent Control Regression**: `TestEditorAgentControl` (Vulkan & D3D12) -> **2/2 PASS**.
+- **Agent Control Regression**: `TestEditorAgentControl --headless 1` (Vulkan & D3D12) -> **2/2 PASS**.
 - **Governance Docs**: Updated `AGENTS.md`, `docs/unattended-batch-guide.md`, `docs/testing.md`, and `docs/ROADMAP.md`.
+
+## 4. Dual-Reviewer Remediation & Post-Fix Re-Verification
+
+All confirmed findings from the independent dual-subagent review (Reviewer A: 3 Major + 2 Minor; Reviewer B: 5 Minor) plus a real Win32 Chinese IME keyboard interception bug exposed by the strengthened Stage 6 `'F'` key assertion were fixed at root cause and re-verified:
+
+1. **Vulkan Cold-Start External Descriptor Pre-Warm & Exact 10-Frame Steady Window** (Major 1):
+   - Pre-warmed `RenderBackend_Vulkan::EnsureExternalDescriptorDevice()` inside `QueryExternalTextures()`, removing the one-time ~190ms D3D11 descriptor device creation hitch from steady frames.
+   - Reverted `Editor/Main.cpp` steady-state window to exact `boundFrames > 10 && !modalResize` (`steadySamples == 25` on `--headless 35`) and added `steadySamples >= 20`, no unsolicited `"正在编译版本"`, and dual-backend `atomic_reload_freshness` (`vulkan` + `d3d12`) assertions to `Tools/check_editor_launcher.py`.
+2. **Zero Vulkan `GraphError::Acquire` on Minimize/Restore** (Major 2):
+   - `WindowImpl::GetWindowMinimized()` checks Win32 `::IsIconic()`, `VulkanWindowHandle::GetSizeSafe()` queries live Win32 `::GetClientRect()` (eliminating stale GLFW size vs live WSI extent mismatch on `SW_RESTORE`), `Editor/Main.cpp` skips zero-sized presents and checks `anyVisibleUnminimizedProcessWindow()`, and `--interactive` now asserts zero `"Vulkan ordinary graph failed"` / `"GraphError::Acquire"` log lines.
+3. **Win32 IME Gating for SceneView & Play Keyboard Input** (caught by Reviewer A Minor 2):
+   - On Simplified Chinese Windows (`HKL 0x08040804`), active Microsoft Pinyin IME intercepted `W/A/S/D/Q/E/R/F` as `VK_PROCESSKEY`, leaving `SceneView` and `Play` unresponsive to letter keys (`diff=0.00`).
+   - Added generic `WindowInputSink::WantsTextInput(IWindow*)` (`IMGUIContext` overrides via `OwnsComposition || io.WantTextInput`) and `WindowImpl::SyncImeState()` (`ImmAssociateContextEx`) so IME is disabled by default on `SceneView`/Play windows and automatically re-enabled for ImGui text inputs and CEF web panels (`TestEditorAgentControl` Chinese IME `网` commit verified PASS).
+4. **Play Window Transform Digest & DWM Visual Capture** (Major 3):
+   - Added dimension-agnostic `scene_play_transforms_digest` in `ImGuiEditorShell.AgentShellSnapshot()` and DWM `BitBlt` PNG export (`06_play_before_input.png`, `07_play_after_input.png`, `08_play_after_resize.png`) with transform-digest + pixel-diff assertions (`> 1.5`) in `--interactive`.
+5. **Lifecycle Polish** (Reviewer B Minors):
+   - Guarded `GameSession` minimize/0x0 `WaitIdle()+ReleaseOutput()` behind `RenderViewport.HasLiveOutput`; reordered `EditorSceneView.Build()` to `WaitIdle()` before `ReleaseOutput()`; hardened `ModalSizeMoveTracker::Detach()`; cleaned stale `D3D12` semaphore comment.
+
+### Post-Remediation Measured Results (`python -O`)
+- **Quiet Gate (RelWithDebInfo)**: `TwoPass2D` vk `4.91ms` / d3d `40.84ms` (`samples=25`), `PhysicsSandbox3D` vk `42.18ms` / d3d `46.32ms` (`samples=25`, `0 rebuilds`), `atomic_reload_freshness` vk + d3d PASS -> **PASS**.
+- **Quiet Gate (Debug)**: `TwoPass2D` vk `48.08ms` / d3d `51.83ms` (`samples=25`), `PhysicsSandbox3D` vk `23.02ms` / d3d `37.00ms` (`samples=25`, `0 rebuilds`), `atomic_reload_freshness` vk + d3d PASS -> **PASS**.
+- **Blocked Guard**: `--simulate-blocked` exit code **`3`** -> **PASS**.
+- **Live `--interactive` (RelWithDebInfo, Vulkan & D3D12, Chinese Windows 125% DPI)**:
+  - Vulkan: `orbitDiff=15.76, wheelDiff=3.46, frameKeyDiff=12.82`, Play `digestChanged=True, playPixelDiff=13.48, resized=942x493`, **`0 graph errors`** -> **PASS**.
+  - D3D12: `orbitDiff=15.76, wheelDiff=3.46, frameKeyDiff=12.83`, Play `digestChanged=True, playPixelDiff=13.57, resized=942x493`, **`0 graph errors`** -> **PASS**.
+  - Visually inspected `04c_after_frame_key.png` and `06/07/08_play_*.png` on both backends via `read_file`: `'F'` frames `Ground` dead-center with RGB Gizmo; Play `W`/`Space` visibly moves and jumps the blue capsule onto the yellow crate; resized `942x493` Play viewport renders cleanly on both backends.
+- **Full Regressions**: `CoreTests` (RelWithDebInfo & Debug) PASS; `check_interface_encapsulation.py` (RelWithDebInfo & Debug) 0 violations; `run_gpu_regression.py` 16/16 both backends PASS; `TestCefWebPanel`, `TestEditorAssetBrowser`, `TestEditorAgentControl --headless 1` (both backends) PASS; `check_roadmap.py` 0 errors; `openspec validate --all` 188/188 PASS.

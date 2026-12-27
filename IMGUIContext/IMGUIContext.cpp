@@ -1989,6 +1989,17 @@ namespace imgui_display
 		return source == m_WebWindow && m_WebRoute.focused() && m_WebInput;
 	}
 
+	bool IMGUIContext::WantsTextInput(IWindow* source) const
+	{
+		if (OwnsComposition(source)) return true;
+		if (!m_OwnedContext) return false;
+		ImGuiContext* prev = ImGui::GetCurrentContext();
+		ImGui::SetCurrentContext(m_OwnedContext);
+		bool const want = ImGui::GetIO().WantTextInput;
+		ImGui::SetCurrentContext(prev);
+		return want;
+	}
+
 	void IMGUIContext::CancelWebInput(bool forgetWindow)
 	{
 		m_ImGuiBinding.CancelPress();
