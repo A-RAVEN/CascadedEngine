@@ -636,6 +636,14 @@ SHARED_VALUE_TYPES = {
         "public float b;",
         "public float a;",
     ],
+    "ItemRect": [
+        "[StructLayout(LayoutKind.Sequential)]",
+        "public struct ItemRect",
+        "public float x;",
+        "public float y;",
+        "public float width;",
+        "public float height;",
+    ],
     "SceneViewRect": [
         "[StructLayout(LayoutKind.Sequential)]",
         "public struct SceneViewRect",

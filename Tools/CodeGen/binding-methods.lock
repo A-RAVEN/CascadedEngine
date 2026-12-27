@@ -544,6 +544,7 @@ imgui_display::IImGui	forward	200	live	ItemHovered	ItemHovered	imgui_display::II
 imgui_display::IImGui	forward	208	live	ItemActive	ItemActive	imgui_display::IImGui::ItemActive() -> bool
 imgui_display::IImGui	forward	216	live	InteractionCancelled	InteractionCancelled	imgui_display::IImGui::InteractionCancelled() -> bool
 imgui_display::IImGui	forward	224	live	PrimaryDown	PrimaryDown	imgui_display::IImGui::PrimaryDown() -> bool
+imgui_display::IImGui	forward	232	live	LastItemRect	LastItemRect	imgui_display::IImGui::LastItemRect() -> imgui_display::ItemRect
 imgui_display::IImGuiUI	reverse	0	live	OnFrame	OnFrame	imgui_display::IImGuiUI::OnFrame() -> void
 imgui_display::IImGuiUI	reverse	8	live	TakeLastError	TakeLastError	@TakeLastError
 ns1::Device	forward	8	live	LastErrorCode	LastErrorCode	@LastErrorCode

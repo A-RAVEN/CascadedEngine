@@ -37,6 +37,13 @@ namespace imgui_display
 		bool ItemActive() override { return ImGui::IsItemActive(); }
 		bool InteractionCancelled() override { return m_Cancelled || ImGui::IsKeyPressed(ImGuiKey_Escape, false); }
 		bool PrimaryDown() override { return ImGui::IsMouseDown(ImGuiMouseButton_Left); }
+		ItemRect LastItemRect() override
+		{
+			ImVec2 const origin = ImGui::GetMainViewport()->Pos;
+			ImVec2 const lo = ImGui::GetItemRectMin();
+			ImVec2 const size = ImGui::GetItemRectSize();
+			return { lo.x - origin.x, lo.y - origin.y, size.x, size.y };
+		}
 		void CancelInteraction() { m_Cancelled = true; }
 		void EndInputFrame() { m_Cancelled = false; if (m_Press < 0) CancelPress(); }
 

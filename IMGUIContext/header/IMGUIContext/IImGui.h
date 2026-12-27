@@ -79,6 +79,11 @@ namespace imgui_display
 		float r, g, b, a;
 	};
 
+	struct ItemRect
+	{
+		float x, y, width, height;
+	};
+
 	CA_BIND()
 	class IImGui
 	{
@@ -129,5 +134,6 @@ namespace imgui_display
 		virtual bool ItemActive() = 0;
 		virtual bool InteractionCancelled() = 0;
 		virtual bool PrimaryDown() = 0;
+		virtual ItemRect LastItemRect() = 0;
 	};
 }

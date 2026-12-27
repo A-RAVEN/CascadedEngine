@@ -11,6 +11,7 @@
 #include <ShaderLibraryMount.h>
 #include <IMGUIContext/IMGUIContext.h>
 #include <IMGUIContext/IImGuiUI.h>
+#include <CefWebView/ICefPanel.h>
 #include <ScriptHost/IScriptHost.h>
 #include <ThreadManager.h>
 #include <BindingRegistry.Bindings.h>
@@ -605,6 +606,7 @@ int main(int argc, char** argv)
 		auto* pResources = pModuleManager->GetInstance<resource_management::ResourceManagingSystem>();
 		auto* pImporter = pModuleManager->GetInstance<resource_management::ResourceImportingSystem>();
 		auto* pScriptHost = pModuleManager->GetInstance<cs_script::IScriptHost>();
+		auto* pCefPanel = pModuleManager->GetInstance<cef_webview::ICefPanel>();
 
 		if (!pThreadManager || !pBackend || !pWindowSystem || !pImGui || !pResources || !pImporter || !pScriptHost || !pScriptHost->IsAvailable())
 		{
@@ -681,6 +683,7 @@ int main(int argc, char** argv)
 		int renderedFrames = 0;
 		int boundFrames = 0;
 		int slowFrames = 0;
+		int prevCefFrames = 0;
 		double const slowThresholdMs = ReadSlowFrameThresholdMs();
 		std::vector<double> steadyFrameMs;
 		steadyFrameMs.reserve(256);
@@ -695,6 +698,7 @@ int main(int argc, char** argv)
 		}
 
 		auto lastTime = std::chrono::steady_clock::now();
+		auto bindTime = lastTime;
 		using SteadyClock = std::chrono::steady_clock;
 		auto toMs = [](SteadyClock::time_point a, SteadyClock::time_point b) -> double {
 			return std::chrono::duration<double, std::milli>(b - a).count();
@@ -744,6 +748,7 @@ int main(int argc, char** argv)
 						{
 							pImGui->SetFrameCallback(ui);
 							callbackBound = true;
+							bindTime = SteadyClock::now();
 							std::cout << "[CascadedEditor] ImGui shell callback bound (handle=" << handle << ")" << std::endl;
 						}
 					}
@@ -783,7 +788,11 @@ int main(int argc, char** argv)
 
 			double const totalMs = toMs(t0, t5);
 			bool const modalResize = modalTracker.sawModalThisFrame || modalTracker.inModalLoop;
-			if (callbackBound && boundFrames > 10 && !modalResize)
+			int const curCefFrames = pCefPanel ? pCefPanel->FrameCount() : 0;
+			bool const cefWarmedUp = (pCefPanel == nullptr) || (prevCefFrames > 0);
+			bool const pastColdStart = boundFrames > 10 && (cefWarmedUp || boundFrames > 28);
+			prevCefFrames = curCefFrames;
+			if (callbackBound && pastColdStart && !modalResize)
 			{
 				steadyFrameMs.push_back(totalMs);
 			}

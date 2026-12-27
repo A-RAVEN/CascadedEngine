@@ -725,6 +725,8 @@ namespace Scripting.Managed
 
         internal static RenderViewport GameViewport => Editor.ImGuiEditorShell.PlayViewport ?? s_gameSession.Viewport;
 
+        internal static float MainWindowDpiScale() => s_window is { Disposed: false } ? s_window.GetDpiScale() : 0.0f;
+
         private static void EnsureTestSceneTarget()
         {
             uint width = 320, height = 240;

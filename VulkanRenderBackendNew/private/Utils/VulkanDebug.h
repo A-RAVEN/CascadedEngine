@@ -1,6 +1,9 @@
 #pragma once
 #include <Utils/VulkanIncludes.h>
 #include <cstdlib>
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
 
 namespace graphics_backend
 {
@@ -8,19 +11,28 @@ namespace graphics_backend
 #define VK_RESULT_CHECK_LOG(result, log , ...) CA_ASSERT_BREAK((VkResult)result == VK_SUCCESS , log __VA_OPT__(, __VA_ARGS__ ));
 #define VK_RESULT_CHECK(result) CA_ASSERT_BREAK((VkResult)result == VK_SUCCESS, "Vulkan Result Check Failed!");
 
+	inline bool ReadVulkanEnvFlag(char const* name)
+	{
+#if defined(_WIN32)
+		char buf[16]{};
+		DWORD const n = ::GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
+		return n == 1 && buf[0] == '1';
+#else
+		char const* val = std::getenv(name);
+		return val != nullptr && val[0] == '1' && val[1] == '\0';
+#endif
+	}
+
 	inline bool VerboseFrameLogsEnabled()
 	{
-		char const* val = std::getenv("CASCADED_VERBOSE_FRAME_LOGS");
-		return val != nullptr && val[0] == '1' && val[1] == '\0';
+		return ReadVulkanEnvFlag("CASCADED_VERBOSE_FRAME_LOGS");
 	}
 
 	inline bool InteractiveVsyncEnabled()
 	{
-		char const* disabled = std::getenv("CASCADED_DISABLE_VSYNC");
-		if (disabled != nullptr && disabled[0] == '1' && disabled[1] == '\0')
+		if (ReadVulkanEnvFlag("CASCADED_DISABLE_VSYNC"))
 			return false;
-		char const* enabled = std::getenv("CASCADED_VSYNC");
-		return enabled != nullptr && enabled[0] == '1' && enabled[1] == '\0';
+		return ReadVulkanEnvFlag("CASCADED_VSYNC");
 	}
 
 	template<typename T>

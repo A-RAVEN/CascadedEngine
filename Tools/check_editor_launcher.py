@@ -1,24 +1,263 @@
 #!/usr/bin/env python3
-"""Process-level acceptance test for standalone dimension-agnostic CascadedEditor.exe (3D-15).
+"""Product-level acceptance harness for standalone CascadedEditor.exe (ED-02).
 
-Verifies:
-1. Negative CLI cases: missing --project, nonexistent --project, invalid --backend -> non-zero exit + diagnostic.
-2. Safe fallback on missing --scene Missing.scene -> exit 0 + readable diagnostic, no crash.
-3. Pure 2D project (Samples/TwoPass2D) on Vulkan and D3D12 (--headless 5, zero visible windows, clean exit).
-4. Project-side 3D physics sandbox (Samples/PhysicsSandbox3D, when built) on Vulkan and D3D12
-   (--headless 5, auto-opens Scenes/Sandbox.scene via EditorProject.json, zero visible windows, clean exit).
+Modes:
+1. Default quiet mode (unattended gate, zero visible windows, clean env stripped of CASCADED_*):
+   - Negative CLI cases & safe fallback on missing --scene.
+   - 2D (Samples/TwoPass2D) & 3D (Samples/PhysicsSandbox3D) on Vulkan & D3D12:
+     * --headless 15 vs --headless 35 steady frame metrics (boundFrames=35, steadyMaxFrameMs,
+       per-steady-frame log delta < 256 B/frame, total log < 64 KiB).
+     * Zero unsolicited startup builds / zero .cascaded/ mutations.
+   - Slow-frame watchdog self-test (CASCADED_EDITOR_SLOW_FRAME_MS=1 -> C++ 5-stage + C# 4-stage).
+   - Atomic ReloadRelease freshness test (newer EditorProject.json gameAssembly invalidates stale
+     .cascaded/shader-reload assembly + .shLib pair).
+   - Zero lingering processes and zero tmp/editor-launcher-* leaks.
+
+2. --interactive mode (real desktop gate, exit code 3 = ENVIRONMENT_BLOCKED on locked desktop):
+   - Real foreground Win32 SendInput (mouse/wheel/scancode keys; cursor restored in finally).
+   - Structured ui-query (zero hardcoded button coordinates, CDP kept OFF) + GPU ui-screenshot.
+   - Full user loop on Vulkan & D3D12: DPI -> maximize (<=1s sync) -> minimize 1s / restore ->
+     custom resize -> LMB pick (Gizmo pixels) -> RMB drag camera diff / wheel / F/W/E/R ->
+     Play window W/Space + resize + OS X close + Inspector Stop close -> keyframe PNG export ->
+     zero Sandbox.scene mutation & zero lingering processes.
 """
 import argparse
+import base64
 import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-from pathlib import Path
+import zlib
+
+EXIT_ENVIRONMENT_BLOCKED = 3
+
+
+def require(condition: bool, message: str) -> None:
+    """Explicit acceptance check that cannot be stripped under python -O / PYTHONOPTIMIZE."""
+    if not condition:
+        raise RuntimeError(message)
+
+
+def clean_env() -> dict[str, str]:
+    """Strip all inherited CASCADED_* environment variables to test true default product behavior."""
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith("CASCADED_")}
+
+
+# ======================================================================================
+# Win32 Helpers (window discovery, foreground guard, SendInput, process CPU time)
+# ======================================================================================
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+SW_SHOWNORMAL = 1
+SW_RESTORE = 9
+SW_MAXIMIZE = 3
+SW_MINIMIZE = 6
+SWP_NOZORDER = 0x0004
+WM_CLOSE = 0x0010
+
+
+def enable_dpi_awareness() -> None:
+    """Match CascadedEditor's Per-Monitor-V2 physical coordinates for SetWindowPos/ClientToScreen/SendInput."""
+    try:
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    except Exception:
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+MOUSEEVENTF_ABSOLUTE = 0x8000
+
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_SCANCODE = 0x0008
+MAPVK_VK_TO_VSC = 0
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", wintypes.DWORD),
+        ("wParamL", wintypes.WORD),
+        ("wParamH", wintypes.WORD),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("_u",)
+    _fields_ = [("type", wintypes.DWORD), ("_u", _INPUT_UNION)]
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+
+class FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+
+def get_cursor_pos() -> tuple[int, int]:
+    pt = POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    return pt.x, pt.y
+
+
+def set_cursor_pos(x: int, y: int) -> None:
+    user32.SetCursorPos(int(x), int(y))
+
+
+def client_to_screen(hwnd: int, cx: float, cy: float) -> tuple[int, int]:
+    pt = POINT(int(round(cx)), int(round(cy)))
+    ok = user32.ClientToScreen(ctypes.c_void_p(hwnd), ctypes.byref(pt))
+    require(bool(ok), f"ClientToScreen failed for hwnd={hwnd:#x}")
+    return pt.x, pt.y
+
+
+def _send_inputs(items: list[INPUT]) -> None:
+    arr = (INPUT * len(items))(*items)
+    sent = user32.SendInput(len(items), ctypes.byref(arr), ctypes.sizeof(INPUT))
+    require(sent == len(items), f"SendInput sent {sent}/{len(items)} events (desktop/UIPI blocked?)")
+
+
+def _abs_mouse_coords(sx: int, sy: int) -> tuple[int, int]:
+    vx = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+    vy = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+    vw = max(1, user32.GetSystemMetrics(SM_CXVIRTUALSCREEN))
+    vh = max(1, user32.GetSystemMetrics(SM_CYVIRTUALSCREEN))
+    nx = int(round(((sx - vx) * 65535.0) / max(1, vw - 1)))
+    ny = int(round(((sy - vy) * 65535.0) / max(1, vh - 1)))
+    return max(0, min(65535, nx)), max(0, min(65535, ny))
+
+
+def send_mouse_move(sx: int, sy: int) -> None:
+    nx, ny = _abs_mouse_coords(sx, sy)
+    inp = INPUT(type=INPUT_MOUSE)
+    inp.mi = MOUSEINPUT(nx, ny, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0, 0)
+    _send_inputs([inp])
+
+
+def send_mouse_button(flag: int, sx: int, sy: int) -> None:
+    nx, ny = _abs_mouse_coords(sx, sy)
+    inp = INPUT(type=INPUT_MOUSE)
+    inp.mi = MOUSEINPUT(nx, ny, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | flag, 0, 0)
+    _send_inputs([inp])
+
+
+def send_mouse_click(sx: int, sy: int, button: str = "left", hold_s: float = 0.04) -> None:
+    down = MOUSEEVENTF_LEFTDOWN if button == "left" else MOUSEEVENTF_RIGHTDOWN
+    up = MOUSEEVENTF_LEFTUP if button == "left" else MOUSEEVENTF_RIGHTUP
+    send_mouse_move(sx, sy)
+    time.sleep(0.03)
+    send_mouse_button(down, sx, sy)
+    time.sleep(hold_s)
+    send_mouse_button(up, sx, sy)
+
+
+def send_mouse_drag(sx0: int, sy0: int, sx1: int, sy1: int, button: str = "right", steps: int = 12) -> None:
+    down = MOUSEEVENTF_LEFTDOWN if button == "left" else MOUSEEVENTF_RIGHTDOWN
+    up = MOUSEEVENTF_LEFTUP if button == "left" else MOUSEEVENTF_RIGHTUP
+    send_mouse_move(sx0, sy0)
+    time.sleep(0.03)
+    send_mouse_button(down, sx0, sy0)
+    time.sleep(0.03)
+    for i in range(1, steps + 1):
+        t = i / steps
+        send_mouse_move(int(round(sx0 + (sx1 - sx0) * t)), int(round(sy0 + (sy1 - sy0) * t)))
+        time.sleep(0.015)
+    send_mouse_button(up, sx1, sy1)
+
+
+def send_mouse_wheel(sx: int, sy: int, delta: int) -> None:
+    send_mouse_move(sx, sy)
+    time.sleep(0.02)
+    inp = INPUT(type=INPUT_MOUSE)
+    inp.mi = MOUSEINPUT(0, 0, ctypes.c_uint32(delta).value, MOUSEEVENTF_WHEEL, 0, 0)
+    _send_inputs([inp])
+
+
+def send_key(vk: int, hold_s: float = 0.05) -> None:
+    scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC)
+    down = INPUT(type=INPUT_KEYBOARD)
+    down.ki = KEYBDINPUT(0, scan, KEYEVENTF_SCANCODE, 0, 0)
+    up = INPUT(type=INPUT_KEYBOARD)
+    up.ki = KEYBDINPUT(0, scan, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP, 0, 0)
+    _send_inputs([down])
+    time.sleep(hold_s)
+    _send_inputs([up])
+
+
+def list_visible_windows_for_pid(pid: int) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def enum_cb(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            wpid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            if wpid.value == pid:
+                buf = ctypes.create_unicode_buffer(512)
+                user32.GetWindowTextW(hwnd, buf, 512)
+                found.append((int(hwnd), buf.value))
+        return True
+
+    user32.EnumWindows(enum_cb, 0)
+    return found
 
 
 def snapshot_visible_windows_for_pids(pids: set[int]) -> int:
-    user32 = ctypes.windll.user32
     found = 0
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -35,10 +274,305 @@ def snapshot_visible_windows_for_pids(pids: set[int]) -> int:
     return found
 
 
-def run_editor(exe: Path, args: list[str], cwd: Path, timeout: int = 60, check_no_visible: bool = False):
+def try_bring_foreground(hwnd: int, timeout_s: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if user32.IsIconic(ctypes.c_void_p(hwnd)):
+            user32.ShowWindow(ctypes.c_void_p(hwnd), SW_RESTORE)
+        user32.BringWindowToTop(ctypes.c_void_p(hwnd))
+        user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+        time.sleep(0.08)
+        fg = int(user32.GetForegroundWindow() or 0)
+        if fg == hwnd:
+            return True
+    return False
+
+
+def get_process_cpu_seconds(pid: int) -> float:
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return 0.0
+    try:
+        c, e, k, u = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+        if not kernel32.GetProcessTimes(handle, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+            return 0.0
+        kt = (k.dwHighDateTime << 32) | k.dwLowDateTime
+        ut = (u.dwHighDateTime << 32) | u.dwLowDateTime
+        return (kt + ut) / 1e7
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+# ======================================================================================
+# Minimal RFC 6455 WebSocket Client (Python stdlib only)
+# ======================================================================================
+
+class EditorWsClient:
+    def __init__(self, port: int, timeout: float = 10.0):
+        self.port = port
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        self.sock.settimeout(timeout)
+        self._buf = bytearray()
+        self._next_id = 100
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET /ws HTTP/1.1\r\n"
+            f"Host: localhost:{port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode("ascii"))
+        header = b""
+        while b"\r\n\r\n" not in header:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("WebSocket handshake closed unexpectedly")
+            header += chunk
+        head, rest = header.split(b"\r\n\r\n", 1)
+        self._buf.extend(rest)
+        status_line = head.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+        require(" 101 " in status_line, f"WebSocket upgrade failed: {status_line}")
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _read_exact(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise RuntimeError("WebSocket EOF")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def send_text(self, text: str) -> None:
+        payload = text.encode("utf-8")
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        self.sock.sendall(bytes(header) + masked)
+
+    def recv_text(self) -> str:
+        while True:
+            b0, b1 = self._read_exact(2)
+            opcode = b0 & 0x0F
+            masked = bool(b1 & 0x80)
+            length = b1 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read_exact(8))[0]
+            mask = self._read_exact(4) if masked else None
+            data = self._read_exact(length)
+            if mask:
+                data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+            if opcode == 0x8:
+                raise RuntimeError("WebSocket closed by server")
+            if opcode == 0x9:  # ping -> pong
+                self.sock.sendall(bytes([0x8A, 0x80, 0, 0, 0, 0]))
+                continue
+            if opcode == 0x1:
+                return data.decode("utf-8", errors="replace")
+
+    def hello(self) -> dict:
+        self.send_text(json.dumps({"type": "hello", "protocolVersion": 1}))
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            msg = json.loads(self.recv_text())
+            if msg.get("type") == "welcome":
+                return msg
+        raise RuntimeError("Did not receive welcome from EditorService")
+
+    def command(self, name: str, args: dict, timeout: float = 10.0) -> dict:
+        self._next_id += 1
+        req_id = self._next_id
+        self.send_text(json.dumps({"type": "command", "requestId": req_id, "command": name, "args": args}))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            msg = json.loads(self.recv_text())
+            if msg.get("type") == "result" and msg.get("requestId") == req_id:
+                return msg
+        raise RuntimeError(f"Timed out waiting for result of {name} (requestId={req_id})")
+
+
+# ======================================================================================
+# Pure-Python PNG Decoder (RGBA8 / RGB8) for GPU ui-screenshot pixel assertions
+# ======================================================================================
+
+def decode_png_rgba(path: Path) -> tuple[int, int, bytes]:
+    raw = path.read_bytes()
+    require(raw[:8] == b"\x89PNG\r\n\x1a\n", f"Not a PNG file: {path}")
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos < len(raw):
+        length = struct.unpack("!I", raw[pos : pos + 4])[0]
+        ctype = raw[pos + 4 : pos + 8]
+        data = raw[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack("!IIBBBBB", data)
+            require(bit_depth == 8 and interlace == 0 and color_type in (2, 6),
+                    f"Unsupported PNG format ({width}x{height} bd={bit_depth} ct={color_type} int={interlace})")
+        elif ctype == b"IDAT":
+            idat.extend(data)
+        elif ctype == b"IEND":
+            break
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    decomp = zlib.decompress(bytes(idat))
+    out = bytearray(width * height * 4)
+    prev = bytearray(stride)
+    idx = 0
+    for y in range(height):
+        ftype = decomp[idx]
+        idx += 1
+        row = bytearray(decomp[idx : idx + stride])
+        idx += stride
+        if ftype == 1:  # Sub
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:  # Up
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:  # Average
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:  # Paeth
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+        elif ftype != 0:
+            raise RuntimeError(f"Unsupported PNG filter {ftype}")
+        prev = row
+        dst_base = y * width * 4
+        if bpp == 4:
+            out[dst_base : dst_base + width * 4] = row
+        else:
+            for x in range(width):
+                out[dst_base + x * 4] = row[x * 3]
+                out[dst_base + x * 4 + 1] = row[x * 3 + 1]
+                out[dst_base + x * 4 + 2] = row[x * 3 + 2]
+                out[dst_base + x * 4 + 3] = 255
+    return width, height, bytes(out)
+
+
+def analyze_crop(w: int, h: int, rgba: bytes, rect: tuple[float, float, float, float]) -> dict[str, float]:
+    x0 = max(0, min(w - 1, int(rect[0]) + 4))
+    y0 = max(0, min(h - 1, int(rect[1]) + 4))
+    x1 = max(x0 + 1, min(w, int(rect[0] + rect[2]) - 4))
+    y1 = max(y0 + 1, min(h, int(rect[1] + rect[3]) - 4))
+    total = 0
+    white = 0
+    black = 0
+    gizmo_rgb = 0
+    step = 2
+    for y in range(y0, y1, step):
+        row_off = y * w * 4
+        for x in range(x0, x1, step):
+            o = row_off + x * 4
+            r, g, b = rgba[o], rgba[o + 1], rgba[o + 2]
+            total += 1
+            if r >= 250 and g >= 250 and b >= 250:
+                white += 1
+            if r <= 5 and g <= 5 and b <= 5:
+                black += 1
+            if (r >= 200 and g <= 90 and b <= 90) or (g >= 200 and r <= 90 and b <= 90) or (b >= 200 and r <= 90 and g <= 90):
+                gizmo_rgb += 1
+    return {
+        "total": float(total),
+        "white_ratio": white / max(1, total),
+        "black_ratio": black / max(1, total),
+        "gizmo_pixels": float(gizmo_rgb),
+    }
+
+
+def crop_mean_abs_diff(
+    img_a: tuple[int, int, bytes],
+    img_b: tuple[int, int, bytes],
+    rect: tuple[float, float, float, float],
+) -> float:
+    wa, ha, pa = img_a
+    wb, hb, pb = img_b
+    w, h = min(wa, wb), min(ha, hb)
+    x0 = max(0, min(w - 1, int(rect[0]) + 4))
+    y0 = max(0, min(h - 1, int(rect[1]) + 4))
+    x1 = max(x0 + 1, min(w, int(rect[0] + rect[2]) - 4))
+    y1 = max(y0 + 1, min(h, int(rect[1] + rect[3]) - 4))
+    diff_sum = 0
+    count = 0
+    for y in range(y0, y1, 2):
+        oa_row = y * wa * 4
+        ob_row = y * wb * 4
+        for x in range(x0, x1, 2):
+            oa = oa_row + x * 4
+            ob = ob_row + x * 4
+            diff_sum += abs(pa[oa] - pb[ob]) + abs(pa[oa + 1] - pb[ob + 1]) + abs(pa[oa + 2] - pb[ob + 2])
+            count += 3
+    return diff_sum / max(1, count)
+
+
+def parse_rect(text: str) -> tuple[float, float, float, float] | None:
+    if not text or text == "-":
+        return None
+    parts = text.split(",")
+    if len(parts) != 4:
+        return None
+    try:
+        vals = tuple(float(p) for p in parts)
+    except ValueError:
+        return None
+    return vals  # type: ignore[return-value]
+
+
+def parse_size(text: str) -> tuple[int, int] | None:
+    if not text or "x" not in text:
+        return None
+    parts = text.split("x", 1)
+    try:
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+
+
+# ======================================================================================
+# Subprocess Runners & Quiet Mode Helpers
+# ======================================================================================
+
+def run_editor(
+    exe: Path,
+    args: list[str],
+    cwd: Path,
+    timeout: int = 60,
+    check_no_visible: bool = False,
+    env: dict[str, str] | None = None,
+):
     proc = subprocess.Popen(
         [str(exe), *args],
         cwd=cwd,
+        env=env if env is not None else clean_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -66,19 +600,15 @@ def run_editor(exe: Path, args: list[str], cwd: Path, timeout: int = 60, check_n
     except subprocess.TimeoutExpired:
         proc.kill()
         stdout, stderr = proc.communicate()
-        raise AssertionError(f"CascadedEditor timed out ({timeout}s): args={args}\nstdout={stdout[-500:]}\nstderr={stderr[-500:]}")
+        raise RuntimeError(
+            f"CascadedEditor timed out ({timeout}s): args={args}\nstdout={stdout[-500:]}\nstderr={stderr[-500:]}"
+        )
     finally:
         stop_watch.set()
         if watcher is not None:
             watcher.join(timeout=1.0)
 
     return proc.returncode, stdout, stderr, visible_seen
-
-
-def require(condition: bool, message: str) -> None:
-    """Explicit acceptance check that cannot be stripped under python -O / PYTHONOPTIMIZE."""
-    if not condition:
-        raise RuntimeError(message)
 
 
 def list_launcher_temp_entries(repo_root: Path) -> set[str]:
@@ -88,9 +618,589 @@ def list_launcher_temp_entries(repo_root: Path) -> set[str]:
     return {p.name for p in tmp_dir.iterdir() if p.name.startswith("editor-launcher-")}
 
 
+def snapshot_tree(root: Path) -> list[tuple[str, int, int]]:
+    if not root.exists():
+        return []
+    items = []
+    for p in sorted(root.rglob("*")):
+        st = p.stat()
+        items.append((str(p.relative_to(root)), st.st_size, int(st.st_mtime_ns)))
+    return items
+
+
+def parse_exit_metrics(stdout: str) -> dict[str, float]:
+    m = re.search(
+        r"\[CascadedEditor\] clean exit \(frames=(\d+), boundFrames=(\d+), callbackBound=(\d+), "
+        r"steadySamples=(\d+), steadyMaxFrameMs=([0-9.]+), steadyP95FrameMs=([0-9.]+), slowFrames=(\d+)\)",
+        stdout,
+    )
+    require(m is not None, f"Missing structured clean exit metrics in stdout:\n{stdout[-1200:]}")
+    return {
+        "frames": float(m.group(1)),
+        "boundFrames": float(m.group(2)),
+        "callbackBound": float(m.group(3)),
+        "steadySamples": float(m.group(4)),
+        "steadyMaxFrameMs": float(m.group(5)),
+        "steadyP95FrameMs": float(m.group(6)),
+        "slowFrames": float(m.group(7)),
+    }
+
+
+def check_zero_lingering(exe_name: str) -> None:
+    time.sleep(0.5)
+    tasklist = subprocess.run(
+        ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/NH"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10,
+    )
+    lingering = [ln for ln in tasklist.stdout.splitlines() if exe_name.lower() in ln.lower()]
+    require(not lingering, f"Lingering {exe_name} process(es) after exit: {lingering}")
+
+
+def check_atomic_reload_freshness(exe: Path, repo_root: Path, backend: str) -> None:
+    """Verify newer EditorProject.json gameAssembly invalidates stale .cascaded/shader-reload pair."""
+    sandbox_dll = repo_root / "out" / "samples" / "PhysicsSandbox3D" / "GameScripts.dll"
+    scratch = Path(tempfile.mkdtemp(dir=repo_root / "tmp", prefix="editor-freshness-"))
+    try:
+        proj = scratch / "Project"
+        shutil.copytree(
+            repo_root / "Samples" / "TwoPass2D",
+            proj,
+            ignore=shutil.ignore_patterns("CAAssets", "CAAssets.shader-manifests", ".cascaded", "bin", "obj"),
+        )
+        # Put a valid GameScripts.dll in project-local build/ (newer) and a stale copy in .cascaded/shader-reload/ (older)
+        two_pass_dll = exe.parent.parent / "render-fixtures" / "TwoPass2D" / "GameScripts.dll"
+        src_dll = two_pass_dll if two_pass_dll.is_file() else sandbox_dll
+        fresh_dir = proj / "prebuilt"
+        fresh_dir.mkdir(parents=True, exist_ok=True)
+        fresh_dll = fresh_dir / "GameScripts.dll"
+        shutil.copy2(src_dll, fresh_dll)
+
+        # Create a valid-hash older reload release with a deliberately broken shLib payload
+        store = proj / ".cascaded" / "shader-reload" / backend
+        rel_id = "stale-release-001"
+        rel_root = store / rel_id
+        (rel_root / "game").mkdir(parents=True, exist_ok=True)
+        (rel_root / "CAAssets").mkdir(parents=True, exist_ok=True)
+        (rel_root / "CAAssets.shader-manifests").mkdir(parents=True, exist_ok=True)
+        stale_dll = rel_root / "game" / "GameScripts.dll"
+        shutil.copy2(src_dll, stale_dll)
+        lib_name = "VulkanShaderLibrary.shLib" if backend == "vulkan" else "D3D12ShaderLibrary.shLib"
+        stale_lib = rel_root / "CAAssets" / lib_name
+        stale_lib.write_bytes(b"INVALID_STALE_SHLIB_MUST_NOT_BE_MOUNTED")
+        stale_manifest = rel_root / "CAAssets.shader-manifests" / f"{lib_name}.manifest"
+        stale_manifest.write_text(f"shLib-v4\n{backend}\n{hashlib.sha256(stale_lib.read_bytes()).hexdigest()}\n", encoding="utf-8")
+
+        def sha(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        (store / "current").write_text(
+            f"{rel_id} {sha(stale_dll)} {sha(stale_lib)} {sha(stale_manifest)}\n", encoding="utf-8"
+        )
+        # Set stale DLL older by 60 seconds and fresh DLL to now
+        now_ts = time.time()
+        os.utime(stale_dll, (now_ts - 60, now_ts - 60))
+        os.utime(fresh_dll, (now_ts, now_ts))
+
+        (proj / "EditorProject.json").write_text(
+            json.dumps({"gameAssembly": "prebuilt/GameScripts.dll"}), encoding="utf-8"
+        )
+
+        rc, out, err, vis = run_editor(
+            exe,
+            ["--project", str(proj), "--backend", backend, "--headless", "15"],
+            repo_root,
+            timeout=60,
+            check_no_visible=True,
+        )
+        combined = out + "\n" + err
+        require(rc == 0, f"Atomic freshness run failed rc={rc}:\n{combined[-1000:]}")
+        require(vis == 0, f"Atomic freshness run showed {vis} visible window(s)")
+        require(
+            str(fresh_dll.resolve()).lower() in out.lower(),
+            f"Editor did not prefer newer EditorProject.json gameAssembly ({fresh_dll}):\n{out[:1000]}",
+        )
+        require(
+            "Project shader mount warning" not in err,
+            f"Stale ReloadRelease .shLib was NOT invalidated atomically:\n{err[-1000:]}",
+        )
+        print(f"[check_editor_launcher] atomic_reload_freshness ({backend})=PASS")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+# ======================================================================================
+# Default Quiet Acceptance Mode (Task 2.1)
+# ======================================================================================
+
+def run_quiet_mode(exe: Path, repo_root: Path, backends: list[str]) -> int:
+    is_debug = "debug" in str(exe).lower() and "relwithdebuginfo" not in str(exe).lower()
+    steady_budget_ms = 500.0 if is_debug else 200.0
+    temp_before = list_launcher_temp_entries(repo_root)
+
+    # 1-4. CLI help & negative checks
+    rc, out, err, _ = run_editor(exe, ["--help"], repo_root, timeout=15)
+    require(rc == 0 and "--project" in out, f"--help failed: rc={rc}, out={out}, err={err}")
+    print("[check_editor_launcher] --help=PASS")
+
+    rc, out, err, _ = run_editor(exe, [], repo_root, timeout=15)
+    require(rc != 0 and "--project" in err, f"missing --project should fail: rc={rc}, err={err}")
+    print("[check_editor_launcher] negative_missing_project=PASS")
+
+    rc, out, err, _ = run_editor(exe, ["--project", "Samples/DoesNotExistProject"], repo_root, timeout=15)
+    require(rc != 0 and "Invalid --project" in err, f"missing project dir should fail: rc={rc}, err={err}")
+    print("[check_editor_launcher] negative_bad_project=PASS")
+
+    rc, out, err, _ = run_editor(exe, ["--project", "Samples/TwoPass2D", "--backend", "opengl"], repo_root, timeout=15)
+    require(rc != 0 and "Unsupported --backend" in err, f"invalid backend should fail: rc={rc}, err={err}")
+    print("[check_editor_launcher] negative_bad_backend=PASS")
+
+    # 5. Missing initial scene safe fallback
+    rc, out, err, vis = run_editor(
+        exe,
+        ["--project", "Samples/TwoPass2D", "--scene", "Missing.scene", "--backend", backends[0], "--headless", "5"],
+        repo_root,
+        check_no_visible=True,
+    )
+    combined = out + "\n" + err
+    require(rc == 0 and vis == 0, f"missing --scene failed rc={rc} vis={vis}:\n{combined[-800:]}")
+    require("打开初始场景失败" in combined or "Missing.scene" in combined, f"missing scene diagnostic absent:\n{combined[-800:]}")
+    print("[check_editor_launcher] missing_initial_scene_safe=PASS")
+
+    # 6. Pure 2D project (Samples/TwoPass2D) --headless 35 on all backends (clean env)
+    for backend in backends:
+        rc, out, err, vis = run_editor(
+            exe,
+            ["--project", "Samples/TwoPass2D", "--backend", backend, "--headless", "35"],
+            repo_root,
+            check_no_visible=True,
+        )
+        combined = out + "\n" + err
+        out_bytes = len(out.encode("utf-8")) + len(err.encode("utf-8"))
+        require(rc == 0 and vis == 0, f"TwoPass2D ({backend}) failed rc={rc} vis={vis}:\n{combined[-1000:]}")
+        require("ImGui shell callback bound" in combined, f"TwoPass2D ({backend}) missing callback bound")
+        m = parse_exit_metrics(out)
+        require(int(m["boundFrames"]) == 35, f"TwoPass2D ({backend}) boundFrames={m['boundFrames']} != 35")
+        require(
+            m["steadyMaxFrameMs"] < steady_budget_ms,
+            f"TwoPass2D ({backend}) steadyMaxFrameMs={m['steadyMaxFrameMs']:.2f}ms >= {steady_budget_ms}ms",
+        )
+        require(out_bytes < 65536, f"TwoPass2D ({backend}) total log {out_bytes}B >= 65536B")
+        print(
+            f"[check_editor_launcher] TwoPass2D ({backend})=PASS "
+            f"(35f, steadyMax={m['steadyMaxFrameMs']:.2f}ms, p95={m['steadyP95FrameMs']:.2f}ms, bytes={out_bytes}, 0 visible)"
+        )
+
+    # 7. Project-side 3D physics sandbox (Samples/PhysicsSandbox3D): 15f vs 35f clean env
+    sandbox_dll = repo_root / "out" / "samples" / "PhysicsSandbox3D" / "GameScripts.dll"
+    require(sandbox_dll.is_file(), f"{sandbox_dll} missing; run 'python Samples/PhysicsSandbox3D/build.py' first.")
+    cascaded_dir = repo_root / "Samples" / "PhysicsSandbox3D" / ".cascaded"
+    for backend in backends:
+        before_cascaded = snapshot_tree(cascaded_dir)
+        rc15, out15, err15, vis15 = run_editor(
+            exe,
+            ["--project", "Samples/PhysicsSandbox3D", "--backend", backend, "--headless", "15"],
+            repo_root,
+            check_no_visible=True,
+        )
+        require(rc15 == 0 and vis15 == 0, f"PhysicsSandbox3D ({backend}) 15f failed rc={rc15} vis={vis15}")
+        bytes15 = len(out15.encode("utf-8")) + len(err15.encode("utf-8"))
+
+        rc35, out35, err35, vis35 = run_editor(
+            exe,
+            ["--project", "Samples/PhysicsSandbox3D", "--backend", backend, "--headless", "35"],
+            repo_root,
+            check_no_visible=True,
+        )
+        combined = out35 + "\n" + err35
+        bytes35 = len(out35.encode("utf-8")) + len(err35.encode("utf-8"))
+        after_cascaded = snapshot_tree(cascaded_dir)
+
+        require(rc35 == 0 and vis35 == 0, f"PhysicsSandbox3D ({backend}) 35f failed rc={rc35} vis={vis35}:\n{combined[-1000:]}")
+        require("scene=Scenes/Sandbox.scene" in combined, f"EditorProject.json defaultScene not applied:\n{combined[-1000:]}")
+        require("已自动打开初始场景：Scenes/Sandbox.scene" in combined, f"Sandbox.scene not auto-opened:\n{combined[-1000:]}")
+        m = parse_exit_metrics(out35)
+        require(int(m["boundFrames"]) == 35, f"PhysicsSandbox3D ({backend}) boundFrames={m['boundFrames']} != 35")
+        require(
+            m["steadyMaxFrameMs"] < steady_budget_ms,
+            f"PhysicsSandbox3D ({backend}) steadyMaxFrameMs={m['steadyMaxFrameMs']:.2f}ms >= {steady_budget_ms}ms",
+        )
+        delta_per_frame = (bytes35 - bytes15) / 20.0
+        require(
+            delta_per_frame < 256.0,
+            f"PhysicsSandbox3D ({backend}) steady log delta {delta_per_frame:.1f} B/frame >= 256 B/frame "
+            f"(15f={bytes15}B, 35f={bytes35}B)",
+        )
+        require(bytes35 < 65536, f"PhysicsSandbox3D ({backend}) total 35f log {bytes35}B >= 65536B")
+        require(
+            before_cascaded == after_cascaded,
+            f"Unsolicited .cascaded/ mutation during clean startup ({backend}): before={before_cascaded} after={after_cascaded}",
+        )
+        print(
+            f"[check_editor_launcher] PhysicsSandbox3D ({backend})=PASS "
+            f"(35f, steadyMax={m['steadyMaxFrameMs']:.2f}ms, p95={m['steadyP95FrameMs']:.2f}ms, "
+            f"logDelta={delta_per_frame:.1f}B/f, total={bytes35}B, 0 rebuilds, 0 visible)"
+        )
+
+    # 8. Slow-frame watchdog self-test (1ms threshold)
+    slow_env = clean_env()
+    slow_env["CASCADED_EDITOR_SLOW_FRAME_MS"] = "1"
+    rc, out, err, vis = run_editor(
+        exe,
+        ["--project", "Samples/PhysicsSandbox3D", "--backend", backends[0], "--headless", "15"],
+        repo_root,
+        check_no_visible=True,
+        env=slow_env,
+    )
+    require(rc == 0 and vis == 0, f"Slow-frame self-test failed rc={rc} vis={vis}")
+    for token in ("[CascadedEditor][SlowFrame]", "windowPump=", "mainPump=", "scriptTick=", "imgui=", "gpuExecute=", "modalResize=0"):
+        require(token in err, f"Slow-frame self-test missing C++ watchdog token '{token}':\n{err[-1200:]}")
+    for token in ("[CascadedHost][SlowTick]", "editorService=", "cef=", "scene=", "game="):
+        require(token in err, f"Slow-frame self-test missing C# watchdog token '{token}':\n{err[-1200:]}")
+    print("[check_editor_launcher] slow_frame_watchdog_selftest=PASS (C++ 5-stage + C# 4-stage)")
+
+    # 9. Atomic ReloadRelease freshness check
+    check_atomic_reload_freshness(exe, repo_root, backends[0])
+
+    # 10. Zero lingering processes & zero temp leaks
+    check_zero_lingering(exe.name)
+    print(f"[check_editor_launcher] zero_lingering_processes=PASS ({exe.name})")
+
+    temp_after = list_launcher_temp_entries(repo_root)
+    leaked = sorted(temp_after - temp_before)
+    require(not leaked, f"Headless launcher leaked tmp entries: {leaked}")
+    print("[check_editor_launcher] zero_temp_leaks=PASS")
+
+    print("PASS check_editor_launcher: clean-env quiet gate (2D + 3D + logDelta + watchdog + freshness + negatives) verified")
+    return 0
+
+
+# ======================================================================================
+# Interactive Real-Desktop Acceptance Mode (Task 2.2)
+# ======================================================================================
+
+def query_editor(ws: EditorWsClient) -> tuple[dict, dict]:
+    res = ws.command("ui-query", {})
+    require(bool(res.get("ok")), f"ui-query failed: {res}")
+    val = res.get("value", {})
+    return val.get("cpp", {}), val.get("shell", {})
+
+
+def capture_editor_screenshot(ws: EditorWsClient, save_to: Path) -> tuple[int, int, bytes]:
+    res = ws.command("ui-screenshot", {"target": "window"}, timeout=15.0)
+    require(bool(res.get("ok")), f"ui-screenshot failed: {res}")
+    src = Path(res["value"]["path"])
+    require(src.is_file(), f"ui-screenshot path missing: {src}")
+    save_to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, save_to)
+    return decode_png_rgba(save_to)
+
+
+def wait_scene_rt_sync(
+    ws: EditorWsClient,
+    timeout_s: float = 1.0,
+    min_client_w: int | None = None,
+    max_client_w: int | None = None,
+) -> tuple[dict, dict, float]:
+    t0 = time.monotonic()
+    last_cpp, last_shell = {}, {}
+    while time.monotonic() - t0 <= timeout_s:
+        last_cpp, last_shell = query_editor(ws)
+        client_sz = parse_size(str(last_cpp.get("shell_client", "")))
+        rt_sz = parse_size(str(last_shell.get("shell_scene_rt", "")))
+        sv_rect = parse_rect(str(last_shell.get("shell_rect_sceneview", "")))
+        if client_sz and rt_sz and sv_rect and sv_rect[2] > 10 and sv_rect[3] > 10:
+            size_ok = (
+                (min_client_w is None or client_sz[0] >= min_client_w)
+                and (max_client_w is None or client_sz[0] <= max_client_w)
+            )
+            rt_matches = abs(rt_sz[0] - round(sv_rect[2])) <= 2 and abs(rt_sz[1] - round(sv_rect[3])) <= 2
+            if size_ok and rt_matches:
+                return last_cpp, last_shell, time.monotonic() - t0
+        time.sleep(0.05)
+    raise RuntimeError(
+        f"SceneView RT did not synchronize within {timeout_s:.2f}s "
+        f"(client={last_cpp.get('shell_client')}, rt={last_shell.get('shell_scene_rt')}, "
+        f"sv_rect={last_shell.get('shell_rect_sceneview')})"
+    )
+
+
+def run_interactive_backend(
+    exe: Path,
+    repo_root: Path,
+    backend: str,
+    shots_dir: Path,
+    simulate_blocked: bool = False,
+) -> int:
+    sandbox_scene = repo_root / "Samples" / "PhysicsSandbox3D" / "CAResources" / "Scenes" / "Sandbox.scene"
+    scene_before = sandbox_scene.read_bytes()
+    port = 18610 + (0 if backend == "vulkan" else 1)
+    readings_file = Path(tempfile.gettempdir()) / f"cascaded-interactive-{backend}-{os.getpid()}.txt"
+    if readings_file.exists():
+        readings_file.unlink()
+    if shots_dir.exists():
+        shutil.rmtree(shots_dir, ignore_errors=True)
+    shots_dir.mkdir(parents=True, exist_ok=True)
+
+    env = clean_env()
+    env["CASCADED_EDITOR_AGENT"] = "1"
+    env["CASCADED_EDITOR_PORT"] = str(port)
+    env["CASCADED_EDITOR_READINGS_FILE"] = str(readings_file)
+    # Keep CASCADED_EDITOR_FRAME_DIAGNOSTICS and CASCADED_CEF_CDP_PORT unset -> CDP stays OFF!
+
+    orig_cursor = get_cursor_pos()
+    stdout_log_path = shots_dir / "editor_stdout.log"
+    stderr_log_path = shots_dir / "editor_stderr.log"
+    stdout_f = open(stdout_log_path, "w", encoding="utf-8", errors="replace")
+    stderr_f = open(stderr_log_path, "w", encoding="utf-8", errors="replace")
+    proc = subprocess.Popen(
+        [str(exe), "--project", "Samples/PhysicsSandbox3D", "--backend", backend, "--width", "1280", "--height", "720"],
+        cwd=repo_root,
+        env=env,
+        stdout=stdout_f,
+        stderr=stderr_f,
+    )
+    ws: EditorWsClient | None = None
+    try:
+        # Wait for visible main window + WebSocket ready
+        main_hwnd = 0
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            require(proc.poll() is None, f"CascadedEditor ({backend}) exited prematurely rc={proc.returncode}")
+            wins = list_visible_windows_for_pid(proc.pid)
+            for hwnd, title in wins:
+                if "CascadedEditor" in title:
+                    main_hwnd = hwnd
+                    break
+            if main_hwnd:
+                try:
+                    ws = EditorWsClient(port, timeout=5.0)
+                    ws.hello()
+                    break
+                except OSError:
+                    time.sleep(0.15)
+            else:
+                time.sleep(0.1)
+        require(main_hwnd != 0 and ws is not None, f"CascadedEditor ({backend}) window/WS did not become ready")
+
+        # Wait until shell is bound and SceneView + Inspector Run button are laid out
+        ready_deadline = time.monotonic() + 15.0
+        cpp, shell = {}, {}
+        while time.monotonic() < ready_deadline:
+            try:
+                cpp, shell = query_editor(ws)
+                if (
+                    parse_size(str(shell.get("shell_scene_rt", ""))) not in (None, (0, 0))
+                    and parse_rect(str(shell.get("shell_rect_sceneview", ""))) is not None
+                    and parse_rect(str(shell.get("inspector_run_rect", ""))) is not None
+                ):
+                    break
+            except Exception:
+                pass
+            time.sleep(0.15)
+        require(
+            parse_rect(str(shell.get("inspector_run_rect", ""))) is not None,
+            f"Editor ({backend}) inspector_run_rect not ready: shell={shell}",
+        )
+
+        # Foreground desktop guard -> ENVIRONMENT_BLOCKED (exit code 3) if locked/denied
+        if simulate_blocked or not try_bring_foreground(main_hwnd, timeout_s=3.0):
+            print(f"[interactive:{backend}] ENVIRONMENT_BLOCKED: cannot acquire foreground focus for SendInput")
+            return EXIT_ENVIRONMENT_BLOCKED
+
+        # 1. DPI + initial state + GPU screenshot
+        dpi = float(shell.get("dpi_scale", 0.0))
+        cpp_dpi = float(cpp.get("shell_dpi_scale", "0"))
+        require(dpi > 0.0 and cpp_dpi > 0.0, f"Invalid DPI scale: shell={dpi}, cpp={cpp_dpi}")
+        require(int(shell.get("scene_play", -1)) == 0, f"Unexpected initial scene_play={shell.get('scene_play')}")
+        init_client = parse_size(str(cpp.get("shell_client", "")))
+        require(init_client is not None and init_client[0] >= 1200, f"Bad initial client size: {init_client}")
+        init_img = capture_editor_screenshot(ws, shots_dir / "01_initial.png")
+        sv_rect = parse_rect(str(shell["shell_rect_sceneview"]))
+        require(sv_rect is not None, "Missing initial shell_rect_sceneview")
+        init_stats = analyze_crop(*init_img, sv_rect)
+        require(
+            init_stats["white_ratio"] < 0.85 and init_stats["black_ratio"] < 0.95,
+            f"Initial SceneView looks blank/white ({backend}): {init_stats}",
+        )
+        print(f"[interactive:{backend}] 1_initial_and_dpi=PASS (dpi={dpi:.2f}, client={init_client}, rt={shell['shell_scene_rt']})")
+
+        # 2. Maximize -> <= 1.0s RT/layout sync + GPU screenshot
+        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MAXIMIZE)
+        cpp_max, shell_max, max_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, min_client_w=init_client[0] + 100)
+        max_img = capture_editor_screenshot(ws, shots_dir / "02_maximized.png")
+        max_sv = parse_rect(str(shell_max["shell_rect_sceneview"]))
+        require(max_sv is not None and max_sv[2] > sv_rect[2] + 50, f"SceneView did not expand on maximize: {sv_rect} -> {max_sv}")
+        max_stats = analyze_crop(*max_img, max_sv)
+        require(max_stats["white_ratio"] < 0.85 and max_stats["black_ratio"] < 0.95, f"Maximized SceneView blank: {max_stats}")
+        print(f"[interactive:{backend}] 2_maximize_sync=PASS (elapsed={max_elapsed:.3f}s, client={cpp_max['shell_client']}, rt={shell_max['shell_scene_rt']})")
+
+        # 3. Minimize 1.0s (alive + CPU throttled) -> Restore
+        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_MINIMIZE)
+        time.sleep(0.25)
+        require(bool(user32.IsIconic(ctypes.c_void_p(main_hwnd))), f"Window did not enter iconic state ({backend})")
+        cpu0 = get_process_cpu_seconds(proc.pid)
+        time.sleep(1.0)
+        require(proc.poll() is None, f"Editor crashed while minimized ({backend})")
+        cpu_delta = get_process_cpu_seconds(proc.pid) - cpu0
+        require(cpu_delta < 0.60, f"Minimize CPU spin detected ({backend}): cpu_delta={cpu_delta:.3f}s in 1.0s wall")
+        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_RESTORE)
+        require(try_bring_foreground(main_hwnd, timeout_s=3.0), "Failed to restore foreground after minimize")
+        cpp_res, shell_res, res_elapsed = wait_scene_rt_sync(ws, timeout_s=2.0)
+        print(f"[interactive:{backend}] 3_minimize_restore=PASS (minCpu={cpu_delta:.3f}s/1s, restore={res_elapsed:.3f}s, rt={shell_res['shell_scene_rt']})")
+
+        # 4. Custom resize via SW_SHOWNORMAL + SetWindowPos -> <= 1.0s sync
+        user32.ShowWindow(ctypes.c_void_p(main_hwnd), SW_SHOWNORMAL)
+        user32.SetWindowPos(ctypes.c_void_p(main_hwnd), None, 80, 60, 1120, 680, SWP_NOZORDER)
+        cpp_cust, shell_cust, cust_elapsed = wait_scene_rt_sync(ws, timeout_s=1.0, max_client_w=1150)
+        cust_sv = parse_rect(str(shell_cust["shell_rect_sceneview"]))
+        require(cust_sv is not None, "Missing SceneView rect after custom resize")
+        capture_editor_screenshot(ws, shots_dir / "05_custom_resize.png")
+        print(f"[interactive:{backend}] 4_custom_resize=PASS (elapsed={cust_elapsed:.3f}s, client={cpp_cust['shell_client']}, rt={shell_cust['shell_scene_rt']})")
+
+        # 5. Real SendInput LMB click inside SceneView -> entity selected + RGB Gizmo visible
+        require(try_bring_foreground(main_hwnd, timeout_s=2.0), "Lost foreground before LMB pick")
+        picked = "-"
+        offsets = [(0.50, 0.50), (0.50, 0.56), (0.44, 0.52), (0.56, 0.52), (0.50, 0.44), (0.38, 0.54), (0.62, 0.54), (0.50, 0.62)]
+        for fx, fy in offsets:
+            cx = cust_sv[0] + cust_sv[2] * fx
+            cy = cust_sv[1] + cust_sv[3] * fy
+            sx, sy = client_to_screen(main_hwnd, cx, cy)
+            send_mouse_click(sx, sy, "left", hold_s=0.05)
+            time.sleep(0.12)
+            _, sh_now = query_editor(ws)
+            sel = str(sh_now.get("scene_selection", "-"))
+            if sel and sel != "-":
+                picked = sel
+                break
+        require(picked != "-", f"Real SendInput LMB click inside SceneView never selected an entity ({backend})")
+        pick_img = capture_editor_screenshot(ws, shots_dir / "03_picked_gizmo.png")
+        pick_stats = analyze_crop(*pick_img, cust_sv)
+        require(
+            pick_stats["gizmo_pixels"] >= 20,
+            f"Picked entity '{picked}' but RGB Gizmo pixels not visible in SceneView ({backend}): {pick_stats}",
+        )
+        print(f"[interactive:{backend}] 5_sendinput_pick_gizmo=PASS (selection={picked}, gizmoPixels={int(pick_stats['gizmo_pixels'])})")
+
+        # 6. Real SendInput RMB drag + mouse wheel + F/W/E/R keys -> visible camera pixel change
+        sv_cx = cust_sv[0] + cust_sv[2] * 0.5
+        sv_cy = cust_sv[1] + cust_sv[3] * 0.5
+        sx0, sy0 = client_to_screen(main_hwnd, sv_cx, sv_cy)
+        send_mouse_drag(sx0, sy0, sx0 + 140, sy0 - 50, button="right", steps=14)
+        time.sleep(0.15)
+        drag_img = capture_editor_screenshot(ws, shots_dir / "04_after_camera_drag.png")
+        cam_diff = crop_mean_abs_diff(pick_img, drag_img, cust_sv)
+        require(cam_diff > 3.0, f"RMB drag did not visibly change SceneView pixels ({backend}): meanAbsDiff={cam_diff:.2f}")
+
+        send_mouse_wheel(sx0, sy0, 240)
+        time.sleep(0.08)
+        send_mouse_wheel(sx0, sy0, -240)
+        time.sleep(0.08)
+        for vk in (ord("E"), ord("R"), ord("W"), ord("F")):
+            send_key(vk, hold_s=0.04)
+            time.sleep(0.06)
+        _, sh_after_keys = query_editor(ws)
+        require(str(sh_after_keys.get("scene_selection", "-")) != "-", "Selection unexpectedly cleared after tool keys")
+        print(f"[interactive:{backend}] 6_sendinput_camera_and_keys=PASS (meanAbsDiff={cam_diff:.2f})")
+
+        # Helper: click Inspector Run / Stop using exact rect from ui-query (zero hardcoded coordinates)
+        def click_inspector_button(field_name: str) -> None:
+            require(try_bring_foreground(main_hwnd, timeout_s=2.0), f"Lost foreground before clicking {field_name}")
+            _, sh_btn = query_editor(ws)
+            btn_rect = parse_rect(str(sh_btn.get(field_name, "-")))
+            require(btn_rect is not None and btn_rect[2] > 4 and btn_rect[3] > 4, f"Missing {field_name} in ui-query: {sh_btn}")
+            bx, by = client_to_screen(main_hwnd, btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5)
+            send_mouse_click(bx, by, "left", hold_s=0.05)
+
+        def wait_play_state(expected_play: int, timeout_s: float = 10.0) -> int:
+            dl = time.monotonic() + timeout_s
+            while time.monotonic() < dl:
+                require(proc.poll() is None, f"Editor crashed while waiting scene_play={expected_play} ({backend})")
+                _, sh_p = query_editor(ws)
+                play_hwnd = 0
+                for hwnd, title in list_visible_windows_for_pid(proc.pid):
+                    if hwnd != main_hwnd and "场景窗口" in title:
+                        play_hwnd = hwnd
+                        break
+                if int(sh_p.get("scene_play", -1)) == expected_play:
+                    if expected_play == 1 and play_hwnd != 0:
+                        return play_hwnd
+                    if expected_play == 0 and play_hwnd == 0:
+                        return 0
+                time.sleep(0.1)
+            raise RuntimeError(f"Timed out waiting for scene_play={expected_play} ({backend})")
+
+        # 7a. Play window -> W/Space input -> Resize -> Close via OS X (WM_CLOSE)
+        click_inspector_button("inspector_run_rect")
+        play_hwnd = wait_play_state(1, timeout_s=10.0)
+        require(try_bring_foreground(play_hwnd, timeout_s=3.0), f"Failed to foreground Play window ({backend})")
+        send_key(ord("W"), hold_s=0.30)
+        time.sleep(0.05)
+        send_key(0x20, hold_s=0.12)  # VK_SPACE
+        time.sleep(0.15)
+        user32.SetWindowPos(ctypes.c_void_p(play_hwnd), None, 140, 100, 960, 540, SWP_NOZORDER)
+        time.sleep(0.30)
+        require(proc.poll() is None, f"Editor crashed during Play window resize ({backend})")
+        user32.PostMessageW(ctypes.c_void_p(play_hwnd), WM_CLOSE, 0, 0)
+        wait_play_state(0, timeout_s=10.0)
+        print(f"[interactive:{backend}] 7a_play_input_resize_os_close=PASS")
+
+        # 7b. Play window again -> Close via Inspector Stop button (zero hardcoded coords)
+        click_inspector_button("inspector_run_rect")
+        play_hwnd2 = wait_play_state(1, timeout_s=10.0)
+        require(play_hwnd2 != 0, f"Second Play window did not open ({backend})")
+        time.sleep(0.20)
+        click_inspector_button("inspector_stop_rect")
+        wait_play_state(0, timeout_s=10.0)
+        print(f"[interactive:{backend}] 7b_play_inspector_stop=PASS")
+
+        # 8. Clean close main window -> verify exit code 0, zero scene mutation, zero lingering
+        ws.close()
+        ws = None
+        user32.PostMessageW(ctypes.c_void_p(main_hwnd), WM_CLOSE, 0, 0)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+            stdout_f.flush()
+            stderr_f.flush()
+            out_txt = stdout_log_path.read_text(encoding="utf-8", errors="replace")[-800:]
+            err_txt = stderr_log_path.read_text(encoding="utf-8", errors="replace")[-800:]
+            raise RuntimeError(f"CascadedEditor ({backend}) hung on WM_CLOSE:\n{out_txt}\n{err_txt}")
+        stdout_f.flush()
+        stderr_f.flush()
+        err_txt = stderr_log_path.read_text(encoding="utf-8", errors="replace")[-1000:]
+        require(proc.returncode == 0, f"CascadedEditor ({backend}) non-zero exit rc={proc.returncode}:\n{err_txt}")
+        require(sandbox_scene.read_bytes() == scene_before, f"Sandbox.scene was mutated during interactive run ({backend})!")
+        check_zero_lingering(exe.name)
+        print(f"[interactive:{backend}] 8_clean_exit_and_scene_intact=PASS (shots={shots_dir})")
+        return 0
+    finally:
+        if ws is not None:
+            ws.close()
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        stdout_f.close()
+        stderr_f.close()
+        set_cursor_pos(*orig_cursor)
+        if readings_file.exists():
+            try:
+                readings_file.unlink()
+            except OSError:
+                pass
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
-    parser = argparse.ArgumentParser(description="Verify standalone CascadedEditor.exe (2D + 3D + negatives).")
+    parser = argparse.ArgumentParser(description="Product-level acceptance harness for standalone CascadedEditor.exe.")
     parser.add_argument(
         "--exe",
         default=str(repo_root / "out" / "build" / "x64-relWithDebugInfo" / "bin" / "CascadedEditor.exe"),
@@ -102,110 +1212,45 @@ def main() -> int:
         default=["vulkan", "d3d12"],
         choices=["vulkan", "d3d12"],
     )
+    parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Run real foreground SendInput + GPU ui-screenshot desktop acceptance (exit 3 if desktop locked).",
+    )
+    parser.add_argument(
+        "--shots-root",
+        default=str(repo_root / "tmp"),
+        help="Directory under which interactive-shots-<backend>/ keyframe PNGs are written.",
+    )
+    parser.add_argument(
+        "--simulate-blocked",
+        action="store_true",
+        help="Red-state self-test: simulate locked desktop to verify exit code 3 (ENVIRONMENT_BLOCKED).",
+    )
     args = parser.parse_args()
 
     exe = Path(args.exe).resolve()
-    if not exe.is_file():
-        raise SystemExit(f"ERROR: CascadedEditor.exe not found at {exe}")
+    require(exe.is_file(), f"CascadedEditor.exe not found at {exe}")
 
-    temp_before = list_launcher_temp_entries(repo_root)
+    if not args.interactive:
+        return run_quiet_mode(exe, repo_root, args.backends)
 
-    # 1. --help exits 0
-    rc, out, err, _ = run_editor(exe, ["--help"], repo_root, timeout=15)
-    require(rc == 0 and "--project" in out, f"--help failed: rc={rc}, out={out}, err={err}")
-    print("[check_editor_launcher] --help=PASS")
-
-    # 2. Negative: missing --project
-    rc, out, err, _ = run_editor(exe, [], repo_root, timeout=15)
-    require(rc != 0 and "--project" in err, f"missing --project should fail: rc={rc}, err={err}")
-    print("[check_editor_launcher] negative_missing_project=PASS")
-
-    # 3. Negative: nonexistent --project
-    rc, out, err, _ = run_editor(exe, ["--project", "Samples/DoesNotExistProject"], repo_root, timeout=15)
-    require(rc != 0 and "Invalid --project" in err, f"missing project dir should fail: rc={rc}, err={err}")
-    print("[check_editor_launcher] negative_bad_project=PASS")
-
-    # 4. Negative: unknown --backend
-    rc, out, err, _ = run_editor(exe, ["--project", "Samples/TwoPass2D", "--backend", "opengl"], repo_root, timeout=15)
-    require(rc != 0 and "Unsupported --backend" in err, f"invalid backend should fail: rc={rc}, err={err}")
-    print("[check_editor_launcher] negative_bad_backend=PASS")
-
-    # 5. Missing initial scene degrades safely (exit 0 + readable diagnostic)
-    rc, out, err, vis = run_editor(
-        exe,
-        ["--project", "Samples/TwoPass2D", "--scene", "Missing.scene", "--backend", args.backends[0], "--headless", "5"],
-        repo_root,
-        check_no_visible=True,
-    )
-    combined = out + "\n" + err
-    require(rc == 0, f"missing --scene crashed editor: rc={rc}\n{combined[-800:]}")
-    require(vis == 0, f"headless missing-scene showed {vis} visible window(s)")
-    require("打开初始场景失败" in combined or "Missing.scene" in combined, f"missing scene diagnostic absent:\n{combined[-800:]}")
-    print("[check_editor_launcher] missing_initial_scene_safe=PASS")
-
-    # 6. Pure 2D project (Samples/TwoPass2D) on all requested backends
-    for backend in args.backends:
-        rc, out, err, vis = run_editor(
-            exe,
-            ["--project", "Samples/TwoPass2D", "--backend", backend, "--headless", "5"],
-            repo_root,
-            check_no_visible=True,
-        )
-        combined = out + "\n" + err
-        require(rc == 0, f"TwoPass2D ({backend}) failed rc={rc}:\n{combined[-1000:]}")
-        require(vis == 0, f"TwoPass2D ({backend}) showed {vis} visible window(s)")
-        require(
-            "ImGui shell callback bound" in combined and "clean exit" in combined,
-            f"TwoPass2D ({backend}) missing shell/exit markers:\n{combined[-1000:]}",
-        )
-        print(f"[check_editor_launcher] TwoPass2D ({backend})=PASS (0 visible windows)")
-
-    # 7. Project-side 3D physics sandbox (Samples/PhysicsSandbox3D) on all requested backends
+    enable_dpi_awareness()
     sandbox_dll = repo_root / "out" / "samples" / "PhysicsSandbox3D" / "GameScripts.dll"
-    if not sandbox_dll.is_file():
-        raise SystemExit(f"ERROR: {sandbox_dll} missing; run 'python Samples/PhysicsSandbox3D/build.py' first.")
+    require(sandbox_dll.is_file(), f"{sandbox_dll} missing; run 'python Samples/PhysicsSandbox3D/build.py' first.")
+
+    shots_root = Path(args.shots_root).resolve()
     for backend in args.backends:
-        rc, out, err, vis = run_editor(
+        rc = run_interactive_backend(
             exe,
-            ["--project", "Samples/PhysicsSandbox3D", "--backend", backend, "--headless", "5"],
             repo_root,
-            check_no_visible=True,
+            backend,
+            shots_root / f"interactive-shots-{backend}",
+            simulate_blocked=args.simulate_blocked,
         )
-        combined = out + "\n" + err
-        require(rc == 0, f"PhysicsSandbox3D ({backend}) failed rc={rc}:\n{combined[-1000:]}")
-        require(vis == 0, f"PhysicsSandbox3D ({backend}) showed {vis} visible window(s)")
-        require("scene=Scenes/Sandbox.scene" in combined, f"EditorProject.json defaultScene not applied:\n{combined[-1000:]}")
-        require(
-            "ImGui shell callback bound" in combined and "clean exit" in combined,
-            f"PhysicsSandbox3D ({backend}) missing shell/exit markers:\n{combined[-1000:]}",
-        )
-        require(
-            "已自动打开初始场景：Scenes/Sandbox.scene" in combined,
-            f"PhysicsSandbox3D ({backend}) did not auto-open Scenes/Sandbox.scene:\n{combined[-1000:]}",
-        )
-        print(f"[check_editor_launcher] PhysicsSandbox3D ({backend})=PASS (auto-opened Scenes/Sandbox.scene, 0 visible windows)")
-
-    # 8. Confirm zero lingering CascadedEditor.exe / CEF subprocesses remain after clean exit.
-    time.sleep(0.5)
-    tasklist = subprocess.run(
-        ["tasklist", "/FI", f"IMAGENAME eq {exe.name}", "/NH"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=10,
-    )
-    lingering = [ln for ln in tasklist.stdout.splitlines() if exe.name.lower() in ln.lower()]
-    require(not lingering, f"Lingering {exe.name} process(es) after exit: {lingering}")
-    print(f"[check_editor_launcher] zero_lingering_processes=PASS ({exe.name})")
-
-    # 9. Confirm zero new tmp/editor-launcher-* directories (including .shader-manifests) leaked.
-    temp_after = list_launcher_temp_entries(repo_root)
-    leaked = sorted(temp_after - temp_before)
-    require(not leaked, f"Headless launcher leaked tmp entries: {leaked}")
-    print("[check_editor_launcher] zero_temp_leaks=PASS")
-
-    print("PASS check_editor_launcher: 2D (TwoPass2D) + 3D (PhysicsSandbox3D) + negatives all verified")
+        if rc != 0:
+            return rc
+    print(f"PASS check_editor_launcher --interactive: verified real desktop loop on {args.backends}")
     return 0
 
 

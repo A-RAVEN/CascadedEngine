@@ -1373,6 +1373,13 @@ namespace Scripting.Managed.Editor
             if (command.Name == "ui-query")
             {
                 pending.Shell = CefPanelHost.AgentShellSnapshot();
+                if (ImGuiEditorShell.Active)
+                {
+                    foreach (KeyValuePair<string, object> pair in ImGuiEditorShell.AgentShellSnapshot())
+                    {
+                        pending.Shell[pair.Key] = pair.Value;
+                    }
+                }
             }
             int channelId = AgentChannel.Submit(command.Name, command.Target, command.Selftest, s_tick, out string error);
             if (channelId == 0)

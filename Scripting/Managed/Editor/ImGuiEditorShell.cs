@@ -156,6 +156,55 @@ namespace Scripting.Managed.Editor
         private static int s_windowInspector;
         private static SceneViewRect s_lastSceneRect;
         private static bool s_hasSceneRect;
+        private static string s_lastReadingsStateKey = string.Empty;
+
+        private static string CurrentStateKey()
+        {
+            string rt = s_scene == null ? "0x0" : s_scene.Width + "x" + s_scene.Height;
+            string rect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
+            lock (Document)
+            {
+                return rt + "|" + rect + "|" + Document.Selection + "|" + (Document.Play.Busy ? "1" : "0");
+            }
+        }
+
+        internal static System.Collections.Generic.Dictionary<string, object> AgentShellSnapshot()
+        {
+            string rt = s_scene == null
+                ? "0x0"
+                : s_scene.Width.ToString(CultureInfo.InvariantCulture) + "x" +
+                  s_scene.Height.ToString(CultureInfo.InvariantCulture);
+            string svRect = s_hasSceneRect ? RectText(s_lastSceneRect) : "-";
+            string selection;
+            int play;
+            string runRect;
+            string stopRect;
+            lock (Document)
+            {
+                selection = Document.Selection ?? "-";
+                play = Document.Play.Busy ? 1 : 0;
+                runRect = Document.RunButtonRect is { } r ? ItemRectText(r) : "-";
+                stopRect = Document.StopButtonRect is { } s ? ItemRectText(s) : "-";
+            }
+            return new System.Collections.Generic.Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["shell_scene_rt"] = rt,
+                ["shell_rect_sceneview"] = svRect,
+                ["scene_selection"] = selection,
+                ["scene_play"] = play,
+                ["dpi_scale"] = Host.MainWindowDpiScale(),
+                ["inspector_run_rect"] = runRect,
+                ["inspector_stop_rect"] = stopRect,
+            };
+        }
+
+        private static string ItemRectText(ItemRect rect)
+        {
+            return rect.x.ToString("F2", CultureInfo.InvariantCulture) + "," +
+                   rect.y.ToString("F2", CultureInfo.InvariantCulture) + "," +
+                   rect.width.ToString("F2", CultureInfo.InvariantCulture) + "," +
+                   rect.height.ToString("F2", CultureInfo.InvariantCulture);
+        }
 
         /// <summary>实现类：C++ 门控帧路径每帧调用一次（主线程）。</summary>
         private sealed class ShellUI : ImGuiUIBase
@@ -173,7 +222,10 @@ namespace Scripting.Managed.Editor
                     // OnFrame 是反向代理回调：托管异常穿到 C++ 未捕获会终止进程（与既有探针同一原则）。
                     s_error = "E_EDITOR_SHELL_ONFRAME：OnFrame 异常：" + ex.GetType().Name + ":" + ex.Message;
                 }
-                if (!EditorService.FrameReadingsDue) return;
+                string stateKey = CurrentStateKey();
+                bool stateChanged = !string.Equals(stateKey, s_lastReadingsStateKey, StringComparison.Ordinal);
+                if (!EditorService.FrameReadingsDue && !stateChanged) return;
+                s_lastReadingsStateKey = stateKey;
                 try
                 {
                     using var readings = Profiler.Scope("Editor.ShellReadings");

@@ -2624,15 +2624,21 @@ namespace imgui_display
 		ImGuiViewport* mainViewport = ImGui::GetMainViewport();
 		int clientWidth = 0;
 		int clientHeight = 0;
+		float dpiScale = 0.0f;
 		if (mainViewport != nullptr)
 		{
 			IMGUIViewportContext* userData = (IMGUIViewportContext*)mainViewport->PlatformUserData;
 			if (userData != nullptr && userData->pWindowHandle)
 			{
 				userData->pWindowHandle->GetWindowSize(clientWidth, clientHeight);
+				dpiScale = userData->pWindowHandle->GetDpiScale();
 			}
 		}
 		cpp.emplace_back("shell_client", std::to_string(clientWidth) + "x" + std::to_string(clientHeight));
+		cpp.emplace_back("shell_dpi_scale", FormatFloat(dpiScale));
+		cacore::Rect<float> svContentRect{};
+		cpp.emplace_back("shell_rect_sceneview",
+			GetSceneViewContentRect(0, &svContentRect) ? FormatRect(svContentRect) : std::string("-"));
 		for (AgentNamedWindow const& named : kAgentNamedWindows)
 		{
 			cacore::Rect<float> rect{};

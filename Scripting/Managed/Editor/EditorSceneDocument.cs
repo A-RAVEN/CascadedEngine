@@ -33,6 +33,8 @@ internal sealed class EditorSceneDocument
     internal string Selection => selection ?? "-";
     internal bool Dirty => dirty;
     internal string Error => error ?? "-";
+    internal ItemRect? RunButtonRect { get; private set; }
+    internal ItemRect? StopButtonRect { get; private set; }
     internal int Generation { get; private set; }
     internal EditorScenePlay Play { get; } = new();
     internal string Apply(int generation, string action, string contentRoot, string path)
@@ -211,13 +213,17 @@ internal sealed class EditorSceneDocument
 
     internal void DrawInspector(IImGui ui)
     {
+        RunButtonRect = null;
+        StopButtonRect = null;
         try
         {
             if (Instance == null) { ui.Text("从资产浏览器打开场景"); return; }
             ui.Text(key + (dirty ? " *" : ""));
             if (Play.Busy)
             {
-                if (ui.Button("停止")) Play.RequestStop();
+                bool stop = ui.Button("停止");
+                StopButtonRect = ui.LastItemRect();
+                if (stop) Play.RequestStop();
                 ComponentInspector.DrawReadOnly(ui, Instance.Entities.Find(e => e.Id == selection));
                 return;
             }
@@ -236,6 +242,7 @@ internal sealed class EditorSceneDocument
                 if (ui.Button("关闭")) { Request(null, null); return; }
                 ui.SameLine();
                 bool run = ui.Button("运行");
+                RunButtonRect = ui.LastItemRect();
                 var selected = Instance.Entities.Find(entity => entity.Id == selection);
                 if (selected == null) ui.Text("在 Hierarchy 选择对象");
                 else

@@ -920,3 +920,19 @@ python Tools/check_editor_launcher.py --exe out/build/x64-debug/bin/CascadedEdit
 - **交互 VSync 与最小化节流**：可见窗口模式下 `CascadedEditor.exe` 默认启用 `CASCADED_VSYNC=1`（Vulkan `eFifo` / D3D12 `Present(1, 0)`，可通过 `CASCADED_DISABLE_VSYNC=1` 关闭以测无上限帧率）；主窗口最小化（`0x0`）时跳过 ImGui 与 SceneView 3D GPU 提交并节流休眠。
 - **双层慢帧看门狗**：非模态单帧超过阈值（默认 `100ms`，可通过 `CASCADED_EDITOR_SLOW_FRAME_MS` 覆盖）时，C++ 侧在 stderr 输出 `[CascadedEditor][SlowFrame]`（`windowPump`/`mainPump`/`scriptTick`/`imgui`/`gpuExecute`/`modalResize`），托管侧在 stderr 输出 `[CascadedHost][SlowTick]`（`editorService`/`cef`/`scene`/`game`）；退出行输出 `steadyMaxFrameMs` 与 `steadyP95FrameMs`。
 - **热路径日志开关**：Vulkan、D3D12、`CSharpHost` 与 `Host.cs` 的高频逐帧调试日志默认关闭，需要排查帧细节时可显式设 `CASCADED_VERBOSE_FRAME_LOGS=1` 重新开启。
+
+### 产品级编辑器双门禁验收（`ED-02`）
+
+独立编辑器验收分为两层，均直接以 `CascadedEditor.exe` 为被测产品且全部断言经 `require()` 守护（通过 `python -O` 校验）：
+
+1. **纯净环境静默门禁（默认模式，无人值守必过）**：子进程剥离全部继承 `CASCADED_*` 环境变量，在 Vulkan 与 D3D12 双后端上验证 `--headless 15` vs `--headless 35`（`boundFrames=35`、`steadyMaxFrameMs`、稳态每帧日志增量 `< 256 B/帧`、总日志 `< 64 KiB`）、`CASCADED_EDITOR_SLOW_FRAME_MS=1` 慢帧看门狗自检、零无故启动重编与零 `.cascaded/` 改动、原子新程序集优先、零可见弹窗、零残留进程与零临时目录泄漏。
+2. **真实桌面交互门禁（`--interactive`，解锁桌面必过）**：经真前台 Win32 `SendInput`（锁屏或无法置前台返回退出码 `3` `ENVIRONMENT_BLOCKED`，`finally` 还原光标）+ 结构化 `ui-query`（含 `shell_scene_rt`/`scene_selection`/`scene_play`/`dpi_scale`/`inspector_run_rect`/`inspector_stop_rect`，不开启 CDP）+ GPU 离屏镜像 `ui-screenshot`（不依赖 `PrintWindow`），在 Vulkan 与 D3D12 双后端完整验证：DPI 有效 → 最大化（≤ 1s 同步）→ 最小化 1s / 恢复 → 自定义尺寸 → 真实左键点选（Gizmo 可见）→ 右键拖拽旋转相机 / 滚轮 / `F`/`W`/`E`/`R` → 点击「运行」进入 Play 窗、`W`/`Space` 玩法输入、Play 窗缩放与 OS `X` / 「停止」双路径关闭 → `Sandbox.scene` 零改动 → 导出关键态 PNG 供视觉核对。
+
+```powershell
+# 1) 纯净环境静默门禁（RelWithDebInfo 与 Debug，验证 python -O 不可剥离）
+python -O Tools/check_editor_launcher.py --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe
+python -O Tools/check_editor_launcher.py --exe out/build/x64-debug/bin/CascadedEditor.exe
+
+# 2) 真实桌面交互门禁（需在已解锁桌面执行；锁屏返回退出码 3 = ENVIRONMENT_BLOCKED）
+python -O Tools/check_editor_launcher.py --interactive --exe out/build/x64-relWithDebugInfo/bin/CascadedEditor.exe --backends vulkan d3d12
+```
